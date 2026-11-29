@@ -2,7 +2,7 @@
 title: 回显（recall echo）逻辑与格式统计
 date: 2026-11-12
 status: active
-scope: recall_memory 回显 / 三档判档 / 四段模板 / 明细页 / Agent 侧约束
+scope: recall_memory 回显 / 四档判档 / 四段模板 / 明细页 / Agent 侧约束 / Reflect 规划边界
 ---
 
 # 回显（recall echo）逻辑与格式统计
@@ -17,27 +17,51 @@ scope: recall_memory 回显 / 三档判档 / 四段模板 / 明细页 / Agent �
 ## 0. 「回显」定义与边界
 
 **回显 = `recall_memory` 成功返回后，接入 Agent 把该次返回的 `display.markdown` 整段原样输出到最终回答末尾。**
-`display.line` 是「客户端连 Markdown 都渲染不了」时的单行兜底，不参与三档判档。
+`display.line` 是「客户端连 Markdown 都渲染不了」时的单行兜底，不参与四档判档。
 > **2026-11-21 按用户截图重设计（现行口径）**：`display.markdown` 的摘要恒为**一整行**（2026-11-21 二次拍板压到约 2 行宽）——行首 `⚙ 模式简称`（如「事实优先」，括号里的分流解释只在 detail 档保留），接着 `🎯 命中 N 条 (Nt) ｜ 📎 背景 N 条 (Nt) ｜ ⚡ 省 …t ｜ 💰 ¥…（省 ¥…） ｜ 今日 N 次 ｜ 全部 N 次`，告警短版（`⚠ …`）内联在行尾。金额只留本次、今日/全部只留次数，明细在 detail 档「💰 省钱与费用」段完整保留。`dispatch=null`（会话视图 / 无分流动作）时省略行首的模式段。
 > **A8 铁律（表述已更新）**：展示要求写「摘要行 + 行首 ⚙ 模式段」，并明确要求**整段原样输出 `display.markdown`**、不得按行重建；`display.line` / `text` / HTTP `content[0]` 与气泡卡标题都是同一行，避免纯文本兜底静默丢掉模式信息。
-> **2026-11-21 用户追加（现行硬约束）**：① 摘要行首挂**黑三角 `▶`**（`▶ ⚙ 模式：…`），它就是「点开看明细」的标记；② **禁止用 HTML**——三档 markdown 一律零标签（无折叠标签、无高亮标签），判档与白名单逻辑不动，但 `html-details` 档的载体也改为纯 Markdown 平铺；③ 展开看细节只由**客户端气泡折叠卡**承载：卡片默认收起、标题即该摘要行，展开是统计汇总 + 依据 + 四段平铺；④ `markHitFragments` 的三档高亮统一用 `**「…」**`（`<mark>` 只保留在本机明细页 HTML 里，那不属于聊天回显）。
+> **2026-11-21 用户追加（历史口径；Qoder 真气泡已由 2026-11-28 纠偏覆盖）**：① 摘要行首挂**黑三角 `▶`**（`▶ ⚙ 模式：…`），它就是「点开看明细」的标记；② **禁止用 HTML**——三档 markdown 一律零标签（无折叠标签、无高亮标签），判档与白名单逻辑不动，但 `html-details` 档的载体也改为纯 Markdown 平铺；③ 展开看细节只由**客户端气泡折叠卡**承载：卡片默认收起、标题即该摘要行，展开是统计汇总 + 依据 + 四段平铺；④ `markHitFragments` 的三档高亮统一用 `**「…」**`（`<mark>` 只保留在本机明细页 HTML 里，那不属于聊天回显）。
+
+> **2026-11-28 Qoder 气泡现行口径（覆盖上一段中仅针对真 HTML 气泡的「黑三角 / 零 HTML」要求）**：`bubble-details` 是 Qoder 系与 `X-Memagent-Render: fold` 自证客户端的真 `<details>/<summary>` 档；summary 由 `buildRecallBubbleSummary` 直连本次 `RecallResult` / `RecallHint`，形如 `🧠 Memory ｜ 命中 N 条 (Nt) ｜ 📎 背景 M 条 (Mt) ｜ ⚡ 本次省 Xt（全量约 Yt） ｜ 💰 本次 ¥a（省 ¥b）｜ 今日 N 次 ｜ 全部 N 次`，**不含黑三角 `▶`**。`display.line` 与纯 Markdown 档仍保留各自原有文本前缀，不得把 `▶` 加到气泡 summary。WorkBuddy/CodeBuddy 的 `display.card` 与 `show_widget` 契约不变。
 
 - 服务端下发规则三处叠加：`MCP_INSTRUCTIONS`（initialize 指令，§2 回显强制）、工具 `description`（tools/list）、`recallEchoNote(mode)`（tools/call 结果末块）。
 - `AGENTS.md` / `CLAUDE.md` 是客户端不注入指令时的兜底触发规则。
 - 是否真的检索过，以数据根 `audit.jsonl` 的 `recall` 行为准，不以回显文本为准。
 
+### 0.1 Reflect：与 Recall 的边界（2026-11-29，只读版已实现）
+
+`reflect_memory` 已注册为第 15 个 MCP 工具。R0–R3 实现单轮 Recall → 证据白名单 → 受约束 LLM 综合 → 严格引用/冲突校验 → 真实审计；R6 派生记录持久化/outbox、R11 看板与 Reflect 写回尚未实现，不能把规划描述成已上线能力。
+
+| 维度 | `recall_memory`（现行） | `reflect_memory`（只读版） |
+|---|---|---|
+| 目的 | 找出与问题相关的记忆，注入证据 | 跨多条记忆做有依据的推理、综合与回答 |
+| 模型调用 | 主召回不调用生成式 LLM | 一轮 Recall + 最多两次受约束 LLM 综合调用 |
+| 输入 | 查询词、范围、条数、场景、模式、明细开关 | 自然语言问题、项目、预算、输出长度、结构化 schema、证据开关、只读策略 |
+| 输出 | 命中、项目背景、省量、金额、回显与依据编号 | 综合回答、结论/不确定性、冲突组、`based_on` 证据引用、用量质量与审计 ID |
+| 证据 | 返回被召回的原始层片段 | 只允许引用本轮实际参与综合的白名单证据；引用必须逐条校验 |
+| 副作用 | 写召回审计与统计，不改记忆正文 | 写 Reflect 审计，不覆盖 L0–L6，不生成召回回显卡 |
+| 失败语义 | 参数/权限/预算错误明确拒绝 | 无真实模型返回 `LLM_UNAVAILABLE`，引用校验失败不得伪装成功 |
+
+完整方案中的分层检索、心理模型与观察记录仍属后续规划。当前实现只处理 Recall 原始证据，Reflect 结果属于派生数据，不把 L0 明文发给模型；任何观察/心理模型写回都必须独立显式授权与审计。详细数据模型、输入输出契约、安全与成本上限、原子任务、测试/变异矩阵、评估与回滚方案见 **[Reflect 记忆综合能力实施方案](tasks/REFLECT-MEMORY.md)**。
+
+**2026-11-29 已落地的硬约束**：
+
+- **回显数据全部接真**：所有档位只渲染服务端同一份 `EchoSnapshot`。命中/审计计数是实际值；provider usage 保留 `provider_reported`；字符 token 是 `estimated`；混合汇总标 `mixed` 并保留分项；费用按 usage 质量与单价版本标为 `derived` / `estimated` / `unavailable`；无单价必须 `null`，不得补 ¥0，也不得把 Recall 省量套到 Reflect。
+- **反馈驱动净化、生长与生命周期**：卡片反馈先写不可变、幂等、可撤销事件；显式反馈进入强标签与提案，implicit 只作弱信号，永不改 trust、半衰期、温度或生命周期。R9/R10 已实现净化候选、人工审批、CAS 执行、审计失败回滚与 `stale_pending` 传播函数；真实 Reflection 持久化与异步 outbox 传播尚未接线。
+- 现行 Recall 的 token 仍为字符启发式、金额为按单价估算，不得改称“真实账单”。DSH 插件已移除自行重排摘要与全局最近 payload 兜底，改为消费服务端结构化字段并按 session 隔离。
+
 ### 数量总表
 
 | 维度 | 数 | 明细 |
 |---|---:|---|
-| 判档档位 | **3** | `html-details` / `markdown-full` / `markdown-compact` |
-| 呈现载体 | **5** | 三档 + 本机一次性明细页 HTML（点链接才出现）+ **客户端气泡折叠卡**（WorkBuddy 等富媒体客户端，文本零 HTML，2026-11-12 拍板） |
+| 判档档位 | **4** | `bubble-details` / `html-details`（legacy）/ `markdown-full` / `markdown-compact` |
+| 呈现载体 | **5** | 四档 + 本机一次性明细页 HTML（点链接才出现）+ **客户端气泡折叠卡**（WorkBuddy 等富媒体客户端，文本零 HTML，2026-11-12 拍板） |
 | 传输通道 | **2** | HTTP `127.0.0.1:8204/mcp`、TCP `8202` |
 | HTTP 结果块 | **4 + 1** | `content[0..3]` + `structuredContent`（TCP 只有裸 payload） |
 | 明细固定段 | **4** | 项目背景 / 命中记忆 / Token 用量 / 省钱与费用 |
 | 统计汇总行 | **4** | 命中 / 用量 / 省量 / 累计（`buildRecallStatLines`，数字全部同源） |
-| 摘要行 | **1** | 一整行（约 2 行宽）：`▶`（展开标记）+ `⚙ 模式简称`（`dispatch=null` 时省略） ｜ `🎯 命中 … ｜ 📎 背景 … ｜ ⚡ 省 …t ｜ 💰 ¥…（省 ¥…）｜ 今日 N 次 ｜ 全部 N 次` ｜ 告警短版内联行尾；三档的 `display.markdown` 首行 / `display.line` / 气泡卡标题**同源** |
-| 编号依据 | **N = `hits.length`** | `hits[i] → [i+1]`，1-based；**只在 `detail=true` / `html-details` 的依据段里出现**（compact 档摘要行不含编号）；`hits=0` 时全文无 `[n]`；明细页锚点 `id="hit-n"` |
+| 摘要行 | **1** | 真气泡 summary：`🧠 Memory ｜ 命中 … ｜ 📎 背景 … ｜ ⚡ 本次省 …t（全量约 …t）｜ 💰 本次 ¥…（省 ¥…）｜ 今日 N 次 ｜ 全部 N 次`，**不含 `▶`**，数字直连本次结果；纯 Markdown 档与 `display.line` 保留 `▶ + ⚙ 模式简称` 前缀，告警短版内联行尾 |
+| 编号依据 | **N = `hits.length`** | `hits[i] → [i+1]`，1-based；只在 `detail=true` / `bubble-details` / `html-details` 的依据段里出现（compact 档摘要行不含编号）；`hits=0` 时全文无 `[n]`；明细页锚点 `id="hit-n"` |
 | 明细页区块 | **5** | 状态条 / 统计汇总表 / `[n]` 命中卡 / 三段折叠（背景·用量·费用）/ 页脚 |
 | `display` 字段 | **6** | `line` / `money` / `rollup` / `markdown` / `mode` / `detail_url` |
 | 工具入参 | **8** | `query`(必填) / `project_id` / `top_k` / `scene` / `mode` / `detail` / `scope` / `session_id` |
@@ -73,7 +97,7 @@ scope: recall_memory 回显 / 三档判档 / 四段模板 / 明细页 / Agent �
             ├─ 内核召回 → RecallResult（hits/background/savings/budget/scanned_memories…）
             ├─ 读单价 + recall 审计 rollup → buildRecallHint → line / shortLine / money
             └─ recallDisplayMode(client, detail)
-                 ├─ client 首段 ∈ 白名单 ─────────────→ html-details   （优先级最高）
+                 ├─ fold 头或 client 首段 ∈ 白名单 ───→ bubble-details（优先级最高）
                  ├─ 其余 + detail=true ───────────────→ markdown-full
                  └─ 其余 + detail 缺省/false ─────────→ markdown-compact
                         ├─ HTTP（有 tickets+base）→ 签发票据，附 detail_url 链接
@@ -85,7 +109,7 @@ scope: recall_memory 回显 / 三档判档 / 四段模板 / 明细页 / Agent �
 
 三条容易踩空的口径：
 
-1. **白名单优先于 `detail=true`**：Qoder 系客户端即使显式要明细，仍走 `html-details` 档；但 2026-11-21 起该档载体也是零 HTML 的纯 Markdown 平铺（判档不变、标签不再输出）。
+1. **fold 自证头 / 白名单优先于 `detail=true`**：Qoder 系及声明 `X-Memagent-Render: fold` 的客户端即使显式要明细，仍走 `bubble-details` 真 HTML 折叠档；`html-details` 仅为 legacy，新客户端不再命中。
 2. **TCP 8202 恒为 `markdown-compact` 且无链接**：`mcp.ts:189` 不传 `client` 也不传 `detail` opts，因此永远走不到 `detailUrl` 分支。
 3. **`scope=session` 不改判档**，只改命中来源：按 `session_id` 精确过滤 + `created_at` 倒序、不走语义检索、不注入项目背景、不填 `matched_terms`、`hit.score=0`（「未计算相关度」的诚实值）。
 
@@ -104,15 +128,15 @@ scope: recall_memory 回显 / 三档判档 / 四段模板 / 明细页 / Agent �
 | 整数格式 | `fmtInt` 千分位 |
 | 警告行 | `evidence_thin` → `⚠ 证据不足：未命中权威来源，建议事实优先重试`；`budget.status=fused` → `⚠ 预算熔断：已裁剪 Nt`；今日有旧账 → `⚠ 今日含 N 次旧记录（…）` |
 
-## 3. 三档 + 明细页的精确格式模板
+## 3. 四档 + 明细页的精确格式模板
 
-### 3.1 `display.line` — 三档共有，单行，也是 HTTP `content[0]`
+### 3.1 `display.line` — 四档共有的纯文本兜底，单行，也是 HTTP `content[0]`
 
 ```
 ▶ ⚙ {模式简称} ｜ {hitPart} ｜ 📎 背景 {N} 条 ({N}t) ｜ ⚡ 省 {N}t ｜ {moneyPart=💰 ¥…（省 ¥…）｜ 今日 N 次 ｜ 全部 N 次} ｜ {shortWarnings…}
 ```
 - 各段用 ` ｜ ` 连接成**一行**；**`⚙ 模式` 段在行首**（`dispatch=null` 时整段省略），告警（`⚠ …`）内联在**行尾**；仍不含 `\n`。
-- 这一行就是气泡折叠卡的标题、也是 HTTP `content[0]`，三处同源（`hint.line`）。
+- 这一行是 HTTP `content[0]` 与纯文本兜底（`hint.line`）；Qoder 真气泡标题改由 `buildRecallBubbleSummary` 独立生成，**不再与 `display.line` 同源**。
 - `hitPart`：有命中 = `命中 {N} 条 ({payload}t)`；无命中 = `未命中（扫描 {N} 条，未注入命中内容）`。
 - `moneyPart`（已设单价）：`💰 本次 ¥x（省 ¥y） ｜ 今日 N 次 ¥x（省 ¥y） ｜ 全部 N 次 ¥x（省 ¥y）`。
 - `moneyPart`（未设单价）：`💰 金额未开：未设置单价（可在全局参数页设置）`（**不含 `¥`**，compact 档有「无 ¥」断言）。
@@ -121,48 +145,43 @@ scope: recall_memory 回显 / 三档判档 / 四段模板 / 明细页 / Agent �
 
 2026-11-21 起 `shortLine === line`（单行摘要），字段保留只为兼容旧调用方；不再有两行/多行形态，也不再有独立的兜底排版。
 
-### 3.3 ① `html-details`（白名单客户端）
+### 3.3 ① `bubble-details`（Qoder / fold 自证客户端）
 
+```html
+<details>
+<summary>🧠 Memory ｜ 命中 N 条 (Nt) ｜ 📎 背景 M 条 (Mt) ｜ ⚡ 本次省 Xt（全量约 Yt） ｜ 💰 本次 ¥a（省 ¥b） ｜ 今日 N 次 ｜ 全部 N 次 ｜ ⚠ …</summary>
+
+<strong>📊 本次召回统计汇总</strong>
+
+<ul>
+<li>命中：{N} 条（{payload}t） · 背景 {M} 条（{bgt}t） · 扫描 {S} 条</li>
+<li>用量：本次注入 {inj}t / 全量基线 {corp}t · 预算 {status}（软 1500 / 警 2000 / 硬 3000t）</li>
+<li>省量：{saved}t（{pct}） · 估算 ¥x（省 ¥y）</li>
+<li>累计：今日 N 次（¥a） · 全部 N 次（¥b）</li>
+</ul>
+
+<strong>🎯 本次用上的依据</strong>
+
+<ul>
+<li>[1] {正文}（L1·hot · 0.30 ▮▮▮▯▯） 🎯 命中「词」</li>
+<li>[2] …</li>
+</ul>
+
+<details><summary>📎 项目背景 M 条 (Mt)</summary>…</details>
+<details><summary>💠 命中记忆 N 条 (Nt)</summary>…</details>
+<details><summary>⚡ Token 用量（本次注入 Xt）</summary>…</details>
+<details><summary>💰 省钱与费用（本次省 Xt）</summary>…</details>
+</details>
 ```
-**▶ ⚙ 模式简称 ｜ 🎯 命中 N 条 (Nt) ｜ 📎 背景 N 条 (Nt) ｜ ⚡ 省 …t ｜ 💰 ¥…（省 ¥…）｜ 今日 N 次 ｜ 全部 N 次**
+- summary 由 `buildRecallBubbleSummary(result, hint, unitPriceCnyPerMTok)` 生成：命中/背景/省量取 `result`，金额取 `hint.money`，今日/全部次数取 `hint.rollup`，告警取 `recallWarnings()`；**不含 `▶`**，也不复用带三角的 `display.line`。
+- **默认收起**；点开一次即见「统计汇总 + `[n]` 依据 + 四段」，四段为可再次收起的二级 `<details>`。
+- Qoder 的 `display.card` 为 `null`，不调用 `show_widget`；服务端直接下发真 `<details>/<summary>` Markdown。
+- 正文插入 HTML 前统一转义 `& < >`，记忆正文不能注入标签；告警段仅在 `echo.warnings` 非空时生成。
+- 未设单价时 summary 显示「💰 金额未开：未设置单价」，不编造 `¥`；零命中时显示真实扫描数与「未注入命中内容」。
 
-**📊 本次召回统计汇总**
+#### 3.3.1 `html-details`（legacy）
 
-- 命中：{N} 条（{payload}t） · 背景 {M} 条（{bgt}t） · 扫描 {S} 条
-- 用量：本次注入 {inj}t / 全量基线 {corp}t · 预算 {status}（软 1500 / 警 2000 / 硬 3000t）
-- 省量：{saved}t（{pct}） · 估算 ¥x（省 ¥y）
-- 累计：今日 N 次（¥a） · 全部 N 次（¥b）
-
-**🎯 本次用上的依据**
-
-- [1] {正文含 <mark>…</mark>}（L1·hot · 0.30 ▮▮▮▯▯） 🎯 命中「词」
-- [2] …
-
-**📎 项目背景 M 条 (bgt)**
-
-- [category] {正文}
-
-**💠 命中记忆 N 条 (payloadt)｜ 黄色 = …**
-
-- [L1/hot] …（相关度 0.30） 🎯 命中「词」
-
-**⚡ Token 用量（本次注入 Xt）** …
-
-**💰 省钱与费用（本次省 Xt）** …
-
-**⚠ 状态 K 项**
-
-- ⚠ 证据不足：…
-
-```
-- 首行 = **那一行摘要本身**（`hint.line`，`mdInline(..., 2000)`）：行首 `⚙ 模式：…`，接着 `💠 Memory ｜ 🎯 命中 … ｜ 📎 背景 … ｜ ⚡ … ｜ 💰 …`，告警内联行尾。
-  （2026-11-21 起 `buildRecallFoldSummary` 与「▶ 展开本次召回汇总」短句**已删除**，防止旧格式复活。）
-- **气泡卡默认收起**；点开一次即见「统计汇总 + `[n]` 依据 + 四段」，四段为加粗标题**平铺**；服务端文本零 HTML 标签。
-- 依据行 = `buildRecallCitationLines`：`[i+1] 正文（layer·decay · score ▮▮▮▯▯） 🎯 命中「词」`；无字面重合时改后缀「· 无字面重合，仅按相关度参考」，**不写空 🎯**。
-- 正文 `clip = mdInline`：压缩空白 → 截断 **120 字**加 `…` → 转义 `& < >`；高亮 `<mark>`。
-- 告警段**只在 `echo.warnings` 非空时生成**（`evidence_thin` / `budget=fused` / 今日旧账），正常轮次不出现。
-- 客户端不渲染 HTML 时按服务端指示退回单独一行 `display.line`（A8 起该行末尾带 `⚙ 模式` 段，不丢模式信息）。
-- **A8（2026-11-21 已统一）**：`⚙ 模式` 不再是独立一行，而是**摘要行首**（前面再加黑三角 ▶）；三档 + 气泡卡标题 + `display.line` 全部同源，不再有位置偏差。
+旧纯 Markdown 明细档仅保留给既有调用方；新客户端不再命中。它仍是零 HTML 标签的 `markdown-full` 同族排版，summary/首行沿用 `display.line` 的 `▶ + ⚙ 模式简称` 前缀，不得误套到 Qoder 真气泡上。
 
 ### 3.4 ② `markdown-full`（`detail=true`，零 HTML 标签）
 
@@ -181,7 +200,7 @@ scope: recall_memory 回显 / 三档判档 / 四段模板 / 明细页 / Agent �
 
 **💠 命中记忆 N 条 (Xt)** … **⚡ Token 用量 …** … **💰 省钱与费用 …**
 ```
-- 摘要**一行**，与 compact / html 档**逐字相同**（`hint.line`），只是不使用气泡卡标题以外的折叠容器；三档零 HTML 标签。
+- 摘要**一行**，与 compact / legacy html 档**逐字相同**（`hint.line`）；这三档零 HTML 标签，`bubble-details` 使用独立真气泡 summary，不适用本句。
 - 摘要与正文之间必须空行（单换行会被客户端合并成一段）。
 - 摘要后紧跟「统计汇总 + `[n]` 依据」，再是四段明细改成的**加粗小节**（不再折叠）。
 - `clip = plainClip`（压缩空白 + 120 字截断，**不转义**）；命中片段用 `**「…」**`，读法说明为 `｜ 加粗「」= 与本次提问重合的片段；🎯 = 命中的词`。
@@ -196,7 +215,7 @@ scope: recall_memory 回显 / 三档判档 / 四段模板 / 明细页 / Agent �
 ```
 
 - **为什么删掉链接行与提示行**：用户给的目标截图只有摘要那一行，明确「这显示这些就可以了，然后增加黑三角可以展开看细节就OK了，禁止用HTML」；旧实现多出的「▶ 展开本次召回明细」链接行与「📌 链接点不开时…」提示行属于未按要求实现，连续两轮被用户指出「不管用」。现在展开**只靠行首 ▶ + 客户端气泡折叠卡**，`detail_url` 仍下发在 payload 里给需要的客户端，但不写进 `display.markdown`。
-- **compact 档摘要行不含 `[n]` 编号**：编号只在 `detail=true` / `html-details` 的「🎯 本次用上的依据」段里出现；正文需要编号引用时让用户说「看明细」再取明细档，**不得凭空编号**。
+- **compact 档摘要行不含 `[n]` 编号**：编号只在 `detail=true` / `bubble-details` / legacy `html-details` 的「🎯 本次用上的依据」段里出现；正文需要编号引用时让用户说「看明细」再取明细档，**不得凭空编号**。
 - `display.money === null` 时该段为「金额未开：未设置单价（可在全局参数页设置）」，**不出现 `¥`**。
 - **无票据（TCP 8202）输出完全相同**：`buildRecallCompactMarkdown()` 忽略 `detailUrl`，有无票据都只输出这一行。
 - 硬约束：不得自行补第二行、不得编造明细页链接、不得替用户预先展开、不得因「更完整」自动置 `detail=true`；输出文本必须与 `display.markdown` 逐字一致。
@@ -218,7 +237,7 @@ scope: recall_memory 回显 / 三档判档 / 四段模板 / 明细页 / Agent �
 
 > 数字口径：页面与聊天摘要**同一次 recall 的真实账本计算**，未重算、未估算；金额仍标「非厂商账单」。
 
-## 4. 四段明细固定模板（`buildRecallSections`，三处共用一份数据）
+## 4. 四段明细固定模板（`buildRecallSections`，四处共用一份数据）
 
 | 段 | 标题 | 行格式 |
 |---|---|---|
@@ -227,10 +246,10 @@ scope: recall_memory 回显 / 三档判档 / 四段模板 / 明细页 / Agent �
 | 3 Token 用量 | `⚡ Token 用量（本次注入 {N}t）` | 固定 4 行：本次注入 / 全量基线 / 预算裁剪（含 soft·warn·hard）/ 扫描记忆 |
 | 4 省钱与费用 | `💰 省钱与费用（本次省 {N}t）` | 未设单价 3 行；已设单价 5 行（本次 / 今日 / 全部 / 单价 / 金额口径）；有今日旧账再加 1 行 |
 
-**共用出口**：`buildRecallMarkdown`（HTML 档 + Markdown 档）、`buildRecallDetailPage`（明细页）都调
+**共用出口**：`buildRecallBubbleMarkdown`（真气泡）、`buildRecallMarkdown`（legacy HTML + Markdown）、`buildRecallDetailPage`（明细页）都调
 `buildRecallSections`，只是传入不同 `clip` 与 `hitStyle.markup` → 数字不会分叉。
 批次 RAG 起再分两层：① 摘要/统计汇总/编号依据由 `buildRecallEchoSummary` + `buildRecallStatLines` +
-`buildRecallCitationLines`（经 `buildRecallEchoBody` 组装）统一产出，三档与明细页共用；
+`buildRecallCitationLines`（经 `buildRecallEchoBody` 组装）统一产出，各档与明细页共用；
 ② 明细页的第 2 段（命中记忆）**正文被编号卡替代**，只借用它的 `title`（数字同源），其余三段原样折叠。
 
 ## 5. 命中片段高亮（批次59 方案 C）三件套
@@ -258,15 +277,15 @@ scope: recall_memory 回显 / 三档判档 / 四段模板 / 明细页 / Agent �
 | `content[3]` | `recallEchoNote(displayMode)` | 按档不同的展示要求 + `RECALL_SOURCE_BOUNDARY` |
 | — | `structuredContent` = `payload` | 标准 MCP 结构化结果 |
 
-`recallEchoNote` 三份文案分别要求：三档**零 HTML 标签**；html-details 档是摘要行（行首 `▶ ⚙ 模式` + `💠 Memory ｜ 🎯 命中 … ｜ 📎 背景 …`）+ 统计汇总 + 依据 + 四段平铺，折叠交给气泡卡；不能承载气泡卡则退回 `display.line`（该行同样以 ▶ 开头）；
+`recallEchoNote` 四份文案分别要求：`bubble-details` 原样保留服务端下发的真 `<details>/<summary>`，summary 不含 ▶、数字直连本次召回，禁止转义/代码围栏/调用 `show_widget`；legacy `html-details`、`markdown-full`、`markdown-compact` 三档**零 HTML 标签**。
 `markdown-full` 档整段输出一行摘要 + 统计汇总 + `[n]` 依据 + 四段加粗小节、不添加 HTML 标签；
 compact 档整段**只输出一整行摘要**、没有链接行与提示语、禁止预展开（2026-11-21 用户定稿）。
-**A8 三档共用一条铁律**：不得按「摘要行」的行数自行重建 `display.markdown`，行首 `⚙ 模式` 段必须随整段原样输出、不得省略。
-三档共用同一条 `[n]` 就地引用要求（HTML / full 对应「🎯 本次用上的依据」段；**compact 档摘要行不含编号**，要编号引用只能 `detail=true`；编号不得编造、`hits=0` 不标注）。
+**A8 纯 Markdown 三档共用一条铁律**：不得按「摘要行」的行数自行重建 `display.markdown`，行首 `⚙ 模式` 段必须随整段原样输出、不得省略；真气泡不得添加 ▶ 或改写 summary 数字。
+四档共用同一条 `[n]` 就地引用要求（bubble / legacy html / full 对应「🎯 本次用上的依据」段；**compact 档摘要行不含编号**，要编号引用只能 `detail=true`；编号不得编造、`hits=0` 不标注）。
 末块统一附 `RECALL_SOURCE_BOUNDARY`：`hits=0` 须如实说「未检索到相关记忆」、事实优先采信命中记忆、工具不可用不得假装检索过。
 
 `payload.display` 字段：`line: string`、`money: RecallMoney | null`、`rollup: RecallRollup`、
-`markdown: string`、`mode: 'html-details' | 'markdown-full' | 'markdown-compact'`、`detail_url: string | null`。
+`markdown: string`、`mode: 'bubble-details' | 'html-details' | 'markdown-full' | 'markdown-compact'`、`detail_url: string | null`。
 
 **TCP 8202**：`ok(req.id, out.payload)` 直接回裸 payload，没有 4 块结构、没有展示要求块、没有明细页票据 →
 恒 `markdown-compact` + `detail_url = null`，聊天侧由 Agent 按文字指引自行处理。
@@ -275,8 +294,8 @@ compact 档整段**只输出一整行摘要**、没有链接行与提示语、�
 
 | 传输 | 客户端 | `detail` | `mode` | `detail_url` | 聊天侧呈现 |
 |---|---|---|---|---|---|
-| HTTP 8204 | 白名单（Qoder 系 + `qoder-*` 派生名 + `MEMAGENT_HTML_DETAILS_CLIENTS`） | 任意 | `html-details` | `null` | `<details>`（summary = 一行摘要，行首 `⚙ 模式`），点开是统计汇总 + `[n]` 依据（默认可见）+ 四段加粗标题平铺 |
-| HTTP 8204 | 任意客户端且带 `X-Memagent-Render: fold` | 任意 | `html-details` | `null` | 同上——**能力自证通道**（T8），不必等实测白名单 |
+| HTTP 8204 | 白名单（Qoder 系 + `qoder-*` 派生名 + `MEMAGENT_HTML_DETAILS_CLIENTS`） | 任意 | `bubble-details` | `null` | 真 `<details>`（summary = `🧠 Memory ｜ 命中 …`，**不含 ▶**，数字直连本次结果），点开是统计汇总 + `[n]` 依据 + 四段二级折叠 |
+| HTTP 8204 | 任意客户端且带 `X-Memagent-Render: fold` | 任意 | `bubble-details` | `null` | 同上——**能力自证通道**（T8），不必等实测白名单；渲染不了折叠的客户端不要声明 |
 | HTTP 8204 | 其余 | `true` | `markdown-full` | `null` | 一行摘要 + 统计汇总四行 + `[n]` 依据 + 四段加粗小节（纯 Markdown） |
 | HTTP 8204 | 其余 | 缺省/false | `markdown-compact` | 有（30 分钟，仅在 payload 的 detail_url 字段） | **仅一整行摘要**（**不含 `[n]`、无链接行、无提示语**） |
 | TCP 8202 | 无 client | 任意 | `markdown-compact` | `null` | **仅一整行摘要**（与 HTTP 档逐字相同；`detail=true` 时升 `markdown-full`）；裸 TCP 无 HTTP 头，能力声明通道不适用 |
@@ -367,16 +386,16 @@ DSH 的 `MarkdownText` 把原始 HTML 当字符串转义（`case"html": return o
 2. 不得自行补写命中条目 / 项目背景 / Token / 费用明细；明细只能来自本次或下一次工具返回。
 2.5 **`[n]` 引用必须可核对**：正文采用某条命中记忆作事实依据时就地标注 `[n]`，编号必须存在于本次「🎯 本次用上的依据」段（HTML / full 档）；**compact 档摘要行不含编号**，要编号引用只能 `detail=true`；**不得编造编号**；`hits=0` 时不得标注；`scope=session` 的命中不得说成「语义相关命中」。
 3. 不得预先展开：不得因为「更完整」自动置 `detail=true`；只有用户在聊天里明确要明细才用**同一 query** 再调一次。
-4. 不得编造链接 URL 或明细行，不得添加 HTML 标签；compact 档只输出摘要那一行。
+4. 不得编造链接 URL 或明细行；纯 Markdown 档不得添加 HTML 标签，compact 档只输出摘要那一行；`bubble-details` 必须原样保留服务端下发的 `<details>/<summary>`，不得添加 ▶ 或改写 summary 数字。
 5. `hits=0` 如实说「未检索到相关记忆」；工具不可用 / 网络失败 / 桌面端未启动不得假装检索过。
 6. 不得向用户展示 MCP 令牌；`mint_token` 明文令牌只原样转交一次。
-7. **所有档位禁用 HTML 标签**（2026-11-21 用户拍板）：三档回显文本一律零标签（折叠/高亮都不用 HTML）；富媒体宿主**卡片即回显**（默认收起、标题 2 行、无大黑三角 ▶、小箭头展开），折叠卡独占回显区、文本摘要行不再输出；服务端不因此改判档、不加白名单。
-8. **（A8 / 2026-11-21）不得按「摘要行」自行重建回显**：摘要是**一整行**，`▶ ⚙ 模式简称` 在行首，是 `display.markdown` 的固定组成部分，必须随整段原样输出；纯文本兜底改输出 `display.line` 时同样不得丢掉行首的 ▶ 与模式简称段。
+7. **仅 `bubble-details` 使用真 HTML 折叠标签**；其余三档回显文本零标签。富媒体宿主**卡片即回显**（默认收起、标题 2 行、无大黑三角 ▶、小箭头展开），折叠卡独占回显区、文本摘要行不再输出；服务端不因此改判档、不加白名单。
+8. **（A8 / 2026-11-21）不得按「摘要行」自行重建回显**：纯 Markdown 档的 `▶ ⚙ 模式简称` 在行首，必须随整段原样输出；`display.line` 兜底也不得丢 ▶ 与模式段。`bubble-details` 的 summary 由服务端生成，**不含 ▶**，不得自行添加或重写其中数字。
 
 ## 9. 复核命令
 
 ```bash
-npx vitest run src/core/memagent/__tests__/recallInsight.test.ts   # 三档/四段/明细页模板
+npx vitest run src/core/memagent/__tests__/recallInsight.test.ts   # 四档/四段/明细页模板
 npx vitest run src/core/memagent/__tests__/hitHighlight.test.ts     # 命中片段纯函数
 npx vitest run src/core/memagent/__tests__/mcpHttp.test.ts          # 四块 content + 判档 + 明细页路由
 npm run test:gate                                                  # 全量回归
@@ -388,7 +407,7 @@ npm run code:index:check                                           # 索引一�
 | 位置 | 措辞 | 实际 |
 |---|---|---|
 | `recallDetailTickets.ts` / §3.6 | 「一次性访问票据」 | `take()` 只读不删，30 分钟内同一 id 可重复打开；真正的一次性是「随机不可枚举 + 短期有效 + 不落盘」 |
-| `mcpRecall.ts:255` | 「`detail=true` 要四段明细」 | 白名单客户端优先判 `html-details`，`detail=true` 在那一档不生效 |
+| `mcpRecall.ts` `recallDisplayMode()` | 「`detail=true` 要四段明细」 | 白名单客户端优先判 `bubble-details`，`detail=true` 在那一档不生效（气泡默认已含可展开明细） |
 | `AGENTS.md` §1.1 ③ | 「明细链接已过期时置 `detail=true`」 | 这是**回退操作指引**，不是服务端自动降级；服务端不会因票据过期改档 |
 | §3.5 compact 首行 | 「依据 [1][2][3]」 | 只覆盖**前 3 条命中**（每条一个代表词）；第 4 条及以后在 compact 档没有编号，正文也就不能引用，须走 `detail=true` / 明细页 |
 | 明细页「这条有用 / 没用」 | footer 写「不会自动生效」 | 页面无 MCP 令牌，只生成一行可粘贴的 `feedback(...)` 指令文本并尝试复制；**必须由用户在聊天里让 Agent 执行**才进账本 |
@@ -396,6 +415,7 @@ npm run code:index:check                                           # 索引一�
 | A6 之前 §3 的「两行摘要」模板 | 只有 headline + stats | A6 起还有第三行 `⚙ 模式`；A8 已把三档模板、档位矩阵、展示要求与 `display.line` 全部同步（会话视图 `dispatch=null` 时仍为两行） |
 | **2026-11-21 按用户截图重设计（现行）** | 摘要**一整行**：行首 `⚙ 模式` → `💠 Memory ｜ 🎯 命中 … ｜ 📎 背景 … ｜ ⚡ … ｜ 💰 本次 …（省 …） ｜ 今日 … ｜ 全部 …` → 告警内联行尾；四段改加粗标题平铺（不再二级 `<details>`）；compact 档不再带 `[n]` | 源码 `buildRecallHint` / `buildRecallMarkdown` / `buildRecallCompactMarkdown` / `recallEchoNote` 与 `mcpSchema` 三处指令已同步；`buildRecallFoldSummary`（旧「▶ 展开本次召回汇总」）已删；`check-no-demo` 的 C02 判据同时解除对 `💰 本次 ` 的拦截（用户明确要求这三段金额回到摘要行） |
 | **2026-11-21 追加（用户「黑三角 + 禁止 HTML」）** | 摘要行首挂黑三角 ▶（即展开标记）；三档 markdown 一律零标签，`html-details` 虽保留判档名但载体改纯 Markdown 平铺；高亮统一 `**「…」**`（`<mark>` 只留本机明细页） | `buildRecallHint` / `buildRecallMarkdown` / `recallEchoNote` / `mcpSchema` 三处指令均已同步；`mdInline` 已删除；测试批量改断言并保留反向锁 |
+| **2026-11-28 Qoder 气泡纠偏（现行）** | Qoder 系直接收 `bubble-details` 真 `<details>/<summary>`；summary 以 `🧠 Memory` 开头、**不含 ▶**，命中/背景/省量/金额/次数直连本次 `RecallResult` / `RecallHint`；旧 `html-details` 仅 legacy | `buildRecallBubbleSummary` + `recallDisplayMode` + 三处指令/契约同步；`recallInsight.test.ts` 与 `mcpHttp.test.ts` 锁死无三角和真实数据 |
 | **2026-11-21 三次纠偏（红框位置，现行）** | 富媒体宿主「**卡片即回显**」：折叠卡独占回答末尾的召回回显区（红框处），那行 `▶ ⚙ …` 文本摘要不再输出——**文本行与卡片二选一、绝不并存**；卡片标题压 2 行、去掉大黑三角 ▶、改小箭头 ▸/▾ 展开；展开含汇总 + 依据 + 背景/命中/token/费用 | `recallEchoNote` 三档 + `MCP_INSTRUCTIONS` §2 + `recall_memory` description/detail 参数 + §7.1 规格同步；`mcpHttp.test.ts` C3/C4 反向断言锁死新口径；无卡片能力的宿主仍回退纯文本摘要行 |
 | **2026-11-21 命中图标（现行）** | 摘要行/卡片标题的统计项：`命中 N 条` 前加 **🎯**、背景项保持 **📎**（二者一一对应；零命中不标 🎯，仍写「未命中」）。注意与依据段「🎯 命中「词」」高亮的 🎯 是两个不同位置——前者是统计图标、后者是命中词标记 | `buildRecallHint.hitPart` 是真源，自动同步三档 markdown / display.line / 卡片标题；`recallEchoNote` summaryShape + 卡片标题文案 + `MCP_INSTRUCTIONS` §2 + description 同步；`recallInsight.test.ts` 把「无命中词不写 🎯」的断言精确化为不含 `🎯 命中「` |
 

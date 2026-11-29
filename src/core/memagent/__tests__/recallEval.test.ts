@@ -175,4 +175,21 @@ describe('M2 端到端：权重改好 → suggest；纯函数不改账（M2-6）
     expect(built.samples).toHaveLength(1);
     expect(built.samples[0].rows).toHaveLength(2);
   });
+
+  it('R8：新 implicit 事件只进 weakLabels，不进入主 NDCG 强标签', () => {
+    const recall: AuditRecord = { request_id: 'r1', action: 'recall', ts: 1, detail: { mems_detail: rows } };
+    const event: AuditRecord = {
+      request_id: 'evt1', action: 'reflection_feedback', ts: 2,
+      detail: { event: {
+        event_id: 'evt1', recall_id: 'r1', reflection_id: null, evidence_ref: null, mem_id: 'B',
+        target_version: 1, target_content_hash: 'h', verdict: 'confirm', signal: 'implicit', actor: 'u1',
+        source: 'recall_card', idempotency_key: 'k', supersedes_event_id: null,
+        policy_version: 'reflection-feedback-v1', created_at: 2,
+      } },
+    };
+    const built = samplesFromAudits([recall], [event]);
+    expect(built.samples[0].labels).toEqual({});
+    expect(built.samples[0].weakLabels).toEqual({ B: 1 });
+    expect(evaluateRecallWeights({ samples: built.samples, wFrom, wTo, minSamples: 1 }).samples).toBe(0);
+  });
 });

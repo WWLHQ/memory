@@ -6,7 +6,7 @@
 // 未拨测的按列表顺序排后；逐个试，首个成功即用，失败回退下一个；全部不可用 → 抛错由内核记 refine_error 诚实回退。
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { Category, LlmProvider, ModelInfo } from '../core/memagent/types.ts';
+import type { Category, LlmCallResponse, LlmProvider, ModelInfo } from '../core/memagent/types.ts';
 import { classifiedPath } from '../shared/dataLayout.ts';
 import { layerBand, layerSpecOf, type RefineLayer } from '../core/memagent/layerRules.ts';
 // 单条引擎预算的单一真源在批次39 的队列模块（core → electron 依赖方向不变），避免两处各写一个 3
@@ -252,20 +252,30 @@ function safeErrorText(engine: string, status: number, bodyText: string): string
 interface ChatUsage {
   /** 上游返回的真实用量；null = 响应未带 usage（如实未知，不按字符数估算） */
   tokens: number | null;
+  prompt_tokens?: number;
+  completion_tokens?: number;
 }
 
 /** OpenAI 兼容 usage 解析：优先 total_tokens，其次 prompt+completion；其余一律 null */
-function parseUsage(raw: unknown): number | null {
+function parseUsage(raw: unknown): ChatUsage {
   const u = (raw && typeof raw === 'object' ? raw : null) as Record<string, unknown> | null;
-  if (!u) return null;
+  if (!u) return { tokens: null };
   const total = u.total_tokens;
-  if (typeof total === 'number' && Number.isFinite(total) && total >= 0) return total;
+  if (typeof total === 'number' && Number.isFinite(total) && total >= 0) {
+    const prompt = u.prompt_tokens;
+    const completion = u.completion_tokens;
+    return {
+      tokens: total,
+      ...(typeof prompt === 'number' && Number.isFinite(prompt) && prompt >= 0 ? { prompt_tokens: prompt } : {}),
+      ...(typeof completion === 'number' && Number.isFinite(completion) && completion >= 0 ? { completion_tokens: completion } : {}),
+    };
+  }
   const prompt = u.prompt_tokens;
   const completion = u.completion_tokens;
   if (typeof prompt === 'number' && Number.isFinite(prompt) && typeof completion === 'number' && Number.isFinite(completion)) {
-    return prompt + completion;
+    return { tokens: prompt + completion, prompt_tokens: prompt, completion_tokens: completion };
   }
-  return null;
+  return { tokens: null };
 }
 
 async function chat(
@@ -292,7 +302,7 @@ async function chat(
   const data = (await res.json()) as { choices?: { message?: { content?: unknown } }[]; usage?: unknown };
   const text = data.choices?.[0]?.message?.content;
   if (typeof text !== 'string' || !text.trim()) throw new Error(`${eng.name} 返回空内容`);
-  return { text: text.trim(), usage: { tokens: parseUsage(data.usage) } };
+  return { text: text.trim(), usage: parseUsage(data.usage) };
 }
 
 // ── 路由 Provider（注入内核的 LlmProvider 实现）───────────────────────────────
@@ -382,14 +392,14 @@ export class LlmGatewayProvider implements LlmProvider {
     return out;
   }
 
-  private async race(prompt: string): Promise<{ text: string; engine: string; tokens: number | null }> {
+  private async race(prompt: string): Promise<{ text: string; engine: string; usage: ChatUsage }> {
     const all = this.callOrder();
     const order = all.slice(0, this.maxEnginesPerCall);
     const failures: string[] = [];
     for (const eng of order) {
       try {
         const r = await chat(eng, this.keys[eng.id] ?? '', prompt, this.fetchImpl);
-        return { text: r.text, engine: eng.name, tokens: r.usage.tokens };
+        return { text: r.text, engine: eng.name, usage: r.usage };
       } catch (e) {
         failures.push(String((e as Error)?.message ?? e));
       }
@@ -408,8 +418,8 @@ export class LlmGatewayProvider implements LlmProvider {
       const r = await this.race(prompt);
       // 精炼调用的真实 usage 计入本次写入（cost = tokens × 单价，见 agent.write）
       this.usageAcc.calls += 1;
-      if (r.tokens === null) this.usageAcc.unknown = true;
-      else this.usageAcc.tokens += r.tokens;
+      if (r.usage.tokens === null) this.usageAcc.unknown = true;
+      else this.usageAcc.tokens += r.usage.tokens;
       return r.text;
     } catch (e) {
       throw new Error(`LLM 精炼失败（${layer}，request_id=${ctx.request_id}）：${String((e as Error)?.message ?? e)}`);
@@ -417,11 +427,22 @@ export class LlmGatewayProvider implements LlmProvider {
   }
 
   /** 通用调用（judge/rerank 等用途）：同一套延时优先 + 逐个回退 */
-  async call(model: string, prompt: string, _ctx: { request_id: string; usage: string }): Promise<{ text: string; tokens: number }> {
+  async call(model: string, prompt: string, _ctx: { request_id: string; usage: string }): Promise<LlmCallResponse> {
     void model;
     const r = await this.race(prompt);
-    // 批次48 A24：只回上游真实 usage；未返回 usage → 0（调用方不得当作精确计费）
-    return { text: r.text, tokens: r.tokens ?? 0 };
+    return {
+      text: r.text,
+      tokens: r.usage.tokens ?? 0,
+      source: 'llm_gateway',
+      fallback: false,
+      ...(r.usage.tokens === null ? {} : {
+        usage: {
+          total_tokens: r.usage.tokens,
+          ...(r.usage.prompt_tokens === undefined ? {} : { prompt_tokens: r.usage.prompt_tokens }),
+          ...(r.usage.completion_tokens === undefined ? {} : { completion_tokens: r.usage.completion_tokens }),
+        },
+      }),
+    };
   }
 }
 

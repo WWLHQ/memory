@@ -9,6 +9,10 @@ import { displayTerms, pickHitSpans } from './hitHighlight.ts';
 import { RECALL_MODE_SPECS } from './recallModes.ts';
 // REQ-014 / T2：「以最新为准」标注文案的唯一真源（回显/明细页共用，各写一份必然漂移）
 import { supersedeNote } from './recallSupersede.ts';
+import {
+  actualFact, derivedFact, estimatedFact, hashEchoSnapshot, unavailableFact,
+  type EchoFact,
+} from './echoFacts.ts';
 
 /**
  * 本地预算单位 t 的确定性换算：全链路同源 —— 召回硬熔断裁剪（agent.ts）、背景选入、
@@ -112,16 +116,47 @@ export interface RecallRollup {
   today_saved_tokens: number;
   /** 旧版审计无省量字段：payload 计入用量，但不参与省量/省额（诚实标注） */
   today_legacy_calls: number;
+  /** 旧版审计连 payload_tokens 都没有：累计用量不可核算，不能按 0 补数 */
+  today_unknown_usage_calls?: number;
   all_calls: number;
   all_injected_tokens: number;
   all_saved_tokens: number;
   all_legacy_calls: number;
+  all_unknown_usage_calls?: number;
+}
+
+export interface RecallEchoSnapshot {
+  schema: 'memagent.recall.echo.v1';
+  request_id: string;
+  observed_at: number;
+  snapshot_hash: string;
+  hit_count: EchoFact<number>;
+  background_count: EchoFact<number>;
+  scanned_memories: EchoFact<number>;
+  payload_tokens: EchoFact<number>;
+  background_tokens: EchoFact<number>;
+  injected_tokens: EchoFact<number>;
+  corpus_tokens: EchoFact<number>;
+  saved_tokens: EchoFact<number>;
+  budget_trimmed_tokens: EchoFact<number>;
+  today_calls: EchoFact<number>;
+  all_calls: EchoFact<number>;
+  today_saved_tokens: EchoFact<number>;
+  all_saved_tokens: EchoFact<number>;
+  cost: {
+    currency: 'CNY';
+    unit_price_cny_per_mtok: EchoFact<number>;
+    this_call_cny: EchoFact<number>;
+    saved_cny: EchoFact<number>;
+    today_cny: EchoFact<number>;
+    all_cny: EchoFact<number>;
+  };
 }
 
 export interface RecallMoneyBlock {
   calls: number;
-  cost_cny: number;
-  saved_cny: number;
+  cost_cny: number | null;
+  saved_cny: number | null;
   legacy_calls: number;
 }
 
@@ -132,7 +167,7 @@ export interface RecallMoneyBlock {
  */
 export interface RecallMoney {
   unit_price_cny_per_mtok: number;
-  this_call: { injected_tokens: number; cost_cny: number; saved_cny: number };
+  this_call: { injected_tokens: number; cost_cny: number | null; saved_cny: number | null };
   today: RecallMoneyBlock;
   all: RecallMoneyBlock;
 }
@@ -173,6 +208,8 @@ export interface RecallHint {
    * 可选 —— 老调用方手写 hint 时不至于类型失败；缺省时 compact 档退回 shortLine。
    */
   echo?: RecallEchoSummary;
+  /** R0-T：本次回显唯一事实快照；所有档位与卡片只消费这份值。 */
+  echoSnapshot?: RecallEchoSnapshot;
 }
 
 /** 本地时区当日零点 */
@@ -189,21 +226,23 @@ function num(v: unknown): number | null {
 export function rollupRecalls(audits: AuditRecord[], now: number): RecallRollup {
   const dayStart = localDayStart(now);
   const out: RecallRollup = {
-    today_calls: 0, today_injected_tokens: 0, today_saved_tokens: 0, today_legacy_calls: 0,
-    all_calls: 0, all_injected_tokens: 0, all_saved_tokens: 0, all_legacy_calls: 0,
+    today_calls: 0, today_injected_tokens: 0, today_saved_tokens: 0, today_legacy_calls: 0, today_unknown_usage_calls: 0,
+    all_calls: 0, all_injected_tokens: 0, all_saved_tokens: 0, all_legacy_calls: 0, all_unknown_usage_calls: 0,
   };
   for (const a of audits) {
     if (a.action !== 'recall' || a.ts > now) continue;
-    const payload = num(a.detail.payload_tokens) ?? 0;
+    const payload = num(a.detail.payload_tokens);
     const injected = num(a.detail.injected_tokens) ?? payload;
     const saved = num(a.detail.saved_tokens);
     out.all_calls++;
-    out.all_injected_tokens += injected;
+    if (injected === null) out.all_unknown_usage_calls = (out.all_unknown_usage_calls ?? 0) + 1;
+    else out.all_injected_tokens += injected;
     if (saved === null) out.all_legacy_calls++;
     else out.all_saved_tokens += saved;
     if (a.ts >= dayStart) {
       out.today_calls++;
-      out.today_injected_tokens += injected;
+      if (injected === null) out.today_unknown_usage_calls = (out.today_unknown_usage_calls ?? 0) + 1;
+      else out.today_injected_tokens += injected;
       if (saved === null) out.today_legacy_calls++;
       else out.today_saved_tokens += saved;
     }
@@ -213,8 +252,17 @@ export function rollupRecalls(audits: AuditRecord[], now: number): RecallRollup 
 
 const fmtInt = (n: number): string => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
+function echoSnapshotOf(result: RecallResult, hint: RecallHint, price: number | null): RecallEchoSnapshot {
+  return hint.echoSnapshot ?? buildRecallEchoSnapshot(result, hint.rollup, price, 0);
+}
+
+function factNumber(f: EchoFact<number>, fallback = 0): number {
+  return f.value ?? fallback;
+}
+
 /** 金额格式：小额多留位数，去掉尾随 0；非法值给 — */
-export function formatCny(n: number): string {
+export function formatCny(n: number | null): string {
+  if (n === null) return '不可核算';
   if (!Number.isFinite(n)) return '—';
   if (n === 0) return '¥0';
   const abs = Math.abs(n);
@@ -232,6 +280,66 @@ export function normalizeUnitPrice(price: unknown): number | null {
 }
 
 /**
+ * R0-T：把本次召回的所有展示数值冻结成一份带质量标签的服务端快照。
+ * Token 是字符预算估算；金额是本地单价换算；旧审计缺字段时保留 null，不补 0。
+ */
+export function buildRecallEchoSnapshot(
+  result: RecallResult,
+  rollup: RecallRollup,
+  unitPriceCnyPerMTok: number | null,
+  observedAt = Date.now(),
+): RecallEchoSnapshot {
+  const price = normalizeUnitPrice(unitPriceCnyPerMTok);
+  const t = result.savings;
+  const tokenSource = 'recall_result.estTokens';
+  const tokenMethod = 'chars_div_2_v1';
+  const sumMethod = 'sum_of_estimated_tokens';
+  const unitPriceFact = price === null
+    ? unavailableFact<number>('local_pricing', 'unit_price_unset', observedAt)
+    : actualFact(price, 'local_pricing', observedAt);
+  const costFact = (tokens: number): EchoFact<number> => price === null
+    ? unavailableFact<number>('local_pricing', 'unit_price_unset', observedAt)
+    : estimatedFact(costOf(tokens, price), 'local_pricing', 'estimated_tokens_x_unit_price', observedAt);
+  const todayUnknown = rollup.today_unknown_usage_calls ?? 0;
+  const allUnknown = rollup.all_unknown_usage_calls ?? 0;
+  const body: Omit<RecallEchoSnapshot, 'snapshot_hash'> = {
+    schema: 'memagent.recall.echo.v1',
+    request_id: result.request_id,
+    observed_at: observedAt,
+    hit_count: actualFact(result.hits.length, 'recall_result.hits', observedAt),
+    background_count: actualFact(result.background.items.length, 'recall_result.background.items', observedAt),
+    scanned_memories: actualFact(result.scanned_memories, 'recall_result.scanned_memories', observedAt),
+    payload_tokens: estimatedFact(t.payload_tokens, tokenSource, tokenMethod, observedAt),
+    background_tokens: estimatedFact(t.background_tokens, tokenSource, tokenMethod, observedAt),
+    injected_tokens: derivedFact(t.injected_tokens, tokenSource, sumMethod, observedAt),
+    corpus_tokens: estimatedFact(t.corpus_tokens, tokenSource, tokenMethod, observedAt),
+    saved_tokens: derivedFact(t.saved_tokens, tokenSource, 'max_zero_corpus_minus_injected', observedAt),
+    budget_trimmed_tokens: derivedFact(t.budget_trimmed_tokens, tokenSource, 'max_zero_pre_cap_minus_payload', observedAt),
+    today_calls: actualFact(rollup.today_calls, 'recall_audit', observedAt),
+    all_calls: actualFact(rollup.all_calls, 'recall_audit', observedAt),
+    today_saved_tokens: rollup.today_legacy_calls > 0
+      ? unavailableFact<number>('recall_audit', 'legacy_audit_missing_savings', observedAt)
+      : estimatedFact(rollup.today_saved_tokens, 'recall_audit', tokenMethod, observedAt),
+    all_saved_tokens: rollup.all_legacy_calls > 0
+      ? unavailableFact<number>('recall_audit', 'legacy_audit_missing_savings', observedAt)
+      : estimatedFact(rollup.all_saved_tokens, 'recall_audit', tokenMethod, observedAt),
+    cost: {
+      currency: 'CNY',
+      unit_price_cny_per_mtok: unitPriceFact,
+      this_call_cny: costFact(t.injected_tokens),
+      saved_cny: costFact(t.saved_tokens),
+      today_cny: todayUnknown > 0
+        ? unavailableFact<number>('recall_audit', 'legacy_audit_missing_usage', observedAt)
+        : costFact(rollup.today_injected_tokens),
+      all_cny: allUnknown > 0
+        ? unavailableFact<number>('recall_audit', 'legacy_audit_missing_usage', observedAt)
+        : costFact(rollup.all_injected_tokens),
+    },
+  };
+  return { ...body, snapshot_hash: hashEchoSnapshot(body) };
+}
+
+/**
  * 组装聊天窗口提示：命中 / 项目背景 / 省量 / 本次+今日+全部金额。
  * 提示行只含真实可核算字段；未配置单价时输出「未设置单价」，金额字段为 null。
  */
@@ -239,24 +347,30 @@ export function buildRecallHint(
   result: RecallResult,
   rollup: RecallRollup,
   unitPriceCnyPerMTok: number | null,
+  observedAt = Date.now(),
 ): RecallHint {
+  const price = normalizeUnitPrice(unitPriceCnyPerMTok);
+  const echoSnapshot = buildRecallEchoSnapshot(result, rollup, price, observedAt);
+  const factNum = (f: EchoFact<number>, fallback = 0): number => f.value ?? fallback;
+  const hitCount = factNum(echoSnapshot.hit_count);
+  const payloadTokens = factNum(echoSnapshot.payload_tokens);
+  const scanned = factNum(echoSnapshot.scanned_memories);
+  const savedTokens = factNum(echoSnapshot.saved_tokens);
   // 2026-11-21 用户拍板：命中项前加 🎯、背景项用 📎（两图标一一对应，卡片标题与三档共用本行）。
   // 零命中时不加 🎯（没有命中就不标命中图标，保持诚实），仍写「未命中」。
-  const hitPart = result.hits.length > 0
-    ? `🎯 命中 ${result.hits.length} 条 (${fmtInt(result.savings.payload_tokens)}t)`
-    : `未命中（扫描 ${fmtInt(result.scanned_memories)} 条，未注入命中内容）`;
-  const bg = result.background;
-  const bgPart = `📎 背景 ${bg.items.length} 条 (${fmtInt(bg.tokens)}t)`;
+  const hitPart = hitCount > 0
+    ? `🎯 命中 ${hitCount} 条 (${fmtInt(payloadTokens)}t)`
+    : `未命中（扫描 ${fmtInt(scanned)} 条，未注入命中内容）`;
+  const bgPart = `📎 背景 ${factNum(echoSnapshot.background_count)} 条 (${fmtInt(factNum(echoSnapshot.background_tokens))}t)`;
   // 2026-11-21 用户二次拍板：摘要压到 2 行（客户端气泡宽度有限，原格式折成 4 行）。
   // 省量去掉「全量约 Xt」——全量基线仍在 detail 档「⚡ Token 用量」段完整保留，不丢信息。
-  const savePart = `⚡ 省 ${fmtInt(result.savings.saved_tokens)}t`;
+  const savePart = `⚡ 省 ${fmtInt(savedTokens)}t`;
 
   // 批次 RAG：告警抽成唯一函数，提示行与三档模板共用同一份（正常轮次不产出常驻噪声）
   const warnings = recallWarnings(result, rollup, unitPriceCnyPerMTok);
   // 摘要行内联的告警用短版（冒号前），detail 档告警段仍用完整版（recallWarnings 原值）——同源派生，不另立文案。
   const shortWarnings = warnings.map((w) => w.split(/[:：]/)[0]);
 
-  const price = normalizeUnitPrice(unitPriceCnyPerMTok);
   let money: RecallMoney | null = null;
   let moneyPart: string;
   if (price === null) {
@@ -265,20 +379,22 @@ export function buildRecallHint(
     money = {
       unit_price_cny_per_mtok: price,
       this_call: {
-        injected_tokens: result.savings.injected_tokens,
-        cost_cny: costOf(result.savings.injected_tokens, price),
-        saved_cny: costOf(result.savings.saved_tokens, price),
+        injected_tokens: factNum(echoSnapshot.injected_tokens),
+        cost_cny: echoSnapshot.cost.this_call_cny.value,
+        saved_cny: echoSnapshot.cost.saved_cny.value,
       },
       today: {
-        calls: rollup.today_calls,
-        cost_cny: costOf(rollup.today_injected_tokens, price),
-        saved_cny: costOf(rollup.today_saved_tokens, price),
+        calls: factNum(echoSnapshot.today_calls),
+        cost_cny: echoSnapshot.cost.today_cny.value,
+        saved_cny: echoSnapshot.today_saved_tokens.value === null
+          ? null : costOf(echoSnapshot.today_saved_tokens.value, price),
         legacy_calls: rollup.today_legacy_calls,
       },
       all: {
-        calls: rollup.all_calls,
-        cost_cny: costOf(rollup.all_injected_tokens, price),
-        saved_cny: costOf(rollup.all_saved_tokens, price),
+        calls: factNum(echoSnapshot.all_calls),
+        cost_cny: echoSnapshot.cost.all_cny.value,
+        saved_cny: echoSnapshot.all_saved_tokens.value === null
+          ? null : costOf(echoSnapshot.all_saved_tokens.value, price),
         legacy_calls: rollup.all_legacy_calls,
       },
     };
@@ -301,7 +417,7 @@ export function buildRecallHint(
   ].join(' ｜ ')}`;
   // 摘要统一为单行（折叠气泡标题与 compact 档共用）；shortLine 保留字段以兼容旧调用方，值即同一行。
   const shortLine = line;
-  const hint: RecallHint = { line, shortLine, money, rollup };
+  const hint: RecallHint = { line, shortLine, money, rollup, echoSnapshot };
   hint.echo = buildRecallEchoSummary(result, hint, unitPriceCnyPerMTok);
   return hint;
 }
@@ -397,30 +513,30 @@ export function buildRecallEchoSummary(
   const termPart = cited.length > 0
     ? ' · 依据 ' + cited.map((x) => `[${x.n}]「${plainClip(x.term, 20)}」`).join('')
     : '';
-  const moneyTag = hint.money === null ? '金额未开' : `估算 ${formatCny(hint.money.this_call.cost_cny)}`;
-  const headline = `💠 Memory ｜ 命中 ${result.hits.length} 条${termPart} ｜ 省 ${recallSavingRatio(result)}`
-    + `（${fmtInt(result.savings.saved_tokens)}t）｜ ${moneyTag}`;
-  const stats = `📊 汇总：注入 ${fmtInt(result.savings.injected_tokens)}t / 基线 ${fmtInt(result.savings.corpus_tokens)}t`
-    + ` · 背景 ${result.background.items.length} 条（${fmtInt(result.background.tokens)}t）`
-    + ` · 今日 ${hint.rollup.today_calls} 次 · 全部 ${hint.rollup.all_calls} 次`;
+  const s = echoSnapshotOf(result, hint, unitPriceCnyPerMTok);
+  const moneyTag = s.cost.this_call_cny.value === null
+    ? '金额未开'
+    : `估算 ${formatCny(s.cost.this_call_cny.value)}`;
+  const headline = `💠 Memory ｜ 命中 ${factNumber(s.hit_count)} 条${termPart} ｜ 省 ${recallSavingRatio(result)}`
+    + `（${fmtInt(factNumber(s.saved_tokens))}t）｜ ${moneyTag}`;
+  const stats = `📊 汇总：注入 ${fmtInt(factNumber(s.injected_tokens))}t / 基线 ${fmtInt(factNumber(s.corpus_tokens))}t`
+    + ` · 背景 ${factNumber(s.background_count)} 条（${fmtInt(factNumber(s.background_tokens))}t）`
+    + ` · 今日 ${factNumber(s.today_calls)} 次 · 全部 ${factNumber(s.all_calls)} 次`;
   return { headline, stats, warnings: recallWarnings(result, hint.rollup, unitPriceCnyPerMTok), mode_line: buildRecallModeLine(result) };
 }
 
 /** 统计汇总四行：字段全部来自 RecallResult / RecallHint，零新增计算（除展示派生比例） */
 export function buildRecallStatLines(result: RecallResult, hint: RecallHint): string[] {
-  const t = result.savings;
-  const bg = result.background;
-  const r = hint.rollup;
-  const money = hint.money;
+  const s = echoSnapshotOf(result, hint, hint.money?.unit_price_cny_per_mtok ?? null);
   return [
-    `命中：${result.hits.length} 条（${fmtInt(t.payload_tokens)}t） · 背景 ${bg.items.length} 条（${fmtInt(bg.tokens)}t） · 扫描 ${fmtInt(result.scanned_memories)} 条`,
-    `用量：本次注入 ${fmtInt(t.injected_tokens)}t / 全量基线 ${fmtInt(t.corpus_tokens)}t · 预算 ${result.budget.status}（软 ${fmtInt(result.budget.soft)} / 警 ${fmtInt(result.budget.warn)} / 硬 ${fmtInt(result.budget.hard)}t）`,
-    `省量：${fmtInt(t.saved_tokens)}t（${recallSavingRatio(result)}） · ` + (money === null
+    `命中：${factNumber(s.hit_count)} 条（${fmtInt(factNumber(s.payload_tokens))}t） · 背景 ${factNumber(s.background_count)} 条（${fmtInt(factNumber(s.background_tokens))}t） · 扫描 ${fmtInt(factNumber(s.scanned_memories))} 条`,
+    `用量：本次注入 ${fmtInt(factNumber(s.injected_tokens))}t / 全量基线 ${fmtInt(factNumber(s.corpus_tokens))}t · 预算 ${result.budget.status}（软 ${fmtInt(result.budget.soft)} / 警 ${fmtInt(result.budget.warn)} / 硬 ${fmtInt(result.budget.hard)}t）`,
+    `省量：${fmtInt(factNumber(s.saved_tokens))}t（${recallSavingRatio(result)}） · ` + (s.cost.this_call_cny.value === null
       ? '金额未开'
-      : `估算 ${formatCny(money.this_call.cost_cny)}（省 ${formatCny(money.this_call.saved_cny)}）`),
-    money === null
-      ? `累计：今日 ${r.today_calls} 次 · 全部 ${r.all_calls} 次`
-      : `累计：今日 ${r.today_calls} 次（${formatCny(money.today.cost_cny)}） · 全部 ${r.all_calls} 次（${formatCny(money.all.cost_cny)}）`,
+      : `估算 ${formatCny(s.cost.this_call_cny.value)}（省 ${formatCny(s.cost.saved_cny.value)}）`),
+    s.cost.today_cny.value === null || s.cost.all_cny.value === null
+      ? `累计：今日 ${factNumber(s.today_calls)} 次 · 全部 ${factNumber(s.all_calls)} 次（旧记录缺用量，累计金额不可核算）`
+      : `累计：今日 ${factNumber(s.today_calls)} 次（${formatCny(s.cost.today_cny.value)}） · 全部 ${factNumber(s.all_calls)} 次（${formatCny(s.cost.all_cny.value)}）`,
   ];
 }
 
@@ -539,11 +655,18 @@ export function buildRecallSections(
   maxChars = 120,
   hitStyle: RecallHitStyle = { markup: 'plain' },
 ): RecallSection[] {
-  const t = result.savings;
+  const s = echoSnapshotOf(result, hint, unitPriceCnyPerMTok);
+  const t = {
+    payload_tokens: factNumber(s.payload_tokens),
+    background_tokens: factNumber(s.background_tokens),
+    injected_tokens: factNumber(s.injected_tokens),
+    corpus_tokens: factNumber(s.corpus_tokens),
+    saved_tokens: factNumber(s.saved_tokens),
+    budget_trimmed_tokens: factNumber(s.budget_trimmed_tokens),
+  };
   const bg = result.background;
   const r = hint.rollup;
-  const money = hint.money;
-  const price = normalizeUnitPrice(unitPriceCnyPerMTok);
+  const price = s.cost.unit_price_cny_per_mtok.value;
 
   const bgLines = bg.items.length > 0
     ? bg.items.map((it) => `[${it.category}] ${clip(it.content, maxChars)}`)
@@ -565,24 +688,24 @@ export function buildRecallSections(
         const note = supersedeNote(h);
         return `[${h.layer}/${h.decay_class}] ${body}（相关度 ${h.score.toFixed(2)}）${why}${note ? ` ${note}` : ''}`;
       })
-    : [`未命中（扫描 ${fmtInt(result.scanned_memories)} 条，未注入命中内容）`];
+    : [`未命中（扫描 ${fmtInt(factNumber(s.scanned_memories))} 条，未注入命中内容）`];
 
   const tokenLines = [
     `本次注入：${fmtInt(t.injected_tokens)}t（命中 ${fmtInt(t.payload_tokens)}t + 背景 ${fmtInt(t.background_tokens)}t）`,
     `全量基线：${fmtInt(t.corpus_tokens)}t（项目全部可读记忆）`,
     `预算裁剪：${fmtInt(t.budget_trimmed_tokens)}t（${result.budget.status}；软 ${fmtInt(result.budget.soft)}t / 告警 ${fmtInt(result.budget.warn)}t / 硬 ${fmtInt(result.budget.hard)}t）`,
-    `扫描记忆：${fmtInt(result.scanned_memories)} 条`,
+    `扫描记忆：${fmtInt(factNumber(s.scanned_memories))} 条`,
   ];
 
   const saveLines: string[] = [];
-  if (price === null || money === null) {
+  if (price === null) {
     saveLines.push(`本次省：${fmtInt(t.saved_tokens)}t（金额未开：未设置单价，全局参数页可设 ¥/百万预算单位 t）`);
-    saveLines.push(`今日：${r.today_calls} 次，省 ${fmtInt(r.today_saved_tokens)}t`);
-    saveLines.push(`全部：${r.all_calls} 次，省 ${fmtInt(r.all_saved_tokens)}t`);
+    saveLines.push(`今日：${factNumber(s.today_calls)} 次，省 ${s.today_saved_tokens.value === null ? '不可核算（旧记录缺省量）' : `${fmtInt(s.today_saved_tokens.value)}t`}`);
+    saveLines.push(`全部：${factNumber(s.all_calls)} 次，省 ${s.all_saved_tokens.value === null ? '不可核算（旧记录缺省量）' : `${fmtInt(s.all_saved_tokens.value)}t`}`);
   } else {
-    saveLines.push(`本次：估算花费 ${formatCny(money.this_call.cost_cny)}（省 ${formatCny(money.this_call.saved_cny)}；省 ${fmtInt(t.saved_tokens)}t）`);
-    saveLines.push(`今日：${r.today_calls} 次，估算花费 ${formatCny(money.today.cost_cny)}（省 ${formatCny(money.today.saved_cny)}）`);
-    saveLines.push(`全部：${r.all_calls} 次，估算花费 ${formatCny(money.all.cost_cny)}（省 ${formatCny(money.all.saved_cny)}）`);
+    saveLines.push(`本次：估算花费 ${formatCny(s.cost.this_call_cny.value)}（省 ${formatCny(s.cost.saved_cny.value)}；省 ${fmtInt(t.saved_tokens)}t）`);
+    saveLines.push(`今日：${factNumber(s.today_calls)} 次，估算花费 ${formatCny(s.cost.today_cny.value)}（省 ${s.today_saved_tokens.value === null ? '不可核算' : formatCny(costOf(s.today_saved_tokens.value, price))}）`);
+    saveLines.push(`全部：${factNumber(s.all_calls)} 次，估算花费 ${formatCny(s.cost.all_cny.value)}（省 ${s.all_saved_tokens.value === null ? '不可核算' : formatCny(costOf(s.all_saved_tokens.value, price))}）`);
     saveLines.push(`单价：${formatCny(price)}/百万预算单位 t（用户在全局参数页设置，非厂商账单）`);
     saveLines.push('金额口径：本地预算单位 t（estTokens = 字符数 / CHARS_PER_BUDGET_UNIT）× 单价，为估算值，不是网关真实 usage 账单。');
   }
@@ -590,9 +713,9 @@ export function buildRecallSections(
     saveLines.push(`今日含 ${r.today_legacy_calls} 次旧记录（无省量字段，金额按载荷下限计）`);
   }
 
-  const hitTitle = `💠 命中记忆 ${result.hits.length} 条 (${fmtInt(t.payload_tokens)}t)`;
+  const hitTitle = `💠 命中记忆 ${factNumber(s.hit_count)} 条 (${fmtInt(t.payload_tokens)}t)`;
   return [
-    { title: `📎 项目背景 ${bg.items.length} 条 (${fmtInt(bg.tokens)}t)`, lines: bgLines },
+    { title: `📎 项目背景 ${factNumber(s.background_count)} 条 (${fmtInt(t.background_tokens)}t)`, lines: bgLines },
     {
       // 读法说明只在真有命中词时追加：旧的/无语义的命中（matched_terms 为空）标题逐字不变
       title: hasTerms && hitStyle.readingHint ? `${hitTitle}｜ ${hitStyle.readingHint}` : hitTitle,
@@ -614,9 +737,7 @@ export function buildRecallMarkdown(
   unitPriceCnyPerMTok: number | null,
   _opts: RecallMarkdownOpts = {},
 ): string {
-  // 2026-11-21 用户明确「禁止用 HTML」：三档一律零标签——不再有 <details>/<summary>/<mark>。
-  // htmlDetails 参数保留只为兼容旧调用方（签名不破坏），但已不再改变输出形态；折叠交由客户端
-  // 气泡卡承载，摘要行首的 ▶ 就是展开标记；明细统一为纯 Markdown 平铺。
+  // 纯 Markdown 明细恒零 HTML；htmlDetails 仅为 legacy 调用方保留签名，折叠气泡走独立构建口。
   const clip = plainClip;
   const markup: HitMarkup = 'markdown';
   const sections = buildRecallSections(result, hint, unitPriceCnyPerMTok, clip, 120, {
@@ -632,11 +753,30 @@ export function buildRecallMarkdown(
   return `**${hint.line}**\n\n${echoBody}${secondaryBlock}\n\n${sectionBlock}`;
 }
 
+/** 气泡摘要：沿用用户截图里的 Memory 口径，但不带黑三角；所有数字直接取本次 RecallResult / RecallHint。 */
+export function buildRecallBubbleSummary(
+  result: RecallResult,
+  hint: RecallHint,
+  unitPriceCnyPerMTok: number | null,
+): string {
+  const s = echoSnapshotOf(result, hint, unitPriceCnyPerMTok);
+  const hitPart = factNumber(s.hit_count) > 0
+    ? `命中 ${factNumber(s.hit_count)} 条 (${fmtInt(factNumber(s.payload_tokens))}t)`
+    : `未命中（扫描 ${fmtInt(factNumber(s.scanned_memories))} 条，未注入命中内容）`;
+  const bgPart = `📎 背景 ${factNumber(s.background_count)} 条 (${fmtInt(factNumber(s.background_tokens))}t)`;
+  const savePart = `⚡ 本次省 ${fmtInt(factNumber(s.saved_tokens))}t（全量约 ${fmtInt(factNumber(s.corpus_tokens))}t）`;
+  const moneyPart = s.cost.this_call_cny.value === null
+    ? `💰 金额未开：未设置单价 ｜ 今日 ${factNumber(s.today_calls)} 次 ｜ 全部 ${factNumber(s.all_calls)} 次`
+    : `💰 本次 ${formatCny(s.cost.this_call_cny.value)}（省 ${formatCny(s.cost.saved_cny.value)}）`
+      + ` ｜ 今日 ${factNumber(s.today_calls)} 次 ｜ 全部 ${factNumber(s.all_calls)} 次`;
+  const warnings = recallWarnings(result, hint.rollup, unitPriceCnyPerMTok).map((w) => w.split(/[:：]/)[0]);
+  return [`🧠 Memory ｜ ${hitPart}`, bgPart, savePart, moneyPart, ...warnings].join(' ｜ ');
+}
+
 /**
- * 2026-11-26 气泡档（实机测试）：给声明能渲染折叠的宿主（DSH 桌面端）下发真 `<details>`。
- * 外层 summary = 提示行（默认收起），展开后是统计汇总 + [n] 依据 + 四段二级折叠。
- * 数字全部来自 buildRecallEchoBody / buildRecallSections 同一口径，逐字不变；
- * 与 markdown 档的唯一差别是「HTML 折叠外壳 + HTML 转义」，正文语义一致。
+ * 2026-11-26 气泡档：给已实测或自证可渲染折叠的宿主下发真 `<details>`。
+ * 外层 summary 由 buildRecallBubbleSummary 直接取本次真实召回数据生成，不含黑三角；
+ * 展开后是统计汇总 + [n] 依据 + 四段二级折叠，数字与正文仍走同一套真源。
  */
 export function buildRecallBubbleMarkdown(
   result: RecallResult,
@@ -674,7 +814,8 @@ export function buildRecallBubbleMarkdown(
     .map((s) => `<details>\n<summary>${inline(s.title)}</summary>\n${listHtml(s.lines)}\n</details>`)
     .join('\n');
   // 整段不留空行：让 marked 把外层 <details> 当作一个完整 HTML 块渲染，不出现半截 Markdown 解析。
-  return `<details>\n<summary>${inline(hint.line)}</summary>\n${echoHtml}${secondaryBlock}\n${sectionBlock}\n</details>`;
+  const summary = buildRecallBubbleSummary(result, hint, unitPriceCnyPerMTok);
+  return `<details>\n<summary>${inline(summary)}</summary>\n${echoHtml}${secondaryBlock}\n${sectionBlock}\n</details>`;
 }
 
 /**
@@ -736,6 +877,12 @@ export interface RecallCardHit {
  * 「文本一行、卡片另一行」两套口径；这里给结构化字段，数字与文本摘要同源。
  */
 export interface RecallCardData {
+  /** 本次回显事实快照指纹；宿主可回查 display.echo */
+  snapshot_hash: string;
+  observed_at: number;
+  /** Token 与金额的质量标签，宿主不得删改 */
+  token_quality: 'estimated';
+  cost_quality: EchoFact<number>['quality'];
   /** 标题第一行：模式简称 ｜ 命中 ｜ 背景 ｜ 省量（已去行首 ▶，不含金额） */
   titleLine1: string;
   /** 标题第二行：金额 ｜ 今日 ｜ 全部（不含小字提示） */
@@ -776,9 +923,20 @@ export function buildRecallCardData(
   /** 批次 B：进化状态行（富媒体宿主由调用方算好传入；缺省不加该行，非富媒体宿主不计算） */
   growth?: { label: string; value: string } | null,
 ): RecallCardData {
-  const t = result.savings;
-  const r = hint.rollup;
-  const money = hint.money;
+  const s = echoSnapshotOf(result, hint, unitPriceCnyPerMTok);
+  const t = {
+    corpus_tokens: factNumber(s.corpus_tokens),
+    injected_tokens: factNumber(s.injected_tokens),
+    saved_tokens: factNumber(s.saved_tokens),
+    payload_tokens: factNumber(s.payload_tokens),
+    background_tokens: factNumber(s.background_tokens),
+  };
+  const r = {
+    today_calls: factNumber(s.today_calls),
+    all_calls: factNumber(s.all_calls),
+    today_saved_tokens: s.today_saved_tokens.value,
+    all_saved_tokens: s.all_saved_tokens.value,
+  };
 
   // 标题两行：去掉行首 ▶，按「 ｜ 」切分。金额段**本身含**「 ｜ 今日 … ｜ 全部 …」，
   // 所以不能只挑「含 💰」的那一段——要从第一个金额段起，其后的今日/全部一并归第二行。
@@ -796,21 +954,21 @@ export function buildRecallCardData(
     },
     {
       label: '费用',
-      value: money === null
+      value: s.cost.this_call_cny.value === null
         ? '金额未开（未设置单价）'
-        : `本次 ${formatCny(money.this_call.cost_cny)}，省 ${formatCny(money.this_call.saved_cny)}`,
+        : `本次 ${formatCny(s.cost.this_call_cny.value)}，省 ${formatCny(s.cost.saved_cny.value)}`,
     },
     {
       label: '今日',
-      value: money === null
-        ? `${r.today_calls} 次 ｜ 省 ${fmtInt(r.today_saved_tokens)}t`
-        : `${r.today_calls} 次 ｜ ${formatCny(money.today.cost_cny)} ｜ 省 ${formatCny(money.today.saved_cny)}`,
+      value: s.cost.today_cny.value === null
+        ? `${r.today_calls} 次 ｜ 累计金额不可核算（旧记录缺用量）`
+        : `${r.today_calls} 次 ｜ ${formatCny(s.cost.today_cny.value)} ｜ 省 ${r.today_saved_tokens === null ? '不可核算' : formatCny(costOf(r.today_saved_tokens, s.cost.unit_price_cny_per_mtok.value ?? 0))}`,
     },
     {
       label: '全部',
-      value: money === null
-        ? `${r.all_calls} 次 ｜ 省 ${fmtInt(r.all_saved_tokens)}t`
-        : `${r.all_calls} 次 ｜ ${formatCny(money.all.cost_cny)} ｜ 省 ${formatCny(money.all.saved_cny)}`,
+      value: s.cost.all_cny.value === null
+        ? `${r.all_calls} 次 ｜ 累计金额不可核算（旧记录缺用量）`
+        : `${r.all_calls} 次 ｜ ${formatCny(s.cost.all_cny.value)} ｜ 省 ${r.all_saved_tokens === null ? '不可核算' : formatCny(costOf(r.all_saved_tokens, s.cost.unit_price_cny_per_mtok.value ?? 0))}`,
     },
   ];
 
@@ -836,6 +994,10 @@ export function buildRecallCardData(
   if (growth) summary.push({ label: growth.label, value: growth.value });
 
   return {
+    snapshot_hash: s.snapshot_hash,
+    observed_at: s.observed_at,
+    token_quality: 'estimated',
+    cost_quality: s.cost.this_call_cny.quality,
     titleLine1,
     titleLine2,
     hint: RECALL_CARD_HINT,
@@ -849,7 +1011,7 @@ export function buildRecallCardData(
     })),
     hits,
     basis: hits,
-    warnings: recallWarnings(result, r, unitPriceCnyPerMTok),
+    warnings: recallWarnings(result, hint.rollup, unitPriceCnyPerMTok),
     secondary: secondaryDisplayLine(result),
   };
 }
@@ -866,6 +1028,9 @@ export interface RecallDetailPageMeta {
   expiresAt: number;
   /** 明细正文截断字数（页面明示，不假装全文） */
   clipChars?: number;
+  /** R0-T：与服务端 display.echo 同一份快照指纹与观测时间 */
+  snapshot_hash?: string;
+  observed_at?: number;
 }
 
 /** 记忆内容进 HTML 前必须转义：正文里的尖括号不得破坏折叠结构 */
@@ -923,6 +1088,7 @@ export function buildRecallDetailPage(
   meta: RecallDetailPageMeta,
 ): string {
   const clipChars = meta.clipChars ?? 400;
+  const facts = echoSnapshotOf(result, hint, unitPriceCnyPerMTok);
   const sections = buildRecallSections(
     result, hint, unitPriceCnyPerMTok, (s, n) => htmlEscape(plainClip(s, n)), clipChars,
     { markup: 'html', readingHint: '黄色 = 与本次提问重合的片段；🎯 = 命中的词' },
@@ -938,7 +1104,7 @@ export function buildRecallDetailPage(
     : '';
   const ttlMin = Math.max(1, Math.round((meta.expiresAt - meta.issuedAt) / 60_000));
   // 顶部状态条：命中数 / 省量% / 预算 / 生成时间 / 有效期，一行可扫读（明细页的「我在看什么」）
-  const statusBar = `命中 ${result.hits.length} 条 · 省 ${recallSavingRatio(result)}（${fmtInt(result.savings.saved_tokens)}t）`
+  const statusBar = `命中 ${factNumber(facts.hit_count)} 条 · 省 ${recallSavingRatio(result)}（${fmtInt(factNumber(facts.saved_tokens))}t）`
     + ` · 预算 ${result.budget.status} · 生成 ${localTimeLabel(meta.issuedAt)} · 有效期 ${ttlMin} 分钟`;
   // 统计汇总卡：与聊天侧 buildRecallStatLines 同一口径，按「键：值」拆成两列，不重算任何数字
   const statRows = buildRecallStatLines(result, hint).map((line) => {
@@ -948,14 +1114,15 @@ export function buildRecallDetailPage(
   const statTable = `<table class="stats"><tbody>${statRows
     .map((r) => `<tr><th scope="row">${htmlEscape(r.k)}</th><td>${htmlEscape(r.v)}</td></tr>`)
     .join('')}</tbody></table>`;
+  const snapshotMeta = `<p class="meta">事实快照 <code>${htmlEscape(meta.snapshot_hash ?? facts.snapshot_hash)}</code> · 观测于 ${localTimeLabel(meta.observed_at ?? facts.observed_at)}</p>`;
   const warnList = echo.warnings.length > 0
     ? `<ul class="warn">${echo.warnings.map((w) => `<li>${htmlEscape(w)}</li>`).join('')}</ul>`
     : '';
   // 依据段标题沿用 buildRecallSections 的第 2 段（数字与聊天侧同源，含读法说明），正文换成编号卡
-  const citesTitle = sections[1]?.title ?? `💠 命中记忆 ${result.hits.length} 条 (${fmtInt(result.savings.payload_tokens)}t)`;
+  const citesTitle = sections[1]?.title ?? `💠 命中记忆 ${factNumber(facts.hit_count)} 条 (${fmtInt(factNumber(facts.payload_tokens))}t)`;
   const citeCards = result.hits.length > 0
     ? result.hits.map((h, i) => hitCardHtml(h, i, clipChars)).join('\n')
-    : `<p class="muted">未命中（扫描 ${fmtInt(result.scanned_memories)} 条）：本页不编造条目，也不出现任何 [n] 编号。</p>`;
+    : `<p class="muted">未命中（扫描 ${fmtInt(factNumber(facts.scanned_memories))} 条）：本页不编造条目，也不出现任何 [n] 编号。</p>`;
   const FOLD_KEYS = ['bg', 'token', 'money'];
   const otherFolds = [sections[0], sections[2], sections[3]]
     .filter((s): s is RecallSection => Boolean(s))
@@ -1034,6 +1201,7 @@ mark { background: #ffe58f; color: #1f2328; padding: 0 1px; border-radius: 3px; 
 <h1>🧠 本次召回明细</h1>
 <p class="statusbar">${htmlEscape(statusBar)}</p>
 ${summaryLines}
+${snapshotMeta}
 ${secondaryHtml}
 <p class="meta">项目 <code>${htmlEscape(meta.project_id)}</code> ｜ 查询「${htmlEscape(plainClip(meta.query, 80))}」${meta.client ? ` ｜ 调用方 <code>${htmlEscape(meta.client)}</code>` : ''}
 <br>本链接 ${ttlMin} 分钟内有效（过期后请在聊天里让助手用 detail=true 再取一次）</p>
@@ -1049,10 +1217,10 @@ ${citeCards}
 </details>
 ${otherFolds}
 <footer>
-本页与聊天里的摘要<b>数字同源</b>（同一次 recall 的真实账本计算，未重算、未估算）。
+本页与聊天里的摘要<b>数字同源</b>（同一次 recall 的服务端事实快照，未在客户端重算或补数）。
 <b>保真口径</b>：命中与背景正文按 ${clipChars} 字截断（超出以「…」标示），不补写、不推测、不合并改写；URL / 数字 / 金额一律照录记忆原文，引用时请以原文为准。
 <b>以最新为准</b>：标有「最新版」的条目是同一事项合并后的当前口径；同一事项出现多个版本时，以「最新版」或创建时间更晚的一条为准。
-金额按全局参数页单价换算，非厂商账单。
+Token 为本地字符预算估算（非 provider usage）；金额按全局参数页单价换算，为估算值，非厂商账单。旧审计缺字段时显示「不可核算」，不补 0。
 编号 <code>[n]</code> 与聊天正文里的引用脚标一一对应，也可用 <code>/recall/&lt;id&gt;#hit-n</code> 直达单条依据。
 「这条有用 / 没用」就地写入本机记忆库（同源 POST，票据 30 分钟有效 + mem_id 白名单）；写入失败时回退为可粘贴的 <code>feedback</code> 指令文本。本页不含 MCP 令牌。
 折叠状态只写本机 <code>localStorage</code>，不上传、不落账本。

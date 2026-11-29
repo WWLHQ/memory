@@ -15,7 +15,7 @@ import { resolveAccountFor, type TokenStorePort } from './tokenStore.ts';
 import type { MemberStorePort } from './memberStore.ts';
 import { MCP_INSTRUCTIONS, withRecallFirstNotes } from './mcpSchema.ts';
 import { McpToolError, runListProjectsTool, runRecallTool } from './mcpRecall.ts';
-import type { StorageBackend, Pref, L0Port, MemReq, WriteResult } from './types.ts';
+import type { StorageBackend, Pref, L0Port, LlmProvider, MemReq, WriteResult } from './types.ts';
 import { CATEGORIES, isCategory } from './types.ts';
 import { parseWriteKnobs } from './memories.ts';
 import { isL0LockedError } from './errors.ts';
@@ -27,6 +27,7 @@ import { runGcReportTool } from './mcpGcTools.ts';
 import { runGrowthEvolveTool } from './mcpGrowthTools.ts';
 import { runHookStatusTool } from './mcpHookTools.ts';
 import { runCreateProjectTool, runMintTokenTool } from './mcpProjectTools.ts';
+import { runReflectTool } from './mcpReflectTool.ts';
 
 const VERSION = '2.0';
 
@@ -121,6 +122,8 @@ export interface McpOptions {
    * 主进程应显式传 join(USER_DATA, HOOK_STATUS_FILE)，保证与钩子写的是同一个文件。
    */
   hookStatusFile?: string;
+  /** R3：Reflect 真实模型 accessor；配置热替换后每次调用现取，缺省 null = LLM_UNAVAILABLE */
+  reflectionProvider?: () => LlmProvider | null | undefined;
 }
 
 export interface McpServerHandle {
@@ -198,6 +201,14 @@ export function runMcpServer(opts: McpOptions): McpServerHandle {
         case 'recall_memory': {
           // 批次11：project_id 可省略（唯一项目自动定位）；返回背景/省量/金额提示
           const out = await runRecallTool(s, sessionStorage, p, undefined, undefined, acct);
+          send(socket, ok(req.id, out.payload));
+          return;
+        }
+
+        case 'reflect_memory': {
+          const out = await runReflectTool(s, sessionStorage, p, {
+            provider: opts.reflectionProvider ?? (() => null),
+          }, acct);
           send(socket, ok(req.id, out.payload));
           return;
         }

@@ -146,6 +146,8 @@ export function apply(ctx) {
       const args = {
         mem_id: parsed.memId,
         verdict: parsed.verdict,
+        event_mode: true,
+        source: 'recall_card',
         ...(parsed.requestId ? { recall_id: parsed.requestId } : {}),
       };
       const result = await callFeedback(token, args);

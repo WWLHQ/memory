@@ -1,0 +1,54 @@
+// MCP reflect_memory 编排：与 recall_memory 共用项目定位、作用域与真实单价快照；不生成召回回显卡。
+import { parseReflectInput } from './reflectContract.ts';
+import { reflectMemory } from './reflectionService.ts';
+import { ReflectError, type ReflectInput, type ReflectResult } from './reflectTypes.ts';
+import {
+  McpToolError, projectInfosFromMemories, resolveProjectId,
+} from './mcpRecall.ts';
+import { projectInScope, DEFAULT_MCP_ACCOUNT, type McpAccount } from './mcpAuth.ts';
+import { findParamsSnapshot } from './paramsSnapshot.ts';
+import { normalizeUnitPrice } from './recallInsight.ts';
+import type { LlmProvider, MemAgent, StorageBackend } from './types.ts';
+
+export interface ReflectToolOptions {
+  provider(): LlmProvider | null | undefined;
+  timeoutMs?: number;
+}
+
+export interface ReflectToolOutput {
+  payload: ReflectResult & { project_id: string; resolved_from: 'explicit' | 'single_project' };
+  text: string;
+}
+
+export async function runReflectTool(
+  ma: MemAgent,
+  storage: StorageBackend,
+  args: Record<string, unknown>,
+  options: ReflectToolOptions,
+  account: McpAccount = DEFAULT_MCP_ACCOUNT,
+): Promise<ReflectToolOutput> {
+  let input: ReflectInput;
+  try {
+    input = parseReflectInput(args);
+  } catch (error) {
+    if (error instanceof ReflectError) throw new McpToolError(error.message);
+    throw error;
+  }
+  const allMems = await storage.listMemories({});
+  const project = resolveProjectId(projectInfosFromMemories(allMems), input.project_id);
+  if (!projectInScope(account, project.project_id)) {
+    throw new McpToolError(`当前 MCP 令牌作用域不含项目 ${project.project_id}（三池可见性校验）`);
+  }
+  const price = normalizeUnitPrice(findParamsSnapshot(allMems)?.cfg?.cost_cny_per_mtok);
+  const result = await reflectMemory({ ...input, project_id: project.project_id }, {
+    recall: (req) => ma.recall({ ...req, client: 'reflect_memory' }),
+    storage,
+    provider: options.provider,
+    pricingCnyPerMTok: () => price,
+    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+  });
+  return {
+    payload: { ...result, project_id: project.project_id, resolved_from: project.resolved_from },
+    text: `Reflect 完成：${result.conclusions.length} 条结论、${result.conflicts.length} 组冲突、${result.usage.evidence_used} 条证据；审计 ${result.audit_id}。`,
+  };
+}

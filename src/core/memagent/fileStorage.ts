@@ -453,6 +453,24 @@ export class FileStorage implements StorageBackend {
     });
   }
 
+  async compareAndSwapMemory(expected: Memory, next: Memory): Promise<boolean> {
+    this.assertWritable();
+    this.maybeReload();
+    const current = this.doc.memories[expected.mem_id];
+    if (!current || current.deleted || current.version !== expected.version || current.content !== expected.content) return false;
+    const row = this.l0 ? await this.splitL0FromRow(next) : next;
+    this.maybeReload();
+    const latest = this.doc.memories[expected.mem_id];
+    if (!latest || latest.deleted || latest.version !== expected.version || latest.content !== expected.content) return false;
+    const prev = this.doc.memories[row.mem_id];
+    this.doc.memories[row.mem_id] = row;
+    this.touchOrRollback(() => {
+      if (prev === undefined) delete this.doc.memories[row.mem_id];
+      else this.doc.memories[row.mem_id] = prev;
+    });
+    return true;
+  }
+
   async getMemory(mem_id: string): Promise<Memory | null> {
     this.maybeReload();
     const m = this.doc.memories[mem_id];

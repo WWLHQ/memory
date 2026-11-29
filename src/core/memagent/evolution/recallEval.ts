@@ -10,6 +10,7 @@
 import type { RecallWeights } from '../../../shared/growthConfig.ts';
 import { type MemDetailRow } from '../forgetting.ts';
 import type { AuditRecord } from '../types.ts';
+import { projectFeedbackEvents } from '../reflectionFeedback.ts';
 
 /** 主指标提升门槛（与判重 MIN_F1_GAIN 同口径） */
 export const MIN_NDCG_GAIN = 0.02;
@@ -246,15 +247,24 @@ export function samplesFromAudits(
 ): { samples: EvalSample[]; skippedOld: number; skippedUnlabeled: number } {
   // 1) 按 recall_id 收强标签
   const labelsByRecall = new Map<string, Record<string, number>>();
+  const weakByRecall = new Map<string, Record<string, number>>();
+  for (const event of projectFeedbackEvents(feedbackAudits)) {
+    if (event.verdict === 'disputed') continue;
+    const bucket = event.signal === 'implicit' ? weakByRecall : labelsByRecall;
+    const target = bucket.get(event.recall_id) ?? {};
+    target[event.mem_id] = event.verdict === 'confirm' ? 1 : 0;
+    bucket.set(event.recall_id, target);
+  }
   for (const a of feedbackAudits) {
     if (a.action !== 'recall_feedback') continue;
-    const d = a.detail as { recall_id?: unknown; mem_id?: unknown; verdict?: unknown };
+    const d = a.detail as { recall_id?: unknown; mem_id?: unknown; verdict?: unknown; implicit?: unknown };
     if (typeof d.recall_id !== 'string' || typeof d.mem_id !== 'string') continue;
     const gain = d.verdict === 'confirm' ? 1 : d.verdict === 'reject' ? 0 : null;
     if (gain === null) continue; // disputed / 其它 → 不作强标签
-    const bucket = labelsByRecall.get(d.recall_id) ?? {};
-    bucket[d.mem_id] = gain;
-    labelsByRecall.set(d.recall_id, bucket);
+    const bucket = d.implicit === true ? weakByRecall : labelsByRecall;
+    const target = bucket.get(d.recall_id) ?? {};
+    target[d.mem_id] = gain;
+    bucket.set(d.recall_id, target);
   }
   // 2) 逐条 recall 取 mems_detail 配对
   const samples: EvalSample[] = [];
@@ -265,10 +275,13 @@ export function samplesFromAudits(
     const md = a.detail.mems_detail;
     if (!Array.isArray(md)) { skippedOld += 1; continue; }
     const labels = labelsByRecall.get(a.request_id);
-    if (!labels || Object.keys(labels).length === 0) { skippedUnlabeled += 1; continue; }
+    const weakLabels = weakByRecall.get(a.request_id);
+    if ((!labels || Object.keys(labels).length === 0) && (!weakLabels || Object.keys(weakLabels).length === 0)) {
+      skippedUnlabeled += 1; continue;
+    }
     const rows = md.filter(isMemDetailRow);
     if (rows.length === 0) { skippedOld += 1; continue; }
-    samples.push({ rows, labels });
+    samples.push({ rows, labels: labels ?? {}, ...(weakLabels ? { weakLabels } : {}) });
   }
   return { samples, skippedOld, skippedUnlabeled };
 }

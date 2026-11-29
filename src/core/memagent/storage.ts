@@ -50,6 +50,13 @@ export class InMemoryStorage implements StorageBackend {
     this.mems.set(m.mem_id, { ...m });
   }
 
+  async compareAndSwapMemory(expected: Memory, next: Memory): Promise<boolean> {
+    const current = this.mems.get(expected.mem_id);
+    if (!current || current.version !== expected.version || current.content !== expected.content) return false;
+    this.mems.set(next.mem_id, { ...next });
+    return true;
+  }
+
   async getMemory(mem_id: string): Promise<Memory | null> {
     const m = this.mems.get(mem_id);
     return m && !m.deleted ? m : null; // 墓碑对常规读取不可见

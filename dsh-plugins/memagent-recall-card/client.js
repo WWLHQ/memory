@@ -11,8 +11,9 @@
  *      负责把最近一次召回结果写进会话级 store 并交给末尾卡片；认不出结构化结果时才退回可折叠原文。
  * 两处同属一个插件实例，靠 sessionId 键的轻量 store 传递数据（不读 DOM、不碰其它插件）。
  *
- * 数据来源：工具结果的 content 里那一段 JSON（服务端返回「一行摘要 + JSON + 回显说明」三段拼接，
- * 见 parsePayload 的注释），这里按括号配对截取后解析，不依赖分块顺序。
+ * 数据真源：服务端 `display.card`（标题、汇总、依据、背景、质量标签与快照指纹）。
+ * 插件只做括号配对提取 JSON，不重算金额、不把估算冒充实测、不从摘要行补数字；
+ * 工具结果的 content 是「一行摘要 + JSON + 回显说明」拼接，见 parsePayload 的注释。
  */
 window.__ModuleLoader__.load({
   id: '@local/memagent-recall-card',
@@ -105,7 +106,7 @@ window.__ModuleLoader__.load({
     function summaryFromText(text) {
       const lines = String(text || '').split('\n').map((l) => l.trim()).filter(Boolean);
       const pick = lines.find((l) => l.startsWith('▶') || l.startsWith('🧠')) || lines[0] || '';
-      return stripArrow(clip(pick, 200));
+      return clip(pick, 200).replace(/^[▶\s]+/, '').trim();
     }
 
     /** 取纯文本兜底内容（结果不是本工具形状时用）。 */
@@ -118,72 +119,45 @@ window.__ModuleLoader__.load({
 
     /* ---------------- 小工具 ---------------- */
 
-    const num = (value) => (typeof value === 'number' && Number.isFinite(value) ? value.toLocaleString('zh-CN') : '—');
-    const yuan = (value) => (typeof value === 'number' && Number.isFinite(value) ? `¥${Number(value.toFixed(6))}` : null);
     const clip = (text, max) => {
       const one = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
       return one.length > max ? one.slice(0, max) + '…' : one;
     };
-    const stripArrow = (line) => String(line || '').replace(/^[▶\s]+/, '').trim();
 
-    /**
-     * 把服务端那一行 `▶ ⚙ 模式 ｜ 🎯 命中 … ｜ 📎 背景 … ｜ ⚡ 省 … ｜ 💰 … ｜ 今日 … ｜ 全部 …`
-     * 按 2026-11-21 验收的卡片形态拆成两行标题：
-     *   第一行 = 模式 ｜ 🎯 命中 ｜ 📎 背景 ｜ ⚡ 省量（省量收在第一行末尾）
-     *   第二行 = 💰 金额 ｜ 今日 ｜ 全部
-     * 只用 display.line 里已有的字段拆分，不重算任何数字。
-     */
+    /** 标题只读服务端 display.card；缺字段时诚实降级，绝不从摘要行重排或补数。 */
     function titleLines(display) {
-      const line = stripArrow((display && display.line) || '');
-      if (!line) return { first: '🧠 记忆召回', second: '' };
-      const parts = line.split('｜').map((s) => s.trim()).filter(Boolean);
-      if (parts.length < 5) return { first: line, second: '' };
-      return { first: parts.slice(0, 4).join(' ｜ '), second: parts.slice(4).join(' ｜ ') };
+      const card = display && display.card;
+      if (!card || typeof card.titleLine1 !== 'string') return { first: '🧠 记忆召回', second: '' };
+      return { first: card.titleLine1, second: typeof card.titleLine2 === 'string' ? card.titleLine2 : '' };
     }
 
     /* ---------------- 会话级 store：工具行写入 → 对话末尾读取 ---------------- */
 
-    // 卡片必须落在对话末尾，但数据是在工具调用那一行解析出来的，两处属于同一插件实例，
-    // 所以用 store 传递最近一次召回结果（不读 DOM、不碰其它插件状态）。
-    //
-    // 为什么有两层：`turnTail` 的 inject(sessionId) 与 `tool.call.toolview` 的 inject 不一定拿到
-    // 同一个 sessionId（工具行的 owner 只有 callId/toolName/call），一旦键不同，末尾就永远读不到。
-    // 所以除了按 session 的 map，再维护一份「全局最近一次」兜底并共享同一个发布序号。
+    // 卡片必须落在对话末尾，但数据是在工具调用那一行解析出来的，两处属于同一插件实例。
+    // 只允许按 sessionId 传递：全局最近 payload 会把 A 会话的记忆泄进 B 会话，属于 correctness 红线。
     const stores = new Map();
-    const LAST = { payload: null, callId: null, seq: 0, shownSeq: 0 };
     function storeFor(sessionId) {
       const key = sessionId == null ? '<unknown>' : String(sessionId);
       let store = stores.get(key);
       if (!store) {
-        store = { payload: null, callId: null, seq: 0, listeners: new Set() };
+        store = { payload: null, callId: null, seq: 0, lastPublishedId: null, listeners: new Set() };
         stores.set(key, store);
       }
       return store;
     }
     function publishRecall(store, payload, callId) {
-      if (!payload) return;
-      LAST.payload = payload;
-      LAST.callId = callId || null;
-      LAST.seq += 1;
-      if (store && store !== LAST) {
-        store.payload = payload;
-        store.callId = callId || null;
-        store.seq = LAST.seq;
-      }
-      // 通知推迟到微任务：发布可能发生在另一个组件的渲染过程中（见 ToolRow 里的说明），
-      // 同步 setState 会触发 React 的跨组件更新告警，推迟一帧没有副作用。
+      if (!store || !payload) return;
+      store.payload = payload;
+      store.callId = callId || null;
+      store.seq += 1;
       const fire = () => {
-        for (const target of [store, LAST]) {
-          if (!target || !target.listeners) continue;
-          for (const listener of target.listeners) {
-            try { listener(); } catch { /* 订阅者异常不影响发布 */ }
-          }
+        for (const listener of store.listeners) {
+          try { listener(); } catch { /* 订阅者异常不影响发布 */ }
         }
       };
       if (typeof queueMicrotask === 'function') queueMicrotask(fire);
       else setTimeout(fire, 0);
     }
-    LAST.listeners = new Set();
 
     /* ---------------- 视觉原子 ---------------- */
 
@@ -266,8 +240,7 @@ window.__ModuleLoader__.load({
 
     /* ---------------- 工具行：一行指针 ---------------- */
 
-    /** 最近一次发布的数据 id（request_id / callId）：同一份结果只发布一次，避免每次重渲染都推进序号 */
-    let lastPublishedId = null;
+    /** 同一会话内最近一次发布的数据 id：只做渲染幂等，不做跨会话去重。 */
 
     /**
      * 兜住渲染期异常：DSH 的监督通道会把抛错的槽位条目整条撤下、静默回落到通用卡，
@@ -294,13 +267,13 @@ window.__ModuleLoader__.load({
       const block = props.block || (call && call.block) || props.result
         || (call && call.result) || (call && call.output) || null;
       const [open, setOpen] = React.useState(false);
-      const store = props.store || storeFor(props.sessionId);
+      const store = props.store || (props.sessionId == null ? null : storeFor(props.sessionId));
 
       const payload = parsePayload(block) || parsePayload(props);
       if (payload) {
         const id = payload.request_id || props.callId || (block && block.callId) || 'unknown';
-        if (id !== lastPublishedId) {
-          lastPublishedId = id;
+        if (store && id !== store.lastPublishedId) {
+          store.lastPublishedId = id;
           publishRecall(store, payload, props.callId || (block && block.callId));
         }
       }
@@ -322,7 +295,7 @@ window.__ModuleLoader__.load({
           'data-memagent-toolrow': 'pointer',
           style: { font: 'inherit', fontSize: 12, color: C.secondary, padding: '2px 0', lineHeight: 1.5 },
         }, h('span', { style: { color: C.primary } }, '🧠 记忆召回'), ' · ', title.first || '已完成',
-        h('span', { style: { color: C.secondary } }, '（卡片见本轮末尾）'));
+        h('span', { style: { color: C.secondary } }, store ? '（卡片见本轮末尾）' : '（缺少会话标识，未发布末尾卡片）'));
       }
 
       // 认不出结构化结果（工具报错 / 会话压缩把 JSON 剪断）：这一行自己给一张可折叠的原文卡，
@@ -384,13 +357,8 @@ window.__ModuleLoader__.load({
     function CardBody({ payload, sessionId }) {
       const [open, setOpen] = React.useState(false);
       const display = payload.display || {};
+      const card = display.card || null;
       const title = titleLines(display);
-      const hits = payload.hits || [];
-      const background = (payload.background && payload.background.items) || [];
-      const savings = payload.savings || {};
-      const budget = payload.budget || {};
-      const money = display.money || null;
-      const dispatch = payload.dispatch || null;
 
       const header = h('button', {
         type: 'button',
@@ -404,10 +372,9 @@ window.__ModuleLoader__.load({
         h('span', { style: { color: C.accent, fontSize: 18, fontWeight: 700, lineHeight: 1 } }, open ? '▾' : '▸'),
         h('div', { style: { flex: '1 1 auto', minWidth: 0 } },
           h('div', { style: { color: C.primary, fontWeight: 600, wordBreak: 'break-word' } }, title.first),
-          title.second
-            ? h('div', { style: { color: C.secondary, wordBreak: 'break-word' } }, title.second,
-              h('span', { style: { color: C.secondary, opacity: 0.75, marginLeft: 8, fontSize: 11 } }, '点击查阅详细内容'))
-            : null),
+          h('div', { style: { color: C.secondary, wordBreak: 'break-word' } }, title.second,
+            h('span', { style: { color: C.secondary, opacity: 0.75, marginLeft: 8, fontSize: 11 } },
+              card && card.hint ? card.hint : '点击查阅详细内容'))),
         h('span', { style: { color: C.secondary, flex: '0 0 auto', fontSize: 11 } }, open ? '收起' : '展开')),
       );
 
@@ -418,22 +385,30 @@ window.__ModuleLoader__.load({
         }, header);
       }
 
-      const summaryLines = [
-        `命中：${num(hits.length)} 条（${num(payload.payload_tokens)}t） · 背景 ${num(background.length)} 条（${num(payload.background && payload.background.tokens)}t） · 扫描 ${num(payload.scanned_memories)} 条`,
-        `用量：本次注入 ${num(savings.injected_tokens)}t / 全量基线 ${num(savings.corpus_tokens)}t · 预算 ${budget.status || '—'}（软 ${num(budget.soft)} / 警 ${num(budget.warn)} / 硬 ${num(budget.hard)}t）`,
-        `省量：${num(savings.saved_tokens)}t${money && yuan(money.this_call && money.this_call.cost_cny) ? ` · 估算 ${yuan(money.this_call.cost_cny)}` : ''}${money && yuan(money.this_call && money.this_call.saved_cny) ? `（省 ${yuan(money.this_call.saved_cny)}）` : ''}`,
-        `累计：今日 ${num(money && money.today && money.today.calls)} 次 · 全部 ${num(money && money.all && money.all.calls)} 次`,
-      ];
+      if (!card) {
+        return h('div', {
+          'data-memagent-card': 'expanded',
+          style: { border: `1px solid ${C.border}`, borderRadius: 8, background: C.surface, padding: '6px 10px 10px', font: 'inherit' },
+        }, header, h('div', { style: { borderTop: `1px solid ${C.border}`, marginTop: 6, paddingTop: 6 } },
+          h(Line, null, '服务端未下发结构化事实卡片；本插件不重算数字、不从摘要行补数。')));
+      }
 
-      const citeLines = hits.map((hit, index) => {
-        const terms = Array.isArray(hit.matched_terms) && hit.matched_terms.length
-          ? ` 🎯 命中「${hit.matched_terms.join('」「')}」`
+      const hits = Array.isArray(card.hits) ? card.hits : [];
+      const basis = Array.isArray(card.basis) ? card.basis : hits;
+      const background = Array.isArray(card.background) ? card.background : [];
+      const summary = Array.isArray(card.summary) ? card.summary : [];
+      const warnings = Array.isArray(card.warnings) ? card.warnings : [];
+      const quality = `口径：Token = ${card.token_quality || 'unavailable'}；费用 = ${card.cost_quality || 'unavailable'}`;
+
+      const citeLines = basis.map((hit, index) => {
+        const terms = Array.isArray(hit.terms) && hit.terms.length
+          ? ` 🎯 命中「${hit.terms.join('」「')}」`
           : '';
         const score = typeof hit.score === 'number' ? ` · ${hit.score.toFixed(2)}` : '';
         const layer = hit.layer ? `${hit.layer}${hit.decay_class ? '/' + hit.decay_class : ''}` : '';
         return h(Line, { key: 'cite-' + index },
-          h('span', { style: { color: C.accent, fontWeight: 600 } }, `[${index + 1}] `),
-          clip(hit.content, 110),
+          h('span', { style: { color: C.accent, fontWeight: 600 } }, `[${hit.index || index + 1}] `),
+          clip(hit.excerpt, 110),
           h('span', { style: { color: C.secondary } }, `（${layer}${score}）${terms}`),
           h(FeedbackButtons, { sessionId, payload, hit, index }));
       });
@@ -447,41 +422,33 @@ window.__ModuleLoader__.load({
       },
       header,
       h('div', { style: { borderTop: `1px solid ${C.border}`, marginTop: 6, paddingTop: 6 } },
-        dispatch && dispatch.reason
-          ? h('div', { style: { fontSize: 11, color: C.secondary, marginBottom: 4 } }, `⚙ 模式：${payload.mode || 'auto'} · ${dispatch.reason}`)
-          : null,
+        card.mode ? h('div', { style: { fontSize: 11, color: C.secondary, marginBottom: 4 } }, card.mode) : null,
+        h('div', { style: { fontSize: 11, color: C.secondary, marginBottom: 4 } }, quality),
         h(Section, { title: '📊 本次召回统计汇总' },
-          summaryLines.map((line, index) => h(Line, { key: 'sum-' + index, style: { margin: '1px 0' } }, line))),
-        hits.length
-          ? h(Section, { title: `🎯 本次用上的依据 ${hits.length} 条` },
+          summary.length
+            ? summary.map((row, index) => h(Line, { key: 'sum-' + index }, `${row.label}：${row.value}`))
+            : h(Line, null, '服务端未提供汇总字段。')),
+        warnings.length
+          ? h(Section, { title: '⚠ 告警' }, warnings.map((warning, index) => h(Line, { key: 'warn-' + index }, warning)))
+          : null,
+        basis.length
+          ? h(Section, { title: `🎯 本次用上的依据 ${basis.length} 条` },
             citeLines,
-            // 没有按钮通道的宿主也能反馈：文字回复是最低门槛的入口（与按钮走同一条 feedback 工具）
             h(Line, { key: 'hint', style: { marginTop: 4 } },
               h('span', { style: { fontSize: 11, color: C.secondary } },
                 '按钮不可用时，直接回复「1 有用」或「1 没用」也能记录（N = 上面的编号）')))
           : h(Section, { title: '🎯 本次用上的依据' }, h(Line, null, '本次未检索到相关记忆（hits=0），不要编造依据。')),
         h(Sub, { title: `📎 项目背景 ${background.length} 条` },
           background.length
-            ? background.map((item, index) => h(Line, { key: 'bg-' + index }, `[${item.category || 'context'}] ${clip(item.content, 90)}`))
+            ? background.map((item, index) => h(Line, { key: 'bg-' + index }, `[${item.category || 'context'}] ${clip(item.excerpt, 90)}`))
             : h(Line, null, '无')),
         h(Sub, { title: `💠 命中记忆 ${hits.length} 条` },
           hits.length
-            ? hits.map((hit, index) => h(Line, { key: 'hit-' + index }, `[${index + 1}] ${clip(hit.content, 110)}（相关度 ${typeof hit.score === 'number' ? hit.score.toFixed(2) : '—'}）`))
+            ? hits.map((hit, index) => h(Line, { key: 'hit-' + index }, `[${hit.index || index + 1}] ${clip(hit.excerpt, 110)}（相关度 ${typeof hit.score === 'number' ? hit.score.toFixed(2) : '—'}）`))
             : h(Line, null, '无')),
-        h(Sub, { title: `⚡ Token 用量（本次注入 ${num(savings.injected_tokens)}t）` },
-          h(Line, null, `本次注入：${num(savings.injected_tokens)}t（命中 ${num(savings.payload_tokens)}t + 背景 ${num(savings.background_tokens)}t）`),
-          h(Line, null, `全量基线：${num(savings.corpus_tokens)}t`),
-          h(Line, null, `预算：${budget.status || '—'}（软 ${num(budget.soft)} / 告警 ${num(budget.warn)} / 硬 ${num(budget.hard)}t）`),
-          h(Line, null, `扫描记忆：${num(payload.scanned_memories)} 条`)),
-        h(Sub, { title: `💰 省钱与费用（本次省 ${num(savings.saved_tokens)}t）` },
-          money
-            ? [
-              h(Line, { key: 'm1' }, `本次：${yuan(money.this_call && money.this_call.cost_cny) || '—'}（省 ${yuan(money.this_call && money.this_call.saved_cny) || '—'}）`),
-              h(Line, { key: 'm2' }, `今日：${num(money.today && money.today.calls)} 次，${yuan(money.today && money.today.cost_cny) || '—'}`),
-              h(Line, { key: 'm3' }, `全部：${num(money.all && money.all.calls)} 次，${yuan(money.all && money.all.cost_cny) || '—'}`),
-              h(Line, { key: 'm4' }, `单价：¥${money.unit_price_cny_per_mtok}/百万预算单位 t（本地估算，非厂商账单）`),
-            ]
-            : h(Line, null, '未设置单价（全局参数页），金额不推测。'))));
+        card.secondary ? h(Sub, { title: '↳ 次模式参考（未并入命中）' }, h(Line, null, card.secondary)) : null,
+        h('div', { style: { marginTop: 8, fontSize: 10, color: C.secondary, wordBreak: 'break-all' } },
+          `snapshot ${card.snapshot_hash || '—'} · ${card.observed_at || '—'}`)));
     }
 
     /**
@@ -490,8 +457,8 @@ window.__ModuleLoader__.load({
      * 三个曾经把卡片判没的坑，别再改回去（2026-11-27/28 实机逐条验证）：
      *  ① 不能用「挂载时记基线、之后有新发布才渲染」——turnTail 往往在结果到达之后才挂载，
      *     基线会等于当前序号，卡片永远不出现（末尾只有文本摘要）。
-     *  ② 不能只认 inject(sessionId) 给的 store —— 工具行的 owner 里没有 session，
-     *     两边键可能不同，于是末尾永远读不到；这里同时用全局兜底 LAST。
+     *  ② 不能只认 inject(sessionId) 给的 store —— 工具行的 owner 里可能没有 session；
+     *     没有可信 session 时不发布、不借用其它会话的数据，宁可让工具行显示降级原文。
      *  ③ 不能用 seq/shownSeq 做「是否已展示」去重 —— 发布时已推进序号，末尾再判
      *     seq > shownSeq 必然为 false（实机最后一轮 seq=2 shown=2，rows=2/2ok，卡片被自己判掉）。
      * 现在只有一条约束：只让挂载顺序最新的末尾节点出卡（避免旧轮次各挂一张）；
@@ -528,8 +495,12 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function tailPayloadFor(store) {
+      return store ? store.payload : null;
+    }
+
     function TailCardInner(props) {
-      const store = props.store || storeFor(props.sessionId);
+      const store = props.store || (props.sessionId == null ? null : storeFor(props.sessionId));
       const [, force] = React.useState(0);
       const refresh = React.useCallback(() => force((v) => v + 1), []);
 
@@ -537,14 +508,10 @@ window.__ModuleLoader__.load({
       const mountOrder = React.useMemo(() => { tailMountSeq += 1; return tailMountSeq; }, []);
       const turnOrder = turnOrderOf(props.turn) ?? mountOrder;
 
-      // 两种键都订：按 session 的 store + 全局兜底
       React.useEffect(() => {
+        if (!store) return undefined;
         store.listeners.add(refresh);
-        LAST.listeners.add(refresh);
-        return () => {
-          store.listeners.delete(refresh);
-          LAST.listeners.delete(refresh);
-        };
+        return () => { store.listeners.delete(refresh); };
       }, [store, refresh]);
 
       if (turnOrder > tailState.maxTurn) tailState.maxTurn = turnOrder;
@@ -554,7 +521,7 @@ window.__ModuleLoader__.load({
       // 用户要的是「卡片在对话末尾」：拿到 payload 就渲染；新召回由工具行按 request_id
       // 去重后覆盖 payload，卡片内容随之更新，无需判断是不是「最新一轮的召回」。
       if (turnOrder < tailState.maxTurn) return null;
-      const payload = (store && store.payload) || LAST.payload;
+      const payload = tailPayloadFor(store);
 
       if (!payload) return null; // 没有可展示的召回结果就不出卡（工具行的兜底原文卡已经交代过原因）
       return h(CardGuard, null, h(CardBody, { payload, sessionId: props.sessionId }));
@@ -585,7 +552,7 @@ window.__ModuleLoader__.load({
     // 把纯函数挂到 globalThis 上，让 tools/__tests__/dshRecallCardParse.test.mjs 跑的就是
     // 真实实现（而不是另抄一份同步走样）。生产环境只是多一个全局属性，无副作用。
     if (typeof globalThis !== 'undefined') {
-      globalThis.__memagentRecallCard = { parsePayload, sliceJson, summaryFromText, titleLines, storeFor, publishRecall };
+      globalThis.__memagentRecallCard = { parsePayload, sliceJson, summaryFromText, titleLines, storeFor, publishRecall, tailPayloadFor };
     }
 
     return {

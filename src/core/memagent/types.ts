@@ -655,6 +655,8 @@ export interface LogPage {
 /** ---------- 审计（§3.2，全动作可查 4.3/18.2-E） ---------- */
 export type AuditAction =
   | 'recall' | 'write' | 'graft' | 'gc' | 'auto_bind' | 'unbound' | 'sync'
+  | 'reflect'
+  | 'reflection_feedback' | 'lifecycle_op'
   | 'llm_proxy' | 'llm_fallback' | 'log_view' | 'l0_view'
   | 'l0_auth_request' | 'l0_auth_grant' | 'l0_auth_deny' | 'l0_auth_revoke' | 'l0_auth_expire'
   | 'memory_op'
@@ -852,10 +854,22 @@ export interface LlmResp {
   fallback: boolean;
 }
 
+export interface LlmCallResponse {
+  text: string;
+  tokens: number;
+  source?: string;
+  fallback?: boolean;
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+  };
+}
+
 export interface LlmProvider {
   listModels(): ModelInfo[];
   /** 仅负责"这个 model 怎么调"；反代理路由由内核统一实现（19.8） */
-  call(model: string, prompt: string, ctx: LlmCallCtx): Promise<{ text: string; tokens: number }>;
+  call(model: string, prompt: string, ctx: LlmCallCtx): Promise<LlmCallResponse>;
   /**
    * 逐层精炼（首选，§2.2）：每层一次调用，input 只能是上一层（L6 为 L1–L5 + relevance）。
    * 返回该层文本；不合规由内核按 layerRules.checkLayerSpec 判定。
@@ -938,6 +952,8 @@ export interface ListProjectsFilter {
 export interface StorageBackend {
   /** 记忆主表；l0Meta = 拆行进 L0 原数据库时随密文落库的归属/状态元数据（L0-first 备份语义），实现可忽略 */
   putMemory(m: Memory, l0Meta?: L0BlobMeta): Promise<void>;
+  /** 可选原子 CAS：版本与内容哈希均匹配才写入；后端未实现时生命周期执行必须拒绝而非退化为盲写 */
+  compareAndSwapMemory?(expected: Memory, next: Memory): Promise<boolean>;
   getMemory(mem_id: string): Promise<Memory | null>;
   listMemories(filter: Filter): Promise<Memory[]>;
   deleteMemory(mem_id: string): Promise<void>;

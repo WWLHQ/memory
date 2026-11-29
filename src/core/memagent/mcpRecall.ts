@@ -7,7 +7,7 @@ import { RECALL_DETAIL_TTL_MS } from './recallDetailTickets.ts';
 import {
   buildRecallBubbleMarkdown, buildRecallCardData, buildRecallCompactMarkdown, buildRecallDetailPage, buildRecallHint, buildRecallMarkdown,
   normalizeUnitPrice, rollupRecalls,
-  type RecallCardData, type RecallMoney, type RecallRollup,
+  type RecallCardData, type RecallEchoSnapshot, type RecallMoney, type RecallRollup,
 } from './recallInsight.ts';
 import { growthCardSummary } from './mcpGrowthTools.ts';
 
@@ -16,13 +16,14 @@ export type RecallDisplayMode = 'bubble-details' | 'html-details' | 'markdown-fu
 
 /**
  * 2026-11-21：富媒体宿主判定——只有这些能渲染组件卡片的宿主才下发 display.card 结构化数据。
- * 口径与 mcpSchema/mcpHttp 文案一致（WorkBuddy / CodeBuddy 桌面端）。其余客户端 card 恒 null。
+ * 口径与 mcpSchema/mcpHttp 文案一致（WorkBuddy / CodeBuddy 桌面端 / DSH 折叠卡插件）。
  * 注意：这是「下不下发卡片结构」的判定，**不是**判档（判档仍由 recallDisplayMode 决定，富媒体宿主恒走 compact）。
  */
 export function clientIsRichCardHost(client: string | undefined): boolean {
   if (!client) return false;
   const low = client.toLowerCase();
-  return low.includes('workbuddy') || low.includes('codebuddy');
+  return low.includes('workbuddy') || low.includes('codebuddy')
+    || low.includes('dsh') || low.includes('deepseek-harness');
 }
 
 /** 批次41-Q：白名单——首段命中即给 HTML <details> 折叠档。
@@ -134,9 +135,9 @@ export interface RecallToolPayload extends RecallResult {
     line: string;
     money: RecallMoney | null;
     rollup: RecallRollup;
-    /** 批次13：折叠明细（<details> 四段，summary = line）；客户端不渲染 HTML 时回退 line */
+    /** 按客户端能力下发真气泡、纯 Markdown 明细或单行摘要；气泡 summary 直连本次真实数据。 */
     markdown: string;
-    /** 批次32-C：本次 markdown 是哪一档（HTML 折叠 / 纯 Markdown 明细 / 摘要 + 明细链接），UI 与测试据此核对口径 */
+    /** 四档回显：bubble-details / legacy html-details / markdown-full / markdown-compact。 */
     mode: RecallDisplayMode;
     /**
      * 批次33-C：一次性本机明细页的完整可点地址（http://127.0.0.1:<端口>/recall/<随机 id>）。
@@ -149,6 +150,8 @@ export interface RecallToolPayload extends RecallResult {
      * 其余客户端恒 null——它们走文本摘要行，不需要这份结构。
      */
     card: RecallCardData | null;
+    /** R0-T：本次回显唯一事实快照；文本、明细页与卡片均从它取值。 */
+    echo: RecallEchoSnapshot;
   };
 }
 
@@ -247,14 +250,15 @@ export async function runRecallTool(
   // 累计口径必须包含本次召回：时钟取召回完成之后（召回审计的 ts 不晚于此刻）
   const stamp = now ?? Date.now();
   const { price, rollup } = await readPricingAndRollup(storage, stamp);
-  const hint = buildRecallHint(recall, rollup, price);
+  const hint = buildRecallHint(recall, rollup, price, stamp);
+  const echo = hint.echoSnapshot!;
   const mode = recallDisplayMode(client, detailRequested(args), detail?.renderFold === true);
   let detailUrl: string | null = null;
   let markdown: string;
   if (mode === 'html-details') {
     markdown = buildRecallMarkdown(recall, hint, price, { htmlDetails: true });
   } else if (mode === 'bubble-details') {
-    // 2026-11-26 气泡档（实机测试）：真 <details> 折叠块，默认收起；只给显式声明 X-Memagent-Render: fold 的客户端。
+    // Qoder 系与显式声明 X-Memagent-Render: fold 的客户端拿真 <details> 气泡，默认收起。
     markdown = buildRecallBubbleMarkdown(recall, hint, price);
   } else if (mode === 'markdown-full') {
     markdown = buildRecallMarkdown(recall, hint, price, { htmlDetails: false });
@@ -267,6 +271,8 @@ export async function runRecallTool(
       client,
       issuedAt: stamp,
       expiresAt: stamp + RECALL_DETAIL_TTL_MS,
+      snapshot_hash: echo.snapshot_hash,
+      observed_at: echo.observed_at,
     });
     const ticket = detail.tickets.issue({
       html: page,
@@ -288,7 +294,7 @@ export async function runRecallTool(
       ...recall,
       project_id: project.project_id,
       resolved_from: project.resolved_from,
-      display: { line: hint.line, money: hint.money, rollup: hint.rollup, markdown, mode, detail_url: detailUrl, card },
+      display: { line: hint.line, money: hint.money, rollup: hint.rollup, markdown, mode, detail_url: detailUrl, card, echo },
     },
     text: hint.line,
   };
@@ -303,20 +309,16 @@ function detailRequested(args: Record<string, unknown>): boolean {
 }
 
 /**
- * 档位判定（批次32-C 建，2026-11-26 扩为四档）：
- * ① bubble-details —— 客户端**自己声明**能渲染折叠（请求头 X-Memagent-Render: fold，如 DSH 桌面端）
- *    拿**真** <details>/<summary> 折叠块；声明优先于名字判定，不必逐个实测/硬编码（2026-11-12 T8 通道）。
- * ② html-details —— 白名单客户端（qoder 系）拿纯 Markdown 摘要 + 统计汇总 + [n] 依据 + 四段平铺
- *    （2026-11-21 用户拍板「禁止用 HTML」后本档已零 HTML 标签，折叠交给客户端气泡卡）。
+ * 档位判定（批次32-C 建，2026-11-28 收敛 Qoder 为真气泡档）：
+ * ① bubble-details —— 已实测可渲染 HTML 折叠的 Qoder 系，或自证 fold 能力的客户端，
+ *    拿**真** <details>/<summary> 气泡；summary 由服务端用本次真实召回数据生成且不含黑三角。
+ * ② html-details —— 旧纯 Markdown 明细档，保留给既有调用方；新客户端不再命中此档。
  * ③ markdown-full —— detail=true 时的纯 Markdown 四小节明细。
  * ④ markdown-compact —— 其余客户端默认只给一整行摘要，明细靠 detail=true 再取。
  * 只有 bubble-details 含 HTML 折叠标签；其余三档一律零 HTML（见 recallInsight.test.ts 的反向断言）。
  */
 export function recallDisplayMode(client: string | undefined, detail: boolean, renderFold = false): RecallDisplayMode {
-  // 2026-11-26 气泡档（实机测试）：显式声明「能渲染折叠」的客户端拿**真** <details> 折叠块。
-  // 与白名单客户端的 html-details（2026-11-21 起已改为零 HTML 纯 Markdown）分开，避免连锁改动既有契约。
-  if (renderFold) return 'bubble-details';
-  if (clientSupportsHtmlDetails(client)) return 'html-details';
+  if (renderFold || clientSupportsHtmlDetails(client)) return 'bubble-details';
   return detail ? 'markdown-full' : 'markdown-compact';
 }
 

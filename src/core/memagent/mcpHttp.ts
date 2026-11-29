@@ -19,14 +19,14 @@ import type { MemberStorePort } from './memberStore.ts';
 import {
   mcpInstructions, withRecallFirstNotes, RECALL_FIRST_REMINDER,
   RECALL_FIRST_GATE_MSG, RECALL_FIRST_STRICT_GATE_MSG, RECALL_ROUND_GATE_MSG, RECALL_SOURCE_BOUNDARY,
-  RECALL_FEEDBACK_FAST_NOTE,
+  RECALL_FEEDBACK_FAST_NOTE, RECALL_FACT_QUALITY_NOTE,
 } from './mcpSchema.ts';
 import { readLatestHookRoundAt } from './recallHook.ts';
 import { runListProjectsTool, runRecallTool, type RecallDisplayMode } from './mcpRecall.ts';
 import { RecallDetailTickets, type RecallDetailPayload } from './recallDetailTickets.ts';
 import { buildRecallDetailExpiredPage } from './recallInsight.ts';
 import { rejectUntrustedHost } from '../../shared/localOrigin.ts';
-import type { StorageBackend, Pref, L0Port, MemReq, WriteResult, AuditRecord } from './types.ts';
+import type { StorageBackend, Pref, L0Port, LlmProvider, MemReq, WriteResult, AuditRecord } from './types.ts';
 import { CATEGORIES, isCategory } from './types.ts';
 import { parseWriteKnobs } from './memories.ts';
 import { isL0LockedError } from './errors.ts';
@@ -38,6 +38,7 @@ import { runGcReportTool } from './mcpGcTools.ts';
 import { runGrowthEvolveTool } from './mcpGrowthTools.ts';
 import { runHookStatusTool } from './mcpHookTools.ts';
 import { runCreateProjectTool, runMintTokenTool } from './mcpProjectTools.ts';
+import { runReflectTool } from './mcpReflectTool.ts';
 
 const PROTOCOL_VERSION = '2025-06-18';
 
@@ -221,6 +222,8 @@ export interface McpHttpOptions {
    * `recall-hook-log.jsonl` 尾部；单测注入桩函数，避免读到真实用户账本导致结果不稳定。
    */
   latestRoundAt?: () => Promise<number | null>;
+  /** R3：Reflect 真实模型 accessor；每次调用现取以匹配配置热替换，缺省 null */
+  reflectionProvider?: () => LlmProvider | null | undefined;
 }
 
 export interface McpHttpHandle {
@@ -238,14 +241,10 @@ const WRITE_GATE_TOOLS = new Set([
 ]);
 
 /** 结果末块：模型未必读 initialize.instructions，这里再要求一次展示方式。
- *  2026-11-21 用户拍板「禁止用 HTML」：三档一律**零 HTML 标签**——没有 <details>/<summary>/<mark>。
- *  摘要是一整行（2026-11-21 二次拍板压到 2 行宽）：行首 ▶ +「⚙ 模式简称」+「命中 …｜背景 …｜⚡ 省 …t｜💰 ¥…（省 ¥…）｜今日 N 次｜全部 N 次」
- *  + 告警短版内联行尾；金额只留本次、今日/全部只留次数。展开看细节靠客户端气泡折叠卡或用户说「看明细」，服务端不输出任何折叠标签。
- *  三档文案都必须认识行首 ▶ 与 ⚙ 模式段；display.line 单行兜底也带该段。
- *  三档统一要求正文就地标注 [n]（compact 档无编号则不得凭空标）、不得编造编号、不预展开；
- *  2026-11-21 用户二次纠偏：compact 档（WorkBuddy 恒走此档）**只有一行摘要**——没有链接行、没有 📌 提示行，
- *  展开只靠黑三角 ▶ + 客户端气泡折叠卡；文案里不再要求输出/保留任何本机明细页 URL。
- *  判档/白名单逻辑不动，只改文案与 markdown 载体形态。 */
+ *  bubble-details（Qoder / fold 自证客户端）是真 <details>/<summary> 气泡，summary 不含 ▶ 且数字直连本次召回；
+ *  其余三档是零 HTML 的纯 Markdown，摘要行首保留 ▶ + ⚙ 模式段，display.line 单行兜底同源。
+ *  四档统一要求正文就地标注 [n]（compact 档无编号则不得凭空标）、不得编造编号、不预展开；
+ *  WorkBuddy/CodeBuddy 等富媒体宿主仍走 markdown-compact + display.card，不输出 HTML 文本标签。 */
 export function recallEchoNote(mode: RecallDisplayMode): string {
   const keep = '数字与金额不得改写、省略或补全。';
   const noRebuild = '【仅非富媒体宿主适用】不得按「摘要行」的行数自行重建 display.markdown：行首的黑三角 ▶ 与「⚙ 模式简称」段是本次结果的一部分，必须随整段原样输出、不得省略（会话视图无模式段时仍有 ▶）；';
@@ -258,7 +257,7 @@ export function recallEchoNote(mode: RecallDisplayMode): string {
     + '**卡片标题压成 2 行、不要大黑三角 ▶、用小箭头（▸/▾）标示可展开，箭头要放大到清晰可见**（默认小箭头太小看不清）；'
     + '**标题固定排成两行，各项分区明确**：第一行 = 模式简称 ｜ 🎯 命中 N 条 (Nt) ｜ 📎 背景 N 条 (Nt) ｜ **⚡ 省 …t（省量/token 节省放第一行末尾）**；第二行 = 💰 ¥…（省 ¥…）｜ 今日 N 次 ｜ 全部 N 次，**在「全部 N 次」后面紧跟灰色小字「点击查阅详细内容」**（不要另起一行、不要放在省量后）；各项取自 display.line 并去掉行首 ▶；'
     + '**卡片之后不要再输出任何文字**——不写「卡片已作为会话最后一条内容输出」这类括注/说明，卡片必须是本次回答的最后一条内容；'
-    + '**富媒体宿主另有结构化字段 display.card（非 null 时）**：含 titleLine1 / titleLine2 / hint / mode / summary / background / hits / basis / secondary（次模式参考内容，null 不渲染，展开区放在各明细段之前）/ warnings，**直接按这些字段渲染卡片，不要自己从 display.line 拆字符串、也不要重算数字**；display.card 为 null 时才退回按 display.line 渲染。'
+    + '**富媒体宿主另有结构化字段 display.card（非 null 时）**：含 titleLine1 / titleLine2 / hint / mode / summary / background / hits / basis / secondary（次模式参考内容，null 不渲染，展开区放在各明细段之前）/ warnings / snapshot_hash / observed_at / token_quality / cost_quality，**直接按这些字段渲染卡片，不要自己从 display.line 拆字符串、也不要重算数字**；display.card 为 null 时只能如实降级，不得从摘要行补数或复用其它会话的最近结果。'
     + '**卡片 hits 每条含 feedback_hint（反馈入口提示）与 reinforce_count（累计被用户确认/强化次数，无则不显示）**：把 feedback_hint 里的 N 替换为该条 [n] 编号后逐条渲染；用户按提示回复「N 有用 / N 没用」后，用 feedback 工具提交（明确表态用普通 confirm/reject；agent 自己采信了 [n] 也可在同轮提交一次 implicit=true 的弱信号，幂等去重、不会重复计分）。'
     + '**支持会话按钮的宿主（WorkBuddy / CodeBuddy 桌面端）应把反馈提示升级为交互按钮**：每条命中渲染「N 有用 ↗」「N 没用 ↗」小按钮，点击经宿主 sendPrompt 类机制把该文案作为用户消息发出（Agent 收到后调 feedback 提交，幂等去重）；无按钮能力的宿主保留文字提示，不要伪造按钮。'
     + RECALL_FEEDBACK_FAST_NOTE
@@ -273,8 +272,9 @@ export function recallEchoNote(mode: RecallDisplayMode): string {
     return '【展示要求·气泡折叠档】本次服务端下发的是**真 HTML 折叠块**（<details>/<summary>）：'
       + '把上一条 display.markdown 整段原样输出到最终回答末尾，**不得删除、改写或转义其中的 <details>/<summary> 标签**——'
       + '它们就是折叠气泡本身，客户端会渲染成默认收起、点击展开的气泡；也不要加 ```html 代码围栏把标签变成纯文本。'
+      + '气泡 summary 已由服务端按本次真实召回数据生成，形如「🧠 Memory ｜ 命中 …」，不含黑三角 ▶；不得自行添加 ▶ 或重写其中的数字。'
       + '气泡内（summary 之外）是「📊 本次召回统计汇总」+「🎯 本次用上的依据」[n] + 四段二级折叠。'
-      + citeFull + keep + RECALL_SOURCE_BOUNDARY;
+      + citeFull + keep + RECALL_SOURCE_BOUNDARY + RECALL_FACT_QUALITY_NOTE;
   }
   if (mode === 'html-details') {
     return '【展示要求】本次是可折叠档：把上一条 display.markdown 整段原样输出到最终回答末尾。'
@@ -283,12 +283,12 @@ export function recallEchoNote(mode: RecallDisplayMode): string {
       + noRebuild + citeFull + bubbleCard
       + '不要替用户预先展开明细、不要给回答添加 HTML 标签、不要自行补写命中条目或明细。'
       + '若客户端不能承载气泡折叠卡，改为单独一行原样输出 display.line（以 ▶ 开头的提示行，有模式时随后是 ⚙ 模式简称，不得省略）；两种情况均适用：' + keep
-      + RECALL_SOURCE_BOUNDARY;
+      + RECALL_SOURCE_BOUNDARY + RECALL_FACT_QUALITY_NOTE;
   }
   if (mode === 'markdown-full') {
     return '【展示要求】本次是 detail=true 的明细返回：把上一条 display.markdown 整段原样输出到最终回答末尾，不要给回答添加任何 HTML 标签。'
       + `结构是${summaryShape} +「📊 本次召回统计汇总」+「🎯 本次用上的依据」[n] 编号列表 + 📎 项目背景 / 💠 命中记忆 / ⚡ Token 用量 / 💰 省钱与费用四个加粗小节。`
-      + noRebuild + citeFull + bubbleCard + '禁止自行补写或预先展开明细。' + keep + RECALL_SOURCE_BOUNDARY;
+      + noRebuild + citeFull + bubbleCard + '禁止自行补写或预先展开明细。' + keep + RECALL_SOURCE_BOUNDARY + RECALL_FACT_QUALITY_NOTE;
   }
   return '【展示要求】本次按「默认收起 + 点击展开」下发——**富媒体宿主与纯文本宿主二选一，绝不并存**：'
     + bubbleCard
@@ -298,7 +298,7 @@ export function recallEchoNote(mode: RecallDisplayMode): string {
     + citeCompact
     + '禁止自行补写命中条目、项目背景、Token 或费用明细，禁止编造 URL 或明细页链接，也禁止替用户预先展开（不要因为觉得『这样更完整』而调用 detail=true）。'
     + '只有用户在聊天里明确要看明细时，才用同一个 query 再调用 recall_memory 并置 detail=true，然后按明细档展示。'
-    + keep + RECALL_SOURCE_BOUNDARY;
+    + keep + RECALL_SOURCE_BOUNDARY + RECALL_FACT_QUALITY_NOTE;
 }
 
 /** 启动标准 MCP streamable-http 服务器 */
@@ -386,6 +386,12 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
         const out = await runRecallTool(ma, storage, args, undefined, client, acct, {
           tickets: detailTickets, base: detailBase(), renderFold,
         });
+        return { result: out.payload, text: out.text };
+      }
+      case 'reflect_memory': {
+        const out = await runReflectTool(ma, storage, args, {
+          provider: opts.reflectionProvider ?? (() => null),
+        }, acct);
         return { result: out.payload, text: out.text };
       }
       case 'list_projects':
@@ -646,14 +652,16 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
           // 批次12：模型常忽略 initialize.instructions → 结果末块再给一次展示方式硬约束（Qoder 实测必需）。
           const markdown = (out.result as { display?: { markdown?: string } }).display?.markdown;
           const displayMode = ((out.result as { display?: { mode?: RecallDisplayMode } }).display?.mode) ?? 'markdown-compact';
-          const content = out.text
+          const content = name === 'recall_memory' && out.text
             ? [
                 { type: 'text', text: out.text },
                 { type: 'text', text: JSON.stringify(out.result, null, 2) },
                 { type: 'text', text: markdown ?? out.text },
                 { type: 'text', text: recallEchoNote(displayMode) },
               ]
-            : [{ type: 'text', text: JSON.stringify(out.result, null, 2) }];
+            : out.text
+              ? [{ type: 'text', text: out.text }, { type: 'text', text: JSON.stringify(out.result, null, 2) }]
+              : [{ type: 'text', text: JSON.stringify(out.result, null, 2) }];
           // 批次47（L2）：未召回（任意会话）且非 recall 自身 → 末块追加软提醒，不拦截，保体验。
           // 可靠会话召回后 recalled 变 true 即不再提醒；不可靠会话无法确认召回，常驻软提醒（推动其带会话头）。
           if (!recalled && name !== 'recall_memory') {

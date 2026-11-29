@@ -2205,3 +2205,32 @@ status: draft
 > **B·效果验证**：AC→用例映射：① 三页 v5 页头 → `audit-head`/`mm-head`/`ret-head` testid + `.p0-tagline`/`.p0-ph-sep` 结构断言，元信息读数来自真实账本（`audit-meta-count`=账本 N 条、`mm-head-count`=2 条记忆=写入数）；② 审计表底 → `audit-tblft`「显示 10 行 / 共 14 行」+ `pg-info`「第 1 / 2 页」+ `pg-page-2` 数字窗口 + `pg-size` 换 100 条/页一次看全；③ 记忆库表底 → `mm-page-1` 带 `.on`、单页时 ‹ › 均禁用；④ Ctrl+Shift+I → 浏览器 keydown 两连击折叠↔展开，与 QAT 同一状态；⑤ 检索页头 → `ret-head-meta` 未检索时「尚未检索」、结果后「命中 N 条 · 用时 X ms · 预算 Xt」。打包闭环：关端（进程 0 + 8200-8204 无 LISTENING）→ `npm run package` → 产物 `release/installer/MultiAgent Memory-0.1.0-setup.exe`（123.3MB，SHA256 `C91B2504…A1E15`）→ 主进程 `app.asar.unpacked/dist-electron/main.cjs` 与源码逐字节一致且含 `inspector` 标记 → 启新端 → `bootstrap:done` + 8201/8202/8203/8204 LISTENING + MCP `recall_memory`（命中 3 条）与 `get_write_status`（`l0_unlocked:false` 为重启后默认锁定，预期安全行为）全链路通。
 > **C·变异验证**：C1 关键判定注入缺陷：`pagerWindow.ts` `last = Math.max(1, totalPages)` 改 `Math.max(2, …)` → `pagerWindow.test.ts` 2 例红（单页 [1] 与 totalPages=0 钳制）→ 原样还原 → 同批 4 套件 88/88 复绿。C2 输入/状态变异矩阵：空账本 → `mm-head-count`「0 条记忆」（不伪造）；审计空账本 → 诚实空态保留；链路视图 2 行 → `audit-tblft`「共 2 行」；`pg-size` 换档 → 回第 1 页；大页数 257 → `[1,'…',256,257]` 窗口正确；越界 page=999/0 → 钳到边界页。
 > **已知边界**：检查器与表格选中联动沿用既有 selectionChannel 单选口径（状态栏「已选 1 条/无」），v5 设计稿的「多选计数进状态栏」未实现（页面无多选能力，不造假）；vtab/tl-tab 为视觉对齐而非像素级复刻；检索页 tbl-ft 未加（结果为列表非表格，设计稿亦未画该页分页）；7 个历史 `release/installer-*` 目录句柄占用删不掉（EPERM，已知边界不阻塞）。
+
+## 召回回显：Qoder 真气泡去三角 + 摘要真实数据直连（2026-11-28）
+
+> 用户截图确认 Qoder 聊天气泡能渲染真 `<details>/<summary>`；最新要求是「黑色三角去掉，摘要数据要接真实数据」。本次只改 Qoder/fold 客户端的真气泡摘要，不改纯文本兜底与其它客户端契约。
+
+| 能力 | 代码落点 | 测试 |
+|---|---|---|
+| Qoder 直收真气泡 | `src/core/memagent/mcpRecall.ts` `recallDisplayMode()`：`renderFold || clientSupportsHtmlDetails(client)` → `bubble-details`；旧 `html-details` 保留给既有调用方 | `recallInsight.test.ts` 档位矩阵；`mcpHttp.test.ts` Qoder 身份归并 |
+| 无三角真实摘要 | `src/core/memagent/recallInsight.ts` 新增 `buildRecallBubbleSummary()`：命中/背景/省量取 `RecallResult`，金额取 `RecallHint.money`，次数取 `rollup`，告警取 `recallWarnings()`；`buildRecallBubbleMarkdown()` 的 `<summary>` 直接使用该结果 | `recallInsight.test.ts` 正常/未设单价/零命中/告警/输入变异；`mcpHttp.test.ts` 断言 summary 不含 `▶` |
+| 指令与契约同步 | `mcpHttp.ts` `recallEchoNote('bubble-details')`、`mcpSchema.ts` `MCP_INSTRUCTIONS` / 工具描述、`AGENTS.md`、`specs/recall-echo-contract.md` | 指令档位与回显契约断言 |
+
+**三道闸门与打包证据（2026-11-28）**：A = typecheck/oxlint/test:tools/索引/no-demo/test-noise 通过，8 分片串行全量回归 343 文件 / 4392 例 / 0 失败 / 0 重试，单 worker 覆盖率复跑 4392 例全绿（Lines 84.86%），Vite 与 Electron 构建通过；B = 正常/零命中/未设单价/告警与 Qoder/qoder-cn/fold 身份用例通过，新端真实 MCP 返回 `bubble-details` 且 summary 无 `▶`、数字与本次返回一致；C = 真实摘要改回 `hint.line` 时指定测试 3 失败，恢复后 168 通过且文件哈希一致，文档「已注册 Reflect」声明变异被反向核对拦截。安装包 SHA256 `318b9645…94a9c2`，主进程打包前后 SHA256 `776ee1d3…eeb97` 逐字节一致；新端 `bootstrap:done`、8200–8204 LISTENING，重启后 L0 默认锁定且无 pending。完整证据见 `specs/MANUAL-TEST-FIX-BATCH-58.md`。
+
+**边界**：Qoder 的 `display.card` 仍为 `null`，不依赖 `show_widget`；WorkBuddy/CodeBuddy 富媒体卡契约不变；`display.line` 与纯 Markdown 档仍保留原有 `▶` 文本前缀，避免误伤只渲染纯文本的客户端。E2E 未执行：Playwright 所需 Chromium v1255 下载连续连接中断/超时，属环境阻塞，不是用例通过；完整门禁状态见 `specs/MANUAL-TEST-FIX-BATCH-58.md`。
+
+## Reflect 跨记忆综合：只读实现与反馈/生命周期闭环（2026-11-29）
+
+> `reflect_memory` 已注册为第 15 个 MCP 工具，仅开放只读综合。R6 派生记录持久化/outbox、R11 看板与 Reflect 写回未实现；相关路径必须明确拒绝，不得把提案或 pending 写成已生效。
+
+| 交付物 | 落点 | 说明 |
+|---|---|---|
+| 全真回显 | `echoFacts.ts` / `recallInsight.ts` / `mcpRecall.ts` | 统一 `EchoSnapshot`，actual/provider_reported/derived/estimated/unavailable 分型；无单价不补零 |
+| 只读 Reflect | `reflectContract.ts` / `reflectionService.ts` / `mcpReflectTool.ts` | 受限输入、单轮 Recall、证据版本/哈希复核、严格 JSON/Schema/引用/冲突校验、真实 usage 与审计 |
+| MCP 接入 | `mcpSchema.ts` / `mcpHttp.ts` / `mcp.ts` / `electron/main.ts` | HTTP/TCP 一致分发；仅 Recall 生成回显卡；真实 provider 通过 accessor 热读取 |
+| 反馈事件 | `reflectionFeedback.ts` / `mcpManageTools.ts` / `evolution/recallEval.ts` / `evolution/loop.ts` | 卡片反馈只写事件；显式/隐式隔离；版本快照缺失或变化返回 stale；新事件进入生长采样 |
+| 生命周期 | `lifecycleProposal.ts` / `types.ts` / `fileStorage.ts` / `storage.ts` | 候选与执行分离、locked/pinned 阻断、人工审批、原子 CAS、审计失败回滚、幂等重放、stale_pending 传播函数 |
+| 协作指针 | `AGENTS.md` §1.1 | 保持根文件精简，详细规则指向 specs |
+
+**边界**：真实 Reflection 记录存储与 outbox 尚未接线，`refresh/supersede/revoke` 明确返回 `reflection_store_not_available`；未实现 CAS 的后端拒绝生命周期执行。生命周期执行器仅限受信内核调用，审批无签名、未对外开放。回显必须区分 actual / provider_reported / derived / estimated / mixed / unavailable，无单价不补零；隐式反馈永不直接改 trust 或生命周期。详细验收与未完成项见 `specs/tasks/REFLECT-MEMORY.md`。

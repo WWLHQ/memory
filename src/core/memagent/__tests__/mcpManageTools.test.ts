@@ -5,6 +5,7 @@ import { FakeLlmProvider } from '../llm.ts';
 import { JsVectorBackend } from '../vector.ts';
 import { InMemoryStorage } from '../storage.ts';
 import { McpToolError } from '../mcpRecall.ts';
+import { sha256hex } from '../sync.ts';
 import {
   deleteAllowed, runFeedbackTool, runManageMemoryTool,
 } from '../mcpManageTools.ts';
@@ -118,7 +119,7 @@ describe('M1-3 / M1-4：feedback ↔ recall 归因', () => {
 
   const recallAudit = (request_id: string, ts: number, mems: string[]) => ({
     request_id, action: 'recall' as const, ts, project_id: 'P1',
-    detail: { mems, hits: mems.length },
+    detail: { mems, hits: mems.length, evidence_objects: mems.map((mem_id) => ({ mem_id, version: 1, content_hash: sha256hex('可读正文') })) },
   });
 
   beforeEach(async () => {
@@ -200,7 +201,7 @@ describe('批次 A1：feedback implicit=true（引用即隐式确认弱信号）
 
   const recallAudit = (request_id: string, ts: number, mems: string[]) => ({
     request_id, action: 'recall' as const, ts, project_id: 'P1',
-    detail: { mems, hits: mems.length },
+    detail: { mems, hits: mems.length, evidence_objects: mems.map((mem_id) => ({ mem_id, version: 1, content_hash: sha256hex('可读正文') })) },
   });
 
   beforeEach(async () => {
@@ -222,20 +223,16 @@ describe('批次 A1：feedback implicit=true（引用即隐式确认弱信号）
     expect(r.trust_delta).toBe(0);
     // 信任分一分不动：存储态 confidence 保持原值（fixture 未写 → undefined，不冒出默认 0.5）
     expect((await storage.getMemory('mem_1'))?.confidence).toBeUndefined();
-    expect(r.mem?.reinforce_count).toBe(1);
+    expect(r.mem?.reinforce_count).toBeUndefined();
+    expect(r.event).toMatchObject({ signal: 'implicit', verdict: 'confirm', target_version: 1 });
     expect(r.recall_link).toEqual({ linked: true, recall_id: 'req_r1' });
 
     const ops = await storage.queryAudit({ action: 'memory_op' });
-    expect(ops).toHaveLength(1);
-    expect(ops[0].detail).toMatchObject({
-      op: 'confirm', implicit: true, trust_delta: 0, reinforce_only: true, mem_id: 'mem_1',
-    });
+    expect(ops).toHaveLength(0);
     const tags = await storage.queryAudit({ action: 'recall_feedback' });
-    expect(tags).toHaveLength(1);
-    expect(tags[0].detail).toMatchObject({
-      recall_id: 'req_r1', mem_id: 'mem_1', verdict: 'confirm', implicit: true,
-    });
-    expect((await storage.getMemory('mem_1'))?.version).toBe(2);
+    expect(tags).toHaveLength(0);
+    expect(await storage.queryAudit({ action: 'reflection_feedback' })).toHaveLength(1);
+    expect((await storage.getMemory('mem_1'))?.version).toBe(1);
   });
 
   it('防刷去重：同一 request_id+mem_id 第二次 → duplicate:true 且不再 +1、不再写审计', async () => {
@@ -248,9 +245,10 @@ describe('批次 A1：feedback implicit=true（引用即隐式确认弱信号）
     expect(second.duplicate).toBe(true);
     expect(second.implicit).toBe(true);
     expect(second.trust_delta).toBe(0);
-    expect((await storage.getMemory('mem_1'))?.reinforce_count).toBe(1); // 只 +1 一次
-    expect(await storage.queryAudit({ action: 'recall_feedback' })).toHaveLength(1);
-    expect(await storage.queryAudit({ action: 'memory_op' })).toHaveLength(1);
+    expect((await storage.getMemory('mem_1'))?.reinforce_count).toBeUndefined();
+    expect(second.event_id).toBe(first.event_id);
+    expect(await storage.queryAudit({ action: 'reflection_feedback' })).toHaveLength(1);
+    expect(await storage.queryAudit({ action: 'memory_op' })).toHaveLength(0);
   });
 
   it('不同 request_id 各记一次（去重键是 request_id+mem_id，不是 mem_id 单独）', async () => {
@@ -258,15 +256,20 @@ describe('批次 A1：feedback implicit=true（引用即隐式确认弱信号）
     await storage.appendAudit(recallAudit('req_r2', 6000, ['mem_1']));
     await runFeedbackTool(ma, storage, { mem_id: 'mem_1', verdict: 'confirm', implicit: true, recall_id: 'req_r1' }, FULL_ACCOUNT);
     const second = await runFeedbackTool(ma, storage, { mem_id: 'mem_1', verdict: 'confirm', implicit: true, recall_id: 'req_r2' }, FULL_ACCOUNT);
-    expect(second.duplicate).toBeUndefined();
-    expect((await storage.getMemory('mem_1'))?.reinforce_count).toBe(2);
+    expect(second.event_status).toBe('accepted');
+    expect(await storage.queryAudit({ action: 'reflection_feedback' })).toHaveLength(2);
+    await storage.putMemory(mem({ mem_id: 'mem_1', version: 2 }));
+    const stale = await runFeedbackTool(ma, storage, { mem_id: 'mem_1', verdict: 'confirm', implicit: true, recall_id: 'req_r1' }, FULL_ACCOUNT);
+    expect(stale.event_status).toBe('stale');
   });
 
   it('M1-4 纪律：关联不到召回 → 直接拒绝，不写任何标签、不改任何状态', async () => {
     await storage.appendAudit(recallAudit('req_other', 5000, ['mem_x']));
     await expect(
       runFeedbackTool(ma, storage, { mem_id: 'mem_1', verdict: 'confirm', implicit: true }, FULL_ACCOUNT),
-    ).rejects.toThrow(/关联不到召回审计/);
+    ).rejects.toBeInstanceOf(McpToolError);
+    const stale = await runFeedbackTool(ma, storage, { mem_id: 'mem_1', verdict: 'confirm', implicit: true, recall_id: 'req_other' }, FULL_ACCOUNT);
+    expect(stale.event_status).toBe('stale');
     expect((await storage.getMemory('mem_1'))?.reinforce_count).toBeUndefined(); // 未被强化
     expect(await storage.queryAudit({ action: 'recall_feedback' })).toHaveLength(0);
     expect(await storage.queryAudit({ action: 'memory_op' })).toHaveLength(0);

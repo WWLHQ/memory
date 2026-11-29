@@ -118,7 +118,7 @@ export async function runEvolutionRound(
 
   const audits = await storage.queryAudit({});
   const recallAudits = audits.filter((a) => a.action === 'recall');
-  const feedbackAudits = audits.filter((a) => a.action === 'recall_feedback');
+  const feedbackAudits = audits.filter((a) => a.action === 'recall_feedback' || a.action === 'reflection_feedback');
   const decisions: FamilyDecision[] = [];
 
   // ── 族：recall_weights ────────────────────────────────────────────

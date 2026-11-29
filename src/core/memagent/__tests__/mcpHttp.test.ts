@@ -80,7 +80,7 @@ describe('MCP HTTP（批次2 信任边界）', () => {
     expect(header.status).toBe(200);
     const body = (await header.json()) as { result: { tools: Array<{ name: string; description?: string }> } };
     expect(body.result.tools.map((t) => t.name)).toEqual([
-      'recall_memory', 'write_memory', 'list_projects', 'get_preferences', 'get_write_status',
+      'recall_memory', 'reflect_memory', 'write_memory', 'list_projects', 'get_preferences', 'get_write_status',
       'recall_hook_status', 'list_memories', 'growth_evolve', 'get_memory', 'feedback', 'manage_memory',
       'gc_report', 'create_project', 'mint_token',
     ]);
@@ -537,15 +537,16 @@ describe('MCP HTTP（批次2 信任边界）', () => {
     const recallBody = (await recall.json()) as {
       result: { structuredContent: { display: { markdown: string } }; content: Array<{ text: string }> };
     };
-    // 2026-11-21 用户禁止 HTML：白名单客户端也只收纯 Markdown（判档不变、载体零标签）
-    expect(recallBody.result.structuredContent.display.markdown).toContain('**▶ ');
-    expect(recallBody.result.structuredContent.display.markdown).not.toContain('<details');
-    // 批次 RAG / C 组：折叠档展示要求不再声称「四段」，段名与实际 markdown 逐字一致
+    // 2026-11-28：Qoder 真气泡档，summary 由服务端生成且不含黑三角
+    expect(recallBody.result.structuredContent.display.markdown).toContain('<details>');
+    expect(recallBody.result.structuredContent.display.markdown).toContain('<summary>🧠 Memory');
+    expect(recallBody.result.structuredContent.display.markdown.match(/<summary>([\s\S]*?)<\/summary>/)![1]).not.toContain('▶');
+    // 批次 RAG / C 组：气泡内仍是统计汇总 + 编号依据 + 四段二级折叠
     expect(recallBody.result.content[3].text).toContain('📊 本次召回统计汇总');
     expect(recallBody.result.content[3].text).toContain('🎯 本次用上的依据');
     expect(recallBody.result.content[3].text).toContain('就地标注 [n]');
-    expect(recallBody.result.structuredContent.display.markdown).toContain('**📊 本次召回统计汇总**');
-    expect(recallBody.result.structuredContent.display.markdown).toContain('**🎯 本次用上的依据**');
+    expect(recallBody.result.structuredContent.display.markdown).toContain('<strong>📊 本次召回统计汇总</strong>');
+    expect(recallBody.result.structuredContent.display.markdown).toContain('<strong>🎯 本次用上的依据</strong>');
     expect(recallBody.result.content[3].text).not.toContain('<details> 四段');
 
     const bySession = (await storage.queryAudit({ action: 'recall' }))
@@ -620,7 +621,7 @@ describe('MCP HTTP（批次2 信任边界）', () => {
     );
     const body = (await r.json()) as { result: { structuredContent: { display: { mode: string } } } };
     // 关键：命中白名单 → 拿到气泡内联折叠档（用户口径「能内联就内联」）
-    expect(body.result.structuredContent.display.mode).toBe('html-details');
+    expect(body.result.structuredContent.display.mode).toBe('bubble-details');
     const byQoder = (await storage.queryAudit({ action: 'recall' }))
       .filter((a) => (a.detail as { query?: string }).query === '批次41-S-B 保档');
     expect((byQoder[0].detail as { client?: string }).client).toBe('qoder-desktop-mcp-host/1.0.0');
@@ -670,7 +671,7 @@ describe('MCP HTTP（批次2 信任边界）', () => {
     );
     const bodyB = (await rB.json()) as { result: { structuredContent: { display: { mode: string } } } };
     // 配方 id `qoder-cn` 命中白名单 → 气泡内联折叠档（41-X 不能把已实机证实的折叠档打回去）
-    expect(bodyB.result.structuredContent.display.mode).toBe('html-details');
+    expect(bodyB.result.structuredContent.display.mode).toBe('bubble-details');
     const auditB = (await storage.queryAudit({ action: 'recall' }))
       .filter((a) => (a.detail as { query?: string }).query === '批次41-X 乙客户端');
     expect(auditB).toHaveLength(1);
@@ -696,9 +697,10 @@ describe('MCP HTTP（批次2 信任边界）', () => {
     const wbBody = (await wb.json()) as {
       result: { structuredContent: { display: { card: null | {
         titleLine1: string; titleLine2: string; hint: string;
+        snapshot_hash: string; token_quality: string; cost_quality: string;
         summary: Array<{ label: string; value: string }>;
         hits: Array<{ feedback_hint?: string; reinforce_count?: number }>; basis: unknown[];
-      } } } };
+      }, echo: { snapshot_hash: string; payload_tokens: { quality: string } } } } };
     };
     const card = wbBody.result.structuredContent.display.card;
     expect(card).not.toBeNull();
@@ -709,6 +711,9 @@ describe('MCP HTTP（批次2 信任边界）', () => {
     expect(card!.summary[card!.summary.length - 1].label).toBe('进化'); // 批次 B：进化行固定最后
     expect(card!.summary[card!.summary.length - 1].value).toContain('模式');
     expect(card!.basis).toEqual(card!.hits);
+    expect(card!.snapshot_hash).toBe(wbBody.result.structuredContent.display.echo.snapshot_hash);
+    expect(card!.token_quality).toBe('estimated');
+    expect(wbBody.result.structuredContent.display.echo.payload_tokens.quality).toBe('estimated');
     // 批次 A2：命中逐条带反馈入口提示（hit 若存在）
     for (const h of card!.hits) {
       expect(h.feedback_hint).toBe('回复「N 有用」或「N 没用」反馈本条');
@@ -718,8 +723,12 @@ describe('MCP HTTP（批次2 信任边界）', () => {
       { jsonrpc: '2.0', id: 171, method: 'tools/call', params: { name: 'recall_memory', arguments: { project_id: 'P1', query: '卡片结构 qoder' } } },
       { Authorization: `Bearer ${TOKEN}`, 'User-Agent': GENERIC_UA, 'X-Memagent-Client': 'qoder-cn' },
     );
-    const qdBody = (await qd.json()) as { result: { structuredContent: { display: { card: unknown } } } };
+    const qdBody = (await qd.json()) as { result: { structuredContent: { display: { card: unknown; mode: string; markdown: string } } } };
     expect(qdBody.result.structuredContent.display.card).toBeNull();
+    expect(qdBody.result.structuredContent.display.mode).toBe('bubble-details');
+    const qoderSummary = qdBody.result.structuredContent.display.markdown.match(/<summary>([\s\S]*?)<\/summary>/)![1];
+    expect(qoderSummary).toContain('🧠 Memory');
+    expect(qoderSummary).not.toContain('▶');
   });
 
   it('批次41-X：带身份头的客户端不占用通用 UA 那条键——随后无头同 UA 的调用不会被算成它', async () => {
@@ -1350,10 +1359,10 @@ describe('批次44-D5-4：recall_memory(scope=session)（HTTP 8204 端到端）'
     return ((await res.json()) as { result: Record<string, unknown> }).result;
   }
 
-  it('tools/list 仍是 14 个工具；recall/write schema 含 session_id；instructions 点名会话视图', async () => {
+  it('tools/list 仍是 15 个工具；recall/write schema 含 session_id；instructions 点名会话视图', async () => {
     const list = await rpc('tools/list');
     const tools = list.tools as Array<{ name: string; inputSchema: { properties: Record<string, unknown> } }>;
-    expect(tools.map((t) => t.name)).toHaveLength(14); // 自进化 growth_evolve 起为 14 个工具
+    expect(tools.map((t) => t.name)).toHaveLength(15); // R3 注册 reflect_memory
     const props = tools.find((t) => t.name === 'recall_memory')!.inputSchema.properties;
     expect(props).toHaveProperty('scope');
     expect(props).toHaveProperty('session_id');
@@ -1571,7 +1580,7 @@ describe('批次47：L1 工具描述首步召回 + L2 会话门禁（HTTP 8204�
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     });
     const tools = ((await res.json()) as { result: { tools: Array<{ name: string; description: string }> } }).result.tools;
-    expect(tools).toHaveLength(14);
+    expect(tools).toHaveLength(15);
     const recall = tools.find((t) => t.name === 'recall_memory')!;
     expect(recall.description).toContain('🔴【本会话第一步】');
     expect(recall.description).toContain('优先使用本工具'); // 原描述保留
@@ -1814,6 +1823,8 @@ describe('批次 RAG · C 组：展示要求三处与实际 display.markdown 逐
     expect(note).toContain('代码围栏');
     expect(note).toContain('就地标注 [n]');
     expect(note).toContain('不得编造编号');
+    expect(note).toContain('真实召回数据');
+    expect(note).toContain('不含黑三角 ▶');
     expect(note).toContain('【信息来源边界】');
     // DSH 不是富媒体宿主：气泡档绝不能要求调 show_widget（DSH 没有该工具）
     expect(note).not.toContain('show_widget');
@@ -1945,7 +1956,7 @@ describe('批次 RAG · C 组：展示要求三处与实际 display.markdown 逐
     const feedbackTool = MCP_TOOLS.find((t) => t.name === 'feedback')!;
     const compact = recallEchoNote('markdown-compact');
     // 三处都来自同一常量：关键锚点逐字一致（杜绝第二套词表漂移）
-    const anchors = ['反馈快捷通道', '整条只有', 'hits[N-1].mem_id', 'top_k=1', '不要加 implicit', '已记录：第 N 条'];
+    const anchors = ['反馈快捷通道', '整条只有', 'hits[N-1].mem_id', 'top_k=1', '不要加 implicit', 'event_mode=true', 'recall_id=<上一条卡片 request_id>', '已记录：第 N 条'];
     for (const a of anchors) expect(fast, `指令缺 ${a}`).toContain(a);
     for (const a of anchors) expect(feedbackTool.description, `feedback 描述缺 ${a}`).toContain(a);
     for (const a of anchors) expect(compact, `回显末块缺 ${a}`).toContain(a);

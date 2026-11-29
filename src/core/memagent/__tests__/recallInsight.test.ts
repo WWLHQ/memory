@@ -2,9 +2,10 @@
 import { describe, expect, it } from 'vitest';
 import type { AuditRecord, Hit, Memory, RecallResult } from '../types.ts';
 import {
-  BACKGROUND_MAX_ITEMS, BACKGROUND_MAX_TOKENS, buildRecallCardData, buildRecallCompactMarkdown, buildRecallDetailExpiredPage,
+  BACKGROUND_MAX_ITEMS, BACKGROUND_MAX_TOKENS, buildRecallBubbleMarkdown, buildRecallBubbleSummary,
+  buildRecallCardData, buildRecallCompactMarkdown, buildRecallDetailExpiredPage,
   RECALL_FEEDBACK_HINT,
-  buildRecallDetailPage, buildRecallEchoSummary, buildRecallHint, buildRecallMarkdown, buildRecallModeLine,
+  buildRecallDetailPage, buildRecallEchoSnapshot, buildRecallEchoSummary, buildRecallHint, buildRecallMarkdown, buildRecallModeLine,
   buildRecallSections, buildRecallStatLines, computeRecallSavings, corpusTokens, formatCny, htmlEscape,
   localDayStart, normalizeUnitPrice, RECALL_CARD_HINT, recallSavingRatio, rollupRecalls, selectRecallBackground,
   secondaryDisplayLine,
@@ -468,10 +469,10 @@ describe('buildRecallCompactMarkdown + recallDisplayMode（批次32-C/33-C 默�
   });
 
   it('档位判定：HTML 客户端恒折叠版；其余默认紧凑、detail=true 才给四小节', () => {
-    expect(recallDisplayMode('Qoder/9.9.9', false)).toBe('html-details');
-    expect(recallDisplayMode('Qoder/9.9.9', true)).toBe('html-details'); // 已可点开，不必二次调用
+    expect(recallDisplayMode('Qoder/9.9.9', false)).toBe('bubble-details');
+    expect(recallDisplayMode('Qoder/9.9.9', true)).toBe('bubble-details'); // 已可点开，不必二次调用
     // 批次41-Q：Qoder Desktop 宿主自报名同样拿折叠版
-    expect(recallDisplayMode('qoder-desktop-mcp-host/1.0.0', false)).toBe('html-details');
+    expect(recallDisplayMode('qoder-desktop-mcp-host/1.0.0', false)).toBe('bubble-details');
     expect(recallDisplayMode('dsh-mcp-client/0.0.1', false)).toBe('markdown-compact');
     expect(recallDisplayMode('dsh-mcp-client/0.0.1', true)).toBe('markdown-full');
     expect(recallDisplayMode(undefined, false)).toBe('markdown-compact'); // TCP/无 clientInfo 保守档
@@ -825,8 +826,8 @@ describe('批次 RAG T2：A 引用锚点 / B 折叠统计汇总 / D 不变项', 
     expect(buildRecallEchoSummary(r, buildRecallHint(r, none(), null), null).headline).toContain('省 —');
   });
 
-  it('D 组：判档 3 档 / 白名单不变 / 四段数字逐字不变 / 高亮三件套不变', () => {
-    expect(recallDisplayMode('Qoder/9.9.9', false)).toBe('html-details');
+  it('D 组：判档 4 档 / 白名单不变 / 四段数字逐字不变 / 高亮三件套不变', () => {
+    expect(recallDisplayMode('Qoder/9.9.9', false)).toBe('bubble-details');
     expect(recallDisplayMode('dsh-mcp-client/0.0.1', false)).toBe('markdown-compact');
     expect(recallDisplayMode('dsh-mcp-client/0.0.1', true)).toBe('markdown-full');
     expect(clientSupportsHtmlDetails('workbuddy/1.0')).toBe(false);
@@ -903,7 +904,7 @@ describe('T8 折叠能力的三条通道（派生名 / 自证头 / 运行时白�
   });
 
   it('自证头等价物 renderFold：声明就是气泡折叠档（2026-11-26 起真 <details>），且优先于 detail 档；不声明时行为与历史完全一致', () => {
-    // 声明 → 气泡折叠档（即便客户端不在白名单、即便 detail=true）；与白名单客户端的 html-details 分档
+    // 声明 → 气泡折叠档（即便客户端不在白名单、即便 detail=true）；Qoder 白名单现在也直接走真气泡档
     expect(recallDisplayMode('claude-code', false, true)).toBe('bubble-details');
     expect(recallDisplayMode('dsh-mcp-client/0.0.1', true, true)).toBe('bubble-details');
     expect(recallDisplayMode(undefined, false, true)).toBe('bubble-details');
@@ -912,7 +913,7 @@ describe('T8 折叠能力的三条通道（派生名 / 自证头 / 运行时白�
     expect(recallDisplayMode('claude-code', true)).toBe('markdown-full');
     expect(recallDisplayMode('claude-code', false, false)).toBe('markdown-compact');
     // 白名单客户端不因第三参缺省而退化
-    expect(recallDisplayMode('qoder/9.9.9', false)).toBe('html-details');
+    expect(recallDisplayMode('qoder/9.9.9', false)).toBe('bubble-details');
   });
 });
 
@@ -1130,6 +1131,64 @@ describe('REQ-014 T4 · 明细页 footer 保真声明', () => {
   });
 });
 
+describe('Qoder 气泡摘要（2026-11-28：无黑三角 + 真实数据直连）', () => {
+  const none = () => rollupRecalls([], Date.now());
+
+  it('summary 不含 ▶，命中/背景/省量/金额/次数逐项取本次结果', () => {
+    const r = recallResult();
+    const hint = buildRecallHint(r, none(), 0.2);
+    const summary = buildRecallBubbleSummary(r, hint, 0.2);
+    expect(summary).not.toContain('▶');
+    expect(summary).toContain('🧠 Memory ｜ 命中 2 条 (100t)');
+    expect(summary).toContain('📎 背景 2 条 (2t)');
+    expect(summary).toContain('⚡ 本次省 9,898t（全量约 10,000t）');
+    expect(summary).toContain(`💰 本次 ${formatCny(hint.money!.this_call.cost_cny)}（省 ${formatCny(hint.money!.this_call.saved_cny)}）`);
+    expect(summary).toContain('今日 0 次 ｜ 全部 0 次');
+  });
+
+  it('输入状态变异后摘要随真实值变化，不复用固定文案', () => {
+    const r = recallResult({
+      hits: [hit('only', '真实命中')],
+      background: { items: [], tokens: 0, candidates: 0 },
+      savings: {
+        corpus_tokens: 9999, payload_tokens: 7, background_tokens: 0,
+        injected_tokens: 7, budget_trimmed_tokens: 0, saved_tokens: 9992,
+      },
+    });
+    const rollup = { today_calls: 3, all_calls: 9, today_injected_tokens: 30, all_injected_tokens: 90,
+      today_saved_tokens: 300, all_saved_tokens: 900, today_legacy_calls: 0, all_legacy_calls: 0 };
+    const hint = buildRecallHint(r, rollup, null);
+    const summary = buildRecallBubbleSummary(r, hint, null);
+    expect(summary).toContain('命中 1 条 (7t)');
+    expect(summary).toContain('背景 0 条 (0t)');
+    expect(summary).toContain('本次省 9,992t（全量约 9,999t）');
+    expect(summary).toContain('金额未开');
+    expect(summary).toContain('今日 3 次 ｜ 全部 9 次');
+    expect(summary).not.toContain('命中 2 条');
+    expect(summary).not.toContain('9,898t');
+  });
+
+  it('气泡 HTML 的 summary 直接使用真实摘要，默认收起且无黑三角', () => {
+    const r = recallResult();
+    const hint = buildRecallHint(r, none(), 0.2);
+    const md = buildRecallBubbleMarkdown(r, hint, 0.2);
+    const summary = md.match(/<summary>([\s\S]*?)<\/summary>/)![1];
+    expect(summary).toBe(buildRecallBubbleSummary(r, hint, 0.2));
+    expect(summary).not.toContain('▶');
+    expect(md.startsWith('<details>\n<summary>🧠 Memory')).toBe(true);
+    expect(md).toContain('📊 本次召回统计汇总');
+  });
+
+  it('零命中与真实告警仍如实进摘要，不编造命中数', () => {
+    const r = recallResult({ hits: [], evidence_thin: true });
+    const hint = buildRecallHint(r, none(), null);
+    const summary = buildRecallBubbleSummary(r, hint, null);
+    expect(summary).toContain('未命中（扫描 20 条，未注入命中内容）');
+    expect(summary).toContain('⚠ 证据不足');
+    expect(summary).not.toContain('▶');
+  });
+});
+
 describe('buildRecallCardData（2026-11-21 富媒体宿主专用卡片数据结构）', () => {
   const issuedAt = 1_800_000_000_000;
   it('标题两行从 display.line 派生：第一行去 ▶ 不含金额，第二行只含金额段，逐字同源', () => {
@@ -1299,5 +1358,64 @@ describe('P1-5 次模式内容进回显', () => {
     expect(html).toContain('class="supnote"');
     expect(html).not.toContain('<script>bad</script>');
     expect(html).toContain('&lt;script&gt;bad&lt;/script&gt;');
+  });
+});
+
+describe('R0-T 全真回显快照', () => {
+  const issuedAt = 1_790_000_000_000;
+
+  it('Token 明确为估算、计数为实际、金额为本地单价估算', () => {
+    const r = recallResult();
+    const snapshot = buildRecallEchoSnapshot(r, rollupRecalls([], issuedAt), 3, issuedAt);
+    expect(snapshot.payload_tokens).toMatchObject({ value: 100, quality: 'estimated', method: 'chars_div_2_v1' });
+    expect(snapshot.injected_tokens).toMatchObject({ value: 102, quality: 'derived' });
+    expect(snapshot.hit_count).toMatchObject({ value: 2, quality: 'actual' });
+    expect(snapshot.cost.unit_price_cny_per_mtok).toMatchObject({ value: 3, quality: 'actual' });
+    expect(snapshot.cost.this_call_cny).toMatchObject({ value: 0.000306, quality: 'estimated' });
+    expect(snapshot.snapshot_hash).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it('未设置单价时金额保持 null/unavailable，不补 ¥0', () => {
+    const r = recallResult();
+    const hint = buildRecallHint(r, rollupRecalls([], issuedAt), null, issuedAt);
+    const echo = hint.echoSnapshot!;
+    expect(hint.money).toBeNull();
+    expect(echo.cost.this_call_cny).toMatchObject({ value: null, quality: 'unavailable', reason: 'unit_price_unset' });
+    expect(buildRecallCardData(r, hint, null).summary.find((row) => row.label === '费用')?.value).toContain('未设置单价');
+  });
+
+  it('旧审计缺用量与省量时累计金额不可核算，不把未知当 0', () => {
+    const r = recallResult();
+    const rollup = rollupRecalls([audit({ ts: issuedAt - 1, detail: {} })], issuedAt);
+    const echo = buildRecallEchoSnapshot(r, rollup, 3, issuedAt);
+    expect(rollup.all_unknown_usage_calls).toBe(1);
+    expect(rollup.all_legacy_calls).toBe(1);
+    expect(echo.cost.all_cny).toMatchObject({ value: null, quality: 'unavailable' });
+    expect(echo.all_saved_tokens).toMatchObject({ value: null, quality: 'unavailable' });
+    expect(buildRecallCardData(r, buildRecallHint(r, rollup, 3, issuedAt), 3).summary.find((row) => row.label === '全部')?.value).toContain('不可核算');
+  });
+
+  it('零命中仍给真实扫描数与空依据，不用默认命中补卡', () => {
+    const r = recallResult({ hits: [], scanned_memories: 7, payload_tokens: 0 });
+    const hint = buildRecallHint(r, rollupRecalls([], issuedAt), null, issuedAt);
+    const card = buildRecallCardData(r, hint, null);
+    expect(card.titleLine1).toContain('未命中');
+    expect(card.hits).toEqual([]);
+    expect(card.basis).toEqual([]);
+    expect(card.summary).toHaveLength(4);
+    expect(hint.echoSnapshot?.scanned_memories.value).toBe(7);
+  });
+
+  it('快照哈希确定且卡片、文本摘要、明细页共用同一指纹', () => {
+    const r = recallResult();
+    const rollup = rollupRecalls([], issuedAt);
+    const a = buildRecallHint(r, rollup, 3, issuedAt);
+    const b = buildRecallHint(r, rollup, 3, issuedAt);
+    expect(a.echoSnapshot?.snapshot_hash).toBe(b.echoSnapshot?.snapshot_hash);
+    const card = buildRecallCardData(r, a, 3);
+    expect(card.snapshot_hash).toBe(a.echoSnapshot?.snapshot_hash);
+    expect(buildRecallDetailPage(r, a, 3, {
+      project_id: 'P1', query: 'test', issuedAt, expiresAt: issuedAt + 1000,
+    }).includes(a.echoSnapshot!.snapshot_hash)).toBe(true);
   });
 });

@@ -3,7 +3,7 @@ import { EVIDENCE_THIN_RULE } from './evidenceThin.ts';
 import { MemAgentError } from './errors.ts';
 import { routeProxy } from './llm.ts';
 import { coreBrowse, coreFeedback, coreGc, coreGcFull, coreMemoryOp, coreWrite } from './memories.ts';
-import { syncDown, syncUp } from './sync.ts';
+import { syncDown, syncUp, sha256hex } from './sync.ts';
 import { MemoryPendingStore, PendingWrites, type WriteKnobs } from './pendingWrites.ts';
 import {
   buildMemsDetail, fuseRelevance, hardFilter, scoreMemory, tokenCoverageWeighted, RELEVANCE_FUSION_LAMBDA,
@@ -638,6 +638,10 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
       // 批次15：区分是哪个 Agent 真的调用了召回（未识别时不写，避免伪归属）
       ...(req.client ? { client: req.client } : {}),
       mems: hits.map((h) => h.mem_id),
+      evidence_objects: hits.map((hit) => {
+        const source = scored.find(({ m }) => m.mem_id === hit.mem_id)?.m;
+        return { mem_id: hit.mem_id, version: source?.version, content_hash: source ? sha256hex(source.content) : null };
+      }).filter((row) => typeof row.version === 'number' && typeof row.content_hash === 'string'),
       // M1-2：per-hit 四分量（紧凑数组，供 M2 离线重算；空候选时为空数组）
       mems_detail: memsDetail,
       ...(personalHits.length ? { personal_mems: personalHits } : {}),
