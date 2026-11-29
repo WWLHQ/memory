@@ -314,6 +314,35 @@ describe('MCP HTTP（批次2 信任边界）', () => {
     expect(body.result.content[3].text).not.toContain('<details>');
   });
 
+  // 2026-11-29 用户纠偏：富媒体宿主（DSH）content 只留 JSON + 出卡说明，不再下发摘要行/display.markdown 文本块
+  it('C6-HTTP：DSH 身份头召回 content 只有 JSON + 出卡说明，零文本摘要行', async () => {
+    const r = await call(
+      { jsonrpc: '2.0', id: 300, method: 'tools/call', params: { name: 'recall_memory', arguments: { project_id: 'P1', query: 'C6 DSH 只出卡' } } },
+      { Authorization: `Bearer ${TOKEN}`, 'User-Agent': 'node', 'X-Memagent-Client': 'deepseek-harness' },
+    );
+    const body = (await r.json()) as { result: { content: Array<{ text: string }>; structuredContent: { display: { card: unknown; mode: string } } } };
+    expect(body.result.structuredContent.display.card).not.toBeNull();
+    expect(body.result.structuredContent.display.mode).toBe('markdown-compact');
+    expect(body.result.content).toHaveLength(2);
+    expect(body.result.content[0].text).toContain('"hits"');
+    expect(body.result.content[1].text).toContain('只出卡不出文本');
+    expect(body.result.content[1].text).not.toContain('show_widget');
+    // JSON 块内含 display.line（带 ▶ ⚙）属正常（插件要用），但不得有「以 ▶ ⚙ 开头的独立摘要文本块」
+    for (const block of body.result.content) expect(block.text.trimStart().startsWith('▶ ⚙')).toBe(false);
+    expect(body.result.content[0].text.trimStart().startsWith('{')).toBe(true);
+
+    // 防回归：WorkBuddy 同样零文本摘要行，但说明里必须保留 show_widget（组件卡靠它出）
+    const wb = await call(
+      { jsonrpc: '2.0', id: 301, method: 'tools/call', params: { name: 'recall_memory', arguments: { project_id: 'P1', query: 'C6 WorkBuddy 出卡' } } },
+      { Authorization: `Bearer ${TOKEN}`, 'User-Agent': 'node', 'X-Memagent-Client': 'workbuddy' },
+    );
+    const wbBody = (await wb.json()) as { result: { content: Array<{ text: string }>; structuredContent: { display: { card: unknown } } } };
+    expect(wbBody.result.structuredContent.display.card).not.toBeNull();
+    expect(wbBody.result.content).toHaveLength(2);
+    expect(wbBody.result.content[1].text).toContain('show_widget');
+    expect(wbBody.result.content[1].text).toContain('不要原样输出 display.markdown');
+  });
+
   it('批次33-C：detail_url 票据可点 → GET /recall/<id> 返回真折叠页面（无需令牌）', async () => {
     const r = await call(
       { jsonrpc: '2.0', id: 94, method: 'tools/call', params: { name: 'recall_memory', arguments: { query: 'MCP HTTP 写入测试' } } },
@@ -1948,6 +1977,27 @@ describe('批次 RAG · C 组：展示要求三处与实际 display.markdown 逐
     expect(MCP_INSTRUCTIONS).toContain('仅非富媒体宿主');
     const tool = MCP_TOOLS.find((t) => t.name === 'recall_memory')!;
     expect(tool.description).toContain('show_widget');
+  });
+
+  // 2026-11-29 用户纠偏：富媒体宿主只出卡、零文本摘要行；非富媒体宿主行为逐字不变
+  it('C6 富媒体宿主只出卡不出文本：note 删掉「原样输出/文本摘要行」要求，content 不再下发摘要行', async () => {
+    const auto = recallEchoNote('markdown-compact', 'auto');
+    expect(auto).toContain('只出卡不出文本');
+    expect(auto).toContain('不要输出任何文本摘要行');
+    expect(auto).toContain('不要原样输出 display.markdown');
+    expect(auto).not.toContain('把上一条 display.markdown 单行原样输出');
+    expect(auto).not.toContain('show_widget');
+    expect(auto).toContain('本地插件自动渲染');
+    expect(auto).toContain('卡片即回显');
+    // widget 宿主：同样零文本摘要，但必须保留 show_widget，否则组件卡永远出不来
+    const widget = recallEchoNote('markdown-compact', 'widget');
+    expect(widget).toContain('show_widget');
+    expect(widget).toContain('不要原样输出 display.markdown');
+    expect(widget).not.toContain('把上一条 display.markdown 单行原样输出');
+    // 非富媒体宿主仍保留原文本摘要回退口径
+    const plain = recallEchoNote('markdown-compact', null);
+    expect(plain).toContain('把上一条 display.markdown 单行原样输出');
+    expect(plain).toContain('show_widget');
   });
 
   // 2026-11-22 方案一：卡片按钮反馈快捷通道——单一真源常量三处引用，纯反馈短句才触发，先轻量召回过门禁、只回一句确认

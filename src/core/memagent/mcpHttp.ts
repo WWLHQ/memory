@@ -245,7 +245,21 @@ const WRITE_GATE_TOOLS = new Set([
  *  其余三档是零 HTML 的纯 Markdown，摘要行首保留 ▶ + ⚙ 模式段，display.line 单行兜底同源。
  *  四档统一要求正文就地标注 [n]（compact 档无编号则不得凭空标）、不得编造编号、不预展开；
  *  WorkBuddy/CodeBuddy 等富媒体宿主仍走 markdown-compact + display.card，不输出 HTML 文本标签。 */
-export function recallEchoNote(mode: RecallDisplayMode): string {
+export function recallEchoNote(mode: RecallDisplayMode, cardRender: 'auto' | 'widget' | null = null): string {
+  // 2026-11-29 用户纠偏：富媒体宿主 display.card 非 null 时，模型再输出一行文本摘要就是重复。
+  // 旧文案同时要求「原样输出 display.markdown」和「二选一出卡」，轻量模型稳定执行前者 → 卡片上方永远多一行。
+  // 富媒体分支提到最前，写成唯一口径、不再出现「原样输出」的相反要求；
+  // 两种出卡方式分开写明，避免把 WorkBuddy/CodeBuddy 的 show_widget 一并禁掉。
+  if (cardRender) {
+    const how = cardRender === 'auto'
+      ? '折叠卡已由宿主本地插件自动渲染在回答末尾，不要调用任何出卡工具'
+      : '**必须调用 show_widget 工具**渲染那张默认收起的折叠卡（本轮 transcript 必须出现 show_widget 调用才算完成回显）';
+    return '【展示要求·卡片即回显·只出卡不出文本】本次 display.card 非 null。'
+      + how + '。'
+      + '**不要输出任何文本摘要行、不要原样输出 display.markdown、不要自行补写或展开明细**；'
+      + '正文照常写，正文结束后不要再追加任何回显文本。'
+      + RECALL_SOURCE_BOUNDARY + RECALL_FACT_QUALITY_NOTE;
+  }
   const keep = '数字与金额不得改写、省略或补全。';
   const noRebuild = '【仅非富媒体宿主适用】不得按「摘要行」的行数自行重建 display.markdown：行首的黑三角 ▶ 与「⚙ 模式简称」段是本次结果的一部分，必须随整段原样输出、不得省略（会话视图无模式段时仍有 ▶）；';
   /** 2026-11-21 用户口径：摘要恒为**一整行**，行首 ▶ 黑三角 + ⚙ 模式，告警内联行尾 */
@@ -652,13 +666,28 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
           // 批次12：模型常忽略 initialize.instructions → 结果末块再给一次展示方式硬约束（Qoder 实测必需）。
           const markdown = (out.result as { display?: { markdown?: string } }).display?.markdown;
           const displayMode = ((out.result as { display?: { mode?: RecallDisplayMode } }).display?.mode) ?? 'markdown-compact';
+          // 2026-11-29：富媒体宿主只留 JSON（插件/组件据此渲染卡片）+ 新说明，不再下发摘要行/display.markdown 文本块，
+          // 让模型没有可照抄的文本行；非富媒体宿主沿袭原四块拼装，行为逐字不变。
+          // auto = DSH 本地插件自动出卡；widget = WorkBuddy/CodeBuddy 须调 show_widget；null = 纯文本宿主。
+          const recallCard = name === 'recall_memory'
+            ? (out.result as { display?: { card?: unknown } }).display?.card
+            : undefined;
+          const cardRender = recallCard
+            ? (/\b(dsh|deepseek[-_]?harness)\b/i.test(client ?? '') ? 'auto' as const : 'widget' as const)
+            : null;
+          const echoNote = name === 'recall_memory' ? recallEchoNote(displayMode, cardRender) : '';
           const content = name === 'recall_memory' && out.text
-            ? [
-                { type: 'text', text: out.text },
-                { type: 'text', text: JSON.stringify(out.result, null, 2) },
-                { type: 'text', text: markdown ?? out.text },
-                { type: 'text', text: recallEchoNote(displayMode) },
-              ]
+            ? cardRender
+              ? [
+                  { type: 'text', text: JSON.stringify(out.result, null, 2) },
+                  { type: 'text', text: echoNote },
+                ]
+              : [
+                  { type: 'text', text: out.text },
+                  { type: 'text', text: JSON.stringify(out.result, null, 2) },
+                  { type: 'text', text: markdown ?? out.text },
+                  { type: 'text', text: echoNote },
+                ]
             : out.text
               ? [{ type: 'text', text: out.text }, { type: 'text', text: JSON.stringify(out.result, null, 2) }]
               : [{ type: 'text', text: JSON.stringify(out.result, null, 2) }];
