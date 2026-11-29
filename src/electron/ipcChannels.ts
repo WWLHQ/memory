@@ -188,6 +188,10 @@ export const IPC = {
   llmConfigSet: 'llm:configSet',
   llmTest: 'llm:test',
   llmRefine: 'llm:refine',
+  /** Reflect 工作台：只读综合 / 证据反馈 / 真实审计历史，均需登录会话 */
+  reflectRun: 'reflect:run',
+  reflectFeedback: 'reflect:feedback',
+  reflectHistory: 'reflect:history',
   /** 批次48 A31：厂商余额查询（需会话；force=true 为页面手动刷新，绕过 10 分钟 TTL；余额查询不写 llm_proxy 审计） */
   llmBilling: 'llm:billing',
   /** 批次48 A31：独立 billing 凭据写入/清除（仅管理员；返回值只含 keySet 布尔，绝不含凭据明文） */

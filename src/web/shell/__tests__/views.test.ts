@@ -34,7 +34,7 @@ describe('壳层导航映射', () => {
     expect(pages.some((p) => PAGES[p].file === 'overview.html')).toBe(false);
   });
 
-  it('功能导航为五组 23 项，名称、顺序与真实页面一一对应（2026-11-21 新增「MCP 接入」进连接组、「个人记忆」进记忆管理组）', () => {
+  it('功能导航为五组 24 项，名称、顺序与真实页面一一对应（2026-11-21 新增「MCP 接入」进连接组、「个人记忆」进记忆管理组）', () => {
     const groups = NAV.flatMap((e) => e.kind === 'group' ? [e.label] : []);
     expect(groups).toEqual(['工作台', '记忆管理', '连接', '治理', '智能']);
 
@@ -48,6 +48,7 @@ describe('壳层导航映射', () => {
       { id: 'feedback', label: '反馈', page: 'feedback' },
       { id: 'monitor', label: '监控', page: 'monitor' },
       { id: 'memory-bank', label: '记忆库', page: 'memory' },
+      { id: 'reflect', label: '反思', page: 'reflect' },
       // 2026-11-21：个人记忆回到记忆管理组，直达独立整页 personal.html（导航名与页面标题/面包屑统一为「个人记忆」）
       { id: 'personal-memory', label: '个人记忆', page: 'personal' },
       { id: 'layered', label: '层级管理', page: 'layered' },
@@ -69,7 +70,8 @@ describe('壳层导航映射', () => {
       { id: 'setup', label: '首启向导', page: 'setup' },
       { id: 'assistant', label: '记忆助手', page: 'assistant' },
     ]);
-    expect(items).toHaveLength(23);
+    expect(items).toHaveLength(24);
+    expect(PAGES.reflect.label).toBe('记忆反思页');
     // 旧的可展开子树、演示通览不再出现；首启向导已纳入治理组。
     // 记忆助手已由壳层浮窗改为独立整页 assistant.html（不再是 panel 触发项）。
     expect(flattenNav().some((n) => n.children?.length)).toBe(false);

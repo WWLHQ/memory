@@ -113,6 +113,8 @@ export type HostMethod =
   | 'sync:push' | 'sync:pull' | 'sync:reconcile' | 'sync:conflicts' | 'sync:resolve'
   | 'sync:cursor' | 'sync:auditCount' | 'sync:auditsFrom'
   | 'llm:config' | 'llm:configSet' | 'llm:test' | 'llm:refine'
+  /** Reflect 工作台：主进程受信编排、证据反馈与审计历史 */
+  | 'reflect:run' | 'reflect:feedback' | 'reflect:history'
   /** 批次48 A31：厂商余额视图（需会话）/ 独立 billing 凭据（仅管理员） */
   | 'llm:billing' | 'llm:billingKey'
   /** 批次62：硬前置召回 A/B/C 三层开关（状态需会话 / 保存仅管理员） */
@@ -252,6 +254,9 @@ const CHANNEL_TO_NATIVE: Record<HostMethod, [string, string]> = {
   'llm:configSet': ['llm', 'setConfig'],
   'llm:test': ['llm', 'test'],
   'llm:refine': ['llm', 'refine'],
+  'reflect:run': ['reflect', 'run'],
+  'reflect:feedback': ['reflect', 'feedback'],
+  'reflect:history': ['reflect', 'history'],
   'llm:billing': ['llm', 'billing'],
   'llm:billingKey': ['llm', 'setBillingKey'],
   'recallHard:state': ['recallHard', 'state'],

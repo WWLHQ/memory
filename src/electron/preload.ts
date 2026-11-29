@@ -36,6 +36,12 @@ const storage = {
   openMemoryFile: (memId: string) => ipcRenderer.invoke(IPC.storageOpenMemoryFile, memId) as Promise<{ ok: boolean; path?: string; error?: string }>,
 };
 
+const reflect = {
+  run: (args: unknown) => ipcRenderer.invoke(IPC.reflectRun, args, sidArg()),
+  feedback: (input: unknown) => ipcRenderer.invoke(IPC.reflectFeedback, input, sidArg()),
+  history: (input?: unknown) => ipcRenderer.invoke(IPC.reflectHistory, input ?? {}, sidArg()),
+};
+
 // 个人记忆独立存储桥（第一轮本机闭环）：owner 由主进程按会话解析，渲染层只传动作与参数
 const personal = {
   invoke: (op: string, payload?: unknown, sessionId?: string | null) =>
@@ -495,4 +501,4 @@ const shell = {
 };
 
 contextBridge.exposeInMainWorld('__ELECTRON__', true);
-contextBridge.exposeInMainWorld('api', { storage, personal, hostScan, hostAgentDetect, tenant, ownerBindings, mcpClients, collector, chatExports, webchatExport, webchatAudit, webchatPurge, webchatExt, backup, dataRoot, log, l0, setup, legacy, ledgerReset, rulesRejudge, ledgerFields, refineQueue, sync, llm, recallHard, appShell, webchatAuto, monitor, shell });
+contextBridge.exposeInMainWorld('api', { storage, reflect, personal, hostScan, hostAgentDetect, tenant, ownerBindings, mcpClients, collector, chatExports, webchatExport, webchatAudit, webchatPurge, webchatExt, backup, dataRoot, log, l0, setup, legacy, ledgerReset, rulesRejudge, ledgerFields, refineQueue, sync, llm, recallHard, appShell, webchatAuto, monitor, shell });

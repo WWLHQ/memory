@@ -37,6 +37,7 @@ export default defineConfig({
         layered: 'memory-layered.html',
         setup: 'setup.html',
         assistant: 'assistant.html',
+        reflect: 'reflect.html',
       },
     },
   },

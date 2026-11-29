@@ -10,7 +10,7 @@ export type PageKey =
   | 'home' | 'login' | 'memory' | 'personal' | 'write' | 'retrieval'
   | 'lifecycle' | 'audit' | 'logs' | 'security' | 'growth' | 'models'
   | 'monitor' | 'sync' | 'params' | 'setup' | 'agent' | 'webonboard' | 'mcp'
-  | 'layered' | 'dispute' | 'feedback' | 'assistant';
+  | 'layered' | 'dispute' | 'feedback' | 'assistant' | 'reflect';
 
 /** 真实页面清单（文件名与 vite.config.ts 的 rollupOptions.input 对齐） */
 export const PAGES: Record<PageKey, { file: string; label: string; source: string }> = {
@@ -38,6 +38,7 @@ export const PAGES: Record<PageKey, { file: string; label: string; source: strin
   dispute: { file: 'dispute.html', label: '冲突裁决页', source: 'REQ-006 P7 · 内核真实 pending 冲突队列' },
   feedback: { file: 'feedback.html', label: '反馈页', source: 'REQ-006 P9 · 真实账本反馈' },
   assistant: { file: 'assistant.html', label: '记忆助手页', source: 'loadOverview 同源快照 · 问答只转述真实账本' },
+  reflect: { file: 'reflect.html', label: '记忆反思页', source: 'reflect:run 真实只读反思 · reflect:history 审计与反馈事件' },
 };
 
 export interface NavGroup {
@@ -82,6 +83,7 @@ export const NAV: NavEntry[] = [
   { kind: 'item', id: 'monitor', label: '监控', icon: 'play', emoji: '📡', page: 'monitor' },
   { kind: 'group', label: '记忆管理' },
   { kind: 'item', id: 'memory-bank', label: '记忆库', icon: 'db', emoji: '🗄', page: 'memory', href: '?tab=all' },
+  { kind: 'item', id: 'reflect', label: '反思', icon: 'spark', emoji: '🔎', page: 'reflect' },
   { kind: 'item', id: 'personal-memory', label: '个人记忆', icon: 'user', emoji: '👤', page: 'personal' },
   { kind: 'item', id: 'layered', label: '层级管理', icon: 'layers', emoji: '🧬', page: 'layered' },
   { kind: 'item', id: 'lifecycle', label: '生命周期', icon: 'clock', emoji: '♻️', page: 'lifecycle' },
@@ -195,6 +197,7 @@ export const CMDS: Partial<Record<PageKey, CmdItem[]>> = {
   webonboard: [REREAD],
   feedback: [REREAD],
   assistant: [REREAD],
+  reflect: [{ label: '记忆库', icon: 'db', go: 'memory', href: '?tab=all' }, REREAD],
   setup: [REREAD],
 };
 

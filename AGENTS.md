@@ -56,7 +56,7 @@ C = **至少一次代码级变异**（临时把关键判定改错 → 指定测�
 
 ## 1. 项目是什么
 
-MultiAgent Memory：Electron 45 + React 19 + Vite 的本地优先「多 Agent 记忆」桌面应用（23 个 HTML 入口，含批次37-B 的首启强制向导 `setup.html` 与批次57 的个人记忆独立页 `personal.html`）。
+MultiAgent Memory：Electron 45 + React 19 + Vite 的本地优先「多 Agent 记忆」桌面应用（24 个 HTML 入口，含批次37-B 的首启强制向导 `setup.html`、批次57 的个人记忆独立页 `personal.html` 与记忆反思页 `reflect.html`）。
 数据与审计全部落本机，无云依赖；未接线的能力会显式报错，绝不伪造数据。
 **批次37 起数据分两个库文件**：`memories.db.json`（L1–L6 可检索正文）与 `memories.l0.json`（L0 原文，只存 v2/v1 密文信封），密钥环 `l0-keyring.json` 与 L0 库同目录；两个目录由首启向导让用户各自选定（可同可不同）。**批次41-A 起内核审计另成第三份文件** `audit.jsonl`（追加式 JSONL，跟 `memories.db.json` 同目录，轮转出的旧档进同目录 `audit-archive/`）——审计不再参与整库序列化，记忆库体积不随审计增长。
 
@@ -84,7 +84,7 @@ MultiAgent Memory：Electron 45 + React 19 + Vite 的本地优先「多 Agent �
   > **⚠️ DSH 桌面端（deepseek-harness）不能加 fold 头（2026-11-26 代码级定论，勿再试）**：声明 fold 会拿到新增的 `bubble-details` 档（真 `<details>`/`<summary>` + `<p>`/`<ul>` HTML 正文，服务端 `buildRecallBubbleMarkdown` 生成），但 DSH 的 Markdown 渲染器 `MarkdownText`（`dsh-web-frontend` 壳包内 `Bp` → `fK`/`pK`）对 `html` 节点走 `case"html": return r.omitHtml ? null : e.value`——把原始 HTML 当**字符串子节点**交给 React，React 转义后显示成**字面尖括号文本**；全包 15 处 `dangerouslySetInnerHTML` 均为 React 内部/SVG 图标/代码高亮，**没有一处用于 Markdown HTML**，且所有 UI 调用方传 `omitHtml` 的次数为 0（默认 false，即"露出文本"而非"吞掉"）。因此 DSH 恒走 `markdown-compact`（单行摘要）才是最优，`~/.dsh/profiles/desktop/cordis.patch.yml` 的 memagent 条目**不得**再写 `X-Memagent-Render: fold`。真要在 DSH 内做折叠，只能走 DSH 侧插件（工具卡自定义渲染器），MCP 文本通道做不到。**〔2026-11-27/28 实机落地并验证通过〕** DSH 侧插件 `@local/memagent-recall-card` 已实现：经 `conversation.chat.turnTail` 槽位把折叠卡渲染到**对话末尾**（工具行 `tool.call.toolview` 只留一行指针），形态沿用 §7.1 验收版，带「N 有用/没用」反馈按钮（经宿主命令 `/memagent-feedback` → Host 插件调 MCP `feedback`，令牌现读不落配置）。三处槽位坑实机踩出并锁定（详见 `specs/recall-echo-contract.md` §7.3）：① `tool.call.toolview` 的 props 是一组选择器 hook，`phase` 在 `props.call.phase`、结果块在 `props.block`；② `useEffect` 不保证执行，解析/发布必须在渲染期做并按 `request_id` 幂等去重；③ `turnTail` 的 `props.turn` 是对象非数字，且不能用 `seq/shownSeq` 去重（发布已推进序号会把卡片自己判掉）——拿到 payload 就渲染。WorkBuddy 恒禁 HTML——**2026-11-12 手机端 + 桌面端双端实测：它能解析 `<details>` 但不提供折叠交互（summary 与内容直接平铺、没有三角）**，加白名单只会让明细默认全铺、比两行摘要更差；折叠只在「点明细页链接」与「Agent 富媒体卡片」两处成立，其中**富媒体折叠卡形态已由用户验收**（默认收起、标题=首行摘要、点开看「📊 汇总 + 🎯 依据 [n]」）→ 有卡片能力的宿主**必须**输出该卡，不是可选。
 - **`[n]` 引用锚点（批次 RAG，按 RAG 标准做法）**：`hits[i]` → `[1]…[N]`（1-based，按返回顺序，不是 `mem_id`）。回答里采用某条命中记忆作为事实依据时**就地标注 `[n]`**，编号必须存在于本次回显的依据段（`bubble-details` / `html-details` / `markdown-full` 见「🎯 本次用上的依据」；`markdown-compact` 只有首行的 `[1][2][3]`），**不得编造编号**，`hits=0` 不标；依据段与明细页 `#hit-n` 一一对应。`scope=session` 的命中须说成「会话工作记忆」，不伪装成语义相关命中。
 
-- **Reflect 能力边界（2026-11-29）**：已注册只读 `reflect_memory`（第 15 个 MCP 工具），复用 Recall 证据白名单、严格引用/冲突校验、真实 provider usage 与审计；无真实模型返回 `LLM_UNAVAILABLE`。R8 卡片反馈只写不可变事件，显式/隐式标签隔离；R9/R10 提供净化候选、人工审批、CAS 执行、审计失败回滚与 stale_pending 传播函数（执行器仅限受信内核调用，审批无签名、未对外开放）。R6 派生记录持久化/outbox 与 R11 看板尚未实现，不得声称已支持 Reflect 写回或自动生命周期传播。详见 [`specs/tasks/REFLECT-MEMORY.md`](specs/tasks/REFLECT-MEMORY.md)。
+- **Reflect 能力边界（2026-11-29）**：已注册只读 `reflect_memory`（第 15 个 MCP 工具），复用 Recall 证据白名单、严格引用/冲突校验、真实 provider usage 与审计；无真实模型返回 `LLM_UNAVAILABLE`。R8 卡片反馈只写不可变事件，显式/隐式标签隔离；R9/R10 提供净化候选、人工审批、CAS 执行、审计失败回滚与 stale_pending 传播函数（执行器仅限受信内核调用，审批无签名、未对外开放）。R6 派生记录持久化/outbox 与 R11 看板尚未实现，不得声称已支持 Reflect 写回或自动生命周期传播。工作台入口位于“记忆管理 → 反思”（`src/web/reflect/`），页面统一命名“记忆反思”；保持确认稿的上方页头、横向八页签与状态页 2×2 卡片；页面只经 `reflect:run/feedback/history` 宿主桥接真实会话，缺失字段显示“未记录 / 不可用”而不补零，未开放动作禁用。详见 [`specs/tasks/REFLECT-MEMORY.md`](specs/tasks/REFLECT-MEMORY.md)。
 
 ## 2. 常用命令
 

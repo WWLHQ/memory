@@ -2220,7 +2220,7 @@ status: draft
 
 **边界**：Qoder 的 `display.card` 仍为 `null`，不依赖 `show_widget`；WorkBuddy/CodeBuddy 富媒体卡契约不变；`display.line` 与纯 Markdown 档仍保留原有 `▶` 文本前缀，避免误伤只渲染纯文本的客户端。E2E 未执行：Playwright 所需 Chromium v1255 下载连续连接中断/超时，属环境阻塞，不是用例通过；完整门禁状态见 `specs/MANUAL-TEST-FIX-BATCH-58.md`。
 
-## Reflect 跨记忆综合：只读实现与反馈/生命周期闭环（2026-11-29）
+## 记忆反思（Reflect）：只读实现与反馈/生命周期闭环（2026-11-29）
 
 > `reflect_memory` 已注册为第 15 个 MCP 工具，仅开放只读综合。R6 派生记录持久化/outbox、R11 看板与 Reflect 写回未实现；相关路径必须明确拒绝，不得把提案或 pending 写成已生效。
 
@@ -2231,6 +2231,7 @@ status: draft
 | MCP 接入 | `mcpSchema.ts` / `mcpHttp.ts` / `mcp.ts` / `electron/main.ts` | HTTP/TCP 一致分发；仅 Recall 生成回显卡；真实 provider 通过 accessor 热读取 |
 | 反馈事件 | `reflectionFeedback.ts` / `mcpManageTools.ts` / `evolution/recallEval.ts` / `evolution/loop.ts` | 卡片反馈只写事件；显式/隐式隔离；版本快照缺失或变化返回 stale；新事件进入生长采样 |
 | 生命周期 | `lifecycleProposal.ts` / `types.ts` / `fileStorage.ts` / `storage.ts` | 候选与执行分离、locked/pinned 阻断、人工审批、原子 CAS、审计失败回滚、幂等重放、stale_pending 传播函数 |
+| 工作台 UI | `src/web/reflect/` / `src/electron/reflectIpc.ts` / `src/desktop/hostBridge.ts` / `src/web/shell/views.ts` | 融合原工作台“记忆管理”组，统一命名“记忆反思 / 反思”；确认稿上方页头 + 横向八页签 + 2×2 状态卡；真实只读综合、证据反馈与项目可见历史，缺失字段不补零 |
 | 协作指针 | `AGENTS.md` §1.1 | 保持根文件精简，详细规则指向 specs |
 
 **边界**：真实 Reflection 记录存储与 outbox 尚未接线，`refresh/supersede/revoke` 明确返回 `reflection_store_not_available`；未实现 CAS 的后端拒绝生命周期执行。生命周期执行器仅限受信内核调用，审批无签名、未对外开放。回显必须区分 actual / provider_reported / derived / estimated / mixed / unavailable，无单价不补零；隐式反馈永不直接改 trust 或生命周期。详细验收与未完成项见 `specs/tasks/REFLECT-MEMORY.md`。

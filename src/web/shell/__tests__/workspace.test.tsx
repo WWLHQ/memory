@@ -192,12 +192,12 @@ describe('工作台壳层', () => {
     expect((container.querySelector('iframe.page-frame') as HTMLIFrameElement).getAttribute('src')).toContain('/index.html');
   });
 
-  it('DOM 为五组 22 项（新增「MCP 接入」「个人记忆」；管理台未登录不渲染），角标只显示真实读数，不出现参考图示例数', async () => {
+  it('DOM 为五组 23 项（新增「MCP 接入」「个人记忆」「反思」；管理台未登录不渲染），角标只显示真实读数，不出现参考图示例数', async () => {
     vi.mocked(loadNavCounts).mockResolvedValue({ 'memory-bank': 7, dispute: 2, agent: 3 });
     const { container } = await renderShell();
     const groups = Array.from(container.querySelectorAll('.tree .tree-group')).map((e) => e.textContent);
     expect(groups).toEqual(['工作台', '记忆管理', '连接', '治理', '智能']);
-    expect(container.querySelectorAll('.tree .tree-row')).toHaveLength(22);
+    expect(container.querySelectorAll('.tree .tree-row')).toHaveLength(23);
 
     // 2026-11-28 用户要求：取消「记忆库」「Agent 接入」后面的数字角标（条数/卡片数不是待办信号）
     await act(async () => { await Promise.resolve(); });
@@ -595,7 +595,7 @@ describe('工作台壳层', () => {
     expect(screen.queryByText(/通览/)).toBeNull();
   });
 
-  it('记忆管理组：记忆库平铺入口打开 memory.html?tab=all；个人记忆为独立导航项并直达 personal.html（只一项，不重复）', async () => {
+  it('记忆管理组：记忆库、反思、个人记忆按序直达真实页面（各一项，不重复）', async () => {
     const { container } = await renderShell();
     fireEvent.click(screen.getByRole('treeitem', { name: /^记忆库$/ }));
     const frame = container.querySelector('.page-pane.active iframe.page-frame');
@@ -603,16 +603,22 @@ describe('工作台壳层', () => {
     expect(src).toContain('/memory.html');
     expect(src).toContain('tab=all');
     expect(container.querySelectorAll('iframe.page-frame').length).toBeGreaterThan(1);
-    // 个人记忆：唯一导航项，落在记忆管理组内，直达真实整页 personal.html
+    // 反思与个人记忆：各保留一个真实入口，按确认稿顺序放在记忆库之后
+    const reflectItems = screen.getAllByRole('treeitem', { name: /^反思/ });
     const personalItems = screen.getAllByRole('treeitem', { name: /^个人记忆/ });
+    expect(reflectItems).toHaveLength(1);
     expect(personalItems).toHaveLength(1);
-    // 组内位置：紧跟「记忆库」、在「层级管理」之前（确属记忆管理组）
     const labels = Array.from(container.querySelectorAll('.tree .tree-row')).map((e) => e.textContent ?? '');
     const iBank = labels.findIndex((t) => t.includes('记忆库'));
+    const iReflect = labels.findIndex((t) => t.includes('反思'));
     const iPersonal = labels.findIndex((t) => t.includes('个人记忆'));
     const iLayered = labels.findIndex((t) => t.includes('层级管理'));
-    expect(iPersonal).toBe(iBank + 1);
+    expect(iReflect).toBe(iBank + 1);
+    expect(iPersonal).toBe(iReflect + 1);
     expect(iLayered).toBe(iPersonal + 1);
+    fireEvent.click(reflectItems[0]);
+    const reflectFrame = container.querySelector('.page-pane.active iframe.page-frame');
+    expect(reflectFrame ? reflectFrame.getAttribute('src') : null).toContain('/reflect.html');
     fireEvent.click(personalItems[0]);
     const frame2 = container.querySelector('.page-pane.active iframe.page-frame');
     expect(frame2 ? frame2.getAttribute('src') : null).toContain('/personal.html');

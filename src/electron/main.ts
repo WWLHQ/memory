@@ -126,6 +126,10 @@ import { ulid } from '../core/memagent/ulid.ts';
 import { regressionRequestId, runGrowthRegression } from '../core/memagent/regression.ts';
 import { runDedupRollbackCheck, runEvolutionRound, runRollbackCheck } from '../core/memagent/evolution/loop.ts';
 import { JsVectorBackend } from '../core/memagent/vector.ts';
+import { createMemAgent } from '../core/memagent/agent.ts';
+import { FakeLlmProvider } from '../core/memagent/llm.ts';
+import { runReflectTool } from '../core/memagent/mcpReflectTool.ts';
+import { createReflectIpcHandlers } from './reflectIpc.ts';
 import { readFile, appendFile, mkdir, writeFile, copyFile, readdir, unlink, stat } from 'node:fs/promises';
 import { join, extname, normalize, sep, basename, dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -3745,6 +3749,21 @@ async function bootstrap(): Promise<void> {
   await refreshProxyAccounting();
   void mlog('bootstrap:llm-gateway', { usable: !!llmGateway });
   registerLlmIpc();
+  const reflectIpc = createReflectIpcHandlers({
+    storage,
+    requireSession,
+    runReflect: async (args, account) => {
+      const ma = createMemAgent({
+        form: 'desktop', account, storage, l0: l0Vault, l0Backup: l0BackupStore,
+        llm: new FakeLlmProvider(), vector: new JsVectorBackend(),
+      });
+      const out = await runReflectTool(ma, storage, args, { provider: () => llmGateway }, account);
+      return out.payload;
+    },
+  });
+  handleIpc(IPC.reflectRun, (_e, args, sessionId?: unknown) => reflectIpc.run(args, sessionId));
+  handleIpc(IPC.reflectFeedback, (_e, input, sessionId?: unknown) => reflectIpc.feedback(input, sessionId));
+  handleIpc(IPC.reflectHistory, (_e, input, sessionId?: unknown) => reflectIpc.history(input, sessionId));
   // 批次39：写入只落 L0+L1，深层由这条后台队列补炼（存量启动即入队，幂等；引擎没就绪就先排着不判死）
   registerRefineIpc();
   // 2026-11-22 启动提速：存量回填要整表扫 5700+ 条并把队列写回磁盘（实测 217ms，且和首屏 IPC 抢主线程）。
