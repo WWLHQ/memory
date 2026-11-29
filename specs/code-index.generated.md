@@ -3,7 +3,7 @@
 > 由 `npm run code:index` 生成，请勿手改；改代码/文档后重跑即可。
 > 用法：先在本表定位文件与导出符号，再只读该文件的局部区间（省 token、少误改）。
 
-共 470 个源码文件、186 个文档。
+共 470 个源码文件、188 个文档。
 
 ## e2e
 
@@ -595,6 +595,8 @@
 | [specs/MANUAL-TEST-FIX-BATCH-58.md](specs/MANUAL-TEST-FIX-BATCH-58.md) | 88 | 批次58 手动测试报告：Qoder 召回气泡去三角 + Reflect 规划文档 |
 | [specs/MANUAL-TEST-FIX-BATCH-59.md](specs/MANUAL-TEST-FIX-BATCH-59.md) | 97 | 批次59 手动测试报告：只读 Reflect、事件化反馈与生命周期核心 |
 | [specs/MANUAL-TEST-FIX-BATCH-6.md](specs/MANUAL-TEST-FIX-BATCH-6.md) | 138 | status: done |
+| [specs/MANUAL-TEST-FIX-BATCH-60.md](specs/MANUAL-TEST-FIX-BATCH-60.md) | 75 | 批次 60：Qoder 原生召回工具回执实机测试报告 |
+| [specs/MANUAL-TEST-FIX-BATCH-62.md](specs/MANUAL-TEST-FIX-BATCH-62.md) | 93 | 批次 62：Qoder 召回回显还原与原气泡验收 |
 | [specs/MANUAL-TEST-FIX-BATCH-7.md](specs/MANUAL-TEST-FIX-BATCH-7.md) | 159 | status: done |
 | [specs/MANUAL-TEST-FIX-BATCH-8.md](specs/MANUAL-TEST-FIX-BATCH-8.md) | 143 | status: done |
 | [specs/MANUAL-TEST-FIX-BATCH-9.md](specs/MANUAL-TEST-FIX-BATCH-9.md) | 211 | status: done |
@@ -1256,6 +1258,8 @@ specs/MANUAL-TEST-FIX-BATCH-57.md 0b5ef1fa5210
 specs/MANUAL-TEST-FIX-BATCH-58.md 66c2a5eb859b
 specs/MANUAL-TEST-FIX-BATCH-59.md 8ed50adc67de
 specs/MANUAL-TEST-FIX-BATCH-6.md c54de515c35c
+specs/MANUAL-TEST-FIX-BATCH-60.md 7792bbbb3767
+specs/MANUAL-TEST-FIX-BATCH-62.md 386e58b20ca1
 specs/MANUAL-TEST-FIX-BATCH-7.md ae151c45c321
 specs/MANUAL-TEST-FIX-BATCH-8.md 486d92ec3ba0
 specs/MANUAL-TEST-FIX-BATCH-9.md 447ad4b41a67
@@ -1279,7 +1283,7 @@ specs/demo-data-baseline.md 1d9af215ac78
 specs/memory-loop-enhancement-plan.md f47ac02bca3d
 specs/project_id配置化_工程化落地方案.md aecc14b503c9
 specs/project_id零配置_详细实施方案.md 688c791a22bb
-specs/recall-echo-contract.md a0f200a835b9
+specs/recall-echo-contract.md e8725a882645
 specs/reports/BATCH48-FIX-REPORT.md 7d62836888ad
 specs/reports/RECALL-WEEK-1.md ad04e9d9f41a
 specs/reports/RECALL-WEEK-PLAN.md 9747f8a52112

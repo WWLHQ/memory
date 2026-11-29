@@ -63,7 +63,7 @@ scope: recall_memory 回显 / 四档判档 / 四段模板 / 明细页 / Agent �
 | 摘要行 | **1** | 真气泡 summary：`🧠 Memory ｜ 命中 … ｜ 📎 背景 … ｜ ⚡ 本次省 …t（全量约 …t）｜ 💰 本次 ¥…（省 ¥…）｜ 今日 N 次 ｜ 全部 N 次`，**不含 `▶`**，数字直连本次结果；纯 Markdown 档与 `display.line` 保留 `▶ + ⚙ 模式简称` 前缀，告警短版内联行尾 |
 | 编号依据 | **N = `hits.length`** | `hits[i] → [i+1]`，1-based；只在 `detail=true` / `bubble-details` / `html-details` 的依据段里出现（compact 档摘要行不含编号）；`hits=0` 时全文无 `[n]`；明细页锚点 `id="hit-n"` |
 | 明细页区块 | **5** | 状态条 / 统计汇总表 / `[n]` 命中卡 / 三段折叠（背景·用量·费用）/ 页脚 |
-| `display` 字段 | **6** | `line` / `money` / `rollup` / `markdown` / `mode` / `detail_url` |
+| `display` 字段 | **8** | `line` / `money` / `rollup` / `markdown` / `mode` / `detail_url` / `card` / `echo` |
 | 工具入参 | **8** | `query`(必填) / `project_id` / `top_k` / `scene` / `mode` / `detail` / `scope` / `session_id` |
 | 白名单客户端 | **3** | `qoder`、`qoder-cn`、`qoder-desktop-mcp-host` |
 | `matched_terms` 填充点 | **3** | `agent.ts:187`（主召回）/`:228`（冷回填）/`:251`（个人记忆） |
@@ -285,7 +285,7 @@ compact 档整段**只输出一整行摘要**、没有链接行与提示语、�
 末块统一附 `RECALL_SOURCE_BOUNDARY`：`hits=0` 须如实说「未检索到相关记忆」、事实优先采信命中记忆、工具不可用不得假装检索过。
 
 `payload.display` 字段：`line: string`、`money: RecallMoney | null`、`rollup: RecallRollup`、
-`markdown: string`、`mode: 'bubble-details' | 'html-details' | 'markdown-full' | 'markdown-compact'`、`detail_url: string | null`。
+`markdown: string`、`mode: 'bubble-details' | 'html-details' | 'markdown-full' | 'markdown-compact'`、`detail_url: string | null`、`card: RecallCardData | null`、`echo: RecallEchoSnapshot`。
 
 **TCP 8202**：`ok(req.id, out.payload)` 直接回裸 payload，没有 4 块结构、没有展示要求块、没有明细页票据 →
 恒 `markdown-compact` + `detail_url = null`，聊天侧由 Agent 按文字指引自行处理。
