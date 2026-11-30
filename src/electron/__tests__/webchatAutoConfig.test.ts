@@ -9,7 +9,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   AUTO_DEFAULT_INTERVAL, AUTO_DIR_NAME, AUTO_MAX_INTERVAL, AUTO_MIN_INTERVAL, DEFAULT_AUTO_CONFIG,
-  SITE_ENTRY_URL, appendLedger, autoConfigPath, autoLedgerPath, buildDriverScript, clearAbnormalResults, judgeSite,
+  SITE_ENTRY_URL, appendLedger, autoConfigPath, autoLedgerPath, buildDriverScript, buildDetailExtractScript,
+  clearAbnormalResults, judgeSite, isAllowedDetailUrl,
   countAbnormal, isAbnormalSiteStatus, mergeRepairResults, mergeRepairRound, normalizeAutoConfig, normalizeAutoState, parseAutoPatch,
   normalizeRepairRecord,
   sitesToRepair, normalizeCustomSite, entryUrlFor,
@@ -842,6 +843,62 @@ describe('页内驱动脚本 · 三态真跑', () => {
     expect(off).toContain('const UN_WAIT_MS = 0;');
   });
 
+  test('智谱 window.open 只捕获不导航源码锁：只对 chatglm 生效，禁止同窗导航（会杀脚本 context）', () => {
+    const on = buildDriverScript({ siteKey: 'chatglm', maxChats: 1 });
+    expect(on).toContain("siteKey === 'chatglm'");
+    expect(on).toContain('globalThis.open = function (url)');
+    expect(on).toContain('DETAIL_URLS.push(String(url))');
+    // 同窗导航是 2026-11-30 480s 超时的根因，绝不能回来
+    expect(on).not.toContain('location.href = String(url)');
+    expect(on).toContain('detailUrls: detailUrls');
+    const off = buildDriverScript({ siteKey: 'deepseek', maxChats: 1 });
+    expect(off).not.toContain('globalThis.open = function');
+    expect(off).not.toContain('DETAIL_URLS.push');
+  });
+
+  test('智谱：会话行 window.open 只捕获 URL、不导航，本脚本存活并把详情 URL 回传主进程', async () => {
+    const origOpen = globalThis.open;
+    try {
+      let navHref = 'https://chatglm.cn/';
+      const loc = {
+        get href(): string { return navHref; },
+        set href(v: string) { navHref = v; },
+        get pathname(): string { return new URL(navHref).pathname; },
+        host: 'chatglm.cn',
+      };
+      const doc = {
+        querySelector: (): null => null,
+        querySelectorAll: (): unknown[] => [],
+        body: { innerText: '' },
+      };
+      (globalThis as unknown as { WebchatExporterCore: unknown }).WebchatExporterCore = {
+        SITES: [{ key: 'chatglm', label: '智谱清言', sidebarItemSelector: 'div.sidebar-recent__row', strictSidebar: true }],
+        listSidebarItems: () => [{
+          label: '学习客厅英语单词',
+          el: {
+            click(): void {
+              (globalThis as unknown as { open: (u: string) => unknown }).open(
+                'https://original.chatglm.cn/main/gdetail/67453772?targetName=x'
+              );
+            },
+          },
+        }],
+        describeSidebar: () => ({ semantic: 1, groupRows: 1, groups: [], anchors: [], messageAreaRows: 0 }),
+        extractMessages: () => [{ role: 'user', text: '问' }, { role: 'assistant', text: '答' }],
+        signature: () => 'sig', contentKey: () => 'k', formatMarkdown: () => '## 用户\n问',
+        findScrollAncestor: () => null, detectLoginWall: () => null,
+      };
+      const r = await runner({ doc, loc })(buildDriverScript({ siteKey: 'chatglm', maxChats: 1, chatWaitMs: 600 }));
+      // 关键：本窗不导航（导航会摧毁脚本 context → 480s 超时），URL 只被捕获回传
+      expect(loc.href).toBe('https://chatglm.cn/');
+      expect((r.detailUrls as string[])).toEqual(['https://original.chatglm.cn/main/gdetail/67453772?targetName=x']);
+      expect((r.chats as unknown[]).length).toBe(0);
+      expect((r.steps as Array<{ why: string }>)[0].why).toBe('');
+    } finally {
+      (globalThis as unknown as { open: unknown }).open = origOpen;
+    }
+  });
+
   test('选择器站：命中一下又被重渲染时不以「选择器命中」为就绪，只认真收集到条目', async () => {
     // 2026-11-29 千问实证：整轮 0.95s、选择器命中一下又消失，collectItems 拿到 0，快照却已有会话行。
     let calls = 0;
@@ -1286,5 +1343,35 @@ describe('busy 回执与活动任务口径', () => {
     expect(src).toContain('本次没有执行修复');
     // 旧写法（静默返回）必须消失：它会让界面看起来「修了一下，但什么都没发生」
     expect(src).not.toContain('return { fixed: 0, stillFailed: countAbnormal(results), sites, state: view() };');
+  });
+});
+
+// ── 智谱两阶段详情抽取（2026-11-30：同窗导航杀脚本 → 480s 超时） ──
+describe('智谱详情页 URL 白名单与抽取脚本', () => {
+  test('详情 URL 只放行 chatglm 官方域的 /main/gdetail/，其它域/协议/路径一律拒绝', () => {
+    expect(isAllowedDetailUrl('chatglm', 'https://original.chatglm.cn/main/gdetail/67453772?cid=x')).toBe(true);
+    expect(isAllowedDetailUrl('chatglm', 'https://chatglm.cn/main/gdetail/67453772?cid=x')).toBe(true);
+    expect(isAllowedDetailUrl('chatglm', 'http://chatglm.cn/main/gdetail/x')).toBe(false);
+    expect(isAllowedDetailUrl('chatglm', 'https://evil.com/main/gdetail/x')).toBe(false);
+    expect(isAllowedDetailUrl('chatglm', 'https://chatglm.cn/main/home')).toBe(false);
+    expect(isAllowedDetailUrl('kimi', 'https://original.chatglm.cn/main/gdetail/x')).toBe(false);
+    expect(isAllowedDetailUrl('chatglm', 'not a url')).toBe(false);
+  });
+
+  test('详情抽取脚本带 core.js 抽取 + markdown + 快照兜底，且不自己导航', () => {
+    const src = buildDetailExtractScript({ siteKey: 'chatglm', title: '学习客厅英语单词' });
+    expect(src).toContain('C.extractMessages(document, "chatglm")');
+    expect(src).toContain('C.formatMarkdown');
+    expect(src).toContain('debug = { url: location.href');
+    expect(src).not.toContain('location.href =');
+    expect(src).toContain('"学习客厅英语单词"');
+  });
+
+  test('parseDriverResult 保留捕获到的详情 URL，且只收 http(s)', () => {
+    const r = parseDriverResult({
+      items: ['学习客厅英语单词'], chats: [], steps: [],
+      detailUrls: ['https://original.chatglm.cn/main/gdetail/x', 'javascript:alert(1)', 42],
+    });
+    expect(r?.detailUrls).toEqual(['https://original.chatglm.cn/main/gdetail/x']);
   });
 });

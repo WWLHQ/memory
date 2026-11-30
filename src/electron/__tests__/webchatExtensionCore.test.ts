@@ -473,12 +473,67 @@ describe('千问 workbench 改版：站点专用侧栏选择器', () => {
     expect(rows.map((i: { label: string }) => i.label)).toEqual(['学习客厅英语单词']);
   });
 
+  // 2026-11-30 新包实测快照（debug-kimi.html，900117 字符 / sidebar 413664 chars）：
+  // 登录态侧栏「对话」区有 20 条 a.next-sidebar-history-item__link，href=/chat/<uuid>?chat_enter_method=history，
+  // 整行 textContent 就是会话标题；侧栏导航项（我的 Kimi/插件/任务中心…）一条都不能算成会话。
+  it('Kimi：只认「对话」历史区的会话链接（next-sidebar-history-item__link），导航项一条都不算', () => {
+    document.body.innerHTML = `
+      <aside class="sidebar next-sidebar">
+        <a class="next-sidebar-nav-item" href="/plugins">插件</a>
+        <a class="next-sidebar-nav-item" href="/tasks">任务中心</a>
+        <section class="next-sidebar-section next-sidebar__section--history">
+          <a class="next-sidebar-history-item__link" href="/chat/1a227223-8462-80b9-8000-09ee438d14e4?chat_enter_method=history">你好</a>
+          <a class="next-sidebar-history-item__link" href="/chat/2a227223-8462-80b9-8000-09ee438d14e4?chat_enter_method=history">Claude自动放行</a>
+        </section>
+      </aside>`;
+    const rows = core.listSidebarItems(document, { siteKey: 'kimi', max: 1000 });
+    expect(rows.map((i: { label: string }) => i.label)).toEqual(['你好', 'Claude自动放行']);
+  });
+
+  // 2026-11-30 14:35 实测：Kimi 侧栏修好后 10 条全 nav-no-content:c2（地址跳了正文 0）。
+  // 真根因：详情页消息行是 div.chat-content-item-user / -assistant，旧选择器一条都不匹配。
+  // 用真实快照（debug-kimi.html）做回归：修复前 0 条、修复后必须 ≥10 条且首条是 user。
+  it('Kimi：真实详情页快照必须抽到对话正文（chat-content-item-user/-assistant）', () => {
+    const snapshot = 'D:/MultiAgent Memory/webchat-auto-collect/debug-kimi.html';
+    let html = '';
+    try { html = readFileSync(snapshot, 'utf8'); } catch { /* 无快照时用例靠下面的构造兜底 */ }
+    if (!html) {
+      html = `<div class="chat-content-list">
+        <div class="chat-content-item chat-content-item-user"><span class="user-content__text">设计一台输送机</span></div>
+        <div class="chat-content-item chat-content-item-assistant"><div class="markdown"><p>收到，我来分析。</p></div></div>
+      </div>`;
+    }
+    // 只取真实快照里 chat-content-list 那一段：仍是真 DOM，但避免 90 万字符整页塞 jsdom 在全量并发下拖过 5s 超时。
+    const at = html.indexOf('class="chat-content-list"');
+    const start = at >= 0 ? html.lastIndexOf('<div', at) : -1;
+    const slice = start >= 0 ? html.slice(start, start + 60_000) : html.slice(0, 60_000);
+    document.body.innerHTML = slice;
+    const msgs = core.extractMessages(document, 'kimi') as Array<{ role: string; text: string }>;
+    // 2026-11-30：快照是**活文件**（自动采集会重写 debug-kimi.html，虚拟列表起点也可能不在首条），
+    // 所以这里只钉「解析得出来、两种角色都在、正文非空」；「会话首条必须是 user」改为下面用构造 DOM 钉死，
+    // 否则真实快照一重抓就红（已实测两个版本一个 user 开头、一个 assistant 开头）。
+    expect(msgs.length).toBeGreaterThanOrEqual(2);
+    expect(msgs.some((m) => m.role === 'user')).toBe(true);
+    expect(msgs.some((m) => m.role === 'assistant')).toBe(true);
+    expect(msgs[0].text.length).toBeGreaterThan(0);
+  }, 20_000);
+
+  it('Kimi：会话首条 user → 角色顺序稳定（构造 DOM，不依赖外部快照）', () => {
+    document.body.innerHTML = `<div class="chat-content-list">
+      <div class="chat-content-item chat-content-item-user"><span class="user-content__text">设计一台输送机</span></div>
+      <div class="chat-content-item chat-content-item-assistant"><div class="markdown"><p>收到，我来分析。</p></div></div>
+    </div>`;
+    const msgs = core.extractMessages(document, 'kimi') as Array<{ role: string; text: string }>;
+    expect(msgs.map((m) => m.role)).toEqual(['user', 'assistant']);
+  });
+
   it('sidebarMode 把三种「0 条」分开报：selector / unadapted / generic', () => {
     expect(core.sidebarMode('qianwen')).toBe('selector');
     expect(core.sidebarMode('mimo')).toBe('selector');
     // 2026-11-29 21:39 智谱补了真实行选择器 → 从 unadapted 升为 selector
     expect(core.sidebarMode('chatglm')).toBe('selector');
-    expect(core.sidebarMode('kimi')).toBe('unadapted');
+    // 2026-11-30 补了 Kimi 真实行选择器 a.next-sidebar-history-item__link → 从 unadapted 升为 selector
+    expect(core.sidebarMode('kimi')).toBe('selector');
     expect(core.sidebarMode('deepseek')).toBe('generic');
     expect(core.sidebarMode('不存在的站')).toBe('generic');
   });

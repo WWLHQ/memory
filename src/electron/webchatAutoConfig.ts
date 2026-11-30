@@ -649,6 +649,12 @@ export interface DriverResult {
   diagText: string;
   chats: DriverChat[];
   steps: DriverStep[];
+  /**
+   * 智谱清言等「会话详情靠 window.open 跳到另一个域」的站点：点开会话行时捕获到的详情 URL。
+   * 捕获而不导航：同窗导航会摧毁本驱动脚本的 context（WebFrame was removed → 480s 超时）；
+   * 主进程拿到这些 URL 后在页面外逐条 loadURL 抽正文。与 items/steps 按索引一一对应。
+   */
+  detailUrls?: string[];
   /** 当前页面是登录/注册/找回密码页：绝不能点上面任何"条目" */
   needRelogin: boolean;
   /** 页面自报的登录墙文案（如 Kimi「登录以同步历史会话」）；null = 没检测到 */
@@ -752,6 +758,20 @@ export function buildDriverScript(input: {
   const CUSTOM_SITES = ${JSON.stringify(input.customSites ?? [])};
   if (CUSTOM_SITES.length && typeof C.registerSites === 'function') C.registerSites(CUSTOM_SITES);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // 智谱清言会话行点开详情走 window.open，目标在另一个域（original.chatglm.cn/main/gdetail/…）。
+  // 2026-11-30 14:35 实测教训：不能把它改写成同窗 location.href —— 整页导航会摧毁本驱动脚本
+  // 正在运行的 JS context（WebFrame was removed），主进程 reload 重试后再次点开又再次被摧毁，
+  // 循环直到 480s 预算耗尽（site-timeout + Chromium Network service crashed）。
+  // 正解：只把 window.open 的目标 URL **捕获**下来（不导航、不弹窗，护栏仍是 deny），
+  // 本脚本继续在列表页把 10 条 URL 全部收齐；主进程拿到 URL 后在页面外逐条 loadURL 抽正文。
+  // 只对 chatglm 生效：构建期按 siteKey 决定是否注入，非 chatglm 的驱动脚本文本里压根不出现。
+  const DETAIL_URLS = [];
+  ${siteKey === 'chatglm' ? `if (typeof globalThis.open === 'function') {
+    globalThis.open = function (url) {
+      try { if (url) DETAIL_URLS.push(String(url)); } catch (e) { /* 测试替身不可写就忽略 */ }
+      return null;
+    };
+  }` : ''}
   // ① 登录页/页脚/外链一律不算会话。2026-11-19 真机事故：登录页上「忘记密码 / 用户协议 /
   //    浙ICP备案 / 反馈表」被 listSidebarItems 当成 18 条“同类成组”会话，点了 10 次弹出 5 个外部窗口。
   //    这里不修改 core.js（它是插件真源），只在无头驱动这一侧收紧。
@@ -992,6 +1012,7 @@ export function buildDriverScript(input: {
   };
   const seenKeys = new Set();
   const seenIds = new Set();
+  const detailUrls = [];
   const maxNew = ${maxChats};
   const maxAttempts = ${maxAttempts};
   // 无状态对账：每一轮都从侧栏顶部开始，不再有「从第几条接着扫」的位置状态。
@@ -1013,9 +1034,24 @@ export function buildDriverScript(input: {
     const urlBefore = location.href;
     let msgs = [];
     let why = '';
+    let capturedDetail = false;
     try {
       if (!el || typeof el.click !== 'function') {
         why = 'no-element';
+      } else if (siteKey === 'chatglm') {
+        // 智谱两阶段：本窗只捕获详情 URL，绝不导航（导航会杀本脚本 context）。
+        // 主进程随后在页面外 loadURL(gdetail) 抽正文，故这里 msgs=0 不代表失败。
+        const before = DETAIL_URLS.length;
+        el.click();
+        // window.open hook 是同步的；给 React handler 一个事件循环，兼容异步 dispatch 的站点
+        for (let w = 0; w < 6 && DETAIL_URLS.length === before; w += 1) await sleep(100);
+        const captured = DETAIL_URLS[before] || '';
+        if (captured) {
+          detailUrls.push(captured);
+          capturedDetail = true;
+        } else {
+          why = 'click-no-nav';
+        }
       } else {
         el.click();
         // 三态判：URL 变了要额外给 settle 期；只等"签名变化"会把"跳了但没正文"误当"没跳转"
@@ -1053,11 +1089,12 @@ export function buildDriverScript(input: {
     steps.push({
       title: label,
       urlBefore: urlBefore,
-      urlAfter: location.href,
+      urlAfter: capturedDetail ? String(detailUrls[detailUrls.length - 1]) : location.href,
       msgs: msgs.length,
       containers: countContainers(),
       why: why,
     });
+    if (capturedDetail) { attempts += 1; nextStart = i + 1; continue; }
     if (!msgs.length) { attempts += 1; nextStart = i + 1; continue; }
     /**
      * 首条不是用户 → 顶部几乎肯定还没渲染（虚拟列表停在底部）。
@@ -1130,8 +1167,9 @@ export function buildDriverScript(input: {
     });
   }
   // 一条都没抽到才抓快照：正常轮不能往盘上写几百 KB 的 HTML
+  // 智谱捕获模式 chats=0 是预期（正文留给主进程在详情页抽），此时不写列表页快照。
   let debug = null;
-  if (chats.length === 0) {
+  if (chats.length === 0 && detailUrls.length === 0) {
     try {
       // 2026-11-29 事故：整页 outerHTML 一上来就砍到 30 万字符，Kimi 的侧栏「对话」整块落在截断之后，
       // 快照里只剩访客导航 → 被误判成「没登录」。现在先单拍侧栏（体积小、必然完整），再拼整页兜底。
@@ -1152,7 +1190,62 @@ export function buildDriverScript(input: {
   }
   // 登录页一个都不点：此时「没扫完」是真的，不能让调用方把 reachedEnd=true 当成「历史已补齐」
   if (needRelogin) { nextStart = 0; reachedEnd = false; }
-  return { items: titles, diag: diag, diagText: diagText, chats: chats, steps: steps, needRelogin: needRelogin, loginWall: (typeof C.detectLoginWall === 'function' ? C.detectLoginWall() : null), sidebarMode: (typeof C.sidebarMode === 'function' ? C.sidebarMode(siteKey) : 'generic'), nextStart: nextStart, attempts: attempts, skipped: skipped, reachedEnd: reachedEnd, debug: debug };
+  return { items: titles, diag: diag, diagText: diagText, chats: chats, steps: steps, detailUrls: detailUrls, needRelogin: needRelogin, loginWall: (typeof C.detectLoginWall === 'function' ? C.detectLoginWall() : null), sidebarMode: (typeof C.sidebarMode === 'function' ? C.sidebarMode(siteKey) : 'generic'), nextStart: nextStart, attempts: attempts, skipped: skipped, reachedEnd: reachedEnd, debug: debug };
+})()`;
+}
+
+/**
+ * 智谱详情 URL 的域白名单：只允许会话详情页所在的 chatglm 域。
+ * 捕获到的 URL 来自站点自己的 window.open，但主进程 loadURL 前必须再核一次——
+ * 绝不因为「站点点了」就把任意 URL 交给隐藏窗打开（2026-11-19 外链事故的同款风险）。
+ */
+export function isAllowedDetailUrl(site: string, url: string): boolean {
+  if (site !== 'chatglm') return false;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'https:') return false;
+    if (u.hostname !== 'chatglm.cn' && u.hostname !== 'original.chatglm.cn') return false;
+    return u.pathname.startsWith('/main/gdetail/');
+  } catch { return false; }
+}
+
+/**
+ * 详情页正文抽取脚本（注入到已 loadURL 的 gdetail 页）。
+ * 与侧栏驱动分开：这边没有会话切换，只需 core.js 抽正文 → 组 markdown → 回传。
+ * 抽不到时带一份 DOM 快照回来，供下一轮精修选择器（不猜、不臆造）。
+ */
+export function buildDetailExtractScript(input: {
+  siteKey: string;
+  title: string;
+}): string {
+  const siteKey = input.siteKey;
+  const title = String(input.title || '').slice(0, 200);
+  return `(async () => {
+  const C = globalThis.WebchatExporterCore;
+  if (!C) return { messages: [], debug: null, error: 'core.js 未注入' };
+  const msgs = (typeof C.extractMessages === 'function' ? C.extractMessages(document, ${JSON.stringify(siteKey)}) : [])
+    .map((m) => ({ role: String(m.role || ''), text: String(m.text || '') }))
+    .filter((m) => m.text.trim());
+  let debug = null;
+  if (!msgs.length) {
+    try {
+      const full = document.documentElement ? String(document.documentElement.outerHTML || '') : '';
+      debug = { url: location.href, title: String(document.title || ''), visibility: String(document.visibilityState || ''), html: full.slice(0, ${SNAPSHOT_MAX_CHARS}) };
+    } catch (e) { debug = null; }
+  }
+  const sig = msgs.length ? C.signature(msgs) : '';
+  const key = msgs.length ? C.contentKey(${JSON.stringify(siteKey)}, sig) : '';
+  const siteMeta = (C.SITES || []).find((s) => s.key === ${JSON.stringify(siteKey)}) || {};
+  const plain = msgs.map((m) => ({ role: m.role, text: m.text }));
+  const markdown = msgs.length ? C.formatMarkdown({
+    site: ${JSON.stringify(siteKey)},
+    siteLabel: siteMeta.label || siteKey,
+    url: location.href,
+    title: ${JSON.stringify(title)},
+    exportedAt: Date.now(),
+    messages: plain,
+  }) : '';
+  return { messages: plain, sig, key, markdown, url: location.href, path: location.pathname, debug, error: null };
 })()`;
 }
 
@@ -1259,6 +1352,9 @@ export function parseDriverResult(raw: unknown): DriverResult | null {
     diagText: typeof src.diagText === 'string' ? src.diagText : '',
     chats,
     steps: parseSteps(src.steps),
+    detailUrls: Array.isArray(src.detailUrls)
+      ? src.detailUrls.filter((u): u is string => typeof u === 'string' && /^https?:\/\//i.test(u))
+      : [],
     needRelogin: src.needRelogin === true,
     loginWall: typeof src.loginWall === 'string' && src.loginWall ? src.loginWall : null,
     sidebarMode: src.sidebarMode === 'selector' || src.sidebarMode === 'unadapted' ? src.sidebarMode : 'generic',

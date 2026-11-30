@@ -18,13 +18,14 @@ import {
   AUTO_LOAD_TIMEOUT_MS, AUTO_MAX_ATTEMPTS_MANUAL, AUTO_MAX_ATTEMPTS_ROUND, AUTO_MAX_ATTEMPTS_SWEEP,
   AUTO_MAX_CHATS_MANUAL, AUTO_MAX_CHATS_PER_ROUND, AUTO_MAX_CHATS_SWEEP, AUTO_SITE_BUDGET_MS, AUTO_SWEEP_MAX_BATCHES,
   DEFAULT_AUTO_CONFIG, entryUrlFor, appendLedger, sitesToRepair, withTimeout, snapshotAfterRelease,
-  autoDir, buildDriverScript, countAbnormal, isAbnormalSiteStatus, judgeSite, mergeRepairRound,
+  autoDir, buildDriverScript, buildDetailExtractScript, countAbnormal, isAbnormalSiteStatus,
+  isAllowedDetailUrl, judgeSite, mergeRepairRound,
   parseDriverResult, readAutoConfig, readAutoState, writeAutoConfig, writeAutoState,
   type AutoActivity, type AutoPatch, type AutoState, type RepairRecord, type RoundSummary,
   type SiteRoundResult, type WebchatAutoConfig,
 } from './webchatAutoConfig.ts';
 import { applyCleanUserAgent } from './webchatAutoUa.ts';
-import { listCollectedIds, pickNewChatsById } from './webchatIdReconcile.ts';
+import { conversationIdFromUrl, listCollectedIds, pickNewChatsById } from './webchatIdReconcile.ts';
 
 export interface AutoCollectorDeps {
   /** 数据根（配置/状态/账本都落这里） */
@@ -312,6 +313,59 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
       } catch (e) {
         deps.log('webchat-auto:snapshot-fail', { site, error: String((e as Error)?.message ?? e) }, 'warn');
       }
+    }
+
+    // 智谱两阶段第二段：页面内只捕获了 gdetail URL（脚本没被导航摧毁），
+    // 主进程在同一个隐藏窗里逐条 loadURL 详情页 → 注入 core.js → 抽正文。
+    // 导航发生在脚本之外，不会杀任何正在跑的 executeJavaScript。
+    if (parsed.detailUrls?.length) {
+      const detailChats: typeof parsed.chats = [];
+      for (let di = 0; di < parsed.detailUrls.length; di += 1) {
+        const detailUrl = parsed.detailUrls[di];
+        if (!isAllowedDetailUrl(site, detailUrl)) {
+          deps.log('webchat-auto:detail-url-rejected', { site, url: detailUrl.slice(0, 160) }, 'warn');
+          continue;
+        }
+        const label = parsed.items[di] || `会话${di + 1}`;
+        try {
+          await withTimeout(win.loadURL(detailUrl), AUTO_LOAD_TIMEOUT_MS, '打开会话详情');
+          await settleNav();
+          await win.webContents.executeJavaScript(readFileSync(deps.coreJsPath(), 'utf8'), true);
+          const raw = await win.webContents.executeJavaScript(buildDetailExtractScript({ siteKey: site, title: label }), true);
+          const d = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+          const msgs = Array.isArray(d.messages)
+            ? (d.messages as Array<Record<string, unknown>>)
+              .filter((m) => typeof m?.role === 'string' && typeof m?.text === 'string')
+              .map((m) => ({ role: m.role as string, text: m.text as string }))
+            : [];
+          if (msgs.length && typeof d.markdown === 'string' && d.markdown.trim() && msgs.some((m) => m.role === 'user')) {
+            const chatId = conversationIdFromUrl(detailUrl) ?? '';
+            detailChats.push({
+              title: label, id: chatId, url: detailUrl,
+              path: typeof d.path === 'string' ? d.path : '',
+              messages: msgs, key: typeof d.key === 'string' ? d.key : '',
+              sig: typeof d.sig === 'string' ? d.sig : '',
+              markdown: d.markdown,
+            });
+          } else if (d.debug && typeof d.debug === 'object') {
+            // 详情页抽不到 → 落快照：下一轮照真实 DOM 补选择器，不再靠猜
+            const snap = d.debug as Record<string, unknown>;
+            const file = join(autoDir(deps.root()), `debug-${site}-detail.html`);
+            try {
+              mkdirSync(autoDir(deps.root()), { recursive: true });
+              writeFileSync(file, [
+                `<!-- url: ${String(snap.url || '')} -->`, `<!-- title: ${String(snap.title || '')} -->`,
+                `<!-- visibility: ${String(snap.visibility || '')} -->`, String(snap.html || ''),
+              ].join('\n'), 'utf8');
+              deps.log('webchat-auto:detail-snapshot', { site, file, bytes: String(snap.html || '').length }, 'warn');
+            } catch { /* 快照写失败不阻断 */ }
+          }
+        } catch (e) {
+          deps.log('webchat-auto:detail-extract-fail', { site, url: detailUrl.slice(0, 160), error: String((e as Error)?.message ?? e) }, 'warn');
+        }
+      }
+      deps.log('webchat-auto:detail-extracted', { site, urls: parsed.detailUrls.length, chats: detailChats.length });
+      parsed.chats = [...parsed.chats, ...detailChats];
     }
 
     // 主进程侧再按「文件系统即账本」对一次差集：页面内已跳一遍，这里防并发/回传脏数据

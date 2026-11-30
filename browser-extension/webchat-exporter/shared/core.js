@@ -74,11 +74,22 @@
       label: 'Kimi',
       hosts: ['www.kimi.com', 'kimi.com', 'www.kimi.ai', 'kimi.ai', 'kimi.moonshot.cn'], // 中国版 kimi.com 放首位：国内手机号/微信登录的是这一站；国际版保留兼容
       selectors: [
+        // 2026-11-30 新包实测（debug-kimi.html）：点开会话后真实消息行是
+        // div.chat-content-item-user / -assistant，里面包 .segment-user/.segment-assistant。
+        // 旧的可选类一个都不在页面里 → 10 条全 nav-no-content:c2（地址变了正文 0）。
+        // 直接认「chat-content-item-user / -assistant」，role 从类名自动识别。
+        { role: 'user', selector: '.chat-content-item-user' },
+        { role: 'assistant', selector: '.chat-content-item-assistant' },
         { role: 'user', selector: '[class*="user-message"], [class*="message-user"], [class*="human-message"], [data-testid*="user_message"]' },
         { role: 'assistant', selector: '[class*="assistant-message"], [class*="message-assistant"], [class*="ai-message"], [data-testid*="assistant_message"]' }
       ],
       // 2026-11-29 18:04 探针实证：未登录时侧栏只有 sidebar-nav-* 导航项（我的 Kimi/插件/任务中心/
       // 灵感库/PPT/3D/Make），采集器把它们当会话点，才跑进 /sheets、/plugins 这些功能页。
+      // 2026-11-30 新包实测快照（debug-kimi.html，900117 字符 / sidebar 413664 chars）：
+      // 登录态侧栏「对话」区（section.next-sidebar__section--history）有 20 条
+      // a.next-sidebar-history-item__link，href=/chat/<uuid>?chat_enter_method=history，
+      // 整行 textContent 就是会话标题（你好 / Claude自动放行 / 二次开发资源…）。
+      sidebarItemSelector: 'a.next-sidebar-history-item__link',
       // 没有会话行可认时宁可 scanned=0 如实报「未登录/无会话」，也不能瞎点导航。
       strictSidebar: true
     },
