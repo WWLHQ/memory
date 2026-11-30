@@ -328,7 +328,19 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
         }
         const label = parsed.items[di] || `会话${di + 1}`;
         try {
-          await withTimeout(win.loadURL(detailUrl), AUTO_LOAD_TIMEOUT_MS, '打开会话详情');
+          // gdetail 带 authCode 的 SPA 常在加载中二次导航（location.replace / 重定向）→
+          // loadURL 的 promise 以 ERR_ABORTED(-3) reject，但 webContents 可能已到详情。
+          // 这里只记录不中断：吞掉后照常 settle + 注入 + 抽取，抽不到也会落真实 DOM 快照，
+          // 下一轮照快照精修，不再靠猜。
+          try {
+            await withTimeout(win.loadURL(detailUrl), AUTO_LOAD_TIMEOUT_MS, '打开会话详情');
+          } catch (navErr) {
+            deps.log('webchat-auto:detail-nav-aborted', {
+              site, url: detailUrl.slice(0, 160),
+              error: String((navErr as Error)?.message ?? navErr),
+              at: win.webContents.getURL(),
+            }, 'warn');
+          }
           await settleNav();
           await win.webContents.executeJavaScript(readFileSync(deps.coreJsPath(), 'utf8'), true);
           const raw = await win.webContents.executeJavaScript(buildDetailExtractScript({ siteKey: site, title: label }), true);
