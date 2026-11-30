@@ -802,12 +802,11 @@ export function buildRecallBubbleMarkdown(
   // marked 等渲染器**不解析原始 HTML 块内部的 Markdown**：直接塞 `**加粗**` / `- 列表` 会在气泡里
   // 露成字面星号与短横。这里把行内加粗转 <strong>、列表行转 <li>，正文全部产出 HTML。
   const inline = (s: string): string => esc(s).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  // 2026-11-30：明细页链接逐条挂在「命中记忆」小节的行尾（行序 = [n] 编号 = 明细页 #hit-n）。
-  // 依据段（[1]…）在建 echoHtml 的 textHtml 里，不经过这里，所以不需要也不应该重复挂。
+  // 2026-11-30 回归（用户实机反馈）：SCNet 客户端把每个 `<a>` 都折叠成一条「在侧栏预览 127.0.0.1:8204」卡片，
+  // 且 chip 不保留路径与 #hit-n 锚点 —— 逐条链接在客户端里既看不出区别、又刷屏（N+1 条）。
+  // 故卡内只保留唯一的明细页入口（后者），命中行不再挂链接；逐条反馈靠页面里的按钮。
   const detailHref = bubbleOpts.detailUrl ?? null;
-  const listHtml = (lines: string[], opts: { hitLinks?: boolean } = {}): string => `<ul>${lines
-    .map((l, i) => `<li>${inline(l)}${opts.hitLinks && detailHref ? ` <a href="${esc(detailHref)}#hit-${i + 1}">反馈 ↗</a>` : ''}</li>`)
-    .join('')}</ul>`;
+  const listHtml = (lines: string[]): string => `<ul>${lines.map((l) => `<li>${inline(l)}</li>`).join('')}</ul>`;
   /** 逐行分块：连续 `- ` 行并成一个 <ul>，其余每行一个 <p>；空行只作分隔、不产生空标签。 */
   const textHtml = (text: string): string => {
     const out: string[] = [];
@@ -832,22 +831,22 @@ export function buildRecallBubbleMarkdown(
   const sectionBlock = sections
     .map((s) => (bubbleOpts.flatSections
       // 扁平档：标题与小节正文都留在这一个 <details> 里，不再产生嵌套折叠。
-      ? `<p><strong>${inline(s.title)}</strong></p>\n${listHtml(s.lines, { hitLinks: s.title.startsWith('💠') })}`
-      : `<details>\n<summary>${inline(s.title)}</summary>\n${listHtml(s.lines, { hitLinks: s.title.startsWith('💠') })}\n</details>`))
+      ? `<p><strong>${inline(s.title)}</strong></p>\n${listHtml(s.lines)}`
+      : `<details>\n<summary>${inline(s.title)}</summary>\n${listHtml(s.lines)}\n</details>`))
     .join('\n');
   // 整段不留空行：让 marked 把外层 <details> 当作一个完整 HTML 块渲染，不出现半截 Markdown 解析。
   const summary = buildRecallBubbleSummary(result, hint, unitPriceCnyPerMTok);
   // T1（2026-11-29）：折叠气泡档统一挂反馈入口 —— 卡片已有 feedback_hint 字段，但气泡文本档
   // 从未把它呈现出来，导致 SCNet/Qoder 侧无法回传显式反馈。hits=0 时不出现（没有可反馈的条目）。
-  // 2026-11-30（A 方案）：气泡是纯文本通道，卡里做不出按钮——把按钮放进本机明细页，卡内只挂链接。
+  // 2026-11-30（A 方案 + 用户实机回归）：卡内只留**一条**明细页链接（多链接会被客户端折成多条同样的 chip）。
   // 有链接时口令与链接并存（零点击也要能用）；无链接（TCP）时逐字保持原来的文字口令。
   const feedbackBlock = result.hits.length
     ? detailHref
-      ? `\n<p><strong>💬 反馈入口</strong> 点每条命中行尾的「反馈 ↗」直达本机明细页该条（页面里有「这条有用 / 这条没用」按钮）；也可以直接回复「N 有用」或「N 没用」</p>`
+      ? `\n<p><strong>💬 反馈入口</strong> 打开下方明细页，每条命中自带「这条有用 / 这条没用」按钮；也可以直接回复「N 有用」或「N 没用」</p>`
       : `\n<p><strong>💬 反馈入口</strong> 对某条命中回复「N 有用」或「N 没用」（N = [n] 编号），即可把该条反馈写入本机账本</p>`
     : '';
   const detailBlock = detailHref && result.hits.length
-    ? `\n<p><strong>🔗 本机明细页</strong> <a href="${esc(detailHref)}">打开本次召回明细（每条带反馈按钮，30 分钟内有效）</a></p>`
+    ? `\n<p><strong>🔗 召回明细页</strong> <a href="${esc(detailHref)}">本机明细（逐条反馈按钮 · 30 分钟内有效 · 重启应用后需重新召回）</a></p>`
     : '';
   return `<details>\n<summary>${inline(summary)}</summary>\n${echoHtml}${feedbackBlock}${detailBlock}${secondaryBlock}\n${sectionBlock}\n</details>`;
 }

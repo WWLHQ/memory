@@ -176,7 +176,7 @@ scope: recall_memory 回显 / 四档判档 / 四段模板 / 明细页 / Agent �
 - summary 由 `buildRecallBubbleSummary(result, hint, unitPriceCnyPerMTok)` 生成：命中/背景/省量取 `result`，金额取 `hint.money`，今日/全部次数取 `hint.rollup`，告警取 `recallWarnings()`；**不含 `▶`**，也不复用带三角的 `display.line`。
 - **默认收起**；点开一次即见「统计汇总 + `[n]` 依据 + 四段」，四段为可再次收起的二级 `<details>`。
 - Qoder 的 `display.card` 为 `null`，不调用 `show_widget`；服务端直接下发真 `<details>/<summary>` Markdown。
-- **2026-11-30（A 方案）：气泡档也发本机明细页链接。** 气泡是纯文本通道，卡里做不出可点按钮 —— 把按钮放在本机明细页，卡内只挂链接：`💠 命中记忆` 小节每条行尾挂 `<a href="{base}/recall/{id}#hit-n">反馈 ↗</a>`（行序 = `[n]` = 明细页锚点），卡底再挂一行 `🔗 本机明细页` 入口；`🎯 本次用上的依据` 段不重复挂（同一编号只挂一处）。页面里是真 `<button>`，点击只生成可粘贴的 `feedback(...)` 指令文本（页面不含令牌，不冒充已生效）。
+- **2026-11-30（A 方案，含当晚实机回归修复）：气泡档也发本机明细页链接。** 气泡是纯文本通道，卡里做不出可点按钮 —— 把按钮放在本机明细页，卡内只挂**一条**链接：卡底一行 `🔗 召回明细页`（`<a href="{base}/recall/{id}">`）。**不再**逐条挂 `反馈 ↗`：SCNet 客户端把每个 `<a>` 折成一条「在侧栏预览 127.0.0.1:8204」chip，锚文本与 `#hit-n` 全丢，于是 5 条链接变成 5 张一模一样的预览卡（用户实机反馈「侧边栏预览内容都一样，为什么输出那么多」）。页面里每条命中自带真 `<button>`：点击同源 `POST /recall/<id>/feedback`（票据 + mem_id 白名单 + Origin/Host 闸门）**真写入**，写成功显示「已记录 ✓」，失败如实回退成可粘贴的 `feedback(...)` 指令并复制。
 - 链接只在 HTTP 入口签发（`runRecallTool` 收到 `detail` 票据口且本次有命中时）；TCP 8202 与未装配票据表的调用方**不签发、不出现链接**，退回原文字口令 `💬 反馈入口`，逐字与旧版一致；零命中也不签票。
 - `flatSections`（`fold-flat`）下挂链接不产生第二层 `<details>`：全程仍是 `match(/<details>/g).length === 1`。
 - 正文插入 HTML 前统一转义 `& < >`，记忆正文不能注入标签；告警段仅在 `echo.warnings` 非空时生成。
@@ -233,10 +233,10 @@ scope: recall_memory 回显 / 四档判档 / 四段模板 / 明细页 / Agent �
 | 结构 | `<h1>` → 状态条 `<p class="statusbar">`（命中数 · 省量% · 预算状态 · 生成时间 · 有效期）→ 摘要三行 `<p class="sum">`（`echo.headline` / `echo.stats` / `echo.mode_line`，后者为 null 时退回两行）→ meta（项目 / 查询 / 调用方 / 有效期）→ `<h2>📊 本次召回统计汇总</h2>` 真 `<table>`（4 行按键值拆两列）→ 告警 `<ul class="warn">`（仅有告警时）→ legend（有命中词才出）→ 「全部展开 / 全部收起」（`mmAll`）→ 依据段 `<details data-fold="cites" open>`（**默认展开**，标题沿用 `buildRecallSections[1].title`）内为 `[n]` 命中卡 → 背景 / 用量 / 费用三段 `<details data-fold="bg|token|money">` → footer |
 | 命中卡 | `<article class="hit" id="hit-n">`：`[n]` 编号徽标 + 层/热度徽标 + 相关度 `0.30 ▮▮▮▯▯` + `复制引用 [n]`（`mmCopy`）+ `<mark>` 高亮正文 + `🎯 命中「词」`（无则「无字面重合，仅按相关度参考」）+ `这条有用 / 这条没用`（`mmFeedback`，只生成可粘贴的 `feedback(...)` 指令文本）；`mem_id` 不过 `/^[A-Za-z0-9_-]{1,64}$/` 时**隐藏反馈按钮**、不拼进 onclick |
 | 折叠记忆 | `localStorage` 键 `mm.recall.detail.folds.v1`（`{foldKey: boolean}`），同源、仅本机、不上传不落账本 |
-| 锚点 | `/recall/<id>#hit-n` 直达单条依据；`hits=0` 时页面无任何 `[n]`、只给「未命中（扫描 N 条）」 |
+| 锚点 | 明细页内 `/recall/<id>#hit-n` 直达单条依据（浏览器里可用；宿主 chip 会丢锚点，故卡内只挂一条不带锚点的链接）；`hits=0` 时页面无任何 `[n]`、只给「未命中（扫描 N 条）」 |
 | 截断 | 正文默认 **400 字**（`meta.clipChars`），query 80 字、legend 内 query 60 字、命中词 20 字 |
 | 安全 | Host 绑定拒 DNS rebinding；`no-store` / `no-referrer` / `nosniff`；CSP `default-src 'none'`；全动态内容 `htmlEscape`；URL 与页面**不含 MCP 令牌**；只监听 127.0.0.1 |
-| 失效 | 未知 id / 已过期 / id 格式非 `[A-Za-z0-9_-]{16,32}` → HTTP 404 + `buildRecallDetailExpiredPage()`（给两条可执行退路，不猜数据） |
+| 失效 | 未知 id / 已过期 / id 格式非 `[A-Za-z0-9_-]{16,32}` → **HTTP 200** + `buildRecallDetailExpiredPage()`（给两条可执行退路，不猜数据）。为什么不是 404：SCNet/CodeBuddy 这类宿主把内嵌预览的非 2xx 当成「页面加载失败」弹自己的错误屏（「重新打开 / 返回登录页」），用户看不到我们写的退路 |
 
 > 数字口径：页面与聊天摘要**同一次 recall 的真实账本计算**，未重算、未估算；金额仍标「非厂商账单」。
 

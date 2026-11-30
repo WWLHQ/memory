@@ -1216,19 +1216,19 @@ describe('Qoder 气泡摘要（2026-11-28：无黑三角 + 真实数据直连）
     expect(emptyMd).not.toContain('💬 反馈入口');
   });
 
-  // 2026-11-30（A 方案）：气泡是纯文本通道做不出按钮 → 卡内挂本机明细页链接，按钮留在明细页里
-  it('A：带 detailUrl 时每条 [n] 行尾挂「反馈 ↗」直达 #hit-n、卡底挂入口；无 detailUrl 保持文字口令', () => {
+  // 2026-11-30（A 方案 + 实机回归）：气泡档只挂**一条**明细页链接（多链接会被客户端折成多条同样的 chip）
+  it('A：带 detailUrl 时卡内只挂一条明细页链接；无 detailUrl 保持文字口令', () => {
     const r = recallResult();
     const hint = buildRecallHint(r, none(), 0.2);
     const url = 'http://127.0.0.1:8204/recall/AbCdEfGhIjKlMnOpQrStUvWx';
     const md = buildRecallBubbleMarkdown(r, hint, 0.2, { flatSections: true, detailUrl: url });
-    // 每条命中都可直达（SCNet 实测客户端只支持一层折叠，故用 flatSections 口径钉住）
-    expect(md).toContain(`<a href="${url}#hit-1">反馈 ↗</a>`);
-    expect(md).toContain(`<a href="${url}#hit-2">反馈 ↗</a>`);
-    expect(md).toContain(`<a href="${url}">打开本次召回明细`);
-    // 链接挂在小节行尾：每个编号各一处（行序 = [n] = #hit-n）
-    expect((md.match(/#hit-1/g) ?? []).length).toBe(1);
-    // 加链不得产生第二层折叠（SCNet 只能折叠一层）
+    expect(md).toContain(`<a href="${url}">`);
+    expect(md).toContain('召回明细页');
+    // 只能一条：多链接在 SCNet 里会变成 N+1 张一模一样的预览卡
+    expect(md.match(/<a href=/g)).toHaveLength(1);
+    // 不再逐条挂锚点（客户端 chip 会丢 #hit-n，挂了也到不了那一条）
+    expect(md).not.toContain('#hit-');
+    // 加链接不得产生第二层折叠（SCNet 只能折叠一层）
     expect(md.match(/<details>/g)).toHaveLength(1);
     // 链接全部在卡内
     expect(md.indexOf('<a href=')).toBeLessThan(md.lastIndexOf('</details>'));

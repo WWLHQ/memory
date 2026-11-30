@@ -377,7 +377,8 @@ describe('MCP HTTP（批次2 信任边界）', () => {
     const again = await fetch(`http://${hostHeader}${m![0]}`);
     expect(again.status).toBe(200);
     const ghost = await fetch(`http://${hostHeader}/recall/${'z'.repeat(22)}`);
-    expect(ghost.status).toBe(404);
+    // 2026-11-30：失效票据改回 200 的诚实失效页（非 2xx 会被宿主内嵌预览当成加载失败弹自己的报错屏）
+    expect(ghost.status).toBe(200);
     const ghostHtml = await ghost.text();
     expect(ghostHtml).toContain('链接已失效');
     expect(ghostHtml).toContain('detail=true');
@@ -857,11 +858,13 @@ describe('MCP HTTP（批次2 信任边界）', () => {
     expect(md.match(/<details>/g)).toHaveLength(1);
     expect(md).not.toContain('</details>\n<details>');
     expect(md).toContain('<p><strong>');
-    // 2026-11-30（A 方案）：气泡档也签发本机明细页，卡内挂可点链接；有命中时链接必须存在且与 detail_url 同源
+    // 2026-11-30（A 方案 + 实机回归）：气泡档也签发本机明细页，但卡内只挂**一条**链接
+    // （SCNet 会把每个 <a> 折成一张同样的「在侧栏预览」卡：N+1 张一模一样、点开同一个地址）
     expect(body.result.structuredContent.display.detail_url).toContain('/recall/');
     expect(md).toContain(body.result.structuredContent.display.detail_url!);
-    expect(md).toMatch(/<a href="http:\/\/127\.0\.0\.1:\d+\/recall\/[A-Za-z0-9_-]{16,32}#hit-1">反馈 ↗<\/a>/);
-    expect(md).toContain('打开本次召回明细');
+    expect(md.match(/<a href=/g)).toHaveLength(1);
+    expect(md).not.toContain('#hit-');
+    expect(md).toContain('召回明细页');
   });
 
   it('clientDeclaresFlatFold 只认 fold-flat/flat；fold 本身不算（单层与多层是两种声明）', () => {
@@ -928,7 +931,8 @@ describe('批次41-R：明细页查看回调 onViewDetail 只回 outcome', () =>
     const opened = await fetch(link!);
     expect(opened.status).toBe(200);
     const ghost = await fetch(`http://${hostHeader}/recall/${'q'.repeat(22)}`);
-    expect(ghost.status).toBe(404);
+    // 2026-11-30：失效票据回 200 的诚实失效页（宿主内嵌预览只把非 2xx 当加载失败）
+    expect(ghost.status).toBe(200);
 
     expect(seen).toEqual(['ok', 'miss']);
     // 回调值域只有这两个字面量——一次性 id 与页面正文都不出这道口
