@@ -785,8 +785,9 @@ export function buildRecallBubbleSummary(
  *  `X-Memagent-Render: fold-flat` 自证「只能折叠一层」。缺省 false = 既有嵌套形态，逐字不变。 */
 export interface RecallBubbleRenderOpts {
   flatSections?: boolean;
-  /** 2026-11-30（A 方案）：本机明细页一次性链接。有值时卡内每条命中行尾挂「反馈 ↗」
-   *  （直达该条 `#hit-n`，页面里有「这条有用 / 这条没用」真按钮），卡底再挂一个明细页入口。
+  /** 2026-11-30（A 方案 + 实机回归）：本机明细页一次性链接。「有值且本次有命中」时卡底挂**唯一一条**
+   *  「🔗 召回明细页」入口（页面里每条命中带「这条有用 / 这条没用」真按钮）。
+   *  不逐条挂链接：SCNet 把每个 `<a>` 折成一条「在侧栏预览」chip，锚文本与 `#hit-n` 全丢，N 条链接 = N 张同样的卡。
    *  无值时（TCP 8202 / 未装配票据表）退回文字口令，行为与既有逐字一致。 */
   detailUrl?: string | null;
 }
