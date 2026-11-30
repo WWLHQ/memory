@@ -760,9 +760,16 @@ export function buildRecallBubbleSummary(
   unitPriceCnyPerMTok: number | null,
 ): string {
   const s = echoSnapshotOf(result, hint, unitPriceCnyPerMTok);
+  // 2026-11-30（用户要求）：摘要行在「命中」**前面**先报本次召回模式简称；
+  // 完整分流依据（如「自动（分流建议极简轻量 · 本轮按默认口径执行）」）在展开区顶部。
+  // 会话视图（dispatch=null）不显示，不猜模式。
+  const modeName = result.dispatch
+    ? (result.dispatch.applied === 'auto' ? '自动' : RECALL_MODE_SPECS[result.dispatch.applied].name)
+    : null;
+  const modeHead = modeName ? `⚙ 模式：${modeName} ｜ ` : '';
   const hitPart = factNumber(s.hit_count) > 0
-    ? `命中 ${factNumber(s.hit_count)} 条 (${fmtInt(factNumber(s.payload_tokens))}t)`
-    : `未命中（扫描 ${fmtInt(factNumber(s.scanned_memories))} 条，未注入命中内容）`;
+    ? `${modeHead}命中 ${factNumber(s.hit_count)} 条 (${fmtInt(factNumber(s.payload_tokens))}t)`
+    : `${modeHead}未命中（扫描 ${fmtInt(factNumber(s.scanned_memories))} 条，未注入命中内容）`;
   const bgPart = `📎 背景 ${factNumber(s.background_count)} 条 (${fmtInt(factNumber(s.background_tokens))}t)`;
   const savePart = `⚡ 本次省 ${fmtInt(factNumber(s.saved_tokens))}t（全量约 ${fmtInt(factNumber(s.corpus_tokens))}t）`;
   const moneyPart = s.cost.this_call_cny.value === null
@@ -785,10 +792,10 @@ export function buildRecallBubbleSummary(
  *  `X-Memagent-Render: fold-flat` 自证「只能折叠一层」。缺省 false = 既有嵌套形态，逐字不变。 */
 export interface RecallBubbleRenderOpts {
   flatSections?: boolean;
-  /** 2026-11-30（A 方案 + 实机回归）：本机明细页一次性链接。「有值且本次有命中」时卡底挂**唯一一条**
-   *  「🔗 召回明细页」入口（页面里每条命中带「这条有用 / 这条没用」真按钮）。
-   *  不逐条挂链接：SCNet 把每个 `<a>` 折成一条「在侧栏预览」chip，锚文本与 `#hit-n` 全丢，N 条链接 = N 张同样的卡。
-   *  无值时（TCP 8202 / 未装配票据表）退回文字口令，行为与既有逐字一致。 */
+  /** 2026-11-30（A 方案 + 两次实机回归）：本机明细页一次性链接。注意：**气泡卡内不会出现 `<a>`**——
+   *  SCNet 只要在消息里见到 `<a href>` 就整条按链接预览渲染，折叠卡不显示；一行多条链接还会变成多张同样的 chip。
+   *  因此这里只保留字段口径（`display.detail_url`，JSON 不参与渲染），卡内一律用文字口令反馈。
+   *  无值时（TCP 8202 / 未装配票据表）行为与既有逐字一致。 */
   detailUrl?: string | null;
 }
 
@@ -803,10 +810,10 @@ export function buildRecallBubbleMarkdown(
   // marked 等渲染器**不解析原始 HTML 块内部的 Markdown**：直接塞 `**加粗**` / `- 列表` 会在气泡里
   // 露成字面星号与短横。这里把行内加粗转 <strong>、列表行转 <li>，正文全部产出 HTML。
   const inline = (s: string): string => esc(s).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  // 2026-11-30 回归（用户实机反馈）：SCNet 客户端把每个 `<a>` 都折叠成一条「在侧栏预览 127.0.0.1:8204」卡片，
-  // 且 chip 不保留路径与 #hit-n 锚点 —— 逐条链接在客户端里既看不出区别、又刷屏（N+1 条）。
-  // 故卡内只保留唯一的明细页入口（后者），命中行不再挂链接；逐条反馈靠页面里的按钮。
-  const detailHref = bubbleOpts.detailUrl ?? null;
+  // 2026-11-30 回归（用户实机反馈两轮）：SCNet 把每个 `<a>` 折成一条「在侧栏预览」chip；
+  // 而且**消息里一出现 `<a>` 就整条按链接预览渲染，折叠卡直接不出**（第二轮「折叠卡片怎么没有了」）。
+  // 所以卡内零链接：命中行不挂链接、卡底不挂入口，只留纯文本反馈口令；
+  // 明细页票据仍由 mcpRecall 照签，只放在 display.detail_url（JSON 字段，不参与渲染）。
   const listHtml = (lines: string[]): string => `<ul>${lines.map((l) => `<li>${inline(l)}</li>`).join('')}</ul>`;
   /** 逐行分块：连续 `- ` 行并成一个 <ul>，其余每行一个 <p>；空行只作分隔、不产生空标签。 */
   const textHtml = (text: string): string => {
@@ -839,17 +846,19 @@ export function buildRecallBubbleMarkdown(
   const summary = buildRecallBubbleSummary(result, hint, unitPriceCnyPerMTok);
   // T1（2026-11-29）：折叠气泡档统一挂反馈入口 —— 卡片已有 feedback_hint 字段，但气泡文本档
   // 从未把它呈现出来，导致 SCNet/Qoder 侧无法回传显式反馈。hits=0 时不出现（没有可反馈的条目）。
-  // 2026-11-30（A 方案 + 用户实机回归）：卡内只留**一条**明细页链接（多链接会被客户端折成多条同样的 chip）。
-  // 有链接时口令与链接并存（零点击也要能用）；无链接（TCP）时逐字保持原来的文字口令。
+  // 2026-11-30（实机回归二次修正）：SCNet 一旦在消息里看到 `<a href>`，就整条按链接预览渲染，
+  // `<details>` 折叠卡直接不出来了（用户实测「折叠卡片怎么没有了」）。所以**卡内不出现任何 `<a>`**：
+  // 2026-11-30（第四次回归，用户拍板）：**整条回显零链接**。
+  // 卡内放链接 → 折叠卡被顶掉；卡后放链接 → 链接本身有问题（用户实机反馈）。
+  // 所以卡内卡外都不出 `<a>`，只留纯文本口令；明细页票据仍签，但只放在 display.detail_url（JSON 不参与渲染）。
   const feedbackBlock = result.hits.length
-    ? detailHref
-      ? `\n<p><strong>💬 反馈入口</strong> 打开下方明细页，每条命中自带「这条有用 / 这条没用」按钮；也可以直接回复「N 有用」或「N 没用」</p>`
-      : `\n<p><strong>💬 反馈入口</strong> 对某条命中回复「N 有用」或「N 没用」（N = [n] 编号），即可把该条反馈写入本机账本</p>`
+    ? `\n<p><strong>💬 反馈入口</strong> 对某条命中回复「N 有用」或「N 没用」（N = [n] 编号），即可把该条反馈写入本机账本</p>`
     : '';
-  const detailBlock = detailHref && result.hits.length
-    ? `\n<p><strong>🔗 召回明细页</strong> <a href="${esc(detailHref)}">本机明细（逐条反馈按钮 · 30 分钟内有效 · 重启应用后需重新召回）</a></p>`
-    : '';
-  return `<details>\n<summary>${inline(summary)}</summary>\n${echoHtml}${feedbackBlock}${detailBlock}${secondaryBlock}\n${sectionBlock}\n</details>`;
+  // 2026-11-30（用户要求）：展开区**第一行**先给模式详情（完整分流口径），之后才是统计汇总与四段。
+  // 单一真源：与 display.line / 明细页同一函数，不在这里重算。
+  const modeDetail = buildRecallModeLine(result);
+  const modeBlock = modeDetail ? `\n<p>${inline(modeDetail)}</p>` : '';
+  return `<details>\n<summary>${inline(summary)}</summary>${modeBlock}\n${echoHtml}${feedbackBlock}${secondaryBlock}\n${sectionBlock}\n</details>`;
 }
 
 /**

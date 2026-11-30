@@ -1179,6 +1179,47 @@ describe('Qoder 气泡摘要（2026-11-28：无黑三角 + 真实数据直连）
     expect(md).toContain('📊 本次召回统计汇总');
   });
 
+  it('2026-11-30：摘要命中前先报本次模式，展开区第一行给完整分流口径（按实际 dispatch，不写死）', () => {
+    const noneNow = none();
+    // ① 自动模式：applied=auto ⇒ 简称「自动」，展开区给「分流建议 X · 本轮按默认口径执行」
+    const auto = recallResult({
+      dispatch: {
+        source: 'auto', suggested: 'minimal', applied: 'auto', secondary: null,
+        reason: '自动分流：default 零命中 + 短查询（12 中文字）<30/12 触发极简',
+        weights_source: 'growth:v1',
+      },
+    });
+    const autoHint = buildRecallHint(auto, noneNow, 0.2);
+    expect(buildRecallBubbleSummary(auto, autoHint, 0.2))
+      .toContain('🧠 Memory ｜ ⚙ 模式：自动 ｜ 命中 2 条');
+    const autoMd = buildRecallBubbleMarkdown(auto, autoHint, 0.2, { flatSections: true });
+    // 展开区第一行就是模式全称，之后才是统计汇总
+    const autoBody = autoMd.split('</summary>\n')[1].split('\n');
+    expect(autoBody[0]).toBe('<p>⚙ 模式：自动（分流建议极简轻量 · 本轮按默认口径执行）</p>');
+    expect(autoBody[1]).toContain('📊 本次召回统计汇总');
+
+    // ② 手动模式：同一套代码必须换成「事实优先（用户指定）」——若把简称写死成「自动」这里会红灯
+    const manual = recallResult({
+      mode: 'fact_first',
+      dispatch: {
+        source: 'manual', suggested: 'fact_first', applied: 'fact_first', secondary: null,
+        reason: '手动指定 事实优先', weights_source: 'manual',
+      },
+    });
+    const manualHint = buildRecallHint(manual, noneNow, 0.2);
+    expect(buildRecallBubbleSummary(manual, manualHint, 0.2))
+      .toContain('🧠 Memory ｜ ⚙ 模式：事实优先 ｜ 命中 2 条');
+    expect(buildRecallBubbleSummary(manual, manualHint, 0.2)).not.toContain('⚙ 模式：自动');
+    expect(buildRecallBubbleMarkdown(manual, manualHint, 0.2, { flatSections: true }))
+      .toContain('<p>⚙ 模式：事实优先（用户指定）</p>');
+
+    // ③ 会话视图（dispatch=null）：不显示模式，不拿 auto 冒充
+    const session = recallResult();
+    const sessionHint = buildRecallHint(session, noneNow, 0.2);
+    expect(buildRecallBubbleSummary(session, sessionHint, 0.2)).not.toContain('⚙ 模式');
+    expect(buildRecallBubbleMarkdown(session, sessionHint, 0.2)).not.toContain('⚙ 模式');
+  });
+
   it('2026-11-29：flatSections 把四段收进同一张卡（全程一层折叠，SCNet 专用）', () => {
     const r = recallResult();
     const hint = buildRecallHint(r, none(), 0.2);
@@ -1216,26 +1257,24 @@ describe('Qoder 气泡摘要（2026-11-28：无黑三角 + 真实数据直连）
     expect(emptyMd).not.toContain('💬 反馈入口');
   });
 
-  // 2026-11-30（A 方案 + 实机回归）：气泡档只挂**一条**明细页链接（多链接会被客户端折成多条同样的 chip）
-  it('A：带 detailUrl 时卡内只挂一条明细页链接；无 detailUrl 保持文字口令', () => {
+  // 2026-11-30（四次回归后的最终口径）：气泡卡**整条零链接**（卡内会顶掉折叠卡，卡后链接用户实测也有问题）
+  it('A：气泡卡零链接（带不带 detailUrl 都一样），反馈只走文字口令', () => {
     const r = recallResult();
     const hint = buildRecallHint(r, none(), 0.2);
     const url = 'http://127.0.0.1:8204/recall/AbCdEfGhIjKlMnOpQrStUvWx';
     const md = buildRecallBubbleMarkdown(r, hint, 0.2, { flatSections: true, detailUrl: url });
-    expect(md).toContain(`<a href="${url}">`);
-    expect(md).toContain('召回明细页');
-    // 只能一条：多链接在 SCNet 里会变成 N+1 张一模一样的预览卡
-    expect(md.match(/<a href=/g)).toHaveLength(1);
-    // 不再逐条挂锚点（客户端 chip 会丢 #hit-n，挂了也到不了那一条）
+    expect(md).not.toContain('<a ');
+    expect(md).not.toContain('href=');
     expect(md).not.toContain('#hit-');
+    expect(md).toContain('「N 有用」或「N 没用」');
     // 加链接不得产生第二层折叠（SCNet 只能折叠一层）
     expect(md.match(/<details>/g)).toHaveLength(1);
-    // 链接全部在卡内
-    expect(md.indexOf('<a href=')).toBeLessThan(md.lastIndexOf('</details>'));
+    // 卡后零正文
+    expect(md.trimEnd().endsWith('</details>')).toBe(true);
 
-    // 无 detailUrl（TCP 8202 / 未装配票据表）→ 逐字保持原文字口令，零链接
+    // 无 detailUrl（TCP 8202 / 未装配票据表）→ 逐字保持文字口令，同样零链接
     const plain = buildRecallBubbleMarkdown(r, hint, 0.2, { flatSections: true });
-    expect(plain).not.toContain('<a href=');
+    expect(plain).not.toContain('<a ');
     expect(plain).toContain('「N 有用」或「N 没用」');
   });
 });

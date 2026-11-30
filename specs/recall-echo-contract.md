@@ -176,7 +176,8 @@ scope: recall_memory 回显 / 四档判档 / 四段模板 / 明细页 / Agent �
 - summary 由 `buildRecallBubbleSummary(result, hint, unitPriceCnyPerMTok)` 生成：命中/背景/省量取 `result`，金额取 `hint.money`，今日/全部次数取 `hint.rollup`，告警取 `recallWarnings()`；**不含 `▶`**，也不复用带三角的 `display.line`。
 - **默认收起**；点开一次即见「统计汇总 + `[n]` 依据 + 四段」，四段为可再次收起的二级 `<details>`。
 - Qoder 的 `display.card` 为 `null`，不调用 `show_widget`；服务端直接下发真 `<details>/<summary>` Markdown。
-- **2026-11-30（A 方案，含当晚实机回归修复）：气泡档也发本机明细页链接。** 气泡是纯文本通道，卡里做不出可点按钮 —— 把按钮放在本机明细页，卡内只挂**一条**链接：卡底一行 `🔗 召回明细页`（`<a href="{base}/recall/{id}">`）。**不再**逐条挂 `反馈 ↗`：SCNet 客户端把每个 `<a>` 折成一条「在侧栏预览 127.0.0.1:8204」chip，锚文本与 `#hit-n` 全丢，于是 5 条链接变成 5 张一模一样的预览卡（用户实机反馈「侧边栏预览内容都一样，为什么输出那么多」）。页面里每条命中自带真 `<button>`：点击同源 `POST /recall/<id>/feedback`（票据 + mem_id 白名单 + Origin/Host 闸门）**真写入**，写成功显示「已记录 ✓」，失败如实回退成可粘贴的 `feedback(...)` 指令并复制。
+- **2026-11-30（四次实机回归后的定论：整条回显零链接）** 气泡档卡内卡外**都不得出现 `<a>`**。第一轮：逐条挂 `<a href="{base}/recall/{id}#hit-n">反馈 ↗</a>`，被折成「在侧栏预览 127.0.0.1:8204」chip，锚文本与 `#hit-n` 全丢。第二轮：减到卡底一条，**整张折叠卡不显示了**。第三轮：卡内零链接 + `</details>` 后一行链接，卡回来了但链接实机有问题。所以最终：**整条零链接**，卡内只留纯文本口令「回复 N 有用/没用」；票据只放 `display.detail_url`（JSON 字段）。
+- **2026-11-30（用户要求并定稿）：气泡档显示召回模式。** summary 在「命中」前增加 `⚙ 模式：<简称>`（`自动` / 顶层洞察…，取自 `result.dispatch.applied`；`dispatch=null` 的会话视图不显示）；**展开区第一行**给完整口径（`buildRecallModeLine` 单一真源），之后才是统计汇总 / 依据 [n] / 四段。**「⚙ 模式：自动（分流建议极简轻量 · 本轮按默认口径执行）」是形态示例，不是固定文案**：简称与括号内依据按本次 `dispatch`（applied / suggested / source）实时生成，不得写死「自动」。数字与模式均不得由客户端重写。
 - 链接只在 HTTP 入口签发（`runRecallTool` 收到 `detail` 票据口且本次有命中时）；TCP 8202 与未装配票据表的调用方**不签发、不出现链接**，退回原文字口令 `💬 反馈入口`，逐字与旧版一致；零命中也不签票。
 - `flatSections`（`fold-flat`）下挂链接不产生第二层 `<details>`：全程仍是 `match(/<details>/g).length === 1`。
 - 正文插入 HTML 前统一转义 `& < >`，记忆正文不能注入标签；告警段仅在 `echo.warnings` 非空时生成。

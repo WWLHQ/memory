@@ -858,13 +858,13 @@ describe('MCP HTTP（批次2 信任边界）', () => {
     expect(md.match(/<details>/g)).toHaveLength(1);
     expect(md).not.toContain('</details>\n<details>');
     expect(md).toContain('<p><strong>');
-    // 2026-11-30（A 方案 + 实机回归）：气泡档也签发本机明细页，但卡内只挂**一条**链接
-    // （SCNet 会把每个 <a> 折成一张同样的「在侧栏预览」卡：N+1 张一模一样、点开同一个地址）
+    // 2026-11-30（四次回归后的最终口径）：气泡档整条零链接（卡内会顶掉折叠卡，卡后链接实机也有问题）
     expect(body.result.structuredContent.display.detail_url).toContain('/recall/');
-    expect(md).toContain(body.result.structuredContent.display.detail_url!);
-    expect(md.match(/<a href=/g)).toHaveLength(1);
+    expect(md).not.toContain('<a ');
+    expect(md).not.toContain('href=');
     expect(md).not.toContain('#hit-');
-    expect(md).toContain('召回明细页');
+    expect(md.trimEnd().endsWith('</details>')).toBe(true);
+    expect(md).toContain('「N 有用」或「N 没用」');
   });
 
   it('clientDeclaresFlatFold 只认 fold-flat/flat；fold 本身不算（单层与多层是两种声明）', () => {
