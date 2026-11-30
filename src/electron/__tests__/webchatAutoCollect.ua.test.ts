@@ -130,3 +130,23 @@ describe('采集器两类窗口都剥掉 Electron UA 标记', () => {
     }
   });
 });
+
+// ── 智谱详情 loadURL 中断不再吞整条（2026-11-30：ERR_ABORTED(-3) → 抽取 0 + 快照没落） ──
+describe('智谱详情页导航中断不跳过抽取', () => {
+  it('源码锁：详情 loadURL 单独 try/catch，中断只记日志，settle 与抽取在外层照常执行', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const src = readFileSync(join(process.cwd(), 'src', 'electron', 'webchatAutoCollect.ts'), 'utf8');
+    // 详情 loadURL 被内层 try 单独包住，catch 里只记 detail-nav-aborted
+    expect(src).toContain('await withTimeout(win.loadURL(detailUrl)');
+    expect(src).toContain("deps.log('webchat-auto:detail-nav-aborted'");
+    const inner = src.indexOf('await withTimeout(win.loadURL(detailUrl)');
+    expect(inner).toBeGreaterThan(0);
+    const innerCatch = src.indexOf("deps.log('webchat-auto:detail-nav-aborted'", inner);
+    const settle = src.indexOf('await settleNav();', innerCatch);
+    expect(innerCatch).toBeGreaterThan(inner);
+    // settleNav 与 core.js 注入在 inner catch 之后（不在被跳过的分支里）
+    expect(settle).toBeGreaterThan(innerCatch);
+    expect(src.indexOf('buildDetailExtractScript', settle)).toBeGreaterThan(settle);
+  });
+});
