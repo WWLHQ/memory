@@ -257,20 +257,10 @@ export async function runRecallTool(
   const echo = hint.echoSnapshot!;
   const mode = recallDisplayMode(client, detailRequested(args), detail?.renderFold === true);
   let detailUrl: string | null = null;
-  let markdown: string;
-  if (mode === 'html-details') {
-    markdown = buildRecallMarkdown(recall, hint, price, { htmlDetails: true });
-  } else if (mode === 'bubble-details') {
-    // Qoder 系与显式声明 X-Memagent-Render: fold 的客户端拿真 <details> 气泡，默认收起。
-    // fold-flat 声明者（只能折叠一层：SCNet）四段不嵌套，全部留在同一张卡内。
-    markdown = buildRecallBubbleMarkdown(recall, hint, price, {
-      flatSections: detail?.renderFoldFlat === true,
-    });
-  } else if (mode === 'markdown-full') {
-    markdown = buildRecallMarkdown(recall, hint, price, { htmlDetails: false });
-  } else if (detail) {
-    // 批次33-C「默认收起 + 点击展开」：明细正文渲染成本机一次性页面（客户端不渲染 HTML 也能点），
-    // 聊天侧只留两行摘要 + 链接。页面写的有效期 = 签发时钟 + RECALL_DETAIL_TTL_MS，与票据表默认 TTL 同一常量。
+  /** 批次33-C 起 compact 档签发票据；2026-11-30（A 方案）起气泡档也签——文本通道做不出按钮，
+   *  就把按钮放进本机明细页，卡内挂可点链接。未提供 detail（TCP 8202）时返回 null，行为不变。 */
+  const issueDetailPage = (): string | null => {
+    if (!detail) return null;
     const page = buildRecallDetailPage(recall, hint, price, {
       project_id: project.project_id,
       query,
@@ -284,8 +274,27 @@ export async function runRecallTool(
       html: page,
       memIds: recall.hits.map((h) => h.mem_id),
     }, stamp);
-    detailUrl = `${detail.base}/recall/${ticket.id}`;
-    markdown = buildRecallCompactMarkdown(hint, detailUrl);
+    return `${detail.base}/recall/${ticket.id}`;
+  };
+  let markdown: string;
+  if (mode === 'html-details') {
+    markdown = buildRecallMarkdown(recall, hint, price, { htmlDetails: true });
+  } else if (mode === 'bubble-details') {
+    // Qoder 系与显式声明 X-Memagent-Render: fold 的客户端拿真 <details> 气泡，默认收起。
+    // fold-flat 声明者（只能折叠一层：SCNet）四段不嵌套，全部留在同一张卡内。
+    // 零命中不签票（没有可反馈的条目，不发一个用不上的链接）。
+    detailUrl = recall.hits.length ? issueDetailPage() : null;
+    markdown = buildRecallBubbleMarkdown(recall, hint, price, {
+      flatSections: detail?.renderFoldFlat === true,
+      detailUrl,
+    });
+  } else if (mode === 'markdown-full') {
+    markdown = buildRecallMarkdown(recall, hint, price, { htmlDetails: false });
+  } else if (detail) {
+    // 批次33-C「默认收起 + 点击展开」：明细正文渲染成本机一次性页面（客户端不渲染 HTML 也能点），
+    // 聊天侧只留两行摘要 + 链接。页面写的有效期 = 签发时钟 + RECALL_DETAIL_TTL_MS，与票据表默认 TTL 同一常量。
+    detailUrl = issueDetailPage();
+    markdown = buildRecallCompactMarkdown(hint, detailUrl ?? undefined);
   } else {
     markdown = buildRecallCompactMarkdown(hint);
   }

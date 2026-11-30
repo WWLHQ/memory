@@ -1215,6 +1215,29 @@ describe('Qoder 气泡摘要（2026-11-28：无黑三角 + 真实数据直连）
     const emptyMd = buildRecallBubbleMarkdown(empty, buildRecallHint(empty, none(), null), null);
     expect(emptyMd).not.toContain('💬 反馈入口');
   });
+
+  // 2026-11-30（A 方案）：气泡是纯文本通道做不出按钮 → 卡内挂本机明细页链接，按钮留在明细页里
+  it('A：带 detailUrl 时每条 [n] 行尾挂「反馈 ↗」直达 #hit-n、卡底挂入口；无 detailUrl 保持文字口令', () => {
+    const r = recallResult();
+    const hint = buildRecallHint(r, none(), 0.2);
+    const url = 'http://127.0.0.1:8204/recall/AbCdEfGhIjKlMnOpQrStUvWx';
+    const md = buildRecallBubbleMarkdown(r, hint, 0.2, { flatSections: true, detailUrl: url });
+    // 每条命中都可直达（SCNet 实测客户端只支持一层折叠，故用 flatSections 口径钉住）
+    expect(md).toContain(`<a href="${url}#hit-1">反馈 ↗</a>`);
+    expect(md).toContain(`<a href="${url}#hit-2">反馈 ↗</a>`);
+    expect(md).toContain(`<a href="${url}">打开本次召回明细`);
+    // 链接挂在小节行尾：每个编号各一处（行序 = [n] = #hit-n）
+    expect((md.match(/#hit-1/g) ?? []).length).toBe(1);
+    // 加链不得产生第二层折叠（SCNet 只能折叠一层）
+    expect(md.match(/<details>/g)).toHaveLength(1);
+    // 链接全部在卡内
+    expect(md.indexOf('<a href=')).toBeLessThan(md.lastIndexOf('</details>'));
+
+    // 无 detailUrl（TCP 8202 / 未装配票据表）→ 逐字保持原文字口令，零链接
+    const plain = buildRecallBubbleMarkdown(r, hint, 0.2, { flatSections: true });
+    expect(plain).not.toContain('<a href=');
+    expect(plain).toContain('「N 有用」或「N 没用」');
+  });
 });
 
 describe('buildRecallCardData（2026-11-21 富媒体宿主专用卡片数据结构）', () => {

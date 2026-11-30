@@ -313,6 +313,8 @@ export function recallEchoNote(mode: RecallDisplayMode, cardRender: 'auto' | 'wi
       + '它们就是折叠气泡本身，客户端会渲染成默认收起、点击展开的气泡；也不要加 ```html 代码围栏把标签变成纯文本。'
       + '气泡 summary 已由服务端按本次真实召回数据生成，形如「🧠 Memory ｜ 命中 …」，不含黑三角 ▶；不得自行添加 ▶ 或重写其中的数字。'
       + '气泡内（summary 之外）是「📊 本次召回统计汇总」+「🎯 本次用上的依据」[n] + 四段二级折叠。'
+      // 2026-11-30：气泡档也开始下发本机明细页链接（卡内「反馈 ↗」+ 卡底入口），模型不得删链或改写 URL。
+      + '卡内的「反馈 ↔ / 🔗 本机明细页」链接由服务端签发，**必须逐字保留 href（含 #hit-n 锚点）**，不得改写成占位符、不得删掉，也不得换成自造的 URL。'
       + citeFull + keep + RECALL_SOURCE_BOUNDARY + RECALL_FACT_QUALITY_NOTE;
   }
   if (mode === 'html-details') {

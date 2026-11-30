@@ -850,13 +850,18 @@ describe('MCP HTTP（批次2 信任边界）', () => {
       { ...base, [MCP_RENDER_HEADER]: 'fold-flat' },
     );
     const body = (await res.json()) as {
-      result: { structuredContent: { display: { mode: string; markdown: string } } };
+      result: { structuredContent: { display: { mode: string; markdown: string; detail_url: string | null } } };
     };
     const md = body.result.structuredContent.display.markdown;
     expect(body.result.structuredContent.display.mode).toBe('bubble-details');
     expect(md.match(/<details>/g)).toHaveLength(1);
     expect(md).not.toContain('</details>\n<details>');
     expect(md).toContain('<p><strong>');
+    // 2026-11-30（A 方案）：气泡档也签发本机明细页，卡内挂可点链接；有命中时链接必须存在且与 detail_url 同源
+    expect(body.result.structuredContent.display.detail_url).toContain('/recall/');
+    expect(md).toContain(body.result.structuredContent.display.detail_url!);
+    expect(md).toMatch(/<a href="http:\/\/127\.0\.0\.1:\d+\/recall\/[A-Za-z0-9_-]{16,32}#hit-1">反馈 ↗<\/a>/);
+    expect(md).toContain('打开本次召回明细');
   });
 
   it('clientDeclaresFlatFold 只认 fold-flat/flat；fold 本身不算（单层与多层是两种声明）', () => {

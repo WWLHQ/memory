@@ -176,6 +176,9 @@ scope: recall_memory 回显 / 四档判档 / 四段模板 / 明细页 / Agent �
 - summary 由 `buildRecallBubbleSummary(result, hint, unitPriceCnyPerMTok)` 生成：命中/背景/省量取 `result`，金额取 `hint.money`，今日/全部次数取 `hint.rollup`，告警取 `recallWarnings()`；**不含 `▶`**，也不复用带三角的 `display.line`。
 - **默认收起**；点开一次即见「统计汇总 + `[n]` 依据 + 四段」，四段为可再次收起的二级 `<details>`。
 - Qoder 的 `display.card` 为 `null`，不调用 `show_widget`；服务端直接下发真 `<details>/<summary>` Markdown。
+- **2026-11-30（A 方案）：气泡档也发本机明细页链接。** 气泡是纯文本通道，卡里做不出可点按钮 —— 把按钮放在本机明细页，卡内只挂链接：`💠 命中记忆` 小节每条行尾挂 `<a href="{base}/recall/{id}#hit-n">反馈 ↗</a>`（行序 = `[n]` = 明细页锚点），卡底再挂一行 `🔗 本机明细页` 入口；`🎯 本次用上的依据` 段不重复挂（同一编号只挂一处）。页面里是真 `<button>`，点击只生成可粘贴的 `feedback(...)` 指令文本（页面不含令牌，不冒充已生效）。
+- 链接只在 HTTP 入口签发（`runRecallTool` 收到 `detail` 票据口且本次有命中时）；TCP 8202 与未装配票据表的调用方**不签发、不出现链接**，退回原文字口令 `💬 反馈入口`，逐字与旧版一致；零命中也不签票。
+- `flatSections`（`fold-flat`）下挂链接不产生第二层 `<details>`：全程仍是 `match(/<details>/g).length === 1`。
 - 正文插入 HTML 前统一转义 `& < >`，记忆正文不能注入标签；告警段仅在 `echo.warnings` 非空时生成。
 - 未设单价时 summary 显示「💰 金额未开：未设置单价」，不编造 `¥`；零命中时显示真实扫描数与「未注入命中内容」。
 
