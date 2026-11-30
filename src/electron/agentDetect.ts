@@ -27,6 +27,9 @@ const CLI_PROBES: { cmd: string; agent: string; bin: string[] }[] = [
   { cmd: 'qoder', agent: 'Qoder CN', bin: ['qoder', 'qoder-cn'] },
   { cmd: 'trae', agent: 'Trae Code CN', bin: ['trae', 'trae-code', 'traecode'] },
   { cmd: 'zcode', agent: 'Zcode', bin: ['zcode', 'z-code', 'zcode-cli'] },
+  // SCNet 客户端自带的 CLI 只在 %APPDATA%\scnet-client\cli 下，通常不在 PATH——
+  // 探一下没坏处，命中就是最强的安装证据
+  { cmd: 'scnet', agent: 'SCNet 计算服务', bin: ['scnet', 'scnet-cli'] },
 ];
 
 /** 桌面端 App 探测清单（agent → 真实可执行名候选 + 安装位置候选 + 会话日志目录；Windows 优先） */
@@ -47,6 +50,11 @@ const APP_PROBES: { agent: string; exe: string[]; dirs: string[]; sessions?: str
   { agent: 'Qoder CN', exe: ['qoder.exe'], dirs: ['AppData/Local/Programs/Qoder', 'Program Files/Qoder', 'Program Files/Qoder CN', 'AppData/Local/Qoder'] },
   { agent: 'Trae Code CN', exe: ['trae.exe', 'traecode.exe'], dirs: ['AppData/Local/Programs/Trae', 'Program Files/Trae', 'Program Files/Trae Code', 'AppData/Local/Trae'] },
   { agent: 'Zcode', exe: ['zcode.exe'], dirs: ['AppData/Local/Programs/Zcode', 'Program Files/Zcode', 'Program Files/Z Code', 'AppData/Local/Zcode'] },
+  // SCNet 计算服务（Electron 客户端，默认 Program Files；用户也可能装到 D 盘，
+  // 那种情况靠 ~/.pi 配置与 %APPDATA%\scnet-client 两路识别，不猜盘符）
+  { agent: 'SCNet 计算服务', exe: ['计算服务.exe', 'scnet-client.exe', 'scnet.exe'],
+    dirs: ['Program Files/scnet-client', 'Program Files (x86)/scnet-client', 'AppData/Local/Programs/scnet-client'],
+    sessions: join(homedir(), '.pi', 'agent') },
 ];
 
 /** 开始菜单扫描目录（Windows） */
@@ -59,7 +67,9 @@ const START_MENU_DIRS = [
 const CONFIG_CANDIDATES = [
   '.claude.json', '.claude', '.codex', '.cursor',
   '.workbuddy', '.gemini', '.qwen', '.amp', '.iflow',
-  '.qoder', '.trae', '.zcode',
+  '.qoder', '.trae', '.zcode', '.pi',
+  // SCNet 客户端（计算服务）的 Electron 数据目录：装在哪都能认到用户数据
+  'AppData/Roaming/scnet-client',
   '.config/claude', '.config/codex', '.config/cursor',
 ];
 

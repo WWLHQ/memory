@@ -70,8 +70,12 @@ export interface McpClientStatus extends LiveProbeFields {
   /** 展开后的真实路径（local），仅本机展示/写回用 */
   path: string | null;
   installed: boolean;
-  /** 安装依据：config=配置文件真存在；marker=只剩安装痕迹目录（可能已卸载/残留）；none=未安装 */
-  installEvidence: 'config' | 'marker' | 'none';
+  /** 安装依据：
+   *  config = 配置文件真存在；
+   *  app    = 客户端程序/数据目录真存在（装了但从没配过 MCP，配置缺失不代表卸载）；
+   *  marker = 只剩泛配置痕迹目录（可能已卸载/残留）；
+   *  none   = 未安装。 */
+  installEvidence: 'config' | 'app' | 'marker' | 'none';
   state: McpWireState;
   hasAuth: boolean;
   /** 条目承载方式：stdio=配置里只有启动命令（令牌零维护）/ http=令牌抄在配置里（轮换需重写） */
@@ -247,11 +251,15 @@ export function scanMcpClients(options: {
   const clients: McpClientStatus[] = MCP_CLIENT_SPECS.map((spec) => {
     const path = spec.configPath ? expandHome(spec.configPath, home, appData) : null;
     const configExists = path !== null && existsSync(path);
+    // 程序/数据目录证据：SCNet 这类客户端 MCP 配置文件要用户第一次用 MCP 才生成，
+    // 只有 ~/.pi 目录时旧口径判成「仅痕迹、可能已卸载」→ 清单里看不到，用户以为没识别到。
+    // 客户端自己建的数据目录（如 %APPDATA%/scnet-client）能证明「装了但没配」，必须是可接入状态。
+    const appExists = (spec.appMarkers ?? []).some((m) => existsSync(expandHome(m, home, appData)));
     const markerExists = spec.installMarkers.some((m) => existsSync(expandHome(m, home, appData)));
-    const installed = configExists || markerExists;
-    // 只有残留目录也算 installed（保留旧口径），但标出依据：UI 据此把「仅痕迹」与「有配置」分组，
-    // 不再让一个没装客户端的残留目录混进「已安装客户端」列表。
-    const installEvidence: McpClientStatus['installEvidence'] = configExists ? 'config' : markerExists ? 'marker' : 'none';
+    const installed = configExists || appExists || markerExists;
+    // 只有泛配置痕迹、没有程序/数据目录也没配置 → 才标「仅痕迹」交给 UI 弱提示
+    const installEvidence: McpClientStatus['installEvidence'] =
+      configExists ? 'config' : appExists ? 'app' : markerExists ? 'marker' : 'none';
     const base = {
       id: spec.id, name: spec.name, badge: spec.badge, format: spec.format, writable: spec.writable,
       displayPath: spec.configPath ?? null, path, installed, installEvidence, rulesHint: spec.rulesHint,

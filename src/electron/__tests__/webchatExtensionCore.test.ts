@@ -23,7 +23,7 @@ describe('自研网页对话导出插件 · 纯逻辑', () => {
     const declared = [...manifest.content_scripts[0].matches, ...manifest.host_permissions].join('\n');
     for (const host of [
       'chat.deepseek.com', 'www.doubao.com', 'yiyan.baidu.com',
-      'www.qianwen.com', 'chat.qwen.ai', 'www.kimi.ai', 'kimi.moonshot.cn',
+      'www.qianwen.com', 'chat.qwen.ai', 'www.kimi.com', 'kimi.com', 'www.kimi.ai', 'kimi.moonshot.cn',
       'chatglm.cn', 'aistudio.xiaomimimo.com',
     ]) {
       expect(declared, `缺少站点 ${host}`).toContain(host);
@@ -392,6 +392,98 @@ describe('侧栏历史会话识别（DeepSeek hash 类名实测结构）', () =>
   });
 });
 
+// 2026-11-29 千问 workbench 改版真快照：会话行是 div[data-session-id][data-session-switch-target="normal"]，
+// 工作台菜单（云端/连接/技能/更多）与欢迎语同页。通用三路会把菜单当会话（06:46 steps 实证）。
+// 站点专用选择器必须只认真实会话行，且不误认工作台菜单。
+describe('千问 workbench 改版：站点专用侧栏选择器', () => {
+  const QIANWEN_HTML = `
+    <div class="newChatReveal-OikAdB">
+      <div data-session-switch-target="new-chat">新对话</div>
+    </div>
+    <div class="bg-pc-sidebar">
+      <div class="text-assistant-text">最近对话</div>
+      <div data-session-id="5a922c8b2466458ba83f04b68a5e3009" data-session-switch-target="normal" class="group relative flex">
+        <div class="text-ellipsis whitespace-nowrap">SolidWorks插件：自动提取图号、名称及版本</div>
+      </div>
+      <div data-session-id="aabbccdd11223344556677889900aabb" data-session-switch-target="normal" class="group relative flex">
+        <div class="text-ellipsis whitespace-nowrap">让 agent 优先读自建记忆库</div>
+      </div>
+      <div class="workbench-menu">云端</div>
+      <div class="workbench-menu">连接</div>
+      <div class="workbench-menu">技能</div>
+      <div class="workbench-menu">更多</div>
+      <div class="welcome">你好，我是千问</div>
+    </div>`;
+
+  it('传 siteKey=qianwen 只认 data-session-id 会话行，工作台菜单与欢迎语不混入', () => {
+    document.body.innerHTML = QIANWEN_HTML;
+    const labels = core.listSidebarItems(document, { siteKey: 'qianwen', max: 1000 }).map((i: { label: string }) => i.label);
+    expect(labels).toContain('SolidWorks插件：自动提取图号、名称及版本');
+    expect(labels).toContain('让 agent 优先读自建记忆库');
+    expect(labels).not.toContain('云端');
+    expect(labels).not.toContain('连接');
+    expect(labels).not.toContain('技能');
+    expect(labels).not.toContain('更多');
+    expect(labels).not.toContain('你好，我是千问');
+    expect(labels.length).toBe(2);
+  });
+
+  it('不传 siteKey 时走原通用三路，DeepSeek 老站点不受影响', () => {
+    document.body.innerHTML = QIANWEN_HTML;
+    const labels = core.listSidebarItems(document).map((i: { label: string }) => i.label);
+    // 通用三路仍可能命中部分菜单，但绝不能因为加了站点路就把返回结构弄坏
+    expect(Array.isArray(labels)).toBe(true);
+  });
+
+  // 2026-11-29 真事故：strictSidebar 的兜底写在 if (sidebarItemSelector) 里面，
+  // 只声明 strictSidebar 的站（智谱/Kimi）整段不执行 → 通用三路把示例卡/插件区/导航当会话，
+  // 智谱一次报 50 条假会话、Kimi 点进 /sheets。这里把「没选择器就返回 0」钉死。
+  it('只声明 strictSidebar、没有行选择器的站：一条都不返回，绝不给通用三路凑数', () => {
+    document.body.innerHTML = `
+      <div class="sidebar">
+        <div class="example-card">帮我写一份周报</div>
+        <div class="example-card">解释一下量子纠缠</div>
+        <div class="example-card">写个 Python 爬虫</div>
+        <div class="plugin-item">飞书</div>
+        <div class="plugin-item">钉钉</div>
+        <div class="plugin-item">WPS</div>
+      </div>`;
+    expect(core.listSidebarItems(document, { siteKey: 'kimi', max: 1000 })).toEqual([]);
+    // 智谱 2026-11-29 21:39 已补真实选择器，不再是 unadapted：这段示例卡/插件区同样不许被它认成会话
+    expect(core.listSidebarItems(document, { siteKey: 'chatglm', max: 1000 })).toEqual([]);
+  });
+
+  // 2026-11-29 21:39 新包实测快照（debug-chatglm.html）里的真实结构：
+  // section.sidebar-recent > div.sidebar-recent__body > div.sidebar-recent__row[role=button][aria-label]
+  it('智谱：只认「最近」分组里的会话行（sidebar-recent__row），示例卡与插件区一条都不算', () => {
+    document.body.innerHTML = `
+      <aside class="sidebar-shell">
+        <div class="sidebar-projects__row">示例</div>
+        <section class="sidebar-recent">
+          <div class="sidebar-recent__body">
+            <div class="sidebar-recent__row" role="button" aria-label="学习客厅英语单词">
+              <span class="sidebar-recent__row-title">学习客厅英语单词</span>
+            </div>
+          </div>
+        </section>
+        <div class="plugin-item">飞书</div>
+        <div class="example-card">帮我写一份周报</div>
+      </aside>`;
+    const rows = core.listSidebarItems(document, { siteKey: 'chatglm', max: 1000 });
+    expect(rows.map((i: { label: string }) => i.label)).toEqual(['学习客厅英语单词']);
+  });
+
+  it('sidebarMode 把三种「0 条」分开报：selector / unadapted / generic', () => {
+    expect(core.sidebarMode('qianwen')).toBe('selector');
+    expect(core.sidebarMode('mimo')).toBe('selector');
+    // 2026-11-29 21:39 智谱补了真实行选择器 → 从 unadapted 升为 selector
+    expect(core.sidebarMode('chatglm')).toBe('selector');
+    expect(core.sidebarMode('kimi')).toBe('unadapted');
+    expect(core.sidebarMode('deepseek')).toBe('generic');
+    expect(core.sidebarMode('不存在的站')).toBe('generic');
+  });
+});
+
 // 2026-11-17 用户审计发现：导出正确率 100%，但**结构全丢了**——
 // 列表没有符号、代码块没有围栏、行内代码没有反引号、粗体星号没有、表格行列关系没了。
 // 根因是 nodeText() 只按块级标签补 \n，从不生成任何 markdown 标记。
@@ -533,5 +625,56 @@ describe('导出时间的写法', () => {
       expect(line).not.toContain('Invalid');
       expect(Number.isNaN(new Date(line).getTime())).toBe(false);
     }
+  });
+});
+
+// ── 2026-11-29 真实会话页适配（探针 probe-*.json 实证，不是猜的选择器）──────────────
+describe('真实会话页适配（探针实证）', () => {
+  const site = (key: string) => core.SITES.find((s: any) => s.key === key);
+
+  it('千问会话页：用户 .message-card-wrap.question / 助手 message-select-wrapper-answer', () => {
+    const s = site('qianwen');
+    const sels = s.selectors.map((x: any) => x.selector).join(' | ');
+    // 通用 message-* 类在千问 /chat/<id> 页一条都没有，必须靠这两个前缀
+    expect(sels).toContain('message-card-wrap.question');
+    expect(sels).toContain('message-select-wrapper-answer');
+  });
+
+  it('小米会话页：用户 bg-mimo-bg-message / 助手 markdown-prose，会话行是 aria-label 标题行', () => {
+    const s = site('mimo');
+    const sels = s.selectors.map((x: any) => x.selector).join(' | ');
+    expect(sels).toContain('bg-mimo-bg-message');
+    expect(sels).toContain('.markdown-prose');
+    // 会话行没有 a[href]，且必须与「MiMo Chat / UltraSpeedNew」这类导航行区分开
+    expect(s.sidebarItemSelector).toContain('[role="button"][aria-label]');
+    expect(s.sidebarItemSelector).toContain('text-ellipsis');
+  });
+
+  it('已知行选择器的站一律 strictSidebar：宁可 scanned=0，也不许回落通用路瞎点菜单', () => {
+    for (const k of ['qianwen', 'kimi', 'chatglm', 'mimo']) {
+      expect(site(k).strictSidebar).toBe(true);
+    }
+  });
+
+  it('registerSites 能注册用户自定义站，且不覆盖内置站', () => {
+    const before = core.SITES.length;
+    const added = core.registerSites([
+      { key: 'custom-example', label: '示例站', hosts: ['chat.example.com'], sidebarSelector: '.chat-item', userSelector: '.q', assistantSelector: '.a' },
+      { key: 'kimi', label: '假Kimi', hosts: ['fake.kimi.com'] },
+    ]);
+    expect(added).toBe(1);
+    expect(core.SITES.length).toBe(before + 1);
+    const def = core.SITES.find((s: any) => s.key === 'custom-example');
+    expect(def.label).toBe('示例站');
+    expect(def.selectors.length).toBe(2);
+    expect(def.strictSidebar).toBe(true);
+    // 内置 kimi 的 hosts 没被覆盖
+    expect(core.SITES.find((s: any) => s.key === 'kimi').hosts).not.toContain('fake.kimi.com');
+  });
+
+  it('detectLoginWall 认得登录墙文案（Kimi 未登录时的「登录以同步历史会话」）', () => {
+    expect(core.detectLoginWall('登录以同步历史会话')).toBeTruthy();
+    expect(core.detectLoginWall('请先登录后使用')).toBeTruthy();
+    expect(core.detectLoginWall('最近 我的会话列表')).toBeNull();
   });
 });

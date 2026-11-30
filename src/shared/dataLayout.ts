@@ -50,6 +50,8 @@ const FILE_PLACEMENT: Record<string, DataSubdir> = {
   'webchat-ingest.json': 'config',
   'webchat-export-status.json': 'config',
   'refine-queue.json': 'config',
+  // 生命周期执行器（2026-11-30）：outbox 意图队列跟配置走，审批密钥单独进 keys/
+  'lifecycle-outbox.jsonl': 'config',
   // 密钥与身份
   'mcp-token.txt': 'keys',
   'mcp-tokens.json': 'keys',
@@ -59,6 +61,7 @@ const FILE_PLACEMENT: Record<string, DataSubdir> = {
   'tenant.json': 'keys',
   'members.json': 'keys',
   'personal-owner-bindings.json': 'keys',
+  'lifecycle-approval.key': 'keys',
   // 账号与登录审计（home-mirror.key 必须与 home-audit.json 同目录：mirrorLedger 用 dirname(auditFile)）
   'home-accounts.json': 'accounts',
   'home-locks.json': 'accounts',

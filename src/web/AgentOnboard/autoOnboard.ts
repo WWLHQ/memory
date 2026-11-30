@@ -37,6 +37,18 @@ function keyOf(name: string): string {
   return name.trim().toLowerCase();
 }
 
+/**
+ * 一键接入要写 MCP 的客户端名单 = 后端已接通 ∪ 本机真发现（去重、保序）。
+ *
+ * 为什么必须有本机发现那半边：后端只认自己注册过的 agent，SCNet 计算服务这类
+ * 内置 π agent 的桌面端没有后端卡片，旧范围（只写 CONNECTED）永远写不到它 ——
+ * 用户看到的就是「Agent 接入里有 SCNet，MCP 接入里没有」（2026-11-29 实反馈）。
+ * 是否真可写仍由 autoWireMcpForAgents 按 spec / 冲突 / 权限逐条判定，未知名字直接跳过。
+ */
+export function mcpWireNames(connected: string[], discovered: string[]): string[] {
+  return [...new Set([...connected, ...discovered])];
+}
+
 function errText(e: unknown): string {
   return (e as Error)?.message ?? String(e);
 }
@@ -210,12 +222,17 @@ export function runAutoOnboard(opts: RunAutoOnboardOptions = {}): Promise<AutoOn
       }
     }
 
-    // MCP 自动写入：后端拨测通过（CONNECTED）的 agent 才写；后端不可达时以宿主真扫命中为连接证据
+    // MCP 自动写入：后端拨测通过的 agent 一律写；**本机真发现**且是已知 MCP 客户端的也写。
+    // 2026-11-29 用户明确「agent 接入后 MCP 同时接入」：后端只认自己注册过的 agent，
+    // SCNet 计算服务这类内置 π agent 的桌面端没有后端卡片 → 以前永远写不到 MCP，
+    // 页面上就成了「Agent 接入里有、MCP 接入里没有」。范围改为并集，客户端是否可写仍由
+    // autoWireMcpForAgents 按 spec.writable / 冲突 / 权限逐条判定，不认识的名字直接跳过。
     const connectedNames = backendOk
       ? backendCards.filter((c) => c.status === 'CONNECTED').map((c) => c.agent_name)
       : scan.discovered.map((d) => d.name);
-    const mcp = connectedNames.length > 0
-      ? await autoWireMcpForAgents(connectedNames, scan, { sid: opts.sid ?? null, role: opts.role ?? null })
+    const mcpNames = mcpWireNames(connectedNames, scan.discovered.map((d) => d.name));
+    const mcp = mcpNames.length > 0
+      ? await autoWireMcpForAgents(mcpNames, scan, { sid: opts.sid ?? null, role: opts.role ?? null })
       : undefined;
 
     const state: OnboardState = {

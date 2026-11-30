@@ -24,8 +24,8 @@ describe('配方常量', () => {
     expect(MCP_CLIENT_SPECS.find((s) => s.id === 'codex')?.format).toBe('toml');
   });
 
-  test('批次27 + 2026-11-28：JSON/TOML/YAML 已知结构客户端均可一键写入（含 Zcode 与 deepseek harness）', () => {
-    for (const id of ['qoder-cn', 'claude-code', 'cursor', 'gemini-cli', 'qwen-code', 'codex', 'trae-cn', 'workbuddy', 'zcode', 'deepseek-harness']) {
+  test('批次27 + 2026-11-28：JSON/TOML/YAML 已知结构客户端均可一键写入（含 Zcode / deepseek harness / SCNet）', () => {
+    for (const id of ['qoder-cn', 'claude-code', 'cursor', 'gemini-cli', 'qwen-code', 'codex', 'trae-cn', 'workbuddy', 'zcode', 'deepseek-harness', 'scnet']) {
       expect(specOfMcpClient(id).writable).toBe(true);
       expect(specOfMcpClient(id).connectHint.length).toBeGreaterThan(0);
     }

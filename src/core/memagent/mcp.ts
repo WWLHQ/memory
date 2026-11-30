@@ -28,6 +28,7 @@ import { runGrowthEvolveTool } from './mcpGrowthTools.ts';
 import { runHookStatusTool } from './mcpHookTools.ts';
 import { runCreateProjectTool, runMintTokenTool } from './mcpProjectTools.ts';
 import { runReflectTool } from './mcpReflectTool.ts';
+import { runLifecycleOpTool } from './mcpLifecycleTools.ts';
 
 const VERSION = '2.0';
 
@@ -344,6 +345,13 @@ export function runMcpServer(opts: McpOptions): McpServerHandle {
         // ── growth_evolve（批次 B/C/D：自进化与场景画像；status/profile 只读，adopt/policy 写配置） ──
         case 'growth_evolve': {
           send(socket, ok(req.id, await runGrowthEvolveTool(sessionStorage, p, { form: 'desktop' })));
+          return;
+        }
+
+        // ── lifecycle_op（2026-11-30：生命周期执行器对外暴露；plan 零写入 / approve 签名 / apply 执行 / outbox 只读） ──
+        // TCP 通道不装配 outbox 与审批密钥：apply 会如实返回未签名路径的执行结果，不伪造已签名。
+        case 'lifecycle_op': {
+          send(socket, ok(req.id, await runLifecycleOpTool(sessionStorage, p, acct, {})));
           return;
         }
 

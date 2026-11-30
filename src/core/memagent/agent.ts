@@ -88,11 +88,11 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
   async function feedback(
     mem_id: string,
     kind: FeedbackKind,
-    meta?: { rating?: number; comment?: string },
+    meta?: { rating?: number; comment?: string; client?: string },
   ): Promise<FeedbackResult> {
     return coreFeedback(mem_id, kind, {
       storage, request_id: newRequestId(), now: Date.now(),
-      rating: meta?.rating, comment: meta?.comment,
+      rating: meta?.rating, comment: meta?.comment, client: meta?.client,
     });
   }
 

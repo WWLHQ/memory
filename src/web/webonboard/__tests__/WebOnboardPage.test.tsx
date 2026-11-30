@@ -2,6 +2,7 @@
 // 浏览器模式（无 window.__ELECTRON__/window.api）下卡片如实降级为「不可用」，
 // 挂载路径无宿主 IPC 依赖，无需 mock（口径同 WebchatAutoCard.test.tsx 的「浏览器模式」用例）。
 import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebOnboardPage } from '../WebOnboardPage.tsx';
 
@@ -24,7 +25,8 @@ describe('WebOnboardPage（批次55：深色主题适配）', () => {
     }
   });
 
-  it('摘要里的「失败 2」给出站点、原因与处理办法，并有跳到指引的按钮', async () => {
+  it('失败 2 站：摘要与结果卡都给「一键修复异常」，一点真重采，不铺解释文本', async () => {
+    const clear = vi.fn(async () => ({ ok: true, fixed: 2, stillFailed: 0, sites: ['deepseek', 'kimi'], state: { ok: true, config: { enabled: true, intervalMinutes: 60, perRound: 3, sites: ['deepseek'] }, running: false, lastRound: null, nextAt: null, loginWindows: [], sites: [{ key: 'deepseek', label: 'DeepSeek' }, { key: 'kimi', label: 'Kimi' }], blocked: '', relogins: {} } }));
     (window as unknown as { __ELECTRON__: boolean }).__ELECTRON__ = true;
     (window as unknown as { api: unknown }).api = {
       webchatAuto: {
@@ -45,17 +47,20 @@ describe('WebOnboardPage（批次55：深色主题适配）', () => {
           blocked: '',
           relogins: {},
         }),
-        set: async () => ({ ok: true }), run: async () => ({ ok: true }), sweep: async () => ({ ok: true }), login: async () => ({ ok: true }),
+        set: async () => ({ ok: true }), run: async () => ({ ok: true }), sweep: async () => ({ ok: true }), clearIssues: clear, login: async () => ({ ok: true }),
       },
       chatExports: { get: async () => ({ ok: true, dir: 'C:\\chat-exports' }), open: async () => ({ ok: true }), set: async () => ({ ok: true }) },
     };
     render(<WebOnboardPage />);
-    await waitFor(() => expect(screen.getByTestId('webonboard-failure-help')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('webonboard-clear-issues')).toBeTruthy());
     expect(screen.getByTestId('webonboard-group-result').textContent).toContain('失败 2');
-    const detail = screen.getByTestId('webonboard-failure-detail').textContent ?? '';
-    expect(detail).toContain('DeepSeek');
-    expect(detail).toContain('正文都没抽到');
-    expect(detail).toContain('Kimi');
-    expect(detail).toContain('接收端未就绪');
+    expect(screen.queryByTestId('webonboard-failure-detail')).toBeNull();
+    expect(screen.getByTestId('webonboard-group-result').textContent).not.toContain('正文都没抽到');
+    expect(screen.getByTestId('webonboard-clear-issues-result')).toBeTruthy();
+
+    await userEvent.click(screen.getByTestId('webonboard-clear-issues'));
+
+    await waitFor(() => expect(clear).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByTestId('webonboard-clear-issues')).toBeNull());
   });
 });

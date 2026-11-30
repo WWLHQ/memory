@@ -5,14 +5,20 @@
 //
 // 三条纪律：
 //   ① 「需要重新登录」必须显眼——登录失效后整条链路静默停摆，藏起来就是假装全自动；
-//   ② 本轮结果按站点列「发现 / 已采 / 新增 / 失败」，没有分母就永远答不了「是不是漏了」；
+//   ② 本轮结果按站点列「发现 / 本轮跳过 / 新增入库 / 抽取失败」，没有分母就永远答不了「是不是漏了」；
 //   ③ 立即采一轮会跑几十秒，按钮期间必须禁用并显示「正在采集」，不能让人重复点。
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { hostCall } from '../../desktop/hostBridge.ts';
 import {
-  AUTO_STATUS_LABEL, failureAdvice, webchatAutoAvailable, webchatAutoLogin, webchatAutoRun, webchatAutoSet,
+  ACTIVITY_VERB, AUTO_STATUS_LABEL, activityText, failureAdvice, repairRecordText,
+  webchatAutoAvailable, webchatAutoRepairIssues, webchatAutoLogin, webchatAutoRun, webchatAutoSet,
   webchatAutoState, webchatAutoSweep, webchatExportDir, webchatExportOpen, webchatExportSet,
-  type AutoStateView, type AutoSiteStatus, type AutoSiteResult, type AutoFailureBrief,
+  type AutoActivityView, type AutoStateView, type AutoSiteStatus, type AutoSiteResult, type AutoFailureBrief,
+  type AutoCustomSite,
 } from './webchatAuto.ts';
+
+/** 新增站点表单的空白值（提到组件外：避免每次渲染新建对象导致输入框被重置） */
+const EMPTY_DRAFT = { label: '', entryUrl: '', sidebarSelector: '', userSelector: '', assistantSelector: '' };
 import '../params/recallHard.css';
 
 const INTERVALS = [15, 30, 60, 120];
@@ -52,6 +58,8 @@ export interface WebchatAutoSummary {
   dirError: string | null;
   error: string | null;
   running: boolean;
+  /** 正在跑什么（采集/补齐历史/修复异常/登录后补采）；没有任务为空。页面徽标读它，不再一律写「正在采集」 */
+  task?: string | null;
 }
 
 /** 时间统一走这里；没有值就写人话（不许用破折号冒充读数，见 tools/check-no-demo.mjs · P02） */
@@ -65,11 +73,19 @@ function fmtTime(ts: number | null, empty: string): string {
 export function WebchatAutoCard({ onSummary }: { onSummary?: (s: WebchatAutoSummary) => void } = {}) {
   const [state, setState] = useState<AutoStateView | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  /** 「上一轮还在跑，本次动作没执行」——必须显式提示，不能静默当成功 */
+  const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const [running, setRunning] = useState(false);
+  /** 新增自定义站点的表单草稿；customErr 只显示新增/删除的失败原因，不污染整页错误条 */
+  const [draft, setDraft] = useState(EMPTY_DRAFT);
+  const [customErr, setCustomErr] = useState<string | null>(null);
   const [dir, setDir] = useState<string | null>(null);
   const [dirErr, setDirErr] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
+  /** 每站累计已导出数（来自 chatExports:sites 真账本，不是本轮 exported）；读不到 = 空表不编造 */
+  const [exportCounts, setExportCounts] = useState<Record<string, number>>({});
   const available = webchatAutoAvailable();
 
   const load = useCallback(async () => {
@@ -90,7 +106,49 @@ export function WebchatAutoCard({ onSummary }: { onSummary?: (s: WebchatAutoSumm
     } catch (e) { setDirErr(errText(e)); }
   }, [available]);
 
-  useEffect(() => { void load(); void loadDir(); }, [load, loadDir]);
+  /** 累计已导出：读导出目录各站点 md 文件数（唯一账本），与本轮 exported 分开显示 */
+  const loadExports = useCallback(async () => {
+    if (!available) return;
+    try {
+      const res = await hostCall<{ ok: boolean; sites?: Array<{ site: string; count: number }> }>('chatExports:sites', []);
+      const counts: Record<string, number> = {};
+      for (const s of Array.isArray(res?.sites) ? res.sites : []) counts[s.site] = s.count;
+      setExportCounts(counts);
+    } catch { setExportCounts({}); }
+  }, [available]);
+
+  useEffect(() => { void load(); void loadDir(); void loadExports(); }, [load, loadDir, loadExports]);
+
+  // 常驻轻量轮询（2s）：主进程的任务是在后台跑的，卡片不轮询就永远拿旧快照——
+  // 旧实现只在修复期间轮询，于是后台采集时卡片还写「空闲」、按钮还能点，
+  // 点下去被主进程按 running 拒绝，用户看到的就是「点完一秒就停、没进度」（2026-11-29 实事故）。
+  // epoch 守卫：任何动作回执落地时 +1；在途轮询若发现 epoch 变了就丢弃结果，
+  // 保证回执的新快照不会被更旧的轮询回包盖回去（替代原来的 clearingRef 刀口）。
+  const epochRef = useRef(0);
+  const pollOnce = useCallback(async () => {
+    const epoch = epochRef.current;
+    const r = await webchatAutoState();
+    if (epoch !== epochRef.current) return; // 期间有动作回执落地：丢弃旧快照
+    if (r.state) setState(r.state);
+  }, []);
+
+  useEffect(() => {
+    if (!available) return;
+    const t = window.setInterval(() => { void pollOnce(); void loadExports(); }, 2_000);
+    return () => window.clearInterval(t);
+  }, [available, loadExports, pollOnce]);
+
+  // 秒表：任务进行中每秒刷新一次「已 x 秒」，不依赖 2s 轮询的粒度
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const taskLive = running || clearing || Boolean(state?.activity);
+  useEffect(() => {
+    if (!taskLive) return;
+    const t = window.setInterval(() => setNowTick(Date.now()), 1_000);
+    return () => window.clearInterval(t);
+  }, [taskLive]);
+
+  // 任务一开始就立刻读一次：修复常常 1 秒就结束，等 2s 后的下一拍就什么都看不见
+  useEffect(() => { if (taskLive) void pollOnce(); }, [taskLive, pollOnce]);
 
   // 摘要上报：只报真实状态（主进程没返回的字段为 null / 0，父页面按诚实空态展示）
   useEffect(() => {
@@ -125,26 +183,71 @@ export function WebchatAutoCard({ onSummary }: { onSummary?: (s: WebchatAutoSumm
       dirError: dirErr,
       error: err,
       running: running || state?.running === true,
+      // 徽标文案跟着真任务走：修复时说「修复异常中」，不说「正在采集」
+      task: state?.activity
+        ? `${ACTIVITY_VERB[state.activity.kind]}中`
+        : (running || state?.running === true) ? '进行中' : null,
     });
   }, [onSummary, state, dir, dirErr, err, running, available]);
 
-  const apply = async (patch: { enabled?: boolean; intervalMinutes?: number; perRound?: number; sites?: string[] }) => {
+  const apply = async (patch: {
+    enabled?: boolean; intervalMinutes?: number; perRound?: number;
+    sites?: string[]; customSites?: AutoCustomSite[];
+  }) => {
     if (busy) return;
-    setBusy(true); setErr(null);
+    setBusy(true); setErr(null); setCustomErr(null);
     try {
       const r = await webchatAutoSet(patch);
       if (r.state) setState(r.state);
-      if (!r.ok) setErr(r.error);
-    } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
+      if (!r.ok) (patch.customSites ? setCustomErr : setErr)(r.error ?? '保存失败');
+    } catch (e) { (patch.customSites ? setCustomErr : setErr)(errText(e)); } finally { setBusy(false); }
+  };
+
+  /**
+   * 新增自定义站点：名称 + 入口地址是硬门槛，选择器可后补。
+   * 校验真源在主进程（normalizeCustomSite）；这里只拦明显不合法的空值，
+   * 错误文案仍以主进程回执为准。加完直接勾选上——用户加它就是为了采它。
+   */
+  const addCustomSite = async () => {
+    if (busy) return;
+    const label = draft.label.trim();
+    const entryUrl = draft.entryUrl.trim();
+    if (!label) { setCustomErr('请填站点名称'); return; }
+    if (!/^https?:\/\//i.test(entryUrl)) { setCustomErr('入口地址要写成完整网址（https://…）'); return; }
+    const prev = st?.config.customSites ?? [];
+    if (prev.some((c) => c.entryUrl === entryUrl)) { setCustomErr('这个入口地址已经加过了'); return; }
+    setBusy(true); setCustomErr(null);
+    try {
+      const r1 = await webchatAutoSet({
+        customSites: [...prev, {
+          key: '', label, entryUrl, hosts: [],
+          sidebarSelector: draft.sidebarSelector.trim() || undefined,
+          userSelector: draft.userSelector.trim() || undefined,
+          assistantSelector: draft.assistantSelector.trim() || undefined,
+        }],
+      });
+      if (!r1.ok || !r1.state) { setCustomErr(r1.error ?? '添加失败'); return; }
+      const added = (r1.state.config.customSites ?? []).filter((c) => !prev.some((p) => p.key === c.key));
+      let next = r1.state;
+      if (added.length) {
+        const r2 = await webchatAutoSet({ sites: [...r1.state.config.sites, ...added.map((a) => a.key)] });
+        if (r2.state) next = r2.state;
+      }
+      setState(next);
+      setDraft(EMPTY_DRAFT);
+    } catch (e) { setCustomErr(errText(e)); } finally { setBusy(false); }
   };
 
   const runOnce = async () => {
-    if (running) return;
-    setRunning(true); setErr(null);
+    if (running || st?.running) return;
+    epochRef.current += 1;
+    setRunning(true); setErr(null); setNote(null);
     try {
       const r = await webchatAutoRun();
+      epochRef.current += 1; // 回执落地：更早发起的轮询结果一律丢弃
       if (r.state) setState(r.state);
-      if (!r.ok) setErr(r.error);
+      if (r.busy) setNote('上一轮还在跑：本次没有重复启动，进度会自己刷新');
+      else if (!r.ok) setErr(r.error);
     } catch (e) { setErr(errText(e)); } finally { setRunning(false); }
   };
 
@@ -153,19 +256,38 @@ export function WebchatAutoCard({ onSummary }: { onSummary?: (s: WebchatAutoSumm
    * 没有位置游标；删掉某会话的 md 文件后再点它，那条会被重新采回来。
    */
   const sweepOnce = async () => {
-    if (running) return;
-    setRunning(true); setErr(null);
+    if (running || st?.running) return;
+    epochRef.current += 1;
+    setRunning(true); setErr(null); setNote(null);
     try {
       const r = await webchatAutoSweep();
+      epochRef.current += 1;
       if (r.state) setState(r.state);
-      if (!r.ok) setErr(r.error);
+      if (r.busy) setNote('上一轮还在跑：本次没有重复启动，进度会自己刷新');
+      else if (!r.ok) setErr(r.error);
     } catch (e) { setErr(errText(e)); } finally { setRunning(false); }
+  };
+
+  /** 一键修复全部异常：主进程对每个异常站点真重采，真值由回执 state 决定，不弹确认、不自己抹状态 */
+  const repairIssues = async () => {
+    if (clearing || busy || running || st?.running) return;
+    epochRef.current += 1;
+    setClearing(true); setErr(null); setNote(null);
+    try {
+      const r = await webchatAutoRepairIssues();
+      epochRef.current += 1;
+      if (r.state) setState(r.state);
+      // busy = 上一轮还在跑，这次修复没执行：必须说清楚，绝不能让它看起来像「修了但没效果」
+      if (r.busy) setNote(r.error ?? '上一轮还在跑：本次没有执行修复，等这轮跑完再点一次');
+      else if (!r.ok) setErr(r.error ?? '修复异常失败');
+    } catch (e) { setErr(errText(e)); } finally { setClearing(false); }
   };
 
   const relogin = async (site: string) => {
     const r = await webchatAutoLogin(site);
-    if (!r.ok) setErr(r.error ?? '打开登录窗口失败');
-    else await load();
+    if (!r.ok) { setErr(r.error ?? '打开登录窗口失败'); return; }
+    setNote(`${site} 的登录窗已打开：登录完关掉窗口，会自动补采该站一次，结果出来自动刷新`);
+    await load();
   };
 
   /** 打开导出目录：主进程在系统文件管理器里打开，失败如实报错 */
@@ -207,6 +329,30 @@ export function WebchatAutoCard({ onSummary }: { onSummary?: (s: WebchatAutoSumm
   }
 
   const st = state;
+  const labelOf = (key: string) => st?.sites?.find((s) => s.key === key)?.label ?? key;
+  /**
+   * 当前任务只认主进程给的 activity（种类 + 进度 + 起始时间）。
+   *
+   * 旧实现只有一个布尔 running，三个按钮的文案全挂在它上面 → 修复期间同时出现
+   * 「正在采集…」和「正在同步…」，用户看到的就是「一键修复把采集和同步全执行了」（2026-11-29 实事故）。
+   * 只有旧包没有 activity 时才退回 repairProgress（仍只在修复时出现）。
+   */
+  const live: AutoActivityView | null = st?.activity
+    ?? (clearing && st?.repairProgress
+      ? {
+        kind: 'repair', startedAt: nowTick, done: st.repairProgress.done,
+        total: st.repairProgress.total, site: st.repairProgress.activeSite || null,
+      }
+      : null);
+  /** 有任何任务在跑（真任务 / 旧包布尔 / 本地请求在途）：按钮统一禁用，但文案只落在真任务那个按钮上 */
+  const anyTask = Boolean(live) || st?.running === true || running || clearing;
+  const actLine = live ? activityText(live, labelOf, nowTick) : '';
+  const actPct = live ? Math.round((Math.min(live.done, live.total) / Math.max(1, live.total)) * 100) : 0;
+  const stepLabel = live ? ` ${Math.min(live.done + 1, live.total)}/${live.total}` : '';
+  const repairLabel = live?.kind === 'repair'
+    ? `修复中${stepLabel}${live.site ? ` ·${labelOf(live.site)}` : ''}`
+    : '一键修复异常';
+  const lastRepairLine = repairRecordText(st?.lastRepair, labelOf);
   const needRelogin = pendingRelogin(st);
   /** 已重新登录、但新采集还没跑的站点：旧快照不再计入需处理，如实提示待确认 */
   const awaitingRound = (st?.lastRound?.results ?? []).filter(
@@ -307,20 +453,52 @@ export function WebchatAutoCard({ onSummary }: { onSummary?: (s: WebchatAutoSumm
 
           <div className="rh-layer" data-testid="wa-sites">
             <div className="rh-head"><span className="rh-name">采集站点</span></div>
-            <div className="rh-desc">仅 DeepSeek 实测；其余站点启用后先点「立即采一轮」验证。</div>
+            <div className="rh-desc">内置站已实测适配；自定义站需填会话行选择器，否则采集器不会去点（避免乱点菜单）。</div>
             <div className="rh-foot">
               {st.sites.map((s) => {
                 const on = sitesOf.has(s.key);
+                const custom = (st.config.customSites ?? []).some((c) => c.key === s.key);
                 return (
-                  <button key={s.key} type="button" className={`rh-choice${on ? ' active' : ''}`}
-                    data-testid={`wa-site-${s.key}`} aria-pressed={on} disabled={busy}
-                    style={{ border: '1px solid var(--line)', borderRadius: 8 }}
-                    onClick={() => void apply({
-                      sites: on ? st.config.sites.filter((k) => k !== s.key) : [...st.config.sites, s.key],
-                    })}>{s.label}</button>
+                  <span key={s.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                    <button type="button" className={`rh-choice${on ? ' active' : ''}`}
+                      data-testid={`wa-site-${s.key}`} aria-pressed={on} disabled={busy}
+                      style={{ border: '1px solid var(--line)', borderRadius: 8 }}
+                      onClick={() => void apply({
+                        sites: on ? st.config.sites.filter((k) => k !== s.key) : [...st.config.sites, s.key],
+                      })}>{s.label}</button>
+                    {custom ? (
+                      <button type="button" className="btn" data-testid={`wa-site-del-${s.key}`} disabled={busy}
+                        title={`删除自定义站点 ${s.label}`}
+                        onClick={() => void apply({
+                          customSites: (st.config.customSites ?? []).filter((c) => c.key !== s.key),
+                          sites: st.config.sites.filter((k) => k !== s.key),
+                        })}>删除</button>
+                    ) : null}
+                  </span>
                 );
               })}
             </div>
+            <div className="rh-desc" style={{ marginTop: 12 }}>新增站点（名称 + 入口地址必填，选择器可留空后补）</div>
+            <div className="rh-foot" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <input aria-label="站点名称" data-testid="wa-custom-label" placeholder="站点名称，如 某AI"
+                value={draft.label} disabled={busy} style={{ width: 120 }}
+                onChange={(e) => setDraft({ ...draft, label: e.target.value })} />
+              <input aria-label="入口地址" data-testid="wa-custom-url" placeholder="https://example.com/"
+                value={draft.entryUrl} disabled={busy} style={{ width: 240 }}
+                onChange={(e) => setDraft({ ...draft, entryUrl: e.target.value })} />
+              <input aria-label="会话行选择器" data-testid="wa-custom-sidebar" placeholder="会话行选择器，如 .chat-item（不填则不采集）"
+                value={draft.sidebarSelector} disabled={busy} style={{ width: 220 }}
+                onChange={(e) => setDraft({ ...draft, sidebarSelector: e.target.value })} />
+              <input aria-label="用户消息选择器" data-testid="wa-custom-user" placeholder="用户消息选择器（可空）"
+                value={draft.userSelector} disabled={busy} style={{ width: 180 }}
+                onChange={(e) => setDraft({ ...draft, userSelector: e.target.value })} />
+              <input aria-label="助手消息选择器" data-testid="wa-custom-assistant" placeholder="助手消息选择器（可空）"
+                value={draft.assistantSelector} disabled={busy} style={{ width: 180 }}
+                onChange={(e) => setDraft({ ...draft, assistantSelector: e.target.value })} />
+              <button type="button" className="btn" data-testid="wa-custom-add" disabled={busy}
+                onClick={() => void addCustomSite()}>添加站点</button>
+            </div>
+            {customErr ? <div className="rh-state" data-testid="wa-custom-err">{customErr}</div> : null}
           </div>
 
           <div className="rh-layer" data-testid="wa-login-win">
@@ -373,20 +551,25 @@ export function WebchatAutoCard({ onSummary }: { onSummary?: (s: WebchatAutoSumm
           <div className="rh-layer wa-span2" data-testid="wa-run">
             <div className="rh-head">
               <span className="rh-name">立即采一轮</span>
-              <span className={`rh-st ${st.running || running ? 'on' : 'idle'}`} data-testid="wa-run-st">
-                {st.running || running ? '正在采集' : '空闲'}
+              <span className={`rh-st ${anyTask ? 'on' : 'idle'}`} data-testid="wa-run-st">
+                {live ? `${ACTIVITY_VERB[live.kind]}中` : anyTask ? '进行中' : '空闲'}
               </span>
               <span className="rh-state" data-testid="wa-last-at">上次：{fmtTime(st.lastRound?.at ?? null, '还没有采过')}</span>
             </div>
             <div className="rh-foot">
+              {/* 文案只落在「真正在跑的那个任务」的按钮上：同一条 running 不许让三个按钮一起变「正在…」 */}
               <button type="button" className="btn" data-testid="wa-run-btn"
-                disabled={running || st.running} onClick={() => void runOnce()}>
-                {running || st.running ? '正在采集…' : '立即采一轮'}
+                disabled={anyTask} onClick={() => void runOnce()}>
+                {live?.kind === 'round' ? `采集中${stepLabel}…` : '立即采一轮'}
               </button>
               <button type="button" className="btn" data-testid="wa-sweep-btn"
-                disabled={running || st.running} onClick={() => void sweepOnce()}
+                disabled={anyTask} onClick={() => void sweepOnce()}
                 title="从侧栏顶部全量对账：只补导出目录里还没有的会话；删掉某个 md 文件后可重新采回">
-                {running || st.running ? '正在同步…' : '补齐历史会话'}
+                {live?.kind === 'sweep' ? `同步中${stepLabel}…` : '补齐历史会话'}
+              </button>
+              <button type="button" className="btn" data-testid="wa-clear-issues-btn"
+                disabled={anyTask || busy} onClick={() => void repairIssues()}>
+                {repairLabel}
               </button>
               {needRelogin.length > 0 && (
                 <button type="button" className="btn" data-testid="wa-relogin-btn"
@@ -395,47 +578,80 @@ export function WebchatAutoCard({ onSummary }: { onSummary?: (s: WebchatAutoSumm
                 </button>
               )}
             </div>
+            {/* 进度条 + 已用时：修复常常 1 秒就结束，没有这一行，用户只能看到「点完就没反应」 */}
+            {live && (
+              <div className="rh-note" data-testid="wa-activity">
+                <span data-testid="wa-activity-text">{actLine}</span>
+                <div
+                  data-testid="wa-activity-bar"
+                  style={{ height: 4, borderRadius: 2, background: 'var(--line)', marginTop: 6 }}
+                >
+                  <div style={{ height: 4, borderRadius: 2, background: 'var(--accent)', width: `${actPct}%`, transition: 'width .3s' }} />
+                </div>
+              </div>
+            )}
+            {lastRepairLine && (
+              <div className="rh-state" data-testid="wa-last-repair">
+                上次修复 {fmtTime(st.lastRepair?.at ?? null, '')} ·{lastRepairLine}
+                {st.lastRepair && st.lastRepair.unadapted > 0
+                  ? `（其中 ${st.lastRepair.unadapted} 站还没适配会话行选择器，重采不会修好，要等适配）`
+                  : ''}
+              </div>
+            )}
+            {note && <div className="rh-note" data-testid="wa-note">{note}</div>}
             <div className="rh-desc" data-testid="wa-sweep-hint">
-              按会话 ID 对账：只补还没采过的；删掉 md 后可重新采回。
+              按会话 ID 对账：只补还没采过的；删掉 md 后可重新采回。修复只重采异常站，正常站不动。
             </div>
             {needRelogin.length > 0 && (
               <div className="rh-warn" data-testid="wa-need-relogin">
-                登录已失效：这些站点不会自动入库，点上面「重新登录」或「登录窗口」里的站点按钮，在弹窗里登一次即可恢复。
+                需重新登录 {needRelogin.length} 站
               </div>
             )}
             {awaitingRound.length > 0 && (
               <div className="rh-note" data-testid="wa-relogin-awaiting">
-                {awaitingRound.map((r) => r.site).join('、')} 已重新登录，正在等下一轮采集确认；旧快照不再计入需处理。
+                {awaitingRound.map((r) => r.site).join('、')} 已重新登录，正在自动补采该站（结果出来即刷新）
               </div>
             )}
 
             {failures.length > 0 && (
               <div className="rh-warn" data-testid="wa-failure-guide">
-                <b>失败 {failures.length} 站（是什么 / 怎么办）：</b>
+                <b>失败 {failures.length} 站：</b>
                 {failures.map((f) => (
-                  <div key={f.site} data-testid={`wa-failure-${f.site}`} style={{ marginTop: 4 }}>
-                    {f.label} · {AUTO_STATUS_LABEL[f.status]}：{f.reason}。→ {f.advice}
-                  </div>
+                  <span key={f.site} data-testid={`wa-failure-${f.site}`} style={{ marginRight: 8 }}>{f.label}</span>
                 ))}
                 <div style={{ marginTop: 6 }}>
-                  <button type="button" className="btn" data-testid="wa-failure-retry"
-                    disabled={running || st.running} onClick={() => void runOnce()}>按处理办法重试一轮</button>
+                  <button type="button" className="btn" data-testid="wa-failure-clear"
+                    disabled={anyTask || busy} onClick={() => void repairIssues()}>
+                    {repairLabel}
+                  </button>
                   {' '}
-                  <button type="button" className="btn" data-testid="wa-failure-login"
-                    disabled={busy} onClick={() => void relogin(failures[0].site)}>重新登录 {failures[0].label}</button>
+                  <button type="button" className="btn" data-testid="wa-failure-retry"
+                    disabled={anyTask} onClick={() => void runOnce()}>重采一轮</button>
+                  {/* 这里不再给「重新登录」：本块只列 error / dom_changed 站，重登治不了页面结构问题，
+                      点了五次重登还是同一块红字（2026-11-29 实事故）。登录问题在上方「需重新登录」处专治。 */}
                 </div>
               </div>
             )}
 
             {st.lastRound && st.lastRound.results.length > 0 && (
               <table className="ltable" data-testid="wa-results" style={{ marginTop: 8 }}>
-                <thead><tr><th>站点</th><th>结果</th><th>发现</th><th>已采</th><th>新增</th><th>失败</th><th>说明</th></tr></thead>
+                {/*
+                  列名对齐真值（2026-11-29 用户指出「发现≠已采」）：
+                  · 发现 = scanned（侧栏识别到的会话数）
+                  · 已导出 = 导出目录该站点 md 文件累计数（chatExports:sites 真账本，跨轮累计）
+                  · 本轮跳过 = skipped（点开但已在账里，去重跳过；旧名「已采」会被误读成累计入库）
+                  · 新增入库 = exported（本轮真正写进导出目录的条数）
+                  · 抽取失败 = missing（点开但正文抽取失败，会话级；区别于摘要里的「失败 N 站」站点级）
+                */}
+                <thead><tr><th>站点</th><th>结果</th><th>发现</th><th>已导出</th><th>本轮跳过</th><th>新增入库</th><th>抽取失败</th><th>说明</th></tr></thead>
                 <tbody>
                   {st.lastRound.results.map((r) => (
                     <tr key={r.site} data-testid={`wa-row-${r.site}`}>
                       <td>{st.sites.find((s) => s.key === r.site)?.label ?? r.site}</td>
                       <td><span className={stCls(r.status)}>{AUTO_STATUS_LABEL[r.status]}</span></td>
                       <td>{r.scanned}</td>
+                      {/* 累计已导出：该站没记录就写人话，不拿 0 冒充「没采过」、也不用破折号冒充读数 */}
+                      <td data-testid={`wa-exported-total-${r.site}`}>{exportCounts[r.site] ?? '暂无记录'}</td>
                       <td>{r.skipped ?? 0}</td>
                       <td>{r.exported}</td>
                       <td>{r.missing ?? 0}</td>

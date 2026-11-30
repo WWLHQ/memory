@@ -144,6 +144,8 @@ export async function runFeedbackTool(
   storage: StorageBackend,
   args: Record<string, unknown>,
   account: McpAccount,
+  /** T2：调用方身份（MCP 层已解析的 client），写进 memory_op 审计供按 Agent 归因；TCP/旧入口可不传 */
+  opts: { client?: string } = {},
 ): Promise<FeedbackToolResult> {
   const memId = requiredId(args.mem_id, 'feedback.mem_id');
   const verdict = args.verdict;
@@ -203,7 +205,7 @@ export async function runFeedbackTool(
   }
 
   // 内核行为一行不改：trust_delta 仍由 coreFeedback 计算（M1-3 只新增归因审计）
-  const r = await ma.feedback(memId, verdict as FeedbackKind);
+  const r = await ma.feedback(memId, verdict as FeedbackKind, { client: opts.client });
   // M1-3 归因：显式 recall_id 优先，否则按「最近一次含该 mem_id 的召回」自动关联；
   // 关联不到只回 linked:false，不写 recall_feedback，绝不把猜测当标签（M1-4）。
   const recallLink = await resolveRecallLink(

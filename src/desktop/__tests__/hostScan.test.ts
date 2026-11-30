@@ -47,13 +47,21 @@ describe('hostScan 纯匹配（宿主真扫 → agent 指纹）', () => {
     expect(merged[1].name).toBe('Codex');
   });
 
-  it('已知指纹 12 个（MVP 4 + 扩展 8），MVP 顺序 p0/p1/p2/p3 在前', () => {
-    expect(AGENT_FINGERPRINTS).toHaveLength(12);
+  it('已知指纹 13 个（MVP 4 + 扩展 9），MVP 顺序 p0/p1/p2/p3 在前', () => {
+    expect(AGENT_FINGERPRINTS).toHaveLength(13);
     expect(AGENT_FINGERPRINTS.slice(0, 4).map((f) => f.badge)).toEqual(['p0', 'p1', 'p2', 'p3']);
-    // 扩展指纹全为 P3（WorkBuddy / Gemini CLI / Qwen Code / Amp / iFlow CLI / Qoder CN / Trae Code CN / Zcode）
+    // 扩展指纹全为 P3（WorkBuddy / Gemini CLI / Qwen Code / Amp / iFlow CLI / Qoder CN / Trae Code CN / Zcode / SCNet）
     expect(AGENT_FINGERPRINTS.slice(4).every((f) => f.badge === 'p3')).toBe(true);
-    expect(['WorkBuddy', 'Gemini CLI', 'Qwen Code', 'Amp', 'iFlow CLI', 'Qoder CN', 'Trae Code CN', 'Zcode'])
+    expect(['WorkBuddy', 'Gemini CLI', 'Qwen Code', 'Amp', 'iFlow CLI', 'Qoder CN', 'Trae Code CN', 'Zcode', 'SCNet 计算服务'])
       .toEqual(AGENT_FINGERPRINTS.slice(4).map((f) => f.name));
+  });
+
+  it('SCNet 计算服务：进程名与 ~/.pi 配置两路都能认（装在 D 盘、CLI 不在 PATH 时仍能发现）', () => {
+    const scnet = AGENT_FINGERPRINTS.find((f) => f.name === 'SCNet 计算服务')!;
+    expect(scnet.procPatterns).toContain('计算服务');
+    expect(scnet.configPatterns).toContain('/.pi');
+    const found = matchAgentsFromConfigFiles(['C:\\Users\\me\\.pi']);
+    expect(found.map((f) => f.name)).toContain('SCNet 计算服务');
   });
 
   it('配置文件命中（spawn 被拦截时的兜底真扫路）：按 config: 前缀溯源', () => {

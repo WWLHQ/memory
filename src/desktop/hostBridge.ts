@@ -32,6 +32,20 @@ const DEDUPE_TTL_MS = 10_000;
 const ACCEPTED_WAIT_MS = 180_000;
 
 /**
+ * 长任务专用受理等待（2026-11-29）。
+ * 一键修复/逐站重采要真跑 7 个站点、十几分钟（现场：16:29 点→16:38 才跑到第 4 站）。
+ * 复用 3 分钟窗口必然在任务仍在后台跑时误报「宿主已受理但没返回」红条，
+ * 用户据此以为修复失败、重复点击。这些 method 放宽到 20 分钟；文案按真实分钟数生成。
+ * 其它 method 仍是 3 分钟，行为不变。
+ */
+const LONG_ACCEPTED_WAIT_MS = 20 * 60_000;
+const LONG_TASK_METHODS = new Set<HostMethod>([
+  'webchatAuto:clearIssues', 'webchatAuto:run', 'webchatAuto:sweep',
+]);
+const acceptedWaitFor = (method: HostMethod): number =>
+  LONG_TASK_METHODS.has(method) ? LONG_ACCEPTED_WAIT_MS : ACCEPTED_WAIT_MS;
+
+/**
  * 「已受理但没有结果」类错误的固定前缀（单一真源）。
  * UI 据此把「采集根本没开始」和「采集已经在跑、只是结果没取回」分成两句人话，
  * 不要让界面把后者说成「采集未执行」——那会误导用户重复点击。
@@ -115,6 +129,8 @@ export type HostMethod =
   | 'llm:config' | 'llm:configSet' | 'llm:test' | 'llm:refine'
   /** Reflect 工作台：主进程受信编排、证据反馈与审计历史 */
   | 'reflect:run' | 'reflect:feedback' | 'reflect:history'
+  /** 生命周期执行器（2026-11-30）：页面按钮 → 主进程与 MCP lifecycle_op 同一内核 */
+  | 'lifecycle:op'
   /** 批次48 A31：厂商余额视图（需会话）/ 独立 billing 凭据（仅管理员） */
   | 'llm:billing' | 'llm:billingKey'
   /** 批次62：硬前置召回 A/B/C 三层开关（状态需会话 / 保存仅管理员） */
@@ -122,7 +138,7 @@ export type HostMethod =
   /** 阶段 A：托盘常驻 / 开机自启（本机壳层行为，需会话） */
   | 'appShell:state' | 'appShell:set'
   /** 阶段 B：网页会话无头自动采集（状态/开关/立即采一轮/登录窗口） */
-  | 'webchatAuto:state' | 'webchatAuto:set' | 'webchatAuto:run' | 'webchatAuto:sweep' | 'webchatAuto:login'
+  | 'webchatAuto:state' | 'webchatAuto:set' | 'webchatAuto:run' | 'webchatAuto:sweep' | 'webchatAuto:clearIssues' | 'webchatAuto:login'
   /** 原子任务 B：监控仪表盘只读聚合（Agent 健康 + 写入率 + 校验异常）；公开观测 */
   | 'monitor:stats';
 
@@ -254,9 +270,9 @@ const CHANNEL_TO_NATIVE: Record<HostMethod, [string, string]> = {
   'llm:configSet': ['llm', 'setConfig'],
   'llm:test': ['llm', 'test'],
   'llm:refine': ['llm', 'refine'],
-  'reflect:run': ['reflect', 'run'],
-  'reflect:feedback': ['reflect', 'feedback'],
+  'reflect:run': ['reflect', 'run'],  'reflect:feedback': ['reflect', 'feedback'],
   'reflect:history': ['reflect', 'history'],
+  'lifecycle:op': ['lifecycle', 'op'],
   'llm:billing': ['llm', 'billing'],
   'llm:billingKey': ['llm', 'setBillingKey'],
   'recallHard:state': ['recallHard', 'state'],
@@ -267,6 +283,7 @@ const CHANNEL_TO_NATIVE: Record<HostMethod, [string, string]> = {
   'webchatAuto:set': ['webchatAuto', 'set'],
   'webchatAuto:run': ['webchatAuto', 'run'],
   'webchatAuto:sweep': ['webchatAuto', 'sweep'],
+  'webchatAuto:clearIssues': ['webchatAuto', 'clearIssues'],
   'webchatAuto:login': ['webchatAuto', 'login'],
   'monitor:stats': ['monitor', 'stats'],
 };
@@ -426,9 +443,11 @@ async function callViaParent<T>(method: HostMethod, args: unknown[]): Promise<T>
         if (accepted) return;
         accepted = true;
         window.clearInterval(timer);
+        const acceptedWaitMs = acceptedWaitFor(method);
+        const waitMinutes = Math.round(acceptedWaitMs / 60_000);
         acceptTimer = setTimeout(() => {
-          finish(() => reject(new Error(`${HOST_ACCEPTED_ERROR_PREFIX}，但 3 分钟内没有返回结果：任务可能仍在后台进行，稍后刷新查看`)));
-        }, ACCEPTED_WAIT_MS);
+          finish(() => reject(new Error(`${HOST_ACCEPTED_ERROR_PREFIX}，但 ${waitMinutes} 分钟内没有返回结果：任务可能仍在后台进行，稍后刷新查看`)));
+        }, acceptedWaitMs);
         return;
       }
       finish(() => (res.ok ? resolve(res.data as T) : reject(new Error(res.error ?? 'host bridge call failed'))));

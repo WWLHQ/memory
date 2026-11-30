@@ -138,7 +138,8 @@ describe('T5 · 无状态不变量（源码级变异锁）', () => {
   it('驱动恒从侧栏顶部开始，且发现上限提到 1000', () => {
     const src = readFileSync(join(process.cwd(), 'src', 'electron', 'webchatAutoConfig.ts'), 'utf8');
     expect(src).toContain('const startAt = 0;');
-    expect(src).toContain('{ max: 1000 }');
+    // 上限仍是 1000；多传的 siteKey 是站点专用侧栏选择器键（千问 data-session-id 行）
+    expect(src).toContain('{ max: 1000, siteKey: siteKey }');
     // 缺用户提问的会话必须被硬拦，不能再"补抽失败也导出"
     expect(src).toContain("why = 'missing-user';");
     expect(src).toContain('scrollChatToTop()');

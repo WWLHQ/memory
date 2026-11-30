@@ -1,10 +1,10 @@
-// MCP streamable-http 契约测试（批次2 信任边界）：token 鉴权 / 拒绝浏览器 Origin / 体积上限 / 租户闭包
+﻿// MCP streamable-http 契约测试（批次2 信任边界）：token 鉴权 / 拒绝浏览器 Origin / 体积上限 / 租户闭包
 // 批次33-C 追加：一次性召回明细页（GET /recall/<id>）的可点、失效与 Origin/Host 闸门。
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { request } from 'node:http';
 import {
   clientFromExplicitHeader, runMcpHttpServer, isIdentifiableUserAgent, isTrustedClientSelfName,
-  recallEchoNote, clientDeclaresFold, MCP_RENDER_HEADER, type McpHttpHandle,
+  recallEchoNote, clientDeclaresFold, clientDeclaresFlatFold, MCP_RENDER_HEADER, type McpHttpHandle,
 } from '../mcpHttp.ts';
 import { MCP_INSTRUCTIONS, MCP_TOOLS } from '../mcpSchema.ts';
 import { buildRecallCompactMarkdown, buildRecallHint, buildRecallMarkdown, rollupRecalls } from '../recallInsight.ts';
@@ -82,7 +82,7 @@ describe('MCP HTTP（批次2 信任边界）', () => {
     expect(body.result.tools.map((t) => t.name)).toEqual([
       'recall_memory', 'reflect_memory', 'write_memory', 'list_projects', 'get_preferences', 'get_write_status',
       'recall_hook_status', 'list_memories', 'growth_evolve', 'get_memory', 'feedback', 'manage_memory',
-      'gc_report', 'create_project', 'mint_token',
+      'gc_report', 'create_project', 'mint_token', 'lifecycle_op',
     ]);
     // 批次14：措辞为「优先使用本工具 + 未命中/不可用再回退」，不是硬禁用
     const recallDesc = body.result.tools.find((t) => t.name === 'recall_memory')?.description ?? '';
@@ -839,6 +839,31 @@ describe('MCP HTTP（批次2 信任边界）', () => {
     for (const a of rows) expect((a.detail as { client?: string }).client).toBe('claude-code');
   });
 
+  // ── 2026-11-29：X-Memagent-Render: fold-flat（SCNet 只支持一层折叠）─────────
+  it('fold-flat：仍走气泡档，但四段不嵌套——全程只有一个 <details>', async () => {
+    const base = { Authorization: `Bearer ${TOKEN}`, 'User-Agent': 'node', 'X-Memagent-Client': 'scnet' };
+    const res = await call(
+      {
+        jsonrpc: '2.0', id: 190, method: 'tools/call',
+        params: { name: 'recall_memory', arguments: { project_id: 'P1', query: 'fold-flat 一层折叠' } },
+      },
+      { ...base, [MCP_RENDER_HEADER]: 'fold-flat' },
+    );
+    const body = (await res.json()) as {
+      result: { structuredContent: { display: { mode: string; markdown: string } } };
+    };
+    const md = body.result.structuredContent.display.markdown;
+    expect(body.result.structuredContent.display.mode).toBe('bubble-details');
+    expect(md.match(/<details>/g)).toHaveLength(1);
+    expect(md).not.toContain('</details>\n<details>');
+    expect(md).toContain('<p><strong>');
+  });
+
+  it('clientDeclaresFlatFold 只认 fold-flat/flat；fold 本身不算（单层与多层是两种声明）', () => {
+    for (const v of ['fold-flat', 'FLAT', 'x,fold-flat']) expect(clientDeclaresFlatFold(v)).toBe(true);
+    for (const v of [undefined, '', 'fold', 'html', 'compact']) expect(clientDeclaresFlatFold(v)).toBe(false);
+  });
+
   it('T8：clientDeclaresFold 只认 fold/html/details/1/true（逗号多值任一命中），其余与缺省一律 false', () => {
     for (const v of ['fold', 'HTML', ' details ', '1', 'true', 'markdown,fold']) {
       expect(clientDeclaresFold(v)).toBe(true);
@@ -1388,10 +1413,10 @@ describe('批次44-D5-4：recall_memory(scope=session)（HTTP 8204 端到端）'
     return ((await res.json()) as { result: Record<string, unknown> }).result;
   }
 
-  it('tools/list 仍是 15 个工具；recall/write schema 含 session_id；instructions 点名会话视图', async () => {
+  it('tools/list 已是 16 个工具（新增 lifecycle_op）；recall/write schema 含 session_id；instructions 点名会话视图', async () => {
     const list = await rpc('tools/list');
     const tools = list.tools as Array<{ name: string; inputSchema: { properties: Record<string, unknown> } }>;
-    expect(tools.map((t) => t.name)).toHaveLength(15); // R3 注册 reflect_memory
+    expect(tools.map((t) => t.name)).toHaveLength(16); // R3 reflect_memory + 2026-11-30 lifecycle_op
     const props = tools.find((t) => t.name === 'recall_memory')!.inputSchema.properties;
     expect(props).toHaveProperty('scope');
     expect(props).toHaveProperty('session_id');
@@ -1609,7 +1634,7 @@ describe('批次47：L1 工具描述首步召回 + L2 会话门禁（HTTP 8204�
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     });
     const tools = ((await res.json()) as { result: { tools: Array<{ name: string; description: string }> } }).result.tools;
-    expect(tools).toHaveLength(15);
+    expect(tools).toHaveLength(16);
     const recall = tools.find((t) => t.name === 'recall_memory')!;
     expect(recall.description).toContain('🔴【本会话第一步】');
     expect(recall.description).toContain('优先使用本工具'); // 原描述保留

@@ -192,12 +192,12 @@ describe('工作台壳层', () => {
     expect((container.querySelector('iframe.page-frame') as HTMLIFrameElement).getAttribute('src')).toContain('/index.html');
   });
 
-  it('DOM 为五组 23 项（新增「MCP 接入」「个人记忆」「反思」；管理台未登录不渲染），角标只显示真实读数，不出现参考图示例数', async () => {
+  it('DOM 为五组 24 项（新增「MCP 接入」「个人记忆」「反思」「反馈闭环验收」；管理台未登录不渲染），角标只显示真实读数，不出现参考图示例数', async () => {
     vi.mocked(loadNavCounts).mockResolvedValue({ 'memory-bank': 7, dispute: 2, agent: 3 });
     const { container } = await renderShell();
     const groups = Array.from(container.querySelectorAll('.tree .tree-group')).map((e) => e.textContent);
     expect(groups).toEqual(['工作台', '记忆管理', '连接', '治理', '智能']);
-    expect(container.querySelectorAll('.tree .tree-row')).toHaveLength(23);
+    expect(container.querySelectorAll('.tree .tree-row')).toHaveLength(24);
 
     // 2026-11-28 用户要求：取消「记忆库」「Agent 接入」后面的数字角标（条数/卡片数不是待办信号）
     await act(async () => { await Promise.resolve(); });

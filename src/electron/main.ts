@@ -130,6 +130,7 @@ import { createMemAgent } from '../core/memagent/agent.ts';
 import { FakeLlmProvider } from '../core/memagent/llm.ts';
 import { runReflectTool } from '../core/memagent/mcpReflectTool.ts';
 import { createReflectIpcHandlers } from './reflectIpc.ts';
+import { createLifecycleIpcHandler } from './lifecycleIpc.ts';
 import { readFile, appendFile, mkdir, writeFile, copyFile, readdir, unlink, stat } from 'node:fs/promises';
 import { join, extname, normalize, sep, basename, dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -2512,7 +2513,9 @@ function registerRecallHardIpc(): void {
     const gate = requireSession(sessionId, IPC.webchatAutoSet);
     if (!gate.ok) return { ok: false, error: gate.error };
     if (!webchatAutoRef) return autoNotReady;
-    const parsed = parseAutoPatch(patch);
+    // 已有自定义站 key 要传进去：否则「新增站点同时勾选它」会被当成不支持的站点拒掉
+    const known = (webchatAutoRef.state().config.customSites ?? []).map((s) => s.key);
+    const parsed = parseAutoPatch(patch, known);
     if (!parsed.ok) return { ok: false, error: parsed.error };
     const next = webchatAutoRef.apply(parsed.patch);
     actionLog('collector', 'webchat-auto:set', { user: gate.ctx.user_id, fields: Object.keys(parsed.patch) });
@@ -2524,7 +2527,7 @@ function registerRecallHardIpc(): void {
     if (!webchatAutoRef) return autoNotReady;
     try {
       const summary = await webchatAutoRef.runNow();
-      return { ok: true, summary, state: webchatAutoRef.state() };
+      return { ok: true, busy: summary.busy === true, summary, state: webchatAutoRef.state() };
     } catch (e) {
       return { ok: false, error: `采集失败：${String((e as Error)?.message ?? e)}` };
     }
@@ -2535,10 +2538,26 @@ function registerRecallHardIpc(): void {
     if (!webchatAutoRef) return autoNotReady;
     try {
       const summary = await webchatAutoRef.sweepNow();
-      return { ok: true, summary, state: webchatAutoRef.state() };
+      return { ok: true, busy: summary.busy === true, summary, state: webchatAutoRef.state() };
     } catch (e) {
       return { ok: false, error: `补齐历史失败：${String((e as Error)?.message ?? e)}` };
     }
+  });
+  handleIpc(IPC.webchatAutoClearIssues, async (_e, sessionId?: string) => {
+    const gate = requireSession(sessionId, IPC.webchatAutoClearIssues);
+    if (!gate.ok) return { ok: false, error: gate.error };
+    if (!webchatAutoRef) return autoNotReady;
+    // 真修复：对异常站点真重采一轮（几十秒），只认新采到的结果；仍失败如实保留。
+    const r = await webchatAutoRef.repairIssues();
+    actionLog('collector', 'webchat-auto:repair-issues-ipc', {
+      user: gate.ctx.user_id, fixed: r.fixed, stillFailed: r.stillFailed, sites: r.sites.join(','),
+      // busy=上一轮还在跑、本次没执行：与「修了但没效果」必须能分开查
+      busy: r.busy === true,
+    });
+    return {
+      ok: true, busy: r.busy === true, error: r.error,
+      fixed: r.fixed, stillFailed: r.stillFailed, sites: r.sites, state: r.state,
+    };
   });
   handleIpc(IPC.webchatAutoLogin, async (_e, site: unknown, sessionId?: string) => {
     const gate = requireSession(sessionId, IPC.webchatAutoLogin);
@@ -3764,6 +3783,14 @@ async function bootstrap(): Promise<void> {
   handleIpc(IPC.reflectRun, (_e, args, sessionId?: unknown) => reflectIpc.run(args, sessionId));
   handleIpc(IPC.reflectFeedback, (_e, input, sessionId?: unknown) => reflectIpc.feedback(input, sessionId));
   handleIpc(IPC.reflectHistory, (_e, input, sessionId?: unknown) => reflectIpc.history(input, sessionId));
+  // 2026-11-30：生命周期执行器页面入口（与 MCP lifecycle_op 同内核；outbox/密钥按 dataLayout 注入）
+  const lifecycleOp = createLifecycleIpcHandler({
+    storage,
+    requireSession,
+    outboxFile: classifiedPath(USER_DATA, 'lifecycle-outbox.jsonl'),
+    approvalKeyFile: classifiedPath(USER_DATA, 'lifecycle-approval.key'),
+  });
+  handleIpc(IPC.lifecycleOp, (_e, args, sessionId?: unknown) => lifecycleOp(args, sessionId));
   // 批次39：写入只落 L0+L1，深层由这条后台队列补炼（存量启动即入队，幂等；引擎没就绪就先排着不判死）
   registerRefineIpc();
   // 2026-11-22 启动提速：存量回填要整表扫 5700+ 条并把队列写回磁盘（实测 217ms，且和首屏 IPC 抢主线程）。
@@ -3793,7 +3820,7 @@ async function bootstrap(): Promise<void> {
     ...tenantTriple, is_admin: true as const, scope_project_ids: ['*'],
   };
 
-  const mcp = runMcpServer({ storage, port: MCP_PORT, token: mcpToken, l0: l0Vault, l0Backup: l0BackupStore, tokenStore, memberStore, account: mcpBootstrapAccount, pending: mcpPendingStore, personal: personalStoreRef ?? undefined, hookStatusFile: classifiedPath(USER_DATA, HOOK_STATUS_FILE), reflectionProvider: () => llmGateway });
+  const mcp = runMcpServer({ storage, port: MCP_PORT, token: mcpToken, l0: l0Vault, l0Backup: l0BackupStore, tokenStore, memberStore, account: mcpBootstrapAccount, pending: mcpPendingStore, personal: personalStoreRef ?? undefined, hookStatusFile: classifiedPath(USER_DATA, HOOK_STATUS_FILE), lifecycleOutboxFile: classifiedPath(USER_DATA, 'lifecycle-outbox.jsonl'), lifecycleApprovalKeyFile: classifiedPath(USER_DATA, 'lifecycle-approval.key'), reflectionProvider: () => llmGateway });
   mcp.ready
     .then((p) => { void mlog('bootstrap:mcp-listening', { port: p }); })
     .catch((e) => { void mlog('bootstrap:mcp-listen-error', String((e as Error)?.message ?? e)); });
@@ -3820,6 +3847,9 @@ async function bootstrap(): Promise<void> {
     roundScopedRecall: process.env.MAM_ROUND_SCOPED_GATE !== '0',
     // 钩子健康度自检：读钩子写的同一份状态文件（recall_hook_status）
     hookStatusFile: classifiedPath(USER_DATA, HOOK_STATUS_FILE),
+    // 2026-11-30：生命周期执行器落盘（outbox 意向队列 + 审批 HMAC 密钥，各自按 dataLayout 归类）
+    lifecycleOutboxFile: classifiedPath(USER_DATA, 'lifecycle-outbox.jsonl'),
+    lifecycleApprovalKeyFile: classifiedPath(USER_DATA, 'lifecycle-approval.key'),
     reflectionProvider: () => llmGateway,
     // 批次41-R：同一条也落 actions.log（批次34 对 llm:* 的同一口径）——日志页读的是 actions.log，
     // 只写 main.log 等于「明细页有没有被点开过」对用户不可见。值只有 ok/miss，无 id、无正文。

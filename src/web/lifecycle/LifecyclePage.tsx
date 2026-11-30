@@ -16,6 +16,7 @@ import { coreListLifecycle, coreLifeOp } from './coreLifecycle.ts';
 import { LIFECYCLE_DEFAULT_PAGE_SIZE, LIFECYCLE_PAGE_SIZES, pagedList } from './lifecycleFilter.ts';
 import { M_DAYS, N_DAYS } from './constants.ts';
 import { useHostTheme } from '../shared/hostTheme.ts';
+import { LifecycleProposalPanel } from './LifecycleProposalPanel.tsx';
 import type { LifeOp, LifecycleRecord, MemoryStatus } from './types.ts';
 import './lifecyclePage.css';
 
@@ -190,6 +191,9 @@ export function LifecyclePage() {
           <span className="p0-tag">休眠 {N_DAYS} 天 · 归档 {M_DAYS} 天</span>
         </span>
       </div>
+
+      {/* ── 生命周期执行器：候选 → 审批 → 生效 → 回滚 + outbox（真 IPC，按钮可点） ── */}
+      <LifecycleProposalPanel />
 
       {/* ── 摘要读数条 ── */}
       <section className="af-panel" data-testid="lifecycle-summary">

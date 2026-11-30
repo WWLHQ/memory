@@ -14,7 +14,11 @@ type SiteResult = {
 };
 type View = {
   ok: boolean; error?: string;
-  config: { enabled: boolean; intervalMinutes: number; perRound: number; sites: string[] };
+  config: {
+    enabled: boolean; intervalMinutes: number; perRound: number; sites: string[];
+    /** 用户自定义站（2026-11-29 加）：卡片要能列出并删除 */
+    customSites?: Array<{ key: string; label: string; entryUrl: string; hosts?: string[]; sidebarSelector?: string }>;
+  };
   running: boolean;
   lastRound: { at: number; trigger: string; results: SiteResult[] } | null;
   nextAt: number | null;
@@ -22,6 +26,11 @@ type View = {
   sites: Array<{ key: string; label: string }>;
   blocked: string;
   relogins?: Record<string, number>;
+  repairProgress?: { done: number; total: number; activeSite: string; status: string } | null;
+  /** 当前任务（种类 + 逐站进度）：按钮文案与进度条只认它 */
+  activity?: { kind: 'round' | 'sweep' | 'repair' | 'login'; startedAt: number; done: number; total: number; site: string | null } | null;
+  /** 上一次一键修复的存档：修复 1 秒结束时靠它留痕 */
+  lastRepair?: { at: number; sites: string[]; fixed: number; stillFailed: number; unadapted: number; durationMs: number } | null;
 };
 
 const SITES = [
@@ -48,10 +57,12 @@ function setHost(opts: {
   set?: (patch: Record<string, unknown>) => Promise<unknown>;
   run?: () => Promise<unknown>;
   sweep?: () => Promise<unknown>;
+  clearIssues?: () => Promise<unknown>;
   login?: (site: string) => Promise<unknown>;
   exportGet?: () => Promise<unknown>;
   exportOpen?: () => Promise<unknown>;
   exportSet?: () => Promise<unknown>;
+  exportSites?: () => Promise<unknown>;
 } = {}) {
   (window as unknown as { __ELECTRON__: boolean }).__ELECTRON__ = true;
   (window as unknown as { api: unknown }).api = {
@@ -62,12 +73,14 @@ function setHost(opts: {
       })),
       run: opts.run ?? (async () => ({ ok: true, state: base() })),
       sweep: opts.sweep ?? (async () => ({ ok: true, state: base() })),
+      clearIssues: opts.clearIssues ?? (async () => ({ ok: true, fixed: 0, stillFailed: 0, sites: [], state: base() })),
       login: opts.login ?? (async () => ({ ok: true })),
     },
     chatExports: {
       get: opts.exportGet ?? (async () => ({ ok: true, dir: TEST_DIR })),
       open: opts.exportOpen ?? (async () => ({ ok: true, path: TEST_DIR })),
       set: opts.exportSet ?? (async () => ({ ok: true, dir: TEST_DIR })),
+      sites: opts.exportSites ?? (async () => ({ ok: true, sites: [], total: 0 })),
     },
   };
 }
@@ -182,12 +195,68 @@ describe('WebchatAutoCard · 只发改动字段', () => {
 });
 
 describe('WebchatAutoCard · 采集进行中', () => {
-  test('主进程说在跑 → 按钮禁用并显示「正在采集」', async () => {
+  test('主进程说在跑但没给任务种类 → 按钮禁用、状态写「进行中」（不自称是采集）', async () => {
     setHost({ state: async () => base({ running: true }) });
     render(<WebchatAutoCard />);
     await waitFor(() => expect(screen.getByTestId('wa-run-btn')).toBeTruthy());
     expect((screen.getByTestId('wa-run-btn') as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByTestId('wa-run-st').textContent).toContain('正在采集');
+    // 旧包没有 activity：只能说「进行中」，绝不能替主进程编一个任务名
+    expect(screen.getByTestId('wa-run-st').textContent).toContain('进行中');
+    // 三个按钮里一个有进行中文案的都没有：不知道在跑什么就别乱改文案
+    expect(screen.getByTestId('wa-run-btn').textContent).toBe('立即采一轮');
+    expect(screen.getByTestId('wa-sweep-btn').textContent).toBe('补齐历史会话');
+    expect(screen.getByTestId('wa-clear-issues-btn').textContent).toBe('一键修复异常');
+  });
+
+  test('任务种类决定文案：activity=round 只有「立即采一轮」变进行中，补齐历史/修复保持原名', async () => {
+    setHost({
+      state: async () => base({
+        running: true,
+        activity: { kind: 'round', startedAt: Date.now() - 5_000, done: 1, total: 3, site: 'kimi' },
+      }),
+    });
+    render(<WebchatAutoCard />);
+    await waitFor(() => expect(screen.getByTestId('wa-run-btn')).toBeTruthy());
+    expect(screen.getByTestId('wa-run-btn').textContent).toContain('采集中');
+    // 2026-11-29 用户原话「点一键修复后立即采集一轮和补齐历史会话全部执行」：
+    // 旧实现三个按钮共用一个 running，会同时冒出「正在采集…」「正在同步…」。
+    expect(screen.getByTestId('wa-sweep-btn').textContent).toBe('补齐历史会话');
+    expect(screen.getByTestId('wa-clear-issues-btn').textContent).toBe('一键修复异常');
+    expect(screen.getByTestId('wa-run-st').textContent).toContain('采集中');
+    // 进度行：第几站 + 站名 + 已用时
+    expect(screen.getByTestId('wa-activity-text').textContent).toContain('第 2/3 站');
+    expect(screen.getByTestId('wa-activity-text').textContent).toContain('Kimi');
+    expect(screen.getByTestId('wa-activity-text').textContent).toContain('已');
+  });
+
+  test('补齐历史进行中：只有「补齐历史会话」变「同步中」，采集按钮不变', async () => {
+    setHost({
+      state: async () => base({
+        running: true,
+        activity: { kind: 'sweep', startedAt: Date.now(), done: 0, total: 2, site: 'deepseek' },
+      }),
+    });
+    render(<WebchatAutoCard />);
+    await waitFor(() => expect(screen.getByTestId('wa-sweep-btn')).toBeTruthy());
+    expect(screen.getByTestId('wa-sweep-btn').textContent).toContain('同步中');
+    expect(screen.getByTestId('wa-run-btn').textContent).toBe('立即采一轮');
+  });
+
+  test('上一次修复的结果常驻可查：即使只跑了 1 秒也要留下「检查几站/修好几站/用了多久」', async () => {
+    setHost({
+      state: async () => base({
+        lastRepair: { at: Date.now(), sites: ['kimi', 'deepseek'], fixed: 1, stillFailed: 1, unadapted: 1, durationMs: 1_200 },
+      }),
+    });
+    render(<WebchatAutoCard />);
+    await waitFor(() => expect(screen.getByTestId('wa-last-repair')).toBeTruthy());
+    const txt = screen.getByTestId('wa-last-repair').textContent ?? '';
+    expect(txt).toContain('检查 2 站');
+    expect(txt).toContain('修好 1');
+    expect(txt).toContain('仍异常 1');
+    expect(txt).toContain('用时 2 秒'); // ceil(1.2s)：不谎报 1 秒
+    // 未适配站重采修不好，必须单独说清，否则会被当成「修复无效」
+    expect(txt).toContain('还没适配');
   });
 
   test('点「立即采一轮」：回执的 state 覆盖页面（不靠前端自己猜结果）', async () => {
@@ -227,7 +296,7 @@ describe('WebchatAutoCard · 登录失效', () => {
     });
     render(<WebchatAutoCard />);
     await waitFor(() => expect(screen.getByTestId('wa-need-relogin')).toBeTruthy());
-    expect(screen.getByTestId('wa-need-relogin').textContent).toContain('登录已失效');
+    expect(screen.getByTestId('wa-need-relogin').textContent).toContain('需重新登录 1 站');
 
     await userEvent.click(screen.getByTestId('wa-relogin-btn'));
 
@@ -299,14 +368,42 @@ describe('WebchatAutoCard · 本轮结果表', () => {
     expect(ds[0].textContent).toBe('DeepSeek');
     expect(ds[1].textContent).toBe('已导出');
     expect(ds[2].textContent).toBe('5');
-    expect(ds[3].textContent).toBe('0');
-    expect(ds[4].textContent).toBe('2');
-    expect(ds[5].textContent).toBe('0');
-    expect(ds[6].textContent).toBe('无异常');
+    // 累计已导出读不到（此例没 mock sites）时写人话，不拿 0 冒充「没采过」
+    expect(ds[3].textContent).toBe('暂无记录');
+    expect(ds[4].textContent).toBe('0');
+    expect(ds[5].textContent).toBe('2');
+    expect(ds[6].textContent).toBe('0');
+    expect(ds[7].textContent).toBe('无异常');
 
     const km = screen.getByTestId('wa-row-kimi');
     expect(km.textContent).toContain('页面结构变了');
     expect(km.textContent).toContain('一条正文都没抽到');
+
+    // 列名按真值：旧「已采」是去重跳过数，会被误读成累计入库；「失败」是会话级抽取失败，
+    // 与摘要里的「失败 N 站」站点级不是一回事（2026-11-29 用户指出数值对不上）。
+    const heads = Array.from(screen.getByTestId('wa-results').querySelectorAll('th')).map((h) => h.textContent);
+    expect(heads).toEqual(['站点', '结果', '发现', '已导出', '本轮跳过', '新增入库', '抽取失败', '说明']);
+  });
+
+  test('「已导出」列来自导出目录累计真账本，与本轮 exported 分开', async () => {
+    setHost({
+      state: async () => base({
+        lastRound: {
+          at: Date.now(), trigger: 'timer',
+          results: [
+            { site: 'deepseek', status: 'no_new', scanned: 30, exported: 0, skipped: 30 },
+            { site: 'kimi', status: 'exported', scanned: 4, exported: 2 },
+          ],
+        },
+      }),
+      exportSites: async () => ({ ok: true, sites: [{ site: 'deepseek', count: 135 }, { site: 'kimi', count: 7 }], total: 142 }),
+    });
+    render(<WebchatAutoCard />);
+    await waitFor(() => expect(screen.getByTestId('wa-exported-total-deepseek').textContent).toBe('135'));
+    expect(screen.getByTestId('wa-exported-total-kimi').textContent).toBe('7');
+    // 本轮 exported 仍是独立列：deepseek 本轮 0、kimi 本轮 2，不能被累计数盖掉
+    expect(screen.getByTestId('wa-row-deepseek').querySelectorAll('td')[5].textContent).toBe('0');
+    expect(screen.getByTestId('wa-row-kimi').querySelectorAll('td')[5].textContent).toBe('2');
   });
 
   test('没有上一轮结果时不渲染空表', async () => {
@@ -317,45 +414,87 @@ describe('WebchatAutoCard · 本轮结果表', () => {
   });
 });
 
-describe('WebchatAutoCard · 失败原因与处理办法', () => {
-  test('失败 2 站：逐站给出中文状态 / 主进程原因 / 下一步，按钮能重试与重登', async () => {
-    const failedView = base({
-      lastRound: {
-        at: Date.now(), trigger: 'timer',
-        results: [
-          { site: 'deepseek', status: 'dom_changed', scanned: 3, exported: 0, reason: '识别到 3 条会话但一条正文都没抽到' },
-          { site: 'kimi', status: 'error', scanned: 0, exported: 0, reason: '本机接收端未就绪' },
-        ],
-      },
-    });
-    const run = vi.fn(async () => ({ ok: true, state: failedView }));
-    const login = vi.fn(async (site: string) => ({ ok: true, echo: site }));
-    setHost({
-      state: async () => failedView,
-      run, login,
-    });
+describe('WebchatAutoCard · 一键修复异常', () => {
+  const failedView = base({
+    lastRound: {
+      at: Date.now(), trigger: 'timer',
+      results: [
+        { site: 'deepseek', status: 'dom_changed', scanned: 3, exported: 0, reason: '识别到 3 条会话但一条正文都没抽到' },
+        { site: 'kimi', status: 'error', scanned: 0, exported: 0, reason: '本机接收端未就绪' },
+        { site: 'yiyan', status: 'need_relogin', scanned: 0, exported: 0, reason: '当前是登录页' },
+      ],
+    },
+  });
+
+  test('失败 + 需登录：一点清全部，无确认弹窗，回执 state 立即接管页面', async () => {
+    const confirm = vi.spyOn(window, 'confirm');
+    const clear = vi.fn(async () => ({
+      ok: true, fixed: 3, stillFailed: 0, sites: ['deepseek', 'kimi', 'yiyan'], state: base({ lastRound: null }),
+    }));
+    setHost({ state: async () => failedView, clearIssues: clear });
     render(<WebchatAutoCard />);
     await waitFor(() => expect(screen.getByTestId('wa-failure-guide')).toBeTruthy());
     expect(screen.getByTestId('wa-failure-guide').textContent).toContain('失败 2 站');
-    const ds = screen.getByTestId('wa-failure-deepseek').textContent ?? '';
-    expect(ds).toContain('页面结构变了');
-    expect(ds).toContain('一条正文都没抽到');
-    expect(ds).toContain('重新登录');
-    const km = screen.getByTestId('wa-failure-kimi').textContent ?? '';
-    expect(km).toContain('失败');
-    expect(km).toContain('接收端未就绪');
-    expect(km).toContain('确认桌面端仍在运行');
+    expect(screen.queryByTestId('wa-need-relogin')).toBeTruthy();
 
-    await userEvent.click(screen.getByTestId('wa-failure-retry'));
-    await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
-    await userEvent.click(screen.getByTestId('wa-failure-login'));
-    await waitFor(() => expect(login).toHaveBeenCalledTimes(1));
-    expect(login.mock.calls[0][0]).toBe('deepseek');
+    await userEvent.click(screen.getByTestId('wa-clear-issues-btn'));
+
+    await waitFor(() => expect(clear).toHaveBeenCalledTimes(1));
+    expect(confirm).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByTestId('wa-failure-guide')).toBeNull());
+    expect(screen.queryByTestId('wa-need-relogin')).toBeNull();
   });
 
-  test('真实失败原因给出针对性步骤：页面没切换 / WebFrame 提前销毁', async () => {
+  test('修复挂起时只有「一键修复异常」显示逐站进度，且带第几站与站名', async () => {
+    let release: ((v: unknown) => void) | undefined;
+    const pending = new Promise<unknown>((r) => { release = r; });
+    // state 首读=失败快照；点修复后主进程内存进度更新为 2/3，轮询应读到并显示
+    let reads = 0;
+    setHost({
+      state: async () => {
+        reads += 1;
+        if (reads <= 1) return failedView;
+        return base({
+          sites: [...SITES, { key: 'yiyan', label: '文心一言' }],
+          lastRound: failedView.lastRound,
+          repairProgress: { done: 2, total: 3, activeSite: 'yiyan', status: '采集中' },
+        });
+      },
+      clearIssues: async () => pending,
+    });
+    render(<WebchatAutoCard />);
+    await waitFor(() => expect(screen.getByTestId('wa-clear-issues-btn')).toBeTruthy());
+    await userEvent.click(screen.getByTestId('wa-clear-issues-btn'));
+    // done=2 表示已完成 2 站，正在处理第 3 站：文案写「3/3」，不是容易被读成「还剩 1 站」的「2/3」
+    await waitFor(() => expect(screen.getByTestId('wa-clear-issues-btn').textContent).toContain('修复中 3/3'));
+    expect(screen.getByTestId('wa-clear-issues-btn').textContent).toContain('文心一言');
+    // 旧实现的坑：三个按钮共用一个 running → 修复时同时出现「正在采集…」「正在同步…」
+    expect(screen.getByTestId('wa-run-btn').textContent).toBe('立即采一轮');
+    expect(screen.getByTestId('wa-sweep-btn').textContent).toBe('补齐历史会话');
+    release?.({ ok: true, fixed: 0, stillFailed: 0, sites: [], state: base() });
+  });
+
+  test('修复被拒（上一轮还在跑）→ 明确提示本次没执行，不静默当成功', async () => {
+    setHost({
+      state: async () => base(),
+      clearIssues: async () => ({
+        ok: true, busy: true, fixed: 0, stillFailed: 2, sites: ['kimi'],
+        error: '正在采集中 1/2 ·Kimi，这轮跑完再修复异常（本次没有执行修复）',
+        state: base(),
+      }),
+    });
+    render(<WebchatAutoCard />);
+    await waitFor(() => expect(screen.getByTestId('wa-clear-issues-btn')).toBeTruthy());
+    await userEvent.click(screen.getByTestId('wa-clear-issues-btn'));
+    // 旧实现这条路径静默返回 fixed:0：用户只看到按钮闪一下恢复，什么都没有
+    await waitFor(() => expect(screen.getByTestId('wa-note')).toBeTruthy());
+    expect(screen.getByTestId('wa-note').textContent).toContain('没有执行修复');
+  });
+
+  test('失败指引只列站点与按钮，不再铺主进程原因和处理步骤', async () => {
     setHost({
       state: async () => base({
+        sites: [...SITES, { key: 'qianwen', label: '千帆' }, { key: 'yiyan', label: '文心一言' }],
         lastRound: {
           at: Date.now(), trigger: 'timer',
           results: [
@@ -367,17 +506,35 @@ describe('WebchatAutoCard · 失败原因与处理办法', () => {
     });
     render(<WebchatAutoCard />);
     await waitFor(() => expect(screen.getByTestId('wa-failure-guide')).toBeTruthy());
-    expect(screen.getByTestId('wa-failure-qianwen').textContent).toContain('地址都没变');
-    expect(screen.getByTestId('wa-failure-qianwen').textContent).toContain('取消勾选');
-    expect(screen.getByTestId('wa-failure-yiyan').textContent).toContain('WebFrame');
-    expect(screen.getByTestId('wa-failure-yiyan').textContent).toContain('脚本执行前被关闭');
+    const guide = screen.getByTestId('wa-failure-guide').textContent ?? '';
+    expect(guide).toContain('千帆');
+    expect(guide).toContain('一键修复异常');
+    expect(guide).not.toContain('地址都没变');
+    expect(guide).not.toContain('WebFrame');
+    expect(guide).not.toContain('取消勾选');
+    expect(guide).not.toContain('脚本执行前被关闭');
   });
 
-  test('没有失败站时不渲染失败指引（不许常驻吓人）', async () => {
+  test('清理失败：如实报错，旧异常不消失（不假装已处理）', async () => {
+    setHost({
+      state: async () => failedView,
+      clearIssues: async () => ({ ok: false, error: '写盘失败：EACCES' }),
+    });
+    render(<WebchatAutoCard />);
+    await waitFor(() => expect(screen.getByTestId('wa-clear-issues-btn')).toBeTruthy());
+
+    await userEvent.click(screen.getByTestId('wa-clear-issues-btn'));
+
+    await waitFor(() => expect(screen.getByTestId('webchat-auto-err').textContent).toContain('EACCES'));
+    expect(screen.getByTestId('wa-failure-guide')).toBeTruthy();
+  });
+
+  test('没有失败站时失败指引不常驻（清理按钮本身仍在，供下一轮异常直接处理）', async () => {
     setHost({ state: async () => base({ lastRound: { at: Date.now(), trigger: 'timer', results: [{ site: 'deepseek', status: 'no_new', scanned: 3, exported: 0 }] } }) });
     render(<WebchatAutoCard />);
     await waitFor(() => expect(screen.getByTestId('wa-run-btn')).toBeTruthy());
     expect(screen.queryByTestId('wa-failure-guide')).toBeNull();
+    expect(screen.getByTestId('wa-clear-issues-btn')).toBeTruthy();
   });
 });
 
@@ -576,5 +733,73 @@ describe('WebchatAutoCard · 每轮导出条数', () => {
 
     await waitFor(() => expect(applied).toEqual({ perRound: 10 }));
     await waitFor(() => expect(screen.getByTestId('wa-per-round-st').textContent).toContain('10 条'));
+  });
+});
+
+// ── 自定义站点：用户要能自己加站 / 删站（2026-11-29 用户要求）──────────────────
+describe('WebchatAutoCard · 自定义站点', () => {
+  test('填名称+入口地址点添加 → 提交 customSites，新站自动勾选', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const set = vi.fn(async (patch: Record<string, unknown>) => {
+      calls.push(patch);
+      if (patch.customSites) {
+        return base({ config: {
+          enabled: true, intervalMinutes: 60, perRound: 3, sites: ['deepseek'],
+          customSites: [{ key: 'custom-chat-example-com', label: '某AI', entryUrl: 'https://chat.example.com/', hosts: ['chat.example.com'] }],
+        } });
+      }
+      return base({ config: { enabled: true, intervalMinutes: 60, perRound: 3, sites: ['deepseek', 'custom-chat-example-com'] } });
+    });
+    setHost({ set });
+    render(<WebchatAutoCard />);
+    await waitFor(() => expect(screen.getByTestId('wa-custom-add')).toBeTruthy());
+
+    await userEvent.type(screen.getByTestId('wa-custom-label'), '某AI');
+    await userEvent.type(screen.getByTestId('wa-custom-url'), 'https://chat.example.com/');
+    await userEvent.type(screen.getByTestId('wa-custom-sidebar'), '.chat-item');
+    await userEvent.click(screen.getByTestId('wa-custom-add'));
+
+    await waitFor(() => expect(calls.length).toBeGreaterThan(0));
+    const first = calls[0].customSites as Array<Record<string, unknown>>;
+    expect(first[0].label).toBe('某AI');
+    expect(first[0].entryUrl).toBe('https://chat.example.com/');
+    expect(first[0].sidebarSelector).toBe('.chat-item');
+    // 第二次调用把新站勾上
+    await waitFor(() => expect(calls.some((c) => Array.isArray(c.sites) && (c.sites as string[]).includes('custom-chat-example-com'))).toBe(true));
+  });
+
+  test('入口地址不合法 → 不提交，只在本区块报错（不污染整页错误条）', async () => {
+    const set = vi.fn(async () => base());
+    setHost({ set });
+    render(<WebchatAutoCard />);
+    await waitFor(() => expect(screen.getByTestId('wa-custom-add')).toBeTruthy());
+    await userEvent.type(screen.getByTestId('wa-custom-label'), '某AI');
+    await userEvent.type(screen.getByTestId('wa-custom-url'), 'example.com');
+    await userEvent.click(screen.getByTestId('wa-custom-add'));
+    expect(screen.getByTestId('wa-custom-err').textContent).toContain('https://');
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  test('自定义站有删除按钮：点了连同勾选一起摘掉', async () => {
+    // 形参显式声明：否则 mock.calls 的元组是 []，取 [0][0] 会被 TS 判成越界
+    const set = vi.fn(async (_patch: Record<string, unknown>) => base({ config: { enabled: true, intervalMinutes: 60, perRound: 3, sites: ['deepseek'] } }));
+    setHost({
+      set,
+      state: async () => base({
+        config: {
+          enabled: true, intervalMinutes: 60, perRound: 3, sites: ['deepseek', 'custom-x'],
+          customSites: [{ key: 'custom-x', label: '示例站', entryUrl: 'https://chat.example.com/', hosts: ['chat.example.com'] }],
+        },
+        // 主进程的 state.sites = 内置 + 自定义；删除按钮只在自定义站上出现
+        sites: [...SITES, { key: 'custom-x', label: '示例站' }],
+      }),
+    });
+    render(<WebchatAutoCard />);
+    await waitFor(() => expect(screen.getByTestId('wa-site-del-custom-x')).toBeTruthy());
+    await userEvent.click(screen.getByTestId('wa-site-del-custom-x'));
+    await waitFor(() => expect(set).toHaveBeenCalled());
+    const patch = set.mock.calls[0][0] as Record<string, unknown>;
+    expect(patch.customSites).toEqual([]);
+    expect(patch.sites).toEqual(['deepseek']);
   });
 });

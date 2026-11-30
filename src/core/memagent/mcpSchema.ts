@@ -100,7 +100,8 @@ export const MCP_INSTRUCTIONS = `你是接入了 MultiAgent Memory 的 Agent。�
 8. 遗忘可观测性：用户觉得「记忆变少了 / 状态变了」时用 gc_report 查本次遗忘周期会降档多少条。dry_run 缺省 true，只演算不改库不写审计；只有用户明确要求执行遗忘周期时才显式传 dry_run=false。报告是分层真实统计：衰减段保留 decayed/merged/conflicts_resolved，摘要合并段给出 freshness_updated/scanned/migrated/summaries_created/summaries_filtered/merged_originals/compressed，全部来自真实事件、note 说明各段口径；不得据此推断或编造任何数字，本入口未注入向量后端故 compressed 恒为 0。若用户明确要求处理已排队冲突，必须同时给 resolve_conflicts=true 与合法 verdict（auto_override/user_confirm/merge/hold）才落定；只给其中一个会被明确拒绝，绝不自动覆盖旧记忆；conflicts_resolved 只数真实落定，dry_run 或 user_confirm/hold 时为 0。
 9. 管理工具（D6，管理员专属）：create_project 登记受管项目（kind=shared/user/archive/general，命名规则见工具描述）与 mint_token 签发受限令牌（scope_project_ids/is_admin/过期）都仅限管理员令牌调用，非管理员会被明确拒绝——被拒时如实转告用户，不要重试或伪装成功。mint_token 返回的明文令牌只在结果里出现一次：必须原样、完整地转交给用户（建议用户写入客户端配置文件），绝不写入记忆库、日志或二次回显之外的地方；丢失后只能重新 mint，无法找回。
 10. 钩子健康度自检（recall_hook_status，第 14 个工具）：强制召回钩子跑在**宿主侧**、不在本服务进程内，失败时只写本机状态文件——Agent 侧原本完全看不见，这正是本项目历史上「钩子静默失效多日」的成因。出现以下情况必须调用它：① 用户问「记忆库是否正常 / 召回可不可信 / 今天怎么没读到记忆」；② 本轮召回结果可疑（命中 0 条但你确信库里有相关内容）、或召回工具报错；③ 你要在回答里断言「记忆库没有相关内容」之前。它返回最近一次执行结果（ok / empty / failed + 中文原因 + 时间 + 注入条数）、距今多久，以及最关键的「从未执行过」（状态文件不存在 = 钩子没装、安装路径写错、或从未触发）。**verdict 为 failed / never_ran / stale 时，必须在回答里如实写明「本轮强制召回未生效，我已回退现查」并给出原因，不得静默跳过、不得假装检索过**；verdict 为 ok / empty 时不要额外打扰用户。务必区分两件事：**「记忆库没命中」≠「钩子没生效」**——前者是真没有相关记忆，后者是根本没检索，混为一谈等于用「库里没有」掩盖「没查」。
-11. 自进化与画像（growth_evolve，批次 B/C/D）：用户问「进化/权重/评估怎么样」→ action=status（只读）；评估产了建议且用户明确说「采纳」→ action=adopt（重过护栏后写 growth:v1，护栏不过会被明确拒绝，如实转告不要重试）；用户问「我常用什么场景/画像」→ action=profile（只读派生，可删，只提示不改配置）；用户明确要启用/停用「连续 reject 降档」→ action=policy（enabled 必填，全局真源与参数页同源）。富媒体宿主的卡片 summary 已带「进化」行（模式/最近评估/近期降档数），回答时可直接引用，不要重算数字；adopt/policy 是写操作，必须用户明确表态才调，不要替用户决定。`;
+11. 自进化与画像（growth_evolve，批次 B/C/D）：用户问「进化/权重/评估怎么样」→ action=status（只读）；评估产了建议且用户明确说「采纳」→ action=adopt（重过护栏后写 growth:v1，护栏不过会被明确拒绝，如实转告不要重试）；用户问「我常用什么场景/画像」→ action=profile（只读派生，可删，只提示不改配置）；用户明确要启用/停用「连续 reject 降档」→ action=policy（enabled 必填，全局真源与参数页同源）。富媒体宿主的卡片 summary 已带「进化」行（模式/最近评估/近期降档数），回答时可直接引用，不要重算数字；adopt/policy 是写操作，必须用户明确表态才调，不要替用户决定。
+12. 生命周期执行（lifecycle_op，第 16 个工具）：用户问「哪些记忆该降权 / 该归档」→ action=plan（只演算零写入，返回候选与 blocked 名单；显式 reject ≥2 次不同召回才成候选）；用户明确要求执行某条候选 → 先 action=approve(proposal_id) 拿 approval，再把 approval 原样回传给 action=apply(proposal_id, approval)。approve/apply 仅管理员令牌可用；未装配密钥时 signature_status=unsigned_no_key，不得说成「已签名」；apply 返回 blocked/conflict 或提案失效时必须如实说明原因（locked/pinned、目标版本已变、验签失败），不得声称已生效。action=outbox 只读查未完成队列。`;
 
 /** 标准 MCP 工具定义（tools/list 返回；顺序即客户端展示顺序） */
 export const MCP_TOOLS = [
@@ -322,6 +323,30 @@ export const MCP_TOOLS = [
         expires_at: { type: 'number', description: '过期时间毫秒时间戳（可选，缺省永不过期；须晚于当前时间）' },
       },
       required: ['user_id', 'scope_project_ids'],
+    },
+  },
+  {
+    name: 'lifecycle_op',
+    description: '生命周期执行器（R9/R10）。action=plan 只演算候选（零写入）；action=approve 对当前账本重新推导的提案签名并返回 approval（管理员专属，不落盘、不改记忆）；action=apply 必须原样回传 approve 的 approval（proposal_hash + signature），载荷被改/签名不符/非管理员一律 blocked，执行前后走 outbox（pending → 终态，可回溯）；action=outbox 只读汇总与未完成条目。显式 reject ≥2 次不同召回才会产生候选；locked/pinned 只登记为 blocked 候选。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['plan', 'approve', 'apply', 'outbox'], description: 'plan=只读演算 / approve=产出签名审批 / apply=执行 / outbox=只读队列状态' },
+        project_id: { type: 'string', description: '项目范围（plan 可按项目过滤；approve/apply 用于定位提案，缺省全库）' },
+        proposal_id: { type: 'string', description: 'approve/apply 必填：来自 action=plan 的 proposal_id（提案会重新推导，版本已变则失效）' },
+        approval: {
+          type: 'object',
+          description: 'apply 必填：由 action=approve 原样返回的 approval 对象（subject/approved_at/proposal_hash/signature）',
+          properties: {
+            subject: { type: 'string' },
+            approved_at: { type: 'number' },
+            proposal_hash: { type: 'string' },
+            signature: { type: 'string' },
+          },
+          required: ['subject', 'approved_at', 'proposal_hash'],
+        },
+      },
+      required: ['action'],
     },
   },
 ] as const;

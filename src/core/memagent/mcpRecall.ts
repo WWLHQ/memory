@@ -172,6 +172,9 @@ export interface RecallToolDetailOpts {
    *  与白名单**并列**而非替代——声明了就发折叠档（新客户端不必等我们去实测），
    *  没声明仍按白名单 + fail-safe；TCP 8202 无 HTTP 头，恒 false。 */
   renderFold?: boolean;
+  /** 2026-11-29：`X-Memagent-Render: fold-flat` 声明的「只能折叠一层」客户端（SCNet 实测会把嵌套
+   *  `<details>` 提为同级行）——仍发气泡档，但四段改为卡内小节、不嵌套。未声明时逐字不变。 */
+  renderFoldFlat?: boolean;
 }
 
 export interface RecallToolOutput {
@@ -259,7 +262,10 @@ export async function runRecallTool(
     markdown = buildRecallMarkdown(recall, hint, price, { htmlDetails: true });
   } else if (mode === 'bubble-details') {
     // Qoder 系与显式声明 X-Memagent-Render: fold 的客户端拿真 <details> 气泡，默认收起。
-    markdown = buildRecallBubbleMarkdown(recall, hint, price);
+    // fold-flat 声明者（只能折叠一层：SCNet）四段不嵌套，全部留在同一张卡内。
+    markdown = buildRecallBubbleMarkdown(recall, hint, price, {
+      flatSections: detail?.renderFoldFlat === true,
+    });
   } else if (mode === 'markdown-full') {
     markdown = buildRecallMarkdown(recall, hint, price, { htmlDetails: false });
   } else if (detail) {

@@ -42,6 +42,25 @@ export const AUTO_SWEEP_MAX_BATCHES = 10;
 export const AUTO_MIN_PER_ROUND = 1;
 export const AUTO_MAX_PER_ROUND = 50;
 
+/**
+ * 用户自定义站点（设置页「新增站点」填的那份）。
+ * 为什么必须带选择器：内置站靠实测 DOM 适配，用户加的新站我们没有任何结构证据，
+ * 只给个网址就"自动识别"等于让通用启发式去瞎点（Kimi 就是这样点进 /sheets 的）。
+ * 所以新增一个站至少要交两样：会话行选择器 + 入口地址；正文选择器可选（走通用兜底）。
+ */
+export interface CustomSiteDef {
+  /** 稳定 key（小写字母/数字/中划线），落 state、导出目录、日志都用它 */
+  key: string;
+  label: string;
+  entryUrl: string;
+  /** 域名白名单（core.js 用它判断当前页属于哪个站）；缺省从 entryUrl 取 host */
+  hosts: string[];
+  /** 会话行选择器：点它必须能切到会话（这是能不能采到的分水岭） */
+  sidebarSelector?: string;
+  userSelector?: string;
+  assistantSelector?: string;
+}
+
 export interface WebchatAutoConfig {
   /** 总开关（关掉 = 定时器不跑，手动「立即采一轮」仍可用） */
   enabled: boolean;
@@ -50,6 +69,8 @@ export interface WebchatAutoConfig {
   perRound: number;
   /** 启用的站点 key（本期默认只有 deepseek） */
   sites: string[];
+  /** 用户自定义站点定义；内置 7 站不在这里 */
+  customSites: CustomSiteDef[];
 }
 
 export const DEFAULT_AUTO_CONFIG: WebchatAutoConfig = {
@@ -57,9 +78,54 @@ export const DEFAULT_AUTO_CONFIG: WebchatAutoConfig = {
   intervalMinutes: AUTO_DEFAULT_INTERVAL,
   perRound: AUTO_MAX_CHATS_PER_ROUND,
   sites: ['deepseek'],
+  customSites: [],
 };
 
 const SITE_KEYS = WEBCHAT_SITES.map((s) => s.key);
+const CUSTOM_KEY_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+/** 自定义站 key 必须带前缀：内置站以后新增同名 key 时不会互撞 */
+const CUSTOM_KEY_PREFIX = 'custom-';
+
+/** 入库前把一条自定义站点拍平：key 规整、入口必须是 http(s)、hosts 缺省从 URL 取 */
+export function normalizeCustomSite(raw: unknown): CustomSiteDef | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const label = typeof o.label === 'string' ? o.label.trim().slice(0, 24) : '';
+  const entryUrl = typeof o.entryUrl === 'string' ? o.entryUrl.trim() : '';
+  let host = '';
+  try {
+    const u = new URL(entryUrl);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    host = u.hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  if (!label || !host) return null;
+  let key = typeof o.key === 'string' ? o.key.trim().toLowerCase() : '';
+  if (!CUSTOM_KEY_RE.test(key)) {
+    // 用户没填 key 或格式不合规：用域名派生一个稳定 key（同域重加会命中同一条）
+    key = CUSTOM_KEY_PREFIX + host.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24);
+  }
+  if (SITE_KEYS.includes(key)) return null; // 不允许覆盖内置站
+  const hosts = Array.isArray(o.hosts)
+    ? [...new Set(o.hosts.filter((h): h is string => typeof h === 'string' && !!h.trim()).map((h) => h.trim().toLowerCase()))]
+    : [];
+  if (!hosts.includes(host)) hosts.unshift(host);
+  const sel = (v: unknown): string | undefined => {
+    if (typeof v !== 'string') return undefined;
+    const s = v.trim();
+    return s ? s.slice(0, 200) : undefined;
+  };
+  return {
+    key,
+    label,
+    entryUrl,
+    hosts,
+    sidebarSelector: sel(o.sidebarSelector),
+    userSelector: sel(o.userSelector),
+    assistantSelector: sel(o.assistantSelector),
+  };
+}
 
 /**
  * 各站点入口页（无头窗口第一站）。
@@ -71,9 +137,13 @@ const SITE_KEYS = WEBCHAT_SITES.map((s) => s.key);
 export const SITE_ENTRY_URL: Record<string, string> = {
   deepseek: 'https://chat.deepseek.com/',
   doubao: 'https://www.doubao.com/',
-  yiyan: 'https://yiyan.baidu.com/',
+  // 2026-11-29：yiyan.baidu.com 已 302 到 wenxin.baidu.com，旧入口会让隐藏窗在导航中销毁 WebFrame
+  // （lastRound 里 yiyan 连续报「页面执行失败：WebFrame was removed」）。直接用新域名作第一站。
+  yiyan: 'https://wenxin.baidu.com/',
   qianwen: 'https://www.qianwen.com/',
-  kimi: 'https://www.kimi.ai/',
+  // 2026-11-29：用户在中国大陆，登录的是 kimi.com（+86 手机/微信），kimi.ai 是国际版、账号不通用。
+  // 入口改中国版；国际版仍保留在 core.js hosts 里兼容已有国际版登录态。
+  kimi: 'https://www.kimi.com/',
   chatglm: 'https://chatglm.cn/',
   mimo: 'https://aistudio.xiaomimimo.com/',
 };
@@ -90,20 +160,57 @@ export function normalizeAutoConfig(raw: unknown): WebchatAutoConfig {
     ? Math.round(src.perRound)
     : DEFAULT_AUTO_CONFIG.perRound;
   const perRound = Math.min(AUTO_MAX_PER_ROUND, Math.max(AUTO_MIN_PER_ROUND, rawPerRound));
+  const customSites: CustomSiteDef[] = [];
+  if (Array.isArray(src.customSites)) {
+    for (const item of src.customSites) {
+      const def = normalizeCustomSite(item);
+      if (!def) continue;
+      if (customSites.some((s) => s.key === def.key)) continue;
+      customSites.push(def);
+    }
+  }
+  const knownKeys = new Set([...SITE_KEYS, ...customSites.map((s) => s.key)]);
   const sites = Array.isArray(src.sites)
-    ? [...new Set(src.sites.filter((k): k is string => typeof k === 'string' && SITE_KEYS.includes(k)))]
+    ? [...new Set(src.sites.filter((k): k is string => typeof k === 'string' && knownKeys.has(k)))]
     : [...DEFAULT_AUTO_CONFIG.sites];
-  return { enabled, intervalMinutes, perRound, sites };
+  return { enabled, intervalMinutes, perRound, sites, customSites };
+}
+
+/** 站点入口地址：内置查表，自定义站查用户填的 entryUrl（查不到返回 null，不猜） */
+export function entryUrlFor(site: string, cfg?: WebchatAutoConfig | null): string | null {
+  const builtin = SITE_ENTRY_URL[site];
+  if (builtin) return builtin;
+  const def = (cfg?.customSites ?? []).find((s) => s.key === site);
+  return def ? def.entryUrl : null;
 }
 
 export type AutoPatch = Partial<WebchatAutoConfig>;
 
-export function parseAutoPatch(raw: unknown): { ok: true; patch: AutoPatch } | { ok: false; error: string } {
+/**
+ * 校验 UI 提交的改动。
+ * `knownSiteKeys` 让调用方把「当前已有的自定义站 key」带进来——否则用户新加一个站
+ * 再勾选它会因为不在内置白名单里被拒（加站与勾选往往在同一次提交里）。
+ */
+export function parseAutoPatch(
+  raw: unknown,
+  knownSiteKeys: string[] = [],
+): { ok: true; patch: AutoPatch } | { ok: false; error: string } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { ok: false, error: '参数格式不对：需要 { enabled?, intervalMinutes?, perRound?, sites? }' };
+    return { ok: false, error: '参数格式不对：需要 { enabled?, intervalMinutes?, perRound?, sites?, customSites? }' };
   }
   const src = raw as Record<string, unknown>;
   const patch: AutoPatch = {};
+  if (src.customSites !== undefined) {
+    if (!Array.isArray(src.customSites)) return { ok: false, error: 'customSites 必须是数组' };
+    const list: CustomSiteDef[] = [];
+    for (const item of src.customSites) {
+      const def = normalizeCustomSite(item);
+      if (!def) return { ok: false, error: '自定义站点缺少名称或入口地址（入口需是 http/https 完整网址）' };
+      if (list.some((s) => s.key === def.key)) continue;
+      list.push(def);
+    }
+    patch.customSites = list;
+  }
   if (src.enabled !== undefined) {
     if (typeof src.enabled !== 'boolean') return { ok: false, error: 'enabled 必须是布尔值' };
     patch.enabled = src.enabled;
@@ -128,7 +235,8 @@ export function parseAutoPatch(raw: unknown): { ok: true; patch: AutoPatch } | {
   }
   if (src.sites !== undefined) {
     if (!Array.isArray(src.sites)) return { ok: false, error: 'sites 必须是数组' };
-    const bad = src.sites.filter((k) => typeof k !== 'string' || !SITE_KEYS.includes(k));
+    const allowed = new Set([...SITE_KEYS, ...knownSiteKeys, ...(patch.customSites ?? []).map((s) => s.key)]);
+    const bad = src.sites.filter((k) => typeof k !== 'string' || !allowed.has(k));
     if (bad.length > 0) return { ok: false, error: `不支持的站点：${bad.map(String).join(', ')}` };
     patch.sites = [...new Set(src.sites as string[])];
   }
@@ -201,6 +309,46 @@ export interface RoundSummary {
   at: number;
   trigger: 'timer' | 'manual' | 'startup' | 'sweep';
   results: SiteRoundResult[];
+  /**
+   * 仅在回执里出现（不落盘）：true = 这轮没有真启动，因为上一轮还在跑。
+   * 前端据此区分「真的采了 0 条」与「点了但没轮次可跑」。
+   */
+  busy?: boolean;
+}
+
+/**
+ * 当前正在跑的任务（运行时真值，不落盘）。
+ *
+ * 2026-11-29 用户明确：「点一键修复时采集和同步同时执行」「停得很快、没有进度」。
+ * 旧实现只有一个布尔 running，UI 只能把「立即采一轮」和「补齐历史会话」两个按钮同时改成
+ * 「正在采集…」「正在同步…」——看起来像两个任务并发。真相是同一件事（running=true），
+ * 必须带上任务种类与逐站进度，UI 才能只在一个按钮上说人话。
+ */
+export interface AutoActivity {
+  kind: 'round' | 'sweep' | 'repair' | 'login';
+  /** 本次任务开始时间（UI 用它算「已 3 秒」，不必再靠轮询倒计时） */
+  startedAt: number;
+  done: number;
+  total: number;
+  /** 当前正在采的站点 key；没有具体站点时为 null */
+  site: string | null;
+}
+
+/**
+ * 上一次一键修复的存档（落盘）。
+ *
+ * 修复只重采异常站，未适配站 0.3 秒就返回，整轮可能 1 秒结束——只在内存里留进度等于没有痕迹，
+ * 用户点完只看到「什么都没发生」。把结果留在 state.json 里，下一次打开也能核对。
+ */
+export interface RepairRecord {
+  at: number;
+  /** 本轮实际重采的站点 key（只含异常站与结果表缺失站） */
+  sites: string[];
+  fixed: number;
+  stillFailed: number;
+  /** 其中「还没适配侧栏会话行选择器」的站数：这类站重采无效，必须单独说清 */
+  unadapted: number;
+  durationMs: number;
 }
 
 export interface AutoState {
@@ -221,9 +369,11 @@ export interface AutoState {
    * 视为已被用户处理（计数剔除），下一轮采集结果出来后自然由新快照接管。不伪造成功状态。
    */
   relogins: Record<string, number>;
+  /** 上一次一键修复的结果（落盘）：修复可能 1 秒结束，没有这条就查不到「刚才到底修了什么」 */
+  lastRepair: RepairRecord | null;
 }
 
-export const DEFAULT_AUTO_STATE: AutoState = { doneKeys: {}, cursors: {}, lastRound: null, relogins: {} };
+export const DEFAULT_AUTO_STATE: AutoState = { doneKeys: {}, cursors: {}, lastRound: null, relogins: {}, lastRepair: null };
 
 export function normalizeAutoState(raw: unknown): AutoState {
   const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
@@ -252,7 +402,27 @@ export function normalizeAutoState(raw: unknown): AutoState {
       if (typeof k === 'string' && k && typeof v === 'number' && Number.isFinite(v) && v > 0) relogins[k] = v;
     }
   }
-  return { doneKeys: keys, cursors, lastRound, relogins };
+  return { doneKeys: keys, cursors, lastRound, relogins, lastRepair: normalizeRepairRecord(src.lastRepair) };
+}
+
+/**
+ * 修复存档归一化：字段缺一个就当没有（宁可不显示，也不拿半份数据编一个「修好 0」的结论）。
+ * 单独导出给测试直接锁：老 state.json 没有 lastRepair 时必须得到 null，而不是 undefined。
+ */
+export function normalizeRepairRecord(raw: unknown): RepairRecord | null {
+  const src = (raw && typeof raw === 'object' ? raw : null) as Record<string, unknown> | null;
+  if (!src) return null;
+  const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : -1);
+  const at = num(src.at);
+  const fixed = num(src.fixed);
+  const stillFailed = num(src.stillFailed);
+  const unadapted = num(src.unadapted);
+  const durationMs = num(src.durationMs);
+  if (at <= 0 || fixed < 0 || stillFailed < 0 || unadapted < 0 || durationMs < 0) return null;
+  const sites = Array.isArray(src.sites)
+    ? src.sites.filter((s): s is string => typeof s === 'string' && s.length > 0)
+    : [];
+  return { at, sites, fixed, stillFailed, unadapted, durationMs };
 }
 
 export function readAutoState(root: string): AutoState {
@@ -271,6 +441,94 @@ export function writeAutoState(root: string, state: AutoState): AutoState {
   return next;
 }
 
+/** 一键清理只认这三类异常；no_new / exported / skipped 是正常结果，绝不能被清掉。 */
+export const ABNORMAL_SITE_STATUSES = ['need_relogin', 'dom_changed', 'error'] as const;
+export type AbnormalSiteStatus = (typeof ABNORMAL_SITE_STATUSES)[number];
+
+export function isAbnormalSiteStatus(status: SiteStatus): status is AbnormalSiteStatus {
+  return (ABNORMAL_SITE_STATUSES as readonly string[]).includes(status);
+}
+
+/**
+ * 一键修复：用「真重采」的新结果替换 lastRound 里同站点的旧异常结果。
+ *
+ * 与旧的 clearAbnormalResults（只把异常从快照移除 = 屏蔽）根本不同：
+ *   · 只有真跑出来的新结果才能换掉旧异常；没跑到（站点不在 fresh 里）→ 旧异常原样留着；
+ *   · 新结果仍是异常 → 如实保留新原因，绝不伪造成功、不静默抹掉；
+ *   · 正常站点（no_new/exported/skipped）的结果一律不动；
+ *   · 不写 relogins 假时间戳——那是「假装用户已登录」的屏蔽口径，真修复不认。
+ */
+export function mergeRepairResults(results: SiteRoundResult[], fresh: SiteRoundResult[]): SiteRoundResult[] {
+  const bySite = new Map(fresh.map((r) => [r.site, r]));
+  return results.map((r) => (isAbnormalSiteStatus(r.status) ? (bySite.get(r.site) ?? r) : r));
+}
+
+/**
+ * 真修复的完整结果集（2026-11-29 用户第三问：勾选的站点不进结果表）。
+ *
+ * 旧 repairIssues 只重采「上一轮异常站」：新勾选的站点（Kimi/智谱/小米）从未异常，
+ * 因而不在本轮结果里 → 用户勾选后结果表恒定不显示这些站。修法：以「全部选中站」
+ * 为骨架，每站只要有真重采结果就用真值；没跑到的站保留旧结果兜底，绝不凭空造一条。
+ * 顺序跟随 selectedSites，保证 UI 表格稳定。
+ */
+export function mergeRepairRound(
+  oldResults: SiteRoundResult[],
+  fresh: SiteRoundResult[],
+  selectedSites: string[],
+): SiteRoundResult[] {
+  const freshBySite = new Map(fresh.map((r) => [r.site, r] as const));
+  const oldBySite = new Map(oldResults.map((r) => [r.site, r] as const));
+  const out: SiteRoundResult[] = [];
+  const used = new Set<string>();
+  for (const site of selectedSites) {
+    const hit = freshBySite.get(site);
+    if (hit) { out.push(hit); used.add(site); continue; }
+    const old = oldBySite.get(site);
+    if (old) { out.push(old); used.add(site); }
+    // 既没真重采、也没旧结果：不造占位（真实缺失由运行态如实反映）
+  }
+  // 选中列表之外、旧结果里有的站：保留，避免修复把历史展示删掉
+  for (const r of oldResults) {
+    if (!used.has(r.site) && !freshBySite.has(r.site)) out.push(r);
+  }
+  return out;
+}
+
+/** 当前快照里仍异常的站点数（真修复前后都用它核对，不另算一套） */
+export function countAbnormal(results: SiteRoundResult[]): number {
+  return results.filter((r) => isAbnormalSiteStatus(r.status)).length;
+}
+
+/**
+ * 一键修复要真重采哪些站。
+ *
+ * 只认两种：① 上一轮真异常的站；② 上一轮结果里根本没有的站（新勾选/自定义站第一次进来）。
+ * 正常的 no_new / exported 站一律跳过——2026-11-29 用户明确「修复不是只修失败的吗，
+ * 全跑太浪费时间」：全站跑一轮 18 分钟，其中大半时间在把已经采过的 30 条再点一遍。
+ */
+export function sitesToRepair(selected: string[], results: SiteRoundResult[]): string[] {
+  const abnormal = new Set(results.filter((r) => isAbnormalSiteStatus(r.status)).map((r) => r.site));
+  const seen = new Set(results.map((r) => r.site));
+  return [...new Set(selected)].filter((s) => abnormal.has(s) || !seen.has(s));
+}
+
+/** 旧入口兼容：只标 relogins 不重采 = 屏蔽，已由 repairIssues 取代。保留导出仅为既有测试不编译失败。 */
+export function clearAbnormalResults(state: AutoState, now: number): { state: AutoState; cleared: number; sites: string[] } {
+  const results = state.lastRound?.results ?? [];
+  const abnormal = results.filter((r) => isAbnormalSiteStatus(r.status));
+  if (abnormal.length === 0) return { state, cleared: 0, sites: [] };
+  const sites = [...new Set(abnormal.map((r) => r.site))];
+  const at = state.lastRound?.at ?? 0;
+  const relogins = { ...state.relogins };
+  for (const r of abnormal) {
+    if (r.status === 'need_relogin') relogins[r.site] = Math.max(relogins[r.site] ?? 0, now, at + 1);
+  }
+  const lastRound = state.lastRound
+    ? { ...state.lastRound, results: results.filter((r) => !isAbnormalSiteStatus(r.status)) }
+    : null;
+  return { state: { ...state, lastRound, relogins }, cleared: abnormal.length, sites };
+}
+
 /** 采集账：追加一行 JSONL；写不进去不影响本轮结果（账是给人看的，不是判据） */
 export function appendLedger(root: string, entry: RoundSummary): void {
   try {
@@ -279,8 +537,53 @@ export function appendLedger(root: string, entry: RoundSummary): void {
   } catch { /* 账写失败不阻断采集 */ }
 }
 
-// ─── 页内驱动脚本 ────────────────────────────────────────────────────────────
+// ─── 超时护栏（2026-11-29：修「修复中 2/4」永久卡死） ─────────────────────────
+/**
+ * 单站采集总预算。
+ * 真事故：19:39 起的修复轮在智谱最后一次 19:42:44 nav-race-retry 后再无任何日志，
+ * state.json 19:47 后没再写过，界面 20:02 仍显示「修复中 2/4」——`running` 永久 true，
+ * 之后任何新一轮（包括用户登录成功后）都起不来。Electron 的 loadURL / executeJavaScript
+ * 在某些导航/渲染场景会永不 settle，所以必须有外部预算把它收口。
+ */
+export const AUTO_SITE_BUDGET_MS = 8 * 60_000;
+/** 打开站点超时：导航卡死时不能无限等（302 连环跳、证书弹窗、下载拦截都见过） */
+export const AUTO_LOAD_TIMEOUT_MS = 30_000;
 
+/**
+ * 给 Promise 加超时（纯函数，可单测）。超时 reject，调用方把它记成 error 结果。
+ * 注意：超时**不会**取消被包住的 Promise（Electron 没有中止 executeJavaScript 的接口），
+ * 所以调用方超时后必须销毁该站窗口，否则那个页面会一直占着 partition 继续跑。
+ */
+export function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(`${label} 超时（${Math.round(ms / 1000)}s 未返回）`));
+    }, Math.max(1, ms));
+    (timer as unknown as { unref?: () => void }).unref?.();
+    p.then(
+      (v) => { if (settled) return; settled = true; clearTimeout(timer); resolve(v); },
+      (e) => { if (settled) return; settled = true; clearTimeout(timer); reject(e); },
+    );
+  });
+}
+
+/**
+ * 先释放运行锁、再取回执快照（纯函数，可单测）。
+ *
+ * 为什么必须单独抽出来：`return { ..., state: view() }` 里 view() 先求值、finally 后执行，
+ * 回执就会带着 `running: true` + 非空 repairProgress 回到渲染层 →
+ * 按钮永久 disabled、一直显示「正在修复异常」，用户看到的是「修完了却点不动」（2026-11-29 实事故）。
+ * 单测直接锁「取快照那一刻 release 已经跑过」。
+ */
+export function snapshotAfterRelease<S>(release: () => void, snapshot: () => S): S {
+  release();
+  return snapshot();
+}
+
+// ─── 页内驱动脚本 ────────────────────────────────────────────────────────────
 export interface DriverChat {
   title: string;
   url: string;
@@ -348,6 +651,13 @@ export interface DriverResult {
   steps: DriverStep[];
   /** 当前页面是登录/注册/找回密码页：绝不能点上面任何"条目" */
   needRelogin: boolean;
+  /** 页面自报的登录墙文案（如 Kimi「登录以同步历史会话」）；null = 没检测到 */
+  loginWall?: string | null;
+  /**
+   * 侧栏识别模式（core.sidebarMode）：0 条时必须靠它区分三种故障，否则全被报成「未登录」。
+   *  selector=有站点行选择器 / unadapted=只声明 strictSidebar 还没选择器 / generic=通用三路
+   */
+  sidebarMode?: 'selector' | 'unadapted' | 'generic';
   /** 下一批从侧栏第几条开始（= 本轮走到的位置；触底时等于 items.length） */
   nextStart: number;
   /** 本轮实际点开了几条（含已采过的）：用来区分「走完了」和「到上限停了」 */
@@ -376,7 +686,7 @@ export interface PageSnapshot {
 }
 
 /** 快照上限：够看清容器结构，又不至于让 IPC 回执膨胀到几十 MB */
-const SNAPSHOT_MAX_CHARS = 300_000;
+const SNAPSHOT_MAX_CHARS = 900_000;
 
 /** 单条会话最长等多久（含 URL 变化后的 settle 期） */
 const CHAT_WAIT_MS = 10_000;
@@ -413,9 +723,21 @@ export function buildDriverScript(input: {
   startAt?: number;
   /** 最多点开几条（**含已采过的**）：这是「走几步」的上限，不是「收几条」的上限 */
   maxAttempts?: number;
+  /** 用户自定义站点定义：注入页面后由 core.js registerSites 合并进 SITES */
+  customSites?: CustomSiteDef[];
+  /**
+   * 「未适配站」（只声明 strictSidebar、还没有行选择器）在扫描前等多久。
+   * 缺省按 CHAT_WAIT_MS 夹到 4000–6000ms；测试可传小值，传 0 = 关闭等待。
+   */
+  unadaptedWaitMs?: number;
 }): string {
   const { siteKey, maxChats } = input;
   const waitMs = Math.max(300, Math.round(input.chatWaitMs ?? CHAT_WAIT_MS));
+  // 未适配站没有选择器可数，只能用「页面自己稳定」当判据；给 4s 保底、6s 封顶，
+  // 免得为了一个站把整轮预算吃掉（超时护栏 AUTO_SITE_BUDGET_MS 是 8min，但轮次体感要短）。
+  const unadaptedWaitMs = Math.max(0, Math.round(
+    input.unadaptedWaitMs ?? Math.max(4000, Math.min(6000, waitMs)),
+  ));
   // 跳转后正文迟迟不出来的宽限期：跟着主预算缩放，最小 300ms
   const graceMs = Math.max(300, Math.min(4000, Math.round(waitMs / 2)));
   const skipKeys = Array.isArray(input.skipKeys) ? input.skipKeys.filter((k) => typeof k === 'string' && k) : [];
@@ -425,8 +747,10 @@ export function buildDriverScript(input: {
   const maxAttempts = Math.max(1, Math.floor(input.maxAttempts ?? maxChats));
   return `(async () => {
   const C = globalThis.WebchatExporterCore;
-  if (!C) return { items: [], diag: null, diagText: 'core.js 未注入（WebchatExporterCore 不存在）', chats: [], steps: [], needRelogin: false, nextStart: 0, attempts: 0, skipped: 0, reachedEnd: false, debug: null };
+  if (!C) return { items: [], diag: null, diagText: 'core.js 未注入（WebchatExporterCore 不存在）', chats: [], steps: [], needRelogin: false, sidebarMode: 'generic', nextStart: 0, attempts: 0, skipped: 0, reachedEnd: false, debug: null };
   const siteKey = ${JSON.stringify(siteKey)};
+  const CUSTOM_SITES = ${JSON.stringify(input.customSites ?? [])};
+  if (CUSTOM_SITES.length && typeof C.registerSites === 'function') C.registerSites(CUSTOM_SITES);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // ① 登录页/页脚/外链一律不算会话。2026-11-19 真机事故：登录页上「忘记密码 / 用户协议 /
   //    浙ICP备案 / 反馈表」被 listSidebarItems 当成 18 条“同类成组”会话，点了 10 次弹出 5 个外部窗口。
@@ -447,10 +771,84 @@ export function buildDriverScript(input: {
       const a = it && it.el && it.el.closest ? it.el.closest('a[href]') : null;
       if (a) href = String(a.href || '');
     } catch (e) { href = ''; }
+    // 千问 2026-11-29 改版：会话行是 div[data-session-id]，没有 a[href]；
+    // 用 data-session-id 当稳定键，虚拟列表滚动重挂后仍能认回同一条（label 可能重复）。
+    if (!href) {
+      try {
+        const row = it && it.el && it.el.closest ? it.el.closest('[data-session-id]') : null;
+        const sid = row ? String(row.getAttribute('data-session-id') || '') : '';
+        if (sid) href = 'sid:' + sid;
+      } catch (e) { /* 拿不到就退回 label */ }
+    }
     return href || ('label:' + String((it && it.label) || ''));
   };
-  const collectItems = () => C.listSidebarItems(document, { max: 1000 })
+  /**
+   * 实际点击目标：listSidebarItems 命中的常是行内文本 div，React 的会话切换绑在整行上。
+   * 千问 2026-11-29 快照证明会话行是 div[data-session-switch-target="normal"][data-session-id]，
+   * 没 a[href]——点内层文本 div 地址不变（dom_changed）。优先点可导航祖先，其余站点无此属性时原样返回。
+   * 这是通用适配：任何「文本子 div + 带 data-session-id 的可导航行」结构都受益，不改变已有 a[href] 站点。
+   */
+  const clickTarget = (el) => {
+    if (!el || typeof el.closest !== 'function') return el;
+    try {
+      const nav = el.closest('a[href], [data-session-id][data-session-switch-target="normal"]');
+      if (nav && typeof nav.click === 'function') return nav;
+    } catch (e) { /* 找不到就用原元素，保持旧行为 */ }
+    return el;
+  };
+  // 传 siteKey：core.js 用它选站点专用侧栏选择器（千问 data-session-id 行），
+  // 避免通用三路把工作台菜单/欢迎语当会话（2026-11-29 06:46 steps 实证）。
+  const collectItems = () => C.listSidebarItems(document, { max: 1000, siteKey: siteKey })
     .filter((it) => !NON_CHAT_RE.test(String(it.label || '')) && !isExternalEntry(it.el));
+  // 会话行是异步挂载的 React 虚拟列表：注入 core.js 后立刻扫只能看到欢迎语/菜单。
+  // settle 的判据必须直接用「站点声明的会话行选择器」数真行——用 collectItems().length
+  // 会被工作台菜单骗过（千问 2026-11-29 实证），而菜单点下去全是 click-no-nav。
+  // 选择器从 core.js 的 SITES 现取，不在主进程再抄一份，避免两处漂移。
+  const siteCfgInPage = (C.SITES || []).filter((s) => s && s.key === siteKey)[0] || null;
+  const SIDEBAR_SEL = siteCfgInPage && siteCfgInPage.sidebarItemSelector ? siteCfgInPage.sidebarItemSelector : '';
+  const UN_WAIT_MS = ${unadaptedWaitMs};
+  if (SIDEBAR_SEL) {
+    // 2026-11-29 千问实证：选择器「命中一下又被虚拟列表重渲染」时，n>0 就 break 会拿到空集合
+    // （该站整轮只跑 0.95s → collectItems 得 0，而同一刻的快照里已经有会话行了）。
+    // 判据改成「真正收集到条目」且连续 3 次采样（600ms）都 >0 才算就绪；
+    // 下限 4s 给异步挂载留时间（旧值 1.5s 对千问不够），上限仍 8s，不会长期拖慢。
+    const SB_FLOOR = 4000;
+    const SB_DEADLINE = Date.now() + Math.max(SB_FLOOR, Math.min(8000, ${waitMs} * 2));
+    let sbHits = 0;
+    while (Date.now() < SB_DEADLINE) {
+      let n = 0;
+      let got = 0;
+      // 两个条件都要：选择器真的命中（防止通用路把菜单当会话）+ collectItems 真的收到行
+      // （防止选择器瞬态命中后虚拟列表重渲染，拿到的还是空集合）。
+      try { n = document.querySelectorAll(SIDEBAR_SEL).length; } catch (e) { n = 0; }
+      try { got = collectItems().length; } catch (e) { got = 0; }
+      if (n > 0 && got > 0) { sbHits += 1; if (sbHits >= 3) break; } else { sbHits = 0; }
+      await sleep(200);
+    }
+  } else if (siteCfgInPage && siteCfgInPage.strictSidebar && UN_WAIT_MS > 0) {
+    // 未适配站（只声明 strictSidebar、还没有行选择器）：没有选择器可以数，但它同样会把会话列表
+    // 异步挂上去 —— 2026-11-29 实证：Kimi/智谱 加载后 ~150ms 就被扫，侧栏「对话 / 最近」整块还没挂，
+    // 扫到 0 条，连 debug 快照都拍在空态上（用那份快照会误判成「页面没有会话」）。
+    // 所以这里换成与选择器无关的判据：「正文长度 + 可点节点数」连续 3 次采样（每 300ms）不变才收工，
+    // 最短坚持 4s、最长不超过 UN_WAIT_MS（缺省 6s）。只对 strictSidebar 站生效：generic 站靠通用三路
+    // 本来就能立刻找到会话，不该被这段等待拖慢。
+    const unStart = Date.now();
+    const unDeadline = unStart + UN_WAIT_MS;
+    const unFloor = Math.min(UN_WAIT_MS, 4000);
+    let unPrev = '';
+    let unStable = 0;
+    while (Date.now() < unDeadline) {
+      await sleep(300);
+      let unSig = '';
+      try {
+        const bodyEl = document.body;
+        const clickables = document.querySelectorAll('a[href],button,[role="button"],[role="link"],li').length;
+        unSig = (bodyEl ? String(bodyEl.innerText || '').length : 0) + ':' + clickables;
+      } catch (e) { unSig = ''; }
+      if (unSig && unSig === unPrev) unStable += 1; else { unStable = 0; unPrev = unSig; }
+      if (Date.now() - unStart >= unFloor && unStable >= 3) break;
+    }
+  }
   let items = collectItems();
   // 虚拟列表只挂载可视区：逐屏滚一遍把没挂上的行也发现出来。
   // 滚动只负责「发现」，点之前会重新取活元素，避免点到已卸载的旧节点。
@@ -611,7 +1009,7 @@ export function buildDriverScript(input: {
     const wanted = itemKey(items[i]);
     // 滚动发现阶段可能已把旧节点卸载：点之前重新取活元素，找不到才退回原节点（并如实记 no-element）
     const live = collectItems().find((it) => itemKey(it) === wanted || String(it.label || '') === label);
-    const el = live ? live.el : items[i].el;
+    const el = clickTarget(live ? live.el : items[i].el);
     const urlBefore = location.href;
     let msgs = [];
     let why = '';
@@ -735,7 +1133,15 @@ export function buildDriverScript(input: {
   let debug = null;
   if (chats.length === 0) {
     try {
-      const html = document.documentElement ? String(document.documentElement.outerHTML || '') : '';
+      // 2026-11-29 事故：整页 outerHTML 一上来就砍到 30 万字符，Kimi 的侧栏「对话」整块落在截断之后，
+      // 快照里只剩访客导航 → 被误判成「没登录」。现在先单拍侧栏（体积小、必然完整），再拼整页兜底。
+      const sideEl = document.querySelector('aside, [class*="sidebar"], [class*="sider"]');
+      const side = sideEl ? String(sideEl.outerHTML || '') : '';
+      const full = document.documentElement ? String(document.documentElement.outerHTML || '') : '';
+      const html = side
+        ? '<!-- sidebar: ' + side.length + ' chars -->\\n' + side
+          + '\\n<!-- full page: ' + full.length + ' chars -->\\n' + full
+        : full;
       debug = {
         url: location.href,
         title: String(document.title || ''),
@@ -746,7 +1152,7 @@ export function buildDriverScript(input: {
   }
   // 登录页一个都不点：此时「没扫完」是真的，不能让调用方把 reachedEnd=true 当成「历史已补齐」
   if (needRelogin) { nextStart = 0; reachedEnd = false; }
-  return { items: titles, diag: diag, diagText: diagText, chats: chats, steps: steps, needRelogin: needRelogin, nextStart: nextStart, attempts: attempts, skipped: skipped, reachedEnd: reachedEnd, debug: debug };
+  return { items: titles, diag: diag, diagText: diagText, chats: chats, steps: steps, needRelogin: needRelogin, loginWall: (typeof C.detectLoginWall === 'function' ? C.detectLoginWall() : null), sidebarMode: (typeof C.sidebarMode === 'function' ? C.sidebarMode(siteKey) : 'generic'), nextStart: nextStart, attempts: attempts, skipped: skipped, reachedEnd: reachedEnd, debug: debug };
 })()`;
 }
 
@@ -854,6 +1260,8 @@ export function parseDriverResult(raw: unknown): DriverResult | null {
     chats,
     steps: parseSteps(src.steps),
     needRelogin: src.needRelogin === true,
+    loginWall: typeof src.loginWall === 'string' && src.loginWall ? src.loginWall : null,
+    sidebarMode: src.sidebarMode === 'selector' || src.sidebarMode === 'unadapted' ? src.sidebarMode : 'generic',
     nextStart: num(src.nextStart),
     attempts: num(src.attempts),
     skipped: num(src.skipped),
@@ -931,6 +1339,26 @@ export function judgeSite(
     };
   }
   if (scanned === 0) {
+    // 0 条不是一种故障：靠 sidebarMode 分清「未适配 / 没有会话 / 结构变了 / 未登录」，
+    // 否则全被报成「请重新登录」，用户登录八次也修不好一个选择器问题。
+    if (parsed.sidebarMode === 'unadapted') {
+      return {
+        site, status: 'dom_changed', scanned: 0, exported: 0,
+        reason: `该站点还没适配侧栏「会话行」选择器（只声明了 strictSidebar，没有 sidebarItemSelector）；如果这是你新增的自定义站，在该站表单里补一行「会话行选择器」即可。本轮零点击、不再用通用路硬点。体检：${diagText}`,
+      };
+    }
+    if (parsed.sidebarMode === 'selector') {
+      const rows = parsed.diag?.semantic ?? 0;
+      return rows > 0
+        ? {
+          site, status: 'dom_changed', scanned: 0, exported: 0,
+          reason: `侧栏行选择器一条都没命中，但侧栏里有 ${rows} 个可点条目 —— 页面结构可能又变了。体检：${diagText}`,
+        }
+        : {
+          site, status: 'no_new', scanned: 0, exported: 0,
+          reason: '侧栏没有可点条目（站点行选择器已生效，0 条命中）：该站当前没有历史会话',
+        };
+    }
     // 侧栏一条都没有 + 也没抽到消息 = 最可能是未登录（登录页没有侧栏）
     return {
       site, status: 'need_relogin', scanned: 0, exported: 0,

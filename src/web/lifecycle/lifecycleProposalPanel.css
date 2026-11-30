@@ -1,0 +1,50 @@
+/* 生命周期执行器面板（2026-11-30） */
+.lp-panel {
+  border: 1px solid var(--line, #2a2f3a);
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin: 14px 0 18px;
+  background: color-mix(in srgb, currentColor 3%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.lp-head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.lp-head h2 { margin: 0 0 4px; font-size: 15px; }
+.lp-head p { margin: 0; font-size: 12px; opacity: .72; max-width: 720px; line-height: 1.6; }
+.lp-actions { display: flex; gap: 8px; }
+.lp-actions button, .lp-ops button {
+  border: 1px solid var(--line, #2a2f3a);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.lp-actions button:disabled, .lp-ops button:disabled { opacity: .45; cursor: not-allowed; }
+.lp-error { margin: 0; color: #ff6b6b; font-size: 12px; }
+.lp-notice { margin: 0; color: #4ade80; font-size: 12px; }
+.lp-muted { margin: 0; font-size: 12px; opacity: .6; }
+.lp-cols { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+@media (max-width: 760px) { .lp-cols { grid-template-columns: repeat(2, 1fr); } }
+.lp-col {
+  border: 1px solid var(--line, #2a2f3a);
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.lp-col-label { font-size: 11px; opacity: .62; }
+.lp-col-value { font-size: 20px; font-variant-numeric: tabular-nums; }
+.lp-col-applied { border-color: color-mix(in srgb, #4ade80 40%, var(--line, #2a2f3a)); }
+.lp-col-rolled_back { border-color: color-mix(in srgb, #f59e0b 40%, var(--line, #2a2f3a)); }
+.lp-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.lp-table th { text-align: left; font-weight: 500; opacity: .6; padding: 4px 6px; border-bottom: 1px solid var(--line, #2a2f3a); }
+.lp-table td { padding: 5px 6px; border-bottom: 1px solid color-mix(in srgb, var(--line, #2a2f3a) 55%, transparent); }
+.lp-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
+.lp-ops { display: flex; gap: 6px; }
+.lp-outbox { border-top: 1px dashed var(--line, #2a2f3a); padding-top: 8px; }
+.lp-outbox h3 { margin: 0 0 6px; font-size: 12.5px; font-weight: 600; }
+.lp-pending { margin: 4px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.7; }

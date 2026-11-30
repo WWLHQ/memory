@@ -778,10 +778,20 @@ export function buildRecallBubbleSummary(
  * 外层 summary 由 buildRecallBubbleSummary 直接取本次真实召回数据生成，不含黑三角；
  * 展开后是统计汇总 + [n] 依据 + 四段二级折叠，数字与正文仍走同一套真源。
  */
+/** 气泡档渲染选项（2026-11-29 新增 flatSections）。
+ *  flatSections=true：四段（项目背景/命中记忆/Token 用量/省钱与费用）不再嵌套 `<details>`，
+ *  改为卡内小节（`<p><strong>` + `<ul>`）。为什么需要：SCNet 桌面端实测会把**嵌套** `<details>`
+ *  提升成与外层同级的独立折叠行，导致三段内容看起来在卡片之外；客户端可用
+ *  `X-Memagent-Render: fold-flat` 自证「只能折叠一层」。缺省 false = 既有嵌套形态，逐字不变。 */
+export interface RecallBubbleRenderOpts {
+  flatSections?: boolean;
+}
+
 export function buildRecallBubbleMarkdown(
   result: RecallResult,
   hint: RecallHint,
   unitPriceCnyPerMTok: number | null,
+  bubbleOpts: RecallBubbleRenderOpts = {},
 ): string {
   // HTML 上下文必须转义：命中正文来自账本，可能含 <script>/& 等，不能原样塞进标签。
   const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -811,11 +821,19 @@ export function buildRecallBubbleMarkdown(
     : '';
   const sections = buildRecallSections(result, hint, unitPriceCnyPerMTok, clip, 120, { markup: 'markdown' });
   const sectionBlock = sections
-    .map((s) => `<details>\n<summary>${inline(s.title)}</summary>\n${listHtml(s.lines)}\n</details>`)
+    .map((s) => (bubbleOpts.flatSections
+      // 扁平档：标题与小节正文都留在这一个 <details> 里，不再产生嵌套折叠。
+      ? `<p><strong>${inline(s.title)}</strong></p>\n${listHtml(s.lines)}`
+      : `<details>\n<summary>${inline(s.title)}</summary>\n${listHtml(s.lines)}\n</details>`))
     .join('\n');
   // 整段不留空行：让 marked 把外层 <details> 当作一个完整 HTML 块渲染，不出现半截 Markdown 解析。
   const summary = buildRecallBubbleSummary(result, hint, unitPriceCnyPerMTok);
-  return `<details>\n<summary>${inline(summary)}</summary>\n${echoHtml}${secondaryBlock}\n${sectionBlock}\n</details>`;
+  // T1（2026-11-29）：折叠气泡档统一挂反馈入口 —— 卡片已有 feedback_hint 字段，但气泡文本档
+  // 从未把它呈现出来，导致 SCNet/Qoder 侧无法回传显式反馈。hits=0 时不出现（没有可反馈的条目）。
+  const feedbackBlock = result.hits.length
+    ? `\n<p><strong>💬 反馈入口</strong> 对某条命中回复「N 有用」或「N 没用」（N = [n] 编号），即可把该条反馈写入本机账本</p>`
+    : '';
+  return `<details>\n<summary>${inline(summary)}</summary>\n${echoHtml}${feedbackBlock}${secondaryBlock}\n${sectionBlock}\n</details>`;
 }
 
 /**

@@ -47,6 +47,25 @@ describe('scanMcpClients', () => {
     expect(config.installEvidence).toBe('config');
   });
 
+  test('SCNet 实况：客户端装了但 MCP 配置从没生成过 → app 证据算已安装、可一键新建', () => {
+    const home = tempHome();
+    // 只有客户端自建的数据目录（真实机器上是 %APPDATA%\scnet-client：config.json / cli / Preferences）
+    mkdirSync(join(home, 'AppData', 'Roaming', 'scnet-client'), { recursive: true });
+    const c = statusOf(home, 'scnet');
+    expect(c.installed).toBe(true);
+    expect(c.installEvidence).toBe('app');
+    // 配置缺失只代表「还没配 MCP」，不是卸载残留：状态必须是可新建的 no_config
+    expect(c.state).toBe('no_config');
+    expect(c.displayPath).toBe('~/.pi/agent/mcp.json');
+  });
+
+  test('只有泛痕迹目录（~/.pi）没有程序/数据目录 → 仍是 marker，不冒充已安装', () => {
+    const home = tempHome();
+    mkdirSync(join(home, '.pi'), { recursive: true });
+    const c = statusOf(home, 'scnet');
+    expect(c.installEvidence).toBe('marker');
+  });
+
   test('无任何配置：所有客户端如实报告 no_config / manual，且不含令牌', () => {
     const home = tempHome();
     const scan = scanMcpClients({ home, appData: home });

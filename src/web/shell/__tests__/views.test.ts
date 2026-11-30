@@ -34,7 +34,7 @@ describe('壳层导航映射', () => {
     expect(pages.some((p) => PAGES[p].file === 'overview.html')).toBe(false);
   });
 
-  it('功能导航为五组 24 项，名称、顺序与真实页面一一对应（2026-11-21 新增「MCP 接入」进连接组、「个人记忆」进记忆管理组）', () => {
+  it('功能导航为五组 25 项，名称、顺序与真实页面一一对应（2026-11-21 新增「MCP 接入」进连接组、「个人记忆」进记忆管理组；2026-11-29 新增「反馈闭环验收」）', () => {
     const groups = NAV.flatMap((e) => e.kind === 'group' ? [e.label] : []);
     expect(groups).toEqual(['工作台', '记忆管理', '连接', '治理', '智能']);
 
@@ -54,6 +54,8 @@ describe('壳层导航映射', () => {
       { id: 'layered', label: '层级管理', page: 'layered' },
       { id: 'lifecycle', label: '生命周期', page: 'lifecycle' },
       { id: 'growth', label: '净化生长', page: 'growth' },
+      // 2026-11-29：反馈闭环验收看板（audit + memories + growth + gc 只读聚合）
+      { id: 'feedback-loop', label: '反馈闭环验收', page: 'feedback-loop' },
       { id: 'dispute', label: '冲突裁决', page: 'dispute' },
       { id: 'agent', label: 'Agent 接入', page: 'agent' },
       // 2026-11-21：MCP 客户端接入状态独立成页，进连接组
@@ -70,7 +72,7 @@ describe('壳层导航映射', () => {
       { id: 'setup', label: '首启向导', page: 'setup' },
       { id: 'assistant', label: '记忆助手', page: 'assistant' },
     ]);
-    expect(items).toHaveLength(24);
+    expect(items).toHaveLength(25);
     expect(PAGES.reflect.label).toBe('记忆反思页');
     // 旧的可展开子树、演示通览不再出现；首启向导已纳入治理组。
     // 记忆助手已由壳层浮窗改为独立整页 assistant.html（不再是 panel 触发项）。

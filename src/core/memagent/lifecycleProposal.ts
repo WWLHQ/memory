@@ -22,7 +22,7 @@ export interface LifecycleProposal {
   evidence_event_ids: string[];
   risk: 'low' | 'high';
   proposed_patch: { confidence?: number; decay_class?: 'archived' };
-  approval: { subject: string; approved_at: number } | null;
+  approval: { subject: string; approved_at: number; proposal_hash?: string; signature?: string } | null;
 }
 
 export interface ReflectionLifecycleRecord {
@@ -34,6 +34,24 @@ export interface ReflectionLifecycleRecord {
 
 function clampConfidence(value: number): number {
   return Math.min(1, Math.max(0.05, value));
+}
+
+/**
+ * T5：审批签名覆盖的规范载荷哈希。
+ * 只包含「提案内容 + 目标版本 + 动作 + 补丁」，**不含** stage / approval ——
+ * 否则审批一落盘哈希就变，签名无法自证。任何字段改动都必须让哈希变化。
+ */
+export function proposalHash(p: LifecycleProposal): string {
+  return sha256hex(JSON.stringify({
+    proposal_id: p.proposal_id,
+    policy_version: p.policy_version,
+    project_id: p.project_id,
+    mem_id: p.mem_id,
+    target_version: p.target_version,
+    target_content_hash: p.target_content_hash,
+    action: p.action,
+    proposed_patch: p.proposed_patch,
+  }));
 }
 
 export function buildLifecycleProposals(
@@ -65,12 +83,19 @@ export function buildLifecycleProposals(
 
 export function approveLifecycleProposal(
   proposal: LifecycleProposal, subject: string, now: number,
+  /** T5：审批签名（由 lifecycleApproval.ts 的 signApproval 产出；缺省=未签名，apply 时可按需拒绝） */
+  approval?: { proposal_hash: string; signature: string },
 ): LifecycleProposal {
   if (proposal.stage === 'blocked' || proposal.stage === 'applied' || proposal.stage === 'verified') {
     throw new Error('blocked/applied/verified 提案不能审批');
   }
   if (!subject.trim()) throw new Error('审批主体不能为空');
-  return { ...proposal, stage: 'approved', risk: 'high', approval: { subject, approved_at: now } };
+  const hash = proposalHash(proposal);
+  if (approval && approval.proposal_hash !== hash) throw new Error('审批签名载荷与提案不一致');
+  return {
+    ...proposal, stage: 'approved', risk: 'high',
+    approval: { subject, approved_at: now, ...approval },
+  };
 }
 
 export interface ApplyLifecycleResult {
@@ -80,8 +105,16 @@ export interface ApplyLifecycleResult {
   replayed?: boolean;
 }
 
+export interface ApplyLifecycleOptions {
+  /** T5：开启后必须携带可验证签名，否则 blocked（approval_signature_*）。缺省 false = 旧行为逐字不变 */
+  requireSignature?: boolean;
+  /** T5：验签函数（node 侧用 lifecycleApproval.verifyApprovalSignature 实现；纯浏览器可不传） */
+  verifyApproval?: (proposal: LifecycleProposal) => { ok: boolean; reason?: string };
+}
+
 export async function applyLifecycleProposal(
   storage: StorageBackend, proposal: LifecycleProposal, actor: string, now = Date.now(),
+  opts: ApplyLifecycleOptions = {},
 ): Promise<ApplyLifecycleResult> {
   const requestId = `req_${sha256hex(proposal.proposal_id + actor).slice(0, 32)}`;
   const replay = async (): Promise<ApplyLifecycleResult | null> => {
@@ -99,6 +132,17 @@ export async function applyLifecycleProposal(
   };
   if (proposal.policy_version !== LIFECYCLE_POLICY_VERSION) return fail('blocked', 'policy_version_mismatch');
   if (proposal.stage !== 'approved' || proposal.approval?.subject !== actor) return fail('blocked', 'approval_required');
+  // T5：签名门禁——显式开启时，缺签名/验签失败一律 blocked，绝不「没签名也放行」
+  if (opts.requireSignature) {
+    if (!proposal.approval.signature || !proposal.approval.proposal_hash) {
+      return fail('blocked', 'approval_signature_required');
+    }
+    if (proposal.approval.proposal_hash !== proposalHash(proposal)) {
+      return fail('blocked', 'approval_payload_changed');
+    }
+    const verified = opts.verifyApproval?.(proposal) ?? { ok: false, reason: 'verifier_not_configured' };
+    if (!verified.ok) return fail('blocked', `approval_signature_invalid:${verified.reason ?? 'unknown'}`);
+  }
   if (!storage.compareAndSwapMemory) return fail('blocked', 'cas_not_supported');
   const current = await storage.getMemory(proposal.mem_id);
   if (!current || current.version !== proposal.target_version || sha256hex(current.content) !== proposal.target_content_hash) {

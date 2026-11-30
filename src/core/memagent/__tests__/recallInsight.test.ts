@@ -1179,6 +1179,20 @@ describe('Qoder 气泡摘要（2026-11-28：无黑三角 + 真实数据直连）
     expect(md).toContain('📊 本次召回统计汇总');
   });
 
+  it('2026-11-29：flatSections 把四段收进同一张卡（全程一层折叠，SCNet 专用）', () => {
+    const r = recallResult();
+    const hint = buildRecallHint(r, none(), 0.2);
+    const flat = buildRecallBubbleMarkdown(r, hint, 0.2, { flatSections: true });
+    expect(flat.startsWith('<details>\n<summary>🧠 Memory')).toBe(true);
+    expect(flat.match(/<details>/g)).toHaveLength(1);
+    expect(flat.match(/<\/details>/g)).toHaveLength(1);
+    expect(flat).not.toContain('<summary>📎 项目背景');
+    expect(flat).toContain('<p><strong>📎 项目背景');
+    // 缺省仍为既有嵌套形态（Qoder 已验证），逐字不变
+    const nested = buildRecallBubbleMarkdown(r, hint, 0.2);
+    expect((nested.match(/<details>/g) ?? []).length).toBeGreaterThan(1);
+  });
+
   it('零命中与真实告警仍如实进摘要，不编造命中数', () => {
     const r = recallResult({ hits: [], evidence_thin: true });
     const hint = buildRecallHint(r, none(), null);
@@ -1186,6 +1200,20 @@ describe('Qoder 气泡摘要（2026-11-28：无黑三角 + 真实数据直连）
     expect(summary).toContain('未命中（扫描 20 条，未注入命中内容）');
     expect(summary).toContain('⚠ 证据不足');
     expect(summary).not.toContain('▶');
+  });
+
+  // T1（2026-11-29）：折叠气泡档必须给出反馈入口——卡片有 feedback_hint 字段，气泡文本档此前没呈现
+  it('T1 有命中时气泡内出现反馈入口一行；零命中不得出现（没有可反馈条目）', () => {
+    const withHits = recallResult();
+    const md = buildRecallBubbleMarkdown(withHits, buildRecallHint(withHits, none(), null), null);
+    expect(md).toContain('💬 反馈入口');
+    expect(md).toContain('「N 有用」或「N 没用」');
+    // 反馈入口必须在 <details> 内（气泡展开区），不能跑到卡外
+    expect(md.indexOf('💬 反馈入口')).toBeLessThan(md.lastIndexOf('</details>'));
+
+    const empty = recallResult({ hits: [] });
+    const emptyMd = buildRecallBubbleMarkdown(empty, buildRecallHint(empty, none(), null), null);
+    expect(emptyMd).not.toContain('💬 反馈入口');
   });
 });
 

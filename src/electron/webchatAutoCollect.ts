@@ -15,12 +15,13 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WEBCHAT_SITES } from '../shared/webchatSites.ts';
 import {
-  AUTO_MAX_ATTEMPTS_MANUAL, AUTO_MAX_ATTEMPTS_ROUND, AUTO_MAX_ATTEMPTS_SWEEP, AUTO_MAX_CHATS_MANUAL,
-  AUTO_MAX_CHATS_PER_ROUND, AUTO_MAX_CHATS_SWEEP, AUTO_SWEEP_MAX_BATCHES,
-  DEFAULT_AUTO_CONFIG, SITE_ENTRY_URL, appendLedger,
-  autoDir, buildDriverScript, judgeSite, parseDriverResult, readAutoConfig, readAutoState,
-  writeAutoConfig, writeAutoState,
-  type AutoPatch, type AutoState, type RoundSummary, type SiteRoundResult, type WebchatAutoConfig,
+  AUTO_LOAD_TIMEOUT_MS, AUTO_MAX_ATTEMPTS_MANUAL, AUTO_MAX_ATTEMPTS_ROUND, AUTO_MAX_ATTEMPTS_SWEEP,
+  AUTO_MAX_CHATS_MANUAL, AUTO_MAX_CHATS_PER_ROUND, AUTO_MAX_CHATS_SWEEP, AUTO_SITE_BUDGET_MS, AUTO_SWEEP_MAX_BATCHES,
+  DEFAULT_AUTO_CONFIG, entryUrlFor, appendLedger, sitesToRepair, withTimeout, snapshotAfterRelease,
+  autoDir, buildDriverScript, countAbnormal, isAbnormalSiteStatus, judgeSite, mergeRepairRound,
+  parseDriverResult, readAutoConfig, readAutoState, writeAutoConfig, writeAutoState,
+  type AutoActivity, type AutoPatch, type AutoState, type RepairRecord, type RoundSummary,
+  type SiteRoundResult, type WebchatAutoConfig,
 } from './webchatAutoConfig.ts';
 import { applyCleanUserAgent } from './webchatAutoUa.ts';
 import { listCollectedIds, pickNewChatsById } from './webchatIdReconcile.ts';
@@ -51,6 +52,31 @@ export interface AutoStateView {
   blocked: string;
   /** 站点最近一次重新登录的时间；晚于 lastRound.at 的 need_relogin 已被用户处理，计数剔除 */
   relogins: Record<string, number>;
+  /** 当前正在跑的任务（含种类与逐站进度）；没有任务时为 null */
+  activity: AutoActivity | null;
+  /** 兼容字段：等价于 activity.kind==='repair' 时的进度，其它任务为 null */
+  repairProgress: RepairProgressView | null;
+  /** 上一次一键修复的存档（落盘）；从没修过为 null */
+  lastRepair: RepairRecord | null;
+}
+
+export interface RepairProgressView {
+  done: number;
+  total: number;
+  activeSite: string;
+  status: string;
+}
+
+/** 一键修复回执：fixed=这轮真修好的站点数；stillFailed=真重采后仍异常的站点数（绝不藏） */
+export interface RepairResult {
+  fixed: number;
+  stillFailed: number;
+  sites: string[];
+  /** true=上一轮还在跑，本次未执行（不是「修了没效果」，必须和真跑区分开） */
+  busy?: boolean;
+  /** busy 时说清在跑什么、跑到哪一步 */
+  error?: string;
+  state: AutoStateView;
 }
 
 export interface WebchatAutoCollector {
@@ -59,6 +85,11 @@ export interface WebchatAutoCollector {
   runNow(): Promise<RoundSummary>;
   /** 补齐历史：按游标把侧栏剩下的会话分批采完（一次性把历史补齐，之后回到增量） */
   sweepNow(): Promise<RoundSummary>;
+  /**
+   * 一键修复：对上一轮快照里的全部异常站点真重采一轮。
+   * 只有新采到的结果才能换掉旧异常；仍失败的如实保留新原因，绝不标记为「已处理」。
+   */
+  repairIssues(): Promise<RepairResult>;
   openLogin(site: string): Promise<{ ok: boolean; error?: string }>;
   stop(): void;
 }
@@ -67,10 +98,45 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
   let cfg: WebchatAutoConfig = readAutoConfig(deps.root());
   let state: AutoState = readAutoState(deps.root());
   let running = false;
+  /** 采集器已停止（退出/重建实例）：停止期间不再触发登录后补采，避免关窗即重启一轮 */
+  let stopped = false;
   let timer: NodeJS.Timeout | null = null;
   let nextAt: number | null = null;
+  // 当前任务（种类 + 逐站进度）：只在内存里，UI 轮询 state 时读到；不落 state.json（那是持久结果快照）
+  let activity: AutoActivity | null = null;
   const wins = new Map<string, BrowserWindow>();
   const loginWins = new Map<string, BrowserWindow>();
+
+  /** 起一个任务：UI 靠 kind 决定「哪个按钮显示进行中文案」，不再让所有按钮一起变「正在…」 */
+  function beginTask(kind: AutoActivity['kind'], total: number, site: string | null): void {
+    activity = { kind, startedAt: Date.now(), done: 0, total: Math.max(1, total), site };
+  }
+
+  /** 推进一格并换当前站：done 只增不减，翻页时用它算「x/N」 */
+  function stepTask(site: string | null, done?: number): void {
+    if (!activity) return;
+    activity = {
+      ...activity,
+      site,
+      done: done ?? Math.min(activity.done + 1, activity.total),
+    };
+  }
+
+  function endTask(): void { activity = null; }
+
+  /** 给用户看的一句话任务描述（busy 拒绝、日志共用同一口径，不写第二套） */
+  function describeActivity(): string {
+    if (!activity) return '空闲';
+    const name = { round: '采集', sweep: '补齐历史', repair: '修复异常', login: '登录后补采' }[activity.kind];
+    const where = activity.site ? ` ·${siteLabel(activity.site)}` : '';
+    return `${name}中 ${Math.min(activity.done + 1, activity.total)}/${activity.total}${where}`;
+  }
+
+  function siteLabel(key: string): string {
+    return WEBCHAT_SITES.find((s) => s.key === key)?.label
+      ?? cfg.customSites.find((s) => s.key === key)?.label
+      ?? key;
+  }
 
   const blockedReason = (): string => (deps.ingest() ? '' : '本机接收端未就绪（端口没起来）：暂时无法落盘，不是站点问题');
 
@@ -145,43 +211,84 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
     maxChats: number,
     opts?: { startAt?: number; maxAttempts?: number },
   ): Promise<SiteRoundResult> {
-    const entry = SITE_ENTRY_URL[site];
+    const entry = entryUrlFor(site, cfg);
     if (!entry) return { site, status: 'error', scanned: 0, exported: 0, reason: `没有该站点的入口地址：${site}` };
     const ingest = deps.ingest();
     if (!ingest) return { site, status: 'error', scanned: 0, exported: 0, reason: blockedReason() };
 
     const win = ensureHiddenWindow(site);
     try {
-      await win.loadURL(entry);
+      // 打开站点也必须有上限：302 连环跳 / 证书拦截 / 下载弹窗都会让 loadURL 永不返回。
+      await withTimeout(win.loadURL(entry), AUTO_LOAD_TIMEOUT_MS, '打开站点');
     } catch (e) {
       return { site, status: 'error', scanned: 0, exported: 0, reason: `打开站点失败：${String((e as Error)?.message ?? e)}` };
     }
-    try {
-      // 注入抽取内核（等价插件 addScriptTag）；core.js 是 IIFE，安全地挂到 globalThis
+    // 文心一言 2026-11-29 真事故：yiyan.baidu.com 302 → wenxin.baidu.com/search/...，
+    // loadURL 返回后导航还没落地就 executeJavaScript → WebFrame was removed。
+    // 修法：① 注入前等导航稳定（isLoading 落 false + 一小段 settle）；② 撞 WebFrame 错误
+    // 就 reload 一次再注入。这是真的重跑，不是把 error 记成已处理。
+    const settleNav = async () => {
+      for (let i = 0; i < 40; i += 1) {
+        if (!win.webContents.isLoading()) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    };
+    const skipKeys = skipKeysForSite(site);
+    // 驱动脚本内部要逐条点开会话（每条最多 CHAT_WAIT_MS=10s），所以这里的超时必须按「要走的步数」
+    // 放大，不能一律 30s：否则 sweep 30 条会在半路被误判超时。上限压到单站预算的 3/4，
+    // 给 loadURL 与收尾留余量。
+    const steps = opts?.maxAttempts ?? maxChats;
+    const driverTimeout = Math.min(
+      AUTO_SITE_BUDGET_MS - 90_000,
+      Math.max(90_000, steps * 15_000 + 30_000),
+    );
+    const injectAndRun = async (): Promise<unknown> => {
       const coreSrc = readFileSync(deps.coreJsPath(), 'utf8');
       await win.webContents.executeJavaScript(coreSrc, true);
-    } catch (e) {
-      return { site, status: 'error', scanned: 0, exported: 0, reason: `注入抽取内核失败：${String((e as Error)?.message ?? e)}` };
-    }
-
+      return withTimeout(
+        win.webContents.executeJavaScript(
+          buildDriverScript({
+            siteKey: site,
+            customSites: cfg.customSites,
+            maxChats,
+            skipKeys,
+            startAt: opts?.startAt ?? 0,
+            maxAttempts: opts?.maxAttempts,
+          }), true,
+        ),
+        driverTimeout,
+        '页面采集脚本',
+      );
+    };
+    // 2026-11-29 17:04 实采暴露新文案：wenxin 跳转搜索页时撞的是
+    // 「Render frame was disposed before the request completed」（不是旧 WebFrame was removed），
+    // 旧正则没兜住 → 直接报 error。补上 disposed 系文案，让这类导航竞态同样 reload 真重跑。
+    const isNavRace = (msg: string) => /WebFrame was removed|frame was (?:destroyed|disposed)|Render frame was disposed|Execution context was destroyed|Cannot find context/i.test(msg);
     let raw: unknown;
     try {
-      raw = await win.webContents.executeJavaScript(
-        buildDriverScript({
-          siteKey: site,
-          maxChats,
-          // 已采过的往下跳，别停在原地空转（2026-11-19 采集停滞事故的修法）
-          skipKeys: skipKeysForSite(site),
-          startAt: opts?.startAt ?? 0,
-          maxAttempts: opts?.maxAttempts,
-        }), true,
-      );
+      await settleNav();
+      try {
+        raw = await injectAndRun();
+      } catch (e) {
+        const msg = String((e as Error)?.message ?? e);
+        if (!isNavRace(msg) || win.isDestroyed()) throw e;
+        deps.log('webchat-auto:nav-race-retry', { site, msg: msg.slice(0, 120) }, 'warn');
+        await withTimeout(win.loadURL(entry), AUTO_LOAD_TIMEOUT_MS, '重载站点');
+        await settleNav();
+        raw = await injectAndRun();
+      }
     } catch (e) {
       return { site, status: 'error', scanned: 0, exported: 0, reason: `页面执行失败：${String((e as Error)?.message ?? e)}` };
     }
 
     const parsed = parseDriverResult(raw);
     if (!parsed) return judgeSite(site, null, 0);
+    // 页面自己承认停在登录墙（Kimi 未登录时侧栏写着「登录以同步历史会话」）：
+    // 这种「0 条」跟「结构变了」是两件事，混着报会让人一直去修适配器，其实只要登录一次。
+    if (parsed.loginWall && parsed.items.length === 0) {
+      return { site, status: 'need_relogin', scanned: 0, exported: 0, reason: `${parsed.loginWall}（站点没登录，采集窗里看不到任何会话）` };
+    }
     // 逐条切换结果落动作日志：抽不到时这里是唯一能判「没跳转 vs 跳了没正文」的证据，
     // 不落日志就只能靠再打一次包去猜（2026-11-19 就是这么被坑了一轮）
     deps.log('webchat-auto:steps', {
@@ -257,6 +364,59 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
     return judged;
   }
 
+  /**
+   * 带总预算的采集入口（2026-11-29）：任何一步卡住都在预算内强制收口成 error 并销毁该站窗口。
+   * 纪律：超时如实记 error（原因写明超时），绝不伪装成 no_new；`running` 由外层 finally 释放。
+   */
+  async function collectSiteSafe(
+    site: string,
+    maxChats: number,
+    opts?: { startAt?: number; maxAttempts?: number },
+  ): Promise<SiteRoundResult> {
+    try {
+      return await withTimeout(collectSite(site, maxChats, opts), AUTO_SITE_BUDGET_MS, `${site} 采集`);
+    } catch (e) {
+      const reason = `采集超时被强制收口：${String((e as Error)?.message ?? e)}`;
+      deps.log('webchat-auto:site-timeout', { site, reason }, 'warn');
+      // 超时 = 页面里那段脚本可能还在跑：必须销毁窗口，否则它会一直占着 partition
+      const w = wins.get(site);
+      if (w && !w.isDestroyed()) { w.destroy(); wins.delete(site); }
+      return { site, status: 'error', scanned: 0, exported: 0, reason };
+    }
+  }
+
+  /**
+   * 登录窗关闭后立刻对该站真补采一次（2026-11-29 用户第二问：登录了还让重登）。
+   * 旧实现只写一个 relogins 时间戳：error 站的状态永远不改、UI 永远挂失败块，
+   * 用户看到的就是「我明明登录了，你还要我登录」。现在状态只由真重采结果决定。
+   */
+  async function verifySiteAfterLogin(site: string): Promise<void> {
+    if (stopped || !cfg.sites.includes(site)) return;
+    // 修复轮/采集轮还在跑：等它释放（最多 5 分钟），别对同一 partition 并行开第二个流程
+    for (let i = 0; i < 300 && running; i += 1) await new Promise((r) => setTimeout(r, 1000));
+    if (running || stopped) {
+      deps.log('webchat-auto:login-verify-skip', { site, why: 'running' }, 'warn');
+      return;
+    }
+    running = true;
+    beginTask('login', 1, site);
+    try {
+      const plan = planFor('manual');
+      const fresh = await collectSiteSafe(site, plan.maxChats, { startAt: 0, maxAttempts: plan.maxAttempts });
+      const old = state.lastRound?.results ?? [];
+      const results = old.some((r) => r.site === site)
+        ? old.map((r) => (r.site === site ? fresh : r))
+        : [...old, fresh];
+      state = writeAutoState(deps.root(), { ...state, lastRound: { at: Date.now(), trigger: 'manual', results } });
+      deps.log('webchat-auto:login-verify', {
+        site, status: fresh.status, scanned: fresh.scanned, exported: fresh.exported,
+      });
+    } finally {
+      running = false;
+      endTask();
+    }
+  }
+
   /** 按触发方式决定「收几条新的 / 最多走几步」 */
   function planFor(trigger: RoundSummary['trigger']): { maxChats: number; maxAttempts: number } {
     if (trigger === 'sweep') return { maxChats: AUTO_MAX_CHATS_SWEEP, maxAttempts: AUTO_MAX_ATTEMPTS_SWEEP };
@@ -281,7 +441,7 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
     let batches = 0;
     let last: SiteRoundResult | null = null;
     for (let batch = 0; batch < AUTO_SWEEP_MAX_BATCHES; batch += 1) {
-      const r = await collectSite(site, plan.maxChats, { startAt: 0, maxAttempts: plan.maxAttempts });
+      const r = await collectSiteSafe(site, plan.maxChats, { startAt: 0, maxAttempts: plan.maxAttempts });
       last = r;
       batches += 1;
       scanned = r.scanned || scanned;
@@ -307,21 +467,24 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
 
   async function runRound(trigger: RoundSummary['trigger']): Promise<RoundSummary> {
     if (running) {
-      // 已经在跑就不再叠加（并发点击「立即采一轮」不该起两个浏览器流程）
+      // 已经在跑就不再叠加（并发点击「立即采一轮」不该起两个浏览器流程），
+      // 但必须带上 busy 标记：否则前端拿到的是一份旧快照，看起来像「点了没反应」。
       const last = state.lastRound;
-      return last ?? { at: Date.now(), trigger, results: [] };
+      return { ...(last ?? { at: Date.now(), trigger, results: [] }), busy: true };
     }
     running = true;
+    beginTask(trigger === 'sweep' ? 'sweep' : 'round', cfg.sites.length, cfg.sites[0] ?? null);
     try {
       const results: SiteRoundResult[] = [];
       const plan = planFor(trigger);
       for (const site of cfg.sites) {
+        stepTask(site);
         if (trigger === 'sweep') {
           results.push(await collectSiteSweep(site));
           continue;
         }
         // 增量轮恒从侧栏顶部开始：顺序=时间倒序，新的在最上面；已采的由页面内 skipKeys 跳过
-        results.push(await collectSite(site, plan.maxChats, { startAt: 0, maxAttempts: plan.maxAttempts }));
+        results.push(await collectSiteSafe(site, plan.maxChats, { startAt: 0, maxAttempts: plan.maxAttempts }));
       }
       const summary: RoundSummary = { at: Date.now(), trigger, results };
       state = writeAutoState(deps.root(), { ...state, lastRound: summary });
@@ -333,6 +496,7 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
       return summary;
     } finally {
       running = false;
+      endTask();
     }
   }
 
@@ -344,9 +508,24 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
       lastRound: state.lastRound,
       nextAt,
       loginWindows: [...loginWins.keys()],
-      sites: WEBCHAT_SITES.map((s) => ({ key: s.key, label: s.label })),
+      // 内置 + 用户自定义站一起回给 UI：设置页要能勾选/删除自定义站
+      sites: [
+        ...WEBCHAT_SITES.map((s) => ({ key: s.key, label: s.label })),
+        ...cfg.customSites.map((s) => ({ key: s.key, label: s.label })),
+      ],
       blocked: blockedReason(),
       relogins: state.relogins,
+      activity,
+      // 兼容旧字段：只把 repair 任务翻译成 repairProgress，其它任务一律 null
+      repairProgress: activity && activity.kind === 'repair'
+        ? {
+          done: activity.done,
+          total: activity.total,
+          activeSite: activity.site ?? '',
+          status: activity.done >= activity.total ? '汇总中' : '采集中',
+        }
+        : null,
+      lastRepair: state.lastRepair ?? null,
     };
   }
 
@@ -363,8 +542,83 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
     },
     runNow: () => runRound('manual'),
     sweepNow: () => runRound('sweep'),
+    async repairIssues(): Promise<RepairResult> {
+      const results = state.lastRound?.results ?? [];
+      const abnormalBefore = new Set(results.filter((r) => isAbnormalSiteStatus(r.status)).map((r) => r.site));
+      // 范围收敛到「异常站 + 结果表里没有的站」（判据在 sitesToRepair，单测直接锁这条）：
+      // 正常的 no_new / exported 站跳过，不再把已采的 30 条重点一遍。
+      const sites = sitesToRepair(cfg.sites, results);
+      if (sites.length === 0) {
+        return { fixed: 0, stillFailed: 0, sites: [], state: view() };
+      }
+      if (running) {
+        // 采集/同步进行中别叠第二个窗口流程。旧实现这里静默返回 fixed:0：
+        // 前端拿到一份「什么都没变」的回执，看着就像「修复一键就停了、也没进度」。
+        // 现在必须明确告诉用户是在跑什么、跑到哪，以及本轮补修还没开始。
+        return {
+          fixed: 0, stillFailed: countAbnormal(results), sites, busy: true,
+          error: `正在${describeActivity()}，这轮跑完再修复异常（本次没有执行修复）`,
+          state: view(),
+        };
+      }
+      running = true;
+      // 进度初值：0/N，当前站是第一个待采站。UI 轮询能看到「修复中 0/7 ·doubao」。
+      const startedAt = Date.now();
+      beginTask('repair', sites.length, sites[0]);
+      // 释放锁必须发生在「取回执快照」之前：`return { state: view() }` 里 view() 先求值、
+      // finally 后执行，回执就会带着 running=true / 进度非空 回到前端 →
+      // 按钮永久禁用、永远显示「正在修复异常」（2026-11-29 实事故：修完了还点不动）。
+      const release = () => { running = false; endTask(); };
+      let out: { fixed: number; stillFailed: number; sites: string[] };
+      try {
+        const plan = planFor('manual');
+        // 对每个选中站真重采（复用已修好的入口/点击/导航重试逻辑），拿到新结果。
+        // 每站完成就增量写一次 state：全站真重采要十几分钟，若等全部跑完才写盘，
+        // UI 轮询 state 期间一直读到旧快照（"缺失1失败2"不变），用户以为修复没生效。
+        // 增量写的是 real 结果的合并态（新站已进、失败如实保留），绝不写占位或伪造成功。
+        const fresh: SiteRoundResult[] = [];
+        for (let i = 0; i < sites.length; i += 1) {
+          const site = sites[i];
+          stepTask(site, i);
+          fresh.push(await collectSiteSafe(site, plan.maxChats, { startAt: 0, maxAttempts: plan.maxAttempts }));
+          const partial = mergeRepairRound(results, fresh, sites);
+          state = writeAutoState(deps.root(), {
+            ...state,
+            lastRound: { at: Date.now(), trigger: 'manual', results: partial },
+          });
+          const justDone = fresh[fresh.length - 1];
+          deps.log('webchat-auto:repair-progress', {
+            done: fresh.length, total: sites.length, site, status: justDone.status,
+          });
+          // 下一站成为当前站；全采完时用 done=total 收口，finally 再清空
+          stepTask(sites[i + 1] ?? site, fresh.length);
+        }
+        const merged = mergeRepairRound(results, fresh, sites);
+        const stillFailed = countAbnormal(merged);
+        // fixed = 修复前异常、本轮不再异常的站数（真重采证明修好，不是从快照抹掉）
+        const abnormalAfter = new Set(merged.filter((r) => isAbnormalSiteStatus(r.status)).map((r) => r.site));
+        const fixed = [...abnormalBefore].filter((s) => !abnormalAfter.has(s)).length;
+        // 未适配站：重采多少次都是同一个结构错误，必须单独计数——否则「修了还是 2 站失败」会被当成修复无效
+        const unadapted = merged.filter((r) => r.reason?.includes('还没适配侧栏')).length;
+        const summary: RoundSummary = { at: Date.now(), trigger: 'manual', results: merged };
+        const record: RepairRecord = {
+          at: summary.at, sites, fixed, stillFailed, unadapted, durationMs: Date.now() - startedAt,
+        };
+        state = writeAutoState(deps.root(), { ...state, lastRound: summary, lastRepair: record });
+        appendLedger(deps.root(), summary);
+        deps.log('webchat-auto:repair-issues', {
+          sites: sites.join(','), fixed, stillFailed, unadapted, durationMs: record.durationMs,
+          results: merged.map((r) => `${r.site}:${r.status}`).join(','),
+        });
+        out = { fixed, stillFailed, sites };
+      } catch (e) {
+        release();
+        throw e;
+      }
+      return { ...out, state: snapshotAfterRelease(release, view) };
+    },
     async openLogin(site: string): Promise<{ ok: boolean; error?: string }> {
-      const entry = SITE_ENTRY_URL[site];
+      const entry = entryUrlFor(site, cfg);
       if (!entry) return { ok: false, error: `没有该站点的入口地址：${site}` };
       // 用户去登录了：把旧的隐藏窗销毁，下一轮重建，确保拿到登录后的新 cookie 而不是旧会话快照
       const stale = wins.get(site);
@@ -381,7 +635,14 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
       });
       // 与采集窗同一处理：登录窗也要在 loadURL 前去掉 Electron 标记，否则登录页先弹环境异常
       applyCleanUserAgent(win.webContents);
-      win.on('closed', () => { loginWins.delete(site); });
+      // 关窗 = 用户登录完了：立刻对该站真补采一次，由真实结果改写状态。
+      // 2026-11-29 真事故：旧实现只写 relogins 时间戳、等下一轮（每小时），而 UI 的
+      // 「已重新登录，等下一轮确认」又只对 need_relogin 生效 → error 站永远挂失败块。
+      win.on('closed', () => {
+        loginWins.delete(site);
+        if (stopped) return;
+        void verifySiteAfterLogin(site);
+      });
       loginWins.set(site, win);
       try {
         await win.loadURL(entry);
@@ -393,6 +654,7 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
       return { ok: true };
     },
     stop(): void {
+      stopped = true;
       clearTimer();
       for (const w of wins.values()) { if (!w.isDestroyed()) w.destroy(); }
       for (const w of loginWins.values()) { if (!w.isDestroyed()) w.destroy(); }

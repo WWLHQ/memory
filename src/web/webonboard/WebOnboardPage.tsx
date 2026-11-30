@@ -8,7 +8,6 @@
 import { useState } from 'react';
 import { useHostTheme } from '../shared/hostTheme.ts';
 import { WebchatAutoCard, type WebchatAutoSummary } from './WebchatAutoCard.tsx';
-import { AUTO_STATUS_LABEL } from './webchatAuto.ts';
 import { WebChatExportCard } from '../AgentOnboard/WebChatExportCard.tsx';
 import '../shared/afPage.css';
 
@@ -40,7 +39,8 @@ export function WebOnboardPage() {
         </span>
         <span className="right">
           <span className="p0-tag info">{s?.available ? '桌面宿主 · 自动采集可用' : '非桌面宿主 · 自动采集不可用'}</span>
-          {s?.running && <span className="p0-tag warn">正在采集</span>}
+          {/* 徽标按真任务显示（修复/补齐历史时不能说「正在采集」）；老包没有任务种类才退回中性词 */}
+          {s?.running && <span className="p0-tag warn" data-testid="webonboard-running">{s.task ?? '进行中'}</span>}
         </span>
       </div>
 
@@ -78,10 +78,10 @@ export function WebOnboardPage() {
                   ? `需重新登录 ${s.needRelogin} · 失败 ${s.failed}${s?.failures.length ? `（${s.failures.map((f) => f.label).join('、')}）` : ''}`
                   : '没有登录失效或失败站点'}
               </div>
-              {!!s?.failures.length && (
+              {(!!s?.failures.length || (s?.needRelogin ?? 0) > 0) && (
                 <div className="af-actions">
-                  <button type="button" className="btn" data-testid="webonboard-failure-help"
-                    onClick={() => scrollTo('wa-failure-guide')}>看失败原因与处理办法</button>
+                  <button type="button" className="btn" data-testid="webonboard-clear-issues"
+                    onClick={() => clickIn('wa-clear-issues-btn')}>一键修复异常</button>
                 </div>
               )}
             </div>
@@ -128,14 +128,13 @@ export function WebOnboardPage() {
               <span className={s && s.missing > 0 ? 'bad' : ''}>缺失 <b className={s && s.missing > 0 ? 'bad' : ''}>{s?.missing ?? 0}</b></span>
               <span className={s && s.failed > 0 ? 'bad' : ''}>失败 <b className={s && s.failed > 0 ? 'bad' : ''}>{s?.failed ?? 0}</b></span>
             </div>
-            {!!s?.failures.length && (
-              <div className="af-note bad" data-testid="webonboard-failure-detail">
-                {s.failures.map((f) => `${f.label}（${AUTO_STATUS_LABEL[f.status]}）：${f.reason} → ${f.advice}`).join('；')}
-              </div>
-            )}
             <p className="af-note">来源：lastRound.results；去重 = 导出目录已有同名会话跳过。</p>
             <div className="af-actions">
               <button type="button" className="btn" data-testid="webonboard-sweep" disabled={!s?.available || s?.running} onClick={() => clickIn('wa-sweep-btn')}>补齐历史会话</button>
+              {!!s?.failures.length && (
+                <button type="button" className="btn" data-testid="webonboard-clear-issues-result"
+                  disabled={!s?.available || s?.running} onClick={() => clickIn('wa-clear-issues-btn')}>一键修复异常</button>
+              )}
               <button type="button" className="btn" data-testid="webonboard-jump-results" onClick={() => scrollTo('wa-results')}>看本轮明细</button>
             </div>
           </div>

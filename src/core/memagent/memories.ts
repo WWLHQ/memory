@@ -934,6 +934,8 @@ export async function coreFeedback(
     storage: StorageBackend; request_id: string; now: number;
     /** 批次48 A13：用户在反馈页打的真实评分（1–5）与原因，随 memory_op 审计落账本，供 P9 统计真实分布 */
     rating?: number; comment?: string;
+    /** T2（2026-11-29）：调用方身份（MCP 客户端）。缺省不写字段，不伪造「已归因」。 */
+    client?: string;
   },
 ): Promise<FeedbackResult> {
   const { storage, request_id, now, rating, comment } = ctx;
@@ -996,6 +998,7 @@ export async function coreFeedback(
     request_id, action: 'memory_op', ts: now, project_id: m.project_id,
     detail: {
       op: kind, trust_delta: delta, mem_id, confidence: next.confidence,
+      ...(ctx.client ? { client: ctx.client } : {}),
       ...(next.half_life_days !== undefined && next.half_life_days !== m.half_life_days
         ? { half_life_days: next.half_life_days }
         : {}),

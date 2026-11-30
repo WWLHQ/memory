@@ -42,6 +42,11 @@ const reflect = {
   history: (input?: unknown) => ipcRenderer.invoke(IPC.reflectHistory, input ?? {}, sidArg()),
 };
 
+// 生命周期执行器（2026-11-30）：页面按钮 → 主进程受信编排 → 与 MCP lifecycle_op 同一内核实现
+const lifecycle = {
+  op: (args: unknown) => ipcRenderer.invoke(IPC.lifecycleOp, args, sidArg()),
+};
+
 // 个人记忆独立存储桥（第一轮本机闭环）：owner 由主进程按会话解析，渲染层只传动作与参数
 const personal = {
   invoke: (op: string, payload?: unknown, sessionId?: string | null) =>
@@ -474,6 +479,7 @@ const webchatAuto = {
   set: (patch: unknown, sessionId?: string | null) => ipcRenderer.invoke(IPC.webchatAutoSet, patch, sessionId),
   run: (sessionId?: string | null) => ipcRenderer.invoke(IPC.webchatAutoRun, sessionId),
   sweep: (sessionId?: string | null) => ipcRenderer.invoke(IPC.webchatAutoSweep, sessionId),
+  clearIssues: (sessionId?: string | null) => ipcRenderer.invoke(IPC.webchatAutoClearIssues, sessionId),
   login: (site: string, sessionId?: string | null) => ipcRenderer.invoke(IPC.webchatAutoLogin, site, sessionId),
 };
 
@@ -501,4 +507,4 @@ const shell = {
 };
 
 contextBridge.exposeInMainWorld('__ELECTRON__', true);
-contextBridge.exposeInMainWorld('api', { storage, reflect, personal, hostScan, hostAgentDetect, tenant, ownerBindings, mcpClients, collector, chatExports, webchatExport, webchatAudit, webchatPurge, webchatExt, backup, dataRoot, log, l0, setup, legacy, ledgerReset, rulesRejudge, ledgerFields, refineQueue, sync, llm, recallHard, appShell, webchatAuto, monitor, shell });
+contextBridge.exposeInMainWorld('api', { storage, reflect, lifecycle, personal, hostScan, hostAgentDetect, tenant, ownerBindings, mcpClients, collector, chatExports, webchatExport, webchatAudit, webchatPurge, webchatExt, backup, dataRoot, log, l0, setup, legacy, ledgerReset, rulesRejudge, ledgerFields, refineQueue, sync, llm, recallHard, appShell, webchatAuto, monitor, shell });

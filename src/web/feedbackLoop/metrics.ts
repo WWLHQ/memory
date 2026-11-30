@@ -1,0 +1,304 @@
+// 反馈闭环验收看板 · 真实数据聚合（只读）
+//
+// 口径（与 specs/tasks/REFLECT-MEMORY.md 的 R8/R9/R10 一致）：
+//   · 全部数字来自本机账本 audit.jsonl + memories 表 + growth:v1 配置，不补零、不演算假值；
+//   · 取不到的分母/分子一律 quality='unavailable' 并给出 reason，页面显示「不可核算」；
+//   · 净化数字走内核 gcFull(dry_run=true) 的真实演算，不写记忆、不写审计。
+import type { AuditRecord, Memory, StorageBackend } from '../../core/memagent/types.ts';
+import { growthConfigFromLedger } from '../../core/memagent/paramsSnapshot.ts';
+import { buildLifecycleProposals } from '../../core/memagent/lifecycleProposal.ts';
+import type { GrowthConfig } from '../../shared/growthConfig.ts';
+
+export type Quality = 'actual' | 'derived' | 'estimated' | 'unavailable';
+
+export interface MetricValue {
+  /** null = 不可核算/不可用，页面不得显示成 0 */
+  value: number | null;
+  unit: 'count' | 'percent';
+  quality: Quality;
+  source: string;
+  reason?: string;
+}
+
+export interface AcceptanceMetric {
+  key: string;
+  label: string;
+  target: string;
+  metric: MetricValue;
+  note: string;
+}
+
+export interface PurificationSnapshot {
+  dryRun: true;
+  scanned: number | null;
+  migrated: number | null;
+  summariesCreated: number | null;
+  mergedOriginals: number | null;
+  compressed: number | null;
+  error?: string;
+}
+
+export interface LifecycleBoard {
+  /** T5 四列：候选 → 批准 → 生效 → 回滚（列内数字都可追溯到账本/提案演算） */
+  columns: Array<{ key: 'candidate' | 'approved' | 'applied' | 'rolled_back'; label: string; metric: MetricValue; note: string }>;
+  blocked: number;
+  conflict: number;
+  signature: { signed: number; unsigned: number };
+}
+
+export interface FeedbackLoopSnapshot {
+  windowDays: number;
+  generatedAt: number;
+  metrics: AcceptanceMetric[];
+  lifecycle: { cls: string; count: number }[];
+  /** T5：生命周期四列 + 审批签名覆盖 */
+  lifecycleBoard: LifecycleBoard;
+  policy: {
+    enabled: boolean;
+    windowDays: number;
+    rejectDowngradeThreshold: number;
+    evolutionMode: string;
+    weights: Record<string, number>;
+    source: 'growth:v1' | 'default';
+  };
+  purification: PurificationSnapshot;
+}
+
+interface GcLikeReport {
+  report?: { scanned?: number; migrated?: number; summaries_created?: number; merged_originals?: number; compressed?: number };
+}
+type GcRunner = () => Promise<GcLikeReport>;
+
+const DAY = 24 * 3600 * 1000;
+const VERDICTS = new Set(['confirm', 'reject', 'disputed']);
+const DECAY_CLASSES = ['hot', 'warm', 'cold', 'archived', 'dormant'] as const;
+
+function pct(numerator: number, denominator: number): MetricValue {
+  if (denominator <= 0) {
+    return { value: null, unit: 'percent', quality: 'unavailable', source: 'audit', reason: '窗口内无召回，分母为 0' };
+  }
+  return { value: Math.round((numerator / denominator) * 1000) / 10, unit: 'percent', quality: 'actual', source: 'audit' };
+}
+
+function count(value: number, source = 'audit'): MetricValue {
+  return { value, unit: 'count', quality: 'actual', source };
+}
+
+function detailOf(a: AuditRecord): Record<string, unknown> {
+  return (a.detail ?? {}) as Record<string, unknown>;
+}
+
+function evolutionModeOf(cfg: GrowthConfig): string {
+  return cfg.evolution?.mode ?? 'suggest';
+}
+
+function weightsOf(cfg: GrowthConfig): Record<string, number> {
+  const w = cfg.recall_weights;
+  return { w_f: w.w_f, w_i: w.w_i, w_c: w.w_c, w_a: w.w_a };
+}
+
+export function buildFeedbackLoopSnapshot(input: {
+  memories: Memory[];
+  audits: AuditRecord[];
+  growth: GrowthConfig;
+  growthFromLedger: boolean;
+  purification: PurificationSnapshot;
+  now: number;
+  windowDays?: number;
+}): FeedbackLoopSnapshot {
+  const windowDays = input.windowDays ?? 7;
+  const since = input.now - windowDays * DAY;
+  const { memories, audits, growth, purification, now } = input;
+
+  const inWindow = audits.filter((a) => typeof a.ts === 'number' && a.ts >= since);
+  const recalls = inWindow.filter((a) => a.action === 'recall');
+  const recallFeedback = inWindow.filter((a) => a.action === 'recall_feedback');
+  const verdictOps = inWindow.filter((a) => a.action === 'memory_op' && VERDICTS.has(String(detailOf(a).op ?? '')));
+
+  const scoredRecalls = new Set(recallFeedback.map((a) => String(detailOf(a).recall_id ?? '')).filter(Boolean));
+  const coveredRecalls = new Set(
+    verdictOps.map((a) => String(detailOf(a).recall_id ?? '')).filter(Boolean),
+  );
+  // 反馈覆盖率：只要有 recall_feedback 或 memory_op 归到该召回，就算已反馈
+  const covered = new Set([...scoredRecalls, ...coveredRecalls]);
+  const coverage = pct(covered.size, recalls.length);
+
+  const evidenceThin = recalls.filter((a) => detailOf(a).evidence_thin === true).length;
+  const thinRate = pct(evidenceThin, recalls.length);
+
+  const confirm = verdictOps.filter((a) => detailOf(a).op === 'confirm').length;
+  const reject = verdictOps.filter((a) => detailOf(a).op === 'reject').length;
+  const disputed = verdictOps.filter((a) => detailOf(a).op === 'disputed').length;
+  const rejectRate = pct(reject, confirm + reject + disputed);
+
+  const attributable = verdictOps.filter((a) => {
+    const client = detailOf(a).client;
+    return typeof client === 'string' && client.trim().length > 0;
+  }).length;
+  const attributableRate = pct(attributable, verdictOps.length);
+
+  const rejectDowngrades = inWindow.filter(
+    (a) => a.action === 'growth_op'
+      && String((detailOf(a).entry as { event?: string } | undefined)?.event ?? '') === 'reject_downgrade',
+  ).length;
+
+  // T3：隐式采信只进弱标签。显式事件与隐式事件互不混算（强标签口径不变）。
+  const feedbackEvents = inWindow.filter((a) => a.action === 'reflection_feedback')
+    .map((a) => detailOf(a).event as { signal?: string } | undefined)
+    .filter((e): e is { signal?: string } => typeof e === 'object' && e !== null);
+  const implicitSignals = feedbackEvents.filter((e) => e.signal === 'implicit').length;
+  const explicitSignals = feedbackEvents.filter((e) => e.signal === 'explicit').length;
+
+  // T5：生命周期四列。候选来自提案演算（纯函数、零写入）；批准/生效/回滚来自 lifecycle_op 审计。
+  const lifecycleOps = audits.filter((a) => a.action === 'lifecycle_op');
+  const opStatus = (a: AuditRecord): string => String(detailOf(a).status ?? '');
+  const opProposal = (a: AuditRecord): { approval?: { signature?: string } | null } | null => {
+    const p = detailOf(a).proposal;
+    return typeof p === 'object' && p !== null ? (p as { approval?: { signature?: string } | null }) : null;
+  };
+  const proposals = buildLifecycleProposals(memories, audits, now);
+  const candidates = proposals.filter((p) => p.stage === 'candidate').length;
+  const blockedProposals = proposals.filter((p) => p.stage === 'blocked').length;
+  const approvedOps = lifecycleOps.filter((a) => opProposal(a)?.approval != null);
+  const signedOps = approvedOps.filter((a) => typeof opProposal(a)?.approval?.signature === 'string'
+    && (opProposal(a)?.approval?.signature ?? '').length > 0);
+  const appliedOps = lifecycleOps.filter((a) => opStatus(a) === 'applied');
+  const rolledBackOps = lifecycleOps.filter((a) => opStatus(a) === 'rolled_back');
+  const blockedOps = lifecycleOps.filter((a) => opStatus(a) === 'blocked');
+  const conflictOps = lifecycleOps.filter((a) => opStatus(a) === 'conflict');
+  const lifecycleBoard: LifecycleBoard = {
+    columns: [
+      { key: 'candidate', label: '候选', metric: count(candidates, 'buildLifecycleProposals（零写入演算）'),
+        note: '显式 reject ≥2 次不同召回才入列；候选不落盘、不改记忆' },
+      { key: 'approved', label: '批准', metric: count(approvedOps.length, 'lifecycle_op 审计带 approval'),
+        note: '审批动作本身不单独立审计，此列数「带审批痕迹的执行尝试」（含后续被阻断的）' },
+      { key: 'applied', label: '生效', metric: count(appliedOps.length, 'lifecycle_op 审计 status=applied'),
+        note: `其中 ${signedOps.length} 条带 HMAC 审批签名` },
+      { key: 'rolled_back', label: '回滚', metric: count(rolledBackOps.length, 'lifecycle_op 审计 status=rolled_back'),
+        note: '审计写失败时 CAS 回滚记忆；回滚数应恒为生效失败子集' },
+    ],
+    blocked: blockedOps.length + blockedProposals,
+    conflict: conflictOps.length,
+    signature: { signed: signedOps.length, unsigned: approvedOps.length - signedOps.length },
+  };
+
+  const metrics: AcceptanceMetric[] = [
+    {
+      key: 'coverage',
+      label: '反馈覆盖率',
+      target: '≥ 15%',
+      metric: { ...coverage, source: 'recall + recall_feedback 审计' },
+      note: `窗口内 ${covered.size}/${recalls.length} 次召回有反馈归因`,
+    },
+    {
+      key: 'strong_labels',
+      label: '强标签样本量',
+      target: '≥ 100 条/月',
+      metric: count(recallFeedback.length, 'recall_feedback 审计'),
+      note: '显式反馈事件条数（implicit 只进弱标签，不计入）',
+    },
+    {
+      key: 'evidence_thin',
+      label: '证据不足率',
+      target: '≤ 5%',
+      metric: { ...thinRate, source: 'recall 审计 detail.evidence_thin' },
+      note: `${evidenceThin} 次召回被判证据不足`,
+    },
+    {
+      key: 'reject_rate',
+      label: 'reject 占比',
+      target: '≤ 10%',
+      metric: { ...rejectRate, source: 'memory_op 审计' },
+      note: `confirm ${confirm} · reject ${reject} · disputed ${disputed}`,
+    },
+    {
+      key: 'attributable',
+      label: '反馈可归因',
+      target: '100% 带 client',
+      metric: { ...attributableRate, source: 'memory_op 审计 detail.client' },
+      note: attributable === 0
+        ? 'memory_op 审计仍未写 client：本项按 0% 诚实显示'
+        : `${attributable}/${verdictOps.length} 条反馈带调用方身份`,
+    },
+    {
+      key: 'implicit_capture',
+      label: '隐式采信自动提交',
+      target: '≥ 1 条/周期，且不进强标签',
+      metric: count(implicitSignals, 'reflection_feedback 审计 signal=implicit'),
+      note: implicitSignals === 0
+        ? '尚无隐式事件：Stop 钩子未接线或回答未引用 [n]；显式强标签不受影响'
+        : `${implicitSignals} 条隐式 / ${explicitSignals} 条显式；隐式只作弱信号，不改 trust / 档位 / 生命周期`,
+    },
+    {
+      key: 'feedback_driven_purification',
+      label: '反馈驱动净化',
+      target: '≥ 1 次/周期',
+      metric: count(rejectDowngrades, 'growth_op 审计 event=reject_downgrade'),
+      note: '反馈触发的降档事件数；总净化量占比不可核算（净化按批次迁移，非逐条事件）',
+    },
+    {
+      key: 'purification_cycle',
+      label: '单周期净化（dry-run）',
+      target: '只演算，不落库',
+      metric: purification.error
+        ? { value: null, unit: 'count', quality: 'unavailable', source: 'gcFull(dry_run)', reason: purification.error }
+        : count(purification.migrated ?? 0, 'gcFull(dry_run)'),
+      note: purification.error
+        ? `演算失败：${purification.error}`
+        : `扫描 ${purification.scanned ?? 0} · 迁移 ${purification.migrated ?? 0} · 摘要 ${purification.summariesCreated ?? 0} · 合并原件 ${purification.mergedOriginals ?? 0} · 压缩 ${purification.compressed ?? 0}`,
+    },
+  ];
+
+  const lifecycle = DECAY_CLASSES.map((cls) => ({
+    cls,
+    count: memories.filter((m) => m.decay_class === cls).length,
+  }));
+
+  return {
+    windowDays,
+    generatedAt: now,
+    metrics,
+    lifecycle,
+    lifecycleBoard,
+    policy: {
+      enabled: growth.feedback_policy?.enabled === true,
+      windowDays: growth.feedback_policy?.window_days ?? 0,
+      rejectDowngradeThreshold: growth.feedback_policy?.reject_downgrade_threshold ?? 0,
+      evolutionMode: evolutionModeOf(growth),
+      weights: weightsOf(growth),
+      source: input.growthFromLedger ? 'growth:v1' : 'default',
+    },
+    purification,
+  };
+}
+
+/** 读取真实账本 + 配置 + 净化演算，产出看板快照（只读） */
+export async function collectFeedbackLoopSnapshot(
+  storage: StorageBackend,
+  gc: GcRunner,
+  now = Date.now(),
+): Promise<FeedbackLoopSnapshot> {
+  const [memories, audits] = await Promise.all([storage.listMemories({}), storage.queryAudit({})]);
+  const growth = growthConfigFromLedger(memories);
+  let purification: PurificationSnapshot = {
+    dryRun: true, scanned: null, migrated: null, summariesCreated: null, mergedOriginals: null, compressed: null,
+    error: '未执行演算',
+  };
+  try {
+    const r = await gc();
+    const report = r.report ?? {};
+    purification = {
+      dryRun: true,
+      scanned: report.scanned ?? null,
+      migrated: report.migrated ?? null,
+      summariesCreated: report.summaries_created ?? null,
+      mergedOriginals: report.merged_originals ?? null,
+      compressed: report.compressed ?? null,
+    };
+  } catch (err) {
+    purification.error = err instanceof Error ? err.message : String(err);
+  }
+  return buildFeedbackLoopSnapshot({
+    memories, audits, growth, growthFromLedger: true, purification, now,
+  });
+}

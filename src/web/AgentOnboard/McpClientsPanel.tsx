@@ -22,7 +22,7 @@ interface ClientRow {
   displayPath: string | null;
   installed: boolean;
   /** config=配置文件真存在；marker=只剩安装痕迹目录（可能已卸载/残留） */
-  installEvidence?: 'config' | 'marker' | 'none';
+  installEvidence?: 'config' | 'app' | 'marker' | 'none';
   state: McpWireState;
   hasAuth: boolean;
   /** 条目承载方式：stdio=配置里只有启动命令（令牌零维护）/ http=令牌抄在配置里（轮换需重写） */

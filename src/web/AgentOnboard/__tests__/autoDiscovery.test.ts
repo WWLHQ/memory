@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   autoWireMcpForAgents, mcpSpecForAgent, scanLocalAgents,
 } from '../autoDiscovery.ts';
+import { mcpWireNames } from '../autoOnboard.ts';
 import { MCP_ENDPOINT } from '../../../agentOnboard/mcpClients.ts';
 import type { InstalledAgent } from '../../../types/agentOnboard.ts';
 
@@ -165,5 +166,22 @@ describe('autoWireMcpForAgents（连通后自动写 MCP）', () => {
   it('mcpSpecForAgent 名称大小写不敏感', () => {
     expect(mcpSpecForAgent('claude code')?.id).toBe('claude-code');
     expect(mcpSpecForAgent('Nope')).toBeUndefined();
+  });
+});
+
+// 2026-11-29 用户反馈「Agent 接入里有 SCNet，MCP 接入里没有」：
+// 旧范围只写后端拨测 CONNECTED 的 agent，后端不认识的内置 π agent 桌面端永远进不来。
+describe('一键接入的 MCP 写入范围', () => {
+  it('后端接通名单 ∪ 本机发现名单：未注册但真发现的客户端也要写', () => {
+    expect(mcpWireNames(['Qoder CN'], ['Qoder CN', 'SCNet 计算服务', 'Zcode']))
+      .toEqual(['Qoder CN', 'SCNet 计算服务', 'Zcode']);
+  });
+
+  it('后端不可达（接通名单为空）时仍写本机发现的客户端', () => {
+    expect(mcpWireNames([], ['SCNet 计算服务'])).toEqual(['SCNet 计算服务']);
+  });
+
+  it('SCNet 名称能对上 MCP 配方（否则并集里也写不了）', () => {
+    expect(mcpSpecForAgent('SCNet 计算服务')?.id).toBe('scnet');
   });
 });

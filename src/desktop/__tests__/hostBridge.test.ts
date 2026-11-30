@@ -274,6 +274,43 @@ describe('批次2：hostBridge 信任边界（来源 / channel / 回包 targetOr
     expect(String(err?.message)).not.toMatch(/父窗口未安装桥/);
     Object.defineProperty(window, 'parent', { value: window, configurable: true, writable: true });
   });
+
+  test('长任务（一键修复）：3 分钟不满不误报，文案写真实 20 分钟', async () => {
+    // 2026-11-29 现场：一键修复逐站真重采 7 站要十几分钟，3 分钟窗口必然误报红条。
+    const reqIds: string[] = [];
+    const fakeParent = {
+      __ELECTRON__: true,
+      api: {},
+      postMessage: (payload: unknown) => {
+        const req = (payload as Record<string, { id: string }>)[REQ];
+        if (req) reqIds.push(req.id);
+      },
+    } as unknown as Window;
+    Object.defineProperty(window, 'parent', { value: fakeParent, configurable: true, writable: true });
+    const { hostCall } = await import('../hostBridge.ts');
+
+    vi.useFakeTimers();
+    const p = hostCall('webchatAuto:clearIssues');
+    const settled = p.then(() => null, (e: Error) => e);
+    await Promise.resolve();
+    window.dispatchEvent(new MessageEvent('message', {
+      origin: window.location.origin,
+      source: window.parent as unknown as MessageEventSource,
+      data: { [RES]: { id: reqIds[0], ack: true } },
+    }));
+
+    // 普通任务 181s 已超时；长任务此刻必须仍在等
+    await vi.advanceTimersByTimeAsync(181_000);
+    let done = false;
+    void settled.then(() => { done = true; });
+    await Promise.resolve();
+    expect(done).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    const err = await settled;
+    expect(String(err?.message)).toMatch(/宿主已受理，但 20 分钟内没有返回结果/);
+    Object.defineProperty(window, 'parent', { value: window, configurable: true, writable: true });
+  });
 });
 
 describe('hostLog：动作日志通道（批次7）', () => {

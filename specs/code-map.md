@@ -2235,3 +2235,62 @@ status: draft
 | 协作指针 | `AGENTS.md` §1.1 | 保持根文件精简，详细规则指向 specs |
 
 **边界**：真实 Reflection 记录存储与 outbox 尚未接线，`refresh/supersede/revoke` 明确返回 `reflection_store_not_available`；未实现 CAS 的后端拒绝生命周期执行。生命周期执行器仅限受信内核调用，审批无签名、未对外开放。回显必须区分 actual / provider_reported / derived / estimated / mixed / unavailable，无单价不补零；隐式反馈永不直接改 trust 或生命周期。详细验收与未完成项见 `specs/tasks/REFLECT-MEMORY.md`。
+
+## 网页端接入：一键清理异常（2026-11-29）
+
+> 用户明确：不要确认提示、不要长解释文本，所有失败都能一键处理。清理 = 把上一轮快照里的异常标为已处理；**不删账本、不删已导出会话、不伪造采集成功**。
+
+| 交付物 | 落点 | 三道闸门证据 |
+|---|---|---|
+| 清理判据与纯逻辑 | `webchatAutoConfig.ts` `ABNORMAL_SITE_STATUSES` / `isAbnormalSiteStatus` / `clearAbnormalResults`：只认 `need_relogin` / `dom_changed` / `error`，正常结果一张不删；need_relogin 写 relogins 时间戳 | `webchatAutoConfig.test.ts`「一键清理异常」4 例：三类全清、正常结果保留、无异常原样返回、判据枚举 |
+| 主进程真动作 | `webchatAutoCollect.ts` `clearIssues()` 落盘 `state.json` + 动作日志；`ipcChannels.ts` `webchatAutoClearIssues`；`main.ts` handler（需会话）；`preload.ts` / `hostBridge.ts` 接线 | `ipcChannels.test.ts` 全量注册断言；`build:electron` 通过；包内 `main.cjs` 含 `webchatAuto:clearIssues` 标记且逐字节等于 `dist-electron/main.cjs` |
+| 页面一键入口 | `WebchatAutoCard.tsx` `wa-clear-issues-btn` / `clearIssues()`；`WebOnboardPage.tsx` 摘要与结果卡两个入口转发同一按钮，删除长解释；`webchatAuto.ts` `webchatAutoClearIssues()` | `WebchatAutoCard.test.tsx` 新增 4 例（多异常一次清、无 confirm、指引不铺原因、失败不假装成功）；`WebOnboardPage.test.tsx` 摘要点击真清理且无解释文本 |
+| 变异验证 | — | 把 `isAbnormalSiteStatus` 临时改成恒 `false`：3 例红灯；还原后 116 例全绿，无残留变异标记 |
+
+**A 影响面**：typecheck / oxlint（2 条既有 Workspace 警告，0 error）/ test:tools 18 / code:index:check / check:no-demo / check:test-noise / 覆盖率门禁全绿；`validate_project.py` 0 失败、`generate.py --check` 同步。**B 效果**：目标测试 116 例全绿；新包 launcher SHA256 `df8d7cf0…b19159`，主进程 SHA256 `e16ab4fd…8690e6b`；新端 `bootstrap:done` + 8200–8204 LISTENING，L0 默认锁定为预期。**C 变异**：见上。
+
+**边界**：清理只作用于 `lastRound` 展示快照与 relogins 时间戳；`blocked`（接收端未就绪）、宿主调用错误、导出目录错误是运行时真值，不被按钮抹掉。账本 `ledger.jsonl` 与已落盘会话不动。未执行 Playwright E2E（环境未装 Chromium），以单测 + 真打包 + 运行态核验代替。
+
+## 网页端接入：一键修复异常 · 站点对接（2026-11-29 二修，覆盖上节「清理=标记」口径）
+
+> 用户明确否定「清理=把异常从快照移除」=屏蔽，要求真处理、把站点对接到可用。真实现状的 2 个失败站都不是登录问题：
+> `yiyan` = `error`（`yiyan.baidu.com` 302 到 `wenxin.baidu.com`，导航中 WebFrame 销毁）；
+> `qianwen` = `dom_changed`（入口 `/chat/workbench`，会话行是 `div[data-session-id][data-session-switch-target="normal"]`，
+> driver 点内层文本 div 地址不变）。判据来自数据根 `webchat-auto-collect/debug-*.html` 真快照，不靠记忆猜。
+
+| 交付物 | 落点 | 三道闸门证据 |
+|---|---|---|
+| 站点对接 | `core.js` yiyan `hosts=['wenxin.baidu.com','yiyan.baidu.com']`；`SITE_ENTRY_URL.yiyan=https://wenxin.baidu.com/`；`buildDriverScript` 的 `itemKey` 用 `sid:<data-session-id>` 稳定键、`clickTarget` 优先点可导航祖先 `[data-session-id][data-session-switch-target="normal"]` | `webchatAutoConfig.test.ts`「站点入口页」域名一致断言；新增「千问 div[data-session-id] 无 href」用例断言点击落在 row 而非 leaf、URL 真变化 |
+| 真修复纯逻辑 | `webchatAutoConfig.ts` `mergeRepairResults(results,fresh)` / `countAbnormal`：只让真重采的新结果替换旧异常；没跑到就原样留；仍失败如实保留新原因；正常站点引用都不动 | 新增 4 例：真修好替换/仍失败保留新原因/没跑到不凭空消除/countAbnormal 只数三类 |
+| 主进程真动作 | `webchatAutoCollect.ts` `repairIssues()`：对异常站点逐个真重采 → 合并 → 写 state + ledger + 动作日志；running 中拒绝叠加；`main.ts` handler await 真修复并记 `fixed/stillFailed` | 包内主进程含 `repair-issues` 标记；目标测试 121/121 |
+| 页面入口 | `WebchatAutoCard.tsx` / `WebOnboardPage.tsx` 文案「一键修复异常」，`webchatAuto.ts` `webchatAutoRepairIssues()` 回执带 `fixed/stillFailed`；失败站点真实保留在 state | 测试和回执字段同步更新；无 confirm、不铺长解释 |
+
+**A 影响面**：见本轮 verify:fast 输出。**B 效果**：真重采后 `exported/no_new` 才从异常消失，`error/dom_changed` 仍失败如实留。**C 变异**：见本轮变异验证记录。
+
+**边界**：`clearAbnormalResults` 保留仅为编译兼容既有测试，主链路已切到 `repairIssues`，禁止再用于 UI。qianwen/yiyan 正文选择器（新 DOM 的 `extractMessages` selectors）当前快照只有入口/侧栏页、无会话正文 DOM，未臆改；真重采若进入会话仍抽不到正文，会落新的 `debug-<site>.html`，据真实结构再适配。
+
+## 网页端接入：适配器 + 列头 + 修复范围（2026-11-29 三修）
+
+> 用户三问（勾选站不显示 / 发现≠已采 / 历史没采到 + 一键修复仍异常）。真实现状取自
+> `D:/MultiAgent Memory/webchat-auto-collect/state.json` + `debug-*.html` + `logs/actions.log`，非记忆。
+> ①千问：06:46 steps 把「云端/连接/技能/更多」工作台菜单当会话（click-no-nav）；15:11 只认到欢迎语
+> （scanned=1、nav-no-content）；会话行 14 条 `data-session-id` 是入口 workbench 异步挂载、扫得太早。
+> ②文心一言：302 → wenxin 后 loadURL 返回即注入 → `WebFrame was removed`。
+> ③修复只重采异常站 → 新勾选 Kimi/智谱/小米从未进结果表。④列头「已采」实为 skipped（去重跳过）。
+
+| 交付物 | 落点 | 三道闸门证据 |
+|---|---|---|
+| 千问适配器 | `core.js` 新增 `sidebarItemSelector` 与 `listSidebarItems` ⓪站点专用路；driver 传 `siteKey` + workbench settle 轮询等会话行挂载 | `webchatExtensionCore.test.ts`「千问 workbench 改版」2 例：只认 data-session-id 行、菜单/欢迎语不混入；变异若关掉 ⓪路 → 红灯 |
+| 文心一言导航竞态 | `webchatAutoCollect.ts#collectSite` 注入前 `settleNav`（等 isLoading 落 false）+ `WebFrame removed` 类错误 reload 一次真重跑，记 `nav-race-retry` | 目标测试 158/158；重试是真重跑不是标记已处理 |
+| 列头文案 | `WebchatAutoCard.tsx` 表头 `发现/本轮跳过/新增入库/抽取失败`（scanned/skipped/exported/missing），与站点级「失败 N 站」区分 | UI 测试新增断言 `wa-results` 的 th 全序列 |
+| 修复范围 | `webchatAutoConfig.ts#mergeRepairRound` + `repairIssues` 遍历 `cfg.sites` 全选中站（异常∪新勾选），每站真重采；fixed=修复前异常且本轮不再异常 | 2 例纯函数测试：新勾选站进表用真值、没跑到不造占位、仍失败保留新原因；变异若排除新站 → 红灯 |
+
+**A 影响面**：electron tsc 通过；lint 2 条既有 Workspace 警告（并发文件，非本轮）；verify:fast 全绿；静态门禁全绿。
+**B 效果**：千问会话行被识别、文心一言导航竞态有重试、新勾选站进结果表、列名与真值一致。
+**C 变异**：`mergeRepairRound` 排除新站→新勾选用例红灯；`listSidebarItems` 关掉站点路→千问用例红灯；还原后 158 全绿、无残留。
+
+**边界**：千问正文 selector 仍是旧 class——现有 debug 快照是入口 workbench 空态、无会话正文 DOM，未臆造 selector；
+下一轮真采若进了会话仍抽不到正文，会落新 `debug-qianwen.html`，据真实结构再适配 `extractMessages`。
+卡片回显问题不是产品 bug：审计 `fold-card-check-audit.jsonl` 07:11/07:26 两次 `block:card-after-text`
+均为「出卡后又写文字/对回灌提示重复补复盘」；钩子已同口径对齐 + block-once 去重，模型侧须遵守
+正文→复盘→沉淀→🔎凭证→show_widget 出卡→立即停止。

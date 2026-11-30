@@ -91,6 +91,16 @@ export const AGENT_FINGERPRINTS: AgentFingerprint[] = [
     mcpPatterns: ['zcode'],
     configPatterns: ['.zcode', 'z-code'],
   },
+  // ---------- 2026-11-29：SCNet 计算服务（内置 π coding agent） ----------
+  {
+    // 真机证据：D:\Program Files\scnet-client\计算服务.exe（v4.2.1，已登录），
+    // agent 配置在 ~/.pi（全局 ~/.pi/agent/mcp.json，项目级 <项目>/.pi/mcp.json）。
+    // 三路都要能认：进程名带 scnet/计算服务、配置路径带 /.pi 或 scnet-client。
+    name: 'SCNet 计算服务', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['scnet', '计算服务'],
+    mcpPatterns: ['scnet'],
+    configPatterns: ['/.pi', 'scnet-client', 'scnet'],
+  },
 ];
 
 export interface HostAgentFound {

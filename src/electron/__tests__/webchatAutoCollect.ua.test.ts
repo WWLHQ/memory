@@ -18,6 +18,8 @@ const H = vi.hoisted(() => {
     webContents: {
       getUserAgent: () => string;
       setUserAgent: (ua: string) => void;
+      /** settleNav 注入前等导航落地要读它；假窗口恒返回已加载完成 */
+      isLoading: () => boolean;
       setWindowOpenHandler: (h: unknown) => void;
       loadURL: (url: string) => Promise<void>;
       executeJavaScript: (src: string) => Promise<unknown>;
@@ -30,6 +32,7 @@ const H = vi.hoisted(() => {
       this.options = options;
       this.webContents = {
         appliedUa: null,
+        isLoading: () => false,
         getUserAgent: () => { events.push('get-ua'); return DEFAULT_UA; },
         setUserAgent: (ua: string) => {
           events.push(`set-ua:${ua}`);

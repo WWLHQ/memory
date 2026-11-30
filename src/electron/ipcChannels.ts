@@ -192,6 +192,8 @@ export const IPC = {
   reflectRun: 'reflect:run',
   reflectFeedback: 'reflect:feedback',
   reflectHistory: 'reflect:history',
+  /** 生命周期执行器（2026-11-30）：plan/approve/apply/outbox，需登录会话；approve/apply 由内核再校管理员 */
+  lifecycleOp: 'lifecycle:op',
   /** 批次48 A31：厂商余额查询（需会话；force=true 为页面手动刷新，绕过 10 分钟 TTL；余额查询不写 llm_proxy 审计） */
   llmBilling: 'llm:billing',
   /** 批次48 A31：独立 billing 凭据写入/清除（仅管理员；返回值只含 keySet 布尔，绝不含凭据明文） */
@@ -208,6 +210,8 @@ export const IPC = {
   webchatAutoRun: 'webchatAuto:run',
   /** 补齐历史：按游标把侧栏剩下的会话分批采完（一次性补历史，之后回增量） */
   webchatAutoSweep: 'webchatAuto:sweep',
+  /** 一键清理：把上一轮所有失败站点一次性标为已处理（无确认弹窗，不删账本） */
+  webchatAutoClearIssues: 'webchatAuto:clearIssues',
   webchatAutoLogin: 'webchatAuto:login',
   /** 原子任务 B：监控仪表盘只读聚合（Agent 健康 + 写入率 + 校验异常）；公开观测，不需会话 */
   monitorStats: 'monitor:stats',

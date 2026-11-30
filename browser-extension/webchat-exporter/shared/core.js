@@ -43,7 +43,7 @@
     {
       key: 'yiyan',
       label: '文心一言',
-      hosts: ['yiyan.baidu.com'],
+      hosts: ['wenxin.baidu.com', 'yiyan.baidu.com'], // 2026-11-29：旧域名已 302 到 wenxin，主域名换新、旧域名兼容
       selectors: [
         { role: 'user', selector: '[class*="user-message"], [class*="message-user"], [class*="question"]' },
         { role: 'assistant', selector: '[class*="assistant-message"], [class*="message-assistant"], [class*="answer"]' }
@@ -55,17 +55,32 @@
       hosts: ['www.qianwen.com', 'chat.qwen.ai', 'qwen.ai'],
       selectors: [
         { role: 'user', selector: '[class*="user-message"], [class*="message-user"], [class*="human-message"]' },
-        { role: 'assistant', selector: '[class*="assistant-message"], [class*="message-assistant"], [class*="ai-message"], [class*="bot-message"]' }
-      ]
+        { role: 'assistant', selector: '[class*="assistant-message"], [class*="message-assistant"], [class*="ai-message"], [class*="bot-message"]' },
+        // 2026-11-29 18:02 真实会话页快照（/chat/<id>）实证：一轮一个 .chat-round，
+        // 用户是 .message-card-wrap.question，助手是 .message-select-wrapper-answer-<构建hash>
+        // （hash 每版都变，只能用前缀匹配）。通用 message-* 类在千问会话页一条都没有。
+        { role: 'user', selector: '.message-card-wrap.question, [class*="message-select-wrapper-question"]' },
+        { role: 'assistant', selector: '[class*="message-select-wrapper-answer"], .chat-answers-card-wrap' }
+      ],
+      // 2026-11-29 workbench 改版真快照：会话行是 div[data-session-id][data-session-switch-target="normal"]，
+      // 无 a[href]；通用三路会把「云端/连接/技能/更多」工作台菜单当成会话（06:46 steps 实证）。
+      // 站点专用选择器优先于通用三路，只认真实会话行。
+      sidebarItemSelector: '[data-session-id][data-session-switch-target="normal"]',
+      // 已知站点行选择器时禁止回落通用三路：回落正是「点了 18 个菜单」的成因。
+      strictSidebar: true
     },
     {
       key: 'kimi',
       label: 'Kimi',
-      hosts: ['www.kimi.ai', 'kimi.ai', 'kimi.moonshot.cn'],
+      hosts: ['www.kimi.com', 'kimi.com', 'www.kimi.ai', 'kimi.ai', 'kimi.moonshot.cn'], // 中国版 kimi.com 放首位：国内手机号/微信登录的是这一站；国际版保留兼容
       selectors: [
         { role: 'user', selector: '[class*="user-message"], [class*="message-user"], [class*="human-message"], [data-testid*="user_message"]' },
         { role: 'assistant', selector: '[class*="assistant-message"], [class*="message-assistant"], [class*="ai-message"], [data-testid*="assistant_message"]' }
-      ]
+      ],
+      // 2026-11-29 18:04 探针实证：未登录时侧栏只有 sidebar-nav-* 导航项（我的 Kimi/插件/任务中心/
+      // 灵感库/PPT/3D/Make），采集器把它们当会话点，才跑进 /sheets、/plugins 这些功能页。
+      // 没有会话行可认时宁可 scanned=0 如实报「未登录/无会话」，也不能瞎点导航。
+      strictSidebar: true
     },
     {
       key: 'chatglm',
@@ -74,7 +89,15 @@
       selectors: [
         { role: 'user', selector: '[class*="user-message"], [class*="message-user"], [class*="question"]' },
         { role: 'assistant', selector: '[class*="assistant-message"], [class*="message-assistant"], [class*="answer"]' }
-      ]
+      ],
+      // 2026-11-29 18:05 探针实证：已登录但侧栏「最近」为空，能看到的只有「示例」推荐卡片和
+      // 「插件」区（飞书/钉钉/WPS/Notion）。旧实现把这些当会话点 → 50 条 click-no-nav。
+      // 2026-11-29 21:39 等到页面稳定后拿到真实 DOM（debug-chatglm.html）：
+      // 会话行 = div.sidebar-recent__row[role="button"][aria-label="会话标题"]，标题在
+      // span.sidebar-recent__row-title，整行 textContent 就是标题；父块是 section.sidebar-recent。
+      // 该选择器在快照里精确命中 1 行（学习客厅英语单词），不会再点到「示例」卡片。
+      sidebarItemSelector: 'div.sidebar-recent__row',
+      strictSidebar: true
     },
     {
       key: 'mimo',
@@ -82,8 +105,17 @@
       hosts: ['aistudio.xiaomimimo.com'],
       selectors: [
         { role: 'user', selector: '[class*="user-message"], [class*="message-user"], [class*="human-message"]' },
-        { role: 'assistant', selector: '[class*="assistant-message"], [class*="message-assistant"], [class*="ai-message"], [class*="bot-message"]' }
-      ]
+        { role: 'assistant', selector: '[class*="assistant-message"], [class*="message-assistant"], [class*="ai-message"], [class*="bot-message"]' },
+        // 2026-11-29 18:09 真实会话页快照（/#/chat/<id>）实证：用户气泡是
+        // div.whitespace-pre-wrap.bg-mimo-bg-message*，助手正文是 div.markdown-prose
+        { role: 'user', selector: '[class*="bg-mimo-bg-message"]' },
+        { role: 'assistant', selector: '.markdown-prose' }
+      ],
+      // 会话行实测是 div[role="button"][aria-label="会话标题"]，没有 a[href]，
+      // 通用三路识别不到（scanned=0，被误判成「未登录」）。用 :has(span.text-ellipsis)
+      // 把标题行与「MiMo Chat / MiMo Claw / UltraSpeedNew」这类导航行区分开——导航行没有省略号标题 span。
+      sidebarItemSelector: 'div[role="button"][aria-label]:has(span.text-ellipsis)',
+      strictSidebar: true
     }
   ];
 
@@ -723,6 +755,34 @@
       pool = [];
     }
 
+    // ⓪ 站点专用侧栏选择器路（最高优先）：站点 DOM 稳定且已知会话行选择器时直接命中，
+    // 避免通用三路把工作台菜单/欢迎语/页脚当会话。千问 2026-11-29 workbench 改版实证。
+    // 只在该路识别出条目后返回；一条都没有就继续走通用三路兜底（不影响其它站点）。
+    var siteCfg = null;
+    for (var si = 0; si < SITES.length; si++) {
+      if (SITES[si].key === o.siteKey) { siteCfg = SITES[si]; break; }
+    }
+    if (siteCfg && siteCfg.sidebarItemSelector) {
+      var sRows = [];
+      try { sRows = Array.prototype.slice.call(root.querySelectorAll(siteCfg.sidebarItemSelector)); } catch { sRows = []; }
+      for (var sr = 0; sr < sRows.length; sr++) {
+        var srow = sRows[sr];
+        if (!acceptable(srow)) continue;
+        // label 用行内文本 div 的短文本（整行 textContent 可能拼进按钮字），但 acceptable 已按整行判过长度
+        take(srow);
+        if (out.length >= maxItems) return out;
+      }
+      if (out.length) return out;
+      // strictSidebar：站点已声明「什么才算会话行」时，一条都没命中就不再回落通用三路。
+      // 回落的代价是实打实的：千问 18 条点在工作台菜单上、Kimi 点进 /sheets、智谱点进 /plugins，
+      // 全都 click-no-nav 白跑一轮。宁可 scanned=0 如实报「未登录 / 无会话 / 结构又变了」。
+      if (siteCfg.strictSidebar) return out;
+    }
+    // 0.6.1 修正：只声明 strictSidebar、还没拿到该站真实会话行选择器 = 未适配。
+    // 旧实现把这段兜底写在上面的 if (sidebarItemSelector) 里面，没选择器时整段不执行、
+    // 通用三路照旧把示例卡/插件区/导航当会话（智谱一次报了 50 条假会话）。这里是真兜底。
+    if (siteCfg && siteCfg.strictSidebar) return out;
+
     // ① 同类成组路：class 相同的一批短文本元素成组出现
     var byClass = new Map();
     for (var i = 0; i < pool.length; i++) {
@@ -830,6 +890,23 @@
    * 侧栏结构体检：历史遍历找不到条目时，把「页面上到底有什么」带出来，
    * 让人一眼看出是容器类名不可知、还是根本没有列表。
    */
+  /**
+   * 侧栏识别模式（0.6.1）：让驱动脚本能把「0 条」拆成三种不同故障，而不是一律报「未登录」。
+   *   selector  = 该站有真实会话行选择器（0 条 → 没有会话，或选择器失效）
+   *   unadapted = 只声明 strictSidebar、没有行选择器（0 条 → 该站还没适配，需开发补选择器）
+   *   generic   = 走通用三路（0 条 → 多半未登录或侧栏折叠）
+   */
+  function sidebarMode(siteKey) {
+    var cfg = null;
+    for (var i = 0; i < SITES.length; i++) {
+      if (SITES[i].key === siteKey) { cfg = SITES[i]; break; }
+    }
+    if (!cfg) return 'generic';
+    if (cfg.sidebarItemSelector) return 'selector';
+    if (cfg.strictSidebar) return 'unadapted';
+    return 'generic';
+  }
+
   function describeSidebar(root) {
     var out = {
       semantic: 0,
@@ -1163,8 +1240,53 @@
       : '有 ' + running.length + ' 个未完成的导出任务：后台会继续写入，关闭窗口不会中断。';
   }
 
+  /**
+   * 注册用户自定义站点（设置页里加的那种）。
+   * SITES 是模块内闭包里的数组，外部改不到；这里按 key 合并进同一份真源，
+   * 之后 matchSite / listSidebarItems / collectElements 全部自动认得，不需要第二套查找逻辑。
+   * 已存在的内置站不会被覆盖（内置适配经过实测，优先级高于用户填的选择器）。
+   */
+  function registerSites(list) {
+    if (!Array.isArray(list)) return 0;
+    var added = 0;
+    for (var i = 0; i < list.length; i++) {
+      var d = list[i];
+      if (!d || typeof d.key !== 'string' || !d.key) continue;
+      var exists = null;
+      for (var s = 0; s < SITES.length; s++) if (SITES[s].key === d.key) { exists = SITES[s]; break; }
+      if (exists) continue;
+      var hosts = Array.isArray(d.hosts) ? d.hosts.filter(function (h) { return typeof h === 'string' && h; }) : [];
+      if (!hosts.length) continue;
+      var selectors = [];
+      if (d.userSelector) selectors.push({ role: 'user', selector: String(d.userSelector) });
+      if (d.assistantSelector) selectors.push({ role: 'assistant', selector: String(d.assistantSelector) });
+      SITES.push({
+        key: d.key,
+        label: typeof d.label === 'string' && d.label ? d.label : d.key,
+        hosts: hosts,
+        selectors: selectors,
+        sidebarItemSelector: typeof d.sidebarSelector === 'string' && d.sidebarSelector ? d.sidebarSelector : undefined,
+        // 用户自定义站只有他自己填的选择器可信，不让通用启发式替他点
+        strictSidebar: true
+      });
+      added += 1;
+    }
+    return added;
+  }
+
+  /** 页面是不是停在登录页/登录墙：Kimi 未登录时侧栏写着「登录以同步历史会话」，
+   *  采集器把它当「没有会话」会误报成需要重新登录以外的东西，也解释不了为什么扫到 0 条。 */
+  function detectLoginWall(text) {
+    var t = String(text == null ? (document.body ? document.body.innerText : '') : text);
+    if (!t) return null;
+    if (/登录以同步|请先登录|扫码登录|手机号登录|验证码登录|登录后(?:可|才能|使用)/.test(t)) return '页面停在登录页';
+    return null;
+  }
+
   global.WebchatExporterCore = Object.freeze({
     SITES: SITES,
+    registerSites: registerSites,
+    detectLoginWall: detectLoginWall,
     matchSite: matchSite,
     extractMessages: extractMessages,
     collectCandidates: collectCandidates,
@@ -1176,6 +1298,7 @@
     safeSegment: safeSegment,
     fileNameFor: fileNameFor,
     listSidebarItems: listSidebarItems,
+    sidebarMode: sidebarMode,
     describeSidebar: describeSidebar,
     findScrollAncestor: findScrollAncestor,
     TASK_KEY: TASK_KEY,

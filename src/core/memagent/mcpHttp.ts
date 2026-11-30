@@ -34,6 +34,8 @@ import { MemoryPendingStore, type PendingStore, type WriteKnobs } from './pendin
 import type { PersonalMemoryStore } from './personalStore.ts';
 import { runGetMemoryTool, runListMemoriesTool } from './mcpReadTools.ts';
 import { deleteAllowed, runFeedbackTool, runManageMemoryTool } from './mcpManageTools.ts';
+import { runLifecycleOpTool } from './mcpLifecycleTools.ts';
+import { LifecycleOutbox, createFileOutboxIo } from './lifecycleOutbox.ts';
 import { runGcReportTool } from './mcpGcTools.ts';
 import { runGrowthEvolveTool } from './mcpGrowthTools.ts';
 import { runHookStatusTool } from './mcpHookTools.ts';
@@ -151,6 +153,20 @@ export function clientDeclaresFold(raw: string | string[] | undefined): boolean 
   });
 }
 
+/** 2026-11-29：`X-Memagent-Render: fold-flat` —— 「能折叠，但只支持一层」。
+ *  实测背景：SCNet 桌面端把气泡里的**嵌套** `<details>` 提升成与外层同级的独立折叠行，
+ *  四段（项目背景/命中记忆/Token/费用）看起来跑到了卡片之外。声明本值后服务端仍下发气泡档，
+ *  但四段改为卡内小节（`<p><strong>` + `<ul>`），全程只有一层折叠。
+ *  取值：fold-flat / flat（逗号分隔多值时任一命中即可）；声明即视为同时声明了 fold。 */
+export function clientDeclaresFlatFold(raw: string | string[] | undefined): boolean {
+  const value = Array.isArray(raw) ? raw.join(',') : raw;
+  if (typeof value !== 'string' || !value.trim()) return false;
+  return value.split(',').some((part) => {
+    const s = part.trim().toLowerCase();
+    return s === 'fold-flat' || s === 'flat';
+  });
+}
+
 /** C 方案：严格首步召回门禁的显式声明头。
  *  服务端 opts.strictRecallGate 为全局开关（主进程注入），此头让单个客户端/单次请求也能自证要求严格门禁。
  *  取值 strict / 1 / true；其它值忽略（默认关闭，老客户端逐字不变）。 */
@@ -224,6 +240,13 @@ export interface McpHttpOptions {
   latestRoundAt?: () => Promise<number | null>;
   /** R3：Reflect 真实模型 accessor；每次调用现取以匹配配置热替换，缺省 null */
   reflectionProvider?: () => LlmProvider | null | undefined;
+  /**
+   * 生命周期执行器落盘（2026-11-30）：outbox JSONL 绝对路径。
+   * 缺省 = 不装配 → lifecycle_op(action=outbox) 如实回 available:false，apply 照常执行但不入队。
+   */
+  lifecycleOutboxFile?: string;
+  /** 审批 HMAC 密钥文件（keys/lifecycle-approval.key）。缺省 = 未配置 → approve 只能出 unsigned，apply 不强制验签 */
+  lifecycleApprovalKeyFile?: string;
 }
 
 export interface McpHttpHandle {
@@ -238,6 +261,8 @@ const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
  *  可靠会话（带 Mcp-Session-Id）尚未召回即调用它们 → 服务端硬拦；读类只软提醒，不硬拦。 */
 const WRITE_GATE_TOOLS = new Set([
   'write_memory', 'manage_memory', 'feedback', 'gc_report', 'create_project', 'mint_token',
+  // 2026-11-30：lifecycle_op 可写（approve/apply），不在首步召回后不放行
+  'lifecycle_op',
 ]);
 
 /** 结果末块：模型未必读 initialize.instructions，这里再要求一次展示方式。
@@ -394,11 +419,15 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
 
   /** 执行单个 MCP 工具调用（tools/call 的参数 name + arguments）；text = 供聊天窗口回显的提示行。
    *  D6-4：acct = 本请求令牌解析出的会话账户（引导令牌 → 引导账户；库令牌 → 各自账户）。 */
-  async function callTool(name: string, args: Record<string, unknown>, client: string, acct: McpAccount, renderFold = false): Promise<{ result: unknown; text?: string }> {
+  // 2026-11-30：生命周期 outbox（缺省不装配）。按请求现取一次即可，文件读写本身幂等。
+  const lifecycleOutbox = opts.lifecycleOutboxFile
+    ? new LifecycleOutbox(createFileOutboxIo(opts.lifecycleOutboxFile))
+    : null;
+  async function callTool(name: string, args: Record<string, unknown>, client: string, acct: McpAccount, renderFold = false, renderFoldFlat = false): Promise<{ result: unknown; text?: string }> {
     switch (name) {
       case 'recall_memory': {
         const out = await runRecallTool(ma, storage, args, undefined, client, acct, {
-          tickets: detailTickets, base: detailBase(), renderFold,
+          tickets: detailTickets, base: detailBase(), renderFold, renderFoldFlat,
         });
         return { result: out.payload, text: out.text };
       }
@@ -481,8 +510,8 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
         return { result: await runGetMemoryTool(storage, args, acct) };
       }
       case 'feedback': {
-        // 批次44-D5-2：用户反馈（与 TCP 共用 runFeedbackTool）
-        return { result: await runFeedbackTool(ma, storage, args, acct) };
+        // 批次44-D5-2：用户反馈（与 TCP 共用 runFeedbackTool）；T2 把已解析的 client 落进 memory_op 审计
+        return { result: await runFeedbackTool(ma, storage, args, acct, { client }) };
       }
       case 'manage_memory': {
         // 批次44-D5-2：单条生命周期治理（与 TCP 共用 runManageMemoryTool，delete 受同一门禁）
@@ -496,6 +525,15 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
       case 'growth_evolve': {
         // 批次 B/C/D：自进化与场景画像（与 TCP 共用 runGrowthEvolveTool；status/profile 只读，adopt/policy 写配置）
         return { result: await runGrowthEvolveTool(storage, args, { form: 'desktop' }) };
+      }
+      case 'lifecycle_op': {
+        // 2026-11-30：生命周期执行器对外暴露（plan 零写入 / approve 签名 / apply 执行 / outbox 只读）
+        return {
+          result: await runLifecycleOpTool(storage, args, acct, {
+            outbox: lifecycleOutbox ?? undefined,
+            approvalKeyFile: opts.lifecycleApprovalKeyFile,
+          }),
+        };
       }
       case 'create_project': {
         // D6-5：受管创建项目（管理员专属，与 TCP 共用 runCreateProjectTool）
@@ -581,8 +619,10 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
 
   /** 处理一个 JSON-RPC 请求对象（MCP 单请求/单响应；不支持批量）
    *  @param incomingSid 本请求携带的 Mcp-Session-Id（空串 = 不带会话头，按 UA 兜底/不可靠处理）
-   *  @param renderFold 本请求是否声明了折叠渲染能力（`X-Memagent-Render: fold`，T8）；只影响 recall 档位 */
-  async function handleRpc(req: Record<string, unknown>, client: string, acct: McpAccount, incomingSid: string, renderFold = false, strictGate = false): Promise<Record<string, unknown>> {
+   *  @param renderFold 本请求是否声明了折叠渲染能力（`X-Memagent-Render: fold`，T8）；只影响 recall 档位
+   *  @param renderFoldFlat 本请求是否声明「只能折叠一层」（`X-Memagent-Render: fold-flat`，2026-11-29）；
+   *         仍走气泡档，但四段不嵌套（SCNet 实测会把嵌套 `<details>` 提升为同级行） */
+  async function handleRpc(req: Record<string, unknown>, client: string, acct: McpAccount, incomingSid: string, renderFold = false, strictGate = false, renderFoldFlat = false): Promise<Record<string, unknown>> {
     const method = String(req.method ?? '');
     const id = ('id' in req ? (req.id as number | string | null | undefined) : null) ?? null;
     const params = (req.params && typeof req.params === 'object' ? req.params : {}) as Record<string, unknown>;
@@ -640,7 +680,12 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
         const tGateDone = Date.now();
         // C 方案：严格门禁开启时覆盖**所有**非 recall 工具（含原本只软提醒的读类）；
         // recall_memory 自身永远放行，否则会话永远无法解锁（死锁）。默认关闭时判定与批次47 逐字相同。
-        if (reliable && !recalled && name !== 'recall_memory'
+        // T3（2026-11-29）：implicit 采信事件是**纯写入**（只追加 reflection_feedback，不改记忆/信任/生命周期，
+        // 且必须绑定既有 recall_id 才会被内核接受）→ 允许在首调前提交，否则 Stop 钩子侧永远被门禁挡死。
+        // 其余任何 feedback（含显式 confirm/reject）仍照旧受门禁约束。
+        const implicitEventOnly = name === 'feedback'
+          && args.implicit === true && String(args.recall_id ?? '').trim() !== '';
+        if (reliable && !recalled && name !== 'recall_memory' && !implicitEventOnly
           && (WRITE_GATE_TOOLS.has(name) || strictGate)) {
           // 轮级判定下「本会话尚未调用」会变成假话（上一轮明明查过）→ 用专用文案，说清是「本轮」没查
           const blockedText = useRound && recallAt !== undefined && roundAt !== null
@@ -659,7 +704,7 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
           recallAtBySession.set(incomingSid, Date.now());
         }
         try {
-          const out = await callTool(name, args, client, acct, renderFold);
+          const out = await callTool(name, args, client, acct, renderFold, renderFoldFlat);
           // P1-9：工具段结束——recall_memory 时它 ≈ 内核 latency_ms（差值即 runRecallTool 的包装开销）
           const tToolDone = Date.now();
           // recall 首块 = 提示行（兼容纯文本客户端），随后完整 JSON、折叠明细（批次13）；同时给 structuredContent。
@@ -869,7 +914,8 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
           const declaredClient = clientFromExplicitHeader(req.headers[MCP_CLIENT_HEADER]);
           // 2026-11-12（T8）能力声明头：与身份头分开解析、互不覆盖——身份决定「记在谁名下」，能力决定「给哪一档」。
           // 缺省 false，未声明的客户端行为与历史完全一致。
-          const renderFold = clientDeclaresFold(req.headers[MCP_RENDER_HEADER]);
+          const renderFoldFlat = clientDeclaresFlatFold(req.headers[MCP_RENDER_HEADER]);
+          const renderFold = renderFoldFlat || clientDeclaresFold(req.headers[MCP_RENDER_HEADER]);
           // C 方案：严格门禁 = 服务端全局开关 OR 本次请求显式声明；缺省两者都关，行为逐字不变。
           // 批次62 UI 开关：全局开关支持求值函数，**每次请求**读当前值（切换无需重启）；
           // 传布尔值时与批次62 之前完全等价。
@@ -904,7 +950,7 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
             ?? (ua && (isIdentifiableUserAgent(ua) || isTrustedClientSelfName(uaCached)) ? uaCached : undefined)
             ?? clientFromUserAgent(ua);
 
-          const rpcResp = await handleRpc(payload, client, reqAccount, incomingSid, renderFold, strictGate);
+          const rpcResp = await handleRpc(payload, client, reqAccount, incomingSid, renderFold, strictGate, renderFoldFlat);
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify(rpcResp));
         } catch (e) {

@@ -33,7 +33,8 @@
     "check:test-noise": "node tools/check-test-noise.mjs",
     "rejudge": "node tools/rejudge-dry.mjs",
     "verify:fast": "npm run typecheck && npm run lint && npm run test:tools && npm run code:index:check && npm run check:no-demo && npm run check:test-noise && npm run test:coverage",
-    "verify": "npm run verify:fast && npm run build:electron && npm run test:e2e"
+    "verify": "npm run verify:fast && npm run build:electron && npm run test:e2e",
+    "mem:implicit": "node tools/implicit-feedback.mjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.8",

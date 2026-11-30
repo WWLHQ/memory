@@ -9,9 +9,12 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   AUTO_DEFAULT_INTERVAL, AUTO_DIR_NAME, AUTO_MAX_INTERVAL, AUTO_MIN_INTERVAL, DEFAULT_AUTO_CONFIG,
-  SITE_ENTRY_URL, appendLedger, autoConfigPath, autoLedgerPath, buildDriverScript, judgeSite,
-  normalizeAutoConfig, normalizeAutoState, parseAutoPatch, parseDriverResult, pickNewChats,
-  readAutoConfig, readAutoState, writeAutoConfig, writeAutoState,
+  SITE_ENTRY_URL, appendLedger, autoConfigPath, autoLedgerPath, buildDriverScript, clearAbnormalResults, judgeSite,
+  countAbnormal, isAbnormalSiteStatus, mergeRepairResults, mergeRepairRound, normalizeAutoConfig, normalizeAutoState, parseAutoPatch,
+  normalizeRepairRecord,
+  sitesToRepair, normalizeCustomSite, entryUrlFor,
+  parseDriverResult, pickNewChats, readAutoConfig, readAutoState, writeAutoConfig, writeAutoState, withTimeout,
+  snapshotAfterRelease,
   type DriverChat,
 } from '../webchatAutoConfig.ts';
 import { WEBCHAT_SITES } from '../../shared/webchatSites.ts';
@@ -30,7 +33,7 @@ afterEach(() => {
 
 describe('默认配置', () => {
   test('默认关闭 + 60 分钟 + 只选 deepseek（单站实测过才敢默认开）', () => {
-    expect(DEFAULT_AUTO_CONFIG).toEqual({ enabled: false, intervalMinutes: 60, perRound: 3, sites: ['deepseek'] });
+    expect(DEFAULT_AUTO_CONFIG).toEqual({ enabled: false, intervalMinutes: 60, perRound: 3, sites: ['deepseek'], customSites: [] });
     expect(AUTO_DEFAULT_INTERVAL).toBe(60);
   });
 
@@ -77,15 +80,15 @@ describe('配置落盘', () => {
   test('没有文件 → 默认；写了再读得到同一份', () => {
     const d = tempDir('cfg');
     expect(readAutoConfig(d)).toEqual(DEFAULT_AUTO_CONFIG);
-    const next = writeAutoConfig(d, { enabled: true, intervalMinutes: 30, perRound: 3, sites: ['deepseek', 'kimi'] });
-    expect(next).toEqual({ enabled: true, intervalMinutes: 30, perRound: 3, sites: ['deepseek', 'kimi'] });
+    const next = writeAutoConfig(d, { enabled: true, intervalMinutes: 30, perRound: 3, sites: ['deepseek', 'kimi'], customSites: [] });
+    expect(next).toEqual({ enabled: true, intervalMinutes: 30, perRound: 3, sites: ['deepseek', 'kimi'], customSites: [] });
     expect(readAutoConfig(d)).toEqual(next);
     expect(autoConfigPath(d)).toContain(AUTO_DIR_NAME);
   });
 
   test('落盘时也会夹取（写入口是最后一道闸门，不能指望调用方先校验）', () => {
     const d = tempDir('clamp');
-    expect(writeAutoConfig(d, { enabled: true, intervalMinutes: 3, perRound: 3, sites: ['deepseek'] }).intervalMinutes).toBe(AUTO_MIN_INTERVAL);
+    expect(writeAutoConfig(d, { enabled: true, intervalMinutes: 3, perRound: 3, sites: ['deepseek'], customSites: [] }).intervalMinutes).toBe(AUTO_MIN_INTERVAL);
   });
 
   test('坏 JSON → 回落默认，绝不抛（启动主路径要用）', () => {
@@ -168,6 +171,21 @@ describe('站点入口页', () => {
     }
   });
 
+  test('导航竞态重试覆盖文心新文案 Render frame was disposed（2026-11-29 17:04 实采暴露）', () => {
+    // isNavRace 在 collect.ts 里、依赖真 BrowserWindow 不好单测；用源码断言钉住判据本身。
+    // 变异：把 disposed 从正则删掉，这条必须红。
+    const src = readFileSync(join(process.cwd(), 'src/electron/webchatAutoCollect.ts'), 'utf8');
+    const isNavRaceLine = src.split('\n').find((l) => l.includes('const isNavRace'));
+    expect(isNavRaceLine).toBeTruthy();
+    expect(isNavRaceLine).toContain('disposed');
+    expect(isNavRaceLine).toContain('WebFrame was removed');
+  });
+
+  test('Kimi 入口是中国版 kimi.com：国内手机号/微信登录，国际版 kimi.ai 账号不通用（2026-11-29 用户截图实证）', () => {
+    expect(new URL(SITE_ENTRY_URL.kimi).host).toBe('www.kimi.com');
+    expect(coreSites().get('kimi')).toBe('www.kimi.com');
+  });
+
   test('入口页不带路径与查询串（第一站就是站点首页，深链交给站点自己跳）', () => {
     for (const [key, url] of Object.entries(SITE_ENTRY_URL)) {
       const u = new URL(url);
@@ -187,7 +205,7 @@ describe('站点入口页', () => {
 describe('采集账状态', () => {
   test('非对象输入 → 空账', () => {
     for (const raw of [null, undefined, 0, 'x', []]) {
-      expect(normalizeAutoState(raw)).toEqual({ doneKeys: {}, cursors: {}, lastRound: null, relogins: {} });
+      expect(normalizeAutoState(raw)).toEqual({ doneKeys: {}, cursors: {}, lastRound: null, relogins: {}, lastRepair: null });
     }
   });
 
@@ -214,11 +232,11 @@ describe('采集账状态', () => {
 
   test('落盘往返；坏 JSON → 空账不抛', () => {
     const d = tempDir('st');
-    expect(readAutoState(d)).toEqual({ doneKeys: {}, cursors: {}, lastRound: null, relogins: {} });
-    const next = writeAutoState(d, { doneKeys: { 'deepseek:k1': 111 }, cursors: {}, lastRound: null, relogins: {} });
+    expect(readAutoState(d)).toEqual({ doneKeys: {}, cursors: {}, lastRound: null, relogins: {}, lastRepair: null });
+    const next = writeAutoState(d, { doneKeys: { 'deepseek:k1': 111 }, cursors: {}, lastRound: null, relogins: {}, lastRepair: null });
     expect(readAutoState(d)).toEqual(next);
     writeFileSync(join(d, AUTO_DIR_NAME, 'state.json'), 'nope', 'utf8');
-    expect(readAutoState(d)).toEqual({ doneKeys: {}, cursors: {}, lastRound: null, relogins: {} });
+    expect(readAutoState(d)).toEqual({ doneKeys: {}, cursors: {}, lastRound: null, relogins: {}, lastRepair: null });
   });
 
   test('账本是追加，不是覆盖（要能回看一轮轮的结果）', () => {
@@ -228,6 +246,145 @@ describe('采集账状态', () => {
     const lines = readFileSync(autoLedgerPath(d), 'utf8').trim().split('\n');
     expect(lines).toHaveLength(2);
     expect(JSON.parse(lines[1]).at).toBe(2);
+  });
+});
+
+// ── 一键清理异常 ────────────────────────────────────────────────────────────
+
+describe('一键清理异常', () => {
+  const roundAt = 1_700_000_000_000;
+  const now = roundAt + 60_000;
+
+  test('三类异常全部一次清掉：need_relogin / dom_changed / error 都不留在快照里', () => {
+    const before = normalizeAutoState({
+      lastRound: {
+        at: roundAt, trigger: 'timer',
+        results: [
+          { site: 'deepseek', status: 'need_relogin', scanned: 0, exported: 0, reason: '未登录' },
+          { site: 'yiyan', status: 'error', scanned: 0, exported: 0, reason: 'WebFrame removed' },
+          { site: 'kimi', status: 'dom_changed', scanned: 3, exported: 0, reason: '点了没跳转' },
+        ],
+      },
+    });
+    const r = clearAbnormalResults(before, now);
+    expect(r.cleared).toBe(3);
+    expect(r.sites).toEqual(['deepseek', 'yiyan', 'kimi']);
+    expect(r.state.lastRound?.results).toEqual([]);
+    // need_relogin 走既有「已重新登录」口径，时间戳晚于该轮快照
+    expect(r.state.relogins.deepseek).toBe(now);
+  });
+
+  test('正常结果一张不删：只清异常，不把「无新增 / 已导出」一起抹掉', () => {
+    const before = normalizeAutoState({
+      lastRound: {
+        at: roundAt, trigger: 'manual',
+        results: [
+          { site: 'deepseek', status: 'exported', scanned: 4, exported: 2 },
+          { site: 'kimi', status: 'no_new', scanned: 5, exported: 0 },
+          { site: 'yiyan', status: 'skipped', scanned: 2, exported: 0 },
+          { site: 'qianwen', status: 'error', scanned: 0, exported: 0, reason: '接收端未就绪' },
+        ],
+      },
+    });
+    const r = clearAbnormalResults(before, now);
+    expect(r.cleared).toBe(1);
+    expect(r.sites).toEqual(['qianwen']);
+    expect(r.state.lastRound?.results.map((x) => x.site)).toEqual(['deepseek', 'kimi', 'yiyan']);
+    expect(r.state.lastRound?.at).toBe(roundAt);
+  });
+
+  test('没有异常 → 原样返回，cleared=0（不制造假动作、不改 relogins）', () => {
+    const before = normalizeAutoState({
+      lastRound: { at: roundAt, trigger: 'timer', results: [{ site: 'deepseek', status: 'no_new', scanned: 3, exported: 0 }] },
+      relogins: { kimi: roundAt - 10 },
+    });
+    const r = clearAbnormalResults(before, now);
+    expect(r.cleared).toBe(0);
+    expect(r.sites).toEqual([]);
+    expect(r.state).toBe(before);
+  });
+
+  test('异常判据只认这三类，不能把正常状态误算成失败', () => {
+    for (const s of ['need_relogin', 'dom_changed', 'error'] as const) expect(isAbnormalSiteStatus(s)).toBe(true);
+    for (const s of ['exported', 'no_new', 'skipped'] as const) expect(isAbnormalSiteStatus(s)).toBe(false);
+  });
+});
+
+// ── 一键修复（真重采，取代屏蔽式 clearAbnormalResults）─────────────────────
+
+describe('一键修复 · mergeRepairResults', () => {
+  const results = [
+    { site: 'deepseek', status: 'no_new' as const, scanned: 5, exported: 0 },
+    { site: 'yiyan', status: 'error' as const, scanned: 0, exported: 0, reason: 'WebFrame removed' },
+    { site: 'qianwen', status: 'dom_changed' as const, scanned: 12, exported: 0, reason: '点了没跳转' },
+  ];
+
+  test('真修好的站点被新结果替换，正常的站点一张不动', () => {
+    const fresh = [
+      { site: 'yiyan', status: 'exported' as const, scanned: 3, exported: 2 },
+      { site: 'qianwen', status: 'no_new' as const, scanned: 12, exported: 0, reason: '都在账里' },
+    ];
+    const merged = mergeRepairResults(results, fresh);
+    expect(merged[0]).toBe(results[0]); // no_new 站点引用都不变，绝不被重采结果波及
+    expect(merged[1].status).toBe('exported');
+    expect(merged[2].status).toBe('no_new');
+    expect(countAbnormal(merged)).toBe(0);
+  });
+
+  test('真重采后仍失败的站点如实保留新原因，绝不伪造成功、不静默抹掉', () => {
+    const fresh = [
+      { site: 'yiyan', status: 'error' as const, scanned: 0, exported: 0, reason: '302 到 wenxin 后 frame 又销毁' },
+      { site: 'qianwen', status: 'dom_changed' as const, scanned: 12, exported: 0, reason: '点 data-session-id 祖先仍没进会话' },
+    ];
+    const merged = mergeRepairResults(results, fresh);
+    expect(countAbnormal(merged)).toBe(2);
+    expect(merged[1].reason).toContain('wenxin');       // 新原因必须进来，旧原因不许留
+    expect(merged[2].reason).toContain('data-session-id');
+  });
+
+  test('没跑到（fresh 里没有该异常站点）→ 旧异常原样留着，不凭空消除', () => {
+    const merged = mergeRepairResults(results, [
+      { site: 'yiyan', status: 'exported' as const, scanned: 2, exported: 1 },
+    ]);
+    expect(merged[1].status).toBe('exported');
+    expect(merged[2]).toBe(results[2]); // qianwen 没重采 → 原样
+    expect(countAbnormal(merged)).toBe(1);
+  });
+
+  test('mergeRepairRound：新勾选的站点（上次没结果）也进结果表，用本轮真值不造假', () => {
+    const old = [
+      { site: 'deepseek', status: 'no_new' as const, scanned: 5, exported: 0 },
+      { site: 'yiyan', status: 'error' as const, scanned: 0, exported: 0, reason: 'frame 销毁' },
+    ];
+    const fresh = [
+      { site: 'deepseek', status: 'exported' as const, scanned: 5, exported: 1 },
+      { site: 'yiyan', status: 'exported' as const, scanned: 3, exported: 2 },
+      { site: 'kimi', status: 'no_new' as const, scanned: 8, exported: 0 },
+      { site: 'chatglm', status: 'no_new' as const, scanned: 4, exported: 0 },
+    ];
+    const selected = ['deepseek', 'yiyan', 'kimi', 'chatglm', 'mimo'];
+    const merged = mergeRepairRound(old, fresh, selected);
+    // 顺序跟选中列表：新勾选站进表，且用的是本轮真重采结果
+    expect(merged.map((r) => r.site)).toEqual(['deepseek', 'yiyan', 'kimi', 'chatglm']);
+    expect(merged[2].status).toBe('no_new');
+    expect(merged[3].status).toBe('no_new');
+    // mimo 选中但没跑到（fresh 也没有）→ 不造占位，不进表
+    expect(merged.some((r) => r.site === 'mimo')).toBe(false);
+    expect(countAbnormal(merged)).toBe(0);
+  });
+
+  test('mergeRepairRound：真重采仍失败的站点如实保留，不因范围扩大而抹掉', () => {
+    const old = [{ site: 'yiyan', status: 'error' as const, scanned: 0, exported: 0, reason: '旧 frame 错' }];
+    const fresh = [{ site: 'yiyan', status: 'error' as const, scanned: 0, exported: 0, reason: 'wenxin 新 frame 错' }];
+    const merged = mergeRepairRound(old, fresh, ['yiyan', 'kimi']);
+    expect(countAbnormal(merged)).toBe(1);
+    expect(merged[0].reason).toContain('wenxin');
+  });
+
+  test('countAbnormal 只数三类异常，正常结果一个不算', () => {
+    expect(countAbnormal(results)).toBe(2);
+    expect(countAbnormal([])).toBe(0);
+    expect(countAbnormal([{ site: 'x', status: 'exported', scanned: 1, exported: 1 }])).toBe(0);
   });
 });
 
@@ -449,6 +606,89 @@ describe('页内驱动脚本 · 三态真跑', () => {
     expect(clicks).toBe(0);
   });
 
+  test('千问 div[data-session-id] 无 href：点内层文本必须落到可导航祖先，不再 click-no-nav', async () => {
+    const clickedOn: string[] = [];
+    const loc = { href: 'https://www.qianwen.com/chat/workbench', pathname: '/chat/workbench', host: 'www.qianwen.com' };
+    const doc = {
+      querySelector: (): null => null,
+      querySelectorAll: (): unknown[] => [],
+      body: { innerText: '千问' },
+    };
+    // 内层文本 div（listSidebarItems 命中的元素）：closest 对 a[href] 返回 null，
+    // 对 data-session-id 行返回真正在 React 上绑了导航的祖先。
+    const row = {
+      click(): void { clickedOn.push('row'); loc.href = `https://www.qianwen.com/chat/s/sid123`; },
+    };
+    const leaf = {
+      click(): void { clickedOn.push('leaf'); },
+      closest: (sel: string) => (sel.includes('data-session-id') ? row : null),
+    };
+    (globalThis as unknown as { WebchatExporterCore: unknown }).WebchatExporterCore = {
+      listSidebarItems: () => [{ label: 'SolidWorks插件自动提取图号', el: leaf }],
+      describeSidebar: () => ({ semantic: 0, groupRows: 1, groups: [], anchors: [], messageAreaRows: 0 }),
+      extractMessages: () => [],
+      signature: () => '',
+      formatMarkdown: () => '',
+      contentKey: () => '',
+      SITES: [],
+    };
+    await runner({ doc, loc })(buildDriverScript({ siteKey: 'qianwen', maxChats: 1, chatWaitMs: 400 }));
+    // 关键：点击落在 row（可导航祖先），不是 leaf（内层文本 div）
+    expect(clickedOn).toContain('row');
+    expect(clickedOn).not.toContain('leaf');
+    expect(loc.href).toContain('/chat/s/sid123');
+  });
+
+  test('千问 settle 数真会话行：通用路先返回菜单也不许提前点，等 data-session-id 行挂载', async () => {
+    // 现场 2026-11-29 16:38：debug-qianwen.html 里 14 个 data-session-id 行都在，
+    // 但 driver 扫到 26 条全是「云空间/定时任务/Qwen-快速 API」菜单 → click-no-nav。
+    // 真因：settle 用 collectItems().length 判断，通用路菜单先返回就骗过等待。
+    // 修后：只数 [data-session-id][data-session-switch-target="normal"]，菜单不算数。
+    const clickedOn: string[] = [];
+    const loc = { href: 'https://www.qianwen.com/chat/workbench', pathname: '/chat/workbench', host: 'www.qianwen.com' };
+    let realRows = 0; // 会话行延迟挂载：前几次 querySelectorAll 返回 0
+    const menuEl = {
+      click(): void { clickedOn.push('menu'); },
+      closest: (sel: string) => (sel.includes('data-session-id') ? null : null),
+    };
+    const rowEl = {
+      click(): void { clickedOn.push('session-row'); loc.href = 'https://www.qianwen.com/chat/s/real-sid'; },
+      closest: (sel: string) => (sel.includes('data-session-id') ? rowEl : null),
+    };
+    const doc = {
+      querySelector: (): null => null,
+      // 真会话行选择器：前 3 次 0 条，之后 1 条（模拟异步挂载）
+      querySelectorAll: (sel: string): unknown[] => {
+        if (sel.includes('data-session-id') && sel.includes('switch-target')) {
+          realRows += 1;
+          return realRows > 3 ? [{}] : [];
+        }
+        return [];
+      },
+      body: { innerText: '千问' },
+    };
+    (globalThis as unknown as { WebchatExporterCore: unknown }).WebchatExporterCore = {
+      // 会话行未挂载时 ⓪ 路落空 → 回落通用路返回菜单（旧判据 collectItems().length>0 立刻 break 点菜单）；
+      // 会话行挂载后 ⓪ 路命中 → 返回真会话行。这才是现场真实行为。
+      listSidebarItems: () => (realRows > 3
+        ? [{ label: 'SolidWorks插件自动提取图号', el: rowEl }]
+        : [{ label: '云空间千问创作', el: menuEl }]),
+      describeSidebar: () => ({ semantic: 0, groupRows: 8, groups: [], anchors: [], messageAreaRows: 0 }),
+      extractMessages: () => [],
+      signature: () => '',
+      formatMarkdown: () => '',
+      contentKey: () => '',
+      // settle 判据现在从 core.js 的 SITES 现取站点声明的会话行选择器（不在主进程再抄一份），
+      // 所以假 core 必须像真 core 一样带 SITES，否则等于测了一条现实里不存在的路径。
+      SITES: [{
+        key: 'qianwen', label: '千问', hosts: ['www.qianwen.com'], selectors: [],
+        sidebarItemSelector: '[data-session-id][data-session-switch-target="normal"]', strictSidebar: true,
+      }],
+    };
+    await runner({ doc, loc })(buildDriverScript({ siteKey: 'qianwen', maxChats: 1, chatWaitMs: 1000 }));
+    expect(clickedOn).not.toContain('menu');
+  });
+
   test('非登录页也过滤外链/页脚条目：只留真正的会话条目', async () => {
     const clicked: string[] = [];
     const loc = { href: 'https://chat.deepseek.com/', pathname: '/', host: 'chat.deepseek.com' };
@@ -566,6 +806,107 @@ describe('页内驱动脚本 · 三态真跑', () => {
     expect(r.attempts).toBe(1);
     expect(r.skipped).toBe(0);
   });
+
+  test('未适配站（strictSidebar 无选择器）先等页面稳定再扫：不在会话列表挂载前拍空快照', async () => {
+    // 2026-11-29 现场：Kimi/智谱 登录后侧栏确实有会话，但采集在 ~150ms 就扫、debug 快照也是同一刻拍的，
+    // 于是永远 0 条，还被误判成「页面没有会话」。这里锁住「先等够、后扫」这个次序。
+    const samples: number[] = [];
+    const doc = {
+      querySelector: (): null => null,
+      querySelectorAll: (): unknown[] => { samples.push(Date.now()); return []; },
+      body: { innerText: '新建会话 我的 Kimi 插件 任务中心 灵感库' },
+    };
+    const loc = { href: 'https://www.kimi.com/', pathname: '/', host: 'www.kimi.com' };
+    (globalThis as unknown as { WebchatExporterCore: unknown }).WebchatExporterCore = {
+      SITES: [{ key: 'kimi', label: 'Kimi', strictSidebar: true }],
+      listSidebarItems: () => [],
+      describeSidebar: () => ({ semantic: 0, groupRows: 0, groups: [], anchors: [], messageAreaRows: 0 }),
+      extractMessages: () => [], signature: () => '', formatMarkdown: () => '', contentKey: () => '',
+      detectLoginWall: () => null,
+    };
+    const t0 = Date.now();
+    await runner({ doc, loc })(buildDriverScript({
+      siteKey: 'kimi', maxChats: 1, chatWaitMs: 300, unadaptedWaitMs: 600,
+    }));
+    // 600ms 预算下至少要真等一轮以上，不能加载完立刻扫
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(400);
+    expect(samples.length).toBeGreaterThan(0);
+  });
+
+  test('未适配等待默认夹到 6s、可显式关闭；有选择器的站仍走选择器等待', () => {
+    const on = buildDriverScript({ siteKey: 'kimi', maxChats: 1 });
+    expect(on).toContain('const UN_WAIT_MS = 6000;');
+    expect(on).toContain('UN_WAIT_MS > 0');
+    expect(on).toContain('unStable >= 3');
+    const off = buildDriverScript({ siteKey: 'kimi', maxChats: 1, unadaptedWaitMs: 0 });
+    expect(off).toContain('const UN_WAIT_MS = 0;');
+  });
+
+  test('选择器站：命中一下又被重渲染时不以「选择器命中」为就绪，只认真收集到条目', async () => {
+    // 2026-11-29 千问实证：整轮 0.95s、选择器命中一下又消失，collectItems 拿到 0，快照却已有会话行。
+    let calls = 0;
+    const doc = {
+      querySelector: (): null => null,
+      // 选择器与收集结果同步「前 3 次空、之后 1 行」：模拟挂载完成前的不稳定期
+      querySelectorAll: (sel: string): unknown[] => (String(sel).includes('data-session-id')
+        ? (calls > 3 ? [{}] : [])
+        : []),
+      body: { innerText: '最近对话' },
+    };
+    const loc = { href: 'https://www.qianwen.com/', pathname: '/', host: 'www.qianwen.com' };
+    (globalThis as unknown as { WebchatExporterCore: unknown }).WebchatExporterCore = {
+      SITES: [{ key: 'qianwen', label: '千问', sidebarItemSelector: '[data-session-id]', strictSidebar: true }],
+      listSidebarItems: () => {
+        calls += 1;
+        return calls < 4 ? [] : [{ label: '会话A', el: { click(): void { /* 不需要真跳转 */ } } }];
+      },
+      describeSidebar: () => ({ semantic: 1, groupRows: 1, groups: [], anchors: [], messageAreaRows: 0 }),
+      extractMessages: () => [{ role: 'user', text: '问' }, { role: 'assistant', text: '答' }],
+      signature: () => 'sig', contentKey: () => 'k', formatMarkdown: () => '## 用户\n问',
+      findScrollAncestor: () => null, detectLoginWall: () => null,
+    };
+    const t0 = Date.now();
+    const r = await runner({ doc, loc })(buildDriverScript({ siteKey: 'qianwen', maxChats: 1, chatWaitMs: 300 }));
+    // 前 3 次采样都是空 → 必须继续等，不能拿到空集合就往下走
+    expect(calls).toBeGreaterThanOrEqual(4);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(400);
+    expect((r.items as string[]).length).toBe(1);
+  });
+
+  test('选择器站就绪判据源码锁：选择器命中 + collectItems 双条件连续 3 次，且下限 4s', () => {
+    const src = buildDriverScript({ siteKey: 'qianwen', maxChats: 1 });
+    expect(src).toContain('n = document.querySelectorAll(SIDEBAR_SEL).length;');
+    expect(src).toContain('got = collectItems().length;');
+    expect(src).toContain('if (n > 0 && got > 0) { sbHits += 1; if (sbHits >= 3) break; }');
+    expect(src).toContain('const SB_FLOOR = 4000;');
+  });
+
+  test('0 条时的快照先拍侧栏再拼整页，上限 90 万字符（防 Kimi「对话」被截断误判成未登录）', async () => {
+    // 2026-11-29 真事故：整页 outerHTML 砍到 30 万字符后，Kimi 侧栏「对话」整块落在截断之外，
+    // 快照只剩访客导航 → 结论被带偏成「没登录」。
+    const doc = {
+      querySelector: (sel: string) => (String(sel).includes('sidebar') ? { outerHTML: '<aside class="sidebar">对话</aside>' } : null),
+      querySelectorAll: (): unknown[] => [],
+      body: { innerText: '' },
+      documentElement: { outerHTML: '<html><body>正文</body></html>' },
+      title: 'Kimi',
+      visibilityState: 'visible',
+    };
+    const loc = { href: 'https://www.kimi.com/', pathname: '/', host: 'www.kimi.com' };
+    (globalThis as unknown as { WebchatExporterCore: unknown }).WebchatExporterCore = {
+      SITES: [{ key: 'kimi', label: 'Kimi', strictSidebar: true }],
+      listSidebarItems: () => [],
+      describeSidebar: () => ({ semantic: 0, groupRows: 0, groups: [], anchors: [], messageAreaRows: 0 }),
+      extractMessages: () => [], signature: () => '', formatMarkdown: () => '', contentKey: () => '',
+      detectLoginWall: () => null, findScrollAncestor: () => null,
+    };
+    const r = await runner({ doc, loc })(buildDriverScript({ siteKey: 'kimi', maxChats: 1, chatWaitMs: 300, unadaptedWaitMs: 400 }));
+    const debug = r.debug as { html: string } | null;
+    expect(debug).not.toBeNull();
+    expect(debug?.html.startsWith('<!-- sidebar:')).toBe(true);
+    expect(debug?.html).toContain('<!-- full page:');
+    expect(debug?.html).toContain('<aside class="sidebar">对话</aside>');
+  });
 });
 
 // ── 页面回传结果解析 ────────────────────────────────────────────────────────
@@ -633,9 +974,10 @@ describe('页面结果解析', () => {
   });
 
   test('快照只收有 HTML 的；正文超长按上限截断', () => {
-    const big = 'x'.repeat(500_000);
+    // 上限 2026-11-29 从 30 万提到 90 万：30 万会把 Kimi 侧栏「对话」截掉，快照误判成「没登录」
+    const big = 'x'.repeat(1_000_000);
     const r = parseDriverResult({ items: [], debug: { url: 'u', title: 't', visibility: 'visible', html: big } });
-    expect(r?.debug?.html.length).toBe(300_000);
+    expect(r?.debug?.html.length).toBe(900_000);
     expect(parseDriverResult({ items: [], debug: { url: 'u', html: '' } })?.debug).toBeNull();
   });
 
@@ -691,6 +1033,7 @@ describe('单站结果判定', () => {
     steps: Array<{ why: string; containers?: number }> = [],
     diag: { semantic?: number; groupRows?: number } | null = null,
     needRelogin = false,
+    sidebarMode: 'selector' | 'unadapted' | 'generic' = 'generic',
   ): ReturnType<typeof parseDriverResult> => ({
     items,
     chats,
@@ -701,6 +1044,7 @@ describe('单站结果判定', () => {
     diag: diag ? { semantic: diag.semantic ?? 0, groupRows: diag.groupRows ?? 0, groups: [], anchors: [], messageAreaRows: 0 } : null,
     diagText: '',
     needRelogin,
+    sidebarMode,
     nextStart: 0,
     attempts: 0,
     skipped: 0,
@@ -725,6 +1069,26 @@ describe('单站结果判定', () => {
     const r = judgeSite('deepseek', parsed([], [], [], { semantic: 0, groupRows: 2 }), 0);
     expect(r.status).toBe('need_relogin');
     expect(r.reason).toContain('语义条目 0');
+  });
+
+  // 2026-11-29：0 条不是一种故障。只声明 strictSidebar 的站（智谱/Kimi）是「还没适配」，
+  // 让用户去登录八次也修不好；必须报 dom_changed 且说清是选择器问题。
+  test('只声明 strictSidebar、没有行选择器 → dom_changed「还没适配」，不报 need_relogin', () => {
+    const r = judgeSite('chatglm', parsed([], [], [], { semantic: 12 }, false, 'unadapted'), 0);
+    expect(r).toMatchObject({ status: 'dom_changed', scanned: 0 });
+    expect(r.reason).toContain('还没适配侧栏');
+  });
+
+  test('行选择器已生效但 0 命中：侧栏有可点条目 → 结构可能变了（dom_changed）', () => {
+    const r = judgeSite('qianwen', parsed([], [], [], { semantic: 9 }, false, 'selector'), 0);
+    expect(r.status).toBe('dom_changed');
+    expect(r.reason).toContain('结构可能又变了');
+  });
+
+  test('行选择器已生效、侧栏确实没有可点条目 → 没有会话（no_new），不是故障', () => {
+    const r = judgeSite('qianwen', parsed([], [], [], { semantic: 0 }, false, 'selector'), 0);
+    expect(r.status).toBe('no_new');
+    expect(r.reason).toContain('当前没有历史会话');
   });
 
   test('点了没跳转 → dom_changed，说明里点明「地址都没变」', () => {
@@ -779,5 +1143,148 @@ describe('单站结果判定', () => {
     // 反面对照：真的没抽到正文（attempts 有、skipped=0）仍然必须是 dom_changed
     const bad = { ...parsed(['a', 'b'], [], [{ why: 'click-no-nav' }])!, attempts: 2, skipped: 0 };
     expect(judgeSite('deepseek', bad, 0).status).toBe('dom_changed');
+  });
+});
+
+// ── 一键修复范围（2026-11-29 用户：不是只修失败的吗，全跑太浪费时间）────────────────
+describe('一键修复范围', () => {
+  const r = (site: string, status: string) => ({ site, status, scanned: 0, exported: 0 }) as never;
+
+  test('只修异常站 + 结果表里没有的站，正常的 no_new/exported 跳过', () => {
+    const out = sitesToRepair(
+      ['doubao', 'deepseek', 'yiyan', 'kimi'],
+      [r('doubao', 'error'), r('deepseek', 'no_new'), r('yiyan', 'exported')],
+    );
+    // doubao 异常要修；kimi 从没结果要补；deepseek/yiyan 正常 → 不重跑
+    expect(out).toEqual(['doubao', 'kimi']);
+  });
+
+  test('全部正常且都有结果 → 一个都不跑（空数组，不是全量）', () => {
+    const out = sitesToRepair(['deepseek', 'yiyan'], [r('deepseek', 'no_new'), r('yiyan', 'no_new')]);
+    expect(out).toEqual([]);
+  });
+
+  test('没勾选的异常站不会偷偷跑（范围只取 selected）', () => {
+    const out = sitesToRepair(['deepseek'], [r('doubao', 'error'), r('deepseek', 'no_new')]);
+    expect(out).toEqual([]);
+  });
+});
+
+// ── 自定义站点（用户要能自己加站/删站）────────────────────────────────────────────
+describe('自定义站点', () => {
+  test('名称 + 入口地址即可入库，key 由域名派生且带 custom- 前缀', () => {
+    const def = normalizeCustomSite({ label: ' 某AI ', entryUrl: 'https://chat.example.com/x' });
+    expect(def).not.toBeNull();
+    expect(def!.label).toBe('某AI');
+    expect(def!.key).toBe('custom-chat-example-com');
+    expect(def!.hosts[0]).toBe('chat.example.com');
+  });
+
+  test('缺名称 / 非 http(s) 入口一律拒，不落半条脏数据', () => {
+    expect(normalizeCustomSite({ entryUrl: 'https://a.com' })).toBeNull();
+    expect(normalizeCustomSite({ label: 'X', entryUrl: 'javascript:alert(1)' })).toBeNull();
+    expect(normalizeCustomSite({ label: 'X', entryUrl: 'not-a-url' })).toBeNull();
+  });
+
+  test('不允许覆盖内置站 key（内置适配经过实测，优先级更高）', () => {
+    expect(normalizeCustomSite({ key: 'kimi', label: '假Kimi', entryUrl: 'https://x.com' })).toBeNull();
+  });
+
+  test('新增站点同一次提交里勾选它，不会被「不支持的站点」拒掉', () => {
+    const parsed = parseAutoPatch({
+      customSites: [{ label: '某AI', entryUrl: 'https://chat.example.com/'.replace(/\/$/, '/') }],
+      sites: ['deepseek', 'custom-chat-example-com'],
+    });
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(parsed.patch.customSites?.[0].key).toBe('custom-chat-example-com');
+  });
+
+  test('入口地址查表：内置走内置表，自定义走用户填的 entryUrl，查不到返回 null', () => {
+    const cfg = normalizeAutoConfig({ sites: [], customSites: [{ label: '某AI', entryUrl: 'https://chat.example.com/' }] });
+    const key = cfg.customSites[0].key;
+    expect(entryUrlFor('deepseek', cfg)).toContain('deepseek');
+    expect(entryUrlFor(key, cfg)).toBe('https://chat.example.com/');
+    expect(entryUrlFor('nope', cfg)).toBeNull();
+  });
+});
+
+// ── 超时护栏（2026-11-29：修复轮 19:39 卡在智谱，running 永久 true，界面一直「修复中 2/4」） ──
+describe('超时护栏', () => {
+  test('正常返回：原值透传，不额外包装', async () => {
+    await expect(withTimeout(Promise.resolve('ok'), 1000, '步骤')).resolves.toBe('ok');
+  });
+
+  test('永不 settle 的 Promise 在预算内被拒，原因写明是哪一步超时', async () => {
+    await expect(withTimeout(new Promise<never>(() => {}), 30, '页面采集脚本'))
+      .rejects.toThrow('页面采集脚本 超时');
+  });
+
+  test('原 Promise 抛错原样透传（不吞异常、不改写成超时）', async () => {
+    await expect(withTimeout(Promise.reject(new Error('boom')), 1000, '步骤')).rejects.toThrow('boom');
+  });
+});
+
+// ── 回执快照顺序（2026-11-29：一键修复真跑完了，按钮却一直灰、显示「正在修复异常」） ──
+describe('回执快照必须在释放锁之后取', () => {
+  test('snapshot 执行时 release 已经跑过（回执不会带着 running=true 回前端）', () => {
+    let running = true;
+    let progress: string | null = '采集中';
+    const snap = snapshotAfterRelease(
+      () => { running = false; progress = null; },
+      () => ({ running, progress }),
+    );
+    expect(snap).toEqual({ running: false, progress: null });
+  });
+
+  test('release 抛错时不取快照（错误照常冒泡，不伪造一个「已完成」的状态）', () => {
+    let called = false;
+    expect(() => snapshotAfterRelease(() => { throw new Error('release-fail'); }, () => { called = true; return 1; }))
+      .toThrow('release-fail');
+    expect(called).toBe(false);
+  });
+});
+
+describe('采集层回执取法（源码锁：防止退回 finally 里写 view()）', () => {
+  test('repairIssues 用 snapshotAfterRelease 取快照，且没有旧的「先求值再 finally 释放」写法', () => {
+    const src = readFileSync(join(process.cwd(), 'src/electron/webchatAutoCollect.ts'), 'utf8');
+    expect(src).toContain('snapshotAfterRelease(release, view)');
+    expect(src).not.toContain('return { fixed, stillFailed, sites, state: view() };');
+  });
+});
+
+// ── 修复存档（2026-11-29：修复只重采异常站，1 秒就结束，没有存档等于没有痕迹） ──
+describe('lastRepair 存档归一化', () => {
+  test('老 state.json 没有 lastRepair → null（不能是 undefined，UI 要能直接判空）', () => {
+    expect(normalizeAutoState({ lastRound: null }).lastRepair).toBeNull();
+    expect(normalizeRepairRecord(undefined)).toBeNull();
+  });
+
+  test('结构完整才认：缺 at / 负数一律当没有，不拿半份数据编「修好 0」', () => {
+    expect(normalizeRepairRecord({ sites: ['kimi'], fixed: 0, stillFailed: 2, unadapted: 2, durationMs: 900 })).toBeNull();
+    expect(normalizeRepairRecord({ at: 1, sites: [], fixed: -1, stillFailed: 0, unadapted: 0, durationMs: 1 })).toBeNull();
+  });
+
+  test('正常记录原样保留，站点名过滤掉非字符串', () => {
+    const r = normalizeRepairRecord({
+      at: 100, sites: ['kimi', 3, '', 'chatglm'], fixed: 1, stillFailed: 1, unadapted: 1, durationMs: 1_100,
+    });
+    expect(r).toEqual({ at: 100, sites: ['kimi', 'chatglm'], fixed: 1, stillFailed: 1, unadapted: 1, durationMs: 1_100 });
+  });
+});
+
+// ── 任务种类（2026-11-29：用户说「点一键修复后采集和同步全部执行」） ──
+describe('busy 回执与活动任务口径', () => {
+  test('上一轮在跑时 runNow 的回执带 busy=true，不能被当成「采了 0 条」', () => {
+    const src = readFileSync(join(process.cwd(), 'src/electron/webchatAutoCollect.ts'), 'utf8');
+    // 源码锁：busy 标记必须跟着旧快照一起回，且不能写进 state.json（那是持久结果）
+    expect(src).toContain('busy: true');
+    expect(src).toContain("beginTask(trigger === 'sweep' ? 'sweep' : 'round'");
+  });
+
+  test('修复被拒时回执带 busy 与原因，绝不静默返回 fixed:0', () => {
+    const src = readFileSync(join(process.cwd(), 'src/electron/webchatAutoCollect.ts'), 'utf8');
+    expect(src).toContain('本次没有执行修复');
+    // 旧写法（静默返回）必须消失：它会让界面看起来「修了一下，但什么都没发生」
+    expect(src).not.toContain('return { fixed: 0, stillFailed: countAbnormal(results), sites, state: view() };');
   });
 });

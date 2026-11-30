@@ -296,6 +296,7 @@ compact 档整段**只输出一整行摘要**、没有链接行与提示语、�
 |---|---|---|---|---|---|
 | HTTP 8204 | 白名单（Qoder 系 + `qoder-*` 派生名 + `MEMAGENT_HTML_DETAILS_CLIENTS`） | 任意 | `bubble-details` | `null` | 真 `<details>`（summary = `🧠 Memory ｜ 命中 …`，**不含 ▶**，数字直连本次结果），点开是统计汇总 + `[n]` 依据 + 四段二级折叠 |
 | HTTP 8204 | 任意客户端且带 `X-Memagent-Render: fold` | 任意 | `bubble-details` | `null` | 同上——**能力自证通道**（T8），不必等实测白名单；渲染不了折叠的客户端不要声明 |
+| HTTP 8204 | 带 `X-Memagent-Render: fold-flat`（2026-11-29 T9） | 任意 | `bubble-details` | `null` | 同档位，但四段不嵌套：项目背景/命中记忆/Token/费用降为卡内 `<p><strong>` + `<ul>`，全程一层折叠（SCNet 实测会把嵌套 `<details>` 提为同级行） |
 | HTTP 8204 | 其余 | `true` | `markdown-full` | `null` | 一行摘要 + 统计汇总四行 + `[n]` 依据 + 四段加粗小节（纯 Markdown） |
 | HTTP 8204 | 其余 | 缺省/false | `markdown-compact` | 有（30 分钟，仅在 payload 的 detail_url 字段） | **仅一整行摘要**（**不含 `[n]`、无链接行、无提示语**） |
 | TCP 8202 | 无 client | 任意 | `markdown-compact` | `null` | **仅一整行摘要**（与 HTTP 档逐字相同；`detail=true` 时升 `markdown-full`）；裸 TCP 无 HTTP 头，能力声明通道不适用 |
@@ -356,6 +357,7 @@ compact 档整段**只输出一整行摘要**、没有链接行与提示语、�
 |---|---|---|---|
 | ① 派生名前缀 | 白名单新增前缀 `qoder-`（`qoder-desktop` / `qoder-ide` / `qoder-cli` / `qoder-cn-*` 等同渲染栈变体） | Qoder 同厂商客户端换自报名 | 零配置，服务端已内置 |
 | ② 能力自证头（**推荐给新客户端**） | 接入配置 `headers` 加 `X-Memagent-Render: fold`（值也可 `html` / `details` / `1` / `true`，逗号多值任一命中） | 任何确认自己气泡能渲染折叠的客户端 / 自研 agent | 一行配置；**渲染不了就别加**，否则标签会露成文本 |
+| ②b 只能折叠一层 | `X-Memagent-Render: fold-flat`（或 `flat`，2026-11-29 T9） | 会把**嵌套** `<details>` 提为同级行的客户端（如 SCNet） | 同走气泡档，但四段不嵌套；Qoder 不要用它（会失去二级折叠） |
 | ③ 运行时白名单 | 环境变量 `MEMAGENT_HTML_DETAILS_CLIENTS="cursor,my-agent"` | 没法改请求头、又想过白名单的场景 | 改环境变量 + 重启；缺省空集 = 历史行为 |
 
 - 三条通道只影响 `display.mode` 与 `display.markdown`，**不改** `display` 原有 6 字段、不改入参 schema、不改审计 `client`（第 7 个字段 `card` 只由宿主能力决定，与这三条通道无关）。

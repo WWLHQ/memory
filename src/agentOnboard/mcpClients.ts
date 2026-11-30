@@ -42,7 +42,8 @@ export type McpClientId =
   | 'trae-cn'
   | 'workbuddy'
   | 'zcode'
-  | 'deepseek-harness';
+  | 'deepseek-harness'
+  | 'scnet';
 
 /** yaml = 插件式 YAML（deepseek harness 的 `~/.dsh/profiles/desktop/cordis.patch.yml`：
  *  不是一个 mcpServers 表，而是一条 `- insert: - id: memagent-mcp / name: @deepseek-ai/dsh-mcp-client /
@@ -63,6 +64,9 @@ export interface McpClientSpec {
   configPath: string | null;
   /** 安装痕迹（相对 home）；用于区分「已安装未配置」与「未安装」 */
   installMarkers: string[];
+  /** 客户端程序自身建的数据/安装目录（相对 home 或 %APPDATA%）。
+   *  比 installMarkers 更硬：有它说明客户端真跑过，配置缺失只代表「还没配 MCP」，不是卸载残留。 */
+  appMarkers?: string[];
   /** 该客户端读取的触发规则文件（展示用；服务端提示行与折叠明细对所有客户端一致） */
   rulesHint: string;
   /** 接通指引：在客户端里具体去哪里配置（设置菜单 / 配置文件） */
@@ -183,6 +187,24 @@ export const MCP_CLIENT_SPECS: McpClientSpec[] = [
     writable: true,
     note: '2026-11-28 实机确认：DSH 的 MCP 客户端是 cordis.patch.yml 里的 memagent-mcp 插件（transport: streamable-http）；'
       + '一键接入只改该插件的 url / Authorization / X-Memagent-Client 三处，其余插件与注释原样保留，写前备份',
+  },
+  {
+    id: 'scnet', name: 'SCNet 计算服务', badge: 'p3',
+    // 2026-11-29 实机确认（D:\Program Files\scnet-client\计算服务.exe v4.2.1）：
+    // SCNet 客户端内置 π coding agent，MCP 配置读 `~/.pi/agent/mcp.json`（全局）与
+    // `<项目>/.pi/mcp.json`（项目级，**不允许带 auth 字段**），格式是标准 mcpServers JSON，
+    // 条目只有 `url` + `headers` 两个字段（没有 type）。因此可代写、可注入身份头。
+    serverKey: 'MultiAgent Memory', format: 'json', entryStyle: 'url',
+    configPath: '~/.pi/agent/mcp.json', installMarkers: ['~/.pi', '~/.pi/agent'],
+    // 2026-11-29 实机：~/.pi/agent/mcp.json 只有用户第一次配 MCP 才会生成，当前不存在；
+    // 但 %APPDATA%/scnet-client 是客户端登录后自建的（config.json / cli / Preferences），
+    // 有它就证明「装了、在跑、只是没配 MCP」——必须进清单并可一键新建，不能判成卸载残留。
+    appMarkers: ['AppData/Roaming/scnet-client', 'AppData/Local/scnet-client'],
+    rulesHint: '工作区 AGENTS.md（π agent 会加载）',
+    connectHint: 'SCNet 计算服务 → π agent 设置里的 MCP（或编辑 ~/.pi/agent/mcp.json 的 mcpServers）；项目级写 <项目>/.pi/mcp.json，但项目级不允许带 auth 字段',
+    writable: true,
+    note: '2026-11-29 实机确认：配置文件 ~/.pi/agent/mcp.json（mcpServers JSON，条目只有 url + headers）；'
+      + '写前备份、幂等合并、自动补 X-Memagent-Client 身份头；其它条目原样保留',
   },
 ];
 

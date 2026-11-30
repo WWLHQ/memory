@@ -10,7 +10,7 @@ export type PageKey =
   | 'home' | 'login' | 'memory' | 'personal' | 'write' | 'retrieval'
   | 'lifecycle' | 'audit' | 'logs' | 'security' | 'growth' | 'models'
   | 'monitor' | 'sync' | 'params' | 'setup' | 'agent' | 'webonboard' | 'mcp'
-  | 'layered' | 'dispute' | 'feedback' | 'assistant' | 'reflect';
+  | 'layered' | 'dispute' | 'feedback' | 'assistant' | 'reflect' | 'feedback-loop';
 
 /** 真实页面清单（文件名与 vite.config.ts 的 rollupOptions.input 对齐） */
 export const PAGES: Record<PageKey, { file: string; label: string; source: string }> = {
@@ -39,6 +39,7 @@ export const PAGES: Record<PageKey, { file: string; label: string; source: strin
   feedback: { file: 'feedback.html', label: '反馈页', source: 'REQ-006 P9 · 真实账本反馈' },
   assistant: { file: 'assistant.html', label: '记忆助手页', source: 'loadOverview 同源快照 · 问答只转述真实账本' },
   reflect: { file: 'reflect.html', label: '记忆反思页', source: 'reflect:run 真实只读反思 · reflect:history 审计与反馈事件' },
+  'feedback-loop': { file: 'feedback-loop.html', label: '反馈闭环验收看板', source: 'audit.jsonl + memories + growth:v1 + gcFull(dry_run) 只读聚合' },
 };
 
 export interface NavGroup {
@@ -88,6 +89,7 @@ export const NAV: NavEntry[] = [
   { kind: 'item', id: 'layered', label: '层级管理', icon: 'layers', emoji: '🧬', page: 'layered' },
   { kind: 'item', id: 'lifecycle', label: '生命周期', icon: 'clock', emoji: '♻️', page: 'lifecycle' },
   { kind: 'item', id: 'growth', label: '净化生长', icon: 'layers', emoji: '🌱', page: 'growth' },
+  { kind: 'item', id: 'feedback-loop', label: '反馈闭环验收', icon: 'check', emoji: '✅', page: 'feedback-loop' },
   { kind: 'item', id: 'dispute', label: '冲突裁决', icon: 'warn', emoji: '⚖️', page: 'dispute' },
   { kind: 'group', label: '连接' },
   { kind: 'item', id: 'agent', label: 'Agent 接入', icon: 'agent', emoji: '🔌', page: 'agent' },
