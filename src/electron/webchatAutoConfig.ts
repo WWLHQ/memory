@@ -299,8 +299,10 @@ export interface SiteRoundResult {
   skipped?: number;
   /** 发现但抽取失败的条数（区分「没有新会话」与「有新会话但没采到」） */
   missing?: number;
-  /** 补齐历史：下一批从侧栏第几条开始（undefined = 本轮没跑驱动） */
+  /** 补齐历史：下一批从侧栏第几条开始（undefined = 本轮没跑驱动）。只作诊断，跨批推进改用 cursorKey */
   nextStart?: number;
+  /** 补齐历史：下一批起点的稳定会话键（跨批重载不漂移；空 = 到底或本轮没跑驱动） */
+  cursorKey?: string;
   /** 补齐历史：侧栏是否已扫到底 */
   reachedEnd?: boolean;
 }
@@ -664,8 +666,15 @@ export interface DriverResult {
    *  selector=有站点行选择器 / unadapted=只声明 strictSidebar 还没选择器 / generic=通用三路
    */
   sidebarMode?: 'selector' | 'unadapted' | 'generic';
-  /** 下一批从侧栏第几条开始（= 本轮走到的位置；触底时等于 items.length） */
+  /** 下一批从侧栏第几条开始（= 本轮走到的位置；触底时等于 items.length）。只作诊断，跨批推进改用 cursorKey */
   nextStart: number;
+  /**
+   * 下一批起点的稳定会话键（itemKey：href 或 sid:）。
+   *
+   * 为什么不能只用 nextStart：虚拟列表每批重载后条数与顺序会变（2026-12-01 实测豆包 318→246→238），
+   * 数字下标会指到不同条目；稳定键则在列表里重新定位，认不出就回退顶部重扫（文件系统账本去重兜底）。
+   */
+  cursorKey: string;
   /** 本轮实际点开了几条（含已采过的）：用来区分「走完了」和「到上限停了」 */
   attempts: number;
   /** 本轮因已在账里而跳过的条数 */
@@ -725,8 +734,13 @@ export function buildDriverScript(input: {
    * 以前不去重就点固定 N 条，导致侧栏最新的几条采过之后采集永久停在同一位置（2026-11-19 事故）。
    */
   skipKeys?: string[];
-  /** 从侧栏第几条开始扫（补齐历史分批推进用；缺省 0） */
+  /** 从侧栏第几条开始扫（补齐历史分批推进用；缺省 0）。稳定键 startKey 优先，此值仅作兜底/诊断 */
   startAt?: number;
+  /**
+   * 上一批回传的稳定会话键：下一批在 items 里按 itemKey 重新定位起点，认不出就从 0 重扫。
+   * 虚拟列表每批条数/顺序会变，数字下标会漂移（2026-12-01 豆包 318→246→238 实证）。
+   */
+  startKey?: string;
   /** 最多点开几条（**含已采过的**）：这是「走几步」的上限，不是「收几条」的上限 */
   maxAttempts?: number;
   /** 用户自定义站点定义：注入页面后由 core.js registerSites 合并进 SITES */
@@ -747,13 +761,14 @@ export function buildDriverScript(input: {
   // 跳转后正文迟迟不出来的宽限期：跟着主预算缩放，最小 300ms
   const graceMs = Math.max(300, Math.min(4000, Math.round(waitMs / 2)));
   const skipKeys = Array.isArray(input.skipKeys) ? input.skipKeys.filter((k) => typeof k === 'string' && k) : [];
-  // startAt 只为兼容旧调用方保留，已不再注入页面：无状态对账每轮恒从顶部开始。
-  void input.startAt;
+  // startAt 供「补齐历史」分批推进游标：定时/手动轮传 0（恒从顶部），sweep 传上一批的 nextStart。
+  // 2026-11-30：之前 void 掉它导致 sweep 10 批全从顶部重扫同一段 → 历史永远补不到第 41 条以后。
+  const startAt = Math.max(0, Math.floor(input.startAt ?? 0));
   // 缺省 = 只点 maxChats 条（旧语义）。允许 maxAttempts < maxChats：那只是「走不到那么多条」，不是错
   const maxAttempts = Math.max(1, Math.floor(input.maxAttempts ?? maxChats));
   return `(async () => {
   const C = globalThis.WebchatExporterCore;
-  if (!C) return { items: [], diag: null, diagText: 'core.js 未注入（WebchatExporterCore 不存在）', chats: [], steps: [], needRelogin: false, sidebarMode: 'generic', nextStart: 0, attempts: 0, skipped: 0, reachedEnd: false, debug: null };
+  if (!C) return { items: [], diag: null, diagText: 'core.js 未注入（WebchatExporterCore 不存在）', chats: [], steps: [], needRelogin: false, sidebarMode: 'generic', nextStart: 0, cursorKey: '', attempts: 0, skipped: 0, reachedEnd: false, debug: null };
   const siteKey = ${JSON.stringify(siteKey)};
   const CUSTOM_SITES = ${JSON.stringify(input.customSites ?? [])};
   if (CUSTOM_SITES.length && typeof C.registerSites === 'function') C.registerSites(CUSTOM_SITES);
@@ -1015,9 +1030,22 @@ export function buildDriverScript(input: {
   const detailUrls = [];
   const maxNew = ${maxChats};
   const maxAttempts = ${maxAttempts};
-  // 无状态对账：每一轮都从侧栏顶部开始，不再有「从第几条接着扫」的位置状态。
-  // 虚拟列表动态排序下位置不是稳定坐标；旧的 startAt=min(cursor, items.length) 曾撞 200 上限死锁。
-  const startAt = 0;
+  // 补齐历史靠游标分批推进：sweep 每批把上一批的 nextStart 传回来，从这里接着扫。
+  // 定时轮/手动轮恒传 0（顶部优先，新的在最上面）。游标是「本次脚本内的扫描起点」，
+  // 不是持久化的位置状态：每批重新发现 items、重新对账，避开旧版持久 cursor 撞 200 上限的死锁。
+  // 稳定键游标：上一批回传的 cursorKey 在本次 items 里按 itemKey 重新定位。
+  // 认得出 → 从它的下一条继续（虚拟列表条数变了也不会指错条目）；
+  // 认不出（列表重排/条目滚出）→ 退回数字 startAt；两者都没有 → 0 从顶部重扫。
+  // 文件系统账本（skipKeys）在页面内逐条去重，回退重扫不会重复入库，只是多走几步。
+  const START_KEY = ${JSON.stringify(input.startKey ?? '')};
+  let startAt = Math.min(${startAt}, items.length);
+  if (START_KEY) {
+    let found = -1;
+    for (let k = 0; k < items.length; k += 1) {
+      if (itemKey(items[k]) === START_KEY) { found = k; break; }
+    }
+    startAt = found >= 0 ? found + 1 : 0;
+  }
   let attempts = 0;
   let skipped = 0;
   let nextStart = startAt;
@@ -1190,7 +1218,10 @@ export function buildDriverScript(input: {
   }
   // 登录页一个都不点：此时「没扫完」是真的，不能让调用方把 reachedEnd=true 当成「历史已补齐」
   if (needRelogin) { nextStart = 0; reachedEnd = false; }
-  return { items: titles, diag: diag, diagText: diagText, chats: chats, steps: steps, detailUrls: detailUrls, needRelogin: needRelogin, loginWall: (typeof C.detectLoginWall === 'function' ? C.detectLoginWall() : null), sidebarMode: (typeof C.sidebarMode === 'function' ? C.sidebarMode(siteKey) : 'generic'), nextStart: nextStart, attempts: attempts, skipped: skipped, reachedEnd: reachedEnd, debug: debug };
+  // cursorKey = 下一批起点的稳定键；触底（nextStart 落在末尾之后）时留空，sweep 据此收工。
+  // 与 nextStart 同源（都指「下一条待处理项」），但稳定键跨批重载不漂移。
+  const cursorKey = (nextStart >= 0 && nextStart < items.length) ? itemKey(items[nextStart]) : '';
+  return { items: titles, diag: diag, diagText: diagText, chats: chats, steps: steps, detailUrls: detailUrls, needRelogin: needRelogin, loginWall: (typeof C.detectLoginWall === 'function' ? C.detectLoginWall() : null), sidebarMode: (typeof C.sidebarMode === 'function' ? C.sidebarMode(siteKey) : 'generic'), nextStart: nextStart, cursorKey: cursorKey, attempts: attempts, skipped: skipped, reachedEnd: reachedEnd, debug: debug };
 })()`;
 }
 
@@ -1359,6 +1390,7 @@ export function parseDriverResult(raw: unknown): DriverResult | null {
     loginWall: typeof src.loginWall === 'string' && src.loginWall ? src.loginWall : null,
     sidebarMode: src.sidebarMode === 'selector' || src.sidebarMode === 'unadapted' ? src.sidebarMode : 'generic',
     nextStart: num(src.nextStart),
+    cursorKey: typeof src.cursorKey === 'string' ? src.cursorKey : '',
     attempts: num(src.attempts),
     skipped: num(src.skipped),
     reachedEnd: src.reachedEnd === true,
@@ -1462,10 +1494,24 @@ export function judgeSite(
     };
   }
   if (parsed.chats.length === 0) {
+    // 空尾批：起点已落在侧栏末尾之后，循环一次都没走（attempts=0）且确认扫到底 —— 这是「扫完了这批没新东西」，
+    // 不是「页面结构变了」。2026-12-01 文心一言实证：末批 startAt=items.length=38 循环零次、attempts=0，
+    // judgeSite 旧逻辑直接落 dom_changed，表格同时显示「跳过 120」和「结构变了」，用户反复修都修不好。
+    if (parsed.attempts === 0 && parsed.reachedEnd) {
+      return {
+        site, status: 'no_new', scanned, exported: 0,
+        reason: `侧栏 ${scanned} 条已全部走到，本批没有需要点开的条目（补齐历史已扫到底）`,
+      };
+    }
     // 抽到了正文但全被去重命中 = 正常（这一区间没有新会话），绝不能报成「页面结构变了」：
     // 侧栏最新几条采过之后，每轮都会走到这里，误报会让人去改本来没坏的选择器。
     if (parsed.skipped > 0 && parsed.attempts > 0) {
-      return { site, status: 'no_new', scanned, exported: 0, reason: `点开 ${parsed.attempts} 条，${parsed.skipped} 条已在账里（没有新会话，不是页面问题）` };
+      return {
+        site, status: 'no_new', scanned, exported: 0,
+        reason: parsed.reachedEnd
+          ? `点开 ${parsed.attempts} 条，${parsed.skipped} 条已在账里（没有新会话，不是页面问题）`
+          : `从第 ${parsed.nextStart + 1} 条起继续扫：已点开 ${parsed.attempts} 条、${parsed.skipped} 条在账里，侧栏还有 ${Math.max(0, scanned - parsed.nextStart)} 条没走到（补齐历史会接着往下）`,
+      };
     }
     return {
       site, status: 'dom_changed', scanned, exported: 0,

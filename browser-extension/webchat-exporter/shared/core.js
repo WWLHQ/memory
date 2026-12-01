@@ -30,6 +30,13 @@
           excludeInside: ['.ds-assistant-message-main-content', '[class*="assistant-message-main"]'],
         },
       ],
+      // 2026-12-01 补齐历史真事故（debug-deepseek.html 900000 字符快照实证）：
+      // 会话行是 a._546d736[href^="/a/chat/s/<uuid>"]，整站 100 条 href 只有这一种形态；
+      // 日期分组头「今天/昨天/7 天内/2026-10」是 div.f3d18f6a（不是 a，也没有 /a/chat/s/ href）。
+      // 旧实现没有站点选择器，通用同类成组把日期头当会话点 → click-no-nav → 整站 dom_changed。
+      // 按 href 前缀认行：构建期 hash class 会变，href 路径是站点稳定契约。
+      sidebarItemSelector: 'a[href^="/a/chat/s/"]',
+      strictSidebar: true
     },
     {
       key: 'doubao',
@@ -38,7 +45,14 @@
       selectors: [
         { role: 'user', selector: '[class*="user-message"], [class*="message-user"], [class*="human-message"], [data-testid*="user_message"]' },
         { role: 'assistant', selector: '[class*="assistant-message"], [class*="message-assistant"], [class*="ai-message"], [data-testid*="assistant_message"]' }
-      ]
+      ],
+      // 2026-12-01 补齐历史真事故（debug-doubao.html 900107 字符快照实证）：
+      // 会话行是 a#conversation_<16位数字>[href="/chat/<数字>"]，正文里有 div[data-conversation-id]；
+      // 快照 94 条 /chat/ 链接里 84 条是会话、10 条是功能入口
+      // （workbench / cron-jobs / skills / drive / create-image，class 是 nav-link-lzBedU、无 conversation id）。
+      // 用 id 前缀而非 class：class 全是构建期 hash，id 与 href 数字段才是稳定信号。
+      sidebarItemSelector: 'a[id^="conversation_"][href^="/chat/"]',
+      strictSidebar: true
     },
     {
       key: 'yiyan',
@@ -47,7 +61,16 @@
       selectors: [
         { role: 'user', selector: '[class*="user-message"], [class*="message-user"], [class*="question"]' },
         { role: 'assistant', selector: '[class*="assistant-message"], [class*="message-assistant"], [class*="answer"]' }
-      ]
+      ],
+      // 2026-12-01 补齐历史超时根因：登录后真快照 debug-yiyan.html（704888 bytes）里
+      // 会话行是 span._copy_1wztz_24 > span.history-item-text；marquee 跑马灯把每条标题
+      // 复制成 _copy + _copy._duplicate（aria-hidden=true）两份，40 条里 20 真 + 20 镜像副本。
+      // 无站点选择器时通用同类成组把两份都当会话 → 每批 steps 同一标题点两次（proxy:ok/2:c8,proxy:ok/2:c8），
+      // 游标按 label 认栈原地打转，最后撞 480s 预算被强制收口（yiyan:error）。
+      // 只认「_copy 且非 _duplicate」的 history-item-text 行：真快照命中 20 条、标题全唯一。
+      // class 后缀是构建 hash（_copy_1wztz_24），用前缀匹配跨版本稳定。
+      sidebarItemSelector: 'span[class*="_copy_"]:not([class*="_duplicate_"]) > span[class*="history-item-text"]',
+      strictSidebar: true
     },
     {
       key: 'qianwen',
@@ -480,6 +503,37 @@
     });
   }
 
+  /**
+   * 「只有媒体、没有文字」的一轮：截图/图片直接当提问。
+   *
+   * 2026-12-01 真事故（4 条 DeepSeek 会话恒报 missing-user）：探针实拍 DOM 证明
+   * 用户容器是 `<div class="d29f3d7d ds-message"><img src="…files.deepseeksvc.com…" alt="image.png"></div>`，
+   * 里面一个字都没有 → `cleanText` 返回 '' → 该容器被跳过 → 只剩助手 → 硬校验判定
+   * 「没有用户提问」→ 不落文件、每轮重试、永远补不上。**不是选择器失配，是内容为纯媒体。**
+   *
+   * 处理口径：只描述「这一轮是什么形态」，不臆造内容、不猜图片里写了什么；
+   * 有文字时永远优先文字（此函数只在 cleanText 为空时兜底）。
+   * 头像/图标/表情这类装饰图不算内容（否则空壳容器会被误报成图片提问）。
+   */
+  function mediaPlaceholder(el) {
+    if (!el || typeof el.querySelectorAll !== 'function') return '';
+    var parts = [];
+    var imgs = el.querySelectorAll('img');
+    var imgN = 0;
+    for (var i = 0; i < imgs.length; i++) {
+      var im = imgs[i];
+      var meta = String((im.getAttribute && im.getAttribute('class')) || '') + ' '
+        + String((im.getAttribute && im.getAttribute('alt')) || '') + ' '
+        + String((im.getAttribute && im.getAttribute('src')) || '').slice(0, 80);
+      if (/avatar|emoji|icon|logo/i.test(meta)) continue;
+      imgN += 1;
+    }
+    if (imgN > 0) parts.push(imgN > 1 ? '[图片 ×' + imgN + ']' : '[图片]');
+    var videoN = el.querySelectorAll('video').length;
+    if (videoN > 0) parts.push(videoN > 1 ? '[视频 ×' + videoN + ']' : '[视频]');
+    return parts.join(' ');
+  }
+
   function collectElements(root, siteKey) {
     if (!root || typeof root.querySelectorAll !== 'function') return [];
     var site = null;
@@ -517,7 +571,8 @@
         var role = detected ? detected.role : explicit;
         if (!role) continue;
         var rank = detected ? detected.rank : explicit ? 2 : 1;
-        var text = cleanText(el);
+        // 纯媒体提问（截图当问题）没有文字：退到形态占位，别把整轮当成不存在
+        var text = cleanText(el) || mediaPlaceholder(el);
         if (!text || text.length > 20000) continue;
         byElement.set(el, { el: el, role: role, text: text, rank: rank });
       }
@@ -548,7 +603,8 @@
             }
           }
           if (isOther) continue;
-          var ctext = cleanText(cel);
+          // 同上：DeepSeek 的「截图提问」容器文本为空，只有里面的 <img>
+          var ctext = cleanText(cel) || mediaPlaceholder(cel);
           if (!ctext || ctext.length > 20000) continue;
           byElement.set(cel, { el: cel, role: ruleC.role, text: ctext, rank: 2 });
         }

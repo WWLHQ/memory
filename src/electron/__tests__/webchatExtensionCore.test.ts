@@ -268,6 +268,68 @@ describe('DeepSeek 消息容器规则（用户提问必须被导出）', () => {
     expect(msgs.every((m: { role: string }) => m.role !== 'user')).toBe(true);
   });
 
+  // 2026-12-01 真事故（探针实拍 4 条会话 DOM）：用户把截图直接当提问，容器里一个字都没有，
+  // 只有 <img src="…files.deepseeksvc.com…" alt="image.png">。旧逻辑 cleanText 为空就跳过该容器
+  // → 整条只剩助手 → 硬校验判 missing-user → 永远补不上。这里锁住「纯媒体提问也要算一轮用户」。
+  it('纯截图提问（无任何文字）产出 [图片] 用户轮，不再被判 missing-user', () => {
+    document.body.innerHTML = `
+      <div class="ds-virtual-list-visible-items">
+        <div class="d29f3d7d ds-message _63c77b1">
+          <div class="eafda4ae"><div class="cc804671 _4037039"><img src="https://files.deepseeksvc.com/api/file?file_id=abc&amp;ty=p" alt="image.png" class="_9f130b7"></div></div>
+        </div>
+        <div class="ds-message _63c77b1">
+          <div class="ds-markdown ds-assistant-message-main-content">这个报错意味着 Codex 试图恢复的对话记录文件已经找不到了</div>
+        </div>
+      </div>`;
+    const msgs = core.extractMessages(document, 'deepseek');
+    expect(msgs).toEqual([
+      { role: 'user', text: '[图片]' },
+      { role: 'assistant', text: '这个报错意味着 Codex 试图恢复的对话记录文件已经找不到了' },
+    ]);
+    // 关键：不再触发「缺用户提问」诊断（采集器的硬校验就是看这个）
+    expect(core.needsDiagnostics(msgs)).toBe(false);
+  });
+
+  it('多图提问写明张数；文字与图片同时存在时只取文字', () => {
+    document.body.innerHTML = `
+      <div class="ds-virtual-list-visible-items">
+        <div class="d29f3d7d ds-message _63c77b1">
+          <img src="https://files.deepseeksvc.com/api/file?file_id=a" alt="image.png">
+          <img src="https://files.deepseeksvc.com/api/file?file_id=b" alt="image.png">
+        </div>
+        <div class="ds-message _63c77b1">
+          <div class="ds-markdown ds-assistant-message-main-content">看到两张图</div>
+        </div>
+        <div class="d29f3d7d ds-message _63c77b1">
+          <div class="fbb737a4">这两张图里的报错怎么修</div>
+          <img src="https://files.deepseeksvc.com/api/file?file_id=c" alt="image.png">
+        </div>
+        <div class="ds-message _63c77b1">
+          <div class="ds-markdown ds-assistant-message-main-content">先关掉代理</div>
+        </div>
+      </div>`;
+    expect(core.extractMessages(document, 'deepseek')).toEqual([
+      { role: 'user', text: '[图片 ×2]' },
+      { role: 'assistant', text: '看到两张图' },
+      { role: 'user', text: '这两张图里的报错怎么修' },
+      { role: 'assistant', text: '先关掉代理' },
+    ]);
+  });
+
+  it('装饰图（头像/图标）不算提问内容：空壳容器仍不产出消息', () => {
+    document.body.innerHTML = `
+      <div class="ds-virtual-list-visible-items">
+        <div class="d29f3d7d ds-message _63c77b1">
+          <img class="avatar-img" src="https://chat.deepseek.com/avatar/u1.png" alt="avatar">
+        </div>
+        <div class="ds-message _63c77b1">
+          <div class="ds-markdown ds-assistant-message-main-content">只有助手</div>
+        </div>
+      </div>`;
+    const msgs = core.extractMessages(document, 'deepseek');
+    expect(msgs.every((m: { role: string }) => m.role !== 'user')).toBe(true);
+  });
+
   it('导出后不再触发「缺用户提问」诊断，Markdown 里 用户/助手 各 2 段', () => {
     document.body.innerHTML = DEEPSEEK_HTML;
     const messages = core.extractMessages(document, 'deepseek');
@@ -490,6 +552,58 @@ describe('千问 workbench 改版：站点专用侧栏选择器', () => {
     expect(rows.map((i: { label: string }) => i.label)).toEqual(['你好', 'Claude自动放行']);
   });
 
+  // 2026-12-01 补齐历史事故：DeepSeek 侧栏「今天/昨天/7 天内」是 div.f3d18f6a 分组头，
+  // 旧实现走通用同类成组把它们当会话点 → click-no-nav → 整站 dom_changed。
+  // 真快照 debug-deepseek.html：会话行全是 a[href^="/a/chat/s/<uuid>"]。
+  it('DeepSeek：只认 a[href^="/a/chat/s/"] 会话行，日期分组头一条都不算', () => {
+    document.body.innerHTML = `
+      <aside class="ds-sidebar">
+        <div class="_3098d02"><div class="f3d18f6a">今天</div>
+          <a class="_546d736" href="/a/chat/s/7361638b-7486-44b5-abea-a6f0eb20d162">SolidWorks批量出图</a></div>
+        <div class="_3098d02"><div class="f3d18f6a">昨天</div>
+          <a class="_546d736" href="/a/chat/s/9b4d5afb-1d08-4a99-8eac-380d468b3d93">proxy 配置</a></div>
+        <div class="_3098d02"><div class="f3d18f6a">7 天内</div>
+          <a class="_546d736" href="/a/chat/s/fd11aa0d-c4f0-43ef-a48c-d0881f1f9e95">方程式驱动</a></div>
+        <div class="f3d18f6a">2026-10</div>
+        <div class="f3d18f6a">2026-09</div>
+      </aside>`;
+    const rows = core.listSidebarItems(document, { siteKey: 'deepseek', max: 1000 });
+    expect(rows.map((i: { label: string }) => i.label)).toEqual(['SolidWorks批量出图', 'proxy 配置', '方程式驱动']);
+  });
+
+  // 2026-12-01 补齐历史事故：豆包侧栏功能入口 workbench/cron-jobs/skills/drive/create-image
+  // 都是 /chat/ 开头，旧通用路把它们和真会话混在一起点 → nav-no-content。
+  // 真快照 debug-doubao.html：会话行是 a#conversation_<数字>[href="/chat/<数字>"]，功能入口无此 id。
+  it('豆包：只认 a#conversation_<id> 会话行，工作台/定时任务/技能等功能入口一条都不算', () => {
+    document.body.innerHTML = `
+      <aside class="doubao-sidebar">
+        <a class="nav-link-lzBedU" href="/chat/workbench">工作台</a>
+        <a class="nav-link-lzBedU" href="/chat/cron-jobs">定时任务</a>
+        <a class="nav-link-lzBedU" href="/chat/skills">插件、技能、伙伴</a>
+        <a class="nav-link-lzBedU" href="/chat/create-image">AI 创作</a>
+        <a id="conversation_1489363858572290" class="group/conversation-item" href="/chat/1489363858572290">
+          <div data-conversation-id="1489363858572290"><span>SolidWorks 二次开发</span></div></a>
+        <a id="conversation_38452793061650434" class="group/conversation-item" href="/chat/38452793061650434">
+          <div data-conversation-id="38452793061650434"><span>proxy 代理配置</span></div></a>
+      </aside>`;
+    const rows = core.listSidebarItems(document, { siteKey: 'doubao', max: 1000 });
+    expect(rows.map((i: { label: string }) => i.label)).toEqual(['SolidWorks 二次开发', 'proxy 代理配置']);
+  });
+
+  // 2026-12-01 补齐历史超时事故：文心登录后真快照 debug-yiyan.html 里会话标题被 marquee
+  // 复制成 _copy + _copy._duplicate(aria-hidden) 两份（40 行 = 20 真 + 20 镜像）。
+  // 旧通用同类成组路把两份都当会话 → 每批 steps 同标题点两次、游标原地打转撞 480s 强制收口。
+  // 选择器必须只认「_copy 且非 _duplicate」的 history-item-text 行。
+  it('文心一言：marquee 的 _duplicate 镜像副本不算会话，20 条真实行标题唯一', () => {
+    const real = ['proxy', 'SolidWorks 二次开发', '方程式驱动自定义属性'];
+    const mirror = real.map((t) => `<span class="_copy_1wztz_24 _duplicate_1wztz_10" aria-hidden="true"><span class="history-item-text ">${t}</span></span>`).join('');
+    const rows = real.map((t) => `<span class="_copy_1wztz_24"><span class="history-item-text ">${t}</span></span>`).join('');
+    document.body.innerHTML = `<div class="history-chat-list-container">${rows}${mirror}</div>`;
+    const got = core.listSidebarItems(document, { siteKey: 'yiyan', max: 1000 }) as Array<{ label: string }>;
+    expect(got.map((i) => i.label)).toEqual(real);
+    expect(new Set(got.map((i) => i.label)).size).toBe(real.length);
+  });
+
   // 2026-11-30 14:35 实测：Kimi 侧栏修好后 10 条全 nav-no-content:c2（地址跳了正文 0）。
   // 真根因：详情页消息行是 div.chat-content-item-user / -assistant，旧选择器一条都不匹配。
   // 用真实快照（debug-kimi.html）做回归：修复前 0 条、修复后必须 ≥10 条且首条是 user。
@@ -534,7 +648,11 @@ describe('千问 workbench 改版：站点专用侧栏选择器', () => {
     expect(core.sidebarMode('chatglm')).toBe('selector');
     // 2026-11-30 补了 Kimi 真实行选择器 a.next-sidebar-history-item__link → 从 unadapted 升为 selector
     expect(core.sidebarMode('kimi')).toBe('selector');
-    expect(core.sidebarMode('deepseek')).toBe('generic');
+    // 2026-12-01 补了 DeepSeek/豆包真实行选择器 → 从 generic 升为 selector（补齐历史 dom_changed 根因）
+    expect(core.sidebarMode('deepseek')).toBe('selector');
+    expect(core.sidebarMode('doubao')).toBe('selector');
+    // 2026-12-01 补了文心真实会话行选择器（登录后真快照 20 真 + 20 marquee 副本）→ selector
+    expect(core.sidebarMode('yiyan')).toBe('selector');
     expect(core.sidebarMode('不存在的站')).toBe('generic');
   });
 });

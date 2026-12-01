@@ -150,3 +150,39 @@ describe('智谱详情页导航中断不跳过抽取', () => {
     expect(src.indexOf('buildDetailExtractScript', settle)).toBeGreaterThan(settle);
   });
 });
+
+// ── 补不全根因（2026-11-30）：sweep 游标推进 + break 条件 ──
+// ── 2026-12-01 升级：游标从数组下标改稳定会话键（虚拟列表重载下标漂移）──
+describe('补齐历史游标推进', () => {
+  it('源码锁：sweep 用 cursorKey 稳定键推进，break 只认 reachedEnd/不可采，不再 exported===0 就停', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const src = readFileSync(join(process.cwd(), 'src', 'electron', 'webchatAutoCollect.ts'), 'utf8');
+    expect(src).toContain('let cursor = 0;');
+    expect(src).toContain('let cursorKey = \'\';');
+    expect(src).toContain('{ startAt: cursor, startKey: cursorKey, maxAttempts: plan.maxAttempts }');
+    expect(src).toContain('if (r.reachedEnd) break;');
+    expect(src).toContain('cursorKey = nextKey;');
+    expect(src).toContain('cursor = next;');
+    // 旧的两处致命写法必须消失：sweep 循环内不再写死 startAt=0，也不再 exported===0 就停
+    const loopStart = src.indexOf('let cursor = 0;');
+    const loopEnd = src.indexOf('const base = last ??', loopStart);
+    const loopBody = src.slice(loopStart, loopEnd);
+    expect(loopBody).not.toContain('startAt: 0');
+    expect(loopBody).not.toContain('r.exported === 0');
+  });
+
+  // 2026-12-01：整站状态不能取最后一批 base.status——中间批真出错会被末批空尾批 no_new 盖掉。
+  it('源码锁：sweep 整站状态跨批聚合，异常优先于末批；不再 status 直接取 base.status', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const src = readFileSync(join(process.cwd(), 'src', 'electron', 'webchatAutoCollect.ts'), 'utf8');
+    expect(src).toContain('let worstStatus:');
+    expect(src).toContain('let worstReason');
+    expect(src).toContain('const status = worstStatus ??');
+    expect(src).toMatch(/status,\s*reason,/);
+    // 旧的致命写法必须消失：return 对象里 status 直接赋值（末批状态盖全局）
+    const tail = src.slice(src.indexOf('const status = worstStatus'));
+    expect(tail).not.toContain("status: exported > 0 ? 'exported' : base.status");
+  });
+});

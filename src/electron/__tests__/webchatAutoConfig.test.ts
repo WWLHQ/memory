@@ -514,6 +514,62 @@ describe('页内驱动脚本 · 三态真跑', () => {
     delete (globalThis as unknown as { WebchatExporterCore?: unknown }).WebchatExporterCore;
   });
 
+  // 2026-12-01 补齐历史游标漂移：虚拟列表每批重载后条数/顺序会变，数字下标会指错条目。
+  // 稳定键 cursorKey 从上批回传，下一批按 href 在 items 里重新定位起点。
+  test('startKey 命中 → 从该条的下一条继续扫，不重复点已走过的', async () => {
+    const clicked: string[] = [];
+    const loc = { href: 'https://chat.deepseek.com/', pathname: '/' };
+    const doc = { querySelector: (): null => null, querySelectorAll: (): unknown[] => [], body: { innerText: '' } };
+    const mk = (label: string, id: string): Record<string, unknown> => ({
+      label,
+      el: { click(): void { clicked.push(label); }, closest: () => ({ href: `https://chat.deepseek.com/a/chat/s/${id}` }) },
+    });
+    (globalThis as unknown as { WebchatExporterCore: unknown }).WebchatExporterCore = {
+      // 第二批的 items 顺序变了（会话2 被挤到末尾），但稳定键仍能定位
+      listSidebarItems: () => [mk('会话1', 'aaa'), mk('会话2', 'bbb'), mk('会话3', 'ccc')],
+      describeSidebar: () => ({ semantic: 3, groupRows: 3, groups: [], anchors: [], messageAreaRows: 0 }),
+      extractMessages: () => [], signature: () => '', formatMarkdown: () => '', contentKey: () => '', SITES: [],
+    };
+    const r = await runner({ doc, loc })(buildDriverScript({
+      siteKey: 'deepseek', maxChats: 3, chatWaitMs: 300, startKey: 'https://chat.deepseek.com/a/chat/s/aaa',
+    }));
+    // 从会话1 的下一条开始 → 点会话2、会话3，不点会话1
+    expect(clicked).toEqual(['会话2', '会话3']);
+    expect(r.cursorKey).toBe('');
+  });
+
+  test('startKey 认不出（列表重排条目滚出）→ 回退顶部从 0 重扫，不死锁在末尾', async () => {
+    const clicked: string[] = [];
+    const loc = { href: 'https://chat.deepseek.com/', pathname: '/' };
+    const doc = { querySelector: (): null => null, querySelectorAll: (): unknown[] => [], body: { innerText: '' } };
+    (globalThis as unknown as { WebchatExporterCore: unknown }).WebchatExporterCore = {
+      listSidebarItems: () => ['会话A', '会话B'].map((label) => ({
+        label, el: { click(): void { clicked.push(label); }, closest: () => ({ href: `https://chat.deepseek.com/a/chat/s/${label}` }) },
+      })),
+      describeSidebar: () => ({ semantic: 2, groupRows: 2, groups: [], anchors: [], messageAreaRows: 0 }),
+      extractMessages: () => [], signature: () => '', formatMarkdown: () => '', contentKey: () => '', SITES: [],
+    };
+    const r = await runner({ doc, loc })(buildDriverScript({
+      siteKey: 'deepseek', maxChats: 2, chatWaitMs: 300, startAt: 2, startKey: 'https://chat.deepseek.com/a/chat/s/已滚出的条目',
+    }));
+    expect(clicked).toEqual(['会话A', '会话B']);
+    expect(r.cursorKey).toBe('');
+  });
+
+  test('未到底时回传 cursorKey = 下一条待处理项的稳定键（供下批定位）', async () => {
+    const loc = { href: 'https://chat.deepseek.com/', pathname: '/' };
+    const doc = { querySelector: (): null => null, querySelectorAll: (): unknown[] => [], body: { innerText: '' } };
+    (globalThis as unknown as { WebchatExporterCore: unknown }).WebchatExporterCore = {
+      listSidebarItems: () => ['会话A', '会话B', '会话C'].map((label) => ({
+        label, el: { click(): void { loc.href = `https://chat.deepseek.com/a/chat/s/${label}`; }, closest: () => ({ href: `https://chat.deepseek.com/a/chat/s/${label}` }) },
+      })),
+      describeSidebar: () => ({ semantic: 3, groupRows: 3, groups: [], anchors: [], messageAreaRows: 0 }),
+      extractMessages: () => [{ role: 'user', text: '问' }], signature: () => 'sig', formatMarkdown: () => 'md', contentKey: () => '', SITES: [],
+    };
+    const r = await runner({ doc, loc })(buildDriverScript({ siteKey: 'deepseek', maxChats: 1, maxAttempts: 1, chatWaitMs: 300 }));
+    expect(r.cursorKey).toBe('https://chat.deepseek.com/a/chat/s/会话B');
+  });
+
   test('点开后内容真的变了 → 拿到会话，why 为空，key/正文都在', async () => {
     const page = makePage('content');
     const r = await runner(page)(buildDriverScript({ siteKey: 'deepseek', maxChats: 2, chatWaitMs: 1200 }));
@@ -760,11 +816,13 @@ describe('页内驱动脚本 · 三态真跑', () => {
     expect(r.nextStart).toBe(2);
   });
 
-  test('startAt 已失效（无游标对账）：即使传 4 也从侧栏顶部扫，不再有位置状态', async () => {
+  test('startAt 游标生效（补齐历史）：传 4 就从第 5 条扫，不再从顶部重扫（补不全根因）', async () => {
     const page = makePage('content', 6);
     const r = await runner(page)(buildDriverScript({ siteKey: 'deepseek', maxChats: 2, maxAttempts: 10, startAt: 4, chatWaitMs: 600 }));
-    expect((r.chats as Array<{ title: string }>).map((c) => c.title)).toEqual(['会话1', '会话2']);
+    expect((r.chats as Array<{ title: string }>).map((c) => c.title)).toEqual(['会话5', '会话6']);
     expect(r.attempts).toBe(2);
+    expect(r.reachedEnd).toBe(true);
+    expect(r.nextStart).toBe(6);
   });
 
   test('驱动产出的每条会话都带稳定 ID，且按 <ID>.md 跳过键去重', async () => {
@@ -1103,6 +1161,7 @@ describe('单站结果判定', () => {
     needRelogin,
     sidebarMode,
     nextStart: 0,
+    cursorKey: '',
     attempts: 0,
     skipped: 0,
     reachedEnd: false,
@@ -1200,6 +1259,26 @@ describe('单站结果判定', () => {
     // 反面对照：真的没抽到正文（attempts 有、skipped=0）仍然必须是 dom_changed
     const bad = { ...parsed(['a', 'b'], [], [{ why: 'click-no-nav' }])!, attempts: 2, skipped: 0 };
     expect(judgeSite('deepseek', bad, 0).status).toBe('dom_changed');
+  });
+
+  test('没扫到底时 no_new 文案要说「还有几条没走到」，不能让人以为补完了（2026-11-30 补不全）', () => {
+    const p = { ...parsed(['a', 'b', 'c', 'd'])!, attempts: 2, skipped: 2, reachedEnd: false, nextStart: 2 };
+    const r = judgeSite('deepseek', p, 0);
+    expect(r.status).toBe('no_new');
+    expect(r.reason).toContain('还有 2 条没走到');
+    expect(r.reason).toContain('接着往下');
+  });
+
+  // 2026-12-01 文心一言实证：末批 startAt=items.length=38 循环零次、attempts=0/skipped=0，
+  // 旧逻辑落 dom_changed → 表格同时显示「跳过 120」和「页面结构变了」，用户反复修都修不好。
+  test('空尾批（扫到底且本批零点击）→ no_new，不是 dom_changed', () => {
+    const p = { ...parsed(Array.from({ length: 38 }, (_, i) => `会话${i}`))!, attempts: 0, skipped: 0, reachedEnd: true, nextStart: 38 };
+    const r = judgeSite('yiyan', p, 0);
+    expect(r.status).toBe('no_new');
+    expect(r.reason).toContain('扫到底');
+    // 反面对照：有点击但全失败且没扫到底，仍必须 dom_changed（别把真故障也放过去）
+    const bad = { ...parsed(['a', 'b'], [], [{ why: 'click-no-nav' }, { why: 'click-no-nav' }])!, attempts: 2, skipped: 0, reachedEnd: false };
+    expect(judgeSite('yiyan', bad, 0).status).toBe('dom_changed');
   });
 });
 

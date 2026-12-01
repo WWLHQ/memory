@@ -159,7 +159,12 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
     timer.unref?.();
   }
 
-  /** 该站点的隐藏窗口（按站点复用：一个 partition 一个窗口，避免反复创建丢登录态） */
+  /**
+   * 该站点的隐藏窗口。
+   * 复用范围只限「同一站点的单次采集/多批次 sweep 内」；**跨站不保留**——
+   * 轮采纪律见 `releaseHiddenWindow`：一站采完立刻销毁，下一站再建。
+   * 登录态在 `persist:webchat-<site>` 分区（磁盘）里，销毁窗口不丢登录态。
+   */
   function ensureHiddenWindow(site: string): BrowserWindow {
     const existed = wins.get(site);
     if (existed && !existed.isDestroyed()) return existed;
@@ -195,6 +200,36 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
   }
 
   /**
+   * 轮采收尾：一站采集结束后立刻销毁该站隐藏窗口（2026-12-01 用户要求）。
+   *
+   * 采集动作本来就是串行的（`for ... await`），但窗口此前按站点长期复用 →
+   * 一轮跑完 7 个站点，7 个 Chromium 渲染进程全留在内存里（实测私有内存约 3.2 GB）。
+   * 现在改成「一站采完 → 销毁窗口 → 下一站新建」，任意时刻最多一个采集渲染进程。
+   *
+   * 代价：每站下一轮要重新加载页面（多几秒）。登录态在 `persist:webchat-<site>`
+   * 分区里，不受销毁窗口影响。
+   */
+  function releaseHiddenWindow(site: string): void {
+    const w = wins.get(site);
+    if (w && !w.isDestroyed()) w.destroy();
+    wins.delete(site);
+  }
+
+  /**
+   * 任务收尾兜底：把当前持有的隐藏窗口**全部**销毁（幂等，重复调用无副作用）。
+   *
+   * 站点级 `releaseHiddenWindow` 已经逐站释放，但它依赖「每条路径都记得写 finally」。
+   * 只要将来有任一分支漏掉（新增采集入口、异常早退、批量循环中途 return），
+   * 那个站的 Chromium 渲染进程就会永久常驻 —— 正是 2026-12-01「一轮跑完 7 个渲染进程 ~3.2 GB」的老病。
+   * 因此每个任务的最外层 finally 必须再兜一次，保证「任务结束 = 零采集窗口」。
+   */
+  function releaseAllHiddenWindows(): void {
+    const held = Array.from(wins.values());
+    wins.clear();
+    for (const w of held) { if (!w.isDestroyed()) w.destroy(); }
+  }
+
+  /**
    * 注入页面内的跳过键 = 导出目录里该站点现存的 .md 文件名（<会话ID>.md）。
    *
    * 迁移完成前曾把旧内容指纹（doneKeys）一起注入做兜底，避免时间戳文件被重复导出；
@@ -210,7 +245,7 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
   async function collectSite(
     site: string,
     maxChats: number,
-    opts?: { startAt?: number; maxAttempts?: number },
+    opts?: { startAt?: number; startKey?: string; maxAttempts?: number },
   ): Promise<SiteRoundResult> {
     const entry = entryUrlFor(site, cfg);
     if (!entry) return { site, status: 'error', scanned: 0, exported: 0, reason: `没有该站点的入口地址：${site}` };
@@ -255,6 +290,7 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
             maxChats,
             skipKeys,
             startAt: opts?.startAt ?? 0,
+            startKey: opts?.startKey ?? '',
             maxAttempts: opts?.maxAttempts,
           }), true,
         ),
@@ -418,7 +454,7 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
     // 补齐历史靠它推进游标，只报「导出 0 条」等于把「走完了」和「卡住了」混成一种状态
     const missing = Math.max(0, parsed.attempts - parsed.chats.length - parsed.skipped);
     const progress = {
-      skipped: parsed.skipped, missing, nextStart: parsed.nextStart, reachedEnd: parsed.reachedEnd,
+      skipped: parsed.skipped, missing, nextStart: parsed.nextStart, cursorKey: parsed.cursorKey, reachedEnd: parsed.reachedEnd,
     };
     const judged = { ...judgeSite(site, parsed, exported), ...progress };
     if (failures.length > 0) {
@@ -437,7 +473,7 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
   async function collectSiteSafe(
     site: string,
     maxChats: number,
-    opts?: { startAt?: number; maxAttempts?: number },
+    opts?: { startAt?: number; startKey?: string; maxAttempts?: number },
   ): Promise<SiteRoundResult> {
     try {
       return await withTimeout(collectSite(site, maxChats, opts), AUTO_SITE_BUDGET_MS, `${site} 采集`);
@@ -468,7 +504,12 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
     beginTask('login', 1, site);
     try {
       const plan = planFor('manual');
-      const fresh = await collectSiteSafe(site, plan.maxChats, { startAt: 0, maxAttempts: plan.maxAttempts });
+      let fresh: SiteRoundResult;
+      try {
+        fresh = await collectSiteSafe(site, plan.maxChats, { startAt: 0, maxAttempts: plan.maxAttempts });
+      } finally {
+        releaseHiddenWindow(site);
+      }
       const old = state.lastRound?.results ?? [];
       const results = old.some((r) => r.site === site)
         ? old.map((r) => (r.site === site ? fresh : r))
@@ -478,6 +519,7 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
         site, status: fresh.status, scanned: fresh.scanned, exported: fresh.exported,
       });
     } finally {
+      releaseAllHiddenWindows();
       running = false;
       endTask();
     }
@@ -506,8 +548,20 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
     let missing = 0;
     let batches = 0;
     let last: SiteRoundResult | null = null;
+    // 状态跨批聚合：整站结果不能只看最后一批。中间批若真出错（抽取失败 / 页面结构变了 / 要重登），
+    // 末批的空尾批 no_new 不该把异常盖掉；反之末批误报也不能抹掉前面所有「扫到底」的正常批。
+    // 只收明确的异常态，正常态（no_new/exported）不记——导出条数另行合计。
+    let worstStatus: 'error' | 'need_relogin' | 'dom_changed' | null = null;
+    let worstReason = '';
+    // 2026-11-30 补不全根因：旧版每批 startAt=0 且 `exported===0` 就 break，
+    // 顶部 40 条已采 → 一批空转就停，10 批预算形同虚设，侧栏第 41 条以后永远不扫。
+    // 修法：用每批回传的 nextStart 推进游标；只有真正扫到底（reachedEnd）或站点不可采才停。
+    let cursor = 0;
+    // 稳定键游标：每批回传 cursorKey（下一条待处理项的 href/sid），下一批按它在 items 里重新定位。
+    // 数字 nextStart 只作诊断/兜底：虚拟列表每批条数会变（豆包 318→246→238），下标会指错条目。
+    let cursorKey = '';
     for (let batch = 0; batch < AUTO_SWEEP_MAX_BATCHES; batch += 1) {
-      const r = await collectSiteSafe(site, plan.maxChats, { startAt: 0, maxAttempts: plan.maxAttempts });
+      const r = await collectSiteSafe(site, plan.maxChats, { startAt: cursor, startKey: cursorKey, maxAttempts: plan.maxAttempts });
       last = r;
       batches += 1;
       scanned = r.scanned || scanned;
@@ -515,10 +569,28 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
       skipped += r.skipped ?? 0;
       missing += r.missing ?? 0;
       // 站点不可采就停：拿同一批空转 10 次只会把「未登录」重复十遍
-      if (r.status === 'need_relogin' || r.status === 'dom_changed' || r.status === 'error') break;
-      if (r.reachedEnd || r.exported === 0) break;
+      if (r.status === 'need_relogin' || r.status === 'dom_changed' || r.status === 'error') {
+        // 记下异常供整站聚合；错误优先（error > need_relogin > dom_changed）
+        const rank = { error: 3, need_relogin: 2, dom_changed: 1 } as const;
+        const prevRank = worstStatus ? rank[worstStatus] : 0;
+        if (rank[r.status] > prevRank) { worstStatus = r.status; worstReason = r.reason ?? ''; }
+        break;
+      }
+      // 扫到底才停；「这批导出 0」只说明这一段都在账里，游标还要继续往下推
+      if (r.reachedEnd) break;
+      // 游标没前进就停：稳定键与数字都不动 = 驱动回传异常值，避免同一批死循环
+      const nextKey = r.cursorKey ?? '';
+      const next = r.nextStart ?? 0;
+      if (!nextKey && next <= cursor) break;
+      cursorKey = nextKey;
+      cursor = next;
     }
     const base = last ?? { site, status: 'no_new' as const, scanned: 0, exported: 0 };
+    // 优先级：真异常 > 有导出 > 末批状态。这样「跳过 120 + 末批空尾批」不再被报成结构变了，
+    // 而中间批真出错也不会被末批的 no_new 盖住。
+    const status = worstStatus ?? (exported > 0 ? 'exported' : base.status);
+    const reason = worstReason || (base.reason
+      ?? (batches > 0 ? `补齐历史：走了 ${batches} 批，采到 ${exported} 条新的` : undefined));
     return {
       ...base,
       site,
@@ -526,8 +598,8 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
       exported,
       skipped,
       missing,
-      status: exported > 0 ? 'exported' : base.status,
-      reason: base.reason ?? (batches > 0 ? `补齐历史：走了 ${batches} 批，采到 ${exported} 条新的` : undefined),
+      status,
+      reason,
     };
   }
 
@@ -545,12 +617,18 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
       const plan = planFor(trigger);
       for (const site of cfg.sites) {
         stepTask(site);
-        if (trigger === 'sweep') {
-          results.push(await collectSiteSweep(site));
-          continue;
+        // 轮采：一站 await 完再下一站；无论成败都在 finally 里销毁该站窗口，
+        // 保证「同一时刻最多一个采集渲染进程」（见 releaseHiddenWindow）。
+        try {
+          if (trigger === 'sweep') {
+            results.push(await collectSiteSweep(site));
+          } else {
+            // 增量轮恒从侧栏顶部开始：顺序=时间倒序，新的在最上面；已采的由页面内 skipKeys 跳过
+            results.push(await collectSiteSafe(site, plan.maxChats, { startAt: 0, maxAttempts: plan.maxAttempts }));
+          }
+        } finally {
+          releaseHiddenWindow(site);
         }
-        // 增量轮恒从侧栏顶部开始：顺序=时间倒序，新的在最上面；已采的由页面内 skipKeys 跳过
-        results.push(await collectSiteSafe(site, plan.maxChats, { startAt: 0, maxAttempts: plan.maxAttempts }));
       }
       const summary: RoundSummary = { at: Date.now(), trigger, results };
       state = writeAutoState(deps.root(), { ...state, lastRound: summary });
@@ -561,6 +639,8 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
       });
       return summary;
     } finally {
+      // 兜底：站点级释放各自已跑过，这里再全清一次，保证「一轮结束 = 零采集窗口」
+      releaseAllHiddenWindows();
       running = false;
       endTask();
     }
@@ -634,7 +714,7 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
       // 释放锁必须发生在「取回执快照」之前：`return { state: view() }` 里 view() 先求值、
       // finally 后执行，回执就会带着 running=true / 进度非空 回到前端 →
       // 按钮永久禁用、永远显示「正在修复异常」（2026-11-29 实事故：修完了还点不动）。
-      const release = () => { running = false; endTask(); };
+      const release = () => { releaseAllHiddenWindows(); running = false; endTask(); };
       let out: { fixed: number; stillFailed: number; sites: string[] };
       try {
         const plan = planFor('manual');
@@ -646,7 +726,12 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
         for (let i = 0; i < sites.length; i += 1) {
           const site = sites[i];
           stepTask(site, i);
-          fresh.push(await collectSiteSafe(site, plan.maxChats, { startAt: 0, maxAttempts: plan.maxAttempts }));
+          try {
+            fresh.push(await collectSiteSafe(site, plan.maxChats, { startAt: 0, maxAttempts: plan.maxAttempts }));
+          } finally {
+            // 轮采纪律同 runRound：修完一站立刻释放该站窗口
+            releaseHiddenWindow(site);
+          }
           const partial = mergeRepairRound(results, fresh, sites);
           state = writeAutoState(deps.root(), {
             ...state,
@@ -722,9 +807,8 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
     stop(): void {
       stopped = true;
       clearTimer();
-      for (const w of wins.values()) { if (!w.isDestroyed()) w.destroy(); }
+      releaseAllHiddenWindows();
       for (const w of loginWins.values()) { if (!w.isDestroyed()) w.destroy(); }
-      wins.clear();
       loginWins.clear();
     },
   };

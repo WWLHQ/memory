@@ -135,9 +135,14 @@ describe('T5 · 无状态不变量（源码级变异锁）', () => {
     expect(src).toContain('requireUserMessage: true');
   });
 
-  it('驱动恒从侧栏顶部开始，且发现上限提到 1000', () => {
+  it('驱动缺省从侧栏顶部开始（sweep 才用游标），且发现上限提到 1000', () => {
     const src = readFileSync(join(process.cwd(), 'src', 'electron', 'webchatAutoConfig.ts'), 'utf8');
-    expect(src).toContain('const startAt = 0;');
+    // 2026-11-30：缺省 startAt=0（定时/手动轮顶部优先）；2026-12-01 补齐历史改稳定键 startKey 推进游标
+    expect(src).toContain('const startAt = Math.max(0, Math.floor(input.startAt ?? 0));');
+    expect(src).toContain('let startAt = Math.min(${startAt}, items.length);');
+    // 稳定键优先于数字下标：认不出才回退，绝不因列表重排指错条目
+    expect(src).toContain('const START_KEY = ${JSON.stringify(input.startKey ?? \'\')};');
+    expect(src).toContain('startAt = found >= 0 ? found + 1 : 0;');
     // 上限仍是 1000；多传的 siteKey 是站点专用侧栏选择器键（千问 data-session-id 行）
     expect(src).toContain('{ max: 1000, siteKey: siteKey }');
     // 缺用户提问的会话必须被硬拦，不能再"补抽失败也导出"
