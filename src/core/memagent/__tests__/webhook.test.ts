@@ -134,12 +134,31 @@ describe('Webhook ingest 主通道（§19.3）', () => {
     expect(mems[0].content_l0_enc).toBeTruthy();
   });
 
-  it('不同 session_id 同 content → 两次独立写入，第二次分支嫁接到第一次（§6.2）', async () => {
+  it('不同 session_id 同 content → 不新建行（精确去重优先于嫁接），session 来源只进审计', async () => {
     const { storage, webhook } = makeWebhook();
     const base = { content: '同内容不同会话：数据库迁移脚本 migrate_v2 执行失败，回滚耗时 120 秒', project_id: 'P1' };
     const r1 = await webhook.ingest({ ...base, session_id: 's1' });
     const r2 = await webhook.ingest({ ...base, session_id: 's2' });
-    // SHA-256 幂等层不短路（不同 session_id → 不同 hash）→ 走内核逐层查重
+    // SHA-256 幂等层不短路（不同 session_id → 不同 hash）→ 走内核查重；
+    // 2026-12-01 起内核先做精确去重（归一化后逐字相同即短路），不再嫁接出新行——
+    // 「同内容出现在另一个会话」这件事靠审计留痕（detail.session_id + dedup=exact_duplicate），
+    // 不再靠复制一行记忆来表达（真实库正是这样积了约 20% 重复行）。
+    expect(r1.dedup).toBe('new');
+    // webhook 结果口径把内核的 duplicated 归到 duplicate（都是「没有新增层」），见 makeWebhook 映射
+    expect(r2.dedup).toBe('duplicate');
+    expect(r2.mem_id).toBe(r1.mem_id); // 复用已有行，不新建
+
+    const mems = await storage.listMemories({ project_id: 'P1' });
+    expect(mems).toHaveLength(1);
+    // 第二个会话的来源没有丢：内核写 exact_duplicate 审计，webhook 自己再写一条带 session_id 的来源审计
+    const whAudits = (await storage.queryAudit({ action: 'write' })).filter((a) => a.detail?.source === 'webhook');
+    expect(whAudits.filter((a) => a.detail?.session_id === 's2')).toHaveLength(1);
+  });
+
+  it('内容只差一点（非逐字相同）→ 仍走逐层查重并嫁接（去重不越界抢活）', async () => {
+    const { storage, webhook } = makeWebhook();
+    const r1 = await webhook.ingest({ content: '同内容不同会话：数据库迁移脚本 migrate_v2 执行失败，回滚耗时 120 秒', project_id: 'P1', session_id: 's1' });
+    const r2 = await webhook.ingest({ content: '同内容不同会话：数据库迁移脚本 migrate_v2 执行失败，回滚耗时约 120 秒', project_id: 'P1', session_id: 's2' });
     expect(r1.dedup).toBe('new');
     expect(r2.dedup).toBe('grafted');
     expect(r2.mem_id).not.toBe(r1.mem_id); // 嫁接是新建记忆，不是复用旧 mem_id

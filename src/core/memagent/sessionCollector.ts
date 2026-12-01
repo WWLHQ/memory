@@ -22,6 +22,7 @@ import { stat, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
 import { isL0LockedError } from './errors.ts';
+import { EXACT_DEDUP_MIN_KEY, normalizeExactKey } from './dedup.ts';
 import { PLUGIN_INJECTION_MARKER } from './recallPrelude.ts';
 
 /** 让出事件循环（避免大文件批量处理时阻塞 Electron 主进程 → 窗口"未响应"） */
@@ -1161,6 +1162,12 @@ export interface ApplyScanResult {
   written: number;
   /** 批次35：被 L0→L1 质量门拦下的条数（有 filtered 审计留痕，不是丢失） */
   filtered: number;
+  /**
+   * 2026-12-01：重复条数（本批内重复 + 库里已有完全相同的行）。
+   * 采集器二次去重挡下的 + coreWrite 精确去重返回 duplicated 的都算在这里，
+   * 它不是失败、也不是丢失——内容已经在库里，不需要再写一遍。
+   */
+  duplicated: number;
   /** 写入失败条数：调用方必须据此保留旧游标，下一轮重采（去重兜底） */
   failed: number;
   /**
@@ -1178,12 +1185,31 @@ export interface ApplyScanResult {
 export async function applyScanToStore(scan: ScanResult, opts: CollectorBridgeOpts): Promise<ApplyScanResult> {
   let written = 0;
   let filtered = 0;
+  let duplicated = 0;
   let failed = 0;
   let failedL0Locked = 0;
   const now = Date.now();
+  // 2026-12-01 二次去重（用户拍板）：同一批扫描结果里归一化后完全相同的条目只写第一条。
+  // 为什么还要这一层：coreWrite 的精确去重是「入库咽喉」兜底，但采集批次常常整段重复
+  // （同一份导出文件被反复扫、多站点同文），逐条走 coreWrite 会白跑加密 + 候选比对；
+  // 这里先用同一把键在内存里挡掉，审计仍逐条留痕（dedup 记为 pre_batch_duplicate）。
+  const seenKeys = new Set<string>();
   for (let i = 0; i < scan.items.length; i++) {
     const item = scan.items[i];
     const category = item.category ?? 'context';
+    const itemKey = normalizeExactKey(item.content);
+    if (itemKey.length >= EXACT_DEDUP_MIN_KEY && seenKeys.has(itemKey)) {
+      duplicated++;
+      await opts.audit?.({
+        request_id: `req_col_${now}_${item.seq}_dup`,
+        action: 'write',
+        ts: now,
+        project_id: opts.project_id ?? 'P1',
+        detail: { source: 'collector', agent: item.agent, dedup: 'pre_batch_duplicate', hash: item.hash },
+      });
+      continue;
+    }
+    if (itemKey.length >= EXACT_DEDUP_MIN_KEY) seenKeys.add(itemKey);
     try {
       const r = await opts.write({
         content: item.content,
@@ -1194,6 +1220,7 @@ export async function applyScanToStore(scan: ScanResult, opts: CollectorBridgeOp
       });
       if (r.dedup.action === 'new') written++;
       else if (r.dedup.action === 'filtered') filtered++; // 质量门拦下：已有 filtered 审计，不是丢失
+      else if (r.dedup.action === 'duplicated') duplicated++; // 库里已有完全相同的行（coreWrite 精确去重）
       await opts.audit?.({
         request_id: `req_col_${now}_${item.seq}`,
         action: 'write',
@@ -1223,5 +1250,5 @@ export async function applyScanToStore(scan: ScanResult, opts: CollectorBridgeOp
       if ((i + 1) % 5 === 0) await yieldToEventLoop();
     }
   }
-  return { written, filtered, failed, failed_l0_locked: failedL0Locked };
+  return { written, filtered, duplicated, failed, failed_l0_locked: failedL0Locked };
 }

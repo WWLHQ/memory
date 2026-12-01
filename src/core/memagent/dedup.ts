@@ -176,6 +176,82 @@ const DEDUP_WEIGHTS_ALIAS: DimWeights = {
 /** top-N 候选先按四维排序，再交给 LLM 仲裁（§6.1） */
 export const JUDGE_TOP_N = 3;
 
+/**
+ * 2026-12-01（用户拍板「只要入库就去重」）：**精确去重键**。
+ * 与五维查重是两件事——五维判「意思像不像」（阈值 0.7 左右，会漏掉逐字重复的短句），
+ * 精确键判「归一化后是不是同一段文字」，用于入库前直接短路，不再新建行。
+ *
+ * 归一化：NFKC（全角→半角、兼容字符归一）→ 小写 → 去掉所有非字母数字字符
+ * （空白、标点、Markdown 装饰符 *#`>|-_、emoji 一并去掉）。
+ * 真实库实测：不做这一步时同一段内容被反复采集最多 23 次、重复行占库约 20%。
+ */
+export function normalizeExactKey(text: string): string {
+  return String(text ?? '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+/**
+ * 精确去重的最短键长：键太短（如「好的」「收到」）时归一化会把不同内容压成同一个键，
+ * 宁可放过也不误杀——短内容交回五维查重与质量门处理。20 是「一句完整技术陈述」的下限经验值。
+ */
+export const EXACT_DEDUP_MIN_KEY = 20;
+
+/**
+ * 归一化键 → 定长短摘要（双路 FNV-1a 64 位，十六进制 16 字符）。
+ *
+ * 为什么不用整串当键：真实库 8000 行平均 1801 字，全量重算 normalizeExactKey 实测 ~395ms；
+ * 把 1500 字/行的整串长期驻留还要 20MB+。摘要只占 16 字符，8000 行约 1MB 以内。
+ * 碰撞风险：64 位、8000 条规模下生日碰撞概率约 2×10⁻¹²，比磁盘位翻转还低；
+ * 且碰撞后果是「把新内容当成重复」→ 需同时满足归一化后逐字相同的概率已被压到可忽略。
+ */
+export function digestNormalizedKey(key: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < key.length; i++) {
+    const c = key.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ c, 0x85ebca6b) >>> 0;
+    h2 = (h2 ^ (h2 >>> 13)) >>> 0;
+  }
+  return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
+
+/** 精确键摘要（入参是**原文**，内部归一化）；入库前用它做 O(1) 比对 */
+export function exactKeyDigest(text: string): string {
+  return digestNormalizedKey(normalizeExactKey(text));
+}
+
+/**
+ * 逐行精确键摘要缓存：`WeakMap<存储实例, Map<mem_id, {sig, digest}>>`。
+ *
+ * 存在的理由（实测）：`coreWrite` 每次写入都要跟同项目全部行比对，若每行都重算归一化，
+ * 8000 行 = ~395ms/次写入；采集一批 100 条就要 40 秒，等于把入库打死。
+ * 这里按 `version + updated_at + 长度` 签名记忆，签名不变就直接取摘要 ——
+ * 首次写入付一次 ~395ms（建索引），之后每次写入只剩 8000 次 Map 取值的开销（1–3ms）。
+ * 只增缓存不清空：条目上限 = 库内存活行数，删行不会误命中（查找只遍历 candidates）。
+ */
+const EXACT_DIGEST_CACHE = new WeakMap<object, Map<string, { v: number; u: number; len: number; digest: string }>>();
+
+/** 一行记忆当前 L1 正文的精确键摘要（带缓存，见 EXACT_DIGEST_CACHE） */
+export function memoryExactDigest(scope: object, m: Memory): string {
+  let cache = EXACT_DIGEST_CACHE.get(scope);
+  if (!cache) {
+    cache = new Map<string, { v: number; u: number; len: number; digest: string }>();
+    EXACT_DIGEST_CACHE.set(scope, cache);
+  }
+  const text = layerText(m, 'L1') ?? m.content ?? '';
+  // 签名用三个数字直接比，不拼字符串——8000 行每次写入拼 8000 个字符串实测多花 ~10ms
+  const v = m.version ?? 0;
+  const u = m.updated_at ?? 0;
+  const hit = cache.get(m.mem_id);
+  if (hit && hit.v === v && hit.u === u && hit.len === text.length) return hit.digest;
+  const digest = exactKeyDigest(text);
+  cache.set(m.mem_id, { v, u, len: text.length, digest });
+  return digest;
+}
+
 export interface DedupOptions {
   dim: number;
   request_id: string;

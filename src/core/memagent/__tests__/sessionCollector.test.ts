@@ -648,7 +648,7 @@ describe('applyScanToStore', () => {
         audit: async (rec) => { audits.push(rec.detail?.source as string); },
       },
     );
-    expect(r).toEqual({ written: 2, filtered: 0, failed: 0, failed_l0_locked: 0 });
+    expect(r).toEqual({ written: 2, filtered: 0, duplicated: 0, failed: 0, failed_l0_locked: 0 });
     expect(writes).toEqual(['c1', 'c2']);
     expect(audits.filter((a) => a === 'collector')).toHaveLength(2);
   });
@@ -671,7 +671,7 @@ describe('applyScanToStore', () => {
         audit: async (rec) => { audits.push(rec.detail); },
       },
     );
-    expect(r).toEqual({ written: 1, filtered: 1, failed: 0, failed_l0_locked: 0 });
+    expect(r).toEqual({ written: 1, filtered: 1, duplicated: 0, failed: 0, failed_l0_locked: 0 });
     expect(audits).toHaveLength(3); // 三类都留审计，绝不静默吞掉
   });
 
@@ -694,7 +694,65 @@ describe('applyScanToStore', () => {
         audit: async (rec) => { audits.push(rec.detail?.source === 'collector' ? `ok:${rec.request_id}` : 'err'); },
       },
     );
-    expect(r).toEqual({ written: 1, filtered: 0, failed: 1, failed_l0_locked: 0 }); // 只有 ok 入库；failed 供调用方保留旧游标
+    expect(r).toEqual({ written: 1, filtered: 0, duplicated: 0, failed: 1, failed_l0_locked: 0 }); // 只有 ok 入库；failed 供调用方保留旧游标
+  });
+});
+
+// ── 2026-12-01 二次去重（用户拍板「只要入库就去重」）────────────────────────
+// 这一层与 coreWrite 的精确去重是两个位置：批内内存挡一遍（省掉加密 + 候选比对），
+// 入库咽喉再兜一遍（跨批次、跨进程、非采集来源）。
+
+describe('applyScanToStore · 批内二次去重', () => {
+  const LONG_A = '用户要求把入库链路改成先精确去重再走五维查重，重复的不新建行';
+  const LONG_A_STYLED = '用户要求把**入库链路**改成：先精确去重，再走五维查重——重复的不新建行！';
+
+  const mk = (items: Array<{ content: string; seq: number }>) => ({
+    collected: items.length, deduped: 0, roleSkipped: 0, skipped: [],
+    items: items.map((it) => ({ key: 'k', agent: 'a', role: 'user' as const, content: it.content, hash: `h${it.seq}`, seq: it.seq })),
+    cursors: {}, ts: 0,
+  });
+
+  it('同一批内归一化后完全相同 → 只写第一条，duplicated 计数，审计打 pre_batch_duplicate', async () => {
+    const writes: string[] = [];
+    const audits: Array<Record<string, unknown> | undefined> = [];
+    const r = await applyScanToStore(mk([
+      { content: LONG_A, seq: 0 },
+      { content: LONG_A_STYLED, seq: 1 }, // 标点/加粗/破折号不同，归一化后同键
+      { content: LONG_A, seq: 2 },
+    ]), {
+      write: async (input) => { writes.push(input.content); return { mem_id: `m${writes.length}`, dedup: { action: 'new' as const } }; },
+      audit: async (rec) => { audits.push(rec.detail); },
+    });
+    expect(writes).toEqual([LONG_A]); // 只写首条
+    expect(r).toEqual({ written: 1, filtered: 0, duplicated: 2, failed: 0, failed_l0_locked: 0 });
+    const dupAudits = audits.filter((d) => d?.dedup === 'pre_batch_duplicate');
+    expect(dupAudits).toHaveLength(2); // 被挡的也留痕，绝不静默吞掉
+    expect(dupAudits.every((d) => d?.source === 'collector')).toBe(true);
+  });
+
+  it('短内容（归一化后 < 20 字）不参与批内去重——宁可放过也不误杀', async () => {
+    const writes: string[] = [];
+    const r = await applyScanToStore(mk([
+      { content: '好的', seq: 0 },
+      { content: '好的', seq: 1 },
+    ]), {
+      write: async (input) => { writes.push(input.content); return { mem_id: `m${writes.length}`, dedup: { action: 'new' as const } }; },
+    });
+    expect(writes).toHaveLength(2);
+    expect(r.duplicated).toBe(0);
+  });
+
+  it('coreWrite 返回 duplicated（库里已有同一行）也计入 duplicated，不算 written 也不算 failed', async () => {
+    const r = await applyScanToStore(mk([
+      { content: LONG_A, seq: 0 },
+      { content: '另一条完全不同的技术陈述：把采集器游标改成原子落盘，失败保留旧游标重采', seq: 1 },
+    ]), {
+      write: async (input) => ({
+        mem_id: 'm1',
+        dedup: input.content === LONG_A ? { action: 'duplicated' as const, sim: 1 } : { action: 'new' as const },
+      }),
+    });
+    expect(r).toEqual({ written: 1, filtered: 0, duplicated: 1, failed: 0, failed_l0_locked: 0 });
   });
 });
 
@@ -716,7 +774,7 @@ describe('applyScanToStore · 批次41-W L0 写密钥锁定', () => {
       },
       audit: async (rec) => { audits.push(rec.detail); },
     });
-    expect(r).toEqual({ written: 0, filtered: 0, failed: 2, failed_l0_locked: 1 });
+    expect(r).toEqual({ written: 0, filtered: 0, duplicated: 0, failed: 2, failed_l0_locked: 1 });
     const errAudits = audits.filter((d) => d?.source === 'collector' && d?.error !== undefined);
     expect(errAudits).toHaveLength(2);
     expect(errAudits.find((d) => String(d?.error ?? '').includes('E_L0_LOCKED'))?.l0_locked).toBe(true);

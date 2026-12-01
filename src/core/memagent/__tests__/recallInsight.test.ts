@@ -7,11 +7,13 @@ import {
   RECALL_FEEDBACK_HINT,
   buildRecallDetailPage, buildRecallEchoSnapshot, buildRecallEchoSummary, buildRecallHint, buildRecallMarkdown, buildRecallModeLine,
   buildRecallSections, buildRecallStatLines, computeRecallSavings, corpusTokens, formatCny, htmlEscape,
-  localDayStart, normalizeUnitPrice, RECALL_CARD_HINT, recallSavingRatio, rollupRecalls, selectRecallBackground,
-  secondaryDisplayLine,
+  localDayStart, normalizeUnitPrice, RECALL_CARD_HINT, RECALL_CARD_TEMPLATE_MARK, recallSavingRatio, rollupRecalls,
+  selectRecallBackground, secondaryDisplayLine,
 } from '../recallInsight.ts';
 import { createMemAgent } from '../agent.ts';
-import { clientSupportsHtmlDetails, recallDisplayMode } from '../mcpRecall.ts';
+import {
+  clientIsRichCardHost, clientSupportsHtmlDetails, recallDisplayMode,
+} from '../mcpRecall.ts';
 import { FakeLlmProvider } from '../llm.ts';
 import { InMemoryStorage } from '../storage.ts';
 import { JsVectorBackend } from '../vector.ts';
@@ -476,6 +478,22 @@ describe('buildRecallCompactMarkdown + recallDisplayMode（批次32-C/33-C 默�
     expect(recallDisplayMode('dsh-mcp-client/0.0.1', false)).toBe('markdown-compact');
     expect(recallDisplayMode('dsh-mcp-client/0.0.1', true)).toBe('markdown-full');
     expect(recallDisplayMode(undefined, false)).toBe('markdown-compact'); // TCP/无 clientInfo 保守档
+  });
+
+  // 2026-12-01 二次校正（实测推翻当日第一次改档）：WorkBuddy 要「不出卡」，但**不能吃 HTML**。
+  // 20:57 用户截图：服务端下发真 <details> 后，气泡把整块平铺展开，统计汇总 + 依据 + 四段明细全糊在对话里，
+  // 比原来的卡更糟。正确口径拆两半——① 不在富媒体宿主集合 → display.card 恒 null，show_widget 从结构上消失；
+  // ② 档位落回 markdown-compact / markdown-full（零 HTML 标签）。
+  it('WorkBuddy 不出卡但也不吃 HTML：档位落回纯 Markdown 档（实测气泡不折叠 details）', () => {
+    expect(recallDisplayMode('workbuddy/1.0', false)).toBe('markdown-compact');
+    expect(recallDisplayMode('workbuddy', false)).toBe('markdown-compact');
+    expect(recallDisplayMode('WorkBuddy/2.0', true)).toBe('markdown-full'); // 要明细给纯 Markdown 四小节
+    // 归零卡片：不在富媒体宿主集合里 → display.card 恒 null → 没有 widget_code 可传
+    expect(clientIsRichCardHost('workbuddy/1.0')).toBe(false);
+    // 其余宿主口径不变
+    expect(clientIsRichCardHost('codebuddy/1.0')).toBe(true); // codebuddy 仍在富媒体宿主集合
+    // 也不许被 HTML 能力白名单放行（下方 D 组反向锁的同一条口径）
+    expect(clientSupportsHtmlDetails('workbuddy/1.0')).toBe(false);
   });
 });
 
@@ -1507,5 +1525,57 @@ describe('R0-T 全真回显快照', () => {
     expect(buildRecallDetailPage(r, a, 3, {
       project_id: 'P1', query: 'test', issuedAt, expiresAt: issuedAt + 1000,
     }).includes(a.echoSnapshot!.snapshot_hash)).toBe(true);
+  });
+});
+
+describe('buildRecallWidgetCode（2026-11-30 固定卡模板：根治卡片每次变形）', () => {
+  const issuedAt = Date.UTC(2026, 10, 1, 1, 33, 0);
+  it('同一份召回数据两次构造 → widget_code 逐字相同（结构恒定）', () => {
+    const r = recallResult();
+    const hint = buildRecallHint(r, rollupRecalls([], issuedAt), 3, issuedAt);
+    const a = buildRecallCardData(r, hint, 3).widget_code;
+    const b = buildRecallCardData(r, hint, 3).widget_code;
+    expect(a).toBe(b);
+    expect(a.length).toBeGreaterThan(200);
+  });
+
+  it('含固定模板标识、默认收起 details、触发提示、四段明细与标题两行数字', () => {
+    const r = recallResult();
+    const hint = buildRecallHint(r, rollupRecalls([], issuedAt), 3, issuedAt);
+    const card = buildRecallCardData(r, hint, 3);
+    const w = card.widget_code;
+    // 字面量断言（不用常量自证）：改错标记必须红灯
+    expect(w).toContain('data-recall-card-v1');
+    expect(RECALL_CARD_TEMPLATE_MARK).toBe('data-recall-card-v1');
+    expect(w).toContain('<details');
+    expect(w).toContain('<summary');
+    expect(w).toContain('🧠 Memory');
+    expect(w).toContain(card.hint);
+    expect(w).toContain(card.titleLine1);
+    expect(w).toContain('📊 本次召回统计汇总');
+    expect(w).toContain('📎 项目背景');
+    expect(w).toContain('💠 命中记忆');
+    expect(w).toContain('var(--card)');
+    expect(w).toContain('var(--border)');
+  });
+
+  it('记忆内容含 HTML 特殊字符时被转义，不注入标签', () => {
+    const base = recallResult();
+    const evil = JSON.parse(JSON.stringify(base));
+    evil.hits[0].content = '<img src=x onerror=alert(1)> 与 & 符号';
+    const hint = buildRecallHint(evil, rollupRecalls([], issuedAt), 3, issuedAt);
+    const w = buildRecallCardData(evil, hint, 3).widget_code;
+    expect(w).not.toContain('<img');
+    expect(w).toContain('&lt;img');
+    expect(w).toContain('&amp;');
+  });
+
+  it('零命中：widget_code 仍生成，无命中段落非空报错', () => {
+    const base = recallResult();
+    const zero = { ...base, hits: [] as typeof base.hits };
+    const hint = buildRecallHint(zero, rollupRecalls([], issuedAt), 3, issuedAt);
+    const w = buildRecallCardData(zero, hint, 3).widget_code;
+    expect(w).toContain('data-recall-card-v1');
+    expect(w).toContain('未命中');
   });
 });

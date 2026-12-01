@@ -28,8 +28,9 @@ describe('生长页指标来自真实内核审计（P1-6）', () => {
 
     const text = '数据库连接池超时：把 maxWait 调整到 5000 毫秒并观察慢查询';
     await ma.write({ content: text, category: 'fact', project_id: 'P1' });
-    // 同内容再写一次 → 命中查重后嫁接，内核会写 write(dedup='grafted') + graft 审计
-    await ma.write({ content: text, category: 'fact', project_id: 'P1' });
+    // 同内容再写一次会先被精确去重短路（2026-12-01），所以这里用「只差一点」的变体，
+    // 让它真的走逐层查重 → 命中 L1 → 内核写 write(dedup='grafted') + graft 审计
+    await ma.write({ content: '数据库连接池超时：把 maxWait 调整到 5000 毫秒并观察慢查询日志', category: 'fact', project_id: 'P1' });
     // 一条完全不同且未命中的写入 → 旧实现也会把它算成「短路」
     await ma.write({ content: '项目决策：前端统一使用 React 19 与 Vite 构建，不再引入第二套脚手架', category: 'decision', project_id: 'P1' });
 

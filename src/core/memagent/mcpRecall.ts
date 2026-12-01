@@ -16,15 +16,32 @@ export type RecallDisplayMode = 'bubble-details' | 'html-details' | 'markdown-fu
 
 /**
  * 2026-11-21：富媒体宿主判定——只有这些能渲染组件卡片的宿主才下发 display.card 结构化数据。
- * 口径与 mcpSchema/mcpHttp 文案一致（WorkBuddy / CodeBuddy 桌面端 / DSH 折叠卡插件）。
- * 注意：这是「下不下发卡片结构」的判定，**不是**判档（判档仍由 recallDisplayMode 决定，富媒体宿主恒走 compact）。
+ * 口径与 mcpSchema/mcpHttp 文案一致（CodeBuddy 桌面端 / DSH 折叠卡插件）。
+ * 注意：这是「下不下发卡片结构」的判定，**不是**判档（判档仍由 recallDisplayMode 决定）。
+ *
+ * 2026-12-01 用户拍板：**WorkBuddy 从本判定中移除**。原因不是它不能渲染卡片，而是「卡片即回显 + 模型调
+ * show_widget」这条链路本身不稳：卡后任何一句正文都会被 Stop 钩子判违规 → 回灌 → 整条重写 → 再出卡，
+ * 形成死循环；且卡片数字每轮按当轮召回重算，用户永远拿不到「确认过的那张卡」。
+ * WorkBuddy 改走 bubble-details（服务端直接下发真 <details>）+ display.card=null，
+ * 让出卡这个工具调用从结构上消失，而不是靠提示词约束模型「记得别写卡后文字」。
  */
 export function clientIsRichCardHost(client: string | undefined): boolean {
   if (!client) return false;
   const low = client.toLowerCase();
-  return low.includes('workbuddy') || low.includes('codebuddy')
-    || low.includes('dsh') || low.includes('deepseek-harness');
+  return low.includes('codebuddy') || low.includes('dsh') || low.includes('deepseek-harness');
 }
+
+/** 2026-12-01 二次校正（实测推翻当日第一次改档）：**WorkBuddy 不能吃 `<details>`**。
+ *
+ *  第一次改档把 WorkBuddy 送进 `bubble-details`（本意是让出卡工具调用从结构上消失），20:57 用户截图
+ *  实测：气泡把 `<details>/<summary>` 整块**平铺全部展开**，统计汇总 + 依据 [n] + 四段明细全糊在对话里，
+ *  比原来的卡还糟。这与工程既有判据一致——`workbuddy` 历史上恒 `markdown-compact`（`<details>` 无折叠交互，
+ *  `recallInsight.test.ts` 的反向锁里一直写着「WorkBuddy 恒不吃 HTML、用户明确禁 HTML」）。
+ *
+ *  结论：**消除出卡链路 ≠ 必须下发 HTML**。WorkBuddy 的正确口径拆成两半——
+ *  ① `clientIsRichCardHost` 不含 workbuddy → `display.card` 恒 null → `show_widget` 调用从结构上消失（这条保留，它是死循环的真解）；
+ *  ② 档位回落到 `markdown-compact`（`detail=true` 时 `markdown-full`），零 HTML 标签、只有整行摘要。
+ *  回滚/扩展：将来若实测某个宿主**真能折叠**，加进 `clientSupportsHtmlDetails` 的白名单即可，不必另开一套判据。 */
 
 /** 批次41-Q：白名单——首段命中即给 HTML <details> 折叠档。
  *  `qoder` = Qoder CN IDE/CLI 自报名（批次13 实测渲染过折叠块）；
@@ -325,8 +342,9 @@ function detailRequested(args: Record<string, unknown>): boolean {
 
 /**
  * 档位判定（批次32-C 建，2026-11-28 收敛 Qoder 为真气泡档）：
- * ① bubble-details —— 已实测可渲染 HTML 折叠的 Qoder 系，或自证 fold 能力的客户端，
+ * ① bubble-details —— 已实测可渲染 HTML 折叠的 Qoder 系、自证 fold 能力的客户端，
  *    拿**真** <details>/<summary> 气泡；summary 由服务端用本次真实召回数据生成且不含黑三角。
+ *    注意 WorkBuddy **不在**本档：2026-12-01 实测气泡不折叠、整块平铺（见上方 clientUsesBubbleFold 的校正注释）。
  * ② html-details —— 旧纯 Markdown 明细档，保留给既有调用方；新客户端不再命中此档。
  * ③ markdown-full —— detail=true 时的纯 Markdown 四小节明细。
  * ④ markdown-compact —— 其余客户端默认只给一整行摘要，明细靠 detail=true 再取。

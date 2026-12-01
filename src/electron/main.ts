@@ -4003,7 +4003,7 @@ async function bootstrap(): Promise<void> {
     webchatExportSource(chatExportsDir),
   ];
   // source 用函数形式：每轮现取游标与 agent 白名单，保证增量续采与动态扩展都生效
-  let lastApply: { written: number; filtered: number; failed: number; failed_l0_locked: number; ts: number } | null = null;
+  let lastApply: { written: number; filtered: number; duplicated: number; failed: number; failed_l0_locked: number; ts: number } | null = null;
   const reconciler = createReconciler({
     intervalMs: COLLECTOR_INTERVAL_MS, // §5.1 预设 5min
     source: () => ({
@@ -4036,7 +4036,7 @@ async function bootstrap(): Promise<void> {
       storage.beginBatch?.();
       // 批次39：本批真正落库的 mem_id —— 提交成功后进后台补炼队列（采集器仍然不炼深层，写入保持只落 L0+L1）
       const writtenIds: string[] = [];
-      let applied: { written: number; filtered: number; failed: number; failed_l0_locked: number } | null = null;
+      let applied: { written: number; filtered: number; duplicated: number; failed: number; failed_l0_locked: number } | null = null;
       let committed = false;
       try {
         applied = await applyScanToStore(scan, {
@@ -4125,7 +4125,7 @@ async function bootstrap(): Promise<void> {
       }
 
       if (scan.collected > 0 || (applied?.written ?? 0) > 0) {
-        console.log(`[collector] period done: collected=${scan.collected} written=${applied?.written ?? 0}${applied && applied.filtered > 0 ? ` filtered=${applied.filtered}` : ''}${applied && applied.failed > 0 ? ` failed=${applied.failed}` : ''} ${scan.deduped ? `deduped=${scan.deduped}` : ''}${scan.roleSkipped ? ` roleSkipped=${scan.roleSkipped}` : ''}`);
+        console.log(`[collector] period done: collected=${scan.collected} written=${applied?.written ?? 0}${applied && applied.filtered > 0 ? ` filtered=${applied.filtered}` : ''}${applied && applied.duplicated > 0 ? ` duplicated=${applied.duplicated}` : ''}${applied && applied.failed > 0 ? ` failed=${applied.failed}` : ''} ${scan.deduped ? `deduped=${scan.deduped}` : ''}${scan.roleSkipped ? ` roleSkipped=${scan.roleSkipped}` : ''}`);
       }
       if (scan.roleSkipped > 0) {
         // 批次35 采集口角色白名单（缺省只采 user）挡下的条数——被拦的不是丢失，是口径

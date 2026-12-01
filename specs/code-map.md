@@ -72,7 +72,7 @@ status: draft
 | 规则单一真源 | `src/core/memagent/layerRules.ts`：`LAYER_ORDER`、`LAYER_SPECS`、`DEDUP_THRESHOLDS`、`DEDUP_WEIGHTS[_NO_LLM]`、`L0_POLICY`、`MIN_MEANINGFUL_CHARS`、`sanitizeL1`、`meaningfulLength`、`checkLayerSpec`（**批次40 起另加 `DEPTH_CAP_BANDS`/`depthCapFor`/`targetLayers`/`layerBand`/`checkLayerSpecDetailed`/`headlineLayer`/`MIN_MEANINGFUL_WITHOUT_FACTS`，见批次40 小节**） | `src/core/memagent/__tests__/qualityGate.test.ts`（脱敏/门禁/规格）、`refine.test.ts`「每层生成规格」describe |
 | L0→L1 质量门 | `src/core/memagent/qualityGate.ts`（`checkL0ToL1Quality`：空/占位/无信息量/过短拦截，规则引用 layerRules；**批次40-B 起 `QUALITY_GATE_VERSION=3` + 码 `short_low_signal`：有效字 <30 且无硬事实且无技术证据 → 入库即拒；批次63 升 `=4` + 码 `run_failure`：模型运行失败日志无正常对话 → 拒，见批次63 小节**） | 同上 |
 | 逐层生成 → 校验 → 查重 → 嫁接停止 | `src/core/memagent/memories.ts`（`coreWrite`：L0 seal 前置、L1 本地脱敏、`makeLayerGenerator` 逐层、命中即 `graft_to/graft_layer` 并停止；目标只刷新 `grafted_from/confidence/version`） | `src/core/memagent/__tests__/refine.test.ts`、`contract.test.ts` |
-| 五维查重与逐层阈值 | `src/core/memagent/dedup.ts`（`findDuplicate`、权重归一化、`DEDUP_THRESHOLDS`） | `refine.test.ts` |
+| 五维查重与逐层阈值 | `src/core/memagent/dedup.ts`（`findDuplicate`、权重归一化、`DEDUP_THRESHOLDS`；**2026-12-01 起另加精确去重前哨 `normalizeExactKey`/`EXACT_DEDUP_MIN_KEY`/`digestNormalizedKey`/`memoryExactDigest`，见批次66 小节**） | `refine.test.ts`、`exactDedup.test.ts` |
 | L0 密钥环与连续会话 | `src/core/memagent/l0vault.ts`（`L0Vault`：v2 信封、`admin_wrap`、一次性 grant、5min 空闲 + 60s 心跳、5 次错误 15min 锁、启动/锁屏/休眠/退出清理、全有或全无解密、幂等迁移 `sweep/onAppRestart/onSecurityLock/onExit`） | `src/core/memagent/__tests__/l0vault.test.ts` + `l0Kit.ts` |
 | 加解密与包裹 | `src/core/memagent/crypto.ts`（`encryptL0WithKey/decryptL0WithKey`、`wrapSecret/unwrapSecret`、`deriveKek`、`generateDek`、`MASK`）；`types.ts`（L0 端壳端口/审计类型、graft 字段） | `l0vault.test.ts` + `qualityGate.test.ts` |
 | 端壳 IPC（18 通道） | `src/electron/ipcChannels.ts`（`IPC.l0*`）→ `preload.ts`（`window.api.l0`）→ `src/desktop/hostBridge.ts`（`HostMethod`/`CHANNEL_TO_NATIVE`）→ `src/web/shared/l0Port.ts`（`HostL0Port/HostL0Admin`）→ `src/web/kernel.ts`（注入 MemAgent `l0*`） | `src/electron/__tests__/ipcChannels.test.ts`、`src/desktop/__tests__/hostBridge.test.ts` |
@@ -2294,3 +2294,34 @@ status: draft
 卡片回显问题不是产品 bug：审计 `fold-card-check-audit.jsonl` 07:11/07:26 两次 `block:card-after-text`
 均为「出卡后又写文字/对回灌提示重复补复盘」；钩子已同口径对齐 + block-once 去重，模型侧须遵守
 正文→复盘→沉淀→🔎凭证→show_widget 出卡→立即停止。
+
+## 批次66（2026-12-01）：入库即去重（精确去重层）+ WorkBuddy 归零出卡（档位已二次校正回纯 Markdown）
+
+> 用户两条拍板：①「只要入库就需要去重，不仅仅是 webchatExportCollector 导出去重、入库也得加二次去重」；
+> ②「让 WorkBuddy 改走 bubble-details（服务端直接下发真 `<details>`、`display.card=null`），结构上消除出卡工具调用」。
+> 前者针对的是**真实库 20.12% 的重复行**（归一化后逐字重复的非首条 1437 条 / 360 簇，最大 x23 跨 23 会话）；
+> 后者针对的是「出卡 + 卡后正文 → Stop 钩子判违规 → 回灌 → 整条重写」这条死循环。
+> 两者都不动 `QUALITY_GATE_VERSION`（去重是独立层，不是质量门规则）。
+
+| 改动点 | 文件 / 函数 | 判据与测试 |
+|---|---|---|
+| 精确去重键（前哨层） | `dedup.ts`：`normalizeExactKey`（NFKC → 小写 → 去所有非字母数字，标点/空白/Markdown 装饰/emoji 一并去）+ `EXACT_DEDUP_MIN_KEY=20`（键太短不参与，宁可放过不误杀）+ `digestNormalizedKey`（双路 FNV-1a 64 位 → 16 hex）+ `exactKeyDigest` | `exactDedup.test.ts`「normalizeExactKey」3 例：全半角/大小写/标点/Markdown/emoji 归一、不同内容不撞键、阈值 20 的边界 |
+| 逐行摘要缓存（性能硬约束） | `dedup.ts`：`EXACT_DIGEST_CACHE`（`WeakMap<存储实例, Map<mem_id, {v,u,len,digest}>>`）+ `memoryExactDigest` | `exactDedup.test.ts`「缓存失效」用例双向断言（旧正文不再判重复 / 新正文照样判重复）；实测 8000 行全量归一化 395ms → 首次建索引 426ms、之后每次写入 2–3ms |
+| 入库咽喉去重 | `memories.ts` `coreWrite` 的「2c) 精确去重」：拿到 `candidates` 后先算 `exactKey`，命中即刷新 `last_access_time/updated_at` + 写 `exact_duplicate` 审计 + 返回 `dedup={action:'duplicated',sim:1}`，**不新建行**；`putMemory` 刷新失败也如实审计并按重复返回 | `exactDedup.test.ts` 7 例（二次入库不新建行且行数不变 / 只差标点算同一段 / 刷新时间 / 不同内容照常新建 / 短键不参与 / 跨来源命中 / 缓存失效）；`contract.test.ts` 新增「归一化后逐字相同 → 精确去重先短路」 |
+| 覆盖全部入库路径 | 五条入库路径（会话采集 `applyScanToStore` → `coreWrite`、webchat 网页导出、MCP `write_memory`（`agent.ts:681`）、Web 写入页 IPC、webhook `/ingest`）**全部经 `coreWrite`**，故只改一处即全覆盖；`webhook` 侧把内核 `duplicated` 归到结果口径的 `duplicate`（都是「没新增层」） | `webhook.test.ts` 改口径（同内容不同 session → `duplicate`，来源进审计不回退嫁接）+ 新增「只差一点 → 仍 grafted」防越界抢活 |
+| 采集器批内二次去重 | `sessionCollector.ts` `applyScanToStore`：`ApplyScanResult` 增 `duplicated`；循环前建 `seenKeys`，同批同键直接跳过并写 `pre_batch_duplicate` 审计；`dedup.action==='duplicated'` 也计入 | `sessionCollector.test.ts` 新增 describe 3 例（批内同键只写首条 + 审计留痕 / 短内容不参与 / coreWrite duplicated 计入），4 处旧 `toEqual` 补 `duplicated:0` |
+| 计数如实透出 | `main.ts` `lastApply`/`applied` 类型 + period done 日志 `duplicated=`；`preload.ts` `collector.status.apply` 类型 | `typecheck` 0 错（类型链 main → preload → 渲染层同源） |
+| WorkBuddy 归零出卡（只做这一半） | `mcpRecall.ts`：`clientIsRichCardHost` 移除 `workbuddy` → `display.card` 恒 null → `widget_code` 不存在 → `show_widget` 调用从结构上消失 | `recallInsight.test.ts`「WorkBuddy 不出卡但也不吃 HTML」：`clientIsRichCardHost('workbuddy/1.0')===false` + `clientSupportsHtmlDetails('workbuddy/1.0')===false` + 档位断言；`mcpHttp.test.ts` C6 与 2026-11-21 用例断言 card=null |
+| **档位二次校正（同日翻案）** | `mcpRecall.ts`：**不把 WorkBuddy 送进 `bubble-details`**。第一次改档（新增 `BUBBLE_FOLD_CLIENT_IDS`/`clientUsesBubbleFold` 并让 `recallDisplayMode` 命中即返回 `bubble-details`）20:57 被实机截图推翻：气泡不折叠 HTML 折叠块、整块平铺展开，统计汇总 + 依据 [n] + 四段明细全糊在对话里，比原来的卡更糟。正确口径拆两半——① 不出卡（card=null，保留）；② 档位落回 `markdown-compact`（`detail=true` 时 `markdown-full`），零 HTML 标签 | `recallInsight.test.ts` 改为「WorkBuddy 不出卡但也不吃 HTML：档位落回纯 Markdown 档」（compact / `detail=true` → full）；`mcpHttp.test.ts` C6 断言 `mode==='markdown-compact'` + markdown 不含 HTML 折叠标签 + note 含「不得调用 show_widget」、不含「必须调用 show_widget」 |
+| 指令文案同步 | `mcpSchema.ts` 三处 + `mcpHttp.ts` 的 `recallEchoNote` 富媒体段：宿主名单从「WorkBuddy / CodeBuddy」改成「display.card 非 null 的宿主（如 CodeBuddy）」，并显式写明 WorkBuddy 的 card 恒为 null、走纯 Markdown 紧凑档、不调 `show_widget`、不吃 HTML | `mcpHttp.test.ts` C3/C4/C5/C6 与 `tools/list` 指令透传断言（四档 note 零 HTML 标签仍是硬约束：文案里连 `<details>` 字面量都不许出现，否则 `not.toContain('<details>')` 直接红灯） |
+
+> **A·影响面回归**：影响面 = 内核写入咽喉（`memories.ts`）+ 查重引擎（`dedup.ts`）+ 采集桥接（`sessionCollector.ts`）+ MCP 档位（`mcpRecall.ts`/`mcpSchema.ts`）+ 端壳类型（`main.ts`/`preload.ts`）+ 8 份测试。**未动**：`QUALITY_GATE_VERSION`/质量门规则、L0 加密与密钥环、审计格式（只在既有 `detail` 里加 `dedup:'exact_duplicate'` / `pre_batch_duplicate` 两个取值）、MCP 工具数量与参数。
+> 门禁：`typecheck` 0 错（两份 tsconfig）；`oxlint` 0 errors（2 warnings 为 `Workspace.tsx` 既有 exhaustive-deps，非本轮）；全量 `vitest run` **359 文件 / 4628 例 / 0 失败**；`code:index` 重建 484 源文件 + `--check` 新鲜；`check:no-demo` 478 文件 0 命中（含变异自测）；`check:test-noise` 扫描 8055 条记忆 0 残留；`test:tools` 18/18。
+> **B·效果验证**：① 重复不新建行 —— `coreWrite` 二次入库 `mem_id` 相同、`storage.size` 不变、审计 1 条 `exact_duplicate`；② 只差标点/大小写/Markdown 装饰同样命中；③ 迁就短句不误杀（`P1 端口 8204 已连通` 归一化 11 字 < 20 → 两次都不判重复）；④ 跨来源（`collector:webchat` vs `mcp:write_memory`）同样命中；⑤ 容器侧 —— webhook 同内容不同 session 不再嫁接出新行，来源进审计；⑥ 采集器批内同键只写首条且 `duplicated` 计数与 `period done` 日志一致；⑦ WorkBuddy `display.card===null` + `display.mode==='bubble-details'`，`show_widget` 调用从结构上消失。
+> **C·变异验证（含档位二次校正的 M5）**：**M5** 在 `recallDisplayMode` 里给 `workbuddy` 加回 `bubble-details`（重演当日第一次改档）→ **3 例红灯**（recallInsight 档位 + mcpHttp C6 + 2026-11-21 卡判定）→ 还原 186/186 绿；
+> 另四次代码级变异，各自定点红灯、原样还原后复绿 ——
+> **M1** `memories.ts` 短路门槛改成 `>= 99999`（等于关掉精确去重）→ **5 例红灯**（`exactDedup` 4 + `contract` 1）→ 还原 37/37 绿；
+> **M2** `sessionCollector.ts` `seenKeys.has(itemKey)` → `false` → **1 例红灯**（批内去重）→ 还原 44/44 绿；
+> **M3** `mcpRecall.ts` 去掉 `clientUsesBubbleFold(client)` → **3 例红灯**（`recallInsight` 档位 + `mcpHttp` C6 + 2026-11-21 卡判定）→ 还原 186/186 绿；
+> **M4** `dedup.ts` 缓存签名比较改成 `if (hit)` → **首轮未红灯**（原用例首次写入没有候选、根本没读缓存 —— 这是测试假绿）→ 补「写入两次让缓存真命中 → 改正文 → 旧正文必须新建 + 新正文必须判重」双向断言后 **1 例红灯** → 还原 10/10 绿。
+> **边界**：① 去重按 `project_id` 分域（`candidates` 只取同项目），跨项目同文仍各留一行——这是租户隔离口径，不是漏；② 编辑既有内容（`coreMemoryOp`）不走精确去重（那是改不在库里的新行，属另一条链路），但编辑后若与别行撞车，下次入库会按新正文判重；③ 摘要缓存按 `version + updated_at + 长度` 失效，不按内容哈希——若某路径改了正文却没推进版本，最长需一次重启或版本推进才自愈（当前所有正文改写路径均推进 version）；④ WorkBuddy 的口径由两个独立开关组成：`clientIsRichCardHost`（管「出不出卡」）与 `clientSupportsHtmlDetails`（管「吃不吃 HTML」）。要让它重新出卡就把 `workbuddy` 加回前者；要让它吃 HTML 折叠先**实机确认气泡真能折叠**再加进后者——2026-12-01 20:57 已实测它不能，别再凭「改档能治死循环」的推理往白名单里塞。

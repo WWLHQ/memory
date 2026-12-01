@@ -22,7 +22,8 @@ import {
   type RefineLayer,
 } from './layerRules.ts';
 import {
-  DEDUP_EVAL_SCHEMA_V, findDuplicate, type DedupPolicy, type DimensionScores,
+  DEDUP_EVAL_SCHEMA_V, digestNormalizedKey, EXACT_DEDUP_MIN_KEY, findDuplicate, memoryExactDigest,
+  normalizeExactKey, type DedupPolicy, type DimensionScores,
 } from './dedup.ts';
 import { growthConfigFromLedger } from './paramsSnapshot.ts';
 import { ulid } from './ulid.ts';
@@ -310,6 +311,64 @@ export async function coreWrite(input: WriteInput, ctx: WriteCtx): Promise<Write
 
   // 2) 查重候选：同 project、未删除；层文本由 findDuplicate 按层过滤（深层记忆也含浅层）
   const candidates = (await storage.listMemories({ project_id: input.project_id })).filter((m) => !m.deleted);
+
+  // 2c) 精确去重（2026-12-01 用户拍板：**只要入库就去重**，不止采集导出这一路）。
+  //     这是全部入库路径的唯一咽喉（会话采集 / 网页导出 / MCP write_memory / Web 写入页 / webhook
+  //     都经 coreWrite），因此放在这里就能一次覆盖，不需要在每个调用方各写一套。
+  //     判据：归一化后逐字相同（见 dedup.normalizeExactKey）→ 不新建行，只把已有行的访问时间刷新到今天，
+  //     返回 dedup.action='duplicated'，并写一条审计（旧行为：完全重复也新建一行，真实库因此积了约 20% 重复）。
+  //     键太短（< EXACT_DEDUP_MIN_KEY）不参与，宁可放过也不误杀，交回五层查重与质量门。
+  //     性能：比对走 memoryExactDigest 的逐行摘要缓存（首次建索引 ~395ms，之后每次 1–3ms），
+  //     否则 8000 行全量归一化会让每次写入多花 ~395ms（实测）。
+  const exactKey = normalizeExactKey(contentL1);
+  if (exactKey.length >= EXACT_DEDUP_MIN_KEY) {
+    const digest = digestNormalizedKey(exactKey);
+    const hit = candidates.find((m) => memoryExactDigest(storage, m) === digest);
+    if (hit) {
+      const refreshed: Memory = { ...hit, last_access_time: now, updated_at: now };
+      try {
+        await storage.putMemory(refreshed, {
+          owner_user_id: input.user_id ?? ctx.account.user_id,
+          project_id: input.project_id,
+          status: 'accepted',
+          source_agent: input.source_agent,
+        });
+      } catch (e) {
+        // 刷新失败不改变「这条已经存在」的事实：仍按重复返回，但把失败如实记进审计
+        await storage.appendAudit({
+          ...auditRef, project_id: input.project_id, user_id: input.user_id, ts: now,
+          detail: {
+            dedup: 'exact_duplicate', duplicate_of: hit.mem_id,
+            touch_error: String((e as Error)?.message ?? e),
+            source_agent: input.source_agent, session_id: input.session_id,
+            cost_ms: Math.max(0, Date.now() - costStart),
+          },
+        });
+        return {
+          mem_id: hit.mem_id,
+          dedup: { action: 'duplicated', sim: 1 },
+          audit: auditRef,
+        };
+      }
+      await storage.appendAudit({
+        ...auditRef, project_id: input.project_id, user_id: input.user_id, ts: now,
+        detail: {
+          dedup: 'exact_duplicate',
+          category: input.category,
+          mem_id: hit.mem_id,
+          duplicate_of: hit.mem_id,
+          source_agent: input.source_agent,
+          session_id: input.session_id,
+          cost_ms: Math.max(0, Date.now() - costStart),
+        },
+      });
+      return {
+        mem_id: hit.mem_id,
+        dedup: { action: 'duplicated', sim: 1 },
+        audit: auditRef,
+      };
+    }
+  }
 
   // 批次48 A23：查重权重/阈值以账本生长配置为准（无记录/坏记录 → 默认常量；旧账本无需迁移）
   const growth = growthConfigFromLedger(await storage.listMemories({}));

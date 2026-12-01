@@ -129,14 +129,27 @@ describe('§8 契约级验收', () => {
     const ma = makeAgent('desktop', { l0: vault, l0Admin: vault });
     const r1 = await ma.write({ content: 'deploy docker compose v2 for staging', category: 'fact', project_id: 'P1' });
     expect(r1.dedup.action).toBe('new');
-    // 极相似 → 命中 L1 阈值 0.70 → 分支嫁接并停止（不生成更深层）
-    const r2 = await ma.write({ content: 'deploy docker compose v2 for staging!', category: 'fact', project_id: 'P1' });
+    // 极相似（非逐字相同）→ 命中 L1 阈值 0.70 → 分支嫁接并停止（不生成更深层）
+    const r2 = await ma.write({ content: 'deploy docker compose v2 for staging box', category: 'fact', project_id: 'P1' });
     expect(r2.dedup.action).toBe('grafted');
     expect(r2.dedup.sim).toBeGreaterThanOrEqual(0.70);
     expect(r2.dedup.graft_layer).toBe('L1');
     expect(r2.dedup.graft_to).toBe(r1.mem_id);
     expect(r2.mem_id).not.toBe(r1.mem_id);
     expect(Object.keys(r2.layers ?? {})).toEqual(['content_l1']);
+  });
+
+  it('写入逐层查重：归一化后逐字相同 → 精确去重先短路（不新建行、不嫁接）', async () => {
+    const { vault } = await createTestVault();
+    const ma = makeAgent('desktop', { l0: vault, l0Admin: vault });
+    const r1 = await ma.write({ content: 'deploy docker compose v2 for staging', category: 'fact', project_id: 'P1' });
+    expect(r1.dedup.action).toBe('new');
+    // 只差标点/大小写 → 归一化后同键 → 2026-12-01 起直接判重复，不再嫁接出一行副本
+    const r2 = await ma.write({ content: 'Deploy Docker Compose v2 for staging!', category: 'fact', project_id: 'P1' });
+    expect(r2.dedup.action).toBe('duplicated');
+    expect(r2.mem_id).toBe(r1.mem_id);
+    const listed = await ma.browse({ project_id: 'P1', layer: 'L1' });
+    expect(listed.rows).toHaveLength(1); // 库里仍只有一行 —— 去重真的没新建
   });
 
   it('gc 单一衰减引擎（17.7 固定天数）+ locked/pinned 豁免；sync hub 未装配 → E_NOT_IMPLEMENTED（42-A 降级保留）', async () => {
