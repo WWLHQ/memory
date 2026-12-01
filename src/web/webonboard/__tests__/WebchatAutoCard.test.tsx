@@ -10,7 +10,7 @@ import { WebchatAutoCard } from '../WebchatAutoCard.tsx';
 
 type SiteResult = {
   site: string; status: string; scanned: number; exported: number;
-  skipped?: number; missing?: number; reason?: string;
+  skipped?: number; missing?: number; reason?: string; reachedEnd?: boolean;
 };
 type View = {
   ok: boolean; error?: string;
@@ -382,7 +382,7 @@ describe('WebchatAutoCard · 本轮结果表', () => {
     // 列名按真值：旧「已采」是去重跳过数，会被误读成累计入库；「失败」是会话级抽取失败，
     // 与摘要里的「失败 N 站」站点级不是一回事（2026-11-29 用户指出数值对不上）。
     const heads = Array.from(screen.getByTestId('wa-results').querySelectorAll('th')).map((h) => h.textContent);
-    expect(heads).toEqual(['站点', '结果', '发现', '已导出', '本轮跳过', '新增入库', '抽取失败', '说明']);
+    expect(heads).toEqual(['站点', '结果', '发现', '已导出', '本轮跳过', '新增入库', '待重试', '说明']);
   });
 
   test('「已导出」列来自导出目录累计真账本，与本轮 exported 分开', async () => {
@@ -411,6 +411,76 @@ describe('WebchatAutoCard · 本轮结果表', () => {
     render(<WebchatAutoCard />);
     await waitFor(() => expect(screen.getByTestId('wa-run-btn')).toBeTruthy());
     expect(screen.queryByTestId('wa-results')).toBeNull();
+  });
+
+  // 2026-12-01 用户反馈「补齐历史导出完了也没提示」：trigger=sweep 且各站 reachedEnd 才显示完成态
+  test('补齐历史全部扫到底 → 显示完成态「N 站侧栏已全部扫到底，历史已补齐」', async () => {
+    setHost({
+      state: async () => base({
+        lastRound: {
+          at: Date.now(), trigger: 'sweep',
+          results: [
+            { site: 'deepseek', status: 'no_new', scanned: 100, exported: 0, reachedEnd: true },
+            { site: 'kimi', status: 'exported', scanned: 10, exported: 10, reachedEnd: true },
+          ],
+        },
+      }),
+    });
+    render(<WebchatAutoCard />);
+    const done = await waitFor(() => screen.getByTestId('wa-sweep-done'));
+    expect(done.textContent).toContain('2 站侧栏已全部扫到底');
+    expect(done.textContent).toContain('历史已补齐');
+  });
+
+  test('补齐历史有站没扫到底 → 如实报 X/N 与还差几站，不把半途当完成', async () => {
+    setHost({
+      state: async () => base({
+        lastRound: {
+          at: Date.now(), trigger: 'sweep',
+          results: [
+            { site: 'deepseek', status: 'no_new', scanned: 100, exported: 0, reachedEnd: true },
+            { site: 'kimi', status: 'no_new', scanned: 30, exported: 0, reachedEnd: false },
+          ],
+        },
+      }),
+    });
+    render(<WebchatAutoCard />);
+    const done = await waitFor(() => screen.getByTestId('wa-sweep-done'));
+    expect(done.textContent).toContain('1/2 站扫到底');
+    expect(done.textContent).toContain('还有 1 站没走完');
+    expect(done.textContent).not.toContain('历史已补齐');
+  });
+
+  test('非 sweep 轮不显示补齐完成态（定时/手动轮没有 reachedEnd 语义）', async () => {
+    setHost({
+      state: async () => base({
+        lastRound: {
+          at: Date.now(), trigger: 'timer',
+          results: [{ site: 'deepseek', status: 'no_new', scanned: 3, exported: 0, reachedEnd: true }],
+        },
+      }),
+    });
+    render(<WebchatAutoCard />);
+    await waitFor(() => expect(screen.getByTestId('wa-run-btn')).toBeTruthy());
+    expect(screen.queryByTestId('wa-sweep-done')).toBeNull();
+  });
+
+  test('missing 显示为「N 条待下轮重试」人话，不让纯数字变成看不懂的黑数字', async () => {
+    setHost({
+      state: async () => base({
+        lastRound: {
+          at: Date.now(), trigger: 'sweep',
+          results: [
+            { site: 'deepseek', status: 'no_new', scanned: 100, exported: 0, skipped: 94, missing: 4, reachedEnd: true,
+              reason: '点开 18 条，18 条已在账里' },
+          ],
+        },
+      }),
+    });
+    render(<WebchatAutoCard />);
+    await waitFor(() => expect(screen.getByTestId('wa-missing-deepseek')).toBeTruthy());
+    expect(screen.getByTestId('wa-missing-deepseek').textContent).toContain('4 条待下轮重试');
+    expect(screen.getByTestId('wa-row-deepseek').textContent).toContain('未写坏文件');
   });
 });
 

@@ -45,9 +45,11 @@ export interface AutoSiteResult {
   /** 已在册（导出目录里已有同名文件）而跳过的条数 */
   skipped?: number;
   exported: number;
-  /** 发现了但抽取失败的条数 */
+  /** 点开后没认出用户提问、未落盘的条数；硬校验拒绝坏文件，下一轮自动重试 */
   missing?: number;
   reason?: string;
+  /** 补齐历史：侧栏是否已扫到底（主进程回执真值，view() 已透传） */
+  reachedEnd?: boolean;
 }
 
 export interface AutoRoundView {

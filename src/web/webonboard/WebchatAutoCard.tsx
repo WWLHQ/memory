@@ -353,6 +353,16 @@ export function WebchatAutoCard({ onSummary }: { onSummary?: (s: WebchatAutoSumm
     ? `修复中${stepLabel}${live.site ? ` ·${labelOf(live.site)}` : ''}`
     : '一键修复异常';
   const lastRepairLine = repairRecordText(st?.lastRepair, labelOf);
+  /**
+   * 补齐历史完成态（2026-12-01 用户反馈「补齐完了也没提示」）：
+   * 只有主进程真回执 trigger==='sweep' 才显示，统计各站 reachedEnd。
+   * 全部到底 = 已扫完；有站没到底 = 如实说还差几站，绝不把半途当完成。
+   * reachedEnd 是主进程 view() 透传的真值——老包没有该字段就一条都不显示（不伪造完成）。
+   */
+  const sweepRound = st?.lastRound?.trigger === 'sweep' ? st.lastRound : null;
+  const sweepSites = sweepRound?.results ?? [];
+  const sweepDoneCount = sweepSites.filter((r) => r.reachedEnd === true).length;
+  const sweepDone = sweepRound && sweepSites.length > 0 && sweepDoneCount === sweepSites.length;
   const needRelogin = pendingRelogin(st);
   /** 已重新登录、但新采集还没跑的站点：旧快照不再计入需处理，如实提示待确认 */
   const awaitingRound = (st?.lastRound?.results ?? []).filter(
@@ -602,6 +612,13 @@ export function WebchatAutoCard({ onSummary }: { onSummary?: (s: WebchatAutoSumm
             <div className="rh-desc" data-testid="wa-sweep-hint">
               按会话 ID 对账：只补还没采过的；删掉 md 后可重新采回。修复只重采异常站，正常站不动。
             </div>
+            {sweepRound && (
+              <div className={sweepDone ? 'rh-note' : 'rh-state'} data-testid="wa-sweep-done">
+                {sweepDone
+                  ? `上次补齐 ${fmtTime(sweepRound.at, '')} · ${sweepSites.length} 站侧栏已全部扫到底，历史已补齐`
+                  : `上次补齐 ${fmtTime(sweepRound.at, '')} · ${sweepDoneCount}/${sweepSites.length} 站扫到底，还有 ${sweepSites.length - sweepDoneCount} 站没走完，可再点一次补齐`}
+              </div>
+            )}
             {needRelogin.length > 0 && (
               <div className="rh-warn" data-testid="wa-need-relogin">
                 需重新登录 {needRelogin.length} 站
@@ -641,9 +658,10 @@ export function WebchatAutoCard({ onSummary }: { onSummary?: (s: WebchatAutoSumm
                   · 已导出 = 导出目录该站点 md 文件累计数（chatExports:sites 真账本，跨轮累计）
                   · 本轮跳过 = skipped（点开但已在账里，去重跳过；旧名「已采」会被误读成累计入库）
                   · 新增入库 = exported（本轮真正写进导出目录的条数）
-                  · 抽取失败 = missing（点开但正文抽取失败，会话级；区别于摘要里的「失败 N 站」站点级）
+                  · 待重试 = missing（点开后没认出用户提问，硬校验拒绝落坏文件；下一轮自动再试，不是丢文件；
+                  区别于摘要里的「失败 N 站」站点级）
                 */}
-                <thead><tr><th>站点</th><th>结果</th><th>发现</th><th>已导出</th><th>本轮跳过</th><th>新增入库</th><th>抽取失败</th><th>说明</th></tr></thead>
+                <thead><tr><th>站点</th><th>结果</th><th>发现</th><th>已导出</th><th>本轮跳过</th><th>新增入库</th><th>待重试</th><th>说明</th></tr></thead>
                 <tbody>
                   {st.lastRound.results.map((r) => (
                     <tr key={r.site} data-testid={`wa-row-${r.site}`}>
@@ -654,10 +672,14 @@ export function WebchatAutoCard({ onSummary }: { onSummary?: (s: WebchatAutoSumm
                       <td data-testid={`wa-exported-total-${r.site}`}>{exportCounts[r.site] ?? '暂无记录'}</td>
                       <td>{r.skipped ?? 0}</td>
                       <td>{r.exported}</td>
-                      <td>{r.missing ?? 0}</td>
+                      {/* 待重试：数字 + 人话，不让「4」变成看不懂的黑数字（2026-12-01 用户问「缺失 4 是啥」） */}
+                      <td data-testid={`wa-missing-${r.site}`}>
+                        {(r.missing ?? 0) > 0 ? `${r.missing} 条待下轮重试` : 0}
+                      </td>
                       {/* 说明可能是长诊断（体检数字）：限定两行 + title 看全文，不撑破表格 */}
                       <td className="rh-state" title={r.reason ?? ''} style={{ maxWidth: 320, whiteSpace: 'normal' }}>
                         {r.reason ?? '无异常'}
+                        {(r.missing ?? 0) > 0 && '（待重试的没认出用户提问，未写坏文件，下一轮自动再试）'}
                       </td>
                     </tr>
                   ))}
