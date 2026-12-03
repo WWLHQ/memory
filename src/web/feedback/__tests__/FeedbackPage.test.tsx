@@ -60,16 +60,16 @@ describe('FeedbackPage (P9-T4 编排)', () => {
     await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('+0.1'));
   });
 
-  it('disputed 提交 → 提示转 P7（内核挂 conflict_id）', async () => {
+  it('disputed 提交 → 提示转冲突裁决（内核挂 conflict_id）', async () => {
     render(<FeedbackPage />);
     await waitOption('mem_020');
     fireEvent.change(screen.getByTestId('f-memory'), { target: { value: 'mem_020' } });
     fireEvent.click(screen.getByTestId('action-disputed'));
-    expect(screen.getByTestId('disputed-hint')).toHaveTextContent('P7');
+    expect(screen.getByTestId('disputed-hint')).toHaveTextContent('冲突裁决');
     fireEvent.click(screen.getByTestId('star-3'));
     fireEvent.change(screen.getByTestId('f-comment'), { target: { value: '两份资料冲突待裁决' } });
     fireEvent.click(screen.getByTestId('fb-submit'));
-    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('P7'));
+    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('冲突裁决'));
   });
 
   it('星级可点调整', () => {

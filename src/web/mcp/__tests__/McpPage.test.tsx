@@ -1,7 +1,7 @@
 // MCP 接入页（2026-11-21）：独立整页的渲染契约。
 // 数据口径与迁入前一致：仅宿主真扫；浏览器（jsdom）无宿主桥时如实降级，不伪造客户端/「已接入」。
 import { describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { McpPage } from '../McpPage.tsx';
 
 describe('MCP 接入页', () => {
@@ -12,15 +12,19 @@ describe('MCP 接入页', () => {
     expect(await screen.findByTestId('mcp-clients')).toBeInTheDocument();
   });
 
-  it('顶部摘要读数条 + 五个场景分组真实存在（浏览器模式如实空态）', async () => {
+  it('设计稿骨架：四格摘要 + 客户端/服务端双页签（浏览器模式如实空态）', async () => {
     render(<McpPage />);
-    expect(screen.getByTestId('mcp-summary')).toBeInTheDocument();
-    expect(screen.getByTestId('mcp-groups')).toBeInTheDocument();
-    for (const id of ['status', 'server', 'probe', 'clients', 'errors']) {
-      expect(screen.getByTestId(`mcp-group-${id}`)).toBeInTheDocument();
-    }
+    const summary = screen.getByTestId('mcp-summary');
+    expect(summary).toBeInTheDocument();
+    expect(summary).toHaveTextContent('客户端');
+    expect(summary).toHaveTextContent('已写入配置');
+    expect(summary).toHaveTextContent('待处理');
     // 浏览器模式：已安装 0、错误码 0，不伪造「已接入」
-    expect(screen.getByTestId('mcp-group-status')).toHaveTextContent('已接入 0');
+    expect(summary).toHaveTextContent('实测失败');
+    expect(screen.getByTestId('mcp-tab-0')).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByTestId('mcp-tab-1'));
+    expect(screen.getByTestId('mcp-tab-1')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('mcp-readout')).toHaveTextContent('本机 MCP 服务端');
   });
 
   it('浏览器模式无宿主桥 → 如实说明无法读取本机配置，不列客户端、不写「已接入」', async () => {

@@ -22,7 +22,8 @@ import { sha256hex } from './sync.ts';
 
 export interface LifecycleOpOptions {
   outbox?: LifecycleOutbox;
-  /** 审批 HMAC 密钥文件（keys/lifecycle-approval.key）；缺省 = 未配置 → 只能出未签名审批 */
+  /** 审批 HMAC 密钥文件（keys/lifecycle-approval.key）；P2-6 起为**必需**：
+   *  未配置时 approve/apply 都明确失败，绝不生成不可验签的「审批」或执行未签名变更。 */
   approvalKeyFile?: string;
   now?: () => number;
 }
@@ -115,15 +116,21 @@ export async function runLifecycleOpTool(
   const projectId = typeof args.project_id === 'string' ? args.project_id : '';
   const proposal = await findProposal(storage, projectId, proposalId, now());
 
+  // P2-6：审批密钥是「签名审批」承诺的前提。缺文件时既不冒充已签名，也不允许无签名执行，
+  // 直接失败并点名配置（本机桌面装配总会传 keys/lifecycle-approval.key）。
+  if (!opts.approvalKeyFile) {
+    throw new Error('lifecycle_op：审批密钥未配置（lifecycleApprovalKeyFile），拒绝生成/执行未签名审批');
+  }
+  const key = await loadOrCreateApprovalKey(opts.approvalKeyFile);
+
   if (action === 'approve') {
     if (proposal.stage === 'blocked') throw new Error(`提案被阻断：${proposal.reason}（需先人工解除 locked/pinned）`);
     const subject = acct.user_id;
     const approvedAt = now();
-    const key = opts.approvalKeyFile ? await loadOrCreateApprovalKey(opts.approvalKeyFile) : '';
-    const sig = key ? signApproval(proposal, subject, approvedAt, key) : null;
-    const approved = approveLifecycleProposal(proposal, subject, approvedAt, sig ?? undefined);
+    const sig = signApproval(proposal, subject, approvedAt, key);
+    const approved = approveLifecycleProposal(proposal, subject, approvedAt, sig);
     return {
-      action, signature_status: key ? 'signed' : 'unsigned_no_key',
+      action, signature_status: 'signed',
       proposal_id: proposal.proposal_id, mem_id: proposal.mem_id,
       target_version: proposal.target_version, proposed_patch: proposal.proposed_patch,
       approval: approved.approval,
@@ -134,12 +141,11 @@ export async function runLifecycleOpTool(
   // apply
   const approval = readApproval(args.approval);
   if (approval.subject !== acct.user_id) throw new Error('approval.subject 与当前令牌身份不一致（审批与执行必须同一主体）');
-  const key = opts.approvalKeyFile ? await loadOrCreateApprovalKey(opts.approvalKeyFile) : '';
-  if (key && !approval.signature) {
+  if (!approval.signature) {
     return { action, status: 'blocked', reason: 'approval_signature_required' };
   }
   const approved = approveLifecycleProposal(proposal, approval.subject, approval.approved_at, {
-    proposal_hash: approval.proposal_hash, signature: approval.signature ?? '',
+    proposal_hash: approval.proposal_hash, signature: approval.signature,
   });
   const requestId = `req_${sha256hex(`${proposal.proposal_id}:${acct.user_id}:${approval.approved_at}`).slice(0, 32)}`;
   let outboxId: string | null = null;
@@ -151,8 +157,8 @@ export async function runLifecycleOpTool(
     outboxId = enq.entry.outbox_id;
   }
   const result = await applyLifecycleProposal(storage, approved, acct.user_id, now(), {
-    requireSignature: Boolean(key),
-    ...(key ? { verifyApproval: (p: LifecycleProposal) => verifyApprovalSignature(p, key) } : {}),
+    requireSignature: true,
+    verifyApproval: (p: LifecycleProposal) => verifyApprovalSignature(p, key),
   });
   if (opts.outbox) {
     await opts.outbox.settle(proposal.proposal_id, result.status, result.status === 'applied' ? undefined : 'apply_returned_non_applied');

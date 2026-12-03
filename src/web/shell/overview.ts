@@ -18,7 +18,7 @@ import { currentSessionId } from '../shared/session.ts';
 import { hostCall, hostCapability } from '../../desktop/hostBridge.ts';
 import { loadL0Write } from './statusbar.ts';
 import type { Gain } from '../../types/agentOnboard.ts';
-import type { HomeFacts, HomeStrataCount } from '../Home/coreHome.ts';
+import type { HomeFacts, HomeRecallRow, HomeStrataCount } from '../Home/coreHome.ts';
 import type { AuditRecord } from '../../core/memagent/types.ts';
 import { refineQueueState, refineQueueAvailable, type RefineQueueView } from '../params/refineQueue.ts';
 import { hostLlmAvailable, type LlmEngineView } from '../hostLlm.ts';
@@ -162,8 +162,12 @@ export interface OverviewSnapshot {
   billing: OverviewBilling;
   /** 同一次账本读取得到的数值快照；读不到时 null（概览页统计卡直接显示真实数字） */
   facts: HomeFacts | null;
+  /** 同一次账本读取的同步真值（wired=false = 同步中枢未接入，不冒充已同步） */
+  sync?: { lastReconcileAt: number; pendingSync: number; wired: boolean };
   /** 批次55：同一次账本读取派生的 L0–L6 计数，供层级刻度直接复用；读不到时 null */
   strata: HomeStrataCount[] | null;
+  /** 近 1 小时最近 8 条真实召回（首页召回表；读不到时为空） */
+  recentRecalls?: HomeRecallRow[];
   /** 批次57-B：层级图谱 / 效果证据四卡（来自 getHomeFeed，同一次账本读取） */
   effectGains: Gain[];
   graph: LayerGraph;
@@ -223,7 +227,7 @@ function asRecord(detail: unknown): Record<string, unknown> {
 }
 
 /** 把一条审计翻译成人话摘要（recall 命中数 / write 结果 / 其余取 detail 关键字段，绝不编造） */
-function auditMemo(a: AuditRecord): string {
+export function auditMemo(a: AuditRecord): string {
   const d = asRecord(a.detail);
   switch (a.action) {
     case 'recall': {
@@ -231,8 +235,73 @@ function auditMemo(a: AuditRecord): string {
       const q = typeof d.query === 'string' && d.query ? ` · ${d.query.slice(0, 24)}` : '';
       return `命中 ${hits}${q}`;
     }
-    case 'write':
-      return typeof d.error === 'string' && d.error ? d.error : '入库成功';
+    case 'write': {
+      if (typeof d.error === 'string' && d.error) return d.error;
+      if (d.action === 'filtered_l0_to_l1') return `质量门拦下${typeof d.code === 'string' && d.code ? ` · ${d.code}` : ''}`;
+      if (d.dedup === 'grafted') return '入库成功 · 分支嫁接';
+      return '入库成功';
+    }
+    case 'graft': {
+      const layer = typeof d.layer === 'string' && d.layer ? ` · ${d.layer}` : '';
+      return `分支嫁接到已有记忆${layer}`;
+    }
+    case 'log_view': {
+      const layer = typeof d.layer === 'string' && d.layer ? d.layer : '日志';
+      const form = typeof d.form === 'string' && d.form ? ` · ${d.form}` : '';
+      return `${layer} 查看${form}`;
+    }
+    case 'l0_auth_fail':
+      return typeof d.reason === 'string' && d.reason ? `L0 授权失败 · ${d.reason}` : 'L0 授权失败';
+    case 'personal_memory': {
+      const op = typeof d.op === 'string' && d.op ? d.op : '个人记忆操作';
+      return `个人记忆 · ${op}`;
+    }
+    case 'agent_probe': {
+      const rate = typeof d.connectivityRate === 'number' ? `${d.connectivityRate}%` : '连通率未记录';
+      const circuit = typeof d.circuit === 'string' ? d.circuit : '熔断状态未记录';
+      const latency = typeof d.avgLatencyMs === 'number' ? `${d.avgLatencyMs}ms` : '延迟未记录';
+      return `连通 ${rate} · ${circuit} · ${latency}`;
+    }
+    case 'mcp_timing': {
+      const total = typeof d.total_ms === 'number' ? d.total_ms : null;
+      const gate = typeof d.gate_ms === 'number' ? d.gate_ms : null;
+      const tool = typeof d.tool_ms === 'number' ? d.tool_ms : null;
+      return total == null
+        ? 'MCP 耗时未记录'
+        : `总 ${total}ms（门禁 ${gate ?? '未记录'} / 工具 ${tool ?? '未记录'}）`;
+    }
+    case 'mode_dispatch': {
+      const applied = typeof d.applied_mode === 'string' ? d.applied_mode : (typeof d.mode === 'string' ? d.mode : '模式未记录');
+      const scene = typeof d.scene === 'string' ? ` · ${d.scene}` : '';
+      return `分流 ${applied}${scene}`;
+    }
+    case 'security_change': {
+      const op = typeof d.op === 'string' ? d.op : '';
+      const label: Record<string, string> = {
+        l0_write_unlock_member: 'L0 写密钥解锁（成员）',
+        l0_setup: 'L0 密钥初始化',
+        l0_change_password: 'L0 管理密码修改',
+      };
+      return label[op] ?? (op ? `安全变更 · ${op}` : '安全变更');
+    }
+    case 'schedule_run': {
+      const task = typeof d.task === 'string' ? d.task : '定时任务';
+      const status = typeof d.status === 'string' ? d.status : '状态未记录';
+      const ms = typeof d.duration_ms === 'number' ? ` · ${d.duration_ms}ms` : '';
+      return `${task} · ${status}${ms}`;
+    }
+    case 'dispatch_config_fallback': {
+      const src = typeof d.source === 'string' ? d.source : '分流配置';
+      return `${src} · 回落默认`;
+    }
+    case 'mcp_call': {
+      const tool = typeof d.tool === 'string' ? d.tool : 'MCP 工具';
+      return `${tool}${d.first_call === true ? ' · 首调' : ''}`;
+    }
+    case 'gc': {
+      const n = typeof d.freshness_updated === 'number' ? d.freshness_updated : null;
+      return n == null ? '记忆清理' : `记忆清理 · 更新 ${n} 条`;
+    }
     case 'llm_fallback':
       return `${String(d.reason ?? '?')}（${String(d.code ?? '?')}）`;
     default: {
@@ -474,6 +543,7 @@ export async function loadOverview(): Promise<OverviewSnapshot> {
       storageError: describeError(e),
       facts: null as HomeFacts | null,
       strata: null as HomeStrataCount[] | null,
+      recentRecalls: [] as HomeRecallRow[],
     })),
     probeHealth(),
     probeBilling(session),
@@ -491,7 +561,8 @@ export async function loadOverview(): Promise<OverviewSnapshot> {
     effectGains?: Gain[];
     facts?: HomeFacts | null;
     strata?: HomeStrataCount[] | null;
-    sync?: { pendingSync?: number };
+    sync?: { lastReconcileAt?: number; pendingSync?: number; wired?: boolean };
+    recentRecalls?: HomeRecallRow[];
   };
   return {
     loadedAt: Date.now(),
@@ -507,6 +578,12 @@ export async function loadOverview(): Promise<OverviewSnapshot> {
     billing,
     facts: f.facts ?? null,
     strata: f.strata ?? null,
+    sync: {
+      lastReconcileAt: f.sync?.lastReconcileAt ?? 0,
+      pendingSync: f.sync?.pendingSync ?? 0,
+      wired: f.sync?.wired === true,
+    },
+    recentRecalls: f.recentRecalls ?? [],
     recentAudits: auditPanels.recent,
     today: auditPanels.today,
     token: auditPanels.token,

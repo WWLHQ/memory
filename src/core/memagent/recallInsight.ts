@@ -953,6 +953,49 @@ export interface RecallCardData {
    * 无次模式时为 null，宿主不渲染；不进 summary 四行契约，保持统计汇总口径不变。
    */
   secondary: string | null;
+  /**
+   * 2026-11-30：服务端生成的固定折叠卡 HTML，模型原样传给 show_widget 的 widget_code 参数。
+   * 根治「卡片每次都变」——结构/样式由本函数唯一决定，模型不再手写 widget_code。
+   * 含 data-recall-card-v1 标识，fold_card_check 据此审计是否用了固定模板。
+   */
+  widget_code: string;
+}
+
+/** 2026-11-30 固定卡模板标识：结构版本，改样式时升版本号。 */
+export const RECALL_CARD_TEMPLATE_MARK = 'data-recall-card-v1';
+
+/**
+ * 2026-11-30 生成固定折叠卡 HTML（唯一真源）。
+ * 只填数字与文本，结构恒定；模型原样使用即可，不需要也不允许手写样式。
+ * 遵守 show_widget 契约：语义色变量、无硬编码颜色、默认收起、卡后零文字。
+ */
+export function buildRecallWidgetCode(card: RecallCardData): string {
+  const e = htmlEscape;
+  const rows = (xs: Array<{ label: string; value: string }>) =>
+    xs.map((s) => `<div class="s"><span>${e(s.label)}</span><span>${e(s.value)}</span></div>`).join('');
+  const bg = card.background.map((b) =>
+    `<li>[${e(b.category)}] ${e(b.excerpt)} <span class="m">${e(b.mem_id)}</span></li>`).join('');
+  const hs = card.hits.map((h) =>
+    `<li><b>[${h.index}]</b> ${e(h.excerpt)} <span class="m">${e(h.layer)} · 相关 ${h.score} · ${e(h.terms.join('/'))}</span></li>`).join('');
+  const ws = card.warnings.length
+    ? `<p class="w">${card.warnings.map(e).join('；')}</p>` : '';
+  const sec = card.secondary ? `<p class="m">${e(card.secondary)}</p>` : '';
+  const mode = card.mode ? `<p class="m">${e(card.mode)}</p>` : '';
+  const title1 = e(card.titleLine1);
+  const title2 = e(card.titleLine2);
+  const hint = e(card.hint);
+  const feedback = card.hits.length
+    ? `<p class="m">${card.hits.map((h) => `<span>${h.index} 有用</span>　<span>${h.index} 没用</span>`).join('　')}</p>`
+    : '';
+  return `<h2 style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">本次召回统计，默认收起</h2>`
+    + `<details ${RECALL_CARD_TEMPLATE_MARK} style="background:var(--card);color:var(--card-foreground);border:0.5px solid var(--border);border-radius:var(--border-radius-lg);padding:12px 16px;font-size:13px;line-height:1.6">`
+    + `<summary style="cursor:pointer;font-weight:500;list-style:none">🧠 Memory ｜ ${title1}${title2 ? ` ｜ ${title2}` : ''} <span style="color:var(--muted-foreground)">${hint}</span></summary>`
+    + `<div style="margin-top:12px">${mode}${sec}`
+    + `<p style="font-weight:500;margin:0 0 6px">📊 本次召回统计汇总</p>${rows(card.summary)}`
+    + `<p style="font-weight:500;margin:12px 0 6px">📎 项目背景</p><ol style="margin:0;padding-left:20px">${bg}</ol>`
+    + `<p style="font-weight:500;margin:12px 0 6px">💠 命中记忆</p><ol style="margin:0;padding-left:20px">${hs}</ol>`
+    + ws + feedback
+    + `</div></details>`;
 }
 
 /**
@@ -1036,7 +1079,7 @@ export function buildRecallCardData(
   // 批次 B：进化状态行固定最后（调用方未传则不加，四行口径不变）
   if (growth) summary.push({ label: growth.label, value: growth.value });
 
-  return {
+  const card: RecallCardData = {
     snapshot_hash: s.snapshot_hash,
     observed_at: s.observed_at,
     token_quality: 'estimated',
@@ -1056,7 +1099,11 @@ export function buildRecallCardData(
     basis: hits,
     warnings: recallWarnings(result, hint.rollup, unitPriceCnyPerMTok),
     secondary: secondaryDisplayLine(result),
+    widget_code: '',
   };
+  // 2026-11-30：固定模板由服务端生成，模型只原样传，不再手写 → 卡片结构恒定
+  card.widget_code = buildRecallWidgetCode(card);
+  return card;
 }
 
 /* ---------- 本机召回明细页（批次33-C）：聊天里点链接展开，页面自己支持真折叠 ---------- */
@@ -1104,12 +1151,12 @@ function hitCardHtml(h: Hit, index: number, maxChars: number): string {
   const supBadge = note ? '<span class="badge sup">最新版</span>' : '';
   const supLine = note ? `<p class="supnote">${htmlEscape(note)}</p>` : '';
   const fb = safeId
-    ? `<div class="fb"><button type="button" class="mini" onclick="mmFeedback('${safeId}','confirm',this)">这条有用</button>`
-      + `<button type="button" class="mini" onclick="mmFeedback('${safeId}','reject',this)">这条没用</button>`
+    ? `<div class="fb"><button type="button" class="mini" data-mm-feedback="${safeId}" data-mm-verdict="confirm">这条有用</button>`
+      + `<button type="button" class="mini" data-mm-feedback="${safeId}" data-mm-verdict="reject">这条没用</button>`
       + '<pre class="fbtxt" hidden></pre></div>'
     : '<p class="why none">该条 id 含非安全字符，已隐藏反馈按钮（不编造 id）。</p>';
   return `<article class="hit" id="hit-${n}">
-<p class="hithead"><span class="badge num">[${n}]</span><span class="badge">${htmlEscape(h.layer)}</span><span class="badge">${htmlEscape(h.decay_class)}</span>${supBadge}<span class="rel">相关度 ${h.score.toFixed(2)} <span class="bar">${scoreBar(h.score)}</span></span><button type="button" class="mini" onclick="mmCopy('[${n}]', this)">复制引用 [${n}]</button></p>
+<p class="hithead"><span class="badge num">[${n}]</span><span class="badge">${htmlEscape(h.layer)}</span><span class="badge">${htmlEscape(h.decay_class)}</span>${supBadge}<span class="rel">相关度 ${h.score.toFixed(2)} <span class="bar">${scoreBar(h.score)}</span></span><button type="button" class="mini" data-mm-copy="[${n}]">复制引用 [${n}]</button></p>
 <p class="hitbody">${body}</p>
 ${why}
 ${supLine}
@@ -1129,6 +1176,8 @@ export function buildRecallDetailPage(
   hint: RecallHint,
   unitPriceCnyPerMTok: number | null,
   meta: RecallDetailPageMeta,
+  /** P2-17：CSP nonce（只允许本页这一段内联脚本执行；事件处理器改为 data-* + 监听） */
+  nonce = '',
 ): string {
   const clipChars = meta.clipChars ?? 400;
   const facts = echoSnapshotOf(result, hint, unitPriceCnyPerMTok);
@@ -1251,8 +1300,8 @@ ${secondaryHtml}
 <h2>📊 本次召回统计汇总</h2>
 ${statTable}
 ${warnList}${legend}<div class="ops">
-<button type="button" onclick="mmAll(true)">全部展开</button>
-<button type="button" onclick="mmAll(false)">全部收起</button>
+<button type="button" data-mm-all="true">全部展开</button>
+<button type="button" data-mm-all="false">全部收起</button>
 </div>
 <details data-fold="cites" open>
 <summary>${htmlEscape(citesTitle)}</summary>
@@ -1270,7 +1319,7 @@ Token 为本地字符预算估算（非 provider usage）；金额按全局参�
 链接由一次性随机 id 保护（30 分钟过期、不落盘），MCP 令牌不出现在 URL 与本页任何位置；服务只监听 127.0.0.1。
 </footer>
 </main>
-<script>
+<script${nonce ? ` nonce="${htmlEscape(nonce)}"` : ''}>
 (function () {
   var KEY = 'mm.recall.detail.folds.v1';
   var st = {};
@@ -1284,8 +1333,8 @@ Token 为本地字符预算估算（非 provider usage）；金额按全局参�
       try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {}
     });
   });
-  window.mmAll = function (v) { boxes.forEach(function (d) { d.open = v; }); };
-  window.mmCopy = function (text, btn) {
+  function mmAll(v) { boxes.forEach(function (d) { d.open = v; }); }
+  function mmCopy(text, btn) {
     var done = function (ok) {
       if (!btn) return;
       var old = btn.getAttribute('data-label') || btn.textContent;
@@ -1297,7 +1346,7 @@ Token 为本地字符预算估算（非 provider usage）；金额按全局参�
       navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
     } else { done(false); }
   };
-  window.mmFeedback = function (id, verdict, btn) {
+  function mmFeedback(id, verdict, btn) {
     var box = btn.parentNode.querySelector('.fbtxt');
     if (!box) return;
     var cmd = '请调用 MCP 工具 feedback：feedback(verdict="' + verdict + '", mem_id="' + id + '")';
@@ -1316,14 +1365,36 @@ Token 为本地字符预算估算（非 provider usage）；金额按全局参�
       } else {
         box.hidden = false;
         box.textContent = cmd + '（就地写入未生效：' + (x.j.error || '请求被拒') + '；可把这一行粘到聊天里让助手执行）';
-        window.mmCopy(cmd, btn);
+        mmCopy(cmd, btn);
       }
     }).catch(function () {
       box.hidden = false;
       box.textContent = cmd + '（就地写入不可用：本页链接可能已过期或服务未启动；把这一行粘到聊天里让助手执行）';
-      window.mmCopy(cmd, btn);
+      mmCopy(cmd, btn);
     });
-  };
+  }
+  // P2-17：不在 HTML 里写 onclick（CSP 可彻底去掉 script-src 'unsafe-inline'）。
+  document.addEventListener('click', function (ev) {
+    var el = ev.target;
+    while (el && el !== document) {
+      if (el.hasAttribute && el.hasAttribute('data-mm-copy')) {
+        ev.preventDefault();
+        mmCopy(el.getAttribute('data-mm-copy') || '', el);
+        return;
+      }
+      if (el.hasAttribute && el.hasAttribute('data-mm-all')) {
+        ev.preventDefault();
+        mmAll(el.getAttribute('data-mm-all') === 'true');
+        return;
+      }
+      if (el.hasAttribute && el.hasAttribute('data-mm-feedback')) {
+        ev.preventDefault();
+        mmFeedback(el.getAttribute('data-mm-feedback') || '', el.getAttribute('data-mm-verdict') || '', el);
+        return;
+      }
+      el = el.parentNode;
+    }
+  });
 })();
 </script>
 </body>

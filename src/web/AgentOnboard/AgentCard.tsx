@@ -51,6 +51,8 @@ export interface AgentCardProps {
   failureReason?: string;
   /** 真实租户覆盖（来自 TenantContext）；传入则覆盖卡片 tenant 字段。 */
   tenantOverride?: string;
+  /** 详情栏只展示当前选中的一张；其余仍挂载（保留真实状态与既有测试契约）。 */
+  hidden?: boolean;
 }
 
 /** 状态徽标（设计稿口径）：熔断 OPEN → bad「熔断中」；半开 → warn；连通 → ok「CONNECTED」；降级 → warn；未配置 → 默认 */
@@ -97,7 +99,7 @@ export function AgentCard(props: AgentCardProps) {
     + ` · 租户 ${tenantOverride ?? a.tenant}`;
 
   return (
-    <section className="af-panel" data-agent={a.name}>
+    <section className="af-panel" data-agent={a.name} hidden={props.hidden}>
       <div className="af-ph">
         <h3>{a.name}</h3>
         <span className={`af-badge ${badge.cls}`} data-testid={`agent-badge-${a.name}`}>{badge.text}</span>
@@ -141,7 +143,7 @@ export function AgentCard(props: AgentCardProps) {
         {deg && (
           <div className="af-alert warn" role="alert" data-testid={`agent-degraded-${a.name}`}>
             {circuitOpen
-              ? '⚠ 主通道 Webhook 熔断 OPEN，已降级为仅补偿通道（5min 延迟，数据完整性不受影响 · 5.4）'
+              ? '⚠ 主通道 Webhook 熔断，已降级为仅补偿通道（5 分钟延迟，数据完整性不受影响）'
               : `⚠ 最近一次真实拨测未通过：${props.failureReason ?? '原因未记录'} · 已降级为仅补偿通道（数据完整性不受影响 · 5.4）`}
           </div>
         )}

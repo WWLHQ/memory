@@ -1,4 +1,4 @@
-// 自我净化与生长页（REQ-009 / P14）· 真实数据接真版
+﻿// 自我净化与生长页（REQ-009 / P14）· 真实数据接真版
 // 设计约定（与记忆库管理页一致）：数据真相 = 内核账本（桌面 Electron 下 = 主进程
 // FileStorage 持久库；浏览器降级 = 内存态，未写入过即空账本 → 诚实空态，绝不伪造数据）。
 // 本页所有展示数字均由 loadRealGrowth() 从真实账本实算（见 useGrowthReal.ts）：
@@ -44,6 +44,8 @@ import { EvolutionTimelineCard } from './EvolutionTimelineCard.tsx';
 import { useToast } from './useToast.tsx';
 import { useHostTheme } from '../shared/hostTheme.ts';
 import '../shared/afPage.css';
+import '../shared/p7Growth.css';
+import '../shared/p7Compat.css';
 
 const EMPTY_METRICS: GrowthMetrics = {
   hit_rate: 0, confirmed: 0, rejected: 0, low_quality_ratio: 0, level_stats_L6: 0, latency_ms: 0, latency_samples: 0,
@@ -399,7 +401,7 @@ export function GrowthPage() {
 
   if (loading) {
     return (
-      <div className="p0-page af-page" data-testid="growth-page">
+      <div className="p7-page growth7-page" data-testid="growth-page">
         <div className="af-head" data-testid="growth-head">
           <h1>净化生长</h1>
           <span className="sub">正在读取真实账本…</span>
@@ -410,7 +412,7 @@ export function GrowthPage() {
   }
 
   return (
-    <div className="p0-page af-page" data-testid="growth-page">
+    <div className="p7-page growth7-page" data-testid="growth-page">
       <div className="af-head" data-testid="growth-head">
         <h1>净化生长</h1>
         <span className="sub">
@@ -422,6 +424,17 @@ export function GrowthPage() {
             <input type="checkbox" data-testid="dev-mode" checked={devMode} onChange={(e) => setDevMode(e.target.checked)} /> 开发者模式（G7）
           </label>
         </span>
+      </div>
+
+      <div className="p0-tabs" role="tablist" data-testid="growth-tabs">
+        {['净化判重', '生长效果', '调度策略'].map((label, i) => (
+          <button
+            key={label} type="button" role="tab" aria-selected={tab === i}
+            className={`p0-tab${tab === i ? ' active' : ''}`}
+            data-testid={`gtab-${i}`} data-tab={i}
+            onClick={() => setTab(i)}
+          >{label}</button>
+        ))}
       </div>
 
       {/* ── 摘要读数条（真实账本 / growth:v1，取不到写未采样） ── */}
@@ -470,7 +483,7 @@ export function GrowthPage() {
           <div className="af-pb">
             <p className="af-q">新记忆写进来时，系统自动判断它和旧的是不是重复，重复就合并，不重复才新建。</p>
             <div className="af-mini">
-              <span>待看样本 <b>{samples.length}</b> 条</span>
+              <span>判重样本 <b>{samples.length}</b> 条</span>
               <span>近 24 小时合并 <b>{dedupStats.merged}</b> 条</span>
               <span>直接复用旧的 <b>{dedupStats.short_circuit_hits}</b> 次</span>
               <span>平均耗时 <b>{dedupCostText}</b></span>
@@ -542,22 +555,12 @@ export function GrowthPage() {
         </div>
       )}
 
-      <div className="p0-tabs" role="tablist" data-testid="growth-tabs">
-        {['判重与嫁接', '回归评估', '调度'].map((label, i) => (
-          <button
-            key={label} type="button" role="tab" aria-selected={tab === i}
-            className={`p0-tab${tab === i ? ' active' : ''}`}
-            data-testid={`gtab-${i}`} data-tab={i}
-            onClick={() => setTab(i)}
-          >{label}</button>
-        ))}
-      </div>
 
       {tab === 0 && (
       <div className="p0-sec" data-testid="growth-sec-dedup">
         <div className="p0-sec-hd">
-          <h3>判重与嫁接</h3>
-          <span className="p0-tag">6.1 五维判重 · 6.2 多层短路</span>
+          <h3>净化判重</h3>
+          <span className="p0-tag">五维判重 · 多层短路</span>
         </div>
         <div className="gt-grid">
           <div className="gt-cell"><DedupCard sample={sample} weights={weights} thresholds={thresholds} onResample={handleResample} /></div>
@@ -585,8 +588,8 @@ export function GrowthPage() {
       {tab === 1 && (
       <div className="p0-sec" data-testid="growth-sec-regression">
         <div className="p0-sec-hd">
-          <h3>回归评估</h3>
-          <span className="p0-tag">7.1 指标 · 7.2 Δ · 7.3 回归</span>
+          <h3>生长效果</h3>
+          <span className="p0-tag">指标 · Δ · 回归</span>
         </div>
         <div className="gt-grid">
           <div className="gt-cell"><GrowthCards m={metrics} empty={empty} /></div>
@@ -632,8 +635,8 @@ export function GrowthPage() {
       {tab === 2 && (
       <div className="p0-sec" data-testid="growth-sec-schedule">
         <div className="p0-sec-hd">
-          <h3>调度</h3>
-          <span className="p0-tag">13.3 周期任务</span>
+          <h3>调度策略</h3>
+          <span className="p0-tag">周期任务</span>
         </div>
         <div className="gt-grid">
           <div className="gt-cell"><ScheduleTimeline schedule={schedule} onToggle={handleToggle} hostKind={hostCapability()} /></div>

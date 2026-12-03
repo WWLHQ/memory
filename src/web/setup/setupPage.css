@@ -251,3 +251,58 @@ html[data-theme="dark"] .sw-danger { border-color: #7f2e2e; }
 html[data-theme="dark"] .sw-card,
 html[data-theme="dark"] .sw-foot { box-shadow: 0 1px 2px rgba(0, 0, 0, .30); }
 html[data-theme="dark"] .sw-modal { box-shadow: 0 16px 40px rgba(0, 0, 0, .55); }
+
+/* ── 批次 E：按设计稿收成四步向导（1180 宽 / 8px 圆角 / 海蓝主色） ── */
+.sw-page { --sw-primary: #0e7490; --sw-primary-2: #0b5f75; }
+.sw-scroll { width: 100%; max-width: 1180px; margin: 0 auto; padding: 18px 24px 0; }
+.sw-card { border-radius: 8px; margin-bottom: 12px; }
+.sw-head { align-items: center; }
+.sw-head-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.sw-brandline { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.sw-logo {
+  width: 24px; height: 24px; border-radius: 7px; background: var(--sw-primary); color: #fff;
+  font: 700 10px/24px var(--sw-mono); text-align: center; letter-spacing: .2px; flex: none;
+}
+.sw-product { font-size: 12px; color: var(--sw-muted); }
+.sw-divider { width: 1px; height: 14px; background: var(--sw-line); }
+.sw-head h1 { font-size: 18px; font-weight: 650; margin: 0; letter-spacing: -.01em; }
+.sw-leadrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.sw-lead { font-size: 12px; color: var(--sw-muted); margin: 0; }
+.sw-badge.ok { border-color: color-mix(in srgb, var(--sw-green) 45%, var(--sw-line)); background: var(--sw-green-soft); color: var(--sw-green); }
+
+/* 步骤条 */
+.sw-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0 0 14px; }
+.sw-step {
+  position: relative; display: flex; align-items: center; gap: 8px; min-width: 0;
+  padding: 9px 11px; border: 1px solid var(--sw-line); border-radius: 8px; background: var(--sw-card);
+  color: var(--sw-muted); font: inherit; text-align: left; cursor: pointer;
+}
+.sw-step:hover { border-color: var(--sw-primary); }
+.sw-step.active { border-color: var(--sw-primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--sw-primary) 14%, transparent); }
+.sw-step.ok { border-color: color-mix(in srgb, var(--sw-green) 55%, var(--sw-line)); background: var(--sw-green-soft); }
+.sw-step-n {
+  width: 20px; height: 20px; border-radius: 50%; flex: none;
+  border: 1px solid var(--sw-line); background: var(--sw-card); color: var(--sw-faint);
+  font: 600 10.5px/19px var(--sw-mono); text-align: center;
+}
+.sw-step.active .sw-step-n { border-color: var(--sw-primary); color: var(--sw-primary); }
+.sw-step.ok .sw-step-n { border-color: var(--sw-green); background: var(--sw-green); color: #fff; }
+.sw-step-txt { display: flex; flex-direction: column; min-width: 0; }
+.sw-step-txt b { font-size: 12px; color: var(--sw-ink); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sw-step-txt em { font-style: normal; font-size: 10.5px; color: var(--sw-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sw-step.active .sw-step-txt b { color: var(--sw-primary); }
+.sw-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+.sw-stepnav { display: flex; align-items: center; gap: 8px; justify-content: flex-end; padding: 2px 0 10px; }
+.sw-stepnav-txt { color: var(--sw-faint); font-size: 11px; margin-right: auto; }
+.sw-page .sw-btn.primary { background: var(--sw-primary); border-color: var(--sw-primary); }
+.sw-page .sw-btn.primary:hover:not(:disabled) { background: var(--sw-primary-2); border-color: var(--sw-primary-2); }
+.sw-input:focus { border-color: var(--sw-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--sw-primary) 14%, transparent); }
+html[data-theme="dark"] .sw-page { --sw-primary: #22D3EE; --sw-primary-2: #4ADFF2; }
+html[data-theme="dark"] .sw-btn.primary { color: #04222B; }
+html[data-theme="dark"] .sw-logo { color: #04222B; }
+
+@media (max-width: 760px) {
+  .sw-scroll { padding: 16px 16px 0; }
+  .sw-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

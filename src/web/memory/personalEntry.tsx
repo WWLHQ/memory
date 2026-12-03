@@ -17,7 +17,7 @@ export function PersonalMemoryStandalonePage() {
   useHostTheme();
   const pm = useKernelLoad<PersonalSnapshot>('personal-standalone', loadPersonalSnapshot);
   return (
-    <div className="mm-app" data-testid="pm-page">
+    <div className="mm-app mm-personal-app" data-testid="pm-page">
       <PersonalMemoryPane
         phase={pm.phase}
         data={pm.data}

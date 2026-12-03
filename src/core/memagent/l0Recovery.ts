@@ -10,7 +10,7 @@
 //   · 恢复码只在生成/轮换那一次返回给调用方，之后任何接口都只回「有没有、什么时候建的」，绝不回显。
 import { createHash } from 'node:crypto';
 import {
-  deriveKek, generateDek, newWrapSalt, randomBytes, unwrapSecret, wrapSecret, type L0Wrap,
+  L0_KEK_ITER, deriveKek, generateDek, kekIterOf, newWrapSalt, randomBytes, unwrapSecret, wrapSecret, type L0Wrap,
 } from './crypto.ts';
 
 /** 恢复码熵源字节数：32 字节 = 256bit，与 DEK 同强度 */
@@ -44,12 +44,12 @@ export async function wrapDekWithRecovery(dek: Uint8Array, code: string): Promis
     throw new Error('恢复码长度不足（应由本模块生成，不接受用户自拟）');
   }
   const salt = newWrapSalt();
-  return { salt, ...(await wrapSecret(dek, await deriveKek(secret, salt))) };
+  return { salt, iter: L0_KEK_ITER, ...(await wrapSecret(dek, await deriveKek(secret, salt, L0_KEK_ITER))) };
 }
 
 /** 用恢复码解开 DEK；码错 → 抛错（调用方按「口令不符」处理，绝不区分「码格式对但解不开」） */
 export async function unwrapDekWithRecovery(wrap: L0Wrap, code: string): Promise<Uint8Array> {
-  return unwrapSecret(wrap, await deriveKek(normalizeRecoveryCode(code), wrap.salt));
+  return unwrapSecret(wrap, await deriveKek(normalizeRecoveryCode(code), wrap.salt, kekIterOf(wrap)));
 }
 
 /** 一次性建好「DEK + 管理密码包 + 恢复码包」：首启向导用的就是它 */
@@ -60,7 +60,7 @@ export async function createKeyringSecrets(password: string, code: string): Prom
   const salt = newWrapSalt();
   return {
     dek,
-    admin_wrap: { salt, ...(await wrapSecret(dek, await deriveKek(password, salt))) },
+    admin_wrap: { salt, iter: L0_KEK_ITER, ...(await wrapSecret(dek, await deriveKek(password, salt, L0_KEK_ITER))) },
     recovery_wrap: await wrapDekWithRecovery(dek, code),
     recovery_code: code,
   };

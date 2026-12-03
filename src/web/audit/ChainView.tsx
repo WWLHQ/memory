@@ -8,7 +8,7 @@ export function ChainView({ requestId, rows }: { requestId: string; rows: AuditE
     <div className="p0-card" data-testid="chain-view">
       <div className="p0-hd">
         <h3>链路视图 · <span className="mono">{requestId}</span></h3>
-        <span className="p0-sub">共 {rows.length} 行真实审计（append-only）</span>
+        <span className="p0-sub">共 {rows.length} 行真实审计（只追加）</span>
         <span className="p0-right p0-tag info">缺失段显示「—」，不补造证据</span>
       </div>
       <div className="p0-chain">

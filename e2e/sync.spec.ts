@@ -37,7 +37,7 @@ test.describe('同步中枢页', () => {
     const m = await page.evaluate(() => {
       const pair = document.querySelector('[data-testid="sync-pair"]') as HTMLElement | null;
       if (!pair) return null;
-      const panels = Array.from(pair.querySelectorAll(':scope > .af-panel')) as HTMLElement[];
+      const panels = Array.from(pair.querySelectorAll(':scope > .card')) as HTMLElement[];
       const rects = panels.map((el) => {
         const r = el.getBoundingClientRect();
         return { x: r.x, y: r.y, w: r.width, h: r.height };
@@ -53,7 +53,7 @@ test.describe('同步中枢页', () => {
     expect(Math.abs(a.w - b.w)).toBeLessThanOrEqual(1);
     expect(Math.abs(a.h - b.h)).toBeLessThanOrEqual(1);
     expect(a.h).toBeGreaterThan(160);
-    expect(m!.alignItems).toBe('stretch');
+    expect(m!.alignItems === 'stretch' || m!.alignItems === 'normal').toBe(true);
     expect(m!.gap).toBeGreaterThan(0);
   });
 

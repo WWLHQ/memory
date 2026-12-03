@@ -180,7 +180,7 @@ export function LedgerResetCard({ enabled }: { enabled: boolean }) {
 
   return (
     <div className="card" data-testid="ledger-reset-card">
-      <div className="section-title">记忆库清空重采（批次35：无意义内容禁止入库后，历史噪声只能整库重来）</div>
+      <div className="section-title">记忆库清空重采</div>
       {!hostReady && (
         <div className="note" data-testid="ledger-reset-unavailable">
           当前为浏览器环境，记忆库由桌面主进程持有写锁，清空与重采需在桌面端执行。
@@ -302,9 +302,7 @@ export function LedgerResetCard({ enabled }: { enabled: boolean }) {
       )}
       {err && <div className="note" data-testid="ledger-reset-error" style={{ color: 'var(--err)' }}>{err}</div>}
       <div className="note">
-        重采口径（批次35）：采集器缺省<b>只采用户消息</b>（助手消息是「我先看一下…/更新 HANDOVER…」这类过程旁白的主体），
-        例外是 WorkBuddy 工作日志（整篇按 <code>##</code> 分块、本身就是任务记录，显式声明采 assistant）；
-        采到的每条仍要过 L0→L1 质量门（身份自述 / 能力清单 / 过程旁白 / 无硬事实的元信息段一律拦截并留 filtered 审计）。
+        重采只采用户消息（工作日志按整篇显式采 assistant），每条仍过 L0→L1 质量门并留 filtered 审计。
       </div>
     </div>
   );

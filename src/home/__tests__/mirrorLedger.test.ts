@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, readFileSync, writeFileSync, statSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  GENESIS_HASH, MIRROR_KEY_FILE, canonicalJson, loadOrCreateMirrorKey, resealLegacyEntries, sealMirrorEntry,
+  GENESIS_HASH, MIRROR_KEY_FILE, canonicalJson, chainAnchorAfter, loadOrCreateMirrorKey, resealLegacyEntries, sealMirrorEntry,
   verifyMirrorChain, type MirrorAuditEntry,
 } from '../mirrorLedger.ts';
 
@@ -29,6 +29,17 @@ describe('链式签名与校验', () => {
     expect(e1.prev_hash).toBe(GENESIS_HASH);
     expect(e2.prev_hash).toBe(e1.hash);
     expect(verifyMirrorChain([e1, e2], KEY)).toMatchObject({ ok: true, sealed: 2, legacy_unsealed: 0 });
+  });
+
+  it('截断最旧条目后，用 anchor 续验保留段仍通过（P1-12 cap 不造成假断链）', () => {
+    const e1 = sealMirrorEntry(base(1), GENESIS_HASH, KEY);
+    const e2 = sealMirrorEntry(base(2), e1.hash!, KEY);
+    const e3 = sealMirrorEntry(base(3), e2.hash!, KEY);
+    const anchor = chainAnchorAfter([e1], GENESIS_HASH);
+    expect(anchor).toBe(e1.hash);
+    expect(verifyMirrorChain([e2, e3], KEY, anchor)).toMatchObject({ ok: true, sealed: 2 });
+    // 用错锚点必须红灯，证明不是无条件放行
+    expect(verifyMirrorChain([e2, e3], KEY, GENESIS_HASH).ok).toBe(false);
   });
 
   it('改写条目内容（保留旧 hash）→ 校验点名该条', () => {

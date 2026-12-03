@@ -136,7 +136,7 @@ export function L0RecoveryCard({ enabled }: { enabled: boolean }) {
 
   return (
     <div className="card" data-testid="l0-recovery-card">
-      <div className="section-title">L0 恢复卡（忘记管理密码时把原数据库捞回来的唯一通道）</div>
+      <div className="section-title">L0 恢复卡</div>
       {!hostReady && (
         <div className="note" data-testid="l0-recovery-unavailable">
           当前为浏览器环境：L0 密钥环与恢复码由桌面主进程持有，需在桌面端生成与找回。
@@ -210,11 +210,8 @@ export function L0RecoveryCard({ enabled }: { enabled: boolean }) {
       )}
       {err && <div className="note" data-testid="l0-recovery-error" style={{ color: 'var(--err)' }}>{err}</div>}
       <div className="note">
-        口径边界：恢复码是随机 256bit，不是密码的衍生物，也推不出密码；它和管理密码开的是<b>同一个 DEK</b>，
-        所以找回后老密文照样读得出。恢复码<b>用过一次即作废</b>，成功后立刻换新，必须重新导出新卡。
-        <b>管理密码 + 恢复码同时丢失 = L0 原文不可恢复</b>（没有后门，只能重采）。
-        本卡还原的是 L0 原数据库的解密能力，不含 L1–L6 正文——那些一直在记忆库里。
-        码明文不进日志与审计，落盘的只有库指纹与动作。
+        恢复码为随机 256bit，与管理密码开同一个 DEK；<b>用过一次即作废</b>，码明文不进日志。
+        本卡还原 L0 原数据库解密能力，不含 L1–L6 正文。<b>管理密码 + 恢复码同时丢失 = L0 原文不可恢复</b>。
       </div>
     </div>
   );

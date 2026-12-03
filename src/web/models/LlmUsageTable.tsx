@@ -11,10 +11,10 @@ interface Props {
 export function LlmUsageTable({ usages, onChange }: Props) {
   return (
     <div className="card" data-testid="usage-table">
-      <b>LLM 用途分配（13.2）</b>
+      <b>用途与通道</b>
       <div className="note">
-        R1 每用途至少一个可用模型 · C3 勾网络通道必须配端点 · R2 Key 只存内存、界面脱敏 ·
-        R4 judge 温度恒 0 · R3 fallback_local 恒开（无关闭入口）。
+        每个用途至少一个可用模型 · 勾选网络通道必须配端点 · Key 只存内存、界面脱敏 ·
+        裁决用途温度固定 0 · 网络不可用时自动回退本地（不提供关闭入口）。
       </div>
       <table className="ltable" data-testid="usage-rows">
         <thead>
@@ -84,7 +84,7 @@ export function LlmUsageTable({ usages, onChange }: Props) {
                     step={0.1}
                     value={cfg.temperature}
                     disabled={judgeLocked}
-                    title={judgeLocked ? 'R4：裁决用途温度恒 0' : undefined}
+                    title={judgeLocked ? '裁决用途温度固定为 0，不可修改' : undefined}
                     onChange={(e) => onChange(u, { temperature: Number(e.target.value) })}
                     style={{ width: 64 }}
                   />
@@ -105,7 +105,7 @@ export function LlmUsageTable({ usages, onChange }: Props) {
         </tbody>
       </table>
       <div className="note" style={{ marginTop: 8 }}>
-        fallback_local：{FALLBACK_ALWAYS_ON ? '恒开 ✓' : '关'} —— 网络/代理不可用时一律回退本地模型（R3，无关闭入口）。
+        本地回退：{FALLBACK_ALWAYS_ON ? '恒开 ✓' : '关'} —— 网络或代理不可用时一律回退本地模型（不提供关闭入口）。
       </div>
     </div>
   );

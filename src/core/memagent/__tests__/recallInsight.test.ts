@@ -638,15 +638,17 @@ describe('批次 RAG T4：明细页统计汇总 + #hit-n 锚点 + 就地反馈',
 
   it('T4-4 就地反馈：同源 POST 真写入 + 失败回退可粘贴文本；mem_id 非安全字符则隐藏按钮', () => {
     const html = page(recallResult({ hits: [hit('mem_ok_1', '可反馈')] }));
-    expect(html).toContain(`mmFeedback('mem_ok_1','confirm',this)`);
-    expect(html).toContain(`mmFeedback('mem_ok_1','reject',this)`);
+    expect(html).toContain('data-mm-feedback="mem_ok_1" data-mm-verdict="confirm"');
+    expect(html).toContain('data-mm-feedback="mem_ok_1" data-mm-verdict="reject"');
+    expect(html).not.toContain('onclick='); // P2-17：CSP 不依赖 unsafe-inline 事件处理器
     expect(html).toContain('feedback(verdict='); // 失败时回退的可粘贴指令
     expect(html).toContain('fetch(location.pathname + \'/feedback\''); // 就地写入通道
     expect(html).toContain('本机记忆库'); // 就地写入成功文案
     expect(html).toContain('就地写入未生效'); // 失败回退文案（诚实，不假装成功）
     expect(html).toContain('本页不含 MCP 令牌');
     const bad = page(recallResult({ hits: [hit("mem' onclick='alert(1)", '注入尝试')] }));
-    expect(bad).not.toContain('mmFeedback(');
+    expect(bad).not.toContain("mem' onclick");
+    expect(bad).not.toContain('data-mm-feedback="mem');
     expect(bad).toContain('已隐藏反馈按钮');
   });
 
@@ -655,7 +657,9 @@ describe('批次 RAG T4：明细页统计汇总 + #hit-n 锚点 + 就地反馈',
     for (const k of ['cites', 'bg', 'token', 'money']) expect(html).toContain(`data-fold="${k}"`);
     expect(html).toContain("var KEY = 'mm.recall.detail.folds.v1'");
     expect(html).toContain('localStorage.setItem(KEY');
-    expect(html).toContain("window.mmAll = function (v)");
+    expect(html).toContain('function mmAll(v)');
+    expect(html).toContain('data-mm-all="true"');
+    expect(html).toContain('data-mm-all="false"');
     expect(html).toContain('折叠状态只写本机');
   });
 

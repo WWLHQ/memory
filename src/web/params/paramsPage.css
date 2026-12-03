@@ -70,11 +70,28 @@
   padding: 0;
   margin: 0;
 }
+/* 面板头已给标题时，不再重复卡片内标题 */
+.params-page [data-testid="kb-mgmt-card"] > b,
+.params-page [data-testid="cost-config"] > b { display: none; }
+.params-page [data-testid="params-audit-seal"] {
+  border-top: 1px solid var(--line2);
+  padding-top: 10px;
+}
 
 /* 审计与安全卡内容多，占两列（仍属三列网格） */
 .params-page .af-panel.params-wide { grid-column: span 2; }
 /* 2026-11-22：开发者模式独立卡占满整行置于最后 */
 .params-page .af-panel.af-span3 { grid-column: span 3; }
+
+/* 批次 E：成本三项收成「标签 / 输入 / 单位」一行，窄屏再换行 */
+.params-page [data-testid="cost-config"] .row { flex-wrap: nowrap; align-items: flex-start; margin: 7px 0; }
+.params-page [data-testid="cost-config"] .row > label { width: 74px; flex: none; padding-top: 6px; }
+.params-page [data-testid="cost-config"] .row > input { width: 92px !important; flex: none; }
+.params-page [data-testid="cost-config"] .row > .dim { flex: 1; min-width: 0; padding-top: 6px; font-size: 10.5px; line-height: 1.5; }
+@media (max-width: 560px) {
+  .params-page [data-testid="cost-config"] .row { flex-wrap: wrap; }
+  .params-page [data-testid="cost-config"] .row > .dim { flex-basis: 100%; padding-top: 0; }
+}
 
 @media (max-width: 1180px) {
   .params-page .af-g3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }

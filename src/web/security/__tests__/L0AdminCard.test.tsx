@@ -123,7 +123,7 @@ describe('L0AdminCard · 成员/未登录分支（enabled=false）', () => {
     render(<L0AdminCard enabled={false} />);
     expect(screen.getByTestId('l0-admin-required').textContent).toContain('仅管理员可操作');
     // 指向真正该看的地方，避免成员在「危险操作卡」里找自己状态
-    expect(screen.getByTestId('l0-admin-required').textContent).toContain('「账号与密钥」页签');
+    expect(screen.getByTestId('l0-admin-required').textContent).toContain('「密钥与凭证」页签');
     expect(screen.queryByTestId('l0-member-wrap-form')).toBeNull();
     expect(screen.queryByTestId('l0-grant-table')).toBeNull();
     // 本账号写密钥状态已迁到 MyWriteWrapCard，不在本卡

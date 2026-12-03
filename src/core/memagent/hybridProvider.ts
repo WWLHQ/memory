@@ -1,0 +1,111 @@
+// 阶段B（2026-12-03）：双路输出 embedding provider —— dense（可注入 ONNX）+ sparse（词法降级）。
+// 规格真源：specs/检索召回方案-gpahal-bge-m3-int8-2026-12-03.md §五第一步。
+// 红线：默认装配仍 hash；本 provider 仅显式启用时调用；不下载模型、不写 Memory.embedding。
+// sparse 用 dedup.ts 既有 keywordSet/entitySet 现算（零依赖），token id = FNV hash % sparseDim。
+import { createEmbeddingProvider, embedSync } from './vector.ts';
+import { entitySet, keywordSet } from './dedup.ts';
+import type { EmbeddingProvider, HybridEmbedding, SparseVector } from './types.ts';
+
+export interface BgeM3Int8Options {
+  /** dense 输出维度（bge-m3 = 1024）；缺省跟随注入的 dense provider */
+  dim?: number;
+  /** 注入的 ONNX dense provider（阶段2a OnnxEmbeddingProvider 或 fake）；缺省只有词法 sparse */
+  dense?: { embed(texts: string[]): Promise<number[][]> };
+  sparseDim?: number;
+  /** 缓存上限（条）；超出整表清空，避免无限增长。缺省 2000 */
+  cacheLimit?: number;
+  /** dense 失败永久降级 hash 时的回调（供装配层审计，本模块不伪造审计） */
+  onFallback?: (reason: string) => void;
+}
+
+function tokenId(tok: string, dim: number): number {
+  let h = 2166136261;
+  for (let i = 0; i < tok.length; i++) {
+    h ^= tok.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) % dim;
+}
+
+/**
+ * 词法 sparse：entity（错误码/配置键/单位/域名/引号标识）权重 3，keyword 权重 1。
+ * 同一 token id 多次命中累加权重；indices 升序、values 同序，L2 归一化。
+ */
+export function lexicalSparse(text: string, dim: number): SparseVector {
+  if (!Number.isInteger(dim) || dim <= 0) throw new Error(`非法 sparse 维度：${dim}`);
+  const weights = new Map<number, number>();
+  for (const t of entitySet(text)) {
+    const id = tokenId(t, dim);
+    weights.set(id, (weights.get(id) ?? 0) + 3);
+  }
+  for (const t of keywordSet(text)) {
+    const id = tokenId(t, dim);
+    weights.set(id, (weights.get(id) ?? 0) + 1);
+  }
+  const entries = [...weights.entries()].sort((a, b) => a[0] - b[0]);
+  const norm = Math.sqrt(entries.reduce((a, [, w]) => a + w * w, 0)) || 1;
+  return {
+    indices: entries.map(([id]) => id),
+    values: entries.map(([, w]) => w / norm),
+  };
+}
+
+/** dense 向量 L2 归一化（防注入的 fake provider 未归一化） */
+function normalizeDense(v: number[]): number[] {
+  const norm = Math.sqrt(v.reduce((a, x) => a + x * x, 0)) || 1;
+  return v.map((x) => x / norm);
+}
+
+export class BgeM3Int8Provider implements EmbeddingProvider {
+  readonly id = 'bge-m3-int8-hybrid';
+  readonly dim: number;
+  readonly local = true as const;
+  private readonly opts: BgeM3Int8Options;
+  private readonly hash = createEmbeddingProvider();
+  private readonly sparseDim: number;
+  private readonly cacheLimit: number;
+  private cache = new Map<string, HybridEmbedding>();
+  private denseAlive: boolean;
+
+  constructor(opts: BgeM3Int8Options = {}) {
+    this.opts = opts;
+    this.sparseDim = opts.sparseDim ?? 30000;
+    this.cacheLimit = opts.cacheLimit ?? 2000;
+    this.dim = opts.dim ?? 1024;
+    this.denseAlive = Boolean(opts.dense);
+  }
+
+  /** 单路入口：dense 存活时走模型，否则 hash（与阶段2a 降级语义一致） */
+  async embed(texts: string[]): Promise<number[][]> {
+    if (this.denseAlive && this.opts.dense) {
+      try {
+        const got = await this.opts.dense.embed(texts);
+        if (got.length === texts.length) return got.map(normalizeDense);
+        throw new Error(`dense 输出条数 ${got.length} ≠ 输入 ${texts.length}`);
+      } catch (e) {
+        this.denseAlive = false;
+        this.opts.onFallback?.(String((e as Error)?.message ?? e));
+      }
+    }
+    return this.hash.embed(texts);
+  }
+
+  /** 双路入口：dense 经 embed()（含降级），sparse 恒走本地词法（不依赖模型/tokenizer） */
+  async embedHybrid(texts: string[]): Promise<HybridEmbedding[]> {
+    return Promise.all(texts.map(async (t) => {
+      const cached = this.cache.get(t);
+      if (cached) return cached;
+      const [dense] = await this.embed([t]);
+      const out: HybridEmbedding = {
+        dense: dense ?? embedSync(t, this.hash.dim),
+        sparse: lexicalSparse(t, this.sparseDim),
+      };
+      if (this.cache.size >= this.cacheLimit) this.cache.clear();
+      this.cache.set(t, out);
+      return out;
+    }));
+  }
+
+  /** 仅供测试/诊断：当前 dense 是否存活 */
+  get denseEnabled(): boolean { return this.denseAlive; }
+}

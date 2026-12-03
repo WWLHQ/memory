@@ -69,7 +69,7 @@ describe('A24 封顶取参数快照（不回落 0.01 / 2）', () => {
     await ma.write({ content: CONTENT, category: 'pitfall', project_id: 'P1' });
     const [fb] = await storage.queryAudit({ action: 'llm_fallback' });
     expect(fb.detail.code).toBe('E_LLM_FALLBACK');
-    expect(String(fb.detail.reason)).toContain('price_cap 未设置');
+    expect(String(fb.detail.reason)).toContain('价格上限未设置');
     expect(await storage.queryAudit({ action: 'llm_proxy' })).toHaveLength(0);
   });
 

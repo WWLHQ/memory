@@ -57,7 +57,7 @@ export function VectorCard({ value, onChange, count, onToast, onProbe, saving = 
     <div className="card" data-testid="vector-card">
       <b>向量模型</b>
       <div className="note">
-        嵌入维度决定索引结构，换维度需重建索引（9.x）；重建期间禁止再次切换（R5）。
+        嵌入维度决定索引结构，换维度需重建索引；重建期间禁止再次切换。
         当前嵌入由内核 JsVectorBackend（hash 起步实现）执行，模型名用于维度/部署声明，本地权重与云端通道尚未接入。
         「探测本地后端」只验证内核 hash 后端能否产出指定维度向量，不代表所选模型权重已加载或云端通道已连通。
       </div>
@@ -88,14 +88,14 @@ export function VectorCard({ value, onChange, count, onToast, onProbe, saving = 
             type="password"
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
-            placeholder="云端模型 API Key（仅内存，不落盘 · R2）"
+            placeholder="云端模型 API Key（仅内存，不落盘）"
             style={{ flex: 1 }}
           />
         </div>
       )}
       {saving && (
         <div data-testid="rebuild-banner" style={{ marginTop: 10 }}>
-          ⏳ 正在按当前维度重嵌入已入库记忆并重建内核…（切换已锁定 · R5）
+          ⏳ 正在按当前维度重嵌入已入库记忆并重建内核…（切换已锁定）
         </div>
       )}
     </div>

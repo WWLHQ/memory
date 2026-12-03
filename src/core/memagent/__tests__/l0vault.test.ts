@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { encryptL0, parseL0EnvelopeV2 } from '../crypto.ts';
+import { encryptL0, parseL0EnvelopeV2, deriveKek, kekIterOf, L0_KEK_ITER, MAX_KDF_ITER } from '../crypto.ts';
 import { FileStorage } from '../fileStorage.ts';
 import { InMemoryStorage } from '../storage.ts';
 import type { Memory } from '../types.ts';
@@ -44,10 +44,33 @@ describe('管理密码（§4.4.1）', () => {
     await vault.setupAdminPassword(TEST_ADMIN_PW, TEST_ADMIN_ID);
     expect(await vault.status()).toMatchObject({ has_admin_wrap: true, write_unlocked: true });
     expect(keyring.value?.admin_wrap?.ct).toBeTruthy();
+    expect(keyring.value?.admin_wrap?.iter).toBe(L0_KEK_ITER); // P2-15：新签发包裹记下 210k
     expect(JSON.stringify(keyring.value)).not.toContain(TEST_ADMIN_PW);
     const a = audits.find((x) => x.detail.op === 'l0_admin_setup');
     expect(a?.action).toBe('security_change');
     await expect(vault.setupAdminPassword('another-pass', TEST_ADMIN_ID)).rejects.toMatchObject({ code: 'E_AUTH_L0' });
+  });
+
+  it('密钥环结构损坏 → status 回 keyring_error，setup 拒绝且不覆盖原环', async () => {
+    const { vault, keyring } = await createTestVault({ setup: false });
+    keyring.value = { v: 1, grants: [], requests: [], updated_at: 0 } as never;
+    const st = await vault.status();
+    expect(st.keyring_error).toContain('密钥环');
+    await expect(vault.setupAdminPassword(TEST_ADMIN_PW, TEST_ADMIN_ID))
+      .rejects.toMatchObject({ code: 'E_L0_KEYRING_CORRUPT' });
+    expect(keyring.writes).toBe(0);
+    expect((keyring.value as { v: number }).v).toBe(1);
+  });
+
+  it('密钥环缺失但已有 L0 密文 → 拒绝 setup 新密钥（防旧密文永久不可解）', async () => {
+    const { vault, keyring } = await createTestVault({
+      setup: false,
+      hasExistingCiphertext: async () => true,
+    });
+    await expect(vault.setupAdminPassword(TEST_ADMIN_PW, TEST_ADMIN_ID))
+      .rejects.toMatchObject({ code: 'E_L0_KEYRING_LOST' });
+    expect(keyring.value).toBeNull();
+    expect(keyring.writes).toBe(0);
   });
 
   it('轮换：旧密码失效、新密码可解、DEK 不变（旧密文仍可解）', async () => {
@@ -238,6 +261,41 @@ describe('解锁与连续会话（§4.4.3）', () => {
     expect(t.audits.some((a) => a.action === 'l0_auth_expire' && a.detail.reason === 'user_closed')).toBe(true);
     // 重复 lock 幂等
     await t.vault.lock(u.l0_session_id);
+  });
+
+  it('P2-7：持 grant_id 不等于可读他人原文——grantee/状态/项目 scope 三项全对才放行（项目级授权口径）', async () => {
+    const t = await createTestVault();
+    const g = await grant(t, { scope: ['P1'] });
+    const u = await t.vault.unlock({ grant_id: g.grant_id, password: TEST_GRANT_PW, user_id: GRANTEE });
+    const env = await t.vault.seal('授权范围内的原文');
+
+    // 本人在授权项目内可读
+    expect(await t.vault.decrypt({
+      l0_session_id: u.l0_session_id, project_id: 'P1', mem_id: 'm1', envelope: env, owner_user_id: GRANTEE,
+    })).toBe('授权范围内的原文');
+
+    // 同一项目内的「他人原文」是项目级授权口径（设计选择，不冒充逐条授权）：
+    // 授权有效时可在 P1 内读他人；真正要拒绝的是「授权记录与当前会话对不上」。
+    expect(await t.vault.decrypt({
+      l0_session_id: u.l0_session_id, project_id: 'P1', mem_id: 'm1', envelope: env, owner_user_id: 'u2',
+    })).toBe('授权范围内的原文');
+
+    // 授权记录被篡改（grantee 不再等于会话用户）→ 即使 grant_id 存在也拒绝
+    const rec = t.keyring.value!.grants.find((x) => x.grant_id === g.grant_id)!;
+    rec.grantee_user_id = 'u3';
+    await t.keyring.write(t.keyring.value!);
+    await expect(t.vault.decrypt({
+      l0_session_id: u.l0_session_id, project_id: 'P1', mem_id: 'm1', envelope: env, owner_user_id: 'u2',
+    })).rejects.toMatchObject({ code: 'E_L0_NO_GRANT' });
+    expect(t.audits.some((a) => a.action === 'l0_auth_fail' && a.detail.reason === 'grant_invalid')).toBe(true);
+
+    // 授权被篡改为 active（非 consumed）→ 同样不可再读：只有一次性消费态有效
+    rec.grantee_user_id = GRANTEE;
+    rec.status = 'active';
+    await t.keyring.write(t.keyring.value!);
+    await expect(t.vault.decrypt({
+      l0_session_id: u.l0_session_id, project_id: 'P1', mem_id: 'm1', envelope: env, owner_user_id: 'u2',
+    })).rejects.toMatchObject({ code: 'E_L0_NO_GRANT' });
   });
 
   it('scope 校验：授权仅含 P1 → 解密 P2 抛 E_L0_NO_GRANT；密文篡改 → E_AUTH_L0', async () => {
@@ -566,5 +624,20 @@ describe('成员写解锁口令（§4.4.4-B）', () => {
     const p2 = await t.vault.decrypt({ l0_session_id: u.l0_session_id, project_id: 'P1', mem_id: 'm2', envelope: envMember });
     expect(p1).toBe('管理员封存原文');
     expect(p2).toBe('成员续写原文');
+  });
+});
+
+describe('P2-15/16：KEK 迭代数记录与防篡改边界', () => {
+  it('kekIterOf：有记录按记录；无记录回退 100k；越界/非整数拒绝', () => {
+    expect(kekIterOf({ iter: L0_KEK_ITER })).toBe(L0_KEK_ITER);
+    expect(kekIterOf({})).toBe(100_000);
+    expect(() => kekIterOf({ iter: 99_999 })).toThrow(/迭代数非法/);
+    expect(() => kekIterOf({ iter: MAX_KDF_ITER + 1 })).toThrow(/迭代数非法/);
+    expect(() => kekIterOf({ iter: 100_000.5 })).toThrow(/迭代数非法/);
+  });
+
+  it('deriveKek 拒绝越界迭代数（不把不可信文件的 iter 直接送进 PBKDF2）', async () => {
+    await expect(deriveKek('pw', 'AAAAAAAAAAAAAAAAAAAAAA==', MAX_KDF_ITER + 1)).rejects.toMatchObject({ code: 'E_AUTH_L0' });
+    await expect(deriveKek('pw', 'AAAAAAAAAAAAAAAAAAAAAA==', 1)).rejects.toMatchObject({ code: 'E_AUTH_L0' });
   });
 });

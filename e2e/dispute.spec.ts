@@ -23,8 +23,8 @@ test.describe('冲突裁决页 · 真实账本', () => {
     await page.goto(APP);
     await expect(page.locator('[data-testid="dispute-page"]')).toBeVisible();
     await expect(page.locator('[data-testid="dispute-empty"]')).toBeVisible();
-    await expect(page.locator('[data-testid="dispute-empty"]')).toContainText('当前账本无待裁决冲突');
-    await expect(page.locator('[data-testid="queue"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="dispute-empty"]')).toContainText('没有待裁决冲突');
+    await expect(page.locator('[data-testid="queue"]')).toHaveCount(1);
     await expect(page.locator('[data-testid^="queue-item-"]')).toHaveCount(0);
     expect(errors).toEqual([]);
   });
@@ -35,13 +35,13 @@ test.describe('冲突裁决页 · 真实账本', () => {
     await page.goto(APP);
     // ① 待裁决队列：筛选行 + 计数 + 表头骨架
     await expect(page.locator('[data-testid="dispute-filter"]')).toBeVisible();
-    await expect(page.locator('[data-testid="dispute-filter-all"]')).toContainText('待裁决队列（0）');
-    await expect(page.locator('[data-testid="dispute-filter-overdue"]')).toContainText('超期 >7 天（0）');
+    await expect(page.locator('[data-testid="dispute-filter-all"]')).toContainText('全部 0');
+    await expect(page.locator('[data-testid="dispute-filter-overdue"]')).toContainText('超期 >7 天 0');
     await expect(page.locator('[data-testid="dispute-filter-type"]')).toBeDisabled();
-    await expect(page.locator('[data-testid="dispute-empty"]')).toContainText('conflict_id');
+    await expect(page.locator('[data-testid="dispute-empty"]')).toContainText('没有待裁决冲突');
     // ② 双栏对比：标题与未选中占位常驻，两侧面板不出现
     await expect(page.locator('[data-testid="compare-panel"]')).toContainText('双栏对比');
-    await expect(page.locator('[data-testid="compare-empty"]')).toContainText('在队列中选择一条冲突查看对照');
+    await expect(page.locator('[data-testid="compare-empty"]')).toContainText('选择左侧一条冲突');
     await expect(page.locator('[data-testid="panel-old"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="panel-new"]')).toHaveCount(0);
     // ③ 裁决方式与动作：人工可用、AI 禁用写原因、四项动作常驻但禁用
@@ -52,11 +52,12 @@ test.describe('冲突裁决页 · 真实账本', () => {
     for (const v of ['auto_override', 'user_confirm', 'merge', 'hold']) {
       await expect(page.locator(`[data-testid="verdict-${v}"]`)).toBeDisabled();
     }
-    // ④ 裁决历史：表头常驻，无记录时一行如实空态
-    await expect(page.locator('[data-testid="audit-log"]')).toContainText('request_id');
-    await expect(page.locator('[data-testid="audit-log"]')).toContainText('动作');
-    await expect(page.locator('[data-testid="audit-log"]')).toContainText('note');
-    await expect(page.locator('[data-testid="history-empty"]')).toContainText('暂无裁决记录');
+    // ④ 裁决历史：切到处理记录页签后，表头常驻，无记录时一行如实空态
+    await page.locator('[data-testid="dispute-tab-history"]').click();
+    await expect(page.locator('[data-testid="audit-log"]')).toContainText('时间');
+    await expect(page.locator('[data-testid="audit-log"]')).toContainText('说明');
+    await expect(page.locator('[data-testid="audit-log"]')).toContainText('裁决');
+    await expect(page.locator('[data-testid="history-empty"]')).toContainText('还没有处理记录');
     await expect(page.locator('[data-testid^="audit-row-"]')).toHaveCount(0);
   });
 });

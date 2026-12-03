@@ -1,29 +1,29 @@
-// 2026-11-21 首页 1:1 复刻（设计真源 stratum-a-full.html pg-home），覆盖 2026-11-16 的两条版式约定：
-// ① 效果四卡 = af-stat k/v/d 三段（设计稿无图标位、无来源行；批次52 去掉 align-items 让四卡等高同尺寸）；
-// ② 右栏顺序（批次52）：今日概览 → TOKEN 节省率 → 补炼队列 → MCP 接入 → 引擎延迟排行；
-// ③ 卡片文案口径断言仍在 AgentOnboard/__tests__/coreReal.test.ts（唯一来源）。
-// jsdom 不加载外链 CSS，所以版式靠读 overviewPage.css 钉住；顺序靠真实渲染后的 DOM 位置断言。
-// 闸门 C 变异靶点：给 .af-g4 加回 align-items、把 .src 加回卡片、或右栏顺序改回旧版，本文件必红。
+// 2026-12-02 首页按 design/ui/首页_插入总览模块_设计稿.html 全页改造：
+// ① KPI = .home-kpi 四卡（8px 圆角、25px mono 主值、来源行 + 审计入口）；
+// ② 总览模块 = .ov-module（左图谱/异常/审计，右今日/TOKEN/补炼/MCP/引擎）；
+// ③ 下方 = 需要处理 / 近 1 小时召回 / 运行状态 / 快捷入口 / 记忆层级，全部真实数据；
+// ④ 页头 = 首页 + 本机主源/同步/L0 + 刷新/写入记忆（不再有登出/立即备份）。
+// jsdom 不加载外链 CSS，版式靠读 overviewPage.css + homePage.css 钉住。
 import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import type { OverviewSnapshot, OverviewRefinePanel } from '../../shell/overview.ts';
 import { emptyLayerGraph } from '../../Home/layerGraph.ts';
 
-const css = readFileSync(`${process.cwd()}/src/web/overview/overviewPage.css`, 'utf8');
+const css = [
+  readFileSync(`${process.cwd()}/src/web/overview/overviewPage.css`, 'utf8'),
+  readFileSync(`${process.cwd()}/src/web/overview/homePage.css`, 'utf8'),
+].join('\n');
 
 const h = vi.hoisted(() => ({
   loadOverview: vi.fn(),
   loadMcpPanel: vi.fn(),
-  logoutCurrentSession: vi.fn(),
 }));
 
 vi.mock('../../shell/overview.ts', () => ({ loadOverview: h.loadOverview, loadMcpPanel: h.loadMcpPanel }));
 vi.mock('../../kernel.ts', () => ({ rebuildKernelForDataPlane: vi.fn() }));
 vi.mock('../../shared/hostTheme.ts', () => ({ useHostTheme: () => 'light' }));
 vi.mock('../../shared/shellNavigate.ts', () => ({ requestShellView: vi.fn() }));
-// 批次51：页头登出走 ShellLoginDialog 的真实口径；单测只验「点击触发一次登出 + 整壳重载」
-vi.mock('../../shell/ShellLoginDialog.tsx', () => ({ logoutCurrentSession: h.logoutCurrentSession }));
 
 import { OverviewPage } from '../OverviewPage.tsx';
 
@@ -57,6 +57,11 @@ function snap(over: Partial<OverviewSnapshot> = {}): OverviewSnapshot {
     gains: [],
     raw: { gains: [], anomalies: [], activeMemories: [], todos: [] },
     pendingSync: 0,
+    sync: { lastReconcileAt: 0, pendingSync: 0, wired: false },
+    recentRecalls: [
+      { query: '首页信息架构', hits: 4, qualityPct: 92, layers: ['L1', 'L4'], at: Date.UTC(2026, 10, 10, 1, 20, 0), request_id: 'req_7f3a' },
+      { query: 'MCP 客户端配置', hits: 2, qualityPct: null, layers: ['L1'], at: Date.UTC(2026, 10, 10, 1, 10, 0), request_id: '' },
+    ],
     health: { status: 'ok', detail: 'HTTP 200', checkedAt: 1 },
     session: true,
     billing: { status: 'ok', detail: '1 个引擎厂商实时可查', live: 1, total: 1 },
@@ -76,19 +81,16 @@ function snap(over: Partial<OverviewSnapshot> = {}): OverviewSnapshot {
   };
 }
 
-describe('效果证据四卡：设计稿版式契约（1:1 复刻）', () => {
-  it('四卡网格 4 等份轨道且不设 align-items（默认 stretch 等高，批次52 四卡同尺寸）', () => {
-    // 断言锁在 .af-g4 自己的声明块内（[^}]*）：.af-cols 也有 align-items:start，[\s\S]*? 会跨块误命中。
-    // 批次52：去掉 start 对齐，四卡默认 stretch 等高同尺寸（用户拍板「最上面四卡片大小要一样」）。
-    expect(css).toMatch(/\.af-g4\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
-    expect(css).not.toMatch(/\.af-g4\s*\{[^}]*align-items/);
+describe('首页 KPI 四卡：设计稿版式契约', () => {
+  it('四卡网格 4 等份轨道，卡 = 8px 圆角 + 左侧 2px 色条', () => {
+    expect(css).toMatch(/\.hm-page \.home-kpis\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
+    expect(css).toMatch(/\.hm-page \.home-kpi\s*\{[^}]*border-radius:\s*8px/);
+    expect(css).toMatch(/\.hm-page \.home-kpi::before\s*\{[^}]*width:\s*2px/);
   });
 
-  it('统计卡 = k/v/d 三段：.v 是 mono 24px 主数值（批次52 方向纠偏：内卡对齐外层设计稿规格）；不再有 .src 来源行', () => {
-    expect(css).toMatch(/\.af-stat \.v\s*\{[^}]*font-size:\s*24px/);
-    expect(css).toMatch(/\.af-stat \.v\s*\{[^}]*font-family:\s*var\(--mono\)/);
-    expect(css).toMatch(/\.af-stat \.d\.mut\s*\{/);
-    expect(css).not.toMatch(/\.af-stat \.src/);
+  it('主值 = mono 25px，来源行小字，不再有 af-stat 的 k/v/d 结构', () => {
+    expect(css).toMatch(/\.hm-page \.home-kpi \.hk-value\s*\{[^}]*font:\s*700 25px\/1\.1 var\(--mono\)/);
+    expect(css).toMatch(/\.hm-page \.home-kpi \.hk-foot\s*\{[^}]*font-size:\s*9px/);
   });
 });
 
@@ -99,7 +101,7 @@ describe('效果证据四卡：结构与顺序（真实渲染）', () => {
     h.loadMcpPanel.mockResolvedValue(MCP_OK);
   });
 
-  it('四卡同容器、同 class，k/v/d 齐全；图标与来源行不渲染', async () => {
+  it('四卡同容器、同 class，hk-top/hk-value/hk-foot 齐全；图标 emoji 不渲染', async () => {
     h.loadOverview.mockResolvedValue(snap());
     render(<OverviewPage />);
     const wrap = await screen.findByTestId('home-gains');
@@ -107,15 +109,15 @@ describe('效果证据四卡：结构与顺序（真实渲染）', () => {
     expect(cards).toHaveLength(4);
     for (const card of cards) {
       expect(card.parentElement).toBe(wrap);
-      expect(card.className).toContain('af-panel');
-      expect(card.className).toContain('af-stat');
-      expect(card.querySelector('.k')).not.toBeNull();
-      expect(card.querySelector('.v')).not.toBeNull();
-      expect(card.querySelector('.d')).not.toBeNull();
-      expect(card.querySelector('.src')).toBeNull();
-      // 图标 emoji 只在导航条使用，四卡 k 段不再带图标位
-      expect(card.querySelector('.k')!.textContent).not.toMatch(/[🪙⚡🔁💸]/u);
+      expect(card.className).toContain('home-kpi');
+      expect(card.querySelector('.hk-top')).not.toBeNull();
+      expect(card.querySelector('.hk-value')).not.toBeNull();
+      expect(card.querySelector('.hk-foot')).not.toBeNull();
+      expect(card.querySelector('.hk-label')!.textContent).not.toMatch(/[🪙⚡🔁💸]/u);
     }
+    // 真实徽标不冒充窗口：账本没有「近 30 天」聚合，就只写「账本累计」
+    expect(wrap.textContent).toContain('账本累计');
+    expect(wrap.textContent).not.toContain('近 30 天');
   });
 
   it('批次52 右栏顺序：今日概览上移至首位（原 TOKEN 节省率位置）→ TOKEN → 补炼 → MCP → 引擎', async () => {
@@ -129,46 +131,44 @@ describe('效果证据四卡：结构与顺序（真实渲染）', () => {
     }
   });
 
-  it('页头 = af-head 模板：标题 + UTC+08:00 副行 + 立即备份/+ 写入记忆，无「重读」按钮', async () => {
+  it('页头 = 首页 + 本机主源/同步/L0 副行 + 刷新/写入记忆', async () => {
     h.loadOverview.mockResolvedValue(snap());
     render(<OverviewPage />);
     const head = await screen.findByTestId('overview-head');
-    expect(head.className).toContain('af-head');
-    expect(head.querySelector('h1')!.textContent).toBe('总览工作台');
-    expect(head.querySelector('.sub')!.textContent).toContain('UTC+08:00');
-    expect(head.querySelector('.sub')!.textContent).toContain('数据根 D:\\data');
-    expect(screen.getByRole('button', { name: '立即备份' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '+ 写入记忆' })).toBeInTheDocument();
-    expect(screen.queryByTestId('home-reload')).toBeNull();
+    expect(head.className).toContain('page-head');
+    expect(head.querySelector('h1')!.textContent).toBe('首页');
+    const sub = head.querySelector('.page-sub')!.textContent!;
+    expect(sub).toContain('本机主源');
+    expect(sub).toContain('同步');
+    expect(sub).toContain('未接通');
+    expect(sub).toContain('L0');
+    expect(screen.getByTestId('home-refresh')).toBeInTheDocument();
+    expect(screen.getByTestId('home-write')).toBeInTheDocument();
+    expect(screen.queryByTestId('ov-logout')).toBeNull();
+    expect(screen.queryByRole('button', { name: '立即备份' })).toBeNull();
   });
 
-  it('批次51：登录态页头「立即备份」前有「登出」按钮（点击触发一次真实登出，随后整壳重载）', async () => {
-    h.loadOverview.mockResolvedValue(snap()); // snap 默认 session: true
-    h.logoutCurrentSession.mockResolvedValue({ backendAccepted: true });
-    render(<OverviewPage />);
-    const logout = await screen.findByTestId('ov-logout');
-    expect(logout).toBeEnabled();
-    expect(logout.textContent).toBe('登出');
-    // 位置在「立即备份」之前
-    const backup = screen.getByRole('button', { name: '立即备份' });
-    expect(logout.compareDocumentPosition(backup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // 点击后先禁用防重复（jsdom 无 navigation，重载那句由源码级契约钉住，见文件末尾）
-    fireEvent.click(logout);
-    expect(logout).toBeDisabled();
-    await waitFor(() => expect(h.logoutCurrentSession).toHaveBeenCalledTimes(1));
-  });
-
-  it('批次51：登出 → 整壳重载（iframe 内无壳层回调通道，靠同源重载同步会话态）', () => {
-    expect(readFileSync(`${process.cwd()}/src/web/overview/OverviewPage.tsx`, 'utf8'))
-      .toMatch(/logoutCurrentSession\(\)\.finally\(\(\) => window\.parent\.location\.reload\(\)\)/);
-  });
-
-  it('批次51：未登录页头显示「去登录」、不渲染「登出」（没有会话就没有可登出的东西）', async () => {
+  it('未登录页头显示「登录」、不渲染「登出」', async () => {
     h.loadOverview.mockResolvedValue(snap({ session: false }));
     render(<OverviewPage />);
     await screen.findByTestId('overview-head');
     expect(screen.queryByTestId('ov-logout')).toBeNull();
-    expect(screen.getByRole('button', { name: '去登录' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: '登录' }).length).toBeGreaterThan(0);
+  });
+
+  it('新版式四块真实区域齐全：需要处理 / 近 1 小时召回 / 运行状态 / 记忆层级', async () => {
+    h.loadOverview.mockResolvedValue(snap());
+    render(<OverviewPage />);
+    expect(await screen.findByTestId('home-worklist')).toBeInTheDocument();
+    expect(screen.getByTestId('home-recall-table')).toBeInTheDocument();
+    expect(screen.getByTestId('home-status')).toBeInTheDocument();
+    expect(screen.getByTestId('home-quick')).toBeInTheDocument();
+    expect(screen.getByTestId('home-layer-card')).toBeInTheDocument();
+    expect(screen.getByTestId('home-overview-embed')).toBeInTheDocument();
+    // 召回表：真实 query、命中、质量缺失显示未记录、无 request_id 显示账本无链路
+    expect(screen.getByText('首页信息架构')).toBeInTheDocument();
+    expect(screen.getAllByText('未记录').length).toBeGreaterThan(0);
+    expect(screen.getByText('账本无链路')).toBeInTheDocument();
   });
 
   it('异常速览 = af-alert 模板行（error→bad）+ hint 近 30 分钟', async () => {

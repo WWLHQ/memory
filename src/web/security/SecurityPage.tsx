@@ -37,6 +37,18 @@ import {
 import type { ApiKey, PwdPolicy } from './types.ts';
 import { useHostTheme } from '../shared/hostTheme.ts';
 import '../shared/afPage.css';
+import '../shared/cxPage.css';
+import './securityWorkspace.css';
+
+/** 错误原文保留在 title，正文只说人话；不把 E_* 枚举直接摆在界面 */
+const humanError = (raw?: string | null): string => {
+  const text = String(raw ?? '').trim();
+  if (!text) return '';
+  if (text.includes('L0 授权端口未注入') || text.includes('E_NOT_IMPLEMENTED')) return 'L0 授权端口未接入（桌面版可用）';
+  if (text.includes('宿主能力不可用') || text.includes('非桌面壳环境')) return '非桌面运行环境，本机服务不可用';
+  if (/^unknown$/i.test(text)) return '原因未知';
+  return text.replace(/\[E_[A-Z0-9_]+\]\s*/g, '').trim() || '读取失败';
+};
 
 /** 服务端密钥记录 → 表格视图（masked 只含 label/尾号，绝不含明文） */
 function toKeyView(k: ApiKeyRecord): ApiKey {
@@ -87,7 +99,7 @@ const REMEDY: Record<string, Remedy> = {
   },
   'chk-role': {
     why: '你现在用的是普通成员账号，所以危险设置和管理接口都被锁住了——这是权限设计，不是出了故障。',
-    need: '用管理员账号重新登录。你自己没法把当前成员账号改成管理员：改角色这一步本身就需要管理员（系统不允许自己给自己提权）。若这个成员账号确实要永久升为管理员，请让另一位管理员在「账号与密钥」里改，改完该账号的旧会话会失效，仍要重新登录。',
+    need: '用管理员账号重新登录。你自己没法把当前成员账号改成管理员：改角色这一步本身就需要管理员（系统不允许自己给自己提权）。若这个成员账号确实要永久升为管理员，请让另一位管理员在「密钥与凭证」里改，改完该账号的旧会话会失效，仍要重新登录。',
     after: '换成管理员账号登录后会全面部检查通过，危险设置解锁，这项自动消失。',
     action: 'admin-login',
   },
@@ -300,7 +312,7 @@ export function SecurityPage() {
       k: '管理员角色',
       testid: 'chk-role',
       tone: role === 'admin' ? 'ok' : 'warn',
-      v: role === 'admin' ? '管理员（危险操作卡启用）' : role === 'member' ? '普通成员（危险操作卡禁用）' : '未登录（危险操作卡禁用）',
+      v: role === 'admin' ? '管理员（维护操作可用）' : role === 'member' ? '普通成员（维护操作只读）' : '未登录（维护操作不可用）',
     },
     {
       k: '密码策略',
@@ -312,7 +324,7 @@ export function SecurityPage() {
       k: 'L0 密钥环',
       testid: 'chk-l0',
       tone: l0Err ? 'err' : l0 ? (l0.write_unlocked ? 'warn' : 'ok') : 'info',
-      v: l0Err ? `读取失败：${l0Err}` : l0
+      v: l0Err ? `读取失败：${humanError(l0Err)}` : l0
         ? `管理密码包装 ${l0.has_admin_wrap ? '已设置' : '未设置'} · 写密钥 ${l0.write_unlocked ? '已解锁' : '锁定'} · 活跃授权 ${l0.active_grants}`
         : '读取中…',
     },
@@ -392,379 +404,292 @@ export function SecurityPage() {
       : '没有需要封存的旧段（状态未变）。');
   };
 
-  return (
+return (
     <div className="p0-page af-page" data-testid="security-page">
-      <div className="af-head" data-testid="security-head">
-        <h1>账号与安全</h1>
-        <span className="sub">
-          账号与角色 · 会话与登录安全 · L0 密钥环 · 审计链完整性 · 真实接口（失败原样报错误码）
-        </span>
-        <span className="right">
-          <span className="p0-tag info">真实审计账本</span>
-          <button
-            type="button"
-            className={`p0-tag ${issueCount > 0 ? 'warn' : 'ok'}`}
-            data-testid="security-issue-chip"
-            aria-expanded={issuesOpen}
-            aria-controls="sec-issue-list"
-            title={issueCount > 0 ? `展开这 ${issueCount} 项分别是什么、怎么处理` : '当前没有需处理项'}
-            style={{ cursor: issueCount > 0 ? 'pointer' : 'default' }}
-            disabled={issueCount === 0}
-            onClick={() => setIssuesOpen((v) => !v)}
-          >
-            {issueCount > 0 ? `${issueCount} 项需处理 ${issuesOpen ? '▴' : '▾'}` : '全部检查通过'}
-          </button>
-        </span>
-      </div>
-
-      {/* ── 摘要读数条（真实接口：/api/me、内核 l0Status、/api/mirror/audit） ── */}
-      <section className="af-panel" data-testid="security-readout">
-        <div className="af-ph"><h3>安全摘要</h3><span className="hint">真实检查 · 不把失败改判为通过</span></div>
-        <div className="af-pb">
-          <div className="af-g4">
-            <div className="af-stat">
-              <div className="k">账号与角色 <span>role</span></div>
-              <div className="v sm">{role ?? '未登录'}</div>
-              <div className={role === 'admin' ? 'd' : 'd mut'}>
-                {role === 'admin' ? `管理员 · 账号表 ${accounts.length} 条` : '危险操作卡与管理员接口被禁用'}
-              </div>
-            </div>
-            <div className="af-stat">
-              <div className="k">登录会话 <span>session</span></div>
-              <div className="v sm">{loading ? '校验中' : context ? context.user_id : sid ? '会话无效' : '未登录'}</div>
-              <div className={context ? 'd mut' : 'd bad'}>
-                {context ? `角色 ${context.role ?? 'member'} · /api/me 已确认` : '无有效会话：敏感接口返回 401/403'}
-              </div>
-            </div>
-            <div className="af-stat">
-              <div className="k">L0 密钥环 <span>l0Status</span></div>
-              <div className={`v sm${l0Err ? ' bad' : ''}`}>
-                {l0Err ? '不可用' : l0 ? (l0.write_unlocked ? '已解锁' : '已锁定') : '读取中'}
-              </div>
-              <div className={l0Err ? 'd bad' : 'd mut'}>
-                {l0Err ? l0Err : l0 ? `管理密码包装 ${l0.has_admin_wrap ? '已设置' : '未设置'} · 活跃授权 ${l0.active_grants}` : '读取内核密钥环状态中'}
-              </div>
-            </div>
-            <div className="af-stat">
-              <div className="k">审计链完整性 <span>mirror integrity</span></div>
-              <div className={`v sm${chain && !chain.ok ? ' bad' : ''}`}>
-                {chain ? (chain.ok ? `sealed ${chain.sealed}` : '不可校验') : '读取中'}
-              </div>
-              <div className={chain && (!chain.ok || chain.legacy_unsealed > 0) ? 'd bad' : 'd mut'}>
-                {chain
-                  ? (chain.ok
-                    ? (chain.legacy_unsealed > 0 ? `未签名旧段 ${chain.legacy_unsealed} 条` : 'HMAC-SHA256 链完整')
-                    : (chain.error ?? chain.reason ?? '接口不可达'))
-                  : '读取 /api/mirror/audit integrity 中'}
-              </div>
-            </div>
-            <div className="af-stat">
-              <div className="k">需处理 <span>warn + err</span></div>
-              <div className={`v${issueCount > 0 ? ' bad' : ''}`}>{issueCount}</div>
-              <div className={issueCount > 0 ? 'd bad' : 'd'}>
-                {issueCount > 0 ? '点右上角计数逐条展开处理路径' : '全部检查通过'}
-              </div>
-            </div>
+      <div className="cx-page">
+        <header className="cx-head">
+          <div className="cx-head-main">
+            <div className="cx-title"><h1>账号与安全</h1></div>
+            <div className="cx-sub">账号与权限 · 密钥环 · 审计链 · 失败写明原因</div>
           </div>
-          <p className="af-note">
-            数据来源：/api/me（会话与角色）、/api/policy（密码策略）、内核 l0Status（密钥环）、内核审计账本（L0 留痕）、
-            /api/mirror/audit integrity（签名链）。每一项都是真实读取；失败写真实错误码，不用默认值冒充通过。
-          </p>
+          <div className="cx-actions">
+            <button type="button" className="cx-btn" data-testid="security-refresh-all" onClick={() => void refreshChecks()}>重新检查</button>
+            <button
+              type="button"
+              className={`cx-badge ${issueCount > 0 ? 'warn' : 'ok'}`}
+              data-testid="security-issue-chip"
+              aria-expanded={issuesOpen}
+              aria-controls="sec-issue-list"
+              title={issueCount > 0 ? `展开这 ${issueCount} 项分别是什么、怎么处理` : '当前没有需处理项'}
+              style={{ cursor: issueCount > 0 ? 'pointer' : 'default', height: 29, padding: '0 10px' }}
+              disabled={issueCount === 0}
+              onClick={() => setIssuesOpen((v) => !v)}
+            >
+              <span className="led" />
+              {issueCount > 0 ? `${issueCount} 项需处理` : '全部检查通过'}
+              {issueCount > 0 && <span className="cx-caret" aria-hidden />}
+            </button>
+          </div>
+        </header>
+
+        {/* 顶部真实读数：会话 / 角色 / L0 / 审计链；失败直接写错误，不换成「通过」 */}
+        <div className="cx-kpis" data-testid="security-readout">
+          <div className="cx-kpi">
+            <div className="k">账号与角色</div>
+            <div className="v sm">{role ?? '未登录'}</div>
+            <div className="d">{role === 'admin' ? `管理员 · 账号 ${accounts.length} 条` : role === 'member' ? '普通成员 · 危险操作只读' : '无会话 · 敏感接口 401/403'}</div>
+          </div>
+          <div className="cx-kpi">
+            <div className="k">登录会话</div>
+            <div className="v sm">{loading ? '校验中' : context ? context.user_id : sid ? '会话无效' : '未登录'}</div>
+            <div className={context ? 'd ok' : 'd err'}>{context ? `角色 ${context.role ?? 'member'}` : '没有有效登录会话'}</div>
+          </div>
+          <div className="cx-kpi">
+            <div className="k">L0 密钥环</div>
+            <div className={`v sm${l0Err ? ' err' : ''}`}>{l0Err ? '不可用' : l0 ? (l0.write_unlocked ? '已解锁' : '已锁定') : '读取中'}</div>
+            <div className={l0Err ? 'd err' : 'd'} title={l0Err || undefined}>{l0Err ? humanError(l0Err) : l0 ? `包装${l0.has_admin_wrap ? '已设置' : '未设置'} · 活跃授权 ${l0.active_grants}` : '读取内核密钥环状态中'}</div>
+          </div>
+          <div className="cx-kpi">
+            <div className="k">审计链完整性</div>
+            <div className={`v sm${chain && !chain.ok ? ' err' : ''}`}>{chain ? (chain.ok ? `sealed ${chain.sealed}` : '不可校验') : '读取中'}</div>
+            <div className={chain && (!chain.ok || chain.legacy_unsealed > 0) ? 'd warn' : 'd'}>{chain ? (chain.ok ? (chain.legacy_unsealed > 0 ? `未签名旧段 ${chain.legacy_unsealed} 条` : 'HMAC-SHA256 链完整') : (chain.error ?? chain.reason ?? '接口不可达')) : '读取中'}</div>
+          </div>
         </div>
-      </section>
 
-      {/* ── 场景分组：账号/会话/L0/审计链各一张，动作直达真实面板 ── */}
-      <div className="af-g2" data-testid="security-groups">
-        <section className="af-panel" data-testid="security-group-account">
-          <div className="af-ph"><h3>账号与角色</h3><span className="hint">/api/accounts · /api/me</span></div>
-          <div className="af-pb">
-            <p className="af-q">有哪些账号、谁是管理员、谁能改危险设置？</p>
-            <div className="af-mini">
-              <span>当前角色 <b>{role ?? '未登录'}</b></span>
-              <span>账号表 <b>{role === 'admin' ? `${accounts.length} 条` : '需管理员'}</b></span>
-              <span>密钥 <b>{role === 'admin' ? `${rawKeys.length} 条` : '需管理员'}</b></span>
-            </div>
-            <p className="af-note">来源：真实后端 /api/accounts · /api/keys（成员会话不返回）。</p>
-            <div className="af-actions">
-              <button type="button" className="btn" data-testid="security-jump-accounts" onClick={() => jumpToTab(2, 'admin-accounts-card')}>打开账号与密钥</button>
-              {role !== 'admin' && <span className="dim" style={{ fontSize: 11 }}>需管理员会话才能改角色</span>}
-            </div>
-          </div>
-        </section>
-
-        <section className="af-panel" data-testid="security-group-session">
-          <div className="af-ph"><h3>会话与登录安全</h3><span className="hint">/api/me · /api/policy</span></div>
-          <div className="af-pb">
-            <p className="af-q">登录是否有效，密码策略与传输/脱敏是否真生效？</p>
-            <div className="af-mini">
-              <span>会话 <b>{context ? '有效' : sid ? '无效' : '未登录'}</b></span>
-              <span>最小长度 <b>{policy.min_len}</b></span>
-              <span>TLS <b>{tlsOn ? 'https' : proto}</b></span>
-              <span>L1 脱敏 <b>{desensOn ? '已启用' : '未生效'}</b></span>
-            </div>
-            <p className="af-note">来源：/api/me 会话校验、后端 home-policy.json、运行时 sanitizeL1 探针与当前协议。</p>
-            <div className="af-actions">
-              <button type="button" className="btn" data-testid="security-jump-policy" onClick={() => jumpToTab(1, 'pwd-upper')}>打开密码策略</button>
-            </div>
-          </div>
-        </section>
-
-        <section className="af-panel" data-testid="security-group-l0">
-          <div className="af-ph"><h3>L0 密钥环</h3><span className="hint">内核 l0Status</span></div>
-          <div className="af-pb">
-            <p className="af-q">L0 加密密钥能不能用，写密钥是否已解锁？</p>
-            <div className="af-mini">
-              <span>状态 <b>{l0Err ? '不可用' : l0 ? (l0.write_unlocked ? '写密钥已解锁' : '写密钥锁定') : '读取中'}</b></span>
-              <span>管理密码包装 <b>{l0 ? (l0.has_admin_wrap ? '已设置' : '未设置') : '读取中'}</b></span>
-              <span className={l0Err ? 'bad' : ''}>错误 <b className={l0Err ? 'bad' : ''}>{l0Err || '无'}</b></span>
-            </div>
-            <p className="af-note">来源：内核 L0 密钥环真实状态；锁定态下写 L0 会被内核拒绝，不在页面伪造解锁。</p>
-            <div className="af-actions">
-              <button type="button" className="btn" data-testid="security-jump-l0" onClick={() => jumpToTab(1, 'l0-admin-card')}>去解锁 / 管理 L0</button>
-              <button type="button" className="btn" data-testid="security-refresh-l0" onClick={() => void refreshChecks()}>重新读取</button>
-            </div>
-          </div>
-        </section>
-
-        <section className="af-panel" data-testid="security-group-chain">
-          <div className="af-ph"><h3>审计链完整性</h3><span className="hint">HMAC-SHA256</span></div>
-          <div className="af-pb">
-            <p className="af-q">审计账本是否被改过，未签名旧段能否补签封存？</p>
-            <div className="af-mini">
-              <span>结论 <b>{chain ? (chain.ok ? '链完整' : '校验失败 / 不可达') : '读取中'}</b></span>
-              <span>sealed <b>{chain?.sealed ?? '未读取'}</b></span>
-              <span>未签名旧段 <b className={chain && chain.legacy_unsealed > 0 ? 'bad' : ''}>{chain ? chain.legacy_unsealed : '未读取'}</b></span>
-              <span>错误 <b>{chain && !chain.ok ? (chain.error ?? chain.reason ?? 'unknown') : '无'}</b></span>
-            </div>
-            <p className="af-note">
-              来源：/api/mirror/audit integrity + 本机 home-mirror.key；封存只补签名不改内容，链断时禁止封存。
-            </p>
-            <div className="af-actions">
-              <button
-                type="button" className="btn primary" data-testid="security-chain-reseal"
-                disabled={resealing || !chain?.ok || (chain?.legacy_unsealed ?? 0) === 0 || role !== 'admin'}
-                onClick={() => void doReseal()}
-              >
-                {resealing ? '封存中…' : `封存未签名旧段${chain ? `（${chain.legacy_unsealed} 条）` : ''}`}
-              </button>
-              <a className="btn" data-testid="security-jump-audit" href="../audit.html">打开审计日志</a>
-              <span className="dim" style={{ fontSize: 11 }}>
-                {!chain?.ok ? '链校验未通过：按钮禁用' : role !== 'admin' ? '需管理员会话' : ''}
-              </span>
-            </div>
-          </div>
-        </section>
-      </div>
-
-      {/* 「N 项需处理」逐条展开：计数与下表同一数组，一条不多一条不少 */}
-      {issuesOpen && issueCount > 0 && (
-        <div className="card" id="sec-issue-list" data-testid="sec-issue-list">
-          <b>需处理 {issueCount} 项（与下方「安全检查摘要」逐条对应）</b>
-          <div className="note">每条都来自真实检查；按钮只做真实操作（后端/内核/主进程），失败原样报错误码，不把失败改判为通过。</div>
-          {issues.map((c) => {
-            const r = REMEDY[c.testid];
-            return (
-              <div
-                key={c.testid}
-                data-testid={`sec-issue-${c.testid}`}
-                style={{ borderTop: '1px solid var(--line)', padding: '10px 0', fontSize: 12, lineHeight: 1.7 }}
-              >
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <b>{c.k}</b>
-                  <span className={`p0-tag ${c.tone === 'err' ? 'warn' : 'info'}`}>{c.tone === 'err' ? '失败' : '需处理'}</span>
-                  <span className="dim">{c.v}</span>
-                </div>
-                <div className="note">为什么：{r?.why ?? '该检查未通过，原因见上方状态。'}</div>
-                <div className="note">需要：{r?.need ?? '管理员/运维确认。'}</div>
-                <div className="note">处理后：{r?.after ?? '修复后该项实时转为通过，计数随之下降。'}</div>
-                <div className="row" style={{ marginTop: 4, gap: 8 }}>
-                  {r?.action === 'reseal' && (
-                    <>
-                      <button
-                        type="button" className="btn primary" data-testid="sec-fix-chain"
-                        disabled={resealing || !chain?.ok || (chain?.legacy_unsealed ?? 0) === 0}
-                        onClick={() => void doReseal()}
-                      >
-                        {resealing ? '封存中…' : `封存未签名旧段${chain ? `（${chain.legacy_unsealed} 条）` : ''}`}
-                      </button>
-                      <span className="dim">
-                        {chain && !chain.ok
-                          ? '链校验失败：禁止封存（避免把破坏签名合法化）'
-                          : role !== 'admin'
-                            ? '需管理员会话（当前会话会被后端拒绝）'
-                            : '仅补签名，不改内容；迁移前强制备份'}
-                      </span>
-                    </>
-                  )}
-                  {r?.action === 'admin-login' && (
-                    <>
-                      <button
-                        type="button" className="btn primary" data-testid="sec-fix-admin-login"
-                        onClick={() => void switchToAdmin()}
-                      >退出，用管理员账号重新登录</button>
-                      <span className="dim">当前是成员账号，这两项只有管理员能处理；换账号是唯一可行的办法。</span>
-                    </>
-                  )}
-                  {!r?.action && <span className="dim">需人工按上述步骤处理（无可用的一键接口）</span>}
-                </div>
-              </div>
-            );
-          })}
-          {issueMsg && <div className="note" data-testid="sec-issue-msg" style={{ color: 'var(--ok)' }}>{issueMsg}</div>}
-          {issueErr && <div className="note" data-testid="sec-issue-err" style={{ color: 'var(--err)' }}>{issueErr}</div>}
-        </div>
-      )}
-
-      <div className="p0-tabs" role="tablist" data-testid="security-tabs">
-        {['检查摘要', '危险操作卡', '账号与密钥', 'L0 审计'].map((label, i) => (
-          <button
-            key={label} type="button" role="tab" aria-selected={tab === i}
-            className={`p0-tab${tab === i ? ' active' : ''}`}
-            data-testid={`sec-tab-${i}`} data-tab={i}
-            onClick={() => setTab(i)}
-          >{label}{i === 1 ? <span className="p0-tabnum">13</span> : null}</button>
-        ))}
-      </div>
-
-      {/* ── 1. 检查摘要 ── */}
-      <div hidden={tab !== 0} data-testid="security-summary">
-        <div className="af-stack">
-          <section className="af-panel">
-            <div className="af-ph">
-              <h3>安全检查摘要</h3>
-              <span className="hint">实时读取 · 失败如实</span>
-              <button className="btn" type="button" onClick={() => setTab(1)}>查看操作卡</button>
-            </div>
-            <div className="af-pb">
-              <p className="af-q" data-testid="summary-banner">
-                只读检查不改状态；破坏性动作一律「管理员口令 → 强制备份 → 逐字口令」，账号/密码走真实后端。
-              </p>
-              <table className="ltable" data-testid="security-checks">
-                <thead>
-                  <tr><th style={{ width: 120 }}>检查项</th><th>状态</th><th>说明</th></tr>
-                </thead>
-                <tbody>
-                  {checks.map((c) => (
-                    <tr key={c.k} data-testid={c.testid}>
-                      <td>{c.k}</td>
-                      <td style={{
-                        fontWeight: 700,
-                        color: c.tone === 'ok' ? 'var(--ok)' : c.tone === 'warn' ? 'var(--warn)'
-                          : c.tone === 'err' ? 'var(--err)' : 'var(--accent)',
-                      }}>
-                        {c.tone === 'ok' ? '通过' : c.tone === 'warn' ? '需处理' : c.tone === 'err' ? '失败' : '只读'}
-                      </td>
-                      <td>{c.v}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <p className="af-note">来源：/api/me、/api/policy、内核 l0Status、审计账本、/api/mirror/audit integrity；IPC/上行鉴权为程序架构事实。</p>
+        {issuesOpen && issueCount > 0 && (
+          <section className="cx-panel" id="sec-issue-list" data-testid="sec-issue-list">
+            <div className="cx-ph"><h3>需处理 {issueCount} 项</h3><span className="hint">与「安全检查」逐条对应 · 只做真实操作</span></div>
+            <div className="cx-pb cx-stack">
+              {issues.map((c) => {
+                const r = REMEDY[c.testid];
+                return (
+                  <div key={c.testid} data-testid={`sec-issue-${c.testid}`} className="sec-issue">
+                    <div className="sec-issue-hd">
+                      <b>{c.k}</b>
+                      <span className={`cx-badge ${c.tone === 'err' ? 'err' : 'warn'}`}>{c.tone === 'err' ? '失败' : '需处理'}</span>
+                      <span className="cx-note small">{c.v}</span>
+                    </div>
+                    <div className="sec-issue-grid">
+                      <div><span>为什么</span>{r?.why ?? '该检查未通过，原因见上方状态。'}</div>
+                      <div><span>需要</span>{r?.need ?? '管理员/运维确认。'}</div>
+                      <div><span>处理后</span>{r?.after ?? '修复后该项实时转为通过，计数随之下降。'}</div>
+                    </div>
+                    <div className="cx-toolbar" style={{ marginTop: 6 }}>
+                      {r?.action === 'reseal' && (
+                        <>
+                          <button
+                            type="button" className="cx-btn primary" data-testid="sec-fix-chain"
+                            disabled={resealing || !chain?.ok || (chain?.legacy_unsealed ?? 0) === 0}
+                            onClick={() => void doReseal()}
+                          >
+                            {resealing ? '封存中…' : `封存未签名旧段${chain ? `（${chain.legacy_unsealed} 条）` : ''}`}
+                          </button>
+                          <span className="cx-note small">
+                            {chain && !chain.ok ? '链校验失败：禁止封存' : role !== 'admin' ? '需管理员会话' : '只补签名，不改内容'}
+                          </span>
+                        </>
+                      )}
+                      {r?.action === 'admin-login' && (
+                        <>
+                          <button type="button" className="cx-btn primary" data-testid="sec-fix-admin-login" onClick={() => void switchToAdmin()}>退出，用管理员账号重新登录</button>
+                          <span className="cx-note small">当前账号无法给自己提权，换账号是唯一可行路径。</span>
+                        </>
+                      )}
+                      {!r?.action && <span className="cx-note small">需按上述步骤人工处理（无可用的一键接口）。</span>}
+                    </div>
+                  </div>
+                );
+              })}
+              {issueMsg && <div className="cx-note ok" data-testid="sec-issue-msg">{issueMsg}</div>}
+              {issueErr && <div className="cx-note err" data-testid="sec-issue-err">{issueErr}</div>}
             </div>
           </section>
+        )}
 
-          <div className="af-g2">
-            <section className="af-panel" data-testid="danger-overview">
-              <div className="af-ph"><h3>危险操作卡</h3><span className="hint">13 张 · 按权限前置分组</span></div>
-              <div className="af-pb">
-                <div className="af-mini">
-                  <span>L0 相关 <b>6</b></span>
-                  <span>账本相关 <b>3</b></span>
-                  <span>账号相关 <b>3</b></span>
-                  <span>身份相关 <b>1</b></span>
-                </div>
-                <p className="af-note">破坏性卡需管理员 + 强制备份 + 逐字口令；无接口时卡内标「程序无该接口」。</p>
-                <div className="af-actions">
-                  <button type="button" className="btn" data-testid="security-jump-danger" onClick={() => setTab(1)}>打开操作卡</button>
+        <nav className="cx-tabs" role="tablist" aria-label="账号与安全分组">
+          {['安全概览', '账号与访问', '密钥与凭证', '数据维护', '审计'].map((label, i) => (
+            <button
+              key={label} type="button" role="tab" aria-selected={tab === i}
+              className={`cx-tab${tab === i ? ' active' : ''}`}
+              data-testid={`sec-tab-${i}`} data-tab={i}
+              onClick={() => setTab(i)}
+            >
+              {label}
+              {i === 1 && role === 'admin' ? <span className="n">{accounts.length}</span> : null}
+              {i === 2 && role === 'admin' ? <span className="n">{rawKeys.length}</span> : null}
+              {i === 4 && l0Audit ? <span className="n">{l0Audit.length}</span> : null}
+            </button>
+          ))}
+        </nav>
+
+        {/* ── 0. 安全概览 ── */}
+        <div hidden={tab !== 0} data-testid="security-summary" className="cx-body">
+          <div className="sec-overview-grid">
+            <section className="cx-panel">
+              <div className="cx-ph"><h3>安全检查</h3><span className="hint">8 项 · 逐条如实</span></div>
+              <div className="cx-pb flush">
+                <div data-testid="security-checks">
+                  <table className="p0-table sec-checks">
+                    <thead><tr><th style={{ width: 130 }}>检查项</th><th style={{ width: 76 }}>状态</th><th>说明</th></tr></thead>
+                    <tbody>
+                      {checks.map((c) => (
+                        <tr key={c.k} data-testid={c.testid}>
+                          <td>{c.k}</td>
+                          <td><span className={`cx-badge ${c.tone === 'warn' ? 'warn' : c.tone === 'err' ? 'err' : c.tone === 'ok' ? 'ok' : ''}`}>{c.tone === 'ok' ? '通过' : c.tone === 'warn' ? '需处理' : c.tone === 'err' ? '失败' : '只读'}</span></td>
+                          <td className="sec-check-desc">{c.v}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               </div>
             </section>
 
-            <section className="af-panel" data-testid="encrypt-card">
-              <div className="af-ph"><h3>加密状态</h3><span className="hint">4.1 · 只读</span></div>
-              <div className="af-pb">
-                <div className="af-mini">
-                  <span className={desensOn ? '' : 'bad'}>L1 脱敏 <b>{desensOn ? '已启用' : '未生效'}</b></span>
-                  <span>TLS <b>{tlsOn ? '开（https）' : `未启用（${proto}）`}</b></span>
-                  <span>L0 <b>AES-256-GCM</b></span>
+            <div className="cx-stack">
+              <section className="cx-panel" data-testid="encrypt-card">
+                <div className="cx-ph"><h3>加密基线</h3><span className="hint">运行时探针</span></div>
+                <div className="cx-pb">
+                  <div className="sec-baseline">
+                    <div><span>传输</span><b>{tlsOn ? 'https' : proto}</b><em>{tlsOn ? '已启用' : '未启用 TLS'}</em></div>
+                    <div><span>L1 脱敏</span><b>{desensOn ? 'api_key=***' : '未生效'}</b><em>{desensOn ? '已启用' : '探针原文未变化'}</em></div>
+                    <div><span>L0 加密</span><b>AES-256-GCM</b><em>内核密钥环</em></div>
+                    <div><span>审计签名</span><b>HMAC-SHA256</b><em>{chain ? (chain.ok ? '链完整' : '不可校验') : '读取中'}</em></div>
+                  </div>
+                  <p className="cx-note small" data-testid="tls-desens">
+                    <b className={tlsOn ? 'cx-note ok' : 'cx-note warn'}>{tlsOn ? 'TLS 已启用' : 'TLS 未启用'}</b>
+                    {' · '}{desensOn ? `探针实测：${desensOut.slice(0, 24)}…` : '运行时探针原文未变化，L1 脱敏未生效'}；L0 以密钥环实况为准。
+                  </p>
+                  <div className="cx-toolbar" style={{ marginTop: 8 }}>
+                    <button type="button" className="cx-btn" data-testid="security-refresh-checks" onClick={() => void refreshChecks()}>重新读取</button>
+                  </div>
                 </div>
-                <p className="af-note" data-testid="tls-desens">
-                  {desensOn ? `运行时探针实测：${desensOut.slice(0, 24)}…` : '运行时探针原文未变化，L1 脱敏未生效'}
-                  ；L0 加解密以密钥环实况为准。
-                </p>
-                <div className="af-actions">
-                  <button type="button" className="btn" data-testid="security-refresh-checks" onClick={() => void refreshChecks()}>重新读取</button>
+              </section>
+
+              <section className="cx-panel">
+                <div className="cx-ph"><h3>快捷入口</h3><span className="hint">按需跳转</span></div>
+                <div className="cx-pb">
+                  <div className="sec-shortcuts">
+                    <button type="button" className="cx-btn" data-testid="security-jump-accounts" onClick={() => jumpToTab(1, 'admin-accounts-card')}>成员与角色 <b>{role === 'admin' ? accounts.length : '未取数'}</b></button>
+                    <button type="button" className="cx-btn" data-testid="security-jump-policy" onClick={() => jumpToTab(1, 'pwd-upper')}>密码策略 <b>{policy.min_len}</b></button>
+                    <button type="button" className="cx-btn" data-testid="security-jump-l0" onClick={() => jumpToTab(1, 'l0-admin-card')}>解锁 L0 <b>{l0Err ? '不可用' : l0?.write_unlocked ? '已解锁' : '锁定'}</b></button>
+                    <button type="button" className="cx-btn" data-testid="security-jump-danger" onClick={() => setTab(3)}>维护任务 <b>{13 - issues.length}</b></button>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+
+          <div className="cx-grid4" data-testid="security-groups">
+            <section className="cx-panel" data-testid="security-group-account">
+              <div className="cx-ph"><h3>账号与角色</h3><span className="hint">真实账号表</span></div>
+              <div className="cx-pb">
+                <p className="cx-note">当前身份与可改范围</p>
+                <div className="sec-mini">
+                  <span>当前角色 <b>{role ?? '未登录'}</b></span>
+                  <span>账号表 <b>{role === 'admin' ? `${accounts.length} 条` : '需管理员'}</b></span>
+                  <span>密钥 <b>{role === 'admin' ? `${rawKeys.length} 条` : '需管理员'}</b></span>
+                </div>
+                <div className="cx-toolbar" style={{ marginTop: 8 }}>
+                  <button type="button" className="cx-btn" onClick={() => jumpToTab(1, 'admin-accounts-card')}>打开账号</button>
+                </div>
+              </div>
+            </section>
+
+            <section className="cx-panel" data-testid="security-group-session">
+              <div className="cx-ph"><h3>登录会话</h3><span className="hint">真实策略</span></div>
+              <div className="cx-pb">
+                <p className="cx-note">登录、密码与脱敏是否真实生效</p>
+                <div className="sec-mini">
+                  <span>会话 <b>{context ? '有效' : sid ? '无效' : '未登录'}</b></span>
+                  <span>最小长度 <b>{policy.min_len}</b></span>
+                  <span>TLS <b>{tlsOn ? 'https' : proto}</b></span>
+                  <span>脱敏 <b>{desensOn ? '已启用' : '未生效'}</b></span>
+                </div>
+                <div className="cx-toolbar" style={{ marginTop: 8 }}>
+                  <button type="button" className="cx-btn" onClick={() => jumpToTab(1, 'pwd-upper')}>打开密码策略</button>
+                </div>
+              </div>
+            </section>
+
+            <section className="cx-panel" data-testid="security-group-l0">
+              <div className="cx-ph"><h3>L0 密钥环</h3><span className="hint">真实状态</span></div>
+              <div className="cx-pb">
+                <p className="cx-note">密钥可用性与写解锁</p>
+                <div className="sec-mini">
+                  <span>状态 <b>{l0Err ? '不可用' : l0 ? (l0.write_unlocked ? '写密钥已解锁' : '写密钥锁定') : '读取中'}</b></span>
+                  <span>管理密码包装 <b>{l0 ? (l0.has_admin_wrap ? '已设置' : '未设置') : '读取中'}</b></span>
+                  <span className={l0Err ? 'err' : ''}>错误 <b className={l0Err ? 'err' : ''} title={l0Err || undefined}>{l0Err ? humanError(l0Err) : '无'}</b></span>
+                </div>
+                <div className="cx-toolbar" style={{ marginTop: 8 }}>
+                  <button type="button" className="cx-btn" onClick={() => jumpToTab(1, 'l0-admin-card')}>管理 L0</button>
+                  <button type="button" className="cx-btn" data-testid="security-refresh-l0" onClick={() => void refreshChecks()}>重新读取</button>
+                </div>
+              </div>
+            </section>
+
+            <section className="cx-panel" data-testid="security-group-chain">
+              <div className="cx-ph"><h3>审计链完整性</h3><span className="hint">签名链</span></div>
+              <div className="cx-pb">
+                <p className="cx-note">账本是否被改过，旧段能否补签</p>
+                <div className="sec-mini">
+                  <span>结论 <b>{chain ? (chain.ok ? '链完整' : '校验失败 / 不可达') : '读取中'}</b></span>
+                  <span>sealed <b>{chain?.sealed ?? '未读取'}</b></span>
+                  <span>未签名旧段 <b className={chain && chain.legacy_unsealed > 0 ? 'err' : ''}>{chain ? chain.legacy_unsealed : '未读取'}</b></span>
+                  <span>错误 <b title={chain?.error ?? chain?.reason ?? undefined}>{chain && !chain.ok ? humanError(chain.error ?? chain.reason) : '无'}</b></span>
+                </div>
+                <div className="cx-toolbar" style={{ marginTop: 8 }}>
+                  <button
+                    type="button" className="cx-btn primary" data-testid="security-chain-reseal"
+                    disabled={resealing || !chain?.ok || (chain?.legacy_unsealed ?? 0) === 0 || role !== 'admin'}
+                    onClick={() => void doReseal()}
+                  >
+                    {resealing ? '封存中…' : `封存旧段${chain ? `（${chain.legacy_unsealed}）` : ''}`}
+                  </button>
+                  <a className="cx-btn" data-testid="security-jump-audit" href="../audit.html">打开审计日志</a>
                 </div>
               </div>
             </section>
           </div>
         </div>
-      </div>
 
-      {/* ── 2. 危险操作卡（11 张，全部真实接口） ── */}
-      <div hidden={tab !== 1} data-testid="danger-panel">
-        <div className="p0-sec">
-          <div className="p0-sec-hd">
-            <h3>危险操作卡</h3>
-            <span className="p0-tag warn">13 张 · 破坏性卡三段确认</span>
+        {/* ── 1. 账号与访问 ── */}
+        <div hidden={tab !== 1} data-testid="danger-panel" className="cx-body">
+          <div className="sec-cols" data-testid="danger-cards">
+            <div className="sec-col">
+              <div data-testid="danger-card-01"><AdminAccountCard /></div>
+              <div data-testid="danger-card-03"><L0AdminCard enabled={role === 'admin'} /></div>
+              <div data-testid="danger-card-13"><OwnerBindingsCard enabled={role === 'admin'} /></div>
+            </div>
+            <div className="sec-col">
+              <div data-testid="danger-card-02"><PwdPolicyCard
+                policy={policy}
+                readOnly={role !== 'admin'}
+                onChange={(next, label) => {
+                  if (role !== 'admin') { show('需管理员权限：密码策略仅管理员可修改'); return; }
+                  setPolicy(next);
+                  void audit(`${label}（已保存到后端）`, { target: 'policy' });
+                  if (saveTimer.current) clearTimeout(saveTimer.current);
+                  saveTimer.current = setTimeout(() => {
+                    void (async () => {
+                      const r = await savePwdPolicy(next);
+                      if (r.ok) { setPolicy(r.policy); setPolicyErr(''); }
+                      else setPolicyErr(`策略保存失败：${r.error}`);
+                    })();
+                  }, 350);
+                }}
+              /></div>
+              <div data-testid="danger-card-12"><TenantIdentityCard enabled={role === 'admin'} /></div>
+            </div>
           </div>
-          <div className="note" data-testid="danger-note" style={{ marginBottom: 8 }}>
-            每张卡调用真实接口（主进程 IPC / 内核 L0），成功给回执与 request_id；缺接口时卡内明确写「程序无该接口」。
-          </div>
-          <div className="p0-grid2" data-testid="danger-cards">
-            <div data-testid="danger-card-01"><AdminAccountCard /></div>
-            <div data-testid="danger-card-02"><PwdPolicyCard
-              policy={policy}
-              readOnly={role !== 'admin'}
-              onChange={(next, label) => {
-                if (role !== 'admin') { show('需管理员权限：密码策略仅管理员可修改'); return; }
-                setPolicy(next);
-                void audit(`${label}（已保存到后端）`, { target: 'policy' });
-                // 防抖落盘：数字输入中途的临时非法值不必逐键 POST；350ms 后写最终值，服务端再做规范化
-                if (saveTimer.current) clearTimeout(saveTimer.current);
-                saveTimer.current = setTimeout(() => {
-                  void (async () => {
-                    const r = await savePwdPolicy(next);
-                    if (r.ok) { setPolicy(r.policy); setPolicyErr(''); }
-                    else setPolicyErr(`策略保存失败：${r.error}`);
-                  })();
-                }, 350);
-              }}
-            /></div>
-            <div data-testid="danger-card-03"><L0AdminCard enabled={role === 'admin'} /></div>
-            <div data-testid="danger-card-04"><L0SplitCard enabled={role === 'admin'} /></div>
-            <div data-testid="danger-card-05"><L0MigrateCard enabled={role === 'admin'} /></div>
-            <div data-testid="danger-card-06"><L0RecoveryCard enabled={role === 'admin'} /></div>
-            <div data-testid="danger-card-07"><LegacyLedgerCard enabled={role === 'admin'} /></div>
-            <div data-testid="danger-card-08"><LedgerResetCard enabled={role === 'admin'} /></div>
-            <div data-testid="danger-card-09"><RulesRejudgeCard enabled={role === 'admin'} /></div>
-            <div data-testid="danger-card-10"><FieldBackfillCard enabled={role === 'admin'} /></div>
-            <div data-testid="danger-card-11"><RebuildFromL0Card enabled={role === 'admin'} /></div>
-            {/* T4（§14.2）：「本机租户身份」卡与 AccountAdminCard / L0AdminCard 并列；成员只读、管理员可编辑带护栏 */}
-            <div data-testid="danger-card-12"><TenantIdentityCard enabled={role === 'admin'} /></div>
-            {/* OB-3：「个人记忆账号绑定」卡紧随身份卡（同属身份域）；成员只读、管理员可增删改带护栏 */}
-            <div data-testid="danger-card-13"><OwnerBindingsCard enabled={role === 'admin'} /></div>
-            {/* L0-first 拦截记录卡（2026-11-17）：登录即可（本人看自己的，管理员看全部）；查阅/重判权限主进程再校验 */}
-            <div data-testid="danger-card-14"><L0FilteredCard enabled={Boolean(role)} /></div>
-            {/* 存量 L0 归属回填卡（2026-11-17）：统计登录可见；执行仅管理员（指定归属账号 + 写密钥解锁 + 自动备份） */}
-            <div data-testid="danger-card-15"><L0OwnerBackfillCard enabled={Boolean(role)} role={role} /></div>
-          </div>
-          {policyErr ? <div className="note" data-testid="pwd-policy-error" style={{ color: 'var(--warn)' }}>{policyErr}</div> : null}
-          <div className="note" data-testid="pwd-policy-scope">
-            密码策略已保存到本机登录后端（.data/home-policy.json），对注册与修改密码真实生效，刷新后保持。
-            历史密码查重（history_count）暂无历史库，未参与校验。
+          {policyErr ? <div className="cx-note warn" data-testid="pwd-policy-error">{policyErr}</div> : null}
+          <div className="cx-note small" data-testid="pwd-policy-scope">
+            密码策略已保存到本机登录后端，刷新后保持；历史密码查重暂无数据，不参与校验。
           </div>
         </div>
-      </div>
 
-      {/* ── 3. 账号与密钥 ── */}
-      <div hidden={tab !== 2}>
-        <div className="p0-sec">
-          <div className="p0-sec-hd">
-            <h3>账号与密钥</h3>
-            <span className="p0-tag">真实后端 /api/accounts · /api/keys</span>
-          </div>
-          <div className="af-g2">
+        {/* ── 2. 密钥与凭证 ── */}
+        <div hidden={tab !== 2} data-testid="security-keys" className="cx-body">
+          <div className="cx-grid2">
             <RoleMatrixCard />
             <MyWriteWrapCard />
           </div>
@@ -776,50 +701,74 @@ export function SecurityPage() {
             onRotate={(id) => void onRotateKey(id)}
             onRevoke={(id) => void onRevokeKey(id)}
           />
-        </div>
-      </div>
-
-      {/* ── 4. L0 审计 ── */}
-      <div hidden={tab !== 3} data-testid="l0-audit-panel">
-        <div className="p0-sec">
-          <div className="p0-sec-hd">
-            <h3>L0 审计</h3>
-            <span className="p0-tag">内核账本 · 只读</span>
+          <div className="cx-grid2">
+            <div data-testid="danger-card-04"><L0SplitCard enabled={role === 'admin'} /></div>
+            <div data-testid="danger-card-06"><L0RecoveryCard enabled={role === 'admin'} /></div>
           </div>
-          <section className="af-panel" data-testid="l0-audit-panel-inner">
-            <div className="af-ph"><h3>L0 相关审计</h3><span className="hint">l0_* + security_change/l0* · 最近 30 条</span></div>
-            <div className="af-pb">
-              {l0AuditErr && <div className="p0-banner err" data-testid="l0-audit-error">{l0AuditErr}</div>}
+        </div>
+
+        {/* ── 3. 数据维护 ── */}
+        <div hidden={tab !== 3} data-testid="maintenance-panel" className="cx-body">
+          <div className="cx-note">写操作执行前自动备份；L0 操作需先解锁写密钥。</div>
+          <div className="cx-grid2" data-testid="maintenance-cards">
+            <div data-testid="danger-card-05"><L0MigrateCard enabled={role === 'admin'} /></div>
+            <div data-testid="danger-card-07"><LegacyLedgerCard enabled={role === 'admin'} /></div>
+            <div data-testid="danger-card-08"><LedgerResetCard enabled={role === 'admin'} /></div>
+            <div data-testid="danger-card-09"><RulesRejudgeCard enabled={role === 'admin'} /></div>
+            <div data-testid="danger-card-10"><FieldBackfillCard enabled={role === 'admin'} /></div>
+            <div data-testid="danger-card-11"><RebuildFromL0Card enabled={role === 'admin'} /></div>
+            <div data-testid="danger-card-14"><L0FilteredCard enabled={Boolean(role)} /></div>
+            <div data-testid="danger-card-15"><L0OwnerBackfillCard enabled={Boolean(role)} role={role} /></div>
+          </div>
+        </div>
+
+        {/* ── 4. 审计 ── */}
+        <div hidden={tab !== 4} data-testid="l0-audit-panel" className="cx-body">
+          <section className="cx-panel">
+            <div className="cx-ph"><h3>审计链</h3><span className="hint">只补签名，不改历史</span></div>
+            <div className="cx-pb">
+              <div className="sec-audit-chain">
+                <div><span>签名链</span><b>{chain ? (chain.ok ? '完整' : '不可校验') : '读取中'}</b></div>
+                <div><span>已签名</span><b>{chain?.sealed ?? '未读取'}</b></div>
+                <div><span>未签名旧段</span><b className={chain && chain.legacy_unsealed > 0 ? 'warn' : ''}>{chain?.legacy_unsealed ?? '未读取'}</b></div>
+                <div><span>算法</span><b>{chain?.algorithm ?? 'HMAC-SHA256'}</b></div>
+              </div>
+              <p className="cx-note small">封存动作在「安全概览 → 审计链完整性」执行；断链时禁止封存。</p>
+            </div>
+          </section>
+
+          <section className="cx-panel" data-testid="l0-audit-panel-inner">
+            <div className="cx-ph"><h3>L0 与安全审计</h3><span className="hint">最近 30 条 · 只读</span></div>
+            <div className="cx-pb flush">
+              {l0AuditErr && <div className="p0-banner err" data-testid="l0-audit-error" style={{ margin: 12 }}>{l0AuditErr}</div>}
               {!l0AuditErr && l0Audit && l0Audit.length === 0 && (
-                <div className="p0-empty dashed" data-testid="l0-audit-empty">
-                  暂无 L0 审计记录（账本中无 l0_* / l0 安全变更）；执行 L0 管理或查看动作后在此如实出现。
+                <div className="p0-empty dashed" data-testid="l0-audit-empty" style={{ margin: 12 }}>
+                  暂无 L0 审计记录；执行 L0 管理或查看动作后在此如实出现。
                 </div>
               )}
               {!l0AuditErr && l0Audit && l0Audit.length > 0 && (
-                <table className="ltable" data-testid="l0-audit-table">
-                  <thead>
-                    <tr><th style={{ width: 180 }}>时间</th><th>动作</th><th>说明</th><th>request_id</th></tr>
-                  </thead>
+                <table className="p0-table" data-testid="l0-audit-table">
+                  <thead><tr><th style={{ width: 165 }}>时间</th><th style={{ width: 130 }}>动作</th><th>说明</th><th style={{ width: 160 }}>request_id</th></tr></thead>
                   <tbody>
                     {l0Audit.map((a) => (
                       <tr key={`${a.request_id}-${a.ts}`}>
                         <td>{fmtTime(a.ts)}</td>
                         <td>{L0_ACTION_TEXT[a.action] ?? a.action}</td>
                         <td>{a.op || '无'}</td>
-                        <td className="mid">{a.request_id}</td>
+                        <td className="mono">{a.request_id}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               )}
-              {!l0AuditErr && !l0Audit && <div className="af-note">读取内核审计账本中…</div>}
-              <p className="af-note">只读内核真实审计；不展示 L0 明文或密钥材料，未解锁会话不提供 L0 条数接口。</p>
+              {!l0AuditErr && !l0Audit && <div className="cx-note" style={{ padding: 12 }}>读取内核审计账本中…</div>}
+              <p className="cx-note small" style={{ padding: '8px 14px 12px', margin: 0 }}>只读内核真实审计；不展示 L0 明文、恢复码或密钥材料。</p>
             </div>
           </section>
         </div>
-      </div>
 
-      {toast}
+        {toast}
+      </div>
     </div>
   );
 }

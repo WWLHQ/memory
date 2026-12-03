@@ -65,15 +65,15 @@ describe('阶段5-A · 审计链路跳转与检索页上下文（真接真）', 
     expect(screen.getAllByTestId(/^trail-row-/)).toHaveLength(3);
     expect(screen.getByTestId('trail-row-0')).toHaveTextContent('召回');
     expect(screen.getByTestId('trail-row-1')).toHaveTextContent('模式分流');
-    expect(screen.getByTestId('trail-row-0')).toHaveTextContent('memory/mem_001');
-    expect(screen.getByTestId('audit-trail-card')).toHaveTextContent('request_id=req_a1');
+    expect(screen.getByTestId('trail-row-0')).toHaveTextContent('对象 mem_001');
+    expect(screen.getByTestId('audit-trail-card')).toHaveTextContent('请求号 req_a1');
   });
 
   it('⑥ 账本查无此 id → 如实显示空，不生成任何模拟检索结果', async () => {
     render(<AuditTrailCard search="?request_id=req_不存在" />);
     await waitFor(() => expect(screen.getByTestId('trail-empty')).toBeInTheDocument());
     expect(screen.queryByTestId('trail-rows')).toBeNull();
-    expect(screen.getByTestId('trail-empty')).toHaveTextContent('账本中无该 request_id 的审计记录');
+    expect(screen.getByTestId('trail-empty')).toHaveTextContent('账本中无该请求号的审计记录');
   });
 
   it('⑦ 无 request_id 参数 → 不渲染链路卡（不凭空造上下文）', () => {

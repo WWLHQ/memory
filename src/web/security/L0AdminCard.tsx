@@ -79,17 +79,16 @@ export function L0AdminCard({ enabled }: { enabled: boolean }) {
   if (!enabled) {
     return (
       <div className="card" data-testid="l0-admin-card">
-        <b>🔐 L0 密钥环（§4.4）</b>
+        <b>🔐 L0 密钥环</b>
         <div className="note" data-testid="l0-admin-required">
-          下列动作仅管理员可操作：管理密码、写密钥解锁/锁定、发放/撤销成员写密钥、查阅授权、旧数据迁移（后者见下方独立卡）。
-          你本账号有没有拿到写解锁口令、以及在那里输入，见「账号与密钥」页签的「本账号写密钥」卡。
+          下列动作仅管理员可操作：管理密码、发放/撤销成员写密钥、查阅授权与旧数据迁移（迁移在「数据维护」）。成员写解锁入口见「密钥与凭证」页签的「本账号写密钥」。
         </div>
       </div>
     );
   }
 
   const doSetup = () => {
-    if (setupPw.length < MIN_LEN) { setErr(`管理密码至少 ${MIN_LEN} 位（§4.4.1）`); return; }
+    if (setupPw.length < MIN_LEN) { setErr(`管理密码至少 ${MIN_LEN} 位`); return; }
     if (setupPw !== setupPw2) { setErr('两次输入的管理密码不一致'); return; }
     void run('设置管理密码', async () => {
       await coreL0SetupAdminPassword(setupPw);
@@ -99,7 +98,7 @@ export function L0AdminCard({ enabled }: { enabled: boolean }) {
   };
 
   const doRotate = () => {
-    if (newPw.length < MIN_LEN) { setErr(`新管理密码至少 ${MIN_LEN} 位（§4.4.1）`); return; }
+    if (newPw.length < MIN_LEN) { setErr(`新管理密码至少 ${MIN_LEN} 位`); return; }
     if (newPw !== newPw2) { setErr('两次输入的新管理密码不一致'); return; }
     void run('轮换管理密码', async () => {
       await coreL0ChangeAdminPassword(oldPw, newPw);
@@ -133,7 +132,7 @@ export function L0AdminCard({ enabled }: { enabled: boolean }) {
     const ids = scope.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean);
     if (!grantee.trim()) { setErr('请输入被授权账号 user_id'); return; }
     if (ids.length === 0) { setErr('请输入授权范围（项目 ID，逗号分隔）'); return; }
-    if (grantPw && grantPw.length < MIN_LEN) { setErr(`授权密码至少 ${MIN_LEN} 位（§4.4.1）`); return; }
+    if (grantPw && grantPw.length < MIN_LEN) { setErr(`授权密码至少 ${MIN_LEN} 位`); return; }
     void run('发放授权', async () => {
       const g = await coreL0Grant({
         grantee_user_id: grantee.trim(),
@@ -173,7 +172,7 @@ export function L0AdminCard({ enabled }: { enabled: boolean }) {
   const doIssueMemberWrap = () => {
     const id = memberId.trim();
     if (!id) { setErr('请输入成员账号（user_id）'); return; }
-    if (memberPw.length < MIN_LEN) { setErr(`写解锁口令至少 ${MIN_LEN} 位（§4.4.4-B）`); return; }
+    if (memberPw.length < MIN_LEN) { setErr(`写解锁口令至少 ${MIN_LEN} 位`); return; }
     void run('发放成员写密钥', async () => {
       await coreL0AddMemberWriteWrap(id, memberPw);
       setMemberPw('');
@@ -196,7 +195,7 @@ export function L0AdminCard({ enabled }: { enabled: boolean }) {
   return (
     <div className="card" data-testid="l0-admin-card">
       <div className="row-head">
-        <b>🔐 L0 密钥环（§4.4：AES-256-GCM · DEK 只在主进程内存）</b>
+        <b>🔐 L0 密钥环（AES-256-GCM · DEK 只在主进程内存）</b>
         <button type="button" className="btn" data-testid="l0-refresh" disabled={busy} onClick={() => void refresh()}>
           刷新
         </button>
@@ -262,7 +261,7 @@ export function L0AdminCard({ enabled }: { enabled: boolean }) {
         )}
       </div>
 
-      <div className="section-title">成员写密钥（§4.4.4-B：管理员发放 · 成员自解锁）</div>
+      <div className="section-title">成员写密钥（管理员发放 · 成员自解锁）</div>
       <div className="note" data-testid="l0-member-wrap-note">
         给成员发一把写解锁口令（≥{MIN_LEN} 位）：成员登录后用该口令就地解锁写密钥，与管理密码互不替代。
         发放前请先解锁本账号写密钥（上方）；撤销后该成员将无法自解锁写密钥。未发放则不显示口令框（成员只能等管理员解锁）。
@@ -378,7 +377,7 @@ export function L0AdminCard({ enabled }: { enabled: boolean }) {
       )}
 
       <div className="note">
-        红线：管理密码/授权密码/DEK 不进日志、审计与 URL；审计只记 grant_id · 账号 · 动作 · 结果（§4.4.7）。
+        红线：管理密码/授权密码/DEK 不进日志、审计与 URL；审计只记 grant_id · 账号 · 动作 · 结果。
       </div>
     </div>
   );

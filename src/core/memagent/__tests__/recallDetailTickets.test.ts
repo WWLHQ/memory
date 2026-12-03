@@ -28,13 +28,15 @@ describe('RecallDetailTickets（批次33-C）', () => {
     expect(t.take('未知id_未知id_未知id', T0)).toBeNull();
   });
 
-  it('有效期内可重复打开（刷新/误关不丢），但不落盘：clear 后即取不回', () => {
+  it('P1-2：查看只能成功一次；反馈只能成功一次且必须先查看', () => {
     const t = new RecallDetailTickets<string>();
     const { id } = t.issue('页面', T0);
-    expect(t.take(id, T0 + 1000)).toBe('页面');
-    expect(t.take(id, T0 + 2000)).toBe('页面');
-    t.clear();
-    expect(t.take(id, T0 + 3000)).toBeNull();
+    expect(t.feedback(id, T0 + 500)).toBeNull(); // 未看过页面，不能直接反馈
+    expect(t.view(id, T0 + 1000)).toBe('页面');
+    expect(t.view(id, T0 + 2000)).toBeNull(); // 刷新/重复打开失效
+    expect(t.feedback(id, T0 + 3000)).toBe('页面');
+    expect(t.feedback(id, T0 + 4000)).toBeNull(); // 重复反馈失效
+    expect(t.size).toBe(0); // 反馈消费后立即销毁
   });
 
   it('封顶 200 条并淘汰最早条目；过期条目在签发时先行回收', () => {

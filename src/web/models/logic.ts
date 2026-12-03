@@ -30,8 +30,8 @@ export function rebuildEta(fromDims: number, toDims: number, count: number): num
 export function validateUsage(usage: LlmUsage, cfg: UsageConfig): { errors: string[]; normalized: UsageConfig } {
   const errors: string[] = [];
   let normalized: UsageConfig = { ...cfg };
-  if (!cfg.local && !cfg.net) errors.push('R1 每个用途至少要有一个可用模型（本地/网络至少勾一项）');
-  if (cfg.net && !cfg.endpoint.trim()) errors.push('C3 勾选网络模型必须填写端点 URL');
+  if (!cfg.local && !cfg.net) errors.push('每个用途至少要有一个可用模型（本地/网络至少勾一项）');
+  if (cfg.net && !cfg.endpoint.trim()) errors.push('勾选网络模型必须填写端点 URL');
   if (usage === 'judge' && cfg.temperature !== 0) normalized = { ...normalized, temperature: 0 };
   return { errors, normalized };
 }
@@ -60,8 +60,8 @@ export function proxyEligible(src: ProxySource, priceCap: number | null): boolea
 /** C13：price_cap ≥ 0；=0 时仅免费源可用；null = 未设置（低价档不入选，不回落硬编码） */
 export function validatePriceCap(v: number | null): { ok: boolean; freeOnly: boolean; msg: string } {
   if (v === null) return { ok: true, freeOnly: false, msg: '未设置：低价档不进入自动择优，仅免费源可代理' };
-  if (!Number.isFinite(v) || v < 0) return { ok: false, freeOnly: false, msg: 'price_cap 必须 ≥ 0' };
-  if (v === 0) return { ok: true, freeOnly: true, msg: 'price_cap=0：仅免费源可代理，付费源一律回退本地' };
+  if (!Number.isFinite(v) || v < 0) return { ok: false, freeOnly: false, msg: '价格上限必须 ≥ 0' };
+  if (v === 0) return { ok: true, freeOnly: true, msg: '价格上限为 0：仅免费源可代理，付费源一律回退本地' };
   return { ok: true, freeOnly: false, msg: '' };
 }
 
@@ -86,7 +86,7 @@ export function autoPick(srcs: ProxySource[], priceCap: number | null, _now: num
     const capText = priceCap === null ? '未设置' : `¥${priceCap}`;
     return { source: cheap[0], reason: `无可用免费源，走低价：${cheap[0].agent}/${cheap[0].model}（¥${cheap[0].price}/千次 ≤ cap ${capText}）` };
   }
-  return { source: null, reason: '无合格代理源（免费耗尽 / 低价超 cap / 单价或配额未设置）→ 回退本地 fallback_local（R12）' };
+  return { source: null, reason: '无合格代理源（免费耗尽 / 低价超过上限 / 单价或配额未设置），回退本地' };
 }
 
 /**
@@ -101,16 +101,16 @@ export function manualPick(selected: ProxySource[], priceCap: number | null, _no
     const why = s.tier === 'paid'
       ? 'paid 档不可入代理'
       : s.price === null ? '单价未设置（参数页配置）'
-      : priceCap === null ? 'price_cap 未设置（低价档不入代理）'
-      : `¥${s.price}/千次 超 price_cap ¥${priceCap}`;
-    return { source: null, reason: `R7 拒绝：勾选源 ${s.agent}/${s.model}（${why}）` };
+      : priceCap === null ? '价格上限未设置（低价档不入代理）'
+      : `¥${s.price}/千次 超过价格上限 ¥${priceCap}`;
+    return { source: null, reason: `拒绝勾选源 ${s.agent}/${s.model}（${why}）` };
   }
   const first = selected.find((s) => {
     const r = remainingOf(s);
     return r !== null && r > 0;
   });
   if (first) return { source: first, reason: `手动指定：${first.agent}/${first.model}（余量 ${remainingText(remainingOf(first)!)}）` };
-  return { source: null, reason: '勾选源当日余量已耗尽或配额未设置 → 回退本地 fallback_local，不转未勾选源（C11）' };
+  return { source: null, reason: '勾选源当日余量已耗尽或配额未设置，回退本地，不转未勾选源' };
 }
 
 /** R10：反代理调用审计 —— llm_proxy_source=agent:<name> + 花费 + 模式 */

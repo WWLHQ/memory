@@ -47,23 +47,26 @@ if (!existsSync(root)) {
   process.exit(1);
 }
 
-const { defaultAgentSources, collectDaemon: daemon } = await (async () => {
+const { defaultAgentSources, collectDaemon: daemon, pendingCrypto } = await (async () => {
   const base = pathToFileURL(resolve('src/core/memagent/')).href;
-  const [sources, daemonMod] = await Promise.all([
+  const [sources, daemonMod, cryptoMod] = await Promise.all([
     import(new URL('sessionCollector.ts', base).href),
     import(new URL('collectDaemon.ts', base).href),
+    import(new URL('pendingCrypto.ts', base).href),
   ]);
-  return { defaultAgentSources: sources.defaultAgentSources, collectDaemon: daemonMod };
+  return { defaultAgentSources: sources.defaultAgentSources, collectDaemon: daemonMod, pendingCrypto: cryptoMod };
 })();
 
 const stateDir = join(root, daemon.DAEMON_DIR_NAME);
+// P0-2：分片静态加密。daemon 端允许首次创建 0600 密钥；桌面端 drain 只读，不会新建。
+const pendingCodec = await pendingCrypto.createFilePendingCodec(join(stateDir, 'pending.key'), { create: true });
 console.log(`[collect-daemon] 启动：root=${root} state=${stateDir} interval=${args.interval}ms`);
-console.log('[collect-daemon] 口径：只扫描 + 暂存（collect-daemon/pending/），永不写账本；写入由桌面端 drain 交接。');
+console.log('[collect-daemon] 口径：只扫描 + 加密暂存（collect-daemon/pending/），永不写账本；写入由桌面端 drain 交接。');
 
 let stopped = false;
 const round = async (why) => {
   try {
-    const r = await daemon.runDaemonRound({ stateDir, scan: { sources: defaultAgentSources() }, now: Date.now() });
+    const r = await daemon.runDaemonRound({ stateDir, scan: { sources: defaultAgentSources() }, now: Date.now(), codec: pendingCodec });
     console.log(`[collect-daemon] ${why}: scanned=${r.scanned} new=${r.newItems} deduped=${r.deduped} pending=${r.pendingFile ? '1 file' : 'none'}`);
   } catch (e) {
     console.error(`[collect-daemon] ${why} error:`, e?.message ?? e);

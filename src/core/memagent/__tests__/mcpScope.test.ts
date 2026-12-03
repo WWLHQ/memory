@@ -31,10 +31,12 @@ describe('projectInScope（D6-2 三池纯函数）', () => {
     expect(projectInScope(admin, 'P-archive')).toBe(true);
     expect(projectInScope(viewer, 'P-archive')).toBe(false);
   });
-  it('general：scope 含 * 全放行；显式列表命中放行、未命中拒绝', () => {
+  it('general：scope 含 * 全放行；显式列表命中放行、未命中拒绝；空 scope fail-closed（P2-5）', () => {
     expect(projectInScope(viewer, 'P1')).toBe(true);
     expect(projectInScope({ user_id: 'u1', scope_project_ids: ['P1'] }, 'P1')).toBe(true);
     expect(projectInScope({ user_id: 'u1', scope_project_ids: ['P1'] }, 'P2')).toBe(false);
+    expect(projectInScope({ user_id: 'u1', scope_project_ids: [] }, 'P1')).toBe(false);
+    expect(projectInScope({ user_id: 'u1', scope_project_ids: undefined as unknown as string[] }, 'P1')).toBe(false);
   });
 });
 

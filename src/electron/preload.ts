@@ -27,13 +27,13 @@ const storage = {
   appendAudit: (a: unknown) => ipcRenderer.invoke(IPC.storageAppendAudit, a, sidArg()),
   queryAudit: (f: unknown) => ipcRenderer.invoke(IPC.storageQueryAudit, f, sidArg()),
   // ── 批次46-D6：项目注册表（多用户三池基础）──
-  createProject: (input: unknown) => ipcRenderer.invoke(IPC.storageCreateProject, input),
-  getProject: (id: string) => ipcRenderer.invoke(IPC.storageGetProject, id),
-  listProjects: (f: unknown) => ipcRenderer.invoke(IPC.storageListProjects, f),
+  createProject: (input: unknown, sessionId?: string | null) => ipcRenderer.invoke(IPC.storageCreateProject, input, sessionId ?? sidArg()),
+  getProject: (id: string, sessionId?: string | null) => ipcRenderer.invoke(IPC.storageGetProject, id, sessionId ?? sidArg()),
+  listProjects: (f: unknown, sessionId?: string | null) => ipcRenderer.invoke(IPC.storageListProjects, f, sessionId ?? sidArg()),
   /** 账本位置：渲染层展示「记忆存储在哪」（真实路径） */
-  location: () => ipcRenderer.invoke(IPC.storageLocation) as Promise<{ path: string; source: string }>,
+  location: (sessionId?: string | null) => ipcRenderer.invoke(IPC.storageLocation, sessionId ?? sidArg()) as Promise<{ path: string; source: string }>,
   /** 打开单条记忆文件：导出为 .json 并在默认查看器中打开（真实落盘 userData/memories-export/） */
-  openMemoryFile: (memId: string) => ipcRenderer.invoke(IPC.storageOpenMemoryFile, memId) as Promise<{ ok: boolean; path?: string; error?: string }>,
+  openMemoryFile: (memId: string, sessionId?: string | null) => ipcRenderer.invoke(IPC.storageOpenMemoryFile, memId, sessionId ?? sidArg()) as Promise<{ ok: boolean; path?: string; error?: string }>,
 };
 
 const reflect = {
@@ -115,21 +115,21 @@ const mcpClients = {
 // 网页版对话导出目录桥（chat-exports）：渲染层引导用户把浏览器插件导出目录指到这里；
 // 只回路径与打开动作，不回任何文件内容（内容一律走采集器入库链路）
 const chatExports = {
-  get: () => ipcRenderer.invoke(IPC.chatExportsGet) as Promise<{
+  get: (sessionId?: string | null) => ipcRenderer.invoke(IPC.chatExportsGet, sessionId ?? sidArg()) as Promise<{
     ok: boolean; dir?: string; pluginDir?: string | null; aligned?: boolean | null; error?: string;
   }>,
-  open: () => ipcRenderer.invoke(IPC.chatExportsOpen) as Promise<{ ok: boolean; path?: string; error?: string }>,
-  set: () => ipcRenderer.invoke(IPC.chatExportsSet) as Promise<{ ok: boolean; dir?: string; canceled?: boolean; error?: string }>,
-  follow: () => ipcRenderer.invoke(IPC.chatExportsFollow) as Promise<{ ok: boolean; dir?: string; error?: string }>,
+  open: (sessionId?: string | null) => ipcRenderer.invoke(IPC.chatExportsOpen, sessionId ?? sidArg()) as Promise<{ ok: boolean; path?: string; error?: string }>,
+  set: (sessionId?: string | null) => ipcRenderer.invoke(IPC.chatExportsSet, sessionId ?? sidArg()) as Promise<{ ok: boolean; dir?: string; canceled?: boolean; error?: string }>,
+  follow: (sessionId?: string | null) => ipcRenderer.invoke(IPC.chatExportsFollow, sessionId ?? sidArg()) as Promise<{ ok: boolean; dir?: string; error?: string }>,
   // 导出来源统计：按站点目录数 .md（只回计数，不回文件名/内容）
-  sites: () => ipcRenderer.invoke(IPC.chatExportsSites) as Promise<{
+  sites: (sessionId?: string | null) => ipcRenderer.invoke(IPC.chatExportsSites, sessionId ?? sidArg()) as Promise<{
     ok: boolean; dir?: string; sites?: { site: string; count: number }[]; total?: number; error?: string;
   }>,
 };
 
 // 自研浏览器插件桥：只回插件目录与打开动作，不执行安装脚本、不读插件内容。
 const webchatExport = {
-  status: () => ipcRenderer.invoke(IPC.webchatExportStatus) as Promise<{
+  status: (sessionId?: string | null) => ipcRenderer.invoke(IPC.webchatExportStatus, sessionId ?? sidArg()) as Promise<{
     ok: boolean;
     todayCount: number;
     day: string;
@@ -141,7 +141,7 @@ const webchatExport = {
 // 网页对话导出完整性审计桥：跑一次「导出文档 vs 原对话」逐条比对，返回人话报告。
 // report 是 Markdown 文本（给人读），summary 是结构化计数（给 UI 画数字）。
 const webchatAudit = {
-  run: () => ipcRenderer.invoke(IPC.webchatAuditRun) as Promise<{
+  run: (sessionId?: string | null) => ipcRenderer.invoke(IPC.webchatAuditRun, sessionId ?? sidArg()) as Promise<{
     ok: boolean;
     dir?: string;
     report?: string;
@@ -190,9 +190,9 @@ const webchatPurge = {
 };
 
 const webchatExt = {
-  get: () => ipcRenderer.invoke(IPC.webchatExtGet) as Promise<{ ok: boolean; path?: string; error?: string }>,
-  openFolder: () => ipcRenderer.invoke(IPC.webchatExtOpenFolder) as Promise<{ ok: boolean; path?: string; error?: string }>,
-  openBrowser: (browser: 'edge' | 'qq') => ipcRenderer.invoke(IPC.webchatExtOpenBrowser, browser) as Promise<{ ok: boolean; error?: string }>,
+  get: (sessionId?: string | null) => ipcRenderer.invoke(IPC.webchatExtGet, sessionId ?? sidArg()) as Promise<{ ok: boolean; path?: string; error?: string }>,
+  openFolder: (sessionId?: string | null) => ipcRenderer.invoke(IPC.webchatExtOpenFolder, sessionId ?? sidArg()) as Promise<{ ok: boolean; path?: string; error?: string }>,
+  openBrowser: (browser: 'edge' | 'qq', sessionId?: string | null) => ipcRenderer.invoke(IPC.webchatExtOpenBrowser, browser, sessionId ?? sidArg()) as Promise<{ ok: boolean; error?: string }>,
 };
 
 // 会话采集器桥（19.9 接入成功立即读各 agent 会话/记忆）：宿主真扫命中后立刻触发一次对账
@@ -201,7 +201,7 @@ const webchatExt = {
 const collector = {
   triggerNow: (agentNames?: string[], sessionId?: string | null) =>
     ipcRenderer.invoke(IPC.collectorTriggerNow, agentNames, sessionId ?? sidArg()) as Promise<{ ok: boolean; collected: number; deduped: number; roleSkipped: number; skipped: string[]; ts: number }>,
-  status: () => ipcRenderer.invoke(IPC.collectorStatus) as Promise<{
+  status: (sessionId?: string | null) => ipcRenderer.invoke(IPC.collectorStatus, sessionId ?? sidArg()) as Promise<{
     ok: boolean; running: boolean; intervalMs: number;
     last?: { collected: number; deduped: number; roleSkipped: number; skipped: string[]; ts: number } | null;
     apply?: { written: number; filtered: number; duplicated: number; failed: number; failed_l0_locked: number; ts: number } | null;
@@ -214,7 +214,7 @@ const collector = {
 // 记忆库自动备份桥（记忆库管理页 P8 扩展）：备份位置/时间用户可设置，主进程调度器到点自动备份
 // 批次7：写配置/选目录/立即备份属敏感操作 → 主进程按 sessionId 校验管理员；读操作保持可用。
 const backup = {
-  getConfig: () => ipcRenderer.invoke(IPC.backupGetConfig) as Promise<{ enabled: boolean; dir: string; hour: number; minute: number; keepCount: number; lastRun?: string; lastOk?: boolean }>,
+  getConfig: (sessionId?: string | null) => ipcRenderer.invoke(IPC.backupGetConfig, sessionId ?? sidArg()) as Promise<{ enabled: boolean; dir: string; hour: number; minute: number; keepCount: number; lastRun?: string; lastOk?: boolean }>,
   saveConfig: (patch: { enabled?: boolean; dir?: string; hour?: number; minute?: number; keepCount?: number }, sessionId?: string | null) =>
     ipcRenderer.invoke(IPC.backupSaveConfig, patch, sessionId) as Promise<{ ok: true; cfg?: unknown } | { ok: false; error: string }>,
   chooseDir: (sessionId?: string | null) => ipcRenderer.invoke(IPC.backupChooseDir, sessionId) as Promise<{ ok: boolean; dir: string; error?: string }>,
@@ -223,7 +223,7 @@ const backup = {
     files?: { kind: 'ledger' | 'l0' | 'keyring'; name: string; size: number }[];
     missing?: ('ledger' | 'l0' | 'keyring')[];
   }>,
-  list: () => ipcRenderer.invoke(IPC.backupList) as Promise<{
+  list: (sessionId?: string | null) => ipcRenderer.invoke(IPC.backupList, sessionId ?? sidArg()) as Promise<{
     dir: string; items: { name: string; time: string; size: number; kind: 'ledger' | 'l0' | 'keyring' }[];
   }>,
 };
@@ -231,8 +231,8 @@ const backup = {
 // 数据存放位置（批次6）：记忆库/游标/日志/MCP 令牌/备份配置等全部数据挂在用户选定目录
 // 批次7：更改/恢复默认属敏感操作 → 主进程按 sessionId 校验管理员；查询/打开目录保持可用。
 const dataRoot = {
-  get: () => ipcRenderer.invoke(IPC.dataRootGet) as Promise<{ root: string; defaultRoot: string; isDefault: boolean; pointer: string; activeDbPath: string; activeL0Path?: string; l0ReadOnly?: boolean }>,
-  open: () => ipcRenderer.invoke(IPC.dataRootOpen) as Promise<{ ok: boolean; path?: string; error?: string }>,
+  get: (sessionId?: string | null) => ipcRenderer.invoke(IPC.dataRootGet, sessionId ?? sidArg()) as Promise<{ root: string; defaultRoot: string; isDefault: boolean; pointer: string; activeDbPath: string; activeL0Path?: string; l0ReadOnly?: boolean }>,
+  open: (sessionId?: string | null) => ipcRenderer.invoke(IPC.dataRootOpen, sessionId ?? sidArg()) as Promise<{ ok: boolean; path?: string; error?: string }>,
   change: (sessionId?: string | null) => ipcRenderer.invoke(IPC.dataRootChange, sessionId) as Promise<{ ok: boolean; root?: string; restartRequired?: boolean; canceled?: boolean; error?: string }>,
   restoreDefault: (sessionId?: string | null) => ipcRenderer.invoke(IPC.dataRootRestoreDefault, sessionId) as Promise<{ ok: boolean; root?: string; restartRequired?: boolean; canceled?: boolean; error?: string }>,
 };
@@ -246,7 +246,7 @@ const log = {
     opts?: { level?: 'info' | 'warn' | 'error'; requestId?: string },
   ) => ipcRenderer.send(IPC.logWrite, { scope, action, detail, level: opts?.level, requestId: opts?.requestId }),
   /** 批次17：尾读 <数据根>/actions.log 最近 N 行（程序运行日志窗口，批次19 起由日志记录页使用） */
-  tail: (limit?: number) => ipcRenderer.invoke(IPC.logTail, limit) as Promise<ActionLogTailResult>,
+  tail: (limit?: number, sessionId?: string | null) => ipcRenderer.invoke(IPC.logTail, limit, sessionId ?? sidArg()) as Promise<ActionLogTailResult>,
 };
 
 // L0 密钥环桥（§4.4）：DEK 只在主进程；渲染层只能经此请求加密/解密/授权。

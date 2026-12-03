@@ -10,7 +10,9 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { MemAgentError } from './errors.ts';
 import { ulid } from './ulid.ts';
+import type { PendingCodec } from './pendingWrites.ts';
 import {
   scanSessionLogs,
   type CollectedItem, type CollectorCursor, type ScanOptions,
@@ -18,6 +20,7 @@ import {
 
 export const DAEMON_DIR_NAME = 'collect-daemon';
 export const PENDING_DIR_NAME = 'pending';
+const PENDING_FILE_SCHEMA = 'memagent.collect-pending.v1';
 const STATE_FILE = 'state.json';
 const SEEN_CAP = 5000; // 指纹上限（与桌面端游标文件同口径，防文件无限膨胀）
 
@@ -67,6 +70,8 @@ export async function runDaemonRound(opts: {
   stateDir: string;
   scan: Omit<ScanOptions, 'cursor' | 'seenHashes'> & { sources: ScanOptions['sources'] };
   now?: number;
+  /** 分片静态加密器；有新区块时缺失 → 抛 E_PENDING_NO_CODEC（绝不回退明文） */
+  codec?: PendingCodec;
 }): Promise<DaemonRoundReport> {
   const { stateDir, scan, now = Date.now() } = opts;
   const state = await loadState(stateDir);
@@ -85,10 +90,20 @@ export async function runDaemonRound(opts: {
     skipped: result.skipped,
   };
   if (fresh.length > 0) {
+    if (!opts.codec) {
+      throw new MemAgentError(
+        'E_PENDING_NO_CODEC',
+        '采集分片必须注入加密器：拒绝把会话原文明文写入 pending/（P0-2）',
+      );
+    }
     const pendingDir = join(stateDir, PENDING_DIR_NAME);
     await mkdir(pendingDir, { recursive: true });
     const file = join(pendingDir, `${new Date(now).toISOString().replace(/[:.]/g, '-')}-${ulid()}.json`);
-    await writeFile(file, JSON.stringify({ ts: now, items: fresh }, null, 0), 'utf8');
+    const payload = await opts.codec.seal(JSON.stringify({ ts: now, items: fresh }));
+    await writeFile(file, `${JSON.stringify({ schema: PENDING_FILE_SCHEMA, payload })}\n`, {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
     report.pendingFile = file;
     for (const it of fresh) seen.add(it.hash);
     report.cursorAdvanced = true;
@@ -116,6 +131,8 @@ export interface DrainReport {
 export async function drainCollectPending(opts: {
   pendingDir: string;
   write: (item: CollectedItem) => Promise<void>;
+  /** 分片解密器；密文分片缺失 → 该片记错保留，绝不按明文猜测 */
+  codec?: PendingCodec;
 }): Promise<DrainReport> {
   const report: DrainReport = { files: 0, written: 0, failedFiles: [], errors: [] };
   if (!existsSync(opts.pendingDir)) return report;
@@ -130,8 +147,18 @@ export async function drainCollectPending(opts: {
     report.files++;
     let items: CollectedItem[];
     try {
-      const parsed = JSON.parse(await readFile(path, 'utf8')) as { items?: unknown };
-      items = Array.isArray(parsed.items) ? (parsed.items as CollectedItem[]) : [];
+      const parsed = JSON.parse(await readFile(path, 'utf8')) as {
+        schema?: unknown; payload?: unknown; items?: unknown;
+      };
+      if (parsed.schema === PENDING_FILE_SCHEMA) {
+        if (!opts.codec) throw new Error('密文分片但未注入解密器');
+        if (typeof parsed.payload !== 'string') throw new Error('密文分片缺少 payload');
+        const opened = JSON.parse(await opts.codec.open(parsed.payload)) as { items?: unknown };
+        items = Array.isArray(opened.items) ? (opened.items as CollectedItem[]) : [];
+      } else {
+        // 旧版本迁移：只在读取侧兼容明文分片；成功交接后删除，绝不再写明文。
+        items = Array.isArray(parsed.items) ? (parsed.items as CollectedItem[]) : [];
+      }
     } catch (e) {
       // 损坏分片：如实记错并保留（daemon 可能正在写半截——留待下一轮完整重读）
       report.failedFiles.push(f);

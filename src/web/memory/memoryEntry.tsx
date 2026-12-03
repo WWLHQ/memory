@@ -5,6 +5,7 @@ import '../shared/actionLog.ts';
 import '../shared/p0.css';
 import { MemoryManagementPage } from './MemoryManagementPage.tsx';
 import './memoryManagement.css';
+import './memoryLibrary.css';
 
 const el = document.getElementById('root');
 if (el) createRoot(el).render(<StrictMode><MemoryManagementPage /></StrictMode>);

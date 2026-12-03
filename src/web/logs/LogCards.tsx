@@ -31,10 +31,11 @@ export function LogTable({ logs, onAudit, indexOffset = 0 }: LogTableProps) {
   return (
     <div className="p0-card" data-testid="log-table">
       <div className="p0-hd"><h3>日志流</h3><span className="p0-sub">error 恒置顶 · 时间倒序</span></div>
-      <div className="col-hint">
-        <span>拖表头右侧把手调列宽，调整后自动固化（刷新、重新登录都保持）。</span>
-        {!isDefault && <button type="button" className="btn" data-testid="log-col-reset" onClick={reset}>恢复默认列宽</button>}
-      </div>
+      {!isDefault && (
+        <div className="col-hint">
+          <button type="button" className="btn" data-testid="log-col-reset" onClick={reset}>恢复默认列宽</button>
+        </div>
+      )}
       <div className="tbl-scroll">
         <table className="ltable col-fixed p0-table" data-testid="log-table-node">
           <thead>
@@ -84,7 +85,7 @@ export function LogTable({ logs, onAudit, indexOffset = 0 }: LogTableProps) {
   );
 }
 
-/** 阶段5-B：有真实处置页的分类渲染真链接；确无对应页面的分类只给诚实说明，不再用假提示冒充跳转。
+/** 阶段5-B：有真实处置页的分类渲染真链接；确无对应页面的分类只给诚实说明，不伪造跳转。
  *  定稿 6 类全量列出（0× 也保留），计数如实标「当前样本 N 行」；L0 类点击真实滚动到本页 L0 授权卡。 */
 export function ErrorAggr({ logs }: { logs: LogEntry[] }) {
   const aggr = aggrErrorsAll(logs);
@@ -95,11 +96,19 @@ export function ErrorAggr({ logs }: { logs: LogEntry[] }) {
     const pwd = card?.querySelector('[data-testid="l0-pwd"]') as HTMLInputElement | null;
     pwd?.focus();
   };
+  const kindLabel: Record<string, string> = {
+    breaker_open: '熔断',
+    sync_fail: '同步失败',
+    quota_exceed: '额度超限',
+    l0_decrypt_fail: 'L0 解密失败',
+    vector_error: '向量异常',
+    conflict_pending: '冲突待裁决',
+  };
   return (
     <div className="p0-card" data-testid="error-aggr">
       <div className="p0-hd">
-        <h3>异常聚合（§2.3 · error 置顶）</h3>
-        <span className="p0-sub">样本范围：当前筛选 {logs.length} 行（error 不受时间窗过滤，R-LOG1）</span>
+        <h3>异常聚合</h3>
+        <span className="p0-sub">样本范围：当前筛选 {logs.length} 行（error 不受时间窗过滤）</span>
       </div>
       <div className="p0-aggr">
         {aggr.map((a) => (a.href ? (
@@ -110,7 +119,7 @@ export function ErrorAggr({ logs }: { logs: LogEntry[] }) {
             data-testid={`aggr-${a.kind}`}
             title={`打开处置页：${a.target}`}
           >
-            <b>{a.kind} × {a.count}</b>
+            <b>{kindLabel[a.kind] ?? a.kind} × {a.count}</b>
             <span>&nbsp;→ {a.target} · 打开处置页</span>
           </a>
         ) : (
@@ -121,15 +130,16 @@ export function ErrorAggr({ logs }: { logs: LogEntry[] }) {
             title={a.note ?? ''}
             onClick={a.kind === 'l0_decrypt_fail' ? jumpL0 : undefined}
           >
-            <b>{a.kind} × {a.count}</b>
+            <b>{kindLabel[a.kind] ?? a.kind} × {a.count}</b>
             <span>&nbsp;→ {a.target} · {a.note}</span>
           </span>
         )))}
       </div>
-      <div className="p0-note" style={{ marginTop: 6 }}>
-        有处置页的分类是真链接（浏览器真导航）；L0 类点击滚动到本页 L0 授权卡；其余无对应处置页的分类只给本版本可执行说明，不伪造跳转。
-        {unclassified > 0 && <> 另有 {unclassified} 条 error 未归入 6 类（不硬塞分类）。</>}
-      </div>
+      {unclassified > 0 && (
+        <div className="p0-note" style={{ marginTop: 6 }}>
+          另有 {unclassified} 条 error 未归入 6 类（不硬塞分类）。
+        </div>
+      )}
     </div>
   );
 }
@@ -169,7 +179,7 @@ export function AuditModal({
           <h3 data-testid="modal-title">审计全链路 · {requestId}</h3>
           <span className="p0-right"><button type="button" className="p0-btn" data-testid="modal-close" onClick={onClose}>关闭</button></span>
         </div>
-        <div className="p0-note">定位该 request_id 的全部审计行（P11 形态 · 非常驻，关闭即收起 R-LOG6）。</div>
+        <div className="p0-note">定位该请求的全部审计行；关闭即收起。</div>
         {status === 'loading' && (
           <div className="p0-note" data-testid="modal-loading">正在查本机记忆账本…</div>
         )}
@@ -211,7 +221,7 @@ export function AuditModal({
             </div>
           </>
         )}
-        <div className="p0-note" style={{ marginTop: 8 }}>R-LOG8：审计区无普通删除按钮；删除需 Admin + 二次确认 + 写 audit_delete（不可无痕）。</div>
+        <div className="p0-note" style={{ marginTop: 8 }}>审计区无普通删除按钮；删除需 Admin + 二次确认 + 写 audit_delete（不可无痕）。</div>
       </div>
     </div>
   );
@@ -253,13 +263,13 @@ export function L0AuthCard(props: L0AuthCardProps) {
   }, []);
   const [reason, setReason] = useState('');
   const roleText = role === 'admin' ? '管理员（管理密码直接查阅）'
-    : role === 'member' ? '已授权账号（grant_id + 一次性密码）' : '未登录（登录后生效）';
+    : role === 'member' ? '已授权账号（授权号 + 一次性密码）' : '未登录（登录后生效）';
   const remain = formatRemaining(remainingMs);
   return (
     <div className="p0-card" data-testid="l0-card">
       <div className="p0-hd">
-        <h3>L0 查阅授权（§4.4 · R-LOG3）</h3>
-        <span className="p0-sub">管理员=管理密码；被授权账号=grant_id + 一次性密码；5 分钟无操作自动锁定</span>
+        <h3>L0 查阅授权</h3>
+        <span className="p0-sub">管理员用管理密码；被授权账号用授权号 + 一次性密码；5 分钟无操作自动锁定</span>
       </div>
       <div className="p0-frow" style={{ marginBottom: 5 }}>
         <span className="mid p0-note" data-testid="l0-sample">L0 原文：<b>{unlocked ? (sample ?? '[无 L0 内容]') : '[L0 已加密 · 需授权]'}</b></span>
@@ -268,7 +278,7 @@ export function L0AuthCard(props: L0AuthCardProps) {
         <span className="p0-note">角色：{roleText}</span>
         {!unlocked && role === 'member' && (
           <input
-            type="text" className="p0-in" data-testid="l0-grant-id" value={grantId} placeholder="grant_id（管理员发放）"
+            type="text" className="p0-in" data-testid="l0-grant-id" value={grantId} placeholder="授权号（管理员发放）"
             style={{ ...l0Input, width: 230 }}
             onChange={(e) => props.onGrantIdChange(e.target.value)}
           />

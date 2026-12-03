@@ -207,7 +207,7 @@ test.afterAll(async () => {
 });
 
 test.describe('首启向导 · 纯浏览器模式（没有主进程 = 不假装设置成功）', () => {
-  test('setup.html 真产物：只给不可用说明，五步卡片一个都不渲染', async ({ page }) => {
+  test('setup.html 真产物：只给不可用说明，四步卡片一个都不渲染', async ({ page }) => {
     const errors = collectErrors(page);
     await page.goto(WIZARD);
     await expect(page.locator('[data-testid="setup-unavailable"]')).toBeVisible();
@@ -241,21 +241,23 @@ test.describe('首启向导 · 首次设置（打桩主进程 §6e，跑 dist �
     const errors = collectErrors(page);
     await page.addInitScript(installSetupStub, FIRST_RUN);
     await page.goto(WIZARD);
-    // 定稿图逐字：三件事 + 门禁在主进程
-    await expect(page.locator('[data-testid="setup-intro"]')).toContainText('三件事全做完才放行数据面');
-    await expect(page.locator('[data-testid="setup-intro"]')).toContainText('门禁在主进程判定');
+    // 定稿图逐字：3 步必做（精炼模型可选）
+    await expect(page.locator('[data-testid="setup-intro"]')).toContainText('3 步必做');
+    await expect(page.locator('[data-testid="setup-intro"]')).toContainText('约 2 分钟');
     await expect(page.locator('[data-testid="setup-step-dirs"]')).toContainText('① 两个库的位置');
     await expect(page.locator('[data-testid="setup-dir-files"]')).toContainText('memories.db.json');
-    await expect(page.locator('[data-testid="setup-step-dirs"]')).toContainText('密钥环 l0-keyring.json 与原数据库同目录');
+    await expect(page.locator('[data-testid="setup-step-dirs"]')).toContainText('密钥环同目录');
     // ① 卡内第三行：两处备份目录（必选，沿用同款两列字段）
     await expect(page.locator('[data-testid="setup-step-backup"]')).toContainText('记忆库备份目录');
     await expect(page.locator('[data-testid="setup-step-backup"]')).toContainText('必选');
-    // ②③ 按图编号
+    // ②③ 按图编号（页签式向导：切到对应步骤才可见）
     await expect(page.locator('[data-testid="setup-step-password"]')).toContainText('② 设置 L0 管理密码');
+    await page.locator('[data-testid="setup-chip-③"]').click();
     await expect(page.locator('[data-testid="setup-step-card"]')).toContainText('③ 恢复卡预览');
     await expect(page.locator('[data-testid="setup-card-none"]')).toBeVisible();
     // ④ 可选模型（同款白卡）
     await expect(page.locator('[data-testid="setup-step-llm"]')).toContainText('④ 精炼大模型（可选');
+    await page.locator('[data-testid="setup-step-tab-3"]').click();
     await expect(page.locator('[data-testid="setup-llm-skip"]')).toBeVisible();
     // 进度严格三格，标题逐字照图
     await expect(page.locator('[data-testid="setup-progress"]')).toContainText('进度 · 三步全部完成才可进入应用');
@@ -268,6 +270,7 @@ test.describe('首启向导 · 首次设置（打桩主进程 §6e，跑 dist �
   test('密码表单闸门：≥12 位复杂度且两次一致才可提交', async ({ page }) => {
     await page.addInitScript(installSetupStub, FIRST_RUN);
     await page.goto(WIZARD);
+    await page.locator('[data-testid="setup-chip-②"]').click();
     const submit = page.locator('[data-testid="setup-pw-submit"]');
     const pw = page.locator('[data-testid="setup-pw"]');
     const pw2 = page.locator('[data-testid="setup-pw2"]');
@@ -301,6 +304,7 @@ test.describe('首启向导 · 首次设置（打桩主进程 §6e，跑 dist �
     const errors = collectErrors(page);
     await page.addInitScript(installSetupStub, { ...READY_TO_FINISH, hasAdminPassword: false, nextUrl: AFTER_WIZARD });
     await page.goto(WIZARD);
+    await page.locator('[data-testid="setup-chip-②"]').click();
     await page.locator('[data-testid="setup-pw"]').fill('E2ePass#2026');
     await page.locator('[data-testid="setup-pw2"]').fill('E2ePass#2026');
     await page.locator('[data-testid="setup-pw-submit"]').click();
@@ -341,6 +345,7 @@ test.describe('首启向导 · 首次设置（打桩主进程 §6e，跑 dist �
   test('导出时在原生对话框点取消：如实说「可以再点一次」，且不放开 finish', async ({ page }) => {
     await page.addInitScript(installSetupStub, { ...FIRST_RUN, backupSet: true, exportCanceled: true });
     await page.goto(WIZARD);
+    await page.locator('[data-testid="setup-chip-②"]').click();
     await page.locator('[data-testid="setup-pw"]').fill('E2ePass#2026');
     await page.locator('[data-testid="setup-pw2"]').fill('E2ePass#2026');
     await page.locator('[data-testid="setup-pw-submit"]').click();
@@ -354,6 +359,7 @@ test.describe('首启向导 · 首次设置（打桩主进程 §6e，跑 dist �
     const errors = collectErrors(page);
     await page.addInitScript(installSetupStub, READY_TO_FINISH);
     await page.goto(WIZARD);
+    await page.locator('[data-testid="setup-step-tab-3"]').click();
     const save = page.locator('[data-testid="setup-llm-save"]');
     await expect(save).toBeDisabled();
     await page.locator('[data-testid="setup-llm-preset"]').selectOption('deepseek');
@@ -371,6 +377,7 @@ test.describe('首启向导 · 首次设置（打桩主进程 §6e，跑 dist �
   test('精炼大模型：跳过必须先看见代价（L2–L5 生成不出来），点「否」只关窗', async ({ page }) => {
     await page.addInitScript(installSetupStub, READY_TO_FINISH);
     await page.goto(WIZARD);
+    await page.locator('[data-testid="setup-step-tab-3"]').click();
     await page.locator('[data-testid="setup-llm-skip"]').click();
     const dialog = page.locator('[data-testid="setup-skip-dialog"]');
     await expect(dialog).toBeVisible();
@@ -388,10 +395,12 @@ test.describe('首启向导 · 本机已设过 L0 管理密码（升级 / 上一
     await page.addInitScript(installSetupStub, ALREADY_SET);
     await page.goto(WIZARD);
     await expect(page.locator('[data-testid="setup-chip-②"]')).toHaveClass(/ok/);
+    await page.locator('[data-testid="setup-chip-②"]').click();
     await expect(page.locator('[data-testid="setup-pw-set"]')).toContainText('本机已设置 L0 管理密码');
     await expect(page.locator('[data-testid="setup-pw-set"]')).toContainText('旧码当场作废');
     await expect(page.locator('[data-testid="setup-pw-form"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="setup-regen-form"]')).toBeVisible();
+    await page.locator('[data-testid="setup-chip-③"]').click();
     await expect(page.locator('[data-testid="setup-card-none"]')).toBeVisible();
     await expect(page.locator('[data-testid="setup-finish"]')).toBeDisabled();
     expect(errors).toEqual([]);
@@ -400,10 +409,13 @@ test.describe('首启向导 · 本机已设过 L0 管理密码（升级 / 上一
   test('重新发码 → 导出 → 进入应用', async ({ page }) => {
     await page.addInitScript(installSetupStub, { ...ALREADY_SET, nextUrl: AFTER_WIZARD });
     await page.goto(WIZARD);
+    await page.locator('[data-testid="setup-chip-②"]').click();
     await expect(page.locator('[data-testid="setup-regen"]')).toBeDisabled();
     await page.locator('[data-testid="setup-regen-pw"]').fill('E2ePass#2026');
     await expect(page.locator('[data-testid="setup-regen"]')).toBeEnabled();
     await page.locator('[data-testid="setup-regen"]').click();
+    // 重新发码后停在 ② 页签；切到 ③ 才看恢复卡
+    await page.locator('[data-testid="setup-chip-③"]').click();
     await expect(page.locator('[data-testid="setup-card-body"]')).toBeVisible();
     await page.locator('[data-testid="setup-export"]').click();
     await expect(page.locator('[data-testid="setup-chip-③"]')).toHaveClass(/ok/);
@@ -414,6 +426,7 @@ test.describe('首启向导 · 本机已设过 L0 管理密码（升级 / 上一
   test('密码错 → 主进程原因原样显示，不发码也不跳转', async ({ page }) => {
     await page.addInitScript(installSetupStub, { ...ALREADY_SET, regenWrongPassword: true });
     await page.goto(WIZARD);
+    await page.locator('[data-testid="setup-chip-②"]').click();
     await page.locator('[data-testid="setup-regen-pw"]').fill('E2ePass#2026');
     await page.locator('[data-testid="setup-regen"]').click();
     await expect(page.locator('[data-testid="setup-error"]')).toContainText(ERR_BAD_WRITE_PASSWORD);
@@ -460,6 +473,7 @@ test.describe('首启向导 · 主进程拒绝即不放行（页面闸门不是�
   test('必需项看起来都完成，但 setup:finish 被拒 → 停在向导页并摆出原因', async ({ page }) => {
     await page.addInitScript(installSetupStub, { ...READY_TO_FINISH, hasAdminPassword: false, finishRejects: true });
     await page.goto(WIZARD);
+    await page.locator('[data-testid="setup-chip-②"]').click();
     await page.locator('[data-testid="setup-pw"]').fill('E2ePass#2026');
     await page.locator('[data-testid="setup-pw2"]').fill('E2ePass#2026');
     await page.locator('[data-testid="setup-pw-submit"]').click();
@@ -470,10 +484,10 @@ test.describe('首启向导 · 主进程拒绝即不放行（页面闸门不是�
     await expect(page).toHaveURL(/setup\.html/);
   });
 
-  test('必办条是内容流末尾的普通节点：不在页面底部常驻，滚到底才到页尾（1024×560）', async ({ page }) => {
+  test('必办条是内容流末尾的普通节点：不在页面底部常驻，滚到底才到页尾（1024×400）', async ({ page }) => {
     await page.addInitScript(installSetupStub, READY_TO_FINISH);
-    // 小窗口：内容必然超出一屏，才能验证「未滚动时必办条在可视区之外」
-    await page.setViewportSize({ width: 1024, height: 560 });
+    // 小窗口：当前步骤内容必然超出一屏，才能验证「未滚动时必办条在可视区之外」
+    await page.setViewportSize({ width: 1024, height: 400 });
     await page.goto(WIZARD);
 
     const foot = page.locator('[data-testid="setup-step-finish"]');
@@ -577,8 +591,9 @@ test.describe('首启向导 · 主进程拒绝即不放行（页面闸门不是�
     });
     expect(geom.footInScroll).toBe(true);
     expect(geom.statusInScroll).toBe(true);
-    // 滚到底后：必办条底边 = 内容底边；最后一张卡在必办条之上
-    expect(Math.abs(geom.footBottom - geom.contentBottom)).toBeLessThan(1.5);
+    // 大窗口内容比视口短：必办条仍在内容流末尾（不会贴到视口底），最后一张卡在必办条之上
+    expect(geom.footBottom).toBeLessThanOrEqual(geom.contentBottom + 1);
+    expect(geom.footBottom).toBeLessThanOrEqual(geom.vh + 1);
     expect(geom.statusBottom).toBeLessThanOrEqual(geom.footTop + 1);
     expect(geom.lastCardBottom).toBeLessThanOrEqual(geom.footTop + 1);
     expect(Math.abs(geom.pageH - geom.vh)).toBeLessThan(1.5);

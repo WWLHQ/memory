@@ -94,7 +94,7 @@ export function OneClickOnboard(props: Props) {
   return (
     <section className="af-panel" id="onboard">
       <div className="af-ph">
-        <h3>扫描明细 · 一键接入本机 Agent（19.9）</h3>
+        <h3>扫描明细 · 一键接入本机 Agent</h3>
         <span className="hint">发现即绑定 · 绑即可用 · 每个绑定可撤销</span>
       </div>
       <div className="af-pb af-stack" style={{ gap: 8 }}>
@@ -223,7 +223,7 @@ export function OneClickOnboard(props: Props) {
               原理：<b>发现</b>是技术活（扫本机注册信号），<b>绑定</b>是信任活（全用 19.4/19.5 最合理默认值）——
               所以发现即绑定、绑即可用，用户<b>不需要逐项理解配置</b>。
               默认值：隔离 project_id 共享 + user_id 偏好 · 双通道（Webhook 主 + API 补偿）· 该 Agent 免费/低价模型自动进 19.8 全量映射池。
-              安全兜底：自动绑定默认<b>只开只读召回</b>，写入/反代理 P0/P1 按 19.2 放行、<b>P2 须用户确认</b>；每个绑定<b>可一键撤销</b>（审计 unbound）。
+              安全兜底：自动绑定默认<b>只开只读召回</b>，高优先级写入与反向代理自动放行、<b>普通写入须用户确认</b>；每个绑定<b>可一键撤销</b>（撤销会写审计）。
               有信号的一律自动，仅<b>无信号</b>的 Agent 才需手填端点。
             </p>
           </div>

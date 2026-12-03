@@ -18,19 +18,15 @@ export function NormalConfigCard({ cfg, onChange, section }: Props) {
 
   return (
     <div className="card" data-testid={section === 'cost' ? 'cost-config' : 'normal-config'}>
-      <b>{section === 'cost' ? '成本与配额（单价 / 日配额）' : section === 'growth' ? '增长与遗忘' : '普通配置（17.6）'}</b>
+      <b>{section === 'cost' ? '成本与配额（单价 / 日配额）' : section === 'growth' ? '增长与遗忘' : '普通配置'}</b>
       {showGrowth && (
         <div className="note">
-          默认：中 / 数月 / 开 / 重要 · 来源 params:v1 快照 · 生效：本机内核 6h 遗忘调度真实执行。
-          遗忘速度 → 全局半衰期；保留时长 → 到龄自动归档；自动整理 → 后台任务总开关；重要程度=锁定 → 全局豁免。
-          记忆行自带 half_life_days 时以行上为准。
+          默认中 / 数月 / 开 / 重要；6h 遗忘调度真实执行。记忆行自带 half_life_days 时以行上为准。
         </div>
       )}
       {showCost && (
         <div className="note" data-testid="cost-scope-note">
-          成本单价是<b>全局一份</b>（不按引擎）：首页「模型成本节省」卡、召回回显金额与本页估算读的都是这一份。
-          未设置时只显示真实省量 token，不折算金额、也不猜价。
-          「模型与成本 → 引擎 → 单价配额」里的按引擎单价只用于该页自己的推算，不参与首页这张卡。
+          全局一份，不按引擎；首页成本节省与召回金额共用。未设置时只显示省量 token，不折算金额、不猜价。
         </div>
       )}
       {showGrowth && (
@@ -47,7 +43,7 @@ export function NormalConfigCard({ cfg, onChange, section }: Props) {
                 {SPEED_LABEL[s]}
               </label>
             ))}
-            <span className="dim">（内核全局半衰期 {speedToHalfLife(cfg.forget_speed)} 天；行上自带值优先）</span>
+            <span className="dim">（半衰期 {speedToHalfLife(cfg.forget_speed)} 天；行上优先）</span>
           </div>
           <div className="row">
             <label>保留时长</label>
@@ -61,7 +57,7 @@ export function NormalConfigCard({ cfg, onChange, section }: Props) {
                 {RETENTION_LABEL[r]}
               </label>
             ))}
-            <span className="dim">（到龄自动归档阈值 {retentionToArchive(cfg.retention)} 天）</span>
+            <span className="dim">（到龄 {retentionToArchive(cfg.retention)} 天归档）</span>
           </div>
           <div className="row">
             <label>自动整理</label>
@@ -69,7 +65,7 @@ export function NormalConfigCard({ cfg, onChange, section }: Props) {
               type="checkbox" checked={cfg.auto_organize} data-testid="auto-organize"
               onChange={(e) => set({ auto_organize: e.target.checked }, `自动整理=${e.target.checked ? '开' : '关'}`)}
             />
-            <span className="dim">关则停用合并/摘要后台任务（15.2/17.10）</span>
+            <span className="dim">关则停用合并/摘要后台任务</span>
           </div>
           <div className="row">
             <label>重要程度</label>
@@ -83,7 +79,7 @@ export function NormalConfigCard({ cfg, onChange, section }: Props) {
                 {IMPORTANCE_LABEL[i]}
               </label>
             ))}
-            <span className="dim">锁定 → 全局豁免后台任务（本轮只记 skipped 审计）</span>
+            <span className="dim">锁定 → 全局豁免后台任务</span>
           </div>
         </>
       )}
@@ -101,7 +97,7 @@ export function NormalConfigCard({ cfg, onChange, section }: Props) {
                 set({ cost_cny_per_mtok: Number.isFinite(v) ? v : null }, `成本单价=${raw === '' ? '未设置' : `¥${raw}/百万预算单位 t`}`);
               }}
             />
-            <span className="dim">¥ / 百万预算单位 t；金额按本地预算单位估算（非厂商账单）；留空 = 不显示金额</span>
+            <span className="dim">¥ / 百万预算单位 t · 按预算单位估算，非厂商账单 · 留空不显示金额</span>
           </div>
           <div className="row">
             <label>反代理单价</label>
@@ -116,7 +112,7 @@ export function NormalConfigCard({ cfg, onChange, section }: Props) {
                 set({ proxy_price_cny_per_kcall: Number.isFinite(v) ? v : null }, `反代理单价=${raw === '' ? '未设置' : `¥${raw}/千次`}`);
               }}
             />
-            <span className="dim">¥ / 千次（云端引擎）；留空 = 未设置，该源不参与自动路由（不伪造金额）</span>
+            <span className="dim">¥ / 千次 · 留空不参与自动路由</span>
           </div>
           <div className="row">
             <label>反代理日配额</label>
@@ -131,7 +127,7 @@ export function NormalConfigCard({ cfg, onChange, section }: Props) {
                 set({ proxy_daily_quota: Number.isFinite(v) ? v : null }, `反代理日配额=${raw === '' ? '未设置' : `${raw} 次/日`}`);
               }}
             />
-            <span className="dim">次 / 日（云端引擎）；当日预算 = 配额 × 0.9（R8）；留空 = 未设置</span>
+            <span className="dim">次 / 日 · 预算 = 配额 × 0.9 · 留空未设置</span>
           </div>
         </>
       )}

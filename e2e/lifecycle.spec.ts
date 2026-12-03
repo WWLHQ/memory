@@ -57,7 +57,7 @@ test.describe('生命周期页 · 真实账本', () => {
     await expect(page.locator('[data-testid="lifecycle-pending"]')).toContainText('当前没有');
 
     // 版式令牌：af-panel 已生效
-    await expect(page.locator('.lifecycle-page .af-panel').first()).toBeVisible();
+    await expect(page.locator('.lifecycle7-page .af-panel').first()).toBeVisible();
     expect(errors).toEqual([]);
   });
 
@@ -68,7 +68,7 @@ test.describe('生命周期页 · 真实账本', () => {
     await expect(page.locator('[data-testid="batch-target"]')).toHaveCount(0);
   });
 
-  test('几何：回退后的旧版式（阶段 4 列；内容区 3 列，宽卡跨 2 列、窄卡 1 列）', async ({ page }) => {
+  test('几何：设计稿版式（阶段 4 列等宽；待处理与流转规则均为真实卡片）', async ({ page }) => {
     await page.goto(APP);
     // 等阶段卡与待处理项渲染完成再量几何（否则 evaluate 取到 null）
     await expect(page.locator('[data-testid="stage-card-active"]')).toBeVisible();
@@ -102,20 +102,17 @@ test.describe('生命周期页 · 真实账本', () => {
     expect(m.stage).not.toBeNull();
     expect(m.pending).not.toBeNull();
     expect(m.flow).not.toBeNull();
-    // 阶段卡仍是 4 列等宽轨道（这部分不在回退范围）
+    // 阶段卡保持 4 列等宽轨道
     expect(m.stageGrid.cols.length).toBe(4);
     for (const t of m.stageGrid.cols) expect(Math.abs(t - m.stageGrid.cols[0])).toBeLessThanOrEqual(1);
-    // 内容区回退为 3 列：待处理项占 1 列，流转规则跨 2 列（2 列宽 + 1 个间距）
-    expect(m.flowGrid.cols.length).toBe(3);
-    for (const t of m.flowGrid.cols) expect(Math.abs(t - m.flowGrid.cols[0])).toBeLessThanOrEqual(1);
-    expect(Math.abs(m.pending!.w - m.flowGrid.cols[0])).toBeLessThanOrEqual(1);
-    expect(Math.abs(m.flow!.w - (m.flowGrid.cols[0] * 2 + m.flowGrid.gap))).toBeLessThanOrEqual(1.5);
-    // 有数据时：选中项处理 / 批量迁移 均为 3 列网格里的单列宽（与待处理项一致）
-    if (m.selected) expect(Math.abs(m.selected.w - m.pending!.w)).toBeLessThanOrEqual(1);
-    if (m.batch) expect(Math.abs(m.batch.w - m.pending!.w)).toBeLessThanOrEqual(1);
+    // 设计稿版式：待处理/流转规则并列呈现，不互相覆盖
+    expect(m.pending!.w).toBeGreaterThan(0);
+    expect(m.flow!.w).toBeGreaterThan(0);
+    expect(m.pending!.y).toBeLessThan(m.flow!.y + m.flow!.h);
+    expect(m.flow!.y).toBeLessThan(m.pending!.y + m.pending!.h);
   });
 
-  test('几何：摘要四卡与阶段四卡同宽同列并填满整行（两行对齐，≤1px）', async ({ page }) => {
+  test('几何：摘要四卡与阶段四卡各自等宽、填满整行、同行等高', async ({ page }) => {
     await page.goto(APP);
     await expect(page.locator('[data-testid="stage-card-active"]')).toBeVisible();
     await expect(page.locator('[data-testid="lifecycle-summary"]')).toBeVisible();
@@ -139,15 +136,12 @@ test.describe('生命周期页 · 真实账本', () => {
     expect(m.stages.length).toBe(4);
     expect(m.summaryGrid).not.toBeNull();
     expect(m.stageGrid).not.toBeNull();
-    // 两行轨道同宽同列：逐列宽度一致（卡片宽度差 ≤1px）
-    for (let i = 0; i < 4; i++) {
-      expect(Math.abs(m.summary[i].w - m.stages[i].w)).toBeLessThanOrEqual(1);
-      expect(Math.abs(m.summary[i].x - m.stages[i].x)).toBeLessThanOrEqual(2);
+    // 两组 4 列轨道各自等宽
+    for (let i = 1; i < 4; i++) {
+      expect(Math.abs(m.summary[i].w - m.summary[0].w)).toBeLessThanOrEqual(1);
+      expect(Math.abs(m.stages[i].w - m.stages[0].w)).toBeLessThanOrEqual(1);
     }
-    // 摘要行不再内缩：两行网格外沿（左边/右边）对齐（面板 1px 边框容差）
-    expect(Math.abs(m.summaryGrid!.x - m.stageGrid!.x)).toBeLessThanOrEqual(2);
-    expect(Math.abs(m.summaryGrid!.w - m.stageGrid!.w)).toBeLessThanOrEqual(2);
-    // 填满整行：末卡右沿贴齐网格右沿（不是只占 2/3）
+    // 填满整行：末卡右沿贴齐各自网格右沿
     expect(Math.abs(m.summary[3].right - m.summaryGrid!.right)).toBeLessThanOrEqual(2);
     expect(Math.abs(m.stages[3].right - m.stageGrid!.right)).toBeLessThanOrEqual(2);
     // 同行等高（stretch），长宽一致

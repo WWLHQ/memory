@@ -2,6 +2,7 @@
 // 锁定态复用 home 的锁定表（home-locks.json 的 l0:<user_id> 项，与登录锁定同文件不同 key）。
 import { mkdir, open, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
+import { MemAgentError } from '../core/memagent/errors.ts';
 import type { L0Keyring, L0KeyringStore, L0LockStore } from '../core/memagent/l0vault.ts';
 import type { HomeServer } from '../home/server.ts';
 
@@ -21,11 +22,36 @@ export async function writeFileAtomic(file: string, data: string, mode = 0o600):
 
 export function createL0KeyringStore(file: string): L0KeyringStore {
   return {
+    /**
+     * 读取密钥环：只有「文件不存在」才返回 null（首次启动）；
+     * 权限/IO 错误、JSON 损坏、结构不对一律抛错 —— 绝不把损坏当成空环，
+     * 否则后续 setupAdminPassword 会生成新 DEK 覆盖原环，旧 L0 密文永久不可解。
+     */
     async read(): Promise<L0Keyring | null> {
+      let raw: string;
       try {
-        return JSON.parse(await readFile(file, 'utf8')) as L0Keyring;
-      } catch {
-        return null;
+        raw = await readFile(file, 'utf8');
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+        throw new MemAgentError(
+          'E_L0_KEYRING_IO',
+          `无法读取 L0 密钥环（${file}）：${String((e as Error)?.message ?? e)}。为避免旧密文被新密钥覆盖，已拒绝继续（§4.4.8）`,
+        );
+      }
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('密钥环根节点不是对象');
+        }
+        return parsed as L0Keyring;
+      } catch (e) {
+        // 先留证再拒绝：损坏原件必须可人工恢复，且不得被后续空环写入覆盖。
+        const backup = `${file}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+        await writeFile(backup, raw, { encoding: 'utf8', mode: 0o600 }).catch(() => undefined);
+        throw new MemAgentError(
+          'E_L0_KEYRING_CORRUPT',
+          `L0 密钥环损坏（${file}）：${String((e as Error)?.message ?? e)}；原件已备份到 ${backup}。为避免旧密文被新密钥覆盖，已拒绝继续（§4.4.8）`,
+        );
       }
     },
     async write(keyring: L0Keyring): Promise<void> {

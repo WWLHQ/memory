@@ -7,20 +7,20 @@
 // 锁定表持久化：每次登录后把 T3 锁定态快照写入 .data/home-locks.json，启动时 importLockSnapshot 恢复。
 // 审计写入统一 audit 表（4.3.1 枚举 login/logout/login_fail/team_assign）。
 import { createServer as httpCreateServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
-import { readFileSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, copyFileSync, renameSync, openSync, fsyncSync, closeSync, unlinkSync, appendFileSync, truncateSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import {
   login, hasAccount, exportLockSnapshot, importLockSnapshot, exportAccountSnapshot, importAccountSnapshot,
-  registerAccount, resetAuthStore, seedAdminAccount, listAccounts, changePassword, setAccountRole, assignAccountTeam,
-  readLockState, writeLockState, clearLockState, isDefaultAdminPasswordInUse,
+  registerAccount, resetAuthStore, seedAdminAccount, listAccounts, changePassword, setAccountRole, assignAccountTeam, assignAccountEnterprise,
+  readLockState, writeLockState, clearLockState, ADMIN_ACCOUNT, DEFAULT_ADMIN_PASSWORD, isAllowedLoginAccount,
 } from '../auth/loginService.ts';
 import { hashPassword } from '../auth/hash.ts';
 import { syncMembersFromHomeNow, type MemberSyncReport } from '../auth/memberSync.ts';
 import type { MemberStorePort } from '../core/memagent/memberStore.ts';
 import { createOriginPolicy, rejectUntrustedOrigin, rejectUntrustedHost, applyCorsHeaders } from '../shared/localOrigin.ts';
 import { validateAuditRecord } from '../shared/auditShape.ts';
-import { checkMemoryWriteOwnership, findExistingMemoryRow } from '../shared/memoryOwnership.ts';
+import { auditVisibleToSession, checkMemoryWriteOwnership, findExistingMemoryRow, memoryVisibleToSession, projectVisibleToSession, stampAuditTenant } from '../shared/memoryOwnership.ts';
 import {
   DEFAULT_PWD_POLICY, normalizePwdPolicy, validatePasswordAgainstPolicy, type PwdPolicy,
 } from '../shared/passwordPolicy.ts';
@@ -33,7 +33,7 @@ import { createPersonalApi } from '../core/memagent/personal.ts';
 
 // 端壳 mirror 上抛条目（G6）类型与链式签名实现统一放在 mirrorLedger.ts（批次48 A8）
 import {
-  GENESIS_HASH, MIRROR_INTEGRITY_NOTE, loadOrCreateMirrorKey, resealLegacyEntries, sealMirrorEntry, verifyMirrorChain,
+  GENESIS_HASH, MIRROR_INTEGRITY_NOTE, chainAnchorAfter, loadOrCreateMirrorKey, resealLegacyEntries, sealMirrorEntry, verifyMirrorChain,
   type MirrorIntegrity,
 } from './mirrorLedger.ts';
 export type { MirrorAuditEntry } from './mirrorLedger.ts';
@@ -111,7 +111,85 @@ interface Session {
 
 /** 会话有效期（12 小时；过期后 /api/me 返回 401，前端重新登录） */
 const SESSION_TTL_MS = 12 * 3600 * 1000;
+/** P2-3：会话表上限。本机单用户正常只有个位数会话，封顶只为防令牌/接口被用来无限撑内存。 */
+const MAX_HOME_SESSIONS = 256;
+/** P2-2：账号与口令的长度上限——超长输入不参与限速桶、也不进 scrypt。 */
+const MAX_ACCOUNT_CHARS = 128;
+const MAX_PASSWORD_CHARS = 512;
+const MAX_RATE_BUCKETS = 2048;
 const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
+/** P1-12：登录审计/mirror 上抛账本保留上限（超出淘汰最早条目；避免单文件无限增长与全量序列化失控）。 */
+const MAX_AUDIT_ENTRIES = 5000;
+const MAX_MIRROR_ENTRIES = 5000;
+/** 增量日志压缩阈值：到量后写一次全量快照并清空日志。 */
+const MAX_AUDIT_LOG_ENTRIES = 256;
+const MAX_AUDIT_LOG_BYTES = 1024 * 1024;
+/** 小账本仍即时写基准快照（保持旧文件可被现有工具直接读）；长到一定规模后只追加日志。 */
+const AUDIT_INLINE_SNAPSHOT_LIMIT = 32;
+const MAX_MIRROR_LOG_ENTRIES = 256;
+const MAX_MIRROR_LOG_BYTES = 1024 * 1024;
+/** 小账本仍即时写基准快照（保持旧文件可被现有工具直接读）；长到一定规模后只追加日志。 */
+const MIRROR_INLINE_SNAPSHOT_LIMIT = 32;
+
+/** 原子写 JSON：同目录临时文件 + fsync + rename；失败清理临时文件，绝不留半截目标文件。 */
+function writeJsonAtomic(file: string, value: unknown, mode?: number): void {
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  try {
+    writeFileSync(tmp, JSON.stringify(value, null, 2), mode === undefined ? 'utf8' : { encoding: 'utf8', mode });
+    const fd = openSync(tmp, 'r+');
+    try { fsyncSync(fd); } finally { closeSync(fd); }
+    renameSync(tmp, file);
+  } catch (e) {
+    try { unlinkSync(tmp); } catch { /* 临时文件不存在/不可删 */ }
+    throw e;
+  }
+}
+
+/** 追加一行 JSONL 并 fsync；返回本次写入字节数。 */
+function appendJsonLine(file: string, value: unknown): number {
+  mkdirSync(dirname(file), { recursive: true });
+  const line = `${JSON.stringify(value)}\n`;
+  const fd = openSync(file, 'a');
+  try {
+    writeFileSync(fd, line, 'utf8');
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  return Buffer.byteLength(line, 'utf8');
+}
+
+/** 读 JSONL；末尾未写完的半行截掉（崩溃残片），完整行损坏则抛错。 */
+function readJsonLines<T>(file: string): { rows: T[]; bytes: number } {
+  let raw: string;
+  try {
+    raw = readFileSync(file, 'utf8');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { rows: [], bytes: 0 };
+    throw e;
+  }
+  const rows: T[] = [];
+  let offset = 0;
+  const lines = raw.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const isLast = i === lines.length - 1;
+    const nextOffset = offset + Buffer.byteLength(line, 'utf8') + (isLast ? 0 : 1);
+    if (!line.trim()) { offset = nextOffset; continue; }
+    try {
+      rows.push(JSON.parse(line) as T);
+    } catch (e) {
+      if (isLast && !raw.endsWith('\n')) {
+        // 进程在追加中途被杀：残行未提交，截掉；前面的完整行全部保留
+        try { truncateSync(file, offset); } catch { /* 截断失败：下次仍会在此报错，不静默 */ }
+        return { rows, bytes: offset };
+      }
+      throw new Error(`JSONL 损坏（${file}:${i + 1}）：${String((e as Error)?.message ?? e)}`);
+    }
+    offset = nextOffset;
+  }
+  return { rows, bytes: Buffer.byteLength(raw, 'utf8') };
+}
 
 /** 批次28-A：内核数据面白名单（只放存储方法；与 preload 数据面同一套边界；批次46-D6 增补项目注册表三方法） */
 const KERNEL_METHODS = [
@@ -127,6 +205,37 @@ const KERNEL_METHODS = [
 const ADMIN_ONLY_KERNEL_METHODS = new Set<string>(['deleteMemory', 'appendAudit']);
 
 class BodyTooLargeError extends Error {}
+
+const MIRROR_FIELD_MAX = 64;
+const MIRROR_REQUEST_ID_MAX = 128;
+const MIRROR_PAYLOAD_MAX_BYTES = 16 * 1024;
+
+/** mirror 字段白名单：只接受短标识符，缺省 → unknown（保留旧兼容），非法/超长 → 拒绝。 */
+function mirrorField(v: unknown, fallback: string): string {
+  if (v === undefined || v === null || v === '') return fallback;
+  if (typeof v !== 'string') throw new Error('mirror 字段必须是字符串');
+  const t = v.trim();
+  if (t.length > MIRROR_FIELD_MAX || !/^[a-z][a-z0-9_-]*$/i.test(t)) {
+    throw new Error(`mirror 字段不合法（只允许字母/数字/_/-，≤${MIRROR_FIELD_MAX} 字符）`);
+  }
+  return t;
+}
+
+/** payload 必须可 JSON 序列化且不超过 16KiB，防止账本被单条巨物撑爆/塞入循环引用。 */
+function mirrorPayload(v: unknown): unknown {
+  if (v === undefined) return null;
+  let text: string | undefined;
+  try {
+    text = JSON.stringify(v);
+  } catch {
+    throw new Error('mirror payload 必须可 JSON 序列化');
+  }
+  if (text === undefined) return null;
+  if (Buffer.byteLength(text, 'utf8') > MIRROR_PAYLOAD_MAX_BYTES) {
+    throw new Error(`mirror payload 超过 ${MIRROR_PAYLOAD_MAX_BYTES} 字节上限`);
+  }
+  return v;
+}
 
 function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
@@ -167,11 +276,32 @@ export function createServer(opts: ServerOptions): HomeServer {
 
   // 启动时恢复审计 + 锁定表 + 真实注册账号（确保重启后可登录）
   let audit: LoginAudit[] = [];
+  const auditLogFile = `${auditFile}.jsonl`;
+  let auditLogEntries = 0;
+  let auditLogBytes = 0;
   try {
-    audit = JSON.parse(readFileSync(auditFile, 'utf8')) as LoginAudit[];
+    const parsed = JSON.parse(readFileSync(auditFile, 'utf8')) as unknown;
+    audit = Array.isArray(parsed) ? parsed as LoginAudit[] : [];
   } catch {
     audit = [];
   }
+  // P1-12：登录审计改为「基准快照 + JSONL 增量」，追加登录不再整文件重写。
+  try {
+    const replay = readJsonLines<LoginAudit>(auditLogFile);
+    audit.push(...replay.rows);
+    auditLogEntries = replay.rows.length;
+    auditLogBytes = replay.bytes;
+  } catch (e) {
+    log('home', 'audit_log_unreadable', { error: String((e as Error)?.message ?? e) });
+    // 日志损坏：备份后清空，否则后续追加会一直落在坏行后面，重启永远读不回来。基准快照仍在。
+    try {
+      copyFileSync(auditLogFile, `${auditLogFile}.corrupt-${Date.now()}`);
+      truncateSync(auditLogFile, 0);
+      auditLogEntries = 0;
+      auditLogBytes = 0;
+    } catch { /* 备份/清空失败：保留现场，下一次启动仍会报同一错误 */ }
+  }
+  if (audit.length > MAX_AUDIT_ENTRIES) audit = audit.slice(-MAX_AUDIT_ENTRIES);
   try {
     importLockSnapshot(JSON.parse(readFileSync(lockFile, 'utf8')) as Record<string, { failCount: number; lockedUntil?: number }>);
   } catch {
@@ -182,8 +312,10 @@ export function createServer(opts: ServerOptions): HomeServer {
   // 处理：原件原样保留 + 复制一份 .corrupt-<ts> 备份 + 拒绝登录/注册（503 accounts_unreadable），
   // 由运维修复或移走损坏文件后重启恢复；本进程绝不覆盖写该文件。
   let accountsBroken: string | null = null;
+  let accountsFileExists = false;
   try {
     const raw = readFileSync(accountsFile, 'utf8');
+    accountsFileExists = true;
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) throw new Error('账号文件格式不是数组');
     for (const item of parsed) {
@@ -225,10 +357,28 @@ export function createServer(opts: ServerOptions): HomeServer {
     writeFileSync(policyFile, JSON.stringify(pwdPolicy, null, 2));
   }
 
-  // 批次7：内置管理员。无 admin 则播种（默认密码仅首次使用，登录后可改）；旧快照缺角色则升级。
-  // 批次48 A9：账号文件损坏时不播种（accountsBroken 优先于任何回调）。
-  if (opts.seedAdmin !== false && !accountsBroken) {
-    const seeded = seedAdminAccount(opts.adminPassword);
+  // 批次7：内置管理员。P1-6：只在**账号文件尚不存在**的首启播种；文件已存在但没有 admin
+  // （被删/被改名）绝不自动重播种，否则等于给任何能删行的人恢复一个可登录管理员。
+  // 初始口令不再有公开默认值：ADMIN_SEED_PASSWORD / opts.adminPassword 优先，否则生成一次性随机口令
+  // 写入同目录 home-admin-initial.txt（0600，只提示路径，不把口令写日志/审计）。
+  const initialAdminFile = join(dirname(accountsFile), 'home-admin-initial.txt');
+  let initialAdminPassword: string | null = null;
+  try {
+    const saved = readFileSync(initialAdminFile, 'utf8').trim();
+    if (saved) initialAdminPassword = saved;
+  } catch { /* 没有初始口令文件 */ }
+  if (opts.seedAdmin !== false && !accountsBroken
+    && (!accountsFileExists || hasAccount(ADMIN_ACCOUNT))) {
+    let seedPassword = opts.adminPassword?.trim() || DEFAULT_ADMIN_PASSWORD;
+    if (!accountsFileExists && seedPassword) initialAdminPassword = seedPassword;
+    if (!accountsFileExists && !seedPassword) {
+      seedPassword = randomBytes(18).toString('base64url');
+      writeFileSync(initialAdminFile, `${seedPassword}\n`, { encoding: 'utf8', mode: 0o600 });
+      initialAdminPassword = seedPassword;
+      log('home', 'admin_initial_password_written', { file: initialAdminFile });
+    }
+    if (!seedPassword) seedPassword = '__existing_admin_role_upgrade__';
+    const seeded = seedAdminAccount(seedPassword);
     if (seeded.created || seeded.upgraded) {
       persistAccounts();
       appendAudit({ action: 'admin_seed', form: 'desktop', account: seeded.account, at: Date.now() });
@@ -245,13 +395,43 @@ export function createServer(opts: ServerOptions): HomeServer {
   // 批次48 A8：条目链式签名；读文件失败/密钥不可用 → 标记 fail-closed（拒收新条目，查询如实报告），
   // 不再把「解析失败」静默当成空账本继续覆盖写。
   const mirrorFile = join(dirname(auditFile), 'home-mirror.json');
+  const mirrorLogFile = join(dirname(auditFile), 'home-mirror.log.jsonl');
+  const mirrorBaseFile = join(dirname(auditFile), 'home-mirror.base.json');
+  const mirrorArchiveFile = join(dirname(auditFile), 'home-mirror-archive.jsonl');
   let mirrorAudit: MirrorAuditEntry[] = [];
+  let mirrorBaseHash = GENESIS_HASH;
+  let mirrorLogEntries = 0;
+  let mirrorLogBytes = 0;
+  try {
+    const base = JSON.parse(readFileSync(mirrorBaseFile, 'utf8')) as { prev_hash?: unknown };
+    if (typeof base?.prev_hash === 'string' && /^[0-9a-f]{64}$/i.test(base.prev_hash)) mirrorBaseHash = base.prev_hash;
+  } catch { /* 无锚点文件 / 损坏 → 从 GENESIS 开始校验（不猜） */ }
   let mirrorLoadError: string | null = null;
   try {
     const raw = readFileSync(mirrorFile, 'utf8');
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) throw new Error('mirror 账本格式不是数组');
     mirrorAudit = parsed as MirrorAuditEntry[];
+    // P1-12：mirror 也改为「基准快照 + JSONL 增量」；按 seq 去重，容忍“写快照后未清日志”的崩溃窗口。
+    try {
+      const replay = readJsonLines<MirrorAuditEntry>(mirrorLogFile);
+      let lastSeq = mirrorAudit.length > 0 ? (mirrorAudit[mirrorAudit.length - 1].seq ?? 0) : 0;
+      for (const e of replay.rows) {
+        if (e && typeof e.seq === 'number' && e.seq > lastSeq) {
+          mirrorAudit.push(e);
+          lastSeq = e.seq;
+        }
+      }
+      mirrorLogEntries = replay.rows.length;
+      mirrorLogBytes = replay.bytes;
+    } catch (e) {
+      mirrorLoadError = `mirror 增量日志损坏：${String((e as Error)?.message ?? e)}`;
+      log('home', 'mirror_log_unreadable', { error: mirrorLoadError });
+    }
+    if (mirrorAudit.length > MAX_MIRROR_ENTRIES) {
+      trimMirrorToLimit();
+      try { persistMirror(); } catch (e) { log('home', 'mirror_compact_failed', { error: String((e as Error)?.message ?? e) }); }
+    }
   } catch (e) {
     mirrorAudit = [];
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -281,23 +461,45 @@ export function createServer(opts: ServerOptions): HomeServer {
   const MAX_CAPTCHA_PER_MIN = 30;    // 验证码签发全局限速
   const MAX_CAPTCHA_ENTRIES = 256;   // 验证码存量上限（防无限增长；超出淘汰最早签发）
   const rateWindows = new Map<string, number[]>();
+  /** P2-2：限速表本身也要有上限——先清全空桶，仍超上限就淘汰最久未用的桶。
+   *  否则任意唯一账号都能留下一个永久 bucket，登录接口可被用来放大内存。 */
+  function pruneRateBuckets(now: number): void {
+    for (const [key, arr] of rateWindows) {
+      if (arr.length === 0 || now - arr[arr.length - 1] >= 60_000) rateWindows.delete(key);
+    }
+    while (rateWindows.size > MAX_RATE_BUCKETS) {
+      const oldest = rateWindows.keys().next().value;
+      if (oldest === undefined) break;
+      rateWindows.delete(oldest);
+    }
+  }
   function rateLimited(bucket: string, max: number, windowMs = 60_000): boolean {
     const now = Date.now();
-    const arr = (rateWindows.get(bucket) ?? []).filter((t) => now - t < windowMs);
+    pruneRateBuckets(now);
+    const key = bucket.slice(0, 256);
+    const arr = (rateWindows.get(key) ?? []).filter((t) => now - t < windowMs);
     const limited = arr.length >= max;
     if (!limited) arr.push(now);
-    rateWindows.set(bucket, arr);
+    rateWindows.delete(key); // 重新插入到 Map 尾部 = 最近使用
+    rateWindows.set(key, arr);
+    if (rateWindows.size > MAX_RATE_BUCKETS) pruneRateBuckets(now);
     return limited;
   }
 
   function persistAudit(): void {
-    writeFileSync(auditFile, JSON.stringify(audit, null, 2));
+    if (audit.length > MAX_AUDIT_ENTRIES) audit = audit.slice(-MAX_AUDIT_ENTRIES);
+    writeJsonAtomic(auditFile, audit);
+    try {
+      truncateSync(auditLogFile, 0);
+      auditLogEntries = 0;
+      auditLogBytes = 0;
+    } catch { /* 日志清空失败：基准快照已写入，重放会有重复但不会丢登录记录 */ }
   }
   function persistLock(): void {
-    writeFileSync(lockFile, JSON.stringify(exportLockSnapshot()));
+    writeJsonAtomic(lockFile, exportLockSnapshot());
   }
   function persistAccounts(): void {
-    writeFileSync(accountsFile, JSON.stringify(exportAccountSnapshot(), null, 2));
+    writeJsonAtomic(accountsFile, exportAccountSnapshot());
     // 批次45-B2：账号域任何变更（注册/角色/团队/密码落盘）都汇聚到这里——
     // 顺路把 home 账号单向同步进内核成员库（幂等 upsert；缺 memberStore = 内核域未装配，跳过不报错）
     if (opts.memberStore) {
@@ -306,11 +508,75 @@ export function createServer(opts: ServerOptions): HomeServer {
     }
   }
   function appendAudit(a: LoginAudit): void {
+    // 先追加日志（fsync）再改内存：写失败时内存与磁盘都保持旧状态，不会报“已记录”却没落盘。
+    const bytes = appendJsonLine(auditLogFile, a);
     audit.push(a);
-    persistAudit();
+    if (audit.length > MAX_AUDIT_ENTRIES) audit.splice(0, audit.length - MAX_AUDIT_ENTRIES);
+    auditLogEntries += 1;
+    auditLogBytes += bytes;
+    if (audit.length <= AUDIT_INLINE_SNAPSHOT_LIMIT) {
+      // 小账本：保持基准文件即时可读（本轮之前的测试/运维工具都直接读这个 JSON 数组）。
+      try { persistAudit(); } catch (e) {
+        log('home', 'audit_compact_failed', { error: String((e as Error)?.message ?? e) });
+      }
+      return;
+    }
+    if (auditLogEntries >= MAX_AUDIT_LOG_ENTRIES || auditLogBytes >= MAX_AUDIT_LOG_BYTES) {
+      try { persistAudit(); } catch (e) {
+        // 压缩失败不回滚：增量日志已是持久真源，下次启动/下次压缩继续重放。
+        log('home', 'audit_compact_failed', { error: String((e as Error)?.message ?? e) });
+      }
+    }
   }
   function persistMirror(): void {
-    writeFileSync(mirrorFile, JSON.stringify(mirrorAudit, null, 2));
+    trimMirrorToLimit();
+    writeJsonAtomic(mirrorFile, mirrorAudit);
+    try {
+      truncateSync(mirrorLogFile, 0);
+      mirrorLogEntries = 0;
+      mirrorLogBytes = 0;
+    } catch { /* 日志清空失败：基准快照已写入，按 seq 去重可避免重启后重复 */ }
+  }
+  function nextMirrorSeq(): number {
+    const last = mirrorAudit.length > 0 ? mirrorAudit[mirrorAudit.length - 1] : undefined;
+    return (typeof last?.seq === 'number' ? last.seq : 0) + 1;
+  }
+  /** P1-12：正常追加只写一行日志；到阈值或超过保留上限时再压缩为完整快照。 */
+  function appendMirror(entry: MirrorAuditEntry): void {
+    const bytes = appendJsonLine(mirrorLogFile, entry);
+    mirrorAudit.push(entry);
+    mirrorLogEntries += 1;
+    mirrorLogBytes += bytes;
+    if (mirrorAudit.length > MAX_MIRROR_ENTRIES) {
+      try { persistMirror(); } catch (e) { log('home', 'mirror_compact_failed', { error: String((e as Error)?.message ?? e) }); }
+      return;
+    }
+    if (mirrorAudit.length <= MIRROR_INLINE_SNAPSHOT_LIMIT) {
+      try { persistMirror(); } catch (e) { log('home', 'mirror_compact_failed', { error: String((e as Error)?.message ?? e) }); }
+      return;
+    }
+    if (mirrorLogEntries >= MAX_MIRROR_LOG_ENTRIES || mirrorLogBytes >= MAX_MIRROR_LOG_BYTES) {
+      try { persistMirror(); } catch (e) { log('home', 'mirror_compact_failed', { error: String((e as Error)?.message ?? e) }); }
+    }
+  }
+  /** P1-12：mirror 只保留最近 N 条。截掉的旧条目先追加到 archive，不静默丢证据；
+   *  同时推进链锚点，保证保留段的 prev_hash 仍可验证（否则 cap 会被误报成断链）。 */
+  function trimMirrorToLimit(): boolean {
+    if (mirrorAudit.length <= MAX_MIRROR_ENTRIES) return true;
+    const cut = mirrorAudit.length - MAX_MIRROR_ENTRIES;
+    const dropped = mirrorAudit.slice(0, cut);
+    try {
+      mkdirSync(dirname(mirrorArchiveFile), { recursive: true });
+      appendFileSync(mirrorArchiveFile, dropped.map((e) => `${JSON.stringify(e)}\n`).join(''), 'utf8');
+    } catch (e) {
+      // 归档失败 → 不截断（宁可文件继续增长，也不静默丢证据）
+      log('home', 'mirror_archive_failed', { error: String((e as Error)?.message ?? e), dropped: dropped.length });
+      return false;
+    }
+    mirrorBaseHash = chainAnchorAfter(dropped, mirrorBaseHash);
+    mirrorAudit = mirrorAudit.slice(cut);
+    try { writeJsonAtomic(mirrorBaseFile, { prev_hash: mirrorBaseHash, updated_at: new Date().toISOString() }); } catch { /* 锚点写失败：下次启动按 GENESIS 校验会报断链，已如实暴露 */ }
+    return true;
   }
   function send(res: ServerResponse, code: number, body: unknown): void {
     res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -323,8 +589,21 @@ export function createServer(opts: ServerOptions): HomeServer {
     const sid = typeof h === 'string' ? h.trim() : '';
     return sid || undefined;
   }
+  /** P2-3：主动回收全部过期会话；登录/每次取会话时调用，长期运行不再积累死会话。 */
+  function pruneExpiredSessions(now = Date.now()): number {
+    let n = 0;
+    for (const [sid, s] of sessions) {
+      if (now - s.at > SESSION_TTL_MS) {
+        sessions.delete(sid);
+        n += 1;
+      }
+    }
+    return n;
+  }
+
   /** 取有效会话；过期即清理并返回 null */
   function getSession(sid: string | undefined): Session | null {
+    pruneExpiredSessions();
     if (!sid) return null;
     const s = sessions.get(sid);
     if (!s) return null;
@@ -403,8 +682,16 @@ export function createServer(opts: ServerOptions): HomeServer {
       .then(async () => {
         // 批次22：健康探测（前端用 no-cors 探针区分「后端未启动」与「来源被拒」）
         if (req.method === 'GET' && path === '/api/health') {
-          // ok/service 保持原探测语义（前端据 service==='home' 判定后端在线）；
-          // accounts 字段明示账号域状态，损坏时前端/运维能看见而不是只看到「在线」。
+          // P3-5：公开健康探测只报「后端在线」，不再暴露账号域是否可读——
+          // 那等于告诉攻击者「现在可以尝试重建账号」。运维态改到管理员专属端点查询。
+          send(res, 200, { ok: true, service: 'home', ts: Date.now() });
+          return;
+        }
+
+        if (req.method === 'GET' && path === '/api/health/accounts') {
+          const s = getSession(sessionIdOf(req));
+          if (!s) { send(res, 401, { ok: false, reason: 'no_session' }); return; }
+          if (s.context.role !== 'admin') { send(res, 403, { ok: false, reason: 'admin_required' }); return; }
           send(res, 200, { ok: true, service: 'home', ts: Date.now(), accounts: accountsBroken ? 'unreadable' : 'ok' });
           return;
         }
@@ -505,7 +792,14 @@ export function createServer(opts: ServerOptions): HomeServer {
           const id = randomUUID();
           const code = String(Math.floor(100000 + Math.random() * 900000));
           captchaStore.set(id, { code, expiresAt: now + captchaTtlMs });
-          send(res, 200, { id, code });
+          // P2-1：本机应用没有短信/邮件通道，code 必然对调用方可见——它不是「人类校验」，
+          // 只是要求调用方多走一次本机请求的**防脚本限速**。响应里明确写清，不冒充验证码。
+          send(res, 200, {
+            id, code,
+            method: 'local_throttle',
+            human_verification: false,
+            note: '本机无短信/邮件通道：该码只用于限制脚本请求频率，不构成人类验证',
+          });
           return;
         }
 
@@ -516,9 +810,23 @@ export function createServer(opts: ServerOptions): HomeServer {
           const account = typeof body.account === 'string' ? body.account : '';
           const password = typeof body.password === 'string' ? body.password : '';
           const form = (typeof body.form === 'string' ? body.form : 'desktop') as Form;
+          // P2-2：长度先于限速/派生校验，超长输入不生成限速桶、也不进 scrypt。
+          if (account.length > MAX_ACCOUNT_CHARS || password.length > MAX_PASSWORD_CHARS) {
+            log('home', 'login_rejected_oversize', { account_chars: account.length, password_chars: password.length });
+            send(res, 400, { ok: false, reason: 'input_too_long' });
+            return;
+          }
+          // P3-6：账号字符集先于限速/scrypt 校验；拒绝控制字符、HTML 片段等非常规输入，
+          // 避免原样进入 login_fail 审计。空账号仍走原 empty 分支（登录内核自行返回）。
+          if (account && !isAllowedLoginAccount(account)) {
+            log('home', 'login_rejected_invalid_account', { account_chars: account.length });
+            send(res, 400, { ok: false, reason: 'invalid_account' });
+            return;
+          }
           // 批次26-B P2-14：内存滑动窗口限速 —— 锁定文件可被删除复位，这里删不掉；
           // 同时约束了 scrypt 校验触发频率（P2-17）。失败尝试也计入。
-          if (rateLimited(`login:${account}`, MAX_LOGIN_PER_MIN)) {
+          // P2-2：key 归一化并限长，避免大小写/空白/超长账号各占一个永久桶。
+          if (rateLimited(`login:${account.trim().toLowerCase().slice(0, MAX_ACCOUNT_CHARS)}`, MAX_LOGIN_PER_MIN)) {
             log('home', 'login_rate_limited', { account });
             send(res, 429, { reason: 'rate_limited' });
             return;
@@ -528,12 +836,22 @@ export function createServer(opts: ServerOptions): HomeServer {
 
           if (result.ok) {
             const sid = result.context.session_id;
+            // 本机内核账号（tenant.json）随会话下发：成员读审计时据此把内核后台动作视为共享行，
+            // 不把 u1 误判成「别人的私有审计」。登录判定仍只看账号角色，不吃这个字段。
+            if (opts.personalKernelUserId) result.context.kernel_user_id = opts.personalKernelUserId;
+            // P2-3：先回收过期会话；再封顶（超出淘汰最早登录的会话）。
+            pruneExpiredSessions();
             sessions.set(sid, { context: result.context, form, at: Date.now() });
+            while (sessions.size > MAX_HOME_SESSIONS) {
+              const oldest = sessions.keys().next().value;
+              if (oldest === undefined) break;
+              sessions.delete(oldest);
+            }
             appendAudit(result.audit);
             log('home', 'login_ok', { account, role: result.context.role ?? 'member', form });
-            // 批次26-B P2-14：内置管理员仍在用初始口令 → 每次登录告警（提示尽快在安全页修改；不记录口令）
-            if (result.context.role === 'admin' && isDefaultAdminPasswordInUse()) {
-              log('home', 'default_password_active', { account: result.context.user_id });
+            // P1-6：仍在使用首次生成/部署注入的初始口令 → 每次登录告警（不记录口令本身）
+            if (result.context.role === 'admin' && initialAdminPassword && password === initialAdminPassword) {
+              log('home', 'initial_password_active', { account: result.context.user_id });
             }
             send(res, 200, { context: result.context, sessionId: sid, audit: result.audit });
             return;
@@ -579,11 +897,14 @@ export function createServer(opts: ServerOptions): HomeServer {
           const s = getSession(sessionIdOf(req));
           if (!s) { send(res, 401, { ok: false, reason: 'no_session' }); return; }
           if (!opts.kernelStorage) { send(res, 501, { ok: false, reason: 'kernel_unavailable' }); return; }
+          // P2-13：绝对路径只给管理员；成员拿不到本机数据根布局（路径本身也是攻击面信息）。
+          const isAdmin = s.context.role === 'admin';
           send(res, 200, {
             ok: true,
             available: true,
             readonly: opts.kernelInfo?.readonly ?? false,
-            db_path: opts.kernelInfo?.db_path ?? null,
+            db_path: isAdmin ? (opts.kernelInfo?.db_path ?? null) : null,
+            ...(isAdmin ? {} : { db_path_redacted: true }),
           });
           return;
         }
@@ -611,6 +932,12 @@ export function createServer(opts: ServerOptions): HomeServer {
           const args = Array.isArray(body.args) ? body.args : [];
           if (method === 'appendAudit') {
             try {
+              // 审计写入统一补会话租户（已有值不覆盖）：没有租户字段的审计在成员侧只能按
+              // user_id 猜归属，会把本机后台动作误判成「他人数据」。补租户是写入侧修复，不改历史行。
+              const raw = args[0];
+              if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+                args[0] = stampAuditTenant(raw as Record<string, unknown>, s.context);
+              }
               validateAuditRecord(args[0]);
             } catch (e) {
               send(res, 400, { ok: false, error: e instanceof Error ? e.message : 'invalid audit record' });
@@ -639,7 +966,36 @@ export function createServer(opts: ServerOptions): HomeServer {
               }
             }
             // .call 以接收者调用（fn(...args) 会丢 this，内存后端字段全挂在实例上）
-            const result = await member.call(opts.kernelStorage, ...args);
+            // P0-5：读方法也按会话租户/用户收口；管理员保留全量读取。
+            let result: unknown;
+            if (method === 'getMemory') {
+              const row = await opts.kernelStorage.getMemory(args[0] as never);
+              if (row && !memoryVisibleToSession(row, s.context)) {
+                log('home', 'kernel_read_forbidden', { method, user_id: s.context.user_id, role: s.context.role });
+                send(res, 403, { ok: false, reason: 'forbidden', error: '禁止读取其它租户/用户的记忆' });
+                return;
+              }
+              result = row;
+            } else if (method === 'listMemories') {
+              const rows = await opts.kernelStorage.listMemories((args[0] ?? {}) as never);
+              result = rows.filter((m) => memoryVisibleToSession(m, s.context));
+            } else if (method === 'queryAudit') {
+              const rows = await opts.kernelStorage.queryAudit((args[0] ?? {}) as never);
+              result = rows.filter((a) => auditVisibleToSession(a, s.context));
+            } else if (method === 'getProject') {
+              const row = await opts.kernelStorage.getProject(args[0] as string);
+              if (row && !projectVisibleToSession(row, s.context)) {
+                log('home', 'kernel_read_forbidden', { method, user_id: s.context.user_id, role: s.context.role });
+                send(res, 403, { ok: false, reason: 'forbidden', error: '禁止读取其它用户的私有项目' });
+                return;
+              }
+              result = row;
+            } else if (method === 'listProjects') {
+              const rows = await opts.kernelStorage.listProjects((args[0] ?? undefined) as never);
+              result = rows.filter((p) => projectVisibleToSession(p, s.context));
+            } else {
+              result = await member.call(opts.kernelStorage, ...args);
+            }
             send(res, 200, { ok: true, result });
           } catch (e) {
             // 只读镜像的写入拒绝（E_STORAGE_LOCKED 等）原样回传文案，前端如实提示
@@ -748,24 +1104,66 @@ export function createServer(opts: ServerOptions): HomeServer {
           const body = await readJsonBody(req, maxBodyBytes);
           const target = typeof body.account === 'string' ? body.account.trim() : '';
           if (!target || !hasAccount(target)) { send(res, 404, { ok: false, error: '账号不存在' }); return; }
+          // P2-12：先完成全部校验，再统一提交——旧实现先改 role，team 非法时角色已经被改掉一半。
+          const wantsRole = body.role === 'admin' || body.role === 'member';
+          const wantsTeam = typeof body.team_id === 'string';
+          const wantsEnterprise = typeof body.enterprise_id === 'string';
+          if (!wantsRole && !wantsTeam && !wantsEnterprise) {
+            send(res, 400, { ok: false, error: '未提供 role/team_id/enterprise_id' });
+            return;
+          }
+          if (wantsTeam && !(body.team_id as string).trim()) {
+            send(res, 400, { ok: false, error: '团队 ID 不能为空' });
+            return;
+          }
+          if (wantsEnterprise && !(body.enterprise_id as string).trim()) {
+            send(res, 400, { ok: false, error: '企业 ID 不能为空' });
+            return;
+          }
+          const prev = listAccounts().find((a) => a.account === target);
           let changed = false;
-          if (body.role === 'admin' || body.role === 'member') {
+          if (wantsRole) {
             const r = setAccountRole(target, body.role as AccountRole);
             if (!r.ok) { send(res, 400, { ok: false, error: r.error }); return; }
+            changed = true;
+          }
+          if (wantsTeam) {
+            const r = assignAccountTeam(target, body.team_id as string);
+            if (!r.ok) {
+              // 理论上走到这里只可能是并发/实现变更：回滚已提交的角色，绝不留下半更新。
+              if (wantsRole && prev && (prev.role === 'admin' || prev.role === 'member')) {
+                setAccountRole(target, prev.role);
+              }
+              send(res, 400, { ok: false, error: r.error });
+              return;
+            }
+            changed = true;
+          }
+          if (wantsEnterprise) {
+            const r = assignAccountEnterprise(target, body.enterprise_id as string);
+            if (!r.ok) {
+              if (wantsRole && prev) setAccountRole(target, prev.role);
+              if (wantsTeam && prev) assignAccountTeam(target, prev.team_id);
+              send(res, 400, { ok: false, error: r.error });
+              return;
+            }
+            changed = true;
+          }
+          if (!changed) { send(res, 400, { ok: false, error: '未提供 role/team_id/enterprise_id' }); return; }
+          if (wantsRole) {
             appendAudit({ action: 'role_change', form: 'desktop', account: target, at: Date.now() });
-            revokeSessionsOfUser(target); // P1-9：角色已变，目标账号全部旧会话立即失效
             log('home', 'role_change', { by: s.context.user_id, account: target, role: body.role });
-            changed = true;
           }
-          if (typeof body.team_id === 'string') {
-            const r = assignAccountTeam(target, body.team_id);
-            if (!r.ok) { send(res, 400, { ok: false, error: r.error }); return; }
+          if (wantsTeam) {
             appendAudit({ action: 'team_assign', form: 'desktop', account: target, at: Date.now() });
-            revokeSessionsOfUser(target); // P1-9：会话快照的 team_id 同样会过期，一并吊销
             log('home', 'team_assign', { by: s.context.user_id, account: target, team: body.team_id });
-            changed = true;
           }
-          if (!changed) { send(res, 400, { ok: false, error: '未提供 role/team_id' }); return; }
+          if (wantsEnterprise) {
+            appendAudit({ action: 'enterprise_assign', form: 'desktop', account: target, at: Date.now() });
+            log('home', 'enterprise_assign', { by: s.context.user_id, account: target, enterprise: body.enterprise_id });
+          }
+          // P1-9：角色/团队/企业已变，目标账号全部旧会话立即失效（统一在提交后吊销一次）。
+          revokeSessionsOfUser(target);
           persistAccounts();
           send(res, 200, { ok: true, items: listAccounts() });
           return;
@@ -908,19 +1306,38 @@ export function createServer(opts: ServerOptions): HomeServer {
           if (mirrorLoadError) { send(res, 503, { ok: false, reason: 'mirror_ledger_unreadable' }); return; }
           if (!mirrorKey) { send(res, 503, { ok: false, reason: 'mirror_key_unavailable' }); return; }
           const body = await readJsonBody(req, maxBodyBytes);
+          let source: string;
+          let action: string;
+          let requestId: string | undefined;
+          let payload: unknown;
+          try {
+            source = mirrorField(body.source, 'unknown');
+            action = mirrorField(body.action, 'unknown');
+            requestId = body.request_id === undefined || body.request_id === null || body.request_id === ''
+              ? undefined
+              : mirrorField(body.request_id, 'unknown');
+            if (requestId && requestId.length > MIRROR_REQUEST_ID_MAX) {
+              throw new Error(`request_id 超过 ${MIRROR_REQUEST_ID_MAX} 字符上限`);
+            }
+            payload = mirrorPayload(body.payload);
+          } catch (e) {
+            send(res, 400, { ok: false, error: e instanceof Error ? e.message : 'invalid mirror entry' });
+            return;
+          }
           const prevHash = mirrorAudit.length > 0 && mirrorAudit[mirrorAudit.length - 1].hash
             ? mirrorAudit[mirrorAudit.length - 1].hash!
             : GENESIS_HASH;
           const entry = sealMirrorEntry({
-            seq: mirrorAudit.length + 1,
-            source: typeof body.source === 'string' ? body.source : 'unknown',
-            action: typeof body.action === 'string' ? body.action : 'unknown',
-            request_id: typeof body.request_id === 'string' ? body.request_id : undefined,
-            payload: body.payload ?? null,
+            seq: nextMirrorSeq(),
+            source,
+            action,
+            request_id: requestId,
+            // 归属取登录会话，绝不信任请求体自报；查询侧按此过滤。
+            user_id: s.context.user_id,
+            payload,
             ts: Date.now(),
           }, prevHash, mirrorKey);
-          mirrorAudit.push(entry);
-          persistMirror();
+          appendMirror(entry);
           send(res, 200, { ok: true, seq: entry.seq, hash: entry.hash });
           return;
         }
@@ -942,7 +1359,7 @@ export function createServer(opts: ServerOptions): HomeServer {
             send(res, 503, { ok: false, code: 'E_MIRROR_KEY_UNAVAILABLE', reason: 'mirror_key_unavailable', error: mirrorKeyError ?? undefined });
             return;
           }
-          const before = verifyMirrorChain(mirrorAudit, mirrorKey);
+          const before = verifyMirrorChain(mirrorAudit, mirrorKey, mirrorBaseHash);
           if (!before.ok) {
             // 断链/被改写：封存会把破坏一起"签名合法化"，必须拒绝并点名 broken_at_seq
             send(res, 409, {
@@ -961,26 +1378,27 @@ export function createServer(opts: ServerOptions): HomeServer {
           // 强制备份：迁移前的原始账本原样落盘（0600），失败即中止
           const backupPath = `${mirrorFile}.bak-${Date.now()}`;
           try {
-            writeFileSync(backupPath, JSON.stringify(mirrorAudit, null, 2), { mode: 0o600 });
+        writeJsonAtomic(backupPath, mirrorAudit, 0o600);
           } catch (e) {
             send(res, 500, { ok: false, code: 'E_BACKUP_FAILED', error: String((e as Error)?.message ?? e) });
             return;
           }
-          const { entries, resealed } = resealLegacyEntries(mirrorAudit, mirrorKey);
+          const { entries, resealed } = resealLegacyEntries(mirrorAudit, mirrorKey, mirrorBaseHash);
           mirrorAudit = entries;
           const prevHash = mirrorAudit.length > 0 && mirrorAudit[mirrorAudit.length - 1].hash
             ? mirrorAudit[mirrorAudit.length - 1].hash!
             : GENESIS_HASH;
           mirrorAudit.push(sealMirrorEntry({
-            seq: mirrorAudit.length + 1,
+            seq: nextMirrorSeq(),
             source: 'security',
             action: 'mirror_reseal',
             request_id: `reseal_${Date.now()}`,
+            user_id: s.context.user_id,
             payload: { resealed, backup: backupPath },
             ts: Date.now(),
           }, prevHash, mirrorKey));
           persistMirror();
-          const after = verifyMirrorChain(mirrorAudit, mirrorKey);
+          const after = verifyMirrorChain(mirrorAudit, mirrorKey, mirrorBaseHash);
           log('home', 'mirror_reseal', { by: s.context.user_id, resealed, ok: after.ok });
           send(res, 200, {
             ok: true, resealed, backup_path: backupPath,
@@ -996,7 +1414,12 @@ export function createServer(opts: ServerOptions): HomeServer {
           const q = new URL(url, 'http://localhost').searchParams;
           const source = q.get('source');
           const limit = Math.max(1, Math.min(500, Number(q.get('limit') ?? 50) || 50));
-          const items = mirrorAudit.filter((e) => !source || e.source === source).slice(-limit);
+          // P0-6：成员只能看到自己归属的条目（管理员全量）；
+          // 历史无 user_id 段无法归属，继续对成员可见（保持旧账本可读，不伪造归属）。
+          const visible = s.context.role === 'admin'
+            ? mirrorAudit
+            : mirrorAudit.filter((e) => e.user_id === undefined || e.user_id === s.context.user_id);
+          const items = visible.filter((e) => !source || e.source === source).slice(-limit);
           // 批次48 A8：整条链的完整校验结果随查询返回；旧的无签名条目如实计为 legacy_unsealed
           let integrity: MirrorIntegrity & { algorithm: string; note: string; load_error?: string };
           if (mirrorLoadError) {
@@ -1004,9 +1427,9 @@ export function createServer(opts: ServerOptions): HomeServer {
           } else if (!mirrorKey) {
             integrity = { ok: false, sealed: 0, legacy_unsealed: 0, reason: 'key_unavailable', algorithm: 'HMAC-SHA256(chain)', note: MIRROR_INTEGRITY_NOTE };
           } else {
-            integrity = { ...verifyMirrorChain(mirrorAudit, mirrorKey), algorithm: 'HMAC-SHA256(chain)', note: MIRROR_INTEGRITY_NOTE };
+            integrity = { ...verifyMirrorChain(mirrorAudit, mirrorKey, mirrorBaseHash), algorithm: 'HMAC-SHA256(chain)', note: MIRROR_INTEGRITY_NOTE };
           }
-          send(res, 200, { items, total: mirrorAudit.length, integrity });
+          send(res, 200, { items, total: visible.length, integrity });
           return;
         }
 
@@ -1025,6 +1448,12 @@ export function createServer(opts: ServerOptions): HomeServer {
         send(res, 500, { error: 'server error' });
       });
   });
+
+  // P2-14：HTTP 慢速/半开连接上限（Node 默认 headersTimeout 60s、requestTimeout 300s）。
+  // 本机页面请求都很小，收紧到 30s/60s；keep-alive 留 5s，避免死连接长期占槽。
+  server.headersTimeout = 30_000;
+  server.requestTimeout = 60_000;
+  server.keepAliveTimeout = 5_000;
 
   const homeServer = server as HomeServer;
   homeServer.getSessionContext = (sid) => getSession(sid)?.context ?? null;

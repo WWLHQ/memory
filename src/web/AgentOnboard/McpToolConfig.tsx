@@ -28,7 +28,7 @@ export function McpToolConfig({ tools, onChange }: Props) {
   const pref = toolRef(tools.pref);
   return (
     <div className="af-row">
-      <span className="dim">MCP 工具（19.5，须带 project_id）：</span>
+      <span className="dim">MCP 工具（须带项目 ID）：</span>
       <label className="sw">
         <input
           type="checkbox"

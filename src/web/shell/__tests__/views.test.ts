@@ -34,7 +34,7 @@ describe('壳层导航映射', () => {
     expect(pages.some((p) => PAGES[p].file === 'overview.html')).toBe(false);
   });
 
-  it('功能导航为五组 25 项，名称、顺序与真实页面一一对应（2026-11-21 新增「MCP 接入」进连接组、「个人记忆」进记忆管理组；2026-11-29 新增「反馈闭环验收」）', () => {
+  it('功能导航为五组 25 项，名称、顺序与真实页面一一对应（2026-11-21 新增「MCP 接入」进连接组、「个人记忆」进记忆管理组；2026-11-30 反思移到工作台检索下方、反馈闭环验收改名反馈看板）', () => {
     const groups = NAV.flatMap((e) => e.kind === 'group' ? [e.label] : []);
     expect(groups).toEqual(['工作台', '记忆管理', '连接', '治理', '智能']);
 
@@ -44,18 +44,19 @@ describe('壳层导航映射', () => {
       { id: 'home', label: '首页', page: 'home' },
       { id: 'write', label: '写入', page: 'write' },
       { id: 'retrieval', label: '检索', page: 'retrieval' },
+      // 2026-11-30：反思移到工作台组检索下方（从记忆管理组移出）
+      { id: 'reflect', label: '反思', page: 'reflect' },
       // 批次54：反馈上移到工作台（检索下方）；批次55 改名「反馈」
       { id: 'feedback', label: '反馈', page: 'feedback' },
       { id: 'monitor', label: '监控', page: 'monitor' },
       { id: 'memory-bank', label: '记忆库', page: 'memory' },
-      { id: 'reflect', label: '反思', page: 'reflect' },
       // 2026-11-21：个人记忆回到记忆管理组，直达独立整页 personal.html（导航名与页面标题/面包屑统一为「个人记忆」）
       { id: 'personal-memory', label: '个人记忆', page: 'personal' },
       { id: 'layered', label: '层级管理', page: 'layered' },
       { id: 'lifecycle', label: '生命周期', page: 'lifecycle' },
       { id: 'growth', label: '净化生长', page: 'growth' },
-      // 2026-11-29：反馈闭环验收看板（audit + memories + growth + gc 只读聚合）
-      { id: 'feedback-loop', label: '反馈闭环验收', page: 'feedback-loop' },
+      // 2026-11-30：反馈看板（原「反馈闭环验收」，audit + memories + growth + gc 只读聚合）
+      { id: 'feedback-loop', label: '反馈看板', page: 'feedback-loop' },
       { id: 'dispute', label: '冲突裁决', page: 'dispute' },
       { id: 'agent', label: 'Agent 接入', page: 'agent' },
       // 2026-11-21：MCP 客户端接入状态独立成页，进连接组

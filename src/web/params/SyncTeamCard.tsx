@@ -17,10 +17,8 @@ export function SyncTeamCard() {
 
   return (
     <div className="card" data-testid="sync-team-card">
-      <b>同步与团队（只读真值）</b>
       <div className="note">
-        这些不是 params:v1 参数，本页只展示，不提供修改：租户三元组由内核 / 登录会话下发；
-        中枢游标与审计条数来自本机 PgSyncHub。同步动作与冲突裁决在「同步与裁决」页。
+        只读；租户三元组由内核 / 登录会话下发，中枢游标与审计条数来自本机 PgSyncHub。
       </div>
       <div data-testid="sync-tenant">
         <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -38,10 +36,10 @@ export function SyncTeamCard() {
           ? '正在读取本机同步中枢…'
           : view.ok
             ? `中枢：${view.node.name} · ${view.node.detail}${view.cursor !== null ? ` · 游标 ${view.cursor}` : ''}`
-            : `中枢不可达：[${view.code ?? 'E_SYNC_HUB_UNREACHABLE'}] ${view.error ?? '未知原因'}（如实显示，不谎称已同步）`}
+            : `${/宿主能力不可用|非桌面壳环境/.test(view.error ?? '') || view.code === 'E_SYNC_HUB_UNREACHABLE' ? '本机同步中枢仅桌面版可用' : (view.error ?? '原因未知')}`}
       </div>
       <div className="note">
-        同步策略：内核按 <code>team_id</code> 隔离；L0 密文层强制不同步（42-A 红线）；本页不写同步偏好。
+        内核按 <code>team_id</code> 隔离；L0 密文层强制不同步（42-A 红线）。
       </div>
     </div>
   );

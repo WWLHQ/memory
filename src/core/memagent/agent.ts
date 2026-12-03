@@ -72,6 +72,8 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
     store: opts.personal,
     owner: account.user_id,
     form,
+    enterprise_id: account.enterprise_id,
+    team_id: account.team_id,
     appendAudit: (a) => storage.appendAudit(a),
   });
 
@@ -102,6 +104,10 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
   ): Promise<void> {
     await storage.appendAudit({
       request_id, action, form, agent: extra.agent, project_id: extra.project_id,
+      // 归属：租户始终取内核账号；user_id 只有调用方显式给出才写（缺省 = 本机共享动作）。
+      // 这样成员读审计时不会因为「没有 user_id」被判成他人数据。
+      enterprise_id: account.enterprise_id,
+      team_id: account.team_id,
       user_id: extra.user_id, ts: Date.now(), detail,
     });
   }

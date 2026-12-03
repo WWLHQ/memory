@@ -53,7 +53,7 @@ describe('A5 跨源闸门（agentOnboard server）', () => {
     expect(((await r.json()) as { error: string }).error).toBe('origin_not_allowed');
     expect(r.headers.get('access-control-allow-origin')).toBeNull();
 
-    const cards = (await (await fetch(`${h.url}/agents`)).json()) as { cards: unknown[] };
+    const cards = (await (await fetch(`${h.url}/agents`, { headers: { 'x-session-id': ADMIN_SID } })).json()) as { cards: unknown[] };
     expect(cards.cards).toEqual([]);
   });
 
@@ -76,7 +76,7 @@ describe('A5 跨源闸门（agentOnboard server）', () => {
     expect(r.headers.get('access-control-allow-origin')).not.toBe('*');
     expect(r.headers.get('vary')).toContain('Origin');
 
-    const cards = (await (await fetch(`${h.url}/agents`)).json()) as { cards: Array<{ agent_name: string }> };
+    const cards = (await (await fetch(`${h.url}/agents`, { headers: { 'x-session-id': ADMIN_SID } })).json()) as { cards: Array<{ agent_name: string }> };
     expect(cards.cards.map((c) => c.agent_name)).toEqual(['a1']);
   });
 

@@ -54,7 +54,7 @@ function fmtWhen(ts: number | null): string {
 }
 
 function sourceText(e: PersonalEntry): string {
-  return e.source === 'agent' ? `来源 agent · ${e.source_agent ?? '未记名'}` : '来源 本机录入';
+  return e.source === 'agent' ? `Agent · ${e.source_agent ?? '未记名'}` : '本机';
 }
 
 export function PersonalMemoryPane({ phase, data, error, onRetry, onChanged, narrow }: PersonalPaneProps) {
@@ -113,7 +113,7 @@ export function PersonalMemoryPane({ phase, data, error, onRetry, onChanged, nar
     try {
       const receipt = await port.invoke<{ request_id: string }>(op, { id: entry.id });
       await refresh();
-      setMsg({ kind: 'ok', text: `${op === 'confirm' ? '已确认是我的' : op === 'reject' ? '已剔除（只移出本机视图，账本保留）' : '已撤销，回到待确认'} · request_id ${receipt.request_id}` });
+      setMsg({ kind: 'ok', text: `${op === 'confirm' ? '已确认' : op === 'reject' ? '已剔除' : '已撤销'} · request_id ${receipt.request_id}` });
     } catch (e: unknown) {
       setMsg({ kind: 'err', text: `动作未生效：${kernelErrorText(e)}` });
     } finally {
@@ -127,11 +127,11 @@ export function PersonalMemoryPane({ phase, data, error, onRetry, onChanged, nar
   const saveNote = useCallback(async () => {
     const text = noteText.trim();
     if (!text) {
-      setMsg({ kind: 'warn', text: '内容为空：未保存（不会把空条目写进个人记忆）' });
+      setMsg({ kind: 'warn', text: '内容为空，未保存' });
       return;
     }
     if (text.length > MAX_NOTE) {
-      setMsg({ kind: 'warn', text: `内容超过 ${MAX_NOTE} 字：请拆分后再保存` });
+      setMsg({ kind: 'warn', text: `超过 ${MAX_NOTE} 字，请拆分` });
       return;
     }
     const entries = confirmedRef.current;
@@ -144,20 +144,20 @@ export function PersonalMemoryPane({ phase, data, error, onRetry, onChanged, nar
           const confirmedR = await port.invoke<PersonalReceipt>('confirm', { id: added.entry.id });
           const next = await refresh();
           if (next) applySnapshotText(next);
-          setMsg({ kind: 'ok', text: `已保存并确认（参与召回）· request_id ${confirmedR.request_id}` });
+          setMsg({ kind: 'ok', text: `已保存 · request_id ${confirmedR.request_id}` });
         } catch (e: unknown) {
           const next = await refresh();
           if (next) applySnapshotText(next);
           setMsg({
             kind: 'warn',
-            text: `已写入个人记忆，但确认失败（仍在待确认）：${kernelErrorText(e)}。可在右窗收件箱再确认一次。`,
+            text: `已写入，确认失败；请在收件箱重试：${kernelErrorText(e)}`,
           });
         }
         return;
       }
       if (entries.length === 1) {
         if (text === entries[0].content) {
-          setMsg({ kind: 'ok', text: '已保存：内容未变化（未新增重复）' });
+          setMsg({ kind: 'ok', text: '内容未变化' });
           return;
         }
         const receipt = await port.invoke<PersonalReceipt>('edit', { id: entries[0].id, content: text });
@@ -165,7 +165,7 @@ export function PersonalMemoryPane({ phase, data, error, onRetry, onChanged, nar
         if (next) applySnapshotText(next);
         setMsg({
           kind: 'ok',
-          text: `已保存：写回原条目 ${entries[0].id}（未新增重复 · v${receipt.entry.version}）· request_id ${receipt.request_id}`,
+          text: `已写回 · v${receipt.entry.version} · request_id ${receipt.request_id}`,
         });
         return;
       }
@@ -174,7 +174,7 @@ export function PersonalMemoryPane({ phase, data, error, onRetry, onChanged, nar
       if (parts.length !== entries.length) {
         setMsg({
           kind: 'warn',
-          text: `当前有 ${entries.length} 条已确认记忆：正文需用空行分成 ${entries.length} 段再保存（不新增、不丢条目）`,
+          text: `需按空行分成 ${entries.length} 段`,
         });
         return;
       }
@@ -191,8 +191,8 @@ export function PersonalMemoryPane({ phase, data, error, onRetry, onChanged, nar
       setMsg({
         kind: 'ok',
         text: changed === 0
-          ? '已保存：内容未变化'
-          : `已保存：逐条写回 ${changed} 条原条目（未新增重复）· request_id ${lastRid}`,
+          ? '内容未变化'
+          : `已写回 ${changed} 条 · request_id ${lastRid}`,
       });
     } catch (e: unknown) {
       setMsg({ kind: 'err', text: `未保存：${kernelErrorText(e)}` });
@@ -211,7 +211,7 @@ export function PersonalMemoryPane({ phase, data, error, onRetry, onChanged, nar
   if (phase === 'loading') {
     return (
       <div className={rootClass} data-testid="mm-personal-pane">
-        <div className="pmp-empty" data-testid="pm-loading"><b>个人记忆读取中</b><div>正在从本机独立存储读取已确认与收件箱条目…</div></div>
+        <div className="pmp-empty" data-testid="pm-loading"><b>读取中…</b></div>
       </div>
     );
   }
@@ -220,7 +220,7 @@ export function PersonalMemoryPane({ phase, data, error, onRetry, onChanged, nar
     return (
       <div className={rootClass} data-testid="mm-personal-pane">
         <div className="pmp-banner warn" data-testid="pm-error">
-          <span><b>个人记忆没读到：</b>{error ?? '未知错误'}。这不是「没有个人记忆」，是数据面不可用；未显示任何编造条目。</span>
+          <span title={error ?? undefined}><b>个人记忆不可用</b> · 读取失败</span>
           <button type="button" className="pmp-btn" onClick={() => { setMsg(null); onRetry(); }} data-testid="pm-retry">重试</button>
         </div>
       </div>
@@ -230,16 +230,20 @@ export function PersonalMemoryPane({ phase, data, error, onRetry, onChanged, nar
   return (
     <div className={rootClass} data-testid="mm-personal-pane">
       <div className="pmp-hd">
-        <h3>个人记忆</h3>
-        {/* 计数与标题同行（2026-11-10：删掉「左/右/数据面」说明行，计数并入标题行并调整宽度） */}
-        <span className="pmp-tag mono" data-testid="pm-counts">已确认 {data?.counts.confirmed ?? 0} · 待确认 {data?.counts.pending ?? 0} · 已剔除 {data?.counts.rejected ?? 0}</span>
-        {/* 召回归属移到页头右侧（用户 2026-11-21 图2 红框）；信息仍来自真实 owner_binding */}
+        <div className="pmp-hd-main">
+          <h3>个人记忆</h3>
+          <span className="pmp-tag" data-testid="pm-counts">本机独立存储 · 已确认 {data?.counts.confirmed ?? 0} · 待确认 {data?.counts.pending ?? 0} · 已剔除 {data?.counts.rejected ?? 0}</span>
+        </div>
         {binding ? (
-          <span className={`pmp-owner-inline ${binding.bound ? 'ok' : 'warn'}`} data-testid="pm-owner-binding">
-            召回归属：内核账号 <b className="mono">{binding.kernel_user_id}</b> · 登录账号 <b className="mono">{binding.login_account}</b> ·{' '}
+          <span
+            className={`pmp-owner-inline ${binding.bound ? 'ok' : 'warn'}`}
+            data-testid="pm-owner-binding"
+            title={`内核账号 ${binding.kernel_user_id} · 登录账号 ${binding.login_account}`}
+          >
+            召回归属 <b className="mono">{binding.kernel_user_id}</b> ·{' '}
             {binding.bound
-              ? (binding.via === 'same_name' ? '同名直通' : binding.via === 'binding' ? '已按显式绑定映射' : '无内核身份配置，按登录账号口径')
-              : '未绑定内核账号 → 本机可用，agent 暂不可召回（不会静默并号）'}
+              ? (binding.via === 'same_name' ? '同名直通' : binding.via === 'binding' ? '已绑定' : '登录账号')
+              : '未绑定'}
           </span>
         ) : null}
       </div>
@@ -253,7 +257,7 @@ export function PersonalMemoryPane({ phase, data, error, onRetry, onChanged, nar
         <div className="pmp-col pmp-note-col" data-testid="pm-confirmed">
           <div className="pmp-head pmp-head-note">
             <div className="pmp-title">
-              已确认显示窗
+              记事本
               <span className="n" data-testid="pm-confirmed-count">{data?.counts.confirmed ?? 0}</span>
             </div>
             {/* 2026-11-22 用户定稿：顶部只留一个「保存」；正文常驻框内，直接改后点保存写回原条目。 */}
@@ -274,7 +278,7 @@ export function PersonalMemoryPane({ phase, data, error, onRetry, onChanged, nar
               value={noteText}
               onChange={(e) => setNoteText(e.target.value)}
               maxLength={MAX_NOTE}
-              placeholder="在这里写下要记住的个人内容…（支持多行；保存即生效）"
+              placeholder="写一条个人记忆…"
               aria-label="写入个人记忆"
               data-testid="pm-note-input"
               disabled={busy === '__note__'}
@@ -293,13 +297,13 @@ export function PersonalMemoryPane({ phase, data, error, onRetry, onChanged, nar
           </div>
           <div className="pmp-body" data-testid="pm-inbox-list">
             <section className="pmp-sect" data-testid="pm-sect-quick">
-              <h4>本机待确认 · 不进召回 <span className="pmp-sect-n">{pendingQuick.length}</span></h4>
-              {pendingQuick.length === 0 ? <div className="pmp-none">没有本机录入待确认</div> : pendingQuick.map((e) => (
+              <h4>本机记录 <span className="pmp-sect-n">{pendingQuick.length}</span></h4>
+              {pendingQuick.length === 0 ? <div className="pmp-none">暂无</div> : pendingQuick.map((e) => (
                 <div className="pmp-item" key={e.id} data-testid={`pm-pending-${e.id}`}>
                   <div className="pmp-item-top">
                     <span className="pmp-src">{sourceText(e)}</span>
                     <span className="pmp-time mono">{fmtWhen(e.delivered_at)}</span>
-                    <span className="pmp-badge warn" data-testid={`pm-pending-state-${e.id}`}>待确认 · 不进召回</span>
+                    <span className="pmp-badge warn" data-testid={`pm-pending-state-${e.id}`}>待确认</span>
                   </div>
                   <div className="pmp-item-body">{e.content}</div>
                   <div className="pmp-item-actions">
@@ -311,13 +315,13 @@ export function PersonalMemoryPane({ phase, data, error, onRetry, onChanged, nar
             </section>
 
             <section className="pmp-sect" data-testid="pm-sect-agent">
-              <h4>待 agent 确认 <span className="pmp-sect-n">{pendingAgent.length}</span></h4>
-              {pendingAgent.length === 0 ? <div className="pmp-none">没有 agent 投递待确认条目</div> : pendingAgent.map((e) => (
+              <h4>Agent 投递 <span className="pmp-sect-n">{pendingAgent.length}</span></h4>
+              {pendingAgent.length === 0 ? <div className="pmp-none">暂无</div> : pendingAgent.map((e) => (
                 <div className="pmp-item" key={e.id} data-testid={`pm-pending-${e.id}`}>
                   <div className="pmp-item-top">
                     <span className="pmp-src">{sourceText(e)}</span>
                     <span className="pmp-time mono">{fmtWhen(e.delivered_at)}</span>
-                    <span className="pmp-badge warn" data-testid={`pm-pending-state-${e.id}`}>待确认 · 不进召回</span>
+                    <span className="pmp-badge warn" data-testid={`pm-pending-state-${e.id}`}>待确认</span>
                   </div>
                   <div className="pmp-item-body">{e.content}</div>
                   <div className="pmp-item-actions">
@@ -329,13 +333,13 @@ export function PersonalMemoryPane({ phase, data, error, onRetry, onChanged, nar
             </section>
 
             <section className="pmp-sect" data-testid="pm-sect-rejected">
-              <h4>已剔除 · 可撤销 <span className="pmp-sect-n">{rejected.length}</span></h4>
-              {rejected.length === 0 ? <div className="pmp-none">没有被剔除的条目</div> : rejected.map((e) => (
+              <h4>已剔除 <span className="pmp-sect-n">{rejected.length}</span></h4>
+              {rejected.length === 0 ? <div className="pmp-none">暂无</div> : rejected.map((e) => (
                 <div className="pmp-item rejected" key={e.id} data-testid={`pm-rejected-${e.id}`}>
                   <div className="pmp-item-top">
                     <span className="pmp-src">{sourceText(e)}</span>
-                    <span className="pmp-time mono">剔除于 {fmtWhen(e.rejected_at)}</span>
-                    <span className="pmp-badge quiet" data-testid={`pm-rejected-state-${e.id}`}>已剔除 · 不进召回</span>
+                    <span className="pmp-time mono">{fmtWhen(e.rejected_at)}</span>
+                    <span className="pmp-badge quiet" data-testid={`pm-rejected-state-${e.id}`}>已剔除</span>
                   </div>
                   <div className="pmp-item-body">{e.content}</div>
                   <div className="pmp-item-actions">
@@ -348,18 +352,14 @@ export function PersonalMemoryPane({ phase, data, error, onRetry, onChanged, nar
             <section className="pmp-rules" data-testid="pm-rules">
               <h4>判定口径</h4>
               <ul>
-                <li>只有「已确认且未删除」条目参与召回，且是<strong>每次会话强制召回</strong>：不按相似度阈值过滤、不占 top_k 名额、不受条数上限截断；待确认 / 已剔除 / 已删除不进召回。</li>
-                <li>强制召回在内核召回装配层保证：候选集组装完成后直接并入注入列表（pm: 前缀受保护）；项目记忆按分数裁剪时不会挤掉个人记忆。</li>
-                <li>注入配额：个人记忆优先占用单次注入预算（3000t），项目记忆让位；个人总量自身超顶时保留全部条目、截短单条正文，条目不会消失。</li>
-                <li>个人记忆不做「转存到记忆库 / 团队」：本页不提供上行、重试或晋级入口，条目默认仅本机 + 本人。</li>
-                <li>「不是我的」只把条目移出本机视图，不删账本；撤销后回到待确认。</li>
-                <li>删除需二次确认，只写墓碑（记录保留），不复用记忆主表。</li>
-                <li>L0 原始密文不进收件箱：这里只处理已有可读内容（L1）。</li>
+                <li>仅已确认条目参与召回</li>
+                <li>每次会话强制召回，不占 top_k</li>
+                <li>仅本机，不进入团队记忆</li>
               </ul>
             </section>
           </div>
           <div className="pmp-foot" data-testid="pm-inbox-foot">
-            待确认 {data?.counts.pending ?? 0} · 已剔除 {data?.counts.rejected ?? 0} · 本机待确认 {data?.counts.pending_quick ?? 0} · 已确认每次会话强制召回 {data?.counts.confirmed ?? 0}
+            本机存储 · 仅本人可见<span className="pmp-foot-right">已确认 {data?.counts.confirmed ?? 0} · 待确认 {data?.counts.pending ?? 0}</span>
           </div>
         </div>
       </div>

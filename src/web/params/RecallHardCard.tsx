@@ -185,10 +185,21 @@ export function RecallHardCard() {
   };
 
   if (!available) {
+    const layers = [
+      ['A 宿主钩子', '往宿主配置写入前提钩子；浏览器模式无主进程可改'],
+      ['B LLM 网关', '起本机回环网关并转发上游；需管理员凭据'],
+      ['C MCP 内核门禁', '按项目切强制召回；切的是内核求值结果'],
+    ];
     return (
       <div className="card rh-card" data-testid="recall-hard-card">
         <div className="rh-h">硬前置召回<span className="rh-ref">A 宿主钩子 / B LLM 网关 / C MCP 内核门禁</span></div>
-        <div className="note" data-testid="recall-hard-unavailable">
+        {layers.map(([name, desc]) => (
+          <div className="rh-layer" key={name}>
+            <div className="rh-head"><span className="rh-name">{name}</span><span className="rh-st idle">未接入</span></div>
+            <div className="rh-desc">{desc}</div>
+          </div>
+        ))}
+        <div className="rh-line" data-testid="recall-hard-unavailable">
           当前不是桌面宿主环境：三层开关由主进程执行（改宿主配置、起本机端口、切内核门禁），浏览器模式没有它。
         </div>
       </div>

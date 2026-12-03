@@ -57,10 +57,10 @@ export function ProxyPanel(p: Props) {
   const configured = p.state === 'configured';
   return (
     <div className="card" data-testid="proxy-panel">
-      <b>反代理来源映射（19.8）</b>
+      <b>反向代理来源</b>
       <div className="note">
-        R7 仅免费/低价（≤ price_cap）源可入代理，paid 档永不 · R8 当日预算 = 声明额度 × 0.9 ·
-        R12 全不可用一律回退本地 · R10 每次代理调用写审计。
+        仅免费或低价（不超过价格上限）来源可进代理，付费档不参与 · 当日预算按声明额度九成计 ·
+        全部不可用时回退本地 · 每次代理调用写审计。
       </div>
 
       {configured ? (
@@ -118,7 +118,7 @@ export function ProxyPanel(p: Props) {
       ) : (
         <div className="card" data-testid="proxy-empty-state" style={{ borderColor: p.state === 'degraded' ? 'var(--warn,#ffb84d)' : 'var(--border,#2a3442)' }}>
           {p.state === 'degraded'
-            ? '已降级：网关已连接但当前不可用，代理调用将回退本地（fallback_local），写入仅落 L1，不伪造精炼结果。'
+            ? '已降级：网关已连接但当前不可用，代理调用将回退本地，写入仅落 L1，不伪造精炼结果。'
             : '未配置引擎：未接入宿主 LLM 网关，当前无可用反代理源（诚实空态）。可在桌面端接入网关，或在参数页配置本地/网络通道后由真实快照下发。'}
         </div>
       )}
@@ -138,7 +138,7 @@ export function ProxyPanel(p: Props) {
 
       <div className="row" style={{ gap: 24, marginTop: 10, alignItems: 'center' }}>
         <label>
-          price_cap（¥/千次）：
+          价格上限（元/千次）：
           <input
             data-testid="price-cap"
             type="number"
@@ -166,12 +166,12 @@ export function ProxyPanel(p: Props) {
       </div>
       {p.priceCap === null && (
         <div className="note" data-testid="price-cap-unset" style={{ marginTop: 8 }}>
-          price_cap 未设置 —— 低价档不进入自动择优，仅免费源可代理（不回落硬编码 0.01）。
+          价格上限未设置 —— 低价档不进入自动择优，仅免费源可代理（不回落固定默认值）。
         </div>
       )}
       {p.priceCap === 0 && (
         <div className="note" data-testid="free-only-hint" style={{ marginTop: 8 }}>
-          C13：price_cap=0 —— 仅免费源可代理，付费源一律回退本地。
+          价格上限为 0 —— 仅免费源可代理，付费源一律回退本地。
         </div>
       )}
     </div>

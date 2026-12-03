@@ -19,7 +19,6 @@ import { loadL0Write } from '../shell/statusbar.ts';
 import { L0WriteUnlock } from '../shared/L0WriteUnlock.tsx';
 import { currentSessionId } from '../shared/session.ts';
 import { requestShellView } from '../shared/shellNavigate.ts';
-import { logoutCurrentSession } from '../shell/ShellLoginDialog.tsx';
 import {
   deriveMcpSwitch, requestEnableMcpSwitch, MCP_SWITCH_POLL_MS,
   MCP_LAUNCH_HINT, MCP_MANUAL_HINT,
@@ -32,6 +31,7 @@ import type { LayerGraph } from '../Home/layerGraph.ts';
 import type { RawHomeFeed } from '../../home/dashboard.ts';
 import '../shared/p0.css';
 import './overviewPage.css';
+import './homePage.css';
 
 type RawAnomaly = NonNullable<RawHomeFeed['anomalies']>[number];
 
@@ -110,6 +110,12 @@ function fmtLocal(ts: number): string {
   return `${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())}`;
 }
 
+/** UTC+08:00 时分（召回表时间列） */
+function fmtHm(ts: number): string {
+  const d = new Date(ts + 8 * 3600_000);
+  return `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+}
+
 export interface HomeDerived {
   dateText: string;
   dataRootText: string;
@@ -159,14 +165,244 @@ export function deriveHomeView(s: OverviewSnapshot): HomeDerived {
   };
 }
 
-/** 效果证据四卡（真实账本聚合；空账本 = 未取数，不伪造演示数字） */
-function EffectCard({ g }: { g: Gain }) {
+/** 效果证据四卡（真实账本聚合；空账本 = 未取数，不伪造演示数字）。
+ *  版式对齐 design/ui/首页_插入总览模块_设计稿.html 的 .home-kpi；
+ *  徽标只写可验证口径（账本累计/本机账本/估算/未取数），不写「近 30 天」等账本没有的窗口。 */
+const KPI_TONE = ['', 'green', 'violet', 'amber'] as const;
+const KPI_BADGE = ['账本累计', '账本累计', '本机账本', '估算'] as const;
+
+function splitBig(big: string): { head: string; tail: string } {
+  const m = big.match(/^([^\s]+)\s+(.+)$/);
+  return m ? { head: m[1], tail: m[2] } : { head: big, tail: '' };
+}
+
+function KpiCard({ g, i }: { g: Gain; i: number }) {
+  const unavailable = /未取数|未采样/.test(g.big);
+  const { head, tail } = splitBig(g.big);
+  const tone = KPI_TONE[i] ?? '';
+  const badge = unavailable ? '未取数' : (KPI_BADGE[i] ?? '本机账本');
+  const badgeTone = unavailable ? '' : i === 3 ? 'warn' : i < 2 ? 'ok' : '';
   return (
-    <section className="af-panel af-stat" data-testid="home-gain-card">
-      <div className="k">{g.title}</div>
-      <div className="v">{g.big}</div>
-      {/* desc 由内核聚合生成、仅插值数字（含 <b> 强调）；文案说人话（2026-11-16）。设计稿 stat 卡 = k/v/d 三段，无图标位与来源行 */}
-      <div className="d mut" dangerouslySetInnerHTML={{ __html: g.desc }} />
+    <article className={`home-kpi ${tone}`.trim()} data-testid="home-gain-card">
+      <div className="hk-top">
+        <span className="hk-label">{g.title}</span>
+        <span className={`badge ${badgeTone}`.trim()}>{badge}</span>
+      </div>
+      <div className={`hk-value${bigTooLong(head + tail) ? ' small' : ''}`}>
+        <span>{head}</span>{tail ? <em>{tail}</em> : null}
+      </div>
+      <div className="hk-foot">
+        <span title={g.desc.replace(/<[^>]+>/g, '')}>{g.src}</span>
+        <button className="right trace" type="button" onClick={() => requestShellView('audit')}>审计</button>
+      </div>
+    </article>
+  );
+}
+
+function bigTooLong(s: string): boolean {
+  return s.length > 13;
+}
+
+/** 首页「需要处理」行：全部由真实待办/异常/L0 锁状态派生，没有就显示空态。 */
+interface WorkItem {
+  key: string;
+  icon: string;
+  tone: '' | 'bad' | 'warn';
+  title: string;
+  detail: string;
+  badge: string;
+  badgeTone: '' | 'bad' | 'warn';
+  action: string;
+  target: string;
+}
+
+function buildWorkItems(snap: OverviewSnapshot, view: HomeDerived): WorkItem[] {
+  const out: WorkItem[] = [];
+  const clip = (s: string, n = 64) => (s.length > n ? `${s.slice(0, n)}…` : s);
+  if (view.session && view.l0WriteLocked) {
+    out.push({
+      key: 'l0', icon: '!', tone: 'bad', title: 'L0 写密钥未解锁',
+      detail: '新的写入会先暂存 pending 队列，解锁后自动重放', badge: '高', badgeTone: 'bad',
+      action: '解锁', target: 'security',
+    });
+  }
+  for (const a of view.anomalies.slice(0, 2)) {
+    out.push({
+      key: `anom-${a.title}-${a.request_id}`,
+      icon: a.level === 'error' ? '!' : '·',
+      tone: a.level === 'error' ? 'bad' : 'warn',
+      title: a.title,
+      detail: clip(a.detail || (a.request_id ? `审计 ${a.request_id}` : '账本无链路')),
+      badge: a.level === 'error' ? '高' : '提醒',
+      badgeTone: a.level === 'error' ? 'bad' : 'warn',
+      action: '查看', target: 'logs',
+    });
+  }
+  const conflicts = snap.facts?.conflicts ?? 0;
+  if (conflicts > 0) {
+    out.push({
+      key: 'conflict', icon: '⚖', tone: '', title: `${conflicts} 条冲突待裁决`,
+      detail: '冲突记忆需人工确认后才能合并或保留', badge: '待办', badgeTone: '',
+      action: '裁决', target: 'dispute',
+    });
+  }
+  if (snap.pendingSync > 0) {
+    out.push({
+      key: 'sync', icon: '↻', tone: 'warn', title: `同步待回传 ${snap.pendingSync} 条`,
+      detail: snap.sync?.wired ? '镜像尚未确认' : '同步中枢尚未接通，回传不会自动发生',
+      badge: '中', badgeTone: 'warn', action: '处理', target: 'sync',
+    });
+  }
+  return out.slice(0, 4);
+}
+
+function WorkList({ snap, view }: { snap: OverviewSnapshot; view: HomeDerived }) {
+  const items = buildWorkItems(snap, view);
+  return (
+    <section className="card" data-testid="home-worklist">
+      <div className="card-hd">
+        <h2>需要处理</h2>
+        <span className={`badge ${items.length ? 'bad' : 'ok'}`}>{items.length}</span>
+        <span className="right">
+          <button className="btn xs" type="button" onClick={() => requestShellView('logs')}>全部 →</button>
+        </span>
+      </div>
+      {items.length === 0
+        ? <div className="home-empty"><b>当前没有需要处理的事项</b>账本里没有异常、冲突或待回传记录。</div>
+        : (
+          <div className="task-list">
+            {items.map((it) => (
+              <div className="task-row" key={it.key}>
+                <span className={`task-ico ${it.tone}`.trim()}>{it.icon}</span>
+                <div className="task-main"><b>{it.title}</b><span>{it.detail}</span></div>
+                <span className={`badge ${it.badgeTone}`.trim()}>{it.badge}</span>
+                <button className="btn xs" type="button" onClick={() => requestShellView(it.target)}>{it.action}</button>
+              </div>
+            ))}
+          </div>
+        )}
+    </section>
+  );
+}
+
+/** 近 1 小时召回表：query/hits/质量/层级/时间/溯源全部来自 recall 审计。 */
+function RecallTable({ snap }: { snap: OverviewSnapshot }) {
+  const rows = snap.recentRecalls ?? [];
+  const hour = snap.facts?.recallHour ?? rows.length;
+  const avg = rows.length > 0 ? (rows.reduce((s, r) => s + r.hits, 0) / rows.length).toFixed(1) : null;
+  return (
+    <section className="card" data-testid="home-recall-table">
+      <div className="card-hd">
+        <h2>近 1 小时召回</h2>
+        <span className="badge">{snap.storageError ? '未取数' : `${hour} 次`}</span>
+        <span className="right">
+          <button className="btn xs" type="button" onClick={() => requestShellView('retrieval')}>全部召回 →</button>
+        </span>
+      </div>
+      {rows.length === 0
+        ? (
+          <div className="home-empty">
+            <b>{snap.storageError ? '账本读不到，召回记录暂不可用' : '近 1 小时没有召回'}</b>
+            {snap.storageError ? snap.storageError : '有检索后自动出现在这里。'}
+          </div>
+        )
+        : (
+          <div className="table-wrap" style={{ overflowX: 'auto' }}>
+            <table className="recall-table" aria-label="近 1 小时召回">
+              <colgroup><col style={{ width: '37%' }} /><col style={{ width: '12%' }} /><col style={{ width: '12%' }} /><col style={{ width: '14%' }} /><col style={{ width: '12%' }} /><col style={{ width: '13%' }} /></colgroup>
+              <thead><tr><th>查询</th><th>命中</th><th className="hide-sm">质量</th><th>层级</th><th className="hide-sm">时间</th><th>溯源</th></tr></thead>
+              <tbody>
+                {rows.map((r, i) => (
+                  <tr key={`${r.request_id}-${r.at}-${i}`}>
+                    <td className="q" title={r.query || '账本未记录查询'}><b>{r.query || '未记录查询'}</b></td>
+                    <td className="num">{r.hits} 条</td>
+                    <td className="num hide-sm">{r.qualityPct == null ? '未记录' : `${r.qualityPct}%`}</td>
+                    <td className="layer">{r.layers.length ? r.layers.join(' · ') : '未记录'}</td>
+                    <td className="num hide-sm">{fmtHm(r.at)}</td>
+                    <td>
+                      {r.request_id
+                        ? <button className="trace" type="button" title={r.request_id} onClick={() => requestShellView('audit')}>{r.request_id.slice(0, 12)}</button>
+                        : <span className="trace muted">账本无链路</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      <div className="card-ft">
+        <span>本页 {rows.length} 条</span>
+        <span>{avg == null ? '平均命中未取数' : `本页平均 ${avg} 条/次`}</span>
+        <span className="right">只显示真实召回</span>
+      </div>
+    </section>
+  );
+}
+
+const LAYER_LABEL: Record<string, string> = {
+  L1: 'L1 清洗', L2: 'L2 摘要', L3: 'L3 得失', L4: 'L4 模式', L5: 'L5 洞察', L6: 'L6 索引',
+};
+
+/** 记忆层级分布：计数来自同一次账本读取的 strata；百分比按账本总条数实算。 */
+function LayerCard({ snap }: { snap: OverviewSnapshot }) {
+  const [active, setActive] = useState<'L1' | 'L2' | 'L3' | 'L4' | 'L5' | 'L6'>('L1');
+  const counts = new Map((snap.strata ?? []).map((s) => [s.layer, s.count]));
+  const total = snap.facts?.memories ?? snap.graph.stats.total;
+  const layers = ['L1', 'L2', 'L3', 'L4', 'L5', 'L6'] as const;
+  const sum = layers.reduce((n, l) => n + (counts.get(l) ?? 0), 0);
+  const current = counts.get(active) ?? 0;
+  const allZero = sum === 0;
+  return (
+    <section className="card layer-card mt10" data-testid="home-layer-card">
+      <div className="card-hd">
+        <h2>记忆层级</h2>
+        <span className="badge">{snap.strata ? `${total} 条` : '未取数'}</span>
+        <span className="right">
+          <button className="btn xs" type="button" onClick={() => requestShellView('layered')}>查看层级管理 →</button>
+        </span>
+      </div>
+      <div className="card-bd">
+        <div className="layer-sum">
+          <span>L1–L6 分布</span><span className="sep" />
+          <span>精炼 <b>{snap.graph.stats.refined}</b></span><span className="sep" />
+          <span>冲突 <b>{snap.facts?.conflicts ?? snap.graph.stats.conflicts}</b> 条</span><span className="sep" />
+          <span>冷 / 归档 <b>{snap.facts?.coldOrArchived ?? '未取数'}</b></span>
+        </div>
+        <div className="layer-bar" data-testid="home-layer-bar" aria-label="记忆层级分布">
+          {allZero
+            ? <span className="layer-seg empty" title="账本里还没有 L1–L6 分层内容">无分层数据</span>
+            : layers.map((l) => {
+              const n = counts.get(l) ?? 0;
+              const pct = total > 0 ? Math.round((n / total) * 100) : 0;
+              return (
+                <span
+                  key={l}
+                  className={`layer-seg${active === l ? ' on' : ''}${n < 3 ? ' tiny' : ''}`}
+                  style={{ flex: `${Math.max(n, 1)} 1 0`, background: LAYER_COLOR[l] }}
+                  title={`${LAYER_LABEL[l]} · ${n} 条 · 占账本 ${pct}%`}
+                  onClick={() => setActive(l)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setActive(l); }}
+                >{n >= 3 ? `${l} ${n}` : ''}</span>
+              );
+            })}
+        </div>
+        <div className="layer-legend">
+          {layers.map((l) => (
+            <button key={l} className={`layer-item${active === l ? ' on' : ''}`} type="button" onClick={() => setActive(l)}>
+              <span className="ld" style={{ background: LAYER_COLOR[l] }} />
+              <span className="ln">{LAYER_LABEL[l]}</span>
+              <span className="lc">{counts.get(l) ?? 0}</span>
+            </button>
+          ))}
+        </div>
+        <div className="layer-focus">
+          <span>{LAYER_LABEL[active]}</span><span>·</span><b>{current} 条</b><span>·</span>
+          <span>占账本 {total > 0 ? Math.round((current / total) * 100) : 0}%</span>
+          <button className="right btn xs" type="button" onClick={() => requestShellView('layered')}>查看该层 →</button>
+        </div>
+      </div>
     </section>
   );
 }
@@ -179,7 +415,7 @@ function LayerGraphSvg({ graph, focus }: { graph: LayerGraph; focus: Focus }) {
     focus === 'all' ? true : focus === 'L4+' ? ['L4', 'L5', 'L6'].includes(layer) : layer === focus;
   const l6 = graph.hubs.find((h) => h.layer === 'L6');
   return (
-    <svg className="af-graph" viewBox="0 0 760 352" role="img" aria-label={`L1–L6 关系图谱，L6 居中汇聚，账本共 ${total} 条记忆`}>
+    <svg className="af-graph ov-graph" viewBox="0 0 760 352" role="img" aria-label={`L1–L6 关系图谱，L6 居中汇聚，账本共 ${total} 条记忆`}>
       <defs>
         {/* L6 圆盘：金色球面（浅色/深色都足够亮，文字用深色墨保证对比） */}
         <radialGradient id="ov-core" cx="36%" cy="30%" r="78%">
@@ -523,20 +759,8 @@ export function OverviewPage() {
   const [mcpBusy, setMcpBusy] = useState(false);
   const [mcpError, setMcpError] = useState<string | null>(null);
   const [mcpHint, setMcpHint] = useState<string | null>(null);
-  /** 批次51：页头登出（用户要求放在「立即备份」前）；busy 防重复点击 */
-  const [loggingOut, setLoggingOut] = useState(false);
   /** 首页就地解锁弹窗：点「去解锁」一次即弹出输入框（不再先跳安全页） */
   const [unlockOpen, setUnlockOpen] = useState(false);
-  /**
-   * 登出（真实 POST /api/logout + 清本机会话，与登录弹窗同一口径）。
-   * 本页是壳层的同源 iframe：清完会话后整壳重载（window.parent 同源可重载），
-   * 让壳层状态栏 / 头像 / 各页登录态同步回到「只读」，不保留任何假登录态。
-   */
-  const handleLogout = useCallback(() => {
-    if (loggingOut) return;
-    setLoggingOut(true);
-    void logoutCurrentSession().finally(() => window.parent.location.reload());
-  }, [loggingOut]);
 
   const reload = useCallback(async () => {
     setMcpError(null);
@@ -662,31 +886,46 @@ export function OverviewPage() {
   return (
     <div className="ov-page" data-testid="overview-page">
       <div className="ov-scroll">
-        <div className="hmx">
+        <div className={`hmx hm-page${snap && !snap.session ? ' is-guest' : ''}`}>
           {view && snap && (
             <>
-              <div className="af-head" data-testid="overview-head">
-                <h1>总览工作台</h1>
-                <span className="sub">
-                  {view.dateText} · UTC+08:00 · {snap.dataRoot.available ? `数据根 ${view.dataRootText}` : view.dataRootText}
-                </span>
-                <div className="right">
-                  {snap && !snap.session && (
-                    <button className="af-btn" type="button" onClick={() => requestShellView('login')}>去登录</button>
-                  )}
-                  {snap?.session && (
-                    <button className="af-btn" type="button" data-testid="ov-logout" disabled={loggingOut}
-                      title="登出：真实 POST /api/logout 并清除本机会话，随后整壳重载回到只读态"
-                      onClick={handleLogout}>{loggingOut ? '登出中…' : '登出'}</button>
-                  )}
-                  <button className="af-btn" type="button" onClick={() => requestShellView('security')}>立即备份</button>
-                  <button className="af-btn pri" type="button" onClick={() => requestShellView('write')}>+ 写入记忆</button>
+              <header className="page-head hm-home-head" data-testid="overview-head">
+                <div>
+                  <h1>首页</h1>
+                  <div className="page-sub">
+                    <span className={`live ${view.healthOk ? '' : 'bad'}`} />
+                    <span>{snap.kernelMode === 'host' ? '本机主源' : '浏览器内存账本'}</span>
+                    <span className="sep" />
+                    <span>同步 <b>{snap.sync?.wired ? (snap.sync.lastReconcileAt > 0 ? fmtLocal(snap.sync.lastReconcileAt) : '已接通 · 未对账') : '未接通'}</b></span>
+                    <span className="sep" />
+                    <span>L0 <b>{view.l0WriteLocked ? '已锁定' : view.l0WriteResolved ? '已解锁' : '状态未取数'}</b></span>
+                  </div>
                 </div>
-              </div>
+                <div className="ph-actions">
+                  <button className="btn" type="button" data-testid="home-refresh" onClick={() => void reload()}>刷新</button>
+                  <button className="btn primary" type="button" data-testid="home-write" onClick={() => requestShellView(snap.session ? 'write' : 'login')}>写入记忆</button>
+                </div>
+              </header>
 
               {err && (
-                <div className="af-alert bad" role="alert">
-                  概览聚合失败：{err}。这不是空数据；请确认内核与后端状态，切回本页会自动重读。
+                <div className="notice err home-notice" role="alert">
+                  <span className="ni">!</span>
+                  <div><b>概览聚合失败。</b>这不是空数据；{err}。切回本页会自动重读。</div>
+                  <div className="right"><button className="btn xs" type="button" onClick={() => void reload()}>重试</button></div>
+                </div>
+              )}
+              {!snap.session && (
+                <div className="notice home-notice" data-testid="home-guest">
+                  <span className="ni">·</span>
+                  <div><b>未登录。</b>当前只读；登录后查看你的账本、待处理与召回。</div>
+                  <div className="right"><button className="btn xs primary" type="button" onClick={() => requestShellView('login')}>登录</button></div>
+                </div>
+              )}
+              {snap.pendingSync > 0 && snap.sync?.wired !== true && (
+                <div className="notice warn home-notice" data-testid="home-offline">
+                  <span className="ni">!</span>
+                  <div><b>同步中枢未接通。</b>{snap.pendingSync} 条待回传；回传不会自动发生。</div>
+                  <div className="right"><button className="btn xs" type="button" onClick={() => requestShellView('sync')}>查看队列</button></div>
                 </div>
               )}
               {/* 账本读取失败由壳层顶部 ov-error-strip 统一提示（57-D 去重），本页只保各自面板的诚实失败原因 */}
@@ -729,23 +968,25 @@ export function OverviewPage() {
                 />
               )}
 
-              <div className="af-g4" data-testid="home-gains">
+              <div className="home-kpis" data-testid="home-gains">
                 {view.gains.length > 0
-                  ? view.gains.map((g) => <EffectCard key={g.title} g={g} />)
-                  : <div className="af-note">效果证据未取到：账本读取失败或尚未返回。</div>}
+                  ? view.gains.map((g, i) => <KpiCard key={g.title} g={g} i={i} />)
+                  : <div className="home-empty"><b>效果证据未取到</b>账本读取失败或尚未返回。</div>}
               </div>
 
-              <div className="af-cols">
-                <div className="af-stack">
-                  <section className="af-panel">
+              <div className="ov-module" data-testid="home-overview-embed" aria-label="总览工作台">
+                <div className="ov-left af-stack">
+                  <section className="af-panel ov-graph-card">
                     <div className="af-ph">
                       <h3>L1–L6 关系图谱</h3>
-                      {(['all', 'L2', 'L3', 'L4+'] as const).map((f) => (
-                        <button key={f} className={`af-chip${focus === f ? ' on' : ''}`} type="button" onClick={() => setFocus(f)}>
-                          {f === 'all' ? '全部' : f}
-                        </button>
-                      ))}
-                      <span className="hint">
+                      <div className="hg-tabs" role="group" aria-label="图谱层级筛选">
+                        {(['all', 'L2', 'L3', 'L4+'] as const).map((f) => (
+                          <button key={f} className={focus === f ? 'on' : ''} type="button" onClick={() => setFocus(f)}>
+                            {f === 'all' ? '全部' : f}
+                          </button>
+                        ))}
+                      </div>
+                      <span className="hg-hint">
                         {view.graph.stats.total} 节点 · {view.graph.stats.merges} 合并边 · {view.graph.stats.conflicts} 冲突
                       </span>
                     </div>
@@ -795,7 +1036,7 @@ export function OverviewPage() {
                   </section>
                 </div>
 
-                <div className="af-stack">
+                <div className="ov-right af-stack">
                   {/* 右栏顺序（用户 2026-11-21）：今日概览上移至 TOKEN 节省率位置（首位），其余顺延 */}
                   <TodayPanel p={snap.today} />
                   <TokenPanel p={snap.token} />
@@ -805,12 +1046,81 @@ export function OverviewPage() {
                 </div>
               </div>
 
-              {/* 页脚只留审计与数据来源（用户 2026-11-21 图3）：健康/登录/端口串已整组移到壳层状态栏最右，
-                  全应用只保留那一份；这里不再出现 HTTP 状态或任何端口。 */}
-              <div className="af-foot">
+              <div className="home-grid">
+                <div className="home-main">
+                  <WorkList snap={snap} view={view} />
+                  <RecallTable snap={snap} />
+                </div>
+                <aside className="home-rail">
+                  <section className="card" data-testid="home-status">
+                    <div className="card-hd">
+                      <h2>运行状态</h2>
+                      <span className={`badge ${view.healthOk ? 'ok' : 'warn'}`}>{view.healthOk ? '正常' : '需检查'}</span>
+                      <span className="right">
+                        <button className="btn xs" type="button" onClick={() => void reload()}>刷新</button>
+                      </span>
+                    </div>
+                    <div className="status-list">
+                      <div className="status-row">
+                        <span className={`dot ${snap.facts ? '' : 'none'}`} />
+                        <span className="nm">本机内核</span>
+                        <b>{snap.facts ? `${snap.facts.memories} 条` : '未取数'}</b>
+                        <button className="link" type="button" onClick={() => requestShellView('memory-bank')}>详情</button>
+                      </div>
+                      <div className="status-row">
+                        <span className={`dot ${snap.sync?.wired ? '' : 'warn'}`} />
+                        <span className="nm">同步</span>
+                        <b>{snap.sync?.wired ? (snap.sync.lastReconcileAt > 0 ? fmtLocal(snap.sync.lastReconcileAt) : '未对账') : '未接通'}</b>
+                        <button className="link" type="button" onClick={() => requestShellView('sync')}>打开</button>
+                      </div>
+                      <div className="status-row">
+                        <span className={`dot ${view.l0WriteLocked ? 'warn' : view.l0WriteResolved ? '' : 'none'}`} />
+                        <span className="nm">L0 写锁</span>
+                        <b>{view.l0WriteLocked ? '已锁定' : view.l0WriteResolved ? '已解锁' : '状态未取数'}</b>
+                        <button className="link" type="button" onClick={() => (view.l0WriteLocked ? setUnlockOpen(true) : requestShellView('security'))}>
+                          {view.l0WriteLocked ? '解锁' : '详情'}
+                        </button>
+                      </div>
+                      <div className="status-row">
+                        <span className={`dot ${snap.mcp.ok ? '' : 'none'}`} />
+                        <span className="nm">MCP 客户端</span>
+                        <b>{snap.mcp.ok
+                          ? `${snap.mcp.clients.filter((c) => c.state === 'wired' && !c.disabled).length} / ${snap.mcp.clients.length}`
+                          : '未取数'}</b>
+                        <button className="link" type="button" onClick={() => requestShellView('mcp-clients')}>详情</button>
+                      </div>
+                      <div className="status-row">
+                        <span className={`dot ${snap.engines.ok && snap.engines.engines.length > 0 ? '' : 'none'}`} />
+                        <span className="nm">模型</span>
+                        <b>{snap.engines.ok && snap.engines.engines.length > 0
+                          ? (snap.engines.engines[0].name || snap.engines.engines[0].model || '已配置')
+                          : '未配置'}</b>
+                        <button className="link" type="button" onClick={() => requestShellView('cost')}>配置</button>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section className="card" data-testid="home-quick">
+                    <div className="card-hd"><h2>快捷入口</h2></div>
+                    <div className="card-bd" style={{ padding: 9 }}>
+                      <div className="quick-grid">
+                        <button className="quick-tile" type="button" onClick={() => requestShellView(snap.session ? 'write' : 'login')}><span className="qi">＋</span><span>写入记忆</span></button>
+                        <button className="quick-tile" type="button" onClick={() => requestShellView(snap.session ? 'retrieval' : 'login')}><span className="qi">⌕</span><span>检索</span></button>
+                        <button className="quick-tile" type="button" onClick={() => requestShellView(snap.session ? 'dispute' : 'login')}><span className="qi">⚖</span><span>冲突裁决</span>{snap.facts && snap.facts.conflicts > 0 ? <em>{snap.facts.conflicts}</em> : null}</button>
+                        <button className="quick-tile" type="button" onClick={() => requestShellView('logs')}><span className="qi">≡</span><span>日志</span></button>
+                      </div>
+                    </div>
+                  </section>
+                </aside>
+              </div>
+
+              <LayerCard snap={snap} />
+
+              <div className="home-foot">
+                <span>口径：本机内核账本；数字可溯源到审计。</span>
                 <span>{snap.recentAudits.ok ? `audit.jsonl ${snap.recentAudits.total} 行` : 'audit.jsonl 不可读'}</span>
-                <span className="af-foot-right" data-testid="overview-foot-source">
-                  数据来源 getHomeFeed（单次账本读取）
+                <span className="right" data-testid="overview-foot-source">
+                  数据来源 getHomeFeed（单次账本读取） · {view.dateText} 更新
                 </span>
               </div>
             </>

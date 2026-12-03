@@ -276,8 +276,28 @@ export interface HomeFacts {
   writeToday: number;
   /** 今日 00:00 起 action=recall 条数 */
   recallToday: number;
+  /** 近 1 小时 action=recall 条数（首页「近 1 小时召回」口径） */
+  recallHour?: number;
   /** 含 conflict_id 的记忆条数（待裁决） */
   conflicts: number;
+  /** 冷/休眠/归档记忆条数（用户可见「冷 / 归档」口径） */
+  coldOrArchived?: number;
+}
+
+/** 首页「近 1 小时召回」一行：全部取自已落库的 recall 审计，不生成示例行。 */
+export interface HomeRecallRow {
+  /** 真实 query；账本未记录时为空串（UI 显示「未记录查询」） */
+  query: string;
+  /** 本次真实命中条数 */
+  hits: number;
+  /** 命中候选的 relevance 均值（0–100）；账本无 mems_detail 时为 null */
+  qualityPct: number | null;
+  /** 命中记忆真实所属层（去重，按命中顺序）；账本查不到对应记忆时为空 */
+  layers: HomeStrataLayer[];
+  /** 审计时间（epoch ms） */
+  at: number;
+  /** 真实 request_id；账本缺失时为空串 */
+  request_id: string;
 }
 
 export interface HomeFeedResult {
@@ -291,6 +311,56 @@ export interface HomeFeedResult {
   facts: HomeFacts | null;
   /** L0–L6 真实计数；storage 读不到时为 null，调用方必须显示错误而非 0 */
   strata: HomeStrataCount[] | null;
+  /** 近 1 小时最近 8 条真实召回；storage 读不到时为空数组 */
+  recentRecalls: HomeRecallRow[];
+}
+
+/**
+ * 近 1 小时召回行（纯函数）：倒序取最近 limit 条 recall 审计。
+ * 层级来自同一份 memories 的 mem_id→layer；质量来自 mems_detail 的 relevance 均值。
+ * 任一字段账本没记就留空/null，绝不补数。
+ */
+function deriveRecentRecalls(
+  audits: AuditRecord[],
+  memories: Memory[],
+  now: number,
+  sinceMs: number,
+  limit = 8,
+): HomeRecallRow[] {
+  const layerOf = new Map<string, HomeStrataLayer>();
+  for (const m of memories) {
+    const layer = (m as { layer?: unknown }).layer;
+    if (typeof layer === 'string') layerOf.set(m.mem_id, layer as HomeStrataLayer);
+  }
+  const out: HomeRecallRow[] = [];
+  for (let i = audits.length - 1; i >= 0 && out.length < limit; i--) {
+    const a = audits[i];
+    if (a.action !== 'recall' || typeof a.ts !== 'number' || a.ts < now - sinceMs) continue;
+    const d = asRecord(a.detail);
+    const mems = Array.isArray(d.mems) ? d.mems.filter((x): x is string => typeof x === 'string') : [];
+    const layers: HomeStrataLayer[] = [];
+    for (const id of mems) {
+      const layer = layerOf.get(id);
+      if (layer && !layers.includes(layer)) layers.push(layer);
+    }
+    const detailRows = Array.isArray(d.mems_detail) ? d.mems_detail : [];
+    const relevances = detailRows
+      .map((row) => (Array.isArray(row) && typeof row[1] === 'number' ? row[1] : null))
+      .filter((v): v is number => v !== null && Number.isFinite(v) && v >= 0 && v <= 1);
+    const qualityPct = relevances.length > 0
+      ? Math.round((relevances.reduce((s, v) => s + v, 0) / relevances.length) * 100)
+      : null;
+    const hits = Number.isFinite(Number(d.hits)) ? Math.max(0, Number(d.hits)) : mems.length;
+    out.push({
+      query: typeof d.query === 'string' ? d.query : '',
+      hits,
+      qualityPct,
+      layers,
+      at: a.ts,
+      request_id: typeof a.request_id === 'string' ? a.request_id : '',
+    });
+  }
+  return out;
 }
 
 const ledgerText = (s: unknown): string => typeof s === 'string' ? s.trim() : '';
@@ -384,7 +454,13 @@ export async function getHomeFeed(storage: StorageBackend, opts: GetHomeFeedOpts
         recallToday: audits.filter(
           (a) => a.action === 'recall' && typeof a.ts === 'number' && a.ts >= dayStart.getTime(),
         ).length,
+        recallHour: audits.filter(
+          (a) => a.action === 'recall' && typeof a.ts === 'number' && a.ts >= now - sinceMs,
+        ).length,
         conflicts: conflictCount,
+        coldOrArchived: memories.filter(
+          (m) => m.decay_class === 'cold' || m.decay_class === 'dormant' || m.decay_class === 'archived',
+        ).length,
       }
     : null;
 
@@ -406,6 +482,7 @@ export async function getHomeFeed(storage: StorageBackend, opts: GetHomeFeedOpts
     storageError,
     facts,
     strata,
+    recentRecalls: storageOk ? deriveRecentRecalls(audits, memories, now, sinceMs) : [],
   };
 }
 

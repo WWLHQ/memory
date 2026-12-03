@@ -227,6 +227,61 @@ describe('mirror 审计上抛端点（REQ-006 G6 持久账本）', () => {
     expect(q.items[0].request_id).toBe('req_fb1');
   });
 
+  it('批次49 P1-12：mirror 超过小账本阈值后走 JSONL 增量，重启仍完整且链可验', async () => {
+    const sid = await loginAs(base, ACCOUNT, 'pw');
+    for (let i = 0; i < 40; i++) {
+      const r = await fetch(`${base}/api/mirror/audit`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-session-id': sid },
+        body: JSON.stringify({ source: 'memory', action: 'memory_forget', request_id: `req_${i}`, payload: { i } }),
+      });
+      expect(r.status).toBe(200);
+    }
+    const baseRows = JSON.parse(readFileSync(join(tmp, 'home-mirror.json'), 'utf8')) as unknown[];
+    expect(baseRows.length).toBe(32);
+    const logLines = readFileSync(join(tmp, 'home-mirror.log.jsonl'), 'utf8').trim().split('\n');
+    expect(logLines.length).toBe(8);
+
+    await close(server);
+    const server2 = createServer({ port: 0, dataFile });
+    base = await listen(server2);
+    server = server2;
+    const sid2 = await loginAs(base, ACCOUNT, 'pw');
+    const q = (await (await fetch(`${base}/api/mirror/audit?limit=100`, { headers: { 'x-session-id': sid2 } })).json()) as {
+      total: number; integrity: { ok: boolean; sealed: number };
+    };
+    expect(q.total).toBe(40);
+    expect(q.integrity.ok).toBe(true);
+    expect(q.integrity.sealed).toBe(40);
+  });
+
+  it('P0-6 mirror 归属绑定：成员只能查自己的条目，管理员全量；非法字段/超大 payload 拒收', async () => {
+    const member = await loginAs(base, ACCOUNT, 'pw');
+    const admin = await adminLoginSid(base);
+    const post = (sid: string, body: unknown) => fetch(`${base}/api/mirror/audit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-session-id': sid },
+      body: JSON.stringify(body),
+    });
+
+    expect((await post(member, { source: 'memory', action: 'memory_forget', payload: { mem_id: 'm1' } })).status).toBe(200);
+    expect((await post(admin, { source: 'security', action: 'security_check' })).status).toBe(200);
+
+    const mq = (await (await fetch(`${base}/api/mirror/audit`, { headers: { 'x-session-id': member } })).json()) as {
+      items: Array<{ user_id?: string; action: string }>; total: number;
+    };
+    expect(mq.total).toBe(1);
+    expect(mq.items.map((i) => i.action)).toEqual(['memory_forget']);
+    expect(mq.items[0].user_id).toBe(ACCOUNT);
+
+    const aq = (await (await fetch(`${base}/api/mirror/audit`, { headers: { 'x-session-id': admin } })).json()) as {
+      items: unknown[]; total: number;
+    };
+    expect(aq.total).toBe(2);
+
+    expect((await post(member, { source: 'bad source!', action: 'x' })).status).toBe(400);
+    expect((await post(member, { source: 'memory', action: 'x', payload: { v: 'x'.repeat(17 * 1024) } })).status).toBe(400);
+  });
+
   it('A8 签名链：条目带 hash/sig/prev_hash 并落盘，GET integrity.ok=true', async () => {
     const sid = await loginAs(base, ACCOUNT, 'pw');
     await fetch(`${base}/api/mirror/audit`, {
@@ -389,9 +444,10 @@ describe('mirror 审计上抛端点（REQ-006 G6 持久账本）', () => {
     server = createServer({ port: 0, dataFile, onLog: (_s, action, detail) => logs.push({ action, detail }) });
     base = await listen(server);
 
-    // 健康探测明示账号域损坏（而不是只报「在线」）
+    // P3-5：公开健康探测只报在线，不再把账号域可读性告诉匿名调用方
     const health = (await (await fetch(`${base}/api/health`)).json()) as { accounts?: string };
-    expect(health.accounts).toBe('unreadable');
+    expect(health.accounts).toBeUndefined();
+    expect((await fetch(`${base}/api/health/accounts`)).status).toBe(401);
 
     // 默认口令管理员绝不能被播种顶替：账号表里必须仍然没有 admin
     expect(listAccounts().some((a) => a.account === ADMIN_ACCOUNT)).toBe(false);
@@ -415,6 +471,24 @@ describe('mirror 审计上抛端点（REQ-006 G6 持久账本）', () => {
     expect(logs.some((l) => l.action === 'accounts_unreadable')).toBe(true);
   });
 
+  it('P3-5：账号域状态只对管理员开放，成员与匿名都读不到', async () => {
+    registerAccount('admin_health', hashPassword('pw'), {
+      enterprise_id: 'ent_001', team_id: 'team_admin', perspective: 'enterprise', role: 'admin',
+    });
+    const memberSid = await loginAs(base, ACCOUNT, 'pw');
+    expect((await fetch(`${base}/api/health/accounts`, { headers: { 'x-session-id': memberSid } })).status).toBe(403);
+    const adminSid = await loginAs(base, 'admin_health', 'pw');
+    const r = await fetch(`${base}/api/health/accounts`, { headers: { 'x-session-id': adminSid } });
+    expect(r.status).toBe(200);
+    expect((await r.json()) as { accounts: string }).toMatchObject({ accounts: 'ok' });
+  });
+
+  it('P3-6：登录账号含控制字符/HTML 片段 → 400，且不生成限速桶', async () => {
+    const r = await postLogin(base, '<img onerror=alert(1)>', 'pw');
+    expect(r.status).toBe(400);
+    expect((await r.json()) as { reason: string }).toMatchObject({ reason: 'invalid_account' });
+  });
+
   it('A9 账号文件结构非法（能解析但记录缺字段）：同样 fail-closed，不播种默认管理员', async () => {
     await close(server);
     resetAuthStore();
@@ -429,15 +503,18 @@ describe('mirror 审计上抛端点（REQ-006 G6 持久账本）', () => {
     expect(readFileSync(join(tmp, 'home-accounts.json'), 'utf8')).toBe(raw);
   });
 
-  it('A9 空账号文件 [] 仍按正常首次启动播种管理员（不误伤合法空态）', async () => {
+  it('A9 空账号文件 []：文件已存在即不重播种管理员（防删行恢复后台）', async () => {
     await close(server);
     resetAuthStore();
     writeFileSync(join(tmp, 'home-accounts.json'), '[]');
     server = createServer({ port: 0, dataFile });
     base = await listen(server);
 
+    // P1-6：只有「账号文件不存在」的首启才播种；已存在但 admin 被删 → 绝不自动恢复。
+    expect(listAccounts()).toEqual([]);
     const login = await postLogin(base, ADMIN_ACCOUNT, DEFAULT_ADMIN_PASSWORD);
-    expect(login.status).toBe(200);
+    expect(login.status).toBe(401);
+    expect(readFileSync(join(tmp, 'home-accounts.json'), 'utf8')).toBe('[]');
   });
 
   it('缺字段容错：空 body → source/action 落 unknown，不 500', async () => {
@@ -477,6 +554,28 @@ describe('批次2 信任边界（home server）', () => {
 
     const me = await fetch(`${base}/api/me`, { headers: { 'x-session-id': sessionId } });
     expect(me.status).toBe(401);
+  });
+
+  it('P2-1：验证码接口如实声明本机限速性质，不冒充人类校验', async () => {
+    const r = await fetch(`${base}/api/captcha`);
+    expect(r.status).toBe(200);
+    const body = (await r.json()) as { id: string; code: string; method: string; human_verification: boolean; note: string };
+    expect(body.id).toBeTruthy();
+    expect(body.code).toBeTruthy(); // 本机无短信/邮件通道，码必然可见（如实返回，便于登录流程）
+    expect(body.method).toBe('local_throttle');
+    expect(body.human_verification).toBe(false);
+    expect(body.note).toContain('不构成人类验证');
+  });
+
+  it('P2-2：登录账号/口令超长 → 400 input_too_long（不进限速表、不进 scrypt）', async () => {
+    const longAccount = await postLogin(base, 'a'.repeat(129), 'pw');
+    expect(longAccount.status).toBe(400);
+    expect(((await longAccount.json()) as { reason: string }).reason).toBe('input_too_long');
+    const longPassword = await postLogin(base, ACCOUNT, 'p'.repeat(513));
+    expect(longPassword.status).toBe(400);
+    expect(((await longPassword.json()) as { reason: string }).reason).toBe('input_too_long');
+    // 正常长度仍可登录（超长请求没有把账号打进锁定/限速）
+    expect((await postLogin(base, ACCOUNT, 'pw')).status).toBe(200);
   });
 
   it('验证码过期 → 注册 400 invalid_captcha（不能复用过期码）', async () => {
@@ -789,10 +888,10 @@ describe('批次26-B P2-14/16/17（Host 绑定 / 限速 / 防枚举 / 默认口�
     expect(((await wrongPwd.json()) as { reason: string }).reason).toBe('wrong');
   });
 
-  it('P2-14 内置管理员仍用初始口令 → 登录成功但记录 default_password_active 告警', async () => {
+  it('P2-14 内置管理员仍用初始口令 → 登录成功但记录 initial_password_active 告警', async () => {
     const r = await postLogin(base, ADMIN_ACCOUNT, DEFAULT_ADMIN_PASSWORD);
     expect(r.status).toBe(200);
-    expect(logs.some((l) => l.action === 'default_password_active' && l.detail?.account === ADMIN_ACCOUNT)).toBe(true);
+    expect(logs.some((l) => l.action === 'initial_password_active' && l.detail?.account === ADMIN_ACCOUNT)).toBe(true);
     expect(JSON.stringify(logs)).not.toContain(DEFAULT_ADMIN_PASSWORD); // 口令零落日志
   });
 });
@@ -908,6 +1007,34 @@ describe('批次28-A 内核数据面端点', () => {
     expect(logs.some((l) => l.action === 'kernel_invoke_forbidden')).toBe(true);
   });
 
+  it('P0-5 读侧隔离：member 的 get/list 不返回他租户/他人记忆，admin 全量', async () => {
+    const { InMemoryStorage } = await import('../../core/memagent/storage.ts');
+    const storage = new InMemoryStorage();
+    await close(server);
+    server = createServer({ port: 0, dataFile, kernelStorage: storage });
+    base = await listen(server);
+    const member = await loginSid(base);
+    const admin = await adminLoginSid(base);
+
+    await storage.putMemory({ ...MEM, mem_id: 'own' } as never);
+    await storage.putMemory({ ...MEM, mem_id: 'other_user', user_id: 'other_user' } as never);
+    await storage.putMemory({ ...MEM, mem_id: 'foreign', enterprise_id: 'ent_other', team_id: 'team_other' } as never);
+
+    const list = (await (await invoke(base, member, { method: 'listMemories', args: [{}] })).json()) as {
+      ok: boolean; result: Array<{ mem_id: string }>;
+    };
+    expect(list.result.map((m) => m.mem_id)).toEqual(['own']);
+    const foreignGet = await invoke(base, member, { method: 'getMemory', args: ['foreign'] });
+    expect(foreignGet.status).toBe(403);
+    const otherGet = await invoke(base, member, { method: 'getMemory', args: ['other_user'] });
+    expect(otherGet.status).toBe(403);
+
+    const adminList = (await (await invoke(base, admin, { method: 'listMemories', args: [{}] })).json()) as {
+      ok: boolean; result: Array<{ mem_id: string }>;
+    };
+    expect(adminList.result.map((m) => m.mem_id).sort()).toEqual(['foreign', 'other_user', 'own']);
+  });
+
   it('归属校验（A7）：member 不能跨租户新建/覆盖他人记忆；admin 不受限', async () => {
     const { InMemoryStorage } = await import('../../core/memagent/storage.ts');
     const storage = new InMemoryStorage();
@@ -989,10 +1116,15 @@ describe('批次28-A 内核数据面端点', () => {
     base = await listen(server);
     const sid = await loginSid(base);
 
-    const info = (await (await fetch(`${base}/api/kernel/info`, { headers: { 'x-session-id': sid } })).json()) as { available: boolean; readonly: boolean; db_path: string };
+    const info = (await (await fetch(`${base}/api/kernel/info`, { headers: { 'x-session-id': sid } })).json()) as { available: boolean; readonly: boolean; db_path: string | null; db_path_redacted?: boolean };
     expect(info.available).toBe(true);
     expect(info.readonly).toBe(true);
-    expect(info.db_path).toBe(db);
+    // P2-13：成员不拿本机绝对路径；管理员仍可见（下方验证）。
+    expect(info.db_path).toBeNull();
+    expect(info.db_path_redacted).toBe(true);
+    const adminSid = await adminLoginSid(base);
+    const adminInfo = (await (await fetch(`${base}/api/kernel/info`, { headers: { 'x-session-id': adminSid } })).json()) as { db_path: string | null };
+    expect(adminInfo.db_path).toBe(db);
 
     const put = await invoke(base, sid, { method: 'putMemory', args: [{ ...MEM, mem_id: 'mem_k2' }] });
     const body = (await put.json()) as { ok: boolean; error?: string };
@@ -1003,5 +1135,63 @@ describe('批次28-A 内核数据面端点', () => {
     const okBody = (await list.json()) as { ok: boolean; result: Array<{ mem_id: string }> };
     expect(okBody.ok).toBe(true);
     expect(okBody.result.map((m) => m.mem_id)).toEqual(['mem_k1']);
+  });
+});
+
+describe('管理员账号 · 企业标识字段管理', () => {
+  let srv: Server;
+  let url: string;
+  let dir: string;
+  let auditFile: string;
+
+  beforeEach(async () => {
+    resetAuthStore();
+    dir = mkdtempSync(join(tmpdir(), 'home-srv-enterprise-'));
+    auditFile = join(dir, 'audit.json');
+    registerAccount(ACCOUNT, hashPassword('pw'), { enterprise_id: 'local', team_id: TEAM, perspective: 'team' });
+    srv = createServer({ port: 0, dataFile: auditFile, seedAdmin: true });
+    url = await listen(srv);
+  });
+
+  afterEach(async () => {
+    await close(srv);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('成员 403；管理员可改企业、吊销成员旧会话并写 enterprise_assign 审计', async () => {
+    const memberSid = await loginSid(url);
+    const forbidden = await fetch(`${url}/api/accounts/update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-session-id': memberSid },
+      body: JSON.stringify({ account: ACCOUNT, enterprise_id: 'ent_001' }),
+    });
+    expect(forbidden.status).toBe(403);
+    expect((await fetch(`${url}/api/me`, { headers: { 'x-session-id': memberSid } })).status).toBe(200);
+
+    const adminSid = await adminLoginSid(url);
+    const ok = await fetch(`${url}/api/accounts/update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-session-id': adminSid },
+      body: JSON.stringify({ account: ACCOUNT, enterprise_id: 'ent_001' }),
+    });
+    expect(ok.status).toBe(200);
+    const body = (await ok.json()) as { items: Array<{ account: string; enterprise_id: string }> };
+    expect(body.items.find((a) => a.account === ACCOUNT)?.enterprise_id).toBe('ent_001');
+
+    // 企业边界变化与团队变化一样，旧会话必须立即失效。
+    expect((await fetch(`${url}/api/me`, { headers: { 'x-session-id': memberSid } })).status).toBe(401);
+    const audit = JSON.parse(readFileSync(auditFile, 'utf8')) as Array<{ action: string; account: string }>;
+    expect(audit.some((a) => a.action === 'enterprise_assign' && a.account === ACCOUNT)).toBe(true);
+  });
+
+  it('空企业标识 400，账号企业保持不变', async () => {
+    const adminSid = await adminLoginSid(url);
+    const r = await fetch(`${url}/api/accounts/update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-session-id': adminSid },
+      body: JSON.stringify({ account: ACCOUNT, enterprise_id: '   ' }),
+    });
+    expect(r.status).toBe(400);
+    expect(listAccounts().find((a) => a.account === ACCOUNT)?.enterprise_id).toBe('local');
   });
 });

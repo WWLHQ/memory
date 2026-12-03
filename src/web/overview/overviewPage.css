@@ -6,8 +6,8 @@
 .ov-page {
   --bg: #F3F5F8; --surface: #FFFFFF; --surface2: #EDF1F6;
   --ink: #0B1526; --muted: #5A6B82; --line: #DCE4EE;
-  --accent: #0088CC; --accent-ink: #FFFFFF; --accent-soft: rgba(0, 136, 204, .10);
-  --glow: rgba(0, 136, 204, .35);
+  --accent: #0E7490; --accent-ink: #FFFFFF; --accent-soft: rgba(14, 116, 144, .10);
+  --glow: rgba(14, 116, 144, .35);
   --ok: #0E9F6E; --warn: #B45309; --bad: #DC2626;
   --ok-soft: rgba(14, 159, 110, .10); --warn-soft: rgba(180, 83, 9, .10); --bad-soft: rgba(220, 38, 38, .10);
   --c-l0: #8FA3BC; --c-l1: #22D3EE; --c-l2: #38BDF8; --c-l3: #818CF8;

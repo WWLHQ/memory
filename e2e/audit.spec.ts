@@ -1,5 +1,6 @@
 // E2E 测试：审计日志页（REQ-006 / P11）自包含：静态服务（系统分配端口）serving dist/audit.html。
 // 数据真相 = 内核审计账本（浏览器为进程内单例）：未产生审计 → 空态行，不伪造种子记录。
+// 现行结构：2 个页签（0 事件流 / 1 链路视图）；事件表默认在页签 0，过滤与导出跨页签常驻。
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, expect, disconnectBrowser, collectErrors } from './harness.ts';

@@ -1,4 +1,4 @@
-// 批次48 A24：price_cap / cost_cap 持久化进参数快照，模拟与内核真实路由共用同一取值；
+﻿// 批次48 A24：price_cap / cost_cap 持久化进参数快照，模拟与内核真实路由共用同一取值；
 // 未设置按「未设置」处理，不回落到旧的 0.01 / 2；usedToday 从账本当日实算。
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -70,7 +70,7 @@ describe('模拟与真实路由同一份取值（A24）', () => {
     );
     const simUnset = await coreSimulateAuto();
     expect(simUnset.source).toBeNull();
-    expect(simUnset.reason).toContain('price_cap 未设置');
+    expect(simUnset.reason).toContain('价格上限未设置');
 
     // 显式落封顶（模型页路径）
     await coreSaveProxyCaps({ price_cap: 0.03, cost_cap: null });
@@ -117,6 +117,6 @@ describe('页面逻辑 null 语义（A24）', () => {
     expect(validatePriceCap(null)).toMatchObject({ ok: true, freeOnly: false, msg: expect.stringContaining('未设置') });
     expect(autoPick([cheap], null, Date.now()).source).toBeNull();
     expect(autoPick([cheap], 0.03, Date.now()).source?.agent).toBe('C');
-    expect(manualPick([cheap], null, Date.now()).reason).toContain('price_cap 未设置');
+    expect(manualPick([cheap], null, Date.now()).reason).toContain('价格上限未设置');
   });
 });

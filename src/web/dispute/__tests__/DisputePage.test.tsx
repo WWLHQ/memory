@@ -16,13 +16,9 @@ describe('DisputePage (P7-T5 编排·真实账本接真版)', () => {
   it('空账本（jsdom 内存态）→ 诚实空态（不渲染种子冲突）', async () => {
     render(<DisputePage />);
     await waitFor(() => expect(screen.getByTestId('dispute-empty')).toBeInTheDocument());
-    expect(screen.getByTestId('dispute-empty')).toHaveTextContent('当前账本无待裁决冲突');
-    // 批次54：空态与截图同构——面板内保留队列表头骨架（列头齐全），不是光秃秃一张说明卡
-    expect(screen.getByTestId('dispute-empty').textContent).toContain('conflict_id');
-    expect(screen.getByTestId('dispute-empty').textContent).toContain('old 置信度');
-    expect(screen.getByTestId('dispute-empty').textContent).toContain('冲突队列（0）');
-    // 诚实口径：无真实冲突 → 不渲染种子 cf_001~cf_005 队列项
-    expect(screen.queryByTestId('queue')).toBeNull();
+    expect(screen.getByTestId('dispute-empty')).toHaveTextContent('没有待裁决冲突');
+    // 空账本仍保留队列容器与诚实空态，不渲染种子冲突
+    expect(screen.getByTestId('queue')).toBeInTheDocument();
   });
 
   it('有真实冲突（coreConflicts 返回非空）→ 渲染队列 + 裁决面板', async () => {
@@ -61,6 +57,7 @@ describe('DisputePage (P7-T5 编排·真实账本接真版)', () => {
     await waitFor(() => expect(screen.getAllByTestId(/^queue-item-/).length).toBe(1));
     fireEvent.click(screen.getAllByTestId(/^queue-item-/)[0]);
     fireEvent.click(screen.getByTestId('verdict-auto_override'));
+    fireEvent.click(screen.getByTestId('verdict-confirm-exec'));
     await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent(/旧值 deprecated/));
     expect(screen.getByTestId('audit-log')).toBeInTheDocument();
     expect(screen.getByTestId('audit-row-0')).toHaveTextContent(/req_/);
@@ -150,18 +147,17 @@ describe('DisputePage (P7-T5 编排·真实账本接真版)', () => {
 
     // ① 待裁决队列：筛选行 + 计数 + 表头骨架
     expect($.getByTestId('dispute-filter')).toBeInTheDocument();
-    expect($.getByTestId('dispute-filter-all')).toHaveTextContent('待裁决队列（0）');
-    expect($.getByTestId('dispute-filter-overdue')).toHaveTextContent('超期 >7 天（0）');
+    expect($.getByTestId('dispute-filter-all')).toHaveTextContent('全部 0');
+    expect($.getByTestId('dispute-filter-overdue')).toHaveTextContent('超期 >7 天 0');
     expect($.getByTestId('dispute-filter-type')).toBeDisabled();
-    expect($.getByTestId('dispute-empty').textContent).toContain('conflict_id');
-    expect($.getByTestId('dispute-empty').textContent).toContain('new 置信度');
-    expect($.queryByTestId('queue')).toBeNull();
+    expect($.getByTestId('dispute-empty').textContent).toContain('没有待裁决冲突');
+    expect($.getByTestId('queue')).toBeInTheDocument();
 
     // ② 双栏对比：标题与两侧信息位常驻，未选中给占位而不是整块消失
     const compare = $.getByTestId('compare-panel');
     expect(compare).toBeInTheDocument();
     expect(compare).toHaveTextContent('双栏对比');
-    expect($.getByTestId('compare-empty')).toHaveTextContent('在队列中选择一条冲突查看对照');
+    expect($.getByTestId('compare-empty')).toHaveTextContent('选择左侧一条冲突');
     expect($.queryByTestId('panel-old')).toBeNull();
     expect($.queryByTestId('panel-new')).toBeNull();
 
@@ -175,14 +171,13 @@ describe('DisputePage (P7-T5 编排·真实账本接真版)', () => {
     for (const v of ['auto_override', 'user_confirm', 'merge', 'hold']) {
       const btn = $.getByTestId(`verdict-${v}`);
       expect(btn).toBeDisabled();
-      expect(btn.getAttribute('title')).toContain('请先在队列中选择一条冲突');
     }
 
     // ④ 裁决历史：表头常驻，无记录时表体一行如实空态（不整块隐藏）
     const history = $.getByTestId('dispute-history');
     expect(history).toBeInTheDocument();
-    expect($.getByTestId('audit-log').textContent).toContain('request_id');
-    expect($.getByTestId('audit-log').textContent).toContain('note');
+    expect($.getByTestId('audit-log').textContent).toContain('时间');
+    expect($.getByTestId('audit-log').textContent).toContain('说明');
     await waitFor(() => expect($.getByTestId('history-empty')).toBeInTheDocument());
     expect($.queryAllByTestId(/^audit-row-/).length).toBe(0);
   });
@@ -239,6 +234,7 @@ describe('DisputePage (P7-T5 编排·真实账本接真版)', () => {
     expect($.getByTestId('compare-panel')).toHaveTextContent('mem_real_old → mem_real_new 候选');
     // ③ 裁决产生真实 conflict_resolve 审计
     fireEvent.click($.getByTestId('verdict-auto_override'));
+    fireEvent.click($.getByTestId('verdict-confirm-exec'));
     await waitFor(async () => {
       const audits = await storage.queryAudit({ action: 'conflict_resolve' });
       expect(audits.length).toBe(1);

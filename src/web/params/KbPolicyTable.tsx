@@ -9,15 +9,12 @@ export function KbPolicyTable() {
   const rows = kernelKbPolicies();
   return (
     <div className="card" data-testid="kb-table">
-      <b>知识库策略表（17.6）· 内核实际生效值</b>
       <div className="note">
-        六行直接读内核 <code>policyFor(category)</code>，分类键与数值都与遗忘引擎同源；本表只读，不是可编辑的偏好设置。
+        六行直接读内核 <code>policyFor(category)</code>，与遗忘引擎同源；本表只读。
       </div>
       <div className="note dim" data-testid="kb-honesty-note">
-        半衰期与「自动合并」确由内核读取（新鲜度打分 / 合并分桶）；归档阈值列是内核策略表里的规格值，
-        但当前层迁移按固定 3/30/90 天判定，<b>内核未使用该值</b>，不驱动归档。
-        「自动合并」列只标 <code>auto_merge === true</code> 的类别，<code>cautious</code>（偏好）按不自动合并处理。
-        参数页「保存全局参数」写的是偏好快照，不会改写这里的策略。
+        归档阈值是规格值，当前层迁移按固定 3/30/90 天判定，<b>内核未使用该值</b>；
+        自动合并仅标 <code>auto_merge === true</code>，「偏好」不参与。
       </div>
       <table className="ltable">
         <thead>

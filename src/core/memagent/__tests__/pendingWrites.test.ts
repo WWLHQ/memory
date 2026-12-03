@@ -1,10 +1,14 @@
 // 批次44-D4：写入落盘兜底队列的单元契约（内存 / 文件实现 + flush 重放语义）
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MemoryPendingStore, PendingWrites, type PendingWrite } from '../pendingWrites.ts';
+import { createPendingCodec } from '../pendingCrypto.ts';
 import { FilePendingStore } from '../pendingStoreFile.ts';
+
+const codec = createPendingCodec(Buffer.alloc(32, 7));
+const fileStore = (dir: string) => new FilePendingStore(dir, codec);
 
 const req = (content: string) => ({
   content,
@@ -86,14 +90,14 @@ describe('FilePendingStore（落盘 + 重启可恢复）', () => {
   });
 
   it('写入落盘 → 新实例（模拟进程重启）仍能读回并重放', async () => {
-    const first = new FilePendingStore(dir);
+    const first = fileStore(dir);
     const q1 = new PendingWrites(first);
     const id = await q1.enqueue({ ...req('重启不丢'), half_life_days: 30 });
     expect(id).toMatch(/^pend_/);
     expect(await first.count()).toBe(1);
 
     // 全新实例（内存态全部丢失），只靠磁盘恢复
-    const afterRestart = new FilePendingStore(dir);
+    const afterRestart = fileStore(dir);
     const items = await afterRestart.list();
     expect(items).toHaveLength(1);
     expect(items[0].content).toBe('重启不丢');
@@ -107,20 +111,42 @@ describe('FilePendingStore（落盘 + 重启可恢复）', () => {
     expect(await afterRestart.count()).toBe(0);
   });
 
-  it('损坏 / 半写的 JSON 被忽略，不阻断其它条目重放', async () => {
-    const store = new FilePendingStore(dir);
+  it('P2-19：损坏 / 半写 / 缺 payload 的 JSON 被隔离并记 issue，不阻断其它条目重放', async () => {
+    const store = fileStore(dir);
     await writeFile(join(dir, 'pending-corrupt.json'), '{not-json', 'utf8');
+    await writeFile(join(dir, 'pending-nopayload.json'), JSON.stringify({ schema: 'memagent.pending.v1' }), 'utf8');
     await new PendingWrites(store).enqueue(req('完好条目'));
+    // enqueue 自身的去重检查会先 list 一次：issue 在该次 list 里产生，下一次 list 会清空重报集合。
+    const issues = store.issues();
     const items = await store.list();
     expect(items).toHaveLength(1);
     expect(items[0].content).toBe('完好条目');
+    expect(issues.map((i) => i.file).sort()).toEqual(['pending-corrupt.json', 'pending-nopayload.json']);
+    expect(issues.every((i) => i.action === 'quarantine' && i.error.length > 0)).toBe(true);
+    const names = await readdir(dir);
+    expect(names.filter((n) => /^pending-(corrupt|nopayload)\.json\.corrupt-\d+$/.test(n))).toHaveLength(2);
+    // 已隔离：下一次 list 不再重复报同一条
+    expect(await store.list()).toHaveLength(1);
+    expect(store.issues()).toEqual([]);
   });
 
   it('空目录 / 目录不存在 → list 返回空数组，无异常', async () => {
-    const empty = new FilePendingStore(join(dir, 'not-created-yet'));
+    const empty = fileStore(join(dir, 'not-created-yet'));
     expect(await empty.list()).toEqual([]);
     expect(await empty.count()).toBe(0);
     expect(await new PendingWrites(empty).flush(async () => ({}))).toEqual({ flushed: 0, failed: 0 });
+  });
+
+  it('P0-2：磁盘上只有密文，且未注入加密器时拒绝构造（绝不回退明文）', async () => {
+    const secretDir = join(dir, 'sealed-only');
+    const store = fileStore(secretDir);
+    await new PendingWrites(store).enqueue(req('绝不明文落盘的原文'));
+    const names = await readdir(secretDir);
+    expect(names).toHaveLength(1);
+    const raw = await readFile(join(secretDir, names[0]), 'utf8');
+    expect(raw).not.toContain('绝不明文落盘的原文');
+    expect(JSON.parse(raw)).toMatchObject({ schema: 'memagent.pending.v1' });
+    expect(() => new FilePendingStore(secretDir, undefined as never)).toThrow(/加密器/);
   });
 });
 

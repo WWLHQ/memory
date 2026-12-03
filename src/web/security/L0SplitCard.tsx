@@ -85,10 +85,10 @@ export function L0SplitCard({ enabled }: { enabled: boolean }) {
 
   return (
     <div className="card" data-testid="l0-split-card">
-      <div className="section-title">L0 存量拆分迁移（批次37：把还躺在记忆库里的原文搬进 L0 原数据库）</div>
+      <div className="section-title">L0 存量拆分迁移</div>
       {!hostReady && (
         <div className="note" data-testid="l0-split-unavailable">
-          当前为浏览器环境，L0 原数据库由桌面主进程持有写锁，存量拆分需在桌面端执行。
+          浏览器环境读不到 L0 原数据库写锁，存量拆分需在桌面端执行。
         </div>
       )}
       {hostReady && !enabled && (
@@ -174,11 +174,8 @@ export function L0SplitCard({ enabled }: { enabled: boolean }) {
       )}
       {err && <div className="note" data-testid="l0-split-error" style={{ color: 'var(--err)' }}>{err}</div>}
       <div className="note">
-        口径边界：本卡只<b>换地方存</b>——明文交给 L0 写密钥封成新信封，行上已有的信封原样搬，
-        <b>可检索的 L1–L6 正文一字不改</b>，所以不重建向量、不需要调 LLM。
-        遗留 v1 信封想升级成 v2 用「L0 明文迁移」（l0:migrate，需要旧密码）；
-        搬完之后 <code>memories.db.json</code> 里再无任何原文，但 <code>memories.l0.json</code> 是<b>唯一的原件副本</b>——
-        它只有配合密钥环 + L0 管理密码（或恢复码）才还原得出，三者请分开备份存放。
+        只换存放位置：L1–L6 正文不变，不重建向量；搬完后 <code>memories.l0.json</code> 是唯一原件副本，
+        需与密钥环、L0 管理密码分开备份。
       </div>
     </div>
   );

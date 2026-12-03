@@ -15,7 +15,9 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import {
+  chmodSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AgentOnboardService, type AgentProbe, type AuditEntry, type DiscoverInput } from './service.ts';
@@ -37,6 +39,35 @@ const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
 
 function sha256Hex(s: string): string {
   return createHash('sha256').update(s, 'utf8').digest('hex');
+}
+
+/** 同步原子写：写 tmp → fsync → rename → 目录 fsync（平台不支持目录 fsync 时尽力而为）。 */
+function writeFileAtomic(file: string, text: string): void {
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    writeFileSync(tmp, text, { encoding: 'utf8', mode: 0o600 });
+    const fd = openSync(tmp, 'r+');
+    try {
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmp, file);
+    try {
+      const dirFd = openSync(dirname(file), 'r');
+      try {
+        fsyncSync(dirFd);
+      } finally {
+        closeSync(dirFd);
+      }
+    } catch {
+      // Windows 等平台不支持目录 fsync：文件级 fsync 已生效
+    }
+  } catch (e) {
+    try { unlinkSync(tmp); } catch { /* 临时文件清不掉不覆盖主错误 */ }
+    throw e;
+  }
 }
 
 /**
@@ -131,8 +162,7 @@ export function createServer({
   service.audit = saved.audit;
 
   const persist = (): void => {
-    mkdirSync(dirname(dataFile), { recursive: true });
-    writeFileSync(dataFile, JSON.stringify(
+    writeFileAtomic(dataFile, JSON.stringify(
       {
         cards: Object.fromEntries([...service.cards.entries()].map(([k, c]) => [k, sanitizeCard(c)])),
         audit: service.audit,
@@ -140,8 +170,27 @@ export function createServer({
       null, 2,
     ));
   };
-  // 旧账本含明文 → 立即重写，清除磁盘上的历史明文（哈希/尾号已迁移）
-  if (legacyPlaintext) persist();
+  // 旧账本含明文 → 先备份原件，再原子重写；成功后删除迁移备份，避免长期多留一份明文。
+  // 若原子写失败，备份保留供人工恢复，且启动函数直接失败（不带着「已迁移」错觉继续提供服务）。
+  const migrationBackup = `${dataFile}.plaintext-migrate.bak`;
+  if (!legacyPlaintext) {
+    // 上次迁移写完但删备份失败时，正常启动顺手清掉，避免明文备份永久残留。
+    try { unlinkSync(migrationBackup); } catch { /* 不存在即正常 */ }
+  }
+  if (legacyPlaintext) {
+    let backupMade = false;
+    try {
+      copyFileSync(dataFile, migrationBackup);
+      try { chmodSync(migrationBackup, 0o600); } catch { /* 平台不支持 chmod 时保留默认权限 */ }
+      backupMade = true;
+    } catch (e) {
+      log('onboarding', 'legacy_plaintext_backup_failed', { error: String((e as Error)?.message ?? e) });
+    }
+    persist();
+    if (backupMade) {
+      try { unlinkSync(migrationBackup); } catch { /* 删不掉时下次启动会覆盖，不阻塞服务 */ }
+    }
+  }
 
   const originPolicy = createOriginPolicy(allowedOrigins, { allowDev: allowDevOrigins });
   const server = http.createServer(async (req, res) => {
@@ -184,6 +233,8 @@ export function createServer({
       res.end();
       return;
     }
+    // P2-18：GET 是纯读——不得因读取触发 persist() 写盘（包括空状态/旧明文迁移后的无改动读）。
+    const readOnlyRequest = req.method === 'GET';
     let body: Record<string, unknown> = {};
     if (req.method === 'POST' || req.method === 'DELETE') {
       try {
@@ -233,6 +284,19 @@ export function createServer({
         res.end(JSON.stringify({ ok: false, error: '轮换/撤销密钥与删除卡片需管理员账号' }));
         return;
       }
+    } else if (req.method === 'GET' && (parts[0] === 'audit' || parts[0] === 'agents') && getSession) {
+      // 批次49 P1-10：读取端点同样需要真实会话（卡片含密钥哈希尾号，审计含接入历史）。
+      // 未接会话真源（独立/测试模式）= 保持旧行为；桌面装配已注入 getSession，按 fail-closed 拒绝匿名读。
+      const sidHeader = req.headers['x-session-id'];
+      const sid = Array.isArray(sidHeader) ? sidHeader[0] : sidHeader;
+      const ctx = getSession(sid);
+      requestCtx = ctx;
+      if (!ctx) {
+        log('onboarding', 'auth_rejected', { path: url.pathname, method: req.method, reason: 'no_session' });
+        res.statusCode = 401;
+        res.end(JSON.stringify({ ok: false, error: '需要登录后查看（会话缺失或已过期）' }));
+        return;
+      }
     }
 
     // A29：租户归属随会话写入卡片与审计（请求处理内先设置，避免跨请求串租户）
@@ -263,9 +327,17 @@ export function createServer({
         out = service.revokeBind(decodeURIComponent(parts[1]), revArg);
       } else if (req.method === 'GET' && parts[0] === 'audit') {
         // 批次26-A P0-5：出站前脱敏（probe 失败 reason 可能含本机安装路径）
-        out = { ok: true, audit: sanitizeAuditEntries(service.getAudit()) };
+        // 批次49 P1-10：非管理员只能看到本租户/团队的审计行（历史无租户字段的行仅管理员可见）
+        const auditRows = service.getAudit();
+        const allAudit = !requestCtx || requestCtx.role === 'admin';
+        const rows = auditRows.filter((e) => allAudit
+          || (e.enterprise_id === requestCtx?.enterprise_id && e.team_id === requestCtx?.team_id));
+        out = { ok: true, audit: sanitizeAuditEntries(rows) };
       } else if (req.method === 'GET' && parts[0] === 'agents' && parts.length === 1) {
-        out = { ok: true, cards: [...service.cards.values()].map(sanitizeCard) };
+        const allCards = !requestCtx || requestCtx.role === 'admin';
+        const cards = [...service.cards.values()].filter((c) => allCards
+          || (c.enterprise_id === requestCtx?.enterprise_id && c.team_id === requestCtx?.team_id));
+        out = { ok: true, cards: cards.map(sanitizeCard) };
       } else {
         res.statusCode = 404;
         res.end(JSON.stringify({ ok: false, error: 'not_found' }));
@@ -279,9 +351,14 @@ export function createServer({
 
     if (out && !out.ok && out.reason === 'version_conflict') res.statusCode = 409;
     else if (out && !out.ok && (out.violations || out.reason)) res.statusCode = 422;
-    persist();
+    if (!readOnlyRequest) persist();
     res.end(JSON.stringify(out));
   });
+
+  // P2-14：本机 JSON 接口的小请求超时上限，防慢速/半开连接长期占槽。
+  server.headersTimeout = 30_000;
+  server.requestTimeout = 60_000;
+  server.keepAliveTimeout = 5_000;
 
   return new Promise((resolve, reject) => {
     server.on('error', (err: NodeJS.ErrnoException) => {

@@ -60,13 +60,13 @@ describe('deriveMemoryStatus 语义派生（批次57 用户确认口径）', () 
 });
 
 describe('MemoryManagementPage 批次57 页签精简', () => {
-  it('六个页签齐全，旧页签（个人/冲突/待重放/L0）不再出现', async () => {
+  it('三个页签齐全（记忆 / 待处理 / 分层），旧状态页签不再占页签位', async () => {
     render(<MemoryManagementPage />);
-    await waitFor(() => expect(screen.getByTestId('mm-tab-all')).toBeInTheDocument());
-    for (const id of ['all', 'active', 'dormant', 'archived', 'deprecated', 'layers']) {
+    await waitFor(() => expect(screen.getByTestId('mm-tab-memory')).toBeInTheDocument());
+    for (const id of ['memory', 'attention', 'layers']) {
       expect(screen.getByTestId(`mm-tab-${id}`)).toBeInTheDocument();
     }
-    for (const id of ['personal', 'conflict', 'review', 'l0']) {
+    for (const id of ['all', 'active', 'dormant', 'archived', 'deprecated', 'personal', 'conflict', 'review', 'l0']) {
       expect(screen.queryByTestId(`mm-tab-${id}`)).toBeNull();
     }
   });
@@ -79,31 +79,34 @@ describe('MemoryManagementPage 批次57 页签精简', () => {
     await storage.putMemory(mem({ mem_id: 'b57_merged', content: '被合并的旧值', merged_into: 'b57_hot' }));
 
     render(<MemoryManagementPage />);
-    await waitFor(() => expect(screen.getByTestId('mm-head-count').textContent).toContain('4 条记忆'));
+    await waitFor(() => expect(screen.getByTestId('mm-head-count').textContent).toContain('4 条'));
     await waitFor(() => {
-      expect(screen.getByTestId('mm-tab-active').textContent).toContain('1');
-      expect(screen.getByTestId('mm-tab-dormant').textContent).toContain('1');
-      expect(screen.getByTestId('mm-tab-archived').textContent).toContain('1');
-      expect(screen.getByTestId('mm-tab-deprecated').textContent).toContain('1');
+      expect(screen.getByTestId('mm-status-active').textContent).toContain('1');
+      expect(screen.getByTestId('mm-status-dormant').textContent).toContain('1');
+      expect(screen.getByTestId('mm-status-archived').textContent).toContain('1');
+      expect(screen.getByTestId('mm-status-deprecated').textContent).toContain('1');
     });
 
-    // 弃用页签：表格只显示被合并的旧值行
-    fireEvent.click(screen.getByTestId('mm-tab-deprecated'));
+    // 弃用胶囊：表格只显示被合并的旧值行
+    fireEvent.click(screen.getByTestId('mm-status-deprecated'));
     await waitFor(() => expect(screen.getByTestId('memory-row-b57_merged')).toBeInTheDocument());
     expect(screen.queryByTestId('memory-row-b57_hot')).toBeNull();
     expect(screen.getByTestId('memory-row-b57_merged').textContent).toContain('被合并的旧值');
 
-    // 休眠页签：只显示 cold 条目
-    fireEvent.click(screen.getByTestId('mm-tab-dormant'));
+    // 休眠胶囊：只显示 cold 条目
+    fireEvent.click(screen.getByTestId('mm-status-dormant'));
     await waitFor(() => expect(screen.getByTestId('memory-row-b57_cold')).toBeInTheDocument());
     expect(screen.queryByTestId('memory-row-b57_merged')).toBeNull();
   });
 
-  it('状态筛选下拉只有四态（蛰伏/陈旧/组合选项已随精简删除）', async () => {
+  it('状态胶囊只有四态（蛰伏/陈旧/组合选项已随精简删除）', async () => {
     render(<MemoryManagementPage />);
-    const select = await waitFor(() => screen.getByLabelText('状态筛选')) as HTMLSelectElement;
-    const values = Array.from(select.options).map((o) => o.value);
-    expect(values).toEqual(['all', 'active', 'dormant', 'archived', 'deprecated']);
+    await waitFor(() => expect(screen.getByTestId('mm-status-all')).toBeInTheDocument());
+    const ids = ['all', 'active', 'dormant', 'archived', 'deprecated'];
+    for (const id of ids) expect(screen.getByTestId(`mm-status-${id}`)).toBeInTheDocument();
+    for (const id of ['hibernating', 'stale', 'combo']) {
+      expect(screen.queryByTestId(`mm-status-${id}`)).toBeNull();
+    }
   });
 });
 

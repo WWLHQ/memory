@@ -1,6 +1,7 @@
 // E2E 测试：日志记录页（REQ-011 / P15）自包含（系统分配端口）
-// 数据真相 = 内核审计账本：空账本 → 无事件流；纯浏览器无登录会话 → L0 授权如实提示需登录（批次9 起）。
-// 批次19：程序运行日志卡从首页迁入本页顶部，纯浏览器如实标注不可用。
+// 数据真相 = 内核审计账本：空账本 → 无事件流；纯浏览器无登录会话 → L0 授权如实提示需登录。
+// 现行结构：4 个页签（0 日志流 / 1 异常 / 2 程序日志 / 3 L0 查阅）；面板 hidden 常驻，断言前先切页签。
+// 程序运行日志卡在「程序日志」页签，纯浏览器如实标注不可用。
 import { test, expect, disconnectBrowser, collectErrors } from './harness.ts';
 import { startStatic, type StaticServer } from './servers.ts';
 
@@ -32,6 +33,12 @@ function contrastRatio(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+/** 切到指定页签（0 日志流 / 1 异常 / 2 程序日志 / 3 L0 查阅） */
+async function logsTab(page: import('playwright-core').Page, i: 0 | 1 | 2 | 3): Promise<void> {
+  await page.locator(`[data-testid="logs-tab-${i}"]`).click();
+  await expect(page.locator(`[data-testid="logs-tab-${i}"]`)).toHaveAttribute('aria-selected', 'true');
+}
+
 test.describe('日志记录页 · 真实账本', () => {
   test('空账本：事件流为空态，无 n/a 告警、无红底错误行', async ({ page }) => {
     const errors = collectErrors(page);
@@ -46,9 +53,10 @@ test.describe('日志记录页 · 真实账本', () => {
     expect(errors).toEqual([]);
   });
 
-  test('程序运行日志卡（批次19 从首页迁入）：纯浏览器如实不可用，不渲染假日志', async ({ page }) => {
+  test('程序运行日志卡：纯浏览器如实不可用，不渲染假日志', async ({ page }) => {
     const errors = collectErrors(page);
     await page.goto(APP);
+    await logsTab(page, 2);
     await expect(page.locator('[data-testid="program-log"]')).toBeVisible();
     await expect(page.locator('#programLogUnavailable')).toContainText('非桌面壳环境');
     await expect(page.locator('#programLog [data-testid="program-log-line"]')).toHaveCount(0);
@@ -57,6 +65,7 @@ test.describe('日志记录页 · 真实账本', () => {
 
   test('L0 授权：未登录 → 不渲染密码输入，如实提示需登录（不伪造解锁）', async ({ page }) => {
     await page.goto(APP);
+    await logsTab(page, 3);
     await expect(page.locator('[data-testid="l0-card"]')).toBeVisible();
     await expect(page.locator('[data-testid="l0-sample"]')).toContainText('[L0 已加密 · 需授权]');
     await expect(page.locator('[data-testid="l0-card"]')).toContainText('未登录（登录后生效）');
@@ -72,6 +81,7 @@ test.describe('日志记录页 · 真实账本', () => {
     await expect(page.locator('[data-testid="log-count"]')).toContainText('命中 0 条');
     await page.locator('[data-testid="lf-abnormal"]').check();
     await expect(page.locator('[data-testid="log-empty"]')).toBeVisible();
+    await logsTab(page, 1);
     // 现行设计：异常聚合卡常驻（有处置页跳转），空账本时各类计数必须为 0，不隐藏也不造假
     await expect(page.locator('[data-testid="error-aggr"]')).toBeVisible();
     await expect(page.locator('[data-testid="error-aggr"] .p0-aggr-item:not(.zero)')).toHaveCount(0);
@@ -80,6 +90,7 @@ test.describe('日志记录页 · 真实账本', () => {
     for (let i = 0; i < await items.count(); i += 1) {
       await expect(items.nth(i)).toContainText('× 0');
     }
+    await logsTab(page, 0);
     await page.locator('[data-testid="lf-kw"]').fill('req_l03');
     await expect(page.locator('tr[data-testid^="log-"]')).toHaveCount(0);
   });
@@ -117,6 +128,7 @@ test.describe('日志记录页 · 真实账本', () => {
       await page.evaluate((m) => localStorage.setItem('memdesk.shell.theme.v1', m), mode);
       await page.reload();
       await expect(page.locator('[data-testid="logs-page"]')).toBeVisible();
+      await logsTab(page, 2);
     };
 
     // 浅色：浅底深字，级别色对浅底达标
@@ -147,6 +159,7 @@ test.describe('日志记录页 · 真实账本', () => {
     await page.emulateMedia({ colorScheme: 'light' });
     await page.reload();
     await expect(page.locator('[data-testid="logs-page"]')).toBeVisible();
+    await logsTab(page, 2);
     expect((await readVars()).theme).toBe('light');
     expect(errors).toEqual([]);
   });

@@ -20,7 +20,7 @@ export function PwdPolicyCard({ policy, history = [], onChange, readOnly = false
 
   return (
     <div className="card" data-testid="pwd-policy">
-      <b>密码策略（4.2）</b>
+      <b>密码策略</b>
       {readOnly && (
         <div className="note" data-testid="pwd-policy-admin-required" style={{ color: 'var(--warn, #b8860b)' }}>
           🔒 需管理员：修改密码策略仅管理员可操作（下方样例校验仍可用）。

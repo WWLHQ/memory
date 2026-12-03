@@ -110,7 +110,7 @@ export function RefineQueueCard() {
       ) : (
         <>
           <div className="note">
-            口径四条（批次39 拍板 + 批次40 梳理）：单条记忆一次<b>最多试 {summary?.max_engines_per_call ?? 3} 个引擎</b>、
+            补炼规则：单条记忆一次<b>最多试 {summary?.max_engines_per_call ?? 3} 个引擎</b>、
             每自然日（UTC+08:00）<b>默认最多补炼 {summary?.cap_rows ?? 500} 行</b>（可在下面「限额 / 不限额」里改，仅管理员）、
             残缺产物 <code>llm_partial</code> <b>不自动重试</b>——要重试请点下面「重试失败行」、
             <b>炼到多深由这条 L1 的料决定</b>（<code>depthCapFor</code>：有效字 ≥30 才炼 L2，≥60 到 L3，≥120 到 L4，≥240 到 L5；L6 索引任何深度都炼）。
@@ -219,7 +219,7 @@ export function RefineQueueCard() {
             所以 <code>coreWrite</code> 仍只落 L0 密文 + 脱敏 L1，深层交给这块后台队列（MCP 写入同理，只落 L0+L1）。
             整轮重炼（含把正文按 L0 原文重新生成）请走安全页的「按 L0 重建 L1–L6」。
             <br />
-            批次40 起「短且没有硬事实」的话在<b>入库那一步</b>就拦（质量门 v3 <code>short_low_signal</code>），不再放进来等精炼时才发现；
+            「短且没有硬事实」的话在<b>入库那一步</b>就拦（质量门 v3 <code>short_low_signal</code>），不再放进来等精炼时才发现；
             放行的短行也按料给深度，炼不到 L5 是正常结果，不是故障。
           </div>
         </>

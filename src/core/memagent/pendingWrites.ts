@@ -33,11 +33,26 @@ export interface PendingWrite extends MemReq, WriteKnobs {
 }
 
 /** 待重放队列的存储端口（内存 / 文件 两种实现） */
+export interface PendingStoreIssue {
+  file: string;
+  /** quarantine = 已改名隔离（原件保留）；unreadable = 读取失败且无法隔离 */
+  action: 'quarantine' | 'unreadable';
+  error: string;
+}
+
 export interface PendingStore {
   enqueue(item: PendingWrite): Promise<void>;
   list(): Promise<PendingWrite[]>;
   remove(id: string): Promise<void>;
   count(): Promise<number>;
+  /** P2-19：最近一次 list() 遇到并隔离的损坏条目；不静默吞掉。 */
+  issues?(): PendingStoreIssue[];
+}
+
+/** pending 内容静态加密端口；实现见 pendingCrypto.ts（文件实现必须注入，绝不回退明文） */
+export interface PendingCodec {
+  seal(plain: string): Promise<string>;
+  open(sealed: string): Promise<string>;
 }
 
 /** 内存实现（单元测试 / 无持久化要求的场景；默认兜底） */

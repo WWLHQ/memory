@@ -26,7 +26,6 @@ export function RecentRecallsCard({ phase, rows, today, error, onRefresh, onOpen
   return (
     <section className="ret-card ret-recent" data-testid="recent-recalls">
       <div className="ret-recent-hd">
-        <span className="ret-recent-eyebrow">RECENT RECALLS</span>
         <h3>最近召回</h3>
         <span className="ret-recent-sum" data-testid="recent-today">
           {phase === 'ready'
@@ -42,9 +41,9 @@ export function RecentRecallsCard({ phase, rows, today, error, onRefresh, onOpen
 
       <div className="ret-recent-head">
         <span>时间</span>
-        <span>query 摘要</span>
+        <span>查询摘要</span>
         <span className="num">命中</span>
-        <span className="num">注入 t</span>
+        <span className="num">注入量</span>
       </div>
 
       {phase === 'loading' && <div className="ret-recent-empty">读取账本召回记录…</div>}

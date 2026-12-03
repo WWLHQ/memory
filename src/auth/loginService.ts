@@ -14,8 +14,33 @@ export const LOCK_WINDOW_MS = 15 * 60 * 1000;
 
 /** 内置管理员（批次7）：固定账号名；初始密码仅在首次播种时使用，登录后可在安全页修改 */
 export const ADMIN_ACCOUNT = 'admin';
-/** 内置管理员初始密码（阶段1 安全前置）：环境变量 ADMIN_SEED_PASSWORD 优先，缺省回退出厂默认值（仅首次播种使用）。生产部署应覆盖 */
-export const DEFAULT_ADMIN_PASSWORD = process.env.ADMIN_SEED_PASSWORD || 'Admin@123456';
+
+/** P3-6：登录账号长度/字符集上限——审计日志不得照抄任意超长或带控制字符的输入。 */
+export const MAX_LOGIN_ACCOUNT_CHARS = 128;
+const LOGIN_ACCOUNT_RE = /^[\p{L}\p{N}_][\p{L}\p{N}_.@+-]*$/u;
+
+/** 允许登录的账号形态：字母/数字/汉字开头，后续只允许 . _ @ + -；长度 ≤128。 */
+export function isAllowedLoginAccount(account: string): boolean {
+  return typeof account === 'string'
+    && account.length > 0
+    && account.length <= MAX_LOGIN_ACCOUNT_CHARS
+    && LOGIN_ACCOUNT_RE.test(account);
+}
+
+/** 审计里再兜一层：即便内部调用绕过 login() 校验，也不把原始恶意字符写进日志。 */
+function auditAccount(account: string): string {
+  if (isAllowedLoginAccount(account)) return account;
+  const collapsed = String(account ?? '').slice(0, 32).replace(/[^\p{L}\p{N}_.@+-]/gu, '?');
+  return `${collapsed || '[invalid]'}…(${String(account ?? '').length})`;
+}
+/**
+ * P1-6：不再内置任何固定口令。仅当部署方显式设置 ADMIN_SEED_PASSWORD 时才使用；
+ * 未设置时由 home server 生成一次性随机口令并写入 0600 文件，绝不回退到公开默认值。
+ */
+export const DEFAULT_ADMIN_PASSWORD = process.env.ADMIN_SEED_PASSWORD?.trim() ?? '';
+
+/** P1-7：不存在账号也做一次等价 scrypt 校验，抹平“账号不存在”与“密码错误”的时序差。 */
+const DUMMY_PASSWORD_HASH = hashPassword('__memagent_no_such_account__');
 
 /** 内存用户记录：team_id / enterprise_id / perspective / role 均为管理员分配，用户只读 */
 interface AccountRecord {
@@ -127,6 +152,9 @@ export function isDefaultAdminPasswordInUse(): boolean {
  * 绝不覆盖已有 admin 的密码；返回 created/upgraded 便于审计与日志。
  */
 export function seedAdminAccount(password: string = DEFAULT_ADMIN_PASSWORD): { account: string; created: boolean; upgraded: boolean } {
+  if (typeof password !== 'string' || !password.trim()) {
+    throw new Error('管理员初始口令为空：请设置 ADMIN_SEED_PASSWORD 或由首次启动生成一次性口令');
+  }
   const existing = accounts.get(ADMIN_ACCOUNT);
   if (existing) {
     if (existing.role === 'admin') return { account: ADMIN_ACCOUNT, created: false, upgraded: false };
@@ -182,6 +210,16 @@ export function assignAccountTeam(target: string, teamId: string): { ok: true } 
   const team = teamId.trim();
   if (!team) return { ok: false, error: '团队 ID 不能为空' };
   rec.team_id = team;
+  return { ok: true };
+}
+
+/** 分配企业（管理员接口调用；企业边界与团队一样只读给用户） */
+export function assignAccountEnterprise(target: string, enterpriseId: string): { ok: true } | { ok: false; error: string } {
+  const rec = accounts.get(target);
+  if (!rec) return { ok: false, error: '账号不存在' };
+  const enterprise = enterpriseId.trim();
+  if (!enterprise) return { ok: false, error: '企业 ID 不能为空' };
+  rec.enterprise_id = enterprise;
   return { ok: true };
 }
 
@@ -244,7 +282,7 @@ export function importLockSnapshot(snap: Record<string, LockState>): void {
 }
 
 function audit(action: 'login' | 'login_fail', form: LoginForm['form'], account: string): LoginAudit {
-  return { action, form, account, at: Date.now() };
+  return { action, form, account: auditAccount(account), at: Date.now() };
 }
 
 /**
@@ -261,8 +299,16 @@ export function login(input: LoginForm): LoginResult {
     return { ok: false, reason: 'empty', audit: audit('login_fail', input.form, account) };
   }
 
+  // P3-6：非法长度/字符集按「账号不存在」处理，仍跑等价 scrypt；审计只落清洗后的账号。
+  if (!isAllowedLoginAccount(account)) {
+    verifyPassword(input.password, DUMMY_PASSWORD_HASH);
+    return { ok: false, reason: 'no_account', audit: audit('login_fail', input.form, account) };
+  }
+
   const rec = accounts.get(account);
   if (!rec) {
+    // P1-7：即使账号不存在也跑一次真实 scrypt，避免 no_account 明显快于 wrong。
+    verifyPassword(input.password, DUMMY_PASSWORD_HASH);
     return { ok: false, reason: 'no_account', audit: audit('login_fail', input.form, account) };
   }
 

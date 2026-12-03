@@ -1,4 +1,4 @@
-// 页面级集成测试（对应旧 browser.test.js 的护栏作用 + §8 场景点击级验证）
+﻿// 页面级集成测试（对应旧 browser.test.js 的护栏作用 + §8 场景点击级验证）
 // 接真口径：卡片/发现行来自接入页真实持久化名单（agentOnboardState），租户来自内核登录身份（bindTenant），
 // 一键接入以宿主真扫结果为唯一真相（mock 主进程扫描，不走伪造回退）。无任何演示种子卡片。
 // ⚠ 选择器与文案严格对齐 design/ui/Agent接入页_原型.html。
@@ -124,6 +124,19 @@ describe('AgentOnboardPage', () => {
     expect(document.querySelector('[data-testid="manual-detect"]')).not.toBeNull();
   });
 
+  it('P3-8：本机会话采集说明明示读取范围、频率与关闭方式', () => {
+    seedOnboard();
+    render(<AgentOnboardPage />);
+    const card = screen.getByTestId('agent-log-collection-privacy');
+    expect(card.textContent).toContain('读取范围');
+    expect(card.textContent).toContain('不读浏览器历史');
+    expect(card.textContent).toContain('每 5 分钟');
+    expect(card.textContent).toContain('如何关闭');
+    expect(card.textContent).toContain('没有单独的采集总开关');
+    expect(card.textContent).toContain('自动跳过');
+    expect(card.textContent).toContain('团队同步');
+  });
+
   it('登录自动接入在其他 iframe 完成 → storage 事件即时恢复徽章/发现行/卡片', async () => {
     mockAgentBackend(() => ({ ok: true }));
     render(<AgentOnboardPage />);
@@ -169,7 +182,7 @@ describe('AgentOnboardPage', () => {
     await userEvent.click(card.querySelector('input[data-chan="api"]') as HTMLInputElement);
 
     await waitFor(() => {
-      expect(card.querySelector('[data-err]')?.textContent).toContain('R4');
+      expect(card.querySelector('[data-err]')?.textContent).toContain('双通道');
     });
     expect(save.disabled).toBe(true);
 
@@ -187,7 +200,7 @@ describe('AgentOnboardPage', () => {
     await userEvent.click(card.querySelector('input[data-iso="projShare"]') as HTMLInputElement);
     await userEvent.click(card.querySelector('[data-act="save"]') as HTMLButtonElement);
     await waitFor(() => {
-      expect(screen.getByText(/R2：记忆读写须带 project_id/)).toBeInTheDocument();
+      expect(screen.getByText(/记忆读写须带项目 ID/)).toBeInTheDocument();
     });
   });
 
@@ -217,7 +230,7 @@ describe('AgentOnboardPage', () => {
     await waitFor(() => expect(card.textContent).toContain('CONNECTED'));
 
     await userEvent.click(card.querySelector('[data-act="rotate"]') as HTMLButtonElement);
-    await waitFor(() => expect(screen.getByText(/已轮换，旧 Key 24h 内有效/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/已轮换，旧 Key 24 小时内仍有效/)).toBeInTheDocument());
   });
 
   it('Phase C 验收：断开 Agent 后测通 → 卡片不得出现 CONNECTED（降级 + 真实原因）', async () => {
@@ -254,7 +267,7 @@ describe('AgentOnboardPage', () => {
 
     await userEvent.click(card.querySelector('[data-act="rotate"]') as HTMLButtonElement);
     await waitFor(() => expect(screen.getByText(/轮换失败：deepseek harness —— no-card/)).toBeInTheDocument());
-    expect(screen.queryByText(/已轮换，旧 Key 24h 内有效/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/已轮换，旧 Key 24 小时内仍有效/)).not.toBeInTheDocument();
   });
 
   it('一键接入（宿主真扫）：四段跑完 → 完成文案 + 真实扫描结果建卡', async () => {
@@ -317,14 +330,14 @@ describe('AgentOnboardPage', () => {
     // 未测试 → 如实显示「尚未测试」，不伪造 request_id，点击不跳转
     expect(card.querySelector('[data-rid]')?.textContent).toBe('尚未测试 · 点「测试接入」');
     await userEvent.click(card.querySelector('[data-rid]') as HTMLElement);
-    expect(screen.queryByText(/定位 deepseek harness 的 request_id 链路/)).toBeNull();
+    expect(screen.queryByText(/定位 deepseek harness 的请求链路/)).toBeNull();
 
     // 真实拨测拿到后端回执后，rid 才可点
     await userEvent.click(card.querySelector('[data-act="test"]') as HTMLButtonElement);
     await waitFor(() => expect(card.querySelector('[data-rid]')?.textContent).toBe('req_page_1'));
     await userEvent.click(card.querySelector('[data-rid]') as HTMLElement);
     await waitFor(() => {
-      expect(screen.getByText(/定位 deepseek harness 的 request_id 链路/)).toBeInTheDocument();
+      expect(screen.getByText(/定位 deepseek harness 的请求链路/)).toBeInTheDocument();
     });
   });
 
@@ -581,6 +594,6 @@ describe('AgentOnboardPage', () => {
       expect(card.textContent).toContain('熔断原因'); // OPEN → 第 4 行为熔断原因
     });
     expect((card.querySelector('[data-act="test"]') as HTMLButtonElement).disabled).toBe(true);
-    expect(card.textContent).toContain('主通道 Webhook 熔断 OPEN');
+    expect(card.textContent).toContain('主通道 Webhook 熔断');
   });
 });

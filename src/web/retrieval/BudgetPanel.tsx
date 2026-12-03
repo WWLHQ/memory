@@ -50,7 +50,7 @@ export function TokenBudgetCard({ data, sourceNote, onOpenSource }: BudgetProps)
       )}
 
       <div className="ret-budget-row">
-        <span className="ret-budget-k">payload</span>
+        <span className="ret-budget-k">实际注入</span>
         <span className="mono">{used} / {cap}</span>
       </div>
 
@@ -58,7 +58,7 @@ export function TokenBudgetCard({ data, sourceNote, onOpenSource }: BudgetProps)
         <b>{pct}</b><span>%</span>
       </div>
 
-      <div className="ret-budget-track" title={`payload 占硬上限 ${cap}t`}>
+      <div className="ret-budget-track" title={`实际注入占硬上限 ${cap}t`}>
         <i className={`ret-budget-fill ${zone}`} style={{ width: `${pct}%` }} data-testid="budget-bar" />
       </div>
 

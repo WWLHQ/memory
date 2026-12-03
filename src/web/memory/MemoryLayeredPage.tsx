@@ -1,4 +1,4 @@
-// 记忆层级管理页（REQ-006 / P8 · 19.11）
+﻿// 记忆层级管理页（REQ-006 / P8 · 19.11）
 // 展示 L0-L6 全部七层；L0 走连续会话（§4.4.3）：管理员=管理密码，被授权账号=grant_id + 一次性密码，
 // 5 分钟无操作自动上锁（页面倒计时 + 60s 心跳，主进程空闲回收兜底）。
 // 数据来源：真实账本（coreListMemories + coreBrowse），无种子兜底。
@@ -23,6 +23,8 @@ import { filterLayerPaged, initialLayerSource, LAYER_DEFAULT_FILTER } from './la
 import type { LayerFilterState } from './layerFilter.ts';
 import { useHostTheme } from '../shared/hostTheme.ts';
 import './layeredPage.css';
+import '../shared/p7Layer.css';
+import '../shared/p7Compat.css';
 
 export type LayerId = 'L6' | 'L5' | 'L4' | 'L3' | 'L2' | 'L1' | 'L0';
 // 层色板（批次 E）：与首页层级刻度 STRATA_LAYERS（shell/strataScale.ts）同源——
@@ -85,6 +87,7 @@ export function MemoryLayeredPage({ load = coreListMemories }: { load?: () => Pr
   const [loc, setLoc] = useState<{ kind: string; path?: string; source: string } | null>(null);
   /** 层内容重读触发器（异常层处理里的「重试读取」真实重跑 coreBrowse，不是只刷新 UI） */
   const [browseTick, setBrowseTick] = useState(0);
+  const [tab, setTab] = useState<'overview' | 'browse' | 'l0' | 'rules'>('overview');
   // all / collected / manual / webhook / mcp（全局来源快捷过滤）；D4 深链 ?source= 在此生效
   const [filterSource, setFilterSource] = useState<string>(() => initialLayerSource(location.search));
 
@@ -324,10 +327,12 @@ export function MemoryLayeredPage({ load = coreListMemories }: { load?: () => Pr
     const p = (n: number) => String(n).padStart(2, '0');
     return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
   }
-  const l1Filled = layerFilled('L1');
-  const derivedFilled = shownLayers.filter((i) => i !== 'L1').reduce((n, i) => n + layerFilled(i), 0);
   const missingLayer = memories.filter((m) => !m.layer).length;
   const lockedMemories = memories.filter((m) => m.locked).length;
+  const genMissing = memories.filter((m) => !m.layers_generated_at).length;
+  const ladderLayers: string[] = [...shownLayers, 'L0'];
+  const topLayer = ladderLayers.map((id) => ({ id, n: layerFilled(id as LayerId) })).sort((a, b) => b.n - a.n)[0] ?? { id: 'L1', n: 0 };
+  const lowLayer = ladderLayers.map((id) => ({ id, n: layerFilled(id as LayerId) })).sort((a, b) => a.n - b.n)[0] ?? { id: 'L1', n: 0 };
   const flowMax = Math.max(memories.length, 1);
   function jumpTo(id: LayerId): void {
     const el = document.getElementById(`layer-block-${id}`);
@@ -407,69 +412,79 @@ export function MemoryLayeredPage({ load = coreListMemories }: { load?: () => Pr
   );
 
   return (
-    <div className="p0-page layered-page" data-testid="layered-memory-page">
-      <div className="af-head" data-testid="layered-head">
-        <h1>层级管理</h1>
-        <span className="sub">L1–L6 精炼分层 · L0 原始层需授权 · 数据真相 = 本机账本（coreListMemories + coreBrowse）</span>
-        <span className="right">
-          <span className="p0-tag info">{memories.length} 条记忆</span>
-          <span className="p0-tag">{l0Unlocked ? 'L0 已解锁' : 'L0 已锁定'}</span>
-          {!l0Unlocked && (
-            <button
-              type="button"
-              className="btn"
-              data-testid="layered-goto-l0"
-              onClick={() => document.getElementById('l0bar')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
-            >
-              去授权 L0
-            </button>
-          )}
-        </span>
-      </div>
-
-      {/* ── 摘要读数条：回答「现在分层里有多少东西、缺哪层」 ── */}
-      <section className="af-panel" data-testid="layered-summary">
-        <div className="af-ph"><h3>分层摘要</h3><span className="hint">账本快照 · 非示例数据</span></div>
-        <div className="af-pb">
-          <div className="af-g4">
-            <div className="af-stat">
-              <div className="k">记忆总数 <span>ledger</span></div>
-              <div className="v">{memories.length}</div>
-              <div className="d mut">来源过滤后 {visibleMemories.length} 条</div>
-            </div>
-            <div className="af-stat">
-              <div className="k">L1 已生成 <span>coreBrowse</span></div>
-              <div className="v">{l1Filled}<em>/{memories.length}</em></div>
-              <div className="d mut">唯一可进 prompt 的原始形态</div>
-            </div>
-            <div className="af-stat">
-              <div className="k">L2–L6 已生成 <span>coreBrowse</span></div>
-              <div className="v">{derivedFilled}</div>
-              <div className={derivedFilled > 0 ? 'd' : 'd mut'}>
-                {derivedFilled > 0 ? '上层派生内容合计（同一条可多层级计）' : '尚无派生内容：未接 LLM 时不生成占位文本'}
-              </div>
-            </div>
-            <div className="af-stat">
-              <div className="k">L0 原始层 <span>加密</span></div>
-              <div className="v">{l0Unlocked ? layerFilled('L0') : '未授权'}</div>
-              <div className={l0Unlocked ? 'd' : 'd mut'}>{l0Unlocked ? '本次连续会话已解锁' : '需管理密码 / grant_id + 一次性密码'}</div>
+    <div className="p7-page layer7-page" data-testid="layered-memory-page">
+      <div className="page layered-page">
+        <div className="page-head" data-testid="layered-head">
+          <div>
+            <h1>层级管理</h1>
+            <div className="page-sub">
+              <span className="live" />已装载 <b>{memories.length}</b> 条
+              <span className="sep" />L0–L6 七层
+              <span className="sep" />每页 <b>{layerFilters.L1.pageSize}</b> 条
             </div>
           </div>
-          <div className={layerError ? 'af-note bad' : 'af-note'} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span>
-              {layerError
-                ? layerError
-                : '层内容读取自 coreBrowse；账本只有记忆 updated_at，没有逐层写入时间，因此「最近写入」取含该层内容的记忆最后更新时间。'}
-            </span>
-            {layerError && (
-              <button type="button" className="btn" data-testid="layered-retry-browse" onClick={() => setBrowseTick((t) => t + 1)}>重试读取</button>
-            )}
+          <div className="ph-actions">
+            <span className="badge">{l0Unlocked ? 'L0 已解锁' : 'L0 已锁定'}</span>
+            {!l0Unlocked && <button type="button" className="btn ghost sm" data-testid="layered-goto-l0" onClick={() => setTab('l0')}>去授权 L0</button>}
+            <button type="button" className="btn primary sm" onClick={() => setTab('browse')}>查阅</button>
           </div>
         </div>
+
+        <div className="tabs" role="tablist">
+          {([['overview', '概览'], ['browse', '分层查阅'], ['l0', 'L0 原始层'], ['rules', '规则']] as const).map(([id, label]) => (
+            <button key={id} type="button" role="tab" className={`tab${tab === id ? ' active' : ''}`} aria-selected={tab === id} data-testid={`layered-tab-${id}`} onClick={() => setTab(id)}>
+              {label}{id === 'l0' ? <span className="num">{l0Unlocked ? '开' : '锁'}</span> : null}
+            </button>
+          ))}
+        </div>
+
+      {/* ── 概览：设计稿四读数 + 层阶梯 + 层健康 / 门禁 ── */}
+      <section className="panel show" data-testid="layered-summary" hidden={tab !== 'overview'}>
+        <div className="stats">
+          <div className="stat"><h3>记忆总数</h3><div className="big">{memories.length}<span className="u">条</span></div><div className="foot">锁定 {lockedMemories} 条</div></div>
+          <div className="stat"><h3>层填充</h3><div className="big">{LAYERS.filter((l) => l.id !== 'L0').reduce((s, l) => s + layerFilled(l.id), 0)}<span className="u">处</span></div><div className="foot">L1–L6 非空内容</div></div>
+          <div className="stat"><h3>最厚层</h3><div className="big ink">{topLayer.id}<span className="u">{topLayer.n} 条</span></div><div className="foot">已填充 / 全 {memories.length} 条</div></div>
+          <div className="stat"><h3>层生成未记录</h3><div className="big warn">{genMissing}<span className="u">条</span></div><div className="foot">显示未记录，不补数</div></div>
+        </div>
+        <div className="cols-2">
+          <div className="card">
+            <div className="card-hd"><h2>层阶梯</h2><span className="count">L6 → L0</span><div className="right"><span className="mini">已填充 / 自身 / 阈值</span></div></div>
+            <div className="ladder-row head"><span>层</span><span>占比</span><span className="num">已填充</span><span className="num">自身</span><span className="num">阈值</span><span /></div>
+            {(ladderLayers).map((id) => {
+              const L = LAYERS.find((x) => x.id === id);
+              if (!L) return null;
+              const filled = layerFilled(id as LayerId);
+              const pct = memories.length ? Math.round((filled / memories.length) * 100) : 0;
+              return (
+                <div className="ladder-row" key={id} data-layer={id}>
+                  <span className="ly" data-layer={id}><span className="sq" /><span className="id">{id}</span><span className="nm">{L.name}</span></span>
+                  <span className="lbar"><i style={{ width: `${pct}%` }} /></span>
+                  <span className="num">{filled}</span><span className="num dim">{layerOwn(id as LayerId)}</span><span className="num">{L.thr ?? '不适用'}</span>
+                  <span className="go"><button className="link" type="button" onClick={() => { setTab('browse'); jumpTo(id as LayerId); }}>查看</button></span>
+                </div>
+              );
+            })}
+            <div className="thr-note"><span className="badge info">已填充 = 有内容</span><span className="badge">自身 = 最深归属</span></div>
+          </div>
+          <div className="col">
+            <div className="card"><div className="card-hd"><h2>层健康</h2><div className="right">实时</div></div>
+              <div className="kv-row"><span className="k">填充最多</span><span className="v">{topLayer.id} · {topLayer.n} 条</span></div>
+              <div className="kv-row"><span className="k">填充最少</span><span className="v">{lowLayer.id} · {lowLayer.n} 条</span></div>
+              <div className="kv-row"><span className="k">层级归属缺失</span><span className="v mut">{missingLayer} 条</span></div>
+              <div className="kv-row"><span className="k">锁定记录</span><span className="v">{lockedMemories} 条</span></div>
+              <div className="kv-row"><span className="k">层生成未记录</span><span className="v mut">{genMissing} 条</span></div>
+            </div>
+            <div className="card"><div className="card-hd"><h2>门禁</h2></div>
+              <div className="mini-pipe"><div className="mp"><label>L1 质量门</label><b>0.70</b><small>低于即拦</small></div><div className="mp"><label>派生层</label><b>6</b><small>L1 → L6</small></div><div className="mp"><label>L0 密文</label><b>{layerFilled('L0')}</b><small>不参与检索</small></div></div>
+              <div className="kv-row" style={{ marginTop: 4 }}><span className="k">L0 查阅</span><span className="v"><span className={`badge ${l0Unlocked ? 'ok' : 'bad'}`}>{l0Unlocked ? '已解锁' : '锁定'}</span></span></div>
+            </div>
+          </div>
+        </div>
+        {layerError && <div className="card" data-testid="layer-load-error" style={{ marginTop: 12 }}><div className="card-bd mini">⚠ {layerError} <button className="link" type="button" onClick={() => setBrowseTick((t) => t + 1)}>重试读取</button></div></div>}
       </section>
 
       {/* ── 三列网格：L6→L1 每层一张语义卡（定义 / 条数 / 规则 / 可执行的定位动作） ── */}
-      <div className="af-g3" data-testid="layered-layer-grid">
+      <div className="af-g3" data-testid="layered-layer-grid" hidden={tab !== 'browse'}>
         {LAYERS.filter((l) => l.id !== 'L0').map((L) => {
           const filled = layerFilled(L.id);
           const own = layerOwn(L.id);
@@ -502,7 +517,7 @@ export function MemoryLayeredPage({ load = coreListMemories }: { load?: () => Pr
       </div>
 
       {/* ── 层间流动（整行；异常层处理卡已按用户要求移除，读取失败/重试内联在摘要里） ── */}
-      <section className="af-panel" data-testid="layered-flow">
+      <section className="af-panel" data-testid="layered-flow" hidden={tab !== 'browse'}>
           <div className="af-ph"><h3>层间流动 · L1 → L6</h3><span className="hint">各层有内容的记忆条数 / 总数 {memories.length}</span></div>
           <div className="af-pb">
             <div className="layer-flow">
@@ -545,7 +560,7 @@ export function MemoryLayeredPage({ load = coreListMemories }: { load?: () => Pr
       )}
       {phase === 'ok' && (
         <>
-          <section className="af-panel" data-testid="layered-workbench">
+          <section className="af-panel" data-testid="layered-workbench" hidden={tab !== 'browse'}>
             <div className="af-ph">
               <h3>分层查阅与编辑</h3>
               <span className="hint">点条目在右侧阅读/编辑 · 保存 = 真写内核账本 + memory_op 审计</span>
@@ -570,7 +585,6 @@ export function MemoryLayeredPage({ load = coreListMemories }: { load?: () => Pr
                     → 去写入页产生真实记忆
                   </button>
                 </div>
-                {l0Bar}
               </div>
               <div className="detail" data-testid="detail">
                 <div className="empty-detail">← 写入记忆后，点左侧任意层中的条目，在此打开阅读与编辑该层内容。</div>
@@ -696,7 +710,6 @@ export function MemoryLayeredPage({ load = coreListMemories }: { load?: () => Pr
                 </div>
 
                 {/* L0 授权框：紧贴 L1 卡片下方，与层卡片同宽（left-col 宽度）、同距（gap 12px） */}
-                {l0Bar}
               </div>
 
               {/* 右列：详情/编辑（窄窗口由 CSS 转为悬浮抽屉，点选即见） */}
@@ -731,7 +744,9 @@ export function MemoryLayeredPage({ load = coreListMemories }: { load?: () => Pr
             </div>
           </section>
 
-          <section className="af-panel" data-testid="layered-rules">
+          <section className="card" data-testid="layered-l0-panel" hidden={tab !== 'l0'} style={{ marginBottom: 14 }}>{l0Bar}</section>
+
+          <section className="af-panel" data-testid="layered-rules" hidden={tab !== 'rules'}>
             <div className="af-ph"><h3>规则与边界</h3><span className="hint">层语义 · 显示 · 连续查阅 · 编辑</span></div>
             <div className="af-pb layer-rules-grid">
               <div>
@@ -760,6 +775,7 @@ export function MemoryLayeredPage({ load = coreListMemories }: { load?: () => Pr
       )}
 
       {toast.node}
+      </div>
     </div>
   );
 }

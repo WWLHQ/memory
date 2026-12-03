@@ -1,6 +1,6 @@
 // 第一轮个人记忆本机闭环：独立存储 / 内核 API / 审计 / 召回准入。
 // 第二轮跨端同步：sha256 幂等 / vclock / 显式授权上行 / 失败 stage+code / owner 口径。
-import { mkdtempSync, readFileSync, existsSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, existsSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -47,6 +47,27 @@ afterEach(() => {
 });
 
 describe('个人记忆存储：独立落盘 + 墓碑', () => {
+  it('FilePersonalStore 文件损坏 → fail-closed 报错且不覆盖原文件（不把损坏当空库）', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pm-corrupt-'));
+    const file = join(dir, 'personal-memory.db.json');
+    try {
+      const raw = '{ not-json';
+      writeFileSync(file, raw, 'utf8');
+      const s = new FilePersonalStore(file);
+      await expect(s.list('u1')).rejects.toThrow(/E_PERSONAL_STORE_CORRUPT/);
+      await expect(s.put({
+        id: 'pm_x', owner: 'u1', content: '不应写入', source: 'quick_note', source_agent: null,
+        delivered_at: Date.now(), confirmed_at: null, state: 'pending', rejected_at: null,
+        layer: 'L1', content_hash: personalContentHash('不应写入'), version: 1, deleted: false, deleted_at: null,
+      } as never)).rejects.toThrow(/E_PERSONAL_STORE_CORRUPT/);
+      expect(readFileSync(file, 'utf8')).toBe(raw);
+      const backups = readdirSync(dir).filter((n) => n.includes('.corrupt-'));
+      expect(backups.length).toBeGreaterThan(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('FilePersonalStore 写独立文件，重启后读回；删除只写墓碑、记录仍在文件里', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'pm-store-'));
     const file = join(dir, 'personal-memory.db.json');

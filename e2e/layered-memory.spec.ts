@@ -24,12 +24,14 @@ test.describe('记忆层级管理页', () => {
     const errors = collectErrors(page);
     await page.goto(APP);
     await page.waitForLoadState('networkidle');
+    await page.locator('[data-testid="layered-tab-browse"]').click();
     await expect(page.locator('[data-testid="layered-memory-page"]')).toBeVisible();
     // 无种子数据 → 空态文案出现
     await expect(page.locator('[data-testid="memory-empty"]')).toBeVisible();
     // 跳转写入页按钮存在
     await expect(page.locator('[data-testid="goto-write"]')).toBeVisible();
-    // L0 授权框始终可见（即使空账本）
+    // L0 授权框在独立「L0 原始层」页签内（概览不展开敏感授权）
+    await page.locator('[data-testid="layered-tab-l0"]').click();
     await expect(page.locator('[data-testid="l0-bar"]')).toBeVisible();
     // L0 内容卡不存在（不是隐藏，是不渲染）
     await expect(page.locator('.layer[data-layer="L0"]')).toHaveCount(0);
@@ -38,7 +40,8 @@ test.describe('记忆层级管理页', () => {
 
   test('未登录：L0 授权框只读提示，不渲染密码/grant 输入（不伪造身份）', async ({ page }) => {
     await page.goto(APP);
-    // L0 授权框始终可见
+    // L0 授权框在独立页签内，始终可进入
+    await page.locator('[data-testid="layered-tab-l0"]').click();
     await expect(page.locator('[data-testid="l0-bar"]')).toBeVisible();
     await expect(page.locator('[data-testid="l0-bar"]')).toContainText('未登录 · 登录后生效');
     await expect(page.locator('[data-testid="l0-bar"]')).toContainText('已锁定');
@@ -59,9 +62,10 @@ test.describe('记忆层级管理页', () => {
     await expect(sum).toBeVisible();
     await expect(sum).toContainText('记忆总数');
     await expect(sum).toContainText('0');
-    await expect(sum).toContainText('未授权');
+    await expect(sum).toContainText('层填充');
 
-    // L1–L6 六张语义卡（定义/条数/规则/定位动作）
+    // L1–L6 六张语义卡（在「分层查阅」页签）
+    await page.locator('[data-testid="layered-tab-browse"]').click();
     for (const id of ['L1', 'L2', 'L3', 'L4', 'L5', 'L6']) {
       const card = page.locator(`[data-testid="layer-card-${id}"]`);
       await expect(card).toBeVisible();
@@ -84,6 +88,7 @@ test.describe('记忆层级管理页', () => {
 
   test('几何：L1–L6 六张卡同宽同高，每行等高，文字不撑高卡片', async ({ page }) => {
     await page.goto(APP);
+    await page.locator('[data-testid="layered-tab-browse"]').click();
     await expect(page.locator('[data-testid="layer-card-L6"]')).toBeVisible();
     const m = await page.evaluate(() => {
       const ids = ['L1', 'L2', 'L3', 'L4', 'L5', 'L6'];
@@ -116,6 +121,7 @@ test.describe('记忆层级管理页', () => {
 
   test('几何：页面可滚到内容末尾（明细不吸附不裁切）+ 选中行浅色主题可读', async ({ page }) => {
     await page.goto(APP);
+    await page.locator('[data-testid="layered-tab-browse"]').click();
     // 页面滚动容器能到末尾
     const scroll = await page.evaluate(() => {
       const el = document.querySelector('.layered-page') as HTMLElement | null;
@@ -166,6 +172,7 @@ test.describe('记忆层级管理页', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(APP);
     await expect(page.locator('[data-testid="layered-memory-page"]')).toBeVisible();
+    await page.locator('[data-testid="layered-tab-browse"]').click();
     await expect(page.locator('[data-testid="detail"]')).toBeVisible();
     const m = await page.evaluate(() => {
       const cols = document.querySelector('.layered-page .cols') as HTMLElement | null;
@@ -198,6 +205,7 @@ test.describe('记忆层级管理页', () => {
   test('响应式：1000 宽详情改为悬浮抽屉，不被裁切且内容可滚到末尾', async ({ page }) => {
     await page.setViewportSize({ width: 1000, height: 800 });
     await page.goto(APP);
+    await page.locator('[data-testid="layered-tab-browse"]').click();
     await expect(page.locator('[data-testid="detail"]')).toBeVisible();
     // 空账本无选中项：显式加 detail-open 触发真实窄屏抽屉样式（与有选中项时同一规则）
     await page.evaluate(() => document.querySelector('.layered-page .detail')?.classList.add('detail-open'));
@@ -241,6 +249,7 @@ test.describe('记忆层级管理页', () => {
   test('响应式：宽屏 1400 保持右列常驻（详情不悬浮）', async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 900 });
     await page.goto(APP);
+    await page.locator('[data-testid="layered-tab-browse"]').click();
     await expect(page.locator('[data-testid="detail"]')).toBeVisible();
     const m = await page.evaluate(() => {
       const cols = document.querySelector('.layered-page .cols') as HTMLElement | null;

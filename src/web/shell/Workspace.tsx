@@ -1021,15 +1021,15 @@ export function Workspace() {
   const healthDetail = overview ? overview.health.detail : '健康检查未读取';
   const sessionWord = !overview ? '登录未知' : overview.session ? '已登录' : '未登录';
 
-  const openNav = (id: string) => {
+  const openNav = useCallback((id: string) => {
     const target = findNav(id);
     if (target) openView(target);
-  };
+  }, [openView]);
   /** 批次54：L0 等不再占主导航的深链，仍从「记忆库」派生真实标签打开，不伪造独立页面。 */
-  const openMemoryTab = (href: string, label: string) => {
+  const openMemoryTab = useCallback((href: string, label: string) => {
     const base = findNav('memory-bank');
     if (base) openView({ ...base, id: `memory-bank${href}`, href, label });
-  };
+  }, [openView]);
   // ── Ctrl+K 命令面板条目（v5）：原「文件/编辑/视图/工具/帮助」菜单 + Ribbon 全量命令收进面板；
   //    分组顺序见 views.ts PALETTE_GROUPS；无对应能力的命令置灰并写原因，绝不伪造执行结果。
   const paletteItems: PaletteItem[] = useMemo(() => {
@@ -1111,7 +1111,7 @@ export function Workspace() {
       { id: 'about', group: '帮助', label: '关于 MemoryDesk 记忆工作台', icon: 'spark', run: () => setMessage('MemoryDesk 记忆工作台（多Agent记忆助手）。') },
     ];
   }, [navEntries, openView, selectionId, theme, taskOpen, inspCollapsed, navCollapsed, dockOpen,
-    statusVisible, sessionActive, openTabs.length, activeId, closeTab, openNav, setMessage, runShellAction]);
+    statusVisible, sessionActive, openTabs.length, activeId, closeTab, openNav, openMemoryTab, setMessage, runShellAction]);
 
   return (
     <div

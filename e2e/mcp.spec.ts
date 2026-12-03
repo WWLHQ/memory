@@ -27,25 +27,23 @@ test.describe('MCP 接入页', () => {
     expect(errors).toEqual([]);
   });
 
-  test('新增：顶部接入摘要 + 五个场景分组（端口/错误码如实展示）', async ({ page }) => {
+  test('顶部四格摘要 + 客户端/服务端双页签（浏览器模式如实空态）', async ({ page }) => {
     await page.goto(APP);
     const summary = page.locator('[data-testid="mcp-summary"]');
     await expect(summary).toBeVisible();
-    await expect(summary).toContainText('客户端接入');
-    await expect(summary).toContainText('服务端监听');
-    await expect(summary).toContainText('8204');
-    for (const id of ['status', 'server', 'probe', 'clients', 'errors']) {
-      await expect(page.locator(`[data-testid="mcp-group-${id}"]`)).toBeVisible();
-    }
-    // 浏览器模式空态：已接入 0 / 缺令牌 0，不伪造
-    await expect(page.locator('[data-testid="mcp-group-status"]')).toContainText('已接入 0');
-    await expect(page.locator('[data-testid="mcp-group-errors"]')).toContainText('扫描错误');
-    // 跳到真实清单（原面板能力未丢，滚动动作不报错）
-    await page.locator('[data-testid="mcp-jump-table"]').click();
-    await expect(page.locator('[data-testid="mcp-clients"]')).toBeVisible();
+    await expect(summary).toContainText('客户端');
+    await expect(summary).toContainText('已写入配置');
+    await expect(summary).toContainText('待处理');
+    await expect(summary).toContainText('实测失败');
+    await expect(page.locator('[data-testid="mcp-tab-0"]')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('[data-testid="mcp-tab-1"]')).toHaveAttribute('aria-selected', 'false');
+    await page.locator('[data-testid="mcp-tab-1"]').click();
+    await expect(page.locator('[data-testid="mcp-readout"]')).toBeVisible();
+    await expect(page.locator('[data-testid="mcp-readout"]')).toContainText('本机 MCP 服务端');
+    await expect(page.locator('[data-testid="mcp-clients"]')).toBeHidden();
   });
 
-  test('几何：错误码卡与客户端清单卡同列同宽；清单区无空白、空态如实可读', async ({ page }) => {
+  test('几何：页宽 1180 居中；工具栏与客户端面板同左右边界，清单空态可读', async ({ page }) => {
     await page.goto(APP);
     const m = await page.evaluate(() => {
       const r = (sel: string) => {
@@ -56,88 +54,54 @@ test.describe('MCP 接入页', () => {
       };
       const empty = document.querySelector('[data-testid="mcp-empty"]') as HTMLElement | null;
       return {
-        clients: r('[data-testid="mcp-group-clients"]'),
-        errors: r('[data-testid="mcp-group-errors"]'),
+        page: r('[data-testid="mcp-page"] .page'),
+        toolbar: r('.mcp-toolbar'),
+        panel: r('[data-testid="mcp-clients"]'),
         emptyText: empty ? (empty.textContent ?? '').trim() : null,
         emptyRect: empty ? { w: empty.getBoundingClientRect().width } : null,
-        panelRect: r('[data-testid="mcp-clients"]'),
       };
     });
-    expect(m.clients).not.toBeNull();
-    expect(m.errors).not.toBeNull();
-    // 同列同宽 + 同一行
-    expect(Math.abs(m.clients!.w - m.errors!.w)).toBeLessThanOrEqual(1);
-    expect(Math.abs(m.clients!.y - m.errors!.y)).toBeLessThanOrEqual(1);
-    // 浏览器模式：清单区给如实空态（不是空表格/大片空白）
+    expect(m.page).not.toBeNull();
+    expect(m.page!.w).toBeLessThanOrEqual(1180.5);
+    expect(m.toolbar).not.toBeNull();
+    expect(m.panel).not.toBeNull();
+    expect(Math.abs(m.toolbar!.x - m.panel!.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(m.toolbar!.w - m.panel!.w)).toBeLessThanOrEqual(1);
+    expect(m.panel!.y).toBeGreaterThan(m.toolbar!.y);
     expect(m.emptyText).not.toBeNull();
     expect(m.emptyText!.length).toBeGreaterThan(8);
     expect(m.emptyRect!.w).toBeGreaterThan(200);
-    expect(m.panelRect).not.toBeNull();
   });
 
-  test('几何：「详情 · 触发规则」行与「操作说明」卡同宽同左右边距（同一列）', async ({ page }) => {
+  test('服务端页签：左栏状态卡与右栏诊断卡同排、无横向溢出', async ({ page }) => {
     await page.goto(APP);
+    await page.locator('[data-testid="mcp-tab-1"]').click();
     const m = await page.evaluate(() => {
-      const host = document.querySelector('[data-testid="mcp-clients"] .af-pb') as HTMLElement | null;
-      if (!host) return null;
-      const box = document.createElement('div');
-      // 用真实类名搭一组「详情行 + 操作说明卡」，量同一容器下的左右边界
-      box.innerHTML = [
-        '<div class="af-scrollx"><table class="af-table"><tbody>',
-        '<tr class="aob-detail-row"><td><details class="af-det"><summary>详情 · 触发规则</summary><div class="det-b">x</div></details></td></tr>',
-        '</tbody></table></div>',
-        '<details class="af-det" id="op-guide"><summary>操作说明与实测速通口径</summary><div class="det-b">y</div></details>',
-      ].join('');
-      host.appendChild(box);
-      const a = (box.querySelector('.aob-detail-row .af-det') as HTMLElement).getBoundingClientRect();
-      const b = (box.querySelector('#op-guide') as HTMLElement).getBoundingClientRect();
-      box.remove();
-      return { ax: a.x, aw: a.width, bx: b.x, bw: b.width };
-    });
-    expect(m).not.toBeNull();
-    expect(Math.abs(m!.ax - m!.bx)).toBeLessThanOrEqual(1);
-    expect(Math.abs(m!.aw - m!.bw)).toBeLessThanOrEqual(1);
-  });
-
-  test('间距：最后一条「详情 · 触发规则」行与「操作说明」卡间距 = 页内其它卡片间距（不是旧 9px 叠加）', async ({ page }) => {
-    await page.goto(APP);
-    const m = await page.evaluate(() => {
-      const stack = document.querySelector('[data-testid="mcp-clients"] .af-pb') as HTMLElement | null;
-      const guide = document.querySelector('[data-testid="mcp-actions-help"]') as HTMLElement | null;
-      const empty = document.querySelector('[data-testid="mcp-empty"]') as HTMLElement | null;
-      if (!stack || !guide) return null;
-      // 基准：页内现有「卡片 → 操作说明」的真实间距（栈 gap + 折叠卡 margin）
-      const baseline = empty ? guide.getBoundingClientRect().top - empty.getBoundingClientRect().bottom : null;
-      // 模拟桌面模式：客户端表格（末行为展开的「详情 · 触发规则」）紧挨操作说明
-      const scroll = document.createElement('div');
-      scroll.className = 'af-scrollx';
-      scroll.innerHTML = [
-        '<table class="af-table"><thead><tr><th>客户端</th><th>状态</th></tr></thead><tbody>',
-        '<tr><td>Claude Code</td><td>已接入</td></tr>',
-        '<tr class="aob-detail-row"><td colspan="2"><details class="af-det"><summary>详情 · 触发规则</summary><div class="det-b">x</div></details></td></tr>',
-        '</tbody></table>',
-      ].join('');
-      guide.before(scroll);
-      const cs = getComputedStyle(stack);
-      const out = {
-        display: cs.display,
-        rowGap: parseFloat(cs.rowGap || '0'),
-        gap: guide.getBoundingClientRect().top - scroll.getBoundingClientRect().bottom,
-        tdPadBottom: getComputedStyle(scroll.querySelector('.aob-detail-row td') as HTMLElement).paddingBottom,
-        baseline,
+      const layout = document.querySelector('.conn-layout') as HTMLElement | null;
+      const cards = Array.from(document.querySelectorAll('.conn-layout > .stack > .card')) as HTMLElement[];
+      const rects = cards.map((c) => { const b = c.getBoundingClientRect(); return { x: b.x, w: b.width, y: b.y }; });
+      return {
+        docW: document.documentElement.scrollWidth,
+        winW: window.innerWidth,
+        layout: layout ? { display: getComputedStyle(layout).display, cols: getComputedStyle(layout).gridTemplateColumns } : null,
+        rects,
       };
-      scroll.remove();
-      return out;
     });
-    expect(m).not.toBeNull();
-    expect(m!.display).toBe('flex');
-    expect(m!.rowGap).toBe(8);
-    // 不再挂旧 9px 底留白（旧规则 0 0 9px → 合计 23px 大空隙）
-    expect(m!.tdPadBottom).toBe('0px');
-    // 收紧到页内其它卡片同一间距，且不与说明文字挤压
-    expect(m!.baseline).not.toBeNull();
-    expect(m!.gap).toBeGreaterThanOrEqual(6);
-    expect(m!.gap).toBeLessThanOrEqual(m!.baseline! + 1);
-    expect(Math.abs(m!.gap - m!.baseline!)).toBeLessThanOrEqual(1);
+    expect(m.docW).toBeLessThanOrEqual(m.winW + 1);
+    expect(m.layout).not.toBeNull();
+    expect(m.layout!.display).toBe('grid');
+    expect(m.layout!.cols.split(' ').length).toBe(2);
+    expect(m.rects.length).toBeGreaterThanOrEqual(2);
+    expect(Math.abs(m.rects[0].x - m.rects[1].x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(m.rects[0].w - m.rects[1].w)).toBeLessThanOrEqual(1);
+  });
+
+  test('页签切换保持单页滚动：切回客户端页签不丢清单、无重复页头', async ({ page }) => {
+    await page.goto(APP);
+    await page.locator('[data-testid="mcp-tab-1"]').click();
+    await page.locator('[data-testid="mcp-tab-0"]').click();
+    await expect(page.locator('[data-testid="mcp-clients"]')).toBeVisible();
+    await expect(page.locator('[data-testid="mcp-head"]')).toHaveCount(1);
+    await expect(page.locator('[data-testid="mcp-summary"]')).toHaveCount(1);
   });
 });

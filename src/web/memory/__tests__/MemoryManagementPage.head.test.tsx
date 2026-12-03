@@ -51,7 +51,7 @@ describe('MemoryManagementPage v5 页头（批次 B）', () => {
       expect(el.textContent).toContain('记忆库');
       return el;
     });
-    expect(screen.getByTestId('mm-head-count').textContent).toContain('2 条记忆');
+    expect(screen.getByTestId('mm-head-count').textContent).toContain('2 条');
     // 2026-11-22：删掉 tagline，标题下只剩一行真实读数（不再有第二行元信息，也不留空行）
     expect(head.querySelector('.p0-tagline')).toBeNull();
     expect(head.querySelector('.p0-ph-meta')).toBeNull();
@@ -61,12 +61,12 @@ describe('MemoryManagementPage v5 页头（批次 B）', () => {
     }
     expect(truth.textContent).not.toContain('六个视图同源');
     // 右侧主操作：刷新 + 新建记忆
-    expect(screen.getByText('新建记忆')).toBeInTheDocument();
+    expect(screen.getByText(/新建记忆/)).toBeInTheDocument();
   });
 
   it('空账本 → 页头条数如实为 0 条（不伪造）', async () => {
     render(<MemoryManagementPage />);
-    await waitFor(() => expect(screen.getByTestId('mm-head-count').textContent).toContain('0 条记忆'));
+    await waitFor(() => expect(screen.getByTestId('mm-head-count').textContent).toContain('0 条'));
   });
 
   it('表底 pager：数字窗口渲染当前页（.on 高亮）且 ‹ › 可用', async () => {
@@ -75,7 +75,7 @@ describe('MemoryManagementPage v5 页头（批次 B）', () => {
       await storage.putMemory(mem({ mem_id: `mem_v5_p${i}`, content: `v5 分页验证 ${i}` }));
     }
     render(<MemoryManagementPage />);
-    await waitFor(() => expect(screen.getByTestId('mm-head-count').textContent).toContain('3 条记忆'));
+    await waitFor(() => expect(screen.getByTestId('mm-head-count').textContent).toContain('3 条'));
     await waitFor(() => expect(screen.getByTestId('mm-page-1')).toBeInTheDocument());
     expect(screen.getByTestId('mm-page-1').className).toContain('on');
     expect(screen.getByTestId('mm-page-prev')).toBeDisabled();

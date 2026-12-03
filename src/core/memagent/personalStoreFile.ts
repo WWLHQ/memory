@@ -3,7 +3,9 @@
 // - 与 memories.db.json / 审计账本分开，互不波及；
 // - 每次变更整文件原子写（同目录临时文件 + rename），进程内串行化写入；
 // - 单写者（主进程），不做跨进程锁；第二轮同步再做幂等与冲突裁决。
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync,
+} from 'node:fs';
 import { dirname } from 'node:path';
 import type { PersonalEntry, PersonalMemoryStore } from './personalStore.ts';
 import { normalizePersonalEntry } from './personalStore.ts';
@@ -39,24 +41,71 @@ export class FilePersonalStore implements PersonalMemoryStore {
 
   private ensureLoaded(): void {
     if (this.loaded) return;
-    this.loaded = true;
     try {
       const raw = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<FileShape>;
-      for (const e of Array.isArray(raw.entries) ? raw.entries : []) {
-        // 第一轮条目缺 sha256/vclock/同步字段：只补元数据，不改正文与状态（旧值原样可读）
-        if (isEntry(e)) this.entries.set(this.key(e.owner, e.id), normalizePersonalEntry(e));
+      if (!raw || typeof raw !== 'object' || !Array.isArray(raw.entries)) {
+        throw new Error('形状不符：期望 { schema:1, entries:[] }');
       }
-    } catch {
+      const next = new Map<string, PersonalEntry>();
+      for (const e of raw.entries) {
+        if (!isEntry(e)) throw new Error('存在结构非法的条目（缺 id/owner/content/state/version/deleted）');
+        // 第一轮条目缺 sha256/vclock/同步字段：只补元数据，不改正文与状态（旧值原样可读）
+        next.set(this.key(e.owner, e.id), normalizePersonalEntry(e));
+      }
+      this.entries = next;
+      this.loaded = true;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
       // 首次启动 / 文件不存在：空表（不创建文件，等第一次真实写入）
+      if (code === 'ENOENT') {
+        this.loaded = true;
+        return;
+      }
+      // 批次49 P1-5：损坏绝不当空库继续读/写——那会在下一次 put 时用空表覆盖整个文件。
+      // 保留原件 + 复制 .corrupt-<ts> 备份，然后显式报错；由用户移走/修复后重启恢复。
+      let backup: string | null = null;
+      if (existsSync(this.file)) {
+        try {
+          backup = `${this.file}.corrupt-${Date.now()}`;
+          copyFileSync(this.file, backup);
+        } catch {
+          backup = null;
+        }
+      }
+      const reason = String((e as Error)?.message ?? e);
+      throw new Error(`E_PERSONAL_STORE_CORRUPT 个人记忆库损坏（${this.file}）：${reason}${backup ? `；已备份到 ${backup}` : ''}`);
     }
   }
 
+  /** 同步原子写：写 tmp → fsync → rename；断电后旧文件或新文件至少有一个完整版本。 */
   private save(): void {
     mkdirSync(dirname(this.file), { recursive: true });
     const body: FileShape = { schema: 1, entries: [...this.entries.values()] };
     const tmp = `${this.file}.tmp-${process.pid}-${Date.now()}`;
-    writeFileSync(tmp, JSON.stringify(body), 'utf8');
-    renameSync(tmp, this.file);
+    try {
+      writeFileSync(tmp, JSON.stringify(body), { encoding: 'utf8', mode: 0o600 });
+      const fd = openSync(tmp, 'r+');
+      try {
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(tmp, this.file);
+      // 目录 fsync 让 rename 本身也持久化；Windows 不支持打开目录时尽力而为。
+      try {
+        const dirFd = openSync(dirname(this.file), 'r');
+        try {
+          fsyncSync(dirFd);
+        } finally {
+          closeSync(dirFd);
+        }
+      } catch {
+        // 平台不支持目录 fsync：忽略（文件级 fsync 已生效）
+      }
+    } catch (e) {
+      try { unlinkSync(tmp); } catch { /* 临时文件清不掉不覆盖主错误 */ }
+      throw e;
+    }
   }
 
   async list(owner: string, opts: { includeDeleted?: boolean } = {}): Promise<PersonalEntry[]> {

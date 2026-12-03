@@ -5,14 +5,15 @@ import { ROLE_MATRIX } from './defaults.ts';
 import { rotateWarn } from './logic.ts';
 
 export function RoleMatrixCard() {
+  const scopeLabel: Record<string, string> = { enterprise: '企业', team: '团队', private: '个人' };
   return (
     <div className="card" data-testid="role-matrix">
-      <b>角色矩阵（3.2，只读）</b>
+      <b>角色矩阵</b>
       <table className="ltable">
         <thead><tr><th>范围</th><th>可见性</th></tr></thead>
         <tbody>
           {ROLE_MATRIX.map((r) => (
-            <tr key={r.scope}><td>{r.scope}</td><td>{r.visible}</td></tr>
+            <tr key={r.scope}><td>{scopeLabel[r.scope] ?? r.scope}</td><td>{r.visible.replace('（3.2）', '')}</td></tr>
           ))}
         </tbody>
       </table>
@@ -32,7 +33,7 @@ export function MemberTable({ accounts, loading, error }: {
 }) {
   return (
     <div className="card" data-testid="member-table">
-      <b>用户 / 团队（18.2-A，真实账号）</b>
+      <b>用户 / 团队</b>
       {error ? (
         <div className="note" data-testid="member-source-error" style={{ color: 'var(--warn, #b8860b)' }}>
           无法读取账号：{error}
@@ -52,7 +53,7 @@ export function MemberTable({ accounts, loading, error }: {
           ))}
         </tbody>
       </table>
-      <div className="note">后端未提供「共享标记 / 增删成员」接口，故本表只读；角色/团队请在下方管理员账号卡修改。</div>
+      <div className="note">只读；成员角色在「账号与访问」修改。</div>
     </div>
   );
 }
@@ -70,7 +71,7 @@ export function KeyTable({ keys, busy, error, onRotate, onRevoke }: {
 }) {
   return (
     <div className="card" data-testid="key-table">
-      <b>Agent API 密钥（脱敏，与 P10 联动）</b>
+      <b>Agent API 密钥</b>
       {error ? (
         <div className="note" data-testid="key-source-error" style={{ color: 'var(--warn, #b8860b)' }}>
           无法读取密钥：{error}

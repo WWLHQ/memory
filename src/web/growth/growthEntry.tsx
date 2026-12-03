@@ -1,4 +1,4 @@
-// 自我净化与生长页（REQ-009 / P14）入口
+﻿// 自我净化与生长页（REQ-009 / P14）入口
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../shared/actionLog.ts';

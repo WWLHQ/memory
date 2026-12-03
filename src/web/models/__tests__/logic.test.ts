@@ -1,4 +1,4 @@
-// P13 纯逻辑单测：覆盖 R1–R12 红线与 C3/C7/C8/C9/C11/C13 用例
+﻿// P13 纯逻辑单测：覆盖 R1–R12 红线与 C3/C7/C8/C9/C11/C13 用例
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_USAGES } from '../catalog.ts';
 import {
@@ -51,12 +51,12 @@ describe('R2 Key 脱敏', () => {
 describe('用途校验（R1/C3/R4）', () => {
   it('R1：本地/网络全不勾 → 报错', () => {
     const cfg: UsageConfig = { local: false, net: false, endpoint: '', apiKey: '', temperature: 0.3, timeoutSec: 30 };
-    expect(validateUsage('write', cfg).errors.some((e) => e.includes('R1'))).toBe(true);
+    expect(validateUsage('write', cfg).errors.some((e) => e.includes('每个用途'))).toBe(true);
   });
 
   it('C3：勾网络通道必须配端点', () => {
     const cfg: UsageConfig = { local: false, net: true, endpoint: '', apiKey: '', temperature: 0.3, timeoutSec: 30 };
-    expect(validateUsage('write', cfg).errors.some((e) => e.includes('C3'))).toBe(true);
+    expect(validateUsage('write', cfg).errors.some((e) => e.includes('端点'))).toBe(true);
     const ok = { ...cfg, endpoint: 'https://api.example.com/v1' };
     expect(validateUsage('write', ok).errors).toEqual([]);
   });
@@ -134,7 +134,7 @@ describe('auto 择优（C7/C8/C13）', () => {
     const only = [src({ agent: 'test-agent', quota: 500, used: 500 })];
     const r = autoPick(only, 0.02, NOW);
     expect(r.source).toBeNull();
-    expect(r.reason).toContain('R12');
+    expect(r.reason).toContain('回退本地');
   });
 
   it('C13：price_cap=0 时超限演示源之外无免费 → 回退本地（付费被禁）', () => {
@@ -155,7 +155,7 @@ describe('auto 择优（C7/C8/C13）', () => {
 describe('manual 择优（C9/C11/R7）', () => {
   it('C9/R7：勾选含 paid / 超 cap 源 → 拒绝', () => {
     const bad = [src({ agent: 'x-agent', tier: 'cheap', price: 0.03 })];
-    expect(manualPick(bad, 0.01, NOW).reason).toContain('R7 拒绝');
+    expect(manualPick(bad, 0.01, NOW).reason).toContain('拒绝勾选源');
     const paid = [src({ agent: 'p', tier: 'paid', price: 0.5 })];
     expect(manualPick(paid, 10, NOW).source).toBeNull();
   });
@@ -163,7 +163,7 @@ describe('manual 择优（C9/C11/R7）', () => {
   it('C11：勾选源全耗尽 → 回退本地，不转其他', () => {
     const r = manualPick([src({ agent: 'a', quota: 100, used: 100 })], 0.01, NOW);
     expect(r.source).toBeNull();
-    expect(r.reason).toContain('C11');
+    expect(r.reason).toContain('不转未勾选源');
   });
 
   it('勾选源可用 → 用第一个可用者', () => {

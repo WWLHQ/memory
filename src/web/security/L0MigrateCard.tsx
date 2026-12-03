@@ -61,7 +61,7 @@ export function L0MigrateCard({ enabled }: { enabled: boolean }) {
 
   return (
     <div className="card" data-testid="l0-migrate-card">
-      <div className="section-title">L0 旧数据迁移（§4.4.6：把行上的明文 / 遗留 v1 信封换成正宗 v2 封法）</div>
+      <div className="section-title">L0 旧数据迁移</div>
       {!enabled ? (
         <div className="note" data-testid="l0-migrate-need-admin">需管理员账号：重加密与迁移前备份都是管理员动作。</div>
       ) : (
@@ -115,9 +115,7 @@ export function L0MigrateCard({ enabled }: { enabled: boolean }) {
           )}
           {err && <div className="note" data-testid="l0-migrate-error" style={{ color: 'var(--err)' }}>{err}</div>}
           <div className="note">
-            与「L0 存量拆分迁移」的分工：那张卡是<b>换地方存</b>（信封搬进 <code>memories.l0.json</code>，行上只留 <code>has_l0</code>），
-            本卡是<b>换封法</b>（v1 → v2），所以要先本卡、后拆分。
-            红线：管理密码 / 授权密码 / DEK 不进日志、审计与 URL；审计只记动作与结果（§4.4.7）。
+            本卡换封法（v1 → v2），「存量拆分」换存放位置；建议先迁移再拆分。密钥与 DEK 不进日志。
           </div>
         </>
       )}

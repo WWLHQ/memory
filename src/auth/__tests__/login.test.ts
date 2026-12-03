@@ -7,6 +7,7 @@ import {
   registerAccount,
   resetAuthStore,
   lockoutState,
+  isAllowedLoginAccount,
   LOCK_THRESHOLD,
   LOCK_WINDOW_MS,
 } from '../loginService.ts';
@@ -118,5 +119,24 @@ describe('T3 登录业务逻辑 + 锁定策略', () => {
     const r = login(formOf('bad'));
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.audit.action).toBe('login_fail');
+  });
+
+  it('P3-6：账号长度/字符集受限，恶意长串不原样进审计', () => {
+    expect(isAllowedLoginAccount('alice')).toBe(true);
+    expect(isAllowedLoginAccount('a.b+tag@example.com')).toBe(true);
+    expect(isAllowedLoginAccount('张三')).toBe(true);
+    expect(isAllowedLoginAccount('a'.repeat(129))).toBe(false);
+    expect(isAllowedLoginAccount('bad<script>')).toBe(false);
+    expect(isAllowedLoginAccount('line\nbreak')).toBe(false);
+
+    const raw = `${'<img onerror=alert(1)>'.repeat(80)}\n`;
+    const r = login(formOf('bad', raw));
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.reason).toBe('no_account');
+      expect(r.audit.account.length).toBeLessThanOrEqual(64);
+      expect(r.audit.account).not.toContain('<');
+      expect(r.audit.account).not.toContain('\n');
+    }
   });
 });

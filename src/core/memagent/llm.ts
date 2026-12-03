@@ -73,11 +73,11 @@ export function routeProxy(
     if (cap !== null && usedToday + cost > cap) {
       return { model: null, source: 'agent:local', cost: 0, fallback: true, reason: `成本封顶（已用 ¥${usedToday.toFixed(2)} + 本次 ¥${cost.toFixed(4)} > ¥${cap}）→ 回退本地` };
     }
-    return { model: pick.model, source: `agent:${pick.model}`, cost, fallback: false, reason: `低价 ¥${pick.price}/千次 ≤ cap ¥${price}` };
+    return { model: pick.model, source: `agent:${pick.model}`, cost, fallback: false, reason: `低价 ¥${pick.price}/千次 ≤ 价格上限 ¥${price}` };
   }
 
   return {
     model: null, source: 'agent:local', cost: 0, fallback: true,
-    reason: `无合格代理源（免费耗尽 / ${price === null ? 'price_cap 未设置' : '低价超 cap'}）→ 回退本地`,
+    reason: `无合格代理源（免费耗尽 / ${price === null ? '价格上限未设置' : '低价超过上限'}）→ 回退本地`,
   };
 }

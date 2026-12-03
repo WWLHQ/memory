@@ -163,6 +163,47 @@ describe('getHomeFeed（首页真实可算，内核账本聚合）', () => {
     expect(top.request_id).toMatch(/^r/);
   });
 
+  it('近 1 小时召回行：query/hits/层级/质量/时间/request_id 全部取真实审计与记忆', async () => {
+    const now = Date.now();
+    const audits: AuditRecord[] = [
+      {
+        request_id: 'req_old', action: 'recall', ts: now - 2_000,
+        detail: { query: '旧查询', hits: 1, mems: ['mem_a'] },
+      },
+      {
+        request_id: 'req_new', action: 'recall', ts: now - 1_000,
+        detail: {
+          query: '首页信息架构', hits: 2, mems: ['mem_a', 'mem_a'],
+          mems_detail: [['mem_a', 0.91, 1, 1, 1, 1], ['mem_a', 0.69, 1, 1, 1, 1]],
+        },
+      },
+      { request_id: 'req_write', action: 'write', ts: now, detail: {} },
+    ];
+    const feed = await getHomeFeed(fakeStorage({ audits, memories: [memA] }));
+    expect(feed.facts?.recallHour).toBe(2);
+    expect(feed.recentRecalls).toHaveLength(2);
+    expect(feed.recentRecalls[0]).toMatchObject({
+      query: '首页信息架构', hits: 2, qualityPct: 80, layers: ['L1'],
+      at: now - 1_000, request_id: 'req_new',
+    });
+    // 无 mems_detail 的旧行不拿 0 冒充质量；层级仍按同一份 memories 映射
+    expect(feed.recentRecalls[1]).toMatchObject({
+      query: '旧查询', hits: 1, qualityPct: null, layers: ['L1'], request_id: 'req_old',
+    });
+  });
+
+  it('近 1 小时之外/账本读不到时不生成召回行（不拿旧审计冒充近 1 小时）', async () => {
+    const old = await getHomeFeed(fakeStorage({
+      audits: [{
+        request_id: 'req_old', action: 'recall', ts: Date.now() - 2 * 3_600_000,
+        detail: { query: '两小时前', hits: 1, mems: ['mem_a'] },
+      }],
+      memories: [memA],
+    }));
+    expect(old.facts?.recallHour).toBe(0);
+    expect(old.recentRecalls).toEqual([]);
+  });
+
   it('含 conflict_id 的记忆 → 真实待裁决待办；无冲突审计时 request_id 留空（不把 mem_id 冒充 request_id）', async () => {
     const conflictMem = { ...memA, mem_id: 'mem_c', conflict_id: 'cf_1' } as unknown as Memory;
     const feed = await getHomeFeed(fakeStorage({ memories: [conflictMem] }));

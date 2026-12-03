@@ -72,6 +72,60 @@ describe('HashIndex 幂等（§5.4）', () => {
     expect(hi.has('xyz')).toBe(false);
   });
 
+  it('P2-9：幂等索引容量封顶 + 落盘快照可恢复（不无限增长）', () => {
+    let raw: string | null = null;
+    const snapshot = { read: () => raw, write: (s: string) => { raw = s; } };
+    const hi = new HashIndex({ maxEntries: 2, snapshot });
+    const h1 = HashIndex.makeHash('h1');
+    const h2 = HashIndex.makeHash('h2');
+    const h3 = HashIndex.makeHash('h3');
+    for (const id of [h1, h2, h3]) {
+      hi.record(id, {
+        ok: true,
+        dedup: 'new',
+        hash: id,
+        mem_id: `m_${id.slice(0, 4)}`,
+        l2_preview: id === h2 ? 'SENSITIVE_L2_PREVIEW' : undefined,
+        ts: '',
+      });
+    }
+    expect(hi.has(h1)).toBe(false); // 超上限淘汰最早
+    expect(hi.has(h2)).toBe(true);
+    expect(hi.has(h3)).toBe(true);
+    expect(hi.lastError()).toBeNull();
+    // 快照只存幂等元数据：L2 摘要预览属于正文，不得落进 webhook-hash-index.json。
+    expect(raw).not.toContain('SENSITIVE_L2_PREVIEW');
+    expect(raw).not.toContain('l2_preview');
+
+    const restored = new HashIndex({ maxEntries: 2, snapshot });
+    expect(restored.has(h1)).toBe(false);
+    expect(restored.has(h2)).toBe(true);
+    expect(restored.has(h3)).toBe(true);
+    expect(restored.get(h3)?.mem_id).toBe(`m_${h3.slice(0, 4)}`);
+    expect(restored.get(h2)?.l2_preview).toBeUndefined();
+  });
+
+  it('P2-9：旧快照里的 L2 预览在加载时剥离并立即重写', () => {
+    const hash = HashIndex.makeHash('legacy-preview');
+    let raw = JSON.stringify({
+      v: 1,
+      items: [{ ok: true, dedup: 'new', hash, mem_id: 'm_legacy', l2_preview: 'LEGACY_SECRET', ts: '' }],
+    });
+    const hi = new HashIndex({ snapshot: { read: () => raw, write: (s: string) => { raw = s; } } });
+    expect(hi.has(hash)).toBe(true);
+    expect(hi.get(hash)?.l2_preview).toBeUndefined();
+    expect(raw).not.toContain('LEGACY_SECRET');
+    expect(raw).not.toContain('l2_preview');
+  });
+
+  it('P2-9：快照损坏/写入失败不冒充正常（lastError 可查，本次去重仍生效）', () => {
+    const hi = new HashIndex({ snapshot: { read: () => '{bad-json', write: () => { throw new Error('disk full'); } } });
+    expect(hi.lastError()).toContain('读取幂等索引失败');
+    hi.record('x', { ok: true, dedup: 'new', hash: 'x', mem_id: 'm', ts: '' });
+    expect(hi.has('x')).toBe(true);
+    expect(hi.lastError()).toContain('写入幂等索引失败');
+  });
+
   it('失败结果不进幂等索引（可重试），但保留在最近状态里', () => {
     const hi = new HashIndex();
     hi.record('bad', { ok: false, dedup: 'error', hash: 'bad', error: 'upstream timeout', ts: '' });
@@ -112,6 +166,39 @@ describe('Webhook ingest 主通道（§19.3）', () => {
     expect(whAudit).toBeDefined();
     expect(whAudit!.detail.session_id).toBe('sess-wh-001');
     expect(whAudit!.detail.source_agent).toBe('claude-code');
+  });
+
+  it('P2-10：ingest 走三池/项目 scope 门禁——越界 project_id 不执行精炼也不入库', async () => {
+    const storage = new InMemoryStorage();
+    let refined = 0;
+    const webhook = createWebhook({
+      storage,
+      hashIndex: new HashIndex(),
+      account: { user_id: 'bob', scope_project_ids: ['P2'], is_admin: false },
+      refinePipeline: async () => {
+        refined += 1;
+        return { ok: true, dedup: 'new', hash: 'x', ts: '' };
+      },
+    });
+    const denied = await webhook.ingest({ content: '越界写入尝试', project_id: 'P1', session_id: 's1' });
+    expect(denied.ok).toBe(false);
+    expect(denied.dedup).toBe('error');
+    expect(denied.error).toContain('无权写入项目 P1');
+    expect(refined).toBe(0);
+    expect(await storage.listMemories({})).toHaveLength(0);
+
+    // P-archive 仅 admin；普通用户即使 scope 列出也拒
+    const archive = await webhook.ingest({ content: '归档写入尝试', project_id: 'P-archive', session_id: 's2' });
+    expect(archive.ok).toBe(false);
+    expect(refined).toBe(0);
+    // 空 project_id 也拒（旧实现可能带着空键进入分池）
+    const empty = await webhook.ingest({ content: '空项目', project_id: '  ', session_id: 's3' });
+    expect(empty.ok).toBe(false);
+
+    // 授权项目正常放行（证明门禁不是一刀切）
+    const ok = await webhook.ingest({ content: '授权项目写入', project_id: 'P2', session_id: 's4' });
+    expect(ok.ok).toBe(true);
+    expect(refined).toBe(1);
   });
 
   it('重复 ingest（同 content + session_id）→ duplicate，不重复入库', async () => {

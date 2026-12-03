@@ -39,7 +39,8 @@ describe('WritePage 集成（T5）', () => {
     fireEvent.click(screen.getByTestId('submit'));
     await waitFor(() => expect(screen.getByTestId('receipt')).toBeInTheDocument());
     expect(screen.getByTestId('receipt').textContent).toContain('质量门拦截');
-    // 审计里有 filtered 行，但「最近写入」按真实落库口径 → 空
+    // 设计稿：写入与最近写入分页签；审计里有 filtered 行，但「最近写入」按真实落库口径 → 空
+    fireEvent.click(screen.getByTestId('write-tab-recent'));
     await waitFor(() => expect(screen.getByTestId('recent-writes-empty')).toBeInTheDocument());
     expect(screen.getByTestId('recent-writes-empty').textContent).toContain('质量门拦截不是写入，不计入');
   });
@@ -48,23 +49,22 @@ describe('WritePage 集成（T5）', () => {
     render(<WritePage />);
     const page = screen.getByTestId('write-page');
     const head = page.querySelector('[data-testid="write-head"]')!;
-    expect(head.className).toBe('af-head');
+    expect(head.className).toBe('page-head');
     expect(head.querySelector('h1')!.textContent).toBe('写入记忆');
-    expect(head.querySelector('.sub')!.textContent).toContain('只落 L0 密文 + 脱敏 L1');
-    expect(head.querySelector('.sub')!.textContent).toContain('质量门 v');
-    // 设计稿无 tab：旧 tab 栏与 p0 页头不再渲染
-    expect(page.querySelector('.p0-tabs')).toBeNull();
-    expect(screen.queryByTestId('write-tab-form')).toBeNull();
+    expect(head.querySelector('.page-sub')!.textContent).toContain('已连接本机账本');
+    expect(head.querySelector('.page-sub')!.textContent).toContain('只写当前租户');
+    // 设计稿双页签 + 双栏；旧 p0 页头不再渲染
+    expect(screen.getByTestId('write-tab-compose')).toBeInTheDocument();
+    expect(screen.getByTestId('write-tab-recent')).toBeInTheDocument();
     expect(page.querySelector('.p0-pagehead')).toBeNull();
-    // 设计稿双栏 1fr 320px；回执待生成卡在无提交时出现
-    expect(page.querySelector('.af-cols.wr-cols')).not.toBeNull();
+    expect(page.querySelector('.split')).not.toBeNull();
     expect(screen.getByTestId('receipt-placeholder')).toBeInTheDocument();
   });
 
   it('批次47 STRATUM 1:1：回执占位卡为 af-panel（回执 · 待生成 + 诚实空态文案）', () => {
     render(<WritePage />);
     const ph = screen.getByTestId('receipt-placeholder');
-    expect(ph.className).toBe('af-panel');
+    expect(ph.className).toBe('card');
     expect(ph.textContent).toContain('回执 · 待生成');
     expect(ph.textContent).toContain('本次写入未入库，不出成功回执');
   });

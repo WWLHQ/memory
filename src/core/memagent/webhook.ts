@@ -13,6 +13,7 @@
 import { createHash } from 'node:crypto';
 import type { StorageBackend, Category } from './types.ts';
 import { CATEGORIES, isCategory } from './types.ts';
+import { DEFAULT_MCP_ACCOUNT, projectInScope, type ScopeAccount } from './mcpAuth.ts';
 
 export interface IngestEvent {
   /** 会话原始内容（Agent 会话片段/完整会话） */
@@ -45,10 +46,84 @@ export interface IngestResult {
   ts: string;
 }
 
-/** 幂等 hash 索引（内存；持久化可升级为 FileStorage 辅助文件） */
+/** P2-9：幂等索引的持久化端口（桌面端 = userData/webhook-hash-index.json，原子写）。 */
+export interface HashIndexSnapshotStore {
+  read(): string | null;
+  write(raw: string): void;
+}
+
+/** 幂等索引（内存 + 可选持久化；容量封顶，防任意唯一内容撑爆内存/文件） */
 export class HashIndex {
+  // P2-9 隐私边界：快照只允许这些字段落盘。l2_preview 是摘要正文，
+  // 属于 L0/L1 的加密与脱敏范围，绝不能因为「重启后幂等」多留一份明文。
+  private static snapshotView(r: IngestResult): IngestResult {
+    const out: IngestResult = { ok: r.ok, dedup: r.dedup, ts: typeof r.ts === 'string' ? r.ts : '' };
+    if (typeof r.hash === 'string') out.hash = r.hash;
+    if (typeof r.mem_id === 'string') out.mem_id = r.mem_id;
+    if (r.refined_by === 'stub' || r.refined_by === 'llm' || r.refined_by === 'llm_partial') out.refined_by = r.refined_by;
+    if (typeof r.error === 'string') out.error = r.error;
+    return out;
+  }
   private hashes = new Map<string, IngestResult>();
   private recent: IngestResult[] = [];
+  private readonly maxEntries: number;
+  private readonly snapshot?: HashIndexSnapshotStore;
+  private persistError: string | null = null;
+
+  constructor(opts: { maxEntries?: number; snapshot?: HashIndexSnapshotStore } = {}) {
+    this.maxEntries = Math.max(1, Math.floor(opts.maxEntries ?? 2000));
+    this.snapshot = opts.snapshot;
+    this.restore();
+  }
+
+  /** 从快照恢复；损坏时不抛（索引可重建，但保留错误供健康检查）。 */
+  private restore(): void {
+    if (!this.snapshot) return;
+    try {
+      const raw = this.snapshot.read();
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as { v?: unknown; items?: unknown };
+      const items = Array.isArray(parsed.items) ? parsed.items : [];
+      let containedPreview = false;
+      for (const rawItem of items) {
+        const r = rawItem as Partial<IngestResult>;
+        if (!r || typeof r.hash !== 'string' || !/^[0-9a-f]{64}$/i.test(r.hash)) continue;
+        if (r.ok !== true || (r.dedup !== 'new' && r.dedup !== 'grafted' && r.dedup !== 'duplicate')) continue;
+        if (Object.prototype.hasOwnProperty.call(r, 'l2_preview')) containedPreview = true;
+        // 旧快照可能已写入 l2_preview：读取时剥离，并立即重写磁盘，避免明文长期滞留。
+        this.hashes.set(r.hash.toLowerCase(), HashIndex.snapshotView(r as IngestResult));
+      }
+      this.trim();
+      if (containedPreview) this.persist();
+    } catch (e) {
+      this.persistError = `读取幂等索引失败：${String((e as Error)?.message ?? e)}`;
+    }
+  }
+
+  private trim(): void {
+    while (this.hashes.size > this.maxEntries) {
+      const oldest = this.hashes.keys().next().value;
+      if (oldest === undefined) break;
+      this.hashes.delete(oldest);
+    }
+  }
+
+  private persist(): void {
+    if (!this.snapshot) return;
+    try {
+      this.snapshot.write(JSON.stringify({ v: 1, items: [...this.hashes.values()].map((r) => HashIndex.snapshotView(r)) }));
+      this.persistError = null;
+    } catch (e) {
+      // 落盘失败不回滚本次去重（否则同内容会重复写入），但必须可查。
+      this.persistError = `写入幂等索引失败：${String((e as Error)?.message ?? e)}`;
+      console.warn('[webhook] 幂等索引持久化失败（本次仍生效）', this.persistError);
+    }
+  }
+
+  /** 最近一次持久化/恢复错误（健康检查用；无错误为 null） */
+  lastError(): string | null {
+    return this.persistError;
+  }
 
   /** SHA-256(content + session_id) */
   static makeHash(content: string, session_id?: string): string {
@@ -63,7 +138,12 @@ export class HashIndex {
 
   /** 记录一次 ingest 结果：只有成功结果进入幂等索引（失败必须可重试，不得被缓存吞掉） */
   record(hash: string, result: IngestResult): void {
-    if (result.ok && result.dedup !== 'error') this.hashes.set(hash, result);
+    if (result.ok && result.dedup !== 'error') {
+      this.hashes.delete(hash);
+      this.hashes.set(hash, result);
+      this.trim();
+      this.persist();
+    }
     this.recent.push(result);
     // 保留最近 200 条（5min 对账窗口，§5.1）
     if (this.recent.length > 200) this.recent.shift();
@@ -79,10 +159,11 @@ export class HashIndex {
     return this.hashes.get(hash);
   }
 
-  /** 测试用：清空 */
+  /** 测试/销毁：清空内存索引并落一份空快照（不删文件，保留可审计的路径） */
   reset(): void {
     this.hashes.clear();
     this.recent.length = 0;
+    this.persist();
   }
 }
 
@@ -97,6 +178,8 @@ export interface WebhookOptions {
   }) => Promise<IngestResult>;
   /** hash 索引（缺省新建） */
   hashIndex?: HashIndex;
+  /** P2-10：推送写入的项目作用域账户；缺省 = 本机属主引导账户（admin），三池规则照常生效。 */
+  account?: ScopeAccount;
 }
 
 export interface WebhookServer {
@@ -112,12 +195,25 @@ export interface WebhookServer {
 
 export function createWebhook(opts: WebhookOptions): WebhookServer {
   const hashIndex = opts.hashIndex ?? new HashIndex();
+  const scopeAccount = opts.account ?? DEFAULT_MCP_ACCOUNT;
   const now = () => new Date().toISOString();
 
   return {
     async ingest(event: IngestEvent): Promise<IngestResult> {
       const ts = event.ts ?? now();
       const hash = HashIndex.makeHash(event.content, event.session_id);
+
+      // P2-10：写入同样走三池作用域校验（shared 恒可见 / archive 仅 admin / P-<user> 仅 owner / general 按 scope）。
+      if (typeof event.project_id !== 'string' || !event.project_id.trim() || event.project_id.length > 128) {
+        const r: IngestResult = { ok: false, dedup: 'error', hash, error: 'project_id 非法（须为非空字符串且 ≤128 字符）', ts };
+        hashIndex.record(hash, r);
+        return r;
+      }
+      if (!projectInScope(scopeAccount, event.project_id)) {
+        const r: IngestResult = { ok: false, dedup: 'error', hash, error: `无权写入项目 ${event.project_id}（令牌 scope/三池门禁拒绝）`, ts };
+        hashIndex.record(hash, r);
+        return r;
+      }
 
       // 边界校验：外部 JSON 的 category 不可信（coreWrite 前先拒绝，且不占用幂等键）
       if (event.category !== undefined && !isCategory(event.category)) {

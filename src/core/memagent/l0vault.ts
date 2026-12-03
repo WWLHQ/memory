@@ -10,7 +10,7 @@
 // 落盘：l0-keyring.json 由注入的 L0KeyringStore 原子写入；锁定态由 L0LockStore 维护（l0:<user_id>）。
 import type { L0Wrap } from './crypto.ts';
 import {
-  decryptL0, decryptL0WithKey, deriveKek, encryptL0WithKey, generateDek, newWrapSalt,
+  L0_KEK_ITER, decryptL0, decryptL0WithKey, deriveKek, encryptL0WithKey, generateDek, kekIterOf, newWrapSalt,
   parseL0Envelope, parseL0EnvelopeV2, randomBytes, unwrapSecret, wrapSecret,
 } from './crypto.ts';
 import { MemAgentError } from './errors.ts';
@@ -122,6 +122,11 @@ export interface L0VaultOptions {
   audit: L0AuditSink;
   /** 迁移旧数据用（§4.4.6）；仅主进程装配，缺省时 migrate() 显式 E_NOT_IMPLEMENTED */
   storage?: StorageBackend;
+  /**
+   * 已有 L0 密文时返回 true。密钥环丢失/损坏而 L0 库仍有密文时，禁止 setup 生成新 DEK：
+   * 新密钥会让旧密文永久不可解，必须先让用户从备份恢复密钥环。
+   */
+  hasExistingCiphertext?: () => Promise<boolean>;
   form?: Form;
   now?: () => number;
   idleTimeoutMs?: number;
@@ -164,6 +169,7 @@ export class L0Vault implements L0AdminPort {
   private readonly locks: L0LockStore;
   private readonly auditSink: L0AuditSink;
   private readonly storage?: StorageBackend;
+  private readonly hasExistingCiphertext?: () => Promise<boolean>;
   private readonly form?: Form;
   private readonly clock: () => number;
   private readonly idleTimeoutMs: number;
@@ -181,6 +187,7 @@ export class L0Vault implements L0AdminPort {
     this.locks = opts.locks;
     this.auditSink = opts.audit;
     this.storage = opts.storage;
+    this.hasExistingCiphertext = opts.hasExistingCiphertext;
     this.form = opts.form;
     this.clock = opts.now ?? (() => Date.now());
     this.idleTimeoutMs = opts.idleTimeoutMs ?? L0_IDLE_TIMEOUT_MS;
@@ -192,7 +199,14 @@ export class L0Vault implements L0AdminPort {
 
   private async load(): Promise<L0Keyring> {
     const k = await this.keyring.read();
-    if (!k || k.v !== 2) return emptyKeyring();
+    if (!k) return emptyKeyring();
+    // 结构损坏必须 fail-closed：不能当成空环，否则下一次 save 会把旧密钥环覆盖掉。
+    if (k.v !== 2 || !Array.isArray(k.grants) || !Array.isArray(k.requests)) {
+      throw new MemAgentError(
+        'E_L0_KEYRING_CORRUPT',
+        'L0 密钥环结构损坏（v/grants/requests 不合法）：已拒绝继续，避免旧密文失去唯一密钥（§4.4.8）',
+      );
+    }
     return {
       v: 2,
       admin_wrap: k.admin_wrap,
@@ -330,9 +344,15 @@ export class L0Vault implements L0AdminPort {
     if (k.admin_wrap) {
       throw new MemAgentError('E_AUTH_L0', '管理密码已设置：轮换请使用「修改管理密码」（§4.4.1）');
     }
+    if (await this.hasExistingCiphertext?.()) {
+      throw new MemAgentError(
+        'E_L0_KEYRING_LOST',
+        'L0 库已有密文，但密钥环缺失/不可读：拒绝生成新密钥覆盖（否则旧密文永久不可解）。请先从备份恢复 l0-keyring.json（§4.4.8）',
+      );
+    }
     const dek = generateDek();
     const salt = newWrapSalt();
-    const wrap: L0Wrap = { salt, ...(await wrapSecret(dek, await deriveKek(password, salt))) };
+    const wrap: L0Wrap = { salt, iter: L0_KEK_ITER, ...(await wrapSecret(dek, await deriveKek(password, salt, L0_KEK_ITER))) };
     k.admin_wrap = wrap;
     await this.save(k);
     this.writeDek = dek;
@@ -351,14 +371,14 @@ export class L0Vault implements L0AdminPort {
     await this.assertNotLocked(admin_user_id);
     let dek: Uint8Array;
     try {
-      dek = await unwrapSecret(k.admin_wrap, await deriveKek(oldPassword, k.admin_wrap.salt));
+      dek = await unwrapSecret(k.admin_wrap, await deriveKek(oldPassword, k.admin_wrap.salt, kekIterOf(k.admin_wrap)));
     } catch {
       await this.recordBadPassword(admin_user_id);
       throw new MemAgentError('E_AUTH_L0', '管理密码错误（§4.4.1）');
     }
     await this.clearFailures(admin_user_id);
     const salt = newWrapSalt();
-    k.admin_wrap = { salt, ...(await wrapSecret(dek, await deriveKek(newPassword, salt))) };
+    k.admin_wrap = { salt, iter: L0_KEK_ITER, ...(await wrapSecret(dek, await deriveKek(newPassword, salt, L0_KEK_ITER))) };
     await this.save(k);
     this.writeDek = dek;
     await this.audit('security_change', { admin_user_id, op: 'l0_admin_rotate' });
@@ -441,7 +461,7 @@ export class L0Vault implements L0AdminPort {
     // 旧码当场被新码覆盖（一条记录只存当前有效的那张卡）——不留「旧码还能用」的窗口
     const newCode = generateRecoveryCode();
     const salt = newWrapSalt();
-    k.admin_wrap = { salt, ...(await wrapSecret(dek, await deriveKek(req.newPassword, salt))) };
+    k.admin_wrap = { salt, iter: L0_KEK_ITER, ...(await wrapSecret(dek, await deriveKek(req.newPassword, salt, L0_KEK_ITER))) };
     const next: L0RecoveryRecord = { wrap: await wrapDekWithRecovery(dek, newCode), created_at: this.clock() };
     k.recovery = next;
     await this.save(k);
@@ -496,7 +516,7 @@ export class L0Vault implements L0AdminPort {
       await this.assertNotLocked(req.member_id);
       let dek: Uint8Array;
       try {
-        dek = await unwrapSecret(wrap, await deriveKek(req.password, wrap.salt));
+        dek = await unwrapSecret(wrap, await deriveKek(req.password, wrap.salt, kekIterOf(wrap)));
       } catch {
         await this.recordBadPassword(req.member_id);
         throw new MemAgentError('E_AUTH_L0', '写解锁口令错误（§4.4.4）');
@@ -509,7 +529,7 @@ export class L0Vault implements L0AdminPort {
     await this.assertNotLocked(req.admin_user_id);
     let dek: Uint8Array;
     try {
-      dek = await unwrapSecret(k.admin_wrap, await deriveKek(req.password, k.admin_wrap.salt));
+      dek = await unwrapSecret(k.admin_wrap, await deriveKek(req.password, k.admin_wrap.salt, kekIterOf(k.admin_wrap)));
     } catch {
       await this.recordBadPassword(req.admin_user_id);
       throw new MemAgentError('E_AUTH_L0', '管理密码错误（§4.4.4）');
@@ -532,7 +552,7 @@ export class L0Vault implements L0AdminPort {
       throw new MemAgentError('E_L0_LOCKED', '发放成员写解锁口令需先解锁 L0 写密钥（§4.4.4）');
     }
     const salt = newWrapSalt();
-    const wrap: L0Wrap = { salt, ...(await wrapSecret(this.writeDek, await deriveKek(req.passphrase, salt))) };
+    const wrap: L0Wrap = { salt, iter: L0_KEK_ITER, ...(await wrapSecret(this.writeDek, await deriveKek(req.passphrase, salt, L0_KEK_ITER))) };
     const k = await this.load();
     k.member_wraps = { ...k.member_wraps, [req.member_id]: wrap };
     await this.save(k);
@@ -609,13 +629,25 @@ export class L0Vault implements L0AdminPort {
       throw new MemAgentError('E_L0_EXPIRED', 'L0 查阅会话不存在或已过期：5 分钟无操作自动锁定，请重新申请（§4.4.3）');
     }
     // 租户隔离（2026-11-17 用户拍板）：归属人本人放行；管理员会话（scope 含 '*'）放行；
-    // 他人必须持有效 grant（申请→管理员批准签发的会话），否则一律拒绝。
+    // 他人必须持**有效且属于本人**的 grant（申请→管理员批准→一次性消费的会话），否则一律拒绝。
+    // P2-7：不再「只要会话里有 grant_id 就跳过 owner 校验」——必须回查授权记录，
+    // 确认 grantee 是当前用户、状态已消费、且 scope 覆盖当前项目。授权粒度是**项目级**
+    // （scope_project_ids），不是逐条 mem_id；这一口径在本注释与审计里明确写死，不冒充逐条授权。
     // 旧数据无归属（owner 缺省）→ 只按项目 scope 判（沿用现状），不猜测归属。
-    if (req.owner_user_id && s.user_id !== req.owner_user_id && !s.scope_project_ids.includes('*') && !s.grant_id) {
-      await this.audit('l0_auth_fail', {
-        user_id: s.user_id, mem_id: req.mem_id, owner_user_id: req.owner_user_id, reason: 'not_owner',
-      }, { user_id: s.user_id });
-      throw new MemAgentError('E_L0_NO_GRANT', '该 L0 记录不属于当前账号：查阅他人原文须先申请授权（§4.4.2）');
+    if (req.owner_user_id && s.user_id !== req.owner_user_id && !s.scope_project_ids.includes('*')) {
+      const k = await this.load();
+      const g = s.grant_id ? k.grants.find((x) => x.grant_id === s.grant_id) : undefined;
+      const grantOk = Boolean(g)
+        && g!.grantee_user_id === s.user_id
+        && g!.status === 'consumed'
+        && g!.scope_project_ids.includes(req.project_id);
+      if (!grantOk) {
+        await this.audit('l0_auth_fail', {
+          grant_id: s.grant_id, user_id: s.user_id, mem_id: req.mem_id, owner_user_id: req.owner_user_id,
+          reason: s.grant_id ? 'grant_invalid' : 'not_owner',
+        }, { user_id: s.user_id });
+        throw new MemAgentError('E_L0_NO_GRANT', '该 L0 记录不属于当前账号：查阅他人原文须先申请授权（§4.4.2）');
+      }
     }
     if (!s.scope_project_ids.includes('*') && !s.scope_project_ids.includes(req.project_id)) {
       throw new MemAgentError('E_L0_NO_GRANT', `该 L0 授权不含项目 ${req.project_id}（scope 校验，§4.4.2）`);
@@ -707,7 +739,7 @@ export class L0Vault implements L0AdminPort {
     }
 
     const salt = newWrapSalt();
-    const wrap: L0Wrap = { salt, ...(await wrapSecret(dek, await deriveKek(password, salt))) };
+    const wrap: L0Wrap = { salt, iter: L0_KEK_ITER, ...(await wrapSecret(dek, await deriveKek(password, salt, L0_KEK_ITER))) };
     const grant: L0GrantRecord = {
       grant_id: `grant_${ulid(this.clock())}`,
       grantee_user_id: req.grantee_user_id,
@@ -793,7 +825,7 @@ export class L0Vault implements L0AdminPort {
       }
       let dek: Uint8Array;
       try {
-        dek = await unwrapSecret(k.admin_wrap, await deriveKek(req.password, k.admin_wrap.salt));
+        dek = await unwrapSecret(k.admin_wrap, await deriveKek(req.password, k.admin_wrap.salt, kekIterOf(k.admin_wrap)));
       } catch {
         await this.recordBadPassword(req.user_id);
         throw new MemAgentError('E_AUTH_L0', '管理密码错误（§4.4.3）');
@@ -826,7 +858,7 @@ export class L0Vault implements L0AdminPort {
 
     let dek: Uint8Array;
     try {
-      dek = await unwrapSecret(g.wrap, await deriveKek(req.password, g.wrap.salt));
+      dek = await unwrapSecret(g.wrap, await deriveKek(req.password, g.wrap.salt, kekIterOf(g.wrap)));
     } catch {
       await this.recordBadPassword(req.user_id, g.grant_id);
       throw new MemAgentError('E_AUTH_L0', 'L0 授权密码错误（§4.4.3）');
@@ -881,8 +913,23 @@ export class L0Vault implements L0AdminPort {
   }
 
   async status(): Promise<L0VaultStatus> {
-    await this.sweep();
-    const k = await this.load();
+    let k: L0Keyring;
+    try {
+      await this.sweep();
+      k = await this.load();
+    } catch (e) {
+      // 状态查询不抛给 UI（否则安全页整块白屏），但必须把损坏事实如实回传；
+      // 写路径仍会因 load 抛错而全部 fail-closed。
+      return {
+        has_admin_wrap: false,
+        write_unlocked: this.writeDek !== null,
+        active_sessions: this.sessions.size,
+        active_grants: 0,
+        member_write_wraps: 0,
+        member_wrap_ids: [],
+        keyring_error: String((e as Error)?.message ?? e),
+      };
+    }
     return {
       has_admin_wrap: Boolean(k.admin_wrap),
       write_unlocked: this.writeDek !== null,

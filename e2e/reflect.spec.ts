@@ -17,7 +17,7 @@ test.afterAll(async () => {
 });
 
 test.describe('记忆反思工作台', () => {
-  test('记忆管理组唯一入口加载 reflect.html，八个子页可切换', async ({ page }) => {
+  test('记忆管理组唯一入口加载 reflect.html，三个子页可切换', async ({ page }) => {
     const errors = collectErrors(page);
     await page.goto(SHELL);
     const entry = page.getByRole('treeitem', { name: /^反思/ });
@@ -28,7 +28,7 @@ test.describe('记忆反思工作台', () => {
     await expect(frame.getByTestId('reflect-page')).toBeVisible();
     await expect(frame.getByRole('heading', { name: '记忆反思', level: 1 })).toBeVisible();
     await expect(frame.getByRole('navigation', { name: '反思子页面' })).toBeVisible();
-    for (const name of ['看板', '查询与预览', '结果详情', '反馈事件', '净化生长', '生命周期', '历史与审计', '状态与权限']) {
+    for (const name of ['反思', '记录', '状态']) {
       await frame.getByRole('button', { name, exact: true }).click();
       await expect(frame.getByRole('button', { name, exact: true })).toHaveAttribute('aria-current', 'page');
     }
@@ -42,7 +42,6 @@ test.describe('记忆反思工作台', () => {
     await expect(page.getByTestId('reflect-page')).toBeVisible();
     await expect(page.getByTestId('reflect-result')).toHaveCount(0);
     await expect(page.getByText('不可用', { exact: true })).toHaveCount(4);
-    await page.getByRole('button', { name: '查询与预览', exact: true }).click();
     await page.getByLabel(/希望记忆反思回答什么/).fill('总结真实账本');
     await page.getByRole('button', { name: '开始只读反思' }).click();
     await expect(page.getByRole('alert')).toContainText('宿主能力不可用');
@@ -50,22 +49,20 @@ test.describe('记忆反思工作台', () => {
     expect(errors).toEqual([]);
   });
 
-  test('未开放的写回、审批、执行、回滚明确禁用', async ({ page }) => {
+  test('未开放的写回与审批明确标注，不提供假执行入口', async ({ page }) => {
     await page.goto(REFLECT);
     await expect(page.getByTestId('reflect-page')).toBeVisible();
-    await page.getByRole('button', { name: '净化生长', exact: true }).click();
-    await expect(page.getByRole('button', { name: '生成净化提案' })).toBeDisabled();
-    await page.getByRole('button', { name: '生命周期', exact: true }).click();
-    for (const name of ['审批并执行', '回滚']) {
-      await expect(page.getByRole('button', { name, exact: true })).toBeDisabled();
-    }
+    await expect(page.getByText(/自动写回/)).toBeVisible();
+    await expect(page.getByText(/提案审批与执行/)).toBeVisible();
+    await expect(page.getByText('未开放', { exact: true })).toHaveCount(2);
+    await expect(page.getByRole('button', { name: /生成净化提案|审批并执行|回滚/ })).toHaveCount(0);
   });
 
   test('状态页按确认稿呈现四张卡片且不伪造模型失败', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(REFLECT);
     await expect(page.getByTestId('reflect-page')).toBeVisible();
-    await page.getByRole('button', { name: '状态与权限', exact: true }).click();
+    await page.getByRole('button', { name: '状态', exact: true }).click();
     const view = page.getByTestId('reflect-status-view');
     const cards = view.locator('.reflect-grid-equal > .reflect-card');
     await expect(cards).toHaveCount(4);
@@ -80,8 +77,8 @@ test.describe('记忆反思工作台', () => {
     for (const title of ['加载与空状态', '错误与不可用', '数据质量图例', '角色与开放范围']) {
       await expect(view.getByText(title, { exact: true })).toBeVisible();
     }
-    for (const quality of ['actual', 'provider_reported', 'derived', 'estimated', 'unavailable']) {
-      await expect(view.getByText(quality, { exact: true })).toBeVisible();
+    for (const quality of ['实读', '模型上报', '推导', '估算', '不可用']) {
+      await expect(view.locator('.reflect-tag', { hasText: quality }).first()).toBeVisible();
     }
     await expect(view).toContainText('真实账本不可读');
     await expect(view).not.toContainText('LLM_UNAVAILABLE');
@@ -99,9 +96,9 @@ test.describe('记忆反思工作台', () => {
     expect(channels).not.toBeNull();
     expect(Number(channels![1]) + Number(channels![2]) + Number(channels![3])).toBeLessThan(240);
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole('button', { name: '查询与预览', exact: true }).focus();
+    await page.getByRole('button', { name: '反思', exact: true }).focus();
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('button', { name: '查询与预览', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('button', { name: '反思', exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(page.getByLabel(/希望记忆反思回答什么/)).toBeVisible();
     await page.evaluate(() => localStorage.removeItem('memdesk.shell.theme.v1'));
   });

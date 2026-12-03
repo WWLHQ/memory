@@ -5,6 +5,8 @@
 // 路由（批次32 改口径，取消 L2/L3–L6 分层绑定）：按各引擎**最近一次真实拨测延时**升序排队，
 // 未拨测的按列表顺序排后；逐个试，首个成功即用，失败回退下一个；全部不可用 → 抛错由内核记 refine_error 诚实回退。
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import { dirname } from 'node:path';
 import type { Category, LlmCallResponse, LlmProvider, ModelInfo } from '../core/memagent/types.ts';
 import { classifiedPath } from '../shared/dataLayout.ts';
@@ -79,6 +81,87 @@ function presetOf(id: string): LlmPreset | null {
   return LLM_PRESETS.find((p) => p.preset === id) ?? null;
 }
 
+function isLoopbackHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '');
+  return h === 'localhost' || h === '::1' || /^127\.\d+\.\d+\.\d+$/.test(h);
+}
+
+/** P1-11：字面 IP 是否落在内网/链路本地/保留段（域名解析结果复用同一判据）。 */
+function isBlockedIp(host: string): boolean {
+  const v = isIP(host);
+  if (v === 4) {
+    const [a, b] = host.split('.').map(Number);
+    return a === 0 || a === 10 || a === 127 || a === 169 && b === 254
+      || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168
+      || a === 100 && b >= 64 && b <= 127 || a === 198 && (b === 18 || b === 19)
+      || a >= 224;
+  }
+  if (v === 6) {
+    const h = host.toLowerCase();
+    return h === '::' || h.startsWith('::ffff:') || h.startsWith('fe80:')
+      || h.startsWith('fc') || h.startsWith('fd') || h.startsWith('ff');
+  }
+  return false;
+}
+
+/**
+ * P1-11：LLM baseURL 安全闸。只允许公网 https 或本机回环 http；
+ * 拒绝云元数据/链路本地/RFC1918/保留地址与 URL 内嵌凭据，避免 SSRF 与密钥外送。
+ * preset 非空时还锁死主机：预设引擎改地址不能把已有密钥发到别的域。
+ */
+export function normalizeBaseUrl(raw: string, preset: LlmPreset | null = null): string {
+  const input = raw.trim();
+  if (!input) throw new Error('LLM baseURL 不能为空');
+  let u: URL;
+  try {
+    u = new URL(input);
+  } catch {
+    throw new Error(`LLM baseURL 不是合法 URL：${input}`);
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('LLM baseURL 只允许 http/https');
+  if (u.username || u.password) throw new Error('LLM baseURL 不得内嵌用户名/密码');
+  if (u.search || u.hash) throw new Error('LLM baseURL 不得带查询串或片段');
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) throw new Error('LLM baseURL 缺少主机名');
+  const loopback = isLoopbackHost(host);
+  if (u.protocol === 'http:' && !loopback) throw new Error('非本机 LLM 端点必须使用 https（防 API Key 明文外送）');
+  if (!loopback) {
+    if (host === 'metadata' || host === 'metadata.google.internal' || host === 'instance-data'
+      || host.endsWith('.internal') || host.endsWith('.local')) {
+      throw new Error(`LLM baseURL 指向内网/元数据主机，已拒绝：${host}`);
+    }
+    if (isBlockedIp(host)) {
+      throw new Error(`LLM baseURL 指向内网/保留地址，已拒绝：${host}`);
+    }
+  }
+  if (preset) {
+    const presetHost = new URL(preset.baseURL).hostname.toLowerCase();
+    // 回环地址允许用于测试/本机代理；公网必须与预设同主机，防已有密钥被改道外送。
+    if (host !== presetHost && !loopback) {
+      throw new Error(`预设引擎 ${preset.preset} 的 baseURL 主机固定为 ${presetHost}，不允许改成 ${host}`);
+    }
+  }
+  return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}`;
+}
+
+/**
+ * P1-11 补口：字面地址过关后，域名仍可能解析到内网/元数据（DNS rebinding / nip.io 类）。
+ * 请求前做一次解析并拒绝任何私网结果；fetch 仍会自行解析，故这是纵深防御而非 IP 钉扎。
+ */
+async function assertPublicResolution(baseURL: string): Promise<void> {
+  const host = new URL(baseURL).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (isLoopbackHost(host)) return;
+  let addrs: Array<{ address: string }>;
+  try {
+    addrs = await lookup(host, { all: true });
+  } catch {
+    throw new Error(`LLM 端点域名无法解析：${host}`);
+  }
+  if (!addrs.length || addrs.some((a) => isBlockedIp(a.address))) {
+    throw new Error(`LLM 端点域名解析到内网/保留地址，已拒绝：${host}`);
+  }
+}
+
 function engine(preset: LlmPreset, over: Partial<LlmEngineConfig> = {}): LlmEngineConfig {
   return {
     id: preset.preset,
@@ -106,20 +189,21 @@ const numOrNull = (v: unknown): number | null =>
 
 function clampEngine(raw: unknown, fallback: LlmEngineConfig): LlmEngineConfig {
   const r = (raw ?? {}) as Partial<LlmEngineConfig>;
-  const base = str(r.baseURL) || fallback.baseURL;
-  // 命中预设的引擎以预设 needsKey 为准（防用户改坏标记把密钥发给本地端点）；自定义引擎按落盘值
   const isPreset = !!presetOf(str(r.id) || fallback.id);
+  const preset = presetOf(str(r.id) || fallback.id);
+  // P1-11：落盘配置也过安全闸；旧文件里已有恶意地址时回落到安全默认，不直接拿去发请求。
+  let base = fallback.baseURL;
+  try { base = normalizeBaseUrl(str(r.baseURL) || fallback.baseURL, preset); } catch { /* 用 fallback */ }
   return {
     id: str(r.id) || fallback.id,
     name: str(r.name) || fallback.name,
     enabled: r.enabled === true,
-    baseURL: base.replace(/\/+$/, ''),
+    baseURL: base,
     model: str(r.model),
     needsKey: isPreset ? fallback.needsKey : r.needsKey !== false,
     lastLatencyMs: numOrNull(r.lastLatencyMs),
     lastProbeAt: numOrNull(r.lastProbeAt),
     lastProbeOk: typeof r.lastProbeOk === 'boolean' ? r.lastProbeOk : null,
-    // A31-c：未写过的旧配置按「未填」归一（不拿 0 冒充），保留 fallback 里已有的手填值
     billing: normalizeManualBilling((r as { billing?: unknown }).billing ?? fallback.billing),
   };
 }
@@ -239,7 +323,7 @@ type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
 /** base 已带版本段（…/v1、…/api/paas/v4）→ 直接接 /chat/completions；否则补 /v1/chat/completions */
 export function chatEndpoint(baseURL: string): string {
-  const base = baseURL.replace(/\/+$/, '');
+  const base = normalizeBaseUrl(baseURL);
   return /\/v\d+$/i.test(base) ? `${base}/chat/completions` : `${base}/v1/chat/completions`;
 }
 
@@ -285,11 +369,14 @@ async function chat(
   fetchImpl: FetchLike,
 ): Promise<{ text: string; usage: ChatUsage }> {
   if (!eng.model) throw new Error(`${eng.name} 未配置模型名`);
+  await assertPublicResolution(eng.baseURL);
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (eng.needsKey) headers.Authorization = `Bearer ${apiKey}`; // 本地端点（needsKey=false）绝不带密钥
   const res = await fetchImpl(chatEndpoint(eng.baseURL), {
     method: 'POST',
     headers,
+    // P1-11：禁止跟随重定向，防“公网 URL 302 到内网/元数据”绕过 baseURL 闸门。
+    redirect: 'error',
     body: JSON.stringify({
       model: eng.model,
       messages: [{ role: 'user', content: prompt }],
@@ -569,7 +656,8 @@ export function mergeLlmConfig(cfg: LlmGatewayConfig, patch: LlmConfigPatch): { 
     engines[i] = clampEngine(
       {
         ...cur, name: p.name ?? cur.name, enabled: p.enabled ?? cur.enabled,
-        baseURL: p.baseURL ?? cur.baseURL, model: p.model ?? cur.model, billing: nextBilling,
+        baseURL: p.baseURL === undefined ? cur.baseURL : normalizeBaseUrl(p.baseURL, presetOf(cur.id)),
+        model: p.model ?? cur.model, billing: nextBilling,
       },
       cur,
     );
@@ -583,7 +671,7 @@ export function mergeLlmConfig(cfg: LlmGatewayConfig, patch: LlmConfigPatch): { 
     } else if (str(add.name) && str(add.baseURL)) {
       const id = `custom_${Date.now().toString(36)}${(customSeq++).toString(36)}`;
       const name = str(add.name);
-      const baseURL = str(add.baseURL);
+      const baseURL = normalizeBaseUrl(str(add.baseURL), null);
       engines.push(
         clampEngine(
           { id, name, baseURL, model: add.model, needsKey: !isLocalBase(baseURL) },

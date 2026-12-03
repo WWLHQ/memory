@@ -27,6 +27,7 @@ import { getStoredSessionId } from '../Home/crossTabAuth.ts';
 import type { BillingEngineView } from '../../shared/billing.ts';
 import { useHostTheme } from '../shared/hostTheme.ts';
 import './extras.css';
+import '../shared/connPage.css';
 
 const BILLING_TTL_DEFAULT = 10 * 60 * 1000;
 
@@ -167,7 +168,7 @@ export function ModelsPage() {
       const out = await coreSaveConfig(vectorKey, vector.label, vector.dims, usages);
       pushAudit(out.entry);
       const durable = out.persisted ? '已持久化' : '仅本次运行生效（localStorage 不可用/配额满）';
-      show(`已保存 model_config：向量=${vector.label}（${vector.dims} 维）· ${durable} · 重嵌入 ${out.reembedded} 条 · 4 用途校验通过 · fallback_local 恒开`);
+      show(`已保存模型配置：向量=${vector.label}（${vector.dims} 维）· ${durable} · 重嵌入 ${out.reembedded} 条 · 4 用途校验通过 · 本地回退恒开`);
     } catch (e) {
       show(`保存失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
@@ -200,8 +201,8 @@ export function ModelsPage() {
       // 批次48 A24：不传页面状态，直接读参数快照 —— 与内核真实路由同一份取值
       const out = await coreSimulateAuto();
       show(out.source
-        ? `dry-run（未写账本）：auto 将命中 ${out.source.agent}/${out.source.model} · 预估 ¥${out.cost.toFixed(4)} —— ${out.reason}`
-        : `dry-run（未写账本）：将回退本地 —— ${out.reason}`);
+        ? `试算（未写账本）：自动路由将命中 ${out.source.agent}/${out.source.model} · 预估 ¥${out.cost.toFixed(4)} —— ${out.reason}`
+        : `试算（未写账本）：将回退本地 —— ${out.reason}`);
       return;
     }
     // manual：R7/C11 约束在页面逻辑层；同样只预览，不写账本、不扣额度
@@ -209,8 +210,8 @@ export function ModelsPage() {
     const r = manualPick(pool, priceCap, Date.now());
     const cost = r.source && r.source.price !== null ? r.source.price / 1000 : 0;
     show(r.source
-      ? `dry-run（未写账本）：manual 将命中 ${r.source.agent}/${r.source.model} · 预估 ¥${cost.toFixed(4)} —— ${r.reason}`
-      : `dry-run（未写账本）：将回退本地 —— ${r.reason}`);
+      ? `试算（未写账本）：手动路由将命中 ${r.source.agent}/${r.source.model} · 预估 ¥${cost.toFixed(4)} —— ${r.reason}`
+      : `试算（未写账本）：将回退本地 —— ${r.reason}`);
   }
 
   /** A31-c：手工兜底（余额/日配额/单价）写 llm-config.json，仅管理员；写完刷新快照与视图（TTL 内不重复打厂商） */
@@ -240,265 +241,245 @@ export function ModelsPage() {
     }
   }
 
+const engine = sources[0];
+  const primaryModel = engine?.model ?? '未配置';
+  const gatewayText = gatewayState === 'configured' ? '可用' : gatewayState === 'degraded' ? '已降级' : '未配置';
+
   return (
-    <div className="p0-page af-page" data-testid="models-page">
-      <div className="af-head" data-testid="models-head">
-        <h1>大模型配置</h1>
-        <span className="sub">
-          向量模型 + LLM 四用途（计费）+ 反代理映射 · 配置落盘 localStorage（API Key 仅内存 R2）· 模拟 = dry-run · fallback_local 恒开（R3）
-        </span>
-        <span className="right">
-          <span className="p0-tag info">cap 与内核路由同源</span>
-          <button type="button" className="btn" data-testid="models-reload" onClick={() => void reloadAll()}>重新读取</button>
-        </span>
-      </div>
-
-      {/* ── 摘要读数条（宿主快照 / 内核源 / 余额视图真实回执） ── */}
-      <section className="af-panel" data-testid="models-readout">
-        <div className="af-ph"><h3>模型摘要</h3><span className="hint">宿主快照 + 内核账本 · 非示例数据</span></div>
-        <div className="af-pb">
-          <div className="af-g4">
-            <div className="af-stat">
-              <div className="k">向量模型 <span>model_config</span></div>
-              <div className="v sm">{vector.label}</div>
-              <div className="d mut">{vector.dims} 维 · 账本向量 {vectorCount} 条</div>
+    <div className="cn-page" data-testid="models-page">
+      <div className="page">
+        <div className="page-head" data-testid="models-head">
+          <div>
+            <h1>大模型配置</h1>
+            <div className="page-sub">
+              <span className={`live${gatewayState === 'degraded' ? ' wait' : gatewayState === 'unconfigured' ? ' bad' : ''}`} />
+              网关{gatewayText}
+              <span className="sep" />
+              <b>{sources.length}</b> 个可用引擎
+              <span className="sep" />
+              向量 <b>{vector.dims}</b> 维 · <b>{vectorCount}</b> 条
+              <span className="sep" />
+              余额视图 <b>{billingError ? '未取数' : `${billingViews.length} 个引擎`}</b>
             </div>
-            <div className="af-stat">
-              <div className="k">网关状态 <span>llm snapshot</span></div>
-              <div className={`v sm${gatewayState === 'degraded' ? ' bad' : ''}`}>
-                {gatewayState === 'configured' ? '可用' : gatewayState === 'degraded' ? '降级' : '未配置'}
-              </div>
-              <div className={gatewayState === 'configured' ? 'd' : 'd mut'}>
-                {gatewayState === 'configured' ? '宿主快照有可用网关' : '未配置/降级 → 路由回退本地'}
-              </div>
-            </div>
-            <div className="af-stat">
-              <div className="k">反代理源 <span>sources</span></div>
-              <div className="v">{sources.length}</div>
-              <div className="d mut">路由 {selectMode === 'auto' ? 'auto（内核统一路由）' : `manual · 勾选 ${selected.length}`}</div>
-            </div>
-            <div className="af-stat">
-              <div className="k">配置校验 <span>4 用途</span></div>
-              <div className={`v${usageErrors.length ? ' bad' : ''}`}>{usageErrors.length}</div>
-              <div className={usageErrors.length ? 'd bad' : 'd'}>
-                {usageErrors.length ? usageErrors[0] : `本地 ${USAGE_KEYS.filter((u) => usages[u].local).length} / 网络 ${USAGE_KEYS.filter((u) => usages[u].net).length} 用途已开`}
-              </div>
-            </div>
+            <div className="lead">引擎、向量与费用一处配置；拨测与余额标明来源。</div>
           </div>
-          <p className="af-note">来源：宿主 llm 快照、内核 model_config / 反代理源 / 向量条数、llm:billing 回执；取不到显示未配置。</p>
-        </div>
-      </section>
-
-      {/* ── 场景分组：清单路由 / 单价配额 / 精炼引擎 / 连接测试 ── */}
-      <div className="af-g2" data-testid="models-groups">
-        <section className="af-panel" data-testid="models-group-route">
-          <div className="af-ph"><h3>模型清单与路由</h3><span className="hint">P13 · 19.8</span></div>
-          <div className="af-pb">
-            <p className="af-q">请求最终落到哪个模型，auto / manual 各自怎么选？</p>
-            <div className="af-mini">
-              <span>源 <b>{sources.length}</b></span>
-              <span>模式 <b>{selectMode}</b></span>
-              <span>免费优先 <b>恒开</b></span>
-              <span>封顶 <b>{priceCap === null ? '未设置' : `¥${priceCap}`}</b></span>
-            </div>
-            <p className="af-note">来源：内核反代理源 + 封顶快照；dry-run 与真实路由同源。</p>
-            <div className="af-actions">
-              <button type="button" className="btn primary" data-testid="models-dry-run" onClick={() => void handleSimulate()}>dry-run 模拟路由</button>
-              <button type="button" className="btn" data-testid="models-jump-proxy" onClick={() => jumpTo(2, 'models-sec-proxy')}>打开反向代理</button>
-            </div>
-          </div>
-        </section>
-
-        <section className="af-panel" data-testid="models-group-billing">
-          <div className="af-ph"><h3>按引擎的手工兜底单价 / 配额</h3><span className="hint">llm-config.json</span></div>
-          <div className="af-pb">
-            <p className="af-q">余额 / 日配额查不到时，手工兜底的单价与额度是什么？</p>
-            <div className="af-mini">
-              <span>引擎视图 <b>{billingViews.length}</b></span>
-              <span>TTL <b>{Math.round(billingTtl / 60000)} 分钟</b></span>
-              <span>最近查询 <b>{billingAt ? new Date(billingAt).toLocaleTimeString('zh-CN', { hour12: false }) : '未查询'}</b></span>
-              <span className={billingError ? 'bad' : ''}>错误 <b className={billingError ? 'bad' : ''}>{billingError ?? '无'}</b></span>
-            </div>
-            <p className="af-note">来源：llm:billing 回执；手工单价写 llm-config.json（仅管理员）。</p>
-            <div className="af-actions">
-              <button type="button" className="btn" data-testid="models-refresh-billing" disabled={billingLoading} onClick={() => void loadBilling(true)}>
-                {billingLoading ? '查询中…' : '刷新余额（绕过 TTL）'}
-              </button>
-              <button type="button" className="btn" data-testid="models-jump-billing" onClick={() => jumpTo(1, 'models-sec-billing')}>打开计费</button>
-            </div>
-          </div>
-        </section>
-
-        <section className="af-panel" data-testid="models-group-refine">
-          <div className="af-ph"><h3>LLM 精炼引擎</h3><span className="hint">已迁入本页</span></div>
-          <div className="af-pb">
-            <p className="af-q">L1–L5 精炼用的引擎与通道在哪里配？</p>
-            <div className="af-mini">
-              <span>位置 <b>引擎页</b></span>
-              <span>校验错误 <b className={usageErrors.length ? 'bad' : ''}>{usageErrors.length}</b></span>
-              <span>全局参数页 <b>不再重复出现</b></span>
-            </div>
-            <p className="af-note">来源：本页 LlmEngineCard（已迁入）；与四用途同一份配置 + 内核快照。</p>
-            <div className="af-actions">
-              <button type="button" className="btn" data-testid="models-jump-refine" onClick={() => jumpTo(0, 'llm-engine-card')}>打开精炼引擎</button>
-            </div>
-          </div>
-        </section>
-
-        <section className="af-panel" data-testid="models-group-conn">
-          <div className="af-ph"><h3>连接测试与真实失败原因</h3><span className="hint">快照 / 余额 / 向量探针</span></div>
-          <div className="af-pb">
-            <p className="af-q">网关通不通，失败时是哪个环节、什么原因？</p>
-            <div className="af-mini">
-              <span>网关 <b>{gatewayState}</b></span>
-              <span>余额查询 <b>{billingError ? '失败' : billingAt ? '成功' : '未查询'}</b></span>
-              <span>向量库 <b>{vectorCount} 条</b></span>
-              <span className={billingError ? 'bad' : ''}>失败原因 <b className={billingError ? 'bad' : ''}>{billingError ?? '无'}</b></span>
-            </div>
-            <p className="af-note">失败原因原样展示宿主 / 厂商回执，不包装；无宿主通道时标注未配置。</p>
-            <div className="af-actions">
-              <button type="button" className="btn" data-testid="models-test-conn" onClick={() => void reloadAll()}>测试连接（刷新快照 + 余额）</button>
-              <a className="btn" data-testid="models-jump-audit" href="../audit.html">查看路由审计</a>
-            </div>
-          </div>
-        </section>
-      </div>
-
-      {usageErrors.length > 0 && (
-        <div className="p0-banner err" data-testid="usage-errors">
-          ⚠ 校验未过：
-          <ul style={{ margin: '6px 0 0', paddingLeft: 20 }}>
-            {usageErrors.map((e) => <li key={e}>{e}</li>)}
-          </ul>
-        </div>
-      )}
-
-      <div className="p0-tabs" role="tablist" data-testid="models-tabs">
-        {['引擎', '计费', '反向代理'].map((label, i) => (
-          <button
-            key={label} type="button" role="tab" aria-selected={tab === i}
-            className={`p0-tab${tab === i ? ' active' : ''}`}
-            data-testid={`mtab-${i}`} data-tab={i}
-            onClick={() => setTab(i)}
-          >{label}</button>
-        ))}
-      </div>
-
-      {tab === 0 && (
-      <div className="p0-sec" data-testid="models-sec-engine">
-        <div className="p0-sec-hd">
-          <h3>引擎</h3>
-          <span className="p0-tag">向量模型 · 宿主网关真实引擎</span>
-        </div>
-        {/* 2026-11-22 用户要求：本页签内容回退到本轮改动前（取消页签内两列网格，恢复整宽纵向排列） */}
-        <VectorCard
-          value={vectorKey}
-          onChange={setVectorKey}
-          count={vectorCount}
-          onToast={show}
-          onProbe={(apiKey) => coreVectorProbe(vectorKey, apiKey)}
-          saving={saving}
-        />
-        {/* 2026-11-21 用户要求：LLM 精炼引擎整块从「参数」迁到这里，与向量模型同属引擎配置 */}
-        <LlmEngineCard />
-        <div className="card" data-testid="engine-summary">
-          <b>引擎概览（宿主网关真实快照）</b>
-          <div className="note">引擎清单见「反向代理 · 来源映射」，此处只给网关汇总。</div>
-          <div className="row" style={{ gap: 22, marginTop: 8 }}>
-            <span data-testid="engine-gateway-state">
-              网关：<b>{gatewayState === 'configured' ? '已配置可用' : gatewayState === 'degraded' ? '配置存在但不可用' : '未接入 / 未配置'}</b>
-            </span>
-            <span data-testid="engine-count">
-              可用引擎：<b>{sources.length}</b> 个
-            </span>
-            <span>
-              选择模式：<b>{selectMode === 'auto' ? 'auto 择优' : 'manual 手选'}</b>
-            </span>
-            <span>
-              成本上限：<b>{costCap === null ? '未设置' : `¥${costCap}`}</b> / 日
-            </span>
+          <div className="ph-actions">
+            <button className="btn" type="button" data-testid="models-reload" onClick={() => void reloadAll()}>重新读取</button>
+            <button className="btn primary" type="button" data-testid="save-config" disabled={saving} onClick={() => void handleSave()}>
+              {saving ? '保存中…' : '保存配置'}
+            </button>
           </div>
         </div>
-      </div>
-      )}
 
-      {tab === 1 && (
-      <div className="p0-sec" data-testid="models-sec-billing">
-        <div className="p0-sec-hd">
-          <h3>计费</h3>
-          <span className="p0-tag">四用途 · 余额 provenance · 手工单价/配额</span>
-        </div>
-        <LlmUsageTable usages={usages} onChange={patchUsage} />
-        <BillingPanel
-          views={billingViews}
-          ttlMs={billingTtl}
-          fetchedAt={billingAt}
-          loading={billingLoading}
-          error={billingError}
-          hostAvailable={hostLlmAvailable()}
-          onRefresh={() => { void loadBilling(true); }}
-          onSaveManual={(id, patch) => { void saveManualBilling(id, patch); }}
-          onSetKey={(id, value) => { void setBillingKey(id, value); }}
-        />
-
-        {/* 2026-11-22 用户要求：本页签内容回退到本轮改动前（取消页签内两列网格，恢复整宽纵向排列） */}
-        <div className="card models-audit" data-testid="audit-echo">
-            <b>审计回显（R10 / 4.3）</b>
-            <div className="note">保存写 param_save；真实调用写 llm_proxy/llm_fallback；dry-run 不写账本。</div>
-            {auditLog.length === 0 && <div className="dim" style={{ padding: '6px 0' }}>暂无本会话审计条目</div>}
-            {auditLog.map((e, i) => (
-              <div className="aentry" key={`${e.at}-${i}`} data-testid={`audit-entry-${i}`}>
-                {e.event === 'model_config' ? (
-                  <>
-                    <span className="aev">model_config</span>
-                    <span className="adim">vector={e.vector ?? '未记录'}{e.dims === null ? '' : `（${e.dims} 维）`}</span>
-                    <span className="adim">重嵌入 {e.reembedded ?? '未记录'} 条</span>
-                    <span className="adim">{e.persisted === null ? '持久化：未记录' : e.persisted ? '已持久化' : '仅本次运行'}</span>
-                  </>
-                ) : (
-                  <>
-                    <span className="aev">{e.llm_proxy_source === 'agent:local' ? 'local 回退' : 'llm_proxy'}</span>
-                    <span className="adim">llm_proxy_source={e.llm_proxy_source}</span>
-                    <span className="adim">cost={e.cost === null ? '未记录（usage/单价未设置）' : `¥${e.cost.toFixed(4)}（usage × 单价推算，非厂商账单）`}</span>
-                    <span className="adim">mode={e.mode}</span>
-                  </>
-                )}
-              </div>
-            ))}
+        <div className="kpis" data-testid="models-summary" data-readout="models-readout">
+          <div className="kpi">
+            <div className="k">网关</div>
+            <div className={`v${gatewayState === 'degraded' ? ' bad' : ''}`}>{gatewayText}</div>
+            <div className="d">宿主 llm 快照 · 可用源 {sources.length} 个</div>
+          </div>
+          <div className="kpi">
+            <div className="k">主引擎</div>
+            <div className="v" style={{ fontSize: 18 }}>{primaryModel}</div>
+            <div className="d">{engine ? `${engine.agent} · ${engine.tier}` : '浏览器静态环境无宿主网关'}</div>
+          </div>
+          <div className="kpi">
+            <div className="k">向量</div>
+            <div className="v">{vector.dims}<em>维</em></div>
+            <div className="d">{vector.label} · 已建 {vectorCount} 条</div>
+          </div>
+          <div className="kpi">
+            <div className="k">余额视图</div>
+            <div className={`v${billingError ? ' bad' : ''}`}>{billingError ? '未取数' : billingViews.length}{!billingError && <em>个</em>}</div>
+            <div className="d">{billingError ? `查询失败：${billingError}` : billingAt ? `最近查询 ${new Date(billingAt).toLocaleTimeString('zh-CN', { hour12: false })}` : '尚未查询'}</div>
+          </div>
         </div>
 
-        <div className="card">
-            <b>保存</b>
-            <div className="note">保存后写 param_save 审计；price_cap 校验不过会拒绝保存。</div>
-            <div className="row" style={{ marginTop: 8, alignItems: 'center', gap: 14 }}>
-              <button className="btn" data-testid="save-config" onClick={handleSave}>保存 model_config</button>
-              <span className="dim">price_cap 校验：{priceCap === null ? '未设置' : capCheck.ok ? '通过' : capCheck.msg}</span>
+        <div className="notice err" hidden={usageErrors.length === 0} data-testid="usage-errors">
+          <span className="ni">!</span>
+          <div><b>配置校验未通过。</b>{usageErrors.length > 0 ? usageErrors.join('；') : ''}</div>
+        </div>
+        <div className="notice warn" hidden={gatewayState !== 'degraded'} data-testid="models-degraded">
+          <span className="ni">!</span>
+          <div><b>网关已降级。</b>宿主快照存在但不可用，路由将回退本地。</div>
+          <div className="right"><span className="badge warn">已降级</span></div>
+        </div>
+
+        <div className="tabs" role="tablist" data-testid="models-tabs">
+          {['引擎与向量', '计费与余额', '反向代理'].map((label, i) => (
+            <button
+              key={label} type="button" role="tab" aria-selected={tab === i}
+              className={`tab${tab === i ? ' active' : ''}`}
+              data-testid={`mtab-${i}`} data-tab={i}
+              onClick={() => setTab(i)}
+            >{label}</button>
+          ))}
+        </div>
+
+        {tab === 0 && (
+          <div className="model-grid" data-testid="models-sec-engine">
+            <div className="stack">
+              <VectorCard
+                value={vectorKey}
+                onChange={setVectorKey}
+                count={vectorCount}
+                onToast={show}
+                onProbe={(apiKey) => coreVectorProbe(vectorKey, apiKey)}
+                saving={saving}
+              />
+              <LlmEngineCard />
             </div>
-        </div>
-      </div>
-      )}
+            <aside className="model-rail">
+              <section className="card">
+                <div className="card-hd"><h2>网关状态</h2><span className={`badge ${gatewayState === 'configured' ? 'ok' : gatewayState === 'degraded' ? 'warn' : ''}`}>{gatewayText}</span></div>
+                <div className="card-bd" data-testid="engine-summary">
+                  <dl className="kv">
+                    <dt>路由策略</dt><dd>{selectMode === 'auto' ? '自动择优' : '手动指定'}</dd>
+                    <dt>当前主路由</dt><dd data-testid="engine-gateway-state">{engine ? `${engine.agent} / ${engine.model}` : '未配置引擎'}</dd>
+                    <dt>可用引擎</dt><dd><b data-testid="engine-count">{sources.length}</b> 个</dd>
+                    <dt>成本上限</dt><dd>{costCap === null ? '未设置' : `¥${costCap}`}</dd>
+                    <dt>价格上限</dt><dd>{priceCap === null ? '未设置' : `¥${priceCap} / 百万词元`}</dd>
+                  </dl>
+                  <div className="row" style={{ marginTop: 8 }}>
+                    <button className="btn sm" type="button" data-testid="models-dry-run" onClick={() => void handleSimulate()}>模拟一次路由</button>
+                    <button className="btn sm" type="button" data-testid="models-jump-proxy" onClick={() => jumpTo(2, 'models-sec-proxy')}>查看反代</button>
+                  </div>
+                  <div className="note" style={{ marginTop: 7 }}>试算与真实路由使用同一份快照；不写账本、不扣额度。</div>
+                </div>
+              </section>
+              <section className="card">
+                <div className="card-hd"><h2>配置状态</h2><span className={`badge ${usageErrors.length ? 'warn' : 'ok'}`}>{usageErrors.length ? `${usageErrors.length} 项待修` : '校验通过'}</span></div>
+                <div className="card-bd">
+                  <div className="mini-stats" style={{ gridTemplateColumns: 'repeat(2,minmax(0,1fr))' }}>
+                    <div className="mini-stat"><span>本地用途</span><b>{USAGE_KEYS.filter((u) => usages[u].local).length}</b></div>
+                    <div className="mini-stat"><span>网络用途</span><b>{USAGE_KEYS.filter((u) => usages[u].net).length}</b></div>
+                  </div>
+                  <div className="config-row"><span>保存位置</span><span className="right"><b>本地配置</b></span></div>
+                  <div className="config-row"><span>API Key</span><span className="right"><span className="badge">仅内存 · 不落盘</span></span></div>
+                  <div className="row" style={{ marginTop: 8 }}>
+                    <button className="btn sm" type="button" data-testid="models-test-conn" onClick={() => void reloadAll()}>测试连接</button>
+                    <a className="btn sm" data-testid="models-jump-audit" href="../audit.html">查看路由审计</a>
+                  </div>
+                </div>
+              </section>
+            </aside>
+          </div>
+        )}
 
-      {tab === 2 && (
-      <div className="p0-sec" data-testid="models-sec-proxy">
-        <div className="p0-sec-hd">
-          <h3>反向代理</h3>
-          <span className="p0-tag">来源映射 · price_cap / cost_cap（与内核路由同源）</span>
-        </div>
-        <ProxyPanel
-          state={gatewayState}
-          sources={sources}
-          selected={selected}
-          selectMode={selectMode}
-          priceCap={priceCap}
-          costCap={costCap}
-          onToggleSource={(a) => setSelected((s) => (s.includes(a) ? s.filter((x) => x !== a) : [...s, a]))}
-          onSelectMode={setSelectMode}
-          onPriceCap={handlePriceCap}
-          onCostCap={handleCostCap}
-          onSimulate={handleSimulate}
-        />
+        {tab === 1 && (
+          <div className="model-grid" data-testid="models-sec-billing">
+            <div className="stack">
+              <LlmUsageTable usages={usages} onChange={patchUsage} />
+              <BillingPanel
+                views={billingViews}
+                ttlMs={billingTtl}
+                fetchedAt={billingAt}
+                loading={billingLoading}
+                error={billingError}
+                hostAvailable={hostLlmAvailable()}
+                onRefresh={() => { void loadBilling(true); }}
+                onSaveManual={(id, patch) => { void saveManualBilling(id, patch); }}
+                onSetKey={(id, value) => { void setBillingKey(id, value); }}
+              />
+              <section className="card models-audit" data-testid="audit-echo">
+                <div className="card-hd"><h2>审计回显</h2><span className="badge">本会话</span><span className="right mini">试算不写账本</span></div>
+                <div className="card-bd">
+                  {auditLog.length === 0 && <div className="note" style={{ padding: '6px 0' }}>暂无本会话审计条目</div>}
+                  {auditLog.map((e, i) => (
+                    <div className="aentry" key={`${e.at}-${i}`} data-testid={`audit-entry-${i}`}>
+                      {e.event === 'model_config' ? (
+                        <>
+                          <span className="aev">模型配置</span>
+                          <span className="adim">vector={e.vector ?? '未记录'}{e.dims === null ? '' : `（${e.dims} 维）`}</span>
+                          <span className="adim">重嵌入 {e.reembedded ?? '未记录'} 条</span>
+                          <span className="adim">{e.persisted === null ? '持久化：未记录' : e.persisted ? '已持久化' : '仅本次运行'}</span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="aev">{e.llm_proxy_source === 'agent:local' ? 'local 回退' : 'llm_proxy'}</span>
+                          <span className="adim">llm_proxy_source={e.llm_proxy_source}</span>
+                          <span className="adim">cost={e.cost === null ? '未记录（usage/单价未设置）' : `¥${e.cost.toFixed(4)}（usage × 单价推算，非厂商账单）`}</span>
+                          <span className="adim">mode={e.mode}</span>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
+              <section className="card">
+                <div className="card-hd"><h2>保存</h2><span className="badge">模型配置</span><span className="right mini">写参数审计</span></div>
+                <div className="card-bd">
+                  <div className="note">保存后会写参数审计；价格上限校验不过会拒绝保存。</div>
+                  <div className="row" style={{ marginTop: 8 }}>
+                    <button className="btn primary" data-testid="save-config-billing" disabled={saving} onClick={() => void handleSave()}>
+                      {saving ? '保存中…' : '保存模型配置'}
+                    </button>
+                    <span className="mini">价格上限校验：{priceCap === null ? '未设置' : capCheck.ok ? '通过' : capCheck.msg}</span>
+                  </div>
+                </div>
+              </section>
+            </div>
+            <aside className="model-rail">
+              <section className="card">
+                <div className="card-hd"><h2>计费口径</h2></div>
+                <div className="card-bd">
+                  <dl className="kv">
+                    <dt>余额</dt><dd>仅厂商端点成功时实时；失败降级手工并写明原因</dd>
+                    <dt>配额 / 单价</dt><dd>厂商不提供，恒为手工值</dd>
+                    <dt>成本</dt><dd>本地用量 × 手工单价，仅推算</dd>
+                  </dl>
+                </div>
+              </section>
+              <section className="card">
+                <div className="card-hd"><h2>余额查询</h2><span className={`badge ${billingError ? 'bad' : 'ok'}`}>{billingError ? '失败' : billingAt ? '成功' : '未查询'}</span></div>
+                <div className="card-bd">
+                  <div className="config-row"><span>缓存 TTL</span><span className="right"><b>{Math.round(billingTtl / 60000)} 分钟</b></span></div>
+                  <div className="config-row"><span>最近查询</span><span className="right"><b>{billingAt ? new Date(billingAt).toLocaleTimeString('zh-CN', { hour12: false }) : '未查询'}</b></span></div>
+                  {billingError && <div className="note" style={{ color: 'var(--err)' }}>{billingError}</div>}
+                  <div className="row" style={{ marginTop: 8 }}>
+                    <button className="btn sm" type="button" data-testid="models-refresh-billing" disabled={billingLoading} onClick={() => void loadBilling(true)}>
+                      {billingLoading ? '查询中…' : '刷新余额'}
+                    </button>
+                  </div>
+                </div>
+              </section>
+            </aside>
+          </div>
+        )}
+
+        {tab === 2 && (
+          <div className="model-grid" data-testid="models-sec-proxy">
+            <div className="stack">
+              <ProxyPanel
+                state={gatewayState}
+                sources={sources}
+                selected={selected}
+                selectMode={selectMode}
+                priceCap={priceCap}
+                costCap={costCap}
+                onToggleSource={(a) => setSelected((s) => (s.includes(a) ? s.filter((x) => x !== a) : [...s, a]))}
+                onSelectMode={setSelectMode}
+                onPriceCap={handlePriceCap}
+                onCostCap={handleCostCap}
+                onSimulate={handleSimulate}
+              />
+            </div>
+            <aside className="model-rail">
+              <section className="card">
+                <div className="card-hd"><h2>路由口径</h2><span className="badge">统一路由</span></div>
+                <div className="card-bd">
+                  <dl className="kv">
+                    <dt>模式</dt><dd>{selectMode === 'auto' ? '自动择优' : '手动指定'}</dd>
+                    <dt>价格上限</dt><dd>{priceCap === null ? '未设置' : `¥${priceCap} / 百万词元`}</dd>
+                    <dt>单次上限</dt><dd>{costCap === null ? '未设置' : `¥${costCap}`}</dd>
+                    <dt>回退</dt><dd>本地 · 恒开</dd>
+                  </dl>
+                  <div className="note" style={{ marginTop: 7 }}>超上限直接拒绝，不静默换更贵来源；试算不写账本。</div>
+                </div>
+              </section>
+            </aside>
+          </div>
+        )}
       </div>
-      )}
       {toast}
     </div>
   );

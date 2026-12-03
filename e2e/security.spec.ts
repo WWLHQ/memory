@@ -1,7 +1,7 @@
 // E2E 测试：账号与安全页（REQ-006 / P12）——批次7 起接真登录后端做管理员门禁断言。
 // 管理员：策略可改 + 账号表/改密卡可用；普通成员/未登录：敏感区只读并提示「需管理员」。
 // 安全操作（策略变更）真写内核审计 security_change 并回执 request_id。
-// 现行结构：4 个页签（sec-tab-0 检查摘要 / sec-tab-1 危险操作卡 11 张 / sec-tab-2 账号与密钥 / sec-tab-3 L0 审计）；
+// 现行结构：5 个页签（0 安全概览 / 1 账号与访问 / 2 密钥与凭证 / 3 数据维护 / 4 审计）；
 //   各面板用 hidden 挂载（DOM 常驻），断言前必须切到对应页签，否则元素存在但不可见。
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -41,8 +41,8 @@ async function useSession(page: Page, sid: string): Promise<void> {
   }, [SESSION_KEY, sid]);
 }
 
-/** 切到指定页签（0 检查摘要 / 1 危险操作卡 / 2 账号与密钥 / 3 L0 审计） */
-async function secTab(page: Page, i: 0 | 1 | 2 | 3): Promise<void> {
+/** 切到指定页签（0 安全概览 / 1 账号与访问 / 2 密钥与凭证 / 3 数据维护 / 4 审计） */
+async function secTab(page: Page, i: 0 | 1 | 2 | 3 | 4): Promise<void> {
   await page.locator(`[data-testid="sec-tab-${i}"]`).click();
   await expect(page.locator(`[data-testid="sec-tab-${i}"]`)).toHaveAttribute('aria-selected', 'true');
 }
@@ -66,16 +66,16 @@ test.afterAll(async () => {
 });
 
 test.describe('账号与安全页 · 未登录（只读门禁）', () => {
-  test('五区块渲染 + 加密只读 + 成员/密钥空表', async ({ page }) => {
+  test('五个页签渲染 + 加密只读 + 成员/密钥空表', async ({ page }) => {
     const errors = collectErrors(page);
     await page.goto(APP);
     await expect(page.locator('[data-testid="security-page"]')).toBeVisible();
     // 检查摘要页：加密状态只读卡
     await expect(page.locator('[data-testid="encrypt-card"]')).toContainText('AES');
-    // 危险操作卡页：L0 密钥环未登录 → 只读提示，不渲染管理表单
+    // 账号与访问页：L0 密钥环未登录 → 只读提示，不渲染管理表单
     await secTab(page, 1);
     await expect(page.locator('[data-testid="l0-admin-required"]')).toBeVisible();
-    // 账号与密钥页：角色矩阵 + 成员/密钥空表
+    // 密钥与凭证页：角色矩阵 + 成员/密钥空表
     await secTab(page, 2);
     await expect(page.locator('[data-testid="role-matrix"]')).toBeVisible();
     // 无种子成员/密钥：仅表头行（不伪造 4 成员/2 密钥）
@@ -113,7 +113,7 @@ test.describe('账号与安全页 · 未登录（只读门禁）', () => {
     await expect(page.locator('[data-testid^="rotate-"]')).toHaveCount(0);
   });
 
-  test('新增：顶部安全摘要读数条 + 四个真实场景分组（未登录如实标注）', async ({ page }) => {
+  test('顶部安全摘要读数条 + 四个真实场景分组（未登录如实标注）', async ({ page }) => {
     await page.goto(APP);
     const readout = page.locator('[data-testid="security-readout"]');
     await expect(readout).toBeVisible();
@@ -272,7 +272,7 @@ test.describe('账号与安全页 · 管理员', () => {
     }
   });
 
-  test('几何：四组卡等宽 2×2；摘要页三卡同列同宽、无 2/3+1/3 参差', async ({ page }) => {
+  test('几何：四组卡同排等宽；概览检查表宽于加密卡并同顶对齐', async ({ page }) => {
     await page.goto(APP);
     const g = await page.evaluate(() => {
       const r = (sel: string) => {
@@ -286,16 +286,22 @@ test.describe('账号与安全页 · 管理员', () => {
         session: r('[data-testid="security-group-session"]'),
         l0: r('[data-testid="security-group-l0"]'),
         chain: r('[data-testid="security-group-chain"]'),
+        grid: r('.cx-grid4'),
       };
     });
     for (const k of ['account', 'session', 'l0', 'chain'] as const) expect(g[k]).not.toBeNull();
-    // 2×2：同排等宽
+    // 默认 1280 视口、内容 1180：四组卡一行排开，等宽同顶
+    expect(Math.abs(g.account!.y - g.session!.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(g.account!.y - g.l0!.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(g.account!.y - g.chain!.y)).toBeLessThanOrEqual(1);
     expect(Math.abs(g.account!.w - g.session!.w)).toBeLessThanOrEqual(1);
-    expect(Math.abs(g.l0!.w - g.chain!.w)).toBeLessThanOrEqual(1);
     expect(Math.abs(g.account!.w - g.l0!.w)).toBeLessThanOrEqual(1);
-    expect(Math.abs(g.account!.x - g.l0!.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(g.account!.w - g.chain!.w)).toBeLessThanOrEqual(1);
+    expect(g.account!.x).toBeLessThan(g.session!.x);
+    expect(g.session!.x).toBeLessThan(g.l0!.x);
+    expect(g.l0!.x).toBeLessThan(g.chain!.x);
 
-    // 摘要页签：检查表整行 + 危险操作卡/加密卡同排等宽
+    // 概览页签：检查表整行 + 加密卡同顶，检查列更宽（1.65fr / 1fr）
     const s = await page.evaluate(() => {
       const r = (sel: string) => {
         const el = document.querySelector(sel);
@@ -304,16 +310,13 @@ test.describe('账号与安全页 · 管理员', () => {
         return { x: b.x, y: b.y, w: b.width };
       };
       return {
-        checks: r('[data-testid="security-checks"]'),
-        danger: r('[data-testid="danger-overview"]'),
+        checks: r('.sec-overview-grid > section:first-child'),
         enc: r('[data-testid="encrypt-card"]'),
       };
     });
-    expect(s.danger).not.toBeNull();
     expect(s.enc).not.toBeNull();
-    expect(Math.abs(s.danger!.w - s.enc!.w)).toBeLessThanOrEqual(1);
-    expect(Math.abs(s.danger!.y - s.enc!.y)).toBeLessThanOrEqual(1);
-    expect(s.checks!.w).toBeGreaterThan(s.danger!.w);
+    expect(Math.abs(s.checks!.y - s.enc!.y)).toBeLessThanOrEqual(2);
+    expect(s.checks!.w).toBeGreaterThan(s.enc!.w);
   });
 
   test('白底：四组卡与页签内卡片 = --surface（浅色 #FFFFFF / 深色 #0C1424）', async ({ page }) => {
@@ -329,9 +332,9 @@ test.describe('账号与安全页 · 管理员', () => {
     const light = await read();
     expect(light.groups.length).toBe(4);
     for (const bg of light.groups) expect(bg).toBe('rgb(255, 255, 255)');
-    // 四个页签逐个检查页签内真实卡片（检查摘要页可无 .card，其余三页必须有）
+    // 五个页签逐个检查页签内真实卡片（概览页可无 .card，其余页必须有）
     let sawCard = false;
-    for (const i of [0, 1, 2, 3] as const) {
+    for (const i of [0, 1, 2, 3, 4] as const) {
       await secTab(page, i);
       const bgs = (await read()).cards;
       if (bgs.length) sawCard = true;

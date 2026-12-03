@@ -1,5 +1,6 @@
 // MCP 召回工具编排（批次11/13/29/32/33）：项目自动定位 / 列表 / 提示行与明细组装 / 按客户端能力选档位。
 // 两条传输（HTTP 8204、TCP 8202）共用；所有数字来自 storage 真实账本与 recall 审计。
+import { randomBytes } from 'node:crypto';
 import type { MemAgent, Memory, ProjectRecord, RecallMode, RecallResult, Scene, StorageBackend } from './types.ts';
 import { findParamsSnapshot } from './paramsSnapshot.ts';
 import { projectInScope, DEFAULT_MCP_ACCOUNT, type McpAccount } from './mcpAuth.ts';
@@ -278,6 +279,8 @@ export async function runRecallTool(
    *  就把按钮放进本机明细页，卡内挂可点链接。未提供 detail（TCP 8202）时返回 null，行为不变。 */
   const issueDetailPage = (): string | null => {
     if (!detail) return null;
+    // P2-17：每次签票生成一次性 CSP nonce；页面内联脚本只认它，CSP 不再需要 script-src unsafe-inline。
+    const nonce = randomBytes(18).toString('base64');
     const page = buildRecallDetailPage(recall, hint, price, {
       project_id: project.project_id,
       query,
@@ -286,10 +289,18 @@ export async function runRecallTool(
       expiresAt: stamp + RECALL_DETAIL_TTL_MS,
       snapshot_hash: echo.snapshot_hash,
       observed_at: echo.observed_at,
-    });
+    }, nonce);
     const ticket = detail.tickets.issue({
       html: page,
+      nonce,
       memIds: recall.hits.map((h) => h.mem_id),
+      account: {
+        user_id: account.user_id,
+        team_id: account.team_id,
+        enterprise_id: account.enterprise_id,
+        scope_project_ids: [...account.scope_project_ids],
+        is_admin: account.is_admin === true,
+      },
     }, stamp);
     return `${detail.base}/recall/${ticket.id}`;
   };

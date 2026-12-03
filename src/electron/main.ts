@@ -22,6 +22,8 @@ import {
   type BackupKind,
 } from './backupFiles.ts';
 import { validateAuditRecord as sharedValidateAuditRecord } from '../shared/auditShape.ts';
+import { memoryVisibleToSession, projectVisibleToSession, stampAuditTenant } from '../shared/memoryOwnership.ts';
+import { classifyExternalLink } from '../shared/externalLink.ts';
 import { scanHost } from './hostScan.ts';
 import { IPC, missingChannels, handleBootFailure, SHELL_SHORTCUT_CHANNEL, type ShellShortcut } from './ipcChannels.ts';
 import { initAgentProbe, getMonitorStats } from './agentProbe.ts';
@@ -80,14 +82,14 @@ import { memberForbiddenFields, parseRecallHardPatch } from '../shared/recallHar
 import { MemoryPendingStore, type PendingStore } from '../core/memagent/pendingWrites.ts';
 import { summarizePendingWrites } from '../shared/pendingWritesView.ts';
 import { ensureSharedProject } from '../core/memagent/mcpRecall.ts';
-import { FileTokenStore } from '../core/memagent/tokenStore.ts';
+import { FileTokenStore, type TokenStorePort } from '../core/memagent/tokenStore.ts';
 import { FileMemberStore } from '../core/memagent/memberStore.ts';
 import { loadOrCreateTenant, readTenantFile, writeTenant } from './tenantSource.ts';
 import { loadOwnerBindings, writeOwnerBindings, normalizeOwnerBindingsInput } from './ownerBindings.ts';
 import { DEFAULT_TENANT, type TenantTriple } from '../shared/tenantDefaults.ts';
 import { PgSyncHub } from '../core/memagent/pgSyncHub.ts';
 import { reconcile as syncReconcileEngine } from '../core/memagent/sync.ts';
-import { createWebhook } from '../core/memagent/webhook.ts';
+import { createWebhook, HashIndex } from '../core/memagent/webhook.ts';
 import { createWebhookHttpServer } from './webhookServer.ts';
 import type { AuditAction, Category, Form, Memory } from '../core/memagent/types.ts';
 import {
@@ -95,6 +97,7 @@ import {
   type CollectorCursor, type ScanResult,
 } from '../core/memagent/sessionCollector.ts';
 import { DAEMON_DIR_NAME, drainCollectPending, PENDING_DIR_NAME } from '../core/memagent/collectDaemon.ts';
+import { createFilePendingCodec } from '../core/memagent/pendingCrypto.ts';
 import { coreWrite } from '../core/memagent/memories.ts';
 import { checkL0ToL1Quality } from '../core/memagent/qualityGate.ts';
 import { L0Vault } from '../core/memagent/l0vault.ts';
@@ -541,12 +544,17 @@ async function ensureLibraryDirs(pointer: DataRootPointer): Promise<boolean> {
  * 向导执行时那两个文件可能还没搬来。缺这一句的后果是「换了目录 → 账本凭空变空」，所以每启动都核对一次。
  */
 function adoptLibraryFilesIntoPlace(): void {
-  const moves = [
+  const moves: [string, ReturnType<typeof adoptLibraryFile>][] = [
     ['记忆库', adoptLibraryFile(USER_DATA, LIB_PATHS.ledgerDir, LEDGER_FILE_NAME)],
     ['原数据库', adoptLibraryFile(USER_DATA, LIB_PATHS.l0Dir, L0_FILE_NAME)],
     ['L0 密钥环', adoptLibraryFile(USER_DATA, LIB_PATHS.l0Dir, L0_KEYRING_FILE_NAME)],
     ['审计账本', adoptLibraryFile(USER_DATA, LIB_PATHS.ledgerDir, AUDIT_FILE_NAME)],
-  ] as const;
+  ];
+  // 批次49 P1-13：增量日志与记忆库同批补送；目标已有记忆库时不动它，避免把两份日志混在一起。
+  if (!moves[0][1].kept_target) {
+    const journal = adoptLibraryFile(USER_DATA, LIB_PATHS.ledgerDir, `${LEDGER_FILE_NAME}.journal.jsonl`);
+    if (journal.copied || journal.error) moves.push(['记忆库增量日志', journal]);
+  }
   const copied: string[] = moves.filter(([, r]) => r.copied).map(([n]) => n);
   const errors = moves.filter(([, r]) => r.error).map(([n, r]) => `${n}: ${r.error}`);
   // 批次41-A：归档目录整批补送（逐文件，目标同名不动）——漏了它 = 换了目录后历史审计查不到
@@ -812,6 +820,8 @@ async function runBackupOnce(
   const usedDirs = backupTargetDirs(cfg, fallbackDir).map((d) => d.dir);
   const files: BackupFileReceipt[] = [];
   try {
+    // P1-13：备份只复制 memories.db.json；先把增量日志压缩进快照，否则最近写入不在备份里。
+    storage.flushJournal();
     const plan = planBackupFiles(ts, backupPaths(), (p) => existsSync(p));
     if (plan.files.length === 0) {
       return { ok: false, error: '记忆库、原数据库与审计账本都还不存在（尚未产生记忆）' };
@@ -930,7 +940,10 @@ function requireAdmin(sessionId: unknown, channel: string): AdminGate {
 
 async function registerBackupIpc(): Promise<void> {
   ensureBackupScheduler();
-  handleIpc(IPC.backupGetConfig, () => loadBackupConfig());
+  handleIpc(IPC.backupGetConfig, (_e, sessionId?: unknown) => {
+    requireAdminContext(sessionId, IPC.backupGetConfig);
+    return loadBackupConfig();
+  });
   handleIpc(IPC.backupSaveConfig, (_e, patch: Partial<BackupConfig>, sessionId?: string) => {
     const gate = requireAdmin(sessionId, IPC.backupSaveConfig);
     if (!gate.ok) return { ok: false, error: gate.error };
@@ -991,7 +1004,10 @@ async function registerBackupIpc(): Promise<void> {
     void mlog('backup:manual-requested', { by: gate.ctx.user_id });
     return runBackupOnce('manual');
   });
-  handleIpc(IPC.backupList, () => listBackups());
+  handleIpc(IPC.backupList, (_e, sessionId?: unknown) => {
+    requireAdminContext(sessionId, IPC.backupList);
+    return listBackups();
+  });
 }
 
 /**
@@ -999,7 +1015,9 @@ async function registerBackupIpc(): Promise<void> {
  * 旧数据由下次启动的 applyDataRootMigration 复制到新根（不覆盖、不删除源）。
  */
 function registerDataRootIpc(): void {
-  handleIpc(IPC.dataRootGet, () => ({
+  handleIpc(IPC.dataRootGet, (_e, sessionId?: unknown) => {
+    requireAdminContext(sessionId, IPC.dataRootGet);
+    return {
     root: USER_DATA,
     defaultRoot: DEFAULT_DATA_ROOT,
     isDefault: !!DEFAULT_DATA_ROOT && samePath(USER_DATA, DEFAULT_DATA_ROOT),
@@ -1012,8 +1030,10 @@ function registerDataRootIpc(): void {
     activeAuditPath: AUDIT_PATH,
     audit: storage.auditStats,
     actionsLogPath: classifiedPath(USER_DATA, 'actions.log'),
-  }));
-  handleIpc(IPC.dataRootOpen, async () => {
+    };
+  });
+  handleIpc(IPC.dataRootOpen, async (_e, sessionId?: unknown) => {
+    requireAdminContext(sessionId, IPC.dataRootOpen);
     const err = await shell.openPath(USER_DATA);
     if (err) return { ok: false, error: err };
     return { ok: true, path: USER_DATA };
@@ -1296,7 +1316,25 @@ function registerLlmIpc(): void {
   handleIpc(IPC.llmConfigSet, (_e, patch: LlmConfigPatch | undefined, sessionId?: string) => {
     const gate = requireAdmin(sessionId, IPC.llmConfigSet);
     if (!gate.ok) return { ok: false, error: gate.error };
-    const { cfg, keyOp } = mergeLlmConfig(loadLlmConfig(USER_DATA), patch ?? {});
+    const prevCfg = loadLlmConfig(USER_DATA);
+    let merged: ReturnType<typeof mergeLlmConfig>;
+    try {
+      merged = mergeLlmConfig(prevCfg, patch ?? {});
+    } catch (e) {
+      return { ok: false, error: String((e as Error)?.message ?? e) };
+    }
+    const { cfg, keyOp } = merged;
+    // P1-11：端点主机变了但旧密钥仍留着 = 把旧 Key 自动发给新主机。要求先清/换密钥。
+    const keys = loadLlmKeys(USER_DATA);
+    for (const e of cfg.engines) {
+      const prev = prevCfg.engines.find((p) => p.id === e.id);
+      if (!prev || !keys[e.id] || prev.baseURL === e.baseURL) continue;
+      let sameHost = false;
+      try { sameHost = new URL(prev.baseURL).host === new URL(e.baseURL).host; } catch { sameHost = false; }
+      if (!sameHost && keyOp?.id !== e.id) {
+        return { ok: false, error: `引擎 ${e.name} 的端点主机已变更，请重新填写或清除 API Key 后再保存` };
+      }
+    }
     saveLlmConfig(USER_DATA, cfg);
     if (keyOp) saveLlmKey(USER_DATA, keyOp.id, keyOp.value); // 空值 = 清除；密钥本体不进日志
     llmGateway = loadLlmGateway(USER_DATA);
@@ -2701,6 +2739,39 @@ function isTrustedSender(event: { senderFrame?: { url?: string } | null }): bool
 }
 
 /**
+ * 外部链接统一出口：协议/凭据先过滤；非白名单 https 域名必须经用户确认。
+ * 只把 host 放进确认框，不展示完整 URL（避免把查询串里的敏感信息二次暴露）。
+ */
+async function openExternalGuarded(raw: string, parent: BrowserWindow | null): Promise<void> {
+  const decision = classifyExternalLink(raw);
+  if (!decision.ok) {
+    void mlog('app:external-blocked', { reason: decision.reason });
+    return;
+  }
+  if (decision.trusted) {
+    await shell.openExternal(decision.url);
+    return;
+  }
+  const opts = {
+    type: 'question' as const,
+    title: '打开外部链接？',
+    message: `即将用系统浏览器打开：${decision.host}`,
+    detail: '请核对域名，谨防钓鱼。只有你点「打开」后才会离开本应用。',
+    buttons: ['取消', '打开'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+  };
+  const { response } = parent && !parent.isDestroyed()
+    ? await dialog.showMessageBox(parent, opts)
+    : await dialog.showMessageBox(opts);
+  if (response === 1) {
+    void mlog('app:external-open', { host: decision.host });
+    await shell.openExternal(decision.url);
+  }
+}
+
+/**
  * 带来源校验的 IPC 注册（所有存储/宿主动作统一走这里）；同时记录已注册 channel 供启动自检。
  * 批次7：每个 IPC 动作统一留一行耗时日志（成功/失败），失败额外带 error（脱敏见 shared/actionLog）。
  */
@@ -2763,8 +2834,10 @@ function registerLogIpc(): void {
     });
   });
   // 程序运行日志窗口（批次19 起由日志记录页使用）：只读尾读，limit 由渲染层传入（1..50 由 tailActionLog 钳制）
-  handleIpc(IPC.logTail, (_e, limit?: unknown) =>
-    tailActionLog(typeof limit === 'number' ? limit : 5));
+  handleIpc(IPC.logTail, (_e, limit?: unknown, sessionId?: unknown) => {
+    requireSessionContext(sessionId, IPC.logTail);
+    return tailActionLog(typeof limit === 'number' ? limit : 5);
+  });
 }
 
 /**
@@ -2789,6 +2862,19 @@ function registerShellIpc(): void {
 function requireDataPlaneSession(sessionId: unknown, channel: string): void {
   const gate = requireSession(sessionId, channel);
   if (!gate.ok) throw new Error(gate.error);
+}
+
+/** 读/管理通道需要有效会话并返回租户上下文；与写通道同一真源，不接受渲染层自报身份。 */
+function requireSessionContext(sessionId: unknown, channel: string): TenantContext {
+  const gate = requireSession(sessionId, channel);
+  if (!gate.ok) throw new Error(gate.error);
+  return gate.ctx;
+}
+
+function requireAdminContext(sessionId: unknown, channel: string): TenantContext {
+  const gate = requireAdmin(sessionId, channel);
+  if (!gate.ok) throw new Error(gate.error);
+  return gate.ctx;
 }
 
 /** 审计写形状校验（P1-2）：内核合法自报的 request_id（ulid/req_* 关联键，P0-2 依赖）放行，
@@ -2824,23 +2910,42 @@ async function registerStorageIpc(): Promise<void> {
     return r;
   });
   handleIpc(IPC.storageAppendAudit, (_e, a, sessionId?: unknown) => {
-    requireDataPlaneSession(sessionId, IPC.storageAppendAudit);
-    validateAuditRecord(a);
-    return storage.appendAudit(a as Parameters<typeof storage.appendAudit>[0]);
+    // 审计写入补会话租户：渲染层的内核动作（write/recall/param_save 等）不带 tenant，
+    // 成员侧就会把共享动作误判成「他人私有」。补写是形状增强，不改 action/detail。
+    const ctx = requireSessionContext(sessionId, IPC.storageAppendAudit);
+    const stamped = a && typeof a === 'object' && !Array.isArray(a)
+      ? stampAuditTenant(a as Record<string, unknown>, ctx)
+      : a;
+    validateAuditRecord(stamped);
+    return storage.appendAudit(stamped as Parameters<typeof storage.appendAudit>[0]);
   });
   handleIpc(IPC.storageQueryAudit, (_e, f, sessionId?: unknown) => rw.queryAudit(f, sessionId));
-  // ── 批次46-D6：项目注册表（多用户三池基础）──
-  handleIpc(IPC.storageCreateProject, (_e, input) => storage.createProject(input as Parameters<typeof storage.createProject>[0]));
-  handleIpc(IPC.storageGetProject, (_e, id) => storage.getProject(id as string));
-  handleIpc(IPC.storageListProjects, (_e, f) => storage.listProjects(f as Parameters<typeof storage.listProjects>[0]));
-  handleIpc(IPC.storageOpenMemoryFile, async (_e, memId: string) => {
+  // ── 批次46-D6 / 批次49 P1-9：项目注册表（多用户三池基础）──
+  // 创建是全局注册表变更（可决定他人可见性），仅管理员；读按会话可见性过滤，避免成员枚举 user 私池。
+  handleIpc(IPC.storageCreateProject, (_e, input, sessionId?: unknown) => {
+    requireAdminContext(sessionId, IPC.storageCreateProject);
+    return storage.createProject(input as Parameters<typeof storage.createProject>[0]);
+  });
+  handleIpc(IPC.storageGetProject, (_e, id, sessionId?: unknown) => {
+    const ctx = requireSessionContext(sessionId, IPC.storageGetProject);
+    return storage.getProject(id as string).then((p) => (p && projectVisibleToSession(p, ctx) ? p : null));
+  });
+  handleIpc(IPC.storageListProjects, async (_e, f, sessionId?: unknown) => {
+    const ctx = requireSessionContext(sessionId, IPC.storageListProjects);
+    const rows = await storage.listProjects(f as Parameters<typeof storage.listProjects>[0]);
+    return rows.filter((p) => projectVisibleToSession(p, ctx));
+  });
+  handleIpc(IPC.storageOpenMemoryFile, async (_e, memId: string, sessionId?: unknown) => {
     try {
+      const ctx = requireSessionContext(sessionId, IPC.storageOpenMemoryFile);
       // 记忆 ID 仅允许安全字符（防路径穿越：memId 直接进导出文件名）
       if (typeof memId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(memId)) {
         return { ok: false, error: 'invalid memory id' };
       }
       const m = await storage.getMemory(memId);
       if (!m) return { ok: false, error: 'Memory not found (may have been deleted)' };
+      // 导出等同于读取正文：必须与读通道同一套租户/用户边界，不能凭 memId 越权导出他人记忆。
+      if (!memoryVisibleToSession(m, ctx)) return { ok: false, error: '无权导出该记忆' };
       const exportDir = classifiedDir(USER_DATA, 'memories-export');
       await mkdir(exportDir, { recursive: true });
       const filePath = join(exportDir, `${memId}.json`);
@@ -2853,10 +2958,14 @@ async function registerStorageIpc(): Promise<void> {
     }
   });
   // 账本位置（「记忆存储在哪」卡片）：真实路径 + 来源（全局数据根）
-  handleIpc(IPC.storageLocation, () => ({
-    path: DB_PATH,
-    source: 'dataRoot',
-  }));
+  // P1-9：本机绝对路径属环境信息，仅登录会话可读（不向匿名渲染层暴露数据根布局）。
+  handleIpc(IPC.storageLocation, (_e, sessionId?: unknown) => {
+    requireSessionContext(sessionId, IPC.storageLocation);
+    return {
+      path: DB_PATH,
+      source: 'dataRoot',
+    };
+  });
   // 宿主真扫（discover 真实化）：主进程执行真实进程/配置探测，绝不返回伪造命中
   // P1-2：真扫一次最多返回 200 个真实进程名（本机信息面），纳入登录会话闸门
   handleIpc(IPC.hostScanRun, (_e, sessionId?: unknown) => {
@@ -3419,7 +3528,7 @@ async function bootstrap(): Promise<void> {
   // L0-first 拦截标记（2026-11-17 用户拍板）：不建独立备份文件——质量门拦截条目的原文密文
   // 直接落主 L0 库（key = bak_*，blob.status='filtered' + 归属），统计/展示/重判都从主库过滤。
   l0BackupStore = l0Store;
-  storage = new FileStorage(DB_PATH, { l0: l0Store, auditPath: AUDIT_PATH });
+  storage = new FileStorage(DB_PATH, { l0: l0Store, auditPath: AUDIT_PATH, journal: true });
   // 上次损坏已隔离 → 本次是空库：必须让用户知道原件位置，不能静默开空库
   const corruptNotice = storage.takeCorruptionNotice();
   if (corruptNotice) void mlog('storage:corrupt-notice', corruptNotice);
@@ -3623,6 +3732,42 @@ async function bootstrap(): Promise<void> {
     console.error('[electron] setPermissionRequestHandler failed', err);
   }
 
+  // 批次49 P1-8：为所有本机页面响应加 CSP。页面全部由本机静态服务加载，脚本均为打包后的外链；
+  // 因此 script-src 不需要 unsafe-inline（style 仍允许内联，React 的 style 属性依赖它）。
+  // connect/frame 允许本机回环任意端口：壳层用 iframe 承载各子页面，端口在启动时动态分配。
+  // wasm-unsafe-eval / worker blob 供本地向量模型使用；object/base/form 收紧到最小面。
+  const APP_CSP = [
+    "default-src 'self'",
+    "script-src 'self' 'wasm-unsafe-eval'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "media-src 'self' data: blob:",
+    "connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*",
+    "frame-src 'self' http://127.0.0.1:* http://localhost:*",
+    "child-src 'self' blob: http://127.0.0.1:* http://localhost:*",
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*",
+  ].join('; ');
+  try {
+    session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+      const responseHeaders = details.responseHeaders ?? {};
+      // 覆盖页面自带策略，确保所有本机页面同一口径（不叠加多个 CSP 造成意外收紧）。
+      for (const key of Object.keys(responseHeaders)) {
+        if (key.toLowerCase() === 'content-security-policy') delete responseHeaders[key];
+      }
+      responseHeaders['Content-Security-Policy'] = [APP_CSP];
+      callback({ responseHeaders });
+    });
+  } catch (err) {
+    // CSP 装配失败不能静默：记录后继续启动，但安全负责人需从日志看到此降级。
+    void mlog('bootstrap:csp-failed', String((err as Error)?.message ?? err));
+    actionLog('app', 'bootstrap:csp-failed', { error: String((err as Error)?.message ?? err) }, { level: 'error' });
+  }
+
   // 静态服务端口是 IPC/CORS 信任的唯一页面来源，必须在创建任何窗口/服务前确定
   const staticPort = await startStaticServer();
   void mlog('bootstrap:static-server', { port: staticPort });
@@ -3676,8 +3821,16 @@ async function bootstrap(): Promise<void> {
     audit: storage,
     storage,
     form: 'desktop',
+    // 密钥环丢失但 L0 库仍有密文时，禁止 setup 生成新 DEK（旧密文会永久不可解）。
+    hasExistingCiphertext: async () => (await l0Store.count()) > 0,
   });
-  await l0Vault.onAppRestart();
+  try {
+    await l0Vault.onAppRestart();
+  } catch (e) {
+    // 启动清扫失败（通常 = 密钥环损坏）不能静默：记录后继续启动，
+    // 但所有 L0 写路径仍会因 load() 抛错而 fail-closed，安全页会显示 keyring_error。
+    actionLog('l0', 'restart-sweep-failed', { error: String((e as Error)?.message ?? e) }, { level: 'error' });
+  }
   // 进程内向量索引提前建：清库/重判/按 L0 重建三条改写路径都要同步摘除或刷新向量，
   // 而它们注册在下面的 IPC 段里（采集器共用这一个索引，声明原先在采集区，随批次37-E 上移）。
   const collectorVector = new JsVectorBackend();
@@ -3810,8 +3963,21 @@ async function bootstrap(): Promise<void> {
   await ensureSharedProject(storage);
 
   // D6-4 令牌代理：文件化受限令牌库 userData/mcp-tokens.json（0600；缺库 = 空库，引导令牌兜底 admin）。
-  // 库损坏 fail-fast（抛错阻断启动，绝不静默清空既有授权）；TCP 与 HTTP 共用同一实例。
-  const tokenStore = new FileTokenStore(classifiedPath(USER_DATA, 'mcp-tokens.json'));
+  // 批次49 P1-4：库损坏不再阻断整个桌面端启动——原文件先备份，令牌库降级为「拒绝签发/解析为空」，
+  // 引导令牌仍可用；损坏详情进动作日志，绝不静默把坏库覆盖成空库。
+  let tokenStore: TokenStorePort;
+  try {
+    tokenStore = new FileTokenStore(classifiedPath(USER_DATA, 'mcp-tokens.json'));
+  } catch (e) {
+    const msg = String((e as Error)?.message ?? e);
+    void mlog('bootstrap:token-store-unavailable', msg);
+    actionLog('app', 'bootstrap:token-store-unavailable', { error: msg }, { level: 'error' });
+    tokenStore = {
+      resolve: () => null,
+      list: () => [],
+      mint: () => { throw new Error(`受限令牌库不可用（原文件已保留/备份）：${msg}`); },
+    };
+  }
 
   // 批次45-B1 成员库装配已上移至 home server 创建之前（45-B2 同步注入）；此处不再重复创建。
 
@@ -3820,7 +3986,7 @@ async function bootstrap(): Promise<void> {
     ...tenantTriple, is_admin: true as const, scope_project_ids: ['*'],
   };
 
-  const mcp = runMcpServer({ storage, port: MCP_PORT, token: mcpToken, l0: l0Vault, l0Backup: l0BackupStore, tokenStore, memberStore, account: mcpBootstrapAccount, pending: mcpPendingStore, personal: personalStoreRef ?? undefined, hookStatusFile: classifiedPath(USER_DATA, HOOK_STATUS_FILE), lifecycleOutboxFile: classifiedPath(USER_DATA, 'lifecycle-outbox.jsonl'), lifecycleApprovalKeyFile: classifiedPath(USER_DATA, 'lifecycle-approval.key'), reflectionProvider: () => llmGateway });
+  const mcp = runMcpServer({ storage, port: MCP_PORT, token: mcpToken, l0: l0Vault, l0Backup: l0BackupStore, tokenStore, memberStore, account: mcpBootstrapAccount, pending: mcpPendingStore, personal: personalStoreRef ?? undefined, hookStatusFile: classifiedPath(USER_DATA, HOOK_STATUS_FILE), reflectionProvider: () => llmGateway });
   mcp.ready
     .then((p) => { void mlog('bootstrap:mcp-listening', { port: p }); })
     .catch((e) => { void mlog('bootstrap:mcp-listen-error', String((e as Error)?.message ?? e)); });
@@ -3865,8 +4031,24 @@ async function bootstrap(): Promise<void> {
   // Webhook 入口（19.3）：POST /ingest 收外部 agent 推送 → SHA-256 去重 → coreWrite 走 L0 加密与 L1~L6 分层精炼
   // 批次26-A P0-4：信任边界与 MCP 同源（mcp-token.txt 令牌 + 受信 Origin + 1 MiB 上限）；status/hash 只回 id 与状态。
   const webhookVector = new JsVectorBackend();
+  // P2-9：幂等索引落盘（重启后不会把同内容重复写入）。索引只存 hash + 结果元数据，无正文。
+  const webhookHashFile = classifiedPath(USER_DATA, 'webhook-hash-index.json');
+  const webhookHashIndex = new HashIndex({
+    maxEntries: 2000,
+    snapshot: {
+      read: () => { try { return readFileSync(webhookHashFile, 'utf8'); } catch { return null; } },
+      write: (raw) => {
+        const tmp = `${webhookHashFile}.tmp-${process.pid}-${Date.now()}`;
+        writeFileSync(tmp, raw, { encoding: 'utf8', mode: 0o600 });
+        renameSync(tmp, webhookHashFile);
+      },
+    },
+  });
   const webhook = createWebhook({
     storage,
+    hashIndex: webhookHashIndex,
+    // P2-10：webhook 是机器级写入通道，用本机属主账户走三池门禁（不绕过 projectInScope）。
+    account: { user_id: tenantTriple.user_id, scope_project_ids: ['*'], is_admin: true },
     refinePipeline: async (input) => {
       const r = await coreWrite(
         {
@@ -3921,10 +4103,17 @@ async function bootstrap(): Promise<void> {
 
   // 批次44-A：交接独立采集守护（daemon 只扫描+暂存，永不碰账本——collectDaemon.ts 头注口径）。
   // 桌面端是唯一写者（持 L0 写密钥）：逐条 coreWrite（dedup 幂等兜底重复），分片全成功才删除。
+  // P0-2：分片为 AES-256-GCM 密文；drain 只读既有密钥（create:false），密钥缺失绝不新建/按明文猜。
+  const daemonPendingKeyFile = join(USER_DATA, DAEMON_DIR_NAME, 'pending.key');
+  const daemonPendingCodec = await createFilePendingCodec(daemonPendingKeyFile, { create: false }).catch((e) => {
+    actionLog('kernel', 'daemon-pending-key-unavailable', { error: String((e as Error)?.message ?? e) }, { level: 'warn' });
+    return undefined;
+  });
   const drainDaemonPending = async (why: string): Promise<void> => {
     try {
       const r = await drainCollectPending({
         pendingDir: join(USER_DATA, DAEMON_DIR_NAME, PENDING_DIR_NAME),
+        codec: daemonPendingCodec,
         write: async (it) => {
           await coreWrite(
             {
@@ -4059,6 +4248,10 @@ async function bootstrap(): Promise<void> {
               action: rec.action as AuditAction,
               ts: rec.ts,
               project_id: rec.project_id,
+              // 采集器是本机后台共享动作：补机器租户、不写某个登录用户的 user_id，
+              // 否则成员首页按 user_id 过滤后会把整批采集审计全部漏掉。
+              enterprise_id: tenantTriple.enterprise_id,
+              team_id: tenantTriple.team_id,
               detail: rec.detail as Record<string, unknown>,
             });
           },
@@ -4152,7 +4345,8 @@ async function bootstrap(): Promise<void> {
   // 网页版对话导出目录（chat-exports）：渲染层引导页读真实路径 / 打开目录，帮用户把
   // 浏览器插件导出位置指到这里。只回路径与打开结果，不回任何文件内容（内容一律走采集链路）。
   // pluginDir/aligned：把「插件实际写哪」一并回给 UI，让用户看得见两边是否一致，不用自己猜。
-  handleIpc(IPC.chatExportsGet, () => {
+  handleIpc(IPC.chatExportsGet, (_e, sessionId?: unknown) => {
+    requireSessionContext(sessionId, IPC.chatExportsGet);
     const aligned = pluginChatExportsDir
       ? sameFsPath(chatExportsDir, pluginChatExportsDir, process.platform)
       : null;
@@ -4165,7 +4359,8 @@ async function bootstrap(): Promise<void> {
     };
   });
   // 跟随插件落点：把采集目录改回探测到的插件真实写入位置（用户不必自己找路径、也不必改浏览器下载目录）。
-  handleIpc(IPC.chatExportsFollow, () => {
+  handleIpc(IPC.chatExportsFollow, (_e, sessionId?: unknown) => {
+    requireAdminContext(sessionId, IPC.chatExportsFollow);
     if (!pluginChatExportsDir) {
       return { ok: false, error: '没探测到浏览器下载目录，无法自动跟随；请点「更改路径」手动选。' };
     }
@@ -4184,7 +4379,8 @@ async function bootstrap(): Promise<void> {
   });
   // 壳层「网页导出状态」（0.3.0）：读接收端记账文件，给引导卡显示「最近一次网页导出」。
   // 没有记录 = 应用运行以来还没收到过任何网页导出（不是故障，由 UI 说清口径与指引）。
-  handleIpc(IPC.webchatExportStatus, () => {
+  handleIpc(IPC.webchatExportStatus, (_e, sessionId?: unknown) => {
+    requireSessionContext(sessionId, IPC.webchatExportStatus);
     const file = classifiedPath(USER_DATA, 'webchat-export-status.json');
     try {
       const raw = JSON.parse(readFileSync(file, 'utf8')) as {
@@ -4205,7 +4401,8 @@ async function bootstrap(): Promise<void> {
   });
   // 导出来源统计（按站点数 .md）：卡片「导出来源」区按真实目录内容显示，
   // 而不是把七个站点全列一遍让用户自己猜哪家导出过。只回计数，不回文件名/正文。
-  handleIpc(IPC.chatExportsSites, () => {
+  handleIpc(IPC.chatExportsSites, (_e, sessionId?: unknown) => {
+    requireSessionContext(sessionId, IPC.chatExportsSites);
     const list = (path: string, dirs: boolean): string[] => {
       try {
         return readdirSync(path, { withFileTypes: true })
@@ -4227,7 +4424,8 @@ async function bootstrap(): Promise<void> {
   // 口径见 core/memagent/webchatAudit.ts。这里跑一次比对，返回**人话报告**（不是 JSON 原文）。
   // 审计快照由插件随导出一起送上来（接收端落 <数据根>/webchat-audit/）；
   // 没有快照 = 那些导出发生在本功能上线之前 → 如实说「无法比对」，不估数。
-  handleIpc(IPC.webchatAuditRun, () => {
+  handleIpc(IPC.webchatAuditRun, (_e, sessionId?: unknown) => {
+    requireSessionContext(sessionId, IPC.webchatAuditRun);
     const dir = resolveAuditDir(USER_DATA);
     try {
       const out = runAudit(dir);
@@ -4297,7 +4495,8 @@ async function bootstrap(): Promise<void> {
       return { ok: true, report, backup_dir: backupDir };
     } catch (e) { return l0Fail(e); }
   });
-  handleIpc(IPC.chatExportsOpen, async () => {
+  handleIpc(IPC.chatExportsOpen, async (_e, sessionId?: unknown) => {
+    requireAdminContext(sessionId, IPC.chatExportsOpen);
     if (!existsSync(chatExportsDir)) {
       return { ok: false, error: `目录不存在：${chatExportsDir}` };
     }
@@ -4306,7 +4505,8 @@ async function bootstrap(): Promise<void> {
   });
   // 更改导出目录：系统目录选择框 → 建目录 → 持久化配置 → 内存变量即时生效（采集源每轮现取）。
   // 取消/失败不改变现状；配置文件只存路径，无敏感内容。
-  handleIpc(IPC.chatExportsSet, async (e) => {
+  handleIpc(IPC.chatExportsSet, async (e, sessionId?: unknown) => {
+    requireAdminContext(sessionId, IPC.chatExportsSet);
     const win = BrowserWindow.fromWebContents(e.sender) ?? BrowserWindow.getFocusedWindow();
     if (!win) return { ok: false, error: '找不到可显示目录选择框的窗口' };
     const picked = await dialog.showOpenDialog(win, {
@@ -4581,13 +4781,15 @@ async function bootstrap(): Promise<void> {
       };
     }
   };
-  handleIpc(IPC.webchatExtGet, () => {
+  handleIpc(IPC.webchatExtGet, (_e, sessionId?: unknown) => {
+    requireSessionContext(sessionId, IPC.webchatExtGet);
     const dir = webchatExtensionDir();
     return existsSync(join(dir, 'manifest.json'))
       ? { ok: true, path: dir }
       : { ok: false, error: `插件目录不存在：${dir}` };
   });
-  handleIpc(IPC.webchatExtOpenFolder, async () => {
+  handleIpc(IPC.webchatExtOpenFolder, async (_e, sessionId?: unknown) => {
+    requireSessionContext(sessionId, IPC.webchatExtOpenFolder);
     const dir = webchatExtensionDir();
     if (!existsSync(join(dir, 'manifest.json'))) {
       return { ok: false, error: `插件目录不存在：${dir}` };
@@ -4595,7 +4797,8 @@ async function bootstrap(): Promise<void> {
     const err = await shell.openPath(dir);
     return err ? { ok: false, error: err } : { ok: true, path: dir };
   });
-  handleIpc(IPC.webchatExtOpenBrowser, async (_e, browser: unknown) => {
+  handleIpc(IPC.webchatExtOpenBrowser, async (_e, browser: unknown, sessionId?: unknown) => {
+    requireAdminContext(sessionId, IPC.webchatExtOpenBrowser);
     if (browser !== 'edge' && browser !== 'qq') return { ok: false, error: '未知的浏览器类型' };
     const opened = await launchBrowserExtensionPage(browser);
     // 成败都记账：只在成功时记，失败就成了「用户说打不开、日志里查不到任何痕迹」。
@@ -4608,7 +4811,8 @@ async function bootstrap(): Promise<void> {
     return opened.ok ? { ok: true } : { ok: false, error: opened.error };
   });
 
-  handleIpc(IPC.collectorStatus, () => {
+  handleIpc(IPC.collectorStatus, (_e, sessionId?: unknown) => {
+    requireSessionContext(sessionId, IPC.collectorStatus);
     const last = reconciler.last;
     return {
       ok: true,
@@ -5293,7 +5497,9 @@ async function bootstrap(): Promise<void> {
         preload: join(__dirname, 'preload.cjs'),
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: false,
+        // 批次49 P1-8：渲染层不需要 Node 全局；preload 已打包为 CJS，仅用 contextBridge/ipcRenderer。
+        // 开启 Chromium 沙箱后，即使渲染进程被 XSS 攻破也无法直接触达 Node/系统 API。
+        sandbox: true,
       },
     });
   } catch (e) {
@@ -5338,13 +5544,13 @@ async function bootstrap(): Promise<void> {
           preload: join(__dirname, 'preload.cjs'),
           contextIsolation: true,
           nodeIntegration: false,
-          sandbox: false,
+          sandbox: true,
         },
       });
       void child.loadURL(url);
       return { action: 'deny' };
     }
-    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+    void openExternalGuarded(url, win);
     return { action: 'deny' };
   });
 
@@ -5618,7 +5824,7 @@ if (app && gotSingleInstanceLock) {
       win.webContents.on('will-navigate', (event, url) => {
         if (isTrustedUrl(url)) return;
         event.preventDefault();
-        if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+        void openExternalGuarded(url, win);
       });
     }
     win.on('closed', () => console.error('[window-closed]'));

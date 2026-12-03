@@ -100,8 +100,8 @@ test.describe('个人记忆双窗 · 本机闭环 E2E', () => {
     await page.goto(MEMORY);
     await expect(page.locator('[data-testid="mm-personal-pane"]')).toBeVisible();
     await expect(page.locator('[data-testid="pm-error"]')).toBeVisible();
-    await expect(page.locator('[data-testid="pm-error"]')).toContainText('数据面不可用');
-    await expect(page.locator('[data-testid="pm-error"]')).toContainText('未显示任何编造条目');
+    await expect(page.locator('[data-testid="pm-error"]')).toContainText('个人记忆不可用');
+    await expect(page.locator('[data-testid="pm-error"]')).toContainText('读取失败');
     await expect(page.locator('[data-testid="pm-confirmed"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="pm-inbox"]')).toHaveCount(0);
     expect(errors).toEqual([]);
@@ -128,7 +128,8 @@ test.describe('个人记忆双窗 · 本机闭环 E2E', () => {
 
     // 召回归属：信息仍在，但已从下方整条移到页头（同一 .pmp-hd 内）
     await expect(page.locator('[data-testid="pm-owner-binding"]')).toBeVisible();
-    await expect(page.locator('[data-testid="pm-owner-binding"]')).toContainText('召回归属：内核账号');
+    await expect(page.locator('[data-testid="pm-owner-binding"]')).toContainText('召回归属');
+    await expect(page.locator('[data-testid="pm-owner-binding"]')).toHaveAttribute('title', /登录账号/);
     const ownerInHeader = await page.evaluate(() => {
       const b = document.querySelector('[data-testid="pm-owner-binding"]');
       const hd = document.querySelector('[data-testid="mm-personal-pane"] .pmp-hd');
@@ -230,7 +231,7 @@ test.describe('个人记忆双窗 · 本机闭环 E2E', () => {
     for (const t of ['条带一', '条带二', '条带三']) {
       await page.locator('[data-testid="pm-note-input"]').fill(t);
       await page.locator('[data-testid="pm-note-save"]').click();
-      await expect(page.locator('[data-testid="pm-msg"]')).toContainText('已保存');
+      await expect(page.locator('[data-testid="pm-msg"]')).toContainText(/已(保存|写回)/);
       await expect(page.locator('[data-testid="pm-note-input"]')).toHaveValue(t);
     }
     await expect(page.locator('[data-testid="pm-confirmed-count"]')).toHaveText('1');
@@ -279,7 +280,7 @@ test.describe('个人记忆双窗 · 本机闭环 E2E', () => {
     await page.locator('[data-testid="pm-note-save"]').click();
 
     // 真实写入 + 确认：计数并入左窗标题；待确认仍为 0；回执带 request_id
-    await expect(page.locator('[data-testid="pm-msg"]')).toContainText('已保存并确认');
+    await expect(page.locator('[data-testid="pm-msg"]')).toContainText('已保存');
     await expect(page.locator('[data-testid="pm-msg"]')).toContainText('request_id');
     await expect(page.locator('[data-testid="pm-confirmed-count"]')).toHaveText('1');
     await expect(page.locator('[data-testid="pm-counts"]')).toContainText('已确认 1');
@@ -324,8 +325,8 @@ test.describe('个人记忆双窗 · 本机闭环 E2E', () => {
     await expect(page.locator('[data-testid="pm-note-save"]')).toHaveText('保存');
     await page.locator('[data-testid="pm-note-input"]').fill('改后的内容\n第二行保留');
     await page.locator('[data-testid="pm-note-save"]').click();
-    await expect(page.locator('[data-testid="pm-msg"]')).toContainText('写回原条目');
-    await expect(page.locator('[data-testid="pm-msg"]')).toContainText('未新增重复');
+    await expect(page.locator('[data-testid="pm-msg"]')).toContainText('已写回');
+    await expect(page.locator('[data-testid="pm-msg"]')).toContainText('v2');
     await expect(page.locator('[data-testid="pm-confirmed-count"]')).toHaveText('1');
     await expect(page.locator('[data-testid="pm-note-input"]')).toHaveValue('改后的内容\n第二行保留');
     const edited = await store.get(ACCOUNT, id);
@@ -353,7 +354,7 @@ test.describe('个人记忆双窗 · 本机闭环 E2E', () => {
     const text = '第一行：偏好\n第二行：约束\n第三行：结论';
     await ta.fill(text);
     await page.locator('[data-testid="pm-note-save"]').click();
-    await expect(page.locator('[data-testid="pm-msg"]')).toContainText('已保存并确认');
+    await expect(page.locator('[data-testid="pm-msg"]')).toContainText('已保存');
     const saved = (await store.list(ACCOUNT)).filter((e) => e.content.includes('第一行：偏好'));
     expect(saved).toHaveLength(1);
     expect(saved[0].content).toBe(text); // 换行原样，不折叠
@@ -383,8 +384,8 @@ test.describe('个人记忆双窗 · 本机闭环 E2E', () => {
 
     await page.locator('[data-testid^="pm-reject-"]').first().click();
     await expect(page.locator('[data-testid="pm-sect-rejected"]')).toContainText('别人的习惯');
-    await expect(page.locator('[data-testid="pm-sect-rejected"]')).toContainText('可撤销');
-    await expect(page.locator('[data-testid="pm-msg"]')).toContainText('账本保留');
+    await expect(page.locator('[data-testid="pm-sect-rejected"]')).toContainText('撤销剔除');
+    await expect(page.locator('[data-testid="pm-msg"]')).toContainText('已剔除');
     // 移出收件箱待确认分区（不删账本）
     await expect(page.locator('[data-testid="pm-sect-quick"]')).not.toContainText('别人的习惯');
 
@@ -404,7 +405,7 @@ test.describe('个人记忆双窗 · 本机闭环 E2E', () => {
     await page.goto(MEMORY);
     const item = page.locator(`[data-testid="pm-pending-${id}"]`);
     await expect(item).toBeVisible();
-    await expect(item).toContainText('来源 agent · 客服工作台');
+    await expect(item).toContainText('Agent · 客服工作台');
     await expect(item).toContainText('工单回复先给结论再给步骤');
     // 时间戳格式 MM-DD HH:mm
     await expect(item.locator('.pmp-time')).toHaveText(/\d{2}-\d{2} \d{2}:\d{2}/);

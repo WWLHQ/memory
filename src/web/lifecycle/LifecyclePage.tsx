@@ -1,4 +1,4 @@
-// 生命周期页（REQ-006 / P4）· 2026-11-22 按真实使用场景重排
+﻿// 生命周期页（REQ-006 / P4）· 2026-11-22 按真实使用场景重排
 // 版式对齐概览页：顶部摘要读数条 + af-panel 三列网格（宽项跨列）。
 // 分组按记忆从产生 → 降温 → 休眠 → 归档 → 弃用的真实阶段组织：
 //   各阶段条数 / 流转规则 / 待处理项 / 时间窗口；明细表、单条迁移、调参、批量迁移、
@@ -19,12 +19,15 @@ import { useHostTheme } from '../shared/hostTheme.ts';
 import { LifecycleProposalPanel } from './LifecycleProposalPanel.tsx';
 import type { LifeOp, LifecycleRecord, MemoryStatus } from './types.ts';
 import './lifecyclePage.css';
+import '../shared/p7Lifecycle.css';
+import '../shared/p7Compat.css';
 
 const STATUS_ORDER: MemoryStatus[] = ['active', 'hibernating', 'archived', 'deprecated', 'stale', 'dormant'];
 
 export function LifecyclePage() {
   useHostTheme();
   const [records, setRecords] = useState<LifecycleRecord[]>([]);
+  const [tab, setTab] = useState('overview');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [batchTarget, setBatchTarget] = useState<MemoryStatus>('archived');
@@ -168,7 +171,7 @@ export function LifecyclePage() {
 
   if (loading) {
     return (
-      <div className="p0-page lifecycle-page" data-testid="lifecycle-page">
+      <div className="p7-page lifecycle7-page" data-testid="lifecycle-page">
         <div className="af-head" data-testid="lifecycle-head">
           <h1>生命周期</h1>
           <span className="sub">正在读取真实账本…</span>
@@ -180,7 +183,7 @@ export function LifecyclePage() {
   }
 
   return (
-    <div className="p0-page lifecycle-page" data-testid="lifecycle-page">
+    <div className="p7-page lifecycle7-page" data-testid="lifecycle-page">
       <div className="af-head" data-testid="lifecycle-head">
         <h1>生命周期</h1>
         <span className="sub">
@@ -192,10 +195,28 @@ export function LifecyclePage() {
         </span>
       </div>
 
-      {/* ── 生命周期执行器：候选 → 审批 → 生效 → 回滚 + outbox（真 IPC，按钮可点） ── */}
-      <LifecycleProposalPanel />
+      <div className="tabs" role="tablist" aria-label="生命周期功能">
+        {([['overview', '总览', 'lifecycle-summary'], ['govern', '治理', 'lifecycle-proposal'], ['memory', '记忆', 'lifecycle-table-panel'], ['decay', '衰减', 'lifecycle-flow']] as const).map(([id, label, target]) => (
+          <button key={id} type="button" role="tab" className={`tab${tab === id ? ' active' : ''}`} aria-selected={tab === id} data-testid={`lifecycle-tab-${id}`} onClick={() => { setTab(id); requestAnimationFrame(() => document.querySelector(`[data-testid="${target}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })); }}>{label}</button>
+        ))}
+      </div>
 
-      {/* ── 摘要读数条 ── */}
+      <div hidden={tab !== 'govern'} data-testid="lifecycle-proposal">
+        <LifecycleProposalPanel />
+      </div>
+
+      <section className="card lc7-dist" data-testid="lifecycle-distribution" hidden={tab !== 'overview'}>
+        <div className="card-hd"><h2>阶段分布</h2><span className="count">{records.length} 条</span><div className="right"><span className="mini">按状态</span></div></div>
+        <div className="lc7-bar" aria-hidden="true">
+          {[[activeN, 'ok'], [coolingN, 'warn'], [archivedN, 'muted'], [deprecatedN, 'bad']].map(([n, k], i) => (
+            <i key={i} className={String(k)} style={{ width: `${records.length ? (Number(n) / records.length) * 100 : 0}%` }} />
+          ))}
+        </div>
+        {[['活跃', activeN, 'ok'], ['降温 / 休眠', coolingN, 'warn'], ['归档', archivedN, 'muted'], ['弃用', deprecatedN, 'bad']].map(([label, n, k]) => (
+          <div className="lc7-row" key={String(label)}><span className={`dot ${k}`} /><span>{label}</span><b>{n}</b><span className="mini">{records.length ? ((Number(n) / records.length) * 100).toFixed(1) : '0.0'}%</span></div>
+        ))}
+      </section>
+
       <section className="af-panel" data-testid="lifecycle-summary">
         <div className="af-ph"><h3>生命周期摘要</h3><span className="hint">coreListLifecycle 真值 · 非示例数据</span></div>
         <div className="af-pb">

@@ -147,7 +147,7 @@ export function BillingPanel(p: Props) {
   return (
     <div className="card" data-testid="billing-panel">
       <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-        <b>厂商余额与手工兜底（A31）</b>
+        <b>厂商余额与手工兜底</b>
         <button className="btn" data-testid="billing-refresh" onClick={p.onRefresh} disabled={p.loading}>
           {p.loading ? '查询中…' : '手动刷新余额'}
         </button>

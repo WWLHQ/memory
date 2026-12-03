@@ -5,7 +5,6 @@ import '../shared/actionLog.ts';
 import '../shared/p0.css';
 import '../shared/legacyLight.css';
 import { DisputePage } from './DisputePage.tsx';
-import './theme.css';
 
 const el = document.getElementById('root');
 if (el) createRoot(el).render(<StrictMode><DisputePage /></StrictMode>);

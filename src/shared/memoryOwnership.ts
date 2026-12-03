@@ -17,9 +17,62 @@ export interface SessionTenant {
   team_id: string;
   user_id: string;
   role?: string;
+  /** 本机内核账号（tenant.json 的 user_id，如 u1）；用于把内核后台动作识别为「本机共享」而非某个登录用户的私有行。 */
+  kernel_user_id?: string;
 }
 
 export type OwnershipVerdict = { ok: true } | { ok: false; reason: string };
+
+/** P2-8：mem_id 白名单——只允许常规 ID 字符，且显式排除三个原型键。
+ *  这些键一旦进入普通对象索引（memories[mem_id]）会改写原型而非新增数据。 */
+const SAFE_MEM_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const PROTO_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+
+export function isSafeMemId(value: unknown): value is string {
+  return typeof value === 'string' && SAFE_MEM_ID_RE.test(value) && !PROTO_KEYS.has(value);
+}
+
+/** 读侧可见性：与写侧同一套租户/用户边界（管理员全可见）。
+ *  成员可见：同租户的共享行（无 user_id / 内核账号 / 系统共享行）+ 本人行。 */
+export function memoryVisibleToSession(row: unknown, session: SessionTenant): boolean {
+  const m = asRecord(row);
+  if (!m) return false;
+  if (session.role === 'admin') return true;
+  if (!sameTenant(m, session)) return false;
+  return isSharedOrOwnRow(m, session);
+}
+
+/** 项目注册表可见性：user 池仅 owner 本人；shared/archive/general 对同机账号公开（管理员全量）。 */
+export function projectVisibleToSession(row: unknown, session: SessionTenant): boolean {
+  const p = asRecord(row);
+  if (!p) return false;
+  if (session.role === 'admin') return true;
+  return p.kind !== 'user' || p.owner_user_id === session.user_id;
+}
+
+/**
+ * 审计可见性（成员）：
+ *   1) 有租户字段 → 必须与会话租户一致（跨租户/跨团队一律不可见）；
+ *   2) 无租户字段的历史行 → 不猜归属，按 user_id 兼容判定（见 isSharedOrOwnRow）；
+ *   3) 共享行 = 无 user_id / system / refine_queue / 本机内核账号；其余必须等于本人。
+ *  管理员全量可见（管理台只给聚合，不铺正文；数据页读取由 requireDataUse 留痕）。
+ */
+export function auditVisibleToSession(row: unknown, session: SessionTenant): boolean {
+  const a = asRecord(row);
+  if (!a) return false;
+  if (session.role === 'admin') return true;
+  if (!auditTenantMatches(a, session)) return false;
+  return isSharedOrOwnRow(a, session);
+}
+
+/** 审计写入时补租户字段：已有值不覆盖（历史/显式归因优先），缺省取会话租户。 */
+export function stampAuditTenant<T extends Record<string, unknown>>(record: T, session: SessionTenant): T {
+  return {
+    ...record,
+    enterprise_id: typeof record.enterprise_id === 'string' && record.enterprise_id ? record.enterprise_id : session.enterprise_id,
+    team_id: typeof record.team_id === 'string' && record.team_id ? record.team_id : session.team_id,
+  };
+}
 
 /** P_SYSTEM 共享配置行（参数/安全页）的保留用户名，见 src/web/params/coreParams.ts */
 const SYSTEM_USER = 'system';
@@ -29,8 +82,28 @@ function sameTenant(row: Record<string, unknown>, session: SessionTenant): boole
   return row.enterprise_id === session.enterprise_id && row.team_id === session.team_id;
 }
 
+/** 审计行历史上没有租户字段：有就严格比对，没有就按 user_id 兼容；只有一半也 fail-closed。 */
+function auditTenantMatches(row: Record<string, unknown>, session: SessionTenant): boolean {
+  const hasEnterprise = typeof row.enterprise_id === 'string' && row.enterprise_id.length > 0;
+  const hasTeam = typeof row.team_id === 'string' && row.team_id.length > 0;
+  if (!hasEnterprise && !hasTeam) return true;
+  if (!hasEnterprise || !hasTeam) return false;
+  return row.enterprise_id === session.enterprise_id && row.team_id === session.team_id;
+}
+
 function isSystemRow(row: Record<string, unknown>): boolean {
   return row.project_id === SYSTEM_PROJECT && row.user_id === SYSTEM_USER;
+}
+
+/** 共享行（本机后台/系统）或本人行；内核账号写的团队记忆属于共享，不是某个登录用户的私产。 */
+function isSharedOrOwnRow(row: Record<string, unknown>, session: SessionTenant): boolean {
+  const uid = row.user_id;
+  if (typeof uid !== 'string' || uid.length === 0) return true;
+  if (uid === session.user_id) return true;
+  if (isSystemRow(row)) return true;
+  if (uid === SYSTEM_USER || uid === 'refine_queue') return true;
+  if (session.kernel_user_id && uid === session.kernel_user_id) return true;
+  return false;
 }
 
 function asRecord(v: unknown): Record<string, unknown> | null {
@@ -51,6 +124,9 @@ export function checkMemoryWriteOwnership(input: {
   if (!m) return { ok: false, reason: '记忆记录必须是对象' };
   if (typeof m.mem_id !== 'string' || !m.mem_id.trim()) {
     return { ok: false, reason: '记忆记录缺少 mem_id' };
+  }
+  if (!isSafeMemId(m.mem_id)) {
+    return { ok: false, reason: 'mem_id 形状非法（只允许字母/数字/._:-，且不得为原型键）' };
   }
   if (session.role === 'admin') return { ok: true };
 
@@ -82,7 +158,8 @@ export async function findExistingMemoryRow(
   incoming: unknown,
 ): Promise<Memory | null> {
   const m = asRecord(incoming);
-  const memId = typeof m?.mem_id === 'string' ? m.mem_id : '';
+  const rawId = m?.mem_id;
+  const memId = isSafeMemId(rawId) ? rawId : '';
   if (!memId) return null;
   const rows = await storage.listMemories({ include_deleted: true });
   return rows.find((r) => r.mem_id === memId) ?? null;

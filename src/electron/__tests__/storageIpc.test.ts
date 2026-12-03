@@ -58,6 +58,38 @@ describe('存储读写通道会话闸门（P0-3）', () => {
     expect(list.map((m) => m.mem_id)).toEqual(['m1']);
     expect(await h.queryAudit({}, 's_ok')).toEqual([]);
   });
+
+  it('P0-5 读侧隔离：member 不能 get/list/query 他租户或他人数据，admin 不受限', async () => {
+    const { storage, h } = make(MEMBER);
+    await storage.putMemory({ ...MEM, mem_id: 'own', user_id: 'u1' });
+    await storage.putMemory({ ...MEM, mem_id: 'shared', user_id: undefined });
+    await storage.putMemory({ ...MEM, mem_id: 'other_user', user_id: 'u2' });
+    await storage.putMemory({ ...MEM, mem_id: 'foreign', enterprise_id: 'e2', team_id: 't2', user_id: 'u1' });
+    await storage.putMemory({ ...MEM, mem_id: 'sys', project_id: 'P_SYSTEM', user_id: 'system' });
+
+    const list = await h.listMemories({}, 's_ok');
+    expect(list.map((m) => m.mem_id).sort()).toEqual(['own', 'shared', 'sys']);
+    await expect(h.getMemory('foreign', 's_ok')).rejects.toThrow('禁止读取');
+    await expect(h.getMemory('other_user', 's_ok')).rejects.toThrow('禁止读取');
+
+    await storage.appendAudit({ request_id: 'r_own', action: 'memory_op', user_id: 'u1', ts: 1, detail: {} });
+    await storage.appendAudit({ request_id: 'r_other', action: 'memory_op', user_id: 'u2', ts: 2, detail: {} });
+    // 本机共享动作（无 user_id）对成员可见：否则采集/召回审计会被整批漏掉（本页空数据根因）。
+    await storage.appendAudit({ request_id: 'r_system', action: 'memory_op', ts: 3, detail: {} });
+    await storage.appendAudit({ request_id: 'r_team', action: 'write', enterprise_id: 'e1', team_id: 't1', ts: 4, detail: {} });
+    await storage.appendAudit({ request_id: 'r_foreign', action: 'write', enterprise_id: 'e2', team_id: 't2', ts: 5, detail: {} });
+    expect((await h.queryAudit({}, 's_ok')).map((a) => a.request_id)).toEqual(['r_own', 'r_system', 'r_team']);
+
+    const admin = createStorageReadWriteHandlers({
+      storage,
+      requireSession: gate(),
+      getSessionContext: (sid) => (typeof sid === 'string' && sid.trim() ? ADMIN : null),
+    });
+    expect((await admin.listMemories({}, 's_admin')).map((m) => m.mem_id).sort())
+      .toEqual(['foreign', 'other_user', 'own', 'shared', 'sys']);
+    expect((await admin.queryAudit({}, 's_admin')).map((a) => a.request_id))
+      .toEqual(['r_own', 'r_other', 'r_system', 'r_team', 'r_foreign']);
+  });
 });
 
 describe('putMemory 归属校验（A7）', () => {

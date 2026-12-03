@@ -11,13 +11,26 @@ export const RECALL_DETAIL_MAX_TICKETS = 200;
 /** 明细页票据负载：已渲染 HTML + 可就地反馈的命中白名单（进程内、不落盘、不进 URL） */
 export interface RecallDetailPayload {
   html: string;
+  /** P2-17：本页内联脚本的 CSP nonce（随页面一起签发，不落 URL）。 */
+  nonce: string;
   /** 本次召回允许反馈的 mem_id 白名单——防止持票者给任意记忆写反馈 */
   memIds: string[];
+  /** P1-3：签票时的真实调用账户；明细页匿名反馈必须以它执行，不能借用内置 admin。 */
+  account: {
+    user_id: string;
+    team_id: string;
+    enterprise_id: string;
+    scope_project_ids: string[];
+    is_admin: boolean;
+  };
 }
 
 export interface RecallDetailTicket<T> {
   payload: T;
   expiresAt: number;
+  /** P1-2：查看/反馈各自只允许成功消费一次。 */
+  viewed?: boolean;
+  feedbackUsed?: boolean;
 }
 
 /** 进程内票据表（不落盘：明细正文不进数据根，过期即随内存释放） */
@@ -40,13 +53,51 @@ export class RecallDetailTickets<T = RecallDetailPayload> {
 
   /** 读取：过期条目当场回收；未知/过期 id → null（由调用方给诚实 404） */
   take(id: string, now: number = Date.now()): T | null {
+    return this.view(id, now);
+  }
+
+  /** P1-2：明细页只允许成功打开一次（刷新/二次访问 → 失效页）。 */
+  view(id: string, now: number = Date.now()): T | null {
     const hit = this.map.get(id);
     if (!hit) return null;
     if (hit.expiresAt <= now) {
       this.map.delete(id);
       return null;
     }
+    if (hit.viewed) return null;
+    hit.viewed = true;
     return hit.payload;
+  }
+
+  /** P1-2：校验反馈资格但不消费（供调用方先校验 mem_id/verdict，非法请求不烧票）。 */
+  peekFeedback(id: string, now: number = Date.now()): T | null {
+    const hit = this.map.get(id);
+    if (!hit) return null;
+    if (hit.expiresAt <= now) {
+      this.map.delete(id);
+      return null;
+    }
+    return !hit.viewed || hit.feedbackUsed ? null : hit.payload;
+  }
+
+  /** P1-2：校验通过后原子消费；失败请求不删除票据，成功反馈只可能发生一次。 */
+  consumeFeedback(id: string, accept?: (payload: T) => boolean, now: number = Date.now()): T | null {
+    const hit = this.map.get(id);
+    if (!hit) return null;
+    if (hit.expiresAt <= now) {
+      this.map.delete(id);
+      return null;
+    }
+    if (!hit.viewed || hit.feedbackUsed) return null;
+    if (accept && !accept(hit.payload)) return null;
+    hit.feedbackUsed = true;
+    this.map.delete(id);
+    return hit.payload;
+  }
+
+  /** 兼容旧调用：= peekFeedback + consumeFeedback 一体化。 */
+  feedback(id: string, now: number = Date.now()): T | null {
+    return this.consumeFeedback(id, undefined, now);
   }
 
   get size(): number {

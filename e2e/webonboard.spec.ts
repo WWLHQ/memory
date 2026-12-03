@@ -27,27 +27,27 @@ test.describe('网页端接入页', () => {
     expect(errors).toEqual([]);
   });
 
-  test('新增：顶部接入摘要 + 四个场景分组（不可用给原因，不伪造读数）', async ({ page }) => {
+  test('设计稿骨架：四格摘要 + 自动采集/站点/导入/导出四页签（不可用如实降级）', async ({ page }) => {
     await page.goto(APP);
     const summary = page.locator('[data-testid="webonboard-summary"]');
     await expect(summary).toBeVisible();
-    await expect(summary).toContainText('定时采集');
+    await expect(summary).toContainText('启用站点');
+    await expect(summary).toContainText('正常');
+    await expect(summary).toContainText('需登录');
+    await expect(summary).toContainText('本轮新增');
     await expect(summary).toContainText('不可用');
-    await expect(summary).toContainText('采集站点');
-    await expect(summary).toContainText('上次采集');
-    // 四个场景分组：入口 / 结果去重 / 来源时间 / 导出卡
-    for (const id of ['entry', 'result', 'source', 'export']) {
-      await expect(page.locator(`[data-testid="webonboard-group-${id}"]`)).toBeVisible();
-    }
-    await expect(page.locator('[data-testid="webonboard-group-result"]')).toContainText('去重跳过');
-    await expect(page.locator('[data-testid="webonboard-group-source"]')).toContainText('最近导入');
-    await expect(page.locator('[data-testid="webonboard-group-export"]')).toContainText('导出卡');
-    // 浏览器模式无主进程通道：立即采一轮必须禁用（不给假成功）
-    await expect(page.locator('[data-testid="webonboard-run"]')).toBeDisabled();
+    await expect(page.locator('[data-testid="webonboard-tab-0"]')).toHaveAttribute('aria-selected', 'true');
+    // 浏览器静态环境无主进程通道：自动采集如实降级，不伪造采集卡片/读数
+    await expect(page.locator('[data-testid="webchat-auto-unavailable"]').first()).toContainText('浏览器模式');
+    await expect(page.locator('[data-testid="webonboard-run-top"]')).toBeDisabled();
+    await page.locator('[data-testid="webonboard-tab-3"]').click();
+    await expect(page.locator('[data-testid="webonboard-group-export"]')).toBeVisible();
+    await expect(page.locator('[data-testid="webonboard-group-export"]')).toContainText('导出');
   });
 
-  test('几何：自动采集卡与导出卡同排对齐，宽度占两列、右边缘与网格齐平', async ({ page }) => {
+  test('几何：页宽 1180 居中；导出页左栏导出卡与核对卡同宽、右栏更窄，无横向溢出', async ({ page }) => {
     await page.goto(APP);
+    await page.locator('[data-testid="webonboard-tab-3"]').click();
     const m = await page.evaluate(() => {
       const r = (sel: string) => {
         const el = document.querySelector(sel);
@@ -55,27 +55,30 @@ test.describe('网页端接入页', () => {
         const b = el.getBoundingClientRect();
         return { x: b.x, y: b.y, w: b.width, h: b.height, right: b.right };
       };
-      const grid = document.querySelector('[data-testid="webonboard-groups"]') as HTMLElement | null;
-      const gr = grid ? grid.getBoundingClientRect() : null;
-      const cs = grid ? getComputedStyle(grid) : null;
+      const grid = document.querySelector('.wa-grid') as HTMLElement | null;
+      const exportGroup = document.querySelector('[data-testid="webonboard-group-export"]') as HTMLElement | null;
+      const integrityEl = exportGroup?.nextElementSibling as HTMLElement | null;
       return {
-        entry: r('[data-testid="webonboard-group-entry"]'),
-        source: r('[data-testid="webonboard-group-source"]'),
+        page: r('[data-testid="webonboard-page"] .page'),
         exp: r('[data-testid="webonboard-group-export"]'),
-        auto: r('[data-testid="webchat-auto-card"]'),
-        grid: gr ? { x: gr.x, w: gr.width, right: gr.right, gap: parseFloat(cs?.columnGap || '0') } : null,
+        integrity: integrityEl ? (() => { const b = integrityEl.getBoundingClientRect(); return { x: b.x, w: b.width }; })() : null,
+        rail: r('.wa-grid > .rail'),
+        grid: grid ? { cols: getComputedStyle(grid).gridTemplateColumns, gap: parseFloat(getComputedStyle(grid).columnGap || '0') } : null,
+        docW: document.documentElement.scrollWidth,
+        winW: window.innerWidth,
       };
     });
-    expect(m.auto).not.toBeNull();
+    expect(m.page).not.toBeNull();
+    expect(m.page!.w).toBeLessThanOrEqual(1180.5);
     expect(m.exp).not.toBeNull();
-    expect(m.source).not.toBeNull();
+    expect(m.integrity).not.toBeNull();
+    expect(m.rail).not.toBeNull();
     expect(m.grid).not.toBeNull();
-    // 自动采集卡与导出卡同一排，且靠右摆放（导出卡在左）
-    expect(Math.abs(m.auto!.y - m.exp!.y)).toBeLessThanOrEqual(1);
-    expect(m.auto!.x).toBeGreaterThan(m.exp!.x);
-    // 宽度 = 2 列 + 1 间距，右边缘贴齐网格
-    const expectW = m.source!.w * 2 + m.grid!.gap;
-    expect(Math.abs(m.auto!.w - expectW)).toBeLessThanOrEqual(1.5);
-    expect(Math.abs(m.auto!.right - m.grid!.right)).toBeLessThanOrEqual(1.5);
+    expect(m.grid!.cols.split(' ').length).toBe(2);
+    expect(Math.abs(m.exp!.x - m.integrity!.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(m.exp!.w - m.integrity!.w)).toBeLessThanOrEqual(1);
+    expect(m.rail!.w).toBeLessThan(m.exp!.w);
+    expect(m.rail!.x).toBeGreaterThan(m.exp!.x);
+    expect(m.docW).toBeLessThanOrEqual(m.winW + 1);
   });
 });

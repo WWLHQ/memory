@@ -364,6 +364,11 @@ export function WebChatExportCard() {
         直接写进下面的「导出和同步目录」；记忆采集器每 5 分钟自动扫描入库，重复内容自动去重。
         本机服务没启动时插件会兜底存到浏览器下载目录，那种情况需要先把文件挪进上面目录。
       </p>
+      <div className="dim" data-testid="webchat-collection-privacy" style={{ margin: '0 0 14px 0' }}>
+        <b>读取范围：</b>只读本页插件写入「导出和同步目录」的对话文件（含你的提问与 AI 回答），不读浏览器历史、Cookie、密码或其它目录。
+        <b>频率：</b>每 5 分钟增量扫描一次，只处理新增内容并去重。
+        <b>如何关闭：</b>在浏览器扩展页停用或移除本插件，并清空导出目录；已入库内容可在「记忆管理」删除。
+      </div>
 
       {/* ① 装插件：只需一次 */}
       <div data-testid="webchat-ext-card" style={{ marginBottom: 16 }}>

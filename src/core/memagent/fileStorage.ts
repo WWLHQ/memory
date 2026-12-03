@@ -7,13 +7,19 @@
 //   · 与 SqliteStorage 相同的方法签名 + 测试辅助（size/close），可被同一套测试消费（见 __tests__）。
 //   · 批次41-A：审计不再落在这个文件里，改由 auditLog.ts 的追加式 JSONL 承载——
 //     每追加一条审计不再等于「整库 stringify + fsync + rename」（评审 P1-5 的写放大）。
-import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync, openSync, fsyncSync, closeSync, unlinkSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync, openSync, fsyncSync, closeSync, unlinkSync, statSync, linkSync, copyFileSync, truncateSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { L0BlobStore, L0BlobMeta } from './l0Store.ts';
 import { isSealedL0 } from './l0Store.ts';
 import type { AuditLogStats } from './auditLog.ts';
 import { AUDIT_FILE_NAME, AuditLogCorruptError, FileAuditLog } from './auditLog.ts';
 import type { AuditAction, AuditRecord, CreateProjectInput, Filter, ListProjectsFilter, Memory, ProjectRecord, StorageBackend } from './types.ts';
+import { isSafeMemId } from '../../shared/memoryOwnership.ts';
+
+/** P2-11：用无原型对象承载 key→行，避免 mem_id/ project_id 为 __proto__ 时改写原型。 */
+function nullMap<T>(): Record<string, T> {
+  return Object.create(null) as Record<string, T>;
+}
 
 interface FileDoc {
   memories: Record<string, Memory>;
@@ -72,7 +78,18 @@ export interface FileStorageOptions {
   auditPath?: string;
   /** 批次41-A：在档文件大小闸门（单测用它触发轮转；生产用默认值） */
   auditMaxBytes?: number;
+  /**
+   * 批次49 P1-13：增量变更日志（默认关，保持旧文件格式与直接读 db 的测试/工具兼容）。
+   * 开启后每次 put/delete/project 只追加一行 JSONL（O(1) 写），不再整个账本 stringify；
+   * 达阈值或 close 时压缩为完整快照。只读镜像需同样开启才能看到尚未压缩的增量。
+   */
+  journal?: boolean;
 }
+
+type JournalOp =
+  | { t: 'put'; row: Memory }
+  | { t: 'del'; id: string }
+  | { t: 'project'; rec: ProjectRecord };
 
 export class FileStorage implements StorageBackend {
   private doc: FileDoc;
@@ -97,11 +114,18 @@ export class FileStorage implements StorageBackend {
   private auditCorruption: CorruptionNotice | null = null;
   /** 批次41-A：存量迁移是否发生过（回显给设置页/日志，迁移只在可写进程做一次） */
   private auditMigratedRows = 0;
+  /** 批次49 P1-13：增量变更日志（可选）；entries/bytes 用于压缩阈值 */
+  private readonly journal: boolean;
+  private readonly journalPath: string;
+  private journalEntries = 0;
+  private journalBytes = 0;
 
   constructor(private readonly dbPath: string, opts: FileStorageOptions = {}) {
     const dir = dirname(dbPath);
     mkdirSync(dir, { recursive: true });
     this.lockPath = `${dbPath}.lock`;
+    this.journal = opts.journal === true;
+    this.journalPath = `${dbPath}.journal.jsonl`;
     this.reloadOnMtime = opts.reloadOnMtime === true;
     this.l0 = opts.l0;
     this.mode = opts.readonly === true || !this.acquireLock();
@@ -184,30 +208,83 @@ export class FileStorage implements StorageBackend {
     };
   }
 
-  /** 独占写锁：<db>.lock（O_EXCL 原子创建，内容含 pid）。锁被活进程持有 → 自动只读；
-   *  陈旧锁（持锁进程已死）→ 打开并重取。True = 本进程持锁可写。 */
+  /** 独占写锁：<db>.lock。先写完整临时文件再 link 到锁名（link 原子且目标已存在即 EEXIST），
+   *  消除「open(wx) 创建空锁 → 写 PID」之间被另一进程误判陈旧并删除的竞态窗口。
+   *  锁被活进程持有 → 自动只读；陈旧锁（持锁进程已死）→ 打开并重取。True = 本进程持锁可写。 */
   private acquireLock(): boolean {
     for (let attempt = 0; attempt < 2; attempt++) {
+      const tmp = `${this.lockPath}.claim-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       try {
-        const fd = openSync(this.lockPath, 'wx');
-        try {
-          writeFileSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() }), 'utf8');
-        } finally {
-          closeSync(fd);
-        }
+        // 内容先完整落盘（含 pid），再原子 link；读者永远看不到半截 JSON。
+        writeFileSync(tmp, JSON.stringify({ pid: process.pid, at: Date.now() }), { encoding: 'utf8', mode: 0o600 });
+        linkSync(tmp, this.lockPath);
         this.ownsLock = true;
+        // link 成功后临时名仍指向同一 inode：删掉名字，只保留锁名（否则目录每取一次锁多一个残留）。
+        try { unlinkSync(tmp); } catch { /* 临时名删不掉不影响锁语义 */ }
         return true;
       } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') {
+          // 某些文件系统不支持硬链接（极少数）：退回 O_EXCL 路径，但仍先写后读的竞态由
+          // readLockHolder 的新鲜度保护兜底，绝不把刚创建的空锁当陈旧锁删掉。
+          try { unlinkSync(tmp); } catch { /* 临时文件清不掉不影响主流程 */ }
+          if (!this.tryExclusiveCreate()) {
+            const holder = this.readLockHolder();
+            if (holder && this.pidAlive(holder.pid)) {
+              this.lockHolder = holder;
+              return false;
+            }
+            if (!holder) {
+              const age = this.lockAgeMs();
+              if (age !== null && age < 10_000) return false;
+            }
+            try { unlinkSync(this.lockPath); } catch { /* 陈旧锁删不掉：下一轮再试 */ }
+            continue;
+          }
+          this.ownsLock = true;
+          return true;
+        }
+        try { unlinkSync(tmp); } catch { /* 临时文件清不掉不影响主流程 */ }
         const holder = this.readLockHolder();
         if (holder && this.pidAlive(holder.pid)) {
           this.lockHolder = holder;
           return false; // 其它活进程在写：本实例降级只读，绝不双写损坏账本
         }
+        // 读不到 PID 不代表陈旧：可能是另一进程刚 link/O_EXCL 创建、内容尚未可见。
+        // 仅在锁文件存在超过宽限期后才判定陈旧并删除。
+        if (!holder) {
+          const age = this.lockAgeMs();
+          if (age !== null && age < 10_000) return false;
+        }
         try { unlinkSync(this.lockPath); } catch { /* 陈旧锁删不掉：下一轮再试 */ }
       }
     }
     return false;
+  }
+
+  /** 不支持硬链接时的兜底：O_EXCL 创建并同步写入；失败返回 false（已持锁）。 */
+  private tryExclusiveCreate(): boolean {
+    let fd: number | null = null;
+    try {
+      fd = openSync(this.lockPath, 'wx', 0o600);
+      writeFileSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() }), 'utf8');
+      fsyncSync(fd);
+      return true;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'EEXIST') {
+        const holder = this.readLockHolder();
+        if (holder && this.pidAlive(holder.pid)) this.lockHolder = holder;
+        return false;
+      }
+      throw e;
+    } finally {
+      if (fd !== null) {
+        try { closeSync(fd); } catch { /* 已关闭/不可关闭 */ }
+      }
+    }
+  }
+
+  private lockAgeMs(): number | null {
+    try { return Date.now() - statSync(this.lockPath).mtimeMs; } catch { return null; }
   }
 
   private readLockHolder(): { pid: number; at: number } | null {
@@ -243,7 +320,12 @@ export class FileStorage implements StorageBackend {
   }
 
   private statMtime(): number | null {
-    try { return statSync(this.dbPath).mtimeMs; } catch { return null; }
+    const base = (() => { try { return statSync(this.dbPath).mtimeMs; } catch { return null; } })();
+    if (!this.journal) return base;
+    const wal = (() => { try { return statSync(this.journalPath).mtimeMs; } catch { return null; } })();
+    if (base === null) return wal;
+    if (wal === null) return base;
+    return Math.max(base, wal);
   }
 
   /** 写锁持有者信息（只读降级时非空；设置页/诊断用） */
@@ -286,10 +368,11 @@ export class FileStorage implements StorageBackend {
     try {
       raw = readFileSync(this.dbPath, 'utf8');
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { memories: {}, audit: [], projects: {} };
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return this.applyJournal({ memories: nullMap<Memory>(), audit: [], projects: nullMap<ProjectRecord>() });
       this.writeCorruptionNotice(null, e);
       throw new StorageCorruptError(this.dbPath, null, e);
     }
+    let base: FileDoc;
     try {
       const parsed = JSON.parse(raw) as unknown;
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('shape: root 非对象');
@@ -301,12 +384,21 @@ export class FileStorage implements StorageBackend {
       if (doc.projects !== undefined && (typeof doc.projects !== 'object' || doc.projects === null || Array.isArray(doc.projects))) {
         throw new Error('shape: projects 非对象');
       }
-      return { memories: doc.memories ?? {}, audit: doc.audit ?? [], projects: doc.projects ?? {} };
+      // P2-11/P2-8：历史文件里的原型键不载入（它们不是合法 mem_id），其余照常保留。
+      const memories = nullMap<Memory>();
+      for (const [id, row] of Object.entries(doc.memories ?? {})) {
+        if (isSafeMemId(id)) memories[id] = row as Memory;
+      }
+      const projects = nullMap<ProjectRecord>();
+      for (const [id, row] of Object.entries(doc.projects ?? {})) projects[id] = row as ProjectRecord;
+      base = { memories, audit: doc.audit ?? [], projects };
     } catch (e) {
       const backup = this.backupCorrupt();
       this.writeCorruptionNotice(backup, e);
       throw new StorageCorruptError(this.dbPath, backup, e);
     }
+    // 日志重放在基准快照解析之外：日志损坏不得被误报成「记忆库损坏」并备份错文件。
+    return this.applyJournal(base);
   }
 
   /** 损坏隔离通知 sidecar：下一次启动（空库）仍能告知用户原件去哪了 */
@@ -387,12 +479,96 @@ export class FileStorage implements StorageBackend {
     } catch {
       // 平台不支持目录 fsync：忽略（文件级 fsync 已生效）
     }
+    if (this.journal) {
+      // 快照已包含全部增量 → 清空日志。清空失败也不丢数据：旧日志重放同样幂等。
+      try {
+        writeFileSync(this.journalPath, '', 'utf8');
+        this.journalEntries = 0;
+        this.journalBytes = 0;
+      } catch { /* 保留旧日志，下次启动重放 */ }
+    }
   }
 
-  /** 写盘策略：批量模式下只标脏（延迟到 commitBatch），否则立即同步写。 */
-  private touch(): void {
+  /** 把增量日志重放到基准快照上。完整行损坏 → 备份日志并 fail-closed；仅末尾半行（崩溃时未写完）→ 截断后继续。 */
+  private applyJournal(doc: FileDoc): FileDoc {
+    if (!this.journal || !existsSync(this.journalPath)) return doc;
+    const raw = readFileSync(this.journalPath, 'utf8');
+    let offset = 0;
+    let validEnd = 0;
+    let entries = 0;
+    const lines = raw.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const isLast = i === lines.length - 1;
+      const nextOffset = offset + Buffer.byteLength(line, 'utf8') + (isLast ? 0 : 1);
+      if (!line.trim()) {
+        validEnd = nextOffset;
+        offset = nextOffset;
+        continue;
+      }
+      let op: JournalOp;
+      try {
+        op = JSON.parse(line) as JournalOp;
+      } catch (e) {
+        if (isLast && !raw.endsWith('\n')) {
+          // 追加到一半被杀死：最后一条未提交，截掉残行（前面完整条目全部保留）
+          truncateSync(this.journalPath, validEnd);
+          break;
+        }
+        let backup: string | null = null;
+        try {
+          backup = `${this.journalPath}.corrupt-${Date.now()}`;
+          copyFileSync(this.journalPath, backup);
+        } catch { /* 备份失败不掩盖原始错误 */ }
+        this.writeCorruptionNotice(backup, e);
+        throw new StorageCorruptError(this.journalPath, backup, e);
+      }
+      if (op && op.t === 'put' && op.row && typeof op.row.mem_id === 'string') doc.memories[op.row.mem_id] = op.row;
+      else if (op && op.t === 'del' && typeof op.id === 'string') delete doc.memories[op.id];
+      else if (op && op.t === 'project' && op.rec && typeof op.rec.project_id === 'string') doc.projects[op.rec.project_id] = op.rec;
+      else {
+        const e = new Error('shape: 未知的日志操作');
+        this.writeCorruptionNotice(null, e);
+        throw new StorageCorruptError(this.journalPath, null, e);
+      }
+      entries += 1;
+      offset = nextOffset;
+      validEnd = nextOffset;
+    }
+    this.journalEntries = entries;
+    this.journalBytes = validEnd;
+    return doc;
+  }
+
+  /** 追加一条增量并 fsync。追加本身失败 → 截回旧长度后上抛（调用方撤销内存改动）；
+   *  达到阈值后的压缩失败不反向报错——日志已是持久真源，下次启动/关闭继续重放。 */
+  private appendJournal(op: JournalOp): void {
+    mkdirSync(dirname(this.journalPath), { recursive: true });
+    const before = (() => { try { return statSync(this.journalPath).size; } catch { return 0; } })();
+    const line = `${JSON.stringify(op)}\n`;
+    const fd = openSync(this.journalPath, 'a');
+    try {
+      writeFileSync(fd, line, 'utf8');
+      fsyncSync(fd);
+    } catch (e) {
+      try { truncateSync(this.journalPath, before); } catch { /* 截回失败：下次启动会作为损坏暴露 */ }
+      throw e;
+    } finally {
+      closeSync(fd);
+    }
+    this.journalEntries += 1;
+    this.journalBytes += Buffer.byteLength(line, 'utf8');
+    if (this.journalEntries >= 512 || this.journalBytes >= 4 * 1024 * 1024) {
+      try { this.persist(); } catch { /* 保留日志，内存状态不因压缩失败回滚 */ }
+    }
+  }
+
+  /** 写盘策略：批量模式只标脏；开启增量日志时只追加本次变更（O(1)）；否则整库同步快照。 */
+  private touch(op: JournalOp): void {
     if (this.batching) {
       this.dirty = true;
+    } else if (this.journal) {
+      this.appendJournal(op);
     } else {
       this.persist();
     }
@@ -400,9 +576,9 @@ export class FileStorage implements StorageBackend {
 
   /** 立即写模式下的失败回滚：写盘抛错则撤销本次内存改动再上抛。
    *  否则内存留新状态、磁盘留旧状态，失败行会被下一次成功写入「顺带」落盘（半态账本不可分诊）。 */
-  private touchOrRollback(undo: () => void): void {
+  private touchOrRollback(undo: () => void, op: JournalOp): void {
     try {
-      this.touch();
+      this.touch(op);
     } catch (e) {
       undo();
       throw e;
@@ -444,13 +620,14 @@ export class FileStorage implements StorageBackend {
 
   async putMemory(m: Memory, l0Meta?: L0BlobMeta): Promise<void> {
     this.assertWritable();
+    if (!isSafeMemId(m.mem_id)) throw new Error('mem_id 形状非法（只允许字母/数字/._:-，且不得为原型键）');
     const row = this.l0 ? await this.splitL0FromRow(m, l0Meta) : m;
     const prev = this.doc.memories[row.mem_id];
     this.doc.memories[row.mem_id] = row;
     this.touchOrRollback(() => {
       if (prev === undefined) delete this.doc.memories[row.mem_id];
       else this.doc.memories[row.mem_id] = prev;
-    });
+    }, { t: 'put', row });
   }
 
   async compareAndSwapMemory(expected: Memory, next: Memory): Promise<boolean> {
@@ -467,12 +644,13 @@ export class FileStorage implements StorageBackend {
     this.touchOrRollback(() => {
       if (prev === undefined) delete this.doc.memories[row.mem_id];
       else this.doc.memories[row.mem_id] = prev;
-    });
+    }, { t: 'put', row });
     return true;
   }
 
   async getMemory(mem_id: string): Promise<Memory | null> {
     this.maybeReload();
+    if (!isSafeMemId(mem_id)) return null;
     const m = this.doc.memories[mem_id];
     return m && !m.deleted ? m : null; // 墓碑对常规读取不可见
   }
@@ -492,6 +670,7 @@ export class FileStorage implements StorageBackend {
 
   async deleteMemory(mem_id: string): Promise<void> {
     this.assertWritable();
+    if (!isSafeMemId(mem_id)) throw new Error('mem_id 形状非法（拒绝删除原型键/越界 id）');
     const prev = this.doc.memories[mem_id];
     if (prev === undefined) return; // 幂等：删不存在不抛
     // 批次37：这条记忆物理消失 → L0 原数据库里的密文也必须同步消失（不留可解的孤儿）
@@ -501,7 +680,7 @@ export class FileStorage implements StorageBackend {
     this.touchOrRollback(() => {
       this.doc.memories[mem_id] = prev; // 写盘失败 → 撤销删除，不静默丢记忆
       if (this.l0 && blob) void this.l0.put(mem_id, blob).catch(() => { /* 回滚失败：由完整性核对点名孤儿行 */ });
-    });
+    }, { t: 'del', id: mem_id });
   }
 
   // ── 批次46-D6：项目注册表（多用户三池基础）──
@@ -520,7 +699,7 @@ export class FileStorage implements StorageBackend {
       created_by: input.created_by,
     };
     this.doc.projects[project_id] = rec;
-    this.touchOrRollback(() => { delete this.doc.projects[project_id]; });
+    this.touchOrRollback(() => { delete this.doc.projects[project_id]; }, { t: 'project', rec });
     return rec;
   }
 
@@ -564,6 +743,12 @@ export class FileStorage implements StorageBackend {
     return legacy.length === 0 ? inLog : [...legacy, ...inLog];
   }
 
+  /** 批次49 P1-13：把增量日志压缩进基准快照（备份前调用，保证只复制 db 文件也不会漏最近写入）。 */
+  flushJournal(): void {
+    if (this.mode || !this.journal || this.journalEntries === 0) return;
+    this.persist();
+  }
+
   /** 优雅关闭（测试/进程退出前调用）；幂等，重复调用无害。
    *  若批量未提交，关闭前自动 commitBatch，避免丢失未落盘数据。
    *  落盘失败时原样上抛且**不置为已关闭**：调用方可见、记录日志，障碍解除后可再次 close 重试。 */
@@ -576,6 +761,8 @@ export class FileStorage implements StorageBackend {
       return; // 只读实例无待落盘批次，直接关闭
     }
     this.commitBatch();
+    // 批次49 P1-13：关闭时压缩一次，避免长期只靠日志重放；失败则保持日志（close 可重试）。
+    if (this.journal && this.journalEntries > 0) this.persist();
     this.open = false;
     // 批次37：L0 库与记忆库各自持锁，关闭时一并落盘并释放，否则残留 <l0>.lock 会让下个实例误判只读
     this.l0?.close();

@@ -98,9 +98,9 @@ describe('个人记忆 Pane：2026-11-21 交互改造', () => {
     expect(hd.querySelector('h3')?.textContent).toBe('个人记忆');
     const owner = screen.getByTestId('pm-owner-binding');
     expect(owner.parentElement).toBe(hd);
-    expect(owner.textContent).toContain('召回归属：内核账号');
-    expect(owner.textContent).toContain('13838528400');
-    expect(owner.textContent).toContain('已按显式绑定映射');
+    expect(owner.textContent).toContain('召回归属 u1');
+    expect(owner.getAttribute('title')).toContain('13838528400');
+    expect(owner.textContent).toContain('已绑定');
     // 旧的下方整条 ownerbar 已不存在
     expect(document.querySelector('.pmp-ownerbar')).toBeNull();
   });
@@ -173,8 +173,8 @@ describe('个人记忆 Pane：2026-11-21 交互改造', () => {
     const rules = screen.getByTestId('pm-rules');
     expect(rules.textContent).toContain('每次会话强制召回');
     expect(rules.textContent).toContain('top_k');
-    expect(rules.textContent).toContain('注入预算');
-    expect(rules.textContent).toContain('待确认 / 已剔除 / 已删除不进召回');
+    expect(rules.textContent).toContain('仅本机');
+    expect(rules.querySelectorAll('li')).toHaveLength(3);
   });
 
   it('个人记忆不做转存：无上行 / 重试 / 晋级入口，也不渲染本机待上行队列', () => {
@@ -204,7 +204,7 @@ describe('个人记忆 Pane：2026-11-21 交互改造', () => {
     await waitFor(() => expect(h.invoke).toHaveBeenCalledWith('list'));
     // 用户定稿：保存后正文仍留在框内（记事本常驻），不再清空
     expect((screen.getByTestId('pm-note-input') as HTMLTextAreaElement).value).toBe('晨会前先看夜间告警');
-    await waitFor(() => expect(screen.getByTestId('pm-msg').textContent).toContain('已保存并确认'));
+    await waitFor(() => expect(screen.getByTestId('pm-msg').textContent).toContain('已保存'));
     expect(screen.getByTestId('pm-msg').textContent).toContain('request_id r_confirm');
     expect(h.onChanged).toHaveBeenCalled();
     const last = h.onChanged.mock.calls.at(-1)?.[0] as PersonalSnapshot | undefined;
@@ -235,8 +235,8 @@ describe('个人记忆 Pane：2026-11-21 交互改造', () => {
     fireEvent.change(screen.getByTestId('pm-note-input'), { target: { value: '确认会失败的条目' } });
     fireEvent.click(screen.getByTestId('pm-note-save'));
     await waitFor(() => expect(screen.getByTestId('pm-msg').textContent).toContain('确认失败'));
-    expect(screen.getByTestId('pm-msg').textContent).toContain('仍在待确认');
-    expect(screen.getByTestId('pm-msg').textContent).not.toContain('已保存并确认');
+    expect(screen.getByTestId('pm-msg').textContent).toContain('收件箱重试');
+    expect(screen.getByTestId('pm-msg').textContent).not.toContain('已保存 ·');
   });
 
   // ── 2026-11-22 追加：框内直接编辑 / 多条分段写回 ──
@@ -269,8 +269,8 @@ describe('个人记忆 Pane：2026-11-21 交互改造', () => {
     fireEvent.click(screen.getByTestId('pm-note-save'));
     await waitFor(() => expect(h.invoke).toHaveBeenCalledWith('edit', { id: 'pm_a', content: '新内容\n第二行' }));
     expect(h.invoke).not.toHaveBeenCalledWith('quick_add', expect.anything());
-    await waitFor(() => expect(screen.getByTestId('pm-msg').textContent).toContain('写回原条目 pm_a'));
-    expect(screen.getByTestId('pm-msg').textContent).toContain('未新增重复');
+    await waitFor(() => expect(screen.getByTestId('pm-msg').textContent).toContain('已写回'));
+    expect(screen.getByTestId('pm-msg').textContent).toContain('v2');
     // 保存后框内仍是刚写回的真实内容；条目数不变
     expect((screen.getByTestId('pm-note-input') as HTMLTextAreaElement).value).toBe('新内容\n第二行');
     expect(screen.getByTestId('pm-confirmed-count').textContent).toBe('1');
@@ -310,7 +310,7 @@ describe('个人记忆 Pane：2026-11-21 交互改造', () => {
     // 段数不符：如实提示，不写任何条目
     fireEvent.change(ta, { target: { value: '甲改' } });
     fireEvent.click(screen.getByTestId('pm-note-save'));
-    await waitFor(() => expect(screen.getByTestId('pm-msg').textContent).toContain('空行分成 2 段'));
+    await waitFor(() => expect(screen.getByTestId('pm-msg').textContent).toContain('需按空行分成 2 段'));
     expect(h.invoke).not.toHaveBeenCalledWith('edit', expect.anything());
 
     // 段数一致：逐条写回原 id，不新增
@@ -319,7 +319,7 @@ describe('个人记忆 Pane：2026-11-21 交互改造', () => {
     await waitFor(() => expect(h.invoke).toHaveBeenCalledWith('edit', { id: 'pm_a', content: '甲改' }));
     await waitFor(() => expect(h.invoke).toHaveBeenCalledWith('edit', { id: 'pm_b', content: '乙改' }));
     expect(h.invoke).not.toHaveBeenCalledWith('quick_add', expect.anything());
-    await waitFor(() => expect(screen.getByTestId('pm-msg').textContent).toContain('逐条写回 2 条原条目'));
+    await waitFor(() => expect(screen.getByTestId('pm-msg').textContent).toContain('已写回 2 条'));
   });
 
   it('多行自由写入：textarea 保留换行、maxLength=4000；空内容不保存', async () => {

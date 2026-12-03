@@ -107,35 +107,35 @@ describe('记忆库表格 · 列宽拖拽与动作列', () => {
     const h = renderGrid();
     const cols = () => Array.from(document.querySelectorAll('col')).map((c) => (c as HTMLElement).style.width);
 
-    expect(cols()[3]).toBe(`${COL_WIDTHS_DEFAULT[3]}px`);
-    const resizer = screen.getByTestId('mm-col-resizer-3');
-    fireEvent.pointerDown(resizer, { clientX: 100 });
-    fireEvent.pointerMove(window, { clientX: 160 });
-    fireEvent.pointerUp(window);
-    expect(cols()[3]).toBe(`${COL_WIDTHS_DEFAULT[3] + 60}px`);
+    expect(cols()[4]).toBe(`${COL_WIDTHS_DEFAULT[4]}px`);
+    const resizer = screen.getByTestId('mm-col-resizer-4');
+    fireEvent.pointerDown(resizer, { clientX: 100, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 160, pointerId: 1 });
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    expect(cols()[4]).toBe(`${COL_WIDTHS_DEFAULT[4] + 60}px`);
 
     // 落盘：真实 localStorage + 合法数值
     const raw = localStorage.getItem(COL_WIDTHS_KEY);
     expect(raw).toBeTruthy();
     const saved = JSON.parse(raw as string) as number[];
-    expect(saved[3]).toBe(COL_WIDTHS_DEFAULT[3] + 60);
+    expect(saved[4]).toBe(COL_WIDTHS_DEFAULT[4] + 60);
     expect(saved).toHaveLength(COL_WIDTHS_DEFAULT.length);
 
     // 重新挂载等价于刷新 / 切页回来 / 重登 / 重启：宽度从本地读回
     h.unmount();
     renderGrid();
-    expect(cols()[3]).toBe(`${COL_WIDTHS_DEFAULT[3] + 60}px`);
+    expect(cols()[4]).toBe(`${COL_WIDTHS_DEFAULT[4] + 60}px`);
   });
 
   it('拖拽有真实上下限（44–520），并拒绝损坏的持久化值（回落默认，不写坏账）', () => {
     renderGrid();
-    fireEvent.pointerDown(screen.getByTestId('mm-col-resizer-1'), { clientX: 0 });
-    fireEvent.pointerMove(window, { clientX: -9999 });
-    fireEvent.pointerUp(window);
+    fireEvent.pointerDown(screen.getByTestId('mm-col-resizer-1'), { clientX: 0, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: -9999, pointerId: 1 });
+    fireEvent.pointerUp(window, { pointerId: 1 });
     expect((document.querySelectorAll('col')[1] as HTMLElement).style.width).toBe('44px');
-    fireEvent.pointerDown(screen.getByTestId('mm-col-resizer-1'), { clientX: 0 });
-    fireEvent.pointerMove(window, { clientX: 9999 });
-    fireEvent.pointerUp(window);
+    fireEvent.pointerDown(screen.getByTestId('mm-col-resizer-1'), { clientX: 0, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 9999, pointerId: 1 });
+    fireEvent.pointerUp(window, { pointerId: 1 });
     expect((document.querySelectorAll('col')[1] as HTMLElement).style.width).toBe('520px');
 
     cleanup();

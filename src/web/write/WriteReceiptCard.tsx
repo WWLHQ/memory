@@ -1,27 +1,22 @@
-// 写入页回执与最近写入（STRATUM 1:1 复刻 · 设计真源 stratum-a-full.html pg-write）：
-// 回执 = af-panel(af-ph h3 回执 + af-badge 结果 + hint) + af-kv 字段（request_id/memory_id/去重/精炼/时间），
-// 四类结果照内核真实返回展示（filtered 也出回执但明确未入库）；被拒只出原因 + request_id（未签发写「未签发」）。
-// 最近写入 = 通栏 af-panel + af-table（时间/mem_id/动作/层），只统计真实落库行（create/graft/keep）。
-// 回执只读、不编辑、不重放；不做乐观成功。⚠ 禁止演示数据：空账本即空表。
+// 写入页回执与最近写入（按设计稿重建）：
+// 回执 = 内容卡 + 四列只读字段；四类内核结果照实展示，被拒只出原因与请求号。
+// 最近写入 = 通栏卡 + 动作筛选 + 真实落库行（质量门拦截不计入）。
+import { useMemo, useState } from 'react';
 import type { SourceKind, WriteReceipt, WriteReceiptHistoryRow, WriteRefusal } from './types.ts';
 
 const ACTION_LABEL: Record<WriteReceipt['dedup_action'], string> = {
-  create: 'create · 新建条目',
-  graft: 'graft · 嫁接为新版本',
-  keep: 'keep · 保留原记忆',
-  filtered: 'filtered · 质量门拦截（未入库）',
-};
-
-const ACTION_TONE: Record<WriteReceipt['dedup_action'], string> = {
-  create: 'ok', graft: 'info', keep: 'warn', filtered: 'warn',
+  create: '新建条目',
+  graft: '嫁接新版本',
+  keep: '保留原记忆',
+  filtered: '质量门拦截（未入库）',
 };
 
 const ACTION_BADGE: Record<WriteReceipt['dedup_action'], string> = {
-  create: 'acc', graft: 'ok', keep: 'warn', filtered: 'warn',
+  create: 'ok', graft: 'info', keep: 'warn', filtered: 'warn',
 };
 
 const SOURCE_LABEL: Record<SourceKind, string> = {
-  conversation: '会话', api: 'API', mcp: 'MCP',
+  conversation: '会话', api: '接口', mcp: 'MCP',
 };
 
 export function fmtClock(iso: string): string {
@@ -41,32 +36,42 @@ export function fmtHMS(ts: number): string {
 
 /** 写入回执（create / graft / keep / filtered）：字段全部来自内核本次返回，回执只读 */
 export function WriteReceiptCard({ receipt }: { receipt: WriteReceipt }) {
+  const filtered = receipt.dedup_action === 'filtered';
   return (
-    <section className="af-panel" data-testid="receipt">
-      <div className="af-ph">
-        <h3>回执</h3>
-        <span className={`af-badge ${ACTION_BADGE[receipt.dedup_action]}`}>{receipt.dedup_action}</span>
-        <span className="hint">{fmtClock(receipt.created_at)} · 回执只读</span>
-      </div>
-      <div className="af-pb af-stack" style={{ gap: 8 }}>
-        <div className={`af-actline ${ACTION_TONE[receipt.dedup_action]}`} data-testid="receipt-action">
-          <b>{ACTION_LABEL[receipt.dedup_action]}</b>
-          {receipt.dedup_action === 'filtered' ? '· 本次未写入记忆库' : '· 内核已落定，回执只读'}
+    <section className={`card receipt ${receipt.dedup_action}`} data-testid="receipt" aria-live="polite">
+      <div className="card-hd">
+        <h2>回执</h2>
+        <div className="right">
+          <span className={`badge ${ACTION_BADGE[receipt.dedup_action]}`}>{filtered ? '未入库' : ACTION_LABEL[receipt.dedup_action]}</span>
+          <span className="mini">{fmtClock(receipt.created_at)} · 只读</span>
         </div>
-        <dl className="af-kv">
-          <dt>request_id</dt>
-          <dd data-testid="receipt-request-id">{receipt.request_id || '账本无链路'}</dd>
-          <dt>memory_id</dt>
-          <dd data-testid="receipt-id">{receipt.memory_id || '未入库 · 质量门拦截'}</dd>
-          <dt>去重结果</dt>
-          <dd>{ACTION_LABEL[receipt.dedup_action]}</dd>
-          <dt>精炼</dt>
-          <dd>{receipt.refined_by === 'stub' ? '未精炼（未接入 LLM）' : receipt.refined_by}</dd>
-          <dt>写入时间</dt>
-          <dd>{fmtClock(receipt.created_at)}</dd>
-        </dl>
-        <p className="af-note">
-          字段全部来自内核本次返回 · 回执只读；L1–L6 分层由内核签发（L1 原文仅审计可展开），界面不再逐层展示。
+      </div>
+      <div className="card-bd">
+        <div className="receipt-line" data-testid="receipt-action">
+          <b>{filtered ? '本次写入未入库' : `已${ACTION_LABEL[receipt.dedup_action]}`}</b>
+          <span className="mini">{filtered ? '质量门挡下，未签发记忆编号' : '内核已落定，回执只读'}</span>
+        </div>
+        <div className="receipt-fields">
+          <div className="f">
+            <span>记忆编号</span>
+            <b className="mono" data-testid="receipt-id">{receipt.memory_id || '未入库 · 质量门拦截'}</b>
+          </div>
+          <div className="f">
+            <span>去重结果</span>
+            <b>{ACTION_LABEL[receipt.dedup_action]}</b>
+          </div>
+          <div className="f">
+            <span>精炼</span>
+            <b>{receipt.refined_by === 'stub' ? '未精炼（未接入 LLM）' : receipt.refined_by === 'llm' ? '已完成' : '部分完成'}</b>
+          </div>
+          <div className="f">
+            <span>写入时间</span>
+            <b>{fmtClock(receipt.created_at)}</b>
+          </div>
+        </div>
+        <p className="note mt8">
+          请求号 <span className="mono" data-testid="receipt-request-id">{receipt.request_id || '账本无链路'}</span>
+          {' '}· 字段全部来自内核本次返回 · 回执不可编辑、不可重放；L1–L6 分层由内核签发，界面不再逐层展示。
         </p>
       </div>
     </section>
@@ -76,48 +81,52 @@ export function WriteReceiptCard({ receipt }: { receipt: WriteReceipt }) {
 /** 被内核拒绝：不生成成功回执，只展示原因 + 内核本次 request_id（未签发就如实写「未签发」） */
 export function WriteRefusalCard({ refusal, source }: { refusal: WriteRefusal; source: SourceKind }) {
   return (
-    <section className="af-panel" data-testid="receipt-rejected">
-      <div className="af-ph">
-        <h3>回执</h3>
-        <span className={`af-badge ${refusal.l0_locked ? 'warn' : 'bad'}`}>{refusal.l0_locked ? 'L0 锁定' : '未落库'}</span>
-        <span className="hint">{refusal.request_id ?? '未签发'} · {refusal.l0_locked ? '待解锁重放' : '未落库'}</span>
-      </div>
-      <div className="af-pb af-stack" style={{ gap: 8 }}>
-        <div className={`af-actline ${refusal.l0_locked ? 'warn' : 'bad'}`} data-testid="receipt-action">
-          {refusal.l0_locked
-            ? <b>写入被 L0 锁定挡下（E_L0_LOCKED）· 解锁后自动重放并出示回执</b>
-            : <><b>写入被拒</b> · 未落库 · 不乐观成功</>}
+    <section className="card" data-testid="receipt-rejected">
+      <div className="card-hd">
+        <h2>回执</h2>
+        <div className="right">
+          <span className={`badge ${refusal.l0_locked ? 'warn' : 'bad'}`}>{refusal.l0_locked ? '未落库' : '未落库'}</span>
+          <span className="mini">{refusal.request_id ? '已签发请求号' : '未签发编号'}</span>
         </div>
-        <dl className="af-kv">
-          {!refusal.l0_locked && (
-            <>
-              <dt>原因</dt>
-              <dd data-testid="receipt-rejected-reason">{refusal.reason}</dd>
-            </>
-          )}
-          <dt>被挡请求</dt>
-          <dd data-testid="receipt-request-id">
-            {refusal.request_id ?? '未签发'} · {fmtHMS(new Date(refusal.created_at).getTime())} · {SOURCE_LABEL[source]}
-          </dd>
-          <dt>memory_id</dt>
-          <dd>{refusal.l0_locked ? '未落库 · 重放成功后生成' : '未落库'}</dd>
-          <dt>动作</dt>
-          <dd>{refusal.l0_locked ? 'create · 待重放' : '不可重放 · 修正后重新提交'}</dd>
-          <dt>精炼</dt>
-          <dd>{refusal.l0_locked ? '重放成功后入后台补炼队列（pending）' : '未精炼（未落库）'}</dd>
-        </dl>
-        <p className="af-note">
+      </div>
+      <div className="card-bd">
+        <div className="receipt-line" data-testid="receipt-action">
+          <b>{refusal.l0_locked ? '写入被 L0 锁定挡下' : '写入被拒'}</b>
+          <span className="mini">{refusal.l0_locked ? '解锁后自动重放这条' : '未落库 · 不乐观成功'}</span>
+        </div>
+        {!refusal.l0_locked && (
+          <p className="note mt8" data-testid="receipt-rejected-reason">原因：{refusal.reason}</p>
+        )}
+        <p className="note mt8">
+          被挡请求 <span className="mono" data-testid="receipt-request-id">{refusal.request_id ?? '未签发'}</span>
+          {' '}· {fmtHMS(new Date(refusal.created_at).getTime())} · {SOURCE_LABEL[source]} · 记忆编号未签发
+        </p>
+        <p className="note mt8">
           {refusal.l0_locked
-            ? '解锁重放成功后出示真实回执 · 当前无正文落库 · 下方就地解锁后自动重放被挡那条。'
-            : '被拒请求不会留下可重放的回执；请按原因修正后重新提交，界面不会先显示成功。'}
+            ? '被挡正文没有落库；解锁成功后才会生成真实回执与记忆编号，并自动重放这一条。'
+            : '被拒请求不会留下可重放的回执；请按原因修正后重新提交。'}
         </p>
       </div>
     </section>
   );
 }
 
-/** 最近写入通栏（设计稿 pg-write 底部表）：账本审计 action=write 真实落库行；
- * 质量门拦截（filter_code 在）不是写入——mem_id 未写入、层未产生，不计入。 */
+type RecentFilter = 'all' | 'create' | 'graft' | 'keep';
+
+const RECENT_FILTERS: Array<{ id: RecentFilter; label: string }> = [
+  { id: 'all', label: '全部' },
+  { id: 'create', label: '新建' },
+  { id: 'graft', label: '嫁接' },
+  { id: 'keep', label: '保留' },
+];
+
+function recentKind(row: WriteReceiptHistoryRow): RecentFilter {
+  if (row.dedup === 'new' || row.dedup === 'create') return 'create';
+  if (row.dedup === 'grafted' || row.dedup === 'graft') return 'graft';
+  return 'keep';
+}
+
+/** 最近写入通栏：只统计真实落库行（create/graft/keep），质量门拦截不计入 */
 export function WriteRecentWritesCard({
   rows, phase, error,
 }: {
@@ -125,43 +134,87 @@ export function WriteRecentWritesCard({
   phase: 'loading' | 'ready' | 'error';
   error?: string;
 }) {
+  const [filter, setFilter] = useState<RecentFilter>('all');
+  const shown = useMemo(() => (filter === 'all' ? rows : rows.filter((r) => recentKind(r) === filter)), [filter, rows]);
+
   return (
-    <section className="af-panel">
-      <div className="af-ph">
-        <h3>最近写入</h3>
-        <span className="hint">写入快路径 · L0 封存 + 脱敏 L1 落库 · 深层后台补炼</span>
+    <section className="card">
+      <div className="card-hd">
+        <h2>最近写入</h2>
+        <span className="badge">{rows.length} 条</span>
+        <div className="right">
+          <div className="seg" role="group" aria-label="写入动作筛选">
+            {RECENT_FILTERS.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                className={filter === f.id ? 'on' : ''}
+                aria-pressed={filter === f.id}
+                onClick={() => setFilter(f.id)}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
       {phase === 'loading' ? (
-        <div className="af-empty" data-testid="recent-writes-loading">正在读取写入行…</div>
+        <div className="empty" data-testid="recent-writes-loading">正在读取写入行…</div>
       ) : phase === 'error' ? (
-        <div className="af-empty" data-testid="recent-writes-error">
-          <b>写入行没读到</b>
-          原因：{error}
+        <div className="empty" data-testid="recent-writes-error">
+          <div className="ec">!</div><b>写入行没读到</b><span>原因：{error}</span>
         </div>
       ) : rows.length === 0 ? (
-        <div className="af-empty" data-testid="recent-writes-empty">
+        <div className="empty" data-testid="recent-writes-empty">
+          <div className="ec">0</div>
           <b>账本暂无写入（真实 0 条）</b>
-          只统计真实落库的写入（create / graft / keep）；质量门拦截不是写入，不计入。完成一次真实写入后这里才出现行。
+          <span>只统计真实落库的写入（新建 / 嫁接 / 保留）；质量门拦截不是写入，不计入。完成一次真实写入后这里才出现行。</span>
+        </div>
+      ) : shown.length === 0 ? (
+        <div className="empty" data-testid="recent-writes-filter-empty">
+          <div className="ec">0</div><b>当前筛选没有记录</b><span>切回「全部」查看真实写入行。</span>
         </div>
       ) : (
-        <table className="af-table">
-          <thead>
-            <tr><th>时间</th><th>mem_id</th><th>动作</th><th>层</th></tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.request_id}>
-                <td className="num">{fmtHMS(r.ts)}</td>
-                <td className="num">{r.memory_id ?? '未写入'}</td>
-                <td>
-                  <span className={`af-badge ${r.dedup === 'new' ? 'acc' : r.dedup === 'grafted' ? 'ok' : 'warn'}`}>{r.result}</span>
-                </td>
-                <td className="num">{r.layers}</td>
+        <div className="table-wrap">
+          <table className="table" data-testid="recent-writes">
+            <thead>
+              <tr>
+                <th style={{ width: 92 }}>时间</th>
+                <th style={{ width: 150 }}>记忆编号</th>
+                <th style={{ width: 104 }}>动作</th>
+                <th style={{ width: 60 }}>层</th>
+                <th>结果</th>
+                <th style={{ width: 82 }} className="act">操作</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {shown.map((r) => (
+                <tr key={r.request_id} data-kind={recentKind(r)}>
+                  <td className="num">{fmtHMS(r.ts)}</td>
+                  <td className="num">{r.memory_id ?? '未写入'}</td>
+                  <td><span className={`badge ${recentKind(r) === 'create' ? 'ok' : recentKind(r) === 'graft' ? 'info' : 'warn'}`}>{r.result}</span></td>
+                  <td className="num">{r.layers}</td>
+                  <td className="trunc">{r.source || '来源未记录'}</td>
+                  <td className="act">
+                    <button
+                      type="button"
+                      className="btn xs ghost"
+                      onClick={() => { if (r.memory_id) window.location.href = `/memory.html?memory_id=${encodeURIComponent(r.memory_id)}`; }}
+                      disabled={!r.memory_id}
+                    >
+                      查看
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
+      <div className="card-ft">
+        <span>只统计新建、嫁接、保留三类真实落库行</span>
+        <span className="right">显示 {shown.length} / {rows.length} 条</span>
+      </div>
     </section>
   );
 }

@@ -1,35 +1,38 @@
-// P9-T3 统计卡（7.1/7.2）
+// 反馈统计 KPI（按设计稿重建）：确认 / 拒绝 / 争议 / 信任累计 / 平均评分。
+// 全部由账本真实反馈行计算；未评分不计入均分。
 import type { FeedbackStats } from './logic.ts';
 
 export function StatCards({ stats }: { stats: FeedbackStats }) {
   const pct = (n: number) => (stats.total ? Math.round((n / stats.total) * 100) : 0);
+  const rated = stats.ratingDist.reduce((s, n) => s + n, 0);
+  const avgText = rated > 0 ? stats.avgRating : '未取数';
   return (
-    <div className="card" data-testid="stat-cards">
-      <b>反馈统计（7.1/7.2）</b>
-      <div className="row" style={{ gap: 16 }}>
-        <span data-testid="stat-confirm">确认 {stats.confirm}（{pct(stats.confirm)}%）</span>
-        <span data-testid="stat-reject">拒绝 {stats.reject}（{pct(stats.reject)}%）</span>
-        <span data-testid="stat-disputed">争议 {stats.disputed}（{pct(stats.disputed)}%）</span>
-        <span data-testid="stat-trust">trust_delta 累计 {stats.trustTotal >= 0 ? '+' : ''}{stats.trustTotal}</span>
-      </div>
-      <div className="row">
-        <span className="dim">评分分布</span>
-        {stats.ratingDist.map((n, i) => (
-          <span key={i} data-testid={`dist-${i + 1}`}>{i + 1}★×{n}</span>
-        ))}
-        <span className="dim" data-testid="stat-avg">均分 {stats.ratingDist.some((n) => n > 0) ? stats.avgRating : '—（暂无评分）'}</span>
-      </div>
-      <div className="row" style={{ gap: 24 }}>
-        <div>
-          <span className="dim">TopN 高分：</span>
-          {stats.topLiked.map((f) => <span key={f.id} className="mid">{f.memory_id}({f.rating}) </span>)}
-        </div>
-        <div>
-          <span className="dim">TopN 低分：</span>
-          {stats.topDisliked.map((f) => <span key={f.id} className="mid">{f.memory_id}({f.rating}) </span>)}
-        </div>
-      </div>
-      <div className="note">每周日 03:00 汇入自生长（13.3/7.2）</div>
+    <div className="kpis five" data-testid="stat-cards">
+      <article className="kpi">
+        <div className="k">确认</div>
+        <div className="v" data-testid="stat-confirm">{stats.confirm}<em>条</em></div>
+        <div className="d">占 {pct(stats.confirm)}%</div>
+      </article>
+      <article className="kpi">
+        <div className="k">拒绝</div>
+        <div className="v" data-testid="stat-reject">{stats.reject}<em>条</em></div>
+        <div className="d">占 {pct(stats.reject)}%</div>
+      </article>
+      <article className="kpi">
+        <div className="k">争议</div>
+        <div className="v" data-testid="stat-disputed">{stats.disputed}<em>条</em></div>
+        <div className="d">已转人工裁决</div>
+      </article>
+      <article className="kpi">
+        <div className="k">信任累计</div>
+        <div className="v" data-testid="stat-trust">{stats.trustTotal >= 0 ? '+' : ''}{stats.trustTotal}</div>
+        <div className="d">净变化 · 不含未裁决</div>
+      </article>
+      <article className="kpi">
+        <div className="k">平均评分</div>
+        <div className="v" data-testid="stat-avg"><span className="sr-only">均分 </span>{avgText}<em> / 5</em></div>
+        <div className="d">仅统计已评分 {rated} 条</div>
+      </article>
     </div>
   );
 }

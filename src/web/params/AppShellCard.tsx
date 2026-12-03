@@ -80,9 +80,8 @@ export function AppShellCard() {
   if (!available) {
     return (
       <div className="card rh-card" data-testid="app-shell-card">
-        <div className="rh-h">后台常驻<span className="rh-ref">托盘常驻 / 开机自启</span></div>
         <div className="note" data-testid="app-shell-unavailable">
-          当前不是桌面宿主环境：这两项由主进程执行（改窗口生命周期、写系统登录项），浏览器模式没有它。
+          当前不是桌面宿主环境：托盘常驻 / 开机自启由主进程执行，浏览器模式没有它。
         </div>
       </div>
     );
@@ -93,13 +92,8 @@ export function AppShellCard() {
 
   return (
     <div className="card rh-card" data-testid="app-shell-card">
-      <div className="rh-h">
-        后台常驻
-        <span className="rh-ref">托盘常驻 / 开机自启</span>
-      </div>
       <div className="note">
-        自动采集要「一直在跑」，所以关窗不该退出、开机要自己起来。
-        两项都可单独关掉：关掉托盘常驻即回到「关窗就退出」的旧行为（开机自启会同时关闭，避免开机后打不开）。
+        关窗不退出、开机自启；关托盘常驻会同时关闭开机自启。
       </div>
 
       {!st && !err && <div className="note" data-testid="app-shell-loading">正在读取本机真实状态…</div>}

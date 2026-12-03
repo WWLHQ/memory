@@ -16,6 +16,7 @@ import { ProgramLogPanel } from '../Home/ProgramLogPanel.tsx';
 import { useToast } from './useToast.tsx';
 import { kernelErrorText } from '../shared/kernelLoad.tsx';
 import { useHostTheme } from '../shared/hostTheme.ts';
+import '../shared/cxPage.css';
 import './extras.css';
 
 export function LogsPage() {
@@ -31,6 +32,7 @@ export function LogsPage() {
   const [grantId, setGrantId] = useState('');
   const [requestMsg, setRequestMsg] = useState<string | null>(null);
   const [pager, setPager] = useState({ page: 1, pageSize: DEFAULT_PAGE_SIZE });
+  const [tab, setTab] = useState(0);
   const { node: toast, show } = useToast();
 
   const reload = useCallback(() => {
@@ -61,10 +63,13 @@ export function LogsPage() {
   const l0State: L0State = { ...l0, role, unlocked: !!l0Session.session };
 
   const jumpToL0 = () => {
-    const card = document.querySelector('[data-testid="l0-card"]') as HTMLElement | null;
-    card?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    const input = card?.querySelector('[data-testid="l0-pwd"], [data-testid="l0-grant-id"]') as HTMLInputElement | null;
-    input?.focus();
+    setTab(3);
+    setTimeout(() => {
+      const card = document.querySelector('[data-testid="l0-card"]') as HTMLElement | null;
+      card?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const input = card?.querySelector('[data-testid="l0-pwd"], [data-testid="l0-grant-id"]') as HTMLInputElement | null;
+      input?.focus();
+    }, 60);
   };
 
   const handleAuth = async (pwd: string, grant?: string) => {
@@ -74,7 +79,7 @@ export function LogsPage() {
       return;
     }
     if (pwd.length < L0_MIN_LEN) {
-      setL0Msg(`L0 密码至少 ${L0_MIN_LEN} 位（§4.4.1）`);
+      setL0Msg(`L0 密码至少 ${L0_MIN_LEN} 位`);
       return;
     }
     const u = await l0Session.unlock(pwd, role === 'member' ? grant : undefined);
@@ -98,7 +103,7 @@ export function LogsPage() {
     } else {
       setL0Sample(b.sample);
       setL0Msg(`${r.message} · 空闲 5 分钟自动锁定`);
-      show('l0_view 已记审计（4.3）');
+      show('查阅已记审计');
     }
     void reload(); // 日志流实时可见新增 l0_view
   };
@@ -123,89 +128,146 @@ export function LogsPage() {
       : `申请失败：${r.error}`);
   };
 
-  return (
+  const errorCount = fixed.filter((l) => l.level === 'error').length;
+  const times = fixed.map((l) => l.ts).filter(Boolean).sort();
+  const span = times.length ? `${times[0].slice(5, 10)} → ${times[times.length - 1].slice(5, 10)}` : '无记录';
+
+return (
     <div className="p0-page" data-testid="logs-page">
-      {/* v5 页头（批次 E）：20px 标题 + tagline 胶囊 + 分隔符元信息行 + 右侧主操作 */}
-      <div className="p0-pagehead" data-testid="logs-head">
-        <div className="p0-ph-main">
-          <div className="p0-ph-title">
-            <h1>日志记录</h1>
-            <span className="p0-tagline">REQ-011 · P15</span>
+      <div className="cx-page">
+        <header className="cx-head">
+          <div className="cx-head-main">
+            <div className="cx-title"><h1>日志记录</h1></div>
+            <div className="cx-sub">审计动作流 · 程序日志 · error 恒置顶</div>
           </div>
-          <div className="p0-ph-meta">
-            <span>审计动作流（真实账本）+ 程序日志（真实 log:tail）</span>
-            <span className="p0-ph-sep" />
-            <span>error 恒置顶</span>
+          <div className="cx-actions">
+            <button type="button" className="cx-btn" onClick={() => void reload()}>刷新</button>
+            <button type="button" className="cx-btn primary" data-testid="logs-jump-l0" onClick={jumpToL0}>L0 授权</button>
+          </div>
+        </header>
+
+        <div className="cx-kpis">
+          <div className="cx-kpi">
+            <div className="k">账本事件</div>
+            <div className="v">{loadErr ? '未取数' : logs.length}{!loadErr && <em> 条</em>}</div>
+            <div className={loadErr ? 'd err' : 'd'}>{loadErr ? '读取失败，见下方原因' : '内核审计动作流'}</div>
+          </div>
+          <div className="cx-kpi">
+            <div className="k">错误</div>
+            <div className={`v${errorCount ? ' err' : ''}`}>{errorCount}<em> 条</em></div>
+            <div className="d">不受时间窗过滤</div>
+          </div>
+          <div className="cx-kpi">
+            <div className="k">缺请求 ID</div>
+            <div className={`v${missing ? ' warn' : ''}`}>{missing}<em> 条</em></div>
+            <div className={missing ? 'd warn' : 'd ok'}>{missing ? '行内标「缺链」' : '全部可回查'}</div>
+          </div>
+          <div className="cx-kpi">
+            <div className="k">时间跨度</div>
+            <div className="v sm">{span}</div>
+            <div className="d">当前账本最早 → 最新</div>
           </div>
         </div>
-        <div className="p0-ph-actions">
-          <button type="button" className="p0-btn" data-testid="logs-jump-l0" onClick={jumpToL0}>去 L0 授权</button>
+
+        {loadErr && (
+          <div className="p0-banner err" data-testid="logs-load-error">
+            <Icon name="warn" size={13} /> 读取审计动作流失败：{loadErr}——这是「加载失败」，不是「没有日志」。
+            <button type="button" className="p0-btn" onClick={() => void reload()}>重试</button>
+          </div>
+        )}
+        {missing > 0 && (
+          <div className="p0-banner warn" data-testid="missing-warn">
+            <Icon name="warn" size={13} /> {missing} 条日志缺少 request_id，已标 n/a——动作没记审计是严重 bug。
+          </div>
+        )}
+
+        <nav className="cx-tabs" role="tablist" aria-label="日志分组">
+          {[
+            ['日志流', shown.length],
+            ['异常', errorCount],
+            ['程序日志', null],
+            ['L0 查阅', null],
+          ].map(([label, count], i) => (
+            <button
+              key={label as string} type="button" role="tab" aria-selected={tab === i}
+              className={`cx-tab${tab === i ? ' active' : ''}`} data-testid={`logs-tab-${i}`}
+              onClick={() => setTab(i)}
+            >
+              {label as string}
+              {typeof count === 'number' ? <span className="n">{count}</span> : null}
+              {i === 3 ? <span className="lock">{l0State.unlocked ? '已解锁' : '锁定'}</span> : null}
+            </button>
+          ))}
+        </nav>
+
+        <div className="cx-body">
+          <div hidden={tab !== 0} data-testid="logs-pane-stream" className="cx-stack">
+            <LogFilterBar
+              filter={filter}
+              onChange={(f) => {
+                setFilter(f);
+                setPager((p) => (p.page === 1 ? p : { ...p, page: 1 }));
+              }}
+              onReset={() => {
+                setFilter({ level: 'all', form: 'all', actions: [], window: '24h', keyword: '', onlyAbnormal: false });
+                setPager({ page: 1, pageSize: pager.pageSize });
+              }}
+              count={shown.length}
+            />
+            <LogTable
+              logs={paged.items}
+              indexOffset={(paged.page - 1) * paged.pageSize}
+              onAudit={(rid) => setAuditRid(rid)}
+            />
+            <PageNav
+              paged={paged}
+              onPage={(page) => setPager((p) => ({ ...p, page }))}
+              onPageSize={(pageSize) => setPager({ page: 1, pageSize })}
+              note={`每页 ${paged.pageSize} 条 · 命中 ${shown.length} 条`}
+            />
+          </div>
+
+          <div hidden={tab !== 1} data-testid="logs-pane-abnormal" className="cx-stack">
+            <ErrorAggr logs={shown} />
+            <div className="cx-toolbar" style={{ justifyContent: 'flex-end' }}>
+              <button
+                type="button" className="cx-btn"
+                onClick={() => { setFilter((f) => ({ ...f, onlyAbnormal: true })); setTab(0); setPager((p) => ({ ...p, page: 1 })); }}
+              >只看异常流</button>
+            </div>
+          </div>
+
+          <div hidden={tab !== 2} data-testid="logs-pane-program" className="logs-program">
+            <ProgramLogPanel />
+          </div>
+
+          <div hidden={tab !== 3} data-testid="logs-pane-l0">
+            <L0AuthCard
+              role={role}
+              unlocked={l0State.unlocked}
+              message={l0Msg}
+              sample={l0Sample}
+              remainingMs={l0Session.remainingMs}
+              lockedUntil={l0.lockedUntil}
+              busy={l0Session.busy}
+              grantId={grantId}
+              onGrantIdChange={setGrantId}
+              onAuth={(pwd, grant) => void handleAuth(pwd, grant)}
+              onLock={() => void handleLock()}
+              requestMsg={requestMsg}
+              onRequest={(p, r) => void handleRequest(p, r)}
+            />
+          </div>
         </div>
+
+        <div className="cx-foot">
+          <span className="cx-note">软件日志保留 30 天；审计只追加，本页无普通删除按钮。</span>
+          <span className="cx-note small">删除 / 归档需 Admin + 二次确认 + 写 audit_delete</span>
+        </div>
+
+        {auditRid && <AuditModal requestId={auditRid} onClose={() => setAuditRid(null)} />}
+        {toast}
       </div>
-
-      {loadErr && (
-        <div className="p0-banner err" data-testid="logs-load-error">
-          <Icon name="warn" size={13} /> 读取审计动作流失败：{loadErr}——这是「加载失败」，不是「没有日志」。
-          <button type="button" className="p0-btn" onClick={() => void reload()}>重试</button>
-        </div>
-      )}
-
-      {missing > 0 && (
-        <div className="p0-banner warn" data-testid="missing-warn">
-          <Icon name="warn" size={13} /> {missing} 条日志缺少 request_id，已标 n/a —— 动作没记审计是严重 bug（R-LOG2）。
-        </div>
-      )}
-
-      <LogFilterBar
-        filter={filter}
-        onChange={(f) => {
-          setFilter(f);
-          setPager((p) => (p.page === 1 ? p : { ...p, page: 1 }));
-        }}
-        count={shown.length}
-      />
-      <ErrorAggr logs={shown} />
-
-      {/* 程序运行日志（数据取真实 log:tail；批次17 建，批次24 人话化 + 50 条可滚动窗口） */}
-      <ProgramLogPanel />
-
-      <LogTable
-        logs={paged.items}
-        indexOffset={(paged.page - 1) * paged.pageSize}
-        onAudit={(rid) => setAuditRid(rid)}
-      />
-      <PageNav
-        paged={paged}
-        onPage={(page) => setPager((p) => ({ ...p, page }))}
-        onPageSize={(pageSize) => setPager({ page: 1, pageSize })}
-        note={`每页 ${paged.pageSize} 条 · 命中 ${shown.length} 条`}
-      />
-
-      <L0AuthCard
-        role={role}
-        unlocked={l0State.unlocked}
-        message={l0Msg}
-        sample={l0Sample}
-        remainingMs={l0Session.remainingMs}
-        lockedUntil={l0.lockedUntil}
-        busy={l0Session.busy}
-        grantId={grantId}
-        onGrantIdChange={setGrantId}
-        onAuth={(pwd, grant) => void handleAuth(pwd, grant)}
-        onLock={() => void handleLock()}
-        requestMsg={requestMsg}
-        onRequest={(p, r) => void handleRequest(p, r)}
-      />
-
-      {auditRid && <AuditModal requestId={auditRid} onClose={() => setAuditRid(null)} />}
-      <div className="p0-card">
-        <div className="p0-hd"><h3>保存与删除策略（4.3.2 / R-LOG7/8）</h3></div>
-        <div className="p0-note">
-          `software.log` 与 `audit.log` 同目录独立文件；软件日志可滚动删除（30 天，超期归档不删）；
-          审计日志 append-only，本页**无普通删除按钮**——删除/归档需 Admin + 二次确认 + 写审计 audit_delete。
-        </div>
-      </div>
-      {toast}
     </div>
   );
 }

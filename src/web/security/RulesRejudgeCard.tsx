@@ -82,7 +82,7 @@ export function RulesRejudgeCard({ enabled }: { enabled: boolean }) {
   return (
     <div className="card" data-testid="rules-rejudge-card">
       <div className="section-title">
-        规则重判存量（批次36：入库规则更新后，历史行按当前口径重过一遍）
+        规则重判存量
         {preview && <span className="dim"> · 质量门 v{preview.gate_version}</span>}
       </div>
       {!hostReady && (
@@ -178,10 +178,7 @@ export function RulesRejudgeCard({ enabled }: { enabled: boolean }) {
       )}
       {err && <div className="note" data-testid="rules-rejudge-error" style={{ color: 'var(--err)' }}>{err}</div>}
       <div className="note">
-        口径边界：重判<b>只喂 content_l1</b>（缺失才退回正文），不解密 L0、不调 LLM、不动采集游标——
-        所以它<b>不需要解锁 L0 写密钥</b>，也不会把已删行的位置留给新数据。
-        它救不回的是「采集口径变更」：助手消息缺省不再采集属批次35 的采集器改动，
-        那部分只能走「记忆库清空重采」。命令行同口径只读回放：<code>npm run rejudge</code>（--code / --limit / --json）。
+        只读 content_l1 重判，不解密 L0、不调 LLM；采集口径变更需「记忆库清空重采」。
       </div>
     </div>
   );

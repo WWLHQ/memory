@@ -10,7 +10,7 @@
 // ⑤ TokenRecord 补 `user_id`（子方案 §3.2 字段清单之外）：受限令牌代表某租户身份，
 //    McpAccount 解析与三池 P-<user> owner 判定都必需它——口径差异在 code-map 注明。
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, openSync, closeSync, fsyncSync, readFileSync, renameSync, writeFileSync, unlinkSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { tokenEquals, DEFAULT_MCP_ACCOUNT, scopeHasWildcard, type McpAccount } from './mcpAuth.ts';
 import { resolveApiKeyAccount, type MemberStorePort } from './memberStore.ts';
@@ -145,17 +145,48 @@ export class InMemoryTokenStore implements TokenStorePort {
   }
 }
 
-const STORE_FILE_SCHEMA = 'mcp-tokens/1';
+const STORE_FILE_SCHEMA = 'mcp-tokens/2';
+const LEGACY_STORE_SCHEMAS = new Set(['mcp-tokens/1', 'mcp-tokens/0']);
 
 interface StoreFile {
   schema: string;
   tokens: TokenRecord[];
 }
 
+/** P2-20：只接受已知 schema；v1/v0 由 load() 规范化后原地升级到 v2。 */
 function isStoreFile(o: unknown): o is StoreFile {
   if (!o || typeof o !== 'object') return false;
   const obj = o as { schema?: unknown; tokens?: unknown };
-  return obj.schema === STORE_FILE_SCHEMA && Array.isArray(obj.tokens);
+  return typeof obj.schema === 'string'
+    && (obj.schema === STORE_FILE_SCHEMA || LEGACY_STORE_SCHEMAS.has(obj.schema))
+    && Array.isArray(obj.tokens);
+}
+
+/** P2-20：逐条校验并规范化，坏记录整库 fail-fast（不静默丢弃授权）。 */
+function normalizeRecords(records: unknown[]): TokenRecord[] {
+  return records.map((raw, i) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`第 ${i + 1} 条令牌记录非对象`);
+    const r = raw as Partial<TokenRecord> & Record<string, unknown>;
+    if (typeof r.token_hash !== 'string' || !/^[0-9a-f]{64}$/i.test(r.token_hash)) {
+      throw new Error(`第 ${i + 1} 条令牌记录 token_hash 非法`);
+    }
+    if (typeof r.user_id !== 'string' || !r.user_id.trim()) throw new Error(`第 ${i + 1} 条令牌记录缺 user_id`);
+    if (!Array.isArray(r.scope_project_ids) || r.scope_project_ids.some((s) => typeof s !== 'string')) {
+      throw new Error(`第 ${i + 1} 条令牌记录 scope_project_ids 非法`);
+    }
+    if (typeof r.created_at !== 'number' || !Number.isFinite(r.created_at)) throw new Error(`第 ${i + 1} 条令牌记录 created_at 非法`);
+    if (typeof r.created_by !== 'string' || !r.created_by.trim()) throw new Error(`第 ${i + 1} 条令牌记录缺 created_by`);
+    return {
+      token_hash: r.token_hash.toLowerCase(),
+      user_id: r.user_id.trim(),
+      scope_project_ids: [...r.scope_project_ids],
+      is_admin: r.is_admin === true,
+      ...(typeof r.label === 'string' ? { label: r.label } : {}),
+      ...(typeof r.expires_at === 'number' && Number.isFinite(r.expires_at) ? { expires_at: r.expires_at } : {}),
+      created_at: r.created_at,
+      created_by: r.created_by.trim(),
+    };
+  });
 }
 
 /** 文件化令牌库（桌面装配）：`userData/mcp-tokens.json`，0600；mint 即写盘（令牌库低频写） */
@@ -172,19 +203,49 @@ export class FileTokenStore implements TokenStorePort {
     try {
       parsed = JSON.parse(readFileSync(this.filePath, 'utf8'));
     } catch (e) {
-      throw new Error(`令牌库损坏（无法解析 ${this.filePath}）：${String((e as Error)?.message ?? e)}`);
+      throw new Error(`令牌库损坏（无法解析 ${this.filePath}）：${String((e as Error)?.message ?? e)}${this.backupCorrupt()}`);
     }
     if (!isStoreFile(parsed)) {
-      throw new Error(`令牌库损坏（形状不符 ${this.filePath}）：期望 { schema:'${STORE_FILE_SCHEMA}', tokens:[...] }`);
+      throw new Error(`令牌库损坏（形状不符 ${this.filePath}）：期望 { schema:'${STORE_FILE_SCHEMA}', tokens:[...] }${this.backupCorrupt()}`);
     }
-    this.records = parsed.tokens;
+    let normalized: TokenRecord[];
+    try {
+      normalized = normalizeRecords(parsed.tokens);
+    } catch (e) {
+      throw new Error(`令牌库损坏（记录非法 ${this.filePath}）：${String((e as Error)?.message ?? e)}${this.backupCorrupt()}`);
+    }
+    this.records = normalized;
+    // P2-20：旧 schema（v1/v0）读入后立即升级写回 v2；失败上抛，不带着半迁移状态继续跑。
+    if (parsed.schema !== STORE_FILE_SCHEMA) this.save();
+  }
+
+  /** 损坏时先留全量备份再抛错：绝不静默清空既有授权，也不让原件被后续流程覆盖。 */
+  private backupCorrupt(): string {
+    try {
+      const backup = `${this.filePath}.corrupt-${Date.now()}`;
+      copyFileSync(this.filePath, backup);
+      return `；已备份到 ${backup}`;
+    } catch {
+      return '；备份失败，请先手动保留原文件';
+    }
   }
 
   private save(): void {
     mkdirSync(dirname(this.filePath), { recursive: true });
     const json = JSON.stringify({ schema: STORE_FILE_SCHEMA, tokens: this.records }, null, 2);
-    writeFileSync(this.filePath, json, { encoding: 'utf8', mode: 0o600 });
-    try { chmodSync(this.filePath, 0o600); } catch { /* Windows 尽力而为，不因 chmod 失败而中断 */ }
+    // 批次49 P1-4：同目录临时文件 + fsync + rename，崩溃/断电不会留下半截 JSON；
+    // 原实现直接 writeFileSync 目标文件，进程在写入中途被杀就会导致下次启动解析失败。
+    const tmp = `${this.filePath}.tmp-${process.pid}-${Date.now()}`;
+    try {
+      writeFileSync(tmp, json, { encoding: 'utf8', mode: 0o600 });
+      const fd = openSync(tmp, 'r+');
+      try { fsyncSync(fd); } finally { closeSync(fd); }
+      renameSync(tmp, this.filePath);
+      try { chmodSync(this.filePath, 0o600); } catch { /* Windows 尽力而为，不因 chmod 失败而中断 */ }
+    } catch (e) {
+      try { unlinkSync(tmp); } catch { /* 已 rename / 不存在 */ }
+      throw e;
+    }
   }
 
   resolve(token: string | undefined, now?: number): McpAccount | null {
@@ -194,7 +255,13 @@ export class FileTokenStore implements TokenStorePort {
   mint(input: MintTokenInput): MintedToken {
     const minted = mintRecord(input, Date.now());
     this.records.push(minted.record);
-    this.save();
+    try {
+      this.save();
+    } catch (e) {
+      // 落盘失败 → 撤销内存里的记录；否则本次「签发失败」的令牌在本进程内仍可解析，重启后却消失。
+      this.records.pop();
+      throw e;
+    }
     return minted;
   }
 

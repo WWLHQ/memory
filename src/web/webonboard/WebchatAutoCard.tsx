@@ -13,7 +13,7 @@ import {
   ACTIVITY_VERB, AUTO_STATUS_LABEL, activityText, failureAdvice, repairRecordText,
   webchatAutoAvailable, webchatAutoRepairIssues, webchatAutoLogin, webchatAutoRun, webchatAutoSet,
   webchatAutoState, webchatAutoSweep, webchatExportDir, webchatExportOpen, webchatExportSet,
-  type AutoActivityView, type AutoStateView, type AutoSiteStatus, type AutoSiteResult, type AutoFailureBrief,
+  type AutoActivityView, type AutoStateView, type AutoSiteResult, type AutoFailureBrief,
   type AutoCustomSite,
 } from './webchatAuto.ts';
 
@@ -36,8 +36,6 @@ export function pendingRelogin(state: AutoStateView | null): AutoSiteResult[] {
     (r) => r.status === 'need_relogin' && !(relogins[r.site] && relogins[r.site] > roundAt),
   );
 }
-
-const stCls = (s: AutoSiteStatus): string => (s === 'exported' ? 'rh-st on' : s === 'no_new' ? 'rh-st idle' : 'rh-st idle');
 
 /** 页面摘要条只读这些真值（全部来自主进程回执；缺值 = null，不用 0 冒充） */
 export interface WebchatAutoSummary {
@@ -70,7 +68,10 @@ function fmtTime(ts: number | null, empty: string): string {
   return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-export function WebchatAutoCard({ onSummary }: { onSummary?: (s: WebchatAutoSummary) => void } = {}) {
+export function WebchatAutoCard({ onSummary, pane = 'all' }: {
+  onSummary?: (s: WebchatAutoSummary) => void;
+  pane?: 'auto' | 'sites' | 'import' | 'all';
+} = {}) {
   const [state, setState] = useState<AutoStateView | null>(null);
   const [err, setErr] = useState<string | null>(null);
   /** 「上一轮还在跑，本次动作没执行」——必须显式提示，不能静默当成功 */
@@ -314,15 +315,10 @@ export function WebchatAutoCard({ onSummary }: { onSummary?: (s: WebchatAutoSumm
 
   if (!available) {
     return (
-      <div className="af-panel webchat-auto" data-testid="webchat-auto-card">
-        <div className="af-ph">
-          <h3>网页会话自动采集</h3>
-          <span className="hint">无头浏览器 · 定时巡检</span>
-        </div>
-        <div className="af-pb">
-          <p className="af-note" data-testid="webchat-auto-unavailable">
-            当前不是桌面宿主环境：自动采集要起隐藏浏览器并经本机接收端落盘，浏览器模式没有它。
-          </p>
+      <div className="notice warn" data-testid="webchat-auto-card">
+        <span className="ni">!</span>
+        <div data-testid="webchat-auto-unavailable">
+          <b>自动采集不可用。</b>要起隐藏浏览器并经本机接收端落盘；当前是浏览器模式，没有这条通道。
         </div>
       </div>
     );
@@ -384,312 +380,317 @@ export function WebchatAutoCard({ onSummary }: { onSummary?: (s: WebchatAutoSumm
       };
     });
 
+const show = (paneName: 'auto' | 'sites' | 'import'): boolean => pane === 'all' || pane === paneName;
+  const taskTitle = live ? `${ACTIVITY_VERB[live.kind]}中` : anyTask ? '进行中' : '等待下一轮';
+  const taskDesc = live
+    ? actLine
+    : st?.config?.enabled
+      ? `下次 ${fmtTime(st.nextAt, '等待排程')} · ${st?.config?.sites?.length ?? 0} 个站点 · 每轮 ${st.config.perRound ?? 3} 条`
+      : '定时采集已停用；可手动采一轮或补齐历史。';
+  const lastRound = st?.lastRound;
+  const totals = (lastRound?.results ?? []).reduce(
+    (a, r) => ({ scanned: a.scanned + r.scanned, exported: a.exported + r.exported, skipped: a.skipped + (r.skipped ?? 0) }),
+    { scanned: 0, exported: 0, skipped: 0 },
+  );
+
   return (
-    <div className="af-panel webchat-auto" data-testid="webchat-auto-card">
-      <div className="af-ph">
-        <h3>网页会话自动采集</h3>
-        <span className="hint">
-          {st?.config ? (st.config.enabled ? `已启用 · 每 ${st.config.intervalMinutes} 分钟` : '已停用 · 可手动采') : '读取中'}
-          {st?.lastRound?.at ? ` · 上次 ${fmtTime(st.lastRound.at, '')}` : ''}
-        </span>
-      </div>
-      <div className="af-pb">
-        <p className="af-q">关掉浏览器也能采：应用自起隐藏浏览器，按周期只导新增会话；首次需在弹窗登录一次。</p>
+    <section className="webchat-auto" data-testid="webchat-auto-card">
+      {!st && !err && <div className="note" data-testid="webchat-auto-loading" style={{ padding: 12 }}>正在读取本机真实状态…</div>}
+      {err && <div className="notice err" data-testid="webchat-auto-err" style={{ marginBottom: 8 }}><span className="ni">!</span><div>{err}</div></div>}
+      {st?.blocked && <div className="notice warn" data-testid="webchat-auto-blocked" style={{ marginBottom: 8 }}><span className="ni">!</span><div>{st.blocked}</div></div>}
 
-        {!st && !err && <div className="af-note" data-testid="webchat-auto-loading">正在读取本机真实状态…</div>}
-        {err && <div className="rh-err" data-testid="webchat-auto-err">{err}</div>}
-        {st?.blocked && <div className="rh-warn" data-testid="webchat-auto-blocked">{st.blocked}</div>}
-
-        {st?.config && (
-          <div className="wa-grid">
-          <div className="rh-layer" data-testid="wa-enable">
-            <div className="rh-head">
-              <span className="rh-name">定时自动采集</span>
-              <span className={`rh-st ${st.config.enabled ? 'on' : 'idle'}`} data-testid="wa-enable-st">
-                {st.config.enabled ? '已启用' : '已停用'}
-              </span>
-            </div>
-            <div className="rh-desc">关掉定时器仍可手动采集；常驻设置见全局参数页「后台常驻」。</div>
-            <div className="rh-foot">
-              <span className="rh-pick" role="radiogroup" aria-label="定时自动采集" data-testid="wa-enable-pick">
-                <button type="button" className={`rh-choice${st.config.enabled ? ' active' : ''}`}
-                  data-value="on" aria-pressed={st.config.enabled} disabled={busy}
-                  onClick={() => void apply({ enabled: true })}>启用</button>
-                <button type="button" className={`rh-choice${st.config.enabled ? '' : ' active'}`}
-                  data-value="off" aria-pressed={!st.config.enabled} disabled={busy}
-                  onClick={() => void apply({ enabled: false })}>不启用</button>
-              </span>
-              <span className="rh-state" data-testid="wa-next">
-                下次：{st.config.enabled ? fmtTime(st.nextAt, '等待排程') : '未排程'}
-              </span>
-            </div>
-          </div>
-
-          <div className="rh-layer" data-testid="wa-interval">
-            <div className="rh-head">
-              <span className="rh-name">采集周期</span>
-              <span className="rh-st idle" data-testid="wa-interval-st">{st.config.intervalMinutes} 分钟</span>
-            </div>
-            <div className="rh-desc">越短越容易被风控；默认 60 分钟。</div>
-            <div className="rh-foot">
-              <span className="rh-pick" role="radiogroup" aria-label="采集周期" data-testid="wa-interval-pick">
-                {INTERVALS.map((m) => (
-                  <button key={m} type="button"
-                    className={`rh-choice${st.config.intervalMinutes === m ? ' active' : ''}`}
-                    data-value={m} aria-pressed={st.config.intervalMinutes === m} disabled={busy}
-                    onClick={() => void apply({ intervalMinutes: m })}>{m} 分钟</button>
-                ))}
-              </span>
-            </div>
-          </div>
-
-          <div className="rh-layer" data-testid="wa-per-round">
-            <div className="rh-head">
-              <span className="rh-name">每轮导出条数</span>
-              <span className="rh-st idle" data-testid="wa-per-round-st">{st.config.perRound ?? 3} 条</span>
-            </div>
-            <div className="rh-desc">只导新的；已采过的会跳过不占名额。</div>
-            <div className="rh-foot">
-              <span className="rh-pick" role="radiogroup" aria-label="每轮导出条数" data-testid="wa-per-round-pick">
-                {PER_ROUNDS.map((m) => (
-                  <button key={m} type="button"
-                    className={`rh-choice${(st.config.perRound ?? 3) === m ? ' active' : ''}`}
-                    data-value={m} aria-pressed={(st.config.perRound ?? 3) === m} disabled={busy}
-                    onClick={() => void apply({ perRound: m })}>{m} 条</button>
-                ))}
-              </span>
-            </div>
-          </div>
-
-          <div className="rh-layer" data-testid="wa-sites">
-            <div className="rh-head"><span className="rh-name">采集站点</span></div>
-            <div className="rh-desc">内置站已实测适配；自定义站需填会话行选择器，否则采集器不会去点（避免乱点菜单）。</div>
-            <div className="rh-foot">
-              {st.sites.map((s) => {
-                const on = sitesOf.has(s.key);
-                const custom = (st.config.customSites ?? []).some((c) => c.key === s.key);
-                return (
-                  <span key={s.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
-                    <button type="button" className={`rh-choice${on ? ' active' : ''}`}
-                      data-testid={`wa-site-${s.key}`} aria-pressed={on} disabled={busy}
-                      style={{ border: '1px solid var(--line)', borderRadius: 8 }}
-                      onClick={() => void apply({
-                        sites: on ? st.config.sites.filter((k) => k !== s.key) : [...st.config.sites, s.key],
-                      })}>{s.label}</button>
-                    {custom ? (
-                      <button type="button" className="btn" data-testid={`wa-site-del-${s.key}`} disabled={busy}
-                        title={`删除自定义站点 ${s.label}`}
-                        onClick={() => void apply({
-                          customSites: (st.config.customSites ?? []).filter((c) => c.key !== s.key),
-                          sites: st.config.sites.filter((k) => k !== s.key),
-                        })}>删除</button>
-                    ) : null}
+      {st?.config && show('auto') && (
+        <div className="wa-grid">
+          <div className="stack">
+            <section className="card" data-testid="webonboard-group-entry">
+              <div className="card-hd">
+                <h2>采集设置</h2>
+                <span className={`badge ${st.config.enabled ? 'ok' : ''}`} data-testid="wa-enable-st">{st.config.enabled ? '已启用' : '已停用'}</span>
+                <span className="right mini" data-testid="wa-next">下次：{st.config.enabled ? fmtTime(st.nextAt, '等待排程') : '未排程'}</span>
+              </div>
+              <div className="card-bd">
+                <div className="config-row" data-testid="wa-enable">
+                  <span>自动采集</span>
+                  <span className="right">
+                    <span className="seg" data-testid="wa-enable-pick" role="radiogroup" aria-label="定时自动采集">
+                      <button type="button" className={`sm${st.config.enabled ? ' on' : ''}`} data-value="on" aria-pressed={st.config.enabled} disabled={busy} onClick={() => void apply({ enabled: true })}>启用</button>
+                      <button type="button" className={`sm${st.config.enabled ? '' : ' on'}`} data-value="off" aria-pressed={!st.config.enabled} disabled={busy} onClick={() => void apply({ enabled: false })}>不启用</button>
+                    </span>
+                    <span className="mini">关闭后保留游标</span>
                   </span>
-                );
-              })}
-            </div>
-            <div className="rh-desc" style={{ marginTop: 12 }}>新增站点（名称 + 入口地址必填，选择器可留空后补）</div>
-            <div className="rh-foot" style={{ flexWrap: 'wrap', gap: 8 }}>
-              <input aria-label="站点名称" data-testid="wa-custom-label" placeholder="站点名称，如 某AI"
-                value={draft.label} disabled={busy} style={{ width: 120 }}
-                onChange={(e) => setDraft({ ...draft, label: e.target.value })} />
-              <input aria-label="入口地址" data-testid="wa-custom-url" placeholder="https://example.com/"
-                value={draft.entryUrl} disabled={busy} style={{ width: 240 }}
-                onChange={(e) => setDraft({ ...draft, entryUrl: e.target.value })} />
-              <input aria-label="会话行选择器" data-testid="wa-custom-sidebar" placeholder="会话行选择器，如 .chat-item（不填则不采集）"
-                value={draft.sidebarSelector} disabled={busy} style={{ width: 220 }}
-                onChange={(e) => setDraft({ ...draft, sidebarSelector: e.target.value })} />
-              <input aria-label="用户消息选择器" data-testid="wa-custom-user" placeholder="用户消息选择器（可空）"
-                value={draft.userSelector} disabled={busy} style={{ width: 180 }}
-                onChange={(e) => setDraft({ ...draft, userSelector: e.target.value })} />
-              <input aria-label="助手消息选择器" data-testid="wa-custom-assistant" placeholder="助手消息选择器（可空）"
-                value={draft.assistantSelector} disabled={busy} style={{ width: 180 }}
-                onChange={(e) => setDraft({ ...draft, assistantSelector: e.target.value })} />
-              <button type="button" className="btn" data-testid="wa-custom-add" disabled={busy}
-                onClick={() => void addCustomSite()}>添加站点</button>
-            </div>
-            {customErr ? <div className="rh-state" data-testid="wa-custom-err">{customErr}</div> : null}
-          </div>
-
-          <div className="rh-layer" data-testid="wa-login-win">
-            <div className="rh-head">
-              <span className="rh-name">登录窗口</span>
-              <span className={`rh-st ${st.loginWindows.length ? 'on' : 'idle'}`} data-testid="wa-login-win-count">
-                {st.loginWindows.length ? `已打开 ${st.loginWindows.length} 个` : '未打开'}
-              </span>
-            </div>
-            <div className="rh-desc">登录态存在本机，登一次即可；窗口开关不影响后台采集。</div>
-            <div className="rh-foot">
-              {st.sites.map((s) => {
-                const opened = st.loginWindows.includes(s.key);
-                return (
-                  <button key={s.key} type="button" className="btn" data-testid={`wa-login-open-${s.key}`}
-                    disabled={busy} onClick={() => void relogin(s.key)}>
-                    {opened ? '重新打开' : '打开登录窗'} · {s.label}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="rh-state" data-testid="wa-login-win-status">
-              当前已打开：{st.loginWindows.length
-                ? st.loginWindows.map((k) => st.sites.find((s) => s.key === k)?.label ?? k).join('、')
-                : '无'}
-            </div>
-          </div>
-
-          <div className="rh-layer" data-testid="wa-export-dir">
-            <div className="rh-head">
-              <span className="rh-name">导出文件保存目录</span>
-            </div>
-            <div className="rh-desc">对话写成 Markdown 存在这里，改完路径立即生效。</div>
-            <div className="rh-foot" style={{ wordBreak: 'break-all' }}>
-              {dir ? (
-                <>
-                  <code data-testid="wa-export-dir-path">{dir}</code>{' '}
-                  <button type="button" className="btn" data-testid="wa-export-dir-open" disabled={dirBusy}
-                    onClick={() => void openDir()}>打开目录</button>{' '}
-                  <button type="button" className="btn" data-testid="wa-export-dir-change" disabled={dirBusy}
-                    onClick={() => void changeDir()}>更改路径</button>
-                </>
-              ) : (
-                <span data-testid="wa-export-dir-loading">{dirErr ?? '读取中…'}</span>
-              )}
-            </div>
-            {dirErr && dir && <div className="rh-err" data-testid="wa-export-dir-err">{dirErr}</div>}
-          </div>
-
-          <div className="rh-layer wa-span2" data-testid="wa-run">
-            <div className="rh-head">
-              <span className="rh-name">立即采一轮</span>
-              <span className={`rh-st ${anyTask ? 'on' : 'idle'}`} data-testid="wa-run-st">
-                {live ? `${ACTIVITY_VERB[live.kind]}中` : anyTask ? '进行中' : '空闲'}
-              </span>
-              <span className="rh-state" data-testid="wa-last-at">上次：{fmtTime(st.lastRound?.at ?? null, '还没有采过')}</span>
-            </div>
-            <div className="rh-foot">
-              {/* 文案只落在「真正在跑的那个任务」的按钮上：同一条 running 不许让三个按钮一起变「正在…」 */}
-              <button type="button" className="btn" data-testid="wa-run-btn"
-                disabled={anyTask} onClick={() => void runOnce()}>
-                {live?.kind === 'round' ? `采集中${stepLabel}…` : '立即采一轮'}
-              </button>
-              <button type="button" className="btn" data-testid="wa-sweep-btn"
-                disabled={anyTask} onClick={() => void sweepOnce()}
-                title="从侧栏顶部全量对账：只补导出目录里还没有的会话；删掉某个 md 文件后可重新采回">
-                {live?.kind === 'sweep' ? `同步中${stepLabel}…` : '补齐历史会话'}
-              </button>
-              <button type="button" className="btn" data-testid="wa-clear-issues-btn"
-                disabled={anyTask || busy} onClick={() => void repairIssues()}>
-                {repairLabel}
-              </button>
-              {needRelogin.length > 0 && (
-                <button type="button" className="btn" data-testid="wa-relogin-btn"
-                  onClick={() => void relogin(needRelogin[0].site)}>
-                  重新登录 {needRelogin[0].site}
-                </button>
-              )}
-            </div>
-            {/* 进度条 + 已用时：修复常常 1 秒就结束，没有这一行，用户只能看到「点完就没反应」 */}
-            {live && (
-              <div className="rh-note" data-testid="wa-activity">
-                <span data-testid="wa-activity-text">{actLine}</span>
-                <div
-                  data-testid="wa-activity-bar"
-                  style={{ height: 4, borderRadius: 2, background: 'var(--line)', marginTop: 6 }}
-                >
-                  <div style={{ height: 4, borderRadius: 2, background: 'var(--accent)', width: `${actPct}%`, transition: 'width .3s' }} />
                 </div>
+                <div className="config-row" data-testid="wa-interval" style={{ alignItems: 'flex-start' }}>
+                  <span style={{ paddingTop: 4 }}>采集间隔</span>
+                  <span className="right" style={{ flexWrap: 'wrap' }}>
+                    <span className="seg" data-testid="wa-interval-pick" role="radiogroup" aria-label="采集周期">
+                      {INTERVALS.map((m) => (
+                        <button key={m} type="button" className={`sm${st.config.intervalMinutes === m ? ' on' : ''}`} data-value={m} aria-pressed={st.config.intervalMinutes === m} disabled={busy} onClick={() => void apply({ intervalMinutes: m })}>{m} 分钟</button>
+                      ))}
+                    </span>
+                    <span className="badge" data-testid="wa-interval-st">{st.config.intervalMinutes} 分钟</span>
+                  </span>
+                </div>
+                <div className="config-row" data-testid="wa-per-round" style={{ alignItems: 'flex-start' }}>
+                  <span style={{ paddingTop: 4 }}>每轮上限</span>
+                  <span className="right" style={{ flexWrap: 'wrap' }}>
+                    <span className="seg" data-testid="wa-per-round-pick" role="radiogroup" aria-label="每轮导出条数">
+                      {PER_ROUNDS.map((m) => (
+                        <button key={m} type="button" className={`sm${(st.config.perRound ?? 3) === m ? ' on' : ''}`} data-value={m} aria-pressed={(st.config.perRound ?? 3) === m} disabled={busy} onClick={() => void apply({ perRound: m })}>{m} 条</button>
+                      ))}
+                    </span>
+                    <span className="badge" data-testid="wa-per-round-st">{st.config.perRound ?? 3} 条</span>
+                  </span>
+                </div>
+                <div className="config-row"><span>单轮超时</span><span className="right"><span className="badge">5 分钟</span><span className="mini">超时停止，不产生半条记录</span></span></div>
+                <div className="note" style={{ marginTop: 7 }}>越短越容易被风控；只导新的，已采过的会跳过不占名额。</div>
               </div>
-            )}
-            {lastRepairLine && (
-              <div className="rh-state" data-testid="wa-last-repair">
-                上次修复 {fmtTime(st.lastRepair?.at ?? null, '')} ·{lastRepairLine}
-                {st.lastRepair && st.lastRepair.unadapted > 0
-                  ? `（其中 ${st.lastRepair.unadapted} 站还没适配会话行选择器，重采不会修好，要等适配）`
-                  : ''}
-              </div>
-            )}
-            {note && <div className="rh-note" data-testid="wa-note">{note}</div>}
-            <div className="rh-desc" data-testid="wa-sweep-hint">
-              按会话 ID 对账：只补还没采过的；删掉 md 后可重新采回。修复只重采异常站，正常站不动。
-            </div>
-            {sweepRound && (
-              <div className={sweepDone ? 'rh-note' : 'rh-state'} data-testid="wa-sweep-done">
-                {sweepDone
-                  ? `上次补齐 ${fmtTime(sweepRound.at, '')} · ${sweepSites.length} 站侧栏已全部扫到底，历史已补齐`
-                  : `上次补齐 ${fmtTime(sweepRound.at, '')} · ${sweepDoneCount}/${sweepSites.length} 站扫到底，还有 ${sweepSites.length - sweepDoneCount} 站没走完，可再点一次补齐`}
-              </div>
-            )}
-            {needRelogin.length > 0 && (
-              <div className="rh-warn" data-testid="wa-need-relogin">
-                需重新登录 {needRelogin.length} 站
-              </div>
-            )}
-            {awaitingRound.length > 0 && (
-              <div className="rh-note" data-testid="wa-relogin-awaiting">
-                {awaitingRound.map((r) => r.site).join('、')} 已重新登录，正在自动补采该站（结果出来即刷新）
-              </div>
-            )}
+            </section>
 
-            {failures.length > 0 && (
-              <div className="rh-warn" data-testid="wa-failure-guide">
-                <b>失败 {failures.length} 站：</b>
-                {failures.map((f) => (
-                  <span key={f.site} data-testid={`wa-failure-${f.site}`} style={{ marginRight: 8 }}>{f.label}</span>
-                ))}
-                <div style={{ marginTop: 6 }}>
-                  <button type="button" className="btn" data-testid="wa-failure-clear"
-                    disabled={anyTask || busy} onClick={() => void repairIssues()}>
+            <section className="card" data-testid="wa-export-dir">
+              <div className="card-hd">
+                <h2>采集路径</h2>
+                <span className="right">
+                  <button className="btn xs" type="button" data-testid="wa-export-dir-open" disabled={dirBusy || !dir} onClick={() => void openDir()}>打开目录</button>
+                  <button className="btn xs" type="button" data-testid="wa-export-dir-change" disabled={dirBusy} onClick={() => void changeDir()}>更换</button>
+                </span>
+              </div>
+              <div className="card-bd">
+                <div className="endpoint">
+                  <span data-testid="wa-export-dir-path">{dir ?? (dirErr ?? '读取中…')}</span>
+                  <span className="right"><span className={`badge ${dir && !dirErr ? 'ok' : 'warn'}`}>{dir && !dirErr ? '可写' : dirErr ? '不可写' : '读取中'}</span></span>
+                </div>
+                {!dir && <span className="note" data-testid="wa-export-dir-loading">{dirErr ?? '读取中…'}</span>}
+                {dirErr && dir && <div className="notice err" data-testid="wa-export-dir-err" style={{ marginTop: 6 }}><span className="ni">!</span><div>{dirErr}</div></div>}
+                <div className="note" style={{ marginTop: 6 }}>对话写成 Markdown 存在这里；Cookie 与页面内容不上传，也不进备份。</div>
+                <div className="note" data-testid="wa-source-last">最近导入：{lastRound?.at ? fmtTime(lastRound.at, '') : '还没有采过'} · 导出目录由主进程回执</div>
+              </div>
+            </section>
+
+            <section className="card" data-testid="webonboard-group-result">
+              <div className="card-hd">
+                <h2>本轮摘要</h2>
+                <span className="badge">{lastRound?.at ? fmtTime(lastRound.at, '') : '还没有采过'}</span>
+                {failures.length > 0 && <span className="badge warn">失败 {failures.length} 站</span>}
+                <span className="right mini">最近一次真实回执</span>
+              </div>
+              <div className="card-bd">
+                <div className="mini-stats">
+                  <div className="mini-stat"><span>发现</span><b>{lastRound ? totals.scanned : '未采样'} 条</b></div>
+                  <div className="mini-stat"><span>新增</span><b>{lastRound ? totals.exported : '未采样'} 条</b></div>
+                  <div className="mini-stat"><span>去重跳过</span><b>{lastRound ? totals.skipped : '未采样'} 条</b></div>
+                </div>
+                <div className="wa-flow" style={{ marginTop: 8 }}>
+                  <span className={`s ${anyTask ? 'cur' : 'ok'}`}><i />打开站点</span><span className="arr">→</span>
+                  <span className={`s ${anyTask ? 'cur' : 'ok'}`}><i />读取对话</span><span className="arr">→</span>
+                  <span className={`s ${anyTask ? 'cur' : 'ok'}`}><i />去重</span><span className="arr">→</span>
+                  <span className={`s ${anyTask ? 'cur' : 'ok'}`}><i />写入记忆</span>
+                </div>
+                {failures.length > 0 && <button className="btn xs" type="button" data-testid="webonboard-clear-issues-result" onClick={() => void repairIssues()}>一键修复异常</button>}
+              </div>
+            </section>
+          </div>
+
+          <aside className="rail">
+            <section className="card" data-testid="wa-run">
+              <div className="card-hd">
+                <h2>采集任务</h2>
+                <span className={`badge ${anyTask ? 'warn' : 'ok'}`} data-testid="wa-run-st">{live ? `${ACTIVITY_VERB[live.kind]}中` : anyTask ? '进行中' : '空闲'}</span>
+                <span className="right mini" data-testid="wa-last-at">上次：{st.lastRound?.at ? fmtTime(st.lastRound.at, '') : '还没有采过'}</span>
+              </div>
+              <div className="card-bd">
+                <div className="wa-task">
+                  <div className="t">{taskTitle}</div>
+                  <div className="d">{taskDesc}</div>
+                  {live && (
+                    <div className="bar" data-testid="wa-activity-bar"><i style={{ width: `${actPct}%` }} /></div>
+                  )}
+                </div>
+                <div className="wa-actions" style={{ marginTop: 8 }}>
+                  <button className="btn sm primary" type="button" data-testid="wa-run-btn" disabled={anyTask} onClick={() => void runOnce()}>
+                    {live?.kind === 'round' ? `采集中${stepLabel}…` : '立即采一轮'}
+                  </button>
+                  <button className="btn sm" type="button" data-testid="wa-sweep-btn" disabled={anyTask} onClick={() => void sweepOnce()}>
+                    {live?.kind === 'sweep' ? `同步中${stepLabel}…` : '补齐历史会话'}
+                  </button>
+                  <button className="btn sm ghost" type="button" data-testid="wa-clear-issues-btn" disabled={anyTask || busy} onClick={() => void repairIssues()}>
                     {repairLabel}
                   </button>
-                  {' '}
-                  <button type="button" className="btn" data-testid="wa-failure-retry"
-                    disabled={anyTask} onClick={() => void runOnce()}>重采一轮</button>
-                  {/* 这里不再给「重新登录」：本块只列 error / dom_changed 站，重登治不了页面结构问题，
-                      点了五次重登还是同一块红字（2026-11-29 实事故）。登录问题在上方「需重新登录」处专治。 */}
+                  {needRelogin.length > 0 && (
+                    <button className="btn sm ghost" type="button" data-testid="wa-relogin-btn" onClick={() => void relogin(needRelogin[0].site)}>
+                      重新登录 {labelOf(needRelogin[0].site)}
+                    </button>
+                  )}
+                </div>
+                {live && <div className="note" data-testid="wa-activity" style={{ marginTop: 7 }}><span data-testid="wa-activity-text">{actLine}</span></div>}
+                {lastRepairLine && <div className="note" data-testid="wa-last-repair" style={{ marginTop: 6 }}>上次修复 {fmtTime(st.lastRepair?.at ?? null, '')} ·{lastRepairLine}{st.lastRepair && st.lastRepair.unadapted > 0 ? `（其中 ${st.lastRepair.unadapted} 站还没适配会话行选择器，重采不会修好）` : ''}</div>}
+                {note && <div className="notice" data-testid="wa-note" style={{ marginTop: 6 }}><span className="ni">i</span><div>{note}</div></div>}
+                <div className="note" data-testid="wa-sweep-hint" style={{ marginTop: 6 }}>按会话 ID 对账：只补还没采过的；删掉 md 后可重新采回。修复只重采异常站，正常站不动。</div>
+                {sweepRound && (
+                  <div className={sweepDone ? 'note' : 'note'} data-testid="wa-sweep-done" style={{ marginTop: 6 }}>
+                    {sweepDone ? `上次补齐 ${fmtTime(sweepRound.at, '')} · ${sweepSites.length} 站侧栏已全部扫到底，历史已补齐` : `上次补齐 ${fmtTime(sweepRound.at, '')} · ${sweepDoneCount}/${sweepSites.length} 站扫到底，还有 ${sweepSites.length - sweepDoneCount} 站没走完`}
+                  </div>
+                )}
+                {needRelogin.length > 0 && <div className="notice warn" data-testid="wa-need-relogin" style={{ marginTop: 6 }}><span className="ni">!</span><div>需重新登录 {needRelogin.length} 站</div></div>}
+                {awaitingRound.length > 0 && <div className="note" data-testid="wa-relogin-awaiting" style={{ marginTop: 6 }}>{awaitingRound.map((r) => labelOf(r.site)).join('、')} 已重新登录，正在自动补采该站</div>}
+                <div className="kv" style={{ marginTop: 8 }}>
+                  <dt>上次成功</dt><dd>{lastRound?.at ? fmtTime(lastRound.at, '') : '还没有采过'}</dd>
+                  <dt>下次计划</dt><dd>{st.config.enabled ? fmtTime(st.nextAt, '等待排程') : '未排程'}</dd>
+                  <dt>本机通道</dt><dd>{available ? '桌面宿主可用' : '不可用'}</dd>
                 </div>
               </div>
-            )}
+            </section>
 
-            {st.lastRound && st.lastRound.results.length > 0 && (
-              <table className="ltable" data-testid="wa-results" style={{ marginTop: 8 }}>
-                {/*
-                  列名对齐真值（2026-11-29 用户指出「发现≠已采」）：
-                  · 发现 = scanned（侧栏识别到的会话数）
-                  · 已导出 = 导出目录该站点 md 文件累计数（chatExports:sites 真账本，跨轮累计）
-                  · 本轮跳过 = skipped（点开但已在账里，去重跳过；旧名「已采」会被误读成累计入库）
-                  · 新增入库 = exported（本轮真正写进导出目录的条数）
-                  · 待重试 = missing（点开后没认出用户提问，硬校验拒绝落坏文件；下一轮自动再试，不是丢文件；
-                  区别于摘要里的「失败 N 站」站点级）
-                */}
+            <section className="card" data-testid="wa-login-win">
+              <div className="card-hd"><h2>登录状态</h2><span className={`badge ${needRelogin.length ? 'warn' : 'ok'}`} data-testid="wa-login-win-count">{st.loginWindows.length ? `已打开 ${st.loginWindows.length} 个` : needRelogin.length ? `${needRelogin.length} 个失效` : '全部有效'}</span></div>
+              <div className="card-bd">
+                {st.sites.map((site) => {
+                  const opened = st.loginWindows.includes(site.key);
+                  const bad = needRelogin.some((r) => r.site === site.key);
+                  return (
+                    <div className="wa-site" key={site.key}>
+                      <div className="fav">{site.label.slice(0, 2)}</div>
+                      <div><div className="nm">{site.label}</div><div className="meta">{opened ? '登录窗已打开' : bad ? '登录态已失效' : '登录有效'}</div></div>
+                      <div className="right">
+                        <span className={`badge ${bad ? 'warn' : 'ok'}`}>{bad ? '需登录' : opened ? '窗口已开' : '正常'}</span>
+                        <button className="btn xs" type="button" data-testid={`wa-login-open-${site.key}`} disabled={busy} onClick={() => void relogin(site.key)}>{opened ? '重新打开' : '打开登录窗'}</button>
+                      </div>
+                    </div>
+                  );
+                })}
+                <div className="note" data-testid="wa-login-win-status" style={{ marginTop: 7 }}>
+                  当前已打开：{st.loginWindows.length ? st.loginWindows.map((k) => labelOf(k)).join('、') : '无'}
+                </div>
+              </div>
+            </section>
+          </aside>
+        </div>
+      )}
+
+      {st?.config && show('sites') && (
+        <div className="stack">
+          <div className="mcp-toolbar">
+            <div className="chips">
+              <span className="chip on">全部 <b>{st.sites.length}</b></span>
+              <span className="chip">已启用 <b>{st.config.sites.length}</b></span>
+              <span className="chip">自定义 <b>{st.config.customSites?.length ?? 0}</b></span>
+            </div>
+            <div className="right"><span className="badge">登录态只存本机</span></div>
+          </div>
+
+          <div className="card" data-testid="wa-sites">
+            <div className="card-hd"><h2>采集站点</h2><span className="badge">{st.config.sites.length} 个启用</span><span className="right mini">内置站已实测适配；自定义站需填会话行选择器</span></div>
+            <table className="tbl">
+              <thead><tr><th style={{ width: '27%' }}>站点</th><th style={{ width: '12%' }}>登录</th><th style={{ width: '13%' }}>最近导入</th><th style={{ width: '12%' }}>累计导出</th><th style={{ width: '10%' }}>启用</th><th style={{ width: '26%', textAlign: 'right' }}>操作</th></tr></thead>
+              <tbody>
+                {st.sites.map((site) => {
+                  const on = sitesOf.has(site.key);
+                  const custom = (st.config.customSites ?? []).some((c) => c.key === site.key);
+                  const bad = needRelogin.some((r) => r.site === site.key);
+                  return (
+                    <tr key={site.key} data-testid={`wa-site-row-${site.key}`}>
+                      <td>
+                        <div className="client-cell">
+                          <div className="client-icon">{site.label.slice(0, 2)}</div>
+                          <div><div className="nm">{site.label}</div><div className="path">{custom ? '自定义站点' : '内置站点'}</div><div className="client-flags">{custom ? <span className="badge">自定义</span> : <span className="badge">内置</span>}{bad && <span className="badge warn">需重新登录</span>}</div></div>
+                        </div>
+                      </td>
+                      <td><span className={`badge ${bad ? 'warn' : 'ok'}`}>{bad ? '失效' : '有效'}</span></td>
+                      <td><span className="mini">{lastRound?.at ? fmtTime(lastRound.at, '') : '还没有采过'}</span></td>
+                      <td><b className="mono" data-testid={`wa-exported-total-${site.key}`}>{exportCounts[site.key] ?? '暂无记录'}</b></td>
+                      <td>
+                        <button type="button" className={`switch${on ? ' on' : ''}`} role="switch" aria-checked={on} aria-label={`启用 ${site.label}`} disabled={busy} data-testid={`wa-site-${site.key}`} onClick={() => void apply({ sites: on ? st.config.sites.filter((k) => k !== site.key) : [...st.config.sites, site.key] })} />
+                      </td>
+                      <td>
+                        <div className="row-end">
+                          <button className="btn xs" type="button" data-testid={`wa-login-open-row-${site.key}`} disabled={busy} onClick={() => void relogin(site.key)}>{bad ? '重新登录' : '登录窗'}</button>
+                          {custom && <button className="btn xs" type="button" data-testid={`wa-site-del-${site.key}`} disabled={busy} onClick={() => void apply({ customSites: (st.config.customSites ?? []).filter((c) => c.key !== site.key), sites: st.config.sites.filter((k) => k !== site.key) })}>删除</button>}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <section className="card">
+            <div className="card-hd"><h2>新增自定义站点</h2><span className="right mini">名称 + 入口地址必填，选择器可留空后补</span></div>
+            <div className="card-bd">
+              <div className="site-form">
+                <div className="field"><label>站点名称</label><input className="input" aria-label="站点名称" data-testid="wa-custom-label" placeholder="站点名称，如 某AI" value={draft.label} disabled={busy} onChange={(e) => setDraft({ ...draft, label: e.target.value })} /></div>
+                <div className="field"><label>入口地址</label><input className="input" aria-label="入口地址" data-testid="wa-custom-url" placeholder="https://example.com/" value={draft.entryUrl} disabled={busy} onChange={(e) => setDraft({ ...draft, entryUrl: e.target.value })} /></div>
+                <div className="selectors">
+                  <div className="field"><label>会话行选择器</label><input className="input mono" aria-label="会话行选择器" data-testid="wa-custom-sidebar" placeholder=".chat-item（不填则不采集）" value={draft.sidebarSelector} disabled={busy} onChange={(e) => setDraft({ ...draft, sidebarSelector: e.target.value })} /></div>
+                  <div className="field"><label>用户消息选择器</label><input className="input mono" aria-label="用户消息选择器" data-testid="wa-custom-user" placeholder="可空" value={draft.userSelector} disabled={busy} onChange={(e) => setDraft({ ...draft, userSelector: e.target.value })} /></div>
+                  <div className="field"><label>助手消息选择器</label><input className="input mono" aria-label="助手消息选择器" data-testid="wa-custom-assistant" placeholder="可空" value={draft.assistantSelector} disabled={busy} onChange={(e) => setDraft({ ...draft, assistantSelector: e.target.value })} /></div>
+                </div>
+              </div>
+              <div className="row" style={{ marginTop: 8 }}>
+                <button className="btn sm primary" type="button" data-testid="wa-custom-add" disabled={busy} onClick={() => void addCustomSite()}>保存站点</button>
+                <span className="mini">自定义站也遵守同一套去重与暂停规则</span>
+              </div>
+              {customErr && <div className="notice err" data-testid="wa-custom-err" style={{ marginTop: 6 }}><span className="ni">!</span><div>{customErr}</div></div>}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {st?.config && show('import') && (
+        <div className="stack">
+          <div className="kpis" style={{ marginBottom: 0 }}>
+            <div className="kpi"><div className="k">本轮发现</div><div className="v">{lastRound ? totals.scanned : '未取数'}{lastRound && <em>条</em>}</div><div className="d">{lastRound?.results.length ?? 0} 个站点</div></div>
+            <div className="kpi"><div className="k">新增</div><div className="v">{lastRound ? totals.exported : '未取数'}{lastRound && <em>条</em>}</div><div className="d">已写入导出目录</div></div>
+            <div className="kpi"><div className="k">跳过</div><div className="v">{lastRound ? totals.skipped : '未取数'}{lastRound && <em>条</em>}</div><div className="d">与已有记录重复</div></div>
+            <div className={`kpi${needRelogin.length ? ' warn' : ''}`}><div className="k">待重试</div><div className="v">{st.lastRound ? st.lastRound.results.reduce((n, r) => n + (r.missing ?? 0), 0) : '未取数'}{st.lastRound && <em>条</em>}</div><div className="d">需登录 {needRelogin.length} 站 · 失败 {failures.length} 站</div></div>
+          </div>
+
+          <div className="card">
+            <div className="card-hd"><h2>最近导入</h2><span className="badge">{lastRound?.at ? fmtTime(lastRound.at, '') : '还没有采过'}</span><span className="right"><button className="btn xs" type="button" data-testid="wa-failure-retry-top" disabled={anyTask} onClick={() => void runOnce()}>重试失败</button></span></div>
+            {lastRound && lastRound.results.length > 0 ? (
+              <table className="tbl" data-testid="wa-results">
                 <thead><tr><th>站点</th><th>结果</th><th>发现</th><th>已导出</th><th>本轮跳过</th><th>新增入库</th><th>待重试</th><th>说明</th></tr></thead>
                 <tbody>
-                  {st.lastRound.results.map((r) => (
+                  {lastRound.results.map((r) => (
                     <tr key={r.site} data-testid={`wa-row-${r.site}`}>
-                      <td>{st.sites.find((s) => s.key === r.site)?.label ?? r.site}</td>
-                      <td><span className={stCls(r.status)}>{AUTO_STATUS_LABEL[r.status]}</span></td>
+                      <td><b>{labelOf(r.site)}</b></td>
+                      <td><span className={`badge ${r.status === 'exported' ? 'ok' : r.status === 'no_new' ? '' : 'warn'}`}>{AUTO_STATUS_LABEL[r.status]}</span></td>
                       <td>{r.scanned}</td>
-                      {/* 累计已导出：该站没记录就写人话，不拿 0 冒充「没采过」、也不用破折号冒充读数 */}
-                      <td data-testid={`wa-exported-total-${r.site}`}>{exportCounts[r.site] ?? '暂无记录'}</td>
+                      <td data-testid={`wa-exported-total-row-${r.site}`}>{exportCounts[r.site] ?? '暂无记录'}</td>
                       <td>{r.skipped ?? 0}</td>
                       <td>{r.exported}</td>
-                      {/* 待重试：数字 + 人话，不让「4」变成看不懂的黑数字（2026-12-01 用户问「缺失 4 是啥」） */}
-                      <td data-testid={`wa-missing-${r.site}`}>
-                        {(r.missing ?? 0) > 0 ? `${r.missing} 条待下轮重试` : 0}
-                      </td>
-                      {/* 说明可能是长诊断（体检数字）：限定两行 + title 看全文，不撑破表格 */}
-                      <td className="rh-state" title={r.reason ?? ''} style={{ maxWidth: 320, whiteSpace: 'normal' }}>
-                        {r.reason ?? '无异常'}
-                        {(r.missing ?? 0) > 0 && '（待重试的没认出用户提问，未写坏文件，下一轮自动再试）'}
-                      </td>
+                      <td data-testid={`wa-missing-${r.site}`}>{(r.missing ?? 0) > 0 ? `${r.missing} 条待下轮重试` : 0}</td>
+                      <td className="mini" title={r.reason ?? ''} style={{ maxWidth: 320, whiteSpace: 'normal' }}>{r.reason ?? '无异常'}{(r.missing ?? 0) > 0 && '（待重试的没认出用户提问，未写坏文件，下一轮自动再试）'}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+            ) : <div className="empty"><div className="ec">0</div><b>还没有采集记录</b><span>点「立即采集」跑一轮，结果会出现在这里。</span></div>}
+          </div>
+
+          <div className="grid-2">
+            {failures.length > 0 && (
+            <section className="card" data-testid="wa-failure-guide">
+              <div className="card-hd"><h2>失败详情</h2><span className="badge warn">失败 {failures.length} 站</span></div>
+              <div className="card-bd">
+                {failures.map((f) => (
+                  <div className="found-row" key={f.site} data-testid={`wa-failure-${f.site}`}>
+                    <span className="badge warn">{f.label}</span><b className="name">采集未成功</b>
+                    <span className="meta"><button className="btn xs" type="button" data-testid={`wa-failure-retry-${f.site}`} disabled={anyTask} onClick={() => void repairIssues()}>一键修复异常</button><button className="btn xs" type="button" disabled={anyTask} onClick={() => void relogin(f.site)}>重新登录</button></span>
+                  </div>
+                ))}
+                <div className="note" style={{ marginTop: 7 }}>连续 2 次失败会自动暂停该站；原因与建议见「导入记录」表格，不写「已同步」。</div>
+              </div>
+            </section>
             )}
+            <section className="card">
+              <div className="card-hd"><h2>去重口径</h2><span className="badge">固定</span></div>
+              <div className="card-bd">
+                <dl className="kv"><dt>会话键</dt><dd>站点 + 会话 ID + 轮次</dd><dt>重复处理</dt><dd>跳过，不覆盖已有记忆</dd><dt>游标</dt><dd>只前进，不因失败回退</dd></dl>
+              </div>
+            </section>
           </div>
-          </div>
-        )}
-      </div>
-    </div>
+        </div>
+      )}
+    </section>
   );
 }

@@ -356,18 +356,18 @@ export function summaryFromLedger(
   const pending = refine && refine.value !== '未取数' && typeof refine.value === 'number';
   const refineStat: SummaryStat = pending && refine
     ? {
-        k: '补炼队列', sub: 'pending',
+        k: '补炼队列', sub: '等待',
         v: String(refine.value),
         d: refineOk?.parts ? `成功 ${refineOk.parts.ok} · 失败 ${refineOk.parts.failed}` : '',
         mut: false,
       }
-    : { k: '补炼队列', sub: 'pending', v: NO_SAMPLE, d: '无主进程队列回执', mut: true };
+    : { k: '补炼队列', sub: '等待', v: NO_SAMPLE, d: '无主进程队列回执', mut: true };
 
   // ③ 冷存储：cold+dormant 现存量行数；archived 归档另计（真实计数，0 也照显）
   const coldDormant = mems.filter((m) => m.decay_class === 'cold' || m.decay_class === 'dormant').length;
   const archived = mems.filter((m) => m.decay_class === 'archived').length;
   const cold: SummaryStat = {
-    k: '冷存储', sub: 'cold+dormant',
+    k: '冷存储', sub: '低温+休眠',
     v: String(coldDormant), unit: '行',
     d: `归档 ${archived} 行另计`,
     mut: false,
@@ -398,7 +398,7 @@ export function summaryFromLedger(
   const todayRecalls = audits.filter((a) => a.action === 'recall' && typeof a.ts === 'number' && a.ts >= dayStart.getTime());
   const withHits = todayRecalls.filter((a) => (detailNum(a, 'hits') ?? 0) > 0).length;
   const today: SummaryStat = {
-    k: '今日召回', sub: 'recall 审计',
+    k: '今日召回', sub: '审计',
     v: String(todayRecalls.length), unit: '次',
     d: `${withHits} 次有命中`,
     mut: false,

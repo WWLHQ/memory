@@ -61,6 +61,7 @@ export async function updateAccount(patch: {
   account: string;
   role?: AccountRole;
   team_id?: string;
+  enterprise_id?: string;
 }): Promise<ApiResult<{ items: AccountView[] }>> {
   const headers = sessionHeaders();
   if (!headers) return { ok: false, error: '未登录' };

@@ -127,7 +127,7 @@ export function RebuildFromL0Card({ enabled }: { enabled: boolean }) {
   return (
     <div className="card" data-testid="l0-rebuild-card">
       <div className="section-title">
-        按 L0 重建 L1–L6（批次37-E：不重新采集，用已有原文把可检索层重炼一遍）
+        按 L0 重建 L1–L6
         {preview && <span className="dim"> · 质量门 v{preview.gate_version}</span>}
       </div>
       {!hostReady && (
@@ -167,7 +167,7 @@ export function RebuildFromL0Card({ enabled }: { enabled: boolean }) {
                 <button type="button" className="btn danger" data-testid="l0-rebuild-view-lock" disabled={busy} onClick={() => void doLock()}>
                   立即锁上
                 </button>
-                <span className="dim">重建会在这一步把密文解成原文（只进判定，绝不进日志/审计/回执）；主进程 5 分钟空闲自动锁（§4.4.3）</span>
+                <span className="dim">重建会在这一步把密文解成原文（只进判定，绝不进日志/审计/回执）；主进程 5 分钟空闲自动锁</span>
               </>
             ) : (
               <>
@@ -258,12 +258,7 @@ export function RebuildFromL0Card({ enabled }: { enabled: boolean }) {
       )}
       {err && <div className="note" data-testid="l0-rebuild-error" style={{ color: 'var(--err)' }}>{err}</div>}
       <div className="note">
-        口径边界：本卡<b>只重炼已有行自己的正文</b>——不重新采集、不动采集游标、不新建行、不跨行嫁接；
-        L0 原文的位置（行上明文或 <code>memories.l0.json</code>）一个字都不改。
-        它和相邻三张卡的分工：<b>规则重判</b>只看旧 L1、不读原文；<b>L0 存量拆分</b>只搬原文位置、一行不删；
-        <b>记忆库清空重采</b>才是整库推倒重来（动静最大，要 L0 写密钥）。
-        判定口径与写入管道同源（同一 <code>checkL0ToL1Quality</code> + 层级规格），所以重建后「新规则」才真正落到正文上。
-        红线：被覆盖的旧 L1–L6 只能从回执里的备份目录恢复；取不到原文与受保护的行一律不碰，宁可留着也不凭空删。
+        只重炼已有行的正文，不重采 / 不新建；原文位置不动，旧 L1–L6 只能从回执备份恢复。
       </div>
     </div>
   );

@@ -55,6 +55,7 @@ export async function createTestVault(opts: {
   idleTimeoutMs?: number;
   maxFailures?: number;
   lockDurationMs?: number;
+  hasExistingCiphertext?: () => Promise<boolean>;
   setup?: boolean;
 } = {}): Promise<TestVault> {
   const keyring = new MemoryKeyringStore();
@@ -71,6 +72,7 @@ export async function createTestVault(opts: {
     idleTimeoutMs: opts.idleTimeoutMs,
     maxFailures: opts.maxFailures,
     lockDurationMs: opts.lockDurationMs,
+    hasExistingCiphertext: opts.hasExistingCiphertext,
   });
   if (opts.setup !== false) await vault.setupAdminPassword(TEST_ADMIN_PW, TEST_ADMIN_ID);
   return { vault, keyring, locks, audits, clock };

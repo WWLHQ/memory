@@ -34,9 +34,9 @@ export function classifyError(l: LogEntry): ErrorKind | null {
 
 /** 异常聚合（§2.3）：按类型分组 + 处置入口 */
 export const ERROR_TARGET: Record<ErrorKind, string> = {
-  breaker_open: 'P10 Agent 接入页',
-  sync_fail: '查看 extra（重试同步）',
-  quota_exceed: 'P13 大模型配置',
+  breaker_open: 'Agent 接入页',
+  sync_fail: '重试同步',
+  quota_exceed: '大模型配置',
   l0_decrypt_fail: '重新授权',
   vector_error: '回退 JS 实现',
   conflict_pending: 'P8 冲突裁决页',
@@ -59,7 +59,7 @@ export const ERROR_TARGET_ROUTE: Record<ErrorKind, ErrorTargetRoute> = {
   sync_fail: { href: null, note: '同步引擎已实现但未接入内核 API，本版本无对应处置页' },
   quota_exceed: { href: '/models.html', note: null },
   l0_decrypt_fail: { href: null, note: '请在本页「L0 授权」卡片重新解锁' },
-  vector_error: { href: null, note: '内核唯一向量后端是 JS 实现，自动回退，无对应处置页' },
+  vector_error: { href: null, note: '自动回退 JS 实现，无处置页' },
   conflict_pending: { href: '/dispute.html', note: null },
 };
 

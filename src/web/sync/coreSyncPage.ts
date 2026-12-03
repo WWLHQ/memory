@@ -157,7 +157,7 @@ export interface SyncChannelsView {
 /** 读真实中枢：PgSyncHub 游标/审计；不可达如实返回错误码（浏览器降级 E_NOT_IMPLEMENTED） */
 export async function syncChannels(ctx: SyncPageCtx = {}): Promise<SyncChannelsView> {
   const { hub } = getCtx(ctx);
-  const node = { name: '本机同步中枢（PgSyncHub）', status: 'ok' as const, detail: '' };
+  const node = { name: '本机同步中枢', status: 'ok' as const, detail: '' };
   try {
     const cursor = hub.getCursor ? Number(await hub.getCursor()) : null;
     const count = hub.auditCount ? Number(await hub.auditCount()) : null;
@@ -188,7 +188,7 @@ export async function syncChannels(ctx: SyncPageCtx = {}): Promise<SyncChannelsV
         },
         {
           channel: 'L0 密文层', direction: '未接线', cursor: '不适用', last_at: null, last_action: null,
-          status: 'info', detail: '内核同步引擎强制排除（42-A 红线）；条数不在未解锁页展示',
+          status: 'info', detail: '内核同步引擎强制排除（安全红线）；条数不在未解锁页展示',
         },
       ],
     };
@@ -197,7 +197,7 @@ export async function syncChannels(ctx: SyncPageCtx = {}): Promise<SyncChannelsV
     const code = err.code ?? 'E_SYNC_HUB_UNREACHABLE';
     // 内核错误 message 往往自带 [CODE] 前缀；去掉重复，页面统一用 [CODE] 再拼一次
     const msg = String(err.message ?? e).replace(/^\[[A-Z0-9_]+\]\s*/, '');
-    const detail = `${code}：${msg}`;
+    const detail = msg;
     return {
       ok: false,
       node: { ...node, status: 'fail', detail },
@@ -206,7 +206,7 @@ export async function syncChannels(ctx: SyncPageCtx = {}): Promise<SyncChannelsV
       channels: [
         { channel: '本端 → 中枢（上行）', direction: '上行', cursor: '未接线', last_at: null, last_action: null, status: 'fail', detail },
         { channel: '中枢 → 本端（下行）', direction: '下行', cursor: null, last_at: null, last_action: null, status: 'fail', detail },
-        { channel: 'L0 密文层', direction: '未接线', cursor: '未接线', last_at: null, last_action: null, status: 'info', detail: '内核同步引擎强制排除（42-A 红线）' },
+        { channel: 'L0 密文层', direction: '未接线', cursor: '未接线', last_at: null, last_action: null, status: 'info', detail: '内核同步引擎强制排除（安全红线）' },
       ],
       error: msg,
       code,

@@ -1,7 +1,7 @@
 // D6-4 令牌代理契约测试：TokenStore（内存/文件）mint→resolve、明文不落库、过期、
 // 输入校验、持久化、损坏 fail-fast、resolveAccountFor 引导令牌兼容矩阵。
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -98,15 +98,48 @@ describe('FileTokenStore（0600 文件化）', () => {
     expect(store.list()).toEqual([]);
   });
 
-  it('库损坏 → fail-fast 抛错（绝不静默清空既有授权）', () => {
+  it('库损坏 → fail-fast 抛错（绝不静默清空既有授权），并保留原件备份', () => {
     const dir = mkdtempSync(join(tmpdir(), 'mcp-tokens-'));
     dirs.push(dir);
     const path = join(dir, 'broken.json');
     writeFileSync(path, '{ not-json', 'utf8');
     expect(() => new FileTokenStore(path)).toThrow(/令牌库损坏/);
+    // 原件不被覆盖，且留下 .corrupt-<ts> 副本（P1-4）
+    expect(readFileSync(path, 'utf8')).toBe('{ not-json');
+    expect(readdirSync(dir).some((n) => n.startsWith('broken.json.corrupt-'))).toBe(true);
 
     writeFileSync(path, JSON.stringify({ schema: 'wrong', tokens: [] }), 'utf8');
     expect(() => new FileTokenStore(path)).toThrow(/令牌库损坏/);
+  });
+
+  it('P2-20：非法记录整库 fail-fast（不静默丢授权），旧 schema 读入后原地升级 v2', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mcp-tokens-'));
+    dirs.push(dir);
+    const bad = join(dir, 'bad-record.json');
+    writeFileSync(bad, JSON.stringify({
+      schema: 'mcp-tokens/2',
+      tokens: [{ token_hash: 'not-a-hash', user_id: 'bob', scope_project_ids: ['P1'], created_at: 1, created_by: 'x' }],
+    }), 'utf8');
+    expect(() => new FileTokenStore(bad)).toThrow(/记录非法/);
+    expect(readFileSync(bad, 'utf8')).toContain('not-a-hash'); // 原件不被覆盖
+    expect(readdirSync(dir).some((n) => n.startsWith('bad-record.json.corrupt-'))).toBe(true);
+
+    const legacy = join(dir, 'legacy.json');
+    const plain = `mtk_${'b'.repeat(64)}`;
+    writeFileSync(legacy, JSON.stringify({
+      schema: 'mcp-tokens/1',
+      tokens: [{
+        token_hash: createHash('sha256').update(plain, 'utf8').digest('hex'),
+        user_id: 'alice', scope_project_ids: ['P1'], is_admin: false, created_at: 1, created_by: 'u1', extra: 'drop',
+      }],
+    }), 'utf8');
+    const store = new FileTokenStore(legacy);
+    expect(store.resolve(plain)!.user_id).toBe('alice');
+    const upgraded = JSON.parse(readFileSync(legacy, 'utf8')) as { schema: string; tokens: Array<Record<string, unknown>> };
+    expect(upgraded.schema).toBe('mcp-tokens/2');
+    expect(upgraded.tokens).toHaveLength(1);
+    expect(upgraded.tokens[0].extra).toBeUndefined(); // 只保留已知字段
+    expect(new FileTokenStore(legacy).resolve(plain)!.user_id).toBe('alice');
   });
 
   it('连续 mint 多个令牌各自独立可解析、互不串号', () => {

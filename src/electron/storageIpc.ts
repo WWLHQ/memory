@@ -8,7 +8,7 @@
 // 批次48 A7：putMemory 追加归属校验（与 home server HTTP 数据面同一判据）。
 import { IPC } from './ipcChannels.ts';
 import type { StorageBackend } from '../core/memagent/types.ts';
-import { checkMemoryWriteOwnership, findExistingMemoryRow, type SessionTenant } from '../shared/memoryOwnership.ts';
+import { auditVisibleToSession, checkMemoryWriteOwnership, findExistingMemoryRow, memoryVisibleToSession, type SessionTenant } from '../shared/memoryOwnership.ts';
 
 export interface StorageIpcDeps {
   storage: Pick<StorageBackend, 'putMemory' | 'getMemory' | 'listMemories' | 'queryAudit'>;
@@ -47,15 +47,27 @@ export function createStorageReadWriteHandlers(deps: StorageIpcDeps): StorageRea
     },
     getMemory: async (id, sessionId) => {
       deps.requireSession(sessionId, IPC.storageGetMemory);
-      return storage.getMemory(id as Parameters<StorageBackend['getMemory']>[0]);
+      const session = deps.getSessionContext(sessionId);
+      if (!session) throw new Error('需要登录后操作（会话已过期或未登录）');
+      const row = await storage.getMemory(id as Parameters<StorageBackend['getMemory']>[0]);
+      if (row && !memoryVisibleToSession(row, session)) {
+        throw new Error('禁止读取其它租户/用户的记忆');
+      }
+      return row;
     },
     listMemories: async (f, sessionId) => {
       deps.requireSession(sessionId, IPC.storageListMemories);
-      return storage.listMemories(f as Parameters<StorageBackend['listMemories']>[0]);
+      const session = deps.getSessionContext(sessionId);
+      if (!session) throw new Error('需要登录后操作（会话已过期或未登录）');
+      const rows = await storage.listMemories(f as Parameters<StorageBackend['listMemories']>[0]);
+      return rows.filter((m) => memoryVisibleToSession(m, session));
     },
     queryAudit: async (f, sessionId) => {
       deps.requireSession(sessionId, IPC.storageQueryAudit);
-      return storage.queryAudit(f as Parameters<StorageBackend['queryAudit']>[0]);
+      const session = deps.getSessionContext(sessionId);
+      if (!session) throw new Error('需要登录后操作（会话已过期或未登录）');
+      const rows = await storage.queryAudit(f as Parameters<StorageBackend['queryAudit']>[0]);
+      return rows.filter((a) => auditVisibleToSession(a, session));
     },
   };
 }

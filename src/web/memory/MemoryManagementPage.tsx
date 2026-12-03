@@ -1,4 +1,4 @@
-// 记忆管理统一视图（批次57 精简六页签）：全部记忆 / 活跃 / 休眠 / 归档 / 弃用 / 分层 L1–L6 + 9 列账本 + 分层策略。
+// 记忆管理统一视图（设计稿：记忆 / 待处理 / 分层三页签）：11 列账本 + 待处理队列 + 分层卡片 + 内嵌详情。
 //
 // 数据口径：
 // - 列表 / 分层计数 / 最近写入 / 到龄 / 库位置全部读真实账本与内核；
@@ -13,7 +13,7 @@ import { coreConflicts } from '../dispute/coreDispute.ts';
 import { useHostTheme } from '../shared/hostTheme.ts';
 import { useKernelLoad, useRefreshAll } from '../shared/kernelLoad.tsx';
 import { pagerWindow } from '../shared/pagerWindow.ts';
-import { autoPageSize, MIN_AUTO_PAGE_SIZE } from '../shared/paginate.ts';
+import { autoPageSize } from '../shared/paginate.ts';
 import { publishSelection } from '../shared/selectionChannel.ts';
 import { useSessionContext } from '../shared/session.ts';
 import { requestShellView } from '../shared/shellNavigate.ts';
@@ -25,20 +25,17 @@ import {
 import { filterAndPaged, initialMemoryFilter, type MemoryFilter } from './memoryFilter.ts';
 import type { MemoryRecord } from './types.ts';
 
-type TabId = 'all' | 'active' | 'dormant' | 'archived' | 'deprecated' | 'layers';
-const TAB_IDS: TabId[] = ['all', 'active', 'dormant', 'archived', 'deprecated', 'layers'];
+type TabId = 'memory' | 'attention' | 'layers';
+const TAB_IDS: TabId[] = ['memory', 'attention', 'layers'];
 
 const TAB_LABEL: Record<TabId, string> = {
-  all: '全部记忆',
-  active: '活跃',
-  dormant: '休眠',
-  archived: '归档',
-  deprecated: '弃用',
+  memory: '记忆',
+  attention: '待处理',
   layers: '分层 L1–L6',
 };
 
-/** 状态页签（批次57）：按 deriveMemoryStatus 语义派生的账本状态过滤 */
-const STATUS_TABS: readonly TabId[] = ['active', 'dormant', 'archived', 'deprecated'];
+/** 状态筛选（设计稿：页签改为 记忆/待处理/分层，四态移到状态胶囊） */
+const STATUS_TABS = ['active', 'dormant', 'archived', 'deprecated'] as const;
 
 const LAYER_IDS = ['L1', 'L2', 'L3', 'L4', 'L5', 'L6'] as const;
 type LayerId = typeof LAYER_IDS[number];
@@ -68,17 +65,13 @@ const loadStorage = () => storageLocation();
 function initialTab(): TabId {
   try {
     const raw = new URLSearchParams(location.search).get('tab') ?? '';
-    if ((TAB_IDS as string[]).includes(raw)) return raw as TabId;
-    // 旧深链兼容（批次57 前的 tab=conflict/review/l0/personal）→ 语义最近的新页签；
-    // hash l0bar 同理。不做隐藏页签，页签条里没有的就是回 all。
-    if (location.hash.includes('l0bar')) return 'all';
-    if (raw === 'dormant' || raw === 'hibernating') return 'dormant';
-    if (raw === 'archived' || raw === 'deprecated') return raw;
-    if (raw === 'personal' || raw === 'l0' || raw === 'review' || raw === 'conflict') return 'all';
+    if (raw === 'attention' || raw === 'conflict') return 'attention';
+    if (raw === 'layers') return 'layers';
+    // 旧深链 tab=active/dormant/... 回到记忆列表，状态由 initialStatusFilter 承接。
   } catch {
-    /* 无 location（测试/SSR）→ 全部 */
+    /* 无 location（测试/SSR）→ 记忆 */
   }
-  return 'all';
+  return 'memory';
 }
 
 function readDensity(): 'comfortable' | 'compact' {
@@ -126,15 +119,32 @@ function syncView(m: MemoryRecord): { label: string; cls: string; title: string 
   return { label: '本端账本', cls: 'gray', title: '本端账本记录；同步游标页面未读取' };
 }
 
-function costSourceView(m: MemoryRecord): { label: string; title: string } {
-  if (m.refined_by === 'llm') return { label: '厂商 LLM（按次）', title: 'refined_by=llm：本条内容由厂商 LLM 精炼，计费按调用次数；账本无逐条金额' };
-  if (m.refined_by === 'llm_partial') return { label: '厂商 LLM（部分）', title: 'refined_by=llm_partial：部分层由厂商 LLM 精炼；账本无逐条金额' };
-  if (m.refined_by === 'stub') return { label: '本地兜底', title: 'refined_by=stub：未接入 LLM，仅有本地层内容' };
-  return { label: '未记录', title: '账本未记录本条的精炼来源；不伪造成本来源' };
-}
-
 function layerOf(m: MemoryRecord): string {
   return m.layer ?? '未标层';
+}
+
+/** 表头「写入来源」：只展示账本真实 source_agent，不拿精炼成本冒充来源。 */
+function writeSourceView(m: MemoryRecord): { label: string; auto: boolean; title: string } {
+  const src = m.source_agent ?? '';
+  if (!src || src === 'manual') return { label: '手动写入', auto: false, title: '账本未记录采集来源 = 手动写入页' };
+  if (src === 'webhook' || src === 'webchat') return { label: '网页采集', auto: true, title: `source_agent=${src}` };
+  if (src === 'mcp') return { label: 'MCP', auto: true, title: 'source_agent=mcp' };
+  return { label: src, auto: true, title: `source_agent=${src}` };
+}
+
+type AttentionReason = '冲突' | '待上行' | '锁定' | '到龄';
+
+/** 待处理原因：全部来自行快照 / 冲突队列，不在页面里推测。 */
+function attentionReasons(m: MemoryRecord): AttentionReason[] {
+  const out: AttentionReason[] = [];
+  if (m.conflict_id) out.push('冲突');
+  if (m.pending_sync) out.push('待上行');
+  if (m.locked) out.push('锁定');
+  if (m.status === 'archived' || m.status === 'dormant'
+    || (Number.isFinite(m.halfLifeDays) && m.halfLifeDays > 0 && m.ageDays > m.halfLifeDays)) {
+    out.push('到龄');
+  }
+  return out;
 }
 
 function maxIso(a: string | null, b: string | null): string | null {
@@ -159,17 +169,17 @@ interface LayerStat {
   policyKey: string;
 }
 
-/** 9 列账本（ID / 摘要 / 层级 / 状态 / 重要度 / 访问 / 最近更新 / 成本来源 / 同步）+ 动作位 + 行右键 */
-export const COL_WIDTHS_DEFAULT = [84, 200, 52, 82, 64, 54, 96, 206, 82, 52];
+/** 11 列账本（勾选 / ID / 摘要 / 层级 / 状态 / 重要性 / 半衰期 / 访问 / 最近更新 / 写入来源 / 操作）+ 行右键 */
+export const COL_WIDTHS_DEFAULT = [32, 72, 300, 48, 78, 94, 60, 48, 90, 100, 52];
 export const COL_WIDTHS_KEY = 'mm.grid.colWidths.v1';
 
-/** 列宽读盘：只接受与列数一致、且在 [44,520] 内的真实数值，异常时回落默认（不写坏账） */
+/** 列宽读盘：只接受与列数一致、且在 [44,520] 内的真实数值（勾选列可窄到 24），异常时回落默认（不写坏账） */
 function readColWidths(): number[] {
   try {
     const raw = localStorage.getItem(COL_WIDTHS_KEY);
     const arr = raw ? (JSON.parse(raw) as unknown) : null;
     if (Array.isArray(arr) && arr.length === COL_WIDTHS_DEFAULT.length
-      && arr.every((n) => typeof n === 'number' && Number.isFinite(n) && n >= 44 && n <= 520)) {
+      && arr.every((n, i) => typeof n === 'number' && Number.isFinite(n) && n >= (i === 0 ? 24 : 44) && n <= 520)) {
       return arr as number[];
     }
   } catch {
@@ -195,9 +205,10 @@ export function MemoryGrid({
 }) {
   // 列宽可拖拽 + 本地持久化（刷新 / 切页 / 重登 / 重启后仍生效）
   const [widths, setWidths] = useState<number[]>(readColWidths);
+  const [checkedIds, setCheckedIds] = useState<Set<string>>(() => new Set());
   const widthsRef = useRef(widths);
   widthsRef.current = widths;
-  const dragRef = useRef<{ index: number; startX: number; startW: number } | null>(null);
+  const dragRef = useRef<{ index: number; startX: number; startW: number; lastW?: number } | null>(null);
   /** 「更多」菜单：fixed 定位，避免被滚动容器裁切；点外部 / Esc 关闭 */
   const [menu, setMenu] = useState<{ rec: MemoryRecord; x: number; y: number } | null>(null);
 
@@ -225,6 +236,7 @@ export function MemoryGrid({
       const d = dragRef.current;
       if (!d) return;
       const w = Math.max(44, Math.min(520, Math.round(d.startW + (e.clientX - d.startX))));
+      d.lastW = w;
       setWidths((prev) => {
         if (prev[d.index] === w) return prev;
         const next = [...prev];
@@ -236,9 +248,14 @@ export function MemoryGrid({
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
+      const d = dragRef.current;
       dragRef.current = null;
       try {
-        localStorage.setItem(COL_WIDTHS_KEY, JSON.stringify(widthsRef.current));
+        // 用本次拖拽的最终宽度落盘：pointerup 可能先于 React 提交 state，
+        // 直接读 widthsRef 会写回旧宽度（刷新后丢失最后一次拖拽）。
+        const next = [...widthsRef.current];
+        if (d && d.lastW !== undefined) next[d.index] = d.lastW;
+        localStorage.setItem(COL_WIDTHS_KEY, JSON.stringify(next));
       } catch {
         /* 配额/隐私模式：本次仍生效，只是不跨会话 */
       }
@@ -266,11 +283,30 @@ export function MemoryGrid({
   }
 
   const totalWidth = widths.reduce((a, b) => a + b, 0);
-  const heads: { label: string; cls?: string }[] = [
-    { label: 'ID' }, { label: '摘要' }, { label: '层级' }, { label: '状态' },
-    { label: '重要度', cls: 'num' }, { label: '访问', cls: 'num' }, { label: '最近更新' },
-    { label: '成本来源' }, { label: '同步' }, { label: '动作', cls: 'ra' },
+  const heads: { label: string; cls?: string; sort?: boolean }[] = [
+    { label: '', cls: 'mm-check-col' }, { label: 'ID' }, { label: '摘要', sort: true }, { label: '层级' },
+    { label: '状态' }, { label: '重要性', cls: 'num', sort: true }, { label: '半衰期', cls: 'num', sort: true },
+    { label: '访问', cls: 'num', sort: true }, { label: '最近更新' }, { label: '写入来源' },
+    { label: '操作', cls: 'ra' },
   ];
+  const pageIds = paged.items.map((m) => m.id);
+  const allChecked = pageIds.length > 0 && pageIds.every((id) => checkedIds.has(id));
+  function toggleAll() {
+    setCheckedIds((prev) => {
+      const next = new Set(prev);
+      if (allChecked) pageIds.forEach((id) => next.delete(id));
+      else pageIds.forEach((id) => next.add(id));
+      return next;
+    });
+  }
+  function toggleOne(id: string) {
+    setCheckedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
   return (
     <div className="table-wrap mm-table-wrap">
@@ -281,9 +317,19 @@ export function MemoryGrid({
         <thead>
           <tr>
             {heads.map((h, i) => (
-              <th key={h.label} className={h.cls} data-col={i}>
-                {h.label}
-                {i < heads.length - 1 && (
+              <th key={h.label || 'check'} className={h.cls} data-col={i}>
+                {i === 0 ? (
+                  <input
+                    type="checkbox"
+                    aria-label="全选当前页"
+                    data-testid="mm-check-all"
+                    checked={allChecked}
+                    onChange={toggleAll}
+                    onClick={(e) => e.stopPropagation()}
+                  />
+                ) : h.label}
+                {h.sort ? <span className="mm-sort" aria-hidden="true"><i /><i /></span> : null}
+                {i > 0 && i < heads.length - 1 && (
                   <span
                     className="mm-col-resizer"
                     data-testid={`mm-col-resizer-${i}`}
@@ -300,8 +346,7 @@ export function MemoryGrid({
         <tbody>
           {paged.items.map((m) => {
             const st = statusView(m);
-            const sy = syncView(m);
-            const cs = costSourceView(m);
+            const ws = writeSourceView(m);
             return (
               <tr
                 key={m.id}
@@ -314,24 +359,40 @@ export function MemoryGrid({
                   onRowContext(m, e.clientX, e.clientY);
                 }}
               >
-                <td className="mono idc" title={m.id}>{shortId(m.id)}</td>
+                <td className="mm-check-col">
+                  <input
+                    type="checkbox"
+                    aria-label={`选择 ${m.id}`}
+                    data-testid={`mm-check-${m.id}`}
+                    checked={checkedIds.has(m.id)}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={() => toggleOne(m.id)}
+                  />
+                </td>
+                <td className="mono idc" title={m.id}>{shortId(m.id, 12)}</td>
                 <td className="mm-summary" title={m.content}>
-                  <span className="trunc">{m.content}</span>
                   <span className="mm-type-chip">{TYPE_LABEL[m.type] ?? m.type}</span>
+                  <span className="trunc">{m.content}</span>
                 </td>
                 <td><span className="tag gray mm-layer-chip">{layerOf(m)}</span></td>
                 <td>
-                  <span className="cell-status">
+                  <span className={`cell-status ${st.cls}`}>
                     <i className={`dot ${st.cls}`} />
                     {st.label}
+                    {m.pinned ? <span className="mm-pin-mark" title="pinned：置顶">顶</span> : null}
                     {m.locked ? <span className="mm-lock-mark" title="locked：内核拒绝改写">锁</span> : null}
                   </span>
                 </td>
-                <td className="num">{fmtImportance(m.importance)}</td>
+                <td className="num">
+                  <span className="mm-impcell">
+                    <span className="mm-impbar"><i style={{ width: `${Math.round(m.importance * 100)}%` }} /></span>
+                    <span>{fmtImportance(m.importance)}</span>
+                  </span>
+                </td>
+                <td className="num">{Number.isFinite(m.halfLifeDays) ? `${m.halfLifeDays} 天` : '未记录'}</td>
                 <td className="num">{m.access_count}</td>
                 <td title={m.updated_at}>{fmtWhen(m.updated_at)}</td>
-                <td className="mm-cost" title={cs.title}>{cs.label}</td>
-                <td><span className={`tag ${sy.cls}`} title={sy.title}>{sy.label}</span></td>
+                <td className="mm-source" title={ws.title}><i className={`dot-src ${ws.auto ? 'auto' : ''}`} />{ws.label}</td>
                 <td className="ra">
                   <span className="mm-row-actions">
                     <button
@@ -403,15 +464,24 @@ export function MemoryManagementPage() {
   useHostTheme();
   const [density, setDensity] = useState(readDensity);
   const [tab, setTab] = useState<TabId>(initialTab);
-  const [filter, setFilter] = useState<MemoryFilter>(() => initialMemoryFilter(location.search));
+  const [filter, setFilter] = useState<MemoryFilter>(() => {
+    const f = initialMemoryFilter(location.search);
+    const raw = (() => {
+      try { return new URLSearchParams(location.search).get('tab') ?? ''; } catch { return ''; }
+    })();
+    if ((STATUS_TABS as readonly string[]).includes(raw)) return { ...f, status: raw };
+    return f;
+  });
   const [page, setPage] = useState(1);
-  // 分页容量不再写死 10：按账本滚动区真实可见高度自适应，最少 25 行（高度放大后不留空白）
-  const [pageSize, setPageSize] = useState<number>(MIN_AUTO_PAGE_SIZE);
+  // 分页容量按账本滚动区真实可见高度自适应：行高 44 + 表头 32（设计稿），最少 8 行
+  const [pageSize, setPageSize] = useState<number>(10);
   const tableAreaRef = useRef<HTMLDivElement>(null);
   const [selectedLayer, setSelectedLayer] = useState<LayerId | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [snapshotAt, setSnapshotAt] = useState<Date | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [attentionFilter, setAttentionFilter] = useState<'all' | AttentionReason>('all');
 
   const memories = useKernelLoad('memory-management-list', loadMemories);
   const layerPolicy = useKernelLoad('memory-management-layers', loadLayerPolicy);
@@ -475,11 +545,9 @@ export function MemoryManagementPage() {
 
   const tableSource = useMemo(() => {
     const list = memories.data ?? [];
-    if (tab === 'layers' && selectedLayer) return list.filter((m) => m.layer === selectedLayer);
-    // 状态页签（批次57）：按语义派生状态过滤（status 已在 coreMemoryOps 派生）
-    if (STATUS_TABS.includes(tab)) return list.filter((m) => m.status === tab);
+    if (selectedLayer) return list.filter((m) => m.layer === selectedLayer);
     return list;
-  }, [memories.data, tab, selectedLayer]);
+  }, [memories.data, selectedLayer]);
 
   const paged = useMemo(() => filterAndPaged(tableSource, filter, { page, pageSize }), [tableSource, filter, page, pageSize]);
 
@@ -487,7 +555,7 @@ export function MemoryManagementPage() {
   useEffect(() => {
     const el = tableAreaRef.current;
     if (!el) return;
-    const measure = () => setPageSize(autoPageSize(el.clientHeight));
+    const measure = () => setPageSize(autoPageSize(el.clientHeight, 45, 33, 8));
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(measure);
@@ -591,8 +659,16 @@ export function MemoryManagementPage() {
       return;
     }
     setSelectedId(rec.id);
-    setCtxDetail({ rec, x: Math.max(12, window.innerWidth - 380), y: 96 });
     setDrawerEdit({ id: rec.id, text: rec.content, busy: false });
+  }
+
+  /** 待处理 / 分层卡 → 回到记忆列表并打开同一条（不另造详情数据）。 */
+  function openRecord(rec: MemoryRecord) {
+    setTab('memory');
+    setSelectedLayer(null);
+    setFilter({ search: '', type: 'all', status: 'all', source: 'all' });
+    setPage(1);
+    setSelectedId(rec.id);
   }
 
   /** 内联编辑保存：真实 coreUpdateContent 写回原条目（版本 +1、落审计），成功后刷新账本 */
@@ -612,7 +688,6 @@ export function MemoryManagementPage() {
         return;
       }
       setDrawerEdit(null);
-      setCtxDetail(null);
       refreshAll();
       setToast(`已保存：写回记忆 ${shortId(selectedRecord.id)}（v${r.rec?.version ?? '更新'}，未新增重复）`);
     } catch (e) {
@@ -677,15 +752,46 @@ export function MemoryManagementPage() {
     return () => document.removeEventListener('keydown', onKey);
   }, [ctxDetail]);
 
+  const attentionAll = useMemo(() => {
+    const rows = (memories.data ?? []).map((m) => ({ rec: m, reasons: attentionReasons(m) }));
+    const rank = (r: { rec: MemoryRecord }) => (r.rec.conflict_id ? 0 : r.rec.pending_sync ? 1 : r.rec.locked ? 2 : 3);
+    return rows
+      .filter((r) => r.reasons.length > 0)
+      .sort((a, b) => rank(a) - rank(b) || Date.parse(b.rec.updated_at) - Date.parse(a.rec.updated_at));
+  }, [memories.data]);
+
+  const attentionCounts = useMemo(() => {
+    const rows = memories.data ?? [];
+    return {
+      conflict: conflictLoad.phase === 'ok' ? Math.max(conflictLoad.data?.length ?? 0, rows.filter((m) => m.conflict_id).length) : null,
+      pending: rows.filter((m) => m.pending_sync).length,
+      locked: rows.filter((m) => m.locked).length,
+      aged: rows.filter((m) => m.status === 'archived' || m.status === 'dormant'
+        || (Number.isFinite(m.halfLifeDays) && m.halfLifeDays > 0 && m.ageDays > m.halfLifeDays)).length,
+      categories: new Set(attentionAll.flatMap((r) => r.reasons)).size,
+    };
+  }, [memories.data, conflictLoad.phase, conflictLoad.data, attentionAll]);
+
+  const attentionRows = attentionFilter === 'all'
+    ? attentionAll
+    : attentionAll.filter((r) => r.reasons.includes(attentionFilter));
+
+  const statusCounts = useMemo(() => {
+    const rows = memories.data ?? [];
+    return {
+      all: rows.length,
+      active: rows.filter((m) => m.status === 'active').length,
+      dormant: rows.filter((m) => m.status === 'dormant').length,
+      archived: rows.filter((m) => m.status === 'archived').length,
+      deprecated: rows.filter((m) => m.status === 'deprecated').length,
+    };
+  }, [memories.data]);
+
   const tabCount = (id: TabId): string | null => {
-    if (id === 'all') return memories.phase === 'ok' ? String(memories.data?.length ?? 0) : null;
-    if (id === 'layers') return layerPolicy.phase === 'ok' ? '6' : null;
-    // 状态页签（批次57）：按语义派生状态计数，账本没读到就不显示数字，不编造
-    if (STATUS_TABS.includes(id)) {
-      return memories.phase === 'ok'
-        ? String((memories.data ?? []).filter((m) => m.status === id).length)
-        : null;
-    }
+    if (memories.phase !== 'ok') return null;
+    if (id === 'memory') return String(memories.data?.length ?? 0);
+    if (id === 'attention') return String(attentionAll.length);
+    if (id === 'layers') return layerPolicy.phase === 'ok' ? String(layerStats.length) : null;
     return null;
   };
 
@@ -703,22 +809,33 @@ export function MemoryManagementPage() {
 
   const sessionText = session.loading ? '会话读取中' : session.role === 'admin' ? '管理员' : session.role === 'member' ? '普通成员' : '未登录';
   const l0Text = l0.session ? `已解锁 ${formatRemaining(l0.remainingMs)}` : '已锁定';
-  const conflictText = conflictLoad.phase === 'ok'
-    ? `${conflictLoad.data?.length ?? 0} 待裁决`
-    : conflictLoad.phase === 'error'
-      ? '读取失败'
-      : '读取中';
+  const conflictText = conflictLoad.phase === 'error'
+    ? '读取失败'
+    : conflictLoad.phase === 'loading'
+      ? '读取中'
+      : `${attentionCounts.conflict ?? 0} 待裁决`;
 
   return (
-    <div className="mm-app" data-density={density} data-testid="mm-page">
-      {/* v5 页头（批次 B）：20px 标题 + 右侧主操作。
-          2026-11-22 用户要求：删掉 tagline 描述文字，标题下只保留一行真实读数（原两行合并、不重复、不留空行）。 */}
-      <div className="p0-pagehead" data-testid="mm-head">
-        <div className="p0-ph-main">
-          <div className="p0-ph-title">
-            <h1>记忆库</h1>
-            <span className="mm-truthline" data-testid="mm-truthline" title="本页六个页签读的是同一份内核账本快照；以下均为真实读数，不是示例数据">
-              <span data-testid="mm-head-count">{(memories.data ?? []).length} 条记忆</span>
+    <div className="mm-app mm-library-app" data-density={density} data-testid="mm-page">
+      <div className="mm-page">
+        {/* 设计稿页头：19px 标题 + 条数/冲突/快照；右侧 L0 徽标 / 库信息 / 刷新 / ＋新建。 */}
+        <header className="mm-head" data-testid="mm-head">
+          <div className="mm-head-main">
+            <div className="mm-title-row">
+              <h1>记忆库</h1>
+              <span className="mm-total-count" data-testid="mm-head-count">{(memories.data ?? []).length} 条</span>
+              <button
+                type="button"
+                className="mm-conflict-chip"
+                onClick={() => goTab('attention')}
+                title="打开待处理队列（冲突 / 待上行 / 锁定 / 到龄）"
+              >
+                {conflictText}
+              </button>
+              <span className="mm-snap">{`快照 ${snapshotAt ? fmtWhen(snapshotAt.toISOString(), false) : '尚未读取'}`}</span>
+            </div>
+            <div className="mm-truthline" data-testid="mm-truthline" title="本页三个页签读同一份内核账本快照；以下均为真实读数，不是示例数据">
+              <span>{`账本 ${(memories.data ?? []).length} 条记忆`}</span>
               <span className="mm-truth-sep">·</span>
               <span>{storage.phase === 'ok' ? storageText : '账本位置读取中…'}</span>
               <span className="mm-truth-sep">·</span>
@@ -729,173 +846,123 @@ export function MemoryManagementPage() {
               <span>冲突 {conflictText}</span>
               <span className="mm-truth-sep">·</span>
               <span>{`快照 ${snapshotAt ? fmtWhen(snapshotAt.toISOString(), false) : '尚未读取'}`}</span>
-            </span>
+            </div>
           </div>
-        </div>
-        <div className="p0-ph-actions">
-          <button type="button" className="mm-btn" onClick={refreshAll}
-            title="重新读取本页全部数据（列表 / 分层策略 / 冲突队列 / 库位置）">
-            刷新
-          </button>
-          <button type="button" className="mm-btn primary" onClick={() => goView('write', 'write.html')}>
-            新建记忆
-          </button>
-        </div>
-      </div>
-
-      <div className="tabstrip mm-tabstrip" role="tablist" aria-label="记忆管理标签">
-        {TAB_IDS.map((id) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={tab === id}
-            data-testid={`mm-tab-${id}`}
-            className={`vtab ${tab === id ? 'active' : ''}`}
-            onClick={() => goTab(id)}
-          >
-            {TAB_LABEL[id]}
-            {tabCount(id) ? <span className="vcount">{tabCount(id)}</span> : null}
-          </button>
-        ))}
-      </div>
-
-      {(tab === 'all' || STATUS_TABS.includes(tab)) ? (
-        <div className="mm-filterbar" data-testid="mm-filter">
-          <label className="mm-search">
-            <Glyph name="search" />
-            <input
-              value={filter.search ?? ''}
-              placeholder="搜索内容 / ID / 标签"
-              aria-label="搜索记忆"
-              onChange={(e) => { setFilter((f) => ({ ...f, search: e.target.value })); setPage(1); }}
-            />
-          </label>
-          <select
-            className="mm-in"
-            aria-label="类型筛选"
-            value={filter.type ?? 'all'}
-            onChange={(e) => { setFilter((f) => ({ ...f, type: e.target.value })); setPage(1); }}
-          >
-            <option value="all">全部类型</option>
-            {Object.entries(TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
-          <select
-            className="mm-in"
-            aria-label="状态筛选"
-            value={filter.status ?? 'all'}
-            onChange={(e) => { setFilter((f) => ({ ...f, status: e.target.value })); setPage(1); }}
-          >
-            <option value="all">全部状态</option>
-            {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
-          <select
-            className="mm-in"
-            aria-label="来源筛选"
-            value={filter.source ?? 'all'}
-            onChange={(e) => { setFilter((f) => ({ ...f, source: e.target.value })); setPage(1); }}
-          >
-            <option value="all">全部来源</option>
-            <option value="collected">采集通道</option>
-            <option value="manual">手动写入</option>
-          </select>
-          <span className="mm-spacer" />
-          <span className="mm-filter-count">{paged.total} / {tableSource.length} 条</span>
-          <label className="mm-size">
-            每页
-            <b className="mm-size-auto" data-testid="mm-page-size">{pageSize}</b>
-            条（按可见高度自适应，最少 {MIN_AUTO_PAGE_SIZE}）
-          </label>
-          <button type="button" className="mm-btn" onClick={resetFilter} disabled={!filtersActive}>重置</button>
-        </div>
-      ) : null}
-
-      <div className={`mm-body mm-body-${tab}`}>
-        {(tab === 'all' || tab === 'layers' || STATUS_TABS.includes(tab)) ? (
-          <>
-            {tab === 'layers' ? (
-              <div className="layer-pane mm-layerpane">
-                <div className="mm-layer-head">
-                  <b>分层 L1–L6 策略</b>
-                  <span className="mm-layer-sub">条数 / 占比 / 最近写入 / 到龄来自当前账本快照；半衰期与阈值来自内核 LAYER_SPECS 与参数快照</span>
-                  <span className="mm-spacer" />
-                  <div className="mm-layer-tools">
-                    <button type="button" className="mm-btn" onClick={refreshAll} title="重新读取本页全部数据（列表 / 分层策略 / 冲突队列 / 库位置）"><Glyph name="refresh" />刷新快照</button>
-                    <button type="button" className="mm-btn" onClick={() => goView('params', 'params.html')}>查看参数</button>
-                    <button type="button" className="mm-btn" disabled title="本组只读：批量归档需在生命周期页逐条执行">批量归档</button>
-                    <button type="button" className="mm-btn primary" onClick={() => goView('security', 'security.html')} title="L0 解锁与管理已归安全页（批次57 起 L0 密文页签移除）"><Glyph name="unlock" />L0 与安全</button>
-                  </div>
-                </div>
-                {layerPolicy.phase === 'loading' ? (
-                  <div className="p0-empty">正在读取分层策略…</div>
-                ) : layerPolicy.phase === 'error' ? (
-                  <div className="p0-empty dashed">
-                    <b>分层策略没读到</b>
-                    <div>原因：{layerPolicy.error}</div>
-                    <div className="p0-row-actions"><button type="button" className="mm-btn" onClick={layerPolicy.retry}>重试</button></div>
-                  </div>
-                ) : (
-                  <table className="lay-matrix mm-layer-matrix" data-testid="mm-layer-matrix">
-                    <colgroup>
-                      <col style={{ width: 44 }} />
-                      <col style={{ width: 42 }} />
-                      <col style={{ width: 64 }} />
-                      <col style={{ width: 104 }} />
-                      <col style={{ width: 58 }} />
-                      <col style={{ width: 78 }} />
-                      <col style={{ width: 34 }} />
-                      <col />
-                    </colgroup>
-                    <thead>
-                      <tr className="lay-groups">
-                        <th />
-                        <th colSpan={2}>规模</th>
-                        <th colSpan={2}>策略</th>
-                        <th colSpan={2}>时效</th>
-                        <th className="mm-policy-col">策略键</th>
-                      </tr>
-                      <tr>
-                        <th title="层（悬停看中文名）">层</th>
-                        <th className="num">条数</th>
-                        <th>占比</th>
-                        <th>半衰期</th>
-                        <th>阈值上限</th>
-                        <th>最近写入</th>
-                        <th className="num">到龄</th>
-                        <th className="mm-policy-col">策略键</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {layerStats.map((row) => (
-                        <tr
-                          key={row.id}
-                          className={`${row.count === 0 ? 'zero' : ''} ${selectedLayer === row.id ? 'sel' : ''}`}
-                          onClick={() => { setSelectedLayer((prev) => (prev === row.id ? null : row.id)); setPage(1); }}
-                          title="点击筛选下方表格；再次点击取消"
-                        >
-                          <td title={`${row.id} ${row.name}`}><span className="lay-chip">{row.id}</span></td>
-                          <td className="num">{row.count}</td>
-                          <td className="mm-share-num">{layerTotal > 0 ? `${(row.share * 100).toFixed(1)}%` : '未取数'}</td>
-                          <td>{row.halfLife}</td>
-                          <td>{row.limit}</td>
-                          <td title={row.lastWrite ?? ''}>{fmtWhen(row.lastWrite)}</td>
-                          <td className="num">{row.aged}</td>
-                          <td className="mono mm-policy-key mm-policy-col" title="单一真源：src/core/memagent/layerRules.ts LAYER_SPECS">{row.policyKey}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-                <div className="lay-foot">
-                  <span className="lf-strong">{selectedLayer ? `当前筛选 ${selectedLayer}` : '当前未筛选层'}</span>
-                  <span>到龄 = 温度 archived/dormant 或 ageDays &gt; 半衰期（按行快照计算）</span>
-                  <span className="lf-sp" />
-                  <span>分层记录 {layerTotal} 条；L0 密文不计入此表</span>
-                  {selectedLayer ? <button type="button" className="lay-all" onClick={() => { setSelectedLayer(null); setPage(1); }}>显示全部层</button> : null}
+          <div className="mm-head-actions">
+            <button
+              type="button"
+              className={`mm-l0-badge ${l0.session ? 'on' : ''}`}
+              onClick={() => goView('security', 'security.html')}
+              title={l0.session ? `L0 已解锁（剩余 ${formatRemaining(l0.remainingMs)}）；管理与上锁在安全页` : 'L0 已锁定；解锁与管理在安全页'}
+            >
+              <Glyph name={l0.session ? 'unlock' : 'lock'} />
+              {l0.session ? `L0 已解锁 ${formatRemaining(l0.remainingMs)}` : 'L0 已锁'}
+            </button>
+            <button type="button" className="mm-btn mm-info-btn" onClick={() => setInfoOpen((v) => !v)} aria-expanded={infoOpen}>
+              库信息
+            </button>
+            <button type="button" className="mm-btn" onClick={refreshAll} title="重新读取本页全部数据（列表 / 分层策略 / 冲突队列 / 库位置）">
+              刷新
+            </button>
+            <button type="button" className="mm-btn primary" onClick={() => goView('write', 'write.html')}>
+              ＋ 新建记忆
+            </button>
+            {infoOpen ? (
+              <div className="mm-info-pop" role="dialog" aria-label="记忆库信息" data-testid="mm-info-pop">
+                <div className="mm-info-hd"><b>记忆库信息</b><button type="button" className="mm-icon-btn" aria-label="关闭库信息" onClick={() => setInfoOpen(false)}><Glyph name="x" /></button></div>
+                <dl className="mm-detail-list">
+                  <div><dt>账本位置</dt><dd title={storageText}>{storageText}</dd></div>
+                  <div><dt>会话</dt><dd>{sessionText}</dd></div>
+                  <div><dt>L0</dt><dd>{l0Text}</dd></div>
+                  <div><dt>冲突队列</dt><dd>{conflictText}</dd></div>
+                  <div><dt>快照</dt><dd>{snapshotAt ? fmtWhen(snapshotAt.toISOString(), false) : '尚未读取'}</dd></div>
+                </dl>
+                <div className="mm-info-actions">
+                  <button type="button" className="mm-btn" onClick={() => goView('security', 'security.html')}>L0 与安全</button>
+                  <button type="button" className="mm-btn" onClick={() => { setInfoOpen(false); goTab('attention'); }}>打开待处理</button>
                 </div>
               </div>
             ) : null}
+          </div>
+        </header>
 
+        <div className="tabstrip mm-tabstrip" role="tablist" aria-label="记忆管理标签">
+          {TAB_IDS.map((id) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              data-testid={`mm-tab-${id}`}
+              className={`vtab ${tab === id ? 'active' : ''}`}
+              onClick={() => goTab(id)}
+            >
+              {TAB_LABEL[id]}
+              {tabCount(id) ? <span className="vcount">{tabCount(id)}</span> : null}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'memory' ? (
+          <div className="mm-filterbar mm-toolbar" data-testid="mm-filter">
+            <div className="mm-status-pills" role="group" aria-label="状态筛选">
+              {([
+                ['all', '全部'], ['active', '活跃'], ['dormant', '休眠'], ['archived', '归档'], ['deprecated', '弃用'],
+              ] as const).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  data-testid={`mm-status-${id}`}
+                  className={`mm-pill ${(filter.status ?? 'all') === id ? 'on' : ''}`}
+                  onClick={() => { setFilter((f) => ({ ...f, status: id })); setPage(1); }}
+                >
+                  {label}<b>{memories.phase === 'ok' ? statusCounts[id] : '未取数'}</b>
+                </button>
+              ))}
+            </div>
+            <div className="mm-tools">
+              <label className="mm-search">
+                <Glyph name="search" />
+                <input
+                  value={filter.search ?? ''}
+                  placeholder="搜索内容 / ID / 标签"
+                  aria-label="搜索记忆"
+                  onChange={(e) => { setFilter((f) => ({ ...f, search: e.target.value })); setPage(1); }}
+                />
+              </label>
+              <select
+                className="mm-in"
+                aria-label="类型筛选"
+                value={filter.type ?? 'all'}
+                onChange={(e) => { setFilter((f) => ({ ...f, type: e.target.value })); setPage(1); }}
+              >
+                <option value="all">全部类型</option>
+                {Object.entries(TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+              <select
+                className="mm-in"
+                aria-label="来源筛选"
+                value={filter.source ?? 'all'}
+                onChange={(e) => { setFilter((f) => ({ ...f, source: e.target.value })); setPage(1); }}
+              >
+                <option value="all">全部来源</option>
+                <option value="collected">网页采集 / MCP</option>
+                <option value="manual">手动写入</option>
+              </select>
+              {selectedLayer ? (
+                <button type="button" className="mm-layer-filter" onClick={() => { setSelectedLayer(null); setPage(1); }} title="取消层筛选">
+                  层 {selectedLayer}<span>×</span>
+                </button>
+              ) : null}
+              <button type="button" className="mm-btn" onClick={resetFilter} disabled={!filtersActive}>重置</button>
+            </div>
+          </div>
+        ) : null}
+
+      <div className={`mm-body mm-body-${tab}`}>
+        {tab === 'memory' ? (
+          <div className={`mm-workbench ${selectedRecord ? 'has-detail' : ''}`}>
+            <div className="mm-list-card">
             <div className="mm-table-area" ref={tableAreaRef}>
               {memories.phase === 'loading' ? (
                 <div className="p0-empty">正在读取真实账本…</div>
@@ -927,17 +994,17 @@ export function MemoryManagementPage() {
                     onRowContext={(rec, x, y) => setCtxDetail({ rec, x, y })}
                     onEdit={startDrawerEdit}
                     onDelete={(rec) => void deleteRecord(rec)}
-                    onGotoLayer={(layer) => { goTab('layers'); setSelectedLayer(layer as LayerId); }}
+                    onGotoLayer={(layer) => { setTab('memory'); setSelectedLayer(layer as LayerId); setFilter({ search: '', type: 'all', status: 'all', source: 'all' }); setPage(1); setSelectedId(null); }}
                     onToast={setToast}
                   />
-                  <div className="center-foot p0-tblft">
-                    <span className="cf-strong">{paged.total}</span>
-                    <span>条 · 账本共 {(memories.data ?? []).length} 条</span>
-                    <span>{selectedLayer ? `层 ${selectedLayer}` : '全部层'}</span>
+                  <div className="center-foot p0-tblft mm-table-foot">
+                    <span className="cf-strong">共 {paged.total} 条</span>
+                    <span>· 第 {paged.page}/{Math.max(1, paged.totalPages)} 页</span>
+                    {selectedLayer ? <span className="mm-foot-chip">层 {selectedLayer}</span> : null}
                     <span className="lf-sp" />
-                    <span>{selectedId ? '已选中 1 行' : '未选中行'} · {sessionText} · {canOpenFile ? '桌面端' : '浏览器只读'}</span>
-                    <span>成本来源：账本无逐条金额，按精炼来源如实标注</span>
-                    {/* v5 表底（批次 B）：紧凑数字 pager 窗口（‹ 1 … 4 5 6 … N ›） */}
+                    <span className="mm-foot-dim">
+                      显示 {paged.total === 0 ? 0 : (paged.page - 1) * pageSize + 1}–{Math.min(paged.page * pageSize, paged.total)} · 每页 {pageSize} 条
+                    </span>
                     <div className="p0-pager">
                       <button type="button" disabled={paged.page <= 1} onClick={() => setPage(paged.page - 1)} aria-label="上一页" data-testid="mm-page-prev">‹</button>
                       {pagerWindow(paged.page, paged.totalPages).map((cell, i) =>
@@ -962,8 +1029,202 @@ export function MemoryManagementPage() {
                 </>
               )}
             </div>
-          </>
-        ) : null}
+            </div>
+
+            {selectedRecord ? (
+              <button type="button" className="mm-scrim-detail" aria-label="关闭详情" onClick={() => setSelectedId(null)} />
+            ) : null}
+
+            {selectedRecord ? (() => {
+              const rec = selectedRecord;
+              const st = statusView(rec);
+              const ws = writeSourceView(rec);
+              return (
+                <aside className="mm-inspector" aria-label="记忆详情" data-testid="mm-inspector">
+                  <div className="mm-ins-head">
+                    <span className="mm-type-chip">{TYPE_LABEL[rec.type] ?? rec.type}</span>
+                    <span className="cell-status"><i className={`dot ${st.cls}`} />{st.label}</span>
+                    <span className="mm-spacer" />
+                    <button type="button" className="mm-icon-btn" onClick={() => setSelectedId(null)} aria-label="关闭详情"><Glyph name="x" /></button>
+                  </div>
+                  <div className="mm-ins-badges">
+                    <span className="tag gray">{layerOf(rec)}</span>
+                    {rec.pinned ? <span className="tag blue">置顶</span> : null}
+                    {rec.locked ? <span className="tag red">锁定</span> : null}
+                    {rec.conflict_id ? <span className="tag red">冲突</span> : null}
+                  </div>
+                  <h2 className="mm-ins-title">{shortId(rec.id, 20)}</h2>
+                  {drawerEdit && drawerEdit.id === rec.id ? (
+                    <textarea
+                      className="mm-drawer-edit"
+                      value={drawerEdit.text}
+                      disabled={drawerEdit.busy}
+                      onChange={(e) => setDrawerEdit({ ...drawerEdit, text: e.target.value })}
+                      aria-label="编辑记忆正文"
+                      data-testid="mm-edit-input"
+                    />
+                  ) : (
+                    <div className="mm-ins-content" data-testid="mm-detail-content">{rec.content}</div>
+                  )}
+                  <div className="mm-ins-facts">
+                    <div><span>重要性</span><b>{fmtImportance(rec.importance)}</b><i className="mm-impbar"><i style={{ width: `${Math.round(rec.importance * 100)}%` }} /></i></div>
+                    <div><span>半衰期</span><b>{Number.isFinite(rec.halfLifeDays) ? `${rec.halfLifeDays} 天` : '未记录'}</b></div>
+                    <div><span>访问 / 强化</span><b>{rec.access_count} / {rec.reinforce_count}</b></div>
+                    <div><span>写入来源</span><b>{ws.label}</b></div>
+                  </div>
+                  <dl className="mm-detail-list mm-ins-meta">
+                    <div><dt>ID</dt><dd className="mono">{rec.id}</dd></div>
+                    <div><dt>层级</dt><dd>{layerOf(rec)}</dd></div>
+                    <div><dt>温度</dt><dd>{rec.decay_class ?? '未记录'}</dd></div>
+                    <div><dt>置信度</dt><dd>{rec.confidence.toFixed(2)}</dd></div>
+                    <div><dt>版本</dt><dd>{rec.version ?? '未记录'}</dd></div>
+                    <div><dt>同步</dt><dd>{syncView(rec).label}</dd></div>
+                    <div><dt>创建</dt><dd>{fmtWhen(rec.created_at)}</dd></div>
+                    <div><dt>最近更新</dt><dd>{fmtWhen(rec.updated_at)}</dd></div>
+                    <div><dt>冲突 ID</dt><dd className="mono">{rec.conflict_id ?? '无记录'}</dd></div>
+                    <div><dt>合并谱系</dt><dd className="mono">{rec.merged_from?.join(' , ') ?? rec.merged_into ?? '无记录'}</dd></div>
+                  </dl>
+                  <div className="mm-drawer-actions mm-ins-actions">
+                    {drawerEdit && drawerEdit.id === rec.id ? (
+                      <>
+                        <button type="button" className="mm-btn primary" disabled={drawerEdit.busy} onClick={() => void saveDrawerEdit()} data-testid="mm-edit-save">
+                          {drawerEdit.busy ? '保存中…' : '保存'}
+                        </button>
+                        <button type="button" className="mm-btn" disabled={drawerEdit.busy} onClick={() => setDrawerEdit(null)}>取消</button>
+                      </>
+                    ) : (
+                      <>
+                        <button type="button" className="mm-btn primary" disabled={rec.locked} title={rec.locked ? 'locked：内核拒绝改写' : '编辑正文并写回原条目'} onClick={() => startDrawerEdit(rec)} data-testid="mm-edit-btn">
+                          编辑
+                        </button>
+                        <button type="button" className="mm-btn" disabled={!canOpenFile} title={canOpenFile ? '在系统中打开记忆文件' : '浏览器模式无法打开记忆文件'} onClick={() => void openFile(rec)}>
+                          <Glyph name="open" />打开记忆文件
+                        </button>
+                        <button type="button" className="mm-btn" onClick={() => setSelectedId(null)}>关闭</button>
+                      </>
+                    )}
+                  </div>
+                </aside>
+              );
+            })() : null}
+          </div>
+        ) : tab === 'attention' ? (
+          <section className="mm-panel mm-attention" data-testid="mm-attention">
+            <div className="mm-panel-head">
+              <h2>待处理</h2>
+              <span className="mm-panel-count">{attentionAll.length} 项 · {attentionCounts.categories} 类</span>
+              <span className="mm-spacer" />
+              <button type="button" className="mm-link" onClick={() => goView('dispute', 'dispute.html')}>打开冲突裁决 →</button>
+              <button type="button" className="mm-link" onClick={() => goView('lifecycle', 'lifecycle.html')}>去生命周期 →</button>
+            </div>
+            <div className="mm-stat-grid">
+              {([
+                { key: '冲突', label: '冲突', n: attentionCounts.conflict, sub: '待裁决', tone: 'bad', cta: '去裁决 →', go: () => goView('dispute', 'dispute.html') },
+                { key: '待上行', label: '待上行', n: attentionCounts.pending, sub: '尚未回传', tone: 'warn', cta: '查看 →' },
+                { key: '锁定', label: '已锁定', n: attentionCounts.locked, sub: '仅可解锁', tone: '', cta: '查看 →' },
+                { key: '到龄', label: '到龄', n: attentionCounts.aged, sub: '超过半衰期', tone: 'warn', cta: '去生命周期 →', go: () => goView('lifecycle', 'lifecycle.html') },
+              ] as const).map((d) => (
+                <div
+                  key={d.key}
+                  role="button"
+                  tabIndex={0}
+                  data-testid={`mm-attention-stat-${d.key}`}
+                  className={`mm-stat ${d.tone} ${attentionFilter === d.key ? 'on' : ''}`}
+                  onClick={() => setAttentionFilter((prev) => (prev === d.key ? 'all' : d.key))}
+                  onKeyDown={(e) => { if (e.key === 'Enter') setAttentionFilter((prev) => (prev === d.key ? 'all' : d.key)); }}
+                >
+                  <span className="st-top"><span>{d.label}</span><b>{d.n === null ? '未取数' : d.n}</b></span>
+                  <span className="st-sub">{d.sub}</span>
+                  {'go' in d && d.go ? (
+                    <button type="button" className="st-link" onClick={(e) => { e.stopPropagation(); d.go?.(); }}>{d.cta}</button>
+                  ) : <span className="st-link">{d.cta}</span>}
+                </div>
+              ))}
+            </div>
+            <div className="mm-panel-card mm-queue-card">
+              <div className="mm-panel-card-hd">
+                <h3>处理队列</h3>
+                <span className="mm-panel-count">{attentionRows.length}</span>
+                <span className="mm-spacer" />
+                <span className="mm-queue-filter">{attentionFilter === 'all' ? '全部' : `仅看 ${attentionFilter}`}</span>
+                {attentionFilter !== 'all' ? <button type="button" className="mm-link" onClick={() => setAttentionFilter('all')}>清除</button> : null}
+              </div>
+              {memories.phase === 'loading' ? (
+                <div className="p0-empty">正在读取真实账本…</div>
+              ) : memories.phase === 'error' ? (
+                <div className="p0-empty dashed"><b>账本没读到</b><div>原因：{memories.error}</div><div className="p0-row-actions"><button type="button" className="mm-btn" onClick={memories.retry}>重试</button></div></div>
+              ) : attentionRows.length === 0 ? (
+                <div className="p0-empty" data-testid="mm-attention-empty"><b>没有待处理项</b><div>当前账本没有冲突、待上行、锁定或到龄记录。</div></div>
+              ) : (
+                <div className="mm-queue-wrap">
+                  <table className="mm-queue" data-testid="mm-attention-table">
+                    <colgroup><col /><col style={{ width: 172 }} /><col style={{ width: 54 }} /><col style={{ width: 96 }} /><col style={{ width: 62 }} /></colgroup>
+                    <thead><tr><th>记忆</th><th>原因</th><th>层</th><th>更新</th><th /></tr></thead>
+                    <tbody>
+                      {attentionRows.map(({ rec, reasons }) => (
+                        <tr key={rec.id} onClick={() => openRecord(rec)}>
+                          <td><div className="mm-q-content"><span className="mm-type-chip">{TYPE_LABEL[rec.type] ?? rec.type}</span><span className="trunc">{rec.content}</span></div></td>
+                          <td>{reasons.map((r) => <span key={r} className={`mm-reason ${r === '冲突' ? 'bad' : r === '锁定' ? 'lock' : 'warn'}`}>{r}</span>)}</td>
+                          <td><span className="tag gray">{layerOf(rec)}</span></td>
+                          <td>{fmtWhen(rec.updated_at)}</td>
+                          <td><button type="button" className="mm-link" onClick={(e) => { e.stopPropagation(); openRecord(rec); }}>查看</button></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <div className="mm-panel-foot">
+                <span>{attentionRows.length} 项</span>
+                <span className="lf-sp" />
+                <span>冲突在冲突裁决页处理；到龄与归档在生命周期页处理</span>
+              </div>
+            </div>
+          </section>
+        ) : (
+          <section className="mm-panel mm-layers" data-testid="mm-layers">
+            <div className="mm-panel-head">
+              <h2>分层策略</h2>
+              <span className="mm-panel-count">{layerStats.length} 层 · {layerTotal} 条</span>
+              <span className="mm-spacer" />
+              <button type="button" className="mm-link" onClick={refreshAll}>刷新快照</button>
+              <button type="button" className="mm-link" onClick={() => goView('params', 'params.html')}>查看参数 →</button>
+            </div>
+            {layerPolicy.phase === 'loading' ? (
+              <div className="p0-empty">正在读取分层策略…</div>
+            ) : layerPolicy.phase === 'error' ? (
+              <div className="p0-empty dashed"><b>分层策略没读到</b><div>原因：{layerPolicy.error}</div><div className="p0-row-actions"><button type="button" className="mm-btn" onClick={layerPolicy.retry}>重试</button></div></div>
+            ) : (
+              <div className="mm-layer-cards" data-testid="mm-layer-cards">
+                {layerStats.map((row) => (
+                  <button
+                    key={row.id}
+                    type="button"
+                    className={`mm-layer-card ${row.count === 0 ? 'zero' : ''}`}
+                    data-testid={`layer-card-${row.id}`}
+                    onClick={() => { setTab('memory'); setSelectedLayer(row.id); setFilter({ search: '', type: 'all', status: 'all', source: 'all' }); setPage(1); setSelectedId(null); }}
+                    title={`${row.id} ${row.name}：点击查看该层记忆`}
+                  >
+                    <span className="lc-top"><span className="layer-badge">{row.id}</span><span className="lc-name">{row.name}</span><span className="lc-go">→</span></span>
+                    <span className="lc-big">{row.count}<small>条</small></span>
+                    <span className="lc-bar"><i style={{ width: `${Math.round(row.share * 100)}%` }} /></span>
+                    <span className="lc-meta">
+                      <span>占比 <b>{layerTotal > 0 ? `${(row.share * 100).toFixed(1)}%` : '未取数'}</b></span>
+                      <span>半衰期 <b>{row.halfLife.replace('（全局覆盖）', '').replace('（按类别）', '')}</b></span>
+                      <span>上限 <b>{row.limit}</b></span>
+                    </span>
+                    <span className="lc-foot"><span>最近写入 {fmtWhen(row.lastWrite)}</span><span className={row.aged ? 'aged' : 'aged zero'}>到龄 {row.aged}</span></span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="mm-panel-foot">
+              <span>分层记录 {layerTotal} 条；L0 密文不计入此表</span>
+              <span className="lf-sp" />
+              <span>到龄 = 温度 archived/dormant 或 ageDays &gt; 半衰期（按行快照计算）</span>
+            </div>
+          </section>
+        )}
       </div>
 
       {/* 批次57：常驻右键详情菜单（点外部/滚动不关闭；Esc 或 × 关闭；右键另一行切换内容） */}
@@ -1043,46 +1304,8 @@ export function MemoryManagementPage() {
         );
       })() : null}
 
-      {selectedRecord ? (
-        <aside className="mm-drawer" aria-label="记忆详情">
-          <div className="mm-drawer-head">
-            <b>记忆详情</b>
-            <span className="mm-spacer" />
-            <button type="button" className="mm-icon-btn" onClick={() => setSelectedId(null)} aria-label="关闭详情"><Glyph name="x" /></button>
-          </div>
-          <div className="mm-drawer-sub">
-            <span className={`tag gray`}>{TYPE_LABEL[selectedRecord.type] ?? selectedRecord.type}</span>
-            <span className="tag blue">{layerOf(selectedRecord)}</span>
-            <span>{statusView(selectedRecord).label}</span>
-            {selectedRecord.locked ? <span className="tag red">locked</span> : null}
-          </div>
-          <dl className="mm-detail-list">
-            <div><dt>ID</dt><dd className="mono">{selectedRecord.id}</dd></div>
-            <div><dt>层级</dt><dd>{layerOf(selectedRecord)}</dd></div>
-            <div><dt>温度</dt><dd>{selectedRecord.decay_class ?? '未记录'}</dd></div>
-            <div><dt>重要度</dt><dd>{fmtImportance(selectedRecord.importance)}</dd></div>
-            <div><dt>置信度</dt><dd>{selectedRecord.confidence.toFixed(2)}</dd></div>
-            <div><dt>访问 / 强化</dt><dd>{selectedRecord.access_count} / {selectedRecord.reinforce_count}</dd></div>
-            <div><dt>创建</dt><dd>{fmtWhen(selectedRecord.created_at)}</dd></div>
-            <div><dt>最近更新</dt><dd>{fmtWhen(selectedRecord.updated_at)}</dd></div>
-            <div><dt>半衰期</dt><dd>{selectedRecord.halfLifeDays} 天</dd></div>
-            <div><dt>来源</dt><dd>{selectedRecord.source_agent ?? '手动写入'}</dd></div>
-            <div><dt>版本</dt><dd>{selectedRecord.version ?? '未记录'}</dd></div>
-            <div><dt>同步</dt><dd>{syncView(selectedRecord).label}</dd></div>
-            <div><dt>冲突 ID</dt><dd className="mono">{selectedRecord.conflict_id ?? '无记录'}</dd></div>
-            <div><dt>合并谱系</dt><dd className="mono">{selectedRecord.merged_from?.join(' , ') ?? selectedRecord.merged_into ?? '无记录'}</dd></div>
-          </dl>
-          <div className="mm-drawer-content">{selectedRecord.content}</div>
-          <div className="mm-drawer-actions">
-            <button type="button" className="mm-btn" disabled={!canOpenFile} title={canOpenFile ? '在系统中打开记忆文件' : '浏览器模式无法打开记忆文件'} onClick={() => void openFile(selectedRecord)}>
-              <Glyph name="open" />打开记忆文件
-            </button>
-            <button type="button" className="mm-btn" onClick={() => setSelectedId(null)}>关闭</button>
-          </div>
-        </aside>
-      ) : null}
-
       {toast ? <div className="mm-toast" role="status">{toast}</div> : null}
+      </div>
     </div>
   );
 }

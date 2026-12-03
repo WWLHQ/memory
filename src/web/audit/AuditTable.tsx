@@ -11,7 +11,7 @@ import '../shared/tableResize.css';
 /** 9 列默认宽度（px）；固化键 auditColWidths */
 const AUDIT_COL_DEFAULTS = [80, 70, 118, 58, 50, 76, 60, 46, 76] as const;
 const AUDIT_COL_KEY = 'auditColWidths';
-const AUDIT_COL_LABELS = ['时间', '事件', 'request_id', '对象', '结果', '会话主体', '来源', '耗时', '备注'];
+const AUDIT_COL_LABELS = ['时间', '事件', '请求 ID', '对象', '结果', '会话主体', '来源', '耗时', '备注'];
 
 export interface AuditTableProps {
   /** 当前页要渲染的审计行（分页在父组件完成） */
@@ -34,12 +34,11 @@ export function AuditTable({ entries, activeRequestId, onToggleChain, indexOffse
   const { widths, startResize, reset, isDefault } = useColWidths(AUDIT_COL_KEY, AUDIT_COL_DEFAULTS);
   return (
     <div>
-      <div className="col-hint">
-        <span>拖表头右侧把手调列宽，调整后自动固化（刷新、重新登录都保持）。</span>
-        {!isDefault && (
+      {!isDefault && (
+        <div className="col-hint">
           <button type="button" className="btn" data-testid="audit-col-reset" onClick={reset}>恢复默认列宽</button>
-        )}
-      </div>
+        </div>
+      )}
       <div className="tbl-scroll">
         <table className="atable col-fixed p0-table" data-testid="audit-table">
           <thead>
@@ -82,7 +81,7 @@ export function AuditTable({ entries, activeRequestId, onToggleChain, indexOffse
                       <span
                         className={`rid mono${activeRequestId === e.request_id ? ' active' : ''}`}
                         data-testid={`rid-${e.request_id}-${i}`}
-                        title="展开该 request_id 的链路视图"
+                        title="展开该请求的链路视图"
                         onClick={() => onToggleChain(e.request_id)}
                       >
                         {e.request_id}
@@ -104,7 +103,7 @@ export function AuditTable({ entries, activeRequestId, onToggleChain, indexOffse
                       <a
                         href={retrievalContextHref(e.request_id)}
                         data-testid={`jump-${e.request_id}-${i}`}
-                        title="跳检索页查看该 request_id 的真实审计链路上下文"
+                        title="跳检索页查看该请求的真实审计链路上下文"
                         style={{ marginLeft: 6 }}
                       >↗</a>
                     </td>

@@ -8,7 +8,10 @@ import { join } from 'node:path';
 import {
   DAEMON_DIR_NAME, drainCollectPending, PENDING_DIR_NAME, runDaemonRound,
 } from '../collectDaemon.ts';
+import { createPendingCodec } from '../pendingCrypto.ts';
 import type { CollectedItem } from '../sessionCollector.ts';
+
+const codec = createPendingCodec(Buffer.alloc(32, 9));
 
 let root: string;
 
@@ -33,15 +36,17 @@ describe('批次44-A daemon 一轮采集（runDaemonRound）', () => {
     mkdirSync(logDir, { recursive: true });
     writeLog(logDir, [userLine('daemon scan hello'), userLine('daemon scan second')]);
     const stateDir = join(root, DAEMON_DIR_NAME);
-    const opts = { stateDir, scan: { sources: [makeSource(logDir)] } };
+    const opts = { stateDir, scan: { sources: [makeSource(logDir)] }, codec };
 
     const r1 = await runDaemonRound(opts);
     expect(r1.scanned).toBe(2);
     expect(r1.newItems).toBe(2);
     expect(r1.pendingFile).toBeTruthy();
     expect(r1.cursorAdvanced).toBe(true);
-    // 分片内容 = 原始条目（content/hash 完整，交接可写）
-    const shard = JSON.parse((r1.pendingFile ? await import('node:fs/promises').then((m) => m.readFile(r1.pendingFile!, 'utf8')) : '')!) as { items: CollectedItem[] };
+    // 分片内容 = 密文（不含原文），解密后条目完整（content/hash 可交接）
+    const rawShard = (r1.pendingFile ? await import('node:fs/promises').then((m) => m.readFile(r1.pendingFile!, 'utf8')) : '')!;
+    expect(rawShard).not.toContain('daemon scan hello');
+    const shard = JSON.parse(await codec.open((JSON.parse(rawShard) as { payload: string }).payload)) as { items: CollectedItem[] };
     expect(shard.items.map((i) => i.content)).toContain('daemon scan hello');
     // 状态文件已落盘
     expect(existsSync(join(stateDir, 'state.json'))).toBe(true);
@@ -58,7 +63,7 @@ describe('批次44-A daemon 一轮采集（runDaemonRound）', () => {
     mkdirSync(logDir, { recursive: true });
     writeLog(logDir, [userLine('first round only')]);
     const stateDir = join(root, DAEMON_DIR_NAME);
-    const opts = { stateDir, scan: { sources: [makeSource(logDir)] } };
+    const opts = { stateDir, scan: { sources: [makeSource(logDir)] }, codec };
     const r1 = await runDaemonRound(opts);
     const firstFile = r1.pendingFile!;
     const firstContent = await import('node:fs/promises').then((m) => m.readFile(firstFile, 'utf8'));
@@ -71,6 +76,32 @@ describe('批次44-A daemon 一轮采集（runDaemonRound）', () => {
     const firstContentAfter = await import('node:fs/promises').then((m) => m.readFile(firstFile, 'utf8'));
     expect(firstContentAfter).toBe(firstContent);
     expect(readdirSync(join(stateDir, PENDING_DIR_NAME))).toHaveLength(2);
+  });
+
+  it('无加密器且有新消息 → 拒绝写分片（绝不回退明文）', async () => {
+    const logDir = join(root, 'logs');
+    mkdirSync(logDir, { recursive: true });
+    writeLog(logDir, [userLine('must not be plaintext')]);
+    const stateDir = join(root, DAEMON_DIR_NAME);
+    await expect(runDaemonRound({ stateDir, scan: { sources: [makeSource(logDir)] } }))
+      .rejects.toMatchObject({ code: 'E_PENDING_NO_CODEC' });
+    expect(existsSync(join(stateDir, PENDING_DIR_NAME))).toBe(false);
+  });
+
+  it('密文分片：注入 codec 可交接；缺失 codec 时保留并记错（绝不按明文猜）', async () => {
+    const pendingDir = join(root, PENDING_DIR_NAME);
+    mkdirSync(pendingDir, { recursive: true });
+    const payload = await codec.seal(JSON.stringify({ ts: 1, items: [{ key: 'k', agent: 'a', role: 'user', content: 'sealed row', hash: 'h', seq: 1 }] }));
+    writeFileSync(join(pendingDir, 'sealed.json'), JSON.stringify({ schema: 'memagent.collect-pending.v1', payload }), 'utf8');
+    const missing = await drainCollectPending({ pendingDir, write: async () => undefined });
+    expect(missing.failedFiles).toContain('sealed.json');
+    expect(existsSync(join(pendingDir, 'sealed.json'))).toBe(true);
+
+    const written: string[] = [];
+    const ok = await drainCollectPending({ pendingDir, codec, write: async (it) => { written.push(it.content); } });
+    expect(ok.written).toBe(1);
+    expect(written).toEqual(['sealed row']);
+    expect(existsSync(join(pendingDir, 'sealed.json'))).toBe(false);
   });
 });
 

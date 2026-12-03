@@ -55,69 +55,68 @@ test.describe('记忆管理页', () => {
     expect(errors).toEqual([]);
   });
 
-  test('页面结构：六页签（批次57 精简版）+ 筛选条可用 + 切页签不报错', async ({ page }) => {
+  test('页面结构：三页签（记忆 / 待处理 / 分层）+ 筛选条可用 + 切页签不报错', async ({ page }) => {
     const errors = collectErrors(page);
     await page.goto(APP);
     await expect(page.locator('.mm-tabstrip')).toHaveAttribute('aria-label', '记忆管理标签');
-    for (const id of ['all', 'active', 'dormant', 'archived', 'deprecated', 'layers']) {
+    for (const id of ['memory', 'attention', 'layers']) {
       await expect(page.locator(`[data-testid="mm-tab-${id}"]`)).toBeVisible();
     }
-    // 批次57：冲突/待重放/L0密文/个人记忆 页签已删除（裁决在 dispute.html、L0 在 security.html、个人记忆在 personal.html）
-    for (const id of ['personal', 'conflict', 'review', 'l0']) {
+    // 旧状态页签与冲突/待重放/L0/个人页签已取消（裁决在 dispute.html、L0 在 security.html、个人记忆在 personal.html）
+    for (const id of ['all', 'active', 'dormant', 'archived', 'deprecated', 'personal', 'conflict', 'review', 'l0']) {
       await expect(page.locator(`[data-testid="mm-tab-${id}"]`)).toHaveCount(0);
     }
-    // 默认「全部记忆」页签带筛选条
+    // 默认「记忆」页签带状态胶囊与筛选条
     await expect(page.locator('[data-testid="mm-filter"]')).toBeVisible();
     await expect(page.getByLabel('搜索记忆')).toBeVisible();
+    for (const id of ['all', 'active', 'dormant', 'archived', 'deprecated']) {
+      await expect(page.locator(`[data-testid="mm-status-${id}"]`)).toBeVisible();
+    }
 
-    // 切到「分层 L1–L6」应渲染分层矩阵（真实层策略），再切回全部
+    // 切到「分层 L1–L6」应渲染真实分层卡片，再切回记忆
     await page.locator('[data-testid="mm-tab-layers"]').click();
-    await expect(page.locator('[data-testid="mm-layer-matrix"]')).toBeVisible();
-    await page.locator('[data-testid="mm-tab-all"]').click();
+    await expect(page.locator('[data-testid="mm-layer-cards"]')).toBeVisible();
+    await expect(page.locator('[data-testid="layer-card-L1"]')).toBeVisible();
+    await page.locator('[data-testid="mm-tab-attention"]').click();
+    await expect(page.locator('[data-testid="mm-attention"]')).toBeVisible();
+    await page.locator('[data-testid="mm-tab-memory"]').click();
     await expect(page.locator('[data-testid="mm-empty-ledger"]')).toBeVisible();
     expect(errors).toEqual([]);
   });
 
-  test('几何：标题与真实读数按字体下边基线对齐，标题区留白压缩', async ({ page }) => {
+  test('几何：19px 标题 / 1180 内容宽 / 页头动作右对齐，无横向溢出', async ({ page }) => {
     await page.goto(APP);
     const m = await page.evaluate(() => {
-      const h1 = document.querySelector('[data-testid="mm-head"] .p0-ph-title h1') as HTMLElement | null;
+      const h1 = document.querySelector('[data-testid="mm-head"] .mm-title-row h1') as HTMLElement | null;
       const t = document.querySelector('[data-testid="mm-truthline"]') as HTMLElement | null;
       const head = document.querySelector('[data-testid="mm-head"]') as HTMLElement | null;
-      const btn = document.querySelector('[data-testid="mm-head"] .p0-ph-actions button') as HTMLElement | null;
-      if (!h1 || !t || !head || !btn) return null;
+      const actions = document.querySelector('[data-testid="mm-head"] .mm-head-actions') as HTMLElement | null;
+      const pageEl = document.querySelector('.mm-library-app .mm-page') as HTMLElement | null;
+      if (!h1 || !t || !head || !actions || !pageEl) return null;
       const a = h1.getBoundingClientRect();
       const b = t.getBoundingClientRect();
-      const c = btn.getBoundingClientRect();
+      const c = actions.getBoundingClientRect();
+      const p = pageEl.getBoundingClientRect();
       const cs = getComputedStyle(head);
-      const titleCs = getComputedStyle(h1.parentElement as HTMLElement);
+      const h1cs = getComputedStyle(h1);
+      const pageCs = getComputedStyle(pageEl);
       return {
-        bottomDelta: Math.abs(a.bottom - b.bottom),
-        btnBottomDelta: Math.abs(a.bottom - c.bottom),
-        sameLine: Math.abs(a.top - b.top) <= 8,
-        titleTop: a.top,
-        headTop: head.getBoundingClientRect().top,
-        marginBottom: parseFloat(cs.marginBottom),
-        alignItems: titleCs.alignItems,
-        headAlign: cs.alignItems,
-        gap: parseFloat(titleCs.rowGap || '0'),
+        fontSize: parseFloat(h1cs.fontSize),
+        titleToTruth: b.top - a.bottom,
+        headMarginBottom: parseFloat(cs.marginBottom),
+        pageWidth: p.width,
+        actionsRightGap: Math.abs((p.right - parseFloat(pageCs.paddingRight)) - c.right),
+        overflowX: pageEl.scrollWidth - pageEl.clientWidth,
+        headerHeight: head.getBoundingClientRect().height,
       };
     });
     expect(m).not.toBeNull();
-    expect(m!.alignItems).toBe('baseline');
-    // 2026-11-22：标题底边与右侧按钮底边对齐（同一底边）
-    expect(m!.headAlign).toBe('flex-end');
-    expect(m!.btnBottomDelta).toBeLessThanOrEqual(3);
-    if (m!.sameLine) {
-      // 同一视觉行：标题与小字字体下边（基线）差 ≤ 4px
-      expect(m!.bottomDelta).toBeLessThanOrEqual(4);
-    } else {
-      // 窄宽度换行时：行距压到 ≤ 4px，不留大段空白
-      expect(m!.gap).toBeLessThanOrEqual(4);
-    }
-    // 页头下边距收敛（原来 12px）
-    expect(m!.marginBottom).toBeLessThanOrEqual(6);
-    // 标题紧贴页头顶部，不留大段上留白
-    expect(m!.titleTop - m!.headTop).toBeLessThanOrEqual(8);
+    expect(m!.fontSize).toBeCloseTo(19, 0);
+    expect(m!.pageWidth).toBeLessThanOrEqual(1180);
+    expect(m!.titleToTruth).toBeGreaterThanOrEqual(0);
+    expect(m!.titleToTruth).toBeLessThanOrEqual(10);
+    expect(m!.headMarginBottom).toBeLessThanOrEqual(14);
+    expect(m!.actionsRightGap).toBeLessThanOrEqual(2);
+    expect(m!.overflowX).toBeLessThanOrEqual(1);
   });
 });

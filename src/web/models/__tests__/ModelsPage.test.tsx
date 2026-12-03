@@ -1,4 +1,4 @@
-// Phase C3 页面级验收：配置回填 / 模拟 dry-run 不写账本 / 保存真落盘并重建
+﻿// Phase C3 页面级验收：配置回填 / 模拟 dry-run 不写账本 / 保存真落盘并重建
 import { beforeEach, describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ModelsPage } from '../ModelsPage.tsx';
@@ -49,12 +49,12 @@ describe('ModelsPage（Phase C3 接真）', () => {
     render(<ModelsPage />);
     openTab(2);
     fireEvent.click(screen.getByTestId('proxy-simulate'));
-    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('dry-run（未写账本）'));
+    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('试算（未写账本）'));
     expect(await getKernelStorage().queryAudit({})).toHaveLength(0);
     expect(screen.queryByTestId('audit-entry-0')).toBeNull();
     // 重复模拟仍不产生任何审计（无网关快照 → dry-run 回退本地，同样不写账本）
     fireEvent.click(screen.getByTestId('proxy-simulate'));
-    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('dry-run（未写账本）'));
+    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('试算（未写账本）'));
     expect(await getKernelStorage().queryAudit({})).toHaveLength(0);
   });
 
@@ -76,7 +76,7 @@ describe('ModelsPage（Phase C3 接真）', () => {
 
     const audits = await getKernelStorage().queryAudit({ action: 'param_save' });
     expect(audits).toHaveLength(1);
-    await waitFor(() => expect(screen.getByTestId('audit-entry-0')).toHaveTextContent('model_config'));
+    await waitFor(() => expect(screen.getByTestId('audit-entry-0')).toHaveTextContent('模型配置'));
   });
 
   it('跟随壳层深色主题：挂载即设置 html[data-theme="dark"]', () => {
@@ -91,17 +91,21 @@ describe('ModelsPage（Phase C3 接真）', () => {
     }
   });
 
-  it('新增：顶部模型摘要读数条 + 四个场景分组（无网关如实标注未配置）', async () => {
+  it('设计稿骨架：页头 + 四格摘要 + 引擎/计费/反代三页签（无网关如实标注未配置）', async () => {
     render(<ModelsPage />);
-    await waitFor(() => expect(screen.getByTestId('models-readout')).toBeInTheDocument());
-    const readout = screen.getByTestId('models-readout');
-    expect(readout).toHaveTextContent('向量模型');
-    expect(readout).toHaveTextContent('384 维');
-    expect(readout).toHaveTextContent('未配置');
-    for (const id of ['route', 'billing', 'refine', 'conn']) {
-      expect(screen.getByTestId(`models-group-${id}`)).toBeInTheDocument();
-    }
-    expect(screen.getByTestId('models-group-refine')).toHaveTextContent('已迁入');
+    expect(screen.getByTestId('models-head')).toBeInTheDocument();
+    const summary = screen.getByTestId('models-summary');
+    expect(summary).toHaveTextContent('网关');
+    expect(summary).toHaveTextContent('主引擎');
+    expect(summary).toHaveTextContent('向量');
+    expect(summary).toHaveTextContent('余额视图');
+    expect(summary).toHaveTextContent('未配置');
+    expect(screen.getByTestId('mtab-0')).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByTestId('mtab-1'));
+    expect(screen.getByTestId('mtab-1')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('models-sec-billing')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('mtab-2'));
+    expect(screen.getByTestId('models-sec-proxy')).toBeInTheDocument();
   });
 });
 
@@ -124,10 +128,10 @@ describe('ModelsPage 三态与列隐藏（阶段3-C）', () => {
     await waitFor(() => expect(screen.getByTestId('proxy-rows')).toBeInTheDocument());
     expect(screen.queryByTestId('proxy-empty-state')).toBeNull();
     // 真实引擎 + 模型名（来自快照，非硬编码）
-    expect(screen.getByText('Local Ollama')).toBeInTheDocument();
-    expect(screen.getByText('Cloud DeepSeek')).toBeInTheDocument();
-    expect(screen.getByText('local-llama')).toBeInTheDocument();
-    expect(screen.getByText('deepseek-chat')).toBeInTheDocument();
+    expect(screen.getAllByText('Local Ollama').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Cloud DeepSeek').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('local-llama').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('deepseek-chat').length).toBeGreaterThan(0);
     // 列隐藏判据：单价/声明额度表头不存在
     expect(screen.queryByText('单价(¥/千次)')).toBeNull();
     expect(screen.queryByText('声明额度')).toBeNull();

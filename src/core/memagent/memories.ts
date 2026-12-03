@@ -548,6 +548,8 @@ export async function coreWrite(input: WriteInput, ctx: WriteCtx): Promise<Write
 
   await storage.appendAudit({
     ...auditRef, project_id: input.project_id, user_id: input.user_id, ts: now,
+    enterprise_id: account.enterprise_id,
+    team_id: account.team_id,
     detail: {
       dedup: graft ? 'grafted' : 'new',
       category: input.category,
@@ -572,6 +574,8 @@ export async function coreWrite(input: WriteInput, ctx: WriteCtx): Promise<Write
   if (graft) {
     await storage.appendAudit({
       request_id, action: 'graft', ts: now, project_id: input.project_id, user_id: input.user_id,
+      enterprise_id: account.enterprise_id,
+      team_id: account.team_id,
       detail: {
         new_id: mem.mem_id, target_id: graft.target.mem_id, layer: graft.layer,
         score: round3(graft.score), threshold: graft.threshold,

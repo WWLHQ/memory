@@ -14,6 +14,8 @@ export interface MirrorAuditEntry {
   source: string;                 // 来源页：memory/lifecycle/dispute/audit/write/feedback/params/security
   action: string;                 // 端动作枚举（memory_forget / lifecycle_change / dispute / audit_query…）
   request_id?: string;
+  /** 写入该条目的登录用户；历史无签名段可缺省（管理员可见，成员查询按此归属过滤） */
+  user_id?: string;
   payload?: unknown;
   ts: number;
   // ---- 批次48 A8 链式签名（历史条目可能没有这三个字段，按“未签名旧段”如实报告）----
@@ -75,7 +77,7 @@ export function loadOrCreateMirrorKey(dataDir: string): Buffer {
 }
 
 /** 参与哈希的字段投影：必须与签名时完全一致，且不能把 hash/sig 自身算进去 */
-type Hashable = Pick<MirrorAuditEntry, 'seq' | 'source' | 'action' | 'request_id' | 'payload' | 'ts' | 'prev_hash'>;
+type Hashable = Pick<MirrorAuditEntry, 'seq' | 'source' | 'action' | 'request_id' | 'user_id' | 'payload' | 'ts' | 'prev_hash'>;
 
 function projection(e: Hashable): Hashable {
   return {
@@ -83,6 +85,7 @@ function projection(e: Hashable): Hashable {
     source: e.source,
     action: e.action,
     ...(e.request_id !== undefined ? { request_id: e.request_id } : {}),
+    ...(e.user_id !== undefined ? { user_id: e.user_id } : {}),
     payload: e.payload ?? null,
     ts: e.ts,
     prev_hash: e.prev_hash,
@@ -104,6 +107,7 @@ export function sealMirrorEntry(entry: MirrorAuditEntry, prevHash: string, key: 
     source: entry.source,
     action: entry.action,
     request_id: entry.request_id,
+    user_id: entry.user_id,
     payload: entry.payload,
     ts: entry.ts,
     prev_hash: prevHash,
@@ -116,8 +120,8 @@ export function sealMirrorEntry(entry: MirrorAuditEntry, prevHash: string, key: 
  * 校验整条链：旧的无签名字段只能在链首成段；一旦出现签名条目，其后不允许再混入未签名条目。
  * 任何一条被改写（内容/hash/签名/prev 衔接）都会在 broken_at_seq 点名。
  */
-export function verifyMirrorChain(entries: readonly MirrorAuditEntry[], key: Buffer): MirrorIntegrity {
-  let prev = GENESIS_HASH;
+export function verifyMirrorChain(entries: readonly MirrorAuditEntry[], key: Buffer, baseHash: string = GENESIS_HASH): MirrorIntegrity {
+  let prev = baseHash;
   let sealed = 0;
   let legacy = 0;
   let started = false;
@@ -154,9 +158,9 @@ export function verifyMirrorChain(entries: readonly MirrorAuditEntry[], key: Buf
  * 返回 resealed = 原本无签名的条目数（用于如实汇报"补签了几条"）。
  */
 export function resealLegacyEntries(
-  entries: readonly MirrorAuditEntry[], key: Buffer,
+  entries: readonly MirrorAuditEntry[], key: Buffer, baseHash: string = GENESIS_HASH,
 ): { entries: MirrorAuditEntry[]; resealed: number } {
-  let prev = GENESIS_HASH;
+  let prev = baseHash;
   let resealed = 0;
   const out: MirrorAuditEntry[] = entries.map((e) => {
     const wasUnsigned = !e.hash || !e.sig || !e.prev_hash;
@@ -167,6 +171,15 @@ export function resealLegacyEntries(
     return { ...e, prev_hash: prevHash, hash, sig: sign(key, hash) };
   });
   return { entries: out, resealed };
+}
+
+/** 截断最旧条目后，计算保留下一条应衔接的 prev 锚点（未签名旧段不参与推进）。 */
+export function chainAnchorAfter(entries: readonly MirrorAuditEntry[], baseHash: string = GENESIS_HASH): string {
+  let prev = baseHash;
+  for (const e of entries) {
+    if (e.hash && e.sig && e.prev_hash) prev = e.hash;
+  }
+  return prev;
 }
 
 /** 对外如实说明（GET /api/mirror/audit 的 integrity.note 用同一句，禁止页面/文档改写成“防篡改”） */

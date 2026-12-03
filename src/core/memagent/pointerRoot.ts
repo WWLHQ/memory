@@ -23,14 +23,14 @@ export const POINTER_FILE_NAME = 'data-root.json';
 export function pointerFilePath(): string {
   const appdata = process.env.APPDATA || process.env.LOCALAPPDATA;
   if (appdata) return join(appdata, POINTER_DIR_NAME, POINTER_FILE_NAME);
-  return join(homedir(), '.config', 'multiagent-memory', POINTER_FILE_NAME);
+  return join(homedir(), '.config', POINTER_DIR_NAME, POINTER_FILE_NAME);
 }
 
 /** appData 下的旧硬编码目录（指针读不到时的 fail-open 回退，等价切换前行为）。 */
 export function legacyDataRoot(): string {
   const appdata = process.env.APPDATA || process.env.LOCALAPPDATA;
   if (appdata) return join(appdata, POINTER_DIR_NAME);
-  return join(homedir(), '.config', 'multiagent-memory');
+  return join(homedir(), '.config', POINTER_DIR_NAME);
 }
 
 /**

@@ -26,10 +26,12 @@ test.describe('用户反馈页 · 真实账本', () => {
     await expect(page.locator('[data-testid="ctx-user"]')).toHaveText('u1');
     await expect(page.locator('[data-testid="ctx-enterprise"]')).toContainText('e1');
     await expect(page.locator('[data-testid="injected-ctx"]')).toContainText('禁手填');
-    await expect(page.locator('[data-testid="stat-confirm"]')).toBeVisible();
     // 空账本 → memory 下拉仅占位项（不注入种子记忆）
     await expect(page.locator('[data-testid="f-memory"] option')).toHaveCount(1);
     await expect(page.locator('[data-testid="f-memory"]')).toContainText('— 请选择 —');
+    // 设计稿：统计卡在「反馈记录」页签
+    await page.getByRole('tab', { name: /反馈记录/ }).click();
+    await expect(page.locator('[data-testid="stat-confirm"]')).toBeVisible();
     expect(errors).toEqual([]);
   });
 
@@ -38,13 +40,14 @@ test.describe('用户反馈页 · 真实账本', () => {
     await page.locator('[data-testid="fb-submit"]').click();
     await expect(page.locator('[data-testid="toast"]')).toContainText('请选择 memory_id（必填）');
     // 未提交任何反馈 → 统计仍为 0
+    await page.getByRole('tab', { name: /反馈记录/ }).click();
     await expect(page.locator('[data-testid="stat-trust"]')).toContainText('+0');
   });
 
-  test('disputed → P7 队列提示（未选记忆时不伪造提交成功）', async ({ page }) => {
+  test('disputed → 冲突裁决提示（未选记忆时不伪造提交成功）', async ({ page }) => {
     await page.goto(APP);
-    await page.locator('[data-testid="action-disputed"]').check();
-    await expect(page.locator('[data-testid="disputed-hint"]')).toContainText('将进入 P7 冲突裁决队列');
+    await page.locator('[data-testid="action-disputed"]').click();
+    await expect(page.locator('[data-testid="disputed-hint"]')).toContainText('进入冲突裁决');
     await page.locator('[data-testid="fb-submit"]').click();
     await expect(page.locator('[data-testid="toast"]')).toContainText('必填');
   });
@@ -53,7 +56,8 @@ test.describe('用户反馈页 · 真实账本', () => {
     await page.goto(APP);
     await page.locator('[data-testid="star-5"]').click();
     await expect(page.locator('[data-testid="feedback-form"]')).toContainText('5/5');
+    await page.getByRole('tab', { name: /反馈记录/ }).click();
     await expect(page.locator('[data-testid="stat-trust"]')).toContainText('+0');
-    await expect(page.locator('[data-testid="stat-confirm"]')).toContainText('确认 0');
+    await expect(page.locator('[data-testid="stat-confirm"]')).toContainText('0');
   });
 });

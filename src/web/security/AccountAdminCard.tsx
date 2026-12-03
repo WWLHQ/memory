@@ -11,6 +11,7 @@ export function AdminAccountCard() {
   const { node: toast, show } = useToast();
   const [items, setItems] = useState<AccountView[]>([]);
   const [teams, setTeams] = useState<Record<string, string>>({});
+  const [enterprises, setEnterprises] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [oldPwd, setOldPwd] = useState('');
@@ -19,6 +20,7 @@ export function AdminAccountCard() {
   const applyItems = useCallback((next: AccountView[]) => {
     setItems(next);
     setTeams(Object.fromEntries(next.map((a) => [a.account, a.team_id])));
+    setEnterprises(Object.fromEntries(next.map((a) => [a.account, a.enterprise_id])));
   }, []);
 
   const refresh = useCallback(async () => {
@@ -65,16 +67,23 @@ export function AdminAccountCard() {
     show(`${account} 角色已改为 ${nextRole === 'admin' ? '管理员' : '普通成员'}`);
   }
 
-  async function saveTeam(account: string) {
+  async function saveTenant(account: string) {
+    const current = items.find((a) => a.account === account);
     const team = (teams[account] ?? '').trim();
-    if (!team) { setErr('团队 ID 不能为空'); return; }
+    const enterprise = (enterprises[account] ?? '').trim();
+    if (!team) { setErr('团队标识不能为空'); return; }
+    if (!enterprise) { setErr('企业标识不能为空'); return; }
+    const patch: { account: string; team_id?: string; enterprise_id?: string } = { account };
+    if (!current || team !== current.team_id) patch.team_id = team;
+    if (!current || enterprise !== current.enterprise_id) patch.enterprise_id = enterprise;
+    if (!patch.team_id && !patch.enterprise_id) { show('团队/企业没有改动'); return; }
     setBusy(true);
-    const r = await updateAccount({ account, team_id: team });
+    const r = await updateAccount(patch);
     setBusy(false);
     if (!r.ok) { setErr(r.error); show(`修改失败：${r.error}`); return; }
     setErr('');
     applyItems(r.items);
-    show(`${account} 团队已设为 ${team}`);
+    show(`${account} 团队/企业已更新，旧会话已失效`);
   }
 
   async function submitPassword() {
@@ -92,20 +101,22 @@ export function AdminAccountCard() {
   return (
     <div className="card" data-testid="admin-accounts-card">
       <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-        <b>👤 管理员账号（批次7）</b>
+        <b>👤 管理员账号</b>
         <button type="button" className="btn" data-testid="admin-refresh" disabled={busy} onClick={() => void refresh()}>
           刷新
         </button>
       </div>
       <div className="note">
         内置管理员 <code>admin</code> / 初始密码 <code>Admin@123456</code>（首次登录后请立即修改）。
-        账号、角色、团队仅管理员可管理；最后一个管理员不可降级。
+        用户标识即登录账号，当前只读；团队标识和企业标识仅管理员可管理，最后一个管理员不可降级。
+        修改后点「保存」，目标账号旧会话会立即失效，需重新登录。
       </div>
 
-      <table className="ltable" data-testid="admin-accounts-table">
-        <thead>
-          <tr><th>账号</th><th>角色</th><th>团队（管理员分配 · 只读给用户）</th><th>操作</th></tr>
-        </thead>
+      <div style={{ overflowX: 'auto' }}>
+        <table className="ltable" data-testid="admin-accounts-table" style={{ minWidth: 520 }}>
+          <thead>
+            <tr><th>用户标识（登录账号）</th><th>角色</th><th>团队标识</th><th>企业标识</th><th>操作</th></tr>
+          </thead>
         <tbody>
           {items.map((a) => (
             <tr key={a.account} data-testid={`acct-${a.account}`}>
@@ -129,19 +140,29 @@ export function AdminAccountCard() {
                   data-testid={`team-${a.account}`}
                   value={teams[a.account] ?? ''}
                   disabled={busy}
-                  style={{ width: 150 }}
+                  style={{ width: 110 }}
                   onChange={(e) => setTeams((prev) => ({ ...prev, [a.account]: e.target.value }))}
                 />
               </td>
               <td>
-                <button type="button" className="btn" data-testid={`team-save-${a.account}`} disabled={busy} onClick={() => void saveTeam(a.account)}>
-                  保存团队
+                <input
+                  data-testid={`enterprise-${a.account}`}
+                  value={enterprises[a.account] ?? ''}
+                  disabled={busy}
+                  style={{ width: 110 }}
+                  onChange={(e) => setEnterprises((prev) => ({ ...prev, [a.account]: e.target.value }))}
+                />
+              </td>
+              <td>
+                <button type="button" className="btn" data-testid={`tenant-save-${a.account}`} disabled={busy} style={{ whiteSpace: 'nowrap' }} onClick={() => void saveTenant(a.account)}>
+                  保存
                 </button>
               </td>
             </tr>
           ))}
         </tbody>
-      </table>
+        </table>
+      </div>
 
       <div style={{ marginTop: 12, borderTop: '1px solid var(--border, #e8e8ef)', paddingTop: 10 }}>
         <div style={{ fontSize: 12, marginBottom: 6 }}>修改我的密码（{context?.user_id}）</div>

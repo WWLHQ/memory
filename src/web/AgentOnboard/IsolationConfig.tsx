@@ -10,7 +10,7 @@ interface Props {
 export function IsolationConfig({ iso, onChange }: Props) {
   return (
     <div className="af-row">
-      <span className="dim">隔离粒度（19.4）：</span>
+      <span className="dim">隔离粒度：</span>
       <label className="sw">
         <input
           type="checkbox"

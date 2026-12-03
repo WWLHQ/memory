@@ -1,0 +1,74 @@
+// 阶段B（2026-12-03）：双路 provider 定向测试。
+// 验收：dense 注入/L2、词法 sparse 实体权重、缓存命中、dense 失败永久降级 hash、默认不装配。
+import { describe, expect, it } from 'vitest';
+import { BgeM3Int8Provider, lexicalSparse } from '../hybridProvider.ts';
+import { embedSync } from '../vector.ts';
+
+const DIM = 1024;
+
+describe('阶段B 双路 provider（显式启用、默认装配仍 hash）', () => {
+  it('词法 sparse：indices 升序、values 同序、L2 归一化、标识符权重高于普通词', () => {
+    const s = lexicalSparse('E_L0_LOCKED 和 error_code 都是标识符 普通文本', 30000);
+    expect(s.indices).toEqual([...s.indices].sort((a, b) => a - b));
+    expect(s.indices).toHaveLength(s.values.length);
+    const norm = Math.sqrt(s.values.reduce((a, v) => a + v * v, 0));
+    expect(norm).toBeCloseTo(1, 10);
+    expect(s.values.every((v) => v > 0)).toBe(true);
+  });
+
+  it('entity 权重恰为 keyword 的 3 倍（权重比锁定）', () => {
+    // 「硬锚点」= entity（权重3）；"普通"等 2-gram = keyword（权重1）
+    const s = lexicalSparse('「硬锚点」普通', 30000);
+    const max = Math.max(...s.values);
+    const min = Math.min(...s.values);
+    expect(max / min).toBeCloseTo(3, 6);
+  });
+
+  it('非法 sparse 维度明确报错', () => {
+    expect(() => lexicalSparse('x', 0)).toThrow(/非法 sparse 维度/);
+    expect(() => lexicalSparse('x', -1)).toThrow(/非法 sparse 维度/);
+  });
+
+  it('dense 注入：embedHybrid 同时产出 dense + sparse，dense 已 L2 归一化', async () => {
+    const p = new BgeM3Int8Provider({
+      dim: DIM,
+      dense: { embed: async (texts) => texts.map((_, i) => [i + 1, i + 2, 0]) },
+    });
+    const out = await p.embedHybrid(['E_MODEL_FETCH 错误']);
+    expect(out).toHaveLength(1);
+    expect(out[0]!.sparse.indices.length).toBeGreaterThan(0);
+    const norm = Math.sqrt(out[0]!.dense.reduce((a, v) => a + v * v, 0));
+    expect(norm).toBeCloseTo(1, 10);
+  });
+
+  it('缓存命中：同一文本二次调用返回同一对象，且 dense embed 只调一次', async () => {
+    let calls = 0;
+    const p = new BgeM3Int8Provider({
+      dense: { embed: async (texts) => { calls += texts.length; return texts.map(() => [1, 0, 0]); } },
+    });
+    const a = await p.embedHybrid(['cache me']);
+    const b = await p.embedHybrid(['cache me']);
+    expect(calls).toBe(1);
+    expect(a[0]).toBe(b[0]);
+  });
+
+  it('dense 失败永久降级 hash，并触发一次 onFallback', async () => {
+    const reasons: string[] = [];
+    const p = new BgeM3Int8Provider({
+      dense: { embed: async () => { throw new Error('onnx missing'); } },
+      onFallback: (r) => reasons.push(r),
+    });
+    const first = await p.embed(['降级测试']);
+    expect(first[0]).toEqual(embedSync('降级测试', 64));
+    expect(p.denseEnabled).toBe(false);
+    await p.embed(['第二次']);
+    expect(reasons).toHaveLength(1); // 只降级一次，不反复重试
+  });
+
+  it('无注入 dense 时 embedHybrid 的 dense 走 hash 64 维，sparse 仍产出', async () => {
+    const p = new BgeM3Int8Provider();
+    const out = await p.embedHybrid(['纯词法 fallback']);
+    expect(out[0]!.dense).toHaveLength(64);
+    expect(out[0]!.sparse.indices.length).toBeGreaterThan(0);
+  });
+});

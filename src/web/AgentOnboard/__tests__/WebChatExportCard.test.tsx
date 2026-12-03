@@ -390,6 +390,13 @@ describe('WebChatExportCard（2026-11-16 改造）', () => {
     expect(text).toContain('直接写进下面的「导出和同步目录」');
     expect(text).toContain('本机服务没启动时插件会兜底存到浏览器下载目录');
     expect(text).toContain('记忆采集器每 5 分钟自动扫描入库，重复内容自动去重');
+    // P3-8：读取范围 / 频率 / 如何关闭必须显式说明
+    const privacy = screen.getByTestId('webchat-collection-privacy').textContent ?? '';
+    expect(privacy).toContain('读取范围');
+    expect(privacy).toContain('不读浏览器历史');
+    expect(privacy).toContain('每 5 分钟');
+    expect(privacy).toContain('如何关闭');
+    expect(privacy).toContain('停用或移除本插件');
   });
 
   it('「导出目录」改名为「导出和同步目录」（插件写这里、采集器也扫这里）', async () => {

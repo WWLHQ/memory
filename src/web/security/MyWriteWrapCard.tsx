@@ -37,10 +37,12 @@ export function MyWriteWrapCard() {
       setErr(null);
     } catch (e) {
       setState(null);
-      const m = errText(e);
-      setErr(/E_AUTH_SESSION|需要登录|未登录/.test(m)
+      const text = errText(e);
+      setErr(/E_AUTH_SESSION|需要登录|未登录/.test(text)
         ? '需要会话：登录后才能查看本账号的写密钥状态'
-        : `读取失败：${m}`);
+        : /E_NOT_IMPLEMENTED|L0 授权端口未注入/.test(text)
+          ? '当前是浏览器环境，未接入 L0，只能查看说明'
+          : `读取失败：${text.replace(/\[E_[A-Z0-9_]+\]\s*/g, '')}`);
     }
   }, []);
 
@@ -49,7 +51,7 @@ export function MyWriteWrapCard() {
   const doUnlock = async () => {
     if (busy) return;
     if (!context?.user_id) { setUnlockErr('需要会话：登录后才能解锁写密钥'); return; }
-    if (pw.length < MIN_LEN) { setUnlockErr(`写解锁口令至少 ${MIN_LEN} 位（§4.4.4-B）`); return; }
+    if (pw.length < MIN_LEN) { setUnlockErr(`写解锁口令至少 ${MIN_LEN} 位`); return; }
     setBusy(true); setUnlockErr(null); setMsg(null);
     try {
       await coreL0UnlockWriteForMember(context.user_id, pw);
@@ -121,7 +123,7 @@ export function MyWriteWrapCard() {
 
       {state !== null && !state.has_wrap && (
         <div className="note" data-testid="my-wrap-no-grant-note">
-          还没有写解锁口令：请联系管理员在「账号与安全 → 危险操作卡 → L0 密钥环」里为你的账号发放，
+          还没有写解锁口令：请联系管理员在「账号与安全 → 账号与访问 → L0 密钥环」里为你的账号发放，
           发放后此处会出现输入框。
         </div>
       )}
@@ -132,12 +134,10 @@ export function MyWriteWrapCard() {
       )}
 
       <div className="note" data-testid="my-wrap-where">
-        <b>还有一处会要你输口令：</b>写入页提交后若提示「L0 写密钥未解锁」，页面会就地出现「解锁写密钥」输入框，
-        填同一个写解锁口令，解锁成功后那条写入会自动重放。采集器等其它写入入口同理。
+        写入页提交后若提示「未解锁」，可原地输入口令，成功后自动重放。
       </div>
       <div className="note" data-testid="my-wrap-scope-note">
-        口径：写解锁口令只解「写密钥」（加密写入），<b>不能</b>解密查阅；解密查阅要管理员单独发的查阅授权。
-        两样东西不在一张表里，别互相找。
+        写解锁只能加密写入，<b>不能</b>解密查阅；查阅授权由管理员单独发放。
       </div>
     </div>
   );

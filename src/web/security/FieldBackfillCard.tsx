@@ -91,7 +91,7 @@ export function FieldBackfillCard({ enabled }: { enabled: boolean }) {
   return (
     <div className="card" data-testid="fields-backfill-card">
       <div className="section-title">
-        存量补齐缺失的指纹与向量（批次41：历史行的 sha256 / embedding 回填）
+        存量补齐指纹与向量
       </div>
       {!hostReady && (
         <div className="note" data-testid="fields-backfill-unavailable">
@@ -196,13 +196,7 @@ export function FieldBackfillCard({ enabled }: { enabled: boolean }) {
       )}
       {err && <div className="note" data-testid="fields-backfill-error" style={{ color: 'var(--err)' }}>{err}</div>}
       <div className="note">
-        口径边界：指纹取 <code>sha256hex(content)</code>、向量取 <code>embedSync(content_l1)</code>，
-        与正常写入 / 补炼 / 重建三条管道<b>同一套公式</b>（批次41-B 同口径）——不是新造判据。
-        它<b>不改</b>的是：正文、层级 <code>layer</code>、<code>version</code>、<code>updated_at</code>、质量门戳与 L0；
-        已删除行（墓碑）与算不出的行一律不碰。幂等：第二次预览「本轮会写盘」必为 0。
-        缺 content_l1 的行<b>不会</b>被从别的层凑出向量——宁可这行继续召不回，也不给它一个来路不明的向量。
-        勾选「原文摘录」时，摘录取 <code>buildSourceExcerpt(content_l1)</code>（复用写入侧同一函数：<code>sanitizeL1</code> 脱敏 + ≤200 字），
-        与指纹 / 向量同口径、不另立判据；L0 密文与别的层正文<b>一概不参与</b>。
+        只补 sha256 与 embedding（与写入 / 补炼 / 重建同公式）；正文、层级、版本、L0 一概不动，已删行不碰。
       </div>
     </div>
   );

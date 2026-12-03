@@ -1,5 +1,7 @@
-// E2E 测试：全局参数页（REQ-006 / P5）——批次63 起接真实 home 后端账本，
+// E2E 测试：全局参数页（REQ-006 / P5）——接真实 home 后端账本，
 // 让「保存 → 刷新 → 仍读到内核快照」是可验证的真状态，而不是内存假持久。
+// 现行结构：5 个页签（0 记忆策略 / 1 召回 / 2 成本与队列 / 3 系统 / 4 高级），
+//   各面板用 hidden 挂载（DOM 常驻），断言前必须切到对应页签；顶部摘要与保存条跨页签常驻。
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, expect, disconnectBrowser, collectErrors } from './harness.ts';
@@ -31,6 +33,13 @@ async function useSession(page: Page, sid: string): Promise<void> {
   }, [SESSION_KEY, sid]);
 }
 
+/** 切到指定页签（0 记忆策略 / 1 召回 / 2 成本与队列 / 3 系统 / 4 高级） */
+async function paramsTab(page: Page, i: 0 | 1 | 2 | 3 | 4): Promise<void> {
+  await page.locator(`[data-testid="params-tab-${i}"]`).click();
+  await expect(page.locator(`[data-testid="params-tab-${i}"]`)).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator(`[data-testid="params-pane-${i}"]`)).toBeVisible();
+}
+
 test.beforeAll(async () => {
   staticSrv = await startStatic(0, 'dist'); // 端口 0：不与桌面服务/其它 spec 争用
   backend = await startHomeBackend({
@@ -51,45 +60,46 @@ test.describe('全局参数页', () => {
   // 全部用例带真实登录会话：保存走 /api/kernel/invoke 写入后端账本（刷新不丢）
   test.beforeEach(async ({ page }) => { await useSession(page, ADMIN_SID); });
 
-  test('三区块渲染 + 默认档位（中/数月/开/重要）', async ({ page }) => {
+  test('默认档位（中/数月/开/重要）+ 分类策略与计价入口各自落在正确页签', async ({ page }) => {
     const errors = collectErrors(page);
     await page.goto(APP);
     await expect(page.locator('[data-testid="params-page"]')).toBeVisible();
+    // 记忆策略页签：增长与遗忘的真实档位 + 只读分类策略
+    await expect(page.locator('[data-testid="params-tab-0"]')).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('[data-testid="speed-mid"]')).toBeChecked();
     await expect(page.locator('[data-testid="retention-months"]')).toBeChecked();
     await expect(page.locator('[data-testid="kb-row-5"]')).toBeVisible(); // 六类知识库
-    // 2026-11-22 单价入口同源：成本单价是全局一份（不按引擎），首页成本卡读同一份
+    await expect(page.locator('[data-testid="param-group-taxonomy"]')).toContainText('只读');
+
+    // 成本与队列页签：单价全局一份，与首页「模型与成本」同源
+    await paramsTab(page, 2);
     const costNote = page.locator('[data-testid="cost-scope-note"]');
     await expect(costNote).toBeVisible();
     await expect(costNote).toContainText('全局一份');
     await expect(costNote).toContainText('不按引擎');
     await expect(costNote).toContainText('首页');
-    await expect(costNote).toContainText('模型与成本');
+    await expect(costNote).toContainText('召回金额共用');
     await expect(page.locator('[data-testid="cost-price"]')).toBeAttached();
-    // 2026-11-21：LLM 精炼引擎整块已迁到「模型与成本 → 引擎」，参数页不再出现
+    // LLM 精炼引擎整块已迁到「模型与成本 → 引擎」，参数页任何页签都不再出现
     await expect(page.locator('[data-testid="llm-engine-card"]')).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 
-  test('场景分组 + 摘要：五组真实卡、摘要读数、默认/来源说明、改动即「已修改未保存」、保存后回执持久', async ({ page }) => {
+  test('摘要读数 + 改动即「已修改未保存」+ 保存后回执持久', async ({ page }) => {
     const errors = collectErrors(page);
     await page.goto(APP);
     await expect(page.locator('[data-testid="speed-mid"]')).toBeChecked();
 
-    // 五组：召回与注入 / 增长与遗忘 / 同步与团队 / 审计与安全 / 成本与配额（真实参数一个不少）
-    for (const g of ['recall', 'growth', 'sync', 'audit', 'cost']) {
-      await expect(page.locator(`[data-testid="param-group-${g}"]`)).toBeVisible();
-    }
-    await expect(page.locator('[data-testid="param-group-recall"]')).toContainText('params:v1');
+    // 记忆策略页签：生命周期与分类策略两列都是真实数据
+    await expect(page.locator('[data-testid="param-group-growth"]')).toBeVisible();
+    await expect(page.locator('[data-testid="param-group-taxonomy"]')).toBeVisible();
     await expect(page.locator('[data-testid="param-group-growth"]')).toContainText('growth:v1');
-    await expect(page.locator('[data-testid="param-group-sync"]')).toContainText('只读');
-    await expect(page.locator('[data-testid="param-group-cost"]')).toContainText('模型与成本');
     // 既有可编辑字段仍在（不丢参数）
-    for (const id of ['speed-mid', 'retention-months', 'auto-organize', 'importance-normal', 'cost-price', 'proxy-price', 'proxy-quota']) {
+    for (const id of ['speed-mid', 'retention-months', 'auto-organize', 'importance-normal']) {
       await expect(page.locator(`[data-testid="${id}"]`)).toBeAttached();
     }
 
-    // 顶部摘要：参数量 / 最近保存 / 生效范围 / 未保存改动
+    // 顶部摘要：参数量 / 生效范围 / 未保存改动（跨页签常驻）
     await expect(page.locator('[data-testid="sum-param-count"]')).toContainText('20');
     await expect(page.locator('[data-testid="sum-scope"]')).toContainText('本机');
     await expect(page.locator('[data-testid="sum-dirty"]')).toContainText('与内核快照一致');
@@ -116,8 +126,9 @@ test.describe('全局参数页', () => {
     await expect(page.locator('[data-testid="toast"]')).toContainText('已保存全局参数');
   });
 
-  test('开发者模式展开：权重和/payload/NM 校验', async ({ page }) => {
+  test('高级页签：开发者模式权重和/payload/NM 校验', async ({ page }) => {
     await page.goto(APP);
+    await paramsTab(page, 4);
     await page.locator('[data-testid="dev-panel"] summary').click();
     await expect(page.locator('[data-testid="w-sum"]')).toContainText('和 = 1.00');
     await expect(page.locator('[data-testid="payload-check"]')).toContainText('递增 ✓');
@@ -136,85 +147,78 @@ test.describe('全局参数页', () => {
 
   test('权重破坏 → 保存拦截', async ({ page }) => {
     await page.goto(APP);
+    await paramsTab(page, 4);
     await page.locator('[data-testid="dev-panel"] summary').click();
     await page.locator('[data-testid="w-w_f"]').fill('0.5');
     await page.locator('[data-testid="save-btn"]').click();
     await expect(page.locator('[data-testid="toast"]')).toContainText('拦截');
   });
 
-  test('几何：成本与配额 = 后台常驻同宽同排；增长在左、召回在右；开发者模式独立卡置末', async ({ page }) => {
+  test('几何：每个页签内两列网格同排同宽；系统页整行审计 + 下方两列同宽', async ({ page }) => {
     await page.goto(APP);
-    const m = await page.evaluate(() => {
-      const r = (sel: string) => {
-        const el = document.querySelector(sel);
-        if (!el) return null;
-        const b = el.getBoundingClientRect();
-        return { x: b.x, y: b.y, w: b.width, h: b.height, bottom: b.bottom };
-      };
-      return {
-        growth: r('[data-testid="param-group-growth"]'),
-        recall: r('[data-testid="param-group-recall"]'),
-        cost: r('[data-testid="param-group-cost"]'),
-        shell: r('[data-testid="param-group-shell"]'),
-        dev: r('[data-testid="param-group-dev"]'),
-        devPanel: r('[data-testid="dev-panel"]'),
-        recallDev: (document.querySelector('[data-testid="param-group-recall"] [data-testid="dev-panel"]') !== null),
-      };
-    });
-    expect(m.growth).not.toBeNull();
-    expect(m.recall).not.toBeNull();
-    expect(m.cost).not.toBeNull();
-    expect(m.shell).not.toBeNull();
-    expect(m.dev).not.toBeNull();
-    // 左右互换：增长在左、召回在右
-    expect(m.recall!.x).toBeGreaterThan(m.growth!.x);
-    // 成本与配额 = 后台常驻：同宽、同排
-    expect(Math.abs(m.cost!.w - m.shell!.w)).toBeLessThanOrEqual(1);
-    expect(Math.abs(m.cost!.y - m.shell!.y)).toBeLessThanOrEqual(1);
-    // 开发者模式已从召回卡抽出，独立成卡且在最后
-    expect(m.recallDev).toBe(false);
-    expect(m.devPanel).not.toBeNull();
-    expect(m.dev!.bottom).toBeGreaterThan(m.shell!.bottom);
-    expect(m.dev!.w).toBeGreaterThan(m.cost!.w);
+    const box = (sel: string) => page.evaluate((s) => {
+      const el = document.querySelector(s);
+      if (!el) return null;
+      const b = el.getBoundingClientRect();
+      return { x: b.x, y: b.y, w: b.width, h: b.height, bottom: b.bottom };
+    }, sel);
+
+    // 记忆策略：生命周期在左、分类策略在右，同一行等高
+    const growth = await box('[data-testid="param-group-growth"]');
+    const taxonomy = await box('[data-testid="param-group-taxonomy"]');
+    expect(growth).not.toBeNull();
+    expect(taxonomy).not.toBeNull();
+    expect(growth!.x).toBeLessThan(taxonomy!.x);
+    expect(Math.abs(growth!.y - taxonomy!.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(growth!.w - taxonomy!.w)).toBeLessThanOrEqual(1);
+
+    // 成本与队列：计价在左、补炼队列在右，同排等宽（顶部对齐，不强行拉高）
+    await paramsTab(page, 2);
+    const cost = await box('[data-testid="param-group-cost"]');
+    const queue = await box('[data-testid="param-group-queue"]');
+    expect(cost).not.toBeNull();
+    expect(queue).not.toBeNull();
+    expect(Math.abs(cost!.w - queue!.w)).toBeLessThanOrEqual(1);
+    expect(Math.abs(cost!.y - queue!.y)).toBeLessThanOrEqual(1);
+
+    // 系统：审计整行在上，后台常驻与同步团队在下一行同宽
+    await paramsTab(page, 3);
+    const audit = await box('[data-testid="param-group-audit"]');
+    const shell = await box('[data-testid="param-group-shell"]');
+    const sync = await box('[data-testid="param-group-sync"]');
+    expect(audit).not.toBeNull();
+    expect(shell).not.toBeNull();
+    expect(sync).not.toBeNull();
+    expect(audit!.w).toBeGreaterThan(shell!.w);
+    expect(shell!.y).toBeGreaterThan(audit!.y);
+    expect(Math.abs(shell!.w - sync!.w)).toBeLessThanOrEqual(1);
+    expect(Math.abs(shell!.y - sync!.y)).toBeLessThanOrEqual(1);
+
+    // 高级：底层参数独占整行，与系统页整行审计同宽
+    await paramsTab(page, 4);
+    const dev = await box('[data-testid="param-group-dev"]');
+    expect(dev).not.toBeNull();
+    expect(Math.abs(dev!.w - audit!.w)).toBeLessThanOrEqual(1);
   });
 
-  test('几何：分组行间只剩正常 14px 间距（左侧卡不再因行高参差出现大片空白）', async ({ page }) => {
+  test('几何：页签内纵向栈只留基线 12px 间距，不再出现大片空白', async ({ page }) => {
     await page.goto(APP);
-    for (const g of ['growth', 'recall', 'sync', 'audit', 'cost', 'shell']) {
-      await expect(page.locator(`[data-testid="param-group-${g}"]`)).toBeVisible();
-    }
-    const m = await page.evaluate(() => {
-      const r = (sel: string) => {
-        const el = document.querySelector(sel) as HTMLElement | null;
-        if (!el) return null;
-        const b = el.getBoundingClientRect();
-        return { y: b.y, bottom: b.bottom, h: b.height };
-      };
-      const grid = document.querySelector('.params-groups') as HTMLElement | null;
-      return {
-        growth: r('[data-testid="param-group-growth"]'),
-        recall: r('[data-testid="param-group-recall"]'),
-        sync: r('[data-testid="param-group-sync"]'),
-        audit: r('[data-testid="param-group-audit"]'),
-        cost: r('[data-testid="param-group-cost"]'),
-        shell: r('[data-testid="param-group-shell"]'),
-        alignItems: grid ? getComputedStyle(grid).alignItems : '',
-        rowGap: grid ? parseFloat(getComputedStyle(grid).rowGap || '0') : 0,
-      };
-    });
-    expect(m.growth).not.toBeNull();
-    expect(m.recall).not.toBeNull();
-    expect(m.sync).not.toBeNull();
-    expect(m.audit).not.toBeNull();
-    expect(m.cost).not.toBeNull();
-    expect(m.shell).not.toBeNull();
-    // 同一行卡片等高（stretch），行与行之间就是网格 row-gap（14px）
-    expect(m.alignItems).toBe('stretch');
-    expect(Math.abs(m.rowGap - 14)).toBeLessThanOrEqual(0.5);
-    expect(Math.abs(m.audit!.y - (m.growth!.bottom + m.rowGap))).toBeLessThanOrEqual(1.5);
-    expect(Math.abs(m.shell!.y - m.cost!.y)).toBeLessThanOrEqual(1);
-    // 卡内不再撑出大段空白：同一行三卡等高（第一行 growth/recall/sync，第二行 audit/cost/shell）
-    for (const x of [m.recall!, m.sync!]) expect(Math.abs(m.growth!.h - x.h)).toBeLessThanOrEqual(1);
-    for (const x of [m.cost!, m.shell!]) expect(Math.abs(m.audit!.h - x.h)).toBeLessThanOrEqual(1);
+    const gapOf = (upper: string, lower: string) => page.evaluate(([a, b]) => {
+      const u = document.querySelector(a as string)!.getBoundingClientRect();
+      const l = document.querySelector(b as string)!.getBoundingClientRect();
+      return l.top - u.bottom;
+    }, [upper, lower]);
+
+    // 系统页：审计 → 两列卡之间就是 .cx-stack 的 12px
+    await paramsTab(page, 3);
+    expect(Math.abs((await gapOf('[data-testid="param-group-audit"]', '[data-testid="param-group-shell"]')) - 12)).toBeLessThanOrEqual(1.5);
+
+    // 成本页：两列同排，无行间空白
+    await paramsTab(page, 2);
+    const cost = await page.locator('[data-testid="param-group-cost"]').boundingBox();
+    const queue = await page.locator('[data-testid="param-group-queue"]').boundingBox();
+    expect(cost).not.toBeNull();
+    expect(queue).not.toBeNull();
+    expect(Math.abs(cost!.y - queue!.y)).toBeLessThanOrEqual(1);
   });
 });

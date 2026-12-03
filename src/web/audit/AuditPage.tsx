@@ -1,4 +1,4 @@
-// 审计日志页（REQ-006 / P11）· 定稿 9 列 / 链路视图 / 双导出
+// 审计日志页（REQ-006 / P11）· 定稿 9 列。审计上抛走 POST /api/mirror/audit（coreAudit 实现）。 / 链路视图 / 双导出
 // 过滤栏 4 维（动作 / 时间 / request_id / Agent）查询时下推真实 storage.queryAudit；
 // 数据真相 = 内核审计账本（append-only，挂载拉取）。空态与加载失败分开呈现，绝不静默空表。
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -14,6 +14,7 @@ import { PageNav } from '../shared/PageNav.tsx';
 import { KernelLoadError, kernelErrorText } from '../shared/kernelLoad.tsx';
 import type { AuditFilter, AuditEntry } from './types.ts';
 import { useHostTheme } from '../shared/hostTheme.ts';
+import '../shared/cxPage.css';
 import './theme.css';
 
 type Phase = 'loading' | 'ok' | 'error';
@@ -40,6 +41,8 @@ export function AuditPage() {
   const [phase, setPhase] = useState<Phase>('loading');
   const [error, setError] = useState<string | null>(null);
   const [pager, setPager] = useState({ page: 1, pageSize: DEFAULT_PAGE_SIZE });
+  // ?chain=<request_id> 深链直接落在链路页签（否则链路卡渲染了却藏在事件流页签后面）
+  const [tab, setTab] = useState(() => (initialAuditChain(location.search) ? 1 : 0));
   const toast = useToast();
   const mirror = useAuditMirror();
 
@@ -59,6 +62,21 @@ export function AuditPage() {
 
   const paged = useMemo(() => paginate(displayed, pager), [displayed, pager]);
 
+  const subjects = useMemo(() => new Set(entries.map((e) => `${e.enterprise_id}|${e.user_id}`)).size, [entries]);
+  const times = useMemo(() => entries.map((e) => e.created_at).filter(Boolean).sort(), [entries]);
+  const span = times.length
+    ? `${times[0].slice(5, 10).replace('-', '/')} → ${times[times.length - 1].slice(5, 10).replace('-', '/')}`
+    : '未取数';
+  const recentRequests = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const e of entries) {
+      if (e.request_id && !seen.has(e.request_id)) { seen.add(e.request_id); out.push(e.request_id); }
+      if (out.length >= 6) break;
+    }
+    return out;
+  }, [entries]);
+
   function resetPage() {
     setPager((p) => (p.page === 1 ? p : { ...p, page: 1 }));
   }
@@ -77,9 +95,16 @@ export function AuditPage() {
     void fetchAudit({});
   }
   function handleToggleChain(requestId: string) {
-    setChainId((cur) => (cur === requestId ? null : requestId));
+    const next = chainId === requestId ? null : requestId;
+    setChainId(next);
+    setTab(next ? 1 : 0);
     resetPage();
     mirror.audit('audit_chain');
+  }
+  function clearChain() {
+    setChainId(null);
+    setTab(0);
+    resetPage();
   }
 
   function download(filename: string, content: string, mime: string) {
@@ -97,109 +122,169 @@ export function AuditPage() {
     }
   }
 
-  return (
+return (
     <div className="p0-page" data-testid="audit-page">
-      {/* v5 页头（批次 B）：20px 标题 + tagline 胶囊 + 分隔符元信息行 + 右侧导出主操作 */}
-      <div className="p0-pagehead" data-testid="audit-head">
-        <div className="p0-ph-main">
-          <div className="p0-ph-title">
-            <h1>审计日志</h1>
-            <span className="p0-tagline">REQ-006 · P11 · 追加式账本 · 不可改写</span>
-          </div>
-          <div className="p0-ph-meta">
-            <span>数据真相 = 内核审计账本</span>
-            <span className="p0-ph-sep" />
-            <span data-testid="audit-meta-count">
+      <div className="cx-page">
+        <header className="cx-head" data-testid="audit-head">
+          <div className="cx-head-main">
+            <div className="cx-title"><h1>审计日志</h1></div>
+            <div className="cx-sub">只追加账本 · 所有操作留痕 · 请求 ID 串起完整链路</div>
+            <span className="cx-sr" data-testid="audit-meta-count">
               {phase === 'ok' ? `账本 ${entries.length} 条` : phase === 'loading' ? '账本读取中…' : '账本读取失败'}
             </span>
-            <span className="p0-ph-sep" />
-            <span>append-only · 9 列 · request_id 链路追踪（18.2-E）</span>
+          </div>
+          <div className="cx-actions">
+            <button type="button" className="cx-btn" data-testid="export-csv"
+              onClick={() => download('audit.csv', exportCsv(displayed), 'text/csv')}>
+              导出 CSV（{displayed.length}）
+            </button>
+            <button type="button" className="cx-btn" data-testid="export-json"
+              onClick={() => download('audit.json', exportJson(displayed), 'application/json')}>
+              导出 JSON（{displayed.length}）
+            </button>
+          </div>
+        </header>
+
+        <div className="cx-kpis">
+          <div className="cx-kpi">
+            <div className="k">账本事件</div>
+            <div className="v">{phase === 'ok' ? entries.length : '未取数'}{phase === 'ok' && <em> 条</em>}</div>
+            <div className={phase === 'error' ? 'd err' : 'd'}>{phase === 'error' ? '读取失败' : '当前筛选外的全量真值'}</div>
+          </div>
+          <div className="cx-kpi">
+            <div className="k">当前视图</div>
+            <div className="v">{displayed.length}<em> 条</em></div>
+            <div className="d">{chainId ? `链路 ${chainId}` : '动作 / 时间 / 请求 ID / Agent'}</div>
+          </div>
+          <div className="cx-kpi">
+            <div className="k">会话主体</div>
+            <div className="v">{subjects}<em> 个</em></div>
+            <div className="d">企业 + 用户去重</div>
+          </div>
+          <div className="cx-kpi">
+            <div className="k">时间跨度</div>
+            <div className="v sm">{span}</div>
+            <div className="d">最早 → 最新</div>
           </div>
         </div>
-        <div className="p0-ph-actions">
-          <button type="button" className="p0-btn" data-testid="export-csv"
-            onClick={() => download('audit.csv', exportCsv(displayed), 'text/csv')}>
-            导出 CSV（{displayed.length}）
-          </button>
-          <button type="button" className="p0-btn" data-testid="export-json"
-            onClick={() => download('audit.json', exportJson(displayed), 'application/json')}>
-            导出 JSON（{displayed.length}）
-          </button>
-        </div>
-      </div>
 
-      <FilterBar filter={filter} onChange={setFilter} onQuery={handleQuery} onReset={handleReset} />
+        <nav className="cx-tabs" role="tablist" aria-label="审计视图">
+          {[['事件流', displayed.length], ['链路追踪', chainId ? 1 : 0]].map(([label, count], i) => (
+            <button
+              key={label as string} type="button" role="tab" aria-selected={tab === i}
+              className={`cx-tab${tab === i ? ' active' : ''}`} data-testid={`audit-tab-${i}`}
+              onClick={() => setTab(i)}
+            >
+              {label as string}<span className="n">{count as number}</span>
+            </button>
+          ))}
+        </nav>
 
-      {phase === 'error' ? (
-        <KernelLoadError what="读取审计账本" error={error} onRetry={() => void fetchAudit(applied)} />
-      ) : (
-        <>
-          {phase === 'loading' && entries.length === 0 && (
-            <div className="p0-card" data-testid="audit-loading">
-              <div className="p0-note">加载真实审计账本中…</div>
-            </div>
-          )}
+        <div className="cx-body">
+          <div hidden={tab !== 0} data-testid="audit-pane-events" className="cx-stack">
+            <FilterBar filter={filter} onChange={setFilter} onQuery={handleQuery} onReset={handleReset} />
 
-          {phase === 'ok' && displayed.length === 0 && (
-            <div className="p0-card" data-testid="audit-empty">
-              {entries.length === 0 ? (
-                <>
-                  <b>审计账本为空（append-only，尚无真实动作）。</b>
-                  <div className="p0-note">本页不注入演示/种子数据；写入、检索、授权等真实操作发生后会写入账本。</div>
-                </>
-              ) : (
-                <>
-                  <b>当前过滤条件下没有事件。</b>
-                  <div className="p0-note">账本共 {entries.length} 条，本次 0 命中——不是账本为空，也不会静默显示空表。</div>
-                </>
-              )}
-            </div>
-          )}
+            {phase === 'error' ? (
+              <KernelLoadError what="读取审计账本" error={error} onRetry={() => void fetchAudit(applied)} />
+            ) : (
+              <>
+                {phase === 'loading' && entries.length === 0 && (
+                  <div className="cx-panel" data-testid="audit-loading">
+                    <div className="cx-pb cx-note">加载真实审计账本中…</div>
+                  </div>
+                )}
 
-          {chainId && <ChainView requestId={chainId} rows={displayed} />}
+                {phase === 'ok' && displayed.length === 0 && (
+                  <div className="cx-panel" data-testid="audit-empty">
+                    <div className="cx-pb">
+                      {entries.length === 0 ? (
+                        <>
+                          <b>审计账本为空（只追加）。</b>
+                        </>
+                      ) : (
+                        <>
+                          <b>当前过滤条件下没有事件。</b>
+                          <div className="cx-note">账本共 {entries.length} 条，本次 0 命中——不是账本为空。</div>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
 
-          <div className="p0-card">
-            <div className="p0-hd">
-              <h3>事件流</h3>
-              <span className="p0-sub">当前视图 {displayed.length} 条</span>
-              <span className="p0-right">
+                <div className="p0-card">
+                  <div className="p0-hd">
+                    <h3>事件流</h3>
+                    <span className="p0-sub">当前视图 {displayed.length} 条 · 最新在前</span>
+                    <span className="p0-right">
+                      <button type="button" className="cx-btn" onClick={() => setTab(1)}>链路追踪</button>
+                    </span>
+                  </div>
+                  <AuditTable
+                    entries={paged.items}
+                    indexOffset={(paged.page - 1) * paged.pageSize}
+                    activeRequestId={chainId}
+                    onToggleChain={handleToggleChain}
+                  />
+                  <div className="p0-tblft" data-testid="audit-tblft">
+                    <span>显示 {paged.items.length} 行 / 共 {displayed.length} 行</span>
+                    <span className="p0-ph-sep" />
+                    <span>按时间倒序 · 请求 ID 可回查</span>
+                    <PageNav
+                      paged={paged}
+                      onPage={(page) => setPager((p) => ({ ...p, page }))}
+                      onPageSize={(pageSize) => setPager({ page: 1, pageSize })}
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+
+          <div hidden={tab !== 1} data-testid="audit-pane-chain" className="cx-stack">
+            <section className="cx-panel">
+              <div className="cx-ph">
+                <h3>链路追踪</h3>
+                <span className="hint">{chainId ? `${displayed.length} 行真实事件` : '从事件流选择'}</span>
                 {chainId && (
-                  <button type="button" className="p0-btn" data-testid="clear-chain" onClick={() => setChainId(null)}>
-                    退出链路视图（{chainId}）
+                  <button type="button" className="cx-btn" data-testid="clear-chain" onClick={clearChain} style={{ marginLeft: 8 }}>
+                    退出链路
                   </button>
                 )}
-              </span>
-            </div>
-            <AuditTable
-              entries={paged.items}
-              indexOffset={(paged.page - 1) * paged.pageSize}
-              activeRequestId={chainId}
-              onToggleChain={handleToggleChain}
-            />
-            {/* v5 表底（批次 B）：左统计 + 右紧凑数字 pager */}
-            <div className="p0-tblft" data-testid="audit-tblft">
-              <span>显示 {paged.items.length} 行 / 共 {displayed.length} 行</span>
-              <span className="p0-ph-sep" />
-              <span>按时间倒序 · 请求 ID 可回查</span>
-              <PageNav
-                paged={paged}
-                onPage={(page) => setPager((p) => ({ ...p, page }))}
-                onPageSize={(pageSize) => setPager({ page: 1, pageSize })}
-              />
-            </div>
+              </div>
+              <div className="cx-pb">
+                {chainId ? (
+                  <ChainView requestId={chainId} rows={displayed} />
+                ) : (
+                  <>
+                    {recentRequests.length > 0 ? (
+                      <>
+                        <div className="cx-note" style={{ marginBottom: 8 }}>选择请求查看 5 段真实事件；缺失段显示「—」。</div>
+                        <div className="audit-chain-picks" data-testid="audit-chain-picks">
+                          {recentRequests.map((rid) => (
+                            <button key={rid} type="button" className="cx-btn" onClick={() => handleToggleChain(rid)}>
+                              <span className="mono">{rid}</span>
+                              <span className="cx-note small">{entries.filter((e) => e.request_id === rid).length} 段</span>
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="cx-note" data-testid="audit-chain-picks">账本中暂无可用请求 ID；先有真实动作才能串链。</div>
+                    )}
+                  </>
+                )}
+              </div>
+            </section>
           </div>
-        </>
-      )}
-
-      <div className="p0-card">
-        <div className="p0-note">
-          红线：enterprise_id 租户隔离（3.x/18.2-A）；所有操作写审计（G6）；request_id 串链（18.2-E）。
-          审计上抛经 mirrorClient 真接 home server 的 POST /api/mirror/audit（?backend= 可指定后端；显式关闭时跳过）。
-          点 request_id 展开链路视图：只连真实存在的 5 段事件，缺失段显示「—」；备注列 ↗ 跳检索页查看该 request_id 的真实审计链路上下文。
         </div>
-      </div>
 
-      {toast.node}
+        <div className="cx-foot">
+          <span className="cx-note small">备注列 ↗ 查看该请求的真实审计链路上下文。</span>
+          <span className="cx-note small">审计上抛：本机镜像账本</span>
+        </div>
+
+        {toast.node}
+      </div>
     </div>
   );
 }

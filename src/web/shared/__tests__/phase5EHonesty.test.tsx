@@ -88,7 +88,7 @@ describe('5-E / B9 知识库策略表接真到内核单一真源', () => {
     render(<KbPolicyTable />);
     const note = screen.getByTestId('kb-honesty-note');
     expect(note).toHaveTextContent('内核未使用该值');
-    expect(note).toHaveTextContent('cautious');
+    expect(note).toHaveTextContent('偏好');
     expect(screen.getByTestId('kb-table')).toHaveTextContent('policyFor(category)');
     expect(screen.getByTestId('kb-table')).toHaveTextContent('只读');
   });
@@ -135,7 +135,7 @@ describe('5-E / B10 内核写路径四种真实结果（C 类诚实重标注）'
   it('DedupCard note 明写四种真实结果，且不留待办式旧措辞', () => {
     render(<DedupCard result={makeDedup()} />);
     const note = screen.getByTestId('dedup-note');
-    for (const v of ['new', 'grafted', 'duplicated', 'filtered']) expect(note).toHaveTextContent(v);
+    for (const v of ['新建', '嫁接', '重复保留', '质量门拦截']) expect(note).toHaveTextContent(v);
     expect(note).toHaveTextContent('全部由内核自动裁决');
     expect(note).toHaveTextContent('不存在用户可选的');
     expect(note).not.toHaveTextContent('尚未接入写路径');

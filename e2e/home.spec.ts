@@ -65,18 +65,18 @@ test.describe('REQ-005 首页与登录 · 点击级 E2E', () => {
     await page.goto(HOME);
     await expect(page.locator('[data-testid="overview-page"]')).toBeVisible();
     // 标题 + 效果证据四卡（真实账本聚合；浏览器空账本显示「未取数」，不伪造）
-    await expect(page.locator('.af-head h1')).toContainText('总览工作台');
-    await expect(page.locator('.af-g4 .af-stat')).toHaveCount(4);
+    await expect(page.locator('.page-head h1')).toContainText('首页');
+    await expect(page.locator('.home-kpis .home-kpi')).toHaveCount(4);
     // 页脚只留审计行 + 数据来源；HTTP/端口/登录串已整组移到壳层状态栏最右（图3），页面内不再有第二份
-    await expect(page.locator('.af-foot')).toContainText('audit.jsonl');
+    await expect(page.locator('.home-foot')).toContainText('audit.jsonl');
     await expect(page.locator('[data-testid="overview-foot-source"]')).toContainText('数据来源');
-    await expect(page.locator('.af-foot')).not.toContainText('HTTP');
-    await expect(page.locator('.af-foot')).not.toContainText('home :');
+    await expect(page.locator('.home-foot')).not.toContainText('HTTP');
+    await expect(page.locator('.home-foot')).not.toContainText('home :');
     await expect(page.locator('[data-testid="overview-health"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="overview-foot-right"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="sb-endpoints"]')).toHaveCount(0);
-    // 未登录仍可读本地账本（诚实口径），并给出「去登录」快捷入口
-    await expect(page.getByRole('button', { name: '去登录' })).toBeVisible();
+    // 未登录仍可读本地账本（诚实口径），并给出「登录」快捷入口
+    await expect(page.locator('[data-testid="home-guest"]').getByRole('button', { name: '登录' })).toBeVisible();
     // 旧首页的门控遮罩 / 仪表盘 / 程序日志窗已随旧首页下线
     await expect(page.locator('#authGate')).toHaveCount(0);
     await expect(page.locator('#dashGrid')).toHaveCount(0);
@@ -193,11 +193,11 @@ test.describe('REQ-005 首页与登录 · 点击级 E2E', () => {
     const sid = await page.evaluate(() => localStorage.getItem('session:realpage'));
     expect(sid).toBeTruthy();
 
-    // 概览页读同一份会话：不再显示「去登录」（登录态文字已随图3 统一移到壳层状态栏，见 shell.spec ⑰）
+    // 概览页读同一份会话：不再显示未登录提示（登录态文字已随图3 统一移到壳层状态栏，见 shell.spec ⑰）
     await page.goto(HOME);
-    await expect(page.getByRole('button', { name: '去登录' })).toHaveCount(0);
+    await expect(page.locator('[data-testid="home-guest"]')).toHaveCount(0);
     // 效果四卡为真实账本聚合（空账本 = 未取数，不伪造演示数字）；今日数字在「今日概览」列表（批次57-C 定稿版式）
-    await expect(page.locator('.af-g4 .af-stat')).toHaveCount(4);
+    await expect(page.locator('.home-kpis .home-kpi')).toHaveCount(4);
     await expect(page.locator('[data-testid="home-today"]')).toContainText('写入');
     await expect(page.locator('[data-testid="home-today"]')).toContainText('召回');
     await expect(page.locator('[data-testid="home-today"]')).toContainText('嫁接');
@@ -239,8 +239,9 @@ test.describe('REQ-005 首页与登录 · 点击级 E2E', () => {
     expect(await page.evaluate(() => localStorage.getItem('session:realpage'))).toBeFalsy();
 
     await page.goto(HOME);
-    // 登录态文字已统一到壳层状态栏；概览页只保留「去登录」入口的显隐
-    await expect(page.getByRole('button', { name: '去登录' })).toBeVisible();
+    // 登录态文字已统一到壳层状态栏；概览页只保留未登录提示与「登录」入口的显隐
+    await expect(page.locator('[data-testid="home-guest"]')).toBeVisible();
+    await expect(page.locator('[data-testid="home-guest"]').getByRole('button', { name: '登录' })).toBeVisible();
     expect(errors).toEqual([]);
   });
 
@@ -271,22 +272,24 @@ test.describe('REQ-005 首页与登录 · 点击级 E2E', () => {
     expect(errors).toEqual([]);
   });
 
-  test('⑧ 批次57-D：壳层中心区实宽（≈702px）下双栏保持并排，遥测右栏不再塌到图谱下方', async ({ page }) => {
+  test('⑧ 壳层中心区实宽（≈702px）按设计稿降为单列：四卡两列、运行状态两列', async ({ page }) => {
     const errors = collectErrors(page);
     // 桌面壳默认 1280×860 窗 − 250 导航栏 − 318 检查器 − 10 分条 ≈ 702px 中心 iframe 宽
     await page.setViewportSize({ width: 702, height: 860 });
     await page.goto(HOME);
-    await expect(page.locator('.af-head h1')).toContainText('总览工作台');
-    // 双栏：1fr + 264px（中段收窄），不是塌成单列
-    const cols = await page.locator('.af-cols').evaluate((el) => getComputedStyle(el).gridTemplateColumns);
-    const parts = cols.split(' ').filter(Boolean);
-    expect(parts.length).toBe(2);
-    expect(Math.abs(Number.parseFloat(parts[1]) - 264)).toBeLessThan(2);
-    // 图谱高度随宽度按 760/352 比例缩放（窄栏不再出现固定 330px 下的巨幅空白）
+    await expect(page.locator('.page-head h1')).toContainText('首页');
+    // 设计稿 900px 断点：主区单列；800px 断点：四卡 2×2；运行状态/快捷入口仍两列
+    const cols = await page.locator('.home-grid').evaluate((el) => getComputedStyle(el).gridTemplateColumns);
+    expect(cols.split(' ').filter(Boolean).length).toBe(1);
+    const kpiCols = await page.locator('.home-kpis').evaluate((el) => getComputedStyle(el).gridTemplateColumns);
+    expect(kpiCols.split(' ').filter(Boolean).length).toBe(2);
+    const railCols = await page.locator('.home-rail').evaluate((el) => getComputedStyle(el).gridTemplateColumns);
+    expect(railCols.split(' ').filter(Boolean).length).toBe(2);
+    // 图谱在单列下仍保留可读高度（不塌成 0）
     const graph = await page.locator('.af-graph').boundingBox();
     expect(graph).toBeTruthy();
-    expect(graph!.height).toBeLessThan(330);
     expect(graph!.height).toBeGreaterThan(120);
+    expect(graph!.height).toBeLessThan(400);
     expect(errors).toEqual([]);
   });
 
@@ -331,9 +334,10 @@ test.describe('REQ-005 首页与登录 · 点击级 E2E', () => {
     }
 
     // 筛选（全部 / L2 / L3 / L4+）仍是真实过滤：非聚焦层变暗，其余四层被置暗
-    await page.locator('.af-chip').filter({ hasText: /^L2$/ }).click();
+    const chips = page.locator('.hg-tabs button');
+    await chips.filter({ hasText: /^L2$/ }).click();
     await expect(svg.locator('.af-hub-g.off')).toHaveCount(4);
-    await page.locator('.af-chip').filter({ hasText: /^全部$/ }).click();
+    await chips.filter({ hasText: /^全部$/ }).click();
     await expect(svg.locator('.af-hub-g.off')).toHaveCount(0);
     expect(errors).toEqual([]);
   });
@@ -387,7 +391,7 @@ test.describe('REQ-005 首页与登录 · 点击级 E2E', () => {
     await page.goto(HOME);
     await expect(page.locator('[data-testid="overview-page"]')).toBeVisible();
 
-    const foot = page.locator('.af-foot');
+    const foot = page.locator('.home-foot');
     await expect(foot).toContainText('audit.jsonl');
     await expect(page.locator('[data-testid="overview-foot-source"]')).toContainText('数据来源');
     // 端口 / HTTP 状态 / 登录串一律不在这里出现

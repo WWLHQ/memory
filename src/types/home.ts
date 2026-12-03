@@ -22,6 +22,8 @@ export interface TenantContext {
   perspective: Perspective;
   session_id: string;
   role?: AccountRole;
+  /** 本机内核账号（tenant.json 的 user_id）；只用于把内核后台审计识别为共享行，不参与登录判定。 */
+  kernel_user_id?: string;
 }
 
 /** 是否管理员上下文（唯一判定入口，避免 UI 各处重复比较字符串） */
@@ -57,7 +59,7 @@ export type LoginFailReason = 'empty' | 'no_account' | 'wrong' | 'locked' | 'bac
 /** 登录审计事件（§4.3：登录必记审计 action=login · form:<端>；4.3.1 统一审计枚举 login/logout/login_fail/team_assign；
  *  批次7 追加 admin_seed/password_change/role_change） */
 export interface LoginAudit {
-  action: 'login' | 'login_fail' | 'logout' | 'team_assign' | 'admin_seed' | 'password_change' | 'role_change'
+  action: 'login' | 'login_fail' | 'logout' | 'team_assign' | 'enterprise_assign' | 'admin_seed' | 'password_change' | 'role_change'
     | 'key_mint' | 'key_revoke'; // 批次45-B3：成员 API 密钥轮换/撤销走管理员 + 审计（不含明文）
   form: Form;
   account: string;

@@ -51,6 +51,15 @@ export type Scene = 'task_start' | 'critical' | 'default' | 'history_query';
 /** 错误码（§6，各端统一处理） */
 export type ErrorCode =
   | 'E_AUTH_L0'        // L0 未授权/密码错/换账号/解密失败
+  | 'E_L0_KEYRING_IO'      // 密钥环不可读（IO/权限）
+  | 'E_L0_KEYRING_CORRUPT' // 密钥环结构损坏（fail-closed，绝不当空环）
+  | 'E_L0_KEYRING_LOST'    // 密钥环缺失但已有 L0 密文（禁止生成新 DEK）
+  | 'E_PENDING_NO_CODEC'   // pending 落盘未注入加密器（拒绝明文）
+  | 'E_PENDING_KEY_IO'     // pending 密钥不可读
+  | 'E_PENDING_KEY_MISSING'// pending 密钥缺失（drain 端禁止新建）
+  | 'E_PENDING_KEY_CORRUPT'// pending 密钥损坏
+  | 'E_PENDING_SEALED_INVALID' // pending 密文格式不合法
+  | 'E_PENDING_DECRYPT_FAILED' // pending 密文校验失败
   | 'E_L0_LOCKED'      // L0 写密钥未解锁（§4.4.4）
   | 'E_L0_NO_GRANT'    // 非管理员未申请/未获授权（§4.4）
   | 'E_L0_EXPIRED'     // 授权/连续会话已过期（5min 无操作、重启、锁屏、撤销）
@@ -575,6 +584,8 @@ export interface L0VaultStatus {
    * 只回 member_id —— 绝不回 salt/iv/ct 等包裹材料；页面靠它显示「发给了谁」并可逐个撤销。
    */
   member_wrap_ids: string[];
+  /** 密钥环损坏/不可读时的如实错误（存在时所有写路径都会拒绝，绝不当成空环） */
+  keyring_error?: string;
 }
 
 /** 旧数据迁移报告（§4.4.6；内容为计数，绝不携带任何明文） */
@@ -702,6 +713,9 @@ export interface AuditRecord extends AuditRef {
   agent?: string;
   form?: Form;
   project_id?: string;
+  /** 归属租户（批次：审计按租户隔离；历史行可能缺省，由读侧兼容判定，不篡改历史） */
+  enterprise_id?: string;
+  team_id?: string;
   user_id?: string;
   ts: number;
   detail: Record<string, unknown>;
@@ -749,6 +763,14 @@ export interface Memory {
    */
   quality_gate_v?: number;
   embedding?: number[];
+  /**
+   * 阶段A（2026-12-03）双向量旁字段：dense 1024 维。
+   * 硬约束：绝不写回 `embedding`（hash 64 仍为权威相似度口径，三系统共用）；
+   * 仅召回路径 lazy 生成 + 内存缓存，旧库/历史行无此字段时照旧走主向量。
+   */
+  embedding_dense?: number[];
+  /** 阶段A（2026-12-03）词法稀疏旁字段：与 Qdrant sparse vector 同形 {indices,values} */
+  embedding_sparse?: SparseVector;
   decay_class: DecayClass;
   pinned: boolean;
   locked: boolean;
@@ -920,6 +942,64 @@ export interface VectorBackend {
   upsert(mem_id: string, text: string, filter: Filter): Promise<void>;
   remove(mem_id: string): Promise<void>;
 }
+
+// ── 检索召回链路可插拔接口（2026-12-02 阶段1）──
+// 规格真源：specs/检索召回链路改造-设计方案-2026-12-02.md §四。
+// 阶段1 只定义接口与默认配置；recall() 尚未接线，默认行为与改造前逐字一致。
+/** 向量化提供方：文本 → 向量。索引与检索仍由 VectorBackend 负责 */
+export interface EmbeddingProvider {
+  readonly id: string;
+  readonly dim: number;
+  readonly local: true; // 本地推理，零出网
+  embed(texts: string[]): Promise<number[][]>;
+  /**
+   * 阶段B（2026-12-03）双路输出：可选方法，默认不实现。
+   * 只在显式启用 hybrid 且模型/tokenizer 就位时调用；未实现时召回走单路 embed（逐字不变）。
+   */
+  embedHybrid?(texts: string[]): Promise<HybridEmbedding[]>;
+}
+
+/** 精排提供方：query + docs → 每篇相关性分数（cross-encoder，非向量模型、无嵌入维度） */
+export interface RerankProvider {
+  readonly id: string;
+  score(query: string, docs: string[]): Promise<number[]>;
+}
+
+/** 精排配置：未接真模型时 enabled=false，超时/不可用走 hybrid 降级 */
+export interface RerankConfig {
+  enabled: boolean;
+  timeout_ms: number;
+  fallback: 'hybrid';
+}
+
+// ── 阶段A（2026-12-03）双向量混合检索类型（纯类型，零运行时）──
+// 规格真源：specs/检索召回方案-gpahal-bge-m3-int8-2026-12-03.md §五。
+// 硬约束：只服务旁路旁字段与纯算法层；不写回 Memory.embedding（hash 64 仍为权威口径），
+// 不影响 lifecycle / feedbackSignal / dedup / evolution 的既有语义。
+/** 稀疏向量：token id → 权重；与 Qdrant sparse vector 的 indices/values 同形 */
+export interface SparseVector {
+  indices: number[];
+  values: number[];
+}
+
+/** 一次编码的稠密 + 稀疏双向量（bge-m3 双输出，阶段B 接入） */
+export interface HybridEmbedding {
+  dense: number[];
+  sparse: SparseVector;
+}
+
+/** 混合检索参数；默认值定义在 hybridRank.ts */
+export interface HybridRankConfig {
+  /** dense / sparse 各取候选数（默认 24） */
+  per_route: number;
+  /** RRF 平滑常数（默认 60） */
+  rrf_k: number;
+  /** MMR 多样性系数（默认 0.7；0=纯相关，1=纯多样） */
+  mmr_lambda: number;
+  /** 最终返回条数（默认 14；agent.ts 的 topK 校验待阶段C 放宽） */
+  top_k: number;
+}
+
 
 // ── 批次46-D6：项目注册表（多用户三池 / create_project 基础）──
 /** 项目池类型：shared=全员可见 / user=每用户私有（owner_user_id 必填）/ archive=归档隐藏池 / general=普通受管项目 */

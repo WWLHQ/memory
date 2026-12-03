@@ -3,7 +3,7 @@
 // 行为：默认隐藏（无 .show）；open→.login-modal.show；校验非空；密码错记审计+锁定提示；成功 onSuccess(context)；
 // 端形态自动识别只读（无输入控件）+ 团队只读（无编辑控件）；扫码/系统密钥走回调+toast。
 // 登录动作经 T5 useLogin（注入 loginFn 便于测试 mock）；审计由 T3/T10 落盘，本组件只消费结果文案。
-// 新增：支持用户自助注册（POST /api/register），账号支持手机号/邮箱，含验证码+确认密码
+// 新增：支持用户自助注册（POST /api/register），账号支持手机号/邮箱，含本机限速码+确认密码
 import { useState, useEffect } from 'react';
 import { useLogin } from './tenantContext.tsx';
 import type { TenantContext } from '../../types/home.ts';
@@ -75,6 +75,8 @@ export function LoginModal({ open, onClose, onSuccess, onScan, onKey, form }: Lo
   const [captchaCode, setCaptchaCode] = useState('');
   const [captchaId, setCaptchaId] = useState('');
   const [captchaText, setCaptchaText] = useState('');
+  // P2-1：本机没有短信/邮件通道，该码只防脚本限速；文案以服务端声明为准，不用「验证码」冒充人类校验。
+  const [captchaNote, setCaptchaNote] = useState('仅用于限制脚本请求频率，不构成人类验证');
   const [err, setErr] = useState('');
   const [toast, setToast] = useState('');
   const [isRegister, setIsRegister] = useState(false);
@@ -113,7 +115,7 @@ export function LoginModal({ open, onClose, onSuccess, onScan, onKey, form }: Lo
     // lockUntil 变化才重启定时器；countdown 同值跳过重渲染，不会造成抖动
   }, [lockUntil, countdown]);
 
-  // 获取验证码
+  // 获取本机限速码
   useEffect(() => {
     if (!isRegister) return;
     fetchCaptcha();
@@ -126,10 +128,11 @@ export function LoginModal({ open, onClose, onSuccess, onScan, onKey, form }: Lo
       const body = await res.json();
       if (body.id) {
         setCaptchaId(body.id);
-        setCaptchaText(body.code); // 本地应用无短信通道：验证码直出给本机用户
+        setCaptchaText(body.code); // 本地应用无短信通道：码直出给本机用户
+        if (typeof body.note === 'string' && body.note.trim()) setCaptchaNote(body.note);
       }
     } catch {
-      // 验证码获取失败不影响主流程
+      // 限速码获取失败不影响主流程
     }
   }
 
@@ -219,7 +222,7 @@ export function LoginModal({ open, onClose, onSuccess, onScan, onKey, form }: Lo
       return;
     }
     if (!captchaCode) {
-      setErr('请输入验证码');
+      setErr('请输入本机校验码');
       return;
     }
     try {
@@ -243,8 +246,8 @@ export function LoginModal({ open, onClose, onSuccess, onScan, onKey, form }: Lo
       } else if (body.reason === 'exists') {
         setErr(body.message ?? '账号已存在，请直接登录');
       } else if (body.reason === 'invalid_captcha') {
-        setErr(body.message ?? '验证码错误');
-        await fetchCaptcha(); // 刷新验证码
+        setErr(body.message ?? '本机校验码错误');
+        await fetchCaptcha(); // 刷新限速码
       } else if (body.reason === 'password_mismatch') {
         setErr(body.message ?? '两次密码不一致');
       } else if (body.reason === 'weak_password') {
@@ -323,11 +326,11 @@ export function LoginModal({ open, onClose, onSuccess, onScan, onKey, form }: Lo
               </div>
             </div>
             <div className="row">
-              <span className="lbl">验证码</span>
+              <span className="lbl" title="本机无短信/邮件通道：该码只防脚本限速，不构成人类验证">本机校验码</span>
               <input
                 type="text"
                 id="captcha"
-                placeholder={captchaText ? `输入: ${captchaText}` : '获取验证码'}
+                placeholder={captchaText ? `输入: ${captchaText}` : '获取本机校验码'}
                 value={captchaCode}
                 onChange={(e) => setCaptchaCode(e.target.value)}
                 style={{ flex: 2 }}
@@ -338,9 +341,10 @@ export function LoginModal({ open, onClose, onSuccess, onScan, onKey, form }: Lo
                 onClick={fetchCaptcha}
                 style={{ whiteSpace: 'nowrap', fontSize: 11 }}
               >
-                {captchaText ? `${captchaText} 换` : '获取验证码'}
+                {captchaText ? `${captchaText} 换` : '获取校验码'}
               </button>
             </div>
+            <div style={{ fontSize: 11, opacity: 0.7, marginTop: -4, marginBottom: 6 }}>{captchaNote}</div>
           </>
         )}
         {!isRegister && (

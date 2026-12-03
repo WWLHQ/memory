@@ -61,3 +61,25 @@
   background: var(--win); border: 1px solid var(--line); border-radius: 4px;
   box-shadow: var(--shadow); padding: 7px 14px; font-size: 12px; z-index: 80;
 }
+
+/* ── 批次 E：紧凑过滤栏 / 链路入口 ─────────────────────────── */
+.audit-filter { padding: 10px 12px; }
+.af-toolbar { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; }
+.af-field { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11px; white-space: nowrap; }
+.af-field .cx-select { height: 29px; max-width: 150px; }
+.af-field .cx-input { height: 29px; width: 150px; }
+.af-field.af-time .cx-input { width: 178px; font-size: 11px; }
+.af-arrow { color: var(--faint); font-size: 11px; }
+.af-actions { margin-left: auto; display: flex; gap: 6px; }
+.audit-chain-picks { display: flex; flex-wrap: wrap; gap: 7px; }
+.audit-chain-picks .cx-btn { height: 32px; gap: 8px; }
+.audit-chain-picks .mono { font-size: 11px; }
+@media (max-width: 900px){
+  .af-field .cx-input { width: 132px; }
+  .af-field.af-time .cx-input { width: 150px; }
+}
+@media (max-width: 760px){
+  .af-actions { margin-left: 0; width: 100%; }
+  .af-field { flex: 1 1 150px; }
+  .af-field .cx-input, .af-field .cx-select { width: 100%; max-width: none; }
+}

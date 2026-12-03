@@ -1,4 +1,4 @@
-// E2E 测试：大模型配置页（REQ-009 / P13）自包含（系统分配端口）
+﻿// E2E 测试：大模型配置页（REQ-009 / P13）自包含（系统分配端口）
 // 覆盖用例：C1 渲染 / C2 judge 温度锁 / C5 换维度重建提示+估时 / C6 重建中禁切换 / C7 auto 模拟(dry-run·无源回退本地) / C13 price_cap=0 仅免费可见
 // 注：静态构建无宿主 LLM 网关 → 页面走「未配置引擎」诚实空态；反代理路由深逻辑由单测（logic.test.ts / coreModels.test.ts）覆盖。
 // 现行结构：3 个页签（mtab-0 引擎 / mtab-1 计费 / mtab-2 反向代理），只渲染当前页签。
@@ -103,7 +103,7 @@ test.describe('大模型配置页', () => {
     // 模拟按钮在反向代理页
     await gotoTab(page, 2);
     await page.locator('[data-testid="proxy-simulate"]').click();
-    await expect(page.locator('[data-testid="toast"]')).toContainText('dry-run（未写账本）');
+    await expect(page.locator('[data-testid="toast"]')).toContainText('试算（未写账本）');
     await expect(page.locator('[data-testid="toast"]')).toContainText('回退本地');
     // 审计回显在计费页：模拟是 dry-run，不写账本
     await gotoTab(page, 1);
@@ -115,7 +115,7 @@ test.describe('大模型配置页', () => {
     await gotoTab(page, 2);
     await page.locator('[data-testid="mode-manual"]').check();
     await page.locator('[data-testid="proxy-simulate"]').click();
-    await expect(page.locator('[data-testid="toast"]')).toContainText('dry-run（未写账本）');
+    await expect(page.locator('[data-testid="toast"]')).toContainText('试算（未写账本）');
     await expect(page.locator('[data-testid="toast"]')).toContainText('回退本地');
   });
 
@@ -125,7 +125,7 @@ test.describe('大模型配置页', () => {
     await page.locator('[data-testid="price-cap"]').fill('0');
     await expect(page.locator('[data-testid="free-only-hint"]')).toBeVisible();
     await page.locator('[data-testid="proxy-simulate"]').click();
-    await expect(page.locator('[data-testid="toast"]')).toContainText('dry-run（未写账本）');
+    await expect(page.locator('[data-testid="toast"]')).toContainText('试算（未写账本）');
     await expect(page.locator('[data-testid="toast"]')).toContainText('回退本地');
     await gotoTab(page, 1);
     await expect(page.locator('[data-testid="audit-echo"]')).toContainText('暂无本会话审计条目');
@@ -141,36 +141,35 @@ test.describe('大模型配置页', () => {
     await page.locator('[data-testid="usage-write-endpoint"]').fill('');
     await page.locator('[data-testid="save-config"]').click();
     await expect(page.locator('[data-testid="toast"]')).toContainText('保存被拒绝');
-    await expect(page.locator('[data-testid="usage-errors"]')).toContainText('C3');
+    await expect(page.locator('[data-testid="usage-errors"]')).toContainText('端点');
     // 恢复合法
     await page.locator('[data-testid="usage-write-local"]').check();
     await page.locator('[data-testid="usage-write-net"]').uncheck();
     await page.locator('[data-testid="save-config"]').click();
-    await expect(page.locator('[data-testid="toast"]')).toContainText('已保存 model_config');
+    await expect(page.locator('[data-testid="toast"]')).toContainText('已保存模型配置');
   });
 
-  test('新增：顶部模型摘要读数条 + 四个场景分组（路由 / 单价配额 / 精炼引擎 / 连接测试）', async ({ page }) => {
+  test('设计稿骨架：四格摘要 + 引擎/计费/反代三页签（无网关如实未配置）', async ({ page }) => {
     await page.goto(APP);
-    const readout = page.locator('[data-testid="models-readout"]');
-    await expect(readout).toBeVisible();
-    await expect(readout).toContainText('向量模型');
-    await expect(readout).toContainText('384 维');
-    await expect(readout).toContainText('网关状态');
+    const summary = page.locator('[data-testid="models-summary"]');
+    await expect(summary).toBeVisible();
+    await expect(summary).toContainText('网关');
+    await expect(summary).toContainText('主引擎');
+    await expect(summary).toContainText('向量');
+    await expect(summary).toContainText('余额视图');
     // 浏览器静态环境无宿主网关 → 未配置，不伪造「可用」
-    await expect(readout).toContainText('未配置');
-    for (const id of ['route', 'billing', 'refine', 'conn']) {
-      await expect(page.locator(`[data-testid="models-group-${id}"]`)).toBeVisible();
-    }
-    // LLM 精炼引擎归属：卡里明确指向本页引擎页签，不在全局参数页重复
-    await expect(page.locator('[data-testid="models-group-refine"]')).toContainText('已迁入');
-    // 真实动作：dry-run 模拟给出回执；跳精炼引擎真切到引擎页签
-    await page.locator('[data-testid="models-dry-run"]').click();
-    await expect(page.locator('[data-testid="toast"]')).toContainText('dry-run');
-    await page.locator('[data-testid="models-jump-refine"]').click();
+    await expect(summary).toContainText('未配置');
+    await expect(page.locator('[data-testid="mtab-0"]')).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('[data-testid="llm-engine-card"]')).toBeVisible();
+    await page.locator('[data-testid="models-dry-run"]').click();
+    await expect(page.locator('[data-testid="toast"]')).toContainText('试算');
+    await gotoTab(page, 1);
+    await expect(page.locator('[data-testid="models-sec-billing"]')).toBeVisible();
+    await gotoTab(page, 2);
+    await expect(page.locator('[data-testid="models-sec-proxy"]')).toBeVisible();
   });
 
-  test('几何：连接测试卡与 LLM 精炼引擎卡同宽并排（精炼在左、连接测试在右）', async ({ page }) => {
+  test('几何：页宽 1180 居中；引擎页签左栏卡同宽、右栏窄于左栏，无横向溢出', async ({ page }) => {
     await page.goto(APP);
     const m = await page.evaluate(() => {
       const r = (sel: string) => {
@@ -180,22 +179,28 @@ test.describe('大模型配置页', () => {
         return { x: b.x, y: b.y, w: b.width, h: b.height };
       };
       return {
-        route: r('[data-testid="models-group-route"]'),
-        billing: r('[data-testid="models-group-billing"]'),
-        refine: r('[data-testid="models-group-refine"]'),
-        conn: r('[data-testid="models-group-conn"]'),
+        page: r('[data-testid="models-page"] .page'),
+        grid: r('[data-testid="models-sec-engine"]'),
+        vector: r('[data-testid="vector-card"]'),
+        engine: r('[data-testid="llm-engine-card"]'),
+        rail: r('.model-rail'),
+        gridCols: getComputedStyle(document.querySelector('[data-testid="models-sec-engine"]') as HTMLElement).gridTemplateColumns,
+        docW: document.documentElement.scrollWidth,
+        winW: window.innerWidth,
       };
     });
-    expect(m.refine).not.toBeNull();
-    expect(m.conn).not.toBeNull();
-    // 同宽
-    expect(Math.abs(m.conn!.w - m.refine!.w)).toBeLessThanOrEqual(1);
-    // 同一排、连接测试在精炼引擎右侧
-    expect(Math.abs(m.conn!.y - m.refine!.y)).toBeLessThanOrEqual(1);
-    expect(m.conn!.x).toBeGreaterThan(m.refine!.x);
-    // 四组构成 2×2，同排等宽；无 2/3 + 1/3 参差
-    expect(Math.abs(m.route!.w - m.billing!.w)).toBeLessThanOrEqual(1);
-    expect(Math.abs(m.route!.w - m.refine!.w)).toBeLessThanOrEqual(1);
+    expect(m.page).not.toBeNull();
+    expect(m.page!.w).toBeLessThanOrEqual(1180.5);
+    expect(m.grid).not.toBeNull();
+    expect(m.gridCols.split(' ').length).toBe(2);
+    expect(m.vector).not.toBeNull();
+    expect(m.engine).not.toBeNull();
+    expect(Math.abs(m.engine!.x - m.vector!.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(m.engine!.w - m.vector!.w)).toBeLessThanOrEqual(1);
+    expect(m.engine!.y).toBeGreaterThanOrEqual(m.vector!.y + m.vector!.h - 1);
+    expect(m.rail).not.toBeNull();
+    expect(m.rail!.w).toBeLessThan(m.vector!.w);
+    expect(m.docW).toBeLessThanOrEqual(m.winW + 1);
   });
 
   test('回退：引擎/计费页签内容恢复整宽纵向排列（不再页签内两列）', async ({ page }) => {

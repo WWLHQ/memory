@@ -205,7 +205,7 @@ export function QueryBar({ value, projects = [], onChange, onSubmit, loading, di
           </span>
         )}
 
-        {critical && <span className="ret-tag warn" data-testid="rerank-chip">重排：强制开（R5）</span>}
+        {critical && <span className="ret-tag warn" data-testid="rerank-chip">重排：强制开</span>}
         {minimalHint && !critical && <span className="ret-tag info" data-testid="minimal-hint">短查询 · 将触发极简</span>}
 
         <span className="ret-modes-right">
@@ -235,7 +235,7 @@ export function QueryBar({ value, projects = [], onChange, onSubmit, loading, di
               {DEPTH_OPTIONS.map((d) => <option key={d} value={d}>{d}</option>)}
             </select>
           </label>
-          <span className="ret-note" data-testid="ctx-note">session 自动继承（只读）· 回灌 {table.backfillDepth}</span>
+          <span className="ret-note" data-testid="ctx-note">会话自动继承（只读）· 回灌 {table.backfillDepth}</span>
         </span>
       </div>
 

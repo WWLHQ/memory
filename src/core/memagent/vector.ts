@@ -3,7 +3,7 @@
 // 这是内存里的可丢弃索引（进程重启为空，由写入/补炼/重建路径按需 upsert）；语义召回的真依据是
 // 行上 embedding（§2.2 不变量 7），索引缺失不等于知识缺失 —— 冷压缩可安全清掉冷层副本。
 import { MemAgentError } from './errors.ts';
-import type { Filter, Scored, VectorBackend } from './types.ts';
+import type { EmbeddingProvider, Filter, RerankConfig, Scored, VectorBackend } from './types.ts';
 
 /** 默认嵌入维度（JS 起步实现）；模型配置页可指定维度，内核据此构造后端 */
 export const DEFAULT_VECTOR_DIM = 64;
@@ -65,6 +65,38 @@ export function cosine(a: number[], b: number[]): number {
   for (let i = 0; i < a.length; i++) dot += a[i] * b[i];
   return dot; // 归一化后 dot = cosine
 }
+
+/**
+ * 阶段1（2026-12-02）默认 embedding provider：与改造前逐字一致的 FNV hash 词袋 + 归一化。
+ * 真模型（bge-m3 ONNX 1024 维）阶段2 才接；此处零出网、零依赖、零行为变化。
+ */
+export class HashEmbeddingProvider implements EmbeddingProvider {
+  readonly id: string;
+  readonly dim: number;
+  readonly local = true as const;
+
+  constructor(dim: number = DEFAULT_VECTOR_DIM) {
+    if (!Number.isInteger(dim) || dim <= 0) throw new MemAgentError('E_VECTOR', `非法向量维度：${dim}`);
+    this.dim = dim;
+    this.id = `hash-${dim}`;
+  }
+
+  async embed(texts: string[]): Promise<number[][]> {
+    return texts.map((t) => embedSync(t, this.dim));
+  }
+}
+
+/** 装配入口：阶段1 只有 hash 实现；阶段2 在此按配置快照切 ONNX provider */
+export function createEmbeddingProvider(dim: number = DEFAULT_VECTOR_DIM): EmbeddingProvider {
+  return new HashEmbeddingProvider(dim);
+}
+
+/** 精排默认配置：未接本地 cross-encoder 前不启用，超时/不可用走 hybrid 降级 */
+export const DEFAULT_RERANK_CONFIG: RerankConfig = {
+  enabled: false,
+  timeout_ms: 1500,
+  fallback: 'hybrid',
+};
 
 export class JsVectorBackend implements VectorBackend {
   /** 实际嵌入维度（模型配置页保存的 dims 会注入到这里） */

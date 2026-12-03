@@ -65,7 +65,7 @@ export function LegacyLedgerCard({ enabled }: { enabled: boolean }) {
 
   return (
     <div className="card" data-testid="legacy-card">
-      <div className="section-title">遗留账本清理（批次24：未接 LLM 却带 L2–L6 的历史行降级回 L1）</div>
+      <div className="section-title">遗留账本清理</div>
       {!hostReady && (
         <div className="note" data-testid="legacy-unavailable">
           当前为浏览器环境，无主进程账本可清理（需桌面端）。
@@ -129,8 +129,7 @@ export function LegacyLedgerCard({ enabled }: { enabled: boolean }) {
       )}
       {err && <div className="note" data-testid="legacy-error" style={{ color: 'var(--err)' }}>{err}</div>}
       <div className="note">
-        判定口径：refined_by 不是 llm（即未接入真实 LLM 时写出的历史行）却带 L2–L6 内容 → 视为无效产物。
-        真实 LLM 产出的层级永不被本功能触碰；历史行的向量本就按 L1 正文生成（实测与降级后正文余弦 1.0），降级只改层级与正文，不动向量。
+        只降级「未接真实 LLM 却带 L2–L6」的历史行；真实 LLM 产物不动，向量不改。
       </div>
     </div>
   );

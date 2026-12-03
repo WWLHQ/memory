@@ -1,0 +1,96 @@
+// P2-8：putMemory 的 mem_id 形状与归属校验（浏览器数据面 + Electron IPC 共用同一判据）。
+import { describe, it, expect } from 'vitest';
+import {
+  auditVisibleToSession, checkMemoryWriteOwnership, isSafeMemId, memoryVisibleToSession, stampAuditTenant, type SessionTenant,
+} from '../memoryOwnership.ts';
+
+const SESSION = { enterprise_id: 'e1', team_id: 't1', user_id: 'u1', role: 'member' };
+
+function mem(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    mem_id: 'mem_ok_1',
+    enterprise_id: 'e1',
+    team_id: 't1',
+    user_id: 'u1',
+    project_id: 'P1',
+    content: 'x',
+    ...over,
+  };
+}
+
+describe('成员/管理员可见性矩阵', () => {
+  const member = { enterprise_id: 'e1', team_id: 't1', user_id: 'member1', role: 'member', kernel_user_id: 'u1' };
+  const admin = { enterprise_id: 'local', team_id: 'admin-team', user_id: 'admin', role: 'admin' };
+
+  it('审计：成员看同租户共享行 + 本人行；不看他人私有行/他租户行；管理员全量', () => {
+    const rows = [
+      { request_id: 'shared', action: 'write', enterprise_id: 'e1', team_id: 't1', ts: 1, detail: {} },
+      { request_id: 'mine', action: 'memory_op', enterprise_id: 'e1', team_id: 't1', user_id: 'member1', ts: 2, detail: {} },
+      { request_id: 'kernel', action: 'recall', enterprise_id: 'e1', team_id: 't1', user_id: 'u1', ts: 3, detail: {} },
+      { request_id: 'other-user', action: 'memory_op', enterprise_id: 'e1', team_id: 't1', user_id: 'member2', ts: 4, detail: {} },
+      { request_id: 'other-tenant', action: 'write', enterprise_id: 'e2', team_id: 't2', ts: 5, detail: {} },
+      // 历史行：无租户字段，不猜归属，按 user_id 兼容判定
+      { request_id: 'legacy-shared', action: 'write', ts: 6, detail: {} },
+      { request_id: 'legacy-other', action: 'write', user_id: 'member2', ts: 7, detail: {} },
+    ];
+    const visible = (session: SessionTenant) => rows.filter((r) => auditVisibleToSession(r, session)).map((r) => r.request_id);
+    expect(visible(member)).toEqual(['shared', 'mine', 'kernel', 'legacy-shared']);
+    expect(visible(admin)).toEqual(rows.map((r) => r.request_id));
+  });
+
+  it('审计：只带一半租户字段 fail-closed，不因缺 team 就放行', () => {
+    const half = { request_id: 'half', action: 'write', enterprise_id: 'e1', ts: 1, detail: {} };
+    expect(auditVisibleToSession(half, member)).toBe(false);
+  });
+
+  it('记忆：成员看同租户共享/内核行与本人行，不看他人私有行；管理员全量', () => {
+    const row = (over: Record<string, unknown>) => ({ mem_id: 'm', enterprise_id: 'e1', team_id: 't1', content: 'x', ...over });
+    expect(memoryVisibleToSession(row({}), member)).toBe(true);
+    expect(memoryVisibleToSession(row({ user_id: 'member1' }), member)).toBe(true);
+    expect(memoryVisibleToSession(row({ user_id: 'u1' }), member)).toBe(true);
+    expect(memoryVisibleToSession(row({ user_id: 'member2' }), member)).toBe(false);
+    expect(memoryVisibleToSession(row({ user_id: 'member2', enterprise_id: 'e2', team_id: 't2' }), member)).toBe(false);
+    expect(memoryVisibleToSession(row({ user_id: 'member2' }), admin)).toBe(true);
+  });
+
+  it('stampAuditTenant：缺省补会话租户；已有值不覆盖', () => {
+    expect(stampAuditTenant({ request_id: 'r' }, member)).toMatchObject({ enterprise_id: 'e1', team_id: 't1' });
+    expect(stampAuditTenant({ request_id: 'r', enterprise_id: 'e9', team_id: 't9' }, member))
+      .toMatchObject({ enterprise_id: 'e9', team_id: 't9' });
+  });
+});
+
+describe('P2-8 mem_id 白名单', () => {
+  it('常规 ID 放行；原型键/空白/超长/非字符串拒绝', () => {
+    expect(isSafeMemId('mem_ok-1.a:b')).toBe(true);
+    expect(isSafeMemId('__proto__')).toBe(false);
+    expect(isSafeMemId('constructor')).toBe(false);
+    expect(isSafeMemId('prototype')).toBe(false);
+    expect(isSafeMemId(' mem_1')).toBe(false);
+    expect(isSafeMemId('mem 1')).toBe(false);
+    expect(isSafeMemId('a'.repeat(129))).toBe(false);
+    expect(isSafeMemId(123)).toBe(false);
+  });
+
+  it('checkMemoryWriteOwnership：原型键 mem_id 一律拒绝（管理员也不放行）', () => {
+    for (const id of ['__proto__', 'constructor', 'prototype']) {
+      const v = checkMemoryWriteOwnership({
+        incoming: mem({ mem_id: id }),
+        existing: null,
+        session: { ...SESSION, role: 'admin' },
+      });
+      expect(v.ok).toBe(false);
+    }
+  });
+
+  it('非管理员跨租户/跨用户写入与覆盖均拒绝；本人同租户放行', () => {
+    expect(checkMemoryWriteOwnership({ incoming: mem(), existing: null, session: SESSION }).ok).toBe(true);
+    expect(checkMemoryWriteOwnership({ incoming: mem({ team_id: 't2' }), existing: null, session: SESSION }).ok).toBe(false);
+    expect(checkMemoryWriteOwnership({ incoming: mem({ user_id: 'u2' }), existing: null, session: SESSION }).ok).toBe(false);
+    expect(checkMemoryWriteOwnership({
+      incoming: mem({ content: '覆盖' }),
+      existing: mem({ user_id: 'u2', content: '别人的' }),
+      session: SESSION,
+    }).ok).toBe(false);
+  });
+});

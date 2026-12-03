@@ -1,56 +1,59 @@
-﻿// 冲突裁决页 T5：完整编排 + mirror · 真实数据接真版
-// 队列 = 真实账本冲突（记忆表 conflict_id 标记 + conflict_resolve 审计「转人工」事件，
-// 桌面 Electron 下 = 主进程 FileStorage 持久库；浏览器降级内存态，无冲突诚实空态）。
-// 裁决走 ma._memoryOp / ma.write（真实写账本 + 审计：auto_override/merge 落定出队，
-// user_confirm/hold 写审计保持 pending）。
-// 与记忆库管理页一致：禁止注入演示/种子冲突 —— 队列只反映真实账本 pending 冲突；
-// 无真实冲突 → 诚实空态并引导去写入页产生真实记忆。
-// ⚠ 内核读不到（批次25 P0-7）→ 三态加载：显示内核原因 + 重试，绝不渲染成「无待裁决冲突」。
-// 批次53-R：版式按用户截图 1:1 重做为密集表格流（窄行高、小字号、chip 体系、四等宽裁决按钮），
-// 数据逻辑与全部 testid 零改动。
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { queueSort, auditPair, initialConflictId, overdueDays } from './logic.ts';
-import { publishSelection } from '../shared/selectionChannel.ts';
-import { useDisputeMirror } from './useDisputeMirror.ts';
-import { coreConflictHistory, coreConflicts, coreVerdict, type ConflictHistoryRow, type VerdictOutcome } from './coreDispute.ts';
-import { KernelLoadError, kernelErrorText, useKernelLoad } from '../shared/kernelLoad.tsx';
+﻿// 冲突裁决 · 按功能重构设计稿：待裁决（队列 + 旧/新对照 + 四动作）与处理记录。
+// 队列、历史、裁决全部走真实内核账本；读不到就是错误态，绝不用演示冲突冒充。
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useHostTheme } from '../shared/hostTheme.ts';
-import { DisputeQueue } from './DisputeQueue.tsx';
-import { DisputeVerdict, VERDICTS } from './DisputeVerdict.tsx';
-import { useToast } from './useToast.tsx';
+import { KernelLoadError, kernelErrorText, useKernelLoad } from '../shared/kernelLoad.tsx';
+import { publishSelection } from '../shared/selectionChannel.ts';
+import { coreConflictHistory, coreConflicts, coreVerdict, type ConflictHistoryRow, type VerdictOutcome } from './coreDispute.ts';
+import { auditPair, overdueDays } from './logic.ts';
+import { useDisputeMirror } from './useDisputeMirror.ts';
 import type { ConflictRecord, Verdict } from './types.ts';
+import '../shared/p7Dispute.css';
 
-/** 本地审计事件（18.4 约束5：old_id/new_id 成对） */
-interface AuditEvt {
-  action: string;
-  old_id: string;
-  new_id: string;
-  verdict: Verdict;
-  request_id: string;
-  note?: string;
+const VERDICTS: { key: Verdict; label: string; desc: string; note: string; cls: string }[] = [
+  { key: 'auto_override', label: '自动覆盖', desc: '旧值归档，新值置信 +0.1', note: '将旧值归档，新值置信 +0.1；冲突出队。', cls: '' },
+  { key: 'user_confirm', label: '人工确认', desc: '保留旧值，新值挂争议', note: '保留旧值，新值挂争议；冲突仍待后续裁决。', cls: 'primary' },
+  { key: 'merge', label: '合并', desc: '两条归档，生成合并记忆', note: '两条记忆归档，生成一条合并记忆；冲突出队。', cls: 'danger' },
+  { key: 'hold', label: '挂起', desc: '维持争议，等待后续', note: '维持争议，等待后续处理；冲突仍待裁决。', cls: 'danger' },
+];
+const TYPE_LABEL: Record<string, string> = {
+  direct_contradiction: '直接矛盾',
+  partial_overlap: '部分重叠',
+  context_dependent: '语境相关',
+  uncertain: '不确定',
+};
+const TYPE_CLASS: Record<string, string> = {
+  direct_contradiction: 'direct',
+  partial_overlap: 'partial',
+  context_dependent: 'context',
+  uncertain: '',
+};
+
+function timeText(ts: number): string {
+  const d = new Date(ts);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
-
-const NO_CONFLICTS: ConflictRecord[] = [];
-
-const verdictLabel = (v: Verdict): string => VERDICTS.find((x) => x.key === v)?.label ?? v;
 
 export function DisputePage({ load = coreConflicts, loadHistory = coreConflictHistory, verdict = coreVerdict }: {
   load?: () => Promise<ConflictRecord[]>;
   loadHistory?: () => Promise<ConflictHistoryRow[]>;
-  /** 测试可注入与 load/loadHistory 同一真实 storage 的裁决实现，保证「真写审计」闭环可验 */
   verdict?: (rec: ConflictRecord, v: Verdict) => Promise<VerdictOutcome>;
 } = {}) {
-  // 批次53：跟随壳层主题（浅/深），与监控/首页同口径；主题令牌内嵌 .dsp-page
   useHostTheme();
-  // D4：壳层深链 ?id= 预设选中；队列里没有该 id 时由下方 effect 回落第一条
-  const [selectedId, setSelectedId] = useState<string | null>(() => initialConflictId(location.search));
-  const [auditLog, setAuditLog] = useState<AuditEvt[]>([]);
-  /** 账本真实裁决历史（conflict_resolve 成对审计）；与审计失败分开存，失败如实显示 */
+  const ledger = useKernelLoad<ConflictRecord[]>('dispute', load);
+  const { phase, data, error: loadError, retry } = ledger;
+  const conflicts = useMemo(() => data ?? [], [data]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [tab, setTab] = useState<'pending' | 'history'>('pending');
+  const [filter, setFilter] = useState<'all' | 'overdue'>('all');
+  const [histFilter, setHistFilter] = useState<'all' | 'resolved' | 'pending'>('all');
   const [history, setHistory] = useState<ConflictHistoryRow[]>([]);
+  const [liveHistory, setLiveHistory] = useState<ConflictHistoryRow[]>([]);
   const [historyErr, setHistoryErr] = useState<string | null>(null);
-  /** 超期筛选：参考稿筛选行的真实可操作项（类型因内核未采样不可筛选） */
-  const [overdueOnly, setOverdueOnly] = useState(false);
-  const { node: toast, show } = useToast();
+  const [pendingVerdict, setPendingVerdict] = useState<Verdict | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
   const mirror = useDisputeMirror();
 
   const reloadHistory = useCallback(async () => {
@@ -62,279 +65,202 @@ export function DisputePage({ load = coreConflicts, loadHistory = coreConflictHi
     }
   }, [loadHistory]);
 
-  // 挂载：从真实账本读 pending 冲突队列（无种子兜底；读不到 = 错误态，不冒充无冲突）
-  const ledger = useKernelLoad<ConflictRecord[]>('dispute', load);
-  const { phase, data, error: loadError, retry } = ledger;
-  const conflicts = data ?? NO_CONFLICTS;
+  useEffect(() => { if (phase === 'ok') void reloadHistory(); }, [phase, reloadHistory]);
+  useEffect(() => {
+    if (phase === 'ok') setSelectedId((cur) => (conflicts.some((r) => r.id === cur) ? cur : conflicts[0]?.id ?? null));
+  }, [phase, conflicts]);
 
   const now = Date.now();
-  const filteredAll = queueSort(conflicts, now);
-  const overdueCount = filteredAll.filter((r) => r.overdue_days > 7).length;
-  const filtered = overdueOnly ? filteredAll.filter((r) => r.overdue_days > 7) : filteredAll;
-  const selected = conflicts.find((r) => r.id === selectedId) ?? null;
+  const sorted = useMemo(() => [...conflicts].sort((a, b) => b.overdue_days - a.overdue_days), [conflicts]);
+  const overdue = sorted.filter((c) => c.overdue_days > 7);
+  const visible = filter === 'overdue' ? overdue : sorted;
+  const selected = conflicts.find((c) => c.id === selectedId) ?? null;
 
-  // 历史：账本真实审计为主；本页刚裁决但账本尚未回读到的即时事件按 request_id 去重后置顶
-  const historyRows = useMemo(() => {
-    const live = auditLog.filter((e) => !e.request_id || !history.some((h) => h.request_id === e.request_id));
-    return [
-      ...live.map((e) => ({ request_id: e.request_id, verdict: e.verdict, note: `${e.note}（本页即时）` })),
-      ...history.map((h) => ({
-        request_id: h.request_id,
-        verdict: h.verdict,
-        note: `${h.note} · ${h.old_id} → ${h.new_id}`,
-      })),
-    ];
-  }, [auditLog, history]);
-
-  // 队列读到之后拉一次真实历史（失败不阻断页面，只在历史面板内如实提示）
   useEffect(() => {
-    if (phase !== 'ok') return;
-    void reloadHistory();
-  }, [phase, reloadHistory]);
-
-  // S4：把真实待裁决冲突回传给壳层属性检查器（无选中回传 null）
-  useEffect(() => {
-    if (!selected) {
-      publishSelection(null);
-      return;
-    }
-    const days = overdueDays(selected.created_at, Date.now());
+    if (!selected) { publishSelection(null); return; }
     publishSelection({
-      v: 1,
-      page: 'dispute.html',
-      title: `冲突 ${selected.id}`,
-      subtitle: '真实账本 pending 冲突 · 内核检测结果原样回传',
+      v: 1, page: 'dispute.html', title: `冲突 ${selected.id}`, subtitle: '真实账本 pending 冲突 · 内核检测结果原样回传',
       fields: [
-        { k: 'ID', v: selected.id, mono: true },
-        { k: '旧记忆', v: selected.old_id, mono: true },
-        { k: '新记忆', v: selected.new_id, mono: true },
-        { k: '旧置信度', v: String(selected.old_confidence) },
-        { k: '新置信度', v: String(selected.new_confidence) },
-        { k: '待裁决标记', v: selected.dispute_flag ? 'dispute_flag=true' : 'dispute_flag=false' },
-        { k: '创建时间', v: selected.created_at },
-        { k: '超期天数', v: `${days} 天（>7 天高亮）` },
+        { k: '旧记忆', v: selected.old_id, mono: true }, { k: '新记忆', v: selected.new_id, mono: true },
+        { k: '旧置信度', v: String(selected.old_confidence) }, { k: '新置信度', v: String(selected.new_confidence) },
+        { k: '创建时间', v: selected.created_at }, { k: '超期天数', v: `${overdueDays(selected.created_at, Date.now())} 天` },
       ],
     });
   }, [selected]);
 
-  // 首次读到队列 → 默认选中第一条；裁决后出队 → 顺延选中
-  useEffect(() => {
-    if (phase !== 'ok') return;
-    setSelectedId((cur) => (conflicts.some((r) => r.id === cur) ? cur : conflicts[0]?.id ?? null));
-  }, [phase, conflicts]);
+  const histRows = (liveHistory.length
+    ? [...liveHistory, ...history.filter((h) => !liveHistory.some((x) => x.request_id === h.request_id))]
+    : history
+  ).filter((h) => histFilter === 'all' || (histFilter === 'resolved' ? !h.pending : h.pending));
 
-  const handleVerdict = async (v: Verdict, _result: unknown) => {
-    if (!selected) return;
+  async function executeVerdict() {
+    if (!selected || !pendingVerdict || busy) return;
+    setBusy(true);
     try {
-      const out = await verdict(selected, v);
-      // 批次48 A19：request_id 只能来自内核裁决返回值；内核没给就不显示假 id
+      const out = await verdict(selected, pendingVerdict);
       const reqId = out.kernel_request_ids[0] ?? '';
-      const evt = auditPair(selected, v, reqId);
-      setAuditLog((prev) => [{ ...evt, note: out.merged_mem_id ? `${evt.note}（合并记忆 ${out.merged_mem_id}）` : evt.note }, ...prev]);
-      // G6 上抛：真发 /api/mirror/audit（失败由 mirrorClient 记录并可见），携带真实 verdict 与 request_id
-      mirror.audit('dispute', selected, v, reqId);
-      show(reqId ? `${evt.note}（${reqId}）` : `${evt.note}（内核未返回 request_id）`);
-      // 内核裁决后刷新队列：resolved 出队；user_confirm/hold 保持 pending（真实语义）
-      // 回读走同一个 load（测试注入同一 storage 时也保持真账本闭环）
+      const evt = auditPair(selected, pendingVerdict, reqId);
+      const pending = pendingVerdict === 'user_confirm' || pendingVerdict === 'hold';
+      setLiveHistory((prev) => [{
+        request_id: reqId, verdict: pendingVerdict, pending, resolved: !pending,
+        conflict_id: selected.id, old_id: selected.old_id, new_id: selected.new_id,
+        ts: Date.now(), note: `${evt.note}${out.merged_mem_id ? `（合并记忆 ${out.merged_mem_id}）` : ''}（本页即时）`,
+      }, ...prev]);
+      mirror.audit('dispute', selected, pendingVerdict, reqId);
+      setToast({ text: reqId ? `${evt.note}（${reqId}）` : `${evt.note}（内核未返回请求号）` });
+      setPendingVerdict(null);
       ledger.replace(await load());
-      // 历史同步回读账本（内核写的是成对审计，页面不自行编造历史行）
-      void reloadHistory();
+      await reloadHistory();
     } catch (e) {
-      show(`裁决失败：${kernelErrorText(e)}`);
+      setToast({ text: `裁决失败：${kernelErrorText(e)}`, bad: true });
+    } finally {
+      setBusy(false);
     }
-  };
-
-  // 批次53-R：页头单行（标题 + 规格注 + 右侧计数徽标）+ 密集表格流；testid 全保留。
-  // 批次54：页头下补第二行小灰 chip（对齐截图）；空态改「表头骨架 + 诚实空行」。
-  // 批次63：按设计稿 pg-dispute 校准——sub 补「§」前缀、计数徽标回 warn 色。
-  const head = (
-    <div className="af-head" data-testid="dispute-head">
-      <h1>冲突裁决</h1>
-      <span className="sub">§9.7 裁决队列 · write/sync 冲突 · 超期 7 天升级告警</span>
-      {phase === 'ok' && <span className="af-badge warn" data-testid="dispute-count">待裁决 {filtered.length}</span>}
-    </div>
-  );
-  // 参考稿筛选行：①待裁决队列 / ②超期 >7 天 是真筛选；③类型筛选因内核未采样如实禁用
-  const filterRow = (
-    <div className="af-chiprow" data-testid="dispute-filter">
-      <button
-        type="button" className="af-badge" data-testid="dispute-filter-all"
-        aria-pressed={!overdueOnly} onClick={() => setOverdueOnly(false)}
-      >
-        待裁决队列（{filteredAll.length}）
-      </button>
-      <button
-        type="button" className="af-badge" data-testid="dispute-filter-overdue"
-        aria-pressed={overdueOnly} onClick={() => setOverdueOnly(true)}
-      >
-        超期 &gt;7 天（{overdueCount}）
-      </button>
-      <button
-        type="button" className="af-badge" data-testid="dispute-filter-type" disabled
-        title="内核无 detect_conflicts 检测引擎：冲突类型未采样（null），无法按 write / sync 筛选"
-      >
-        类型：write / sync（不可用）
-      </button>
-      <span className="af-badge">不自动覆盖 · 保存原文</span>
-    </div>
-  );
-  // 参考稿「裁决历史」：表头与面板常驻；无记录时表体给一行如实空态，不整块隐藏
-  const historyPanel = (
-    <section className="af-panel" data-testid="dispute-history">
-      <div className="af-ph">
-        <h3>裁决历史</h3>
-        <span className="hint">conflict_resolve 成对审计 · 含 pending / resolved · 全部来自账本</span>
-      </div>
-      <div className="af-pb af-flush">
-        <ul className="audit-list" data-testid="audit-log">
-          <li className="q-head" aria-hidden="true">
-            <span>request_id</span>
-            <span>动作</span>
-            <span>note</span>
-          </li>
-          {historyErr ? (
-            <li className="empty-row" data-testid="dispute-history-error">
-              读取裁决历史失败：{historyErr}（队列不受影响）
-            </li>
-          ) : historyRows.length === 0 ? (
-            <li className="empty-row" data-testid="history-empty">
-              暂无裁决记录：账本中还没有 conflict_resolve 审计。完成一次裁决后，这里会出现内核返回的真实 request_id 行。
-            </li>
-          ) : (
-            historyRows.map((e, i) => (
-              <li className="a-row" key={`${e.request_id || 'live'}-${i}`} data-testid={`audit-row-${i}`}>
-                <span className="mid">{e.request_id || '账本无 request_id'}</span>
-                <span><i className={`chip ${e.verdict}`}>{verdictLabel(e.verdict)}</i></span>
-                <span className="note-cell">{e.note}</span>
-              </li>
-            ))
-          )}
-        </ul>
-      </div>
-    </section>
-  );
-  // 结构常驻：筛选行只在账本读成功后渲染（加载中不显示 0 冒充真实计数）
-  const shell = (inner: ReactNode) => (
-    <div className="dsp-page" data-testid="dispute-page">
-      <div className="dsp-scroll"><div className="dsp-main"><div className="af-stack">
-        {head}{phase === 'ok' && filterRow}{inner}
-      </div></div></div>
-    </div>
-  );
-
-  if (phase === 'loading') {
-    return shell(
-      <>
-        <div className="af-panel"><div className="af-pb"><div className="af-note">加载真实账本中…</div></div></div>
-        {toast}
-      </>,
-    );
   }
 
-  if (phase === 'error') {
-    return shell(
-      <>
-        <KernelLoadError what="读取待裁决冲突队列" error={loadError} onRetry={retry} />
-        {toast}
-      </>,
-    );
-  }
+  const typeLabel = (c: ConflictRecord) => (c.conflict_type ? TYPE_LABEL[c.conflict_type] : '未检测');
+  const ageText = (c: ConflictRecord) => c.overdue_days <= 0 ? '今天' : c.overdue_days > 7 ? `超期 ${c.overdue_days} 天` : `等待 ${c.overdue_days} 天`;
 
-  // 参考稿三块结构常驻：队列 / 双栏对比 / 裁决方式与动作 / 裁决历史。
-  // 空账本只影响「行」与「选中态」，不整块吞掉任何面板；未选中/无数据时给占位与禁用原因。
-  const queuePanel = conflicts.length === 0 ? (
-    <div className="af-panel" data-testid="dispute-empty">
-      <div className="af-ph">
-        <h3>冲突队列（0）</h3>
-        <span className="hint">仅 dispute_flag=true · 超期 &gt;7d 告警 · 类型未采样 = 内核无检测引擎</span>
-      </div>
-      <div className="af-pb af-flush">
-        <ul className="queue">
-          <li className="q-head" aria-hidden="true">
-            <span>conflict_id</span>
-            <span>类型</span>
-            <span>mem_id</span>
-            <span className="num">old 置信度</span>
-            <span className="num">new 置信度</span>
-            <span>等待</span>
-            <span>操作</span>
-          </li>
-          <li className="empty-row">
-            <b>当前账本无待裁决冲突。</b>
-            队列只反映真实账本中 pending 的冲突（记忆表 conflict_id 标记 + conflict_resolve
-            「转人工」审计）。请先在「写入页」产生记忆，当不同端对同一记忆产生并发版本时，
-            内核会真实产出冲突进入本队列。空账本不伪造数据。
-          </li>
-        </ul>
-      </div>
-    </div>
-  ) : (
-    <section className="af-panel">
-      <div className="af-ph">
-        <h3>冲突队列（{filtered.length}）</h3>
-        <span className="hint">仅 dispute_flag=true · 超期 &gt;7d 告警 · 类型未采样 = 内核无检测引擎</span>
-      </div>
-      <div className="af-pb af-flush">
-        {filtered.length === 0 ? (
-          <div className="queue empty" data-testid="queue-filter-empty">
-            当前筛选（超期 &gt;7 天）没有匹配的待裁决冲突；账本共 {filteredAll.length} 条，切回「待裁决队列」可见。
+  return (
+    <div className="p7-page cv-page" data-testid="dispute-page">
+      <div className="page">
+        <div className="page-head" data-testid="dispute-head">
+          <div>
+            <h1>冲突裁决</h1>
+            <div className="page-sub">
+              <span className={`live ${phase === 'loading' ? 'wait' : phase === 'error' ? 'bad' : overdue.length ? 'wait' : ''}`} />
+              <span>{phase === 'ok' ? `${sorted.length} 条待裁决` : phase === 'loading' ? '读取中' : '队列不可用'}</span>
+              <span className="sep" /><span>{phase === 'ok' ? `${overdue.length} 条超期` : '超期 —'}</span>
+              <span className="sep" /><span>本机账本</span>
+              <span className="sr-only" data-testid="dispute-count">{phase === 'ok' ? `${sorted.length} 条待裁决 · ${overdue.length} 条超期` : '队列不可用'}</span>
+            </div>
           </div>
-        ) : (
-          <DisputeQueue list={filtered} now={now} onSelect={setSelectedId} selectedId={selectedId ?? undefined} />
-        )}
-      </div>
-    </section>
-  );
-
-  return shell(
-    <>
-      {queuePanel}
-      <section className="af-panel" data-testid="compare-panel">
-        <div className="af-ph">
-          {/* 批次63：对齐设计稿——标题「双栏对比 · <conflict_id>」，hint「<mem_id> → <mem_id> 候选」
-              （内核冲突记录无版本号字段，不编造 v3→v4；用真实记忆 id 对）。 */}
-          <h3 className="mono-title">{selected ? `双栏对比 · ${selected.id}` : '双栏对比'}</h3>
-          <span className="hint">
-            {selected
-              ? `${selected.old_id} → ${selected.new_id} 候选`
-              : '未选中冲突 · 选中队列行后展示两侧正文/置信度'}
-          </span>
+          <div className="ph-actions">
+            <button className="btn ghost" type="button" data-testid="dispute-rules-btn">口径</button>
+            <button className="iconbtn" type="button" title="刷新" aria-label="刷新" data-testid="dispute-refresh" onClick={() => retry()} disabled={phase === 'loading'}>↻</button>
+          </div>
         </div>
-        <div className="af-pb">
-          {selected ? (
-            <div className="compare">
-              <div className="side old" data-testid="panel-old">
-                <div className="side-hd"><span className="tag">旧值</span><span className="meta">{selected.old_id} · conf {selected.old_confidence}</span></div>
-                <div className="side-bd"><del>{selected.old_content}</del></div>
+
+        <div className="tabs" role="tablist" aria-label="冲突裁决工作区">
+          <button className={`tab${tab === 'pending' ? ' active' : ''}`} type="button" role="tab" aria-selected={tab === 'pending'} data-testid="dispute-tab-pending" onClick={() => setTab('pending')}>待裁决<span className="num">{phase === 'ok' ? sorted.length : '…'}</span></button>
+          <button className={`tab${tab === 'history' ? ' active' : ''}`} type="button" role="tab" aria-selected={tab === 'history'} data-testid="dispute-tab-history" onClick={() => setTab('history')}>处理记录<span className="num">{historyErr ? '…' : history.length}</span></button>
+        </div>
+
+        {phase === 'loading' && <div className="card"><div className="card-bd mini">加载真实账本中…</div></div>}
+        {phase === 'error' && <KernelLoadError what="读取待裁决冲突队列" error={loadError} onRetry={retry} />}
+
+        {phase === 'ok' && tab === 'pending' && (
+          <section aria-label="待裁决冲突">
+            <div className="toolbar">
+              <div className="seg" data-testid="dispute-filter" aria-label="筛选待裁决冲突">
+                <button className={filter === 'all' ? 'on' : ''} type="button" aria-pressed={filter === 'all'} data-testid="dispute-filter-all" onClick={() => setFilter('all')}>全部 <b>{sorted.length}</b><span className="sr-only">待裁决队列（{sorted.length}）</span></button>
+                <button className={filter === 'overdue' ? 'on' : ''} type="button" aria-pressed={filter === 'overdue'} data-testid="dispute-filter-overdue" onClick={() => setFilter('overdue')}>超期 &gt;7 天 <b>{overdue.length}</b></button>
+                <button type="button" className="badge" data-testid="dispute-filter-type" disabled title="内核无检测引擎，冲突类型未采样">类型：write / sync（不可用）</button>
               </div>
-              <div className="side new" data-testid="panel-new">
-                <div className="side-hd"><span className="tag">新值</span><span className="meta">{selected.new_id} · conf {selected.new_confidence}</span></div>
-                <div className="side-bd"><ins>{selected.new_content}</ins></div>
+              <div className="right"><span className="mini">{filter === 'overdue' ? '只显示等待超过 7 天的冲突' : '按等待时长排序'}</span></div>
+            </div>
+            <div className="case-shell">
+              <aside className="side" aria-label="待裁决队列">
+                <div className="side-hd"><b>待裁决</b><span className="n">{sorted.length}</span></div>
+                <div className="side-scroll">
+                  <ul className="cq-list" id="queue" data-testid="queue">
+                    {sorted.length === 0 ? (
+                      <li><div className="side-empty" data-testid="dispute-empty"><div className="ec">⚖</div><b>没有待裁决冲突</b><span>本机账本当前没有待处理冲突。</span><span className="sr-only">当前账本无待裁决冲突</span></div></li>
+                    ) : visible.length === 0 ? (
+                      <li><div className="side-empty" data-testid="queue-filter-empty"><div className="ec">✓</div><b>没有超期冲突</b><span>账本共 {sorted.length} 条待裁决，均未超过 7 天。</span><button className="btn sm" type="button" onClick={() => setFilter('all')}>查看全部</button></div></li>
+                    ) : visible.map((c, i) => (
+                      <li className={`cq-li${c.id === selectedId ? ' selected' : ''}${c.overdue_days > 7 ? ' overdue' : ''}`} key={c.id}>
+                        <button className="cq" type="button" data-testid={`queue-item-${i}`} aria-current={c.id === selectedId ? 'true' : undefined} onClick={() => { setSelectedId(c.id); setPendingVerdict(null); }}>
+                          <span className="cq-top"><span className={`cq-type ${c.conflict_type ? TYPE_CLASS[c.conflict_type] : ''}`}>{typeLabel(c)}</span><span className={`cq-age${c.overdue_days > 7 ? ' bad' : ''}`}>{ageText(c)}</span></span>
+                          <span className="cq-content"><span className="cq-val old" title={c.old_content}>{c.old_content}</span><span className="cq-arrow">→</span><span className="cq-val new" title={c.new_content}>{c.new_content}</span></span>
+                          <span className="cq-meta"><span className="id">{c.id}</span><span className="conf">置信 {c.old_confidence.toFixed(2)} / {c.new_confidence.toFixed(2)}</span><span className="sr-only">{c.old_id} {c.new_id} {c.old_confidence}</span></span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </aside>
+              <section className="detail" id="detail" data-testid="detail" aria-label="冲突对比与裁决">
+                <div className="detail-inner">
+                  <div className="detail-hd">
+                    <h2>双栏对比 · {selected ? selected.id : '未选中'}</h2>
+                    {selected && <div className="detail-badges"><span className={`badge ${selected.overdue_days > 7 ? 'bad' : 'plain'}`}>{ageText(selected)}</span><span className={`badge ${selected.conflict_type === 'direct_contradiction' ? 'bad' : selected.conflict_type === 'partial_overlap' ? 'warn' : selected.conflict_type ? 'info' : ''}`}>{typeLabel(selected)}</span></div>}
+                  </div>
+                  <div className="detail-note"><span>来源</span><span className="mono">{selected ? `${selected.old_id} → ${selected.new_id}` : '未选中'}</span><span className="sep" /><span>{selected ? `创建 ${new Date(selected.created_at).toLocaleString('zh-CN', { hour12: false })}` : '从左侧选择一条冲突开始'}</span></div>
+                  <div className="compare" data-testid="compare-panel">
+                    <span className="sr-only">双栏对比</span>
+                    {selected ? <span className="sr-only">{selected.old_id} → {selected.new_id} 候选</span> : null}
+                    {selected ? (
+                      <>
+                        <article className="cmp old" data-testid="panel-old"><div className="cmp-hd"><span className="cmp-side">旧值</span><span className="cmp-conf">置信 {selected.old_confidence.toFixed(2)}</span></div><div className="cmp-bd"><p className="cmp-text"><del>{selected.old_content}</del></p></div><div className="cmp-ft"><span className="id" title={selected.old_id}>{selected.old_id}</span></div></article>
+                        <article className="cmp new" data-testid="panel-new"><div className="cmp-hd"><span className="cmp-side">新值</span><span className="cmp-conf">置信 {selected.new_confidence.toFixed(2)}</span></div><div className="cmp-bd"><p className="cmp-text"><ins>{selected.new_content}</ins></p></div><div className="cmp-ft"><span className="id" title={selected.new_id}>{selected.new_id}</span></div></article>
+                      </>
+                    ) : <div className="cmp-empty" data-testid="compare-empty"><b>{filter === 'overdue' ? '没有超期冲突' : '选择左侧一条冲突'}</b><span>{filter === 'overdue' ? `切换到“全部”查看 ${sorted.length} 条待裁决。` : '旧值与新值会在这里并排对照。'}</span></div>}
+                  </div>
+                  <div className="verdict" data-testid="verdict-panel">
+                    <div className="toolbar" data-testid="dispute-verdict-mode"><span className="mini">裁决方式</span><button type="button" className="badge info" aria-pressed="true" data-testid="dispute-mode-human">人工裁决</button><button type="button" className="badge" data-testid="dispute-mode-ai" disabled title="内核未提供 AI 裁决通道">AI 裁决（不可用）</button></div>
+                    <div className="verdict-hd"><b>如何处理</b><span className="mini">{selected ? '选择一种处理方式后确认' : '未选择冲突'}</span></div>
+                    <div className="v-grid" data-testid="verdict-buttons">
+                      {VERDICTS.map((v) => (
+                        <button className={`v-btn ${v.cls}${pendingVerdict === v.key ? ' on' : ''}`} type="button" key={v.key} data-testid={`verdict-${v.key}`} disabled={!selected || busy} onClick={() => setPendingVerdict(v.key)}>
+                          <span className="v-label">{v.label}</span><span className="v-desc">{v.desc}</span>
+                        </button>
+                      ))}
+                    </div>
+                    {selected && pendingVerdict && (
+                      <div className="confirm" data-testid="verdict-confirm">
+                        <div className="confirm-text"><b>{VERDICTS.find((v) => v.key === pendingVerdict)?.label}</b> · {VERDICTS.find((v) => v.key === pendingVerdict)?.note}</div>
+                        <div className="confirm-actions"><button className="btn sm" type="button" data-testid="verdict-confirm-cancel" onClick={() => setPendingVerdict(null)}>取消</button><button className="btn sm primary" type="button" data-testid="verdict-confirm-exec" disabled={busy} onClick={() => void executeVerdict()}>{busy ? '执行中…' : '确认执行'}</button></div>
+                      </div>
+                    )}
+                    <div className="verdict-foot" data-testid="req-hint"><span className="dot" /><span>回执由内核返回，旧 / 新成对写入审计</span></div>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </section>
+        )}
+
+        {phase === 'ok' && (
+          <section data-testid="dispute-history" aria-label="处理记录" hidden={tab !== 'history'}>
+            <div className="toolbar">
+              <div className="seg" data-testid="history-filter" aria-label="筛选处理记录">
+                {([['all', '全部'], ['resolved', '已落定'], ['pending', '保持待裁决']] as const).map(([k, label]) => {
+                  const n = k === 'all' ? history.length : k === 'resolved' ? history.filter((h) => !h.pending).length : history.filter((h) => h.pending).length;
+                  return <button key={k} className={histFilter === k ? 'on' : ''} type="button" aria-pressed={histFilter === k} data-testid={`history-filter-${k}`} onClick={() => setHistFilter(k)}>{label} <b>{n}</b></button>;
+                })}
+              </div>
+              <div className="right"><span className="mini">账本回执</span></div>
+            </div>
+            <div className="hist-card" data-testid="audit-log">
+              <div className="hist-head"><span>时间</span><span>处理方式</span><span>结果</span><span>说明</span><span>回执</span><span /></div>
+              <div className="hist-body">
+                {historyErr ? (
+                  <div className="hist-empty" data-testid="dispute-history-error"><div className="ec">!</div><b>处理记录读取失败</b><span>{historyErr}</span></div>
+                ) : histRows.length === 0 ? (
+                  <div className="hist-empty" data-testid="history-empty"><div className="ec">○</div><b>{history.length ? '没有符合条件的记录' : '还没有处理记录'}</b><span>{history.length ? '切换筛选查看其他回执。' : '完成一次裁决后，账本回执会出现在这里。'}</span></div>
+                ) : histRows.map((h, i) => (
+                  <div className="hist-item" key={`${h.request_id}-${i}`} data-testid={`audit-row-${i}`}>
+                    <div className="hist-row">
+                      <span className="h-time">{timeText(h.ts)}</span>
+                      <span className="h-verdict">{VERDICTS.find((v) => v.key === h.verdict)?.label ?? h.verdict}</span>
+                      <span className="h-state"><span className={`badge ${h.pending ? 'warn' : 'ok'}`}>{h.pending ? '保持待裁决' : '已落定'}</span></span>
+                      <span className="h-note" title={h.note}>{h.note || '未记录'}</span>
+                      <span className="h-receipt" title={h.request_id}>{h.request_id || '未记录'}</span>
+                      <span className="h-arrow">›</span>
+                    </div>
+                    <div className="hist-detail"><span><span className="k">冲突</span><span className="v">{h.conflict_id ?? '未记录'}</span></span><span><span className="k">旧记忆</span><span className="v">{h.old_id || '未记录'}</span></span><span><span className="k">新记忆</span><span className="v">{h.new_id || '未记录'}</span></span>{h.merged_mem_id ? <span><span className="k">合并为</span><span className="v">{h.merged_mem_id}</span></span> : null}<span className="wide"><span className="k">回执</span><span className="v">{h.request_id || '未记录'}</span></span></div>
+                  </div>
+                ))}
               </div>
             </div>
-          ) : (
-            <div className="af-note" data-testid="compare-empty">在队列中选择一条冲突查看对照。</div>
-          )}
-          {/* 参考稿「裁决方式切换」：人工可用；AI 裁决内核未接，如实禁用并写原因 */}
-          <div className="verdict-mode" data-testid="dispute-verdict-mode">
-            <span className="vm-label">裁决方式</span>
-            <button type="button" className="af-badge" data-testid="dispute-mode-human" aria-pressed="true">人工裁决</button>
-            <button
-              type="button" className="af-badge" data-testid="dispute-mode-ai" disabled
-              title="内核未提供 AI 裁决通道（无建议生成 / 无自动落定），当前只能用下方四项人工裁决"
-            >
-              AI 裁决（不可用）
-            </button>
-            <span className="vm-hint">AI 裁决需内核提供建议通道，当前未接入；下方四项动作即人工裁决</span>
-          </div>
-          <DisputeVerdict
-            record={selected}
-            onVerdict={handleVerdict}
-          />
-        </div>
-      </section>
-      {historyPanel}
-      {toast}
-    </>,
+          </section>
+        )}
+
+        {toast && <div className={`toast ${toast.bad ? 'bad' : 'ok'}`} role="status" data-testid="toast" style={{ position: 'fixed', right: 18, bottom: 18, zIndex: 30 }}><span><b>{toast.text}</b></span><button className="close" type="button" aria-label="关闭" onClick={() => setToast(null)}>×</button></div>}
+        {!toast && <span data-testid="toast" hidden />}
+        <span className="sr-only">{timeText(now)}</span>
+      </div>
+    </div>
   );
 }

@@ -169,8 +169,8 @@ test.describe('自我净化与生长页 · 真实账本', () => {
       await expect(page.locator(`[data-testid="growth-group-${id}"]`)).toBeVisible();
     }
     await expect(page.locator('[data-testid="growth-group-dedup"]')).toContainText('判重样本');
-    await expect(page.locator('[data-testid="growth-group-params"]')).toContainText('权重和');
-    await expect(page.locator('[data-testid="growth-group-audit"]')).toContainText('growth_op 条目');
+    await expect(page.locator('[data-testid="growth-group-params"]')).toContainText('权重合计');
+    await expect(page.locator('[data-testid="growth-group-audit"]')).toContainText('操作记录');
     // 场景卡动作真跳转到原面板（能力未丢）
     await page.locator('[data-testid="growth-jump-dedup"]').click();
     await expect(page.locator('[data-testid="dedup-card"]')).toBeVisible();
@@ -243,7 +243,7 @@ test.describe('自我净化与生长页 · 真实账本', () => {
   test('白底：三个页签内的卡片底色 = --surface（浅色 #FFFFFF / 深色 #0C1424）', async ({ page }) => {
     await page.goto(APP);
     const readBg = () => page.evaluate(() => {
-      const cards = Array.from(document.querySelectorAll('.af-page .card'))
+      const cards = Array.from(document.querySelectorAll('.growth7-page .card'))
         .filter((el) => (el as HTMLElement).offsetParent !== null);
       return cards.map((el) => getComputedStyle(el as HTMLElement).backgroundColor);
     });
@@ -253,10 +253,10 @@ test.describe('自我净化与生长页 · 真实账本', () => {
       expect(bgs.length).toBeGreaterThan(0);
       for (const bg of bgs) expect(bg).toBe('rgb(255, 255, 255)');
     }
-    // 深色主题：同一批卡切到对应深色 surface（#0C1424），不是写死白底
+    // 深色主题：同一批卡切到对应深色 surface（#0E1928 设计令牌），不是写死白底
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
     const dark = await readBg();
     expect(dark.length).toBeGreaterThan(0);
-    for (const bg of dark) expect(bg).toBe('rgb(12, 20, 36)');
+    for (const bg of dark) expect(bg).toBe('rgb(14, 25, 40)');
   });
 });

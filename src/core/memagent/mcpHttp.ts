@@ -7,6 +7,7 @@
 //         结果块顺序 = [display.line, 完整 JSON, display.markdown（RAG 统计汇总 + 编号依据 + 折叠明细）, 展示要求]；
 //         另附 structuredContent（含背景/省量/金额/折叠明细）。
 import { createServer as httpCreateServer } from 'node:http';
+import { createHash, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createMemAgent } from './agent.ts';
 import { InMemoryStorage } from './storage.ts';
@@ -373,6 +374,10 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
 
   /** 会话 → 调用方（批次15：initialize.clientInfo 自报）；客户端不维护会话时用 UA 兜底 */
   const clientBySession = new Map<string, string>();
+  /** P2-4：服务端签发的会话 → 绑定指纹（令牌哈希 + 租户身份）。
+   *  客户端自报的 Mcp-Session-Id 只有在本表命中且指纹一致时才算「可靠会话」，
+   *  否则不继承任何召回状态/调用方归因（防伪造「已召回」与污染 client 审计）。 */
+  const bindingBySession = new Map<string, string>();
   /**
    * 批次47（L2）+ 第四层（2026-11-17）：会话 → **最近一次调用 recall_memory 的时间戳**。
    * 只跟踪「带 Mcp-Session-Id 的可靠会话」——会话身份由服务端在 initialize 时签发并关联（协议级，不依赖客户端配置），
@@ -417,6 +422,15 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
   let servedPort = port;
   const detailBase = () => `http://${host}:${servedPort}`;
   const remember = (map: Map<string, string>, key: string, value: string) => {
+    map.delete(key);
+    map.set(key, value);
+    if (map.size > MAX_CLIENT_SESSIONS) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
+    }
+  };
+  /** P1-1：所有按会话记账的 Map 都封顶，防止令牌持有者用任意 Mcp-Session-Id 撑爆内存。 */
+  const rememberSession = <V>(map: Map<string, V>, key: string, value: V): void => {
     map.delete(key);
     map.set(key, value);
     if (map.size > MAX_CLIENT_SESSIONS) {
@@ -683,7 +697,7 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
           roundAt,
           recallAt: recallAt ?? null,
         });
-        if (reliable) calledBySession.set(incomingSid, true);
+        if (reliable) rememberSession(calledBySession, incomingSid, true);
         // P1-9：门禁段结束——含 currentRoundAt() 读钩子账本 + emitMcpCallAudit 落盘，二者都在内核之外
         const tGateDone = Date.now();
         // C 方案：严格门禁开启时覆盖**所有**非 recall 工具（含原本只软提醒的读类）；
@@ -709,7 +723,7 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
         }
         // recall 调用即记录本会话的召回时间（仅可靠会话跟踪；不可靠会话无法可靠归因，按软提醒常驻处理）。
         if (name === 'recall_memory' && reliable) {
-          recallAtBySession.set(incomingSid, Date.now());
+          rememberSession(recallAtBySession, incomingSid, Date.now());
         }
         try {
           const out = await callTool(name, args, client, acct, renderFold, renderFoldFlat);
@@ -803,8 +817,11 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
     if (req.method === 'GET' && (path === '/recall' || path.startsWith('/recall/'))) {
       if (rejectUntrustedHost(req, res, [servedPort])) return;
       const id = path.slice('/recall/'.length);
-      const ticket = /^[A-Za-z0-9_-]{16,32}$/.test(id) ? detailTickets.take(id) : null;
+      const ticket = /^[A-Za-z0-9_-]{16,32}$/.test(id) ? detailTickets.view(id) : null;
       const html = ticket ? ticket.html : null;
+      // P2-17：页面脚本只允许票据绑定的 nonce；不再放行 unsafe-inline / 事件处理器。
+      const nonce = ticket?.nonce ?? randomBytes(18).toString('base64');
+      const scriptSrc = `script-src 'nonce-${nonce}'`;
       // 2026-11-30（用户实机回归）：非 404 而回 200 的诚实失效页。为什么：SCNet/CodeBuddy 这类宿主把
       // 内嵌预览的非 2xx 当成「页面加载失败」弹自己的错误屏（“重新打开 / 返回登录页”），
       // 用户看到的是一堆看不懂的报错而不是我们写的退路。页面本身不带任何数据，仍由票据+白名单把守。
@@ -814,7 +831,7 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'no-referrer',
         'Content-Security-Policy':
-          "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'none'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'",
+          `default-src 'none'; base-uri 'none'; object-src 'none'; style-src 'unsafe-inline'; ${scriptSrc}; img-src 'none'; connect-src 'self'; frame-src 'none'; worker-src 'none'; frame-ancestors 'none'; form-action 'none'`,
       });
       res.end(html ?? buildRecallDetailExpiredPage());
       if (opts.onViewDetail) opts.onViewDetail(html ? 'ok' : 'miss');
@@ -833,12 +850,7 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
         return;
       }
       const id = path.slice('/recall/'.length, -'/feedback'.length);
-      const ticket = detailTickets.take(id);
-      if (!ticket) {
-        res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: false, error: 'ticket_expired' }));
-        return;
-      }
+      // P1-2：先读 body 校验；非法 mem_id/verdict 只回 400，不烧掉唯一一次反馈机会。
       let raw = '';
       let size = 0;
       let bad = false;
@@ -860,13 +872,25 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
             const p = JSON.parse(raw) as Record<string, unknown>;
             const memId = p.mem_id;
             const verdict = p.verdict;
-            if (typeof memId !== 'string' || !ticket.memIds.includes(memId)) {
+            const peeked = detailTickets.peekFeedback(id);
+            if (!peeked) {
+              res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'ticket_expired' }));
+              return;
+            }
+            if (typeof memId !== 'string' || !peeked.memIds.includes(memId)) {
               throw new Error('mem_id 不在本次召回白名单内');
             }
             if (verdict !== 'confirm' && verdict !== 'reject' && verdict !== 'disputed') {
               throw new Error('verdict 非法');
             }
-            const out = await runFeedbackTool(ma, storage, { mem_id: memId, verdict }, DEFAULT_MCP_ACCOUNT);
+            const ticket = detailTickets.consumeFeedback(id, (t) => t.memIds.includes(memId));
+            if (!ticket) {
+              res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'ticket_expired' }));
+              return;
+            }
+            const out = await runFeedbackTool(ma, storage, { mem_id: memId, verdict }, ticket.account, { client: 'recall-detail' });
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: out.ok, mem_id: memId, verdict, trust_delta: out.trust_delta }));
           } catch (e) {
@@ -885,7 +909,8 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
     }
     // D6-4：令牌 → 账户按库解析（引导令牌 → 引导账户；库令牌 → 各自 scope/is_admin/user_id；
     // 未配置库时仅引导令牌可用 = 现状行为不变）。解析失败一律 401。
-    const reqAccount = resolveAccountFor(tokenFromHeaders(req.headers), {
+    const requestToken = tokenFromHeaders(req.headers);
+    const reqAccount = resolveAccountFor(requestToken, {
       serverToken: token, store: opts.tokenStore, bootstrap: account, memberStore: opts.memberStore,
     });
     if (!reqAccount) {
@@ -919,7 +944,14 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
           const uaHeader = req.headers['user-agent'];
           const ua = typeof uaHeader === 'string' ? uaHeader : undefined;
           const sidHeader = req.headers['mcp-session-id'];
-          const incomingSid = typeof sidHeader === 'string' ? sidHeader : '';
+          let incomingSid = typeof sidHeader === 'string' ? sidHeader.trim() : '';
+          // P2-4：会话指纹绑定 —— 令牌哈希（不存明文）+ 租户三元组。
+          const tokenFingerprint = createHash('sha256').update(requestToken ?? '', 'utf8').digest('hex').slice(0, 32);
+          const sessionBinding = [reqAccount.enterprise_id, reqAccount.team_id, reqAccount.user_id, tokenFingerprint].join('\u0000');
+          // 非 initialize 请求若带会话头，必须是本服务签发且属于当前令牌；否则降级为不可靠请求。
+          if (method !== 'initialize' && incomingSid) {
+            if (bindingBySession.get(incomingSid) !== sessionBinding) incomingSid = '';
+          }
           // 批次41-X（方案 C）：显式身份头优先——一键接入写进配置的 X-Memagent-Client 每次请求都带，
           // 不共用 UA/会话这类「别人也会命中」的键，从根上消除 41-S 的跨客户端串号。
           const declaredClient = clientFromExplicitHeader(req.headers[MCP_CLIENT_HEADER]);
@@ -940,6 +972,7 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
           if (method === 'initialize') {
             const sid = ulid();
             const selfId = declaredClient ?? clientFromInitialize(params);
+            rememberSession(bindingBySession, sid, sessionBinding);
             if (selfId) {
               remember(clientBySession, sid, selfId);
               // 批次41-S（方案 B）：有辨识度 UA 才登记；或自报名本身是**已知客户端产品**也登记——

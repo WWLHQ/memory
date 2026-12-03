@@ -11,7 +11,7 @@ import type { AddressInfo } from 'node:net';
 import {
   LEGACY_DEEPSEEK_KEY_FILE, LLM_CONFIG_FILE, LLM_KEYS_FILE, LLM_PRESETS, LlmGatewayProvider, applyProbeResult, applyProxyAccounting,
   buildLayerPrompt, chatEndpoint, defaultLlmConfig, keyExists, llmEngineViews, loadLlmConfig, loadLlmGateway,
-  loadLlmKeys, mergeLlmConfig, saveLlmConfig, saveLlmKey, testEngine,
+  loadLlmKeys, mergeLlmConfig, normalizeBaseUrl, saveLlmConfig, saveLlmKey, testEngine,
   type LlmEngineConfig, type LlmGatewayConfig,
 } from '../llmGateway.ts';
 import { UNSET_MANUAL_BILLING } from '../../shared/billing.ts';
@@ -274,6 +274,43 @@ describe('chatEndpoint（版本段规则）', () => {
     const v4 = eng('kimi', { baseURL: `${base.kimi}/api/paas/v4` });
     await new LlmGatewayProvider({ engines: [v4] }, KEYS).call('', 'ping', { request_id: 'r', usage: 'call' });
     expect(captures[0].url).toBe('/api/paas/v4/chat/completions');
+  });
+});
+
+describe('P1-11 baseURL SSRF / 密钥外送闸门', () => {
+  test('只放行公网 https 与本机回环 http；元数据/私网/file/内嵌凭据一律拒绝', () => {
+    expect(normalizeBaseUrl('https://api.deepseek.com/v1/')).toBe('https://api.deepseek.com/v1');
+    expect(normalizeBaseUrl('http://127.0.0.1:11434')).toBe('http://127.0.0.1:11434');
+    expect(normalizeBaseUrl('http://localhost:8000/v1')).toBe('http://localhost:8000/v1');
+    for (const bad of [
+      'http://169.254.169.254/latest/meta-data',
+      'http://metadata.google.internal/computeMetadata/v1',
+      'http://10.0.0.8/v1',
+      'http://192.168.1.10/v1',
+      'http://172.20.0.1/v1',
+      'file:///etc/passwd',
+      'https://user:pass@api.deepseek.com/v1',
+      'https://api.deepseek.com/v1?next=http://127.0.0.1',
+      'http://api.deepseek.com/v1',
+    ]) {
+      expect(() => normalizeBaseUrl(bad)).toThrow();
+    }
+  });
+
+  test('预设引擎锁死主机：改 baseURL 不能把已存密钥发到攻击者域', () => {
+    const preset = LLM_PRESETS.find((p) => p.preset === 'deepseek')!;
+    expect(() => normalizeBaseUrl('https://evil.example/v1', preset)).toThrow(/主机固定/);
+    expect(() => mergeLlmConfig(cfg(), { engines: [{ id: 'deepseek', baseURL: 'https://evil.example/v1' }] })).toThrow();
+  });
+
+  test('落盘配置含恶意地址 → 回读时回落预设安全地址，不把旧密钥带去新主机', () => {
+    const dir = tempDir();
+    const bad: LlmGatewayConfig = {
+      engines: [{ ...eng('deepseek'), enabled: true, baseURL: 'http://169.254.169.254/latest' }],
+    };
+    saveLlmConfig(dir, bad);
+    const got = loadLlmConfig(dir).engines[0];
+    expect(got.baseURL).toBe('https://api.deepseek.com');
   });
 });
 

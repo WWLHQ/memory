@@ -178,58 +178,47 @@ export function RetrievalPage() {
   const toggle = (id: string) => setSelectedId((cur) => (cur === id ? null : id));
 
   return (
-    <div className="ret-page" data-testid="retrieval-page">
-      {/* 从审计页 ↗ 带 ?request_id= 跳来时，真查账本回放该链路；无参数不渲染 */}
-      <AuditTrailCard search={typeof window === 'undefined' ? '' : window.location.search} />
-
-      {/* v5 页头（批次 B）：20px 标题 + tagline 胶囊 + 分隔符元信息行 + 右侧导出主操作 */}
-      <div className="p0-pagehead" data-testid="ret-head">
-        <div className="p0-ph-main">
-          <div className="p0-ph-title">
+    <div className="p5-page ret-page" data-testid="retrieval-page">
+      <div className="page">
+        <div className="page-head" data-testid="ret-head">
+          <div>
             <h1>检索记忆</h1>
-            <span className="p0-tagline">recall_memory 同源 · 全部项目合并去重</span>
+            <div className="page-sub">
+              <span className={`live${phase === 'ERROR' ? ' bad' : ''}`} />
+              <span>本机账本</span>
+              <span className="sep" />
+              <span>范围 <b>{qv.project === ALL_PROJECTS_SCOPE ? '全部项目' : qv.project}</b></span>
+              <span className="sep" />
+              <span>今日召回 <b>{recent.today} 次</b></span>
+              <span className="sep" />
+              <span>本地检索不调大模型</span>
+            </div>
           </div>
-          <div className="p0-ph-meta">
-            <span data-testid="ret-head-meta">
-              {phase === 'RESULT' && result
-                ? `命中 ${displayHits.length} 条`
-                : phase === 'LOADING'
-                  ? '召回中…'
-                  : phase === 'ERROR'
-                    ? '检索失败（真实错误，见下方面板）'
-                    : '尚未检索'}
-            </span>
-            <span className="p0-ph-sep" />
-            <span>{phase === 'RESULT' && result ? `用时 ${result.latency_ms} ms` : '运行一次真实检索后显示读数'}</span>
-            <span className="p0-ph-sep" />
-            <span>预算 {budgetView.budget_tokens}t</span>
-            <span className="p0-ph-sep" />
-            <span>令牌作用域 + 3000t 硬熔断</span>
+          <div className="ph-actions">
+            <button type="button" className="btn" data-testid="export-results" onClick={exportCsv} disabled={displayHits.length === 0}>导出结果</button>
+            <button type="button" className="btn ghost" onClick={() => loadHistory()}>刷新</button>
           </div>
         </div>
-        <div className="p0-ph-actions">
-          {displayHits.length > 0 && (
-            <button type="button" className="p0-btn" data-testid="export-results" onClick={exportCsv}>导出 CSV</button>
-          )}
-        </div>
-      </div>
 
-      <span className="ret-seg" role="tablist" aria-label="检索页标签">
-        {TABS.map((t) => (
-          <button
-            type="button"
-            key={t.id}
-            role="tab"
-            aria-selected={tab === t.id}
-            className={`ret-seg-item${tab === t.id ? ' active' : ''}`}
-            data-testid={`ret-tab-${t.id}`}
-            onClick={() => setTab(t.id)}
-          >
-            {t.label}
-            {t.id === 'history' && history.rows.length > 0 ? <span className="ret-tabnum">{history.rows.length}</span> : null}
-          </button>
-        ))}
-      </span>
+        <div className="tabs" role="tablist" aria-label="检索子页面">
+          {TABS.map((t) => (
+            <button
+              type="button"
+              key={t.id}
+              role="tab"
+              aria-selected={tab === t.id}
+              className={`tab${tab === t.id ? ' active' : ''}`}
+              data-testid={`ret-tab-${t.id}`}
+              onClick={() => setTab(t.id)}
+            >
+              {t.id === 'work' ? '检索' : t.id === 'history' ? '最近查询' : '规则'}
+              {t.id === 'history' && history.rows.length > 0 ? <span className="num">{history.rows.length}</span> : null}
+            </button>
+          ))}
+        </div>
+
+        {/* 从审计页带 request_id 跳来时，真查账本回放该链路；无参数不渲染 */}
+        <AuditTrailCard search={typeof window === 'undefined' ? '' : window.location.search} />
 
       {tab === 'work' && (
         <>
@@ -283,8 +272,8 @@ export function RetrievalPage() {
             </div>
           )}
 
-          <div className="ret-work">
-            <div className="ret-work-main">
+          <div className="split">
+            <div className="stack">
               <section className="ret-card ret-reslist-card" data-testid="result-list">
                 <div className="ret-sec-hd">
                   <h3>结果</h3>
@@ -320,6 +309,9 @@ export function RetrievalPage() {
                 ))}
               </section>
 
+            </div>
+
+            <aside className="rail">
               {current ? (
                 <ContextPanel
                   hit={current}
@@ -330,7 +322,7 @@ export function RetrievalPage() {
               ) : (
                 <div className="ret-ctx ret-ctx-idle" data-testid="context-idle">
                   <div className="ret-sec-hd"><h3>命中上下文</h3><span className="ret-note">片段 → 关联记忆</span></div>
-                  <div className="ret-note">点开上面任意一条结果，这里显示原文片段、关联记忆与只读参数。</div>
+                  <div className="ret-note">点开左侧任意一条结果，这里显示原文片段、关联记忆与只读参数。</div>
                 </div>
               )}
 
@@ -338,7 +330,7 @@ export function RetrievalPage() {
                 <section className="ret-card ret-trail" data-testid="audit-trail">
                   <div className="ret-sec-hd">
                     <h3>审计轨迹</h3>
-                    <span className="ret-note">recall 已落 audit.jsonl</span>
+                    <span className="ret-note">召回已写入审计账本</span>
                   </div>
                   <div className="ret-trail-line">
                     <span className="ret-trail-k">request_id =</span>
@@ -355,12 +347,10 @@ export function RetrievalPage() {
                       payload {result.budget.payload_tokens}t · 耗时 {result.latency_ms} ms · 深度 {result.depth}
                     </span>
                   </div>
-                  <div className="ret-note">审计由内核 recall 真实写入；未采集字段（如 LLM usage）不在此臆测。</div>
+                  <div className="ret-note">审计由内核召回真实写入；未采集字段（如模型用量）不在此臆测。</div>
                 </section>
               )}
-            </div>
 
-            <aside className="ret-work-rail">
               {/* 顺序：Token 预算 → 最近召回（紧跟预算卡，不再沉到最底下）→ 漏斗 → 裁剪明细 */}
               {result ? (
                 <TokenBudgetCard
@@ -411,7 +401,7 @@ export function RetrievalPage() {
         <div className="ret-card ret-history-card">
           <div className="ret-sec-hd">
             <h3>历史查询</h3>
-            <span className="ret-sub">来源：账本审计 action=recall（最近 10 条）</span>
+            <span className="ret-sub">来源：账本召回审计（最近 10 条）</span>
             <span className="ret-sec-right"><button type="button" className="ret-btn" onClick={loadHistory}>刷新</button></span>
           </div>
           {history.phase === 'loading' ? (
@@ -429,7 +419,7 @@ export function RetrievalPage() {
                 <thead>
                   <tr>
                     <th>查询号</th><th>查询</th><th>场景 / 模式</th><th>命中</th>
-                    <th>payload</th><th>耗时</th><th>结果</th><th>时间</th>
+                    <th>注入量</th><th>耗时</th><th>结果</th><th>时间</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -456,7 +446,7 @@ export function RetrievalPage() {
       {tab === 'rules' && (
         <div className="ret-rules-grid">
           <div className="ret-card">
-            <div className="ret-sec-hd"><h3>场景与预算（R9）</h3></div>
+            <div className="ret-sec-hd"><h3>场景与预算</h3></div>
             <table className="ret-table">
               <thead><tr><th>场景</th><th>预算</th><th>回灌深度</th><th>重排</th></tr></thead>
               <tbody>
@@ -467,7 +457,7 @@ export function RetrievalPage() {
                       <td>{s === 'default' ? '默认' : s === 'task_start' ? '任务启动' : s === 'history_query' ? '历史查询' : '合规关键'}</td>
                       <td className="num">{b.budget} t</td>
                       <td>{b.backfillDepth}</td>
-                      <td>{b.rerank === true ? '强制开（R5）' : b.rerank === 'auto' ? '自动' : '关'}</td>
+                      <td>{b.rerank === true ? '强制开' : b.rerank === 'auto' ? '自动' : '关'}</td>
                     </tr>
                   );
                 })}
@@ -490,7 +480,7 @@ export function RetrievalPage() {
           <div className="ret-card">
             <div className="ret-sec-hd"><h3>审计字段</h3></div>
             <ul className="ret-bullets">
-              <li>query_id（request_id）可回放：查询 / 场景 / 模式 / 命中数 / payload / 耗时 / evidence_thin。</li>
+              <li>请求号可回放：查询 / 场景 / 模式 / 命中数 / 注入量 / 耗时 / 证据是否稀薄。</li>
               <li>未采集字段（pipeline LLM usage 等）如实留空，不用 0 冒充已接通。</li>
               <li>异常态：超时回退第二层；硬熔断后禁用检索 3 秒（§6）。</li>
               <li>本页规则只读，不提供修改内核参数入口。</li>
@@ -499,8 +489,9 @@ export function RetrievalPage() {
         </div>
       )}
 
-      {toastMsg && <div className="ret-toast" data-testid="toast" role="status">{toastMsg}</div>}
-      {toast}
+        {toastMsg && <div className="ret-toast" data-testid="toast" role="status">{toastMsg}</div>}
+        {toast}
+      </div>
     </div>
   );
 }

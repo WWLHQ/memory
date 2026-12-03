@@ -1,8 +1,10 @@
 /**
- * fold_card_check.mjs 单元测试（2026-11-23，2026-11-24 补硬阻断）
+ * fold_card_check.mjs 单元测试（2026-11-30 根治版：只读审计，零阻断零回灌）
  * 判据：召回卡必须由 show_widget 渲染；有召回且命中>0 必须出卡；零命中可不出；
- *       卡片后不得再有 assistant 正文（2026-11-23 新增，防「卡片在中间+结论重复」）；
- *       该项 2026-11-24 升级为 exit 2 硬阻断（只提醒已经连续 12 次拦不住）。
+ *       卡片后不得再有 assistant 正文。
+ * 2026-11-30 根治：宿主不传 stop_hook_active，exit 2 / additionalContext 均被当新 user
+ *       消息回灌 → 模型重写整条 → 又出卡 → 又卡后正文 → 死循环（当日实测 6 次）。
+ *       新契约：任何情况都 {continue:true} 且不带 hookSpecificOutput，只写审计。
  */
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
@@ -124,10 +126,11 @@ describe('findTextAfterCard 卡片后零正文（2026-11-23 新增判据）', ()
   });
 });
 
-describe('fold_card_check 硬阻断（2026-11-24：只提醒拦不住，升级 exit 2）', () => {
+describe('fold_card_check 只读审计（2026-11-30 根治：零阻断零回灌）', () => {
   const hook = join(process.cwd(), 'src/electron/host-hooks/fold_card_check.mjs');
   const assistant = (text: string) => JSON.stringify({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] });
   const card = JSON.stringify({ type: 'function_call', name: 'show_widget', arguments: { widget_code: '💠 Memory' } });
+  const fixedCard = JSON.stringify({ type: 'function_call', name: 'show_widget', arguments: { widget_code: '<details data-recall-card-v1>🧠 Memory ｜ 🎯 命中 1 条 ｜ ⚡ 省 100t</details>' } });
   const recall = JSON.stringify({
     type: 'function_call_result', name: 'DeferExecuteTool',
     output: { text: JSON.stringify({ request_id: 'req_TEST', hits: [{ mem_id: 'm1' }] }) },
@@ -153,38 +156,46 @@ describe('fold_card_check 硬阻断（2026-11-24：只提醒拦不住，升级 e
     return { ...r, audit, dir };
   }
 
-  it('真脚本：卡后有正文 → exit 2 且 stderr 要求删卡后文字（不是重做整条）', () => {
-    const r = runHook([recall, assistant('正文 🔎 本轮召回：req_TEST'), card, assistant('卡后又多说了一句')]);
-    expect(r.status).toBe(2);
-    expect(r.stderr).toContain('删掉');
-    expect(r.stderr).toContain('不要重新调 show_widget');
-    expect(r.stdout).toContain('"continue":false');
+  it('真脚本·根治：卡后有正文 → exit 0 且无 hookSpecificOutput（结构上不可能回灌）', () => {
+    const r = runHook([recall, assistant('正文 🔎 本轮召回：req_TEST'), fixedCard, assistant('卡后又多说了一句')]);
+    expect(r.status).toBe(0);
+    expect(r.stdout).not.toContain('continue":false');
+    expect(r.stdout).not.toContain('hookSpecificOutput');
+    expect(r.audit).toContain('echo:issues');
+    expect(r.audit).toContain('卡片后仍有 assistant 正文');
   });
 
-  it('真脚本·死循环回归：卡后补「卡片已输出」确认话 → 仍 exit 2，但不误报「缺凭证/缺复盘」', () => {
-    // 2026-11-24 真因：出卡后又补一句确认话 → extractLastAssistantText 取到那句（无凭证）
-    // → 误报缺凭证 → 重做又补话 → 无限循环。修复后：校验取卡前主体正文，只报卡后正文一项。
+  it('真脚本·死循环回归：卡后补确认话 → 只审计不阻断，且不误报「缺凭证」', () => {
     const r = runHook([
       recall,
       assistant('正文+复盘+沉淀\n\n🔎 本轮召回：req_TEST'),
-      card,
+      fixedCard,
       assistant('（卡片已作为本次回答绝对最后一条内容输出，卡后零文字。）'),
     ]);
-    expect(r.status).toBe(2);
-    expect(r.stderr).not.toContain('缺 🔎');
-    expect(r.stderr).not.toContain('缺凭证');
-    expect(r.stderr).toContain('把「最后一张召回卡之后」的 assistant 文字整段删掉');
+    expect(r.status).toBe(0);
+    expect(r.audit).not.toContain('缺 🔎');
+    expect(r.audit).not.toContain('缺凭证');
+    expect(r.audit).toContain('echo:issues');
   });
 
-  it('真脚本：正文→出卡、卡后无正文 → exit 0', () => {
+  it('真脚本：正文→出卡、卡后无正文 → exit 0 且记 ok', () => {
+    const r = runHook([recall, assistant('正文 🔎 本轮召回：req_TEST'), fixedCard]);
+    expect(r.status).toBe(0);
+    expect(r.audit).toContain('"decision":"ok"');
+  });
+
+  it('真脚本：手写卡（无固定模板标识）→ 只记 echo:hand-written-card，不阻断', () => {
     const r = runHook([recall, assistant('正文 🔎 本轮召回：req_TEST'), card]);
     expect(r.status).toBe(0);
+    expect(r.audit).toContain('echo:hand-written-card');
+    expect(r.stdout).not.toContain('hookSpecificOutput');
   });
 
-  it('真脚本：仅缺凭证（软违规）不阻断，仍 exit 0 并注入提醒', () => {
-    const r = runHook([recall, assistant('正文无凭证'), card]);
+  it('真脚本：仅缺凭证（软违规）→ exit 0 且审计记 issues，不注入提醒', () => {
+    const r = runHook([recall, assistant('正文无凭证'), fixedCard]);
     expect(r.status).toBe(0);
-    expect(r.stdout).toContain('凭证行');
+    expect(r.audit).toContain('凭证行');
+    expect(r.stdout).not.toContain('hookSpecificOutput');
   });
 
   it('真脚本：stop_hook_active 时直接放行，阻断重试不循环', () => {
@@ -219,47 +230,54 @@ describe('fold_card_check 硬阻断（2026-11-24：只提醒拦不住，升级 e
     expect(r.status).toBe(0);
   });
 
-  it('真脚本·本轮内违规仍拦：同轮回灌前若有卡后正文，仍 exit 2（防放行过度）', () => {
-    // 没有 feedback 注入，卡后正文在同一真实提问轮内 → 必须仍被拦
+  it('真脚本·本轮内卡后正文：只审计不阻断（根治优先于当场纠正）', () => {
     const r = runHook([
       user('真实提问'),
-      assistant('正文 🔎 本轮召回：req_TEST'), card, assistant('卡后又多说了'),
+      assistant('正文 🔎 本轮召回：req_TEST'), fixedCard, assistant('卡后又多说了'),
     ]);
-    expect(r.status).toBe(2);
+    expect(r.status).toBe(0);
+    expect(r.audit).toContain('echo:issues');
+    expect(r.stdout).not.toContain('hookSpecificOutput');
   });
 
-  // ── 2026-11-28 根治「重复卡片 + 重复复盘」───────────────────────────────
-  it('真脚本·折叠卡回灌轮禁止输出：写了正文 → exit 2，且要求「一个字都不要写」', () => {
+  // ── 2026-11-30 根治「回灌轮重写整条」───────────────────────────────
+  it('真脚本·折叠卡回灌轮写了正文 → 仍 exit 0、零回灌（只记 echo:feedback-fold-card）', () => {
     const fb = user('Stop hook feedback:\n【折叠卡违规·只做一件事】把「最后一张召回卡之后」的 assistant 文字整段删掉即可');
     const r = runHook([
-      user('真实提问'), assistant('正文+复盘 🔎 本轮召回：req_TEST'), card,
+      user('真实提问'), assistant('正文+复盘 🔎 本轮召回：req_TEST'), fixedCard,
       assistant('卡后一句'), fb,
-      // 旧行为：回灌轮放行 → 模型重写整条 → 第二张卡 + 第二份复盘
-      assistant('正文又写一遍+复盘 🔎 本轮召回：req_TEST'), card,
+      assistant('正文又写一遍+复盘 🔎 本轮召回：req_TEST'), fixedCard,
     ]);
-    expect(r.status).toBe(2);
-    expect(r.stderr).toContain('一个字都不要写');
+    expect(r.status).toBe(0);
+    expect(r.audit).toContain('echo:feedback-fold-card');
+    expect(r.stdout).not.toContain('hookSpecificOutput');
   });
 
-  it('真脚本·回灌轮零输出 → 放行（合规结束）', () => {
+  it('固定模板标识与内核同源：hook 与 recallInsight 都用 data-recall-card-v1（防两套口径漂移）', () => {
+    const src = readFileSync(hook, 'utf8');
+    expect(src).toContain("'data-recall-card-v1'");
+    expect(src).not.toContain('data-recall-card-v2');
+  });
+
+  it('真脚本·回灌轮零输出 → 仍只审计放行', () => {
     const fb = user('Stop hook feedback:\n【折叠卡违规·只做一件事】把最后一张召回卡之后的文字删掉');
     const r = runHook([
-      user('真实提问'), assistant('正文 🔎 本轮召回：req_TEST'), card,
+      user('真实提问'), assistant('正文 🔎 本轮召回：req_TEST'), fixedCard,
       assistant('卡后一句'), fb,
     ]);
     expect(r.status).toBe(0);
-    expect(r.audit).toContain('pass:feedback-silent');
+    expect(r.audit).toContain('echo:feedback-fold-card');
   });
 
-  it('真脚本·同一转录只阻断一次：第二次违规改提醒放行（阻断不再制造重复重写）', () => {
+  it('真脚本·同一转录重复触发：每次都 exit 0、无回灌（幂等，不再制造重复重写）', () => {
     const dir = mkdtempSync(join(tmpdir(), 'fold-card-check-once-'));
-    const bad = [user('真实提问'), assistant('正文 🔎 本轮召回：req_TEST'), card, assistant('卡后正文')];
+    const bad = [user('真实提问'), assistant('正文 🔎 本轮召回：req_TEST'), fixedCard, assistant('卡后正文')];
     const first = runHookAt(dir, bad);
-    // 宿主若没传 stop_hook_active 就会连续回灌，旧实现每次都 exit 2 → 无限重写
     const second = runHookAt(dir, bad);
-    expect(first.status).toBe(2);
+    expect(first.status).toBe(0);
     expect(second.status).toBe(0);
-    expect(second.audit).toContain('block-once-skip');
+    expect(first.stdout).not.toContain('hookSpecificOutput');
+    expect(second.stdout).not.toContain('hookSpecificOutput');
   });
 
   it('blockedRecently 纯函数：同转录 10 分钟内算已阻断，超时/换转录/空状态都不算', async () => {

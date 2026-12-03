@@ -34,16 +34,23 @@ export interface L0EnvelopeV2 {
 /** wrapped DEK：密码派生 KEK 包裹（salt 随记录存，iv/tag/ct 为包裹结果） */
 export interface L0Wrap {
   salt: string;
+  /** P2-15：该包裹实际使用的 PBKDF2 迭代数；旧记录缺省 = 100k（迁移兼容） */
+  iter?: number;
   iv: string;
   tag: string;
   ct: string;
 }
 
-export const L0_KEK_ITER = 100_000;
+/** P2-15/16：新签发 KEK 的迭代数（2026 口径）；旧信封仍按各自记录的 iter 解密。 */
+export const L0_KEK_ITER = 210_000;
+export const L0_LEGACY_KEK_ITER = 100_000;
+const MIN_KDF_ITER = 100_000;
+/** 上限防「信封写出 iter=2^31」造成解密时无限占用 CPU（不可信文件输入的 DoS 面）。 */
+export const MAX_KDF_ITER = 1_000_000;
 export const L0_DEK_BYTES = 32;
 const L0_WRAP_SALT_BYTES = 16;
 
-const ITER = 100_000;          // PBKDF2 迭代（§4.1）
+const ITER = L0_KEK_ITER;       // PBKDF2 迭代（§4.1）
 const KEY_BYTES = 32;          // AES-256
 const IV_BYTES = 12;
 const SALT_BYTES = 16;
@@ -155,10 +162,14 @@ export async function encryptL0(plain: string, password: string): Promise<string
 }
 
 /** 解析信封；非法格式返回 null（调用方按 E_AUTH_L0 处理） */
+function validIter(iter: unknown): iter is number {
+  return typeof iter === 'number' && Number.isInteger(iter) && iter >= MIN_KDF_ITER && iter <= MAX_KDF_ITER;
+}
+
 export function parseL0Envelope(raw: string): L0Envelope | null {
   try {
     const o = JSON.parse(raw) as Partial<L0Envelope>;
-    if (o?.alg !== 'AES-256-GCM' || !o.salt || !o.iv || !o.ct || !o.tag || !o.iter) return null;
+    if (o?.alg !== 'AES-256-GCM' || !o.salt || !o.iv || !o.ct || !o.tag || !validIter(o.iter)) return null;
     return o as L0Envelope;
   } catch {
     return null;
@@ -225,7 +236,15 @@ export function newWrapSalt(): string {
 
 /** PBKDF2-SHA256 派生 32 字节 KEK（仅主进程：Node crypto；浏览器不派生任何 L0 密钥） */
 export async function deriveKek(password: string, saltB64: string, iter = L0_KEK_ITER): Promise<Uint8Array> {
+  if (!validIter(iter)) throw new MemAgentError('E_AUTH_L0', `PBKDF2 迭代数非法（允许 ${MIN_KDF_ITER}–${MAX_KDF_ITER}）`);
   return deriveKeyNode(password, unb64(saltB64), iter);
+}
+
+/** P2-15：读取包裹声明的迭代数；旧记录无 iter 时按 100k 兼容。非法值一律拒绝。 */
+export function kekIterOf(wrap: Pick<L0Wrap, 'iter'>): number {
+  const iter = wrap.iter ?? L0_LEGACY_KEK_ITER;
+  if (!validIter(iter)) throw new MemAgentError('E_AUTH_L0', 'L0 密钥包裹的迭代数非法（文件可能被篡改）');
+  return iter;
 }
 
 async function encryptRaw(data: Uint8Array, key: Uint8Array): Promise<{ iv: string; tag: string; ct: string }> {

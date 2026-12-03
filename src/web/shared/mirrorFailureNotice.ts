@@ -38,7 +38,9 @@ function render(f: MirrorFailure): void {
   el.textContent = '';
 
   const text = document.createElement('span');
-  text.textContent = `镜像上抛失败：${f.source}/${f.action} · ${f.reason}（可选后端不可达，本地数据未受影响）`;
+  const reason = /^HTTP \d+/.test(f.reason) ? f.reason : '网络不可达';
+  text.textContent = `数据上报未完成：${reason}（本地数据未受影响）`;
+  text.title = f.reason;
   el.appendChild(text);
 
   const btn = document.createElement('button');

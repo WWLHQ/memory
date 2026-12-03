@@ -185,6 +185,8 @@ async function writeAudit(
     action: 'personal_memory',
     form: ctx.form,
     user_id: ctx.owner,
+    enterprise_id: ctx.enterprise_id,
+    team_id: ctx.team_id,
     ts: (ctx.now ?? Date.now)(),
     detail: {
       op,

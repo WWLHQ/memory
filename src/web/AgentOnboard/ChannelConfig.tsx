@@ -10,7 +10,7 @@ interface Props {
 export function ChannelConfig({ chan, onChange }: Props) {
   return (
     <div className="af-row">
-      <span className="dim">采集通道（19.3）：</span>
+      <span className="dim">采集通道：</span>
       <label className="sw">
         <input
           type="checkbox"

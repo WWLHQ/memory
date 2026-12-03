@@ -1,4 +1,4 @@
-// 阶段4-G / B6：审计回显按账本真实事件类型。
+﻿// 阶段4-G / B6：审计回显按账本真实事件类型。
 // 旧实现把 param_save（保存 model_config）包装成 llm_proxy 回执，编造
 // llm_proxy_source='agent:local' / cost=0 / mode='local'，UI 还把这三列显示出来。
 // 本套件锁住：配置保存是 model_config 事件、字段取自账本 detail、真实代理审计不受影响。
@@ -89,7 +89,7 @@ describe('审计回显事件类型诚实化（阶段4-G / B6 变异杀手）', (
     fireEvent.click(screen.getByTestId('save-config'));
     await waitFor(() => expect(screen.getByTestId('audit-entry-0')).toBeInTheDocument());
     const row = screen.getByTestId('audit-entry-0');
-    expect(row).toHaveTextContent('model_config');
+    expect(row).toHaveTextContent('模型配置');
     expect(row).toHaveTextContent('vector=');
     expect(row).toHaveTextContent('384 维');
     expect(row).toHaveTextContent('重嵌入');

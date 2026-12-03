@@ -76,8 +76,10 @@ export function projectInScope(account: ScopeAccount, projectId: string): boolea
       return account.user_id === owner || isAdmin;
     }
     case 'general': {
-      const list = account.scope_project_ids && account.scope_project_ids.length > 0
-        ? account.scope_project_ids : ['*'];
+      // P2-5：空 scope 不是「未配置 = 全放行」，而是「没有任何 general 项目授权」——
+      // 历史记录/成员密钥出现空数组时必须 fail-closed；'*' 只可能是显式写入的值。
+      const list = Array.isArray(account.scope_project_ids) ? account.scope_project_ids : [];
+      if (list.length === 0) return false;
       if (list.includes('*')) return true;
       return list.includes(projectId);
     }

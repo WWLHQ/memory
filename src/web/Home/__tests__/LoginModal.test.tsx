@@ -232,4 +232,25 @@ describe('T8 登录卡片组件', () => {
     expect(container.querySelector('#loginErr')?.textContent).toContain('锁定');
     expect(container.querySelector('[data-testid="lock-count"]')?.textContent).toContain('后解锁');
   });
+
+  it('注册弹窗如实标注本机校验码：不冒充人类验证', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      json: async () => ({
+        id: 'cap_1', code: '654321',
+        note: '本机无短信/邮件通道：该码只用于限制脚本请求频率，不构成人类验证',
+      }),
+    })));
+    const { container } = render(<Harness />);
+    const toggle = Array.from(container.querySelectorAll('button'))
+      .find((b) => (b.textContent ?? '').includes('点击注册'))!;
+    await act(async () => {
+      fireEvent.click(toggle);
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('本机校验码');
+    expect(container.textContent).toContain('不构成人类验证');
+    expect((container.querySelector('#captcha') as HTMLInputElement).placeholder).toContain('654321');
+    expect(container.textContent).not.toMatch(/^验证码$/m);
+    vi.unstubAllGlobals();
+  });
 });

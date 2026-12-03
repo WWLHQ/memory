@@ -116,15 +116,18 @@ describe('lifecycle_op：执行器对外暴露', () => {
     expect(await storage.getMemory('m1')).toMatchObject({ version: 2, confidence: 0.8 });
   });
 
-  it('未装配密钥：approve 如实标 unsigned_no_key，不冒充已签名', async () => {
+  it('未装配密钥：approve/apply 一律 fail-closed，不生成不可验签的审批', async () => {
     const storage = new InMemoryStorage();
     await rejectedMemory(storage);
     const plan = await planOf(storage);
-    const approved = await runLifecycleOpTool(storage, { action: 'approve', proposal_id: plan.candidates[0].proposal_id }, ADMIN) as {
-      signature_status: string; approval: { signature?: string };
-    };
-    expect(approved.signature_status).toBe('unsigned_no_key');
-    expect(approved.approval.signature).toBeUndefined();
+    const pid = plan.candidates[0].proposal_id;
+    await expect(runLifecycleOpTool(storage, { action: 'approve', proposal_id: pid }, ADMIN))
+      .rejects.toThrow(/审批密钥未配置/);
+    await expect(runLifecycleOpTool(storage, {
+      action: 'apply', proposal_id: pid,
+      approval: { subject: ADMIN.user_id, approved_at: 1, proposal_hash: 'x' },
+    }, ADMIN)).rejects.toThrow(/审批密钥未配置/);
+    expect(await storage.getMemory('m1')).toMatchObject({ version: 1, confidence: 0.5 });
   });
 
   it('outbox 未装配时如实回 available:false；装配后能看到 pending', async () => {

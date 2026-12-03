@@ -33,6 +33,47 @@ describe('FileStorage（桌面 P0 主源 · 零依赖纯文件）', () => {
     expect(await s.queryAudit({})).toEqual([]);
   });
 
+  it('批次49 P1-13：开启增量日志后单条写入只追加，镜像可重放，close 压缩为完整快照', async () => {
+    const s = new FileStorage(db, { journal: true });
+    await s.putMemory(mem('m1'));
+    await s.putMemory(mem('m2'));
+    await s.deleteMemory('m2');
+    await s.createProject({ project_id: 'P-user', kind: 'user', owner_user_id: 'u1', created_by: 'u1' });
+    // 未 close：基准快照尚未生成，只读镜像仍能通过日志看到最新状态
+    const mirror = new FileStorage(db, { readonly: true, reloadOnMtime: true, journal: true });
+    expect((await mirror.listMemories({})).map((m) => m.mem_id)).toEqual(['m1']);
+    expect((await mirror.getProject('P-user'))?.owner_user_id).toBe('u1');
+    s.close();
+    const doc = JSON.parse(readFileSync(db, 'utf8')) as { memories: Record<string, unknown>; projects: Record<string, unknown> };
+    expect(Object.keys(doc.memories)).toEqual(['m1']);
+    expect(doc.projects['P-user']).toBeTruthy();
+    expect(readFileSync(`${db}.journal.jsonl`, 'utf8')).toBe('');
+  });
+
+  it('P2-11：mem_id 为原型键时拒绝写入/删除，历史文件里的原型键不载入', async () => {
+    const s = new FileStorage(db);
+    await expect(s.putMemory(mem('__proto__'))).rejects.toThrow(/mem_id 形状非法/);
+    await expect(s.putMemory(mem('constructor'))).rejects.toThrow(/mem_id 形状非法/);
+    await expect(s.deleteMemory('__proto__')).rejects.toThrow(/mem_id 形状非法/);
+    expect(await s.getMemory('__proto__')).toBeNull();
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    s.close();
+
+    writeFileSync(db, JSON.stringify({
+      memories: {
+        '__proto__': { mem_id: '__proto__', content: 'evil' },
+        'constructor': { mem_id: 'constructor', content: 'evil' },
+        mem_ok: mem('mem_ok'),
+      },
+      audit: [],
+      projects: {},
+    }), 'utf8');
+    const reopened = new FileStorage(db);
+    expect((await reopened.listMemories({})).map((m) => m.mem_id)).toEqual(['mem_ok']);
+    expect(await reopened.getMemory('__proto__')).toBeNull();
+    expect(({} as Record<string, unknown>).content).toBeUndefined();
+  });
+
   it('putMemory + getMemory 往返（含完整对象保真）', async () => {
     const s = new FileStorage(db);
     await s.putMemory(mem('m1', { decay_class: 'warm' }));

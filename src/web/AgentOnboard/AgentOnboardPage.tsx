@@ -1,4 +1,4 @@
-// Agent 接入页容器（REQ-003 · 批次48 起 1:1 对齐设计真源 stratum-a-full.html pg-agent 段）：
+﻿// Agent 接入页容器（REQ-003 · 批次48 起 1:1 对齐设计真源 stratum-a-full.html pg-agent 段）：
 // 单页版式 af-head → 一键接入流水线（三步）→ 扫描明细 → Agent 卡区(af-g3) → MCP 客户端面板 → 网页版对话接入。
 // 业务内核复用 src/agentOnboard/*（状态机/校验/服务），此处只做"原型逻辑 → React state"的翻译。
 // 批次16：登录自动接入结果经 storage 事件即时恢复；卡片接真实统计/熔断/延迟/租户。
@@ -31,25 +31,26 @@ import { useHostTheme } from '../shared/hostTheme.ts';
 import { useSessionContext } from '../shared/session.ts';
 import { requestShellView } from '../shared/shellNavigate.ts';
 import './theme.css';
+import '../shared/connPage.css';
 
 // 19.10 运行时检测当前端（实现已抽到 shared/detectForm.ts：壳层启动自动接入也要用同一份）。
 // 这里原样再导出，页面内部与既有调用方（含测试）的引用路径都不变。
 import { detectForm } from '../shared/detectForm.ts';
 export { detectForm };
 
-const RUNNING_STAGES = ['扫描注册信号中…', '自动打标 P0/P1/P2 中…', '按默认值绑定中…', '测通并写审计中…'];
+const RUNNING_STAGES = ['扫描注册信号中…', '自动分级中…', '按默认值绑定中…', '测通并写审计中…'];
 
 /** R2：记忆读写须带 project_id（关闭共享后请确认 project_id 仍可解析） */
 function checkR2(a: UiAgentCard): string | null {
   if (toolRef(a.tools.write).on && !a.iso.projShare) {
-    return 'R2：记忆读写须带 project_id（关闭共享后请确认 project_id 仍可解析）';
+    return '记忆读写须带项目 ID（关闭共享后请确认项目 ID 仍可解析）';
   }
   return null;
 }
 
 /** R4：双通道至少开一个 */
 function checkR4(a: UiAgentCard): string | null {
-  if (!a.chan.webhook && !a.chan.api) return 'R4：双通道（Webhook + API 拉取）至少开一个，否则记忆库无法采集（5.1）';
+  if (!a.chan.webhook && !a.chan.api) return '双通道（Webhook + API 拉取）至少开一个，否则记忆库无法采集';
   return null;
 }
 
@@ -145,6 +146,9 @@ export function AgentOnboardPage() {
   const [toastMsg, setToastMsg] = useState('');
   /** 流水线最近一次触发方式（设计稿 hint：trigger=login|manual|discover） */
   const [lastTrigger, setLastTrigger] = useState<string>(() => (initial ? 'login' : '未触发'));
+  // 这两个状态必须在任何提前 return 之前声明（P0-3：未登录门禁曾把它们挡在 Hook 顺序之外）。
+  const [tab, setTab] = useState(0);
+  const [selectedName, setSelectedName] = useState<string>('');
   /** MCP 客户端计数随面板迁到「MCP 接入」页，本页不再读取（避免重复扫描） */
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const stageTimers = useRef<Array<ReturnType<typeof setTimeout>>>([]);
@@ -278,7 +282,7 @@ export function AgentOnboardPage() {
       // R3：scene=critical 时 mode 不得 minimal（16.5）
       if (tool === 'recall' && a.tools.recall.scene === 'critical' && a.tools.recall.mode === 'minimal') {
         a.tools.recall.mode = '';
-        toast('critical 禁极简，已回落自动（16.5）');
+        toast('严重场景禁止极简模式，已回落自动');
       }
       return a;
     });
@@ -289,8 +293,8 @@ export function AgentOnboardPage() {
       a.iso = { ...a.iso, [key]: checked };
       toast(
         key === 'projShare'
-          ? (checked ? '已开启 project_id 跨 Agent 共享' : '已关闭：该项目记忆不再跨 Agent 共享')
-          : (checked ? '个人偏好跨 Agent/项目共享（user_id 级）' : '个人偏好随项目隔离'),
+          ? (checked ? '已开启项目 ID 跨 Agent 共享' : '已关闭：该项目记忆不再跨 Agent 共享')
+          : (checked ? '个人偏好跨 Agent/项目共享（按用户）' : '个人偏好随项目隔离'),
       );
       return a;
     });
@@ -357,7 +361,7 @@ export function AgentOnboardPage() {
           keyTail: r.card?.keyTail, rev: r.rev,
         });
         refreshStats();
-        toast(`已轮换，旧 Key ${a.key.grace}h 内有效（4.1）`);
+        toast(`已轮换，旧 Key ${a.key.grace} 小时内仍有效`);
       });
     }
     if (act === 'save') {
@@ -370,7 +374,7 @@ export function AgentOnboardPage() {
     }
   };
 
-  const onRidClick = (name: string) => toast(`开审计页（独立窗口）定位 ${name} 的 request_id 链路（18.2-E）`);
+  const onRidClick = (name: string) => toast(`打开审计页（独立窗口）定位 ${name} 的请求链路`);
 
   /* ---------- 自动接入：三路真扫 → 建卡 → auto_bind → 写 MCP ---------- */
   const runPipeline = useCallback((mode: 'discover' | 'manual' | 'auto') => {
@@ -575,159 +579,283 @@ export function AgentOnboardPage() {
     { k: 3, title: '拨测', note: 'agent_test 真实写审计 · 成功率/延时来自 /audit' },
   ];
 
+  const selectedAgent = agents.find((a) => a.name === selectedName) ?? agents[0] ?? null;
+  const connectedCount = agents.filter((a) => a.state === 'connected').length;
+  const degradedCount = agents.filter((a) => a.state === 'degraded').length;
+  const totalTests = Object.values(stats).reduce((n, s) => n + s.tests, 0);
+  const totalPassed = Object.values(stats).reduce((n, s) => n + s.passed, 0);
+  const passRate = totalTests > 0 ? `${((totalPassed / totalTests) * 100).toFixed(1)}%` : '无样本';
+  const stateText = (a: UiAgentCard): { text: string; cls: string } =>
+    a.state === 'connected' ? { text: '已连通', cls: 'ok' }
+      : a.state === 'degraded' ? { text: '已降级', cls: 'warn' }
+        : { text: '待接入', cls: '' };
+  const initials = (name: string): string =>
+    name.replace(/[^A-Za-z\u4e00-\u9fa5]/g, '').slice(0, 2).toUpperCase() || 'AG';
+
   return (
-    <div className="aob-page" data-testid="agent-onboard-page">
-      <div className="aob-scroll">
-        <div className="aob-main af-stack">
-          <div className="af-head" data-testid="agent-head">
+    <div className="cn-page" data-testid="agent-onboard-page">
+      <div className="page">
+        <div className="page-head" data-testid="agent-head">
+          <div>
             <h1>Agent 接入</h1>
-            <span className="sub">登录即自动接入 · 三路真扫 · 状态由内核账本重建（sync_scope=local-only）</span>
-            <div className="right">
-              <button
-                className="af-btn" type="button" data-testid="head-manual-detect"
-                disabled={installedBusy || running} onClick={onManualDetect}
-              >
-                🔍 手动检测
-              </button>
-              <button className="af-btn" type="button" data-testid="head-rebind-all" onClick={onRebindAll}>
-                撤销并重接
-              </button>
+            <div className="page-sub">
+              <span className={`live${failure ? ' bad' : ''}`} />
+              本机已接入 <b>{agents.length}</b> 个 Agent
+              <span className="sep" />
+              <b>{connectedCount}</b> 个已连通
+              <span className="sep" />
+              最近扫描 <b>{running ? '扫描中' : failure ? '失败' : stageIndex >= 3 ? '已完成' : '待扫描'}</b>
             </div>
+            <div className="lead">自动发现本机 Agent，按默认值绑定；每个绑定都可撤销。</div>
           </div>
-
-          {failureNode}
-
-          <section className="af-panel">
-            <div className="af-ph">
-              <h3>一键接入流水线</h3>
-              <span className="hint" data-testid="pipeline-hint">
-                trigger={lastTrigger} · sid 记账去重 · {running ? '本轮进行中' : stageIndex >= 3 ? '本轮已完成' : '待触发'}
-              </span>
-            </div>
-            <div className="af-pb">
-              <div className="af-steps" data-testid="pipeline-steps">
-                {pipelineSteps.map((s) => {
-                  const done = stageIndex >= s.k;
-                  const cur = running && !done && (s.k === 1 || stageIndex >= s.k - 1);
-                  return (
-                    <div
-                      key={s.k}
-                      className={`af-step${cur ? ' cur' : ''}${!done && !cur ? ' pend' : ''}`}
-                      data-step={s.k}
-                      data-state={done ? 'done' : cur ? 'cur' : 'pend'}
-                    >
-                      <span className="no">{done ? '✓' : s.k}</span>
-                      <span>
-                        <b>{s.title}</b>
-                        <br />
-                        <span className="af-note">{s.note}</span>
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </section>
-
-          {/* 扫描明细（信号源 / 发现行 / 已安装行 / 原理），动作与流水线共用同一状态机 */}
-          <OneClickOnboard
-            form={form}
-            discovered={discovered}
-            running={running}
-            stageIndex={stageIndex}
-            scanState={scanState}
-            onDiscover={onDiscover}
-            onUnbind={onUnbind}
-            onSignalChange={() => { /* 信号源仅影响发现范围，原型默认全开即全部展示 */ }}
-            autoOnboarded={autoOnboarded}
-            onRebindAll={onRebindAll}
-            installedAgents={installed}
-            installedProbes={installedProbes}
-            installedSource={installedSource}
-            installedReason={failure || undefined}
-            installedBusy={installedBusy}
-            onManualDetect={onManualDetect}
-            onAddCardForInstalled={onAddCardForInstalled}
-          />
-
-          {/* Agent 卡区（设计稿 af-g3 三列）：状态/指标全部实算实读，空名单不伪造 */}
-          {agents.length === 0 ? (
-            <section className="af-panel">
-              <div className="af-empty" data-testid="cards-empty">
-                <b>尚无接入卡片</b>
-                点上方「⚡ 自动发现并接入本机 Agent」真扫本机后建卡；未接入的 Agent 不展示配置表单。
-              </div>
-            </section>
-          ) : (
-            <div className="af-g3" id="cards">
-              {agents.map((a, i) => {
-                // 吊销按钮只在发现名单里有对应行时出现（诚实化：没有绑定关系的卡不给假吊销）
-                const di = discovered.findIndex((d) => d.name === a.name);
-                return (
-                  <AgentCard
-                    key={a.name}
-                    agent={a}
-                    error={errors[a.name] ?? ''}
-                    testDisabled={a.circuit === 'OPEN'}
-                    saveDisabled={!!errors[a.name]}
-                    injectVisible={!!injectShown[a.name]}
-                    testEvidence={evidence[a.name]}
-                    failureReason={failureReasons[normalizeAgentKey(a.name)]}
-                    stats={statsForAgent(stats, a.name)}
-                    tenantOverride={tenantLabel}
-                    onToolChange={(t, c) => onToolChange(i, t, c)}
-                    onIsoChange={(k, c) => onIsoChange(i, k, c)}
-                    onChanChange={(ch, c) => onChanChange(i, ch, c)}
-                    onAct={(act) => onAct(i, act)}
-                    onRidClick={onRidClick}
-                    onRevoke={di >= 0 ? () => onUnbind(di) : undefined}
-                  />
-                );
-              })}
-            </div>
-          )}
-
-          {mcpText && (
-            <p className="af-note" data-testid="mcp-wire-summary">
-              MCP 接入（自动写入已连通 Agent）：{mcpText} · 端点 {mcpSummary?.endpoint}；
-              各客户端的真实接入状态与手工说明见「MCP 接入」页。
-            </p>
-          )}
-
-          {/* MCP 客户端接入状态整块已迁到「MCP 接入」页（2026-11-21）：此处只留入口，不重复展示 */}
-          <div className="af-panel" data-testid="mcp-moved-entry">
-            <div className="af-ph">
-              <span className="af-mark">🧩</span>
-              <b>MCP 客户端接入</b>
-              <span className="af-badge ok">已迁出本页</span>
-              <span className="af-spring" />
-              <span className="af-hint">客户端清单 / 安装痕迹 / 连通实测 / 一键写入 / 手动指引</span>
-            </div>
-            <p className="af-note">
-              MCP 客户端接入状态已独立为「MCP 接入」页（壳层导航：连接 → MCP 接入），
-              本页不再重复展示；此入口只是跳转，不改变任何数据口径。
-            </p>
-            <button
-              className="af-btn"
-              type="button"
-              data-testid="mcp-moved-open"
-              onClick={() => {
-                if (window.parent && window.parent !== window) requestShellView('mcp-clients');
-                else window.location.href = 'mcp.html';
-              }}
-            >
-              打开 MCP 接入 →
+          <div className="ph-actions">
+            <button className="btn" type="button" data-testid="head-rebind-all" onClick={onRebindAll}>撤销并重接</button>
+            <button className="btn" type="button" data-testid="head-manual-detect" disabled={installedBusy || running} onClick={onManualDetect}>手动检测</button>
+            <button className="btn primary" type="button" data-testid="agent-scan" aria-label="⚡ 自动发现并接入本机 Agent" disabled={running} onClick={onDiscover}>
+              {running ? '接入中…' : '自动发现并接入'}
             </button>
           </div>
+        </div>
 
+        <div className="kpis">
+          <div className="kpi">
+            <div className="k">已接入</div>
+            <div className="v">{agents.length}<em>个</em></div>
+            <div className="d">全部来自本机真实扫描</div>
+          </div>
+          <div className="kpi">
+            <div className="k">已连通</div>
+            <div className="v">{connectedCount}<em>/ {agents.length}</em></div>
+            <div className="d">按最近一次真实拨测</div>
+          </div>
+          <div className={`kpi${degradedCount ? ' warn' : ''}`}>
+            <div className="k">需处理</div>
+            <div className="v">{degradedCount}<em>个</em></div>
+            <div className="d">{degradedCount ? agents.filter((a) => a.state === 'degraded').map((a) => a.name).join('、') : '没有降级或失败卡片'}</div>
+          </div>
+          <div className="kpi">
+            <div className="k">今日拨测</div>
+            <div className="v">{totalTests}<em>次</em></div>
+            <div className="d">通过 {totalPassed} · 成功率 {passRate}</div>
+          </div>
+        </div>
+
+        {failureNode}
+
+        <div className="tabs" role="tablist">
+          <button className={`tab${tab === 0 ? ' active' : ''}`} type="button" role="tab" aria-selected={tab === 0} data-testid="agent-tab-0" onClick={() => setTab(0)}>
+            Agent <span className="num">{agents.length}</span>
+          </button>
+          <button className={`tab${tab === 1 ? ' active' : ''}`} type="button" role="tab" aria-selected={tab === 1} data-testid="agent-tab-1" onClick={() => setTab(1)}>
+            扫描与发现 <span className="num">{discovered.length}</span>
+          </button>
+        </div>
+
+        <div hidden={tab !== 0}>
+          <div className="conn-layout">
+            <div className="stack">
+              <div className="mcp-toolbar">
+                <div className="chips">
+                  <span className="chip on">全部 <b>{agents.length}</b></span>
+                  <span className="chip">已连通 <b>{connectedCount}</b></span>
+                  <span className="chip">需处理 <b>{degradedCount}</b></span>
+                </div>
+                <div className="right">
+                  <span className="badge">真实拨测</span>
+                  <button className="btn sm" type="button" onClick={() => refreshStats()}>按状态排序</button>
+                </div>
+              </div>
+
+              {agents.length === 0 ? (
+                <div className="empty" data-testid="cards-empty">
+                  <div className="ec">0</div>
+                  <b>尚无接入卡片</b>
+                  <span>完成一次本机扫描后，绑定的 Agent 会出现在这里。</span>
+                  <button className="btn primary sm" type="button" onClick={() => setTab(1)}>去扫描本机</button>
+                </div>
+              ) : (
+                <div className="agent-list" id="agent-list">
+                  {agents.map((a) => {
+                    const stt = stateText(a);
+                    const st = statsForAgent(stats, a.name);
+                    const conn = st && st.tests > 0 ? `${Math.round((st.passed / st.tests) * 100)}%` : '未取数';
+                    const rtt = st?.avgRtt ?? st?.lastRtt;
+                    const lat = rtt != null ? (rtt >= 1000 ? `${(rtt / 1000).toFixed(1)}s` : `${Math.round(rtt)}ms`) : '未取数';
+                    const last = st?.lastTestAt ? new Date(st.lastTestAt).toLocaleTimeString('zh-CN', { hour12: false }) : '无样本';
+                    return (
+                      <button
+                        key={a.name} type="button"
+                        className={`agent-row${selectedAgent?.name === a.name ? ' sel' : ''}`}
+                        data-agent-name={a.name} data-state={a.state}
+                        onClick={() => setSelectedName(a.name)}
+                      >
+                        <div className="agent-logo">{initials(a.name)}</div>
+                        <div style={{ minWidth: 0 }}>
+                          <div className="agent-name"><b>{a.name}</b><span className={`badge ${stt.cls}`}>{stt.text}</span><span className="badge plain">优先 {a.badge.toUpperCase()}</span></div>
+                          <div className="agent-sub"><span>最近拨测 {last}</span><span className="sep" /><span>{a.key.last ? '凭据已配置' : '凭据未记录'}</span><span className="sep" /><span>尝试 {st?.tests ?? 0} 次</span></div>
+                          <div className="agent-metrics"><span>成功率<b>{conn}</b></span><span>平均延时<b>{lat}</b></span><span>密钥<b>{a.key.mask || '未记录'}</b></span></div>
+                        </div>
+                        <div className="agent-state"><span className={`badge ${stt.cls}`}>{stt.cls === 'ok' ? '正常' : stt.cls === 'warn' ? '待处理' : '待接入'}</span><span className="t">{last}</span></div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <section className="card">
+                <div className="card-hd"><h2>默认策略</h2><span className="right mini">自动绑定沿用，可逐卡修改</span></div>
+                <div className="card-bd">
+                  <div className="agent-rule-strip">
+                    <div className="r"><b>项目隔离</b>按项目共享，不跨项目串记忆</div>
+                    <div className="r"><b>偏好共享</b>个人偏好在 Agent 间保持一致</div>
+                    <div className="r"><b>双通道</b>推送主，拉取补偿</div>
+                    <div className="r"><b>写入边界</b>默认只读召回，写入需确认</div>
+                  </div>
+                </div>
+              </section>
+
+              <section className="card" data-testid="mcp-moved-entry">
+                <div className="card-hd">
+                  <h2>MCP 客户端</h2><span className="badge info">独立页</span>
+                  <span className="right"><button className="btn sm" type="button" data-testid="mcp-moved-open" onClick={() => {
+                    if (window.parent && window.parent !== window) requestShellView('mcp-clients');
+                    else window.location.href = 'mcp.html';
+                  }}>打开 MCP 接入 →</button></span>
+                </div>
+                <div className="card-bd"><div className="note">客户端清单、配置写入与实测连通，统一在「MCP 接入」维护，本页不再重复。</div></div>
+              </section>
+            </div>
+
+            <aside className="rail">
+              <section className="card agent-detail">
+                <div className="card-hd">
+                  <h2>接入配置</h2>
+                  <span className={`badge ${selectedAgent ? stateText(selectedAgent).cls : ''}`}>{selectedAgent ? stateText(selectedAgent).text : '未接入'}</span>
+                  <span className="right mini">第 {selectedAgent?.rev ?? 0} 版</span>
+                </div>
+                <div className="card-bd">
+                  <div id="cards">
+                    {agents.map((a, i) => (
+                      <AgentCard
+                        key={a.name}
+                        hidden={selectedAgent?.name !== a.name}
+                        agent={a}
+                        error={errors[a.name] ?? ''}
+                        testDisabled={a.circuit === 'OPEN'}
+                        saveDisabled={!!errors[a.name]}
+                        injectVisible={!!injectShown[a.name]}
+                        testEvidence={evidence[a.name]}
+                        failureReason={failureReasons[normalizeAgentKey(a.name)]}
+                        stats={statsForAgent(stats, a.name)}
+                        tenantOverride={tenantLabel}
+                        onToolChange={(t, c) => onToolChange(i, t, c)}
+                        onIsoChange={(k, c) => onIsoChange(i, k, c)}
+                        onChanChange={(ch, c) => onChanChange(i, ch, c)}
+                        onAct={(act) => onAct(i, act)}
+                        onRidClick={onRidClick}
+                        onRevoke={discovered.findIndex((d) => d.name === a.name) >= 0 ? () => onUnbind(discovered.findIndex((d) => d.name === a.name)) : undefined}
+                      />
+                    ))}
+                  </div>
+                  {!selectedAgent && <div className="empty sm"><div className="ec">0</div><b>还没有可展示的接入卡片</b><span>先完成本机扫描与绑定。</span></div>}
+                </div>
+              </section>
+
+              <section className="card" data-testid="agent-log-collection-privacy">
+                <div className="card-hd"><h2>本机会话采集说明</h2></div>
+                <div className="card-bd">
+                  <dl className="kv">
+                    <dt>读取范围</dt>
+                    <dd>只读已识别 Agent 的会话/记忆目录（如 ~/.claude/projects、~/.workbuddy/projects）和「导出和同步目录」；不读浏览器历史、Cookie 或其它文件。</dd>
+                    <dt>频率</dt>
+                    <dd>每 5 分钟增量扫描一次，单轮最多 50 条；只读游标之后的新内容，重复内容去重。</dd>
+                    <dt>如何关闭</dt>
+                    <dd>本版没有单独的采集总开关；退出本应用即停止采集。要停止某个来源：停用该 Agent 并移走/清空其会话目录后，该来源会自动跳过；网页版对话停用插件并清空导出目录即可停止新增。已入库内容可在「记忆管理」删除。</dd>
+                  </dl>
+                  <div className="note">采集器只写本机记忆库；若启用了团队同步，入库内容会按同步配置发往团队库。</div>
+                </div>
+              </section>
+
+              <section className="card">
+                <div className="card-hd"><h2>拨测口径</h2></div>
+                <div className="card-bd">
+                  <dl className="kv">
+                    <dt>成功率</dt><dd>真实拨测通过数 ÷ 总次数</dd>
+                    <dt>平均延时</dt><dd>最近样本均值，无样本显示未取数</dd>
+                    <dt>降级</dt><dd>只切补偿通道，数据完整性不变</dd>
+                  </dl>
+                </div>
+              </section>
+            </aside>
+          </div>
+        </div>
+
+        <div hidden={tab !== 1}>
+          <div className="stack">
+            <section className="card">
+              <div className="card-hd">
+                <h2>本机扫描</h2>
+                <span className={`badge ${running ? 'warn' : failure ? 'bad' : 'ok'}`}>{running ? '进行中' : failure ? '未完成' : '本机真扫'}</span>
+                <span className="right mini" data-testid="pipeline-hint">trigger={lastTrigger} · sid 记账去重 · {running ? '本轮进行中' : stageIndex >= 3 ? '本轮已完成' : '待触发'}</span>
+              </div>
+              <div className="card-bd">
+                <div className="pipeline af-steps" data-testid="pipeline-steps">
+                  {pipelineSteps.map((s) => {
+                    const done = stageIndex >= s.k;
+                    const cur = running && !done && (s.k === 1 || stageIndex >= s.k - 1);
+                    return (
+                      <div key={s.k} className={`step af-step${cur ? ' cur' : ''}${!done && !cur ? ' pend' : ''}`} data-step={s.k} data-state={done ? 'done' : cur ? 'cur' : 'pend'}>
+                        <div className="n">{done ? '✓' : s.k}</div>
+                        <b>{s.title}</b>
+                        <span>{s.note}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="row" style={{ marginTop: 9 }}>
+                  <button className="btn primary sm" type="button" data-testid="scan-run" disabled={running} onClick={onDiscover}>重新扫描并接入</button>
+                  <button className="btn sm" type="button" disabled={installedBusy || running} onClick={onManualDetect}>手动检测</button>
+                </div>
+                <div className="signal-row" style={{ marginTop: 9 }}>
+                  <span>发现信号</span>
+                  <span className="switch-row"><span className="switch on" role="switch" aria-label="MCP 注册表" />MCP 注册表</span>
+                  <span className="switch-row"><span className="switch on" role="switch" aria-label="本机进程" />本机进程</span>
+                  <span className="switch-row"><span className="switch on" role="switch" aria-label="推送心跳" />推送心跳</span>
+                  <span className="switch-row"><span className="switch" role="switch" aria-label="手动兜底" />手动兜底</span>
+                </div>
+              </div>
+            </section>
+
+            <OneClickOnboard
+              form={form}
+              discovered={discovered}
+              running={running}
+              stageIndex={stageIndex}
+              scanState={scanState}
+              onDiscover={onDiscover}
+              onUnbind={onUnbind}
+              onSignalChange={() => { /* 信号源仅影响发现范围，原型默认全开即全部展示 */ }}
+              autoOnboarded={autoOnboarded}
+              onRebindAll={onRebindAll}
+              installedAgents={installed}
+              installedProbes={installedProbes}
+              installedSource={installedSource}
+              installedReason={failure || undefined}
+              installedBusy={installedBusy}
+              onManualDetect={onManualDetect}
+              onAddCardForInstalled={onAddCardForInstalled}
+            />
+
+            {mcpText && (
+              <p className="note" data-testid="mcp-wire-summary">
+                MCP 接入（自动写入已连通 Agent）：{mcpText} · 端点 {mcpSummary?.endpoint}；各客户端的真实接入状态见「MCP 接入」页。
+              </p>
+            )}
+          </div>
         </div>
       </div>
 
-      <div className="toast" id="toast" style={toastMsg ? { display: 'block' } : { display: 'none' }}>
-        {toastMsg}
-      </div>
+      <div className={toastMsg ? 'toast show' : 'toast'} id="toast">{toastMsg}</div>
     </div>
   );
 }
-
-export default AgentOnboardPage;

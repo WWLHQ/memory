@@ -1,7 +1,7 @@
 // TC（接真实后端 · T13）：真实后端 HTTP 服务往返 + 持久化
 // 批次26 P0-5：写端点要求真实会话（x-session-id；密钥类/删除需 admin），GET /audit 脱敏本机路径。
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createServer } from '../server.ts';
@@ -43,6 +43,31 @@ function fakeSessions() {
   };
 }
 
+test('P2-18：GET 纯读不触发 persist()（不因查询重写账本文件）', async () => {
+  const dataFile = tmpData();
+  const s = fakeSessions();
+  const h = await createServer({ port: 0, dataFile, probe: probeOk, getSession: s.getSession });
+  const auth = { 'content-type': 'application/json', 'x-session-id': s.adminSid };
+  try {
+    await fetch(baseOf(h) + '/agents', { method: 'POST', headers: auth, body: JSON.stringify(VALID) });
+    const beforeMtime = statSync(dataFile).mtimeMs;
+    const beforeBody = readFileSync(dataFile, 'utf8');
+    await new Promise((r) => setTimeout(r, 30));
+    const cards = await fetch(baseOf(h) + '/agents', { headers: auth });
+    assert.equal(cards.status, 200);
+    const audit = await fetch(baseOf(h) + '/audit', { headers: auth });
+    assert.equal(audit.status, 200);
+    assert.equal(statSync(dataFile).mtimeMs, beforeMtime, 'GET 不得重写账本');
+    assert.equal(readFileSync(dataFile, 'utf8'), beforeBody);
+  } finally {
+    await h.stop();
+  }
+});
+
+function baseOf(h: Awaited<ReturnType<typeof createServer>>): string {
+  return h.url.replace(/\/$/, '');
+}
+
 test('T13 端点往返 + 审计持久化跨重启（admin 会话）', async () => {
   const dataFile = tmpData();
   const s = fakeSessions();
@@ -72,17 +97,17 @@ test('T13 端点往返 + 审计持久化跨重启（admin 会话）', async () =
   assert.ok(!JSON.stringify(r.card).includes(rotatedKey), '响应卡片不得回显明文');
   assert.ok(!readFileSync(dataFile, 'utf8').includes(rotatedKey), '密钥明文不得落盘');
 
-  const au = await (await fetch(base + '/audit')).json();
+  const au = await (await fetch(base + '/audit', { headers: auth })).json();
   assert.ok(au.audit.length >= 3);
   const n = au.audit.length;
 
   // 重启服务，验证持久化
   await h.stop();
   const h2 = await createServer({ port: 0, dataFile, probe: probeOk, getSession: s.getSession });
-  const au2 = await (await fetch(h2.url + '/audit')).json();
+  const au2 = await (await fetch(h2.url + '/audit', { headers: auth })).json();
   assert.equal(au2.audit.length, n);
   // 重启后只恢复哈希/尾号，明文不可恢复
-  const cards2 = await (await fetch(h2.url + '/agents')).json();
+  const cards2 = await (await fetch(h2.url + '/agents', { headers: auth })).json();
   assert.equal(cards2.cards[0].apiKeyPlaintext, null);
   assert.equal(cards2.cards[0].keyHash, r.card.keyHash);
   assert.equal(cards2.cards[0].keyTail, r.card.keyTail);
@@ -102,11 +127,14 @@ test('批次2：旧账本明文密钥 → 启动即迁移 hash/tail 并清除磁
 
   const s = fakeSessions();
   const h = await createServer({ port: 0, dataFile, probe: probeOk, getSession: s.getSession });
-  const cards = await (await fetch(h.url + '/agents')).json();
+  const cards = await (await fetch(h.url + '/agents', { headers: { 'x-session-id': s.adminSid } })).json();
   assert.equal(cards.cards[0].apiKeyPlaintext, null);
   assert.match(cards.cards[0].keyHash, /^[0-9a-f]{64}$/);
   assert.equal(cards.cards[0].keyTail, legacyKey.slice(-4));
   assert.ok(!readFileSync(dataFile, 'utf8').includes(legacyKey), '启动即清除磁盘明文');
+  // P3-7：成功原子重写后，临时迁移备份不留在磁盘上（避免多一份明文长期驻留）
+  assert.equal(existsSync(`${dataFile}.plaintext-migrate.bak`), false);
+  assert.equal(readdirSync(dirname(dataFile)).filter((f) => f.includes('.tmp-')).length, 0);
   await h.stop();
 });
 
@@ -134,7 +162,7 @@ test('Phase C 验收：Agent 断开后经 HTTP 测通 → 不得 CONNECTED（DEG
   assert.match(second.reason, /未检测到/);
 
   // 状态与失败原因随卡片落盘（GET /agents 如实回填，不回退成「已连通」）
-  const cards = await (await fetch(base + '/agents')).json();
+  const cards = await (await fetch(base + '/agents', { headers: auth })).json();
   assert.equal(cards.cards[0].status, 'DEGRADED');
   assert.match(cards.cards[0].lastTest.reason, /未检测到/);
   await h.stop();
@@ -171,6 +199,10 @@ test('批次26 P0-5：无会话写端点一律 401（fail-closed，含无 getSes
   assert.equal(forged.ok, false);
   // ② 完全没有会话提供方（如独立测试/未知宿主）→ 全部写端点拒绝，绝不放行
   const h2 = await createServer({ port: 0, dataFile: tmpData(), probe: probeOk });
+  // 有会话真源时 GET 也必须带会话（批次49 P1-10）
+  const readNoAuth = await fetch(h.url + '/agents');
+  assert.equal(readNoAuth.status, 401);
+  // 未接会话真源的独立模式保持后端可读（桌面装配始终注入真源）
   const denied = await (await fetch(h2.url + '/agents/a1/test', { method: 'POST' })).json();
   assert.equal(denied.ok, false);
   assert.match(denied.error, /需要登录/);
@@ -209,6 +241,34 @@ test('批次26 P0-5：member 可配置/测试，密钥轮换与撤销/删除需 
   await h.stop();
 });
 
+test('批次49 P1-10：GET /agents、/audit 非管理员仅见本租户', async () => {
+  const map = new Map<string, TenantContext>();
+  const e1Member = 'sid-e1-member';
+  const e2Admin = 'sid-e2-admin';
+  map.set(e1Member, { enterprise_id: 'e1', team_id: 't1', user_id: 'm1', perspective: 'team', session_id: e1Member, role: 'member' });
+  map.set(e2Admin, { enterprise_id: 'e2', team_id: 't2', user_id: 'a2', perspective: 'team', session_id: e2Admin, role: 'admin' });
+  const h = await createServer({ port: 0, dataFile: tmpData(), probe: probeOk, getSession: (sid) => (sid ? map.get(sid) ?? null : null) });
+
+  const post = (sid: string, name: string) => fetch(h.url + '/agents', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-session-id': sid },
+    body: JSON.stringify({ ...VALID, agent_name: name }),
+  });
+  assert.equal((await (await post(e1Member, 'a1')).json()).ok, true);
+  assert.equal((await (await post(e2Admin, 'a2')).json()).ok, true);
+
+  const cardsAs = async (sid: string) => (await (await fetch(h.url + '/agents', { headers: { 'x-session-id': sid } })).json()).cards as Array<{ agent_name: string }>;
+  assert.equal((await cardsAs(e1Member)).map((c) => c.agent_name).join(','), 'a1');
+  // 管理员保留全局视图（含他租户），否则跨租户运维无法排障
+  assert.equal((await cardsAs(e2Admin)).map((c) => c.agent_name).sort().join(','), 'a1,a2');
+
+  const auditAs = async (sid: string) => (await (await fetch(h.url + '/audit', { headers: { 'x-session-id': sid } })).json()).audit as Array<{ enterprise_id?: string; team_id?: string }>;
+  const rows = await auditAs(e1Member);
+  assert.ok(rows.length > 0);
+  assert.ok(rows.every((r) => r.enterprise_id === 'e1' && r.team_id === 't1'), '成员审计不得混入他租户行');
+  assert.ok((await auditAs(e2Admin)).some((r) => r.enterprise_id === 'e2'), '管理员可见他租户审计');
+  await h.stop();
+});
+
 test('批次26 P0-5：GET /audit 脱敏本机安装路径（不泄露 Windows/Unix 用户目录）', async () => {
   const s = fakeSessions();
   const localReason = `命中本机安装证据：C:\\Users\\whoami\\AppData\\Local\\Programs\\agent\\bin，/home/whoami/.local/bin`;
@@ -218,7 +278,7 @@ test('批次26 P0-5：GET /audit 脱敏本机安装路径（不泄露 Windows/Un
     method: 'POST', headers: { 'content-type': 'application/json', 'x-session-id': s.adminSid }, body: JSON.stringify(VALID),
   });
   await fetch(h.url + '/agents/a1/test', { method: 'POST', headers: { 'x-session-id': s.adminSid } });
-  const au = await (await fetch(h.url + '/audit')).json();
+  const au = await (await fetch(h.url + '/audit', { headers: { 'x-session-id': s.adminSid } })).json();
   const raw = JSON.stringify(au);
   assert.ok(!raw.includes('C:\\Users'), '审计响应不得含 Windows 用户目录');
   assert.ok(!raw.includes('/home/whoami'), '审计响应不得含 Unix 用户目录');

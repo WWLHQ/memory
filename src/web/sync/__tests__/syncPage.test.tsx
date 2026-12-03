@@ -162,13 +162,14 @@ describe('SyncPage（组件层）', () => {
     unmount();
   });
 
-  it('批次63 对齐设计稿：去冲突裁决链接指向 ../dispute.html；页头 implemented 徽标；未取数 stat 卡诚实显示 —', async () => {
+  it('对齐设计稿：去冲突裁决链接指向 ../dispute.html；三页签骨架；未取数 stat 卡诚实显示 —', async () => {
     mockCore({});
     const { unmount } = await mountPage();
     const link = screen.getByTestId('goto-dispute');
     expect(link).toHaveAttribute('href', '../dispute.html');
     expect(link).toHaveTextContent('去冲突裁决');
-    expect(screen.getByText('implemented: true')).toBeInTheDocument();
+    expect(screen.getByTestId('sync-tab-0')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('sync-tab-1')).toHaveAttribute('aria-selected', 'false');
     // run 未取数：stat 卡显示「未取数」并写原因，不伪造 0
     expect(screen.getByTestId('pushed')).toHaveTextContent('未取数');
     expect(screen.getByTestId('pulled')).toHaveTextContent('未取数');

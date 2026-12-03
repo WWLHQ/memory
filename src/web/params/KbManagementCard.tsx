@@ -112,11 +112,10 @@ export function KbManagementCard() {
 
   if (!available) {
     return (
-      <div className="card" data-testid="kb-mgmt-card" style={{ opacity: 0.6 }}>
+      <div className="card" data-testid="kb-mgmt-card">
         <b>🗄️ 记忆库管理</b>
         <div className="note">
-          记忆库保存位置 / 自动备份仅在桌面壳（Electron）中可用；当前为浏览器模式，无本地文件能力。
-          请安装 MultiAgent Memory 桌面版后使用。
+          记忆库位置 / 自动备份仅在桌面版可用；当前浏览器模式无本地文件能力。
         </div>
       </div>
     );
@@ -142,7 +141,7 @@ export function KbManagementCard() {
   return (
     <div className="card" data-testid="kb-mgmt-card">
       <b>🗄️ 记忆库管理</b>
-      <div className="note">数据存放位置 + 自动备份 · 桌面壳真实落盘（记忆库与 L0 原数据库、游标、日志、MCP 令牌、备份配置全部在数据目录下）</div>
+      <div className="note">数据位置 + 自动备份 · 真实落盘</div>
       {!isAdmin && (
         <div className="note" data-testid="kb-admin-required" style={{ color: 'var(--warn, #b8860b)' }}>
           🔒 需管理员：更改数据位置与备份设置仅管理员可操作
@@ -184,7 +183,7 @@ export function KbManagementCard() {
         )}
         {rootInfo.activeAuditPath && (
           <div className="note" data-testid="kb-audit-path">
-            审计账本（追加式，自批次41 起不再混在记忆库文件里）：<code style={{ fontSize: 11 }}>{rootInfo.activeAuditPath}</code>
+            审计账本（追加式，独立文件）：<code style={{ fontSize: 11 }}>{rootInfo.activeAuditPath}</code>
             {rootInfo.audit
               ? ` · 在档 ${rootInfo.audit.rows} 行 · 归档 ${rootInfo.audit.archive_files} 个文件 ${rootInfo.audit.archived_rows} 行`
               : ''}
