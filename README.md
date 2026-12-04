@@ -56,7 +56,7 @@ npm run code:index -- --write   # 刷新 specs/code-index.generated.md（导出�
 
 ## 管理员与诊断日志（批次7）
 
-- 内置管理员：`admin` / 初始密码 `Admin@123456`（首次启动自动播种；登录后在「账号与安全」页修改，已有管理员密码不会被覆盖）。
+- 内置管理员：账号 `admin`，初始口令**无公开默认值**。设置 `ADMIN_SEED_PASSWORD` 时使用该值；否则首次启动生成一次性随机口令，写入数据根 `home-admin-initial.txt`（0600）。登录后在「账号与安全」页修改，已有管理员密码不会被覆盖。
 - 仅管理员：更改/恢复数据根、备份配置与立即备份、密码策略、成员与密钥管理、账号角色与团队分配；普通成员访问其余页面，敏感入口显示「需管理员」。
 - 动作日志：数据根下 `actions.log`，一行一个动作，格式 `[ISO] [level] [scope:action] [requestId] {json}`，覆盖 UI 点击/提交/页面进入、宿主桥、IPC、HTTP、备份/数据根/内核动作；密码/令牌/密钥自动脱敏，5 MiB 轮转保留 3 份。其它日志：`main.log`、`float.log`、`home-audit.json`、`home-mirror.json`。
 

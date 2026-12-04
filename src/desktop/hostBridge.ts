@@ -54,7 +54,7 @@ export const HOST_ACCEPTED_ERROR_PREFIX = '宿主已受理';
 
 export type HostMethod =
   | 'storage:putMemory' | 'storage:getMemory' | 'storage:listMemories'
-  | 'storage:deleteMemory' | 'storage:appendAudit' | 'storage:queryAudit'
+  | 'storage:deleteMemory' | 'storage:appendAudit' | 'storage:queryAudit' | 'storage:countAudit'
   | 'storage:createProject' | 'storage:getProject' | 'storage:listProjects'
   | 'storage:location'
   | 'storage:openMemoryFile'
@@ -150,6 +150,7 @@ const CHANNEL_TO_NATIVE: Record<HostMethod, [string, string]> = {
   'storage:deleteMemory': ['storage', 'deleteMemory'],
   'storage:appendAudit': ['storage', 'appendAudit'],
   'storage:queryAudit': ['storage', 'queryAudit'],
+  'storage:countAudit': ['storage', 'countAudit'],
   'storage:createProject': ['storage', 'createProject'],
   'storage:getProject': ['storage', 'getProject'],
   'storage:listProjects': ['storage', 'listProjects'],

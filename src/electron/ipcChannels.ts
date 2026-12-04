@@ -9,6 +9,7 @@ export const IPC = {
   storageDeleteMemory: 'storage:deleteMemory',
   storageAppendAudit: 'storage:appendAudit',
   storageQueryAudit: 'storage:queryAudit',
+  storageCountAudit: 'storage:countAudit',
   storageCreateProject: 'storage:createProject',
   storageGetProject: 'storage:getProject',
   storageListProjects: 'storage:listProjects',

@@ -2,7 +2,7 @@
 // window.api.storage 转发到主进程真正的 SqliteStorage（§5.3 桌面 P0 主源）。
 // 本文件只依赖类型，无任何 node 引入，可安全打进浏览器包（浏览器实际不会走到 IpcStorageBackend）。
 import type {
-  AuditAction,
+  AuditQueryFilter,
   AuditRecord,
   CreateProjectInput,
   Filter,
@@ -20,7 +20,8 @@ export interface StorageIpc {
   listMemories(filter: Filter): Promise<Memory[]>;
   deleteMemory(mem_id: string): Promise<void>;
   appendAudit(a: AuditRecord): Promise<void>;
-  queryAudit(filter: { request_id?: string; action?: AuditAction; since?: number }): Promise<AuditRecord[]>;
+  queryAudit(filter: AuditQueryFilter): Promise<AuditRecord[]>;
+  countAudit?(filter: AuditQueryFilter): Promise<number>;
   /** 批次46-D6：项目注册表（多用户三池基础） */
   createProject(input: CreateProjectInput): Promise<ProjectRecord>;
   getProject(project_id: string): Promise<ProjectRecord | null>;
@@ -55,8 +56,13 @@ export class IpcStorageBackend implements StorageBackend {
     return this.ipc.appendAudit(a);
   }
 
-  queryAudit(filter: { request_id?: string; action?: AuditAction; since?: number }): Promise<AuditRecord[]> {
+  queryAudit(filter: AuditQueryFilter): Promise<AuditRecord[]> {
     return this.ipc.queryAudit(filter);
+  }
+
+  countAudit(filter: AuditQueryFilter): Promise<number> {
+    if (!this.ipc.countAudit) return Promise.reject(new Error('桌面存储桥未提供审计计数'));
+    return this.ipc.countAudit(filter);
   }
 
   // ── 批次46-D6：项目注册表（渲染→主进程转发）──

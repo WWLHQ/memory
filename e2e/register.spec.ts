@@ -1,6 +1,6 @@
 // E2E 测试：用户注册（REQ-005）
 // 诚实口径：旧首页 LoginModal 的「注册」表单随首页下线（现行入口只有 login.html，页面无注册按钮），
-//   注册能力仍真实存在于 home 后端：GET /api/captcha（本机直出验证码）+ POST /api/register。
+//   注册能力仍真实存在于 home 后端：GET /api/captcha（下发 challenge，不回传答案）+ POST /api/register。
 // 因此本 spec 走真实数据面：API 注册 → login.html 真登录；四类失败按后端真实 reason/message 断言，
 //   同时断言「登录页不提供注册入口」这一现状（不伪造 UI 能力）。
 import { tmpdir } from 'node:os';
@@ -27,11 +27,19 @@ test.afterAll(async () => {
   await disconnectBrowser();
 });
 
-/** 取真实验证码（本机无短信/邮件通道，后端直出 id + code） */
+/** 取真实 challenge 并在页面内求 proof nonce（服务端不回传可用验证码） */
 async function fetchCaptcha(page: import('playwright-core').Page): Promise<{ id: string; code: string }> {
   return page.evaluate(async (port) => {
     const r = await fetch(`http://localhost:${port}/api/captcha`);
-    return (await r.json()) as { id: string; code: string };
+    const body = (await r.json()) as { id: string; challenge: string; difficulty: number };
+    const prefix = '0'.repeat(body.difficulty);
+    const enc = new TextEncoder();
+    for (let n = 0; n < 2_000_000; n++) {
+      const buf = await crypto.subtle.digest('SHA-256', enc.encode(`${body.challenge}:${n}`));
+      const hex = Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+      if (hex.startsWith(prefix)) return { id: body.id, code: String(n) };
+    }
+    throw new Error('captcha proof unavailable');
   }, backend!.port);
 }
 

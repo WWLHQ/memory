@@ -44,6 +44,8 @@ export class AuditLogLockedError extends Error {
 export interface AuditFilter {
   request_id?: string;
   action?: AuditAction;
+  /** 页面展示动作（detail.action 优先）；与实体 action 分开，避免 mode_dispatch 被误筛成 recall。 */
+  display_action?: string;
   since?: number;
   /** 截止时间（含上界）；与 since 组合成真实时间窗筛选 */
   until?: number;
@@ -103,9 +105,16 @@ function lineOf(a: AuditRecord): string {
   return `${JSON.stringify(a)}\n`;
 }
 
+function displayActionOf(a: AuditRecord): string {
+  const d = a.detail as Record<string, unknown> | undefined;
+  const shown = d?.action;
+  return typeof shown === 'string' && shown ? shown : a.action;
+}
+
 function matches(a: AuditRecord, filter: AuditFilter): boolean {
   if (filter.request_id && a.request_id !== filter.request_id) return false;
   if (filter.action && a.action !== filter.action) return false;
+  if (filter.display_action && displayActionOf(a) !== filter.display_action) return false;
   if (filter.since !== undefined && a.ts < filter.since) return false;
   if (filter.until !== undefined && a.ts > filter.until) return false;
   if (filter.agent && a.agent !== filter.agent) return false;
@@ -237,6 +246,13 @@ export class FileAuditLog {
   query(filter: AuditFilter): AuditRecord[] {
     this.maybeReload();
     return this.records.filter((a) => matches(a, filter));
+  }
+
+  countMatching(filter: AuditFilter = {}): number {
+    this.maybeReload();
+    let n = 0;
+    for (const a of this.records) if (matches(a, filter)) n++;
+    return n;
   }
 
   /** 全量真数据：归档在前、在档在后（与旧实现「按写入先后」同序） */

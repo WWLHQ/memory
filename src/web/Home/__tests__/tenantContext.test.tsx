@@ -7,6 +7,7 @@ import { TenantProvider, useTenant, useTenantRestoring, useLogin, useLogout } fr
 import { login as localLogin, registerAccount, resetAuthStore } from '../../../auth/loginService.ts';
 import { hashPassword } from '../../../auth/hash.ts';
 import type { LoginForm, TenantContext } from '../../../types/home.ts';
+import { clearStoredSessionId, storeSessionId } from '../crossTabAuth.ts';
 
 const ACCOUNT = 'bob';
 const ctxSample: TenantContext = {
@@ -29,7 +30,7 @@ function wrapperWith(overrides: { loginFn?: any; onLogout?: any } = {}) {
 describe('T5 全局租户上下文 Provider', () => {
   beforeEach(() => {
     resetAuthStore();
-    localStorage.removeItem('session:realpage'); // 阶段5-D：隔离跨用例的 session 残留
+    clearStoredSessionId(); // 阶段5-D：隔离跨用例的 session 残留（P2-5 后在 sessionStorage）
     registerAccount(ACCOUNT, hashPassword('pw'), { enterprise_id: 'ent_001', team_id: 'team_readonly_009', perspective: 'team' });
   });
   afterEach(() => { resetAuthStore(); vi.unstubAllGlobals(); });
@@ -119,7 +120,7 @@ describe('T5 全局租户上下文 Provider', () => {
   });
 
   it('阶段5-D：有 session 时只认 /api/me 的真实租户，恢复前不伪造占位身份', async () => {
-    localStorage.setItem('session:realpage', 'sess_real_123');
+    storeSessionId('sess_real_123');
     const realCtx = {
       enterprise_id: 'ent_real',
       team_id: 'team_real',
@@ -163,7 +164,7 @@ describe('T5 全局租户上下文 Provider', () => {
   });
 
   it('阶段5-D：/api/me 非 2xx / 缺 context / 网络失败一律保持未登录', async () => {
-    localStorage.setItem('session:realpage', 'sess_bad');
+    storeSessionId('sess_bad');
     const cases: Array<() => Promise<unknown>> = [
       async () => ({ ok: false }),
       async () => ({ ok: true, json: async () => ({}) }),

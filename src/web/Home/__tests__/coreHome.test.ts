@@ -311,8 +311,8 @@ describe('getHomeFeed（首页真实可算，内核账本聚合）', () => {
     ];
     const feed = await getHomeFeed(fakeStorage({ audits, memories: [memA] }));
     expect(feed.effectGains).toHaveLength(4);
-    // 新口径：省量 600 ÷（省量 600 + 注入 300）= 67%（旧口径按固定预算 1500 会得到 80%，此处锁死）
-    expect(feed.effectGains[0].big).toBe('-67%');
+    // 新口径：省量 600 ÷（省量 600 + 注入 300）= 66.67%（P2-2 保留真实小数，旧口径按固定预算 1500 会得到 80%）
+    expect(feed.effectGains[0].big).toBe('-66.67%');
     expect(feed.effectGains[1].big).toBe('3 次命中');
     expect(feed.effectGains[2].big).toContain('1 条');
     // 模型成本卡：真实 recall 省量 600t（未设单价 → 不估算金额，绝不再拿不存在的 llm_proxy 冒充）

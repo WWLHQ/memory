@@ -1057,6 +1057,20 @@ export interface ListProjectsFilter {
   owner_user_id?: string;
 }
 
+export interface AuditQueryFilter {
+  request_id?: string;
+  action?: AuditAction;
+  /** 按页面展示动作过滤（detail.action 优先，缺省回落实体 action）；审计页的「动作」筛选走这里。 */
+  display_action?: string;
+  since?: number;
+  until?: number;
+  agent?: string;
+  /** 分页：最多返回多少条（由数据面统一限幅；存储实现可忽略，仍以调用方切片为准） */
+  limit?: number;
+  /** 分页：跳过多少条（按存储返回顺序） */
+  offset?: number;
+}
+
 export interface StorageBackend {
   /** 记忆主表；l0Meta = 拆行进 L0 原数据库时随密文落库的归属/状态元数据（L0-first 备份语义），实现可忽略 */
   putMemory(m: Memory, l0Meta?: L0BlobMeta): Promise<void>;
@@ -1074,7 +1088,9 @@ export interface StorageBackend {
   listProjects(filter?: ListProjectsFilter): Promise<ProjectRecord[]>;
   /** 审计（append-only） */
   appendAudit(a: AuditRecord): Promise<void>;
-  queryAudit(filter: { request_id?: string; action?: AuditAction; since?: number; until?: number; agent?: string }): Promise<AuditRecord[]>;
+  queryAudit(filter: AuditQueryFilter): Promise<AuditRecord[]>;
+  /** 可选：按同一过滤条件计数（分页页脚用）。未实现时调用方只可按 queryAudit 结果计数。 */
+  countAudit?(filter: AuditQueryFilter): Promise<number>;
   /** 批量写入模式（会话采集等大批量入库）：begin 后写操作延迟落盘，commit 一次性持久化。
    *  无批量需求的后端可空实现（InMemory 直接 no-op，FileStorage 延迟同步写盘）。 */
   beginBatch?(): void;

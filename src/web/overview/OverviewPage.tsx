@@ -15,6 +15,7 @@ import {
   type OverviewTodayPanel,
 } from '../shell/overview.ts';
 import { useHostTheme } from '../shared/hostTheme.ts';
+import { formatSavedPct } from '../shared/savedPct.ts';
 import { loadL0Write } from '../shell/statusbar.ts';
 import { L0WriteUnlock } from '../shared/L0WriteUnlock.tsx';
 import { currentSessionId } from '../shared/session.ts';
@@ -715,7 +716,7 @@ function TokenPanel({ p }: { p: OverviewTokenPanel }) {
   return (
     <section className="af-panel af-stat" data-testid="home-token">
       <div className="k">TOKEN 节省率<span>今日</span></div>
-      <div className="v">{has ? <>{p.savedPct}<em>%</em></> : (p.ok ? '未采样' : '未取数')}</div>
+      <div className="v">{has ? <>{formatSavedPct(p.savedPct)}<em>%</em></> : (p.ok ? '未采样' : '未取数')}</div>
       <div className={`d${has ? '' : ' mut'}`}>
         {has
           ? <>▲ 召回 {p.recallCount} 次 · 省 {(p.savedTokens / 1000).toFixed(1)}k tokens</>

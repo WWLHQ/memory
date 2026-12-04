@@ -13,7 +13,7 @@ import type { L0BlobStore, L0BlobMeta } from './l0Store.ts';
 import { isSealedL0 } from './l0Store.ts';
 import type { AuditLogStats } from './auditLog.ts';
 import { AUDIT_FILE_NAME, AuditLogCorruptError, FileAuditLog } from './auditLog.ts';
-import type { AuditAction, AuditRecord, CreateProjectInput, Filter, ListProjectsFilter, Memory, ProjectRecord, StorageBackend } from './types.ts';
+import type { AuditQueryFilter, AuditRecord, CreateProjectInput, Filter, ListProjectsFilter, Memory, ProjectRecord, StorageBackend } from './types.ts';
 import { isSafeMemId } from '../../shared/memoryOwnership.ts';
 
 /** P2-11：用无原型对象承载 key→行，避免 mem_id/ project_id 为 __proto__ 时改写原型。 */
@@ -726,25 +726,43 @@ export class FileStorage implements StorageBackend {
     this.auditLog.append(a); // append-only（4.3）：只追加，本方法从不删任何已有行
   }
 
-  async queryAudit(filter: {
-    request_id?: string;
-    action?: AuditAction;
-    since?: number;
-    until?: number;
-    agent?: string;
-  }): Promise<AuditRecord[]> {
+  private auditMatches(a: AuditRecord, filter: AuditQueryFilter): boolean {
+    if (filter.request_id && a.request_id !== filter.request_id) return false;
+    if (filter.action && filter.action !== a.action) return false;
+    if (filter.display_action) {
+      const shown = (a.detail as Record<string, unknown> | undefined)?.action;
+      if ((typeof shown === 'string' && shown ? shown : a.action) !== filter.display_action) return false;
+    }
+    if (filter.since !== undefined && a.ts < filter.since) return false;
+    if (filter.until !== undefined && a.ts > filter.until) return false;
+    if (filter.agent && a.agent !== filter.agent) return false;
+    return true;
+  }
+
+  /** 归档 + 在档 + 迁移前旧数组的同一可查视图；分页字段只作用于最终拼接结果。 */
+  private allAudits(filter: AuditQueryFilter): AuditRecord[] {
     this.maybeReload();
+    const legacy = this.doc.audit.filter((a) => this.auditMatches(a, filter));
     const inLog = this.auditLog.query(filter);
     // 迁移前（或只读镜像尚未被写方迁移）：库里那格历史审计照样查得到，绝不出现「拆了文件就查不到」
-    const legacy = this.doc.audit.filter((a) => {
-      if (filter.request_id && a.request_id !== filter.request_id) return false;
-      if (filter.action && filter.action !== a.action) return false;
-      if (filter.since !== undefined && a.ts < filter.since) return false;
-      if (filter.until !== undefined && a.ts > filter.until) return false;
-      if (filter.agent && a.agent !== filter.agent) return false;
-      return true;
-    });
     return legacy.length === 0 ? inLog : [...legacy, ...inLog];
+  }
+
+  async queryAudit(filter: AuditQueryFilter): Promise<AuditRecord[]> {
+    const rows = this.allAudits(filter);
+    if (filter.limit === undefined && filter.offset === undefined) return rows;
+    // 分页查询约定「最新在前」；无分页的旧调用保持写入顺序，避免影响既有统计/链路回放。
+    rows.sort((a, b) => b.ts - a.ts);
+    const offset = Math.max(0, Math.floor(filter.offset ?? 0));
+    const limit = filter.limit === undefined ? rows.length : Math.max(0, Math.floor(filter.limit));
+    return rows.slice(offset, offset + limit);
+  }
+
+  async countAudit(filter: AuditQueryFilter): Promise<number> {
+    const stamp: AuditQueryFilter = { ...filter };
+    delete stamp.limit;
+    delete stamp.offset;
+    return this.allAudits(stamp).length;
   }
 
   /** 批次49 P1-13：把增量日志压缩进基准快照（备份前调用，保证只复制 db 文件也不会漏最近写入）。 */

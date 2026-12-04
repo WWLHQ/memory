@@ -24,6 +24,7 @@ import { refineQueueState, refineQueueAvailable, type RefineQueueView } from '..
 import { hostLlmAvailable, type LlmEngineView } from '../hostLlm.ts';
 import { getDataRoot } from '../memory/dataRoot.ts';
 import { humanErrorText } from '../shared/kernelLoad.tsx';
+import { computeSavedPct } from '../shared/savedPct.ts';
 import type { McpWireState } from '../../agentOnboard/mcpClients.ts';
 
 export interface OverviewHealth {
@@ -406,8 +407,7 @@ async function loadAuditPanels(recentLimit: number): Promise<{
         sampledInjected += injected;
       }
     }
-    const denom = sampledSaved + sampledInjected;
-    const savedPct = samples > 0 && denom > 0 ? Math.round((sampledSaved / denom) * 100) : null;
+    const savedPct = samples > 0 ? computeSavedPct(sampledSaved, sampledInjected) : null;
     const savedTokens = Math.round(sampledSaved);
     const token: OverviewTokenPanel = {
       ok: true,

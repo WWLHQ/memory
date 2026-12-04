@@ -2984,6 +2984,12 @@ async function registerStorageIpc(): Promise<void> {
     await recordAdminRead(ctx, 'queryAudit', rows.length);
     return rows;
   });
+  handleIpc(IPC.storageCountAudit, async (_e, f, sessionId?: unknown) => {
+    const n = await rw.countAudit(f, sessionId);
+    const ctx = requireSessionContext(sessionId, IPC.storageCountAudit);
+    await recordAdminRead(ctx, 'countAudit', n);
+    return n;
+  });
   // ── 批次46-D6 / 批次49 P1-9：项目注册表（多用户三池基础）──
   // 创建是全局注册表变更（可决定他人可见性），仅管理员；读按会话可见性过滤，避免成员枚举 user 私池。
   handleIpc(IPC.storageCreateProject, (_e, input, sessionId?: unknown) => {

@@ -32,14 +32,14 @@ describe('AuditPage 集成（T5，审计流来自内核）', () => {
     await waitFor(() => expect(screen.getAllByTestId(/row-req_/)).toHaveLength(8));
     fireEvent.change(screen.getByTestId('f-action'), { target: { value: 'recall' } });
     fireEvent.click(screen.getByTestId('query'));
-    expect(screen.getAllByTestId(/row-req_/)).toHaveLength(1);
+    await waitFor(() => expect(screen.getAllByTestId(/row-req_/)).toHaveLength(1));
   });
 
   it('点 request_id → 展开同链路全行', async () => {
     render(<AuditPage />);
     await waitFor(() => expect(screen.getAllByTestId(/row-req_/)).toHaveLength(8));
     fireEvent.click(screen.getAllByTestId(/^rid-req_a1-/)[0]);
-    expect(screen.getAllByTestId(/row-req_a1-/)).toHaveLength(3);
+    await waitFor(() => expect(screen.getAllByTestId(/row-req_a1-/)).toHaveLength(3));
     expect(screen.getByTestId('clear-chain')).toBeInTheDocument();
   });
 
@@ -63,9 +63,9 @@ describe('AuditPage 集成（T5，审计流来自内核）', () => {
     await waitFor(() => expect(screen.getAllByTestId(/row-req_/)).toHaveLength(8));
     fireEvent.change(screen.getByTestId('f-action'), { target: { value: 'write' } });
     fireEvent.click(screen.getByTestId('query'));
-    expect(screen.getAllByTestId(/row-req_/)).toHaveLength(1);
+    await waitFor(() => expect(screen.getAllByTestId(/row-req_/)).toHaveLength(1));
     fireEvent.click(screen.getByTestId('reset'));
-    expect(screen.getAllByTestId(/row-req_/)).toHaveLength(8);
+    await waitFor(() => expect(screen.getAllByTestId(/row-req_/)).toHaveLength(8));
   });
 
   it('导出按钮存在并可点击（toast 反馈）', async () => {

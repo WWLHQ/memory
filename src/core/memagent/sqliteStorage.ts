@@ -2,7 +2,7 @@
 // 基于 node:sqlite（Node ≥22.13 内置，零依赖），与 InMemoryStorage 接口同构：
 // memories/audit 两表，领域列冗余建索引供 Filter 下推，完整对象以 JSON doc 保真存取。
 import { DatabaseSync } from 'node:sqlite';
-import type { AuditAction, AuditRecord, CreateProjectInput, Filter, ListProjectsFilter, Memory, ProjectRecord, StorageBackend } from './types.ts';
+import type { AuditQueryFilter, AuditRecord, CreateProjectInput, Filter, ListProjectsFilter, Memory, ProjectRecord, StorageBackend } from './types.ts';
 
 export class SqliteStorage implements StorageBackend {
   private db: DatabaseSync;
@@ -147,13 +147,7 @@ export class SqliteStorage implements StorageBackend {
       .run(a.request_id, a.action, a.ts, JSON.stringify(a)); // append-only（4.3）
   }
 
-  async queryAudit(filter: {
-    request_id?: string;
-    action?: AuditAction;
-    since?: number;
-    until?: number;
-    agent?: string;
-  }): Promise<AuditRecord[]> {
+  private auditWhere(filter: AuditQueryFilter): { where: string; params: (string | number)[] } {
     const conds: string[] = [];
     const params: (string | number)[] = [];
     if (filter.request_id) {
@@ -172,12 +166,47 @@ export class SqliteStorage implements StorageBackend {
       conds.push('ts <= ?');
       params.push(filter.until);
     }
-    const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
-    const rows = this.db
-      .prepare(`SELECT doc FROM audit ${where} ORDER BY seq`)
-      .all(...params) as { doc: string }[];
+    return { where: conds.length ? `WHERE ${conds.join(' AND ')}` : '', params };
+  }
+
+  private recordMatches(a: AuditRecord, filter: AuditQueryFilter): boolean {
+    if (filter.agent && a.agent !== filter.agent) return false;
+    if (filter.display_action) {
+      const shown = (a.detail as Record<string, unknown> | undefined)?.action;
+      if ((typeof shown === 'string' && shown ? shown : a.action) !== filter.display_action) return false;
+    }
+    return true;
+  }
+
+  async queryAudit(filter: AuditQueryFilter): Promise<AuditRecord[]> {
+    const { where, params } = this.auditWhere(filter);
+    const paged = filter.limit !== undefined || filter.offset !== undefined;
+    // 分页查询最新在前；无分页的旧调用保持 seq 顺序。
+    const order = paged ? 'ORDER BY ts DESC, seq DESC' : 'ORDER BY seq';
+    // agent / display_action 不在冗余列上，需要回读 doc 再过滤；此时先拉过滤后的行，分页在内存里做，保证不漏行。
+    const needsDocFilter = !!filter.agent || !!filter.display_action;
+    const sql = needsDocFilter
+      ? `SELECT doc FROM audit ${where} ${order}`
+      : `SELECT doc FROM audit ${where} ${order} LIMIT ? OFFSET ?`;
+    const offset = Math.max(0, Math.floor(filter.offset ?? 0));
+    const limit = filter.limit === undefined ? -1 : Math.max(0, Math.floor(filter.limit));
+    const rows = (needsDocFilter
+      ? this.db.prepare(sql).all(...params)
+      : this.db.prepare(sql).all(...params, limit, offset)) as { doc: string }[];
     const records = rows.map((r) => JSON.parse(r.doc) as AuditRecord);
-    return filter.agent ? records.filter((a) => a.agent === filter.agent) : records;
+    if (!needsDocFilter) return records;
+    const matched = records.filter((a) => this.recordMatches(a, filter));
+    return matched.slice(offset, limit < 0 ? undefined : offset + limit);
+  }
+
+  async countAudit(filter: AuditQueryFilter): Promise<number> {
+    const { where, params } = this.auditWhere(filter);
+    if (!filter.agent && !filter.display_action) {
+      const row = this.db.prepare(`SELECT COUNT(*) AS n FROM audit ${where}`).get(...params) as { n: number };
+      return row.n;
+    }
+    const rows = this.db.prepare(`SELECT doc FROM audit ${where}`).all(...params) as { doc: string }[];
+    return rows.reduce((n, r) => n + (this.recordMatches(JSON.parse(r.doc) as AuditRecord, filter) ? 1 : 0), 0);
   }
 
   /** 优雅关闭（测试/进程退出前调用，确保 WAL 落盘）；幂等，重复调用无害 */

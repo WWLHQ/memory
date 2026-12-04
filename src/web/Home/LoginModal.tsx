@@ -74,9 +74,9 @@ export function LoginModal({ open, onClose, onSuccess, onScan, onKey, form }: Lo
   const [confirmPassword, setConfirmPassword] = useState('');
   const [captchaCode, setCaptchaCode] = useState('');
   const [captchaId, setCaptchaId] = useState('');
-  const [captchaText, setCaptchaText] = useState('');
-  // P2-1：本机没有短信/邮件通道，该码只防脚本限速；文案以服务端声明为准，不用「验证码」冒充人类校验。
-  const [captchaNote, setCaptchaNote] = useState('仅用于限制脚本请求频率，不构成人类验证');
+  // P2-4：服务端只给 challenge，答案 nonce 在浏览器算；页面不再显示/回传可直接提交的验证码。
+  const [captchaStatus, setCaptchaStatus] = useState('');
+  const [captchaNote, setCaptchaNote] = useState('本机防脚本挑战，不构成人类验证');
   const [err, setErr] = useState('');
   const [toast, setToast] = useState('');
   const [isRegister, setIsRegister] = useState(false);
@@ -121,18 +121,35 @@ export function LoginModal({ open, onClose, onSuccess, onScan, onKey, form }: Lo
     fetchCaptcha();
   }, [isRegister]);
 
+  async function solveProof(challenge: string, difficulty: number): Promise<string> {
+    const prefix = '0'.repeat(Math.max(1, Math.min(8, Math.floor(difficulty))));
+    const enc = new TextEncoder();
+    for (let n = 0; n < 2_000_000; n++) {
+      const buf = await crypto.subtle.digest('SHA-256', enc.encode(`${challenge}:${n}`));
+      const hex = Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+      if (hex.startsWith(prefix)) return String(n);
+    }
+    throw new Error('proof_unavailable');
+  }
+
   async function fetchCaptcha() {
+    setCaptchaCode('');
+    setCaptchaStatus('正在完成本机防脚本校验…');
     try {
       const backend = homeBaseUrl();
       const res = await fetch(`${backend}/api/captcha`);
       const body = await res.json();
-      if (body.id) {
+      if (body.id && typeof body.challenge === 'string') {
         setCaptchaId(body.id);
-        setCaptchaText(body.code); // 本地应用无短信通道：码直出给本机用户
         if (typeof body.note === 'string' && body.note.trim()) setCaptchaNote(body.note);
+        const nonce = await solveProof(body.challenge, Number(body.difficulty) || 4);
+        setCaptchaCode(nonce);
+        setCaptchaStatus('本机防脚本校验已完成');
+      } else {
+        setCaptchaStatus('本机防脚本校验未就绪，请重试');
       }
     } catch {
-      // 限速码获取失败不影响主流程
+      setCaptchaStatus('本机防脚本校验失败，请重试');
     }
   }
 
@@ -222,7 +239,7 @@ export function LoginModal({ open, onClose, onSuccess, onScan, onKey, form }: Lo
       return;
     }
     if (!captchaCode) {
-      setErr('请输入本机校验码');
+      setErr('本机防脚本校验尚未完成，请稍后重试');
       return;
     }
     try {
@@ -246,8 +263,8 @@ export function LoginModal({ open, onClose, onSuccess, onScan, onKey, form }: Lo
       } else if (body.reason === 'exists') {
         setErr(body.message ?? '账号已存在，请直接登录');
       } else if (body.reason === 'invalid_captcha') {
-        setErr(body.message ?? '本机校验码错误');
-        await fetchCaptcha(); // 刷新限速码
+        setErr(body.message ?? '本机防脚本校验失败');
+        await fetchCaptcha(); // 重新取 challenge
       } else if (body.reason === 'password_mismatch') {
         setErr(body.message ?? '两次密码不一致');
       } else if (body.reason === 'weak_password') {
@@ -326,22 +343,15 @@ export function LoginModal({ open, onClose, onSuccess, onScan, onKey, form }: Lo
               </div>
             </div>
             <div className="row">
-              <span className="lbl" title="本机无短信/邮件通道：该码只防脚本限速，不构成人类验证">本机校验码</span>
-              <input
-                type="text"
-                id="captcha"
-                placeholder={captchaText ? `输入: ${captchaText}` : '获取本机校验码'}
-                value={captchaCode}
-                onChange={(e) => setCaptchaCode(e.target.value)}
-                style={{ flex: 2 }}
-              />
+              <span className="lbl" title="本机无短信/邮件通道：完成一次哈希挑战，只防脚本批量注册，不构成人类验证">本机校验</span>
+              <span id="captcha" data-testid="captcha-status" style={{ flex: 2 }}>{captchaStatus || '等待校验'}</span>
               <button
                 className="btn"
                 type="button"
                 onClick={fetchCaptcha}
                 style={{ whiteSpace: 'nowrap', fontSize: 11 }}
               >
-                {captchaText ? `${captchaText} 换` : '获取校验码'}
+                重新校验
               </button>
             </div>
             <div style={{ fontSize: 11, opacity: 0.7, marginTop: -4, marginBottom: 6 }}>{captchaNote}</div>
@@ -358,7 +368,7 @@ export function LoginModal({ open, onClose, onSuccess, onScan, onKey, form }: Lo
               <span className="pill">团队（管理员分配 · 只读 · P12）</span>
             </div>
             <div className="note" data-testid="admin-hint" style={{ fontSize: 11, color: 'var(--muted)' }}>
-              首次使用管理员：账号 <code>admin</code> · 初始口令见部署配置（默认 <code>Admin@123456</code>，若已设环境变量 <code>ADMIN_SEED_PASSWORD</code> 则以之为准；登录后请在「账号与安全」页修改）
+              首次使用管理员：账号 <code>admin</code> · 初始口令不再有公开默认值（若部署方设置了环境变量 <code>ADMIN_SEED_PASSWORD</code> 则以之为准；否则首次启动生成一次性口令，写在数据根 <code>home-admin-initial.txt</code>，权限 0600）。登录后请在「账号与安全」页修改
             </div>
           </>
         )}

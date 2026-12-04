@@ -12,6 +12,7 @@ import { readFileSync, readdirSync, mkdtempSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GENESIS_HASH } from '../mirrorLedger.ts';
+import { solveCaptchaProof } from '../captchaProof.ts';
 
 const ACCOUNT = 'user_001';
 const TEAM = 'team_001';
@@ -38,13 +39,16 @@ function postLogin(url: string, account: string, password: string, sessionId?: s
   });
 }
 
-/** 每次注册都取一次性验证码（服务端 GET /api/captcha 直出本机码） */
+/** 每次注册都取一次性 challenge，并按服务端口径求 proof nonce（服务端不再回传可用验证码） */
 async function postRegister(url: string, account: string, password: string, confirmPassword = password) {
-  const cap = (await (await fetch(`${url}/api/captcha`)).json()) as { id: string; code: string };
+  const cap = (await (await fetch(`${url}/api/captcha`)).json()) as { id: string; challenge: string; difficulty: number };
   return fetch(`${url}/api/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ account, password, confirmPassword, captchaCode: cap.code, captchaId: cap.id }),
+    body: JSON.stringify({
+      account, password, confirmPassword,
+      captchaCode: solveCaptchaProof(cap.challenge, cap.difficulty), captchaId: cap.id,
+    }),
   });
 }
 
@@ -556,15 +560,23 @@ describe('批次2 信任边界（home server）', () => {
     expect(me.status).toBe(401);
   });
 
-  it('P2-1：验证码接口如实声明本机限速性质，不冒充人类校验', async () => {
+  it('P2-4：注册挑战不回传可用验证码，只给 challenge + 难度并声明非人类校验', async () => {
     const r = await fetch(`${base}/api/captcha`);
     expect(r.status).toBe(200);
-    const body = (await r.json()) as { id: string; code: string; method: string; human_verification: boolean; note: string };
+    const body = (await r.json()) as {
+      id: string; challenge: string; difficulty: number; code?: string;
+      method: string; human_verification: boolean; note: string;
+    };
     expect(body.id).toBeTruthy();
-    expect(body.code).toBeTruthy(); // 本机无短信/邮件通道，码必然可见（如实返回，便于登录流程）
-    expect(body.method).toBe('local_throttle');
+    expect(body.challenge).toBeTruthy();
+    expect(body.difficulty).toBeGreaterThan(0);
+    expect(body.code).toBeUndefined(); // 答案只由调用方算，不在响应里直出
+    expect(body.method).toBe('proof_of_work');
     expect(body.human_verification).toBe(false);
     expect(body.note).toContain('不构成人类验证');
+    // challenge + 正确 nonce 才能通过；任意 6 位数字不再被当成验证码。
+    const solved = solveCaptchaProof(body.challenge, body.difficulty);
+    expect(solved.length).toBeGreaterThan(0);
   });
 
   it('P2-2：登录账号/口令超长 → 400 input_too_long（不进限速表、不进 scrypt）', async () => {
@@ -579,14 +591,14 @@ describe('批次2 信任边界（home server）', () => {
   });
 
   it('验证码过期 → 注册 400 invalid_captcha（不能复用过期码）', async () => {
-    const cap = (await (await fetch(`${base}/api/captcha`)).json()) as { id: string; code: string };
+    const cap = (await (await fetch(`${base}/api/captcha`)).json()) as { id: string; challenge: string; difficulty: number };
     await new Promise((r) => setTimeout(r, 20));
     const r = await fetch(`${base}/api/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         account: 'late@example.com', password: 'secret123', confirmPassword: 'secret123',
-        captchaCode: cap.code, captchaId: cap.id,
+        captchaCode: solveCaptchaProof(cap.challenge, cap.difficulty), captchaId: cap.id,
       }),
     });
     expect(r.status).toBe(400);

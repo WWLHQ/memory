@@ -10,7 +10,7 @@ import { ONBOARD_AUTOSCAN_KEY } from '../autoOnboard.ts';
 import { ONBOARD_STATE_KEY, writeOnboardState } from '../onboardState.ts';
 import { bindTenant, resetKernelForTests, setKernelStorageForTests } from '../../kernel.ts';
 import { InMemoryStorage } from '../../../core/memagent/storage.ts';
-import { setTestOverride } from '../../Home/crossTabAuth.ts';
+import { clearStoredSessionId, setTestOverride } from '../../Home/crossTabAuth.ts';
 
 // 测试环境无 sessionStorage，强制 hasActiveSession()=true 绕过登录门控
 setTestOverride(true);
@@ -94,7 +94,8 @@ beforeEach(() => {
   // 批次28-A：mock 会话会让账本走 HTTP 数据面，单测仍用内存账本
   setKernelStorageForTests(new InMemoryStorage());
   localStorage.clear();
-  sessionStorage.clear();
+  // vmThreads 共享模块实例：只清 sessionStorage 不会清 crossTabAuth 的 memorySid。
+  clearStoredSessionId();
   bindTenant({ user_id: 'u_test', team_id: 'team_99', enterprise_id: 'ent_42' });
   setTestOverride(true);
 });

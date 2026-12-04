@@ -8,12 +8,13 @@ import type { ActionLogTailResult } from '../shared/actionLog.ts';
 /**
  * 批次26-B P1-2：数据面 IPC 的会话自动附带。
  * 删除/审计写/宿主真扫由内核（core/memagent）发起，调用链上没有 sessionId 可显式传递，
- * 因此在 preload 这个受信边界统一读取登录态（与 web 页面共享同一 localStorage 键真源），
+ * 因此在 preload 这个受信边界统一读取登录态（页面主存储为 sessionStorage；旧 localStorage 仅兼容读取），
  * 主进程对这四条通道 requireSession 兜底校验；未登录时操作被拒绝（未登录只读原则）。
  */
 const sidArg = (): string | null => {
   try {
-    return localStorage.getItem(SESSION_STORAGE_KEY);
+    return sessionStorage.getItem(SESSION_STORAGE_KEY)
+      ?? localStorage.getItem(SESSION_STORAGE_KEY);
   } catch {
     return null;
   }
@@ -26,6 +27,7 @@ const storage = {
   deleteMemory: (id: string) => ipcRenderer.invoke(IPC.storageDeleteMemory, id, sidArg()),
   appendAudit: (a: unknown) => ipcRenderer.invoke(IPC.storageAppendAudit, a, sidArg()),
   queryAudit: (f: unknown) => ipcRenderer.invoke(IPC.storageQueryAudit, f, sidArg()),
+  countAudit: (f: unknown) => ipcRenderer.invoke(IPC.storageCountAudit, f, sidArg()),
   // ── 批次46-D6：项目注册表（多用户三池基础）──
   createProject: (input: unknown, sessionId?: string | null) => ipcRenderer.invoke(IPC.storageCreateProject, input, sessionId ?? sidArg()),
   getProject: (id: string, sessionId?: string | null) => ipcRenderer.invoke(IPC.storageGetProject, id, sessionId ?? sidArg()),

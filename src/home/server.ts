@@ -16,6 +16,7 @@ import {
   readLockState, writeLockState, clearLockState, ADMIN_ACCOUNT, DEFAULT_ADMIN_PASSWORD, isAllowedLoginAccount,
 } from '../auth/loginService.ts';
 import { hashPassword } from '../auth/hash.ts';
+import { CAPTCHA_PROOF_DIFFICULTY, verifyCaptchaProof } from './captchaProof.ts';
 import { syncMembersFromHomeNow, type MemberSyncReport } from '../auth/memberSync.ts';
 import type { MemberStorePort } from '../core/memagent/memberStore.ts';
 import { createOriginPolicy, rejectUntrustedOrigin, rejectUntrustedHost, applyCorsHeaders } from '../shared/localOrigin.ts';
@@ -58,7 +59,7 @@ export interface ServerOptions {
   captchaTtlMs?: number;
   /** 是否播种内置管理员（缺省 true；测试可关） */
   seedAdmin?: boolean;
-  /** 内置管理员初始密码（缺省 Admin@123456，仅首次播种使用；可由环境变量 ADMIN_SEED_PASSWORD 覆盖） */
+  /** 内置管理员初始密码（仅首次播种使用；优先 opts.adminPassword / ADMIN_SEED_PASSWORD，否则生成一次性随机口令写入 home-admin-initial.txt） */
   adminPassword?: string;
   /** 动作日志回调（批次7）：主进程写入 actions.log；缺省静默 */
   onLog?: (scope: string, action: string, detail?: Record<string, unknown>) => void;
@@ -203,9 +204,12 @@ function readJsonLines<T>(file: string): { rows: T[]; bytes: number } {
 
 /** 批次28-A：内核数据面白名单（只放存储方法；与 preload 数据面同一套边界；批次46-D6 增补项目注册表三方法） */
 const KERNEL_METHODS = [
-  'putMemory', 'getMemory', 'listMemories', 'deleteMemory', 'appendAudit', 'queryAudit',
+  'putMemory', 'getMemory', 'listMemories', 'deleteMemory', 'appendAudit', 'queryAudit', 'countAudit',
   'createProject', 'getProject', 'listProjects',
 ] as const;
+
+/** 审计分页请求的硬上限：页面最大 100/页，留出余量但禁止一次拉全量。 */
+const MAX_AUDIT_PAGE_SIZE = 200;
 
 /** 四类写操作统一走 shared/storageMutationAuth.ts；读方法仍按可见性过滤。 */
 const STORAGE_MUTATIONS = new Set<StorageMutation>(['putMemory', 'deleteMemory', 'appendAudit', 'createProject']);
@@ -318,7 +322,7 @@ export function createServer(opts: ServerOptions): HomeServer {
     /* 无锁定快照则跳过 */
   }
   // 批次48 A9：账号文件损坏必须 fail-closed —— 不再把「文件存在但读不了/结构非法」当成首次启动，
-  // 否则会播种默认口令管理员（admin/Admin@123456），等于把损坏当成全新环境静默开箱。
+  // 否则会播种默认口令管理员（admin + 公开默认口令），等于把损坏当成全新环境静默开箱。
   // 处理：原件原样保留 + 复制一份 .corrupt-<ts> 备份 + 拒绝登录/注册（503 accounts_unreadable），
   // 由运维修复或移走损坏文件后重启恢复；本进程绝不覆盖写该文件。
   let accountsBroken: string | null = null;
@@ -461,7 +465,7 @@ export function createServer(opts: ServerOptions): HomeServer {
   const sessions = new Map<string, Session>();
 
   // 验证码存储（简单实现，生产环境应存入 Redis/DB）
-  const captchaStore = new Map<string, { code: string; expiresAt: number }>();
+  const captchaStore = new Map<string, { challenge: string; difficulty: number; expiresAt: number }>();
 
   // ── 批次26-B P2-14/P2-17：内存滑动窗口限速 ─────────────────────────────────
   // 锁定表落盘（home-locks.json）可被本机进程删除复位，这里的计数只在内存、删文件无效；
@@ -800,9 +804,10 @@ export function createServer(opts: ServerOptions): HomeServer {
           // 验证码校验（一次性 + 过期即失效）
           const storedCaptcha = captchaStore.get(captchaId);
           const expired = !storedCaptcha || storedCaptcha.expiresAt < Date.now();
-          if (expired || storedCaptcha.code !== captchaCode) {
+          // 校验的是 proof nonce，不是服务端下发的秘密码；响应里也不会出现可直用的答案。
+          if (expired || !verifyCaptchaProof(storedCaptcha.challenge, captchaCode, storedCaptcha.difficulty)) {
             if (storedCaptcha) captchaStore.delete(captchaId);
-            send(res, 400, { reason: 'invalid_captcha', message: '验证码错误或已过期' });
+            send(res, 400, { reason: 'invalid_captcha', message: '本机防脚本校验失败或已过期' });
             return;
           }
           captchaStore.delete(captchaId); // 一次性使用
@@ -850,15 +855,16 @@ export function createServer(opts: ServerOptions): HomeServer {
             captchaStore.delete(oldest);
           }
           const id = randomUUID();
-          const code = String(Math.floor(100000 + Math.random() * 900000));
-          captchaStore.set(id, { code, expiresAt: now + captchaTtlMs });
-          // P2-1：本机应用没有短信/邮件通道，code 必然对调用方可见——它不是「人类校验」，
-          // 只是要求调用方多走一次本机请求的**防脚本限速**。响应里明确写清，不冒充验证码。
+          const challenge = randomBytes(18).toString('base64url');
+          const difficulty = CAPTCHA_PROOF_DIFFICULTY;
+          captchaStore.set(id, { challenge, difficulty, expiresAt: now + captchaTtlMs });
+          // P2-4：只下发 challenge + 难度，答案 nonce 由调用方自行计算；服务端不回传可直接提交的验证码。
+          // 明确标注这不是人类验证，只是与限速并用的防脚本成本。
           send(res, 200, {
-            id, code,
-            method: 'local_throttle',
+            id, challenge, difficulty,
+            method: 'proof_of_work',
             human_verification: false,
-            note: '本机无短信/邮件通道：该码只用于限制脚本请求频率，不构成人类验证',
+            note: '本机无短信/邮件通道：完成一次哈希挑战以限制脚本批量注册，不构成人类验证',
           });
           return;
         }
@@ -1049,10 +1055,26 @@ export function createServer(opts: ServerOptions): HomeServer {
               const rows = await opts.kernelStorage.listMemories((args[0] ?? {}) as never);
               result = rows.filter((m) => memoryVisibleToSession(m, s.context));
             } else if (method === 'queryAudit') {
-              const rows = await opts.kernelStorage.queryAudit((args[0] ?? {}) as never);
-              result = rows
-                .filter((a) => auditVisibleToSession(a, s.context))
-                .map((a) => sanitizeAuditForSession(a, s.context));
+              const raw = asRecord(args[0]) ?? {};
+              const { limit: rawLimit, offset: rawOffset, ...base } = raw;
+              const rows = await opts.kernelStorage.queryAudit(base as never);
+              const visible = rows.filter((a) => auditVisibleToSession(a, s.context));
+              if (rawLimit === undefined && rawOffset === undefined) {
+                result = visible.map((a) => sanitizeAuditForSession(a, s.context));
+              } else {
+                // 分页必须晚于可见性过滤：否则成员看到的页会被别人的行占位/截断。
+                visible.sort((a, b) => b.ts - a.ts);
+                const limit = Number.isFinite(Number(rawLimit))
+                  ? Math.min(MAX_AUDIT_PAGE_SIZE, Math.max(0, Math.floor(Number(rawLimit))))
+                  : MAX_AUDIT_PAGE_SIZE;
+                const offset = Number.isFinite(Number(rawOffset)) ? Math.max(0, Math.floor(Number(rawOffset))) : 0;
+                result = visible.slice(offset, offset + limit).map((a) => sanitizeAuditForSession(a, s.context));
+              }
+            } else if (method === 'countAudit') {
+              const raw = asRecord(args[0]) ?? {};
+              const { limit: _limit, offset: _offset, ...base } = raw;
+              const rows = await opts.kernelStorage.queryAudit(base as never);
+              result = rows.filter((a) => auditVisibleToSession(a, s.context)).length;
             } else if (method === 'getProject') {
               const row = await opts.kernelStorage.getProject(args[0] as string);
               if (row && !projectVisibleToSession(row, s.context)) {

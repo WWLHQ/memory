@@ -1,6 +1,6 @@
 // StorageBackend 接口实现（§5.3）：InMemoryStorage 用于测试/演示；
 // FileStorage（fileStorage.ts，桌面/CLI 本地库 = P0 主源）/ ServerStorage / SystemStorage 为各端实现（接口同构）。
-import type { AuditAction, AuditRecord, CreateProjectInput, Filter, ListProjectsFilter, Memory, ProjectRecord, StorageBackend } from './types.ts';
+import type { AuditQueryFilter, AuditRecord, CreateProjectInput, Filter, ListProjectsFilter, Memory, ProjectRecord, StorageBackend } from './types.ts';
 import { IpcStorageBackend } from '../../desktop/ipcStorage.ts';
 import { hostCall, hostCapability } from '../../desktop/hostBridge.ts';
 
@@ -11,8 +11,11 @@ class HostBridgeStorage implements StorageBackend {
   listMemories(filter: Filter): Promise<Memory[]> { return hostCall<Memory[]>('storage:listMemories', [filter]); }
   deleteMemory(mem_id: string): Promise<void> { return hostCall<void>('storage:deleteMemory', [mem_id]); }
   appendAudit(a: AuditRecord): Promise<void> { return hostCall<void>('storage:appendAudit', [a]); }
-  queryAudit(filter: { request_id?: string; action?: AuditAction; since?: number }): Promise<AuditRecord[]> {
+  queryAudit(filter: AuditQueryFilter): Promise<AuditRecord[]> {
     return hostCall<AuditRecord[]>('storage:queryAudit', [filter]);
+  }
+  countAudit(filter: AuditQueryFilter): Promise<number> {
+    return hostCall<number>('storage:countAudit', [filter]);
   }
   // ── 批次46-D6：项目注册表（渲染→主进程转发）──
   createProject(input: CreateProjectInput): Promise<ProjectRecord> { return hostCall<ProjectRecord>('storage:createProject', [input]); }
@@ -112,15 +115,32 @@ export class InMemoryStorage implements StorageBackend {
     this.audits.push({ ...a }); // append-only（4.3）
   }
 
-  async queryAudit(filter: { request_id?: string; action?: AuditAction; since?: number; until?: number; agent?: string }): Promise<AuditRecord[]> {
+  private filterAudits(filter: AuditQueryFilter): AuditRecord[] {
     return this.audits.filter((a) => {
       if (filter.request_id && a.request_id !== filter.request_id) return false;
       if (filter.action && a.action !== filter.action) return false;
+      if (filter.display_action) {
+        const shown = (a.detail as Record<string, unknown> | undefined)?.action;
+        if ((typeof shown === 'string' && shown ? shown : a.action) !== filter.display_action) return false;
+      }
       if (filter.since !== undefined && a.ts < filter.since) return false;
       if (filter.until !== undefined && a.ts > filter.until) return false;
       if (filter.agent && a.agent !== filter.agent) return false;
       return true;
     });
+  }
+
+  async queryAudit(filter: AuditQueryFilter): Promise<AuditRecord[]> {
+    const rows = this.filterAudits(filter);
+    if (filter.limit === undefined && filter.offset === undefined) return rows;
+    rows.sort((a, b) => b.ts - a.ts);
+    const offset = Math.max(0, Math.floor(filter.offset ?? 0));
+    const limit = filter.limit === undefined ? rows.length : Math.max(0, Math.floor(filter.limit));
+    return rows.slice(offset, offset + limit);
+  }
+
+  async countAudit(filter: AuditQueryFilter): Promise<number> {
+    return this.filterAudits(filter).length;
   }
 
   /** 测试辅助 */

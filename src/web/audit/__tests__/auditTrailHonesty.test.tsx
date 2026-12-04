@@ -126,8 +126,8 @@ describe('阶段5-A · 审计链路跳转与检索页上下文（真接真）', 
     const page = src('src/web/retrieval/RetrievalPage.tsx');
     const card = src('src/web/retrieval/AuditTrailCard.tsx');
     expect(page).toContain('<AuditTrailCard');
-    expect(card).toContain('coreLoadAudit()');
-    expect(card).toContain('trailEntries(all, requestId)');
+    expect(card).toContain('coreLoadAuditPage({ request_id: requestId }, 1, 500)');
+    expect(card).toContain('trailEntries(r.items, requestId)');
     expect(card).not.toMatch(/占位/);
     expect(card).toContain('不模拟召回');
   });

@@ -2,7 +2,7 @@
 // 对应 specs/tasks/HOME-LOGIN.md T8 「验收（提前规划的测试）」
 // 交互点对齐 design/ui/登录与首页_原型.html：.login-modal/.login-box/#acc/#pwd/#btnLogin/#btnScan/#btnKey/#loginErr/#btnCloseLogin/.toast
 import { describe, it, expect, vi } from 'vitest';
-import { render, fireEvent, act } from '@testing-library/react';
+import { render, fireEvent, act, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { TenantProvider } from '../tenantContext.tsx';
 import { LoginModal } from '../LoginModal.tsx';
@@ -233,13 +233,15 @@ describe('T8 登录卡片组件', () => {
     expect(container.querySelector('[data-testid="lock-count"]')?.textContent).toContain('后解锁');
   });
 
-  it('注册弹窗如实标注本机校验码：不冒充人类验证', async () => {
+  it('注册弹窗只做本机防脚本挑战：不回显可用验证码、不冒充人类验证', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({
       json: async () => ({
-        id: 'cap_1', code: '654321',
-        note: '本机无短信/邮件通道：该码只用于限制脚本请求频率，不构成人类验证',
+        id: 'cap_1', challenge: 'challenge_1', difficulty: 1,
+        note: '本机无短信/邮件通道：完成一次哈希挑战以限制脚本批量注册，不构成人类验证',
       }),
     })));
+    // jsdom 不带 WebCrypto.subtle：给一个全零摘要（前导 0 满足 difficulty=1），只验证 UI 不回显答案。
+    vi.stubGlobal('crypto', { subtle: { digest: async () => new Uint8Array(32).buffer } });
     const { container } = render(<Harness />);
     const toggle = Array.from(container.querySelectorAll('button'))
       .find((b) => (b.textContent ?? '').includes('点击注册'))!;
@@ -247,9 +249,11 @@ describe('T8 登录卡片组件', () => {
       fireEvent.click(toggle);
       await Promise.resolve();
     });
-    expect(container.textContent).toContain('本机校验码');
+    await waitFor(() => expect(container.textContent).toContain('本机防脚本校验已完成'));
+    expect(container.textContent).toContain('本机校验');
     expect(container.textContent).toContain('不构成人类验证');
-    expect((container.querySelector('#captcha') as HTMLInputElement).placeholder).toContain('654321');
+    // 页面不再出现可抄写的验证码答案（只有状态文本）。
+    expect(container.querySelector('#captcha')?.textContent).not.toMatch(/\d{6}/);
     expect(container.textContent).not.toMatch(/^验证码$/m);
     vi.unstubAllGlobals();
   });

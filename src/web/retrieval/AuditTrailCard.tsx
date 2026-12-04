@@ -3,7 +3,7 @@
 // 红线：本卡只回放已发生的审计行，不模拟召回结果、不注入任何演示数据。
 import { useEffect, useState } from 'react';
 import type { AuditEntry } from '../audit/types.ts';
-import { coreLoadAudit } from '../audit/coreAudit.ts';
+import { coreLoadAuditPage } from '../audit/coreAudit.ts';
 import { actionLabel } from '../audit/logic.ts';
 import { readTrailRequestId, trailEntries } from '../audit/auditLink.ts';
 
@@ -16,10 +16,10 @@ export function AuditTrailCard({ search }: { search: string }) {
     if (!requestId) return;
     let alive = true;
     setState('loading');
-    void coreLoadAudit()
-      .then((all) => {
+    void coreLoadAuditPage({ request_id: requestId }, 1, 500)
+      .then((r) => {
         if (!alive) return;
-        setRows(trailEntries(all, requestId));
+        setRows(trailEntries(r.items, requestId));
         setState('ready');
       })
       .catch(() => {

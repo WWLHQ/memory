@@ -11,6 +11,7 @@ import { InMemoryStorage } from '../../../core/memagent/storage.ts';
 import { InMemoryMemberStore } from '../../../core/memagent/memberStore.ts';
 import { createTestVault } from '../../../core/memagent/__tests__/l0Kit.ts';
 import { createServer } from '../../../home/server.ts';
+import { clearStoredSessionId, storeSessionId } from '../../Home/crossTabAuth.ts';
 
 // 批次7：页面按登录角色做门禁。单测不连后端，直接注入会话角色（真实校验在 home server / IPC）。
 const session = vi.hoisted(() => ({ role: 'admin' as 'admin' | 'member' | null }));
@@ -23,9 +24,6 @@ vi.mock('../../shared/session.ts', () => ({
     loading: false,
   }),
 }));
-
-/** 真实登录态键（accountsClient 直接读 localStorage，不走上面被 mock 的 session 模块） */
-const SESSION_KEY = 'session:realpage';
 
 const ACCOUNTS = [
   { account: 'admin', role: 'admin', team_id: 'T0', enterprise_id: 'E1', perspective: 'enterprise' },
@@ -99,6 +97,9 @@ describe('SecurityPage (P12-T4 编排)', () => {
     // 批次28-A：mock 会话会让账本走 HTTP 数据面，单测仍用内存账本
     setKernelStorageForTests(new InMemoryStorage());
     session.role = 'admin';
+    // accountsClient 直接走 crossTabAuth；按 P2-5 的真实存储位置（sessionStorage）种会话。
+    clearStoredSessionId();
+    storeSessionId('s_test');
     vi.spyOn(window, 'confirm').mockReturnValue(true);
   });
 
@@ -110,7 +111,6 @@ describe('SecurityPage (P12-T4 编排)', () => {
   });
 
   it('挂载渲染五区块；账号/密钥表格读真实后端返回', async () => {
-    localStorage.setItem(SESSION_KEY, 's_test');
     mockHomeBackend();
     render(<SecurityPage />);
     expect(screen.getByTestId('security-page')).toBeInTheDocument();
@@ -144,7 +144,6 @@ describe('SecurityPage (P12-T4 编排)', () => {
   });
 
   it('后端不可达：如实报错（空表 + 来源错误提示），不显示演示行', async () => {
-    localStorage.setItem(SESSION_KEY, 's_test');
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('ECONNREFUSED'));
     render(<SecurityPage />);
     await waitFor(() => expect(screen.getByTestId('member-source-error')).toBeInTheDocument());
@@ -155,7 +154,6 @@ describe('SecurityPage (P12-T4 编排)', () => {
   });
 
   it('吊销：真实 POST /api/keys/revoke（带会话）→ 刷新列表 → 写内核审计', async () => {
-    localStorage.setItem(SESSION_KEY, 's_test');
     const reqs = mockHomeBackend();
     render(<SecurityPage />);
     await waitFor(() => expect(screen.getByTestId('revoke-key_aaaaaa')).toBeInTheDocument());
@@ -177,7 +175,6 @@ describe('SecurityPage (P12-T4 编排)', () => {
   });
 
   it('轮换：先 mint 新钥再吊销旧钥（两次真实 POST），明文只提示一次', async () => {
-    localStorage.setItem(SESSION_KEY, 's_test');
     const reqs = mockHomeBackend();
     render(<SecurityPage />);
     await waitFor(() => expect(screen.getByTestId('rotate-key_aaaaaa')).toBeInTheDocument());
@@ -229,7 +226,7 @@ describe('SecurityPage (P12-T4 编排)', () => {
 
       // 页面请求指向这台真实服务（?backend= 只允许 http 回环）
       history.replaceState({}, '', `/?backend=${encodeURIComponent(base)}`);
-      localStorage.setItem(SESSION_KEY, sessionId);
+      storeSessionId(sessionId);
 
       render(<SecurityPage />);
       await waitFor(() => expect(screen.getByTestId(`key-${record.key_id}`)).toBeInTheDocument());
@@ -350,7 +347,7 @@ describe('SecurityPage (P12-T4 编排)', () => {
   });
 
   it('「N 项需处理」可点开：计数与清单一一对应，逐条有原因/身份/处理后状态；封存成功后计数实时下降', async () => {
-    localStorage.setItem(SESSION_KEY, 's_real');
+    storeSessionId('s_real');
     let sealed = 0;
     let legacy = 2;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: string | URL | Request, init?: RequestInit) => {
@@ -438,7 +435,6 @@ describe('SecurityPage (P12-T4 编排)', () => {
   });
 
   it('新增：顶部安全摘要读数条 + 四个场景分组（真实检查失败如实标注）', async () => {
-    localStorage.setItem(SESSION_KEY, 's_test');
     mockHomeBackend();
     render(<SecurityPage />);
     const readout = screen.getByTestId('security-readout');

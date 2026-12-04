@@ -6,7 +6,7 @@ import { createContext, useContext, useState, useCallback, useMemo, useEffect } 
 import type { ReactNode } from 'react';
 import type { TenantContext, LoginForm, LoginResult } from '../../types/home.ts';
 import { homeBaseUrl } from '../backend.ts';
-import { SESSION_STORAGE_KEY } from '../../shared/sessionKey.ts';
+import { getStoredSessionId } from './crossTabAuth.ts';
 
 /**
  * 登录实现：默认走动态 import 的 T3 本地内核。
@@ -58,12 +58,10 @@ export interface TenantProviderProps {
 }
 
 export function TenantProvider({ children, loginFn = defaultLogin, onLogout, backendUrl }: TenantProviderProps) {
-  // 从 localStorage 恢复登录态（跨 iframe 共享）
-  const getSessionId = () => {
-    if (typeof localStorage === 'undefined') return null;
-    return localStorage.getItem(SESSION_STORAGE_KEY);
-  };
-  // 阶段5-D / A14：未登录就是未登录。localStorage 里只有 sessionId，不是租户身份；
+  // 从当前标签页的 sessionStorage 恢复登录态（跨 iframe 由 crossTabAuth 同步）。
+  // 旧 localStorage 值由 getStoredSessionId 一次性迁移并清除，不再长期驻留。
+  const getSessionId = () => getStoredSessionId();
+  // 阶段5-D / A14：未登录就是未登录。本地存储里只有 sessionId，不是租户身份；
   // 绝不凭 sid 造占位 context（旧实现的假 user_id 会把「有 sid」冒充成「已登录」）。
   const [context, setContext] = useState<TenantContext | null>(null);
   const [restoring, setRestoring] = useState<boolean>(() => !!getSessionId());

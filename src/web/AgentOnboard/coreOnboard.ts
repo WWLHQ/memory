@@ -9,6 +9,7 @@ import type { HostScanResult } from '../../desktop/hostScan.ts';
 import type { Gain } from '../../types/agentOnboard.ts';
 import { findParamsSnapshot } from '../../core/memagent/paramsSnapshot.ts';
 import { formatCny, normalizeUnitPrice, rollupRecalls } from '../../core/memagent/recallInsight.ts';
+import { computeSavedPct, formatSavedPct } from '../shared/savedPct.ts';
 
 interface OnboardCtx {
   ma: MemAgent;
@@ -147,8 +148,8 @@ export function computeOnboardGains(
   }
   const sampledSaved = samples.reduce((s, x) => s + x.saved, 0);
   const sampledInjected = samples.reduce((s, x) => s + x.injected, 0);
-  const denom = sampledSaved + sampledInjected;
-  const savedPct = samples.length > 0 && denom > 0 ? Math.round((sampledSaved / denom) * 100) : null;
+  const savedPct = samples.length > 0 ? computeSavedPct(sampledSaved, sampledInjected) : null;
+  const savedPctText = formatSavedPct(savedPct);
 
   // 2026-11-16 用户要求：卡片解释区一律说人话，禁止出现参数渲染
   // （版本号 2.4.1 / 口径编号 9.1·19.4·19.8 / 字段名 payload·project_id / 单价算式）。
@@ -156,7 +157,7 @@ export function computeOnboardGains(
   const g1: Gain = savedPct !== null
     ? {
         // 0 省额时不再显示「-0%」（负零是计算痕迹，不是人话）
-        icon: '🪙', title: 'Token 节省', big: savedPct > 0 ? `-${savedPct}%` : '0%',
+        icon: '🪙', title: 'Token 节省', big: savedPct && savedPct > 0 ? `-${savedPctText}%` : '0%',
         desc: `本周期共 <b>${samples.length} 次召回</b>，实注入 <b>${groupNum(sampledInjected)}t</b>、少注入 <b>${groupNum(sampledSaved)}t</b>；省量占「省量 + 注入」的比例`,
         src: '内核账本 · 省量占省量加注入',
       }

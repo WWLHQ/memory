@@ -10,6 +10,7 @@ import { createServer } from '../server.ts';
 import { registerAccount, resetAuthStore, ADMIN_ACCOUNT, DEFAULT_ADMIN_PASSWORD } from '../../auth/loginService.ts';
 import { hashPassword } from '../../auth/hash.ts';
 import { InMemoryMemberStore } from '../../core/memagent/memberStore.ts';
+import { solveCaptchaProof } from '../captchaProof.ts';
 
 let server: Server;
 let base: string;
@@ -58,13 +59,13 @@ describe('批次45-B2 home 账号 → 内核成员库同步（server 集成）',
     expect(store.getMember(ADMIN_ACCOUNT)).toMatchObject({ role: 'admin', user_id: ADMIN_ACCOUNT });
     expect(store.getMember('carol')).toMatchObject({ role: 'member', team_id: 'team_c' });
     // 注册新账号 → persistAccounts 汇聚点触发同步（注册要求手机号/邮箱格式 + 验证码）
-    const cap = (await (await fetch(`${base}/api/captcha`)).json()) as { id: string; code: string };
+    const cap = (await (await fetch(`${base}/api/captcha`)).json()) as { id: string; challenge: string; difficulty: number };
     const reg = await fetch(`${base}/api/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         account: '13800000001', password: 'Dave#1234', confirmPassword: 'Dave#1234',
-        captchaCode: cap.code, captchaId: cap.id, form: 'desktop',
+        captchaCode: solveCaptchaProof(cap.challenge, cap.difficulty), captchaId: cap.id, form: 'desktop',
       }),
     });
     expect(reg.status).toBe(200);
@@ -144,12 +145,12 @@ describe('批次45-B3 /api/keys 管理端点（admin 专属）', () => {
     const noSid = await fetch(`${base}/api/keys`);
     expect(noSid.status).toBe(401);
     // member 会话（注册 + 登录）
-    const cap = (await (await fetch(`${base}/api/captcha`)).json()) as { id: string; code: string };
+    const cap = (await (await fetch(`${base}/api/captcha`)).json()) as { id: string; challenge: string; difficulty: number };
     await fetch(`${base}/api/register`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         account: '13800000002', password: 'Member#2026', confirmPassword: 'Member#2026',
-        captchaCode: cap.code, captchaId: cap.id, form: 'desktop',
+        captchaCode: solveCaptchaProof(cap.challenge, cap.difficulty), captchaId: cap.id, form: 'desktop',
       }),
     });
     const mem = await login('13800000002', 'Member#2026');

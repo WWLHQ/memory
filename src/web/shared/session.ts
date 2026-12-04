@@ -1,7 +1,7 @@
 // 当前会话（批次7）：跨 iframe 共享的 sessionId + home server /api/me 的真实上下文。
 // 用于敏感操作的 UI 门禁展示（管理员/普通成员/未登录）——真正的权限判定在主进程 IPC 与后端。
 import { useEffect, useState } from 'react';
-import { getStoredSessionId } from '../Home/crossTabAuth.ts';
+import { getStoredSessionId, SESSION_CHANGED_EVENT } from '../Home/crossTabAuth.ts';
 import { homeBaseUrl } from '../backend.ts';
 import type { TenantContext } from '../../types/home.ts';
 
@@ -46,7 +46,11 @@ export function useSessionContext(): SessionState {
   useEffect(() => {
     const sync = () => setSid(currentSessionId());
     window.addEventListener('storage', sync);
-    return () => window.removeEventListener('storage', sync);
+    window.addEventListener(SESSION_CHANGED_EVENT, sync);
+    return () => {
+      window.removeEventListener('storage', sync);
+      window.removeEventListener(SESSION_CHANGED_EVENT, sync);
+    };
   }, []);
 
   useEffect(() => {

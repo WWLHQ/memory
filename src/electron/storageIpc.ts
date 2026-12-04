@@ -32,6 +32,7 @@ export interface StorageReadWriteHandlers {
   getMemory: (id: unknown, sessionId?: unknown) => ReturnType<StorageBackend['getMemory']>;
   listMemories: (f: unknown, sessionId?: unknown) => ReturnType<StorageBackend['listMemories']>;
   queryAudit: (f: unknown, sessionId?: unknown) => ReturnType<StorageBackend['queryAudit']>;
+  countAudit: (f: unknown, sessionId?: unknown) => Promise<number>;
 }
 
 export function createStorageReadWriteHandlers(deps: StorageIpcDeps): StorageReadWriteHandlers {
@@ -80,10 +81,27 @@ export function createStorageReadWriteHandlers(deps: StorageIpcDeps): StorageRea
       deps.requireSession(sessionId, IPC.storageQueryAudit);
       const session = deps.getSessionContext(sessionId);
       if (!session) throw new Error('需要登录后操作（会话已过期或未登录）');
-      const rows = await storage.queryAudit(f as Parameters<StorageBackend['queryAudit']>[0]);
-      return rows
-        .filter((a) => auditVisibleToSession(a, session))
-        .map((a) => sanitizeAuditForSession(a, session));
+      const filter = (f ?? {}) as Parameters<StorageBackend['queryAudit']>[0];
+      const { limit, offset, ...base } = filter;
+      const rows = await storage.queryAudit(base);
+      const visible = rows.filter((a) => auditVisibleToSession(a, session));
+      if (limit === undefined && offset === undefined) {
+        return visible.map((a) => sanitizeAuditForSession(a, session));
+      }
+      // 先在可见集合上倒序，再切片：分页不能先于租户过滤，否则成员会看到空洞页码。
+      visible.sort((a, b) => b.ts - a.ts);
+      const start = Math.max(0, Math.floor(offset ?? 0));
+      const size = limit === undefined ? visible.length : Math.max(0, Math.floor(limit));
+      return visible.slice(start, start + size).map((a) => sanitizeAuditForSession(a, session));
+    },
+    countAudit: async (f, sessionId) => {
+      deps.requireSession(sessionId, IPC.storageCountAudit);
+      const session = deps.getSessionContext(sessionId);
+      if (!session) throw new Error('需要登录后操作（会话已过期或未登录）');
+      const filter = (f ?? {}) as Parameters<StorageBackend['queryAudit']>[0];
+      const { limit: _limit, offset: _offset, ...base } = filter;
+      const rows = await storage.queryAudit(base);
+      return rows.filter((a) => auditVisibleToSession(a, session)).length;
     },
   };
 }
