@@ -122,6 +122,7 @@ import type { L0GrantReq, L0UnlockReq } from '../core/memagent/types.ts';
 import { runForgettingCycle, archiveAgedMemories } from '../core/memagent/forgetting.ts';
 import {
   forgettingPrefsFromSnapshot, growthConfigFromLedger, PARAMS_PREF_PREFIX, proxyAccountingFromSnapshot,
+  findParamsSnapshot,
 } from '../core/memagent/paramsSnapshot.ts';
 import { UNSET_PROXY_ACCOUNTING } from '../shared/proxyAccounting.ts';
 import { SCHEDULE_TASKS, resolveScheduleExpr, type ScheduleKey, type ScheduleTaskSpec } from '../shared/growthConfig.ts';
@@ -131,6 +132,26 @@ import { regressionRequestId, runGrowthRegression } from '../core/memagent/regre
 import { runDedupRollbackCheck, runEvolutionRound, runRollbackCheck } from '../core/memagent/evolution/loop.ts';
 import { JsVectorBackend } from '../core/memagent/vector.ts';
 import { createMemAgent } from '../core/memagent/agent.ts';
+import { createHybridRecallOptions } from './hybridAssembly.ts';
+import type { HybridRecallOptions } from '../core/memagent/types.ts';
+
+// T6（2026-12-04）：hybrid 召回单例——bootstrap 构造一次，参数页开关热改 enabled/mmr。
+// 缺省口径（用户拍板）：未配置 = 开（enabled 默认 true）；MMR 实验层默认关。
+let hybridRecall: HybridRecallOptions | undefined;
+
+/** 参数页保存后即时生效：读 params:v1 快照里的 hybrid_enabled / hybrid_mmr 热改单例字段 */
+async function refreshHybridFlags(): Promise<void> {
+  if (!hybridRecall) return;
+  try {
+    const rows = await storage.listMemories({});
+    const snap = findParamsSnapshot(rows);
+    const cfg = snap?.cfg ?? {};
+    hybridRecall.enabled = cfg.hybrid_enabled !== false; // 缺省开（T6 用户拍板）
+    hybridRecall.mmr = { enabled: cfg.hybrid_mmr === true }; // 实验层默认关；sim 缺省由 agent 用 dense
+  } catch {
+    // 读不到快照保持现值，不猜测、不翻转
+  }
+}
 import { FakeLlmProvider } from '../core/memagent/llm.ts';
 import { runReflectTool } from '../core/memagent/mcpReflectTool.ts';
 import { createReflectIpcHandlers } from './reflectIpc.ts';
@@ -2932,8 +2953,12 @@ async function registerStorageIpc(): Promise<void> {
   handleIpc(IPC.storagePutMemory, async (_e, m, sessionId?: unknown) => {
     const r = await rw.putMemory(m, sessionId);
     // 批次48 A16：参数快照写入后立即刷新反代理记账（后续路由/审计用新值，无需重启）
+    // T6：同挂点热刷 hybrid 开关（参数页保存即时生效，无需重启）
     const content = (m as { content?: unknown } | null)?.content;
-    if (typeof content === 'string' && content.startsWith(PARAMS_PREF_PREFIX)) await refreshProxyAccounting();
+    if (typeof content === 'string' && content.startsWith(PARAMS_PREF_PREFIX)) {
+      await refreshProxyAccounting();
+      await refreshHybridFlags();
+    }
     return r;
   });
   handleIpc(IPC.storageGetMemory, async (_e, id, sessionId?: unknown) => {
@@ -4004,7 +4029,7 @@ async function bootstrap(): Promise<void> {
     runReflect: async (args, account) => {
       const ma = createMemAgent({
         form: 'desktop', account, storage, l0: l0Vault, l0Backup: l0BackupStore,
-        llm: new FakeLlmProvider(), vector: new JsVectorBackend(),
+        llm: new FakeLlmProvider(), vector: new JsVectorBackend(), hybrid,
       });
       const out = await runReflectTool(ma, storage, args, { provider: () => llmGateway }, account);
       return out.payload;
@@ -4063,7 +4088,21 @@ async function bootstrap(): Promise<void> {
     ...tenantTriple, is_admin: true as const, scope_project_ids: ['*'],
   };
 
-  const mcp = runMcpServer({ storage, port: MCP_PORT, token: mcpToken, l0: l0Vault, l0Backup: l0BackupStore, tokenStore, memberStore, account: mcpBootstrapAccount, pending: mcpPendingStore, personal: personalStoreRef ?? undefined, hookStatusFile: classifiedPath(USER_DATA, HOOK_STATUS_FILE), reflectionProvider: () => llmGateway });
+  // T4（2026-12-04）：hybrid 召回装配——bge-m3 int8 随包模型 + lazy ONNX，失败/缺文件降级单路 hash。
+  // 开关默认开（T6 用户拍板）；onFallback 走动作日志，不阻塞 bootstrap。
+  const hybridModelDir = app.isPackaged
+    ? join(process.resourcesPath, 'models', 'bge-m3-int8')
+    : join(__dirname, '..', 'models', 'bge-m3-int8');
+  hybridRecall = createHybridRecallOptions({
+    modelDir: hybridModelDir,
+    enabled: true,
+    onFallback: (reason) => { void mlog('hybrid:fallback', { reason }); },
+  });
+  const hybrid = hybridRecall;
+  await refreshHybridFlags(); // 参数快照里的开关覆盖缺省（缺省开）
+  void mlog('bootstrap:hybrid', { assembled: Boolean(hybrid), modelDir: hybridModelDir });
+
+  const mcp = runMcpServer({ storage, port: MCP_PORT, token: mcpToken, l0: l0Vault, l0Backup: l0BackupStore, tokenStore, memberStore, account: mcpBootstrapAccount, pending: mcpPendingStore, personal: personalStoreRef ?? undefined, hookStatusFile: classifiedPath(USER_DATA, HOOK_STATUS_FILE), reflectionProvider: () => llmGateway, hybrid });
   mcp.ready
     .then((p) => { void mlog('bootstrap:mcp-listening', { port: p }); })
     .catch((e) => { void mlog('bootstrap:mcp-listen-error', String((e as Error)?.message ?? e)); });
@@ -4078,6 +4117,7 @@ async function bootstrap(): Promise<void> {
     : () => process.env.MAM_STRICT_RECALL_GATE !== '0';
   const mcpHttp = runMcpHttpServer({
     storage, port: MCP_HTTP_PORT, token: mcpToken, l0: l0Vault, l0Backup: l0BackupStore, tokenStore, memberStore, account: mcpBootstrapAccount,
+    hybrid,
     pending: mcpPendingStore,
     personal: personalStoreRef ?? undefined,
     strictRecallGate,

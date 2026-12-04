@@ -27,7 +27,7 @@ import { runListProjectsTool, runRecallTool, type RecallDisplayMode } from './mc
 import { RecallDetailTickets, type RecallDetailPayload } from './recallDetailTickets.ts';
 import { buildRecallDetailExpiredPage } from './recallInsight.ts';
 import { rejectUntrustedHost } from '../../shared/localOrigin.ts';
-import type { StorageBackend, Pref, L0Port, LlmProvider, MemReq, WriteResult, AuditRecord } from './types.ts';
+import type { StorageBackend, Pref, L0Port, LlmProvider, MemReq, WriteResult, AuditRecord, HybridRecallOptions } from './types.ts';
 import { CATEGORIES, isCategory } from './types.ts';
 import { parseWriteKnobs } from './memories.ts';
 import { isL0LockedError } from './errors.ts';
@@ -184,6 +184,8 @@ export function clientDeclaresStrictGate(raw: string | string[] | undefined): bo
 
 export interface McpHttpOptions {
   storage?: StorageBackend;
+  /** T4（2026-12-04）hybrid 召回注入（装配层构造；缺省 = 单路 hash 逐字不变） */
+  hybrid?: HybridRecallOptions;
   /** L0 写密钥端口（主进程 L0Vault）；缺省 → 写入诚实报 E_L0_LOCKED */
   l0?: L0Port;
   /** L0-first 拦截标记写入口：质量门拦截条目以 bak_* 键落主 L0 库；缺省 = 旧行为（只写审计） */
@@ -370,6 +372,8 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
     pending: opts.pending ?? new MemoryPendingStore(),
     // 第一轮个人记忆召回准入（缺省 = 不追加，行为不变）
     personal: opts.personal,
+    // T4：hybrid 双路召回（缺省 undefined = 单路 hash 逐字不变）
+    hybrid: opts.hybrid,
   });
 
   /** 会话 → 调用方（批次15：initialize.clientInfo 自报）；客户端不维护会话时用 UA 兜底 */

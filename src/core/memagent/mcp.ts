@@ -15,7 +15,7 @@ import { resolveAccountFor, type TokenStorePort } from './tokenStore.ts';
 import type { MemberStorePort } from './memberStore.ts';
 import { MCP_INSTRUCTIONS, withRecallFirstNotes } from './mcpSchema.ts';
 import { McpToolError, runListProjectsTool, runRecallTool } from './mcpRecall.ts';
-import type { StorageBackend, Pref, L0Port, LlmProvider, MemReq, WriteResult } from './types.ts';
+import type { StorageBackend, Pref, L0Port, LlmProvider, MemReq, WriteResult, HybridRecallOptions } from './types.ts';
 import { CATEGORIES, isCategory } from './types.ts';
 import { parseWriteKnobs } from './memories.ts';
 import { isL0LockedError } from './errors.ts';
@@ -72,7 +72,7 @@ class Session {
   ma: ReturnType<typeof createMemAgent>;
   readonly account: McpAccount;
   readonly storage: StorageBackend;
-  constructor(account: McpAccount, storage?: StorageBackend, l0?: L0Port, pending?: PendingStore, personal?: PersonalMemoryStore, l0Backup?: { put(mem_id: string, blob: import('./l0Store.ts').L0Blob): Promise<void> }) {
+  constructor(account: McpAccount, storage?: StorageBackend, l0?: L0Port, pending?: PendingStore, personal?: PersonalMemoryStore, l0Backup?: { put(mem_id: string, blob: import('./l0Store.ts').L0Blob): Promise<void> }, hybrid?: HybridRecallOptions) {
     this.account = account;
     this.storage = storage ?? new InMemoryStorage();
     this.ma = createMemAgent({
@@ -88,12 +88,16 @@ class Session {
       pending,
       // 第一轮个人记忆召回准入：只读 owner 的 confirmed 条目（未注入 = 零改变）
       personal,
+      // T4：hybrid 双路召回（缺省 undefined = 单路 hash 逐字不变）
+      hybrid,
     });
   }
 }
 export interface McpOptions {
   /** 注入已有 StorageBackend（如主进程共享的 FileStorage）；缺省用 InMemoryStorage */
   storage?: StorageBackend;
+  /** T4（2026-12-04）hybrid 召回注入（装配层构造；缺省 = 单路 hash 逐字不变） */
+  hybrid?: HybridRecallOptions;
   /** L0 写密钥端口（主进程 L0Vault）；缺省 → 写入诚实报 E_L0_LOCKED */
   l0?: L0Port;
   /** L0-first 拦截标记写入口：质量门拦截条目以 bak_* 键落主 L0 库；缺省 = 旧行为（只写审计） */
@@ -165,7 +169,7 @@ export function runMcpServer(opts: McpOptions): McpServerHandle {
     const st = stateOf(socket);
     if (!st.session) {
       // D6-4：会话账户 = 鉴权时解析出的账户（st.account 已在鉴权点赋值，兜底引导账户防御）
-      st.session = new Session(st.account ?? account, opts.storage, opts.l0, sharedPending, opts.personal, opts.l0Backup);
+      st.session = new Session(st.account ?? account, opts.storage, opts.l0, sharedPending, opts.personal, opts.l0Backup, opts.hybrid);
     }
     return st.session;
   }
