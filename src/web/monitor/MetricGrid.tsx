@@ -40,7 +40,7 @@ export function MetricGrid({ cards }: { cards: MetricCard[] }) {
                       {t.hint}{c.metric === '精炼成功' && c.parts ? ` 另有 ${c.parts.skipped} 条因内容太少跳过，不算失败。` : ''}
                     </div>
                     <div className="mon-mfoot">
-                      <span className="af-note">{t.threshold} · 依据 {t.basis}</span>
+                      <span className="af-note">{t.threshold} · {t.basis}</span>
                     </div>
                   </div>
                 );
@@ -50,7 +50,7 @@ export function MetricGrid({ cards }: { cards: MetricCard[] }) {
         </div>
       ))}
       <div className="af-note" style={{ marginTop: 2 }}>
-        显示「暂无数据」表示这一项还没有真实数据来源，或这个时间窗里没有记录；不会拿 0、100% 或「正常」冒充读数。
+        「暂无数据」= 无真实样本，不以 0 或「正常」代替。
       </div>
     </div>
   );

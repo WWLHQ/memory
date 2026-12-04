@@ -128,7 +128,7 @@ button.af-chip { font: inherit; font-family: var(--mono); }
 
 /* ── 指标卡布局辅助（全部指标折叠内：mgrid 自适应栅格；mon-mcard 级别染边；
    .mval 24px mono 600；empty 虚线卡；这些是本页独有辅助类，度量按 af 令牌取值） ── */
-.mgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 8px; margin-top: 6px; }
+.mgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); align-items: start; gap: 8px; margin-top: 6px; }
 /* 批次52 统一规格（用户拍板「里面的卡片对齐外面的」）：容器规格沿用批次51——surface 底 + line 边 +
    10px 圆角 + padding 12px 14px；级别只染边框不染整卡底；标题/说明 11px muted；数值对齐六格 af-stat 的 24px/600 mono ink */
 .mon-mcard {

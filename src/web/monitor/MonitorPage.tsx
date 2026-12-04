@@ -181,8 +181,7 @@ export function MonitorPage({ load = loadRealMonitorData }: { load?: () => Promi
           <div className="af-ph"><h3>指标卡</h3><span className="af-badge warn">暂无数据</span></div>
           <div className="af-pb">
             <div className="af-note">
-              已读到本机数据，但还没有可用于统计的记录：所有数字都从真实账本和本机队列算出来，
-              没有记录时不会编造演示数字。请先在「写入页」产生真实记忆，或运行一次检索后刷新。
+              暂无统计样本；先写入或检索一次，再刷新。
             </div>
           </div>
         </div>
@@ -193,7 +192,7 @@ export function MonitorPage({ load = loadRealMonitorData }: { load?: () => Promi
         <section className="af-panel" data-testid="operations-status" hidden={tab !== 'tasks'}>
           <div className="af-ph">
             <h3>后台操作状态</h3>
-            <span className="af-note">只读本机操作记录（定时任务 / 记忆精炼 / 合并 / 遗忘周期 / 同步 / 接入）；排队中不算失败</span>
+            <span className="af-note">只读本机操作记录；排队不算失败</span>
             <span className="hint">audit 只读</span>
           </div>
           <div className="af-pb">
