@@ -973,7 +973,7 @@ describe('批次28-A 内核数据面端点', () => {
     expect(body.result.map((m) => m.mem_id)).toEqual(['mem_k1']);
   });
 
-  it('角色闸门：member 可读写但不可删记忆/写账本；admin 可删可写（拒绝留痕）', async () => {
+  it('角色闸门：member 可读写普通审计，但不可删记忆/伪造管理审计；admin 可删可写（拒绝留痕）', async () => {
     const { InMemoryStorage } = await import('../../core/memagent/storage.ts');
     const logs: Array<{ action: string }> = [];
     await close(server);
@@ -996,15 +996,57 @@ describe('批次28-A 内核数据面端点', () => {
     expect(del.status).toBe(403);
     expect(((await del.json()) as { reason: string }).reason).toBe('forbidden');
 
-    const aud = await invoke(base, member, { method: 'appendAudit', args: [{ request_id: 'req_m_1', action: 'memory_op', ts: Date.now() }] });
-    expect(aud.status).toBe(403);
+    // P0-3：成员内核写入需要 appendAudit；普通动作放行，但身份由服务端强制为本人。
+    const aud = await invoke(base, member, { method: 'appendAudit', args: [{ request_id: 'req_m_1', action: 'memory_op', ts: Date.now(), user_id: 'someone_else', enterprise_id: 'e9', team_id: 't9' }] });
+    expect(aud.status).toBe(200);
+    const audRows = ((await (await invoke(base, member, { method: 'queryAudit', args: [{ action: 'memory_op' }] })).json()) as { result: Array<{ request_id: string; user_id?: string; enterprise_id?: string; team_id?: string }> }).result;
+    expect(audRows.find((r) => r.request_id === 'req_m_1')).toMatchObject({ user_id: ACCOUNT, enterprise_id: 'ent_001', team_id: TEAM });
 
-    // admin 放行
+    // 成员不得伪造管理/安全审计。
+    const forged = await invoke(base, member, { method: 'appendAudit', args: [{ request_id: 'req_forged_1', action: 'security_change', ts: Date.now() }] });
+    expect(forged.status).toBe(403);
+
+    // admin 放行；硬删必须留下 audit_delete 审计。
     const audOk = await invoke(base, admin, { method: 'appendAudit', args: [{ request_id: 'req_a_1', action: 'memory_op', ts: Date.now() }] });
     expect(audOk.status).toBe(200);
     expect((await invoke(base, admin, { method: 'deleteMemory', args: ['mem_k1'] })).status).toBe(200);
+    const delAudits = (await (await invoke(base, admin, { method: 'queryAudit', args: [{ action: 'audit_delete' }] })).json()) as {
+      result: Array<{ detail?: { op?: string; mem_id?: string } }>;
+    };
+    expect(delAudits.result.some((a) => a.detail?.op === 'delete_memory' && a.detail?.mem_id === 'mem_k1')).toBe(true);
 
     expect(logs.some((l) => l.action === 'kernel_invoke_forbidden')).toBe(true);
+  });
+
+  it('P0-2/P0-4：member 不能写系统行/他人私有项目；自己私有项目自动落 owner', async () => {
+    const { InMemoryStorage } = await import('../../core/memagent/storage.ts');
+    const storage = new InMemoryStorage();
+    await close(server);
+    server = createServer({ port: 0, dataFile, kernelStorage: storage });
+    base = await listen(server);
+    const member = await loginSid(base);
+
+    const sys = await invoke(base, member, {
+      method: 'putMemory',
+      args: [{ ...MEM, mem_id: 'mem_sys', project_id: 'P_SYSTEM', user_id: 'system' }],
+    });
+    expect(sys.status).toBe(403);
+    await expect(storage.getMemory('mem_sys')).resolves.toBeNull();
+
+    await storage.createProject({ project_id: 'P_other', kind: 'user', owner_user_id: 'u2', created_by: 'admin' });
+    const other = await invoke(base, member, {
+      method: 'putMemory',
+      args: [{ ...MEM, mem_id: 'mem_other', project_id: 'P_other', user_id: undefined }],
+    });
+    expect(other.status).toBe(403);
+
+    await storage.createProject({ project_id: 'P_mine', kind: 'user', owner_user_id: ACCOUNT, created_by: 'admin' });
+    const mine = await invoke(base, member, {
+      method: 'putMemory',
+      args: [{ ...MEM, mem_id: 'mem_mine', project_id: 'P_mine', user_id: undefined }],
+    });
+    expect(mine.status).toBe(200);
+    expect((await storage.getMemory('mem_mine'))?.user_id).toBe(ACCOUNT);
   });
 
   it('P0-5 读侧隔离：member 的 get/list 不返回他租户/他人记忆，admin 全量', async () => {

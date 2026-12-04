@@ -20,7 +20,8 @@ import { syncMembersFromHomeNow, type MemberSyncReport } from '../auth/memberSyn
 import type { MemberStorePort } from '../core/memagent/memberStore.ts';
 import { createOriginPolicy, rejectUntrustedOrigin, rejectUntrustedHost, applyCorsHeaders } from '../shared/localOrigin.ts';
 import { validateAuditRecord } from '../shared/auditShape.ts';
-import { auditVisibleToSession, checkMemoryWriteOwnership, findExistingMemoryRow, memoryVisibleToSession, projectVisibleToSession, stampAuditTenant } from '../shared/memoryOwnership.ts';
+import { auditVisibleToSession, findExistingMemoryRow, memoryVisibleToSession, projectVisibleToSession } from '../shared/memoryOwnership.ts';
+import { authorizeStorageMutation, type StorageMutation } from '../shared/storageMutationAuth.ts';
 import {
   DEFAULT_PWD_POLICY, normalizePwdPolicy, validatePasswordAgainstPolicy, type PwdPolicy,
 } from '../shared/passwordPolicy.ts';
@@ -197,12 +198,12 @@ const KERNEL_METHODS = [
   'createProject', 'getProject', 'listProjects',
 ] as const;
 
-/**
- * 破坏性/账本色方法：仅 admin 会话可调用。
- * putMemory 等常规读写允许任意已登录成员（页面正常读写要用），
- * 但批次48 A7 起写入必须落在会话自己的租户/用户名下（shared/memoryOwnership.ts）。
- */
-const ADMIN_ONLY_KERNEL_METHODS = new Set<string>(['deleteMemory', 'appendAudit']);
+/** 四类写操作统一走 shared/storageMutationAuth.ts；读方法仍按可见性过滤。 */
+const STORAGE_MUTATIONS = new Set<StorageMutation>(['putMemory', 'deleteMemory', 'appendAudit', 'createProject']);
+
+function asRecord(v: unknown): Record<string, unknown> | null {
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
 
 class BodyTooLargeError extends Error {}
 
@@ -919,28 +920,46 @@ export function createServer(opts: ServerOptions): HomeServer {
             send(res, 400, { ok: false, error: `不支持的方法：${method || '(空)'}` });
             return;
           }
-          // 批次47 P0-2：方法级角色闸门。此前只校验会话存在 → member 可删记忆、可写账本审计。
-          if (ADMIN_ONLY_KERNEL_METHODS.has(method) && s.context.role !== 'admin') {
-            log('home', 'kernel_invoke_forbidden', {
-              method,
-              user_id: s.context.user_id,
-              role: s.context.role,
-            });
-            send(res, 403, { ok: false, reason: 'forbidden', error: '该操作需管理员账号' });
-            return;
-          }
           const args = Array.isArray(body.args) ? body.args : [];
-          if (method === 'appendAudit') {
+          // 统一写权限：HTTP 数据面的四类写操作与 Electron IPC 共用同一判据。
+          if (STORAGE_MUTATIONS.has(method as StorageMutation)) {
             try {
-              // 审计写入统一补会话租户（已有值不覆盖）：没有租户字段的审计在成员侧只能按
-              // user_id 猜归属，会把本机后台动作误判成「他人数据」。补租户是写入侧修复，不改历史行。
-              const raw = args[0];
-              if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-                args[0] = stampAuditTenant(raw as Record<string, unknown>, s.context);
+              const mutation = method as StorageMutation;
+              const existing = mutation === 'putMemory'
+                ? await findExistingMemoryRow(opts.kernelStorage, args[0])
+                : undefined;
+              const incoming = asRecord(args[0]);
+              const existingRow = asRecord(existing);
+              const projectId = typeof incoming?.project_id === 'string' ? incoming.project_id : null;
+              const existingProjectId = typeof existingRow?.project_id === 'string' ? existingRow.project_id : null;
+              const [project, existingProject] = await Promise.all([
+                projectId ? opts.kernelStorage.getProject(projectId) : Promise.resolve(null),
+                existingProjectId ? opts.kernelStorage.getProject(existingProjectId) : Promise.resolve(null),
+              ]);
+              const verdict = authorizeStorageMutation({
+                mutation, incoming: args[0], existing, project, existingProject, session: s.context,
+              });
+              if (!verdict.ok) {
+                // 保留既有 putMemory 观测名；删除/审计仍记 kernel_invoke_forbidden。
+                log('home', mutation === 'putMemory' ? 'kernel_put_ownership_denied' : 'kernel_invoke_forbidden', {
+                  method, user_id: s.context.user_id, role: s.context.role, reason: verdict.reason,
+                });
+                send(res, 403, { ok: false, reason: 'forbidden', error: verdict.reason });
+                return;
               }
-              validateAuditRecord(args[0]);
+              if (verdict.record) args[0] = verdict.record;
+              if (verdict.patch) {
+                const base = asRecord(args[0]);
+                args[0] = base ? { ...base, ...verdict.patch } : verdict.patch;
+              }
+              if (method === 'appendAudit') validateAuditRecord(args[0]);
             } catch (e) {
-              send(res, 400, { ok: false, error: e instanceof Error ? e.message : 'invalid audit record' });
+              const msg = e instanceof Error ? e.message : 'invalid storage mutation';
+              if (method === 'appendAudit' && !(e instanceof Error && e.message.includes('权限'))) {
+                send(res, 400, { ok: false, error: msg });
+              } else {
+                send(res, 403, { ok: false, reason: 'forbidden', error: msg });
+              }
               return;
             }
           }
@@ -949,21 +968,6 @@ export function createServer(opts: ServerOptions): HomeServer {
             if (typeof member !== 'function') {
               send(res, 400, { ok: false, error: `不支持的方法：${method || '(空)'}` });
               return;
-            }
-            // 批次48 A7：putMemory 归属校验 —— 非管理员只能写自己租户/自己用户名下，
-            // 且不得覆盖他人/他租户已有行（含墓碑）。管理员不受限（调用方在此留痕）。
-            if (method === 'putMemory') {
-              const existing = await findExistingMemoryRow(opts.kernelStorage, args[0]);
-              const verdict = checkMemoryWriteOwnership({ incoming: args[0], existing, session: s.context });
-              if (!verdict.ok) {
-                log('home', 'kernel_put_ownership_denied', {
-                  user_id: s.context.user_id,
-                  role: s.context.role,
-                  reason: verdict.reason,
-                });
-                send(res, 403, { ok: false, reason: 'forbidden', error: verdict.reason });
-                return;
-              }
             }
             // .call 以接收者调用（fn(...args) 会丢 this，内存后端字段全挂在实例上）
             // P0-5：读方法也按会话租户/用户收口；管理员保留全量读取。
@@ -995,6 +999,25 @@ export function createServer(opts: ServerOptions): HomeServer {
               result = rows.filter((p) => projectVisibleToSession(p, s.context));
             } else {
               result = await member.call(opts.kernelStorage, ...args);
+            }
+            // 硬删留审计：HTTP 与 IPC 一致（此前删除成功但账本无任何记录）。
+            if (method === 'deleteMemory') {
+              try {
+                await opts.kernelStorage.appendAudit({
+                  request_id: `req_del_${randomUUID()}`,
+                  action: 'audit_delete',
+                  form: 'web',
+                  enterprise_id: s.context.enterprise_id,
+                  team_id: s.context.team_id,
+                  user_id: s.context.user_id,
+                  ts: Date.now(),
+                  detail: { op: 'delete_memory', mem_id: String(args[0]) },
+                });
+              } catch (e) {
+                log('home', 'kernel_delete_audit_failed', {
+                  mem_id: String(args[0]), error: e instanceof Error ? e.message : String(e),
+                });
+              }
             }
             send(res, 200, { ok: true, result });
           } catch (e) {

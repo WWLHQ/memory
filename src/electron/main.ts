@@ -22,7 +22,8 @@ import {
   type BackupKind,
 } from './backupFiles.ts';
 import { validateAuditRecord as sharedValidateAuditRecord } from '../shared/auditShape.ts';
-import { memoryVisibleToSession, projectVisibleToSession, stampAuditTenant } from '../shared/memoryOwnership.ts';
+import { memoryVisibleToSession, projectVisibleToSession } from '../shared/memoryOwnership.ts';
+import { authorizeStorageMutation } from '../shared/storageMutationAuth.ts';
 import { classifyExternalLink } from '../shared/externalLink.ts';
 import { scanHost } from './hostScan.ts';
 import { IPC, missingChannels, handleBootFailure, SHELL_SHORTCUT_CHANNEL, type ShellShortcut } from './ipcChannels.ts';
@@ -2893,6 +2894,21 @@ async function registerStorageIpc(): Promise<void> {
       return sid ? homeServerRef?.getSessionContext(sid) ?? null : null;
     },
   });
+  // 统一写权限：deleteMemory / appendAudit / createProject 与 storageIpc.putMemory 共用同一判据。
+  const authorize = (
+    mutation: Parameters<typeof authorizeStorageMutation>[0]['mutation'],
+    sessionId: unknown,
+    channel: string,
+    incoming?: unknown,
+    existing?: unknown,
+    project?: unknown,
+    existingProject?: unknown,
+  ) => {
+    const ctx = requireSessionContext(sessionId, channel);
+    const verdict = authorizeStorageMutation({ mutation, incoming, existing, project, existingProject, session: ctx });
+    if (!verdict.ok) throw new Error(verdict.reason);
+    return { ctx, verdict };
+  };
   handleIpc(IPC.storagePutMemory, async (_e, m, sessionId?: unknown) => {
     const r = await rw.putMemory(m, sessionId);
     // 批次48 A16：参数快照写入后立即刷新反代理记账（后续路由/审计用新值，无需重启）
@@ -2903,19 +2919,32 @@ async function registerStorageIpc(): Promise<void> {
   handleIpc(IPC.storageGetMemory, (_e, id, sessionId?: unknown) => rw.getMemory(id, sessionId));
   handleIpc(IPC.storageListMemories, (_e, f, sessionId?: unknown) => rw.listMemories(f, sessionId));
   handleIpc(IPC.storageDeleteMemory, async (_e, id, sessionId?: unknown) => {
-    requireDataPlaneSession(sessionId, IPC.storageDeleteMemory);
+    const { ctx } = authorize('deleteMemory', sessionId, IPC.storageDeleteMemory, undefined, undefined);
     const r = await storage.deleteMemory(id as string);
+    // 硬删必须留审计：此前 IPC 删除无权限校验也无记录，成员可静默销毁任意记忆。
+    try {
+      await storage.appendAudit({
+        request_id: `req_del_${ulid()}`,
+        action: 'audit_delete',
+        form: 'desktop',
+        enterprise_id: ctx.enterprise_id,
+        team_id: ctx.team_id,
+        user_id: ctx.user_id,
+        ts: Date.now(),
+        detail: { op: 'delete_memory', mem_id: String(id) },
+      });
+    } catch (e) {
+      actionLog('ipc', 'storage-delete-audit-failed', { mem_id: String(id), error: String((e as Error)?.message ?? e) });
+    }
     // 批次41-C：硬删后同 id 的补炼队列条目即成幽灵，摘掉（热路径只删这一个，不触发全量对账）
     removeRefineQueueRow(id as string);
     return r;
   });
   handleIpc(IPC.storageAppendAudit, (_e, a, sessionId?: unknown) => {
-    // 审计写入补会话租户：渲染层的内核动作（write/recall/param_save 等）不带 tenant，
-    // 成员侧就会把共享动作误判成「他人私有」。补写是形状增强，不改 action/detail。
-    const ctx = requireSessionContext(sessionId, IPC.storageAppendAudit);
-    const stamped = a && typeof a === 'object' && !Array.isArray(a)
-      ? stampAuditTenant(a as Record<string, unknown>, ctx)
-      : a;
+    // 审计写权限统一：成员只允许普通内核动作，租户/user_id 强制取会话；
+    // 管理/安全动作仍只允许 admin。修复 IPC 成员伪造 security_change 的缺口。
+    const { verdict } = authorize('appendAudit', sessionId, IPC.storageAppendAudit, a);
+    const stamped = verdict.record ?? a;
     validateAuditRecord(stamped);
     return storage.appendAudit(stamped as Parameters<typeof storage.appendAudit>[0]);
   });
@@ -2923,7 +2952,7 @@ async function registerStorageIpc(): Promise<void> {
   // ── 批次46-D6 / 批次49 P1-9：项目注册表（多用户三池基础）──
   // 创建是全局注册表变更（可决定他人可见性），仅管理员；读按会话可见性过滤，避免成员枚举 user 私池。
   handleIpc(IPC.storageCreateProject, (_e, input, sessionId?: unknown) => {
-    requireAdminContext(sessionId, IPC.storageCreateProject);
+    authorize('createProject', sessionId, IPC.storageCreateProject);
     return storage.createProject(input as Parameters<typeof storage.createProject>[0]);
   });
   handleIpc(IPC.storageGetProject, (_e, id, sessionId?: unknown) => {

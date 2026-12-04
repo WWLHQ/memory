@@ -8,10 +8,11 @@
 // 批次48 A7：putMemory 追加归属校验（与 home server HTTP 数据面同一判据）。
 import { IPC } from './ipcChannels.ts';
 import type { StorageBackend } from '../core/memagent/types.ts';
-import { auditVisibleToSession, checkMemoryWriteOwnership, findExistingMemoryRow, memoryVisibleToSession, type SessionTenant } from '../shared/memoryOwnership.ts';
+import { auditVisibleToSession, findExistingMemoryRow, memoryVisibleToSession, type SessionTenant } from '../shared/memoryOwnership.ts';
+import { authorizeStorageMutation } from '../shared/storageMutationAuth.ts';
 
 export interface StorageIpcDeps {
-  storage: Pick<StorageBackend, 'putMemory' | 'getMemory' | 'listMemories' | 'queryAudit'>;
+  storage: Pick<StorageBackend, 'putMemory' | 'getMemory' | 'listMemories' | 'queryAudit' | 'getProject'>;
   /**
    * 会话闸门：缺会话/过期必须 throw（调用方按 StorageBackend 约定把 reject 当失败，
    * 页面才能如实显示「需要登录」，而不是把错误对象当成功）。
@@ -41,9 +42,20 @@ export function createStorageReadWriteHandlers(deps: StorageIpcDeps): StorageRea
       const session = deps.getSessionContext(sessionId);
       if (!session) throw new Error('需要登录后操作（会话已过期或未登录）');
       const existing = await findExistingMemoryRow(storage, m);
-      const verdict = checkMemoryWriteOwnership({ incoming: m, existing, session });
+      const incoming = asRecord(m);
+      const existingRow = asRecord(existing);
+      const projectId = typeof incoming?.project_id === 'string' ? incoming.project_id : null;
+      const existingProjectId = typeof existingRow?.project_id === 'string' ? existingRow.project_id : null;
+      const [project, existingProject] = await Promise.all([
+        projectId ? storage.getProject(projectId) : Promise.resolve(null),
+        existingProjectId ? storage.getProject(existingProjectId) : Promise.resolve(null),
+      ]);
+      const verdict = authorizeStorageMutation({
+        mutation: 'putMemory', incoming: m, existing, project, existingProject, session,
+      });
       if (!verdict.ok) throw new Error(verdict.reason);
-      return storage.putMemory(m as Parameters<StorageBackend['putMemory']>[0]);
+      const record = verdict.patch ? { ...(m as Record<string, unknown>), ...verdict.patch } : m;
+      return storage.putMemory(record as Parameters<StorageBackend['putMemory']>[0]);
     },
     getMemory: async (id, sessionId) => {
       deps.requireSession(sessionId, IPC.storageGetMemory);
@@ -70,4 +82,8 @@ export function createStorageReadWriteHandlers(deps: StorageIpcDeps): StorageRea
       return rows.filter((a) => auditVisibleToSession(a, session));
     },
   };
+}
+
+function asRecord(v: unknown): Record<string, unknown> | null {
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 }

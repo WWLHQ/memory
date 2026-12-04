@@ -133,4 +133,27 @@ describe('putMemory 归属校验（A7）', () => {
     await h.putMemory({ ...MEM, mem_id: 'm_admin_put', enterprise_id: 'e2', team_id: 't2', user_id: 'u2' }, 's_admin');
     expect((await storage.getMemory('m_admin_put'))?.enterprise_id).toBe('e2');
   });
+
+  it('P0-2：member 不能写 P_SYSTEM/system 行，admin 可以', async () => {
+    const { storage, h } = make(MEMBER);
+    await expect(h.putMemory({ ...MEM, mem_id: 'm_sys', project_id: 'P_SYSTEM', user_id: 'system' }, 's_ok'))
+      .rejects.toThrow('系统保留行');
+    expect(await storage.getMemory('m_sys')).toBeNull();
+
+    const admin = make(ADMIN);
+    await expect(admin.h.putMemory({ ...MEM, mem_id: 'm_sys_admin', project_id: 'P_SYSTEM', user_id: 'system' }, 's_admin'))
+      .resolves.toBeUndefined();
+  });
+
+  it('P0-4：member 不能写他人私有项目；自己私有项目缺 user_id 时自动补 owner', async () => {
+    const { storage, h } = make(MEMBER);
+    await storage.createProject({ project_id: 'P_other', kind: 'user', owner_user_id: 'u2', created_by: 'admin' });
+    await expect(h.putMemory({ ...MEM, mem_id: 'm_priv_other', project_id: 'P_other', user_id: undefined }, 's_ok'))
+      .rejects.toThrow('他人私有项目');
+    expect(await storage.getMemory('m_priv_other')).toBeNull();
+
+    await storage.createProject({ project_id: 'P_mine', kind: 'user', owner_user_id: 'u1', created_by: 'admin' });
+    await h.putMemory({ ...MEM, mem_id: 'm_priv_mine', project_id: 'P_mine', user_id: undefined }, 's_ok');
+    expect((await storage.getMemory('m_priv_mine'))?.user_id).toBe('u1');
+  });
 });
