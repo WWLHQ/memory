@@ -51,16 +51,16 @@ export interface RefineEnqueueReport {
  */
 export const REFINE_STOP_LABELS: Record<string, string> = {
   empty: '模型交白卷',
-  too_short: '压得太狠（低于本层下限）',
-  too_long: '没压缩（超上限或比源文还长）',
-  missing_keyword: '丢了源文关键词',
-  bad_prefix: '没按格式契约开头',
-  bad_json: 'L6 索引不是合法 JSON',
-  refine_error: '引擎调用失败',
-  no_llm: '没有可用引擎',
-  no_source: '这一行没有 L1',
-  protected: 'pinned/locked 受保护',
-  thin: 'L1 太短，没有料炼摘要',
+  too_short: '压得过狠',
+  too_long: '未压缩',
+  missing_keyword: '关键词丢失',
+  bad_prefix: '开头不合格式',
+  bad_json: 'L6 非 JSON',
+  refine_error: '引擎失败',
+  no_llm: '无可用引擎',
+  no_source: '无 L1',
+  protected: 'pinned/locked 保护',
+  thin: 'L1 过短',
 };
 
 export const refineStopLabel = (code: string): string => REFINE_STOP_LABELS[code] ?? code;

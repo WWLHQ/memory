@@ -81,7 +81,7 @@ export function AppShellCard() {
     return (
       <div className="card rh-card" data-testid="app-shell-card">
         <div className="note" data-testid="app-shell-unavailable">
-          浏览器模式无桌面托盘 / 开机自启。
+          浏览器模式不可用
         </div>
       </div>
     );
@@ -104,7 +104,7 @@ export function AppShellCard() {
                 {st.trayActive ? '托盘已建' : '托盘未建'}
               </span>
             </div>
-            <div className="rh-desc">仅隐藏窗口，服务与采集继续。</div>
+            <div className="rh-desc">仅隐藏窗口</div>
             <div className="rh-foot">
               <Pick
                 label="关窗后留在托盘"
@@ -126,7 +126,7 @@ export function AppShellCard() {
                 {st.applied === true ? '系统已写入' : st.applied === false ? '系统未写入' : '无法确认'}
               </span>
             </div>
-            <div className="rh-desc">需先开启托盘常驻。</div>
+            <div className="rh-desc">需先开托盘</div>
             <div className="rh-foot">
               <Pick
                 label="开机自动启动"
@@ -144,7 +144,7 @@ export function AppShellCard() {
             {st.autostartNote && <div className="rh-line" data-testid="as-auto-note">{st.autostartNote}</div>}
             {st.keepInTray && st.autoStart && st.applied === false && (
               <div className="rh-warn" data-testid="as-auto-mismatch">
-                登录项未写入；请重新保存。
+                登录项未写入 · 请重存
               </div>
             )}
           </div>

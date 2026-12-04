@@ -122,7 +122,7 @@ export function KbManagementCard({ section = 'all' }: { section?: Section } = {}
   if (!available) {
     return (
       <div className="card" data-testid={section === 'backup' ? 'kb-backup-card' : 'kb-data-card'}>
-        <div className="note">浏览器模式无本地文件能力。</div>
+        <div className="note">浏览器模式不可用</div>
       </div>
     );
   }
@@ -140,7 +140,7 @@ export function KbManagementCard({ section = 'all' }: { section?: Section } = {}
   const timeLabel = `${pad2(cfg?.hour ?? 4)}:${pad2(cfg?.minute ?? 30)}`;
   const backupDirLabel = cfg?.dir || `默认（${rootInfo.root}/backups）`;
   const groupedHint = cfg && (cfg.ledgerDir || cfg.l0Dir)
-    ? `分组：库 → ${cfg.ledgerDir || backupDirLabel}；L0 → ${cfg.l0Dir || backupDirLabel}`
+    ? `库 → ${cfg.ledgerDir || backupDirLabel} · L0 → ${cfg.l0Dir || backupDirLabel}`
     : '';
   const adminNote = !isAdmin ? (
     <div className="note warn" data-testid="kb-admin-required">
@@ -189,7 +189,7 @@ export function KbManagementCard({ section = 'all' }: { section?: Section } = {}
               </div>
             </div>
           </details>
-          <div className="note">更改会复制数据并重启。</div>
+          <div className="note">更改会复制并重启</div>
         </div>
       )}
 
@@ -262,7 +262,7 @@ export function KbManagementCard({ section = 'all' }: { section?: Section } = {}
             </details>
           )}
 
-          <div className="note">含两库与密钥环；密钥另存。</div>
+          <div className="note">含两库与密钥环 · 密钥另存</div>
         </div>
       )}
     </div>

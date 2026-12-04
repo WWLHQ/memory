@@ -94,8 +94,8 @@ describe('RefineQueueCard（批次39）', () => {
     // 批次40-C：深度按料给（不是每条都炼到 L6）+ 阶梯停在哪儿的原因码分布
     expect(screen.getByTestId('refine-card').textContent).toContain('深度随料而定');
     const stops = screen.getByTestId('refine-stop-codes').textContent!;
-    expect(stops).toContain('L1 太短，没有料炼摘要 2');
-    expect(stops).toContain('压得太狠（低于本层下限） 1');
+    expect(stops).toContain('L1 过短 2');
+    expect(stops).toContain('压得过狠 1');
   });
 
   test('批次40-C：没有停层记录时不渲染「阶梯停在哪」那行（不摆个空壳）', async () => {

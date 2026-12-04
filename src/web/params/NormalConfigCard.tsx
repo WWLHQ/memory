@@ -19,9 +19,8 @@ export function NormalConfigCard({ cfg, onChange, section }: Props) {
   return (
     <div className="card" data-testid={section === 'cost' ? 'cost-config' : 'normal-config'}>
       <b>{section === 'cost' ? '成本与配额（单价 / 日配额）' : section === 'growth' ? '增长与遗忘' : '普通配置'}</b>
-      {showGrowth && <div className="note">默认：中 / 数月 / 开 / 重要 · 6h。</div>}
       {showCost && (
-        <div className="note" data-testid="cost-scope-note">全局一份；首页成本与召回共用。</div>
+        <div className="note" data-testid="cost-scope-note">首页与召回共用</div>
       )}
       {showGrowth && (
         <>
@@ -59,7 +58,7 @@ export function NormalConfigCard({ cfg, onChange, section }: Props) {
               type="checkbox" checked={cfg.auto_organize} data-testid="auto-organize"
               onChange={(e) => set({ auto_organize: e.target.checked }, `自动整理=${e.target.checked ? '开' : '关'}`)}
             />
-            <span className="dim">关则停合并/摘要</span>
+            <span className="dim">关则停合并</span>
           </div>
           <div className="row">
             <label>语义召回</label>
@@ -71,7 +70,7 @@ export function NormalConfigCard({ cfg, onChange, section }: Props) {
               />{' '}
               {cfg.hybrid_enabled ? '开' : '关'}
             </label>
-            <span className="dim">{cfg.hybrid_enabled ? '双路融合；失败退回关键词。' : '仅关键词匹配。'}</span>
+            <span className="dim">{cfg.hybrid_enabled ? '双路融合 · 失败回退关键词' : '仅关键词'}</span>
           </div>
           {cfg.hybrid_enabled && (
             <div className="row">
@@ -84,7 +83,7 @@ export function NormalConfigCard({ cfg, onChange, section }: Props) {
                 />{' '}
                 {cfg.hybrid_mmr ? '开' : '关'}
               </label>
-              <span className="dim">仅关键裁决生效。</span>
+              <span className="dim">仅关键裁决</span>
             </div>
           )}
           <div className="row">
@@ -109,7 +108,7 @@ export function NormalConfigCard({ cfg, onChange, section }: Props) {
             已设置 <b>{[cfg.cost_cny_per_mtok, cfg.proxy_price_cny_per_kcall, cfg.proxy_daily_quota].filter((v) => v !== null).length} / 3</b>
           </div>
           <div className="row">
-            <label>成本单价</label>
+            <label>成本单价（预算单位 t）</label>
             <input
               type="number" min={0} step={0.1} style={{ width: 96 }}
               value={cfg.cost_cny_per_mtok ?? ''}
@@ -120,7 +119,7 @@ export function NormalConfigCard({ cfg, onChange, section }: Props) {
                 set({ cost_cny_per_mtok: Number.isFinite(v) ? v : null }, `成本单价=${raw === '' ? '未设置' : `¥${raw}/百万预算单位 t`}`);
               }}
             />
-            <span className="dim">¥ / 百万 t · 留空不显示</span>
+            <span className="dim">非厂商账单 · 留空不显示</span>
           </div>
           <div className="row">
             <label>反代理单价</label>

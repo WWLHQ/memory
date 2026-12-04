@@ -226,7 +226,7 @@ export function RecallHardCard() {
   return (
     <div className="card rh-card" data-testid="recall-hard-card">
       <div className="rh-h rh-statusline">
-        <span className="rh-ref">A 宿主钩子 / B LLM 网关 / C MCP 门禁 · 独立保存</span>
+        <span className="rh-ref">A / B / C · 独立保存</span>
         <span className={`rh-svc ${service}`}>{service === 'checking' ? '8204 检测中' : service === 'online' ? '8204 在线' : '8204 离线'}</span>
       </div>
       {!state && <div className="note" data-testid="recall-hard-loading">正在读取本机真实状态…</div>}
@@ -251,7 +251,7 @@ export function RecallHardCard() {
                 ) : null;
               })()}
             </div>
-            <div className="rh-desc">每轮注入上下文；需重启宿主。</div>
+            <div className="rh-desc">每轮注入 · 需重启宿主</div>
             <div className="rh-foot">
               <LayerPick label="A 宿主钩子" testId="rh-a-pick" on={d.a_hook} disabled={!canEditAC || busy} onPick={(on) => pick('a_hook', on)} />
               <span className="rh-state" data-testid="rh-a-state" title={state.a.note}>
@@ -265,17 +265,17 @@ export function RecallHardCard() {
             )}
             {state.a.overwritten ? (
               <div className="rh-warn" data-testid="rh-a-overwritten">
-                宿主又把配置改回去了。请完全退出宿主，保存并生效后再启动宿主确认。
+                宿主已改回配置 · 请完全退出宿主后重存
               </div>
             ) : (state.a.installed && state.a.installedPath
               && state.a.installedPath.replace(/\\/g, '/').toLowerCase() !== state.a.hookScript.replace(/\\/g, '/').toLowerCase() && (
               <div className="rh-warn" data-testid="rh-a-path-mismatch">
-                路径与宿主脚本不符；保存后会重写为 <code>{state.a.hookScript}</code>，重启宿主生效。
+                路径不符 · 保存后重写为 <code>{state.a.hookScript}</code> · 重启宿主生效
               </div>
             ))}
             {state.a.needsRestart && (
               <div className="rh-warn" data-testid="rh-a-restart">
-                已写入；hooks 不热加载，请重启宿主。
+                已写入 · hooks 不热加载 · 需重启宿主
               </div>
             )}
           </div>
@@ -286,10 +286,10 @@ export function RecallHardCard() {
               <span className="rh-name">B · LLM 网关</span>
               <span className={stCls(state.b.running)} data-testid="rh-b-st">{stTxt(state.b.running)}</span>
             </div>
-            <div className="rh-desc">本机反代；客户端指向下方地址。</div>
+            <div className="rh-desc">本机反代 · 客户端指向下方</div>
             {!isAdmin && (
               <div className="note" data-testid="rh-b-need-admin">
-                B 需管理员：本机端口将转发上游。
+                B 需管理员 · 端口转发上游
               </div>
             )}
             <div className="rh-foot">
@@ -311,13 +311,13 @@ export function RecallHardCard() {
                   onChange={(e) => onUpstream(e.target.value)}
                   data-testid="rh-upstream"
                 />
-                <span className="dim">必填；密钥透传不落盘</span>
+                <span className="dim">必填 · 密钥不落盘</span>
               </div>
               <div className="row">
                 <label>接入地址</label>
                 <code className="rh-epi" data-testid="rh-baseurl">{state.b.baseUrl}</code>
                 <button type="button" className="btn" onClick={() => void copyBaseUrl()} data-testid="rh-copy">复制</button>
-                <span className="dim">把客户端 base_url 指向这里</span>
+                <span className="dim">客户端 base_url 指向这里</span>
               </div>
             </div>
             {state.b.error && <div className="rh-err" data-testid="rh-b-error">{state.b.error}</div>}
@@ -329,7 +329,7 @@ export function RecallHardCard() {
               <span className="rh-name">C · MCP 内核门禁</span>
               <span className={stCls(state.c.effective)} data-testid="rh-c-st">{stTxt(state.c.effective)}</span>
             </div>
-            <div className="rh-desc">未先召回即硬拦其它工具。</div>
+            <div className="rh-desc">未召回即拦其它工具</div>
             <div className="rh-foot">
               <LayerPick label="C MCP 内核门禁" testId="rh-c-pick" on={d.c_strict_gate} disabled={!canEditAC || busy} onPick={(on) => pick('c_strict_gate', on)} />
               <span className="rh-state" data-testid="rh-c-state">
@@ -338,7 +338,7 @@ export function RecallHardCard() {
             </div>
             {state.c.effective !== state.c.enabled && (
               <div className="rh-warn" data-testid="rh-c-lag">
-                意图与生效不一致（当前{d.c_strict_gate ? '关闭' : '开启'}）；请保存或刷新。
+                意图≠生效（当前{d.c_strict_gate ? '关闭' : '开启'}）· 请保存
               </div>
             )}
           </div>
@@ -357,12 +357,12 @@ export function RecallHardCard() {
 
           {!canEditAC && (
             <div className="note" data-testid="rh-need-admin">
-              需管理员：A/B/C 会改宿主配置与端口。
+              需管理员 · 改宿主配置与端口
             </div>
           )}
           {canEditAC && !isAdmin && (
             <div className="note" data-testid="rh-member-scope">
-              成员可改 A/C；B 仅管理员。
+              成员可改 A/C · B 仅管理员
             </div>
           )}
           {msg && <div className="note" data-testid="rh-msg">{msg}</div>}

@@ -110,13 +110,13 @@ export function RefineQueueCard() {
       ) : (
         <>
           <div className="note">
-            单条 ≤{summary?.max_engines_per_call ?? 3} 引擎 · 每日 {summary?.cap_rows ?? 500} 行 · 失败不自动重试 · 深度随料而定。
+            单条 ≤{summary?.max_engines_per_call ?? 3} 引擎 · 每日 {summary?.cap_rows ?? 500} 行 · 失败不自动重试 · 深度随料而定
           </div>
           {engine && !engine.usable && (
             <div className="note" data-testid="refine-engine-warn" style={{ color: 'var(--warn)' }}>
               {engine.loaded
-                ? 'LLM 引擎不可用：队列只排不炼，不判失败、不扣额度。'
-                : 'LLM 网关未加载：队列不会把行判死。'}
+                ? '引擎不可用 · 只排不炼、不扣额度'
+                : '网关未加载 · 不判失败'}
             </div>
           )}
           {summary ? (
@@ -204,10 +204,9 @@ export function RefineQueueCard() {
               保存限额
             </button>
           </div>
-          {!isAdmin && <div className="note" data-testid="refine-need-admin">需管理员：开关、额度、入队、重试。</div>}
+          {!isAdmin && <div className="note" data-testid="refine-need-admin">需管理员 · 开关/额度/入队/重试</div>}
           {msg && <div className="note" data-testid="refine-msg">{msg}</div>}
           {err && <div className="note" data-testid="refine-error" style={{ color: 'var(--err)' }}>{err}</div>}
-          <div className="note">只落 L0+L1；深层后台补炼。</div>
         </>
       )}
     </div>

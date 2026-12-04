@@ -179,7 +179,7 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
           <div className="cx-note small" data-testid="params-receipt">
             {receipt
               ? `已保存 ${receipt.request_id} · v${receipt.version} · ${fmtShort(receipt.savedAt)}`
-              : '保存失败，无回执。'}
+              : '保存失败 · 无回执'}
           </div>
         )}
         {saveErr && <div className="cx-note err" data-testid="params-save-error">保存失败：{saveErr}</div>}

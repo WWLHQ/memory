@@ -74,13 +74,11 @@ test.describe('全局参数页', () => {
     await expect(page.locator('[data-testid="kb-row-5"]')).toBeVisible(); // 六类知识库
     await expect(page.locator('[data-testid="param-group-taxonomy"]')).toContainText('只读');
 
-    // 成本与队列页签：单价全局一份，与首页「模型与成本」同源
+    // 成本与队列页签：单价全局一份，首页与召回共用
     await paramsTab(page, 2);
     const costNote = page.locator('[data-testid="cost-scope-note"]');
     await expect(costNote).toBeVisible();
-    await expect(costNote).toContainText('全局一份');
-    await expect(costNote).toContainText('首页');
-    await expect(costNote).toContainText('召回共用');
+    await expect(costNote).toContainText('首页与召回共用');
     await expect(page.locator('[data-testid="cost-price"]')).toBeAttached();
     // LLM 精炼引擎整块已迁到「模型与成本 → 引擎」，参数页任何页签都不再出现
     await expect(page.locator('[data-testid="llm-engine-card"]')).toHaveCount(0);

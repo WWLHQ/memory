@@ -183,8 +183,7 @@ export function LlmEngineCard() {
       <div className="card" data-testid="llm-engine-card" style={{ opacity: 0.6 }}>
         <b>🧠 LLM 精炼引擎</b>
         <div className="note">
-          LLM 网关仅在桌面壳（Electron）中可用（密钥只存主进程，浏览器不接触密钥）。
-          当前为浏览器模式：写入仍按「未接入 LLM」口径只落 L1。请安装桌面版并在参数页配置。
+          LLM 网关仅在桌面壳（Electron）可用；当前浏览器模式只落 L1。
         </div>
       </div>
     );
@@ -196,13 +195,13 @@ export function LlmEngineCard() {
         <b>🧠 LLM 精炼引擎</b>
         <div className="note" data-testid="llm-load-failed">
           {loadError
-            ? <>读不到引擎配置，因此下面没有引擎列表与添加入口。原因：{loadError}</>
+            ? <>读取失败：{loadError}</>
             : '加载 LLM 配置中…'}
         </div>
         <div className="row" style={{ gap: 8, marginTop: 8 }}>
           <button type="button" className="btn" data-testid="llm-reload" onClick={() => void reload()}>重新加载</button>
           <span className="dim" style={{ fontSize: 11 }}>
-            网关配置需登录会话读取、管理员保存；请先在首页用管理员账号登录后再回到本页。
+            需登录会话读取；管理员保存
           </span>
         </div>
       </div>
@@ -217,19 +216,18 @@ export function LlmEngineCard() {
     <div className="card" data-testid="llm-engine-card">
       <b>🧠 LLM 精炼引擎</b>
       <div className="note">
-        写记忆时逐层生成 L2–L6，按各引擎<b>最近一次真实拨测延时</b>排队：最快的先用，失败自动回退，未拨测的排在后面。
-        产物由内核按层规格硬校验，不合规如实判违规。网关当前：{view.usable ? '已启用' : '未启用（写入只落 L1）'}。
-        <b>「测试连通」不要求先勾选「启用」</b>，未启用的引擎也会真拨测；只有勾选「启用」并保存后，才参与精炼排队。
+        写记忆逐层生成 L2–L6；按最近拨测延时排队，失败回退。网关：{view.usable ? '已启用' : '未启用（只落 L1）'}。
+        「测试连通」不要求先勾选「启用」，启用并保存后才参与排队。
       </div>
       {!isAdmin && (
         <div className="note" data-testid="llm-admin-required" style={{ color: 'var(--warn, #b8860b)' }}>
-          🔒 需管理员：增删引擎、改配置与连通拨测仅管理员可操作
-          {sessionLoading ? '（正在确认登录身份…）' : role === 'member' ? '（当前账号为普通成员）' : '（当前未登录）'}。
+          🔒 仅管理员可操作：增删、改配置、拨测
+          {sessionLoading ? '（确认身份中）' : role === 'member' ? '（当前为成员）' : '（未登录）'}。
         </div>
       )}
 
       {view.engines.length === 0 && (
-        <div className="note" data-testid="llm-no-engine">还没有引擎：用下方「➕ 添加其他厂商 API」填名称 + 服务地址 + 模型名，或从预设快选添加。</div>
+        <div className="note" data-testid="llm-no-engine">还没有引擎：用下方「添加其他厂商 API」或预设快选添加。</div>
       )}
 
       <div
