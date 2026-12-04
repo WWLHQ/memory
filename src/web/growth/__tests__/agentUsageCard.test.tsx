@@ -49,8 +49,8 @@ describe('GrowthPage × Agent 侧卡（回归评估页签内）', () => {
 
   it('空账本 → 卡片存在且显「暂无数据」（不把空账本画成 0）', async () => {
     render(<GrowthPage />);
-    await waitFor(() => expect(screen.getByTestId('gtab-1')).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId('gtab-1'));
+    await waitFor(() => expect(screen.getByTestId('gtab-5')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('gtab-5'));
     await waitFor(() => expect(screen.getByTestId('agent-usage')).toBeInTheDocument());
     expect(screen.getByTestId('agent-usage-empty')).toHaveTextContent(/暂无数据/);
   });

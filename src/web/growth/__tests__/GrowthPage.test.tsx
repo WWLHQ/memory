@@ -13,9 +13,9 @@ import type { ScheduleItem } from '../types.ts';
 async function renderLoaded() {
   const utils = render(<GrowthPage />);
   await waitFor(() => expect(screen.getByTestId('growth-page')).toBeInTheDocument());
-  // 定稿页签结构：默认「判重与嫁接」，回归评估在 gtab-1
-  await waitFor(() => expect(screen.getByTestId('gtab-1')).toBeInTheDocument());
-  fireEvent.click(screen.getByTestId('gtab-1'));
+  // 6 页签：生长效果在 gtab-2
+  await waitFor(() => expect(screen.getByTestId('gtab-2')).toBeInTheDocument());
+  fireEvent.click(screen.getByTestId('gtab-2'));
   await waitFor(() => expect(screen.getByTestId('manual-trigger')).toBeInTheDocument());
   return utils;
 }
@@ -42,13 +42,13 @@ describe('GrowthPage × 内核审计账本', () => {
     expect(v.getAttribute('data-dir')).toBe('none');
     expect(v.textContent).toContain('无基线');
     const verdict = screen.getByTestId('delta-verdict');
-    expect(verdict).toHaveTextContent('无对比基线');
-    expect(verdict).not.toHaveTextContent('改善了效果');
+    expect(verdict).toHaveTextContent('无基线');
+    expect(verdict).not.toHaveTextContent('改善');
   });
 
   it('调度停用 → schedule_changed 审计真写内核', async () => {
     await renderLoaded();
-    fireEvent.click(screen.getByTestId('gtab-2'));
+    fireEvent.click(screen.getByTestId('gtab-4'));
     fireEvent.click(screen.getByTestId('sched-check-verdict_reminder')); // 非 required 项可停
     await waitFor(async () => {
       const entries = await coreLoadGrowthAudit();
@@ -68,8 +68,8 @@ describe('GrowthPage × 内核审计账本', () => {
     const first = await renderLoaded();
     first.unmount();
     render(<GrowthPage />);
-    await waitFor(() => expect(screen.getByTestId('gtab-1')).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId('gtab-1'));
+    await waitFor(() => expect(screen.getByTestId('gtab-2')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('gtab-2'));
     // 2026-11-14：整页人话 → 出中文事件名；英文事件名与 payload 原文都不许上屏
     await waitFor(() => expect(screen.getByTestId('growth-audit')).toHaveTextContent(/权重调优已采纳/));
     expect(screen.getByTestId('growth-audit').textContent).not.toContain('weight_tuned');
@@ -84,14 +84,15 @@ describe('GrowthPage × 内核审计账本', () => {
       <ShortCircuitFlow steps={[]} stats={{ short_circuit_hits: 0, merged: 0, avg_cost_ms: 0, avg_cost_samples: 0 }} />,
     );
     const row = screen.getByTestId('stats-24h');
-    expect(row).toHaveTextContent('平均查重耗时：—');
+    expect(row).toHaveTextContent('平均查重');
+    expect(row).toHaveTextContent('未采样');
     expect(row).toHaveTextContent('账本未采样');
 
     rerender(
       <ShortCircuitFlow steps={[]} stats={{ short_circuit_hits: 1, merged: 1, avg_cost_ms: 12.5, avg_cost_samples: 4 }} />,
     );
-    expect(row).toHaveTextContent('12.5ms');
-    expect(row).toHaveTextContent('真实采样 4 条写入');
+    expect(row).toHaveTextContent('13');
+    expect(row).toHaveTextContent('4 条写入');
   });
 
   it('跟随壳层深色主题：挂载即设置 html[data-theme="dark"]', () => {
@@ -106,17 +107,12 @@ describe('GrowthPage × 内核审计账本', () => {
     }
   });
 
-  it('新增：顶部摘要读数条 + 四个场景分组（空账本写未采样，不伪造命中率）', async () => {
+  it('概览：四收益卡 + 运行状态 + 下一步；空账本写未采样，不伪造命中率', async () => {
     render(<GrowthPage />);
-    await waitFor(() => expect(screen.getByTestId('growth-summary')).toBeInTheDocument());
-    const summary = screen.getByTestId('growth-summary');
-    expect(summary).toHaveTextContent('账本记忆');
-    // 空账本无召回审计 → 命中率卡必须写「未采样」（定位到该卡，不能靠别处的同词蒙混）
-    expect(screen.getByTestId('growth-stat-hitrate')).toHaveTextContent('未采样');
-    for (const id of ['dedup', 'metrics', 'params', 'audit']) {
-      expect(screen.getByTestId(`growth-group-${id}`)).toBeInTheDocument();
-    }
-    // 场景卡动作真跳转到原面板
+    await waitFor(() => expect(screen.getByTestId('growth-gain-hit')).toBeInTheDocument());
+    expect(screen.getByTestId('growth-gain-hit')).toHaveTextContent('未采样');
+    expect(screen.getByTestId('growth-run-status')).toHaveTextContent('判重样本');
+    expect(screen.getByTestId('growth-next-steps')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('growth-jump-dedup'));
     await waitFor(() => expect(screen.getByTestId('dedup-card')).toBeInTheDocument());
   });
@@ -129,14 +125,13 @@ describe('ScheduleTimeline × 调度架构与未调度标注（A23.4）', () => 
     key: 'self_growth', label: '自生长（权重回归）', cron: '周日 03:00', required: false, enabled: true, run,
   });
 
-  it('无记录 → 三处如实标注「尚未运行 / 无记录」，并说明调度由桌面端执行', () => {
+  it('无记录 → 三处如实标注「尚无运行 / 无记录」，并说明调度由桌面端执行', () => {
     render(<ScheduleTimeline schedule={[item(null)]} onToggle={() => {}} hostKind="none" />);
-    expect(screen.getByTestId('sched-arch')).toHaveTextContent('调度由桌面端执行');
-    expect(screen.getByTestId('sched-arch')).toHaveTextContent('本页不执行调度');
-    expect(screen.getByTestId('sched-run-self_growth')).toHaveTextContent('尚未运行');
-    expect(screen.getByTestId('sched-run-self_growth')).toHaveTextContent('schedule_run 记录');
+    expect(screen.getByTestId('sched-arch')).toHaveTextContent('调度由桌面端');
+    expect(screen.getByTestId('sched-arch')).toHaveTextContent('本页不调度');
+    expect(screen.getByTestId('sched-run-self_growth')).toHaveTextContent('尚无运行记录');
     expect(screen.getByTestId('sched-next-self_growth')).toHaveTextContent('无记录');
-    expect(screen.getByTestId('sched-host-self_growth')).toHaveTextContent('Web 端不执行调度');
+    expect(screen.getByTestId('sched-host-self_growth')).toHaveTextContent('Web 端不调度');
     expect(screen.getByTestId('schedule-timeline')).not.toHaveTextContent('已调度');
   });
 

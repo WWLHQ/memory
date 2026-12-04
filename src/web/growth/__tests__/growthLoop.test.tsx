@@ -182,8 +182,8 @@ describe('GrowthPage × 闭环端到端', () => {
 
   async function openRegressionTab() {
     render(<GrowthPage />);
-    await waitFor(() => expect(screen.getByTestId('gtab-1')).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId('gtab-1'));
+    await waitFor(() => expect(screen.getByTestId('gtab-2')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('gtab-2'));
   }
 
   it('A：采纳建议 → growth:v1.recall_weights 真改 + 落 applied 审计', async () => {

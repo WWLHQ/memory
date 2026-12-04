@@ -59,32 +59,24 @@ function NumField({ testid, label, value, min, max, step, onChange }: NumFieldPr
   );
 }
 
-/** 可行性预测：用真实判重审计时间戳算窗口内样本/负例缺口 + 线性外推预计天数（诚实，不依赖新埋点） */
-function feasibility(
-  audit: AuditRecord[], windowDays: number, minTotal: number, minNeg: number,
-): { total: number; neg: number; need: number; etaDays: number | null; perDay: number } {
-  const now = Date.now();
-  const cutoff = now - windowDays * 86400000;
-  const rel = audit.filter((a) => SAMPLE_ACTIONS.has(a.action) && a.ts >= cutoff);
-  const total = rel.length;
-  let neg = 0;
-  let earliest = now;
-  for (const a of rel) {
-    // 与 useGrowthReal.countsOf 一致：insufficient_samples 把 counts 摊平到 detail 顶层，
-    // 其余（not_adopted / adopted）在 detail.counts 内。两处都读，避免漏算负例。
-    const d = a.detail as Record<string, unknown> | undefined;
-    const c = d?.counts as { negatives?: unknown } | undefined;
-    const nTop = typeof d?.negatives === 'number' ? d.negatives : undefined;
-    const nInner = typeof c?.negatives === 'number' ? c.negatives : undefined;
-    const n = nTop ?? nInner;
-    if (typeof n === 'number') neg += n;
-    if (a.ts < earliest) earliest = a.ts;
-  }
-  const days = Math.max(1, (now - earliest) / 86400000);
-  const perDay = total / days;
-  const need = Math.max(0, Math.max(minTotal - total, minNeg - neg));
-  const etaDays = perDay > 0 ? Math.ceil(need / perDay) : null;
-  return { total, neg, need, etaDays, perDay };
+/**
+ * 可行性：只读**最近一次回归审计**里的真实 counts（total/negatives）。
+ * 不能用「审计条数」当样本数，也不能把多次审计的 negatives 累加（那是重复计数）。
+ */
+function latestRegressionCounts(audit: AuditRecord[]): { total: number; neg: number; windowDays: number } | null {
+  const latest = audit
+    .filter((a) => SAMPLE_ACTIONS.has(a.action))
+    .slice()
+    .sort((a, b) => b.ts - a.ts)[0];
+  if (!latest) return null;
+  const d = latest.detail as Record<string, unknown> | undefined;
+  const c = d?.counts as Record<string, unknown> | undefined;
+  const total = typeof d?.total === 'number' ? d.total : (typeof c?.total === 'number' ? c.total : undefined);
+  const neg = typeof d?.negatives === 'number' ? d.negatives : (typeof c?.negatives === 'number' ? c.negatives : undefined);
+  const windowDays = typeof d?.window_days === 'number' ? d.window_days : (typeof c?.window_days === 'number' ? c.window_days : undefined);
+  return total !== undefined && neg !== undefined
+    ? { total, neg, windowDays: windowDays ?? 0 }
+    : null;
 }
 
 export function EvolutionSettingsCard({
@@ -108,7 +100,9 @@ export function EvolutionSettingsCard({
   }, {} as Record<ScheduleKey, ScheduleExprCheck>);
   const exprAllOk = SCHEDULE_KEYS.every((k) => exprChecks[k].ok);
 
-  const f = feasibility(audit, draftE.window.dedup_days, draftE.min_samples.dedup_total, draftE.min_samples.dedup_negatives);
+  const f = latestRegressionCounts(audit);
+  const needTotal = f ? Math.max(0, draftE.min_samples.dedup_total - f.total) : null;
+  const needNeg = f ? Math.max(0, draftE.min_samples.dedup_negatives - f.neg) : null;
 
   const patchE = (p: Partial<EvolutionConfig>) => { setDraftE((d) => ({ ...d, ...p })); setSaved(null); };
   const patchWin = (p: Partial<EvolutionConfig['window']>) => { setDraftE((d) => ({ ...d, window: { ...d.window, ...p } })); setSaved(null); };
@@ -121,19 +115,19 @@ export function EvolutionSettingsCard({
 
   return (
     <div className="card" data-testid="evolution-settings-card">
-      <b>自生长进化设置（M0 · 可感知 / 可调控）</b>
-      <div className="note">
-        频率与参数均可在此调整；mode 默认 suggest = 与改造前逐字一致（读取期召回权重只产建议、不自动落地），
-        auto 需显式开启才会自动采纳参数。
+      <div className="card-hd">
+        <h2>进化设置</h2><span className="badge plain">{MODE_LABEL[draftE.mode].split('（')[0]}</span>
+        <span className="right">频率与护栏</span>
       </div>
+      <div className="note">默认只出建议；自动采纳需显式开启。</div>
 
-      <div className="row" style={{ marginTop: 8, gap: 12, alignItems: 'center' }}>
-        <label>进化总闸</label>
+      <div className="fitem" style={{ marginTop: 8, gridTemplateColumns: '72px 1fr' }}>
+        <span>进化总闸</span>
         <select data-testid="evolution-mode" value={draftE.mode} onChange={(e) => patchE({ mode: e.target.value as EvolutionMode })}>
           {EVOLUTION_MODES.map((m) => <option key={m} value={m}>{MODE_LABEL[m]}</option>)}
         </select>
-        <span className="dim" data-testid="evolution-mode-hint">{modeHint(draftE.mode)}</span>
       </div>
+      <div className="note" data-testid="evolution-mode-hint">{modeHint(draftE.mode)}</div>
 
       <div style={{ marginTop: 12 }}>
         <b>调度频率（可改）</b>
@@ -141,14 +135,14 @@ export function EvolutionSettingsCard({
           const check = exprChecks[t.key];
           const next = nextDue(resolveScheduleExpr(t.key, draftX), Date.now(), TZ_OFFSET_MIN);
           return (
-            <div key={t.key} className="row" style={{ gap: 8, marginTop: 6, alignItems: 'center' }}>
-              <label style={{ width: 190 }}>{t.label}{t.required ? '（必跑）' : ''}</label>
-              <input
+            <div key={t.key} className="sched-edit">
+              <span className="k">{t.label}{t.required ? '（必跑）' : ''}</span>
+              <span className="field"><input
                 data-testid={`expr-input-${t.key}`} value={draftX[t.key]}
                 onChange={(e) => patchExpr(t.key, e.target.value)}
-                style={{ width: 130, borderColor: check.ok ? undefined : 'var(--danger,#ff5d5d)' }}
-              />
-              <span data-testid={`expr-check-${t.key}`} className={check.ok ? 'dim' : 'err'}>
+                style={{ borderColor: check.ok ? undefined : 'var(--danger,#ff5d5d)' }}
+              /></span>
+              <span data-testid={`expr-check-${t.key}`} className={check.ok ? 'hint' : 'hint down'}>
                 {check.ok ? `下次约 ${fmtLocal(next)}` : check.reason}
               </span>
             </div>
@@ -184,10 +178,29 @@ export function EvolutionSettingsCard({
         </div>
       </details>
 
-      <div className="note" data-testid="feasibility" style={{ marginTop: 10 }}>
-        {f.need === 0
-          ? `可行性：窗口内已采 ${f.total} 条 / 负例 ${f.neg}，已达最小样本（总 ${draftE.min_samples.dedup_total} / 负例 ${draftE.min_samples.dedup_negatives}），下次评估即可进化。`
-          : `可行性：窗口内 ${f.total} 条 / 负例 ${f.neg}，距最小样本还差约 ${f.need} 条${f.etaDays !== null ? `（按历史日均 ${f.perDay.toFixed(1)} 条，预计还需约 ${f.etaDays} 天）` : '（历史无增速数据，无法预测天数）'}。`}
+      <div data-testid="feasibility" style={{ marginTop: 10 }}>
+        {!f ? (
+          <div className="note">可行性：尚无回归样本审计，无法判断样本缺口。</div>
+        ) : (
+          <>
+            <div className="prog">
+              <span className="k">判重样本</span>
+              <div className="bar"><i style={{ width: `${Math.min(100, (f.total / Math.max(1, draftE.min_samples.dedup_total)) * 100)}%` }} /></div>
+              <span className="v">{f.total} / {draftE.min_samples.dedup_total}</span>
+            </div>
+            <div className="prog">
+              <span className="k">负例</span>
+              <div className="bar"><i style={{ width: `${Math.min(100, (f.neg / Math.max(1, draftE.min_samples.dedup_negatives)) * 100)}%` }} /></div>
+              <span className="v">{f.neg} / {draftE.min_samples.dedup_negatives}</span>
+            </div>
+            <div className="note" style={{ marginTop: 6 }}>
+              {needTotal === 0 && needNeg === 0
+                ? '已达最小样本，下次回归可评估。'
+                : `距最小样本还差 ${needTotal} 条 / 负例 ${needNeg} 条。`}
+              {f.windowDays > 0 ? ` 最近审计窗口 ${f.windowDays} 天。` : ''}
+            </div>
+          </>
+        )}
       </div>
 
       <div className="row" style={{ marginTop: 10, gap: 12, alignItems: 'center' }}>

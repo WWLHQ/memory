@@ -39,7 +39,7 @@ const audit = (detail: Record<string, unknown>, action: AuditRecord['action'] = 
 });
 
 const metrics = (o: Partial<GrowthMetrics> = {}): GrowthMetrics => ({
-  hit_rate: 0, confirmed: 0, rejected: 0, low_quality_ratio: 0, level_stats_L6: 0,
+  hit_rate: 0, recall_samples: 0, recall_hits: 0, confirmed: 0, rejected: 0, low_quality_ratio: 0, level_stats_L6: 0,
   latency_ms: 0, latency_samples: 0, ...o,
 });
 

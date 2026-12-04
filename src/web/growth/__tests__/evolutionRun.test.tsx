@@ -9,8 +9,8 @@ import { saveGrowthConfigToLedger } from '../../../core/memagent/paramsSnapshot.
 
 async function openRegressionTab() {
   render(<GrowthPage />);
-  await waitFor(() => expect(screen.getByTestId('gtab-1')).toBeInTheDocument());
-  fireEvent.click(screen.getByTestId('gtab-1'));
+  await waitFor(() => expect(screen.getByTestId('gtab-3')).toBeInTheDocument());
+  fireEvent.click(screen.getByTestId('gtab-3'));
   await waitFor(() => expect(screen.getByTestId('evo-run-now')).toBeInTheDocument());
 }
 

@@ -110,6 +110,8 @@ export function metricsFromLedger(mems: Memory[], audits: AuditRecord[]): Growth
 
   return {
     hit_rate: recalls.length > 0 ? recallHits / recalls.length : 0,
+    recall_samples: recalls.length,
+    recall_hits: recallHits,
     confirmed,
     rejected,
     low_quality_ratio,
@@ -167,13 +169,18 @@ export function deltaSeriesFromLedger(audits: AuditRecord[]): DeltaPoint[] {
   }).sort((a, b) => a.ts - b.ts);
   if (tuned.length === 0) return [];
   const DAY_NAMES = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-  return tuned.slice(-14).map((a) => {
+  const points: DeltaPoint[] = [];
+  for (const a of tuned) {
     const d = new Date(a.ts);
     const gain = regressionF1GainOf(a);
     // 口径分离：同一根曲线上的点必须标注来源，否则 F1 提升（0~0.05 量级）与命中率差（可达 0.x）混算会误导趋势。
+    // 历史 growth_op 缺 delta 字段 → 跳过该点，不拿 delta_before 冒充“改善量”。
+    const legacy = gain == null ? legacyDeltaOf(a) : null;
+    if (gain == null && legacy == null) continue;
     const metric: DeltaMetric = gain != null ? 'f1_gain' : 'hitrate_delta';
-    return { day: DAY_NAMES[d.getDay()], delta: gain ?? deltaBeforeOf(a), is_tuned: true, metric };
-  });
+    points.push({ day: DAY_NAMES[d.getDay()], delta: gain ?? legacy!, is_tuned: true, metric });
+  }
+  return points.slice(-14);
 }
 
 /** 调度：真实配置（衰减不可停 R5）；非演示数据 —— 内核调度口径如实呈现 */
@@ -283,6 +290,16 @@ export function regressionRecordsFromLedger(audits: AuditRecord[]): RegressionRe
       if (bw?.thresholds && aw?.thresholds) {
         rec.thresholdsBefore = bw.thresholds; rec.thresholdsAfter = aw.thresholds;
       }
+      const plan = d.rollback_plan as Record<string, unknown> | undefined;
+      if (plan && typeof plan.due_at === 'number' && typeof plan.min_samples === 'number'
+        && typeof plan.max_drop === 'number' && typeof plan.baseline_test_f1 === 'number') {
+        rec.rollbackPlan = {
+          due_at: plan.due_at,
+          min_samples: plan.min_samples,
+          max_drop: plan.max_drop,
+          baseline_test_f1: plan.baseline_test_f1,
+        };
+      }
     }
     out.push(rec);
   }
@@ -320,7 +337,7 @@ export function recallSuggestionFromLedger(audits: AuditRecord[]): RecallSuggest
       from: s.from,
       to: s.to,
       reason: typeof s.reason === 'string' ? s.reason : '',
-      recalls: typeof s.metrics?.recalls === 'number' ? s.metrics.recalls : 0,
+      ...(typeof s.metrics?.recalls === 'number' ? { recalls: s.metrics.recalls } : {}),
     };
   }
   return best;
@@ -349,15 +366,13 @@ export function feedbackSignalFromLedger(audits: AuditRecord[]): FeedbackSignalV
       at: a.ts,
       window_days: s.window_days,
       recalls: s.recalls,
-      evidence_thin: typeof s.evidence_thin === 'number' ? s.evidence_thin : 0,
-      verdicts: {
-        confirm: typeof s.verdicts?.confirm === 'number' ? s.verdicts.confirm : 0,
-        reject: typeof s.verdicts?.reject === 'number' ? s.verdicts.reject : 0,
-        disputed: typeof s.verdicts?.disputed === 'number' ? s.verdicts.disputed : 0,
-      },
-      reject_ratio: typeof s.reject_ratio === 'number' ? s.reject_ratio : 0,
-      rejected_mem_ids: typeof s.rejected_mem_ids === 'number' ? s.rejected_mem_ids : 0,
     };
+    if (typeof s.evidence_thin === 'number') best.evidence_thin = s.evidence_thin;
+    if (s.verdicts && typeof s.verdicts.confirm === 'number' && typeof s.verdicts.reject === 'number' && typeof s.verdicts.disputed === 'number') {
+      best.verdicts = { confirm: s.verdicts.confirm, reject: s.verdicts.reject, disputed: s.verdicts.disputed };
+    }
+    if (typeof s.reject_ratio === 'number') best.reject_ratio = s.reject_ratio;
+    if (typeof s.rejected_mem_ids === 'number') best.rejected_mem_ids = s.rejected_mem_ids;
   }
   return best;
 }
@@ -492,14 +507,18 @@ function regressionF1GainOf(a: AuditRecord): number | null {
   return Math.round((after.f1 - before.f1) * 1000) / 1000;
 }
 
-/** 审计 payload（JSON 字符串）→ delta_before；解析失败按 0（账本不伪造） */
-function deltaBeforeOf(a: AuditRecord): number {
+/** 历史 growth_op(weight_tuned) 的真实改善量；缺字段 → null（不拿 0 或 delta_before 冒充） */
+function legacyDeltaOf(a: AuditRecord): number | null {
   const raw = (a.detail as { entry?: GrowthAuditEntry })?.entry?.payload;
-  if (typeof raw !== 'string') return 0;
+  if (typeof raw !== 'string') return null;
   try {
-    const p = JSON.parse(raw) as { delta_before?: number };
-    return p.delta_before ?? 0;
+    const p = JSON.parse(raw) as { delta?: unknown; delta_before?: unknown; delta_after?: unknown };
+    if (typeof p.delta === 'number' && Number.isFinite(p.delta)) return p.delta;
+    if (typeof p.delta_before === 'number' && typeof p.delta_after === 'number') {
+      return Math.round((p.delta_after - p.delta_before) * 1000) / 1000;
+    }
+    return null;
   } catch {
-    return 0;
+    return null;
   }
 }

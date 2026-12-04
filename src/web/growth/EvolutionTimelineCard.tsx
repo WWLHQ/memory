@@ -12,7 +12,7 @@ const DECISION_VIEW: Record<TimelineDecision, { text: string; cls: string }> = {
   rejected: { text: '未采纳', cls: '' },
   insufficient: { text: '样本不足', cls: 'info' },
   guarded: { text: '护栏拦截', cls: 'warn' },
-  rolled_back: { text: '已回滚', cls: 'err' },
+  rolled_back: { text: '已回滚', cls: 'bad' },
   // M5-1：回诊通过、保留当前配置（不是「已采纳」，也不是「未采纳」）
   kept: { text: '回诊通过·保留', cls: 'ok' },
 };
@@ -97,21 +97,19 @@ export function EvolutionTimelineCard({
 
   return (
     <div className="card" data-testid="evolution-timeline-card">
-      <b>进化时间线（M4 · 真实 growth_op 审计逐条）</b>
-      <div className="note">
-        每行对应一条真实 growth_op 审计，可用「审计 ID」在审计页回查原文；
-        审计里没写的字段会直接写明缺什么，不补零、不推算。
+      <div className="card-hd">
+        <h2>进化时间线</h2><span className="count">{entries.length}</span>
+        <span className="right">逐条可回查</span>
       </div>
+      <div className="note">每行一条真实成长审计，可用「审计 ID」回查原文；缺字段直接写明，不补零。</div>
 
       {onRun && (
         <div className="row" style={{ alignItems: 'center', gap: 10, marginTop: 8 }}>
           <button
-            type="button" className="btn" data-testid="evo-run-now"
+            type="button" className="btn sm primary" data-testid="evo-run-now"
             disabled={running} onClick={onRun}
-          >{running ? '正在跑…' : '手动跑一轮进化'}</button>
-          <span className="note" data-testid="evo-run-hint" style={{ margin: 0 }}>
-            与每周日 03:00 的 cron 走同一套函数（进化轮 + 回诊）；只写真实审计，不改演示数据。
-          </span>
+          >{running ? '正在跑…' : '手动跑一轮'}</button>
+          <span className="foot" data-testid="evo-run-hint">与周日 03:00 同一函数，只写真实审计</span>
         </div>
       )}
       {lastRun && (
@@ -120,8 +118,7 @@ export function EvolutionTimelineCard({
 
       {entries.length === 0 ? (
         <div className="p0-empty dashed" data-testid="evolution-timeline-empty">
-          暂无进化记录 —— 进化轮需在「调度 → 进化设置」里开启（建议=suggest 出建议、自动=auto 才写配置），
-          且样本需达最小召回数才会产出一条记录。
+          暂无进化记录。开启进化设置并积累到最小样本后才会出现。
         </div>
       ) : (
         <table className="ltable" data-testid="evolution-timeline-table" style={{ marginTop: 6 }}>
@@ -148,14 +145,14 @@ export function EvolutionTimelineCard({
                     {FAMILY_VIEW[e.family] ?? e.family}
                     {e.phase && (
                       <span
-                        className="p0-tag" data-testid={`evo-phase-${e.requestId}`}
+                        className="badge plain" data-testid={`evo-phase-${e.requestId}`}
                         style={{ marginLeft: 6 }}
                       >{PHASE_VIEW[e.phase]}</span>
                     )}
                   </td>
                   <td>
                     <span
-                      className={`p0-tag${v.cls ? ` ${v.cls}` : ''}`}
+                      className={`badge ${v.cls || 'plain'}`}
                       data-testid={`evo-decision-${e.requestId}`}
                       data-decision={e.decision}
                     >{v.text}</span>
@@ -174,8 +171,8 @@ export function EvolutionTimelineCard({
         </table>
       )}
 
-      <div className="note" style={{ marginTop: 12 }}>
-        参数漂移仪表：当前生效值（growth:v1）− 出厂基准，正值=上调、负值=下调；数字为真实差，不做归一化。
+      <div className="card-hd" style={{ marginTop: 12 }}>
+        <h2>参数漂移</h2><span className="right">当前 − 基准</span>
       </div>
       <table className="ltable" data-testid="drift-gauge" style={{ marginTop: 4 }}>
         <thead>

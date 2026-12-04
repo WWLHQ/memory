@@ -39,16 +39,24 @@ describe('Δ 曲线只取真实 weight_tuned 事件', () => {
     expect(series[0].metric).toBe('f1_gain');
   });
 
-  it('历史 growth_op(weight_tuned) 仍取 payload.delta_before', () => {
+  it('历史 growth_op 只有 delta_before、没有 delta_after → 跳过，不拿半截数据冒充改善', () => {
     const audits: AuditRecord[] = [
       audit('growth_op', {
         entry: { event: 'weight_tuned', action: 'tune', payload: JSON.stringify({ delta_before: 0.18 }), at: 4000 },
       }, 4000),
     ];
+    expect(deltaSeriesFromLedger(audits)).toEqual([]);
+  });
+
+  it('历史 growth_op 带完整 delta（或 delta_after + delta_before）→ 才落点', () => {
+    const audits: AuditRecord[] = [
+      audit('growth_op', {
+        entry: { event: 'weight_tuned', action: 'tune', payload: JSON.stringify({ delta_before: 0.18, delta_after: 0.36 }), at: 4000 },
+      }, 4000),
+    ];
     const series = deltaSeriesFromLedger(audits);
     expect(series).toHaveLength(1);
     expect(series[0].delta).toBeCloseTo(0.18, 2);
-    // M0-3 口径分离：命中率差来源（无 F1 gain）必须标注 hitrate_delta
     expect(series[0].metric).toBe('hitrate_delta');
   });
 });

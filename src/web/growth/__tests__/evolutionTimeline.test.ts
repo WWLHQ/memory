@@ -81,6 +81,24 @@ describe('evolutionTimelineFromLedger（M4-1 逐条对应真实审计）', () =>
     expect(entries.find((e) => e.requestId === 'req_y')?.decision).toBe('rejected');
   });
 
+  it('判重回归采纳（weight_tuned）也进同一条时间线，不只剩 growth_op', () => {
+    const wt = {
+      request_id: 'req_wt', action: 'weight_tuned', ts: 500,
+      project_id: 'P_SYSTEM', user_id: 'system', form: 'desktop',
+      detail: {
+        kind: 'dedup_regression',
+        metrics: { before: { test: { f1: 0.61 } }, after: { test: { f1: 0.65 } } },
+        rollback_plan: { due_at: 500 + 7 * 86400000 },
+      },
+    } as AuditRecord;
+    const entries = evolutionTimelineFromLedger([wt]);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      requestId: 'req_wt', family: 'dedup_weights', decision: 'adopted', applied: true,
+      reason: '测试集 F1 +0.040', rollbackDueAt: 500 + 7 * 86400000,
+    });
+  });
+
   it('旧式 detail.entry 包装项跳过（交给既有 growthAudit，不产生双份）', () => {
     const entries = evolutionTimelineFromLedger([
       audit('req_old', 50, { event: 'adopted', entry: { event: 'weight_tuned', payload: '{}' } }),
@@ -177,7 +195,7 @@ describe('漂移仪表（M4-3 数值 = 当前 vs 基准的真实差）', () => {
     expect(byKey.w_c.drift).toBe(0);
     expect(byKey.w_a.drift).toBe(0);
     // 标签是人话，不是裸 key
-    expect(byKey.w_f.label).toBe('新鲜度 w_f');
+    expect(byKey.w_f.label).toBe('新鲜度');
   });
 
   it('未配置的维度按基准值算（drift=0），不把「缺键」当 0 从而虚报 -0.35', () => {

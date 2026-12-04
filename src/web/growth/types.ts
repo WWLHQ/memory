@@ -26,6 +26,10 @@ export interface ShortCircuitStep {
 /** 自生长反馈指标（7.1，只读） */
 export interface GrowthMetrics {
   hit_rate: number;
+  /** 命中率分母：真实 recall / cold_recall 审计条数；0 = 未采样，不能与真实 0% 混用 */
+  recall_samples: number;
+  /** 命中率分子：真实召回中 hits>0 的条数 */
+  recall_hits: number;
   confirmed: number;
   rejected: number;
   low_quality_ratio: number;
@@ -115,6 +119,13 @@ export interface RegressionRecord {
   /** 采纳时六层阈值前后对照 */
   thresholdsBefore?: LayerThresholds;
   thresholdsAfter?: LayerThresholds;
+  /** 采纳时写死的回诊计划（M5-4）；无计划 = undefined，不补默认值 */
+  rollbackPlan?: {
+    due_at: number;
+    min_samples: number;
+    max_drop: number;
+    baseline_test_f1: number;
+  };
 }
 
 /** 手动触发的真实审计回执（request_id + 动作 + 该动作账本累计条数） */
@@ -154,8 +165,8 @@ export interface RecallSuggestionView {
   from: RecallWeights;
   to: RecallWeights;
   reason: string;
-  /** 窗口内真实召回样本数（<30 不产建议；用于页面解释「为什么给这条建议」） */
-  recalls: number;
+  /** 窗口内真实召回样本数（<30 不产建议）；审计未带 → undefined，页面写「未记录」 */
+  recalls?: number;
 }
 
 /**
@@ -166,10 +177,11 @@ export interface FeedbackSignalView {
   at: number;
   window_days: number;
   recalls: number;
-  evidence_thin: number;
-  verdicts: { confirm: number; reject: number; disputed: number };
-  reject_ratio: number;
-  rejected_mem_ids: number;
+  // 审计没写的字段保持 undefined，页面写「未记录」，不补 0。
+  evidence_thin?: number;
+  verdicts?: { confirm: number; reject: number; disputed: number };
+  reject_ratio?: number;
+  rejected_mem_ids?: number;
 }
 
 /** 审计条目（R2 / G6 / 4.3） */

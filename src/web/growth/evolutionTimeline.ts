@@ -78,6 +78,28 @@ function isRecallWeights(v: unknown): v is RecallWeights {
 export function evolutionTimelineFromLedger(audits: AuditRecord[]): EvolutionTimelineEntry[] {
   const out: EvolutionTimelineEntry[] = [];
   for (const a of audits) {
+    // 判重回归采纳（action=weight_tuned）也属于进化轮，必须进同一条时间线；
+    // 此前只收 growth_op，导致「采纳过权重」在时间线里消失。
+    if (a.action === 'weight_tuned') {
+      const rd = a.detail as Record<string, unknown> | undefined;
+      if (rd?.kind !== 'dedup_regression') continue;
+      const m = rd.metrics as Record<string, unknown> | undefined;
+      const before = (m?.before as { test?: { f1?: unknown } } | undefined)?.test?.f1;
+      const after = (m?.after as { test?: { f1?: unknown } } | undefined)?.test?.f1;
+      const delta = typeof before === 'number' && typeof after === 'number' ? after - before : undefined;
+      const plan = rd.rollback_plan as { due_at?: unknown } | undefined;
+      const e: EvolutionTimelineEntry = {
+        requestId: a.request_id,
+        ts: a.ts,
+        family: 'dedup_weights',
+        decision: 'adopted',
+        applied: true,
+        reason: delta !== undefined ? `测试集 F1 ${delta >= 0 ? '+' : ''}${delta.toFixed(3)}` : '审计未带 F1 前后',
+      };
+      if (plan && typeof plan.due_at === 'number') e.rollbackDueAt = plan.due_at;
+      out.push(e);
+      continue;
+    }
     if (a.action !== 'growth_op') continue;
     const d = a.detail as Record<string, unknown>;
     const ev = d.event;
@@ -203,7 +225,7 @@ export function driftRows(
 }
 
 export const RECALL_LABELS: Record<keyof RecallWeights, string> = {
-  w_f: '新鲜度 w_f', w_i: '重要度 w_i', w_c: '置信度 w_c', w_a: '强化数 w_a',
+  w_f: '新鲜度', w_i: '重要性', w_c: '置信度', w_a: '访问热度',
 };
 
 export const DEDUP_LABELS: Record<DimKey, string> = {

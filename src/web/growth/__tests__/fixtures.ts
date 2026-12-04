@@ -22,6 +22,8 @@ export const SAMPLES: DedupSample[] = [
 
 export const SEED_METRICS: GrowthMetrics = {
   hit_rate: 0.28,
+  recall_samples: 50,
+  recall_hits: 14,
   confirmed: 132,
   rejected: 41,
   low_quality_ratio: 0.45,

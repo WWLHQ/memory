@@ -1,4 +1,4 @@
-﻿// 自我净化与生长页（REQ-009 / P14）· 真实数据接真版
+// 自我净化与生长页（REQ-009 / P14）· 真实数据接真版
 // 设计约定（与记忆库管理页一致）：数据真相 = 内核账本（桌面 Electron 下 = 主进程
 // FileStorage 持久库；浏览器降级 = 内存态，未写入过即空账本 → 诚实空态，绝不伪造数据）。
 // 本页所有展示数字均由 loadRealGrowth() 从真实账本实算（见 useGrowthReal.ts）：
@@ -25,7 +25,7 @@ import {
 } from './coreGrowth.ts';
 import {
   DEFAULT_EVOLUTION, DEFAULT_FEEDBACK_POLICY, DEFAULT_RECALL_WEIGHTS,
-  DEFAULT_SCHEDULE_EXPRS, DEFAULT_SCHEDULE_FLAGS,
+  DEFAULT_SCHEDULE_EXPRS, DEFAULT_SCHEDULE_FLAGS, RECALL_KEYS,
   type EvolutionConfig, type FeedbackPolicy, type RecallWeights,
   type ScheduleExprs, type ScheduleFlags,
 } from '../../shared/growthConfig.ts';
@@ -36,11 +36,13 @@ import { loadRealGrowthData } from './useGrowthReal.ts';
 import { summarizeAgentUsage, type AgentUsageSummary } from '../../core/memagent/agentUsage.ts';
 import { DedupCard, DevTunePanel, ShortCircuitFlow } from './DedupCards.tsx';
 import {
-  AgentUsageCard, DeltaPanel, FeedbackLoopCard, GrowthCards, OptimizationList,   RecallWeightCard,
+  AgentUsageCard, DeltaPanel, FeedbackLoopCard, GrowthCards, OptimizationList, RecallWeightCard,
   RegressionTable, ScheduleTimeline, EvolutionEffectCard,
 } from './GrowthPanels.tsx';
 import { EvolutionSettingsCard } from './EvolutionSettingsCard.tsx';
 import { EvolutionTimelineCard } from './EvolutionTimelineCard.tsx';
+import { GrowthAuditTable, RedlineCard, RollbackPlanCard, RunConstraintsCard, ThresholdCard } from './GrowthExtraCards.tsx';
+import { activityRows } from './growthActivity.ts';
 import { useToast } from './useToast.tsx';
 import { useHostTheme } from '../shared/hostTheme.ts';
 import '../shared/afPage.css';
@@ -48,8 +50,15 @@ import '../shared/p7Growth.css';
 import '../shared/p7Compat.css';
 
 const EMPTY_METRICS: GrowthMetrics = {
-  hit_rate: 0, confirmed: 0, rejected: 0, low_quality_ratio: 0, level_stats_L6: 0, latency_ms: 0, latency_samples: 0,
+  hit_rate: 0, recall_samples: 0, recall_hits: 0, confirmed: 0, rejected: 0,
+  low_quality_ratio: 0, level_stats_L6: 0, latency_ms: 0, latency_samples: 0,
 };
+
+const EVOLUTION_MODE_LABEL: Record<EvolutionConfig['mode'], string> = {
+  off: '关闭', suggest: '只出建议', auto: '自动采纳',
+};
+
+const TAB_LABELS = ['概览', '净化判重', '生长效果', '进化回诊', '调度策略', '使用审计'] as const;
 
 /**
  * 把底层异常还原成可读原因。进化轮属于「必须能自我诊断」的链路：
@@ -76,11 +85,12 @@ export function GrowthPage() {
   const [evolution, setEvolution] = useState<EvolutionConfig>({ ...DEFAULT_EVOLUTION });
   const [scheduleExprs, setScheduleExprs] = useState<ScheduleExprs>({ ...DEFAULT_SCHEDULE_EXPRS });
   const [devMode, setDevMode] = useState(false);
-  // 结构照定稿：4 个页签（判重与嫁接 / 回归评估 / 调度 / 红线自检），只渲染当前页签
+  // 结构照定稿：6 个页签（概览 / 净化判重 / 生长效果 / 进化回诊 / 调度策略 / 使用审计），只渲染当前页签
   const [tab, setTab] = useState(0);
   const [schedule, setSchedule] = useState<ScheduleItem[]>([]);
   const [audit, setAudit] = useState<GrowthAuditEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [real, setReal] = useState<RealGrowth | null>(null);
   const [receipt, setReceipt] = useState<GrowthReceipt | null>(null);
   const [sampleIdx, setSampleIdx] = useState(0);
@@ -90,11 +100,11 @@ export function GrowthPage() {
   const { node: toast, show } = useToast();
   const reportMirror = useGrowthMirror();
 
-  // 深链：?tab=0..2 与页签一一对应（红线自检已并入判重页签；无参数 = 判重与嫁接）
+  // 深链：?tab=0..5 与设计稿 6 页签一一对应；无参数 = 概览
   useEffect(() => {
     const t = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('tab') : null;
     const n = t === null ? NaN : Number(t);
-    if (Number.isInteger(n) && n >= 0 && n <= 2) setTab(n);
+    if (Number.isInteger(n) && n >= 0 && n <= 5) setTab(n);
   }, []);
 
   /** 场景卡动作：切页签并滚到真实面板（按钮本身只做导航，不改任何业务状态） */
@@ -110,6 +120,7 @@ export function GrowthPage() {
     let alive = true;
     (async () => {
       try {
+        setLoadError(null);
         const [r, cfg] = await Promise.all([loadRealGrowthData(), coreLoadGrowthConfig()]);
         if (!alive) return;
         setReal(r);
@@ -125,6 +136,9 @@ export function GrowthPage() {
           enabled: s.key === 'decay' ? true : cfg.schedule[s.key],
           run: r.scheduleRuns[s.key] ?? null,
         })));
+      } catch (e) {
+        // 读取失败 ≠ 空账本：保留错误态，禁止用 0 条冒充“账本为空”
+        if (alive) setLoadError(errText(e));
       } finally {
         if (alive) setLoading(false);
       }
@@ -147,13 +161,32 @@ export function GrowthPage() {
   const regressionKind = real?.regression.kind ?? 'never_run';
   const regressionText = REGRESSION_LABEL[regressionKind] ?? regressionKind;
   const enabledSchedules = schedule.filter((s) => s.enabled).length;
-  const hitRateText = metrics.hit_rate > 0 ? `${(metrics.hit_rate * 100).toFixed(1)}%` : '未采样';
+  // 0% 是真实读数；只有 recall_samples=0 才写“未采样”
+  const hitRateText = metrics.recall_samples > 0 ? `${(metrics.hit_rate * 100).toFixed(1)}%` : '未采样';
   const dedupCostText = dedupStats.avg_cost_samples > 0 ? `${Math.round(dedupStats.avg_cost_ms)}ms` : '未采样';
   const lastAudit = audit[0] ?? null;
+  const regressionRecords = real?.regressionRecords ?? [];
+  const lastRegression = regressionRecords[0];
+  const rollbackRecord = regressionRecords.find((r) => r.rollbackPlan);
+  const modeText = EVOLUTION_MODE_LABEL[evolution.mode];
+  const suggestionApplied = real?.recallSuggestion
+    ? RECALL_KEYS.every((k) => Math.abs(recallWeights[k] - real.recallSuggestion!.to[k]) < 1e-9)
+    : false;
+  const pendingRecall = real?.recallSuggestion && !suggestionApplied ? 1 : 0;
+  const pendingFeedback = feedbackPolicy.enabled ? 0 : 1;
+  const sampleTotal = real?.regression.counts?.total ?? null;
+  const sampleNeed = sampleTotal !== null ? Math.max(0, evolution.min_samples.dedup_total - sampleTotal) : null;
+  const pendingSamples = sampleNeed !== null && sampleNeed > 0 ? 1 : 0;
+  const pendingTotal = pendingRecall + pendingFeedback + pendingSamples;
+  const activity = useMemo(
+    () => activityRows(audit, regressionRecords, real?.evolutionTimeline ?? [], schedule),
+    [audit, regressionRecords, real?.evolutionTimeline, schedule],
+  );
 
   /** 重新读真实账本 + growth:v1（只读刷新，不写审计、不改配置） */
   async function reloadAll() {
     try {
+      setLoadError(null);
       const [fresh, cfg] = await Promise.all([loadRealGrowthData(), coreLoadGrowthConfig()]);
       setReal(fresh);
       setAudit(fresh.growthAudit.slice().reverse());
@@ -165,6 +198,7 @@ export function GrowthPage() {
       setScheduleExprs(cfg.schedule_exprs);
       show(`已重新读取真实账本：记忆 ${fresh.memCount} 条 / 审计 ${fresh.auditCount} 条`);
     } catch (e) {
+      setLoadError(errText(e));
       show(`刷新失败：${errText(e)}`);
     }
   }
@@ -175,24 +209,27 @@ export function GrowthPage() {
     () => (sample ? shortCircuitPath(sample, weights, thresholds) : []),
     [sample, weights, thresholds],
   );
-  // R3：Δ 取自真实 7.1 反馈（调权重前后命中率差；最近一次 weight_tuned 审计的 payload）
+  // R3：Δ 取自真实反馈；历史 weight_tuned 必须真有 delta_before 才可算差，否则按“无基线”。
   const lastTuned = audit.filter((a) => a.event === 'weight_tuned').slice(0, 1)[0];
-  const deltaBefore = real && lastTuned ? extractDeltaBefore(lastTuned) : 0;
-  // 口径分离：聚合 Δ 优先取真实回归采纳的测试集 F1 提升；无采纳记录才退回历史 weight_tuned 的命中率差。
-  const adopted = real?.regressionRecords.find(
-    (r) => r.kind === 'adopted' && r.before && r.after,
-  );
+  const deltaBefore = lastTuned ? extractDeltaBefore(lastTuned) : null;
+  const adopted = regressionRecords.find((r) => r.kind === 'adopted' && r.before && r.after);
   const hasF1Baseline = Boolean(adopted?.before && adopted.after);
-  // 2026-11-14 事故：此前无基线时 deltaBefore 落 0，于是 Δ = 当前命中率（0.942）被当成「改善 +0.942」并标绿，
-  // 与同卡「暂无真实自生长调参记录」自相矛盾。没有基线就明说没有基线，绝不拿 0 冒充「调前」。
-  const deltaMetric: DeltaMetric = hasF1Baseline ? 'f1_gain' : lastTuned ? 'hitrate_delta' : 'none';
+  const deltaMetric: DeltaMetric = hasF1Baseline ? 'f1_gain'
+    : lastTuned && deltaBefore !== null ? 'hitrate_delta' : 'none';
   const delta = useMemo(() => {
     if (adopted?.before && adopted.after) {
       return Math.round((adopted.after.f1 - adopted.before.f1) * 1000) / 1000;
     }
-    if (!lastTuned) return 0; // 无基线 → 数字无意义，由 DeltaPanel 按 deltaMetric='none' 渲染
+    if (!lastTuned || deltaBefore === null) return 0;
     return growthDelta(deltaBefore, metrics.hit_rate);
   }, [adopted, lastTuned, deltaBefore, metrics.hit_rate]);
+  const deltaBig = deltaMetric === 'none' ? '无基线'
+    : `${delta > 0 ? '+' : delta < 0 ? '-' : ''}${Math.abs(delta).toFixed(3)}`;
+  const deltaDesc = adopted?.before && adopted.after
+    ? `F1 ${adopted.before.f1.toFixed(3)} → ${adopted.after.f1.toFixed(3)}`
+    : deltaMetric === 'hitrate_delta' ? '命中率差'
+      : '尚未调参';
+  const deltaSrc = adopted?.ts ? `${new Date(adopted.ts).toLocaleDateString('zh-CN')} 已采纳` : '无对比基线';
 
   const wCheck = validateWeights(weights);
   const tCheck = validateThresholds(thresholds);
@@ -399,270 +436,325 @@ export function GrowthPage() {
     }
   }
 
+  function fmtWhen(ts: number): string {
+    const d = new Date(ts);
+    const p = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
   if (loading) {
     return (
       <div className="p7-page growth7-page" data-testid="growth-page">
-        <div className="af-head" data-testid="growth-head">
-          <h1>净化生长</h1>
-          <span className="sub">正在读取真实账本…</span>
+        <div>
+          <div className="card"><div className="empty">正在读取真实账本…</div></div>
         </div>
-        <div className="note">加载真实账本中…</div>
       </div>
     );
   }
 
+  if (loadError) {
+    return (
+      <div className="p7-page growth7-page" data-testid="growth-page">
+        <div>
+          <div className="card" data-testid="growth-load-error">
+            <div className="card-hd"><h2>账本读取失败</h2><span className="badge bad">不可用</span></div>
+            <div className="empty">这不是“账本为空”。错误：{loadError}</div>
+            <button className="btn primary sm" data-testid="growth-retry" onClick={() => void reloadAll()}>重试读取</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const rollbackPlan = rollbackRecord?.rollbackPlan;
+  const regressionCounts = real?.regression.counts;
+  const regressionSub = regressionCounts
+    ? `${regressionCounts.total} 条 · 负例 ${regressionCounts.negatives}`
+    : '尚无样本计数';
+  const auditSub = lastAudit ? `最近 ${fmtWhen(lastAudit.at)}` : '账本暂无动作';
+  const pendingText = [
+    pendingRecall ? '召回建议' : '',
+    pendingFeedback ? '反馈策略' : '',
+    pendingSamples ? '判重样本' : '',
+  ].filter(Boolean).join(' · ') || '无';
+
   return (
     <div className="p7-page growth7-page" data-testid="growth-page">
-      <div className="af-head" data-testid="growth-head">
-        <h1>净化生长</h1>
-        <span className="sub">
-          真实账本 · 记忆 {real?.memCount ?? 0} 条 / 审计 {real?.auditCount ?? 0} 条 · 自净化（五维判重 + 短路嫁接）+ 自生长（回归 / 调度 / 进化）
-        </span>
-        <span className="right">
-          <span className="p0-tag info">growth:v1 真实配置</span>
-          <label style={{ fontSize: 11.5 }}>
-            <input type="checkbox" data-testid="dev-mode" checked={devMode} onChange={(e) => setDevMode(e.target.checked)} /> 开发者模式（G7）
-          </label>
-        </span>
-      </div>
-
-      <div className="p0-tabs" role="tablist" data-testid="growth-tabs">
-        {['净化判重', '生长效果', '调度策略'].map((label, i) => (
-          <button
-            key={label} type="button" role="tab" aria-selected={tab === i}
-            className={`p0-tab${tab === i ? ' active' : ''}`}
-            data-testid={`gtab-${i}`} data-tab={i}
-            onClick={() => setTab(i)}
-          >{label}</button>
-        ))}
-      </div>
-
-      {/* ── 摘要读数条（真实账本 / growth:v1，取不到写未采样） ── */}
-      <section className="af-panel" data-testid="growth-summary">
-        <div className="af-ph"><h3>生长摘要</h3><span className="hint">核心账本 + growth:v1 · 非示例数据</span></div>
-        <div className="af-pb">
-          <div className="af-g4">
-            <div className="af-stat">
-              <div className="k">账本记忆 <span>memCount</span></div>
-              <div className="v">{real?.memCount ?? 0}</div>
-              <div className="d mut">判重样本实际取自其中最近 {samples.length} 条</div>
+      <div>
+        <div className="page-head">
+          <div>
+            <h1>净化生长</h1>
+            <div className="page-sub">
+              <span className="dot" style={{ background: empty ? 'var(--dim)' : 'var(--ok)' }} />
+              <span>{empty ? '账本为空' : '账本已连接'}</span>
+              <span className="sep" />
+              <span>记忆 <b>{real?.memCount ?? 0}</b></span>
+              <span className="sep" />
+              <span>审计 <b>{real?.auditCount ?? 0}</b></span>
+              <span className="sep" />
+              <span>净化判重 <b>{dedupStats.short_circuit_hits + dedupStats.merged}</b> 次/24h</span>
             </div>
-            <div className="af-stat" data-testid="growth-stat-hitrate">
-              <div className="k">检索命中率 <span>hit_rate</span></div>
-              <div className={`v${metrics.hit_rate > 0 ? '' : ' sm'}`}>{hitRateText}</div>
-              <div className={metrics.hit_rate > 0 ? 'd' : 'd mut'}>
-                {metrics.hit_rate > 0 ? `召回审计实算 · L6 命中 ${metrics.level_stats_L6}` : '账本暂无召回审计，不写 0 冒充读数'}
+          </div>
+          <div className="ph-actions">
+            <span className="badge plain" data-testid="growth-schedule-summary">调度 {enabledSchedules}/{schedule.length}</span>
+            <button className="btn sm" data-testid="growth-refresh" onClick={() => void reloadAll()}>刷新</button>
+            <label className="devctl">
+              <input type="checkbox" data-testid="dev-mode" checked={devMode} onChange={(e) => setDevMode(e.target.checked)} />
+              <span className="label">开发者模式</span>
+            </label>
+          </div>
+        </div>
+
+        {devMode && (!wCheck.ok || !tCheck.ok) && (
+          <div className="card" data-testid="tune-errors">
+            {!wCheck.ok && <div>R1 五维权重不合法：{wCheck.msg}</div>}
+            {!tCheck.ok && <div>R2 阈值不合法：{tCheck.msg}</div>}
+          </div>
+        )}
+
+        <div className="tabs" role="tablist">
+          {TAB_LABELS.map((label, i) => (
+            <button
+              key={label} role="tab" aria-selected={tab === i}
+              data-testid={`gtab-${i}`} className={`tab${tab === i ? ' active' : ''}`}
+              onClick={() => jumpTo(i, `growth-panel-${i}`)}
+            >
+              {label}
+              {i === 3 && pendingTotal > 0 && <span className="num">{pendingTotal}</span>}
+            </button>
+          ))}
+        </div>
+
+        <div className="panel show" data-testid={`growth-panel-${tab}`}>
+          {tab === 0 && (
+            <>
+              <div className="gains">
+                <div className="gain" data-testid="growth-gain-hit">
+                  <h3>检索命中率</h3>
+                  <div className={`big${metrics.recall_samples > 0 ? '' : ' ink'}`}>{hitRateText}</div>
+                  <div className="desc">命中 {metrics.recall_hits} · 未命中 {Math.max(0, metrics.recall_samples - metrics.recall_hits)}</div>
+                  <div className="src">召回审计 · {metrics.recall_samples} 次</div>
+                </div>
+                <div className="gain" data-testid="growth-gain-dedup">
+                  <h3>净化判重</h3>
+                  <div className="big">{dedupStats.short_circuit_hits + dedupStats.merged}<span className="unit"> 次</span></div>
+                  <div className="desc">拦截 {dedupStats.short_circuit_hits} · 嫁接 {dedupStats.merged}</div>
+                  <div className="src">24h 写入审计</div>
+                </div>
+                <div className="gain" data-testid="growth-gain-delta">
+                  <h3>自生长 F1</h3>
+                  <div className={`big ${deltaMetric === 'none' ? 'ink' : ''}`}>{deltaBig}</div>
+                  <div className="desc">{deltaDesc}</div>
+                  <div className="src">{deltaSrc}</div>
+                </div>
+                <div className="gain" data-testid="growth-gain-pending">
+                  <h3>待处理</h3>
+                  <div className={`big ${pendingTotal > 0 ? 'warn' : ''}`}>{pendingTotal}<span className="unit"> 项</span></div>
+                  <div className="desc">{pendingText}</div>
+                  <div className="src">需要人工确认</div>
+                </div>
               </div>
-            </div>
-            <div className="af-stat">
-              <div className="k">最近回归 <span>dedup_regression</span></div>
-              <div className="v sm">{regressionText}</div>
-              <div className={regressionKind === 'adopted' ? 'd' : 'd mut'}>
-                {real?.regression.ts ? `真实审计时间 ${new Date(real.regression.ts).toLocaleString('zh-CN', { hour12: false })}` : '尚无回归审计记录'}
+
+              <div className="dash-grid">
+                <div className="card" data-testid="growth-run-status">
+                  <div className="card-hd"><h2>运行状态</h2><span className="badge plain">实时</span><span className="right">账本派生</span></div>
+                  <div className="status">
+                    <span className="nm">判重样本</span><span className="vv">{samples.length} / 4</span>
+                    <span className="sub">最近真实记忆</span>
+                    <span className="act"><span className={`badge ${samples.length > 0 ? 'ok' : 'plain'}`}>{samples.length > 0 ? '可判重' : '未采样'}</span></span>
+                  </div>
+                  <div className="status">
+                    <span className="nm">最近回归</span><span className="vv">{regressionText}</span>
+                    <span className="sub">{regressionSub}</span>
+                    <span className="act"><span className="badge plain">{lastRegression ? fmtWhen(lastRegression.ts) : '无记录'}</span></span>
+                  </div>
+                  <div className="status">
+                    <span className="nm">进化模式</span><span className="vv">{modeText}</span>
+                    <span className="sub">建议不自动落地；自动需过门槛</span>
+                    <span className="act"><span className={`badge ${evolution.mode === 'auto' ? 'warn' : 'plain'}`}>{evolution.mode === 'suggest' ? '默认' : evolution.mode === 'off' ? '停用' : '自动'}</span></span>
+                  </div>
+                  <div className="status">
+                    <span className="nm">调度</span><span className="vv">{enabledSchedules} / {schedule.length}</span>
+                    <span className="sub">每日 02:00 衰减保留</span>
+                    <span className="act"><span className={`badge ${sCheck.ok ? 'ok' : 'bad'}`}>{sCheck.ok ? '正常' : '待修正'}</span></span>
+                  </div>
+                  <div className="status">
+                    <span className="nm">回诊计划</span><span className="vv">{rollbackPlan ? fmtWhen(rollbackPlan.due_at) : '未安排'}</span>
+                    <span className="sub">{rollbackPlan ? `最少 ${rollbackPlan.min_samples} 条样本` : '采纳后生成'}</span>
+                    <span className="act"><span className="badge plain">{rollbackPlan ? '待到期' : '无计划'}</span></span>
+                  </div>
+                  <div className="status">
+                    <span className="nm">成长审计</span><span className="vv">{audit.length}</span>
+                    <span className="sub">{auditSub}</span>
+                    <span className="act"><span className="badge plain">{audit.length > 0 ? '可回查' : '无记录'}</span></span>
+                  </div>
+                </div>
+
+                <div className="card" data-testid="growth-next-steps">
+                  <div className="card-hd"><h2>下一步</h2><span className="count">{pendingTotal}</span><span className="right">按影响排序</span></div>
+                  {pendingTotal === 0 ? (
+                    <div className="empty">暂无待处理项。</div>
+                  ) : (
+                    <>
+                      {pendingRecall > 0 && (
+                        <div className="todo">
+                          <span className="t">采纳召回权重建议</span>
+                          <span className="m">当前命中率 {hitRateText} · 建议未落地</span>
+                          <span className="r"><button className="btn sm" data-testid="todo-recall" onClick={() => jumpTo(2, 'recall-weight-card')}>去处理</button></span>
+                        </div>
+                      )}
+                      {pendingFeedback > 0 && (
+                        <div className="todo">
+                          <span className="t">启用反馈回灌策略</span>
+                          <span className="m">默认关闭，拒绝暂不降档</span>
+                          <span className="r"><button className="btn sm" data-testid="todo-feedback" onClick={() => jumpTo(2, 'feedback-loop-card')}>去处理</button></span>
+                        </div>
+                      )}
+                      {pendingSamples > 0 && (
+                        <div className="todo">
+                          <span className="t">继续积累判重样本</span>
+                          <span className="m">还差 {sampleNeed} 条达最小样本</span>
+                          <span className="r"><button className="btn sm" data-testid="todo-samples" onClick={() => jumpTo(3, 'regression-table')}>查看回归</button></span>
+                        </div>
+                      )}
+                    </>
+                  )}
+                  <div className="badges">
+                    <button className="btn sm" data-testid="growth-jump-dedup" onClick={() => jumpTo(1, 'dedup-card')}>净化判重</button>
+                    <button className="btn sm" data-testid="growth-jump-effect" onClick={() => jumpTo(2, 'growth-cards')}>生长效果</button>
+                    <button className="btn sm" data-testid="growth-jump-schedule" onClick={() => jumpTo(4, 'schedule-timeline')}>调度策略</button>
+                  </div>
+                </div>
               </div>
-            </div>
-            <div className="af-stat">
-              <div className="k">growth 审计 <span>growth_op</span></div>
-              <div className="v">{audit.length}</div>
-              <div className="d mut">
-                {lastAudit ? `最近 ${lastAudit.event} · ${new Date(lastAudit.at).toLocaleTimeString('zh-CN', { hour12: false })}` : '本页尚无 growth_op 记录'}
+
+              <div className="card" data-testid="growth-recent-actions">
+                <div className="card-hd"><h2>最近动作</h2><span className="count">{activity.length}</span><span className="right">真实审计</span></div>
+                {activity.length === 0 ? (
+                  <div className="empty">账本暂无动作。</div>
+                ) : (
+                  <table className="ltable">
+                    <thead><tr><th>时间</th><th>动作</th><th>审结</th><th>目标</th></tr></thead>
+                    <tbody>
+                      {activity.slice(0, 5).map((r) => (
+                        <tr key={r.id}>
+                          <td>{fmtWhen(r.ts)}</td><td className="name">{r.title}</td>
+                          <td>{r.result}</td><td className="mono">{r.target}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
               </div>
-            </div>
-          </div>
-          <p className="af-note">
-            数据来源：内核账本（桌面 = 主进程 FileStorage 持久库，浏览器 = 进程内账本）+ growth:v1 配置。
-            空账本时读数为真实 0；无审计支撑的指标写「未采样」，页面不生成演示数据。
-          </p>
-        </div>
-      </section>
+            </>
+          )}
 
-      {/* ── 场景分组：2×2 等宽等高，回答/来源压成一行，读数与动作优先 ── */}
-      <div className="af-g2" data-testid="growth-groups">
-        <section className="af-panel" data-testid="growth-group-dedup">
-          <div className="af-ph"><h3>重复内容清理</h3><span className="hint">写入时自动判断</span></div>
-          <div className="af-pb">
-            <p className="af-q">新记忆写进来时，系统自动判断它和旧的是不是重复，重复就合并，不重复才新建。</p>
-            <div className="af-mini">
-              <span>判重样本 <b>{samples.length}</b> 条</span>
-              <span>近 24 小时合并 <b>{dedupStats.merged}</b> 条</span>
-              <span>直接复用旧的 <b>{dedupStats.short_circuit_hits}</b> 次</span>
-              <span>平均耗时 <b>{dedupCostText}</b></span>
-            </div>
-            <div className="af-actions">
-              <button type="button" className="btn" data-testid="growth-jump-dedup" onClick={() => jumpTo(0, 'dedup-card')}>看它是怎么判断的</button>
-              <button type="button" className="btn" data-testid="growth-group-resample" onClick={() => handleResample()}>换一条样本看看</button>
-            </div>
-          </div>
-        </section>
-
-        <section className="af-panel" data-testid="growth-group-metrics">
-          <div className="af-ph"><h3>记忆质量</h3><span className="hint">来自真实召回</span></div>
-          <div className="af-pb">
-            <p className="af-q">看看记忆到底有没有变好用：召回准不准、哪些被你确认有用、哪些被判没用。</p>
-            <div className="af-mini">
-              <span>命中率 <b>{hitRateText}</b></span>
-              <span>你说有用 <b>{metrics.confirmed}</b> 次</span>
-              <span>你说没用 <b>{metrics.rejected}</b> 次</span>
-              <span>回归状态 <b>{regressionText}</b></span>
-            </div>
-            <div className="af-actions">
-              <button type="button" className="btn primary" data-testid="growth-group-regress" onClick={() => void handleManualTrigger()}>现在测一轮</button>
-              <button type="button" className="btn" data-testid="growth-jump-metrics" onClick={() => jumpTo(1, 'growth-cards')}>看详细指标</button>
-            </div>
-          </div>
-        </section>
-
-        <section className="af-panel" data-testid="growth-group-params">
-          <div className="af-ph"><h3>当前设置</h3><span className="hint">改动立即生效</span></div>
-          <div className="af-pb">
-            <p className="af-q">现在用的是哪套参数——权重、触发门槛、自动任务、进化方式都在这里，可以自己调。</p>
-            <div className="af-mini">
-              <span>权重合计 <b>{wCheck.sum.toFixed(3)}</b> {wCheck.ok ? '' : <b className="bad">不合理</b>}</span>
-              <span>自动任务开启 <b>{enabledSchedules}</b> / {schedule.length}</span>
-              <span>进化模式 <b>{evolution.mode}</b></span>
-              <span>门槛 原文 <b>{thresholds.L1.toFixed(2)}</b> · 索引 <b>{thresholds.L6.toFixed(2)}</b></span>
-            </div>
-            <div className="af-actions">
-              <button
-                type="button" className="btn" data-testid="growth-jump-tune"
-                onClick={() => { setDevMode(true); jumpTo(0, 'dev-tune-panel'); }}
-              >调整参数</button>
-              <button type="button" className="btn" data-testid="growth-jump-schedule" onClick={() => jumpTo(2, 'schedule-timeline')}>管理自动任务</button>
-            </div>
-          </div>
-        </section>
-
-        <section className="af-panel" data-testid="growth-group-audit">
-          <div className="af-ph"><h3>操作记录</h3><span className="hint">只读</span></div>
-          <div className="af-pb">
-            <p className="af-q">每一次自动整理或调整都记了账——谁、什么时候、做了什么，都能查到。</p>
-            <div className="af-mini">
-              <span>记录 <b>{audit.length}</b> 条</span>
-              <span>最近动作 <b>{lastAudit ? lastAudit.event : '暂无'}</b></span>
-              <span>最近时间 <b>{lastAudit ? new Date(lastAudit.at).toLocaleString('zh-CN', { hour12: false }) : '无记录'}</b></span>
-            </div>
-            <div className="af-actions">
-              <a className="btn" data-testid="growth-jump-audit" href="../audit.html">打开操作记录</a>
-              <button type="button" className="btn" data-testid="growth-reload" onClick={() => void reloadAll()}>刷新真实数据</button>
-            </div>
-          </div>
-        </section>
-      </div>
-
-      {(devMode && (!wCheck.ok || !tCheck.ok)) && (
-        <div className="p0-banner err" data-testid="tune-errors">
-          ⚠ {wCheck.ok ? tCheck.msg : wCheck.msg}
-        </div>
-      )}
-
-
-      {tab === 0 && (
-      <div className="p0-sec" data-testid="growth-sec-dedup">
-        <div className="p0-sec-hd">
-          <h3>净化判重</h3>
-          <span className="p0-tag">五维判重 · 多层短路</span>
-        </div>
-        <div className="gt-grid">
-          <div className="gt-cell"><DedupCard sample={sample} weights={weights} thresholds={thresholds} onResample={handleResample} /></div>
-          <div className="gt-cell"><ShortCircuitFlow steps={steps} stats={dedupStats} /></div>
-          <div className="gt-cell gt-span2">
-            <DevTunePanel
-              devMode={devMode} weights={weights} thresholds={thresholds}
-              onWeights={patchWeights} onThresholds={patchThresholds} onSave={handleSaveConfig}
-            />
-          </div>
-          {/* 2026-11-22 用户要求：「红线自检」卡从独立页签移入判重与嫁接页签 */}
-          <div className="gt-cell gt-span2">
-            <div className="card" data-testid="growth-sec-check">
-              <b>红线自检</b>
-              <div className="note" data-testid="redline-status">
-                R1 权重和={wCheck.sum.toFixed(3)} {wCheck.ok ? '✓' : '✗'} · 阈值单调 {tCheck.ok ? '✓' : '✗'} ·
-                R2 优化全记真实审计 ✓ · R3 Δ 取自真实反馈 ✓ · R5 调度 {sCheck.ok ? '合法 ✓' : sCheck.msg}
+          {tab === 1 && (
+            <>
+              <div className="card" data-testid="growth-24h">
+                <div className="card-hd">
+                  <h2>24h 净化判重</h2><span className="badge plain">真实审计</span>
+                  <span className="right"><button className="btn sm" data-testid="growth-refresh-dedup" onClick={() => void reloadAll()}>刷新</button></span>
+                </div>
+                <div className="strip">
+                  <div className="s"><label>拦截</label><b>{dedupStats.short_circuit_hits}<em>次</em></b><small>写入审计</small></div>
+                  <div className="s"><label>嫁接</label><b>{dedupStats.merged}<em>次</em></b><small>嫁接审计</small></div>
+                  <div className="s"><label>平均查重</label><b>{dedupCostText}</b><small>{dedupStats.avg_cost_samples > 0 ? `${dedupStats.avg_cost_samples} 条采样` : '账本未采样'}</small></div>
+                  <div className="s"><label>判重样本</label><b>{sampleTotal === null ? '未记录' : sampleTotal}</b><small>{sampleTotal === null ? '无回归计数' : '最近回归窗口'}</small></div>
+                </div>
               </div>
-            </div>
-          </div>
-        </div>
-      </div>
-      )}
+              <div className="cols-main wide">
+                <DedupCard sample={sample} weights={weights} thresholds={thresholds} onResample={handleResample} />
+                <ShortCircuitFlow steps={steps} stats={dedupStats} />
+              </div>
+              <div className="cols-main wide">
+                <ThresholdCard thresholds={thresholds} />
+                <RedlineCard weights={weights} thresholds={thresholds} thresholdOk={tCheck.ok} scheduleOk={sCheck.ok} audit={audit} />
+              </div>
+              <DevTunePanel devMode={devMode} weights={weights} thresholds={thresholds} onWeights={patchWeights} onThresholds={patchThresholds} onSave={handleSaveConfig} />
+            </>
+          )}
 
-      {tab === 1 && (
-      <div className="p0-sec" data-testid="growth-sec-regression">
-        <div className="p0-sec-hd">
-          <h3>生长效果</h3>
-          <span className="p0-tag">指标 · Δ · 回归</span>
-        </div>
-        <div className="gt-grid">
-          <div className="gt-cell"><GrowthCards m={metrics} empty={empty} /></div>
-          <div className="gt-cell"><OptimizationList opts={opts} /></div>
-          <div className="gt-cell"><AgentUsageCard usage={agentUsage} /></div>
-          <div className="gt-cell">
-            <RecallWeightCard
-              current={recallWeights}
-              suggestion={real?.recallSuggestion ?? null}
-              onApply={handleApplyRecallWeights}
-            />
-          </div>
-          <div className="gt-cell">
-            <FeedbackLoopCard
-              policy={feedbackPolicy}
-              signal={real?.feedbackSignal ?? null}
-              onSave={handleSaveFeedbackPolicy}
-            />
-          </div>
-          <div className="gt-cell"><EvolutionEffectCard records={real?.regressionRecords ?? []} /></div>
-          <div className="gt-cell gt-span2"><RegressionTable records={real?.regressionRecords ?? []} /></div>
-          <div className="gt-cell gt-span2">
-            <EvolutionTimelineCard
-              entries={real?.evolutionTimeline ?? []}
-              current={recallWeights}
-              onRun={handleRunEvolution}
-              running={evoRunning}
-              lastRun={evoReceipt ?? undefined}
-            />
-          </div>
-          <div className="gt-cell gt-span2">
-            <DeltaPanel
-              series={series} delta={delta} deltaMetric={deltaMetric} currentHitRate={metrics.hit_rate}
-              audit={audit} onManualTrigger={handleManualTrigger}
-              regression={real?.regression ?? { kind: 'never_run', ts: null }}
-              receipt={receipt}
-            />
-          </div>
-        </div>
-      </div>
-      )}
+          {tab === 2 && (
+            <>
+              <EvolutionEffectCard
+                records={regressionRecords}
+                minTotal={evolution.min_samples.dedup_total}
+                minNeg={evolution.min_samples.dedup_negatives}
+              />
+              <GrowthCards m={metrics} empty={empty} />
+              <div className="cols-main">
+                <DeltaPanel
+                  series={series} delta={delta} deltaMetric={deltaMetric}
+                  currentHitRate={metrics.recall_samples > 0 ? metrics.hit_rate : undefined}
+                  audit={audit} onManualTrigger={handleManualTrigger} regression={real?.regression ?? { kind: 'never_run', ts: null }}
+                  receipt={receipt}
+                />
+                <OptimizationList opts={opts} />
+              </div>
+              <div className="cols-main">
+                <RecallWeightCard current={recallWeights} suggestion={real?.recallSuggestion ?? null} onApply={handleApplyRecallWeights} />
+                <FeedbackLoopCard policy={feedbackPolicy} signal={real?.feedbackSignal ?? null} onSave={handleSaveFeedbackPolicy} />
+              </div>
+            </>
+          )}
 
-      {tab === 2 && (
-      <div className="p0-sec" data-testid="growth-sec-schedule">
-        <div className="p0-sec-hd">
-          <h3>调度策略</h3>
-          <span className="p0-tag">周期任务</span>
-        </div>
-        <div className="gt-grid">
-          <div className="gt-cell"><ScheduleTimeline schedule={schedule} onToggle={handleToggle} hostKind={hostCapability()} /></div>
-          <div className="gt-cell">
-            <EvolutionSettingsCard
-              evolution={evolution}
-              scheduleExprs={scheduleExprs}
-              audit={real?.sampleAudits ?? []}
-              onSave={handleSaveEvolution}
-            />
-          </div>
-        </div>
-      </div>
-      )}
+          {tab === 3 && (
+            <>
+              <div className="cols-main">
+                <EvolutionTimelineCard
+                  entries={real?.evolutionTimeline ?? []}
+                  current={recallWeights}
+                  onRun={() => void handleRunEvolution()}
+                  running={evoRunning}
+                  lastRun={evoReceipt ?? undefined}
+                />
+                <div className="col">
+                  <RollbackPlanCard records={regressionRecords} currentHitRate={metrics.hit_rate} />
+                  <RunConstraintsCard evolution={evolution} />
+                </div>
+              </div>
+              <RegressionTable records={regressionRecords} />
+            </>
+          )}
 
-      {toast}
+          {tab === 4 && (
+            <>
+              <ScheduleTimeline schedule={schedule} onToggle={handleToggle} hostKind={hostCapability()} />
+              <div className="cols-main">
+                <EvolutionSettingsCard
+                  evolution={evolution}
+                  scheduleExprs={scheduleExprs}
+                  audit={real?.sampleAudits ?? []}
+                  onSave={handleSaveEvolution}
+                />
+                <RunConstraintsCard evolution={evolution} />
+              </div>
+            </>
+          )}
+
+          {tab === 5 && (
+            <>
+              <AgentUsageCard usage={agentUsage} />
+              <GrowthAuditTable rows={activity} />
+              <RedlineCard weights={weights} thresholds={thresholds} thresholdOk={tCheck.ok} scheduleOk={sCheck.ok} audit={audit} />
+            </>
+          )}
+        </div>
+
+        {toast}
+      </div>
     </div>
   );
 }
 
 /** 从真实 weight_tuned 审计的 payload 提取调权重前命中率（R3 真实差值来源） */
-function extractDeltaBefore(entry: GrowthAuditEntry): number {
+function extractDeltaBefore(entry: GrowthAuditEntry): number | null {
   try {
-    const p = JSON.parse(entry.payload) as { delta_before?: number };
-    return p.delta_before ?? 0;
+    const p = JSON.parse(entry.payload) as { delta_before?: unknown };
+    return typeof p.delta_before === 'number' && Number.isFinite(p.delta_before)
+      ? p.delta_before
+      : null;
   } catch {
-    return 0;
+    return null;
   }
 }

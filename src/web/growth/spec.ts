@@ -23,9 +23,9 @@ export const DIM_LABELS: Record<DimKey, string> = {
 export const LAYERS = ['L1', 'L2', 'L3', 'L4', 'L5', 'L6'] as const;
 
 export const OPT_CONDITIONS = {
-  lower_threshold: 'hit_rate < 0.3',
-  refine_keyword: 'L6 命中率 < 0.5',
-  accelerate_decay: 'low_quality_ratio > 0.4',
+  lower_threshold: '命中率 < 30%',
+  refine_keyword: 'L6 命中率 < 50%',
+  accelerate_decay: '低质占比 > 40%',
   pre_index: '高频查询 Top20',
   regress_weights: '每周日 03:00',
 } as const;

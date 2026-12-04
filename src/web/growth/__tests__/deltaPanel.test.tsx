@@ -19,7 +19,7 @@ describe('DeltaPanel 方向感知（M0-3）', () => {
     expect(v.textContent).toContain('-0.031');
     expect(v.getAttribute('data-dir')).toBe('bad');
     expect(v.style.color).toContain('var(--danger');
-    expect(screen.getByTestId('delta-verdict')).toHaveTextContent('本次自生长使效果变差');
+    expect(screen.getByTestId('delta-verdict')).toHaveTextContent('变差');
   });
 
   it('正 Δ：显示正号 + data-dir=good + ok 色 + 文字「改善了效果」', () => {
@@ -28,21 +28,21 @@ describe('DeltaPanel 方向感知（M0-3）', () => {
     expect(v.textContent).toContain('+0.036');
     expect(v.getAttribute('data-dir')).toBe('good');
     expect(v.style.color).toContain('var(--ok');
-    expect(screen.getByTestId('delta-verdict')).toHaveTextContent('本次自生长改善了效果');
+    expect(screen.getByTestId('delta-verdict')).toHaveTextContent('改善');
   });
 
   it('持平 Δ：data-dir=flat + 文字「持平」', () => {
     render(<DeltaPanel {...baseProps} delta={0} deltaMetric="hitrate_delta" />);
     const v = screen.getByTestId('delta-value');
     expect(v.getAttribute('data-dir')).toBe('flat');
-    expect(screen.getByTestId('delta-verdict')).toHaveTextContent('本次前后效果持平');
+    expect(screen.getByTestId('delta-verdict')).toHaveTextContent('持平');
   });
 
   it('口径分离：f1_gain 与 hitrate_delta 副标题不同', () => {
     const { rerender } = render(<DeltaPanel {...baseProps} delta={0.02} deltaMetric="f1_gain" />);
     expect(screen.getByText(/测试集 F1 提升/)).toBeInTheDocument();
     rerender(<DeltaPanel {...baseProps} delta={0.02} deltaMetric="hitrate_delta" />);
-    expect(screen.getByText(/调权重前后命中率差/)).toBeInTheDocument();
+    expect(screen.getByText(/调参前后命中率差/)).toBeInTheDocument();
   });
 });
 
@@ -62,15 +62,15 @@ describe('DeltaPanel 无基线（假改善修复）', () => {
     expect(v.getAttribute('data-dir')).toBe('none');
     expect(v.style.color).toContain('var(--muted');
     const verdict = screen.getByTestId('delta-verdict');
-    expect(verdict).toHaveTextContent('无对比基线');
-    expect(verdict).not.toHaveTextContent('改善了效果');
-    expect(screen.getByText(/当前命中率 94\.2% 是现状，不是改善量/)).toBeInTheDocument();
+    expect(verdict).toHaveTextContent('无基线');
+    expect(verdict).not.toHaveTextContent('改善');
+    expect(screen.getByText(/当前命中率 94\.2%/)).toBeInTheDocument();
   });
 
   it('无基线且拿不到命中率 → 只说明「还没有可比的基线」，仍然不编数字', () => {
     render(<DeltaPanel {...baseProps} delta={0} deltaMetric="none" />);
     expect(screen.getByTestId('delta-value').textContent).toBe('Δ 无基线');
-    expect(screen.getByText(/还没有可比的基线/)).toBeInTheDocument();
+    expect(screen.getByTestId('delta-verdict')).toHaveTextContent('无基线');
   });
 });
 

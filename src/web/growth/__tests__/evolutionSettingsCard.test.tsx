@@ -8,24 +8,16 @@ import {
 } from '../../../shared/growthConfig.ts';
 import type { AuditRecord } from '../../../core/memagent/types.ts';
 
-const DAY = 86400000;
 const now = Date.now();
 
-function rec(ts: number, negatives: number): AuditRecord {
+function rec(ts: number, negatives: number, total = 1): AuditRecord {
   return {
     request_id: 'r', action: 'weight_regression', form: 'web', project_id: 'P1',
     ts,
-    detail: { kind: 'dedup_regression', status: 'not_adopted', counts: { total: 1, positives: 0, negatives, window_days: 30 } },
+    detail: { kind: 'dedup_regression', status: 'not_adopted', counts: { total, positives: Math.max(0, total - negatives), negatives, window_days: 30 } },
   } as unknown as AuditRecord;
 }
 
-function manyRecs(n: number, perNeg: number, spanDays: number): AuditRecord[] {
-  const out: AuditRecord[] = [];
-  for (let i = 0; i < n; i++) {
-    out.push(rec(now - Math.floor((spanDays * DAY) * (i / Math.max(1, n - 1))), perNeg));
-  }
-  return out;
-}
 
 describe('EvolutionSettingsCard（M0-5）', () => {
   it('默认渲染：mode=suggest + 4 个频率输入 + 可行性文案', () => {
@@ -76,7 +68,7 @@ describe('EvolutionSettingsCard（M0-5）', () => {
       <EvolutionSettingsCard
         evolution={DEFAULT_EVOLUTION}
         scheduleExprs={DEFAULT_SCHEDULE_EXPRS}
-        audit={manyRecs(45, 1, 20)}
+        audit={[rec(now, 20, 45)]}
         onSave={() => {}}
       />,
     );
@@ -88,13 +80,14 @@ describe('EvolutionSettingsCard（M0-5）', () => {
       <EvolutionSettingsCard
         evolution={DEFAULT_EVOLUTION}
         scheduleExprs={DEFAULT_SCHEDULE_EXPRS}
-        audit={manyRecs(5, 2, 10)}
+        audit={[rec(now, 2, 5)]}
         onSave={() => {}}
       />,
     );
     const f = screen.getByTestId('feasibility').textContent ?? '';
     expect(f).toContain('距最小样本还差');
-    expect(f).toMatch(/预计还需约 \d+ 天/);
+    expect(f).toContain('还差 35 条');
+    expect(f).not.toContain('预计');
   });
 
   it('保存：expr 合法时点击 → 调用 onSave 并带 evolution/schedule_exprs', () => {

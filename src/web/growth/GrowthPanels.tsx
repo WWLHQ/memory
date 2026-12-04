@@ -5,38 +5,48 @@ import type {
   RegressionRecord, ScheduleItem, ScheduleRunInfo, RecallSuggestionView, FeedbackSignalView,
   RecallWeights, FeedbackPolicy, DimKey, Layer,
 } from './types.ts';
-import { GC_CONCURRENCY_NOTE, type AgentUsageSummary } from '../../core/memagent/agentUsage.ts';
+import type { AgentUsageSummary } from '../../core/memagent/agentUsage.ts';
 import { RECALL_KEYS } from '../../shared/growthConfig.ts';
 import { RECALL_KEY_LABEL, fmtRecallWeights } from './recallLabels.ts';
 
 export function GrowthCards({ m, empty }: { m: GrowthMetrics; empty?: boolean }) {
   const items: Array<[string, string, string, string]> = [
-    ['hit_rate', '检索命中率', m.hit_rate ? m.hit_rate.toFixed(2) : '未取数', 'm-hit-rate'],
-    ['confirmed', '确认数（+0.1）', String(m.confirmed), 'm-confirmed'],
-    ['rejected', '拒绝数（−0.05）', String(m.rejected), 'm-rejected'],
-    ['low_quality', '低质占比（cold/dormant/archived）', m.low_quality_ratio.toFixed(2), 'm-lowq'],
-    ['level_L6', 'L6 层命中', m.level_stats_L6.toFixed(2), 'm-l6'],
-    ['latency', '检索耗时', m.latency_samples > 0 ? `${Math.round(m.latency_ms)}ms` : '未取数', 'm-latency'],
+    ['hit_rate', '检索命中率', m.recall_samples > 0 ? `${(m.hit_rate * 100).toFixed(1)}%` : '未采样', 'm-hit-rate'],
+    ['confirmed', '确认数', String(m.confirmed), 'm-confirmed'],
+    ['rejected', '拒绝数', String(m.rejected), 'm-rejected'],
+    ['low_quality', '低质占比', empty ? '未记录' : `${(m.low_quality_ratio * 100).toFixed(0)}%`, 'm-lowq'],
+    ['level_L6', 'L6 命中', empty ? '未记录' : `${(m.level_stats_L6 * 100).toFixed(0)}%`, 'm-l6'],
+    ['latency', '检索耗时', m.latency_samples > 0 ? `${Math.round(m.latency_ms)}ms` : '未采样', 'm-latency'],
   ];
   return (
     <div className="card" data-testid="growth-cards">
-      <b>反馈指标（7.1，只读 · 真实账本实算）</b>
-      <div className="note">
-        全部数字来自真实记忆账本：命中率 = recall/cold_recall 命中数 ÷ (命中+违约)；低质/L6 占比 = 记忆表真实衰减分层与层分布；
-        确认/拒绝 = 真实用户反馈审计条数；检索耗时 = 真实 recall 审计 <code>detail.latency_ms</code> 的平均值（阶段5-F 接真），
-        无样本时显示「—」而非 0ms。{empty ? '当前账本为空，无真实数据。' : ''}
+      <div className="card-hd">
+        <h2>反馈指标</h2><span className="badge plain">真实账本</span>
+        <span className="right">只读</span>
       </div>
-      <div className="row" style={{ gap: 16, marginTop: 8, flexWrap: 'wrap' }}>
+      <div className="metrics">
         {items.map(([key, label, val, tid]) => (
-          <span key={key} className="panel" style={{ padding: '8px 12px', minWidth: 120 }} data-testid={tid}>
-            <div className="dim" style={{ fontSize: 11 }}>{label}</div>
-            <div style={{ fontSize: 18, fontWeight: 700 }}>{val}</div>
-          </span>
+          <div className="metric" key={key} data-testid={tid}>
+            <label>{label}</label><b>{val}</b>
+            <small>{key === 'hit_rate' ? `${m.recall_hits} / ${m.recall_samples || 0} 次召回` : '账本实算'}</small>
+          </div>
         ))}
       </div>
     </div>
   );
 }
+
+const OPT_ACTION_TEXT: Record<string, string> = {
+  'adjust_threshold(lower)': '下调判重阈值',
+  refine_keyword_extraction: '优化关键词提取',
+  accelerate_decay: '加速低质记忆衰减',
+  build_pre_index: '建高频查询预索引',
+  regress_mode_weights: '回归判重权重',
+};
+const OPT_AUDIT_TEXT: Record<string, string> = {
+  '阈值变更': '阈值变更', keyword_refined: '关键词规则更新', '衰减变更': '衰减参数更新',
+  '索引构建': '索引构建', weight_tuned: '权重回归',
+};
 
 const STATE_BADGE: Record<OptimizationItem['state'], { text: string; color: string }> = {
   triggered: { text: '已触发', color: 'var(--danger,#ff5d5d)' },
@@ -47,28 +57,21 @@ const STATE_BADGE: Record<OptimizationItem['state'], { text: string; color: stri
 export function OptimizationList({ opts }: { opts: OptimizationItem[] }) {
   return (
     <div className="card" data-testid="opt-list">
-      <b>五项自动优化（7.2）</b>
-      <div className="note">各带触发条件 + 状态徽标；全部写审计（R2/G6），⑤ 权重回归记 weight_tuned。</div>
-      <table className="ltable" data-testid="opt-rows">
-        <thead>
-          <tr>
-            <th style={{ textAlign: 'left' }}>项</th>
-            <th style={{ textAlign: 'left' }}>触发条件</th>
-            <th style={{ textAlign: 'left' }}>动作</th>
-            <th>审计</th>
-            <th>状态</th>
-          </tr>
-        </thead>
+      <div className="card-hd">
+        <h2>自动优化</h2><span className="badge plain">5 项</span>
+        <span className="right">全部写审计</span>
+      </div>
+      <table className="ltable opt-table" data-testid="opt-rows">
+        <colgroup><col style={{ width: '50%' }} /><col style={{ width: '35%' }} /><col style={{ width: '15%' }} /></colgroup>
+        <thead><tr><th>优化项</th><th>动作 / 审计</th><th>状态</th></tr></thead>
         <tbody>
           {opts.map((o) => (
             <tr key={o.key} data-testid={`opt-${o.key}`}>
-              <td style={{ textAlign: 'left' }}>{o.title}</td>
-              <td style={{ textAlign: 'left' }}>{o.condition}</td>
-              <td style={{ textAlign: 'left' }}><code>{o.action}</code></td>
-              <td style={{ textAlign: 'center' }}>{o.auditName}</td>
+              <td className="name"><b>{o.title}</b><div className="foot">{o.condition}</div></td>
+              <td><b>{OPT_ACTION_TEXT[o.action] ?? '动作名未记录'}</b><div className="foot">审计：{OPT_AUDIT_TEXT[o.auditName] ?? '名称未映射'}</div></td>
               <td style={{ textAlign: 'center' }}>
                 <span
-                  data-testid={`opt-state-${o.key}`}
+                  data-testid={`opt-state-${o.key}`} className="state"
                   style={{ color: STATE_BADGE[o.state].color, fontWeight: 700 }}
                 >
                   {STATE_BADGE[o.state].text}
@@ -121,14 +124,13 @@ function signed(v: number, digits = 3): string {
 export function RegressionTable({ records }: { records: RegressionRecord[] }) {
   return (
     <div className="card" data-testid="regression-table">
-      <b>回归评估（7.3 · 真实账本逐条）</b>
-      <div className="note">
-        每行对应一条真实回归审计（insufficient_samples / weight_regression / weight_tuned）。
-        仅「已采纳」会把新权重/阈值写入 growth:v1；其余一律未改动配置。
+      <div className="card-hd">
+        <h2>回归评估</h2><span className="badge plain">逐条账本</span>
+        <span className="right">仅采纳才改配置</span>
       </div>
       {records.length === 0 ? (
         <div className="p0-empty dashed" data-testid="regression-empty">
-          账本暂无回归记录 —— 未到运行时间（每周日 03:00），可在下方「手动触发」跑一次真实回归。
+          账本暂无回归记录。周日 03:00 自动跑一轮，也可手动触发。
         </div>
       ) : (
         <table className="ltable" data-testid="regression-rows">
@@ -165,7 +167,7 @@ export function RegressionTable({ records }: { records: RegressionRecord[] }) {
                   <td>{precDelta === null ? '未取数' : signed(precDelta)}</td>
                   <td>{conclusion}</td>
                   <td>
-                    <span className={`p0-tag ${verdict.cls}${verdict.cls ? '' : ''}`} data-testid={`regression-verdict-${r.requestId}`}>
+                    <span className={`badge ${verdict.cls || 'plain'}`} data-testid={`regression-verdict-${r.requestId}`}>
                       {verdict.text}
                     </span>
                   </td>
@@ -261,7 +263,7 @@ function suggestionText(v: SuggestionAuditView, event: string): string {
  * 账本事件名 → 人话（2026-11-14 用户硬性要求：整页人话，不出现英文事件名/原始 JSON）。
  * 词表没有的事件如实写「未登记的审计事件」，绝不把原名当正文糊上去。
  */
-const GROWTH_EVENT_LABEL: Record<string, string> = {
+export const GROWTH_EVENT_LABEL: Record<string, string> = {
   recall_weight_suggested: '召回权重建议',
   recall_weight_no_suggestion: '召回权重无需调整',
   recall_weight_applied: '召回权重已采纳',
@@ -305,16 +307,13 @@ export function DeltaPanel({
   const deltaDir: DeltaDir = noBaseline ? 'none' : dirOf(delta);
   const metricLabel = noBaseline
     ? (typeof currentHitRate === 'number' && Number.isFinite(currentHitRate)
-      ? `当前命中率 ${(currentHitRate * 100).toFixed(1)}% 是现状，不是改善量`
-      : '还没有可比的基线，不显示改善量')
-    : deltaMetric === 'f1_gain'
-      ? '测试集 F1 提升（判重回归采纳，同一确定性划分 + 同一 30 天窗）'
-      : '调权重前后命中率差（手动 / 历史优化）';
-  const verdictLabel = noBaseline
-    ? '无对比基线：还没有过一次真实调参（weight_tuned），谈不上改善'
-    : deltaDir === 'good' ? '本次自生长改善了效果'
-      : deltaDir === 'bad' ? '本次自生长使效果变差'
-        : '本次前后效果持平';
+      ? `当前命中率 ${(currentHitRate * 100).toFixed(1)}%`
+      : '')
+    : deltaMetric === 'f1_gain' ? '测试集 F1 提升' : '调参前后命中率差';
+  const verdictLabel = noBaseline ? '无基线'
+    : deltaDir === 'good' ? '改善'
+      : deltaDir === 'bad' ? '变差'
+        : '持平';
   // 无基线 → 不印数字（印任何数字都会被读成"改善量"）
   const deltaText = noBaseline
     ? 'Δ 无基线'
@@ -325,28 +324,27 @@ export function DeltaPanel({
   const pts = series.map((p, i) => `${PAD + i * step},${H - PAD - (p.delta / max) * (H - PAD * 1.6)}`);
   return (
     <div className="card" data-testid="delta-panel">
-      <b>自生长收益（7.2 · 联动效果看板 KPI9 · 真实账本）</b>
-      <div className="note">
-        Δ 取自真实 7 日反馈（7.1）；weight_tuned 触发点 = 每周日 03:00（13.3）。
-        曲线数据 = 真实 weight_tuned 审计事件（回归采纳 + 历史 growth_op）按日聚合，无记录则显示空态（不伪造数值）。
+      <div className="card-hd">
+        <h2>自生长收益</h2><span className="badge plain">真实账本</span>
+        <span className="right">
+          <button className="btn sm" data-testid="manual-trigger" onClick={onManualTrigger}>手动触发</button>
+        </span>
       </div>
-      <div className="row" style={{ alignItems: 'baseline', gap: 16, marginTop: 8 }}>
+      <div className="row" style={{ alignItems: 'baseline', gap: 12, marginTop: 4 }}>
         <span
           data-testid="delta-value" data-dir={deltaDir}
           style={{ fontSize: 26, fontWeight: 800, color: colorOf(deltaDir) }}
         >
           {deltaText}
         </span>
-        {/* 文字 + 颜色双编码：方向不仅靠颜色，还用明确结论文字，色盲可辨 */}
-        <span data-testid="delta-verdict" data-dir={deltaDir} style={{ color: colorOf(deltaDir), fontWeight: 600 }}>
+        <span data-testid="delta-verdict" data-dir={deltaDir} className={`badge ${deltaDir === 'good' ? 'ok' : deltaDir === 'bad' ? 'bad' : 'plain'}`}>
           {verdictLabel}
         </span>
-        <span className="dim">{metricLabel}</span>
-        <button className="btn" data-testid="manual-trigger" onClick={onManualTrigger}>手动触发一次自生长</button>
+        {metricLabel && <span className="dim">{metricLabel}</span>}
       </div>
       {series.length === 0 ? (
-        <div data-testid="delta-empty" className="note" style={{ padding: 16, textAlign: 'center', color: 'var(--muted)' }}>
-          暂无真实自生长调参记录（weight_tuned）。点击「手动触发」会产生第一条真实记录，或等待每周日 03:00 调度。
+        <div data-testid="delta-empty" className="empty">
+          暂无真实调参记录。点击「手动触发」产生第一条，或等待周日 03:00 调度。
         </div>
       ) : (
         <svg data-testid="delta-chart" width="100%" viewBox={`0 0 ${W} ${H}`} style={{ marginTop: 8, maxWidth: W }}>
@@ -366,9 +364,7 @@ export function DeltaPanel({
         </svg>
       )}
       <div className="note">
-        大点 = weight_tuned 触发点（周日 03:00）· 颜色：<span style={{ color: 'var(--ok,#5dd39e)' }}>绿=变好</span> /
-        <span style={{ color: 'var(--danger,#ff5d5d)' }}>红=变坏</span> /
-        <span style={{ color: 'var(--muted,#a9b6c4)' }}>灰=持平</span> · 真实账本审计：{audit.length} 条（R2）
+        大点 = 调参触发 · 绿=变好 / 红=变坏 / 灰=持平 · 审计 {audit.length} 条
       </div>
       <div className="note" data-testid="regression-status" style={{ marginTop: 4 }}>
         自生长回归状态：{regressionStatusText(regression)}
@@ -382,7 +378,7 @@ export function DeltaPanel({
       {audit.length > 0 && (
         <div className="note" data-testid="growth-audit" style={{ marginTop: 6 }}>
           <div className="dim" style={{ marginBottom: 2 }}>
-            账本最近 {Math.min(3, audit.length)} 条（人话版）
+            最近 {Math.min(3, audit.length)} 条
           </div>
           {audit.slice(0, 3).map((a, i) => {
             const view = suggestionAuditOf(a.payload);
@@ -417,7 +413,7 @@ const DIM_LABEL: Record<DimKey, string> = {
   semantic: '语义', keyword: '关键词', entity: '实体', structure: '结构', llm_judge: 'LLM 裁决',
 };
 
-export function EvolutionEffectCard({ records }: { records: RegressionRecord[] }) {
+export function EvolutionEffectCard({ records, minTotal = 40, minNeg = 10 }: { records: RegressionRecord[]; minTotal?: number; minNeg?: number }) {
   // regressionRecordsFromLedger 已按 ts 倒序；最新一条决定结论卡主态
   const latest = records[0];
   const adopted = records.find((r) => r.kind === 'adopted' && r.weightsBefore && r.weightsAfter);
@@ -428,14 +424,14 @@ export function EvolutionEffectCard({ records }: { records: RegressionRecord[] }
   let verdictSub: string;
   if (!latest) {
     verdictDir = 'empty';
-    verdictText = '未到运行时间（每周日 03:00）或账本暂无回归记录';
-    verdictSub = '可在下方「手动触发」跑一次真实回归；无记录不编造效果。';
+    verdictText = '账本暂无回归记录';
+    verdictSub = '周日 03:00 自动跑；也可手动触发，无记录不编造效果。';
   } else if (latest.kind === 'insufficient_samples') {
     const total = latest.counts?.total ?? 0;
     const neg = latest.counts?.negatives ?? 0;
     verdictDir = 'empty';
-    verdictText = `样本积累中：累计 ${total}/40 · 负例 ${neg}/10（未达门槛，非故障）`;
-    verdictSub = '判重回归需要 ≥40 条样本且负例 ≥10 才能评估，继续积累即可。';
+    verdictText = `样本积累中：${total}/${minTotal} · 负例 ${neg}/${minNeg}`;
+    verdictSub = '未达门槛，不是故障。';
   } else if (latest.kind === 'not_adopted') {
     verdictDir = 'flat';
     verdictText = `已评估但未达采纳门槛（${REASON_TEXT[latest.reason ?? ''] ?? latest.reason ?? '未给出原因'}），未改动任何配置`;
@@ -443,17 +439,15 @@ export function EvolutionEffectCard({ records }: { records: RegressionRecord[] }
   } else if (adopted && adopted.before && adopted.after) {
     const gain = adopted.after.f1 - adopted.before.f1;
     verdictDir = 'good';
-    verdictText = `本次自生长改善了判重：测试集 F1 ${signed(gain)}（同一确定性划分 + 同一 30 天窗）`;
-    verdictSub = `基线 F1 ${adopted.before.f1.toFixed(3)} → 新 F1 ${adopted.after.f1.toFixed(3)}。`;
+    verdictText = `改善了判重：测试集 F1 ${signed(gain)}`;
+    verdictSub = `F1 ${adopted.before.f1.toFixed(3)} → ${adopted.after.f1.toFixed(3)}`;
   } else {
     verdictDir = 'flat';
     verdictText = '最近一次为已采纳记录，但审计未携带参数前后对照（历史记录）';
     verdictSub = '新版本已落参数前后对照，后续采纳可见详细差异。';
   }
 
-  const vColor = verdictDir === 'good' ? 'var(--ok,#5dd39e)'
-    : verdictDir === 'flat' ? 'var(--accent,#4f8cff)'
-    : 'var(--muted,#a9b6c4)';
+  const vDir = verdictDir === 'good' ? 'ok' : verdictDir === 'flat' ? 'flat' : 'empty';
 
   const bw = adopted?.weightsBefore;
   const aw = adopted?.weightsAfter;
@@ -474,20 +468,19 @@ export function EvolutionEffectCard({ records }: { records: RegressionRecord[] }
 
   return (
     <div className="card" data-testid="evolution-effect-card">
-      <b>自生长效果结论（M0 · 真实账本）</b>
-      <div
-        data-testid="evolution-verdict" data-dir={verdictDir}
-        style={{ marginTop: 8, padding: '10px 12px', borderRadius: 8, border: `1px solid ${vColor}`, color: vColor, fontWeight: 600 }}
-      >
-        {verdictText}
-        <div className="note" style={{ color: vColor, fontWeight: 400, marginTop: 4 }}>{verdictSub}</div>
+      <div className="card-hd">
+        <h2>效果结论</h2>
+        <span className={`badge ${verdictDir === 'good' ? 'ok' : verdictDir === 'flat' ? 'info' : 'plain'}`}>{verdictDir === 'good' ? '改善' : verdictDir === 'flat' ? '未采纳' : '待样本'}</span>
+        <span className="right">真实账本</span>
+      </div>
+      <div className={`verdict-card ${vDir}`} data-testid="evolution-verdict" data-dir={verdictDir}>
+        <span className="ic">{verdictDir === 'good' ? '✓' : verdictDir === 'flat' ? '!' : '·'}</span>
+        <div className="hd"><b>{verdictText}</b><span>{verdictSub}</span></div>
       </div>
 
       {adopted && bw && aw ? (
         <>
-          <div className="note" style={{ marginTop: 10 }}>
-            参数差异表（{fmtTime(adopted.ts)} 采纳）：未变化项也列出，便于判断「改了什么、值不值」。
-          </div>
+          <div className="note">参数差异 · {fmtTime(adopted.ts)} 采纳</div>
           <table className="ltable" data-testid="param-diff-table" style={{ marginTop: 6 }}>
             <thead>
               <tr><th>五维判重权重</th><th>进化前</th><th>进化后</th><th>Δ</th><th>状态</th></tr>
@@ -523,12 +516,12 @@ export function EvolutionEffectCard({ records }: { records: RegressionRecord[] }
             </tbody>
           </table>
           <div className="note" style={{ marginTop: 6 }}>
-            回滚：M0 阶段版本化未上线，恶化时将在回滚功能上线后可一键回滚（不做假按钮）。
+            回诊与回滚按采纳记录中的计划执行；本页只读展示账本状态。
           </div>
         </>
       ) : (
-        <div className="note" data-testid="param-diff-empty" style={{ marginTop: 8 }}>
-          尚无已采纳且携带参数前后对照的记录 —— 未到运行时间或样本不足，参数差异表暂不展示。
+        <div className="note" data-testid="param-diff-empty">
+          暂无已采纳的参数前后对照。
         </div>
       )}
     </div>
@@ -538,17 +531,15 @@ export function EvolutionEffectCard({ records }: { records: RegressionRecord[] }
 const HOST_LABEL: Record<'native' | 'bridge' | 'none', string> = {
   native: '主进程（Electron）',
   bridge: '主进程（Electron，宿主桥）',
-  none: '不可用（Web 端不执行调度）',
+  none: 'Web 端不调度',
 };
 
 /** 批次48 A23.4：调度架构说明（Web 端只能说明「调度由桌面端执行」，绝不呈现「已调度」） */
 function scheduleArchText(hostKind: 'native' | 'bridge' | 'none'): string {
   if (hostKind === 'none') {
-    return '调度由桌面端执行：周期任务由 Electron 主进程单 tick 引擎运行；'
-      + '当前是 Web/浏览器环境 —— 本页不执行调度、不设置定时器，只读展示配置与账本运行记录。';
+    return '调度由桌面端主进程执行；当前是 Web 环境，本页不调度，只读展示配置与账本记录。';
   }
-  return '调度由桌面端执行：周期任务由 Electron 主进程单 tick 引擎运行；'
-    + '本页只读展示其账本运行记录，不自行调度。';
+  return '调度由桌面端主进程执行；本页只读展示账本运行记录，不自行调度。';
 }
 
 /** 调度宿主：优先取审计里真实的 host 字段，无记录时按当前端能力如实标注 */
@@ -590,43 +581,41 @@ export function ScheduleTimeline({
 }) {
   return (
     <div className="card" data-testid="schedule-timeline">
-      <b>调度时间轴（13.3，只读时刻 + 可启停）</b>
+      <div className="card-hd">
+        <h2>调度时间轴</h2><span className="badge plain">桌面端执行</span>
+        <span className="right">{schedule.filter((s) => s.enabled).length} / {schedule.length} 已启用</span>
+      </div>
       <div className="note" data-testid="sched-arch">{scheduleArchText(hostKind)}</div>
-      <div className="note">
-        R5：调度时刻可配但不可全部停用 —— 至少保留每日 02:00 衰减。启停只改配置（growth:v1），
-        实际执行只由桌面端主进程完成。运行记录来自内核真实审计 action=schedule_run；无记录即「尚未运行」，不从 cron 反推。
-      </div>
-      <div className="row" style={{ gap: 18, marginTop: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-        {schedule.map((s) => (
-          <div key={s.key} data-testid={`sched-${s.key}`} style={{ minWidth: 280 }}>
-            <label style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <input
-                type="checkbox"
-                data-testid={`sched-check-${s.key}`}
-                checked={s.enabled}
-                disabled={s.required}
-                onChange={() => onToggle(s.key)}
-              />
-              <span>{s.cron} · {s.label}{s.required ? '（不可停）' : ''}</span>
-            </label>
-            <div className="note" data-testid={`sched-run-${s.key}`} style={{ marginLeft: 22, marginTop: 2 }}>
-              {s.run
-                ? `最近运行（schedule_run 审计）${fmtTime(s.run.ts)} · ${RUN_STATUS_LABEL[s.run.status]}`
-                  + (s.run.duration_ms != null ? ` · ${s.run.duration_ms}ms` : '')
-                  + (runReason(s.run) ? ` · 原因 ${runReason(s.run)}` : '')
-                : '最近运行：尚未运行（账本无 schedule_run 记录）'}
-            </div>
-            <div className="note" data-testid={`sched-next-${s.key}`} style={{ marginLeft: 22 }}>
-              {s.run?.next_due_at
-                ? `下次到期：${fmtTime(s.run.next_due_at)}`
-                : '下次到期：—（尚未运行，无记录）'}
-            </div>
-            <div className="note" data-testid={`sched-host-${s.key}`} style={{ marginLeft: 22 }}>
-              调度宿主：{hostText(hostKind, s.run)}
-            </div>
-          </div>
-        ))}
-      </div>
+      <table className="ltable sched-table">
+        <thead><tr><th>任务</th><th>时刻</th><th>最近运行</th><th>下次到期</th><th>宿主</th><th>启用</th></tr></thead>
+        <tbody>
+          {schedule.map((s) => (
+            <tr key={s.key} data-testid={`sched-${s.key}`}>
+              <td className="name"><span className="sched-name"><span className="dot" />{s.label}{s.required ? '（不可停）' : ''}</span></td>
+              <td className="mono">{s.cron}</td>
+              <td data-testid={`sched-run-${s.key}`}>
+                {s.run
+                  ? `${fmtTime(s.run.ts)} · ${RUN_STATUS_LABEL[s.run.status]}`
+                    + (s.run.duration_ms != null ? ` · ${s.run.duration_ms}ms` : '')
+                    + (runReason(s.run) ? ` · ${runReason(s.run)}` : '')
+                  : '尚无运行记录'}
+              </td>
+              <td data-testid={`sched-next-${s.key}`}>
+                {s.run?.next_due_at ? fmtTime(s.run.next_due_at) : '无记录'}
+              </td>
+              <td data-testid={`sched-host-${s.key}`}>{hostText(hostKind, s.run)}</td>
+              <td>
+                <input
+                  type="checkbox" className="switch"
+                  data-testid={`sched-check-${s.key}`}
+                  checked={s.enabled} disabled={s.required} onChange={() => onToggle(s.key)}
+                  aria-label={`${s.label} 启用`}
+                />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -645,21 +634,26 @@ export function AgentUsageCard({ usage }: { usage: AgentUsageSummary }) {
   const pct = (v: number) => `${Math.round(v * 100)}%`;
   return (
     <div className="card" data-testid="agent-usage">
-      <b>Agent 侧使用（{usage.window_days} 天窗 · 审计实算 · 非实时）</b>
-      <div className="note" data-testid="agent-usage-note">{usage.note}</div>
+      <div className="card-hd">
+        <h2>Agent 使用</h2><span className="badge plain">{usage.window_days} 天</span>
+        <span className="right">审计实算 · 非实时</span>
+      </div>
+      <div className="note" data-testid="agent-usage-note">
+        口径：窗口内召回 / 工具调用 / 记忆操作审计；缺 client 记「未标识」；裁决只到项目级。
+      </div>
       {agents.length === 0 ? (
-        <div className="note" data-testid="agent-usage-empty">
-          暂无数据：窗口内没有任何 recall / mcp_call 审计。此处不显示 0，避免被误读成「已采集但都是 0」。
+        <div className="p0-empty dashed" data-testid="agent-usage-empty">
+          暂无数据：窗口内没有召回 / 工具调用审计。
         </div>
       ) : (
         <table className="ltable" data-testid="agent-usage-rows" style={{ marginTop: 8 }}>
           <thead>
             <tr>
-              <th style={{ textAlign: 'left' }}>Agent（detail.client / mcp_call.agent）</th>
-              <th>召回次数</th>
-              <th>省下 tokens</th>
+              <th style={{ textAlign: 'left' }}>Agent</th>
+              <th>召回</th>
+              <th>省 tokens</th>
               <th>证据不足</th>
-              <th>工具调用</th>
+              <th>工具</th>
               <th>首调合规</th>
             </tr>
           </thead>
@@ -693,11 +687,13 @@ export function AgentUsageCard({ usage }: { usage: AgentUsageSummary }) {
           </tbody>
         </table>
       )}
-      <div className="note" data-testid="agent-usage-verdicts" style={{ marginTop: 8 }}>
-        反馈裁决（项目级，<b>不可按 Agent 拆分</b>：memory_op 审计无 client 字段）：
-        确认 {verdicts.confirm} · 拒绝 {verdicts.reject} · 待裁决 {verdicts.disputed}
+      <div className="foot" data-testid="agent-usage-verdicts">
+        反馈裁决（项目级，不可按 Agent 拆分）·
+        {verdicts.confirm + verdicts.reject + verdicts.disputed === 0
+          ? '窗口内无裁决记录'
+          : `确认 ${verdicts.confirm} · 拒绝 ${verdicts.reject} · 待裁决 ${verdicts.disputed}`}
       </div>
-      <div className="note" data-testid="agent-usage-concurrency">{GC_CONCURRENCY_NOTE}</div>
+      <div className="foot" data-testid="agent-usage-concurrency">口径提示：MCP 与定时任务可能双计，核对时只保留一个入口。</div>
     </div>
   );
 }
@@ -726,32 +722,44 @@ export function RecallWeightCard({
     : false;
   return (
     <div className="card" data-testid="recall-weight-card">
-      <b>召回权重（GAP-1 · 读出自 growth:v1）</b>
-      <div className="note">
-        决定召回排序的四分量权重；缺省与历史常量一致。自生长只产建议，
-        必须点「采纳」才写入账本，不自动改权重。
+      <div className="card-hd">
+        <h2>召回权重</h2><span className="badge plain">growth:v1</span>
+        <span className="right">只建议，不自动改</span>
       </div>
-      <div className="note" data-testid="recall-weight-current" style={{ marginTop: 6 }}>
-        当前：{fmtWeights(current)}
-      </div>
+      <div className="note" data-testid="recall-weight-current">当前：{fmtWeights(current)}</div>
       {suggestion ? (
-        <div className="note" data-testid="recall-weight-suggestion" style={{ marginTop: 6 }}>
-          <div>
-            最新建议（{fmtTime(suggestion.at)} · 窗口内 {suggestion.recalls} 次召回）：
-            <b> {fmtWeights(suggestion.from)} → {fmtWeights(suggestion.to)}</b>
+        <div data-testid="recall-weight-suggestion">
+          <div className="foot">最新建议 · {fmtTime(suggestion.at)} · {typeof suggestion.recalls === 'number' ? `${suggestion.recalls} 次召回` : '审计未带召回数'}</div>
+          {RECALL_KEYS.map((k) => {
+            const from = suggestion.from[k];
+            const to = suggestion.to[k];
+            const changed = Math.abs(to - from) > 1e-9;
+            return (
+              <div className={`weight-row${changed ? '' : ' adopted'}`} key={k}>
+                <span className="k">{RECALL_KEY_LABEL[k]}{' '}</span>
+                <div className="wbars">
+                  <i className="cur" style={{ width: `${from * 100}%` }} />
+                  <i className="sug" style={{ width: `${to * 100}%` }} />
+                </div>
+                <span className="wv">{from.toFixed(2)} → {to.toFixed(2)}</span>
+                <span className={`d ${changed ? 'up' : 'flat'}`}>{changed ? signed(to - from, 2) : '未变'}</span>
+              </div>
+            );
+          })}
+          <div className="foot">建议：{fmtWeights(suggestion.to)}</div>
+          <div className="foot">理由：{suggestion.reason || '未给出理由'}</div>
+          <div className="weight-actions">
+            <span className="reason">采纳后写入 growth:v1</span>
+            <div className="right">
+              <button className="btn primary sm" data-testid="recall-weight-apply" disabled={applied} onClick={() => onApply(suggestion.to)}>
+                {applied ? '已采纳' : '采纳建议'}
+              </button>
+            </div>
           </div>
-          <div className="dim">理由：{suggestion.reason || '未给出理由'}</div>
-          <button
-            className="btn" data-testid="recall-weight-apply"
-            disabled={applied}
-            onClick={() => onApply(suggestion.to)}
-          >
-            {applied ? '已采纳（当前 = 建议值）' : '采纳建议（写入 growth:v1）'}
-          </button>
         </div>
       ) : (
-        <div className="note" data-testid="recall-weight-empty" style={{ marginTop: 6 }}>
-          暂无建议：窗口内召回样本不足 30 次，或当前权重已无调整空间。此处不显示 0，避免被误读成「已评估」。
+        <div className="note" data-testid="recall-weight-empty">
+          暂无建议：召回样本不足 30 次，或权重已无调整空间。
         </div>
       )}
     </div>
@@ -784,6 +792,10 @@ export function FeedbackLoopCard({
   const dirty = draft.enabled !== policy.enabled
     || draft.window_days !== policy.window_days
     || draft.reject_downgrade_threshold !== policy.reject_downgrade_threshold;
+  const pctText = typeof signal?.reject_ratio === 'number' ? `${Math.round(signal.reject_ratio * 100)}%` : '未记录';
+  const evidenceText = typeof signal?.evidence_thin === 'number' ? `${signal.evidence_thin} 次` : '未记录';
+  const rejectedText = typeof signal?.rejected_mem_ids === 'number' ? `${signal.rejected_mem_ids} 条` : '未记录';
+  const rejectCountText = typeof signal?.verdicts?.reject === 'number' ? String(signal.verdicts.reject) : '未记录';
   const valid = Number.isInteger(draft.window_days)
     && draft.window_days >= POLICY_WINDOW_MIN && draft.window_days <= POLICY_WINDOW_MAX
     && Number.isInteger(draft.reject_downgrade_threshold)
@@ -792,62 +804,44 @@ export function FeedbackLoopCard({
 
   return (
     <div className="card" data-testid="feedback-loop-card">
-      <b>反馈闭环（GAP-2 · reject 累计 → 降档）</b>
-      <div className="note">
-        默认关闭 = 只改 confidence，与改造前逐字一致。开启后窗口内累计 reject 达阈才降档
-        （hot→warm→cold，不推 dormant）。策略写入 growth:v1.feedback_policy。
+      <div className="card-hd">
+        <h2>反馈闭环</h2><span className={`badge ${policy.enabled ? 'ok' : 'plain'}`}>{policy.enabled ? '已启用' : '未启用'}</span>
+        <span className="right">拒绝累计 → 降档</span>
       </div>
-      <div className="row" style={{ gap: 16, marginTop: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-        <label style={{ fontSize: 13 }}>
-          <input
-            type="checkbox" data-testid="feedback-enabled"
-            checked={draft.enabled}
-            onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
-          /> 启用 reject 降档
+      <label className="row" style={{ justifyContent: 'space-between', marginTop: 8 }}>
+        <span>启用拒绝降档</span>
+        <input type="checkbox" className="switch" data-testid="feedback-enabled" checked={draft.enabled} onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })} />
+      </label>
+      <div className="field-grid">
+        <label className="fitem">
+          <span>窗口（天）</span>
+          <span className="field"><input type="number" min={POLICY_WINDOW_MIN} max={POLICY_WINDOW_MAX} data-testid="feedback-window" value={draft.window_days} onChange={(e) => setDraft({ ...draft, window_days: Number(e.target.value) })} /></span>
         </label>
-        <label style={{ fontSize: 13 }}>
-          窗口
-          <input
-            type="number" min={POLICY_WINDOW_MIN} max={POLICY_WINDOW_MAX} data-testid="feedback-window"
-            value={draft.window_days} style={{ width: 64 }}
-            onChange={(e) => setDraft({ ...draft, window_days: Number(e.target.value) })}
-          /> 天
+        <label className="fitem">
+          <span>阈值（次）</span>
+          <span className="field"><input type="number" min={POLICY_THRESHOLD_MIN} max={POLICY_THRESHOLD_MAX} data-testid="feedback-threshold" value={draft.reject_downgrade_threshold} onChange={(e) => setDraft({ ...draft, reject_downgrade_threshold: Number(e.target.value) })} /></span>
         </label>
-        <label style={{ fontSize: 13 }}>
-          阈值
-          <input
-            type="number" min={POLICY_THRESHOLD_MIN} max={POLICY_THRESHOLD_MAX} data-testid="feedback-threshold"
-            value={draft.reject_downgrade_threshold} style={{ width: 64 }}
-            onChange={(e) => setDraft({ ...draft, reject_downgrade_threshold: Number(e.target.value) })}
-          /> 次
-        </label>
-        <button
-          className="btn" data-testid="feedback-save"
-          disabled={!dirty || !valid}
-          onClick={() => onSave(draft)}
-        >保存策略</button>
-        {!valid && (
-          <span className="status deprecated" data-testid="feedback-invalid">
-            窗口需 1–365 天 · 阈值需 1–50 次
-          </span>
-        )}
       </div>
-      <div className="note" data-testid="feedback-policy-state" style={{ marginTop: 6 }}>
-        当前策略：{policy.enabled ? '已启用' : '未启用（默认，行为与改造前一致）'} ·
-        窗口 {policy.window_days} 天 · 阈值 {policy.reject_downgrade_threshold} 次
+      {!valid && <div className="note" data-testid="feedback-invalid">窗口 1–365 天 · 阈值 1–50 次</div>}
+      <div className="form-foot">
+        <span className="foot" data-testid="feedback-policy-state">
+          {policy.enabled ? '已启用' : '未启用（默认）'} · 窗口 {policy.window_days} 天 · 阈值 {policy.reject_downgrade_threshold} 次
+        </span>
+        <span className="right"><button className="btn primary sm" data-testid="feedback-save" disabled={!dirty || !valid} onClick={() => onSave(draft)}>保存策略</button></span>
       </div>
-      <div className="note" data-testid="feedback-signal" style={{ marginTop: 8 }}>
+      <div className="signal-grid" data-testid="feedback-signal">
         {signal ? (
           <>
-            <b>最近一次净化周期信号（{fmtTime(signal.at)} · 窗口 {signal.window_days} 天）：</b>{' '}
-            召回 {signal.recalls} 次 · 证据不足 {signal.evidence_thin} 次 ·
-            裁决 确认 {signal.verdicts.confirm} / 拒绝 {signal.verdicts.reject} / 待裁决 {signal.verdicts.disputed} ·
-            拒绝占比 {Math.round(signal.reject_ratio * 100)}% · 被拒记忆 {signal.rejected_mem_ids} 条
+            <div className="signal"><label>召回</label><b>{signal.recalls}<em>次</em></b></div>
+            <div className="signal"><label>拒绝占比</label><b className="warn">{pctText}</b></div>
+            <div className="signal"><label>证据不足</label><b>{evidenceText}</b></div>
+            <div className="signal"><label>被拒记忆</label><b>{rejectedText}</b></div>
+            <div className="foot">
+              召回 {signal.recalls} 次 · 拒绝 {rejectCountText} · 拒绝占比 {pctText} · {fmtTime(signal.at)}
+            </div>
           </>
         ) : (
-          <span data-testid="feedback-signal-empty">
-            暂无数据：账本还没有带 signal_summary 的净化周期审计（runForgettingCycle 尚未跑过）。
-          </span>
+          <span className="note" data-testid="feedback-signal-empty">暂无数据：尚无净化周期信号审计。</span>
         )}
       </div>
     </div>
