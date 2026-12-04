@@ -80,7 +80,7 @@ export type ErrorCode =
 /** ---------- 召回（§2.1 / 2.4） ---------- */
 export interface RecallReq {
   query: string;
-  top_k?: number;                 // 1–10，默认 5；scope='session' 时即「最近 N 条」上限
+  top_k?: number;                 // 1–14，默认 5；scope='session' 时即「最近 N 条」上限（阶段C 放宽）
   project_id: string;             // 必填（19.4 跨 Agent 共享锚）
   user_id?: string;               // 个人偏好才用（19.4 / 9.2）
   scene?: Scene;
@@ -702,7 +702,9 @@ export type AuditAction =
   | 'mcp_call'
   // P1-9 延迟分段埋点（MCP 侧）：仅 recall_memory 落一条，detail = { gate_ms, tool_ms, render_ms, total_ms }。
   // 与内核 recall 审计的 stage_ms 分开：前者是端到端（含门禁/序列化），后者是纯管线。
-  | 'mcp_timing';
+  | 'mcp_timing'
+  // P1-4：管理员普通数据读取留痕（不含正文，只记方法/条数/目标 id）
+  | 'admin_read';
 
 export interface AuditRef {
   request_id: string;
@@ -719,6 +721,8 @@ export interface AuditRecord extends AuditRef {
   user_id?: string;
   ts: number;
   detail: Record<string, unknown>;
+  /** 成员经客户端写入口提交的审计：服务端只保证租户/用户归属，不保证内容真实性。 */
+  client_reported?: boolean;
 }
 
 /** ---------- 记忆主表（§3.1） ---------- */
@@ -988,6 +992,19 @@ export interface HybridEmbedding {
   sparse: SparseVector;
 }
 
+/**
+ * 阶段C（2026-12-03）召回 hybrid 注入口：装配层显式给 provider 才启用。
+ * 缺省 = 单路 hash 召回逐字不变；provider 必须有 embedHybrid（否则视作未启用）。
+ */
+export interface HybridRecallOptions {
+  enabled: boolean;
+  provider: EmbeddingProvider;
+  /** 每路候选/RRF k/MMR λ；缺省取 hybridRank.DEFAULT_HYBRID_RANK_CONFIG */
+  cfg?: HybridRankConfig;
+  /** 阶段D 实验层：默认关；仅 critical + 显式开才做 MMR */
+  mmr?: { enabled: boolean; sim: (a: string, b: string) => number };
+}
+
 /** 混合检索参数；默认值定义在 hybridRank.ts */
 export interface HybridRankConfig {
   /** dense / sparse 各取候选数（默认 24） */
@@ -1008,6 +1025,9 @@ export type ProjectKind = 'shared' | 'user' | 'archive' | 'general';
 export interface ProjectRecord {
   project_id: string;
   kind: ProjectKind;
+  /** 项目所属租户；历史行可能缺省（读侧按 legacy 共享池兼容，新写入必须落值） */
+  enterprise_id?: string;
+  team_id?: string;
   /** kind='user' 时必有：该池归属的用户 ID；shared/archive 可为空 */
   owner_user_id?: string;
   display_name?: string;
@@ -1019,6 +1039,9 @@ export interface ProjectRecord {
 export interface CreateProjectInput {
   project_id: string;
   kind?: ProjectKind;
+  /** 租户由服务端按会话强制写入；客户端传入值会被忽略 */
+  enterprise_id?: string;
+  team_id?: string;
   owner_user_id?: string;
   display_name?: string;
   created_by: string;
@@ -1026,6 +1049,8 @@ export interface CreateProjectInput {
 
 export interface ListProjectsFilter {
   kind?: ProjectKind;
+  enterprise_id?: string;
+  team_id?: string;
   owner_user_id?: string;
 }
 
@@ -1091,6 +1116,11 @@ export interface MemAgentOptions {
    * 缺省 = 个人记忆 API 如实 E_NOT_IMPLEMENTED，召回也不追加个人条目（不改变任何现有行为）。
    */
   personal?: import('./personalStore.ts').PersonalMemoryStore;
+  /**
+   * 阶段C：混合召回注入口。缺省 / enabled=false / provider 无 embedHybrid → 单路逐字不变。
+   * 装配点不自动构造 provider：真模型与 tokenizer 随包就位前，保持零行为变化。
+   */
+  hybrid?: HybridRecallOptions;
 }
 
 /** createMemAgent 返回的核心 API 面（§2） */

@@ -20,6 +20,9 @@ import { cosine, embedSync, tokenize, DEFAULT_VECTOR_DIM } from './vector.ts';
 // P1-8′：正文 tokenSet 缓存——把 5686 条候选的 tokenize+Set 从每次召回的热路径移走。
 // 失效绑正文原文相等（不是有损哈希），命中与分数逐条不变；详见 docTokenSet.ts。
 import { docTokenSet } from './docTokenSet.ts';
+// 阶段C（2026-12-03）：混合召回唯一接线点。未注入 / enabled=false 时本分支一行不执行，
+// 全部既有打分、分层、熔断、影子探测、三系统审计逐字不变。
+import { DEFAULT_HYBRID_RANK_CONFIG, hybridRelevance, sparseDot } from './hybridRank.ts';
 import { matchedTerms } from './hitHighlight.ts';
 import { buildSupersedeHit, mergeSupersededHits, probeSupersededTargets } from './recallSupersede.ts';
 import { isConcreteMode, modeSpec, modeWeights, normalizeScene, resolveMode, type LayerKey, type ModeDispatchConfig } from './recallModes.ts';
@@ -122,8 +125,8 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
     const sid = req.session_id?.trim();
     if (!sid) throw new MemAgentError('E_VECTOR', 'scope=session 必须提供非空 session_id');
     const topK = req.top_k ?? 5;
-    if (!Number.isInteger(topK) || topK < 1 || topK > 10) {
-      throw new MemAgentError('E_VECTOR', 'top_k 须在 1–10');
+    if (!Number.isInteger(topK) || topK < 1 || topK > 14) {
+      throw new MemAgentError('E_VECTOR', 'top_k 须在 1–14');
     }
     const all = await storage.listMemories({ project_id: req.project_id });
     const candidates = all
@@ -201,8 +204,8 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
     if (req.scope === 'session') return sessionRecall(req, request_id, now);
     const topK = req.top_k ?? 5;
     // A10：与 sessionRecall 分支同口径，非整数/越界都明确报错，不靠 slice 静默取整。
-    if (!Number.isInteger(topK) || topK < 1 || topK > 10) {
-      throw new MemAgentError('E_VECTOR', 'top_k 须为 1–10 的整数');
+    if (!Number.isInteger(topK) || topK < 1 || topK > 14) {
+      throw new MemAgentError('E_VECTOR', 'top_k 须为 1–14 的整数');
     }
     // A2（召回模式接线）：唯一裁决入口——手动（5 个具体模式）强制采用；auto/缺省按 scene × 关键词自动分流。
     // 16.5「critical 禁极简」由 resolveMode 内部处理，这里不再手搓，避免两处口径各自漂移。
@@ -275,13 +278,48 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
     // 长文（>1500 字）Recall@5 仅 1.6%、中位排名 986，短文 46.3%、中位排名 13。
     // λ=0 时 fuseRelevance 逐字返回余弦，等于旧行为（见 forgetting.ts 注释与评测脚本）。
     const qTokens = RELEVANCE_FUSION_LAMBDA > 0 ? new Set(tokenize(req.query)) : null;
+
+    // 阶段C 唯一 hybrid 分支：未注入 / enabled=false / provider 无 embedHybrid → 整段跳过，
+    // relevance 继续走原 fuseRelevance，后续 scoreMemory / 时间窗 / 影子探测 / 熔断逐字不变。
+    let hybridRel: Map<string, number> | null = null;
+    let hybridDiag: ReturnType<typeof hybridRelevance>['diag'] | undefined;
+    const hybridOpt = opts.hybrid;
+    if (hybridOpt?.enabled && typeof hybridOpt.provider.embedHybrid === 'function') {
+      const cfg = hybridOpt.cfg ?? DEFAULT_HYBRID_RANK_CONFIG;
+      const inputs = [req.query, ...candidates.map((m) => m.content)];
+      const vectors = await hybridOpt.provider.embedHybrid(inputs);
+      if (vectors.length !== inputs.length) {
+        throw new MemAgentError('E_VECTOR', `hybrid 双路输出条数 ${vectors.length} ≠ 输入 ${inputs.length}`);
+      }
+      const [qHybrid, ...docHybrids] = vectors;
+      // dense 路：dense cosine；sparse 路：词法稀疏内积。两路各自降序，数组顺序即 RRF 名次。
+      const dense = candidates
+        .map((m, i) => ({ mem_id: m.mem_id, score: cosine(qHybrid!.dense, docHybrids[i]!.dense) }))
+        .filter((s) => s.score > 0)
+        .sort((a, b) => b.score - a.score || a.mem_id.localeCompare(b.mem_id));
+      const sparse = candidates
+        .map((m, i) => ({ mem_id: m.mem_id, score: sparseDot(qHybrid!.sparse, docHybrids[i]!.sparse) }))
+        .filter((s) => s.score > 0)
+        .sort((a, b) => b.score - a.score || a.mem_id.localeCompare(b.mem_id));
+      const out = hybridRelevance({
+        dense, sparse, cfg,
+        ...(hybridOpt.mmr ? { mmr: hybridOpt.mmr } : {}),
+      });
+      hybridRel = out.rel;
+      hybridDiag = out.diag;
+      mark('hybrid');
+    }
+
     const scored = candidates
       .map((m) => {
         const cos = m.embedding ? cosine(qvec, m.embedding) : 0;
         // REQ-013 / C3：覆盖率用加权版（标识符权重 3、普通词 1）；无标识符时与 tokenCoverage 逐字一致。
-        const relevance = qTokens
-          ? fuseRelevance(cos, tokenCoverageWeighted(qTokens, docTokenSet(m.mem_id, m.content)), RELEVANCE_FUSION_LAMBDA)
-          : cos;
+        // 阶段C：hybrid 启用时只替换 relevance 入参；未入融合榜的记忆给 0（不伪造相关度）。
+        const relevance = hybridRel
+          ? (hybridRel.get(m.mem_id) ?? 0)
+          : (qTokens
+            ? fuseRelevance(cos, tokenCoverageWeighted(qTokens, docTokenSet(m.mem_id, m.content)), RELEVANCE_FUSION_LAMBDA)
+            : cos);
         let score = scoreMemory(m, relevance, now, recallWeights);
         // REQ-013 / C1：仅当 query 检测到时间意图且记忆命中时间窗时温和加权（乘性，不破坏排序单调性）。
         if (timeDetected && hitTimeWindow(queryTs, m.created_at, TIME_WINDOW_MARGIN_MS)) score *= TIME_WINDOW_BONUS;
@@ -640,6 +678,8 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
       // P1-9 延迟分段埋点：各段 ms（embed/list/growth/score/probe/backfill/personal/bg/writeback/tail/
       // audit_mode_dispatch）。只读字段，历史行无此字段时评估侧跳过；口径 = 冷热都真实计时，不做平滑。
       stage_ms: stage,
+      // 阶段C：hybrid 诊断（仅启用时存在）；既有字段一个不删，旧审计无此字段评估侧跳过。
+      ...(hybridDiag ? { hybrid: hybridDiag } : {}),
       pipeline_llm_tokens: result.pipeline_llm_tokens,
       // 批次15：区分是哪个 Agent 真的调用了召回（未识别时不写，避免伪归属）
       ...(req.client ? { client: req.client } : {}),

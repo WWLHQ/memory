@@ -3,7 +3,7 @@
 // 红线：纯函数、零副作用、默认关、未接线；不写记忆、不写审计、不改 Memory.embedding。
 // 时间衰减按拍板 B1 由 scoreMemory → freshnessOf 承担，本层不做二次衰减。
 import { MemAgentError } from './errors.ts';
-import type { HybridRankConfig, Scored } from './types.ts';
+import type { HybridRankConfig, Scored, SparseVector } from './types.ts';
 
 /** 用户拍板默认值；不写死在 agent.ts，未来可进 growth:v1 热更 */
 export const DEFAULT_HYBRID_RANK_CONFIG: HybridRankConfig = {
@@ -59,6 +59,27 @@ export function fuseRRF(dense: Scored[], sparse: Scored[], cfg: HybridRankConfig
     .sort((a, b) => b.score - a.score || a.mem_id.localeCompare(b.mem_id));
 }
 
+/**
+ * 稀疏向量内积：两路 L2 归一化后的 lexical 权重点积（indices 升序、values 同序）。
+ * 双指针 O(n+m)，同 id 才相乘累加；非法输入（长度不等/无序）明确报错，不静默给 0。
+ */
+export function sparseDot(a: SparseVector, b: SparseVector): number {
+  if (a.indices.length !== a.values.length || b.indices.length !== b.values.length) {
+    throw new MemAgentError('E_VECTOR', '稀疏向量 indices/values 长度不等');
+  }
+  let i = 0;
+  let j = 0;
+  let sum = 0;
+  while (i < a.indices.length && j < b.indices.length) {
+    const ai = a.indices[i]!;
+    const bj = b.indices[j]!;
+    if (ai === bj) { sum += a.values[i]! * b.values[j]!; i++; j++; }
+    else if (ai < bj) i++;
+    else j++;
+  }
+  return sum;
+}
+
 /** 最大值归一化到 [0,1]；全零保持全零（不制造假相关） */
 export function normalizeScores(list: Scored[]): Scored[] {
   let max = 0;
@@ -109,4 +130,41 @@ export function hybridRank(args: HybridRankArgs): Scored[] {
   return args.mmr?.enabled
     ? mmrRerank(fused, args.mmr.sim, cfg.mmr_lambda, cfg.top_k)
     : fused.slice(0, cfg.top_k);
+}
+
+export interface HybridRelevanceInput {
+  /** 已按 dense cosine 排序的候选（数组顺序 = 名次，从 1 起） */
+  dense: Scored[];
+  /** 已按 sparse 内积排序的候选（数组顺序 = 名次，从 1 起） */
+  sparse: Scored[];
+  cfg?: HybridRankConfig;
+  mmr?: { enabled: boolean; sim: Similarity };
+}
+
+export interface HybridRelevanceResult {
+  /** mem_id → norm(RRF) 相关性，只含融合后 top_k 条；未入榜的记忆不在表里 */
+  rel: Map<string, number>;
+  diag: { rrf: number; dense_hits: number; sparse_hits: number; mmr_applied: boolean };
+}
+
+/**
+ * 阶段C 降维注入的纯函数核心：两路 Top-N → RRF →（可选 MMR）→ 归一化 → relevance map。
+ * 不写记忆、不写审计、不碰 scoreMemory；调用方把 rel.get(mem_id) 当 relevance 入参即可。
+ */
+export function hybridRelevance(input: HybridRelevanceInput): HybridRelevanceResult {
+  const cfg = input.cfg ?? DEFAULT_HYBRID_RANK_CONFIG;
+  const ranked = hybridRank({
+    dense: input.dense, sparse: input.sparse, cfg,
+    ...(input.mmr ? { mmr: input.mmr } : {}),
+  });
+  const normed = normalizeScores(ranked);
+  return {
+    rel: new Map(normed.map((s) => [s.mem_id, s.score])),
+    diag: {
+      rrf: cfg.rrf_k,
+      dense_hits: input.dense.slice(0, cfg.per_route).length,
+      sparse_hits: input.sparse.slice(0, cfg.per_route).length,
+      mmr_applied: input.mmr?.enabled === true,
+    },
+  };
 }

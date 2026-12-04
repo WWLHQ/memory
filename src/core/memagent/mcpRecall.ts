@@ -245,8 +245,8 @@ export async function runRecallTool(
   }
   if (viewScope === 'session' && args.top_k !== undefined) {
     const n = Number(args.top_k);
-    if (!Number.isInteger(n) || n < 1 || n > 10) {
-      throw new McpToolError('recall_memory.top_k 须为 1–10 的整数（scope=session 时为最近 N 条上限）');
+    if (!Number.isInteger(n) || n < 1 || n > 14) {
+      throw new McpToolError('recall_memory.top_k 须为 1–14 的整数（scope=session 时为最近 N 条上限）');
     }
   }
 

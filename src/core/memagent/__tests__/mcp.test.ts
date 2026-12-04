@@ -1017,7 +1017,7 @@ describe('批次44-D5-4：recall_memory(scope=session)（TCP 8202 端到端）',
       { project_id: 'P1', query: 'q', scope: 'session', session_id: '' },
       { project_id: 'P1', query: 'q', scope: 'bogus', session_id: 'S-E2E' },
       { project_id: 'P1', query: 'q', scope: 'session', session_id: 'S-E2E', top_k: 0 },
-      { project_id: 'P1', query: 'q', scope: 'session', session_id: 'S-E2E', top_k: 11 },
+      { project_id: 'P1', query: 'q', scope: 'session', session_id: 'S-E2E', top_k: 15 },
     ];
     for (const params of cases) {
       const r = await call(1106, 'recall_memory', params);

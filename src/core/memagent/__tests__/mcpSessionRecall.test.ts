@@ -175,7 +175,7 @@ describe('批次44-D5-4：runRecallTool 参数校验（C2 输入变异矩阵）'
       { query: 'q', project_id: 'P1', scope: 'bogus' },
       { query: 'q', project_id: 'P1', session_id: 123 },
       { query: 'q', project_id: 'P1', scope: 'session', session_id: 'S1', top_k: 0 },
-      { query: 'q', project_id: 'P1', scope: 'session', session_id: 'S1', top_k: 11 },
+      { query: 'q', project_id: 'P1', scope: 'session', session_id: 'S1', top_k: 15 },
       { query: 'q', project_id: 'P1', scope: 'session', session_id: 'S1', top_k: 1.5 },
     ];
     for (const args of cases) {

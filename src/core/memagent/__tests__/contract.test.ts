@@ -183,7 +183,7 @@ describe('契约细节', () => {
 
   it('recall：top_k 越界报错；evidence_thin 空结果触发逃生阀（2.4.3）', async () => {
     const ma = makeAgent();
-    await expect(ma.recall({ query: 'x', project_id: 'P1', top_k: 11 })).rejects.toBeInstanceOf(MemAgentError);
+    await expect(ma.recall({ query: 'x', project_id: 'P1', top_k: 15 })).rejects.toBeInstanceOf(MemAgentError);
     const r = await ma.recall({ query: '完全无关的查询词表', project_id: 'P1' });
     expect(r.evidence_thin).toBe(true);
   });

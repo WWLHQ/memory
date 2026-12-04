@@ -116,7 +116,7 @@ export const MCP_TOOLS = [
       properties: {
         project_id: { type: 'string', description: '项目 ID（建议显式传本机默认业务项目 P1；唯一项目时可省略自动定位，多项目会报错）' },
         query: { type: 'string', description: '检索词（用户问题/关键词，必填且非空）' },
-        top_k: { type: 'integer', description: '返回条数，1-10，默认 5' },
+        top_k: { type: 'integer', description: '返回条数，1-14，默认 5' },
         scene: { type: 'string', enum: ['default', 'critical', 'task_start', 'history_query'], description: '场景；critical 禁 minimal 模式' },
         mode: { type: 'string', enum: ['auto', 'top_insight', 'fact_first', 'event_replay', 'pattern_reasoning', 'minimal'], description: '召回模式开关：auto 或省略 = 自动（按 scene × 关键词自动分流，默认档）；5 个具体值为手动（强制采用该模式并改用该模式的打分权重，不做自动分流）。枚举外的值一律按参数错误拒绝，不静默降级。' },
         detail: { type: 'boolean', description: '是否要完整明细（批次32-C/33-C，批次 RAG 更新）。省略/false = 按客户端能力给一整行摘要或默认收起气泡（纯 Markdown 档行首 ▶ + ⚙ 模式段；bubble-details summary 不含 ▶ 且数字取自本次召回；HTTP 入口下气泡档与摘要档都会签发一条本机明细页链接——气泡档写在卡内（卡内卡后均零链接；明细页地址只在 display.detail_url 字段，不写进正文），摘要档只放在 display.detail_url 字段；TCP 入口不签发，未装配票据表时退回文字口令）；true = 直接返回纯 Markdown 的一行摘要 +「📊 本次召回统计汇总」+「🎯 本次用上的依据」[n] 编号列表 + 📎 项目背景/💠 命中记忆/⚡ Token 用量/💰 省钱与费用四小节。bubble-details 为真 HTML 折叠，其余三档零 HTML 标签。只在用户明确要看明细时置 true，query 与本次保持一致；不要因为「这样更完整」自行置 true' },
