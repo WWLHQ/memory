@@ -2909,6 +2909,26 @@ async function registerStorageIpc(): Promise<void> {
     if (!verdict.ok) throw new Error(verdict.reason);
     return { ctx, verdict };
   };
+  // P1-4：管理员普通数据读取留痕（IPC 数据面与 HTTP 同口径）。
+  const recordAdminRead = async (
+    ctx: TenantContext, method: string, count: number, target?: string,
+  ): Promise<void> => {
+    if (ctx.role !== 'admin') return;
+    try {
+      await storage.appendAudit({
+        request_id: `req_admin_read_${ulid()}`,
+        action: 'admin_read',
+        form: 'desktop',
+        enterprise_id: ctx.enterprise_id,
+        team_id: ctx.team_id,
+        user_id: ctx.user_id,
+        ts: Date.now(),
+        detail: { method, count, ...(target ? { target } : {}) },
+      });
+    } catch (e) {
+      actionLog('ipc', 'admin-read-audit-failed', { method, error: String((e as Error)?.message ?? e) });
+    }
+  };
   handleIpc(IPC.storagePutMemory, async (_e, m, sessionId?: unknown) => {
     const r = await rw.putMemory(m, sessionId);
     // 批次48 A16：参数快照写入后立即刷新反代理记账（后续路由/审计用新值，无需重启）
@@ -2916,8 +2936,18 @@ async function registerStorageIpc(): Promise<void> {
     if (typeof content === 'string' && content.startsWith(PARAMS_PREF_PREFIX)) await refreshProxyAccounting();
     return r;
   });
-  handleIpc(IPC.storageGetMemory, (_e, id, sessionId?: unknown) => rw.getMemory(id, sessionId));
-  handleIpc(IPC.storageListMemories, (_e, f, sessionId?: unknown) => rw.listMemories(f, sessionId));
+  handleIpc(IPC.storageGetMemory, async (_e, id, sessionId?: unknown) => {
+    const row = await rw.getMemory(id, sessionId);
+    const ctx = requireSessionContext(sessionId, IPC.storageGetMemory);
+    await recordAdminRead(ctx, 'getMemory', row == null ? 0 : 1, typeof id === 'string' ? id : undefined);
+    return row;
+  });
+  handleIpc(IPC.storageListMemories, async (_e, f, sessionId?: unknown) => {
+    const rows = await rw.listMemories(f, sessionId);
+    const ctx = requireSessionContext(sessionId, IPC.storageListMemories);
+    await recordAdminRead(ctx, 'listMemories', rows.length);
+    return rows;
+  });
   handleIpc(IPC.storageDeleteMemory, async (_e, id, sessionId?: unknown) => {
     const { ctx } = authorize('deleteMemory', sessionId, IPC.storageDeleteMemory, undefined, undefined);
     const r = await storage.deleteMemory(id as string);
@@ -2948,21 +2978,31 @@ async function registerStorageIpc(): Promise<void> {
     validateAuditRecord(stamped);
     return storage.appendAudit(stamped as Parameters<typeof storage.appendAudit>[0]);
   });
-  handleIpc(IPC.storageQueryAudit, (_e, f, sessionId?: unknown) => rw.queryAudit(f, sessionId));
+  handleIpc(IPC.storageQueryAudit, async (_e, f, sessionId?: unknown) => {
+    const rows = await rw.queryAudit(f, sessionId);
+    const ctx = requireSessionContext(sessionId, IPC.storageQueryAudit);
+    await recordAdminRead(ctx, 'queryAudit', rows.length);
+    return rows;
+  });
   // ── 批次46-D6 / 批次49 P1-9：项目注册表（多用户三池基础）──
   // 创建是全局注册表变更（可决定他人可见性），仅管理员；读按会话可见性过滤，避免成员枚举 user 私池。
   handleIpc(IPC.storageCreateProject, (_e, input, sessionId?: unknown) => {
-    authorize('createProject', sessionId, IPC.storageCreateProject);
-    return storage.createProject(input as Parameters<typeof storage.createProject>[0]);
+    const { verdict } = authorize('createProject', sessionId, IPC.storageCreateProject, input);
+    return storage.createProject((verdict.record ?? input) as Parameters<typeof storage.createProject>[0]);
   });
-  handleIpc(IPC.storageGetProject, (_e, id, sessionId?: unknown) => {
+  handleIpc(IPC.storageGetProject, async (_e, id, sessionId?: unknown) => {
     const ctx = requireSessionContext(sessionId, IPC.storageGetProject);
-    return storage.getProject(id as string).then((p) => (p && projectVisibleToSession(p, ctx) ? p : null));
+    const p = await storage.getProject(id as string);
+    const visible = p && projectVisibleToSession(p, ctx) ? p : null;
+    await recordAdminRead(ctx, 'getProject', visible == null ? 0 : 1, typeof id === 'string' ? id : undefined);
+    return visible;
   });
   handleIpc(IPC.storageListProjects, async (_e, f, sessionId?: unknown) => {
     const ctx = requireSessionContext(sessionId, IPC.storageListProjects);
     const rows = await storage.listProjects(f as Parameters<typeof storage.listProjects>[0]);
-    return rows.filter((p) => projectVisibleToSession(p, ctx));
+    const visible = rows.filter((p) => projectVisibleToSession(p, ctx));
+    await recordAdminRead(ctx, 'listProjects', visible.length);
+    return visible;
   });
   handleIpc(IPC.storageOpenMemoryFile, async (_e, memId: string, sessionId?: unknown) => {
     try {
@@ -3832,6 +3872,8 @@ async function bootstrap(): Promise<void> {
     personalKernelUserId: tenantTriple.user_id,
     personalOwnerBindings: personalOwnerBindings,
     personalSyncHub: syncHub ?? undefined,
+    // P1-5：管理员数据面统一使用内核租户（tenant.json），避免管理端写入 local/admin-team 后“写丢”。
+    adminDataTenant: { enterprise_id: tenantTriple.enterprise_id, team_id: tenantTriple.team_id },
     // 批次45-B2：home 账号 → 内核 Member 单向同步（注册/角色/团队变更 + 启动对账）
     memberStore,
     onLog: (scope, action, detail) => { actionLog(scope, action, detail); },

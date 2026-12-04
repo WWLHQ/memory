@@ -12,7 +12,9 @@ export type AuditAction =
   | 'security_change'
   // A29：Agent 接入动作（接入/测试/轮换/吊销/自动绑定/撤销绑定）
   | 'agent_onboard' | 'agent_test' | 'agent_rotate' | 'agent_revoke'
-  | 'auto_bind' | 'unbound';
+  | 'auto_bind' | 'unbound'
+  // P1-4：管理员普通数据读取留痕
+  | 'admin_read';
 
 export interface AuditEntry {
   enterprise_id: string;

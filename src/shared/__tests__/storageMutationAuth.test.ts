@@ -80,12 +80,12 @@ describe('authorizeStorageMutation · P0-3 审计写入', () => {
 
 describe('authorizeStorageMutation · P0-4 私有项目', () => {
   it('成员写他人私有项目拒绝；写自己私有项目缺 user_id 时补 owner', () => {
-    const other = { project_id: 'P_other', kind: 'user', owner_user_id: 'u2' };
+    const other = { project_id: 'P_other', kind: 'user', owner_user_id: 'u2', enterprise_id: 'e1', team_id: 't1' };
     expect(authorizeStorageMutation({
       mutation: 'putMemory', session: MEMBER, incoming: mem({ project_id: 'P_other', user_id: undefined }), project: other,
     }).ok).toBe(false);
 
-    const own = { project_id: 'P_own', kind: 'user', owner_user_id: 'u1' };
+    const own = { project_id: 'P_own', kind: 'user', owner_user_id: 'u1', enterprise_id: 'e1', team_id: 't1' };
     const v = authorizeStorageMutation({
       mutation: 'putMemory', session: MEMBER, incoming: mem({ project_id: 'P_own', user_id: undefined }), project: own,
     });
@@ -98,15 +98,60 @@ describe('authorizeStorageMutation · P0-4 私有项目', () => {
       mutation: 'putMemory', session: MEMBER,
       incoming: mem({ project_id: 'P_other', user_id: undefined }),
       existing: mem({ project_id: 'P_other', user_id: undefined }),
-      project: { project_id: 'P_other', kind: 'user', owner_user_id: 'u2' },
-      existingProject: { project_id: 'P_other', kind: 'user', owner_user_id: 'u2' },
+      project: { project_id: 'P_other', kind: 'user', owner_user_id: 'u2', enterprise_id: 'e1', team_id: 't1' },
+      existingProject: { project_id: 'P_other', kind: 'user', owner_user_id: 'u2', enterprise_id: 'e1', team_id: 't1' },
     }).ok).toBe(false);
   });
 });
 
 describe('authorizeStorageMutation · createProject', () => {
-  it('成员不能改项目注册表；管理员可以', () => {
-    expect(authorizeStorageMutation({ mutation: 'createProject', session: MEMBER }).ok).toBe(false);
-    expect(authorizeStorageMutation({ mutation: 'createProject', session: ADMIN }).ok).toBe(true);
+  it('成员不能改项目注册表；管理员可以，且租户强制取会话', () => {
+    const input = { project_id: 'p-new', kind: 'general', enterprise_id: 'e9', team_id: 't9' };
+    expect(authorizeStorageMutation({ mutation: 'createProject', session: MEMBER, incoming: input }).ok).toBe(false);
+    const v = authorizeStorageMutation({ mutation: 'createProject', session: ADMIN, incoming: input });
+    expect(v.ok).toBe(true);
+    if (v.ok) expect(v.record).toMatchObject({ enterprise_id: 'local', team_id: 'admin-team' });
+  });
+
+  it('私有项目必须显式 owner', () => {
+    expect(authorizeStorageMutation({
+      mutation: 'createProject', session: ADMIN,
+      incoming: { project_id: 'P-x', kind: 'user' },
+    }).ok).toBe(false);
+  });
+});
+
+describe('authorizeStorageMutation · P1-1 审计白名单', () => {
+  it('白名单外的动作（含内部定时/系统动作）一律拒绝', () => {
+    for (const action of ['schedule_run', 'weight_tuned', 'l0_auth_grant', 'mcp_tool_unknown']) {
+      expect(authorizeStorageMutation({
+        mutation: 'appendAudit', session: MEMBER, incoming: audit({ action }),
+      }).ok).toBe(false);
+    }
+  });
+
+  it('成员审计带 client_reported 标记，管理员不带', () => {
+    const m = authorizeStorageMutation({ mutation: 'appendAudit', session: MEMBER, incoming: audit() });
+    expect(m.ok).toBe(true);
+    if (m.ok) expect(m.record).toMatchObject({ client_reported: true });
+    const a = authorizeStorageMutation({ mutation: 'appendAudit', session: ADMIN, incoming: audit() });
+    expect(a.ok).toBe(true);
+    if (a.ok) expect(a.record?.client_reported).toBeUndefined();
+  });
+});
+
+describe('authorizeStorageMutation · P1-7 项目租户与私有池 owner', () => {
+  it('成员不能写他租户项目；私有池 user_id 强制为 owner（管理员同样）', () => {
+    expect(authorizeStorageMutation({
+      mutation: 'putMemory', session: MEMBER, incoming: mem({ project_id: 'p_x' }),
+      project: { project_id: 'p_x', kind: 'general', enterprise_id: 'e2', team_id: 't2' },
+    }).ok).toBe(false);
+
+    const v = authorizeStorageMutation({
+      mutation: 'putMemory', session: ADMIN, incoming: mem({ project_id: 'P_own', user_id: 'someone' }),
+      project: { project_id: 'P_own', kind: 'user', owner_user_id: 'u1', enterprise_id: 'e1', team_id: 't1' },
+    });
+    expect(v.ok).toBe(true);
+    if (v.ok) expect(v.patch).toEqual({ user_id: 'u1' });
   });
 });

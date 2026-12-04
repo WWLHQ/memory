@@ -20,7 +20,10 @@ import { syncMembersFromHomeNow, type MemberSyncReport } from '../auth/memberSyn
 import type { MemberStorePort } from '../core/memagent/memberStore.ts';
 import { createOriginPolicy, rejectUntrustedOrigin, rejectUntrustedHost, applyCorsHeaders } from '../shared/localOrigin.ts';
 import { validateAuditRecord } from '../shared/auditShape.ts';
-import { auditVisibleToSession, findExistingMemoryRow, memoryVisibleToSession, projectVisibleToSession } from '../shared/memoryOwnership.ts';
+import {
+  auditVisibleToSession, findExistingMemoryRow, memoryVisibleToSession, projectVisibleToSession,
+  sanitizeAuditForSession,
+} from '../shared/memoryOwnership.ts';
 import { authorizeStorageMutation, type StorageMutation } from '../shared/storageMutationAuth.ts';
 import {
   DEFAULT_PWD_POLICY, normalizePwdPolicy, validatePasswordAgainstPolicy, type PwdPolicy,
@@ -88,9 +91,15 @@ export interface ServerOptions {
   personalOwnerBindings?: PersonalOwnerBinding[];
   /**
    * 第二轮真实同步通道：个人条目上行复用同一 PgSyncHub（与 sync:* 同一账本/审计）。
-   * 缺省未接线 → 上行如实返回 stage=hub_init / code=E_SYNC_HUB_UNAVAILABLE，不写「已同步」。
+   * 缺省未接线 → 上行如实返回 stage=hub_init / code=E_SYNC_HUB_UNAVAILABLE，不写“已同步”。
    */
   personalSyncHub?: AnySyncHub;
+  /**
+   * P1-5：管理员数据会话统一到的内核租户（tenant.json 真源）。
+   * 账号记录里的 local/admin-team 只用于账号域展示；数据面读写必须落内核租户，避免管理员写入“写丢”。
+   * 缺省不覆盖（测试/旧调用保持原行为）。
+   */
+  adminDataTenant?: { enterprise_id: string; team_id: string };
 }
 
 /** home server 句柄：在 Server 上附加会话查询（主进程做管理员 IPC 校验用） */
@@ -579,6 +588,56 @@ export function createServer(opts: ServerOptions): HomeServer {
     try { writeJsonAtomic(mirrorBaseFile, { prev_hash: mirrorBaseHash, updated_at: new Date().toISOString() }); } catch { /* 锚点写失败：下次启动按 GENESIS 校验会报断链，已如实暴露 */ }
     return true;
   }
+  /** P1-4：管理员普通数据读取留痕。只记方法/条数/目标 id，不复制正文。 */
+  async function recordAdminRead(
+    session: TenantContext,
+    method: string,
+    count: number,
+    target?: string,
+  ): Promise<void> {
+    if (session.role !== 'admin' || !opts.kernelStorage) return;
+    try {
+      await opts.kernelStorage.appendAudit({
+        request_id: `req_admin_read_${randomUUID()}`,
+        action: 'admin_read',
+        form: 'web',
+        enterprise_id: session.enterprise_id,
+        team_id: session.team_id,
+        user_id: session.user_id,
+        ts: Date.now(),
+        detail: { method, count, ...(target ? { target } : {}) },
+      });
+    } catch (e) {
+      log('home', 'admin_read_audit_failed', { method, error: String((e as Error)?.message ?? e) });
+    }
+  }
+
+  /** P1-6：团队/企业变更后统计目标账号旧租户下的数据量（只提示，不擅自搬数据）。 */
+  async function countTenantRowsForUser(
+    account: string,
+    enterprise_id: string,
+    team_id: string,
+  ): Promise<{ memories: number; audits: number; projects: number } | { error: string }> {
+    if (!opts.kernelStorage) return { error: '内核存储未装配，无法统计旧租户数据量' };
+    try {
+      const [mems, audits, projects] = await Promise.all([
+        opts.kernelStorage.listMemories({}),
+        opts.kernelStorage.queryAudit({}),
+        opts.kernelStorage.listProjects({}),
+      ]);
+      return {
+        memories: mems.filter((m) => m.user_id === account
+          && m.enterprise_id === enterprise_id && m.team_id === team_id).length,
+        audits: audits.filter((a) => a.user_id === account
+          && a.enterprise_id === enterprise_id && a.team_id === team_id).length,
+        projects: projects.filter((p) => p.owner_user_id === account
+          && p.enterprise_id === enterprise_id && p.team_id === team_id).length,
+      };
+    } catch (e) {
+      return { error: String((e as Error)?.message ?? e) };
+    }
+  }
+
   function send(res: ServerResponse, code: number, body: unknown): void {
     res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(body));
@@ -840,6 +899,12 @@ export function createServer(opts: ServerOptions): HomeServer {
             // 本机内核账号（tenant.json）随会话下发：成员读审计时据此把内核后台动作视为共享行，
             // 不把 u1 误判成「别人的私有审计」。登录判定仍只看账号角色，不吃这个字段。
             if (opts.personalKernelUserId) result.context.kernel_user_id = opts.personalKernelUserId;
+            // P1-5：管理员在数据面使用内核租户，而不是账号记录里的 local/admin-team；
+            // 否则管理端写入的 enterprise_id/team_id 与采集器/内核对不上，行会“写丢”。
+            if (result.context.role === 'admin' && opts.adminDataTenant) {
+              result.context.enterprise_id = opts.adminDataTenant.enterprise_id;
+              result.context.team_id = opts.adminDataTenant.team_id;
+            }
             // P2-3：先回收过期会话；再封顶（超出淘汰最早登录的会话）。
             pruneExpiredSessions();
             sessions.set(sid, { context: result.context, form, at: Date.now() });
@@ -985,7 +1050,9 @@ export function createServer(opts: ServerOptions): HomeServer {
               result = rows.filter((m) => memoryVisibleToSession(m, s.context));
             } else if (method === 'queryAudit') {
               const rows = await opts.kernelStorage.queryAudit((args[0] ?? {}) as never);
-              result = rows.filter((a) => auditVisibleToSession(a, s.context));
+              result = rows
+                .filter((a) => auditVisibleToSession(a, s.context))
+                .map((a) => sanitizeAuditForSession(a, s.context));
             } else if (method === 'getProject') {
               const row = await opts.kernelStorage.getProject(args[0] as string);
               if (row && !projectVisibleToSession(row, s.context)) {
@@ -999,6 +1066,12 @@ export function createServer(opts: ServerOptions): HomeServer {
               result = rows.filter((p) => projectVisibleToSession(p, s.context));
             } else {
               result = await member.call(opts.kernelStorage, ...args);
+            }
+            // P1-4：管理员普通数据读取留痕（写路径已有各自审计，不重复记 admin_read）。
+            if (['getMemory', 'listMemories', 'queryAudit', 'getProject', 'listProjects'].includes(method)) {
+              const count = Array.isArray(result) ? result.length : (result == null ? 0 : 1);
+              const target = typeof args[0] === 'string' ? args[0] : undefined;
+              await recordAdminRead(s.context, method, count, target);
             }
             // 硬删留审计：HTTP 与 IPC 一致（此前删除成功但账本无任何记录）。
             if (method === 'deleteMemory') {
@@ -1144,6 +1217,13 @@ export function createServer(opts: ServerOptions): HomeServer {
             return;
           }
           const prev = listAccounts().find((a) => a.account === target);
+          const nextTeam = wantsTeam ? (body.team_id as string).trim() : prev?.team_id;
+          const nextEnterprise = wantsEnterprise ? (body.enterprise_id as string).trim() : prev?.enterprise_id;
+          const tenantChanged = Boolean(prev) && (nextTeam !== prev!.team_id || nextEnterprise !== prev!.enterprise_id);
+          // P1-6：旧租户数据不会自动搬家。变更前统计归属该账号的旧行，成功后在响应里如实提示（不静默丢数据）。
+          const migrationCounts = tenantChanged && prev
+            ? await countTenantRowsForUser(target, prev.enterprise_id, prev.team_id)
+            : null;
           let changed = false;
           if (wantsRole) {
             const r = setAccountRole(target, body.role as AccountRole);
@@ -1188,7 +1268,30 @@ export function createServer(opts: ServerOptions): HomeServer {
           // P1-9：角色/团队/企业已变，目标账号全部旧会话立即失效（统一在提交后吊销一次）。
           revokeSessionsOfUser(target);
           persistAccounts();
-          send(res, 200, { ok: true, items: listAccounts() });
+          let tenantMigration: Record<string, unknown> | undefined;
+          if (tenantChanged && prev && migrationCounts) {
+            if ('error' in migrationCounts) {
+              tenantMigration = {
+                migrated: false,
+                from: { enterprise_id: prev.enterprise_id, team_id: prev.team_id },
+                to: { enterprise_id: nextEnterprise, team_id: nextTeam },
+                error: migrationCounts.error,
+                warning: '无法统计旧租户数据量；旧数据不会自动迁移，请先备份并人工核对。',
+              };
+            } else {
+              const total = migrationCounts.memories + migrationCounts.audits + migrationCounts.projects;
+              tenantMigration = {
+                migrated: false,
+                from: { enterprise_id: prev.enterprise_id, team_id: prev.team_id },
+                to: { enterprise_id: nextEnterprise, team_id: nextTeam },
+                counts: migrationCounts,
+                warning: total > 0
+                  ? `该账号在旧租户下仍有 ${migrationCounts.memories} 条记忆 / ${migrationCounts.audits} 条审计 / ${migrationCounts.projects} 个项目；本次只改账号归属，未迁移数据。旧数据仍在旧租户，需管理员备份后人工迁移。`
+                  : '该账号在旧租户下没有归属数据，无需迁移。',
+              };
+            }
+          }
+          send(res, 200, { ok: true, items: listAccounts(), ...(tenantMigration ? { tenant_migration: tenantMigration } : {}) });
           return;
         }
 

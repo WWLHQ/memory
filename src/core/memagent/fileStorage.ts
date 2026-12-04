@@ -693,6 +693,8 @@ export class FileStorage implements StorageBackend {
     const rec: ProjectRecord = {
       project_id,
       kind: input.kind ?? 'general',
+      ...(input.enterprise_id ? { enterprise_id: input.enterprise_id } : {}),
+      ...(input.team_id ? { team_id: input.team_id } : {}),
       owner_user_id: input.owner_user_id,
       display_name: input.display_name,
       created_at: Date.now(),
@@ -712,6 +714,8 @@ export class FileStorage implements StorageBackend {
     this.maybeReload();
     let recs = Object.values(this.doc.projects);
     if (filter?.kind) recs = recs.filter((p) => p.kind === filter.kind);
+    if (filter?.enterprise_id) recs = recs.filter((p) => p.enterprise_id === filter.enterprise_id);
+    if (filter?.team_id) recs = recs.filter((p) => p.team_id === filter.team_id);
     if (filter?.owner_user_id) recs = recs.filter((p) => p.owner_user_id === filter.owner_user_id);
     return recs;
   }

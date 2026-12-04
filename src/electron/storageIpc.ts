@@ -8,7 +8,9 @@
 // 批次48 A7：putMemory 追加归属校验（与 home server HTTP 数据面同一判据）。
 import { IPC } from './ipcChannels.ts';
 import type { StorageBackend } from '../core/memagent/types.ts';
-import { auditVisibleToSession, findExistingMemoryRow, memoryVisibleToSession, type SessionTenant } from '../shared/memoryOwnership.ts';
+import {
+  auditVisibleToSession, findExistingMemoryRow, memoryVisibleToSession, sanitizeAuditForSession, type SessionTenant,
+} from '../shared/memoryOwnership.ts';
 import { authorizeStorageMutation } from '../shared/storageMutationAuth.ts';
 
 export interface StorageIpcDeps {
@@ -79,7 +81,9 @@ export function createStorageReadWriteHandlers(deps: StorageIpcDeps): StorageRea
       const session = deps.getSessionContext(sessionId);
       if (!session) throw new Error('需要登录后操作（会话已过期或未登录）');
       const rows = await storage.queryAudit(f as Parameters<StorageBackend['queryAudit']>[0]);
-      return rows.filter((a) => auditVisibleToSession(a, session));
+      return rows
+        .filter((a) => auditVisibleToSession(a, session))
+        .map((a) => sanitizeAuditForSession(a, session));
     },
   };
 }

@@ -1,7 +1,8 @@
 // P2-8：putMemory 的 mem_id 形状与归属校验（浏览器数据面 + Electron IPC 共用同一判据）。
 import { describe, it, expect } from 'vitest';
 import {
-  auditVisibleToSession, checkMemoryWriteOwnership, isSafeMemId, memoryVisibleToSession, stampAuditTenant, type SessionTenant,
+  auditVisibleToSession, checkMemoryWriteOwnership, isSafeMemId, memoryVisibleToSession,
+  projectVisibleToSession, sanitizeAuditForSession, stampAuditTenant, type SessionTenant,
 } from '../memoryOwnership.ts';
 
 const SESSION = { enterprise_id: 'e1', team_id: 't1', user_id: 'u1', role: 'member' };
@@ -29,18 +30,45 @@ describe('成员/管理员可见性矩阵', () => {
       { request_id: 'kernel', action: 'recall', enterprise_id: 'e1', team_id: 't1', user_id: 'u1', ts: 3, detail: {} },
       { request_id: 'other-user', action: 'memory_op', enterprise_id: 'e1', team_id: 't1', user_id: 'member2', ts: 4, detail: {} },
       { request_id: 'other-tenant', action: 'write', enterprise_id: 'e2', team_id: 't2', ts: 5, detail: {} },
-      // 历史行：无租户字段，不猜归属，按 user_id 兼容判定
+      // 历史行：无租户字段 → 归属未知，降级为 admin-only（不猜归属）
       { request_id: 'legacy-shared', action: 'write', ts: 6, detail: {} },
       { request_id: 'legacy-other', action: 'write', user_id: 'member2', ts: 7, detail: {} },
     ];
     const visible = (session: SessionTenant) => rows.filter((r) => auditVisibleToSession(r, session)).map((r) => r.request_id);
-    expect(visible(member)).toEqual(['shared', 'mine', 'kernel', 'legacy-shared']);
+    expect(visible(member)).toEqual(['shared', 'mine', 'kernel']);
     expect(visible(admin)).toEqual(rows.map((r) => r.request_id));
   });
 
   it('审计：只带一半租户字段 fail-closed，不因缺 team 就放行', () => {
     const half = { request_id: 'half', action: 'write', enterprise_id: 'e1', ts: 1, detail: {} };
     expect(auditVisibleToSession(half, member)).toBe(false);
+  });
+
+  it('P1-2 审计脱敏：成员读他人的召回 query / 过滤预览 → 已脱敏；自己的行保留', () => {
+    const other = {
+      request_id: 'r_other', action: 'recall', enterprise_id: 'e1', team_id: 't1', user_id: 'member2', ts: 1,
+      detail: { query: '机密问题', content_preview: '机密正文', filters: { project_id: 'P1' }, hits: 2 },
+    };
+    const mine = { ...other, request_id: 'r_mine', user_id: 'member1' };
+    const a = sanitizeAuditForSession(other, member) as typeof other;
+    expect(a.detail.query).toBe('[已脱敏]');
+    expect(a.detail.content_preview).toBe('[已脱敏]');
+    expect(a.detail.filters).toBe('[已脱敏]');
+    expect(a.detail.hits).toBe(2);
+    expect((sanitizeAuditForSession(mine, member) as typeof mine).detail.query).toBe('机密问题');
+    expect((sanitizeAuditForSession(other, admin) as typeof other).detail.query).toBe('机密问题');
+  });
+
+  it('P1-7 项目租户：成员只看本租户；历史无租户只兼容 shared；user 池仍限 owner', () => {
+    const project = (over: Record<string, unknown>) => ({ project_id: 'P1', kind: 'general', ...over });
+    expect(projectVisibleToSession(project({ enterprise_id: 'e1', team_id: 't1' }), member)).toBe(true);
+    expect(projectVisibleToSession(project({ enterprise_id: 'e2', team_id: 't2' }), member)).toBe(false);
+    expect(projectVisibleToSession(project({}), member)).toBe(false);
+    expect(projectVisibleToSession(project({ kind: 'shared' }), member)).toBe(true);
+    expect(projectVisibleToSession(
+      project({ kind: 'user', owner_user_id: 'member2', enterprise_id: 'e1', team_id: 't1' }), member,
+    )).toBe(false);
+    expect(projectVisibleToSession(project({}), admin)).toBe(true);
   });
 
   it('记忆：成员看同租户共享/内核行与本人行，不看他人私有行；管理员全量', () => {

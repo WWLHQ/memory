@@ -1033,14 +1033,18 @@ describe('批次28-A 内核数据面端点', () => {
     expect(sys.status).toBe(403);
     await expect(storage.getMemory('mem_sys')).resolves.toBeNull();
 
-    await storage.createProject({ project_id: 'P_other', kind: 'user', owner_user_id: 'u2', created_by: 'admin' });
+    await storage.createProject({
+      project_id: 'P_other', kind: 'user', owner_user_id: 'u2', enterprise_id: 'ent_001', team_id: TEAM, created_by: 'admin',
+    });
     const other = await invoke(base, member, {
       method: 'putMemory',
       args: [{ ...MEM, mem_id: 'mem_other', project_id: 'P_other', user_id: undefined }],
     });
     expect(other.status).toBe(403);
 
-    await storage.createProject({ project_id: 'P_mine', kind: 'user', owner_user_id: ACCOUNT, created_by: 'admin' });
+    await storage.createProject({
+      project_id: 'P_mine', kind: 'user', owner_user_id: ACCOUNT, enterprise_id: 'ent_001', team_id: TEAM, created_by: 'admin',
+    });
     const mine = await invoke(base, member, {
       method: 'putMemory',
       args: [{ ...MEM, mem_id: 'mem_mine', project_id: 'P_mine', user_id: undefined }],
@@ -1235,5 +1239,108 @@ describe('管理员账号 · 企业标识字段管理', () => {
     });
     expect(r.status).toBe(400);
     expect(listAccounts().find((a) => a.account === ACCOUNT)?.enterprise_id).toBe('local');
+  });
+});
+
+describe('P1 审计/租户收口', () => {
+  beforeEach(async () => {
+    resetAuthStore();
+    tmp = mkdtempSync(join(tmpdir(), 'home-srv-p1-'));
+    dataFile = join(tmp, 'audit.json');
+    registerAccount(ACCOUNT, hashPassword('pw'), { enterprise_id: 'ent_001', team_id: TEAM, perspective: 'team' });
+  });
+  afterEach(async () => {
+    await close(server);
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it('P1-2/P1-3：成员看不到无租户历史行；他人的 query/预览脱敏，自己的保留', async () => {
+    const { InMemoryStorage } = await import('../../core/memagent/storage.ts');
+    const storage = new InMemoryStorage();
+    server = createServer({ port: 0, dataFile, kernelStorage: storage });
+    base = await listen(server);
+    const member = await loginSid(base);
+    const admin = await adminLoginSid(base);
+
+    const baseRow = { action: 'recall' as const, ts: 1, enterprise_id: 'ent_001', team_id: TEAM };
+    await storage.appendAudit({ ...baseRow, request_id: 'r_mine', user_id: ACCOUNT, detail: { query: '我的问题' } });
+    await storage.appendAudit({ ...baseRow, request_id: 'r_shared', detail: { query: '团队秘密', content_preview: '正文秘密' } });
+    await storage.appendAudit({ ...baseRow, request_id: 'r_other', user_id: 'u2', detail: { query: '别人的问题' } });
+    await storage.appendAudit({ request_id: 'r_legacy', action: 'recall', ts: 1, detail: { query: '历史问题' } });
+
+    const m = (await (await invoke(base, member, { method: 'queryAudit', args: [{ action: 'recall' }] })).json()) as {
+      result: Array<{ request_id: string; detail: Record<string, unknown> }>;
+    };
+    expect(m.result.map((r) => r.request_id)).toEqual(['r_mine', 'r_shared']);
+    expect(m.result.find((r) => r.request_id === 'r_mine')?.detail.query).toBe('我的问题');
+    expect(m.result.find((r) => r.request_id === 'r_shared')?.detail.query).toBe('[已脱敏]');
+    expect(m.result.find((r) => r.request_id === 'r_shared')?.detail.content_preview).toBe('[已脱敏]');
+
+    const a = (await (await invoke(base, admin, { method: 'queryAudit', args: [{ action: 'recall' }] })).json()) as {
+      result: Array<{ request_id: string; detail: Record<string, unknown> }>;
+    };
+    expect(a.result.map((r) => r.request_id)).toEqual(['r_mine', 'r_shared', 'r_other', 'r_legacy']);
+    expect(a.result.find((r) => r.request_id === 'r_shared')?.detail.query).toBe('团队秘密');
+  });
+
+  it('P1-4：管理员普通数据读取写 admin_read 留痕（不含正文）', async () => {
+    const { InMemoryStorage } = await import('../../core/memagent/storage.ts');
+    const storage = new InMemoryStorage();
+    server = createServer({ port: 0, dataFile, kernelStorage: storage });
+    base = await listen(server);
+    const admin = await adminLoginSid(base);
+    await storage.putMemory({
+      mem_id: 'm_read', project_id: 'P1', enterprise_id: 'ent_001', team_id: TEAM,
+      category: 'fact', layer: 'L1', content: 'secret-content', decay_class: 'hot',
+      pinned: false, locked: false, version: 1, created_at: 1,
+    } as never);
+
+    expect((await invoke(base, admin, { method: 'listMemories', args: [{}] })).status).toBe(200);
+    const rows = (await (await invoke(base, admin, { method: 'queryAudit', args: [{ action: 'admin_read' }] })).json()) as {
+      result: Array<{ detail: Record<string, unknown> }>;
+    };
+    const hit = rows.result.find((r) => r.detail.method === 'listMemories');
+    expect(hit).toBeTruthy();
+    expect(JSON.stringify(hit)).not.toContain('secret-content');
+  });
+
+  it('P1-5：管理员数据面会话统一到内核租户', async () => {
+    server = createServer({
+      port: 0, dataFile,
+      adminDataTenant: { enterprise_id: 'e1', team_id: 't1' },
+    });
+    base = await listen(server);
+    const r = await postLogin(base, ADMIN_ACCOUNT, DEFAULT_ADMIN_PASSWORD);
+    expect(r.status).toBe(200);
+    const body = (await r.json()) as {
+      sessionId: string;
+      context: { enterprise_id: string; team_id: string; role: string };
+    };
+    expect(body.context).toMatchObject({ enterprise_id: 'e1', team_id: 't1', role: 'admin' });
+    const me = await fetch(`${base}/api/me`, { headers: { 'x-session-id': body.sessionId } });
+    expect(((await me.json()) as { context: { team_id: string } }).context.team_id).toBe('t1');
+  });
+
+  it('P1-6：团队变更后如实提示旧租户数据未迁移', async () => {
+    const { InMemoryStorage } = await import('../../core/memagent/storage.ts');
+    const storage = new InMemoryStorage();
+    server = createServer({ port: 0, dataFile, kernelStorage: storage });
+    base = await listen(server);
+    const admin = await adminLoginSid(base);
+    await storage.putMemory({
+      mem_id: 'm_old_team', project_id: 'P1', enterprise_id: 'ent_001', team_id: TEAM, user_id: ACCOUNT,
+      category: 'fact', layer: 'L1', content: 'old', decay_class: 'hot',
+      pinned: false, locked: false, version: 1, created_at: 1,
+    } as never);
+
+    const r = await fetch(`${base}/api/accounts/update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-session-id': admin },
+      body: JSON.stringify({ account: ACCOUNT, team_id: 'team_new' }),
+    });
+    expect(r.status).toBe(200);
+    const body = (await r.json()) as { tenant_migration?: { migrated: boolean; counts: { memories: number }; warning: string } };
+    expect(body.tenant_migration).toMatchObject({ migrated: false, counts: { memories: 1 } });
+    expect(body.tenant_migration?.warning).toContain('未迁移');
   });
 });

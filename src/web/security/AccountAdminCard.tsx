@@ -83,7 +83,10 @@ export function AdminAccountCard() {
     if (!r.ok) { setErr(r.error); show(`修改失败：${r.error}`); return; }
     setErr('');
     applyItems(r.items);
-    show(`${account} 团队/企业已更新，旧会话已失效`);
+    const migration = r.tenant_migration;
+    show(migration
+      ? `${account} 团队/企业已更新，旧会话已失效。${migration.warning}`
+      : `${account} 团队/企业已更新，旧会话已失效`);
   }
 
   async function submitPassword() {

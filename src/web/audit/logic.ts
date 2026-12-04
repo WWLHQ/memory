@@ -40,6 +40,7 @@ export const ACTION_LABEL: Record<AuditAction, string> = {
   agent_revoke: 'Agent 密钥吊销',
   auto_bind: 'Agent 自动绑定',
   unbound: 'Agent 撤销绑定',
+  admin_read: '管理员数据读取',
 };
 
 export function actionLabel(a: AuditAction): string {

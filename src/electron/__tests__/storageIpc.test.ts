@@ -72,12 +72,14 @@ describe('存储读写通道会话闸门（P0-3）', () => {
     await expect(h.getMemory('foreign', 's_ok')).rejects.toThrow('禁止读取');
     await expect(h.getMemory('other_user', 's_ok')).rejects.toThrow('禁止读取');
 
-    await storage.appendAudit({ request_id: 'r_own', action: 'memory_op', user_id: 'u1', ts: 1, detail: {} });
-    await storage.appendAudit({ request_id: 'r_other', action: 'memory_op', user_id: 'u2', ts: 2, detail: {} });
+    await storage.appendAudit({ request_id: 'r_own', action: 'memory_op', user_id: 'u1', enterprise_id: 'e1', team_id: 't1', ts: 1, detail: {} });
+    await storage.appendAudit({ request_id: 'r_other', action: 'memory_op', user_id: 'u2', enterprise_id: 'e1', team_id: 't1', ts: 2, detail: {} });
     // 本机共享动作（无 user_id）对成员可见：否则采集/召回审计会被整批漏掉（本页空数据根因）。
-    await storage.appendAudit({ request_id: 'r_system', action: 'memory_op', ts: 3, detail: {} });
+    await storage.appendAudit({ request_id: 'r_system', action: 'memory_op', ts: 3, enterprise_id: 'e1', team_id: 't1', detail: {} });
     await storage.appendAudit({ request_id: 'r_team', action: 'write', enterprise_id: 'e1', team_id: 't1', ts: 4, detail: {} });
     await storage.appendAudit({ request_id: 'r_foreign', action: 'write', enterprise_id: 'e2', team_id: 't2', ts: 5, detail: {} });
+    // P1-3：无租户字段的历史行归属未知，成员不可见，管理员仍可见。
+    await storage.appendAudit({ request_id: 'r_legacy', action: 'write', ts: 6, detail: {} });
     expect((await h.queryAudit({}, 's_ok')).map((a) => a.request_id)).toEqual(['r_own', 'r_system', 'r_team']);
 
     const admin = createStorageReadWriteHandlers({
@@ -88,7 +90,7 @@ describe('存储读写通道会话闸门（P0-3）', () => {
     expect((await admin.listMemories({}, 's_admin')).map((m) => m.mem_id).sort())
       .toEqual(['foreign', 'other_user', 'own', 'shared', 'sys']);
     expect((await admin.queryAudit({}, 's_admin')).map((a) => a.request_id))
-      .toEqual(['r_own', 'r_other', 'r_system', 'r_team', 'r_foreign']);
+      .toEqual(['r_own', 'r_other', 'r_system', 'r_team', 'r_foreign', 'r_legacy']);
   });
 });
 
@@ -147,12 +149,16 @@ describe('putMemory 归属校验（A7）', () => {
 
   it('P0-4：member 不能写他人私有项目；自己私有项目缺 user_id 时自动补 owner', async () => {
     const { storage, h } = make(MEMBER);
-    await storage.createProject({ project_id: 'P_other', kind: 'user', owner_user_id: 'u2', created_by: 'admin' });
+    await storage.createProject({
+      project_id: 'P_other', kind: 'user', owner_user_id: 'u2', enterprise_id: 'e1', team_id: 't1', created_by: 'admin',
+    });
     await expect(h.putMemory({ ...MEM, mem_id: 'm_priv_other', project_id: 'P_other', user_id: undefined }, 's_ok'))
       .rejects.toThrow('他人私有项目');
     expect(await storage.getMemory('m_priv_other')).toBeNull();
 
-    await storage.createProject({ project_id: 'P_mine', kind: 'user', owner_user_id: 'u1', created_by: 'admin' });
+    await storage.createProject({
+      project_id: 'P_mine', kind: 'user', owner_user_id: 'u1', enterprise_id: 'e1', team_id: 't1', created_by: 'admin',
+    });
     await h.putMemory({ ...MEM, mem_id: 'm_priv_mine', project_id: 'P_mine', user_id: undefined }, 's_ok');
     expect((await storage.getMemory('m_priv_mine'))?.user_id).toBe('u1');
   });

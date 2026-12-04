@@ -42,27 +42,77 @@ export function memoryVisibleToSession(row: unknown, session: SessionTenant): bo
   return isSharedOrOwnRow(m, session);
 }
 
-/** 项目注册表可见性：user 池仅 owner 本人；shared/archive/general 对同机账号公开（管理员全量）。 */
+/** 项目注册表可见性：成员只能看本租户项目；user 池再加 owner 限制。
+ *  历史行没有任何租户字段时只兼容「全局共享池」（kind=shared），其余按未知归属 fail-closed。 */
 export function projectVisibleToSession(row: unknown, session: SessionTenant): boolean {
   const p = asRecord(row);
   if (!p) return false;
   if (session.role === 'admin') return true;
+  if (!projectTenantMatches(p, session)) return false;
   return p.kind !== 'user' || p.owner_user_id === session.user_id;
+}
+
+/** 项目租户判定：有租户字段必须严格一致；完全没有时只认 legacy shared；只有一半 fail-closed。 */
+export function projectTenantMatches(row: Record<string, unknown>, session: SessionTenant): boolean {
+  const hasEnterprise = typeof row.enterprise_id === 'string' && row.enterprise_id.length > 0;
+  const hasTeam = typeof row.team_id === 'string' && row.team_id.length > 0;
+  if (!hasEnterprise && !hasTeam) return row.kind === 'shared';
+  if (!hasEnterprise || !hasTeam) return false;
+  return row.enterprise_id === session.enterprise_id && row.team_id === session.team_id;
 }
 
 /**
  * 审计可见性（成员）：
  *   1) 有租户字段 → 必须与会话租户一致（跨租户/跨团队一律不可见）；
- *   2) 无租户字段的历史行 → 不猜归属，按 user_id 兼容判定（见 isSharedOrOwnRow）；
+ *   2) 无租户字段的历史行 → 归属未知，统一降级为 admin-only（不猜归属）；
  *   3) 共享行 = 无 user_id / system / refine_queue / 本机内核账号；其余必须等于本人。
- *  管理员全量可见（管理台只给聚合，不铺正文；数据页读取由 requireDataUse 留痕）。
+ *  管理员全量可见（管理台只给聚合，不铺正文；数据页读取由 admin_read 留痕）。
  */
 export function auditVisibleToSession(row: unknown, session: SessionTenant): boolean {
   const a = asRecord(row);
   if (!a) return false;
   if (session.role === 'admin') return true;
+  if (!hasAuditTenant(a)) return false;
   if (!auditTenantMatches(a, session)) return false;
   return isSharedOrOwnRow(a, session);
+}
+
+/** 审计读取脱敏：成员读不到他人的召回 query / 过滤预览等自由文本；自己的行保持原样。 */
+export function sanitizeAuditForSession<T>(row: T, session: SessionTenant): T {
+  const a = asRecord(row);
+  if (!a || session.role === 'admin') return row;
+  if (a.user_id === session.user_id) return row;
+  const detail = asRecord(a.detail);
+  if (!detail) return row;
+  return { ...a, detail: redactAuditDetail(detail) } as T;
+}
+
+const AUDIT_FREE_TEXT_KEYS = new Set([
+  'query', 'content_preview', 'hit_keywords', 'matched_terms', 'source_excerpt',
+  'filters', 'preview', 'entry', 'mems_detail', 'notes',
+]);
+const REDACTED = '[已脱敏]';
+
+function redactAuditDetail(value: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (AUDIT_FREE_TEXT_KEYS.has(k)) {
+      out[k] = REDACTED;
+      continue;
+    }
+    if (v && typeof v === 'object') {
+      if (Array.isArray(v)) {
+        out[k] = v.map((item) => (item && typeof item === 'object' && !Array.isArray(item)
+          ? redactAuditDetail(item as Record<string, unknown>)
+          : item));
+      } else {
+        out[k] = redactAuditDetail(v as Record<string, unknown>);
+      }
+      continue;
+    }
+    out[k] = v;
+  }
+  return out;
 }
 
 /** 审计写入时补租户字段：已有值不覆盖（历史/显式归因优先），缺省取会话租户。 */
@@ -82,12 +132,15 @@ function sameTenant(row: Record<string, unknown>, session: SessionTenant): boole
   return row.enterprise_id === session.enterprise_id && row.team_id === session.team_id;
 }
 
-/** 审计行历史上没有租户字段：有就严格比对，没有就按 user_id 兼容；只有一半也 fail-closed。 */
-function auditTenantMatches(row: Record<string, unknown>, session: SessionTenant): boolean {
+function hasAuditTenant(row: Record<string, unknown>): boolean {
   const hasEnterprise = typeof row.enterprise_id === 'string' && row.enterprise_id.length > 0;
   const hasTeam = typeof row.team_id === 'string' && row.team_id.length > 0;
-  if (!hasEnterprise && !hasTeam) return true;
-  if (!hasEnterprise || !hasTeam) return false;
+  return hasEnterprise && hasTeam;
+}
+
+/** 审计行有租户字段时必须严格一致；只有一半也 fail-closed。 */
+function auditTenantMatches(row: Record<string, unknown>, session: SessionTenant): boolean {
+  if (!hasAuditTenant(row)) return false;
   return row.enterprise_id === session.enterprise_id && row.team_id === session.team_id;
 }
 

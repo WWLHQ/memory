@@ -101,6 +101,8 @@ export class SqliteStorage implements StorageBackend {
     const rec: ProjectRecord = {
       project_id,
       kind: input.kind ?? 'general',
+      ...(input.enterprise_id ? { enterprise_id: input.enterprise_id } : {}),
+      ...(input.team_id ? { team_id: input.team_id } : {}),
       owner_user_id: input.owner_user_id,
       display_name: input.display_name,
       created_at: Date.now(),
@@ -126,6 +128,8 @@ export class SqliteStorage implements StorageBackend {
     const conds: string[] = [];
     const params: (string | null)[] = [];
     if (filter?.kind) { conds.push('kind = ?'); params.push(filter.kind); }
+    if (filter?.enterprise_id) { conds.push("json_extract(doc, '$.enterprise_id') = ?"); params.push(filter.enterprise_id); }
+    if (filter?.team_id) { conds.push("json_extract(doc, '$.team_id') = ?"); params.push(filter.team_id); }
     if (filter?.owner_user_id) { conds.push('owner_user_id = ?'); params.push(filter.owner_user_id); }
     const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
     const rows = this.db.prepare(`SELECT doc FROM projects ${where} ORDER BY project_id`).all(...params) as { doc: string }[];

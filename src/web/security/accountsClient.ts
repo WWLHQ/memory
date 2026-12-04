@@ -56,13 +56,23 @@ export async function fetchAccounts(): Promise<ApiResult<{ items: AccountView[] 
   }
 }
 
+/** 改团队/企业后的旧数据盘点结果（后端只统计，不自动迁移） */
+export interface TenantMigrationNotice {
+  migrated: false;
+  from: { enterprise_id: string; team_id: string };
+  to: { enterprise_id: string; team_id: string };
+  counts?: { memories: number; audits: number; projects: number };
+  warning: string;
+  error?: string;
+}
+
 /** 改角色/团队（仅管理员） */
 export async function updateAccount(patch: {
   account: string;
   role?: AccountRole;
   team_id?: string;
   enterprise_id?: string;
-}): Promise<ApiResult<{ items: AccountView[] }>> {
+}): Promise<ApiResult<{ items: AccountView[]; tenant_migration?: TenantMigrationNotice }>> {
   const headers = sessionHeaders();
   if (!headers) return { ok: false, error: '未登录' };
   try {
@@ -71,9 +81,11 @@ export async function updateAccount(patch: {
       headers,
       body: JSON.stringify(patch),
     });
-    const body = (await res.json().catch(() => ({}))) as { items?: AccountView[]; error?: string };
+    const body = (await res.json().catch(() => ({}))) as {
+      items?: AccountView[]; error?: string; tenant_migration?: TenantMigrationNotice;
+    };
     if (!res.ok) return { ok: false, error: failReason(res, body) };
-    return { ok: true, items: body.items ?? [] };
+    return { ok: true, items: body.items ?? [], tenant_migration: body.tenant_migration };
   } catch {
     return { ok: false, error: '登录后端不可达' };
   }

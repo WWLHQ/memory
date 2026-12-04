@@ -76,6 +76,8 @@ export async function runCreateProjectTool(
   const input: CreateProjectInput = {
     project_id: projectId,
     kind,
+    enterprise_id: account.enterprise_id,
+    team_id: account.team_id,
     ...(ownerUserId !== undefined ? { owner_user_id: ownerUserId } : {}),
     ...(optionalString(args.display_name, 'create_project.display_name') !== undefined
       ? { display_name: optionalString(args.display_name, 'create_project.display_name') } : {}),
