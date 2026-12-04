@@ -220,7 +220,7 @@ export function FeedbackPage() {
                       {shownRecords.slice(0, 10).map((r, i) => (
                         <tr key={`${r.id}-${i}`} data-testid={`fb-row-${i}`} data-action={r.action}>
                           <td className="num">{clock(r.created_at)}</td>
-                          <td className="mono">{r.memory_id}</td>
+                          <td className="mono trunc" title={r.memory_id}>{r.memory_id}</td>
                           <td><span className={`badge ${actionTone(r.action)}`}>{actionLabel(r.action)}</span></td>
                           <td>{r.rating > 0 ? `${r.rating}★` : '未评分'}</td>
                           <td className="num" style={{ color: r.trust_delta > 0 ? 'var(--ok)' : r.trust_delta < 0 ? 'var(--err)' : undefined }}>
@@ -305,7 +305,7 @@ export function FeedbackPage() {
                         <td className="num">{r.hits !== null ? r.hits : '未取数'}</td>
                         <td>{r.mode || '未记录'}</td>
                         <td className="num">{tokenText(r)}</td>
-                        <td>{r.client ?? '未记录'}</td>
+                        <td className="trunc" title={r.client ?? '未记录'}>{r.client ?? '未记录'}</td>
                       </tr>
                     ))}
                   </tbody>
