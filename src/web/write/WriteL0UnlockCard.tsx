@@ -113,7 +113,7 @@ export function WriteL0UnlockCard({
                     {busy ? '解锁中…' : '解锁并自动重放'}
                   </button>
                 </div>
-                <span className="af-note">成功/失败都立刻清空密码，绝不进日志与审计。普通成员请找管理员在安全页解锁。</span>
+                <span className="af-note">密码用后即清，不落日志；成员请找管理员。</span>
               </>
             ) : role === 'member' && context?.user_id ? (
               <>
@@ -141,7 +141,7 @@ export function WriteL0UnlockCard({
                     {busy ? '解锁中…' : '解锁并自动重放'}
                   </button>
                 </div>
-                <span className="af-note">用管理员发给你的写解锁口令自解锁（§4.4.4-B · 与管理密码互不替代）。成功/失败都立刻清空口令，绝不进日志与审计。</span>
+                <span className="af-note">用管理员发的写解锁口令；与管理密码不通用，用后即清。</span>
               </>
             ) : (
               <p className="af-note" data-testid="l0-unlock-need-admin">

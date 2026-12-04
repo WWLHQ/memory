@@ -156,6 +156,10 @@ a.af-pill { text-decoration: none; }
   box-shadow: 0 1px 2px rgba(16, 32, 48, .06);
 }
 
+/* ── 最近写入：固定列宽下长编号/徽标不得溢出到相邻列 ── */
+.wr-recent-table td.num.trunc { overflow: hidden; text-overflow: ellipsis; }
+.wr-recent-table td .badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+
 /* ── 响应式：变窄时双栏→单栏、表单两列→一列（布局适配，非版式偏差） ── */
 @media (max-width: 900px) {
   .wr-cols { grid-template-columns: 1fr; }

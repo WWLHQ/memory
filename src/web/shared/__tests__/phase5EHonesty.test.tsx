@@ -132,12 +132,12 @@ describe('5-E / B10 内核写路径四种真实结果（C 类诚实重标注）'
     expect(src('src/web/write/logic.ts')).not.toMatch(/dedupAction === 'merge'/);
   });
 
-  it('DedupCard note 明写四种真实结果，且不留待办式旧措辞', () => {
+  it('DedupCard note 用短标签明写四种真实结果，且不留待办式旧措辞', () => {
     render(<DedupCard result={makeDedup()} />);
     const note = screen.getByTestId('dedup-note');
-    for (const v of ['新建', '嫁接', '重复保留', '质量门拦截']) expect(note).toHaveTextContent(v);
-    expect(note).toHaveTextContent('全部由内核自动裁决');
-    expect(note).toHaveTextContent('不存在用户可选的');
+    for (const v of ['新建', '嫁接', '保留', '拦截']) expect(note).toHaveTextContent(v);
+    expect(note).toHaveTextContent('结果四选一');
+    expect(note).not.toHaveTextContent('用户可选');
     expect(note).not.toHaveTextContent('尚未接入写路径');
   });
 

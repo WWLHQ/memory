@@ -222,7 +222,7 @@ export function WritePage({ load = coreListExisting }: { load?: () => Promise<Ex
                     <div className="empty">
                       <div className="ec">0</div>
                       <b>还没有回执</b>
-                      <span>本次写入未入库，不出成功回执；质量门拦截不是写入，不计入最近写入。</span>
+                      <span>本次写入未入库，不出成功回执；不计入最近写入。</span>
                     </div>
                   </div>
                   <div className="card-ft"><span>提交后由内核签发</span><span className="right">请求号回填</span></div>
@@ -238,7 +238,7 @@ export function WritePage({ load = coreListExisting }: { load?: () => Promise<Ex
                     <div data-testid="kernel-error">
                       <b data-testid="kernel-error-title">读取查重候选失败：内核数据没读到</b>
                       <div className="note mt8" data-testid="kernel-error-reason">原因：{dedupError ?? '未知错误'}</div>
-                      <p className="note mt8">这不是「账本为空」——真的没有候选时会明确写「空」。请确认桌面端正在运行，然后重试。</p>
+                      <p className="note mt8">读取失败，不等于账本为空；请确认桌面端运行后重试。</p>
                       <button type="button" className="btn xs mt8" data-testid="kernel-retry" onClick={retryDedup}>重试</button>
                     </div>
                   </div>
@@ -251,9 +251,9 @@ export function WritePage({ load = coreListExisting }: { load?: () => Promise<Ex
                 <div className="card-hd"><h2>写入后会怎样</h2><span className="right badge plain">规则</span></div>
                 <div className="card-bd">
                   <div className="rule-list">
-                    <div className="rr"><i>1</i><div><b>新建</b> · 没有高相似内容时落为新条目</div></div>
-                    <div className="rr"><i>2</i><div><b>嫁接</b> · 相似度达到阈值时生成新版本，旧版本保留</div></div>
-                    <div className="rr"><i>3</i><div><b>拦截</b> · 内容过短或信号弱时直接挡下，不入库</div></div>
+                    <div className="rr"><i>1</i><div><b>新建</b> · 无高相似内容</div></div>
+                    <div className="rr"><i>2</i><div><b>嫁接</b> · 达阈值生成新版本</div></div>
+                    <div className="rr"><i>3</i><div><b>拦截</b> · 过短或信号弱，不入库</div></div>
                   </div>
                 </div>
                 <div className="card-ft"><span>阈值来自内核</span><span className="right">只读</span></div>

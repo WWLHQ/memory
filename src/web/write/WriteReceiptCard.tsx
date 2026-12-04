@@ -71,7 +71,7 @@ export function WriteReceiptCard({ receipt }: { receipt: WriteReceipt }) {
         </div>
         <p className="note mt8">
           请求号 <span className="mono" data-testid="receipt-request-id">{receipt.request_id || '账本无链路'}</span>
-          {' '}· 字段全部来自内核本次返回 · 回执不可编辑、不可重放；L1–L6 分层由内核签发，界面不再逐层展示。
+          {' '}· 字段来自内核返回 · 只读，不可重放 · 界面不再逐层展示。
         </p>
       </div>
     </section>
@@ -168,7 +168,7 @@ export function WriteRecentWritesCard({
         <div className="empty" data-testid="recent-writes-empty">
           <div className="ec">0</div>
           <b>账本暂无写入（真实 0 条）</b>
-          <span>只统计真实落库的写入（新建 / 嫁接 / 保留）；质量门拦截不是写入，不计入。完成一次真实写入后这里才出现行。</span>
+          <span>只计真实落库行；质量门拦截不是写入，不计入。</span>
         </div>
       ) : shown.length === 0 ? (
         <div className="empty" data-testid="recent-writes-filter-empty">
@@ -176,22 +176,22 @@ export function WriteRecentWritesCard({
         </div>
       ) : (
         <div className="table-wrap">
-          <table className="table" data-testid="recent-writes">
+          <table className="table wr-recent-table" data-testid="recent-writes">
             <thead>
               <tr>
-                <th style={{ width: 92 }}>时间</th>
-                <th style={{ width: 150 }}>记忆编号</th>
-                <th style={{ width: 104 }}>动作</th>
-                <th style={{ width: 60 }}>层</th>
+                <th style={{ width: 74 }}>时间</th>
+                <th style={{ width: 168 }}>记忆编号</th>
+                <th style={{ width: 124 }}>动作</th>
+                <th style={{ width: 52 }}>层</th>
                 <th>结果</th>
-                <th style={{ width: 82 }} className="act">操作</th>
+                <th style={{ width: 68 }} className="act">操作</th>
               </tr>
             </thead>
             <tbody>
               {shown.map((r) => (
                 <tr key={r.request_id} data-kind={recentKind(r)}>
                   <td className="num">{fmtHMS(r.ts)}</td>
-                  <td className="num">{r.memory_id ?? '未写入'}</td>
+                  <td className="num trunc" title={r.memory_id ?? '未写入'}>{r.memory_id ?? '未写入'}</td>
                   <td><span className={`badge ${recentKind(r) === 'create' ? 'ok' : recentKind(r) === 'graft' ? 'info' : 'warn'}`}>{r.result}</span></td>
                   <td className="num">{r.layers}</td>
                   <td className="trunc">{r.source || '来源未记录'}</td>
@@ -212,7 +212,7 @@ export function WriteRecentWritesCard({
         </div>
       )}
       <div className="card-ft">
-        <span>只统计新建、嫁接、保留三类真实落库行</span>
+        <span>只计真实落库行</span>
         <span className="right">显示 {shown.length} / {rows.length} 条</span>
       </div>
     </section>

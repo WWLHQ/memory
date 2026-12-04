@@ -61,10 +61,7 @@ export function DedupCard({
         )}
         <p className="note mt8" data-testid="dedup-note">
           {hasContent ? (is_duplicate ? '高于阈值，预计判重 · ' : '低于阈值，预计不判重 · ') : ''}
-          判重由内核写路径真实执行，此处仅预览。内核写路径只有四种真实结果：新建、分支嫁接、重复保留、质量门拦截，
-          全部由内核自动裁决；不存在用户可选的「合并/覆盖/保留」模式。
-          真正判重由内核在提交时按四维（语义/关键词/实体/结构）对照同一阈值执行，未接入大模型时只查 L1。
-          五维查重与短路嫁接详情见「净化生长」页；此处不做假刻度。
+          内核判重：四维比对，未接入大模型时只查 L1；结果四选一：新建 / 嫁接 / 保留 / 拦截。
         </p>
         <button type="button" className="btn xs mt8" onClick={() => requestShellView('growth')}>
           查看净化生长 →
