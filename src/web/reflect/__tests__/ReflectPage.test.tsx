@@ -29,7 +29,7 @@ const result: ReflectPayload = {
 };
 const recordedAt = Date.UTC(2026, 10, 29, 1, 20);
 const recordedHistory: ReflectHistory = {
-  reflect: [{ request_id: result.request_id, action: 'reflect', ts: recordedAt, project_id: 'P1', detail: { ok: true, usage: result.usage, evidence: ['E1'], conflicts: 0, llm_calls: 1 } }],
+  reflect: [{ request_id: result.request_id, action: 'reflect', ts: recordedAt, project_id: 'P1', detail: { ok: true, query: '总结项目', usage: result.usage, evidence: ['E1'], conflicts: 0, llm_calls: 1 } }],
   feedback: [],
 };
 
@@ -56,18 +56,18 @@ describe('记忆反思工作台页面', () => {
     for (const name of ['反思', '记录', '状态']) {
       expect(screen.getByRole('button', { name: new RegExp(`^${name}`) })).toBeTruthy();
     }
-    expect(screen.getByRole('button', { name: '导出结果' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '导出结果' })).toBeNull();
     expect(screen.getByText('自动写回')).toBeTruthy();
     expect(screen.getAllByText('未开放').length).toBeGreaterThan(0);
   });
 
-  it('状态页保留确认稿的四张卡片、质量图例和角色边界', async () => {
+  it('状态页保留四张真实状态卡片、质量图例和角色边界', async () => {
     render(<ReflectPage />);
     await waitFor(() => expect(m.loadReflectHistory).toHaveBeenCalled());
     fireEvent.click(screen.getByRole('button', { name: '状态' }));
     const view = screen.getByTestId('reflect-status-view');
     expect(view.querySelectorAll('.reflect-grid-equal > .reflect-card')).toHaveLength(4);
-    for (const title of ['加载与空状态', '错误与不可用', '数据质量图例', '角色与开放范围']) {
+    for (const title of ['数据质量口径', '角色与开放范围', '运行状态', '相关页面']) {
       expect(within(view).getByText(title)).toBeTruthy();
     }
     for (const quality of ['实读', '模型上报', '推导', '估算', '不可用']) {
@@ -75,13 +75,13 @@ describe('记忆反思工作台页面', () => {
     }
     expect(within(view).getByText('审批 / 执行').closest('tr')).toHaveTextContent('未开放');
     expect(within(view).queryByText('LLM_UNAVAILABLE')).toBeNull();
-    expect(within(view).getByText(/这不代表模型一定可用/)).toBeTruthy();
+    expect(within(view).getByText(/失败与空结果分开呈现/)).toBeTruthy();
   });
 
   it('查询只发真实只读参数，证据反馈写事件且结果时间来自审计', async () => {
     m.loadReflectHistory.mockResolvedValue(recordedHistory);
     await openQuery();
-    fireEvent.change(screen.getByLabelText(/^项目 ID/), { target: { value: 'P1' } });
+    fireEvent.change(screen.getByLabelText(/^项目$/), { target: { value: 'P1' } });
     fireEvent.click(screen.getByRole('button', { name: '开始只读反思' }));
     expect(await screen.findByTestId('reflect-result')).toHaveTextContent('真实模型返回的综合结论。');
     expect(m.runReflect).toHaveBeenCalledWith(expect.objectContaining({ query: '总结项目', project_id: 'P1', budget: 'medium' }));
@@ -106,23 +106,27 @@ describe('记忆反思工作台页面', () => {
   });
 
   it('真实失败审计与空账本分开呈现', async () => {
-    m.loadReflectHistory.mockResolvedValue({ reflect: [{ request_id: 'req_failed', action: 'reflect', ts: recordedAt, project_id: 'P1', detail: { ok: false, error_code: 'LLM_UNAVAILABLE', error: '未配置真实模型' } }], feedback: [] });
+    m.loadReflectHistory.mockResolvedValue({ reflect: [{ request_id: 'req_failed', action: 'reflect', ts: recordedAt, project_id: 'P1', detail: { ok: false, code: 'LLM_UNAVAILABLE', error: '未配置真实模型' } }], feedback: [] });
     render(<ReflectPage />);
     await waitFor(() => expect(m.loadReflectHistory).toHaveBeenCalled());
     fireEvent.click(screen.getByRole('button', { name: '状态' }));
     const view = screen.getByTestId('reflect-status-view');
     expect(within(view).getByText('模型不可用', { exact: true })).toBeTruthy();
-    expect(view).toHaveTextContent('记忆反思不会用模板冒充综合');
-    expect(within(view).getByText('已读取 1 条反思审计')).toBeTruthy();
+    expect(view).toHaveTextContent('失败与空结果分开呈现');
+    expect(view).toHaveTextContent('最近 1 条');
   });
 
   it('账本读取失败不把缺失统计冒充为零', async () => {
     m.loadReflectHistory.mockRejectedValueOnce(new Error('需要登录'));
     render(<ReflectPage />);
     expect(await screen.findByRole('alert')).toHaveTextContent('需要登录');
-    expect(screen.getAllByText('不可用', { exact: true })).toHaveLength(4);
+    const kpiValues = document.querySelectorAll('.kpis .kpi .v');
+    expect(kpiValues).toHaveLength(4);
+    kpiValues.forEach((node) => expect(node).toHaveTextContent('不可用'));
     expect(screen.queryByRole('img')).toBeNull();
     expect(screen.queryByText('0', { exact: true })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
+    expect(screen.getByRole('tab', { name: /反馈事件 不可用/ })).toBeTruthy();
   });
 
   it('缺失 usage 显示不可用，不补零', async () => {
@@ -153,6 +157,19 @@ describe('记忆反思工作台页面', () => {
     }
   });
 
+  it('审计问题显示在最近反思与记录表，不用模板标题顶替', async () => {
+    m.loadReflectHistory.mockResolvedValue(recordedHistory);
+    render(<ReflectPage />);
+    await waitFor(() => expect(screen.getByText('总结项目', { exact: true })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
+    const table = screen.getByRole('table');
+    expect(within(table).getByText('总结项目')).toBeTruthy();
+    fireEvent.click(within(table).getByRole('button', { name: '查看' }));
+    const modal = screen.getByTestId('reflect-detail');
+    expect(within(modal).getByText('总结项目')).toBeTruthy();
+    expect(within(modal).getByText(/审计不持久化完整回答/)).toBeTruthy();
+  });
+
   it('审计缺少证据、冲突或调用字段时显示未记录，不补零', async () => {
     m.loadReflectHistory.mockResolvedValue({
       reflect: [{ request_id: 'req_legacy', action: 'reflect', ts: recordedAt, project_id: 'P1', detail: { ok: true } }],
@@ -160,11 +177,10 @@ describe('记忆反思工作台页面', () => {
     });
     render(<ReflectPage />);
     await waitFor(() => expect(screen.getByText('综合完成', { exact: true })).toBeTruthy());
-    expect(screen.getByText(/证据 未记录 · 冲突 未记录/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
     const table = screen.getByRole('table');
     expect(within(table).getByText('未记录 / 未记录')).toBeTruthy();
-    expect(within(table).getByText('未记录', { exact: true })).toBeTruthy();
+    expect(within(table).getAllByText('未记录', { exact: true }).length).toBeGreaterThanOrEqual(2);
     expect(table).not.toHaveTextContent('0 / 0');
   });
 
@@ -172,7 +188,7 @@ describe('记忆反思工作台页面', () => {
     m.loadReflectHistory.mockResolvedValue({
       reflect: [
         recordedHistory.reflect[0],
-        { request_id: 'req_failed', action: 'reflect', ts: recordedAt - 1, project_id: 'P1', detail: { ok: false, error_code: 'LLM_UNAVAILABLE', error: '未配置真实模型' } },
+        { request_id: 'req_failed', action: 'reflect', ts: recordedAt - 1, project_id: 'P1', detail: { ok: false, code: 'LLM_UNAVAILABLE', error: '未配置真实模型' } },
       ],
       feedback: [],
     });
@@ -181,19 +197,24 @@ describe('记忆反思工作台页面', () => {
     fireEvent.click(screen.getByRole('button', { name: '状态' }));
     const view = screen.getByTestId('reflect-status-view');
     expect(within(view).getByText('模型不可用', { exact: true })).toBeTruthy();
-    expect(within(view).getByText('失败审计').closest('dt')?.nextElementSibling).toHaveTextContent('已记录');
-    expect(within(view).getByText('模型调用').closest('dt')?.nextElementSibling).toHaveTextContent('未调用');
+    const latestFailure = within(view).getByText('最近失败').closest('dt')?.nextElementSibling;
+    expect(latestFailure).toHaveTextContent('模型不可用');
+    const modelCall = within(view).getByText('模型调用').closest('dt')?.nextElementSibling;
+    expect(modelCall).toHaveTextContent('最近成功');
   });
 
   it('反馈审计加载中不把条数显示为零', async () => {
     let finish!: (value: ReflectHistory) => void;
     m.loadReflectHistory.mockReturnValueOnce(new Promise<ReflectHistory>((resolve) => { finish = resolve; }));
     render(<ReflectPage />);
+    const scopeCard = screen.getByText('本次范围', { exact: true }).closest('.card') as HTMLElement;
+    expect(within(scopeCard).getByText('读取中', { exact: true })).toBeTruthy();
+    expect(within(scopeCard).queryByText('执行中', { exact: true })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
-    expect(screen.getByText('读取中', { exact: true })).toBeTruthy();
-    expect(screen.queryByText('0 条', { exact: true })).toBeNull();
+    expect(screen.getAllByText('读取中', { exact: true }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('tab', { name: /反馈事件 0/ })).toBeNull();
     finish({ reflect: [], feedback: [] });
-    expect(await screen.findByText('0 条', { exact: true })).toBeTruthy();
+    expect(await screen.findByRole('tab', { name: /反馈事件 0/ })).toBeTruthy();
   });
 
   it('结果存在但审计回读失败时明确显示审计时间不可用', async () => {

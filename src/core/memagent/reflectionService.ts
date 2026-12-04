@@ -169,10 +169,12 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
   const startedAt = now();
   const budget = reflectBudget(input.budget, input.max_tokens);
   const projectId = input.project_id;
+  // 设计稿「记录/最近反思」需要问题文本；审计只存脱敏后的短预览，避免把密钥/URL 原样落盘。
+  const auditQuery = sanitizeL1(input.query).trim().slice(0, 300);
   if (!projectId) throw new ReflectError('FORBIDDEN', 'Reflect 必须显式指定 project_id');
   if (input.write_policy !== 'read_only') {
     const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
-      ok: false, code: 'WRITE_NOT_SUPPORTED', write_policy: input.write_policy,
+      ok: false, code: 'WRITE_NOT_SUPPORTED', query: auditQuery, write_policy: input.write_policy,
     });
     throw new ReflectError('WRITE_NOT_SUPPORTED', 'R0–R3 仅支持 read_only；建议与持久化写回尚未开放', { audit_id: audit });
   }
@@ -222,7 +224,7 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
   }
   if (evidence.length === 0) {
     const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
-      ok: false, code: 'NO_EVIDENCE', candidates: recall.hits.length,
+      ok: false, code: 'NO_EVIDENCE', query: auditQuery, candidates: recall.hits.length,
       recall_request_id: recall.request_id, write_policy: input.write_policy,
     });
     throw new ReflectError('NO_EVIDENCE', '没有通过项目、版本与内容校验的证据', { audit_id: audit });
@@ -230,7 +232,7 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
   const prompt = modelPrompt(input, evidence);
   if (prompt.length > budget.max_prompt_chars) {
     const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
-      ok: false, code: 'BUDGET_EXCEEDED', prompt_chars: prompt.length,
+      ok: false, code: 'BUDGET_EXCEEDED', query: auditQuery, prompt_chars: prompt.length,
       recall_request_id: recall.request_id, write_policy: input.write_policy,
     });
     throw new ReflectError('BUDGET_EXCEEDED', '证据 prompt 超出预算档上限', { audit_id: audit, prompt_chars: prompt.length });
@@ -246,7 +248,7 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
   }
   if (!provider || provider.isStub || !model) {
     const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
-      ok: false, code: 'LLM_UNAVAILABLE', candidates: recall.hits.length,
+      ok: false, code: 'LLM_UNAVAILABLE', query: auditQuery, candidates: recall.hits.length,
       evidence: evidence.map((e) => e.ref), recall_request_id: recall.request_id, write_policy: input.write_policy,
     });
     throw new ReflectError('LLM_UNAVAILABLE', '未配置可用真实模型；Reflect 不会用模板或 stub 冒充综合', { audit_id: audit });
@@ -265,7 +267,7 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
     } catch (error) {
       const code = error instanceof ReflectError ? error.code : 'LLM_UNAVAILABLE';
       const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
-        ok: false, code, candidates: recall.hits.length, evidence: evidence.map((e) => e.ref),
+        ok: false, code, query: auditQuery, candidates: recall.hits.length, evidence: evidence.map((e) => e.ref),
         llm_calls: calls.length + 1, recall_request_id: recall.request_id, write_policy: input.write_policy,
       });
       throw new ReflectError(code, code === 'TIMEOUT' ? 'Reflect 模型调用超时' : 'Reflect 模型调用失败', { audit_id: audit });
@@ -282,7 +284,7 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
   }
   if (!output) {
     const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
-      ok: false, code: 'CITATION_INVALID', candidates: recall.hits.length,
+      ok: false, code: 'CITATION_INVALID', query: auditQuery, candidates: recall.hits.length,
       evidence: evidence.map((e) => e.ref), llm_calls: calls.length,
       recall_request_id: recall.request_id, write_policy: input.write_policy,
     });
@@ -294,7 +296,7 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
   const observedAt = now();
   const usage = buildUsage(calls, budget.level, evidence.length, recall.hits.length, observedAt, options.pricingCnyPerMTok(), truncated);
   const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
-    ok: true, candidates: recall.hits.length, evidence: evidence.map((e) => e.ref),
+    ok: true, query: auditQuery, candidates: recall.hits.length, evidence: evidence.map((e) => e.ref),
     evidence_objects: evidence.map(({ ref, mem_id, version, content_hash }) => ({ ref, mem_id, version, content_hash })),
     evidence_hashes: evidence.map((e) => e.content_hash), llm_calls: calls.length,
     recall_request_id: recall.request_id, write_policy: input.write_policy,

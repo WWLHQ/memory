@@ -41,7 +41,9 @@ test.describe('记忆反思工作台', () => {
     await expect(page.getByRole('alert')).toContainText('宿主能力不可用');
     await expect(page.getByTestId('reflect-page')).toBeVisible();
     await expect(page.getByTestId('reflect-result')).toHaveCount(0);
-    await expect(page.getByText('不可用', { exact: true })).toHaveCount(4);
+    const kpiValues = page.locator('.kpis .kpi .v');
+    await expect(kpiValues).toHaveCount(4);
+    for (let i = 0; i < 4; i += 1) await expect(kpiValues.nth(i)).toHaveText('不可用');
     await page.getByLabel(/希望记忆反思回答什么/).fill('总结真实账本');
     await page.getByRole('button', { name: '开始只读反思' }).click();
     await expect(page.getByRole('alert')).toContainText('宿主能力不可用');
@@ -74,7 +76,7 @@ test.describe('记忆反思工作台', () => {
     expect(boxes[3].y).toBe(boxes[2].y);
     expect(boxes[2].y).toBeGreaterThan(boxes[0].y);
     expect(boxes[2].x).toBe(boxes[0].x);
-    for (const title of ['加载与空状态', '错误与不可用', '数据质量图例', '角色与开放范围']) {
+    for (const title of ['数据质量口径', '角色与开放范围', '运行状态', '相关页面']) {
       await expect(view.getByText(title, { exact: true })).toBeVisible();
     }
     for (const quality of ['实读', '模型上报', '推导', '估算', '不可用']) {
@@ -82,7 +84,7 @@ test.describe('记忆反思工作台', () => {
     }
     await expect(view).toContainText('真实账本不可读');
     await expect(view).not.toContainText('LLM_UNAVAILABLE');
-    await expect(view).toContainText('这不代表模型一定可用');
+    await expect(view).toContainText('失败与空结果分开呈现');
   });
 
   test('深色主题、键盘焦点和窄屏布局可用', async ({ page }) => {
