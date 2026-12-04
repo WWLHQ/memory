@@ -270,7 +270,7 @@ const WRITE_GATE_TOOLS = new Set([
  *  bubble-details（Qoder / fold 自证客户端）是真 <details>/<summary> 气泡，summary 不含 ▶ 且数字直连本次召回；
  *  其余三档是零 HTML 的纯 Markdown，摘要行首保留 ▶ + ⚙ 模式段，display.line 单行兜底同源。
  *  四档统一要求正文就地标注 [n]（compact 档无编号则不得凭空标）、不得编造编号、不预展开；
- *  WorkBuddy/CodeBuddy 等富媒体宿主仍走 markdown-compact + display.card，不输出 HTML 文本标签。 */
+ *  WorkBuddy/CodeBuddy 等富媒体宿主走 markdown-compact + display.card + show_widget 组件卡，不输出 HTML 文本标签。 */
 export function recallEchoNote(mode: RecallDisplayMode, cardRender: 'auto' | 'widget' | null = null): string {
   // 2026-11-29 用户纠偏：富媒体宿主 display.card 非 null 时，模型再输出一行文本摘要就是重复。
   // 旧文案同时要求「原样输出 display.markdown」和「二选一出卡」，轻量模型稳定执行前者 → 卡片上方永远多一行。
@@ -296,8 +296,8 @@ export function recallEchoNote(mode: RecallDisplayMode, cardRender: 'auto' | 'wi
   /** 2026-11-21 用户口径：摘要恒为**一整行**，行首 ▶ 黑三角 + ⚙ 模式，告警内联行尾 */
   const summaryShape = '**一整行**加粗摘要（已压到约 2 行宽）：行首「▶ ⚙ 模式简称」（黑三角 ▶ = 展开标记），接着「🎯 命中 N 条 (Nt) ｜ 📎 背景 N 条 (Nt) ｜ ⚡ 省 …t ｜ 💰 ¥…（省 ¥…） ｜ 今日 N 次 ｜ 全部 N 次」（命中用 🎯、背景用 📎，二者一一对应；零命中不标 🎯），告警短版（⚠ …）内联在行尾；金额只留本次、今日/全部只留次数';
   const noHtml = '**文本里不要输出任何 HTML 标签**（折叠标签、高亮标签等一律不用）：黑三角 ▶ 只是纯文本标记，真正的折叠展开由客户端气泡卡承载；';
-  const bubbleCard = '【富媒体宿主回显·卡片即回显】CodeBuddy 桌面端等 **display.card 非 null** 的宿主——'
-    + '注意 WorkBuddy 自 2026-12-01 起 `display.card` 恒为 null（实测气泡不折叠 HTML 折叠块、会整块平铺，改走纯 Markdown 紧凑档），**本条对 WorkBuddy 不适用**：'
+  const bubbleCard = '【富媒体宿主回显·卡片即回显】WorkBuddy / CodeBuddy 桌面端等 **display.card 非 null** 的宿主——'
+    + '2026-12-04 用户终裁：WorkBuddy 必出卡、卡后零文字；它不吃 HTML 仅指文本通道，不影响组件卡。'
     + '本次召回回显**只用一张默认收起的折叠卡承载**，回答里**不要再原样输出那行 `⚙ 模式 …` 文本摘要**（红框位置由卡片独占，文本行与卡片二选一、绝不并存）。'
     + '**必须且只调用 show_widget 工具渲染这张卡**（本轮 transcript 必须出现 show_widget 调用才算完成回显，只输出文本摘要行不算出卡）。**最高优先级：display.card 非 null 的宿主（如 CodeBuddy）下，本文内所有「原样输出 display.markdown 文本摘要行 / ▶ 黑三角行」的要求一律不适用，不得与卡片并存。**卡片放在回答末尾的召回回显区（不要插在正文中间）：'
     + '**卡片标题压成 2 行、不要大黑三角 ▶、用小箭头（▸/▾）标示可展开，箭头要放大到清晰可见**（默认小箭头太小看不清）；'
@@ -310,7 +310,7 @@ export function recallEchoNote(mode: RecallDisplayMode, cardRender: 'auto' | 'wi
     + '**展开后必须能同时查到汇总与明细**：展开区最顶部先放一行召回模式——取 display.card.mode（如「⚙ 模式：自动（分流建议极简 · 本轮按默认口径执行）」），这是本次生效模式的完整分流依据，标题第一行只有简称、展开区必须补上完整口径；mode 为 null（会话视图）时不渲染这一行；紧接其下放「📊 本次召回统计汇总」（四行，含 Token 与费用数字）；'
     + '明细按用户指定的固定顺序 📎 项目背景（**逐条独立成行**，每条含类别与正文片段，不压缩成一整段）→ 💠 命中记忆 → 🎯 本次用上的依据（每条含 [n]、层级/相关度、🎯 命中词、正文片段）→ ⚠ 证据不足（仅真有告警时出现，放在最后）；'
     + noHtml + '卡内正文只能取自本次工具返回，不得编造、不得改写数字，也不要在文本里写任何明细页链接。'
-    + '宿主没有卡片/折叠面板能力时忽略本条，按纯文本方式输出即可；**`display.card` 为 null 的宿主（含 WorkBuddy）一律按纯文本档输出下发的那段 markdown，不得调用 show_widget、不得自行构造卡或输出任何 HTML 折叠标签**。';
+    + '宿主没有卡片/折叠面板能力时忽略本条，按纯文本方式输出即可；**`display.card` 为 null 的宿主一律按纯文本档输出下发的那段 markdown；WorkBuddy 已属富媒体宿主、不在此列，必须出卡**。';
   const citeFull = '正文里采用某条命中记忆作为事实依据时，就地标注 [n]：编号必须与「🎯 本次用上的依据」段一一对应，不得编造编号，hits=0 时不得标注；';
   const citeCompact = '本次摘要行不含 [n] 编号，正文里不要凭空标注编号；要带编号引用就让用户说「看明细」，用同一 query 再调用一次并置 detail=true，按那次返回的「🎯 本次用上的依据」编号就地标注 [n]，不得编造编号；';
   if (mode === 'bubble-details') {

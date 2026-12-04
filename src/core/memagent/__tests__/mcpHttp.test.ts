@@ -331,19 +331,20 @@ describe('MCP HTTP（批次2 信任边界）', () => {
     for (const block of body.result.content) expect(block.text.trimStart().startsWith('▶ ⚙')).toBe(false);
     expect(body.result.content[0].text.trimStart().startsWith('{')).toBe(true);
 
-    // 2026-12-01 二次校正：WorkBuddy display.card 恒 null（出卡工具调用从结构上消失，死循环不可能再发生），
-    // 但档位是 markdown-compact —— 实测它不折叠 <details>，给气泡档会把整块统计明细平铺展开。
+    // 2026-12-04 用户终裁：WorkBuddy 恢复富媒体宿主，display.card 非 null、必用 show_widget 出卡、卡后零文字；
+    // 判档仍 markdown-compact（文本通道不吃 HTML），但组件卡不受影响。
     const wb = await call(
       { jsonrpc: '2.0', id: 301, method: 'tools/call', params: { name: 'recall_memory', arguments: { project_id: 'P1', query: 'C6 WorkBuddy 气泡档' } } },
       { Authorization: `Bearer ${TOKEN}`, 'User-Agent': 'node', 'X-Memagent-Client': 'workbuddy' },
     );
     const wbBody = (await wb.json()) as { result: { content: Array<{ text: string }>; structuredContent: { display: { card: unknown; mode: string; markdown: string } } } };
-    expect(wbBody.result.structuredContent.display.card).toBeNull();
+    expect(wbBody.result.structuredContent.display.card).not.toBeNull();
     expect(wbBody.result.structuredContent.display.mode).toBe('markdown-compact');
-    expect(wbBody.result.structuredContent.display.markdown).not.toContain('<details'); // 零 HTML，不会平铺展开
-    expect(wbBody.result.content).toHaveLength(4); // 提示行 + JSON + 紧凑档 markdown + 展示要求
-    expect(wbBody.result.content[3].text).toContain('不得调用 show_widget');
-    expect(wbBody.result.content[3].text).not.toContain('必须调用 show_widget');
+    expect(wbBody.result.structuredContent.display.markdown).not.toContain('<details'); // 文本通道零 HTML
+    expect(wbBody.result.content).toHaveLength(2); // JSON + 出卡说明（无独立摘要文本块）
+    expect(wbBody.result.content[1].text).toContain('只出卡不出文本');
+    expect(wbBody.result.content[1].text).toContain('必须调用 show_widget');
+    expect(wbBody.result.content[1].text).not.toContain('不得调用 show_widget');
   });
 
   it('批次33-C：detail_url 票据可点 → GET /recall/<id> 返回真折叠页面（无需令牌）', async () => {
@@ -737,7 +738,7 @@ describe('MCP HTTP（批次2 信任边界）', () => {
     expect((auditA[0].detail as { client?: string }).client).toBe('claude-code');
   });
 
-  it('2026-11-21：display.card 只下发给富媒体宿主（CodeBuddy/DSH）；qoder 与 workbuddy 为 null', async () => {
+  it('2026-12-04：display.card 下发给富媒体宿主（WorkBuddy/CodeBuddy/DSH）；qoder 为 null', async () => {
     const GENERIC_UA = 'node';
     const wb = await call(
       { jsonrpc: '2.0', id: 170, method: 'tools/call', params: { name: 'recall_memory', arguments: { project_id: 'P1', query: '卡片结构 codebuddy' } } },
@@ -779,14 +780,13 @@ describe('MCP HTTP（批次2 信任边界）', () => {
     expect(qoderSummary).toContain('🧠 Memory');
     expect(qoderSummary).not.toContain('▶');
 
-    // 2026-12-01：WorkBuddy 也归零卡片（「卡后正文」这条违规路径消失），但档位是 markdown-compact
-    // —— 它不折叠 HTML 折叠块，给气泡档会把整块统计明细平铺展开。
+    // 2026-12-04 用户终裁：WorkBuddy 回归富媒体宿主，卡非 null、必出卡；档位仍 markdown-compact、文本零 HTML。
     const wbu = await call(
       { jsonrpc: '2.0', id: 172, method: 'tools/call', params: { name: 'recall_memory', arguments: { project_id: 'P1', query: '卡片结构 workbuddy' } } },
       { Authorization: `Bearer ${TOKEN}`, 'User-Agent': GENERIC_UA, 'X-Memagent-Client': 'workbuddy' },
     );
     const wbuBody = (await wbu.json()) as { result: { structuredContent: { display: { card: unknown; mode: string } } } };
-    expect(wbuBody.result.structuredContent.display.card).toBeNull();
+    expect(wbuBody.result.structuredContent.display.card).not.toBeNull();
     expect(wbuBody.result.structuredContent.display.mode).toBe('markdown-compact');
   });
 

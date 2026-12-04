@@ -480,19 +480,17 @@ describe('buildRecallCompactMarkdown + recallDisplayMode（批次32-C/33-C 默�
     expect(recallDisplayMode(undefined, false)).toBe('markdown-compact'); // TCP/无 clientInfo 保守档
   });
 
-  // 2026-12-01 二次校正（实测推翻当日第一次改档）：WorkBuddy 要「不出卡」，但**不能吃 HTML**。
-  // 20:57 用户截图：服务端下发真 <details> 后，气泡把整块平铺展开，统计汇总 + 依据 + 四段明细全糊在对话里，
-  // 比原来的卡更糟。正确口径拆两半——① 不在富媒体宿主集合 → display.card 恒 null，show_widget 从结构上消失；
-  // ② 档位落回 markdown-compact / markdown-full（零 HTML 标签）。
-  it('WorkBuddy 不出卡但也不吃 HTML：档位落回纯 Markdown 档（实测气泡不折叠 details）', () => {
+  // 2026-12-04 用户终裁：WorkBuddy 属富媒体宿主，必用 show_widget 出卡、卡后零文字；
+  // 覆盖 12-01「归零卡片」口径。文本通道仍不吃 HTML（<details> 会平铺），组件卡不受影响。
+  it('WorkBuddy 出卡但不吃 HTML：富媒体宿主 + 判档仍 markdown-compact', () => {
     expect(recallDisplayMode('workbuddy/1.0', false)).toBe('markdown-compact');
     expect(recallDisplayMode('workbuddy', false)).toBe('markdown-compact');
     expect(recallDisplayMode('WorkBuddy/2.0', true)).toBe('markdown-full'); // 要明细给纯 Markdown 四小节
-    // 归零卡片：不在富媒体宿主集合里 → display.card 恒 null → 没有 widget_code 可传
-    expect(clientIsRichCardHost('workbuddy/1.0')).toBe(false);
+    // 回归富媒体宿主集合 → display.card 非 null → 有 widget_code 可传
+    expect(clientIsRichCardHost('workbuddy/1.0')).toBe(true);
     // 其余宿主口径不变
-    expect(clientIsRichCardHost('codebuddy/1.0')).toBe(true); // codebuddy 仍在富媒体宿主集合
-    // 也不许被 HTML 能力白名单放行（下方 D 组反向锁的同一条口径）
+    expect(clientIsRichCardHost('codebuddy/1.0')).toBe(true);
+    // 文本通道仍不许被 HTML 能力白名单放行（下方 D 组反向锁的同一条口径）
     expect(clientSupportsHtmlDetails('workbuddy/1.0')).toBe(false);
   });
 });

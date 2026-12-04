@@ -16,7 +16,7 @@
 ## 2. 首步强制召回 · 三道锁（用户最高优先，反复违反过）
 - 任何回复第一步必须 `recall_memory(project_id='P1', …)`，之后才推理/调其它工具。
 - **触发锁**：`UserPromptSubmit` 钩子（`~/.workbuddy/settings.json`；项目级真源 `.codebuddy/settings.json` 指向 `$CODEBUDDY_PROJECT_DIR/.codebuddy/hooks/force_recall.mjs`）。曾因路径少写 `.unpacked` 静默失效 → 改后必须 `--self-test` 见 `SELFTEST_OK n/n`。
-- **凭证锁**：回答末尾原样输出 `display.markdown`（命中数/省量/费用 + `⚙ 模式` 行 + 明细链接，URL 逐字保留、不得重建/省略）；正文采用命中事实就地标 `[n]`。另加一行 `🔎 本轮召回：<request_id>`（编不出来）；零命中写 `⚠ 本轮召回零命中 / 失败：<原因>，已回退现查`。
+- **凭证锁**：`🔎 本轮召回：<request_id>`（编不出来）；零命中写 `⚠ 本轮召回零命中 / 失败：<原因>，已回退现查`。回显按 2026-12-04 用户终裁走 show_widget 折叠卡（见用户级 MEMORY.md「召回折叠卡唯一协议」），卡后零文字；`display.markdown` 文本摘要行与卡二选一，不并存。正文采用命中事实就地标 `[n]`。
 - **失败锁**：召回失败（多项目未传 id → `list_projects` 后显式传参；工具故障/索引丢失 → 重试≤2 次）必须显式声明「召回失败，已回退现查」+ 原因，禁止静默跳过。
 - 不用 `conversation_search` / `knowledge_search` 冒充记忆库（前者历史会话、后者资料库）。
 - **「召回失败」≠「钩子未生效」**：工具报错 = 服务侧，回退现查；`recall_hook_status` 报 `failed`/`never_ran`/`stale` = 钩子侧没跑，必须告知用户去参数页核对安装态。不许用「库里没命中」掩盖「根本没查」。
@@ -59,7 +59,7 @@
 - 分流真源 `core/memagent/recallModes.ts`（`RECALL_MODE_SPECS` 三张表 + `resolveMode`）；Web 与回显都只读内核，别写第二套词表（`web/retrieval/logic.autoDispatch` 已删，有测试锁「别再长回来」）。
 - `RecallResult.dispatch` 与 `mode_dispatch` 审计是同一份对象；`⚙ 模式：…` 由 `recallInsight.buildRecallModeLine()` 出，落 compact/full/html/明细页四处。
 - 手动模式才启用 权重(A3)/分层(A4)/次模式(A5)；`auto` 口径逐条不变。自动分流到极简仍是**只观测**（`mode='minimal'` / `applied_mode='auto'`），别当成已执行。`scope=session` 的 `dispatch` 恒 `null`。
-- 回显判档：自证头 `X-Memagent-Render: fold` > qoder 白名单 > detail。`workbuddy` 恒 `markdown-compact`（`<details>` 无折叠交互）；compact 只接 hint 不接 result。
+- 回显判档（服务端判档）：自证头 `X-Memagent-Render: fold` > qoder 白名单 > detail。`workbuddy` 判档恒 `markdown-compact`（`<details>` 无折叠交互），但**客户端回显不受判档限制**——2026-12-04 用户终裁：WorkBuddy 属富媒体宿主，必须 show_widget 出卡、卡后零文字；compact 只接 hint 不接 result，卡内数字从 `display.line`/`display.echo` 逐字取。
 - **回显格式 2026-11-21 定稿（按用户截图重设计）**：摘要恒为**一整行**——行首 `⚙ 模式：…` → `💠 Memory ｜ 命中 N 条 (Nt) ｜ 🔑 背景 N 条 (Nt) ｜ ⚡ 本次省 … ｜ 💰 本次 ¥…（省 ¥…） ｜ 今日 … ｜ 全部 …` → 告警内联行尾；`shortLine === line`。折叠档 `<summary>` 即该行，点开是 `📊 统计汇总`+`🎯 依据 [n]`+四段**加粗标题平铺**（二级 `<details>` 已删）。compact 档**摘要行不含 [n]**。旧 `buildRecallFoldSummary`（「▶ 展开本次召回汇总」）已删。改回显必须同步 5 处：`recallInsight.ts` 三函数 / `mcpHttp.ts#recallEchoNote` / `mcpSchema.ts` 三处指令。连带：`tools/check-no-demo.mjs` 的 C02 已解除对 `💰 本次 ` 的拦截。 **同日追加硬约束**：摘要行首挂黑三角 `▶`（`▶ ⚙ 模式：…`），三档 markdown 一律零 HTML 标签（无 `<details>/<summary>/<mark>`）；`html-details` 只保留判档名、载体改纯 Markdown 平铺；高亮统一 `**「…」**`，`<mark>` 只留本机明细页；展开看细节只靠客户端气泡折叠卡。
 - 批次61：GAP-1 召回权重真源 `shared/growthConfig.ts`（0.35/0.30/0.15/0.20），`forgetting.ts` 的 `SCORE_WEIGHTS` 仅转发；回归只出建议不写 `growth:v1`；`hardFilter` 先排 `deleted`/`merged_into`。REQ-003 落地纯 ESM JS（`src/agentOnboard/*`），追溯以 `specs/code-map.md` 为准。
 
