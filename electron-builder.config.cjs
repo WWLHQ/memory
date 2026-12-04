@@ -32,6 +32,13 @@ module.exports = {
     // <resources>/dsh-plugins/memagent-recall-card 复制进 ~/.dsh/profiles/<name>，
     // 别的用户装完应用就自带插件，不需要手工传文件；也避免 link 回仓库（仓库一挪即静默失效）。
     { from: 'dsh-plugins/memagent-recall-card', to: 'dsh-plugins/memagent-recall-card', filter: ['**/*'] },
+    // T1 原生包不走这里：tokenizers / onnxruntime-node 经 build-electron.cjs 复制进
+    // dist-electron/node_modules（与 pglite 同机制，dist-electron/** 已在 asarUnpack 与 files 内）。
+    // T2（2026-12-04）：bge-m3 int8 模型随包（<resources>/models/bge-m3-int8/）。
+    // 源目录 models/bge-m3-int8/ 由构建机缓存（.gitignore，不入库），打包前由
+    // tools/ensure-native-runtime.cjs 校验存在与 SHA256，缺失时打包中止（守零出网红线：
+    // 模型随包则不破，运行时首次下载即破——specs/检索召回方案-gpahal-bge-m3-int8-2026-12-03.md §五）。
+    { from: 'models/bge-m3-int8', to: 'models/bge-m3-int8', filter: ['**/*'] },
   ],
   asarUnpack: ['dist-electron/**/*'],
   npmRebuild: false,

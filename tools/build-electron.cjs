@@ -42,7 +42,54 @@ buildSync({
   external: ['electron', 'pg', '@electric-sql/pglite'],
   logLevel: 'warning',
 });
+
+// T1（2026-12-04）：ONNX 原生包随 dist-electron 携带（与 pglite 同机制）。
+// tokenizers / onnxruntime-node 是运行时动态 require 的原生 npm 包，vite 打不进 dist。
+// 依赖树由 ensure-native-runtime.cjs（package script 前置）用 npm 装进 native-runtime/
+// （git 不入库）；这里整棵复制到 dist-electron/node_modules，运行期 require 相对解析。
+// dev 不打包时 native-runtime 不存在 → 跳过，dev 直接用项目根 node_modules。
+// 非此构建机平台二进制一并排除（本应用当前只发 win x64 安装包）。
+function copyNativeRuntime() {
+  const SRC = path.join(root, 'native-runtime', 'node_modules');
+  const DST = path.join(root, 'dist-electron', 'node_modules');
+  const ortSrc = path.join(SRC, 'onnxruntime-node');
+  if (!fs.existsSync(ortSrc)) {
+    console.log('native-runtime 未就绪（dev 构建），跳过 ONNX 原生包复制（运行时走项目 node_modules）');
+    return;
+  }
+  fs.rmSync(DST, { recursive: true, force: true });
+  fs.mkdirSync(DST, { recursive: true });
+  fs.cpSync(SRC, DST, {
+    recursive: true,
+    filter: (src) => {
+      const rel = path.relative(SRC, src);
+      if (/[/\\]bin[/\\]napi-v6[/\\](darwin|linux)[/\\]/.test(rel)) return false;
+      if (/\.android-.*\.node$/.test(rel) || /\.darwin-.*\.node$/.test(rel) || /\.linux-.*\.node$/.test(rel)) return false;
+      if (/\.win32-(arm64|ia32)-.*\.node$/.test(rel)) return false;
+      return !src.endsWith('.map');
+    },
+  });
+  const ok = fs.existsSync(path.join(DST, 'tokenizers', 'package.json'))
+    && fs.existsSync(path.join(DST, 'onnxruntime-node', 'package.json'));
+  if (!ok) throw new Error('ONNX 原生包复制不完整（缺 tokenizers / onnxruntime-node）');
+  console.log('native-runtime 子树已复制到 dist-electron/node_modules（win-x64 二进制）');
+}
+copyNativeRuntime();
+// 2026-12-04 修复：copyNativeRuntime 会整目录重灌 dist-electron/node_modules，
+// copyPglite 必须在其之后执行，否则 pglite 被抹掉（打包后启动报 Cannot find module '@electric-sql/pglite'）。
 copyPglite();
+
+// 终检：两类外置包都必须在 dist-electron/node_modules 就位（防再犯顺序错）
+for (const p of [
+  '@electric-sql/pglite/package.json',
+  'tokenizers/package.json',
+  'onnxruntime-node/package.json',
+]) {
+  if (!fs.existsSync(path.join(root, 'dist-electron', 'node_modules', p))) {
+    throw new Error(`外置包缺失：dist-electron/node_modules/${p}`);
+  }
+}
+console.log('外置包终检 OK（pglite + tokenizers + onnxruntime-node）');
 console.log('main.cjs built OK（pglite 外置并随 dist-electron 携带）');
 
 buildSync({

@@ -24,7 +24,7 @@
     "package:win": "npm run build && npm run build:electron && node tools/package-win.cjs",
     "prepackage": "npm run code:index -- --write",
     "prepackage:win": "npm run code:index -- --write",
-    "package": "npm run build && npm run build:electron && node tools/prepare-electron-dist.cjs && node tools/package-builder.cjs",
+    "package": "node tools/ensure-native-runtime.cjs && npm run build && npm run build:electron && node tools/prepare-electron-dist.cjs && node tools/package-builder.cjs",
     "test:e2e": "node e2e/run.mjs --workers=1",
     "test:e2e:install": "playwright install chromium",
     "code:index": "node tools/code-index.mjs",
@@ -59,8 +59,10 @@
     "vitest": "^5.0.1"
   },
   "dependencies": {
+    "onnxruntime-node": "^1.31.1",
     "pg": "^8.23.1",
     "react": "^19.3.0",
-    "react-dom": "^19.3.0"
+    "react-dom": "^19.3.0",
+    "tokenizers": "^0.23.2"
   }
 }
