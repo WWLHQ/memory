@@ -1,0 +1,1484 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>净化生长 · 按功能重构设计稿</title>
+<style>
+:root{
+  --bg:#f7f9fb;--panel:#fff;--panel2:#edf1f5;--line:#dce3ea;--txt:#0e1926;--muted:#4d5e72;--dim:#5f7085;
+  --accent:#0e7490;--accent-soft:rgba(14,116,144,.09);--accent-line:rgba(14,116,144,.32);
+  --ok:#15803d;--ok-soft:rgba(21,128,61,.09);--warn:#b45309;--warn-soft:rgba(180,83,9,.10);
+  --err:#b42318;--err-soft:rgba(180,35,24,.09);
+  --mono:ui-monospace,"Cascadia Mono","JetBrains Mono",Consolas,monospace;
+  --sans:"Segoe UI Variable Text","Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit}
+button{cursor:pointer}
+.app{height:100%;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
+
+/* 壳层（与全局参数 / 账号安全稿一致） */
+.titlebar{height:36px;flex:none;display:flex;align-items:center;gap:9px;padding:0 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+.logo{width:21px;height:21px;border-radius:5px;background:var(--accent);color:#fff;display:grid;place-items:center;font:700 10px/1 var(--mono);letter-spacing:-.04em}
+.appname{font-size:12.5px;font-weight:650;letter-spacing:-.01em}
+.stratum{font-size:10px;color:var(--dim);border:1px solid var(--line);border-radius:9px;padding:0 6px;line-height:16px}
+.cmd-entry{margin-left:26px;width:250px;height:23px;display:flex;align-items:center;gap:6px;padding:0 8px;border:1px solid var(--line);border-radius:5px;background:var(--panel2);color:var(--dim);font-size:11px}
+.cmd-entry kbd{margin-left:auto;font:10px var(--mono);border:1px solid var(--line);border-radius:3px;padding:0 4px;background:var(--panel);color:var(--muted)}
+.tb-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.theme-pick{display:flex;border:1px solid var(--line);border-radius:5px;overflow:hidden}
+.theme-pick span{width:25px;height:21px;display:grid;place-items:center;font-size:10px;color:var(--muted)}
+.theme-pick span.on{background:var(--accent-soft);color:var(--accent)}
+.avatar{width:22px;height:22px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;font:700 10px var(--sans)}
+.role{font-size:11px;color:var(--muted)}
+
+.cmdbar{height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px;background:var(--panel2);border-bottom:1px solid var(--line)}
+.cb-icon{width:20px;height:20px;display:grid;place-items:center;border-radius:4px;color:var(--muted);font-size:12px}
+.crumb{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}
+.crumb b{color:var(--txt);font-weight:600}
+.cb-right{margin-left:auto;display:flex;align-items:center;gap:6px}
+.cb-btn{height:22px;padding:0 8px;border:1px solid transparent;border-radius:4px;background:transparent;color:var(--muted);font-size:11px}
+.cb-btn:hover{background:#e2e8f0;color:var(--txt)}
+.cb-btn kbd{font:9.5px var(--mono);color:var(--dim);margin-left:4px}
+
+.body{flex:1;display:flex;min-height:0}
+.nav{width:206px;flex:none;background:var(--panel2);border-right:1px solid var(--line);padding:10px 8px 12px;overflow:hidden}
+.nav-head{height:30px;display:flex;align-items:center;gap:6px;padding:0 7px 8px;color:var(--txt);font-size:11px;font-weight:600}
+.nav-head .dot{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.nav-head .tools{margin-left:auto;color:var(--dim);font-size:12px}
+.grp{margin:9px 8px 4px;color:var(--dim);font-size:9.5px;letter-spacing:.08em;font-weight:600}
+.item{height:25px;display:flex;align-items:center;gap:7px;padding:0 8px;border-left:2px solid transparent;border-radius:0 4px 4px 0;color:var(--muted);font-size:11.5px;white-space:nowrap}
+.item .ic{width:15px;text-align:center;font-size:12px;flex:none}
+.item:hover{background:#e2e8f0;color:var(--txt)}
+.item.active{background:var(--panel);border-left-color:var(--accent);color:var(--txt);font-weight:600}
+.item .count{margin-left:auto;font:9.5px var(--mono);color:var(--dim)}
+.item .count.bad{color:var(--err)}
+.stage{flex:1;min-width:0;overflow:auto;background:var(--bg)}
+
+/* 首页版式：1180 居中 / 18 内边距 / 8 圆角 / 16 卡片内边距 */
+.page{max-width:1180px;margin:0 auto;padding:18px}
+.page-head{display:flex;align-items:flex-start;gap:18px;padding:2px 0 12px}
+.page-head h1{margin:0;font-size:18px;line-height:1.35;font-weight:700;letter-spacing:-.01em}
+.page-sub{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:3px;color:var(--muted);font-size:11.5px}
+.page-sub .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
+.page-sub .sep{width:1px;height:10px;background:#cbd5e1;margin:0 2px}
+.page-sub b{color:var(--txt);font-weight:600}
+.ph-actions{margin-left:auto;display:flex;align-items:center;gap:8px;padding-top:2px}
+.btn{height:30px;padding:0 12px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--txt);font-size:12px;white-space:nowrap;transition:.12s}
+.btn:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.btn.primary:hover:not(:disabled){background:#0b637b;border-color:#0b637b;color:#fff}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
+.btn.ghost:hover:not(:disabled){background:var(--panel2);color:var(--txt)}
+.btn.danger{border-color:#e7b9b4;background:var(--err-soft);color:var(--err)}
+.btn.sm{height:26px;padding:0 9px;font-size:11px;border-radius:6px}
+.btn:disabled{opacity:.46;cursor:not-allowed}
+.link{color:var(--accent);font-size:11px;background:none;border:0;padding:0}
+.link:hover{text-decoration:underline}
+.devctl{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);padding-left:4px}
+.devctl .label{white-space:nowrap}
+
+/* 页签 */
+.tabs{display:flex;align-items:stretch;gap:2px;border-bottom:1px solid var(--line);margin-bottom:14px;overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{position:relative;height:38px;padding:0 13px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:transparent;color:var(--muted);font-size:12.5px;white-space:nowrap}
+.tab:hover{color:var(--txt)}
+.tab.active{color:var(--txt);border-bottom-color:var(--accent);font-weight:600}
+.tab .num{margin-left:5px;font:10px var(--mono);color:var(--warn);background:var(--warn-soft);border-radius:9px;padding:1px 5px;vertical-align:1px}
+.panel{display:none}
+.panel.show{display:block;animation:in .14s ease-out}
+@keyframes in{from{opacity:.4;transform:translateY(2px)}to{opacity:1;transform:none}}
+
+/* 首页四卡 */
+.gains{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:12px}
+.gain{min-width:0;display:flex;flex-direction:column;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px}
+.gain h3{font-size:12px;margin:0 0 6px;color:var(--txt);min-height:2.8em;line-height:1.4;overflow-wrap:anywhere}
+.gain .big{font-size:22px;font-weight:800;font-family:var(--mono);color:var(--ok);line-height:1.2;overflow-wrap:anywhere}
+.gain .big .unit{font-size:11px;font-weight:600;color:var(--muted);margin-left:1px}
+.gain .big.warn{color:var(--warn)}
+.gain .big.bad{color:var(--err)}
+.gain .big.ink{color:var(--txt);font-size:20px}
+.gain .desc{font-size:10px;color:var(--muted);margin-top:4px;flex:1;overflow-wrap:anywhere}
+.gain .src{font-size:10px;color:var(--dim);margin-top:6px;padding-top:6px;border-top:1px dashed var(--line);overflow-wrap:anywhere}
+
+.dash-grid{display:grid;grid-template-columns:1.42fr .88fr;gap:12px;align-items:start}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:14px}
+.card:last-child{margin-bottom:0}
+.card-hd{display:flex;align-items:center;gap:8px;margin-bottom:8px;min-height:22px}
+.card-hd h2{margin:0;font-size:13px;font-weight:650;letter-spacing:-.005em}
+.card-hd .count{font:10px var(--mono);color:var(--dim);background:var(--panel2);border-radius:8px;padding:1px 6px}
+.card-hd .right{margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--dim);font-size:10.5px}
+.card-hd .right .btn{height:25px}
+.col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.col .card{margin-bottom:0}
+.cols-main{display:grid;grid-template-columns:1.28fr .72fr;gap:12px;align-items:start;margin-bottom:14px}
+.cols-main.wide{grid-template-columns:1.18fr .82fr}
+.cols-2{display:grid;grid-template-columns:1.16fr .84fr;gap:12px;align-items:start;margin-bottom:14px}
+.cols-2:last-child{margin-bottom:0}
+
+/* 徽标 / 状态 */
+.badge{display:inline-flex;align-items:center;gap:4px;height:19px;padding:0 7px;border-radius:5px;font-size:10.5px;white-space:nowrap;background:var(--panel2);border:1px solid var(--line);color:var(--muted)}
+.badge .d{width:5px;height:5px;border-radius:50%;background:currentColor}
+.badge.ok{background:var(--ok-soft);border-color:rgba(21,128,61,.2);color:var(--ok)}
+.badge.warn{background:var(--warn-soft);border-color:rgba(180,83,9,.2);color:var(--warn)}
+.badge.bad{background:var(--err-soft);border-color:rgba(180,35,24,.2);color:var(--err)}
+.badge.info{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent)}
+.badge.plain{background:transparent}
+.badge .mono{font:9.5px var(--mono)}
+
+/* 状态行 */
+.status{display:grid;grid-template-columns:100px 104px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:35px;padding:6px 0;border-bottom:1px dashed var(--line);font-size:11.5px}
+.status:last-of-type{border-bottom:0}
+.status .nm{color:var(--txt);font-weight:500;white-space:nowrap}
+.status .vv{font:11.5px var(--mono);color:var(--txt);font-variant-numeric:tabular-nums;white-space:nowrap}
+.status .sub{color:var(--dim);font-size:10.5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.status .act{justify-self:end}
+.badges{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)}
+
+/* 下一步 */
+.todo{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 10px;align-items:center;padding:9px 0;border-bottom:1px dashed var(--line)}
+.todo:last-of-type{border-bottom:0;padding-bottom:2px}
+.todo .t{font-size:11.5px;color:var(--txt);font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.todo .m{grid-column:1;font-size:10px;color:var(--dim);margin-top:-5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.todo .r{grid-row:1 / span 2;grid-column:2;display:flex;align-items:center;gap:5px}
+
+/* 表格 */
+table{width:100%;border-collapse:collapse;font-size:11.5px;font-variant-numeric:tabular-nums}
+th{height:29px;padding:0 9px;text-align:left;font-size:10px;font-weight:600;letter-spacing:.03em;color:var(--muted);background:var(--panel2);border-bottom:1px solid var(--line);white-space:nowrap}
+td{height:35px;padding:0 9px;border-bottom:1px dashed var(--line);color:var(--muted);vertical-align:middle}
+tr:last-child td{border-bottom:0}
+td.name{color:var(--txt);font-weight:500}
+td.mono,.mono{font-family:var(--mono);font-size:10.5px}
+td.num,th.num{text-align:right;font-family:var(--mono)}
+td .badge{transform:translateY(-1px)}
+.table-foot{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:10px;color:var(--dim)}
+.table-foot .right{margin-left:auto;display:flex;align-items:center;gap:5px}
+.foot{font-size:10px;color:var(--dim);margin-top:8px;line-height:1.5}
+.empty{font-size:11px;color:var(--dim);padding:12px 0;text-align:center}
+
+/* 24h 数据条 */
+.strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--line);margin-top:2px}
+.strip .s{padding:10px 14px 8px;border-right:1px solid var(--line);min-width:0}
+.strip .s:last-child{border-right:0}
+.strip .s label{display:block;font-size:10px;color:var(--muted);margin-bottom:2px;white-space:nowrap}
+.strip .s b{font:700 19px/1.2 var(--mono);color:var(--txt);letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.strip .s b em{font:10px var(--sans);font-style:normal;color:var(--muted);font-weight:500;margin-left:2px}
+.strip .s small{display:block;font-size:9.5px;color:var(--dim);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* 判重样本 */
+.sample{border:1px solid var(--line);border-radius:7px;background:var(--panel2);padding:10px 11px;margin:2px 0 10px}
+.sample .txt{font-size:12.5px;line-height:1.55;color:var(--txt)}
+.sample .meta{display:flex;gap:7px;flex-wrap:wrap;margin-top:5px;font:10px var(--mono);color:var(--dim)}
+.dim{display:grid;grid-template-columns:64px minmax(0,1fr) 48px 40px;gap:8px;align-items:center;min-height:29px;border-bottom:1px dashed var(--line);font-size:11px}
+.dim:last-child{border-bottom:0}
+.dim .dn{color:var(--muted);white-space:nowrap}
+.dim .bar{height:5px;border-radius:3px;background:#e6ebf1;overflow:hidden}
+.dim .bar i{display:block;height:100%;border-radius:3px;background:var(--accent)}
+.dim .dv{font:10.5px var(--mono);color:var(--txt);text-align:right;font-variant-numeric:tabular-nums}
+.dim .dw{font:9.5px var(--mono);color:var(--dim);text-align:right}
+.dim.na .bar{background:repeating-linear-gradient(90deg,#e6ebf1 0 4px,#f3f6f9 4px 8px)}
+.dim.na .dv{color:var(--dim);font-family:var(--sans);font-size:10px}
+.score{display:flex;align-items:center;gap:14px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line);font-size:10.5px;color:var(--muted)}
+.score .sv{display:flex;align-items:baseline;gap:5px}
+.score .sv b{font:700 20px/1 var(--mono);color:var(--txt);letter-spacing:-.02em}
+.score .th{font:10.5px var(--mono);color:var(--dim)}
+.score .badge{margin-left:auto}
+
+/* 短路流程 */
+.flow{display:grid;grid-template-columns:1fr 18px 1fr 18px 1fr;align-items:stretch;gap:0;margin:4px 0 8px}
+.flow-node{border:1px solid var(--line);border-radius:7px;background:var(--panel2);padding:9px 8px;min-width:0;text-align:center}
+.flow-node small{display:block;font:9.5px var(--mono);color:var(--dim);margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.flow-node b{display:block;font-size:10.5px;font-weight:600;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.flow-node.hit{border-color:var(--ok);background:var(--ok-soft)}
+.flow-node.hit small,.flow-node.hit b{color:var(--ok)}
+.flow-node.stop{border-color:var(--accent);background:var(--accent-soft)}
+.flow-node.stop small,.flow-node.stop b{color:var(--accent)}
+.flow-node.miss{border-color:#e3b4ae;background:var(--err-soft)}
+.flow-node.miss small,.flow-node.miss b{color:var(--err)}
+.flow-node.new{border-color:var(--accent-line);background:var(--accent-soft)}
+.flow-node.new small,.flow-node.new b{color:var(--accent)}
+.flow-arrow{display:grid;place-items:center;color:#b6c1cd;font-size:12px}
+.flow-skip{font-size:10px;color:var(--dim);text-align:center;border:1px dashed var(--line);border-radius:5px;padding:4px 7px;background:#fafbfc}
+.flow-skip.run{color:var(--warn);border-color:#ecd7ad;background:#fffaf0}
+.path-kv{display:grid;grid-template-columns:1fr 1fr;gap:0 12px;margin-top:8px}
+.path-kv .kv{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:28px;border-bottom:1px dashed var(--line);font-size:10.5px}
+.path-kv .kv:nth-last-child(-n+2){border-bottom:0}
+.path-kv .k{color:var(--dim)}
+.path-kv .v{font:10.5px var(--mono);color:var(--txt)}
+
+/* 阈值 */
+.layer-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin-top:2px}
+.layer{border:1px solid var(--line);border-radius:6px;background:var(--panel2);padding:7px 6px;text-align:center;min-width:0}
+.layer span{display:block;font:9.5px var(--mono);color:var(--dim)}
+.layer b{display:block;margin-top:2px;font:600 14px/1.2 var(--mono);color:var(--txt)}
+.layer i{display:block;height:3px;border-radius:2px;background:var(--accent);margin-top:5px;opacity:.7}
+.line-list .row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;min-height:31px;border-bottom:1px dashed var(--line);font-size:11px}
+.line-list .row:last-child{border-bottom:0}
+.line-list .k{color:var(--muted)}
+.line-list .v{display:flex;align-items:center;gap:6px;font:10.5px var(--mono);color:var(--txt)}
+
+/* 开发者参数 */
+.devpanel{margin-top:0}
+.dev-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.dev-col h3{font-size:10px;color:var(--muted);font-weight:600;margin:0 0 7px;letter-spacing:.04em}
+.dev-row{display:grid;grid-template-columns:76px 90px minmax(0,1fr);gap:8px;align-items:center;min-height:31px;font-size:11px;border-bottom:1px dashed var(--line)}
+.dev-row:last-child{border-bottom:0}
+.dev-row .k{color:var(--muted)}
+.dev-row .r{font:9.5px var(--mono);color:var(--dim);text-align:right}
+.field{display:inline-flex;align-items:center;height:27px;border:1px solid var(--line);border-radius:5px;background:var(--panel2);overflow:hidden;min-width:0}
+.field:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.field input{width:100%;height:100%;padding:0 7px;border:0;outline:0;background:transparent;color:var(--txt);font:11px var(--mono);font-variant-numeric:tabular-nums}
+.field i{font-style:normal;color:var(--dim);font-size:9.5px;padding:0 6px 0 2px;border-left:1px solid var(--line);line-height:14px;white-space:nowrap}
+.th-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.th-grid .field{width:100%}
+.dev-foot{display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.dev-foot .right{margin-left:auto;display:flex;gap:6px}
+[hidden]{display:none!important}
+
+/* 结论 / 指标 */
+.verdict-card{display:flex;align-items:center;gap:12px;padding:13px 16px;margin-bottom:14px}
+.verdict-card .ic{width:32px;height:32px;flex:none;border-radius:50%;display:grid;place-items:center;font:700 15px var(--sans)}
+.verdict-card.ok{border-color:rgba(21,128,61,.28);background:linear-gradient(90deg,var(--ok-soft),#fff 70%)}
+.verdict-card.ok .ic{background:var(--ok);color:#fff}
+.verdict-card .hd{min-width:0}
+.verdict-card .hd b{display:block;font-size:14px;font-weight:650;color:var(--txt);line-height:1.35}
+.verdict-card .hd span{display:block;font-size:10.5px;color:var(--muted);margin-top:2px}
+.verdict-card .r{margin-left:auto;display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.metrics{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));border-top:1px solid var(--line)}
+.metric{padding:10px 12px 6px;border-right:1px solid var(--line);min-width:0}
+.metric:last-child{border-right:0}
+.metric label{display:block;font-size:10px;color:var(--muted);white-space:nowrap}
+.metric b{display:block;margin-top:2px;font:700 18px/1.25 var(--mono);color:var(--txt);letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.metric b em{font:10px var(--sans);font-style:normal;color:var(--muted);font-weight:500;margin-left:1px}
+.metric small{display:block;font-size:9.5px;color:var(--dim);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.metric.warn b{color:var(--warn)}
+.metric.ok b{color:var(--ok)}
+
+/* 图表 */
+.chart-wrap{margin-top:2px}
+.chart{width:100%;height:196px;display:block;overflow:visible}
+.chart text{font-family:var(--mono);font-size:9px;fill:var(--dim)}
+.chart .grid{stroke:#e6ebf1;stroke-width:1}
+.chart .zero{stroke:#cbd5e1;stroke-width:1;stroke-dasharray:3 3}
+.chart .area{fill:rgba(14,116,144,.08)}
+.chart .line{fill:none;stroke:var(--accent);stroke-width:2.2;stroke-linejoin:round;stroke-linecap:round}
+.chart .dot{fill:#fff;stroke:var(--accent);stroke-width:2}
+.chart .lab{fill:var(--muted);font-family:var(--sans);font-size:9.5px}
+.x-labels{display:grid;grid-template-columns:repeat(6,1fr);gap:2px;margin-top:-3px;color:var(--dim);font:9px var(--mono);text-align:center}
+.chart-foot{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:10px;color:var(--dim)}
+.chart-foot .right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.legend{display:inline-flex;align-items:center;gap:5px;font-size:10px;color:var(--muted)}
+.legend i{width:14px;height:2px;border-radius:2px;background:var(--accent);display:inline-block}
+
+/* 参数前后 */
+.mini-tabs{display:flex;border:1px solid var(--line);border-radius:5px;overflow:hidden;margin-left:auto}
+.mini-tabs button{height:22px;padding:0 8px;border:0;background:transparent;color:var(--muted);font-size:10px}
+.mini-tabs button.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.before-after{display:grid;grid-template-columns:1fr 1fr;gap:0 14px;margin-top:2px}
+.ba-row{display:grid;grid-template-columns:64px 1fr 34px;gap:8px;align-items:center;min-height:28px;border-bottom:1px dashed var(--line);font-size:10.5px}
+.ba-row:last-child{border-bottom:0}
+.ba-row .k{color:var(--muted)}
+.ba-row .v{font:10px var(--mono);color:var(--txt);text-align:right;white-space:nowrap}
+.ba-row .d{font:9.5px var(--mono);text-align:right}
+.up{color:var(--ok)!important}.down{color:var(--err)!important}.flat{color:var(--dim)!important}
+
+/* 优化表 */
+.opt-table td{height:34px}
+.opt-table .state{white-space:nowrap}
+.opt-table code{font:9.5px var(--mono);color:var(--dim);background:var(--panel2);border:1px solid var(--line);border-radius:3px;padding:1px 4px;white-space:nowrap}
+
+/* 权重建议 */
+.weight-row{display:grid;grid-template-columns:64px minmax(0,1fr) 84px 42px;gap:9px;align-items:center;min-height:34px;border-bottom:1px dashed var(--line);font-size:11px}
+.weight-row:last-child{border-bottom:0}
+.weight-row .k{color:var(--muted);white-space:nowrap}
+.wbars{position:relative;height:12px}
+.wbars .cur{position:absolute;left:0;top:4px;height:4px;border-radius:2px;background:#cbd5e1}
+.wbars .sug{position:absolute;left:0;top:2px;height:8px;border-radius:4px;background:var(--accent);opacity:.26;border:1px solid var(--accent-line)}
+.weight-row .wv{font:10px var(--mono);color:var(--txt);text-align:right;white-space:nowrap}
+.weight-row .d{font:9.5px var(--mono);text-align:right}
+.weight-row.adopted .wv{color:var(--ok)}
+.weight-actions{display:flex;align-items:center;gap:7px;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.weight-actions .reason{font-size:10px;color:var(--dim);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.weight-actions .right{margin-left:auto;display:flex;gap:6px}
+.split-line{height:1px;background:var(--line);margin:10px 0}
+.kv-list .kv{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:29px;border-bottom:1px dashed var(--line);font-size:10.5px}
+.kv-list .kv:last-child{border-bottom:0}
+.kv-list .k{color:var(--muted)}
+.kv-list .v{display:flex;align-items:center;gap:5px;font:10.5px var(--mono);color:var(--txt);white-space:nowrap}
+.signal-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:2px}
+.signal{border:1px solid var(--line);border-radius:6px;background:var(--panel2);padding:7px 8px;min-width:0}
+.signal label{display:block;font-size:9.5px;color:var(--dim);white-space:nowrap}
+.signal b{display:block;margin-top:1px;font:600 14px/1.2 var(--mono);color:var(--txt);white-space:nowrap}
+.signal b em{font:9.5px var(--sans);font-style:normal;color:var(--muted);font-weight:400;margin-left:1px}
+.signal.warn b{color:var(--warn)}
+
+/* 漂移 */
+.drift-row{display:grid;grid-template-columns:64px minmax(0,1fr) 52px;gap:8px;align-items:center;min-height:30px;font-size:10.5px}
+.drift-row .k{color:var(--muted);white-space:nowrap}
+.drift-bar{position:relative;height:6px;border-radius:3px;background:#e6ebf1}
+.drift-bar .mid{position:absolute;left:50%;top:-2px;width:1px;height:10px;background:#b6c1cd}
+.drift-bar i{position:absolute;top:0;height:6px;border-radius:3px}
+.drift-row .v{font:10px var(--mono);text-align:right;white-space:nowrap}
+.cum{display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:9px;border-top:1px solid var(--line);font-size:10px;color:var(--dim)}
+.cum .bar{flex:1;height:6px;border-radius:3px;background:#e6ebf1;overflow:hidden}
+.cum .bar i{display:block;height:100%;width:40%;background:var(--accent);border-radius:3px}
+.cum b{font:10px var(--mono);color:var(--txt);white-space:nowrap}
+
+/* 调度 */
+.sched-table td{height:42px}
+.sched-name{display:flex;align-items:center;gap:8px;min-width:0}
+.sched-name .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);flex:none}
+.sched-name .nm{color:var(--txt);font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sched-name .tag{font:9px var(--mono);color:var(--dim);white-space:nowrap}
+.switch{position:relative;width:32px;height:18px;border-radius:10px;border:1px solid #cbd5e1;background:#e2e8f0;transition:.15s;flex:none;padding:0}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2);transition:.15s}
+.switch.on{background:var(--accent);border-color:var(--accent)}
+.switch.on::after{left:16px}
+.switch:disabled{opacity:.55;cursor:not-allowed}
+.mode-seg{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px}
+.mode-seg button{height:34px;border:1px solid var(--line);border-radius:6px;background:var(--panel2);color:var(--muted);font-size:11px;text-align:left;padding:0 9px}
+.mode-seg button b{display:block;font-size:11px;font-weight:600;color:var(--txt);line-height:1.25}
+.mode-seg button small{display:block;font-size:9px;color:var(--dim);line-height:1.2}
+.mode-seg button.on{border-color:var(--accent);background:var(--accent-soft);box-shadow:0 0 0 2px rgba(14,116,144,.05)}
+.mode-seg button.on b{color:var(--accent)}
+.mode-note{font-size:10px;color:var(--dim);margin:0 0 4px}
+.sec-title{font-size:10px;color:var(--muted);font-weight:600;margin:12px 0 3px;letter-spacing:.03em}
+.sched-edit{display:grid;grid-template-columns:150px 1fr 82px;gap:9px;align-items:center;min-height:34px;border-bottom:1px dashed var(--line);font-size:11px}
+.sched-edit:last-child{border-bottom:0}
+.sched-edit .k{color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sched-edit .field{width:100%}
+.sched-edit .hint{font:9.5px var(--mono);color:var(--dim);text-align:right;white-space:nowrap}
+.field-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 10px;margin-top:5px}
+.fitem{display:grid;grid-template-columns:1fr 92px;gap:8px;align-items:center;font-size:10.5px;color:var(--muted);min-width:0}
+.fitem span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fitem .field{width:100%}
+.adv{margin-top:12px;border-top:1px solid var(--line);padding-top:9px}
+.adv summary{list-style:none;display:flex;align-items:center;gap:7px;font-size:10.5px;color:var(--muted);cursor:pointer;user-select:none}
+.adv summary::-webkit-details-marker{display:none}
+.adv summary::before{content:"▸";color:var(--dim);font-size:9px}
+.adv[open] summary::before{content:"▾"}
+.adv summary .n{margin-left:auto;font:9.5px var(--mono);color:var(--dim)}
+.adv .field-grid{margin-top:8px}
+.form-foot{display:flex;align-items:center;gap:7px;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.form-foot .right{margin-left:auto;display:flex;gap:6px}
+
+/* 可行性 */
+.feas{display:flex;align-items:flex-end;gap:9px;padding:2px 0 9px;border-bottom:1px solid var(--line)}
+.feas .big{font:800 26px/1 var(--mono);color:var(--warn);letter-spacing:-.03em}
+.feas .note{font-size:10px;color:var(--dim);padding-bottom:2px}
+.prog{display:grid;grid-template-columns:78px minmax(0,1fr) 52px;gap:8px;align-items:center;min-height:30px;font-size:10.5px}
+.prog .k{color:var(--muted);white-space:nowrap}
+.prog .bar{height:5px;border-radius:3px;background:#e6ebf1;overflow:hidden}
+.prog .bar i{display:block;height:100%;border-radius:3px;background:var(--accent)}
+.prog.warn .bar i{background:var(--warn)}
+.prog .v{font:10px var(--mono);color:var(--txt);text-align:right;white-space:nowrap}
+.feas-foot{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px;padding-top:9px;border-top:1px dashed var(--line)}
+
+/* 审计 */
+.audit-tools{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.fchip{height:24px;padding:0 8px;border:1px solid transparent;border-radius:5px;background:transparent;color:var(--muted);font-size:10.5px}
+.fchip:hover{background:var(--panel2);color:var(--txt)}
+.fchip.on{border-color:var(--accent-line);background:var(--accent-soft);color:var(--accent);font-weight:600}
+.search{height:25px;width:150px;border:1px solid var(--line);border-radius:5px;background:var(--panel2);color:var(--txt);font-size:10.5px;padding:0 7px;outline:0}
+.search:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.pager{display:flex;align-items:center;gap:5px;margin-left:auto;font-size:10px;color:var(--dim)}
+.pager button{height:22px;padding:0 7px;border:1px solid var(--line);border-radius:4px;background:var(--panel2);color:var(--muted);font-size:10px}
+
+/* toast */
+.toast{position:fixed;right:22px;bottom:20px;z-index:20;max-width:360px;padding:9px 12px;border:1px solid var(--accent-line);border-radius:7px;background:#fff;color:var(--txt);font-size:11.5px;box-shadow:0 8px 26px rgba(15,23,42,.14);opacity:0;transform:translateY(6px);pointer-events:none;transition:.16s}
+.toast.show{opacity:1;transform:none}
+.toast b{color:var(--accent)}
+
+@media (max-width:1080px){
+  .gains{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .cols-main,.cols-main.wide,.cols-2,.dash-grid{grid-template-columns:1fr}
+  .col{display:grid;grid-template-columns:1fr 1fr}
+  .col .card{margin-bottom:0}
+  .metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .metric:nth-child(3){border-right:0}
+  .metric:nth-child(n+4){border-top:1px solid var(--line)}
+}
+@media (max-width:820px){
+  .nav{width:172px}
+  .page{padding:14px}
+  .page-head{flex-wrap:wrap}
+  .ph-actions{margin-left:0;width:100%;padding-top:0}
+  .tab{padding:0 9px;font-size:11.5px}
+  .col{grid-template-columns:1fr}
+  .strip{grid-template-columns:1fr 1fr}
+  .strip .s:nth-child(2){border-right:0}
+  .strip .s:nth-child(n+3){border-top:1px solid var(--line)}
+  .dev-grid{grid-template-columns:1fr}
+  .flow{grid-template-columns:1fr;gap:5px}
+  .flow-arrow{height:12px;transform:rotate(90deg)}
+  .layer-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .status{grid-template-columns:84px 88px minmax(0,1fr) auto}
+  .weight-row{grid-template-columns:56px minmax(0,1fr) 76px 36px}
+  .sched-edit{grid-template-columns:1fr 1fr;row-gap:2px}
+  .sched-edit .hint{grid-column:2;text-align:left}
+  .sched-table{display:block;overflow-x:auto}
+}
+@media (max-width:560px){
+  .gains{grid-template-columns:1fr}
+  .metrics{grid-template-columns:1fr 1fr}
+  .metric{border-right:0}
+  .metric:nth-child(odd){border-right:1px solid var(--line)}
+  .strip{grid-template-columns:1fr}
+  .strip .s{border-right:0;border-top:1px solid var(--line)}
+  .strip .s:first-child{border-top:0}
+  .nav{display:none}
+  .status{grid-template-columns:1fr auto}
+  .status .vv,.status .sub{grid-column:1}
+  .status .act{grid-column:2;grid-row:1 / span 2}
+  .field-grid,.before-after,.signal-grid{grid-template-columns:1fr}
+  .fitem{grid-template-columns:1fr 92px}
+  .page-head h1{font-size:17px}
+  .tab{padding:0 8px}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="titlebar">
+    <div class="logo">MA</div>
+    <div class="appname">MultiAgent Memory</div>
+    <span class="stratum">本地</span>
+    <div class="cmd-entry">搜索页面、记忆或命令 <kbd>Ctrl K</kbd></div>
+    <div class="tb-right">
+      <div class="theme-pick"><span>☀</span><span class="on">◐</span><span>☾</span></div>
+      <span class="badge ok"><span class="d"></span>运行中</span>
+      <div class="avatar">L</div>
+      <span class="role">管理员</span>
+    </div>
+  </div>
+
+  <div class="cmdbar">
+    <span class="cb-icon">←</span>
+    <span class="cb-icon">→</span>
+    <div class="crumb"><span>记忆管理</span><span>/</span><b>净化生长</b></div>
+    <div class="cb-right">
+      <button class="cb-btn">命令面板 <kbd>⌘K</kbd></button>
+      <button class="cb-btn">刷新 <kbd>F5</kbd></button>
+    </div>
+  </div>
+
+  <div class="body">
+    <nav class="nav">
+      <div class="nav-head"><span class="dot"></span>记忆空间<span class="tools">⌄</span></div>
+      <div class="grp">核心</div>
+      <div class="item"><span class="ic">⌂</span>首页</div>
+      <div class="item"><span class="ic">▤</span>记忆库<span class="count">1,642</span></div>
+      <div class="grp">记忆管理</div>
+      <div class="item"><span class="ic">✎</span>写入</div>
+      <div class="item"><span class="ic">⌕</span>检索</div>
+      <div class="item"><span class="ic">✦</span>反思</div>
+      <div class="item active"><span class="ic">🌱</span>净化生长<span class="count">2</span></div>
+      <div class="item"><span class="ic">☷</span>审计日志<span class="count">128</span></div>
+      <div class="grp">系统</div>
+      <div class="item"><span class="ic">⚙</span>全局参数</div>
+      <div class="item"><span class="ic">⛨</span>账号与安全</div>
+      <div class="item"><span class="ic">◫</span>模型与引擎</div>
+      <div class="item"><span class="ic">◉</span>运行监控</div>
+      <div class="item"><span class="ic">⇄</span>同步</div>
+    </nav>
+
+    <main class="stage" id="stage">
+      <div class="page" id="page">
+        <header class="page-head">
+          <div>
+            <h1>净化生长</h1>
+            <div class="page-sub">
+              <span class="dot"></span>实时账本
+              <span class="sep"></span>记忆 <b>1,642</b> 条
+              <span class="sep"></span>审计 <b>12,804</b> 条
+              <span class="sep"></span><span class="badge plain">默认配置</span>
+            </div>
+          </div>
+          <div class="ph-actions">
+            <span class="badge ok"><span class="d"></span>4 项调度正常</span>
+            <button class="btn ghost sm" id="reloadBtn">重新读取</button>
+            <div class="devctl">
+              <span class="label">开发者</span>
+              <button class="switch" id="devSwitch" role="switch" aria-checked="false" aria-label="开发者模式"></button>
+            </div>
+          </div>
+        </header>
+
+        <div class="tabs" role="tablist" aria-label="净化生长功能">
+          <button class="tab active" role="tab" data-tab="overview" aria-selected="true">概览</button>
+          <button class="tab" role="tab" data-tab="dedup">净化判重</button>
+          <button class="tab" role="tab" data-tab="effect">生长效果</button>
+          <button class="tab" role="tab" data-tab="evolution">进化回诊<span class="num">1</span></button>
+          <button class="tab" role="tab" data-tab="schedule">调度策略</button>
+          <button class="tab" role="tab" data-tab="audit">使用审计</button>
+        </div>
+
+        <!-- 概览 -->
+        <section class="panel show" id="tab-overview" role="tabpanel">
+          <div class="gains">
+            <div class="gain">
+              <h3>检索命中率</h3>
+              <div class="big">87.0<span class="unit">%</span></div>
+              <div class="desc">命中 1,284 · 未命中 192</div>
+              <div class="src">召回审计 · 1,476 次</div>
+            </div>
+            <div class="gain">
+              <h3>近 24h 净化</h3>
+              <div class="big ink">23<span class="unit">条</span></div>
+              <div class="desc">合并 12 · 拦截 11</div>
+              <div class="src">写入审计 · 最近 09:32</div>
+            </div>
+            <div class="gain">
+              <h3>自生长 Δ</h3>
+              <div class="big">+0.040</div>
+              <div class="desc">F1 0.812 → 0.852</div>
+              <div class="src">11-30 03:00 已采纳</div>
+            </div>
+            <div class="gain">
+              <h3>待处理</h3>
+              <div class="big warn">2<span class="unit">件</span></div>
+              <div class="desc">召回建议 1 · 反馈策略 1</div>
+              <div class="src">需要人工确认</div>
+            </div>
+          </div>
+
+          <div class="dash-grid">
+            <div class="card">
+              <div class="card-hd">
+                <h2>运行状态</h2>
+                <span class="badge ok"><span class="d"></span>5 正常</span>
+                <span class="badge warn">1 待办</span>
+                <div class="right">最近 09:32</div>
+              </div>
+              <div class="status"><span class="nm">判重样本</span><span class="vv">4 / 4</span><span class="sub">最近样本 09:12</span><span class="act badge ok">可用</span></div>
+              <div class="status"><span class="nm">最近回归</span><span class="vv">已采纳</span><span class="sub">F1 +0.040 · 40 条测试集</span><span class="act badge ok">已写入</span></div>
+              <div class="status"><span class="nm">进化模式</span><span class="vv">只出建议</span><span class="sub">参数改动需人工采纳</span><span class="act badge info">建议模式</span></div>
+              <div class="status"><span class="nm">调度任务</span><span class="vv">4 / 4</span><span class="sub">最近运行 09:32</span><span class="act badge ok">全部开启</span></div>
+              <div class="status"><span class="nm">回诊计划</span><span class="vv">12-07</span><span class="sub">样本 34 / 40 · 差 6 条</span><span class="act badge warn">等待</span></div>
+              <div class="status"><span class="nm">审计链</span><span class="vv">12,804</span><span class="sub">最近一条 09:32</span><span class="act badge plain">可回查</span></div>
+              <div class="badges">
+                <span class="badge ok"><span class="d"></span>权重和 1.000</span>
+                <span class="badge ok"><span class="d"></span>阈值单调</span>
+                <span class="badge ok"><span class="d"></span>衰减不可停</span>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-hd">
+                <h2>下一步</h2>
+                <span class="badge warn">2 项待确认</span>
+                <div class="right">按优先级</div>
+              </div>
+              <div class="todo">
+                <span class="t">采纳召回权重建议</span>
+                <span class="m">7 天 · 1,476 次召回</span>
+                <span class="r"><button class="btn sm primary" data-jump="evolution">查看</button></span>
+              </div>
+              <div class="todo">
+                <span class="t">补足回归样本</span>
+                <span class="m">34 / 40 · 还差 6 条</span>
+                <span class="r"><span class="badge warn">等待</span></span>
+              </div>
+              <div class="todo">
+                <span class="t">启用反馈降档</span>
+                <span class="m">当前关闭 · 拒绝 3 次降档</span>
+                <span class="r"><button class="btn sm" data-jump="evolution">设置</button></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card" style="margin-top:14px">
+            <div class="card-hd">
+              <h2>最近动作</h2>
+              <span class="count">5 / 128</span>
+              <div class="right"><button class="link" data-jump="audit">查看全部 →</button></div>
+            </div>
+            <table>
+              <thead><tr><th style="width:86px">时间</th><th style="width:124px">动作</th><th>结果</th><th style="width:170px">对象</th><th style="width:112px">审计号</th></tr></thead>
+              <tbody>
+                <tr><td class="mono">09:32:14</td><td class="name">净化周期</td><td>合并 12 · 过滤 11</td><td>窗口 24h</td><td class="mono">req_8f2a</td></tr>
+                <tr><td class="mono">09:12:40</td><td class="name">写入拦截</td><td>L1 命中 → 合并</td><td class="mono">mem_7f31</td><td class="mono">req_4c90</td></tr>
+                <tr><td class="mono">03:00:02</td><td class="name">权重回归</td><td>已采纳 · F1 +0.040</td><td>权重 5 项</td><td class="mono">req_8c14</td></tr>
+                <tr><td class="mono">02:00:00</td><td class="name">记忆衰减</td><td>推进 1,204 条</td><td>L1–L6</td><td class="mono">req_1b77</td></tr>
+                <tr><td class="mono">昨日 22:18</td><td class="name">召回建议</td><td>生成 1 条建议</td><td>4 维权重</td><td class="mono">req_6d21</td></tr>
+              </tbody>
+            </table>
+            <div class="table-foot"><span>数据来自 growth_op / schedule_run 审计</span><span class="right badge plain">只读</span></div>
+          </div>
+        </section>
+
+        <!-- 净化判重 -->
+        <section class="panel" id="tab-dedup" role="tabpanel">
+          <div class="card" style="padding-bottom:0">
+            <div class="card-hd">
+              <h2>近 24h</h2>
+              <span class="badge plain">11-30 09:32 起</span>
+              <div class="right"><button class="btn ghost sm" data-refresh>刷新</button></div>
+            </div>
+            <div class="strip">
+              <div class="s"><label>写入拦截</label><b>11<em>条</em></b><small>质量门 + 判重</small></div>
+              <div class="s"><label>嫁接合并</label><b>12<em>条</em></b><small>graft 审计</small></div>
+              <div class="s"><label>平均写入</label><b>3.8<em>ms</em></b><small>24 次采样</small></div>
+              <div class="s"><label>判重样本</label><b>4<em>条</em></b><small>最近写入</small></div>
+            </div>
+          </div>
+
+          <div class="cols-main wide">
+            <div class="card">
+              <div class="card-hd">
+                <h2>判重样本</h2>
+                <span class="count" id="sampleIndex">1 / 4</span>
+                <div class="right"><button class="btn sm" id="nextSample">换一条</button></div>
+              </div>
+              <div class="sample">
+                <div class="txt" id="sampleText">“周报先给结论，再补数据口径和异常项。”</div>
+                <div class="meta" id="sampleMeta">mem_7f31 · L3 · 11-30 08:40</div>
+              </div>
+              <div id="dimRows"></div>
+              <div class="score">
+                <span>综合</span>
+                <span class="sv"><b id="sampleScore">0.739</b></span>
+                <span class="th" id="sampleThreshold">L1 阈值 0.70</span>
+                <span class="badge ok" id="sampleVerdict">命中 · 合并</span>
+              </div>
+              <div class="foot">未测维度不参与归一化。</div>
+            </div>
+
+            <div class="card">
+              <div class="card-hd">
+                <h2>短路路径</h2>
+                <span class="badge info" id="pathBadge">L1 命中</span>
+                <div class="right">逐层查重</div>
+              </div>
+              <div class="flow">
+                <div class="flow-node">
+                  <small>写入</small>
+                  <b>新记忆</b>
+                </div>
+                <div class="flow-arrow">→</div>
+                <div class="flow-node hit" id="flowNode1">
+                  <small id="flowSmall">L1 · 0.70</small>
+                  <b id="flowBig">0.739 ≥ 0.70</b>
+                </div>
+                <div class="flow-arrow">→</div>
+                <div class="flow-node stop" id="flowNode2">
+                  <small>动作</small>
+                  <b id="flowAction">合并 · 停止</b>
+                </div>
+              </div>
+              <div class="flow-skip" id="flowSkip">L2–L6 跳过（短路）</div>
+              <div class="path-kv">
+                <div class="kv"><span class="k">判定分</span><span class="v" id="kScore">0.739</span></div>
+                <div class="kv"><span class="k">命中层</span><span class="v" id="kLayer">L1</span></div>
+                <div class="kv"><span class="k">阈值余量</span><span class="v" id="kMargin">+0.039</span></div>
+                <div class="kv"><span class="k">检查层数</span><span class="v" id="kChecks">1 / 6</span></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="cols-main wide" style="grid-template-columns:.95fr 1.05fr">
+            <div class="card">
+              <div class="card-hd">
+                <h2>判重阈值</h2>
+                <span class="count">6 层</span>
+                <span class="badge ok"><span class="d"></span>单调</span>
+                <div class="right">L1 → L6</div>
+              </div>
+              <div class="layer-grid">
+                <div class="layer"><span>L1</span><b>0.70</b><i style="width:70%"></i></div>
+                <div class="layer"><span>L2</span><b>0.75</b><i style="width:75%"></i></div>
+                <div class="layer"><span>L3</span><b>0.80</b><i style="width:80%"></i></div>
+                <div class="layer"><span>L4</span><b>0.85</b><i style="width:85%"></i></div>
+                <div class="layer"><span>L5</span><b>0.90</b><i style="width:90%"></i></div>
+                <div class="layer"><span>L6</span><b>0.90</b><i style="width:90%"></i></div>
+              </div>
+              <div class="badges">
+                <span class="badge plain">范围 0–1</span>
+                <span class="badge plain">5 维权重和 1.000</span>
+                <span class="badge plain">衰减任务不可停</span>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-hd">
+                <h2>红线自检</h2>
+                <span class="badge ok"><span class="d"></span>4 / 4</span>
+                <div class="right">保存前校验</div>
+              </div>
+              <div class="line-list">
+                <div class="row"><span class="k">五维权重和</span><span class="v">1.000 <span class="badge ok">通过</span></span></div>
+                <div class="row"><span class="k">逐层阈值单调</span><span class="v">0.70 → 0.90 <span class="badge ok">通过</span></span></div>
+                <div class="row"><span class="k">衰减调度保留</span><span class="v">每日 02:00 <span class="badge ok">通过</span></span></div>
+                <div class="row"><span class="k">审计可回查</span><span class="v">100% <span class="badge ok">通过</span></span></div>
+              </div>
+              <div class="foot">任一项失败阻止保存。</div>
+            </div>
+          </div>
+
+          <div class="card devpanel" id="devPanel" hidden>
+            <div class="card-hd">
+              <h2>开发者参数</h2>
+              <span class="badge warn">仅本地</span>
+              <div class="right">
+                <span class="badge" id="weightSumBadge">合计 1.000</span>
+                <span class="badge" id="thresholdBadge">单调 ✓</span>
+              </div>
+            </div>
+            <div class="dev-grid">
+              <div class="dev-col">
+                <h3>五维权重</h3>
+                <div class="dev-row"><span class="k">语义</span><label class="field"><input class="w" data-w="semantic" value="0.35" inputmode="decimal"></label><span class="r">semantic</span></div>
+                <div class="dev-row"><span class="k">关键词</span><label class="field"><input class="w" data-w="keyword" value="0.20" inputmode="decimal"></label><span class="r">keyword</span></div>
+                <div class="dev-row"><span class="k">实体</span><label class="field"><input class="w" data-w="entity" value="0.15" inputmode="decimal"></label><span class="r">entity</span></div>
+                <div class="dev-row"><span class="k">结构</span><label class="field"><input class="w" data-w="structure" value="0.10" inputmode="decimal"></label><span class="r">structure</span></div>
+                <div class="dev-row"><span class="k">LLM 裁决</span><label class="field"><input class="w" data-w="llm_judge" value="0.20" inputmode="decimal"></label><span class="r">llm_judge</span></div>
+              </div>
+              <div class="dev-col">
+                <h3>逐层阈值</h3>
+                <div class="th-grid">
+                  <label class="field"><input class="t" data-t="L1" value="0.70" inputmode="decimal"><i>L1</i></label>
+                  <label class="field"><input class="t" data-t="L2" value="0.75" inputmode="decimal"><i>L2</i></label>
+                  <label class="field"><input class="t" data-t="L3" value="0.80" inputmode="decimal"><i>L3</i></label>
+                  <label class="field"><input class="t" data-t="L4" value="0.85" inputmode="decimal"><i>L4</i></label>
+                  <label class="field"><input class="t" data-t="L5" value="0.90" inputmode="decimal"><i>L5</i></label>
+                  <label class="field"><input class="t" data-t="L6" value="0.90" inputmode="decimal"><i>L6</i></label>
+                </div>
+                <div class="foot">L1 → L6 必须单调不减；范围 0–1。</div>
+              </div>
+            </div>
+            <div class="dev-foot">
+              <span class="badge info">改动写入 growth 配置</span>
+              <div class="right">
+                <button class="btn sm" id="resetParams">恢复默认</button>
+                <button class="btn sm primary" id="saveParams">保存参数</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 生长效果 -->
+        <section class="panel" id="tab-effect" role="tabpanel">
+          <div class="card verdict-card ok">
+            <div class="ic">✓</div>
+            <div class="hd">
+              <b>已采纳 · F1 +0.040</b>
+              <span>11-30 03:00 · 40 条测试集 · 精确率 0.913</span>
+            </div>
+            <div class="r">
+              <span class="badge ok">权重 5 项</span>
+              <span class="badge plain">阈值 6 项</span>
+              <span class="badge plain mono">req_8c14</span>
+            </div>
+          </div>
+
+          <div class="card" style="padding-bottom:0">
+            <div class="card-hd">
+              <h2>关键指标</h2>
+              <span class="badge plain">全账本 · 实算</span>
+              <div class="right">截至 09:32</div>
+            </div>
+            <div class="metrics">
+              <div class="metric ok"><label>命中率</label><b>87.0<em>%</em></b><small>1,476 次召回</small></div>
+              <div class="metric"><label>确认</label><b>86</b><small>反馈审计</small></div>
+              <div class="metric"><label>拒绝</label><b>14</b><small>反馈审计</small></div>
+              <div class="metric warn"><label>低质占比</label><b>18<em>%</em></b><small>cold / dormant</small></div>
+              <div class="metric warn"><label>L6 占比</label><b>22<em>%</em></b><small>深层记忆</small></div>
+              <div class="metric"><label>平均耗时</label><b>42<em>ms</em></b><small>召回审计</small></div>
+            </div>
+          </div>
+
+          <div class="cols-main" style="margin-top:14px">
+            <div class="card">
+              <div class="card-hd">
+                <h2>Δ 收益</h2>
+                <span class="badge info">F1 提升</span>
+                <div class="right">最近 6 次 · 14 次上限</div>
+              </div>
+              <div class="chart-wrap">
+                <svg class="chart" viewBox="0 0 560 190" role="img" aria-label="自生长 Δ 收益曲线">
+                  <line class="grid" x1="40" y1="36" x2="546" y2="36"></line>
+                  <line class="grid" x1="40" y1="78" x2="546" y2="78"></line>
+                  <line class="zero" x1="40" y1="120" x2="546" y2="120"></line>
+                  <line class="grid" x1="40" y1="162" x2="546" y2="162"></line>
+                  <text x="4" y="40">.04</text>
+                  <text x="4" y="82">.02</text>
+                  <text x="10" y="124">0</text>
+                  <text x="4" y="166">-.02</text>
+                  <path class="area" d="M66,98 L160,86 L254,106 L348,128 L442,76 L536,44 L536,120 L66,120 Z"></path>
+                  <polyline class="line" points="66,98 160,86 254,106 348,128 442,76 536,44"></polyline>
+                  <circle class="dot" cx="66" cy="98" r="3.2"></circle>
+                  <circle class="dot" cx="160" cy="86" r="3.2"></circle>
+                  <circle class="dot" cx="254" cy="106" r="3.2"></circle>
+                  <circle class="dot" cx="348" cy="128" r="3.2"></circle>
+                  <circle class="dot" cx="442" cy="76" r="3.2"></circle>
+                  <circle class="dot" cx="536" cy="44" r="3.2"></circle>
+                  <text class="lab" x="58" y="90">+.012</text>
+                  <text class="lab" x="152" y="78">+.018</text>
+                  <text class="lab" x="246" y="98">+.006</text>
+                  <text class="lab" x="340" y="144">-.004</text>
+                  <text class="lab" x="434" y="68">+.022</text>
+                  <text class="lab" x="518" y="34">+.040</text>
+                </svg>
+                <div class="x-labels"><span>10-26</span><span>11-02</span><span>11-09</span><span>11-16</span><span>11-23</span><span>11-30</span></div>
+                <div class="chart-foot"><span class="legend"><i></i>测试集 F1 提升</span><span class="right"><span class="badge ok">最新 +0.040</span><span class="badge plain">可回查 6 / 6</span></span></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-hd">
+                <h2>参数变化</h2>
+                <div class="mini-tabs">
+                  <button class="on" data-param="weights">权重</button>
+                  <button data-param="thresholds">阈值</button>
+                </div>
+              </div>
+              <div id="paramWeights">
+                <div class="before-after">
+                  <div class="ba-row"><span class="k">语义</span><span class="v">.35 → .38</span><span class="d up">+.03</span></div>
+                  <div class="ba-row"><span class="k">关键词</span><span class="v">.20 → .22</span><span class="d up">+.02</span></div>
+                  <div class="ba-row"><span class="k">实体</span><span class="v">.15 → .14</span><span class="d down">−.01</span></div>
+                  <div class="ba-row"><span class="k">结构</span><span class="v">.10 → .09</span><span class="d down">−.01</span></div>
+                  <div class="ba-row"><span class="k">LLM 裁决</span><span class="v">.20 → .17</span><span class="d down">−.03</span></div>
+                </div>
+                <div class="split-line"></div>
+                <div class="kv-list">
+                  <div class="kv"><span class="k">权重和</span><span class="v">1.000 → 1.000</span></div>
+                  <div class="kv"><span class="k">生效时间</span><span class="v">11-30 03:00</span></div>
+                </div>
+              </div>
+              <div id="paramThresholds" hidden>
+                <div class="before-after">
+                  <div class="ba-row"><span class="k">L1</span><span class="v">.70 → .70</span><span class="d flat">0</span></div>
+                  <div class="ba-row"><span class="k">L2</span><span class="v">.75 → .76</span><span class="d up">+.01</span></div>
+                  <div class="ba-row"><span class="k">L3</span><span class="v">.80 → .80</span><span class="d flat">0</span></div>
+                  <div class="ba-row"><span class="k">L4</span><span class="v">.85 → .86</span><span class="d up">+.01</span></div>
+                  <div class="ba-row"><span class="k">L5</span><span class="v">.90 → .90</span><span class="d flat">0</span></div>
+                  <div class="ba-row"><span class="k">L6</span><span class="v">.90 → .91</span><span class="d up">+.01</span></div>
+                </div>
+                <div class="split-line"></div>
+                <div class="kv-list">
+                  <div class="kv"><span class="k">单调</span><span class="v">0.70 → 0.91 ✓</span></div>
+                  <div class="kv"><span class="k">生效时间</span><span class="v">11-30 03:00</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd">
+              <h2>五项自动优化</h2>
+              <span class="count">1 项触发</span>
+              <div class="right">只读评估</div>
+            </div>
+            <table class="opt-table">
+              <thead><tr><th style="width:180px">项</th><th style="width:180px">触发条件</th><th style="width:110px">当前</th><th style="width:150px">动作</th><th>状态</th></tr></thead>
+              <tbody>
+                <tr><td class="name">① 降低判重阈值</td><td><code>hit_rate &lt; 0.3</code></td><td class="mono">0.87</td><td>阈值 −0.05</td><td class="state"><span class="badge plain">未触发</span></td></tr>
+                <tr><td class="name">② 优化关键词提取</td><td><code>L6 &lt; 0.5</code></td><td class="mono">0.22</td><td>重提取关键词</td><td class="state"><span class="badge warn">触发</span></td></tr>
+                <tr><td class="name">③ 加速遗忘</td><td><code>低质 &gt; 0.4</code></td><td class="mono">0.18</td><td>衰减 ×1.2</td><td class="state"><span class="badge plain">未触发</span></td></tr>
+                <tr><td class="name">④ 预建索引</td><td><code>Top20 高频</code></td><td class="mono">—</td><td>构建预索引</td><td class="state"><span class="badge plain">未触发</span></td></tr>
+                <tr><td class="name">⑤ 权重回归</td><td><code>每周日 03:00</code></td><td class="mono">已跑</td><td>回归并采纳</td><td class="state"><span class="badge info">已执行</span></td></tr>
+              </tbody>
+            </table>
+            <div class="table-foot"><span>触发不代表自动执行；采纳仍受进化模式约束。</span><span class="right badge plain">1 项需处理</span></div>
+          </div>
+        </section>
+
+        <!-- 进化回诊 -->
+        <section class="panel" id="tab-evolution" role="tabpanel">
+          <div class="cols-main">
+            <div class="card">
+              <div class="card-hd">
+                <h2>召回权重</h2>
+                <span class="badge warn">建议 1 条</span>
+                <div class="right">7 天窗口</div>
+              </div>
+              <div class="weight-row" data-wrow>
+                <span class="k">新鲜度</span>
+                <div class="wbars"><i class="cur" style="width:35%"></i><i class="sug" style="width:38%"></i></div>
+                <span class="wv">.35 → .38</span><span class="d up">+.03</span>
+              </div>
+              <div class="weight-row" data-wrow>
+                <span class="k">重要性</span>
+                <div class="wbars"><i class="cur" style="width:30%"></i><i class="sug" style="width:32%"></i></div>
+                <span class="wv">.30 → .32</span><span class="d up">+.02</span>
+              </div>
+              <div class="weight-row" data-wrow>
+                <span class="k">置信度</span>
+                <div class="wbars"><i class="cur" style="width:15%"></i><i class="sug" style="width:14%"></i></div>
+                <span class="wv">.15 → .14</span><span class="d down">−.01</span>
+              </div>
+              <div class="weight-row" data-wrow>
+                <span class="k">访问热度</span>
+                <div class="wbars"><i class="cur" style="width:20%"></i><i class="sug" style="width:16%"></i></div>
+                <span class="wv">.20 → .16</span><span class="d down">−.04</span>
+              </div>
+              <div class="weight-actions">
+                <span class="reason">依据：1,476 次召回 · 命中率 +1.8%</span>
+                <div class="right">
+                  <button class="btn sm ghost" id="ignoreRecall">忽略</button>
+                  <button class="btn sm primary" id="acceptRecall">采纳建议</button>
+                </div>
+              </div>
+              <div class="split-line"></div>
+              <div class="kv-list">
+                <div class="kv"><span class="k">统计窗口</span><span class="v">7 天</span></div>
+                <div class="kv"><span class="k">召回样本</span><span class="v">1,476 / 30</span></div>
+                <div class="kv"><span class="k">建议审计</span><span class="v">req_6d21</span></div>
+              </div>
+            </div>
+
+            <div class="col">
+              <div class="card">
+                <div class="card-hd">
+                  <h2>反馈闭环</h2>
+                  <span class="badge plain" id="feedbackBadge">关闭</span>
+                  <div class="right">拒绝回灌</div>
+                </div>
+                <div class="line-list">
+                  <div class="row"><span class="k">启用</span><span class="v"><button class="switch" id="feedbackSwitch" role="switch" aria-checked="false" aria-label="启用反馈降档"></button></span></div>
+                  <div class="row"><span class="k">统计窗口</span><span class="v">30 天</span></div>
+                  <div class="row"><span class="k">拒绝降档</span><span class="v">3 次</span></div>
+                </div>
+                <div class="foot" id="feedbackStatus">未启用 · 拒绝只降置信度</div>
+                <div class="form-foot"><span class="badge plain">growth 配置</span><div class="right"><button class="btn sm" id="saveFeedback">保存</button></div></div>
+              </div>
+
+              <div class="card">
+                <div class="card-hd">
+                  <h2>最近净化信号</h2>
+                  <div class="right">11-30 09:32</div>
+                </div>
+                <div class="signal-grid">
+                  <div class="signal"><label>召回</label><b>1,476<em>次</em></b></div>
+                  <div class="signal warn"><label>证据不足</label><b>42<em>次</em></b></div>
+                  <div class="signal"><label>拒绝</label><b>18<em>次</em></b></div>
+                  <div class="signal"><label>待裁决</label><b>4<em>条</em></b></div>
+                </div>
+                <div class="foot">窗口 7 天 · 最近一次 gc 审计</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="cols-2">
+            <div class="card">
+              <div class="card-hd">
+                <h2>进化时间线</h2>
+                <span class="count">6 轮</span>
+                <div class="right"><button class="btn sm primary" id="runEvolution">手动跑一轮</button></div>
+              </div>
+              <table>
+                <thead><tr><th style="width:102px">时间</th><th style="width:74px">决策</th><th>变更</th><th>原因</th><th style="width:94px">审计号</th></tr></thead>
+                <tbody>
+                  <tr><td class="mono">11-30 03:00</td><td><span class="badge ok">采纳</span></td><td class="name">权重 5 项</td><td>F1 +0.040</td><td class="mono">req_8c14</td></tr>
+                  <tr><td class="mono">11-23 03:00</td><td><span class="badge plain">拒绝</span></td><td class="name">L3 .75 → .76</td><td>精确率 −0.012</td><td class="mono">req_2f70</td></tr>
+                  <tr><td class="mono">11-16 03:00</td><td><span class="badge warn">样本不足</span></td><td class="name">—</td><td>34 / 40</td><td class="mono">req_91aa</td></tr>
+                  <tr><td class="mono">11-09 03:00</td><td><span class="badge ok">采纳</span></td><td class="name">召回 4 项</td><td>命中率 +1.8%</td><td class="mono">req_71d3</td></tr>
+                </tbody>
+              </table>
+              <div class="table-foot"><span>每条可回查 request_id</span><span class="right badge ok">6 / 6</span></div>
+            </div>
+
+            <div class="card">
+              <div class="card-hd">
+                <h2>回归记录</h2>
+                <span class="badge plain">判重</span>
+                <div class="right">最新在前</div>
+              </div>
+              <table>
+                <thead><tr><th style="width:72px">时间</th><th style="width:70px">结果</th><th>F1</th><th style="width:86px">审计号</th></tr></thead>
+                <tbody>
+                  <tr><td class="mono">11-30</td><td><span class="badge ok">采纳</span></td><td class="mono">.812 → .852</td><td class="mono">req_8c14</td></tr>
+                  <tr><td class="mono">11-23</td><td><span class="badge plain">拒绝</span></td><td class="mono">.809 → .805</td><td class="mono">req_2f70</td></tr>
+                  <tr><td class="mono">11-16</td><td><span class="badge warn">样本不足</span></td><td class="mono">未记录</td><td class="mono">req_91aa</td></tr>
+                  <tr><td class="mono">11-09</td><td><span class="badge ok">采纳</span></td><td class="mono">.796 → .809</td><td class="mono">req_71d3</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="cols-2">
+            <div class="card">
+              <div class="card-hd">
+                <h2>参数漂移</h2>
+                <span class="badge plain">当前 − 基准</span>
+                <div class="right">上限 0.15</div>
+              </div>
+              <div class="drift-row"><span class="k">新鲜度</span><div class="drift-bar"><i class="mid"></i><i style="left:50%;width:10%;background:var(--ok)"></i></div><span class="v up">+.03</span></div>
+              <div class="drift-row"><span class="k">重要性</span><div class="drift-bar"><i class="mid"></i><i style="left:50%;width:7%;background:var(--ok)"></i></div><span class="v up">+.02</span></div>
+              <div class="drift-row"><span class="k">置信度</span><div class="drift-bar"><i class="mid"></i><i style="right:50%;width:4%;background:var(--err)"></i></div><span class="v down">−.01</span></div>
+              <div class="drift-row"><span class="k">访问热度</span><div class="drift-bar"><i class="mid"></i><i style="right:50%;width:14%;background:var(--err)"></i></div><span class="v down">−.04</span></div>
+              <div class="cum"><span>累计漂移</span><span class="bar"><i></i></span><b>0.06 / 0.15</b></div>
+            </div>
+
+            <div class="card">
+              <div class="card-hd">
+                <h2>回诊计划</h2>
+                <span class="badge warn">7 天后</span>
+                <div class="right">采纳时锁定</div>
+              </div>
+              <div class="kv-list">
+                <div class="kv"><span class="k">到期</span><span class="v">12-07 03:00</span></div>
+                <div class="kv"><span class="k">最少召回</span><span class="v">20 次</span></div>
+                <div class="kv"><span class="k">当前命中率</span><span class="v">0.870</span></div>
+                <div class="kv"><span class="k">回滚线</span><span class="v">−0.030</span></div>
+              </div>
+              <div class="foot">样本不足则顺延。</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 调度策略 -->
+        <section class="panel" id="tab-schedule" role="tabpanel">
+          <div class="card">
+            <div class="card-hd">
+              <h2>调度时间轴</h2>
+              <span class="badge ok" id="schedCount"><span class="d"></span>4 / 4 开启</span>
+              <div class="right">
+                <span class="badge plain">Asia/Shanghai</span>
+                <button class="btn sm primary" id="saveSchedule">保存</button>
+              </div>
+            </div>
+            <table class="sched-table">
+              <thead><tr><th>任务</th><th style="width:150px">周期</th><th style="width:148px">上次</th><th style="width:148px">下次</th><th style="width:74px">状态</th><th style="width:58px">开关</th></tr></thead>
+              <tbody>
+                <tr>
+                  <td><div class="sched-name"><span class="dot"></span><span class="nm">记忆衰减</span><span class="tag">R5</span></div></td>
+                  <td class="mono">每日 02:00</td><td class="mono">今天 02:00</td><td class="mono">明天 02:00</td>
+                  <td><span class="badge ok">成功</span></td><td><button class="switch on" data-fixed role="switch" aria-checked="true" aria-label="记忆衰减"></button></td>
+                </tr>
+                <tr>
+                  <td><div class="sched-name"><span class="dot"></span><span class="nm">冲突裁决提醒</span></div></td>
+                  <td class="mono">每日 08:00</td><td class="mono">今天 08:00</td><td class="mono">明天 08:00</td>
+                  <td><span class="badge ok">成功</span></td><td><button class="switch on" data-sched role="switch" aria-checked="true" aria-label="冲突裁决提醒"></button></td>
+                </tr>
+                <tr>
+                  <td><div class="sched-name"><span class="dot"></span><span class="nm">自生长</span><span class="tag">权重回归</span></div></td>
+                  <td class="mono">每周日 03:00</td><td class="mono">11-30 03:00</td><td class="mono">12-07 03:00</td>
+                  <td><span class="badge ok">成功</span></td><td><button class="switch on" data-sched role="switch" aria-checked="true" aria-label="自生长"></button></td>
+                </tr>
+                <tr>
+                  <td><div class="sched-name"><span class="dot"></span><span class="nm">冷记忆归档</span></div></td>
+                  <td class="mono">每月 1 日 04:00</td><td class="mono">11-01 04:00</td><td class="mono">12-01 04:00</td>
+                  <td><span class="badge ok">成功</span></td><td><button class="switch on" data-sched role="switch" aria-checked="true" aria-label="冷记忆归档"></button></td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="table-foot">
+              <span class="badge warn">R5 衰减任务不可停用</span>
+              <span>最近运行 09:32</span>
+              <span class="right badge plain">schedule_run 审计</span>
+            </div>
+          </div>
+
+          <div class="cols-main" style="grid-template-columns:1.34fr .66fr">
+            <div class="card">
+              <div class="card-hd">
+                <h2>进化设置</h2>
+                <span class="badge plain">growth 配置</span>
+                <div class="right"><span class="badge warn" id="dirtyBadge" hidden>未保存</span></div>
+              </div>
+              <div class="mode-seg" id="modeSeg">
+                <button data-mode="off"><b>关闭</b><small>不评估</small></button>
+                <button class="on" data-mode="suggest"><b>只出建议</b><small>人工采纳</small></button>
+                <button data-mode="auto"><b>自动采纳</b><small>护栏内生效</small></button>
+              </div>
+
+              <div class="sec-title">频率</div>
+              <div class="sched-edit"><span class="k">记忆衰减</span><label class="field"><input class="cron" value="0 2 * * *"></label><span class="hint">每日 02:00</span></div>
+              <div class="sched-edit"><span class="k">冲突裁决提醒</span><label class="field"><input class="cron" value="0 8 * * *"></label><span class="hint">每日 08:00</span></div>
+              <div class="sched-edit"><span class="k">自生长</span><label class="field"><input class="cron" value="0 3 * * 0"></label><span class="hint">周日 03:00</span></div>
+              <div class="sched-edit"><span class="k">冷记忆归档</span><label class="field"><input class="cron" value="0 4 1 * *"></label><span class="hint">每月 1 日</span></div>
+
+              <div class="sec-title">窗口与样本</div>
+              <div class="field-grid">
+                <div class="fitem"><span>判重窗口</span><label class="field"><input value="30"><i>天</i></label></div>
+                <div class="fitem"><span>判重样本</span><label class="field"><input value="40"><i>条</i></label></div>
+                <div class="fitem"><span>负例下限</span><label class="field"><input value="10"><i>条</i></label></div>
+                <div class="fitem"><span>召回窗口</span><label class="field"><input value="7"><i>天</i></label></div>
+                <div class="fitem"><span>召回样本</span><label class="field"><input value="30"><i>次</i></label></div>
+                <div class="fitem"><span>每次 Top N</span><label class="field"><input value="20"><i>条</i></label></div>
+              </div>
+
+              <details class="adv">
+                <summary>回滚与护栏 <span class="n">6 项</span></summary>
+                <div class="field-grid">
+                  <div class="fitem"><span>回诊等待</span><label class="field"><input value="7"><i>天</i></label></div>
+                  <div class="fitem"><span>最少召回</span><label class="field"><input value="20"><i>次</i></label></div>
+                  <div class="fitem"><span>最大跌幅</span><label class="field"><input value="0.03"></label></div>
+                  <div class="fitem"><span>冷却期</span><label class="field"><input value="7"><i>天</i></label></div>
+                  <div class="fitem"><span>单次步长</span><label class="field"><input value="0.05"></label></div>
+                  <div class="fitem"><span>漂移上限</span><label class="field"><input value="0.15"></label></div>
+                </div>
+              </details>
+
+              <div class="form-foot">
+                <span class="badge plain">保存后生效</span>
+                <div class="right">
+                  <button class="btn sm" id="resetEvolution">恢复默认</button>
+                  <button class="btn sm primary" id="saveEvolution">保存设置</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="col">
+              <div class="card">
+                <div class="card-hd">
+                  <h2>可行性</h2>
+                  <span class="badge warn">差 6 条</span>
+                  <div class="right">最早 12-07</div>
+                </div>
+                <div class="feas"><b class="big">34 / 40</b><span class="note">判重样本</span></div>
+                <div class="prog warn"><span class="k">判重样本</span><div class="bar"><i style="width:85%"></i></div><span class="v">34 / 40</span></div>
+                <div class="prog warn"><span class="k">负例</span><div class="bar"><i style="width:80%"></i></div><span class="v">8 / 10</span></div>
+                <div class="prog"><span class="k">召回样本</span><div class="bar"><i style="width:100%"></i></div><span class="v">1,476 / 30</span></div>
+                <div class="prog"><span class="k">分流样本</span><div class="bar"><i style="width:100%"></i></div><span class="v">12 / 10</span></div>
+                <div class="feas-foot">
+                  <span class="badge warn">自动采纳关闭</span>
+                  <span class="badge plain">下一轮 12-07 03:00</span>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-hd">
+                  <h2>运行约束</h2>
+                  <span class="badge plain">护栏</span>
+                </div>
+                <div class="kv-list">
+                  <div class="kv"><span class="k">回诊等待</span><span class="v">7 天</span></div>
+                  <div class="kv"><span class="k">单次步长</span><span class="v">≤ 0.05</span></div>
+                  <div class="kv"><span class="k">冷却期</span><span class="v">7 天</span></div>
+                  <div class="kv"><span class="k">漂移上限</span><span class="v">0.15</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 使用审计 -->
+        <section class="panel" id="tab-audit" role="tabpanel">
+          <div class="card" style="padding-bottom:0">
+            <div class="card-hd">
+              <h2>Agent 使用</h2>
+              <span class="badge plain">7 天窗 · 审计实算</span>
+              <div class="right">最近 11-30 09:32</div>
+            </div>
+            <div class="strip">
+              <div class="s"><label>Agent 召回</label><b>2,480<em>次</em></b><small>4 个来源</small></div>
+              <div class="s"><label>节省 tokens</label><b>1.24<em>M</em></b><small>相对全量注入</small></div>
+              <div class="s"><label>证据不足</label><b>62<em>次</em></b><small>占 6.1%</small></div>
+              <div class="s"><label>首查合规</label><b>91<em>%</em></b><small>1,048 / 1,152</small></div>
+            </div>
+          </div>
+
+          <div class="cols-main" style="grid-template-columns:1.34fr .66fr;margin-top:14px">
+            <div class="card">
+              <div class="card-hd">
+                <h2>按 Agent</h2>
+                <span class="count">4 行</span>
+              </div>
+              <table>
+                <thead><tr><th>Agent</th><th class="num">召回</th><th class="num">省 tokens</th><th class="num">证据不足</th><th class="num">工具</th><th class="num">首查</th></tr></thead>
+                <tbody>
+                  <tr><td class="name">claude-code</td><td class="num">980</td><td class="num">512k</td><td class="num">24</td><td class="num">1,204</td><td class="num">94%</td></tr>
+                  <tr><td class="name">codex</td><td class="num">760</td><td class="num">402k</td><td class="num">18</td><td class="num">890</td><td class="num">88%</td></tr>
+                  <tr><td class="name">cursor</td><td class="num">520</td><td class="num">264k</td><td class="num">12</td><td class="num">610</td><td class="num">91%</td></tr>
+                  <tr><td class="name" style="color:var(--muted)">未标识</td><td class="num">220</td><td class="num">62k</td><td class="num">8</td><td class="num">180</td><td class="num" style="font-size:9px">无可靠会话</td></tr>
+                  <tr style="font-weight:600"><td class="name">合计</td><td class="num">2,480</td><td class="num">1.24M</td><td class="num">62</td><td class="num">2,884</td><td class="num">91%</td></tr>
+                </tbody>
+              </table>
+              <div class="table-foot"><span>裁决：确认 86 · 拒绝 14 · 待裁决 4</span><span class="right badge plain">项目级，不可按 Agent 拆分</span></div>
+            </div>
+
+            <div class="card">
+              <div class="card-hd">
+                <h2>红线自检</h2>
+                <span class="badge ok"><span class="d"></span>6 / 6</span>
+                <div class="right">只读</div>
+              </div>
+              <div class="line-list">
+                <div class="row"><span class="k">权重和</span><span class="v">1.000 <span class="badge ok">通过</span></span></div>
+                <div class="row"><span class="k">阈值单调</span><span class="v">L1 → L6 <span class="badge ok">通过</span></span></div>
+                <div class="row"><span class="k">衰减不可停</span><span class="v">02:00 <span class="badge ok">通过</span></span></div>
+                <div class="row"><span class="k">Δ 有来源</span><span class="v">6 / 6 <span class="badge ok">通过</span></span></div>
+                <div class="row"><span class="k">审计可回查</span><span class="v">100% <span class="badge ok">通过</span></span></div>
+                <div class="row"><span class="k">空账本不补零</span><span class="v">已启用 <span class="badge ok">通过</span></span></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd">
+              <h2>成长审计</h2>
+              <span class="count" id="auditCount">7 / 128</span>
+              <div class="right audit-tools">
+                <button class="fchip on" data-kind="all">全部</button>
+                <button class="fchip" data-kind="dedup">净化</button>
+                <button class="fchip" data-kind="regress">回归</button>
+                <button class="fchip" data-kind="evolve">进化</button>
+                <button class="fchip" data-kind="schedule">调度</button>
+                <input class="search" id="auditSearch" placeholder="搜审计号 / 对象">
+              </div>
+            </div>
+            <table>
+              <thead><tr><th style="width:88px">时间</th><th style="width:120px">事件</th><th>对象</th><th style="width:160px">结果</th><th style="width:112px">审计号</th></tr></thead>
+              <tbody id="auditBody">
+                <tr data-kind="dedup"><td class="mono">09:32:14</td><td class="name">净化周期</td><td>窗口 24h</td><td>合并 12 · 过滤 11</td><td class="mono">req_8f2a</td></tr>
+                <tr data-kind="dedup"><td class="mono">09:12:40</td><td class="name">写入拦截</td><td class="mono">mem_7f31</td><td>L1 命中 → 合并</td><td class="mono">req_4c90</td></tr>
+                <tr data-kind="regress"><td class="mono">03:00:02</td><td class="name">权重回归</td><td>权重 5 项</td><td>已采纳 · F1 +0.040</td><td class="mono">req_8c14</td></tr>
+                <tr data-kind="schedule"><td class="mono">02:00:00</td><td class="name">记忆衰减</td><td>L1–L6</td><td>推进 1,204 条</td><td class="mono">req_1b77</td></tr>
+                <tr data-kind="evolve"><td class="mono">昨日 22:18</td><td class="name">召回建议</td><td>4 维权重</td><td>生成 1 条建议</td><td class="mono">req_6d21</td></tr>
+                <tr data-kind="evolve"><td class="mono">昨日 09:31</td><td class="name">净化信号</td><td>7 天窗口</td><td>拒绝占比 4.2%</td><td class="mono">req_5e18</td></tr>
+                <tr data-kind="regress"><td class="mono">11-29 03:00</td><td class="name">样本检查</td><td>判重窗口</td><td>34 / 40 · 未运行</td><td class="mono">req_91aa</td></tr>
+              </tbody>
+            </table>
+            <div class="table-foot">
+              <div class="pager"><button>上一页</button><span>1 / 19</span><button>下一页</button></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function(){
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+  const stage = $('#stage');
+  const page = $('#page');
+  const toastEl = $('#toast');
+  let toastTimer = null;
+
+  function toast(msg){
+    toastEl.innerHTML = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200);
+  }
+
+  function activate(name){
+    $$('.tab').forEach(t => {
+      const on = t.dataset.tab === name;
+      t.classList.toggle('active', on);
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    $$('.panel').forEach(p => p.classList.toggle('show', p.id === 'tab-' + name));
+    stage.scrollTop = 0;
+  }
+  $$('.tab').forEach(t => t.addEventListener('click', () => activate(t.dataset.tab)));
+  $$('[data-jump]').forEach(b => b.addEventListener('click', () => activate(b.dataset.jump)));
+
+  // 开发者模式
+  const devSwitch = $('#devSwitch');
+  const devPanel = $('#devPanel');
+  function setDev(on){
+    devSwitch.classList.toggle('on', on);
+    devSwitch.setAttribute('aria-checked', on ? 'true' : 'false');
+    devPanel.hidden = !on;
+    toast(on ? '<b>开发者参数</b>已展开，仅本地可见' : '开发者参数已收起');
+  }
+  devSwitch.addEventListener('click', () => setDev(!devSwitch.classList.contains('on')));
+
+  // 判重样本
+  const samples = [
+    {
+      text: '“周报先给结论，再补数据口径和异常项。”',
+      meta: 'mem_7f31 · L3 · 11-30 08:40',
+      dims: [0.86, 0.72, 0.48, null, null],
+      score: 0.739, hit: 'L1', threshold: 'L1 阈值 0.70',
+      verdict: '命中 · 合并', verdictClass: 'ok',
+      margin: '+0.039', checks: '1 / 6', hitLayer: 'L1', pathBadge: 'L1 命中'
+    },
+    {
+      text: '“项目复盘：11 月接口超时主要来自上游限流。”',
+      meta: 'mem_91c0 · L2 · 11-30 09:04',
+      dims: [0.41, 0.60, 0.30, null, null],
+      score: 0.441, hit: '无', threshold: 'L1 阈值 0.70',
+      verdict: '未命中 · 新建', verdictClass: 'info',
+      margin: '−0.259', checks: '6 / 6', hitLayer: '无', pathBadge: '全层未命中'
+    }
+  ];
+  const dimMeta = [
+    ['语义', '0.35'], ['关键词', '0.20'], ['实体', '0.15'], ['结构', '0.10'], ['LLM 裁决', '0.20']
+  ];
+  let sampleIdx = 0;
+
+  function renderSample(i){
+    const s = samples[i];
+    $('#sampleText').textContent = s.text;
+    $('#sampleMeta').textContent = s.meta;
+    $('#sampleIndex').textContent = (i + 1) + ' / 4';
+    $('#sampleScore').textContent = s.score.toFixed(3);
+    $('#sampleThreshold').textContent = s.threshold;
+    const v = $('#sampleVerdict');
+    v.textContent = s.verdict;
+    v.className = 'badge ' + s.verdictClass;
+    $('#pathBadge').textContent = s.pathBadge;
+    $('#kScore').textContent = s.score.toFixed(3);
+    $('#kLayer').textContent = s.hitLayer;
+    $('#kMargin').textContent = s.margin;
+    $('#kChecks').textContent = s.checks;
+
+    const rows = $('#dimRows');
+    rows.innerHTML = '';
+    s.dims.forEach((val, idx) => {
+      const [label, weight] = dimMeta[idx];
+      const el = document.createElement('div');
+      el.className = 'dim' + (val === null ? ' na' : '');
+      const pct = val === null ? 0 : Math.round(val * 100);
+      el.innerHTML =
+        '<span class="dn">' + label + '</span>' +
+        '<span class="bar">' + (val === null ? '' : '<i style="width:' + pct + '%"></i>') + '</span>' +
+        '<span class="dv">' + (val === null ? '未测' : val.toFixed(2)) + '</span>' +
+        '<span class="dw">w ' + weight + '</span>';
+      rows.appendChild(el);
+    });
+
+    const hit = s.hit === 'L1';
+    const n1 = $('#flowNode1'), n2 = $('#flowNode2');
+    n1.className = 'flow-node ' + (hit ? 'hit' : 'miss');
+    n2.className = 'flow-node ' + (hit ? 'stop' : 'new');
+    $('#flowSmall').textContent = hit ? 'L1 · 0.70' : 'L1–L6 · 0.70–0.90';
+    $('#flowBig').textContent = hit ? s.score.toFixed(3) + ' ≥ 0.70' : s.score.toFixed(3) + ' < 0.70';
+    $('#flowAction').textContent = hit ? '合并 · 停止' : '新建 · 继续';
+    const skip = $('#flowSkip');
+    skip.textContent = hit ? 'L2–L6 跳过（短路）' : '6 层全部未命中';
+    skip.className = 'flow-skip' + (hit ? '' : ' run');
+  }
+  renderSample(0);
+  $('#nextSample').addEventListener('click', () => {
+    sampleIdx = (sampleIdx + 1) % samples.length;
+    renderSample(sampleIdx);
+    toast(sampleIdx === 0 ? '样本 1 · 判为重复' : '样本 2 · 判为新建');
+  });
+
+  // 参数前后切换
+  $$('[data-param]').forEach(b => b.addEventListener('click', () => {
+    $$('[data-param]').forEach(x => x.classList.toggle('on', x === b));
+    const weights = b.dataset.param === 'weights';
+    $('#paramWeights').hidden = !weights;
+    $('#paramThresholds').hidden = weights;
+  }));
+
+  // 开发者参数校验
+  function updateParamState(){
+    const ws = $$('input.w').map(i => parseFloat(i.value) || 0);
+    const sum = ws.reduce((a, b) => a + b, 0);
+    const wb = $('#weightSumBadge');
+    const okW = Math.abs(sum - 1) < 1e-6;
+    wb.textContent = '合计 ' + sum.toFixed(3);
+    wb.className = 'badge ' + (okW ? 'ok' : 'bad');
+    const ts = $$('input.t').map(i => parseFloat(i.value) || 0);
+    let mono = true;
+    for (let i = 1; i < ts.length; i++) if (ts[i] < ts[i-1]) mono = false;
+    const tb = $('#thresholdBadge');
+    tb.textContent = mono ? '单调 ✓' : '非单调';
+    tb.className = 'badge ' + (mono ? 'ok' : 'bad');
+    const save = $('#saveParams');
+    save.disabled = !(okW && mono);
+  }
+  $$('input.w,input.t').forEach(i => i.addEventListener('input', updateParamState));
+  $('#saveParams').addEventListener('click', () => toast('判重参数已保存 · 写入 growth 配置'));
+  $('#resetParams').addEventListener('click', () => {
+    const wdef = [0.35, 0.20, 0.15, 0.10, 0.20];
+    $$('input.w').forEach((i, idx) => i.value = wdef[idx].toFixed(2));
+    const tdef = [0.70, 0.75, 0.80, 0.85, 0.90, 0.90];
+    $$('input.t').forEach((i, idx) => i.value = tdef[idx].toFixed(2));
+    updateParamState();
+    toast('已恢复默认参数');
+  });
+  updateParamState();
+
+  // 召回建议采纳
+  const acceptRecall = $('#acceptRecall');
+  acceptRecall.addEventListener('click', () => {
+    if (acceptRecall.disabled) return;
+    acceptRecall.disabled = true;
+    acceptRecall.textContent = '已采纳';
+    acceptRecall.classList.remove('primary');
+    $$('[data-wrow]').forEach(row => row.classList.add('adopted'));
+    toast('<b>建议已采纳</b> · 召回权重写入 growth 配置');
+  });
+  $('#ignoreRecall').addEventListener('click', () => toast('已忽略本次建议，审计保留'));
+
+  // 反馈开关
+  const fb = $('#feedbackSwitch');
+  fb.addEventListener('click', () => {
+    const on = !fb.classList.contains('on');
+    fb.classList.toggle('on', on);
+    fb.setAttribute('aria-checked', on ? 'true' : 'false');
+    $('#feedbackBadge').textContent = on ? '已启用' : '关闭';
+    $('#feedbackBadge').className = 'badge ' + (on ? 'ok' : 'plain');
+    $('#feedbackStatus').textContent = on ? '已启用 · 拒绝 3 次后降档' : '未启用 · 拒绝只降置信度';
+  });
+  $('#saveFeedback').addEventListener('click', () => toast('反馈闭环设置已保存'));
+
+  // 时间线 / 设置
+  $('#runEvolution').addEventListener('click', () => toast('已提交一轮回归 · 完成后写入审计'));
+
+  // 调度开关
+  $$('[data-sched]').forEach(sw => sw.addEventListener('click', () => {
+    const on = !sw.classList.contains('on');
+    sw.classList.toggle('on', on);
+    sw.setAttribute('aria-checked', on ? 'true' : 'false');
+    const total = $$('[data-sched]').length + 1;
+    const active = $$('[data-sched].on').length + 1;
+    $('#schedCount').innerHTML = '<span class="d"></span>' + active + ' / ' + total + ' 开启';
+    $('#schedCount').className = 'badge ' + (active === total ? 'ok' : 'warn');
+  }));
+  $$('[data-fixed]').forEach(sw => sw.addEventListener('click', () => {
+    toast('衰减任务不可停用（R5）');
+  }));
+
+  // 模式切换
+  $$('#modeSeg button').forEach(b => b.addEventListener('click', () => {
+    $$('#modeSeg button').forEach(x => x.classList.toggle('on', x === b));
+    $('#dirtyBadge').hidden = false;
+    toast('模式改为 ' + b.querySelector('b').textContent + ' · 尚未保存');
+  }));
+  $$('.cron').forEach(i => i.addEventListener('input', () => $('#dirtyBadge').hidden = false));
+  $('#saveSchedule').addEventListener('click', () => toast('调度已保存 · 下一轮按新周期执行'));
+  $('#saveEvolution').addEventListener('click', () => {
+    $('#dirtyBadge').hidden = true;
+    toast('进化设置已保存 · 审计写入 growth_op');
+  });
+  $('#resetEvolution').addEventListener('click', () => {
+    $('#modeSeg [data-mode="suggest"]').click();
+    $('#dirtyBadge').hidden = false;
+    toast('已恢复默认：只出建议');
+  });
+
+  // 审计筛选
+  let activeKind = 'all';
+  function filterAudit(){
+    const q = ($('#auditSearch').value || '').trim().toLowerCase();
+    let shown = 0;
+    $$('#auditBody tr').forEach(tr => {
+      const kindOk = activeKind === 'all' || tr.dataset.kind === activeKind;
+      const textOk = !q || tr.textContent.toLowerCase().includes(q);
+      const on = kindOk && textOk;
+      tr.hidden = !on;
+      if (on) shown++;
+    });
+    $('#auditCount').textContent = shown + ' / 128';
+  }
+  $$('.fchip').forEach(b => b.addEventListener('click', () => {
+    $$('.fchip').forEach(x => x.classList.toggle('on', x === b));
+    activeKind = b.dataset.kind;
+    filterAudit();
+  }));
+  $('#auditSearch').addEventListener('input', filterAudit);
+
+  // 通用
+  $('#reloadBtn').addEventListener('click', () => toast('已重新读取账本 · 数据为当前快照'));
+  $$('[data-refresh]').forEach(b => b.addEventListener('click', () => toast('净化统计已刷新')));
+})();
+</script>
+</body>
+</html>

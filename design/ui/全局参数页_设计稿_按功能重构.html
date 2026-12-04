@@ -1,0 +1,784 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>全局参数 · 按功能重构设计稿</title>
+<style>
+:root{
+  --bg:#F3F5F8;--surface:#FFFFFF;--surface2:#EDF1F6;--surface3:#E5EAF2;--surface4:#DCE3ED;
+  --ink:#0B1526;--ink2:#3D4F66;--muted:#5A6B82;--faint:#7A8AA0;
+  --line:#DCE4EE;--line2:#E6ECF3;--line-strong:#C7D2E0;
+  --brand:#0088CC;--brand-2:#0077B8;--accent:#0088CC;--accent-ink:#fff;
+  --accent-soft:rgba(0,136,204,.10);--accent-line:rgba(0,136,204,.35);
+  --ok:#0E9F6E;--ok-soft:rgba(14,159,110,.10);
+  --warn:#B45309;--warn-soft:rgba(180,83,9,.10);
+  --bad:#DC2626;--bad-soft:rgba(220,38,38,.10);
+  --mono:ui-monospace,"Cascadia Mono","JetBrains Mono",Consolas,monospace;
+  --sans:"PingFang SC","Microsoft YaHei","Segoe UI",system-ui,sans-serif;
+  --shadow:0 1px 2px rgba(4,12,28,.06);
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit}
+button{cursor:pointer}
+.app{height:100%;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
+
+/* ── 壳层：36px 标题栏 + 32px 命令条 ── */
+.titlebar{height:36px;flex:none;display:flex;align-items:center;gap:9px;padding:0 14px;background:var(--surface);border-bottom:1px solid var(--line)}
+.logo{width:21px;height:21px;border-radius:5px;background:var(--brand);color:#fff;display:grid;place-items:center;font:700 10px/1 var(--mono);letter-spacing:-.04em}
+.appname{font-size:12.5px;font-weight:650;letter-spacing:-.01em}
+.stratum{font-size:10px;color:var(--faint);border:1px solid var(--line);border-radius:9px;padding:0 6px;line-height:16px}
+.cmd-entry{margin-left:26px;width:250px;height:23px;display:flex;align-items:center;gap:6px;padding:0 8px;border:1px solid var(--line);border-radius:5px;background:var(--surface2);color:var(--faint);font-size:11px}
+.cmd-entry kbd{margin-left:auto;font:10px var(--mono);border:1px solid var(--line);border-radius:3px;padding:0 4px;background:var(--surface);color:var(--muted)}
+.tb-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.theme-pick{display:flex;border:1px solid var(--line);border-radius:5px;overflow:hidden}
+.theme-pick span{width:25px;height:21px;display:grid;place-items:center;font-size:10px;color:var(--muted)}
+.theme-pick span.on{background:var(--accent-soft);color:var(--brand)}
+.avatar{width:22px;height:22px;border-radius:50%;background:var(--accent-soft);color:var(--brand);display:grid;place-items:center;font:700 10px var(--sans)}
+.role{font-size:11px;color:var(--muted)}
+
+.cmdbar{height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px;background:var(--surface2);border-bottom:1px solid var(--line)}
+.cb-icon{width:20px;height:20px;display:grid;place-items:center;border-radius:4px;color:var(--muted);font-size:12px}
+.crumb{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}
+.crumb b{color:var(--ink2);font-weight:600}
+.cb-right{margin-left:auto;display:flex;align-items:center;gap:6px}
+.cb-btn{height:22px;padding:0 8px;border:1px solid transparent;border-radius:4px;background:transparent;color:var(--muted);font-size:11px}
+.cb-btn:hover{background:var(--surface3);color:var(--ink)}
+.cb-btn kbd{font:9.5px var(--mono);color:var(--faint);margin-left:4px}
+
+/* ── 主体：导航 + 页 ── */
+.body{flex:1;display:flex;min-height:0}
+.nav{width:206px;flex:none;background:var(--surface2);border-right:1px solid var(--line);padding:10px 8px 12px;overflow:hidden}
+.nav-head{height:30px;display:flex;align-items:center;gap:6px;padding:0 7px 8px;color:var(--ink2);font-size:11px;font-weight:600}
+.nav-head .dot{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.nav-head .tools{margin-left:auto;color:var(--faint);font-size:12px}
+.grp{margin:9px 8px 4px;color:var(--faint);font-size:9.5px;letter-spacing:.08em;font-weight:600}
+.item{height:25px;display:flex;align-items:center;gap:7px;padding:0 8px;border-left:2px solid transparent;border-radius:0 4px 4px 0;color:var(--muted);font-size:11.5px;white-space:nowrap}
+.item .ic{width:15px;text-align:center;font-size:12px;flex:none}
+.item:hover{background:var(--surface3);color:var(--ink)}
+.item.active{background:var(--surface);border-left-color:var(--brand);color:var(--ink);font-weight:600}
+.item .count{margin-left:auto;font:9.5px var(--mono);color:var(--faint)}
+.stage{flex:1;min-width:0;overflow:auto;background:var(--surface2)}
+
+/* ── 页面 ── */
+.page{max-width:1120px;margin:0 auto;padding:22px 30px 40px}
+.page-head{display:flex;align-items:flex-start;gap:18px;padding-bottom:14px}
+.ph-title{min-width:0}
+.ph-title h1{margin:0;font-size:21px;line-height:1.3;font-weight:650;letter-spacing:-.02em}
+.save-state{display:flex;align-items:center;gap:6px;margin-top:5px;color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums}
+.save-state .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
+.save-state.dirty .dot{background:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
+.save-state.dirty{color:var(--warn)}
+.save-state .sep{width:1px;height:10px;background:var(--line-strong);margin:0 2px}
+.ph-actions{margin-left:auto;display:flex;align-items:center;gap:8px;padding-top:3px}
+.ph-actions[hidden]{display:none}
+.btn{height:30px;padding:0 13px;border:1px solid var(--line-strong);border-radius:5px;background:var(--surface);color:var(--ink2);font-size:12px;white-space:nowrap;transition:.12s}
+.btn:hover:not(:disabled){border-color:var(--brand);color:var(--brand)}
+.btn.primary{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:600}
+.btn.primary:hover{background:var(--brand-2);border-color:var(--brand-2);color:#fff}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--muted)}
+.btn.ghost:hover:not(:disabled){background:var(--surface3);color:var(--ink)}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.btn kbd{margin-left:6px;font:9.5px var(--mono);color:rgba(255,255,255,.75);border:1px solid rgba(255,255,255,.35);border-radius:3px;padding:0 3px}
+
+/* 页签 */
+.tabs{display:flex;align-items:stretch;gap:2px;border-bottom:1px solid var(--line);margin-bottom:18px;overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{position:relative;height:38px;padding:0 14px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:transparent;color:var(--muted);font-size:12.5px;white-space:nowrap}
+.tab:hover{color:var(--ink2)}
+.tab.active{color:var(--ink);border-bottom-color:var(--brand);font-weight:600}
+.tab .dirty{display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--warn);margin-left:6px;vertical-align:2px}
+
+/* 卡片 */
+.panel{display:none}
+.panel.show{display:block;animation:in .14s ease-out}
+@keyframes in{from{opacity:.35;transform:translateY(2px)}to{opacity:1;transform:none}}
+.grid2{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);gap:16px;align-items:start}
+.cols2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.col{display:flex;flex-direction:column;gap:16px;min-width:0}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);overflow:hidden;min-width:0}
+.card-head{display:flex;align-items:center;gap:9px;padding:13px 16px;border-bottom:1px solid var(--line2)}
+.card-head h2{margin:0;font-size:13px;font-weight:650;letter-spacing:-.005em}
+.tag{font-size:10px;line-height:18px;padding:0 6px;border-radius:3px;color:var(--muted);background:var(--surface3);white-space:nowrap}
+.tag.blue{color:var(--brand);background:var(--accent-soft)}
+.tag.ok{color:var(--ok);background:var(--ok-soft)}
+.tag.warn{color:var(--warn);background:var(--warn-soft)}
+.card-head .tag:first-of-type{margin-left:2px}
+.card-head .right{margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--faint);font:10.5px var(--mono)}
+.card-body{padding:2px 16px 8px}
+.card-foot{display:flex;align-items:center;gap:8px;padding:10px 16px;border-top:1px solid var(--line2);background:linear-gradient(0deg,rgba(237,241,246,.35),transparent)}
+.card-foot .sum{margin-right:auto;font-size:11px;color:var(--muted)}
+.card-foot .sum b{color:var(--ink);font-family:var(--mono);font-size:12px}
+
+/* 一行一设 */
+.row{display:grid;grid-template-columns:104px minmax(0,1fr) auto;align-items:center;gap:12px;min-height:52px;padding:9px 0;border-top:1px solid var(--line2)}
+.card-body > .row:first-child{border-top:0}
+.row.wide{grid-template-columns:104px minmax(0,1fr)}
+.row .k{color:var(--ink2);font-size:12px;white-space:nowrap}
+.row .v{display:flex;align-items:center;gap:9px;min-width:0;flex-wrap:wrap}
+.row .r{color:var(--faint);font-size:10.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.row .r b{font-family:var(--mono);font-weight:600;color:var(--ink2);font-size:11px}
+
+/* 分段选择 */
+.seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:5px;overflow:hidden;background:var(--surface)}
+.seg button{height:28px;padding:0 12px;border:0;border-right:1px solid var(--line);background:transparent;color:var(--muted);font-size:11.5px;white-space:nowrap}
+.seg button:last-child{border-right:0}
+.seg button:hover:not(:disabled){background:var(--surface2);color:var(--ink)}
+.seg button.on{background:var(--brand);color:#fff;font-weight:600}
+.seg button:disabled{opacity:.4;cursor:not-allowed}
+.seg.sm button{height:26px;padding:0 10px;font-size:11px}
+
+/* 开关 */
+.switch{position:relative;width:34px;height:19px;border-radius:10px;border:1px solid var(--line-strong);background:var(--surface3);transition:.15s;flex:none;padding:0}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.18);transition:.15s}
+.switch.on{background:var(--brand);border-color:var(--brand)}
+.switch.on::after{left:17px}
+.switch:disabled{opacity:.4;cursor:not-allowed}
+
+/* 输入 */
+.field{display:inline-flex;align-items:center;height:30px;border:1px solid var(--line-strong);border-radius:5px;background:var(--surface);overflow:hidden;transition:.12s}
+.field:focus-within{border-color:var(--brand);box-shadow:0 0 0 3px var(--accent-soft)}
+.field input{width:118px;height:100%;padding:0 9px;border:0;outline:0;background:transparent;color:var(--ink);font-size:12px;font-variant-numeric:tabular-nums}
+.field input::placeholder{color:var(--faint)}
+.field i{font-style:normal;color:var(--faint);font-size:10px;padding:0 8px 0 2px;border-left:1px solid var(--line2);line-height:16px;white-space:nowrap}
+.field.num input{width:88px}
+.field.text input{width:230px}
+select.mini{height:30px;padding:0 7px;border:1px solid var(--line-strong);border-radius:5px;background:var(--surface);color:var(--ink);font-size:12px}
+
+/* 徽标 */
+.badge{display:inline-flex;align-items:center;gap:4px;height:19px;padding:0 7px;border-radius:3px;font-size:10.5px;white-space:nowrap;background:var(--surface3);color:var(--muted)}
+.badge[hidden]{display:none}
+.badge.on{background:var(--ok-soft);color:var(--ok)}
+.badge.warn{background:var(--warn-soft);color:var(--warn)}
+.badge.bad{background:var(--bad-soft);color:var(--bad)}
+.badge.blue{background:var(--accent-soft);color:var(--brand)}
+.badge .d{width:5px;height:5px;border-radius:50%;background:currentColor}
+
+/* 只读表 */
+.policy{width:100%;border-collapse:collapse;font-size:11.5px;font-variant-numeric:tabular-nums}
+.policy th{height:32px;padding:0 10px;text-align:left;font-size:10px;font-weight:600;letter-spacing:.03em;color:var(--muted);background:var(--surface2);border-bottom:1px solid var(--line);white-space:nowrap}
+.policy td{height:35px;padding:0 10px;border-bottom:1px solid var(--line2);color:var(--ink2)}
+.policy tr:last-child td{border-bottom:0}
+.policy td.num,.policy th.num{text-align:right;font-family:var(--mono)}
+.policy .yes{color:var(--ok);font-weight:600}
+.policy .no{color:var(--faint)}
+.footnote{padding:7px 16px 10px;color:var(--faint);font-size:10.5px;line-height:1.5}
+.card > details summary{padding-left:16px;padding-right:16px}
+.card > details .det{padding-left:16px;padding-right:16px}
+.instant{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border:1px solid var(--line);border-radius:4px;background:var(--surface2);color:var(--muted);font-size:10.5px;white-space:nowrap}
+.instant i{font-style:normal;width:5px;height:5px;border-radius:50%;background:var(--ok)}
+
+/* 状态条 */
+.status-strip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow:hidden;margin-top:16px}
+.status-strip.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.status-strip > div{padding:11px 16px;border-right:1px solid var(--line2)}
+.status-strip > div:last-child{border-right:0}
+.status-strip span{display:block;color:var(--muted);font-size:10.5px;margin-bottom:2px}
+.status-strip strong{display:flex;align-items:center;gap:6px;color:var(--ink);font-size:12px;font-weight:600}
+.status-strip strong i{font-style:normal;width:5px;height:5px;border-radius:50%;background:var(--ok)}
+.status-strip strong.mut{color:var(--muted);font-weight:500}
+
+/* 召回三层 */
+.layer{display:grid;grid-template-columns:112px minmax(0,1fr) auto;align-items:center;gap:10px;min-height:56px;padding:10px 0;border-top:1px solid var(--line2)}
+.card-body > .layer:first-child{border-top:0}
+.layer .nm{font-size:12px;font-weight:600;color:var(--ink);display:flex;align-items:center;gap:7px}
+.layer .nm .letter{width:19px;height:19px;border-radius:4px;background:var(--surface3);color:var(--ink2);display:grid;place-items:center;font:700 10px var(--mono);flex:none}
+.layer .meta{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
+.layer .pick{display:flex;align-items:center;gap:9px}
+.layer-sub{grid-column:1 / 4;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:2px 0 4px}
+.layer-sub .lbl{font-size:10.5px;color:var(--faint);width:104px;flex:none}
+.code{display:inline-flex;align-items:center;height:26px;padding:0 8px;border:1px solid var(--line);border-radius:4px;background:var(--surface2);color:var(--ink2);font:10.5px var(--mono);max-width:360px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.icon-btn{width:26px;height:26px;display:grid;place-items:center;border:1px solid var(--line-strong);border-radius:4px;background:var(--surface);color:var(--muted);font-size:11px}
+.icon-btn:hover{border-color:var(--brand);color:var(--brand)}
+
+/* 统计 */
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line2);border:1px solid var(--line2);border-radius:7px;overflow:hidden;margin:11px 0 4px}
+.stats > div{background:var(--surface);padding:9px 11px;min-width:0}
+.stats span{display:block;color:var(--muted);font-size:10px;margin-bottom:1px}
+.stats b{font:600 17px/1.2 var(--mono);color:var(--ink);font-variant-numeric:tabular-nums}
+.stats b.bad{color:var(--bad)}
+.stats i{font-style:normal;font-size:10px;color:var(--faint);margin-left:2px}
+
+/* 系统卡 */
+.kv{display:flex;align-items:center;gap:8px;min-width:0}
+.kv .path{flex:1;min-width:0;font:10.5px var(--mono);color:var(--ink2);background:var(--surface2);border:1px solid var(--line);border-radius:4px;padding:5px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chips{display:flex;gap:5px;flex-wrap:wrap}
+.chip{height:21px;display:inline-flex;align-items:center;padding:0 7px;border-radius:4px;background:var(--surface2);border:1px solid var(--line);color:var(--ink2);font:10.5px var(--mono)}
+.sub-row{display:flex;align-items:center;gap:8px;padding:8px 0 10px;border-top:1px dashed var(--line2);color:var(--muted);font-size:11px}
+.sub-row .lbl{width:104px;flex:none;color:var(--ink2)}
+details{border-top:1px solid var(--line2)}
+details summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:7px;padding:10px 0;font-size:11.5px;color:var(--muted)}
+details summary::-webkit-details-marker{display:none}
+details summary::before{content:"›";font-size:13px;color:var(--faint);transition:.15s}
+details[open] summary::before{transform:rotate(90deg)}
+details summary b{color:var(--ink2);font-weight:600}
+details .det{padding:2px 0 10px}
+.mini-line{display:flex;align-items:center;gap:8px;padding:4px 0;font-size:10.5px;color:var(--muted)}
+.mini-line .k{width:56px;color:var(--faint);flex:none}
+.mini-line code{font:10px var(--mono);color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* 高级 */
+.adv-note{display:flex;align-items:center;gap:7px;padding:9px 16px;background:var(--warn-soft);color:var(--warn);font-size:11px;border-bottom:1px solid var(--line2)}
+.adv-note .tag{background:rgba(180,83,9,.14);color:var(--warn)}
+.dev-grid{display:grid;grid-template-columns:104px minmax(0,1fr) auto;align-items:center;gap:12px;min-height:50px;padding:8px 0;border-top:1px solid var(--line2)}
+.dev-grid:first-child{border-top:0}
+.dev-inputs{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.dev-inputs .f{display:inline-flex;align-items:center;gap:4px;font-size:10px;color:var(--faint)}
+.dev-inputs .f input{width:66px;height:28px;border:1px solid var(--line-strong);border-radius:4px;background:var(--surface);color:var(--ink);font-size:11px;padding:0 6px;font-variant-numeric:tabular-nums}
+.dev-grid .r{font-size:10px;color:var(--faint)}
+.level-map{display:flex;gap:4px;flex-wrap:wrap;padding:2px 0 8px}
+.level-map span{font:9.5px var(--mono);color:var(--muted);border:1px solid var(--line);border-radius:3px;padding:2px 5px;background:var(--surface2)}
+.level-map span b{color:var(--ink2)}
+
+/* 底部提示 */
+.toast{position:fixed;right:22px;bottom:20px;display:flex;align-items:center;gap:8px;padding:9px 13px;border:1px solid var(--line);border-left:3px solid var(--ok);border-radius:6px;background:var(--surface);box-shadow:0 8px 24px rgba(4,12,28,.14);font-size:11.5px;color:var(--ink2);opacity:0;transform:translateY(6px);transition:.18s;pointer-events:none}
+.toast.show{opacity:1;transform:none}
+.toast b{font-family:var(--mono);color:var(--ok)}
+
+@media(max-width:1100px){
+  .page{padding:18px 20px 34px}
+  .grid2{grid-template-columns:1fr}
+  .nav{width:186px}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- 壳层标题栏 -->
+  <div class="titlebar">
+    <span class="logo">S</span>
+    <span class="appname">MultiAgent Memory</span>
+    <span class="stratum">层析 STRATUM</span>
+    <div class="cmd-entry">⌕　搜索命令<kbd>Ctrl K</kbd></div>
+    <div class="tb-right">
+      <div class="theme-pick"><span>☀</span><span class="on">☾</span><span>⚙</span></div>
+      <span class="avatar">L</span>
+      <span class="role">管理员</span>
+    </div>
+  </div>
+  <!-- 上下文命令条 -->
+  <div class="cmdbar">
+    <span class="cb-icon">☰</span>
+    <div class="crumb"><span>治理</span><span>/</span><b>全局参数</b></div>
+    <div class="cb-right"><button class="cb-btn">重读<kbd>F5</kbd></button></div>
+  </div>
+
+  <div class="body">
+    <!-- 导航 -->
+    <aside class="nav">
+      <div class="nav-head"><span class="dot"></span>本机内核在线<span class="tools">⌄</span></div>
+      <div class="grp">工作台</div>
+      <div class="item"><span class="ic">🏠</span>首页</div>
+      <div class="item"><span class="ic">✍️</span>写入</div>
+      <div class="item"><span class="ic">🔍</span>检索</div>
+      <div class="item"><span class="ic">🔎</span>反思</div>
+      <div class="item"><span class="ic">💬</span>反馈</div>
+      <div class="item"><span class="ic">📡</span>监控</div>
+      <div class="grp">记忆管理</div>
+      <div class="item"><span class="ic">🗄</span>记忆库<span class="count">128</span></div>
+      <div class="item"><span class="ic">👤</span>个人记忆</div>
+      <div class="item"><span class="ic">🧬</span>层级管理</div>
+      <div class="item"><span class="ic">♻️</span>生命周期</div>
+      <div class="item"><span class="ic">🌱</span>净化生长</div>
+      <div class="item"><span class="ic">✅</span>反馈看板</div>
+      <div class="item"><span class="ic">⚖️</span>冲突裁决</div>
+      <div class="grp">连接</div>
+      <div class="item"><span class="ic">🔌</span>Agent 接入</div>
+      <div class="item"><span class="ic">🧩</span>MCP 接入</div>
+      <div class="item"><span class="ic">🔗</span>网页端接入</div>
+      <div class="item"><span class="ic">🧠</span>大模型配置</div>
+      <div class="item"><span class="ic">🔄</span>同步中枢</div>
+      <div class="grp">治理</div>
+      <div class="item"><span class="ic">🛠</span>管理台</div>
+      <div class="item active"><span class="ic">⚙️</span>全局参数</div>
+      <div class="item"><span class="ic">🛡</span>账号与安全</div>
+      <div class="item"><span class="ic">📜</span>日志记录</div>
+      <div class="item"><span class="ic">🧾</span>审计日志</div>
+      <div class="grp">智能</div>
+      <div class="item"><span class="ic">✨</span>记忆助手</div>
+    </aside>
+
+    <!-- 页面 -->
+    <main class="stage">
+      <div class="page">
+        <header class="page-head">
+          <div class="ph-title">
+            <h1>全局参数</h1>
+            <div class="save-state" id="saveState"><i class="dot"></i><span id="stateText">已保存 · v3 · 11-30 21:04</span><span class="sep"></span><span id="scopeText">本机内核</span></div>
+          </div>
+          <div class="ph-actions" id="snapshotActions">
+            <button class="btn ghost" id="discard" disabled>放弃</button>
+            <button class="btn primary" id="save" disabled>保存<kbd>Ctrl S</kbd></button>
+          </div>
+        </header>
+
+        <div class="tabs" role="tablist" id="tabs">
+          <button class="tab active" role="tab" data-p="memory">记忆策略</button>
+          <button class="tab" role="tab" data-p="recall">召回</button>
+          <button class="tab" role="tab" data-p="cost">成本与队列</button>
+          <button class="tab" role="tab" data-p="system">系统</button>
+          <button class="tab" role="tab" data-p="advanced">高级</button>
+        </div>
+
+        <!-- ① 记忆策略 -->
+        <section class="panel show" id="p-memory" role="tabpanel">
+          <div class="grid2">
+            <div class="card">
+              <div class="card-head"><h2>生命周期</h2><span class="tag blue">本机内核</span><span class="right">6h 调度</span></div>
+              <div class="card-body">
+                <div class="row">
+                  <div class="k">遗忘速度</div>
+                  <div class="v"><div class="seg" data-seg><button>慢</button><button class="on">中</button><button>快</button></div></div>
+                  <div class="r">半衰期 <b>180</b> 天</div>
+                </div>
+                <div class="row">
+                  <div class="k">保留时长</div>
+                  <div class="v"><div class="seg" data-seg><button>长期</button><button class="on">数月</button><button>数周</button><button>短期</button></div></div>
+                  <div class="r">归档 <b>180</b> 天</div>
+                </div>
+                <div class="row">
+                  <div class="k">自动整理</div>
+                  <div class="v"><button class="switch on" role="switch" aria-checked="true" aria-label="自动整理"></button><span class="badge on">开</span></div>
+                  <div class="r">合并 · 摘要</div>
+                </div>
+                <div class="row">
+                  <div class="k">重要程度</div>
+                  <div class="v"><div class="seg" data-seg><button>普通</button><button class="on">重要</button><button>锁定</button></div></div>
+                  <div class="r">全局默认</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head"><h2>分类策略</h2><span class="tag">只读</span><span class="right">内核真值</span></div>
+              <table class="policy">
+                <thead><tr><th>分类</th><th class="num">半衰期</th><th class="num">归档†</th><th>合并</th></tr></thead>
+                <tbody>
+                  <tr><td>事实</td><td class="num">365</td><td class="num">90</td><td class="yes">开</td></tr>
+                  <tr><td>决策</td><td class="num">180</td><td class="num">90</td><td class="yes">开</td></tr>
+                  <tr><td>坑 / 任务状态</td><td class="num">30</td><td class="num">90</td><td class="yes">开</td></tr>
+                  <tr><td>洞察</td><td class="num">14</td><td class="num">90</td><td class="no">关</td></tr>
+                  <tr><td>偏好</td><td class="num">30</td><td class="num">90</td><td class="no">关</td></tr>
+                  <tr><td>上下文</td><td class="num">2</td><td class="num">90</td><td class="no">关</td></tr>
+                </tbody>
+              </table>
+              <div class="footnote">† 规格值，当前不驱动归档</div>
+            </div>
+          </div>
+
+          <div class="status-strip">
+            <div><span>生效范围</span><strong><i></i>本机内核</strong></div>
+            <div><span>遗忘调度</span><strong class="mut">每 6 小时</strong></div>
+            <div><span>参数快照</span><strong class="mut">params:v1 · v3</strong></div>
+          </div>
+        </section>
+
+        <!-- ② 召回 -->
+        <section class="panel" id="p-recall" role="tabpanel">
+          <div class="card">
+            <div class="card-head"><h2>强制召回</h2><span class="tag blue">独立保存</span><span class="right">8204 在线</span></div>
+            <div class="card-body">
+              <div class="layer">
+                <div class="nm"><span class="letter">A</span>宿主钩子</div>
+                <div class="meta"><span class="badge on"><span class="d"></span>已启用</span><span class="badge blue" id="aLastRun">本轮 2 条</span></div>
+                <div class="pick"><div class="seg sm" data-seg><button class="on">启用</button><button>不启用</button></div></div>
+              </div>
+              <div class="layer">
+                <div class="nm"><span class="letter">B</span>LLM 网关</div>
+                <div class="meta"><span class="badge on"><span class="d"></span>运行中</span><span class="badge">端口 8205</span></div>
+                <div class="pick"><div class="seg sm" data-seg><button class="on">启用</button><button>不启用</button></div></div>
+                <div class="layer-sub">
+                  <span class="lbl">上游地址</span><span class="field text"><input value="https://api.deepseek.com" aria-label="上游地址"></span>
+                </div>
+                <div class="layer-sub">
+                  <span class="lbl">接入地址</span><span class="code">http://127.0.0.1:8205/v1</span><button class="btn" style="height:26px;padding:0 8px;font-size:10.5px">复制</button>
+                </div>
+              </div>
+              <div class="layer">
+                <div class="nm"><span class="letter">C</span>MCP 门禁</div>
+                <div class="meta"><span class="badge on"><span class="d"></span>严格生效</span><span class="badge" id="cGate">未召回即拦</span></div>
+                <div class="pick"><div class="seg sm" data-seg><button class="on">启用</button><button>不启用</button></div></div>
+              </div>
+            </div>
+            <div class="card-foot">
+              <span class="sum">已启用 <b id="rhSum">3 / 3</b></span><span class="badge warn" id="rhDirty" hidden>未保存</span>
+              <button class="btn">刷新</button>
+              <button class="btn primary" id="rhSave" disabled>保存并生效</button>
+            </div>
+          </div>
+          <div class="status-strip two">
+            <div><span>最近召回</span><strong><i></i>成功 · 2 条</strong></div>
+            <div><span>宿主配置</span><strong class="mut">已写入</strong></div>
+          </div>
+        </section>
+
+        <!-- ③ 成本与队列 -->
+        <section class="panel" id="p-cost" role="tabpanel">
+          <div class="grid2">
+            <div class="card">
+              <div class="card-head"><h2>计价</h2><span class="tag blue">全局一份</span><span class="right">留空 = 未设置</span></div>
+              <div class="card-body">
+                <div class="row">
+                  <div class="k">成本单价</div>
+                  <div class="v"><span class="field"><input placeholder="未设置" aria-label="成本单价"><i>¥ / 百万 t</i></span></div>
+                  <div class="r">全局共用</div>
+                </div>
+                <div class="row">
+                  <div class="k">反代理单价</div>
+                  <div class="v"><span class="field"><input placeholder="未设置" aria-label="反代理单价"><i>¥ / 千次</i></span></div>
+                  <div class="r">云端引擎</div>
+                </div>
+                <div class="row">
+                  <div class="k">反代理配额</div>
+                  <div class="v"><span class="field num"><input placeholder="未设置" aria-label="反代理日配额"><i>次 / 日</i></span></div>
+                  <div class="r">云端引擎</div>
+                </div>
+              </div>
+              <div class="card-foot"><span class="sum">已设置 <b>1 / 3</b></span><span class="tag">未设置不估算</span></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head"><h2>后台补炼</h2><span class="tag">管理员</span><span class="right">今日 123 / 500</span></div>
+              <div class="card-body">
+                <div class="stats">
+                  <div><span>待炼</span><b>12</b></div>
+                  <div><span>已炼</span><b>348</b></div>
+                  <div><span>失败</span><b class="bad">2</b></div>
+                  <div><span>跳过</span><b>7</b></div>
+                </div>
+                <div class="row">
+                  <div class="k">队列</div>
+                  <div class="v"><button class="switch on" role="switch" aria-checked="true" aria-label="后台补炼队列"></button><span class="badge on">开启</span></div>
+                  <div class="r"><button class="btn" style="height:26px;padding:0 8px;font-size:10.5px">入队</button> <button class="btn" style="height:26px;padding:0 8px;font-size:10.5px">重试</button></div>
+                </div>
+                <div class="row">
+                  <div class="k">每日额度</div>
+                  <div class="v">
+                    <div class="seg sm" data-seg><button class="on">限额</button><button>不限额</button></div>
+                    <span class="field num"><input value="500" aria-label="每日额度"><i>行 / 日</i></span>
+                    <button class="btn" style="height:28px;padding:0 8px;font-size:10.5px">保存</button>
+                  </div>
+                </div>
+              </div>
+              <details>
+                <summary><b>运行详情</b><span>2 行停因</span></summary>
+                <div class="det">
+                  <div class="mini-line"><span class="k">停因</span><code>料短 2 行</code></div>
+                  <div class="mini-line"><span class="k">上次</span><code>21:18:04</code></div>
+                </div>
+              </details>
+            </div>
+          </div>
+        </section>
+
+        <!-- ④ 系统 -->
+        <section class="panel" id="p-system" role="tabpanel">
+          <div class="cols2">
+            <div class="col">
+              <div class="card">
+                <div class="card-head"><h2>数据位置</h2><span class="tag">管理员</span></div>
+                <div class="card-body">
+                  <div class="row wide">
+                    <div class="k">当前目录</div>
+                    <div class="v">
+                      <div class="kv" style="flex:1">
+                        <span class="path" title="C:\Users\LHQ\AppData\Roaming\MultiAgent Memory\data">C:\Users\LHQ\AppData\Roaming\MultiAgent Memory\data</span>
+                        <button class="btn" style="height:26px;padding:0 8px;font-size:10.5px">打开</button>
+                        <button class="btn" style="height:26px;padding:0 8px;font-size:10.5px">更改</button>
+                      </div>
+                    </div>
+                  </div>
+                  <details>
+                    <summary><b>路径详情</b><span>记忆库 · L0 · 审计 · 日志</span></summary>
+                    <div class="det">
+                      <div class="mini-line"><span class="k">记忆库</span><code>…\data\memories.db.json</code></div>
+                      <div class="mini-line"><span class="k">L0</span><code>…\data\memories.l0.json</code></div>
+                      <div class="mini-line"><span class="k">审计</span><code>…\data\audit.jsonl</code></div>
+                      <div class="mini-line"><span class="k">日志</span><code>…\logs\actions.log</code></div>
+                    </div>
+                  </details>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-head"><h2>后台常驻</h2><span class="tag">桌面端</span></div>
+                <div class="card-body">
+                  <div class="row">
+                    <div class="k">托盘常驻</div>
+                    <div class="v"><button class="switch on" role="switch" aria-checked="true" aria-label="托盘常驻"></button><span class="badge on">托盘已建</span></div>
+                    <div class="r">关窗仅隐藏</div>
+                  </div>
+                  <div class="row">
+                    <div class="k">开机自启</div>
+                    <div class="v"><button class="switch on" role="switch" aria-checked="true" aria-label="开机自启"></button><span class="badge on">系统已写入</span></div>
+                    <div class="r">静默进托盘</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="col">
+              <div class="card">
+                <div class="card-head"><h2>自动备份</h2><span class="tag ok">每天 04:30</span></div>
+                <div class="card-body">
+                  <div class="row">
+                    <div class="k">自动备份</div>
+                    <div class="v"><button class="switch on" role="switch" aria-checked="true" aria-label="自动备份"></button><span class="badge on">开</span></div>
+                    <div class="r">上次 <b>04:30</b> ✓</div>
+                  </div>
+                  <div class="row">
+                    <div class="k">执行时间</div>
+                    <div class="v"><select class="mini"><option>04</option></select><span style="color:var(--faint)">:</span><select class="mini"><option>30</option></select><span class="badge">保留 7 份</span></div>
+                    <div class="r"><button class="btn" style="height:26px;padding:0 8px;font-size:10.5px">立即备份</button></div>
+                  </div>
+                  <div class="row wide">
+                    <div class="k">备份位置</div>
+                    <div class="v"><span class="path" style="flex:1">D:\Backup\MultiAgent Memory</span><button class="btn" style="height:26px;padding:0 8px;font-size:10.5px">更改</button></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-head"><h2>审计与同步</h2><span class="tag">只读</span></div>
+                <div class="card-body">
+                  <div class="row">
+                    <div class="k">签名封存</div>
+                    <div class="v"><span class="badge on">已封存 1,284</span><span class="badge warn">未签名 6</span></div>
+                    <div class="r"><button class="btn" style="height:26px;padding:0 8px;font-size:10.5px">去处理</button></div>
+                  </div>
+                  <div class="row">
+                    <div class="k">当前租户</div>
+                    <div class="v"><span class="chips"><span class="chip">ent_001</span><span class="chip">team_001</span><span class="chip">user_001</span></span></div>
+                    <div class="r">内核下发</div>
+                  </div>
+                  <div class="row">
+                    <div class="k">同步中枢</div>
+                    <div class="v"><span class="badge on"><span class="d"></span>已连接</span><span class="badge">游标 4,821</span></div>
+                    <div class="r">L0 不同步</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ⑤ 高级 -->
+        <section class="panel" id="p-advanced" role="tabpanel">
+          <div class="card">
+            <div class="card-head"><h2>开发者模式</h2><span class="tag warn">仅记录 · 不参与生效</span><span class="right">13 项</span></div>
+            <div class="adv-note"><span class="tag">提示</span>保存只写入 params:v1 并记审计，不改变召回与注入。</div>
+            <div class="card-body">
+              <details open>
+                <summary><b>底层参数</b><span>权重 · 上限 · 补查 · 老化</span></summary>
+                <div class="det">
+                  <div class="dev-grid">
+                    <div class="k" style="font-size:12px;color:var(--ink2)">模式权重</div>
+                    <div class="dev-inputs">
+                      <label class="f">w_f<input value="0.35"></label>
+                      <label class="f">w_i<input value="0.30"></label>
+                      <label class="f">w_c<input value="0.15"></label>
+                      <label class="f">w_a<input value="0.20"></label>
+                    </div>
+                    <div class="r"><span class="badge on">和 = 1.00</span></div>
+                  </div>
+                  <div class="dev-grid">
+                    <div class="k" style="font-size:12px;color:var(--ink2)">payload 三档</div>
+                    <div class="dev-inputs">
+                      <label class="f">软<input value="1500"></label>
+                      <label class="f">警<input value="2000"></label>
+                      <label class="f">断<input value="3000"></label>
+                    </div>
+                    <div class="r"><span class="badge on">递增</span></div>
+                  </div>
+                  <div class="dev-grid">
+                    <div class="k" style="font-size:12px;color:var(--ink2)">补查阈值</div>
+                    <div class="dev-inputs">
+                      <label class="f">Cold<input value="0.85"></label>
+                      <label class="f">dormant<input value="0.90"></label>
+                      <label class="f">Top1<input value="0.6"></label>
+                      <label class="f">L2<input value="200"></label>
+                    </div>
+                    <div class="r">tokens</div>
+                  </div>
+                  <div class="dev-grid">
+                    <div class="k" style="font-size:12px;color:var(--ink2)">老化天数</div>
+                    <div class="dev-inputs">
+                      <label class="f">N<input value="90"></label>
+                      <label class="f">M<input value="180"></label>
+                    </div>
+                    <div class="r"><span class="badge on">N &lt; M</span></div>
+                  </div>
+                </div>
+              </details>
+              <details>
+                <summary><b>等级映射</b><span>L1–L5</span></summary>
+                <div class="det">
+                  <div class="level-map">
+                    <span>L1 <b>0.5x</b> · 0.99</span><span>L2 <b>0.8x</b> · 0.98</span><span>L3 <b>1.0x</b> · 0.97</span><span>L4 <b>2.0x</b> · 0.95</span><span>L5 <b>3.0x</b> · 0.90 · 永不清除</span>
+                  </div>
+                </div>
+              </details>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+
+<div class="toast" id="toast"><b>✓</b>已保存全局参数 · v4</div>
+
+<script>
+  const state = document.getElementById('saveState');
+  const stateText = document.getElementById('stateText');
+  const scopeText = document.getElementById('scopeText');
+  const save = document.getElementById('save');
+  const discard = document.getElementById('discard');
+  const toast = document.getElementById('toast');
+  const rhSave = document.getElementById('rhSave');
+  const rhDirty = document.getElementById('rhDirty');
+  const snapshotActions = document.getElementById('snapshotActions');
+  let paramsDirty = false;
+  let recallDirty = false;
+  let savedLabel = '已保存 · v3 · 11-30 21:04';
+
+  function activeTab(){ return document.querySelector('.tab.active')?.dataset.p; }
+  function addTabDot(tab){
+    const t = document.querySelector(`.tab[data-p="${tab}"]`);
+    if (t && !t.querySelector('.dirty')) {
+      const d = document.createElement('i'); d.className = 'dirty'; t.appendChild(d);
+    }
+  }
+  function clearTabDot(tab){
+    document.querySelector(`.tab[data-p="${tab}"] .dirty`)?.remove();
+  }
+  function renderHeader(){
+    const tab = activeTab();
+    const instant = tab === 'recall' || tab === 'system';
+    snapshotActions.hidden = instant;
+    if (tab === 'recall') {
+      state.classList.toggle('dirty', recallDirty);
+      stateText.textContent = recallDirty ? '强制召回 · 1 项未保存' : '强制召回 · 已生效';
+      scopeText.textContent = '三层独立';
+    } else if (tab === 'system') {
+      state.classList.remove('dirty');
+      stateText.textContent = '系统设置 · 即时保存';
+      scopeText.textContent = '本机';
+    } else {
+      state.classList.toggle('dirty', paramsDirty);
+      stateText.textContent = paramsDirty ? '1 项未保存' : savedLabel;
+      scopeText.textContent = '本机内核';
+      discard.disabled = !paramsDirty;
+      save.disabled = !paramsDirty;
+    }
+  }
+
+  document.getElementById('tabs').addEventListener('click', (e) => {
+    const t = e.target.closest('.tab');
+    if (!t) return;
+    document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t));
+    document.querySelectorAll('.panel').forEach(p => p.classList.toggle('show', p.id === 'p-' + t.dataset.p));
+    toast.classList.remove('show');
+    renderHeader();
+  });
+
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-seg] button');
+    if (b) {
+      b.parentNode.querySelectorAll('button').forEach(x => x.classList.remove('on'));
+      b.classList.add('on');
+    }
+    const sw = e.target.closest('.switch');
+    if (sw) {
+      sw.classList.toggle('on');
+      sw.setAttribute('aria-checked', sw.classList.contains('on') ? 'true' : 'false');
+    }
+  });
+
+  function showToast(text, tone) {
+    toast.innerHTML = `<b>${tone === 'bad' ? '!' : '✓'}</b>${text}`;
+    toast.classList.add('show');
+    clearTimeout(showToast.t);
+    showToast.t = setTimeout(() => toast.classList.remove('show'), 2200);
+  }
+
+  function markDirty(){
+    const tab = activeTab();
+    if (tab === 'system') { showToast('已即时保存'); return; }
+    addTabDot(tab);
+    if (tab === 'recall') {
+      recallDirty = true;
+      rhSave.disabled = false;
+      rhDirty.hidden = false;
+      renderHeader();
+      return;
+    }
+    paramsDirty = true;
+    renderHeader();
+  }
+  document.addEventListener('change', markDirty);
+  document.addEventListener('input', (e) => { if (e.target.matches('input')) markDirty(); });
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('[data-seg] button') || e.target.closest('.switch')) markDirty();
+  });
+
+  function syncRecallBadges(){
+    let n = 0;
+    document.querySelectorAll('#p-recall .layer').forEach((row) => {
+      const on = row.querySelector('.seg button')?.classList.contains('on');
+      if (on) n++;
+      const first = row.querySelector('.meta .badge');
+      if (!first) return;
+      const name = row.querySelector('.nm')?.textContent || '';
+      const isA = name.includes('宿主钩子');
+      const isB = name.includes('LLM');
+      const isC = name.includes('MCP');
+      first.className = 'badge' + (on ? ' on' : '');
+      first.innerHTML = on
+        ? '<span class="d"></span>' + (isA ? '已启用' : isB ? '运行中' : '严格生效')
+        : (isA ? '未启用' : isB ? '未运行' : '未启用');
+      if (isA) { const lr = document.getElementById('aLastRun'); if (lr) lr.hidden = !on; }
+      if (isC) { const cg = document.getElementById('cGate'); if (cg) cg.hidden = !on; }
+    });
+    const sum = document.getElementById('rhSum');
+    if (sum) sum.textContent = n + ' / 3';
+  }
+
+  rhSave.addEventListener('click', () => {
+    if (rhSave.disabled) return;
+    recallDirty = false;
+    rhSave.disabled = true;
+    rhDirty.hidden = true;
+    clearTabDot('recall');
+    syncRecallBadges();
+    renderHeader();
+    showToast('已保存并生效 · A / B / C');
+  });
+
+  save.addEventListener('click', () => {
+    if (save.disabled) return;
+    paramsDirty = false;
+    savedLabel = '已保存 · v4 · 11-30 21:22';
+    clearTabDot(activeTab());
+    renderHeader();
+    showToast('已保存全局参数 · v4');
+  });
+
+  discard.addEventListener('click', () => {
+    if (discard.disabled) return;
+    paramsDirty = false;
+    clearTabDot(activeTab());
+    renderHeader();
+    showToast('已放弃未保存改动');
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save.click(); }
+  });
+
+  renderHeader();
+</script>
+</body>
+</html>

@@ -1,0 +1,2187 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>壳层 · 按功能重构设计稿</title>
+<style>
+/* 壳层重设计（2026-12-02）
+   目标：只保留导航、视图、详情、运行与状态五类信息；删除重复入口、技术说明和常驻解释文案。
+   视觉与已确认页面同一套令牌：纸灰底 / 白卡 / 8px 圆角 / #0e7490 强调色。 */
+
+:root {
+  --bg: #f4f7f9;
+  --panel: #ffffff;
+  --panel-2: #f8fafb;
+  --rail: #edf3f6;
+  --rail-2: #e5edf1;
+  --line: #dbe4ea;
+  --line-soft: #e8eef3;
+  --txt: #0e1926;
+  --ink-2: #304255;
+  --muted: #536579;
+  --dim: #748596;
+  --accent: #0e7490;
+  --accent-2: #0b6079;
+  --accent-soft: #e8f3f6;
+  --accent-line: #b9dbe4;
+  --ok: #15803d;
+  --ok-soft: #eaf6ee;
+  --warn: #b45309;
+  --warn-soft: #fdf4e7;
+  --err: #b42318;
+  --err-soft: #fdf0ef;
+  --violet: #6b5b95;
+  --violet-soft: #f2eff8;
+  --shadow-1: 0 1px 2px rgba(16, 40, 60, .05);
+  --shadow-2: 0 14px 36px rgba(16, 40, 60, .16), 0 2px 8px rgba(16, 40, 60, .06);
+  --r: 8px;
+  --r-sm: 6px;
+  --sans: "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+  --mono: "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
+  --topbar-h: 46px;
+  --tabbar-h: 40px;
+  --status-h: 26px;
+  --rail-w: 64px;
+  --section-w: 184px;
+  --insp-w: 318px;
+}
+
+html[data-theme="dark"] {
+  --bg: #071118;
+  --panel: #0d1a24;
+  --panel-2: #10202b;
+  --rail: #0a151e;
+  --rail-2: #0f1e28;
+  --line: #1d2c38;
+  --line-soft: #172631;
+  --txt: #e8f0f5;
+  --ink-2: #c0cfda;
+  --muted: #9bb0bf;
+  --dim: #7e93a3;
+  --accent: #43bdd1;
+  --accent-2: #68cfdf;
+  --accent-soft: rgba(67, 189, 209, .13);
+  --accent-line: rgba(67, 189, 209, .34);
+  --ok: #4ade80;
+  --ok-soft: rgba(74, 222, 128, .10);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, .10);
+  --err: #f87171;
+  --err-soft: rgba(248, 113, 113, .10);
+  --violet: #b8a6e8;
+  --violet-soft: rgba(184, 166, 232, .10);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .2);
+  --shadow-2: 0 18px 48px rgba(0, 0, 0, .5);
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body, #app { height: 100%; }
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--txt);
+  font: 13px/1.45 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+button, input { font: inherit; color: inherit; }
+button { border: 0; background: none; padding: 0; cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+svg.ic { width: 16px; height: 16px; display: block; flex: none; }
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+
+/* ── 应用骨架 ─────────────────────────────────────────── */
+.sh-app {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+/* ── 顶栏 ─────────────────────────────────────────────── */
+.sh-topbar {
+  position: relative;
+  z-index: 130;
+  flex: none;
+  height: var(--topbar-h);
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(280px, 480px) minmax(220px, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 0 150px 0 14px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  user-select: none;
+}
+.sh-brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.sh-mark {
+  width: 24px; height: 24px; flex: none;
+  display: inline-flex; flex-direction: column; justify-content: center; gap: 2px;
+  padding: 5px 5px;
+  border-radius: 7px;
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12);
+}
+.sh-mark i { display: block; height: 1.6px; border-radius: 1px; background: #fff; }
+.sh-mark i:nth-child(1) { width: 52%; opacity: .55; }
+.sh-mark i:nth-child(2) { width: 70%; opacity: .72; }
+.sh-mark i:nth-child(3) { width: 88%; opacity: .88; }
+.sh-mark i:nth-child(4) { width: 100%; opacity: 1; }
+.sh-brand-name {
+  font-size: 13px; font-weight: 650; letter-spacing: .005em;
+  color: var(--txt); white-space: nowrap;
+}
+.sh-brand-name small {
+  margin-left: 6px; font-size: 10px; font-weight: 500;
+  color: var(--dim); letter-spacing: .03em;
+}
+.sh-search {
+  width: 100%;
+  height: 30px;
+  display: flex; align-items: center; gap: 8px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 12px;
+  text-align: left;
+  transition: border-color .12s, background .12s;
+}
+.sh-search:hover { border-color: var(--accent-line); background: var(--panel); color: var(--ink-2); }
+.sh-search span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-search kbd {
+  margin-left: auto; flex: none;
+  font: 10px/16px var(--mono);
+  color: var(--dim);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 5px;
+  background: var(--panel);
+}
+.sh-top-actions {
+  display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0;
+}
+.sh-sys {
+  height: 28px;
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  background: var(--panel);
+}
+.sh-sys:hover { border-color: var(--accent-line); color: var(--ink-2); }
+.sh-sys .time { color: var(--dim); }
+.sh-sys.offline { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 32%, var(--line)); background: var(--warn-soft); }
+.sh-sys.offline .time { color: var(--warn); }
+.sh-dot {
+  width: 6px; height: 6px; flex: none;
+  border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ok) 15%, transparent);
+}
+.sh-dot.warn { background: var(--warn); box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 15%, transparent); }
+.sh-dot.err { background: var(--err); box-shadow: 0 0 0 2px color-mix(in srgb, var(--err) 15%, transparent); }
+.sh-dot.none { background: var(--dim); box-shadow: none; }
+.sh-icon-btn {
+  width: 30px; height: 30px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 7px; color: var(--muted);
+}
+.sh-icon-btn:hover { background: var(--panel-2); color: var(--txt); }
+.sh-avatar {
+  width: 26px; height: 26px; flex: none;
+  display: grid; place-items: center;
+  margin-left: 3px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px; font-weight: 650;
+  position: relative;
+}
+.sh-avatar:hover { filter: brightness(1.06); }
+.sh-avatar::after {
+  content: ""; position: absolute; right: -1px; bottom: -1px;
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--ok); border: 2px solid var(--panel);
+}
+.sh-menu-btn { display: none; }
+
+/* Windows 窗口按钮占位（桌面端由系统覆盖层绘制，这里只占位/预览） */
+.sh-win {
+  position: absolute; top: 0; right: 0;
+  width: 138px; height: var(--topbar-h);
+  display: flex; align-items: stretch;
+  pointer-events: none;
+}
+.sh-win span {
+  width: 46px; display: grid; place-items: center;
+  color: var(--dim); font-size: 12px;
+}
+.sh-win span:last-child:hover { background: var(--err); color: #fff; }
+
+/* ── 主体：导航 / 分区 / 内容 ─────────────────────────── */
+.sh-main { flex: 1 1 auto; min-height: 0; display: flex; align-items: stretch; }
+
+.sh-rail {
+  flex: none;
+  width: var(--rail-w);
+  display: flex; flex-direction: column; align-items: stretch;
+  gap: 2px;
+  padding: 8px 6px 7px;
+  background: var(--rail);
+  border-right: 1px solid var(--line);
+  user-select: none;
+  z-index: 60;
+}
+.sh-rail-item {
+  position: relative;
+  height: 56px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.sh-rail-item svg.ic { width: 19px; height: 19px; }
+.sh-rail-item:hover { background: var(--rail-2); color: var(--txt); }
+.sh-rail-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.sh-rail-item.active::before {
+  content: ""; position: absolute; left: -6px; top: 13px; bottom: 13px;
+  width: 3px; border-radius: 0 3px 3px 0;
+  background: var(--accent);
+}
+.sh-rail-item .sh-dot { position: absolute; top: 10px; right: 12px; width: 5px; height: 5px; }
+.sh-rail-sep { height: 1px; margin: 6px 8px; background: var(--line); }
+.sh-rail-spring { flex: 1 1 auto; }
+.sh-rail-add {
+  width: 36px; height: 36px; align-self: center;
+  display: grid; place-items: center;
+  border-radius: 9px;
+  background: var(--accent); color: #fff;
+  box-shadow: 0 2px 6px rgba(14, 116, 144, .22);
+}
+.sh-rail-add:hover { background: var(--accent-2); }
+.sh-rail-tool {
+  width: 36px; height: 32px; align-self: center;
+  display: grid; place-items: center;
+  border-radius: 7px; color: var(--muted);
+}
+.sh-rail-tool:hover { background: var(--rail-2); color: var(--txt); }
+
+.sh-section {
+  flex: none;
+  width: var(--section-w);
+  display: flex; flex-direction: column;
+  min-height: 0;
+  background: var(--panel-2);
+  border-right: 1px solid var(--line);
+  z-index: 55;
+}
+.sh-section[hidden] { display: none; }
+.sh-section-head {
+  flex: none;
+  height: 46px;
+  display: flex; align-items: center; gap: 8px;
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.sh-section-title { font-size: 13px; font-weight: 650; letter-spacing: .01em; }
+.sh-section-count {
+  font: 10px/17px var(--mono); color: var(--dim);
+  padding: 0 5px; border-radius: 8px; background: var(--panel);
+  border: 1px solid var(--line-soft);
+}
+.sh-section-head .sh-icon-btn { margin-left: auto; width: 26px; height: 26px; }
+.sh-section-list { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 7px 8px 10px; }
+.sh-nav-row {
+  width: 100%;
+  height: 34px;
+  display: flex; align-items: center; gap: 9px;
+  padding: 0 9px;
+  margin: 1px 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: left;
+  white-space: nowrap;
+}
+.sh-nav-row svg.ic { width: 15px; height: 15px; color: var(--dim); }
+.sh-nav-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sh-nav-row:hover { background: var(--rail-2); color: var(--ink-2); }
+.sh-nav-row:hover svg.ic { color: var(--muted); }
+.sh-nav-row.active {
+  background: var(--panel);
+  border-color: var(--accent-line);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--accent), var(--shadow-1);
+}
+.sh-nav-row.active svg.ic { color: var(--accent); }
+.sh-nav-badge {
+  margin-left: auto; flex: none;
+  min-width: 18px; height: 18px;
+  display: inline-grid; place-items: center;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--err-soft);
+  color: var(--err);
+  font: 10px/1 var(--mono);
+}
+.sh-section-foot {
+  flex: none;
+  padding: 7px 8px 9px;
+  border-top: 1px solid var(--line-soft);
+}
+.sh-all-pages {
+  width: 100%; height: 32px;
+  display: flex; align-items: center; gap: 8px;
+  padding: 0 9px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.sh-all-pages:hover { background: var(--rail-2); color: var(--ink-2); }
+.sh-all-pages kbd {
+  margin-left: auto;
+  font: 9.5px/15px var(--mono); color: var(--dim);
+}
+.sh-mobile-areas { display: none; }
+
+.sh-nav-mask {
+  position: fixed; inset: var(--topbar-h) 0 0 var(--rail-w);
+  z-index: 140;
+  display: none;
+  background: rgba(8, 20, 30, .28);
+}
+.sh-app.nav-drawer .sh-nav-mask { display: block; }
+
+.sh-content {
+  flex: 1 1 auto; min-width: 0;
+  display: flex; flex-direction: column;
+  background: var(--bg);
+}
+.sh-workspace { flex: 1 1 auto; min-height: 0; display: flex; }
+.sh-stage { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+
+/* ── 标签栏 ───────────────────────────────────────────── */
+.sh-tabbar {
+  flex: none;
+  height: var(--tabbar-h);
+  display: flex; align-items: center; gap: 6px;
+  padding: 0 7px 0 9px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  user-select: none;
+}
+.sh-tabs {
+  flex: 1 1 auto; min-width: 0;
+  display: flex; align-items: center; gap: 4px;
+  overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none;
+}
+.sh-tabs::-webkit-scrollbar { display: none; }
+.sh-tab {
+  flex: none;
+  max-width: 190px;
+  height: 30px;
+  display: flex; align-items: center; gap: 7px;
+  padding: 0 7px 0 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.sh-tab svg.ic { width: 14px; height: 14px; color: var(--dim); }
+.sh-tab .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sh-tab:hover { background: var(--panel-2); color: var(--ink-2); }
+.sh-tab.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+  font-weight: 600;
+}
+.sh-tab.active svg.ic { color: var(--accent); }
+.sh-tab-x {
+  width: 18px; height: 18px; flex: none;
+  display: grid; place-items: center;
+  border-radius: 4px; color: var(--dim);
+  opacity: 0;
+}
+.sh-tab:hover .sh-tab-x, .sh-tab.active .sh-tab-x { opacity: 1; }
+.sh-tab-x:hover { background: var(--accent-line); color: var(--accent); }
+.sh-tab-actions { flex: none; display: flex; align-items: center; gap: 2px; }
+.sh-tab-actions .sh-icon-btn { width: 30px; height: 30px; }
+.sh-insp-toggle {
+  height: 30px; display: inline-flex; align-items: center; gap: 5px;
+  padding: 0 8px; border-radius: 7px;
+  color: var(--muted); font-size: 11.5px;
+}
+.sh-insp-toggle:hover { background: var(--panel-2); color: var(--ink-2); }
+.sh-insp-toggle[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.sh-insp-toggle .n {
+  min-width: 16px; height: 16px; display: inline-grid; place-items: center;
+  border-radius: 8px; background: var(--accent); color: #fff;
+  font: 9.5px/1 var(--mono);
+}
+
+/* ── 页面舞台 ─────────────────────────────────────────── */
+.sh-page-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; background: var(--bg); }
+.sh-page { min-height: 100%; display: flex; flex-direction: column; }
+.pg-inner { flex: 1 1 auto; width: 100%; max-width: 1180px; margin: 0 auto; padding: 18px 20px 30px; display: flex; flex-direction: column; }
+.pg-head { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.pg-head-main { min-width: 0; flex: 1 1 auto; }
+.pg-title { margin: 0; font-size: 20px; line-height: 1.3; font-weight: 650; letter-spacing: -.012em; }
+.pg-sub { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 5px; color: var(--muted); font-size: 11.5px; }
+.pg-sub .sep { width: 1px; height: 10px; background: var(--line); }
+.pg-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: none; padding-top: 2px; }
+
+.sh-btn {
+  height: 30px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--ink-2);
+  font-size: 12px;
+  white-space: nowrap;
+  transition: background .12s, border-color .12s, color .12s;
+}
+.sh-btn:hover { background: var(--panel-2); border-color: var(--accent-line); color: var(--txt); }
+.sh-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.sh-btn.primary:hover { background: var(--accent-2); border-color: var(--accent-2); }
+.sh-btn.xs { height: 26px; padding: 0 9px; font-size: 11px; }
+.sh-btn svg.ic { width: 13px; height: 13px; }
+
+.pg-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+.pg-stat {
+  min-width: 0;
+  padding: 11px 13px 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  box-shadow: var(--shadow-1);
+}
+.pg-stat-label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 10.5px; }
+.pg-stat-value { margin-top: 5px; font-size: 24px; line-height: 1.12; font-weight: 650; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.pg-stat-value em { margin-left: 3px; font-size: 10.5px; font-style: normal; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+.pg-stat-foot { margin-top: 5px; color: var(--dim); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pg-stat.accent .pg-stat-value { color: var(--accent); }
+.pg-stat.warn .pg-stat-value { color: var(--warn); }
+
+.pg-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(250px, .85fr); gap: 12px; align-items: start; }
+.pg-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+
+.card {
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+.card-hd {
+  display: flex; align-items: center; gap: 7px;
+  min-height: 40px;
+  padding: 8px 13px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.card-hd h2 { margin: 0; font-size: 12.5px; line-height: 1.3; font-weight: 650; }
+.card-hd .right { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.card-bd { padding: 0; }
+.card-pad { padding: 12px 13px; }
+.card-ft {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 8px 13px; border-top: 1px solid var(--line-soft);
+  color: var(--dim); font-size: 10.5px;
+}
+.card-ft .right { margin-left: auto; }
+
+.tag {
+  height: 18px; display: inline-flex; align-items: center;
+  padding: 0 6px; border-radius: 4px;
+  border: 1px solid var(--line);
+  background: var(--panel-2); color: var(--muted);
+  font-size: 10px; line-height: 1; white-space: nowrap;
+}
+.tag.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 32%, var(--line)); background: var(--ok-soft); }
+.tag.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 32%, var(--line)); background: var(--warn-soft); }
+.tag.err { color: var(--err); border-color: color-mix(in srgb, var(--err) 32%, var(--line)); background: var(--err-soft); }
+.tag.info { color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft); }
+.tag.soft { color: var(--violet); border-color: color-mix(in srgb, var(--violet) 28%, var(--line)); background: var(--violet-soft); }
+
+.task-row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 7px 13px; border-top: 1px solid var(--line-soft); }
+.task-row:first-child { border-top: 0; }
+.task-ico { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 6px; background: var(--panel-2); color: var(--muted); font-size: 11px; font-weight: 700; }
+.task-ico.err { background: var(--err-soft); color: var(--err); }
+.task-ico.warn { background: var(--warn-soft); color: var(--warn); }
+.task-main { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 1px; }
+.task-main b { font-size: 12px; font-weight: 600; }
+.task-main span { font-size: 10.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-row .sh-btn { flex: none; }
+
+.status-row { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 6px 13px; border-top: 1px solid var(--line-soft); font-size: 11.5px; }
+.status-row:first-child { border-top: 0; }
+.status-row .nm { color: var(--muted); }
+.status-row b { margin-left: auto; font-weight: 600; font-size: 11.5px; }
+.status-row .go { color: var(--accent); font-size: 10.5px; }
+.status-row .go:hover { text-decoration: underline; }
+
+.tbl-wrap { overflow-x: auto; }
+.tbl { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.tbl th {
+  height: 30px; padding: 0 10px;
+  text-align: left; font-size: 10.5px; font-weight: 500;
+  color: var(--dim); background: var(--panel-2);
+  border-bottom: 1px solid var(--line-soft);
+  white-space: nowrap;
+}
+.tbl td {
+  height: 44px; padding: 0 10px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 12px; color: var(--ink-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tbl tr:last-child td { border-bottom: 0; }
+.tbl tbody tr[data-memory-id] { cursor: pointer; }
+.tbl tbody tr[data-memory-id]:hover { background: var(--panel-2); }
+.tbl tbody tr.sel { background: var(--accent-soft); }
+.tbl tbody tr.sel td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
+.tbl .m-cell { min-width: 0; }
+.tbl .m-title { display: block; font-size: 12px; font-weight: 600; color: var(--txt); overflow: hidden; text-overflow: ellipsis; }
+.tbl .m-sub { display: block; margin-top: 1px; font-size: 10px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
+.tbl .num { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+
+.pg-toolbar { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding: 9px 13px; border-bottom: 1px solid var(--line-soft); }
+.pg-search {
+  height: 30px; width: 250px; max-width: 100%;
+  display: flex; align-items: center; gap: 7px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel-2);
+  color: var(--dim);
+  font-size: 11.5px;
+}
+.pg-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--txt); font-size: 11.5px; }
+.pg-chips { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.chip { height: 26px; padding: 0 9px; border: 1px solid transparent; border-radius: 6px; color: var(--muted); font-size: 11px; }
+.chip:hover { background: var(--panel-2); color: var(--ink-2); }
+.chip.on { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); font-weight: 600; }
+.pg-toolbar .right { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+
+.mcp-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.mcp-card { padding: 13px; }
+.mcp-head { display: flex; align-items: flex-start; gap: 9px; }
+.mcp-logo { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: 7px; background: var(--panel-2); color: var(--accent); }
+.mcp-name { min-width: 0; flex: 1 1 auto; }
+.mcp-name b { display: block; font-size: 12.5px; font-weight: 600; }
+.mcp-name span { display: block; margin-top: 1px; font-size: 10.5px; color: var(--muted); }
+.mcp-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 11px; padding-top: 9px; border-top: 1px solid var(--line-soft); font-size: 10.5px; color: var(--muted); }
+.mcp-meta .sh-btn { margin-left: auto; }
+.mcp-server { margin-bottom: 12px; display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+.mcp-server .mcp-logo { background: var(--accent-soft); }
+.mcp-server .meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 3px; font-size: 10.5px; color: var(--muted); }
+.mcp-server .right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+
+.mem-bottom { margin-top: 12px; grid-template-columns: minmax(0, 1.2fr) minmax(280px, .8fr); }
+.layer-bar { display: flex; width: 100%; height: 9px; border-radius: 5px; overflow: hidden; background: var(--panel-2); }
+.layer-bar i { display: block; height: 100%; }
+.layer-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 11px; }
+.layer-chip { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 10.5px; white-space: nowrap; }
+.layer-chip b { color: var(--ink-2); font: 10.5px/1 var(--mono); }
+.layer-chip .d { width: 7px; height: 7px; border-radius: 2px; }
+
+.pg-foot {
+  margin-top: auto; padding-top: 10px;
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  color: var(--dim); font-size: 10.5px;
+  border-top: 1px solid var(--line-soft);
+}
+.pg-foot .right { margin-left: auto; }
+
+.pg-empty {
+  min-height: 260px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px;
+  padding: 28px;
+  text-align: center;
+  color: var(--muted);
+}
+.pg-empty svg.ic { width: 26px; height: 26px; color: var(--dim); }
+.pg-empty b { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.pg-empty span { font-size: 11px; }
+
+/* ── 右侧详情抽屉 ─────────────────────────────────────── */
+.sh-inspector {
+  flex: none;
+  width: var(--insp-w);
+  min-height: 0;
+  display: flex; flex-direction: column;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+}
+.sh-inspector[hidden] { display: none; }
+.sh-insp-head {
+  flex: none; height: 44px;
+  display: flex; align-items: center; gap: 7px;
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.sh-insp-head h2 { margin: 0; font-size: 12.5px; font-weight: 650; }
+.sh-insp-head .count { font: 10px/16px var(--mono); color: var(--dim); }
+.sh-insp-head .sh-icon-btn { margin-left: auto; width: 26px; height: 26px; }
+.sh-insp-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 14px; }
+.sh-insp-title { font-size: 14px; line-height: 1.4; font-weight: 650; letter-spacing: -.005em; }
+.sh-insp-meta { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-top: 6px; }
+.sh-insp-sec { margin-top: 17px; }
+.sh-insp-sec h3 { margin: 0 0 7px; font-size: 10.5px; font-weight: 600; letter-spacing: .04em; color: var(--dim); }
+.kv { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 8px; padding: 4px 0; font-size: 11.5px; align-items: baseline; }
+.kv dt { color: var(--muted); white-space: nowrap; }
+.kv dd { margin: 0; min-width: 0; color: var(--txt); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kv dd.mono { font-size: 10px; color: var(--ink-2); }
+.sh-summary {
+  padding: 9px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 7px;
+  background: var(--panel-2);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+.sh-audit-line { display: flex; align-items: center; gap: 7px; padding: 7px 0; border-bottom: 1px solid var(--line-soft); font-size: 11px; color: var(--muted); }
+.sh-audit-line:last-child { border-bottom: 0; }
+.sh-audit-line b { color: var(--ink-2); font-weight: 600; }
+.sh-audit-line .mono { margin-left: auto; font-size: 9.5px; color: var(--dim); }
+.sh-insp-foot { flex: none; display: flex; gap: 6px; padding: 10px 14px; border-top: 1px solid var(--line-soft); }
+.sh-insp-foot .sh-btn { flex: 1 1 0; }
+.sh-insp-empty {
+  height: 100%; min-height: 180px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px;
+  text-align: center; color: var(--muted);
+}
+.sh-insp-empty svg.ic { width: 24px; height: 24px; color: var(--dim); }
+.sh-insp-empty b { font-size: 12px; color: var(--ink-2); font-weight: 600; }
+.sh-insp-empty span { font-size: 10.5px; }
+
+/* ── 运行面板 ─────────────────────────────────────────── */
+.sh-dock { flex: none; background: var(--panel); border-top: 1px solid var(--line); }
+.sh-dock-head {
+  height: 30px;
+  display: flex; align-items: stretch; gap: 1px;
+  padding: 0 6px;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--line-soft);
+  user-select: none;
+}
+.sh-dock-tab {
+  position: relative;
+  height: 30px;
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 0 9px;
+  color: var(--muted); font-size: 11px;
+  white-space: nowrap;
+}
+.sh-dock-tab:hover { color: var(--ink-2); }
+.sh-dock-tab.active { color: var(--txt); font-weight: 600; }
+.sh-dock-tab.active::after {
+  content: ""; position: absolute; left: 9px; right: 9px; bottom: 0;
+  height: 2px; background: var(--accent); border-radius: 2px 2px 0 0;
+}
+.sh-dock-tab .n {
+  min-width: 16px; height: 15px; display: inline-grid; place-items: center;
+  padding: 0 4px; border-radius: 8px;
+  background: var(--err-soft); color: var(--err); font: 9.5px/1 var(--mono);
+}
+.sh-dock-spring { flex: 1 1 auto; }
+.sh-dock-tool { width: 26px; height: 30px; display: grid; place-items: center; color: var(--dim); }
+.sh-dock-tool:hover { color: var(--txt); }
+.sh-dock-body {
+  min-height: 96px; max-height: 188px; overflow: auto;
+  display: flex; flex-direction: column;
+}
+.sh-dock.collapsed .sh-dock-body { display: none; }
+.sh-dock-foot {
+  flex: none; display: flex; align-items: center; gap: 8px;
+  padding: 7px 12px; border-top: 1px solid var(--line-soft);
+  color: var(--dim); font-size: 10.5px;
+}
+.sh-dock-foot .right { margin-left: auto; }
+.sh-dock-foot .go { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: 10.5px; white-space: nowrap; }
+.sh-dock-foot .go:hover { text-decoration: underline; }
+.sh-log-row {
+  display: grid; grid-template-columns: 50px 46px minmax(0, 1fr) auto;
+  gap: 8px; align-items: center;
+  min-height: 30px; padding: 4px 12px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 11px;
+}
+.sh-log-row:last-child { border-bottom: 0; }
+.sh-log-row .t { color: var(--dim); font-family: var(--mono); font-size: 10px; }
+.sh-log-row .lv { font-size: 10px; font-weight: 600; }
+.sh-log-row .lv.err { color: var(--err); }
+.sh-log-row .lv.warn { color: var(--warn); }
+.sh-log-row .lv.ok { color: var(--ok); }
+.sh-log-row .msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.sh-log-row .go { color: var(--accent); font-size: 10.5px; }
+.sh-log-row .go:hover { text-decoration: underline; }
+.sh-task-row { padding: 6px 12px; }
+.sh-task-row .task-main b { font-size: 11.5px; }
+
+/* ── 状态栏 ───────────────────────────────────────────── */
+.sh-status {
+  flex: none; height: var(--status-h);
+  display: flex; align-items: stretch;
+  padding: 0 6px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  color: var(--dim);
+  font-size: 10.5px;
+  white-space: nowrap;
+  user-select: none;
+}
+.sh-sb {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 0 8px;
+  border-right: 1px solid var(--line-soft);
+  color: var(--dim);
+}
+.sh-sb b { color: var(--ink-2); font-weight: 600; }
+.sh-sb.click:hover { background: var(--panel-2); color: var(--ink-2); }
+.sh-sb.msg { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); border-right: 0; }
+.sh-sb.right { border-right: 0; border-left: 1px solid var(--line-soft); }
+.sh-sb .lock { color: var(--warn); }
+
+/* ── 浮层：状态 / 主题 / 账号 ─────────────────────────── */
+.sh-mask { position: fixed; inset: 0; z-index: 110; background: transparent; }
+.sh-pop {
+  position: absolute; top: calc(100% + 7px); right: 12px; z-index: 120;
+  width: 320px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow-2);
+  padding: 7px;
+}
+.sh-pop[hidden] { display: none; }
+.sh-pop-head { display: flex; align-items: center; gap: 7px; padding: 5px 7px 8px; }
+.sh-pop-head b { font-size: 12px; font-weight: 650; }
+.sh-pop-head .right { margin-left: auto; display: flex; align-items: center; gap: 5px; color: var(--dim); font-size: 10px; }
+.sh-status-row {
+  width: 100%;
+  display: grid; grid-template-columns: 12px minmax(0, 1fr) auto 12px;
+  gap: 8px; align-items: center;
+  min-height: 40px; padding: 5px 7px;
+  border-radius: 7px;
+  text-align: left;
+}
+.sh-status-row:hover { background: var(--panel-2); }
+.sh-status-row .nm { font-size: 11.5px; color: var(--ink-2); }
+.sh-status-row .vl { font-size: 11px; color: var(--muted); }
+.sh-status-row .vl.warn { color: var(--warn); }
+.sh-status-row .vl.ok { color: var(--ok); }
+.sh-status-row svg.ic { width: 12px; height: 12px; color: var(--dim); }
+.sh-pop-foot { display: flex; align-items: center; gap: 6px; padding: 7px; border-top: 1px solid var(--line-soft); margin-top: 4px; color: var(--dim); font-size: 10px; }
+.sh-pop-foot .sh-btn { margin-left: auto; }
+.sh-pop.status { width: 326px; right: 150px; }
+.sh-pop.theme { width: 166px; right: 76px; }
+.sh-pop.account { width: 236px; right: 42px; }
+.sh-theme-row {
+  width: 100%; height: 32px;
+  display: flex; align-items: center; gap: 8px;
+  padding: 0 8px; border-radius: 6px;
+  color: var(--ink-2); font-size: 11.5px; text-align: left;
+}
+.sh-theme-row:hover { background: var(--panel-2); }
+.sh-theme-row .check { margin-left: auto; color: var(--accent); opacity: 0; }
+.sh-theme-row[aria-checked="true"] .check { opacity: 1; }
+.sh-account-head { display: flex; align-items: center; gap: 9px; padding: 8px; }
+.sh-account-head .sh-avatar { margin: 0; width: 30px; height: 30px; }
+.sh-account-head b { display: block; font-size: 12px; }
+.sh-account-head span { display: block; font-size: 10.5px; color: var(--muted); margin-top: 1px; }
+.sh-menu-row { width: 100%; height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border-radius: 6px; font-size: 11.5px; color: var(--ink-2); text-align: left; }
+.sh-menu-row:hover { background: var(--panel-2); }
+.sh-menu-row.danger { color: var(--err); }
+.sh-menu-sep { height: 1px; margin: 5px 6px; background: var(--line-soft); }
+
+/* ── 命令面板 ─────────────────────────────────────────── */
+.sh-palette-mask {
+  position: fixed; inset: 0; z-index: 200;
+  display: flex; align-items: flex-start; justify-content: center;
+  padding-top: 12vh;
+  background: rgba(8, 20, 30, .34);
+}
+.sh-palette {
+  width: min(560px, calc(100vw - 32px));
+  max-height: 64vh;
+  display: flex; flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  box-shadow: var(--shadow-2);
+  overflow: hidden;
+}
+.sh-pal-input { flex: none; height: 46px; display: flex; align-items: center; gap: 8px; padding: 0 13px; border-bottom: 1px solid var(--line-soft); color: var(--dim); }
+.sh-pal-input input { flex: 1 1 auto; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--txt); font-size: 13px; }
+.sh-pal-input kbd { flex: none; font: 9.5px/16px var(--mono); color: var(--dim); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
+.sh-pal-list { flex: 0 1 auto; min-height: 0; max-height: calc(64vh - 46px); overflow: auto; padding: 6px; }
+.sh-pal-group { padding: 8px 8px 4px; font-size: 10px; color: var(--dim); letter-spacing: .03em; }
+.sh-pal-row {
+  width: 100%; height: 34px;
+  display: flex; align-items: center; gap: 8px;
+  padding: 0 8px; border-radius: 6px;
+  color: var(--ink-2); font-size: 12px; text-align: left;
+}
+.sh-pal-row svg.ic { width: 14px; height: 14px; color: var(--dim); }
+.sh-pal-row .lab { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-pal-row .area { margin-left: auto; color: var(--dim); font-size: 10px; }
+.sh-pal-row:hover, .sh-pal-row.on { background: var(--accent-soft); color: var(--accent); }
+.sh-pal-row:hover svg.ic, .sh-pal-row.on svg.ic { color: var(--accent); }
+.sh-pal-empty { padding: 22px; text-align: center; color: var(--muted); font-size: 11.5px; }
+
+/* ── 登录 ─────────────────────────────────────────────── */
+.sh-modal-mask {
+  position: fixed; inset: 0; z-index: 210;
+  display: grid; place-items: center;
+  padding: 20px;
+  background: rgba(8, 20, 30, .42);
+}
+.sh-login {
+  width: min(380px, calc(100vw - 32px));
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  box-shadow: var(--shadow-2);
+  padding: 20px;
+}
+.sh-login-head { display: flex; align-items: center; gap: 9px; margin-bottom: 16px; }
+.sh-login-head .sh-mark { width: 26px; height: 26px; padding: 5px; }
+.sh-login-head b { font-size: 14px; font-weight: 650; }
+.sh-login-head .sh-icon-btn { margin-left: auto; width: 28px; height: 28px; }
+.sh-field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 11px; }
+.sh-field label { font-size: 11px; color: var(--muted); }
+.sh-field input {
+  height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel-2);
+  padding: 0 10px;
+  color: var(--txt);
+  font-size: 12px;
+  outline: 0;
+}
+.sh-field input:focus { border-color: var(--accent); background: var(--panel); }
+.sh-login-row { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--muted); }
+.sh-login-row input { accent-color: var(--accent); }
+.sh-login-actions { display: flex; gap: 7px; margin-top: 17px; }
+.sh-login-actions .sh-btn { flex: 1 1 0; height: 34px; }
+
+/* ── Toast ────────────────────────────────────────────── */
+.sh-toast {
+  position: fixed; left: 50%; bottom: calc(var(--status-h) + 16px);
+  z-index: 300;
+  transform: translate(-50%, 8px);
+  max-width: calc(100vw - 32px);
+  padding: 7px 12px;
+  border-radius: 7px;
+  background: #0e1926;
+  color: #f4f7f9;
+  font-size: 11.5px;
+  box-shadow: 0 8px 24px rgba(8, 20, 30, .26);
+  opacity: 0; pointer-events: none;
+  transition: opacity .16s, transform .16s;
+  white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+html[data-theme="dark"] .sh-toast { background: #e8f0f5; color: #071118; }
+.sh-toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* ── 响应式 ───────────────────────────────────────────── */
+@media (max-width: 1180px) {
+  :root { --section-w: 174px; --insp-w: 300px; }
+  .sh-topbar { grid-template-columns: minmax(160px, 1fr) minmax(240px, 380px) minmax(190px, 1fr); }
+  .sh-sys .time { display: none; }
+  .pg-inner { padding-left: 18px; padding-right: 18px; }
+}
+
+@media (max-width: 1024px) {
+  :root { --insp-w: 320px; }
+  .sh-section {
+    position: fixed;
+    left: var(--rail-w);
+    top: var(--topbar-h);
+    bottom: var(--status-h);
+    width: 200px;
+    opacity: 0;
+    transform: translateX(-8px);
+    pointer-events: none;
+    z-index: 150;
+    box-shadow: var(--shadow-2);
+    transition: opacity .14s, transform .14s;
+  }
+  .sh-app.nav-drawer .sh-section { opacity: 1; transform: none; pointer-events: auto; }
+  .sh-inspector {
+    position: fixed;
+    top: var(--topbar-h);
+    right: 0;
+    bottom: var(--status-h);
+    width: var(--insp-w);
+    z-index: 90;
+    box-shadow: var(--shadow-2);
+  }
+  .sh-palette-mask { padding-top: 9vh; }
+}
+
+@media (max-width: 900px) {
+  .pg-grid, .mem-bottom { grid-template-columns: 1fr; }
+  .pg-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mcp-grid { grid-template-columns: 1fr; }
+  .tbl { table-layout: auto; }
+  .tbl col { width: auto !important; }
+  .tbl th, .tbl td { padding-left: 9px; padding-right: 9px; }
+}
+
+@media (max-width: 760px) {
+  :root { --topbar-h: 46px; --tabbar-h: 38px; --status-h: 24px; }
+  .sh-topbar {
+    grid-template-columns: auto minmax(32px, 1fr) auto;
+    gap: 6px;
+    padding: 0 8px;
+  }
+  .sh-nav-mask { left: 0; top: 0; }
+  .sh-pop.status { right: 8px; width: min(326px, calc(100vw - 16px)); }
+  .sh-pop.theme { right: 8px; }
+  .sh-pop.account { right: 8px; }
+  .sh-brand-name small { display: none; }
+  .sh-search { width: 32px; height: 30px; padding: 0; justify-content: center; justify-self: end; border-color: transparent; background: transparent; }
+  .sh-search span, .sh-search kbd { display: none; }
+  .sh-search:hover { background: var(--panel-2); }
+  .sh-top-actions { gap: 1px; }
+  .sh-sys { padding: 0 7px; }
+  .sh-sys .time { display: none; }
+  .sh-rail { display: none; }
+  .sh-menu-btn { display: inline-flex; }
+  .sh-section {
+    left: 0; top: 0; bottom: 0;
+    width: min(280px, 86vw);
+    padding-top: 2px;
+    border-right: 1px solid var(--line);
+    z-index: 150;
+  }
+  .sh-section-head { height: 46px; }
+  .sh-mobile-areas {
+    display: flex; gap: 3px; padding: 7px 8px 3px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .sh-mobile-area {
+    flex: 1 1 0; height: 34px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    border-radius: 6px; color: var(--muted); font-size: 9.5px;
+  }
+  .sh-mobile-area svg.ic { width: 15px; height: 15px; }
+  .sh-mobile-area.active { background: var(--accent-soft); color: var(--accent); }
+  .sh-inspector { top: 0; bottom: 0; width: min(360px, 92vw); z-index: 160; }
+  .sh-dock { display: none; }
+  .sh-status { font-size: 10px; }
+  .sh-sb.msg, .sh-sb.sync, .sh-sb.zoom { display: none; }
+  .sh-win { display: none; }
+  .pg-inner { padding: 14px 14px 24px; }
+  .pg-title { font-size: 19px; }
+  .pg-head { gap: 8px; }
+  .pg-actions { width: 100%; margin-left: 0; }
+  .pg-stats { gap: 8px; }
+  .pg-stat { padding: 10px 11px 9px; }
+  .pg-stat-value { font-size: 22px; }
+  .pg-toolbar { padding: 8px 11px; }
+  .pg-search { width: 100%; }
+  .pg-toolbar .right { margin-left: 0; }
+  .hide-md { display: none !important; }
+  .sh-palette-mask { padding-top: 7vh; }
+  .sh-toast { bottom: calc(var(--status-h) + 12px); white-space: normal; text-align: center; }
+}
+
+@media (max-width: 560px) {
+  .sh-brand-name { font-size: 12px; }
+  .sh-sys { padding: 0 7px 0 6px; gap: 5px; }
+  .sh-sys:not(.offline) { border-color: var(--line); background: var(--panel); }
+  .sh-sys .txt { display: inline; font-size: 10.5px; }
+  .sh-tab { max-width: 142px; padding-left: 8px; }
+  .sh-tab-actions .sh-insp-toggle span { display: none; }
+  .sh-tab-actions .sh-insp-toggle { padding: 0 7px; }
+  .sh-insp-toggle .n { display: none; }
+  .sh-status .sh-sb:first-child { padding-right: 5px; }
+  .sh-status .sh-sb.right { padding-left: 5px; }
+  .pg-title { font-size: 18px; }
+  .pg-sub { gap: 5px; font-size: 10.5px; }
+  .pg-sub .sep { display: none; }
+  .pg-stat-value { font-size: 20px; }
+  .pg-stat-label { font-size: 10px; }
+  .pg-stat-foot { font-size: 10px; }
+  .sh-log-row { grid-template-columns: 44px 40px minmax(0, 1fr); }
+  .sh-log-row .go { display: none; }
+  .card-hd { padding-left: 11px; padding-right: 11px; }
+  .task-row { padding-left: 11px; padding-right: 11px; }
+  .status-row { padding-left: 11px; padding-right: 11px; }
+  .hide-sm { display: none !important; }
+}
+
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-work" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.4"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.4"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.4"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.4"/></g></symbol>
+    <symbol id="i-memory" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 20 7.5 12 11.5 4 7.5Z"/><path d="m4 12 8 4 8-4"/><path d="m4 16.5 8 4 8-4"/></g></symbol>
+    <symbol id="i-connect" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v4M15 3v4"/><path d="M7 7h10v4a5 5 0 0 1-10 0Z"/><path d="M12 16v5"/></g></symbol>
+    <symbol id="i-govern" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2 19.5 6v5.4c0 4.3-2.9 7.4-7.5 9.4-4.6-2-7.5-5.1-7.5-9.4V6Z"/><path d="m9 12 2.1 2.1L15.5 9.8"/></g></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 10.5 8.5-7 8.5 7"/><path d="M5.5 9v11h13V9"/><path d="M10 20v-5h4v5"/></g></symbol>
+    <symbol id="i-pencil" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-4-4L4 16Z"/><path d="m13.5 6.5 4 4"/></g></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></g></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7Z"/><path d="M18.5 15.5 19.4 18l2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9Z"/></g></symbol>
+    <symbol id="i-message" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5a7.5 7.5 0 0 1-8 7.5 8.7 8.7 0 0 1-3-.5L4 20l1.5-4.2A7.4 7.4 0 0 1 4 11.5 7.5 7.5 0 0 1 12 4a7.5 7.5 0 0 1 8 7.5Z"/><path d="M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01"/></g></symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.2-6 4.2 12 2.2-6H21"/></g></symbol>
+    <symbol id="i-database" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5.5" rx="7.5" ry="3"/><path d="M4.5 5.5v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6"/><path d="M4.5 11.5v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6"/></g></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></g></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 20 7.5 12 11.5 4 7.5Z"/><path d="m4 12 8 4 8-4"/><path d="m4 16.5 8 4 8-4"/></g></symbol>
+    <symbol id="i-recycle" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 7.5 10 3l2.5 4.5"/><path d="M10 3h5.5A4.5 4.5 0 0 1 20 7.5V10"/><path d="m20 10-3.5 1.5L15 8"/><path d="M20 15.5 17.5 20H12"/><path d="m12 20-1.5-3.5L14 15"/><path d="M6.5 12 4 16.5 7.5 20"/></g></symbol>
+    <symbol id="i-sprout" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21v-8"/><path d="M12 13C12 8 8.5 5 4 5c0 5 3.5 8 8 8Z"/><path d="M12 13c0-3.5 2.7-6 6.5-6 0 3.8-2.7 6-6.5 6Z"/></g></symbol>
+    <symbol id="i-scale" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M7 21h10"/><path d="M5 6h14"/><path d="m5 6-3 6h6Z"/><path d="m19 6-3 6h6Z"/></g></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12.5 5 5L20 6.5"/></g></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 21 20H3Z"/><path d="M12 9v5M12 17.2h.01"/></g></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></g></symbol>
+    <symbol id="i-puzzle" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4a2 2 0 1 1 4 0v1h3.5A1.5 1.5 0 0 1 19 6.5V10h1a2 2 0 1 1 0 4h-1v3.5a1.5 1.5 0 0 1-1.5 1.5H14v-1a2 2 0 1 0-4 0v1H6.5A1.5 1.5 0 0 1 5 17.5V14H4a2 2 0 1 1 0-4h1V6.5A1.5 1.5 0 0 1 6.5 5H10Z"/></g></symbol>
+    <symbol id="i-cpu" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/></g></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.2 2.4 3.4 5.3 3.4 8.5S14.2 18.1 12 20.5c-2.2-2.4-3.4-5.3-3.4-8.5S9.8 5.9 12 3.5Z"/></g></symbol>
+    <symbol id="i-brain" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 5a3 3 0 0 0-5 2.2A3 3 0 0 0 3.5 12a3 3 0 0 0 1.8 5.1A3 3 0 0 0 10 19V5Z"/><path d="M14.5 5a3 3 0 0 1 5 2.2A3 3 0 0 1 20.5 12a3 3 0 0 1-1.8 5.1A3 3 0 0 1 14 19V5Z"/><path d="M10 9h1.5M14 9h-1.5M12 9v6"/></g></symbol>
+    <symbol id="i-sync" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5"/><path d="M4 17v-5h5"/><path d="M6.2 9A7 7 0 0 1 19 10.5L20 12"/><path d="M17.8 15A7 7 0 0 1 5 13.5L4 12"/></g></symbol>
+    <symbol id="i-gauge" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18a9 9 0 1 1 16 0"/><path d="m12 13 4-4"/><path d="M12 13h.01"/></g></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h6M14 7h6M4 17h10M18 17h2"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></g></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h8l4 4v13H6Z"/><path d="M14 3.5v4h4M9 12h6M9 16h6"/></g></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22.5Z"/><path d="M4 5.5v14M8 7h8M8 10h6"/></g></symbol>
+    <symbol id="i-compass" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="m15.5 8.5-2.1 4.9-4.9 2.1 2.1-4.9Z"/></g></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></g></symbol>
+    <symbol id="i-panel-left" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M9.5 4v16"/></g></symbol>
+    <symbol id="i-sidebar" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M15 4v16M17.5 9h1M17.5 12h1"/></g></symbol>
+    <symbol id="i-chev-left" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 6-6 6 6 6"/></g></symbol>
+    <symbol id="i-chev-right" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 6 6 6-6 6"/></g></symbol>
+    <symbol id="i-chev-down" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9.5 6 6 6-6"/></g></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></g></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></g></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><g fill="currentColor"><circle cx="6" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="18" cy="12" r="1.5"/></g></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></g></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 15.3A8.5 8.5 0 0 1 8.7 4 8.5 8.5 0 1 0 20 15.3Z"/></g></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v2"/></g></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="11" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"/></g></symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16M14 6l6 6-6 6"/></g></symbol>
+  </defs>
+</svg>
+
+<div id="app" class="sh-app">
+  <header class="sh-topbar">
+    <div class="sh-brand">
+      <button class="sh-icon-btn sh-menu-btn" id="menu-btn" type="button" title="打开导航" aria-label="打开导航"><svg class="ic"><use href="#i-panel-left"></use></svg></button>
+      <span class="sh-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <span class="sh-brand-name">MemAgent <small>MultiAgent Memory</small></span>
+    </div>
+
+    <button class="sh-search" id="open-palette" type="button" title="搜索页面或命令（Ctrl K）">
+      <svg class="ic" aria-hidden="true"><use href="#i-search"></use></svg>
+      <span>搜索页面或命令</span>
+      <kbd>Ctrl K</kbd>
+    </button>
+
+    <div class="sh-top-actions">
+      <button class="sh-sys" id="sys-chip" type="button" title="查看系统状态">
+        <span class="sh-dot"></span>
+        <span class="txt">已同步</span>
+        <span class="time">2 分钟前</span>
+      </button>
+      <button class="sh-icon-btn sh-theme-btn" id="theme-btn" type="button" title="主题" aria-label="主题">
+        <svg class="ic" aria-hidden="true"><use href="#i-sun"></use></svg>
+      </button>
+      <button class="sh-avatar" id="avatar-btn" type="button" title="账号">A</button>
+    </div>
+
+    <div class="sh-win" aria-hidden="true"><span>—</span><span>▢</span><span>✕</span></div>
+
+    <div class="sh-pop status" id="status-pop" hidden></div>
+    <div class="sh-pop theme" id="theme-pop" hidden>
+      <div class="sh-pop-head"><b>主题</b><span class="right">界面</span></div>
+      <button class="sh-theme-row" type="button" data-theme-choice="system" role="menuitemradio" aria-checked="false"><svg class="ic"><use href="#i-activity"></use></svg>跟随系统<span class="check"><svg class="ic"><use href="#i-check"></use></svg></span></button>
+      <button class="sh-theme-row" type="button" data-theme-choice="light" role="menuitemradio" aria-checked="true"><svg class="ic"><use href="#i-sun"></use></svg>浅色<span class="check"><svg class="ic"><use href="#i-check"></use></svg></span></button>
+      <button class="sh-theme-row" type="button" data-theme-choice="dark" role="menuitemradio" aria-checked="false"><svg class="ic"><use href="#i-moon"></use></svg>深色<span class="check"><svg class="ic"><use href="#i-check"></use></svg></span></button>
+    </div>
+    <div class="sh-pop account" id="account-pop" hidden>
+      <div class="sh-account-head">
+        <span class="sh-avatar">A</span>
+        <div><b>admin</b><span>管理员 · 主账号</span></div>
+      </div>
+      <div class="sh-menu-sep"></div>
+      <button class="sh-menu-row" type="button" data-open-page="security"><svg class="ic"><use href="#i-shield"></use></svg>账号与安全</button>
+      <button class="sh-menu-row" type="button" data-open-page="params"><svg class="ic"><use href="#i-sliders"></use></svg>全局参数</button>
+      <div class="sh-menu-sep"></div>
+      <button class="sh-menu-row danger" type="button" id="logout-btn"><svg class="ic"><use href="#i-arrow-right"></use></svg>退出登录</button>
+    </div>
+  </header>
+
+  <div class="sh-main">
+    <nav class="sh-rail" id="rail" aria-label="功能区"></nav>
+    <aside class="sh-section" id="section" aria-label="页面导航">
+      <div class="sh-section-head">
+        <span class="sh-section-title" id="section-title">工作台</span>
+        <span class="sh-section-count" id="section-count">7</span>
+        <button class="sh-icon-btn" id="collapse-nav" type="button" title="收起导航（Ctrl B）" aria-label="收起导航"><svg class="ic"><use href="#i-chev-left"></use></svg></button>
+      </div>
+      <div class="sh-mobile-areas" id="mobile-areas"></div>
+      <div class="sh-section-list" id="section-list"></div>
+      <div class="sh-section-foot">
+        <button class="sh-all-pages" type="button" id="all-pages"><svg class="ic"><use href="#i-search"></use></svg>所有页面<kbd>Ctrl K</kbd></button>
+      </div>
+    </aside>
+    <div class="sh-nav-mask" id="nav-mask"></div>
+
+    <div class="sh-content">
+      <div class="sh-workspace">
+        <div class="sh-stage">
+          <div class="sh-tabbar">
+            <div class="sh-tabs" id="tabs" role="tablist" aria-label="打开的页面"></div>
+            <div class="sh-tab-actions">
+              <button class="sh-insp-toggle" id="insp-toggle" type="button" aria-pressed="false" title="打开详情">
+                <svg class="ic"><use href="#i-sidebar"></use></svg><span>详情</span><span class="n" id="insp-count" hidden>1</span>
+              </button>
+              <button class="sh-icon-btn" id="refresh-btn" type="button" title="刷新当前页"><svg class="ic"><use href="#i-refresh"></use></svg></button>
+              <button class="sh-icon-btn" id="more-btn" type="button" title="更多布局操作"><svg class="ic"><use href="#i-more"></use></svg></button>
+            </div>
+          </div>
+          <div class="sh-page-scroll" id="page-scroll">
+            <div class="sh-page" id="page-content"></div>
+          </div>
+        </div>
+        <aside class="sh-inspector" id="inspector" aria-label="详情" hidden></aside>
+      </div>
+
+      <section class="sh-dock collapsed" id="dock" aria-label="运行面板">
+        <div class="sh-dock-head">
+          <button class="sh-dock-tab active" type="button" data-dock="run">运行</button>
+          <button class="sh-dock-tab" type="button" data-dock="issues">问题 <span class="n">3</span></button>
+          <button class="sh-dock-tab" type="button" data-dock="tasks">任务</button>
+          <span class="sh-dock-spring"></span>
+          <button class="sh-dock-tool" id="dock-refresh" type="button" title="刷新运行记录"><svg class="ic"><use href="#i-refresh"></use></svg></button>
+          <button class="sh-dock-tool" id="dock-toggle" type="button" title="展开运行面板"><svg class="ic"><use href="#i-chev-down"></use></svg></button>
+        </div>
+        <div class="sh-dock-body" id="dock-body"></div>
+      </section>
+    </div>
+  </div>
+
+  <footer class="sh-status">
+    <span class="sh-sb"><span class="sh-dot"></span>本机 <b id="sb-count">8,298 条</b></span>
+    <span class="sh-sb msg" id="sb-msg">已选择 1 条</span>
+    <span class="sh-sb right"><svg class="ic lock" style="width:11px;height:11px"><use href="#i-lock"></use></svg>L0 <b id="sb-l0">已锁定</b></span>
+    <span class="sh-sb right zoom">100%</span>
+  </footer>
+</div>
+
+<div class="sh-mask" id="pop-mask" hidden></div>
+
+<div class="sh-palette-mask" id="palette-mask" hidden>
+  <div class="sh-palette" role="dialog" aria-modal="true" aria-label="命令面板">
+    <div class="sh-pal-input">
+      <svg class="ic" aria-hidden="true"><use href="#i-search"></use></svg>
+      <input id="palette-input" type="text" placeholder="搜索页面或命令" autocomplete="off" spellcheck="false">
+      <kbd>Esc</kbd>
+    </div>
+    <div class="sh-pal-list" id="palette-list"></div>
+  </div>
+</div>
+
+<div class="sh-modal-mask" id="login-mask" hidden>
+  <div class="sh-login" role="dialog" aria-modal="true" aria-label="登录">
+    <div class="sh-login-head">
+      <span class="sh-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <b>登录</b>
+      <button class="sh-icon-btn" id="login-close" type="button" title="关闭" aria-label="关闭"><svg class="ic"><use href="#i-x"></use></svg></button>
+    </div>
+    <form id="login-form">
+      <div class="sh-field"><label for="login-user">账号</label><input id="login-user" name="user" value="admin" autocomplete="username"></div>
+      <div class="sh-field"><label for="login-pass">密码</label><input id="login-pass" name="pass" type="password" value="Admin@123456" autocomplete="current-password"></div>
+      <label class="sh-login-row"><input type="checkbox" checked>记住登录</label>
+      <div class="sh-login-actions">
+        <button class="sh-btn" type="button" id="login-cancel">取消</button>
+        <button class="sh-btn primary" type="submit">登录</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="sh-toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  const AREAS = [
+    { id: 'work', label: '工作台', icon: 'work', pages: ['home', 'write', 'retrieval', 'reflect', 'feedback', 'monitor', 'assistant'] },
+    { id: 'memory', label: '记忆', icon: 'memory', pages: ['memory', 'personal', 'layered', 'lifecycle', 'growth', 'dispute', 'feedback-loop'], dot: true },
+    { id: 'connect', label: '连接', icon: 'connect', pages: ['agent', 'mcp', 'webonboard', 'models', 'sync'] },
+    { id: 'govern', label: '治理', icon: 'govern', pages: ['admin', 'security', 'params', 'audit', 'logs', 'setup'] },
+  ];
+
+  const PAGES = {
+    home: { label: '首页', icon: 'home', area: 'work', kind: 'home' },
+    write: { label: '写入', icon: 'pencil', area: 'work' },
+    retrieval: { label: '检索', icon: 'search', area: 'work' },
+    reflect: { label: '反思', icon: 'spark', area: 'work' },
+    feedback: { label: '反馈', icon: 'message', area: 'work' },
+    monitor: { label: '监控', icon: 'activity', area: 'work' },
+    assistant: { label: '记忆助手', icon: 'spark', area: 'work' },
+    memory: { label: '记忆库', icon: 'database', area: 'memory', kind: 'memory' },
+    personal: { label: '个人记忆', icon: 'user', area: 'memory' },
+    layered: { label: '层级管理', icon: 'layers', area: 'memory' },
+    lifecycle: { label: '生命周期', icon: 'recycle', area: 'memory' },
+    growth: { label: '净化生长', icon: 'sprout', area: 'memory' },
+    dispute: { label: '冲突裁决', icon: 'scale', area: 'memory', badge: 3 },
+    'feedback-loop': { label: '反馈看板', icon: 'check', area: 'memory' },
+    agent: { label: 'Agent 接入', icon: 'cpu', area: 'connect' },
+    mcp: { label: 'MCP 接入', icon: 'puzzle', area: 'connect', kind: 'mcp' },
+    webonboard: { label: '网页端接入', icon: 'globe', area: 'connect' },
+    models: { label: '大模型配置', icon: 'brain', area: 'connect' },
+    sync: { label: '同步中枢', icon: 'sync', area: 'connect' },
+    admin: { label: '管理台', icon: 'gauge', area: 'govern' },
+    security: { label: '账号与安全', icon: 'govern', area: 'govern' },
+    params: { label: '全局参数', icon: 'sliders', area: 'govern' },
+    audit: { label: '审计日志', icon: 'book', area: 'govern' },
+    logs: { label: '日志记录', icon: 'file', area: 'govern' },
+    setup: { label: '首启向导', icon: 'compass', area: 'govern' },
+  };
+
+  const MEMORIES = [
+    {
+      id: 'mem_01M8H7K2QX5A', request: 'req_7f3a', title: '首页信息架构与导航分组',
+      excerpt: '四区导航：工作台、记忆、连接、治理', layer: 'L1', category: '决策', source: 'Codex',
+      updated: '2 分钟前', status: '正常', statusCls: 'ok',
+      summary: '壳层按功能重组为四区导航；每区只保留直接任务入口，首页、记忆库与连接配置保持一级可达。',
+    },
+    {
+      id: 'mem_01M8H8F4TR9C', request: 'req_2c91', title: 'MCP 客户端令牌刷新失败',
+      excerpt: 'Codex 配置缺令牌，连接被拒绝', layer: 'L2', category: '故障', source: 'Claude',
+      updated: '18 分钟前', status: '需处理', statusCls: 'warn',
+      summary: 'Codex 的 MCP 配置未写入新令牌，服务端 401；需重新写入客户端配置后再探测。',
+    },
+    {
+      id: 'mem_01M8GZ11KD4B', request: 'req_5a21', title: '同步游标推进规则',
+      excerpt: '按项目分片，冲突不推进游标', layer: 'L1', category: '决策', source: '同步器',
+      updated: '1 小时前', status: '正常', statusCls: 'ok',
+      summary: '同步按项目分片拉取；出现未裁决冲突时保留当前游标，避免覆盖本地事实。',
+    },
+    {
+      id: 'mem_01M8G6P0VC7E', request: 'req_4d18', title: '生命周期时效与冷归档',
+      excerpt: '90 天未召回降为冷层，保留索引', layer: 'L3', category: '偏好', source: '手动',
+      updated: '3 小时前', status: '正常', statusCls: 'ok',
+      summary: '长期未召回的条目降为冷层，正文保留、索引保留；归档只影响默认检索范围。',
+    },
+    {
+      id: 'mem_01M8F2W8BN1H', request: 'req_9b04', title: '网页端导入去重键',
+      excerpt: '站点 + 会话 ID + 轮次', layer: 'L1', category: '决策', source: '网页端',
+      updated: '昨天', status: '正常', statusCls: 'ok',
+      summary: '网页端采集以站点、会话 ID、轮次三元组去重；重复导入只更新采集时间。',
+    },
+    {
+      id: 'mem_01M8D9R3LM6K', request: 'req_3e77', title: '冲突：项目主源优先级',
+      excerpt: '本机事实与镜像快照不一致', layer: 'L2', category: '事实', source: '冲突队列',
+      updated: '2 天前', status: '待裁决', statusCls: 'err',
+      summary: '同一记忆在本机与镜像快照中正文不一致；等待管理员选择保留本机或镜像版本。',
+    },
+  ];
+
+  const state = {
+    demo: 'overview',
+    area: 'memory',
+    active: 'memory',
+    tabs: ['home', 'memory', 'mcp'],
+    selected: MEMORIES[0].id,
+    inspOpen: true,
+    sectionOpen: true,
+    mobileNav: false,
+    dockOpen: false,
+    dockTab: 'run',
+    themeMode: 'light',
+    offline: false,
+    paletteOpen: false,
+    paletteQuery: '',
+    loginOpen: false,
+    popover: null,
+    statusMsg: '已选择 1 条',
+  };
+
+  let paletteIndex = 0;
+  let paletteItems = [];
+  let toastTimer = 0;
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const icon = (name, extra = '') => `<svg class="ic ${extra}" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
+  const pageOf = (key) => PAGES[key] || PAGES.home;
+  const areaOf = (key) => AREAS.find((a) => a.id === key) || AREAS[0];
+  const selectedMemory = () => MEMORIES.find((m) => m.id === state.selected) || null;
+
+  function applyDemo() {
+    const q = new URLSearchParams(location.search);
+    const demo = q.get('demo') || 'overview';
+    state.demo = demo;
+
+    if (demo === 'home') {
+      state.active = 'home';
+      state.area = 'work';
+      state.inspOpen = false;
+    } else if (demo === 'palette') {
+      state.paletteOpen = true;
+      state.paletteQuery = '记忆';
+    } else if (demo === 'status') {
+      state.dockOpen = true;
+      state.dockTab = 'issues';
+      state.popover = 'status';
+    } else if (demo === 'focus') {
+      state.sectionOpen = false;
+      state.inspOpen = false;
+      state.tabs = ['memory', 'mcp'];
+    } else if (demo === 'empty') {
+      state.selected = null;
+      state.inspOpen = true;
+    } else if (demo === 'offline') {
+      state.offline = true;
+    } else if (demo === 'dark') {
+      state.themeMode = 'dark';
+    } else if (demo === 'login') {
+      state.loginOpen = true;
+      state.inspOpen = false;
+    } else if (demo === 'drawer') {
+      state.mobileNav = true;
+      state.inspOpen = false;
+    } else if (demo === 'narrow') {
+      state.inspOpen = false;
+      state.dockOpen = false;
+    }
+  }
+
+  function actualTheme() {
+    if (state.themeMode === 'system') {
+      try { return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; } catch { return 'light'; }
+    }
+    return state.themeMode;
+  }
+
+  function applyTheme() {
+    const theme = actualTheme();
+    document.documentElement.dataset.theme = theme;
+    const btn = $('#theme-btn use');
+    if (btn) btn.setAttribute('href', theme === 'dark' ? '#i-moon' : '#i-sun');
+    $$('.sh-theme-row').forEach((row) => {
+      row.setAttribute('aria-checked', row.dataset.themeChoice === state.themeMode ? 'true' : 'false');
+    });
+  }
+
+  function renderRail() {
+    const rail = $('#rail');
+    rail.innerHTML = AREAS.map((a) => `
+      <button class="sh-rail-item${state.area === a.id ? ' active' : ''}" type="button" data-area="${a.id}" title="${a.label}" aria-pressed="${state.area === a.id}">
+        ${icon(a.icon)}
+        <span>${a.label}</span>
+        ${a.dot ? '<span class="sh-dot warn" title="有冲突待裁决"></span>' : ''}
+      </button>
+    `).join('') + `
+      <div class="sh-rail-spring"></div>
+      <button class="sh-rail-add" type="button" data-new-memory title="新建记忆" aria-label="新建记忆">${icon('plus')}</button>
+      <div class="sh-rail-sep"></div>
+      <button class="sh-rail-tool" type="button" data-toggle-nav title="展开 / 收起导航" aria-label="展开或收起导航">${icon('panel-left')}</button>
+    `;
+  }
+
+  function renderSection() {
+    const area = areaOf(state.area);
+    $('#section-title').textContent = area.label;
+    $('#section-count').textContent = String(area.pages.length);
+    $('#section-list').innerHTML = area.pages.map((key) => {
+      const p = pageOf(key);
+      return `
+        <button class="sh-nav-row${state.active === key ? ' active' : ''}" type="button" data-open-page="${key}" title="${p.label}">
+          ${icon(p.icon)}<span>${p.label}</span>
+          ${p.badge ? `<span class="sh-nav-badge">${p.badge}</span>` : ''}
+        </button>`;
+    }).join('');
+    $('#mobile-areas').innerHTML = AREAS.map((a) => `
+      <button class="sh-mobile-area${state.area === a.id ? ' active' : ''}" type="button" data-area="${a.id}">
+        ${icon(a.icon)}<span>${a.label}</span>
+      </button>
+    `).join('');
+    $('#section').hidden = !state.sectionOpen;
+  }
+
+  function renderTabs() {
+    $('#tabs').innerHTML = state.tabs.map((key) => {
+      const p = pageOf(key);
+      return `
+        <div class="sh-tab${state.active === key ? ' active' : ''}" role="tab" tabindex="${state.active === key ? '0' : '-1'}" aria-selected="${state.active === key}" data-tab="${key}" title="${p.label}">
+          ${icon(p.icon)}<span class="label">${p.label}</span>
+          <button class="sh-tab-x" type="button" data-close-tab="${key}" title="关闭 ${p.label}" aria-label="关闭 ${p.label}">${icon('x')}</button>
+        </div>`;
+    }).join('');
+    const active = $('.sh-tab.active');
+    if (active) active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  function pageHome() {
+    const taskRows = [
+      { cls: 'err', mark: '!', title: 'Codex 熔断已开启', sub: '连续失败 5 次 · 11:04', badge: '高', action: '查看', go: 'models' },
+      { cls: 'warn', mark: '↻', title: '同步待回传 12 条', sub: '最近 14:38', badge: '中', action: '处理', go: 'sync' },
+      { cls: '', mark: '⚖', title: '3 条冲突待裁决', sub: '事实 2 · 偏好 1', badge: '待办', action: '裁决', go: 'dispute' },
+    ];
+    const statusRows = [
+      { dot: '', name: '本机内核', value: '8,298 条', go: 'memory', action: '详情' },
+      { dot: '', name: '同步', value: '2 分钟前', go: 'sync', action: '打开' },
+      { dot: 'warn', name: 'L0 写锁', value: '已锁定', go: 'security', action: '解锁' },
+      { dot: '', name: 'MCP 客户端', value: '3 / 5', go: 'mcp', action: '详情' },
+      { dot: '', name: '模型', value: 'DeepSeek', go: 'models', action: '配置' },
+    ];
+    const recallRows = [
+      ['首页信息架构', '8 条', 'L1 · L4', '14:36', 'req_7f3a'],
+      ['MCP 客户端配置', '5 条', 'L1 · L2', '14:22', 'req_2c91'],
+      ['同步冲突裁决', '3 条', 'L1 · L3', '13:58', 'req_9b04'],
+      ['写入回执字段', '6 条', 'L1 · L2', '13:41', 'req_4d18'],
+    ];
+    return `<div class="pg-inner">
+      <div class="pg-head">
+        <div class="pg-head-main">
+          <h1 class="pg-title">首页</h1>
+          <div class="pg-sub"><span class="sh-dot"></span><span>本机主源</span><span class="sep"></span><span>同步 2 分钟前</span><span class="sep"></span><span>L0 已锁定</span></div>
+        </div>
+        <div class="pg-actions">
+          <button class="sh-btn" type="button" data-toast="已刷新本机账本">${icon('refresh')}刷新</button>
+          <button class="sh-btn primary" type="button" data-open-page="write">${icon('plus')}写入记忆</button>
+        </div>
+      </div>
+
+      <div class="pg-stats">
+        <article class="pg-stat accent"><div class="pg-stat-label">记忆总量</div><div class="pg-stat-value">8,298<em>条</em></div><div class="pg-stat-foot">已精炼 5,050</div></article>
+        <article class="pg-stat"><div class="pg-stat-label">近 1 小时召回</div><div class="pg-stat-value">128<em>次</em></div><div class="pg-stat-foot">命中率 87%</div></article>
+        <article class="pg-stat warn"><div class="pg-stat-label">待处理</div><div class="pg-stat-value">3<em>项</em></div><div class="pg-stat-foot">异常 1 · 提醒 2</div></article>
+        <article class="pg-stat"><div class="pg-stat-label">同步</div><div class="pg-stat-value">2<em>分钟前</em></div><div class="pg-stat-foot">待回传 12 条</div></article>
+      </div>
+
+      <div class="pg-grid">
+        <div class="pg-col">
+          <section class="card">
+            <div class="card-hd"><h2>需要处理</h2><span class="tag err">3</span><span class="right"><button class="sh-btn xs" type="button" data-toast="已打开全部待办">全部 ${icon('arrow-right')}</button></span></div>
+            <div class="card-bd">
+              ${taskRows.map((r) => `<div class="task-row">
+                <span class="task-ico ${r.cls}">${r.mark}</span>
+                <div class="task-main"><b>${r.title}</b><span>${r.sub}</span></div>
+                <span class="tag ${r.cls === 'err' ? 'err' : r.cls === 'warn' ? 'warn' : ''}">${r.badge}</span>
+                <button class="sh-btn xs" type="button" data-open-page="${r.go}">${r.action}</button>
+              </div>`).join('')}
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-hd"><h2>近 1 小时召回</h2><span class="tag">128 次</span><span class="right"><button class="sh-btn xs" type="button" data-open-page="retrieval">全部召回 ${icon('arrow-right')}</button></span></div>
+            <div class="tbl-wrap"><table class="tbl" aria-label="近一小时召回">
+              <colgroup><col style="width:42%"><col style="width:14%"><col style="width:18%"><col style="width:14%"><col style="width:12%"></colgroup>
+              <thead><tr><th>查询</th><th>命中</th><th class="hide-sm">层级</th><th class="hide-sm">时间</th><th>溯源</th></tr></thead>
+              <tbody>${recallRows.map((r) => `<tr>
+                <td class="m-cell"><span class="m-title">${r[0]}</span></td>
+                <td class="num">${r[1]}</td><td class="hide-sm">${r[2]}</td><td class="num hide-sm">${r[3]}</td>
+                <td><button class="sh-btn xs" type="button" data-toast="审计链路 ${r[4]}">${r[4]}</button></td>
+              </tr>`).join('')}</tbody>
+            </table></div>
+          </section>
+        </div>
+
+        <div class="pg-col">
+          <section class="card">
+            <div class="card-hd"><h2>运行状态</h2><span class="tag ok">正常</span><span class="right"><button class="sh-icon-btn" type="button" data-toast="已刷新状态" title="刷新状态">${icon('refresh')}</button></span></div>
+            <div class="card-bd">${statusRows.map((r) => `<div class="status-row">
+              <span class="sh-dot ${r.dot}"></span><span class="nm">${r.name}</span><b>${r.value}</b>
+              <button class="go" type="button" data-open-page="${r.go}">${r.action}</button>
+            </div>`).join('')}</div>
+          </section>
+          <section class="card">
+            <div class="card-hd"><h2>快捷入口</h2></div>
+            <div class="card-pad" style="display:grid;grid-template-columns:1fr 1fr;gap:7px">
+              <button class="sh-btn" type="button" data-open-page="write">${icon('pencil')}写入</button>
+              <button class="sh-btn" type="button" data-open-page="retrieval">${icon('search')}检索</button>
+              <button class="sh-btn" type="button" data-open-page="dispute">${icon('scale')}裁决</button>
+              <button class="sh-btn" type="button" data-open-page="logs">${icon('file')}日志</button>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div class="pg-foot"><span>数据截至 14:38</span><span class="right">本机账本</span></div>
+    </div>`;
+  }
+
+  function memoryRow(m) {
+    const layerCls = m.layer === 'L1' ? 'info' : m.layer === 'L2' ? 'soft' : '';
+    return `<tr data-memory-id="${m.id}" data-layer="${m.layer}" data-status="${m.status}" class="${state.selected === m.id ? 'sel' : ''}" tabindex="0">
+      <td class="m-cell"><span class="m-title">${m.title}</span><span class="m-sub">${m.excerpt}</span></td>
+      <td><span class="tag ${layerCls}">${m.layer}</span></td>
+      <td class="hide-sm">${m.category}</td>
+      <td class="hide-md">${m.source}</td>
+      <td class="num hide-md">${m.updated}</td>
+      <td><span class="tag ${m.statusCls}">${m.status}</span></td>
+    </tr>`;
+  }
+
+  function pageMemory() {
+    return `<div class="pg-inner">
+      <div class="pg-head">
+        <div class="pg-head-main">
+          <h1 class="pg-title">记忆库</h1>
+          <div class="pg-sub"><span>共 8,298 条</span><span class="sep"></span><span>已精炼 5,050</span><span class="sep"></span><span>冲突 3</span></div>
+        </div>
+        <div class="pg-actions">
+          <button class="sh-btn" type="button" data-toast="已刷新记忆库">${icon('refresh')}刷新</button>
+          <button class="sh-btn primary" type="button" data-open-page="write">${icon('plus')}写入记忆</button>
+        </div>
+      </div>
+      <section class="card">
+        <div class="pg-toolbar">
+          <label class="pg-search">${icon('search')}<input id="memory-search" type="search" placeholder="搜索记忆" autocomplete="off"></label>
+          <div class="pg-chips" id="memory-chips">
+            <button class="chip on" type="button" data-layer-filter="all">全部</button>
+            <button class="chip" type="button" data-layer-filter="L1">L1</button>
+            <button class="chip" type="button" data-layer-filter="L2">L2</button>
+            <button class="chip" type="button" data-layer-filter="L3">L3</button>
+            <button class="chip" type="button" data-layer-filter="conflict">冲突 3</button>
+          </div>
+          <span class="right"><button class="sh-btn xs" type="button" data-toast="筛选条件已打开">${icon('sliders')}筛选</button></span>
+        </div>
+        <div class="tbl-wrap"><table class="tbl" aria-label="记忆库列表">
+          <colgroup><col style="width:40%"><col style="width:9%"><col style="width:11%"><col style="width:15%"><col style="width:13%"><col style="width:12%"></colgroup>
+          <thead><tr><th>记忆</th><th>层级</th><th class="hide-sm">类别</th><th class="hide-md">来源</th><th class="hide-md">更新</th><th>状态</th></tr></thead>
+          <tbody id="memory-rows">${MEMORIES.map(memoryRow).join('')}</tbody>
+        </table></div>
+        <div class="card-ft"><span>共 8,298 条</span><span>已精炼 5,050</span><span class="right">按更新时间排序</span></div>
+      </section>
+
+      <div class="pg-grid mem-bottom">
+        <section class="card">
+          <div class="card-hd"><h2>分层分布</h2><span class="tag">8,298 条</span><span class="right"><button class="sh-btn xs" type="button" data-open-page="layered">层级管理 ${icon('arrow-right')}</button></span></div>
+          <div class="card-pad">
+            <div class="layer-bar" aria-hidden="true">
+              <i style="width:74.5%;background:#22d3ee"></i><i style="width:10.8%;background:#38bdf8"></i><i style="width:4.5%;background:#818cf8"></i><i style="width:.8%;background:#c084fc"></i><i style="width:.6%;background:#f472b6"></i><i style="width:8.8%;background:#fbbf24"></i>
+            </div>
+            <div class="layer-legend">
+              <span class="layer-chip"><i class="d" style="background:#22d3ee"></i>L1 <b>6,183</b></span>
+              <span class="layer-chip"><i class="d" style="background:#38bdf8"></i>L2 <b>898</b></span>
+              <span class="layer-chip"><i class="d" style="background:#818cf8"></i>L3 <b>373</b></span>
+              <span class="layer-chip"><i class="d" style="background:#c084fc"></i>L4 <b>70</b></span>
+              <span class="layer-chip"><i class="d" style="background:#f472b6"></i>L5 <b>50</b></span>
+              <span class="layer-chip"><i class="d" style="background:#fbbf24"></i>L6 <b>724</b></span>
+            </div>
+          </div>
+        </section>
+        <section class="card">
+          <div class="card-hd"><h2>最近写入</h2><span class="right"><button class="sh-btn xs" type="button" data-open-page="write">写入 ${icon('plus')}</button></span></div>
+          <div class="card-bd">
+            <div class="status-row"><span class="sh-dot"></span><span class="nm">MCP 客户端令牌刷新失败</span><b>18 分钟前</b></div>
+            <div class="status-row"><span class="sh-dot"></span><span class="nm">同步游标推进规则</span><b>1 小时前</b></div>
+            <div class="status-row"><span class="sh-dot"></span><span class="nm">首页信息架构与导航分组</span><b>2 分钟前</b></div>
+          </div>
+        </section>
+      </div>
+      <div class="pg-foot"><span>第 1 / 1,383 页</span><span class="right">最近更新 2 分钟前</span></div>
+    </div>`;
+  }
+
+  function pageMcp() {
+    const clients = [
+      { name: 'Claude Code', sub: 'stdio · claude mcp', status: '已接入', cls: 'ok', meta: '配置已写入 · 2 分钟前', action: '配置' },
+      { name: 'Qoder', sub: 'HTTP · 8204/mcp', status: '已接入', cls: 'ok', meta: '最近探测 14:36', action: '配置' },
+      { name: 'WorkBuddy', sub: 'HTTP · 8204/mcp', status: '已接入', cls: 'ok', meta: '最近探测 14:30', action: '配置' },
+      { name: 'Codex', sub: 'stdio · config.toml', status: '缺令牌', cls: 'warn', meta: '401 · 需要重新写入', action: '修复' },
+      { name: 'Cursor', sub: 'stdio · mcp.json', status: '未配置', cls: '', meta: '未发现配置文件', action: '接入' },
+    ];
+    return `<div class="pg-inner">
+      <div class="pg-head">
+        <div class="pg-head-main">
+          <h1 class="pg-title">MCP 接入</h1>
+          <div class="pg-sub"><span>3 / 5 客户端已连接</span><span class="sep"></span><span>本机服务运行中</span></div>
+        </div>
+        <div class="pg-actions"><button class="sh-btn" type="button" data-toast="正在重新扫描客户端">${icon('refresh')}重新扫描</button></div>
+      </div>
+      <section class="card mcp-server">
+        <span class="sh-mark" style="width:28px;height:28px;padding:5px" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <div><b style="font-size:12.5px">MCP 服务端</b><div class="meta"><span class="mono">127.0.0.1:8204/mcp</span><span>16 个工具</span><span class="tag ok">运行中</span></div></div>
+        <div class="right"><button class="sh-btn xs" type="button" data-toast="已复制服务地址">${icon('copy')}复制地址</button></div>
+      </section>
+      <div class="mcp-grid">
+        ${clients.map((c) => `<section class="card mcp-card">
+          <div class="mcp-head">
+            <span class="mcp-logo">${icon(c.name === 'Cursor' ? 'globe' : c.name === 'Codex' ? 'cpu' : 'puzzle')}</span>
+            <div class="mcp-name"><b>${c.name}</b><span class="mono">${c.sub}</span></div>
+            <span class="tag ${c.cls}">${c.status}</span>
+          </div>
+          <div class="mcp-meta"><span>${c.meta}</span><button class="sh-btn xs" type="button" data-toast="${c.action} ${c.name}（设计稿）">${c.action}</button></div>
+        </section>`).join('')}
+      </div>
+      <div class="pg-foot"><span>最近扫描 14:38</span><span class="right">5 个客户端</span></div>
+    </div>`;
+  }
+
+  function pageGeneric(key) {
+    const p = pageOf(key);
+    return `<div class="pg-inner">
+      <div class="pg-head"><div class="pg-head-main"><h1 class="pg-title">${p.label}</h1><div class="pg-sub"><span>${areaOf(p.area).label}</span><span class="sep"></span><span>正文沿用现有页面</span></div></div></div>
+      <section class="card"><div class="pg-empty">${icon(p.icon)}<b>${p.label}</b><span>壳层已接入，正文沿用现有页面。</span><button class="sh-btn xs" type="button" data-open-page="home">返回首页</button></div></section>
+      <div class="pg-foot"><span>${p.label}</span><span class="right">${areaOf(p.area).label}</span></div>
+    </div>`;
+  }
+
+  function renderPage() {
+    const p = pageOf(state.active);
+    let html;
+    if (p.kind === 'home') html = pageHome();
+    else if (p.kind === 'memory') html = pageMemory();
+    else if (p.kind === 'mcp') html = pageMcp();
+    else html = pageGeneric(state.active);
+    $('#page-content').innerHTML = html;
+    bindMemoryPage();
+  }
+
+  function bindMemoryPage() {
+    const search = $('#memory-search');
+    if (!search) return;
+    const chips = $$('#memory-chips .chip');
+    let layer = 'all';
+    const apply = () => {
+      const q = search.value.trim();
+      $$('#memory-rows tr').forEach((tr) => {
+        const m = MEMORIES.find((x) => x.id === tr.dataset.memoryId);
+        if (!m) return;
+        const hitQ = !q || `${m.title}${m.excerpt}${m.category}${m.source}`.includes(q);
+        const hitL = layer === 'all' || (layer === 'conflict' ? m.status === '待裁决' : m.layer === layer);
+        tr.style.display = hitQ && hitL ? '' : 'none';
+      });
+    };
+    search.addEventListener('input', apply);
+    chips.forEach((chip) => chip.addEventListener('click', () => {
+      chips.forEach((c) => c.classList.remove('on'));
+      chip.classList.add('on');
+      layer = chip.dataset.layerFilter || 'all';
+      apply();
+    }));
+  }
+
+  function renderInspector() {
+    const host = $('#inspector');
+    host.hidden = !state.inspOpen;
+    $('#insp-toggle').setAttribute('aria-pressed', state.inspOpen ? 'true' : 'false');
+    const count = $('#insp-count');
+    count.hidden = !state.selected;
+    if (!state.inspOpen) return;
+
+    const m = selectedMemory();
+    if (!m) {
+      host.innerHTML = `
+        <div class="sh-insp-head"><h2>详情</h2><span class="count">未选择</span><button class="sh-icon-btn" type="button" data-close-insp title="关闭详情" aria-label="关闭详情">${icon('x')}</button></div>
+        <div class="sh-insp-body"><div class="sh-insp-empty">${icon('sidebar')}<b>选择一条记录</b><span>点击记忆库列表行查看账本字段</span></div></div>`;
+      return;
+    }
+
+    const layerCls = m.layer === 'L1' ? 'info' : m.layer === 'L2' ? 'soft' : '';
+    host.innerHTML = `
+      <div class="sh-insp-head"><h2>详情</h2><span class="count">1 条</span><button class="sh-icon-btn" type="button" data-close-insp title="关闭详情" aria-label="关闭详情">${icon('x')}</button></div>
+      <div class="sh-insp-body">
+        <div class="sh-insp-title">${m.title}</div>
+        <div class="sh-insp-meta"><span class="tag ${layerCls}">${m.layer}</span><span class="tag">${m.category}</span></div>
+
+        <section class="sh-insp-sec">
+          <h3>账本字段</h3>
+          <dl style="margin:0">
+            <div class="kv"><dt>来源</dt><dd>${m.source}</dd></div>
+            <div class="kv"><dt>更新</dt><dd>${m.updated}</dd></div>
+            <div class="kv"><dt>状态</dt><dd>${m.status}</dd></div>
+            <div class="kv"><dt>记忆 ID</dt><dd class="mono" title="${m.id}">${m.id}</dd></div>
+            <div class="kv"><dt>请求</dt><dd class="mono" title="${m.request}">${m.request}</dd></div>
+          </dl>
+        </section>
+
+        <section class="sh-insp-sec">
+          <h3>摘要</h3>
+          <div class="sh-summary">${m.summary}</div>
+        </section>
+
+        <section class="sh-insp-sec">
+          <h3>最近审计</h3>
+          <div class="sh-audit-line"><span class="sh-dot"></span><b>更新记忆</b><span>14:36</span><span class="mono">${m.request}</span></div>
+          <div class="sh-audit-line"><span class="sh-dot none"></span><b>写入分类</b><span>14:36</span><span class="mono">L1</span></div>
+          <button class="sh-btn xs" style="margin-top:8px" type="button" data-open-page="audit">${icon('book')}查看审计</button>
+        </section>
+      </div>
+      <div class="sh-insp-foot">
+        <button class="sh-btn" type="button" data-copy-id="${m.id}">${icon('copy')}复制 ID</button>
+        <button class="sh-btn" type="button" data-close-insp>关闭</button>
+      </div>`;
+  }
+
+  function renderDock() {
+    const dock = $('#dock');
+    dock.classList.toggle('collapsed', !state.dockOpen);
+    $$('#dock .sh-dock-tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.dock === state.dockTab));
+    $('#dock-toggle').innerHTML = icon(state.dockOpen ? 'chev-down' : 'chev-right');
+    $('#dock-toggle').title = state.dockOpen ? '收起运行面板' : '展开运行面板';
+    if (!state.dockOpen) { $('#dock-body').innerHTML = ''; return; }
+
+    if (state.dockTab === 'run') {
+      const rows = [
+        ['14:38', 'warn', '提醒', '同步回传延迟 12 分钟', 'sync', '查看'],
+        ['14:22', 'ok', '正常', '召回 8 条 · 命中率 92%', 'audit', '审计'],
+        ['14:10', 'ok', '正常', '写入 1 条 · L1', 'write', '查看'],
+        ['13:58', 'warn', '提醒', 'L0 写锁已锁定', 'security', '处理'],
+        ['13:41', 'ok', '正常', '定时精炼完成 · 42 条', 'growth', '查看'],
+      ];
+      $('#dock-body').innerHTML = rows.map((r) => `<div class="sh-log-row">
+        <span class="t">${r[0]}</span><span class="lv ${r[1]}">${r[2]}</span><span class="msg">${r[3]}</span>
+        <button class="go" type="button" data-open-page="${r[4]}">${r[5]}</button>
+      </div>`).join('');
+    } else if (state.dockTab === 'issues') {
+      const rows = [
+        ['14:38', 'err', '异常', 'Codex 连续失败 5 次', 'models', '模型配置'],
+        ['14:22', 'warn', '提醒', '同步待回传 12 条', 'sync', '同步中枢'],
+        ['13:58', 'warn', '提醒', '3 条冲突待裁决', 'dispute', '冲突裁决'],
+      ];
+      $('#dock-body').innerHTML = rows.map((r) => `<div class="sh-log-row">
+        <span class="t">${r[0]}</span><span class="lv ${r[1]}">${r[2]}</span><span class="msg">${r[3]}</span>
+        <button class="go" type="button" data-open-page="${r[4]}">${r[5]}</button>
+      </div>`).join('') + `<div class="sh-dock-foot"><span>1 异常 · 2 提醒</span><button class="go right" type="button" data-open-page="monitor">打开监控 ${icon('arrow-right')}</button></div>`;
+    } else {
+      const rows = [
+        ['待重放写入', '1 条 · 等待 L0 写锁', 'write', '查看'],
+        ['同步回传', '12 条 · 最近 14:38', 'sync', '处理'],
+        ['定时精炼', '下次 15:00 · 上次 42 条', 'growth', '查看'],
+      ];
+      $('#dock-body').innerHTML = rows.map((r) => `<div class="sh-log-row sh-task-row" style="grid-template-columns:minmax(0,1fr) auto">
+        <span class="msg"><b>${r[0]}</b> · ${r[1]}</span>
+        <button class="go" type="button" data-open-page="${r[2]}">${r[3]}</button>
+      </div>`).join('');
+    }
+  }
+
+  function renderStatus() {
+    const chip = $('#sys-chip');
+    chip.classList.toggle('offline', state.offline);
+    chip.innerHTML = `<span class="sh-dot ${state.offline ? 'warn' : ''}"></span><span class="txt">${state.offline ? '离线' : '已同步'}</span><span class="time">${state.offline ? '12 条待回传' : '2 分钟前'}</span>`;
+    $('#sb-count').textContent = '8,298 条';
+    $('#sb-l0').textContent = '已锁定';
+    $('#sb-msg').textContent = state.offline ? '12 条待回传' : (selectedMemory() ? '已选择 1 条' : '就绪');
+    $$('.sh-status .sh-dot').forEach((d) => {
+      d.classList.toggle('warn', state.offline);
+      d.classList.remove('err');
+    });
+  }
+
+  function renderStatusPop() {
+    const rows = [
+      { icon: 'activity', nm: '本机服务', vl: '正常', cls: 'ok', go: 'monitor' },
+      { icon: 'sync', nm: '同步', vl: state.offline ? '离线 · 12 条待回传' : '2 分钟前', cls: state.offline ? 'warn' : 'ok', go: 'sync' },
+      { icon: 'lock', nm: 'L0 写锁', vl: '已锁定', cls: 'warn', go: 'security' },
+      { icon: 'connect', nm: 'MCP', vl: '3 / 5 已连接', cls: 'ok', go: 'mcp' },
+      { icon: 'cpu', nm: '模型', vl: 'DeepSeek · 可用', cls: 'ok', go: 'models' },
+    ];
+    $('#status-pop').innerHTML = `
+      <div class="sh-pop-head"><b>系统状态</b><span class="right">刚刚检查 <button class="sh-icon-btn" style="width:22px;height:22px" type="button" id="status-refresh" title="刷新">${icon('refresh')}</button></span></div>
+      ${rows.map((r) => `<button class="sh-status-row" type="button" data-open-page="${r.go}">
+        ${icon(r.icon)}<span class="nm">${r.nm}</span><span class="vl ${r.cls}">${r.vl}</span>${icon('chev-right')}
+      </button>`).join('')}
+      <div class="sh-pop-foot"><span>本机优先</span><button class="sh-btn xs" type="button" data-open-page="monitor">查看监控</button></div>`;
+  }
+
+  function renderAll() {
+    applyTheme();
+    $('#app').classList.toggle('nav-drawer', state.mobileNav);
+    renderRail();
+    renderSection();
+    renderTabs();
+    renderPage();
+    renderInspector();
+    renderDock();
+    renderStatus();
+  }
+
+  function closePops() {
+    state.popover = null;
+    $('#status-pop').hidden = true;
+    $('#theme-pop').hidden = true;
+    $('#account-pop').hidden = true;
+    $('#pop-mask').hidden = true;
+  }
+
+  function openPop(name) {
+    closePops();
+    state.popover = name;
+    if (name === 'status') renderStatusPop();
+    const el = $('#' + name + '-pop');
+    if (el) el.hidden = false;
+    $('#pop-mask').hidden = false;
+  }
+
+  function toast(msg) {
+    const el = $('#toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => el.classList.remove('show'), 1800);
+  }
+
+  async function copyText(text, okMsg) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(okMsg);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); toast(okMsg); } catch { toast('复制失败'); }
+      ta.remove();
+    }
+  }
+
+  function openPage(key) {
+    if (!PAGES[key]) return;
+    if (!state.tabs.includes(key)) state.tabs.push(key);
+    state.active = key;
+    state.area = PAGES[key].area;
+    state.mobileNav = false;
+    $('#app').classList.remove('nav-drawer');
+    closePops();
+    renderAll();
+    $('#page-scroll').scrollTop = 0;
+  }
+
+  function selectArea(id) {
+    state.area = id;
+    if (window.innerWidth <= 1024) {
+      state.mobileNav = true;
+      state.sectionOpen = true;
+      $('#section').hidden = false;
+      $('#app').classList.add('nav-drawer');
+      renderRail();
+      renderSection();
+      return;
+    }
+    const first = areaOf(id).pages[0];
+    openPage(first);
+  }
+
+  function closeTab(key) {
+    if (state.tabs.length <= 1) return;
+    const idx = state.tabs.indexOf(key);
+    if (idx < 0) return;
+    state.tabs.splice(idx, 1);
+    if (state.active === key) {
+      state.active = state.tabs[Math.max(0, idx - 1)];
+      state.area = pageOf(state.active).area;
+    }
+    renderAll();
+  }
+
+  function toggleNav() {
+    if (window.innerWidth <= 1024) {
+      state.mobileNav = !state.mobileNav;
+      state.sectionOpen = true;
+      $('#section').hidden = false;
+      $('#app').classList.toggle('nav-drawer', state.mobileNav);
+      return;
+    }
+    state.sectionOpen = !state.sectionOpen;
+    $('#section').hidden = !state.sectionOpen;
+  }
+
+  function toggleDock() {
+    state.dockOpen = !state.dockOpen;
+    renderDock();
+  }
+
+  function openPalette(query = '') {
+    closePops();
+    state.paletteOpen = true;
+    state.paletteQuery = query;
+    $('#palette-mask').hidden = false;
+    $('#palette-input').value = query;
+    paletteIndex = 0;
+    renderPalette();
+    $('#palette-input').focus();
+  }
+
+  function closePalette() {
+    state.paletteOpen = false;
+    $('#palette-mask').hidden = true;
+  }
+
+  function renderPalette() {
+    const q = state.paletteQuery.trim().toLowerCase();
+    const pages = Object.entries(PAGES)
+      .filter(([, p]) => !q || `${p.label} ${areaOf(p.area).label}`.toLowerCase().includes(q))
+      .sort((a, b) => {
+        if (!q) return 0;
+        const as = a[1].label.toLowerCase().startsWith(q) ? 0 : 1;
+        const bs = b[1].label.toLowerCase().startsWith(q) ? 0 : 1;
+        if (as !== bs) return as - bs;
+        return (a[1].area === state.area ? 0 : 1) - (b[1].area === state.area ? 0 : 1);
+      })
+      .slice(0, q ? 20 : 9);
+    const actions = [
+      { label: '写入记忆', icon: 'plus', run: () => openPage('write') },
+      { label: '展开 / 收起导航', icon: 'panel-left', run: toggleNav },
+      { label: '展开 / 收起运行面板', icon: 'activity', run: toggleDock },
+      { label: '切换主题', icon: 'sun', run: () => setTheme(state.themeMode === 'dark' ? 'light' : 'dark') },
+    ].filter((a) => !q || a.label.toLowerCase().includes(q));
+
+    paletteItems = [
+      ...pages.map(([key, p]) => ({ label: p.label, icon: p.icon, area: areaOf(p.area).label, run: () => openPage(key) })),
+      ...actions,
+    ];
+
+    let html = '';
+    if (pages.length) {
+      html += '<div class="sh-pal-group">页面</div>';
+      pages.forEach(([key, p], i) => {
+        html += `<button class="sh-pal-row" type="button" data-palette-i="${i}">${icon(p.icon)}<span class="lab">${p.label}</span><span class="area">${areaOf(p.area).label}</span></button>`;
+      });
+    }
+    if (actions.length) {
+      html += '<div class="sh-pal-group">操作</div>';
+      actions.forEach((a, j) => {
+        const i = pages.length + j;
+        html += `<button class="sh-pal-row" type="button" data-palette-i="${i}">${icon(a.icon)}<span class="lab">${a.label}</span></button>`;
+      });
+    }
+    if (!html) html = '<div class="sh-pal-empty">没有匹配的页面或命令</div>';
+    $('#palette-list').innerHTML = html;
+    const first = $('.sh-pal-row[data-palette-i="0"]');
+    if (first) first.classList.add('on');
+    if (paletteIndex > 0) {
+      const row = $(`.sh-pal-row[data-palette-i="${paletteIndex}"]`);
+      if (row) { row.classList.add('on'); row.scrollIntoView({ block: 'nearest' }); }
+    }
+  }
+
+  function movePalette(delta) {
+    if (!paletteItems.length) return;
+    paletteIndex = (paletteIndex + delta + paletteItems.length) % paletteItems.length;
+    $$('.sh-pal-row').forEach((r) => r.classList.toggle('on', Number(r.dataset.paletteI) === paletteIndex));
+    const row = $(`.sh-pal-row[data-palette-i="${paletteIndex}"]`);
+    if (row) row.scrollIntoView({ block: 'nearest' });
+  }
+
+  function runPalette(i) {
+    const item = paletteItems[i];
+    if (!item) return;
+    closePalette();
+    item.run();
+  }
+
+  function setTheme(mode) {
+    state.themeMode = mode;
+    applyTheme();
+    closePops();
+    toast(mode === 'system' ? '主题：跟随系统' : mode === 'dark' ? '主题：深色' : '主题：浅色');
+  }
+
+  function openLogin() {
+    closePops();
+    closePalette();
+    state.loginOpen = true;
+    $('#login-mask').hidden = false;
+    $('#login-user').focus();
+  }
+
+  function closeLogin() {
+    state.loginOpen = false;
+    $('#login-mask').hidden = true;
+  }
+
+  function onDocClick(e) {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
+
+    const areaBtn = target.closest('[data-area]');
+    if (areaBtn) { selectArea(areaBtn.dataset.area); return; }
+
+    const openBtn = target.closest('[data-open-page]');
+    if (openBtn) { openPage(openBtn.dataset.openPage); return; }
+
+    const tab = target.closest('[data-tab]');
+    if (tab) {
+      const close = target.closest('[data-close-tab]');
+      if (close) { closeTab(close.dataset.closeTab); return; }
+      openPage(tab.dataset.tab);
+      return;
+    }
+
+    const closeTabBtn = target.closest('[data-close-tab]');
+    if (closeTabBtn) { closeTab(closeTabBtn.dataset.closeTab); return; }
+
+    const memoryRow = target.closest('[data-memory-id]');
+    if (memoryRow) {
+      state.selected = memoryRow.dataset.memoryId;
+      state.inspOpen = true;
+      $$('[data-memory-id]').forEach((tr) => tr.classList.toggle('sel', tr.dataset.memoryId === state.selected));
+      renderInspector();
+      renderStatus();
+      return;
+    }
+
+    if (target.closest('[data-copy-id]')) {
+      const id = target.closest('[data-copy-id]').dataset.copyId;
+      copyText(id, '已复制记忆 ID');
+      return;
+    }
+
+    if (target.closest('[data-close-insp]')) {
+      state.inspOpen = false;
+      renderInspector();
+      return;
+    }
+
+    if (target.closest('[data-new-memory]')) { openPage('write'); return; }
+    if (target.closest('[data-toggle-nav]')) { toggleNav(); return; }
+    if (target.closest('[data-toast]')) { toast(target.closest('[data-toast]').dataset.toast); return; }
+
+    const dockTab = target.closest('[data-dock]');
+    if (dockTab) {
+      state.dockTab = dockTab.dataset.dock;
+      state.dockOpen = true;
+      renderDock();
+      return;
+    }
+
+    const themeChoice = target.closest('[data-theme-choice]');
+    if (themeChoice) { setTheme(themeChoice.dataset.themeChoice); return; }
+
+    const paletteRow = target.closest('[data-palette-i]');
+    if (paletteRow) { runPalette(Number(paletteRow.dataset.paletteI)); return; }
+
+    if (target.closest('#status-refresh')) { renderStatusPop(); toast('状态已刷新'); return; }
+  }
+
+  function init() {
+    applyDemo();
+    if (state.paletteOpen) {
+      $('#palette-mask').hidden = false;
+      $('#palette-input').value = state.paletteQuery;
+      renderPalette();
+    }
+    if (state.popover === 'status') {
+      renderStatusPop();
+      $('#status-pop').hidden = false;
+      $('#pop-mask').hidden = false;
+    }
+    if (state.loginOpen) {
+      $('#login-mask').hidden = false;
+    }
+    renderAll();
+
+    document.addEventListener('click', onDocClick);
+
+    $('#open-palette').addEventListener('click', () => openPalette(''));
+    $('#all-pages').addEventListener('click', () => openPalette(''));
+    $('#menu-btn').addEventListener('click', toggleNav);
+    $('#collapse-nav').addEventListener('click', toggleNav);
+    $('#nav-mask').addEventListener('click', () => {
+      state.mobileNav = false;
+      $('#app').classList.remove('nav-drawer');
+    });
+
+    $('#sys-chip').addEventListener('click', () => openPop('status'));
+    $('#theme-btn').addEventListener('click', () => openPop('theme'));
+    $('#avatar-btn').addEventListener('click', () => openPop('account'));
+    $('#pop-mask').addEventListener('click', closePops);
+    $('#logout-btn').addEventListener('click', openLogin);
+
+    $('#insp-toggle').addEventListener('click', () => {
+      state.inspOpen = !state.inspOpen;
+      renderInspector();
+    });
+    $('#refresh-btn').addEventListener('click', () => toast('已刷新当前页'));
+    $('#more-btn').addEventListener('click', () => toast('布局菜单：导航 / 运行面板 / 主题'));
+
+    $('#dock-toggle').addEventListener('click', toggleDock);
+    $('#dock-refresh').addEventListener('click', () => toast('已刷新运行记录'));
+
+    $('#palette-mask').addEventListener('click', (e) => { if (e.target === $('#palette-mask')) closePalette(); });
+    $('#palette-input').addEventListener('input', (e) => {
+      state.paletteQuery = e.target.value;
+      paletteIndex = 0;
+      renderPalette();
+    });
+    $('#palette-input').addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); movePalette(1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); movePalette(-1); }
+      else if (e.key === 'Enter') { e.preventDefault(); runPalette(paletteIndex); }
+      else if (e.key === 'Escape') { e.preventDefault(); closePalette(); }
+    });
+
+    $('#login-close').addEventListener('click', closeLogin);
+    $('#login-cancel').addEventListener('click', closeLogin);
+    $('#login-mask').addEventListener('click', (e) => { if (e.target === $('#login-mask')) closeLogin(); });
+    $('#login-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      toast('登录请求由本机后端处理（设计稿不提交）');
+    });
+
+    document.addEventListener('keydown', (e) => {
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (ctrl && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(''); }
+      else if (ctrl && e.key.toLowerCase() === 'b') { e.preventDefault(); toggleNav(); }
+      else if (ctrl && e.key === '`') { e.preventDefault(); toggleDock(); }
+      else if (e.key === 'Escape') {
+        if (state.paletteOpen) closePalette();
+        else if (state.loginOpen) closeLogin();
+        else if (state.popover) closePops();
+        else if (state.mobileNav) { state.mobileNav = false; $('#app').classList.remove('nav-drawer'); }
+      } else if (ctrl && /^[1-4]$/.test(e.key)) {
+        e.preventDefault();
+        selectArea(AREAS[Number(e.key) - 1].id);
+      }
+    });
+
+    let wide = window.innerWidth > 1024;
+    window.addEventListener('resize', () => {
+      const nowWide = window.innerWidth > 1024;
+      if (nowWide !== wide) {
+        wide = nowWide;
+        state.mobileNav = false;
+        $('#app').classList.remove('nav-drawer');
+        $('#section').hidden = nowWide ? !state.sectionOpen : false;
+      }
+    });
+  }
+
+  init();
+})();
+
+</script>
+</body>
+</html>

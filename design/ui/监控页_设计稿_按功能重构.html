@@ -1,0 +1,987 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>监控告警 · 按功能重构设计稿</title>
+<style>
+:root{
+  --bg:#f7f9fb;--panel:#fff;--panel2:#edf1f5;--line:#dce3ea;--txt:#0e1926;--muted:#4d5e72;--dim:#5f7085;
+  --accent:#0e7490;--accent-soft:rgba(14,116,144,.09);--accent-line:rgba(14,116,144,.32);
+  --ok:#15803d;--ok-soft:rgba(21,128,61,.09);--warn:#b45309;--warn-soft:rgba(180,83,9,.10);
+  --err:#b42318;--err-soft:rgba(180,35,24,.09);--violet:#6b5b95;--violet-soft:rgba(107,91,149,.10);
+  --mono:ui-monospace,"Cascadia Mono","JetBrains Mono",Consolas,monospace;
+  --sans:"Segoe UI Variable Text","Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;overflow:hidden}
+body{margin:0;background:var(--bg);color:var(--txt);font:12.5px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent-line);outline-offset:1px}
+.app{height:100%;display:flex;flex-direction:column;background:var(--bg)}
+
+/* shell */
+.titlebar{height:36px;flex:none;display:flex;align-items:center;gap:9px;padding:0 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+.logo{width:21px;height:21px;border-radius:5px;background:var(--accent);color:#fff;display:grid;place-items:center;font:700 10px/1 var(--mono)}
+.appname{font-size:12.5px;font-weight:650}
+.stratum{font-size:10px;color:var(--dim);border:1px solid var(--line);border-radius:9px;padding:0 6px;line-height:16px}
+.cmd-entry{margin-left:26px;width:250px;height:23px;display:flex;align-items:center;gap:6px;padding:0 8px;border:1px solid var(--line);border-radius:5px;background:var(--panel2);color:var(--dim);font-size:11px}
+.cmd-entry kbd{margin-left:auto;font:10px var(--mono);border:1px solid var(--line);border-radius:3px;padding:0 4px;background:var(--panel);color:var(--muted)}
+.tb-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.theme-pick{display:flex;border:1px solid var(--line);border-radius:5px;overflow:hidden}
+.theme-pick span{width:25px;height:21px;display:grid;place-items:center;font-size:10px;color:var(--muted)}
+.theme-pick span.on{background:var(--accent-soft);color:var(--accent)}
+.avatar{width:22px;height:22px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;font:700 10px var(--sans)}
+.role{font-size:11px;color:var(--muted)}
+.cmdbar{height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px;background:var(--panel2);border-bottom:1px solid var(--line)}
+.cb-icon{width:20px;height:20px;display:grid;place-items:center;border-radius:4px;color:var(--muted);font-size:12px}
+.crumb{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}
+.crumb b{color:var(--txt);font-weight:600}
+.cb-right{margin-left:auto;display:flex;align-items:center;gap:6px}
+.cb-btn{height:22px;padding:0 8px;border:1px solid transparent;border-radius:4px;background:transparent;color:var(--muted);font-size:11px}
+.cb-btn:hover{background:#e2e8f0;color:var(--txt)}
+.body{flex:1;display:flex;min-height:0}
+.nav{width:206px;flex:none;background:var(--panel2);border-right:1px solid var(--line);padding:10px 8px 12px;overflow:hidden}
+.nav-head{height:30px;display:flex;align-items:center;gap:6px;padding:0 7px 8px;color:var(--txt);font-size:11px;font-weight:600}
+.nav-head .dot{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.nav-head .tools{margin-left:auto;color:var(--dim);font-size:12px}
+.grp{margin:9px 8px 4px;color:var(--dim);font-size:9.5px;letter-spacing:.08em;font-weight:600}
+.item{height:25px;display:flex;align-items:center;gap:7px;padding:0 8px;border-left:2px solid transparent;border-radius:0 4px 4px 0;color:var(--muted);font-size:11.5px;white-space:nowrap;text-decoration:none}
+.item .ic{width:15px;text-align:center;font-size:12px;flex:none}
+.item:hover{background:#e2e8f0;color:var(--txt)}
+.item.active{background:var(--panel);border-left-color:var(--accent);color:var(--txt);font-weight:600}
+.item .count{margin-left:auto;font:9.5px var(--mono);color:var(--dim)}
+.item .count.bad{color:var(--err)}
+.stage{flex:1;min-width:0;overflow:auto;background:var(--bg)}
+
+/* page */
+.page{max-width:1180px;margin:0 auto;padding:18px 18px 30px}
+.page-head{display:flex;align-items:flex-start;gap:18px;padding:2px 0 12px;flex-wrap:wrap}
+.page-head h1{margin:0;font-size:19px;line-height:1.35;font-weight:700;letter-spacing:-.01em}
+.page-sub{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:5px;color:var(--muted);font-size:11px;min-height:18px}
+.page-sub .sep{width:1px;height:10px;background:#cbd5e1;margin:0 2px}
+.page-sub b{color:var(--txt);font-weight:600}
+.page-sub .live{width:5px;height:5px;border-radius:50%;background:var(--ok);flex:none}
+.page-sub .live.wait{background:var(--warn)}
+.page-sub .live.bad{background:var(--err)}
+.ph-actions{margin-left:auto;display:flex;align-items:center;gap:7px;padding-top:2px;flex:none}
+.btn{height:30px;padding:0 12px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--txt);font-size:12px;white-space:nowrap;transition:.12s}
+.btn:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.btn.primary:hover:not(:disabled){background:#0b637b;border-color:#0b637b;color:#fff}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
+.btn.ghost:hover:not(:disabled){background:var(--panel2);color:var(--txt)}
+.btn.on{border-color:var(--accent);background:var(--accent-soft);color:var(--accent);font-weight:600}
+.btn.sm{height:27px;padding:0 10px;font-size:11.5px;border-radius:6px}
+.btn.xs{height:24px;padding:0 8px;font-size:10.5px;border-radius:5px}
+.btn:disabled{opacity:.46;cursor:not-allowed}
+.iconbtn{width:28px;height:28px;display:grid;place-items:center;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--dim);font-size:15px;line-height:1}
+.iconbtn:hover{background:var(--panel2);color:var(--txt)}
+.badge{display:inline-flex;align-items:center;gap:4px;height:18px;padding:0 6px;border-radius:4px;font-size:10px;white-space:nowrap;background:var(--panel2);border:1px solid var(--line);color:var(--muted)}
+.badge.ok{background:var(--ok-soft);border-color:rgba(21,128,61,.2);color:var(--ok)}
+.badge.warn{background:var(--warn-soft);border-color:rgba(180,83,9,.2);color:var(--warn)}
+.badge.bad{background:var(--err-soft);border-color:rgba(180,35,24,.2);color:var(--err)}
+.badge.info{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent)}
+.badge.violet{background:var(--violet-soft);border-color:rgba(107,91,149,.2);color:var(--violet)}
+.badge.plain{background:transparent;border-color:transparent;color:var(--dim);padding:0}
+.badge .dot{width:5px;height:5px;border-radius:50%;background:currentColor}
+.mini{font-size:10px;color:var(--dim)}
+.note{font-size:10.5px;line-height:1.6;color:var(--dim)}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.sep{width:1px;height:10px;background:#cbd5e1}
+.mt8{margin-top:8px}.mt10{margin-top:10px}.mt14{margin-top:14px}
+
+/* tabs */
+.tabs{display:flex;align-items:stretch;gap:2px;border-bottom:1px solid var(--line);margin-bottom:14px;overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{position:relative;height:38px;padding:0 13px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:transparent;color:var(--muted);font-size:12.5px;white-space:nowrap}
+.tab:hover{color:var(--txt)}
+.tab.active{color:var(--txt);border-bottom-color:var(--accent);font-weight:600}
+.tab .num{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;margin-left:5px;padding:0 5px;font:10px/1 var(--mono);color:var(--dim);background:var(--panel2);border-radius:8px;vertical-align:1px}
+.tab.active .num{color:var(--accent);background:var(--accent-soft)}
+.tab:disabled{opacity:.45;cursor:not-allowed}
+
+/* cards */
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden;min-width:0}
+.card-hd{min-height:36px;display:flex;align-items:center;gap:8px;padding:7px 12px;border-bottom:1px solid var(--line);background:#fbfcfd;flex-wrap:wrap}
+.card-hd h2,.card-hd h3{margin:0;font-size:12px;font-weight:650;line-height:1.4}
+.card-hd .right{margin-left:auto;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.card-bd{padding:12px}
+.card-bd.tight{padding:8px}
+.card-ft{border-top:1px solid #eef2f6;background:#fbfcfd;padding:7px 12px;font-size:10px;color:var(--dim);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.card-ft .right{margin-left:auto}
+.card + .card{margin-top:10px}
+.split{display:grid;grid-template-columns:minmax(0,1fr) 326px;gap:12px;align-items:start}
+.split.wide-rail{grid-template-columns:minmax(0,1fr) 348px}
+.grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:start}
+.grid-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-items:start}
+.stack{display:flex;flex-direction:column;gap:10px;min-width:0}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.row.nowrap{flex-wrap:nowrap}
+.row .right{margin-left:auto}
+.divider{height:1px;background:#eef2f6;margin:10px 0}
+
+/* controls */
+.field{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:10.5px;color:var(--muted)}
+.field > span,.field > label{font-size:10.5px;color:var(--muted)}
+.input,.select,.textarea{width:100%;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--txt);font-size:12px;padding:0 9px;height:31px;min-width:0;transition:.12s}
+.textarea{height:auto;padding:9px;line-height:1.65;resize:vertical}
+.input:focus,.select:focus,.textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.input[readonly]{background:var(--panel2);color:var(--muted)}
+.input.mono{font-family:var(--mono);font-size:11px}
+.select{padding-right:22px}
+.field .hint{font-size:9.5px;color:var(--dim)}
+.form-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.form-row.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.seg{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--panel);max-width:100%}
+.seg button{height:27px;padding:0 9px;border:0;border-right:1px solid var(--line);background:transparent;color:var(--muted);font-size:10.5px;white-space:nowrap}
+.seg button:last-child{border-right:0}
+.seg button:hover{background:var(--panel2);color:var(--txt)}
+.seg button.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.seg button b{font:9.5px var(--mono);font-weight:500;margin-left:3px;color:var(--dim)}
+.seg button.on b{color:var(--accent)}
+.chips{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.chip{height:24px;padding:0 9px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--muted);font-size:10.5px;white-space:nowrap}
+.chip:hover{border-color:var(--accent);color:var(--accent)}
+.chip.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent);font-weight:600}
+.chip b{font:9px var(--mono);font-weight:500;color:var(--dim);margin-left:3px}
+.chip.on b{color:var(--accent)}
+.star{width:27px;height:27px;display:grid;place-items:center;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:#b9c5d1;font-size:14px}
+.star:hover{border-color:var(--warn);color:var(--warn)}
+.star.on{background:rgba(180,83,9,.08);border-color:rgba(180,83,9,.35);color:var(--warn)}
+.switch{position:relative;width:30px;height:17px;flex:none;border:1px solid var(--line);border-radius:9px;background:var(--panel2);transition:.15s}
+.switch::after{content:"";position:absolute;left:2px;top:2px;width:11px;height:11px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.15);transition:.15s}
+.switch.on{background:var(--accent);border-color:var(--accent)}
+.switch.on::after{left:15px}
+.switch-row{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--muted)}
+.switch-row b{color:var(--txt);font-weight:600}
+
+/* tables */
+.table{width:100%;border-collapse:collapse;table-layout:fixed}
+.table th{height:31px;padding:0 10px;text-align:left;background:#fbfcfd;border-bottom:1px solid var(--line);color:var(--dim);font-size:9.5px;font-weight:500;white-space:nowrap}
+.table td{padding:8px 10px;border-bottom:1px solid #eef2f6;font-size:10.5px;color:var(--muted);vertical-align:middle;overflow-wrap:anywhere}
+.table tr:last-child td{border-bottom:0}
+.table tbody tr:hover td{background:#fbfcfd}
+.table td b{color:var(--txt);font-weight:600}
+.table .num{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:10px;white-space:nowrap}
+.table .act{text-align:right;white-space:nowrap}
+.table .strong{color:var(--txt);font-weight:600}
+.table .trunc{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.table-wrap{overflow-x:auto}
+.table-wrap .table{min-width:680px}
+.empty{padding:34px 18px;text-align:center;color:var(--dim)}
+.empty .ec{width:32px;height:32px;border:1px dashed #c8d3df;border-radius:50%;display:grid;place-items:center;margin:0 auto 9px;font:600 12px var(--mono);color:#8fa0b3}
+.empty b{display:block;font-size:11.5px;color:var(--txt);font-weight:650}
+.empty span{display:block;margin-top:4px;font-size:10px;line-height:1.6}
+.empty .btn{margin-top:10px}
+.empty.sm{padding:20px 12px}
+.empty.sm .ec{width:26px;height:26px;margin-bottom:6px}
+
+/* key-value */
+.kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;margin:0;font-size:10.5px}
+.kv dt{color:var(--dim);white-space:nowrap}
+.kv dd{margin:0;color:var(--txt);min-width:0;overflow-wrap:anywhere}
+.kv dd.mono{font-size:10px}
+
+/* notice */
+.notice{display:flex;align-items:flex-start;gap:7px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:6px;background:var(--accent-soft);padding:8px 10px;font-size:10.5px;line-height:1.55;color:var(--txt)}
+.notice .ni{flex:none;color:var(--accent);font-size:12px;line-height:1.4}
+.notice b{font-weight:650}
+.notice.warn{border-left-color:var(--warn);background:var(--warn-soft)}
+.notice.warn .ni{color:var(--warn)}
+.notice.bad{border-left-color:var(--err);background:var(--err-soft)}
+.notice.bad .ni{color:var(--err)}
+.notice .right{margin-left:auto;flex:none;display:flex;gap:5px}
+
+/* metrics */
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-bottom:12px}
+.kpis.five{grid-template-columns:repeat(5,minmax(0,1fr))}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px 9px;min-width:0}
+.kpi .k{font-size:10px;color:var(--dim);display:flex;align-items:center;gap:5px;white-space:nowrap}
+.kpi .v{margin-top:3px;font-size:21px;line-height:1.2;font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.kpi .v em{font:10px var(--sans);font-style:normal;color:var(--dim);margin-left:3px;letter-spacing:0}
+.kpi .d{margin-top:2px;font-size:9.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kpi.warn{border-top:2px solid rgba(180,83,9,.5)}
+.kpi.bad{border-top:2px solid rgba(180,35,24,.5)}
+
+.meter{height:5px;border-radius:3px;background:var(--panel2);overflow:hidden;min-width:0}
+.meter i{display:block;height:100%;background:var(--accent);border-radius:3px}
+.meter.warn i{background:var(--warn)}
+.meter.bad i{background:var(--err)}
+.meter.ok i{background:var(--ok)}
+.bar-row{display:grid;grid-template-columns:82px minmax(0,1fr) 74px;gap:8px;align-items:center;font-size:10px;color:var(--muted)}
+.bar-row .v{text-align:right;font-family:var(--mono);font-size:9.5px;color:var(--dim);white-space:nowrap}
+.bar-row b{font-size:10.5px;color:var(--txt);font-weight:600}
+
+/* write */
+.content-area{min-height:178px}
+.quality-strip{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 10px;border:1px solid #eef2f6;border-radius:6px;background:#fbfcfd;font-size:10px;color:var(--dim)}
+.quality-strip b{font-family:var(--mono);font-size:10px;color:var(--txt);font-weight:600}
+.tagpick{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.tag{height:22px;display:inline-flex;align-items:center;gap:4px;padding:0 7px;border:1px solid var(--line);border-radius:11px;background:var(--panel2);color:var(--muted);font-size:9.5px;white-space:nowrap}
+.tag.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent)}
+.tag .x{color:var(--dim);font-size:10px;line-height:1}
+.dedup-score{display:flex;align-items:baseline;gap:6px;margin-bottom:6px}
+.dedup-score b{font-size:22px;line-height:1.1;font-weight:650;font-variant-numeric:tabular-nums}
+.dedup-score span{font-size:10px;color:var(--dim)}
+.match{margin-top:8px;padding:8px 9px;border:1px dashed #d7e0e9;border-radius:6px;background:#fbfcfd;font-size:10px;line-height:1.55;color:var(--muted)}
+.match b{color:var(--txt);font-weight:600}
+.match .id{font-family:var(--mono);font-size:9px;color:var(--dim);display:block;margin-top:3px}
+.rule-list{display:flex;flex-direction:column;gap:0}
+.rule-list .rr{display:flex;align-items:flex-start;gap:8px;padding:7px 0;border-bottom:1px dashed #e7edf3;font-size:10.5px;color:var(--muted);line-height:1.5}
+.rule-list .rr:last-child{border-bottom:0}
+.rule-list .rr i{width:16px;height:16px;flex:none;border-radius:50%;background:var(--panel2);color:var(--dim);display:grid;place-items:center;font:9px var(--mono);font-style:normal;margin-top:1px}
+.rule-list .rr b{color:var(--txt);font-weight:600}
+.receipt{border-left:3px solid var(--ok)}
+.receipt.graft{border-left-color:var(--accent)}
+.receipt.keep{border-left-color:var(--warn)}
+.receipt.filtered{border-left-color:var(--err)}
+.receipt-line{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:11px;line-height:1.5}
+.receipt-line b{font-weight:650}
+.receipt-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:8px}
+.receipt-fields .f{min-width:0}
+.receipt-fields .f span{display:block;font-size:9px;color:var(--dim)}
+.receipt-fields .f b{display:block;margin-top:1px;font-size:11px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lock-banner{display:flex;align-items:center;gap:9px;padding:9px 11px;border:1px solid rgba(180,83,9,.28);border-left:3px solid var(--warn);border-radius:7px;background:var(--warn-soft);font-size:10.5px;color:var(--txt);margin-bottom:10px;flex-wrap:wrap}
+.lock-banner .right{margin-left:auto;display:flex;gap:6px}
+.lock-banner b{font-weight:650}
+
+/* retrieval */
+.query-card{padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-bottom:10px}
+.query-line{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:7px;align-items:center}
+.query-input{height:38px;font-size:13px;border-radius:7px;padding:0 11px}
+.query-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+.query-meta .lbl{font-size:10px;color:var(--dim);white-space:nowrap}
+.query-meta .right{margin-left:auto;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.mode-strip{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:7px 10px;border:1px solid var(--accent-line);border-left:3px solid var(--accent);border-radius:6px;background:var(--accent-soft);margin-bottom:10px;font-size:10px;color:var(--muted)}
+.mode-strip b{color:var(--txt);font-weight:650}
+.mode-strip .q{margin-left:auto;font-family:var(--mono);font-size:9px;color:var(--dim);display:flex;align-items:center;gap:4px}
+.result-list{min-width:0}
+.result-hd{display:flex;align-items:center;gap:8px;padding:8px 11px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.result-hd b{font-size:11.5px;font-weight:650}
+.result-hd .right{margin-left:auto;display:flex;align-items:center;gap:6px}
+.hit{display:grid;grid-template-columns:38px minmax(0,1fr) auto 38px;gap:9px;align-items:start;padding:9px 11px;border-bottom:1px solid #eef2f6;cursor:pointer;min-width:0}
+.hit:hover{background:#fbfcfd}
+.hit.sel{background:var(--accent-soft)}
+.hit:last-child{border-bottom:0}
+.score{width:36px;height:24px;display:grid;place-items:center;border:1px solid var(--line);border-radius:4px;background:var(--panel2);font:10px var(--mono);color:var(--muted)}
+.hit.sel .score{background:var(--panel);border-color:var(--accent-line);color:var(--accent);font-weight:600}
+.hit-t{font-size:11.5px;line-height:1.55;color:var(--txt);display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.hit.sel .hit-t{-webkit-line-clamp:4}
+.hit-m{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px;font-size:9px;color:var(--dim);min-width:0}
+.hit-m .dot{width:3px;height:3px;border-radius:50%;background:#c3cdd8}
+.hit-act{display:flex;align-items:center;gap:2px;opacity:0;transition:.12s}
+.hit:hover .hit-act,.hit.sel .hit-act{opacity:1}
+.hit-act button{width:22px;height:22px;border:0;border-radius:4px;background:transparent;color:var(--dim);font-size:11px;display:grid;place-items:center}
+.hit-act button:hover{background:var(--panel2);color:var(--txt)}
+.expand{height:22px;padding:0 5px;border:0;background:transparent;color:var(--dim);font-size:9.5px;white-space:nowrap}
+.expand:hover{color:var(--accent)}
+.skeleton{height:10px;border-radius:4px;background:linear-gradient(90deg,#eef2f6 0%,#e2e8f0 50%,#eef2f6 100%);background-size:200% 100%;animation:sk 1.1s infinite}
+@keyframes sk{0%{background-position:200% 0}100%{background-position:-200% 0}}
+.ctx-block + .ctx-block{margin-top:10px;padding-top:10px;border-top:1px dashed #e7edf3}
+.ctx-k{font-size:9.5px;color:var(--dim);margin-bottom:3px}
+.ctx-v{font-size:11px;line-height:1.6;color:var(--txt)}
+.ctx-v.muted{color:var(--muted)}
+.param-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.param{background:#fbfcfd;border:1px solid #eef2f6;border-radius:5px;padding:6px 7px}
+.param span{display:block;font-size:9px;color:var(--dim)}
+.param b{display:block;font-size:10.5px;font-weight:600;margin-top:1px}
+.feedback-bar{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:8px 11px;border-top:1px solid var(--line);background:#fbfcfd;font-size:10.5px;color:var(--muted)}
+.feedback-bar b{color:var(--txt);font-weight:600}
+.icon-choice{width:26px;height:24px;border:1px solid var(--line);border-radius:5px;background:var(--panel);color:var(--muted);display:grid;place-items:center;font-size:12px}
+.icon-choice:hover,.icon-choice.on{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+.budget-nums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-bottom:9px}
+.budget-nums .b{border:1px solid #eef2f6;border-radius:5px;background:#fbfcfd;padding:6px 7px;min-width:0}
+.budget-nums .b span{display:block;font-size:9px;color:var(--dim);white-space:nowrap}
+.budget-nums .b b{display:block;font:600 14px/1.3 var(--mono);margin-top:1px}
+.scene-table td:first-child{font-weight:600;color:var(--txt)}
+.threshold{display:flex;align-items:center;gap:6px;font-size:10px;color:var(--dim)}
+.threshold .sw{width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none}
+.threshold .sw.warn{background:var(--warn)}.threshold .sw.bad{background:var(--err)}
+
+/* reflect */
+.result-answer{border:1px solid var(--line);border-left:3px solid var(--violet);border-radius:7px;background:linear-gradient(180deg,rgba(107,91,149,.05),#fff 46%);padding:11px 12px}
+.result-answer .tagline{display:flex;align-items:center;gap:6px;margin-bottom:5px}
+.result-answer h3{margin:0 0 5px;font-size:12.5px;font-weight:650}
+.result-answer p{margin:0;font-size:12px;line-height:1.72;color:var(--txt)}
+.result-answer .meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:7px;font-size:9px;color:var(--dim)}
+.conc{display:flex;align-items:flex-start;gap:7px;padding:7px 0;border-bottom:1px dashed #e7edf3;font-size:10.5px}
+.conc:last-child{border-bottom:0}
+.conc .ci{width:17px;height:17px;flex:none;border-radius:4px;background:var(--violet-soft);color:var(--violet);display:grid;place-items:center;font:9px var(--mono);margin-top:1px}
+.conc b{display:block;font-size:10.5px;font-weight:600;color:var(--txt);line-height:1.5}
+.conc span{display:block;font-size:9px;color:var(--dim);margin-top:1px}
+.evidence{border:1px solid #eef2f6;border-radius:6px;background:#fbfcfd;padding:8px 9px}
+.evidence + .evidence{margin-top:6px}
+.evidence-hd{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:9.5px}
+.evidence-hd b{font-family:var(--mono);font-size:9.5px;color:var(--muted);font-weight:500}
+.evidence p{margin:4px 0 0;font-size:10px;line-height:1.55;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.evidence .acts{display:flex;align-items:center;gap:5px;margin-top:5px}
+.chart{display:flex;align-items:flex-end;gap:5px;height:62px;padding-top:4px}
+.chart .bar{flex:1;min-width:0;position:relative;display:flex;justify-content:center;align-items:flex-end}
+.chart .bar i{display:block;width:100%;max-width:22px;min-height:3px;border-radius:2px 2px 0 0;background:rgba(14,116,144,.32)}
+.chart .bar.on i{background:var(--accent)}
+.chart .bar span{position:absolute;bottom:-15px;font:8px var(--mono);color:var(--dim);white-space:nowrap}
+.chart-wrap{padding-bottom:16px}
+.role-table td,.role-table th{text-align:left}
+.role-table td:not(:first-child),.role-table th:not(:first-child){text-align:center}
+
+/* feedback */
+.memory-pick{position:relative}
+.memory-summary{margin-top:7px;padding:8px 9px;border:1px solid #eef2f6;border-radius:6px;background:#fbfcfd;font-size:10.5px;line-height:1.55;color:var(--muted)}
+.memory-summary b{display:block;color:var(--txt);font-weight:600;margin-bottom:2px}
+.memory-summary .meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:5px;font-size:9px;color:var(--dim)}
+.action-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.action{min-width:0;min-height:62px;border:1px solid var(--line);border-radius:7px;background:var(--panel);text-align:left;padding:8px 9px;transition:.12s}
+.action:hover{border-color:var(--accent)}
+.action.on{border-color:var(--accent-line);background:var(--accent-soft)}
+.action.on.reject{border-color:rgba(180,35,24,.32);background:var(--err-soft)}
+.action.on.dispute{border-color:rgba(180,83,9,.32);background:var(--warn-soft)}
+.action b{display:block;font-size:11px;font-weight:650;color:var(--txt)}
+.action span{display:block;font-size:9px;line-height:1.45;color:var(--dim);margin-top:2px}
+.action em{display:block;font:9px var(--mono);font-style:normal;margin-top:3px;color:var(--muted)}
+.stars{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.stars .lbl{font-size:10px;color:var(--muted);margin-left:3px}
+.impact{display:flex;flex-direction:column;gap:0}
+.impact .ir{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px dashed #e7edf3;font-size:10.5px;color:var(--muted)}
+.impact .ir:last-child{border-bottom:0}
+.impact .ir b{margin-left:auto;color:var(--txt);font-weight:600;white-space:nowrap;font-size:10.5px}
+.impact .ir b.good{color:var(--ok)}
+.impact .ir b.bad{color:var(--err)}
+.dist{display:flex;flex-direction:column;gap:5px}
+.dist .dr{display:grid;grid-template-columns:26px minmax(0,1fr) 28px;gap:6px;align-items:center;font-size:9.5px;color:var(--dim)}
+.dist .dr .meter{height:4px}
+.dist .dr .n{text-align:right;font-family:var(--mono)}
+.recent-row{display:flex;align-items:center;gap:7px;padding:6px 0;border-bottom:1px dashed #e7edf3;font-size:10px;color:var(--muted)}
+.recent-row:last-child{border-bottom:0}
+.recent-row .dot{width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none}
+.recent-row b{color:var(--txt);font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.recent-row span{margin-left:auto;color:var(--dim);white-space:nowrap;font-size:9px}
+
+/* monitor */
+.health-strip{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:var(--panel);margin-bottom:11px;font-size:10.5px;color:var(--muted)}
+.health-strip .badge{margin-left:0}
+.health-strip .right{margin-left:auto;display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.summary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-bottom:12px}
+.summary{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0;position:relative}
+.summary .k{display:flex;align-items:center;gap:6px;font-size:10px;color:var(--dim)}
+.summary .k span{margin-left:auto;font-size:8.5px;color:#8fa0b3}
+.summary .v{margin-top:3px;font-size:22px;line-height:1.18;font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-.02em;white-space:nowrap}
+.summary .v em{font:10px var(--sans);font-style:normal;color:var(--dim);margin-left:3px;letter-spacing:0}
+.summary .d{margin-top:2px;font-size:9.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.summary.warn{border-top:2px solid rgba(180,83,9,.5)}
+.summary.bad{border-top:2px solid rgba(180,35,24,.5)}
+.attention{display:flex;flex-direction:column}
+.attention .ar{display:grid;grid-template-columns:20px minmax(0,1fr) auto auto;gap:8px;align-items:center;padding:8px 0;border-bottom:1px dashed #e7edf3;font-size:10.5px;min-width:0}
+.attention .ar:last-child{border-bottom:0}
+.attention .ai{width:18px;height:18px;border-radius:50%;display:grid;place-items:center;font-size:9px;background:var(--warn-soft);color:var(--warn);flex:none}
+.attention .ai.bad{background:var(--err-soft);color:var(--err)}
+.attention .ai.ok{background:var(--ok-soft);color:var(--ok)}
+.attention b{display:block;font-size:10.5px;color:var(--txt);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.attention span{display:block;font-size:9px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.attention .val{font-family:var(--mono);font-size:11px;color:var(--txt);font-weight:600;white-space:nowrap}
+.activity{display:flex;align-items:flex-end;gap:4px;height:84px;padding-top:4px}
+.activity .ab{flex:1;display:flex;justify-content:center;align-items:flex-end;height:100%}
+.activity .ab i{width:100%;max-width:18px;min-height:2px;background:rgba(14,116,144,.22);border-radius:2px 2px 0 0}
+.activity .ab.on i{background:var(--accent)}
+.activity .ab.warn i{background:rgba(180,83,9,.55)}
+.activity-x{display:flex;gap:4px;margin-top:3px}
+.activity-x span{flex:1;text-align:center;font:8px var(--mono);color:var(--dim);white-space:nowrap}
+.alert-row{display:grid;grid-template-columns:54px 58px minmax(0,1fr) auto;gap:8px;align-items:start;padding:9px 11px;border-bottom:1px solid #eef2f6;font-size:10.5px}
+.alert-row:last-child{border-bottom:0}
+.alert-row .tm{font:9.5px var(--mono);color:var(--dim);white-space:nowrap}
+.alert-row .msg b{display:block;font-size:10.5px;color:var(--txt);font-weight:600;line-height:1.45}
+.alert-row .msg span{display:block;font-size:9px;color:var(--dim);margin-top:2px}
+.alert-row .act{display:flex;gap:5px;align-items:center}
+.metric-head,.metric-row{display:grid;grid-template-columns:minmax(0,1.35fr) 105px 124px 70px 20px;gap:9px;align-items:center;padding:0 11px}
+.metric-head{height:31px;border-bottom:1px solid var(--line);background:#fbfcfd;color:var(--dim);font-size:9.5px}
+.metric-group{border-bottom:1px solid var(--line)}
+.metric-group:last-child{border-bottom:0}
+.metric-group-hd{display:flex;align-items:center;gap:7px;padding:7px 11px;background:#f8fafc;border-bottom:1px solid #eef2f6;font-size:10px;color:var(--muted)}
+.metric-group-hd b{font-size:10px;font-weight:650;color:var(--txt)}
+.metric-row{min-height:38px;border-bottom:1px solid #f1f5f8;cursor:pointer}
+.metric-row:last-child{border-bottom:0}
+.metric-row:hover{background:#fbfcfd}
+.metric-row .mname{display:flex;align-items:center;gap:6px;min-width:0;font-size:10.5px;color:var(--txt);font-weight:600}
+.metric-row .mname .sw{width:6px;height:6px;border-radius:50%;background:var(--ok);flex:none}
+.metric-row .mname .sw.warn{background:var(--warn)}
+.metric-row .mname .sw.bad{background:var(--err)}
+.metric-row .mname .sw.none{background:#c3cdd8}
+.metric-row .mname span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.metric-row .mval{font:10.5px var(--mono);color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.metric-row .mval.none{color:var(--dim);font-family:var(--sans)}
+.metric-row .mthr{font-size:9.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.metric-row .mstate{font-size:9px;white-space:nowrap}
+.metric-row .arrow{color:#c3cdd8;font-size:14px;text-align:right;border:0;background:transparent;padding:0;width:20px;height:20px;display:grid;place-items:center;transition:.12s}
+.metric-row.open .arrow{color:var(--accent);transform:rotate(90deg)}
+.metric-detail{grid-column:1/-1;padding:0 11px 8px 24px;font-size:9.5px;color:var(--dim);line-height:1.55;display:none}
+.metric-row.open{background:#fbfcfd}
+.metric-row.open .metric-detail{display:block}
+.task-stat{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:10px}
+.task-stat .t{border:1px solid #eef2f6;border-radius:6px;background:#fbfcfd;padding:7px 9px}
+.task-stat .t span{display:block;font-size:9px;color:var(--dim)}
+.task-stat .t b{display:block;font-size:16px;font-weight:650;margin-top:1px;font-variant-numeric:tabular-nums}
+.task-stat .t b em{font:9px var(--sans);font-style:normal;color:var(--dim);margin-left:2px}
+.status-flow{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.status-flow .s{display:inline-flex;align-items:center;gap:4px;font-size:9.5px;color:var(--dim)}
+.status-flow .s i{width:6px;height:6px;border-radius:50%;background:#c3cdd8}
+.status-flow .s.ok i{background:var(--ok)}.status-flow .s.warn i{background:var(--warn)}.status-flow .s.bad i{background:var(--err)}
+.status-flow .s.run i{background:var(--accent)}
+
+/* toast/modal */
+.toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(12px);background:#0e1926;color:#fff;font-size:11px;line-height:1.4;padding:8px 12px;border-radius:6px;box-shadow:0 8px 24px rgba(14,25,38,.22);opacity:0;pointer-events:none;transition:.18s;z-index:60;max-width:min(420px,90vw)}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.modal-mask{position:fixed;inset:0;background:rgba(14,25,38,.32);display:none;align-items:center;justify-content:center;z-index:50;padding:18px}
+.modal-mask.show{display:flex}
+.modal{width:min(420px,100%);background:var(--panel);border:1px solid var(--line);border-radius:9px;box-shadow:0 18px 48px rgba(14,25,38,.2);overflow:hidden}
+.modal-hd{display:flex;align-items:center;gap:8px;padding:11px 13px;border-bottom:1px solid var(--line);font-size:12px;font-weight:650}
+.modal-hd .x{margin-left:auto;border:0;background:transparent;color:var(--dim);font-size:14px}
+.modal-bd{padding:12px 13px;font-size:10.5px;line-height:1.6;color:var(--muted)}
+.modal-bd .field{margin-top:9px}
+.modal-ft{display:flex;justify-content:flex-end;gap:7px;padding:9px 13px;border-top:1px solid var(--line);background:#fbfcfd}
+
+/* responsive */
+@media(max-width:1100px){
+  .split,.split.wide-rail{grid-template-columns:minmax(0,1fr)}
+  .split .rail{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:start}
+  .split .rail .card + .card{margin-top:0}
+  .receipt-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .summary-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:980px){
+  .nav{display:none}
+  .cmd-entry{width:190px;margin-left:12px}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .kpis.five{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:760px){
+  .page{padding:13px 12px 24px}
+  .page-head h1{font-size:17px}
+  .ph-actions{margin-left:0;width:100%;justify-content:flex-end}
+  .cmd-entry,.stratum,.role{display:none}
+  .titlebar{gap:7px}
+  .query-line{grid-template-columns:minmax(0,1fr) auto}
+  .query-line .q-project{grid-column:1/-1;grid-row:2;width:100%!important}
+  .split .rail{grid-template-columns:minmax(0,1fr)}
+  .form-row{grid-template-columns:minmax(0,1fr)}
+  .form-row.three{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .form-row.three > .field:last-child{grid-column:1/-1}
+  .grid-2,.grid-3{grid-template-columns:minmax(0,1fr)}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .action-cards{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .action{min-height:60px;padding:7px}
+  .receipt-fields{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .metric-head{display:none}
+  .metric-row{grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;padding:7px 10px}
+  .metric-row .mthr{grid-column:1;font-size:9px}
+  .metric-row .mstate{grid-column:2;grid-row:1}
+  .metric-row .mval{grid-column:2;grid-row:2;text-align:right}
+  .metric-row .arrow{display:none}
+  .metric-detail{grid-column:1/-1;padding:0 0 2px}
+  .alert-row{grid-template-columns:46px minmax(0,1fr);gap:4px 8px}
+  .alert-row .badge{grid-column:1;grid-row:2;justify-self:start}
+  .alert-row .act{grid-column:2;grid-row:2;justify-content:flex-end}
+  .task-stat{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .table-wrap .table{min-width:600px}
+  .query-meta .right{margin-left:0}
+  .hit{grid-template-columns:34px minmax(0,1fr) 34px}
+  .hit-act{display:none}
+  .result-hd .right .hide-sm{display:none}
+}
+@media(max-width:560px){
+  .action-cards{grid-template-columns:minmax(0,1fr)}
+  .action{min-height:0}
+  .form-row.three{grid-template-columns:minmax(0,1fr)}
+  .form-row.three > .field:last-child{grid-column:auto}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+</style>
+</head>
+<body>
+<div class="app" data-testid="monitor-page">
+  <div class="titlebar">
+    <span class="logo">MA</span><span class="appname">MemAgent</span><span class="stratum">本地</span>
+    <span class="cmd-entry">搜索记忆、页面或操作 <kbd>Ctrl K</kbd></span>
+    <div class="tb-right">
+      <div class="theme-pick" aria-label="主题"><span class="on">☀</span><span>◐</span><span>☾</span></div>
+      <span class="role">管理员</span><span class="avatar">管</span>
+    </div>
+  </div>
+  <div class="cmdbar">
+    <span class="cb-icon">‹</span><span class="cb-icon">›</span>
+    <div class="crumb"><span>工作台</span><span>/</span><span>日常</span><span>/</span><b>监控</b></div>
+    <div class="cb-right"><button class="cb-btn" type="button">帮助</button><button class="cb-btn" type="button" data-toast="更多操作"><kbd>⋯</kbd></button></div>
+  </div>
+  <div class="body">
+    <aside class="nav" aria-label="主导航">
+      <div class="nav-head"><span class="dot"></span>我的记忆库<span class="tools">⌕</span></div>
+      
+  <div class="grp">日常</div>
+  <a class="item" href="#"><span class="ic">⌂</span>首页</a><a class="item" href="#"><span class="ic">＋</span>写入</a><a class="item" href="#"><span class="ic">⌕</span>检索</a><a class="item" href="#"><span class="ic">◈</span>反思</a><a class="item" href="#"><span class="ic">◎</span>反馈</a><a class="item active" href="#" aria-current="page"><span class="ic">▤</span>监控<span class="count">3</span></a>
+
+  <div class="grp">记忆</div>
+  <a class="item" href="#"><span class="ic">▦</span>记忆库</a><a class="item" href="#"><span class="ic">◇</span>个人记忆</a><a class="item" href="#"><span class="ic">✧</span>净化生长</a><a class="item" href="#"><span class="ic">↻</span>生命周期</a><a class="item" href="#"><span class="ic">▥</span>层级管理</a>
+
+  <div class="grp">治理</div>
+  <a class="item" href="#"><span class="ic">⚖</span>冲突裁决<span class="count bad">3</span></a><a class="item" href="#"><span class="ic">☰</span>审计日志</a><a class="item" href="#"><span class="ic">≡</span>日志记录</a>
+
+  <div class="grp">系统</div>
+  <a class="item" href="#"><span class="ic">⚙</span>全局参数</a><a class="item" href="#"><span class="ic">⛨</span>账号与安全</a>
+
+    </aside>
+    <main class="stage">
+      <div class="page" data-testid="monitor-content">
+﻿<div class="page-head" data-testid="monitor-head">
+  <div>
+    <h1>监控告警</h1>
+    <div class="page-sub">
+      <span class="live"></span><span>本机账本实读</span>
+      <span class="sep"></span><span>窗口 <b>近 24 小时</b></span>
+      <span class="sep"></span><span>最后刷新 <b id="last-refresh">14:32:08</b></span>
+      <span class="sep"></span><span>无数据显「暂无数据」</span>
+    </div>
+  </div>
+  <div class="ph-actions">
+    <button class="btn ghost" type="button" data-toast="诊断包已生成（设计稿不落盘）">导出诊断</button>
+    <button class="btn" type="button" id="monitor-refresh" data-testid="monitor-refresh">刷新</button>
+  </div>
+</div>
+
+<div class="tabs" data-tabs="monitor" role="tablist" aria-label="监控子页面">
+  <button class="tab active" type="button" role="tab" data-tab="overview" aria-selected="true">总览</button>
+  <button class="tab" type="button" role="tab" data-tab="metrics" aria-selected="false">指标 <span class="num">22</span></button>
+  <button class="tab" type="button" role="tab" data-tab="alerts" aria-selected="false">告警 <span class="num">6</span></button>
+  <button class="tab" type="button" role="tab" data-tab="tasks" aria-selected="false">后台任务</button>
+</div>
+
+<div id="monitor-loading" hidden>
+  <div class="card"><div class="card-bd"><div class="skeleton" style="width:44%"></div><div class="skeleton mt8" style="width:72%"></div><div class="skeleton mt8" style="width:58%"></div><div class="skeleton mt8" style="width:66%"></div></div><div class="card-ft">正在读取本机账本、拨测与会话队列…</div></div>
+</div>
+
+<div id="monitor-error" hidden>
+  <div class="card"><div class="empty"><div class="ec">!</div><b>本机监控数据没读到</b><span>原因：账本暂时不可读。页面不会把读取失败显示成「没有告警」。</span><button class="btn sm" type="button" id="monitor-retry">重试</button></div></div>
+</div>
+
+<div id="monitor-empty-view" hidden>
+  <div class="card"><div class="empty" style="padding:54px 20px"><div class="ec">0</div><b>账本为空，暂无监控数据</b><span>所有指标从真实账本与本机队列计算；空账本不会预置演示数字或告警。</span><div class="row" style="justify-content:center;margin-top:12px"><button class="btn sm" type="button" data-toast="已打开写入页（设计稿不跳转）">去写入第一条</button><button class="btn sm ghost" type="button" id="empty-refresh">刷新</button></div></div></div>
+</div>
+
+<div data-panel-group="monitor" data-panel="overview">
+  <div class="notice warn" id="empty-notice" hidden style="margin-bottom:10px"><span class="ni">!</span><span><b>本机账本还是空的。</b>指标只显示真实 0 或「暂无数据」，不填演示告警。</span><button class="btn xs" type="button" style="margin-left:auto" data-toast="已打开写入页（设计稿不跳转）">去写入</button></div>
+
+  <div class="health-strip">
+    <span class="badge ok"><span class="dot"></span>整体可控</span>
+    <span class="badge warn">3 项需关注</span>
+    <span class="mini">连接、落盘、备份都在范围内</span>
+    <div class="right">
+      <span class="status-flow"><span class="s ok"><i></i>采集器在跑</span><span class="s ok"><i></i>备份 2 天前</span><span class="s ok"><i></i>校验 0 异常</span></span>
+    </div>
+  </div>
+
+  <div class="summary-grid" data-testid="monitor-summary">
+    <article class="summary"><div class="k">Agent 健康 <span>拨测</span></div><div class="v">99.2<em>%</em></div><div class="d">熔断正常 · 延迟 0.3 秒</div></article>
+    <article class="summary"><div class="k">补炼队列 <span>等待</span></div><div class="v">0<em>条</em></div><div class="d">成功 128 · 失败 2</div></article>
+    <article class="summary"><div class="k">冷存储 <span>低温+休眠</span></div><div class="v">34<em>行</em></div><div class="d">归档 12 行另计</div></article>
+    <article class="summary warn"><div class="k">人工审核 <span>待办</span></div><div class="v">3<em>条</em></div><div class="d">超期 7 天 1 条</div></article>
+    <article class="summary"><div class="k">检索 95 分位 <span>24h</span></div><div class="v">42<em>ms</em></div><div class="d">18 次召回样本</div></article>
+    <article class="summary"><div class="k">今日召回 <span>审计</span></div><div class="v">18<em>次</em></div><div class="d">13 次有命中</div></article>
+  </div>
+
+  <div class="grid-2">
+    <section class="card">
+      <div class="card-hd"><h2>需要关注</h2><span class="badge warn">3 项</span><div class="right"><button class="btn xs ghost" type="button" data-goto-tab="metrics" data-goto-scope="monitor">全部指标</button></div></div>
+      <div class="card-bd">
+        <div class="attention">
+          <div class="ar"><span class="ai">!</span><div><b>精炼失败 2 条</b><span>补炼队列 · 阈值：出现 1 条就提醒</span></div><span class="val">2</span><button class="btn xs ghost" type="button" data-goto-tab="tasks" data-goto-scope="monitor">处理</button></div>
+          <div class="ar"><span class="ai">!</span><div><b>解锁失败 4 次</b><span>安全 · 近 24 小时 · 阈值：超过 3 次</span></div><span class="val">4</span><button class="btn xs ghost" type="button" data-goto-tab="alerts" data-goto-scope="monitor">查看</button></div>
+          <div class="ar"><span class="ai">!</span><div><b>超期未办 1 条</b><span>人工裁决 · 挂了超过 7 天 · 阈值：出现 1 条就提醒</span></div><span class="val">1</span><button class="btn xs ghost" type="button" data-toast="已打开冲突裁决（设计稿不跳转）">处理</button></div>
+        </div>
+      </div>
+      <div class="card-ft"><span>按阈值排序，只列有真实数据的项</span></div>
+    </section>
+
+    <section class="card">
+      <div class="card-hd"><h2>近 24 小时召回</h2><span class="mini">18 次</span><div class="right"><span class="badge ok">13 次有命中</span></div></div>
+      <div class="card-bd">
+        <div class="activity" aria-label="近 24 小时每小时召回次数">
+          <div class="ab"><i style="height:18%"></i></div><div class="ab"><i style="height:10%"></i></div><div class="ab"><i style="height:6%"></i></div><div class="ab"><i style="height:4%"></i></div><div class="ab"><i style="height:8%"></i></div><div class="ab"><i style="height:16%"></i></div><div class="ab"><i style="height:28%"></i></div><div class="ab on"><i style="height:42%"></i></div><div class="ab on"><i style="height:56%"></i></div><div class="ab on"><i style="height:38%"></i></div><div class="ab on"><i style="height:64%"></i></div><div class="ab on"><i style="height:72%"></i></div><div class="ab"><i style="height:30%"></i></div><div class="ab on"><i style="height:48%"></i></div><div class="ab on"><i style="height:66%"></i></div><div class="ab on"><i style="height:58%"></i></div><div class="ab on"><i style="height:82%"></i></div><div class="ab on"><i style="height:76%"></i></div><div class="ab on"><i style="height:52%"></i></div><div class="ab"><i style="height:26%"></i></div><div class="ab"><i style="height:18%"></i></div><div class="ab"><i style="height:12%"></i></div><div class="ab"><i style="height:8%"></i></div><div class="ab"><i style="height:5%"></i></div>
+        </div>
+        <div class="activity-x"><span>00</span><span>04</span><span>08</span><span>12</span><span>16</span><span>20</span><span>23</span></div>
+        <div class="row mt10"><span class="mini">命中率 72% · 注入中位数 840 字</span><span class="mini right">按小时聚合</span></div>
+      </div>
+      <div class="card-ft"><span>来自真实召回审计；无记录的小时不补数</span></div>
+    </section>
+  </div>
+
+  <div class="grid-2 mt10">
+    <section class="card">
+      <div class="card-hd"><h2>最近告警</h2><span class="badge warn">3 条</span><div class="right"><button class="btn xs ghost" type="button" data-goto-tab="alerts" data-goto-scope="monitor">全部</button></div></div>
+      <div>
+        <div class="alert-row"><span class="tm">14:18</span><span class="badge warn">告警</span><div class="msg"><b>补炼队列出现 2 条失败</b><span>后台任务 · 已重试 1 次</span></div><div class="act"><button class="btn xs ghost" type="button" data-toast="已打开后台任务">处置</button></div></div>
+        <div class="alert-row"><span class="tm">13:52</span><span class="badge warn">告警</span><div class="msg"><b>解锁失败次数达到 4 次</b><span>安全 · 来自本机管理入口</span></div><div class="act"><button class="btn xs ghost" type="button" data-toast="已打开安全审计">处置</button></div></div>
+        <div class="alert-row"><span class="tm">11:06</span><span class="badge warn">告警</span><div class="msg"><b>冲突待裁决超过 24 小时</b><span>人工裁决 · 1 条超期</span></div><div class="act"><button class="btn xs ghost" type="button" data-toast="已打开冲突裁决">处置</button></div></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-hd"><h2>后台任务</h2><span class="badge ok">运行正常</span><div class="right"><button class="btn xs ghost" type="button" data-goto-tab="tasks" data-goto-scope="monitor">明细</button></div></div>
+      <div class="card-bd">
+        <div class="task-stat" style="margin-bottom:8px">
+          <div class="t"><span>排队中</span><b>0</b></div>
+          <div class="t"><span>进行中</span><b>1</b></div>
+          <div class="t"><span>已完成</span><b>26</b></div>
+          <div class="t"><span>失败</span><b style="color:var(--warn)">2</b></div>
+        </div>
+        <div class="recent-row"><span class="dot" style="background:var(--accent)"></span><b>记忆精炼</b><span>进行中 · 14:30</span></div>
+        <div class="recent-row"><span class="dot" style="background:var(--ok)"></span><b>遗忘周期</b><span>已完成 · 03:00</span></div>
+        <div class="recent-row"><span class="dot" style="background:var(--ok)"></span><b>每日备份</b><span>已完成 · 02:10</span></div>
+      </div>
+      <div class="card-ft"><span>排队中不算失败</span><span class="right">审计只读</span></div>
+    </section>
+  </div>
+</div>
+
+<div data-panel-group="monitor" data-panel="metrics" hidden>
+  <div class="card">
+    <div class="card-hd">
+      <h2>全部指标</h2><span class="badge">22 项 · 8 组</span>
+      <div class="right">
+        <input class="input" id="metric-search" placeholder="搜索指标…" style="width:150px;height:26px;font-size:10.5px" />
+        <div class="switch-row"><span class="switch" id="only-bad" aria-label="只看异常"></span><span>只看异常</span></div>
+      </div>
+    </div>
+    <div class="card-bd" style="padding:8px 10px">
+      <div class="chips" data-choice-group data-multi="false" id="metric-groups">
+        <button class="chip on" type="button" data-choice="all">全部</button>
+        <button class="chip" type="button" data-choice="检索表现">检索表现</button>
+        <button class="chip" type="button" data-choice="连接状况">连接状况</button>
+        <button class="chip" type="button" data-choice="Agent 使用">Agent 使用</button>
+        <button class="chip" type="button" data-choice="后台任务">后台任务</button>
+        <button class="chip" type="button" data-choice="落盘校验">落盘校验</button>
+        <button class="chip" type="button" data-choice="人工裁决">人工裁决</button>
+        <button class="chip" type="button" data-choice="采集备份">采集备份</button>
+        <button class="chip" type="button" data-choice="安全">安全</button>
+      </div>
+    </div>
+    <div class="metric-head"><span>指标</span><span>当前值</span><span>阈值</span><span>状态</span><span></span></div>
+
+    <div class="metric-group" data-group="检索表现">
+      <div class="metric-group-hd"><b>检索表现</b><span class="mini">近 1 小时，证据不足看 1 天</span><span class="badge ok">5 项</span></div>
+      <div class="metric-row" data-row data-level="ok" data-group="检索表现"><div class="mname"><span class="sw"></span><span>命中率</span></div><div class="mval">78%</div><div class="mthr">低于 60% 提醒</div><div class="mstate"><span class="badge ok">正常</span></div><button class="arrow" type="button" data-expand="md-1">›</button><div class="metric-detail" id="md-1" hidden>近 1 小时 18 次召回里，14 次至少命中 1 条。依据召回审计。</div></div>
+      <div class="metric-row" data-row data-level="ok" data-group="检索表现"><div class="mname"><span class="sw"></span><span>注入量</span></div><div class="mval">1,240 字</div><div class="mthr">超过 2,000 提醒</div><div class="mstate"><span class="badge ok">正常</span></div><button class="arrow" type="button" data-expand="md-2">›</button><div class="metric-detail" id="md-2" hidden>95% 的检索注入量不超过这个数，按字计量。依据预算规则。</div></div>
+      <div class="metric-row" data-row data-level="ok" data-group="检索表现"><div class="mname"><span class="sw"></span><span>链路开销</span></div><div class="mval">0 字</div><div class="mthr">本地检索不调大模型</div><div class="mstate"><span class="badge ok">正常</span></div><button class="arrow" type="button" data-expand="md-3">›</button><div class="metric-detail" id="md-3" hidden>本地检索管线不调用大模型，因此这项恒为 0，不是未采集。</div></div>
+      <div class="metric-row" data-row data-level="ok" data-group="检索表现"><div class="mname"><span class="sw"></span><span>尾延迟</span></div><div class="mval">0.4 秒</div><div class="mthr">超过 2 秒提醒</div><div class="mstate"><span class="badge ok">正常</span></div><button class="arrow" type="button" data-expand="md-4">›</button><div class="metric-detail" id="md-4" hidden>99% 的检索在这个时间内完成，专门盯最慢的少数几次。</div></div>
+      <div class="metric-row" data-row data-level="ok" data-group="检索表现"><div class="mname"><span class="sw"></span><span>证据不足</span></div><div class="mval">8%</div><div class="mthr">超过 20% 提醒</div><div class="mstate"><span class="badge ok">正常</span></div><button class="arrow" type="button" data-expand="md-5">›</button><div class="metric-detail" id="md-5" hidden>近 1 天极简模式请求中，8% 没有凑够可靠依据。</div></div>
+    </div>
+
+    <div class="metric-group" data-group="连接状况">
+      <div class="metric-group-hd"><b>连接状况</b><span class="mini">主进程拨测</span><span class="badge ok">3 项</span></div>
+      <div class="metric-row" data-row data-level="ok" data-group="连接状况"><div class="mname"><span class="sw"></span><span>连通率</span></div><div class="mval">99.2%</div><div class="mthr">低于 95% 提醒</div><div class="mstate"><span class="badge ok">正常</span></div><button class="arrow" type="button" data-expand="md-6">›</button><div class="metric-detail" id="md-6" hidden>近 5 分钟本机服务能连上的次数占比，由定时拨测记录。</div></div>
+      <div class="metric-row" data-row data-level="ok" data-group="连接状况"><div class="mname"><span class="sw"></span><span>熔断</span></div><div class="mval">正常</div><div class="mthr">切断即严重</div><div class="mstate"><span class="badge ok">正常</span></div><button class="arrow" type="button" data-expand="md-7">›</button><div class="metric-detail" id="md-7" hidden>连续连不上时自动暂停连接；当前没有切断。</div></div>
+      <div class="metric-row" data-row data-level="ok" data-group="连接状况"><div class="mname"><span class="sw"></span><span>平均延迟</span></div><div class="mval">0.3 秒</div><div class="mthr">超过 5 秒提醒</div><div class="mstate"><span class="badge ok">正常</span></div><button class="arrow" type="button" data-expand="md-8">›</button><div class="metric-detail" id="md-8" hidden>最近几次拨测的平均等待时间。</div></div>
+    </div>
+
+    <div class="metric-group" data-group="Agent 使用">
+      <div class="metric-group-hd"><b>Agent 使用</b><span class="mini">近 7 天 / 24 小时</span><span class="badge ok">2 项</span></div>
+      <div class="metric-row" data-row data-level="ok" data-group="Agent 使用"><div class="mname"><span class="sw"></span><span>首查率</span></div><div class="mval">92%</div><div class="mthr">低于 80% 提醒</div><div class="mstate"><span class="badge ok">正常</span></div><button class="arrow" type="button" data-expand="md-9">›</button><div class="metric-detail" id="md-9" hidden>Agent 每开一段新对话，第一次调用先查记忆的比例。</div></div>
+      <div class="metric-row" data-row data-level="ok" data-group="Agent 使用"><div class="mname"><span class="sw"></span><span>调用量</span></div><div class="mval">36 次</div><div class="mthr">只看趋势，不设告警</div><div class="mstate"><span class="badge">观察</span></div><button class="arrow" type="button" data-expand="md-10">›</button><div class="metric-detail" id="md-10" hidden>近 24 小时 Agent 通过接口问记忆库的次数，读写都算。</div></div>
+    </div>
+
+    <div class="metric-group" data-group="后台任务">
+      <div class="metric-group-hd"><b>后台任务</b><span class="mini">补炼队列与定时任务</span><span class="badge warn">1 项异常</span></div>
+      <div class="metric-row" data-row data-level="ok" data-group="后台任务"><div class="mname"><span class="sw"></span><span>精炼成功</span></div><div class="mval">128 条</div><div class="mthr">累计完成，不设告警</div><div class="mstate"><span class="badge ok">正常</span></div><button class="arrow" type="button" data-expand="md-11">›</button><div class="metric-detail" id="md-11" hidden>已完成补炼并入层 128 条；因内容太少跳过 9 条，不算失败。</div></div>
+      <div class="metric-row" data-row data-level="warn" data-group="后台任务"><div class="mname"><span class="sw warn"></span><span>精炼失败</span></div><div class="mval">2 条</div><div class="mthr">出现 1 条就提醒</div><div class="mstate"><span class="badge warn">告警</span></div><button class="arrow" type="button" data-expand="md-12">›</button><div class="metric-detail" id="md-12" hidden>补炼时真正跑失败 2 条；可在后台任务页查看并重试。</div></div>
+      <div class="metric-row" data-row data-level="ok" data-group="后台任务"><div class="mname"><span class="sw"></span><span>精炼等待</span></div><div class="mval">0 条</div><div class="mthr">超过 1,000 条提醒</div><div class="mstate"><span class="badge ok">正常</span></div><button class="arrow" type="button" data-expand="md-13">›</button><div class="metric-detail" id="md-13" hidden>当前没有排队等待补炼的记忆。</div></div>
+      <div class="metric-row" data-row data-level="ok" data-group="后台任务"><div class="mname"><span class="sw"></span><span>定时失败</span></div><div class="mval">0 次</div><div class="mthr">出现 1 次就提醒</div><div class="mstate"><span class="badge ok">正常</span></div><button class="arrow" type="button" data-expand="md-14">›</button><div class="metric-detail" id="md-14" hidden>每日自动整理、遗忘与提醒检查任务，近 24 小时没有失败。</div></div>
+    </div>
+
+    <div class="metric-group" data-group="落盘校验">
+      <div class="metric-group-hd"><b>落盘校验</b><span class="mini">写入与指纹核对</span><span class="badge ok">3 项</span></div>
+      <div class="metric-row" data-row data-level="ok" data-group="落盘校验"><div class="mname"><span class="sw"></span><span>写入率</span></div><div class="mval">99.8%</div><div class="mthr">低于 99.5% 提醒</div><div class="mstate"><span class="badge ok">正常</span></div><button class="arrow" type="button" data-expand="md-15">›</button><div class="metric-detail" id="md-15" hidden>写记忆时真正成功落盘的比例；质量门过滤已从分母剔除。</div></div>
+      <div class="metric-row" data-row data-level="ok" data-group="落盘校验"><div class="mname"><span class="sw"></span><span>校验异常</span></div><div class="mval">0 条</div><div class="mthr">出现 1 条即严重</div><div class="mstate"><span class="badge ok">正常</span></div><button class="arrow" type="button" data-expand="md-16">›</button><div class="metric-detail" id="md-16" hidden>用内容指纹核对记忆有没有被改坏，近 24 小时没有对不上的条目。</div></div>
+      <div class="metric-row" data-row data-level="ok" data-group="落盘校验"><div class="mname"><span class="sw"></span><span>质量拦截</span></div><div class="mval">7 条</div><div class="mthr">正常过滤，不设告警</div><div class="mstate"><span class="badge">过滤</span></div><button class="arrow" type="button" data-expand="md-17">›</button><div class="metric-detail" id="md-17" hidden>内容太短或信号弱的记忆被自动挡下 7 条；这是正常过滤，不是故障。</div></div>
+    </div>
+
+    <div class="metric-group" data-group="人工裁决">
+      <div class="metric-group-hd"><b>人工裁决</b><span class="mini">冲突队列现存量</span><span class="badge warn">1 项提醒</span></div>
+      <div class="metric-row" data-row data-level="ok" data-group="人工裁决"><div class="mname"><span class="sw"></span><span>待裁决</span></div><div class="mval">3 条</div><div class="mthr">超过 20 条提醒</div><div class="mstate"><span class="badge ok">正常</span></div><button class="arrow" type="button" data-expand="md-18">›</button><div class="metric-detail" id="md-18" hidden>两份记忆说法打架、需要人工挑一个的现存量。</div></div>
+      <div class="metric-row" data-row data-level="warn" data-group="人工裁决"><div class="mname"><span class="sw warn"></span><span>超期未办</span></div><div class="mval">1 条</div><div class="mthr">出现 1 条就提醒</div><div class="mstate"><span class="badge warn">告警</span></div><button class="arrow" type="button" data-expand="md-19">›</button><div class="metric-detail" id="md-19" hidden>挂了超过 7 天仍没人处理的冲突有 1 条。</div></div>
+    </div>
+
+    <div class="metric-group" data-group="采集备份">
+      <div class="metric-group-hd"><b>采集备份</b><span class="mini">主进程状态</span><span class="badge ok">2 项</span></div>
+      <div class="metric-row" data-row data-level="ok" data-group="采集备份"><div class="mname"><span class="sw"></span><span>采集器</span></div><div class="mval">在跑</div><div class="mthr">停止或连续失败提醒</div><div class="mstate"><span class="badge ok">正常</span></div><button class="arrow" type="button" data-expand="md-20">›</button><div class="metric-detail" id="md-20" hidden>后台自动把 Agent 会话收进记忆的采集器正在运行，没有连续失败。</div></div>
+      <div class="metric-row" data-row data-level="ok" data-group="采集备份"><div class="mname"><span class="sw"></span><span>最近备份</span></div><div class="mval">2 天</div><div class="mthr">超过 7 天提醒</div><div class="mstate"><span class="badge ok">正常</span></div><button class="arrow" type="button" data-expand="md-21">›</button><div class="metric-detail" id="md-21" hidden>记忆库上一次备份在 2 天前；备份目录由全局参数指定。</div></div>
+    </div>
+
+    <div class="metric-group" data-group="安全">
+      <div class="metric-group-hd"><b>安全</b><span class="mini">管理入口</span><span class="badge warn">1 项提醒</span></div>
+      <div class="metric-row" data-row data-level="warn" data-group="安全"><div class="mname"><span class="sw warn"></span><span>解锁失败</span></div><div class="mval">4 次</div><div class="mthr">超过 3 次提醒</div><div class="mstate"><span class="badge warn">告警</span></div><button class="arrow" type="button" data-expand="md-22">›</button><div class="metric-detail" id="md-22" hidden>管理密码输错 4 次；连续输错会被临时锁住，这里提前看苗头。</div></div>
+    </div>
+
+    <div id="metrics-empty" hidden><div class="empty"><div class="ec">0</div><b>当前筛选没有指标</b><span>换一个分组，或关闭「只看异常」。</span></div></div>
+    <div class="note" style="padding:8px 2px 2px">显示「暂无数据」表示这一项还没有真实来源，或这个时间窗里没有记录；不会拿 0 或「正常」冒充读数。</div>
+  </div>
+</div>
+
+<div data-panel-group="monitor" data-panel="alerts" hidden>
+  <div class="card">
+    <div class="card-hd">
+      <h2>告警时间线</h2><span class="badge warn" id="alert-count">6 条</span>
+      <div class="right">
+        <div class="seg" data-seg="alert-level"><button class="on" type="button" data-value="all">全部</button><button type="button" data-value="warn">告警</button><button type="button" data-value="crit">严重</button></div>
+        <select class="select" id="alert-agent" style="width:112px;height:27px;font-size:10.5px"><option>全部 Agent</option><option>Qoder 9.9</option><option>Codex</option></select>
+      </div>
+    </div>
+    <div class="card-bd" style="padding:8px 10px;border-bottom:1px solid var(--line)">
+      <div class="chips" data-choice-group data-multi="false" data-testid="alert-window"><button class="chip" type="button" data-choice="1h">近 1 小时</button><button class="chip on" type="button" data-choice="24h">近 24 小时</button><button class="chip" type="button" data-choice="7d">近 7 天</button></div>
+    </div>
+    <div id="alert-list">
+      <div class="alert-row" data-level="warn"><span class="tm">14:18</span><span class="badge warn">告警</span><div class="msg"><b>补炼队列出现 2 条失败</b><span>后台任务 · 本机 · 已重试 1 次</span></div><div class="act"><button class="btn xs ghost" type="button" data-toast="已打开对应后台任务">处置</button><button class="btn xs ghost" type="button" data-toast="已打开审计链路">审计</button></div></div>
+      <div class="alert-row" data-level="warn"><span class="tm">13:52</span><span class="badge warn">告警</span><div class="msg"><b>解锁失败次数达到 4 次</b><span>安全 · 来自本机管理入口</span></div><div class="act"><button class="btn xs ghost" type="button" data-toast="已打开安全审计">处置</button><button class="btn xs ghost" type="button" data-toast="已打开审计链路">审计</button></div></div>
+      <div class="alert-row" data-level="warn"><span class="tm">11:06</span><span class="badge warn">告警</span><div class="msg"><b>冲突待裁决超过 24 小时</b><span>人工裁决 · 1 条超期 · 来自本机</span></div><div class="act"><button class="btn xs ghost" type="button" data-toast="已打开冲突裁决">处置</button><button class="btn xs ghost" type="button" data-toast="已打开审计链路">审计</button></div></div>
+      <div class="alert-row" data-level="warn"><span class="tm">09:20</span><span class="badge warn">告警</span><div class="msg"><b>Agent 连接连续失败 3 次</b><span>连接状况 · 已恢复 · 最近一次 0.3 秒</span></div><div class="act"><button class="btn xs ghost" type="button" data-toast="已打开连接详情">查看</button><button class="btn xs ghost" type="button" data-toast="已打开审计链路">审计</button></div></div>
+      <div class="alert-row" data-level="warn"><span class="tm">昨天 22:14</span><span class="badge warn">告警</span><div class="msg"><b>备份目录短暂不可读</b><span>采集备份 · 已恢复 · 当前备份 2 天前</span></div><div class="act"><button class="btn xs ghost" type="button" data-toast="已打开备份详情">查看</button><button class="btn xs ghost" type="button" data-toast="已打开审计链路">审计</button></div></div>
+      <div class="alert-row" data-level="warn"><span class="tm">昨天 18:02</span><span class="badge warn">告警</span><div class="msg"><b>冲突队列新增 2 条待裁决</b><span>人工裁决 · 现存 3 条 · 1 条超期</span></div><div class="act"><button class="btn xs ghost" type="button" data-toast="已打开冲突裁决">处置</button><button class="btn xs ghost" type="button" data-toast="已打开审计链路">审计</button></div></div>
+    </div>
+    <div id="alert-empty" hidden><div class="empty"><div class="ec">0</div><b>当前筛选没有告警</b><span>放宽时间窗或级别后再看；空账本不会预置演示告警。</span><button class="btn sm" type="button" id="alert-reset">清除筛选</button></div></div>
+    <div class="card-ft"><span>只回放真实告警审计</span><span class="right">点击可跳到审计或记忆</span></div>
+  </div>
+</div>
+
+<div data-panel-group="monitor" data-panel="tasks" hidden>
+  <div class="card">
+    <div class="card-hd"><h2>后台操作状态</h2><span class="badge">近 24 小时</span><div class="right"><span class="mini">排队中不算失败</span><button class="btn xs" type="button" data-toast="已刷新后台任务">刷新</button></div></div>
+    <div class="card-bd">
+      <div class="task-stat">
+        <div class="t"><span>排队中</span><b>0<em>项</em></b></div>
+        <div class="t"><span>进行中</span><b style="color:var(--accent)">1<em>项</em></b></div>
+        <div class="t"><span>已完成</span><b>26<em>项</em></b></div>
+        <div class="t"><span>失败</span><b style="color:var(--warn)">2<em>项</em></b></div>
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th style="width:92px">时间</th><th>操作</th><th style="width:92px">状态</th><th style="width:110px">对象</th><th style="width:80px" class="act">详情</th></tr></thead>
+          <tbody>
+            <tr><td class="num">14:30:12</td><td><b>记忆精炼</b><span class="mini"> · 补炼队列</span></td><td><span class="badge info">进行中</span></td><td class="mono">mem_01J9K7</td><td class="act"><button class="btn xs ghost" type="button" data-toast="已打开操作详情">查看</button></td></tr>
+            <tr><td class="num">14:18:04</td><td><b>记忆精炼</b><span class="mini"> · 重试 1 次</span></td><td><span class="badge warn">失败</span></td><td class="mono">mem_01J8Q2</td><td class="act"><button class="btn xs ghost" type="button" data-toast="已打开失败详情">查看</button></td></tr>
+            <tr><td class="num">14:02:33</td><td><b>记忆合并</b><span class="mini"> · 相似度 0.82</span></td><td><span class="badge ok">已完成</span></td><td class="mono">mem_01J8Q2</td><td class="act"><button class="btn xs ghost" type="button" data-toast="已打开操作详情">查看</button></td></tr>
+            <tr><td class="num">03:00:00</td><td><b>遗忘周期</b><span class="mini"> · 每日</span></td><td><span class="badge ok">已完成</span></td><td class="mono">全库</td><td class="act"><button class="btn xs ghost" type="button" data-toast="已打开操作详情">查看</button></td></tr>
+            <tr><td class="num">02:10:00</td><td><b>每日备份</b><span class="mini"> · 主进程</span></td><td><span class="badge ok">已完成</span></td><td class="mono">本机目录</td><td class="act"><button class="btn xs ghost" type="button" data-toast="已打开操作详情">查看</button></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div id="tasks-empty" hidden><div class="empty"><div class="ec">0</div><b>暂无后台操作记录</b><span>定时任务、精炼、合并或同步发生后才会出现行。</span></div></div>
+    </div>
+    <div class="card-ft"><span>从真实审计聚合，只读不改落盘</span><span class="right">失败与跳过分开</span></div>
+  </div>
+
+  <div class="grid-3 mt10">
+    <section class="card"><div class="card-hd"><h2>精炼成功</h2></div><div class="card-bd"><div class="v" style="font-size:23px;font-weight:650">128 <span class="mini">条</span></div><div class="note mt8">另有 9 条因内容太少跳过，不算失败。</div></div></section>
+    <section class="card warn"><div class="card-hd"><h2>精炼失败</h2></div><div class="card-bd"><div class="v" style="font-size:23px;font-weight:650;color:var(--warn)">2 <span class="mini">条</span></div><div class="note mt8">可在上方列表查看失败对象与原因。</div></div></section>
+    <section class="card"><div class="card-hd"><h2>精炼等待</h2></div><div class="card-bd"><div class="v" style="font-size:23px;font-weight:650">0 <span class="mini">条</span></div><div class="note mt8">当前没有积压；超过 1,000 条会提醒。</div></div></section>
+  </div>
+</div>
+
+      </div>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</div>
+<script>
+
+function $(s,r=document){return r.querySelector(s)}
+function $$(s,r=document){return [...r.querySelectorAll(s)]}
+let toastTimer=0;
+function toast(msg){
+  const el=$('#toast'); if(!el) return;
+  el.textContent=msg; el.classList.add('show');
+  clearTimeout(toastTimer); toastTimer=setTimeout(()=>el.classList.remove('show'),2200);
+}
+const params=new URLSearchParams(location.search);
+const demo=params.get('demo')||'';
+if(demo) document.documentElement.dataset.demo=demo;
+
+$$('[data-tabs]').forEach(nav=>{
+  const tabs=$$('[data-tab]',nav);
+  const keys=tabs.map(t=>t.dataset.tab);
+  const activate=id=>{
+    if(!keys.includes(id)) return;
+    tabs.forEach(t=>{const on=t.dataset.tab===id;t.classList.toggle('active',on);t.setAttribute('aria-selected',on?'true':'false')});
+    const scope=nav.dataset.tabs;
+    $$('[data-panel]').forEach(p=>{ if(p.dataset.panelGroup===scope) p.hidden=p.dataset.panel!==id; });
+  };
+  tabs.forEach(t=>t.addEventListener('click',()=>activate(t.dataset.tab)));
+  const hash=location.hash.replace('#','');
+  activate(keys.includes(hash)?hash:keys[0]);
+  nav._activate=activate;
+});
+$$('[data-goto-tab]').forEach(b=>b.addEventListener('click',()=>{
+  const nav=$('[data-tabs="'+b.dataset.gotoScope+'"]');
+  if(nav&&nav._activate) nav._activate(b.dataset.gotoTab);
+  window.scrollTo({top:0,behavior:'smooth'});
+}));
+$$('[data-seg]').forEach(group=>{
+  const btns=$$('button',group);
+  btns.forEach(b=>b.addEventListener('click',()=>{
+    btns.forEach(x=>{x.classList.toggle('on',x===b);x.setAttribute('aria-pressed',x===b?'true':'false')});
+    group.dispatchEvent(new CustomEvent('segchange',{detail:{value:b.dataset.value,button:b},bubbles:true}));
+  }));
+});
+$$('[data-choice-group]').forEach(group=>{
+  const multi=group.dataset.multi==='true';
+  const btns=$$('[data-choice]',group);
+  btns.forEach(b=>b.addEventListener('click',()=>{
+    if(multi){b.classList.toggle('on');b.setAttribute('aria-pressed',b.classList.contains('on')?'true':'false');}
+    else{btns.forEach(x=>{x.classList.toggle('on',x===b);x.setAttribute('aria-pressed',x===b?'true':'false')});}
+    group.dispatchEvent(new CustomEvent('choicechange',{detail:{value:b.dataset.choice,button:b},bubbles:true}));
+  }));
+});
+$$('.switch').forEach(s=>{
+  if(!s.hasAttribute('role')) s.setAttribute('role','switch');
+  s.setAttribute('aria-checked',s.classList.contains('on')?'true':'false');
+  s.tabIndex=0;
+  const flip=()=>{s.classList.toggle('on');s.setAttribute('aria-checked',s.classList.contains('on')?'true':'false');s.dispatchEvent(new Event('change',{bubbles:true}));};
+  s.addEventListener('click',flip);
+  s.addEventListener('keydown',e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();flip();}});
+});
+$$('[data-expand]').forEach(b=>b.addEventListener('click',e=>{
+  e.stopPropagation();
+  const target=document.getElementById(b.dataset.expand);
+  if(!target) return;
+  const open=target.hidden;
+  target.hidden=!open;
+  if(!b.classList.contains('arrow')) b.textContent=open?'收起':'展开';
+  b.closest('[data-row]')?.classList.toggle('open',open);
+}));
+$$('[data-modal-open]').forEach(b=>b.addEventListener('click',()=>{
+  const m=document.getElementById(b.dataset.modalOpen); if(!m) return;
+  m.classList.add('show'); const f=m.querySelector('input,textarea,button'); if(f) setTimeout(()=>f.focus(),40);
+}));
+$$('[data-modal-close]').forEach(b=>b.addEventListener('click',()=>b.closest('.modal-mask')?.classList.remove('show')));
+$$('.modal-mask').forEach(m=>m.addEventListener('click',e=>{if(e.target===m) m.classList.remove('show')}));
+document.addEventListener('keydown',e=>{if(e.key==='Escape') $$('.modal-mask.show').forEach(m=>m.classList.remove('show'))});
+$$('[data-toast]').forEach(b=>b.addEventListener('click',()=>toast(b.dataset.toast)));
+
+(() => {
+  $('#monitor-refresh').addEventListener('click', () => {
+    const d = new Date();
+    $('#last-refresh').textContent = d.toLocaleTimeString('zh-CN', { hour12: false });
+    toast('已刷新本机监控数据');
+  });
+  $('#monitor-retry')?.addEventListener('click', () => {
+    $('#monitor-error').hidden = true;
+    $('#monitor-loading').hidden = false;
+    setTimeout(() => { $('#monitor-loading').hidden = true; toast('已恢复读取'); }, 700);
+  });
+  $('#empty-refresh')?.addEventListener('click', () => toast('账本仍为空；写入后刷新即可看到指标'));
+
+  // 指标筛选
+  const search = $('#metric-search');
+  let groupFilter = 'all';
+  let onlyBad = false;
+  const applyMetrics = () => {
+    const q = search.value.trim().toLowerCase();
+    let visible = 0;
+    $$('.metric-row[data-row]').forEach(row => {
+      const text = row.textContent.toLowerCase();
+      const groupOK = groupFilter === 'all' || row.dataset.group === groupFilter;
+      const levelOK = !onlyBad || row.dataset.level !== 'ok';
+      const show = groupOK && levelOK && (!q || text.includes(q));
+      row.hidden = !show; if (show) visible++;
+    });
+    $$('.metric-group').forEach(g => {
+      const any = $$('.metric-row[data-row]', g).some(r => !r.hidden);
+      g.hidden = !any;
+    });
+    $('#metrics-empty').hidden = visible > 0;
+  };
+  search.addEventListener('input', applyMetrics);
+  $('#metric-groups').addEventListener('choicechange', e => { groupFilter = e.detail.value; applyMetrics(); });
+  $('#only-bad').addEventListener('change', () => { onlyBad = $('#only-bad').classList.contains('on'); applyMetrics(); });
+
+  // 告警筛选
+  let alertLevel = 'all';
+  let alertWindow = '24h';
+  const applyAlerts = () => {
+    let n = 0;
+    $$('#alert-list .alert-row').forEach((r, i) => {
+      let show = alertLevel === 'all' || r.dataset.level === alertLevel;
+      if (alertWindow === '1h' && i > 0) show = false;
+      if (alertWindow === '7d') show = true;
+      r.hidden = !show; if (show) n++;
+    });
+    $('#alert-count').textContent = n + ' 条';
+    $('#alert-empty').hidden = n !== 0;
+  };
+  $('[data-seg="alert-level"]')?.addEventListener('segchange', e => { alertLevel = e.detail.value; applyAlerts(); });
+  $('[data-testid="alert-window"]')?.addEventListener('choicechange', e => { alertWindow = e.detail.value; applyAlerts(); });
+  $('#alert-agent')?.addEventListener('change', e => {
+    if (e.target.value !== '全部 Agent') toast('已按 Agent 筛选（样例数据未按 Agent 拆分）');
+    else applyAlerts();
+  });
+  $('#alert-reset')?.addEventListener('click', () => {
+    alertLevel = 'all'; alertWindow = '24h';
+    $('[data-seg="alert-level"]')?.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.value === 'all'));
+    $('[data-testid="alert-window"]')?.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.value === '24h'));
+    applyAlerts();
+  });
+
+  // 行内详情箭头在通用逻辑里处理；整行点击也展开
+  $$('.metric-row[data-row]').forEach(row => {
+    row.addEventListener('click', e => {
+      if (e.target.closest('button')) return;
+      row.querySelector('.arrow')?.click();
+    });
+  });
+
+  const demo = document.documentElement.dataset.demo;
+  const hideAll = () => $$('[data-panel-group="monitor"]').forEach(p => p.hidden = true);
+  if (demo === 'loading') { hideAll(); $('#monitor-loading').hidden = false; }
+  if (demo === 'error') { hideAll(); $('#monitor-error').hidden = false; }
+  if (demo === 'empty') {
+    hideAll();
+    $('#monitor-empty-view').hidden = false;
+    const ab = $('[data-tab="alerts"] .num'); if (ab) ab.textContent = '0';
+    const nav = $('.item.active .count'); if (nav) nav.hidden = true;
+    $$('[data-tabs="monitor"] [data-tab]').forEach((t, i) => {
+      if (i > 0) { t.disabled = true; t.title = '账本为空，暂无数据'; }
+    });
+  }
+  if (demo === 'metrics') $('[data-tabs="monitor"]')?._activate?.('metrics');
+  if (demo === 'alerts') $('[data-tabs="monitor"]')?._activate?.('alerts');
+  if (demo === 'tasks') $('[data-tabs="monitor"]')?._activate?.('tasks');
+  if (demo === 'noalerts') {
+    $('[data-tabs="monitor"]')?._activate?.('alerts');
+    $$('#alert-list .alert-row').forEach(r => r.hidden = true);
+    $('#alert-count').textContent = '0 条';
+    const badge = $('[data-tab="alerts"] .num'); if (badge) badge.textContent = '0';
+    $('#alert-empty').hidden = false;
+  }
+  if (demo === 'notasks') {
+    $('[data-tabs="monitor"]')?._activate?.('tasks');
+    $('#tasks-empty').hidden = false;
+    const t = $('[data-panel="tasks"] .table-wrap'); if (t) t.hidden = true;
+  }
+  if (demo === 'nosample') {
+    $('[data-tabs="monitor"]')?._activate?.('metrics');
+    ['连接状况','采集备份','落盘校验'].forEach(g => {
+      $$('.metric-row[data-group="'+g+'"]').forEach(row => {
+        if (row.querySelector('.mval').textContent.includes('率') || row.querySelector('.mname').textContent.includes('备份') || row.querySelector('.mname').textContent.includes('校验')) {
+          row.querySelector('.mval').textContent = '暂无数据';
+          row.querySelector('.mval').classList.add('none');
+          row.querySelector('.mstate').innerHTML = '<span class="badge">暂无结论</span>';
+          row.querySelector('.sw').classList.add('none');
+        }
+      });
+    });
+  }
+})();
+
+</script>
+</body>
+</html>

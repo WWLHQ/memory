@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>全局参数 · 重设计原型</title>
+<style>
+:root{
+  --bg:#F3F5F8;--surface:#FFFFFF;--surface2:#EDF1F6;--surface3:#E5EAF2;
+  --ink:#0B1526;--ink2:#3D4F66;--muted:#5A6B82;--faint:#7A8AA0;
+  --line:#DCE4EE;--line2:#E6ECF3;--brand:#0088CC;--accent:var(--brand);--accent-ink:#fff;
+  --ok:#0E9F6E;--warn:#B45309;--bad:#DC2626;--ok-soft:rgba(14,159,110,.10);--warn-soft:rgba(180,83,9,.10);--bad-soft:rgba(220,38,38,.10);
+  --mono:ui-monospace,"Cascadia Mono",Consolas,monospace;--sans:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.5 var(--sans)}
+.page{max-width:1100px;margin:0 auto;padding:20px 22px 40px}
+
+/* 页头：标题 + 一句状态 + 主操作 */
+.head{display:flex;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+.head h1{font-size:18px;font-weight:650;margin:0}
+.head .state{font-size:11px;color:var(--muted)}
+.head .state b{color:var(--ok)}
+.head .act{margin-left:auto;display:flex;gap:8px}
+.btn{height:30px;padding:0 13px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink2);font:inherit;font-size:12px;cursor:pointer}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+
+/* 功能分栏：横向 tab，一次只看一个功能域 */
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin-bottom:16px;overflow-x:auto}
+.tab{height:36px;padding:0 14px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--muted);font:inherit;font-size:12.5px;cursor:pointer;white-space:nowrap}
+.tab:hover{color:var(--ink2)}
+.tab.active{color:var(--ink);border-bottom-color:var(--accent);font-weight:600}
+.tab .n{font:500 9.5px/16px var(--mono);padding:0 5px;height:16px;min-width:17px;display:inline-block;border-radius:8px;background:var(--surface3);color:var(--muted);text-align:center;margin-left:5px}
+.tab.active .n{background:var(--accent-soft);color:var(--accent)}
+.panel{display:none}
+.panel.show{display:block}
+
+/* 设置行：左标签 + 右控件，一行一事 */
+.card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin-bottom:12px}
+.card > h2{font-size:12px;font-weight:600;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+.card > h2 .tag{font:400 10px var(--mono);color:var(--faint);border:1px solid var(--line);border-radius:4px;padding:0 5px}
+.row{display:flex;align-items:center;gap:12px;min-height:38px;padding:7px 0;border-top:1px solid var(--line2);flex-wrap:wrap}
+.row:first-of-type{border-top:0}
+.row .k{flex:0 0 108px;color:var(--ink2);font-size:12px}
+.row .v{flex:1;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.row .hint{font-size:10.5px;color:var(--faint)}
+
+/* 分段选择（替代解释性长句） */
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{border:0;border-right:1px solid var(--line);background:var(--surface);color:var(--muted);padding:5px 13px;font:inherit;font-size:11.5px;cursor:pointer}
+.seg button:last-child{border-right:0}
+.seg button.on{background:var(--accent);color:var(--accent-ink);font-weight:600}
+input[type=number],input[type=text],select{height:29px;padding:0 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);font:inherit;font-size:12px}
+input[type=number]{width:88px}
+code{font:11px var(--mono);background:var(--surface2);border-radius:4px;padding:2px 6px;color:var(--ink2)}
+.badge{font-size:10px;padding:2px 7px;border-radius:4px;white-space:nowrap}
+.badge.on{background:var(--ok-soft);color:var(--ok)}
+.badge.off{background:var(--surface2);color:var(--faint);border:1px solid var(--line)}
+.badge.bad{background:var(--bad-soft);color:var(--bad)}
+.badge.warn{background:var(--warn-soft);color:var(--warn)}
+.dim{color:var(--faint);font-size:11px}
+
+/* 三层开关（A/B/C）：一行一层 */
+.layer{display:flex;align-items:center;gap:10px;min-height:46px;padding:9px 0;border-top:1px solid var(--line2);flex-wrap:wrap}
+.layer:first-of-type{border-top:0}
+.layer .name{font-size:12px;font-weight:600;min-width:96px}
+.layer .pick{margin-left:auto}
+.note{font-size:11px;color:var(--muted);margin-top:8px}
+
+/* 紧凑表：只读策略 */
+table{width:100%;border-collapse:collapse;font-size:11.5px}
+th{text-align:left;color:var(--muted);font-weight:500;font-size:10.5px;padding:5px 8px;border-bottom:1px solid var(--line)}
+td{padding:6px 8px;border-bottom:1px solid var(--line2);color:var(--ink2)}
+tr:last-child td{border-bottom:0}
+.stats{display:flex;gap:18px;flex-wrap:wrap;font-size:11.5px;color:var(--muted)}
+.stats b{font:600 15px var(--mono);color:var(--ink);margin-right:3px}
+details{margin-top:4px}
+summary{cursor:pointer;font-size:12px;color:var(--ink2)}
+footer{display:flex;gap:10px;align-items:center;margin-top:14px;font-size:11px;color:var(--faint);flex-wrap:wrap}
+footer .spacer{flex:1}
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="head">
+    <h1>🧩 全局参数</h1>
+    <span class="state">快照 v3 · 最近保存 11-30 21:04 · <b>无未保存改动</b></span>
+    <div class="act">
+      <button class="btn" type="button">放弃改动</button>
+      <button class="btn primary" type="button">保存</button>
+    </div>
+  </div>
+
+  <div class="tabs" id="tabs">
+    <button class="tab active" data-p="memory">记忆策略<span class="n">4</span></button>
+    <button class="tab" data-p="recall">召回<span class="n">3</span></button>
+    <button class="tab" data-p="resource">资源<span class="n">3</span></button>
+    <button class="tab" data-p="system">系统<span class="n">2</span></button>
+    <button class="tab" data-p="advanced">高级 <span class="n">2</span></button>
+  </div>
+
+  <!-- ① 记忆策略：只保留决策项，一行一事 -->
+  <div class="panel show" id="p-memory">
+    <div class="card">
+      <h2>记忆生命周期 <span class="tag">本机内核</span></h2>
+      <div class="row"><div class="k">遗忘速度</div><div class="v"><div class="seg"><button>慢</button><button class="on">中</button><button>快</button></div><span class="hint">半衰期 180 天</span></div></div>
+      <div class="row"><div class="k">保留时长</div><div class="v"><div class="seg"><button>长期</button><button class="on">数月</button><button>数周</button><button>短期</button></div><span class="hint">归档 180 天</span></div></div>
+      <div class="row"><div class="k">自动整理</div><div class="v"><div class="seg"><button class="on">开</button><button>关</button></div></div></div>
+      <div class="row"><div class="k">重要程度</div><div class="v"><div class="seg"><button>普通</button><button class="on">重要</button><button>锁定</button></div></div></div>
+    </div>
+    <div class="card">
+      <h2>分类策略 <span class="tag">只读 · 内核真值</span></h2>
+      <table>
+        <thead><tr><th>分类</th><th>半衰期</th><th>归档</th><th>自动合并</th></tr></thead>
+        <tbody>
+          <tr><td>事实</td><td>365 天</td><td>90 天</td><td>开</td></tr>
+          <tr><td>决策</td><td>180 天</td><td>90 天</td><td>开</td></tr>
+          <tr><td>坑 / 任务状态</td><td>30 天</td><td>90 天</td><td>开</td></tr>
+          <tr><td>洞察</td><td>14 天</td><td>90 天</td><td>关</td></tr>
+          <tr><td>偏好</td><td>30 天</td><td>90 天</td><td>关</td></tr>
+          <tr><td>上下文</td><td>2 天</td><td>90 天</td><td>关</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ② 召回：三层一行，状态即真值 -->
+  <div class="panel" id="p-recall">
+    <div class="card">
+      <h2>强制召回 <span class="tag">独立生效</span></h2>
+      <div class="layer">
+        <span class="name">A 宿主钩子</span><span class="badge on">已启用</span><span class="badge on">本轮命中 2 条</span>
+        <span class="pick seg"><button class="on">启用</button><button>不启用</button></span>
+      </div>
+      <div class="layer">
+        <span class="name">B LLM 网关</span><span class="badge off">未启用</span>
+        <span class="pick seg"><button>启用</button><button class="on">不启用</button></span>
+      </div>
+      <div class="layer">
+        <span class="name">C 内核门禁</span><span class="badge on">已启用</span>
+        <span class="pick seg"><button class="on">启用</button><button>不启用</button></span>
+      </div>
+      <footer><span>已启用 2 / 3</span><span class="spacer"></span><button class="btn">刷新</button><button class="btn primary">保存并生效</button></footer>
+    </div>
+  </div>
+
+  <!-- ③ 资源：单价与额度 -->
+  <div class="panel" id="p-resource">
+    <div class="card">
+      <h2>计价与配额 <span class="tag">留空 = 未设置</span></h2>
+      <div class="row"><div class="k">成本单价</div><div class="v"><input type="number" placeholder="未设置"><span class="hint">¥ / 百万预算单位</span></div></div>
+      <div class="row"><div class="k">反代理单价</div><div class="v"><input type="number" placeholder="未设置"><span class="hint">¥ / 千次</span></div></div>
+      <div class="row"><div class="k">反代理日配额</div><div class="v"><input type="number" placeholder="未设置"><span class="hint">次 / 日</span></div></div>
+    </div>
+    <div class="card">
+      <h2>后台补炼 <span class="tag">管理员</span></h2>
+      <div class="stats"><span><b>12</b>待炼</span><span><b>348</b>已炼</span><span><b>2</b>失败</span><span><b>7</b>跳过</span></div>
+      <div class="row"><div class="k">队列</div><div class="v"><div class="seg"><button class="on">开启</button><button>暂停</button></div><button class="btn">存量入队</button><button class="btn">重试失败</button></div></div>
+      <div class="row"><div class="k">每日额度</div><div class="v"><div class="seg"><button class="on">限额</button><button>不限额</button></div><input type="number" value="500"><span class="hint">行 / 日</span><button class="btn">保存</button></div></div>
+    </div>
+  </div>
+
+  <!-- ④ 系统：位置、备份、常驻、审计 -->
+  <div class="panel" id="p-system">
+    <div class="card">
+      <h2>数据位置 <span class="tag">管理员</span></h2>
+      <div class="row"><div class="k">当前目录</div><div class="v"><code>C:\Users\LHQ\MultiAgent Memory\data</code><button class="btn">更改</button><button class="btn">恢复默认</button><button class="btn">打开</button></div></div>
+      <div class="row"><div class="k">自动备份</div><div class="v"><div class="seg"><button class="on">开</button><button>关</button></div><span class="hint">每天</span><select><option>03</option><option selected>04</option></select>:<select><option>00</option><option selected>30</option></select><span class="hint">保留</span><input type="number" value="7"><span class="hint">份</span><button class="btn">选择目录</button><button class="btn primary">立即备份</button></div></div>
+    </div>
+    <div class="card">
+      <h2>后台常驻 <span class="tag">桌面端</span></h2>
+      <div class="row"><div class="k">关窗后留托盘</div><div class="v"><div class="seg"><button class="on">启用</button><button>不启用</button></div><span class="badge on">托盘已建</span></div></div>
+      <div class="row"><div class="k">开机自启</div><div class="v"><div class="seg"><button class="on">启用</button><button>不启用</button></div><span class="badge on">系统已写入</span></div></div>
+    </div>
+    <div class="card">
+      <h2>审计与同步 <span class="tag">只读</span></h2>
+      <div class="row"><div class="k">签名封存</div><div class="v"><span class="badge on">已封存 1,284 条</span><span class="badge warn">旧版未签名 6 条</span></div></div>
+      <div class="row"><div class="k">当前租户</div><div class="v"><code>ent_001</code><code>team_001</code><code>user_001</code></div></div>
+      <div class="row"><div class="k">同步中枢</div><div class="v"><span class="badge on">已连接</span><span class="hint">游标 4,821 · L0 密文不同步</span></div></div>
+    </div>
+  </div>
+
+  <!-- ⑤ 高级：底层参数折叠，默认收起 -->
+  <div class="panel" id="p-advanced">
+    <div class="card">
+      <h2>开发者模式 <span class="tag">仅记录 · 不参与生效</span></h2>
+      <details>
+        <summary>展开底层参数</summary>
+        <div class="row"><div class="k">模式权重</div><div class="v"><input type="number" value="0.35"><input type="number" value="0.30"><input type="number" value="0.15"><input type="number" value="0.20"><span class="badge on">和 = 1.00</span></div></div>
+        <div class="row"><div class="k">字节上限</div><div class="v"><input type="number" value="1500"><input type="number" value="2000"><input type="number" value="3000"><span class="badge on">递增</span></div></div>
+        <div class="row"><div class="k">补查阈值</div><div class="v"><input type="number" value="0.85"><input type="number" value="0.90"><input type="number" value="0.6"><input type="number" value="200"></div></div>
+        <div class="row"><div class="k">老化天数</div><div class="v"><input type="number" value="90"><input type="number" value="180"><span class="badge on">N &lt; M</span></div></div>
+      </details>
+    </div>
+  </div>
+
+  <footer>
+    <span id="foot-state">快照 v3 · 最近保存 11-30 21:04</span>
+    <span class="spacer"></span>
+    <button class="btn primary" type="button">保存</button>
+  </footer>
+</div>
+<script>
+document.getElementById('tabs').addEventListener('click',function(e){
+  var t=e.target.closest('.tab'); if(!t)return;
+  document.querySelectorAll('.tab').forEach(function(x){x.classList.toggle('active',x===t)});
+  document.querySelectorAll('.panel').forEach(function(p){p.classList.toggle('show',p.id==='p-'+t.dataset.p)});
+});
+document.addEventListener('click',function(e){
+  if(e.target.closest('.seg button')){
+    var b=e.target.closest('.seg button');
+    b.parentNode.querySelectorAll('button').forEach(function(x){x.classList.remove('on')});
+    b.classList.add('on');
+  }
+});
+</script>
+</body>
+</html>

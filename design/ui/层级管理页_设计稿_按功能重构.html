@@ -1,0 +1,1195 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>层级管理 · 按功能重构设计稿</title>
+<style>
+:root{
+  --bg:#f7f9fb;--panel:#fff;--panel2:#edf1f5;--line:#dce3ea;--txt:#0e1926;--muted:#4d5e72;--dim:#5f7085;
+  --accent:#0e7490;--accent-soft:rgba(14,116,144,.09);--accent-line:rgba(14,116,144,.32);
+  --ok:#15803d;--ok-soft:rgba(21,128,61,.09);--warn:#b45309;--warn-soft:rgba(180,83,9,.10);
+  --err:#b42318;--err-soft:rgba(180,35,24,.09);--violet:#6b5b95;--violet-soft:rgba(107,91,149,.10);
+  --mono:ui-monospace,"Cascadia Mono","JetBrains Mono",Consolas,monospace;
+  --sans:"Segoe UI Variable Text","Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent-line);outline-offset:1px}
+.app{height:100%;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
+
+/* 壳层（与首页 / 全局参数 / 账号安全 / 净化生长 / 生命周期稿一致） */
+.titlebar{height:36px;flex:none;display:flex;align-items:center;gap:9px;padding:0 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+.logo{width:21px;height:21px;border-radius:5px;background:var(--accent);color:#fff;display:grid;place-items:center;font:700 10px/1 var(--mono);letter-spacing:-.04em}
+.appname{font-size:12.5px;font-weight:650;letter-spacing:-.01em}
+.stratum{font-size:10px;color:var(--dim);border:1px solid var(--line);border-radius:9px;padding:0 6px;line-height:16px}
+.cmd-entry{margin-left:26px;width:250px;height:23px;display:flex;align-items:center;gap:6px;padding:0 8px;border:1px solid var(--line);border-radius:5px;background:var(--panel2);color:var(--dim);font-size:11px}
+.cmd-entry kbd{margin-left:auto;font:10px var(--mono);border:1px solid var(--line);border-radius:3px;padding:0 4px;background:var(--panel);color:var(--muted)}
+.tb-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.theme-pick{display:flex;border:1px solid var(--line);border-radius:5px;overflow:hidden}
+.theme-pick span{width:25px;height:21px;display:grid;place-items:center;font-size:10px;color:var(--muted)}
+.theme-pick span.on{background:var(--accent-soft);color:var(--accent)}
+.avatar{width:22px;height:22px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;font:700 10px var(--sans)}
+.role{font-size:11px;color:var(--muted)}
+
+.cmdbar{height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px;background:var(--panel2);border-bottom:1px solid var(--line)}
+.cb-icon{width:20px;height:20px;display:grid;place-items:center;border-radius:4px;color:var(--muted);font-size:12px}
+.crumb{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}
+.crumb b{color:var(--txt);font-weight:600}
+.cb-right{margin-left:auto;display:flex;align-items:center;gap:6px}
+.cb-btn{height:22px;padding:0 8px;border:1px solid transparent;border-radius:4px;background:transparent;color:var(--muted);font-size:11px}
+.cb-btn:hover{background:#e2e8f0;color:var(--txt)}
+.cb-btn kbd{font:9.5px var(--mono);color:var(--dim);margin-left:4px}
+
+.body{flex:1;display:flex;min-height:0}
+.nav{width:206px;flex:none;background:var(--panel2);border-right:1px solid var(--line);padding:10px 8px 12px;overflow:hidden}
+.nav-head{height:30px;display:flex;align-items:center;gap:6px;padding:0 7px 8px;color:var(--txt);font-size:11px;font-weight:600}
+.nav-head .dot{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.nav-head .tools{margin-left:auto;color:var(--dim);font-size:12px}
+.grp{margin:9px 8px 4px;color:var(--dim);font-size:9.5px;letter-spacing:.08em;font-weight:600}
+.item{height:25px;display:flex;align-items:center;gap:7px;padding:0 8px;border-left:2px solid transparent;border-radius:0 4px 4px 0;color:var(--muted);font-size:11.5px;white-space:nowrap}
+.item .ic{width:15px;text-align:center;font-size:12px;flex:none}
+.item:hover{background:#e2e8f0;color:var(--txt)}
+.item.active{background:var(--panel);border-left-color:var(--accent);color:var(--txt);font-weight:600}
+.item .count{margin-left:auto;font:9.5px var(--mono);color:var(--dim)}
+.item .count.bad{color:var(--err)}
+.stage{flex:1;min-width:0;overflow:auto;background:var(--bg)}
+
+/* 首页版式：1180 居中 / 18 内边距 / 8 圆角 / 16 卡片内边距 */
+.page{max-width:1180px;margin:0 auto;padding:18px}
+.page-head{display:flex;align-items:flex-start;gap:18px;padding:2px 0 12px}
+.page-head h1{margin:0;font-size:18px;line-height:1.35;font-weight:700;letter-spacing:-.01em}
+.page-sub{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:3px;color:var(--muted);font-size:11.5px}
+.page-sub .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
+.page-sub .sep{width:1px;height:10px;background:#cbd5e1;margin:0 2px}
+.page-sub b{color:var(--txt);font-weight:600}
+.ph-actions{margin-left:auto;display:flex;align-items:center;gap:8px;padding-top:2px}
+.btn{height:30px;padding:0 12px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--txt);font-size:12px;white-space:nowrap;transition:.12s}
+.btn:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.btn.primary:hover:not(:disabled){background:#0b637b;border-color:#0b637b;color:#fff}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
+.btn.ghost:hover:not(:disabled){background:var(--panel2);color:var(--txt)}
+.btn.sm{height:26px;padding:0 9px;font-size:11px;border-radius:6px}
+.btn.xs{height:23px;padding:0 7px;font-size:10.5px;border-radius:5px}
+.btn:disabled{opacity:.46;cursor:not-allowed}
+.link{color:var(--accent);font-size:11px;background:none;border:0;padding:0}
+.link:hover{text-decoration:underline}
+.mini{font-size:9.5px;color:var(--dim)}
+
+/* 页签 */
+.tabs{display:flex;align-items:stretch;gap:2px;border-bottom:1px solid var(--line);margin-bottom:14px;overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{position:relative;height:38px;padding:0 13px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:transparent;color:var(--muted);font-size:12.5px;white-space:nowrap}
+.tab:hover{color:var(--txt)}
+.tab.active{color:var(--txt);border-bottom-color:var(--accent);font-weight:600}
+.tab .num{margin-left:5px;font:10px var(--mono);color:var(--warn);background:var(--warn-soft);border-radius:9px;padding:1px 5px;vertical-align:1px}
+.panel{display:none}
+.panel.show{display:block;animation:in .14s ease-out}
+@keyframes in{from{opacity:.4;transform:translateY(2px)}to{opacity:1;transform:none}}
+</style>
+<style>
+/* 卡片 / 读数 */
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:14px;min-width:0}
+.card:last-child{margin-bottom:0}
+.card-hd{display:flex;align-items:center;gap:8px;margin-bottom:8px;min-height:22px}
+.card-hd h2{margin:0;font-size:13px;font-weight:650;letter-spacing:-.005em}
+.card-hd .count{font:10px var(--mono);color:var(--dim);background:var(--panel2);border-radius:8px;padding:1px 6px}
+.card-hd .right{margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--dim);font-size:10.5px}
+.card-hd .right .btn{height:25px}
+.col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.col .card{margin-bottom:0}
+.cols-2{display:grid;grid-template-columns:1.18fr .82fr;gap:12px;align-items:start;margin-bottom:14px}
+.cols-2:last-child{margin-bottom:0}
+
+/* 徽标 / 层色 */
+.badge{display:inline-flex;align-items:center;gap:4px;height:19px;padding:0 7px;border-radius:5px;font-size:10.5px;white-space:nowrap;background:var(--panel2);border:1px solid var(--line);color:var(--muted)}
+.badge.ok{background:var(--ok-soft);border-color:rgba(21,128,61,.2);color:var(--ok)}
+.badge.warn{background:var(--warn-soft);border-color:rgba(180,83,9,.2);color:var(--warn)}
+.badge.bad{background:var(--err-soft);border-color:rgba(180,35,24,.2);color:var(--err)}
+.badge.info{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent)}
+.badge.plain{background:transparent}
+[data-layer="L0"]{--lc:#8fa3bc}[data-layer="L1"]{--lc:#22d3ee}[data-layer="L2"]{--lc:#38bdf8}
+[data-layer="L3"]{--lc:#818cf8}[data-layer="L4"]{--lc:#c084fc}[data-layer="L5"]{--lc:#f472b6}
+[data-layer="L6"]{--lc:#fbbf24}
+.ly{display:inline-flex;align-items:center;gap:5px;min-width:0}
+.ly .sq{width:8px;height:8px;border-radius:2px;background:var(--lc);flex:none}
+.ly .id{font:700 10px var(--mono);color:var(--lc);flex:none}
+.ly .nm{font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.sq-only{width:8px;height:8px;border-radius:2px;background:var(--lc);display:inline-block;vertical-align:1px;margin-right:5px;flex:none}
+
+/* 概览 · 读数 */
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:11px 12px;min-width:0}
+.stat h3{margin:0 0 4px;font-size:11px;font-weight:600;color:var(--muted);white-space:nowrap}
+.stat .big{font:700 21px/1.2 var(--mono);color:var(--txt);letter-spacing:-.02em}
+.stat .big .u{font-size:10.5px;font-weight:600;color:var(--muted);margin-left:2px}
+.stat .big.ok{color:var(--ok)}.stat .big.warn{color:var(--warn)}
+.stat .foot{font-size:9.5px;color:var(--dim);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* 概览 · 层阶梯 */
+.ladder-row{display:grid;grid-template-columns:150px minmax(60px,1fr) 52px 52px 66px 42px;gap:8px;align-items:center;min-height:37px;border-bottom:1px dashed var(--line)}
+.ladder-row:last-child{border-bottom:0}
+.ladder-row.head{min-height:24px;color:var(--dim);font-size:9.5px;letter-spacing:.03em;border-bottom:1px solid var(--line)}
+.ladder-row.head span{white-space:nowrap}
+.lbar{height:7px;border-radius:4px;background:#e6ebf1;overflow:hidden;min-width:24px}
+.lbar i{display:block;height:100%;background:var(--lc);border-radius:4px}
+.ladder-row .num{font:10.5px var(--mono);text-align:right;color:var(--txt);white-space:nowrap}
+.ladder-row .num.dim{color:var(--dim)}
+.ladder-row .num .u{font-size:9px;color:var(--dim);margin-left:1px}
+.ladder-row .go{justify-self:end}
+
+/* 概览 · 旁列 */
+.kv-row{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;min-height:28px;border-bottom:1px dashed var(--line);font-size:10.5px}
+.kv-row:last-child{border-bottom:0}
+.kv-row .k{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kv-row .v{font:10px var(--mono);color:var(--txt);white-space:nowrap}
+.kv-row .v.mut{color:var(--dim)}
+.mini-pipe{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.mini-pipe .mp{padding:8px 9px;border-right:1px solid var(--line);background:var(--panel2);min-width:0}
+.mini-pipe .mp:last-child{border-right:0}
+.mini-pipe label{display:block;font-size:9.5px;color:var(--dim);white-space:nowrap}
+.mini-pipe b{display:block;font:700 16px/1.25 var(--mono);color:var(--txt)}
+.mini-pipe small{display:block;font-size:9px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.thr-note{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:9px}
+
+/* 分层查阅 */
+.browse{display:grid;grid-template-columns:minmax(0,1fr) 336px;gap:12px;align-items:start}
+.layer-strip{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-bottom:12px}
+.lchip{display:flex;flex-direction:column;align-items:flex-start;gap:1px;min-width:0;padding:7px 8px 6px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--muted);text-align:left;transition:.12s}
+.lchip:hover{border-color:var(--lc);background:var(--panel)}
+.lchip.on{background:var(--panel);border-color:var(--lc);box-shadow:inset 0 -2px 0 var(--lc)}
+.lchip .r1{display:flex;align-items:center;gap:5px;width:100%;min-width:0}
+.lchip .r1 b{font:700 10px var(--mono);color:var(--lc)}
+.lchip .r1 .c{margin-left:auto;font:700 12px var(--mono);color:var(--txt)}
+.lchip .nm{font-size:9.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%}
+.filters{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-bottom:9px;border-bottom:1px solid var(--line);margin-bottom:2px}
+.inp{height:28px;border:1px solid var(--line);border-radius:6px;background:var(--panel2);padding:0 8px;color:var(--txt);font-size:11.5px;min-width:0}
+.inp:focus{background:#fff;border-color:var(--accent-line);outline:none}
+.inp::placeholder{color:var(--dim)}
+.search{flex:1 1 168px;display:flex;align-items:center;gap:6px;height:28px;padding:0 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel2);color:var(--dim);font-size:11.5px}
+.search:focus-within{background:#fff;border-color:var(--accent-line)}
+.search input{flex:1;min-width:0;border:0;background:transparent;outline:none;color:var(--txt);font-size:11.5px}
+select.inp{padding:0 5px;color:var(--muted)}
+.chip{height:24px;padding:0 9px;border:1px solid var(--line);border-radius:12px;background:var(--panel2);color:var(--muted);font-size:10.5px;white-space:nowrap}
+.chip:hover{border-color:var(--accent-line);color:var(--accent)}
+.chip.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent);font-weight:600}
+.chip.on::before{content:"·";margin-right:3px;color:var(--accent)}
+
+/* 表格 */
+.table-wrap{width:100%;overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:11.5px;font-variant-numeric:tabular-nums}
+th{height:28px;padding:0 8px;text-align:left;font-size:10px;font-weight:600;letter-spacing:.03em;color:var(--muted);background:var(--panel2);border-bottom:1px solid var(--line);white-space:nowrap}
+td{height:36px;padding:0 8px;border-bottom:1px dashed var(--line);color:var(--muted);vertical-align:middle}
+tr:last-child td{border-bottom:0}
+td.mono,.mono{font-family:var(--mono);font-size:10.5px}
+td.num,th.num{text-align:right;font-family:var(--mono);white-space:nowrap}
+tr.row{cursor:pointer}
+tr.row:hover td{background:#f9fbfd}
+tr.row.sel td{background:var(--accent-soft)}
+tr.row.sel td:first-child{box-shadow:inset 2px 0 0 var(--accent)}
+.layer-tbl{min-width:660px}
+.layer-tbl th:nth-child(1){width:112px}
+.layer-tbl th:nth-child(3){width:64px}
+.layer-tbl th:nth-child(4){width:82px}
+.layer-tbl th:nth-child(5){width:88px}
+.layer-tbl th:nth-child(6){width:72px}
+.layer-tbl th:nth-child(7){width:78px}
+.mem-cell .mid{display:flex;align-items:center;gap:5px;color:var(--txt);font:10.5px var(--mono);white-space:nowrap}
+.mem-cell .ver{font:9px var(--mono);color:var(--dim);border:1px solid var(--line);border-radius:3px;padding:0 3px;line-height:13px;background:var(--panel2)}
+.mem-cell .from{margin-top:1px;font-size:9px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+td .ct{display:block;max-width:250px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--txt)}
+td .ct.empty{color:var(--dim);font-family:var(--sans);font-size:10.5px}
+td.num{color:var(--dim);font-size:10px}
+.imp{display:inline-flex;align-items:center;gap:5px}
+.impbar{width:34px;height:4px;border-radius:2px;background:#e2e8f0;overflow:hidden;flex:none}
+.impbar i{display:block;height:100%;background:var(--accent)}
+.imp .n{font:10px var(--mono);color:var(--txt)}
+.mk{font-size:9px;border-radius:3px;padding:0 4px;line-height:15px;background:var(--panel2);color:var(--dim);white-space:nowrap}
+.mk.lock{background:var(--err-soft);color:var(--err)}
+.mk.derived{background:var(--accent-soft);color:var(--accent)}
+.st{display:inline-flex;align-items:center;height:19px;padding:0 6px;border-radius:4px;font-size:9.5px;font-weight:600;white-space:nowrap;border:1px solid var(--line);background:var(--panel2);color:var(--muted)}
+.st.active{background:var(--ok-soft);border-color:rgba(21,128,61,.2);color:var(--ok)}
+.st.hibernating{background:var(--warn-soft);border-color:rgba(180,83,9,.2);color:var(--warn)}
+.st.archived{background:#eef2f6;border-color:#d5dde6;color:#526273}
+.st.deprecated{background:var(--err-soft);border-color:rgba(180,35,24,.2);color:var(--err)}
+.st.stale{background:#fff4e6;border-color:#ecd2a8;color:#9a5a08}
+.st.dormant{background:var(--violet-soft);border-color:rgba(107,91,149,.22);color:var(--violet)}
+.empty-row td{height:96px;text-align:center;color:var(--dim);font-size:11px}
+.pager{display:flex;align-items:center;gap:6px;font-size:10px;color:var(--dim);padding-top:8px}
+.pager .right{margin-left:auto;display:flex;align-items:center;gap:4px}
+.pager .sel{display:flex;align-items:center;gap:4px}
+select.pgsel{height:23px;border:1px solid var(--line);border-radius:5px;background:var(--panel);color:var(--muted);font-size:10px;padding:0 3px}
+.pg{min-width:23px;height:23px;padding:0 6px;border:1px solid var(--line);border-radius:5px;background:var(--panel);font:10.5px var(--mono);color:var(--muted)}
+.pg:hover:not(:disabled){border-color:var(--accent-line);color:var(--accent)}
+.pg.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.pg:disabled{opacity:.4;cursor:not-allowed}
+
+/* 详情面板 */
+.detail{position:sticky;top:8px;min-width:0}
+.dt-hd{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+.dt-id{font:11px var(--mono);color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dt-hd .right{margin-left:auto;display:flex;align-items:center;gap:4px;flex:none}
+.kv{display:grid;grid-template-columns:76px minmax(0,1fr);gap:6px;align-items:center;min-height:26px;border-bottom:1px dashed var(--line);font-size:11px}
+.kv .k{color:var(--dim);white-space:nowrap}
+.kv .v{color:var(--txt);font:10.5px var(--mono);justify-self:end;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.banner{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:6px;font-size:10.5px;margin:8px 0;line-height:1.4}
+.banner.info{background:var(--accent-soft);color:var(--accent)}
+.banner.lock{background:var(--err-soft);color:var(--err)}
+.banner.warn{background:var(--warn-soft);color:var(--warn)}
+.editor{width:100%;min-height:124px;resize:vertical;border:1px solid var(--line);border-radius:6px;background:var(--panel2);padding:8px;font-size:11.5px;line-height:1.6;color:var(--txt)}
+.editor:focus{background:#fff;border-color:var(--accent-line);outline:none}
+.editor:disabled{background:#f1f4f8;color:var(--muted)}
+.ed-foot{display:flex;align-items:center;gap:6px;margin-top:7px}
+.ed-foot .cnt{margin-left:auto;font:9.5px var(--mono);color:var(--dim)}
+.receipt{font:9.5px var(--mono);color:var(--ok);margin-top:6px;min-height:13px}
+.receipt.err{color:var(--err)}
+.empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:132px;border:1px dashed var(--line);border-radius:7px;color:var(--dim);font-size:11px;text-align:center;padding:12px;line-height:1.5}
+.empty b{color:var(--muted);font-weight:600;font-size:11.5px}
+
+/* L0 */
+.l0-grid{display:grid;grid-template-columns:1.06fr .94fr;gap:12px;align-items:start}
+.l0-state{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:7px;background:var(--panel2);border:1px solid var(--line);margin-bottom:10px}
+.l0-state.on{background:var(--ok-soft);border-color:rgba(21,128,61,.22)}
+.l0-state .big{font:700 14px var(--mono);color:var(--muted)}
+.l0-state.on .big{color:var(--ok)}
+.l0-state .desc{font-size:10px;color:var(--dim)}
+.l0-state .clock{margin-left:auto;font:700 17px var(--mono);color:var(--ok);letter-spacing:.02em}
+.field{display:flex;align-items:center;gap:7px;margin-bottom:7px}
+.field label{width:76px;flex:none;font-size:11px;color:var(--muted)}
+.field .inp{flex:1;max-width:320px}
+.field .btn{flex:none}
+.hint{font-size:10px;color:var(--dim);line-height:1.5}
+.l0-row{display:grid;grid-template-columns:64px minmax(0,1fr);gap:8px;align-items:center;min-height:31px;border-bottom:1px dashed var(--line);font-size:10.5px}
+.l0-row:last-child{border-bottom:0}
+.l0-row .id{font:10px var(--mono);color:var(--muted);white-space:nowrap}
+.l0-row .prev{color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:var(--mono);font-size:10px}
+.l0-row .st{justify-self:end}
+.audit-row{display:grid;grid-template-columns:minmax(0,1fr) 72px 54px;gap:6px;font-size:10px;color:var(--muted);min-height:26px;align-items:center;border-bottom:1px dashed var(--line)}
+.audit-row:last-child{border-bottom:0}
+.audit-row .t{font-family:var(--mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.audit-row .r{justify-self:end}
+
+/* 规则 */
+.thr-table{width:100%;table-layout:fixed}
+.thr-table td{height:33px}
+.thr-table th:nth-child(1){width:46%}
+.thr-table th:nth-child(2){width:24%}
+.thr-table th:nth-child(3){width:30%}
+.thr-in{width:62px;height:24px;padding:0 6px;border:1px solid var(--line);border-radius:5px;background:#fff;font:11px var(--mono);text-align:right;color:var(--txt)}
+.thr-in:focus{border-color:var(--accent-line);outline:none}
+.thr-in.bad{border-color:var(--err);background:var(--err-soft);color:var(--err)}
+.spec-row{display:grid;grid-template-columns:168px minmax(0,1fr) 66px;gap:8px;align-items:center;min-height:30px;border-bottom:1px dashed var(--line);font-size:10.5px}
+.spec-row.head{min-height:22px;color:var(--dim);font-size:9.5px;border-bottom:1px solid var(--line)}
+.spec-row:last-child{border-bottom:0}
+.spec-row .nm{font-size:10.5px;color:var(--txt);white-space:nowrap}
+.thr-table .ly .nm{overflow:visible;text-overflow:clip}
+.spec-row .lim{font:10px var(--mono);color:var(--dim);text-align:right;white-space:nowrap}
+.spec-row .from{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:10px}
+.safety{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.safety div{padding:7px 9px;border-radius:6px;background:var(--panel2);border:1px solid var(--line);font-size:9.5px;color:var(--muted);line-height:1.45}
+.safety b{display:block;font-size:10.5px;color:var(--txt);font-weight:600;margin-bottom:1px}
+.rule-foot{display:flex;align-items:center;gap:7px;margin-top:9px}
+.rule-foot .msg{font-size:10px;color:var(--dim)}
+.rule-foot .msg.err{color:var(--err)}
+.rule-foot .msg.ok{color:var(--ok)}
+
+/* toast */
+.toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,8px);background:#0e1926;color:#fff;font-size:11.5px;padding:8px 13px;border-radius:7px;opacity:0;pointer-events:none;transition:.16s;z-index:60;max-width:70vw}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+@media(max-width:1120px){.browse{grid-template-columns:minmax(0,1fr) 300px}}
+@media(max-width:1100px){
+  .browse{grid-template-columns:minmax(0,1fr)}
+  .detail{position:static}
+  .layer-strip{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(max-width:980px){
+  .browse{grid-template-columns:minmax(0,1fr)}
+  .detail{position:static}
+  .l0-grid{grid-template-columns:minmax(0,1fr)}
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .layer-strip{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .cols-2{grid-template-columns:minmax(0,1fr)}
+  .ladder-row{grid-template-columns:118px minmax(36px,1fr) 40px 40px 52px 34px;gap:6px}
+  .nav{width:56px;padding:10px 6px}
+  .nav .grp{display:none}
+  .nav .item span.tx{display:none}
+  .nav-head .tools{display:none}
+  .item{justify-content:center;padding:0}
+  .item .count{display:none}
+  .safety{grid-template-columns:minmax(0,1fr)}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="titlebar">
+    <div class="logo">MA</div>
+    <div class="appname">MultiAgent Memory</div>
+    <span class="stratum">本地</span>
+    <div class="cmd-entry">搜索页面或动作…<kbd>⌘K</kbd></div>
+    <div class="tb-right">
+      <div class="theme-pick" aria-label="主题"><span class="on">浅</span><span>深</span><span>自</span></div>
+      <span class="role">管理员</span>
+      <div class="avatar">管</div>
+    </div>
+  </header>
+
+  <div class="cmdbar">
+    <div class="cb-icon">☰</div>
+    <div class="crumb">记忆<span>/</span><b>层级管理</b></div>
+    <div class="cb-right">
+      <button class="cb-btn" id="refreshBtn">刷新<kbd>F5</kbd></button>
+      <button class="cb-btn">导出<kbd>⌘E</kbd></button>
+      <button class="cb-btn">⋯</button>
+    </div>
+  </div>
+
+  <div class="body">
+    <nav class="nav">
+      <div class="nav-head"><span class="dot"></span>工作区<span class="tools">⌄</span></div>
+      <div class="grp">总览</div>
+      <div class="item"><span class="ic">🏠</span><span class="tx">首页</span></div>
+      <div class="item"><span class="ic">📊</span><span class="tx">概览</span></div>
+      <div class="grp">记忆</div>
+      <div class="item"><span class="ic">📚</span><span class="tx">记忆管理</span><span class="count">12</span></div>
+      <div class="item"><span class="ic">✍️</span><span class="tx">写入</span></div>
+      <div class="item"><span class="ic">🔍</span><span class="tx">检索</span></div>
+      <div class="item active"><span class="ic">🧬</span><span class="tx">层级管理</span></div>
+      <div class="grp">治理</div>
+      <div class="item"><span class="ic">🌱</span><span class="tx">净化生长</span></div>
+      <div class="item"><span class="ic">♻️</span><span class="tx">生命周期</span><span class="count">5</span></div>
+      <div class="item"><span class="ic">⚖️</span><span class="tx">冲突裁决</span></div>
+      <div class="item"><span class="ic">🧾</span><span class="tx">审计日志</span></div>
+      <div class="grp">系统</div>
+      <div class="item"><span class="ic">🛡️</span><span class="tx">账号与安全</span></div>
+      <div class="item"><span class="ic">⚙️</span><span class="tx">全局参数</span></div>
+    </nav>
+
+    <main class="stage">
+      <div class="page">
+        <div class="page-head">
+          <div>
+            <h1>层级管理</h1>
+            <div class="page-sub">
+              <span class="dot"></span>已装载 <b id="totalN">12</b> 条
+              <span class="sep"></span>L0–L6 七层
+              <span class="sep"></span>每页 <b>5</b> 条
+            </div>
+          </div>
+          <div class="ph-actions">
+            <button class="btn ghost sm" data-tab-go="rules">规则</button>
+            <button class="btn primary sm" data-tab-go="browse">查阅</button>
+          </div>
+        </div>
+
+        <div class="tabs" role="tablist">
+          <button class="tab active" data-tab="overview" role="tab" aria-selected="true">概览</button>
+          <button class="tab" data-tab="browse" role="tab" aria-selected="false">分层查阅</button>
+          <button class="tab" data-tab="l0" role="tab" aria-selected="false">L0 原始层 <span class="num" id="l0TabBadge">锁</span></button>
+          <button class="tab" data-tab="rules" role="tab" aria-selected="false">规则</button>
+        </div>
+
+        <!-- 概览 -->
+        <section class="panel show" id="panel-overview" role="tabpanel">
+          <div class="stats">
+            <div class="stat"><h3>记忆总数</h3><div class="big" id="stTotal">12<span class="u">条</span></div><div class="foot" id="stTotalFoot">锁定 1 条</div></div>
+            <div class="stat"><h3>层填充</h3><div class="big" id="stFill">33<span class="u">处</span></div><div class="foot">L1–L6 非空内容</div></div>
+            <div class="stat"><h3>最厚层</h3><div class="big ink" id="stTop">L1<span class="u">12 条</span></div><div class="foot">已填充 / 全 12 条</div></div>
+            <div class="stat"><h3>层生成未记录</h3><div class="big warn" id="stGen">2<span class="u">条</span></div><div class="foot">显示未记录，不补数</div></div>
+          </div>
+
+          <div class="cols-2">
+            <div class="card">
+              <div class="card-hd">
+                <h2>层阶梯</h2>
+                <span class="count">L6 → L0</span>
+                <div class="right"><span class="mini">已填充 / 自身 / 阈值</span></div>
+              </div>
+              <div class="ladder-row head"><span>层</span><span>占比</span><span class="num">已填充</span><span class="num">自身</span><span class="num">阈值</span><span></span></div>
+              <div id="ladder"></div>
+              <div class="thr-note">
+                <span class="badge info">已填充 = 有内容</span>
+                <span class="badge">自身 = 最深归属</span>
+              </div>
+            </div>
+
+            <div class="col">
+              <div class="card">
+                <div class="card-hd"><h2>层健康</h2><div class="right">实时</div></div>
+                <div class="kv-row"><span class="k">填充最多</span><span class="v" id="kvTop">L1 · 12 条</span></div>
+                <div class="kv-row"><span class="k">填充最少</span><span class="v" id="kvLow">L5 · 1 条</span></div>
+                <div class="kv-row"><span class="k">层级归属缺失</span><span class="v mut" id="kvMissing">0 条</span></div>
+                <div class="kv-row"><span class="k">锁定记录</span><span class="v" id="kvLocked">1 条</span></div>
+                <div class="kv-row"><span class="k">层生成未记录</span><span class="v mut" id="kvGen">2 条</span></div>
+              </div>
+              <div class="card">
+                <div class="card-hd"><h2>门禁</h2></div>
+                <div class="mini-pipe">
+                  <div class="mp"><label>L1 质量门</label><b>0.70</b><small>低于即拦</small></div>
+                  <div class="mp"><label>派生层</label><b>6</b><small>L1 → L6</small></div>
+                  <div class="mp"><label>L0 密文</label><b id="mpL0">12</b><small>不参与检索</small></div>
+                </div>
+                <div class="kv-row" style="margin-top:4px"><span class="k">L0 查阅</span><span class="v"><span class="badge bad">锁定</span></span></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 分层查阅 -->
+        <section class="panel" id="panel-browse" role="tabpanel">
+          <div class="layer-strip" id="layerStrip"></div>
+          <div class="browse">
+            <div class="card" style="margin-bottom:0">
+              <div class="filters">
+                <div class="search"><input id="q" placeholder="搜索记忆 / 层内容" autocomplete="off" /></div>
+                <select class="inp" id="fType" aria-label="类型">
+                  <option value="all">全部类型</option>
+                  <option value="fact">事实</option>
+                  <option value="decision">决策</option>
+                  <option value="pitfall">踩坑</option>
+                  <option value="preference">偏好</option>
+                  <option value="project">项目</option>
+                  <option value="feedback">反馈</option>
+                </select>
+                <select class="inp" id="fStatus" aria-label="状态">
+                  <option value="all">全部状态</option>
+                  <option value="active">活跃</option>
+                  <option value="hibernating">休眠中</option>
+                  <option value="archived">已归档</option>
+                  <option value="deprecated">已废弃</option>
+                  <option value="stale">陈旧</option>
+                  <option value="dormant">蛰伏</option>
+                </select>
+                <select class="inp" id="fDate" aria-label="更新日期">
+                  <option value="all">全部日期</option>
+                  <option value="7">近 7 天</option>
+                  <option value="30">近 30 天</option>
+                  <option value="90">近 90 天</option>
+                </select>
+                <span style="width:1px;height:18px;background:var(--line)"></span>
+                <button class="chip on" data-src="all">全部来源</button>
+                <button class="chip" data-src="manual">写入</button>
+                <button class="chip" data-src="collected">采集</button>
+              </div>
+              <div class="table-wrap">
+                <table class="layer-tbl">
+                  <thead><tr><th>记忆</th><th>层内容</th><th>类型</th><th>重要度</th><th>标记</th><th>状态</th><th class="num">更新</th></tr></thead>
+                  <tbody id="layerBody"></tbody>
+                </table>
+              </div>
+              <div class="pager">
+                <span id="pagerInfo">共 12 条 · 第 1 / 3 页</span>
+                <div class="right">
+                  <span class="sel">每页<select class="pgsel" id="pageSize"><option>5</option><option>10</option><option>20</option><option>50</option></select></span>
+                  <button class="pg" id="pgPrev" aria-label="上一页">‹</button>
+                  <span id="pgNums" style="display:flex;gap:4px"></span>
+                  <button class="pg" id="pgNext" aria-label="下一页">›</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="card detail" id="detailCard">
+              <div class="dt-hd"><span class="mono" style="font-size:11px;color:var(--txt)">详情</span><div class="right"><span class="mini" id="dtLayerHint">未选层</span></div></div>
+              <div class="empty"><b>选中左侧一条记忆</b><span>只改所选层，保存写回本机账本</span></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- L0 -->
+        <section class="panel" id="panel-l0" role="tabpanel">
+          <div class="l0-grid">
+            <div class="card">
+              <div class="card-hd"><h2>查阅会话</h2><div class="right"><span class="badge" id="l0RoleBadge">管理员 · 管理密码</span></div></div>
+              <div class="l0-state" id="l0State">
+                <div><div class="big" id="l0Big">已锁定</div><div class="desc">空闲 5 分钟自动锁定 · 每次查阅记审计</div></div>
+                <div class="clock" id="l0Clock" hidden>05:00</div>
+              </div>
+              <div class="field"><label>管理密码</label><input class="inp" id="l0Pwd" type="password" placeholder="至少 8 位" autocomplete="new-password" /><button class="btn primary sm" id="l0Unlock">解锁</button></div>
+              <div class="field"><label>授权账号</label><span class="hint" style="flex:1">被授权账号用授权码 + 一次性密码查阅</span><button class="btn sm" id="l0GrantBtn">授权</button></div>
+              <div class="field"><label>失败计数</label><span class="hint" style="flex:1"><span id="l0Fails" class="mono">0 / 5</span> · 连续 5 次锁 15 分钟</span></div>
+              <div class="field"><label>会话</label><span class="hint" style="flex:1" id="l0Msg">未解锁 · L0 不参与检索</span><button class="btn sm" id="l0LockBtn" disabled>锁定</button></div>
+            </div>
+
+            <div class="card">
+              <div class="card-hd"><h2>密文概况</h2><div class="right"><span class="badge">独立库</span></div></div>
+              <div class="kv"><span class="k">条目</span><span class="v">12</span></div>
+              <div class="kv"><span class="k">信封</span><span class="v">v2</span></div>
+              <div class="kv"><span class="k">加密</span><span class="v">AES-256</span></div>
+              <div class="kv"><span class="k">密钥</span><span class="v">32 B</span></div>
+              <div class="kv"><span class="k">派生次数</span><span class="v">100,000</span></div>
+              <div class="kv"><span class="k">参与检索</span><span class="v">否</span></div>
+            </div>
+
+            <div class="card">
+              <div class="card-hd"><h2>本人直读</h2><div class="right">免审批 · 只读</div></div>
+              <div class="kv"><span class="k">范围</span><span class="v">仅本人写入</span></div>
+              <div class="kv"><span class="k">写权限</span><span class="v">无</span></div>
+              <div class="kv"><span class="k">审计</span><span class="v">每次记录</span></div>
+              <div style="display:flex;align-items:center;gap:7px;margin-top:9px"><button class="btn sm" id="l0Self">直读本人</button><span class="hint" id="l0SelfOut">未调用</span></div>
+            </div>
+
+            <div class="card">
+              <div class="card-hd"><h2>访问审计</h2><div class="right">最近 5 条</div></div>
+              <div id="l0Audit"></div>
+            </div>
+          </div>
+
+          <div class="card" style="margin-top:12px">
+            <div class="card-hd"><h2>L0 条目</h2><span class="count" id="l0Count">未解锁</span><div class="right"><span class="mini">解锁后显示原文预览</span></div></div>
+            <div id="l0List"><div class="empty"><b>未解锁 · 不显示密文</b><span>输入管理密码或本人直读后查看</span></div></div>
+          </div>
+        </section>
+
+        <!-- 规则 -->
+        <section class="panel" id="panel-rules" role="tabpanel">
+          <div class="cols-2">
+            <div class="card">
+              <div class="card-hd"><h2>层阈值</h2><span class="count">越层门槛</span><div class="right"><span class="mini">L1 → L6 单调不减</span></div></div>
+              <div class="table-wrap">
+                <table class="thr-table" style="min-width:420px">
+                  <thead><tr><th>层</th><th>阈值</th><th class="num">上限</th></tr></thead>
+                  <tbody id="thrBody"></tbody>
+                </table>
+              </div>
+              <div class="rule-foot">
+                <button class="btn sm" id="thrEdit">编辑规则</button>
+                <button class="btn primary sm" id="thrSave" hidden>保存</button>
+                <button class="btn ghost sm" id="thrCancel" hidden>取消</button>
+                <span class="msg" id="thrMsg">默认值 · 未修改</span>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-hd"><h2>L0 安全</h2><div class="right"><span class="badge bad">锁定</span></div></div>
+              <div class="safety">
+                <div><b>AES-256</b>独立密文库</div>
+                <div><b>32 B 密钥</b>信封 v2</div>
+                <div><b>空闲 5 分钟</b>自动上锁</div>
+                <div><b>5 次失败</b>锁 15 分钟</div>
+                <div><b>每次查阅</b>写审计</div>
+                <div><b>不参与检索</b>只授权查阅</div>
+              </div>
+              <div class="hint" style="margin-top:9px">管理员用管理密码；被授权账号用授权码 + 一次性密码。</div>
+              <div style="margin-top:8px"><button class="btn sm" data-tab-go="l0">去解锁</button></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd"><h2>层规格</h2><div class="right"><span class="mini">L0 不参与检索</span></div></div>
+            <div class="spec-row head"><span>层</span><span class="lim">上限</span><span class="lim">起始词</span></div>
+            <div class="spec-row"><span class="ly" data-layer="L6"><span class="sq"></span><span class="id">L6</span><span class="nm">快速索引</span></span><span class="lim">关键词 ≤30</span><span class="lim">无</span></div>
+            <div class="spec-row"><span class="ly" data-layer="L5"><span class="sq"></span><span class="id">L5</span><span class="nm">一句话要点</span></span><span class="lim">≤60 字</span><span class="lim">边界条件</span></div>
+            <div class="spec-row"><span class="ly" data-layer="L4"><span class="sq"></span><span class="id">L4</span><span class="nm">规律总结</span></span><span class="lim">≤120 字</span><span class="lim">适用场景</span></div>
+            <div class="spec-row"><span class="ly" data-layer="L3"><span class="sq"></span><span class="id">L3</span><span class="nm">经验得失</span></span><span class="lim">≤200 字</span><span class="lim">无</span></div>
+            <div class="spec-row"><span class="ly" data-layer="L2"><span class="sq"></span><span class="id">L2</span><span class="nm">对话摘要</span></span><span class="lim">≤300 字</span><span class="lim">无</span></div>
+            <div class="spec-row"><span class="ly" data-layer="L1"><span class="sq"></span><span class="id">L1</span><span class="nm">清洗后的原文</span></span><span class="lim">无上限</span><span class="lim">无</span></div>
+            <div class="spec-row"><span class="ly" data-layer="L0"><span class="sq"></span><span class="id">L0</span><span class="nm">原始对话（密文）</span></span><span class="lim">不适用</span><span class="lim">不适用</span></div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script>
+(function(){
+'use strict';
+
+var TYPES={fact:'事实',decision:'决策',pitfall:'踩坑',preference:'偏好',project:'项目',feedback:'反馈'};
+var STATUS={active:'活跃',hibernating:'休眠中',archived:'已归档',deprecated:'已废弃',stale:'陈旧',dormant:'蛰伏'};
+var NOW=new Date('2026-12-01T12:00:00');
+var STAMP='2026-12-01 16:42';
+
+var LAYERS=[
+  {id:'L6',name:'快速索引',thr:0.90,cap:30,capText:'≤30 词'},
+  {id:'L5',name:'一句话要点',thr:0.90,cap:60,capText:'≤60 字'},
+  {id:'L4',name:'规律总结',thr:0.85,cap:120,capText:'≤120 字'},
+  {id:'L3',name:'经验得失',thr:0.80,cap:200,capText:'≤200 字'},
+  {id:'L2',name:'对话摘要',thr:0.75,cap:300,capText:'≤300 字'},
+  {id:'L1',name:'清洗后的原文',thr:0.70,cap:null,capText:'无上限'},
+  {id:'L0',name:'原始对话',thr:null,cap:null,capText:'不适用'}
+];
+
+var DATA=[
+  {id:'mem_7f31a2',layer:'L4',type:'decision',imp:0.86,status:'active',src:'claude-code',ver:3,updated:'2026-11-29 14:20',gen:'2026-11-29 14:22',locked:false,
+   contents:{L1:'周报导出偶发重复行，先查飞书去重键 rerun_key 再重跑导出。',L2:'飞书周报导出出现重复行；排查发现重跑未带去重键。',L3:'失败：直接重跑导出导致重复；教训：重跑前确认去重键。',L4:'适用场景：批量导出；先校验去重键，再重跑。'}},
+  {id:'mem_2c90de',layer:'L3',type:'pitfall',imp:0.72,status:'active',src:'manual',ver:2,updated:'2026-11-28 09:12',gen:'2026-11-28 09:15',locked:true,
+   contents:{L1:'Excel 模板直接改单元格格式会破坏合并表头，先另存副本。',L2:'改模板格式前先另存副本，避免合并表头被破坏。',L3:'失败：直接改模板；教训：先备份再动表头。'}},
+  {id:'mem_4b18f0',layer:'L2',type:'fact',imp:0.64,status:'hibernating',src:'qoder',ver:1,updated:'2026-11-26 18:03',gen:'2026-11-26 18:04',locked:false,
+   contents:{L1:'本机 home 服务默认端口 8201，被占用时渲染层走 backend.ts 兜底。',L2:'home 服务默认 8201，端口被占时由 backend.ts 兜底。'}},
+  {id:'mem_9ae512',layer:'L6',type:'preference',imp:0.58,status:'active',src:'manual',ver:4,updated:'2026-11-25 10:41',gen:'2026-11-25 10:42',locked:false,
+   contents:{L1:'偏好：周报先给结论，再给三条以内依据，不放长表格。',L2:'用户偏好周报短、先结论。',L3:'失败：长表格没人看；教训：先结论后依据。',L4:'适用场景：周报写作；结论先行，依据不超过三条。',L5:'边界条件：不超过三条依据；超出改附链接。',L6:'周报 结论先行 三条依据 短'}},
+  {id:'mem_1d77b4',layer:'L5',type:'project',imp:0.81,status:'active',src:'codebuddy',ver:6,updated:'2026-11-24 16:30',gen:'2026-11-24 16:31',locked:false,
+   contents:{L1:'MultiAgent Memory 项目：本地优先，数据与审计只落本机。',L2:'项目定位本地优先，数据与审计不依赖云。',L3:'成功：两库分离；教训：审计单独成文件更稳。',L4:'适用场景：本地记忆应用；库与审计分文件。',L5:'边界条件：云不可用也要全功能。'}},
+  {id:'mem_6e04c9',layer:'L1',type:'feedback',imp:0.35,status:'stale',src:'manual',ver:1,updated:'2026-11-22 08:55',gen:null,locked:false,
+   contents:{L1:'反馈：层级页每层一个页签太碎，想按层切换着看。'}},
+  {id:'mem_88a1f7',layer:'L3',type:'fact',imp:0.69,status:'dormant',src:'mcp',ver:2,updated:'2026-11-20 15:10',gen:'2026-11-20 15:11',locked:false,
+   contents:{L1:'MCP 服务在 8204/mcp，16 个工具，令牌缺失时拒绝调用。',L2:'MCP 共 16 个工具，令牌缺失即拒绝。',L3:'失败：无令牌直调被拒；教训：先 mint_token 再接入。'}},
+  {id:'mem_3f5c02',layer:'L2',type:'decision',imp:0.77,status:'archived',src:'manual',ver:3,updated:'2026-11-18 13:26',gen:'2026-11-18 13:27',locked:false,
+   contents:{L1:'决定：审计账本独立成 audit.jsonl，不再随记忆库整库序列化。',L2:'审计独立成文件，避免库体积随审计增长。'}},
+  {id:'mem_c41b6d',layer:'L1',type:'fact',imp:0.41,status:'active',src:'manual',ver:1,updated:'2026-11-17 09:03',gen:null,locked:false,
+   contents:{L1:'Vite 开发端口 5180，登录后端 8201，页面入口走 backend.ts。'}},
+  {id:'mem_05de83',layer:'L4',type:'pitfall',imp:0.74,status:'active',src:'webhook',ver:5,updated:'2026-11-15 20:18',gen:'2026-11-15 20:19',locked:false,
+   contents:{L1:'webhook 回调重放会重复入库，必须按事件 id 幂等。',L2:'webhook 重放导致重复入库，需要幂等。',L3:'失败：未按事件 id 去重；教训：回调先查事件 id。',L4:'适用场景：webhook 接入；按事件 id 幂等。'}},
+  {id:'mem_a739ee',layer:'L6',type:'project',imp:0.66,status:'hibernating',src:'qoder',ver:2,updated:'2026-11-13 11:07',gen:'2026-11-13 11:08',locked:false,
+   contents:{L1:'生命周期页：六状态，休眠 90 天、归档 180 天，新鲜度按半衰期衰减。',L2:'生命周期六状态，90 天休眠、180 天归档。',L3:'成功：状态机收敛；教训：阈值写进配置单一真源。',L4:'适用场景：记忆治理；统一状态机 + 配置真源。',L5:'边界条件：锁定记录不动，审批后才迁移。',L6:'生命周期 六状态 90 天 180 天 审批'}},
+  {id:'mem_e0b6a4',layer:'L2',type:'preference',imp:0.52,status:'deprecated',src:'manual',ver:1,updated:'2026-11-11 17:44',gen:'2026-11-11 17:45',locked:false,
+   contents:{L1:'偏好：界面不要解释性长句，标签和单位就够。',L2:'用户偏好短标签，不要解释性长句。'}}
+];
+
+var state={tab:'overview',layer:'L1',selId:null,receipt:null,rulesEditing:false};
+var filters={};
+LAYERS.forEach(function(l){ if(l.id!=='L0') filters[l.id]={q:'',type:'all',status:'all',date:'all',src:'all',page:1,size:5}; });
+
+function $(sel,root){ return (root||document).querySelector(sel); }
+function $$(sel,root){ return Array.prototype.slice.call((root||document).querySelectorAll(sel)); }
+function esc(s){ return String(s).replace(/[&<>"']/g,function(c){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); }
+function layerMeta(id){ for(var i=0;i<LAYERS.length;i++){ if(LAYERS[i].id===id) return LAYERS[i]; } return null; }
+function isCollected(m){ return !!m.src && m.src!=='manual'; }
+function filled(id){ return DATA.filter(function(m){ var c=m.contents[id]; return !!c && c.trim().length>0; }).length; }
+function own(id){ return DATA.filter(function(m){ return m.layer===id; }).length; }
+function byId(id){ for(var i=0;i<DATA.length;i++){ if(DATA[i].id===id) return DATA[i]; } return null; }
+function lyChip(l){ return '<span class="ly" data-layer="'+l.id+'"><span class="sq"></span><span class="id">'+l.id+'</span><span class="nm">'+l.name+'</span></span>'; }
+function shortTime(s){ return s.slice(5); }
+
+var toastTimer=null;
+function toast(msg){
+  var t=$('#toast');
+  t.textContent=msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(function(){ t.classList.remove('show'); },2400);
+}
+
+/* ── 概览：层阶梯 + 读数 ── */
+function renderOverview(){
+  var total=DATA.length;
+  var fillTotal=0;
+  LAYERS.forEach(function(l){ if(l.id!=='L0') fillTotal+=filled(l.id); });
+  var top=null, low=null;
+  LAYERS.forEach(function(l){
+    if(l.id==='L0') return;
+    var n=filled(l.id);
+    if(!top || n>top.n) top={id:l.id,n:n};
+    if(!low || n<low.n) low={id:l.id,n:n};
+  });
+  var missing=DATA.filter(function(m){ return !m.layer; }).length;
+  var lockedN=DATA.filter(function(m){ return m.locked; }).length;
+  var genN=DATA.filter(function(m){ return !m.gen; }).length;
+
+  $('#stTotal').innerHTML=total+'<span class="u">条</span>';
+  $('#stTotalFoot').textContent='锁定 '+lockedN+' 条';
+  $('#stFill').innerHTML=fillTotal+'<span class="u">处</span>';
+  $('#stTop').innerHTML=top.id+'<span class="u">'+top.n+' 条</span>';
+  $('#stGen').innerHTML=genN+'<span class="u">条</span>';
+  $('#kvTop').textContent=top.id+' · '+top.n+' 条';
+  $('#kvLow').textContent=low.id+' · '+low.n+' 条';
+  $('#kvMissing').textContent=missing+' 条';
+  $('#kvLocked').textContent=lockedN+' 条';
+  $('#kvGen').textContent=genN+' 条';
+  $('#mpL0').textContent=total;
+  $('#totalN').textContent=total;
+
+  var html='';
+  LAYERS.forEach(function(l){
+    var n=l.id==='L0' ? DATA.length : filled(l.id);
+    var pct=l.id==='L0' ? 100 : (total? Math.round(n/total*100):0);
+    var w=n>0? Math.max(pct,4):0;
+    var ownTxt=l.id==='L0' ? '—' : own(l.id);
+    var thrTxt=l.thr===null ? '—' : l.thr.toFixed(2);
+    html+='<div class="ladder-row" data-layer="'+l.id+'">'+
+      lyChip(l)+
+      '<span class="lbar"><i style="width:'+w+'%"></i></span>'+
+      '<span class="num">'+n+'</span>'+
+      '<span class="num dim">'+ownTxt+'</span>'+
+      '<span class="num">'+thrTxt+'</span>'+
+      (l.id==='L0'
+        ? '<button class="link go" data-tab-go="l0">解锁</button>'
+        : '<button class="link go" data-go="'+l.id+'">查阅</button>')+
+      '</div>';
+  });
+  $('#ladder').innerHTML=html;
+}
+
+/* ── 分层查阅：层轨道 ── */
+function renderStrip(){
+  var html='';
+  LAYERS.forEach(function(l){
+    var n=l.id==='L0' ? DATA.length : filled(l.id);
+    html+='<button class="lchip'+(state.layer===l.id?' on':'')+'" data-layer-chip="'+l.id+'" data-layer="'+l.id+'" aria-pressed="'+(state.layer===l.id)+'">'+
+      '<span class="r1"><b>'+l.id+'</b><span class="c">'+n+'</span></span>'+
+      '<span class="nm">'+l.name+'</span>'+
+      '</button>';
+  });
+  $('#layerStrip').innerHTML=html;
+}
+
+function filtered(layer){
+  var f=filters[layer];
+  var list=DATA.filter(function(m){ var c=m.contents[layer]; return !!c && c.trim().length>0; });
+  if(f.src==='manual') list=list.filter(function(m){ return !isCollected(m); });
+  if(f.src==='collected') list=list.filter(isCollected);
+  if(f.type!=='all') list=list.filter(function(m){ return m.type===f.type; });
+  if(f.status!=='all') list=list.filter(function(m){ return m.status===f.status; });
+  if(f.date!=='all'){
+    var days=Number(f.date);
+    list=list.filter(function(m){
+      var d=new Date(m.updated.replace(' ','T')+':00');
+      return (NOW-d)/86400000 <= days;
+    });
+  }
+  var q=f.q.trim().toLowerCase();
+  if(q) list=list.filter(function(m){ return (m.id+' '+m.contents[layer]).toLowerCase().indexOf(q)>=0; });
+  return list;
+}
+
+function renderTable(){
+  var layer=state.layer;
+  var f=filters[layer];
+  var list=filtered(layer);
+  var total=list.length;
+  var pages=Math.max(1,Math.ceil(total/f.size));
+  if(f.page>pages) f.page=pages;
+  var start=(f.page-1)*f.size;
+  var rows=list.slice(start,start+f.size);
+
+  if(rows.length===0){
+    var msg=total===0 && (f.q||f.type!=='all'||f.status!=='all'||f.date!=='all'||f.src!=='all') ? '没有匹配项' : '该层暂无内容';
+    $('#layerBody').innerHTML='<tr class="empty-row"><td colspan="7">'+msg+'</td></tr>';
+  } else {
+    $('#layerBody').innerHTML=rows.map(function(m){
+      var derived=m.layer!==layer;
+      var marks='';
+      if(m.locked) marks+='<span class="mk lock">锁定</span> ';
+      if(derived) marks+='<span class="mk derived">派生</span>';
+      if(!marks) marks='<span class="mini">自身</span>';
+      return '<tr class="row'+(state.selId===m.id?' sel':'')+'" data-id="'+m.id+'" tabindex="0">'+
+        '<td><div class="mem-cell"><div class="mid">'+m.id.slice(4)+'<span class="ver">v'+m.ver+'</span></div><div class="from">'+(isCollected(m)?'采集 · '+esc(m.src):'写入')+'</div></div></td>'+
+        '<td><span class="ct" title="'+esc(m.contents[layer])+'">'+esc(m.contents[layer])+'</span></td>'+
+        '<td><span class="badge plain">'+TYPES[m.type]+'</span></td>'+
+        '<td><span class="imp"><span class="impbar"><i style="width:'+Math.round(m.imp*100)+'%"></i></span><span class="n">'+m.imp.toFixed(2)+'</span></span></td>'+
+        '<td>'+marks+'</td>'+
+        '<td><span class="st '+m.status+'">'+STATUS[m.status]+'</span></td>'+
+        '<td class="num">'+shortTime(m.updated)+'</td>'+
+        '</tr>';
+    }).join('');
+  }
+
+  $('#pagerInfo').textContent='共 '+total+' 条 · 第 '+f.page+' / '+pages+' 页';
+  $('#pageSize').value=String(f.size);
+  var nums='';
+  for(var p=1;p<=pages;p++){
+    nums+='<button class="pg'+(p===f.page?' on':'')+'" data-page="'+p+'">'+p+'</button>';
+  }
+  $('#pgNums').innerHTML=nums;
+  $('#pgPrev').disabled=f.page<=1;
+  $('#pgNext').disabled=f.page>=pages;
+}
+
+/* ── 详情面板 ── */
+function renderDetail(){
+  var card=$('#detailCard');
+  var head='<div class="dt-hd"><span class="mono" style="font-size:11px;color:var(--txt)">详情</span><div class="right"><span class="mini">'+state.layer+' · '+layerMeta(state.layer).name+'</span></div></div>';
+  var m=state.selId? byId(state.selId):null;
+  if(!m || !(m.contents[state.layer]||'').trim()){
+    card.innerHTML=head+'<div class="empty"><b>选中左侧一条记忆</b><span>只改所选层，保存写回本机账本</span></div>';
+    return;
+  }
+  var layer=state.layer;
+  var derived=m.layer!==layer;
+  var ro=derived||m.locked;
+  var text=m.contents[layer];
+  var receipt=state.receipt && state.receipt.id===m.id ? state.receipt : null;
+
+  var html='<div class="dt-hd">'+
+    '<span class="dt-id">'+m.id+'</span>'+
+    '<span class="ver" style="font:9px var(--mono);color:var(--dim);border:1px solid var(--line);border-radius:3px;padding:0 3px">v'+m.ver+'</span>'+
+    '<div class="right"><button class="btn ghost xs" data-act="close" aria-label="关闭详情">✕</button></div>'+
+    '</div>'+
+    '<div class="kv"><span class="k">层</span><span class="v">'+lyChip(layerMeta(layer))+'</span></div>'+
+    '<div class="kv"><span class="k">层级归属</span><span class="v">'+m.layer+(derived?' · 派生':' · 自身')+'</span></div>'+
+    '<div class="kv"><span class="k">类型</span><span class="v" style="font-family:var(--sans)">'+TYPES[m.type]+'</span></div>'+
+    '<div class="kv"><span class="k">状态</span><span class="v"><span class="st '+m.status+'">'+STATUS[m.status]+'</span></span></div>'+
+    '<div class="kv"><span class="k">重要度</span><span class="v">'+m.imp.toFixed(2)+'</span></div>'+
+    '<div class="kv"><span class="k">更新</span><span class="v">'+shortTime(m.updated)+'</span></div>'+
+    '<div class="kv"><span class="k">层生成</span><span class="v">'+(m.gen?shortTime(m.gen):'未记录')+'</span></div>';
+
+  if(derived) html+='<div class="banner info">派生层 · 只读<span style="margin-left:auto" class="mini">最深 '+m.layer+'</span></div>';
+  if(m.locked) html+='<div class="banner lock">已锁定 · 只读<span style="margin-left:auto" class="mini">去账号与安全解锁</span></div>';
+
+  html+='<textarea class="editor" id="dtText" spellcheck="false"'+(ro?' disabled':'')+'>'+esc(text)+'</textarea>'+
+    '<div class="ed-foot">'+
+      '<button class="btn primary sm" data-act="save"'+(ro?' disabled':'')+'>保存</button>'+
+      '<button class="btn sm" data-act="reset"'+(ro?' disabled':'')+'>重置</button>'+
+      '<span class="cnt" id="dtCnt">'+text.trim().length+' 字</span>'+
+    '</div>'+
+    '<div class="receipt'+(receipt&&receipt.err?' err':'')+'" id="dtReceipt">'+(receipt?esc(receipt.text):'')+'</div>';
+
+  card.innerHTML=html;
+  updateCnt();
+}
+
+function updateCnt(){
+  var m=state.selId?byId(state.selId):null;
+  var ta=$('#dtText');
+  if(!m||!ta) return;
+  var v=ta.value;
+  var cnt=$('#dtCnt');
+  if(cnt) cnt.textContent=v.trim().length+' 字';
+  var save=$('[data-act="save"]');
+  var ro=(m.layer!==state.layer)||m.locked;
+  if(save) save.disabled=ro || v.trim()===m.contents[state.layer].trim();
+}
+
+function saveSelected(){
+  var m=state.selId?byId(state.selId):null;
+  var ta=$('#dtText');
+  if(!m||!ta) return;
+  var layer=state.layer;
+  var text=ta.value;
+  var meta=layerMeta(layer);
+  if(!text.trim()){
+    state.receipt={id:m.id,err:true,text:'内容不能为空'};
+    paintReceipt();
+    return;
+  }
+  if(meta.cap && text.trim().length>meta.cap){
+    state.receipt={id:m.id,err:true,text:'超过上限 '+meta.cap+' 字'};
+    paintReceipt();
+    return;
+  }
+  m.contents[layer]=text;
+  m.ver+=1;
+  m.updated=STAMP;
+  state.receipt={id:m.id,err:false,text:'已保存 · v'+m.ver+' · 审计 memory_op'};
+  renderTable();
+  renderDetail();
+  toast('已保存 · v'+m.ver);
+}
+
+function paintReceipt(){
+  var m=state.selId?byId(state.selId):null;
+  var r=state.receipt;
+  var el=$('#dtReceipt');
+  if(!el) return;
+  if(!r||!m||r.id!==m.id){ el.textContent=''; el.className='receipt'; return; }
+  el.textContent=r.text;
+  el.className='receipt'+(r.err?' err':'');
+}
+
+/* ── 层轨道 / 表格事件 ── */
+function setLayer(id){
+  if(id==='L0'){ switchTab('l0'); return; }
+  state.layer=id;
+  state.selId=null;
+  state.receipt=null;
+  renderStrip();
+  renderTable();
+  renderDetail();
+  syncFilters();
+}
+
+function syncFilters(){
+  var f=filters[state.layer];
+  $('#q').value=f.q;
+  $('#fType').value=f.type;
+  $('#fStatus').value=f.status;
+  $('#fDate').value=f.date;
+  $$('.chip[data-src]').forEach(function(c){ c.classList.toggle('on',c.dataset.src===f.src); });
+}
+
+function switchTab(name){
+  state.tab=name;
+  $$('.tab').forEach(function(t){
+    var on=t.dataset.tab===name;
+    t.classList.toggle('active',on);
+    t.setAttribute('aria-selected',on?'true':'false');
+  });
+  $$('.panel').forEach(function(p){ p.classList.toggle('show',p.id==='panel-'+name); });
+  if(name==='browse'){ renderStrip(); renderTable(); renderDetail(); syncFilters(); }
+  if(name==='overview') renderOverview();
+  if(name==='l0') renderL0();
+  if(name==='rules') renderThr();
+}
+
+/* ── L0 ── */
+var l0={unlocked:false,remaining:300,timer:null,fails:0,selfView:false,
+  audit:[{t:'11-30 09:14',act:'解锁',res:'成功'},{t:'11-30 09:16',act:'查阅 2 条',res:'成功'},{t:'11-30 09:21',act:'空闲锁定',res:'自动'},{t:'11-29 17:35',act:'本人直读',res:'只读'}]};
+
+function fmtClock(sec){
+  var m=Math.floor(sec/60), s=sec%60;
+  return (m<10?'0':'')+m+':'+(s<10?'0':'')+s;
+}
+
+function renderAudit(){
+  $('#l0Audit').innerHTML=l0.audit.slice(0,5).map(function(a){
+    return '<div class="audit-row"><span class="t">'+a.t+'</span><span>'+a.act+'</span><span class="r">'+a.res+'</span></div>';
+  }).join('');
+}
+
+function renderL0List(){
+  var box=$('#l0List');
+  var count=$('#l0Count');
+  if(l0.unlocked){
+    count.textContent=DATA.length+' 条';
+    box.innerHTML=DATA.map(function(m){
+      return '<div class="l0-row"><span class="id">'+m.id.slice(4)+'</span><span class="prev">'+esc(m.contents.L1)+'</span></div>';
+    }).join('');
+    return;
+  }
+  if(l0.selfView){
+    var mine=DATA.filter(function(m){ return m.src==='manual'; }).slice(0,3);
+    count.textContent=mine.length+' 条 · 本人';
+    box.innerHTML=mine.map(function(m){
+      return '<div class="l0-row"><span class="id">'+m.id.slice(4)+'</span><span class="prev">'+esc(m.contents.L1)+'</span></div>';
+    }).join('');
+    return;
+  }
+  count.textContent='未解锁';
+  box.innerHTML='<div class="empty"><b>未解锁 · 不显示密文</b><span>输入管理密码或本人直读后查看</span></div>';
+}
+
+function renderL0(){
+  var st=$('#l0State');
+  var on=l0.unlocked;
+  st.classList.toggle('on',on);
+  $('#l0Big').textContent=on?'已解锁':'已锁定';
+  $('#l0Clock').hidden=!on;
+  $('#l0Clock').textContent=fmtClock(l0.remaining);
+  $('#l0LockBtn').disabled=!on;
+  var badge=$('#l0TabBadge');
+  if(badge){ badge.textContent=on?'开':'锁'; }
+  $('#l0Unlock').disabled=on;
+  $('#l0Msg').textContent=on?'已解锁 · 空闲自动上锁':(l0.selfView?'本人直读 · 只读':'未解锁 · L0 不参与检索');
+  $('#l0Fails').textContent=l0.fails+' / 5';
+  renderL0List();
+  renderAudit();
+}
+
+function l0Lock(reason){
+  if(l0.timer){ clearInterval(l0.timer); l0.timer=null; }
+  l0.unlocked=false;
+  l0.remaining=300;
+  if(reason) toast(reason);
+  renderL0();
+}
+
+function l0Unlock(){
+  var pwd=$('#l0Pwd').value;
+  if(pwd.length<8){
+    l0.fails=Math.min(5,l0.fails+1);
+    $('#l0Msg').textContent='管理密码至少 8 位';
+    $('#l0Fails').textContent=l0.fails+' / 5';
+    if(l0.fails>=5){
+      $('#l0Unlock').disabled=true;
+      $('#l0Msg').textContent='连续 5 次失败 · 锁 15 分钟';
+    }
+    return;
+  }
+  l0.unlocked=true;
+  l0.selfView=false;
+  l0.fails=0;
+  l0.remaining=300;
+  $('#l0Pwd').value='';
+  $('#l0Msg').textContent='已解锁 · 空闲自动上锁';
+  l0.audit.unshift({t:'12-01 16:42',act:'解锁',res:'成功'});
+  if(l0.timer) clearInterval(l0.timer);
+  l0.timer=setInterval(function(){
+    l0.remaining-=1;
+    var clock=$('#l0Clock');
+    if(clock) clock.textContent=fmtClock(Math.max(0,l0.remaining));
+    if(l0.remaining<=0){ l0.audit.unshift({t:'12-01 16:47',act:'空闲锁定',res:'自动'}); l0Lock('L0 已自动锁定'); }
+  },1000);
+  toast('L0 已解锁 · 5 分钟');
+  renderL0();
+}
+
+/* ── 规则 ── */
+function renderThr(){
+  var rows=LAYERS.filter(function(l){ return l.thr!==null; });
+  $('#thrBody').innerHTML=rows.map(function(l){
+    var val=state.rulesEditing
+      ? '<input class="thr-in" data-thr="'+l.id+'" value="'+l.thr.toFixed(2)+'" inputmode="decimal" aria-label="'+l.id+' 阈值" />'
+      : '<span class="mono">'+l.thr.toFixed(2)+'</span>';
+    return '<tr><td>'+lyChip(l)+'</td><td>'+val+'</td><td class="num">'+l.capText+'</td></tr>';
+  }).join('');
+  $('#thrEdit').hidden=state.rulesEditing;
+  $('#thrSave').hidden=!state.rulesEditing;
+  $('#thrCancel').hidden=!state.rulesEditing;
+}
+
+function saveThr(){
+  var inputs=$$('#thrBody input[data-thr]');
+  var vals={};
+  var bad=false;
+  inputs.forEach(function(inp){
+    var v=Number(inp.value);
+    inp.classList.remove('bad');
+    if(!isFinite(v)||v<0||v>1){ inp.classList.add('bad'); bad=true; return; }
+    vals[inp.dataset.thr]=v;
+  });
+  var order=['L1','L2','L3','L4','L5','L6'];
+  if(!bad){
+    for(var i=1;i<order.length;i++){
+      if(vals[order[i]]<vals[order[i-1]]){
+        inputs.forEach(function(inp){ if(inp.dataset.thr===order[i]) inp.classList.add('bad'); });
+        bad=true;
+      }
+    }
+  }
+  if(bad){
+    $('#thrMsg').className='msg err';
+    $('#thrMsg').textContent='阈值需 0–1 且 L1 ≤ … ≤ L6';
+    return;
+  }
+  LAYERS.forEach(function(l){ if(vals[l.id]!==undefined) l.thr=vals[l.id]; });
+  state.rulesEditing=false;
+  renderThr();
+  $('#thrMsg').className='msg ok';
+  $('#thrMsg').textContent='已保存 · 6 层 · 审计 growth_config';
+  toast('规则已保存');
+}
+
+/* ── 事件绑定 ── */
+function bind(){
+  $$('.tab').forEach(function(t){
+    t.addEventListener('click',function(){ switchTab(t.dataset.tab); });
+  });
+  document.addEventListener('click',function(e){
+    var go=e.target.closest('[data-tab-go]');
+    if(go){ switchTab(go.dataset.tabGo); return; }
+  });
+  $('#ladder').addEventListener('click',function(e){
+    var go=e.target.closest('[data-go]');
+    if(!go) return;
+    switchTab('browse');
+    setLayer(go.dataset.go);
+  });
+  $('#layerStrip').addEventListener('click',function(e){
+    var b=e.target.closest('[data-layer-chip]');
+    if(!b) return;
+    setLayer(b.dataset.layerChip);
+  });
+  $('#q').addEventListener('input',function(){
+    filters[state.layer].q=this.value;
+    filters[state.layer].page=1;
+    renderTable();
+  });
+  ['fType','fStatus','fDate'].forEach(function(id){
+    $('#'+id).addEventListener('change',function(){
+      var key=id==='fType'?'type':id==='fStatus'?'status':'date';
+      filters[state.layer][key]=this.value;
+      filters[state.layer].page=1;
+      renderTable();
+    });
+  });
+  $$('.chip[data-src]').forEach(function(c){
+    c.addEventListener('click',function(){
+      filters[state.layer].src=c.dataset.src;
+      filters[state.layer].page=1;
+      $$('.chip[data-src]').forEach(function(x){ x.classList.toggle('on',x===c); });
+      renderTable();
+    });
+  });
+  $('#pageSize').addEventListener('change',function(){
+    filters[state.layer].size=Number(this.value)||5;
+    filters[state.layer].page=1;
+    renderTable();
+  });
+  $('#pgPrev').addEventListener('click',function(){
+    if(filters[state.layer].page>1){ filters[state.layer].page-=1; renderTable(); }
+  });
+  $('#pgNext').addEventListener('click',function(){
+    filters[state.layer].page+=1;
+    renderTable();
+  });
+  $('#pgNums').addEventListener('click',function(e){
+    var b=e.target.closest('[data-page]');
+    if(!b) return;
+    filters[state.layer].page=Number(b.dataset.page);
+    renderTable();
+  });
+  $('#layerBody').addEventListener('click',function(e){
+    var tr=e.target.closest('tr[data-id]');
+    if(!tr) return;
+    state.selId=tr.dataset.id;
+    state.receipt=null;
+    renderTable();
+    renderDetail();
+  });
+  $('#layerBody').addEventListener('keydown',function(e){
+    if(e.key!=='Enter'&&e.key!==' ') return;
+    var tr=e.target.closest('tr[data-id]');
+    if(!tr) return;
+    e.preventDefault();
+    state.selId=tr.dataset.id;
+    state.receipt=null;
+    renderTable();
+    renderDetail();
+  });
+  $('#detailCard').addEventListener('click',function(e){
+    var btn=e.target.closest('[data-act]');
+    if(!btn) return;
+    var act=btn.dataset.act;
+    if(act==='close'){ state.selId=null; state.receipt=null; renderTable(); renderDetail(); }
+    if(act==='reset'){
+      var m=state.selId?byId(state.selId):null;
+      var ta=$('#dtText');
+      if(m&&ta){ ta.value=m.contents[state.layer]; updateCnt(); }
+    }
+    if(act==='save') saveSelected();
+  });
+  $('#detailCard').addEventListener('input',function(e){
+    if(e.target.id==='dtText') updateCnt();
+  });
+  $('#refreshBtn').addEventListener('click',function(){
+    renderOverview(); renderStrip(); renderTable(); renderDetail();
+    toast('已刷新');
+  });
+  $('#l0Unlock').addEventListener('click',l0Unlock);
+  $('#l0Pwd').addEventListener('keydown',function(e){ if(e.key==='Enter') l0Unlock(); });
+  $('#l0LockBtn').addEventListener('click',function(){
+    l0.audit.unshift({t:'12-01 16:42',act:'手动锁定',res:'成功'});
+    l0Lock('L0 已锁定');
+  });
+  $('#l0Self').addEventListener('click',function(){
+    l0.selfView=true;
+    $('#l0SelfOut').textContent='3 条 · 只读 · 已记审计';
+    l0.audit.unshift({t:'12-01 16:42',act:'本人直读',res:'只读'});
+    renderL0();
+    toast('本人直读 · 3 条');
+  });
+  $('#l0GrantBtn').addEventListener('click',function(){
+    toast('授权在账号与安全页发放');
+  });
+  $('#thrEdit').addEventListener('click',function(){
+    state.rulesEditing=true;
+    renderThr();
+    $('#thrMsg').className='msg';
+    $('#thrMsg').textContent='输入 0–1 两位小数';
+  });
+  $('#thrCancel').addEventListener('click',function(){
+    state.rulesEditing=false;
+    renderThr();
+    $('#thrMsg').className='msg';
+    $('#thrMsg').textContent='已取消 · 未改动';
+  });
+  $('#thrSave').addEventListener('click',saveThr);
+}
+
+renderOverview();
+renderStrip();
+renderTable();
+renderDetail();
+renderThr();
+renderL0();
+bind();
+})();
+</script>
+</body>
+</html>

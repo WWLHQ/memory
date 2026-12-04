@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>超忆 · 界面效果图 v1（演示数据）</title>
+<style>
+/* ============ 超忆 · 桌面软件效果图 v1 ============
+   定位：正经桌面软件，简单大方，无 AI 产品风（无霓虹辉光/渐变横幅/玻璃拟态/大圆角）。
+   骨架沿用现程序：自绘标题栏 → 菜单栏 → 工具栏 → 三栏工作区（导航树 / 中心区 / 检查器）→ 状态栏。
+   主题：浅色 / 深色 / 随系统（radio + :has()，默认随系统）。 */
+
+:root{
+  --bg:#F2F4F6; --surface:#FFFFFF; --surface2:#F7F8FA;
+  --ink:#1D2229; --tx2:#4A525C; --muted:#6B7480;
+  --line:#DCE1E6; --line2:#E8EBEF;
+  --accent:#0B6FB8; --accent-ink:#FFFFFF; --accent-soft:rgba(11,111,184,.08);
+  --sel:rgba(11,111,184,.10);
+  --ok:#1A7F4E; --warn:#9A6700; --bad:#C0392B;
+  --ok-soft:rgba(26,127,78,.09); --warn-soft:rgba(154,103,0,.09); --bad-soft:rgba(192,57,43,.09);
+  --c-l0:#8A94A0; --c-l1:#2E9BB5; --c-l2:#3E7BC4; --c-l3:#6C6FC8;
+  --c-l4:#9A5FC0; --c-l5:#C25790; --c-l6:#B98A24;
+  --shadow:0 1px 3px rgba(20,30,40,.10);
+  --mono:ui-monospace,"Cascadia Mono",Consolas,monospace;
+  --sans:"PingFang SC","Microsoft YaHei","Segoe UI",system-ui,sans-serif;
+  --r:4px;
+}
+.mock:has(#th-dark:checked){
+  --bg:#17191C; --surface:#1F2226; --surface2:#26292E;
+  --ink:#E6E8EB; --tx2:#B9C0C8; --muted:#8E96A0;
+  --line:#34383E; --line2:#2C3035;
+  --accent:#4D9FDD; --accent-ink:#0B1B26; --accent-soft:rgba(77,159,221,.13);
+  --sel:rgba(77,159,221,.16);
+  --ok:#43A06C; --warn:#C99A2E; --bad:#E06A55;
+  --ok-soft:rgba(67,160,108,.13); --warn-soft:rgba(201,154,46,.13); --bad-soft:rgba(224,106,85,.13);
+  --shadow:0 1px 3px rgba(0,0,0,.4);
+}
+@media (prefers-color-scheme:dark){
+  .mock:has(#th-system:checked){
+    --bg:#17191C; --surface:#1F2226; --surface2:#26292E;
+    --ink:#E6E8EB; --tx2:#B9C0C8; --muted:#8E96A0;
+    --line:#34383E; --line2:#2C3035;
+    --accent:#4D9FDD; --accent-ink:#0B1B26; --accent-soft:rgba(77,159,221,.13);
+    --sel:rgba(77,159,221,.16);
+    --ok:#43A06C; --warn:#C99A2E; --bad:#E06A55;
+    --ok-soft:rgba(67,160,108,.13); --warn-soft:rgba(201,154,46,.13); --bad-soft:rgba(224,106,85,.13);
+    --shadow:0 1px 3px rgba(0,0,0,.4);
+  }
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:#3a3d42;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:18px;font-family:var(--sans)}
+/* 模拟桌面窗口 */
+.mock{width:1280px;min-width:1120px;height:820px;display:flex;flex-direction:column;overflow:hidden;
+  background:var(--bg);color:var(--ink);font-size:12px;line-height:1.5;border-radius:8px;
+  box-shadow:0 20px 60px rgba(0,0,0,.45);border:1px solid rgba(0,0,0,.35)}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.tinput{position:absolute;opacity:0;pointer-events:none}
+
+/* ── 图标 ── */
+svg.ic{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+
+/* ── ① 标题栏 36px ── */
+.titlebar{flex:none;height:36px;display:flex;align-items:center;gap:10px;padding:0 0 0 12px;
+  background:var(--surface2);border-bottom:1px solid var(--line);user-select:none}
+.brand{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;letter-spacing:.02em}
+.brand .mark{width:18px;height:18px;flex:none}
+.docname{color:var(--muted);font-size:12px;display:flex;align-items:center;gap:6px}
+.docname .sep{color:var(--line)}
+.session-chip{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:3px;padding:1px 7px;background:var(--surface)}
+.tb-right{margin-left:auto;display:flex;align-items:center;height:100%}
+.theme-seg{display:flex;height:100%;border-left:1px solid var(--line)}
+.theme-seg label{display:flex;align-items:center;gap:5px;padding:0 12px;font-size:11px;color:var(--muted);cursor:pointer;border-right:1px solid var(--line)}
+.theme-seg label:hover{background:var(--sel);color:var(--ink)}
+.mock:has(#th-light:checked) label[for=th-light],
+.mock:has(#th-dark:checked) label[for=th-dark],
+.mock:has(#th-system:checked) label[for=th-system]{background:var(--accent);color:var(--accent-ink)}
+.win-btns{display:flex;height:100%;width:135px}
+.win-btns i{flex:1;display:grid;place-items:center;font-style:normal;color:var(--muted);font-size:11px}
+.win-btns i:hover{background:var(--sel)}
+
+/* ── ② 菜单栏 26px ── */
+.menubar{flex:none;height:26px;display:flex;align-items:center;padding:0 6px;background:var(--surface);
+  border-bottom:1px solid var(--line);user-select:none}
+.menubar .mi{padding:2px 10px;border-radius:3px;color:var(--tx2);font-size:12px;cursor:default}
+.menubar .mi:hover{background:var(--sel);color:var(--ink)}
+.mb-right{margin-left:auto;display:flex;gap:14px;color:var(--muted);font-size:11px;padding-right:10px}
+.mb-right .st{display:flex;align-items:center;gap:5px}
+.dot{width:7px;height:7px;border-radius:50%;flex:none;display:inline-block}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}.dot.off{background:var(--c-l0)}
+
+/* ── ③ 工具栏 40px ── */
+.toolbar{flex:none;height:40px;display:flex;align-items:center;gap:2px;padding:0 10px;background:var(--surface);
+  border-bottom:1px solid var(--line);user-select:none}
+.tb-group{display:flex;align-items:center;gap:2px;padding:0 8px;border-right:1px solid var(--line2);height:100%}
+.tb-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-width:52px;height:34px;
+  padding:0 8px;border-radius:var(--r);color:var(--tx2);font-size:11px;cursor:pointer;white-space:nowrap}
+.tb-btn:hover{background:var(--sel);color:var(--ink)}
+.tb-btn.pri{color:var(--accent)}
+.tb-btn.off{opacity:.45;cursor:not-allowed}
+.tb-btn.big{flex-direction:row;gap:7px;min-width:0;font-size:12px;font-weight:500;
+  background:var(--accent);color:var(--accent-ink);padding:0 14px;height:28px}
+.tb-btn.big:hover{opacity:.92;background:var(--accent)}
+.tb-find{margin-left:auto;display:flex;align-items:center;gap:7px;width:220px;height:26px;padding:0 9px;
+  background:var(--surface2);border:1px solid var(--line);border-radius:var(--r);color:var(--muted);font-size:12px}
+.tb-find kbd{margin-left:auto;font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-radius:3px;padding:0 4px;background:var(--surface)}
+
+/* ── ④ 三栏工作区 ── */
+.body3{flex:1;display:grid;grid-template-columns:196px 1fr 272px;min-height:0}
+.body3.no-insp{grid-template-columns:196px 1fr}
+
+/* 导航树 */
+.side{background:var(--surface);border-right:1px solid var(--line);display:flex;flex-direction:column;overflow-y:auto;padding:6px 6px 8px}
+.nav-group{font-size:11px;color:var(--muted);letter-spacing:.08em;padding:10px 8px 3px;font-weight:500}
+.nav-item{display:flex;align-items:center;gap:8px;height:27px;padding:0 8px;border-radius:var(--r);
+  color:var(--tx2);cursor:pointer;white-space:nowrap;font-size:12px}
+.nav-item:hover{background:var(--sel);color:var(--ink)}
+.nav-item.on{background:var(--sel);color:var(--accent);font-weight:500}
+.nav-item .cnt{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--muted)}
+.nav-item .warn-ic{margin-left:auto;color:var(--warn)}
+/* 层级刻度 */
+.strata{margin-top:auto;border-top:1px solid var(--line);padding:10px 8px 2px}
+.strata h5{font-size:11px;color:var(--muted);font-weight:500;margin-bottom:6px;letter-spacing:.06em}
+.strata .row{display:flex;align-items:center;gap:7px;font-family:var(--mono);font-size:11px;color:var(--tx2);padding:1.5px 0}
+.strata .row b{margin-left:auto;font-weight:400;color:var(--muted)}
+.sq{width:8px;height:8px;border-radius:2px;flex:none}
+
+/* 中心区 */
+.main{min-width:0;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
+.page{display:none;flex-direction:column;min-height:0;flex:1}
+.mock:has(#pg-home:checked) .pg-home,
+.mock:has(#pg-memory:checked) .pg-memory,
+.mock:has(#pg-recall:checked) .pg-recall,
+.mock:has(#pg-write:checked) .pg-write,
+.mock:has(#pg-audit:checked) .pg-audit{display:flex}
+.p-head{flex:none;display:flex;align-items:baseline;gap:10px;padding:12px 16px 0;flex-wrap:wrap}
+.p-head h1{font-size:15px;font-weight:600}
+.p-head .sub{color:var(--muted);font-size:12px}
+.p-head .right{margin-left:auto;display:flex;gap:8px;align-items:center}
+.p-body{flex:1;min-height:0;overflow:auto;padding:12px 16px 16px;display:flex;flex-direction:column;gap:12px}
+
+/* 面板 */
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow)}
+.ph{display:flex;align-items:center;gap:9px;padding:8px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.ph h3{font-size:12.5px;font-weight:600}
+.ph .hint{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--muted)}
+.pb{padding:10px 12px}
+.pb.tight{padding:0}
+
+/* 按钮 / 输入 */
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--surface);color:var(--ink);
+  border-radius:var(--r);padding:4px 12px;font-size:12px;cursor:pointer;white-space:nowrap;font-family:var(--sans)}
+.btn:hover{border-color:var(--accent);color:var(--accent)}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:500}
+.btn.pri:hover{color:var(--accent-ink);opacity:.92}
+.btn.sm{padding:2px 9px;font-size:11px}
+.btn.off{opacity:.45;cursor:not-allowed}
+.link{color:var(--accent);cursor:pointer}
+.input,.select,.textarea{background:var(--surface2);border:1px solid var(--line);border-radius:var(--r);
+  color:var(--ink);font-family:var(--sans);font-size:12px;padding:5px 9px;outline:none}
+.input:focus,.select:focus,.textarea:focus{border-color:var(--accent)}
+.textarea{min-height:84px;resize:vertical;line-height:1.6}
+.field{display:flex;flex-direction:column;gap:4px;font-size:11px;color:var(--muted)}
+.fgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+/* 徽标 / 提示条 */
+.bdg{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-family:var(--mono);border-radius:3px;
+  padding:1px 7px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.bdg.ok{color:var(--ok);border-color:var(--ok);background:var(--ok-soft)}
+.bdg.warn{color:var(--warn);border-color:var(--warn);background:var(--warn-soft)}
+.bdg.bad{color:var(--bad);border-color:var(--bad);background:var(--bad-soft)}
+.bdg.acc{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
+.lyr{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-family:var(--mono);color:var(--tx2);white-space:nowrap}
+.lyr .sq{width:8px;height:8px;border-radius:2px}
+.notice{display:flex;gap:9px;align-items:center;border-radius:var(--r);padding:8px 12px;font-size:12px;border:1px solid}
+.notice.warn{background:var(--warn-soft);border-color:var(--warn);color:var(--ink)}
+.notice.acc{background:var(--accent-soft);border-color:var(--accent)}
+.notice.ok{background:var(--ok-soft);border-color:var(--ok)}
+.notice .tag{font-family:var(--mono);font-size:11px;color:var(--accent-ink);background:var(--accent);border-radius:3px;padding:1px 6px;flex:none}
+.notice.warn .tag{background:var(--warn);color:#fff}
+.notice.ok .tag{background:var(--ok);color:#fff}
+.note{font-size:11px;color:var(--muted)}
+
+/* 表格 */
+table.tbl{width:100%;border-collapse:collapse;font-size:12px}
+.tbl th{font-size:11px;font-weight:500;color:var(--muted);text-align:left;padding:6px 10px;
+  border-bottom:1px solid var(--line);background:var(--surface2);white-space:nowrap;position:sticky;top:0}
+.tbl td{padding:6px 10px;border-bottom:1px solid var(--line2);vertical-align:top}
+.tbl tr:last-child td{border-bottom:0}
+.tbl tr.sel td{background:var(--sel)}
+.tbl .num{font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+.scrollx{overflow-x:auto}
+.pager{display:flex;align-items:center;gap:8px;padding:7px 12px;border-top:1px solid var(--line);
+  font-size:11px;color:var(--muted);font-family:var(--mono);flex-wrap:wrap}
+.pager .pgb{border:1px solid var(--line);border-radius:3px;padding:1px 8px;cursor:pointer;background:var(--surface)}
+.pager .pgb.on{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+
+/* 统计行 */
+.statline{display:grid;grid-template-columns:repeat(4,1fr)}
+.statline .cell{padding:12px 16px;border-right:1px solid var(--line2)}
+.statline .cell:last-child{border-right:0}
+.statline .k{font-size:11px;color:var(--muted)}
+.statline .v{font-family:var(--mono);font-size:22px;font-weight:600;margin-top:2px;letter-spacing:-.01em}
+.statline .v em{font-style:normal;font-size:12px;color:var(--muted);font-weight:400;margin-left:2px}
+.statline .d{font-size:11px;margin-top:1px;color:var(--muted)}
+.statline .d.up{color:var(--ok)}
+
+/* 层级分布条 */
+.layer-bar-row{display:flex;align-items:center;gap:10px;padding:4px 0}
+.layer-bar-row .nm{width:64px;font-family:var(--mono);font-size:11px;color:var(--tx2);display:flex;align-items:center;gap:6px}
+.layer-bar-row .bar{flex:1;height:14px;background:var(--surface2);border-radius:2px;overflow:hidden}
+.layer-bar-row .bar i{display:block;height:100%;border-radius:2px}
+.layer-bar-row .v{width:52px;text-align:right;font-family:var(--mono);font-size:11px;color:var(--muted)}
+
+/* 双列布局 */
+.cols{display:grid;gap:12px;align-items:start;min-height:0}
+.cols.c-2{grid-template-columns:1.6fr 1fr}
+.cols.c-mem{grid-template-columns:1fr 300px}
+.cols>*{min-width:0}
+
+/* kv 详情 */
+.kv{display:grid;grid-template-columns:auto 1fr;gap:5px 14px;font-size:12px}
+.kv dt{color:var(--muted);font-size:11px;white-space:nowrap}
+.kv dd{font-family:var(--mono);font-size:11px;word-break:break-all}
+
+/* 状态列表 */
+.svc{display:flex;align-items:center;gap:9px;padding:6px 12px;font-size:12px;border-bottom:1px solid var(--line2)}
+.svc:last-child{border-bottom:0}
+.svc .nm{font-weight:500}
+.svc .ds{color:var(--muted);font-size:11px}
+.svc .rt{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--muted)}
+
+/* 检索结果 */
+.hit{padding:10px 12px;border-bottom:1px solid var(--line2)}
+.hit:last-child{border-bottom:0}
+.hit .top{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.hit .rk{font-family:var(--mono);font-size:11px;color:var(--accent);font-weight:600}
+.hit .txt{font-size:12px;line-height:1.55;color:var(--ink)}
+.hit .meta{margin-top:5px;display:flex;gap:10px;font-family:var(--mono);font-size:11px;color:var(--muted);flex-wrap:wrap}
+mark{background:var(--sel);color:var(--accent);padding:0 1px;border-radius:2px}
+
+/* 检查器 */
+.insp{background:var(--surface);border-left:1px solid var(--line);display:flex;flex-direction:column;overflow-y:auto;min-height:0}
+.insp-h{flex:none;display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line)}
+.insp-h h3{font-size:12.5px;font-weight:600}
+.insp-h .hint{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--muted)}
+.insp-b{padding:10px 12px;display:flex;flex-direction:column;gap:10px}
+.insp-sec{border-top:1px solid var(--line2);padding-top:9px}
+.insp-sec h4{font-size:11px;color:var(--muted);font-weight:500;margin-bottom:7px;letter-spacing:.04em}
+
+/* 状态栏 26px */
+.statusbar{flex:none;height:26px;display:flex;align-items:center;gap:0;background:var(--surface2);
+  border-top:1px solid var(--line);font-size:11px;color:var(--muted);user-select:none}
+.statusbar .sb{display:flex;align-items:center;gap:5px;padding:0 11px;height:100%;border-right:1px solid var(--line2);white-space:nowrap}
+.statusbar .sb:last-child{border-right:0}
+.statusbar .right{margin-left:auto;display:flex;height:100%}
+.statusbar .right .sb{border-right:0;border-left:1px solid var(--line2)}
+.statusbar .ok{color:var(--ok)}
+
+/* 演示标识 */
+.demo-badge{position:absolute;right:10px;bottom:32px;font-family:var(--mono);font-size:11px;color:var(--muted);
+  border:1px solid var(--line);border-radius:3px;padding:2px 8px;background:var(--surface);z-index:9}
+.mock{position:relative}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--line);border-radius:5px;border:2px solid transparent;background-clip:content-box}
+::-webkit-scrollbar-track{background:transparent}
+</style>
+</head>
+<body>
+
+<div class="mock">
+<input class="tinput" type="radio" name="th" id="th-system" checked>
+<input class="tinput" type="radio" name="th" id="th-light">
+<input class="tinput" type="radio" name="th" id="th-dark">
+<input class="tinput" type="radio" name="pg" id="pg-home" checked>
+<input class="tinput" type="radio" name="pg" id="pg-memory">
+<input class="tinput" type="radio" name="pg" id="pg-recall">
+<input class="tinput" type="radio" name="pg" id="pg-write">
+<input class="tinput" type="radio" name="pg" id="pg-audit">
+
+<!-- SVG 图标库 -->
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-home" viewBox="0 0 16 16"><path d="M2.5 7.5 8 2.5l5.5 5v6h-11z"/><path d="M6.5 13.5v-4h3v4"/></symbol>
+  <symbol id="i-write" viewBox="0 0 16 16"><path d="M3 13h10M3.5 10.5 11 3l2 2-7.5 7.5H3.5z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3.3 3.3"/></symbol>
+  <symbol id="i-monitor" viewBox="0 0 16 16"><path d="M1.5 8h3l2-4.5 3 9 2-4.5h3"/></symbol>
+  <symbol id="i-db" viewBox="0 0 16 16"><ellipse cx="8" cy="3.5" rx="5.5" ry="2"/><path d="M2.5 3.5v9c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2v-9M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 16 16"><path d="m8 2 6 3-6 3-6-3z"/><path d="m2 8.5 6 3 6-3M2 11.5l6 3 6-3"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></symbol>
+  <symbol id="i-scale" viewBox="0 0 16 16"><path d="M8 2.5v11M3 5h10M4 5l-2 4a2.2 2.2 0 0 0 4 0zM12 5l-2 4a2.2 2.2 0 0 0 4 0z"/></symbol>
+  <symbol id="i-agent" viewBox="0 0 16 16"><path d="M5.5 6.5v-2a2.5 2.5 0 0 1 5 0v2M4 6.5h8v4a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3z"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 16 16"><path d="M2 14V2M2 14h12M5 11V8M8 11V5M11 11v-4.5"/></symbol>
+  <symbol id="i-sync" viewBox="0 0 16 16"><path d="M13 6.5A5 5 0 0 0 3.8 5M3 9.5a5 5 0 0 0 9.2 1.5"/><path d="M13 2.5v4h-4M3 13.5v-4h4"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6 5 5M11 11l1.4 1.4M12.4 3.6 11 5M5 11l-1.4 1.4"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 16 16"><path d="M8 1.8 13.5 4v4.2c0 3.2-2.4 5.4-5.5 6-3.1-.6-5.5-2.8-5.5-6V4z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 16 16"><path d="M5.5 4h9M5.5 8h9M5.5 12h9M2.5 4h.01M2.5 8h.01M2.5 12h.01"/></symbol>
+  <symbol id="i-book" viewBox="0 0 16 16"><path d="M3 2.5h8.5a1.5 1.5 0 0 1 1.5 1.5v9.5H4.5A1.5 1.5 0 0 1 3 12V2.5z"/><path d="M3 12a1.5 1.5 0 0 0 1.5 1.5H13"/></symbol>
+  <symbol id="i-link" viewBox="0 0 16 16"><path d="M6.5 9.5 9.5 6.5M7 4.5 8.7 2.8a2.4 2.4 0 0 1 3.4 3.4L10.4 8M9 11.5l-1.7 1.7a2.4 2.4 0 0 1-3.4-3.4L5.6 8"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.5 3.5 4.6 4.6M11.4 11.4l1.1 1.1M12.5 3.5 11.4 4.6M4.6 11.4l-1.1 1.1"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 16 16"><path d="M13.5 9.5A5.5 5.5 0 0 1 6.5 2.5a5.5 5.5 0 1 0 7 7z"/></symbol>
+  <symbol id="i-sys" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="9" rx="1"/><path d="M2 6.5h12M4.5 14h7"/></symbol>
+  <symbol id="i-key" viewBox="0 0 16 16"><circle cx="5.5" cy="10.5" r="2.7"/><path d="m7.5 8.5 6-6M11 5l1.8 1.8M9 7l1.5 1.5"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></symbol>
+  <symbol id="i-export" viewBox="0 0 16 16"><path d="M8 2.5v8M5 7.5 8 10.5 11 7.5M2.5 13.5h11"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+</svg>
+
+<!-- ① 标题栏 -->
+<div class="titlebar">
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 18 18" fill="none" stroke="var(--accent)" stroke-width="1.6">
+      <rect x="2" y="2" width="14" height="14" rx="2.5"/>
+      <path d="M5.5 12.5V5.5l3.5 4 3.5-4v7"/>
+    </svg>
+    超忆
+  </div>
+  <div class="docname"><span class="sep">|</span> 默认记忆库 <span class="sep">·</span> 已连接本地内核</div>
+  <span class="session-chip">admin · 管理员</span>
+  <div class="tb-right">
+    <div class="theme-seg">
+      <label for="th-light"><svg class="ic"><use href="#i-sun"/></svg>浅色</label>
+      <label for="th-dark"><svg class="ic"><use href="#i-moon"/></svg>深色</label>
+      <label for="th-system"><svg class="ic"><use href="#i-sys"/></svg>随系统</label>
+    </div>
+    <div class="win-btns"><i>─</i><i>□</i><i>✕</i></div>
+  </div>
+</div>
+
+<!-- ② 菜单栏 -->
+<div class="menubar">
+  <span class="mi">文件</span><span class="mi">编辑</span><span class="mi">视图</span><span class="mi">工具</span><span class="mi">帮助</span>
+  <div class="mb-right">
+    <span class="st"><span class="dot ok"></span>内核运行中</span>
+    <span class="st mono">MCP :8204</span>
+    <span class="st">L0 <b style="color:var(--warn)">已锁定</b></span>
+  </div>
+</div>
+
+<!-- ③ 工具栏 -->
+<div class="toolbar">
+  <div class="tb-group">
+    <label class="tb-btn big" for="pg-write"><svg class="ic"><use href="#i-plus"/></svg>新建记忆</label>
+    <label class="tb-btn" for="pg-recall"><svg class="ic"><use href="#i-search"/></svg>检索</label>
+    <label class="tb-btn" for="pg-memory"><svg class="ic"><use href="#i-db"/></svg>记忆库</label>
+  </div>
+  <div class="tb-group">
+    <span class="tb-btn off"><svg class="ic"><use href="#i-key"/></svg>解锁 L0<span class="sr">需在安全页操作</span></span>
+    <span class="tb-btn off" title="程序未提供该入口，动作在记忆库行内执行"><svg class="ic"><use href="#i-lock"/></svg>锁定行</span>
+  </div>
+  <div class="tb-group">
+    <span class="tb-btn" title="刷新（F5）"><svg class="ic"><use href="#i-refresh"/></svg>刷新</span>
+    <span class="tb-btn"><svg class="ic"><use href="#i-export"/></svg>导出</span>
+  </div>
+  <div class="tb-find"><svg class="ic"><use href="#i-search"/></svg>在库中查找…<kbd>Ctrl+F</kbd></div>
+</div>
+
+<!-- ④ 三栏工作区 -->
+<div class="body3">
+
+  <!-- 导航树 -->
+  <aside class="side">
+    <div class="nav-group">工作台</div>
+    <label class="nav-item on" for="pg-home"><svg class="ic"><use href="#i-home"/></svg>首页</label>
+    <label class="nav-item" for="pg-write"><svg class="ic"><use href="#i-write"/></svg>写入</label>
+    <label class="nav-item" for="pg-recall"><svg class="ic"><use href="#i-search"/></svg>检索</label>
+    <label class="nav-item"><svg class="ic"><use href="#i-monitor"/></svg>监控</label>
+    <div class="nav-group">记忆管理</div>
+    <label class="nav-item" for="pg-memory"><svg class="ic"><use href="#i-db"/></svg>记忆库<span class="cnt">1,467</span></label>
+    <label class="nav-item"><svg class="ic"><use href="#i-sun"/></svg>活跃</label>
+    <label class="nav-item"><svg class="ic"><use href="#i-moon"/></svg>蛰伏/休眠</label>
+    <label class="nav-item"><svg class="ic"><use href="#i-list"/></svg>已归档</label>
+    <label class="nav-item"><svg class="ic"><use href="#i-layers"/></svg>层级管理</label>
+    <label class="nav-item"><svg class="ic"><use href="#i-clock"/></svg>生命周期</label>
+    <label class="nav-item"><svg class="ic"><use href="#i-refresh"/></svg>净化生长</label>
+    <label class="nav-item"><svg class="ic"><use href="#i-scale"/></svg>冲突裁决<span class="warn-ic" style="display:flex"><svg class="ic"><use href="#i-clock"/></svg></span><span class="cnt" style="color:var(--warn)">3</span></label>
+    <div class="nav-group">连接</div>
+    <label class="nav-item"><svg class="ic"><use href="#i-agent"/></svg>Agent 接入<span class="cnt">3</span></label>
+    <label class="nav-item"><svg class="ic"><use href="#i-link"/></svg>网页端接入</label>
+    <label class="nav-item"><svg class="ic"><use href="#i-chart"/></svg>大模型配置</label>
+    <label class="nav-item"><svg class="ic"><use href="#i-sync"/></svg>同步中枢</label>
+    <div class="nav-group">治理</div>
+    <label class="nav-item"><svg class="ic"><use href="#i-shield"/></svg>管理台</label>
+    <label class="nav-item"><svg class="ic"><use href="#i-gear"/></svg>全局参数</label>
+    <label class="nav-item"><svg class="ic"><use href="#i-shield"/></svg>账号与安全</label>
+    <label class="nav-item"><svg class="ic"><use href="#i-list"/></svg>日志记录</label>
+    <label class="nav-item" for="pg-audit"><svg class="ic"><use href="#i-book"/></svg>审计日志</label>
+    <label class="nav-item"><svg class="ic"><use href="#i-write"/></svg>用户反馈</label>
+    <div class="strata">
+      <h5>层级刻度 L0–L6</h5>
+      <div class="row"><span class="sq" style="background:var(--c-l0)"></span>L0 密文<b>1,467</b></div>
+      <div class="row"><span class="sq" style="background:var(--c-l1)"></span>L1 脱敏<b>1,467</b></div>
+      <div class="row"><span class="sq" style="background:var(--c-l2)"></span>L2 摘要<b>314</b></div>
+      <div class="row"><span class="sq" style="background:var(--c-l3)"></span>L3 要点<b>289</b></div>
+      <div class="row"><span class="sq" style="background:var(--c-l4)"></span>L4 场景<b>151</b></div>
+      <div class="row"><span class="sq" style="background:var(--c-l5)"></span>L5 边界<b>61</b></div>
+      <div class="row"><span class="sq" style="background:var(--c-l6)"></span>L6 索引<b>308</b></div>
+    </div>
+  </aside>
+
+  <!-- 中心区 -->
+  <main class="main">
+
+    <!-- 页 1：首页 -->
+    <div class="page pg-home">
+      <div class="p-head">
+        <h1>首页</h1><span class="sub">2026-11-20 · UTC+08:00 · 数据根 %APPDATA%\MultiAgent Memory</span>
+        <div class="right"><button class="btn">立即备份</button><label class="btn pri" for="pg-write">新建记忆</label></div>
+      </div>
+      <div class="p-body">
+        <div class="notice warn" style="flex:none">
+          <span class="tag">L0</span>写密钥未解锁：今日 2 条写入未入库，已进入待重放队列（E_L0_LOCKED）
+          <span class="link" style="margin-left:auto">去解锁 →</span>
+        </div>
+        <section class="panel" style="flex:none">
+          <div class="statline">
+            <div class="cell"><div class="k">记忆总量（L1–L6）</div><div class="v">1,467</div><div class="d">较昨日 +12</div></div>
+            <div class="cell"><div class="k">今日召回</div><div class="v">38</div><div class="d">命中 4.2 条 / 次</div></div>
+            <div class="cell"><div class="k">Token 节省率（累计）</div><div class="v">62.4<em>%</em></div><div class="d up">▲ 较上周 +3.1pt</div></div>
+            <div class="cell"><div class="k">模型成本（今日 · 推算）</div><div class="v">¥0.86</div><div class="d">非厂商账单</div></div>
+          </div>
+        </section>
+        <div class="cols c-2" style="flex:1;min-height:0">
+          <div style="display:flex;flex-direction:column;gap:12px;min-height:0">
+            <section class="panel" style="flex:none">
+              <div class="ph"><h3>层级分布</h3><span class="hint">memories.db.json 实算</span></div>
+              <div class="pb">
+                <div class="layer-bar-row"><span class="nm"><span class="sq" style="background:var(--c-l1)"></span>L1 脱敏</span><div class="bar"><i style="width:100%;background:var(--c-l1)"></i></div><span class="v">1,467</span></div>
+                <div class="layer-bar-row"><span class="nm"><span class="sq" style="background:var(--c-l2)"></span>L2 摘要</span><div class="bar"><i style="width:21%;background:var(--c-l2)"></i></div><span class="v">314</span></div>
+                <div class="layer-bar-row"><span class="nm"><span class="sq" style="background:var(--c-l3)"></span>L3 要点</span><div class="bar"><i style="width:20%;background:var(--c-l3)"></i></div><span class="v">289</span></div>
+                <div class="layer-bar-row"><span class="nm"><span class="sq" style="background:var(--c-l4)"></span>L4 场景</span><div class="bar"><i style="width:10%;background:var(--c-l4)"></i></div><span class="v">151</span></div>
+                <div class="layer-bar-row"><span class="nm"><span class="sq" style="background:var(--c-l5)"></span>L5 边界</span><div class="bar"><i style="width:4%;background:var(--c-l5)"></i></div><span class="v">61</span></div>
+                <div class="layer-bar-row"><span class="nm"><span class="sq" style="background:var(--c-l6)"></span>L6 索引</span><div class="bar"><i style="width:21%;background:var(--c-l6)"></i></div><span class="v">308</span></div>
+              </div>
+            </section>
+            <section class="panel" style="flex:1;min-height:0;display:flex;flex-direction:column">
+              <div class="ph"><h3>最近动作</h3><span class="hint">audit.jsonl · 最近 6 条</span></div>
+              <div style="flex:1;min-height:0;overflow:auto">
+                <table class="tbl">
+                  <tr><td class="num" style="width:60px;color:var(--muted)">15:42:07</td><td><span class="bdg acc">recall</span></td><td>qoder-cn · 命中 4 · 注入 1.2k t</td></tr>
+                  <tr><td class="num" style="color:var(--muted)">15:41:52</td><td><span class="bdg">layer_refine</span></td><td>m_01M6BX… → L3 · ollama · 28.4s</td></tr>
+                  <tr><td class="num" style="color:var(--muted)">15:40:18</td><td><span class="bdg warn">write</span></td><td>E_L0_LOCKED · 待重放 · req_9f2c</td></tr>
+                  <tr><td class="num" style="color:var(--muted)">15:38:44</td><td><span class="bdg">agent_onboard</span></td><td>trae-cn · 补身份头</td></tr>
+                  <tr><td class="num" style="color:var(--muted)">15:35:02</td><td><span class="bdg">sync_up</span></td><td>上行 12 · 跳过 L0 密文 12</td></tr>
+                  <tr><td class="num" style="color:var(--muted)">15:30:11</td><td><span class="bdg">backup</span></td><td>四源快照 · 全部成功</td></tr>
+                </table>
+              </div>
+            </section>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:12px;min-height:0">
+            <section class="panel" style="flex:none">
+              <div class="ph"><h3>服务状态</h3><span class="hint">本机端口</span></div>
+              <div class="svc"><span class="dot ok"></span><span class="nm">登录服务</span><span class="ds">home</span><span class="rt">:8201</span></div>
+              <div class="svc"><span class="dot ok"></span><span class="nm">接入服务</span><span class="ds">onboard</span><span class="rt">:8200</span></div>
+              <div class="svc"><span class="dot ok"></span><span class="nm">MCP</span><span class="ds">8202 / 8204</span><span class="rt">12 个工具</span></div>
+              <div class="svc"><span class="dot ok"></span><span class="nm">Webhook</span><span class="rt">:8203</span></div>
+              <div class="svc"><span class="dot warn"></span><span class="nm">L0 写密钥</span><span class="ds">未解锁</span><span class="rt" style="color:var(--warn)">待重放 2</span></div>
+            </section>
+            <section class="panel" style="flex:1;min-height:0">
+              <div class="ph"><h3>Agent 接入</h3><span class="hint">3 个已连接</span></div>
+              <div class="svc"><span class="dot ok"></span><span class="nm">Qoder CN</span><span class="rt">实测 ✓</span></div>
+              <div class="svc"><span class="dot ok"></span><span class="nm">Codex</span><span class="rt">实测 ✓</span></div>
+              <div class="svc"><span class="dot warn"></span><span class="nm">Claude Code</span><span class="rt" style="color:var(--warn)">缺令牌</span></div>
+              <div class="svc"><span class="dot off"></span><span class="nm">Trae CN</span><span class="ds">需手工</span></div>
+              <div class="pb" style="border-top:1px solid var(--line2)"><span class="note">「已接入」= 配置存在；「实测 ✓」= 本次拨测连通。二者不可互相替代。</span></div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 页 2：记忆库 -->
+    <div class="page pg-memory">
+      <div class="p-head">
+        <h1>记忆库</h1><span class="sub">memories.db.json · L1–L6 可检索正文</span>
+        <div class="right"><button class="btn">恢复默认列宽</button><label class="btn pri" for="pg-write">新建记忆</label></div>
+      </div>
+      <div class="p-body">
+        <div class="row" style="flex:none">
+          <input class="input" style="width:240px" placeholder="搜索内容 / ID / 标签…">
+          <select class="select" style="width:118px"><option>类型：全部</option></select>
+          <select class="select" style="width:118px"><option>状态：全部</option></select>
+          <select class="select" style="width:120px"><option>时间：全部</option></select>
+          <button class="btn">查询</button>
+          <span class="note mono">命中 1,467 条</span>
+        </div>
+        <div class="cols c-mem" style="flex:1;min-height:0">
+          <section class="panel" style="display:flex;flex-direction:column;min-height:0">
+            <div class="scrollx" style="flex:1;min-height:0">
+              <table class="tbl">
+                <tr><th>ID</th><th style="min-width:200px">内容摘要</th><th>类型</th><th>层级</th><th>重要度</th><th>状态</th><th>访问</th><th>更新时间</th><th>操作</th></tr>
+                <tr class="sel"><td class="num">m_01M6BX…</td><td>SolidWorks 插件批量转换需 x64，regasm /codebase</td><td><span class="bdg acc">skill</span></td><td><span class="lyr"><span class="sq" style="background:var(--c-l2)"></span>L2+</span></td><td class="num">0.82</td><td><span class="bdg ok">active</span></td><td class="num">×12</td><td class="num">11-20 15:41</td><td class="note">查看 · 打开文件</td></tr>
+                <tr><td class="num">m_01M6AW…</td><td>PostgreSQL 复合索引列序按等值在前</td><td><span class="bdg acc">fact</span></td><td><span class="lyr"><span class="sq" style="background:var(--c-l2)"></span>L2+</span></td><td class="num">0.74</td><td><span class="bdg ok">active</span></td><td class="num">×8</td><td class="num">11-20 14:20</td><td class="note">查看 · 打开文件</td></tr>
+                <tr><td class="num">m_01M6CY…</td><td>SW COM 注册失败多因宿主位数不匹配</td><td><span class="bdg acc">fact</span></td><td><span class="lyr"><span class="sq" style="background:var(--c-l2)"></span>L2+</span></td><td class="num">0.68</td><td><span class="bdg ok">active</span></td><td class="num">×5</td><td class="num">11-20 11:05</td><td class="note">查看 · 打开文件</td></tr>
+                <tr><td class="num">m_01M6B2…</td><td>日志时间统一 UTC+08:00，内核时间戳为毫秒</td><td><span class="bdg acc">fact</span></td><td><span class="lyr"><span class="sq" style="background:var(--c-l2)"></span>L2+</span></td><td class="num">0.58</td><td><span class="bdg ok">active</span></td><td class="num">×2</td><td class="num">11-20 09:40</td><td class="note">查看 · 打开文件</td></tr>
+                <tr><td class="num">m_01M5R7…</td><td>备份策略：每日 03:00 四源快照，keep 7 份滚动</td><td><span class="bdg acc">fact</span></td><td><span class="lyr"><span class="sq" style="background:var(--c-l2)"></span>L2+</span></td><td class="num">0.63</td><td><span class="bdg ok">active</span></td><td class="num">×3</td><td class="num">11-20 03:00</td><td class="note">查看 · 打开文件</td></tr>
+                <tr><td class="num">m_01M5C2…</td><td>pglite 需显式 close 才保证 WASM 存储层刷盘</td><td><span class="bdg acc">fact</span></td><td><span class="lyr"><span class="sq" style="background:var(--c-l2)"></span>L2+</span></td><td class="num">0.61</td><td><span class="bdg ok">active</span></td><td class="num">×4</td><td class="num">11-19 17:22</td><td class="note">查看 · 打开文件</td></tr>
+                <tr><td class="num">m_01M69T…</td><td>用户偏好：回复用中文，代码注释保留英文</td><td><span class="bdg acc">preference</span></td><td><span class="lyr"><span class="sq" style="background:var(--c-l2)"></span>L2+</span></td><td class="num">0.90</td><td><span class="bdg ok">active</span></td><td class="num">×21</td><td class="num">11-19 09:12</td><td class="note">查看 · 打开文件</td></tr>
+                <tr><td class="num">sum_01M7…</td><td>遗忘周期合成：审计迁移三源快照摘要</td><td><span class="bdg acc">summary</span></td><td><span class="lyr"><span class="sq" style="background:var(--c-l2)"></span>L2+</span></td><td class="num">0.48</td><td><span class="bdg ok">active</span></td><td class="num">×1</td><td class="num">11-18 03:00</td><td class="note">查看 · 打开文件</td></tr>
+                <tr><td class="num">m_01M5ZK…</td><td>批次41 审计拆分迁移全程记录</td><td><span class="bdg acc">episode</span></td><td><span class="lyr"><span class="sq" style="background:var(--c-l1)"></span>L1</span></td><td class="num">0.55</td><td><span class="bdg">cold</span></td><td class="num">×3</td><td class="num">11-17 10:08</td><td class="note">查看 · 打开文件</td></tr>
+                <tr><td class="num">m_01M4QD…</td><td>Ollama 本机端点 127.0.0.1:11434</td><td><span class="bdg acc">entity</span></td><td><span class="lyr"><span class="sq" style="background:var(--c-l1)"></span>L1</span></td><td class="num">0.31</td><td><span class="bdg warn">dormant</span></td><td class="num">×0</td><td class="num">11-10 16:44</td><td class="note">查看 · 打开文件</td></tr>
+              </table>
+            </div>
+            <div class="pager"><span>共 1,467 条 · 每页 50 条 · 1/30 页</span><span class="pgb">首页</span><span class="pgb">上一页</span><span class="pgb on">1</span><span class="pgb">2</span><span class="pgb">3</span><span class="pgb">下一页</span><span class="pgb">尾页</span></div>
+          </section>
+          <aside class="insp" style="border:1px solid var(--line);border-radius:var(--r)">
+            <div class="insp-h"><h3>行详情</h3><span class="hint">m_01M6BX…</span></div>
+            <div class="insp-b">
+              <span class="bdg acc">skill</span> <span class="bdg ok">active</span> <span class="bdg">v3</span>
+              <dl class="kv">
+                <dt>项目</dt><dd>P-solidworks</dd>
+                <dt>创建者</dt><dd>coder-01</dd>
+                <dt>质量门</dt><dd>v3 放行</dd>
+                <dt>sha256</dt><dd>7be2…9ac1</dd>
+                <dt>L0</dt><dd>has_l0 ✓（v2 信封）</dd>
+                <dt>访问强化</dt><dd>×12（hot）</dd>
+                <dt>合并谱系</dt><dd>—（无合并）</dd>
+              </dl>
+              <div class="insp-sec">
+                <h4>L1 正文（可编辑）</h4>
+                <textarea class="textarea" style="min-height:70px;font-size:12px">SolidWorks 插件批量转换需 x64 平台，COM 注册用 regasm /codebase 不带 /tlb。</textarea>
+                <div class="row" style="margin-top:8px;justify-content:space-between">
+                  <button class="btn pri sm">保存修改（v4）</button>
+                  <button class="btn sm">打开文件</button>
+                </div>
+                <p class="note" style="margin-top:6px">保存重算 sha256 / 向量并落审计；被质量门拒绝时显示内核原因。</p>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </div>
+
+    <!-- 页 3：检索 -->
+    <div class="page pg-recall">
+      <div class="p-head">
+        <h1>检索</h1><span class="sub">透明化召回 · 预算与审计轨迹全程可见</span>
+      </div>
+      <div class="p-body">
+        <section class="panel" style="flex:none">
+          <div class="pb row">
+            <input class="input" style="flex:1;min-width:280px" value="SolidWorks 插件 COM 注册失败怎么办">
+            <select class="select" style="width:130px"><option>范围：全部项目</option></select>
+            <select class="select" style="width:100px"><option>top_k：6</option></select>
+            <button class="btn pri">运行检索</button>
+          </div>
+        </section>
+        <div class="cols c-2" style="flex:1;min-height:0">
+          <section class="panel" style="display:flex;flex-direction:column;min-height:0">
+            <div class="ph"><h3>召回结果</h3><span class="hint">命中 4 条 · 38ms</span></div>
+            <div style="flex:1;min-height:0;overflow:auto">
+              <div class="hit">
+                <div class="top"><span class="rk">[1]</span><span class="bdg ok">0.91</span><span class="lyr"><span class="sq" style="background:var(--c-l2)"></span>L2 摘要</span><span class="note">P-solidworks</span></div>
+                <div class="txt">SolidWorks 批量转换插件的注册约束：<mark>x64</mark> 平台 + <mark>regasm /codebase</mark>。</div>
+                <div class="meta"><span>m_01M6BX…</span><span>v3</span><span>注入 212 t</span></div>
+              </div>
+              <div class="hit">
+                <div class="top"><span class="rk">[2]</span><span class="bdg ok">0.86</span><span class="lyr"><span class="sq" style="background:var(--c-l5)"></span>L5 边界</span><span class="note">P-solidworks</span></div>
+                <div class="txt">边界条件：仅 <mark>x64</mark> 宿主；32 位进程加载 COM 失败；不带 /tlb 避免类型库冲突。</div>
+                <div class="meta"><span>m_01M6BX…</span><span>注入 198 t</span></div>
+              </div>
+              <div class="hit">
+                <div class="top"><span class="rk">[3]</span><span class="bdg">0.71</span><span class="lyr"><span class="sq" style="background:var(--c-l3)"></span>L3 要点</span><span class="note">P-pg</span></div>
+                <div class="txt">PG 连接失败先查 pg_hba.conf 与监听地址，再看防火墙。</div>
+                <div class="meta"><span>m_01M3FE…</span><span>注入 96 t</span></div>
+              </div>
+              <div class="hit">
+                <div class="top"><span class="rk">[4]</span><span class="bdg">0.64</span><span class="lyr"><span class="sq" style="background:var(--c-l1)"></span>L1 正文</span><span class="note">P-solidworks</span></div>
+                <div class="txt">SolidWorks 插件批量转换需 x64 平台，COM 注册用 regasm /codebase 不带 /tlb。</div>
+                <div class="meta"><span>m_01M6BX…</span><span>注入 340 t</span></div>
+              </div>
+            </div>
+          </section>
+          <div style="display:flex;flex-direction:column;gap:12px;min-height:0">
+            <section class="panel" style="flex:none">
+              <div class="ph"><h3>预算面板</h3><span class="hint">本次检索</span></div>
+              <div class="pb">
+                <dl class="kv">
+                  <dt>基线全文</dt><dd>约 8,900 t</dd>
+                  <dt>实际注入</dt><dd>846 t</dd>
+                  <dt>节省</dt><dd style="color:var(--ok)">约 90.5% · 8,054 t</dd>
+                  <dt>估算费用</dt><dd>¥0.002（本地推算）</dd>
+                </dl>
+              </div>
+            </section>
+            <section class="panel" style="flex:none">
+              <div class="ph"><h3>审计轨迹</h3></div>
+              <div class="pb"><dl class="kv">
+                <dt>request_id</dt><dd>req_8f2e91a4</dd>
+                <dt>耗时</dt><dd>38ms（向量 12ms · 重排 9ms）</dd>
+                <dt>调用方</dt><dd>qoder-cn（身份头 ✓）</dd>
+              </dl></div>
+            </section>
+            <section class="panel" style="flex:1;min-height:0">
+              <div class="ph"><h3>检索历史</h3><span class="hint">本机账本</span></div>
+              <div class="svc"><span class="dot off"></span><span class="ds">15:31 · 全库召回 · 命中 6</span></div>
+              <div class="svc"><span class="dot off"></span><span class="ds">15:02 · P-solidworks · 命中 3</span></div>
+              <div class="svc"><span class="dot off"></span><span class="ds">14:47 · 会话工作记忆 · 5 条</span></div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 页 4：写入 -->
+    <div class="page pg-write">
+      <div class="p-head">
+        <h1>写入</h1><span class="sub">ma.write 真实回执 · 被拒时显示原因与 request_id</span>
+      </div>
+      <div class="p-body">
+        <div class="cols c-2" style="flex:1;min-height:0;grid-template-columns:1.4fr 1fr">
+          <section class="panel">
+            <div class="ph"><h3>新建记忆</h3><span class="hint">写入前先过查重预判</span></div>
+            <div class="pb" style="display:flex;flex-direction:column;gap:11px">
+              <div class="fgrid">
+                <div class="field">项目<select class="select"><option>P-solidworks</option></select></div>
+                <div class="field">类型<select class="select"><option>fact</option><option>preference</option><option>episode</option><option>skill</option></select></div>
+              </div>
+              <div class="field">正文（≤300 字）<span class="mono" style="margin-left:auto;color:var(--muted)">86 / 300</span>
+                <textarea class="textarea">SW 批量转换插件仅支持 x64 宿主；32 位进程加载时 COM 注册必然失败。</textarea>
+              </div>
+              <div class="fgrid">
+                <div class="field">标签（逗号分隔）<input class="input" value="solidworks, com, x64"></div>
+                <div class="field">重要度 <span class="mono" style="margin-left:auto;color:var(--ink)">0.70</span><input type="range" value="70" style="accent-color:var(--accent)"></div>
+              </div>
+              <div class="notice acc">
+                <span class="tag">查重</span>semantic 0.62 · keyword 0.41 · entity 0.55 —— 综合分低于阈值 0.78，允许写入
+              </div>
+              <div class="row" style="justify-content:flex-end">
+                <span class="note">L0 锁定期间写入将进入待重放队列，不丢失</span>
+                <button class="btn pri">写入记忆</button>
+              </div>
+            </div>
+          </section>
+          <div style="display:flex;flex-direction:column;gap:12px">
+            <section class="panel">
+              <div class="ph"><h3>最近回执</h3><span class="hint">真实内核返回</span></div>
+              <div class="pb" style="display:flex;flex-direction:column;gap:10px">
+                <div class="notice ok"><span class="tag">✓</span><div>已写入 <b class="mono">m_01M9K2…</b> · v1 · 15:38<div class="note mono" style="margin-top:2px">request_id req_7a3f2b10</div></div></div>
+                <div class="notice warn"><span class="tag">L0</span><div>未入库 · 进入待重放队列<div class="note mono" style="margin-top:2px">E_L0_LOCKED · request_id req_9f2c88d1</div></div></div>
+                <div class="notice" style="background:var(--bad-soft);border-color:var(--bad)"><span class="tag" style="background:var(--bad);color:#fff">✕</span><div>被拒 · 疑似重复<div class="note mono" style="margin-top:2px">E_DUPLICATE · 与 m_01M6BX… 相似 0.83 · request_id req_5e9f1102</div></div></div>
+              </div>
+            </section>
+            <section class="panel" style="flex:1">
+              <div class="ph"><h3>写入说明</h3></div>
+              <div class="pb" style="display:flex;flex-direction:column;gap:7px">
+                <span class="note">· 正文经 L0→L1 质量门后进入层级补炼（L2–L6）</span>
+                <span class="note">· L0 原文加密落 memories.l0.json，明文不落盘</span>
+                <span class="note">· 被拒不产生任何写入，原因可在审计页按 request_id 回查</span>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 页 5：审计 -->
+    <div class="page pg-audit">
+      <div class="p-head">
+        <h1>审计日志</h1><span class="sub">audit.jsonl · 追加式 · 只记动作与目标，不含敏感值</span>
+        <div class="right"><button class="btn">导出 CSV</button><button class="btn">导出 JSONL</button></div>
+      </div>
+      <div class="p-body">
+        <div class="row" style="flex:none">
+          <select class="select" style="width:150px"><option>动作：全部</option><option>write</option><option>recall</option><option>memory_op</option></select>
+          <select class="select" style="width:120px"><option>时间：今日</option></select>
+          <input class="input" style="width:180px" placeholder="request_id 精确匹配">
+          <select class="select" style="width:140px"><option>Agent：全部</option></select>
+          <button class="btn">查询</button>
+          <span class="note mono">命中 214 条 · 今日</span>
+        </div>
+        <section class="panel" style="flex:1;min-height:0;display:flex;flex-direction:column">
+          <div class="scrollx" style="flex:1;min-height:0">
+            <table class="tbl">
+              <tr><th>时间</th><th>动作</th><th>Agent</th><th>项目</th><th>目标</th><th>结果</th><th>request_id</th><th>耗时</th><th>操作</th></tr>
+              <tr><td class="num">15:42:07</td><td><span class="bdg acc">recall</span></td><td>qoder-cn</td><td>全部</td><td class="num">query="SW COM…"</td><td><span class="bdg ok">命中 4</span></td><td class="num">req_8f2e91a4</td><td class="num">38ms</td><td class="note">详情</td></tr>
+              <tr><td class="num">15:41:52</td><td><span class="bdg">layer_refine</span></td><td>system</td><td>P-solidworks</td><td class="num">m_01M6BX… → L3</td><td><span class="bdg ok">完成</span></td><td class="num">req_2b7c44e9</td><td class="num">28.4s</td><td class="note">详情</td></tr>
+              <tr><td class="num">15:40:18</td><td><span class="bdg warn">write</span></td><td>coder-01</td><td>P-solidworks</td><td class="num">ma.write</td><td><span class="bdg warn">E_L0_LOCKED</span></td><td class="num">req_9f2c88d1</td><td class="num">6ms</td><td class="note">详情</td></tr>
+              <tr><td class="num">15:38:44</td><td><span class="bdg">agent_onboard</span></td><td>admin</td><td>—</td><td class="num">trae-cn · 身份头</td><td><span class="bdg ok">已写入</span></td><td class="num">req_11d09a33</td><td class="num">112ms</td><td class="note">详情</td></tr>
+              <tr><td class="num">15:35:02</td><td><span class="bdg">sync_up</span></td><td>system</td><td>—</td><td class="num">hub 对账</td><td><span class="bdg ok">上行 12</span></td><td class="num">req_64e2b8c7</td><td class="num">1.9s</td><td class="note">详情</td></tr>
+              <tr><td class="num">15:30:11</td><td><span class="bdg">backup</span></td><td>system</td><td>—</td><td class="num">四源快照</td><td><span class="bdg ok">全部成功</span></td><td class="num">req_0a4f7712</td><td class="num">3.2s</td><td class="note">详情</td></tr>
+              <tr><td class="num">15:22:40</td><td><span class="bdg">memory_op</span></td><td>coder-01</td><td>P-solidworks</td><td class="num">m_01M6BX… v3→v4</td><td><span class="bdg ok">已保存</span></td><td class="num">req_7711ce02</td><td class="num">45ms</td><td class="note">详情</td></tr>
+              <tr><td class="num">15:19:05</td><td><span class="bdg bad">write</span></td><td>writer-02</td><td>P-pg</td><td class="num">ma.write</td><td><span class="bdg bad">E_DUPLICATE</span></td><td class="num">req_5e9f1102</td><td class="num">12ms</td><td class="note">详情</td></tr>
+            </table>
+          </div>
+          <div class="pager"><span>共 214 条 · 每页 50 条 · 1/5 页</span><span class="pgb">首页</span><span class="pgb on">1</span><span class="pgb">2</span><span class="pgb">下一页</span><span class="pgb">尾页</span></div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <!-- 检查器（首页/检索/写入页右栏并入内容区，记忆库页用行详情） -->
+</div>
+
+<!-- ⑤ 状态栏 -->
+<div class="statusbar">
+  <span class="sb"><span class="dot ok"></span>内核正常</span>
+  <span class="sb mono">home :8201</span>
+  <span class="sb mono">onboard :8200</span>
+  <span class="sb mono">mcp :8202/8204</span>
+  <span class="sb mono">webhook :8203</span>
+  <span class="sb">L0 <b style="color:var(--warn)">已锁定</b></span>
+  <span class="sb">待重放 2</span>
+  <div class="right">
+    <span class="sb mono">audit.jsonl 11,958 行</span>
+    <span class="sb mono">100%</span>
+    <span class="sb mono">UTC+08:00</span>
+  </div>
+</div>
+
+<div class="demo-badge">效果图 · 演示数据 · 非真实运行</div>
+</div>
+
+</body>
+</html>

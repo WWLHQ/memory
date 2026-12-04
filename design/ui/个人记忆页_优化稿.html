@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>个人记忆 · 优化稿</title>
+<style>
+  :root{
+    --bg:#eef3f7; --surface:#fff; --surface-2:#f7f9fb; --line:#dfe6ed; --line-2:#e9eef3;
+    --text:#0f1b2d; --muted:#5b6b7f; --faint:#7b8a9b; --accent:#0e7490; --accent-weak:#e6f4f7;
+    --side:#f8fafc; --topbar:rgba(255,255,255,.72); --soft:#fbfcfd;
+    --ok:#15803d; --warn:#b45309; --radius:8px;
+    --sans:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei","PingFang SC",Arial,sans-serif;
+    --mono:ui-monospace,Consolas,"Cascadia Mono",monospace;
+  }
+  html[data-theme="dark"]{
+    --bg:#0b1220; --surface:#0e1928; --surface-2:#111d2e; --line:#263447; --line-2:#1d2939;
+    --text:#e6edf6; --muted:#9fb0c5; --faint:#74869b; --accent:#22d3ee; --accent-weak:#12303b;
+    --side:#0c1523; --topbar:rgba(14,25,40,.8); --soft:#0f1a2a; --ok:#4ade80; --warn:#fbbf24;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{background:var(--bg);color:var(--text);font:13px/1.5 var(--sans)}
+  button{font:inherit;color:inherit}
+  .app{display:grid;grid-template-columns:216px minmax(0,1fr);min-height:100vh}
+  .side{background:var(--side);border-right:1px solid var(--line);padding:14px 10px}
+  .brand{display:flex;align-items:center;gap:8px;padding:2px 8px 14px}
+  .logo{width:26px;height:26px;border-radius:7px;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:700;font-size:12px}
+  .brand b{font-size:13px}
+  .brand span{font:500 9.5px/1 var(--mono);color:var(--muted);border:1px solid var(--line);border-radius:5px;padding:3px 4px}
+  .nav-g{margin:10px 8px 5px;color:var(--faint);font-size:10px;font-weight:600}
+  .nav{display:flex;align-items:center;gap:8px;min-height:28px;padding:0 8px;border-radius:6px;color:#24364a;font-size:12px}
+  .nav.on{background:var(--accent-weak);color:var(--accent);font-weight:600}
+  .nav .ic{width:13px;text-align:center;color:var(--muted);font-size:11px}
+  .nav .count{margin-left:auto;font:500 9.5px/1 var(--mono);color:var(--faint);border:1px solid var(--line);border-radius:5px;padding:2px 4px}
+  .shell{min-width:0;display:flex;flex-direction:column}
+  .topbar{height:52px;display:flex;align-items:center;gap:12px;padding:0 24px;border-bottom:1px solid var(--line);background:var(--topbar)}
+  .crumb{color:var(--muted);font-size:11.5px}
+  .crumb b{color:var(--text);font-weight:600}
+  .topbar .right{margin-left:auto;display:flex;align-items:center;gap:10px;color:var(--muted);font-size:11px}
+  .topbar .pill{border:1px solid var(--line);border-radius:6px;background:var(--surface);padding:4px 8px}
+  .main{width:100%;max-width:1280px;margin:0 auto;padding:18px 24px 28px}
+  .page-head{display:flex;align-items:flex-start;gap:16px;padding-bottom:12px;border-bottom:1px solid var(--line);margin-bottom:14px}
+  .page-head h1{margin:0;font-size:19px;line-height:1.3;font-weight:700;letter-spacing:-.01em}
+  .sub{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:5px;color:var(--muted);font-size:11px}
+  .sub .dot{width:4px;height:4px;border-radius:50%;background:var(--accent)}
+  .sub b{color:var(--text);font-weight:600}
+  .sub .sep{width:1px;height:10px;background:#cbd7e2}
+  .head-actions{margin-left:auto;display:flex;align-items:center;gap:8px}
+  .status{display:inline-flex;align-items:center;gap:5px;border:1px solid #bfe3d0;background:#effaf3;color:var(--ok);border-radius:6px;padding:4px 8px;font-size:10.5px;white-space:nowrap}
+  html[data-theme="dark"] .status{border-color:rgba(74,222,128,.38);background:rgba(74,222,128,.1)}
+  html[data-theme="dark"] .btn.primary,html[data-theme="dark"] .logo{color:#06232b}
+  .status i{width:5px;height:5px;border-radius:50%;background:currentColor}
+  .mono{font-family:var(--mono)}
+  .workspace{display:grid;grid-template-columns:minmax(0,2fr) minmax(300px,1fr);border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);overflow:hidden;min-height:610px}
+  .pane{min-width:0;display:flex;flex-direction:column}
+  .pane + .pane{border-left:1px solid var(--line)}
+  .pane-hd{height:44px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--line);background:var(--surface-2)}
+  .pane-hd h2{margin:0;font-size:12px;font-weight:600}
+  .num{font:500 10px/1 var(--mono);color:var(--faint);border:1px solid var(--line);border-radius:5px;padding:2px 5px;background:var(--surface)}
+  .pane-hd .right{margin-left:auto;display:flex;align-items:center;gap:6px}
+  .btn{display:inline-flex;align-items:center;justify-content:center;height:26px;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:var(--surface);font-size:11px;white-space:nowrap;cursor:default}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  .btn.sm{height:23px;padding:0 8px;font-size:10.5px}
+  .btn.quiet{border-color:transparent;color:var(--muted);background:transparent}
+  .note-wrap{flex:1;padding:0}
+  .note{width:100%;height:100%;min-height:565px;border:0;outline:0;resize:none;padding:18px 20px;background:var(--surface);color:var(--text);font:13px/2.05 var(--sans)}
+  .note::placeholder{color:var(--faint)}
+  .inbox{flex:1;min-height:0;overflow:auto;padding:10px 11px 8px;display:flex;flex-direction:column;gap:11px}
+  .sect{display:flex;flex-direction:column;gap:6px}
+  .sect-hd{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:10.5px;font-weight:600}
+  .sect-hd .num{padding:1px 4px;font-size:9px}
+  .item{border:1px solid var(--line);border-radius:7px;background:var(--surface);padding:8px 9px}
+  .item.rejected{border-style:dashed;background:var(--soft)}
+  .item-top{display:flex;align-items:center;gap:6px;min-height:18px}
+  .src{color:var(--muted);font-size:10px}
+  .time{margin-left:auto;color:var(--faint);font:9.5px/1 var(--mono);white-space:nowrap}
+  .badge{font:500 9.5px/1.4 var(--mono);border:1px solid var(--line);border-radius:5px;padding:1px 4px;white-space:nowrap;color:var(--muted);background:var(--surface-2)}
+  .badge.warn{border-color:#f0cdae;color:var(--warn);background:rgba(180,83,9,.08)}
+  .badge.quiet{color:var(--faint)}
+  .item-body{margin:5px 0 7px;font-size:11.5px;line-height:1.55;overflow-wrap:anywhere}
+  .item-actions{display:flex;gap:6px}
+  .none{color:var(--faint);font-size:10.5px;padding:2px 0 3px}
+  .rule{margin-top:auto;border-top:1px solid var(--line-2);padding-top:9px}
+  .rule h3{margin:0 0 6px;color:var(--muted);font-size:10.5px;font-weight:600}
+  .rule-line{display:flex;align-items:center;gap:6px;min-height:22px;color:var(--muted);font-size:10.5px}
+  .rule-line i{width:4px;height:4px;border-radius:50%;background:#8fb4bf;flex:none}
+  .pane-ft{height:31px;display:flex;align-items:center;padding:0 11px;border-top:1px solid var(--line);background:var(--surface-2);color:var(--faint);font-size:10px}
+  .pane-ft .right{margin-left:auto}
+  .notes{margin-top:14px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);padding:12px 14px}
+  .notes h2{margin:0 0 8px;font-size:11.5px}
+  .notes p{margin:0;color:var(--muted);font-size:11px;line-height:1.7}
+  .notes b{color:var(--text)}
+  .notes .cols{display:grid;grid-template-columns:1fr 1fr;gap:6px 22px;margin-top:7px}
+  .notes .row{display:grid;grid-template-columns:96px 1fr;gap:8px;font-size:10.5px;color:var(--muted);border-bottom:1px dashed var(--line-2);padding:4px 0}
+  .notes .row span:last-child{color:var(--text)}
+  @media (max-width:1050px){.app{grid-template-columns:180px minmax(0,1fr)}.workspace{grid-template-columns:minmax(0,1.6fr) minmax(280px,1fr)}.main{padding:14px 16px 22px}}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><div class="logo">MA</div><b>MemAgent</b><span>本地</span></div>
+    <div class="nav-g">我的记忆库</div>
+    <div class="nav"><span class="ic">⌂</span>首页</div>
+    <div class="nav"><span class="ic">＋</span>写入</div>
+    <div class="nav"><span class="ic">⌕</span>检索</div>
+    <div class="nav"><span class="ic">◌</span>反思</div>
+    <div class="nav"><span class="ic">▤</span>反馈</div>
+    <div class="nav"><span class="ic">◫</span>监控<span class="count">2</span></div>
+    <div class="nav-g">记忆管理</div>
+    <div class="nav"><span class="ic">▦</span>记忆库</div>
+    <div class="nav on"><span class="ic">◎</span>个人记忆<span class="count">4</span></div>
+    <div class="nav"><span class="ic">▥</span>层级管理</div>
+    <div class="nav"><span class="ic">◷</span>生命周期</div>
+    <div class="nav"><span class="ic">◇</span>净化生长</div>
+    <div class="nav"><span class="ic">✓</span>反馈看板</div>
+    <div class="nav"><span class="ic">⚖</span>冲突裁决<span class="count">3</span></div>
+    <div class="nav-g">连接</div>
+    <div class="nav"><span class="ic">◎</span>Agent 接入</div>
+    <div class="nav"><span class="ic">▣</span>MCP 接入</div>
+    <div class="nav-g">治理</div>
+    <div class="nav"><span class="ic">⚙</span>全局参数</div>
+    <div class="nav"><span class="ic">⛨</span>账号与安全</div>
+  </aside>
+  <div class="shell">
+    <div class="topbar">
+      <div class="crumb">工作台 <span>›</span> <b>个人记忆</b></div>
+      <div class="right"><span class="pill">帮助</span><span class="pill">··</span></div>
+    </div>
+    <main class="main">
+      <div class="page-head">
+        <div>
+          <h1>个人记忆</h1>
+          <div class="sub">
+            <span class="dot"></span>本机独立存储
+            <span class="sep"></span>已确认 <b>5</b>
+            <span class="sep"></span>待确认 <b>4</b>
+            <span class="sep"></span>已剔除 <b>1</b>
+          </div>
+        </div>
+        <div class="head-actions">
+          <span class="status" title="内核账号 u_1024 · 登录账号 lihq"><i></i>内核已绑定 · <span class="mono">u_1024</span></span>
+        </div>
+      </div>
+
+      <section class="workspace">
+        <div class="pane">
+          <div class="pane-hd"><h2>记事本</h2><span class="num">5</span><div class="right"><button class="btn primary sm">保存</button></div></div>
+          <div class="note-wrap">
+            <textarea class="note" spellcheck="false">偏好：所有页面统一横排页签，不做竖排。
+偏好：默认使用简体中文回答。
+周五前不要安排会议。
+项目代号：北辰。
+常用数据目录：D:\Memory。</textarea>
+          </div>
+        </div>
+        <div class="pane">
+          <div class="pane-hd"><h2>收件箱</h2><span class="num">4</span></div>
+          <div class="inbox">
+            <section class="sect">
+              <div class="sect-hd">本机记录<span class="num">2</span></div>
+              <div class="item">
+                <div class="item-top"><span class="src">快速记录</span><span class="badge warn">待确认</span><span class="time">12-02 18:20</span></div>
+                <div class="item-body">评审会改到周四上午十点。</div>
+                <div class="item-actions"><button class="btn primary sm">是我的</button><button class="btn sm">不是我的</button></div>
+              </div>
+              <div class="item">
+                <div class="item-top"><span class="src">快速记录</span><span class="badge warn">待确认</span><span class="time">12-02 17:42</span></div>
+                <div class="item-body">出差报销走新流程。</div>
+                <div class="item-actions"><button class="btn primary sm">是我的</button><button class="btn sm">不是我的</button></div>
+              </div>
+            </section>
+            <section class="sect">
+              <div class="sect-hd">Agent 投递<span class="num">2</span></div>
+              <div class="item">
+                <div class="item-top"><span class="src">Agent</span><span class="badge warn">待确认</span><span class="time">12-01 21:40</span></div>
+                <div class="item-body">偏好：回答先给结论，再给依据。</div>
+                <div class="item-actions"><button class="btn primary sm">是我的</button><button class="btn sm">不是我的</button></div>
+              </div>
+              <div class="item">
+                <div class="item-top"><span class="src">Agent</span><span class="badge warn">待确认</span><span class="time">12-01 18:06</span></div>
+                <div class="item-body">常用浏览器：Edge。</div>
+                <div class="item-actions"><button class="btn primary sm">是我的</button><button class="btn sm">不是我的</button></div>
+              </div>
+            </section>
+            <section class="sect">
+              <div class="sect-hd">已剔除<span class="num">1</span></div>
+              <div class="item rejected">
+                <div class="item-top"><span class="src">快速记录</span><span class="badge quiet">已剔除</span><span class="time">12-01 09:12</span></div>
+                <div class="item-body">临时演示内容。</div>
+                <div class="item-actions"><button class="btn sm">撤销剔除</button></div>
+              </div>
+            </section>
+            <section class="rule">
+              <h3>判定口径</h3>
+              <div class="rule-line"><i></i>仅已确认条目参与召回</div>
+              <div class="rule-line"><i></i>每次会话强制注入</div>
+              <div class="rule-line"><i></i>仅本机，不进入团队记忆</div>
+            </section>
+          </div>
+          <div class="pane-ft">本机存储 · 仅本人可见<span class="right">已确认 5 · 待确认 4</span></div>
+        </div>
+      </section>
+
+      <section class="notes">
+        <h2>本次只做减法：结构不动，文案收紧</h2>
+        <p>保留页头、记事本、收件箱三段与判定口径；删除解释性长句、重复计数和“不进召回”等重复提示，信息密度按首页字号与留白重排。</p>
+        <div class="cols">
+          <div class="row"><span>页头</span><span>绑定长句 → “内核已绑定 · u_1024”</span></div>
+          <div class="row"><span>记事本</span><span>“已确认显示窗” → “记事本”</span></div>
+          <div class="row"><span>分组</span><span>“本机待确认 · 不进召回” → “本机记录”</span></div>
+          <div class="row"><span>状态</span><span>“待确认 · 不进召回” → “待确认”</span></div>
+          <div class="row"><span>判定口径</span><span>7 条长句 → 3 条短句</span></div>
+          <div class="row"><span>页脚</span><span>重复四组计数 → “本机存储 · 仅本人可见”</span></div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+</body>
+</html>

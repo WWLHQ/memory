@@ -1,0 +1,1293 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>生命周期 · 按功能重构设计稿</title>
+<style>
+:root{
+  --bg:#f7f9fb;--panel:#fff;--panel2:#edf1f5;--line:#dce3ea;--txt:#0e1926;--muted:#4d5e72;--dim:#5f7085;
+  --accent:#0e7490;--accent-soft:rgba(14,116,144,.09);--accent-line:rgba(14,116,144,.32);
+  --ok:#15803d;--ok-soft:rgba(21,128,61,.09);--warn:#b45309;--warn-soft:rgba(180,83,9,.10);
+  --err:#b42318;--err-soft:rgba(180,35,24,.09);--violet:#6b5b95;--violet-soft:rgba(107,91,149,.10);
+  --mono:ui-monospace,"Cascadia Mono","JetBrains Mono",Consolas,monospace;
+  --sans:"Segoe UI Variable Text","Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit}
+button{cursor:pointer}
+.app{height:100%;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
+
+/* 壳层（与首页 / 全局参数 / 账号安全 / 净化生长稿一致） */
+.titlebar{height:36px;flex:none;display:flex;align-items:center;gap:9px;padding:0 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+.logo{width:21px;height:21px;border-radius:5px;background:var(--accent);color:#fff;display:grid;place-items:center;font:700 10px/1 var(--mono);letter-spacing:-.04em}
+.appname{font-size:12.5px;font-weight:650;letter-spacing:-.01em}
+.stratum{font-size:10px;color:var(--dim);border:1px solid var(--line);border-radius:9px;padding:0 6px;line-height:16px}
+.cmd-entry{margin-left:26px;width:250px;height:23px;display:flex;align-items:center;gap:6px;padding:0 8px;border:1px solid var(--line);border-radius:5px;background:var(--panel2);color:var(--dim);font-size:11px}
+.cmd-entry kbd{margin-left:auto;font:10px var(--mono);border:1px solid var(--line);border-radius:3px;padding:0 4px;background:var(--panel);color:var(--muted)}
+.tb-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.theme-pick{display:flex;border:1px solid var(--line);border-radius:5px;overflow:hidden}
+.theme-pick span{width:25px;height:21px;display:grid;place-items:center;font-size:10px;color:var(--muted)}
+.theme-pick span.on{background:var(--accent-soft);color:var(--accent)}
+.avatar{width:22px;height:22px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;font:700 10px var(--sans)}
+.role{font-size:11px;color:var(--muted)}
+
+.cmdbar{height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px;background:var(--panel2);border-bottom:1px solid var(--line)}
+.cb-icon{width:20px;height:20px;display:grid;place-items:center;border-radius:4px;color:var(--muted);font-size:12px}
+.crumb{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}
+.crumb b{color:var(--txt);font-weight:600}
+.cb-right{margin-left:auto;display:flex;align-items:center;gap:6px}
+.cb-btn{height:22px;padding:0 8px;border:1px solid transparent;border-radius:4px;background:transparent;color:var(--muted);font-size:11px}
+.cb-btn:hover{background:#e2e8f0;color:var(--txt)}
+.cb-btn kbd{font:9.5px var(--mono);color:var(--dim);margin-left:4px}
+
+.body{flex:1;display:flex;min-height:0}
+.nav{width:206px;flex:none;background:var(--panel2);border-right:1px solid var(--line);padding:10px 8px 12px;overflow:hidden}
+.nav-head{height:30px;display:flex;align-items:center;gap:6px;padding:0 7px 8px;color:var(--txt);font-size:11px;font-weight:600}
+.nav-head .dot{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.nav-head .tools{margin-left:auto;color:var(--dim);font-size:12px}
+.grp{margin:9px 8px 4px;color:var(--dim);font-size:9.5px;letter-spacing:.08em;font-weight:600}
+.item{height:25px;display:flex;align-items:center;gap:7px;padding:0 8px;border-left:2px solid transparent;border-radius:0 4px 4px 0;color:var(--muted);font-size:11.5px;white-space:nowrap}
+.item .ic{width:15px;text-align:center;font-size:12px;flex:none}
+.item:hover{background:#e2e8f0;color:var(--txt)}
+.item.active{background:var(--panel);border-left-color:var(--accent);color:var(--txt);font-weight:600}
+.item .count{margin-left:auto;font:9.5px var(--mono);color:var(--dim)}
+.item .count.bad{color:var(--err)}
+.stage{flex:1;min-width:0;overflow:auto;background:var(--bg)}
+
+/* 首页版式：1180 居中 / 18 内边距 / 8 圆角 / 16 卡片内边距 */
+.page{max-width:1180px;margin:0 auto;padding:18px}
+.page-head{display:flex;align-items:flex-start;gap:18px;padding:2px 0 12px}
+.page-head h1{margin:0;font-size:18px;line-height:1.35;font-weight:700;letter-spacing:-.01em}
+.page-sub{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:3px;color:var(--muted);font-size:11.5px}
+.page-sub .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
+.page-sub .sep{width:1px;height:10px;background:#cbd5e1;margin:0 2px}
+.page-sub b{color:var(--txt);font-weight:600}
+.ph-actions{margin-left:auto;display:flex;align-items:center;gap:8px;padding-top:2px}
+.btn{height:30px;padding:0 12px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--txt);font-size:12px;white-space:nowrap;transition:.12s}
+.btn:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.btn.primary:hover:not(:disabled){background:#0b637b;border-color:#0b637b;color:#fff}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
+.btn.ghost:hover:not(:disabled){background:var(--panel2);color:var(--txt)}
+.btn.sm{height:26px;padding:0 9px;font-size:11px;border-radius:6px}
+.btn.xs{height:23px;padding:0 7px;font-size:10.5px;border-radius:5px}
+.btn:disabled{opacity:.46;cursor:not-allowed}
+.link{color:var(--accent);font-size:11px;background:none;border:0;padding:0}
+.link:hover{text-decoration:underline}
+.mini{font-size:9.5px;color:var(--dim)}
+.req-badge{max-width:184px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* 页签 */
+.tabs{display:flex;align-items:stretch;gap:2px;border-bottom:1px solid var(--line);margin-bottom:14px;overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{position:relative;height:38px;padding:0 13px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:transparent;color:var(--muted);font-size:12.5px;white-space:nowrap}
+.tab:hover{color:var(--txt)}
+.tab.active{color:var(--txt);border-bottom-color:var(--accent);font-weight:600}
+.tab .num{margin-left:5px;font:10px var(--mono);color:var(--warn);background:var(--warn-soft);border-radius:9px;padding:1px 5px;vertical-align:1px}
+.panel{display:none}
+.panel.show{display:block;animation:in .14s ease-out}
+@keyframes in{from{opacity:.4;transform:translateY(2px)}to{opacity:1;transform:none}}
+
+/* 概览 */
+.gains{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:12px}
+.gain{min-width:0;display:flex;flex-direction:column;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px}
+.gain h3{font-size:11.5px;margin:0 0 5px;color:var(--txt);line-height:1.35;overflow-wrap:anywhere}
+.gain .big{font-size:22px;font-weight:800;font-family:var(--mono);color:var(--ok);line-height:1.2;overflow-wrap:anywhere}
+.gain .big .unit{font-size:11px;font-weight:600;color:var(--muted);margin-left:1px}
+.gain .big.warn{color:var(--warn)}
+.gain .big.ink{color:var(--txt);font-size:20px}
+.gain .desc{font-size:10px;color:var(--muted);margin-top:4px;flex:1;overflow-wrap:anywhere}
+.gain .src{font-size:10px;color:var(--dim);margin-top:6px;padding-top:6px;border-top:1px dashed var(--line);overflow-wrap:anywhere}
+.dash-grid{display:grid;grid-template-columns:1.42fr .88fr;gap:12px;align-items:start}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:14px}
+.card:last-child{margin-bottom:0}
+.card-hd{display:flex;align-items:center;gap:8px;margin-bottom:8px;min-height:22px}
+.card-hd h2{margin:0;font-size:13px;font-weight:650;letter-spacing:-.005em}
+.card-hd .count{font:10px var(--mono);color:var(--dim);background:var(--panel2);border-radius:8px;padding:1px 6px}
+.card-hd .right{margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--dim);font-size:10.5px}
+.card-hd .right .btn{height:25px}
+.col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.col .card{margin-bottom:0}
+.cols-2{display:grid;grid-template-columns:1.16fr .84fr;gap:12px;align-items:start;margin-bottom:14px}
+.cols-2:last-child{margin-bottom:0}
+
+/* 徽标 / 状态 */
+.badge{display:inline-flex;align-items:center;gap:4px;height:19px;padding:0 7px;border-radius:5px;font-size:10.5px;white-space:nowrap;background:var(--panel2);border:1px solid var(--line);color:var(--muted)}
+.badge.ok{background:var(--ok-soft);border-color:rgba(21,128,61,.2);color:var(--ok)}
+.badge.warn{background:var(--warn-soft);border-color:rgba(180,83,9,.2);color:var(--warn)}
+.badge.bad{background:var(--err-soft);border-color:rgba(180,35,24,.2);color:var(--err)}
+.badge.info{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent)}
+.badge.plain{background:transparent}
+.badge.st{height:20px;padding:0 7px;font-size:10px;font-weight:550}
+.st.active{background:var(--ok-soft);border-color:rgba(21,128,61,.2);color:var(--ok)}
+.st.hibernating{background:var(--warn-soft);border-color:rgba(180,83,9,.2);color:var(--warn)}
+.st.archived{background:#eef2f6;border-color:#d5dde6;color:#526273}
+.st.deprecated{background:var(--err-soft);border-color:rgba(180,35,24,.2);color:var(--err)}
+.st.stale{background:#fff4e6;border-color:#ecd2a8;color:#9a5a08}
+.st.dormant{background:var(--violet-soft);border-color:rgba(107,91,149,.22);color:var(--violet)}
+.temp{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;font-weight:600;white-space:nowrap}
+.temp::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+.temp.hot{color:var(--err)}
+.temp.warm{color:var(--warn)}
+.temp.cold{color:var(--accent)}
+.temp.archived{color:#526273}
+.temp.dormant{color:var(--violet)}
+
+/* 阶段分布 */
+.stackbar{display:flex;height:10px;border-radius:6px;overflow:hidden;background:#e6ebf1;margin:3px 0 12px}
+.stackbar i{display:block;height:100%;min-width:0}
+.bar-active{background:var(--ok)}
+.bar-cooling{background:var(--warn)}
+.bar-archived{background:#7d8d9e}
+.bar-deprecated{background:var(--err)}
+.stage-row{display:grid;grid-template-columns:12px 1fr 64px 44px 30px;gap:7px;align-items:center;min-height:30px;border-bottom:1px dashed var(--line);font-size:11px}
+.stage-row:last-child{border-bottom:0}
+.sdot{width:7px;height:7px;border-radius:50%;justify-self:center}
+.sdot.active{background:var(--ok)}
+.sdot.cooling{background:var(--warn)}
+.sdot.archived{background:#7d8d9e}
+.sdot.deprecated{background:var(--err)}
+.stage-row .nm{color:var(--txt)}
+.stage-row .num{font:10.5px var(--mono);text-align:right;color:var(--txt)}
+.stage-row .pc{font:9.5px var(--mono);text-align:right;color:var(--dim)}
+.stage-row .link{justify-self:end}
+
+/* 待处理 */
+.pending-row{display:grid;grid-template-columns:18px 1fr auto;gap:7px;align-items:center;min-height:35px;border-bottom:1px dashed var(--line)}
+.pending-row:last-child{border-bottom:0}
+.pending-row .pi{width:17px;height:17px;border-radius:4px;display:grid;place-items:center;font:9px var(--mono);background:var(--warn-soft);color:var(--warn)}
+.pending-row .pi.lock{background:var(--err-soft);color:var(--err)}
+.pending-row .pid{font:10px var(--mono);color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pending-row .pmeta{font-size:9.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pending-row .link{font-size:10px}
+
+/* 微型流水线 */
+.mini-pipe{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--line);border-radius:7px;overflow:hidden;margin-top:2px}
+.mini-pipe .mp{padding:8px 9px;border-right:1px solid var(--line);background:var(--panel2);min-width:0}
+.mini-pipe .mp:last-child{border-right:0}
+.mini-pipe label{display:block;font-size:9.5px;color:var(--dim);white-space:nowrap}
+.mini-pipe b{display:block;font:700 17px/1.25 var(--mono);color:var(--txt)}
+.mini-pipe small{display:block;font-size:9px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kv-row{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;min-height:28px;border-bottom:1px dashed var(--line);font-size:10.5px}
+.kv-row:last-child{border-bottom:0}
+.kv-row .k{color:var(--muted)}
+.kv-row .v{font:10px var(--mono);color:var(--txt);white-space:nowrap}
+
+/* 治理执行器 */
+.pipe{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin-top:2px}
+.pipe-cell{padding:10px 12px 9px;border-right:1px solid var(--line);min-width:0}
+.pipe-cell:last-child{border-right:0}
+.pipe-cell .step{font:9px var(--mono);color:var(--dim);letter-spacing:.04em}
+.pipe-cell label{display:block;color:var(--muted);font-size:10px;margin-top:1px;white-space:nowrap}
+.pipe-cell b{display:block;font:700 21px/1.25 var(--mono);color:var(--txt);letter-spacing:-.02em}
+.pipe-cell b.warn{color:var(--warn)}
+.pipe-cell small{display:block;color:var(--dim);font-size:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pipe-foot{display:flex;align-items:center;gap:7px;margin-top:8px;font-size:10px;color:var(--dim)}
+.pipe-foot .right{margin-left:auto;display:flex;align-items:center;gap:6px}
+
+/* 表格 */
+.table-wrap{width:100%;overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:11.5px;font-variant-numeric:tabular-nums}
+th{height:29px;padding:0 8px;text-align:left;font-size:10px;font-weight:600;letter-spacing:.03em;color:var(--muted);background:var(--panel2);border-bottom:1px solid var(--line);white-space:nowrap}
+td{height:35px;padding:0 8px;border-bottom:1px dashed var(--line);color:var(--muted);vertical-align:middle}
+tr:last-child td{border-bottom:0}
+td.mono,.mono{font-family:var(--mono);font-size:10.5px}
+td.num,th.num{text-align:right;font-family:var(--mono)}
+td .badge{transform:translateY(-1px)}
+.empty-row td{height:64px;text-align:center;color:var(--dim);font-size:11px}
+.empty-row:hover td{background:transparent}
+.table-foot{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:10px;color:var(--dim)}
+.table-foot .right{margin-left:auto;display:flex;align-items:center;gap:5px}
+
+/* 候选表 */
+.cand-table{min-width:720px}
+.cand-table th:nth-child(1){width:auto}
+.cand-table th:nth-child(2){width:104px}
+.cand-table th:nth-child(3){width:128px}
+.cand-table th:nth-child(4){width:74px}
+.cand-table th:nth-child(5){width:106px}
+.cand-table th:nth-child(6){width:76px}
+.cand-table td{height:50px}
+.mem-cell{min-width:0}
+.mem-cell .mid{display:flex;align-items:center;gap:6px;color:var(--txt);font:10.5px var(--mono);white-space:nowrap}
+.mem-cell .snippet{margin-top:2px;color:var(--dim);font-size:10px;max-width:300px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ver{font:9px var(--mono);color:var(--dim);border:1px solid var(--line);border-radius:3px;padding:0 3px;line-height:13px;background:var(--panel2)}
+.locktag{font:9px var(--sans);color:var(--err);background:var(--err-soft);border-radius:3px;padding:0 4px;line-height:14px}
+.patch{display:flex;align-items:center;gap:4px;font:10px var(--mono);color:var(--txt);white-space:nowrap}
+.patch .arrow{color:var(--dim);font-family:var(--sans)}
+.patch .to{color:var(--warn)}
+.evidence{font-size:10px;color:var(--muted);white-space:nowrap}
+.approval-cell{display:flex;flex-direction:column;align-items:flex-start;gap:1px}
+.approval-cell .mini{font-size:8.5px}
+.apply-cell{display:flex;align-items:center}
+
+/* outbox */
+.outbox-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin-top:2px}
+.outbox-grid .oc{padding:9px 10px;border-right:1px solid var(--line);min-width:0}
+.outbox-grid .oc:last-child{border-right:0}
+.outbox-grid label{display:block;font-size:9.5px;color:var(--dim);white-space:nowrap}
+.outbox-grid b{display:block;font:700 19px/1.25 var(--mono);color:var(--txt)}
+.outbox-empty{display:flex;align-items:center;gap:7px;min-height:38px;font-size:10.5px;color:var(--muted)}
+.outbox-empty .tick{width:17px;height:17px;border-radius:50%;display:grid;place-items:center;background:var(--ok-soft);color:var(--ok);font-size:10px}
+
+/* 明细 / 过滤 */
+.filterbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:9px 10px;margin-bottom:12px}
+.fchips{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.fchip{height:27px;padding:0 9px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--muted);font-size:11px;white-space:nowrap}
+.fchip:hover{background:var(--panel2);color:var(--txt)}
+.fchip.active{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent);font-weight:600}
+.fchip b{margin-left:4px;font:9.5px var(--mono);color:var(--dim)}
+.fchip.active b{color:var(--accent)}
+.filter-right{margin-left:auto;display:flex;align-items:center;gap:6px}
+.search{height:27px;width:190px;padding:0 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel2);color:var(--txt);font-size:11px;outline:none}
+.search:focus{border-color:var(--accent-line);background:var(--panel)}
+.pagesize{height:27px;border:1px solid var(--line);border-radius:6px;background:var(--panel2);color:var(--muted);font-size:10.5px;padding:0 5px;outline:none}
+.mem-grid{display:grid;grid-template-columns:1.48fr .82fr;gap:12px;align-items:start}
+.mem-table{min-width:600px}
+.mem-table th.chk,.mem-table td.chk{width:28px;padding-left:9px;padding-right:2px}
+.mem-table th:nth-child(2){width:auto}
+.mem-table th:nth-child(3){width:64px}
+.mem-table th:nth-child(4){width:44px}
+.mem-table th:nth-child(5){width:70px}
+.mem-table th:nth-child(6){width:66px}
+.mem-table th:nth-child(7){width:52px}
+.mem-table tbody tr{transition:background .1s}
+.mem-table tbody tr[data-id]{cursor:pointer}
+.mem-table tbody tr[data-id]:hover td{background:#fafcfd}
+.mem-table tbody tr.selected td{background:var(--accent-soft)}
+.mem-table td{height:44px}
+.snippet{font-size:10px;color:var(--dim);max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.imp{font:10.5px var(--mono);color:var(--txt)}
+.imp .lvl{font:9px var(--sans);color:var(--dim);margin-left:2px}
+.access{font:10px var(--mono);color:var(--muted);white-space:nowrap}
+.age{font:10px var(--mono);color:var(--muted);white-space:nowrap}
+.chk input,.checkall{accent-color:var(--accent);width:13px;height:13px;vertical-align:-2px}
+
+.batchbar{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-height:40px;margin-top:8px;padding:7px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel2);font-size:10.5px;color:var(--muted)}
+.batchbar b{font:11px var(--mono);color:var(--txt)}
+.batchbar .sep{width:1px;height:14px;background:#cbd5e1}
+.batchbar select{height:25px;border:1px solid var(--line);border-radius:5px;background:var(--panel);color:var(--txt);font-size:10.5px;padding:0 4px}
+.batchbar .right{margin-left:auto;display:flex;align-items:center;gap:6px}
+.pager{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:10px;color:var(--dim)}
+.pager .right{margin-left:auto;display:flex;align-items:center;gap:5px}
+.pager .pg{min-width:22px;height:22px;border:1px solid var(--line);border-radius:4px;background:var(--panel);color:var(--muted);font:11px var(--mono)}
+.pager .pg:disabled{opacity:.38;cursor:not-allowed}
+.pager b{font:10px var(--mono);color:var(--txt)}
+
+/* 选中详情 */
+.detail-card{padding:14px 15px}
+.detail-hd{display:flex;align-items:center;gap:6px;margin-bottom:7px}
+.detail-hd .id{font:10.5px var(--mono);color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.detail-hd .badge{margin-left:auto}
+.sel-content{font-size:11.5px;line-height:1.55;color:var(--txt);min-height:35px;margin-bottom:8px}
+.meta-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid var(--line);border-left:1px solid var(--line);margin-bottom:10px}
+.meta-grid .m{padding:6px 7px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);min-width:0}
+.meta-grid label{display:block;font-size:9px;color:var(--dim);white-space:nowrap}
+.meta-grid b{display:block;font:10.5px var(--mono);color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sec-label{display:flex;align-items:center;gap:5px;font-size:10px;color:var(--muted);margin:7px 0 5px}
+.sec-label .badge{height:17px;font-size:9px}
+.sec-label .right{margin-left:auto;color:var(--dim);font-size:9.5px}
+.state-rail{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:2px}
+.state-chip{height:25px;padding:0 6px;border:1px solid var(--line);border-radius:5px;background:var(--panel2);color:var(--dim);font-size:10px;white-space:nowrap}
+.state-chip.current{background:var(--ok-soft);border-color:rgba(21,128,61,.25);color:var(--ok);font-weight:650}
+.state-chip.legal{border-color:var(--accent-line);background:var(--panel);color:var(--accent)}
+.state-chip.legal:hover{background:var(--accent-soft)}
+.state-chip:disabled{opacity:.4;cursor:not-allowed}
+.locked-hint{display:none;margin:5px 0 3px;padding:5px 7px;border:1px solid rgba(180,35,24,.18);border-radius:5px;background:var(--err-soft);color:var(--err);font-size:9.5px}
+.locked-hint.show{display:block}
+.params.locked{opacity:.55}
+.slider-row{display:grid;grid-template-columns:58px minmax(0,1fr) 38px;gap:7px;align-items:center;min-height:27px;font-size:10px;color:var(--muted)}
+.slider-row input[type=range]{width:100%;height:14px;accent-color:var(--accent);margin:0}
+.slider-row .v{font:10px var(--mono);color:var(--txt);text-align:right}
+.fresh-box{display:grid;grid-template-columns:1fr auto;gap:2px 8px;align-items:center;margin-top:7px;padding:7px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel2)}
+.fresh-box .fl{font-size:9.5px;color:var(--muted)}
+.fresh-box .fv{font:700 18px/1.1 var(--mono);color:var(--txt);text-align:right}
+.fresh-box .fb{grid-column:1 / -1;height:5px;border-radius:3px;background:#dfe6ee;overflow:hidden}
+.fresh-box .fb i{display:block;height:100%;border-radius:3px;background:var(--accent)}
+.fresh-box .ff{grid-column:1 / -1;font:9px var(--mono);color:var(--dim);text-align:right;margin-top:1px}
+.switch-rows{display:grid;grid-template-columns:1fr 1fr;gap:0 18px;margin-top:5px;border-top:1px dashed var(--line);padding-top:4px}
+.switch-row{display:flex;align-items:center;gap:7px;min-height:26px;font-size:10px;color:var(--muted)}
+.switch-row .sw{margin-left:0;position:relative;width:27px;height:15px;flex:none}
+.switch-row input{position:absolute;opacity:0;width:0;height:0}
+.switch-row .track{position:absolute;inset:0;border-radius:9px;background:#cbd5e1;transition:.15s;cursor:pointer}
+.switch-row .track::after{content:"";position:absolute;width:11px;height:11px;border-radius:50%;background:#fff;left:2px;top:2px;transition:.15s;box-shadow:0 1px 2px rgba(15,25,40,.2)}
+.switch-row input:checked + .track{background:var(--accent)}
+.switch-row input:checked + .track::after{transform:translateX(12px)}
+.switch-row input:disabled + .track{opacity:.45;cursor:not-allowed}
+.receipt{display:flex;align-items:center;gap:7px;margin-top:7px;padding-top:7px;border-top:1px dashed var(--line);font-size:9.5px;color:var(--dim);min-width:0}
+.receipt .rv{margin-left:auto;font:9px var(--mono);color:var(--muted);max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* 衰减规则 */
+.rule-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.rule{padding:8px 10px 10px;border-right:1px solid var(--line);background:var(--panel2);min-width:0}
+.rule:last-child{border-right:0}
+.rule label{display:block;font-size:9.5px;color:var(--dim);white-space:nowrap}
+.rule b{display:block;font:700 17px/1.2 var(--mono);color:var(--txt);white-space:nowrap}
+.rule b.word{font:650 13.5px/1.35 var(--sans);letter-spacing:0}
+.rule b span{font:9.5px var(--sans);color:var(--muted);margin-left:2px;font-weight:500}
+.rule small{display:block;font:8.5px/1.25 var(--mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.temp-row{display:grid;grid-template-columns:12px 58px 56px 46px minmax(0,1fr);gap:6px;align-items:center;min-height:27px;border-bottom:1px dashed var(--line);font-size:10.5px}
+.temp-row:last-child{border-bottom:0}
+.temp-row .tdot{width:7px;height:7px;border-radius:50%;justify-self:center}
+.tdot.hot{background:var(--err)}
+.tdot.warm{background:var(--warn)}
+.tdot.cold{background:var(--accent)}
+.tdot.archived{background:#7d8d9e}
+.tdot.dormant{background:var(--violet)}
+.temp-row .tn{color:var(--txt)}
+.temp-row .tv{font:10px var(--mono);text-align:right;color:var(--txt)}
+.temp-row .tp{font:9px var(--mono);text-align:right;color:var(--dim)}
+.temp-row .tb{height:5px;border-radius:3px;background:#e6ebf1;overflow:hidden}
+.temp-row .tb i{display:block;height:100%;border-radius:3px;background:var(--accent)}
+.temp-row:nth-child(1) .tb i{background:var(--err)}
+.temp-row:nth-child(2) .tb i{background:var(--warn)}
+.temp-row:nth-child(3) .tb i{background:var(--accent)}
+.temp-row:nth-child(4) .tb i{background:#7d8d9e}
+.temp-row:nth-child(5) .tb i{background:var(--violet)}
+.preview-table{min-width:620px}
+.preview-table td{height:37px}
+.fresh-cell{display:flex;align-items:center;gap:6px;min-width:90px}
+.fresh-cell .fb{width:50px;height:5px;border-radius:3px;background:#e6ebf1;overflow:hidden}
+.fresh-cell .fb i{display:block;height:100%;border-radius:3px;background:var(--accent)}
+.fresh-cell .fv{font:10px var(--mono);color:var(--txt);min-width:28px;text-align:right}
+
+/* 提示 */
+.toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,18px);opacity:0;pointer-events:none;background:#16232f;color:#fff;font-size:11.5px;line-height:1.4;border-radius:7px;padding:8px 12px;box-shadow:0 8px 30px rgba(15,25,40,.22);z-index:50;max-width:min(560px,86vw);text-align:center;transition:.18s}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* 响应式 */
+@media (max-width:1200px){.nav{width:172px}}
+@media (max-width:1100px){
+  .dash-grid,.cols-2,.mem-grid{grid-template-columns:1fr}
+  .gains{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .mem-table{min-width:680px}
+}
+@media (max-width:860px){
+  .nav{display:none}
+  .cmd-entry{display:none}
+  .page{padding:14px}
+  .page-head{gap:10px}
+  .ph-actions{flex-wrap:wrap;justify-content:flex-end}
+  .filter-right{margin-left:0;width:100%}
+  .search{flex:1;width:auto}
+  .pipe{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pipe-cell:nth-child(2){border-right:0}
+  .pipe-cell:nth-child(-n+2){border-bottom:1px solid var(--line)}
+  .rule-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .rule:nth-child(2){border-right:0}
+  .rule:nth-child(-n+2){border-bottom:1px solid var(--line)}
+}
+@media (max-width:560px){
+  .titlebar,.cmdbar{padding:0 9px}
+  .theme-pick,.stratum{display:none}
+  .page{padding:11px}
+  .gains{grid-template-columns:1fr}
+  .mini-pipe{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .mini-pipe .mp:nth-child(2){border-right:0}
+  .mini-pipe .mp:nth-child(-n+2){border-bottom:1px solid var(--line)}
+  .outbox-grid{grid-template-columns:1fr}
+  .outbox-grid .oc{border-right:0;border-bottom:1px solid var(--line)}
+  .outbox-grid .oc:last-child{border-bottom:0}
+  .meta-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .switch-rows{grid-template-columns:1fr}
+  .tabs{margin-bottom:10px}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="titlebar">
+    <span class="logo">MM</span>
+    <span class="appname">MultiAgent Memory</span>
+    <span class="stratum">L1–L6</span>
+    <div class="cmd-entry">搜索页面、记忆或动作 <kbd>⌘K</kbd></div>
+    <div class="tb-right">
+      <div class="theme-pick"><span class="on">☀</span><span>☾</span></div>
+      <span class="avatar">管</span>
+      <span class="role">管理员</span>
+    </div>
+  </div>
+
+  <div class="cmdbar">
+    <span class="cb-icon">‹</span><span class="cb-icon">›</span>
+    <div class="crumb"><span>记忆管理</span><span>/</span><b>生命周期</b></div>
+    <div class="cb-right"><button class="cb-btn">刷新 <kbd>F5</kbd></button><button class="cb-btn">帮助</button></div>
+  </div>
+
+  <div class="body">
+    <aside class="nav">
+      <div class="nav-head"><span class="dot"></span>本地账本<span class="tools">⌘</span></div>
+      <div class="grp">工作台</div>
+      <div class="item"><span class="ic">⌂</span>首页</div>
+      <div class="item"><span class="ic">◎</span>概览</div>
+      <div class="grp">记忆管理</div>
+      <div class="item"><span class="ic">▦</span>记忆库</div>
+      <div class="item"><span class="ic">✎</span>写入</div>
+      <div class="item"><span class="ic">↻</span>反思</div>
+      <div class="item"><span class="ic">◫</span>层级管理</div>
+      <div class="item active"><span class="ic">♻</span>生命周期<span class="count bad">24</span></div>
+      <div class="item"><span class="ic">✦</span>净化生长<span class="count">2</span></div>
+      <div class="grp">系统</div>
+      <div class="item"><span class="ic">▤</span>审计</div>
+      <div class="item"><span class="ic">◈</span>全局参数</div>
+      <div class="item"><span class="ic">⛨</span>账号与安全</div>
+    </aside>
+
+    <main class="stage">
+      <div class="page">
+        <div class="page-head">
+          <div>
+            <h1>生命周期</h1>
+            <div class="page-sub">
+              <span class="dot"></span><span>真实账本</span>
+              <span class="sep"></span><span>记忆 <b id="headerTotal">1,642</b> 条</span>
+              <span class="sep"></span><span>4 个阶段</span>
+              <span class="sep"></span><span>阈值 <b>90 / 180</b> 天</span>
+            </div>
+          </div>
+          <div class="ph-actions">
+            <span class="badge ok"><span class="d"></span>账本已连接</span>
+            <span class="badge plain mono req-badge" id="reqBadge" title="尚无操作回执">回执 —</span>
+            <button class="btn sm" id="reloadBtn">重新读取</button>
+          </div>
+        </div>
+
+        <div class="tabs" role="tablist">
+          <button class="tab active" data-tab="overview" role="tab">概览</button>
+          <button class="tab" data-tab="governance" role="tab">治理队列 <span class="num">3</span></button>
+          <button class="tab" data-tab="memory" role="tab">明细与调参</button>
+          <button class="tab" data-tab="decay" role="tab">衰减规则</button>
+        </div>
+
+        <!-- 概览 -->
+        <section class="panel show" id="panel-overview">
+          <div class="gains">
+            <div class="gain">
+              <h3>活跃</h3>
+              <div class="big" id="gActive">1,486<span class="unit">条</span></div>
+              <div class="desc" id="gActiveDesc">热 1,204 · 温 282</div>
+              <div class="src"><span id="gActivePct">90.5%</span> · 参与召回</div>
+            </div>
+            <div class="gain">
+              <h3>降温 / 休眠</h3>
+              <div class="big warn" id="gCooling">96<span class="unit">条</span></div>
+              <div class="desc" id="gCoolingDesc">冷 78 · 休眠 18</div>
+              <div class="src"><span id="gCoolingPct">5.8%</span> · 仍可读</div>
+            </div>
+            <div class="gain">
+              <h3>归档</h3>
+              <div class="big ink" id="gArchived">60<span class="unit">条</span></div>
+              <div class="desc" id="gArchivedDesc">归档 60 · 弃用 0</div>
+              <div class="src"><span id="gArchivedPct">3.7%</span> · 只读</div>
+            </div>
+            <div class="gain">
+              <h3>待处理</h3>
+              <div class="big warn" id="gPending">24<span class="unit">条</span></div>
+              <div class="desc" id="gPendingDesc">休眠 18 · 锁定 6</div>
+              <div class="src"><span id="gPendingPct">1.5%</span> · 可批量处理</div>
+            </div>
+          </div>
+
+          <div class="dash-grid">
+            <div class="card">
+              <div class="card-hd">
+                <h2>阶段分布</h2><span class="count" id="stageTotal">1,642</span>
+                <div class="right"><span class="badge plain">按状态</span></div>
+              </div>
+              <div class="stackbar" aria-hidden="true">
+                <i class="bar-active" id="barActive" style="width:90.5%"></i>
+                <i class="bar-cooling" id="barCooling" style="width:5.8%"></i>
+                <i class="bar-archived" id="barArchived" style="width:3.7%"></i>
+                <i class="bar-deprecated" id="barDeprecated" style="width:0%"></i>
+              </div>
+              <div class="stage-row">
+                <span class="sdot active"></span><span class="nm">活跃</span>
+                <span class="num" id="sActive">1,486</span><span class="pc" id="pActive">90.5%</span>
+                <button class="link" data-jump="memory" data-filter="active">查看</button>
+              </div>
+              <div class="stage-row">
+                <span class="sdot cooling"></span><span class="nm">降温 / 休眠</span>
+                <span class="num" id="sCooling">96</span><span class="pc" id="pCooling">5.8%</span>
+                <button class="link" data-jump="memory" data-filter="cooling">查看</button>
+              </div>
+              <div class="stage-row">
+                <span class="sdot archived"></span><span class="nm">归档</span>
+                <span class="num" id="sArchived">60</span><span class="pc" id="pArchived">3.7%</span>
+                <button class="link" data-jump="memory" data-filter="archived">查看</button>
+              </div>
+              <div class="stage-row">
+                <span class="sdot deprecated"></span><span class="nm">弃用</span>
+                <span class="num" id="sDeprecated">0</span><span class="pc" id="pDeprecated">0%</span>
+                <button class="link" data-jump="memory" data-filter="archived">查看</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-hd">
+                <h2>待处理</h2><span class="count" id="pendingCount">24</span>
+                <div class="right"><span class="badge plain">休眠 + 锁定</span></div>
+              </div>
+              <div id="pendingList"></div>
+              <div class="pipe-foot">
+                <span class="badge warn">锁定需先解锁</span>
+                <div class="right"><button class="btn xs" data-jump="memory" data-filter="pending">查看全部</button></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="cols-2">
+            <div class="card">
+              <div class="card-hd">
+                <h2>治理队列</h2><span class="badge warn">3 候选</span>
+                <div class="right"><button class="btn xs" data-jump="governance">进入</button></div>
+              </div>
+              <div class="mini-pipe">
+                <div class="mp"><label>候选</label><b>3</b><small>本页</small></div>
+                <div class="mp"><label>已审批</label><b>1</b><small>待执行</small></div>
+                <div class="mp"><label>生效</label><b>12</b><small>累计</small></div>
+                <div class="mp"><label>回滚</label><b>1</b><small>累计</small></div>
+              </div>
+              <div class="pipe-foot"><span class="badge ok">队列正常</span><span>0 待重试</span></div>
+            </div>
+            <div class="card">
+              <div class="card-hd">
+                <h2>衰减规则</h2><span class="badge plain">只读</span>
+                <div class="right"><button class="link" data-jump="decay">查看</button></div>
+              </div>
+              <div class="kv-row"><span class="k">休眠阈值</span><span class="v">90 天</span></div>
+              <div class="kv-row"><span class="k">归档阈值</span><span class="v">180 天</span></div>
+              <div class="kv-row"><span class="k">新鲜度</span><span class="v">0.5^(年龄/半衰期)</span></div>
+              <div class="kv-row"><span class="k">下限</span><span class="v">0.05</span></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 治理队列 -->
+        <section class="panel" id="panel-governance">
+          <div class="card">
+            <div class="card-hd">
+              <h2>治理执行器</h2>
+              <span class="badge plain">零写入演算</span>
+              <span class="badge plain">单主体</span>
+              <div class="right">
+                <button class="btn xs" id="refreshPlan">刷新候选</button>
+                <button class="btn xs" id="refreshOutbox">刷新队列</button>
+              </div>
+            </div>
+            <div class="pipe">
+              <div class="pipe-cell"><span class="step">01</span><label>候选</label><b id="gCandidate">3</b><small>本页</small></div>
+              <div class="pipe-cell"><span class="step">02</span><label>已审批</label><b id="gApproved">1</b><small>待执行</small></div>
+              <div class="pipe-cell"><span class="step">03</span><label>生效</label><b id="gApplied">12</b><small>累计</small></div>
+              <div class="pipe-cell"><span class="step">04</span><label>回滚</label><b id="gRollback">1</b><small>累计</small></div>
+            </div>
+            <div class="pipe-foot">
+              <span class="badge ok">队列正常</span><span class="badge plain">签名已装配</span><span class="badge plain">管理员</span>
+              <div class="right"><span>审批与执行同一主体</span></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd">
+              <h2>候选</h2><span class="count">3</span>
+              <span class="badge plain">≥2 次拒绝</span><span class="badge plain">零写入</span>
+              <div class="right"><span class="badge plain">已签名可执行</span></div>
+            </div>
+            <div class="table-wrap">
+              <table class="cand-table">
+                <thead>
+                  <tr><th>记忆</th><th>阶段</th><th>变更</th><th>依据</th><th>审批</th><th>执行</th></tr>
+                </thead>
+                <tbody id="candBody">
+                  <tr data-proposal="p1" data-approved="1" data-applied="0">
+                    <td><div class="mem-cell"><div class="mid"><span>mem_8f31</span><span class="ver">v4</span></div><div class="snippet">周报先给结论，再补数据口径和异常项。</div></div></td>
+                    <td><span class="badge info">候选</span></td>
+                    <td><span class="patch"><span>置信度 .78</span><span class="arrow">→</span><span class="to">.73</span></span></td>
+                    <td><span class="evidence">3 条拒绝</span></td>
+                    <td data-cell="approval"><div class="approval-cell"><span class="badge ok">已审批</span><span class="mini">已签名</span></div></td>
+                    <td data-cell="apply"><div class="apply-cell"><button class="btn primary xs" data-act="apply">执行</button></div></td>
+                  </tr>
+                  <tr data-proposal="p2" data-blocked="1">
+                    <td><div class="mem-cell"><div class="mid"><span>mem_c204</span><span class="ver">v2</span><span class="locktag">已置顶</span></div><div class="snippet">2026 Q2 供应商评估结论与例外条款。</div></div></td>
+                    <td><span class="badge warn">阻断</span></td>
+                    <td><span class="patch"><span>置信度 .63</span><span class="arrow">→</span><span class="to">.58</span></span></td>
+                    <td><span class="evidence">2 条拒绝</span></td>
+                    <td data-cell="approval"><span class="mini">—</span></td>
+                    <td data-cell="apply"><button class="btn xs" disabled title="保护中，不可审批/执行">执行</button></td>
+                  </tr>
+                  <tr data-proposal="p3" data-approved="0" data-applied="0">
+                    <td><div class="mem-cell"><div class="mid"><span>mem_71a0</span><span class="ver">v7</span></div><div class="snippet">对外的方案文档先给结论，再列证据。</div></div></td>
+                    <td><span class="badge info">候选</span></td>
+                    <td><span class="patch"><span>置信度 .88</span><span class="arrow">→</span><span class="to">.83</span></span></td>
+                    <td><span class="evidence">2 条拒绝</span></td>
+                    <td data-cell="approval"><div class="approval-cell"><button class="btn xs" data-act="approve">审批</button><span class="mini">需管理员</span></div></td>
+                    <td data-cell="apply"><button class="btn xs" data-act="apply" disabled>执行</button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="table-foot"><span class="badge plain">零写入演算</span><span class="badge plain">审计回执</span><span class="badge plain">锁定/置顶自动阻断</span></div>
+          </div>
+
+          <div class="cols-2">
+            <div class="card">
+              <div class="card-hd"><h2>执行队列</h2><span class="badge ok">正常</span><div class="right"><span>0 待重试</span></div></div>
+              <div class="outbox-grid">
+                <div class="oc"><label>已生效</label><b>12</b></div>
+                <div class="oc"><label>已回滚</label><b>1</b></div>
+                <div class="oc"><label>待重试</label><b>0</b></div>
+              </div>
+              <div class="outbox-empty"><span class="tick">✓</span><span>没有未完成条目</span><span class="badge plain" style="margin-left:auto">追加式队列</span></div>
+            </div>
+            <div class="card">
+              <div class="card-hd"><h2>执行约束</h2><span class="badge plain">只读</span></div>
+              <div class="kv-row"><span class="k">审批</span><span class="v">管理员 + 签名</span></div>
+              <div class="kv-row"><span class="k">执行</span><span class="v">同一管理员</span></div>
+              <div class="kv-row"><span class="k">回滚</span><span class="v">同一提案</span></div>
+              <div class="kv-row"><span class="k">写入</span><span class="v">队列 → 账本</span></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 明细与调参 -->
+        <section class="panel" id="panel-memory">
+          <div class="filterbar">
+            <div class="fchips">
+              <button class="fchip active" data-filter="all">全部 <b id="fAll">1,642</b></button>
+              <button class="fchip" data-filter="active">活跃 <b id="fActive">1,486</b></button>
+              <button class="fchip" data-filter="cooling">降温 / 休眠 <b id="fCooling">96</b></button>
+              <button class="fchip" data-filter="archived">归档 <b id="fArchived">60</b></button>
+              <button class="fchip" data-filter="pending">待处理 <b id="fPending">24</b></button>
+            </div>
+            <div class="filter-right">
+              <input class="search" id="searchInput" type="search" placeholder="搜 ID / 内容" />
+              <select class="pagesize" id="pageSize" aria-label="每页条数">
+                <option value="5" selected>每页 5</option>
+                <option value="10">每页 10</option>
+                <option value="20">每页 20</option>
+                <option value="50">每页 50</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="mem-grid">
+            <div class="card">
+              <div class="card-hd">
+                <h2>记忆</h2><span class="count" id="tableCount">5 / 1,642</span>
+                <div class="right"><span class="badge plain">实时账本</span></div>
+              </div>
+              <div class="table-wrap">
+                <table class="mem-table">
+                  <thead>
+                    <tr>
+                      <th class="chk"><input class="checkall" id="checkAll" type="checkbox" aria-label="全选本页" /></th>
+                      <th>记忆</th><th>状态</th><th>温度</th><th>重要度</th><th>访问 / 强化</th><th>年龄</th>
+                    </tr>
+                  </thead>
+                  <tbody id="memBody"></tbody>
+                </table>
+              </div>
+              <div class="batchbar">
+                <span>已选 <b id="selCount">0</b> 条</span>
+                <span class="sep"></span>
+                <label>目标 <select id="batchTarget">
+                  <option value="hibernating">降温</option>
+                  <option value="archived" selected>归档</option>
+                  <option value="deprecated">弃用</option>
+                  <option value="stale">过期</option>
+                  <option value="dormant">休眠</option>
+                  <option value="active">活跃</option>
+                </select></label>
+                <span class="badge plain">锁定跳过</span>
+                <div class="right">
+                  <button class="btn primary xs" id="batchRun" disabled>批量迁移</button>
+                  <button class="btn ghost xs" id="clearSel">清空</button>
+                </div>
+              </div>
+              <div class="pager">
+                <span id="pageSummary">1–5 / 1,642</span>
+                <div class="right">
+                  <button class="pg" id="prevPage" aria-label="上一页">‹</button>
+                  <span>第 <b id="pageNow">1</b> / <b id="pageTotal">329</b> 页</span>
+                  <button class="pg" id="nextPage" aria-label="下一页">›</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="card detail-card">
+              <div class="detail-hd">
+                <span class="id" id="dId">mem_8f31</span>
+                <span class="badge st active" id="dStatus">活跃</span>
+              </div>
+              <div class="sel-content" id="dContent">周报先给结论，再补数据口径和异常项。</div>
+              <div class="meta-grid">
+                <div class="m"><label>温度</label><b><span class="temp hot" id="dTemp">热</span></b></div>
+                <div class="m"><label>年龄</label><b id="dAge">12 天</b></div>
+                <div class="m"><label>半衰期</label><b id="dHalf">45 天</b></div>
+                <div class="m"><label>重要度</label><b id="dImp">0.82 · L4</b></div>
+                <div class="m"><label>访问</label><b id="dAccess">36</b></div>
+                <div class="m"><label>强化</label><b id="dReinf">12</b></div>
+              </div>
+              <div class="locked-hint" id="lockedHint">已锁定 · 仅可解锁</div>
+              <div class="sec-label">状态迁移 <span class="right">仅合法目标</span></div>
+              <div class="state-rail" id="stateRail"></div>
+              <div class="sec-label">调参 <span class="badge plain">即时生效</span></div>
+              <div class="params" id="params">
+                <div class="slider-row"><span>半衰期</span><input id="slHalf" type="range" min="1" max="365" step="1" value="45" /><span class="v" id="vHalf">45</span></div>
+                <div class="slider-row"><span>置信度</span><input id="slConf" type="range" min="0.05" max="1" step="0.01" value="0.78" /><span class="v" id="vConf">0.78</span></div>
+                <div class="slider-row"><span>重要度</span><input id="slImp" type="range" min="0.05" max="1" step="0.01" value="0.82" /><span class="v" id="vImp">0.82</span></div>
+              </div>
+              <div class="fresh-box">
+                <div class="fl">新鲜度</div><div class="fv" id="freshVal">0.83</div>
+                <div class="fb"><i id="freshBar" style="width:83%"></i></div>
+                <div class="ff" id="freshFormula">0.5^(12/45)</div>
+              </div>
+              <div class="switch-rows">
+                <div class="switch-row"><span>置顶</span><span class="sw"><input id="pinSwitch" type="checkbox" /><label class="track" for="pinSwitch"></label></span></div>
+                <div class="switch-row"><span>锁定</span><span class="sw"><input id="lockSwitch" type="checkbox" /><label class="track" for="lockSwitch"></label></span></div>
+              </div>
+              <div class="receipt"><span>本次回执</span><span class="rv" id="dReceipt">—</span></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 衰减规则 -->
+        <section class="panel" id="panel-decay">
+          <div class="card">
+            <div class="card-hd">
+              <h2>规则</h2><span class="badge plain">只读常量</span>
+              <div class="right"><span class="badge plain">锁定不迁移</span></div>
+            </div>
+            <div class="rule-grid">
+              <div class="rule"><label>休眠阈值</label><b>90<span>天</span></b><small>触发</small></div>
+              <div class="rule"><label>归档阈值</label><b>180<span>天</span></b><small>触发</small></div>
+              <div class="rule"><label>新鲜度</label><b class="word">指数</b><small>0.5^(年龄/半衰期)</small></div>
+              <div class="rule"><label>下限</label><b>0.05</b><small>保底</small></div>
+            </div>
+          </div>
+
+          <div class="cols-2">
+            <div class="card">
+              <div class="card-hd"><h2>温度分布</h2><span class="count" id="tempTotal">1,642</span><div class="right"><span class="badge plain">账本</span></div></div>
+              <div class="stackbar" aria-hidden="true">
+                <i class="bar-active" id="tStackHot" style="width:73.3%"></i>
+                <i class="bar-cooling" id="tStackWarm" style="width:17.2%"></i>
+                <i style="width:4.8%;background:var(--accent)" id="tStackCold"></i>
+                <i style="width:3.7%;background:#7d8d9e" id="tStackArchived"></i>
+                <i style="width:1.1%;background:var(--violet)" id="tStackDormant"></i>
+              </div>
+              <div class="temp-row"><span class="tdot hot"></span><span class="tn">热</span><span class="tv" id="tHot">1,204</span><span class="tp" id="tpHot">73.3%</span><span class="tb"><i id="tbHot" style="width:73.3%"></i></span></div>
+              <div class="temp-row"><span class="tdot warm"></span><span class="tn">温</span><span class="tv" id="tWarm">282</span><span class="tp" id="tpWarm">17.2%</span><span class="tb"><i id="tbWarm" style="width:17.2%"></i></span></div>
+              <div class="temp-row"><span class="tdot cold"></span><span class="tn">冷</span><span class="tv" id="tCold">78</span><span class="tp" id="tpCold">4.8%</span><span class="tb"><i id="tbCold" style="width:4.8%"></i></span></div>
+              <div class="temp-row"><span class="tdot archived"></span><span class="tn">归档</span><span class="tv" id="tArchived">60</span><span class="tp" id="tpArchived">3.7%</span><span class="tb"><i id="tbArchived" style="width:3.7%"></i></span></div>
+              <div class="temp-row"><span class="tdot dormant"></span><span class="tn">休眠</span><span class="tv" id="tDormant">18</span><span class="tp" id="tpDormant">1.1%</span><span class="tb"><i id="tbDormant" style="width:1.1%"></i></span></div>
+            </div>
+            <div class="card">
+              <div class="card-hd"><h2>口径</h2><span class="badge plain">只读</span></div>
+              <div class="kv-row"><span class="k">温度</span><span class="v">5 档</span></div>
+              <div class="kv-row"><span class="k">阶段</span><span class="v">6 态</span></div>
+              <div class="kv-row"><span class="k">锁定</span><span class="v">不迁移</span></div>
+              <div class="kv-row"><span class="k">范围</span><span class="v">当前页</span></div>
+              <div class="pipe-foot"><span class="badge plain">新鲜度下限 0.05</span><span class="badge plain">无写入</span></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd"><h2>衰减预览</h2><span class="count" id="previewCount">5 / 1,642</span><div class="right"><span class="badge plain">当前页</span></div></div>
+            <div class="table-wrap">
+              <table class="preview-table">
+                <thead><tr><th>记忆</th><th>温度</th><th>状态</th><th>年龄</th><th>半衰期</th><th>新鲜度</th></tr></thead>
+                <tbody id="decayBody"></tbody>
+              </table>
+            </div>
+            <div class="table-foot"><span class="badge plain">0.5^(年龄/半衰期)</span><span class="badge plain">下限 0.05</span></div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  const STATUS_LABEL = { active:'活跃', hibernating:'降温', archived:'归档', deprecated:'弃用', stale:'过期', dormant:'休眠' };
+  const TEMP_LABEL = { hot:'热', warm:'温', cold:'冷', archived:'归档', dormant:'休眠' };
+  const STATUS_TO_TEMP = { active:'hot', hibernating:'cold', archived:'archived', deprecated:'archived', stale:'cold', dormant:'dormant' };
+  const FLOW = {
+    active: ['hibernating','archived','stale','deprecated','dormant'],
+    hibernating: ['active','archived','dormant'],
+    archived: ['active','dormant','deprecated'],
+    deprecated: ['active'],
+    stale: ['active','hibernating','archived'],
+    dormant: ['active','archived']
+  };
+  const ORDER = ['active','hibernating','dormant','archived','deprecated','stale'];
+  const nf = new Intl.NumberFormat('en-US');
+
+  const FIRST = [
+    { id:'mem_8f31', content:'周报先给结论，再补数据口径和异常项。', status:'active', temp:'hot', age:12, half:45, conf:.78, imp:.82, access:36, reinf:12, pinned:true, locked:false },
+    { id:'mem_44f2', content:'旧版部署脚本的临时端口配置。', status:'dormant', temp:'dormant', age:212, half:30, conf:.41, imp:.38, access:4, reinf:1, pinned:false, locked:false },
+    { id:'mem_91c0', content:'项目复盘：11 月接口超时主要来自上游限流。', status:'hibernating', temp:'cold', age:103, half:30, conf:.55, imp:.62, access:8, reinf:3, pinned:false, locked:false },
+    { id:'mem_c204', content:'2026 Q2 供应商评估结论与例外条款。', status:'archived', temp:'archived', age:206, half:60, conf:.63, imp:.71, access:14, reinf:5, pinned:false, locked:false },
+    { id:'mem_71a0', content:'对外的方案文档先给结论，再列证据。', status:'active', temp:'warm', age:38, half:90, conf:.88, imp:.93, access:57, reinf:21, pinned:false, locked:false },
+    { id:'mem_0c83', content:'旧版客户名单导出脚本，已停用。', status:'active', temp:'warm', age:64, half:60, conf:.50, imp:.45, access:3, reinf:0, pinned:false, locked:true }
+  ];
+
+  const records = FIRST.slice();
+  const TOTAL = 1642;
+  let seq = 0;
+  let selectedId = 'mem_8f31';
+  let lastReq = '';
+  let filter = 'all';
+  let page = 1;
+  let pageSize = 5;
+  const checked = new Set();
+
+  function nextId(i){ return 'mem_' + (0xa000 + i).toString(16); }
+  function addGenerated(status, temp, count, opts = {}) {
+    for (let i = 0; i < count; i++) {
+      const k = records.length + i;
+      records.push({
+        id: nextId(k),
+        content: '记忆样本 #' + (k + 1) + ' · 账本列表版式占位。',
+        status,
+        temp,
+        age: opts.age ? opts.age(i) : (status === 'active' ? 2 + (i % 79) : status === 'hibernating' ? 90 + (i % 89) : 181 + (i % 150)),
+        half: [30,45,60,90][i % 4],
+        conf: 0.24 + (i % 67) / 100,
+        imp: 0.18 + (i % 78) / 100,
+        access: i % 80,
+        reinf: i % 19,
+        pinned: i % 97 === 0,
+        locked: !!opts.locked && i < opts.locked
+      });
+    }
+  }
+
+  // 目标计数：活跃 1486 / 降温 78 / 归档 60 / 休眠 18
+  addGenerated('active', 'hot', 1203);
+  addGenerated('active', 'warm', 280, { locked: 5 });
+  addGenerated('hibernating', 'cold', 77);
+  addGenerated('archived', 'archived', 59);
+  addGenerated('dormant', 'dormant', 17);
+
+  const $ = (s, root = document) => root.querySelector(s);
+  const $$ = (s, root = document) => Array.from(root.querySelectorAll(s));
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const fmt = (n) => nf.format(n);
+  const pct = (n) => (n / records.length * 100).toFixed(1) + '%';
+  const freshness = (r) => Math.max(0.05, Math.pow(0.5, r.age / r.half));
+  const impLevel = (v) => v >= .9 ? 'L5' : v >= .7 ? 'L4' : v >= .5 ? 'L3' : v >= .3 ? 'L2' : 'L1';
+  const current = () => records.find(r => r.id === selectedId) || null;
+
+  function toast(msg) {
+    const el = $('#toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => el.classList.remove('show'), 2400);
+  }
+
+  function newReq() {
+    seq += 1;
+    return 'req_' + (0x9f2a0000 + seq).toString(16);
+  }
+
+  function updateReq() {
+    const badge = $('#reqBadge');
+    if (!badge) return;
+    badge.textContent = lastReq ? '回执 ' + lastReq : '回执 —';
+    badge.title = lastReq || '尚无操作回执';
+    $('#dReceipt').textContent = lastReq || '—';
+  }
+
+  function counts() {
+    const c = { active:0, hibernating:0, archived:0, deprecated:0, stale:0, dormant:0 };
+    records.forEach(r => { c[r.status] += 1; });
+    const hot = records.filter(r => r.temp === 'hot').length;
+    const warm = records.filter(r => r.temp === 'warm').length;
+    const cold = records.filter(r => r.temp === 'cold').length;
+    const archivedT = records.filter(r => r.temp === 'archived').length;
+    const dormantT = records.filter(r => r.temp === 'dormant').length;
+    const cooling = c.hibernating + c.dormant + c.stale;
+    const lockedNotDormant = records.filter(r => r.locked && r.status !== 'dormant').length;
+    const pending = c.dormant + c.stale + lockedNotDormant;
+    return { ...c, hot, warm, cold, archivedT, dormantT, cooling, lockedNotDormant, pending };
+  }
+
+  function updateStats() {
+    const c = counts();
+    $('#headerTotal').textContent = fmt(records.length);
+    $('#stageTotal').textContent = fmt(records.length);
+    $('#gActive').innerHTML = fmt(c.active) + '<span class="unit">条</span>';
+    $('#gCooling').innerHTML = fmt(c.cooling) + '<span class="unit">条</span>';
+    $('#gArchived').innerHTML = fmt(c.archived) + '<span class="unit">条</span>';
+    $('#gPending').innerHTML = fmt(c.pending) + '<span class="unit">条</span>';
+    $('#gActiveDesc').textContent = '热 ' + fmt(c.hot) + ' · 温 ' + fmt(c.warm);
+    $('#gCoolingDesc').textContent = '冷 ' + fmt(c.cold) + ' · 休眠 ' + fmt(c.dormant);
+    $('#gArchivedDesc').textContent = '归档 ' + fmt(c.archived) + ' · 弃用 ' + fmt(c.deprecated);
+    $('#gPendingDesc').textContent = '休眠 ' + fmt(c.dormant) + ' · 锁定 ' + fmt(c.lockedNotDormant);
+    $('#gActivePct').textContent = pct(c.active);
+    $('#gCoolingPct').textContent = pct(c.cooling);
+    $('#gArchivedPct').textContent = pct(c.archived);
+    $('#gPendingPct').textContent = pct(c.pending);
+    $('#sActive').textContent = fmt(c.active); $('#pActive').textContent = pct(c.active);
+    $('#sCooling').textContent = fmt(c.cooling); $('#pCooling').textContent = pct(c.cooling);
+    $('#sArchived').textContent = fmt(c.archived); $('#pArchived').textContent = pct(c.archived);
+    $('#sDeprecated').textContent = fmt(c.deprecated); $('#pDeprecated').textContent = pct(c.deprecated);
+    $('#barActive').style.width = pct(c.active);
+    $('#barCooling').style.width = pct(c.cooling);
+    $('#barArchived').style.width = pct(c.archived);
+    $('#barDeprecated').style.width = pct(c.deprecated);
+    $('#pendingCount').textContent = fmt(c.pending);
+    renderPending();
+    renderTempDist();
+    updateFilterCounts();
+  }
+
+  function renderPending() {
+    const el = $('#pendingList');
+    if (!el) return;
+    const dormant = records.filter(r => r.status === 'dormant' || r.status === 'stale');
+    const locked = records.filter(r => r.locked && r.status !== 'dormant');
+    const rows = [dormant[0], locked[0], dormant[1], locked[1]].filter(Boolean);
+    if (!rows.length) {
+      el.innerHTML = '<div class="empty" style="padding:12px 0">没有待处理记忆</div>';
+      return;
+    }
+    el.innerHTML = rows.map(r => {
+      const lock = r.locked;
+      const meta = lock ? '已锁定 · ' + r.age + ' 天' : STATUS_LABEL[r.status] + ' · ' + r.age + ' 天';
+      return '<div class="pending-row"><span class="pi ' + (lock ? 'lock' : '') + '">' + (lock ? '锁' : '◌') + '</span><div style="min-width:0"><div class="pid">' + esc(r.id) + '</div><div class="pmeta">' + meta + '</div></div><button class="link" data-open="' + esc(r.id) + '">查看</button></div>';
+    }).join('');
+  }
+
+  function renderTempDist() {
+    const c = counts();
+    const total = records.length;
+    const set = (id, n, p, bar) => {
+      const e = $('#' + id); if (e) e.textContent = fmt(n);
+      const pe = $('#' + p); if (pe) pe.textContent = (n / total * 100).toFixed(1) + '%';
+      const be = $('#' + bar); if (be) be.style.width = (n / total * 100).toFixed(1) + '%';
+    };
+    set('tHot', c.hot, 'tpHot', 'tbHot');
+    set('tWarm', c.warm, 'tpWarm', 'tbWarm');
+    set('tCold', c.cold, 'tpCold', 'tbCold');
+    set('tArchived', c.archivedT, 'tpArchived', 'tbArchived');
+    set('tDormant', c.dormantT, 'tpDormant', 'tbDormant');
+    $('#tempTotal').textContent = fmt(total);
+    $('#tStackHot').style.width = (c.hot / total * 100).toFixed(1) + '%';
+    $('#tStackWarm').style.width = (c.warm / total * 100).toFixed(1) + '%';
+    $('#tStackCold').style.width = (c.cold / total * 100).toFixed(1) + '%';
+    $('#tStackArchived').style.width = (c.archivedT / total * 100).toFixed(1) + '%';
+    $('#tStackDormant').style.width = (c.dormantT / total * 100).toFixed(1) + '%';
+  }
+
+  function updateFilterCounts() {
+    const c = counts();
+    $('#fAll').textContent = fmt(records.length);
+    $('#fActive').textContent = fmt(c.active);
+    $('#fCooling').textContent = fmt(c.cooling);
+    $('#fArchived').textContent = fmt(c.archived + c.deprecated);
+    $('#fPending').textContent = fmt(c.pending);
+  }
+
+  function filtered() {
+    const q = ($('#searchInput').value || '').trim().toLowerCase();
+    return records.filter(r => {
+      if (filter === 'active' && r.status !== 'active') return false;
+      if (filter === 'cooling' && !['hibernating','dormant','stale'].includes(r.status)) return false;
+      if (filter === 'archived' && !['archived','deprecated'].includes(r.status)) return false;
+      if (filter === 'pending' && !(r.locked || ['dormant','stale'].includes(r.status))) return false;
+      if (q && !(r.id.toLowerCase().includes(q) || r.content.toLowerCase().includes(q))) return false;
+      return true;
+    });
+  }
+
+  function pageItems() {
+    const list = filtered();
+    const totalPages = Math.max(1, Math.ceil(list.length / pageSize));
+    if (page > totalPages) page = totalPages;
+    return { list, totalPages, rows: list.slice((page - 1) * pageSize, page * pageSize) };
+  }
+
+  function renderTable() {
+    const { list, totalPages, rows } = pageItems();
+    const body = $('#memBody');
+    body.innerHTML = rows.length ? rows.map(r => {
+      const isChecked = checked.has(r.id);
+      return '<tr data-id="' + esc(r.id) + '" class="' + (r.id === selectedId ? 'selected' : '') + '">' +
+        '<td class="chk"><input type="checkbox" data-check="' + esc(r.id) + '" ' + (isChecked ? 'checked' : '') + ' aria-label="选择 ' + esc(r.id) + '" /></td>' +
+        '<td><div class="mem-cell"><div class="mid"><span>' + esc(r.id) + '</span>' + (r.locked ? '<span class="locktag">锁</span>' : '') + '</div><div class="snippet">' + esc(r.content) + '</div></div></td>' +
+        '<td><span class="badge st ' + r.status + '">' + STATUS_LABEL[r.status] + '</span></td>' +
+        '<td><span class="temp ' + r.temp + '">' + TEMP_LABEL[r.temp] + '</span></td>' +
+        '<td><span class="imp">' + r.imp.toFixed(2) + '<span class="lvl">' + impLevel(r.imp) + '</span></span></td>' +
+        '<td><span class="access">' + r.access + ' / ' + r.reinf + '</span></td>' +
+        '<td><span class="age">' + r.age + ' 天</span></td>' +
+        '</tr>';
+    }).join('') : '<tr class="empty-row"><td colspan="7">没有匹配的记忆</td></tr>';
+
+    $('#tableCount').textContent = rows.length + ' / ' + fmt(list.length);
+    $('#pageNow').textContent = page;
+    $('#pageTotal').textContent = totalPages;
+    $('#prevPage').disabled = page <= 1;
+    $('#nextPage').disabled = page >= totalPages;
+    const from = list.length ? (page - 1) * pageSize + 1 : 0;
+    const to = Math.min(page * pageSize, list.length);
+    $('#pageSummary').textContent = from + '–' + to + ' / ' + fmt(list.length);
+    $('#checkAll').checked = rows.length > 0 && rows.every(r => checked.has(r.id));
+    $('#checkAll').indeterminate = rows.some(r => checked.has(r.id)) && !$('#checkAll').checked;
+    updateBatch();
+    renderDecayPreview();
+  }
+
+  function updateBatch() {
+    $('#selCount').textContent = checked.size;
+    $('#batchRun').disabled = checked.size === 0;
+  }
+
+  function renderDecayPreview() {
+    const body = $('#decayBody');
+    if (!body) return;
+    const { list, rows } = pageItems();
+    body.innerHTML = rows.length ? rows.map(r => {
+      const f = freshness(r);
+      return '<tr><td class="mono">' + esc(r.id) + '</td><td><span class="temp ' + r.temp + '">' + TEMP_LABEL[r.temp] + '</span></td>' +
+        '<td><span class="badge st ' + r.status + '">' + STATUS_LABEL[r.status] + '</span></td>' +
+        '<td class="mono">' + r.age + ' 天</td><td class="mono">' + r.half + ' 天</td>' +
+        '<td><div class="fresh-cell"><span class="fb"><i style="width:' + (f * 100).toFixed(1) + '%"></i></span><span class="fv">' + f.toFixed(2) + '</span></div></td></tr>';
+    }).join('') : '<tr class="empty-row"><td colspan="6">没有匹配的记忆</td></tr>';
+    $('#previewCount').textContent = rows.length + ' / ' + fmt(list.length);
+  }
+
+  function renderDetail() {
+    const r = current();
+    if (!r) return;
+    $('#dId').textContent = r.id;
+    const st = $('#dStatus');
+    st.className = 'badge st ' + r.status;
+    st.textContent = STATUS_LABEL[r.status];
+    $('#dContent').textContent = r.content;
+    const tm = $('#dTemp');
+    tm.className = 'temp ' + r.temp;
+    tm.textContent = TEMP_LABEL[r.temp];
+    $('#dAge').textContent = r.age + ' 天';
+    $('#dHalf').textContent = r.half + ' 天';
+    $('#dImp').textContent = r.imp.toFixed(2) + ' · ' + impLevel(r.imp);
+    $('#dAccess').textContent = r.access;
+    $('#dReinf').textContent = r.reinf;
+    $('#lockedHint').classList.toggle('show', r.locked);
+    $('#params').classList.toggle('locked', r.locked);
+    $('#stateRail').innerHTML = ORDER.map(s => {
+      if (s === r.status) return '<span class="state-chip current">' + STATUS_LABEL[s] + '</span>';
+      const legal = !r.locked && FLOW[r.status].includes(s);
+      return '<button class="state-chip ' + (legal ? 'legal' : '') + '" data-target="' + s + '" ' + (legal ? '' : 'disabled') + ' title="' + (legal ? '迁移到 ' + STATUS_LABEL[s] : '当前不可迁移') + '">' + STATUS_LABEL[s] + '</button>';
+    }).join('');
+    $('#slHalf').value = r.half; $('#vHalf').textContent = r.half; $('#slHalf').disabled = r.locked;
+    $('#slConf').value = r.conf; $('#vConf').textContent = r.conf.toFixed(2); $('#slConf').disabled = r.locked;
+    $('#slImp').value = r.imp; $('#vImp').textContent = r.imp.toFixed(2); $('#slImp').disabled = r.locked;
+    $('#pinSwitch').checked = r.pinned; $('#pinSwitch').disabled = r.locked;
+    $('#lockSwitch').checked = r.locked;
+    updateFresh(r);
+    $('#dReceipt').textContent = lastReq || '—';
+  }
+
+  function updateFresh(r) {
+    const f = freshness(r);
+    $('#freshVal').textContent = f.toFixed(2);
+    $('#freshBar').style.width = (f * 100).toFixed(1) + '%';
+    $('#freshFormula').textContent = '0.5^(' + r.age + '/' + r.half + ')' + (f <= 0.0501 ? ' · 下限 0.05' : '');
+  }
+
+  function selectRecord(id, nextFilter) {
+    if (nextFilter) setFilter(nextFilter, false);
+    const list = filtered();
+    const idx = list.findIndex(r => r.id === id);
+    if (idx >= 0) page = Math.floor(idx / pageSize) + 1;
+    selectedId = id;
+    renderTable();
+    renderDetail();
+  }
+
+  function setFilter(name, doRender = true) {
+    filter = name;
+    page = 1;
+    checked.clear();
+    $$('.fchip').forEach(b => b.classList.toggle('active', b.dataset.filter === name));
+    if (!doRender) return;
+    const list = filtered();
+    if (!list.some(r => r.id === selectedId) && list.length) selectedId = list[0].id;
+    renderTable();
+    renderDetail();
+  }
+
+  function activateTab(name) {
+    $$('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+    $$('.panel').forEach(p => p.classList.toggle('show', p.id === 'panel-' + name));
+    const stage = document.querySelector('.stage');
+    if (stage) stage.scrollTop = 0;
+    if (name === 'memory') renderTable();
+    if (name === 'decay') renderDecayPreview();
+  }
+
+  // 页签
+  $$('.tab').forEach(t => t.addEventListener('click', () => activateTab(t.dataset.tab)));
+
+  // 概览跳转
+  $$('[data-jump]').forEach(el => el.addEventListener('click', () => {
+    const tab = el.dataset.jump;
+    if (el.dataset.filter) setFilter(el.dataset.filter, false);
+    activateTab(tab);
+    if (tab === 'memory' && el.dataset.filter) {
+      const list = filtered();
+      if (list.length && !list.some(r => r.id === selectedId)) selectedId = list[0].id;
+      renderTable();
+      renderDetail();
+    }
+  }));
+
+  // 待处理跳转
+  $('#pendingList').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-open]');
+    if (!b) return;
+    activateTab('memory');
+    setFilter('pending', false);
+    selectRecord(b.dataset.open, 'pending');
+  });
+
+  // 过滤器
+  $$('.fchip').forEach(b => b.addEventListener('click', () => setFilter(b.dataset.filter)));
+  $('#searchInput').addEventListener('input', () => { page = 1; checked.clear(); const list = filtered(); if (list.length && !list.some(r => r.id === selectedId)) selectedId = list[0].id; renderTable(); renderDetail(); });
+  $('#pageSize').addEventListener('change', (e) => { pageSize = Number(e.target.value); page = 1; checked.clear(); renderTable(); renderDetail(); });
+
+  // 分页
+  $('#prevPage').addEventListener('click', () => { if (page > 1) { page -= 1; checked.clear(); renderTable(); } });
+  $('#nextPage').addEventListener('click', () => { const { totalPages } = pageItems(); if (page < totalPages) { page += 1; checked.clear(); renderTable(); } });
+
+  // 表格选择 / 行点击
+  $('#memBody').addEventListener('click', (e) => {
+    if (e.target.matches('input[type=checkbox]')) return;
+    const tr = e.target.closest('tr[data-id]');
+    if (!tr) return;
+    selectedId = tr.dataset.id;
+    renderTable();
+    renderDetail();
+  });
+  $('#memBody').addEventListener('change', (e) => {
+    const cb = e.target.closest('input[data-check]');
+    if (!cb) return;
+    if (cb.checked) checked.add(cb.dataset.check); else checked.delete(cb.dataset.check);
+    updateBatch();
+    const { rows } = pageItems();
+    $('#checkAll').checked = rows.length > 0 && rows.every(r => checked.has(r.id));
+    $('#checkAll').indeterminate = rows.some(r => checked.has(r.id)) && !$('#checkAll').checked;
+  });
+  $('#checkAll').addEventListener('change', (e) => {
+    const { rows } = pageItems();
+    if (e.target.checked) rows.forEach(r => checked.add(r.id)); else rows.forEach(r => checked.delete(r.id));
+    renderTable();
+  });
+  $('#clearSel').addEventListener('click', () => { checked.clear(); renderTable(); });
+  $('#batchRun').addEventListener('click', () => {
+    if (!checked.size) return;
+    const target = $('#batchTarget').value;
+    lastReq = newReq(); updateReq();
+    toast('已提交 ' + checked.size + ' 条 → ' + STATUS_LABEL[target] + ' · 非法/锁定自动跳过');
+    checked.clear();
+    renderTable();
+  });
+
+  // 状态迁移
+  $('#stateRail').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-target]');
+    if (!btn || btn.disabled) return;
+    const r = current();
+    if (!r) return;
+    if (r.locked) { toast('已锁定，先解锁'); return; }
+    const target = btn.dataset.target;
+    if (!FLOW[r.status].includes(target)) return;
+    r.status = target;
+    r.temp = STATUS_TO_TEMP[target];
+    lastReq = newReq(); updateReq();
+    updateStats();
+    renderTable();
+    renderDetail();
+    toast('已迁移 ' + r.id + ' → ' + STATUS_LABEL[target]);
+  });
+
+  // 调参
+  function onSlider() {
+    const r = current(); if (!r || r.locked) return;
+    r.half = Number($('#slHalf').value);
+    r.conf = Number($('#slConf').value);
+    r.imp = Number($('#slImp').value);
+    $('#vHalf').textContent = r.half;
+    $('#vConf').textContent = r.conf.toFixed(2);
+    $('#vImp').textContent = r.imp.toFixed(2);
+    updateFresh(r);
+  }
+  $('#slHalf').addEventListener('input', onSlider);
+  $('#slConf').addEventListener('input', onSlider);
+  $('#slImp').addEventListener('input', onSlider);
+
+  // 置顶 / 锁定
+  $('#pinSwitch').addEventListener('change', (e) => {
+    const r = current(); if (!r || r.locked) return;
+    r.pinned = e.target.checked;
+    toast(r.pinned ? '已置顶 ' + r.id : '已取消置顶 ' + r.id);
+  });
+  $('#lockSwitch').addEventListener('change', (e) => {
+    const r = current(); if (!r) return;
+    r.locked = e.target.checked;
+    renderTable();
+    renderDetail();
+    toast(r.locked ? '已锁定 ' + r.id + ' · 仅可解锁' : '已解锁 ' + r.id);
+  });
+
+  // 执行器候选
+  $('#candBody').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-act]');
+    if (!btn || btn.disabled) return;
+    const tr = btn.closest('tr');
+    const act = btn.dataset.act;
+    if (act === 'approve') {
+      if (tr.dataset.blocked === '1') return;
+      tr.dataset.approved = '1';
+      const cell = tr.querySelector('[data-cell="approval"]');
+      if (cell) cell.innerHTML = '<div class="approval-cell"><span class="badge ok">已审批</span><span class="mini">已签名</span></div>';
+      const ex = tr.querySelector('[data-act="apply"]');
+      if (ex) ex.disabled = false;
+      $('#gApproved').textContent = String(Number($('#gApproved').textContent) + 1);
+      toast('已审批 · 签名已写入');
+    }
+    if (act === 'apply') {
+      if (tr.dataset.approved !== '1') return;
+      tr.dataset.applied = '1';
+      const cell = tr.querySelector('[data-cell="apply"]');
+      if (cell) cell.innerHTML = '<span class="badge ok">已生效</span>';
+      $('#gApplied').textContent = String(Number($('#gApplied').textContent) + 1);
+      lastReq = newReq(); updateReq();
+      toast('执行结果：已生效 · ' + lastReq);
+    }
+  });
+
+  // 刷新 / 重新读取
+  $('#reloadBtn').addEventListener('click', () => toast('已重新读取真实账本'));
+  $('#refreshPlan').addEventListener('click', () => toast('已重新演算候选 · 零写入'));
+  $('#refreshOutbox').addEventListener('click', () => toast('已刷新执行队列'));
+  $('#toast').addEventListener('click', () => $('#toast').classList.remove('show'));
+
+  // 初始化
+  updateStats();
+  updateReq();
+  renderTable();
+  renderDetail();
+})();
+</script>
+</body>
+</html>

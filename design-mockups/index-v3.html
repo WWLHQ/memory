@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>超忆 · 界面效果图 v3 · 全部页面</title>
+<style>
+:root{--bg:#E7EBF1;--surface:#fff;--surface2:#F4F6FA;--ink:#16202E;--tx2:#46536A;--muted:#7B8797;--line:#DCE3EC;--brand:#2B5CE2;--brand-soft:rgba(43,92,226,.09);--gold:#B97A24;--mono:ui-monospace,Consolas,monospace;--sans:"PingFang SC","Microsoft YaHei","Segoe UI",system-ui,sans-serif}
+html[data-theme="dark"]{--bg:#0E1218;--surface:#171C24;--surface2:#1D232D;--ink:#E7ECF4;--tx2:#AFBACB;--muted:#7C8899;--line:#2B333F;--brand:#5B86FF;--brand-soft:rgba(91,134,255,.14);--gold:#E0A544}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:12px/1.5 var(--sans)}
+.hd{background:var(--surface);border-bottom:1px solid var(--line);padding:11px 16px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:10}
+.hd .lg{display:flex;align-items:center;gap:8px;font-weight:500;font-size:14px}
+.hd .lg svg{width:22px;height:22px}
+.hd .sub{color:var(--muted);font-size:11px}
+.theme{margin-left:auto;display:flex;border:1px solid var(--line);border-radius:5px;overflow:hidden}
+.theme button{border:0;border-right:1px solid var(--line);background:var(--surface);color:var(--muted);font:11px var(--sans);padding:5px 12px;cursor:pointer}
+.theme button:last-child{border-right:0}.theme button.on{background:var(--brand);color:#fff}
+.layout{display:flex;min-height:calc(100vh - 48px)}
+.side{width:220px;flex:none;background:var(--surface);border-right:1px solid var(--line);padding:12px 10px}
+.side .grp{font-size:10px;letter-spacing:.1em;color:var(--muted);padding:12px 8px 5px;border-bottom:1px solid var(--line);margin-bottom:5px}
+.side a{display:flex;align-items:center;gap:8px;padding:6px 9px;border-radius:5px;color:var(--tx2);text-decoration:none;font-size:11.5px;cursor:pointer}
+.side a:hover{background:var(--surface2)}
+.side a.on{background:var(--brand-soft);color:var(--brand);font-weight:500}
+.side a .n{font:9.5px var(--mono);color:var(--muted);margin-left:auto}
+.stage{flex:1;min-width:0;padding:14px;background:var(--bg)}
+.stage-h{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.stage-h b{font-size:13px;font-weight:500}
+.stage-h .hint{color:var(--muted);font-size:11px}
+.stage-h .open{margin-left:auto;font-size:11px;color:var(--brand);text-decoration:none;border:1px solid var(--line);border-radius:5px;padding:4px 10px;background:var(--surface)}
+.frame-wrap{background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+iframe{width:100%;height:calc(100vh - 130px);border:0;display:block;background:var(--surface)}
+@media(max-width:760px){.side{display:none}}
+</style></head><body>
+<svg style="position:absolute;width:0;height:0;overflow:hidden"><symbol id="s1" viewBox="0 0 20 20"><rect x="1.6" y="8.6" width="9" height="9" rx="1.9" fill="none" stroke="var(--brand)" stroke-width="1.5" opacity=".30"/><rect x="5" y="5" width="9" height="9" rx="1.9" fill="none" stroke="var(--brand)" stroke-width="1.6" opacity=".62"/><rect x="8.4" y="1.6" width="9" height="9" rx="1.9" fill="none" stroke="var(--brand)" stroke-width="1.7"/><circle cx="15.8" cy="3.8" r="2.05" fill="var(--gold)"/></symbol></svg>
+<div class="hd"><div class="lg"><svg viewBox="0 0 20 20"><use href="#s1"/></svg>超忆 · 界面效果图 v3</div><span class="sub">靛蓝 + 琥珀 · 21 个独立页面 · 浅/深/随系统</span>
+ <div class="theme"><button data-set="light">浅色</button><button data-set="dark">深色</button><button data-set="system">随系统</button></div></div>
+<div class="layout">
+ <nav class="side" id="side">
+  <div class="grp">工作台</div>
+  <a data-p="home">首页</a><a data-p="write">写入</a><a data-p="retrieval">检索</a>
+  <div class="grp">记忆管理</div>
+  <a data-p="memory">记忆库</a><a data-p="memory-layered">层级管理</a><a data-p="lifecycle">生命周期</a><a data-p="dispute">冲突裁决</a>
+  <div class="grp">治理</div>
+  <a data-p="growth">净化生长</a><a data-p="audit">审计日志</a><a data-p="logs">日志记录</a><a data-p="monitor">监控</a>
+  <div class="grp">连接</div>
+  <a data-p="agentonboard">Agent 接入</a><a data-p="webonboard">网页端接入</a><a data-p="models">大模型配置</a><a data-p="sync">同步中枢</a>
+  <div class="grp">系统</div>
+  <a data-p="params">全局参数</a><a data-p="security">账号与安全</a><a data-p="feedback">用户反馈</a><a data-p="assistant">记忆助手</a>
+  <div class="grp">入口</div>
+  <a data-p="login">登录</a><a data-p="setup">首启向导</a>
+ </nav>
+ <div class="stage">
+  <div class="stage-h"><b id="cur">首页</b><span class="hint">演示数据 · 不接后端 · 点击左侧切换页面</span><a class="open" id="open" href="pages/home.html" target="_blank">在新窗口打开 ↗</a></div>
+  <div class="frame-wrap"><iframe id="fr" src="pages/home.html" title="页面效果图"></iframe></div>
+ </div>
+</div>
+<script>
+(function(){
+ var names={home:'首页',write:'写入',retrieval:'检索',memory:'记忆库','memory-layered':'层级管理',lifecycle:'生命周期',dispute:'冲突裁决',growth:'净化生长',audit:'审计日志',logs:'日志记录',monitor:'监控',agentonboard:'Agent 接入',webonboard:'网页端接入',models:'大模型配置',sync:'同步中枢',params:'全局参数',security:'账号与安全',feedback:'用户反馈',assistant:'记忆助手',login:'登录',setup:'首启向导'};
+ var KEY='cy-theme-v3',fr=document.getElementById('fr');
+ var saved='light';try{saved=localStorage.getItem(KEY)||'light'}catch(e){}
+ document.documentElement.setAttribute('data-theme',saved);
+ function mark(){var c=document.documentElement.getAttribute('data-theme')||'light';document.querySelectorAll('.theme button').forEach(function(b){b.classList.toggle('on',b.getAttribute('data-set')===c)})}
+ mark();
+ function syncFrame(v){try{var d=fr.contentDocument;d.documentElement.setAttribute('data-theme',v);d.querySelectorAll('.theme button').forEach(function(b){b.classList.toggle('on',b.getAttribute('data-set')===v)})}catch(e){}}
+ document.querySelectorAll('.theme button').forEach(function(b){b.addEventListener('click',function(){var v=b.getAttribute('data-set');document.documentElement.setAttribute('data-theme',v);try{localStorage.setItem(KEY,v)}catch(e){}mark();syncFrame(v)})});
+ window.addEventListener('storage',function(e){if(e.key===KEY&&e.newValue){document.documentElement.setAttribute('data-theme',e.newValue);mark();syncFrame(e.newValue)}});
+ fr.addEventListener('load',function(){var t=document.documentElement.getAttribute('data-theme');if(t)syncFrame(t)});
+ function select(p){document.querySelectorAll('.side a').forEach(function(a){a.classList.toggle('on',a.getAttribute('data-p')===p)});document.getElementById('cur').textContent=names[p]||p;var u='pages/'+p+'.html';fr.src=u;document.getElementById('open').href=u}
+ document.querySelectorAll('.side a').forEach(function(a){a.addEventListener('click',function(){select(a.getAttribute('data-p'))})});
+ select('home');
+})();
+</script></body></html>

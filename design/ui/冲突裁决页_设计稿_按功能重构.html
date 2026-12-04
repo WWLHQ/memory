@@ -1,0 +1,812 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>冲突裁决 · 按功能重构设计稿</title>
+<style>
+:root{
+  --bg:#f7f9fb;--panel:#fff;--panel2:#edf1f5;--line:#dce3ea;--txt:#0e1926;--muted:#4d5e72;--dim:#5f7085;
+  --accent:#0e7490;--accent-soft:rgba(14,116,144,.09);--accent-line:rgba(14,116,144,.32);
+  --ok:#15803d;--ok-soft:rgba(21,128,61,.09);--warn:#b45309;--warn-soft:rgba(180,83,9,.10);
+  --err:#b42318;--err-soft:rgba(180,35,24,.09);--violet:#6b5b95;--violet-soft:rgba(107,91,149,.10);
+  --mono:ui-monospace,"Cascadia Mono","JetBrains Mono",Consolas,monospace;
+  --sans:"Segoe UI Variable Text","Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;overflow:hidden}
+body{margin:0;background:var(--bg);color:var(--txt);font:12.5px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent-line);outline-offset:1px}
+.app{height:100%;display:flex;flex-direction:column;background:var(--bg)}
+
+/* ── 壳层：与首页、记忆库重设计稿一致 ─────────────────────── */
+.titlebar{height:36px;flex:none;display:flex;align-items:center;gap:9px;padding:0 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+.logo{width:21px;height:21px;border-radius:5px;background:var(--accent);color:#fff;display:grid;place-items:center;font:700 10px/1 var(--mono);letter-spacing:-.04em}
+.appname{font-size:12.5px;font-weight:650;letter-spacing:-.01em}
+.stratum{font-size:10px;color:var(--dim);border:1px solid var(--line);border-radius:9px;padding:0 6px;line-height:16px}
+.cmd-entry{margin-left:26px;width:250px;height:23px;display:flex;align-items:center;gap:6px;padding:0 8px;border:1px solid var(--line);border-radius:5px;background:var(--panel2);color:var(--dim);font-size:11px}
+.cmd-entry kbd{margin-left:auto;font:10px var(--mono);border:1px solid var(--line);border-radius:3px;padding:0 4px;background:var(--panel);color:var(--muted)}
+.tb-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.theme-pick{display:flex;border:1px solid var(--line);border-radius:5px;overflow:hidden}
+.theme-pick span{width:25px;height:21px;display:grid;place-items:center;font-size:10px;color:var(--muted)}
+.theme-pick span.on{background:var(--accent-soft);color:var(--accent)}
+.avatar{width:22px;height:22px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;font:700 10px var(--sans)}
+.role{font-size:11px;color:var(--muted)}
+.cmdbar{height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px;background:var(--panel2);border-bottom:1px solid var(--line)}
+.cb-icon{width:20px;height:20px;display:grid;place-items:center;border-radius:4px;color:var(--muted);font-size:12px}
+.crumb{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}
+.crumb b{color:var(--txt);font-weight:600}
+.cb-right{margin-left:auto;display:flex;align-items:center;gap:6px}
+.cb-btn{height:22px;padding:0 8px;border:1px solid transparent;border-radius:4px;background:transparent;color:var(--muted);font-size:11px}
+.cb-btn:hover{background:#e2e8f0;color:var(--txt)}
+.cb-btn kbd{font:9.5px var(--mono);color:var(--dim);margin-left:4px}
+.body{flex:1;display:flex;min-height:0}
+.nav{width:206px;flex:none;background:var(--panel2);border-right:1px solid var(--line);padding:10px 8px 12px;overflow:hidden}
+.nav-head{height:30px;display:flex;align-items:center;gap:6px;padding:0 7px 8px;color:var(--txt);font-size:11px;font-weight:600}
+.nav-head .dot{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.nav-head .tools{margin-left:auto;color:var(--dim);font-size:12px}
+.grp{margin:9px 8px 4px;color:var(--dim);font-size:9.5px;letter-spacing:.08em;font-weight:600}
+.item{height:25px;display:flex;align-items:center;gap:7px;padding:0 8px;border-left:2px solid transparent;border-radius:0 4px 4px 0;color:var(--muted);font-size:11.5px;white-space:nowrap}
+.item .ic{width:15px;text-align:center;font-size:12px;flex:none}
+.item:hover{background:#e2e8f0;color:var(--txt)}
+.item.active{background:var(--panel);border-left-color:var(--accent);color:var(--txt);font-weight:600}
+.item .count{margin-left:auto;font:9.5px var(--mono);color:var(--dim)}
+.item .count.bad{color:var(--err)}
+.stage{flex:1;min-width:0;overflow:auto;background:var(--bg)}
+
+/* ── 首页版式：1180 居中 / 18 内边距 / 8 圆角 ─────────────── */
+.page{max-width:1180px;margin:0 auto;padding:18px 18px 28px}
+.page-head{display:flex;align-items:flex-start;gap:18px;padding:2px 0 12px;flex-wrap:wrap}
+.page-head h1{margin:0;font-size:19px;line-height:1.35;font-weight:700;letter-spacing:-.01em}
+.page-sub{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:5px;color:var(--muted);font-size:11px;min-height:18px}
+.page-sub .sep{width:1px;height:10px;background:#cbd5e1;margin:0 2px}
+.page-sub b{color:var(--txt);font-weight:600}
+.page-sub .live{width:5px;height:5px;border-radius:50%;background:var(--ok);flex:none}
+.page-sub .live.wait{background:var(--warn)}
+.page-sub .live.bad{background:var(--err)}
+.ph-actions{margin-left:auto;display:flex;align-items:center;gap:7px;padding-top:2px;flex:none;position:relative}
+.btn{height:30px;padding:0 12px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--txt);font-size:12px;white-space:nowrap;transition:.12s}
+.btn:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.btn.primary:hover:not(:disabled){background:#0b637b;border-color:#0b637b;color:#fff}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
+.btn.ghost:hover:not(:disabled){background:var(--panel2);color:var(--txt)}
+.btn.sm{height:27px;padding:0 10px;font-size:11.5px;border-radius:6px}
+.btn:disabled{opacity:.46;cursor:not-allowed}
+.iconbtn{width:28px;height:28px;display:grid;place-items:center;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--dim);font-size:15px;line-height:1}
+.iconbtn:hover{background:var(--panel2);color:var(--txt)}
+.badge{display:inline-flex;align-items:center;gap:4px;height:18px;padding:0 6px;border-radius:4px;font-size:10px;white-space:nowrap;background:var(--panel2);border:1px solid var(--line);color:var(--muted)}
+.badge.ok{background:var(--ok-soft);border-color:rgba(21,128,61,.2);color:var(--ok)}
+.badge.warn{background:var(--warn-soft);border-color:rgba(180,83,9,.2);color:var(--warn)}
+.badge.bad{background:var(--err-soft);border-color:rgba(180,35,24,.2);color:var(--err)}
+.badge.info{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent)}
+.badge.plain{background:transparent;border-color:transparent;color:var(--dim);padding:0}
+.badge .dot{width:5px;height:5px;border-radius:50%;background:currentColor}
+.mini{font-size:10px;color:var(--dim)}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+
+/* ── 横排页签：38 高 / 2px 下划线 ─────────────────────────── */
+.tabs{display:flex;align-items:stretch;gap:2px;border-bottom:1px solid var(--line);margin-bottom:14px;overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{position:relative;height:38px;padding:0 13px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:transparent;color:var(--muted);font-size:12.5px;white-space:nowrap}
+.tab:hover{color:var(--txt)}
+.tab.active{color:var(--txt);border-bottom-color:var(--accent);font-weight:600}
+.tab .num{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;margin-left:5px;padding:0 5px;font:10px/1 var(--mono);color:var(--dim);background:var(--panel2);border-radius:8px;vertical-align:1px}
+.tab.active .num{color:var(--accent);background:var(--accent-soft)}
+.tab:disabled{opacity:.45;cursor:not-allowed}
+
+/* ── 工具栏 / 分段 ──────────────────────────────────────── */
+.seg{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--panel)}
+.seg button{height:27px;padding:0 9px;border:0;border-right:1px solid var(--line);background:transparent;color:var(--muted);font-size:10.5px;white-space:nowrap}
+.seg button:last-child{border-right:0}
+.seg button:hover{background:var(--panel2);color:var(--txt)}
+.seg button.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.seg button b{font:9.5px var(--mono);font-weight:500;margin-left:3px;color:var(--dim)}
+.seg button.on b{color:var(--accent)}
+.seg button:disabled{opacity:.45;cursor:not-allowed}
+.toolbar{display:flex;align-items:center;gap:9px;margin-bottom:10px;flex-wrap:wrap}
+.toolbar .right{margin-left:auto;display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+
+/* ── 待裁决：左侧队列 + 右侧详情 ─────────────────────────── */
+.case-shell{display:grid;grid-template-columns:304px minmax(0,1fr);height:auto;max-height:calc(100vh - 248px);min-height:0;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.case-shell.is-error{grid-template-columns:1fr}
+.case-shell.is-error .side{display:none}
+.side{min-width:0;display:flex;flex-direction:column;border-right:1px solid var(--line);background:#fbfcfd;max-height:calc(100vh - 248px)}
+.side-hd{height:38px;flex:none;display:flex;align-items:center;gap:6px;padding:0 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+.side-hd b{font-size:11.5px;font-weight:650}
+.side-hd .n{margin-left:auto;font:10px var(--mono);color:var(--dim)}
+.side-scroll{flex:1;min-height:0;overflow:auto;padding:5px}
+.cq-list{list-style:none;margin:0;padding:0}
+.cq-li{position:relative;margin:0 0 3px;border:1px solid transparent;border-radius:6px;overflow:hidden}
+.cq-li:hover{background:#f1f5f9}
+.cq-li.selected{background:var(--accent-soft);border-color:var(--accent-line)}
+.cq-li.overdue:not(.selected){border-left:2px solid rgba(180,35,24,.55)}
+.cq{width:100%;border:0;background:transparent;text-align:left;padding:8px 9px 7px;display:block;min-width:0}
+.cq-top{display:flex;align-items:center;gap:6px;min-width:0}
+.cq-type{font-size:9.5px;line-height:16px;padding:0 5px;border-radius:3px;background:var(--panel2);border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.cq-type.direct{color:var(--err);background:var(--err-soft);border-color:rgba(180,35,24,.18)}
+.cq-type.partial{color:var(--warn);background:var(--warn-soft);border-color:rgba(180,83,9,.18)}
+.cq-type.context{color:var(--violet);background:var(--violet-soft);border-color:rgba(107,91,149,.18)}
+.cq-age{margin-left:auto;flex:none;font:9.5px var(--mono);color:var(--dim);white-space:nowrap}
+.cq-age.bad{color:var(--err);font-weight:600}
+.cq-content{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:5px;align-items:center;margin-top:4px;min-width:0}
+.cq-val{min-width:0;font-size:11px;line-height:1.45;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cq-val.old{color:var(--muted)}
+.cq-val.new{color:var(--txt)}
+.cq-arrow{color:#a8b4c2;font-size:10px}
+.cq-meta{display:flex;align-items:center;gap:7px;margin-top:3px;min-width:0;color:var(--dim);font-size:9px}
+.cq-meta .id{font-family:var(--mono);white-space:nowrap}
+.cq-meta .conf{margin-left:auto;font-family:var(--mono);white-space:nowrap}
+.side-empty{padding:31px 16px;text-align:center;color:var(--dim)}
+.side-empty .ec{width:30px;height:30px;border:1px dashed #c8d3df;border-radius:50%;display:grid;place-items:center;margin:0 auto 8px;font:600 12px var(--mono)}
+.side-empty b{display:block;font-size:11.5px;color:var(--txt);font-weight:650}
+.side-empty span{display:block;margin-top:4px;font-size:10px;line-height:1.55}
+.side-empty .btn{margin-top:9px}
+
+.detail{min-width:0;overflow:auto;background:var(--panel);max-height:calc(100vh - 248px)}
+.detail-inner{padding:14px 15px 16px;min-width:0}
+.detail-hd{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.detail-hd h2{margin:0;font-size:13px;font-weight:650;line-height:1.4;min-width:0;overflow-wrap:anywhere}
+.detail-hd h2 .id{font:10px var(--mono);color:var(--dim);font-weight:400;margin-left:4px}
+.detail-badges{margin-left:auto;display:flex;align-items:center;gap:5px;flex-wrap:wrap;flex:none}
+.detail-note{margin-top:6px;font-size:10px;color:var(--dim);display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
+.detail-note .sep{width:1px;height:9px;background:#d5dee7}
+.detail-note .mono{font-size:9.5px;overflow-wrap:anywhere}
+.compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:11px;align-items:stretch}
+.cmp{min-width:0;border:1px solid var(--line);border-radius:7px;background:#fbfcfd;overflow:hidden}
+.cmp.old{border-top:2px solid rgba(180,35,24,.55)}
+.cmp.new{border-top:2px solid rgba(21,128,61,.55)}
+.cmp-hd{display:flex;align-items:center;gap:6px;padding:7px 10px 0;min-width:0}
+.cmp-side{font-size:10px;font-weight:650;color:var(--muted)}
+.cmp.old .cmp-side{color:var(--err)}
+.cmp.new .cmp-side{color:var(--ok)}
+.cmp-conf{margin-left:auto;font:9.5px var(--mono);color:var(--dim);white-space:nowrap}
+.cmp-bd{padding:6px 10px 8px;min-height:54px}
+.cmp-text{margin:0;font-size:12px;line-height:1.65;color:var(--txt);overflow-wrap:anywhere}
+.cmp-text del,.cmp-text ins{text-decoration:none;color:inherit;background:transparent}
+.cmp.old .cmp-text{color:#5c3b38}
+.cmp.new .cmp-text{color:#1d4f38}
+.cmp-ft{display:flex;align-items:center;gap:6px;padding:6px 10px;border-top:1px solid #eef2f6;color:var(--dim);font-size:9px;min-width:0}
+.cmp-ft .id{font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cmp-empty{grid-column:1/-1;min-height:94px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border:1px dashed #d7e0e9;border-radius:7px;background:#fbfcfd;color:var(--dim);font-size:10.5px;text-align:center;padding:12px}
+.cmp-empty b{font-size:11.5px;color:var(--muted);font-weight:600}
+.verdict{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.verdict-hd{display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap}
+.verdict-hd b{font-size:12px;font-weight:650}
+.verdict-hd .mini{margin-left:auto}
+.v-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.v-btn{min-width:0;min-height:53px;border:1px solid var(--line);border-radius:7px;background:var(--panel);text-align:left;padding:7px 9px 6px;transition:.12s}
+.v-btn:hover:not(:disabled){border-color:var(--accent);background:var(--accent-soft)}
+.v-btn.primary{border-color:var(--accent-line);background:var(--accent-soft)}
+.v-btn.primary:hover:not(:disabled){border-color:var(--accent)}
+.v-btn.danger:hover:not(:disabled){border-color:rgba(180,35,24,.5);background:var(--err-soft)}
+.v-btn:disabled{opacity:.43;cursor:not-allowed;background:#fbfcfd}
+.v-label{display:block;font-size:11.5px;font-weight:650;line-height:1.35;color:var(--txt)}
+.v-desc{display:block;margin-top:2px;font-size:9.5px;line-height:1.4;color:var(--dim);white-space:normal}
+.verdict-foot{display:flex;align-items:center;gap:5px;margin-top:7px;min-height:14px;font-size:9px;color:var(--dim)}
+.verdict-foot .dot{width:4px;height:4px;border-radius:50%;background:#b9c5d1;flex:none}
+.confirm{margin-top:9px;border:1px solid var(--accent-line);border-left:3px solid var(--accent);border-radius:6px;background:var(--accent-soft);padding:8px 9px;display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.confirm-text{min-width:180px;flex:1;font-size:10.5px;line-height:1.5;color:var(--txt)}
+.confirm-text b{font-weight:650}
+.confirm-actions{display:flex;align-items:center;gap:6px;margin-left:auto}
+.confirm .btn{height:25px;padding:0 9px;font-size:10.5px;border-radius:5px}
+.confirm .btn.primary{background:var(--accent);color:#fff}
+
+/* ── 处理记录 ───────────────────────────────────────────── */
+.hist-card{background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.hist-head,.hist-row{display:grid;grid-template-columns:78px 92px 96px minmax(0,1fr) 152px 13px;gap:9px;align-items:center;padding:0 12px}
+.hist-head{height:34px;border-bottom:1px solid var(--line);background:#fbfcfd;color:var(--dim);font-size:9.5px}
+.hist-body{min-height:190px}
+.hist-item{border-bottom:1px solid #eef2f6}
+.hist-item:last-child{border-bottom:0}
+.hist-row{min-height:48px;border-bottom:0;font-size:10.5px;cursor:pointer}
+.hist-row:last-child{border-bottom:0}
+.hist-item:hover .hist-row{background:#fbfcfd}
+.hist-detail{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px 14px;padding:8px 12px 10px;border-top:1px dashed #e3eaf1;background:#fbfcfd;font-size:9.5px;color:var(--dim)}
+.hist-detail .wide{grid-column:1/-1}
+.hist-detail .k{display:inline-block;width:42px;color:var(--dim)}
+.hist-detail .v{color:var(--txt);font-family:var(--mono);overflow-wrap:anywhere}
+.hist-row:hover{background:#fbfcfd}
+.h-time{font:9.5px var(--mono);color:var(--dim);white-space:nowrap}
+.h-verdict{font-size:10.5px;color:var(--txt);font-weight:600;white-space:nowrap}
+.h-state{white-space:nowrap}
+.h-state .badge{height:17px;font-size:9px}
+.h-note{min-width:0;color:var(--muted);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.h-receipt{font:9px var(--mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.h-arrow{color:#c3cdd8;font-size:12px;text-align:right}
+.hist-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:190px;color:var(--dim);font-size:10.5px;text-align:center;padding:30px 16px}
+.hist-empty b{font-size:11.5px;color:var(--txt);font-weight:650}
+.hist-empty .ec{width:30px;height:30px;border:1px dashed #c8d3df;border-radius:50%;display:grid;place-items:center;margin-bottom:3px;font:600 12px var(--mono)}
+
+/* ── 空态 / 加载 / 错误 ─────────────────────────────────── */
+.state-block{min-height:320px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;padding:40px 20px;background:var(--panel);border:1px solid var(--line);border-radius:8px;text-align:center;color:var(--dim)}
+.state-block .ec{width:34px;height:34px;border:1px dashed #c8d3df;border-radius:50%;display:grid;place-items:center;font:600 13px var(--mono);margin-bottom:3px}
+.state-block b{font-size:12.5px;color:var(--txt);font-weight:650}
+.state-block span{font-size:10.5px;line-height:1.6;max-width:430px}
+.state-block .code{font:9.5px var(--mono);color:var(--err);background:var(--err-soft);border:1px solid rgba(180,35,24,.18);border-radius:4px;padding:2px 6px;max-width:100%;overflow-wrap:anywhere}
+.state-block .btn{margin-top:8px}
+.skeleton{padding:14px 15px}
+.sk{height:12px;border-radius:4px;background:linear-gradient(90deg,#eef2f6 25%,#f7f9fb 37%,#eef2f6 63%);background-size:400% 100%;animation:sk 1.2s ease infinite;margin-bottom:9px}
+.sk.w40{width:40%}.sk.w60{width:60%}.sk.w80{width:80%}.sk.w100{width:100%}.sk.h44{height:44px}.sk.h72{height:72px}
+@keyframes sk{0%{background-position:100% 0}100%{background-position:0 0}}
+
+/* ── 口径浮层 ───────────────────────────────────────────── */
+.pop{position:absolute;right:0;top:38px;width:326px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 14px 38px rgba(8,20,34,.16);padding:6px;z-index:70}
+.pop-hd{display:flex;align-items:center;gap:6px;padding:7px 8px 8px;border-bottom:1px solid var(--line);font-size:11.5px;font-weight:650}
+.pop-hd .close{margin-left:auto}
+.pop-row{display:flex;align-items:flex-start;gap:10px;padding:7px 8px;border-bottom:1px solid #f0f4f8;font-size:10.5px}
+.pop-row:last-child{border-bottom:0}
+.pop-row .k{width:60px;flex:none;color:var(--dim)}
+.pop-row .v{color:var(--txt);min-width:0;overflow-wrap:anywhere;line-height:1.5}
+.pop-note{padding:8px;color:var(--dim);font-size:9.5px;line-height:1.55;border-top:1px solid var(--line)}
+
+/* ── toast ──────────────────────────────────────────────── */
+.toast{position:fixed;right:22px;bottom:20px;max-width:480px;display:flex;align-items:flex-start;gap:8px;background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:7px;box-shadow:0 10px 30px rgba(8,20,34,.16);padding:9px 11px;z-index:120;font-size:11px;line-height:1.5;color:var(--txt)}
+.toast.ok{border-left-color:var(--ok)}
+.toast.warn{border-left-color:var(--warn)}
+.toast.err{border-left-color:var(--err)}
+.toast b{font-weight:650}
+.toast .t-meta{display:block;margin-top:2px;color:var(--dim);font:9px var(--mono);overflow-wrap:anywhere}
+.toast .close{margin-left:4px;border:0;background:transparent;color:var(--dim);font-size:12px;padding:0 2px}
+
+@media(max-width:1100px){
+  .v-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:900px){
+  .case-shell{grid-template-columns:272px minmax(0,1fr)}
+  .cq-content{grid-template-columns:1fr;gap:1px}
+  .cq-arrow{display:none}
+  .cq-val{white-space:normal;overflow:visible;text-overflow:clip}
+  .cq-val.old::before{content:'旧 ';color:var(--dim);font-size:9px}
+  .cq-val.new::before{content:'新 ';color:var(--dim);font-size:9px}
+  .hist-head,.hist-row{grid-template-columns:72px 84px 88px minmax(0,1fr) 118px 12px;gap:7px;padding:0 10px}
+}
+@media(max-width:760px){
+  .page{padding:14px 12px 24px}
+  .page-head{gap:8px;padding-bottom:8px}
+  .page-head h1{font-size:18px}
+  .ph-actions{padding-top:0}
+  .cmd-entry{display:none}
+  .nav{display:none}
+  .case-shell{display:block;height:auto;max-height:none;min-height:0}
+  .side{border-right:0;border-bottom:1px solid var(--line);max-height:none}
+  .side-scroll{max-height:none;overflow:visible;mask-image:none}
+  .detail{overflow:visible;max-height:none}
+  .compare{grid-template-columns:1fr}
+  .detail-hd h2{font-size:12.5px}
+  .detail-badges{margin-left:0}
+  .v-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .hist-head{display:none}
+  .hist-row{grid-template-columns:74px minmax(0,1fr) 13px;grid-template-areas:"time verdict arrow" "state note arrow" "receipt receipt receipt";gap:3px 7px;padding:8px 10px;min-height:0}
+  .hist-detail{grid-template-columns:1fr;gap:4px}
+  .hist-detail .wide{grid-column:auto}
+  .h-time{grid-area:time}.h-verdict{grid-area:verdict}.h-state{grid-area:state}.h-note{grid-area:note;white-space:normal;overflow:visible}.h-receipt{grid-area:receipt;padding-top:2px;white-space:normal;overflow:visible}.h-arrow{grid-area:arrow}
+  .toast{left:12px;right:12px;max-width:none}
+  .pop{width:min(326px,calc(100vw - 36px));right:0}
+}
+@media(max-width:420px){
+  .ph-actions .btn{padding:0 9px}
+  .detail-inner{padding:12px 11px 14px}
+  .confirm-text{min-width:100%}
+  .confirm-actions{margin-left:0;width:100%;justify-content:flex-end}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="titlebar">
+    <div class="logo">SC</div>
+    <div class="appname">SCNet 工作台</div>
+    <span class="stratum">本机</span>
+    <div class="cmd-entry">⌕ 搜索记忆、页面或动作 <kbd>K</kbd></div>
+    <div class="tb-right">
+      <div class="theme-pick"><span>☀</span><span class="on">◐</span><span>☾</span></div>
+      <div class="avatar">管</div>
+      <div class="role">管理员</div>
+    </div>
+  </header>
+
+  <div class="cmdbar">
+    <span class="cb-icon">‹</span><span class="cb-icon">›</span>
+    <div class="crumb">记忆 <span>›</span> <b>冲突裁决</b></div>
+    <div class="cb-right">
+      <button class="cb-btn" type="button" data-act="rules">口径 <kbd>?</kbd></button>
+      <button class="cb-btn" type="button" data-act="refresh">刷新 <kbd>F5</kbd></button>
+    </div>
+  </div>
+
+  <div class="body">
+    <nav class="nav" aria-label="主导航">
+      <div class="nav-head"><span class="dot"></span>工作区<span class="tools">⌄</span></div>
+      <div class="grp">日常</div>
+      <div class="item"><span class="ic">⌂</span>首页</div>
+      <div class="item"><span class="ic">✎</span>写入</div>
+      <div class="item"><span class="ic">⌕</span>检索</div>
+      <div class="item"><span class="ic">◌</span>反思</div>
+      <div class="item"><span class="ic">◌</span>反馈</div>
+      <div class="item"><span class="ic">◌</span>监控</div>
+      <div class="grp">记忆管理</div>
+      <div class="item"><span class="ic">▤</span>记忆库<span class="count">23</span></div>
+      <div class="item"><span class="ic">◎</span>个人记忆<span class="count bad">4</span></div>
+      <div class="item"><span class="ic">◫</span>层级管理</div>
+      <div class="item"><span class="ic">◷</span>生命周期</div>
+      <div class="item"><span class="ic">✿</span>净化生长</div>
+      <div class="item"><span class="ic">✓</span>反馈看板</div>
+      <div class="item active"><span class="ic">⚖</span>冲突裁决<span class="count bad" id="navDispute">5</span></div>
+      <div class="grp">系统</div>
+      <div class="item"><span class="ic">⚙</span>全局参数</div>
+      <div class="item"><span class="ic">▣</span>账号与安全</div>
+      <div class="item"><span class="ic">▤</span>日志记录<span class="count">22</span></div>
+      <div class="item"><span class="ic">▥</span>审计日志<span class="count">23</span></div>
+      <div class="item"><span class="ic">⌁</span>Agent 接入</div>
+    </nav>
+
+    <main class="stage">
+      <div class="page" data-testid="dispute-page">
+        <div class="page-head" data-testid="dispute-head">
+          <div>
+            <h1>冲突裁决</h1>
+            <div class="page-sub">
+              <span class="live" id="cvLive"></span><span id="cvSummary">5 条待裁决</span>
+              <span class="sep"></span><span id="cvOverdue">2 条超期</span>
+              <span class="sep"></span><span>本机账本</span>
+              <span class="sr-only" data-testid="dispute-count">5 条待裁决 · 2 条超期</span>
+            </div>
+          </div>
+          <div class="ph-actions">
+            <button class="btn ghost" type="button" data-act="rules" data-testid="dispute-rules-btn">口径</button>
+            <button class="iconbtn" type="button" data-act="refresh" title="刷新" aria-label="刷新" data-testid="dispute-refresh">↻</button>
+
+            <div class="pop" id="rulesPop" hidden role="dialog" aria-label="裁决口径" data-testid="dispute-rules">
+              <div class="pop-hd">裁决口径 <button class="iconbtn close" type="button" data-act="close-pop" aria-label="关闭">×</button></div>
+              <div class="pop-row"><span class="k">队列</span><span class="v">只读真实待裁决冲突；等待超过 7 天标为超期。</span></div>
+              <div class="pop-row"><span class="k">覆盖 / 合并</span><span class="v">旧值归档；覆盖使新值置信 +0.1，合并生成新记忆，均出队。</span></div>
+              <div class="pop-row"><span class="k">确认 / 挂起</span><span class="v">保留旧值，新值挂争议；冲突仍待后续裁决。</span></div>
+              <div class="pop-row"><span class="k">不可用</span><span class="v">AI 裁决与类型筛选；内核未提供，不展示假动作。</span></div>
+              <div class="pop-note">回执由内核返回，按旧 / 新成对写入审计。</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tabs" role="tablist" aria-label="冲突裁决工作区">
+          <button class="tab active" type="button" role="tab" aria-selected="true" data-tab="pending" data-testid="dispute-tab-pending">待裁决<span class="num" id="tabPending">5</span></button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-tab="history" data-testid="dispute-tab-history">处理记录<span class="num" id="tabHistory">3</span></button>
+        </div>
+
+        <section id="pendingView" aria-label="待裁决冲突">
+          <div class="toolbar">
+            <div class="seg" data-testid="dispute-filter" aria-label="筛选待裁决冲突">
+              <button class="on" type="button" data-filter="all" data-testid="dispute-filter-all" aria-pressed="true">全部 <b id="filterAll">5</b></button>
+              <button type="button" data-filter="overdue" data-testid="dispute-filter-overdue" aria-pressed="false">超期 &gt;7 天 <b id="filterOverdue">2</b></button>
+            </div>
+            <div class="right"><span class="mini" id="queueSummary">按等待时长排序</span></div>
+          </div>
+
+          <div class="case-shell">
+            <aside class="side" aria-label="待裁决队列">
+              <div class="side-hd"><b>待裁决</b><span class="n" id="sideCount">5</span></div>
+              <div class="side-scroll">
+                <ul class="cq-list" id="queue" data-testid="queue"></ul>
+              </div>
+            </aside>
+            <section class="detail" id="detail" data-testid="detail" aria-label="冲突对比与裁决"></section>
+          </div>
+        </section>
+
+        <section id="historyView" data-testid="dispute-history" aria-label="处理记录" hidden>
+          <div class="toolbar">
+            <div class="seg" data-testid="history-filter" aria-label="筛选处理记录">
+              <button class="on" type="button" data-hist="all" data-testid="history-filter-all" aria-pressed="true">全部 <b id="histAll">3</b></button>
+              <button type="button" data-hist="resolved" data-testid="history-filter-resolved" aria-pressed="false">已落定 <b id="histResolved">2</b></button>
+              <button type="button" data-hist="pending" data-testid="history-filter-pending" aria-pressed="false">保持待裁决 <b id="histPending">1</b></button>
+            </div>
+            <div class="right"><span class="mini">账本回执</span></div>
+          </div>
+          <div class="hist-card" id="historyCard" data-testid="audit-log"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+
+<div class="toast" id="toast" data-testid="toast" role="status" aria-live="polite" hidden></div>
+
+<script>
+(function(){
+  'use strict';
+
+  const TYPE = {direct_contradiction:'直接矛盾',partial_overlap:'部分重叠',context_dependent:'语境相关',uncertain:'不确定'};
+  const TYPE_CLASS = {direct_contradiction:'direct',partial_overlap:'partial',context_dependent:'context',uncertain:''};
+  const ACTIONS = {
+    auto_override:{label:'自动覆盖',desc:'旧值归档，新值置信 +0.1',note:'旧值归档，新值置信 +0.1',confirm:'将旧值归档，新值置信 +0.1；冲突出队。',tone:'danger'},
+    user_confirm:{label:'人工确认',desc:'保留旧值，新值挂争议',note:'保留旧值，新值挂争议',confirm:'保留旧值，新值挂争议；冲突仍待后续裁决。',tone:''},
+    merge:{label:'合并',desc:'两条归档，生成合并记忆',note:'两条归档，生成合并记忆',confirm:'两条记忆归档，生成一条合并记忆；冲突出队。',tone:'danger'},
+    hold:{label:'挂起',desc:'维持争议，等待后续',note:'维持争议，等待后续处理',confirm:'维持争议，等待后续处理；冲突仍待裁决。',tone:'warn'}
+  };
+
+  const SEED_CONFLICTS = [
+    {id:'cf_004',oldId:'mem_050',newId:'mem_051',oldContent:'日志保留 30 天',newContent:'日志保留 90 天',oldConf:0.5,newConf:0.5,type:null,waitDays:12,created:'09-25 09:00'},
+    {id:'cf_002',oldId:'mem_030',newId:'mem_031',oldContent:'默认端口 8080',newContent:'默认端口 3000',oldConf:0.7,newConf:0.72,type:'partial_overlap',waitDays:9,created:'09-28 09:00'},
+    {id:'cf_001',oldId:'mem_020',newId:'mem_021',oldContent:'缓存 TTL 设为 300s',newContent:'缓存 TTL 设为 60s',oldConf:0.8,newConf:0.85,type:'direct_contradiction',waitDays:3,created:'10-07 09:00'},
+    {id:'cf_003',oldId:'mem_040',newId:'mem_041',oldContent:'上线前需 review（prod）',newContent:'上线前需 review（staging）',oldConf:0.6,newConf:0.6,type:'context_dependent',waitDays:1,created:'10-09 09:00'},
+    {id:'cf_005',oldId:'mem_060',newId:'mem_061',oldContent:'旧阈值：熔断 5 次',newContent:'新阈值：熔断 8 次',oldConf:0.85,newConf:0.9,type:'direct_contradiction',waitDays:0,created:'10-05 09:00'}
+  ];
+
+  const SEED_HISTORY = [
+    {request_id:'req_01M8R2K7Q4',verdict:'user_confirm',pending:true,resolved:false,conflict_id:'cf_006',old_id:'mem_070',new_id:'mem_071',ts:1764670920000,note:'保留旧值，新值挂争议'},
+    {request_id:'req_01M8QY7M2P',verdict:'auto_override',pending:false,resolved:true,conflict_id:'cf_007',old_id:'mem_080',new_id:'mem_081',ts:1764665280000,note:'旧值归档，新值置信 +0.1'},
+    {request_id:'req_01M8P3D9X6',verdict:'merge',pending:false,resolved:true,conflict_id:'cf_008',old_id:'mem_085',new_id:'mem_086',merged_mem_id:'mem_089',ts:1764594000000,note:'两条归档，合并为 mem_089'}
+  ];
+
+  const state = {
+    tab:'pending', filter:'all', histFilter:'all', selected:null, histOpen:null,
+    pendingVerdict:null, conflicts:SEED_CONFLICTS.slice(), history:SEED_HISTORY.slice(),
+    loading:false, error:null, historyError:null, toast:null
+  };
+  let toastTimer = 0;
+
+  const $ = (s,root) => (root||document).querySelector(s);
+  const $$ = (s,root) => Array.prototype.slice.call((root||document).querySelectorAll(s));
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  const pad = n => String(n).padStart(2,'0');
+  const fmtTime = ts => { const d = new Date(ts); return pad(d.getMonth()+1)+'-'+pad(d.getDate())+' '+pad(d.getHours())+':'+pad(d.getMinutes()); };
+  const isOverdue = c => Number(c.waitDays) > 7;
+  const typeLabel = c => c.type ? TYPE[c.type] : '未检测';
+  const typeClass = c => c.type ? TYPE_CLASS[c.type] : '';
+  const waitText = c => Number(c.waitDays) <= 0 ? '今天' : Number(c.waitDays) + ' 天';
+  const ageText = c => Number(c.waitDays) <= 0 ? '今天' : (isOverdue(c) ? '超期 ' + waitText(c) : '等待 ' + waitText(c));
+  const conf = n => Number(n).toFixed(2);
+
+  function visibleConflicts(){
+    return state.filter === 'overdue' ? state.conflicts.filter(isOverdue) : state.conflicts.slice();
+  }
+  function selectedRecord(){
+    return state.conflicts.find(c => c.id === state.selected) || null;
+  }
+  function historyRows(){
+    if (state.histFilter === 'resolved') return state.history.filter(h => !h.pending);
+    if (state.histFilter === 'pending') return state.history.filter(h => h.pending);
+    return state.history.slice();
+  }
+  function stateBadge(h){
+    return h.pending ? '<span class="badge warn">保持待裁决</span>' : '<span class="badge ok">已落定</span>';
+  }
+  function shortReceipt(id){
+    if (!id) return '—';
+    return id.length > 17 ? id.slice(0,14) + '…' : id;
+  }
+
+  function syncChrome(){
+    const unavailable = state.loading || !!state.error;
+    const total = unavailable ? '—' : String(state.conflicts.length);
+    const overdue = unavailable ? '—' : String(state.conflicts.filter(isOverdue).length);
+    const pendingTab = unavailable ? '—' : String(state.conflicts.length);
+    const histTab = unavailable || state.historyError ? '—' : String(state.history.length);
+    $('#tabPending').textContent = pendingTab;
+    $('#tabHistory').textContent = histTab;
+    $('#filterAll').textContent = total;
+    $('#filterOverdue').textContent = overdue;
+    $('#sideCount').textContent = total;
+    $('#navDispute').textContent = total;
+    $('#cvSummary').textContent = state.error ? '队列不可用' : (state.loading ? '读取中' : total + ' 条待裁决');
+    $('#cvOverdue').textContent = state.error ? '超期 —' : (state.loading ? '超期 —' : overdue + ' 条超期');
+    $('#cvLive').className = 'live' + (state.error ? ' bad' : (state.loading ? ' wait' : (Number(overdue) > 0 ? ' wait' : '')));
+    $('#histAll').textContent = unavailable || state.historyError ? '—' : String(state.history.length);
+    $('#histResolved').textContent = unavailable || state.historyError ? '—' : String(state.history.filter(h => !h.pending).length);
+    $('#histPending').textContent = unavailable || state.historyError ? '—' : String(state.history.filter(h => h.pending).length);
+    $('#queueSummary').textContent = state.error ? '队列不可用' : (state.loading ? '读取中' : (state.filter === 'overdue' ? '只显示等待超过 7 天的冲突' : '按等待时长排序'));
+    $$('.tab').forEach(t => { t.disabled = unavailable; });
+  }
+
+  function renderQueue(){
+    const list = visibleConflicts();
+    const q = $('#queue');
+    if (state.loading) {
+      q.innerHTML = '<li class="cq-li"><div class="skeleton" style="padding:10px 8px"><div class="sk w80"></div><div class="sk w100"></div><div class="sk w40"></div></div></li>'.repeat(3);
+      return;
+    }
+    if (state.error) { q.innerHTML = ''; return; }
+    if (!state.conflicts.length) {
+      q.innerHTML = '<li><div class="side-empty" data-testid="dispute-empty"><div class="ec">⚖</div><b>没有待裁决冲突</b><span>本机账本当前没有待处理冲突。</span></div></li>';
+      return;
+    }
+    if (!list.length) {
+      q.innerHTML = '<li><div class="side-empty" data-testid="queue-filter-empty"><div class="ec">✓</div><b>没有超期冲突</b><span>账本共 ' + state.conflicts.length + ' 条待裁决，均未超过 7 天。</span><button class="btn sm" type="button" data-act="show-all">查看全部</button></div></li>';
+      return;
+    }
+    q.innerHTML = list.map((c,i) => {
+      const sel = c.id === state.selected;
+      return '<li class="cq-li' + (sel ? ' selected' : '') + (isOverdue(c) ? ' overdue' : '') + '">' +
+        '<button class="cq" type="button" data-act="select" data-id="' + esc(c.id) + '" data-testid="queue-item-' + i + '"' + (sel ? ' aria-current="true"' : '') + '>' +
+          '<span class="cq-top"><span class="cq-type ' + typeClass(c) + '">' + esc(typeLabel(c)) + '</span><span class="cq-age' + (isOverdue(c) ? ' bad' : '') + '">' + esc(ageText(c)) + '</span></span>' +
+          '<span class="cq-content"><span class="cq-val old" title="' + esc(c.oldContent) + '">' + esc(c.oldContent) + '</span><span class="cq-arrow">→</span><span class="cq-val new" title="' + esc(c.newContent) + '">' + esc(c.newContent) + '</span></span>' +
+          '<span class="cq-meta"><span class="id">' + esc(c.id) + '</span><span class="conf">置信 ' + conf(c.oldConf) + ' / ' + conf(c.newConf) + '</span></span>' +
+        '</button></li>';
+    }).join('');
+  }
+
+  function renderDetail(){
+    const c = selectedRecord();
+    const d = $('#detail');
+    if (state.loading) {
+      d.innerHTML = '<div class="skeleton"><div class="sk w40"></div><div class="sk w60" style="margin-top:14px"></div><div class="sk h72" style="margin-top:12px"></div><div class="sk h72"></div><div class="sk w40" style="margin-top:16px"></div><div class="sk h44"></div></div>';
+      return;
+    }
+    if (state.error) {
+      d.innerHTML = '<div class="state-block" data-testid="kernel-error" style="border:0;min-height:100%"><div class="ec">!</div><b>冲突队列不可用</b><span id="kernel-error-reason" data-testid="kernel-error-reason">本机服务响应超时，请重试。</span><button class="btn primary" type="button" data-act="retry">重试</button></div>';
+      return;
+    }
+    const disabled = !c;
+    const disAttr = disabled ? ' disabled title="请先在左侧选择一条冲突"' : '';
+    let html = '<div class="detail-inner">';
+    html += '<div class="detail-hd"><h2>冲突详情' + (c ? ' <span class="id">' + esc(c.id) + '</span>' : '') + '</h2>';
+    if (c) {
+      html += '<div class="detail-badges"><span class="badge ' + (isOverdue(c) ? 'bad' : 'plain') + '">' + esc(ageText(c)) + '</span><span class="badge ' + (c.type ? (typeClass(c) === 'direct' ? 'bad' : (typeClass(c) === 'partial' ? 'warn' : 'info')) : '') + '">' + esc(typeLabel(c)) + '</span></div>';
+    }
+    html += '</div>';
+    if (c) {
+      html += '<div class="detail-note"><span>来源</span><span class="mono">' + esc(c.oldId) + ' → ' + esc(c.newId) + '</span><span class="sep"></span><span>创建 ' + esc(c.created) + '</span></div>';
+    } else {
+      html += '<div class="detail-note"><span>' + (state.filter === 'overdue' && !visibleConflicts().length ? '当前筛选没有超期冲突' : '从左侧选择一条冲突开始') + '</span></div>';
+    }
+
+    html += '<div class="compare" data-testid="compare-panel">';
+    if (c) {
+      html += '<article class="cmp old" data-testid="panel-old"><div class="cmp-hd"><span class="cmp-side">旧值</span><span class="cmp-conf">置信 ' + conf(c.oldConf) + '</span></div><div class="cmp-bd"><p class="cmp-text"><del>' + esc(c.oldContent) + '</del></p></div><div class="cmp-ft"><span class="id" title="' + esc(c.oldId) + '">' + esc(c.oldId) + '</span></div></article>';
+      html += '<article class="cmp new" data-testid="panel-new"><div class="cmp-hd"><span class="cmp-side">新值</span><span class="cmp-conf">置信 ' + conf(c.newConf) + '</span></div><div class="cmp-bd"><p class="cmp-text"><ins>' + esc(c.newContent) + '</ins></p></div><div class="cmp-ft"><span class="id" title="' + esc(c.newId) + '">' + esc(c.newId) + '</span></div></article>';
+    } else {
+      html += '<div class="cmp-empty" data-testid="compare-empty"><b>' + (state.filter === 'overdue' ? '没有超期冲突' : '选择左侧一条冲突') + '</b><span>' + (state.filter === 'overdue' ? '切换到“全部”查看 ' + state.conflicts.length + ' 条待裁决。' : '旧值与新值会在这里并排对照。') + '</span></div>';
+    }
+    html += '</div>';
+
+    html += '<div class="verdict" data-testid="verdict-panel"><div class="verdict-hd"><b>如何处理</b><span class="mini" id="verdictHint">' + (c ? '选择一种处理方式后确认' : '未选择冲突') + '</span></div>';
+    html += '<div class="v-grid" data-testid="verdict-buttons">';
+    ['auto_override','user_confirm','merge','hold'].forEach(k => {
+      const a = ACTIONS[k];
+      html += '<button class="v-btn ' + (k === 'user_confirm' ? 'primary' : '') + ' ' + (a.tone === 'danger' ? 'danger' : '') + '" type="button" data-act="verdict" data-v="' + k + '" data-testid="verdict-' + k + '"' + disAttr + '><span class="v-label">' + a.label + '</span><span class="v-desc">' + a.desc + '</span></button>';
+    });
+    html += '</div>';
+    if (c && state.pendingVerdict) {
+      const a = ACTIONS[state.pendingVerdict];
+      html += '<div class="confirm" data-testid="verdict-confirm"><div class="confirm-text"><b>' + a.label + '</b> · ' + esc(a.confirm) + '</div><div class="confirm-actions"><button class="btn sm" type="button" data-act="confirm-cancel" data-testid="verdict-confirm-cancel">取消</button><button class="btn sm primary" type="button" data-act="confirm-exec" data-testid="verdict-confirm-exec">确认执行</button></div></div>';
+    }
+    html += '<div class="verdict-foot" data-testid="req-hint"><span class="dot"></span><span>回执由内核返回，旧 / 新成对写入审计</span></div>';
+    html += '</div></div>';
+    d.innerHTML = html;
+    $('#verdictHint').textContent = c ? '选择一种处理方式后确认' : '未选择冲突';
+    if (c) { $('#verdictHint').textContent = '选择一种处理方式后确认'; }
+  }
+
+  function renderHistory(){
+    syncChrome();
+    const rows = historyRows();
+    let html = '<div class="hist-head"><span>时间</span><span>处理方式</span><span>结果</span><span>说明</span><span>回执</span><span></span></div><div class="hist-body">';
+    if (state.loading) {
+      html += '<div class="skeleton"><div class="sk w40"></div><div class="sk w80"></div><div class="sk w60"></div></div>';
+    } else if (state.error) {
+      html += '<div class="hist-empty" data-testid="history-empty"><div class="ec">!</div><b>处理记录不可用</b><span>本机账本未返回回执。</span></div>';
+    } else if (state.historyError) {
+      html += '<div class="hist-empty" data-testid="dispute-history-error"><div class="ec">!</div><b>处理记录读取失败</b><span>' + esc(state.historyError) + '</span></div>';
+    } else if (!rows.length) {
+      html += '<div class="hist-empty" data-testid="history-empty"><div class="ec">○</div><b>' + (state.history.length ? '没有符合条件的记录' : '还没有处理记录') + '</b><span>' + (state.history.length ? '切换筛选查看其他回执。' : '完成一次裁决后，账本回执会出现在这里。') + '</span></div>';
+    } else {
+      html += rows.map((h,i) => {
+        const title = '冲突 ' + h.conflict_id + ' · ' + h.old_id + ' → ' + h.new_id + ' · 回执 ' + h.request_id;
+        const open = state.histOpen === h.request_id;
+        let row = '<div class="hist-item"><div class="hist-row" data-testid="audit-row-' + i + '" data-act="hist-toggle" data-id="' + esc(h.request_id) + '" role="button" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '" title="' + esc(title) + '">' +
+          '<span class="h-time">' + esc(fmtTime(h.ts)) + '</span>' +
+          '<span class="h-verdict">' + esc(ACTIONS[h.verdict] ? ACTIONS[h.verdict].label : h.verdict) + '</span>' +
+          '<span class="h-state">' + stateBadge(h) + '</span>' +
+          '<span class="h-note" title="' + esc(h.note || '') + '">' + esc(h.note || '—') + '</span>' +
+          '<span class="h-receipt" title="' + esc(h.request_id) + '">' + esc(shortReceipt(h.request_id)) + '</span>' +
+          '<span class="h-arrow">' + (open ? '▾' : '›') + '</span></div>';
+        if (open) {
+          row += '<div class="hist-detail" data-testid="history-detail"><span><span class="k">冲突</span><span class="v">' + esc(h.conflict_id) + '</span></span>' +
+            '<span><span class="k">旧记忆</span><span class="v">' + esc(h.old_id) + '</span></span>' +
+            '<span><span class="k">新记忆</span><span class="v">' + esc(h.new_id) + '</span></span>' +
+            (h.merged_mem_id ? '<span><span class="k">合并为</span><span class="v">' + esc(h.merged_mem_id) + '</span></span>' : '') +
+            '<span class="wide"><span class="k">回执</span><span class="v">' + esc(h.request_id) + '</span></span></div>';
+        }
+        return row + '</div>';
+      }).join('');
+    }
+    html += '</div>';
+    $('#historyCard').innerHTML = html;
+  }
+
+  function renderTabs(){
+    $$('.tab').forEach(t => {
+      const on = t.dataset.tab === state.tab;
+      t.classList.toggle('active', on);
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    $('#pendingView').hidden = state.tab !== 'pending';
+    $('#historyView').hidden = state.tab !== 'history';
+  }
+
+  function renderFilters(){
+    $$('[data-filter]').forEach(b => {
+      const on = b.dataset.filter === state.filter;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    $$('[data-hist]').forEach(b => {
+      const on = b.dataset.hist === state.histFilter;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+
+  function renderToast(){
+    const el = $('#toast');
+    if (!state.toast) { el.hidden = true; el.innerHTML = ''; return; }
+    el.className = 'toast ' + (state.toast.tone || '');
+    el.innerHTML = '<span><b>' + esc(state.toast.title) + '</b>' + (state.toast.text ? ' · ' + esc(state.toast.text) : '') + (state.toast.meta ? '<span class="t-meta">' + esc(state.toast.meta) + '</span>' : '') + '</span><button class="close" type="button" data-act="toast-close" aria-label="关闭">×</button>';
+    el.hidden = false;
+  }
+
+  function render(){
+    syncChrome();
+    $('.case-shell').classList.toggle('is-error', !!state.error);
+    renderTabs();
+    renderFilters();
+    if (state.tab === 'pending') { renderQueue(); renderDetail(); }
+    else renderHistory();
+    renderToast();
+  }
+
+  function toast(title,text,meta,tone){
+    state.toast = {title,text: text || '',meta: meta || '',tone: tone || 'ok'};
+    renderToast();
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { state.toast = null; renderToast(); }, 4200);
+  }
+
+  function select(id){
+    state.selected = id;
+    state.pendingVerdict = null;
+    render();
+  }
+
+  function action(k){
+    const c = selectedRecord();
+    if (!c || !ACTIONS[k]) return;
+    state.pendingVerdict = k;
+    render();
+  }
+
+  function makeReceipt(){
+    return 'req_' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2,5).toUpperCase();
+  }
+
+  function confirmVerdict(){
+    const c = selectedRecord();
+    const k = state.pendingVerdict;
+    if (!c || !ACTIONS[k]) return;
+    const a = ACTIONS[k];
+    const pending = k === 'user_confirm' || k === 'hold';
+    const receipt = makeReceipt();
+    const merged = k === 'merge' ? 'mem_mrg_' + Math.random().toString(36).slice(2,6) : null;
+    state.history.unshift({
+      request_id:receipt, verdict:k, pending, resolved:!pending,
+      conflict_id:c.id, old_id:c.oldId, new_id:c.newId, merged_mem_id:merged,
+      ts:Date.now(), note:merged ? '两条归档，合并为 ' + merged : a.note
+    });
+    if (!pending) {
+      state.conflicts = state.conflicts.filter(x => x.id !== c.id);
+      const next = visibleConflicts()[0];
+      state.selected = next ? next.id : null;
+    }
+    state.pendingVerdict = null;
+    render();
+    toast(pending ? '已记录，仍待裁决' : '已' + a.label, a.note, '回执 ' + receipt, pending ? 'warn' : 'ok');
+  }
+
+  function showTab(tab){
+    state.tab = tab;
+    if (tab === 'pending' && !state.selected) {
+      const first = visibleConflicts()[0];
+      state.selected = first ? first.id : null;
+    }
+    render();
+  }
+
+  function refresh(){
+    if (state.loading) return;
+    state.loading = true;
+    state.error = null;
+    state.historyError = null;
+    state.pendingVerdict = null;
+    render();
+    setTimeout(() => {
+      state.loading = false;
+      if (!selectedRecord()) {
+        const first = visibleConflicts()[0];
+        state.selected = first ? first.id : null;
+      }
+      render();
+      toast('已刷新','账本读取完成','', 'ok');
+    }, 520);
+  }
+
+  function retry(){
+    state.error = null;
+    state.loading = true;
+    state.selected = null;
+    render();
+    setTimeout(() => {
+      state.loading = false;
+      const first = visibleConflicts()[0];
+      state.selected = first ? first.id : null;
+      render();
+      toast('已恢复','冲突队列已重新读取','', 'ok');
+    }, 640);
+  }
+
+  function applyDemo(name){
+    state.tab = 'pending'; state.filter = 'all'; state.histFilter = 'all';
+    state.pendingVerdict = null; state.loading = false; state.error = null; state.historyError = null; state.toast = null; state.histOpen = null;
+    state.conflicts = SEED_CONFLICTS.slice(); state.history = SEED_HISTORY.slice();
+    if (name === 'history') state.tab = 'history';
+    if (name === 'history-pending') { state.tab = 'history'; state.histFilter = 'pending'; }
+    if (name === 'overdue') state.filter = 'overdue';
+    if (name === 'no-overdue') { state.conflicts = SEED_CONFLICTS.filter(c => c.waitDays <= 7); state.filter = 'overdue'; }
+    if (name === 'confirm-auto') state.pendingVerdict = 'auto_override';
+    if (name === 'confirm-merge') state.pendingVerdict = 'merge';
+    if (name === 'empty') { state.conflicts = []; state.history = []; }
+    if (name === 'history-empty') { state.tab = 'history'; state.history = []; }
+    if (name === 'history-error') { state.tab = 'history'; state.history = []; state.historyError = '裁决回执读取失败：本机账本未返回。'; }
+    if (name === 'error') { state.error = 'E_IPC_TIMEOUT 宿主桥 3s 未回话'; }
+    if (name === 'loading') state.loading = true;
+    const first = visibleConflicts()[0];
+    const qid = new URLSearchParams(location.search).get('id');
+    state.selected = qid && state.conflicts.some(c => c.id === qid) ? qid : (first ? first.id : null);
+    render();
+  }
+
+  document.addEventListener('click', function(e){
+    const t = e.target.closest('[data-act],[data-tab],[data-filter],[data-hist]');
+    if (!t) return;
+    if (t.dataset.tab) { showTab(t.dataset.tab); return; }
+    if (t.dataset.filter) {
+      state.filter = t.dataset.filter;
+      const list = visibleConflicts();
+      if (!list.some(c => c.id === state.selected)) state.selected = list[0] ? list[0].id : null;
+      state.pendingVerdict = null;
+      render();
+      return;
+    }
+    if (t.dataset.hist) { state.histFilter = t.dataset.hist; state.histOpen = null; render(); return; }
+    const act = t.dataset.act;
+    if (act === 'hist-toggle') { state.histOpen = state.histOpen === t.dataset.id ? null : t.dataset.id; render(); return; }
+    if (act === 'select') { select(t.dataset.id); return; }
+    if (act === 'verdict') { action(t.dataset.v); return; }
+    if (act === 'confirm-exec') { confirmVerdict(); return; }
+    if (act === 'confirm-cancel') { state.pendingVerdict = null; render(); return; }
+    if (act === 'refresh') { refresh(); return; }
+    if (act === 'retry') { retry(); return; }
+    if (act === 'show-all') { state.filter = 'all'; const list = visibleConflicts(); if (!list.some(c => c.id === state.selected)) state.selected = list[0] ? list[0].id : null; render(); return; }
+    if (act === 'rules') { $('#rulesPop').hidden = !$('#rulesPop').hidden; return; }
+    if (act === 'close-pop') { $('#rulesPop').hidden = true; return; }
+    if (act === 'toast-close') { state.toast = null; renderToast(); return; }
+  });
+
+  document.addEventListener('keydown', function(e){
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-act="hist-toggle"]')) { e.preventDefault(); e.target.click(); return; }
+    if (e.key === 'Escape') {
+      $('#rulesPop').hidden = true;
+      if (state.pendingVerdict) { state.pendingVerdict = null; render(); }
+    }
+  });
+
+  window.__cvDemo = applyDemo;
+  window.__cvState = state;
+  applyDemo('overview');
+})();
+</script>
+</body>
+</html>

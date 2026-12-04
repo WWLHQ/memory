@@ -1,0 +1,714 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>首启向导 · 按功能重构设计稿</title>
+<style>
+:root{
+  --bg:#f7f9fb;--panel:#fff;--panel2:#edf1f5;--line:#dce3ea;
+  --txt:#0e1926;--muted:#4d5e72;--dim:#5f7085;
+  --accent:#0e7490;--accent-soft:rgba(14,116,144,.09);
+  --ok:#15803d;--ok-soft:rgba(21,128,61,.09);
+  --warn:#b45309;--warn-soft:rgba(180,83,9,.10);
+  --err:#b42318;--err-soft:rgba(180,35,24,.08);
+  --mono:ui-monospace,"Cascadia Mono",Consolas,"SF Mono",monospace;
+  --sans:"PingFang SC","Microsoft YaHei","Segoe UI",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--txt);font:12px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
+button{font-family:inherit}
+.mono{font-family:var(--mono)}
+
+/* ── 顶栏（与工作台同款：低调、无渐变） ───────────────── */
+.topbar{height:40px;display:flex;align-items:center;gap:8px;padding:0 18px;background:var(--panel);border-bottom:1px solid var(--line)}
+.logo{width:22px;height:22px;border-radius:5px;background:var(--accent);color:#fff;display:grid;place-items:center;font:600 9.5px var(--mono)}
+.appname{font-size:12px;font-weight:600;letter-spacing:.2px}
+.stratum{font-size:9.5px;color:var(--accent);border:1px solid rgba(14,116,144,.24);background:var(--accent-soft);border-radius:999px;padding:1px 8px}
+.tb-right{margin-left:auto;display:flex;align-items:center;gap:10px;font-size:10px;color:var(--dim)}
+.tb-ver{font-family:var(--mono);font-size:9.5px;color:var(--dim)}
+
+/* ── 页面容器 ─────────────────────────────────────────── */
+.wrap{width:100%;max-width:1180px;margin:0 auto;padding:18px}
+.page-head{display:flex;align-items:flex-start;gap:18px;padding:2px 0 12px}
+.page-head h1{margin:0;font-size:18px;line-height:1.35;font-weight:700;letter-spacing:-.01em}
+.page-sub{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:3px;color:var(--muted);font-size:11.5px}
+.page-sub .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
+.page-sub .sep{width:1px;height:10px;background:#cbd5e1;margin:0 2px}
+.page-sub b{color:var(--txt);font-weight:600}
+.ph-actions{margin-left:auto;display:flex;align-items:center;gap:8px}
+
+/* ── 横向页签（与层级管理页同版式） ─────────────────── */
+.tabs{display:flex;align-items:stretch;gap:2px;border-bottom:1px solid var(--line);margin-bottom:14px;overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{position:relative;height:38px;padding:0 13px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:transparent;color:var(--muted);font-size:12.5px;white-space:nowrap;display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.tab:hover{color:var(--txt)}
+.tab.active{color:var(--txt);border-bottom-color:var(--accent);font-weight:600}
+.tab .n{font:10px var(--mono);color:var(--dim)}
+.tab.active .n{color:var(--accent)}
+.tab .dot{width:6px;height:6px;border-radius:50%;background:#cbd5e1}
+.tab.ok .dot{background:var(--ok)}
+.tab .num{font:10px var(--mono);color:var(--warn);background:var(--warn-soft);border-radius:9px;padding:1px 5px}
+.tab.ok .num{color:var(--ok);background:var(--ok-soft)}
+
+/* ── 步骤面板 ─────────────────────────────────────────── */
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:18px;min-height:260px;display:flex;flex-direction:column}
+.p-top{display:flex;align-items:center;gap:8px;margin-bottom:8px;min-height:18px}
+.p-top .note{font-size:10px;color:var(--dim)}
+.p-top .badge{margin-left:auto}
+.cols2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 24px}
+.col{min-width:0}
+
+/* 字段行 */
+.fld{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 8px;padding:8px 0;border-bottom:1px dashed var(--line)}
+.fld .k{font-size:11px;font-weight:600;color:var(--txt);display:flex;align-items:center;gap:5px}
+.fld .m{font-size:9px;color:var(--dim);margin-top:1px}
+.fld .in{grid-column:1/-1;display:flex;align-items:center;gap:6px;margin-top:5px;min-width:0}
+.path{flex:1;min-width:0;height:28px;display:flex;align-items:center;padding:0 9px;border:1px solid var(--line);border-radius:6px;background:#f9fbfc;font:10.5px var(--mono);color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.path.unset{color:var(--dim);font-family:var(--sans);font-size:10.5px}
+
+/* 分隔小标题 */
+.sect{display:flex;align-items:center;gap:7px;margin:13px 0 2px;font-size:9.5px;color:var(--dim);letter-spacing:.05em}
+.sect::after{content:"";flex:1;height:1px;background:var(--line)}
+.sect .badge{letter-spacing:0}
+
+/* 徽标 */
+.badge{display:inline-flex;align-items:center;gap:4px;height:18px;padding:0 7px;border-radius:999px;border:1px solid var(--line);background:var(--panel2);color:var(--muted);font-size:9px;white-space:nowrap}
+.badge.ok{border-color:rgba(21,128,61,.26);background:var(--ok-soft);color:var(--ok)}
+.badge.warn{border-color:rgba(180,83,9,.26);background:var(--warn-soft);color:var(--warn)}
+.badge.bad{border-color:rgba(180,35,24,.26);background:var(--err-soft);color:var(--err)}
+.badge.acc{border-color:rgba(14,116,144,.26);background:var(--accent-soft);color:var(--accent)}
+.badge.pulse{animation:bp 1.6s ease-in-out infinite}
+@keyframes bp{0%,100%{opacity:1}50%{opacity:.55}}
+
+/* 按钮 */
+.btn{height:32px;padding:0 12px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--txt);font-size:11.5px;white-space:nowrap;cursor:pointer}
+.btn:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.btn.primary:hover:not(:disabled){filter:brightness(1.08);color:#fff}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
+.btn.ghost:hover:not(:disabled){background:var(--panel2);color:var(--txt);border-color:transparent}
+.btn.link{height:auto;padding:0;border:0;background:none;color:var(--accent);text-decoration:underline;text-underline-offset:3px;font-size:11px}
+.btn.link:hover:not(:disabled){background:none;color:var(--accent)}
+.btn.sm{height:26px;padding:0 9px;font-size:10.5px;border-radius:6px}
+.btn:disabled{opacity:.42;cursor:not-allowed}
+.btn-row{display:flex;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap}
+.btn-row .hint{font-size:9.5px;color:var(--dim)}
+
+/* 输入 */
+.inp{height:32px;min-width:0;border:1px solid var(--line);border-radius:6px;background:#fff;padding:0 10px;font-size:11.5px;color:var(--txt);width:100%}
+.inp:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.inp::placeholder{color:#93a1b1}
+select.inp{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--dim) 50%),linear-gradient(135deg,var(--dim) 50%,transparent 50%);background-position:calc(100% - 13px) 14px,calc(100% - 9px) 14px;background-size:4px 4px,4px 4px;background-repeat:no-repeat;padding-right:26px}
+.lbl{display:block;font-size:9.5px;color:var(--dim);margin-bottom:4px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;max-width:640px}
+.w640{max-width:640px}
+.pw-wrap{position:relative}
+.pw-wrap .inp{padding-right:34px}
+.eye{position:absolute;right:2px;top:2px;width:38px;height:28px;border:0;background:none;color:var(--dim);cursor:pointer;border-radius:5px;font-size:10px;white-space:nowrap}
+.eye:hover{background:var(--panel2);color:var(--txt)}
+
+/* 校验片 */
+.checks{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+.ck{display:inline-flex;align-items:center;gap:4px;height:19px;padding:0 7px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--dim);font-size:9px}
+.ck .t{font-size:8px}
+.ck.on{border-color:rgba(21,128,61,.26);background:var(--ok-soft);color:var(--ok)}
+.line-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:9px}
+.hint{font-size:9.5px;color:var(--dim);margin-top:7px;line-height:1.6}
+.hint.warn{color:var(--warn)}
+.hint.bad{color:var(--err)}
+.hint.ok{color:var(--ok)}
+
+/* 密钥块 */
+.code{border:1px solid rgba(180,35,24,.22);border-radius:7px;background:#fffbfb;padding:11px 13px;margin:9px 0;display:flex;align-items:center;gap:12px}
+.code .txt{font:600 14.5px/1.5 var(--mono);letter-spacing:.05em;color:var(--txt);word-break:break-all}
+.code .side{margin-left:auto;display:flex;gap:5px;flex:none}
+.kv{display:grid;grid-template-columns:74px minmax(0,1fr);gap:8px;align-items:center;min-height:28px;border-bottom:1px dashed var(--line);font-size:10.5px}
+.kv .k{color:var(--dim)}
+.kv .v{font:10px var(--mono);color:var(--txt);text-align:left;justify-self:start;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* 危险提示：只留结论 */
+.danger{display:flex;align-items:center;gap:6px;margin-top:9px;padding:7px 10px;border:1px solid rgba(180,35,24,.22);background:var(--err-soft);border-radius:6px;color:var(--err);font-size:10px}
+.danger b{font-weight:600}
+
+/* 已设置/已导出条 */
+.state-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:760px;padding:9px 10px;border:1px solid rgba(21,128,61,.22);background:var(--ok-soft);border-radius:7px;font-size:10.5px;color:var(--ok);margin-top:2px}
+.state-row .mono{color:var(--txt);font-size:10px}
+.state-row .btn{margin-left:auto}
+
+/* 空态 */
+.empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;border:1px dashed var(--line);border-radius:7px;padding:24px 18px;margin-top:8px;text-align:center;color:var(--dim);font-size:10.5px;min-height:210px}
+.empty .ic{width:32px;height:32px;border-radius:50%;background:var(--panel2);display:grid;place-items:center;font-size:14px;color:var(--dim);margin-bottom:2px}
+.empty b{font-size:12px;color:var(--txt)}
+.empty .btn{margin-top:8px}
+
+/* 完成页 */
+.done{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:18px}
+.done .ic{width:46px;height:46px;border-radius:50%;background:var(--ok-soft);border:1px solid rgba(21,128,61,.24);color:var(--ok);display:grid;place-items:center;font-size:21px}
+.done h2{margin:10px 0 0;font-size:16px}
+.done p{margin:3px 0 0;font-size:10.5px;color:var(--dim)}
+.done .sum{display:flex;flex-wrap:wrap;gap:5px;justify-content:center;margin-top:12px}
+.done .badge{height:20px;font-size:10px;padding:0 8px}
+.done .badge.ok{border-color:rgba(21,128,61,.38);background:rgba(21,128,61,.12);color:#12692f;font-weight:600}
+
+/* 底栏 */
+.bar{position:sticky;bottom:0;display:flex;align-items:center;gap:10px;margin-top:14px;padding:9px 12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 -2px 12px rgba(14,25,38,.04)}
+.bar-l{display:flex;align-items:center;gap:8px;min-width:0;font-size:10px;color:var(--muted)}
+.bar-l .txt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dots{display:flex;gap:4px;flex:none}
+.dot{width:7px;height:7px;border-radius:50%;background:#cbd5e1}
+.dot.on{background:var(--ok)}
+.dot.cur{box-shadow:0 0 0 2px var(--accent-soft);background:var(--accent)}
+.bar-r{margin-left:auto;display:flex;align-items:center;gap:6px;flex:none}
+.bar-r .hint{font-size:9.5px;color:var(--warn);margin-right:2px}
+
+/* 纯浏览器模式：不假装能写本机 */
+.solo{max-width:560px;margin:56px auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:30px 26px;text-align:center}
+.solo .ic{width:38px;height:38px;margin:0 auto 10px;border-radius:50%;background:var(--warn-soft);color:var(--warn);display:grid;place-items:center;font-size:15px}
+.solo h1{font-size:16px;margin:0 0 5px}
+.solo p{margin:0;font-size:10.5px;color:var(--muted);line-height:1.7}
+.solo .row{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:14px}
+
+/* 弹层 / 轻提示 */
+.modal{position:fixed;inset:0;background:rgba(14,25,38,.32);display:grid;place-items:center;z-index:50;padding:20px}
+.modal[hidden]{display:none}
+.m-card{width:100%;max-width:400px;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:18px;box-shadow:0 12px 40px rgba(14,25,38,.18)}
+.m-card h3{margin:0;font-size:13.5px}
+.m-card .m-sub{margin:4px 0 10px;font-size:10px;color:var(--dim)}
+.m-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.m-list li{display:flex;gap:7px;align-items:flex-start;padding:7px 0;border-bottom:1px dashed var(--line);font-size:10.5px;color:var(--muted)}
+.m-list li::before{content:"";width:4px;height:4px;border-radius:50%;background:var(--warn);margin-top:7px;flex:none}
+.m-act{display:flex;justify-content:flex-end;gap:7px;margin-top:14px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,8px);background:#0e1926;color:#fff;font-size:10.5px;padding:7px 14px;border-radius:999px;opacity:0;pointer-events:none;transition:.18s;z-index:60;max-width:80vw;text-align:center}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+@media (max-width:860px){
+  .cols2{grid-template-columns:1fr;gap:0}
+  .panel{min-height:0}
+  .bar{position:static}
+  .grid2{grid-template-columns:1fr}
+}
+@media (max-width:620px){
+  .wrap{padding:14px}
+  .topbar{padding:0 14px}
+  .bar-l .txt{display:none}
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="logo">MA</div>
+  <div class="appname">MultiAgent Memory</div>
+  <span class="stratum">首次设置</span>
+  <div class="tb-right"><span>本机</span><span class="tb-ver">v0.1.0</span></div>
+</header>
+
+<main class="wrap">
+  <div class="page-head">
+    <div>
+      <h1>首次设置</h1>
+      <div class="page-sub"><span class="dot"></span>本机运行<span class="sep"></span>3 步必做 · 约 2 分钟<span class="sep"></span>已完成 <b id="hdrCount">0 / 3</b></div>
+    </div>
+  </div>
+
+  <div class="tabs" id="tabs" role="tablist" aria-label="设置步骤"></div>
+  <section class="panel" id="panel" aria-live="polite"></section>
+
+  <div class="bar">
+    <div class="bar-l">
+      <span class="dots" id="barDots"></span>
+      <span class="txt" id="barTxt">必需 0 / 3</span>
+    </div>
+    <div class="bar-r">
+      <span class="hint" id="barHint"></span>
+      <button class="btn ghost" id="prev">上一步</button>
+      <button class="btn primary" id="next">下一步 →</button>
+    </div>
+  </div>
+</main>
+
+<div class="modal" id="modal" hidden>
+  <div class="m-card" role="dialog" aria-modal="true" aria-labelledby="mTitle">
+    <h3 id="mTitle">跳过精炼模型？</h3>
+    <div class="m-sub">之后可在「模型与成本」补配</div>
+    <ul class="m-list">
+      <li>L2–L5 精炼层不生成</li>
+      <li>只存 L1 原文，仍可检索</li>
+      <li>总结与规律要等模型接入</li>
+    </ul>
+    <div class="m-act">
+      <button class="btn" id="mCancel">返回</button>
+      <button class="btn primary" id="mOk">确认跳过</button>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<script>
+(function(){
+  'use strict';
+
+  /* 设计稿示例值：路径/指纹/码均为示意，代码实现时全部换成主进程回读 */
+  var LEDGER = 'D:\\MemoryData\\data';
+  var L0DIR  = 'D:\\MemoryData\\l0';
+  var FP = 'a3f9-c21e-7b40-9d18';
+  var CODE = '7K4M-QP2X-9DFA-3HZC-XW8R-6TVB';
+  var FILE = 'L0恢复卡_20261201.txt';
+
+  var st = {
+    step: 1, dirs: true, bk1: '', bk2: '',
+    pw: false, code: null, exported: false, file: '',
+    llm: 'none', preset: 'vllm', model: '', key: '', base: '', probe: 0,
+    done: false
+  };
+
+  var STEPS = [
+    { n: 1, t: '数据位置', m: '两库 + 备份' },
+    { n: 2, t: 'L0 密码', m: '≥12 位' },
+    { n: 3, t: '恢复卡', m: '一次性' },
+    { n: 4, t: '精炼模型', m: '可选' }
+  ];
+
+  var PRESETS = {
+    ollama:      { name: 'Ollama（本地）',            model: '' },
+    vllm:        { name: 'vLLM（本地）',              model: '' },
+    lmstudio:    { name: 'LM Studio（本地）',         model: '' },
+    deepseek:    { name: 'DeepSeek',                  model: 'deepseek-chat' },
+    kimi:        { name: 'Kimi（月之暗面）',          model: 'moonshot-v1-8k' },
+    zhipu:       { name: '智谱 GLM',                  model: 'glm-4-plus' },
+    qwen:        { name: '通义千问',                  model: 'qwen-plus' },
+    siliconflow: { name: '硅基流动 SiliconFlow',     model: 'deepseek-ai/DeepSeek-V3' },
+    minimax:     { name: 'MiniMax（abab）',           model: 'MiniMax-Text-01' },
+    stepfun:     { name: '阶跃星辰 StepFun',          model: 'step-2-16k-exp' },
+    spark:       { name: '讯飞星火 Spark',            model: 'generalv3.5' },
+    groq:        { name: 'Groq',                       model: 'llama-3.3-70b-versatile' },
+    openrouter:  { name: 'OpenRouter',                  model: '' },
+    custom:      { name: '自定义',                      model: '' }
+  };
+
+  var $ = function(id){ return document.getElementById(id); };
+  var panel = $('panel');
+  var tabsEl = $('tabs');
+  var toastEl = $('toast');
+  var toastTimer = 0;
+
+  function toast(msg){
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function(){ toastEl.classList.remove('show'); }, 2200);
+  }
+
+  function backupDone(){ return !!(st.bk1 || st.bk2); }
+  function requiredDone(){ return st.dirs && backupDone() && st.pw && st.exported; }
+  function requiredCount(){ return (backupDone()?1:0) + (st.pw?1:0) + (st.exported?1:0); }
+
+  function stepOk(n){
+    if (n === 1) return backupDone();
+    if (n === 2) return st.pw;
+    if (n === 3) return st.exported;
+    return st.llm !== 'none';
+  }
+
+  function pTop(note, badgeText, badgeKind){
+    return '<div class="p-top"><span class="note">' + note + '</span>' +
+      (badgeText ? '<span class="badge ' + badgeKind + '">' + badgeText + '</span>' : '') + '</div>';
+  }
+
+  function fld(k, m, val, act, btn){
+    var empty = !val;
+    return '<div class="fld"><div><div class="k">' + k + '</div><div class="m">' + m + '</div></div>' +
+      '<div class="in"><div class="path' + (empty ? ' unset' : '') + '" title="' + (val || '') + '">' +
+      (val || '未设置') + '</div><button class="btn sm" data-act="' + act + '">' + (btn || '选择') + '</button></div></div>';
+  }
+
+  function kv(k, v){
+    return '<div class="kv"><span class="k">' + k + '</span><span class="v" title="' + v + '">' + v + '</span></div>';
+  }
+
+  /* ── 顶部页签 ─────────────────────────────────────────── */
+  function renderTabs(){
+    var optTxt = st.llm === 'ok' ? '已启用' : (st.llm === 'skipped' ? '已跳过' : '可选');
+    tabsEl.innerHTML = STEPS.map(function(s){
+      var done = stepOk(s.n);
+      var cur = st.step === s.n && !st.done;
+      return '<button class="tab ' + (cur ? 'active ' : '') + (done ? 'ok' : '') + '" data-step="' + s.n + '" data-label="' + s.t + '" ' +
+        'role="tab" aria-selected="' + cur + '">' +
+        '<span class="n">' + s.n + '</span>' + s.t +
+        (s.n === 4 ? '<span class="num">' + optTxt + '</span>' : '<span class="dot"></span>') +
+        '</button>';
+    }).join('');
+  }
+
+  /* ── 面板 ─────────────────────────────────────────────── */
+  function panel1(){
+    var ok = backupDone();
+    return pTop('两库 + 备份', ok ? '已就绪' : '待设置', ok ? 'ok' : 'warn') +
+      '<div class="cols2"><div class="col">' + fld('记忆库目录', 'memories.db.json · audit.jsonl', LEDGER, 'reselect', '改选') + '</div>' +
+      '<div class="col">' + fld('原数据库目录', 'memories.l0.json · l0-keyring.json', L0DIR, 'reselect', '改选') + '</div></div>' +
+      '<div class="sect"><span>备份</span><span class="badge">至少一处</span></div>' +
+      '<div class="cols2"><div class="col">' + fld('记忆库备份', '二选一', st.bk1, 'bk1', st.bk1 ? '改选' : '选择') + '</div>' +
+      '<div class="col">' + fld('原数据库备份', '二选一', st.bk2, 'bk2', st.bk2 ? '改选' : '选择') + '</div></div>' +
+      '<div class="line-chips"><span class="badge ok">两库分离</span><span class="badge">绝对路径</span><span class="badge">可写</span>' +
+      '<span class="badge warn">改选后重启</span></div>';
+  }
+
+  function panel2(){
+    if (st.pw){
+      return pTop('用于解锁 L0', '已设置', 'ok') +
+        '<div class="state-row"><span>✓ 已设置</span><span class="mono">指纹 ' + FP + '</span></div>' +
+        '<div class="sect"><span>重新生成恢复码</span></div>' +
+        '<div class="grid2" style="margin-top:8px"><div><label class="lbl" for="rg">当前密码</label>' +
+        '<input class="inp" id="rg" type="password" autocomplete="current-password" placeholder="输入当前密码"></div>' +
+        '<div style="display:flex;align-items:flex-end"><button class="btn" id="rgBtn" data-act="regen" disabled>重新生成</button></div></div>' +
+        '<div class="hint">旧码同时作废</div>';
+    }
+    return pTop('解锁 L0 与生成恢复码', '未设置', 'warn') +
+      '<div class="grid2">' +
+      '<div><label class="lbl" for="pw1">管理密码</label><div class="pw-wrap">' +
+      '<input class="inp" id="pw1" type="password" autocomplete="new-password" placeholder="输入管理密码">' +
+      '<button class="eye" type="button" data-act="eye" aria-label="显示密码">显示</button></div></div>' +
+      '<div><label class="lbl" for="pw2">确认密码</label>' +
+      '<input class="inp" id="pw2" type="password" autocomplete="new-password" placeholder="再输一次"></div>' +
+      '</div>' +
+      '<div class="checks" id="pwChecks">' +
+      '<span class="ck" data-c="len"><span class="t">○</span>≥12 位</span>' +
+      '<span class="ck" data-c="upper"><span class="t">○</span>大写</span>' +
+      '<span class="ck" data-c="lower"><span class="t">○</span>小写</span>' +
+      '<span class="ck" data-c="digit"><span class="t">○</span>数字</span>' +
+      '<span class="ck" data-c="sym"><span class="t">○</span>符号</span></div>' +
+      '<div class="btn-row"><button class="btn primary" id="setPw" data-act="setPw" disabled>设置并生成恢复码</button>' +
+      '<span class="hint" id="pwHint">先填密码</span></div>';
+  }
+
+  function panel3(){
+    if (!st.pw){
+      return pTop('一次性', '未就绪', 'warn') +
+        '<div class="empty"><div class="ic">🔒</div><b>先设置 L0 密码</b>' +
+        '<span>恢复码由密码派生</span>' +
+        '<button class="btn" data-act="go2">去设置</button></div>';
+    }
+    var html = pTop('一次性 · 仅本次显示', st.exported ? '已导出' : '未导出', st.exported ? 'ok' : 'bad');
+
+    var left = '';
+    if (st.code){
+      left += '<div class="code"><div class="txt">' + st.code + '</div>' +
+        '<div class="side"><span class="badge bad">仅显示一次</span></div></div>';
+    } else {
+      left += '<div class="hint">明文不再回显，可直接导出</div>';
+    }
+
+    left += '<div class="btn-row">' +
+      (st.code ? '<button class="btn" data-act="copy">复制</button>' : '') +
+      '<button class="btn primary" data-act="export">导出恢复卡</button>' +
+      '<span class="hint">另存为 .txt</span></div>';
+
+    if (st.exported){
+      left += '<div class="state-row"><span>✓ 已导出</span><span class="mono">' + st.file + '</span></div>';
+    }
+
+    var right = kv('指纹', FP) + kv('生成', '2026-12-01 20:18');
+    if (!st.exported) right += '<div class="hint warn">导出后才可进入应用</div>';
+
+    html += '<div class="cols2"><div class="col">' + left + '</div><div class="col">' + right + '</div></div>' +
+      '<div class="danger"><b>密码 + 恢复卡同时丢失 = L0 不可恢复</b></div>' +
+      '<div class="btn-row"><button class="btn link" data-act="go4">下一步：精炼模型（可选）</button></div>';
+    return html;
+  }
+
+  function panel4(){
+    var badge = st.llm === 'ok' ? ['已启用','ok'] : (st.llm === 'skipped' ? ['已跳过','warn'] : ['未配置','']);
+    var html = pTop('可选 · 不配也可用', badge[0], badge[1]);
+
+    if (st.llm === 'skipped'){
+      html += '<div class="state-row" style="border-color:rgba(180,83,9,.24);background:var(--warn-soft);color:var(--warn)">' +
+        '<span>已跳过</span><span>只存 L1 原文</span>' +
+        '<button class="btn sm" data-act="cfg">现在配置</button></div>' +
+        '<div class="hint">随时可在「模型与成本」补配</div>';
+      return html;
+    }
+
+    if (st.llm === 'ok'){
+      html += '<div class="state-row"><span>✓ 已启用</span><span class="mono">' + PRESETS[st.preset].name +
+        (st.model ? ' · ' + st.model : '') + '</span><button class="btn sm" data-act="reprobe">复测</button></div>';
+      return html;
+    }
+
+    var opts = Object.keys(PRESETS).map(function(k){
+      return '<option value="' + k + '"' + (k === st.preset ? ' selected' : '') + '>' + PRESETS[k].name + '</option>';
+    }).join('');
+
+    html += '<div class="grid2"><div><label class="lbl" for="llmPreset">厂商 / 端点</label>' +
+      '<select class="inp" id="llmPreset">' + opts + '</select></div>' +
+      '<div><label class="lbl" for="llmModel">模型</label>' +
+      '<input class="inp" id="llmModel" value="' + (st.model || PRESETS[st.preset].model) + '" placeholder="模型名"></div></div>' +
+      (st.preset === 'custom'
+        ? '<div style="margin-top:10px;max-width:640px"><label class="lbl" for="llmBase">接口地址</label>' +
+          '<input class="inp" id="llmBase" value="' + (st.base || '') + '" placeholder="https://…/v1" autocomplete="off"></div>'
+        : '') +
+      '<div style="margin-top:10px;max-width:640px"><label class="lbl" for="llmKey">API Key</label>' +
+      '<input class="inp" id="llmKey" type="password" value="' + (st.key || '') + '" placeholder="本地端点可留空" autocomplete="off"></div>' +
+      '<div class="btn-row"><button class="btn" data-act="probe">测试连通</button>' +
+      '<button class="btn primary" data-act="llmSave">保存并启用</button>' +
+      '<button class="btn ghost" data-act="skip">暂时跳过</button>' +
+      '<span class="hint ' + (st.probe ? 'ok' : '') + '" id="probeOut">' + (st.probe ? '连通 · ' + st.probe + ' ms' : '') + '</span></div>';
+    return html;
+  }
+
+  function panelDone(){
+    var llm = st.llm === 'ok' ? '精炼模型 · 已启用' : (st.llm === 'skipped' ? '精炼模型 · 已跳过' : '精炼模型 · 未配置');
+    return '<div class="done"><div class="ic">✓</div><h2>设置完成</h2>' +
+      '<p>3 项必需配置已就绪</p>' +
+      '<div class="sum"><span class="badge ok">数据位置</span><span class="badge ok">L0 密码</span>' +
+      '<span class="badge ok">恢复卡</span><span class="badge">' + llm + '</span></div></div>';
+  }
+
+  function renderPanel(){
+    if (st.done) { panel.innerHTML = panelDone(); return; }
+    if (st.step === 1) panel.innerHTML = panel1();
+    else if (st.step === 2) panel.innerHTML = panel2();
+    else if (st.step === 3) panel.innerHTML = panel3();
+    else panel.innerHTML = panel4();
+    if (st.step === 2 && !st.pw) evalPw();
+  }
+
+  function renderBar(){
+    var n = requiredCount();
+    var dots = [1,2,3].map(function(i){
+      var done = i <= n;
+      var cur = !st.done && st.step === i && !done;
+      return '<span class="dot ' + (done ? 'on ' : '') + (cur ? 'cur' : '') + '"></span>';
+    }).join('');
+    $('barDots').innerHTML = dots;
+
+    var missing = [];
+    if (!backupDone()) missing.push('备份');
+    if (!st.pw) missing.push('密码');
+    if (!st.exported) missing.push('恢复卡');
+    $('barTxt').textContent = '必需 ' + n + ' / 3' + (missing.length ? ' · 还差 ' + missing.join('、') : ' · 全部完成');
+
+    $('hdrCount').textContent = n + ' / 3';
+
+    var prev = $('prev'), next = $('next'), hint = $('barHint');
+    prev.disabled = st.step === 1 || st.done;
+
+    if (st.done){
+      next.disabled = false;
+      next.textContent = '进入工作台';
+      hint.textContent = '';
+      return;
+    }
+
+    if (st.step >= 3){
+      next.textContent = '进入应用 →';
+      next.disabled = !requiredDone();
+    } else {
+      next.textContent = '下一步 →';
+      next.disabled = !stepOk(st.step);
+    }
+
+    if (st.step === 1 && !backupDone()) hint.textContent = '先设一处备份';
+    else if (st.step === 2 && !st.pw) hint.textContent = '密码未达要求';
+    else if (st.step === 3 && !st.pw) hint.textContent = '先设置密码';
+    else if (st.step === 3 && !st.exported) hint.textContent = '先导出恢复卡';
+    else hint.textContent = '';
+  }
+
+  function render(){ renderTabs(); renderPanel(); renderBar(); }
+
+  /* ── 密码校验 ─────────────────────────────────────────── */
+  function evalPw(){
+    var p1 = $('pw1'), p2 = $('pw2');
+    if (!p1 || !p2) return;
+    var v = p1.value, v2 = p2.value;
+    var c = {
+      len: v.length >= 12,
+      upper: /[A-Z]/.test(v),
+      lower: /[a-z]/.test(v),
+      digit: /[0-9]/.test(v),
+      sym: /[^A-Za-z0-9]/.test(v)
+    };
+
+    Object.keys(c).forEach(function(k){
+      var el = document.querySelector('.ck[data-c="' + k + '"]');
+      if (!el) return;
+      el.classList.toggle('on', c[k]);
+      el.querySelector('.t').textContent = c[k] ? '●' : '○';
+    });
+
+    var all = c.len && c.upper && c.lower && c.digit && c.sym;
+    var match = v.length > 0 && v === v2;
+    var btn = $('setPw'), hint = $('pwHint');
+    if (!btn) return;
+    btn.disabled = !(all && match);
+
+    if (!v) hint.textContent = '先填密码';
+    else if (!all) hint.textContent = '还差 ' + Object.keys(c).filter(function(k){ return !c[k]; }).length + ' 项';
+    else if (!match) hint.textContent = '两次不一致';
+    else hint.textContent = '可以设置';
+    hint.className = 'hint ' + (all && match ? 'ok' : '');
+
+    if (st.step === 2 && !st.pw){
+      var nx = $('next'), bh = $('barHint');
+      if (nx) nx.disabled = !(all && match);
+      if (bh) bh.textContent = (all && match) ? '' : '密码未达要求';
+    }
+  }
+
+  function evalRegen(){
+    var rg = $('rg'), btn = $('rgBtn');
+    if (!rg || !btn) return;
+    btn.disabled = rg.value.length < 8;
+  }
+
+  /* ── 交互 ─────────────────────────────────────────────── */
+  panel.addEventListener('input', function(e){
+    var t = e.target;
+    if (t.id === 'pw1' || t.id === 'pw2') evalPw();
+    else if (t.id === 'rg') evalRegen();
+    else if (t.id === 'llmModel') st.model = t.value;
+    else if (t.id === 'llmKey') st.key = t.value;
+    else if (t.id === 'llmBase') st.base = t.value;
+  });
+
+  panel.addEventListener('keydown', function(e){
+    if (e.key !== 'Enter') return;
+    if (e.target.id === 'pw1' || e.target.id === 'pw2'){
+      var b = $('setPw');
+      if (b && !b.disabled) b.click();
+    } else if (e.target.id === 'rg'){
+      var rb = $('rgBtn');
+      if (rb && !rb.disabled) rb.click();
+    }
+  });
+
+  panel.addEventListener('change', function(e){
+    if (e.target.id === 'llmPreset'){
+      st.preset = e.target.value;
+      st.model = PRESETS[st.preset].model;
+      renderPanel();
+    }
+  });
+
+  panel.addEventListener('click', function(e){
+    var b = e.target.closest('[data-act]');
+    if (!b) return;
+    var act = b.getAttribute('data-act');
+
+    if (act === 'reselect'){ toast('改选后需重启（设计稿不重启）'); return; }
+    if (act === 'bk1' || act === 'bk2'){
+      var dir = act === 'bk1' ? 'D:\\MemoryBackup\\ledger' : 'D:\\MemoryBackup\\l0';
+      if (act === 'bk1') st.bk1 = dir; else st.bk2 = dir;
+      render();
+      toast('备份目录已设置');
+      return;
+    }
+    if (act === 'eye'){
+      var p1 = $('pw1');
+      if (!p1) return;
+      var show = p1.type === 'password';
+      p1.type = show ? 'text' : 'password';
+      var p2 = $('pw2');
+      if (p2) p2.type = show ? 'text' : 'password';
+      b.textContent = show ? '隐藏' : '显示';
+      return;
+    }
+    if (act === 'setPw'){
+      st.pw = true;
+      st.code = CODE;
+      st.step = 3;
+      render();
+      toast('恢复码已生成 · 只显示本次');
+      return;
+    }
+    if (act === 'regen'){
+      st.code = CODE;
+      render();
+      toast('已重新生成 · 旧码作废');
+      return;
+    }
+    if (act === 'go2'){ st.step = 2; render(); return; }
+    if (act === 'go4'){ st.step = 4; render(); return; }
+    if (act === 'copy'){
+      var code = st.code || '';
+      if (navigator.clipboard && navigator.clipboard.writeText){
+        navigator.clipboard.writeText(code).then(function(){ toast('已复制'); }, function(){ toast('复制失败，请手动选择'); });
+      } else toast('复制不可用，请手动选择');
+      return;
+    }
+    if (act === 'export'){
+      st.exported = true;
+      st.file = FILE;
+      render();
+      toast('已导出 · ' + FILE);
+      return;
+    }
+    if (act === 'probe' || act === 'reprobe'){
+      st.probe = 312;
+      if (act === 'reprobe') st.llm = 'ok';
+      render();
+      toast('连通 · 312 ms');
+      return;
+    }
+    if (act === 'llmSave'){
+      var local = st.preset === 'vllm' || st.preset === 'ollama' || st.preset === 'lmstudio';
+      if (st.preset === 'custom' && !st.base){ toast('先填接口地址'); return; }
+      if (!local && st.preset !== 'custom' && !st.key){ toast('先填 API Key'); return; }
+      st.llm = 'ok';
+      render();
+      toast('已启用精炼模型');
+      return;
+    }
+    if (act === 'skip'){ openModal(); return; }
+    if (act === 'cfg'){ st.llm = 'none'; render(); return; }
+  });
+
+  tabsEl.addEventListener('click', function(e){
+    var b = e.target.closest('[data-step]');
+    if (!b) return;
+    st.done = false;
+    st.step = Number(b.getAttribute('data-step'));
+    render();
+  });
+
+  $('prev').addEventListener('click', function(){
+    if (st.step > 1){ st.step -= 1; render(); }
+  });
+
+  $('next').addEventListener('click', function(){
+    if (st.done){ toast('已进入工作台（设计稿）'); return; }
+    if (st.step >= 3){
+      if (requiredDone()){ st.done = true; render(); }
+      return;
+    }
+    if (stepOk(st.step)){ st.step += 1; render(); }
+  });
+
+  var modal = $('modal');
+  function openModal(){ modal.hidden = false; $('mCancel').focus(); }
+  function closeModal(){ modal.hidden = true; }
+  $('mCancel').addEventListener('click', closeModal);
+  $('mOk').addEventListener('click', function(){
+    st.llm = 'skipped';
+    closeModal();
+    render();
+    toast('已跳过 · 只存 L1 原文');
+  });
+  modal.addEventListener('click', function(e){ if (e.target === modal) closeModal(); });
+  document.addEventListener('keydown', function(e){
+    if (e.key === 'Escape' && !modal.hidden) closeModal();
+  });
+
+  render();
+
+  if (new URLSearchParams(location.search).get('solo') === '1'){
+    document.querySelector('.wrap').innerHTML =
+      '<div class="solo"><div class="ic">!</div><h1>需要桌面端</h1>' +
+      '<p>浏览器读不到本机目录与密钥环，设置不会生效。</p>' +
+      '<div class="row"><span class="badge warn">未连接宿主</span>' +
+      '<button class="btn sm" disabled>重新检测</button></div></div>';
+  }
+})();
+</script>
+</body>
+</html>

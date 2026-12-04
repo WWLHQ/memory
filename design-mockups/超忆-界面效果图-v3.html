@@ -1,0 +1,570 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>超忆 · 界面效果图 v3（靛蓝 + 琥珀 · 三主题）</title>
+<style>
+:root{
+  --bg:#E7EBF1;--surface:#FFFFFF;--surface2:#F4F6FA;
+  --ink:#16202E;--tx2:#46536A;--muted:#7B8797;--line:#DCE3EC;--line2:#EAEEF4;
+  --brand:#2B5CE2;--brand-ink:#FFFFFF;--brand-soft:rgba(43,92,226,.09);--sel:rgba(43,92,226,.10);
+  --gold:#B97A24;--ok:#12805C;--warn:#B0741A;--bad:#C4402F;
+  --okS:rgba(18,128,92,.10);--warnS:rgba(176,116,26,.11);--badS:rgba(196,64,47,.09);
+  --l0:#8792A3;--l1:#2E9BB5;--l2:#3E7BC4;--l3:#6C6FC8;--l4:#9A5FC0;--l5:#C25790;--l6:#B98A24;
+  --mono:ui-monospace,"Cascadia Mono",Consolas,"SF Mono",monospace;
+  --sans:"PingFang SC","Microsoft YaHei","Segoe UI",system-ui,sans-serif;
+}
+html:has(#th-dark:checked){
+  --bg:#0E1218;--surface:#171C24;--surface2:#1D232D;
+  --ink:#E7ECF4;--tx2:#AFBACB;--muted:#7C8899;--line:#2B333F;--line2:#232B35;
+  --brand:#5B86FF;--brand-ink:#0A1020;--brand-soft:rgba(91,134,255,.14);--sel:rgba(91,134,255,.16);
+  --gold:#E0A544;--ok:#3FB488;--warn:#D9A23A;--bad:#E4695A;
+  --okS:rgba(63,180,136,.13);--warnS:rgba(217,162,58,.13);--badS:rgba(228,105,90,.12);
+  --l0:#7C8899;--l1:#3FB6CB;--l2:#5B93DC;--l3:#8A8DE0;--l4:#B582DA;--l5:#DA77AC;--l6:#D2A63C;
+}
+@media(prefers-color-scheme:dark){html:has(#th-sys:checked){
+  --bg:#0E1218;--surface:#171C24;--surface2:#1D232D;
+  --ink:#E7ECF4;--tx2:#AFBACB;--muted:#7C8899;--line:#2B333F;--line2:#232B35;
+  --brand:#5B86FF;--brand-ink:#0A1020;--brand-soft:rgba(91,134,255,.14);--sel:rgba(91,134,255,.16);
+  --gold:#E0A544;--ok:#3FB488;--warn:#D9A23A;--bad:#E4695A;
+  --okS:rgba(63,180,136,.13);--warnS:rgba(217,162,58,.13);--badS:rgba(228,105,90,.12);
+  --l0:#7C8899;--l1:#3FB6CB;--l2:#5B93DC;--l3:#8A8DE0;--l4:#B582DA;--l5:#DA77AC;--l6:#D2A63C;
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:12px/1.5 var(--sans);padding:0 0 40px}
+.tr{position:absolute;opacity:0;pointer-events:none}
+.ic{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+svg.d{position:absolute;width:0;height:0;overflow:hidden}
+.wrap{max-width:1180px;margin:0 auto;padding:0 14px}
+.topbar{position:sticky;top:0;z-index:50;background:var(--surface);border-bottom:1px solid var(--line);box-shadow:0 1px 4px rgba(0,0,0,.06)}
+.topin{max-width:1180px;margin:0 auto;padding:9px 14px;display:flex;align-items:center;gap:12px}
+.brand{display:flex;align-items:center;gap:8px;font-weight:500;font-size:14px;letter-spacing:.03em}
+.brand .mk{width:22px;height:22px}
+.topin .sub{color:var(--muted);font-size:11px}
+.topin .ver{font:10px var(--mono);color:var(--muted);border:1px solid var(--line);border-radius:3px;padding:1px 6px}
+.navjump{display:flex;gap:2px;margin-left:auto}
+.navjump a{font-size:11px;color:var(--tx2);text-decoration:none;padding:4px 9px;border-radius:5px}
+.navjump a:hover{background:var(--sel);color:var(--brand)}
+.theme{display:flex;height:26px;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.theme label{display:flex;align-items:center;gap:4px;padding:0 10px;font-size:11px;color:var(--muted);cursor:pointer;background:var(--surface);border-right:1px solid var(--line)}
+.theme label:last-child{border-right:0}
+html:has(#th-light:checked) .theme label[for=th-light],html:has(#th-dark:checked) .theme label[for=th-dark],html:has(#th-sys:checked) .theme label[for=th-sys]{background:var(--brand);color:var(--brand-ink)}
+section{padding-top:26px}
+.sec-h{display:flex;align-items:baseline;gap:10px;margin-bottom:12px}
+.sec-h .no{font:11px var(--mono);color:var(--brand);border:1px solid var(--brand);border-radius:3px;padding:1px 6px}
+.sec-h h2{font-size:15px;font-weight:500;margin:0}
+.sec-h .d{font-size:11px;color:var(--muted)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.ph{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--line2)}
+.ph h3{font-size:12px;font-weight:500;margin:0}
+.ph .hint{margin-left:auto;font:10px var(--mono);color:var(--muted)}
+/* ---- symbol ---- */
+.symgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:14px}
+.symcard{border:1px solid var(--line);border-radius:8px;padding:15px;display:flex;flex-direction:column;gap:10px;background:var(--surface)}
+.bigbox{height:96px;background:var(--surface2);border:1px solid var(--line);border-radius:8px;display:grid;place-items:center}
+.bigbox svg{width:58px;height:58px}
+.row1{display:flex;align-items:center;gap:8px}
+.nm{font-size:14px;font-weight:500}
+.badge{font:10px var(--mono);color:var(--brand);border:1px solid var(--brand);border-radius:3px;padding:1px 5px}
+.badge.g{color:var(--gold);border-color:var(--gold)}
+.desc{font-size:11.5px;color:var(--tx2);line-height:1.6;min-height:55px}
+.prev{display:flex;align-items:center;gap:8px;padding-top:10px;border-top:1px solid var(--line)}
+.mini{width:32px;height:32px;border-radius:5px;display:grid;place-items:center;background:var(--surface2);border:1px solid var(--line)}
+.mini svg{width:18px;height:18px}
+.mini.dk{background:#0E1218;--brand:#5B86FF;--gold:#E0A544;border-color:#2B333F}
+.mini.xs svg{width:12px;height:12px}
+.brandbar{display:flex;align-items:center;gap:7px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--surface2)}
+.brandbar svg{width:20px;height:20px}
+.brandbar b{font-size:13px;font-weight:500;letter-spacing:.06em}
+.brandbar span{font:9px var(--mono);color:var(--muted);letter-spacing:.12em;margin-left:auto}
+/* ---- app window ---- */
+.desk{background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:11px}
+.win{background:var(--surface);border:1px solid var(--line);border-radius:7px;overflow:hidden;height:650px;display:flex;flex-direction:column}
+.titlebar{height:34px;flex:none;display:flex;align-items:center;gap:9px;padding:0 0 0 11px;background:var(--surface2);border-bottom:1px solid var(--line)}
+.crumb{color:var(--muted);font-size:11px;display:flex;align-items:center;gap:6px;margin-left:6px}
+.crumb b{color:var(--tx2);font-weight:400}
+.tb-r{margin-left:auto;display:flex;align-items:center;height:100%}
+.wbtns{display:flex;height:100%;width:100px;border-left:1px solid var(--line);margin-left:10px}
+.wbtns span{flex:1;display:grid;place-items:center;color:var(--muted);font-size:11px}
+.menubar{height:25px;flex:none;display:flex;align-items:center;padding:0 9px;border-bottom:1px solid var(--line2);gap:2px;font-size:11px}
+.mi{padding:2px 9px;color:var(--tx2);border-radius:4px}
+.mstat{margin-left:auto;display:flex;gap:12px;color:var(--muted);font-size:10.5px;align-items:center;padding-right:4px}
+.dot{width:6px;height:6px;border-radius:50%;display:inline-block;flex:none}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}
+.pulse{position:relative}.pulse::after{content:"";position:absolute;inset:-3px;border-radius:50%;border:1px solid var(--ok);opacity:.4;animation:pl 1.8s ease-out infinite}
+@keyframes pl{0%{transform:scale(.6);opacity:.5}100%{transform:scale(1.5);opacity:0}}
+.ribbon{height:46px;flex:none;display:flex;align-items:center;gap:4px;padding:0 10px;border-bottom:1px solid var(--line)}
+.rgrp{display:flex;align-items:center;gap:3px;padding:0 9px;border-right:1px solid var(--line2);height:26px}
+.rbtn{display:inline-flex;align-items:center;gap:6px;height:27px;padding:0 10px;border:1px solid var(--line);background:var(--surface);color:var(--tx2);border-radius:5px;font-size:11px;cursor:pointer;font-family:var(--sans)}
+.rbtn:hover{border-color:var(--brand);color:var(--brand)}
+.rbtn.pri{background:var(--brand);border-color:var(--brand);color:var(--brand-ink);font-weight:500}
+.cmds{margin-left:auto;display:flex;align-items:center;gap:7px;height:26px;width:190px;padding:0 9px;background:var(--surface2);border:1px solid var(--line);border-radius:5px;color:var(--muted);font-size:11px}
+.cmds kbd{margin-left:auto;font:10px var(--mono);border:1px solid var(--line);border-radius:3px;padding:0 5px;background:var(--surface)}
+.body{flex:1;display:flex;min-height:0}
+.nav{width:180px;flex:none;background:var(--surface);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.nav-h{height:26px;flex:none;display:flex;align-items:center;padding:0 11px;font-size:10px;letter-spacing:.1em;color:var(--muted);border-bottom:1px solid var(--line2)}
+.nav-s{margin:6px 8px;height:23px;flex:none;display:flex;align-items:center;gap:6px;padding:0 8px;border:1px solid var(--line);border-radius:5px;color:var(--muted);font-size:11px;background:var(--surface2)}
+.nav-l{flex:1;overflow:auto;padding-bottom:4px}
+.ng{font-size:9.5px;letter-spacing:.12em;color:var(--muted);padding:8px 11px 3px}
+.ni{display:flex;align-items:center;gap:8px;height:24px;padding:0 10px 0 11px;font-size:11.5px;color:var(--tx2);cursor:pointer;border-left:2px solid transparent}
+.ni:hover{background:var(--sel);color:var(--ink)}
+.ni.on{background:var(--brand-soft);color:var(--brand);border-left-color:var(--brand);font-weight:500}
+.ni .ic{width:13px;height:13px;color:var(--muted)}
+.ni.on .ic{color:var(--brand)}
+.ni .cnt{margin-left:auto;font:10px var(--mono);color:var(--muted);background:var(--surface2);border:1px solid var(--line2);border-radius:8px;padding:0 5px}
+.strata{border-top:1px solid var(--line);padding:7px 10px 8px;flex:none}
+.strata h5{font-size:9.5px;color:var(--muted);letter-spacing:.1em;margin:0 0 5px;font-weight:400}
+.strata .r{display:flex;align-items:center;gap:6px;font:10px var(--mono);color:var(--tx2);padding:1px 0}
+.strata .r b{margin-left:auto;font-weight:400;color:var(--muted)}
+.sq{width:7px;height:7px;border-radius:2px;flex:none}
+.main{flex:1;min-width:0;background:var(--bg);display:flex;flex-direction:column;overflow:hidden}
+.tabs{height:31px;flex:none;display:flex;align-items:flex-end;gap:2px;padding:0 10px;background:var(--surface2);border-bottom:1px solid var(--line)}
+.tab{padding:6px 13px 5px;font-size:11.5px;color:var(--muted);cursor:pointer;border:1px solid transparent;border-bottom:0;border-radius:6px 6px 0 0}
+.tab:hover{color:var(--ink)}
+.view{flex:1;min-height:0;overflow:auto;padding:12px 14px;display:none;flex-direction:column;gap:11px}
+.phead{display:flex;align-items:baseline;gap:9px}
+.phead h1{font-size:15px;font-weight:500;margin:0}
+.phead .sub{color:var(--muted);font-size:11px}
+.phead .rt{margin-left:auto;display:flex;gap:7px}
+.alert{display:flex;align-items:center;gap:9px;background:var(--warnS);border:1px solid var(--warn);border-radius:6px;padding:8px 11px;font-size:11.5px;flex:none}
+.alert .tag{font:10px var(--mono);background:var(--warn);color:#fff;border-radius:3px;padding:1px 6px}
+.alert .go{margin-left:auto;color:var(--warn);font-size:11px}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;flex:none}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:11px 13px;position:relative;overflow:hidden}
+.card .k{font-size:10.5px;color:var(--muted);display:flex;align-items:center;gap:5px}
+.card .v{font:500 24px/1.15 var(--mono);letter-spacing:-.02em;margin-top:5px}
+.card .v em{font-style:normal;font-size:12px;color:var(--muted);font-weight:400;margin-left:2px}
+.card .d{font-size:10.5px;color:var(--muted);margin-top:3px}
+.card .d.up{color:var(--ok)}
+.card .acc{position:absolute;right:0;top:0;width:26px;height:26px;border-left:1px solid var(--line2);border-bottom:1px solid var(--line2);border-radius:0 6px 0 6px;background:var(--brand-soft)}
+.cols{display:grid;gap:11px;flex:1;min-height:0;align-items:start}
+.cols.a{grid-template-columns:1.45fr 1fr}
+.box{background:var(--surface);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.bd{padding:10px 12px}
+.lbar{display:flex;align-items:center;gap:9px;padding:3px 0}
+.lbar .nm2{width:66px;font:10px var(--mono);color:var(--tx2);display:flex;align-items:center;gap:6px}
+.lbar .trk{flex:1;height:9px;background:var(--surface2);border-radius:2px;overflow:hidden}
+.lbar .trk i{display:block;height:100%;border-radius:2px}
+.lbar .v{width:40px;text-align:right;font:10px var(--mono);color:var(--muted)}
+table.t{width:100%;border-collapse:collapse;font-size:11px}
+.t th{font-size:10px;font-weight:400;color:var(--muted);text-align:left;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--surface2);white-space:nowrap}
+.t td{padding:6px 10px;border-bottom:1px solid var(--line2);vertical-align:middle}
+.t tr:last-child td{border-bottom:0}
+.t tr:hover td{background:var(--sel)}
+.tm{font-family:var(--mono);color:var(--muted);font-size:10px}
+.bdg{display:inline-flex;align-items:center;gap:4px;font:10px var(--mono);border:1px solid var(--line);border-radius:3px;padding:1px 6px;color:var(--muted);white-space:nowrap}
+.bdg.ok{color:var(--ok);border-color:var(--ok);background:var(--okS)}
+.bdg.warn{color:var(--warn);border-color:var(--warn);background:var(--warnS)}
+.bdg.bad{color:var(--bad);border-color:var(--bad);background:var(--badS)}
+.bdg.acc{color:var(--brand);border-color:var(--brand);background:var(--brand-soft)}
+.svc{display:flex;align-items:center;gap:8px;padding:5px 12px;font-size:11px;border-bottom:1px solid var(--line2)}
+.svc:last-child{border-bottom:0}
+.svc .n2{font-weight:500}.svc .ds{color:var(--muted);font-size:10px}.svc .rt{margin-left:auto;font:10px var(--mono);color:var(--muted)}
+.filters{display:flex;gap:7px;flex-wrap:wrap;flex:none;align-items:center}
+.inp,.sel{background:var(--surface);border:1px solid var(--line);border-radius:5px;color:var(--ink);font-family:var(--sans);font-size:11px;padding:5px 9px;outline:none;height:28px}
+.inp:focus,.sel:focus{border-color:var(--brand);box-shadow:0 0 0 2px var(--brand-soft)}
+.inp.w1{width:200px}.inp.w2{width:125px}
+.btn{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:5px;padding:0 12px;height:28px;font-size:11px;cursor:pointer;font-family:var(--sans)}
+.btn:hover{border-color:var(--brand);color:var(--brand)}
+.btn.pri{background:var(--brand);border-color:var(--brand);color:var(--brand-ink);font-weight:500}
+.note{font-size:10.5px;color:var(--muted)}
+.split{display:grid;grid-template-columns:1fr 220px;gap:11px;flex:1;min-height:0}
+.insp{background:var(--surface);border:1px solid var(--line);border-radius:6px;overflow:hidden;display:flex;flex-direction:column}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;font-size:11px;padding:10px 12px}
+.kv dt{color:var(--muted);font-size:10px;white-space:nowrap}
+.kv dd{font:10px var(--mono);margin:0;word-break:break-all;color:var(--tx2)}
+.ta{width:100%;min-height:60px;resize:vertical;background:var(--surface2);border:1px solid var(--line);border-radius:5px;color:var(--ink);font-family:var(--sans);font-size:11px;padding:7px 9px;line-height:1.55;outline:none}
+.hit{padding:9px 12px;border-bottom:1px solid var(--line2)}
+.hit:last-child{border-bottom:0}
+.hit .top{display:flex;align-items:center;gap:7px;margin-bottom:4px}
+.hit .rk{font:11px var(--mono);color:var(--brand);font-weight:500}
+.hit .txt{font-size:11.5px;line-height:1.55}
+.hit .meta{margin-top:5px;display:flex;gap:11px;font:10px var(--mono);color:var(--muted)}
+mark{background:var(--brand-soft);color:var(--brand);padding:0 1px;border-radius:2px}
+.rel{height:3px;width:44px;background:var(--surface2);border-radius:2px;overflow:hidden;display:inline-block;vertical-align:middle}
+.rel i{display:block;height:100%;background:var(--brand)}
+.field{display:flex;flex-direction:column;gap:5px;font-size:11px;color:var(--tx2)}
+.fgrid{display:grid;grid-template-columns:1fr 1fr;gap:11px}
+.range{width:100%;accent-color:var(--brand)}
+.statusbar{height:24px;flex:none;display:flex;align-items:center;background:var(--surface2);border-top:1px solid var(--line);font-size:10.5px;color:var(--muted)}
+.sb{display:flex;align-items:center;gap:5px;padding:0 10px;height:100%;border-right:1px solid var(--line2);white-space:nowrap}
+.sb.r{margin-left:auto;display:flex;height:100%}
+.pager{display:flex;align-items:center;gap:6px;padding:7px 11px;border-top:1px solid var(--line2);font:10px var(--mono);color:var(--muted)}
+.pg{border:1px solid var(--line);border-radius:3px;padding:1px 7px;background:var(--surface)}
+.pg.on{border-color:var(--brand);color:var(--brand);background:var(--brand-soft)}
+/* page switching */
+#pg-home:checked~* .v-home,#pg-mem:checked~* .v-mem,#pg-ret:checked~* .v-ret,#pg-write:checked~* .v-write,#pg-audit:checked~* .v-audit{display:flex}
+body:has(#pg-home:checked) .tab[for=pg-home],body:has(#pg-mem:checked) .tab[for=pg-mem],body:has(#pg-ret:checked) .tab[for=pg-ret],body:has(#pg-write:checked) .tab[for=pg-write],body:has(#pg-audit:checked) .tab[for=pg-audit]{background:var(--bg);border-color:var(--line);color:var(--brand);font-weight:500}
+body:has(#pg-home:checked) .ni[for=pg-home],body:has(#pg-mem:checked) .ni[for=pg-mem],body:has(#pg-ret:checked) .ni[for=pg-ret],body:has(#pg-write:checked) .ni[for=pg-write],body:has(#pg-audit:checked) .ni[for=pg-audit]{background:var(--brand-soft);color:var(--brand);border-left-color:var(--brand);font-weight:500}
+/* ---- design system ---- */
+.dsgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:14px}
+.sec{background:var(--surface2);border-radius:8px;padding:14px 15px}
+.sec h4{font-size:12px;font-weight:500;margin:0 0 12px}
+.swatches{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
+.sw{border-radius:7px;overflow:hidden;border:1px solid var(--line)}
+.sw .c{height:40px}.sw .l{font:9.5px var(--mono);text-align:center;padding:4px 2px;background:var(--surface);color:var(--tx2)}
+.themes{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.th{border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.th .prev{height:58px;padding:8px;display:flex;flex-direction:column;gap:5px}
+.th .bar{height:9px;border-radius:2px}
+.th .cap{font:10px var(--mono);text-align:center;padding:5px;background:var(--surface);color:var(--tx2);border-top:1px solid var(--line)}
+.lightprev{background:#EEF1F6}.lightprev .a{background:#2B5CE2}.lightprev .b{background:#fff;border:1px solid #DCE3EC}.lightprev .c{background:#B97A24}
+.darkprev{background:#12161D}.darkprev .a{background:#5B86FF}.darkprev .b{background:#1D232D;border:1px solid #2B333F}.darkprev .c{background:#E0A544}
+.sysprev{background:linear-gradient(90deg,#EEF1F6 50%,#12161D 50%)}.sysprev .a{background:linear-gradient(90deg,#2B5CE2 50%,#5B86FF 50%)}.sysprev .b{background:linear-gradient(90deg,#fff 50%,#1D232D 50%)}.sysprev .c{background:linear-gradient(90deg,#B97A24 50%,#E0A544 50%)}
+.ladd{display:flex;gap:4px;align-items:end;flex-wrap:wrap}
+.ladd .b{width:38px;text-align:center}
+.ladd .bar{height:34px;border-radius:3px 3px 0 0;margin:0 auto 4px;width:26px}
+.ladd .t{font:9px var(--mono);color:var(--tx2)}.ladd .n{font:9px var(--mono);color:var(--muted)}
+.states{display:flex;gap:8px;flex-wrap:wrap}
+.st{font-size:11px;padding:5px 11px;border-radius:6px;border:1px solid var(--line);color:var(--tx2);background:var(--surface)}
+.st.pri{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:500}
+.st.hov{border-color:var(--brand);color:var(--brand)}
+.st.focus{box-shadow:0 0 0 2px var(--brand-soft);border-color:var(--brand)}
+.st.dis{opacity:.45}.st.sel{background:var(--brand-soft);border-color:var(--brand);color:var(--brand)}
+.kbd{font:10px var(--mono);border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:1px 6px;background:var(--surface);color:var(--tx2)}
+/* ---- overview wall ---- */
+.ow{display:grid;grid-template-columns:repeat(4,1fr);gap:9px;padding:14px}
+.grp{grid-column:1/-1;font-size:10px;letter-spacing:.12em;color:var(--muted);padding:4px 0 0;display:flex;align-items:center;gap:8px}
+.grp:after{content:"";flex:1;height:1px;background:var(--line)}
+.shot{background:var(--surface);border:1px solid var(--line);border-radius:7px;overflow:hidden;display:flex;flex-direction:column}
+.sh-t{height:19px;flex:none;display:flex;align-items:center;gap:5px;padding:0 7px;border-bottom:1px solid var(--line);background:var(--surface2)}
+.sh-t .d{width:4px;height:4px;border-radius:50%;background:var(--muted);opacity:.5}
+.sh-t .nm{font-size:9.5px;color:var(--tx2);margin-left:3px}
+.sh-b{flex:1;padding:6px;display:flex;gap:5px;min-height:82px}
+.sd{width:22px;flex:none;background:var(--surface2);border-radius:3px;padding:3px 2px;display:flex;flex-direction:column;gap:3px}
+.sd i{height:4px;border-radius:2px;background:var(--line);display:block}
+.sd i.on{background:var(--brand);opacity:.65}
+.sc{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.r{display:flex;gap:4px}
+.ln{height:5px;border-radius:2px;background:var(--line);display:block}
+.ln.b{background:var(--brand);opacity:.5}.ln.g{background:var(--gold);opacity:.6}
+.c2{background:var(--surface2);border:1px solid var(--line);border-radius:3px;padding:4px;display:flex;flex-direction:column;gap:3px}
+.big{height:15px;border-radius:3px;background:var(--brand);opacity:.85;display:grid;place-items:center;color:#fff;font:8px var(--mono)}
+.q{height:9px;border:1px solid var(--line);border-radius:3px;background:var(--surface2)}
+.tbl{display:flex;flex-direction:column;gap:2px}
+.tbl .tr2{display:flex;gap:3px;align-items:center}
+.bdg2{font:7px var(--mono);border:1px solid var(--brand);color:var(--brand);border-radius:2px;padding:0 3px;flex:none}
+.bdg2.w{color:var(--warn);border-color:var(--warn)}.bdg2.o{color:var(--ok);border-color:var(--ok)}
+.lg{display:flex;gap:2px;align-items:flex-end;height:26px;margin-top:auto}
+.lg i{flex:1;background:var(--brand);opacity:.35;border-radius:1px 1px 0 0}
+.dt{width:5px;height:5px;border-radius:50%;background:var(--ok);flex:none}.dt.w{background:var(--warn)}
+.pill{font:7px var(--mono);color:var(--muted);text-align:center;margin-top:2px}
+.foot{text-align:center;color:var(--muted);font-size:11px;padding-top:26px}
+</style>
+</head>
+<body>
+<input class="tr" type="radio" name="th" id="th-sys" checked>
+<input class="tr" type="radio" name="th" id="th-light">
+<input class="tr" type="radio" name="th" id="th-dark">
+<input class="tr" type="radio" name="pg" id="pg-home" checked>
+<input class="tr" type="radio" name="pg" id="pg-mem">
+<input class="tr" type="radio" name="pg" id="pg-ret">
+<input class="tr" type="radio" name="pg" id="pg-write">
+<input class="tr" type="radio" name="pg" id="pg-audit">
+
+<svg class="d"><defs>
+<symbol id="i-home" viewBox="0 0 16 16"><path d="M2.5 7.5 8 2.5l5.5 5v6h-11z"/><path d="M6.5 13.5v-4h3v4"/></symbol>
+<symbol id="i-write" viewBox="0 0 16 16"><path d="M3 13h10M3.5 10.5 11 3l2 2-7.5 7.5H3.5z"/></symbol>
+<symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3.3 3.3"/></symbol>
+<symbol id="i-db" viewBox="0 0 16 16"><ellipse cx="8" cy="3.5" rx="5.5" ry="2"/><path d="M2.5 3.5v9c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2v-9M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2"/></symbol>
+<symbol id="i-layers" viewBox="0 0 16 16"><path d="m8 2 6 3-6 3-6-3z"/><path d="m2 8.5 6 3 6-3M2 11.5l6 3 6-3"/></symbol>
+<symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></symbol>
+<symbol id="i-scale" viewBox="0 0 16 16"><path d="M8 2.5v11M3 5h10M4 5l-2 4a2.2 2.2 0 0 0 4 0zM12 5l-2 4a2.2 2.2 0 0 0 4 0z"/></symbol>
+<symbol id="i-agent" viewBox="0 0 16 16"><path d="M5.5 6.5v-2a2.5 2.5 0 0 1 5 0v2M4 6.5h8v4a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3z"/></symbol>
+<symbol id="i-chart" viewBox="0 0 16 16"><path d="M2 14V2M2 14h12M5 11V8M8 11V5M11 11v-4.5"/></symbol>
+<symbol id="i-sync" viewBox="0 0 16 16"><path d="M13 6.5A5 5 0 0 0 3.8 5M3 9.5a5 5 0 0 0 9.2 1.5"/><path d="M13 2.5v4h-4M3 13.5v-4h4"/></symbol>
+<symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6 5 5M11 11l1.4 1.4M12.4 3.6 11 5M5 11l-1.4 1.4"/></symbol>
+<symbol id="i-shield" viewBox="0 0 16 16"><path d="M8 1.8 13.5 4v4.2c0 3.2-2.4 5.4-5.5 6-3.1-.6-5.5-2.8-5.5-6V4z"/></symbol>
+<symbol id="i-list" viewBox="0 0 16 16"><path d="M5.5 4h9M5.5 8h9M5.5 12h9M2.5 4h.01M2.5 8h.01M2.5 12h.01"/></symbol>
+<symbol id="i-book" viewBox="0 0 16 16"><path d="M3 2.5h8.5a1.5 1.5 0 0 1 1.5 1.5v9.5H4.5A1.5 1.5 0 0 1 3 12V2.5z"/><path d="M3 12a1.5 1.5 0 0 0 1.5 1.5H13"/></symbol>
+<symbol id="i-key" viewBox="0 0 16 16"><circle cx="5.5" cy="10.5" r="2.7"/><path d="m7.5 8.5 6-6M11 5l1.8 1.8M9 7l1.5 1.5"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></symbol>
+<symbol id="i-export" viewBox="0 0 16 16"><path d="M8 2.5v8M5 7.5 8 10.5 11 7.5M2.5 13.5h11"/></symbol>
+<symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+<symbol id="i-sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.5 3.5 4.6 4.6M11.4 11.4l1.1 1.1M12.5 3.5 11.4 4.6M4.6 11.4l-1.1 1.1"/></symbol>
+<symbol id="i-moon" viewBox="0 0 16 16"><path d="M13.5 9.5A5.5 5.5 0 0 1 6.5 2.5a5.5 5.5 0 1 0 7 7z"/></symbol>
+<symbol id="i-sys" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="9" rx="1"/><path d="M2 6.5h12M4.5 14h7"/></symbol>
+<symbol id="s1" viewBox="0 0 20 20"><rect x="1.6" y="8.6" width="9" height="9" rx="1.9" fill="none" stroke="var(--brand)" stroke-width="1.5" opacity=".30"/><rect x="5" y="5" width="9" height="9" rx="1.9" fill="none" stroke="var(--brand)" stroke-width="1.6" opacity=".62"/><rect x="8.4" y="1.6" width="9" height="9" rx="1.9" fill="none" stroke="var(--brand)" stroke-width="1.7"/><circle cx="15.8" cy="3.8" r="2.05" fill="var(--gold)"/></symbol>
+<symbol id="s2" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.4" fill="none" stroke="var(--brand)" stroke-width="1.35" opacity=".28"/><circle cx="10" cy="10" r="5.8" fill="none" stroke="var(--brand)" stroke-width="1.5" opacity=".56"/><circle cx="10" cy="10" r="3.2" fill="none" stroke="var(--brand)" stroke-width="1.6"/><circle cx="10" cy="10" r="1.35" fill="var(--gold)"/></symbol>
+<symbol id="s3" viewBox="0 0 20 20"><rect x="1.6" y="4" width="10.6" height="12.6" rx="1.7" fill="none" stroke="var(--brand)" stroke-width="1.35" opacity=".28"/><rect x="4.2" y="4" width="10.6" height="12.6" rx="1.7" fill="none" stroke="var(--brand)" stroke-width="1.5" opacity=".56"/><rect x="6.8" y="4" width="10.6" height="12.6" rx="1.7" fill="var(--brand)" fill-opacity=".09" stroke="var(--brand)" stroke-width="1.6"/><path d="M9.6 1.6 v6.3 l2.1 -1.7 l2.1 1.7 v-6.3 z" fill="var(--gold)"/></symbol>
+</defs></svg>
+
+<header class="topbar"><div class="topin">
+  <div class="brand"><svg class="mk"><use href="#s1"/></svg>超忆</div>
+  <span class="sub">界面效果图 v3 · 靛蓝 + 琥珀</span>
+  <span class="ver">22 页面</span>
+  <nav class="navjump"><a href="#sym">符号</a><a href="#app">主界面</a><a href="#ds">设计系统</a><a href="#wall">总览墙</a></nav>
+  <div class="theme"><label for="th-light">浅色</label><label for="th-dark">深色</label><label for="th-sys">随系统</label></div>
+</div></header>
+
+<div class="wrap">
+<section id="sym">
+  <div class="sec-h"><span class="no">01</span><h2>品牌符号 · 三选一</h2><span class="d">纯矢量 / 单色可辨 / 深浅通用，点顶部切主题看深色效果</span></div>
+  <div class="panel"><div class="symgrid">
+    <div class="symcard"><div class="bigbox"><svg><use href="#s1"/></svg></div><div class="row1"><span class="nm">记忆晶格</span><span class="badge">推荐 · 现方案精修</span></div><div class="desc">三层错落记忆片 = L0→L6 分层生长；琥珀晶核 = 记忆锚点。几何最简，16px 下仍清晰，最贴合产品内核。</div><div class="prev"><div class="mini xs"><svg><use href="#s1"/></svg></div><div class="mini"><svg><use href="#s1"/></svg></div><div class="mini dk"><svg><use href="#s1"/></svg></div><span class="badge g">小尺寸可辨</span></div><div class="brandbar"><svg><use href="#s1"/></svg><b>超忆</b><span>CHAOYI</span></div></div>
+    <div class="symcard"><div class="bigbox"><svg><use href="#s2"/></svg></div><div class="row1"><span class="nm">记忆年轮</span><span class="badge g">内敛 · 沉淀感</span></div><div class="desc">同心层级环 = 记忆层层沉淀；中心琥珀点 = 核心事实。更圆润、更"记忆库"，但工程识别度略弱于晶格。</div><div class="prev"><div class="mini xs"><svg><use href="#s2"/></svg></div><div class="mini"><svg><use href="#s2"/></svg></div><div class="mini dk"><svg><use href="#s2"/></svg></div><span class="badge g">中心锚点</span></div><div class="brandbar"><svg><use href="#s2"/></svg><b>超忆</b><span>CHAOYI</span></div></div>
+    <div class="symcard"><div class="bigbox"><svg><use href="#s3"/></svg></div><div class="row1"><span class="nm">层叠档案</span><span class="badge g">具象 · 资料感</span></div><div class="desc">三张错落卡片 = 分层记忆库；琥珀书签 = 快速定位。最直观好懂，但"工具味"最重，偏传统资料管理软件。</div><div class="prev"><div class="mini xs"><svg><use href="#s3"/></svg></div><div class="mini"><svg><use href="#s3"/></svg></div><div class="mini dk"><svg><use href="#s3"/></svg></div><span class="badge g">书签锚点</span></div><div class="brandbar"><svg><use href="#s3"/></svg><b>超忆</b><span>CHAOYI</span></div></div>
+  </div></div>
+</section>
+
+<section id="app">
+  <div class="sec-h"><span class="no">02</span><h2>主界面 · 五个核心场景</h2><span class="d">点左侧导航或页签切换首页 / 记忆库 / 检索 / 写入 / 审计</span></div>
+  <div class="desk"><div class="win">
+    <div class="titlebar">
+      <div class="brand"><svg class="mk" style="width:18px;height:18px"><use href="#s1"/></svg>超忆</div>
+      <div class="crumb">默认记忆库 <span style="color:var(--line)">/</span> <b>工作台</b></div>
+      <div class="tb-r"><div class="wbtns"><span>—</span><span>□</span><span>×</span></div></div>
+    </div>
+    <div class="menubar">
+      <span class="mi">文件</span><span class="mi">编辑</span><span class="mi">视图</span><span class="mi">工具</span><span class="mi">帮助</span>
+      <div class="mstat"><span><span class="dot ok pulse"></span> 内核运行中</span><span class="mono">MCP :8204</span><span>L0 <b style="color:var(--warn);font-weight:400">已锁定</b></span></div>
+    </div>
+    <div class="ribbon">
+      <div class="rgrp"><label class="rbtn pri" for="pg-write"><svg class="ic"><use href="#i-plus"/></svg>新建记忆</label><label class="rbtn" for="pg-ret"><svg class="ic"><use href="#i-search"/></svg>检索</label></div>
+      <div class="rgrp"><label class="rbtn" for="pg-mem"><svg class="ic"><use href="#i-db"/></svg>记忆库</label><button class="rbtn"><svg class="ic"><use href="#i-key"/></svg>解锁 L0</button></div>
+      <div class="rgrp"><button class="rbtn"><svg class="ic"><use href="#i-refresh"/></svg>刷新</button><button class="rbtn"><svg class="ic"><use href="#i-export"/></svg>导出</button></div>
+      <div class="cmds"><svg class="ic" style="width:12px;height:12px"><use href="#i-search"/></svg>查找命令 / 记忆<kbd>Ctrl K</kbd></div>
+    </div>
+    <div class="body">
+      <aside class="nav">
+        <div class="nav-h">记忆导航</div>
+        <div class="nav-s"><svg class="ic" style="width:12px;height:12px"><use href="#i-search"/></svg>筛选页面…</div>
+        <div class="nav-l">
+          <div class="ng">工作台</div>
+          <label class="ni" for="pg-home"><svg class="ic"><use href="#i-home"/></svg>首页</label>
+          <label class="ni" for="pg-write"><svg class="ic"><use href="#i-write"/></svg>写入</label>
+          <label class="ni" for="pg-ret"><svg class="ic"><use href="#i-search"/></svg>检索</label>
+          <div class="ng">记忆管理</div>
+          <label class="ni" for="pg-mem"><svg class="ic"><use href="#i-db"/></svg>记忆库<span class="cnt">1,467</span></label>
+          <div class="ni"><svg class="ic"><use href="#i-layers"/></svg>层级管理</div>
+          <div class="ni"><svg class="ic"><use href="#i-clock"/></svg>生命周期</div>
+          <div class="ni"><svg class="ic"><use href="#i-scale"/></svg>冲突裁决<span class="cnt" style="color:var(--warn)">3</span></div>
+          <div class="ng">连接</div>
+          <div class="ni"><svg class="ic"><use href="#i-agent"/></svg>Agent 接入<span class="cnt">3</span></div>
+          <div class="ni"><svg class="ic"><use href="#i-sync"/></svg>同步中枢</div>
+          <div class="ng">治理</div>
+          <label class="ni" for="pg-audit"><svg class="ic"><use href="#i-book"/></svg>审计日志</label>
+          <div class="ni"><svg class="ic"><use href="#i-gear"/></svg>全局参数</div>
+          <div class="ni"><svg class="ic"><use href="#i-shield"/></svg>账号与安全</div>
+        </div>
+        <div class="strata"><h5>层级刻度 L0–L6</h5>
+          <div class="r"><span class="sq" style="background:var(--l0)"></span>L0 密文<b>1,467</b></div>
+          <div class="r"><span class="sq" style="background:var(--l1)"></span>L1 脱敏<b>1,467</b></div>
+          <div class="r"><span class="sq" style="background:var(--l2)"></span>L2 摘要<b>314</b></div>
+          <div class="r"><span class="sq" style="background:var(--l3)"></span>L3 要点<b>289</b></div>
+          <div class="r"><span class="sq" style="background:var(--l4)"></span>L4 场景<b>151</b></div>
+          <div class="r"><span class="sq" style="background:var(--l5)"></span>L5 边界<b>61</b></div>
+          <div class="r"><span class="sq" style="background:var(--l6)"></span>L6 索引<b>308</b></div>
+        </div>
+      </aside>
+      <div class="main">
+        <div class="tabs">
+          <label class="tab" for="pg-home">首页</label><label class="tab" for="pg-mem">记忆库</label><label class="tab" for="pg-ret">检索</label><label class="tab" for="pg-write">写入</label><label class="tab" for="pg-audit">审计</label>
+        </div>
+        <div class="view v-home">
+          <div class="phead"><h1>首页</h1><span class="sub">2026-11-20 · UTC+08:00</span><div class="rt"><button class="btn">立即备份</button><label class="btn pri" for="pg-write">新建记忆</label></div></div>
+          <div class="alert"><span class="tag">L0</span>写密钥未解锁：今日 2 条写入进入待重放队列（E_L0_LOCKED）<span class="go">去解锁 →</span></div>
+          <div class="cards">
+            <div class="card"><span class="acc"></span><div class="k"><svg class="ic" style="width:12px;height:12px"><use href="#i-db"/></svg>记忆总量</div><div class="v">1,467</div><div class="d">L1–L6 · 较昨日 +12</div></div>
+            <div class="card"><div class="k"><svg class="ic" style="width:12px;height:12px"><use href="#i-search"/></svg>今日召回</div><div class="v">38</div><div class="d">命中 4.2 条 / 次</div></div>
+            <div class="card"><div class="k"><svg class="ic" style="width:12px;height:12px"><use href="#i-chart"/></svg>Token 节省率</div><div class="v" style="color:var(--brand)">62.4<em>%</em></div><div class="d up">▲ 较上周 +3.1pt</div></div>
+            <div class="card"><div class="k"><svg class="ic" style="width:12px;height:12px"><use href="#i-clock"/></svg>模型成本 · 今日</div><div class="v">¥0.86</div><div class="d">本地推算 · 非厂商账单</div></div>
+          </div>
+          <div class="cols a">
+            <div style="display:flex;flex-direction:column;gap:11px;min-height:0">
+              <div class="box"><div class="ph"><h3>层级分布</h3><span class="hint">memories.db.json 实算</span></div><div class="bd">
+                <div class="lbar"><span class="nm2"><span class="sq" style="background:var(--l1)"></span>L1 脱敏</span><span class="trk"><i style="width:100%;background:var(--l1)"></i></span><span class="v">1,467</span></div>
+                <div class="lbar"><span class="nm2"><span class="sq" style="background:var(--l2)"></span>L2 摘要</span><span class="trk"><i style="width:21%;background:var(--l2)"></i></span><span class="v">314</span></div>
+                <div class="lbar"><span class="nm2"><span class="sq" style="background:var(--l3)"></span>L3 要点</span><span class="trk"><i style="width:20%;background:var(--l3)"></i></span><span class="v">289</span></div>
+                <div class="lbar"><span class="nm2"><span class="sq" style="background:var(--l4)"></span>L4 场景</span><span class="trk"><i style="width:10%;background:var(--l4)"></i></span><span class="v">151</span></div>
+                <div class="lbar"><span class="nm2"><span class="sq" style="background:var(--l5)"></span>L5 边界</span><span class="trk"><i style="width:4%;background:var(--l5)"></i></span><span class="v">61</span></div>
+                <div class="lbar"><span class="nm2"><span class="sq" style="background:var(--l6)"></span>L6 索引</span><span class="trk"><i style="width:21%;background:var(--l6)"></i></span><span class="v">308</span></div>
+              </div></div>
+              <div class="box"><div class="ph"><h3>最近动作</h3><span class="hint">audit.jsonl · 最近 5 条</span></div>
+                <table class="t"><tr><td class="tm" style="width:52px">15:42:07</td><td><span class="bdg acc">recall</span></td><td>qoder-cn · 命中 4 · 注入 1.2k t</td></tr><tr><td class="tm">15:41:52</td><td><span class="bdg">refine</span></td><td>m_01M6BX… → L3 · 28.4s</td></tr><tr><td class="tm">15:40:18</td><td><span class="bdg warn">write</span></td><td>E_L0_LOCKED · 待重放</td></tr><tr><td class="tm">15:38:44</td><td><span class="bdg">onboard</span></td><td>trae-cn · 补身份头</td></tr><tr><td class="tm">15:30:11</td><td><span class="bdg">backup</span></td><td>四源快照 · 全部成功</td></tr></table>
+              </div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:11px;min-height:0">
+              <div class="box"><div class="ph"><h3>服务状态</h3><span class="hint">本机端口</span></div>
+                <div class="svc"><span class="dot ok"></span><span class="n2">登录服务</span><span class="ds">home</span><span class="rt">:8201</span></div>
+                <div class="svc"><span class="dot ok"></span><span class="n2">接入服务</span><span class="ds">onboard</span><span class="rt">:8200</span></div>
+                <div class="svc"><span class="dot ok"></span><span class="n2">MCP</span><span class="rt">8202 / 8204</span></div>
+                <div class="svc"><span class="dot warn"></span><span class="n2">L0 写密钥</span><span class="rt" style="color:var(--warn)">待重放 2</span></div>
+              </div>
+              <div class="box"><div class="ph"><h3>Agent 接入</h3><span class="hint">3 个已连接</span></div>
+                <div class="svc"><span class="dot ok"></span><span class="n2">Qoder CN</span><span class="rt">实测 ✓</span></div>
+                <div class="svc"><span class="dot ok"></span><span class="n2">Codex</span><span class="rt">实测 ✓</span></div>
+                <div class="svc"><span class="dot warn"></span><span class="n2">Claude Code</span><span class="rt" style="color:var(--warn)">缺令牌</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="view v-mem">
+          <div class="phead"><h1>记忆库</h1><span class="sub">memories.db.json · L1–L6 可检索正文</span><div class="rt"><button class="btn">恢复列宽</button><label class="btn pri" for="pg-write">新建记忆</label></div></div>
+          <div class="filters"><input class="inp w1" placeholder="搜索内容 / ID / 标签…"><select class="sel w2"><option>类型：全部</option></select><select class="sel w2"><option>状态：全部</option></select><button class="btn pri">查询</button><span class="note mono">命中 1,467 条</span></div>
+          <div class="split">
+            <div class="box" style="display:flex;flex-direction:column;min-height:0"><div style="flex:1;overflow:auto">
+              <table class="t"><tr><th>ID</th><th style="min-width:160px">内容摘要</th><th>类型</th><th>层级</th><th>重要度</th><th>状态</th><th>访问</th><th>更新时间</th></tr>
+                <tr style="background:var(--sel)"><td class="tm">m_01M6BX…</td><td>SolidWorks 插件批量转换需 x64，regasm /codebase</td><td><span class="bdg acc">skill</span></td><td><span class="sq" style="display:inline-block;background:var(--l2)"></span> L2+</td><td class="tm">0.82</td><td><span class="bdg ok">active</span></td><td class="tm">×12</td><td class="tm">11-20 15:41</td></tr>
+                <tr><td class="tm">m_01M6AW…</td><td>PostgreSQL 复合索引列序按等值在前</td><td><span class="bdg acc">fact</span></td><td><span class="sq" style="display:inline-block;background:var(--l2)"></span> L2+</td><td class="tm">0.74</td><td><span class="bdg ok">active</span></td><td class="tm">×8</td><td class="tm">11-20 14:20</td></tr>
+                <tr><td class="tm">m_01M69T…</td><td>用户偏好：回复用中文，代码注释保留英文</td><td><span class="bdg acc">pref</span></td><td><span class="sq" style="display:inline-block;background:var(--l2)"></span> L2+</td><td class="tm">0.90</td><td><span class="bdg ok">active</span></td><td class="tm">×21</td><td class="tm">11-19 09:12</td></tr>
+                <tr><td class="tm">m_01M4QD…</td><td>Ollama 本机端点 127.0.0.1:11434</td><td><span class="bdg acc">entity</span></td><td><span class="sq" style="display:inline-block;background:var(--l1)"></span> L1</td><td class="tm">0.31</td><td><span class="bdg">dormant</span></td><td class="tm">×0</td><td class="tm">11-10 16:44</td></tr>
+              </table>
+            </div><div class="pager"><span>共 1,467 条 · 每页 50 · 1/30</span><span class="pg">上一页</span><span class="pg on">1</span><span class="pg">2</span><span class="pg">3</span><span class="pg">下一页</span></div></div>
+            <aside class="insp"><div class="ph"><h3>行详情</h3><span class="hint">m_01M6BX…</span></div>
+              <div style="padding:10px 12px;display:flex;flex-direction:column;gap:9px;overflow:auto">
+                <div><span class="bdg acc">skill</span> <span class="bdg ok">active</span> <span class="bdg">v3</span></div>
+                <dl class="kv"><dt>项目</dt><dd>P-solidworks</dd><dt>质量门</dt><dd>v3 放行</dd><dt>sha256</dt><dd>7be2…9ac1</dd><dt>L0</dt><dd>has_l0 · v2 信封</dd><dt>访问强化</dt><dd>×12 (hot)</dd></dl>
+                <div style="border-top:1px solid var(--line2);padding-top:9px"><div class="note" style="margin-bottom:5px">L1 正文（可编辑）</div><textarea class="ta">SolidWorks 插件批量转换需 x64 平台，COM 注册用 regasm /codebase 不带 /tlb。</textarea>
+                  <div style="display:flex;justify-content:space-between;margin-top:7px"><button class="btn pri" style="height:26px">保存修改 v4</button><button class="btn" style="height:26px">打开文件</button></div></div>
+              </div>
+            </aside>
+          </div>
+        </div>
+        <div class="view v-ret">
+          <div class="phead"><h1>检索</h1><span class="sub">透明化召回 · 预算与审计轨迹全程可见</span></div>
+          <div class="box"><div class="bd" style="display:flex;gap:7px"><input class="inp" style="flex:1;min-width:180px" value="SolidWorks 插件 COM 注册失败怎么办"><select class="sel" style="width:112px"><option>全部项目</option></select><button class="btn pri">运行检索</button></div></div>
+          <div class="cols a">
+            <div class="box" style="display:flex;flex-direction:column;min-height:0"><div class="ph"><h3>召回结果</h3><span class="hint">命中 4 条 · 38ms</span></div>
+              <div style="overflow:auto">
+                <div class="hit"><div class="top"><span class="rk">[1]</span><span class="bdg ok">0.91 <span class="rel"><i style="width:91%"></i></span></span><span class="sq" style="background:var(--l2)"></span><span class="note">L2 摘要 · P-solidworks</span></div><div class="txt">SolidWorks 批量转换插件的注册约束：<mark>x64</mark> 平台 + <mark>regasm /codebase</mark>。</div><div class="meta"><span>m_01M6BX…</span><span>v3</span><span>注入 212 t</span></div></div>
+                <div class="hit"><div class="top"><span class="rk">[2]</span><span class="bdg ok">0.86 <span class="rel"><i style="width:86%"></i></span></span><span class="sq" style="background:var(--l5)"></span><span class="note">L5 边界 · P-solidworks</span></div><div class="txt">边界条件：仅 <mark>x64</mark> 宿主；32 位进程加载 COM 失败。</div><div class="meta"><span>m_01M6BX…</span><span>注入 198 t</span></div></div>
+                <div class="hit"><div class="top"><span class="rk">[3]</span><span class="bdg">0.71 <span class="rel"><i style="width:71%"></i></span></span><span class="sq" style="background:var(--l3)"></span><span class="note">L3 要点 · P-pg</span></div><div class="txt">PG 连接失败先查 pg_hba.conf 与监听地址。</div><div class="meta"><span>m_01M3FE…</span><span>注入 96 t</span></div></div>
+              </div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:11px;min-height:0">
+              <div class="box"><div class="ph"><h3>预算面板</h3><span class="hint">本次检索</span></div><div class="bd">
+                <dl class="kv"><dt>基线全文</dt><dd>约 8,900 t</dd><dt>实际注入</dt><dd>846 t</dd><dt>节省</dt><dd style="color:var(--ok)">约 90.5% · 8,054 t</dd><dt>估算费用</dt><dd>¥0.002 · 本地推算</dd></dl>
+                <div style="height:5px;background:var(--surface2);border-radius:3px;margin-top:6px;overflow:hidden"><div style="width:9.5%;height:100%;background:var(--brand)"></div></div>
+              </div></div>
+              <div class="box"><div class="ph"><h3>审计轨迹</h3></div><div class="bd"><dl class="kv"><dt>request_id</dt><dd>req_8f2e91a4</dd><dt>耗时</dt><dd>38ms</dd><dt>调用方</dt><dd>qoder-cn · 身份头 ✓</dd></dl></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="view v-write">
+          <div class="phead"><h1>写入</h1><span class="sub">ma.write 真实回执 · 被拒时显示原因与 request_id</span></div>
+          <div class="cols a">
+            <div class="box"><div class="ph"><h3>新建记忆</h3><span class="hint">写入前先过查重预判</span></div><div class="bd" style="display:flex;flex-direction:column;gap:11px">
+              <div class="fgrid"><div class="field">项目<select class="sel"><option>P-solidworks</option></select></div><div class="field">类型<select class="sel"><option>fact</option></select></div></div>
+              <div class="field">正文（≤300 字）<textarea class="ta">SW 批量转换插件仅支持 x64 宿主；32 位进程加载时 COM 注册必然失败。</textarea></div>
+              <div class="fgrid"><div class="field">标签<input class="inp" value="solidworks, com, x64"></div><div class="field">重要度 <span class="mono">0.70</span><input class="range" type="range" value="70"></div></div>
+              <div class="alert" style="background:var(--brand-soft);border-color:var(--brand)"><span class="tag" style="background:var(--brand)">查重</span>semantic 0.62 · keyword 0.41 · entity 0.55 —— 综合分低于阈值 0.78，允许写入</div>
+              <div style="display:flex;justify-content:flex-end;align-items:center;gap:11px"><span class="note">L0 锁定期间写入进入待重放队列，不丢失</span><button class="btn pri">写入记忆</button></div>
+            </div></div>
+            <div class="box"><div class="ph"><h3>最近回执</h3><span class="hint">真实内核返回</span></div><div class="bd" style="display:flex;flex-direction:column;gap:9px">
+              <div class="alert" style="background:var(--okS);border-color:var(--ok)"><span class="tag" style="background:var(--ok)">✓</span><div>已写入 <b class="mono">m_01M9K2…</b> · v1 · 15:38<div class="note mono" style="margin-top:2px">request_id req_7a3f2b10</div></div></div>
+              <div class="alert"><span class="tag">L0</span><div>未入库 · 进入待重放队列<div class="note mono" style="margin-top:2px">E_L0_LOCKED · req_9f2c88d1</div></div></div>
+              <div class="alert" style="background:var(--badS);border-color:var(--bad)"><span class="tag" style="background:var(--bad)">✕</span><div>被拒 · 疑似重复<div class="note mono" style="margin-top:2px">E_DUPLICATE · 相似 0.83</div></div></div>
+            </div></div>
+          </div>
+        </div>
+        <div class="view v-audit">
+          <div class="phead"><h1>审计日志</h1><span class="sub">audit.jsonl · 追加式 · 只记动作与目标，不含敏感值</span><div class="rt"><button class="btn">导出 CSV</button><button class="btn">导出 JSONL</button></div></div>
+          <div class="filters"><select class="sel" style="width:118px"><option>动作：全部</option></select><select class="sel" style="width:100px"><option>时间：今日</option></select><input class="inp w2" placeholder="request_id 精确匹配"><button class="btn pri">查询</button><span class="note mono">命中 214 条</span></div>
+          <div class="box" style="display:flex;flex-direction:column;min-height:0;flex:1"><div style="flex:1;overflow:auto">
+            <table class="t"><tr><th>时间</th><th>动作</th><th>Agent</th><th>项目</th><th>目标</th><th>结果</th><th>request_id</th><th>耗时</th></tr>
+              <tr><td class="tm">15:42:07</td><td><span class="bdg acc">recall</span></td><td>qoder-cn</td><td>全部</td><td class="tm">query="SW COM…"</td><td><span class="bdg ok">命中 4</span></td><td class="tm">req_8f2e91a4</td><td class="tm">38ms</td></tr>
+              <tr><td class="tm">15:41:52</td><td><span class="bdg">refine</span></td><td>system</td><td>P-solidworks</td><td class="tm">m_01M6BX… → L3</td><td><span class="bdg ok">完成</span></td><td class="tm">req_2b7c44e9</td><td class="tm">28.4s</td></tr>
+              <tr><td class="tm">15:40:18</td><td><span class="bdg warn">write</span></td><td>coder-01</td><td>P-solidworks</td><td class="tm">ma.write</td><td><span class="bdg warn">E_L0_LOCKED</span></td><td class="tm">req_9f2c88d1</td><td class="tm">6ms</td></tr>
+              <tr><td class="tm">15:38:44</td><td><span class="bdg">onboard</span></td><td>admin</td><td>—</td><td class="tm">trae-cn</td><td><span class="bdg ok">已写入</span></td><td class="tm">req_11d09a33</td><td class="tm">112ms</td></tr>
+              <tr><td class="tm">15:19:05</td><td><span class="bdg bad">write</span></td><td>writer-02</td><td>P-pg</td><td class="tm">ma.write</td><td><span class="bdg bad">E_DUPLICATE</span></td><td class="tm">req_5e9f1102</td><td class="tm">12ms</td></tr>
+            </table>
+          </div><div class="pager"><span>共 214 条 · 每页 50 · 1/5</span><span class="pg">首页</span><span class="pg on">1</span><span class="pg">2</span><span class="pg">下一页</span><span class="pg">尾页</span></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="statusbar">
+      <span class="sb"><span class="dot ok"></span>内核正常</span><span class="sb mono">home :8201</span><span class="sb mono">mcp :8202/8204</span><span class="sb mono">webhook :8203</span><span class="sb">L0 <b style="color:var(--warn);font-weight:400">已锁定</b></span><span class="sb">待重放 2</span>
+      <span class="sb r"><span class="sb mono">audit.jsonl 11,958 行</span><span class="sb mono">100%</span><span class="sb mono">UTC+08:00</span></span>
+    </div>
+  </div></div>
+</section>
+
+<section id="ds">
+  <div class="sec-h"><span class="no">03</span><h2>设计系统 · 令牌固化</h2><span class="d">改代码时照此落地，防止多页面风格漂移</span></div>
+  <div class="panel"><div class="dsgrid">
+    <div class="sec"><h4>双色令牌 · 冷主暖点</h4><div class="swatches">
+      <div class="sw"><div class="c" style="background:#2B5CE2"></div><div class="l">靛蓝 主</div></div>
+      <div class="sw"><div class="c" style="background:#5B86FF"></div><div class="l">亮靛 深</div></div>
+      <div class="sw"><div class="c" style="background:#B97A24"></div><div class="l">琥珀 识别</div></div>
+      <div class="sw"><div class="c" style="background:#12805C"></div><div class="l">成功</div></div>
+      <div class="sw"><div class="c" style="background:#B0741A"></div><div class="l">告警</div></div>
+      <div class="sw"><div class="c" style="background:#C4402F"></div><div class="l">错误</div></div>
+    </div><div class="note" style="font-size:10.5px;color:var(--muted);margin-top:8px">靛蓝承载全部交互与数据，琥珀只用于品牌与关键锚点；语义色低饱和，避免"AI 渐变霓虹"。</div></div>
+    <div class="sec"><h4>三主题 · 浅 / 深 / 随系统</h4><div class="themes">
+      <div class="th"><div class="prev lightprev"><div class="bar a" style="width:60%"></div><div class="bar b" style="width:100%;height:20px"></div><div class="bar c" style="width:35%"></div></div><div class="cap">浅色 Light</div></div>
+      <div class="th"><div class="prev darkprev"><div class="bar a" style="width:60%"></div><div class="bar b" style="width:100%;height:20px"></div><div class="bar c" style="width:35%"></div></div><div class="cap">深色 Dark</div></div>
+      <div class="th"><div class="prev sysprev"><div class="bar a" style="width:60%"></div><div class="bar b" style="width:100%;height:20px"></div><div class="bar c" style="width:35%"></div></div><div class="cap">随系统 Auto</div></div>
+    </div><div class="note" style="font-size:10.5px;color:var(--muted);margin-top:8px">同一套语义令牌，三套取值；随系统跟随 prefers-color-scheme 实时切换。</div></div>
+    <div class="sec"><h4>层级色阶 · L0–L6</h4><div class="ladd">
+      <div class="b"><div class="bar" style="background:#8792A3"></div><div class="t">L0</div><div class="n">密文</div></div>
+      <div class="b"><div class="bar" style="background:#2E9BB5"></div><div class="t">L1</div><div class="n">脱敏</div></div>
+      <div class="b"><div class="bar" style="background:#3E7BC4"></div><div class="t">L2</div><div class="n">摘要</div></div>
+      <div class="b"><div class="bar" style="background:#6C6FC8"></div><div class="t">L3</div><div class="n">要点</div></div>
+      <div class="b"><div class="bar" style="background:#9A5FC0"></div><div class="t">L4</div><div class="n">场景</div></div>
+      <div class="b"><div class="bar" style="background:#C25790"></div><div class="t">L5</div><div class="n">边界</div></div>
+      <div class="b"><div class="bar" style="background:#B98A24"></div><div class="t">L6</div><div class="n">索引</div></div>
+    </div><div class="note" style="font-size:10.5px;color:var(--muted);margin-top:8px">保留层级语义，低饱和处理；冷→暖隐喻"从原文到抽象"，跨主题一致可辨。</div></div>
+    <div class="sec"><h4>交互状态 · 可操作性即反馈</h4><div class="states">
+      <span class="st pri">主操作</span><span class="st hov">悬停</span><span class="st focus">键盘焦点</span><span class="st sel">选中</span><span class="st">默认</span><span class="st dis">禁用</span>
+    </div><div class="note" style="font-size:10.5px;color:var(--muted);margin-top:8px">每个可点元素 6 态。<span class="kbd">Tab</span> 焦点环、<span class="kbd">Ctrl K</span> 命令面板、<span class="kbd">Ctrl F</span> 查找——高频动作不靠鼠标深挖菜单。</div></div>
+  </div></div>
+</section>
+
+<section id="wall">
+  <div class="sec-h"><span class="no">04</span><h2>整套页面总览 · 22 页面</h2><span class="d">按 6 组铺开，一眼看全风格是否统一</span></div>
+  <div class="panel">
+  <div class="ow">
+    <div class="grp">工作台</div>
+    <div class="shot"><div class="sh-t"><span class="d"></span><span class="d"></span><span class="nm">首页</span></div><div class="sh-b"><div class="sd"><i class="on"></i><i></i><i></i></div><div class="sc"><div class="r"><span class="c2" style="flex:1"><span class="ln" style="width:60%"></span><span class="ln b" style="width:80%;height:8px"></span></span><span class="c2" style="flex:1"><span class="ln" style="width:60%"></span><span class="ln b" style="width:80%;height:8px"></span></span></div><div class="lg"><i style="height:40%"></i><i style="height:70%"></i><i style="height:55%"></i><i style="height:90%"></i><i style="height:65%"></i></div><span class="pill">4 统计卡 + 层级分布</span></div></div></div>
+    <div class="shot"><div class="sh-t"><span class="d"></span><span class="d"></span><span class="nm">写入</span></div><div class="sh-b"><div class="sd"><i></i><i class="on"></i><i></i></div><div class="sc"><span class="ln" style="width:50%"></span><span class="q"></span><span class="c2"><span class="ln" style="width:90%"></span><span class="ln" style="width:75%"></span></span><div class="r"><span class="bdg2 o">✓ 回执</span><span class="bdg2 w">L0 待重放</span></div></div></div></div>
+    <div class="shot"><div class="sh-t"><span class="d"></span><span class="d"></span><span class="nm">检索</span></div><div class="sh-b"><div class="sd"><i></i><i></i><i class="on"></i></div><div class="sc"><span class="q" style="width:90%"></span><div class="r"><span class="bdg2">[1] 0.91</span><span class="ln b" style="width:40%"></span></div><div class="r"><span class="bdg2">[2] 0.86</span><span class="ln" style="width:50%"></span></div><div class="r"><span class="bdg2">[3] 0.71</span><span class="ln" style="width:35%"></span></div><span class="pill">命中 + 预算面板</span></div></div></div>
+    <div class="shot"><div class="sh-t"><span class="d"></span><span class="d"></span><span class="nm">工作台</span></div><div class="sh-b"><div class="sd"><i class="on"></i><i></i><i></i></div><div class="sc"><div class="r"><span class="c2" style="flex:1"><span class="ln g" style="width:70%"></span><span class="ln" style="width:90%"></span></span><span class="c2" style="flex:1"><span class="ln b" style="width:70%"></span><span class="ln" style="width:90%"></span></span></div><div class="tbl"><div class="tr2"><span class="dt"></span><span class="ln" style="width:70%"></span></div><div class="tr2"><span class="dt w"></span><span class="ln" style="width:55%"></span></div><div class="tr2"><span class="dt"></span><span class="ln" style="width:80%"></span></div></div></div></div></div>
+
+    <div class="grp">记忆管理</div>
+    <div class="shot"><div class="sh-t"><span class="d"></span><span class="d"></span><span class="nm">记忆库</span></div><div class="sh-b"><div class="tbl" style="flex:1"><div class="tr2"><span class="bdg2">ID</span><span class="ln" style="width:55%"></span><span class="bdg2 o">active</span></div><div class="tr2"><span class="bdg2">ID</span><span class="ln" style="width:70%"></span><span class="bdg2 o">active</span></div><div class="tr2"><span class="bdg2">ID</span><span class="ln" style="width:45%"></span><span class="bdg2 w">dormant</span></div><div class="tr2"><span class="bdg2">ID</span><span class="ln" style="width:65%"></span><span class="bdg2 o">active</span></div></div></div></div>
+    <div class="shot"><div class="sh-t"><span class="d"></span><span class="d"></span><span class="nm">层级管理</span></div><div class="sh-b"><div class="sc"><div class="r"><span class="bdg2" style="border-color:var(--muted);color:var(--muted)">L0</span><span class="ln" style="width:60%"></span></div><div class="r"><span class="bdg2">L1</span><span class="ln b" style="width:70%"></span></div><div class="r"><span class="bdg2">L2</span><span class="ln b" style="width:55%"></span></div><div class="r"><span class="bdg2" style="border-color:var(--gold);color:var(--gold)">L3</span><span class="ln" style="width:45%"></span></div><span class="pill">L0–L6 分层树</span></div></div></div>
+    <div class="shot"><div class="sh-t"><span class="d"></span><span class="d"></span><span class="nm">生命周期</span></div><div class="sh-b"><div class="sc"><div class="r" style="gap:2px"><span class="bdg2 o">活跃</span><span class="ln" style="width:8px"></span><span class="bdg2 w">蛰伏</span><span class="ln" style="width:8px"></span><span class="bdg2">归档</span></div><div class="c2"><span class="ln" style="width:85%"></span><span class="ln b" style="width:60%"></span></div><div class="c2"><span class="ln" style="width:70%"></span><span class="ln" style="width:50%"></span></div></div></div></div>
+    <div class="shot"><div class="sh-t"><span class="d"></span><span class="d"></span><span class="nm">冲突裁决</span></div><div class="sh-b"><div class="sc"><div class="c2"><span class="r"><span class="bdg2 w">A</span><span class="ln" style="width:60%"></span></span><span class="r"><span class="bdg2 o">B</span><span class="ln" style="width:50%"></span></span></div><div class="big">人工裁决 →</div><span class="pill">冲突对 + 裁决</span></div></div></div>
+
+    <div class="grp">治理</div>
+    <div class="shot"><div class="sh-t"><span class="d"></span><span class="d"></span><span class="nm">净化生长</span></div><div class="sh-b"><div class="sc"><div class="r"><span class="bdg2">去重</span><span class="ln" style="width:55%"></span></div><div class="r"><span class="bdg2">合并</span><span class="ln" style="width:65%"></span></div><div class="r"><span class="bdg2">遗忘</span><span class="ln" style="width:45%"></span></div><div class="lg"><i style="height:30%"></i><i style="height:60%"></i><i style="height:45%"></i><i style="height:80%"></i></div></div></div></div>
+    <div class="shot"><div class="sh-t"><span class="d"></span><span class="d"></span><span class="nm">审计日志</span></div><div class="sh-b"><div class="tbl" style="flex:1"><div class="tr2"><span class="bdg2">time</span><span class="bdg2">recall</span><span class="ln" style="width:30%"></span></div><div class="tr2"><span class="bdg2">time</span><span class="bdg2 w">write</span><span class="ln" style="width:40%"></span></div><div class="tr2"><span class="bdg2">time</span><span class="bdg2">refine</span><span class="ln" style="width:35%"></span></div><div class="tr2"><span class="bdg2">time</span><span class="bdg2 o">onboard</span><span class="ln" style="width:45%"></span></div></div></div></div>
+    <div class="shot"><div class="sh-t"><span class="d"></span><span class="d"></span><span class="nm">日志记录</span></div><div class="sh-b"><div class="tbl" style="flex:1"><div class="tr2"><span class="dt"></span><span class="ln" style="width:75%"></span></div><div class="tr2"><span class="dt"></span><span class="ln" style="width:60%"></span></div><div class="tr2"><span class="dt w"></span><span class="ln" style="width:80%"></span></div><div class="tr2"><span class="dt"></span><span class="ln" style="width:55%"></span></div></div></div></div>
+    <div class="shot"><div class="sh-t"><span class="d"></span><span class="d"></span><span class="nm">监控</span></div><div class="sh-b"><div class="sc"><div class="r"><span class="dt"></span><span class="ln" style="width:70%"></span><span class="bdg2 o">8202</span></div><div class="r"><span class="dt"></span><span class="ln" style="width:55%"></span><span class="bdg2 o">8204</span></div><div class="r"><span class="dt w"></span><span class="ln" style="width:65%"></span><span class="bdg2 w">L0</span></div><span class="pill">端口 + 内核状态</span></div></div></div>
+
+    <div class="grp">连接</div>
+    <div class="shot"><div class="sh-t"><span class="d"></span><span class="d"></span><span class="nm">Agent 接入</span></div><div class="sh-b"><div class="sc"><div class="c2"><span class="r"><span class="dt"></span><span class="ln" style="width:65%"></span><span class="bdg2 o">实测✓</span></span></div><div class="c2"><span class="r"><span class="dt"></span><span class="ln" style="width:55%"></span><span class="bdg2 o">实测✓</span></span></div><div class="c2"><span class="r"><span class="dt w"></span><span class="ln" style="width:60%"></span><span class="bdg2 w">缺令牌</span></span></div></div></div></div>
+    <div class="shot"><div class="sh-t"><span class="d"></span><span class="d"></span><span class="nm">网页端接入</span></div><div class="sh-b"><div class="sc"><div class="c2"><span class="ln" style="width:70%"></span><span class="ln b" style="width:50%"></span></div><div class="r"><span class="bdg2 o">扩展已装</span><span class="bdg2">WS 连接</span></div><span class="pill">浏览器扩展配对</span></div></div></div>
+    <div class="shot"><div class="sh-t"><span class="d"></span><span class="d"></span><span class="nm">大模型配置</span></div><div class="sh-b"><div class="sc"><span class="q"></span><div class="r"><span class="dt"></span><span class="ln" style="width:60%"></span><span class="bdg2 o">连通</span></div><div class="r"><span class="dt"></span><span class="ln" style="width:50%"></span><span class="bdg2 o">连通</span></div><div class="r"><span class="dt w"></span><span class="ln" style="width:55%"></span><span class="bdg2 w">未测</span></div></div></div></div>
+    <div class="shot"><div class="sh-t"><span class="d"></span><span class="d"></span><span class="nm">同步中枢</span></div><div class="sh-b"><div class="sc"><div class="r"><span class="bdg2 o">↑ 上行</span><span class="ln" style="width:55%"></span></div><div class="r"><span class="bdg2">↓ 下行</span><span class="ln" style="width:65%"></span></div><div class="c2"><span class="ln b" style="width:80%"></span><span class="pill">最近对账 15:35</span></div></div></div></div>
+
+    <div class="grp">系统</div>
+    <div class="shot"><div class="sh-t"><span class="d"></span><span class="d"></span><span class="nm">全局参数</span></div><div class="sh-b"><div class="sc"><div class="r"><span class="ln" style="width:40%"></span><span class="q" style="flex:1"></span></div><div class="r"><span class="ln" style="width:35%"></span><span class="q" style="flex:1"></span></div><div class="r"><span class="ln" style="width:45%"></span><span class="q" style="flex:1"></span></div><div class="big">保存并生效</div></div></div></div>
+    <div class="shot"><div class="sh-t"><span class="d"></span><span class="d"></span><span class="nm">账号与安全</span></div><div class="sh-b"><div class="sc"><div class="c2"><span class="r"><span class="dt"></span><span class="ln" style="width:70%"></span></span><span class="bdg2 o">已登录</span></div><div class="r"><span class="bdg2 w">L0 密钥</span><span class="bdg2 w">未解锁</span></div><div class="r"><span class="ln" style="width:45%"></span><span class="bdg2">admin</span></div></div></div></div>
+    <div class="shot"><div class="sh-t"><span class="d"></span><span class="d"></span><span class="nm">用户反馈</span></div><div class="sh-b"><div class="sc"><div class="r"><span class="c2" style="flex:1"><span class="ln" style="width:60%"></span><span class="ln g" style="width:80%;height:8px"></span></span><span class="c2" style="flex:1"><span class="ln" style="width:60%"></span><span class="ln b" style="width:70%;height:8px"></span></span></div><div class="c2"><span class="ln" style="width:85%"></span><span class="ln" style="width:65%"></span></div></div></div></div>
+    <div class="shot"><div class="sh-t"><span class="d"></span><span class="d"></span><span class="nm">记忆助手</span></div><div class="sh-b"><div class="sc"><div class="c2" style="align-self:flex-start;max-width:80%"><span class="ln" style="width:80%"></span></div><div class="c2" style="align-self:flex-end;max-width:70%;border-color:var(--brand)"><span class="ln b" style="width:90%"></span><span class="ln" style="width:60%"></span></div><span class="q"></span></div></div></div>
+
+    <div class="grp">入口</div>
+    <div class="shot"><div class="sh-t"><span class="d"></span><span class="d"></span><span class="nm">登录</span></div><div class="sh-b"><div class="sc" style="align-items:center;justify-content:center"><svg class="mk" style="width:24px;height:24px"><use href="#s1"/></svg><span class="q" style="width:70%"></span><span class="q" style="width:70%"></span><span class="big" style="width:70%">登录</span></div></div></div>
+    <div class="shot"><div class="sh-t"><span class="d"></span><span class="d"></span><span class="nm">首启向导</span></div><div class="sh-b"><div class="sc" style="align-items:center;justify-content:center"><div class="r"><span class="bdg2 o">①</span><span class="bdg2">②</span><span class="bdg2">③</span></div><span class="ln" style="width:70%"></span><span class="q" style="width:80%"></span><span class="q" style="width:80%"></span><span class="big" style="width:60%">下一步</span></div></div></div>
+  </div>
+  </div>
+</section>
+<div class="foot">超忆 · 界面效果图 v3 · 靛蓝 + 琥珀 · 浅 / 深 / 随系统三主题 · 演示数据</div>
+</div>
+<script>
+(function(){
+  var crumbMap={home:'首页',mem:'记忆库',ret:'检索',write:'写入',audit:'审计'};
+  document.querySelectorAll('input[name=pg]').forEach(function(r){
+    r.addEventListener('change',function(){
+      var p=r.id.replace('pg-','');
+      document.querySelectorAll('.crumb b').forEach(function(b){b.textContent=crumbMap[p]||'首页';});
+    });
+  });
+})();
+</script>
+</body>
+</html>

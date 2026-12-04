@@ -1,0 +1,913 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>反馈看板 · 按功能重构设计稿</title>
+<style>
+:root{
+  --bg:#f7f9fb;--panel:#fff;--panel2:#edf1f5;--line:#dce3ea;--txt:#0e1926;--muted:#4d5e72;--dim:#5f7085;
+  --accent:#0e7490;--accent-soft:rgba(14,116,144,.09);--accent-line:rgba(14,116,144,.32);
+  --ok:#15803d;--ok-soft:rgba(21,128,61,.09);--warn:#b45309;--warn-soft:rgba(180,83,9,.10);
+  --err:#b42318;--err-soft:rgba(180,35,24,.09);--violet:#6b5b95;--violet-soft:rgba(107,91,149,.10);
+  --mono:ui-monospace,"Cascadia Mono","JetBrains Mono",Consolas,monospace;
+  --sans:"Segoe UI Variable Text","Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;overflow:hidden}
+body{margin:0;background:var(--bg);color:var(--txt);font:12.5px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent-line);outline-offset:1px}
+.app{height:100%;display:flex;flex-direction:column;background:var(--bg)}
+
+/* ── 壳层：与首页、记忆库重设计稿一致 ─────────────────────── */
+.titlebar{height:36px;flex:none;display:flex;align-items:center;gap:9px;padding:0 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+.logo{width:21px;height:21px;border-radius:5px;background:var(--accent);color:#fff;display:grid;place-items:center;font:700 10px/1 var(--mono);letter-spacing:-.04em}
+.appname{font-size:12.5px;font-weight:650;letter-spacing:-.01em}
+.stratum{font-size:10px;color:var(--dim);border:1px solid var(--line);border-radius:9px;padding:0 6px;line-height:16px}
+.cmd-entry{margin-left:26px;width:250px;height:23px;display:flex;align-items:center;gap:6px;padding:0 8px;border:1px solid var(--line);border-radius:5px;background:var(--panel2);color:var(--dim);font-size:11px}
+.cmd-entry kbd{margin-left:auto;font:10px var(--mono);border:1px solid var(--line);border-radius:3px;padding:0 4px;background:var(--panel);color:var(--muted)}
+.tb-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.theme-pick{display:flex;border:1px solid var(--line);border-radius:5px;overflow:hidden}
+.theme-pick span{width:25px;height:21px;display:grid;place-items:center;font-size:10px;color:var(--muted)}
+.theme-pick span.on{background:var(--accent-soft);color:var(--accent)}
+.avatar{width:22px;height:22px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;font:700 10px var(--sans)}
+.role{font-size:11px;color:var(--muted)}
+.cmdbar{height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px;background:var(--panel2);border-bottom:1px solid var(--line)}
+.cb-icon{width:20px;height:20px;display:grid;place-items:center;border-radius:4px;color:var(--muted);font-size:12px}
+.crumb{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}
+.crumb b{color:var(--txt);font-weight:600}
+.cb-right{margin-left:auto;display:flex;align-items:center;gap:6px}
+.cb-btn{height:22px;padding:0 8px;border:1px solid transparent;border-radius:4px;background:transparent;color:var(--muted);font-size:11px}
+.cb-btn:hover{background:#e2e8f0;color:var(--txt)}
+.cb-btn kbd{font:9.5px var(--mono);color:var(--dim);margin-left:4px}
+.body{flex:1;display:flex;min-height:0}
+.nav{width:206px;flex:none;background:var(--panel2);border-right:1px solid var(--line);padding:10px 8px 12px;overflow:hidden}
+.nav-head{height:30px;display:flex;align-items:center;gap:6px;padding:0 7px 8px;color:var(--txt);font-size:11px;font-weight:600}
+.nav-head .dot{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.nav-head .tools{margin-left:auto;color:var(--dim);font-size:12px}
+.grp{margin:9px 8px 4px;color:var(--dim);font-size:9.5px;letter-spacing:.08em;font-weight:600}
+.item{height:25px;display:flex;align-items:center;gap:7px;padding:0 8px;border-left:2px solid transparent;border-radius:0 4px 4px 0;color:var(--muted);font-size:11.5px;white-space:nowrap}
+.item .ic{width:15px;text-align:center;font-size:12px;flex:none}
+.item:hover{background:#e2e8f0;color:var(--txt)}
+.item.active{background:var(--panel);border-left-color:var(--accent);color:var(--txt);font-weight:600}
+.item .count{margin-left:auto;font:9.5px var(--mono);color:var(--dim)}
+.item .count.bad{color:var(--err)}
+.stage{flex:1;min-width:0;overflow:auto;background:var(--bg)}
+
+/* ── 首页版式：1180 居中 / 18 内边距 / 8 圆角 ─────────────── */
+.page{max-width:1180px;margin:0 auto;padding:18px 18px 28px}
+.page-head{display:flex;align-items:flex-start;gap:18px;padding:2px 0 12px}
+.page-head h1{margin:0;font-size:19px;line-height:1.35;font-weight:700;letter-spacing:-.01em}
+.page-sub{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:5px;color:var(--muted);font-size:11px;min-height:18px}
+.page-sub .sep{width:1px;height:10px;background:#cbd5e1;margin:0 2px}
+.page-sub b{color:var(--txt);font-weight:600}
+.page-sub .live{width:5px;height:5px;border-radius:50%;background:var(--ok);flex:none}
+.page-sub .live.wait{background:var(--warn)}
+.page-sub .live.bad{background:var(--err)}
+.ph-actions{margin-left:auto;display:flex;align-items:center;gap:7px;padding-top:2px;flex:none;position:relative}
+.btn{height:30px;padding:0 12px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--txt);font-size:12px;white-space:nowrap;transition:.12s}
+.btn:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.btn.primary:hover:not(:disabled){background:#0b637b;border-color:#0b637b;color:#fff}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
+.btn.ghost:hover:not(:disabled){background:var(--panel2);color:var(--txt)}
+.btn.sm{height:27px;padding:0 10px;font-size:11.5px;border-radius:6px}
+.btn:disabled{opacity:.46;cursor:not-allowed}
+.iconbtn{width:28px;height:28px;display:grid;place-items:center;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--dim);font-size:15px;line-height:1}
+.iconbtn:hover{background:var(--panel2);color:var(--txt)}
+.badge{display:inline-flex;align-items:center;gap:4px;height:18px;padding:0 6px;border-radius:4px;font-size:10px;white-space:nowrap;background:var(--panel2);border:1px solid var(--line);color:var(--muted)}
+.badge.ok{background:var(--ok-soft);border-color:rgba(21,128,61,.2);color:var(--ok)}
+.badge.warn{background:var(--warn-soft);border-color:rgba(180,83,9,.2);color:var(--warn)}
+.badge.bad{background:var(--err-soft);border-color:rgba(180,35,24,.2);color:var(--err)}
+.badge.info{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent)}
+.badge.plain{background:transparent;border-color:transparent;color:var(--dim);padding:0}
+.badge .dot{width:5px;height:5px;border-radius:50%;background:currentColor}
+.mini{font-size:10px;color:var(--dim)}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+
+/* ── 横排页签：38 高 / 2px 下划线 ─────────────────────────── */
+.tabs{display:flex;align-items:stretch;gap:2px;border-bottom:1px solid var(--line);margin-bottom:14px;overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{position:relative;height:38px;padding:0 13px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:transparent;color:var(--muted);font-size:12.5px;white-space:nowrap}
+.tab:hover{color:var(--txt)}
+.tab.active{color:var(--txt);border-bottom-color:var(--accent);font-weight:600}
+.tab .num{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;margin-left:5px;padding:0 5px;font:10px/1 var(--mono);color:var(--dim);background:var(--panel2);border-radius:8px;vertical-align:1px}
+.tab.active .num{color:var(--accent);background:var(--accent-soft)}
+.tab:disabled{opacity:.45;cursor:not-allowed}
+
+/* ── 通用区块 / 卡片 ──────────────────────────────────────── */
+.section{margin-top:16px}
+.section:first-child{margin-top:0}
+.sec-head{display:flex;align-items:flex-end;gap:9px;padding:0 1px 9px;flex-wrap:wrap}
+.sec-head h2{margin:0;font-size:13px;font-weight:650}
+.sec-head .sub{color:var(--dim);font-size:10.5px;padding-bottom:1px}
+.sec-head .right{margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.text-btn{border:0;background:transparent;color:var(--accent);font-size:10.5px;padding:2px 0;white-space:nowrap}
+.text-btn:hover{text-decoration:underline}
+.text-btn.muted{color:var(--muted)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px}
+.card-hd{display:flex;align-items:center;gap:8px;padding:11px 13px 0}
+.card-hd b{font-size:12px;font-weight:650}
+.card-hd .right{margin-left:auto;display:flex;align-items:center;gap:7px}
+.card-bd{padding:10px 13px 12px}
+
+/* ── 4 个关键读数 ─────────────────────────────────────────── */
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.kpi{position:relative;min-width:0;background:var(--panel);border:1px solid var(--line);border-top:2px solid var(--line);border-radius:8px;padding:11px 12px 10px}
+.kpi[data-status="ok"]{border-top-color:rgba(21,128,61,.55)}
+.kpi[data-status="warn"]{border-top-color:rgba(180,83,9,.55)}
+.kpi[data-status="bad"]{border-top-color:rgba(180,35,24,.55)}
+.kpi[data-status="muted"]{border-top-color:#cbd5e1}
+.kpi-top{display:flex;align-items:flex-start;gap:6px;min-width:0}
+.kpi-label{font-size:11px;color:var(--muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kpi-status{margin-left:auto;flex:none;font-size:9.5px;display:inline-flex;align-items:center;gap:4px;color:var(--muted)}
+.kpi-status .dot{width:5px;height:5px;border-radius:50%;background:currentColor}
+.kpi-status.ok{color:var(--ok)}.kpi-status.warn{color:var(--warn)}.kpi-status.bad{color:var(--err)}.kpi-status.muted{color:var(--dim)}
+.kpi-value{margin-top:4px;font:700 27px/1.15 var(--sans);letter-spacing:-.03em;font-variant-numeric:tabular-nums;color:var(--txt)}
+.kpi-value .unit{font-size:11.5px;font-weight:500;color:var(--muted);letter-spacing:0;margin-left:2px}
+.kpi-value .un{font-size:15px;font-weight:600;letter-spacing:0;color:var(--dim)}
+.kpi-foot{display:flex;align-items:center;gap:6px;margin-top:7px;min-height:14px}
+.kpi-target{color:var(--dim);font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qtag{margin-left:auto;flex:none;font-size:9px;color:var(--dim);background:var(--panel2);border:1px solid var(--line);border-radius:3px;padding:0 4px;line-height:14px}
+.qtag.derived{color:var(--accent);background:var(--accent-soft);border-color:var(--accent-line)}
+.qtag.estimated{color:var(--warn);background:var(--warn-soft);border-color:rgba(180,83,9,.2)}
+.qtag.unavailable{color:var(--err);background:var(--err-soft);border-color:rgba(180,35,24,.2)}
+.kpi-detail{margin-top:3px;color:var(--dim);font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ── 总览：闭环四段 + 需要关注 ───────────────────────────── */
+.overview-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(280px,1fr);gap:10px;align-items:start}
+.flow-card{padding-bottom:11px}
+.flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:2px 13px 0;border:1px solid var(--line);border-radius:7px;overflow:hidden;background:#fbfcfd}
+.flow-step{position:relative;min-width:0;padding:10px 11px 9px;border-right:1px solid var(--line)}
+.flow-step:last-child{border-right:0}
+.flow-step:not(:last-child)::after{content:'›';position:absolute;right:-4px;top:50%;transform:translateY(-50%);width:9px;height:16px;display:grid;place-items:center;background:#fbfcfd;color:#b4c0cc;font-size:12px;z-index:2}
+.flow-idx{font:9px var(--mono);color:var(--dim);letter-spacing:.04em}
+.flow-label{margin-top:2px;font-size:10.5px;color:var(--muted);white-space:nowrap}
+.flow-value{margin-top:2px;font:700 22px/1.15 var(--sans);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.flow-value .unit{font-size:9.5px;font-weight:500;color:var(--dim);margin-left:2px;letter-spacing:0}
+.flow-sub{margin-top:1px;font-size:9px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.attention{padding-bottom:3px}
+.att-list{padding:2px 13px 7px}
+.att-row{display:grid;grid-template-columns:8px minmax(0,1fr) auto 12px;gap:7px;align-items:center;width:100%;border:0;border-bottom:1px solid #eef2f6;background:transparent;text-align:left;padding:7px 0}
+.att-row:last-child{border-bottom:0}
+.att-row:hover .att-name{color:var(--accent)}
+.att-dot{width:5px;height:5px;border-radius:50%;background:var(--warn)}
+.att-dot.bad{background:var(--err)}
+.att-dot.muted{background:var(--dim)}
+.att-main{min-width:0}
+.att-name{display:inline;font-size:11px;color:var(--txt)}
+.att-note{display:inline;margin-left:5px;color:var(--dim);font-size:9px;white-space:nowrap}
+.att-val{font:600 11px var(--mono);color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.att-val.bad{color:var(--err)}
+.att-arrow{color:#b4c0cc;font-size:12px;text-align:right}
+
+/* ── 生命周期 ────────────────────────────────────────────── */
+.life-board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.step{position:relative;min-width:0;padding:13px 14px 12px;border-right:1px solid var(--line)}
+.step:last-child{border-right:0}
+.step:not(:last-child)::after{content:'→';position:absolute;right:-4px;top:50%;transform:translateY(-50%);width:9px;height:18px;display:grid;place-items:center;background:var(--panel);color:#b4c0cc;font-size:12px;z-index:2}
+.step-no{font:9px var(--mono);color:var(--dim);letter-spacing:.06em}
+.step-label{margin-top:2px;font-size:11px;color:var(--muted)}
+.step-v{margin-top:3px;font:700 28px/1.1 var(--sans);letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.step-v .unit{font-size:10px;font-weight:500;color:var(--dim);margin-left:2px;letter-spacing:0}
+.step-sub{margin-top:2px;color:var(--dim);font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.step.candidate{border-top:2px solid rgba(180,83,9,.45)}
+.step.approved{border-top:2px solid var(--accent-line)}
+.step.applied{border-top:2px solid rgba(21,128,61,.45)}
+.step.rolled{border-top:2px solid rgba(180,35,24,.35)}
+.life-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(270px,1fr);gap:10px;margin-top:10px}
+.dist{padding:2px 13px 12px}
+.dist-row{display:grid;grid-template-columns:38px minmax(0,1fr) 42px;gap:9px;align-items:center;padding:6px 0}
+.dist-label{font-size:10.5px;color:var(--muted)}
+.dist-track{height:6px;border-radius:999px;background:#eef2f6;overflow:hidden}
+.dist-bar{display:block;height:100%;border-radius:999px;background:var(--accent)}
+.dist-bar.hot{background:#b45309}.dist-bar.warm{background:var(--accent)}.dist-bar.cold{background:#3b82f6}.dist-bar.archived{background:#728196}.dist-bar.dormant{background:#a6b2c0}
+.dist-count{text-align:right;font:10px var(--mono);color:var(--muted);font-variant-numeric:tabular-nums}
+.dist-total{padding-top:4px;color:var(--dim);font-size:9.5px}
+.guard{padding:2px 13px 12px}
+.guard-row{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid #f0f4f8;font-size:10.5px}
+.guard-row:last-of-type{border-bottom:0}
+.guard-row .k{color:var(--muted)}
+.guard-row .v{margin-left:auto;font:600 11px var(--mono);font-variant-numeric:tabular-nums}
+.guard-row .v.warn{color:var(--warn)}
+.guard-row .v.bad{color:var(--err)}
+.sig{margin-top:7px;padding-top:8px;border-top:1px solid var(--line)}
+.sig-top{display:flex;align-items:center;gap:7px;font-size:10.5px;color:var(--muted)}
+.sig-top b{margin-left:auto;font:10px var(--mono);color:var(--txt)}
+.sig-track{height:5px;border-radius:999px;background:#eef2f6;overflow:hidden;margin-top:6px}
+.sig-track i{display:block;height:100%;border-radius:999px;background:var(--ok)}
+.sig-note{margin-top:5px;color:var(--dim);font-size:9px}
+.policy-bar{display:flex;align-items:center;gap:0;margin-top:10px;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.policy-title{display:flex;align-items:center;gap:7px;padding:10px 13px;border-right:1px solid var(--line);white-space:nowrap}
+.policy-title b{font-size:11.5px;font-weight:650}
+.policy-items{display:flex;align-items:center;gap:0;flex:1;min-width:0;overflow:hidden}
+.policy-item{padding:0 11px;border-right:1px solid #eef2f6;white-space:nowrap;font-size:10px;color:var(--dim)}
+.policy-item:last-child{border-right:0}
+.policy-item b{display:block;margin-top:1px;font-size:10.5px;font-weight:600;color:var(--txt)}
+.policy-detail{margin-left:auto;flex:none;padding:0 11px;border-left:1px solid var(--line)}
+.policy-panel{margin-top:8px;background:#fbfcfd;border:1px solid var(--line);border-radius:8px;padding:5px 13px 8px}
+.policy-panel .pp-hd{display:flex;align-items:center;padding:5px 0 4px;color:var(--muted);font-size:10px;font-weight:600;border-bottom:1px solid #eef2f6}
+.policy-panel .pp-hd button{margin-left:auto}
+.policy-panel .pp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 20px}
+.pp-row{display:flex;gap:10px;padding:6px 0;border-bottom:1px solid #f0f4f8;font-size:10.5px}
+.pp-row .k{width:58px;flex:none;color:var(--dim)}
+.pp-row .v{min-width:0;color:var(--txt);overflow-wrap:anywhere}
+
+/* ── 指标明细 ────────────────────────────────────────────── */
+.metric-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:0 1px 10px}
+.seg{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--panel)}
+.seg button{height:27px;padding:0 9px;border:0;border-right:1px solid var(--line);background:transparent;color:var(--muted);font-size:10.5px;white-space:nowrap}
+.seg button:last-child{border-right:0}
+.seg button:hover{background:var(--panel2);color:var(--txt)}
+.seg button.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.seg button b{font:9.5px var(--mono);font-weight:500;margin-left:3px;color:var(--dim)}
+.seg button.on b{color:var(--accent)}
+.metric-toolbar .right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.metrics{background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.mt-head,.mt-row{display:grid;grid-template-columns:minmax(180px,1.45fr) 88px 108px 84px 82px 16px;gap:10px;align-items:center}
+.mt-head{padding:9px 13px;background:#fbfcfd;border-bottom:1px solid var(--line);color:var(--dim);font-size:9.5px}
+.mt-head span:nth-child(2),.mt-head span:nth-child(3){text-align:right}
+.mt-item{border-bottom:1px solid #eef2f6}
+.mt-item:last-child{border-bottom:0}
+.mt-row{width:100%;border:0;background:transparent;text-align:left;padding:10px 13px;transition:.1s}
+.mt-row:hover{background:#f8fafc}
+.mt-item.open .mt-row{background:#f7fafb}
+.mt-name{min-width:0;font-size:11.5px;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mt-name .m-target{display:none;margin-top:2px;color:var(--dim);font-size:9px;font-weight:400}
+.mt-value{text-align:right;font:600 12px var(--mono);color:var(--txt);font-variant-numeric:tabular-nums;white-space:nowrap}
+.mt-value .un{font-size:10px;font-weight:500;color:var(--dim)}
+.mt-target{text-align:right;color:var(--muted);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mt-status{display:inline-flex;align-items:center;gap:4px;font-size:10px;white-space:nowrap}
+.mt-status .dot{width:5px;height:5px;border-radius:50%;background:currentColor}
+.mt-status.ok{color:var(--ok)}.mt-status.warn{color:var(--warn)}.mt-status.bad{color:var(--err)}.mt-status.muted{color:var(--dim)}
+.mt-quality{display:inline-flex;align-items:center;justify-content:flex-start}
+.mt-quality .qtag{margin-left:0}
+.mt-chev{color:#b4c0cc;font-size:11px;text-align:right;transition:.15s}
+.mt-item.open .mt-chev{transform:rotate(90deg)}
+.mt-detail{display:none;padding:0 13px 11px 13px;background:#f7fafb}
+.mt-item.open .mt-detail{display:block}
+.mt-detail-inner{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(150px,.9fr);gap:12px;padding-top:9px;border-top:1px solid #e7edf2}
+.mt-note{font-size:10.5px;line-height:1.6;color:var(--muted)}
+.mt-source{font-size:9.5px;line-height:1.6;color:var(--dim)}
+.mt-source b{display:block;color:var(--muted);font-weight:600;margin-bottom:1px}
+.mt-reason{margin-top:4px;color:var(--err);font-size:10px}
+.metrics-empty{padding:42px 20px;text-align:center;color:var(--dim);font-size:11px}
+
+/* ── 浮层 ─────────────────────────────────────────────────── */
+.pop{position:absolute;right:0;top:38px;width:326px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 14px 38px rgba(8,20,34,.16);padding:6px;z-index:70}
+.pop-hd{display:flex;align-items:center;gap:6px;padding:7px 8px 8px;border-bottom:1px solid var(--line);font-size:11.5px;font-weight:650}
+.pop-hd .close{margin-left:auto}
+.pop-row{display:flex;align-items:flex-start;gap:10px;padding:7px 8px;border-bottom:1px solid #f0f4f8;font-size:10.5px}
+.pop-row:last-child{border-bottom:0}
+.pop-row .k{width:56px;flex:none;color:var(--dim)}
+.pop-row .v{color:var(--txt);min-width:0;overflow-wrap:anywhere;line-height:1.5}
+.pop-row .v.mono{font-size:10px}
+.pop-note{padding:8px;color:var(--dim);font-size:9.5px;line-height:1.55;border-top:1px solid var(--line)}
+
+/* ── 错误 / 空 / 骨架 ─────────────────────────────────────── */
+.empty-block{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;padding:54px 20px;min-height:380px;background:var(--panel);border:1px solid var(--line);border-radius:8px;text-align:center;color:var(--dim)}
+.empty-block .ec{width:34px;height:34px;border:1px dashed #c8d3df;border-radius:50%;display:grid;place-items:center;font:600 13px var(--mono);margin-bottom:3px}
+.empty-block b{font-size:12.5px;color:var(--txt);font-weight:650}
+.empty-block span{font-size:10.5px;line-height:1.6;max-width:330px}
+.empty-block .code{font:9.5px var(--mono);color:var(--err);background:var(--err-soft);border:1px solid rgba(180,35,24,.18);border-radius:4px;padding:2px 6px}
+.empty-block .btn{margin-top:8px}
+.skel-card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px;min-height:420px}
+.skel{display:grid;gap:10px;max-width:760px}
+.skel i{height:12px;border-radius:4px;background:linear-gradient(90deg,#eef2f6,#f7f9fb,#eef2f6);background-size:200% 100%;animation:sh 1.1s linear infinite}
+.skel i:nth-child(1){width:24%;height:16px}.skel i:nth-child(2){width:70%}.skel i:nth-child(3){width:52%}.skel i:nth-child(4){width:86%}.skel i:nth-child(5){width:44%}.skel i:nth-child(6){width:78%}
+@keyframes sh{from{background-position:200% 0}to{background-position:-200% 0}}
+.skel-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:16px}
+.skel-kpis i{height:94px;border-radius:7px;background:linear-gradient(90deg,#eef2f6,#f7f9fb,#eef2f6);background-size:200% 100%;animation:sh 1.1s linear infinite}
+.toast{position:fixed;right:22px;bottom:20px;max-width:480px;display:flex;align-items:flex-start;gap:8px;background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:7px;box-shadow:0 10px 30px rgba(8,20,34,.16);padding:9px 11px;z-index:120;font-size:11px;line-height:1.5;color:var(--txt)}
+.toast.ok{border-left-color:var(--ok)}
+.toast.warn{border-left-color:var(--warn)}
+.toast.err{border-left-color:var(--err)}
+.toast b{font-weight:650}
+.toast .close{margin-left:4px;border:0;background:transparent;color:var(--dim);font-size:12px;padding:0 2px}
+
+/* ── 响应式 ──────────────────────────────────────────────── */
+@media (max-width:1180px){
+  .page{padding:16px 16px 24px}
+  .kpi-value{font-size:25px}
+}
+@media (max-width:980px){
+  .nav{display:none}
+  .page{max-width:none;padding:14px 14px 22px}
+}
+@media (max-width:900px){
+  .overview-grid,.life-grid{grid-template-columns:1fr}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .mt-head,.mt-row{grid-template-columns:minmax(160px,1.4fr) 82px 92px 74px 16px}
+  .mt-head span:nth-child(3),.mt-target{display:none}
+  .mt-name .m-target{display:block}
+}
+@media (max-width:760px){
+  .page{padding:12px 12px 20px}
+  .cmd-entry{display:none}
+  .role{display:none}
+  .cmdbar{padding:0 10px}
+  .page-head{flex-direction:row;align-items:flex-start;gap:8px}
+  .page-head > div:first-child{min-width:0}
+  .ph-actions{width:auto;margin-left:auto;flex-wrap:nowrap;flex:none}
+  .page-sub{gap:5px}
+  .tabs{margin-bottom:11px}
+  .life-board{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .step:nth-child(2){border-right:0}
+  .step:nth-child(3),.step:nth-child(4){border-top:1px solid var(--line)}
+  .step:not(:last-child)::after{display:none}
+  .flow{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .flow-step:nth-child(2){border-right:0}
+  .flow-step:nth-child(3),.flow-step:nth-child(4){border-top:1px solid var(--line)}
+  .flow-step:not(:last-child)::after{display:none}
+  .policy-bar{flex-wrap:wrap}
+  .policy-title{width:100%;border-right:0;border-bottom:1px solid var(--line)}
+  .policy-items{flex-wrap:wrap;padding:2px 0}
+  .policy-item{padding:5px 10px;border-right:0}
+  .policy-detail{margin-left:0;width:100%;border-left:0;border-top:1px solid var(--line);padding:5px 10px}
+  .policy-panel .pp-grid{grid-template-columns:1fr}
+  .mt-head{display:none}
+  .mt-row{grid-template-columns:minmax(0,1fr) auto 16px;grid-template-rows:auto auto;gap:3px 8px;padding:10px 11px}
+  .mt-name{grid-column:1;grid-row:1}
+  .mt-name .m-target{display:none}
+  .mt-value{grid-column:2;grid-row:1;font-size:11.5px;align-self:start}
+  .mt-target{display:block;grid-column:1;grid-row:2;text-align:left;font-size:9.5px}
+  .mt-quality{display:none}
+  .mt-status{grid-column:2;grid-row:2;justify-self:end;align-self:center}
+  .mt-chev{grid-column:3;grid-row:1 / span 2;align-self:center}
+  .mt-detail{padding:0 11px 10px}
+  .mt-detail-inner{grid-template-columns:1fr;gap:6px}
+  .metric-toolbar .right{margin-left:0;width:100%}
+  .pop{width:min(326px,calc(100vw - 28px));right:0}
+  .toast{left:12px;right:12px;max-width:none}
+  .skel-kpis{grid-template-columns:repeat(2,1fr)}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="titlebar">
+    <div class="logo">SC</div>
+    <div class="appname">SCNet 工作台</div>
+    <span class="stratum">本机</span>
+    <div class="cmd-entry">⌕ 搜索记忆、页面或动作 <kbd>K</kbd></div>
+    <div class="tb-right">
+      <div class="theme-pick"><span>☀</span><span class="on">◐</span><span>☾</span></div>
+      <div class="avatar">管</div>
+      <div class="role">管理员</div>
+    </div>
+  </header>
+
+  <div class="cmdbar">
+    <span class="cb-icon">‹</span><span class="cb-icon">›</span>
+    <div class="crumb">记忆 <span>›</span> <b>反馈看板</b></div>
+    <div class="cb-right">
+      <button class="cb-btn" type="button" data-act="to-feedback">反馈</button>
+      <button class="cb-btn" type="button" data-act="refresh">刷新 <kbd>F5</kbd></button>
+      <button class="cb-btn" type="button" data-act="rules">口径 <kbd>?</kbd></button>
+    </div>
+  </div>
+
+  <div class="body">
+    <nav class="nav" aria-label="主导航">
+      <div class="nav-head"><span class="dot"></span>工作区<span class="tools">⌄</span></div>
+      <div class="grp">日常</div>
+      <div class="item"><span class="ic">⌂</span>首页</div>
+      <div class="item"><span class="ic">✎</span>写入</div>
+      <div class="item"><span class="ic">⌕</span>检索</div>
+      <div class="item"><span class="ic">◌</span>反思</div>
+      <div class="item"><span class="ic">◌</span>反馈</div>
+      <div class="item"><span class="ic">◌</span>监控</div>
+      <div class="grp">记忆管理</div>
+      <div class="item"><span class="ic">▤</span>记忆库<span class="count">23</span></div>
+      <div class="item"><span class="ic">◎</span>个人记忆<span class="count bad">4</span></div>
+      <div class="item"><span class="ic">◫</span>层级管理</div>
+      <div class="item"><span class="ic">◷</span>生命周期</div>
+      <div class="item"><span class="ic">✿</span>净化生长</div>
+      <div class="item active"><span class="ic">✓</span>反馈看板</div>
+      <div class="item"><span class="ic">⚖</span>冲突裁决<span class="count bad">2</span></div>
+      <div class="grp">系统</div>
+      <div class="item"><span class="ic">⚙</span>全局参数</div>
+      <div class="item"><span class="ic">▣</span>账号与安全</div>
+      <div class="item"><span class="ic">▤</span>日志记录<span class="count">22</span></div>
+      <div class="item"><span class="ic">▥</span>审计日志<span class="count">23</span></div>
+      <div class="item"><span class="ic">⌁</span>Agent 接入</div>
+    </nav>
+
+    <main class="stage">
+      <div class="page" data-testid="fb-page">
+        <div class="page-head">
+          <div>
+            <h1>反馈看板</h1>
+            <div class="page-sub">
+              <span class="live" id="fbLive"></span><span id="fbWindowText">近 <b id="fbWindow">7</b> 天</span>
+              <span class="sep"></span>
+              <span>更新 <b id="fbUpdated" class="mono">12-02 16:05</b></span>
+              <span class="sep"></span>
+              <span id="fbSummary">5 达标 · 3 需关注</span>
+              <span class="sr-only" data-testid="fb-summary">5 达标 · 3 需关注 · 8 项</span>
+            </div>
+          </div>
+          <div class="ph-actions">
+            <button class="btn ghost" type="button" data-act="rules" data-testid="fb-rules-btn">口径</button>
+            <button class="iconbtn" type="button" data-act="refresh" title="刷新" aria-label="刷新" data-testid="fb-refresh">↻</button>
+
+            <div class="pop" id="rulesPop" hidden role="dialog" aria-label="统计口径" data-testid="fb-rules">
+              <div class="pop-hd">统计口径 <button class="iconbtn close" type="button" data-act="close-pop" aria-label="关闭">×</button></div>
+              <div class="pop-row"><span class="k">窗口</span><span class="v">近 7 天；数字取自本机账本，只读。</span></div>
+              <div class="pop-row"><span class="k">覆盖率</span><span class="v">有反馈归因的召回 / 全部召回。</span></div>
+              <div class="pop-row"><span class="k">强标签</span><span class="v">只数显式反馈；隐式只进弱标签。</span></div>
+              <div class="pop-row"><span class="k">不可核算</span><span class="v">分母为 0 或账本缺失；不补 0。</span></div>
+              <div class="pop-row"><span class="k">批准列</span><span class="v">带审批痕迹的执行尝试，含后续被阻断。</span></div>
+              <div class="pop-note">净化数字来自只读演算，不写记忆、不写审计。</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tabs" role="tablist" aria-label="反馈看板视图" data-testid="fb-tabs">
+          <button class="tab active" type="button" role="tab" data-act="tab" data-tab="overview" aria-selected="true" data-testid="fb-tab-overview">总览</button>
+          <button class="tab" type="button" role="tab" data-act="tab" data-tab="lifecycle" aria-selected="false" data-testid="fb-tab-lifecycle">生命周期 <span class="num" id="tabLife" data-testid="fb-tab-life-count">2</span></button>
+          <button class="tab" type="button" role="tab" data-act="tab" data-tab="metrics" aria-selected="false" data-testid="fb-tab-metrics">指标明细 <span class="num" id="tabMetrics">8</span></button>
+        </div>
+
+        <div id="view" role="tabpanel"></div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<div class="toast" id="fb-toast" hidden role="status" aria-live="polite"></div>
+
+<script>
+(function(){
+  'use strict';
+
+  var QUALITY = {
+    actual: { text: '账本实数', cls: 'actual' },
+    derived: { text: '派生', cls: 'derived' },
+    estimated: { text: '估算', cls: 'estimated' },
+    unavailable: { text: '不可核算', cls: 'unavailable' }
+  };
+  var STATUS = {
+    ok: { text: '达标', cls: 'ok' },
+    warn: { text: '需关注', cls: 'warn' },
+    bad: { text: '需关注', cls: 'bad' },
+    muted: { text: '不可核算', cls: 'muted' }
+  };
+  var MODE = { suggest: '只出建议', auto: '自动采纳', off: '已关闭' };
+  var WEIGHT_LABEL = { w_f: '新鲜度', w_i: '重要性', w_c: '置信度', w_a: '访问热度' };
+
+  function seedSnap(){
+    return {
+      windowDays: 7,
+      generatedAt: '12-02 16:05',
+      metrics: [
+        { key:'coverage', label:'反馈覆盖率', value:13.3, unit:'%', target:'≥ 15%', quality:'actual', note:'4 / 30 次召回有反馈归因', source:'召回与反馈审计', detail:'4 / 30 次召回' },
+        { key:'strong_labels', label:'强标签样本量', value:42, unit:'条', target:'≥ 100 条 / 月', quality:'actual', note:'显式反馈 42 条；目标按月，当前窗口 7 天，样本仍在累积。', source:'反馈事件审计', detail:'窗口内 42 条' },
+        { key:'evidence_thin', label:'证据不足率', value:3.3, unit:'%', target:'≤ 5%', quality:'actual', note:'1 次召回被判证据不足。', source:'召回审计', detail:'1 / 30 次召回' },
+        { key:'reject_rate', label:'拒绝占比', value:8.7, unit:'%', target:'≤ 10%', quality:'actual', note:'确认 20 · 拒绝 2 · 争议 1。', source:'反馈裁决审计', detail:'2 / 23 条裁决' },
+        { key:'attributable', label:'反馈可归因', value:78.3, unit:'%', target:'100% 带调用方', quality:'actual', note:'18 / 23 条反馈带调用方身份；缺身份的反馈仍保留。', source:'反馈裁决审计', detail:'18 / 23 条带身份' },
+        { key:'implicit_capture', label:'隐式采信', value:6, unit:'条', target:'≥ 1 条 / 周期', quality:'actual', note:'隐式 6 · 显式 42；隐式只作弱信号，不改档位。', source:'反思反馈审计', detail:'隐式 6 条' },
+        { key:'feedback_driven_purification', label:'反馈驱动净化', value:2, unit:'次', target:'≥ 1 次 / 周期', quality:'actual', note:'反馈触发的降档事件 2 次。', source:'生长审计', detail:'降档 2 次' },
+        { key:'purification_cycle', label:'单周期净化', value:4, unit:'条', target:'只演算，不落库', quality:'actual', note:'扫描 42 · 迁移 4 · 摘要 3 · 合并 12 · 压缩 0。', source:'净化演算（只读）', detail:'迁移 4 条' }
+      ],
+      lifecycle: [
+        { cls:'hot', label:'热', count:18 },
+        { cls:'warm', label:'温', count:42 },
+        { cls:'cold', label:'冷', count:23 },
+        { cls:'archived', label:'归档', count:9 },
+        { cls:'dormant', label:'休眠', count:2 }
+      ],
+      board: { candidate:5, approved:3, applied:2, rolled_back:1, blocked:2, conflict:1, signed:2, unsigned:1 },
+      policy: {
+        source:'ledger', enabled:true, windowDays:7, threshold:2, mode:'suggest',
+        weights:{ w_f:.45, w_i:.20, w_c:.20, w_a:.15 }
+      }
+    };
+  }
+
+  function emptySnap(){
+    var s = seedSnap();
+    s.metrics = s.metrics.map(function(m){
+      return Object.assign({}, m, { value:null, quality:'unavailable', note:'账本没有返回该项读数。', detail:'不可核算' });
+    });
+    s.lifecycle = s.lifecycle.map(function(x){ return Object.assign({}, x, { count:0 }); });
+    s.board = { candidate:0, approved:0, applied:0, rolled_back:0, blocked:0, conflict:0, signed:0, unsigned:0 };
+    s.empty = true;
+    return s;
+  }
+
+  function statusOf(key, value){
+    if(value === null || value === undefined) return 'muted';
+    switch(key){
+      case 'coverage': return value >= 15 ? 'ok' : value > 0 ? 'warn' : 'bad';
+      case 'strong_labels': return value >= 100 ? 'ok' : value > 0 ? 'warn' : 'bad';
+      case 'evidence_thin': return value <= 5 ? 'ok' : value <= 10 ? 'warn' : 'bad';
+      case 'reject_rate': return value <= 10 ? 'ok' : value <= 20 ? 'warn' : 'bad';
+      case 'attributable': return value >= 100 ? 'ok' : 'bad';
+      case 'feedback_driven_purification': return value >= 1 ? 'ok' : 'warn';
+      case 'implicit_capture': return value > 0 ? 'ok' : 'warn';
+      case 'purification_cycle': return 'ok';
+      default: return 'ok';
+    }
+  }
+  function decorate(s){
+    s.metrics = s.metrics.map(function(m){
+      return Object.assign({}, m, { status: statusOf(m.key, m.value) });
+    });
+    return s;
+  }
+
+  var state = {
+    tab: 'overview',
+    filter: 'all',
+    expanded: {},
+    openPop: null,
+    snap: decorate(seedSnap()),
+    loading: false,
+    error: null
+  };
+  var toastTimer = null;
+
+  function esc(v){
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function(c){
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+    });
+  }
+  function valText(m){
+    if(m.value === null || m.value === undefined) return '<span class="un">不可核算</span>';
+    var v = m.unit === '%' ? Number(m.value).toFixed(1).replace(/\.0$/,'') : Number(m.value).toLocaleString('zh-CN');
+    return esc(v) + '<span class="unit">' + esc(m.unit) + '</span>';
+  }
+  function rawVal(m){
+    if(m.value === null || m.value === undefined) return '不可核算';
+    return m.unit === '%' ? m.value + '%' : m.value.toLocaleString('zh-CN') + ' ' + m.unit;
+  }
+  function qtag(q){
+    var x = QUALITY[q] || QUALITY.unavailable;
+    return '<span class="qtag ' + x.cls + '">' + x.text + '</span>';
+  }
+  function statusTag(s){
+    var x = STATUS[s] || STATUS.muted;
+    return '<span class="kpi-status ' + x.cls + '"><span class="dot"></span>' + x.text + '</span>';
+  }
+  function statusCell(s){
+    var x = STATUS[s] || STATUS.muted;
+    return '<span class="mt-status ' + x.cls + '"><span class="dot"></span>' + x.text + '</span>';
+  }
+  function counts(){
+    var ok = 0, attention = 0, muted = 0;
+    for(var i=0;i<state.snap.metrics.length;i++){
+      var s = state.snap.metrics[i].status;
+      if(s === 'ok') ok++;
+      else if(s === 'muted') muted++;
+      else attention++;
+    }
+    return { ok:ok, attention:attention, muted:muted, total:state.snap.metrics.length };
+  }
+  function qualityCounts(){
+    var c = { actual:0, derived:0, estimated:0, unavailable:0 };
+    for(var i=0;i<state.snap.metrics.length;i++) c[state.snap.metrics[i].quality]++;
+    return c;
+  }
+
+  function syncChrome(){
+    var s = state.snap;
+    var c = counts();
+    var noData = state.loading || !!state.error;
+    var live = document.getElementById('fbLive');
+    if(live){ live.classList.toggle('wait', state.loading); live.classList.toggle('bad', !state.loading && !!state.error); }
+    var wt = document.getElementById('fbWindowText');
+    if(wt) wt.innerHTML = noData ? (state.loading ? '读取中' : '读取失败') : '近 <b id="fbWindow">' + s.windowDays + '</b> 天';
+    document.getElementById('fbUpdated').textContent = noData ? '—' : s.generatedAt;
+    var summary = noData ? '读数不可用' : (c.ok + ' 达标 · ' + c.attention + ' 需关注' + (c.muted ? ' · ' + c.muted + ' 不可核算' : ''));
+    document.getElementById('fbSummary').textContent = summary;
+    var sr = document.querySelector('[data-testid="fb-summary"]');
+    if(sr) sr.textContent = noData ? '读数不可用' : summary + ' · ' + c.total + ' 项';
+    document.getElementById('tabLife').textContent = noData ? '—' : String(s.board.applied);
+    document.getElementById('tabMetrics').textContent = noData ? '—' : String(c.total);
+    var tabs = document.querySelectorAll('.tab');
+    for(var i=0;i<tabs.length;i++){
+      var b = tabs[i];
+      var on = b.dataset.tab === state.tab && !noData;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+      b.disabled = noData;
+    }
+    document.querySelectorAll('[data-act="refresh"]').forEach(function(el){ el.disabled = state.loading; });
+    document.getElementById('rulesPop').hidden = state.openPop !== 'rules';
+    var rb = document.querySelector('[data-testid="fb-rules-btn"]');
+    if(rb) rb.setAttribute('aria-expanded', state.openPop === 'rules' ? 'true' : 'false');
+  }
+
+  function renderLoading(){
+    return '<div class="skel-card" data-testid="fb-loading"><div class="skel"><i></i><i></i><i></i><i></i><i></i><i></i></div>' +
+      '<div class="skel-kpis"><i></i><i></i><i></i><i></i></div></div>';
+  }
+  function renderError(){
+    return '<div class="empty-block" data-testid="fb-error"><div class="ec">!</div><b>反馈读数不可用</b>' +
+      '<span>本机账本没有返回读数；未显示任何估算值。</span><span class="code">' + esc(state.error || '读取失败') + '</span>' +
+      '<button class="btn primary sm" type="button" data-act="retry" data-testid="fb-retry">重试</button></div>';
+  }
+  function renderEmpty(){
+    return '<div class="empty-block" data-testid="fb-empty"><div class="ec">◌</div><b>账本里还没有反馈</b>' +
+      '<span>有召回反馈后，覆盖率、强标签与生命周期会出现在这里。</span>' +
+      '<button class="btn sm" type="button" data-act="to-feedback">去反馈页</button></div>';
+  }
+
+  function renderKpis(){
+    var keys = ['coverage','strong_labels','evidence_thin','reject_rate'];
+    var html = '<div class="kpis">';
+    for(var i=0;i<keys.length;i++){
+      var m = state.snap.metrics.filter(function(x){ return x.key === keys[i]; })[0];
+      if(!m) continue;
+      html += '<article class="kpi" data-status="' + m.status + '" data-testid="fb-kpi-' + esc(m.key) + '">' +
+        '<div class="kpi-top"><span class="kpi-label">' + esc(m.label) + '</span>' + statusTag(m.status) + '</div>' +
+        '<div class="kpi-value" data-testid="fb-value-' + esc(m.key) + '">' + valText(m) + '</div>' +
+        '<div class="kpi-foot"><span class="kpi-target">目标 ' + esc(m.target) + '</span>' + qtag(m.quality) + '</div>' +
+        '<div class="kpi-detail">' + esc(m.detail) + '</div></article>';
+    }
+    return html + '</div>';
+  }
+
+  function renderFlow(){
+    var m = function(k){ return state.snap.metrics.filter(function(x){ return x.key === k; })[0] || { value:null, unit:'' }; };
+    var steps = [
+      { label:'反馈', k:'strong_labels', value:m('strong_labels').value, unit:'条', sub:'显式反馈' },
+      { label:'净化', k:'purification_cycle', value:m('purification_cycle').value, unit:'条', sub:'只读演算迁移' },
+      { label:'生长', k:'feedback_driven_purification', value:m('feedback_driven_purification').value, unit:'次', sub:'反馈降档' },
+      { label:'生命周期', k:'applied', value:state.snap.board.applied, unit:'条', sub:'已生效' }
+    ];
+    var html = '<div class="flow">';
+    for(var i=0;i<steps.length;i++){
+      var x = steps[i];
+      html += '<div class="flow-step" data-testid="fb-flow-' + (i+1) + '"><div class="flow-idx">0' + (i+1) + '</div>' +
+        '<div class="flow-label">' + x.label + '</div>' +
+        '<div class="flow-value">' + (x.value === null || x.value === undefined ? '<span class="un">—</span>' : Number(x.value).toLocaleString('zh-CN') + '<span class="unit">' + x.unit + '</span>') + '</div>' +
+        '<div class="flow-sub">' + x.sub + '</div></div>';
+    }
+    return html + '</div>';
+  }
+
+  function attentionItems(){
+    return state.snap.metrics.filter(function(m){ return m.status === 'warn' || m.status === 'bad' || m.status === 'muted'; });
+  }
+  function renderAttention(){
+    var items = attentionItems();
+    var html = '<section class="card attention" data-testid="fb-attention"><div class="card-hd"><b>需要关注</b><span class="badge warn">' + items.length + ' 项</span>' +
+      '<span class="right"><button class="text-btn" type="button" data-act="to-metrics-attention">查看全部 →</button></span></div><div class="att-list">';
+    if(!items.length){
+      html += '<div class="metrics-empty" style="padding:22px 4px">全部指标达标。</div>';
+    } else {
+      for(var i=0;i<items.length;i++){
+        var m = items[i];
+        var cls = m.status === 'muted' ? 'muted' : m.status === 'bad' ? 'bad' : '';
+        html += '<button class="att-row" type="button" data-act="metric-open" data-key="' + esc(m.key) + '">' +
+          '<span class="att-dot ' + cls + '"></span>' +
+          '<span class="att-main"><span class="att-name">' + esc(m.label) + '</span><span class="att-note">' + esc(m.target) + '</span></span>' +
+          '<span class="att-val ' + (m.status === 'bad' ? 'bad' : '') + '">' + esc(rawVal(m)) + '</span>' +
+          '<span class="att-arrow">›</span></button>';
+      }
+    }
+    return html + '</div></section>';
+  }
+
+  function renderOverview(){
+    if(state.snap.empty) return renderEmpty();
+    var c = counts();
+    return '<section class="section"><div class="sec-head"><h2>验收读数</h2><span class="sub">4 项关键指标</span>' +
+      '<span class="right"><span class="badge ' + (c.attention ? 'warn' : 'ok') + '">' + c.ok + ' / ' + c.total + ' 达标</span>' +
+      '<button class="text-btn" type="button" data-act="to-metrics">全部 ' + c.total + ' 项 →</button></span></div>' + renderKpis() + '</section>' +
+      '<div class="section overview-grid"><section class="card flow-card" data-testid="fb-flow">' +
+      '<div class="card-hd"><b>闭环四段</b><span class="mini">窗口内独立计数</span><span class="right mini">不计算转化率</span></div>' +
+      renderFlow() + '</section>' + renderAttention() + '</div>';
+  }
+
+  function renderLifecycle(){
+    var b = state.snap.board;
+    var total = state.snap.lifecycle.reduce(function(s,x){ return s + x.count; }, 0);
+    var max = Math.max(1, Math.max.apply(null, state.snap.lifecycle.map(function(x){ return x.count; })));
+    var html = '<section class="section" data-testid="fb-lifecycle"><div class="sec-head"><h2>生命周期</h2><span class="sub">候选 → 批准 → 生效 → 回滚</span>' +
+      '<span class="right mini">窗口内 · 待审批不落盘</span></div><div class="life-board">';
+    var steps = [
+      { k:'candidate', no:'01', label:'候选', v:b.candidate, cls:'candidate', sub:'待审批' },
+      { k:'approved', no:'02', label:'批准', v:b.approved, cls:'approved', sub:'带审批痕迹' },
+      { k:'applied', no:'03', label:'生效', v:b.applied, cls:'applied', sub:'已写入' },
+      { k:'rolled_back', no:'04', label:'回滚', v:b.rolled_back, cls:'rolled', sub:'失败回退' }
+    ];
+    for(var i=0;i<steps.length;i++){
+      var x = steps[i];
+      html += '<div class="step ' + x.cls + '" data-testid="fb-board-' + x.k + '"><div class="step-no">' + x.no + '</div><div class="step-label">' + x.label + '</div>' +
+        '<div class="step-v">' + Number(x.v).toLocaleString('zh-CN') + '<span class="unit">条</span></div><div class="step-sub">' + x.sub + '</div></div>';
+    }
+    html += '</div><div class="life-grid">';
+    html += '<section class="card"><div class="card-hd"><b>档位分布</b><span class="mini">' + total.toLocaleString('zh-CN') + ' 条</span></div><div class="dist">';
+    for(var j=0;j<state.snap.lifecycle.length;j++){
+      var d = state.snap.lifecycle[j];
+      var pct = Math.round((d.count / max) * 100);
+      html += '<div class="dist-row"><span class="dist-label">' + d.label + '</span><span class="dist-track"><i class="dist-bar ' + d.cls + '" style="width:' + pct + '%"></i></span><span class="dist-count">' + d.count.toLocaleString('zh-CN') + '</span></div>';
+    }
+    html += '<div class="dist-total">合计 ' + total.toLocaleString('zh-CN') + ' 条；迁移由衰减周期与反馈降档共同驱动。</div></div></section>';
+    var sigTotal = b.signed + b.unsigned;
+    var sigPct = sigTotal ? Math.round((b.signed / sigTotal) * 100) : 0;
+    html += '<section class="card"><div class="card-hd"><b>保护与审批</b>' + (b.unsigned ? '<span class="badge warn">未签名 ' + b.unsigned + '</span>' : '<span class="badge ok">已覆盖</span>') + '</div><div class="guard">' +
+      '<div class="guard-row"><span class="k">保护阻断</span><span class="v warn">' + b.blocked + '</span></div>' +
+      '<div class="guard-row"><span class="k">版本冲突</span><span class="v bad">' + b.conflict + '</span></div>' +
+      '<div class="guard-row"><span class="k">审批签名</span><span class="v">' + b.signed + ' / ' + sigTotal + '</span></div>' +
+      '<div class="sig"><div class="sig-top"><span>签名覆盖</span><b>' + sigPct + '%</b></div><div class="sig-track"><i style="width:' + sigPct + '%"></i></div>' +
+      '<div class="sig-note">' + (b.unsigned ? '执行器尚未开启强制签名。' : '全部带审批签名。') + '</div></div></div></section></div>';
+    html += '<div class="policy-bar"><div class="policy-title"><b>当前策略</b><span class="badge ' + (state.snap.policy.source === 'ledger' ? 'ok' : 'warn') + '">' + (state.snap.policy.source === 'ledger' ? '已保存' : '默认值') + '</span></div><div class="policy-items">' +
+      '<div class="policy-item">反馈降档<b>' + (state.snap.policy.enabled ? '已启用' : '未启用') + '</b></div>' +
+      '<div class="policy-item">窗口<b>' + state.snap.policy.windowDays + ' 天</b></div>' +
+      '<div class="policy-item">阈值<b>' + state.snap.policy.threshold + ' 次拒绝</b></div>' +
+      '<div class="policy-item">进化<b>' + (MODE[state.snap.policy.mode] || '只出建议') + '</b></div>' +
+      '</div><div class="policy-detail"><button class="text-btn" type="button" data-act="policy">' + (state.openPop === 'policy' ? '收起' : '详情 →') + '</button></div></div>';
+    if(state.openPop === 'policy'){
+      var w = state.snap.policy.weights;
+      html += '<div class="policy-panel" data-testid="fb-policy"><div class="pp-hd">策略明细<button class="text-btn muted" type="button" data-act="close-policy">收起</button></div><div class="pp-grid">' +
+        '<div class="pp-row"><span class="k">来源</span><span class="v">已保存策略 · 本机账本</span></div>' +
+        '<div class="pp-row"><span class="k">反馈降档</span><span class="v">已启用 · 窗口 ' + state.snap.policy.windowDays + ' 天 · 阈值 ' + state.snap.policy.threshold + ' 次拒绝</span></div>' +
+        '<div class="pp-row"><span class="k">进化</span><span class="v">' + (MODE[state.snap.policy.mode] || '只出建议') + '，不自动改配置</span></div>' +
+        '<div class="pp-row"><span class="k">召回权重</span><span class="v">新鲜度 ' + w.w_f.toFixed(2) + ' · 重要性 ' + w.w_i.toFixed(2) + ' · 置信度 ' + w.w_c.toFixed(2) + ' · 访问热度 ' + w.w_a.toFixed(2) + '</span></div>' +
+        '<div class="pp-row"><span class="k">净化</span><span class="v">扫描 42 · 迁移 4 · 摘要 3 · 合并 12 · 压缩 0</span></div>' +
+        '</div></div>';
+    }
+    return html + '</section>';
+  }
+
+  function filteredMetrics(){
+    if(state.filter === 'all') return state.snap.metrics;
+    if(state.filter === 'attention') return state.snap.metrics.filter(function(m){ return m.status === 'warn' || m.status === 'bad'; });
+    if(state.filter === 'unavailable') return state.snap.metrics.filter(function(m){ return m.status === 'muted'; });
+    return state.snap.metrics.filter(function(m){ return m.status === state.filter; });
+  }
+  function renderMetrics(){
+    var c = counts();
+    var list = filteredMetrics();
+    var html = '<section class="section" data-testid="fb-metrics"><div class="sec-head"><h2>指标明细</h2><span class="sub">' + c.total + ' 项验收</span>' +
+      '<span class="right"><span class="mini">' + c.ok + ' 达标 · ' + c.attention + ' 需关注 · ' + c.muted + ' 不可核算</span>' +
+      '<button class="text-btn" type="button" data-act="expand-all">' + (Object.keys(state.expanded).filter(function(k){ return state.expanded[k]; }).length ? '收起全部' : '展开全部') + '</button></span></div>' +
+      '<div class="metric-toolbar"><div class="seg" aria-label="按状态筛选">' +
+      '<button type="button" class="' + (state.filter === 'all' ? 'on' : '') + '" data-act="filter" data-filter="all" data-testid="fb-filter-all">全部<b>' + c.total + '</b></button>' +
+      '<button type="button" class="' + (state.filter === 'ok' ? 'on' : '') + '" data-act="filter" data-filter="ok" data-testid="fb-filter-ok">达标<b>' + c.ok + '</b></button>' +
+      '<button type="button" class="' + (state.filter === 'attention' ? 'on' : '') + '" data-act="filter" data-filter="attention" data-testid="fb-filter-attention">需关注<b>' + c.attention + '</b></button>' +
+      '<button type="button" class="' + (state.filter === 'unavailable' ? 'on' : '') + '" data-act="filter" data-filter="unavailable" data-testid="fb-filter-unavailable">不可核算<b>' + c.muted + '</b></button>' +
+      '</div></div>' +
+      '<div class="metrics"><div class="mt-head"><span>指标</span><span>当前</span><span>目标</span><span>状态</span><span>质量</span><span></span></div>';
+    if(!list.length){
+      html += '<div class="metrics-empty">没有匹配的指标。</div>';
+    } else {
+      for(var i=0;i<list.length;i++){
+        var m = list[i];
+        var open = !!state.expanded[m.key];
+        html += '<div class="mt-item ' + (open ? 'open' : '') + '" data-testid="fb-metric-' + esc(m.key) + '">' +
+          '<button class="mt-row" type="button" data-act="metric-toggle" data-key="' + esc(m.key) + '" aria-expanded="' + (open ? 'true' : 'false') + '">' +
+          '<span class="mt-name">' + esc(m.label) + '<span class="m-target">目标 ' + esc(m.target) + '</span></span>' +
+          '<span class="mt-value">' + valText(m) + '</span>' +
+          '<span class="mt-target">' + esc(m.target) + '</span>' +
+          '<span>' + statusCell(m.status) + '</span>' +
+          '<span class="mt-quality">' + qtag(m.quality) + '</span>' +
+          '<span class="mt-chev">›</span></button>' +
+          '<div class="mt-detail"><div class="mt-detail-inner"><div class="mt-note">' + esc(m.note) + '<div class="mt-reason">' + (m.reason ? '原因：' + esc(m.reason) : '') + '</div></div><div class="mt-source"><b>数据源</b>' + esc(m.source) + '<div style="margin-top:4px"><b>质量</b>' + qtag(m.quality) + '</div></div></div></div></div>';
+      }
+    }
+    return html + '</div></section>';
+  }
+
+  function renderView(){
+    var v = document.getElementById('view');
+    if(state.loading){ v.innerHTML = renderLoading(); return; }
+    if(state.error){ v.innerHTML = renderError(); return; }
+    if(state.tab === 'lifecycle'){ v.innerHTML = renderLifecycle(); return; }
+    if(state.tab === 'metrics'){ v.innerHTML = renderMetrics(); return; }
+    v.innerHTML = renderOverview();
+  }
+
+  function render(){
+    syncChrome();
+    renderView();
+    document.getElementById('fb-toast').hidden = !document.getElementById('fb-toast').dataset.on;
+  }
+
+  function showToast(kind, message){
+    var el = document.getElementById('fb-toast');
+    el.className = 'toast ' + kind;
+    el.innerHTML = '<div><b>' + esc(message) + '</b></div><button class="close" type="button" data-act="close-toast" aria-label="关闭">×</button>';
+    el.hidden = false;
+    el.dataset.on = '1';
+    if(toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function(){ el.hidden = true; delete el.dataset.on; }, 4200);
+  }
+  function hideToast(){
+    var el = document.getElementById('fb-toast');
+    el.hidden = true;
+    delete el.dataset.on;
+  }
+
+  function refresh(){
+    state.loading = true;
+    state.error = null;
+    state.openPop = null;
+    render();
+    setTimeout(function(){
+      state.loading = false;
+      state.snap = decorate(seedSnap());
+      render();
+      showToast('ok', '已刷新 · 本机账本');
+    }, 650);
+  }
+  function retry(){
+    state.loading = true;
+    state.error = null;
+    render();
+    setTimeout(function(){
+      state.loading = false;
+      state.snap = decorate(seedSnap());
+      render();
+      showToast('ok', '已重新读取 · 本机账本');
+    }, 800);
+  }
+  function openMetric(key){
+    state.tab = 'metrics';
+    state.filter = 'all';
+    state.expanded[key] = true;
+    render();
+  }
+
+  document.addEventListener('click', function(e){
+    var actEl = e.target.closest('[data-act]');
+    if(actEl){
+      var act = actEl.dataset.act;
+      if(act === 'tab'){ state.tab = actEl.dataset.tab; state.openPop = null; render(); return; }
+      if(act === 'filter'){ state.filter = actEl.dataset.filter; render(); return; }
+      if(act === 'metric-toggle'){ var k = actEl.dataset.key; state.expanded[k] = !state.expanded[k]; render(); return; }
+      if(act === 'metric-open'){ openMetric(actEl.dataset.key); return; }
+      if(act === 'expand-all'){
+        var any = Object.keys(state.expanded).filter(function(x){ return state.expanded[x]; }).length;
+        state.expanded = {};
+        if(!any) state.snap.metrics.forEach(function(m){ state.expanded[m.key] = true; });
+        render(); return;
+      }
+      if(act === 'to-metrics'){ state.tab = 'metrics'; state.filter = 'all'; render(); return; }
+      if(act === 'to-metrics-attention'){ state.tab = 'metrics'; state.filter = 'attention'; render(); return; }
+      if(act === 'rules'){
+        state.openPop = state.openPop === 'rules' ? null : 'rules';
+        render();
+        return;
+      }
+      if(act === 'policy'){
+        state.openPop = state.openPop === 'policy' ? null : 'policy';
+        render();
+        return;
+      }
+      if(act === 'close-policy'){ state.openPop = null; render(); return; }
+      if(act === 'close-pop'){ state.openPop = null; syncChrome(); return; }
+      if(act === 'refresh'){ refresh(); return; }
+      if(act === 'retry'){ retry(); return; }
+      if(act === 'close-toast'){ hideToast(); return; }
+      if(act === 'to-feedback'){ showToast('ok', '反馈页入口保留，不在本稿跳转'); return; }
+    }
+    if(!e.target.closest('.pop') && !e.target.closest('[data-act="rules"]')){
+      state.openPop = state.openPop === 'rules' ? null : state.openPop;
+      syncChrome();
+    }
+  });
+
+  document.addEventListener('keydown', function(e){
+    if(e.key === 'Escape'){
+      state.openPop = null;
+      render();
+      hideToast();
+    }
+  });
+
+  window.__fbDemo = function(name){
+    name = name || 'overview';
+    hideToast();
+    state.openPop = null;
+    state.filter = 'all';
+    state.expanded = {};
+    state.loading = false;
+    state.error = null;
+    state.tab = 'overview';
+    state.snap = decorate(seedSnap());
+    if(name === 'error'){ state.error = '账本读取超时'; }
+    else if(name === 'loading'){ state.loading = true; }
+    else if(name === 'empty'){ state.snap = decorate(emptySnap()); }
+    else if(name === 'lifecycle'){ state.tab = 'lifecycle'; }
+    else if(name === 'metrics'){ state.tab = 'metrics'; }
+    else if(name === 'metric-open'){ state.tab = 'metrics'; state.expanded.attributable = true; }
+    else if(name === 'filter-attention'){ state.tab = 'metrics'; state.filter = 'attention'; }
+    else if(name === 'rules'){ state.openPop = 'rules'; }
+    else if(name === 'policy'){ state.tab = 'lifecycle'; state.openPop = 'policy'; }
+    render();
+  };
+
+  render();
+})();
+</script>
+</body>
+</html>

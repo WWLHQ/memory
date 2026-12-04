@@ -1,0 +1,135 @@
+/* ==========================================================================
+   超忆 · v4 原结构版效果图 —— 共享设计令牌
+   原则：结构 1:1 还原真实程序，只统一「靛蓝 + 琥珀」视觉 + 符号 + 三主题
+   浅色 / 深色 / 随系统；仅用于 design-mockups，不触碰任何程序文件
+   ========================================================================== */
+
+/* ---------- 浅色（默认） ---------- */
+:root{
+  --bg:#EEF1F6;            /* 桌面工作区背景 */
+  --surface:#FFFFFF;       /* 面板/卡片 */
+  --surface-2:#F6F8FC;     /* 次级面：标题栏/工具栏/表头 */
+  --surface-3:#EDF1F7;     /* 三级面：hover/选中底 */
+  --line:#D9E0EA;          /* 分隔线 */
+  --line-2:#E7ECF3;        /* 轻分隔线 */
+
+  --ink:#16202E;           /* 主文本 */
+  --tx2:#43506A;           /* 次级文本 */
+  --muted:#7C8899;         /* 弱文本 */
+  --faint:#9AA5B4;         /* 更弱/占位 */
+
+  --brand:#2B5CE2;         /* 靛蓝主色 */
+  --brand-2:#1E48C4;       /* 主色按下 */
+  --brand-ink:#FFFFFF;     /* 主色上文字 */
+  --brand-soft:rgba(43,92,226,.10);
+  --brand-line:rgba(43,92,226,.28);
+  --sel:#E7EDFF;           /* 选中行底色 */
+  --sel-line:#2B5CE2;
+
+  --gold:#B97A24;          /* 琥珀识别色 */
+  --gold-2:#9A651B;
+  --gold-soft:rgba(185,122,36,.12);
+  --gold-line:rgba(185,122,36,.30);
+
+  --ok:#12805C;  --ok-bg:#E4F4EC;  --ok-line:#A7DCC2;
+  --warn:#A9701A; --warn-bg:#FBF0DC; --warn-line:#EAC98A;
+  --bad:#C0392B; --bad-bg:#FBE9E7; --bad-line:#EEB4AE;
+  --info:#2B5CE2; --info-bg:#E8EEFF; --info-line:#B9C9F7;
+
+  /* L0–L6 层级色阶（低饱和、可辨） */
+  --l0:#8792A3; --l1:#2E9BB5; --l2:#3E7BC4; --l3:#6C6FC8;
+  --l4:#9A5FC0; --l5:#C25790; --l6:#B98A24;
+
+  --mono:ui-monospace,"Cascadia Mono",Consolas,"SF Mono",monospace;
+  --sans:"PingFang SC","Microsoft YaHei","Segoe UI",system-ui,sans-serif;
+  --shadow:0 1px 2px rgba(22,32,46,.05),0 4px 16px rgba(22,32,46,.06);
+}
+
+/* ---------- 深色 ---------- */
+html[data-theme="dark"]{
+  --bg:#0E1218;
+  --surface:#171D26;
+  --surface-2:#1C2430;
+  --surface-3:#232D3B;
+  --line:#2B3543;
+  --line-2:#232C38;
+
+  --ink:#E7ECF4;
+  --tx2:#AFBACB;
+  --muted:#7E8A9B;
+  --faint:#5F6B7C;
+
+  --brand:#5B86FF;
+  --brand-2:#7A9EFF;
+  --brand-ink:#081020;
+  --brand-soft:rgba(91,134,255,.14);
+  --brand-line:rgba(91,134,255,.38);
+  --sel:#1E2C4A;
+  --sel-line:#5B86FF;
+
+  --gold:#E0A544;
+  --gold-2:#F0BA60;
+  --gold-soft:rgba(224,165,68,.14);
+  --gold-line:rgba(224,165,68,.38);
+
+  --ok:#3FB488; --ok-bg:#12322A; --ok-line:#2E6E56;
+  --warn:#D9A23A; --warn-bg:#33280F; --warn-line:#6E5620;
+  --bad:#E4695A; --bad-bg:#3A1A18; --bad-line:#7E3730;
+  --info:#5B86FF; --info-bg:#1B2642; --info-line:#384978;
+
+  --l0:#7C8899; --l1:#3FB6CB; --l2:#5B93DC; --l3:#8A8DE0;
+  --l4:#B582DA; --l5:#DA77AC; --l6:#D2A63C;
+
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 6px 20px rgba(0,0,0,.28);
+}
+
+/* ---------- 随系统 ---------- */
+@media(prefers-color-scheme:dark){
+  html[data-theme="system"]{
+    --bg:#0E1218; --surface:#171D26; --surface-2:#1C2430; --surface-3:#232D3B;
+    --line:#2B3543; --line-2:#232C38;
+    --ink:#E7ECF4; --tx2:#AFBACB; --muted:#7E8A9B; --faint:#5F6B7C;
+    --brand:#5B86FF; --brand-2:#7A9EFF; --brand-ink:#081020;
+    --brand-soft:rgba(91,134,255,.14); --brand-line:rgba(91,134,255,.38);
+    --sel:#1E2C4A; --sel-line:#5B86FF;
+    --gold:#E0A544; --gold-2:#F0BA60; --gold-soft:rgba(224,165,68,.14); --gold-line:rgba(224,165,68,.38);
+    --ok:#3FB488; --ok-bg:#12322A; --ok-line:#2E6E56;
+    --warn:#D9A23A; --warn-bg:#33280F; --warn-line:#6E5620;
+    --bad:#E4695A; --bad-bg:#3A1A18; --bad-line:#7E3730;
+    --info:#5B86FF; --info-bg:#1B2642; --info-line:#384978;
+    --l0:#7C8899; --l1:#3FB6CB; --l2:#5B93DC; --l3:#8A8DE0; --l4:#B582DA; --l5:#DA77AC; --l6:#D2A63C;
+    --shadow:0 1px 2px rgba(0,0,0,.3),0 6px 20px rgba(0,0,0,.28);
+  }
+}
+
+/* ---------- 基础 ---------- */
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;background:var(--bg);color:var(--ink);
+  font:12px/1.5 var(--sans);
+  -webkit-font-smoothing:antialiased;
+}
+svg.d{position:absolute;width:0;height:0;overflow:hidden}
+.ic{width:14px;height:14px;flex:none;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.ic.f{fill:currentColor;stroke:none}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+button{font-family:inherit}
+
+/* ---------- 预览页顶部条（非软件外壳，仅效果图导航） ---------- */
+.preview-bar{
+  max-width:1500px;margin:0 auto 10px;padding:8px 4px;
+  display:flex;align-items:center;gap:10px;
+}
+.preview-bar .pb-title{font-size:12px;color:var(--muted)}
+.preview-bar .pb-title b{color:var(--ink);font-weight:600}
+.preview-bar .pb-tag{font-size:10px;color:var(--faint);border:1px solid var(--line);border-radius:4px;padding:1px 7px}
+.theme{margin-left:auto;display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--surface)}
+.theme button{border:0;border-right:1px solid var(--line);background:transparent;color:var(--muted);
+  font:11px var(--sans);padding:5px 12px;cursor:pointer;display:flex;align-items:center;gap:5px}
+.theme button:last-child{border-right:0}
+.theme button:hover{color:var(--ink)}
+.theme button.on{background:var(--brand);color:var(--brand-ink)}
+.theme button .ic{width:12px;height:12px}
+.preview-bar a.pb-link{font-size:11px;color:var(--brand);text-decoration:none;border:1px solid var(--brand-line);
+  border-radius:5px;padding:5px 10px;background:var(--brand-soft)}

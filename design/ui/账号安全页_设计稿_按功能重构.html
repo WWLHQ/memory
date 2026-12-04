@@ -1,0 +1,1092 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>账号与安全 · 按功能重构设计稿</title>
+<style>
+:root{
+  --bg:#f7f9fb;--panel:#fff;--panel2:#edf1f5;--line:#dce3ea;--txt:#0e1926;--muted:#4d5e72;--dim:#5f7085;
+  --accent:#0e7490;--accent-soft:rgba(14,116,144,.09);--accent-line:rgba(14,116,144,.32);
+  --ok:#15803d;--ok-soft:rgba(21,128,61,.09);--warn:#b45309;--warn-soft:rgba(180,83,9,.10);
+  --err:#b42318;--err-soft:rgba(180,35,24,.09);
+  --mono:ui-monospace,"Cascadia Mono","JetBrains Mono",Consolas,monospace;
+  --sans:"Segoe UI Variable Text","Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit}
+button{cursor:pointer}
+.app{height:100%;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
+
+/* 壳层（与全局参数页同一套 36 / 32 / 206） */
+.titlebar{height:36px;flex:none;display:flex;align-items:center;gap:9px;padding:0 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+.logo{width:21px;height:21px;border-radius:5px;background:var(--accent);color:#fff;display:grid;place-items:center;font:700 10px/1 var(--mono);letter-spacing:-.04em}
+.appname{font-size:12.5px;font-weight:650;letter-spacing:-.01em}
+.stratum{font-size:10px;color:var(--dim);border:1px solid var(--line);border-radius:9px;padding:0 6px;line-height:16px}
+.cmd-entry{margin-left:26px;width:250px;height:23px;display:flex;align-items:center;gap:6px;padding:0 8px;border:1px solid var(--line);border-radius:5px;background:var(--panel2);color:var(--dim);font-size:11px}
+.cmd-entry kbd{margin-left:auto;font:10px var(--mono);border:1px solid var(--line);border-radius:3px;padding:0 4px;background:var(--panel);color:var(--muted)}
+.tb-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.theme-pick{display:flex;border:1px solid var(--line);border-radius:5px;overflow:hidden}
+.theme-pick span{width:25px;height:21px;display:grid;place-items:center;font-size:10px;color:var(--muted)}
+.theme-pick span.on{background:var(--accent-soft);color:var(--accent)}
+.avatar{width:22px;height:22px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;font:700 10px var(--sans)}
+.role{font-size:11px;color:var(--muted)}
+
+.cmdbar{height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px;background:var(--panel2);border-bottom:1px solid var(--line)}
+.cb-icon{width:20px;height:20px;display:grid;place-items:center;border-radius:4px;color:var(--muted);font-size:12px}
+.crumb{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}
+.crumb b{color:var(--txt);font-weight:600}
+.cb-right{margin-left:auto;display:flex;align-items:center;gap:6px}
+.cb-btn{height:22px;padding:0 8px;border:1px solid transparent;border-radius:4px;background:transparent;color:var(--muted);font-size:11px}
+.cb-btn:hover{background:#e2e8f0;color:var(--txt)}
+.cb-btn kbd{font:9.5px var(--mono);color:var(--dim);margin-left:4px}
+
+.body{flex:1;display:flex;min-height:0}
+.nav{width:206px;flex:none;background:var(--panel2);border-right:1px solid var(--line);padding:10px 8px 12px;overflow:hidden}
+.nav-head{height:30px;display:flex;align-items:center;gap:6px;padding:0 7px 8px;color:var(--txt);font-size:11px;font-weight:600}
+.nav-head .dot{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.nav-head .tools{margin-left:auto;color:var(--dim);font-size:12px}
+.grp{margin:9px 8px 4px;color:var(--dim);font-size:9.5px;letter-spacing:.08em;font-weight:600}
+.item{height:25px;display:flex;align-items:center;gap:7px;padding:0 8px;border-left:2px solid transparent;border-radius:0 4px 4px 0;color:var(--muted);font-size:11.5px;white-space:nowrap}
+.item .ic{width:15px;text-align:center;font-size:12px;flex:none}
+.item:hover{background:#e2e8f0;color:var(--txt)}
+.item.active{background:var(--panel);border-left-color:var(--accent);color:var(--txt);font-weight:600}
+.item .count{margin-left:auto;font:9.5px var(--mono);color:var(--dim)}
+.item .count.bad{color:var(--err)}
+.stage{flex:1;min-width:0;overflow:auto;background:var(--bg)}
+
+/* 首页版式：1180 居中 / 18 内边距 / 8 圆角 / 16 卡片内边距 */
+.page{max-width:1180px;margin:0 auto;padding:18px}
+.page-head{display:flex;align-items:flex-start;gap:18px;padding:2px 0 12px}
+.page-head h1{margin:0;font-size:18px;line-height:1.35;font-weight:700;letter-spacing:-.01em}
+.page-sub{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:3px;color:var(--muted);font-size:11.5px}
+.page-sub .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
+.page-sub .sep{width:1px;height:10px;background:#cbd5e1;margin:0 2px}
+.page-sub b{color:var(--txt);font-weight:600}
+.ph-actions{margin-left:auto;display:flex;align-items:center;gap:8px;padding-top:2px}
+.btn{height:30px;padding:0 12px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--txt);font-size:12px;white-space:nowrap;transition:.12s}
+.btn:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.btn.primary:hover:not(:disabled){background:#0b637b;border-color:#0b637b;color:#fff}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
+.btn.ghost:hover:not(:disabled){background:var(--panel2);color:var(--txt)}
+.btn.danger{border-color:#e7b9b4;background:var(--err-soft);color:var(--err)}
+.btn.danger:hover:not(:disabled){border-color:var(--err);color:var(--err)}
+.btn.sm{height:26px;padding:0 9px;font-size:11px;border-radius:6px}
+.btn:disabled{opacity:.42;cursor:not-allowed}
+.btn kbd{margin-left:6px;font:9.5px var(--mono);color:rgba(255,255,255,.78);border:1px solid rgba(255,255,255,.35);border-radius:3px;padding:0 3px}
+.link{color:var(--accent);font-size:11px;background:none;border:0;padding:0}
+.link:hover{text-decoration:underline}
+
+/* 页签 */
+.tabs{display:flex;align-items:stretch;gap:2px;border-bottom:1px solid var(--line);margin-bottom:14px;overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{position:relative;height:38px;padding:0 14px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:transparent;color:var(--muted);font-size:12.5px;white-space:nowrap}
+.tab:hover{color:var(--txt)}
+.tab.active{color:var(--txt);border-bottom-color:var(--accent);font-weight:600}
+.tab .num{margin-left:6px;font:10px var(--mono);color:var(--err);background:var(--err-soft);border-radius:9px;padding:1px 5px;vertical-align:1px}
+
+.panel{display:none}
+.panel.show{display:block;animation:in .14s ease-out}
+@keyframes in{from{opacity:.4;transform:translateY(2px)}to{opacity:1;transform:none}}
+
+/* 首页四卡 */
+.gains{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:12px}
+.gain{min-width:0;display:flex;flex-direction:column;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px}
+.gain h3{font-size:12px;margin:0 0 6px;color:var(--txt);min-height:2.8em;line-height:1.4;overflow-wrap:anywhere}
+.gain .big{font-size:22px;font-weight:800;font-family:var(--mono);color:var(--ok);line-height:1.2;overflow-wrap:anywhere}
+.gain .big.warn{color:var(--warn)}
+.gain .big.bad{color:var(--err)}
+.gain .big.ink{color:var(--txt);font-size:20px}
+.gain .desc{font-size:10px;color:var(--muted);margin-top:4px;flex:1;overflow-wrap:anywhere}
+.gain .src{font-size:10px;color:var(--dim);margin-top:6px;padding-top:6px;border-top:1px dashed var(--line);overflow-wrap:anywhere}
+
+.dash-grid{display:grid;grid-template-columns:1.45fr .9fr;gap:12px;align-items:start}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:14px}
+.card:last-child{margin-bottom:0}
+.card-hd{display:flex;align-items:center;gap:8px;margin-bottom:8px;min-height:22px}
+.card-hd h2{margin:0;font-size:13px;font-weight:650;letter-spacing:-.005em}
+.card-hd .count{font:10px var(--mono);color:var(--dim);background:var(--panel2);border-radius:8px;padding:1px 6px}
+.card-hd .right{margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--dim);font-size:10.5px}
+.section-title{font-size:11px;color:var(--muted);font-weight:600;margin:4px 0 6px;text-transform:uppercase;letter-spacing:.5px}
+
+/* 检查行 */
+.chk{display:grid;grid-template-columns:104px 66px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:38px;padding:7px 0;border-bottom:1px dashed var(--line);font-size:11.5px}
+.chk:last-of-type{border-bottom:0}
+.chk .name{color:var(--txt);font-weight:500;white-space:nowrap}
+.chk .val{color:var(--muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+.chk .val code{font:10.5px var(--mono);color:var(--txt)}
+.chk .act{justify-self:end}
+.issue{grid-column:1 / -1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:1px 0 4px 114px;padding:7px 9px;border-radius:6px;background:var(--warn-soft);color:var(--warn);font-size:11px}
+.issue[hidden]{display:none}
+.issue b{font-weight:600}
+.issue .spacer{flex:1}
+
+/* 徽标 */
+.badge{display:inline-flex;align-items:center;gap:4px;height:19px;padding:0 7px;border-radius:5px;font-size:10.5px;white-space:nowrap;background:var(--panel2);border:1px solid var(--line);color:var(--muted)}
+.badge .d{width:5px;height:5px;border-radius:50%;background:currentColor}
+.badge.ok{background:var(--ok-soft);border-color:rgba(21,128,61,.2);color:var(--ok)}
+.badge.warn{background:var(--warn-soft);border-color:rgba(180,83,9,.2);color:var(--warn)}
+.badge.bad{background:var(--err-soft);border-color:rgba(180,35,24,.2);color:var(--err)}
+.badge.info{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent)}
+.badge.plain{background:transparent}
+
+/* 加密基线 / 快速入口 */
+.line{display:grid;grid-template-columns:76px minmax(0,1fr) auto;gap:9px;align-items:center;min-height:35px;padding:6px 0;border-bottom:1px dashed var(--line);font-size:11.5px}
+.line:last-child{border-bottom:0}
+.line .k{color:var(--muted)}
+.line .v{color:var(--txt);font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.line .v code{font:10.5px var(--mono)}
+.line .note{font-size:10px;color:var(--dim);white-space:nowrap}
+.quick{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.quick button{height:31px;text-align:left;padding:0 9px;border:1px solid var(--line);border-radius:6px;background:var(--panel2);color:var(--muted);font-size:11px}
+.quick button:hover{border-color:var(--accent);color:var(--accent)}
+.quick button b{margin-left:6px;font:10px var(--mono);color:var(--dim)}
+
+/* 通用双栏 */
+.cols2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+.cols-main{display:grid;grid-template-columns:1.35fr .85fr;gap:12px;align-items:start}
+.col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.col .card{margin-bottom:0}
+
+/* 我的账号 */
+.me{display:flex;align-items:center;gap:12px}
+.me .ava{width:38px;height:38px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;font:700 14px var(--sans);flex:none}
+.me .who{min-width:0}
+.me .who .nm{font-size:14px;font-weight:650;display:flex;align-items:center;gap:7px}
+.me .who .meta{margin-top:2px;color:var(--muted);font-size:11px}
+.me .acts{margin-left:auto;display:flex;gap:6px}
+.meta-row{display:flex;gap:18px;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px dashed var(--line);font-size:11px;color:var(--muted)}
+.meta-row span b{display:block;font:10px var(--mono);color:var(--dim);font-weight:500;margin-bottom:1px}
+.meta-row span strong{color:var(--txt);font-weight:600}
+
+/* 策略行 */
+.setting{display:grid;grid-template-columns:96px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:37px;padding:7px 0;border-bottom:1px dashed var(--line);font-size:11.5px}
+.setting:last-child{border-bottom:0}
+.setting .k{color:var(--muted)}
+.setting .v{display:flex;align-items:center;gap:7px;min-width:0}
+.setting .r{font:10.5px var(--mono);color:var(--dim);white-space:nowrap}
+.switch{position:relative;width:32px;height:18px;border-radius:10px;border:1px solid #cbd5e1;background:#e2e8f0;transition:.15s;flex:none;padding:0}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2);transition:.15s}
+.switch.on{background:var(--accent);border-color:var(--accent)}
+.switch.on::after{left:16px}
+.field{display:inline-flex;align-items:center;height:30px;border:1px solid var(--line);border-radius:6px;background:var(--panel2);overflow:hidden}
+.field:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.field input{width:110px;height:100%;padding:0 8px;border:0;outline:0;background:transparent;color:var(--txt);font-size:12px;font-variant-numeric:tabular-nums}
+.field input::placeholder{color:var(--dim)}
+.field i{font-style:normal;color:var(--dim);font-size:10px;padding:0 8px 0 2px;border-left:1px solid var(--line);line-height:15px;white-space:nowrap}
+.field.wide input{width:180px}
+.input{height:30px;padding:0 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel2);color:var(--txt);font-size:12px;outline:0}
+.input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.input::placeholder{color:var(--dim)}
+select.input{padding-right:4px}
+.pw-form{display:grid;grid-template-columns:1fr;gap:8px;margin-top:4px}
+.pw-form .field{width:100%}
+.pw-form .field input{width:100%;flex:1}
+
+/* 表 */
+table{width:100%;border-collapse:collapse;font-size:11.5px;font-variant-numeric:tabular-nums}
+th{height:30px;padding:0 9px;text-align:left;font-size:10px;font-weight:600;letter-spacing:.03em;color:var(--muted);background:var(--panel2);border-bottom:1px solid var(--line);white-space:nowrap}
+td{height:38px;padding:0 9px;border-bottom:1px dashed var(--line);color:var(--muted);vertical-align:middle}
+tr:last-child td{border-bottom:0}
+td.name{color:var(--txt);font-weight:500}
+td.mono{font:10.5px var(--mono)}
+td.num,th.num{text-align:right;font-family:var(--mono)}
+td .who{display:flex;align-items:center;gap:7px}
+.mini-ava{width:21px;height:21px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;font:700 9px var(--sans);flex:none}
+.role-sel{height:25px;border:1px solid var(--line);border-radius:5px;background:var(--panel2);color:var(--txt);font-size:11px;padding:0 4px}
+.matrix td,.matrix th{text-align:center}
+.matrix td:first-child,.matrix th:first-child{text-align:left;width:120px}
+.matrix .yes{color:var(--ok);font-weight:700}
+.matrix .no{color:#b6c1cd}
+.table-tools{display:flex;align-items:center;gap:8px;margin-left:auto}
+.table-tools .input{height:26px;width:150px;font-size:11px}
+.foot{font-size:10px;color:var(--dim);margin-top:8px;line-height:1.5}
+
+/* 密钥环 */
+.auth-row{display:grid;grid-template-columns:92px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:45px;padding:8px 0;border-bottom:1px dashed var(--line)}
+.auth-row:last-child{border-bottom:0}
+.auth-row .k{font-size:11.5px;color:var(--muted)}
+.auth-row .v{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
+.auth-row .r{justify-self:end;display:flex;gap:5px;align-items:center}
+.auth-row .input{width:150px}
+.auth-row .field input{width:130px}
+.request{display:flex;align-items:center;gap:8px;padding:7px 9px;border:1px solid #ecd7ad;border-radius:6px;background:#fffaf0;font-size:11px}
+.request .who{font-weight:600;color:var(--txt)}
+.request .scope{color:var(--muted);font-family:var(--mono);font-size:10px}
+.request .spacer{flex:1}
+.grant-list{font-size:11px}
+.grant{display:grid;grid-template-columns:74px minmax(0,1fr) 72px 26px;gap:8px;align-items:center;padding:6px 0;border-bottom:1px dashed var(--line)}
+.grant:last-child{border-bottom:0}
+.grant code{font:10px var(--mono);color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grant .who{color:var(--txt);font-weight:500}
+.icon-btn{width:24px;height:24px;border:1px solid transparent;border-radius:5px;background:transparent;color:var(--dim);font-size:12px}
+.icon-btn:hover{border-color:var(--err);color:var(--err);background:var(--err-soft)}
+.recovery-code{font:12px var(--mono);letter-spacing:.04em;color:var(--txt);background:var(--panel2);border:1px dashed var(--line);border-radius:6px;padding:8px 9px;overflow-wrap:anywhere}
+
+/* 维护任务 */
+.maint-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.maint-top .hint{font-size:11px;color:var(--muted)}
+.maint-top .spacer{flex:1}
+.task-group{margin-top:4px}
+.task-group + .task-group{margin-top:14px}
+.group-hd{display:flex;align-items:center;gap:8px;padding:7px 2px 6px;border-bottom:1px solid var(--line);margin-bottom:2px}
+.group-hd .letter{width:25px;height:19px;border-radius:4px;background:var(--panel2);border:1px solid var(--line);color:var(--muted);display:grid;place-items:center;font:700 9px var(--mono);flex:none}
+.group-hd h3{margin:0;font-size:11.5px;font-weight:650}
+.group-hd .n{font:10px var(--mono);color:var(--dim)}
+.group-hd .right{margin-left:auto;font-size:10px;color:var(--dim)}
+.task{display:grid;grid-template-columns:minmax(0,1fr) 126px 74px 22px;gap:10px;align-items:center;min-height:49px;padding:8px 2px;border-bottom:1px dashed var(--line);cursor:pointer}
+.task:hover{background:rgba(237,241,245,.45)}
+.task .t{min-width:0}
+.task .t .nm{font-size:12px;font-weight:600;color:var(--txt);display:flex;align-items:center;gap:6px}
+.task .t .sub{font-size:10.5px;color:var(--dim);margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.task .metric{font:10.5px var(--mono);color:var(--muted);white-space:nowrap;justify-self:end}
+.task .risk{justify-self:end}
+.task .chev{justify-self:end;color:#9aa8b8;font-size:11px;transition:.15s}
+.task.open .chev{transform:rotate(90deg)}
+.task-body{display:none;padding:2px 2px 12px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,rgba(237,241,245,.42),transparent)}
+.task-body.show{display:block}
+.task-body .impact{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--muted);margin:2px 0 9px}
+.task-body .impact b{font:600 11px var(--mono);color:var(--txt)}
+.task-body .protect{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:10px}
+.steps{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.step{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 7px;border:1px solid var(--line);border-radius:4px;background:var(--panel);font-size:10px;color:var(--muted)}
+.step i{font-style:normal;width:14px;height:14px;border-radius:50%;background:var(--panel2);display:grid;place-items:center;font:9px var(--mono);color:var(--dim)}
+.step.on{border-color:var(--accent-line);color:var(--accent);background:var(--accent-soft)}
+.step.on i{background:var(--accent);color:#fff}
+.task-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.task-actions .spacer{flex:1}
+.task-actions .input{width:126px}
+.danger-zone{border-left:3px solid var(--err);padding:8px 10px;background:var(--err-soft);border-radius:0 6px 6px 0;margin-bottom:10px;font-size:11px;color:var(--err)}
+.danger-zone b{font-family:var(--mono)}
+.task-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.filter{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--panel)}
+.filter button{height:26px;padding:0 10px;border:0;border-right:1px solid var(--line);background:transparent;color:var(--muted);font-size:10.5px}
+.filter button:last-child{border-right:0}
+.filter button.on{background:var(--accent);color:#fff;font-weight:600}
+
+/* 审计 */
+.audit-sum{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:7px;overflow:hidden;margin-bottom:10px}
+.audit-sum div{background:var(--panel);padding:9px 11px}
+.audit-sum span{display:block;font-size:10px;color:var(--dim);margin-bottom:1px}
+.audit-sum b{font:600 16px var(--mono);color:var(--txt)}
+.audit-sum b.ok{color:var(--ok)}
+.audit-sum b.warn{color:var(--warn)}
+.audit-table td{height:35px}
+.audit-table .act{color:var(--txt);font-weight:500}
+.audit-table .req{font:10px var(--mono);color:var(--accent)}
+.audit-table .res{font-size:10.5px;white-space:nowrap}
+.audit-table th:last-child,.audit-table td:last-child{width:72px}
+.audit-table .res.ok{color:var(--ok)}
+.audit-table .res.warn{color:var(--warn)}
+.audit-table .res.bad{color:var(--err)}
+
+/* 弹层 */
+.mask{position:fixed;inset:0;background:rgba(14,25,38,.34);display:none;align-items:center;justify-content:center;z-index:50}
+.mask.show{display:flex}
+.modal{width:440px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 18px 48px rgba(8,20,34,.22);padding:16px}
+.modal h3{margin:0 0 3px;font-size:14px}
+.modal .msub{font-size:11px;color:var(--muted)}
+.modal .mstep{display:flex;gap:6px;align-items:center;margin:12px 0}
+.modal .mstep .step{flex:1;justify-content:center}
+.modal .mbody{font-size:11.5px;color:var(--muted);line-height:1.55;padding:10px;background:var(--panel2);border-radius:6px;margin-bottom:10px}
+.modal .mbody b{color:var(--txt);font-family:var(--mono)}
+.modal .mfield{display:flex;gap:7px;align-items:center;margin-bottom:12px}
+.modal .mfield .input{flex:1}
+.modal .macts{display:flex;gap:7px;justify-content:flex-end}
+
+.toast{position:fixed;right:22px;bottom:20px;display:flex;align-items:center;gap:8px;padding:9px 13px;border:1px solid var(--line);border-left:3px solid var(--ok);border-radius:6px;background:var(--panel);box-shadow:0 8px 24px rgba(4,12,28,.14);font-size:11.5px;color:var(--txt);opacity:0;transform:translateY(6px);transition:.18s;pointer-events:none;z-index:60}
+.toast.show{opacity:1;transform:none}
+.toast b{font-family:var(--mono);color:var(--ok)}
+
+@media(max-width:1100px){
+  .page{padding:18px 20px}
+  .dash-grid,.cols-main,.cols2{grid-template-columns:1fr}
+  .nav{width:186px}
+}
+@media(max-width:820px){
+  .gains{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .audit-sum{grid-template-columns:repeat(2,1fr)}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="titlebar">
+    <span class="logo">S</span>
+    <span class="appname">MultiAgent Memory</span>
+    <span class="stratum">层析 STRATUM</span>
+    <div class="cmd-entry">⌕　搜索命令<kbd>Ctrl K</kbd></div>
+    <div class="tb-right">
+      <div class="theme-pick"><span>☀</span><span class="on">☾</span><span>⚙</span></div>
+      <span class="avatar">A</span>
+      <span class="role">管理员</span>
+    </div>
+  </div>
+
+  <div class="cmdbar">
+    <span class="cb-icon">☰</span>
+    <div class="crumb"><span>治理</span><span>/</span><b>账号与安全</b></div>
+    <div class="cb-right"><button class="cb-btn" data-check>重新检查<kbd>F5</kbd></button></div>
+  </div>
+
+  <div class="body">
+    <aside class="nav">
+      <div class="nav-head"><span class="dot"></span>本机内核在线<span class="tools">⌄</span></div>
+      <div class="grp">工作台</div>
+      <div class="item"><span class="ic">🏠</span>首页</div>
+      <div class="item"><span class="ic">✍️</span>写入</div>
+      <div class="item"><span class="ic">🔍</span>检索</div>
+      <div class="item"><span class="ic">🔎</span>反思</div>
+      <div class="item"><span class="ic">💬</span>反馈</div>
+      <div class="item"><span class="ic">📡</span>监控</div>
+      <div class="grp">记忆管理</div>
+      <div class="item"><span class="ic">🗄</span>记忆库<span class="count">128</span></div>
+      <div class="item"><span class="ic">👤</span>个人记忆</div>
+      <div class="item"><span class="ic">🧬</span>层级管理</div>
+      <div class="item"><span class="ic">♻️</span>生命周期</div>
+      <div class="item"><span class="ic">🌱</span>净化生长</div>
+      <div class="item"><span class="ic">✅</span>反馈看板</div>
+      <div class="item"><span class="ic">⚖️</span>冲突裁决</div>
+      <div class="grp">连接</div>
+      <div class="item"><span class="ic">🔌</span>Agent 接入</div>
+      <div class="item"><span class="ic">🧩</span>MCP 接入</div>
+      <div class="item"><span class="ic">🔗</span>网页端接入</div>
+      <div class="item"><span class="ic">🧠</span>大模型配置</div>
+      <div class="item"><span class="ic">🔄</span>同步中枢</div>
+      <div class="grp">治理</div>
+      <div class="item"><span class="ic">🛠</span>管理台</div>
+      <div class="item"><span class="ic">⚙️</span>全局参数</div>
+      <div class="item active"><span class="ic">🛡</span>账号与安全<span class="count bad">2</span></div>
+      <div class="item"><span class="ic">📜</span>日志记录</div>
+      <div class="item"><span class="ic">🧾</span>审计日志</div>
+      <div class="grp">智能</div>
+      <div class="item"><span class="ic">✨</span>记忆助手</div>
+    </aside>
+
+    <main class="stage">
+      <div class="page" data-testid="security-page">
+        <header class="page-head">
+          <div>
+            <h1>账号与安全</h1>
+            <div class="page-sub">
+              <i class="dot"></i><b>管理员</b><span>会话有效</span>
+              <span class="sep"></span><span>检查于 09:41</span>
+              <span class="sep"></span><span class="badge warn"><span class="d"></span>2 项待处理</span>
+            </div>
+          </div>
+          <div class="ph-actions">
+            <button class="btn" data-check>重新检查</button>
+            <button class="btn primary" data-issues>查看待处理</button>
+          </div>
+        </header>
+
+        <div class="tabs" role="tablist" data-testid="security-tabs">
+          <button class="tab active" role="tab" data-p="overview" aria-selected="true">安全概览</button>
+          <button class="tab" role="tab" data-p="accounts" aria-selected="false">账号与访问</button>
+          <button class="tab" role="tab" data-p="keys" aria-selected="false">密钥与凭证</button>
+          <button class="tab" role="tab" data-p="maint" aria-selected="false">数据维护</button>
+          <button class="tab" role="tab" data-p="audit" aria-selected="false">审计</button>
+        </div>
+
+        <!-- ① 安全概览 -->
+        <section class="panel show" id="p-overview" role="tabpanel" data-testid="security-summary">
+          <div class="gains">
+            <div class="gain">
+              <h3>账号与角色</h3>
+              <div class="big ink">3 个</div>
+              <div class="desc">管理员 1 · 成员 2</div>
+              <div class="src">/api/accounts</div>
+            </div>
+            <div class="gain">
+              <h3>登录会话</h3>
+              <div class="big">有效</div>
+              <div class="desc">admin · 管理员</div>
+              <div class="src">/api/me · 09:41</div>
+            </div>
+            <div class="gain">
+              <h3>L0 密钥环</h3>
+              <div class="big warn">已锁定</div>
+              <div class="desc">包装已设置 · 授权 1</div>
+              <div class="src">内核 l0Status</div>
+            </div>
+            <div class="gain">
+              <h3>待处理</h3>
+              <div class="big bad">2 项</div>
+              <div class="desc">写密钥 · 审计旧段</div>
+              <div class="src">warn + err</div>
+            </div>
+          </div>
+
+          <div class="dash-grid">
+            <div class="card">
+              <div class="card-hd">
+                <h2>安全检查</h2><span class="count">8 项</span>
+                <span class="right">失败原样显示</span>
+              </div>
+              <div class="chk" data-testid="chk-session">
+                <div class="name">登录会话</div>
+                <div><span class="badge ok"><span class="d"></span>通过</span></div>
+                <div class="val">admin · 管理员 · <code>/api/me</code></div>
+                <div class="act"><span class="badge plain">实时</span></div>
+              </div>
+              <div class="chk" data-testid="chk-role">
+                <div class="name">管理员角色</div>
+                <div><span class="badge ok"><span class="d"></span>通过</span></div>
+                <div class="val">危险操作卡已启用</div>
+                <div class="act"><span class="badge plain">admin</span></div>
+              </div>
+              <div class="chk" data-testid="chk-policy">
+                <div class="name">密码策略</div>
+                <div><span class="badge ok"><span class="d"></span>通过</span></div>
+                <div class="val">最小长度 <code>12</code> · 已生效</div>
+                <div class="act"><span class="badge plain">后端</span></div>
+              </div>
+              <div class="chk" data-testid="chk-l0">
+                <div class="name">L0 密钥环</div>
+                <div><span class="badge warn"><span class="d"></span>需处理</span></div>
+                <div class="val">写密钥已锁定 · 活跃授权 1</div>
+                <div class="act"><button class="link" data-issue="l0">处理</button></div>
+              </div>
+              <div class="issue" id="issue-l0" hidden>
+                <span><b>写密钥锁定</b>，新的 L0 写入会被内核拒绝（E_L0_LOCKED）。</span>
+                <span class="spacer"></span>
+                <button class="btn sm" data-goto="keys">去解锁</button>
+              </div>
+              <div class="chk">
+                <div class="name">L0 读写审计</div>
+                <div><span class="badge ok"><span class="d"></span>通过</span></div>
+                <div class="val">最近 <code>30</code> 条 · 账本可读</div>
+                <div class="act"><span class="badge plain">只读</span></div>
+              </div>
+              <div class="chk" data-testid="chk-chain">
+                <div class="name">审计链</div>
+                <div><span class="badge warn"><span class="d"></span>需处理</span></div>
+                <div class="val">完整 · 未签名旧段 <code>12</code> 条</div>
+                <div class="act"><button class="link" data-issue="chain">处理</button></div>
+              </div>
+              <div class="issue" id="issue-chain" hidden>
+                <span><b>12 条旧段</b>尚未签名；封存只补签名、不改内容。</span>
+                <span class="spacer"></span>
+                <button class="btn sm" data-goto="audit">去封存</button>
+              </div>
+              <div class="chk">
+                <div class="name">IPC 会话校验</div>
+                <div><span class="badge ok"><span class="d"></span>通过</span></div>
+                <div class="val">账号 · 密钥 · 维护均需会话</div>
+                <div class="act"><span class="badge plain">主进程</span></div>
+              </div>
+              <div class="chk">
+                <div class="name">上行鉴权</div>
+                <div><span class="badge ok"><span class="d"></span>通过</span></div>
+                <div class="val">中枢上下行需登录会话</div>
+                <div class="act"><span class="badge plain">架构事实</span></div>
+              </div>
+            </div>
+
+            <div class="col">
+              <div class="card">
+                <div class="card-hd"><h2>加密基线</h2><span class="right" data-testid="tls-desens">运行时探针</span></div>
+                <div class="line">
+                  <div class="k">传输</div><div class="v">http · 未启用 TLS</div><div class="note"><span class="badge warn">本机</span></div>
+                </div>
+                <div class="line">
+                  <div class="k">L1 脱敏</div><div class="v"><code>api_key=***</code></div><div class="note"><span class="badge ok">已生效</span></div>
+                </div>
+                <div class="line">
+                  <div class="k">L0 加密</div><div class="v">AES-256-GCM · v2</div><div class="note"><span class="badge ok">内核</span></div>
+                </div>
+                <div class="line">
+                  <div class="k">审计签名</div><div class="v">HMAC-SHA256</div><div class="note"><span class="badge ok">链完整</span></div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-hd"><h2>快捷入口</h2><span class="right">按需跳转</span></div>
+                <div class="quick">
+                  <button data-goto="accounts">成员与角色 <b>3</b></button>
+                  <button data-goto="accounts">密码策略 <b>12</b></button>
+                  <button data-goto="keys">解锁 L0 <b>锁定</b></button>
+                  <button data-goto="maint">维护任务 <b>11</b></button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ② 账号与访问 -->
+        <section class="panel" id="p-accounts" role="tabpanel">
+          <div class="card">
+            <div class="me">
+              <div class="ava">A</div>
+              <div class="who">
+                <div class="nm">admin <span class="badge info">管理员</span></div>
+                <div class="meta">本机账号 · 团队 core · 可见范围 企业</div>
+              </div>
+              <div class="acts">
+                <button class="btn sm">修改密码</button>
+                <button class="btn sm ghost">退出登录</button>
+              </div>
+            </div>
+            <div class="meta-row">
+              <span><b>当前角色</b><strong>管理员</strong></span>
+              <span><b>团队</b><strong>core</strong></span>
+              <span><b>可见范围</b><strong>enterprise</strong></span>
+              <span><b>会话</b><strong>有效 · 09:41</strong></span>
+            </div>
+          </div>
+
+          <div class="cols2">
+            <div class="card">
+              <div class="card-hd"><h2>密码策略</h2><span class="right">自动保存 · 后端</span></div>
+              <div class="setting">
+                <div class="k">长度范围</div>
+                <div class="v">
+                  <span class="field"><input value="12" aria-label="密码最小长度"><i>最小</i></span>
+                  <span class="field"><input value="64" aria-label="密码最大长度"><i>最大</i></span>
+                </div>
+                <div class="r">8–64</div>
+              </div>
+              <div class="setting">
+                <div class="k">大写字母</div>
+                <div class="v"><button class="switch on" role="switch" aria-checked="true" aria-label="要求大写字母"></button></div>
+                <div class="r">必需</div>
+              </div>
+              <div class="setting">
+                <div class="k">小写字母</div>
+                <div class="v"><button class="switch on" role="switch" aria-checked="true" aria-label="要求小写字母"></button></div>
+                <div class="r">必需</div>
+              </div>
+              <div class="setting">
+                <div class="k">数字</div>
+                <div class="v"><button class="switch on" role="switch" aria-checked="true" aria-label="要求数字"></button></div>
+                <div class="r">必需</div>
+              </div>
+              <div class="setting">
+                <div class="k">符号</div>
+                <div class="v"><button class="switch on" role="switch" aria-checked="true" aria-label="要求符号"></button></div>
+                <div class="r">必需</div>
+              </div>
+              <div class="setting">
+                <div class="k">历史查重</div>
+                <div class="v"><span class="field"><input value="5" aria-label="历史密码数量"><i>条</i></span></div>
+                <div class="r">暂无历史库</div>
+              </div>
+              <div class="foot">仅管理员可改；刷新后保持。</div>
+            </div>
+
+            <div class="card">
+              <div class="card-hd"><h2>修改我的密码</h2><span class="right">/api/password</span></div>
+              <div class="pw-form">
+                <span class="field"><input type="password" placeholder="当前密码" aria-label="当前密码"></span>
+                <span class="field"><input type="password" placeholder="新密码" aria-label="新密码"></span>
+                <span class="field"><input type="password" placeholder="确认新密码" aria-label="确认新密码"></span>
+                <button class="btn primary" style="width:100%">保存新密码</button>
+              </div>
+              <div class="foot">至少 12 位；修改后其他会话不自动失效。</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd">
+              <h2>成员与角色</h2><span class="count">3</span>
+              <div class="table-tools">
+                <input class="input" placeholder="搜索账号" aria-label="搜索账号">
+                <button class="btn sm">刷新</button>
+              </div>
+            </div>
+            <table data-testid="member-table">
+              <thead><tr><th>账号</th><th>角色</th><th>团队</th><th>可见范围</th><th style="width:104px">操作</th></tr></thead>
+              <tbody>
+                <tr>
+                  <td class="name"><div class="who"><span class="mini-ava">A</span>admin <span class="badge plain">我</span></div></td>
+                  <td><select class="role-sel" aria-label="admin 角色"><option selected>管理员</option><option>普通成员</option></select></td>
+                  <td><input class="input" style="height:25px;width:94px" value="core" aria-label="admin 团队"></td>
+                  <td><span class="badge info">企业</span></td>
+                  <td><button class="link">保存团队</button></td>
+                </tr>
+                <tr>
+                  <td class="name"><div class="who"><span class="mini-ava" style="background:#e8eef2;color:#4d5e72">L</span>lin</div></td>
+                  <td><select class="role-sel" aria-label="lin 角色"><option>管理员</option><option selected>普通成员</option></select></td>
+                  <td><input class="input" style="height:25px;width:94px" value="research" aria-label="lin 团队"></td>
+                  <td><span class="badge info">团队</span></td>
+                  <td><button class="link">保存团队</button></td>
+                </tr>
+                <tr>
+                  <td class="name"><div class="who"><span class="mini-ava" style="background:#e8eef2;color:#4d5e72">O</span>ops</div></td>
+                  <td><select class="role-sel" aria-label="ops 角色"><option>管理员</option><option selected>普通成员</option></select></td>
+                  <td><input class="input" style="height:25px;width:94px" value="ops" aria-label="ops 团队"></td>
+                  <td><span class="badge">个人</span></td>
+                  <td><button class="link">保存团队</button></td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="foot">可见范围：企业全量 · 团队互见 · 个人不可见。角色改动即时保存；最后一名管理员不可降级。</div>
+          </div>
+        </section>
+
+        <!-- ③ 密钥与凭证 -->
+        <section class="panel" id="p-keys" role="tabpanel">
+          <div class="gains">
+            <div class="gain">
+              <h3>管理密码包装</h3>
+              <div class="big ink">已设置</div>
+              <div class="desc">DEK 已包裹 · 11-24</div>
+              <div class="src">L0Vault</div>
+            </div>
+            <div class="gain">
+              <h3>写密钥</h3>
+              <div class="big warn">锁定</div>
+              <div class="desc">解锁后可写入 L0</div>
+              <div class="src">write_unlocked = false</div>
+            </div>
+            <div class="gain">
+              <h3>活跃授权</h3>
+              <div class="big ink">1</div>
+              <div class="desc">1 条活跃 · 1 条待批</div>
+              <div class="src">l0 grants</div>
+            </div>
+            <div class="gain">
+              <h3>恢复码</h3>
+              <div class="big">已生成</div>
+              <div class="desc">指纹 8F3C · 11-24</div>
+              <div class="src">recoveryStatus</div>
+            </div>
+          </div>
+
+          <div class="cols-main">
+            <div class="card" data-testid="l0-admin-card">
+              <div class="card-hd"><h2>L0 密钥环</h2><span class="badge info">管理员</span><span class="right">内核 L0Vault</span></div>
+              <div class="auth-row">
+                <div class="k">管理密码</div>
+                <div class="v"><span class="badge ok">已设置</span><span class="badge plain">最近轮换 11-24</span></div>
+                <div class="r"><button class="btn sm" title="需验证当前管理密码">轮换</button></div>
+              </div>
+              <div class="auth-row">
+                <div class="k">写密钥</div>
+                <div class="v">
+                  <span class="badge warn">已锁定</span>
+                  <input class="input" type="password" placeholder="管理密码" aria-label="解锁写密钥">
+                </div>
+                <div class="r"><button class="btn sm primary">解锁</button><button class="btn sm">锁定</button></div>
+              </div>
+              <div class="auth-row">
+                <div class="k">成员写密钥</div>
+                <div class="v"><input class="input" placeholder="成员账号" aria-label="成员账号"><input class="input" type="password" placeholder="写解锁口令" aria-label="写解锁口令"></div>
+                <div class="r"><button class="btn sm">发放</button></div>
+              </div>
+              <div class="auth-row">
+                <div class="k">授权申请</div>
+                <div class="v">
+                  <div class="request">
+                    <span class="who">lin</span><span class="scope">proj:research</span>
+                    <span class="spacer"></span>
+                    <button class="btn sm primary">批准</button><button class="btn sm">拒绝</button>
+                  </div>
+                </div>
+                <div class="r"><span class="badge warn">1</span></div>
+              </div>
+              <div class="auth-row" style="align-items:start">
+                <div class="k" style="padding-top:4px">活跃授权</div>
+                <div class="v" style="display:block">
+                  <div class="grant-list">
+                    <div class="grant"><code>g_4d21</code><span class="who">lin</span><span>11-30 到期</span><button class="icon-btn" title="撤销">×</button></div>
+                  </div>
+                </div>
+                <div class="r"></div>
+              </div>
+              <div class="foot">一次性授权密码只在批准时显示一次；撤销即删除 wrapped DEK。</div>
+            </div>
+
+            <div class="col">
+              <div class="card" data-testid="l0-recovery-card">
+                <div class="card-hd"><h2>L0 恢复码</h2><span class="badge ok">已生成</span><span class="right">一次性</span></div>
+                <div class="line">
+                  <div class="k">库指纹</div><div class="v"><code>8F3C-2A91</code></div><div class="note">11-24</div>
+                </div>
+                <div class="line">
+                  <div class="k">导出</div><div class="v">上次导出 11-24</div><div class="note"><span class="badge ok">已落盘</span></div>
+                </div>
+                <div class="task-actions" style="margin-top:10px">
+                  <button class="btn sm danger" title="旧恢复码将立即失效">换发新码</button>
+                  <button class="btn sm">导出恢复卡</button>
+                  <button class="link" style="margin-left:auto">忘记密码</button>
+                </div>
+                <div class="foot">换发即作废旧卡；码明文不落盘、不进日志。</div>
+              </div>
+
+              <div class="card" data-testid="my-write-wrap-card">
+                <div class="card-hd"><h2>本账号写密钥</h2><span class="right">仅本人</span></div>
+                <div class="line">
+                  <div class="k">是否发放</div><div class="v">已发放</div><div class="note"><span class="badge ok">has_wrap</span></div>
+                </div>
+                <div class="line">
+                  <div class="k">当前状态</div><div class="v">未解锁</div><div class="note"><span class="badge warn">locked</span></div>
+                </div>
+                <div class="auth-row" style="grid-template-columns:1fr auto;min-height:0;border:0;padding-bottom:0">
+                  <div class="v"><input class="input" type="password" placeholder="写解锁口令" aria-label="本账号写解锁口令"></div>
+                  <div class="r"><button class="btn sm primary">解锁</button></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd"><h2>Agent API 密钥</h2><span class="count">2</span><span class="right">真实 /api/keys · 脱敏</span></div>
+            <table data-testid="key-table">
+              <thead><tr><th>ID</th><th>密钥</th><th>属主</th><th>范围</th><th>创建 / 轮换</th><th>状态</th><th style="width:120px">操作</th></tr></thead>
+              <tbody>
+                <tr>
+                  <td class="mono">key_01</td><td class="mono">…8f2a</td><td class="name">lin</td><td>research</td><td class="mono">11-12 / 11-28</td>
+                  <td><span class="badge ok">有效</span></td>
+                  <td><button class="link">轮换</button> · <button class="link" style="color:var(--err)">吊销</button></td>
+                </tr>
+                <tr>
+                  <td class="mono">key_02</td><td class="mono">…1c07</td><td class="name">ops</td><td>ops</td><td class="mono">10-03 / —</td>
+                  <td><span class="badge warn">59 天</span></td>
+                  <td><button class="link">轮换</button> · <button class="link" style="color:var(--err)">吊销</button></td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="foot">轮换 = 新建同属主密钥 + 吊销旧钥；新钥只显示一次。</div>
+          </div>
+        </section>
+
+        <!-- ④ 数据维护 -->
+        <section class="panel" id="p-maint" role="tabpanel" data-testid="danger-panel">
+          <div class="maint-top">
+            <span class="badge info">管理员</span>
+            <span class="hint">写操作 · 执行前自动备份</span>
+            <span class="spacer"></span>
+            <div class="filter" id="maintFilter">
+              <button class="on" data-f="all">全部 11</button>
+              <button data-f="todo">待执行 8</button>
+              <button data-f="done">已完成 3</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="task-group" data-group="l0">
+              <div class="group-hd"><span class="letter">L0</span><h3>L0 数据</h3><span class="n">5 项</span><span class="right">密钥环相关 · 需解锁</span></div>
+
+              <div class="task open" data-task="split" data-state="todo" data-testid="l0-split-card">
+                <div class="t"><div class="nm">存量拆分迁移 <span class="badge warn">需写密钥</span></div><div class="sub">明文 / 信封 → 独立 L0 库</div></div>
+                <div class="metric">1,641 待迁移</div>
+                <div class="risk"><span class="badge">中</span></div>
+                <div class="chev">›</div>
+              </div>
+              <div class="task-body show">
+                <div class="impact"><span>扫描 <b>1,642</b></span><span>明文 <b>1,641</b></span><span>信封 <b>0</b></span><span>待迁移 <b>1,641</b></span></div>
+                <div class="protect"><span class="badge">自动备份</span><span class="badge">断点保留</span><span class="badge">只搬不删</span></div>
+                <div class="steps"><span class="step on"><i>1</i>预览</span><span class="step"><i>2</i>备份</span><span class="step"><i>3</i>迁移</span></div>
+                <div class="task-actions">
+                  <button class="btn sm">重新预览</button>
+                  <button class="btn sm primary" disabled>开始迁移</button>
+                  <button class="link" data-goto="keys">去解锁</button>
+                  <span class="spacer"></span>
+                  <span class="badge warn">写密钥未解锁</span>
+                </div>
+              </div>
+
+              <div class="task" data-task="migrate" data-state="done" data-testid="l0-migrate-card">
+                <div class="t"><div class="nm">旧数据迁移 <span class="badge ok">已完成</span></div><div class="sub">v1 / 明文 → v2 信封</div></div>
+                <div class="metric">0 待处理</div>
+                <div class="risk"><span class="badge">中</span></div>
+                <div class="chev">›</div>
+              </div>
+              <div class="task-body">
+                <div class="impact"><span>扫描 <b>1,642</b></span><span>明文迁移 <b>0</b></span><span>v1 迁移 <b>0</b></span><span>跳过 <b>1,642</b></span></div>
+                <div class="task-actions"><button class="btn sm">重新扫描</button><span class="spacer"></span><span class="badge ok">本轮无事可做</span></div>
+              </div>
+
+              <div class="task" data-task="rebuild" data-state="todo" data-testid="rebuild-from-l0-card">
+                <div class="t"><div class="nm">按 L0 重建 <span class="badge bad">高危</span></div><div class="sub">从原文重建 L1–L6</div></div>
+                <div class="metric">12 行可重建</div>
+                <div class="risk"><span class="badge warn">高</span></div>
+                <div class="chev">›</div>
+              </div>
+              <div class="task-body">
+                <div class="impact"><span>可重建 <b>12</b></span><span>需解密 <b>3</b></span><span>锁定 <b>3</b></span></div>
+                <div class="protect"><span class="badge">备份双库</span><span class="badge">口令 REBUILD</span><span class="badge">pinned 不碰</span></div>
+                <div class="task-actions"><button class="btn sm">预览</button><span class="field"><input type="password" placeholder="L0 查阅密码" aria-label="L0 查阅密码"></span><button class="btn sm danger">重建</button></div>
+              </div>
+
+              <div class="task" data-task="owner" data-state="todo" data-testid="l0-owner-backfill-card">
+                <div class="t"><div class="nm">归属回填 <span class="badge bad">高危</span></div><div class="sub">无归属密文归到指定账号</div></div>
+                <div class="metric">3,852 条</div>
+                <div class="risk"><span class="badge warn">高</span></div>
+                <div class="chev">›</div>
+              </div>
+              <div class="task-body">
+                <div class="impact"><span>无归属 <b>3,852</b></span><span>我的 <b>18</b></span><span>他人 <b>0</b></span></div>
+                <div class="task-actions"><span class="badge">目标账号</span><select class="input"><option>lin</option><option>ops</option></select><button class="btn sm">预览</button><button class="btn sm danger">执行</button></div>
+              </div>
+
+              <div class="task" data-task="filtered" data-state="todo" data-testid="l0-filtered-card">
+                <div class="t"><div class="nm">拦截记录 <span class="badge warn">8 条待判</span></div><div class="sub">质量门拦下的候选项</div></div>
+                <div class="metric">8 条</div>
+                <div class="risk"><span class="badge">低</span></div>
+                <div class="chev">›</div>
+              </div>
+              <div class="task-body">
+                <div class="impact"><span>待重判 <b>8</b></span><span>本人 <b>6</b></span><span>全部 <b>8</b></span></div>
+                <div class="task-actions"><button class="btn sm">查看记录</button><button class="btn sm">重新判定</button><span class="spacer"></span><span class="badge ok">仅本人 / 管理员</span></div>
+              </div>
+            </div>
+
+            <div class="task-group" data-group="ledger">
+              <div class="group-hd"><span class="letter">DB</span><h3>记忆账本</h3><span class="n">4 项</span><span class="right">批量改写 · 强备份</span></div>
+
+              <div class="task" data-task="rejudge" data-state="todo" data-testid="rules-rejudge-card">
+                <div class="t"><div class="nm">规则重判 <span class="badge warn">待处理</span></div><div class="sub">存量正文重新过质量门</div></div>
+                <div class="metric">34 行</div>
+                <div class="risk"><span class="badge">中</span></div>
+                <div class="chev">›</div>
+              </div>
+              <div class="task-body">
+                <div class="impact"><span>待判 <b>34</b></span><span>拟移除 <b>9</b></span><span>仅重盖版本戳 <b>25</b></span></div>
+                <div class="protect"><span class="badge">备份数据根</span><span class="badge">口令 REJUDGE</span><span class="badge">pinned 不碰</span></div>
+                <div class="task-actions"><button class="btn sm">预览</button><span class="field"><input placeholder="REJUDGE" aria-label="重判确认口令"></span><button class="btn sm danger">执行</button></div>
+              </div>
+
+              <div class="task" data-task="legacy" data-state="todo" data-testid="legacy-card">
+                <div class="t"><div class="nm">遗留层级清理 <span class="badge warn">待处理</span></div><div class="sub">删 L2–L6 假层 · 回 L1</div></div>
+                <div class="metric">7 行</div>
+                <div class="risk"><span class="badge">中</span></div>
+                <div class="chev">›</div>
+              </div>
+              <div class="task-body">
+                <div class="impact"><span>命中 <b>7</b></span><span>缺 L1 <b>1</b></span><span>跳过 <b>1</b></span></div>
+                <div class="task-actions"><button class="btn sm">重新预览</button><button class="btn sm danger">确认清理</button></div>
+              </div>
+
+              <div class="task" data-task="fields" data-state="todo" data-testid="field-backfill-card">
+                <div class="t"><div class="nm">字段回填 <span class="badge warn">533 行待补</span></div><div class="sub">补 sha256 / 语义向量</div></div>
+                <div class="metric">533 行</div>
+                <div class="risk"><span class="badge">低</span></div>
+                <div class="chev">›</div>
+              </div>
+              <div class="task-body">
+                <div class="impact"><span>缺 sha256 <b>533</b></span><span>缺向量 <b>1</b></span><span>可补 <b>534</b></span></div>
+                <div class="task-actions"><button class="btn sm">预览</button><button class="btn sm">开始回填</button><span class="spacer"></span><span class="badge">无逐字口令</span></div>
+              </div>
+
+              <div class="task" data-task="reset" data-state="todo" data-testid="ledger-reset-card">
+                <div class="t"><div class="nm">清空重采 <span class="badge bad">不可逆</span></div><div class="sub">整库删除 · 游标归零 · 重采</div></div>
+                <div class="metric">1,642 行</div>
+                <div class="risk"><span class="badge bad">危险</span></div>
+                <div class="chev">›</div>
+              </div>
+              <div class="task-body">
+                <div class="danger-zone">会连带销毁 <b>82</b> 条 L0 原文；重建救不回，只可依赖本次备份。</div>
+                <div class="impact"><span>记忆行 <b>1,642</b></span><span>L0 密文 <b>82</b></span><span>采集源 <b>4</b></span></div>
+                <div class="protect"><span class="badge">备份三文件</span><span class="badge">口令 RESET</span><span class="badge">备份失败即拒绝</span></div>
+                <div class="task-actions"><button class="btn sm">预览</button><span class="field"><input placeholder="输入 RESET" aria-label="清空确认口令"></span><button class="btn sm danger" data-confirm="reset">清空并重采</button></div>
+              </div>
+            </div>
+
+            <div class="task-group" data-group="identity">
+              <div class="group-hd"><span class="letter">ID</span><h3>身份与归属</h3><span class="n">2 项</span><span class="right">重启后生效</span></div>
+
+              <div class="task" data-task="tenant" data-state="done" data-testid="tenant-identity-card">
+                <div class="t"><div class="nm">本机租户身份 <span class="badge ok">已设置</span></div><div class="sub">机器级用户 / 团队 / 企业</div></div>
+                <div class="metric">已设置</div>
+                <div class="risk"><span class="badge">中</span></div>
+                <div class="chev">›</div>
+              </div>
+              <div class="task-body">
+                <div class="impact"><span>用户 <b>lin</b></span><span>团队 <b>core</b></span><span>企业 <b>local</b></span></div>
+                <div class="task-actions"><button class="btn sm">编辑</button><button class="btn sm">归一存量</button><span class="spacer"></span><span class="badge">口令 TENANT</span></div>
+              </div>
+
+              <div class="task" data-task="binding" data-state="done" data-testid="owner-bindings-card">
+                <div class="t"><div class="nm">个人记忆绑定 <span class="badge ok">2 条</span></div><div class="sub">登录账号 → 本机用户</div></div>
+                <div class="metric">2 个账号</div>
+                <div class="risk"><span class="badge">中</span></div>
+                <div class="chev">›</div>
+              </div>
+              <div class="task-body">
+                <div class="impact"><span>lin → <b>lin</b></span><span>ops → <b>ops</b></span><span>来源 <b>file</b></span></div>
+                <div class="task-actions"><button class="btn sm">编辑绑定</button><span class="spacer"></span><span class="badge">口令 BIND</span></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ⑤ 审计 -->
+        <section class="panel" id="p-audit" role="tabpanel" data-testid="l0-audit-panel">
+          <div class="card">
+            <div class="card-hd"><h2>审计链</h2><span class="badge ok">完整</span><span class="right">/api/mirror/audit integrity</span></div>
+            <div class="audit-sum">
+              <div><span>签名链</span><b class="ok">完整</b></div>
+              <div><span>已签名</span><b>1,284</b></div>
+              <div><span>未签名旧段</span><b class="warn">12</b></div>
+              <div><span>最近写入</span><b>09:40</b></div>
+            </div>
+            <div class="task-actions">
+              <button class="btn sm primary" data-confirm="reseal">封存旧段（12）</button>
+              <a class="btn sm" href="审计日志页_原型.html" style="text-decoration:none;display:inline-flex;align-items:center">打开审计日志</a>
+              <span class="spacer"></span>
+              <span class="badge">HMAC-SHA256</span>
+              <span class="badge">只补签名</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd">
+              <h2>L0 与安全审计</h2><span class="count">最近 30 条</span>
+              <div class="table-tools">
+                <div class="filter" id="auditFilter">
+                  <button class="on">全部</button><button>密钥</button><button>L0</button><button>维护</button>
+                </div>
+                <button class="btn sm">刷新</button>
+              </div>
+            </div>
+            <table class="audit-table" data-testid="l0-audit-table">
+              <thead><tr><th style="width:118px">时间</th><th style="width:90px">类别</th><th>动作</th><th>对象</th><th style="width:136px">request_id</th><th style="width:52px">结果</th></tr></thead>
+              <tbody>
+                <tr><td class="mono">09:40:12</td><td><span class="badge info">密钥</span></td><td class="act">L0 写密钥解锁</td><td>admin</td><td class="req">req_8f2a1c</td><td class="res ok">成功</td></tr>
+                <tr><td class="mono">09:12:44</td><td><span class="badge info">密钥</span></td><td class="act">管理密码轮换</td><td>admin</td><td class="req">req_6c90e1</td><td class="res ok">成功</td></tr>
+                <tr><td class="mono">08:58:03</td><td><span class="badge info">L0</span></td><td class="act">查看 L0 原文</td><td>lin</td><td class="req">req_5f31b8</td><td class="res ok">成功</td></tr>
+                <tr><td class="mono">08:55:41</td><td><span class="badge info">L0</span></td><td class="act">写入 L0</td><td>admin</td><td class="req">req_5f2e0a</td><td class="res ok">成功</td></tr>
+                <tr><td class="mono">08:41:20</td><td><span class="badge warn">L0</span></td><td class="act">L0 鉴权失败</td><td>ops</td><td class="req">req_5c01d3</td><td class="res bad">E_L0_LOCKED</td></tr>
+                <tr><td class="mono">11-30 21:16</td><td><span class="badge warn">维护</span></td><td class="act">遗留层级降级</td><td>7 行</td><td class="req">req_5ad783</td><td class="res ok">成功</td></tr>
+                <tr><td class="mono">11-30 20:02</td><td><span class="badge info">L0</span></td><td class="act">L0 查阅申请</td><td>lin</td><td class="req">req_49be20</td><td class="res warn">待审批</td></tr>
+                <tr><td class="mono">11-29 16:40</td><td><span class="badge warn">维护</span></td><td class="act">字段回填</td><td>533 行</td><td class="req">req_3f11ac</td><td class="res ok">成功</td></tr>
+                <tr><td class="mono">11-28 11:06</td><td><span class="badge info">密钥</span></td><td class="act">API 密钥轮换</td><td>key_01</td><td class="req">req_2c02bd</td><td class="res ok">成功</td></tr>
+              </tbody>
+            </table>
+            <div class="foot">只读内核账本；不展示 L0 明文、恢复码或密钥材料。</div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- 危险操作确认 -->
+<div class="mask" id="confirmMask">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mTitle">
+    <h3 id="mTitle">清空并重采</h3>
+    <div class="msub" id="mSub">记忆库 · 不可逆 · 需管理员</div>
+    <div class="mstep">
+      <span class="step on"><i>1</i>备份</span>
+      <span class="step"><i>2</i>口令</span>
+      <span class="step"><i>3</i>执行</span>
+    </div>
+    <div class="mbody" id="mBody">将删除 <b>1,642</b> 行，其中 <b>82</b> 条 L0 原文一并销毁。备份失败则拒绝执行。</div>
+    <div class="mfield">
+      <span>口令</span>
+      <input class="input" id="mWord" placeholder="输入 RESET" aria-label="确认口令">
+      <button class="btn sm" id="mClear">清空</button>
+    </div>
+    <div class="macts">
+      <button class="btn" id="mCancel">取消</button>
+      <button class="btn danger" id="mGo" disabled>确认执行</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"><b>✓</b><span id="toastText">已保存</span></div>
+
+<script>
+(function(){
+  const tabs = Array.from(document.querySelectorAll('.tab'));
+  const panels = Array.from(document.querySelectorAll('.panel'));
+  const crumb = document.querySelector('.crumb b');
+  const names = {overview:'账号与安全', accounts:'账号与访问', keys:'密钥与凭证', maint:'数据维护', audit:'审计'};
+  function go(name){
+    tabs.forEach(t => {
+      const on = t.dataset.p === name;
+      t.classList.toggle('active', on);
+      t.setAttribute('aria-selected', String(on));
+    });
+    panels.forEach(p => p.classList.toggle('show', p.id === 'p-' + name));
+    crumb.textContent = names[name] || '账号与安全';
+    document.querySelector('.stage').scrollTop = 0;
+  }
+  tabs.forEach(t => t.addEventListener('click', () => go(t.dataset.p)));
+
+  document.querySelectorAll('[data-goto]').forEach(b => b.addEventListener('click', () => go(b.dataset.goto)));
+
+  // 检查项处理：展开一行
+  document.querySelectorAll('[data-issue]').forEach(b => b.addEventListener('click', () => {
+    const box = document.getElementById('issue-' + b.dataset.issue);
+    if (box) box.hidden = !box.hidden;
+  }));
+  document.querySelector('[data-issues]').addEventListener('click', () => {
+    go('overview');
+    ['l0','chain'].forEach(k => { const el = document.getElementById('issue-' + k); if (el) el.hidden = false; });
+  });
+
+  // 维护任务展开 / 收起
+  document.querySelectorAll('.task').forEach(task => {
+    task.addEventListener('click', (e) => {
+      if (e.target.closest('button,input,select,a')) return;
+      task.classList.toggle('open');
+      const body = task.nextElementSibling;
+      if (body && body.classList.contains('task-body')) body.classList.toggle('show');
+    });
+  });
+
+  // 过滤（仅视觉层）
+  document.querySelectorAll('#maintFilter button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('#maintFilter button').forEach(x => x.classList.toggle('on', x === b));
+    document.querySelectorAll('.task').forEach(t => {
+      const show = b.dataset.f === 'all' || t.dataset.state === b.dataset.f;
+      t.style.display = show ? '' : 'none';
+      const body = t.nextElementSibling;
+      if (body && body.classList.contains('task-body')) body.style.display = show ? '' : 'none';
+    });
+  }));
+
+  // 轻提示
+  let toastTimer;
+  const toast = document.getElementById('toast');
+  function toastMsg(text, ok){
+    document.getElementById('toastText').textContent = text;
+    toast.style.borderLeftColor = ok === false ? 'var(--err)' : 'var(--ok)';
+    toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('show'), 2300);
+  }
+  document.querySelectorAll('[data-check]').forEach(b => b.addEventListener('click', () => toastMsg('已重新读取 8 项检查')));
+  document.querySelectorAll('.switch').forEach(s => s.addEventListener('click', () => {
+    const on = s.classList.toggle('on');
+    s.setAttribute('aria-checked', String(on));
+    toastMsg('策略已保存');
+  }));
+
+  // 危险确认弹层
+  const mask = document.getElementById('confirmMask');
+  const word = document.getElementById('mWord');
+  const goBtn = document.getElementById('mGo');
+  const title = document.getElementById('mTitle');
+  const sub = document.getElementById('mSub');
+  const body = document.getElementById('mBody');
+  const presets = {
+    reset: {title:'清空并重采', sub:'记忆库 · 不可逆 · 需管理员', word:'RESET', body:'将删除 <b>1,642</b> 行，其中 <b>82</b> 条 L0 原文一并销毁。备份失败则拒绝执行。'},
+    reseal: {title:'封存未签名旧段', sub:'审计链 · 只补签名 · 不改内容', word:'SEAL', body:'将为 <b>12</b> 条旧段补签名；迁移前自动备份，链断时禁止封存。'}
+  };
+  let current = 'reset';
+  document.querySelectorAll('[data-confirm]').forEach(b => b.addEventListener('click', () => {
+    current = b.dataset.confirm;
+    const p = presets[current];
+    title.textContent = p.title; sub.textContent = p.sub; body.innerHTML = p.body;
+    word.value = ''; goBtn.disabled = true; word.placeholder = '输入 ' + p.word;
+    mask.classList.add('show'); setTimeout(() => word.focus(), 30);
+  }));
+  word.addEventListener('input', () => { goBtn.disabled = word.value.trim().toUpperCase() !== presets[current].word; });
+  document.getElementById('mCancel').addEventListener('click', () => mask.classList.remove('show'));
+  document.getElementById('mClear').addEventListener('click', () => { word.value=''; goBtn.disabled=true; word.focus(); });
+  mask.addEventListener('click', (e) => { if (e.target === mask) mask.classList.remove('show'); });
+  goBtn.addEventListener('click', () => {
+    mask.classList.remove('show');
+    toastMsg(current === 'reset' ? '已提交：备份 → 清空 → 重采' : '已封存 12 条旧段');
+  });
+})();
+</script>
+</body>
+</html>
