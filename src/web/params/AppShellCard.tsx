@@ -81,7 +81,7 @@ export function AppShellCard() {
     return (
       <div className="card rh-card" data-testid="app-shell-card">
         <div className="note" data-testid="app-shell-unavailable">
-          当前不是桌面宿主环境：托盘常驻 / 开机自启由主进程执行，浏览器模式没有它。
+          浏览器模式无桌面托盘 / 开机自启。
         </div>
       </div>
     );
@@ -92,10 +92,6 @@ export function AppShellCard() {
 
   return (
     <div className="card rh-card" data-testid="app-shell-card">
-      <div className="note">
-        关窗不退出、开机自启；关托盘常驻会同时关闭开机自启。
-      </div>
-
       {!st && !err && <div className="note" data-testid="app-shell-loading">正在读取本机真实状态…</div>}
       {err && <div className="rh-err" data-testid="app-shell-err">{err}</div>}
 
@@ -108,9 +104,7 @@ export function AppShellCard() {
                 {st.trayActive ? '托盘已建' : '托盘未建'}
               </span>
             </div>
-            <div className="rh-desc">
-              关闭主窗口只隐藏，本机服务与后台采集继续跑；要彻底退出请用托盘菜单里的「退出」。
-            </div>
+            <div className="rh-desc">仅隐藏窗口，服务与采集继续。</div>
             <div className="rh-foot">
               <Pick
                 label="关窗后留在托盘"
@@ -132,9 +126,7 @@ export function AppShellCard() {
                 {st.applied === true ? '系统已写入' : st.applied === false ? '系统未写入' : '无法确认'}
               </span>
             </div>
-            <div className="rh-desc">
-              开机后静默进托盘、不弹窗，采集自己开始。需要先开启「关窗后留在托盘」，否则开机后没有入口。
-            </div>
+            <div className="rh-desc">需先开启托盘常驻。</div>
             <div className="rh-foot">
               <Pick
                 label="开机自动启动"
@@ -152,7 +144,7 @@ export function AppShellCard() {
             {st.autostartNote && <div className="rh-line" data-testid="as-auto-note">{st.autostartNote}</div>}
             {st.keepInTray && st.autoStart && st.applied === false && (
               <div className="rh-warn" data-testid="as-auto-mismatch">
-                配置里已开启，但系统登录项里查不到——换机/重装后需要重新保存一次才会写入。
+                登录项未写入；请重新保存。
               </div>
             )}
           </div>

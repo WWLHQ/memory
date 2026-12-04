@@ -19,15 +19,9 @@ export function NormalConfigCard({ cfg, onChange, section }: Props) {
   return (
     <div className="card" data-testid={section === 'cost' ? 'cost-config' : 'normal-config'}>
       <b>{section === 'cost' ? '成本与配额（单价 / 日配额）' : section === 'growth' ? '增长与遗忘' : '普通配置'}</b>
-      {showGrowth && (
-        <div className="note">
-          默认中 / 数月 / 开 / 重要；6h 遗忘调度真实执行。记忆行自带 half_life_days 时以行上为准。
-        </div>
-      )}
+      {showGrowth && <div className="note">默认：中 / 数月 / 开 / 重要 · 6h。</div>}
       {showCost && (
-        <div className="note" data-testid="cost-scope-note">
-          全局一份，不按引擎；首页成本节省与召回金额共用。未设置时只显示省量 token，不折算金额、不猜价。
-        </div>
+        <div className="note" data-testid="cost-scope-note">全局一份；首页成本与召回共用。</div>
       )}
       {showGrowth && (
         <>
@@ -43,7 +37,7 @@ export function NormalConfigCard({ cfg, onChange, section }: Props) {
                 {SPEED_LABEL[s]}
               </label>
             ))}
-            <span className="dim">（半衰期 {speedToHalfLife(cfg.forget_speed)} 天；行上优先）</span>
+            <span className="dim">半衰期 {speedToHalfLife(cfg.forget_speed)} 天</span>
           </div>
           <div className="row">
             <label>保留时长</label>
@@ -57,7 +51,7 @@ export function NormalConfigCard({ cfg, onChange, section }: Props) {
                 {RETENTION_LABEL[r]}
               </label>
             ))}
-            <span className="dim">（到龄 {retentionToArchive(cfg.retention)} 天归档）</span>
+            <span className="dim">归档 {retentionToArchive(cfg.retention)} 天</span>
           </div>
           <div className="row">
             <label>自动整理</label>
@@ -65,8 +59,34 @@ export function NormalConfigCard({ cfg, onChange, section }: Props) {
               type="checkbox" checked={cfg.auto_organize} data-testid="auto-organize"
               onChange={(e) => set({ auto_organize: e.target.checked }, `自动整理=${e.target.checked ? '开' : '关'}`)}
             />
-            <span className="dim">关则停用合并/摘要后台任务</span>
+            <span className="dim">关则停合并/摘要</span>
           </div>
+          <div className="row">
+            <label>语义召回</label>
+            <label style={{ cursor: 'pointer' }}>
+              <input
+                type="checkbox" checked={cfg.hybrid_enabled}
+                data-testid="hybrid-enabled"
+                onChange={(e) => set({ hybrid_enabled: e.target.checked }, `语义召回=${e.target.checked ? '开' : '关'}`)}
+              />{' '}
+              {cfg.hybrid_enabled ? '开' : '关'}
+            </label>
+            <span className="dim">{cfg.hybrid_enabled ? '双路融合；失败退回关键词。' : '仅关键词匹配。'}</span>
+          </div>
+          {cfg.hybrid_enabled && (
+            <div className="row">
+              <label>语义重排（实验）</label>
+              <label style={{ cursor: 'pointer' }}>
+                <input
+                  type="checkbox" checked={cfg.hybrid_mmr}
+                  data-testid="hybrid-mmr"
+                  onChange={(e) => set({ hybrid_mmr: e.target.checked }, `语义重排=${e.target.checked ? '开' : '关'}`)}
+                />{' '}
+                {cfg.hybrid_mmr ? '开' : '关'}
+              </label>
+              <span className="dim">仅关键裁决生效。</span>
+            </div>
+          )}
           <div className="row">
             <label>重要程度</label>
             {(['normal', 'important', 'locked'] as const).map((i) => (
@@ -79,12 +99,15 @@ export function NormalConfigCard({ cfg, onChange, section }: Props) {
                 {IMPORTANCE_LABEL[i]}
               </label>
             ))}
-            <span className="dim">锁定 → 全局豁免后台任务</span>
+            <span className="dim">锁定后豁免后台任务</span>
           </div>
         </>
       )}
       {showCost && (
         <>
+          <div className="note" data-testid="cost-set-count">
+            已设置 <b>{[cfg.cost_cny_per_mtok, cfg.proxy_price_cny_per_kcall, cfg.proxy_daily_quota].filter((v) => v !== null).length} / 3</b>
+          </div>
           <div className="row">
             <label>成本单价</label>
             <input
@@ -97,7 +120,7 @@ export function NormalConfigCard({ cfg, onChange, section }: Props) {
                 set({ cost_cny_per_mtok: Number.isFinite(v) ? v : null }, `成本单价=${raw === '' ? '未设置' : `¥${raw}/百万预算单位 t`}`);
               }}
             />
-            <span className="dim">¥ / 百万预算单位 t · 按预算单位估算，非厂商账单 · 留空不显示金额</span>
+            <span className="dim">¥ / 百万 t · 留空不显示</span>
           </div>
           <div className="row">
             <label>反代理单价</label>
@@ -112,7 +135,7 @@ export function NormalConfigCard({ cfg, onChange, section }: Props) {
                 set({ proxy_price_cny_per_kcall: Number.isFinite(v) ? v : null }, `反代理单价=${raw === '' ? '未设置' : `¥${raw}/千次`}`);
               }}
             />
-            <span className="dim">¥ / 千次 · 留空不参与自动路由</span>
+            <span className="dim">¥ / 千次 · 留空不参与路由</span>
           </div>
           <div className="row">
             <label>反代理日配额</label>
@@ -127,7 +150,7 @@ export function NormalConfigCard({ cfg, onChange, section }: Props) {
                 set({ proxy_daily_quota: Number.isFinite(v) ? v : null }, `反代理日配额=${raw === '' ? '未设置' : `${raw} 次/日`}`);
               }}
             />
-            <span className="dim">次 / 日 · 预算 = 配额 × 0.9 · 留空未设置</span>
+            <span className="dim">次 / 日 · 留空不设</span>
           </div>
         </>
       )}

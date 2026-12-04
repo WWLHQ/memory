@@ -36,16 +36,32 @@ describe('ParamsPage (P5-T4 编排)', () => {
     render(<ParamsPage />);
     await waitFor(() => expect(screen.getByTestId('speed-mid')).toBeChecked());
     fireEvent.change(screen.getByTestId('w-w_f'), { target: { value: '0.5' } });
-    expect(screen.getByTestId('w-sum')).toHaveTextContent(/须为 1.0|和 = 1.35/);
+    expect(screen.getByTestId('w-sum')).toHaveTextContent(/须为 1.0|和 1.35/);
     fireEvent.click(screen.getByTestId('save-btn'));
     await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent(/拦截/));
   });
 
-  it('关自动整理出现警示且保存拦截', async () => {
+  it('关自动整理出现提醒但允许保存', async () => {
     render(<ParamsPage />);
     await waitFor(() => expect(screen.getByTestId('speed-mid')).toBeChecked());
     fireEvent.click(screen.getByTestId('auto-organize'));
-    expect(screen.getByTestId('save-errors')).toHaveTextContent(/自动整理/);
+    expect(screen.getByTestId('save-warnings')).toHaveTextContent(/自动整理/);
+    expect(screen.queryByTestId('save-errors')).toBeNull();
+    fireEvent.click(screen.getByTestId('save-btn'));
+    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent(/已保存全局参数/));
+  });
+
+  it('T6：hybrid 缺省开 / MMR 缺省关；关语义召回只提醒、不拦截', async () => {
+    render(<ParamsPage />);
+    await waitFor(() => expect(screen.getByTestId('speed-mid')).toBeChecked());
+    expect(screen.getByTestId('hybrid-enabled')).toBeChecked();
+    expect(screen.getByTestId('hybrid-mmr')).not.toBeChecked();
+    fireEvent.click(screen.getByTestId('hybrid-enabled'));
+    expect(screen.getByTestId('hybrid-enabled')).not.toBeChecked();
+    expect(screen.getByTestId('save-warnings')).toHaveTextContent(/语义召回/);
+    expect(screen.queryByTestId('save-errors')).toBeNull();
+    fireEvent.click(screen.getByTestId('hybrid-enabled'));
+    expect(screen.getByTestId('hybrid-mmr')).toBeInTheDocument();
   });
 
   it('跟随壳层深色主题：挂载即设置 html[data-theme="dark"]', () => {
@@ -160,6 +176,20 @@ describe('ParamsPage × 成本单价（批次11）', () => {
     expect(loaded).not.toBeNull();
     expect(loaded!.cfg.cost_cny_per_mtok).toBeNull();
   });
+
+  it('T6：旧快照（无 hybrid 字段）→ 加载归一为「开 / MMR 关」（与主进程同口径）', async () => {
+    resetKernelForTests();
+    await getKernelStorage().putMemory({
+      mem_id: 'mem_legacy_params_hybrid', project_id: 'P_SYSTEM', user_id: 'system',
+      enterprise_id: 'e1', team_id: 't1', category: 'preference', layer: 'L2',
+      content: 'params:v1:{"cfg":{"auto_organize":true},"kbs":[],"dev":{}}',
+      decay_class: 'hot', pinned: true, locked: false, version: 1, created_at: 1,
+    });
+    const loaded = await coreLoadParams();
+    expect(loaded).not.toBeNull();
+    expect(loaded!.cfg.hybrid_enabled).toBe(true);
+    expect(loaded!.cfg.hybrid_mmr).toBe(false);
+  });
 });
 
 describe('ParamsPage × 内核加载三态（批次25 P0-7）', () => {
@@ -191,15 +221,15 @@ describe('ParamsPage × 场景分组与摘要（批次63）', () => {
     render(<ParamsPage />);
     await waitFor(() => expect(screen.getByTestId('speed-mid')).toBeChecked());
 
-    expect(screen.getByTestId('sum-param-count')).toHaveTextContent('20');
-    for (const g of ['recall', 'growth', 'sync', 'audit', 'cost']) {
+    expect(screen.getByTestId('sum-param-count')).toHaveTextContent('22');
+    for (const g of ['recall', 'growth', 'sync', 'audit', 'cost', 'data', 'backup', 'shell']) {
       expect(screen.getByTestId(`param-group-${g}`)).toBeInTheDocument();
     }
     // 分组写明来源/默认值，不是平铺字段
-    expect(screen.getByTestId('param-group-recall').textContent).toContain('params:v1');
+    expect(screen.getByTestId('param-group-recall').textContent).toContain('宿主配置');
     expect(screen.getByTestId('param-group-growth').textContent).toContain('growth:v1');
-    expect(screen.getByTestId('param-group-sync').textContent).toContain('只读');
-    expect(screen.getByTestId('param-group-cost').textContent).toContain('模型与成本');
+    expect(screen.getByTestId('param-group-sync').textContent).toContain('L0 不同步');
+    expect(screen.getByTestId('param-group-cost').textContent).toContain('成本页同源');
     expect(screen.getByTestId('sum-dirty')).toHaveTextContent('与内核快照一致');
 
     fireEvent.click(screen.getByTestId('speed-fast'));
@@ -217,7 +247,6 @@ describe('ParamsPage × 场景分组与摘要（批次63）', () => {
     fireEvent.click(screen.getByTestId('save-btn'));
     await waitFor(() => expect(screen.getByTestId('params-receipt')).toHaveTextContent(/req_/));
     const receipt = screen.getByTestId('params-receipt').textContent ?? '';
-    expect(receipt).toContain('param_save');
     expect(receipt).toMatch(/v\d+/);
     expect(screen.getByTestId('sum-dirty')).toHaveTextContent('与内核快照一致');
   });
@@ -235,10 +264,10 @@ describe('ParamsPage × 场景分组与摘要（批次63）', () => {
 });
 
 describe('DevPanel (T3)', () => {
-  it('折叠默认收起，展开后可见底层参数', () => {
+  it('默认展开，直接可见底层参数', () => {
     render(<DevPanel dev={DEFAULT_DEV} onChange={() => {}} />);
-    expect(screen.getByTestId('dev-panel')).not.toHaveAttribute('open');
-    fireEvent.click(screen.getByText(/开发者模式/));
+    expect(screen.getByTestId('dev-panel')).toHaveAttribute('open');
+    expect(screen.getByText(/底层参数/)).toBeInTheDocument();
     expect(screen.getByTestId('w-w_f')).toHaveValue(0.35);
     expect(screen.getByTestId('payload-soft')).toHaveValue(1500);
     expect(screen.getByTestId('n-days')).toHaveValue(90);

@@ -74,8 +74,15 @@ export function validateAll(cfg: NormalConfig, kbs: KbPolicyRow[], dev: DevParam
   if (proxyPrice) errs.push(`反代理${proxyPrice}`);
   const proxyQuota = validateProxyQuota(cfg.proxy_daily_quota);
   if (proxyQuota) errs.push(proxyQuota);
-  if (!cfg.auto_organize) errs.push('⚠ 自动整理已关闭：合并/摘要后台任务将停用（15.2/17.10）');
   return errs;
+}
+
+/** 非阻塞提醒：允许保存，但在保存条里明确代价，不把「关」变成不能点的死控件。 */
+export function validateWarnings(cfg: NormalConfig): string[] {
+  const warns: string[] = [];
+  if (!cfg.auto_organize) warns.push('自动整理已关闭：合并/摘要后台任务停用');
+  if (!cfg.hybrid_enabled) warns.push('语义召回已关闭：召回退回关键词匹配');
+  return warns;
 }
 
 /** 生成审计对象（G6）：params_change + request_id */

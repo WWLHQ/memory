@@ -60,6 +60,13 @@ export interface ParamsSnapshot {
     /** 批次48 A24 反代理封顶（旧快照可能缺字段 → 未设置，不回落 0.01 / 2） */
     proxy_price_cap?: number | null;
     proxy_cost_cap?: number | null;
+    /**
+     * T6（2026-12-04）hybrid 双路召回开关：缺省开（用户拍板「默认开」），仅显式 false 关闭；
+     * hybrid_mmr 是阶段 D 实验层，缺省关、显式 true 才开（且仅 critical 场景生效）。
+     * 主进程 storagePutMemory 挂点热刷（refreshHybridFlags），保存后无需重启。
+     */
+    hybrid_enabled?: boolean;
+    hybrid_mmr?: boolean;
     [key: string]: unknown;
   };
   kbs: unknown[];

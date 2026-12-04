@@ -25,18 +25,12 @@ export function DevPanel({ dev, onChange }: Props) {
   const nmErr = validateNM(dev.n_days, dev.m_days);
 
   return (
-    <details className="card" data-testid="dev-panel">
+    <details className="card" data-testid="dev-panel" open>
       <summary style={{ cursor: 'pointer' }}>
-        <b>开发者模式（底层参数）</b> <span className="dim">— 普通用户无需展开</span>
+        <b>底层参数</b> <span className="dim">权重 · 上限 · 补查 · 老化</span>
       </summary>
-      <div className="p0-banner warn" data-testid="dev-not-effective" style={{ marginTop: 8 }}>
-        仅记录、不生效：以下底层参数保存只写 params:v1 preference 快照并记 param_save 审计，内核不会读取这些值。
-        判重五维权重 / 阈值 / 调度 / 召回权重 / 反馈策略统一由「净化生长」页写入 growth:v1 驱动（见 core/memagent），
-        本面板不参与折算，也不谎称「已生效」。
-      </div>
-
       <div className="row" style={{ marginTop: 10 }}>
-        <b>模式权重（2.4.3，和 = 1.0）</b>
+        <b>模式权重（2.4.3 · 和 1.0）</b>
         {WK.map((k) => (
           <label key={k} style={{ fontSize: 12 }}>
             {k}
@@ -48,7 +42,7 @@ export function DevPanel({ dev, onChange }: Props) {
           </label>
         ))}
         <span className={wErr ? 'status deprecated' : 'dim'} data-testid="w-sum">
-          和 = {(dev.weights.w_f + dev.weights.w_i + dev.weights.w_c + dev.weights.w_a).toFixed(2)}
+          和 {(dev.weights.w_f + dev.weights.w_i + dev.weights.w_c + dev.weights.w_a).toFixed(2)}
           {wErr ? `（${wErr}）` : ' ✓'}
         </span>
       </div>
@@ -85,8 +79,18 @@ export function DevPanel({ dev, onChange }: Props) {
       </div>
 
       <div className="note" data-testid="level-mapping">
-        重要性等级映射（15.1）：{LEVEL_MAPPING.map((l) => `L${l.level}=${l.weight}·${l.decay}`).join('，')}；
-        <b>等级 5 永不清除</b>。
+        <b>等级映射</b>
+        <table className="ltable dev-levels">
+          <thead><tr><th>等级</th><th>权重</th><th>衰减</th><th>可清除</th></tr></thead>
+          <tbody>
+            {LEVEL_MAPPING.map((l) => (
+              <tr key={l.level}>
+                <td>L{l.level}</td><td>{l.weight}</td><td>{l.decay}</td><td>{l.clearable ? '是' : '否'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <span className="dim">等级 5 永不清除</span>
       </div>
     </details>
   );

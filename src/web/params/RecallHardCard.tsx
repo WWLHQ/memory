@@ -109,6 +109,7 @@ export function RecallHardCard() {
   const canEditAC = isAdmin || role === 'member';
   const available = recallHardAvailable();
   const [state, setState] = useState<RecallHardStateView | null>(null);
+  const [service, setService] = useState<'checking' | 'online' | 'offline'>('checking');
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -126,6 +127,19 @@ export function RecallHardCard() {
   }, [available]);
 
   useEffect(() => { void refresh(); }, [refresh]);
+
+  // 8204 只做端口可达探测：no-cors + 超时，不读内容、不把 403 当离线。
+  useEffect(() => {
+    if (!available) return;
+    let alive = true;
+    const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), 1500) : null;
+    fetch('http://127.0.0.1:8204/mcp', { method: 'GET', mode: 'no-cors', cache: 'no-store', signal: ctl?.signal })
+      .then(() => { if (alive) setService('online'); })
+      .catch(() => { if (alive) setService('offline'); })
+      .finally(() => { if (timer) clearTimeout(timer); });
+    return () => { alive = false; if (timer) clearTimeout(timer); ctl?.abort(); };
+  }, [available]);
 
   const saved = state ? toDraft(state.config) : null;
   const dirty = Boolean(draft && saved && !sameDraft(draft, saved));
@@ -186,9 +200,9 @@ export function RecallHardCard() {
 
   if (!available) {
     const layers = [
-      ['A 宿主钩子', '往宿主配置写入前提钩子；浏览器模式无主进程可改'],
+      ['A 宿主钩子', '写宿主前提钩子；需桌面端'],
       ['B LLM 网关', '起本机回环网关并转发上游；需管理员凭据'],
-      ['C MCP 内核门禁', '按项目切强制召回；切的是内核求值结果'],
+      ['C MCP 内核门禁', '按项目强制召回；改内核门禁'],
     ];
     return (
       <div className="card rh-card" data-testid="recall-hard-card">
@@ -200,7 +214,7 @@ export function RecallHardCard() {
           </div>
         ))}
         <div className="rh-line" data-testid="recall-hard-unavailable">
-          当前不是桌面宿主环境：三层开关由主进程执行（改宿主配置、起本机端口、切内核门禁），浏览器模式没有它。
+          浏览器模式无桌面主进程，A/B/C 不可改。
         </div>
       </div>
     );
@@ -211,16 +225,10 @@ export function RecallHardCard() {
 
   return (
     <div className="card rh-card" data-testid="recall-hard-card">
-      <div className="rh-h">
-        硬前置召回
-        <span className="rh-ref">A 宿主钩子 / B LLM 网关 / C MCP 内核门禁 · 互不替代</span>
+      <div className="rh-h rh-statusline">
+        <span className="rh-ref">A 宿主钩子 / B LLM 网关 / C MCP 门禁 · 独立保存</span>
+        <span className={`rh-svc ${service}`}>{service === 'checking' ? '8204 检测中' : service === 'online' ? '8204 在线' : '8204 离线'}</span>
       </div>
-      <div className="note">
-        A 保证每轮必召回；B 真正把记忆拼进 system 最前面；C 保证没召回就不许调别的工具。
-        三层可单独启用或停用，设置写本机配置并记审计；C 只约束「调了工具但没先召回」，
-        模型一个工具都不调直接回答需靠 A / B 兜住。
-      </div>
-
       {!state && <div className="note" data-testid="recall-hard-loading">正在读取本机真实状态…</div>}
 
       {state && d && (
@@ -243,37 +251,31 @@ export function RecallHardCard() {
                 ) : null;
               })()}
             </div>
-            <div className="rh-desc">
-              宿主在模型处理前同步执行 UserPromptSubmit 强制召回，注入 additionalContext。桌面端需重启宿主并在 hooks 面板审核后生效。
-            </div>
+            <div className="rh-desc">每轮注入上下文；需重启宿主。</div>
             <div className="rh-foot">
               <LayerPick label="A 宿主钩子" testId="rh-a-pick" on={d.a_hook} disabled={!canEditAC || busy} onPick={(on) => pick('a_hook', on)} />
-              <span className="rh-state" data-testid="rh-a-state">{state.a.note}</span>
+              <span className="rh-state" data-testid="rh-a-state" title={state.a.note}>
+                {state.a.note.split(' · 路径 ')[0]}
+              </span>
             </div>
             {!state.a.scriptExists && (
               <div className="rh-warn" data-testid="rh-a-script-missing">
                 钩子脚本不存在，启用会被拒绝：<code>{state.a.hookScript}</code>
               </div>
             )}
-            {state.a.installed && state.a.installedPath && (
-              <div className="rh-line" data-testid="rh-a-path">
-                宿主钩子实际指向：<code>{state.a.installedPath}</code>
-              </div>
-            )}
             {state.a.overwritten ? (
               <div className="rh-warn" data-testid="rh-a-overwritten">
-                写入后又被宿主改回去了：宿主（WorkBuddy）内存里存着旧配置，落盘时盖掉了我们的修改，所以再点「保存并生效」也不会生效。
-                请先完全退出宿主（含托盘图标），再回到这里点「保存并生效」，最后启动宿主并到它的 hooks 面板确认这一条。
+                宿主又把配置改回去了。请完全退出宿主，保存并生效后再启动宿主确认。
               </div>
             ) : (state.a.installed && state.a.installedPath
               && state.a.installedPath.replace(/\\/g, '/').toLowerCase() !== state.a.hookScript.replace(/\\/g, '/').toLowerCase() && (
               <div className="rh-warn" data-testid="rh-a-path-mismatch">
-                该路径与当前宿主脚本不符（开发态→打包态过渡常见）：点「保存并生效」会重写为 <code>{state.a.hookScript}</code>，再重启宿主即恢复每轮召回。
+                路径与宿主脚本不符；保存后会重写为 <code>{state.a.hookScript}</code>，重启宿主生效。
               </div>
             ))}
             {state.a.needsRestart && (
               <div className="rh-warn" data-testid="rh-a-restart">
-                A 的改动已写入宿主配置，但 hooks 不热加载：请重启宿主（或到 hooks 面板审核新钩子）后才会真正每轮召回。
+                已写入；hooks 不热加载，请重启宿主。
               </div>
             )}
           </div>
@@ -284,12 +286,10 @@ export function RecallHardCard() {
               <span className="rh-name">B · LLM 网关</span>
               <span className={stCls(state.b.running)} data-testid="rh-b-st">{stTxt(state.b.running)}</span>
             </div>
-            <div className="rh-desc">
-              应用内置反向代理，把召回记忆置顶拼进 system，再转发上游。启用后把客户端 base_url 指向下方接入地址。
-            </div>
+            <div className="rh-desc">本机反代；客户端指向下方地址。</div>
             {!isAdmin && (
               <div className="note" data-testid="rh-b-need-admin">
-                B 需管理员：启用后本机端口成为转发出口，需管理员确认上游地址与凭据边界。
+                B 需管理员：本机端口将转发上游。
               </div>
             )}
             <div className="rh-foot">
@@ -311,7 +311,7 @@ export function RecallHardCard() {
                   onChange={(e) => onUpstream(e.target.value)}
                   data-testid="rh-upstream"
                 />
-                <span className="dim">启用前必填；客户端自己的密钥原样透传、不落盘</span>
+                <span className="dim">必填；密钥透传不落盘</span>
               </div>
               <div className="row">
                 <label>接入地址</label>
@@ -329,26 +329,23 @@ export function RecallHardCard() {
               <span className="rh-name">C · MCP 内核门禁</span>
               <span className={stCls(state.c.effective)} data-testid="rh-c-st">{stTxt(state.c.effective)}</span>
             </div>
-            <div className="rh-desc">
-              可靠会话未先调用 recall_memory 时，除 recall_memory 自身外的所有工具都被硬拦。切换后无需重启，下一次 tools/call 立即按新口径判定。
-            </div>
+            <div className="rh-desc">未先召回即硬拦其它工具。</div>
             <div className="rh-foot">
               <LayerPick label="C MCP 内核门禁" testId="rh-c-pick" on={d.c_strict_gate} disabled={!canEditAC || busy} onPick={(on) => pick('c_strict_gate', on)} />
               <span className="rh-state" data-testid="rh-c-state">
-                {state.c.effective ? '严格门禁生效中 · 未召回即硬拦全部非 recall 工具' : '退回旧行为 · 只硬拦写入/治理类工具'}
+                {state.c.effective ? '严格门禁 · 未召回即拦全部工具' : '旧行为 · 仅拦写入/治理工具'}
               </span>
             </div>
             {state.c.effective !== state.c.enabled && (
               <div className="rh-warn" data-testid="rh-c-lag">
-                配置意图与实际生效不一致：服务端当前是{d.c_strict_gate ? '关闭' : '开启'}，请保存或刷新状态。
+                意图与生效不一致（当前{d.c_strict_gate ? '关闭' : '开启'}）；请保存或刷新。
               </div>
             )}
           </div>
 
           <div className="row" style={{ justifyContent: 'space-between', marginTop: 10 }}>
             <span className="rh-state" data-testid="rh-summary">
-              已启用 {enabledCount} / 3 层 · 三层都依赖本机 8204 记忆服务在线；服务没起时只是不注入，不影响对话
-              {dirty && ' · 有未保存改动'}
+              已启用 {enabledCount} / 3 层{dirty ? ' · 有未保存改动' : ''}
             </span>
             <span className="row" style={{ margin: 0 }}>
               <button type="button" className="btn" onClick={() => void refresh()} disabled={busy} data-testid="rh-refresh">刷新</button>
@@ -360,19 +357,26 @@ export function RecallHardCard() {
 
           {!canEditAC && (
             <div className="note" data-testid="rh-need-admin">
-              需管理员：三层开关会改写宿主配置、起停本机端口、改变所有 Agent 的首步门禁强度；只读状态不限角色。
+              需管理员：A/B/C 会改宿主配置与端口。
             </div>
           )}
           {canEditAC && !isAdmin && (
             <div className="note" data-testid="rh-member-scope">
-              成员可改 A（宿主钩子）与 C（内核门禁）；B（LLM 网关与上游地址）仍需管理员——它会把本机端口变成转发出口，并携带你客户端的上游凭据。
+              成员可改 A/C；B 仅管理员。
             </div>
           )}
           {msg && <div className="note" data-testid="rh-msg">{msg}</div>}
           {err && <div className="rh-err" data-testid="rh-error">{err}</div>}
-          <div className="rh-line">
-            状态来自本机真实配置，不是页面猜测值：A 读宿主 settings.json，B 读网关端口监听状态，C 读服务端严格门禁当前值。
-            选择「不启用」不会删除其它层，也不会删掉宿主里已有的其它钩子。
+          <div className="rh-strip" data-testid="rh-status-strip">
+            <div>
+              <span>最近召回</span>
+              <b className={state.a.lastRun?.status === 'failed' ? 'bad' : ''}>
+                {!state.a.lastRun ? '尚无记录'
+                  : state.a.lastRun.status === 'ok' ? `成功 · ${state.a.lastRun.hits} 条`
+                    : state.a.lastRun.status === 'empty' ? '成功 · 零命中' : '失败'}
+              </b>
+            </div>
+            <div><span>宿主配置</span><b>{state.a.installed ? '已写入' : '未写入'}</b></div>
           </div>
         </>
       )}

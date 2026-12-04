@@ -73,6 +73,8 @@ export function startStatic(port = 8123, subdir = ''): Promise<StaticServer> {
 export async function startHomeBackend(opts: {
   dataFile: string;
   allowedOrigins?: string[];
+  /** E2E 固定管理员口令，避免依赖一次性随机口令文件 */
+  adminPassword?: string;
   kernelStorage?: StorageBackend;
   /** 第一轮个人记忆：缺省挂进程内独立存储（真实内核，非 mock）；用例可传共享实例做跨页断言 */
   personalStore?: PersonalMemoryStore;
@@ -105,6 +107,7 @@ export async function startHomeBackend(opts: {
     personalKernelUserId: opts.personalKernelUserId,
     personalOwnerBindings: opts.personalOwnerBindings,
     personalSyncHub: opts.personalSyncHub,
+    adminPassword: opts.adminPassword,
   });
   await new Promise<void>((resolve, reject) => {
     homeServer.once('error', reject);

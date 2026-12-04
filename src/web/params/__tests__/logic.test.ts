@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   speedToHalfLife, retentionToArchive, validateWeights, payloadOrdered,
-  validateKbRow, validateNM, validateUnitPrice, validateAll, auditParams,
+  validateKbRow, validateNM, validateUnitPrice, validateAll, validateWarnings, auditParams,
 } from '../logic.ts';
 import { DEFAULT_CONFIG, DEFAULT_DEV, DEFAULT_KB_POLICIES } from '../defaults.ts';
 
@@ -76,9 +76,10 @@ describe('validateAll / auditParams', () => {
     expect(validateAll(DEFAULT_CONFIG, DEFAULT_KB_POLICIES, DEFAULT_DEV)).toEqual([]);
     expect(DEFAULT_CONFIG.cost_cny_per_mtok).toBeNull();
   });
-  it('关自动整理出现警示', () => {
-    const errs = validateAll({ ...DEFAULT_CONFIG, auto_organize: false }, DEFAULT_KB_POLICIES, DEFAULT_DEV);
-    expect(errs.some((e) => e.includes('自动整理'))).toBe(true);
+  it('关自动整理只出提醒，不再阻塞保存', () => {
+    const cfg = { ...DEFAULT_CONFIG, auto_organize: false };
+    expect(validateAll(cfg, DEFAULT_KB_POLICIES, DEFAULT_DEV)).toEqual([]);
+    expect(validateWarnings(cfg).some((e) => e.includes('自动整理'))).toBe(true);
   });
   it('审计对象 G6', () => {
     const a = auditParams('req_p1', ['遗忘速度=快']);

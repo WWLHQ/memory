@@ -6,7 +6,7 @@
 // 每个分组写明默认值与来源，改动显示「已修改未保存」，保存后持久显示 param_save 审计回执。
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_CONFIG, DEFAULT_DEV, DEFAULT_KB_POLICIES } from './defaults.ts';
-import { validateAll } from './logic.ts';
+import { validateAll, validateWarnings } from './logic.ts';
 import { useParamsMirror } from './useParamsMirror.ts';
 import { coreLoadParams, coreSaveParams } from './coreParams.ts';
 import {
@@ -19,19 +19,18 @@ import { KbManagementCard } from './KbManagementCard.tsx';
 import { RefineQueueCard } from './RefineQueueCard.tsx';
 import { RecallHardCard } from './RecallHardCard.tsx';
 import { AppShellCard } from './AppShellCard.tsx';
-import { SyncTeamCard } from './SyncTeamCard.tsx';
+import { AuditSyncCard } from './AuditSyncCard.tsx';
 import { DevPanel } from './DevPanel.tsx';
 import { useToast } from './useToast.tsx';
 import { useHostTheme } from '../shared/hostTheme.ts';
-import { fetchMirrorIntegrity, type MirrorIntegrityView } from '../security/accountsClient.ts';
 import type { DevParams, NormalConfig } from './types.ts';
 import '../shared/cxPage.css';
 import './paramsPage.css';
 
 type ParamsSnapshot = Awaited<ReturnType<typeof coreLoadParams>>;
 
-/** 可编辑参数量：普通配置 7（遗忘/保留/自动整理/重要程度/成本单价/反代理单价/日配额）+ 底层 13（权重 4 + payload 3 + 补查 4 + N/M 2） */
-const CFG_FIELD_COUNT = 7;
+/** 可编辑参数量：内核读取 9（遗忘/保留/自动整理/重要程度/成本单价/反代理单价/日配额 + hybrid 2）+ 仅记录 13。 */
+const CFG_FIELD_COUNT = 9;
 const DEV_FIELD_COUNT = 13;
 const EDITABLE_PARAM_COUNT = CFG_FIELD_COUNT + DEV_FIELD_COUNT;
 
@@ -55,35 +54,6 @@ function errorCode(e: unknown): string {
   if (code) return code;
   const m = kernelErrorRaw(e).match(/E_[A-Z0-9_]+/);
   return m?.[0] ?? '无错误码';
-}
-
-/** 审计窗口 / 签名封存：读真实服务端 integrity（只读，不在本页做封存） */
-function MirrorSealHint() {
-  const [view, setView] = useState<MirrorIntegrityView | null>(null);
-  useEffect(() => {
-    let alive = true;
-    void fetchMirrorIntegrity().then((v) => { if (alive) setView(v); });
-    return () => { alive = false; };
-  }, []);
-  return (
-    <div className="card" data-testid="params-audit-seal">
-      <b>审计窗口与签名封存</b>
-      <div className="note">
-        读服务端 <code>/api/mirror/audit</code> 的链式签名校验真值；封存动作在「账号与安全」。
-      </div>
-      {view === null ? (
-        <div className="note">正在读取签名封存状态…</div>
-      ) : view.error ? (
-        <div className="note" data-testid="params-audit-seal-state">读取失败：{view.error}</div>
-      ) : (
-        <div className="note" data-testid="params-audit-seal-state">
-          已签名封存 <b>{view.sealed}</b> 条 · 旧版未签名 <b>{view.legacy_unsealed}</b> 条
-          {view.algorithm ? ` · 算法 ${view.algorithm}` : ''}
-          {view.legacy_unsealed > 0 ? ' · 未签名段可在「账号与安全」一键封存' : ''}
-        </div>
-      )}
-    </div>
-  );
 }
 
 export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<ParamsSnapshot> } = {}) {
@@ -112,6 +82,7 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
   }, [phase, saved]);
 
   const errors = validateAll(cfg, kbs, dev);
+  const warnings = validateWarnings(cfg);
 
   const track = (label: string) => {
     touchedRef.current = true;
@@ -163,6 +134,15 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
   });
 
   const TABS = ['记忆策略', '召回', '成本与队列', '系统', '高级'] as const;
+  const savedAtText = lastSavedAt ? fmtShort(lastSavedAt) : '时间未记录';
+  const statusLabel = changed.length
+    ? `${changed.length} 项未保存`
+    : phase === 'loading' ? '读取中'
+      : phase === 'error' ? '读取失败'
+        : saved ? `已保存${lastVersion ? ` · v${lastVersion}` : ''}${lastSavedAt ? ` · ${savedAtText}` : ''}` : '默认值';
+  const statusClass = changed.length ? 'warn' : phase === 'error' ? 'err' : (phase === 'ok' && saved ? 'ok' : '');
+  const savedLabel = phase === 'loading' ? '读取中' : phase === 'error' ? '不可用' : saved ? `${lastVersion ? `v${lastVersion} · ` : ''}${savedAtText}` : '尚无保存记录';
+  const dirtyLabel = phase === 'loading' ? '读取中' : phase === 'error' ? '不可用（读取失败）' : changed.length ? `${changed.length} 项已修改未保存` : '与内核快照一致';
 
   return (
     <div className="p0-page params-page" data-testid="params-page">
@@ -170,13 +150,22 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
         <header className="cx-head">
           <div className="cx-head-main">
             <div className="cx-title"><h1>全局参数</h1></div>
-            <div className="cx-sub">本机内核生效 · {EDITABLE_PARAM_COUNT} 项可编辑 · 保存写 param_save 审计</div>
+            <div className="cx-sub">本机内核读取 {CFG_FIELD_COUNT} 项 · 开发者 {DEV_FIELD_COUNT} 项仅记录</div>
+            <div className="cx-meta" data-testid="params-summary">
+              <span data-testid="sum-param-count"><b>{EDITABLE_PARAM_COUNT}</b> 项可编辑</span>
+              <span className="sep" />
+              <span data-testid="sum-saved-at">最近保存 <b>{savedLabel}</b></span>
+              <span className="sep" />
+              <span data-testid="sum-scope">范围 <b>{tenant.enterprise_id}/{tenant.team_id}</b></span>
+              <span className="sep" />
+              <span className={changed.length ? 'warn' : undefined} data-testid="sum-dirty">{dirtyLabel}</span>
+            </div>
           </div>
           <div className="cx-actions">
-            <span className={`cx-badge ${changed.length ? 'warn' : 'ok'}`} data-testid="params-status">
+            <span className={`cx-badge ${statusClass}`} data-testid="params-status">
               <span className="led" />
               <span data-testid={phase === 'ok' ? (saved ? 'params-from-kernel' : 'params-default') : undefined}>
-                {changed.length ? `${changed.length} 项未保存` : (saved ? '已保存' : '默认值')}
+                {statusLabel}
               </span>
             </span>
             <button type="button" className="cx-btn" data-testid="discard-btn" disabled={changed.length === 0} onClick={discard}>放弃</button>
@@ -184,39 +173,13 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
           </div>
         </header>
 
-        {/* 设计稿保留四个真实读数，但压成一行摘要，不再单占一张大卡 */}
-        <div className="cx-kpis" data-testid="params-summary">
-          <div className="cx-kpi" data-testid="sum-param-count">
-            <div className="k">可编辑参数</div>
-            <div className="v">{EDITABLE_PARAM_COUNT}<em> 项</em></div>
-            <div className="d">普通 {CFG_FIELD_COUNT} · 底层 {DEV_FIELD_COUNT}</div>
-          </div>
-          <div className="cx-kpi" data-testid="sum-saved-at">
-            <div className="k">最近保存{lastVersion ? <span>v{lastVersion}</span> : null}</div>
-            <div className="v sm">{fmtShort(lastSavedAt)}</div>
-            <div className="d">{lastSavedAt ? '账本 updated_at' : '尚未保存过参数'}</div>
-          </div>
-          <div className="cx-kpi" data-testid="sum-scope">
-            <div className="k">生效范围</div>
-            <div className="v sm">本机</div>
-            <div className="d">{tenant.enterprise_id} / {tenant.team_id}</div>
-          </div>
-          <div className="cx-kpi" data-testid="sum-dirty">
-            <div className="k">未保存改动</div>
-            <div className={`v ${changed.length ? '' : 'sm'}`}>{changed.length}<em> 项</em></div>
-            <div className={`d ${changed.length ? 'warn' : 'ok'}`}>{changed.length > 0 ? '已修改未保存' : '与内核快照一致'}</div>
-          </div>
-        </div>
-
         {phase === 'loading' && <div className="cx-note" data-testid="params-loading">正在从内核读取已保存参数…</div>}
         {phase === 'error' && <KernelLoadError what="读取内核已保存参数" error={loadError} onRetry={retry} />}
-        {(receipt || saved || saveErr) && (
+        {(receipt || saveErr) && (
           <div className="cx-note small" data-testid="params-receipt">
             {receipt
-              ? `最近保存回执：${receipt.request_id} · v${receipt.version} · ${fmtShort(receipt.savedAt)}（param_save 审计已落账本）`
-              : saved
-                ? `当前表单回填自内核快照：v${saved.version} · ${fmtShort(saved.savedAt)}；本次会话尚无新保存回执。`
-                : '本次保存失败，无回执。'}
+              ? `已保存 ${receipt.request_id} · v${receipt.version} · ${fmtShort(receipt.savedAt)}`
+              : '保存失败，无回执。'}
           </div>
         )}
         {saveErr && <div className="cx-note err" data-testid="params-save-error">保存失败：{saveErr}</div>}
@@ -249,7 +212,7 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
           {/* 召回：强制召回 + 底层权重 */}
           <div hidden={tab !== 1} data-testid="params-pane-1">
             <section className="af-panel" data-testid="param-group-recall">
-              <div className="af-ph"><h3>召回与注入</h3><span className="hint">A/B/C 三层 · 互不替代 · params:v1</span></div>
+              <div className="af-ph"><h3>强制召回</h3><span className="hint">A/B/C 独立保存 · 宿主配置</span></div>
               <div className="af-pb"><RecallHardCard /></div>
             </section>
           </div>
@@ -257,7 +220,7 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
           {/* 成本与队列：计价 + 补炼队列 */}
           <div className="cx-grid2" hidden={tab !== 2} data-testid="params-pane-2">
             <section className="af-panel" data-testid="param-group-cost">
-              <div className="af-ph"><h3>计价与配额</h3><span className="hint">params:v1 · 模型与成本页同源</span></div>
+              <div className="af-ph"><h3>计价与配额</h3><span className="hint">params:v1 · 成本页同源</span></div>
               <div className="af-pb">
                 <NormalConfigCard cfg={cfg} section="cost" onChange={(next, label) => { setCfg(next); track(label); }} />
               </div>
@@ -268,20 +231,24 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
             </section>
           </div>
 
-          {/* 系统：数据位置 / 后台常驻 / 同步 / 审计 */}
-          <div hidden={tab !== 3} data-testid="params-pane-3" className="cx-stack">
-            <section className="af-panel" data-testid="param-group-audit">
-              <div className="af-ph"><h3>数据位置与审计</h3><span className="hint">桌面壳真实落盘 · 签名封存</span></div>
-              <div className="af-pb cx-stack"><KbManagementCard /><MirrorSealHint /></div>
-            </section>
-            <div className="cx-grid2" style={{ alignItems: 'start' }}>
+          {/* 系统：数据位置 / 自动备份 / 后台常驻 / 审计与同步 */}
+          <div hidden={tab !== 3} data-testid="params-pane-3">
+            <div className="cx-grid2 params-system">
+              <section className="af-panel" data-testid="param-group-data">
+                <div className="af-ph"><h3>数据位置</h3><span className="hint">桌面壳真实落盘</span></div>
+                <div className="af-pb"><KbManagementCard section="data" /></div>
+              </section>
+              <section className="af-panel" data-testid="param-group-backup">
+                <div className="af-ph"><h3>自动备份</h3><span className="hint">每天一次</span></div>
+                <div className="af-pb"><KbManagementCard section="backup" /></div>
+              </section>
               <section className="af-panel" data-testid="param-group-shell">
                 <div className="af-ph"><h3>后台常驻</h3><span className="hint">托盘 · 开机自启</span></div>
                 <div className="af-pb"><AppShellCard /></div>
               </section>
-              <section className="af-panel" data-testid="param-group-sync">
-                <div className="af-ph"><h3>同步与团队</h3><span className="hint">只读 · 非 params:v1</span></div>
-                <div className="af-pb"><SyncTeamCard /></div>
+              <section className="af-panel" data-testid="param-group-audit">
+                <div className="af-ph"><h3>审计与同步</h3><span className="hint">只读</span></div>
+                <div className="af-pb"><AuditSyncCard /></div>
               </section>
             </div>
           </div>
@@ -289,7 +256,7 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
           {/* 高级：底层参数 */}
           <div hidden={tab !== 4} data-testid="params-pane-4">
             <section className="af-panel" data-testid="param-group-dev">
-              <div className="af-ph"><h3>开发者模式</h3><span className="hint">底层参数 · 仅记录，不折算生效</span></div>
+              <div className="af-ph"><h3>开发者模式</h3><span className="hint">{DEV_FIELD_COUNT} 项 · 仅记录，不生效</span></div>
               <div className="af-pb">
                 <DevPanel dev={dev} onChange={(next, label) => { setDev(next); track(label); }} />
               </div>
@@ -297,13 +264,14 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
           </div>
         </div>
 
-        {(changed.length > 0 || errors.length > 0) && (
+        {(changed.length > 0 || errors.length > 0 || warnings.length > 0) && (
         <div className="cx-foot" data-testid="params-save-bar">
           <span className="cx-note">
             {errors.length > 0 && <span data-testid="save-errors" className="cx-note err">{errors.map((e, i) => <span key={i}>{i ? ' · ' : ''}{e}</span>)}</span>}
             {errors.length === 0 && changed.length > 0 && <span data-testid="changed-list">已修改未保存（{changed.length} 项）：{changed.join('、')}</span>}
+            {warnings.length > 0 && <span data-testid="save-warnings" className="cx-note warn">{warnings.join(' · ')}</span>}
           </span>
-          <span className="cx-note small">param_save · 追加式审计</span>
+          <span className="cx-note small">param_save · 追加审计</span>
         </div>
         )}
         {toast}

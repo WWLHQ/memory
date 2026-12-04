@@ -7,6 +7,25 @@
   display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
 }
 .rh-card .rh-h .rh-ref { font-size: 10px; color: var(--faint); font-weight: 400; }
+.rh-card .rh-statusline { justify-content: space-between; margin-bottom: 4px; }
+.rh-svc {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 7px;
+  border: 1px solid var(--line); border-radius: 999px; color: var(--faint);
+  background: var(--surface); font: 10px/1 var(--mono); white-space: nowrap;
+}
+.rh-svc.online { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, var(--line)); }
+.rh-svc.offline { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); }
+.rh-strip {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+  margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line);
+}
+.rh-strip > div {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-width: 0; font-size: 11px; color: var(--muted);
+}
+.rh-strip b { font-weight: 600; color: var(--ink2); }
+.rh-strip b.bad { color: var(--bad); }
+@media (max-width: 760px) { .rh-strip { grid-template-columns: 1fr; } }
 
 .rh-layer {
   background: var(--surface2);

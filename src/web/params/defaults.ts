@@ -3,7 +3,7 @@ import type { DevParams, KbPolicyRow, NormalConfig } from './types.ts';
 import { CATEGORIES, type Category } from '../../core/memagent/types.ts';
 import { policyFor } from '../../core/memagent/forgetting.ts';
 
-/** 普通配置默认（规格表：中/数月/开/重要） */
+/** 普通配置默认（规格表：中/数月/开/重要；hybrid 缺省开、MMR 缺省关——T6 用户拍板） */
 export const DEFAULT_CONFIG: NormalConfig = {
   forget_speed: 'mid',
   retention: 'months',
@@ -12,6 +12,8 @@ export const DEFAULT_CONFIG: NormalConfig = {
   cost_cny_per_mtok: null,
   proxy_price_cny_per_kcall: null,
   proxy_daily_quota: null,
+  hybrid_enabled: true,
+  hybrid_mmr: false,
 };
 
 export const SPEED_LABEL: Record<NormalConfig['forget_speed'], string> = {

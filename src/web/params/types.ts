@@ -20,6 +20,10 @@ export interface NormalConfig {
   proxy_price_cny_per_kcall: number | null;
   /** 批次48 A16 反代理日配额（次/日）；null = 未设置（无法算预算/余量，该源不参与自动路由） */
   proxy_daily_quota: number | null;
+  /** T6（2026-12-04）hybrid 双路召回：缺省开（用户拍板），仅显式 false 关闭；保存后主进程热刷无需重启 */
+  hybrid_enabled: boolean;
+  /** 阶段 D 实验层：缺省关，显式 true 才开（且仅 critical 场景生效） */
+  hybrid_mmr: boolean;
 }
 
 /** 知识库策略行（17.6 六类知识库） */

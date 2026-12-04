@@ -70,12 +70,12 @@ describe('RefineQueueCard（批次39）', () => {
   test('浏览器模式：如实说明队列由主进程维护，不渲染进度与控件', () => {
     render(<RefineQueueCard />);
     expect(screen.getByTestId('refine-card')).toBeInTheDocument();
-    expect(screen.getByTestId('refine-unavailable').textContent).toContain('不是桌面宿主环境');
+    expect(screen.getByTestId('refine-unavailable').textContent).toContain('仅桌面版可用');
     expect(screen.queryByTestId('refine-summary')).toBeNull();
     expect(screen.queryByTestId('refine-backfill')).toBeNull();
   });
 
-  test('管理员：进度与额度按主进程数字原样显示（含队列文件路径）', async () => {
+  test('管理员：进度与额度按主进程数字原样显示', async () => {
     mockRole('admin');
     setHost();
     render(<RefineQueueCard />);
@@ -83,20 +83,19 @@ describe('RefineQueueCard（批次39）', () => {
     const text = screen.getByTestId('refine-summary').textContent!;
     expect(text).toContain('已炼成 3');
     expect(text).toContain('限额 500');
-    expect(text).toContain('还剩 495');
-    expect(text).toContain('refine-queue.json');
+    expect(text).toContain('剩余 495');
     expect(text).toContain('21:30:00'); // updated_at 按 UTC+08:00 显示
     // 口径说明把拍板常量写在卡面上，不让用户猜
-    expect(screen.getByTestId('refine-card').textContent).toContain('最多试 3 个引擎');
-    expect(screen.getByTestId('refine-card').textContent).toContain('不自动重试');
+    expect(screen.getByTestId('refine-card').textContent).toContain('≤3 引擎');
+    expect(screen.getByTestId('refine-card').textContent).toContain('失败不自动重试');
     // 批次41-I 后续：限额时额度框可编辑、勾选态为「限额」
     expect(screen.getByTestId('refine-cap-toggle')).toBeChecked();
     expect(screen.getByTestId('refine-cap-rows')).toBeEnabled();
     // 批次40-C：深度按料给（不是每条都炼到 L6）+ 阶梯停在哪儿的原因码分布
-    expect(screen.getByTestId('refine-card').textContent).toContain('炼到多深由这条 L1 的料决定');
+    expect(screen.getByTestId('refine-card').textContent).toContain('深度随料而定');
     const stops = screen.getByTestId('refine-stop-codes').textContent!;
-    expect(stops).toContain('L1 太短，没有料炼摘要（thin）2 行');
-    expect(stops).toContain('压得太狠（低于本层下限）（too_short）1 行');
+    expect(stops).toContain('L1 太短，没有料炼摘要 2');
+    expect(stops).toContain('压得太狠（低于本层下限） 1');
   });
 
   test('批次40-C：没有停层记录时不渲染「阶梯停在哪」那行（不摆个空壳）', async () => {

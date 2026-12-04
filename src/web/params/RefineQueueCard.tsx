@@ -43,7 +43,7 @@ export function RefineQueueCard() {
   }, []);
 
   useEffect(() => {
-    if (!available) { setErr('当前不是桌面宿主环境：补炼队列由主进程维护，浏览器模式没有它'); return; }
+    if (!available) { setErr('补炼队列仅桌面版可用。'); return; }
     void refresh();
     const t = setInterval(() => void refresh(), POLL_MS);
     return () => clearInterval(t);
@@ -110,34 +110,27 @@ export function RefineQueueCard() {
       ) : (
         <>
           <div className="note">
-            补炼规则：单条记忆一次<b>最多试 {summary?.max_engines_per_call ?? 3} 个引擎</b>、
-            每自然日（UTC+08:00）<b>默认最多补炼 {summary?.cap_rows ?? 500} 行</b>（可在下面「限额 / 不限额」里改，仅管理员）、
-            残缺产物 <code>llm_partial</code> <b>不自动重试</b>——要重试请点下面「重试失败行」、
-            <b>炼到多深由这条 L1 的料决定</b>（<code>depthCapFor</code>：有效字 ≥30 才炼 L2，≥60 到 L3，≥120 到 L4，≥240 到 L5；L6 索引任何深度都炼）。
+            单条 ≤{summary?.max_engines_per_call ?? 3} 引擎 · 每日 {summary?.cap_rows ?? 500} 行 · 失败不自动重试 · 深度随料而定。
           </div>
           {engine && !engine.usable && (
             <div className="note" data-testid="refine-engine-warn" style={{ color: 'var(--warn)' }}>
               {engine.loaded
-                ? 'LLM 引擎当前不可用（未启用 / 未拨通 / 未配密钥）：队列只排不炼，行不会被判失败，也不消耗当日额度。'
-                : '主进程还没加载 LLM 网关：稍后再看，队列不会把行判死。'}
+                ? 'LLM 引擎不可用：队列只排不炼，不判失败、不扣额度。'
+                : 'LLM 网关未加载：队列不会把行判死。'}
             </div>
           )}
           {summary ? (
             <div className="note" data-testid="refine-summary">
               待补炼 <b>{summary.pending}</b> · 已炼成 {summary.done} · 失败 <b>{summary.failed}</b> · 跳过 {summary.skipped}
               <br />
-              今日（{summary.day}）已用 {summary.day_rows} 行
+              今日已用 {summary.day_rows} 行
               {summary.cap_enabled
-                ? <> / 限额 {summary.day_limit} 行，还剩 {summary.day_left} 行</>
-                : <>（不限额：今日不按行数截断）</>}
-              · 队列状态：{summary.enabled ? '开启' : '暂停'} · 上次更新 {hhmmss8(summary.updated_at)}（UTC+08:00）
-              <br />
-              <span className="dim">状态文件 <code>{summary.queue_path}</code>（只有 mem_id 与状态，正文不落这里）</span>
+                ? <> / 限额 {summary.day_limit} 行 · 剩余 {summary.day_left}</>
+                : <> · 不限额</>}
+              · 队列{summary.enabled ? '开启' : '暂停'} · {hhmmss8(summary.updated_at)}
               {stops.length > 0 && (
                 <div className="dim" data-testid="refine-stop-codes">
-                  阶梯停在哪：
-                  {stops.map((s) => ` ${s.label}（${s.code}）${s.count} 行`).join(' · ')}
-                  ——「已炼成」不等于「炼到 L6」：短料行炼满它该炼的层就是 <code>llm</code>。
+                  停层：{stops.map((s) => `${s.label} ${s.count}`).join(' · ')}
                 </div>
               )}
             </div>
@@ -186,7 +179,7 @@ export function RefineQueueCard() {
                   void applyCap(true, Number.isFinite(n) && n >= 1 ? n : summary?.cap_rows ?? 500);
                 }}
               />{' '}
-              限额（取消勾选＝不限额，今日不按行数截断）
+              限额（取消即不限额）
             </label>
             <input
               type="number"
@@ -211,17 +204,10 @@ export function RefineQueueCard() {
               保存限额
             </button>
           </div>
-          {!isAdmin && <div className="note" data-testid="refine-need-admin">需管理员：开关、额度（限额/不限额）、存量入队与重试失败行都是管理员动作；只读进度不限角色。</div>}
+          {!isAdmin && <div className="note" data-testid="refine-need-admin">需管理员：开关、额度、入队、重试。</div>}
           {msg && <div className="note" data-testid="refine-msg">{msg}</div>}
           {err && <div className="note" data-testid="refine-error" style={{ color: 'var(--err)' }}>{err}</div>}
-          <div className="note">
-            为什么不同步炼：本机 7B 模型单次精炼实测约 28 秒，五层就是两分钟量级——写入路径必须保持快，
-            所以 <code>coreWrite</code> 仍只落 L0 密文 + 脱敏 L1，深层交给这块后台队列（MCP 写入同理，只落 L0+L1）。
-            整轮重炼（含把正文按 L0 原文重新生成）请走安全页的「按 L0 重建 L1–L6」。
-            <br />
-            「短且没有硬事实」的话在<b>入库那一步</b>就拦（质量门 v3 <code>short_low_signal</code>），不再放进来等精炼时才发现；
-            放行的短行也按料给深度，炼不到 L5 是正常结果，不是故障。
-          </div>
+          <div className="note">只落 L0+L1；深层后台补炼。</div>
         </>
       )}
     </div>

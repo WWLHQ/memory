@@ -103,6 +103,86 @@
   .params-page .af-panel.params-wide { grid-column: span 1; }
   .params-page .af-panel.af-span3 { grid-column: span 1; }
 }
+/* ── 紧凑页头摘要 ─────────────────────────────────────── */
+.params-page .cx-meta { flex-wrap: wrap; row-gap: 3px; }
+.params-page .cx-meta .warn { color: var(--warn); }
+
+/* ── 系统页四卡 / 行式读数 ───────────────────────────── */
+.params-page .params-system { align-items: start; }
+.params-page .params-line {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  min-width: 0; margin: 8px 0;
+}
+.params-page .params-line-main { min-width: 0; flex: 1 1 260px; }
+.params-page .params-label { color: var(--muted); font-size: 11px; flex: none; }
+.params-page .params-path {
+  min-width: 0; font: 11px/1.55 var(--mono); color: var(--ink2);
+  overflow-wrap: anywhere; word-break: break-all;
+}
+.params-page .params-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.params-page .params-controls { display: inline-flex; align-items: center; gap: 4px; }
+.params-page .params-num { width: 58px; }
+.params-page .params-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+.params-page .params-muted { color: var(--muted); font-size: 11px; }
+.params-page .params-bad { color: var(--bad); font-size: 11px; }
+.params-page .params-badge {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 7px;
+  border: 1px solid var(--line); border-radius: 999px; color: var(--muted);
+  background: var(--surface); font: 10.5px/1 var(--mono); white-space: nowrap;
+}
+.params-page .params-badge.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, var(--line)); }
+.params-page .params-badge.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, var(--line)); }
+.params-page .params-kv {
+  display: grid; grid-template-columns: 72px minmax(0, 1fr) auto;
+  align-items: center; gap: 8px; min-height: 38px;
+  border-top: 1px solid var(--line2); padding: 7px 0;
+}
+.params-page .params-kv:first-child { border-top: 0; padding-top: 0; }
+.params-page .params-kv .k { color: var(--muted); font-size: 11px; }
+.params-page .params-kv .v { min-width: 0; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.params-page .params-chips { gap: 4px; }
+.params-page .params-chip {
+  display: inline-flex; height: 20px; align-items: center; padding: 0 7px;
+  border: 1px solid var(--line); border-radius: 5px; background: var(--surface2);
+  color: var(--ink2); font: 10.5px var(--mono);
+}
+.params-page .params-details {
+  margin: 7px 0; border-top: 1px solid var(--line2);
+}
+.params-page .params-details summary {
+  list-style: none; cursor: pointer; display: flex; align-items: center; gap: 7px;
+  padding: 8px 0; color: var(--muted); font-size: 11px;
+}
+.params-page .params-details summary::-webkit-details-marker { display: none; }
+.params-page .params-details summary::before {
+  content: '›'; color: var(--faint); font-size: 13px; transition: .15s;
+}
+.params-page .params-details[open] summary::before { transform: rotate(90deg); }
+.params-page .params-details summary b { color: var(--ink2); font-weight: 600; }
+.params-page .params-detail-body { padding: 0 0 7px 12px; }
+.params-page .params-mini {
+  display: grid; grid-template-columns: 52px minmax(0, 1fr) auto;
+  gap: 7px; align-items: baseline; padding: 3px 0; font-size: 10.5px;
+}
+.params-page .params-mini > span { color: var(--faint); }
+.params-page .params-mini code { font-family: var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.params-page .params-mini em { font-style: normal; color: var(--faint); }
+
+.params-page .dev-levels { margin: 7px 0 4px; }
+.params-page .dev-levels th,
+.params-page .dev-levels td { padding: 3px 7px; font-size: 10.5px; }
+
+/* 面板已给标题时隐藏卡内重复标题 */
+.params-page [data-testid="normal-config"] > b,
+.params-page [data-testid="refine-card"] > .section-title { display: none; }
+
+@media (max-width: 760px) {
+  .params-page .params-kv { grid-template-columns: 64px minmax(0, 1fr); }
+  .params-page .params-kv > :last-child { grid-column: 2; justify-self: start; }
+  .params-page .params-mini { grid-template-columns: 48px minmax(0, 1fr); }
+  .params-page .params-mini em { grid-column: 2; }
+}
+
 @media (max-width: 520px) {
   .params-page .af-g4 { grid-template-columns: 1fr; }
 }

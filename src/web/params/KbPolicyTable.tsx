@@ -9,16 +9,13 @@ export function KbPolicyTable() {
   const rows = kernelKbPolicies();
   return (
     <div className="card" data-testid="kb-table">
-      <div className="note">
-        六行直接读内核 <code>policyFor(category)</code>，与遗忘引擎同源；本表只读。
-      </div>
+      <div className="note">只读 · 内核 <code>policyFor</code>。</div>
       <div className="note dim" data-testid="kb-honesty-note">
-        归档阈值是规格值，当前层迁移按固定 3/30/90 天判定，<b>内核未使用该值</b>；
-        自动合并仅标 <code>auto_merge === true</code>，「偏好」不参与。
+        † 归档阈值未启用；合并取 <code>auto_merge</code>。
       </div>
       <table className="ltable">
         <thead>
-          <tr><th>知识库</th><th>半衰期（天）</th><th>归档阈值（天·内核未使用）</th><th>自动合并</th></tr>
+          <tr><th>知识库</th><th>半衰期</th><th>归档†</th><th>合并</th></tr>
         </thead>
         <tbody>
           {rows.map((r, i) => (

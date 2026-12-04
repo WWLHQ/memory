@@ -49,6 +49,9 @@ export async function coreLoadParams(): Promise<{
     cost_cny_per_mtok: normalizeUnitPrice(saved.cfg?.cost_cny_per_mtok),
     proxy_price_cny_per_kcall: normalizeAccountingPrice(saved.cfg?.proxy_price_cny_per_kcall),
     proxy_daily_quota: normalizeAccountingQuota(saved.cfg?.proxy_daily_quota),
+    // T6：旧快照缺 hybrid 字段时的兼容口径（与主进程 refreshHybridFlags 逐字一致：缺省开 / MMR 缺省关）
+    hybrid_enabled: saved.cfg?.hybrid_enabled !== false,
+    hybrid_mmr: saved.cfg?.hybrid_mmr === true,
   };
   setHostProxyAccounting({ price_cny_per_kcall: cfg.proxy_price_cny_per_kcall, daily_quota: cfg.proxy_daily_quota });
   return {

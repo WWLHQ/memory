@@ -144,7 +144,7 @@ describe('RecallHardCard（批次62）', () => {
     mockRole('admin');
     setHost({ state: async () => state({ c: { enabled: true, effective: false } }) });
     render(<RecallHardCard />);
-    await waitFor(() => expect(screen.getByTestId('rh-c-lag')).toHaveTextContent('配置意图与实际生效不一致'));
+    await waitFor(() => expect(screen.getByTestId('rh-c-lag')).toHaveTextContent('意图与生效不一致'));
     expect(screen.getByTestId('rh-c-st')).toHaveTextContent('未启用');
   });
 
@@ -193,7 +193,7 @@ describe('RecallHardCard（批次62）', () => {
       }),
     });
     render(<RecallHardCard />);
-    await waitFor(() => expect(screen.getByTestId('rh-a-path-mismatch')).toHaveTextContent('点「保存并生效」会重写为'));
+    await waitFor(() => expect(screen.getByTestId('rh-a-path-mismatch')).toHaveTextContent('保存后会重写为'));
     expect(screen.queryByTestId('rh-a-overwritten')).toBeNull();
   });
 
