@@ -31,13 +31,13 @@ export type LayerId = 'L6' | 'L5' | 'L4' | 'L3' | 'L2' | 'L1' | 'L0';
 // L0 #8fa3bc / L1 #22d3ee / L2 #38bdf8 / L3 #818cf8 / L4 #c084fc / L5 #f472b6 / L6 #fbbf24。
 // 人机交互：name=这层是什么（大白话），plain=它替你做了什么，desc=内部生成规则（仅 technical 提示，不进卡片正文）
 const LAYERS: { id: LayerId; name: string; plain: string; color: string; desc: string; thr: string }[] = [
-  { id: 'L6', name: '快速索引', plain: '把每条记忆压成几个关键词，找东西时先看这里，最快命中。', color: '#fbbf24', thr: DEDUP_THRESHOLDS.L6.toFixed(2), desc: '关键字 ≤30 词 + relevance' },
-  { id: 'L5', name: '一句话要点', plain: '一句话说清一条记忆到底讲了什么。', color: '#f472b6', thr: DEDUP_THRESHOLDS.L5.toFixed(2), desc: '本质洞察 ≤60 字' },
-  { id: 'L4', name: '规律总结', plain: '把几条相关记忆合起来，看出反复出现的规律。', color: '#c084fc', thr: DEDUP_THRESHOLDS.L4.toFixed(2), desc: '规律提炼 ≤120 字' },
-  { id: 'L3', name: '经验得失', plain: '从经历里提炼出哪些做法有用、哪些没用。', color: '#818cf8', thr: DEDUP_THRESHOLDS.L3.toFixed(2), desc: '总结得失 ≤200 字' },
-  { id: 'L2', name: '对话摘要', plain: '把一大段对话浓缩成几句话，省得重读原文。', color: '#38bdf8', thr: DEDUP_THRESHOLDS.L2.toFixed(2), desc: '情景摘要 ≤300 字' },
-  { id: 'L1', name: '清洗后的原文', plain: '去掉敏感信息后的记忆原文——真正喂给回答的就是这一层。', color: '#22d3ee', thr: DEDUP_THRESHOLDS.L1.toFixed(2), desc: '唯一可进 prompt 的原始形态' },
-  { id: 'L0', name: '原始对话', plain: '最初写进来的完整记录，加密保存，平时不参与检索。', color: '#8fa3bc', thr: '不适用', desc: 'AES-256 加密，仅授权+密码' },
+  { id: 'L6', name: '快速索引', plain: '关键词索引，最快命中。', color: '#fbbf24', thr: DEDUP_THRESHOLDS.L6.toFixed(2), desc: '关键字 ≤30 词 + relevance' },
+  { id: 'L5', name: '一句话要点', plain: '一句话概括一条记忆。', color: '#f472b6', thr: DEDUP_THRESHOLDS.L5.toFixed(2), desc: '本质洞察 ≤60 字' },
+  { id: 'L4', name: '规律总结', plain: '多条记忆的共同规律。', color: '#c084fc', thr: DEDUP_THRESHOLDS.L4.toFixed(2), desc: '规律提炼 ≤120 字' },
+  { id: 'L3', name: '经验得失', plain: '提炼有用与无用的做法。', color: '#818cf8', thr: DEDUP_THRESHOLDS.L3.toFixed(2), desc: '总结得失 ≤200 字' },
+  { id: 'L2', name: '对话摘要', plain: '对话浓缩为几句话。', color: '#38bdf8', thr: DEDUP_THRESHOLDS.L2.toFixed(2), desc: '情景摘要 ≤300 字' },
+  { id: 'L1', name: '清洗后的原文', plain: '脱敏原文，唯一进 prompt。', color: '#22d3ee', thr: DEDUP_THRESHOLDS.L1.toFixed(2), desc: '唯一可进 prompt 的原始形态' },
+  { id: 'L0', name: '原始对话', plain: '加密完整记录，不参与检索。', color: '#8fa3bc', thr: '不适用', desc: 'AES-256 加密，仅授权+密码' },
 ];
 
 /** layerContent[layer][memId] = content string | null（null 表示该层暂无内容） */
@@ -57,7 +57,7 @@ export function MemoryLayeredPage({ load = coreListMemories }: { load?: () => Pr
   const { role } = useSessionContext();
   const [l0Pwd, setL0Pwd] = useState('');
   const [l0GrantId, setL0GrantId] = useState('');
-  const [l0Msg, setL0Msg] = useState<string>('状态：已锁定（L0 不参与检索，仅授权查阅）');
+  const [l0Msg, setL0Msg] = useState<string>('状态：已锁定 · L0 不参与检索');
   // 批次27 P2-7：默认申请项目从账本真实派生；空账本回落默认占位项目
   const [reqProjects, setReqProjects] = useState(DEFAULT_PROJECT_ID);
   useEffect(() => {
@@ -188,7 +188,7 @@ export function MemoryLayeredPage({ load = coreListMemories }: { load?: () => Pr
     }
     setLayerContent((prev) => ({ ...prev, L0: map }));
     setL0Pwd('');
-    setL0Msg(`状态：已解锁（连续会话 · 每次查阅记 l0_view 审计） · 剩余 ${formatRemaining(u.session.idle_timeout_ms)}`);
+    setL0Msg(`状态：已解锁 · 剩余 ${formatRemaining(u.session.idle_timeout_ms)}`);
     toast.show('L0 已解锁：空闲 5 分钟自动锁定');
   }
 
@@ -219,9 +219,9 @@ export function MemoryLayeredPage({ load = coreListMemories }: { load?: () => Pr
       setLayerContent((prev) => ({ ...prev, L0: map }));
       const noOwner = r.no_owner ?? 0;
       const noOwnerNote = noOwner > 0
-        ? `；另有 ${noOwner} 条存量无归属（可在安全页「存量 L0 归属回填」卡回填后直读）`
+        ? `；另有 ${noOwner} 条无归属，去安全页回填。`
         : '';
-      setL0Msg(`状态：本人直读完成 · 归属本人 ${r.mine} 条，已解出 ${r.decrypted} 条${noOwnerNote}（他人条目仍需授权 §4.4.2）`);
+      setL0Msg(`状态：本人直读 · 归属 ${r.mine} 条，已解 ${r.decrypted} 条${noOwnerNote}；他人仍需授权。`);
       toast.show(`已直读本人 L0 原文 ${r.decrypted} 条${noOwner > 0 && r.decrypted === 0 ? `（存量 ${noOwner} 条无归属，先去安全页回填）` : ''}`);
     } catch (e) {
       setL0Msg(`状态：本人直读失败 · ${String((e as Error)?.message ?? e)}`);
@@ -390,7 +390,7 @@ export function MemoryLayeredPage({ load = coreListMemories }: { load?: () => Pr
             {selfBusy ? '直读中…' : '本人直读（免审批）'}
           </button>
           <span className="note" style={{ fontSize: 11, color: 'var(--muted)' }}>
-            先在安全页解锁写密钥，即可直读<b>本人</b>的 L0 原文；查阅他人的仍须申请授权
+            安全页解锁写密钥后可直读<b>本人</b> L0；他人仍需授权。
           </span>
         </div>
       )}
@@ -502,8 +502,7 @@ export function MemoryLayeredPage({ load = coreListMemories }: { load?: () => Pr
                   <span>最近更新 <b>{fmtWhen(layerLastWrite(L.id))}</b></span>
                 </div>
                 <p className="af-note">
-                  {canEdit ? '这一层可以直接改。' : '这一层由系统自动生成，这里只能查看。'}
-                  数字来自真实账本，读不到会明确告诉你，不会当空层。
+                  {canEdit ? '可直接编辑 · 数字来自账本' : '系统生成 · 只读'}
                 </p>
                 <div className="layer-actions">
                   <button type="button" className="btn" data-testid={`layered-jump-${L.id}`} onClick={() => jumpTo(L.id)}>
@@ -535,9 +534,7 @@ export function MemoryLayeredPage({ load = coreListMemories }: { load?: () => Pr
               })}
             </div>
             <p className="af-note">
-              流动规则：L1 由写入 / 采集产生，是唯一可进 prompt 的原始形态；L2–L6 由精炼链路从下层向上生成。
-              层本身不按时间衰减——降温、归档、弃用由生命周期页管理。
-              数据侧写：未标层 {missingLayer} 条 · 锁定 {lockedMemories} 条。
+              L1 写入生成 · L2–L6 精炼上升；衰减/归档见生命周期页。
             </p>
             <div className="layer-actions">
               <a className="btn" href="/lifecycle.html" data-testid="layered-goto-lifecycle">去生命周期页处理衰减/归档</a>
