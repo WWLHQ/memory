@@ -9,11 +9,11 @@ import { JsVectorBackend } from '../vector.ts';
 import { BgeM3Int8Provider } from '../hybridProvider.ts';
 import { DEFAULT_HYBRID_RANK_CONFIG, sparseDot } from '../hybridRank.ts';
 import { MemAgentError } from '../errors.ts';
-import type { EmbeddingProvider, HybridEmbedding } from '../types.ts';
+import type { EmbeddingProvider, HybridEmbedding, HybridRecallOptions } from '../types.ts';
 
 const ACCOUNT = { user_id: 'u1', team_id: 't1', enterprise_id: 'e1' };
 
-function makeAgent(hybrid?: { enabled: boolean; provider: EmbeddingProvider }) {
+function makeAgent(hybrid?: HybridRecallOptions) {
   const storage = new InMemoryStorage();
   const vector = new JsVectorBackend();
   const ma = createMemAgent({
@@ -23,14 +23,20 @@ function makeAgent(hybrid?: { enabled: boolean; provider: EmbeddingProvider }) {
   return { ma, storage };
 }
 
-/** 双路 provider：query 与命中词的 dense/sparse 完全可控；无需模型/tokenizer */
-function fakeHybrid(): EmbeddingProvider {
+/** 双路 provider：query 与命中词的 dense/sparse 完全可控；无需模型/tokenizer。
+ *  记录 calls 次数与 lastTexts（最近一次 embedHybrid 的输入文本），供粗排断言用。 */
+function fakeHybrid(): EmbeddingProvider & { calls: number; lastTexts: string[] } {
   let calls = 0;
-  const provider: EmbeddingProvider = {
+  const lastTexts: string[] = [];
+  return {
     id: 'fake-hybrid', dim: 3, local: true,
+    get calls() { return calls; },
+    lastTexts,
     async embed(texts) { return texts.map(() => [1, 0, 0]); },
     async embedHybrid(texts): Promise<HybridEmbedding[]> {
       calls++;
+      lastTexts.length = 0;
+      lastTexts.push(...texts);
       return texts.map((t) => {
         const alpha = t.includes('alpha');
         return {
@@ -42,8 +48,6 @@ function fakeHybrid(): EmbeddingProvider {
       });
     },
   };
-  Object.defineProperty(provider, 'calls', { get: () => calls });
-  return provider;
 }
 
 describe('阶段C · hybrid 召回分支', () => {
@@ -107,6 +111,61 @@ describe('阶段C · hybrid 召回分支', () => {
     const { ma } = makeAgent({ enabled: true, provider: bad });
     await ma._seedMemory({ content: 'alpha', category: 'fact', project_id: 'P1', decay_class: 'hot' });
     await expect(ma.recall({ query: 'alpha', project_id: 'P1' })).rejects.toThrow(MemAgentError);
+  });
+
+  it('粗排 top-K（2026-12-04 内存事故修复）：候选超限时只送 top-K 进模型，审计落 coarse_rank', async () => {
+    const provider = fakeHybrid();
+    const { ma, storage } = makeAgent({ enabled: true, provider, coarseTopK: 4 });
+    // 种 8 条候选（> topK=4），query 只与 alpha 类相关
+    for (let i = 0; i < 4; i++) {
+      await ma._seedMemory({ content: `alpha doc ${i} config`, category: 'fact', project_id: 'P1', decay_class: 'hot' });
+    }
+    for (let i = 0; i < 4; i++) {
+      await ma._seedMemory({ content: `unrelated filler ${i} zzz`, category: 'fact', project_id: 'P1', decay_class: 'hot' });
+    }
+    const r = await ma.recall({ query: 'alpha config', project_id: 'P1' });
+    expect(r.hits.length).toBeGreaterThan(0);
+    // 进模型的输入 = query + 4 条粗排胜者，绝不出现 9 条（全库）
+    expect(provider.lastTexts.length).toBe(5);
+    const audits = await storage.queryAudit({ action: 'recall' });
+    expect(audits[0]!.detail.hybrid.coarse_rank).toEqual({ total: 8, embedded: 4, skipped: 4 });
+    // 粗排胜者必须是 alpha 类（保底相关度靠 query 覆盖率选中），filler 一条都不进模型
+    for (const t of provider.lastTexts.slice(1)) expect(t).toContain('alpha');
+  });
+
+  it('粗排保底：未进模型的候选沿用轻量相关度，与未启用 hybrid 同口径（不为 0）', async () => {
+    const provider = fakeHybrid();
+    const { ma, storage } = makeAgent({ enabled: true, provider, coarseTopK: 1 });
+    const a = await ma._seedMemory({ content: 'alpha config key', category: 'fact', project_id: 'P1', decay_class: 'hot' });
+    const b = await ma._seedMemory({ content: 'beta config key', category: 'fact', project_id: 'P1', decay_class: 'hot' });
+    await ma.recall({ query: 'alpha config', project_id: 'P1' });
+    // 只有一条候选进了模型（+query）；其余两条是粗排跳过者
+    const embeddedContents = new Set(provider.lastTexts.slice(1));
+    const all = [a, b];
+    const skipped = all.filter((m) => !embeddedContents.has(m.content));
+    expect(skipped.length).toBe(1);
+    // 对照组：同内容重新种子（mem_id 会重新生成），按「同内容对应行」比较 relevance
+    const { ma: ma2, storage: storage2 } = makeAgent();
+    const twin = new Map<string, string>(); // hybrid 跑 mem_id → 对照跑 mem_id
+    for (const m of all) {
+      const t = await ma2._seedMemory({ content: m.content, category: 'fact', project_id: 'P1', decay_class: 'hot' });
+      twin.set(m.mem_id, t.mem_id);
+    }
+    await ma2.recall({ query: 'alpha config', project_id: 'P1' });
+    // mems_detail 只落审计不进返回值：两边都从 recall 审计行取
+    const relOf = async (st: InMemoryStorage, id: string): Promise<number> => {
+      const audits = await st.queryAudit({ action: 'recall' });
+      const rows = audits[0]!.detail.mems_detail as Array<[string, number, number, number, number, number]> | undefined;
+      if (!rows) throw new Error(`mems_detail 缺失: count=${audits.length} keys=${Object.keys(audits[0]!.detail).join(',')}`);
+      const row = rows.find((r) => r[0] === id);
+      if (!row) throw new Error(`mems_detail 无该行: id=${id} rows=${JSON.stringify(rows)}`);
+      return row[1]!;
+    };
+    for (const m of skipped) {
+      const relH = await relOf(storage, m.mem_id);
+      expect(relH).toBeCloseTo(await relOf(storage2, twin.get(m.mem_id)!), 6);
+      expect(relH).toBeGreaterThan(0); // 沿用轻量口径，绝不归 0
+    }
   });
 });
 

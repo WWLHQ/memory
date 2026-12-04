@@ -22,7 +22,7 @@ import { cosine, embedSync, tokenize, DEFAULT_VECTOR_DIM } from './vector.ts';
 import { docTokenSet } from './docTokenSet.ts';
 // 阶段C（2026-12-03）：混合召回唯一接线点。未注入 / enabled=false 时本分支一行不执行，
 // 全部既有打分、分层、熔断、影子探测、三系统审计逐字不变。
-import { DEFAULT_HYBRID_RANK_CONFIG, hybridRelevance, sparseDot } from './hybridRank.ts';
+import { DEFAULT_HYBRID_RANK_CONFIG, DEFAULT_HYBRID_COARSE_TOP_K, hybridRelevance, sparseDot } from './hybridRank.ts';
 import { matchedTerms } from './hitHighlight.ts';
 import { buildSupersedeHit, mergeSupersededHits, probeSupersededTargets } from './recallSupersede.ts';
 import { isConcreteMode, modeSpec, modeWeights, normalizeScene, resolveMode, type LayerKey, type ModeDispatchConfig } from './recallModes.ts';
@@ -283,28 +283,47 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
     // relevance 继续走原 fuseRelevance，后续 scoreMemory / 时间窗 / 影子探测 / 熔断逐字不变。
     let hybridRel: Map<string, number> | null = null;
     let hybridDiag: ReturnType<typeof hybridRelevance>['diag'] | undefined;
+    let coarseBaseRel: Map<string, number> | null = null;
     const hybridOpt = opts.hybrid;
     if (hybridOpt?.enabled && typeof hybridOpt.provider.embedHybrid === 'function') {
+      // 粗排保底相关度（2026-12-04 内存事故修复）：与未启用 hybrid 的轻量口径完全一致
+      // （hash cosine × 覆盖率融合）。未进模型的候选沿用该值，绝不归 0（旧实现归 0 属伪造冷相关度）。
+      const baseRel = new Map<string, number>();
+      for (const m of candidates) {
+        const cos0 = m.embedding ? cosine(qvec, m.embedding) : 0;
+        baseRel.set(m.mem_id, qTokens
+          ? fuseRelevance(cos0, tokenCoverageWeighted(qTokens, docTokenSet(m.mem_id, m.content)), RELEVANCE_FUSION_LAMBDA)
+          : cos0);
+      }
       const cfg = hybridOpt.cfg ?? DEFAULT_HYBRID_RANK_CONFIG;
-      const inputs = [req.query, ...candidates.map((m) => m.content)];
+      // 粗排 top-K：只把保底相关度最高的 K 条送 ONNX。背景（2026-12-04 内存事故）：
+      // 全库 ~8394 条一次性进模型（512 token 批）→ ORT 原生内存 +1.8GB 且不归还 → 桌面端 2.4GB 卡死。
+      const topK = Math.max(1, hybridOpt.coarseTopK ?? DEFAULT_HYBRID_COARSE_TOP_K);
+      const coarse = candidates.length > topK
+        ? [...candidates]
+          .sort((a, b) => (baseRel.get(b.mem_id) ?? 0) - (baseRel.get(a.mem_id) ?? 0) || a.mem_id.localeCompare(b.mem_id))
+          .slice(0, topK)
+        : candidates;
+      coarseBaseRel = baseRel;
+      const inputs = [req.query, ...coarse.map((m) => m.content)];
       const vectors = await hybridOpt.provider.embedHybrid(inputs);
       if (vectors.length !== inputs.length) {
         throw new MemAgentError('E_VECTOR', `hybrid 双路输出条数 ${vectors.length} ≠ 输入 ${inputs.length}`);
       }
       const [qHybrid, ...docHybrids] = vectors;
       // dense 路：dense cosine；sparse 路：词法稀疏内积。两路各自降序，数组顺序即 RRF 名次。
-      const dense = candidates
+      const dense = coarse
         .map((m, i) => ({ mem_id: m.mem_id, score: cosine(qHybrid!.dense, docHybrids[i]!.dense) }))
         .filter((s) => s.score > 0)
         .sort((a, b) => b.score - a.score || a.mem_id.localeCompare(b.mem_id));
-      const sparse = candidates
+      const sparse = coarse
         .map((m, i) => ({ mem_id: m.mem_id, score: sparseDot(qHybrid!.sparse, docHybrids[i]!.sparse) }))
         .filter((s) => s.score > 0)
         .sort((a, b) => b.score - a.score || a.mem_id.localeCompare(b.mem_id));
       // 阶段D：MMR 实验层——默认关；仅 scene='critical' 且显式 enabled=true 才运行。
       // sim 可注入（离线 A/B 可控）；缺省用本轮 dense 向量 cosine，零额外模型调用。
       // 不注入 mmr 时 hybridRelevance 的 diag.mmr_applied 如实为 false。
-      const denseByMem = new Map(candidates.map((m, i) => [m.mem_id, docHybrids[i]!.dense]));
+      const denseByMem = new Map(coarse.map((m, i) => [m.mem_id, docHybrids[i]!.dense]));
       const denseSim = (a: string, b: string): number => cosine(denseByMem.get(a) ?? [], denseByMem.get(b) ?? []);
       const mmrActive = scene === 'critical' && hybridOpt.mmr?.enabled === true;
       const out = hybridRelevance({
@@ -312,7 +331,10 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
         ...(mmrActive ? { mmr: { enabled: true, sim: hybridOpt.mmr!.sim ?? denseSim } } : {}),
       });
       hybridRel = out.rel;
-      hybridDiag = out.diag;
+      // 粗排诊断如实落审计：候选总数、实际进模型条数、粗排跳过条数
+      hybridDiag = candidates.length > coarse.length
+        ? { ...out.diag, coarse_rank: { total: candidates.length, embedded: coarse.length, skipped: candidates.length - coarse.length } }
+        : out.diag;
       mark('hybrid');
     }
 
@@ -320,9 +342,9 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
       .map((m) => {
         const cos = m.embedding ? cosine(qvec, m.embedding) : 0;
         // REQ-013 / C3：覆盖率用加权版（标识符权重 3、普通词 1）；无标识符时与 tokenCoverage 逐字一致。
-        // 阶段C：hybrid 启用时只替换 relevance 入参；未入融合榜的记忆给 0（不伪造相关度）。
+        // 阶段C：hybrid 启用时只替换 relevance 入参；未入融合榜的候选沿用粗排保底相关度（不归 0）。
         const relevance = hybridRel
-          ? (hybridRel.get(m.mem_id) ?? 0)
+          ? (hybridRel.get(m.mem_id) ?? coarseBaseRel?.get(m.mem_id) ?? 0)
           : (qTokens
             ? fuseRelevance(cos, tokenCoverageWeighted(qTokens, docTokenSet(m.mem_id, m.content)), RELEVANCE_FUSION_LAMBDA)
             : cos);

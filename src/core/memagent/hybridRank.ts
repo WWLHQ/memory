@@ -13,6 +13,14 @@ export const DEFAULT_HYBRID_RANK_CONFIG: HybridRankConfig = {
   top_k: 14,
 };
 
+/**
+ * 粗排 top-K（2026-12-04 内存事故修复）：候选超过该数时先按保底相关度粗排，
+ * 只把 top-K 送 dense 编码。背景：全库 ~8394 条一次性进 ONNX（512 token 批）会让
+ * ORT 原生内存 +1.8GB 且永不归还（实测 RSS 725MB → 2678MB，模型权重 + arena 不释放），
+ * 桌面端直接 2.4GB 卡死。64 条 × 512 token 是单次召回的合理上界。
+ */
+export const DEFAULT_HYBRID_COARSE_TOP_K = 64;
+
 /** 消除浮点加法顺序差异，保证同分确定性排序（测试/审计可复现） */
 function round(v: number): number {
   return Math.round(v * 1e12) / 1e12;

@@ -1002,6 +1002,12 @@ export interface HybridRecallOptions {
   /** 每路候选/RRF k/MMR λ；缺省取 hybridRank.DEFAULT_HYBRID_RANK_CONFIG */
   cfg?: HybridRankConfig;
   /**
+   * 粗排 top-K（2026-12-04 内存事故修复，缺省 hybridRank.DEFAULT_HYBRID_COARSE_TOP_K=64）：
+   * 候选超过该数时先按保底相关度（hash cosine × 覆盖率融合）粗排，只把 top-K 送 dense 编码；
+   * 未进模型的候选沿用同一保底相关度，绝不归 0。
+   */
+  coarseTopK?: number;
+  /**
    * 阶段D 实验层：默认关；仅 scene='critical' 且显式 enabled=true 才做 MMR。
    * sim 可注入（测试可控）；缺省由 agent 用本轮 dense 向量算 cosine，零额外模型调用。
    */
