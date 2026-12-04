@@ -244,6 +244,7 @@ export function ModelsPage() {
 const engine = sources[0];
   const primaryModel = engine?.model ?? '未配置';
   const gatewayText = gatewayState === 'configured' ? '可用' : gatewayState === 'degraded' ? '已降级' : '未配置';
+  const billingKnown = !billingError && (billingAt !== null || billingViews.length > 0);
 
   return (
     <div className="cn-page" data-testid="models-page">
@@ -259,9 +260,9 @@ const engine = sources[0];
               <span className="sep" />
               向量 <b>{vector.dims}</b> 维 · <b>{vectorCount}</b> 条
               <span className="sep" />
-              余额视图 <b>{billingError ? '未取数' : `${billingViews.length} 个引擎`}</b>
+              余额视图 <b>{billingError ? '未取数' : billingKnown ? `${billingViews.length} 个引擎` : '未查询'}</b>
             </div>
-            <div className="lead">引擎、向量与费用一处配置；拨测与余额标明来源。</div>
+            <div className="lead">引擎、向量、费用一处配置；来源可追溯。</div>
           </div>
           <div className="ph-actions">
             <button className="btn" type="button" data-testid="models-reload" onClick={() => void reloadAll()}>重新读取</button>
@@ -280,16 +281,16 @@ const engine = sources[0];
           <div className="kpi">
             <div className="k">主引擎</div>
             <div className="v" style={{ fontSize: 18 }}>{primaryModel}</div>
-            <div className="d">{engine ? `${engine.agent} · ${engine.tier}` : '浏览器静态环境无宿主网关'}</div>
+            <div className="d">{engine ? `${engine.agent} · ${engine.tier} · 首个可用源` : '浏览器静态环境无宿主网关'}</div>
           </div>
           <div className="kpi">
             <div className="k">向量</div>
             <div className="v">{vector.dims}<em>维</em></div>
-            <div className="d">{vector.label} · 已建 {vectorCount} 条</div>
+            <div className="d">{vector.label} · 声明 {vector.dims} 维 · 已建 {vectorCount} 条</div>
           </div>
           <div className="kpi">
             <div className="k">余额视图</div>
-            <div className={`v${billingError ? ' bad' : ''}`}>{billingError ? '未取数' : billingViews.length}{!billingError && <em>个</em>}</div>
+            <div className={`v${billingError ? ' bad' : ''}`}>{billingError ? '未取数' : billingKnown ? billingViews.length : '未查询'}{billingKnown && <em>个</em>}</div>
             <div className="d">{billingError ? `查询失败：${billingError}` : billingAt ? `最近查询 ${new Date(billingAt).toLocaleTimeString('zh-CN', { hour12: false })}` : '尚未查询'}</div>
           </div>
         </div>
@@ -337,7 +338,7 @@ const engine = sources[0];
                     <dt>当前主路由</dt><dd data-testid="engine-gateway-state">{engine ? `${engine.agent} / ${engine.model}` : '未配置引擎'}</dd>
                     <dt>可用引擎</dt><dd><b data-testid="engine-count">{sources.length}</b> 个</dd>
                     <dt>成本上限</dt><dd>{costCap === null ? '未设置' : `¥${costCap}`}</dd>
-                    <dt>价格上限</dt><dd>{priceCap === null ? '未设置' : `¥${priceCap} / 百万词元`}</dd>
+                    <dt>价格上限</dt><dd>{priceCap === null ? '未设置' : `¥${priceCap} / 千次`}</dd>
                   </dl>
                   <div className="row" style={{ marginTop: 8 }}>
                     <button className="btn sm" type="button" data-testid="models-dry-run" onClick={() => void handleSimulate()}>模拟一次路由</button>
@@ -354,7 +355,8 @@ const engine = sources[0];
                     <div className="mini-stat"><span>网络用途</span><b>{USAGE_KEYS.filter((u) => usages[u].net).length}</b></div>
                   </div>
                   <div className="config-row"><span>保存位置</span><span className="right"><b>本地配置</b></span></div>
-                  <div className="config-row"><span>API Key</span><span className="right"><span className="badge">仅内存 · 不落盘</span></span></div>
+                  <div className="config-row"><span>四用途 Key</span><span className="right"><span className="badge">仅内存</span></span></div>
+                  <div className="config-row"><span>引擎 Key</span><span className="right"><span className="badge">llm-keys.json（0600）</span></span></div>
                   <div className="row" style={{ marginTop: 8 }}>
                     <button className="btn sm" type="button" data-testid="models-test-conn" onClick={() => void reloadAll()}>测试连接</button>
                     <a className="btn sm" data-testid="models-jump-audit" href="../audit.html">查看路由审计</a>
@@ -423,9 +425,9 @@ const engine = sources[0];
                 <div className="card-hd"><h2>计费口径</h2></div>
                 <div className="card-bd">
                   <dl className="kv">
-                    <dt>余额</dt><dd>仅厂商端点成功时实时；失败降级手工并写明原因</dd>
-                    <dt>配额 / 单价</dt><dd>厂商不提供，恒为手工值</dd>
-                    <dt>成本</dt><dd>本地用量 × 手工单价，仅推算</dd>
+                    <dt>余额</dt><dd>成功时实时；失败转手工</dd>
+                    <dt>配额 / 单价</dt><dd>厂商不提供，手工值</dd>
+                    <dt>成本</dt><dd>本地用量 × 手工单价（推算）</dd>
                   </dl>
                 </div>
               </section>
@@ -440,6 +442,12 @@ const engine = sources[0];
                       {billingLoading ? '查询中…' : '刷新余额'}
                     </button>
                   </div>
+                </div>
+              </section>
+              <section className="card" data-testid="models-budget">
+                <div className="card-hd"><h2>预算</h2><span className="badge warn">未接入</span></div>
+                <div className="card-bd">
+                  <div className="note">未接预算账本；当前只有价格上限与单次上限。目标预算与已用不可用。</div>
                 </div>
               </section>
             </aside>
@@ -469,7 +477,7 @@ const engine = sources[0];
                 <div className="card-bd">
                   <dl className="kv">
                     <dt>模式</dt><dd>{selectMode === 'auto' ? '自动择优' : '手动指定'}</dd>
-                    <dt>价格上限</dt><dd>{priceCap === null ? '未设置' : `¥${priceCap} / 百万词元`}</dd>
+                    <dt>价格上限</dt><dd>{priceCap === null ? '未设置' : `¥${priceCap} / 千次`}</dd>
                     <dt>单次上限</dt><dd>{costCap === null ? '未设置' : `¥${costCap}`}</dd>
                     <dt>回退</dt><dd>本地 · 恒开</dd>
                   </dl>

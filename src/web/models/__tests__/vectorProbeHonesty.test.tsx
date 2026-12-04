@@ -57,7 +57,8 @@ describe('向量探测结论层诚实化（阶段4-F / B5 变异杀手）', () =
     renderCard();
     expect(screen.getByTestId('vector-ping')).toHaveTextContent('探测本地后端');
     expect(screen.queryByText(/连通测试/)).toBeNull();
-    expect(screen.getByTestId('vector-card')).toHaveTextContent('不代表所选模型权重已加载或云端通道已连通');
+    expect(screen.getByTestId('vector-card')).toHaveTextContent('当前用内置 hash 后端');
+    expect(screen.getByTestId('vector-card')).toHaveTextContent('探测只验 hash 后端');
   });
 
   it('上游 ok=true 且自称模型连通时，UI 结论前缀仍否定「所选模型连通」', async () => {
