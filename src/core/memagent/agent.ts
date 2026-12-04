@@ -282,7 +282,9 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
     // 阶段C 唯一 hybrid 分支：未注入 / enabled=false / provider 无 embedHybrid → 整段跳过，
     // relevance 继续走原 fuseRelevance，后续 scoreMemory / 时间窗 / 影子探测 / 熔断逐字不变。
     let hybridRel: Map<string, number> | null = null;
-    let hybridDiag: ReturnType<typeof hybridRelevance>['diag'] | undefined;
+    let hybridDiag: (ReturnType<typeof hybridRelevance>['diag'] & {
+      coarse_rank?: { total: number; embedded: number; skipped: number };
+    }) | undefined;
     let coarseBaseRel: Map<string, number> | null = null;
     const hybridOpt = opts.hybrid;
     if (hybridOpt?.enabled && typeof hybridOpt.provider.embedHybrid === 'function') {

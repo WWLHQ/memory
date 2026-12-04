@@ -97,7 +97,7 @@ export class BgeM3Int8Provider implements EmbeddingProvider {
    * 输出顺序与输入 texts 逐位对齐。
    */
   async embedHybrid(texts: string[]): Promise<HybridEmbedding[]> {
-    const out = new Array<HybridEmbedding | undefined>(texts.length);
+    const out: (HybridEmbedding | undefined)[] = Array.from({ length: texts.length });
     const miss: number[] = [];
     for (let i = 0; i < texts.length; i++) {
       const cached = this.cache.get(texts[i]!);

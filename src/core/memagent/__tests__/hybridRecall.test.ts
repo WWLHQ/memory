@@ -128,7 +128,10 @@ describe('阶段C · hybrid 召回分支', () => {
     // 进模型的输入 = query + 4 条粗排胜者，绝不出现 9 条（全库）
     expect(provider.lastTexts.length).toBe(5);
     const audits = await storage.queryAudit({ action: 'recall' });
-    expect(audits[0]!.detail.hybrid.coarse_rank).toEqual({ total: 8, embedded: 4, skipped: 4 });
+    const detail = audits[0]!.detail as {
+      hybrid?: { coarse_rank?: { total: number; embedded: number; skipped: number } };
+    } | null;
+    expect(detail?.hybrid?.coarse_rank).toEqual({ total: 8, embedded: 4, skipped: 4 });
     // 粗排胜者必须是 alpha 类（保底相关度靠 query 覆盖率选中），filler 一条都不进模型
     for (const t of provider.lastTexts.slice(1)) expect(t).toContain('alpha');
   });
