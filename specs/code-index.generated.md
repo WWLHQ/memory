@@ -3,7 +3,7 @@
 > 由 `npm run code:index` 生成，请勿手改；改代码/文档后重跑即可。
 > 用法：先在本表定位文件与导出符号，再只读该文件的局部区间（省 token、少误改）。
 
-共 495 个源码文件、193 个文档。
+共 496 个源码文件、193 个文档。
 
 ## e2e
 
@@ -41,7 +41,7 @@
 
 | 文件 | 行数 | 摘要 | 导出 |
 |---|---|---|---|
-| [src/core/memagent/agent.ts](src/core/memagent/agent.ts) | 1113 | createMemAgent（§1 入口）：内核装配 + 9 核心API + 全动作审计（§3.2） | isEvidenceThin(fn), createMemAgent(fn), EVIDENCE_THIN_RELEVANCE(const) |
+| [src/core/memagent/agent.ts](src/core/memagent/agent.ts) | 1115 | createMemAgent（§1 入口）：内核装配 + 9 核心API + 全动作审计（§3.2） | isEvidenceThin(fn), createMemAgent(fn), EVIDENCE_THIN_RELEVANCE(const) |
 | [src/core/memagent/agentUsage.ts](src/core/memagent/agentUsage.ts) | 172 | 批次61 GAP-3：Agent 侧 × 桌面侧双向可观测。 | summarizeAgentUsage(fn), readAgentUsage(fn), CLIENT_UNKNOWN(const), AGENT_USAGE_NOTE(const), GC_CONCURRENCY_NOTE(const), AgentUsageRow(type), AgentUsageSummary(type), AgentUsageRead(type) |
 | [src/core/memagent/auditLog.ts](src/core/memagent/auditLog.ts) | 414 | 内核审计账本（批次41-A）：从 memories.db.json 里搬出来，独立成追加式 JSONL。 | AUDIT_FILE_NAME(const), AUDIT_ACTIVE_MAX_BYTES(const), AuditLogCorruptError(class), AuditLogLockedError(class), FileAuditLog(class), AuditFilter(type), AuditLogStats(type), FileAuditLogOptions(type) |
 | [src/core/memagent/collectDaemon.ts](src/core/memagent/collectDaemon.ts) | 188 | 批次44-A：独立采集守护（headless）——daemon 只做「扫描 + 指纹去重 + 暂存分片」，**永不碰账本**。 | runDaemonRound(fn), drainCollectPending(fn), DAEMON_DIR_NAME(const), PENDING_DIR_NAME(const), DaemonState(type), DaemonRoundReport(type), DrainReport(type) |
@@ -170,9 +170,9 @@
 | [src/electron/lifecycleIpc.ts](src/electron/lifecycleIpc.ts) | 47 | 生命周期执行器 · 页面入口的受信编排（2026-11-30） | createLifecycleIpcHandler(fn), LifecycleIpcDeps(type) |
 | [src/electron/llmBilling.ts](src/electron/llmBilling.ts) | 407 | 批次48 A31-b：厂商余额查询适配器（主进程唯一真源）。 | billingGetJson(fn), loadBillingCredentials(fn), saveBillingCredential(fn), BILLING_CREDS_FILE(const), BILLING_TTL_MS(const), NO_ENDPOINT_VENDORS(const), LOCAL_BILLING_VENDORS(const), deepseekBilling(const), kimiBilling(const), siliconflowBilling(const), openrouterBilling(const), BILLING_ADAPTERS(const), LlmBillingService(class), BillingBalance(type), BillingFetchOutcome(type), BillingAdapter(type), BillingServiceDeps(type), EngineBillingView(type) |
 | [src/electron/llmGateway.ts](src/electron/llmGateway.ts) | 686 | 批次32：LLM 精炼网关（主进程唯一真源）——通用 OpenAI 兼容**多引擎**，路由口径「哪个能用、哪个快用哪个」。 | normalizeBaseUrl(fn), defaultLlmConfig(fn), loadLlmConfig(fn), saveLlmConfig(fn), loadLlmKeys(fn), saveLlmKey(fn), keyExists(fn), buildLayerPrompt(fn), chatEndpoint(fn), applyProxyAccounting(fn), testEngine(fn), applyProbeResult(fn), loadLlmGateway(fn), llmEngineViews(fn), mergeLlmConfig(fn), LLM_CONFIG_FILE(const), LLM_KEYS_FILE(const), LEGACY_DEEPSEEK_KEY_FILE(const), LLM_PRESETS(const), LlmGatewayProvider(class), LlmEngineConfig(type), LlmGatewayConfig(type), LlmPreset(type), EngineTestResult(type), LlmGatewayView(type), LlmEnginePatch(type), LlmAddEngine(type), LlmConfigPatch(type), LlmEngineView(type) |
-| [src/electron/main.ts](src/electron/main.ts) | 5988 | Electron 主进程入口： | — |
+| [src/electron/main.ts](src/electron/main.ts) | 5992 | Electron 主进程入口： | — |
 | [src/electron/mcpBridgeScript.ts](src/electron/mcpBridgeScript.ts) | 139 | stdio 桥接脚本（2026-11-18，用户要求「客户端配置改成 stdio launcher 现读令牌，轮换零维护」）。 | ensureMcpBridgeScript(fn), MCP_BRIDGE_SCRIPT(const) |
-| [src/electron/mcpClients.ts](src/electron/mcpClients.ts) | 551 | MCP 客户端配置读写 · node 层（批次15，仅 Electron 主进程使用）。 | expandHome(fn), applyRecallEvidence(fn), scanMcpClients(fn), snippetForClient(fn), inheritedHostOf(fn), readStoredToken(fn), wireMcpClient(fn), enableMcpClient(fn), McpClientStatus(type), McpClientsScan(type), McpWireResult(type), McpRecallEvidence(type) |
+| [src/electron/mcpClients.ts](src/electron/mcpClients.ts) | 623 | MCP 客户端配置读写 · node 层（批次15，仅 Electron 主进程使用）。 | expandHome(fn), applyRecallEvidence(fn), scanMcpClients(fn), snippetForClient(fn), inheritedHostOf(fn), readStoredToken(fn), ensureDshRecallCard(fn), wireMcpClient(fn), enableMcpClient(fn), McpClientStatus(type), McpClientsScan(type), McpWireResult(type), McpRecallEvidence(type) |
 | [src/electron/mcpProbe.ts](src/electron/mcpProbe.ts) | 188 | MCP 端点实测探活（2026-11-18，用户要求「实测连通」列 + 循环检测）。 | parseToolsCount(fn), probeMcpEndpoint(fn), attachLiveProbe(fn), McpLiveProbe(type), ProbeOptions(type), LiveProbeFields(type), LiveProbeTarget(type) |
 | [src/electron/ownerBindings.ts](src/electron/ownerBindings.ts) | 104 | 个人记忆账号绑定真源（OB-1）：数据根级 personal-owner-bindings.json（0600），与 tenant.json 同级同规格。 | loadOwnerBindings(fn), normalizeOwnerBindingsInput(fn), writeOwnerBindings(fn), OWNER_BINDINGS_FILE_NAME(const), OWNER_BINDINGS_SCHEMA(const), WriteOwnerBindingsResult(type) |
 | [src/electron/preload.ts](src/electron/preload.ts) | 513 | Electron preload：contextIsolation 开启下，经 contextBridge 向渲染进程暴露存储桥接面与运行标识。 | — |
@@ -249,7 +249,7 @@
 | [src/web/AgentOnboard/McpToolConfig.tsx](src/web/AgentOnboard/McpToolConfig.tsx) | 64 | MCP 工具配置行（规格 T5 / 19.5 · 须带 project_id） | toolRef(fn), McpToolConfig(fn) |
 | [src/web/AgentOnboard/OneClickOnboard.tsx](src/web/AgentOnboard/OneClickOnboard.tsx) | 235 | 扫描明细卡（规格 T4 / AC-003.4 / 19.9 · 批次48 起 1:1 对齐设计真源 stratum-a-full.html 的 af-panel/af-det 版式） | OneClickOnboard(fn) |
 | [src/web/AgentOnboard/TestPanel.tsx](src/web/AgentOnboard/TestPanel.tsx) | 70 | 接入测试面板（规格 T8 / AC-003.8 · R7 必记 request_id · 注入预览） | TestPanel(fn), TestEvidence(type) |
-| [src/web/AgentOnboard/WebChatExportCard.tsx](src/web/AgentOnboard/WebChatExportCard.tsx) | 748 | 网页版对话接入引导卡（chat-exports）： | WebChatExportCard(fn) |
+| [src/web/AgentOnboard/WebChatExportCard.tsx](src/web/AgentOnboard/WebChatExportCard.tsx) | 733 | 网页版对话接入引导卡（chat-exports）： | WebChatExportCard(fn) |
 | [src/web/AgentOnboard/agentOnboardEntry.tsx](src/web/AgentOnboard/agentOnboardEntry.tsx) | 33 | REQ-003 接入页入口（原 index.html 默认页，因 REQ-005 首页路由决策迁至独立入口，保留 REQ-003 验证） | — |
 | [src/web/AgentOnboard/autoDiscovery.ts](src/web/AgentOnboard/autoDiscovery.ts) | 237 | 登录自动发现链路（批次16）：三路真实信号合并 + 对可写 JSON 客户端自动写入 MCP。 | scanLocalAgents(fn), mcpSpecForAgent(fn), autoWireMcpForAgents(fn), McpClientRow(type), HostInstallScan(type), LocalAgentScan(type) |
 | [src/web/AgentOnboard/autoOnboard.ts](src/web/AgentOnboard/autoOnboard.ts) | 285 | 登录/手动自动接入链路（批次16）： | mcpWireNames(fn), readOnboardFailure(fn), clearOnboardFailure(fn), hasAutoScannedSession(fn), markAutoScannedSession(fn), clearAutoScannedSession(fn), runAutoOnboard(fn), runAutoOnboardOnLogin(fn), resetAutoOnboardState(fn), ONBOARD_FAILURE_KEY(const), ONBOARD_AUTOSCAN_KEY(const), OnboardFailure(type), RunAutoOnboardOptions(type), AutoOnboardOutcome(type) |
@@ -328,17 +328,18 @@
 | [src/web/hostLlm.ts](src/web/hostLlm.ts) | 162 | 批次31 建 / 批次32 多引擎化：渲染层 LLM Provider —— 内核写路径的逐层精炼经 llm:refine IPC 代理主进程网关。 | engineBillingOf(fn), hostLlmAvailable(fn), refreshHostLlmSnapshot(fn), refreshHostLlmSnapshotOnce(fn), applyHostLlmSnapshot(fn), getHostLlmSnapshot(fn), setHostProxyAccounting(fn), getHostProxyAccounting(fn), isLocalBase(fn), createHostLlm(fn), LlmEngineView(type), LlmPresetView(type), LlmGatewaySnapshot(type) |
 | [src/web/httpStorage.ts](src/web/httpStorage.ts) | 120 | 批次28-A：浏览器内核数据面 —— StorageBackend 的 HTTP 透传实现。 | fetchKernelInfo(fn), KernelUnavailableError(class), HttpStorageBackend(class), HttpStorageOptions(type), KernelInfo(type) |
 | [src/web/kernel.ts](src/web/kernel.ts) | 250 | 统一内核接入口：全部页面共用同一份账本（唯一真相源）。 | getTenant(fn), bindTenant(fn), syncTenantFromHost(fn), kernelAccount(fn), setKernelStorageForTests(fn), getKernelStorage(fn), rebuildKernelForDataPlane(fn), setKernelL0ForTests(fn), getKernelWithSeed(fn), getKernel(fn), createKernelOnSameStorage(fn), rebuildKernelFromModelConfig(fn), resetKernelForTests(fn), newRequestId(fn), KERNEL_FORM(const), KernelTenant(type), KernelOverrides(type) |
-| [src/web/lifecycle/LifecycleCard.tsx](src/web/lifecycle/LifecycleCard.tsx) | 51 | 生命周期页（REQ-006 / P4）状态查看器（T3） | LifecycleCard(fn) |
-| [src/web/lifecycle/LifecyclePage.tsx](src/web/lifecycle/LifecyclePage.tsx) | 516 | 生命周期页（REQ-006 / P4）· 2026-11-22 按真实使用场景重排 | LifecyclePage(fn) |
-| [src/web/lifecycle/LifecycleProposalPanel.tsx](src/web/lifecycle/LifecycleProposalPanel.tsx) | 202 | 生命周期执行器面板（2026-11-30）：候选 → 审批 → 生效 → 回滚 + outbox 队列 | LifecycleProposalPanel(fn) |
-| [src/web/lifecycle/ParamPanel.tsx](src/web/lifecycle/ParamPanel.tsx) | 75 | 生命周期页（REQ-006 / P4）调参面板（T4） | ParamPanel(fn) |
+| [src/web/lifecycle/LifecycleCard.tsx](src/web/lifecycle/LifecycleCard.tsx) | 89 | 生命周期页（REQ-006 / P4）选中项详情：真实字段 + 状态迁移轨 + 回执。 | LifecycleCard(fn) |
+| [src/web/lifecycle/LifecyclePage.tsx](src/web/lifecycle/LifecyclePage.tsx) | 570 | 生命周期页（REQ-006 / P4）· 2026-12-04 按设计稿四页签重排 | LifecyclePage(fn) |
+| [src/web/lifecycle/LifecycleProposalPanel.tsx](src/web/lifecycle/LifecycleProposalPanel.tsx) | 250 | 生命周期执行器：候选 → 审批 → 生效 → 回滚 + outbox 队列。 | LifecycleProposalPanel(fn), GovernanceStats(type) |
+| [src/web/lifecycle/ParamPanel.tsx](src/web/lifecycle/ParamPanel.tsx) | 116 | 生命周期页（REQ-006 / P4）调参面板：本地即时预览，页面层合并写入。 | ParamPanel(fn) |
 | [src/web/lifecycle/constants.ts](src/web/lifecycle/constants.ts) | 4 | 生命周期阈值常量（9.10.1）。列表数据真相 = 内核账本，无演示记忆。 | N_DAYS(const), M_DAYS(const) |
-| [src/web/lifecycle/coreLifecycle.ts](src/web/lifecycle/coreLifecycle.ts) | 143 | 生命周期页（REQ-006 / P4）接真内核：迁移/调参/批量统一走 ma._memoryOp | toLifecycleRecord(fn), coreListLifecycle(fn), coreLifeOp(fn), DECAY_TO_STATUS(const), STATUS_TO_DECAY(const) |
+| [src/web/lifecycle/coreLifecycle.ts](src/web/lifecycle/coreLifecycle.ts) | 170 | 生命周期页（REQ-006 / P4）接真内核：迁移/调参/批量统一走 ma._memoryOp | deriveStatus(fn), toLifecycleRecord(fn), coreListLifecycle(fn), coreLifeOp(fn), DECAY_TO_STATUS(const), STATUS_TO_DECAY(const) |
+| [src/web/lifecycle/labels.ts](src/web/lifecycle/labels.ts) | 39 | 生命周期页中文标签：状态/温度只在一处维护，避免表格、详情、日志各写一套。 | statusLabel(fn), tempLabel(fn), isPersistedStatus(fn), STATUS_ORDER(const), PERSISTED_STATUS_ORDER(const), STATUS_LABEL(const), TEMP_LABEL(const) |
 | [src/web/lifecycle/lifecycleEntry.tsx](src/web/lifecycle/lifecycleEntry.tsx) | 12 | 生命周期页（REQ-010 / P4）入口：挂载 LifecyclePage。 | — |
 | [src/web/lifecycle/lifecycleFilter.ts](src/web/lifecycle/lifecycleFilter.ts) | 19 | 生命周期页（REQ-006 / P4）· 分页纯逻辑 | pagedList(fn), LIFECYCLE_DEFAULT_PAGE_SIZE(const), LIFECYCLE_PAGE_SIZES(const), LifecyclePageSize(type) |
 | [src/web/lifecycle/lifecycleOpApi.ts](src/web/lifecycle/lifecycleOpApi.ts) | 93 | 生命周期页 · 执行器桥（2026-11-30） | planLifecycle(fn), approveLifecycle(fn), applyLifecycle(fn), loadLifecycleOutbox(fn), LifecyclePlanRow(type), LifecyclePlan(type), LifecycleApproval(type), LifecycleApproveResult(type), LifecycleApplyResult(type), LifecycleOutboxPending(type), LifecycleOutboxState(type) |
 | [src/web/lifecycle/logic.ts](src/web/lifecycle/logic.ts) | 92 | 生命周期页（REQ-006 / P4）纯逻辑层 | freshnessPreview(fn), canMigrate(fn), importanceLevel(fn), staleCheck(fn), applyLifecycle(fn), STATUS_FLOW(const) |
-| [src/web/lifecycle/types.ts](src/web/lifecycle/types.ts) | 48 | 生命周期页（REQ-006 / P4）数据模型 | LifecycleRecord(type), OpResult(type), MemoryStatus(type), DecayClass(type), LifeOp(type) |
+| [src/web/lifecycle/types.ts](src/web/lifecycle/types.ts) | 59 | 生命周期页（REQ-006 / P4）数据模型 | LifecycleFieldPresence(type), LifecycleRecord(type), OpResult(type), MemoryStatus(type), DecayClass(type), LifeOp(type) |
 | [src/web/lifecycle/useLifecycleMirror.ts](src/web/lifecycle/useLifecycleMirror.ts) | 14 | 生命周期页后端镜像（阶段5-C 口径统一）：真接 home server POST /api/mirror/audit。 | useLifecycleMirror(fn), LifecycleMirror(type) |
 | [src/web/lifecycle/useToast.tsx](src/web/lifecycle/useToast.tsx) | 13 | — | useToast(fn) |
 | [src/web/login/LoginPage.tsx](src/web/login/LoginPage.tsx) | 275 | 登录页（D7）：常规桌面登录形态（应用标识 + 账号 + 密码 + 登录按钮），走真实 POST /api/login。 | LoginPage(fn) |
@@ -359,7 +360,7 @@
 | [src/web/memory/LayerMemoryTable.tsx](src/web/memory/LayerMemoryTable.tsx) | 179 | 层级管理页每层内的记忆表格（带可拖拽表头列宽） | LayerMemoryTable(fn) |
 | [src/web/memory/MemoryActions.tsx](src/web/memory/MemoryActions.tsx) | 80 | 记忆管理页（REQ-006 / P8）操作区（T4） | MemoryActions(fn) |
 | [src/web/memory/MemoryDrawer.tsx](src/web/memory/MemoryDrawer.tsx) | 160 | 记忆管理页详情/编辑抽屉（T5） | MemoryDrawer(fn) |
-| [src/web/memory/MemoryLayeredPage.tsx](src/web/memory/MemoryLayeredPage.tsx) | 920 | 记忆层级管理页（REQ-006 / P8 · 19.11） | MemoryLayeredPage(fn), LayerId(type) |
+| [src/web/memory/MemoryLayeredPage.tsx](src/web/memory/MemoryLayeredPage.tsx) | 917 | 记忆层级管理页（REQ-006 / P8 · 19.11） | MemoryLayeredPage(fn), LayerId(type) |
 | [src/web/memory/MemoryManagementPage.tsx](src/web/memory/MemoryManagementPage.tsx) | 1312 | 记忆管理统一视图（设计稿：记忆 / 待处理 / 分层三页签）：11 列账本 + 待处理队列 + 分层卡片 + 内嵌详情。 | MemoryGrid(fn), MemoryManagementPage(fn), COL_WIDTHS_DEFAULT(const), COL_WIDTHS_KEY(const) |
 | [src/web/memory/MemoryPage.tsx](src/web/memory/MemoryPage.tsx) | 177 | 记忆库管理页（REQ-006 / P8）· 完整编排（T5） | MemoryPage(fn) |
 | [src/web/memory/MemoryRow.tsx](src/web/memory/MemoryRow.tsx) | 80 | 记忆管理页（REQ-006 / P8）单行（T3） | MemoryRow(fn) |
@@ -380,9 +381,9 @@
 | [src/web/mirrorClient.ts](src/web/mirrorClient.ts) | 101 | REQ-006 端壳 mirror 客户端（G6 审计上抛）：fire-and-forget，失败可观测。 | mirrorBackendUrl(fn), getLastMirrorFailure(fn), resetMirrorFailures(fn), subscribeMirrorFailure(fn), mirrorReport(fn), mirrorFetch(fn) |
 | [src/web/models/BillingPanel.tsx](src/web/models/BillingPanel.tsx) | 211 | 批次48 A31-c/A31-d：模型页「厂商余额与手工兜底」面板。 | BillingPanel(fn), ManualPatch(type) |
 | [src/web/models/LlmUsageTable.tsx](src/web/models/LlmUsageTable.tsx) | 113 | P13-T3 LLM 四用途表：本地/网络复选 + 端点/Key 脱敏槽 + 温度 + 超时 + fallback 恒开（R1/R2/R3/R4） | LlmUsageTable(fn) |
-| [src/web/models/ModelsPage.tsx](src/web/models/ModelsPage.tsx) | 487 | 大模型配置页（REQ-009 / P13）T4 编排 | ModelsPage(fn) |
+| [src/web/models/ModelsPage.tsx](src/web/models/ModelsPage.tsx) | 495 | 大模型配置页（REQ-009 / P13）T4 编排 | ModelsPage(fn) |
 | [src/web/models/ProxyPanel.tsx](src/web/models/ProxyPanel.tsx) | 180 | P13-T3 反代理面板：来源映射表 + 来源单选 + auto/manual 模式 + price_cap/cost_cap/预算条（19.8 / R7–R12） | ProxyPanel(fn), ProxyState(type) |
-| [src/web/models/VectorCard.tsx](src/web/models/VectorCard.tsx) | 104 | P13-T3 向量模型卡：切换联动 dims/deploy；换维度需保存后按新维度重建（R5）。 | VectorCard(fn) |
+| [src/web/models/VectorCard.tsx](src/web/models/VectorCard.tsx) | 102 | P13-T3 向量模型卡：切换联动 dims/deploy；换维度需保存后按新维度重建（R5）。 | VectorCard(fn) |
 | [src/web/models/catalog.ts](src/web/models/catalog.ts) | 34 | P13 大模型配置页：规格常量（向量模型 + 四用途默认参数）。 | defaultUsage(fn), VECTOR_MODELS(const), DEFAULT_VECTOR_KEY(const), USAGE_KEYS(const), USAGE_LABELS(const), DEFAULT_USAGES(const) |
 | [src/web/models/coreModels.ts](src/web/models/coreModels.ts) | 285 | 大模型配置页（REQ-009 / P13）接真内核： | coreLoadSources(fn), coreVectorCount(fn), coreSimulateAuto(fn), coreLoadProxyCaps(fn), coreSaveProxyCaps(fn), coreSaveConfig(fn), coreVectorProbe(fn), coreAuditTail(fn), SimulateOutcome(type), SaveConfigOutcome(type), VectorProbeResult(type) |
 | [src/web/models/logic.ts](src/web/models/logic.ts) | 126 | P13 纯逻辑（T2）：向量模型信息 / Key 脱敏 / 用途校验 / 反代理择优与审计 | vectorInfo(fn), maskKey(fn), rebuildEta(fn), validateUsage(fn), proxyBudgetOf(fn), remainingOf(fn), proxyEligible(fn), validatePriceCap(fn), autoPick(fn), manualPick(fn), auditProxy(fn), FALLBACK_ALWAYS_ON(const), ProxyPick(type) |
@@ -392,7 +393,7 @@
 | [src/web/models/useToast.tsx](src/web/models/useToast.tsx) | 13 | — | useToast(fn) |
 | [src/web/monitor/AlertTimeline.tsx](src/web/monitor/AlertTimeline.tsx) | 65 | P6-T3 告警时间线（12.2 · 批次49 起 af-tl 版式：tm 时间 + b 标题 + af-note af-mono 元信息行） | AlertTimeline(fn) |
 | [src/web/monitor/MetricGrid.tsx](src/web/monitor/MetricGrid.tsx) | 58 | P6-T3 指标卡网格（12.1：8 组 20 卡 · 批次49 起 af-panel 版式，收进页面「全部指标」折叠） | MetricGrid(fn) |
-| [src/web/monitor/MonitorPage.tsx](src/web/monitor/MonitorPage.tsx) | 239 | 监控告警页（REQ-006 / P6 · 批次49 起 1:1 对齐设计真源 stratum-a-full.html pg-monitor 段）： | MonitorPage(fn) |
+| [src/web/monitor/MonitorPage.tsx](src/web/monitor/MonitorPage.tsx) | 238 | 监控告警页（REQ-006 / P6 · 批次49 起 1:1 对齐设计真源 stratum-a-full.html pg-monitor 段）： | MonitorPage(fn) |
 | [src/web/monitor/coreMonitor.ts](src/web/monitor/coreMonitor.ts) | 39 | 监控仪表盘（REQ-006 / P6）接真内核：告警时间线读真实账本（action='monitor_alert'，只读回放，不再灌种子）。 | coreLoadAlerts(fn), coreRaiseAlert(fn) |
 | [src/web/monitor/logic.ts](src/web/monitor/logic.ts) | 47 | 监控仪表盘（REQ-006 / P6）纯逻辑层 | evalLevel(fn), inWindow(fn), filterAlerts(fn), groupMetrics(fn), percentile(fn), levelBadge(fn) |
 | [src/web/monitor/monitorEntry.tsx](src/web/monitor/monitorEntry.tsx) | 13 | 监控仪表盘（REQ-006 / P6）入口（T1 壳） | — |
@@ -412,11 +413,11 @@
 | [src/web/params/DevPanel.tsx](src/web/params/DevPanel.tsx) | 98 | P5-T3 开发者模式（折叠面板，暴露底层参数；2.4.3 / 2.4.1 / 15.3 / 9.10 / 15.1） | DevPanel(fn) |
 | [src/web/params/KbManagementCard.tsx](src/web/params/KbManagementCard.tsx) | 277 | 全局参数页 · 数据位置 / 自动备份（可分段渲染，系统页拆成两张独立卡）。 | KbManagementCard(fn) |
 | [src/web/params/KbPolicyTable.tsx](src/web/params/KbPolicyTable.tsx) | 34 | P5-T3 知识库策略表（17.6 六类）—— 阶段5-E / B9：内核 policyFor() 的只读镜像。 | KbPolicyTable(fn) |
-| [src/web/params/LlmEngineCard.tsx](src/web/params/LlmEngineCard.tsx) | 310 | 全局参数页 · LLM 精炼引擎卡片（批次31 建 / 批次32 多引擎化）：任意多家 OpenAI 兼容引擎（预设快选或自定义）， | LlmEngineCard(fn) |
-| [src/web/params/NormalConfigCard.tsx](src/web/params/NormalConfigCard.tsx) | 160 | P5-T3 普通配置卡（17.6 文案化，G7 不暴露参数名） | NormalConfigCard(fn) |
+| [src/web/params/LlmEngineCard.tsx](src/web/params/LlmEngineCard.tsx) | 308 | 全局参数页 · LLM 精炼引擎卡片（批次31 建 / 批次32 多引擎化）：任意多家 OpenAI 兼容引擎（预设快选或自定义）， | LlmEngineCard(fn) |
+| [src/web/params/NormalConfigCard.tsx](src/web/params/NormalConfigCard.tsx) | 159 | P5-T3 普通配置卡（17.6 文案化，G7 不暴露参数名） | NormalConfigCard(fn) |
 | [src/web/params/ParamsPage.tsx](src/web/params/ParamsPage.tsx) | 282 | 全局参数页（REQ-006 / P5）T4 编排 | ParamsPage(fn) |
 | [src/web/params/RecallHardCard.tsx](src/web/params/RecallHardCard.tsx) | 386 | 批次62 · 参数页「硬前置召回」卡片：A 宿主钩子 / B 内置 LLM 网关 / C MCP 内核门禁。 | RecallHardCard(fn) |
-| [src/web/params/RefineQueueCard.tsx](src/web/params/RefineQueueCard.tsx) | 216 | 参数页 · L2–L6 后台补炼队列卡（批次39）。 | RefineQueueCard(fn) |
+| [src/web/params/RefineQueueCard.tsx](src/web/params/RefineQueueCard.tsx) | 215 | 参数页 · L2–L6 后台补炼队列卡（批次39）。 | RefineQueueCard(fn) |
 | [src/web/params/SyncTeamCard.tsx](src/web/params/SyncTeamCard.tsx) | 47 | 参数页「同步与团队」只读卡（批次63）。 | SyncTeamCard(fn) |
 | [src/web/params/appShell.ts](src/web/params/appShell.ts) | 64 | 阶段 A · 参数页两个开关（托盘常驻 / 开机自启）的渲染层桥。 | appShellAvailable(fn), appShellState(const), appShellSet(const), AppShellStateView(type), AppShellPatch(type), AppShellResult(type) |
 | [src/web/params/coreParams.ts](src/web/params/coreParams.ts) | 107 | 全局参数页（REQ-006 / P5）接真内核：参数快照存内核 preference 记忆（params:v1: JSON， | coreLoadParams(fn), coreSaveParams(fn) |
@@ -450,24 +451,24 @@
 | [src/web/retrieval/types.ts](src/web/retrieval/types.ts) | 120 | 检索页（REQ-012）数据模型 | RetrievalHit(type), SceneBudget(type), ModeBannerData(type), BudgetData(type), RecallHistoryRow(type), RecentRecallRow(type), Scene(type), Mode(type), ModeSel(type), PageState(type), DecayClass(type), BudgetLevel(type) |
 | [src/web/retrieval/useRetrieval.ts](src/web/retrieval/useRetrieval.ts) | 64 | REQ-012 T6 状态机 hook（§0/§6）：IDLE→LOADING→RESULT/EMPTY/ERROR；二次查询保留 session，request_id 每次新生成（R7/§7.6）。 | useRetrieval(fn), RetrievalState(type), Phase(type) |
 | [src/web/retrieval/useToast.tsx](src/web/retrieval/useToast.tsx) | 13 | — | useToast(fn) |
-| [src/web/security/AccountAdminCard.tsx](src/web/security/AccountAdminCard.tsx) | 188 | 管理员账号卡片（批次7）：账号列表 / 角色切换 / 团队分配 / 修改我的密码。 | AdminAccountCard(fn) |
-| [src/web/security/FieldBackfillCard.tsx](src/web/security/FieldBackfillCard.tsx) | 204 | 安全页 · 存量字段回填卡（批次41-T） | FieldBackfillCard(fn) |
-| [src/web/security/L0AdminCard.tsx](src/web/security/L0AdminCard.tsx) | 385 | 账号与安全页 · L0 密钥环管理卡（§4.4） | L0AdminCard(fn) |
-| [src/web/security/L0FilteredCard.tsx](src/web/security/L0FilteredCard.tsx) | 194 | 安全页 · L0 拦截记录卡（L0-first，2026-11-17 用户拍板） | L0FilteredCard(fn), FilteredItem(type) |
-| [src/web/security/L0MigrateCard.tsx](src/web/security/L0MigrateCard.tsx) | 125 | 安全页 · L0 旧数据迁移卡（§4.4.6；从 L0AdminCard 里拆出来单独成卡） | L0MigrateCard(fn) |
-| [src/web/security/L0OwnerBackfillCard.tsx](src/web/security/L0OwnerBackfillCard.tsx) | 178 | 存量 L0 归属回填卡（2026-11-17 用户拍板）：归属元数据上线前落的存量密文全部无 owner | L0OwnerBackfillCard(fn) |
-| [src/web/security/L0RecoveryCard.tsx](src/web/security/L0RecoveryCard.tsx) | 219 | 安全页 · L0 恢复卡（批次37-G） | L0RecoveryCard(fn) |
-| [src/web/security/L0SplitCard.tsx](src/web/security/L0SplitCard.tsx) | 183 | 安全页 · L0 存量拆分迁移卡（批次37-C） | L0SplitCard(fn) |
-| [src/web/security/LedgerResetCard.tsx](src/web/security/LedgerResetCard.tsx) | 310 | 安全页 · 记忆库清空重采卡（批次35） | LedgerResetCard(fn) |
-| [src/web/security/LegacyLedgerCard.tsx](src/web/security/LegacyLedgerCard.tsx) | 137 | 安全页 · 遗留账本清理卡（批次24） | LegacyLedgerCard(fn) |
-| [src/web/security/MyWriteWrapCard.tsx](src/web/security/MyWriteWrapCard.tsx) | 145 | 成员端「本账号写密钥」卡（§4.4.4-B） | MyWriteWrapCard(fn) |
-| [src/web/security/OwnerBindingsCard.tsx](src/web/security/OwnerBindingsCard.tsx) | 230 | 安全页 · 「个人记忆账号绑定」卡（OB-3）。 | OwnerBindingsCard(fn) |
+| [src/web/security/AccountAdminCard.tsx](src/web/security/AccountAdminCard.tsx) | 187 | 管理员账号卡片（批次7）：账号列表 / 角色切换 / 团队分配 / 修改我的密码。 | AdminAccountCard(fn) |
+| [src/web/security/FieldBackfillCard.tsx](src/web/security/FieldBackfillCard.tsx) | 201 | 安全页 · 存量字段回填卡（批次41-T） | FieldBackfillCard(fn) |
+| [src/web/security/L0AdminCard.tsx](src/web/security/L0AdminCard.tsx) | 383 | 账号与安全页 · L0 密钥环管理卡（§4.4） | L0AdminCard(fn) |
+| [src/web/security/L0FilteredCard.tsx](src/web/security/L0FilteredCard.tsx) | 193 | 安全页 · L0 拦截记录卡（L0-first，2026-11-17 用户拍板） | L0FilteredCard(fn), FilteredItem(type) |
+| [src/web/security/L0MigrateCard.tsx](src/web/security/L0MigrateCard.tsx) | 123 | 安全页 · L0 旧数据迁移卡（§4.4.6；从 L0AdminCard 里拆出来单独成卡） | L0MigrateCard(fn) |
+| [src/web/security/L0OwnerBackfillCard.tsx](src/web/security/L0OwnerBackfillCard.tsx) | 177 | 存量 L0 归属回填卡（2026-11-17 用户拍板）：归属元数据上线前落的存量密文全部无 owner | L0OwnerBackfillCard(fn) |
+| [src/web/security/L0RecoveryCard.tsx](src/web/security/L0RecoveryCard.tsx) | 218 | 安全页 · L0 恢复卡（批次37-G） | L0RecoveryCard(fn) |
+| [src/web/security/L0SplitCard.tsx](src/web/security/L0SplitCard.tsx) | 182 | 安全页 · L0 存量拆分迁移卡（批次37-C） | L0SplitCard(fn) |
+| [src/web/security/LedgerResetCard.tsx](src/web/security/LedgerResetCard.tsx) | 306 | 安全页 · 记忆库清空重采卡（批次35） | LedgerResetCard(fn) |
+| [src/web/security/LegacyLedgerCard.tsx](src/web/security/LegacyLedgerCard.tsx) | 136 | 安全页 · 遗留账本清理卡（批次24） | LegacyLedgerCard(fn) |
+| [src/web/security/MyWriteWrapCard.tsx](src/web/security/MyWriteWrapCard.tsx) | 144 | 成员端「本账号写密钥」卡（§4.4.4-B） | MyWriteWrapCard(fn) |
+| [src/web/security/OwnerBindingsCard.tsx](src/web/security/OwnerBindingsCard.tsx) | 226 | 安全页 · 「个人记忆账号绑定」卡（OB-3）。 | OwnerBindingsCard(fn) |
 | [src/web/security/PwdPolicyCard.tsx](src/web/security/PwdPolicyCard.tsx) | 62 | P12-T3 密码策略 + 实时校验（4.2） | PwdPolicyCard(fn) |
-| [src/web/security/RebuildFromL0Card.tsx](src/web/security/RebuildFromL0Card.tsx) | 266 | 安全页 · 按 L0 原文重建 L1–L6 卡（批次37-E） | RebuildFromL0Card(fn) |
-| [src/web/security/RulesRejudgeCard.tsx](src/web/security/RulesRejudgeCard.tsx) | 186 | 安全页 · 规则重判存量卡（批次36-C） | RulesRejudgeCard(fn) |
+| [src/web/security/RebuildFromL0Card.tsx](src/web/security/RebuildFromL0Card.tsx) | 265 | 安全页 · 按 L0 原文重建 L1–L6 卡（批次37-E） | RebuildFromL0Card(fn) |
+| [src/web/security/RulesRejudgeCard.tsx](src/web/security/RulesRejudgeCard.tsx) | 183 | 安全页 · 规则重判存量卡（批次36-C） | RulesRejudgeCard(fn) |
 | [src/web/security/SecurityCards.tsx](src/web/security/SecurityCards.tsx) | 122 | P12-T3 角色矩阵（只读）+ 成员表（真实账号，只读）+ 密钥表（真实 /api/keys：轮换/吊销） | RoleMatrixCard(fn), MemberTable(fn), KeyTable(fn) |
-| [src/web/security/SecurityPage.tsx](src/web/security/SecurityPage.tsx) | 774 | 账号与安全页（REQ-006 / P12）T4 编排 | SecurityPage(fn) |
-| [src/web/security/TenantIdentityCard.tsx](src/web/security/TenantIdentityCard.tsx) | 197 | 安全页 · 「本机租户身份」卡（管理员与成员权限设计 §14.2，2026-11-15 用户确认新增； | TenantIdentityCard(fn) |
+| [src/web/security/SecurityPage.tsx](src/web/security/SecurityPage.tsx) | 800 | 账号与安全页（REQ-006 / P12）T4 编排 | SecurityPage(fn) |
+| [src/web/security/TenantIdentityCard.tsx](src/web/security/TenantIdentityCard.tsx) | 194 | 安全页 · 「本机租户身份」卡（管理员与成员权限设计 §14.2，2026-11-15 用户确认新增； | TenantIdentityCard(fn) |
 | [src/web/security/accountsClient.ts](src/web/security/accountsClient.ts) | 321 | 账号管理 API client（批次7）：走 home server 的管理员接口，权限由后端强制。 | fetchMyContext(fn), fetchAccounts(fn), updateAccount(fn), fetchApiKeys(fn), mintApiKey(fn), revokeApiKey(fn), fetchMirrorIntegrity(fn), resealMirrorAudit(fn), fetchPwdPolicy(fn), savePwdPolicy(fn), changeOwnPassword(fn), AccountView(type), TenantMigrationNotice(type), ApiKeyRecord(type), MirrorIntegrityView(type), ResealOutcome(type), ApiResult(type) |
 | [src/web/security/coreSecurity.ts](src/web/security/coreSecurity.ts) | 130 | 账号与安全页（REQ-006 / P12）接真内核：安全操作真写 storage 审计账本 | coreSecurityAudit(fn), coreLoadSecurityAudit(fn), coreLoadL0Audit(fn), coreL0Status(fn), coreL0SetupAdminPassword(fn), coreL0ChangeAdminPassword(fn), coreL0ListRequests(fn), coreL0ListGrants(fn), coreL0Grant(fn), coreL0Deny(fn), coreL0Revoke(fn), coreL0UnlockWrite(fn), coreL0UnlockWriteForMember(fn), coreL0AddMemberWriteWrap(fn), coreL0RemoveMemberWriteWrap(fn), coreL0MyWriteWrap(fn), coreL0LockWrite(fn), coreL0Migrate(fn), L0AuditRow(type) |
 | [src/web/security/defaults.ts](src/web/security/defaults.ts) | 17 | 账号与安全页规格常量（密码策略 / 禁用词 / 角色矩阵）。 | DEFAULT_POLICY(const), FORBIDDEN_PATTERNS(const), ROLE_MATRIX(const) |
@@ -533,11 +534,11 @@
 | [src/web/sync/syncEntry.tsx](src/web/sync/syncEntry.tsx) | 12 | 同步与裁决页（批次42-C）入口：挂载 SyncPage。 | — |
 | [src/web/test-setup.ts](src/web/test-setup.ts) | 14 | vmThreads 在同一个 VM 内共享模块实例。Node 的 BroadcastChannel 会把某个测试文件 | — |
 | [src/web/vite-env.d.ts](src/web/vite-env.d.ts) | 2 | Vite 侧效应导入（CSS）的类型声明 | — |
-| [src/web/webonboard/WebOnboardPage.tsx](src/web/webonboard/WebOnboardPage.tsx) | 170 | 网页端接入页（2026-11-19 新增；2026-11-22 按真实使用场景重排） | WebOnboardPage(fn) |
-| [src/web/webonboard/WebchatAutoCard.tsx](src/web/webonboard/WebchatAutoCard.tsx) | 697 | 网页端接入页 ·「网页会话自动采集」卡（2026-11-19 自参数页迁入）。 | pendingRelogin(fn), WebchatAutoCard(fn), WebchatAutoSummary(type) |
+| [src/web/webonboard/WebOnboardPage.tsx](src/web/webonboard/WebOnboardPage.tsx) | 190 | 网页端接入页（2026-11-19 新增；2026-11-22 按真实使用场景重排） | WebOnboardPage(fn) |
+| [src/web/webonboard/WebchatAutoCard.tsx](src/web/webonboard/WebchatAutoCard.tsx) | 711 | 网页端接入页 ·「网页会话自动采集」卡（2026-11-19 自参数页迁入）。 | pendingRelogin(fn), WebchatAutoCard(fn), WebchatAutoSummary(type) |
 | [src/web/webonboard/webOnboardEntry.tsx](src/web/webonboard/webOnboardEntry.tsx) | 13 | 网页端接入页入口（2026-11-19 新增） | — |
 | [src/web/webonboard/webchatAuto.ts](src/web/webonboard/webchatAuto.ts) | 330 | 网页端接入页 ·「网页会话自动采集」卡的渲染层桥（2026-11-19 自参数页迁入）。 | fmtDuration(fn), activityText(fn), repairRecordText(fn), failureAdvice(fn), webchatAutoAvailable(fn), webchatAutoRepairIssues(fn), webchatAutoLogin(fn), webchatExportDir(fn), webchatExportOpen(fn), webchatExportSet(fn), AUTO_STATUS_LABEL(const), ACTIVITY_VERB(const), webchatAutoState(const), webchatAutoSet(const), webchatAutoRun(const), webchatAutoSweep(const), AutoCustomSite(type), AutoConfigView(type), AutoSiteResult(type), AutoRoundView(type), AutoStateView(type), AutoActivityView(type), AutoRepairRecordView(type), RepairProgressView(type), AutoFailureBrief(type), AutoResult(type), AutoPatch(type), RepairIssuesResult(type), ExportDirView(type), AutoSiteStatus(type) |
-| [src/web/write/DedupCard.tsx](src/web/write/DedupCard.tsx) | 75 | 写入页右栏「查重」卡（按设计稿重建）：实时词面分 + 阈值条 + 最接近记忆。 | DedupCard(fn) |
+| [src/web/write/DedupCard.tsx](src/web/write/DedupCard.tsx) | 72 | 写入页右栏「查重」卡（按设计稿重建）：实时词面分 + 阈值条 + 最接近记忆。 | DedupCard(fn) |
 | [src/web/write/WriteForm.tsx](src/web/write/WriteForm.tsx) | 184 | 写入表单（按设计稿「写入页_设计稿_按功能重构」重建）： | WriteForm(fn) |
 | [src/web/write/WriteL0UnlockCard.tsx](src/web/write/WriteL0UnlockCard.tsx) | 160 | 写入页「就地解锁 L0 写密钥」面板（STRATUM 1:1 复刻 · 设计真源 stratum-a-full.html pg-write）： | WriteL0UnlockCard(fn), L0UnlockStatus(type) |
 | [src/web/write/WritePage.tsx](src/web/write/WritePage.tsx) | 283 | 写入记忆（按设计稿「写入页_设计稿_按功能重构」重建）： | WritePage(fn) |
@@ -769,7 +770,7 @@ src/agentOnboard/validators.ts a7372fc705a7
 src/auth/hash.ts 3919b27befef
 src/auth/loginService.ts 3c57ba76b623
 src/auth/memberSync.ts dd7d2d4ed60e
-src/core/memagent/agent.ts 4dcbf80f13a8
+src/core/memagent/agent.ts f2564d5a326b
 src/core/memagent/agentUsage.ts 31a1b7222404
 src/core/memagent/auditLog.ts 9c4890a28bfd
 src/core/memagent/collectDaemon.ts bdcf9d6f0db9
@@ -792,7 +793,7 @@ src/core/memagent/fieldBackfill.ts 51662cbf7677
 src/core/memagent/fileStorage.ts 49f4951349a9
 src/core/memagent/forgetting.ts 3ea475927107
 src/core/memagent/hitHighlight.ts cb393dd329f3
-src/core/memagent/hybridProvider.ts 5eeb1a42ebfb
+src/core/memagent/hybridProvider.ts be8ea9d8427d
 src/core/memagent/hybridRank.ts 8de9db59474a
 src/core/memagent/implicitCitation.ts 66ec6c88fb26
 src/core/memagent/l0Recovery.ts 791fc983ab25
@@ -888,9 +889,9 @@ src/electron/l0KeyringStore.ts 0f5b94f2375a
 src/electron/lifecycleIpc.ts 87940c275ecf
 src/electron/llmBilling.ts d595849943b0
 src/electron/llmGateway.ts 3b686af10cbf
-src/electron/main.ts 8b5fcb5b9512
+src/electron/main.ts 37c1f0ede239
 src/electron/mcpBridgeScript.ts 506265c204e7
-src/electron/mcpClients.ts 2fc006107bb6
+src/electron/mcpClients.ts 33277141a06b
 src/electron/mcpProbe.ts 32cb4548231e
 src/electron/ownerBindings.ts eedb9bf6c881
 src/electron/preload.ts 7e318243d237
@@ -947,7 +948,7 @@ src/web/AgentOnboard/McpClientsPanel.tsx c850135d288e
 src/web/AgentOnboard/McpToolConfig.tsx 6d6b675444be
 src/web/AgentOnboard/OneClickOnboard.tsx 3b0f1d72bfd4
 src/web/AgentOnboard/TestPanel.tsx 4c50415d40bf
-src/web/AgentOnboard/WebChatExportCard.tsx 59e32d6f173b
+src/web/AgentOnboard/WebChatExportCard.tsx 21a69e379f20
 src/web/AgentOnboard/agentOnboardEntry.tsx 84134b804309
 src/web/AgentOnboard/autoDiscovery.ts 6de3dc6af7b7
 src/web/AgentOnboard/autoOnboard.ts e52e6cb76a4b
@@ -1000,7 +1001,7 @@ src/web/feedbackLoop/FeedbackLoopPage.tsx 1c7250bb70fe
 src/web/feedbackLoop/feedbackLoopEntry.tsx 14087c40bc0b
 src/web/feedbackLoop/metrics.ts 1285662b3682
 src/web/feedback/FeedbackForm.tsx e308d26ee7dd
-src/web/feedback/FeedbackPage.tsx 8db2c5d78d62
+src/web/feedback/FeedbackPage.tsx 3bf4b79cc5a4
 src/web/feedback/StatCards.tsx 1cff8138ed33
 src/web/feedback/coreFeedback.ts c851dfc56686
 src/web/feedback/feedbackEntry.tsx 5e220be682d8
@@ -1017,7 +1018,7 @@ src/web/growth/coreGrowth.ts 11482caaafe7
 src/web/growth/evolutionTimeline.ts 1b59c5b24459
 src/web/growth/growthEntry.tsx 684b095cf5a6
 src/web/growth/logic.ts 53b37d83d095
-src/web/growth/recallLabels.ts 9f010c2413f0
+src/web/growth/recallLabels.ts cfde5cce0953
 src/web/growth/spec.ts b0d713d66185
 src/web/growth/types.ts cd1bd54d375f
 src/web/growth/useGrowthMirror.ts f485e5b5dae2
@@ -1026,17 +1027,18 @@ src/web/growth/useToast.tsx 85cd09d2e1f5
 src/web/hostLlm.ts 6b12c99be4b7
 src/web/httpStorage.ts 0f00a36ec6c7
 src/web/kernel.ts 41e2a5d2c068
-src/web/lifecycle/LifecycleCard.tsx c115dc841539
-src/web/lifecycle/LifecyclePage.tsx cd60b489eb4e
-src/web/lifecycle/LifecycleProposalPanel.tsx 44709c1dceca
-src/web/lifecycle/ParamPanel.tsx 5858a0c4c600
+src/web/lifecycle/LifecycleCard.tsx 70bddb3467a4
+src/web/lifecycle/LifecyclePage.tsx 520b23f10068
+src/web/lifecycle/LifecycleProposalPanel.tsx 584c4176de99
+src/web/lifecycle/ParamPanel.tsx d7ae2a197658
 src/web/lifecycle/constants.ts 4bbab102ec8b
-src/web/lifecycle/coreLifecycle.ts 44be28ddacc6
+src/web/lifecycle/coreLifecycle.ts 83a19007edba
+src/web/lifecycle/labels.ts f09f722ef335
 src/web/lifecycle/lifecycleEntry.tsx 225990005638
-src/web/lifecycle/lifecycleFilter.ts 1f8538e5fdb8
+src/web/lifecycle/lifecycleFilter.ts cbb3033fb339
 src/web/lifecycle/lifecycleOpApi.ts ea9ef48a974d
 src/web/lifecycle/logic.ts 7574f2b0fe12
-src/web/lifecycle/types.ts b96b0c4d96c0
+src/web/lifecycle/types.ts b7ae30ae3bc8
 src/web/lifecycle/useLifecycleMirror.ts 99f7105a6f07
 src/web/lifecycle/useToast.tsx 85cd09d2e1f5
 src/web/login/LoginPage.tsx ab7ef832b9a9
@@ -1057,7 +1059,7 @@ src/web/memory/LayerFilterBar.tsx 475a5c5132a7
 src/web/memory/LayerMemoryTable.tsx 351b89d07ecf
 src/web/memory/MemoryActions.tsx 9983e64102b0
 src/web/memory/MemoryDrawer.tsx 7c124fc0ce30
-src/web/memory/MemoryLayeredPage.tsx 29f446e4ca1e
+src/web/memory/MemoryLayeredPage.tsx 109bbe688d71
 src/web/memory/MemoryManagementPage.tsx 832de2d76dd0
 src/web/memory/MemoryPage.tsx f85d97504af7
 src/web/memory/MemoryRow.tsx c9e3667cfed7
@@ -1078,9 +1080,9 @@ src/web/memory/useToast.tsx c650d8662672
 src/web/mirrorClient.ts f097d285d960
 src/web/models/BillingPanel.tsx 8ab5490cfc21
 src/web/models/LlmUsageTable.tsx eeb03f5f319d
-src/web/models/ModelsPage.tsx 760cc603b69c
+src/web/models/ModelsPage.tsx 41c5c8fd919b
 src/web/models/ProxyPanel.tsx f9838b3a668c
-src/web/models/VectorCard.tsx c30c4d1ecd40
+src/web/models/VectorCard.tsx 407905b8af24
 src/web/models/catalog.ts 79a4992557bf
 src/web/models/coreModels.ts 7dd6087867a7
 src/web/models/logic.ts 2baf8d1f34c1
@@ -1089,8 +1091,8 @@ src/web/models/modelsEntry.tsx 3ddbadcf3a9e
 src/web/models/types.ts 973af42c99c1
 src/web/models/useToast.tsx 85cd09d2e1f5
 src/web/monitor/AlertTimeline.tsx 64134d8aa678
-src/web/monitor/MetricGrid.tsx 625c2a51f3bd
-src/web/monitor/MonitorPage.tsx b1375b1868eb
+src/web/monitor/MetricGrid.tsx f77b91cf059b
+src/web/monitor/MonitorPage.tsx 474883f952fd
 src/web/monitor/coreMonitor.ts 6b0c29922b63
 src/web/monitor/logic.ts 047ec4b39ad1
 src/web/monitor/monitorEntry.tsx 4de3333a378e
@@ -1105,16 +1107,16 @@ src/web/overview/Overview.tsx af714c83cbf8
 src/web/overview/OverviewPage.tsx 4b8b0dc8a959
 src/web/overview/overviewEntry.tsx 5f4488678cc7
 src/web/overview/overviewPageData.ts c848c75900dc
-src/web/params/AppShellCard.tsx 51d2dae77c5e
+src/web/params/AppShellCard.tsx a8937554be29
 src/web/params/AuditSyncCard.tsx ac7c03e7c963
 src/web/params/DevPanel.tsx f0c7f29fadba
-src/web/params/KbManagementCard.tsx 7f8762421afe
-src/web/params/KbPolicyTable.tsx 087cc0f0810a
-src/web/params/LlmEngineCard.tsx 02305895602b
-src/web/params/NormalConfigCard.tsx 38be34cd01ce
-src/web/params/ParamsPage.tsx feb960aeef45
-src/web/params/RecallHardCard.tsx 14c36beb075b
-src/web/params/RefineQueueCard.tsx 0d9cd26c1524
+src/web/params/KbManagementCard.tsx aed859f7654e
+src/web/params/KbPolicyTable.tsx a940cb22d957
+src/web/params/LlmEngineCard.tsx b6e137d6e6e5
+src/web/params/NormalConfigCard.tsx c0cd76d47c94
+src/web/params/ParamsPage.tsx bc4af12fe5f6
+src/web/params/RecallHardCard.tsx d89dabf6d260
+src/web/params/RefineQueueCard.tsx cbc26e79275b
 src/web/params/SyncTeamCard.tsx 7c8f554e9f0b
 src/web/params/appShell.ts d319152b4c42
 src/web/params/coreParams.ts 8b7ef0bf1718
@@ -1123,7 +1125,7 @@ src/web/params/llmEngine.ts bd46b6e725ef
 src/web/params/logic.ts cdafd55bd051
 src/web/params/paramsEntry.tsx b515fd3e8d65
 src/web/params/recallHard.ts 69d08cb5fbf9
-src/web/params/refineQueue.ts 00f06b45c16c
+src/web/params/refineQueue.ts 63f91fbff338
 src/web/params/types.ts f9f0ca45ff45
 src/web/params/useParamsMirror.ts 5529b48cfccc
 src/web/params/useToast.tsx 85cd09d2e1f5
@@ -1148,24 +1150,24 @@ src/web/retrieval/retrievalEntry.tsx d2e44afc193c
 src/web/retrieval/types.ts adefaf6846de
 src/web/retrieval/useRetrieval.ts 48cee0abfa58
 src/web/retrieval/useToast.tsx 85cd09d2e1f5
-src/web/security/AccountAdminCard.tsx f8437a2f68e6
-src/web/security/FieldBackfillCard.tsx 60760158bd8c
-src/web/security/L0AdminCard.tsx dd58a741cb0b
-src/web/security/L0FilteredCard.tsx e5dc0b626d02
-src/web/security/L0MigrateCard.tsx e63e0725ea72
-src/web/security/L0OwnerBackfillCard.tsx 2be8af4cc9c7
-src/web/security/L0RecoveryCard.tsx 8b5ebb5b19a5
-src/web/security/L0SplitCard.tsx 437bfe3bf611
-src/web/security/LedgerResetCard.tsx 7953317b76ca
-src/web/security/LegacyLedgerCard.tsx f160402ed704
-src/web/security/MyWriteWrapCard.tsx e256e171c221
-src/web/security/OwnerBindingsCard.tsx acbdb640afe9
-src/web/security/PwdPolicyCard.tsx e5addd99a3b2
-src/web/security/RebuildFromL0Card.tsx 52f9a4dbc828
-src/web/security/RulesRejudgeCard.tsx cf60b88b949d
-src/web/security/SecurityCards.tsx 49393cdaa3cb
-src/web/security/SecurityPage.tsx 220658cab580
-src/web/security/TenantIdentityCard.tsx dd3e743a7c63
+src/web/security/AccountAdminCard.tsx 56f242184f7f
+src/web/security/FieldBackfillCard.tsx 9bd77be69c8a
+src/web/security/L0AdminCard.tsx 2ff1838b78a5
+src/web/security/L0FilteredCard.tsx 821fa747926f
+src/web/security/L0MigrateCard.tsx b0d7ec8cb632
+src/web/security/L0OwnerBackfillCard.tsx 84efc9546471
+src/web/security/L0RecoveryCard.tsx 7c3efd0e8c25
+src/web/security/L0SplitCard.tsx 2ba6ba506b3b
+src/web/security/LedgerResetCard.tsx 8bb180999fba
+src/web/security/LegacyLedgerCard.tsx 1abc7960538e
+src/web/security/MyWriteWrapCard.tsx 3ae1ab34b223
+src/web/security/OwnerBindingsCard.tsx 8a3b629e7f78
+src/web/security/PwdPolicyCard.tsx 40f24aab852f
+src/web/security/RebuildFromL0Card.tsx 3c9d97ea2504
+src/web/security/RulesRejudgeCard.tsx 60d6f8ac9d2e
+src/web/security/SecurityCards.tsx bcda9baacd8d
+src/web/security/SecurityPage.tsx d302222d4810
+src/web/security/TenantIdentityCard.tsx 728b3fd15237
 src/web/security/accountsClient.ts d4fa8ed7329d
 src/web/security/coreSecurity.ts 66cce020b7e0
 src/web/security/defaults.ts e5b4b56b9629
@@ -1231,15 +1233,15 @@ src/web/sync/coreSyncPage.ts c43e7b8febda
 src/web/sync/syncEntry.tsx bec16a8ef35b
 src/web/test-setup.ts 739284ec43b7
 src/web/vite-env.d.ts 191b7a12f3de
-src/web/webonboard/WebOnboardPage.tsx 7a470baf641f
-src/web/webonboard/WebchatAutoCard.tsx 9401ccb08c22
+src/web/webonboard/WebOnboardPage.tsx fcde2f668db8
+src/web/webonboard/WebchatAutoCard.tsx eec499819d8c
 src/web/webonboard/webOnboardEntry.tsx e25174eac855
 src/web/webonboard/webchatAuto.ts 462d1c86dca7
-src/web/write/DedupCard.tsx fd390e484484
+src/web/write/DedupCard.tsx 1a8f04a80db1
 src/web/write/WriteForm.tsx e30edc1564d7
-src/web/write/WriteL0UnlockCard.tsx df151df9a753
-src/web/write/WritePage.tsx 4dcc26a5e74c
-src/web/write/WriteReceiptCard.tsx 82d273cd50ce
+src/web/write/WriteL0UnlockCard.tsx 6dd3266a1a30
+src/web/write/WritePage.tsx fb9469d17042
+src/web/write/WriteReceiptCard.tsx 3c41bad796a2
 src/web/write/coreWrite.ts 94088b0de68c
 src/web/write/logic.ts a9e234e05f27
 src/web/write/spec.ts 005b81ee6d61
