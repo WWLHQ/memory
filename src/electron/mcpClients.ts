@@ -12,6 +12,8 @@ import {
 } from '../agentOnboard/mcpClients.ts';
 import type { BadgeClass } from '../types/agentOnboard.ts';
 import type { LiveProbeFields } from './mcpProbe.ts';
+// 2026-12-04：DSH profile 一键接入的插件安装与状态探测（本模块只做接线，具体读写逻辑在 dshProfile.ts）。
+import { installRecallCard, planDshPackage, probeDshProfile, resolveDshProfile, resolveRecallCardSource } from './dshProfile.ts';
 
 /** 单文件读取上限：超过视为异常配置（.claude.json 正常可达数 MB） */
 const MAX_CONFIG_BYTES = 8 * 1024 * 1024;
@@ -97,6 +99,10 @@ export interface McpClientStatus extends LiveProbeFields {
    *  CLI（Claude/Codex/Gemini/Qwen）与无稳定进程的客户端缺省（undefined）→ UI 不显示，避免误报。 */
   running?: boolean;
   foundUrl?: string;
+  /** DSH profile：折叠卡插件是否已装进该 profile 的 node_modules（只读探测，不含令牌） */
+  pluginInstalled?: boolean;
+  /** DSH profile：cordis.patch.yml 里是否残留 X-Memagent-Render: fold（DSH 渲染不了 HTML，应清掉） */
+  hasFoldHeader?: boolean;
   rulesHint: string;
   note?: string;
   error?: string;
@@ -127,6 +133,8 @@ export interface McpWireResult {
   state?: McpWireState;
   /** 一键接入时自动修复了配置格式（BOM/注释/尾逗号）并固化写回 */
   repaired?: boolean;
+  /** 一键接入同时安装 DSH 折叠卡插件的结果（仅 deepseek-harness；失败如实回传、不冒充成功） */
+  plugin?: { ok: boolean; changed: boolean; files: number; error?: string };
   error?: string;
 }
 
@@ -309,6 +317,14 @@ export function scanMcpClients(options: {
       ...(probe.error ? { error: probe.error } : {}),
     };
   });
+  // 2026-12-04 批次 B：DSH profile 的折叠卡插件状态并入扫描结果。
+  // MCP 行状态仍由通用 YAML 探测给出（不重复判定），这里只补插件是否安装 / 是否残留 fold 头两个维度。
+  const dsh = clients.find((c) => c.id === 'deepseek-harness');
+  if (dsh) {
+    const dshProbe = probeDshProfile({ home, endpoint, currentToken: options.currentToken });
+    dsh.pluginInstalled = dshProbe.pluginInstalled;
+    if (dshProbe.hasFoldHeader) dsh.hasFoldHeader = true;
+  }
   // 批次28-B：宿主继承 —— 无独立 MCP 配置面的客户端随宿主 mcpServers 下发（如 deepseek harness 随 Qoder），
   // 接入状态如实取宿主扫描结果；宿主未接入时给出「一键适配宿主即自动接通」的指引，不伪造已接入。
   const byId = new Map(clients.map((c) => [c.id, c]));
@@ -399,7 +415,7 @@ export function readStoredToken(
  *    当前是 http → 合并改写成 stdio（清掉 url/headers），令牌从此不进客户端配置。
  *  · 需要写入 → 备份原文件（.bak-<ISO>）+ 临时文件 + rename 原子替换
  */
-export function wireMcpClient(
+function wireMcpRow(
   id: string, token: string,
   options: {
     home?: string; appData?: string; endpoint?: string; currentToken?: string; now?: number;
@@ -407,13 +423,15 @@ export function wireMcpClient(
     mode?: McpTransport;
     /** stdio 必填：桥接脚本绝对路径 + 引导指针路径（令牌由脚本运行时现读） */
     bridgePath?: string; pointerPath?: string;
+    /** DSH 折叠卡插件源目录；缺省由 dshProfile.resolveRecallCardSource() 自动找 */
+    pluginSourceDir?: string;
   } = {},
 ): McpWireResult {
   const spec = specOfMcpClient(id);
   // 批次28-B：宿主继承客户端（configPath=null + inheritsFrom）的一键接入 = 委托宿主真实写入，
   // 宿主配置文件接通后本客户端随宿主下发自动生效 —— 不让用户手工配置。
   if (!spec.configPath && spec.inheritsFrom) {
-    return wireMcpClient(spec.inheritsFrom, token, options);
+    return wireMcpRow(spec.inheritsFrom, token, options);
   }
   if (!spec.configPath || !spec.writable) {
     return { ok: false, error: '该客户端不支持自动写入（请复制配置片段后手工添加）' };
@@ -475,6 +493,60 @@ export function wireMcpClient(
     ...(read.normalized ? { repaired: true } : {}),
     state: 'wired',
   };
+}
+
+/**
+ * DSH profile 折叠卡插件安装（2026-12-04 批次 B 接线）：把插件复制进 profile 的稳定副本 +
+ * node_modules，并登记 package.json 的 dependencies / dsh.profile.bundles。幂等：内容一致就不动。
+ * 复制而非 link（仓库一挪就是悬空链接、插件静默失效，2026-11-26 实机事故）。
+ * 不返回令牌；失败原因如实放进 error，绝不把「MCP 行写好了」冒充成「卡片也装好了」。
+ */
+export function ensureDshRecallCard(
+  options: { home?: string; pluginSourceDir?: string; now?: number } = {},
+): NonNullable<McpWireResult['plugin']> {
+  const home = options.home ?? homedir();
+  const sourceDir = options.pluginSourceDir ?? resolveRecallCardSource();
+  if (!sourceDir) {
+    return { ok: false, changed: false, files: 0, error: '未找到折叠卡插件源目录（dsh-plugins/memagent-recall-card）' };
+  }
+  const loc = resolveDshProfile(home);
+  const inst = installRecallCard(loc, sourceDir);
+  let out: NonNullable<McpWireResult['plugin']> = {
+    ok: inst.ok, changed: inst.changed, files: inst.files,
+    ...(inst.error ? { error: inst.error } : {}),
+  };
+  if (!inst.ok) return out;
+  try {
+    const pkgText = existsSync(loc.packagePath) ? readFileSync(loc.packagePath, 'utf8') : null;
+    const pp = planDshPackage(pkgText);
+    if (pp.error) {
+      out = { ...out, ok: false, error: `插件已复制，但 profile package.json 无法登记：${pp.error}` };
+    } else if (pp.changed) {
+      const w = writeConfigAtomically(loc.packagePath, pp.json, options.now ?? Date.now());
+      out = w.ok ? { ...out, changed: true } : { ...out, ok: false, error: `package.json 写入失败：${w.error}` };
+    }
+  } catch (e) {
+    out = { ...out, ok: false, error: `profile package.json 处理失败：${String((e as Error)?.message ?? e)}` };
+  }
+  return out;
+}
+
+/**
+ * 一键接入（对外）：通用 MCP 行写入之后，为 DSH 额外把折叠卡插件装进 profile。
+ * 放在外层而非塞进 wireMcpRow 内部，是为了覆盖所有早退路径（已 wired 但插件缺失也要补装）。
+ * 非 DSH 客户端与写入失败时原样返回，行为逐字不变。
+ */
+export function wireMcpClient(
+  id: string, token: string,
+  options: {
+    home?: string; appData?: string; endpoint?: string; currentToken?: string; now?: number;
+    mode?: McpTransport; bridgePath?: string; pointerPath?: string; pluginSourceDir?: string;
+  } = {},
+): McpWireResult {
+  const r = wireMcpRow(id, token, options);
+  if (id !== 'deepseek-harness' || !r.ok) return r;
+  const plugin = ensureDshRecallCard({ home: options.home, pluginSourceDir: options.pluginSourceDir, now: options.now });
+  return { ...r, ...(plugin ? { plugin } : {}) };
 }
 
 /**

@@ -429,6 +429,32 @@ describe('批次28-B/28-D 三客户端再审查', () => {
     expect(after.hasClientId).toBe(true);
   });
 
+  test('deepseek harness 一键接入：同时把折叠卡插件复制进 profile 并登记 package.json（幂等 + 扫描可见）', () => {
+    const home = tempHome();
+    write(home, '.dsh/profiles/desktop/cordis.patch.yml', [
+      '# 其它插件',
+      '- id: session-log-deepseek',
+      '  name: "@deepseek-ai/dsh-session-log-deepseek"',
+      '  config:',
+      '    enabled: false',
+      '',
+    ].join('\n'));
+    const src = join(process.cwd(), 'dsh-plugins', 'memagent-recall-card');
+    const r = wireMcpClient('deepseek-harness', TOKEN, { home, appData: home, pluginSourceDir: src, now: Date.UTC(2026, 10, 28, 12, 0, 0) });
+    expect(r.ok).toBe(true);
+    expect(r.plugin).toMatchObject({ ok: true, changed: true });
+    expect(r.plugin!.files).toBeGreaterThan(0);
+    const pkg = JSON.parse(readFileSync(join(home, '.dsh/profiles/desktop/package.json'), 'utf8'));
+    expect(pkg.dependencies['@local/memagent-recall-card']).toBe('file:./vendor/memagent-recall-card');
+    expect(pkg.dsh.profile.bundles).toContain('@local/memagent-recall-card');
+    // 幂等：再接一次不重复复制、不产生多余备份
+    const again = wireMcpClient('deepseek-harness', TOKEN, { home, appData: home, pluginSourceDir: src });
+    expect(again.plugin).toMatchObject({ ok: true, changed: false });
+    // 扫描能看到插件已安装
+    const scan = scanMcpClients({ home, appData: home });
+    expect(scan.clients.find((c) => c.id === 'deepseek-harness')?.pluginInstalled).toBe(true);
+  });
+
   test('Zcode：配置在 ~/.zcode/mcp.json（软链接目录也算），有文件即 config 依据', () => {
     const home = tempHome();
     const z = statusOf(home, 'zcode');

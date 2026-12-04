@@ -58,6 +58,7 @@ import {
 import { AUDIT_FILE_NAME } from '../core/memagent/auditLog.ts';
 import { detectLocalAgents, hostAgentConfig } from './agentDetect.ts';
 import { applyRecallEvidence, enableMcpClient, inheritedHostOf, readStoredToken, scanMcpClients, snippetForClient, wireMcpClient } from './mcpClients.ts';
+import { resolveRecallCardSource } from './dshProfile.ts';
 import { attachLiveProbe } from './mcpProbe.ts';
 import { probeRunningClients } from './clientProcess.ts';
 import {
@@ -1259,12 +1260,15 @@ function registerMcpClientsIpc(token: string): void {
     if (wantStdio && target && 'error' in target) return { ok: false, error: target.error };
     const r = wireMcpClient(client, token, {
       currentToken: token,
+      // DSH 折叠卡插件源目录（打包后走 resources，开发期回落仓库根）；令牌不进这里。
+      pluginSourceDir: resolveRecallCardSource() ?? undefined,
       ...(wantStdio && target && !('error' in target)
         ? { mode: 'stdio' as const, bridgePath: target.bridgePath, pointerPath: target.pointerPath }
         : {}),
     });
     actionLog('mcp', 'client-wire', {
       client, mode: wantStdio ? 'stdio' : 'http', ok: r.ok, changed: !!r.changed, path: r.path, backup: r.backupPath,
+      ...(r.plugin ? { plugin: { ok: r.plugin.ok, changed: r.plugin.changed, files: r.plugin.files, ...(r.plugin.error ? { error: r.plugin.error } : {}) } } : {}),
       ...(r.error ? { error: r.error } : {}),
     }, { level: r.ok ? 'info' : 'warn' });
     return r;
