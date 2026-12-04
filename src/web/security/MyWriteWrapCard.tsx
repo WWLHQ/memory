@@ -123,21 +123,20 @@ export function MyWriteWrapCard() {
 
       {state !== null && !state.has_wrap && (
         <div className="note" data-testid="my-wrap-no-grant-note">
-          还没有写解锁口令：请联系管理员在「账号与安全 → 账号与访问 → L0 密钥环」里为你的账号发放，
-          发放后此处会出现输入框。
+          无写解锁口令；请联系管理员发放。
         </div>
       )}
       {ready && (
         <div className="note" data-testid="my-wrap-ready-note">
-          已解锁（进程级）：本机重启或被管理员锁定后会回到「未解锁」，届时在本卡重新输入口令即可。
+          进程级解锁；重启/被锁后回未解锁，重输口令即可。
         </div>
       )}
 
       <div className="note" data-testid="my-wrap-where">
-        写入页提交后若提示「未解锁」，可原地输入口令，成功后自动重放。
+        写入页提交后若提示未解锁：原地输口令，成功自动重放。
       </div>
       <div className="note" data-testid="my-wrap-scope-note">
-        写解锁只能加密写入，<b>不能</b>解密查阅；查阅授权由管理员单独发放。
+        只能加密写入；查阅需单独授权。
       </div>
     </div>
   );

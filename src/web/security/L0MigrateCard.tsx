@@ -63,13 +63,11 @@ export function L0MigrateCard({ enabled }: { enabled: boolean }) {
     <div className="card" data-testid="l0-migrate-card">
       <div className="section-title">L0 旧数据迁移</div>
       {!enabled ? (
-        <div className="note" data-testid="l0-migrate-need-admin">需管理员账号：重加密与迁移前备份都是管理员动作。</div>
+        <div className="note" data-testid="l0-migrate-need-admin">仅管理员：重加密 + 迁移前备份。</div>
       ) : (
         <>
           <div className="note">
-            两种活：<b>①</b> 行上还带明文 <code>content_orig</code> → 用当前 DEK 封成 v2 信封；
-            <b> ②</b> 行上是遗留 <b>v1 信封</b>（更早直接拿管理密码加密的格式）→ 需填<b>旧 v1 密码</b>解开再重封成 v2。
-            解不开的一律标 <code>l0_migration_pending</code> 原样保留、计入「待处理」，<b>绝不删</b>，换对密码再跑一轮即可。
+            ① 明文 <code>content_orig</code> → 封 v2；② v1 信封 → 填旧密码重封。解不开保留待处理，不删。
           </div>
           <div className="row" data-testid="l0-migrate-form">
             <input
@@ -115,7 +113,7 @@ export function L0MigrateCard({ enabled }: { enabled: boolean }) {
           )}
           {err && <div className="note" data-testid="l0-migrate-error" style={{ color: 'var(--err)' }}>{err}</div>}
           <div className="note">
-            本卡换封法（v1 → v2），「存量拆分」换存放位置；建议先迁移再拆分。密钥与 DEK 不进日志。
+            本卡换封法；拆分换位置。建议先迁移再拆分。
           </div>
         </>
       )}

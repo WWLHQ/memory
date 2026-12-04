@@ -123,7 +123,7 @@ export function L0FilteredCard({ enabled }: { enabled: boolean }) {
     return (
       <div className="card" data-testid="l0-filtered">
         <b>拦截记录（L0 标记）</b>
-        <div className="note">登录后可查看质量门拦截条目的标记记录（本人自己的）。</div>
+        <div className="note">登录后查看本人拦截记录。</div>
       </div>
     );
   }
@@ -134,8 +134,7 @@ export function L0FilteredCard({ enabled }: { enabled: boolean }) {
     <div className="card" data-testid="l0-filtered">
       <b>拦截记录（L0 标记）</b>
       <div className="note">
-        入库未通过质量门的条目保留原文密文并做标记：不进记忆列表、不参与召回，可在此查看与人工重判。
-        {list?.role === 'admin' ? '当前口径：管理员（可见全部）' : '当前口径：仅本人'}
+        拦截条目不进列表、不召回；可查看与重判。{list?.role === 'admin' ? '当前：管理员' : '当前：仅本人'}
       </div>
       {err ? <div className="note" style={{ color: 'var(--warn, #b8860b)' }}>{err}</div> : null}
       {list ? (
@@ -147,7 +146,7 @@ export function L0FilteredCard({ enabled }: { enabled: boolean }) {
         </div>
       ) : null}
       {items.length === 0 && list ? (
-        <div className="note">当前没有拦截记录。</div>
+        <div className="note">暂无拦截记录。</div>
       ) : null}
       {items.length > 0 ? (
         <table className="ltable" data-testid="l0-filtered-table">

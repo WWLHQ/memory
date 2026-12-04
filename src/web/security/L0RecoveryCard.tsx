@@ -139,12 +139,12 @@ export function L0RecoveryCard({ enabled }: { enabled: boolean }) {
       <div className="section-title">L0 恢复卡</div>
       {!hostReady && (
         <div className="note" data-testid="l0-recovery-unavailable">
-          当前为浏览器环境：L0 密钥环与恢复码由桌面主进程持有，需在桌面端生成与找回。
+          浏览器只读；恢复码需在桌面端生成与找回。
         </div>
       )}
       {hostReady && !enabled && (
         <div className="note" data-testid="l0-recovery-need-admin">
-          需管理员账号：恢复码等同 L0 原数据库的钥匙，生成、换发、找回、导出都只对管理员开放。
+          🔒 仅管理员可生成、换发、找回、导出。
         </div>
       )}
       {enabled && hostReady && (
@@ -153,7 +153,7 @@ export function L0RecoveryCard({ enabled }: { enabled: boolean }) {
             {hasCard
               ? <>已生成恢复卡 · 库指纹 <code data-testid="l0-recovery-fingerprint">{status?.fingerprint || '未取数'}</code>
                 · 生成时间 {fmt8(status?.created_at ?? 0)}（UTC+08:00）</>
-              : <span data-testid="l0-recovery-no-card">本机还没有 L0 恢复码：忘记管理密码将无法找回原数据库。</span>}
+              : <span data-testid="l0-recovery-no-card">本机无恢复码；忘记管理密码将无法找回 L0。</span>}
           </div>
           <div className="row">
             <button type="button" className="btn" data-testid="l0-recovery-issue" disabled={busy} onClick={() => void doIssue()}>
@@ -183,7 +183,7 @@ export function L0RecoveryCard({ enabled }: { enabled: boolean }) {
           )}
 
           <div className="row" data-testid="l0-recovery-form">
-            <span className="dim">忘记管理密码？输入恢复卡上的码 + 新管理密码（≥{MIN_PW} 位）：</span>
+            <span className="dim">忘记管理密码？输码 + 新管理密码（≥{MIN_PW} 位）</span>
             <input
               data-testid="l0-recovery-code-input"
               value={codeInput}
@@ -204,14 +204,13 @@ export function L0RecoveryCard({ enabled }: { enabled: boolean }) {
             </button>
           </div>
           {!hasCard && (
-            <div className="note">本机没有恢复码时上面的找回不可用——先「生成恢复码」（需 L0 写密钥已解锁，即当前管理密码有效）。</div>
+            <div className="note">无恢复码不可找回；先生成恢复码（需 L0 写密钥已解锁）。</div>
           )}
         </>
       )}
       {err && <div className="note" data-testid="l0-recovery-error" style={{ color: 'var(--err)' }}>{err}</div>}
       <div className="note">
-        恢复码为随机 256bit，与管理密码开同一个 DEK；<b>用过一次即作废</b>，码明文不进日志。
-        本卡还原 L0 原数据库解密能力，不含 L1–L6 正文。<b>管理密码 + 恢复码同时丢失 = L0 原文不可恢复</b>。
+        恢复码 256bit · 用一次即作废、不落日志。仅恢复 L0 原文；管理密码与恢复码同时丢失 = 不可恢复。
       </div>
     </div>
   );

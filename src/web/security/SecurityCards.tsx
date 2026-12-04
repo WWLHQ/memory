@@ -8,7 +8,7 @@ export function RoleMatrixCard() {
   const scopeLabel: Record<string, string> = { enterprise: '企业', team: '团队', private: '个人' };
   return (
     <div className="card" data-testid="role-matrix">
-      <b>角色矩阵</b>
+      <b>角色矩阵 <span className="badge plain">静态规则 · 非实时</span></b>
       <table className="ltable">
         <thead><tr><th>范围</th><th>可见性</th></tr></thead>
         <tbody>
@@ -53,7 +53,7 @@ export function MemberTable({ accounts, loading, error }: {
           ))}
         </tbody>
       </table>
-      <div className="note">只读；成员角色在「账号与访问」修改。</div>
+      <div className="note">只读；角色在账号管理卡修改。</div>
     </div>
   );
 }

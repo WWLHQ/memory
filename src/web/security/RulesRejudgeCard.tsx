@@ -87,11 +87,11 @@ export function RulesRejudgeCard({ enabled }: { enabled: boolean }) {
       </div>
       {!hostReady && (
         <div className="note" data-testid="rules-rejudge-unavailable">
-          当前为浏览器环境，记忆库由桌面主进程持有写锁，存量重判需在桌面端执行（命令行只读回放仍可用：<code>npm run rejudge</code>）。
+          仅桌面端可执行（只读回放：<code>npm run rejudge</code>）。
         </div>
       )}
       {hostReady && !enabled && (
-        <div className="note" data-testid="rules-rejudge-need-admin">需管理员账号才能执行重判（预览需会话，执行需管理员 + 备份）。</div>
+        <div className="note" data-testid="rules-rejudge-need-admin">需管理员权限。</div>
       )}
       {enabled && hostReady && (
         <>
@@ -99,7 +99,7 @@ export function RulesRejudgeCard({ enabled }: { enabled: boolean }) {
             <button type="button" className="btn" data-testid="rules-rejudge-preview" disabled={busy} onClick={() => void refresh()}>
               重新预览
             </button>
-            <span className="dim">只读：把每行的 L1 重新过一遍质量门，不改任何数据</span>
+            <span className="dim">只读：L1 重过质量门，不改数据</span>
           </div>
           {preview && (
             <div className="note" data-testid="rules-rejudge-preview-report">
@@ -113,8 +113,7 @@ export function RulesRejudgeCard({ enabled }: { enabled: boolean }) {
               {preview.purge > 0 && <div>拦截码分布：{kv(preview.by_code)} · 原层级 {kv(preview.by_layer)}</div>}
               {preview.with_l0_cipher > 0 && (
                 <div style={{ color: 'var(--err)' }} data-testid="rules-rejudge-l0-warn">
-                  这 <b>{preview.with_l0_cipher}</b> 条待删行带 L0 原文：删除会<b>同步销毁其 L0 密文</b>，且<b>不能</b>用「按 L0 重建」找回
-                  （重建只救整库丢失，救不回逐行删掉的那条原文）——唯一退路是本次执行前生成的备份目录。
+                  这 <b>{preview.with_l0_cipher}</b> 条带 L0 原文：删除会<b>同步销毁</b>，且无法重建，仅本次备份目录可恢复。
                 </div>
               )}
             </div>
@@ -140,8 +139,7 @@ export function RulesRejudgeCard({ enabled }: { enabled: boolean }) {
           {(purge > 0 || restamp > 0) && (
             <div className="row" data-testid="rules-rejudge-confirm">
               <span className="dim">
-                删除不可逆：执行前自动备份数据根（memories.db.json / l0-keyring.json）到备份目录，备份失败一律拒绝改写；
-                pinned / locked 行一律保留。逐字输入 {CONFIRM_WORD} 才能点执行。
+                删除不可逆：先自动备份，失败即拒绝；pinned / locked 保留。逐字输入 {CONFIRM_WORD} 后执行。
                 {preview && preview.with_l0_cipher > 0 && (
                   <> 注意：<b style={{ color: 'var(--err)' }}>{preview.with_l0_cipher}</b> 条待删行的 L0 原文会一起消失，只能靠这次备份恢复。</>
                 )}
@@ -164,13 +162,12 @@ export function RulesRejudgeCard({ enabled }: { enabled: boolean }) {
               缺 L1 跳过 <b>{report.skipped_no_l1}</b> 条 · 重盖版本戳 <b>{report.restamped}</b> 条 · 失败 <b>{report.failed}</b> 条
               {report.with_l0_cipher > 0 && (
                 <div style={{ color: 'var(--err)' }} data-testid="rules-rejudge-l0-receipt">
-                  连带销毁 <b>{report.with_l0_cipher}</b> 条 L0 原文（不可逆，重建无法找回，只能靠下方备份目录恢复）。
+                  连带销毁 <b>{report.with_l0_cipher}</b> 条 L0 原文；不可重建，仅本次备份可恢复。
                 </div>
               )}
               {backup && <div>备份：<code>{backup}</code></div>}
               <div className="dim">
-                审计留痕：每删一行一条 memory_op / op=rejudge_purge，整轮一条 security_change / op=rules_rejudge
-                （request_id 可在审计页回查）。
+                审计：memory_op / rejudge_purge + security_change / rules_rejudge。
               </div>
             </div>
           )}
@@ -178,7 +175,7 @@ export function RulesRejudgeCard({ enabled }: { enabled: boolean }) {
       )}
       {err && <div className="note" data-testid="rules-rejudge-error" style={{ color: 'var(--err)' }}>{err}</div>}
       <div className="note">
-        只读 content_l1 重判，不解密 L0、不调 LLM；采集口径变更需「记忆库清空重采」。
+        只重判 L1；不解密 L0、不调 LLM。
       </div>
     </div>
   );

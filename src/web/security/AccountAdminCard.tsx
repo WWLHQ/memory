@@ -49,10 +49,10 @@ export function AdminAccountCard() {
       <div className="card" data-testid="admin-accounts-card" style={{ opacity: 0.75 }}>
         <b>👤 管理员账号</b>
         <div className="note" data-testid="admin-required">
-          🔒 需管理员：账号/角色/团队管理与密码修改仅管理员可操作。
-          {role === 'member' ? '（当前账号为普通成员）' : '（当前未登录，请先在首页登录管理员账号）'}
+          🔒 仅管理员可管理账号与密码
+          {role === 'member' ? '（当前成员）' : '（未登录）'}
         </div>
-        <div className="note">内置管理员账号 <code>admin</code>；初始口令无公开默认值，见部署环境变量 <code>ADMIN_SEED_PASSWORD</code> 或数据根 <code>home-admin-initial.txt</code>（0600，首次登录后请立即修改）。</div>
+        <div className="note">内置 admin · 初始口令见环境变量或 <code>home-admin-initial.txt</code>；首登改密。</div>
       </div>
     );
   }
@@ -110,9 +110,8 @@ export function AdminAccountCard() {
         </button>
       </div>
       <div className="note">
-        内置管理员 <code>admin</code> / 初始口令见部署环境变量 <code>ADMIN_SEED_PASSWORD</code> 或数据根 <code>home-admin-initial.txt</code>（0600，首次登录后请立即修改）。
-        用户标识即登录账号，当前只读；团队标识和企业标识仅管理员可管理，最后一个管理员不可降级。
-        修改后点「保存」，目标账号旧会话会立即失效，需重新登录。
+        内置 admin · 初始口令见环境变量或 <code>home-admin-initial.txt</code>；首登改密。
+        账号只读；团队/企业仅管理员改；最后一个管理员不可降级。修改后旧会话失效。
       </div>
 
       <div style={{ overflowX: 'auto' }}>

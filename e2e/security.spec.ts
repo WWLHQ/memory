@@ -72,18 +72,16 @@ test.describe('账号与安全页 · 未登录（只读门禁）', () => {
     await expect(page.locator('[data-testid="security-page"]')).toBeVisible();
     // 检查摘要页：加密状态只读卡
     await expect(page.locator('[data-testid="encrypt-card"]')).toContainText('AES');
-    // 账号与访问页：L0 密钥环未登录 → 只读提示，不渲染管理表单
+    // 账号与访问页：我的账号 + 成员表 + 角色矩阵
     await secTab(page, 1);
-    await expect(page.locator('[data-testid="l0-admin-required"]')).toBeVisible();
-    // 密钥与凭证页：角色矩阵 + 成员/密钥空表
-    await secTab(page, 2);
+    await expect(page.locator('[data-testid="my-account-card"]')).toBeVisible();
     await expect(page.locator('[data-testid="role-matrix"]')).toBeVisible();
-    // 无种子成员/密钥：仅表头行（不伪造 4 成员/2 密钥）
     await expect(page.locator('[data-testid="member-table"] tr')).toHaveCount(1);
-    await expect(page.locator('[data-testid="key-table"] tr')).toHaveCount(1);
-    // 前缀选择器会命中表容器本身（member-table/key-table），数据行改查 tbody
     await expect(page.locator('[data-testid="member-table"] tbody tr')).toHaveCount(0);
-    await expect(page.locator('[data-testid="key-table"] tbody tr')).toHaveCount(0);
+    // 密钥与凭证页：L0 未登录只读提示 + 密钥空表
+    await secTab(page, 2);
+    await expect(page.locator('[data-testid="l0-admin-required"]')).toBeVisible();
+    await expect(page.locator('[data-testid="key-table"] tr')).toHaveCount(1);
     expect(errors).toEqual([]);
   });
 
@@ -103,8 +101,9 @@ test.describe('账号与安全页 · 未登录（只读门禁）', () => {
 
   test('空成员/密钥表无删除或吊销按钮', async ({ page }) => {
     await page.goto(APP);
-    await secTab(page, 2);
+    await secTab(page, 1);
     await expect(page.locator('[data-testid="member-table"] tbody tr')).toHaveCount(0);
+    await secTab(page, 2);
     await expect(page.locator('[data-testid="key-table"] tbody tr')).toHaveCount(0);
     // 表内不存在任何成员删除/共享按钮或密钥轮换/吊销按钮
     await expect(page.locator('[data-testid^="remove-"]')).toHaveCount(0);
@@ -113,32 +112,33 @@ test.describe('账号与安全页 · 未登录（只读门禁）', () => {
     await expect(page.locator('[data-testid^="rotate-"]')).toHaveCount(0);
   });
 
-  test('顶部安全摘要读数条 + 四个真实场景分组（未登录如实标注）', async ({ page }) => {
+  test('顶部读数条四项真实读数，概览不再重复四分组', async ({ page }) => {
     await page.goto(APP);
     const readout = page.locator('[data-testid="security-readout"]');
     await expect(readout).toBeVisible();
     await expect(readout).toContainText('账号与角色');
     await expect(readout).toContainText('未登录');
     await expect(readout).toContainText('L0 密钥环');
-    await expect(readout).toContainText('审计链完整性');
-    for (const id of ['account', 'session', 'l0', 'chain']) {
-      await expect(page.locator(`[data-testid="security-group-${id}"]`)).toBeVisible();
-    }
-    // 未登录：缺令牌/无会话原因如实展示，动作禁用或提示需管理员
-    await expect(page.locator('[data-testid="security-group-l0"]')).toContainText('错误');
+    await expect(readout).toContainText('待处理');
+    await expect(page.locator('[data-testid^="security-group-"]')).toHaveCount(0);
+    // 未登录：原因如实写「不可用」，不伪装已解锁
+    await expect(readout).toContainText('不可用');
+    // 审计页：未登录封存按钮禁用
+    await secTab(page, 4);
     await expect(page.locator('[data-testid="security-chain-reseal"]')).toBeDisabled();
-    // 场景卡动作真跳转（原能力未丢）
+    // 快捷入口真跳转
+    await secTab(page, 0);
     await page.locator('[data-testid="security-jump-policy"]').click();
     await expect(page.locator('[data-testid="pwd-upper"]')).toBeVisible();
   });
 });
 
 test.describe('账号与安全页 · 普通成员（只读门禁）', () => {
-  test('成员会话：策略禁改，账号卡显示「当前账号为普通成员」', async ({ page }) => {
+  test('成员会话：策略禁改，账号卡显示「当前成员」', async ({ page }) => {
     await useSession(page, MEMBER_SID);
     await page.goto(APP);
     await secTab(page, 1);
-    await expect(page.locator('[data-testid="admin-required"]')).toContainText('普通成员');
+    await expect(page.locator('[data-testid="admin-required"]')).toContainText('当前成员');
     await expect(page.locator('[data-testid="pwd-policy-admin-required"]')).toBeVisible();
     await expect(page.locator('[data-testid="pwd-upper"]')).toBeDisabled();
     // 成员看不到账号表（管理员专属数据）
@@ -181,8 +181,8 @@ test.describe('账号与安全页 · 管理员', () => {
     await expect(page.locator(`[data-testid="acct-${MEMBER}"]`)).toBeVisible();
     const team = page.locator(`[data-testid="team-${MEMBER}"]`);
     await team.fill('team_e2e_2');
-    await page.locator(`[data-testid="team-save-${MEMBER}"]`).click();
-    await expect(page.locator('[data-testid="toast"]')).toContainText('团队已设为 team_e2e_2');
+    await page.locator(`[data-testid="tenant-save-${MEMBER}"]`).click();
+    await expect(page.locator('[data-testid="toast"]')).toContainText('团队/企业已更新');
   });
 
   test('改密失败可见：旧密码错 → admin-err 明确提示', async ({ page }) => {
@@ -198,7 +198,7 @@ test.describe('账号与安全页 · 管理员', () => {
     expect(await loginViaApi(ADMIN_ACCOUNT, DEFAULT_ADMIN_PASSWORD)).toBeTruthy();
   });
 
-  test('「N 项需处理」可点开：计数与清单一一对应，逐条给原因/所需身份/处理后状态', async ({ page }) => {
+  test('「N 项需处理」可点开：计数与清单一一对应，每条一句说明 + 可执行动作', async ({ page }) => {
     const errors = collectErrors(page);
     await useSession(page, ADMIN_SID);
     await page.goto(APP);
@@ -216,11 +216,10 @@ test.describe('账号与安全页 · 管理员', () => {
     await expect(list).toBeVisible();
     await expect(list.locator('[data-testid^="sec-issue-"]')).toHaveCount(n);
 
-    // 每条都有：为什么 / 需要什么身份或密钥 / 处理后变成什么
+    // 每条都有：状态 + 一句说明（不再铺三栏解释）
     for (const item of await list.locator('[data-testid^="sec-issue-"]').all()) {
-      await expect(item).toContainText('为什么');
-      await expect(item).toContainText('需要');
-      await expect(item).toContainText('处理后');
+      await expect(item.locator('.cx-badge')).toHaveCount(1);
+      expect((await item.textContent())?.trim().length ?? 0).toBeGreaterThan(6);
     }
     // 管理员会话不应出现「角色」告警（不伪造问题）
     await expect(page.locator('[data-testid="sec-issue-chk-role"]')).toHaveCount(0);
@@ -272,66 +271,45 @@ test.describe('账号与安全页 · 管理员', () => {
     }
   });
 
-  test('几何：四组卡同排等宽；概览检查表宽于加密卡并同顶对齐', async ({ page }) => {
+  test('几何：密钥页四读数同排等宽；维护页分组卡等宽', async ({ page }) => {
     await page.goto(APP);
+    await secTab(page, 2);
     const g = await page.evaluate(() => {
-      const r = (sel: string) => {
-        const el = document.querySelector(sel);
-        if (!el) return null;
-        const b = el.getBoundingClientRect();
-        return { x: b.x, y: b.y, w: b.width, h: b.height };
-      };
-      return {
-        account: r('[data-testid="security-group-account"]'),
-        session: r('[data-testid="security-group-session"]'),
-        l0: r('[data-testid="security-group-l0"]'),
-        chain: r('[data-testid="security-group-chain"]'),
-        grid: r('.cx-grid4'),
-      };
-    });
-    for (const k of ['account', 'session', 'l0', 'chain'] as const) expect(g[k]).not.toBeNull();
-    // 默认 1280 视口、内容 1180：四组卡一行排开，等宽同顶
-    expect(Math.abs(g.account!.y - g.session!.y)).toBeLessThanOrEqual(1);
-    expect(Math.abs(g.account!.y - g.l0!.y)).toBeLessThanOrEqual(1);
-    expect(Math.abs(g.account!.y - g.chain!.y)).toBeLessThanOrEqual(1);
-    expect(Math.abs(g.account!.w - g.session!.w)).toBeLessThanOrEqual(1);
-    expect(Math.abs(g.account!.w - g.l0!.w)).toBeLessThanOrEqual(1);
-    expect(Math.abs(g.account!.w - g.chain!.w)).toBeLessThanOrEqual(1);
-    expect(g.account!.x).toBeLessThan(g.session!.x);
-    expect(g.session!.x).toBeLessThan(g.l0!.x);
-    expect(g.l0!.x).toBeLessThan(g.chain!.x);
-
-    // 概览页签：检查表整行 + 加密卡同顶，检查列更宽（1.65fr / 1fr）
-    const s = await page.evaluate(() => {
-      const r = (sel: string) => {
-        const el = document.querySelector(sel);
-        if (!el) return null;
+      const rect = (el: Element) => {
         const b = el.getBoundingClientRect();
         return { x: b.x, y: b.y, w: b.width };
       };
-      return {
-        checks: r('.sec-overview-grid > section:first-child'),
-        enc: r('[data-testid="encrypt-card"]'),
-      };
+      const kpis = Array.from(document.querySelectorAll('[data-testid="keys-readout"] .cx-kpi')).map(rect);
+      return kpis;
     });
-    expect(s.enc).not.toBeNull();
-    expect(Math.abs(s.checks!.y - s.enc!.y)).toBeLessThanOrEqual(2);
-    expect(s.checks!.w).toBeGreaterThan(s.enc!.w);
+    expect(g.length).toBe(4);
+    for (const k of g.slice(1)) {
+      expect(Math.abs(k.y - g[0].y)).toBeLessThanOrEqual(1);
+      expect(Math.abs(k.w - g[0].w)).toBeLessThanOrEqual(1);
+      expect(k.x).toBeGreaterThan(g[0].x);
+    }
+    await secTab(page, 3);
+    const m = await page.evaluate(() => {
+      const rect = (sel: string) => {
+        const el = document.querySelector(sel)!;
+        const b = el.getBoundingClientRect();
+        return { x: b.x, y: b.y, w: b.width };
+      };
+      return [rect('[data-testid="maintenance-cards-l0"]'), rect('[data-testid="maintenance-cards-db"]')];
+    });
+    expect(Math.abs(m[0].x - m[1].x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(m[0].w - m[1].w)).toBeLessThanOrEqual(1);
+    expect(m[1].y).toBeGreaterThan(m[0].y);
   });
 
-  test('白底：四组卡与页签内卡片 = --surface（浅色 #FFFFFF / 深色 #0C1424）', async ({ page }) => {
+  test('白底：页签内卡片 = --surface（浅色 #FFFFFF / 深色 #0C1424）', async ({ page }) => {
     await page.goto(APP);
     const read = () => page.evaluate(() => {
-      const groups = Array.from(document.querySelectorAll('[data-testid^="security-group-"]'))
-        .map((el) => getComputedStyle(el as HTMLElement).backgroundColor);
       const cards = Array.from(document.querySelectorAll('.af-page .card'))
         .filter((el) => (el as HTMLElement).offsetParent !== null)
         .map((el) => getComputedStyle(el as HTMLElement).backgroundColor);
-      return { groups, cards };
+      return { cards };
     });
-    const light = await read();
-    expect(light.groups.length).toBe(4);
-    for (const bg of light.groups) expect(bg).toBe('rgb(255, 255, 255)');
     // 五个页签逐个检查页签内真实卡片（概览页可无 .card，其余页必须有）
     let sawCard = false;
     for (const i of [0, 1, 2, 3, 4] as const) {
@@ -345,7 +323,6 @@ test.describe('账号与安全页 · 管理员', () => {
     await secTab(page, 1);
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
     const dark = await read();
-    for (const bg of dark.groups) expect(bg).toBe('rgb(12, 20, 36)');
     expect(dark.cards.length).toBeGreaterThan(0);
     for (const bg of dark.cards) expect(bg).toBe('rgb(12, 20, 36)');
   });

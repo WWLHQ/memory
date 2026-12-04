@@ -105,10 +105,10 @@ export function OwnerBindingsCard({ enabled }: { enabled: boolean }) {
 
   return (
     <div className="card" data-testid="owner-bindings-card">
-      <div className="section-title">个人记忆账号绑定（哪个登录账号的个人记忆归到哪个本机用户）</div>
+      <div className="section-title">个人记忆账号绑定</div>
       {!hostReady && (
         <div className="note" data-testid="owner-bindings-unavailable">
-          当前为浏览器环境，读不到本机绑定文件；请在桌面端查看。
+          桌面端查看；浏览器读不到绑定文件。
         </div>
       )}
       {hostReady && readErr && (
@@ -117,9 +117,7 @@ export function OwnerBindingsCard({ enabled }: { enabled: boolean }) {
       {hostReady && !readErr && bindings !== null && (
         <>
           <div className="note" data-testid="owner-bindings-summary">
-            这里决定每个登录账号写的个人记忆归谁：有绑定的账号，其个人记忆可以被 Agent 召回；
-            没绑定的账号，个人条目只在本机可见（这是安全默认，不是故障）。
-            {enabled ? '两个账号绑到同一个目标会被拒绝，防止把两边的个人记忆混成一份。' : '修改需管理员账号。'}
+            绑定后可被 Agent 召回；未绑定仅本机可见。一个目标只绑一个账号。{enabled ? '' : '修改需管理员。'}
             {` ${BINDING_SOURCE_LABELS[source]}`}
           </div>
           <table className="ltable" data-testid="owner-bindings-table">
@@ -132,7 +130,7 @@ export function OwnerBindingsCard({ enabled }: { enabled: boolean }) {
             <tbody>
               {effective.length === 0 && (
                 <tr data-testid="owner-bindings-empty">
-                  <td colSpan={2} className="dim">暂无绑定（所有账号的个人记忆都仅本机可见）。</td>
+                  <td colSpan={2} className="dim">暂无绑定（个人记忆仅本机可见）。</td>
                 </tr>
               )}
               {effective.map((row, idx) => (
@@ -146,7 +144,7 @@ export function OwnerBindingsCard({ enabled }: { enabled: boolean }) {
           </table>
           {source === 'env' && (
             <div className="note" data-testid="owner-bindings-env-note">
-              上面显示的是当前真正生效的绑定（来自系统环境变量）；环境变量清除并重启前，下方文件内容不会生效。
+              当前真正生效的绑定：系统环境变量；清除并重启前，文件配置不生效。
             </div>
           )}
           {!enabled && (
@@ -196,12 +194,11 @@ export function OwnerBindingsCard({ enabled }: { enabled: boolean }) {
                 <button type="button" className="btn" data-testid="owner-bindings-add" disabled={busy} onClick={addRow}>
                   添加一条绑定
                 </button>
-                <span className="dim">新绑定的目标默认填本机用户标识（{kernelUserId || '读取中'}）；绑到别的目标不会生效、保存时会被拒绝。</span>
+                <span className="dim">目标默认本机用户标识（{kernelUserId || '读取中'}）；绑其他目标会被拒绝。</span>
               </div>
               <div className="row" data-testid="owner-bindings-confirm">
                 <span className="dim">
-                  保存前会自动备份绑定文件（首次配置没有旧文件则不备份），写入会留审计（含修改前后与审计编号）。
-                  逐字输入 {BINDING_CONFIRM_WORD} 才能点保存；保存后需重启应用才生效。
+                  保存前自动备份并留审计。逐字输入 {BINDING_CONFIRM_WORD}；重启生效。
                 </span>
                 <input
                   data-testid="owner-bindings-word"
@@ -219,8 +216,7 @@ export function OwnerBindingsCard({ enabled }: { enabled: boolean }) {
           {receipt && <div className="note" data-testid="owner-bindings-receipt">{receipt}</div>}
           {actionErr && <div className="note" data-testid="owner-bindings-action-error" style={{ color: 'var(--err)' }}>{actionErr}</div>}
           <div className="note">
-            口径边界：绑定是「登录账号 → 本机用户」的对应关系；本机用户标识在上方「本机租户身份」卡里维护，
-            若那边的用户标识改了，这里的绑定会失配，需要回到这张卡重新核对。
+            绑定 = 登录账号 → 本机用户；租户用户改后需重核。
           </div>
         </>
       )}

@@ -113,8 +113,7 @@ export function L0OwnerBackfillCard({ enabled, role }: { enabled: boolean; role:
     <div className="card" data-testid="l0-owner-backfill">
       <b>存量 L0 归属回填</b>
       <div className="note" style={{ marginTop: 4 }}>
-        归属元数据上线前的存量密文没有记录归属人，本人直读读不到它们（fail-closed，不猜归属）。
-        回填把无归属条目归属到<b>下方选择的账号</b>；只改归属元数据、不碰密文，执行前自动备份 L0 库文件。
+        上线前存量密文无归属，本人直读会跳过。回填只改归属，执行前自动备份。
       </div>
       <div style={{ margin: '8px 0', fontSize: 13 }}>
         {preview?.ok ? (
@@ -127,7 +126,7 @@ export function L0OwnerBackfillCard({ enabled, role }: { enabled: boolean; role:
       </div>
       {noOwner !== null && noOwner > 0 && !confirming && role !== 'admin' && (
         <div className="note" data-testid="l0-backfill-need-admin" style={{ color: '#e0a84f' }}>
-          回填需<b>管理员账号</b>登录后执行（当前为成员登录）。当前登录账号的直读也只覆盖归属到自己的条目。
+          回填需管理员；成员仅见归属到自己的条目。
         </div>
       )}
       {noOwner !== null && noOwner > 0 && !confirming && role === 'admin' && (

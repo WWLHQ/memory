@@ -183,11 +183,11 @@ export function LedgerResetCard({ enabled }: { enabled: boolean }) {
       <div className="section-title">记忆库清空重采</div>
       {!hostReady && (
         <div className="note" data-testid="ledger-reset-unavailable">
-          当前为浏览器环境，记忆库由桌面主进程持有写锁，清空与重采需在桌面端执行。
+          桌面端执行；浏览器只读。
         </div>
       )}
       {hostReady && !enabled && (
-        <div className="note" data-testid="ledger-reset-need-admin">需管理员账号才能执行清空（预览与执行都在主进程校验）。</div>
+        <div className="note" data-testid="ledger-reset-need-admin">需管理员权限。</div>
       )}
       {enabled && hostReady && (
         <>
@@ -195,7 +195,7 @@ export function LedgerResetCard({ enabled }: { enabled: boolean }) {
             <button type="button" className="btn" data-testid="ledger-reset-preview" disabled={busy} onClick={() => void refresh()}>
               重新预览
             </button>
-            <span className="dim">只读统计当前库内容，不改动任何数据</span>
+            <span className="dim">只读统计，不改数据</span>
             {collector && (
               <span className="dim">采集源 {collector.sourceCount} 个 · 单轮上限 {collector.maxPerRound} 条</span>
             )}
@@ -210,20 +210,19 @@ export function LedgerResetCard({ enabled }: { enabled: boolean }) {
           )}
           {preview && preview.with_l0_cipher > 0 && (
             <div className="note" style={{ color: 'var(--err)' }} data-testid="ledger-reset-l0-warn">
-              这 <b>{preview.with_l0_cipher}</b> 条带 L0 原文的行删掉后，其 L0 密文会<b>同步销毁</b>，且<b>不能</b>用「按 L0 重建」找回
-              （重建只救整库丢失，救不回逐行删掉的原文）——唯一退路是执行前生成的备份目录。
+              这 <b>{preview.with_l0_cipher}</b> 条带 L0 原文：删除会<b>同步销毁</b>，且无法重建，仅本次备份目录可恢复。
             </div>
           )}
           {preview && total === 0 && (
             <div className="note" data-testid="ledger-reset-empty">
-              库内已无记忆行。采集器每 5 分钟自动跑一轮；不想等就点下面这个按钮立即跑一轮。
+              库内无记忆行；采集器每 5 分钟一轮。
               <div className="row">
                 <button type="button" className="btn" data-testid="ledger-reset-trigger" disabled={triggering} onClick={() => void doTrigger()}>
                   {triggering ? '采集进行中…' : '立即采集一轮'}
                 </button>
                 {status?.autoRetryStopped && (
                   <span style={{ color: 'var(--warn)' }} data-testid="ledger-reset-blocked">
-                    自动重试已停（连续失败 {status.consecutiveFails ?? 0} 轮）——修好堵点再手动点。
+                    自动重试已停（连续失败 {status.consecutiveFails ?? 0} 轮）。
                   </span>
                 )}
               </div>
@@ -235,9 +234,7 @@ export function LedgerResetCard({ enabled }: { enabled: boolean }) {
               )}
               {trigger && !trigger.advanced && (
                 <div style={{ color: 'var(--err)' }} data-testid="ledger-reset-trigger-outcome">
-                  本轮没推进：{trigger.reason ?? '主进程未给出原因'}（连续失败 {trigger.fails} 轮）。
-                  写失败最常见的原因是 <b>L0 写密钥未解锁</b>（<code>E_L0_LOCKED</code>）——在「L0 管理」卡解锁后再点一次，
-                  成功后退避自动归零。
+                  本轮没推进：{trigger.reason ?? '主进程未给出原因'}（连续失败 {trigger.fails} 轮）。多为 <b>L0 写密钥未解锁</b>（<code>E_L0_LOCKED</code>），去「L0 管理」解锁后再试。
                 </div>
               )}
               {triggerErr && (
@@ -248,8 +245,7 @@ export function LedgerResetCard({ enabled }: { enabled: boolean }) {
           {total > 0 && (
             <div className="row" data-testid="ledger-reset-confirm">
               <span className="dim">
-                清空不可逆：执行前自动备份数据根（memories.db.json / l0-keyring.json / collector-cursor.json）到备份目录，
-                备份失败一律拒绝清空。逐字输入 {CONFIRM_WORD} 才能点执行。
+                清空不可逆：先自动备份，失败即拒绝。逐字输入 {CONFIRM_WORD} 后执行。
                 {preview && preview.with_l0_cipher > 0 && (
                   <> 注意：<b style={{ color: 'var(--err)' }}>{preview.with_l0_cipher}</b> 条 L0 原文会一起消失，只能靠这次备份恢复。</>
                 )}
@@ -271,16 +267,16 @@ export function LedgerResetCard({ enabled }: { enabled: boolean }) {
               已删除 <b>{report.purged}</b> 条（应删 {report.total}，失败 {report.failed}）· 层级 {kv(report.by_layer)}
               {report.with_l0_cipher > 0 && (
                 <div style={{ color: 'var(--err)' }} data-testid="ledger-reset-l0-receipt">
-                  连带销毁 <b>{report.with_l0_cipher}</b> 条 L0 原文（不可逆，重建无法找回，只能靠下方备份目录恢复）。
+                  连带销毁 <b>{report.with_l0_cipher}</b> 条 L0 原文；不可重建，仅本次备份可恢复。
                 </div>
               )}
               {backup && <div>备份：<code>{backup}</code></div>}
               {cursorReset === false && (
                 <div style={{ color: 'var(--err)' }} data-testid="ledger-reset-cursor-warn">
-                  采集游标文件写入失败——本次内存游标已归零、正在重采，但应用重启后会退回旧游标（可能漏采历史段）。
+                  游标写入失败：本次已归零重采，重启后会退回旧游标。
                 </div>
               )}
-              {cursorReset === true && <div className="dim">采集游标与去重指纹已归零，正在按新规则从各 Agent 会话日志重采。</div>}
+              {cursorReset === true && <div className="dim">游标与去重指纹已归零，正在重采。</div>}
               <div className="dim">审计留痕：security_change / op=ledger_purge（request_id 可在审计页回查）。</div>
             </div>
           )}
@@ -294,7 +290,7 @@ export function LedgerResetCard({ enabled }: { enabled: boolean }) {
                   质量门拦下 {status.apply?.filtered ?? 0} 条。</>
               )}
               <div className="dim">
-                单轮最多 50 条，未采完的部分由 5 分钟周期的自动对账继续补齐；历史会话太多时一次性追不完属正常，不是丢数据。
+                单轮最多 50 条；剩余由 5 分钟周期自动对账补齐。
               </div>
             </div>
           )}
@@ -302,7 +298,7 @@ export function LedgerResetCard({ enabled }: { enabled: boolean }) {
       )}
       {err && <div className="note" data-testid="ledger-reset-error" style={{ color: 'var(--err)' }}>{err}</div>}
       <div className="note">
-        重采只采用户消息（工作日志按整篇显式采 assistant），每条仍过 L0→L1 质量门并留 filtered 审计。
+        重采只取用户消息；每条仍过 L0→L1 质量门。
       </div>
     </div>
   );

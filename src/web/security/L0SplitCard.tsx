@@ -88,11 +88,11 @@ export function L0SplitCard({ enabled }: { enabled: boolean }) {
       <div className="section-title">L0 存量拆分迁移</div>
       {!hostReady && (
         <div className="note" data-testid="l0-split-unavailable">
-          浏览器环境读不到 L0 原数据库写锁，存量拆分需在桌面端执行。
+          浏览器只读；拆分需桌面端。
         </div>
       )}
       {hostReady && !enabled && (
-        <div className="note" data-testid="l0-split-need-admin">需管理员账号才能执行拆分（预览需会话，执行需管理员 + 双库备份）。</div>
+        <div className="note" data-testid="l0-split-need-admin">仅管理员（预览需会话，执行需双库备份）。</div>
       )}
       {enabled && hostReady && (
         <>
@@ -100,7 +100,7 @@ export function L0SplitCard({ enabled }: { enabled: boolean }) {
             <button type="button" className="btn" data-testid="l0-split-preview" disabled={busy} onClick={() => void refresh()}>
               重新预览
             </button>
-            <span className="dim">只读：核对两个库文件各有什么、本轮会搬多少，不改任何数据</span>
+            <span className="dim">只读预览，不改数据</span>
           </div>
           {preview && (
             <div className="note" data-testid="l0-split-preview-report">
@@ -132,7 +132,7 @@ export function L0SplitCard({ enabled }: { enabled: boolean }) {
           )}
           {needSeal && writeUnlocked === false && (
             <div className="note" data-testid="l0-split-need-write-key" style={{ color: 'var(--err)' }}>
-              有 <b>{preview?.plaintext_orig}</b> 行带着明文原文：请先在上方解锁 L0 写密钥，否则本卡拒绝执行——绝不把明文当 L0 存进原数据库。
+              有 <b>{preview?.plaintext_orig}</b> 行明文：先解锁 L0 写密钥，否则拒绝执行。
             </div>
           )}
           {toMove > 0 && (
@@ -174,8 +174,7 @@ export function L0SplitCard({ enabled }: { enabled: boolean }) {
       )}
       {err && <div className="note" data-testid="l0-split-error" style={{ color: 'var(--err)' }}>{err}</div>}
       <div className="note">
-        只换存放位置：L1–L6 正文不变，不重建向量；搬完后 <code>memories.l0.json</code> 是唯一原件副本，
-        需与密钥环、L0 管理密码分开备份。
+        只换存放位置；L1–L6 不变；L0 文件与密钥环分开备份。
       </div>
     </div>
   );

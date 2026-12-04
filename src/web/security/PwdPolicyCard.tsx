@@ -42,7 +42,7 @@ export function PwdPolicyCard({ policy, history = [], onChange, readOnly = false
         <label style={{ fontSize: 12 }}>历史
           <input type="number" min={1} max={10} value={policy.history_count} style={{ width: 44 }} data-testid="pwd-history"
             onChange={(e) => onChange({ ...policy, history_count: Number(e.target.value) }, `历史次数=${e.target.value}`)} />
-          次不可重复
+          次（查重未接入）
         </label>
       </div>
       </fieldset>

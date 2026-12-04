@@ -68,11 +68,11 @@ export function LegacyLedgerCard({ enabled }: { enabled: boolean }) {
       <div className="section-title">遗留账本清理</div>
       {!hostReady && (
         <div className="note" data-testid="legacy-unavailable">
-          当前为浏览器环境，无主进程账本可清理（需桌面端）。
+          桌面端可清理；浏览器只读。
         </div>
       )}
       {hostReady && !enabled && (
-        <div className="note" data-testid="legacy-need-admin">需管理员账号才能执行清理（预览与执行都在主进程校验）。</div>
+        <div className="note" data-testid="legacy-need-admin">需管理员权限。</div>
       )}
       {enabled && hostReady && (
         <>
@@ -80,7 +80,7 @@ export function LegacyLedgerCard({ enabled }: { enabled: boolean }) {
             <button type="button" className="btn" data-testid="legacy-scan" disabled={busy} onClick={() => void refresh()}>
               重新预览
             </button>
-            <span className="dim">只读扫描，不改动任何数据</span>
+            <span className="dim">只读扫描，不改数据</span>
           </div>
           {scan && (
             <div className="note" data-testid="legacy-scan-report">
@@ -99,13 +99,12 @@ export function LegacyLedgerCard({ enabled }: { enabled: boolean }) {
             </div>
           )}
           {scan && scan.hits === 0 && (
-            <div className="note" data-testid="legacy-clean">账本干净：没有「未接 LLM 却带 L2–L6」的历史行。</div>
+            <div className="note" data-testid="legacy-clean">账本干净：无遗留层级行。</div>
           )}
           {confirming && (
             <div className="row" data-testid="legacy-confirm">
               <span className="dim">
-                确认把这 {scan?.hits ?? 0} 条的历史层级内容删掉、正文改回真实的 L1 脱敏原文？
-                执行前自动备份数据根，L0 密文不受影响。
+                删除这 {scan?.hits ?? 0} 条历史层级，正文回 L1；先自动备份，L0 不动。
               </span>
               <button type="button" className="btn danger" data-testid="legacy-demote-yes" disabled={busy}
                 onClick={() => void doDemote()}>
@@ -122,14 +121,14 @@ export function LegacyLedgerCard({ enabled }: { enabled: boolean }) {
               扫描 {report.scanned} · 命中 {report.hits} · 已降级 <b>{report.demoted}</b> ·
               跳过 {report.skipped}（缺 L1 {report.missing_l1}） · 原层级 {layerSummary(report.by_layer)}
               {backup && <> · 备份 <code>{backup}</code></>}
-              <div className="dim">审计留痕：security_change / op=legacy_layer_demote（request_id 可在审计页回查）。</div>
+              <div className="dim">审计：security_change / legacy_layer_demote。</div>
             </div>
           )}
         </>
       )}
       {err && <div className="note" data-testid="legacy-error" style={{ color: 'var(--err)' }}>{err}</div>}
       <div className="note">
-        只降级「未接真实 LLM 却带 L2–L6」的历史行；真实 LLM 产物不动，向量不改。
+        只降级未接 LLM 的 L2–L6；真实产物与向量不动。
       </div>
     </div>
   );

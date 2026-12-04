@@ -132,11 +132,11 @@ export function RebuildFromL0Card({ enabled }: { enabled: boolean }) {
       </div>
       {!hostReady && (
         <div className="note" data-testid="l0-rebuild-unavailable">
-          当前为浏览器环境，L0 原数据库与记忆库都由桌面主进程持有写锁，按 L0 重建需在桌面端执行。
+          桌面端执行；浏览器只读。
         </div>
       )}
       {hostReady && !enabled && (
-        <div className="note" data-testid="l0-rebuild-need-admin">需管理员账号才能执行重建（预览需会话，执行需管理员 + 双库备份；密文行还需 L0 查阅会话）。</div>
+        <div className="note" data-testid="l0-rebuild-need-admin">🔒 仅管理员；执行需双库备份，密文需查阅会话。</div>
       )}
       {enabled && hostReady && (
         <>
@@ -144,7 +144,7 @@ export function RebuildFromL0Card({ enabled }: { enabled: boolean }) {
             <button type="button" className="btn" data-testid="l0-rebuild-preview" disabled={busy} onClick={() => void refresh()}>
               重新预览
             </button>
-            <span className="dim">只读：会按每行的 L0 原文判一轮（不改任何数据），所以确实<b>读到了原文</b>——只是不写盘</span>
+            <span className="dim">只读预判，不写盘</span>
           </div>
           <div className="row" data-testid="l0-rebuild-llm">
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -156,8 +156,8 @@ export function RebuildFromL0Card({ enabled }: { enabled: boolean }) {
             </label>
             <span className="dim" data-testid="l0-rebuild-llm-note">
               {llmReady
-                ? '勾选后逐行 × 逐层真调引擎（本机 7B 单次精炼实测约 28s，上千行会跑很久）；每层仍过规格校验，判废即停该层并如实记 refine_failed'
-                : '当前没有「已启用且可运行」的 LLM 引擎：本次只能重建到 L1（L2–L6 会被清空并记 refined_by=stub）。请到参数页配好引擎并「测试连通」后再勾'}
+                ? '勾选后逐行真调引擎；判废即停该层。'
+                : '无可用引擎：只能重建到 L1；L2–L6 清空。'}
             </span>
           </div>
           <div className="row" data-testid="l0-rebuild-view">
@@ -167,7 +167,7 @@ export function RebuildFromL0Card({ enabled }: { enabled: boolean }) {
                 <button type="button" className="btn danger" data-testid="l0-rebuild-view-lock" disabled={busy} onClick={() => void doLock()}>
                   立即锁上
                 </button>
-                <span className="dim">重建会在这一步把密文解成原文（只进判定，绝不进日志/审计/回执）；主进程 5 分钟空闲自动锁</span>
+                <span className="dim">解密仅用于判定，不落日志；空闲 5 分钟自动锁。</span>
               </>
             ) : (
               <>
@@ -178,7 +178,7 @@ export function RebuildFromL0Card({ enabled }: { enabled: boolean }) {
                 <button type="button" className="btn" data-testid="l0-rebuild-view-unlock" disabled={busy || !l0Pwd.trim()} onClick={() => void doUnlock()}>
                   解锁 L0 查阅会话
                 </button>
-                <span className="dim">库里若还有 L0 密文原文，不解锁这些行一律判 view_locked 并且一行不碰</span>
+                <span className="dim">未解锁的 L0 密文行不处理。</span>
               </>
             )}
           </div>
@@ -192,13 +192,13 @@ export function RebuildFromL0Card({ enabled }: { enabled: boolean }) {
               </div>
               {!preview.llm_available && preview.rebuild_deep_cleared > 0 && (
                 <div style={{ color: 'var(--warn)' }}>
-                  本次不调 LLM：<b>{preview.rebuild_deep_cleared}</b> 行当前带着 L2–L6 正文，重建后会被清空（改回真实 L1、refined_by=stub）
+                  本次不调 LLM：<b>{preview.rebuild_deep_cleared}</b> 行 L2–L6 将清空，仅保留 L1。
                 </div>
               )}
               {preview.purge > 0 && <div>拦截码分布：{kv(preview.by_code)} · 原层级 {kv(preview.by_layer)}</div>}
               {preview.unavailable > 0 && (
                 <div>
-                  取不到原文、本轮<b>一行都不碰</b> <b>{preview.unavailable}</b> 条：{kv(preview.by_unavailable)}
+                  取不到原文 <b>{preview.unavailable}</b> 条，本轮不碰：{kv(preview.by_unavailable)}
                   {locked > 0 && <span style={{ color: 'var(--err)' }}>（view_locked = 密文未解锁，解锁后重新预览即可）</span>}
                 </div>
               )}
@@ -226,8 +226,8 @@ export function RebuildFromL0Card({ enabled }: { enabled: boolean }) {
             <div className="row" data-testid="l0-rebuild-confirm">
               <span className="dim">
                 {locked > 0
-                  ? `有 ${locked} 行原文是 L0 密文：请先解锁 L0 查阅会话（主进程在备份之前就拒绝，绝不猜正文）`
-                  : '覆盖不可逆：现有 L1–L6 正文会被新产物替换，执行前自动备份记忆库 + L0 原库 + 密钥环，备份失败一律拒绝改写；逐字输入 ' + CONFIRM_WORD + ' 才能点执行。'}
+                  ? `有 ${locked} 行 L0 密文：先解锁查阅会话。`
+                  : '覆盖不可逆：先备份双库 + 密钥环，失败即拒绝。逐字输入 ' + CONFIRM_WORD + ' 才能点执行。'}
               </span>
               <input
                 data-testid="l0-rebuild-word" value={confirmText}
@@ -249,8 +249,7 @@ export function RebuildFromL0Card({ enabled }: { enabled: boolean }) {
               {report.failed_ids.length > 0 && <div className="dim">失败行 id：<code>{report.failed_ids.join(' ')}</code>（单行失败不中断整轮）</div>}
               {backup && <div>备份：<code>{backup}</code></div>}
               <div className="dim">
-                审计留痕：每改一行一条 memory_op / op=l0_rebuild_row、每删一行一条 memory_op / op=rebuild_purge（只记来源字段、产出层名与计数，
-                绝不记 L0 原文与新正文），整轮一条 security_change / op=layers_rebuild（request_id 可在审计页回查）。
+                审计：memory_op / l0_rebuild_row、rebuild_purge + security_change / layers_rebuild。
               </div>
             </div>
           )}
@@ -258,7 +257,7 @@ export function RebuildFromL0Card({ enabled }: { enabled: boolean }) {
       )}
       {err && <div className="note" data-testid="l0-rebuild-error" style={{ color: 'var(--err)' }}>{err}</div>}
       <div className="note">
-        只重炼已有行的正文，不重采 / 不新建；原文位置不动，旧 L1–L6 只能从回执备份恢复。
+        只重炼正文；不重采/不新建；旧 L1–L6 从备份恢复。
       </div>
     </div>
   );

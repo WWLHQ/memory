@@ -111,10 +111,10 @@ export function TenantIdentityCard({ enabled }: { enabled: boolean }) {
 
   return (
     <div className="card" data-testid="tenant-identity-card">
-      <div className="section-title">本机租户身份（这台设备上所有记忆数据的归属口径）</div>
+      <div className="section-title">本机租户身份</div>
       {!hostReady && (
         <div className="note" data-testid="tenant-identity-unavailable">
-          当前为浏览器环境，读不到本机身份文件；请在桌面端查看。
+          桌面端查看本机身份；浏览器只读。
         </div>
       )}
       {hostReady && readErr && (
@@ -128,8 +128,7 @@ export function TenantIdentityCard({ enabled }: { enabled: boolean }) {
       {hostReady && tenant && (
         <>
           <div className="note" data-testid="tenant-identity-summary">
-            下面三项是这台设备上记忆数据的「户口」：个人记忆归谁、团队边界在哪、多租户隔离到哪层。
-            {enabled ? '修改会影响所有账号、所有历史记忆、Agent 接入与同步口径，请谨慎操作。' : '修改需管理员账号。'}
+            本机数据归属口径。{enabled ? '改动影响全部账号与历史数据。' : '修改需管理员。'}
           </div>
           <table className="ltable" data-testid="tenant-identity-table">
             <thead>
@@ -160,8 +159,7 @@ export function TenantIdentityCard({ enabled }: { enabled: boolean }) {
             <>
               <div className="row" data-testid="tenant-identity-confirm">
                 <span className="dim">
-                  保存前会自动备份本机身份文件，备份成功才允许写入；写入会留审计（含修改前后与审计编号）。
-                  逐字输入 {TENANT_CONFIRM_WORD} 才能点保存；保存后需重启应用才生效。
+                  保存前备份并留审计。逐字输入 {TENANT_CONFIRM_WORD}；重启生效。
                 </span>
                 <input
                   data-testid="tenant-identity-word"
@@ -178,7 +176,7 @@ export function TenantIdentityCard({ enabled }: { enabled: boolean }) {
                 <button type="button" className="btn" data-testid="tenant-identity-normalize" disabled={busy} onClick={() => void doNormalize()}>
                   把存量记忆归一到本机身份
                 </button>
-                <span className="dim">只改历史记忆的团队/企业归属以匹配上表，不动个人归属与正文；执行前自动备份账本。</span>
+                <span className="dim">只改历史团队/企业归属；不动个人归属与正文。</span>
               </div>
             </>
           )}
@@ -186,8 +184,7 @@ export function TenantIdentityCard({ enabled }: { enabled: boolean }) {
           {normalizeReport && <div className="note" data-testid="tenant-identity-normalize-report">{normalizeReport}</div>}
           {actionErr && <div className="note" data-testid="tenant-identity-action-error" style={{ color: 'var(--err)' }}>{actionErr}</div>}
           <div className="note">
-            口径边界：这里读写的「本机身份」是设备级真源文件，与顶栏登录账号是两套值（登录账号属于登录服务），
-            两者各有各的用途，卡片不会把它们合并显示。
+            设备级身份，与登录账号分开。
           </div>
         </>
       )}

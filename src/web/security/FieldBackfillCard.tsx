@@ -95,11 +95,11 @@ export function FieldBackfillCard({ enabled }: { enabled: boolean }) {
       </div>
       {!hostReady && (
         <div className="note" data-testid="fields-backfill-unavailable">
-          当前为浏览器环境，记忆库由桌面主进程持有写锁，字段回填需在桌面端执行。
+          桌面端执行；浏览器只读。
         </div>
       )}
       {hostReady && !enabled && (
-        <div className="note" data-testid="fields-backfill-need-admin">需管理员账号才能执行回填（预览需会话，执行需管理员 + 备份）。</div>
+        <div className="note" data-testid="fields-backfill-need-admin">需管理员权限。</div>
       )}
       {enabled && hostReady && (
         <>
@@ -107,7 +107,7 @@ export function FieldBackfillCard({ enabled }: { enabled: boolean }) {
             <button type="button" className="btn" data-testid="fields-backfill-preview" disabled={busy} onClick={() => void refresh()}>
               重新预览
             </button>
-            <span className="dim">只读：逐行看缺哪个字段、能不能从行上正文算出来，不改任何数据</span>
+            <span className="dim">只读预览，不改数据</span>
           </div>
           <label className="row" data-testid="fields-backfill-excerpt-toggle" style={{ cursor: busy ? 'not-allowed' : 'pointer' }}>
             <input
@@ -117,8 +117,7 @@ export function FieldBackfillCard({ enabled }: { enabled: boolean }) {
               onChange={(e) => setIncludeExcerpt(e.target.checked)}
             />
             <span>
-              同时补齐原文摘录 <code>source_excerpt</code>（REQ-014 C6-B：只从 L1 明文经脱敏派生、≤200 字；
-              L0 密文不参与，算不出的原样留着。默认不勾选，不影响原有指纹/向量回填）
+              同时补原文摘录 <code>source_excerpt</code>（L1 脱敏派生，≤200 字；L0 不参与）
             </span>
           </label>
           {preview && (
@@ -146,7 +145,7 @@ export function FieldBackfillCard({ enabled }: { enabled: boolean }) {
           )}
           {preview && preview.sample.length > 0 && (
             <div className="note" data-testid="fields-backfill-sample">
-              样本（本轮会写盘的行，最多 20 条 · 只报字段缺口，正文一个字不上屏；补不出的行只计数、不列样本）：
+              样本（最多 20 条；只报字段缺口，不上正文）：
               <ul style={{ margin: '4px 0 0 18px', padding: 0 }}>
                 {preview.sample.slice(0, 8).map((s) => (
                   <li key={s.mem_id} className="dim">
@@ -159,14 +158,13 @@ export function FieldBackfillCard({ enabled }: { enabled: boolean }) {
           )}
           {preview && fillable === 0 && (
             <div className="note" data-testid="fields-backfill-clean">
-              该补的都补上了：没有可从行上正文算出却仍为空的字段。补不出的行（上面明列的条数）保持原样，本通道不猜。
+              可补字段已补齐；补不出的行保持原样。
             </div>
           )}
           {fillable > 0 && (
             <div className="row" data-testid="fields-backfill-confirm">
               <span className="dim">
-                执行前自动备份数据根到备份目录，备份失败一律拒绝改写。本通道<b>不删行、不改正文、不动层级与 version</b>
-                （所以没有逐字口令），但仍是批量改写账本，请确认预览数字无误再点。
+                执行前自动备份，失败即拒绝。不删行、不改正文/层级/version。
               </span>
               <button type="button" className="btn" data-testid="fields-backfill-run" disabled={!canRun} onClick={() => void doRun()}>
                 补齐缺失字段（{fillable} 行）
@@ -187,8 +185,7 @@ export function FieldBackfillCard({ enabled }: { enabled: boolean }) {
               )}
               {backup && <div>备份：<code>{backup}</code></div>}
               <div className="dim">
-                审计留痕：每补一行一条 memory_op / op=field_backfill（只有字段名与长度，无正文），
-                整轮一条 security_change / op=field_backfill（request_id 可在审计页回查）。
+                审计：memory_op / security_change 均记 op=field_backfill。
               </div>
             </div>
           )}
@@ -196,7 +193,7 @@ export function FieldBackfillCard({ enabled }: { enabled: boolean }) {
       )}
       {err && <div className="note" data-testid="fields-backfill-error" style={{ color: 'var(--err)' }}>{err}</div>}
       <div className="note">
-        只补 sha256 与 embedding（与写入 / 补炼 / 重建同公式）；正文、层级、版本、L0 一概不动，已删行不碰。
+        只补 sha256 / embedding；正文、层级、版本、L0 不动。
       </div>
     </div>
   );

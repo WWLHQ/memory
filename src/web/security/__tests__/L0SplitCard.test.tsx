@@ -84,7 +84,7 @@ describe('L0SplitCard（批次37-C 存量拆分迁移）', () => {
     const { splitRun } = mockHost({ writeUnlocked: false });
     render(<L0SplitCard enabled />);
     await waitFor(() => expect(screen.getByTestId('l0-split-confirm')).toBeInTheDocument());
-    expect(screen.getByTestId('l0-split-need-write-key')).toHaveTextContent('请先在上方解锁 L0 写密钥');
+    expect(screen.getByTestId('l0-split-need-write-key')).toHaveTextContent('先解锁 L0 写密钥');
     fireEvent.change(screen.getByTestId('l0-split-word'), { target: { value: 'SPLIT' } });
     expect(screen.getByTestId('l0-split-run')).toBeDisabled();
     fireEvent.click(screen.getByTestId('l0-split-run'));

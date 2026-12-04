@@ -101,7 +101,7 @@ describe('RebuildFromL0Card（批次37-E 按 L0 重建）', () => {
     expect(text).toContain('pinned/locked 受保护 3');
     expect(text).toContain('narration × 36');
     // 不勾 LLM 就必须把「深层会被清空」讲出来
-    expect(screen.getByTestId('l0-rebuild-preview-report')).toHaveTextContent('986 行当前带着 L2–L6 正文，重建后会被清空');
+    expect(screen.getByTestId('l0-rebuild-preview-report')).toHaveTextContent('986 行 L2–L6 将清空，仅保留 L1');
     // 样本只给 id / 处置 / 码 / 原文来源
     const sample = screen.getByTestId('l0-rebuild-sample').textContent ?? '';
     expect(sample).toContain('mem_b1');
@@ -123,7 +123,7 @@ describe('RebuildFromL0Card（批次37-E 按 L0 重建）', () => {
     await waitFor(() => expect(screen.getByTestId('l0-rebuild-run')).toBeInTheDocument());
     fireEvent.change(screen.getByTestId('l0-rebuild-word'), { target: { value: 'REBUILD' } });
     expect(screen.getByTestId('l0-rebuild-run')).toBeDisabled();
-    expect(screen.getByTestId('l0-rebuild-confirm')).toHaveTextContent('有 1641 行原文是 L0 密文');
+    expect(screen.getByTestId('l0-rebuild-confirm')).toHaveTextContent('有 1641 行 L0 密文');
     expect(screen.getByTestId('l0-rebuild-preview-report')).toHaveTextContent('view_locked × 1641');
   });
 

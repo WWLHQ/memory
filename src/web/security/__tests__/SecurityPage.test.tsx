@@ -270,8 +270,8 @@ describe('SecurityPage (P12-T4 编排)', () => {
 
   it('策略卡如实标注：已保存到后端并对注册/改密生效，历史查重未接入', () => {
     render(<SecurityPage />);
-    expect(screen.getByTestId('pwd-policy-scope')).toHaveTextContent('已保存到本机登录后端');
-    expect(screen.getByTestId('pwd-policy-scope')).toHaveTextContent('历史密码查重');
+    expect(screen.getByTestId('pwd-policy-scope')).toHaveTextContent('策略存本机后端');
+    expect(screen.getByTestId('pwd-policy-scope')).toHaveTextContent('历史密码查重未接入');
   });
 
   it('多次安全操作逐条落账（append-only，不复写）', async () => {
@@ -387,9 +387,8 @@ describe('SecurityPage (P12-T4 编排)', () => {
     expect(list.querySelectorAll('[data-testid^="sec-issue-"]')).toHaveLength(count);
 
     const chainIssue = screen.getByTestId('sec-issue-chk-chain');
-    expect(chainIssue.textContent).toContain('为什么');
-    expect(chainIssue.textContent).toContain('需要');
-    expect(chainIssue.textContent).toContain('处理后');
+    expect(chainIssue.textContent).toContain('未签名旧段');
+    expect(chainIssue.textContent).toContain('只补签名');
     expect(screen.getByTestId('sec-fix-chain')).not.toBeDisabled();
 
     fireEvent.click(screen.getByTestId('sec-fix-chain'));
@@ -411,15 +410,15 @@ describe('SecurityPage (P12-T4 编排)', () => {
     fireEvent.click(chip);
     const roleIssue = screen.getByTestId('sec-issue-chk-role');
     // 人话：讲清是权限设计不是故障，且点名"自己没法提权"
-    expect(roleIssue.textContent).toContain('普通成员账号');
-    expect(roleIssue.textContent).toContain('不是出了故障');
-    expect(roleIssue.textContent).toContain('不允许自己给自己提权');
+    expect(roleIssue.textContent).toContain('普通成员');
+    expect(roleIssue.textContent).toContain('不能自提权');
     // 按钮是真正可执行的方向（换管理员账号），不再跳到对成员禁用的账号表/L0 卡
     const fixBtn = screen.getAllByTestId('sec-fix-admin-login');
     expect(fixBtn.length).toBeGreaterThan(0);
     expect(fixBtn[0].textContent).toContain('管理员账号重新登录');
     expect(screen.queryByTestId('sec-fix-role')).not.toBeInTheDocument();
     expect(screen.queryByTestId('sec-fix-l0')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('sec-fix-chain')).not.toBeInTheDocument();
   });
 
   it('跟随壳层深色主题：挂载即设置 html[data-theme="dark"]', () => {
@@ -434,19 +433,20 @@ describe('SecurityPage (P12-T4 编排)', () => {
     }
   });
 
-  it('新增：顶部安全摘要读数条 + 四个场景分组（真实检查失败如实标注）', async () => {
+  it('新增：顶部读数条四项真实读数，概览不再重复四分组', async () => {
     mockHomeBackend();
     render(<SecurityPage />);
     const readout = screen.getByTestId('security-readout');
     expect(readout).toHaveTextContent('账号与角色');
+    expect(readout).toHaveTextContent('登录会话');
     expect(readout).toHaveTextContent('L0 密钥环');
-    expect(readout).toHaveTextContent('审计链完整性');
+    expect(readout).toHaveTextContent('待处理');
     for (const id of ['account', 'session', 'l0', 'chain']) {
-      expect(screen.getByTestId(`security-group-${id}`)).toBeInTheDocument();
+      expect(screen.queryByTestId(`security-group-${id}`)).not.toBeInTheDocument();
     }
-    // 未注入 L0 密钥环 → 场景卡如实展示真实错误码，不伪造「已解锁」
-    await waitFor(() => expect(screen.getByTestId('security-group-l0')).toHaveTextContent('错误'));
-    // 场景卡动作真跳转到密码策略面板
+    // 未注入 L0 密钥环 → 读数如实写「不可用」，不伪造「已解锁」
+    await waitFor(() => expect(readout).toHaveTextContent('不可用'));
+    // 快捷入口真跳转到密码策略面板
     fireEvent.click(screen.getByTestId('security-jump-policy'));
     expect(screen.getByTestId('pwd-upper')).toBeInTheDocument();
   });

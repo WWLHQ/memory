@@ -81,7 +81,7 @@ export function L0AdminCard({ enabled }: { enabled: boolean }) {
       <div className="card" data-testid="l0-admin-card">
         <b>🔐 L0 密钥环</b>
         <div className="note" data-testid="l0-admin-required">
-          下列动作仅管理员可操作：管理密码、发放/撤销成员写密钥、查阅授权与旧数据迁移（迁移在「数据维护」）。成员写解锁入口见「密钥与凭证」页签的「本账号写密钥」。
+          🔒 仅管理员可操作：管理密码、成员写密钥、授权与迁移。成员解锁见「密钥与凭证」页签。
         </div>
       </div>
     );
@@ -263,8 +263,7 @@ export function L0AdminCard({ enabled }: { enabled: boolean }) {
 
       <div className="section-title">成员写密钥（管理员发放 · 成员自解锁）</div>
       <div className="note" data-testid="l0-member-wrap-note">
-        给成员发一把写解锁口令（≥{MIN_LEN} 位）：成员登录后用该口令就地解锁写密钥，与管理密码互不替代。
-        发放前请先解锁本账号写密钥（上方）；撤销后该成员将无法自解锁写密钥。未发放则不显示口令框（成员只能等管理员解锁）。
+        成员写解锁口令（≥{MIN_LEN} 位）；先解锁本账号写密钥，撤销后成员不能自解锁。
       </div>
       <div className="row" data-testid="l0-member-wrap-form">
         <input type="text" data-testid="l0-member-id" value={memberId} placeholder="成员账号 user_id"
@@ -299,8 +298,7 @@ export function L0AdminCard({ enabled }: { enabled: boolean }) {
         <div className="note" data-testid="l0-member-wrap-empty">尚未为任何成员发放写解锁口令</div>
       )}
       <div className="note" data-testid="l0-member-wrap-scope-note">
-        口径：这里发的是<b>写</b>钥匙（解写密钥 → 能加密写入），<b>不会</b>出现在下方「查阅授权列表」——
-        那一条是解密查阅的一次性授权密码，两套互不替代。成员发没发到，看本表；成员自己也能在「本账号写密钥」里自证。
+        写钥匙只加密写入，不会出现在下方「查阅授权列表」；两套互不替代。
       </div>
 
       <div className="section-title">查阅申请（非管理员提交 → 管理员批准/拒绝）</div>
@@ -372,12 +370,12 @@ export function L0AdminCard({ enabled }: { enabled: boolean }) {
       </table>
       {grants.length === 0 && (
         <div className="note" data-testid="l0-grant-empty">
-          暂无查阅授权记录（写解锁口令在上方「已发放写密钥」表里，不在此表）
+          暂无查阅授权；写解锁口令在上方「已发放写密钥」表里。
         </div>
       )}
 
       <div className="note">
-        红线：管理密码/授权密码/DEK 不进日志、审计与 URL；审计只记 grant_id · 账号 · 动作 · 结果。
+        红线：密钥/密码不进日志、审计、URL。
       </div>
     </div>
   );
