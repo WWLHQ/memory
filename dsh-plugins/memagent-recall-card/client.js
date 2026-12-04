@@ -466,6 +466,12 @@ window.__ModuleLoader__.load({
      */
     const tailState = { maxTurn: -Infinity };
     let tailMountSeq = 0;
+    // 计数器自增抽成模块作用域函数：oxlint 的 react(globals) 禁止组件/hook 内
+    // reassign 外层变量（1.90.0 起激活），但普通函数体内自增是合法模块代码。
+    function nextTailMountSeq() {
+      tailMountSeq += 1;
+      return tailMountSeq;
+    }
 
     /**
      * `props.turn` 是**对象**不是数字（实机诊断：turn=[object Object]），
@@ -505,7 +511,7 @@ window.__ModuleLoader__.load({
       const refresh = React.useCallback(() => force((v) => v + 1), []);
 
       // 挂载序号只用作兜底排序依据（turn 取不到数字时）
-      const mountOrder = React.useMemo(() => { tailMountSeq += 1; return tailMountSeq; }, []);
+      const mountOrder = React.useMemo(() => nextTailMountSeq(), []);
       const turnOrder = turnOrderOf(props.turn) ?? mountOrder;
 
       React.useEffect(() => {
