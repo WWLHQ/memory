@@ -8,12 +8,13 @@ import { getKernel, getKernelStorage } from '../kernel.ts';
 import { policyFor } from '../../core/memagent/forgetting.ts';
 import { isInternalPrefRow } from '../../core/memagent/paramsSnapshot.ts';
 import { canMigrate } from './logic.ts';
+import { isPersistedStatus, statusLabel } from './labels.ts';
 import type { LifeOp, LifecycleRecord, MemoryStatus, OpResult } from './types.ts';
 
 const DAY = 24 * 3600 * 1000;
 
-/** 内核五档温度（17.7）→ 页面六态（9.10.1）：读到的 decay_class 翻译成六态 chip。
- *  诚实口径：内核无 stale/deprecated 独立标记，只翻译可推的 4 态（active/hibernating/archived/dormant）。 */
+/** 内核五档温度（17.7）→ 页面状态：只翻译真实可持久化的四态。
+ *  merged_into 是独立真实字段，存在时显示「已合并」，不伪造 stale/deprecated。 */
 export const DECAY_TO_STATUS: Record<Memory['decay_class'], MemoryStatus> = {
   hot: 'active',
   warm: 'active',
@@ -22,7 +23,7 @@ export const DECAY_TO_STATUS: Record<Memory['decay_class'], MemoryStatus> = {
   dormant: 'dormant',
 };
 
-/** 六态（9.10.1）→ 内核五档温度（17.7）：迁移时写 decay_class */
+/** 已持久化状态 → 内核五档温度。调用方必须先过 isPersistedStatus，禁止写 stale/deprecated。 */
 export const STATUS_TO_DECAY: Record<MemoryStatus, Memory['decay_class']> = {
   active: 'hot',
   hibernating: 'cold',
@@ -31,6 +32,21 @@ export const STATUS_TO_DECAY: Record<MemoryStatus, Memory['decay_class']> = {
   archived: 'archived',
   dormant: 'dormant',
 };
+
+/** 真实状态：merged_into 优先；其余由 decay_class 翻译。 */
+export function deriveStatus(m: Memory): MemoryStatus {
+  return m.merged_into ? 'deprecated' : DECAY_TO_STATUS[m.decay_class];
+}
+
+function presence(m: Memory) {
+  return {
+    half_life_days: typeof m.half_life_days === 'number',
+    confidence: typeof m.confidence === 'number',
+    importance: typeof m.importance === 'number',
+    access_count: typeof m.access_count === 'number',
+    reinforce_count: typeof m.reinforce_count === 'number',
+  };
+}
 
 /** 共享 storage（与全部页面同源） */
 function getStorage(): StorageBackend {
@@ -42,13 +58,14 @@ function getAgent(): Promise<MemAgent> {
   return Promise.resolve(getKernel());
 }
 
-/** 内核 Memory → 页面 LifecycleRecord：六态由真实 decay_class 翻译；参数取真实字段 */
+/** 内核 Memory → 页面 LifecycleRecord：缺值保留数值初值供调参，但 present 标记为 false。 */
 export function toLifecycleRecord(m: Memory): LifecycleRecord {
   const ageDays = Math.max(0, Math.floor((Date.now() - (m.created_at ?? Date.now())) / DAY));
   return {
     id: m.mem_id,
     content: m.content,
-    status: DECAY_TO_STATUS[m.decay_class],
+    status: deriveStatus(m),
+    ...(m.merged_into ? { replaced_by: m.merged_into } : {}),
     ageDays,
     half_life_days: m.half_life_days ?? policyFor(m.category).half_life_days,
     confidence: m.confidence ?? 0.5,
@@ -58,6 +75,7 @@ export function toLifecycleRecord(m: Memory): LifecycleRecord {
     pinned: m.pinned,
     locked: m.locked,
     decay_class: m.decay_class,
+    present: presence(m),
   };
 }
 
@@ -69,7 +87,7 @@ export async function coreListLifecycle(): Promise<LifecycleRecord[]> {
   return mems.filter((m) => !isInternalPrefRow(m)).map(toLifecycleRecord);
 }
 
-/** 内核 Memory → 页面 LifecycleRecord：温度/参数回填，六态由迁移目标回填 */
+/** 内核 Memory → 页面 LifecycleRecord：温度/参数回填，状态由迁移目标或真实字段回填 */
 function mergeBack(prev: LifecycleRecord, m: Memory, status?: MemoryStatus): LifecycleRecord {
   return {
     ...prev,
@@ -79,14 +97,23 @@ function mergeBack(prev: LifecycleRecord, m: Memory, status?: MemoryStatus): Lif
     pinned: m.pinned,
     locked: m.locked,
     decay_class: m.decay_class,
-    status: status ?? DECAY_TO_STATUS[m.decay_class],
+    status: status ?? deriveStatus(m),
+    ...(m.merged_into ? { replaced_by: m.merged_into } : {}),
+    present: presence(m),
   };
 }
 
 /** 迁移单条：内核 _memoryOp('migrate') + G4/合法性校验 */
 async function migrateOne(rec: LifecycleRecord, target: MemoryStatus): Promise<{ ok: boolean; rec?: LifecycleRecord; request_id: string; message?: string }> {
+  // 内核没有 stale/deprecated 独立字段：不提供能点、刷新后回退的假迁移。
+  if (!isPersistedStatus(target)) {
+    return { ok: false, request_id: '', message: `内核无「${statusLabel(target)}」独立状态，未执行` };
+  }
+  if (rec.replaced_by) {
+    return { ok: false, request_id: '', message: '已合并记录只读；请到记忆库查看替代关系' };
+  }
   if (!canMigrate(rec.status, target)) {
-    return { ok: false, request_id: '', message: `非法迁移：${rec.status} → ${target}` };
+    return { ok: false, request_id: '', message: `非法迁移：${statusLabel(rec.status)} → ${statusLabel(target)}` };
   }
   if (rec.status === target) {
     return { ok: true, rec, request_id: '' }; // 已处目标态，跳过

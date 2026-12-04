@@ -14,22 +14,33 @@ export type MemoryStatus =
 
 export type DecayClass = 'hot' | 'warm' | 'cold' | 'archived' | 'dormant';
 
+export interface LifecycleFieldPresence {
+  /** false = 账本原行没有该字段，界面必须写「未记录」而不是默认 0/0.5 */
+  half_life_days: boolean;
+  confidence: boolean;
+  importance: boolean;
+  access_count: boolean;
+  reinforce_count: boolean;
+}
+
 export interface LifecycleRecord {
   id: string;
   content: string;
   status: MemoryStatus;
-  /** 9.7 deprecated 替代（账本真实记录含 merged_into/replaced 时才填；否则 undefined） */
+  /** 9.7 替代关系：内核真实的 merged_into（合并到摘要） */
   replaced_by?: string;
   replaced_at?: string;
   ageDays: number;
   half_life_days: number;
-  confidence: number; // 0–1，下限 0.05
-  importance: number; // 0–1，下限 0.1
+  confidence: number; // 0–1，下限 0.05；present=false 时仅作调参初值
+  importance: number; // 0–1，下限 0.1；present=false 时仅作调参初值
   access_count: number; // 与 reinforce 分家（17.4）
   reinforce_count: number;
   pinned: boolean;
   locked: boolean; // 锁定后调参面板全置灰（G4），仅可解锁
   decay_class: DecayClass;
+  /** 账本字段是否存在；缺值由 toLifecycleRecord 标记，页面按「未记录」展示 */
+  present?: LifecycleFieldPresence;
 }
 
 export type LifeOp =

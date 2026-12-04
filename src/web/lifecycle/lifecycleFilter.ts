@@ -1,6 +1,6 @@
 // 生命周期页（REQ-006 / P4）· 分页纯逻辑
 // 分页口径单一真源在 shared/paginate（记忆库/日志/审计/层级共用）；此处只做类型转发与默认值。
-// 默认每页 5 条（用户要求）。无过滤（生命周期页暂不做过滤栏，仅分页）。
+// 默认每页 5 条（用户要求）；筛选/搜索在页面层做，分页仍复用 shared/paginate。
 import type { PageParams, Paged } from '../shared/paginate.ts';
 import { paginate } from '../shared/paginate.ts';
 

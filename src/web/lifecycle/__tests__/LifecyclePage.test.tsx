@@ -33,7 +33,7 @@ describe('LifecyclePage 集成（T5）', () => {
     // 默认选中 mem_001（active）
     await waitFor(() => expect(screen.getByTestId('mig-hibernating')).toBeInTheDocument());
     fireEvent.click(screen.getByTestId('mig-hibernating'));
-    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('mem_001 → hibernating'));
+    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('已迁移 mem_001 → 降温'));
     expect(screen.getByTestId('status-chip')).toHaveTextContent('hibernating');
   });
 
@@ -59,8 +59,67 @@ describe('LifecyclePage 集成（T5）', () => {
     const target = screen.getByTestId('batch-target');
     fireEvent.change(target, { target: { value: 'archived' } });
     fireEvent.click(screen.getByTestId('batch-run'));
-    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('批量迁移 1 条 → archived'));
+    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('批量迁移 1 条 → 归档'));
   });
+  it('概览/治理/明细/衰减四个面板互斥显示', async () => {
+    render(<LifecyclePage />);
+    await waitFor(() => expect(screen.getByTestId('lifecycle-table')).toBeInTheDocument());
+    expect(screen.getByTestId('lifecycle-overview')).not.toHaveAttribute('hidden');
+    expect(screen.getByTestId('lifecycle-memory-panel')).toHaveAttribute('hidden');
+
+    fireEvent.click(screen.getByTestId('lifecycle-tab-memory'));
+    expect(screen.getByTestId('lifecycle-overview')).toHaveAttribute('hidden');
+    expect(screen.getByTestId('lifecycle-memory-panel')).not.toHaveAttribute('hidden');
+    expect(screen.getByTestId('lifecycle-filter-all')).toHaveTextContent('全部');
+
+    fireEvent.click(screen.getByTestId('lifecycle-tab-decay'));
+    expect(screen.getByTestId('lifecycle-decay')).not.toHaveAttribute('hidden');
+    expect(screen.getByTestId('decay-thresholds')).toHaveTextContent('90');
+  });
+
+  it('筛选/搜索只作用于真实记录', async () => {
+    render(<LifecyclePage />);
+    await waitFor(() => expect(screen.getByTestId('lifecycle-table')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('lifecycle-tab-memory'));
+    fireEvent.click(screen.getByTestId('lifecycle-filter-active'));
+    expect(screen.getByTestId('lifecycle-table').textContent).not.toContain('mem_011');
+    expect(screen.getByTestId('lifecycle-table').textContent).toContain('mem_001');
+
+    fireEvent.click(screen.getByTestId('lifecycle-filter-all'));
+    fireEvent.change(screen.getByTestId('lifecycle-search'), { target: { value: 'mem_011' } });
+    expect(screen.getByTestId('lifecycle-table').textContent).toContain('mem_011');
+    expect(screen.getByTestId('lifecycle-table').textContent).not.toContain('mem_001');
+  });
+
+  it('读取失败 → 错误态，不伪装空账本', async () => {
+    const mod = await import('../coreLifecycle.ts');
+    vi.spyOn(mod, 'coreListLifecycle').mockRejectedValueOnce(new Error('内核不可达'));
+    render(<LifecyclePage />);
+    await waitFor(() => expect(screen.getByTestId('lifecycle-error')).toBeInTheDocument());
+    expect(screen.getByTestId('lifecycle-error')).toHaveTextContent('内核不可达');
+    expect(screen.queryByTestId('lifecycle-empty')).toBeNull();
+    expect(screen.getByTestId('lifecycle-page')).toHaveTextContent('账本读取失败');
+  });
+
+  it('缺失字段显示未记录，不用 0.5/0 冒充真实值', async () => {
+    render(<LifecyclePage />);
+    await waitFor(() => expect(screen.getByTestId('status-card')).toBeInTheDocument());
+    expect(screen.getByTestId('status-card')).toHaveTextContent('半衰期未记录');
+    expect(screen.getByTestId('status-card')).toHaveTextContent('重要度未记录');
+    expect(screen.getByTestId('status-card')).toHaveTextContent('访问未记录');
+  });
+
+  it('切换选中项后回执按记忆分别保存', async () => {
+    render(<LifecyclePage />);
+    await waitFor(() => expect(screen.getByTestId('mig-hibernating')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('mig-hibernating'));
+    await waitFor(() => expect(screen.getByTestId('receipt')).toHaveTextContent('req_'));
+    fireEvent.change(screen.getByTestId('filter-pagesize'), { target: { value: '20' } });
+    await waitFor(() => expect(screen.getByTestId('lrow-mem_011')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('lrow-mem_011'));
+    expect(screen.getByTestId('receipt')).toHaveTextContent('尚无回执');
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -70,7 +129,7 @@ describe('LifecyclePage 集成（T5）', () => {
     await waitFor(() => expect(screen.getByTestId('lifecycle-table')).toBeInTheDocument());
     // 未操作前没有任何预生成 request_id（旧实现是客户端 newRequestId('req_lc') 假 id）
     expect(screen.queryByText(/req_[0-9A-Z]/)).toBeNull();
-    expect(screen.getByTestId('lifecycle-page')).toHaveTextContent('暂无（操作后由内核返回）');
+    expect(screen.getByTestId('lifecycle-page')).toHaveTextContent('回执 尚无');
 
     fireEvent.click(screen.getByTestId('mig-hibernating'));
     await waitFor(() => expect(screen.getAllByText(/req_[0-9A-Z]/).length).toBeGreaterThanOrEqual(1));

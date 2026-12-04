@@ -45,8 +45,7 @@ describe('ParamPanel (T4)', () => {
 
   it('access/reinforce 分家只读展示', () => {
     render(<ParamPanel rec={rec({ access_count: 7, reinforce_count: 2 })} onParam={vi.fn()} />);
-    expect(screen.getByText('7')).toBeInTheDocument();
-    expect(screen.getByText('2')).toBeInTheDocument();
+    expect(screen.getByTestId('param-panel')).toHaveTextContent('7 / 2');
   });
 
   it('decay 徽标渲染', () => {

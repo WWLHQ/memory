@@ -112,3 +112,61 @@
 @media (max-width: 520px) {
   .lifecycle-page .af-g4 { grid-template-columns: 1fr; }
 }
+
+/* ── 2026-12-04 四页签版式（设计稿 DOM 直出） ── */
+.p7-page.lifecycle7-page { max-width: none; padding: 0; }
+.lifecycle7-page .page { max-width: 1180px; margin: 0 auto; padding: 18px; }
+.lifecycle7-page .lc-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+.lifecycle7-page .badge .d { width: 6px; height: 6px; border-radius: 50%; background: currentColor; display: inline-block; }
+.lifecycle7-page .badge.st .mini, .lifecycle7-page .temp .mini { display: none; }
+.lifecycle7-page .gains { margin-bottom: 12px; }
+.lifecycle7-page .card { margin-bottom: 14px; }
+.lifecycle7-page .tabs { margin-bottom: 14px; }
+.lifecycle7-page .detail-card .detail-card { padding: 0; border: 0; margin: 0; }
+.lifecycle7-page .detail-card > .params { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.lifecycle7-page .detail-card .params .row { margin-bottom: 2px; }
+.lifecycle7-page .detail-card .params .row b { font-size: 11px; }
+.lifecycle7-page .detail-card .params .sec-label { margin-top: 4px; }
+.lifecycle7-page .detail-card .slider-row { min-height: 26px; }
+.lifecycle7-page .detail-card .switch-rows { margin-top: 4px; }
+.lifecycle7-page .mem-table .mem-cell { min-width: 0; }
+.lifecycle7-page .mem-table .mid { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+.lifecycle7-page .mem-table .snippet { max-width: 250px; }
+.lifecycle7-page .mem-table .imp, .lifecycle7-page .mem-table .access, .lifecycle7-page .mem-table .age { white-space: nowrap; }
+.lifecycle7-page .batchbar { margin-top: 8px; }
+.lifecycle7-page .pager.lc-pager { margin-top: 8px; font-size: 10px; }
+.lifecycle7-page .pager.lc-pager .pg { padding: 0 5px; }
+.lifecycle7-page .pager.lc-pager input[type="number"] { width: 34px; height: 22px; padding: 0 2px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel2); color: var(--txt); font-size: 10px; text-align: center; }
+.lifecycle7-page .detail-card .status { font-weight: 600; }
+.lifecycle7-page .detail-card .state-rail { margin-bottom: 3px; }
+.lifecycle7-page .detail-card .state-chip { min-width: 48px; }
+.lifecycle7-page .detail-card .receipt { margin-top: 8px; }
+.lifecycle7-page .detail-card .fresh-box { margin-top: 8px; }
+.lifecycle7-page .detail-card .locked-hint.show { display: block; }
+.lifecycle7-page .rule-grid { margin-top: 2px; }
+.lifecycle7-page .preview-table th:nth-child(1) { width: auto; }
+.lifecycle7-page .preview-table th:nth-child(2) { width: 64px; }
+.lifecycle7-page .preview-table th:nth-child(3) { width: 70px; }
+.lifecycle7-page .preview-table th:nth-child(4) { width: 74px; }
+.lifecycle7-page .preview-table th:nth-child(5) { width: 86px; }
+.lifecycle7-page .preview-table th:nth-child(6) { width: 76px; }
+.lifecycle7-page .table-foot { flex-wrap: wrap; }
+.lifecycle7-page .filterbar { margin-bottom: 12px; }
+.lifecycle7-page .mem-grid > .card { margin-bottom: 0; }
+.lifecycle7-page .detail-card { min-width: 0; }
+.lifecycle7-page .lp-pending { margin: 6px 0 0; }
+.lifecycle7-page .pipe-foot { flex-wrap: wrap; }
+@media (max-width: 1100px) {
+  .lifecycle7-page .mem-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 860px) {
+  .lifecycle7-page .page { padding: 14px; }
+  .lifecycle7-page .gains { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lifecycle7-page .dash-grid, .lifecycle7-page .cols-2 { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .lifecycle7-page .page { padding: 11px; }
+  .lifecycle7-page .gains { grid-template-columns: 1fr; }
+  .lifecycle7-page .page-head { flex-direction: column; }
+  .lifecycle7-page .ph-actions { margin-left: 0; }
+}

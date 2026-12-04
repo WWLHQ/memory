@@ -36,8 +36,8 @@ describe('LifecycleCard (T3)', () => {
 
   it('N/M 参数展示默认 90/180', () => {
     render(<LifecycleCard rec={rec({})} onMigrate={vi.fn()} />);
-    expect(screen.getByText(/hibernating 触发 90d/)).toBeInTheDocument();
-    expect(screen.getByText(/archived 触发 180d/)).toBeInTheDocument();
+    expect(screen.getByText(/休眠 90 天/)).toBeInTheDocument();
+    expect(screen.getByText(/归档 180 天/)).toBeInTheDocument();
   });
 
   it('点击迁移按钮 → onMigrate 回调', () => {
