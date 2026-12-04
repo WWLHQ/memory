@@ -17,23 +17,26 @@ const w = window as unknown as { __ELECTRON__?: boolean; api?: unknown };
 
 const PREVIEW: BackfillPreview = {
   total: 1532, tombstones: 0, missing_sha256: 533, missing_embedding: 1, missing_source_excerpt: 0,
+  missing_hybrid: 0, unfillable_hybrid: 0,
   fillable_rows: 533, protected_rows: 1, unfillable_sha256: 0, unfillable_embedding: 0, unfillable_source_excerpt: 0,
   already_complete: 999, by_layer: { L1: 533 },
   sample: [
     {
       mem_id: 'mem_h1', layer: 'L1', need_sha256: true, need_embedding: false,
-      need_source_excerpt: false, fill_sha256: true, fill_embedding: false, fill_source_excerpt: false, protected: false,
+      need_source_excerpt: false, fill_sha256: true, fill_embedding: false, fill_source_excerpt: false,
+      need_hybrid: false, fill_hybrid: false, protected: false,
       sha_matches_content: null, codes: [],
     },
     {
       mem_id: 'mem_h2', layer: 'L1', need_sha256: true, need_embedding: true,
-      need_source_excerpt: false, fill_sha256: true, fill_embedding: true, fill_source_excerpt: false, protected: true,
+      need_source_excerpt: false, fill_sha256: true, fill_embedding: true, fill_source_excerpt: false,
+      need_hybrid: false, fill_hybrid: false, protected: true,
       sha_matches_content: null, codes: [],
     },
   ],
 };
 const REPORT: BackfillReport = {
-  ...PREVIEW, sha256_filled: 533, embedding_filled: 1, source_excerpt_filled: 0, indexed: 1, failed: 0, failed_ids: [],
+  ...PREVIEW, sha256_filled: 533, embedding_filled: 1, source_excerpt_filled: 0, hybrid_filled: 0, indexed: 1, failed: 0, failed_ids: [],
 };
 
 /** 装上桌面壳：window.api.ledgerFields.{preview,run} */
@@ -91,7 +94,7 @@ describe('FieldBackfillCard（批次41-T 存量字段回填）', () => {
     };
     const excerptReport: BackfillReport = {
       ...excerptPreview, sha256_filled: 0, embedding_filled: 0,
-      source_excerpt_filled: 1797, indexed: 0, failed: 0, failed_ids: [],
+      source_excerpt_filled: 1797, hybrid_filled: 0, indexed: 0, failed: 0, failed_ids: [],
     };
     const { previewFn, runFn } = mockHost({
       preview: { ok: true, preview: excerptPreview },

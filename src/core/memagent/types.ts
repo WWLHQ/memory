@@ -1001,8 +1001,11 @@ export interface HybridRecallOptions {
   provider: EmbeddingProvider;
   /** 每路候选/RRF k/MMR λ；缺省取 hybridRank.DEFAULT_HYBRID_RANK_CONFIG */
   cfg?: HybridRankConfig;
-  /** 阶段D 实验层：默认关；仅 critical + 显式开才做 MMR */
-  mmr?: { enabled: boolean; sim: (a: string, b: string) => number };
+  /**
+   * 阶段D 实验层：默认关；仅 scene='critical' 且显式 enabled=true 才做 MMR。
+   * sim 可注入（测试可控）；缺省由 agent 用本轮 dense 向量算 cosine，零额外模型调用。
+   */
+  mmr?: { enabled: boolean; sim?: (a: string, b: string) => number };
 }
 
 /** 混合检索参数；默认值定义在 hybridRank.ts */

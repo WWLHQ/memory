@@ -301,9 +301,15 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
         .map((m, i) => ({ mem_id: m.mem_id, score: sparseDot(qHybrid!.sparse, docHybrids[i]!.sparse) }))
         .filter((s) => s.score > 0)
         .sort((a, b) => b.score - a.score || a.mem_id.localeCompare(b.mem_id));
+      // 阶段D：MMR 实验层——默认关；仅 scene='critical' 且显式 enabled=true 才运行。
+      // sim 可注入（离线 A/B 可控）；缺省用本轮 dense 向量 cosine，零额外模型调用。
+      // 不注入 mmr 时 hybridRelevance 的 diag.mmr_applied 如实为 false。
+      const denseByMem = new Map(candidates.map((m, i) => [m.mem_id, docHybrids[i]!.dense]));
+      const denseSim = (a: string, b: string): number => cosine(denseByMem.get(a) ?? [], denseByMem.get(b) ?? []);
+      const mmrActive = scene === 'critical' && hybridOpt.mmr?.enabled === true;
       const out = hybridRelevance({
         dense, sparse, cfg,
-        ...(hybridOpt.mmr ? { mmr: hybridOpt.mmr } : {}),
+        ...(mmrActive ? { mmr: { enabled: true, sim: hybridOpt.mmr!.sim ?? denseSim } } : {}),
       });
       hybridRel = out.rel;
       hybridDiag = out.diag;

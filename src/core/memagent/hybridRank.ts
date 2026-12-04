@@ -157,7 +157,27 @@ export function hybridRelevance(input: HybridRelevanceInput): HybridRelevanceRes
     dense: input.dense, sparse: input.sparse, cfg,
     ...(input.mmr ? { mmr: input.mmr } : {}),
   });
-  const normed = normalizeScores(ranked);
+  // 阶段D 关键：mmrRerank 只改「选中顺序」，返回的 score 仍是 norm(RRF)；若直接把这份
+  // score 当 relevance 注入 scoreMemory，后续按分数重排会把 MMR 的多样性顺序整个抹掉。
+  // 故 MMR 启用时按选中顺序重算 MMR value = λ·norm(RRF) − (1−λ)·maxSim（负分钳 0），
+  // 再归一化，让「选中顺序 = relevance 降序」，穿透 scoreMemory 后仍保持多样性。
+  const byRank = normalizeScores(ranked);
+  const normed = input.mmr?.enabled
+    ? (() => {
+      const picked: Scored[] = [];
+      const values: Scored[] = [];
+      for (const s of byRank) {
+        let maxSim = 0;
+        for (const p of picked) maxSim = Math.max(maxSim, input.mmr!.sim(s.mem_id, p.mem_id));
+        picked.push(s);
+        values.push({
+          mem_id: s.mem_id,
+          score: Math.max(0, round(cfg.mmr_lambda * s.score - (1 - cfg.mmr_lambda) * maxSim)),
+        });
+      }
+      return normalizeScores(values);
+    })()
+    : byRank;
   return {
     rel: new Map(normed.map((s) => [s.mem_id, s.score])),
     diag: {

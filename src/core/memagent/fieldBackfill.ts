@@ -14,7 +14,7 @@
 //   · 审计成对：每补一行一条 memory_op（op='field_backfill'，只记填了哪个字段与长度），
 //     整轮一条 security_change（op='field_backfill'，计数 + 原因码分布 + 样本 id）；正文与 L1 不进账本。
 //   · 幂等：第二次跑 fillable=0，一行都不写盘。
-import type { Filter, Memory, StorageBackend, VectorBackend } from './types.ts';
+import type { EmbeddingProvider, Filter, HybridEmbedding, Memory, StorageBackend, VectorBackend } from './types.ts';
 import { embedSync, DEFAULT_VECTOR_DIM } from './vector.ts';
 import { sha256hex } from './sync.ts';
 import { buildSourceExcerpt } from './memories.ts';
@@ -35,6 +35,10 @@ export interface BackfillDecision {
   need_source_excerpt: boolean;
   /** 缺 source_excerpt 且能从 content_l1 明文派生（L0 密文永不参与，绝不猜） */
   fill_source_excerpt: boolean;
+  /** 阶段E：行上缺 dense/sparse 任一旁字段 */
+  need_hybrid: boolean;
+  /** 缺旁字段且有 hybrid provider 可用（绝不写回主向量 embedding） */
+  fill_hybrid: boolean;
   /** pinned 或 locked：本模块照样补（填字段不删不改内容），但回执里单列，用户看得见 */
   protected: boolean;
   /** 该行已有 sha256 时它的指纹来源是否就是行上 content（只作观测，不参与判定） */
@@ -49,6 +53,7 @@ export type BackfillSkipCode =
   | 'no_content'    // 缺 sha256 但行上没有可算指纹的正文
   | 'no_l1'         // 缺 embedding / source_excerpt 但没有 content_l1（两者都只源自 L1 明文，不从别的层凑）
   | 'no_excerpt'    // 缺 source_excerpt 但 content_l1 脱敏后为空（不写空串、不伪造保真）
+  | 'no_hybrid_provider' // 阶段E：显式启用 hybrid 但未注入带 embedHybrid 的 provider，不猜向量
   | 'tombstone';    // 已删除行
 
 export interface BackfillPreview {
@@ -71,6 +76,10 @@ export interface BackfillPreview {
   unfillable_embedding: number;
   /** 缺 source_excerpt 且算不出（无 L1 或脱敏后为空）：不猜，原样留着 */
   unfillable_source_excerpt: number;
+  /** 阶段E：行上缺 dense/sparse 旁字段数（仅 fields 含 hybrid 时统计） */
+  missing_hybrid: number;
+  /** 阶段E：缺旁字段但算不出（无 L1 或无 provider）：不猜，原样留着 */
+  unfillable_hybrid: number;
   /** 启用字段都齐、本轮不动的行数 */
   already_complete: number;
   /** 本轮会写盘的行按原 layer 分布，如 { L1: 533 } */
@@ -87,7 +96,7 @@ function dimOf(vector: { readonly dim?: number } | undefined): number {
 
 /** 可回填的字段集合。默认只补历史两字段（sha256/embedding），保证既有调用行为逐字不变；
  *  source_excerpt 为 opt-in——只有显式列入 fields 才判定/写盘（REQ-014 C6-B 存量回填）。 */
-export type BackfillField = 'sha256' | 'embedding' | 'source_excerpt';
+export type BackfillField = 'sha256' | 'embedding' | 'source_excerpt' | 'hybrid';
 export const DEFAULT_BACKFILL_FIELDS: readonly BackfillField[] = ['sha256', 'embedding'];
 
 /** 校验外部传入的 fields（IPC 边界）：非法/空 → 回落默认两字段，非法值被忽略不猜。
@@ -97,20 +106,24 @@ export function parseBackfillFields(input: unknown): readonly BackfillField[] | 
   if (!Array.isArray(input)) return null;
   const valid: BackfillField[] = [];
   for (const v of input) {
-    if (v === 'sha256' || v === 'embedding' || v === 'source_excerpt') {
+    if (v === 'sha256' || v === 'embedding' || v === 'source_excerpt' || v === 'hybrid') {
       if (!valid.includes(v)) valid.push(v);
     }
   }
   return valid.length > 0 ? valid : null;
 }
 
-function decide(m: Memory, fields: readonly BackfillField[]): BackfillDecision {
+function decide(m: Memory, fields: readonly BackfillField[], hybridProvider?: EmbeddingProvider): BackfillDecision {
   const wantSha = fields.includes('sha256');
   const wantEmb = fields.includes('embedding');
   const wantExcerpt = fields.includes('source_excerpt');
+  const wantHybrid = fields.includes('hybrid');
   const needSha = wantSha && !m.sha256;
   const needEmb = wantEmb && (!m.embedding || m.embedding.length === 0);
   const needExcerpt = wantExcerpt && !m.source_excerpt;
+  // 阶段E：旁字段缺任一即需补；只有注入了带 embedHybrid 的 provider 且能拿到 L1 才补。
+  const needHybrid = wantHybrid && (!m.embedding_dense?.length || !m.embedding_sparse?.indices.length);
+  const canHybrid = needHybrid && hasText(m.content_l1) && typeof hybridProvider?.embedHybrid === 'function';
   const canSha = needSha && hasText(m.content);
   const canEmb = needEmb && hasText(m.content_l1);
   // 摘录只从 content_l1 明文派生（buildSourceExcerpt 内部走 sanitizeL1）；L0 密文永不参与。
@@ -118,16 +131,18 @@ function decide(m: Memory, fields: readonly BackfillField[]): BackfillDecision {
   const canExcerpt = needExcerpt && Boolean(excerpt);
   const codes: BackfillSkipCode[] = [];
   if (m.deleted) codes.push('tombstone');
-  else if (!needSha && !needEmb && !needExcerpt) codes.push('complete');
+  else if (!needSha && !needEmb && !needExcerpt && !needHybrid) codes.push('complete');
   else {
     if (needSha && !canSha) codes.push('no_content');
     if (needEmb && !canEmb) codes.push('no_l1');
     if (needExcerpt && !canExcerpt) codes.push(hasText(m.content_l1) ? 'no_excerpt' : 'no_l1');
+    if (needHybrid && !canHybrid) codes.push(hasText(m.content_l1) ? 'no_hybrid_provider' : 'no_l1');
   }
   const reasons: string[] = [];
   if (codes.includes('no_content')) reasons.push('缺 sha256 且行上没有可算指纹的正文——不猜，原样留着');
   if (codes.includes('no_l1')) reasons.push('缺 embedding / source_excerpt 但没有 content_l1（只源自 L1 明文）——不猜，原样留着');
   if (codes.includes('no_excerpt')) reasons.push('缺 source_excerpt 但 content_l1 脱敏后为空——不写空串、不伪造保真');
+  if (codes.includes('no_hybrid_provider')) reasons.push('缺双向量旁字段但未注入带 embedHybrid 的 provider——不猜向量');
   return {
     mem_id: m.mem_id,
     layer: m.layer,
@@ -137,6 +152,8 @@ function decide(m: Memory, fields: readonly BackfillField[]): BackfillDecision {
     fill_sha256: canSha,
     fill_embedding: canEmb,
     fill_source_excerpt: canExcerpt,
+    need_hybrid: needHybrid,
+    fill_hybrid: canHybrid,
     protected: Boolean(m.pinned || m.locked),
     sha_matches_content: m.sha256 ? m.sha256 === sha256hex(m.content ?? '') : null,
     codes,
@@ -144,21 +161,23 @@ function decide(m: Memory, fields: readonly BackfillField[]): BackfillDecision {
   };
 }
 
-function summarize(list: Memory[], fields: readonly BackfillField[]): BackfillPreview {
+function summarize(list: Memory[], fields: readonly BackfillField[], hybridProvider?: EmbeddingProvider): BackfillPreview {
   const out: BackfillPreview = {
     total: list.length, tombstones: 0, missing_sha256: 0, missing_embedding: 0, missing_source_excerpt: 0,
+    missing_hybrid: 0, unfillable_hybrid: 0,
     fillable_rows: 0, protected_rows: 0, unfillable_sha256: 0, unfillable_embedding: 0, unfillable_source_excerpt: 0,
     already_complete: 0, by_layer: {}, sample: [],
   };
   for (const m of list) {
-    const d = decide(m, fields);
+    const d = decide(m, fields, hybridProvider);
     if (d.codes.includes('tombstone')) { out.tombstones++; continue; }
     if (d.codes.includes('complete')) { out.already_complete++; continue; }
     // 缺口按「字段是否为空」计（含算不出的），可补与否单独计——UI 要能诚实说「缺 533，其中 N 行补不了」
     if (d.need_sha256) { out.missing_sha256++; if (!d.fill_sha256) out.unfillable_sha256++; }
     if (d.need_embedding) { out.missing_embedding++; if (!d.fill_embedding) out.unfillable_embedding++; }
     if (d.need_source_excerpt) { out.missing_source_excerpt++; if (!d.fill_source_excerpt) out.unfillable_source_excerpt++; }
-    if (!d.fill_sha256 && !d.fill_embedding && !d.fill_source_excerpt) continue;
+    if (d.need_hybrid) { out.missing_hybrid++; if (!d.fill_hybrid) out.unfillable_hybrid++; }
+    if (!d.fill_sha256 && !d.fill_embedding && !d.fill_source_excerpt && !d.fill_hybrid) continue;
     out.fillable_rows++;
     if (d.protected) out.protected_rows++;
     out.by_layer[m.layer] = (out.by_layer[m.layer] ?? 0) + 1;
@@ -169,8 +188,8 @@ function summarize(list: Memory[], fields: readonly BackfillField[]): BackfillPr
 
 /** 只读预览：这一轮会补多少、哪些算不出（供确认卡展示，绝不改数据）。
  *  fields 缺省 = 历史两字段，既有调用行为逐字不变；要补 source_excerpt 须显式传入。 */
-export async function scanRowsForBackfill(storage: StorageBackend, filter: Filter = {}, fields: readonly BackfillField[] = DEFAULT_BACKFILL_FIELDS): Promise<BackfillPreview> {
-  return summarize(await storage.listMemories({ ...filter, include_deleted: true }), fields);
+export async function scanRowsForBackfill(storage: StorageBackend, filter: Filter = {}, fields: readonly BackfillField[] = DEFAULT_BACKFILL_FIELDS, hybridProvider?: EmbeddingProvider): Promise<BackfillPreview> {
+  return summarize(await storage.listMemories({ ...filter, include_deleted: true }), fields, hybridProvider);
 }
 
 export interface BackfillReport extends BackfillPreview {
@@ -180,6 +199,8 @@ export interface BackfillReport extends BackfillPreview {
   embedding_filled: number;
   /** 实际写入 source_excerpt 的行数（未启用该字段时恒 0） */
   source_excerpt_filled: number;
+  /** 阶段E：实际写入 dense/sparse 旁字段的行数（未启用 hybrid 时恒 0） */
+  hybrid_filled: number;
   /** 新建向量后进了索引的行数（没注入 vector 后端时恒为 0，不假装建过索引） */
   indexed: number;
   /** 写盘失败的行数（单行失败不中止整轮） */
@@ -197,8 +218,10 @@ export interface BackfillCtx {
   /** 调用方已完成备份并确认。缺失 → 抛错拒绝（批量改写账本前先备份是项目不变量）。 */
   backup_confirmed: true;
   filter?: Filter;
-  /** 本轮要补的字段；缺省 = 历史两字段（守恒）。补 source_excerpt 须显式列入。 */
+  /** 本轮要补的字段；缺省 = 历史两字段（守恒）。补 source_excerpt / hybrid 须显式列入。 */
   fields?: readonly BackfillField[];
+  /** 阶段E：显式补 hybrid 旁字段时必须注入带 embedHybrid 的 provider，否则如实跳过。 */
+  hybridProvider?: EmbeddingProvider;
 }
 
 /**
@@ -213,17 +236,29 @@ export async function backfillMissingFields(ctx: BackfillCtx): Promise<BackfillR
   }
   const list = await storage.listMemories({ ...ctx.filter, include_deleted: true });
   const fields = ctx.fields ?? DEFAULT_BACKFILL_FIELDS;
-  const preview = summarize(list, fields);
+  const preview = summarize(list, fields, ctx.hybridProvider);
   const dim = dimOf(ctx.vector);
   const report: BackfillReport = {
-    ...preview, sha256_filled: 0, embedding_filled: 0, source_excerpt_filled: 0, indexed: 0, failed: 0, failed_ids: [],
+    ...preview, sha256_filled: 0, embedding_filled: 0, source_excerpt_filled: 0, hybrid_filled: 0, indexed: 0, failed: 0, failed_ids: [],
   };
+  // 阶段E：hybrid 走批量一次编码（冷启动回填的加速点），失败则整轮明确拒绝；
+  // 不复用主向量、不写主向量，只把 dense/sparse 装到旁字段。
+  const hybridTargets = list.filter((m) => !m.deleted && decide(m, fields, ctx.hybridProvider).fill_hybrid);
+  let hybrids: HybridEmbedding[] = [];
+  if (hybridTargets.length > 0 && ctx.hybridProvider?.embedHybrid) {
+    hybrids = await ctx.hybridProvider.embedHybrid(hybridTargets.map((m) => m.content_l1!));
+    if (hybrids.length !== hybridTargets.length) {
+      throw new Error(`hybrid 回填输出条数 ${hybrids.length} ≠ 目标 ${hybridTargets.length}，未写盘`);
+    }
+  }
+  const hybridByMem = new Map(hybridTargets.map((m, i) => [m.mem_id, hybrids[i]!]));
 
   storage.beginBatch?.();
   try {
     for (const m of list) {
-      const d = decide(m, fields);
-      if (!d.fill_sha256 && !d.fill_embedding && !d.fill_source_excerpt) continue;
+      const d = decide(m, fields, ctx.hybridProvider);
+      if (d.codes.includes('tombstone')) continue; // 墓碑一律不补（与既有三字段口径一致）
+      if (!d.fill_sha256 && !d.fill_embedding && !d.fill_source_excerpt && !d.fill_hybrid) continue;
       const next: Memory = { ...m };
       const filled: string[] = [];
       if (d.fill_sha256) {
@@ -240,10 +275,19 @@ export async function backfillMissingFields(ctx: BackfillCtx): Promise<BackfillR
         const excerpt = buildSourceExcerpt(m.content_l1!);
         if (excerpt) { next.source_excerpt = excerpt; filled.push('source_excerpt'); }
       }
+      if (d.fill_hybrid) {
+        // 阶段E：旁字段只写这两列；主向量 embedding / 正文 / 层级 / version 一字不动，
+        // 三系统（净化生长 vectorOf / 召回反馈 / 生命周期）的相似度口径零变化。
+        const h = hybridByMem.get(m.mem_id)!;
+        next.embedding_dense = h.dense;
+        next.embedding_sparse = h.sparse;
+        filled.push('hybrid_dense', 'hybrid_sparse');
+      }
       try {
         await storage.putMemory(next);
         if (d.fill_sha256) report.sha256_filled++;
         if (d.fill_source_excerpt && filled.includes('source_excerpt')) report.source_excerpt_filled++;
+        if (d.fill_hybrid) report.hybrid_filled++;
         if (d.fill_embedding) {
           report.embedding_filled++;
           if (ctx.vector) {
@@ -281,13 +325,17 @@ export async function backfillMissingFields(ctx: BackfillCtx): Promise<BackfillR
       sha256_filled: report.sha256_filled,
       embedding_filled: report.embedding_filled,
       source_excerpt_filled: report.source_excerpt_filled,
+      hybrid_filled: report.hybrid_filled,
       indexed: report.indexed,
       protected_rows: report.protected_rows,
       unfillable_sha256: report.unfillable_sha256,
       unfillable_embedding: report.unfillable_embedding,
       unfillable_source_excerpt: report.unfillable_source_excerpt,
+      missing_hybrid: report.missing_hybrid,
+      unfillable_hybrid: report.unfillable_hybrid,
       already_complete: report.already_complete,
       fields: [...fields],
+      hybrid_provider_injected: typeof ctx.hybridProvider?.embedHybrid === 'function',
       failed: report.failed,
       by_layer: report.by_layer,
       sample_ids: report.sample.map((s) => s.mem_id),
