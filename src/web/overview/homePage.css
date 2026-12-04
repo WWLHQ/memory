@@ -12,7 +12,12 @@
   --violet: #7C3AED;
   --violet-soft: rgba(124, 58, 237, .10);
   --accent-line: rgba(14, 116, 144, .28);
+  /* 左右两栏宽度只此一份：概览模块与下方卡片共用，断点里只改变量，避免两处各写一套 318/300 漂移 */
+  --rail-w: 318px;
+  gap: 10px;
 }
+/* 顶层区块的间距统一交给 flex gap（10px），清零各自的外边距，避免叠加成 20/24px */
+.hm-page > * { margin-top: 0; margin-bottom: 0; }
 
 /* ── 页头 ── */
 .hm-page .page-head {
@@ -51,7 +56,7 @@
 .hm-page .badge.warn { background: var(--warn-soft); border-color: rgba(180, 83, 9, .22); color: var(--warn); }
 .hm-page .badge.bad { background: var(--err-soft); border-color: rgba(220, 38, 38, .22); color: var(--err); }
 
-.hm-page .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; min-width: 0; }
+.hm-page .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; min-width: 0; margin-bottom: 0; }
 .hm-page .card + .card { margin-top: 10px; }
 .hm-page .card-hd { min-height: 36px; display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-bottom: 1px solid var(--line); background: #FBFCFD; flex-wrap: wrap; }
 .hm-page .card-hd h2, .hm-page .card-hd h3 { margin: 0; font-size: 12px; font-weight: 650; line-height: 1.4; color: var(--txt); }
@@ -80,7 +85,7 @@
 .hm-page .table-wrap { overflow-x: auto; }
 
 /* ── KPI 四卡 ── */
-.hm-page .home-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+.hm-page .home-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 0; }
 .hm-page .home-kpi {
   position: relative; background: var(--panel); border: 1px solid var(--line);
   border-radius: 8px; padding: 11px 12px 10px; min-width: 0; overflow: hidden;
@@ -107,7 +112,9 @@
 .hm-page .home-empty { grid-column: 1 / -1; }
 
 /* ── 总览模块：保持现有 af-* 真实组件，只收紧到设计稿尺寸 ── */
-.hm-page .ov-module { display: grid; grid-template-columns: minmax(0, 1fr) 318px; gap: 12px; align-items: start; margin-bottom: 12px; }
+/* 单栏双列：左侧图谱/异常/审计/需要处理/召回，右侧今日/TOKEN/补炼/MCP/引擎/运行状态/快捷入口。
+   用同一个 grid 承载两列，任一列内卡片从不断开，列宽与卡片间距（10px）在所有断点保持一致。 */
+.hm-page .ov-module { display: grid; grid-template-columns: minmax(0, 1fr) var(--rail-w); gap: 12px; align-items: start; }
 .hm-page .ov-left, .hm-page .ov-right { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .hm-page .ov-module .af-stack { gap: 10px; }
 .hm-page .ov-module .af-panel { border-radius: 8px; }
@@ -139,8 +146,7 @@
 .hm-page .hg-tabs button.on { background: var(--panel); color: var(--accent); box-shadow: 0 1px 2px rgba(15, 35, 55, .08); font-weight: 650; }
 .hm-page .hg-hint { margin-left: auto; color: var(--dim); font-size: 9.5px; white-space: nowrap; }
 
-/* ── 双栏工作区 ── */
-.hm-page .home-grid { display: grid; grid-template-columns: minmax(0, 1fr) 318px; gap: 12px; align-items: start; }
+/* ── 双栏工作区（容器即 .ov-module；.home-grid/.home-main/.home-rail 保留给 E2E 断言） ── */
 .hm-page .home-main { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .hm-page .home-rail { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .hm-page .home-main .card + .card, .hm-page .home-rail .card + .card { margin-top: 0; }
@@ -221,7 +227,7 @@ html[data-theme="dark"] .hm-page .layer-seg.empty { background: #101B30; color: 
 .hm-page .layer-focus .right { margin-left: auto; }
 .hm-page .mt10 { margin-top: 10px; }
 
-.hm-page .home-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; font-size: 9px; color: var(--dim); }
+.hm-page .home-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 0; font-size: 9px; color: var(--dim); }
 .hm-page .home-foot .right { margin-left: auto; }
 
 /* 未登录：功能区灰置，保留结构，不伪造数据 */
@@ -244,24 +250,19 @@ html[data-theme="dark"] .hm-page .status-row .dot.none { background: var(--muted
 
 /* 响应式（设计稿 1100 / 1000 / 900 / 800 / 700 / 560） */
 @media (max-width: 1100px) {
-  .hm-page .home-grid { grid-template-columns: minmax(0, 1fr) 300px; }
+  .hm-page { --rail-w: 300px; }
   .hm-page .home-kpi .hk-value { font-size: 23px; }
   .hm-page .layer-legend { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-@media (max-width: 1000px) {
-  .hm-page .ov-module { grid-template-columns: minmax(0, 1fr); }
-  .hm-page .ov-right { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 @media (max-width: 900px) {
-  .hm-page .home-grid { grid-template-columns: 1fr; }
-  .hm-page .home-rail { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hm-page .ov-module { grid-template-columns: 1fr; }
+  .hm-page .home-rail { display: flex; }
 }
 @media (max-width: 800px) {
   .hm-page .home-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hm-page .layer-legend { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 700px) {
-  .hm-page .home-rail { grid-template-columns: 1fr; }
   .hm-page .af-alert { flex-wrap: wrap; }
   .hm-page .af-alert .tag { flex: none; white-space: nowrap; }
   .hm-page .task-row { grid-template-columns: 18px minmax(0, 1fr) auto; }
@@ -269,7 +270,6 @@ html[data-theme="dark"] .hm-page .status-row .dot.none { background: var(--muted
   .hm-page .recall-table .hide-sm { display: none; }
   .hm-page .recall-table th:nth-child(4), .hm-page .recall-table td:nth-child(4) { display: none; }
   .hm-page .ov-module .af-graph { height: 280px; }
-  .hm-page .ov-right { grid-template-columns: 1fr; }
   .hm-page .hg-tabs, .hm-page .hg-hint { display: none; }
 }
 @media (max-width: 560px) {

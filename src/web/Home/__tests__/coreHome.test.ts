@@ -316,7 +316,7 @@ describe('getHomeFeed（首页真实可算，内核账本聚合）', () => {
     expect(feed.effectGains[1].big).toBe('3 次命中');
     expect(feed.effectGains[2].big).toContain('1 条');
     // 模型成本卡：真实 recall 省量 600t（未设单价 → 不估算金额，绝不再拿不存在的 llm_proxy 冒充）
-    expect(feed.effectGains[3].big).toContain('省 600t');
+    expect(feed.effectGains[3].big).toContain('600t（未设单价）');
     expect(feed.effectGains[3].big).not.toContain('未取数');
   });
 
@@ -333,12 +333,12 @@ describe('getHomeFeed（首页真实可算，内核账本聚合）', () => {
     expect(feed.raw.gains?.find((g) => g.title === '累计记忆')?.big).toBe('1');
     expect(feed.graph.stats.total).toBe(1);
     // 单价 3 元/百万词元 × 600t = ¥0.0018；desc 指向同一份「全局参数」单价
-    expect(feed.effectGains[3].big).toBe('省 ¥0.0018');
+    expect(feed.effectGains[3].big).toBe('¥0.0018');
     expect(feed.effectGains[3].big).not.toContain('未设单价');
     expect(feed.effectGains[3].desc).toContain('¥3/百万词元');
     // 未设单价时同一批省量只报 token，不猜金额（对照）
     const noPrice = await getHomeFeed(fakeStorage({ audits, memories: [memA] }));
-    expect(noPrice.effectGains[3].big).toBe('省 600t（未设单价）');
+    expect(noPrice.effectGains[3].big).toBe('600t（未设单价）');
   });
 
   it('效果证据四卡：空账本全「未取数」，绝不伪造示例数字', async () => {

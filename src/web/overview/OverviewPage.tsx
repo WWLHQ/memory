@@ -354,7 +354,7 @@ function LayerCard({ snap }: { snap: OverviewSnapshot }) {
   const current = counts.get(active) ?? 0;
   const allZero = sum === 0;
   return (
-    <section className="card layer-card mt10" data-testid="home-layer-card">
+    <section className="card layer-card" data-testid="home-layer-card">
       <div className="card-hd">
         <h2>记忆层级</h2>
         <span className="badge">{snap.strata ? `${total} 条` : '未取数'}</span>
@@ -975,8 +975,8 @@ export function OverviewPage() {
                   : <div className="home-empty"><b>效果证据未取到</b>账本读取失败或尚未返回。</div>}
               </div>
 
-              <div className="ov-module" data-testid="home-overview-embed" aria-label="总览工作台">
-                <div className="ov-left af-stack">
+              <div className="ov-module home-grid" data-testid="home-overview-embed" aria-label="总览工作台">
+                <div className="ov-left home-main af-stack">
                   <section className="af-panel ov-graph-card">
                     <div className="af-ph">
                       <h3>L1–L6 关系图谱</h3>
@@ -1035,24 +1035,18 @@ export function OverviewPage() {
                           </div>
                         )}
                   </section>
+
+                  <WorkList snap={snap} view={view} />
+                  <RecallTable snap={snap} />
                 </div>
 
-                <div className="ov-right af-stack">
+                <div className="ov-right home-rail af-stack">
                   {/* 右栏顺序（用户 2026-11-21）：今日概览上移至 TOKEN 节省率位置（首位），其余顺延 */}
                   <TodayPanel p={snap.today} />
                   <TokenPanel p={snap.token} />
                   <RefinePanel p={snap.refine} />
                   <McpPanel p={snap.mcp} />
                   <EnginePanel p={snap.engines} />
-                </div>
-              </div>
-
-              <div className="home-grid">
-                <div className="home-main">
-                  <WorkList snap={snap} view={view} />
-                  <RecallTable snap={snap} />
-                </div>
-                <aside className="home-rail">
                   <section className="card" data-testid="home-status">
                     <div className="card-hd">
                       <h2>运行状态</h2>
@@ -1112,7 +1106,7 @@ export function OverviewPage() {
                       </div>
                     </div>
                   </section>
-                </aside>
+                </div>
               </div>
 
               <LayerCard snap={snap} />

@@ -92,7 +92,7 @@ describe('getOnboardGains（效果证据四卡真实聚合）', () => {
     await s.appendAudit(audit('recall', { query: 'q2', hits: 1, payload_tokens: 300, injected_tokens: 300, saved_tokens: 300, corpus_tokens: 1000 }));
     const g = await getOnboardGains(s);
     // 省量 1000t × ¥2/百万t = ¥0.002（formatCny 小额留 6 位、去尾 0）
-    expect(g[3].big).toBe('省 ¥0.002');
+    expect(g[3].big).toBe('¥0.002');
     expect(g[3].desc).toContain('2 次召回');
     expect(g[3].desc).toContain('1,000t');
     // 来源标注改成「内核账本 · 按单价折算」这类人话，不再写「recall 省量 × 参数单价」算式
@@ -104,7 +104,7 @@ describe('getOnboardGains（效果证据四卡真实聚合）', () => {
     const s = new InMemoryStorage();
     await s.appendAudit(audit('recall', { query: 'q', hits: 1, payload_tokens: 300, injected_tokens: 300, saved_tokens: 700, corpus_tokens: 1000 }));
     const g = await getOnboardGains(s);
-    expect(g[3].big).toBe('省 700t（未设单价）');
+    expect(g[3].big).toBe('700t（未设单价）');
     expect(g[3].big).not.toContain('¥');
     expect(g[3].desc).toContain('不估算');
   });

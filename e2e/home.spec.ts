@@ -190,7 +190,8 @@ test.describe('REQ-005 首页与登录 · 点击级 E2E', () => {
     await expect(page.locator('[data-testid="login-session-valid"]')).toContainText('e2e_user');
     await expect(page.locator('[data-testid="login-session-valid"]')).toContainText('team_001');
 
-    const sid = await page.evaluate(() => localStorage.getItem('session:realpage'));
+    // 会话存储已从 localStorage 改为 sessionStorage（51205cf 会话存储收口：避免令牌长期驻留本机）
+    const sid = await page.evaluate(() => sessionStorage.getItem('session:realpage'));
     expect(sid).toBeTruthy();
 
     // 概览页读同一份会话：不再显示未登录提示（登录态文字已随图3 统一移到壳层状态栏，见 shell.spec ⑰）
@@ -272,19 +273,21 @@ test.describe('REQ-005 首页与登录 · 点击级 E2E', () => {
     expect(errors).toEqual([]);
   });
 
-  test('⑧ 壳层中心区实宽（≈702px）按设计稿降为单列：四卡两列、运行状态两列', async ({ page }) => {
+  test('⑧ 壳层中心区实宽（≈702px）降为单列：四卡两列、右栏整列同宽', async ({ page }) => {
     const errors = collectErrors(page);
     // 桌面壳默认 1280×860 窗 − 250 导航栏 − 318 检查器 − 10 分条 ≈ 702px 中心 iframe 宽
     await page.setViewportSize({ width: 702, height: 860 });
     await page.goto(HOME);
     await expect(page.locator('.page-head h1')).toContainText('首页');
-    // 设计稿 900px 断点：主区单列；800px 断点：四卡 2×2；运行状态/快捷入口仍两列
+    // 设计稿 900px 断点：左右两栏合并为单列（左列卡片整列同宽，右列卡片整列同宽）；800px 断点：四卡 2×2
     const cols = await page.locator('.home-grid').evaluate((el) => getComputedStyle(el).gridTemplateColumns);
     expect(cols.split(' ').filter(Boolean).length).toBe(1);
     const kpiCols = await page.locator('.home-kpis').evaluate((el) => getComputedStyle(el).gridTemplateColumns);
     expect(kpiCols.split(' ').filter(Boolean).length).toBe(2);
-    const railCols = await page.locator('.home-rail').evaluate((el) => getComputedStyle(el).gridTemplateColumns);
-    expect(railCols.split(' ').filter(Boolean).length).toBe(2);
+    const width = async (sel: string) => Math.round((await page.locator(sel).boundingBox())!.width);
+    // 单列后右栏（引擎/运行状态/快捷入口）不再并排，三张卡片一律同宽
+    expect(await width('[data-testid="home-status"]')).toBe(await width('[data-testid="home-engine"]'));
+    expect(await width('[data-testid="home-quick"]')).toBe(await width('[data-testid="home-engine"]'));
     // 图谱在单列下仍保留可读高度（不塌成 0）
     const graph = await page.locator('.af-graph').boundingBox();
     expect(graph).toBeTruthy();
@@ -404,6 +407,35 @@ test.describe('REQ-005 首页与登录 · 点击级 E2E', () => {
     await expect(page.locator('[data-testid="overview-foot-right"]')).toHaveCount(0);
     // 独立概览页里也不应出现壳层状态栏的那一份（唯一实例只在壳层）
     await expect(page.locator('[data-testid="sb-endpoints"]')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('⑪ 宽屏两栏对齐：审计/需要处理/召回同宽，引擎/运行状态/快捷入口同宽', async ({ page }) => {
+    const errors = collectErrors(page);
+    // 用户桌面内容区 ≈1050px：两栏仍是 1fr + 300px，最易暴露两套栅格宽度漂移
+    await page.setViewportSize({ width: 1050, height: 900 });
+    await page.goto(HOME);
+    await expect(page.locator('[data-testid="home-worklist"]')).toBeVisible();
+    const box = async (sel: string) => {
+      const b = await page.locator(sel).boundingBox();
+      if (!b) throw new Error(`未找到 ${sel}`);
+      return { x: Math.round(b.x), w: Math.round(b.width) };
+    };
+    const audit = '.ov-left .af-panel:nth-child(3)';
+    const a = await box(audit);
+    const work = await box('[data-testid="home-worklist"]');
+    const recall = await box('[data-testid="home-recall-table"]');
+    expect(work.x).toBe(a.x);
+    expect(work.w).toBe(a.w);
+    expect(recall.x).toBe(a.x);
+    expect(recall.w).toBe(a.w);
+    const engine = await box('[data-testid="home-engine"]');
+    const status = await box('[data-testid="home-status"]');
+    const quick = await box('[data-testid="home-quick"]');
+    expect(status.x).toBe(engine.x);
+    expect(status.w).toBe(engine.w);
+    expect(quick.x).toBe(engine.x);
+    expect(quick.w).toBe(engine.w);
     expect(errors).toEqual([]);
   });
 });

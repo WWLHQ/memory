@@ -189,8 +189,8 @@ export function computeOnboardGains(
     ? {
         icon: '💸', title: '模型成本节省',
         big: savedCny === null
-          ? `省 ${groupNum(savedTokens)}t（未设单价）`
-          : `省 ${formatCny(savedCny)}`,
+          ? `${groupNum(savedTokens)}t（未设单价）`
+          : formatCny(savedCny),
         desc: savedCny === null
           ? `本周期共 <b>${rollup.all_calls} 次召回</b>，累计少注入 <b>${groupNum(savedTokens)}t</b>；还没设置单价，金额就先不估算——到「治理 → 全局参数 → 成本与配额」填一次「成本单价」，这张卡就按同一份单价折算`
           : `本周期共 <b>${rollup.all_calls} 次召回</b>，累计少注入 <b>${groupNum(savedTokens)}t</b>；金额按「全局参数」里的单价（¥${price}/百万词元）折算，属估算值`,
