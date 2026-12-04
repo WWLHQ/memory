@@ -90,20 +90,34 @@ export class BgeM3Int8Provider implements EmbeddingProvider {
     return this.hash.embed(texts);
   }
 
-  /** 双路入口：dense 经 embed()（含降级），sparse 恒走本地词法（不依赖模型/tokenizer） */
+  /**
+   * 双路入口：dense 经 embed()（含降级），sparse 恒走本地词法（不依赖模型/tokenizer）。
+   * B 方案（2026-12-04）：缓存命中的直接取，未命中的合并成**一次** dense.embed 批量调用——
+   * 取代旧实现的逐条 batch=1（粗排 top-64 曾是 64 次 session.run，冷启动 CPU 高位 20-30s）。
+   * 输出顺序与输入 texts 逐位对齐。
+   */
   async embedHybrid(texts: string[]): Promise<HybridEmbedding[]> {
-    return Promise.all(texts.map(async (t) => {
-      const cached = this.cache.get(t);
-      if (cached) return cached;
-      const [dense] = await this.embed([t]);
-      const out: HybridEmbedding = {
-        dense: dense ?? embedSync(t, this.hash.dim),
-        sparse: lexicalSparse(t, this.sparseDim),
-      };
-      if (this.cache.size >= this.cacheLimit) this.cache.clear();
-      this.cache.set(t, out);
-      return out;
-    }));
+    const out = new Array<HybridEmbedding | undefined>(texts.length);
+    const miss: number[] = [];
+    for (let i = 0; i < texts.length; i++) {
+      const cached = this.cache.get(texts[i]!);
+      if (cached) out[i] = cached;
+      else miss.push(i);
+    }
+    if (miss.length > 0) {
+      const denseVecs = await this.embed(miss.map((i) => texts[i]!));
+      for (let k = 0; k < miss.length; k++) {
+        const text = texts[miss[k]!]!;
+        const vec: HybridEmbedding = {
+          dense: denseVecs[k] ?? embedSync(text, this.hash.dim),
+          sparse: lexicalSparse(text, this.sparseDim),
+        };
+        if (this.cache.size >= this.cacheLimit) this.cache.clear();
+        this.cache.set(text, vec);
+        out[miss[k]!] = vec;
+      }
+    }
+    return out as HybridEmbedding[];
   }
 
   /** 仅供测试/诊断：当前 dense 是否存活 */

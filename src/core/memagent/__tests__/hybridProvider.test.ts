@@ -71,4 +71,45 @@ describe('阶段B 双路 provider（显式启用、默认装配仍 hash）', () 
     expect(out[0]!.dense).toHaveLength(64);
     expect(out[0]!.sparse.indices.length).toBeGreaterThan(0);
   });
+
+  it('B 方案：多条未命中合并为一次批量 dense.embed 调用，输出顺序与输入逐位对齐', async () => {
+    const batches: string[][] = [];
+    const p = new BgeM3Int8Provider({
+      dim: DIM,
+      dense: {
+        embed: async (texts) => {
+          batches.push([...texts]);
+          // 各文本给可区分向量，验证顺序对应关系
+          return texts.map((_, i) => (i === 0 ? [1, 0, 0] : i === 1 ? [0, 1, 0] : [0, 0, 1]));
+        },
+      },
+    });
+    const out = await p.embedHybrid(['alpha', 'beta', 'gamma']);
+    expect(batches).toHaveLength(1); // 一次批量调用，不是 3 次 batch=1
+    expect(batches[0]).toEqual(['alpha', 'beta', 'gamma']);
+    expect(out[0]!.dense).toEqual([1, 0, 0]);
+    expect(out[1]!.dense).toEqual([0, 1, 0]);
+    expect(out[2]!.dense).toEqual([0, 0, 1]);
+  });
+
+  it('B 方案：缓存命中项不进批量，未命中项批量后顺序仍逐位对齐', async () => {
+    const batches: string[][] = [];
+    const p = new BgeM3Int8Provider({
+      dim: DIM,
+      dense: {
+        embed: async (texts) => {
+          batches.push([...texts]);
+          return texts.map(() => [1, 0, 0]);
+        },
+      },
+    });
+    const hit = await p.embedHybrid(['cached one']);
+    const out = await p.embedHybrid(['new a', 'cached one', 'new b']);
+    // 只有 2 条未命中的进了批量；命中项返回同一缓存对象
+    expect(batches).toHaveLength(2);
+    expect(batches[1]).toEqual(['new a', 'new b']);
+    expect(out[1]).toBe(hit[0]);
+    expect(out[0]!.dense).toEqual([1, 0, 0]);
+    expect(out[2]!.dense).toEqual([1, 0, 0]);
+  });
 });
