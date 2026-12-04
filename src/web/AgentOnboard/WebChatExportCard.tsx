@@ -356,26 +356,21 @@ export function WebChatExportCard() {
     <section className="af-panel" data-testid="webchat-export-card">
       <div className="af-ph">
         <h3>自带插件导出（网页版对话接入）</h3>
-        <span className="hint">插件自动导 → 采集器每 5 分钟入库 · 重复内容自动去重</span>
+        <span className="hint">插件导出 → 5 分钟入库 · 自动去重</span>
       </div>
       <div className="af-pb af-stack" style={{ gap: 12 }}>
-      <p className="dim" style={{ margin: '0 0 14px 0' }}>
-        内置插件安装好后它会自动读取当前网页已显示的对话（含你的提问与 AI 回答），
-        直接写进下面的「导出和同步目录」；记忆采集器每 5 分钟自动扫描入库，重复内容自动去重。
-        本机服务没启动时插件会兜底存到浏览器下载目录，那种情况需要先把文件挪进上面目录。
+      <p className="dim" style={{ margin: '0 0 10px 0' }}>
+        插件读取本页对话，写入下方目录；采集器每 5 分钟增量入库。
       </p>
-      <div className="dim" data-testid="webchat-collection-privacy" style={{ margin: '0 0 14px 0' }}>
-        <b>读取范围：</b>只读本页插件写入「导出和同步目录」的对话文件（含你的提问与 AI 回答），不读浏览器历史、Cookie、密码或其它目录。
-        <b>频率：</b>每 5 分钟增量扫描一次，只处理新增内容并去重。
-        <b>如何关闭：</b>在浏览器扩展页停用或移除本插件，并清空导出目录；已入库内容可在「记忆管理」删除。
+      <div className="dim" data-testid="webchat-collection-privacy" style={{ margin: '0 0 10px 0' }}>
+        只读导出目录 · 不碰历史/Cookie/密码 · 停用插件即停用采集
       </div>
 
       {/* ① 装插件：只需一次 */}
       <div data-testid="webchat-ext-card" style={{ marginBottom: 16 }}>
         <SectionTitle n="①">一键增加插件</SectionTitle>
         <div className="dim" data-testid="webchat-step-1" style={{ marginBottom: 8 }}>
-          打开扩展页 → 开启「开发者模式」→ 点「加载已解压的扩展程序」→ 选中下方插件目录。
-          浏览器不允许静默安装，最后这一次确认需要你手动点一下。
+          扩展页 → 开发者模式 → 加载已解压扩展 → 选下方目录。
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           <button
@@ -411,8 +406,7 @@ export function WebChatExportCard() {
           <div className="dim" data-testid="webchat-ext-action-err" style={{ marginTop: 4 }}>{extErr}</div>
         )}
         <div className="dim" data-testid="webchat-ext-fallback-hint" style={{ marginTop: 6 }}>
-          浏览器不允许外部程序直接打开扩展页，自动跳转可能被拦。点完按钮地址会自动进剪贴板：
-          若浏览器停在空白页，按 Ctrl+L，再按 Ctrl+V，回车即可。
+          扩展页被拦截时：Ctrl+L / Ctrl+V 粘贴地址，回车。
         </div>
       </div>
 
@@ -438,11 +432,11 @@ export function WebChatExportCard() {
                   {webchatSiteLabel(s.site)} <strong>{s.count}</strong> 个
                 </span>
               ))}
-              <span className="dim">（共 {totalFiles} 个文件，采集器都会扫）</span>
+              <span className="dim">（共 {totalFiles} 个）</span>
             </span>
           ) : (
             <span className="dim" data-testid="webchat-site-none">
-              还没有导出文件：在支持站点点插件图标 →「导出当前对话」，文件会直接写进下面「导出和同步目录」的站点子目录里。
+              还没有导出文件：点插件「导出当前对话」。
             </span>
           )}
         </div>
@@ -451,12 +445,11 @@ export function WebChatExportCard() {
             <span data-testid="webchat-export-status-ok">
               <span className="dim">最近一次网页导出：</span>
               {webchatSiteLabel(statusLast.site)} · {fmtTime(statusLast.at)} · 今日 <strong>{statusTodayCount}</strong> 份
-              <span className="dim">（插件每 5 分钟自动增量导一轮；对话没新增会被跳过，属正常）</span>
+              <span className="dim">（5 分钟增量；无新增跳过）</span>
             </span>
           ) : (
             <span className="dim" data-testid="webchat-export-status-none">
-              应用运行以来还没收到过网页导出：插件每 5 分钟自动导一次「已打开的受支持网页」，
-              对话没新增会跳过；等下一轮或点插件弹窗「导出当前对话」强推一次即可。
+              暂无网页导出；5 分钟自动重试，或点插件「导出当前对话」强推。
             </span>
           )}
         </div>
@@ -472,7 +465,7 @@ export function WebChatExportCard() {
             {auditing ? '核对中…' : '核对导出完整性'}
           </button>
           <span className="dim" style={{ marginLeft: 8 }}>
-            逐条比对「导出文档」与「页面原对话」，看有没有遗漏、截断或错认角色
+            核对遗漏、截断、角色错认
           </span>
           {audit && !audit.ok && (
             <div className="dim" data-testid="webchat-audit-err" style={{ marginTop: 4 }}>
@@ -508,8 +501,7 @@ export function WebChatExportCard() {
               )}
               {audit.summary.sessionsWithSnapshot === 0 && (
                 <div className="dim" data-testid="webchat-audit-none" style={{ marginTop: 2 }}>
-                  还没有可比对的原对话快照：这份功能上线之前导出的文件拿不到原对话，无法逐条核对。
-                  用新版插件重新导一轮，之后就能逐条核对了。
+                  无原对话快照；用新版插件重导后可核对。
                 </div>
               )}
             </div>
@@ -545,8 +537,8 @@ export function WebChatExportCard() {
         {dirMissing && (
           <div data-testid="webchat-dir-missing" style={{ marginTop: 6 }}>
             <div className="dim">
-              这台电脑上没有这个目录（多半是从别的电脑带过来的配置，或目录被移动/删除了）。
-              {pluginDir ? '点下面的按钮直接对齐到本机插件实际写入的位置。' : '点「更改路径」重新选一个目录。'}
+              本机没有这个目录（配置来自别的电脑，或目录被移动）。
+              {pluginDir ? '点下方按钮对齐插件目录。' : '点「更改路径」重选目录。'}
             </div>
             {pluginDir && (
               <button type="button" className="af-btn pri" data-testid="webchat-dir-follow-missing" onClick={() => void followPluginDir()}>
@@ -563,7 +555,7 @@ export function WebChatExportCard() {
               <code data-testid="webchat-plugin-dir">{pluginDir}</code>
             </div>
             <div className="dim" style={{ marginTop: 4 }}>
-              和应用采集的位置不一致，现在点「立即采集」会是 0 条。
+              与采集目录不一致，现在采集会是 0 条。
             </div>
             <button type="button" className="af-btn pri" data-testid="webchat-dir-follow" onClick={() => void followPluginDir()}>
               跟随插件位置
@@ -572,7 +564,7 @@ export function WebChatExportCard() {
         )}
         {!dirMissing && pluginDir && aligned === true && (
           <div className="dim" data-testid="webchat-dir-aligned" style={{ marginTop: 6 }}>
-            插件写这里、采集器也扫这里，两边已对齐，不用再设置。
+            两边已对齐
           </div>
         )}
       </div>
@@ -581,8 +573,7 @@ export function WebChatExportCard() {
       <div>
         <SectionTitle n="④">首次安装采集验收</SectionTitle>
         <div className="dim" data-testid="webchat-step-3" style={{ marginBottom: 8 }}>
-          装好后先点一次「立即采集」，确认能采到条目（采到几条会写在下面）；之后每 5 分钟自动扫描，不用再点。
-          要按来源核对就点「去记忆层级页验收」。
+          首次点「立即采集」验收入库；之后每 5 分钟自动扫描。
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           <button
@@ -625,9 +616,7 @@ export function WebChatExportCard() {
           */}
           {sitesReady && totalFiles === 0 && (
             <div className="dim" data-testid="webchat-no-exports" style={{ marginTop: 4 }}>
-              导出目录里还没有任何文件：先在第②步的网站点插件图标「导出当前对话」，
-              等上面目录里出现站点文件夹后再回来点采集。上面的「幂等跳过」是本地 agent 日志的去重计数，
-              和网页导出的文件是两回事。
+              导出目录为空；跳过数是本地日志，与网页导出无关。
             </div>
           )}
         </div>
@@ -645,11 +634,7 @@ export function WebChatExportCard() {
       <div data-testid="webchat-purge" style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid rgba(127,127,127,0.25)' }}>
         <SectionTitle n="⑤">清理旧格式的网页导出条目</SectionTitle>
         <div className="dim" style={{ marginBottom: 8 }}>
-          插件从 0.5.3 起导出的正文带上了列表、代码块、表格的结构。同一段对话重导后会按「新内容」重新入库，
-          而早期入库的那批没有这些结构：留着会让同一段对话在记忆里出现两份，旧的那份召回时还缺结构。
-          这里按来源只清「网页导出的旧条目」，其它来源的记忆、采集进度、导出文件都不动。
-          <br />
-          清理不可逆：执行前会自动备份，删除后原文只能从备份恢复。
+          0.5.3 起正文带结构；旧条目会重复且缺结构。仅清网页导出旧条目，清理前自动备份。
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
           <button
@@ -702,21 +687,21 @@ export function WebChatExportCard() {
                 </div>
                 {purgePreview.with_l0_cipher > 0 && (
                   <div className="dim" data-testid="webchat-purge-l0" style={{ marginTop: 2 }}>
-                    其中 {purgePreview.with_l0_cipher} 条带原始对话密文：删除后原文只能从备份恢复。
+                    {purgePreview.with_l0_cipher} 条带原文密文；删除后只能从备份恢复。
                   </div>
                 )}
                 {purgePreview.tombstones > 0 && (
                   <div className="dim" data-testid="webchat-purge-tombstones" style={{ marginTop: 2 }}>
-                    另外还有 {purgePreview.tombstones} 条早就标记为已删除（界面上看不到），不在本次清理范围。
+                    另有 {purgePreview.tombstones} 条已标记删除，不在本次清理范围。
                   </div>
                 )}
                 <div className="dim" style={{ marginTop: 2 }}>
-                  核对无误后在上面的输入框里输入 PURGE，再点「清理这些旧条目」。
+                  输入 PURGE 后执行。
                 </div>
               </>
             ) : (
               <span className="dim" data-testid="webchat-purge-none">
-                没有需要清理的旧格式网页导出条目：库里现有的网页导出记录都已是新格式。
+                没有旧格式条目
               </span>
             )}
           </div>
@@ -728,7 +713,7 @@ export function WebChatExportCard() {
               <span className="dim">清理完成：</span>
               删除 <strong data-testid="webchat-purge-purged">{purgeReceipt.report.purged}</strong> 条
               {purgeReceipt.report.failed > 0 && <> · 失败 {purgeReceipt.report.failed} 条（稍后可再试一次）</>}
-              {purgeReceipt.report.vector_failed > 0 && <> · {purgeReceipt.report.vector_failed} 条索引未同步摘除（不影响正文，重启后重建索引即可）</>}
+              {purgeReceipt.report.vector_failed > 0 && <> · {purgeReceipt.report.vector_failed} 条索引未摘除（重启后重建）</>}
             </div>
             {purgeReceipt.backup_dir && (
               <div className="dim" style={{ marginTop: 2, wordBreak: 'break-all' }}>
@@ -736,7 +721,7 @@ export function WebChatExportCard() {
               </div>
             )}
             <div className="dim" style={{ marginTop: 2 }}>
-              想让新格式的对话重新进库：回到第②步点插件「导出当前对话」重导，再点第④步「立即采集」。
+              重导后点第④步「立即采集」。
             </div>
           </div>
         )}

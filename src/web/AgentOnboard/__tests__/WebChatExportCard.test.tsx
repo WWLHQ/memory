@@ -95,7 +95,7 @@ describe('WebChatExportCard（网页版对话接入引导）', () => {
     await waitFor(() => expect(screen.getByTestId('webchat-export-dir-path')).toBeInTheDocument());
     const step1 = screen.getByTestId('webchat-step-1').textContent ?? '';
     expect(step1).toContain('开发者模式');
-    expect(step1).toContain('加载已解压的扩展程序');
+    expect(step1).toContain('加载已解压扩展');
     expect(step1).not.toContain('AI Chat Archiver');
     expect(step1).not.toContain('Chat2File');
     expect(screen.getByTestId('webchat-step-2').textContent).toContain('小米 MiMO');
@@ -132,7 +132,7 @@ describe('WebChatExportCard（网页版对话接入引导）', () => {
     render(<WebChatExportCard />);
     await waitFor(() => expect(screen.getByTestId('webchat-ext-fallback-hint')).toBeInTheDocument());
     const hint = screen.getByTestId('webchat-ext-fallback-hint').textContent ?? '';
-    expect(hint).toContain('地址会自动进剪贴板');
+    expect(hint).toContain('粘贴地址，回车');
     expect(hint).toContain('Ctrl+L');
     expect(hint).toContain('Ctrl+V');
     expect(hint).toContain('回车');
@@ -295,8 +295,8 @@ describe('WebChatExportCard（网页版对话接入引导）', () => {
     fireEvent.click(screen.getByTestId('webchat-trigger-now'));
     await waitFor(() => expect(screen.getByTestId('webchat-no-exports')).toBeInTheDocument());
     const text = screen.getByTestId('webchat-no-exports').textContent ?? '';
-    expect(text).toContain('导出目录里还没有任何文件');
-    expect(text).toContain('和网页导出的文件是两回事');
+    expect(text).toContain('导出目录为空');
+    expect(text).toContain('与网页导出无关');
   });
 
   it('导出目录里已有文件 → 不出现「还没有任何文件」提示（不误报）', async () => {
@@ -380,23 +380,18 @@ describe('WebChatExportCard（网页版对话接入引导）', () => {
 // ── 2026-11-16 用户 5 条改造：来源区分 / 目录改名 / 首次验收 / 换机失效 ──────────
 
 describe('WebChatExportCard（2026-11-16 改造）', () => {
-  it('顶部说明用用户指定原文：内置插件自动读取 + 5 分钟自动入库 + 重复去重', async () => {
+  it('顶部说明改为短标签：读取本页对话 + 5 分钟入库 + 去重', async () => {
     mockHost();
     render(<WebChatExportCard />);
     await waitFor(() => expect(screen.getByTestId('webchat-export-dir-path')).toBeInTheDocument());
     const text = screen.getByTestId('webchat-export-card').textContent ?? '';
-    expect(text).toContain('内置插件安装好后它会自动读取当前网页已显示的对话（含你的提问与 AI 回答）');
-    // 2026-11-16 起落点改为「应用自己写进导出和同步目录」，文案必须跟着说，不能再写「下载目录的 chat-exports」
-    expect(text).toContain('直接写进下面的「导出和同步目录」');
-    expect(text).toContain('本机服务没启动时插件会兜底存到浏览器下载目录');
-    expect(text).toContain('记忆采集器每 5 分钟自动扫描入库，重复内容自动去重');
-    // P3-8：读取范围 / 频率 / 如何关闭必须显式说明
+    expect(text).toContain('插件读取本页对话，写入下方目录；采集器每 5 分钟增量入库。');
+    expect(text).toContain('5 分钟增量入库');
+    expect(text).toContain('自动去重');
     const privacy = screen.getByTestId('webchat-collection-privacy').textContent ?? '';
-    expect(privacy).toContain('读取范围');
-    expect(privacy).toContain('不读浏览器历史');
-    expect(privacy).toContain('每 5 分钟');
-    expect(privacy).toContain('如何关闭');
-    expect(privacy).toContain('停用或移除本插件');
+    expect(privacy).toContain('只读导出目录');
+    expect(privacy).toContain('不碰历史');
+    expect(privacy).toContain('停用插件即停用采集');
   });
 
   it('「导出目录」改名为「导出和同步目录」（插件写这里、采集器也扫这里）', async () => {
@@ -420,7 +415,7 @@ describe('WebChatExportCard（2026-11-16 改造）', () => {
     // 来源计数用人话站点名，不倒英文 key
     expect(screen.getByTestId('webchat-site-count-deepseek').textContent).toContain('DeepSeek');
     expect(screen.getByTestId('webchat-site-count-doubao').textContent).toContain('豆包');
-    expect(screen.getByTestId('webchat-site-stats').textContent).toContain('共 4 个文件');
+    expect(screen.getByTestId('webchat-site-stats').textContent).toContain('共 4 个');
   });
 
   it('目录里还没有导出文件 → 明说「还没有导出文件」并指路，不编来源', async () => {
@@ -437,7 +432,7 @@ describe('WebChatExportCard（2026-11-16 改造）', () => {
     const card = screen.getByTestId('webchat-export-card').textContent ?? '';
     expect(card).toContain('首次安装采集验收');
     const step3 = screen.getByTestId('webchat-step-3').textContent ?? '';
-    expect(step3).toContain('先点一次「立即采集」');
+    expect(step3).toContain('首次点「立即采集」');
     expect(step3).toContain('每 5 分钟自动扫描');
   });
 
@@ -459,7 +454,7 @@ describe('WebChatExportCard（2026-11-16 改造）', () => {
     render(<WebChatExportCard />);
 
     await waitFor(() => expect(screen.getByTestId('webchat-dir-missing')).toBeInTheDocument());
-    expect(screen.getByTestId('webchat-dir-missing').textContent).toContain('这台电脑上没有这个目录');
+    expect(screen.getByTestId('webchat-dir-missing').textContent).toContain('本机没有这个目录');
     // 有探测到插件落点 → 给一键对齐，而不是让用户自己去找路径
     fireEvent.click(screen.getByTestId('webchat-dir-follow-missing'));
     await waitFor(() => expect(followFn).toHaveBeenCalled());
@@ -488,7 +483,7 @@ describe('WebChatExportCard 网页导出状态', () => {
     expect(text).toContain('豆包');
     expect(text).toContain('今日');
     expect(text).toContain('3');
-    expect(text).toContain('没新增会被跳过');
+    expect(text).toContain('无新增跳过');
     expect(statusFn).toHaveBeenCalled();
   });
 
@@ -558,7 +553,7 @@ describe('WebChatExportCard 导出完整性核对', () => {
     fireEvent.click(screen.getByTestId('webchat-audit-run'));
 
     await waitFor(() => expect(screen.getByTestId('webchat-audit-none')).toBeInTheDocument());
-    expect(screen.getByTestId('webchat-audit-none').textContent).toContain('拿不到原对话');
+    expect(screen.getByTestId('webchat-audit-none').textContent).toContain('无原对话快照');
     expect(screen.queryByTestId('webchat-audit-accuracy')).toBeNull();
   });
 
@@ -612,7 +607,7 @@ describe('WebChatExportCard 清理旧格式网页导出条目', () => {
     render(<WebChatExportCard />);
     fireEvent.click(screen.getByTestId('webchat-purge-preview-btn'));
     await waitFor(() => expect(screen.getByTestId('webchat-purge-none')).toBeInTheDocument());
-    expect(screen.getByTestId('webchat-purge-none').textContent).toContain('没有需要清理的旧格式网页导出条目');
+    expect(screen.getByTestId('webchat-purge-none').textContent).toContain('没有旧格式条目');
     expect(screen.queryByTestId('webchat-purge-run')).toBeDisabled();
   });
 
@@ -659,7 +654,7 @@ describe('WebChatExportCard 清理旧格式网页导出条目', () => {
     await waitFor(() => expect(screen.getByTestId('webchat-purge-receipt')).toBeInTheDocument());
     const text = screen.getByTestId('webchat-purge-receipt').textContent ?? '';
     expect(text).toContain('失败 2 条');
-    expect(text).toContain('1 条索引未同步摘除');
+    expect(text).toContain('1 条索引未摘除');
   });
 
   it('执行被拒（未登录 / 非管理员 / 备份失败）→ 显示人话原因，不出成功回执', async () => {

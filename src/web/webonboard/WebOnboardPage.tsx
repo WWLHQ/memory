@@ -26,18 +26,22 @@ function clickIn(testid: string) {
 export function WebOnboardPage() {
   useHostTheme();
   const [sum, setSum] = useState<WebchatAutoSummary | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const s = sum;
+  const live = s?.available === true;
   const [tab, setTab] = useState(0);
   const need = s ? s.needRelogin + s.failed : 0;
-  const okSites = s ? Math.max(0, s.sites - need) : null;
+  const okSites = live && s ? Math.max(0, s.sites - need) : null;
+  const needLabels = s?.needReloginLabels ?? [];
+  const checkCount = (s?.dir && !s?.dirError ? 1 : 0) + (s?.lastAt ? 1 : 0) + (live ? 1 : 0) + (live && (s?.sites ?? 0) > 0 ? 1 : 0);
   const runTop = () => {
     setTab(0);
     setTimeout(() => clickIn('wa-run-btn'), 80);
   };
   const panes: Array<{ key: 'auto' | 'sites' | 'import' | 'export'; label: string; num?: number }> = [
-    { key: 'auto', label: '自动采集', num: s?.sites },
-    { key: 'sites', label: '站点', num: s?.sites },
-    { key: 'import', label: '导入记录', num: s?.exported },
+    { key: 'auto', label: '自动采集', num: live ? s?.sites : undefined },
+    { key: 'sites', label: '站点', num: live ? s?.sites : undefined },
+    { key: 'import', label: '导入记录', num: live ? s?.exported : undefined },
     { key: 'export', label: '导出与修复' },
   ];
 
@@ -49,18 +53,18 @@ export function WebOnboardPage() {
             <h1>网页端接入</h1>
             <div className="page-sub">
               <span className={`live${s?.available ? '' : ' bad'}`} />
-              <b>{s?.sites ?? '未取数'}</b> 个站点已启用
+              <b>{live ? s?.sites : '未取数'}</b> 个站点已启用
               <span className="sep" />
               <b>{okSites ?? '未取数'}</b> 个正常
               <span className="sep" />
-              <b>{s?.needRelogin ?? '未取数'}</b> 个需重新登录
+              <b>{live ? s?.needRelogin : '未取数'}</b> 个需重新登录
               <span className="sep" />
-              本轮新增 <b>{s?.exported ?? '未取数'}</b> 条
+              本轮新增 <b>{live ? s?.exported : '未取数'}</b> 条
             </div>
-            <div className="lead">从网页对话采集到本地记忆；采集走真实浏览器，失败会停下并说明原因。</div>
+            <div className="lead">网页对话 → 本地记忆；失败即停。</div>
           </div>
           <div className="ph-actions">
-            <button className="btn" type="button" data-testid="webonboard-refresh" onClick={() => window.location.reload()}>刷新状态</button>
+            <button className="btn" type="button" data-testid="webonboard-refresh" onClick={() => setReloadKey((k) => k + 1)}>刷新状态</button>
             <button className="btn primary" type="button" data-testid="webonboard-run-top" disabled={!s?.available || s?.running} onClick={runTop}>立即采集</button>
           </div>
         </div>
@@ -68,30 +72,30 @@ export function WebOnboardPage() {
         <div className="kpis" data-testid="webonboard-summary">
           <div className="kpi">
             <div className="k">启用站点</div>
-            <div className="v">{s?.sites ?? '未取数'}{s && <em>个</em>}</div>
-            <div className="d">内置与自定义站点合计</div>
+            <div className="v">{live ? s?.sites : '未取数'}{live && <em>个</em>}</div>
+            <div className="d">{live ? '内置与自定义合计' : '宿主未连接 · 采集不可用'}</div>
           </div>
           <div className="kpi">
             <div className="k">正常</div>
-            <div className="v">{okSites ?? '未取数'}{okSites !== null && okSites !== undefined && <em>个</em>}</div>
-            <div className="d">{s?.available ? '最近一轮无登录失效' : '非桌面宿主 · 采集不可用'}</div>
+            <div className="v">{okSites ?? '未取数'}{okSites !== null && <em>个</em>}</div>
+            <div className="d">{live ? '按最近一轮结果推算' : '未连接宿主'}</div>
           </div>
           <div className={`kpi${need ? ' warn' : ''}`}>
             <div className="k">需登录</div>
-            <div className="v">{s?.needRelogin ?? '未取数'}{s && <em>个</em>}</div>
-            <div className="d">{s?.failures.length ? s.failures.map((f) => f.label).join('、') : '没有登录失效站点'}</div>
+            <div className="v">{live ? s?.needRelogin : '未取数'}{live && <em>个</em>}</div>
+            <div className="d">{live ? (needLabels.length ? needLabels.join('、') : '没有登录失效站点') : '未连接宿主'}</div>
           </div>
           <div className="kpi">
             <div className="k">本轮新增</div>
-            <div className="v">{s?.exported ?? '未取数'}{s && <em>条</em>}</div>
-            <div className="d">跳过 {s?.skipped ?? 0} 条重复 · 待重试 {s?.missing ?? 0} 条</div>
+            <div className="v">{live ? s?.exported : '未取数'}{live && <em>条</em>}</div>
+            <div className="d">{live ? `跳过 ${s?.skipped ?? 0} 条重复 · 待重试 ${s?.missing ?? 0} 条` : '未连接宿主'}</div>
           </div>
         </div>
 
         {need > 0 && (
           <div className="notice warn" data-testid="webonboard-issues">
             <span className="ni">!</span>
-            <div><b>{need} 个站点需要处理。</b>登录失效或采集失败会停下并保留原因，不会写「已同步」。</div>
+            <div><b>{need} 个站点需要处理。</b>登录失效或采集失败：已停，原因见站点。</div>
             <div className="right">
               <button className="btn xs" type="button" data-testid="webonboard-clear-issues" onClick={() => clickIn('wa-clear-issues-btn')}>一键修复异常</button>
             </div>
@@ -113,29 +117,45 @@ export function WebOnboardPage() {
         </div>
 
         <div hidden={tab !== 0}>
-          <WebchatAutoCard onSummary={setSum} pane="auto" />
+          <WebchatAutoCard key={`auto-${reloadKey}`} onSummary={setSum} pane="auto" />
         </div>
         <div hidden={tab !== 1}>
-          <WebchatAutoCard onSummary={setSum} pane="sites" />
+          <WebchatAutoCard key={`sites-${reloadKey}`} onSummary={setSum} pane="sites" />
         </div>
         <div hidden={tab !== 2}>
-          <WebchatAutoCard onSummary={setSum} pane="import" />
+          <WebchatAutoCard key={`import-${reloadKey}`} onSummary={setSum} pane="import" />
         </div>
         <div hidden={tab !== 3}>
           <div className="wa-grid">
             <div className="stack">
+              <section className="card" data-testid="webonboard-export-steps">
+                <div className="card-hd"><h2>接入三步</h2><span className="badge">真实回执</span></div>
+                <div className="card-bd">
+                  <div className="diag-row"><span className="badge">1</span><span>安装浏览器扩展</span><button className="btn xs" type="button" onClick={() => clickIn('webchat-ext-open-folder')}>打开扩展目录</button></div>
+                  <div className="diag-row"><span className="badge">2</span><span>设置导出目录</span><button className="btn xs" type="button" onClick={() => clickIn('webchat-open-dir')}>打开目录</button></div>
+                  <div className="diag-row"><span className="badge">3</span><span>扫描并生成导入包</span><button className="btn xs primary" type="button" onClick={() => clickIn('webchat-trigger-now')}>开始扫描</button></div>
+                </div>
+              </section>
               <div data-testid="webonboard-group-export">
                 <div className="card" data-testid="webchat-export-card-wrap">
                   <WebChatExportCard />
                 </div>
               </div>
-              <section className="card">
-                <div className="card-hd"><h2>完整性核对</h2><span className="badge">真实回执</span><span className="right mini">写入后可在层级页查看来源</span></div>
+              <section className="card" data-testid="webonboard-checks">
+                <div className="card-hd"><h2>完整性核对</h2><span className="badge">已取数 {checkCount} / 5</span><span className="right"><button className="btn xs" type="button" onClick={() => clickIn('webchat-audit-run')}>重新核对</button></span></div>
                 <div className="card-bd">
-                  <div className="diag-row"><span className="badge">目录</span><span>{s?.dir ?? '未读取'}</span><b>{s?.dirError ? '不可写' : '可写'}</b></div>
-                  <div className="diag-row"><span className="badge">最近导入</span><span>{s?.lastAt ? fmt(s.lastAt) : '还没有采过'}</span><b>{s?.exported ?? '未取数'} 条</b></div>
-                  <div className="diag-row"><span className="badge">去重</span><span>导出目录已有同名会话跳过</span><b>{s?.skipped ?? 0} 条</b></div>
-                  <div className="note" style={{ marginTop: 7 }}>只清理已成功导入的旧 JSON，不碰原始对话与记忆账本。</div>
+                  <div className="diag-row"><span className={`badge ${s?.dir && !s?.dirError ? 'ok' : 'warn'}`}>{s?.dir && !s?.dirError ? '通过' : '未通过'}</span><span>导出目录可写</span><b>{s?.dir ?? '未读取'}</b></div>
+                  <div className="diag-row"><span className={`badge ${s?.lastAt ? 'ok' : 'warn'}`}>{s?.lastAt ? '通过' : '未取数'}</span><span>有最近导入回执</span><b>{s?.lastAt ? fmt(s.lastAt) : '未记录'}</b></div>
+                  <div className="diag-row"><span className={`badge ${live ? 'ok' : 'warn'}`}>{live ? '通过' : '未取数'}</span><span>去重口径可读</span><b>{live ? `${s?.skipped ?? 0} 条跳过` : '未取数'}</b></div>
+                  <div className="diag-row"><span className={`badge ${live && (s?.sites ?? 0) > 0 ? 'ok' : 'warn'}`}>{live && (s?.sites ?? 0) > 0 ? '通过' : '未取数'}</span><span>来源站点可识别</span><b>{live ? `${s?.sites ?? 0} 站` : '未取数'}</b></div>
+                  <div className="diag-row"><span className="badge warn">未取数</span><span>待处理文件数</span><b>接口未提供</b></div>
+                  <div className="note" style={{ marginTop: 7 }}>未取数的项不冒充通过；只清已导入的旧 JSON。</div>
+                </div>
+              </section>
+              <section className="card" data-testid="webonboard-accept">
+                <div className="card-hd"><h2>验收</h2><span className="right mini">写入后可在层级页查看来源</span></div>
+                <div className="card-bd">
+                  <div className="row"><button className="btn sm primary" type="button" onClick={() => clickIn('webchat-trigger-now')}>写入并验收</button><a className="btn sm" href="../layered.html">去层级页查看</a><span className="mini">写入前仍可取消</span></div>
                 </div>
               </section>
             </div>
@@ -145,9 +165,9 @@ export function WebOnboardPage() {
                 <div className="card-bd">
                   <div className="endpoint"><span>{s?.dir ?? '未读取'}</span></div>
                   <dl className="kv" style={{ marginTop: 7 }}>
-                    <dt>待处理</dt><dd>由导出卡回执给出</dd>
+                    <dt>待处理</dt><dd>未取数（导出卡回执）</dd>
                     <dt>最近写入</dt><dd>{s?.lastAt ? fmt(s.lastAt) : '还没有采过'}</dd>
-                    <dt>本轮新增</dt><dd>{s?.exported ?? 0} 条</dd>
+                    <dt>本轮新增</dt><dd>{live ? `${s?.exported ?? 0} 条` : '未取数'}</dd>
                   </dl>
                   <div className="row" style={{ marginTop: 8 }}>
                     <button className="btn sm" type="button" data-testid="webonboard-open-dir" disabled={!s?.available || !s?.dir} onClick={() => clickIn('wa-export-dir-open')}>打开导出目录</button>

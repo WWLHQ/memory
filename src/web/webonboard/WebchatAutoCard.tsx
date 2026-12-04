@@ -49,6 +49,8 @@ export interface WebchatAutoSummary {
   skipped: number;
   missing: number;
   needRelogin: number;
+  /** 需重新登录的站点名（页面 KPI 说明用，避免拿 failures 冒充） */
+  needReloginLabels: string[];
   failed: number;
   /** 失败站点的逐条真值：站点名 + 状态 + 主进程原因 + 中文处理建议 */
   failures: AutoFailureBrief[];
@@ -82,6 +84,7 @@ export function WebchatAutoCard({ onSummary, pane = 'all' }: {
   /** 新增自定义站点的表单草稿；customErr 只显示新增/删除的失败原因，不污染整页错误条 */
   const [draft, setDraft] = useState(EMPTY_DRAFT);
   const [customErr, setCustomErr] = useState<string | null>(null);
+  const [siteFilter, setSiteFilter] = useState<'all' | 'builtin' | 'custom'>('all');
   const [dir, setDir] = useState<string | null>(null);
   const [dirErr, setDirErr] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
@@ -178,6 +181,7 @@ export function WebchatAutoCard({ onSummary, pane = 'all' }: {
       skipped: results.reduce((n, r) => n + (r.skipped ?? 0), 0),
       missing: results.reduce((n, r) => n + (r.missing ?? 0), 0),
       needRelogin: outstanding.length,
+      needReloginLabels: outstanding.map((r) => state?.sites?.find((s) => s.key === r.site)?.label ?? r.site),
       failed: failures.length,
       failures,
       dir,
@@ -442,7 +446,7 @@ const show = (paneName: 'auto' | 'sites' | 'import'): boolean => pane === 'all' 
                   </span>
                 </div>
                 <div className="config-row"><span>单轮超时</span><span className="right"><span className="badge">5 分钟</span><span className="mini">超时停止，不产生半条记录</span></span></div>
-                <div className="note" style={{ marginTop: 7 }}>越短越容易被风控；只导新的，已采过的会跳过不占名额。</div>
+                <div className="note" style={{ marginTop: 7 }}>越短越易被风控；已采过的会跳过。</div>
               </div>
             </section>
 
@@ -461,7 +465,7 @@ const show = (paneName: 'auto' | 'sites' | 'import'): boolean => pane === 'all' 
                 </div>
                 {!dir && <span className="note" data-testid="wa-export-dir-loading">{dirErr ?? '读取中…'}</span>}
                 {dirErr && dir && <div className="notice err" data-testid="wa-export-dir-err" style={{ marginTop: 6 }}><span className="ni">!</span><div>{dirErr}</div></div>}
-                <div className="note" style={{ marginTop: 6 }}>对话写成 Markdown 存在这里；Cookie 与页面内容不上传，也不进备份。</div>
+                <div className="note" style={{ marginTop: 6 }}>只写导出目录；不上传 Cookie。</div>
                 <div className="note" data-testid="wa-source-last">最近导入：{lastRound?.at ? fmtTime(lastRound.at, '') : '还没有采过'} · 导出目录由主进程回执</div>
               </div>
             </section>
@@ -524,7 +528,7 @@ const show = (paneName: 'auto' | 'sites' | 'import'): boolean => pane === 'all' 
                 {live && <div className="note" data-testid="wa-activity" style={{ marginTop: 7 }}><span data-testid="wa-activity-text">{actLine}</span></div>}
                 {lastRepairLine && <div className="note" data-testid="wa-last-repair" style={{ marginTop: 6 }}>上次修复 {fmtTime(st.lastRepair?.at ?? null, '')} ·{lastRepairLine}{st.lastRepair && st.lastRepair.unadapted > 0 ? `（其中 ${st.lastRepair.unadapted} 站还没适配会话行选择器，重采不会修好）` : ''}</div>}
                 {note && <div className="notice" data-testid="wa-note" style={{ marginTop: 6 }}><span className="ni">i</span><div>{note}</div></div>}
-                <div className="note" data-testid="wa-sweep-hint" style={{ marginTop: 6 }}>按会话 ID 对账：只补还没采过的；删掉 md 后可重新采回。修复只重采异常站，正常站不动。</div>
+                <div className="note" data-testid="wa-sweep-hint" style={{ marginTop: 6 }}>按会话 ID 只补还没采过的；删 md 可重采；修复只重采异常站。</div>
                 {sweepRound && (
                   <div className={sweepDone ? 'note' : 'note'} data-testid="wa-sweep-done" style={{ marginTop: 6 }}>
                     {sweepDone ? `上次补齐 ${fmtTime(sweepRound.at, '')} · ${sweepSites.length} 站侧栏已全部扫到底，历史已补齐` : `上次补齐 ${fmtTime(sweepRound.at, '')} · ${sweepDoneCount}/${sweepSites.length} 站扫到底，还有 ${sweepSites.length - sweepDoneCount} 站没走完`}
@@ -541,17 +545,20 @@ const show = (paneName: 'auto' | 'sites' | 'import'): boolean => pane === 'all' 
             </section>
 
             <section className="card" data-testid="wa-login-win">
-              <div className="card-hd"><h2>登录状态</h2><span className={`badge ${needRelogin.length ? 'warn' : 'ok'}`} data-testid="wa-login-win-count">{st.loginWindows.length ? `已打开 ${st.loginWindows.length} 个` : needRelogin.length ? `${needRelogin.length} 个失效` : '全部有效'}</span></div>
+              <div className="card-hd"><h2>登录状态</h2><span className={`badge ${needRelogin.length ? 'warn' : ''}`} data-testid="wa-login-win-count">{st.loginWindows.length ? `已打开 ${st.loginWindows.length} 个` : needRelogin.length ? `${needRelogin.length} 个失效` : '未发现失效'}</span></div>
               <div className="card-bd">
                 {st.sites.map((site) => {
                   const opened = st.loginWindows.includes(site.key);
                   const bad = needRelogin.some((r) => r.site === site.key);
+                  const res = (st.lastRound?.results ?? []).find((r) => r.site === site.key);
+                  const okRes = res?.status === 'exported' || res?.status === 'no_new';
+                  const failRes = res?.status === 'error' || res?.status === 'dom_changed';
                   return (
                     <div className="wa-site" key={site.key}>
                       <div className="fav">{site.label.slice(0, 2)}</div>
-                      <div><div className="nm">{site.label}</div><div className="meta">{opened ? '登录窗已打开' : bad ? '登录态已失效' : '登录有效'}</div></div>
+                      <div><div className="nm">{site.label}</div><div className="meta">{opened ? '登录窗已打开' : bad ? '登录态已失效' : failRes ? '最近一轮失败' : okRes ? '最近一轮已采' : '未检查'}</div></div>
                       <div className="right">
-                        <span className={`badge ${bad ? 'warn' : 'ok'}`}>{bad ? '需登录' : opened ? '窗口已开' : '正常'}</span>
+                        <span className={`badge ${bad || failRes ? 'warn' : okRes ? 'ok' : ''}`}>{bad ? '需登录' : opened ? '窗口已开' : failRes ? '失败' : okRes ? '已采' : '未检查'}</span>
                         <button className="btn xs" type="button" data-testid={`wa-login-open-${site.key}`} disabled={busy} onClick={() => void relogin(site.key)}>{opened ? '重新打开' : '打开登录窗'}</button>
                       </div>
                     </div>
@@ -570,22 +577,29 @@ const show = (paneName: 'auto' | 'sites' | 'import'): boolean => pane === 'all' 
         <div className="stack">
           <div className="mcp-toolbar">
             <div className="chips">
-              <span className="chip on">全部 <b>{st.sites.length}</b></span>
-              <span className="chip">已启用 <b>{st.config.sites.length}</b></span>
-              <span className="chip">自定义 <b>{st.config.customSites?.length ?? 0}</b></span>
+              <button type="button" className={`chip${siteFilter === 'all' ? ' on' : ''}`} onClick={() => setSiteFilter('all')}>全部 <b>{st.sites.length}</b></button>
+              <button type="button" className={`chip${siteFilter === 'builtin' ? ' on' : ''}`} onClick={() => setSiteFilter('builtin')}>内置 <b>{Math.max(0, st.sites.length - (st.config.customSites?.length ?? 0))}</b></button>
+              <button type="button" className={`chip${siteFilter === 'custom' ? ' on' : ''}`} onClick={() => setSiteFilter('custom')}>自定义 <b>{st.config.customSites?.length ?? 0}</b></button>
             </div>
-            <div className="right"><span className="badge">登录态只存本机</span></div>
+            <div className="right"><span className="badge">可添加 {Math.max(0, st.sites.length - st.config.sites.length)} 个</span><span className="badge">登录态只存本机</span></div>
           </div>
 
           <div className="card" data-testid="wa-sites">
-            <div className="card-hd"><h2>采集站点</h2><span className="badge">{st.config.sites.length} 个启用</span><span className="right mini">内置站已实测适配；自定义站需填会话行选择器</span></div>
+            <div className="card-hd"><h2>采集站点</h2><span className="badge">{st.config.sites.length} 个启用</span><span className="right mini">内置站已适配；自定义站需填选择器</span></div>
             <table className="tbl">
-              <thead><tr><th style={{ width: '27%' }}>站点</th><th style={{ width: '12%' }}>登录</th><th style={{ width: '13%' }}>最近导入</th><th style={{ width: '12%' }}>累计导出</th><th style={{ width: '10%' }}>启用</th><th style={{ width: '26%', textAlign: 'right' }}>操作</th></tr></thead>
+              <thead><tr><th style={{ width: '27%' }}>站点</th><th style={{ width: '12%' }}>登录</th><th style={{ width: '13%' }}>最近一轮</th><th style={{ width: '12%' }}>累计导出</th><th style={{ width: '10%' }}>启用</th><th style={{ width: '26%', textAlign: 'right' }}>操作</th></tr></thead>
               <tbody>
-                {st.sites.map((site) => {
+                {st.sites.filter((site) => {
+                  if (siteFilter === 'all') return true;
+                  const isCustom = (st.config.customSites ?? []).some((c) => c.key === site.key);
+                  return siteFilter === 'custom' ? isCustom : !isCustom;
+                }).map((site) => {
                   const on = sitesOf.has(site.key);
                   const custom = (st.config.customSites ?? []).some((c) => c.key === site.key);
                   const bad = needRelogin.some((r) => r.site === site.key);
+                  const res = (st.lastRound?.results ?? []).find((r) => r.site === site.key);
+                  const okRes = res?.status === 'exported' || res?.status === 'no_new';
+                  const failRes = res?.status === 'error' || res?.status === 'dom_changed';
                   return (
                     <tr key={site.key} data-testid={`wa-site-row-${site.key}`}>
                       <td>
@@ -594,8 +608,8 @@ const show = (paneName: 'auto' | 'sites' | 'import'): boolean => pane === 'all' 
                           <div><div className="nm">{site.label}</div><div className="path">{custom ? '自定义站点' : '内置站点'}</div><div className="client-flags">{custom ? <span className="badge">自定义</span> : <span className="badge">内置</span>}{bad && <span className="badge warn">需重新登录</span>}</div></div>
                         </div>
                       </td>
-                      <td><span className={`badge ${bad ? 'warn' : 'ok'}`}>{bad ? '失效' : '有效'}</span></td>
-                      <td><span className="mini">{lastRound?.at ? fmtTime(lastRound.at, '') : '还没有采过'}</span></td>
+                      <td><span className={`badge ${bad || failRes ? 'warn' : okRes ? 'ok' : ''}`}>{bad ? '失效' : failRes ? '失败' : okRes ? '已采' : '未检查'}</span></td>
+                      <td><span className="mini">{res && lastRound?.at ? fmtTime(lastRound.at, '') : '未记录'}</span></td>
                       <td><b className="mono" data-testid={`wa-exported-total-${site.key}`}>{exportCounts[site.key] ?? '暂无记录'}</b></td>
                       <td>
                         <button type="button" className={`switch${on ? ' on' : ''}`} role="switch" aria-checked={on} aria-label={`启用 ${site.label}`} disabled={busy} data-testid={`wa-site-${site.key}`} onClick={() => void apply({ sites: on ? st.config.sites.filter((k) => k !== site.key) : [...st.config.sites, site.key] })} />
