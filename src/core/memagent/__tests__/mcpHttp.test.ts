@@ -1663,7 +1663,7 @@ describe('HTTP MCP 账户隔离（2026-12-05）', () => {
       return (await res.json()) as {
         result: {
           isError: boolean; content: Array<{ text: string }>;
-          structuredContent?: { hits?: Array<{ mem_id: string; content?: string }>; pending_count?: number };
+          structuredContent?: { hits?: Array<{ mem_id: string; content?: string }>; pending_count?: number; projects?: Array<{ project_id: string; memories: number }> };
         };
       };
     };
@@ -1697,6 +1697,12 @@ describe('HTTP MCP 账户隔离（2026-12-05）', () => {
         category: 'fact', project_id: 'P1', source_agent: 'test-a',
         created_by: 'alice', enterprise_id: 'e1', team_id: 't1',
       });
+      // 同 project_id 的跨租户行不得计入本账户 list_projects 的条数/规模。
+      const lpA = await call(7, alice, 'list_projects', {});
+      expect(lpA.result.isError).toBe(false);
+      const p1A = lpA.result.structuredContent?.projects?.find((p) => p.project_id === 'P1');
+      expect(p1A?.memories).toBe(1);
+
       const statusBob = await call(5, bob, 'get_write_status', {});
       expect(statusBob.result.structuredContent?.pending_count).toBe(0);
       expect((await pending.list()).map((p) => p.id)).toContain('pend_alice_only');

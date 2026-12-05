@@ -146,7 +146,7 @@ export function FeedbackPage() {
               <span className={`live${echoError || recordsError ? ' bad' : ''}`} />
               <span>账本只读回显</span>
               <span className="sep" />
-              <span>今日 <b>{recordsError ? '—' : `${todayCount} 条`}</b></span>
+              <span>今日 <b>{recordsError ? '未取数' : `${todayCount} 条`}</b></span>
               <span className="sep" />
               <span>未评分不计均分</span>
               <span className="sep" />
@@ -334,7 +334,7 @@ export function FeedbackPage() {
           ) : (
             <section className="card" data-testid="recall-echo-table">
               <div className="card-hd">
-                <h2>召回回显</h2><span className="badge">{echoes.length} 条</span><span className="mini">今日 {echoError ? '—' : `${todayEchoes} 次`}</span>
+                <h2>召回回显</h2><span className="badge">{echoes.length} 条</span><span className="mini">今日 {echoError ? '未取数' : `${todayEchoes} 次`}</span>
                 <div className="right"><button type="button" className="btn xs" onClick={loadAll}>刷新</button></div>
               </div>
               <div className="table-wrap">

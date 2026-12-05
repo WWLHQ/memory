@@ -47,7 +47,8 @@ describe('记忆助手整页', () => {
     render(<AssistantPage />);
     await waitFor(() => expect(m.loadOverview).toHaveBeenCalledTimes(1));
     expect(screen.getByTestId('memory-assistant-page')).toBeTruthy();
-    expect(screen.getByTestId('ma-state').textContent).toContain('只转述本次快照');
+    expect(screen.getByTestId('ma-state').textContent).toContain('规则问答（非大模型）');
+    expect(screen.getByTestId('ma-state').textContent).toContain('只解释本次快照');
     // 建议问题可点
     expect(screen.getByRole('button', { name: '账本里有多少条记忆？' })).toBeTruthy();
   });

@@ -363,7 +363,9 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
   const sharedPending = opts.pending ?? new MemoryPendingStore();
   const agentCache = new Map<string, ReturnType<typeof createMemAgent>>();
   const agentFor = (acct: McpAccount): ReturnType<typeof createMemAgent> => {
-    const key = `${acct.enterprise_id || 'e1'}/${acct.team_id || 't1'}/${acct.user_id}/${acct.is_admin === true ? 'admin' : 'member'}`;
+    // 身份维度必须全部入键：同租户/同用户但令牌 scope 或内核账号不同时，不能复用同一 agent。
+    const scopeKey = [...(acct.scope_project_ids ?? [])].sort().join(',');
+    const key = `${acct.enterprise_id || 'e1'}/${acct.team_id || 't1'}/${acct.user_id}/${acct.is_admin === true ? 'admin' : 'member'}/${acct.kernel_user_id ?? ''}/${scopeKey}`;
     const cached = agentCache.get(key);
     if (cached) return cached;
     const agent = createMemAgent({
@@ -480,7 +482,9 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
         return { result: out.payload, text: out.text };
       }
       case 'list_projects':
-        return { result: await runListProjectsTool(storage, acct) };
+        // 隐式项目由记忆反推条数；必须走账户视图，否则会把其它租户在同一 project_id 的行
+        // 计入 memories 计数（reviewer 2026-12-05 指出的规模泄露）。
+        return { result: await runListProjectsTool(scopedStorage, acct) };
       case 'write_memory': {
         const p = args;
         if (!p.content || typeof p.content !== 'string') throw new Error('write_memory.content 必填');

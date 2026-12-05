@@ -64,7 +64,7 @@ export function DedupCard({
         )}
         <p className="note mt8" data-testid="dedup-note">
           {hasContent ? (is_duplicate ? '高于阈值，预计判重 · ' : '低于阈值，预计不判重 · ') : ''}
-          当前分数是本地词面预览；提交时由内核判重。
+          当前分数是本地词面预览；提交时由内核判重，结果四选一：新建 / 嫁接 / 保留 / 拦截。
         </p>
         <button type="button" className="btn xs mt8" onClick={() => requestShellView('growth')}>
           查看净化生长 →

@@ -455,7 +455,7 @@ export function AgentOnboardPage() {
             enforcement: 'archived_only',
           },
         });
-        toast(`已保存 ${a.name} 接入配置`);
+        toast(`已保存 ${a.name} 接入档案；工具开关与隔离策略尚未被 MCP 执行端强制`);
         void refreshBackend();
       });
     }

@@ -45,13 +45,13 @@ export function AuditTrailCard({ search }: { search: string }) {
       {state === 'loading' && <div className="ret-note" data-testid="trail-loading">读取内核审计账本…</div>}
       {state === 'error' && <div className="ret-note" style={{ color: 'var(--bad)' }} data-testid="trail-error">读取审计账本失败。</div>}
       {state === 'ready' && rows.length === 0 && (
-        <div className="ret-note" data-testid="trail-empty">账本无该请求号记录。</div>
+        <div className="ret-note" data-testid="trail-empty">账本中无该请求号的审计记录。</div>
       )}
       {state === 'ready' && rows.length > 0 && (
         <div data-testid="trail-rows">
           {rows.map((e, i) => (
             <div className="ret-trail-row" key={`${e.request_id}-${i}`} data-testid={`trail-row-${i}`}>
-              {fmtBeijing(e.created_at)} · <span className="ret-act">{actionLabel(e.action)}</span> · {e.resource_id} · 注入 {e.payload_tokens}t
+              {fmtBeijing(e.created_at)} · <span className="ret-act">{actionLabel(e.action)}</span> · 对象 {e.resource_id} · 注入 {e.payload_tokens}t
             </div>
           ))}
         </div>

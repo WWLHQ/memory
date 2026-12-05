@@ -210,7 +210,7 @@ export function RetrievalPage() {
     depth: 'L1',
   };
   const toggle = (id: string) => setSelectedId((cur) => (cur === id ? null : id));
-  const todayText = recent.phase === 'ready' ? String(recent.today) : '—';
+  const todayText = recent.phase === 'ready' ? String(recent.today) : '未取数';
 
   return (
     <div className="p5-page ret-page" data-testid="retrieval-page">

@@ -16,7 +16,7 @@ export function GrowthCards({ m, empty }: { m: GrowthMetrics; empty?: boolean })
     ['rejected', '拒绝数', String(m.rejected), 'm-rejected'],
     ['low_quality', '低质占比', empty ? '未记录' : `${(m.low_quality_ratio * 100).toFixed(0)}%`, 'm-lowq'],
     ['level_L6', 'L6 命中', empty ? '未记录' : `${(m.level_stats_L6 * 100).toFixed(0)}%`, 'm-l6'],
-    ['latency', '检索耗时', m.latency_samples > 0 ? `${Math.round(m.latency_ms)}ms` : '未采样', 'm-latency'],
+    ['latency', '检索耗时', m.latency_samples > 0 ? `${Math.round(m.latency_ms)}ms` : '未取数', 'm-latency'],
   ];
   return (
     <div className="card" data-testid="growth-cards">
@@ -28,7 +28,9 @@ export function GrowthCards({ m, empty }: { m: GrowthMetrics; empty?: boolean })
         {items.map(([key, label, val, tid]) => (
           <div className="metric" key={key} data-testid={tid}>
             <label>{label}</label><b>{val}</b>
-            <small>{key === 'hit_rate' ? `${m.recall_hits} / ${m.recall_samples || 0} 次召回` : '账本实算'}</small>
+            <small>{key === 'hit_rate'
+              ? `${m.recall_hits} / ${m.recall_samples || 0} 次召回`
+              : key === 'latency' ? 'detail.latency_ms 账本实算' : '账本实算'}</small>
           </div>
         ))}
       </div>

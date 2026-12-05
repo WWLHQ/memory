@@ -124,7 +124,7 @@ export function FeedbackLoopPage() {
   const board = snap?.lifecycleBoard;
   const columns = board?.columns ?? [];
   const boardVal = (key: string) => columns.find((c) => c.key === key)?.metric.value ?? null;
-  const generated = snap && !error ? stamp(snap.generatedAt) : '—';
+  const generated = snap && !error ? stamp(snap.generatedAt) : '未取数';
   const summaryText = busy ? '读取中' : error ? '读取失败' : snap?.empty ? '暂无反馈' : `${counts.ok} 达标 · ${counts.attention} 需关注${counts.muted ? ` · ${counts.muted} 不可核算` : ''}`;
 
   const miss = (key: string) => metricByKey(key)?.metric.value ?? null;
@@ -256,7 +256,7 @@ export function FeedbackLoopPage() {
               <div className="guard-row"><span className="k">保护阻断</span><span className="v warn">{board.blocked}</span></div>
               <div className="guard-row"><span className="k">版本冲突</span><span className="v bad">{board.conflict}</span></div>
               <div className="guard-row"><span className="k">审批签名</span><span className="v">{sigKnown ? `${board.signature.signed} / ${sigTotal}` : '不可核算'}</span></div>
-              <div className="sig"><div className="sig-top"><span>签名覆盖</span><b>{sigKnown ? `${sigPct}%` : '—'}</b></div><div className="sig-track"><i style={{ width: `${sigPct}%` }} /></div>
+              <div className="sig"><div className="sig-top"><span>签名覆盖</span><b>{sigKnown ? `${sigPct}%` : '不可核算'}</b></div><div className="sig-track"><i style={{ width: `${sigPct}%` }} /></div>
                 <div className="sig-note">{!sigKnown ? '暂无审批记录' : board.signature.unsigned ? '未开启强制签名' : '全部带审批签名'}</div></div>
             </div>
           </section>
