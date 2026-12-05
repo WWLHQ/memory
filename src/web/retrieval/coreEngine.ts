@@ -1,7 +1,7 @@
 // REQ-012 接真内核引擎（T7）：与 fakeEngine 同签名（async），内部走 memagent-core ma.recall
 // 数据源 = 内核 InMemoryStorage（禁止注入种子；空库即无命中，返回 EMPTY 态）；UI 类型/横幅/预算语义不变。
 import type { BudgetData, ModeBannerData, RetrievalHit, Scene, ModeSel, RecallHistoryRow, RecentRecallRow } from './types.ts';
-import { budgetLevel, resolveSceneBudget, sortHits, freshness, approxTokens } from './logic.ts';
+import { budgetLevel, normalizeScene, resolveSceneBudget, sortHits, freshness, approxTokens, BUDGET_HARD } from './logic.ts';
 import type { Memory, RecallReq } from '../../core/memagent/types.ts';
 import type { MemAgent } from '../../core/memagent/types.ts';
 import { getKernel, getKernelStorage } from '../kernel.ts';
@@ -44,7 +44,10 @@ function getAgent(): Promise<MemAgent> {
  * 冷/归档/休眠层或 L2 层 → l2_only=true；无种子兜底。
  */
 function toRetrievalHit(
-  h: { mem_id: string; content: string; layer?: string; decay_class: string; pinned: boolean; locked: boolean; score: number },
+  h: {
+    mem_id: string; content: string; layer?: string; decay_class: string; pinned: boolean; locked: boolean; score: number;
+    matched_terms?: string[]; source_excerpt?: string;
+  },
   mem: Memory | null,
 ): RetrievalHit {
   const now = Date.now();
@@ -68,6 +71,9 @@ function toRetrievalHit(
     project_id: mem?.project_id,
     layer: h.layer ?? mem?.layer,
     tags: mem?.tags ?? [],
+    matched_terms: h.matched_terms,
+    source_excerpt: h.source_excerpt,
+    merged_from: mem?.merged_from,
     conflict_note: mem?.conflict_id ? `[冲突] ${mem.conflict_id}` : undefined,
     age_days,
     half_life_days,
@@ -153,14 +159,15 @@ export async function coreEngine(
   const droppedCount = Math.max(0, ordered.length - injectedCount);
 
   const payload = recalls.reduce((sum, rr) => sum + rr.payload_tokens, 0);
-  const breach = budgetLevel(payload) === 'breach';
+  const injectedTotal = recalls.reduce((sum, rr) => sum + (rr.savings?.injected_tokens ?? rr.payload_tokens), 0);
+  const trimmedTotal = recalls.reduce((sum, rr) => sum + (rr.savings?.budget_trimmed_tokens ?? 0), 0);
+  const breach = budgetLevel(injectedTotal) === 'breach';
   // 漏斗/裁剪明细口径：全部取内核真实计数，不在这里估。
   // 扫描 = 逐项目 scanned_memories 求和（「本轮扫了多少条」）；背景 = 逐项目 background 求和；
   // 注入总量 = 内核 savings.injected_tokens 求和（= payload + 背景，永不超过硬熔断）。
   const scannedTotal = recalls.reduce((sum, rr) => sum + (rr.scanned_memories ?? 0), 0);
   const backgroundTokens = recalls.reduce((sum, rr) => sum + (rr.background?.tokens ?? 0), 0);
   const backgroundCount = recalls.reduce((sum, rr) => sum + (rr.background?.candidates ?? 0), 0);
-  const injectedTotal = recalls.reduce((sum, rr) => sum + (rr.savings?.injected_tokens ?? rr.payload_tokens), 0);
 
   // 2.4.3 逃生阀：任一项目触发过补查 → 合并后按是否有命中归档
   const anyThin = recalls.some((rr) => rr.evidence_thin);
@@ -205,10 +212,12 @@ export async function coreEngine(
     stage1_count: ordered.length,
     stage2_count: Math.min(5, ordered.length),
     rerank_applied: table.rerank === true,
-    budget_breach: budgetLevel(payload) !== 'ok',
+    // 只有真实硬熔断/裁剪才标记 breach；trim/warn 不冒充硬熔断
+    budget_breach: trimmedTotal > 0 || budgetLevel(injectedTotal) === 'breach',
     // 真实 breach 时由核心引擎补充明细；不写死估算文案
     breach_detail: undefined,
     budget_tokens: opts.budgetTokens,
+    hard_cap_tokens: BUDGET_HARD,
     injected_tokens: injectedTokens,
     injected_count: injectedCount,
     dropped_count: droppedCount,
@@ -217,7 +226,7 @@ export async function coreEngine(
     background_tokens: backgroundTokens,
     background_count: backgroundCount,
     injected_total_tokens: injectedTotal,
-    trimmed_tokens: recalls.reduce((sum, rr) => sum + (rr.savings?.budget_trimmed_tokens ?? 0), 0),
+    trimmed_tokens: trimmedTotal,
   };
 
   return { hits: ordered, banner, budget, evidence_thin, breach, latency_ms: Date.now() - started, depth };
@@ -231,6 +240,7 @@ export interface LastRecallSnapshot {
   scene: string;
   mode: string;
   query: string;
+  latency_ms: number | null;
 }
 
 /**
@@ -248,27 +258,33 @@ export async function coreLastRecall(): Promise<LastRecallSnapshot | null> {
   const payload = num('payload_tokens') ?? 0;
   const background = num('background_tokens') ?? 0;
   const trimmed = num('budget_trimmed_tokens');
+  const scene = typeof d.scene === 'string' ? d.scene : 'default';
+  const table = resolveSceneBudget(normalizeScene(scene));
+  const injected = num('injected_tokens') ?? payload + background;
   return {
     ts: latest.ts,
     request_id: latest.request_id,
-    scene: typeof d.scene === 'string' ? d.scene : 'default',
+    scene,
     mode: typeof d.mode === 'string' ? d.mode : 'auto',
     query: typeof d.query === 'string' ? d.query : '',
+    latency_ms: typeof d.latency_ms === 'number' ? d.latency_ms : null,
     data: {
       payload_tokens: payload,
       pipeline_llm_tokens: num('pipeline_llm_tokens') ?? 0,
       stage1_count: hits,
       stage2_count: hits,
-      rerank_applied: false,
-      budget_breach: (trimmed ?? 0) > 0,
-      budget_tokens: 3000,
+      rerank_applied: table.rerank === true,
+      budget_breach: (trimmed ?? 0) > 0 || budgetLevel(injected) === 'breach',
+      budget_tokens: table.budget,
+      hard_cap_tokens: BUDGET_HARD,
+      depth: table.backfillDepth,
       // 审计不记录「注入条数」，这里不填 —— 面板据此不渲染该行，而不是拿命中数冒充
       injected_count: undefined,
       injected_tokens: undefined,
       dropped_count: undefined,
       scanned_count: num('scanned_memories'),
       background_tokens: background,
-      injected_total_tokens: num('injected_tokens') ?? payload + background,
+      injected_total_tokens: injected,
       trimmed_tokens: trimmed,
     },
   };
@@ -330,6 +346,9 @@ export async function coreRecallHistory(limit = 10): Promise<RecallHistoryRow[]>
         mode: typeof d.mode === 'string' ? d.mode : '无',
         hits: typeof d.hits === 'number' ? d.hits : 0,
         payload_tokens: typeof d.payload_tokens === 'number' ? d.payload_tokens : 0,
+        injected_tokens: typeof d.injected_tokens === 'number'
+          ? d.injected_tokens
+          : (typeof d.payload_tokens === 'number' ? d.payload_tokens : 0),
         latency_ms: typeof d.latency_ms === 'number' ? d.latency_ms : null,
         evidence_thin: d.evidence_thin === true,
       };

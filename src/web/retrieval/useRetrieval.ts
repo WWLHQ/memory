@@ -33,7 +33,9 @@ export function useRetrieval() {
   ) => {
     if (cooldown) return;
     seq.current += 1;
+    const mySeq = seq.current;
     const requestId = newRequestId('req');
+    setResult(null);
     setPhase('LOADING');
     setErrorKind(null);
     // 引擎 = memagent-core 内核 recall（同步内存实现，微任务级）；setTimeout 仅模拟网络延迟，绝不伪造数据
@@ -41,7 +43,9 @@ export function useRetrieval() {
       void (async () => {
         try {
           const r = await coreEngine(query, scene, mode, requestId, projectScope, { budgetTokens, depth });
+          if (mySeq !== seq.current) return;
           if (r.breach) {
+            setResult(null);
             setErrorKind('breach');
             setPhase('ERROR');
             setCooldown(true);
@@ -51,7 +55,9 @@ export function useRetrieval() {
           setResult(r);
           setPhase(r.hits.length === 0 ? 'EMPTY' : 'RESULT');
         } catch {
-          // 内核不可达 = 诚实错误态，不伪造空结果
+          if (mySeq !== seq.current) return;
+          // 内核不可达 = 诚实错误态，不保留上一次结果冒充本次
+          setResult(null);
           setErrorKind('timeout');
           setPhase('ERROR');
         }
@@ -59,5 +65,12 @@ export function useRetrieval() {
     }, 120);
   }, [cooldown]);
 
-  return { phase, errorKind, result, cooldown, session: sessionRef.current, search, requestSeq: seq.current };
+  const reset = useCallback(() => {
+    seq.current += 1;
+    setResult(null);
+    setPhase('IDLE');
+    setErrorKind(null);
+  }, []);
+
+  return { phase, errorKind, result, cooldown, session: sessionRef.current, search, reset, requestSeq: seq.current };
 }

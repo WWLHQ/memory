@@ -6,18 +6,18 @@ import type { BudgetLevel, DecayClass, Mode, ModeSel, RetrievalHit, Scene, Scene
 const MODE_NAMES: Record<Mode, string> = {
   top_insight: '顶层洞察',
   fact_first: '事实优先',
-  event_replay: '事件复盘',
+  event_replay: '事件回放',
   pattern_reasoning: '模式推理',
-  minimal: '极简轻量',
+  minimal: '极简',
 };
 
 export function modeName(m: Mode): string {
   return MODE_NAMES[m];
 }
 
-/** scene 中文 */
+/** scene 中文（与设计稿统一：任务开始 / 关键决策） */
 export function sceneName(s: Scene): string {
-  return { default: '默认', task_start: '任务启动', history_query: '历史查询', critical: '合规关键' }[s];
+  return { default: '默认', task_start: '任务开始', history_query: '历史查询', critical: '关键决策' }[s];
 }
 
 /**
@@ -31,6 +31,7 @@ export function sceneLabel(s: string): string {
 }
 
 export function modeLabel(m: string): string {
+  if (m === 'auto') return '自动';
   return m in MODE_NAMES ? modeName(m as Mode) : m === '无' ? m : `${m}（未知模式）`;
 }
 
@@ -116,6 +117,17 @@ export function decayClass(ageDays: number, halfLifeDays: number): DecayClass {
   if (f >= 0.5) return 'hot';
   if (f >= 0.2) return 'warm';
   return 'cold';
+}
+
+export const BUDGET_SOFT = 1500;
+export const BUDGET_WARN = 2000;
+export const BUDGET_HARD = 3000;
+
+/** 预算使用率三档（场景上限卡）：<60% 安全 / 60–85% 警戒 / >85% 熔断 */
+export function budgetUsageLevel(pct: number): 'ok' | 'warn' | 'breach' {
+  if (pct > 85) return 'breach';
+  if (pct >= 60) return 'warn';
+  return 'ok';
 }
 
 /** R9 预算三档：≤1500 ok / ≤2000 trim / ≤3000 warn / >3000 breach（硬熔断） */

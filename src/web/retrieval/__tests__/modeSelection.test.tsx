@@ -15,7 +15,7 @@ afterEach(() => resetKernelForTests());
 describe('P2-8 §3.1 模式二元分段', () => {
   it('默认自动档：显示自动说明，手动面板不展开', () => {
     render(<QueryBar value={base} onChange={noop} onSubmit={noop} loading={false} />);
-    expect(screen.getByTestId('mode-auto-note')).toHaveTextContent('由系统按场景与关键词自动判断模式');
+    expect(screen.getByTestId('mode-auto-note')).toHaveTextContent('按场景与关键词自动分流');
     expect(screen.getByTestId('mode-panel')).not.toHaveClass('show');
   });
   it('点手动档 → 未选模式时检索被拦截且给中文提示', () => {
@@ -43,7 +43,7 @@ describe('P2-8 §3.1 模式二元分段', () => {
     const value = { ...base, mode: 'event_replay' as const };
     render(<QueryBar value={value} onChange={onChange} onSubmit={noop} loading={false} />);
     fireEvent.click(screen.getByTestId('mode-set-default'));
-    expect(screen.getByTestId('mode-project-default')).toHaveTextContent('事件复盘');
+    expect(screen.getByTestId('mode-project-default')).toHaveTextContent('事件回放');
     fireEvent.click(screen.getByTestId('mode-reset-auto'));
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ mode: null }), '已重置为自动（全局默认）');
   });
@@ -51,7 +51,7 @@ describe('P2-8 §3.1 模式二元分段', () => {
     const { rerender } = render(
       <QueryBar value={{ ...base, scene: 'history_query' }} onChange={noop} onSubmit={noop} loading={false} />,
     );
-    expect(screen.getByTestId('mode-tendency')).toHaveTextContent('事件复盘');
+    expect(screen.getByTestId('mode-tendency')).toHaveTextContent('事件回放');
     rerender(<QueryBar value={{ ...base, scene: 'history_query', mode: 'fact_first' }} onChange={noop} onSubmit={noop} loading={false} />);
     expect(screen.queryByTestId('mode-tendency')).toBeNull();
   });

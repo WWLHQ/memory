@@ -131,11 +131,12 @@ describe('validateQuery（§7.1）', () => {
 describe('名称映射', () => {
   it('mode/scene 中文名', () => {
     expect(modeName('fact_first')).toBe('事实优先');
-    expect(sceneName('critical')).toBe('合规关键');
+    expect(sceneName('critical')).toBe('关键决策');
   });
   it('审计历史行的裸字符串：已知值译中文，未知值保留并标注', () => {
-    expect(sceneLabel('critical')).toBe('合规关键');
+    expect(sceneLabel('critical')).toBe('关键决策');
     expect(modeLabel('fact_first')).toBe('事实优先');
+    expect(modeLabel('auto')).toBe('自动');
     expect(sceneLabel('无')).toBe('无');
     expect(modeLabel('无')).toBe('无');
     expect(sceneLabel('weird_scene')).toBe('weird_scene（未知场景）');

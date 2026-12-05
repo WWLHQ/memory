@@ -182,6 +182,30 @@
 }
 .ret-linkbtn:hover { text-decoration: underline; text-underline-offset: 2px; }
 
+/* 场景 · 上限（四枚原值 chips，不做 Math.ceil） */
+.ret-qmeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 7px;
+}
+.ret-scenechips { display: inline-flex; gap: 5px; flex-wrap: wrap; }
+.ret-scenechips .ret-chip {
+  height: 23px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.ret-scenechips .ret-chip b { font-family: var(--mono); font-weight: 600; margin-left: 2px; }
+.ret-scenechips .ret-chip:hover { color: var(--ink); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.ret-scenechips .ret-chip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.ret-qsummary { margin-left: auto; color: var(--muted); font-size: 11px; white-space: nowrap; }
+
 /* 模式行 */
 .ret-modes {
   display: flex;
@@ -498,6 +522,7 @@
 .ret-tag.mode { background: color-mix(in srgb, var(--ok) 12%, var(--surface2)); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, var(--line)); }
 .ret-tag.kw { background: var(--surface2); color: var(--muted); font-weight: 500; }
 .ret-tag.cold { background: color-mix(in srgb, var(--c-l2) 14%, var(--surface2)); color: var(--c-l2); border-color: color-mix(in srgb, var(--c-l2) 40%, var(--line)); }
+.ret-tag.cold.off { color: var(--muted); border-color: var(--line); background: var(--surface2); }
 .ret-tag.layer { font-family: var(--mono); font-weight: 500; }
 
 .ret-note { font-size: 11px; color: var(--muted); }
@@ -540,7 +565,16 @@
 .ret-table .mono { font-family: var(--mono); }
 
 /* ========== 6. 结果列表（紧凑行） ========== */
-.ret-reslist-card { padding: 8px 10px 2px; }
+.ret-reslist-card { padding: 8px 10px 10px; }
+.ret-skel {
+  height: 38px;
+  margin: 7px 0;
+  border-radius: 5px;
+  background: linear-gradient(90deg, var(--surface2), color-mix(in srgb, var(--surface2) 55%, var(--surface)), var(--surface2));
+  background-size: 200% 100%;
+  animation: ret-skel 1.2s ease-in-out infinite;
+}
+@keyframes ret-skel { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 .ret-reslist { display: flex; flex-direction: column; }
 
 .ret-res-row {
@@ -747,6 +781,22 @@
 }
 .ret-ctx-btns { margin-left: auto; display: inline-flex; gap: 6px; }
 .ret-ctx-idle .ret-note { padding: 6px 0; }
+.ret-ctx-block { display: flex; align-items: baseline; gap: 8px; margin: 7px 0; flex-wrap: wrap; }
+.ret-ctx-k { color: var(--muted); font-size: 10.5px; }
+.ret-param-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 10px;
+  padding: 7px 9px;
+  border-radius: 5px;
+  background: var(--surface2);
+  border: 1px solid var(--line2);
+  margin-bottom: 7px;
+}
+.ret-param-grid div { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.ret-param-grid span { color: var(--muted); font-size: 10.5px; white-space: nowrap; }
+.ret-param-grid b { font-size: 11px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ret-param-grid .mono { font-family: var(--mono); }
 
 /* ========== 8. 右侧栏：Token 预算 / 漏斗 / 裁剪明细 ========== */
 .ret-budget-hd {
@@ -790,6 +840,16 @@
 .ret-level.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
 .ret-level.breach { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
 
+.ret-budget-nums {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  margin: 2px 0 6px;
+}
+.ret-budget-nums div { display: flex; flex-direction: column; gap: 1px; }
+.ret-budget-nums span { color: var(--muted); font-size: 10px; }
+.ret-budget-nums b { font-size: 12px; font-weight: 600; }
+.ret-budget-hard { margin-top: 6px; padding-top: 5px; border-top: 1px dashed var(--line2); color: var(--muted); font-size: 10.5px; }
 .ret-budget-row {
   display: flex;
   align-items: baseline;
@@ -869,7 +929,7 @@
   margin: 5px 0;
   font-size: 11px;
 }
-.ret-funnel-k { flex: 0 0 26px; color: var(--muted); }
+.ret-funnel-k { flex: 0 0 46px; color: var(--muted); white-space: nowrap; }
 .ret-funnel-track {
   flex: 1 1 auto;
   height: 6px;
@@ -1028,7 +1088,7 @@
 .ret-history-card .ret-sec-hd { margin-bottom: 8px; }
 .ret-rules-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(240px, 1fr));
+  grid-template-columns: repeat(2, minmax(280px, 1fr));
   gap: 10px;
   align-items: start;
 }
@@ -1043,6 +1103,11 @@
   line-height: 1.7;
 }
 .ret-bullets li { margin-bottom: 4px; }
+.ret-mode-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
+.ret-mode-list li { display: flex; align-items: baseline; gap: 8px; font-size: 11.5px; }
+.ret-mode-list b { flex: 0 0 64px; font-weight: 600; }
+.ret-mode-list span { color: var(--muted); }
+.ret-query-cell { max-width: 430px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ========== 11. Toast ========== */
 .ret-toast {
@@ -1074,4 +1139,5 @@
   .ret-go { width: 100%; }
   .ret-seg { margin-left: 0; }
   .ret-modes-right { margin-left: 0; width: 100%; }
+  .ret-qsummary { margin-left: 0; width: 100%; }
 }

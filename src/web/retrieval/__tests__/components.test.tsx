@@ -3,7 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { QueryBar, type QueryBarValue } from '../QueryBar.tsx';
 import { ResultList } from '../ResultList.tsx';
 import { ModeBanner } from '../ModeBanner.tsx';
-import { BudgetPanel } from '../BudgetPanel.tsx';
+import { BudgetPanel, TokenBudgetCard } from '../BudgetPanel.tsx';
 import { ContextPanel } from '../ContextPanel.tsx';
 import { RecentRecallsCard, fmtClock } from '../RecentRecallsCard.tsx';
 import { useRetrieval } from '../useRetrieval.ts';
@@ -70,7 +70,7 @@ describe('ResultList / ResultRow (T4)', () => {
     doRender();
     fireEvent.click(screen.getByTestId('load-more')); // cold mem_060 在 Top 6
     const coldRow = screen.getAllByTestId(/^hit-content-\d+$/).find((el) => el.textContent?.includes('冷存档'));
-    expect(coldRow).toHaveTextContent('L2 摘要占位');
+    expect(coldRow).toHaveTextContent('L2 摘要');
   });
   it('冲突行有 ⚡ 徽标', () => {
     doRender();
@@ -107,7 +107,7 @@ describe('ModeBanner (T5)', () => {
   });
   it('evidence_thin 黄条 + 切事实优先按钮', () => {
     render(<ModeBanner data={banner} onRequestId={() => {}} onFactRetry={() => {}} />);
-    expect(screen.getByTestId('evidence-thin')).toHaveTextContent('已追加 1 条冷层摘要');
+    expect(screen.getByTestId('evidence-thin')).toHaveTextContent('已补 1 条冷层摘要');
     expect(screen.getByTestId('fact-retry')).toBeInTheDocument();
   });
   // A9：自动极简观测档（applied='auto'）下，横幅不能一边显示「极简轻量」一边说「本轮按默认口径执行」。
@@ -123,9 +123,9 @@ describe('ModeBanner (T5)', () => {
     render(<ModeBanner data={observed} onRequestId={() => {}} onFactRetry={() => {}} />);
     const chip = screen.getByTestId('banner-mode').textContent ?? '';
     expect(chip).toContain('自动');
-    expect(chip).toContain('分流建议极简轻量');
+    expect(chip).toContain('分流建议极简');
     expect(chip).toContain('本轮按默认口径执行');
-    expect(chip).not.toMatch(/^模式: 极简轻量/);
+    expect(chip).not.toMatch(/^模式: 极简/);
   });
 });
 
@@ -135,14 +135,15 @@ const budget: BudgetData = {
 };
 
 describe('BudgetPanel (T5)', () => {
-  it('三档变色：1800 → trim 状态', () => {
+  it('场景上限按使用率分档：1800/3000 → 警戒', () => {
     render(<BudgetPanel data={budget} />);
-    expect(screen.getByTestId('budget-level')).toHaveTextContent('已裁剪');
-    expect(screen.getByTestId('breach-detail')).toHaveTextContent('超支被裁');
+    expect(screen.getByTestId('budget-level')).toHaveTextContent('警戒');
+    expect(screen.getByTestId('breach-detail')).toHaveTextContent('内核裁剪');
   });
-  it('3001 → 硬熔断', () => {
+  it('3001 → 已超限（硬熔断由独立说明承载）', () => {
     render(<BudgetPanel data={{ ...budget, payload_tokens: 3001 }} />);
-    expect(screen.getByTestId('budget-level')).toHaveTextContent('硬熔断');
+    expect(screen.getByTestId('budget-level')).toHaveTextContent('已超限');
+    expect(screen.getByText(/内核硬熔断 3000t/)).toBeInTheDocument();
   });
   it('右侧栏口径：占比按注入总量、漏斗与裁剪明细取真实计数', () => {
     render(<BudgetPanel data={{
@@ -177,6 +178,17 @@ describe('BudgetPanel (T5)', () => {
     expect(screen.queryByTestId('trim-dropped')).toBeNull();
     expect(screen.getByTestId('budget-source')).toHaveTextContent('最近一次召回 · 16:20:53');
   });
+  it('审计快照：内核合计对硬熔断，不拿场景上限 800 当分母', () => {
+    render(<TokenBudgetCard kernelScope data={{
+      ...budget, budget_tokens: 800, payload_tokens: 2528, injected_total_tokens: 2802,
+      budget_breach: true, trimmed_tokens: 1653,
+    }} sourceNote="最近一次 · 默认 · 16:02:50" />);
+    expect(screen.getByTestId('budget-pct')).toHaveTextContent('93');
+    expect(screen.getByText('内核注入')).toBeInTheDocument();
+    expect(screen.getByText('内核上限')).toBeInTheDocument();
+    expect(screen.getByText('2802')).toBeInTheDocument();
+    expect(screen.getByText('3000')).toBeInTheDocument();
+  });
   it('注入总量缺省 → 回落 payload，不出现 NaN/0%', () => {
     render(<BudgetPanel data={{ ...budget, payload_tokens: 750, budget_tokens: 3000, budget_breach: false }} />);
     expect(screen.getByTestId('budget-pct')).toHaveTextContent('25');
@@ -188,9 +200,10 @@ describe('ContextPanel (T5)', () => {
   it('cold 条仅 L2 + 审计展开（R2）', () => {
     const cold = SEED_HITS.find((h) => h.l2_only)!;
     render(<ContextPanel hit={cold} query="数据库" onLifecycle={() => {}} onAudit={() => {}} />);
-    expect(screen.getByTestId('ctx-content')).toHaveTextContent('L2 摘要占位');
-    fireEvent.click(screen.getByTestId('ctx-reveal'));
-    expect(screen.getByTestId('ctx-content')).toHaveTextContent('旧数据库选型');
+    expect(screen.getByTestId('ctx-content')).toHaveTextContent('L2 摘要');
+    // 该 fixture 没有 source_excerpt → 不伪造展开按钮，如实说明未提供原文片段
+    expect(screen.getByTestId('ctx-no-excerpt')).toBeInTheDocument();
+    expect(screen.queryByTestId('ctx-reveal')).toBeNull();
   });
 });
 
@@ -219,7 +232,7 @@ describe('RecentRecallsCard（右栏最近召回）', () => {
   });
   it('账本零记录 → 如实写 0 条，不塞演示行', () => {
     render(<RecentRecallsCard phase="ready" rows={[]} today={0} onRefresh={() => {}} onOpenAudit={() => {}} />);
-    expect(screen.getByTestId('recent-empty')).toHaveTextContent('真实 0 条');
+    expect(screen.getByTestId('recent-empty')).toHaveTextContent('暂无召回记录');
     expect(document.querySelectorAll('.ret-recent-row').length).toBe(0);
   });
 });

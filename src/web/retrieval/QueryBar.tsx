@@ -12,10 +12,6 @@ export interface QueryBarValue {
   mode: ModeSel;
   /** 检索项目范围；缺省 = 全部项目（A26） */
   project?: string;
-  /** 预算（× 1000 tokens）；缺省按场景预算向上取整 */
-  budget?: number;
-  /** 注入深度（展示口径；注入纪律始终只 L1） */
-  depth?: string;
 }
 
 interface Props {
@@ -26,18 +22,18 @@ interface Props {
   onSubmit: () => void;
   loading: boolean;
   disabled?: boolean;
+  /** 当前结果摘要（命中·耗时），只展示，不参与检索 */
+  summary?: string;
+  onClear?: () => void;
 }
 
 const SCENES: Scene[] = ['default', 'task_start', 'history_query', 'critical'];
 const ALL_MODES: Mode[] = ['top_insight', 'fact_first', 'event_replay', 'pattern_reasoning', 'minimal'];
-export const DEPTH_OPTIONS = ['L1', 'L1–L3', 'L1–L6'] as const;
 
-export function QueryBar({ value, projects = [], onChange, onSubmit, loading, disabled }: Props) {
+export function QueryBar({ value, projects = [], onChange, onSubmit, loading, disabled, summary, onClear }: Props) {
   const { error, minimalHint } = useMemo(() => validateQuery(value.query), [value.query]);
   const table = resolveSceneBudget(value.scene);
   const critical = value.scene === 'critical';
-  const budgetK = value.budget ?? Math.ceil(table.budget / 1000);
-  const depth = value.depth ?? 'L1';
 
   // §3.3：全局默认恒为自动；项目默认与会话级手动记忆只在本次页面会话内有效（不写内核配置）
   const [projectDefaults, setProjectDefaults] = useState<Record<string, Mode>>({});
@@ -53,7 +49,7 @@ export function QueryBar({ value, projects = [], onChange, onSubmit, loading, di
   const setScene = (scene: Scene) => {
     const { mode, toast } = resolveModeLinkage(scene, value.mode);
     setSeg(mode === null ? 'auto' : 'manual');
-    onChange({ ...value, scene, mode, budget: Math.ceil(resolveSceneBudget(scene).budget / 1000) }, toast);
+    onChange({ ...value, scene, mode }, toast);
   };
   const setMode = (mode: ModeSel) => {
     if (mode) sessionManual.current = mode;
@@ -110,17 +106,6 @@ export function QueryBar({ value, projects = [], onChange, onSubmit, loading, di
           }}
         />
 
-        <label className="ret-pick" title="场景决定预算 / 回灌深度 / 重排强度">
-          <span>场景:</span>
-          <select
-            data-testid="q-scene"
-            value={value.scene}
-            onChange={(e) => setScene(e.target.value as Scene)}
-          >
-            {SCENES.map((s) => <option key={s} value={s}>{sceneName(s)}（{resolveSceneBudget(s).budget}t）</option>)}
-          </select>
-        </label>
-
         <label className="ret-pick">
           <span>项目:</span>
           <select
@@ -141,6 +126,27 @@ export function QueryBar({ value, projects = [], onChange, onSubmit, loading, di
           onClick={handleSubmit}
         >
           {loading ? '检索中' : '检索'}
+        </button>
+      </div>
+
+      <div className="ret-qmeta">
+        <span className="ret-modes-k">场景·上限</span>
+        <div className="ret-scenechips" data-testid="q-scene">
+          {SCENES.map((s) => (
+            <button
+              type="button"
+              key={s}
+              data-testid={`q-scene-${s}`}
+              className={`ret-chip${value.scene === s ? ' active' : ''}`}
+              onClick={() => setScene(s)}
+            >
+              {sceneName(s)} <b>{resolveSceneBudget(s).budget}t</b>
+            </button>
+          ))}
+        </div>
+        <span className="ret-qsummary" data-testid="query-summary">{summary ?? '尚未检索'}</span>
+        <button type="button" className="ret-linkbtn" data-testid="q-clear" onClick={() => { onChange({ ...value, query: '' }, null); onClear?.(); }}>
+          清空
         </button>
       </div>
 
@@ -167,7 +173,7 @@ export function QueryBar({ value, projects = [], onChange, onSubmit, loading, di
         </div>
 
         {!manual && (
-          <span className="ret-modeauto" data-testid="mode-auto-note">由系统按场景与关键词自动判断模式。</span>
+          <span className="ret-modeauto" data-testid="mode-auto-note">按场景与关键词自动分流。</span>
         )}
 
         {/* 手动面板常驻 DOM（自动档 CSS 隐藏），保留既有测试锚点 mode-<m> */}
@@ -183,7 +189,7 @@ export function QueryBar({ value, projects = [], onChange, onSubmit, loading, di
                   data-testid={`mode-${m}`}
                   className={`ret-pill ret-mode-opt${active ? ' active' : ''}`}
                   disabled={disabledMode}
-                  title={disabledMode ? '合规场景禁用极简（16.5）' : undefined}
+                  title={disabledMode ? '关键决策禁用极简（16.5）' : undefined}
                   onClick={() => setMode(m)}
                 >
                   {modeName(m)}
@@ -201,7 +207,7 @@ export function QueryBar({ value, projects = [], onChange, onSubmit, loading, di
         {/* §3.2 history_query 自动档倾向预览：只观测，不冒充已执行 */}
         {!manual && value.scene === 'history_query' && (
           <span className="ret-mode-tendency" data-testid="mode-tendency">
-            本次倾向：{modeName(resolveSceneBudget('history_query').defaultMode)}（history_query 自动分流预览）
+            自动倾向：{modeName(resolveSceneBudget('history_query').defaultMode)}
           </span>
         )}
 
@@ -209,33 +215,7 @@ export function QueryBar({ value, projects = [], onChange, onSubmit, loading, di
         {minimalHint && !critical && <span className="ret-tag info" data-testid="minimal-hint">短查询 · 将触发极简</span>}
 
         <span className="ret-modes-right">
-          <label className="ret-mini">
-            预算
-            <input
-              type="number"
-              min={1}
-              max={64}
-              step={1}
-              data-testid="q-budget"
-              value={budgetK}
-              onChange={(e) => {
-                const n = Math.max(1, Math.min(64, Math.floor(Number(e.target.value) || 1)));
-                onChange({ ...value, budget: n }, null);
-              }}
-            />
-            ×1000t
-          </label>
-          <label className="ret-mini">
-            深度
-            <select
-              data-testid="q-depth"
-              value={depth}
-              onChange={(e) => onChange({ ...value, depth: e.target.value }, null)}
-            >
-              {DEPTH_OPTIONS.map((d) => <option key={d} value={d}>{d}</option>)}
-            </select>
-          </label>
-          <span className="ret-note" data-testid="ctx-note">会话自动继承（只读）· 回灌 {table.backfillDepth}</span>
+          <span className="ret-note" data-testid="ctx-note">会话只读</span>
         </span>
       </div>
 

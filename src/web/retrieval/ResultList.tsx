@@ -24,12 +24,12 @@ export function ResultList({ hits, selectedId, onView, onRemember, onForget, onF
     <div className="ret-card" data-testid="result-list">
       <div className="ret-hd">
         <h3>检索结果（{sorted.length}）</h3>
-        <span className="ret-note">Top K = {shown.length}{!expanded && sorted.length > 5 ? ' · 可加载至 10' : ''}</span>
+        <span className="ret-note">显示 {shown.length} 条{!expanded && sorted.length > 5 ? ' · 可加载至 10' : ''}</span>
         <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
           {onExport && (
             <>
               <button type="button" className="ret-btn" data-testid="export-results" onClick={onExport}>导出 CSV</button>
-              <span className="ret-note">前端生成 · 无后端导出接口</span>
+              <span className="ret-note">前端生成</span>
             </>
           )}
         </span>
@@ -53,7 +53,7 @@ export function ResultList({ hits, selectedId, onView, onRemember, onForget, onF
 
       {!expanded && sorted.length > 5 && (
         <button type="button" className="ret-btn ret-loadmore" data-testid="load-more" onClick={() => setExpanded(true)}>
-          加载更多（至 Top 10）
+加载更多（至 10 条）
         </button>
       )}
     </div>

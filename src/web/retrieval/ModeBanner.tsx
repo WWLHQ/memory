@@ -31,14 +31,16 @@ export function ModeBanner({ data, onRequestId, onFactRetry }: Props) {
     <div className={`ret-scenebar scene-${data.scene}`} data-testid="mode-banner">
       <span className="ret-scene-badge" data-testid="banner-scene">{sceneName(data.scene)}</span>
       <span className="ret-scene-text">
-        {rerank} · 前端注入上限 {table.budget} tokens（内核硬熔断另计）· 命中不足如实返回，不编造
+        {rerank} · 场景上限 {table.budget}t · 仅注入 L1
       </span>
 
       <span className="ret-scene-right">
         <span className="ret-tag mode" data-testid="banner-mode">
           模式: {shownMode}{sourceTag}{notApplied}
         </span>
-        {data.cold_recall && <span className="ret-tag cold" data-testid="banner-cold">已补查冷层</span>}
+        <span className={`ret-tag cold${data.cold_recall ? '' : ' off'}`} data-testid="banner-cold">
+          冷层补查 {data.cold_recall ? '已触发' : '未触发'}
+        </span>
         {data.hit_keywords.map((k) => <span key={k} className="ret-tag kw">#{k}</span>)}
         <button
           type="button"
@@ -64,8 +66,8 @@ export function ModeBanner({ data, onRequestId, onFactRetry }: Props) {
       {data.evidence_thin && data.evidence_thin !== 'none' && (
         <div className="ret-warnbar evidence" data-testid="evidence-thin">
           {data.evidence_thin === 'backfill_hit'
-            ? '证据不足：已追加 1 条冷层摘要作辅助参考。建议切事实优先模式重试。'
-            : '无可信记忆证据，建议升级模式或人工确认。'}
+            ? '证据不足：已补 1 条冷层摘要。'
+            : '无可信记忆证据。'}
           {' '}
           <button type="button" className="ret-btn" data-testid="fact-retry" onClick={onFactRetry}>切事实优先重试</button>
         </div>

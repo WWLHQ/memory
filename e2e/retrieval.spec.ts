@@ -40,7 +40,7 @@ test.describe('检索页 · 真实账本', () => {
     // 预算面板挂的是本次真实检索的预算视图（空结果也有真实 0 注入），不是演示数据：
     // 不伪造命中，但必须显示真实漏斗/丢弃口径。
     await expect(page.locator('[data-testid="budget-panel"]')).toBeVisible();
-    await expect(page.locator('[data-testid="budget-panel"]')).toContainText('实际注入');
+    await expect(page.locator('[data-testid="budget-panel"]')).toContainText('已注入');
     await expect(page.locator('[data-testid="funnel"]')).toContainText('扫描');
     await expect(page.locator('[data-testid="funnel"]')).toContainText('候选');
   });
@@ -57,7 +57,7 @@ test.describe('检索页 · 真实账本', () => {
 
   test('critical 禁极简：切场景 → mode 下拉 minimal 置灰', async ({ page }) => {
     await page.goto(APP);
-    await page.locator('[data-testid="q-scene"]').selectOption('critical');
+    await page.locator('[data-testid="q-scene-critical"]').click();
     const opt = page.locator('[data-testid="mode-minimal"]');
     await expect(opt).toBeDisabled();
     await expect(page.locator('[data-testid="rerank-chip"]')).toContainText('强制开');

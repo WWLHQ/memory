@@ -7,6 +7,12 @@ import { coreLoadAuditPage } from '../audit/coreAudit.ts';
 import { actionLabel } from '../audit/logic.ts';
 import { readTrailRequestId, trailEntries } from '../audit/auditLink.ts';
 
+function fmtBeijing(iso: string): string {
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return '时间不可读';
+  return d.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
+}
+
 export function AuditTrailCard({ search }: { search: string }) {
   const requestId = readTrailRequestId(search);
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -37,20 +43,20 @@ export function AuditTrailCard({ search }: { search: string }) {
         <span className="ret-note">请求号 {requestId}</span>
       </div>
       {state === 'loading' && <div className="ret-note" data-testid="trail-loading">读取内核审计账本…</div>}
-      {state === 'error' && <div className="ret-note" style={{ color: 'var(--bad)' }} data-testid="trail-error">读取审计账本失败：未展示任何上下文（不生成模拟结果）。</div>}
+      {state === 'error' && <div className="ret-note" style={{ color: 'var(--bad)' }} data-testid="trail-error">读取审计账本失败。</div>}
       {state === 'ready' && rows.length === 0 && (
-        <div className="ret-note" data-testid="trail-empty">账本中无该请求号的审计记录；此处不生成任何检索结果。</div>
+        <div className="ret-note" data-testid="trail-empty">账本无该请求号记录。</div>
       )}
       {state === 'ready' && rows.length > 0 && (
         <div data-testid="trail-rows">
           {rows.map((e, i) => (
             <div className="ret-trail-row" key={`${e.request_id}-${i}`} data-testid={`trail-row-${i}`}>
-              {new Date(e.created_at).toLocaleString('zh-CN')} · <span className="ret-act">{actionLabel(e.action)}</span> · 对象 {e.resource_id} · 注入量 {e.payload_tokens}（预算单位）
+              {fmtBeijing(e.created_at)} · <span className="ret-act">{actionLabel(e.action)}</span> · {e.resource_id} · 注入 {e.payload_tokens}t
             </div>
           ))}
         </div>
       )}
-      <div className="ret-note">数据来源：内核审计账本（append-only）。本卡只展示已发生的审计行，不模拟召回。</div>
+      <div className="ret-note">来源：内核审计（只读）</div>
     </div>
   );
 }

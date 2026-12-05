@@ -32,6 +32,10 @@ export interface RetrievalHit {
   /** 该记忆当前主层（L1–L6），用于结果行标注 */
   layer?: string;
   tags: string[];
+  /** 内核本次 query 与正文的共有词（真实命中依据；无则不编） */
+  matched_terms?: string[];
+  /** 内核下发的脱敏原文片段（L2 摘要命中时用于展开） */
+  source_excerpt?: string;
   merged_from?: string[];
   /** 冲突仲裁说明（2.4.2 规则6） */
   conflict_note?: string;
@@ -74,8 +78,10 @@ export interface BudgetData {
   rerank_fallback?: boolean;
   budget_breach: boolean;
   breach_detail?: string[];
-  /** 本次查询条设定的预算（tokens）；页面按可见高度/场景给默认值 */
+  /** 本次场景上限（tokens）；只裁剪本地注入集，不是内核硬熔断 */
   budget_tokens?: number;
+  /** 内核硬熔断（固定 3000t），与场景上限分开显示 */
+  hard_cap_tokens?: number;
   /** 按预算实际注入（命中仍全部展示，注入条数单独计数） */
   injected_tokens?: number;
   injected_count?: number;
@@ -104,6 +110,8 @@ export interface RecallHistoryRow {
   mode: string;
   hits: number;
   payload_tokens: number;
+  /** 真实注入量 = payload + 背景（旧行缺失时才回落 payload） */
+  injected_tokens: number;
   latency_ms: number | null;
   evidence_thin: boolean;
 }

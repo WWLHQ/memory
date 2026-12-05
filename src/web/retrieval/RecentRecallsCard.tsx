@@ -29,7 +29,7 @@ export function RecentRecallsCard({ phase, rows, today, error, onRefresh, onOpen
         <h3>最近召回</h3>
         <span className="ret-recent-sum" data-testid="recent-today">
           {phase === 'ready'
-            ? `今日 ${today} 次 · 审计为证`
+            ? `今日 ${today} 次`
             : phase === 'loading'
               ? '今日次数读取中…'
               : '今日次数未取到（审计不可读）'}
@@ -48,11 +48,11 @@ export function RecentRecallsCard({ phase, rows, today, error, onRefresh, onOpen
 
       {phase === 'loading' && <div className="ret-recent-empty">读取账本召回记录…</div>}
       {phase === 'error' && (
-        <div className="ret-recent-empty" data-testid="recent-error">读取失败：{error ?? '账本不可达'}（不生成演示行）</div>
+        <div className="ret-recent-empty" data-testid="recent-error">读取失败：{error ?? '账本不可达'}</div>
       )}
       {phase === 'ready' && rows.length === 0 && (
         <div className="ret-recent-empty" data-testid="recent-empty">
-          账本暂无召回记录（真实 0 条）。完成一次检索后这里才有条目。
+          账本暂无召回记录。
         </div>
       )}
       {phase === 'ready' && rows.map((r) => (

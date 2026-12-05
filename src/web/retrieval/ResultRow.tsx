@@ -21,7 +21,7 @@ const DECAY_ZH: Record<RetrievalHit['decay_class'], string> = {
 
 export function ResultRow({ hit, index, selected, onView, onRemember, onForget, onFeedback, onRankFirst }: Props) {
   const decay = hit.decay_class;
-  const text = hit.l2_only ? `[L2 摘要占位 · ${hit.content}]` : hit.content;
+  const text = hit.l2_only ? `[L2 摘要] ${hit.content}` : hit.content;
   const toggle = () => onView(hit.memory_id);
   return (
     <div
@@ -31,7 +31,7 @@ export function ResultRow({ hit, index, selected, onView, onRemember, onForget, 
       onClick={toggle}
       style={{ cursor: 'pointer' }}
     >
-      <span className="ret-score" title={`score ${hit.score.toFixed(3)}`}>{hit.score.toFixed(2)}</span>
+      <span className="ret-score" title={`相关度 ${hit.score.toFixed(3)}`}>{hit.score.toFixed(2)}</span>
 
       <div className="ret-res-main">
         <div

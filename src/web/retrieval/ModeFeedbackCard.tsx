@@ -46,7 +46,7 @@ export function ModeFeedbackCard({ data, onToast }: Props) {
 
   return (
     <div className="ret-modefb" data-testid="mode-feedback">
-      <span className="ret-modefb-q">这次模式选对了吗？（生效：{shownMode} · {source}）</span>
+      <span className="ret-modefb-q">模式合适吗？<em>{shownMode} · {source}</em></span>
       <button
         type="button"
         className={`ret-pill${verdict === 'up' ? ' active' : ''}`}
@@ -54,7 +54,7 @@ export function ModeFeedbackCard({ data, onToast }: Props) {
         disabled={saving}
         onClick={() => void submit('up')}
       >
-        👍 对
+        合适
       </button>
       <button
         type="button"
@@ -63,7 +63,7 @@ export function ModeFeedbackCard({ data, onToast }: Props) {
         disabled={saving}
         onClick={() => setVerdict('down')}
       >
-        👎 不对
+        不合适
       </button>
       {verdict === 'down' && (
         <>
@@ -101,7 +101,7 @@ export function ModeFeedbackCard({ data, onToast }: Props) {
           </button>
         </>
       )}
-      <span className="ret-note">反馈写入审计账本；模式选错时可选「应该分到哪个模式」，用于分流词表回归。</span>
+      <span className="ret-note">写入审计</span>
     </div>
   );
 }
