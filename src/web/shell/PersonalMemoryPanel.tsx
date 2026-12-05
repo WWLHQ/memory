@@ -184,7 +184,7 @@ export function PersonalMemoryPanel({ open, onClose, onOpenFull }: PersonalMemor
         ><Icon name="x" size={12} /></button>
       </div>
 
-      {/* 打开记忆库全页的个人记忆 Tab（完整管理：上行团队 / 同步 / 绑定 / 判定口径） */}
+      {/* 打开记忆库全页的个人记忆 Tab */}
       {onOpenFull ? (
         <button
           type="button"
@@ -196,7 +196,7 @@ export function PersonalMemoryPanel({ open, onClose, onOpenFull }: PersonalMemor
 
       {/* 进库分流口径（用户 2026-11-10 定稿）：会话信息直接放行；agent 提取的记忆进发件箱等判定 */}
       <div className="pm-ingest-note" data-testid="pm-ingest-split">
-        进库分流：会话信息（带 session_id）<b>直接放行</b> {sessionInfoCount} 条 · agent 提取的记忆进发件箱待判定 {visibleCandidates.length} 条
+        会话信息直接放行 {sessionInfoCount} · Agent 记忆待判定 {visibleCandidates.length}
       </div>
 
       {msg ? <div className={`pm-sp-msg ${msg.kind}`} data-testid="pm-panel-msg">{msg.text}</div> : null}
@@ -217,21 +217,21 @@ export function PersonalMemoryPanel({ open, onClose, onOpenFull }: PersonalMemor
           放在双窗下方 —— 候选可达 2910 条，放上方会把双窗完全挤出视口。 */}
       <div className="pm-ingest">
         <div className="pm-ingest-head">
-          <b>发件箱 · Agent 记忆归并</b>
+          <b>Agent 记忆</b>
           <span className="pm-sp-spring" />
           <span className="pm-ingest-note" data-testid="pm-ingest-count">待判定 {visibleCandidates.length}</span>
         </div>
-        <div className="pm-ingest-note">会话信息已直接放行；此处只放 agent 提取的记忆，逐条确认是否为个人（私人）记忆。</div>
+        <div className="pm-ingest-note">Agent 提取的记忆，逐条确认归属。</div>
 
         {ingestPhase === 'loading' ? (
-          <div className="pm-ingest-empty" data-testid="pm-ingest-loading">正在读取账本中的 agent 记忆…</div>
+          <div className="pm-ingest-empty" data-testid="pm-ingest-loading">读取中…</div>
         ) : ingestPhase === 'error' ? (
           <div className="pm-ingest-err" data-testid="pm-ingest-error">
             读取失败：{ingestError}
             <button type="button" className="pm-sp-mini" onClick={() => void loadCandidates()} data-testid="pm-ingest-retry">重试</button>
           </div>
         ) : visibleCandidates.length === 0 ? (
-          <div className="pm-ingest-empty" data-testid="pm-ingest-empty">没有待归并的 agent 记忆（账本里没有 agent 写入，或都已处理）</div>
+          <div className="pm-ingest-empty" data-testid="pm-ingest-empty">暂无待判定记忆</div>
         ) : (
           <div className="pm-ingest-list" data-testid="pm-ingest-list">
             {visibleCandidates.map((c) => (

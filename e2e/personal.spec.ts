@@ -120,7 +120,7 @@ test.describe('个人记忆双窗 · 本机闭环 E2E', () => {
     // 计数徽标与「个人记忆」标题同行（同一行父容器内）
     const inHeader = await page.evaluate(() => {
       const tag = document.querySelector('[data-testid="pm-counts"]');
-      const h3 = document.querySelector('[data-testid="mm-personal-pane"] .pmp-hd h3');
+      const h3 = document.querySelector('[data-testid="mm-personal-pane"] .pmp-hd h1');
       if (!tag || !h3) return false;
       return tag.parentElement === h3.parentElement;
     });
@@ -128,7 +128,7 @@ test.describe('个人记忆双窗 · 本机闭环 E2E', () => {
 
     // 召回归属：信息仍在，但已从下方整条移到页头（同一 .pmp-hd 内）
     await expect(page.locator('[data-testid="pm-owner-binding"]')).toBeVisible();
-    await expect(page.locator('[data-testid="pm-owner-binding"]')).toContainText('召回归属');
+    await expect(page.locator('[data-testid="pm-owner-binding"]')).toContainText('内核已绑定');
     await expect(page.locator('[data-testid="pm-owner-binding"]')).toHaveAttribute('title', /登录账号/);
     const ownerInHeader = await page.evaluate(() => {
       const b = document.querySelector('[data-testid="pm-owner-binding"]');
@@ -297,7 +297,7 @@ test.describe('个人记忆双窗 · 本机闭环 E2E', () => {
     await page.reload();
     await expect(page.locator('[data-testid="pm-confirmed-count"]')).toHaveText('1');
     await expect(page.locator('[data-testid="pm-note-input"]')).toHaveValue('个人偏好：晨会前先看夜间告警');
-    await expect(page.locator('[data-testid="pm-rules"]')).toContainText('每次会话强制召回');
+    await expect(page.locator('[data-testid="pm-rules"]')).toContainText('每次会话强制注入');
     expect(errors).toEqual([]);
   });
 
@@ -319,7 +319,7 @@ test.describe('个人记忆双窗 · 本机闭环 E2E', () => {
     await expect(page.locator('[data-testid="pm-note-cancel"]')).toHaveCount(0);
     await expect(page.locator(`[data-testid="pm-uplink-${id}"]`)).toHaveCount(0);
     await expect(page.getByRole('button', { name: /转存|晋级|上行/ })).toHaveCount(0);
-    await expect(page.locator('[data-testid="pm-rules"]')).toContainText('每次会话强制召回');
+    await expect(page.locator('[data-testid="pm-rules"]')).toContainText('每次会话强制注入');
 
     // ── 编辑：框内直接改 → 唯一「保存」→ 覆盖同一条 pm:<id>（不新增重复） ──
     await expect(page.locator('[data-testid="pm-note-save"]')).toHaveText('保存');
@@ -466,7 +466,7 @@ test.describe('个人记忆双窗 · 本机闭环 E2E', () => {
 
     // 条目仍在本机真实存储里，并在记事本框内直接显示、口径写明强制召回（不做任何转存动作）
     await expect(page.locator('[data-testid="pm-note-input"]')).toHaveValue(text);
-    await expect(page.locator('[data-testid="pm-rules"]')).toContainText('每次会话强制召回');
+    await expect(page.locator('[data-testid="pm-rules"]')).toContainText('每次会话强制注入');
     const kept = await store.get(ACCOUNT, id);
     expect(kept?.sync_state).toBe('failed');
     expect(errors).toEqual([]);

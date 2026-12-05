@@ -92,15 +92,15 @@ beforeEach(() => {
 });
 
 describe('个人记忆 Pane：2026-11-21 交互改造', () => {
-  it('页头：标题/计数/召回归属同一行，召回归属在页头右侧且来源文案不变', () => {
+  it('页头：标题/计数/内核绑定同一行，绑定状态在页头右侧', () => {
     renderPane();
     const hd = document.querySelector('.pmp-hd') as HTMLElement;
-    expect(hd.querySelector('h3')?.textContent).toBe('个人记忆');
+    expect(hd.querySelector('h1')?.textContent).toBe('个人记忆');
     const owner = screen.getByTestId('pm-owner-binding');
     expect(owner.parentElement).toBe(hd);
-    expect(owner.textContent).toContain('召回归属 u1');
+    expect(owner.textContent).toContain('内核已绑定');
+    expect(owner.textContent).toContain('u1');
     expect(owner.getAttribute('title')).toContain('13838528400');
-    expect(owner.textContent).toContain('已绑定');
     // 旧的下方整条 ownerbar 已不存在
     expect(document.querySelector('.pmp-ownerbar')).toBeNull();
   });
@@ -156,7 +156,7 @@ describe('个人记忆 Pane：2026-11-21 交互改造', () => {
     expect(document.querySelector('.pmp-saved')).toBeNull();
   });
 
-  it('已确认正文常驻框内：载入即回填真实内容，计数如实；强制召回口径仍写在右窗', () => {
+  it('已确认正文常驻框内：载入即回填真实内容，计数如实；强制注入口径仍写在右窗', () => {
     renderPane(snapshot({
       confirmed: [entry({ id: 'pm_a', content: '晨会前先看夜间告警' })],
       counts: { ...snapshot().counts, confirmed: 1 },
@@ -169,12 +169,34 @@ describe('个人记忆 Pane：2026-11-21 交互改造', () => {
     expect(screen.queryByTestId('pm-edit-pm_a')).toBeNull();
     expect(screen.queryByTestId('pm-delete-pm_a')).toBeNull();
     expect(screen.queryByTestId('pm-saved-pick')).toBeNull();
-    // 口径仍完整写在右窗判定口径里（范围 / 配额 / 例外）
+    // 口径只保留三条短语（范围 / 注入 / 团队边界）
     const rules = screen.getByTestId('pm-rules');
-    expect(rules.textContent).toContain('每次会话强制召回');
-    expect(rules.textContent).toContain('top_k');
+    expect(rules.textContent).toContain('每次会话强制注入');
+    expect(rules.textContent).not.toContain('top_k');
     expect(rules.textContent).toContain('仅本机');
     expect(rules.querySelectorAll('li')).toHaveLength(3);
+  });
+
+  it('读取失败：在页面正文里显示真实原因，不只放在 title', () => {
+    render(
+      <PersonalMemoryPane phase="error" data={undefined} error="请先登录，登录后即可查看" onRetry={h.onRetry} onChanged={h.onChanged} narrow={false} />,
+    );
+    expect(screen.getByTestId('pm-error-reason').textContent).toContain('读取失败');
+    expect(screen.getByTestId('pm-error-reason').textContent).toContain('请先登录');
+    expect(screen.getByTestId('pm-error-reason').getAttribute('title')).toBeNull();
+  });
+
+  it('本机待确认来源标为「快速记录」；团队共享存在时页脚与口径不再写「仅本人」', () => {
+    const quick = entry({ id: 'pm_q', content: '本机记录', state: 'pending', confirmed_at: null });
+    renderPane(snapshot({
+      pending: [quick],
+      counts: { ...snapshot().counts, pending: 1, pending_quick: 1, team_shared: 1, sync_failed: 1 },
+    }));
+    expect(screen.getByTestId('pm-sect-quick').textContent).toContain('快速记录');
+    expect(screen.getByTestId('pm-inbox-foot').textContent).toContain('团队共享 1 条');
+    expect(screen.getByTestId('pm-inbox-foot').textContent).toContain('失败 1');
+    expect(screen.getByTestId('pm-inbox-foot').textContent).not.toContain('仅本人可见');
+    expect(screen.getByTestId('pm-rules').textContent).toContain('已授权团队共享 1 条');
   });
 
   it('个人记忆不做转存：无上行 / 重试 / 晋级入口，也不渲染本机待上行队列', () => {
@@ -320,6 +342,32 @@ describe('个人记忆 Pane：2026-11-21 交互改造', () => {
     await waitFor(() => expect(h.invoke).toHaveBeenCalledWith('edit', { id: 'pm_b', content: '乙改' }));
     expect(h.invoke).not.toHaveBeenCalledWith('quick_add', expect.anything());
     await waitFor(() => expect(screen.getByTestId('pm-msg').textContent).toContain('已写回 2 条'));
+  });
+
+  it('多条已确认写回中途失败：回滚已写入条目并如实提示，不谎报已写回', async () => {
+    const two = snapshot({
+      confirmed: [entry({ id: 'pm_a', content: '甲' }), entry({ id: 'pm_b', content: '乙' })],
+      counts: { ...snapshot().counts, confirmed: 2 },
+    });
+    h.invoke.mockImplementation(async (op: string, args?: { id?: string; content?: string }) => {
+      if (op === 'edit') {
+        if (args?.id === 'pm_b') throw new Error('第二条失败');
+        return { request_id: 'r_edit', ok: true, action: 'edit', entry: entry({ id: args?.id ?? 'x', content: args?.content ?? '' }) };
+      }
+      if (op === 'list') return two;
+      return { request_id: 'r_other', ok: true, action: op };
+    });
+    renderPane(two);
+    const ta = screen.getByTestId('pm-note-input') as HTMLTextAreaElement;
+    fireEvent.change(ta, { target: { value: '甲改\n\n乙改' } });
+    fireEvent.click(screen.getByTestId('pm-note-save'));
+
+    await waitFor(() => expect(screen.getByTestId('pm-msg').textContent).toContain('已回滚 1 条'));
+    expect(h.invoke).toHaveBeenCalledWith('edit', { id: 'pm_a', content: '甲改' });
+    expect(h.invoke).toHaveBeenCalledWith('edit', { id: 'pm_b', content: '乙改' });
+    expect(h.invoke).toHaveBeenCalledWith('edit', { id: 'pm_a', content: '甲' });
+    expect(screen.getByTestId('pm-msg').textContent).not.toContain('已写回');
+    expect((screen.getByTestId('pm-note-input') as HTMLTextAreaElement).value).toBe('甲\n\n乙');
   });
 
   it('多行自由写入：textarea 保留换行、maxLength=4000；空内容不保存', async () => {

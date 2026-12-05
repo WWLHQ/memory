@@ -12,11 +12,11 @@
 //   因此记忆库全页与壳层常驻面板都自动带上样式，不再依赖宿主是否引入 memoryManagement.css；
 // - 改良 ② 所有卡片 / 分区框 / 空态框 / 搜索框 / 下拉 / 按钮 / 徽标统一圆角（9–12px）。
 // - 2026-11-21 用户定制：删掉顶部快速记录通栏；左「已确认显示窗」只剩自由输入 textarea +「保存」，
-//   保存走真实 quick_add → confirm（已确认语义，参与召回）；召回归属移到页头右侧。
+//   保存走真实 quick_add → confirm（已确认语义，参与召回）；绑定状态移到页头右侧。
 // - 2026-11-21 第二轮：左窗内的搜索框 / 时间范围 / 已确认列表 / 空态 / 统计行全部移除（用户图2 红框），
 //   计数并入左窗标题。
 // - 2026-11-21 第三轮（用户拍板）：左卡下半部恢复「已保存」常驻列表（保存即出现、刷新仍在、不折叠）；
-//   已确认条目逐条标注「每次会话强制召回」。个人记忆不再做「转存到记忆库」：删除上行/重试入口，
+//   已确认条目逐条标注「每次会话强制注入」。个人记忆不再做「转存到记忆库」：删除上行/重试入口，
 //   内核改为 confirmed 全量强制注入（见 agent.ts / personal.ts），页面只保留本机确认与剔除。
 // - 2026-11-22 第四轮（用户定稿「就是一张记事本」）：顶部只留一个「保存」；已确认正文常驻显示在编辑框内，
 //   用户直接在框内改，点保存写回原条目（不新增重复）。去掉已保存下拉、删除、字数计数与取消编辑。
@@ -54,7 +54,7 @@ function fmtWhen(ts: number | null): string {
 }
 
 function sourceText(e: PersonalEntry): string {
-  return e.source === 'agent' ? `Agent · ${e.source_agent ?? '未记名'}` : '本机';
+  return e.source === 'agent' ? `Agent · ${e.source_agent ?? '未记名'}` : '快速记录';
 }
 
 export function PersonalMemoryPane({ phase, data, error, onRetry, onChanged, narrow }: PersonalPaneProps) {
@@ -180,11 +180,34 @@ export function PersonalMemoryPane({ phase, data, error, onRetry, onChanged, nar
       }
       let lastRid = '';
       let changed = 0;
-      for (let i = 0; i < entries.length; i += 1) {
-        if (parts[i] === entries[i].content) continue;
-        const r = await port.invoke<PersonalReceipt>('edit', { id: entries[i].id, content: parts[i] });
-        lastRid = r.request_id;
-        changed += 1;
+      const applied: Array<{ id: string; content: string }> = [];
+      try {
+        for (let i = 0; i < entries.length; i += 1) {
+          if (parts[i] === entries[i].content) continue;
+          const r = await port.invoke<PersonalReceipt>('edit', { id: entries[i].id, content: parts[i] });
+          applied.push({ id: entries[i].id, content: entries[i].content });
+          lastRid = r.request_id;
+          changed += 1;
+        }
+      } catch (e: unknown) {
+        const appliedCount = applied.length;
+        let rollbackFailed = 0;
+        for (let i = applied.length - 1; i >= 0; i -= 1) {
+          try {
+            await port.invoke<PersonalReceipt>('edit', { id: applied[i].id, content: applied[i].content });
+          } catch {
+            rollbackFailed += 1;
+          }
+        }
+        const next = await refresh();
+        if (next) applySnapshotText(next);
+        const rollback = appliedCount === 0
+          ? ''
+          : rollbackFailed === 0
+            ? ` · 已回滚 ${appliedCount} 条`
+            : ` · ${rollbackFailed}/${appliedCount} 条回滚失败，请刷新核对`;
+        setMsg({ kind: 'err', text: `写回失败${rollback}：${kernelErrorText(e)}` });
+        return;
       }
       const next = await refresh();
       if (next) applySnapshotText(next);
@@ -220,18 +243,30 @@ export function PersonalMemoryPane({ phase, data, error, onRetry, onChanged, nar
     return (
       <div className={rootClass} data-testid="mm-personal-pane">
         <div className="pmp-banner warn" data-testid="pm-error">
-          <span title={error ?? undefined}><b>个人记忆不可用</b> · 读取失败</span>
+          <span data-testid="pm-error-reason">
+            <b>个人记忆不可用</b> · 读取失败{error ? `：${error}` : ''}
+          </span>
           <button type="button" className="pmp-btn" onClick={() => { setMsg(null); onRetry(); }} data-testid="pm-retry">重试</button>
         </div>
       </div>
     );
   }
 
+  const teamShared = data?.counts.team_shared ?? 0;
+  const syncPending = data?.counts.pending_sync ?? 0;
+  const syncFailed = data?.counts.sync_failed ?? 0;
+  const scopeLine = teamShared > 0
+    ? `已授权团队共享 ${teamShared} 条${syncFailed > 0 ? ` · 失败 ${syncFailed} 条` : syncPending > 0 ? ` · 待上行 ${syncPending} 条` : ''}`
+    : '仅本机，不进入团队记忆';
+  const footScope = teamShared > 0
+    ? `本机存储 · 团队共享 ${teamShared} 条${syncFailed > 0 ? ` · 失败 ${syncFailed}` : syncPending > 0 ? ` · 待上行 ${syncPending}` : ''}`
+    : '本机存储 · 仅本人可见';
+
   return (
     <div className={rootClass} data-testid="mm-personal-pane">
       <div className="pmp-hd">
         <div className="pmp-hd-main">
-          <h3>个人记忆</h3>
+          <h1>个人记忆</h1>
           <span className="pmp-tag" data-testid="pm-counts">本机独立存储 · 已确认 {data?.counts.confirmed ?? 0} · 待确认 {data?.counts.pending ?? 0} · 已剔除 {data?.counts.rejected ?? 0}</span>
         </div>
         {binding ? (
@@ -240,10 +275,7 @@ export function PersonalMemoryPane({ phase, data, error, onRetry, onChanged, nar
             data-testid="pm-owner-binding"
             title={`内核账号 ${binding.kernel_user_id} · 登录账号 ${binding.login_account}`}
           >
-            召回归属 <b className="mono">{binding.kernel_user_id}</b> ·{' '}
-            {binding.bound
-              ? (binding.via === 'same_name' ? '同名直通' : binding.via === 'binding' ? '已绑定' : '登录账号')
-              : '未绑定'}
+            内核{binding.bound ? '已绑定' : '未绑定'} · <b className="mono">{binding.kernel_user_id}</b>
           </span>
         ) : null}
       </div>
@@ -353,13 +385,13 @@ export function PersonalMemoryPane({ phase, data, error, onRetry, onChanged, nar
               <h4>判定口径</h4>
               <ul>
                 <li>仅已确认条目参与召回</li>
-                <li>每次会话强制召回，不占 top_k</li>
-                <li>仅本机，不进入团队记忆</li>
+                <li>每次会话强制注入</li>
+                <li>{scopeLine}</li>
               </ul>
             </section>
           </div>
           <div className="pmp-foot" data-testid="pm-inbox-foot">
-            本机存储 · 仅本人可见<span className="pmp-foot-right">已确认 {data?.counts.confirmed ?? 0} · 待确认 {data?.counts.pending ?? 0}</span>
+            {footScope}<span className="pmp-foot-right">已确认 {data?.counts.confirmed ?? 0} · 待确认 {data?.counts.pending ?? 0}</span>
           </div>
         </div>
       </div>
