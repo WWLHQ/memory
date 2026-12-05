@@ -25,6 +25,7 @@ test.beforeAll(async () => {
   home = await (await import('./servers.ts')).startHomeBackend({
     dataFile: join(tmpdir(), `e2e-agent-onboard-home-${Date.now()}.json`),
     allowedOrigins: [`http://localhost:${staticSrv.port}`],
+    adminPassword: ADMIN_PWD,
   });
   // 真实登录内置 admin → sessionId（写端点以它过会话闸门）
   const loginRes = await fetch(`http://localhost:${home.port}/api/login`, {
@@ -145,7 +146,6 @@ test.describe('REQ-003 Agent 接入页 · 点击级 E2E', () => {
     await page.goto(APP);
     await atab(page, 0);
     const card = page.locator('#cards > .af-panel').nth(0);
-    await card.locator('details.af-det > summary').click();
     await card.locator('input[data-chan="webhook"]').uncheck();
     await card.locator('input[data-chan="api"]').uncheck();
     await expect(card.locator('[data-err]')).toBeVisible();
@@ -164,7 +164,6 @@ test.describe('REQ-003 Agent 接入页 · 点击级 E2E', () => {
     await page.locator('[data-agent-name="codex"]').click();
     const codex = page.locator('#cards > .af-panel[data-agent="codex"]'); // Codex（pref:false）
     await expect(codex).toContainText('codex');
-    await codex.locator('details.af-det > summary').click();
     const pref = codex.locator('input[data-tool="pref"]');
     await expect(pref).not.toBeChecked(); // 布尔 false → 未勾选，且不崩溃
     await pref.check();
@@ -208,7 +207,6 @@ test.describe('REQ-003 Agent 接入页 · 点击级 E2E', () => {
     await page.goto(APP);
     await atab(page, 0);
     const card = page.locator('#cards > .af-panel').nth(0);
-    await card.locator('details.af-det > summary').click();
     await card.locator('input[data-iso="projShare"]').uncheck();
     await expect(page.locator('#toast')).toContainText('已关闭：该项目记忆不再跨 Agent 共享');
     expect(errors).toEqual([]);

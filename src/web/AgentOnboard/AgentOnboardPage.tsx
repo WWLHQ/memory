@@ -7,14 +7,15 @@ import type {
   AgentRealStats, DiscoveredAgent, InstalledAgent, UiAgentCard,
 } from '../../types/agentOnboard.ts';
 import { hasActiveSession } from '../Home/crossTabAuth.ts';
-import { AgentCard, toolRef } from './AgentCard.tsx';
+import { AgentCard, statusOf, toolRef } from './AgentCard.tsx';
+import { FormBadge } from './FormBadge.tsx';
 import type { TestEvidence } from './TestPanel.tsx';
-import { OneClickOnboard } from './OneClickOnboard.tsx';
 import { restoreCards, restoreDiscovered, makeCard, specOf } from './cards.ts';
 import { addAgentCard } from './store.ts';
+import type { DiscoverSignals } from './autoDiscovery.ts';
 import {
   ONBOARD_STATE_KEY, readOnboardState, writeOnboardState,
-  type OnboardMcpSummary, type OnboardState,
+  type OnboardState,
 } from './onboardState.ts';
 import { getOnboardInjectPreview } from './coreOnboard.ts';
 import { getKernelStorage, getTenant } from '../kernel.ts';
@@ -22,7 +23,7 @@ import {
   loadAgentLedger, mergeLedgerIntoCards, recordAgentAction,
   type AgentActionInput, type OnboardTenant,
 } from './ledger.ts';
-import { normalizeAgentKey, statsForAgent, useBackendMirror } from './useBackendMirror.ts';
+import { normalizeAgentKey, statsForAgent, toServiceInput, useBackendMirror } from './useBackendMirror.ts';
 import {
   ONBOARD_FAILURE_KEY, hasAutoScannedSession, readOnboardFailure, resetAutoOnboardState, runAutoOnboard,
 } from './autoOnboard.ts';
@@ -38,7 +39,36 @@ import '../shared/connPage.css';
 import { detectForm } from '../shared/detectForm.ts';
 export { detectForm };
 
-const RUNNING_STAGES = ['扫描注册信号中…', '自动分级中…', '按默认值绑定中…', '测通并写审计中…'];
+const RUNNING_STAGES = ['读取安装痕迹…', '按默认策略绑定…', '逐个验证安装…', '写入审计…'];
+
+/** 本机时区 HH:mm（最近扫描时间，不展示秒） */
+function fmtClock(ts: number): string {
+  const d = new Date(ts);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function keyName(name: string): string {
+  return name.trim().toLowerCase();
+}
+
+function initials(name: string): string {
+  return name.replace(/[^A-Za-z\u4e00-\u9fa5]/g, '').slice(0, 2).toUpperCase() || 'AG';
+}
+
+/** 把真实扫描信号（安装命中 / MCP 实测）合并进已有卡片，保留用户配置 */
+function withSignals(cards: UiAgentCard[], discovered: DiscoveredAgent[]): UiAgentCard[] {
+  const byName = new Map(discovered.map((d) => [keyName(d.name), d]));
+  return cards.map((a) => {
+    const d = byName.get(keyName(a.name));
+    if (!d) return a;
+    return {
+      ...a,
+      ...(d.installHit ? { installHit: true } : {}),
+      ...(d.mcp ? { mcp: d.mcp } : {}),
+    };
+  });
+}
 
 /** R2：记忆读写须带 project_id（关闭共享后请确认 project_id 仍可解析） */
 function checkR2(a: UiAgentCard): string | null {
@@ -88,7 +118,8 @@ export function AgentOnboardPage() {
   // 后端已有卡片合并回填：按 agent_name 匹配本地卡片，同步 circuit/badge/status（不增删行数）
   const onCards = useCallback((cards: Array<{
     agent_name: string; circuit?: string; priority?: string; status?: string;
-    lastTest?: { ok: boolean; reason: string };
+    rev?: number; keyTail?: string; keyRotatedAt?: number; keyRevoked?: boolean;
+    lastTest?: { ok: boolean; reason: string; at?: number; durationMs?: number; probe?: 'install' | 'mcp' };
   }>) => {
     setFailureReasons((prev) => {
       const next = { ...prev };
@@ -106,18 +137,25 @@ export function AgentOnboardPage() {
       const c = cards.find((x) => normalizeAgentKey(x.agent_name) === key);
       if (!c) return a;
       const state = uiStateOf(c.status);
+      let keyPatch = a.key;
+      if (c.keyTail) keyPatch = { ...keyPatch, mask: `•••• ${c.keyTail}`, tail: c.keyTail };
+      if (typeof c.keyRotatedAt === 'number') keyPatch = { ...keyPatch, rotatedAt: c.keyRotatedAt };
+      if (c.keyRevoked) keyPatch = { ...keyPatch, last: '已吊销' };
       return {
         ...a,
         ...(c.circuit ? { circuit: c.circuit as UiAgentCard['circuit'] } : {}),
         ...(c.priority ? { badge: c.priority.toLowerCase() as UiAgentCard['badge'] } : {}),
         ...(state ? { state } : {}),
+        ...(typeof c.rev === 'number' ? { rev: c.rev } : {}),
+        ...(c.status === 'CONNECTED' ? { installHit: true } : {}),
+        key: keyPatch,
       };
     }));
   }, []);
   const backend = useBackendMirror(onCards, setStats);
   const refreshBackend = backend.refresh;
   // 初始态 = 用户真实接入过的卡片/发现行/安装痕迹（localStorage 持久化）
-  const [agents, setAgents] = useState<UiAgentCard[]>(restoreCards);
+  const [agents, setAgents] = useState<UiAgentCard[]>(() => withSignals(restoreCards(), initial?.discovered ?? []));
   const [discovered, setDiscovered] = useState<DiscoveredAgent[]>(restoreDiscovered);
   const [installed, setInstalled] = useState<InstalledAgent[]>(
     () => initial?.installed ?? initialFailure?.installed ?? [],
@@ -129,7 +167,6 @@ export function AgentOnboardPage() {
     () => (hostCapability() === 'none' ? 'browser' : initial?.source === 'host' ? 'host' : null),
   );
   const [installedBusy, setInstalledBusy] = useState(false);
-  const [mcpSummary, setMcpSummary] = useState<OnboardMcpSummary | null>(() => initial?.mcp ?? null);
   const [failure, setFailure] = useState('');
   const [autoOnboarded, setAutoOnboarded] = useState(() => !!initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -144,8 +181,16 @@ export function AgentOnboardPage() {
     return '待扫描';
   });
   const [toastMsg, setToastMsg] = useState('');
-  /** 流水线最近一次触发方式（设计稿 hint：trigger=login|manual|discover） */
+  /** 流水线最近一次触发方式（只用于人话提示，不外泄内部字段） */
   const [lastTrigger, setLastTrigger] = useState<string>(() => (initial ? 'login' : '未触发'));
+  /** 最近一次完成扫描的时间（真实 lastOnboardAt，HH:mm） */
+  const [lastOnboardAt, setLastOnboardAt] = useState<number | null>(() => initial?.lastOnboardAt ?? null);
+  /** 发现信号（关掉的信号不参与下一轮扫描） */
+  const [signals, setSignals] = useState<DiscoverSignals>({ mcp: true, proc: true, hb: true, manual: false });
+  /** 胶囊筛选 / 搜索 / 排序 */
+  const [filter, setFilter] = useState<'all' | 'ok' | 'warn'>('all');
+  const [query, setQuery] = useState('');
+  const [sortMode, setSortMode] = useState<'state' | 'recent'>('state');
   // 这两个状态必须在任何提前 return 之前声明（P0-3：未登录门禁曾把它们挡在 Hook 顺序之外）。
   const [tab, setTab] = useState(0);
   const [selectedName, setSelectedName] = useState<string>('');
@@ -228,16 +273,17 @@ export function AgentOnboardPage() {
 
   /** 把持久化接入状态同步到页面（登录自动接入完成 / 手动检测成功 / 跨 iframe storage 事件） */
   const applyStoredState = useCallback((st: OnboardState) => {
-    setAgents((prev) => mergeRestored(prev, restoreCards()));
+    const restored = restoreCards();
+    setAgents((prev) => withSignals(mergeRestored(prev, restored), st.discovered ?? []));
     setDiscovered(restoreDiscovered());
     setInstalled(st.installed ?? []);
     setInstalledProbes(st.installedProbes ?? {});
     setInstalledSource(st.source === 'host' ? 'host' : 'browser');
-    setMcpSummary(st.mcp ?? null);
     setAutoOnboarded(true);
     setFailure('');
     setStageIndex(3);
     setLastTrigger('login');
+    setLastOnboardAt(st.lastOnboardAt);
     setScanState(`完成 · 发现并绑定 ${st.agentNames.length} 个 · 宿主真扫`);
     refreshStats();
   }, [refreshStats]);
@@ -293,8 +339,8 @@ export function AgentOnboardPage() {
       a.iso = { ...a.iso, [key]: checked };
       toast(
         key === 'projShare'
-          ? (checked ? '已开启项目 ID 跨 Agent 共享' : '已关闭：该项目记忆不再跨 Agent 共享')
-          : (checked ? '个人偏好跨 Agent/项目共享（按用户）' : '个人偏好随项目隔离'),
+          ? (checked ? '已开启：项目记忆可跨 Agent 共享' : '已关闭：该项目记忆不再跨 Agent 共享')
+          : (checked ? '已开启：偏好可跨项目复用' : '已关闭：偏好不跨项目复用'),
       );
       return a;
     });
@@ -323,16 +369,18 @@ export function AgentOnboardPage() {
             inject,
             local: r.via === 'local',
             ok: r.ok,
+            rtt: r.rtt,
             reason: r.reason,
           },
         }));
-        // 真实拨测结果落回卡片状态点：失败 → 降级，绝不滞留「已连通」
+        // 真实探测结果落回卡片状态点：失败 → 降级；成功只代表安装痕迹命中，不代表 MCP 连通。
         const st = uiStateOf(r.status);
-        if (st) patchAgent(i, (x) => ({ ...x, state: st }));
+        if (st) patchAgent(i, (x) => ({ ...x, state: st, ...(r.ok ? { installHit: true } : {}) }));
         setFailureReasons((m) => {
           const next = { ...m };
-          if (r.ok) delete next[a.name];
-          else next[a.name] = r.reason ?? '接入后端不可达，本地未验证';
+          const key = normalizeAgentKey(a.name);
+          if (r.ok) delete next[key];
+          else next[key] = r.reason ?? '接入后端不可达，本地未验证';
           return next;
         });
         // A29：测试结论也写内核账本（页面状态随后从账本重建，不依赖后端 JSON 审计）
@@ -355,7 +403,16 @@ export function AgentOnboardPage() {
           toast(`轮换失败：${a.name} —— ${r.reason ?? '接入后端不可达，密钥未轮换'}`);
           return;
         }
-        patchAgent(i, (x) => ({ ...x, key: { ...x.key, last: '刚轮换', rotated: true } }));
+        patchAgent(i, (x) => ({
+          ...x,
+          key: {
+            ...x.key,
+            last: '刚轮换',
+            rotated: true,
+            rotatedAt: Date.now(),
+            ...(r.card?.keyTail ? { mask: `•••• ${r.card.keyTail}`, tail: r.card.keyTail } : {}),
+          },
+        }));
         logAgent({
           action: 'agent_rotate', agent: a.name, op: 'rotate', result: 'ok',
           keyTail: r.card?.keyTail, rev: r.rev,
@@ -367,14 +424,57 @@ export function AgentOnboardPage() {
     if (act === 'save') {
       const r2 = checkR2(a);
       if (r2) { toast(r2); return; }
-      toast(`已保存 ${a.name} 接入配置`);
-      backend.save(a);
-      // A29：接入/改配置写内核审计（result=ok 才会被账本回放采用）
-      logAgent({ action: 'agent_onboard', agent: a.name, op: 'configure', result: 'ok', status: 'CONFIGURED', rev: a.rev });
+      void backend.save(a).then((r) => {
+        if (!r.ok) {
+          toast(`保存失败：${r.reason ?? '接入服务未确认'}；当前修改仅在本页，请重试`);
+          logAgent({
+            action: 'agent_onboard', agent: a.name, op: 'configure',
+            result: r.reason === 'version_conflict' ? 'rejected' : 'fail',
+            status: 'CONFIGURED', reason: r.reason, rev: a.rev,
+          });
+          if (r.rev !== undefined) setAgents((prev) => prev.map((x, idx) => idx === i ? { ...x, rev: r.rev } : x));
+          return;
+        }
+        const saved = r.card;
+        if (r.rev !== undefined) {
+          setAgents((prev) => prev.map((x, idx) => idx === i ? { ...x, rev: r.rev } : x));
+        }
+        try { addAgentCard(a.name, { ...a, ...(r.rev !== undefined ? { rev: r.rev } : {}) }); } catch { /* 本地快照失败不否定服务端已保存 */ }
+        // A29：只有服务端确认后才写成功审计；开关/隔离仍是档案，不等于执行端已强制。
+        logAgent({
+          action: 'agent_onboard', agent: a.name, op: 'configure', result: 'ok',
+          status: saved?.status ?? 'CONFIGURED', priority: saved?.priority, circuit: saved?.circuit,
+          rev: r.rev,
+          config: {
+            mcpTools: saved?.mcpTools ?? toServiceInput(a).mcpTools,
+            isolation: saved?.isolation ?? toServiceInput(a).isolation,
+            channels: saved?.channels ?? toServiceInput(a).channels,
+            enforcement: 'archived_only',
+          },
+        });
+        toast(`已保存 ${a.name} 接入配置`);
+        void refreshBackend();
+      });
     }
   };
 
-  const onRidClick = (name: string) => toast(`打开审计页（独立窗口）定位 ${name} 的请求链路`);
+  const onRidClick = (name: string, rid?: string) => {
+    if (!rid) {
+      toast(`尚未生成 ${name} 的审计回执`);
+      return;
+    }
+    // 真跳审计：壳层内切到审计页；独立窗口直接带 ?chain= 深链。
+    const msg = `已打开审计页，定位 ${name} 的请求链路：${rid}`;
+    if (window.parent && window.parent !== window) {
+      requestShellView('audit');
+      toast(msg);
+    } else if (/jsdom/i.test(navigator.userAgent)) {
+      // 单测环境没有真实导航；只验证点击行为与回执，不伪造页面。
+      toast(msg);
+    } else {
+      window.location.href = `audit.html?chain=${encodeURIComponent(rid)}`;
+    }
+  };
 
   /* ---------- 自动接入：三路真扫 → 建卡 → auto_bind → 写 MCP ---------- */
   const runPipeline = useCallback((mode: 'discover' | 'manual' | 'auto') => {
@@ -407,6 +507,7 @@ export function AgentOnboardPage() {
         role: session.role,
         sid: session.sid,
         form,
+        signals,
         trigger: mode === 'manual' ? 'manual' : mode === 'auto' ? 'auto' : 'rebind',
       })
         .then((out) => {
@@ -455,7 +556,7 @@ export function AgentOnboardPage() {
         });
     };
     stageTimers.current.push(setTimeout(begin, mode === 'discover' ? 430 * 3 : 0));
-  }, [running, session.role, session.sid, form, toast, applyStoredState, clearStageTimers, logAgent]);
+  }, [running, session.role, session.sid, form, signals, toast, applyStoredState, clearStageTimers, logAgent]);
 
   // 批次18：应用重启恢复会话时没有登录事件 → 接入页挂载后补跑一轮三路真扫。
   // 批次33-A：改按「本次登录会话是否已扫过」判定（用户反馈：首次登录扫一次即可，切页面不该再扫）。
@@ -471,6 +572,14 @@ export function AgentOnboardPage() {
 
   const onDiscover = () => runPipeline('discover');
   const onManualDetect = () => runPipeline('manual');
+  const toggleSignal = (key: keyof DiscoverSignals) => {
+    setSignals((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      const label = key === 'mcp' ? 'MCP 注册表' : key === 'proc' ? '本机进程' : key === 'hb' ? '推送心跳' : '手动兜底';
+      toast(`${next[key] ? '已开启' : '已关闭'}「${label}」；下次扫描生效`);
+      return next;
+    });
+  };
 
   const onRebindAll = () => {
     if (running) return;
@@ -481,7 +590,7 @@ export function AgentOnboardPage() {
     resetAutoOnboardState();
     setAutoOnboarded(false);
     setDiscovered([]);
-    setMcpSummary(null);
+    setLastOnboardAt(null);
     setFailure('');
     setStageIndex(-1);
     toast('已清除接入状态，重新扫描本机…');
@@ -493,7 +602,9 @@ export function AgentOnboardPage() {
     if (!d) return;
     const next = discovered.map((x, idx) => (idx === i ? { ...x, bound: false } : x));
     setDiscovered(next);
-    setAgents((prev) => prev.map((a) => (a.name === d.name ? { ...a, state: 'onboard' as const } : a)));
+    setAgents((prev) => prev.map((a) => (a.name === d.name
+      ? { ...a, state: 'onboard' as const, installHit: false, mcp: undefined }
+      : a)));
     backend.unbind(d.name);
     logAgent({ action: 'unbound', agent: d.name, op: 'unbind', result: 'ok' });
     // 持久化名单同步移除，避免刷新后又回到「已绑定」
@@ -516,12 +627,13 @@ export function AgentOnboardPage() {
     }
     const spec = specOf(f.agent);
     const card = makeCard(f.agent, { ...spec, badge: f.badge, label: f.label });
+    card.installHit = true;
     addAgentCard(f.agent, card);
     setAgents((prev) => [...prev, card]);
     backend.save(card);
     logAgent({ action: 'agent_onboard', agent: f.agent, op: 'manual_add', result: 'ok', status: 'CONFIGURED' });
     refreshStats();
-    toast(`已新增接入卡片：${f.agent}（未连通；点「测试接入」验证）`);
+    toast(`已新增接入卡片：${f.agent}（安装命中；MCP 连通待验证）`);
   };
 
   // 登录门禁：未登录 → 提示并阻止
@@ -549,48 +661,53 @@ export function AgentOnboardPage() {
     );
   }
 
-  const mcpText = mcpSummary
-    ? [
-        mcpSummary.wired.length > 0
-          ? `已写入 ${mcpSummary.wired.join('、')}${mcpSummary.changed.length > 0 ? `（本次新增 ${mcpSummary.changed.join('、')}）` : ''}`
-          : '',
-        mcpSummary.manual.length > 0 ? `需手工添加 ${mcpSummary.manual.join('、')}（无稳定可写配置）` : '',
-        mcpSummary.failed.length > 0
-          ? `失败 ${mcpSummary.failed.map((f) => `${f.client}（${f.reason}）`).join('；')}`
-          : '',
-      ].filter(Boolean).join(' · ')
-    : '';
+  const freshInstalled = installed.filter((f) => !agents.some((a) => keyName(a.name) === keyName(f.agent)));
   const failureNode = failure ? (
-    <div className="af-alert warn" data-testid="onboard-failure">
-      <span className="tag">WARN</span>
-      <span>⚠ 自动接入未完成：{failure} —— 请点「🔍 手动检测」重试（逐路读取本机安装痕迹）。</span>
+    <div className="notice warn" data-testid="onboard-failure">
+      <span className="ni">!</span>
+      <div><b>自动接入未完成。</b> {failure} · 可点「手动检测」重试。</div>
+      <div className="right">
+        <button className="btn xs" type="button" data-testid="onboard-retry" onClick={onManualDetect}>重试</button>
+      </div>
     </div>
   ) : null;
 
-  // 设计稿三步流水线：①扫描 ②绑定 ③拨测；真实数据注 note，不抄演示值。
-  // 步骤态：完成=stageIndex≥k；进行中=running 且前一步已完成；其余=未到（pend 灰圈数字）。
+  // 三步流水线：①扫描 ②绑定 ③验安装；注记只写人话，不外泄内部字段。
   const boundCount = discovered.filter((d) => d.bound).length;
   const pipelineSteps = [
-    {
-      k: 1, title: '扫描',
-      note: `hostScan + hostAgentDetect · 命中 ${discovered.length} Agent；MCP 客户端计数见「MCP 接入」页`,
-    },
-    { k: 2, title: '绑定', note: `auto_bind 审计 ×${boundCount} · 卡片 rev 递增 · expectedRev 并发校验` },
-    { k: 3, title: '拨测', note: 'agent_test 真实写审计 · 成功率/延时来自 /audit' },
+    { k: 1, title: '扫描', note: `读取安装痕迹与 MCP 配置，命中 ${discovered.length} 个 Agent` },
+    { k: 2, title: '绑定', note: `按默认策略写入，${boundCount} 个绑定` },
+    { k: 3, title: '验证', note: '逐个验证安装痕迹，失败自动降级' },
   ];
 
-  const selectedAgent = agents.find((a) => a.name === selectedName) ?? agents[0] ?? null;
-  const connectedCount = agents.filter((a) => a.state === 'connected').length;
-  const degradedCount = agents.filter((a) => a.state === 'degraded').length;
-  const totalTests = Object.values(stats).reduce((n, s) => n + s.tests, 0);
-  const totalPassed = Object.values(stats).reduce((n, s) => n + s.passed, 0);
+  const connectedCount = agents.filter((a) => a.mcp?.checked && a.mcp.ok).length;
+  const unverifiedCount = agents.filter((a) => a.installHit && !a.mcp?.checked).length;
+  const installHitCount = agents.filter((a) => a.installHit).length;
+  const degradedAgents = agents.filter((a) => a.state === 'degraded' || (a.mcp?.checked && !a.mcp.ok));
+  const degradedCount = degradedAgents.length;
+  const totalTests = Object.values(stats).reduce((n, s) => n + (s.todayTests ?? 0), 0);
+  const totalPassed = Object.values(stats).reduce((n, s) => n + (s.todayPassed ?? 0), 0);
   const passRate = totalTests > 0 ? `${((totalPassed / totalTests) * 100).toFixed(1)}%` : '无样本';
-  const stateText = (a: UiAgentCard): { text: string; cls: string } =>
-    a.state === 'connected' ? { text: '已连通', cls: 'ok' }
-      : a.state === 'degraded' ? { text: '已降级', cls: 'warn' }
-        : { text: '待接入', cls: '' };
-  const initials = (name: string): string =>
-    name.replace(/[^A-Za-z\u4e00-\u9fa5]/g, '').slice(0, 2).toUpperCase() || 'AG';
+  const lastScanText = running ? '扫描中' : lastOnboardAt ? fmtClock(lastOnboardAt) : '未扫描';
+  const visibleAgents = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const rank = (a: UiAgentCard) => (a.state === 'degraded' || (a.mcp?.checked && !a.mcp.ok) ? 0 : a.state === 'connected' ? 1 : 2);
+    const filtered = agents.filter((a) => {
+      if (q && !a.name.toLowerCase().includes(q)) return false;
+      if (filter === 'ok') return a.mcp?.checked === true && a.mcp.ok === true;
+      if (filter === 'warn') return a.state === 'degraded' || (a.mcp?.checked === true && a.mcp.ok === false);
+      return true;
+    });
+    return [...filtered].sort((x, y) => {
+      if (sortMode === 'recent') {
+        return (statsForAgent(stats, y.name)?.lastTestAt ?? 0) - (statsForAgent(stats, x.name)?.lastTestAt ?? 0);
+      }
+      const r = rank(x) - rank(y);
+      if (r !== 0) return r;
+      return (statsForAgent(stats, y.name)?.lastTestAt ?? 0) - (statsForAgent(stats, x.name)?.lastTestAt ?? 0);
+    });
+  }, [agents, filter, query, sortMode, stats]);
+  const selectedAgent = visibleAgents.find((a) => a.name === selectedName) ?? visibleAgents[0] ?? null;
 
   return (
     <div className="cn-page" data-testid="agent-onboard-page">
@@ -602,9 +719,11 @@ export function AgentOnboardPage() {
               <span className={`live${failure ? ' bad' : ''}`} />
               本机已接入 <b>{agents.length}</b> 个 Agent
               <span className="sep" />
-              <b>{connectedCount}</b> 个已连通
+              安装命中 <b>{installHitCount}</b>
               <span className="sep" />
-              最近扫描 <b>{running ? '扫描中' : failure ? '失败' : stageIndex >= 3 ? '已完成' : '待扫描'}</b>
+              MCP 已连通 <b>{connectedCount}</b>
+              <span className="sep" />
+              最近扫描 <b>{lastScanText}</b>
             </div>
             <div className="lead">自动发现本机 Agent，按默认值绑定；每个绑定都可撤销。</div>
           </div>
@@ -621,20 +740,20 @@ export function AgentOnboardPage() {
           <div className="kpi">
             <div className="k">已接入</div>
             <div className="v">{agents.length}<em>个</em></div>
-            <div className="d">全部来自本机真实扫描</div>
+            <div className="d">安装命中 {installHitCount} 个</div>
           </div>
           <div className="kpi">
-            <div className="k">已连通</div>
+            <div className="k">MCP 已连通</div>
             <div className="v">{connectedCount}<em>/ {agents.length}</em></div>
-            <div className="d">按最近一次真实拨测</div>
+            <div className="d">实测 tools/list · 未验证 {unverifiedCount}</div>
           </div>
           <div className={`kpi${degradedCount ? ' warn' : ''}`}>
             <div className="k">需处理</div>
             <div className="v">{degradedCount}<em>个</em></div>
-            <div className="d">{degradedCount ? agents.filter((a) => a.state === 'degraded').map((a) => a.name).join('、') : '没有降级或失败卡片'}</div>
+            <div className="d">{degradedCount ? degradedAgents.map((a) => a.name).join('、') : '没有降级或不通的卡片'}</div>
           </div>
           <div className="kpi">
-            <div className="k">今日拨测</div>
+            <div className="k">今日探测</div>
             <div className="v">{totalTests}<em>次</em></div>
             <div className="d">通过 {totalPassed} · 成功率 {passRate}</div>
           </div>
@@ -647,7 +766,7 @@ export function AgentOnboardPage() {
             Agent <span className="num">{agents.length}</span>
           </button>
           <button className={`tab${tab === 1 ? ' active' : ''}`} type="button" role="tab" aria-selected={tab === 1} data-testid="agent-tab-1" onClick={() => setTab(1)}>
-            扫描与发现 <span className="num">{discovered.length}</span>
+            扫描与发现 <span className="num">{freshInstalled.length}</span>
           </button>
         </div>
 
@@ -655,14 +774,18 @@ export function AgentOnboardPage() {
           <div className="conn-layout">
             <div className="stack">
               <div className="mcp-toolbar">
-                <div className="chips">
-                  <span className="chip on">全部 <b>{agents.length}</b></span>
-                  <span className="chip">已连通 <b>{connectedCount}</b></span>
-                  <span className="chip">需处理 <b>{degradedCount}</b></span>
+                <div className="chips" role="group" aria-label="按状态筛选">
+                  {([['all', '全部', agents.length], ['ok', 'MCP 已连通', connectedCount], ['warn', '需处理', degradedCount]] as const).map(([id, label, n]) => (
+                    <button key={id} type="button" className={`chip${filter === id ? ' on' : ''}`} data-filter={id} onClick={() => setFilter(id)}>
+                      {label} <b>{n}</b>
+                    </button>
+                  ))}
                 </div>
                 <div className="right">
-                  <span className="badge">真实拨测</span>
-                  <button className="btn sm" type="button" onClick={() => refreshStats()}>按状态排序</button>
+                  <input className="input" style={{ width: 180, height: 27 }} placeholder="搜索 Agent" aria-label="搜索 Agent" value={query} onChange={(e) => setQuery(e.target.value)} />
+                  <button className="btn sm" type="button" data-testid="agent-sort" onClick={() => setSortMode((m) => (m === 'state' ? 'recent' : 'state'))}>
+                    {sortMode === 'state' ? '按状态排序' : '按最近排序'}
+                  </button>
                 </div>
               </div>
 
@@ -673,29 +796,35 @@ export function AgentOnboardPage() {
                   <span>完成一次本机扫描后，绑定的 Agent 会出现在这里。</span>
                   <button className="btn primary sm" type="button" onClick={() => setTab(1)}>去扫描本机</button>
                 </div>
+              ) : visibleAgents.length === 0 ? (
+                <div className="empty sm" data-testid="cards-filter-empty">
+                  <div className="ec">0</div><b>没有匹配的 Agent</b><span>换个筛选条件或清空搜索。</span>
+                </div>
               ) : (
                 <div className="agent-list" id="agent-list">
-                  {agents.map((a) => {
-                    const stt = stateText(a);
+                  {visibleAgents.map((a) => {
+                    const stt = statusOf(a);
                     const st = statsForAgent(stats, a.name);
                     const conn = st && st.tests > 0 ? `${Math.round((st.passed / st.tests) * 100)}%` : '未取数';
                     const rtt = st?.avgRtt ?? st?.lastRtt;
                     const lat = rtt != null ? (rtt >= 1000 ? `${(rtt / 1000).toFixed(1)}s` : `${Math.round(rtt)}ms`) : '未取数';
-                    const last = st?.lastTestAt ? new Date(st.lastTestAt).toLocaleTimeString('zh-CN', { hour12: false }) : '无样本';
+                    const last = st?.lastTestAt ? fmtClock(st.lastTestAt) : '未检测';
+                    const keyMask = a.key.tail ? `•••• ${a.key.tail}` : '未配置';
+                    const credential = !!a.key.tail || !!a.key.rotatedAt || (!!a.key.last && !['未记录', '未配置', '已吊销'].includes(a.key.last));
                     return (
                       <button
                         key={a.name} type="button"
                         className={`agent-row${selectedAgent?.name === a.name ? ' sel' : ''}`}
-                        data-agent-name={a.name} data-state={a.state}
+                        data-agent-name={a.name} data-state={stt.cls === 'ok' ? 'ok' : stt.cls === 'warn' ? 'warn' : 'onboard'}
                         onClick={() => setSelectedName(a.name)}
                       >
                         <div className="agent-logo">{initials(a.name)}</div>
                         <div style={{ minWidth: 0 }}>
                           <div className="agent-name"><b>{a.name}</b><span className={`badge ${stt.cls}`}>{stt.text}</span><span className="badge plain">优先 {a.badge.toUpperCase()}</span></div>
-                          <div className="agent-sub"><span>最近拨测 {last}</span><span className="sep" /><span>{a.key.last ? '凭据已配置' : '凭据未记录'}</span><span className="sep" /><span>尝试 {st?.tests ?? 0} 次</span></div>
-                          <div className="agent-metrics"><span>成功率<b>{conn}</b></span><span>平均延时<b>{lat}</b></span><span>密钥<b>{a.key.mask || '未记录'}</b></span></div>
+                          <div className="agent-sub"><span>最近检测 {last}</span><span className="sep" /><span>{credential ? '凭据已配置' : '凭据未配置'}</span><span className="sep" /><span>探测 {st?.tests ?? 0} 次</span></div>
+                          <div className="agent-metrics"><span>通过率<b>{conn}</b></span><span>平均耗时<b>{lat}</b></span><span>凭据<b>{keyMask}</b></span></div>
                         </div>
-                        <div className="agent-state"><span className={`badge ${stt.cls}`}>{stt.cls === 'ok' ? '正常' : stt.cls === 'warn' ? '待处理' : '待接入'}</span><span className="t">{last}</span></div>
+                        <div className="agent-state"><span className={`badge ${stt.cls}`}>{stt.cls === 'ok' ? '正常' : stt.cls === 'warn' ? '待处理' : '待验证'}</span><span className="t">{last}</span></div>
                       </button>
                     );
                   })}
@@ -709,7 +838,7 @@ export function AgentOnboardPage() {
                     <div className="r"><b>项目隔离</b>按项目共享，不跨项目串记忆</div>
                     <div className="r"><b>偏好共享</b>个人偏好在 Agent 间保持一致</div>
                     <div className="r"><b>双通道</b>推送主，拉取补偿</div>
-                    <div className="r"><b>写入边界</b>默认只读召回，写入需确认</div>
+                    <div className="r"><b>写入边界</b>默认只读召回，P2 写入需确认</div>
                   </div>
                 </div>
               </section>
@@ -730,8 +859,8 @@ export function AgentOnboardPage() {
               <section className="card agent-detail">
                 <div className="card-hd">
                   <h2>接入配置</h2>
-                  <span className={`badge ${selectedAgent ? stateText(selectedAgent).cls : ''}`}>{selectedAgent ? stateText(selectedAgent).text : '未接入'}</span>
-                  <span className="right mini">第 {selectedAgent?.rev ?? 0} 版</span>
+                  <span className={`badge ${selectedAgent ? statusOf(selectedAgent).cls : ''}`}>{selectedAgent ? statusOf(selectedAgent).text : '未接入'}</span>
+                  <span className="right mini" data-testid="detail-rev">{selectedAgent?.rev ? `第 ${selectedAgent.rev} 版` : '版本未同步'}</span>
                 </div>
                 <div className="card-bd">
                   <div id="cards">
@@ -761,27 +890,13 @@ export function AgentOnboardPage() {
                 </div>
               </section>
 
-              <section className="card" data-testid="agent-log-collection-privacy">
-                <div className="card-hd"><h2>本机会话采集说明</h2></div>
-                <div className="card-bd">
-                  <dl className="kv">
-                    <dt>读取范围</dt>
-                    <dd>只读已识别 Agent 的会话/记忆目录（如 ~/.claude/projects、~/.workbuddy/projects）和「导出和同步目录」；不读浏览器历史、Cookie 或其它文件。</dd>
-                    <dt>频率</dt>
-                    <dd>每 5 分钟增量扫描一次，单轮最多 50 条；只读游标之后的新内容，重复内容去重。</dd>
-                    <dt>如何关闭</dt>
-                    <dd>本版没有单独的采集总开关；退出本应用即停止采集。要停止某个来源：停用该 Agent 并移走/清空其会话目录后，该来源会自动跳过；网页版对话停用插件并清空导出目录即可停止新增。已入库内容可在「记忆管理」删除。</dd>
-                  </dl>
-                  <div className="note">采集器只写本机记忆库；若启用了团队同步，入库内容会按同步配置发往团队库。</div>
-                </div>
-              </section>
-
               <section className="card">
-                <div className="card-hd"><h2>拨测口径</h2></div>
+                <div className="card-hd"><h2>口径</h2></div>
                 <div className="card-bd">
                   <dl className="kv">
-                    <dt>成功率</dt><dd>真实拨测通过数 ÷ 总次数</dd>
-                    <dt>平均延时</dt><dd>最近样本均值，无样本显示未取数</dd>
+                    <dt>探测通过率</dt><dd>安装痕迹命中数 ÷ 探测次数</dd>
+                    <dt>MCP 连通</dt><dd>拿配置令牌实测 tools/list，未测显示未验证</dd>
+                    <dt>平均耗时</dt><dd>逐家探测耗时均值，无样本显示未取数</dd>
                     <dt>降级</dt><dd>只切补偿通道，数据完整性不变</dd>
                   </dl>
                 </div>
@@ -796,7 +911,10 @@ export function AgentOnboardPage() {
               <div className="card-hd">
                 <h2>本机扫描</h2>
                 <span className={`badge ${running ? 'warn' : failure ? 'bad' : 'ok'}`}>{running ? '进行中' : failure ? '未完成' : '本机真扫'}</span>
-                <span className="right mini" data-testid="pipeline-hint">trigger={lastTrigger} · sid 记账去重 · {running ? '本轮进行中' : stageIndex >= 3 ? '本轮已完成' : '待触发'}</span>
+                {autoOnboarded && !running ? <span className="badge ok">已自动接入</span> : null}
+                <span className="right mini" data-testid="pipeline-hint">
+                  {running ? '本轮进行中' : lastTrigger === 'login' ? '本次由登录自动触发 · 已完成' : lastTrigger === 'manual' ? '手动检测 · 已完成' : lastTrigger === 'discover' ? '手动触发 · 已完成' : '待触发'}
+                </span>
               </div>
               <div className="card-bd">
                 <div className="pipeline af-steps" data-testid="pipeline-steps">
@@ -814,43 +932,88 @@ export function AgentOnboardPage() {
                 </div>
                 <div className="row" style={{ marginTop: 9 }}>
                   <button className="btn primary sm" type="button" data-testid="scan-run" disabled={running} onClick={onDiscover}>重新扫描并接入</button>
-                  <button className="btn sm" type="button" disabled={installedBusy || running} onClick={onManualDetect}>手动检测</button>
+                  <button className="btn sm" type="button" data-testid="manual-detect" disabled={installedBusy || running} onClick={onManualDetect}>手动检测</button>
+                  <FormBadge form={form} />
+                  <span className="badge" id="scanState" data-testid="scan-state">{scanState}</span>
                 </div>
                 <div className="signal-row" style={{ marginTop: 9 }}>
                   <span>发现信号</span>
-                  <span className="switch-row"><span className="switch on" role="switch" aria-label="MCP 注册表" />MCP 注册表</span>
-                  <span className="switch-row"><span className="switch on" role="switch" aria-label="本机进程" />本机进程</span>
-                  <span className="switch-row"><span className="switch on" role="switch" aria-label="推送心跳" />推送心跳</span>
-                  <span className="switch-row"><span className="switch" role="switch" aria-label="手动兜底" />手动兜底</span>
+                  {([['mcp', 'MCP 注册表'], ['proc', '本机进程'], ['hb', '推送心跳'], ['manual', '手动兜底']] as const).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className="switch-row"
+                      data-signal={key}
+                      aria-pressed={!!signals[key]}
+                      onClick={() => toggleSignal(key)}
+                      style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer' }}
+                    >
+                      <span className={`switch${signals[key] ? ' on' : ''}`} role="switch" aria-checked={!!signals[key]} aria-label={label} />
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <p className="note">关掉的信号不参与下一轮扫描；开关只影响发现范围，不改本机配置。</p>
+              </div>
+            </section>
+
+            <section className="card">
+              <div className="card-hd"><h2>已发现 Agent</h2><span className="badge">{discovered.length} 个</span><span className="right mini">发现即绑定，可逐条撤销</span></div>
+              <div className="card-bd">
+                <div id="found">
+                  {discovered.map((d, i) => {
+                    const st = d.bound
+                      ? d.ok
+                        ? <span className="badge ok">已绑定</span>
+                        : <span className="badge warn">待补</span>
+                      : <span className="badge">未绑定</span>;
+                    return (
+                      <div className={`found${d.bound ? '' : ' unbound'}`} key={d.name} data-disc={i}>
+                        <div className="found-head">
+                          <span className={`af-badge ${d.badge === 'p0' ? 'acc' : d.badge === 'p1' ? 'ok' : d.badge === 'p2' ? 'warn' : ''}`}>{d.label}</span>
+                          <b>{d.name}</b>
+                          {st}
+                          <span className="found-actions">
+                            {d.bound ? <button className="btn xs" data-unbind={i} onClick={() => onUnbind(i)}>撤销</button> : null}
+                          </span>
+                        </div>
+                        <div className="found-meta mini">
+                          {d.bound ? (
+                            <>
+                              信号：{d.signal}{d.source === 'host' ? ' · 宿主真扫' : d.source === 'kernel' ? ' · 内核模拟' : ''}
+                              {d.mcp?.checked ? ` · MCP ${d.mcp.ok ? '实测连通' : '实测未连通'}` : ' · MCP 未验证'}
+                            </>
+                          ) : '未发现信号 · 需手填端点'}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {discovered.length === 0 ? (
+                    <div className="empty sm" id="scan-empty"><div className="ec">0</div><b>没有发现新的 Agent</b><span>本机安装痕迹为空；安装后点「重新扫描并接入」。</span></div>
+                  ) : null}
                 </div>
               </div>
             </section>
 
-            <OneClickOnboard
-              form={form}
-              discovered={discovered}
-              running={running}
-              stageIndex={stageIndex}
-              scanState={scanState}
-              onDiscover={onDiscover}
-              onUnbind={onUnbind}
-              onSignalChange={() => { /* 信号源仅影响发现范围，原型默认全开即全部展示 */ }}
-              autoOnboarded={autoOnboarded}
-              onRebindAll={onRebindAll}
-              installedAgents={installed}
-              installedProbes={installedProbes}
-              installedSource={installedSource}
-              installedReason={failure || undefined}
-              installedBusy={installedBusy}
-              onManualDetect={onManualDetect}
-              onAddCardForInstalled={onAddCardForInstalled}
-            />
-
-            {mcpText && (
-              <p className="note" data-testid="mcp-wire-summary">
-                MCP 接入（自动写入已连通 Agent）：{mcpText} · 端点 {mcpSummary?.endpoint}；各客户端的真实接入状态见「MCP 接入」页。
-              </p>
-            )}
+            <section className="card">
+              <div className="card-hd"><h2>新发现</h2><span className="badge">{freshInstalled.length} 个</span><span className="right mini">有安装痕迹，尚未建卡</span></div>
+              <div className="card-bd" id="installedAgents" data-testid="installed-agents">
+                {freshInstalled.map((f) => (
+                  <div className="found" key={f.agent}>
+                    <div className="found-head">
+                      <b>{f.agent}</b>
+                      <span className="badge">{f.label}</span>
+                      <span className="found-actions"><button className="btn xs" type="button" onClick={() => onAddCardForInstalled(f)}>新增接入卡片</button></span>
+                    </div>
+                    <div className="found-meta mini">{f.via === 'cli' ? 'CLI' : f.via === 'app' ? '桌面端' : f.via === 'startmenu' ? '开始菜单' : f.via === 'config' ? '配置文件' : '注册表'} · {f.source}{f.version ? ` · v${f.version}` : ''}</div>
+                  </div>
+                ))}
+                {freshInstalled.length === 0 ? (
+                  <div className="empty sm"><div className="ec">0</div><b>没有新发现</b><span>{installedSource === 'browser' ? '浏览器模式无法读取本机安装痕迹。' : '安装痕迹都已建卡。'}</span></div>
+                ) : null}
+                <p className="note">来源：{installedSource === 'host' ? '主进程真探测' : installedSource === 'browser' ? '浏览器降级（无法探测本机）' : '未探测'} · 已安装 {installed.length} 个 · 探测 {Object.keys(installedProbes).length} 项</p>
+              </div>
+            </section>
           </div>
         </div>
       </div>

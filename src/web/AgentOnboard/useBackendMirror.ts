@@ -44,21 +44,47 @@ export function createService(url: string): AgentOnboardService<AgentOnboardClie
     : new AgentOnboardService(null, { auditStore: localAuditStore() });
 }
 
-/** UiAgentCard（原型形状）→ 服务层入参（只取可映射字段） */
+/** UiAgentCard（原型形状）→ 服务层入参；开关与隔离仅保存接入档案，执行端尚未消费。 */
 export function toServiceInput(a: UiAgentCard): AgentCardInput {
   return {
     agent_name: a.name,
     priority: a.badge.toUpperCase() as AgentCardInput['priority'],
     circuit: a.circuit === 'HALF_OPEN' ? 'HALF_OPEN' : a.circuit === 'OPEN' ? 'OPEN' : 'CLOSED',
     tenantManual: false, // R1：租户仅全局注入
+    ...(a.rev !== undefined ? { expectedRev: a.rev } : {}),
     mcpTools: {
       // 与 service.ts 的下发真源保持一致：内核 DEFAULT_PROJECT_ID='P1'（区分大小写）
-      recall_memory: { project_id: 'P1', scene: a.tools.recall.scene, mode: a.tools.recall.mode || null, top_k: a.tools.recall.topk },
-      write_memory: { project_id: 'P1' },
-      get_preferences: { user_id: 'u1' },
+      recall_memory: {
+        project_id: 'P1', enabled: a.tools.recall.on,
+        scene: a.tools.recall.scene, mode: a.tools.recall.mode || null, top_k: a.tools.recall.topk,
+      },
+      write_memory: { project_id: 'P1', enabled: toolEnabled(a.tools.write) },
+      get_preferences: { user_id: 'u1', enabled: toolEnabled(a.tools.pref) },
+    },
+    isolation: {
+      project_share: a.iso?.projShare ?? false,
+      preference_cross_project: a.iso?.prefCross ?? false,
     },
     channels: { webhook: a.chan.webhook, apiPull: a.chan.api },
   };
+}
+
+function toolEnabled(t: UiAgentCard['tools']['write'] | UiAgentCard['tools']['pref']): boolean {
+  return !!t && typeof t === 'object' && t.on === true;
+}
+
+export interface SaveOutcome {
+  ok: boolean;
+  rev?: number;
+  reason?: string;
+  card?: AgentCard;
+}
+
+export function configureFailureReason(r: { reason?: string; violations?: Array<{ ok?: boolean; rule?: string; msg?: string }> } | null | undefined): string {
+  if (r?.reason === 'version_conflict') return '配置版本已被其他操作更新，请刷新后重试';
+  const violations = r?.violations?.filter((v) => v.ok === false && v.msg).map((v) => v.msg).filter(Boolean);
+  if (violations?.length) return violations.join('；');
+  return r?.reason || '接入服务未确认保存';
 }
 
 /**
@@ -95,8 +121,14 @@ export function statsForAgent(
  *  · 审计样本都缺 durationMs、或只剩旧样本时，用 /agents lastTest 的真实耗时/结论补 1 个样本；
  *  · 指标键按归一化名合并，输出用卡片展示名（无卡片时用审计里的首个写法）。
  */
+function isSameLocalDay(ts: number, now: number): boolean {
+  const a = new Date(ts);
+  const b = new Date(now);
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
 export function computeAgentStats(
-  entries: AuditEntry[], cards: AgentCard[] = [],
+  entries: AuditEntry[], cards: AgentCard[] = [], now: number = Date.now(),
 ): Record<string, AgentRealStats> {
   /** 归一化名 → 展示名（卡片名优先，保证 UI 用卡片上的名字查得到） */
   const display = new Map<string, string>();
@@ -106,7 +138,7 @@ export function computeAgentStats(
     if (!display.has(key)) display.set(key, fallbackName);
     let cur = byKey.get(key);
     if (!cur) {
-      cur = { tests: 0, passed: 0 };
+      cur = { tests: 0, passed: 0, todayTests: 0, todayPassed: 0 };
       byKey.set(key, cur);
     }
     return cur;
@@ -130,7 +162,12 @@ export function computeAgentStats(
       const hasOutcome = status !== '' || result !== '';
       if (hasOutcome) {
         cur.tests += 1;
-        if (status.includes('CONNECTED') || result === 'pass') cur.passed += 1;
+        const pass = status.includes('CONNECTED') || result === 'pass';
+        if (pass) cur.passed += 1;
+        if (ts !== undefined && isSameLocalDay(ts, now)) {
+          cur.todayTests = (cur.todayTests ?? 0) + 1;
+          if (pass) cur.todayPassed = (cur.todayPassed ?? 0) + 1;
+        }
         const ms = Number((e as { durationMs?: unknown }).durationMs);
         if (Number.isFinite(ms) && ms >= 0) {
           const agg = rttSum.get(key) ?? { sum: 0, n: 0 };
@@ -141,7 +178,10 @@ export function computeAgentStats(
           cur.lastRtt = Math.round(ms);
         }
       }
-      if (ts !== undefined && (cur.lastTestAt === undefined || ts > cur.lastTestAt)) cur.lastTestAt = ts;
+      if (ts !== undefined && (cur.lastTestAt === undefined || ts > cur.lastTestAt)) {
+        cur.lastTestAt = ts;
+        cur.lastTestOk = status.includes('CONNECTED') || result === 'pass';
+      }
     } else if (e.action === 'rotate') {
       if (ts !== undefined && (cur.lastRotateAt === undefined || ts > cur.lastRotateAt)) cur.lastRotateAt = ts;
     }
@@ -157,7 +197,7 @@ export function computeAgentStats(
     const disp = display.get(key)!;
     let cur = byKey.get(key);
     if (!cur) {
-      cur = { tests: 0, passed: 0 };
+      cur = { tests: 0, passed: 0, todayTests: 0, todayPassed: 0 };
       byKey.set(key, cur);
       out[disp] = cur;
     }
@@ -166,11 +206,21 @@ export function computeAgentStats(
     const ltMs = lt && typeof lt.durationMs === 'number' && Number.isFinite(lt.durationMs) && lt.durationMs >= 0
       ? Math.round(lt.durationMs) : undefined;
     // 最近拨测时间取审计与卡片中更晚的真实时间（有审计样本时不重复计次数）
-    if (ltAt !== undefined && (cur.lastTestAt === undefined || ltAt > cur.lastTestAt)) cur.lastTestAt = ltAt;
+    if (lt && ltAt !== undefined) {
+      const lastOk = lt.ok;
+      if (cur.lastTestAt === undefined || ltAt > cur.lastTestAt) {
+        cur.lastTestAt = ltAt;
+        cur.lastTestOk = lastOk;
+      }
+    }
     // 旧样本无结论（或完全无样本）→ 用卡片最近一次真实拨测补 1 个样本，成功率不再永久「—」
     if (cur.tests === 0 && lt && ltAt !== undefined) {
       cur.tests = 1;
       cur.passed = lt.ok ? 1 : 0;
+      if (isSameLocalDay(ltAt, now)) {
+        cur.todayTests = 1;
+        cur.todayPassed = lt.ok ? 1 : 0;
+      }
     }
     // 审计样本都没带耗时 → 用卡片 lastTest 的真实耗时补延时（不增加次数，不覆盖已有均值）
     if (cur.avgRtt === undefined && cur.lastRtt === undefined && ltMs !== undefined) {
@@ -202,7 +252,8 @@ export interface BackendMirror {
   test: (name: string) => Promise<TestOutcome>;
   /** 真实轮换：后端不可达/卡片不存在 → ok:false + reason（UI 不得先报成功） */
   rotate: (name: string) => Promise<{ ok: boolean; reason?: string; card?: AgentCard; rev?: number }>;
-  save: (a: UiAgentCard) => void;
+  /** 等待服务端真实配置回执；失败/冲突不得由 UI 预先宣称“已保存” */
+  save: (a: UiAgentCard) => Promise<SaveOutcome>;
   discover: (names: Array<{ name: string; priority: string; signal: string }>, form: Form) => void;
   unbind: (name: string) => void;
   /** 重新拉取 /agents + /audit（登录自动接入完成后刷新卡片指标） */
@@ -215,8 +266,14 @@ export interface BackendCardEcho {
   circuit?: string;
   priority?: string;
   status?: string;
-  /** 最近一次真实拨测（失败原因如实回填，UI 不回退成「已连通」） */
-  lastTest?: { ok: boolean; reason: string; at?: number; durationMs?: number };
+  /** A29 账本版本（后端真实 rev，不是本地默认 0） */
+  rev?: number;
+  /** 密钥尾 4 位；无则不显示「已配置」 */
+  keyTail?: string;
+  keyRotatedAt?: number;
+  keyRevoked?: boolean;
+  /** 最近一次真实探测（失败原因如实回填，UI 不回退成「已连通」） */
+  lastTest?: { ok: boolean; reason: string; at?: number; durationMs?: number; probe?: 'install' | 'mcp' };
 }
 
 /**
@@ -250,6 +307,10 @@ export function useBackendMirror(
             circuit: c.circuit,
             priority: c.priority,
             status: c.status,
+            rev: c.rev,
+            keyTail: c.keyTail,
+            keyRotatedAt: c.keyRotatedAt,
+            keyRevoked: c.keyRevoked,
             lastTest: c.lastTest,
           })));
         }
@@ -312,7 +373,26 @@ export function useBackendMirror(
         return Promise.resolve({ ok: false, reason: '接入后端不可达，密钥未轮换' });
       }
     },
-    save: (a) => bg((s) => s.configure(toServiceInput(a))),
+    save: (a) => {
+      try {
+        return Promise.resolve(svcRef.current!.configure(toServiceInput(a)))
+          .then((r) => {
+            const res = r as { ok?: boolean; reason?: string; rev?: number; card?: AgentCard; violations?: Array<{ ok?: boolean; msg?: string }> };
+            return res?.ok === true
+              ? { ok: true, rev: res.card?.rev ?? res.rev, card: res.card }
+              : { ok: false, rev: res.rev, reason: configureFailureReason(res) };
+          })
+          .catch((e: unknown) => ({
+            ok: false,
+            reason: `接入服务不可达，配置未保存：${e instanceof Error ? e.message : String(e)}`,
+          }));
+      } catch (e) {
+        return Promise.resolve({
+          ok: false,
+          reason: `接入服务调用失败，配置未保存：${e instanceof Error ? e.message : String(e)}`,
+        });
+      }
+    },
     discover: (agents, f) => bg((s) => s.oneClickOnboard(agents as never, f)),
     unbind: (name) => bg((s) => s.revokeBind(name)),
     refresh: load,

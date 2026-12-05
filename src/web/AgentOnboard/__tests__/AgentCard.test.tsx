@@ -30,12 +30,12 @@ function setup(over: Partial<UiAgentCard> = {}, props: Over = {}) {
   return { agent, onToolChange, ...utils };
 }
 
-test('渲染徽标/指标kv（批次48 af 契约：af-ph 徽标 + af-kv 四行）', () => {
-  setup();
-  expect(screen.getByText('deepseek harness')).toBeInTheDocument();
-  expect(screen.getByText('CONNECTED')).toBeInTheDocument();
-  expect(screen.getByText(/^99(\.\d)?%/)).toBeInTheDocument();
-  expect(document.querySelector('[data-testid="agent-kv-deepseek harness"]')).toBeTruthy();
+test('渲染徽标/指标（设计稿：状态徽标 + 四块真实指标）', () => {
+  setup({}, { stats: { tests: 100, passed: 99, avgRtt: 1240, lastTestAt: Date.now(), lastTestOk: true } });
+  expect(screen.getAllByText('deepseek harness').length).toBeGreaterThan(0);
+  expect(screen.getByText('已安装 · 连通未验证')).toBeInTheDocument();
+  expect(document.querySelector('[data-testid="detail-success-deepseek harness"]')?.textContent).toContain('99%');
+  expect(document.querySelector('[data-testid="detail-success-deepseek harness"]')?.textContent).toContain('99/100');
   expect(screen.getByText(/ent_001 \/ team_001/)).toBeInTheDocument();
 });
 
@@ -52,26 +52,27 @@ test('tenantOverride 缺省：回退种子 tenant', () => {
 
 test('密钥恒脱敏不回显明文（R5）', () => {
   setup();
-  // 批次48：脱敏值同时出现在 af-kv 密钥行与 KeyMgmt 徽标，两处都必须是脱敏尾
-  expect(screen.getAllByText(/\[API_KEY:harness\]/).length).toBeGreaterThanOrEqual(1);
+  // 夹具里是旧占位串（无真实尾号）→ 如实显示「未配置」，不回显占位串/明文
+  expect(screen.getAllByText('未配置').length).toBeGreaterThanOrEqual(1);
   expect(document.body.textContent).not.toContain('sk-');
+  expect(document.body.textContent).not.toContain('[API_KEY:');
 });
 
 test('熔断 OPEN：徽标熔断中 + 降级告警 + 禁测试（R6/5.4）', () => {
   setup({ circuit: 'OPEN', state: 'degraded' });
   expect(screen.getByText('熔断中')).toBeInTheDocument();
   expect(document.querySelector('.af-alert.warn')).toBeTruthy();
-  expect(screen.getByRole('button', { name: '测试' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '测试接入' })).toBeDisabled();
 });
 
-test('连通率<95% / 延迟>5s 告警态', () => {
-  setup({ conn: 90, latency: 6 });
-  expect(document.querySelectorAll('.af-kv dd.warn').length).toBeGreaterThanOrEqual(1);
+test('探测通过率<95% / 平均耗时>5s 告警态', () => {
+  setup({}, { stats: { tests: 10, passed: 9, avgRtt: 6000 } });
+  expect(document.querySelectorAll('.detail-metrics b.warn').length).toBeGreaterThanOrEqual(2);
 });
 
 test('超 90 天未轮换显示告警（真实 lastRotateAt 口径）', () => {
   setup({}, { stats: { tests: 0, passed: 0, lastRotateAt: Date.now() - 92 * 86_400_000 } });
-  expect(document.querySelector('.af-badge.warn')).toBeTruthy();
+  expect(document.querySelector('.badge.warn')).toBeTruthy();
 });
 
 test('工具/隔离/通道开关均带原型 data-* 属性', () => {
@@ -87,7 +88,7 @@ test('工具/隔离/通道开关均带原型 data-* 属性', () => {
 test('R4 违规：显示 errbox 且禁保存', () => {
   setup({}, { error: 'R4：双通道（Webhook + API 拉取）至少开一，记忆库需可采集（5.1）', saveDisabled: true });
   expect(screen.getByText(/R4：双通道/)).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: '保存配置' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
 });
 
 test('点击开关回调正确工具名（R3 入口）', async () => {
@@ -124,5 +125,5 @@ test('Codex 原样渲染：pref=false 未勾选且不抛错', () => {
   );
   const pref = document.querySelector('input[data-tool="pref"]') as HTMLInputElement;
   expect(pref.checked).toBe(false);
-  expect(screen.getByText('⚠ 降级')).toBeInTheDocument();
+  expect(screen.getByText('已降级')).toBeInTheDocument();
 });

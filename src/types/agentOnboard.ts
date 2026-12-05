@@ -35,16 +35,27 @@ export type Form = 'desktop' | 'web' | 'mobile' | 'mac' | 'linux' | 'cli';
 /* ============ 服务层卡片（specs/tasks/AGENT-ONBOARD.md T1 类型） ============ */
 export interface RecallMemoryTool {
   project_id: string;
+  /** 接入档案中的工具开关；MCP 执行端尚未按该字段禁用工具，UI 必须标注“仅存档” */
+  enabled?: boolean;
   scene?: string | null;
   mode?: string | null;
   top_k?: number;
 }
 export interface WriteMemoryTool {
   project_id: string;
+  /** 同上：仅保存接入档案，不等于执行端已禁用 */
+  enabled?: boolean;
   category?: string;
 }
 export interface UserPreferencesTool {
   user_id: string;
+  /** 同上：仅保存接入档案，不等于执行端已禁用 */
+  enabled?: boolean;
+}
+/** 项目/偏好隔离策略档案；执行端尚未按 Agent 强制，不得宣称已隔离 */
+export interface AgentIsolation {
+  project_share: boolean;
+  preference_cross_project: boolean;
 }
 export interface McpTools {
   recall_memory?: RecallMemoryTool;
@@ -79,6 +90,8 @@ export interface AgentCard {
   team_id?: string;
   accessMode?: string;
   mcpTools?: McpTools;
+  /** 隔离策略档案；执行端尚未按 Agent 强制，UI 必须标注“仅存档” */
+  isolation?: AgentIsolation;
   channels?: Channels;
   /** R5：明文密钥字段仅允许为 null；轮换生成的明文只在当次响应顶层一次性返回，绝不入库/回显 */
   apiKeyPlaintext?: string | null;
@@ -91,8 +104,9 @@ export interface AgentCard {
   keyRevoked?: boolean;
   requestId?: string | null;
   tested?: boolean;
-  /** 最近一次真实拨测结果：失败原因如实落盘，UI 不得回退成「已连通」 */
-  lastTest?: { ok: boolean; reason: string; at: number; durationMs?: number };
+  /** 最近一次真实探测结果：失败原因如实落盘，UI 不得回退成「已连通」。
+   *  probe=install 仅代表本机安装痕迹命中，不代表 MCP 已连通。 */
+  lastTest?: { ok: boolean; reason: string; at: number; durationMs?: number; probe?: 'install' | 'mcp' };
   oneClick?: OneClickFlags;
   discover?: DiscoverFlags;
   form?: Form;
@@ -149,6 +163,10 @@ export interface UiKey {
   mask: string;
   last: string;
   grace: number;
+  /** 密钥尾 4 位（后端回执；无则未配置，不能拿占位串冒充已配置） */
+  tail?: string;
+  /** 最近一次轮换时间（后端回执；UI 相对时间显示） */
+  rotatedAt?: number;
   /** 轮换后置true：脱敏值后缀「（新）」（对齐原型 act('rotate') 行为） */
   rotated?: boolean;
 }
@@ -162,11 +180,17 @@ export interface AgentRealStats {
   /** 通过（status=CONNECTED / result=pass）次数 */
   passed: number;
   lastTestAt?: number;
+  /** 最近一次探测结论（与 lastTestAt 同一条样本） */
+  lastTestOk?: boolean;
   lastRotateAt?: number;
   /** 最近一次连通尝试的真实耗时（ms） */
   lastRtt?: number;
   /** 历史连通尝试的平均真实耗时（ms；无样本 → 缺省） */
   avgRtt?: number;
+  /** 今日（本机时区）探测次数（test + auto_bind），与历史累计分开 */
+  todayTests?: number;
+  /** 今日通过次数 */
+  todayPassed?: number;
 }
 
 export interface UiAgentCard {
@@ -189,6 +213,10 @@ export interface UiAgentCard {
   chan: UiChan;
   key: UiKey;
   state: UiState;
+  /** 本机安装痕迹命中（不等于 MCP 连通；由宿主扫描/安装探测回填） */
+  installHit?: boolean;
+  /** MCP 真实连通（拿配置令牌实测 tools/list；unknown=未验证） */
+  mcp?: { checked: boolean; ok: boolean; reason?: string; tools?: number };
   /** A29：账本版本（并发校验用；缺省=本地缓存未同步过账本） */
   rev?: number;
 }
@@ -213,6 +241,10 @@ export interface DiscoveredAgent {
   ok: boolean;
   /** 数据来源：host=宿主真扫 / kernel=内核模拟降级 */
   source?: 'host' | 'kernel';
+  /** 本机安装痕迹命中（不等于 MCP 连通） */
+  installHit?: boolean;
+  /** MCP 真实连通（配置令牌实测 tools/list；缺省=未验证） */
+  mcp?: { checked: boolean; ok: boolean; reason?: string; tools?: number };
 }
 
 /** 效果证据（对齐原型 GAINS） */
@@ -238,9 +270,9 @@ export const AgentCardShape = Object.freeze({
 
 export const McpToolConfigShape = Object.freeze({
   tools: ['recall_memory', 'write_memory', 'get_preferences'] as const,
-  recall_memory: { required: ['project_id'], optional: ['scene', 'mode', 'top_k'] },
-  write_memory: { required: ['project_id'], optional: ['category'] },
-  get_preferences: { required: ['user_id'] },
+  recall_memory: { required: ['project_id'], optional: ['enabled', 'scene', 'mode', 'top_k'] },
+  write_memory: { required: ['project_id'], optional: ['enabled', 'category'] },
+  get_preferences: { required: ['user_id'], optional: ['enabled'] },
 });
 
 export const ChannelConfigShape = Object.freeze({

@@ -175,9 +175,10 @@ test('非桌面端：被置灰的信号源 checkbox 禁用（19.10）', () => {
 test('McpToolConfig：三个工具 + 原型文案', async () => {
   const got: string[] = [];
   render(<McpToolConfig tools={SEED_AGENTS[0].tools} onChange={(t) => got.push(t)} />);
-  expect(screen.getByText(/recall_memory top_k=5 scene=task_start/)).toBeInTheDocument();
-  expect(screen.getByText('write_memory')).toBeInTheDocument();
-  expect(screen.getByText('get_preferences')).toBeInTheDocument();
+  expect(screen.getByText('召回记忆')).toBeInTheDocument();
+  expect(screen.getByText('top_k 5 · task_start')).toBeInTheDocument();
+  expect(screen.getByText('写入记忆')).toBeInTheDocument();
+  expect(screen.getByText('读取偏好')).toBeInTheDocument();
   await userEvent.click(document.querySelector('input[data-tool="write"]') as HTMLInputElement);
   expect(got).toEqual(['write']);
 });
@@ -186,10 +187,11 @@ test('McpToolConfig：三个工具 + 原型文案', async () => {
 test('ChannelConfig：双通道 + 对账 + SHA-256 幂等（不可关）', async () => {
   const got: string[] = [];
   render(<ChannelConfig chan={SEED_AGENTS[0].chan} onChange={(c) => got.push(c)} />);
-  expect(screen.getByText('主 Webhook')).toBeInTheDocument();
-  expect(screen.getByText('补偿 API 拉取')).toBeInTheDocument();
-  expect(screen.getByText('对账 5min')).toBeInTheDocument();
-  expect(screen.getByText('SHA-256 幂等（不可关）')).toBeInTheDocument();
+  expect(screen.getByText('采集通道')).toBeInTheDocument();
+  expect(screen.getByText('推送')).toBeInTheDocument();
+  expect(screen.getByText('拉取')).toBeInTheDocument();
+  expect(screen.getByText('幂等与对账')).toBeInTheDocument();
+  expect(screen.getByText('SHA-256')).toBeInTheDocument();
   await userEvent.click(document.querySelector('input[data-chan="api"]') as HTMLInputElement);
   expect(got).toEqual(['api']);
 });
@@ -199,11 +201,11 @@ test('KeyMgmt：脱敏 + 宽限 + 超 90 天告警 + 轮换后缀（新）', () 
   // seed 轮换时间已真实化为「未记录」（真实值由容器层从后端审计回填）
   const { rerender } = render(<KeyMgmt apiKey={SEED_AGENTS[0].key} />);
   expect(screen.getByText('[API_KEY:harness]')).toBeInTheDocument();
-  expect(screen.getByText('轮换宽限 24h · 上次 未记录')).toBeInTheDocument();
-  expect(document.querySelector('.pill.gold')).toBeNull();
-  // 真实 staleDays > 90 → gold 告警（由容器层从最近 rotate ts 计算）
+  expect(screen.getByText('宽限 24h · 上次 未记录')).toBeInTheDocument();
+  expect(document.querySelector('.badge.warn')).toBeNull();
+  // 真实 staleDays > 90 → 告警（由容器层从最近 rotate ts 计算）
   rerender(<KeyMgmt apiKey={SEED_AGENTS[2].key} staleDays={92} />);
-  expect(screen.getByText('⚠ 超 90 天未轮换')).toBeInTheDocument();
+  expect(screen.getByText('超 90 天未轮换')).toBeInTheDocument();
   // 轮换后：脱敏值加「（新）」（对齐原型 act('rotate')）
   rerender(<KeyMgmt apiKey={{ ...SEED_AGENTS[0].key, last: '刚轮换', rotated: true }} />);
   expect(screen.getByText('[API_KEY:harness]（新）')).toBeInTheDocument();

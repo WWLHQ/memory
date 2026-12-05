@@ -156,8 +156,8 @@ describe('computeAgentStats（接入后端审计 → 每家真实统计）', () 
       { ts: now - 500, action: 'configure', agent: 'B' },
       { ts: now - 100, action: 'test', agent: '' }, // 无 agent → 忽略
     ]);
-    expect(stats['A']).toEqual({ tests: 2, passed: 1, lastTestAt: now - 2000, lastRotateAt: now - 1000 });
-    expect(stats['B']).toEqual({ tests: 0, passed: 0 });
+    expect(stats['A']).toMatchObject({ tests: 2, passed: 1, lastTestAt: now - 2000, lastRotateAt: now - 1000 });
+    expect(stats['B']).toMatchObject({ tests: 0, passed: 0 });
     expect(stats['']).toBeUndefined();
   });
 
@@ -172,8 +172,8 @@ describe('computeAgentStats（接入后端审计 → 每家真实统计）', () 
       { ts: now - 2000, action: 'auto_bind', agent: 'B', status: 'DEGRADED', result: 'fail', durationMs: 300 },
       { ts: now - 1000, action: 'test', agent: 'A', status: 'CONNECTED', result: 'pass', durationMs: 300 },
     ]);
-    expect(stats['A']).toEqual({ tests: 2, passed: 2, lastTestAt: now - 1000, avgRtt: 200, lastRtt: 300 });
-    expect(stats['B']).toEqual({ tests: 1, passed: 0, lastTestAt: now - 2000, avgRtt: 300, lastRtt: 300 });
+    expect(stats['A']).toMatchObject({ tests: 2, passed: 2, lastTestAt: now - 1000, avgRtt: 200, lastRtt: 300 });
+    expect(stats['B']).toMatchObject({ tests: 1, passed: 0, lastTestAt: now - 2000, avgRtt: 300, lastRtt: 300 });
   });
 
   test('旧审计无 durationMs → 成功率照常，延时保持「—」（不伪造耗时）', () => {
@@ -181,7 +181,7 @@ describe('computeAgentStats（接入后端审计 → 每家真实统计）', () 
     const stats = computeAgentStats([
       { ts: now - 1000, action: 'test', agent: 'A', status: 'CONNECTED', result: 'pass' },
     ]);
-    expect(stats['A']).toEqual({ tests: 1, passed: 1, lastTestAt: now - 1000 });
+    expect(stats['A']).toMatchObject({ tests: 1, passed: 1, lastTestAt: now - 1000 });
     expect(stats['A'].avgRtt).toBeUndefined();
   });
 
@@ -196,10 +196,10 @@ describe('computeAgentStats（接入后端审计 → 每家真实统计）', () 
       // 无拨测样本：仍建条目（0 样本），UI 可解释为「暂无连通样本」而不是一直加载
       { agent_name: 'Codex', priority: 'P2', status: 'CONFIGURED', circuit: 'CLOSED' },
     ]);
-    expect(stats['Claude Code']).toEqual({
+    expect(stats['Claude Code']).toMatchObject({
       tests: 1, passed: 1, lastTestAt: now - 500, avgRtt: 1201, lastRtt: 1201, lastRotateAt: now - 9000,
     });
-    expect(stats['Codex']).toEqual({ tests: 0, passed: 0 });
+    expect(stats['Codex']).toMatchObject({ tests: 0, passed: 0 });
   });
 
   test('审计有记录时不重复计卡片 lastTest（审计为准）；最近时间取更晚真实拨测', () => {
@@ -216,7 +216,7 @@ describe('computeAgentStats（接入后端审计 → 每家真实统计）', () 
     const legacyOnly = computeAgentStats([
       { ts: now - 2000, action: 'auto_bind', agent: 'deepseek harness' },
     ]);
-    expect(legacyOnly['deepseek harness']).toEqual({ tests: 0, passed: 0, lastTestAt: now - 2000 });
+    expect(legacyOnly['deepseek harness']).toMatchObject({ tests: 0, passed: 0, lastTestAt: now - 2000 });
 
     const topped = computeAgentStats(
       [{ ts: now - 2000, action: 'auto_bind', agent: 'deepseek harness' }],
@@ -225,7 +225,7 @@ describe('computeAgentStats（接入后端审计 → 每家真实统计）', () 
         lastTest: { ok: true, reason: '命中安装证据', at: now - 500, durationMs: 1180 },
       }],
     );
-    expect(topped['deepseek harness']).toEqual({
+    expect(topped['deepseek harness']).toMatchObject({
       tests: 1, passed: 1, lastTestAt: now - 500, avgRtt: 1180, lastRtt: 1180,
     });
   });
@@ -240,7 +240,7 @@ describe('computeAgentStats（接入后端审计 → 每家真实统计）', () 
       [{ agent_name: 'DeepSeek Harness', priority: 'P0', status: 'CONNECTED', circuit: 'CLOSED' }],
     );
     expect(Object.keys(stats)).toEqual(['DeepSeek Harness']);
-    expect(stats['DeepSeek Harness']).toEqual({
+    expect(stats['DeepSeek Harness']).toMatchObject({
       tests: 2, passed: 2, lastTestAt: now - 1000, avgRtt: 300, lastRtt: 400,
     });
     expect(normalizeAgentKey(' DeepSeek   Harness ')).toBe('deepseek harness');
@@ -254,7 +254,7 @@ describe('computeAgentStats（接入后端审计 → 每家真实统计）', () 
       [{ ts: now - 1000, action: 'test', agent: 'A', status: 'CONNECTED', result: 'pass' }],
       [{ agent_name: 'A', priority: 'P0', status: 'CONNECTED', circuit: 'CLOSED', lastTest: { ok: true, reason: '', at: now - 200, durationMs: 900 } }],
     );
-    expect(stats['A']).toEqual({
+    expect(stats['A']).toMatchObject({
       tests: 1, passed: 1, lastTestAt: now - 200, avgRtt: 900, lastRtt: 900,
     });
   });

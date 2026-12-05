@@ -1,6 +1,5 @@
-﻿// 单家宿主 Agent 接入卡片（批次48 起 1:1 对齐设计真源 stratum-a-full.html pg-agent 的 af-panel 卡）：
-// af-ph(h3 卡名 + af-badge 状态) + af-pb(af-kv 四行真实指标 + af-row 操作钮) + af-det「接入配置」。
-// 真实口径不变：成功率/平均延时只统计真实拨测样本（审计），无样本如实显「—」，绝不伪造演示数字。
+// 单家宿主 Agent 接入卡片（设计稿右栏 1:1：身份 + 四块指标 + 分区配置 + 操作钮）。
+// 真实口径：安装痕迹命中（install）与 MCP 实测连通（tools/list）分开显示，绝不把「已安装」写成「已连通」。
 import type { UiAgentCard, AgentRealStats } from '../../types/agentOnboard.ts';
 import type { Form } from '../../types/agentOnboard.ts';
 import { McpToolConfig, toolRef } from './McpToolConfig.tsx';
@@ -18,11 +17,19 @@ function formatAgo(ts: number): string {
   return `${Math.floor(s / 86400)} 天前`;
 }
 
-/** 时钟（真实 lastTestAt 展示用，本机时区 HH:mm） */
+/** 本机时区 HH:mm（秒不展示，避免同一次扫描的同一秒被误读成逐家独立时间） */
 function fmtClock(ts: number): string {
   const d = new Date(ts);
   const p = (n: number) => String(n).padStart(2, '0');
   return `${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function fmtMs(ms: number): string {
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`;
+}
+
+function initials(name: string): string {
+  return name.replace(/[^A-Za-z\u4e00-\u9fa5]/g, '').slice(0, 2).toUpperCase() || 'AG';
 }
 
 export interface AgentCardProps {
@@ -33,21 +40,20 @@ export interface AgentCardProps {
   testDisabled: boolean;
   /** R4 违规 → 禁保存 */
   saveDisabled: boolean;
-  /** 点击"测试接入"后显示注入预览 */
+  /** 点击「测试接入」后显示注入预览 */
   injectVisible: boolean;
   onToolChange: (tool: 'recall' | 'write' | 'pref', checked: boolean) => void;
   onIsoChange: (key: 'projShare' | 'prefCross', checked: boolean) => void;
   onChanChange: (ch: 'webhook' | 'api', checked: boolean) => void;
   onAct: (act: 'test' | 'rotate' | 'save') => void;
-  onRidClick: (agentName: string) => void;
-  /** 吊销（撤销自动绑定，写审计 unbound）；仅当该卡在发现名单里有对应行时由容器传入 —— 找不到就不渲染该钮（诚实化） */
+  onRidClick: (agentName: string, rid?: string) => void;
+  /** 吊销（撤销自动绑定，写审计 unbound）；仅当该卡在发现名单里有对应行时由容器传入 */
   onRevoke?: () => void;
-  /** 真实统计（接入后端审计 + 本地测速）；传入即启用真实口径，无数据显「—」。
-   *  缺省（组件单测直渲）→ 用卡片自带字段；未采样字段（0）一律显「—」。 */
+  /** 真实统计（接入后端审计 + 本机探测）；传入即启用真实口径，无数据显「未取数」。 */
   stats?: AgentRealStats;
   /** 本次测试的真实回执（真实 rid + 账本注入预览）；缺省 → 如实显示「尚未测试」。 */
   testEvidence?: TestEvidence;
-  /** 真实拨测失败原因（服务层 lastTest）；降级告警如实展示，不冒充熔断文案。 */
+  /** 真实探测失败原因（服务层 lastTest）；降级告警如实展示，不冒充熔断文案。 */
   failureReason?: string;
   /** 真实租户覆盖（来自 TenantContext）；传入则覆盖卡片 tenant 字段。 */
   tenantOverride?: string;
@@ -55,48 +61,42 @@ export interface AgentCardProps {
   hidden?: boolean;
 }
 
-/** 状态徽标（设计稿口径）：熔断 OPEN → bad「熔断中」；半开 → warn；连通 → ok「CONNECTED」；降级 → warn；未配置 → 默认 */
-function badgeOf(a: UiAgentCard): { text: string; cls: string } {
+/** 状态徽标：安装命中与 MCP 连通分开；未验证就明说未验证。 */
+export function statusOf(a: UiAgentCard): { text: string; cls: string } {
   if (a.circuit === 'OPEN') return { text: '熔断中', cls: 'bad' };
   if (a.circuit === 'HALF_OPEN') return { text: '半开探测中', cls: 'warn' };
-  if (a.state === 'connected') return { text: 'CONNECTED', cls: 'ok' };
-  if (a.state === 'degraded') return { text: '⚠ 降级', cls: 'warn' };
+  if (a.state === 'degraded') return { text: '已降级', cls: 'warn' };
+  if (a.mcp?.checked) return a.mcp.ok
+    ? { text: 'MCP 已连通', cls: 'ok' }
+    : { text: 'MCP 未连通', cls: 'warn' };
+  if (a.installHit || a.state === 'connected') return { text: '已安装 · 连通未验证', cls: '' };
   return { text: '未配置', cls: '' };
 }
 
 export function AgentCard(props: AgentCardProps) {
   const { agent: a, error, testDisabled, saveDisabled, injectVisible, stats: st, tenantOverride } = props;
-  const hasStats = !!st;
-  // 连通成功率（真实）：tests>0 → 通过率 + 样本数；无统计或未采样 → 「— 无有效样本」
+  const badge = statusOf(a);
   const tests = st?.tests ?? 0;
   const passed = st?.passed ?? 0;
-  const connVal = hasStats && tests > 0 ? Math.round((passed / tests) * 100) : (!hasStats && a.conn > 0 ? a.conn : null);
-  const connDisp = connVal === null
-    ? '未取数 · 无有效样本'
-    : (hasStats && tests > 0 ? `${connVal}%（${passed}/${tests}）` : `${connVal}%`);
-  const deg = a.state === 'degraded';
-  const circuitOpen = a.circuit === 'OPEN';
-  // 平均延时（真实）：历史 test/auto_bind 探测耗时均值；无样本 → 最近一次；再无 → 「—」
-  const rtt = hasStats ? (st!.avgRtt ?? st!.lastRtt) : undefined;
-  const latencyDisp = hasStats
-    ? (rtt != null ? (rtt >= 1000 ? `${(rtt / 1000).toFixed(1)}s` : `${Math.round(rtt)}ms`) : '未取数 · 无拨测样本')
-    : (a.latency > 0 ? `${a.latency}s` : '未取数 · 无拨测样本');
-  const badge = badgeOf(a);
-  // 密钥（真实）：后端审计最近 rotate ts；无记录 → 卡片字段（未记录）
-  const keyLast = hasStats
-    ? (st?.lastRotateAt != null ? formatAgo(st.lastRotateAt) : (a.key.rotated ? '刚轮换' : '未记录'))
-    : a.key.last;
+  const successPct = tests > 0 ? (passed / tests) * 100 : null;
+  const success = successPct != null ? `${Math.round(successPct)}%` : '未取数';
+  const rtt = st?.avgRtt ?? st?.lastRtt;
+  const latency = rtt != null ? fmtMs(rtt) : '未取数';
+  const lastAt = st?.lastTestAt;
+  const lastOk = st?.lastTestOk ?? (props.failureReason ? false : undefined);
+  const keyTail = a.key.tail || (a.key.mask?.match(/([0-9A-Za-z]{4})$/)?.[1] ?? '');
+  const credential = !!keyTail || !!a.key.rotatedAt || (!!a.key.last && !['未记录', '未配置', '已吊销'].includes(a.key.last));
+  const keyMask = keyTail ? `•••• ${keyTail}` : '未配置';
+  const keyLast = st?.lastRotateAt != null
+    ? formatAgo(st.lastRotateAt)
+    : a.key.rotatedAt != null
+      ? formatAgo(a.key.rotatedAt)
+      : a.key.last || '未记录';
   const staleDays = st?.lastRotateAt != null
     ? Math.floor((Date.now() - st.lastRotateAt) / 86_400_000)
     : null;
-  const lastTestAt = st?.lastTestAt;
-  const lastTestOk = !props.failureReason;
-  const metricSrc = (hasStats
-    ? (tests > 0
-      ? `指标来源：接入审计 · ${tests} 次连通尝试 / ${passed} 次通过${st!.lastTestAt != null ? ` · 最近 ${formatAgo(st!.lastTestAt)}` : ''}`
-      : '暂无连通样本：登录自动接入会自动拨测一次；也可点「测试」立即生成')
-    : '指标未加载：本机接入后端未返回该 Agent 的审计样本；确认桌面端已启动，或点「手动检测」重建')
-    + ` · 租户 ${tenantOverride ?? a.tenant}`;
+  const mcpFail = a.mcp?.checked && !a.mcp.ok;
+  const installed = a.installHit || a.state === 'connected';
 
   return (
     <section className="af-panel" data-agent={a.name} hidden={props.hidden}>
@@ -104,79 +104,90 @@ export function AgentCard(props: AgentCardProps) {
         <h3>{a.name}</h3>
         <span className={`af-badge ${badge.cls}`} data-testid={`agent-badge-${a.name}`}>{badge.text}</span>
       </div>
-      <div className="af-pb af-stack" style={{ gap: 8 }}>
-        <dl className="af-kv" data-testid={`agent-kv-${a.name}`}>
-          <dt>成功率</dt>
-          <dd
-            className={connVal !== null && connVal < 95 ? 'warn' : ''}
-            data-conn-src={hasStats ? 'audit' : 'card'}
-            title={hasStats
-              ? (tests > 0 ? `${tests} 次连通尝试 / ${passed} 次通过（接入审计）` : '暂无真实样本，不估算')
-              : undefined}
-          >{connDisp}</dd>
-          <dt>平均延时</dt>
-          <dd title={hasStats
-            ? (st!.avgRtt != null ? `平均探测耗时（${tests} 次连通尝试）` : '最近一次探测耗时')
-            : undefined}
-          >{latencyDisp}</dd>
-          <dt>密钥</dt>
-          <dd data-mask>{a.key.mask}{a.key.rotated ? '（新）' : ''} · 宽限 {a.key.grace}h · 上次 {keyLast}</dd>
-          {circuitOpen ? (
-            <>
-              <dt>熔断原因</dt>
-              <dd>{props.failureReason ?? '连续拨测未通过（审计 lastTest）'}</dd>
-            </>
-          ) : (
-            <>
-              <dt>最近拨测</dt>
-              <dd data-testid={`agent-lasttest-${a.name}`}>
-                {lastTestAt ? `${fmtClock(lastTestAt)} · ${lastTestOk ? 'ok' : 'fail'}` : '未取数'}
-              </dd>
-            </>
-          )}
-        </dl>
-        <p className="af-note" data-metric-src {...(hasStats ? {} : { 'data-metric-missing': '' })}>
-          {metricSrc}
-        </p>
+      <div className="af-pb">
+        <div className="detail-ident">
+          <div className="agent-logo">{initials(a.name)}</div>
+          <div style={{ minWidth: 0 }}>
+            <h2>{a.name}</h2>
+            <div className="sub">优先 {a.badge.toUpperCase()} · {tenantOverride ?? a.tenant}</div>
+          </div>
+        </div>
 
-        {/* 真降级才显示的告警（af-alert warn）；R4 违规走 af-alert bad */}
-        {deg && (
+        <div className="detail-metrics">
+          <div className="m">
+            <span>探测通过率</span>
+            <b className={successPct != null && successPct < 95 ? 'warn' : ''} data-testid={`detail-success-${a.name}`}>{success}<em>{tests > 0 ? `${passed}/${tests}` : '无样本'}</em></b>
+          </div>
+          <div className="m">
+            <span>平均耗时</span>
+            <b className={rtt != null && rtt > 5000 ? 'warn' : ''}>{latency}<em>{tests > 0 ? `${tests} 次` : '未取数'}</em></b>
+          </div>
+          <div className="m">
+            <span>最近检测</span>
+            <b data-testid={`agent-lasttest-${a.name}`}>{lastAt ? fmtClock(lastAt) : '未取数'}<em>{lastOk === undefined ? '' : lastOk ? 'ok' : 'fail'}</em></b>
+          </div>
+          <div className="m">
+            <span>凭据</span>
+            <b data-mask>{keyMask}<em>{credential ? keyLast : '未配置'}</em></b>
+          </div>
+        </div>
+
+        {(a.circuit === 'OPEN' || props.failureReason || mcpFail) && (
           <div className="af-alert warn" role="alert" data-testid={`agent-degraded-${a.name}`}>
-            {circuitOpen
-              ? '⚠ 主通道 Webhook 熔断，已降级为仅补偿通道（5 分钟延迟，数据完整性不受影响）'
-              : `⚠ 最近一次真实拨测未通过：${props.failureReason ?? '原因未记录'} · 已降级为仅补偿通道（数据完整性不受影响 · 5.4）`}
+            {a.circuit === 'OPEN'
+              ? `主通道 Webhook 熔断，已降级为仅补偿通道${props.failureReason ? `：${props.failureReason}` : ''}`
+              : props.failureReason
+                ? `最近检测未通过：${props.failureReason}`
+                : `MCP 实测未连通：${a.mcp?.reason ?? '原因未记录'}`}
           </div>
         )}
         {error && <div className="af-alert bad" role="alert" data-err>{error}</div>}
 
-        {/* 接入配置（af-det 折叠）：MCP 工具 / 隔离粒度 / 采集通道 / 密钥 / 接入测试面板 */}
-        <details className="af-det">
-          <summary>接入配置（工具 / 隔离 / 通道 / 密钥 / 测试面板）</summary>
-          <div className="det-b af-stack" style={{ gap: 8 }}>
-            <McpToolConfig tools={a.tools} onChange={props.onToolChange} />
-            <IsolationConfig iso={a.iso} onChange={props.onIsoChange} />
-            <ChannelConfig chan={a.chan} onChange={props.onChanChange} />
-            <KeyMgmt apiKey={{ ...a.key, last: keyLast }} staleDays={staleDays} />
-            <TestPanel agent={a} injectVisible={injectVisible} evidence={props.testEvidence} onRidClick={props.onRidClick} />
-          </div>
-        </details>
+        <div className="config-sec">
+          <h4>MCP 工具 <span className="hint">仅档案，执行端未按 Agent 禁用</span></h4>
+          <McpToolConfig tools={a.tools} onChange={props.onToolChange} />
+        </div>
 
-        <div className="af-row">
+        <div className="config-sec">
+          <h4>隔离与采集</h4>
+          <IsolationConfig iso={a.iso} onChange={props.onIsoChange} />
+          <ChannelConfig chan={a.chan} onChange={props.onChanChange} />
+        </div>
+
+        <div className="config-sec">
+          <h4>密钥</h4>
+          <KeyMgmt apiKey={{ ...a.key, mask: keyMask, last: keyLast }} staleDays={staleDays} />
+        </div>
+
+        <div className="config-sec">
+          <h4>最近一次测试</h4>
+          <TestPanel agent={a} injectVisible={injectVisible} evidence={props.testEvidence} onRidClick={props.onRidClick} />
+        </div>
+
+        <div className="detail-actions">
           <button
-            className="af-btn sm"
+            className="btn sm primary"
             data-act="test"
             disabled={testDisabled}
-            title={testDisabled ? '熔断 OPEN 已停止主通道' : undefined}
+            title={testDisabled ? '熔断 OPEN 已停止主通道' : '检测本机安装痕迹；MCP 连通以 MCP 接入页实测为准'}
             onClick={() => props.onAct('test')}
           >
-            测试
+            测试接入
           </button>
-          <button className="af-btn sm" data-act="rotate" onClick={() => props.onAct('rotate')}>轮换密钥</button>
-          <button className="af-btn sm" data-act="save" disabled={saveDisabled} onClick={() => props.onAct('save')}>保存配置</button>
-          {props.onRevoke && (
-            <button className="af-btn sm danger" data-act="unbind" onClick={props.onRevoke}>吊销</button>
-          )}
+          <button className="btn sm" data-act="rotate" onClick={() => props.onAct('rotate')}>轮换密钥</button>
+          <span className="right">
+            <button className="btn sm" data-act="save" disabled={saveDisabled} onClick={() => props.onAct('save')}>保存</button>
+            {props.onRevoke && (
+              <button className="btn sm ghost" data-act="unbind" onClick={props.onRevoke}>吊销</button>
+            )}
+          </span>
         </div>
+
+        {installed && !a.mcp?.checked && (
+          <p className="af-note" data-mcp-unverified>
+            已命中安装痕迹；MCP 连通未验证（以「MCP 接入」页的实测 tools/list 为准）。
+          </p>
+        )}
       </div>
     </section>
   );

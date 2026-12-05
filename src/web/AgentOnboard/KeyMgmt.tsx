@@ -1,6 +1,5 @@
 // 密钥管理行（规格 T7 / §4 · R5 恒脱敏不回显 / R6 轮换宽限 24h / 超 90 天告警）
-// ⚠ 结构与文案严格对齐原型 renderCards 的「密钥（4.1 脱敏）」一行。
-// 真实化：last 文本与 staleDays 由容器层从接入后端审计（最近 rotate ts）计算传入。
+// 真实化：mask/last 由容器层从后端回执与审计计算传入；无尾号不显示「已配置」。
 import type { UiKey } from '../../types/agentOnboard.ts';
 
 interface Props {
@@ -11,11 +10,17 @@ interface Props {
 
 export function KeyMgmt({ apiKey, staleDays }: Props) {
   return (
-    <div className="af-row">
-      <span className="dim">密钥（脱敏）：</span>
-      <span className="af-badge acc" data-mask>{apiKey.mask}{apiKey.rotated ? '（新）' : ''}</span>
-      <span className="af-badge">轮换宽限 {apiKey.grace}h · 上次 {apiKey.last}</span>
-      {typeof staleDays === 'number' && staleDays > 90 ? <span className="af-badge warn">⚠ 超 90 天未轮换</span> : null}
-    </div>
+    <>
+      <div className="config-row">
+        <span>接口密钥</span>
+        <span className="right">
+          <span className="badge acc" data-mask>{apiKey.mask}{apiKey.rotated ? '（新）' : ''}</span>
+          <span className="mini">宽限 {apiKey.grace}h · 上次 {apiKey.last}</span>
+        </span>
+      </div>
+      {typeof staleDays === 'number' && staleDays > 90 ? (
+        <div className="config-row"><span>轮换提醒</span><span className="right"><span className="badge warn">超 90 天未轮换</span></span></div>
+      ) : null}
+    </>
   );
 }

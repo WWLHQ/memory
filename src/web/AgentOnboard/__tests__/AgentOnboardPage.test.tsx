@@ -125,23 +125,16 @@ describe('AgentOnboardPage', () => {
     expect(document.querySelector('[data-testid="manual-detect"]')).not.toBeNull();
   });
 
-  it('P3-8：本机会话采集说明明示读取范围、频率与关闭方式', () => {
+  it('本机会话采集说明已从右栏移除（信息不重复占版面）', () => {
     seedOnboard();
     render(<AgentOnboardPage />);
-    const card = screen.getByTestId('agent-log-collection-privacy');
-    expect(card.textContent).toContain('读取范围');
-    expect(card.textContent).toContain('不读浏览器历史');
-    expect(card.textContent).toContain('每 5 分钟');
-    expect(card.textContent).toContain('如何关闭');
-    expect(card.textContent).toContain('没有单独的采集总开关');
-    expect(card.textContent).toContain('自动跳过');
-    expect(card.textContent).toContain('团队同步');
+    expect(screen.queryByTestId('agent-log-collection-privacy')).toBeNull();
   });
 
   it('登录自动接入在其他 iframe 完成 → storage 事件即时恢复徽章/发现行/卡片', async () => {
     mockAgentBackend(() => ({ ok: true }));
     render(<AgentOnboardPage />);
-    expect(screen.queryByText('✅ 已自动接入 · 切页/重载保持')).toBeNull();
+    expect(screen.queryByText('已自动接入')).toBeNull();
     act(() => {
       writeOnboardState({
         lastOnboardAt: Date.now(),
@@ -156,7 +149,7 @@ describe('AgentOnboardPage', () => {
       window.dispatchEvent(new StorageEvent('storage', { key: ONBOARD_STATE_KEY }));
     });
     await waitFor(() => {
-      expect(screen.getByText('✅ 已自动接入 · 切页/重载保持')).toBeInTheDocument();
+      expect(screen.getByText('已自动接入')).toBeInTheDocument();
       expect(document.querySelector('#scanState')?.textContent).toContain('完成 · 发现并绑定 1 个');
       expect(document.querySelectorAll('#cards > .af-panel')).toHaveLength(1);
       expect(document.querySelectorAll('#found > .found')).toHaveLength(1);
@@ -228,7 +221,8 @@ describe('AgentOnboardPage', () => {
     await waitFor(() => expect(screen.getByText(/测试通过：deepseek harness · req_mock_pass/)).toBeInTheDocument());
     expect(inject.style.display).not.toBe('none');
     expect(inject.textContent).toContain('账本暂无可注入记忆');
-    await waitFor(() => expect(card.textContent).toContain('CONNECTED'));
+    await waitFor(() => expect(card.textContent).toContain('已安装 · 连通未验证'));
+    expect(card.textContent).not.toContain('MCP 已连通');
 
     await userEvent.click(card.querySelector('[data-act="rotate"]') as HTMLButtonElement);
     await waitFor(() => expect(screen.getByText(/已轮换，旧 Key 24 小时内仍有效/)).toBeInTheDocument());
@@ -251,9 +245,9 @@ describe('AgentOnboardPage', () => {
 
     await userEvent.click(card.querySelector('[data-act="test"]') as HTMLButtonElement);
     await waitFor(() => expect(screen.getByText(new RegExp(`测试未通过：deepseek harness —— .*未检测到`))).toBeInTheDocument());
-    await waitFor(() => expect(card.textContent).toContain('降级'));
+    await waitFor(() => expect(card.textContent).toContain('已降级'));
     expect(card.textContent).not.toContain('CONNECTED');
-    expect(card.querySelector('.af-alert.warn')?.textContent).toContain('最近一次真实拨测未通过');
+    expect(card.querySelector('.af-alert.warn')?.textContent).toContain('最近检测未通过');
     expect(card.textContent).toContain(reason);
   });
 
@@ -311,7 +305,7 @@ describe('AgentOnboardPage', () => {
     seedOnboard();
     render(<AgentOnboardPage />);
     const card = document.querySelectorAll('#cards > .af-panel')[0] as HTMLElement;
-    await waitFor(() => expect(card.textContent).toContain('CONNECTED'));
+    await waitFor(() => expect(card.textContent).toContain('已安装 · 连通未验证'));
 
     await userEvent.click(document.querySelector('[data-unbind="0"]') as HTMLButtonElement);
     await waitFor(() => {
@@ -361,7 +355,7 @@ describe('AgentOnboardPage', () => {
     expect(document.querySelector('[data-disc="1"]')).toBeNull();
   });
 
-  it('三路真扫合并：安装痕迹 + 进程 + MCP 配置 → 去重发现行 + 自动建卡 + MCP 摘要', async () => {
+  it('三路真扫合并：安装痕迹 + 进程 + MCP 配置 → 去重发现行 + 自动建卡', async () => {
     mockAgentBackend((path) => (path === '/discover'
       ? {
           ok: true,
@@ -405,10 +399,9 @@ describe('AgentOnboardPage', () => {
     const claudeRow = document.querySelector('[data-disc="1"]') as HTMLElement;
     expect(claudeRow.textContent).toContain('安装痕迹（config）');
     expect(claudeRow.textContent).toContain('proc · claude.exe');
-    // 已 wired 的 Claude Code 与宿主继承接通的 deepseek harness 都计入「已写入」
-    const summary = document.querySelector('[data-testid="mcp-wire-summary"]') as HTMLElement;
-    expect(summary.textContent).toContain('Claude Code');
-    expect(summary.textContent).toContain('deepseek harness');
+    // MCP 明细已迁独立页，接入页只留入口，不再重复摘要
+    expect(document.querySelector('[data-testid="mcp-wire-summary"]')).toBeNull();
+    expect(document.querySelector('[data-testid="mcp-moved-entry"]')).not.toBeNull();
   });
 
   it('非桌面壳（浏览器）：自动接入如实失败 → 失败提示 + 指向「手动检测」', async () => {
@@ -584,15 +577,15 @@ describe('AgentOnboardPage', () => {
     render(<AgentOnboardPage />);
     const card = document.querySelectorAll('#cards > .af-panel')[0] as HTMLElement;
     await waitFor(() => {
-      expect(card.textContent).toContain('降级');
+      expect(card.textContent).toContain('熔断中');
     });
     await waitFor(() => {
-      // 批次48 af 契约：指标在 af-kv 四行 dd 里（成功率/延时/密钥/拨测或熔断原因），租户在 metric 注记
-      const dds = [...card.querySelectorAll('.af-kv dd')].map((n) => n.textContent);
-      expect(dds[0]).toBe('50%（1/2）'); // 1 次通过 / 2 次连通尝试
-      expect(dds[1]).toBe('200ms'); // (100 + 300) / 2
+      // 设计稿四块指标卡：通过率/平均耗时/最近检测/凭据
+      expect(card.querySelector('[data-testid="detail-success-deepseek harness"]')?.textContent).toContain('50%');
+      expect(card.querySelector('[data-testid="detail-success-deepseek harness"]')?.textContent).toContain('1/2');
+      expect(card.textContent).toContain('200ms'); // (100 + 300) / 2
       expect(card.textContent).toContain('ent_42 / team_99'); // 真实租户（内核登录身份）
-      expect(card.textContent).toContain('熔断原因'); // OPEN → 第 4 行为熔断原因
+      expect(card.textContent).toContain('探测未命中');
     });
     expect((card.querySelector('[data-act="test"]') as HTMLButtonElement).disabled).toBe(true);
     expect(card.textContent).toContain('主通道 Webhook 熔断');

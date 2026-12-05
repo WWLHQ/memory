@@ -72,6 +72,25 @@ describe('D2 · 渲染层镜像下发 project_id 与内核账本逐字一致', (
     expect(input.priority).toBe('P1');
     expect(input.mcpTools!.recall_memory!.project_id).toBe('P1');
   });
+
+  it('工具开关、隔离档案与 expectedRev 原样进入服务输入（执行边界另由 UI 标注）', () => {
+    const ui = {
+      name: 'Codex', badge: 'p2', circuit: 'CLOSED', rev: 7,
+      tools: {
+        recall: { on: false, scene: 'task_start', mode: 'compact', topk: 9 },
+        write: { on: false }, pref: false,
+      },
+      iso: { projShare: false, prefCross: true },
+      chan: { webhook: true, api: false },
+    } as unknown as UiAgentCard;
+    const input = toServiceInput(ui);
+    expect(input.expectedRev).toBe(7);
+    expect(input.mcpTools?.recall_memory).toMatchObject({ enabled: false, top_k: 9, scene: 'task_start', mode: 'compact' });
+    expect(input.mcpTools?.write_memory).toMatchObject({ enabled: false, project_id: 'P1' });
+    expect(input.mcpTools?.get_preferences).toMatchObject({ enabled: false, user_id: 'u1' });
+    expect(input.isolation).toEqual({ project_share: false, preference_cross_project: true });
+    expect(input.channels).toEqual({ webhook: true, apiPull: false });
+  });
 });
 
 // ── D2 全仓统一护栏：源码里不得再出现「project_id 赋值为小写」──

@@ -31,6 +31,24 @@ export function addAgentCard(name: string, card: UiAgentCard | null = null): voi
   } catch { /* localStorage 不可用 → 静默 */ }
 }
 
+/** 只补真实信号字段（安装命中 / MCP 实测），保留用户已改的配置 */
+export function patchAgentSignals(
+  name: string,
+  patch: Partial<Pick<UiAgentCard, 'installHit' | 'mcp'>>,
+): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const raw = localStorage.getItem(DETECTED_KEY);
+    const arr: DetectedCardSnapshot[] = raw ? (JSON.parse(raw) as DetectedCardSnapshot[]) : [];
+    const i = arr.findIndex((s) => s.name === name);
+    if (i < 0) return;
+    const card = arr[i].card;
+    if (!card) return;
+    arr[i] = { ...arr[i], card: { ...card, ...patch } };
+    localStorage.setItem(DETECTED_KEY, JSON.stringify(arr));
+  } catch { /* localStorage 不可用 → 静默 */ }
+}
+
 /** 移除已添加的 agent 卡片快照（agent 卸载后检测不到 → 卡片删除时调用） */
 export function removeAgentCard(name: string): void {
   if (typeof localStorage === 'undefined') return;

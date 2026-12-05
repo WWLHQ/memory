@@ -50,9 +50,20 @@ export function makeCard(name: string, spec: AgentSpec = specOf(name), state: Ui
     },
     iso: { projShare: true, prefCross: true },
     chan: { webhook: true, api: true, recon: '5min' },
-    key: { mask: `[API_KEY:${name.toLowerCase().replace(/\s+/g, '-')}]`, last: '未记录', grace: 24 },
+    // 不预置占位密钥串：占位符会被误读成「已配置」；真实尾号只在后端轮换回执后回填
+    key: { mask: '', last: '未记录', grace: 24 },
+    installHit: state === 'connected',
     state,
   };
+}
+
+/** 旧快照里 `[API_KEY:name]` 是占位串，不是凭据；恢复时清掉，避免出现「已配置」假象 */
+function sanitizeCard(card: UiAgentCard): UiAgentCard {
+  const mask = typeof card.key?.mask === 'string' ? card.key.mask : '';
+  if (mask.startsWith('[API_KEY:') || mask === '—') {
+    return { ...card, key: { ...card.key, mask: '', tail: undefined, last: '未记录' } };
+  }
+  return card;
 }
 
 /** 恢复已接入卡片：持久化名单 ∪ 本机检测快照（有快照用快照，否则按规格重建） */
@@ -75,7 +86,7 @@ export function restoreCards(): UiAgentCard[] {
     const key = name.toLowerCase();
     if (!name || seen.has(key)) continue;
     seen.add(key);
-    out.push(snapshots.get(name) ?? makeCard(name));
+    out.push(sanitizeCard(snapshots.get(name) ?? makeCard(name)));
   }
   return out;
 }

@@ -26,6 +26,17 @@ export interface McpClientRow {
   foundUrl?: string;
   /** 客户端应用内的「已禁用」标记（显式 true 才有）；自动发现不据此伪造已接入 */
   disabled?: boolean;
+  /** 主进程拿该客户端配置里的令牌实测 tools/list 的结果；缺省=没读到令牌，不冒充连通 */
+  live?: { ok: boolean; status: number; tools?: number; error?: string; at: number; via?: 'config' | 'host' | 'current' };
+  tokenState?: 'live' | 'stale' | 'unknown';
+}
+
+/** 发现信号开关（设计与扫描页一致；关掉的信号不参与本轮发现） */
+export interface DiscoverSignals {
+  mcp?: boolean;
+  proc?: boolean;
+  hb?: boolean;
+  manual?: boolean;
 }
 
 export interface HostInstallScan {
@@ -73,6 +84,7 @@ function mergeDiscovered(
       bound: true,
       ok: true,
       source: 'host',
+      installHit: true,
     });
   }
   for (const f of hostFound) {
@@ -80,19 +92,27 @@ function mergeDiscovered(
     const hit = byName.get(key);
     const signal = `${f.signal} · ${f.source}`;
     if (!hit) {
-      byName.set(key, { name: f.name, badge: f.badge, label: f.label, signal, bound: true, ok: true, source: 'host' });
-    } else if (!hit.signal.startsWith(f.signal)) {
-      hit.signal = `${signal}；${hit.signal}`;
+      byName.set(key, {
+        name: f.name, badge: f.badge, label: f.label, signal, bound: true, ok: true,
+        source: 'host', installHit: true,
+      });
+    } else {
+      hit.installHit = true;
+      if (!hit.signal.startsWith(f.signal)) hit.signal = `${signal}；${hit.signal}`;
     }
   }
   return [...byName.values()].sort((a, b) => BADGE_RANK[a.badge] - BADGE_RANK[b.badge]);
+}
+
+function signalEnabled(signals: DiscoverSignals | undefined, key: keyof DiscoverSignals): boolean {
+  return signals?.[key] !== false;
 }
 
 /**
  * 三路真实扫描并合并。Promise.allSettled：任一路失败不影响其它路，
  * 失败原因全部带出（UI 如实展示，绝不把失败当「未安装」）。
  */
-export async function scanLocalAgents(): Promise<LocalAgentScan> {
+export async function scanLocalAgents(signals?: DiscoverSignals): Promise<LocalAgentScan> {
   const capability = hostCapability();
   const base: LocalAgentScan = {
     ok: false, capability, source: capability === 'none' ? 'browser' : 'host',
@@ -103,17 +123,24 @@ export async function scanLocalAgents(): Promise<LocalAgentScan> {
     return { ...base, errors: ['非桌面壳环境：浏览器无法读取本机进程/安装痕迹，请使用桌面应用'] };
   }
 
+  const hostOn = signalEnabled(signals, 'mcp') || signalEnabled(signals, 'proc') || signalEnabled(signals, 'hb');
+  const mcpOn = signalEnabled(signals, 'mcp');
   const [hostR, installR, mcpR] = await Promise.allSettled([
-    hostCall<HostScanResult>('hostScan:run'),
+    hostOn
+      ? hostCall<HostScanResult>('hostScan:run')
+      : Promise.resolve({ found: [], probes: {}, platform: 'win32', ok: true, scannedAt: Date.now() }),
     hostCall<HostInstallScan>('hostAgentDetect:run'),
-    hostCall<{ endpoint?: string; clients?: McpClientRow[] }>('mcp:clients', [currentSessionId()]),
+    mcpOn
+      ? hostCall<{ endpoint?: string; clients?: McpClientRow[] }>('mcp:clients', [currentSessionId()])
+      : Promise.resolve({ endpoint: MCP_ENDPOINT, clients: [] }),
   ]);
 
   const errors: string[] = [];
   let hostOk = false;
   let hostFound: HostScanResult['found'] = [];
   if (hostR.status === 'fulfilled' && hostR.value) {
-    hostFound = Array.isArray(hostR.value.found) ? hostR.value.found : [];
+    const allFound = Array.isArray(hostR.value.found) ? hostR.value.found : [];
+    hostFound = allFound.filter((f) => signalEnabled(signals, f.signal as keyof DiscoverSignals));
     hostOk = hostR.value.ok === true || hostFound.length > 0;
     if (!hostR.value.ok) {
       const probes = hostR.value.probes
@@ -149,10 +176,26 @@ export async function scanLocalAgents(): Promise<LocalAgentScan> {
     errors.push(`MCP 客户端配置扫描失败：${mcpR.status === 'rejected' ? errText(mcpR.reason) : '无返回'}`);
   }
 
+  const discovered = mergeDiscovered(hostFound, installed);
+  // MCP 真实连通：拿客户端配置里的令牌实测 tools/list（主进程 live）；
+  // 没有 live 就是「未验证」，不能把配置存在（wired）当成已连通。
+  for (const d of discovered) {
+    const spec = mcpSpecForAgent(d.name);
+    if (!spec) continue;
+    const row = mcpClients.find((c) => c.id === spec.id);
+    if (row?.live) {
+      d.mcp = {
+        checked: true,
+        ok: row.live.ok === true,
+        ...(row.live.error ? { reason: row.live.error } : {}),
+        ...(typeof row.live.tools === 'number' ? { tools: row.live.tools } : {}),
+      };
+    }
+  }
   return {
     ...base,
     ok: hostOk || installOk,
-    discovered: mergeDiscovered(hostFound, installed),
+    discovered,
     installed,
     installedProbes,
     mcpClients,

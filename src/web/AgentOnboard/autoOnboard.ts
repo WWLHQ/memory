@@ -10,11 +10,11 @@ import { onboardBaseUrl } from '../backend.ts';
 import { currentSessionId } from '../shared/session.ts';
 import { hostLog } from '../../desktop/hostBridge.ts';
 import { makeCard, specOf } from './cards.ts';
-import { addAgentCard, listDetectedAgents } from './store.ts';
+import { addAgentCard, listDetectedAgents, patchAgentSignals } from './store.ts';
 import {
   clearOnboardState, writeOnboardState, type OnboardMcpSummary, type OnboardState,
 } from './onboardState.ts';
-import { autoWireMcpForAgents, scanLocalAgents, type LocalAgentScan } from './autoDiscovery.ts';
+import { autoWireMcpForAgents, scanLocalAgents, type DiscoverSignals, type LocalAgentScan } from './autoDiscovery.ts';
 
 /** 失败快照：接入失败时写入，让接入页能区分「从未接入」与「接入失败（需重接）」 */
 export interface OnboardFailure {
@@ -135,6 +135,8 @@ export interface RunAutoOnboardOptions {
   form?: Form;
   /** login=登录成功触发；auto=接入页启动补扫；manual=手动检测；rebind=撤销重接 */
   trigger?: 'login' | 'auto' | 'manual' | 'rebind';
+  /** 发现信号开关（关掉的信号不参与本轮扫描） */
+  signals?: DiscoverSignals;
 }
 
 export interface AutoOnboardOutcome {
@@ -168,7 +170,7 @@ export function runAutoOnboard(opts: RunAutoOnboardOptions = {}): Promise<AutoOn
     // 先记再扫：扫描中途切页时，重新挂载的接入页看到标记就不再重复起一轮三路真扫。
     if (opts.sid && (opts.trigger === 'login' || opts.trigger === 'auto')) markAutoScannedSession(opts.sid);
     const form = opts.form ?? 'desktop';
-    const scan = await scanLocalAgents();
+    const scan = await scanLocalAgents(opts.signals);
 
     if (!scan.ok) {
       const reason = scan.errors[0] ?? '本机扫描不可用（未返回任何真实信号）';
@@ -195,9 +197,14 @@ export function runAutoOnboard(opts: RunAutoOnboardOptions = {}): Promise<AutoOn
     // 自动建卡：只补新发现的 agent，已有卡片快照保留用户配置（不覆盖）
     const existing = new Set(listDetectedAgents().map((s) => keyOf(s.name)));
     for (const d of scan.discovered) {
-      if (existing.has(keyOf(d.name))) continue;
+      const patch = { installHit: d.installHit === true, ...(d.mcp ? { mcp: d.mcp } : {}) };
+      if (existing.has(keyOf(d.name))) {
+        patchAgentSignals(d.name, patch);
+        continue;
+      }
       const spec = specOf(d.name);
-      const card = makeCard(d.name, { ...spec, badge: d.badge, label: d.label }, 'connected');
+      const card = makeCard(d.name, { ...spec, badge: d.badge, label: d.label }, 'onboard');
+      Object.assign(card, patch);
       addAgentCard(d.name, card);
     }
 

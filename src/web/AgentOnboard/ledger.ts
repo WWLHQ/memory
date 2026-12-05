@@ -7,7 +7,7 @@
 //  · 同一 Agent 名（归一化后）只对应一条状态：重复发现/重复接入只更新，不新增
 import type { AuditAction, AuditRecord, StorageBackend, Form } from '../../core/memagent/types.ts';
 import { ulid } from '../../core/memagent/ulid.ts';
-import type { UiAgentCard } from '../../types/agentOnboard.ts';
+import type { AgentCard, UiAgentCard } from '../../types/agentOnboard.ts';
 import { makeCard, specOf } from './cards.ts';
 
 /** 接入状态相关的内核审计动作（页面只从这些动作重建状态） */
@@ -40,6 +40,8 @@ export interface AgentLedgerAgent {
   bound?: boolean;
   /** 乐观并发版本（与 service 卡片 rev 同源） */
   rev: number;
+  /** 最近一次成功保存的工具/隔离/通道档案（只恢复 UI，不代表执行端强制） */
+  config?: AgentCard;
   updatedAt: number;
   /** 该 Agent 的账本事件数（重复发现只累加 events，不新增卡） */
   events: number;
@@ -65,6 +67,8 @@ export interface AgentActionInput {
   keyTail?: string;
   form?: Form;
   rev?: number;
+  /** 本次保存的工具/隔离/通道档案快照；不代表执行端已消费 */
+  config?: Record<string, unknown>;
   requestId?: string;
 }
 
@@ -106,6 +110,7 @@ export async function recordAgentAction(storage: StorageBackend, input: AgentAct
       ...(input.durationMs !== undefined ? { durationMs: input.durationMs } : {}),
       ...(input.keyTail ? { keyTail: input.keyTail } : {}),
       ...(input.rev !== undefined ? { rev: input.rev } : {}),
+      ...(input.config ? { config: input.config } : {}),
       // 审计页资源维度：接入动作挂在 agent 资源上（不冒充 memory 行）
       resource_type: 'agent',
       resource_id: input.agent,
@@ -158,6 +163,10 @@ export function rebuildAgentLedger(records: AuditRecord[], tenant?: OnboardTenan
       base.status = str(d.status) ?? base.status;
       if (str(d.priority)) base.priority = str(d.priority);
       if (str(d.circuit)) base.circuit = str(d.circuit);
+      // 只接受带明确归档标记的对象，避免把旧审计/异常字段误当配置。
+      if (d.config && typeof d.config === 'object' && (d.config as Record<string, unknown>).enforcement === 'archived_only') {
+        base.config = d.config as unknown as AgentCard;
+      }
       if (rec.action === 'auto_bind') {
         const ok = str(d.result) === 'pass';
         base.lastTest = {
@@ -217,6 +226,33 @@ function uiStateOf(status?: string): UiAgentCard['state'] {
  *  · 账本有、页面无（本地缓存被清）：按真实规格补一张；
  *  · 已撤销绑定（bound=false）：不补卡，已有卡片回落「未接入」。
  */
+function uiConfigPatch(cfg: AgentCard | undefined, recon: string): Partial<UiAgentCard> {
+  const recall = cfg?.mcpTools?.recall_memory;
+  const write = cfg?.mcpTools?.write_memory;
+  const pref = cfg?.mcpTools?.get_preferences;
+  return {
+    ...(recall ? {
+      tools: {
+        recall: {
+          on: recall.enabled !== false,
+          topk: typeof recall.top_k === 'number' ? recall.top_k : 5,
+          scene: recall.scene ?? 'default',
+          mode: recall.mode ?? '',
+        },
+        write: { on: write?.enabled !== false },
+        pref: { on: pref?.enabled !== false },
+      },
+    } : {}),
+    ...(cfg?.isolation ? {
+      iso: {
+        projShare: cfg.isolation.project_share === true,
+        prefCross: cfg.isolation.preference_cross_project === true,
+      },
+    } : {}),
+    ...(cfg?.channels ? { chan: { webhook: cfg.channels.webhook === true, api: cfg.channels.apiPull === true, recon } } : {}),
+  };
+}
+
 export function mergeLedgerIntoCards(cards: UiAgentCard[], ledger: AgentLedger): UiAgentCard[] {
   if (ledger.agents.length === 0) return cards;
   const out = [...cards];
@@ -232,6 +268,7 @@ export function mergeLedgerIntoCards(cards: UiAgentCard[], ledger: AgentLedger):
         ...(a.keyTail ? { key: { ...prev.key, last: a.keyTail, ...(a.keyRevoked ? { rotated: true } : {}) } } : {}),
         ...(a.keyTail && a.keyRevoked ? { state: 'onboard' as const } : {}),
         ...(a.rev ? { rev: a.rev } : {}),
+        ...uiConfigPatch(a.config, prev.chan.recon),
       };
       if (a.bound === false) out[idx] = { ...out[idx], state: 'onboard' };
     } else if (a.bound !== false) {
@@ -241,6 +278,7 @@ export function mergeLedgerIntoCards(cards: UiAgentCard[], ledger: AgentLedger):
         ...(a.circuit ? { circuit: a.circuit as UiAgentCard['circuit'] } : {}),
         ...(a.keyTail ? { key: { ...card.key, last: a.keyTail } } : {}),
         ...(a.rev ? { rev: a.rev } : {}),
+        ...uiConfigPatch(a.config, card.chan.recon),
       });
     }
   }

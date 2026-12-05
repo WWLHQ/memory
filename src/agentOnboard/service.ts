@@ -348,10 +348,10 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
       ?? { ok: false, reason: `探测未返回「${agentName}」的结果` };
     const durationMs = Date.now() - probeStarted;
     card.status = transition(card.status, probe.ok ? 'TEST_PASS' : 'TEST_FAIL');
-    card.lastTest = { ok: probe.ok, reason: probe.reason, at: Date.now(), durationMs };
+    card.lastTest = { ok: probe.ok, reason: probe.reason, at: Date.now(), durationMs, probe: 'install' };
     this._audit('test', {
       agent: agentName, requestId, status: card.status,
-      result: probe.ok ? 'pass' : 'fail', reason: probe.reason, durationMs,
+      result: probe.ok ? 'pass' : 'fail', reason: probe.reason, durationMs, probe: 'install',
     });
     return { ok: probe.ok, card, requestId, reason: probe.reason };
   }
@@ -427,16 +427,17 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
 
   private _oneClick(agents: DiscoverInput[], form: Form): OneClickResult {
     const result: AgentCard[] = [];
-    // 一次扫描回答多家（避免逐家重复跑本机探测）；失败/缺省一律不得 CONNECTED
-    const probeStarted = Date.now();
-    const probeResults = this.probe ? runProbe(this.probe, agents.map((a) => a.name)) : null;
-    // 批量探测耗时：作为本轮每条 auto_bind 的真实耗时样本（UI「平均延时」）
-    const probeMs = probeResults ? Date.now() - probeStarted : undefined;
     for (const a of agents) {
       // R8 默认只读召回；P2 写须确认（未确认则禁写）
       const p2 = a.priority === 'P2';
-      const probeResult: ProbeResult = probeResults?.get(a.name)
-        ?? { ok: false, reason: this.probe ? `探测未返回「${a.name}」的结果` : '未配置本机探测能力，无法验证连通（not_probed）' };
+      // 逐家计时：一次扫描回答多家的旧口径会把同一轮耗时抄给所有 Agent（UI 全显同一个数）。
+      // 这里逐家探测、逐家记真实耗时；探测本身是安装痕迹查询，不代表 MCP 已连通。
+      const probeStarted = Date.now();
+      const probeResult: ProbeResult = this.probe
+        ? (runProbe(this.probe, [a.name]).get(a.name)
+          ?? { ok: false, reason: `探测未返回「${a.name}」的结果` })
+        : { ok: false, reason: '未配置本机探测能力，无法验证连通（not_probed）' };
+      const probeMs = Date.now() - probeStarted;
       // A29 重复发现 = 更新同一条（按归一化名匹配），不新建第二张卡片、不覆盖已有密钥/用户配置
       const existing = this.findCard(a.name);
       const card: AgentCard = existing ? { ...existing } : {
@@ -473,7 +474,7 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
       card.requestId = probeResult.ok ? rid() : null;
       card.lastTest = {
         ok: probeResult.ok, reason: probeResult.reason, at: Date.now(),
-        ...(probeMs !== undefined ? { durationMs: probeMs } : {}),
+        durationMs: probeMs, probe: 'install',
       };
       card.rev = (card.rev ?? 0) + 1;
       if (!card.circuit) card.circuit = 'CLOSED';
@@ -486,8 +487,7 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
         agent: card.agent_name, signal: a.signal, form, priority: a.priority,
         op: existing ? 'duplicate_update' : 'create',
         status: card.status, result: probeResult.ok ? 'pass' : 'fail', reason: probeResult.reason,
-        rev: card.rev,
-        ...(probeMs !== undefined ? { durationMs: probeMs } : {}),
+        rev: card.rev, durationMs: probeMs, probe: 'install',
       });
       result.push(card);
     }
