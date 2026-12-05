@@ -56,6 +56,11 @@ export const IPC = {
   logWrite: 'log:write',
   /** 批次17：程序运行日志窗口尾读 actions.log（只读，轮询不写日志；批次19 起由日志记录页使用） */
   logTail: 'log:tail',
+  /**
+   * P2.5（2026-12-05）：dense 全量预热进度（只读，轮询不写动作日志）。
+   * 只回状态与计数，不含正文/指纹/路径；需要登录会话（与参数页同口径）。
+   */
+  hybridWarmupStatus: 'hybrid:warmupStatus',
   // ── L0 密钥环（§4.4）：DEK 只在主进程；渲染层只能经这些通道请求加密/解密/授权 ──
   l0Status: 'l0:status',
   l0Setup: 'l0:setup',

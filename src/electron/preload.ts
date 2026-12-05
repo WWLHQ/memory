@@ -4,6 +4,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import { IPC, SHELL_SHORTCUT_CHANNEL, type ShellShortcut } from './ipcChannels.ts';
 import { SESSION_STORAGE_KEY } from '../shared/sessionKey.ts';
 import type { ActionLogTailResult } from '../shared/actionLog.ts';
+import type { DenseWarmupStatus } from '../shared/denseWarmupStatus.ts';
 
 /**
  * 批次26-B P1-2：数据面 IPC 的会话自动附带。
@@ -249,6 +250,13 @@ const log = {
   ) => ipcRenderer.send(IPC.logWrite, { scope, action, detail, level: opts?.level, requestId: opts?.requestId }),
   /** 批次17：尾读 <数据根>/actions.log 最近 N 行（程序运行日志窗口，批次19 起由日志记录页使用） */
   tail: (limit?: number, sessionId?: string | null) => ipcRenderer.invoke(IPC.logTail, limit, sessionId ?? sidArg()) as Promise<ActionLogTailResult>,
+};
+
+// P2.5（2026-12-05）：dense 全量预热进度桥——只读轮询（参数页进度条用）。
+// 观测通道：主进程不为此写动作日志；只回状态与计数，不含正文/指纹/路径。
+const recallWarmup = {
+  status: (sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.hybridWarmupStatus, sessionId ?? sidArg()) as Promise<DenseWarmupStatus>,
 };
 
 // L0 密钥环桥（§4.4）：DEK 只在主进程；渲染层只能经此请求加密/解密/授权。
@@ -509,4 +517,4 @@ const shell = {
 };
 
 contextBridge.exposeInMainWorld('__ELECTRON__', true);
-contextBridge.exposeInMainWorld('api', { storage, reflect, lifecycle, personal, hostScan, hostAgentDetect, tenant, ownerBindings, mcpClients, collector, chatExports, webchatExport, webchatAudit, webchatPurge, webchatExt, backup, dataRoot, log, l0, setup, legacy, ledgerReset, rulesRejudge, ledgerFields, refineQueue, sync, llm, recallHard, appShell, webchatAuto, monitor, shell });
+contextBridge.exposeInMainWorld('api', { storage, reflect, lifecycle, personal, hostScan, hostAgentDetect, tenant, ownerBindings, mcpClients, collector, chatExports, webchatExport, webchatAudit, webchatPurge, webchatExt, backup, dataRoot, log, recallWarmup, l0, setup, legacy, ledgerReset, rulesRejudge, ledgerFields, refineQueue, sync, llm, recallHard, appShell, webchatAuto, monitor, shell });

@@ -140,7 +140,9 @@ export type HostMethod =
   /** 阶段 B：网页会话无头自动采集（状态/开关/立即采一轮/登录窗口） */
   | 'webchatAuto:state' | 'webchatAuto:set' | 'webchatAuto:run' | 'webchatAuto:sweep' | 'webchatAuto:clearIssues' | 'webchatAuto:login'
   /** 原子任务 B：监控仪表盘只读聚合（Agent 健康 + 写入率 + 校验异常）；公开观测 */
-  | 'monitor:stats';
+  | 'monitor:stats'
+  /** P2.5：dense 全量预热进度（只读观测，参数页进度条用） */
+  | 'hybrid:warmupStatus';
 
 /** 扁平 channel → preload 暴露的嵌套对象方法（window.api[ns][fn]） */
 const CHANNEL_TO_NATIVE: Record<HostMethod, [string, string]> = {
@@ -195,6 +197,8 @@ const CHANNEL_TO_NATIVE: Record<HostMethod, [string, string]> = {
   'dataRoot:restoreDefault': ['dataRoot', 'restoreDefault'],
   'log:write': ['log', 'write'],
   'log:tail': ['log', 'tail'],
+  // P2.5：dense 全量预热进度（只读；参数页进度条轮询，iframe 内子页面同样可用）
+  'hybrid:warmupStatus': ['recallWarmup', 'status'],
   'l0:status': ['l0', 'status'],
   'l0:setup': ['l0', 'setup'],
   'l0:changePassword': ['l0', 'changePassword'],

@@ -950,6 +950,20 @@ export interface VectorBackend {
 // ── 检索召回链路可插拔接口（2026-12-02 阶段1）──
 // 规格真源：specs/检索召回链路改造-设计方案-2026-12-02.md §四。
 // 阶段1 只定义接口与默认配置；recall() 尚未接线，默认行为与改造前逐字一致。
+/**
+ * dense 向量持久缓存（2026-12-05 召回提速）。
+ * 召回侧只依赖这两个方法；实现放在宿主层（electron/denseVectorStore.ts 用 sqlite 落盘，
+ * 测试用内存实现）。命中即跳过 ONNX 推理 —— bge-m3-int8 单条正文约 300ms，是召回耗时主项。
+ */
+export interface DenseVectorCache {
+  get(text: string): number[] | null;
+  set(text: string, vec: number[]): void;
+  readonly count: number;
+  /** 编码口径指纹（P1）；实现可选提供，供预热/诊断核对当前缓存属于哪套口径 */
+  readonly fingerprint?: string;
+  close(): void;
+}
+
 /** 向量化提供方：文本 → 向量。索引与检索仍由 VectorBackend 负责 */
 export interface EmbeddingProvider {
   readonly id: string;
@@ -1002,7 +1016,7 @@ export interface HybridRecallOptions {
   /** 每路候选/RRF k/MMR λ；缺省取 hybridRank.DEFAULT_HYBRID_RANK_CONFIG */
   cfg?: HybridRankConfig;
   /**
-   * 粗排 top-K（2026-12-04 内存事故修复，缺省 hybridRank.DEFAULT_HYBRID_COARSE_TOP_K=64）：
+   * 粗排 top-K（2026-12-04 内存事故修复，缺省 hybridRank.DEFAULT_HYBRID_COARSE_TOP_K=16）：
    * 候选超过该数时先按保底相关度（hash cosine × 覆盖率融合）粗排，只把 top-K 送 dense 编码；
    * 未进模型的候选沿用同一保底相关度，绝不归 0。
    */
@@ -1012,6 +1026,40 @@ export interface HybridRecallOptions {
    * sim 可注入（测试可控）；缺省由 agent 用本轮 dense 向量算 cosine，零额外模型调用。
    */
   mmr?: { enabled: boolean; sim?: (a: string, b: string) => number };
+  /**
+   * 可选预热（2026-12-05）：把模型加载挪出首次召回。
+   * 装配层在启动空闲期调用一次；未注入/不支持时为空，调用方直接跳过。
+   */
+  warm?: () => void;
+  /**
+   * A 方案（2026-12-05）：全库 bge-m3 余弦粗排。
+   *
+   * 传入即把 hybrid 粗排的「保底相关度」从 hash 余弦（`cosine(qvec_hash, m.embedding)`）
+   * 换成「query 的 bge-m3 向量 vs 全库已编码向量的余弦」——向量本体常驻在装配层
+   * （`denseMemIndex` 的 Float32Array 矩阵），本层只拿一个同步扫描函数，不认识 sqlite。
+   *
+   * 契约（三层都必须是「如实、不伪造」）：
+   *  - 返回 Map 里只有真实存在的条目；**未编码的记忆不出现**，调用方对缺失条目回退 hash 余弦。
+   *  - 返回空 Map = 索引还没就绪（拒载/重建中），调用方必须整段回退旧口径，不得当成「全都不相关」。
+   *  - 查询向量必须是 bge-m3 dense（1024 维）。provider 一旦降级为 hash，本函数的结果与矩阵不同量纲，
+   *    因此调用方在 `provider.denseEnabled === false` 时不得调用本函数。
+   */
+  denseScan?: (queryDense: number[]) => Map<string, number>;
+  /**
+   * P2（2026-12-05）：持久向量预热的低层件——装配层提供，主进程用 storage 分页驱动
+   * `denseWarmup.runDenseWarmup()`。内核不知道库文件在哪，装配层不知道记忆库怎么遍历，
+   * 所以这段胶水只放这三个能力（编码 / 缓存读写 / 存活判定）。
+   * 无持久缓存（未配 vectorCachePath）或装配降级时为空，调用方跳过即可。
+   */
+  denseWarmup?: {
+    embed(texts: string[]): Promise<number[][]>;
+    get(text: string): number[] | null;
+    set(text: string, vec: number[]): void;
+    /** 当前持久缓存行数（诊断/进度用） */
+    cacheRows(): number;
+    /** dense 是否仍存活；降级后必须停预热，否则会把 hash 向量写进 bge-m3 口径的缓存 */
+    denseAlive(): boolean;
+  };
 }
 
 /** 混合检索参数；默认值定义在 hybridRank.ts */
