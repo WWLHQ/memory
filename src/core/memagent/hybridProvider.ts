@@ -4,7 +4,7 @@
 // sparse 用 dedup.ts 既有 keywordSet/entitySet 现算（零依赖），token id = FNV hash % sparseDim。
 import { createEmbeddingProvider, embedSync } from './vector.ts';
 import { entitySet, keywordSet } from './dedup.ts';
-import type { EmbeddingProvider, HybridEmbedding, SparseVector } from './types.ts';
+import type { DenseVectorCache, EmbeddingProvider, HybridEmbedding, SparseVector } from './types.ts';
 
 export interface BgeM3Int8Options {
   /** dense 输出维度（bge-m3 = 1024）；缺省跟随注入的 dense provider */
@@ -12,10 +12,23 @@ export interface BgeM3Int8Options {
   /** 注入的 ONNX dense provider（阶段2a OnnxEmbeddingProvider 或 fake）；缺省只有词法 sparse */
   dense?: { embed(texts: string[]): Promise<number[][]> };
   sparseDim?: number;
-  /** 缓存上限（条）；超出整表清空，避免无限增长。缺省 2000 */
+  /**
+   * 缓存上限（条）；超出按插入序淘汰最旧 10%（2026-12-05 改）。
+   * 旧实现超限整表清空：记忆库 8000+ 条、每次召回 24 条，清空后下一次召回全部重新编码，
+   * 实测热态仍要 12s 且 CPU 4 核打满 —— 与「缓存命中就快」的设计意图相反。
+   * 缺省 10000（≈40MB），覆盖常用候选集。
+   */
   cacheLimit?: number;
   /** dense 失败永久降级 hash 时的回调（供装配层审计，本模块不伪造审计） */
   onFallback?: (reason: string) => void;
+  /**
+   * dense 向量持久缓存（2026-12-05 召回提速）。命中即跳过 ONNX 推理：
+   * bge-m3-int8 单条正文约 300ms，一次召回 16 条候选 → 命中率决定召回是 0.5s 还是 5s。
+   * 缺省不注入（纯进程内缓存，语义与改造前一致）。
+   */
+  denseCache?: DenseVectorCache;
+  /** 每批编码的诊断回调（编码条数 / 进程内命中 / 落盘命中），供装配层写动作日志 */
+  onStats?: (s: { total: number; encoded: number; memoryHits: number; persistHits: number }) => void;
 }
 
 function tokenId(tok: string, dim: number): number {
@@ -70,7 +83,7 @@ export class BgeM3Int8Provider implements EmbeddingProvider {
   constructor(opts: BgeM3Int8Options = {}) {
     this.opts = opts;
     this.sparseDim = opts.sparseDim ?? 30000;
-    this.cacheLimit = opts.cacheLimit ?? 2000;
+    this.cacheLimit = opts.cacheLimit ?? 10000;
     this.dim = opts.dim ?? 1024;
     this.denseAlive = Boolean(opts.dense);
   }
@@ -99,10 +112,25 @@ export class BgeM3Int8Provider implements EmbeddingProvider {
   async embedHybrid(texts: string[]): Promise<HybridEmbedding[]> {
     const out: (HybridEmbedding | undefined)[] = Array.from({ length: texts.length });
     const miss: number[] = [];
+    let memoryHits = 0;
+    let persistHits = 0;
     for (let i = 0; i < texts.length; i++) {
-      const cached = this.cache.get(texts[i]!);
-      if (cached) out[i] = cached;
-      else miss.push(i);
+      const text = texts[i]!;
+      const cached = this.cache.get(text);
+      if (cached) { out[i] = cached; memoryHits++; continue; }
+      // 持久缓存（2026-12-05）：重启后仍然有效；sparse 恒定本机词法现算，不进缓存。
+      const persisted = this.opts.denseCache?.get(text) ?? null;
+      if (persisted && persisted.length === this.dim) {
+        const vec: HybridEmbedding = {
+          dense: normalizeDense(persisted),
+          sparse: lexicalSparse(text, this.sparseDim),
+        };
+        this.remember(text, vec);
+        out[i] = vec;
+        persistHits++;
+        continue;
+      }
+      miss.push(i);
     }
     if (miss.length > 0) {
       const denseVecs = await this.embed(miss.map((i) => texts[i]!));
@@ -112,14 +140,45 @@ export class BgeM3Int8Provider implements EmbeddingProvider {
           dense: denseVecs[k] ?? embedSync(text, this.hash.dim),
           sparse: lexicalSparse(text, this.sparseDim),
         };
-        if (this.cache.size >= this.cacheLimit) this.cache.clear();
-        this.cache.set(text, vec);
+        this.remember(text, vec);
+        this.opts.denseCache?.set(text, vec.dense);
         out[miss[k]!] = vec;
       }
     }
+    this.opts.onStats?.({ total: texts.length, encoded: miss.length, memoryHits, persistHits });
     return out as HybridEmbedding[];
+  }
+
+  /** 进程内缓存写入（含容量淘汰）；只影响性能，不影响结果 */
+  private remember(text: string, vec: HybridEmbedding): void {
+    this.evictIfNeeded();
+    this.cache.set(text, vec);
+  }
+
+  /**
+   * 缓存淘汰（2026-12-05）：超上限时按插入序淘汰最旧 10%，不再整表清空。
+   * 整表清空会让下一次召回把 24 条 doc 全部重新编码（实测热态仍 12s、CPU 4 核满）。
+   */
+  private evictIfNeeded(): void {
+    if (this.cache.size < this.cacheLimit) return;
+    const drop = Math.max(1, Math.floor(this.cacheLimit * 0.1));
+    let n = 0;
+    for (const key of this.cache.keys()) {
+      this.cache.delete(key);
+      if (++n >= drop) break;
+    }
   }
 
   /** 仅供测试/诊断：当前 dense 是否存活 */
   get denseEnabled(): boolean { return this.denseAlive; }
+
+  /**
+   * 仅供测试/诊断：当前 dense 通道的身份（null = 未注入，纯词法）。
+   * 用于区分「进程内推理（onnx-…）」与「worker 隔离（onnx-worker-…）」，
+   * 装配层与测试据此确认 2026-12-05 的 worker 隔离真的生效。
+   */
+  get denseId(): string | null {
+    const dense = this.opts.dense as { id?: string } | undefined;
+    return dense?.id ?? null;
+  }
 }

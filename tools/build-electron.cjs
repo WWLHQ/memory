@@ -104,6 +104,24 @@ buildSync({
 console.log('preload.cjs built OK');
 
 /**
+ * 2026-12-05：embedding worker 产物（worker_threads 入口）。
+ * 为什么要单独产物：主进程 new Worker(path) 需要真实文件路径，不能塞进 main.cjs 的 bundle；
+ * dist-electron 已整体 asarUnpack，worker 与 main.cjs 同目录即可用 __dirname 定位。
+ * 外置包（tokenizers / onnxruntime-node）与 main 一致 → external 列表保持一致，
+ * 运行期从 dist-electron/node_modules 相对解析。
+ */
+buildSync({
+  entryPoints: [path.join(root, 'src/core/memagent/embedWorkerMain.ts')],
+  bundle: true,
+  platform: 'node',
+  format: 'cjs',
+  outfile: path.join(root, 'dist-electron/embed-worker.cjs'),
+  external: ['electron', 'pg', '@electric-sql/pglite'],
+  logLevel: 'warning',
+});
+console.log('embed-worker.cjs built OK（ONNX 推理 worker 入口）');
+
+/**
  * 批次62 A 方案：硬前置召回宿主钩子的**打包态产物**。
  * 宿主用系统 node 执行它，拿不到仓库源码、也不能指望原生 TS 剥离 → 必须自包含单文件（ESM）。
  * 入口 recallHookCli.ts 只是 IO 壳，逻辑复用 src/core/memagent/recallHook.ts 与 recallPrelude.ts，

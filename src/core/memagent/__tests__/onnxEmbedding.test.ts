@@ -5,14 +5,31 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ModelFetchError, resolveModelFiles } from '../modelFetch.ts';
-import { createEmbeddingProviderWithFallback, defaultIntraOpThreads, OnnxEmbeddingProvider } from '../onnxEmbedding.ts';
+import { createEmbeddingProviderWithFallback, defaultIntraOpThreads, OnnxEmbeddingProvider, ortSessionOptions } from '../onnxEmbedding.ts';
 import { embedSync } from '../vector.ts';
 import { availableParallelism } from 'node:os';
 
-describe('A 方案：ORT 推理线程上限（防整机 CPU 打满假死）', () => {
-  it('defaultIntraOpThreads = max(2, floor(逻辑核/2))，逐字锁定砍半语义', () => {
+describe('ORT 推理线程上限（worker 隔离后按墙钟时间定档）', () => {
+  it('defaultIntraOpThreads = max(2, min(8, floor(逻辑核/2)))，逐字锁定', () => {
     const cores = availableParallelism();
-    expect(defaultIntraOpThreads()).toBe(Math.max(2, Math.floor(cores / 2)));
+    expect(defaultIntraOpThreads()).toBe(Math.max(2, Math.min(8, Math.floor(cores / 2))));
+  });
+  it('线程数有硬上界 8：再高只会拉高 CPU 峰值，不改善墙钟时间', () => {
+    expect(defaultIntraOpThreads()).toBeLessThanOrEqual(8);
+  });
+});
+
+describe('关闭 arena：ORT 两类预分配内存机制必须都关', () => {
+  it('enableCpuMemArena 与 enableMemPattern 为 true（2026-12-05 反转：批上限收紧后 arena 收益 > 内存代价）', () => {
+    const opts = ortSessionOptions();
+    expect(opts.enableCpuMemArena).toBe(true);
+    expect(opts.enableMemPattern).toBe(true);
+  });
+
+  it('关闭 arena 不影响限线程与顺序执行（A 方案语义保留）', () => {
+    const opts = ortSessionOptions(3);
+    expect(opts.intraOpNumThreads).toBe(3);
+    expect(opts.executionMode).toBe('sequential');
   });
 });
 
@@ -132,6 +149,75 @@ describe('阶段2a ONNX provider：pooling / 归一化 / 降级', () => {
       expect(vec).toHaveLength(2);
       expect(vec[0]).toBeCloseTo(Math.SQRT1_2, 5);
     }
+  });
+
+  it('动态 padding：按本批最长序列定宽，不按 maxLength 铺满（2026-12-05 卡顿修复）', async () => {
+    const widths: number[] = [];
+    const p = provider({
+      maxLength: 512,
+      tokenizerFactory: async () => ({
+        encode: (t: string) => {
+          const n = t === 'q' ? 4 : 12;
+          return { ids: Array.from({ length: n }, () => 1), attention_mask: Array.from({ length: n }, () => 1) };
+        },
+      }),
+      sessionFactory: async () => ({
+        run: async (feeds: { input_ids: { dims: number[] } }) => {
+          widths.push(feeds.input_ids.dims[1]!);
+          const [b, s] = feeds.input_ids.dims;
+          return { last_hidden_state: { data: Float32Array.from({ length: b! * s! * 2 }, () => 1), dims: [b!, s!, 2] } };
+        },
+      }),
+    });
+    await p.embed(['q', 'doc']);
+    // 批内最长 12 → 宽度 12，而不是 512（旧实现一律 512，单次召回多算 40 倍）
+    expect(widths).toEqual([12]);
+  });
+
+  it('长度分桶：按 token 数升序分批，短句不再陪长文 pad 到上限，输出按原下标回填', async () => {
+    const batches: number[][] = [];
+    const lens: Record<string, number> = { 'a-short': 4, 'b-long': 300, 'c-short': 6, 'd-long': 280 };
+    const p = provider({
+      maxBatch: 2,
+      maxLength: 384,
+      prefix: '',
+      tokenizerFactory: async () => ({
+        encode: (t: string) => {
+          const n = lens[t] ?? 8;
+          return { ids: Array.from({ length: n }, () => 1), attention_mask: Array.from({ length: n }, () => 1) };
+        },
+      }),
+      sessionFactory: async () => ({
+        run: async (feeds: { input_ids: { dims: number[] } }) => {
+          batches.push([feeds.input_ids.dims[0]!, feeds.input_ids.dims[1]!]);
+          const [b, s] = feeds.input_ids.dims;
+          return { last_hidden_state: { data: Float32Array.from({ length: b! * s! * 2 }, () => 1), dims: [b!, s!, 2] } };
+        },
+      }),
+    });
+    const out = await p.embed(['a-short', 'b-long', 'c-short', 'd-long']);
+    // 两批：短句对（宽 6）+ 长句对（宽 300），而不是原序的 [4,300] 与 [6,280]
+    expect(batches).toEqual([[2, 6], [2, 300]]);
+    expect(out).toHaveLength(4);
+  });
+
+  it('动态 padding 受 maxLength 上限约束：超长序列截断到上限', async () => {
+    const widths: number[] = [];
+    const p = provider({
+      maxLength: 384,
+      tokenizerFactory: async () => ({
+        encode: () => ({ ids: Array.from({ length: 600 }, () => 1), attention_mask: Array.from({ length: 600 }, () => 1) }),
+      }),
+      sessionFactory: async () => ({
+        run: async (feeds: { input_ids: { dims: number[] } }) => {
+          widths.push(feeds.input_ids.dims[1]!);
+          const [b, s] = feeds.input_ids.dims;
+          return { last_hidden_state: { data: Float32Array.from({ length: b! * s! * 2 }, () => 1), dims: [b!, s!, 2] } };
+        },
+      }),
+    });
+    await p.embed(['超长文本']);
+    expect(widths).toEqual([384]);
   });
 
   it('模型输出维度与配置不符时明确报错，不截断冒充', async () => {

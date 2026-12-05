@@ -9,15 +9,17 @@ import { createEmbeddingProvider } from './vector.ts';
 import type { EmbeddingProvider } from './types.ts';
 
 /**
- * A 方案（2026-12-04）：ORT 推理线程上限 = 逻辑核一半（最少 2）。
- * 根因：缺省 intra_op_num_threads=全部逻辑核，单次推理即把整机 CPU 打满，
- * UI 与其它进程抢不到核，形成「冷启动卡死假象」。砍半后 UI 始终有核可用。
+ * ORT 推理线程：min(8, 逻辑核/2)，最少 2（2026-12-05 第三次调整）。
+ * 演进：全部逻辑核（整机打满）→ 核/2=10（仍占 50%）→ 4（护 UI，但单次召回 12–14s）。
+ * 现在 worker_threads 已把推理与主进程事件循环隔离（召回期间 /api/health 1–2ms），
+ * 线程数的唯一影响变成「同样多的计算用多久算完」：4→8 线程让墙钟时间减半、CPU 峰值翻倍，
+ * 总 CPU 时间不变；配合 dense 向量持久缓存（多数候选不再推理），尖峰出现频率也大幅下降。
  */
 export function defaultIntraOpThreads(): number {
   try {
-    return Math.max(2, Math.floor(availableParallelism() / 2));
+    return Math.max(2, Math.min(8, Math.floor(availableParallelism() / 2)));
   } catch {
-    return 4;
+    return 2;
   }
 }
 
@@ -105,6 +107,31 @@ function toInt64(data: Int32Array | BigInt64Array): BigInt64Array {
   return data instanceof BigInt64Array ? data : BigInt64Array.from(data as Int32Array, (x) => BigInt(x));
 }
 
+/**
+ * ORT 会话选项（2026-12-05 反转 arena 结论）：
+ * - enableCpuMemArena=true / enableMemPattern=true：按上次执行的分配模式复用内存块。
+ *   2026-12-04 内存事故时关掉它是保守选择（当时 batch=65×512，arena 把峰值钉在 GB 级且不归还）；
+ *   现在候选 16 条 × maxLength 256 × maxBatch 8，arena 峰值可控（实测 RSS +115MB），
+ *   换来同批推理 **-28%**（16 条真实正文：3480ms → 2515ms）。仍保留「arena 不归还」的观察口径：
+ *   若 RSS 长期只涨不落，先调 maxBatch/maxLength，再考虑关 arena。
+ * - executionMode=sequential：避免 intra-op 之外的并行抢核。
+ * 抽成纯函数供测试逐字锁定，不依赖运行时是否装了 onnxruntime-node。
+ */
+export interface OrtSessionOptions {
+  intraOpNumThreads: number;
+  executionMode: 'sequential' | 'parallel';
+  enableCpuMemArena: boolean;
+  enableMemPattern: boolean;
+}
+export function ortSessionOptions(intraOpNumThreads: number = defaultIntraOpThreads()): OrtSessionOptions {
+  return {
+    intraOpNumThreads,
+    executionMode: 'sequential',
+    enableCpuMemArena: true,
+    enableMemPattern: true,
+  };
+}
+
 async function defaultSessionFactory(
   path: string,
   intraOpNumThreads: number = defaultIntraOpThreads(),
@@ -113,13 +140,10 @@ async function defaultSessionFactory(
   const ort = await import(specifier) as {
     Tensor: new (type: string, data: Int32Array | BigInt64Array, dims: number[]) => unknown;
     InferenceSession: {
-      create(
-        path: string,
-        opts?: { intraOpNumThreads?: number; executionMode?: 'sequential' | 'parallel' },
-      ): Promise<{ run(feeds: Record<string, unknown>): Promise<unknown> }>;
+      create(path: string, opts?: OrtSessionOptions): Promise<{ run(feeds: Record<string, unknown>): Promise<unknown> }>;
     };
   };
-  const session = await ort.InferenceSession.create(path, { intraOpNumThreads, executionMode: 'sequential' });
+  const session = await ort.InferenceSession.create(path, ortSessionOptions(intraOpNumThreads));
   return {
     async run(feeds) {
       const wrapped = Object.fromEntries(
@@ -133,10 +157,22 @@ async function defaultSessionFactory(
 
 export { defaultSessionFactory, defaultTokenizerFactory };
 
-function padMatrix(rows: number[][], maxLength: number): { data: Int32Array; dims: number[] } {
-  const data = new Int32Array(rows.length * maxLength);
-  rows.forEach((row, i) => data.set(row.slice(0, maxLength), i * maxLength));
-  return { data, dims: [rows.length, maxLength] };
+/**
+ * 本批实际 padding 宽度 = min(上限, 本批最长序列)。
+ * 2026-12-05 卡顿修复：原先固定 pad 到 maxLength（512），query 只有十几个 token 也要按 512 算，
+ * 整批 65 条一律 512 → 单次召回 3.3 万 token 进模型（实测主进程 4 核打满 35s，/api/health 阻塞 >10s）。
+ * 按批内真实长度 padding 后，短句批次的计算量与显存线性下降，语义完全不变（mask 仍按真实长度）。
+ */
+function padWidth(rows: number[][], maxLength: number): number {
+  let w = 1;
+  for (const r of rows) if (r.length > w) w = r.length;
+  return Math.max(1, Math.min(maxLength, w));
+}
+
+function padMatrix(rows: number[][], width: number): { data: Int32Array; dims: number[] } {
+  const data = new Int32Array(rows.length * width);
+  rows.forEach((row, i) => data.set(row.slice(0, width), i * width));
+  return { data, dims: [rows.length, width] };
 }
 
 /** mean pooling + L2 归一化；维度不一致直接报错，绝不截断/补零冒充模型输出 */
@@ -213,18 +249,32 @@ export class OnnxEmbeddingProvider implements EmbeddingProvider {
       return { ids, mask, type: e.type_ids ?? ids.map(() => 0) };
     }));
     const maxBatch = Math.max(1, this.opts.maxBatch ?? 8);
-    const out: number[][] = [];
-    for (let i = 0; i < encoded.length; i += maxBatch) {
-      const chunk = encoded.slice(i, i + maxBatch);
+    // 长度分桶（2026-12-05 召回提速）：按 token 数升序分组，避免「一条长文把整批撑到上限」。
+    // 真实记忆正文长度极不均（实测 16 条候选：10–384 token，5 条被截断在上限），
+    // 原序分块让短句陪长文一起 pad 到 384 → 白算。分桶后同批宽度≈同批最长，实测 -31%；
+    // 语义不变（每条独立推理，mask 仍按真实长度），输出按原下标回填。
+    const order = encoded
+      .map((_, i) => i)
+      .sort((a, b) => encoded[a]!.ids.length - encoded[b]!.ids.length || a - b);
+    const out: number[][] = Array.from({ length: encoded.length }, () => []);
+    for (let i = 0; i < order.length; i += maxBatch) {
+      // 每块推理前让出一次事件循环：Electron 主进程与本机 health 端口同线程，
+      // 连续 session.run 会把 /api/health 拖过 3s 触发桌面壳误判离线（2026-12-05 实测 3.8–4.7s）。
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const idxs = order.slice(i, i + maxBatch);
+      const chunk = idxs.map((k) => encoded[k]!);
+      // 三个 feed 必须同宽：宽度按本批最长序列算一次，绝不各自 padding 造成维度不一致
+      const width = padWidth(chunk.map((e) => e.ids), maxLength);
       const feeds = {
-        input_ids: padMatrix(chunk.map((e) => e.ids), maxLength),
-        attention_mask: padMatrix(chunk.map((e) => e.mask), maxLength),
-        token_type_ids: padMatrix(chunk.map((e) => e.type), maxLength),
+        input_ids: padMatrix(chunk.map((e) => e.ids), width),
+        attention_mask: padMatrix(chunk.map((e) => e.mask), width),
+        token_type_ids: padMatrix(chunk.map((e) => e.type), width),
       };
       const hidden = await session.run(feeds);
       const h = hidden.last_hidden_state ?? hidden.output_0 ?? Object.values(hidden)[0];
       if (!h) throw new MemAgentError('E_VECTOR', 'ONNX 未返回 hidden state');
-      out.push(...poolAndNormalize(h, chunk.map((e) => e.mask), this.dim, chunk.length));
+      const vecs = poolAndNormalize(h, chunk.map((e) => e.mask), this.dim, chunk.length);
+      vecs.forEach((v, j) => { out[idxs[j]!] = v; });
     }
     return out;
   }

@@ -112,4 +112,65 @@ describe('阶段B 双路 provider（显式启用、默认装配仍 hash）', () 
     expect(out[0]!.dense).toEqual([1, 0, 0]);
     expect(out[2]!.dense).toEqual([1, 0, 0]);
   });
+
+  it('缓存超上限只淘汰最旧 10%，不整表清空（2026-12-05 卡顿修复）', async () => {
+    const batches: string[][] = [];
+    const p = new BgeM3Int8Provider({
+      dim: DIM,
+      cacheLimit: 4,
+      dense: {
+        embed: async (texts) => {
+          batches.push([...texts]);
+          return texts.map(() => [1, 0, 0]);
+        },
+      },
+    });
+    await p.embedHybrid(['a', 'b', 'c', 'd']); // 填满 4
+    await p.embedHybrid(['e']); // 触发淘汰：只删最旧的 1 条（a）
+    await p.embedHybrid(['b', 'c', 'd']); // 仍命中，不得再调 dense
+    expect(batches).toHaveLength(2);
+    expect(batches[1]).toEqual(['e']);
+  });
+
+  it('持久缓存命中即跳过 dense 推理，未命中才编码并写回（2026-12-05 召回提速）', async () => {
+    const store = new Map<string, number[]>();
+    store.set('已缓存正文', [0, 3, 4]); // 维度 3，需与 provider dim 自洽
+    const batches: string[][] = [];
+    const stats: { total: number; encoded: number; memoryHits: number; persistHits: number }[] = [];
+    const p = new BgeM3Int8Provider({
+      dim: 3,
+      dense: {
+        embed: async (texts) => {
+          batches.push([...texts]);
+          return texts.map(() => [1, 0, 0]);
+        },
+      },
+      denseCache: {
+        get: (t) => store.get(t) ?? null,
+        set: (t, v) => { store.set(t, v); },
+        get count() { return store.size; },
+        close: () => {},
+      },
+      onStats: (s) => stats.push(s),
+    });
+    const out = await p.embedHybrid(['已缓存正文', '新正文']);
+    // 只有新正文进模型；缓存命中项直接复用落盘向量（已 L2 归一化）
+    expect(batches).toEqual([['新正文']]);
+    expect(out[0]!.dense[1]).toBeCloseTo(0.6, 10);
+    expect(out[0]!.dense[2]).toBeCloseTo(0.8, 10);
+    expect(store.has('新正文')).toBe(true);
+    expect(stats[0]).toEqual({ total: 2, encoded: 1, memoryHits: 0, persistHits: 1 });
+  });
+
+  it('落盘向量维度不符时视为未命中，绝不用脏数据算相似度', async () => {
+    const batches: string[][] = [];
+    const p = new BgeM3Int8Provider({
+      dim: 4,
+      dense: { embed: async (texts) => { batches.push([...texts]); return texts.map(() => [1, 0, 0, 0]); } },
+      denseCache: { get: () => [1, 2], set: () => {}, count: 0, close: () => {} },
+    });
+    const out = await p.embedHybrid(['x']);
+    expect(batches).toHaveLength(1);
+    expect(out[0]!.dense).toEqual([1, 0, 0, 0]);
+  });
 });
