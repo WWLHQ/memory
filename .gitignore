@@ -66,6 +66,13 @@ e2e/.cde.json
 # 外部程序误写到仓库根目录的日志（如显卡驱动 umdlogs），非项目资产
 /NVIDIA Corporation/
 
+# 一次性验证探针 / 截图 / 探针日志（AGENTS.md §0.1 临时物，用完即删且不入库）
+/.tmp-*
+/e2e/.tmp-*
+
+# Trae 编辑器的本地规格目录（非项目资产，由 IDE 生成）
+/.trae/
+
 # T1/T2（2026-12-04）：ONNX 原生包生产子树与 bge-m3 模型缓存——均为构建机资产。
 # 660MB 级文件不进 git（GitHub 100MB 上限）；打包时由 ensure-native-runtime.cjs /
 # electron-builder extraResources 从这里复制进产物，git 里只有 SHA 清单与下载脚本。
