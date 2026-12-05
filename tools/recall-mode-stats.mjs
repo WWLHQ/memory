@@ -1,47 +1,21 @@
 #!/usr/bin/env node
 // tools/recall-mode-stats.mjs
-// 只读统计 mode_dispatch 审计：动态定位数据根，按 source / mode→applied / weights_source 分组。
+// 只读统计 mode_dispatch 审计：按 source / mode→applied / weights_source 分组。
+// 2026-12-05（批次70）：改走 tools/audit-reader.mjs 双读口——审计已迁 SQLite，
+//   只读 jsonl 会漏掉 12-05 10:30 之后的全部 mode_dispatch（本机 291 条里漏 128 条）。
 // 参考 tools/recall-stats.mjs；不改库、不写审计。
-import { readFileSync, existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { homedir } from 'node:os';
+import { loadAuditRecords, resolveDataDirs } from './audit-reader.mjs';
 
-const APP = process.env.APPDATA || process.env.LOCALAPPDATA;
-const legacy = APP ? join(APP, 'MultiAgent Memory') : join(homedir(), '.config', 'multiagent-memory');
-
-function dataRootConfig() {
-  try { return JSON.parse(readFileSync(join(legacy, 'data-root.json'), 'utf8')); }
-  catch { return {}; }
-}
-const cfg = dataRootConfig();
-const root = (typeof cfg.root === 'string' && cfg.root.trim()) ? cfg.root.trim() : legacy;
-const ledgerDir = (typeof cfg.ledgerDir === 'string' && cfg.ledgerDir.trim())
-  ? cfg.ledgerDir.trim() : join(root, 'data');
+const dirs = resolveDataDirs();
+const root = dirs.root;
+const ledgerDir = dirs.ledgerDir;
 
 const sinceIdx = process.argv.indexOf('--since');
 const sinceRaw = sinceIdx >= 0 ? process.argv[sinceIdx + 1] : null;
 const since = sinceRaw ? Date.parse(sinceRaw) : NaN;
 
-function* auditFiles() {
-  const main = join(ledgerDir, 'audit.jsonl');
-  if (existsSync(main)) yield main;
-  const arc = join(ledgerDir, 'audit-archive');
-  if (existsSync(arc)) {
-    for (const f of readdirSync(arc).filter((f) => f.endsWith('.jsonl')).sort()) yield join(arc, f);
-  }
-}
-
-const rows = [];
-for (const f of auditFiles()) {
-  for (const line of readFileSync(f, 'utf8').split('\n')) {
-    if (!line || !line.includes('mode_dispatch')) continue;
-    let o;
-    try { o = JSON.parse(line); } catch { continue; }
-    if (o.action !== 'mode_dispatch') continue;
-    if (!Number.isNaN(since) && !(o.ts >= since)) continue;
-    rows.push(o);
-  }
-}
+const loaded = loadAuditRecords({ ledgerDir, since: Number.isNaN(since) ? null : since });
+const rows = loaded.records.filter((o) => o.action === 'mode_dispatch');
 
 function group(keyFn) {
   const m = new Map();

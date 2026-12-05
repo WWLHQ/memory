@@ -5,7 +5,7 @@
 //   · 两套口径互相校验：① leave-one-out 客观排名（query 取自记忆自身标题，目标=自己）；
 //     ② 真实审计 query 的行为差异（top1 覆盖率 / evidence_thin / 与基线的 top5 重合度，无人工标注故不算质量真值）。
 // 用法：node tools/eval-semantic-offline.mjs [--loo 300] [--audit 150] [--model-dir <path>] [--json]
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
@@ -96,21 +96,17 @@ function queryFrom(text) {
 }
 const looTargets = sampleEvenly(mems, LOO_N).filter((m) => queryFrom(textOf(m)).length >= 8);
 
-// 真实审计 query（现役 + 归档），去重后等距抽样；无人工标注，只做行为对比
+// 真实审计 query（2026-12-05 批次70：改走双读口——审计已迁 SQLite，只读 jsonl 会漏 12-05 之后的 query，
+// 评估样本会整体偏向旧提问）；去重后等距抽样，无人工标注，只做行为对比
 const auditQueries = [];
 try {
-  const files = [join(ledgerDir, 'audit.jsonl')];
-  const archiveDir = join(ledgerDir, 'audit-archive');
-  if (existsSync(archiveDir)) for (const f of readdirSync(archiveDir)) if (f.endsWith('.jsonl')) files.push(join(archiveDir, f));
+  const { loadAuditRecords } = await import('./audit-reader.mjs');
   const seen = new Set();
-  for (const f of files) {
-    for (const line of readFileSync(f, 'utf8').split('\n')) {
-      if (!line) continue;
-      let o; try { o = JSON.parse(line); } catch { continue; }
-      if (o?.action !== 'recall') continue;
-      const q = o.detail?.query;
-      if (typeof q === 'string' && q.trim() && !seen.has(q)) { seen.add(q); auditQueries.push(q.trim()); }
-    }
+  // 只取 recall 的 query，不按时间截断（历史 query 也是真实使用的分布）
+  for (const o of loadAuditRecords({ ledgerDir }).records) {
+    if (o?.action !== 'recall') continue;
+    const q = o.detail?.query;
+    if (typeof q === 'string' && q.trim() && !seen.has(q)) { seen.add(q); auditQueries.push(q.trim()); }
   }
 } catch (e) { console.error('审计读取失败（继续只做 LOO）:', String(e)); }
 const auditSample = sampleEvenly(auditQueries, AUDIT_N);

@@ -484,3 +484,59 @@ score = rel^(1 + κ·boost) × ((1-δ) + δ·(w_f·f + w_i·imp + w_c·conf + w_
    当前数据：纯门控三池 1.0 / 0.872 / 0.974 优于 δ0.10+κ0.20 的 0.882 / 0.851 / 0.838。
 2. `recallEval.rescoreRow / rankIds / evaluateRecallWeights` 已接 `shape` 参数，离线评估必须与在线同源或显式传 LEGACY。
 3. 参数页尚无 δ/κ 输入口；`coreSaveGrowthConfig` 已改为继承账本现值，任何保存都不会重置形状。
+
+## 十五、审计统计口径修复（2026-12-05，批次70）：双读口 + 目录收口
+
+### 15.1 真问题（不是「漏一部分」，是「整轮没数」）
+
+`tools/recall-stats.mjs` 一直按 `<数据根>/audit.jsonl` 找审计，但账本早已迁到 `<数据根>/data/`（指针里的 `ledgerDir`）：
+
+```
+node tools/recall-stats.mjs
+→ 审计日志不存在：D:/MultiAgent Memory\audit.jsonl      # 文件根本不在这层
+```
+
+即「一周观察统计漏数」的实际形态是**统计跑不出来**；即便路径对了，也只读 jsonl 而 jsonl 停在 12-05 10:30。
+
+### 15.2 两源实测关系（12-05 20:20 现查）
+
+| 指标 | SQLite `audit` 表 | `audit.jsonl` + `audit-archive/` |
+|---|---|---|
+| 时间范围 | 12-01 20:21 → 现在 | 12-01 20:21 → 12-05 10:30 |
+| 行数 | 18,659 | 100,570（3 档） |
+| recall 条数 | 291 | 163（全历史合并后 1,686） |
+| 与对方的关系 | **超集**（缺 1 条：切换瞬间的 `req_col_1796437814082_0_err`） | 含 35,942 行重复（write 重试行 + 迁移重写） |
+
+结论：SQLite 是现役超集，但**不能只读 SQLite**（会丢那条切换瞬间的记录，也会在换机/重装后退化成空表）；
+**更不能两个都读**（会重复计 35,942 行）。唯一正确做法是并集 + 去重。
+
+### 15.3 落地：`tools/audit-reader.mjs`
+
+- 合并规则：SQLite 先入（`select doc from audit [where ts >= ?]`），jsonl（在档 + `audit-archive/`）按
+  `key = request_id|action|ts` 补入，key 已存在则丢弃并计入 `duplicates_removed`；结果按 `ts` 升序。
+- 目录解析收口：`resolveDataDirs()` 读 `%APPDATA%\MultiAgent Memory\data-root.json` 的 `root` + `ledgerDir`，
+  缺省回 `<root>/data`。显式 `--root` 时按约定取 `<root>/data`，并兼容「`--root` 目录下直接就有 audit.jsonl」的旧布局。
+- 降级纪律：`node:sqlite` 不可用（< 22.5）/ 库不存在 / 无 `audit` 表 → 退回只读 jsonl，并在 `warnings` 里写明原因，不静默当空账本。
+- 覆盖率重算改用 SQLite `memories` 表的 `doc`（8,494 条，现役），旧 `memories.db.json`（61 MB，停在 10:08）作兜底。
+
+### 15.4 三个脚本统一接双读口
+
+| 脚本 | 改前 | 改后（12-05 实测） |
+|---|---|---|
+| `recall-stats.mjs` | 退出码 1「审计日志不存在」 | recall 1,686 次（全历史含归档）；`--since 2026-12-05T00:00+08:00` → 139 次 |
+| `recall-mode-stats.mjs` | 只读 jsonl → 163 条 mode_dispatch | 1,453 条（auto 1,356 / manual 64 / 无 source 33） |
+| `eval-semantic-offline.mjs` | 只读 jsonl → 审计 query 少 128 次（偏差向旧提问） | 改读双读口；语料仍走 `memories.db.json`（`embedding` 只在 JSON 里） |
+
+### 15.5 判据
+
+- `tools/__tests__/audit-reader.test.mjs` 8 例：并集去重 / write 重试行折叠 / SQLite 缺失告警 / `--since` 双源生效 /
+  `withSqlite=false` / archive 补齐 / 目录解析两条。
+- 变异：把 `byKey` 改成 `byKey.set` 无条件覆盖 → 「jsonl 独有 1 条」用例红；去掉 `since` 传参 → `--since` 用例红。
+- 诚实边界：合并按 `request_id|action|ts`，本机重复只出现在 write 重试行（recall / mcp_call / mode_dispatch 实测零重复）；
+  若将来出现同毫秒同 request 的不同事件，会被折叠成一条——`duplicates_removed` 会暴露这个数量。
+
+### 15.6 遗留
+
+1. `eval-semantic-offline.mjs` 的语料仍读 JSON 账本（`embedding` 字段只在 JSON 里，SQLite `memories` 表未存向量）→ 语料会随 JSON 停写而老化。
+2. 审计 `latency_ms` 含非 UI 调用方与 128 s 异常值（hook/长任务），不能直接当「召回慢」的证据。
+3. δ 定标门槛：dense 有效样本（`mems_detail.length >= 3`）现 **22 条**（总 40 条），到 30+ 再扫 `δ∈{0.05,0.10,0.15}`。

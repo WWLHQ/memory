@@ -2,30 +2,31 @@
 // 为什么需要它：A 方案（覆盖率融合）的收益是用 leave-one-out 评测器证明的，那是「模拟检索」；
 //   真实使用里会不会真的更容易搜到，只能看审计里每次 recall 的 hits / evidence_thin / 延迟。
 // 设计约束（诚实、可复核）：
-//   · 只读 audit.jsonl 与 memories.db.json；--snapshot 只追加一份统计快照到仓库内 specs/reports/。
+//   · 只读审计与账本；--snapshot 只追加一份统计快照到仓库内 specs/reports/。
 //   · 不编造指标：缺字段（老审计没有 latency_ms 之类）就如实跳过并在输出里标注覆盖率。
 //   · top1 覆盖率用生产的 tokenCoverage 重算（import forgetting.ts），与线上口径一致。
 //   · 样本量不足时明确说「不足以下结论」，不给小数精度伪装可信度。
+//
+// 2026-12-05（批次70）双读口 + 目录收口：
+//   · 审计已迁 `memories.sqlite.db` 的 audit 表（audit.jsonl 停在 12-05 10:30）；只读 jsonl 会漏 128 次召回。
+//     统一走 `tools/audit-reader.mjs`（SQLite 优先 + jsonl 补历史 + 去重），本文件不再自己解析审计。
+//   · 账本真位置是 `<root>/data`（指针的 ledgerDir），不是 `<root>`。旧代码按 `<root>/audit.jsonl` 找，
+//     文件早已不在那儿 → 直接退出「审计日志不存在」，等于本工具前几周一直没跑出数。
+//
 // 用法：
 //   node tools/recall-stats.mjs                       # 全量统计（含上线前后对比）
 //   node tools/recall-stats.mjs --since 2026-11-12T08:00  # 只看某个时刻之后（通常是重启后）
 //   node tools/recall-stats.mjs --json                # 机器可读
 //   node tools/recall-stats.mjs --snapshot            # 追加快照到 specs/reports/recall-snapshots.jsonl
+//   node tools/recall-stats.mjs --file <x.jsonl>      # 只统计单个 jsonl（不读 SQLite）
+//   node tools/recall-stats.mjs --root <数据根>        # 覆盖数据根（账本默认取 <root>/data）
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { LEDGER_JSON_NAME, loadAuditRecords, resolveDataDirs } from './audit-reader.mjs';
 
-const DB_FILE_NAME = 'memories.db.json';
-const AUDIT_FILE_NAME = 'audit.jsonl';
-const ROOT_DIR_NAME = 'MultiAgent Memory';
-const POINTER_NAME = 'data-root.json';
-
-function appDataDir() {
-  if (process.platform === 'win32') return process.env.APPDATA || join(homedir(), 'AppData', 'Roaming');
-  if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support');
-  return process.env.XDG_CONFIG_HOME || join(homedir(), '.config');
-}
+const require = createRequire(import.meta.url);
 
 function parseArgs(argv) {
   const a = { since: null, json: false, snapshot: false, file: null, root: null };
@@ -59,51 +60,70 @@ const vector = await import(pathToFileURL(resolve('src/core/memagent/vector.ts')
 // #46：证据不足率口径归一只认内核真源 resolveEvidenceThin，不在工具侧重复解读口径版本。
 const { resolveEvidenceThin } = await import(pathToFileURL(resolve('src/core/memagent/evidenceThin.ts')).href);
 
-/** 数据根：--file 指定 audit.jsonl；--root 指定数据根；否则按引导指针回落默认数据根 */
-function resolveDataDir() {
-  if (args.file) return dirname(resolve(args.file));
-  if (args.root) return resolve(args.root);
-  const fallback = join(appDataDir(), ROOT_DIR_NAME);
-  try {
-    const ptr = JSON.parse(readFileSync(join(fallback, POINTER_NAME), 'utf8'));
-    if (typeof ptr?.root === 'string' && ptr.root.trim()) return ptr.root.trim();
-  } catch {
-    // 指针缺失 → 用默认数据根，不猜别处
-  }
-  return fallback;
+/**
+ * 账本目录：--file 指定单个 jsonl；--root 指定数据根（账本默认 <root>/data）；
+ * 否则按引导指针的 ledgerDir，回落到 <默认根>/data。
+ * 兼容旧布局：显式 --root 且该目录下就有 audit.jsonl、没有 data/ 子目录时，把 root 当账本目录。
+ */
+function resolveLedger() {
+  if (args.file) return { ledgerDir: dirname(resolve(args.file)), withSqlite: false, root: null };
+  const dirs = resolveDataDirs({ root: args.root });
+  const asRoot = args.root ? resolve(args.root) : null;
+  const legacyLayout = asRoot
+    && existsSync(join(asRoot, 'audit.jsonl'))
+    && !existsSync(dirs.ledgerDir);
+  return { ledgerDir: legacyLayout ? asRoot : dirs.ledgerDir, withSqlite: true, root: dirs.root };
 }
 
-const dataDir = resolveDataDir();
-const auditPath = args.file ? resolve(args.file) : join(dataDir, AUDIT_FILE_NAME);
-if (!existsSync(auditPath)) {
-  console.error(`审计日志不存在：${auditPath}`);
+const ledger = resolveLedger();
+const loaded = loadAuditRecords({ ledgerDir: ledger.ledgerDir, since: args.since, withSqlite: ledger.withSqlite });
+const records = loaded.records;
+if (records.length === 0) {
+  console.error(`审计里没有任何可用记录：${ledger.ledgerDir}`);
+  for (const w of loaded.warnings) console.error(`  - ${w}`);
   console.error('（桌面端没运行过、或数据根换了位置 → 如实报错，不编造数据）');
   process.exit(1);
 }
 
-// 账本只用于重算 top1 覆盖率；缺失时不影响其余指标
-const dbPath = join(dataDir, DB_FILE_NAME);
+// 账本只用于重算 top1 覆盖率；优先 SQLite（现役），旧 JSON 账本兜底
 let memText = new Map();
-if (existsSync(dbPath)) {
+memText = readMemTextFromSqlite(join(ledger.ledgerDir, 'memories.sqlite.db'));
+if (memText.size === 0) memText = readMemTextFromJson(join(ledger.ledgerDir, LEDGER_JSON_NAME));
+
+function readMemTextFromSqlite(dbPath) {
+  const out = new Map();
+  if (!existsSync(dbPath)) return out;
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      for (const row of db.prepare('select mem_id, doc from memories').all()) {
+        const m = JSON.parse(row.doc);
+        out.set(row.mem_id, m.content_l1 || m.content || '');
+      }
+    } finally {
+      try { db.close(); } catch { /* 只读句柄 */ }
+    }
+  } catch {
+    return new Map(); // 读不到 → 覆盖率标不可用，不用 0 冒充
+  }
+  return out;
+}
+
+function readMemTextFromJson(dbPath) {
+  const out = new Map();
+  if (!existsSync(dbPath)) return out;
   try {
     const db = JSON.parse(readFileSync(dbPath, 'utf8'));
     for (const m of Object.values(db.memories ?? {})) {
-      if (m && m.mem_id) memText.set(m.mem_id, m.content_l1 || m.content || '');
+      if (m && m.mem_id) out.set(m.mem_id, m.content_l1 || m.content || '');
     }
   } catch {
-    memText = new Map(); // 账本损坏 → 覆盖率指标标为不可用，不用 0 冒充
+    return new Map();
   }
+  return out;
 }
 
-const records = [];
-for (const line of readFileSync(auditPath, 'utf8').split('\n')) {
-  if (!line.trim()) continue;
-  try {
-    records.push(JSON.parse(line));
-  } catch {
-    // 坏行跳过（轮转/半行写入）
-  }
-}
 
 const recalls = records
   .filter((r) => r.action === 'recall' && r.detail)
@@ -154,7 +174,21 @@ const sinceLabel = args.since ? new Date(args.since).toISOString() : '全部';
 const stats = {
   generated_at: new Date().toISOString(),
   since: sinceLabel,
-  audit_file: auditPath,
+  // 双读口来源：sqlite 是现役超集，jsonl 只补它没有的历史（去重后 only_here 才有值）
+  audit_source: {
+    ledger_dir: ledger.ledgerDir,
+    root: ledger.root,
+    sqlite_path: loaded.source.sqlite.path,
+    sqlite_rows: loaded.source.sqlite.rows,
+    sqlite_ok: loaded.source.sqlite.ok,
+    sqlite_error: loaded.source.sqlite.error,
+    jsonl_files: loaded.source.jsonl.files.length,
+    jsonl_rows: loaded.source.jsonl.rows,
+    jsonl_only_here: loaded.source.jsonl.only_here,
+    duplicates_removed: loaded.duplicates_removed,
+    merged_rows: records.length,
+    warnings: loaded.warnings,
+  },
   recall_calls: recalls.length,
   // 未命中是最直接的「搜不到」信号
   zero_hit_rate: rate(zeroHits, withHits.length),
@@ -184,7 +218,11 @@ if (!reliable.length) caveats.push('没有可靠会话的 mcp_call 审计，首�
 if (args.json) {
   console.log(JSON.stringify({ ...stats, caveats }, null, 2));
 } else {
-  console.log(`审计：${auditPath}`);
+  const src = stats.audit_source;
+  console.log(`账本：${src.ledger_dir}`);
+  console.log(`审计来源：SQLite ${src.sqlite_rows} 条${src.sqlite_ok ? '' : '（不可用）'} ＋ jsonl ${src.jsonl_files} 档 ${src.jsonl_rows} 行`
+    + ` → 去重后 ${src.merged_rows} 条（jsonl 独有 ${src.jsonl_only_here}，重复丢弃 ${src.duplicates_removed}）`);
+  if (src.warnings.length) for (const w of src.warnings) console.log(`  ⚠ ${w}`);
   console.log(`统计区间：${sinceLabel}｜recall ${stats.recall_calls} 次｜客户端：${stats.clients.join(', ') || '未知'}`);
   console.log('');
   const line = (label, value, extra = '') => console.log(`  ${label.padEnd(20)} ${value}${extra}`);

@@ -2374,3 +2374,20 @@ status: draft
 | 文案（产品语义） | `FeedbackLoopPage` 新增「这些权重的作用：只做门控微调」；`GrowthPage` 采纳提示改「门控微调」 | 无（文案，随页渲染） |
 
 > **门禁（2026-12-05 实跑）**：全量 `vitest run` 4939 例 / 6 红均为既有（AssistantPage、auditTrailHonesty×2、phase5E、phase5F、phase6Gate）；`tsc -p tsconfig.json` 与 `tsconfig.electron.json` 均 0 错；C 闸双变异红（`coef = lin` 忽略 δ → 5 红；`base = relevance` 忽略 κ → 2 红），还原后 64 例绿。
+
+## 批次70（2026-12-05）：审计统计双读口（SQLite 优先 + jsonl 补历史）
+
+> 方案真源：`specs/检索召回方案-gpahal-bge-m3-int8-2026-12-03.md` §十五。
+
+| 能力 | 代码落点 | 测试 |
+|---|---|---|
+| 审计读取唯一入口 | `tools/audit-reader.mjs`：`resolveDataDirs()`（指针 `root`/`ledgerDir`，缺省 `<root>/data`）、`loadAuditRecords({ledgerDir,since,withSqlite})`；SQLite 先入 + jsonl 按 `request_id|action|ts` 补入去重 + `ts` 升序；`node:sqlite` 不可用/库缺失/无 audit 表 → 退回 jsonl 并给 warnings | `tools/__tests__/audit-reader.test.mjs` 8 例（并集去重 / write 重试行折叠 / SQLite 缺失告警 / since 双源 + 闭区间边界 / withSqlite=false / archive 补齐 / 目录解析 ×2） |
+| 召回统计修复 | `tools/recall-stats.mjs`：删自带目录解析与 jsonl 解析，改 `loadAuditRecords`；`audit_source` 字段输出两源条数与去重数；覆盖率改读 SQLite `memories` 表、JSON 兜底；`--file` 只读单文件 | `npm run test:tools`（26 例） |
+| 模式分布修复 | `tools/recall-mode-stats.mjs`：改双读口，行数从 jsonl-only 的 163 → 1,453 | 同上 |
+| 离线评估 query 采样 | `tools/eval-semantic-offline.mjs`：审计 query 改双读口；语料仍 JSON（`embedding` 未入 SQLite） | 同上 |
+
+> **门禁（2026-12-05 实跑）**：`oxlint tools/` 0 错；`npm run test:tools` 26 例全绿（新增 8）；三脚本实跑：
+> `recall-stats` 全历史 1,686 次召回 / `--since 2026-12-05T00:00+08:00` 139 次；`recall-mode-stats` 1,453 条；
+> 双读合并 77,462 条（jsonl 独有 64,628、重复丢弃 35,942）。
+> C 闸双变异：去重失效（`if (false)`）→ 2 红；`since` 边界 `>=` 改 `>` → 1 红（首轮该变异曾全绿，即边界用例缺失；
+> 补「ts 恰好等于边界仍计入」后转红），还原后 26 例绿。上述计数为实跑瞬间快照，今天仍在增长的记录会让复跑数字 +1 左右。
