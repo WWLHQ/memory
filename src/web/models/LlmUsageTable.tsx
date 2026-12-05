@@ -14,7 +14,8 @@ export function LlmUsageTable({ usages, onChange }: Props) {
       <b>用途与通道</b>
       <div className="note">
         每个用途至少一个可用模型 · 勾选网络通道必须配端点 · Key 只存内存、界面脱敏 ·
-        裁决用途温度固定 0 · 网络不可用时自动回退本地（不提供关闭入口）。
+        裁决用途温度固定 0。<strong>当前只有写入精炼与查重裁决的温度/超时传入真实网关；</strong>
+        本地/网络/端点/Key 不按用途路由，rerank/growth 尚无执行调用点，相关项仅保存档案。
       </div>
       <table className="ltable" data-testid="usage-rows">
         <thead>
@@ -32,9 +33,13 @@ export function LlmUsageTable({ usages, onChange }: Props) {
           {USAGE_KEYS.map((u) => {
             const cfg = usages[u];
             const judgeLocked = u === 'judge'; // R4
+            const archived = u === 'rerank' || u === 'growth';
             return (
-              <tr key={u} data-testid={`usage-${u}`}>
-                <td style={{ textAlign: 'left' }}>{USAGE_LABELS[u]}</td>
+              <tr key={u} data-testid={`usage-${u}`} data-execution={archived ? 'archived-only' : 'temperature-timeout-applied'}>
+                <td style={{ textAlign: 'left' }}>
+                  {USAGE_LABELS[u]}
+                  {archived && <span className="dim" title="执行链未接入，本行配置仅保存档案"> · 仅存档</span>}
+                </td>
                 <td style={{ textAlign: 'center' }}>
                   <input
                     type="checkbox"

@@ -22,6 +22,9 @@ export interface TokenRecord {
   user_id: string;
   scope_project_ids: string[];
   is_admin: boolean;
+  /** 签发时继承的租户域；旧记录缺省 e1/t1（兼容历史本机令牌）。 */
+  enterprise_id?: string;
+  team_id?: string;
   label?: string;
   /** 绝对毫秒时间戳；缺省永不过期 */
   expires_at?: number;
@@ -37,6 +40,8 @@ export interface MintTokenInput {
   /** 必须晚于当前时间（过期即失效，签发一个立即过期的令牌毫无意义——明确拒绝） */
   expires_at?: number;
   created_by: string;
+  enterprise_id?: string;
+  team_id?: string;
 }
 
 export interface MintedToken {
@@ -87,11 +92,10 @@ function assertMintInput(input: MintTokenInput, now: number): void {
 }
 
 function recordToAccount(rec: TokenRecord): McpAccount {
-  // 本机单一信任域：team/enterprise 沿用默认（与 DEFAULT_MCP_ACCOUNT 同域）
   return {
     user_id: rec.user_id,
-    team_id: 't1',
-    enterprise_id: 'e1',
+    team_id: rec.team_id || 't1',
+    enterprise_id: rec.enterprise_id || 'e1',
     scope_project_ids: [...rec.scope_project_ids],
     is_admin: rec.is_admin === true,
   };
@@ -109,6 +113,8 @@ function mintRecord(input: MintTokenInput, now: number): MintedToken {
     ...(input.expires_at !== undefined ? { expires_at: input.expires_at } : {}),
     created_at: now,
     created_by: input.created_by.trim(),
+    ...(input.enterprise_id ? { enterprise_id: input.enterprise_id } : {}),
+    ...(input.team_id ? { team_id: input.team_id } : {}),
   };
   return { token, record };
 }
@@ -181,6 +187,10 @@ function normalizeRecords(records: unknown[]): TokenRecord[] {
       user_id: r.user_id.trim(),
       scope_project_ids: [...r.scope_project_ids],
       is_admin: r.is_admin === true,
+      ...(typeof r.enterprise_id === 'string' && r.enterprise_id.trim()
+        ? { enterprise_id: r.enterprise_id.trim() } : {}),
+      ...(typeof r.team_id === 'string' && r.team_id.trim()
+        ? { team_id: r.team_id.trim() } : {}),
       ...(typeof r.label === 'string' ? { label: r.label } : {}),
       ...(typeof r.expires_at === 'number' && Number.isFinite(r.expires_at) ? { expires_at: r.expires_at } : {}),
       created_at: r.created_at,

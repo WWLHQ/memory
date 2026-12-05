@@ -150,6 +150,9 @@ export async function runMintTokenTool(
     ...(label !== undefined ? { label } : {}),
     ...(expiresAt !== undefined ? { expires_at: expiresAt } : {}),
     created_by: account.user_id,
+    // 2026-12-05：新令牌继承签发管理员的租户域；旧记录缺省 e1/t1 仍兼容。
+    enterprise_id: account.enterprise_id || 'e1',
+    team_id: account.team_id || 't1',
   });
   return {
     ok: true,

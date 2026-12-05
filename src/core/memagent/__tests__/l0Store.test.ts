@@ -1,7 +1,7 @@
 // 批次37-A 验收：L0 原数据库（独立文件）+ 记忆库抽出/回读 + browse 双源信封。
 // 三条红线在这里逐一钉死：① L0 库只收密文（明文拒收）；② 两库都不静默空库（损坏改名抛错）；
 // ③ 行说有自己的 L0、库里却没有 → 显式断链错误，绝不当空正文返回。
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, afterEach, describe, expect, it } from 'vitest';
@@ -133,6 +133,76 @@ describe('FileL0BlobStore（批次37-A：L0 原数据库独立文件）', () => 
     const s = new FileL0BlobStore(l0Path);
     expect(s.readOnly).toBe(false);
     await expect(s.put('m1', { envelope: ENV_A, sealed_at: 1 })).resolves.toBeUndefined();
+    s.close();
+  });
+
+  it('新建空/半截锁在 10 秒宽限期内不被抢走，锁字节原样保留', () => {
+    for (const raw of ['', '{"pid":']) {
+      rmSync(l0Path, { force: true });
+      writeFileSync(`${l0Path}.lock`, raw, 'utf8');
+      const before = readFileSync(`${l0Path}.lock`, 'utf8');
+      const s = new FileL0BlobStore(l0Path);
+      expect(s.readOnly).toBe(true);
+      expect(s.lockedBy).toBeNull();
+      expect(readFileSync(`${l0Path}.lock`, 'utf8')).toBe(before);
+      s.close(); // 只读降级实例不得删除别人的锁
+    }
+  });
+
+  it('明显陈旧且无法解析 holder 的锁超过宽限期后可回收', () => {
+    writeFileSync(`${l0Path}.lock`, '', 'utf8');
+    const old = new Date(Date.now() - 11_000);
+    utimesSync(`${l0Path}.lock`, old, old);
+    const s = new FileL0BlobStore(l0Path);
+    expect(s.readOnly).toBe(false);
+    expect(s.lockedBy).toBeNull();
+    s.close();
+  });
+
+  it('损坏 load 抛错时释放本实例取得的锁，同进程立即重试可写', async () => {
+    writeFileSync(l0Path, '{broken-before-retry', 'utf8');
+    let caught: unknown;
+    try {
+      new FileL0BlobStore(l0Path);
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(L0StoreCorruptError);
+    expect(existsSync(`${l0Path}.lock`)).toBe(false);
+
+    const retry = new FileL0BlobStore(l0Path);
+    expect(retry.readOnly).toBe(false);
+    await expect(retry.put('m1', { envelope: ENV_A, sealed_at: 1 })).resolves.toBeUndefined();
+    retry.close();
+  });
+
+  it('未取得写锁时 load 失败：不 rename 主库，也绝不删除别的活进程锁', () => {
+    writeFileSync(`${l0Path}.lock`, JSON.stringify({ pid: process.pid, at: Date.now() }), 'utf8');
+    writeFileSync(l0Path, '{broken-readonly-l0', 'utf8');
+    expect(() => new FileL0BlobStore(l0Path)).toThrow(L0StoreCorruptError);
+    expect(existsSync(`${l0Path}.corrupt`)).toBe(false); // 降级只读，不能隔离别人的文件
+    expect(existsSync(`${l0Path}.lock`)).toBe(true);
+    expect(readFileSync(l0Path, 'utf8')).toBe('{broken-readonly-l0');
+  });
+
+  it('close 时锁路径已被其他 holder 替换：只释放自己的锁，不删新 holder 的锁', () => {
+    const s = new FileL0BlobStore(l0Path);
+    const otherLock = JSON.stringify({ pid: process.pid, at: Date.now(), token: 'other-holder' });
+    writeFileSync(`${l0Path}.lock`, otherLock, 'utf8');
+    s.close();
+    expect(readFileSync(`${l0Path}.lock`, 'utf8')).toBe(otherLock);
+    rmSync(`${l0Path}.lock`, { force: true }); // 测试清理：这是本例伪造的他人锁
+  });
+
+  it('close 后 put/delete/beginBatch/commitBatch 均拒绝，重复 close 保持幂等', async () => {
+    const s = new FileL0BlobStore(l0Path);
+    await s.put('m1', { envelope: ENV_A, sealed_at: 1 });
+    s.close();
+    s.close();
+    await expect(s.put('m2', { envelope: ENV_B, sealed_at: 2 })).rejects.toBeInstanceOf(L0StoreLockedError);
+    await expect(s.delete('m1')).rejects.toBeInstanceOf(L0StoreLockedError);
+    expect(() => s.beginBatch()).toThrow(L0StoreLockedError);
+    expect(() => s.commitBatch()).toThrow(L0StoreLockedError);
   });
 
   it('批量模式：beginBatch 后不落盘，commitBatch 一次写完', () => {

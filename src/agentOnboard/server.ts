@@ -299,6 +299,32 @@ export function createServer({
       }
     }
 
+    // 2026-12-05 审核修复：member 只能配置/探测本租户已有卡片。卡片名是 Qoder 等公共名，
+    // 不能因全局 findCard 就改写或抢走其他租户同名卡片；admin 的全局运维视图保持不变。
+    if (requestCtx && requestCtx.role !== 'admin') {
+      const ownsExistingCard = (name: string): boolean => {
+        const existing = service.cards.get(name);
+        if (!existing) return true;
+        return existing.enterprise_id === requestCtx.enterprise_id
+          && existing.team_id === requestCtx.team_id;
+      };
+      const targetName = parts[0] === 'agents' && parts.length >= 2
+        ? decodeURIComponent(parts[1])
+        : (typeof body.agent_name === 'string' ? body.agent_name : '');
+      const requestedNames = parts[0] === 'discover' && Array.isArray(body.agents)
+        ? body.agents.map((a) => (a && typeof a === 'object' && typeof (a as Record<string, unknown>).agent_name === 'string'
+          ? (a as Record<string, string>).agent_name : '')).filter(Boolean)
+        : (targetName ? [targetName] : []);
+      if (requestedNames.some((name) => !ownsExistingCard(name))) {
+        log('onboarding', 'auth_rejected', {
+          path: url.pathname, method: req.method, reason: 'tenant_mismatch', user_id: requestCtx.user_id,
+        });
+        res.statusCode = 403;
+        res.end(JSON.stringify({ ok: false, error: '无权操作其他租户的 Agent 卡片' }));
+        return;
+      }
+    }
+
     // A29：租户归属随会话写入卡片与审计（请求处理内先设置，避免跨请求串租户）
     service.setTenant(requestCtx
       ? { enterprise_id: requestCtx.enterprise_id, team_id: requestCtx.team_id }

@@ -11,7 +11,7 @@ import type { AddressInfo } from 'node:net';
 import {
   LEGACY_DEEPSEEK_KEY_FILE, LLM_CONFIG_FILE, LLM_KEYS_FILE, LLM_PRESETS, LlmGatewayProvider, applyProbeResult, applyProxyAccounting,
   buildLayerPrompt, chatEndpoint, defaultLlmConfig, keyExists, llmEngineViews, loadLlmConfig, loadLlmGateway,
-  loadLlmKeys, mergeLlmConfig, normalizeBaseUrl, saveLlmConfig, saveLlmKey, testEngine,
+  loadLlmKeys, mergeLlmConfig, normalizeBaseUrl, normalizeLlmCallOptions, saveLlmConfig, saveLlmKey, testEngine,
   type LlmEngineConfig, type LlmGatewayConfig,
 } from '../llmGateway.ts';
 import { UNSET_MANUAL_BILLING } from '../../shared/billing.ts';
@@ -33,7 +33,7 @@ afterEach(() => { for (const d of temps.splice(0)) rmSync(d, { recursive: true, 
 
 // ── mock 引擎服务器 ────────────────────────────────────────────────────────────
 
-interface Captured { engine: string; url: string; auth: string | null; body: { model?: string; messages?: { content?: string }[] } }
+interface Captured { engine: string; url: string; auth: string | null; body: { model?: string; temperature?: number; messages?: { content?: string }[] } }
 const captures: Captured[] = [];
 const failing = new Set<string>(); // 放 engine 名 → 该引擎所有请求 500
 const noUsage = new Set<string>(); // 放 engine 名 → 该引擎响应不带 usage
@@ -241,6 +241,17 @@ describe('LlmGatewayProvider usable/listModels/call', () => {
     noUsage.add('kimi');
     const r2 = await new LlmGatewayProvider(c, KEYS).call('', '原始提示词', { request_id: 'r', usage: 'judge' });
     expect(r2.tokens).toBe(0);
+  });
+
+  test('用途参数：温度/超时经网关传入真实请求，非法值在 IPC 边界被钳制', async () => {
+    expect(normalizeLlmCallOptions(-4, 0.2)).toEqual({ temperature: 0, timeoutSec: 1 });
+    expect(normalizeLlmCallOptions(99, 9999)).toEqual({ temperature: 2, timeoutSec: 300 });
+    expect(normalizeLlmCallOptions(undefined, undefined)).toEqual({ temperature: 0.2, timeoutSec: 60 });
+    captures.length = 0;
+    const p = new LlmGatewayProvider({ engines: [eng('ollama')] }, {});
+    await p.call('', '提示词', { request_id: 'r-options', usage: 'write', temperature: 0.37, timeoutSec: 12 });
+    expect(captures).toHaveLength(1);
+    expect(captures[0].body.temperature).toBe(0.37);
   });
 
   test('takeUsage：精炼累计真实 usage，取用即清零；上游无 usage 如实 null', async () => {

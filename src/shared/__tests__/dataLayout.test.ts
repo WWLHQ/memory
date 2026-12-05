@@ -4,7 +4,8 @@
 import { describe, it, expect } from 'vitest';
 import { join } from 'node:path';
 import {
-  DATA_SUBDIRS, classifiedPath, classifiedDir, libraryDir, isChromiumReservedSubdir, subdirForFile, subdirForDir,
+  DATA_SUBDIRS, DIR_PLACEMENT, FILE_PLACEMENT, classifiedPath, classifiedDir, libraryDir,
+  isChromiumReservedSubdir, subdirForFile, subdirForDir,
 } from '../dataLayout.ts';
 
 const ROOT = 'D:\\MultiAgent Memory';
@@ -76,6 +77,14 @@ describe('档2 · 数据根子目录归类布局', () => {
       expect(subdirForDir(d)).toBeNull();
       expect(classifiedDir(ROOT, d)).toBe(join(ROOT, d));
     }
+  });
+
+  it('迁移可直接派生的映射表已导出且只读，目录映射不包含 sync-hub', () => {
+    expect(Object.isFrozen(FILE_PLACEMENT)).toBe(true);
+    expect(Object.isFrozen(DIR_PLACEMENT)).toBe(true);
+    expect(Object.keys(FILE_PLACEMENT).length).toBeGreaterThanOrEqual(30);
+    expect(Object.keys(DIR_PLACEMENT).sort()).toEqual(['memories-export', 'webchat-verify']);
+    expect(DIR_PLACEMENT['sync-hub']).toBeUndefined();
   });
 
   it('未登记文件保持根级（后方兼容面，绝不误搬）', () => {

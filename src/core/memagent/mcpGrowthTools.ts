@@ -13,6 +13,8 @@ import { adoptSuggestedModeDispatch, adoptSuggestedRecallWeights, runDispatchRol
 import { validDispatchProposal, type DispatchProposal } from './evolution/modeDispatchRegression.ts';
 import { buildSceneProfile, type SceneProfile } from './evolution/sceneProfile.ts';
 import { McpToolError } from './mcpRecall.ts';
+import { isAdmin, type McpAccount } from './mcpAuth.ts';
+import { auditInAccountScope, memoryInAccountScope } from './mcpAuth.ts';
 import type { AuditRecord, Form, Memory, StorageBackend } from './types.ts';
 import { validFeedbackPolicy, type FeedbackPolicy, type GrowthConfig, type ModeDispatchSnapshot } from '../../shared/growthConfig.ts';
 
@@ -112,20 +114,31 @@ export interface GrowthEvolveResult {
 export async function runGrowthEvolveTool(
   storage: StorageBackend,
   args: Record<string, unknown>,
-  opts: { form: Form; now?: number },
+  opts: { form: Form; now?: number; account?: McpAccount },
 ): Promise<GrowthEvolveResult> {
   const action = args.action;
   if (typeof action !== 'string' || !ACTIONS.includes(action as GrowthAction)) {
     throw new McpToolError(`growth_evolve.action 非法：${String(action)}（允许：${ACTIONS.join('/')}）`);
   }
   const act = action as GrowthAction;
+  // growth:v1 是全局配置；只有管理员可以采纳/回滚/修改。status/profile 对非 admin
+  // 只呈现其有权看到的审计派生数据，绝不把全库画像/建议暴露给受限令牌。
+  // 未传 account 的进程内/旧测试调用保持原行为；MCP HTTP/TCP 必须显式传真实账户。
+  if (opts.account && (act === 'adopt' || act === 'policy' || act === 'rollback') && !isAdmin(opts.account)) {
+    throw new McpToolError(`growth_evolve(action=${act}) 会修改全局进化配置，仅管理员可用`);
+  }
+  const account = opts.account;
   const requestId = `req_${ulid()}`;
   const now = opts.now ?? Date.now();
   const loopOpts = { requestId, form: opts.form, now } as const;
 
   if (act === 'status') {
-    const cfg = growthConfigFromLedger(await storage.listMemories({}));
-    const growthAudits = await storage.queryAudit({ action: 'growth_op' });
+    const allForConfig = await storage.listMemories({});
+    const cfg = growthConfigFromLedger(account && !isAdmin(account)
+      ? allForConfig.filter((m) => memoryInAccountScope(m, account))
+      : allForConfig);
+    const growthAudits = (await storage.queryAudit({ action: 'growth_op' }))
+      .filter((a) => !account || auditInAccountScope(a, account));
     const latest = latestEvolutionEntry(growthAudits);
     let suggestion: GrowthEvolveResult['suggestion'] = null;
     let dispatchSuggestion: GrowthEvolveResult['dispatch_suggestion'] = null;
@@ -201,7 +214,8 @@ export async function runGrowthEvolveTool(
       }
       windowDays = rawDays;
     }
-    const recallAudits = await storage.queryAudit({ action: 'recall' });
+    const recallAudits = (await storage.queryAudit({ action: 'recall' }))
+      .filter((a) => !account || auditInAccountScope(a, account));
     return { action: act, request_id: requestId, profile: buildSceneProfile(recallAudits, now, windowDays) };
   }
 

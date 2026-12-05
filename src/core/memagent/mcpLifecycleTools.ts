@@ -10,8 +10,9 @@
 // 纪律：审批主体必须等于执行者；不签名不冒充已签名（无密钥时 signature_status=unsigned）；
 // 任何失败都不吞成成功，status 原样回传。
 import type { AuditRecord, Memory, StorageBackend } from './types.ts';
-import { isAdmin } from './mcpAuth.ts';
+import { isAdmin, projectInScope } from './mcpAuth.ts';
 import type { McpAccount } from './mcpAuth.ts';
+import { auditInAccountScope, memoryInAccountScope } from './mcpAuth.ts';
 import {
   approveLifecycleProposal, applyLifecycleProposal, buildLifecycleProposals,
   type LifecycleProposal,
@@ -73,6 +74,8 @@ export async function runLifecycleOpTool(
   const action = String(args.action ?? 'plan').trim();
 
   if (action === 'outbox') {
+    // outbox 含全局治理意图；只允许管理员读取完整队列，避免受限令牌枚举其他项目。
+    requireAdmin(acct, action);
     if (!opts.outbox) {
       return { action, available: false, reason: '未装配 outbox（服务端未注入 lifecycleOutboxFile）' };
     }
@@ -87,11 +90,17 @@ export async function runLifecycleOpTool(
   }
 
   if (action === 'plan') {
-    const projectId = typeof args.project_id === 'string' ? args.project_id : '';
-    const [memories, audits] = await Promise.all([
+    const projectId = typeof args.project_id === 'string' ? args.project_id.trim() : '';
+    if (projectId && !projectInScope(acct, projectId)) {
+      throw new Error(`lifecycle_op.plan：当前令牌作用域不含项目 ${projectId}`);
+    }
+    const [allMemories, allAudits] = await Promise.all([
       storage.listMemories(projectId ? { project_id: projectId } : {}),
       storage.queryAudit({}),
     ]);
+    const memories = allMemories.filter((m) => memoryInAccountScope(m, acct)
+      && projectInScope(acct, m.project_id));
+    const audits = allAudits.filter((a) => auditInAccountScope(a, acct));
     const proposals = buildLifecycleProposals(memories as Memory[], audits as AuditRecord[], now())
       .filter((p) => !projectId || p.project_id === projectId);
     return {

@@ -292,6 +292,7 @@ export async function runRecallTool(
         enterprise_id: account.enterprise_id,
         scope_project_ids: [...account.scope_project_ids],
         is_admin: account.is_admin === true,
+        ...(account.kernel_user_id ? { kernel_user_id: account.kernel_user_id } : {}),
       },
     }, stamp);
     return `${detail.base}/recall/${ticket.id}`;

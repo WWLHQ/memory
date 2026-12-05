@@ -113,6 +113,29 @@ export function configuredVectorDim(): number {
   return readModelConfig()?.dims ?? DEFAULT_VECTOR_DIM;
 }
 
+/** 已有真实调用链、可把温度/超时经 IPC 传给主进程的用途；rerank/growth 当前只保存档案。 */
+export const APPLIED_LLM_USAGES = ['write', 'judge'] as const;
+export const ARCHIVED_LLM_USAGES = ['rerank', 'growth'] as const;
+
+export interface UsageExecutionPolicy {
+  temperature: number;
+  timeoutSec: number;
+}
+
+/** 调用时读取当前租户配置；非法/缺失值回退该用途默认值，judge 恒 0。 */
+export function configuredUsagePolicy(usage: string): UsageExecutionPolicy | undefined {
+  if (!(APPLIED_LLM_USAGES as readonly string[]).includes(usage)) return undefined;
+  const key = usage as (typeof APPLIED_LLM_USAGES)[number];
+  const cfg = hydrateUsages(readModelConfig()?.usages)[key];
+  const temperature = key === 'judge'
+    ? 0
+    : Number.isFinite(cfg.temperature) ? Math.min(2, Math.max(0, cfg.temperature)) : DEFAULT_USAGES[key].temperature;
+  const timeoutSec = Number.isFinite(cfg.timeoutSec)
+    ? Math.min(300, Math.max(1, Math.round(cfg.timeoutSec)))
+    : DEFAULT_USAGES[key].timeoutSec;
+  return { temperature, timeoutSec };
+}
+
 /** 用途配置落盘前去除 API Key 明文（R2） */
 export function sanitizeUsages(usages: Record<LlmUsage, UsageConfig>): Record<LlmUsage, PersistedUsage> {
   const out = {} as Record<LlmUsage, PersistedUsage>;

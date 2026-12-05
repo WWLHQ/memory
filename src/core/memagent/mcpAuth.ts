@@ -14,6 +14,8 @@ export interface McpAccount {
   /** D6-3：管理员标记。仅显式 true 视为 admin（缺省/undefined/false 均按非 admin）；
    *  admin 可见 P-archive 与任意 P-<user>，且是 D6-5 create_project/mint_token 的唯一门禁身份。 */
   is_admin?: boolean;
+  /** 本机引导内核账号；其写入的团队行对成员按共享行兼容。 */
+  kernel_user_id?: string;
 }
 
 export const DEFAULT_MCP_ACCOUNT: McpAccount = Object.freeze({
@@ -56,8 +58,54 @@ export function classifyProject(projectId: string): ProjectPool {
 /** 门禁账户视图：门禁只需 identity + admin 标记 + 令牌项目作用域；McpAccount 结构兼容（is_admin 在 D6-3 才真正置位，此处可选） */
 export interface ScopeAccount {
   user_id: string;
+  enterprise_id?: string;
+  team_id?: string;
   is_admin?: boolean;
   scope_project_ids: string[];
+  /** 本机内核账号（引导账户）写入的团队行按共享行处理，与 Home 读侧口径一致。 */
+  kernel_user_id?: string;
+}
+
+/**
+ * MCP 行级可见性（2026-12-05 审核修复）：项目作用域之外再加租户/用户边界。
+ * - admin 保留本机管理/全局运维视图；
+ * - 非 admin：有完整租户字段的行必须与令牌一致；本人行、无 user_id 的共享/系统行可读；
+ * - 历史无租户字段行仅在默认本机域（e1/t1）按同一共享/本人规则兼容；
+ * - 只有一半租户字段或属于其它租户一律 fail-closed。
+ *
+ * 注意：P-shared 的“项目恒可见”只解决项目池，不代表可以跨企业/团队读取。
+ */
+export function memoryInAccountScope(row: unknown, account: ScopeAccount): boolean {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return false;
+  if (account.is_admin === true) return true;
+  const m = row as Record<string, unknown>;
+  const enterprise = typeof m.enterprise_id === 'string' ? m.enterprise_id : '';
+  const team = typeof m.team_id === 'string' ? m.team_id : '';
+  const acctEnterprise = account.enterprise_id || 'e1';
+  const acctTeam = account.team_id || 't1';
+  const hasTenant = Boolean(enterprise || team);
+  if (hasTenant && (!enterprise || !team)) return false;
+  if (hasTenant && (enterprise !== acctEnterprise || team !== acctTeam)) return false;
+  if (!hasTenant && (acctEnterprise !== 'e1' || acctTeam !== 't1')) return false;
+  const uid = typeof m.user_id === 'string' ? m.user_id : '';
+  if (!uid || uid === account.user_id) return true;
+  if (account.kernel_user_id && uid === account.kernel_user_id) return true;
+  return uid === 'system' || uid === 'refine_queue';
+}
+
+/** 审计行使用同一租户规则；非 admin 只能读本人或共享/内核行。 */
+export function auditInAccountScope(row: unknown, account: ScopeAccount): boolean {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return false;
+  if (account.is_admin === true) return true;
+  const a = row as Record<string, unknown>;
+  if (!memoryInAccountScope(a, account)) return false;
+  const uid = typeof a.user_id === 'string' ? a.user_id : '';
+  return !uid || uid === account.user_id || uid === 'system' || uid === 'refine_queue';
+}
+
+/** 工具层统一断言；避免各处复制错误文案。 */
+export function assertMemoryInAccountScope(row: unknown, account: ScopeAccount, message = '当前 MCP 令牌无权访问该记忆（租户/用户边界）'): void {
+  if (row && !memoryInAccountScope(row, account)) throw new Error(message);
 }
 
 /** 项目可见性/作用域校验（D6-2 三池模型）：

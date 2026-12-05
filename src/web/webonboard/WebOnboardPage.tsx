@@ -59,7 +59,7 @@ export function WebOnboardPage() {
               <span className="sep" />
               <b>{live ? s?.needRelogin : '未取数'}</b> 个需重新登录
               <span className="sep" />
-              本轮新增 <b>{live ? s?.exported : '未取数'}</b> 条
+              本轮新导出 <b>{live ? s?.exported : '未取数'}</b> 个会话文件
             </div>
             <div className="lead">网页对话 → 本地记忆；失败即停。</div>
           </div>
@@ -86,9 +86,9 @@ export function WebOnboardPage() {
             <div className="d">{live ? (needLabels.length ? needLabels.join('、') : '没有登录失效站点') : '未连接宿主'}</div>
           </div>
           <div className="kpi">
-            <div className="k">本轮新增</div>
-            <div className="v">{live ? s?.exported : '未取数'}{live && <em>条</em>}</div>
-            <div className="d">{live ? `跳过 ${s?.skipped ?? 0} 条重复 · 待重试 ${s?.missing ?? 0} 条` : '未连接宿主'}</div>
+            <div className="k">本轮新导出文件</div>
+            <div className="v">{live ? s?.exported : '未取数'}{live && <em>个</em>}</div>
+            <div className="d">{live ? `仅指导出会话文件，不等于记忆入库 · 跳过 ${s?.skipped ?? 0} 条重复 · 待重试 ${s?.missing ?? 0} 条` : '未连接宿主'}</div>
           </div>
         </div>
 
@@ -167,7 +167,7 @@ export function WebOnboardPage() {
                   <dl className="kv" style={{ marginTop: 7 }}>
                     <dt>待处理</dt><dd>未取数（导出卡回执）</dd>
                     <dt>最近写入</dt><dd>{s?.lastAt ? fmt(s.lastAt) : '还没有采过'}</dd>
-                    <dt>本轮新增</dt><dd>{live ? `${s?.exported ?? 0} 条` : '未取数'}</dd>
+                    <dt>本轮新导出</dt><dd>{live ? `${s?.exported ?? 0} 个会话文件（非入库数）` : '未取数'}</dd>
                   </dl>
                   <div className="row" style={{ marginTop: 8 }}>
                     <button className="btn sm" type="button" data-testid="webonboard-open-dir" disabled={!s?.available || !s?.dir} onClick={() => clickIn('wa-export-dir-open')}>打开导出目录</button>

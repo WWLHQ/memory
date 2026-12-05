@@ -66,14 +66,14 @@ export function AssistantPage() {
         {err
           ? `账本读取失败：${err}`
           : overview
-            ? `账本读取 ${new Date(overview.loadedAt).toLocaleTimeString('zh-CN')} · 只转述本次快照，不含演示数据`
+            ? `规则问答（非大模型）· 账本读取 ${new Date(overview.loadedAt).toLocaleTimeString('zh-CN')} · 只解释本次快照，不含演示数据`
             : busy ? '正在读取真实账本…' : '账本尚未读取'}
       </div>
 
       <div className="ma-body" ref={bodyRef} data-testid="ma-body">
         {thread.length === 0 ? (
           <div className="ma-empty">
-            问账本：成本、异常、冲突、同步、记忆条数…回答只依据本次真实账本读取。
+            规则问答（非大模型）：可问成本、异常、冲突、同步、记忆条数…回答只依据本次真实账本快照，不做自由生成。
           </div>
         ) : thread.map((a, i) => (
           <div className="ma-answer" key={`${a.question}-${i}`} data-testid="ma-answer">

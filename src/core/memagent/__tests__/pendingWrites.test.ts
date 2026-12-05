@@ -78,6 +78,40 @@ describe('PendingWrites（内存实现）', () => {
   });
 });
 
+describe('PendingWrites 账户隔离（2026-12-05）', () => {
+  const alice = { enterprise_id: 'e1', team_id: 't1', user_id: 'alice' };
+  const bob = { enterprise_id: 'e1', team_id: 't1', user_id: 'bob' };
+
+  it('A 入队的内容不会被 B 去重、计数或重放；跨租户同样隔离', async () => {
+    const store = new MemoryPendingStore();
+    const q = new PendingWrites(store);
+    await q.enqueue(req('相同内容'), alice);
+    const bobId = await q.enqueue(req('相同内容'), bob);
+    expect(await q.count(alice)).toBe(1);
+    expect(await q.count(bob)).toBe(1);
+    const otherTenant = { ...bob, enterprise_id: 'e2', team_id: 't2' };
+    expect(await q.count(otherTenant)).toBe(0);
+
+    const seen: string[] = [];
+    const out = await q.flush(async (r) => { seen.push(`${r.user_id ?? '?'}:${r.content}`); return {}; }, bob);
+    expect(out).toEqual({ flushed: 1, failed: 0 });
+    expect(seen).toEqual(['?:相同内容']); // MemReq 不被队列篡改；账户归属只存在元数据
+    expect((await store.list()).map((i) => i.created_by)).toEqual(['alice']);
+    expect(await q.count(alice)).toBe(1);
+    expect(bobId).not.toBe((await store.list())[0].id);
+  });
+
+  it('旧无主记录仅引导内核账户或 admin 可重放，普通用户不能接手', async () => {
+    const store = new MemoryPendingStore();
+    const q = new PendingWrites(store);
+    await q.enqueue(req('历史无主'));
+    expect(await q.count({ ...bob, kernel_user_id: 'u1' })).toBe(0);
+    expect(await q.flush(async () => ({}), bob)).toEqual({ flushed: 0, failed: 0 });
+    expect(await q.count({ ...bob, is_admin: true })).toBe(1);
+    expect(await q.flush(async () => ({}), { ...bob, is_admin: true })).toEqual({ flushed: 1, failed: 0 });
+  });
+});
+
 describe('FilePendingStore（落盘 + 重启可恢复）', () => {
   let dir = '';
 

@@ -15,6 +15,7 @@ import { JsVectorBackend } from './vector.ts';
 import { FakeLlmProvider } from './llm.ts';
 import { ulid } from './ulid.ts';
 import { assertMcpToken, tokenFromHeaders, DEFAULT_MCP_ACCOUNT, projectInScope, type McpAccount } from './mcpAuth.ts';
+import { scopedStorageForAccount } from './mcpAccountStorage.ts';
 import { resolveAccountFor, type TokenStorePort } from './tokenStore.ts';
 import type { MemberStorePort } from './memberStore.ts';
 import {
@@ -359,22 +360,35 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
   const storage = opts.storage ?? new InMemoryStorage();
   // 批次44-D5-2：delete 门禁在启动时定一次，两端同判据（显式注入 > 环境变量）
   const allowDelete = opts.allowDelete ?? deleteAllowed();
-  const ma = createMemAgent({
-    form: 'desktop',
-    account,
-    // 显式 stub 装配点：MCP HTTP 写入只落 L1
-    llm: new FakeLlmProvider(),
-    vector: new JsVectorBackend(),
-    storage,
-    l0: opts.l0,
-    l0Backup: opts.l0Backup,
-    // 批次44-D4：写入落盘兜底队列（缺省内存；桌面可注入文件实现持久化）
-    pending: opts.pending ?? new MemoryPendingStore(),
-    // 第一轮个人记忆召回准入（缺省 = 不追加，行为不变）
-    personal: opts.personal,
-    // T4：hybrid 双路召回（缺省 undefined = 单路 hash 逐字不变）
-    hybrid: opts.hybrid,
-  });
+  const sharedPending = opts.pending ?? new MemoryPendingStore();
+  const agentCache = new Map<string, ReturnType<typeof createMemAgent>>();
+  const agentFor = (acct: McpAccount): ReturnType<typeof createMemAgent> => {
+    const key = `${acct.enterprise_id || 'e1'}/${acct.team_id || 't1'}/${acct.user_id}/${acct.is_admin === true ? 'admin' : 'member'}`;
+    const cached = agentCache.get(key);
+    if (cached) return cached;
+    const agent = createMemAgent({
+      form: 'desktop',
+      account: acct,
+      // 显式 stub 装配点：MCP HTTP 写入只落 L1
+      llm: new FakeLlmProvider(),
+      vector: new JsVectorBackend(),
+      // 非 admin 在存储读取边界应用租户/用户过滤；内核写入仍使用当前 acct。
+      storage: scopedStorageForAccount(storage, acct),
+      l0: opts.l0,
+      l0Backup: opts.l0Backup,
+      pending: sharedPending,
+      personal: opts.personal,
+      hybrid: opts.hybrid,
+    });
+    agentCache.set(key, agent);
+    if (agentCache.size > 64) {
+      const oldest = agentCache.keys().next().value;
+      if (oldest) agentCache.delete(oldest);
+    }
+    return agent;
+  };
+  // 工具调用统一走 agentFor(acct)；此处预热引导账户，保持启动即发现配置/存储问题。
+  agentFor(account);
 
   /** 会话 → 调用方（批次15：initialize.clientInfo 自报）；客户端不维护会话时用 UA 兜底 */
   const clientBySession = new Map<string, string>();
@@ -450,15 +464,17 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
     ? new LifecycleOutbox(createFileOutboxIo(opts.lifecycleOutboxFile))
     : null;
   async function callTool(name: string, args: Record<string, unknown>, client: string, acct: McpAccount, renderFold = false, renderFoldFlat = false): Promise<{ result: unknown; text?: string }> {
+    const currentMa = agentFor(acct);
+    const scopedStorage = acct.is_admin === true ? storage : scopedStorageForAccount(storage, acct);
     switch (name) {
       case 'recall_memory': {
-        const out = await runRecallTool(ma, storage, args, undefined, client, acct, {
+        const out = await runRecallTool(currentMa, scopedStorage, args, undefined, client, acct, {
           tickets: detailTickets, base: detailBase(), renderFold, renderFoldFlat,
         });
         return { result: out.payload, text: out.text };
       }
       case 'reflect_memory': {
-        const out = await runReflectTool(ma, storage, args, {
+        const out = await runReflectTool(currentMa, scopedStorage, args, {
           provider: opts.reflectionProvider ?? (() => null),
         }, acct);
         return { result: out.payload, text: out.text };
@@ -502,10 +518,10 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
         // 诚实降级：绝不伪造 mem_id，status=pending 明确表示「未落库」。
         let result: WriteResult;
         try {
-          result = await ma.write(writeReq);
+          result = await currentMa.write(writeReq);
         } catch (e) {
           if (!isL0LockedError(e)) throw e;
-          const pending_id = await ma.enqueuePending(writeReq);
+          const pending_id = await currentMa.enqueuePending(writeReq);
           return {
             result: {
               status: 'pending',
@@ -516,12 +532,12 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
           };
         }
         // 解锁后自动重放：本次写入成功（必然已解锁），顺带清空历史 pending 条目
-        const replay = await ma.flushPending();
+        const replay = await currentMa.flushPending();
         return { result: replay.flushed > 0 ? { ...result, replayed_pending: replay.flushed } : result };
       }
       case 'get_write_status': {
         // 批次44-D4：写前探锁 + 解锁态顺带重放历史 pending
-        return { result: await ma.getWriteStatus() };
+        return { result: await currentMa.getWriteStatus() };
       }
       case 'recall_hook_status': {
         // 钩子健康度自检：读宿主侧钩子写的状态文件（只读本机文件，不碰记忆库）
@@ -529,33 +545,33 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
       }
       case 'list_memories': {
         // 批次44-D5-1：治理盘点（与 TCP 共用 runListMemoriesTool）
-        return { result: await runListMemoriesTool(storage, args, acct) };
+        return { result: await runListMemoriesTool(scopedStorage, args, acct) };
       }
       case 'get_memory': {
         // 批次44-D5-1：按 mem_id 精确读（与 TCP 共用 runGetMemoryTool）
-        return { result: await runGetMemoryTool(storage, args, acct) };
+        return { result: await runGetMemoryTool(scopedStorage, args, acct) };
       }
       case 'feedback': {
         // 批次44-D5-2：用户反馈（与 TCP 共用 runFeedbackTool）；T2 把已解析的 client 落进 memory_op 审计
-        return { result: await runFeedbackTool(ma, storage, args, acct, { client }) };
+        return { result: await runFeedbackTool(currentMa, scopedStorage, args, acct, { client }) };
       }
       case 'manage_memory': {
         // 批次44-D5-2：单条生命周期治理（与 TCP 共用 runManageMemoryTool，delete 受同一门禁）
-        return { result: await runManageMemoryTool(ma, storage, args, acct, { allowDelete }) };
+        return { result: await runManageMemoryTool(currentMa, scopedStorage, args, acct, { allowDelete }) };
       }
       case 'gc_report': {
         // 批次44-D5-3：遗忘周期报告（与 TCP 共用 runGcReportTool，默认 dry_run=true）
         // 批次61 GAP-3：同 TCP 端，附只读 Agent 侧聚合
-        return { result: await runGcReportTool(ma, args, acct, { storage }) };
+        return { result: await runGcReportTool(currentMa, args, acct, { storage: scopedStorage }) };
       }
       case 'growth_evolve': {
         // 批次 B/C/D：自进化与场景画像（与 TCP 共用 runGrowthEvolveTool；status/profile 只读，adopt/policy 写配置）
-        return { result: await runGrowthEvolveTool(storage, args, { form: 'desktop' }) };
+        return { result: await runGrowthEvolveTool(scopedStorage, args, { form: 'desktop', account: acct }) };
       }
       case 'lifecycle_op': {
         // 2026-11-30：生命周期执行器对外暴露（plan 零写入 / approve 签名 / apply 执行 / outbox 只读）
         return {
-          result: await runLifecycleOpTool(storage, args, acct, {
+          result: await runLifecycleOpTool(scopedStorage, args, acct, {
             outbox: lifecycleOutbox ?? undefined,
             approvalKeyFile: opts.lifecycleApprovalKeyFile,
           }),
@@ -576,7 +592,7 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
         if (String(p.user_id) !== acct.user_id) {
           throw new Error('get_preferences.user_id 与会话租户不一致（禁止跨租户读取）');
         }
-        const out: Pref[] = await ma.getPrefs(acct.user_id);
+        const out: Pref[] = await currentMa.getPrefs(acct.user_id);
         // structuredContent 必须是 JSON 对象（MCP 规范），数组统一包一层 items
         return { result: { items: out } };
       }
@@ -894,7 +910,9 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
               res.end(JSON.stringify({ ok: false, error: 'ticket_expired' }));
               return;
             }
-            const out = await runFeedbackTool(ma, storage, { mem_id: memId, verdict }, ticket.account, { client: 'recall-detail' });
+            const ticketMa = agentFor(ticket.account);
+            const ticketStorage = ticket.account.is_admin === true ? storage : scopedStorageForAccount(storage, ticket.account);
+            const out = await runFeedbackTool(ticketMa, ticketStorage, { mem_id: memId, verdict }, ticket.account, { client: 'recall-detail' });
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: out.ok, mem_id: memId, verdict, trust_delta: out.trust_delta }));
           } catch (e) {
@@ -1028,5 +1046,16 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
     console.error('[mcp-http] 启动失败', err.message);
     rejectReady(err);
   });
-  return { ready, stop: () => { server.close(); } };
+  return {
+    ready,
+    stop: () => {
+      // 先停止接收新连接；活动请求给一个短暂宽限完成已开始的写入。
+      // 不立即 destroy 所有 socket，否则退出时可能正好截断持久化操作。
+      try { server.close(); } catch { /* 已关闭 */ }
+      const timer = setTimeout(() => {
+        try { server.closeAllConnections?.(); } catch { /* 尽力而为 */ }
+      }, 3000);
+      timer.unref?.();
+    },
+  };
 }

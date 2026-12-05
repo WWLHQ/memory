@@ -86,6 +86,15 @@ describe('D6-5 runMintTokenTool', () => {
     expect(acct!.scope_project_ids).toEqual(['app1']);
   });
 
+  it('非默认租户 admin 签发的令牌继承原 enterprise/team，不能落回 e1/t1', async () => {
+    const tenantAdmin = { ...ADMIN, enterprise_id: 'e2', team_id: 't2' };
+    const r = await runMintTokenTool(store, { user_id: 'carol', scope_project_ids: ['app1'] }, tenantAdmin);
+    expect(store.list().find((x) => x.user_id === 'carol')).toMatchObject({
+      enterprise_id: 'e2', team_id: 't2',
+    });
+    expect(store.resolve(r.token)).toMatchObject({ enterprise_id: 'e2', team_id: 't2' });
+  });
+
   it('批次45-A3：admin 给**非 admin** 令牌签 scope 含 "*" → -32602 拒绝（"*" 仅属本机属主引导账户）', async () => {
     const before = store.list().length;
     await expect(runMintTokenTool(store, { user_id: 'bob', scope_project_ids: ['*'] }, ADMIN))

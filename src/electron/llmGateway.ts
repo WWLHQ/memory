@@ -362,11 +362,30 @@ function parseUsage(raw: unknown): ChatUsage {
   return { tokens: null };
 }
 
+export interface LlmCallOptions {
+  /** 写入/裁决等用途温度；缺省保持历史值 0.2，judge 由 IPC 固定为 0。 */
+  temperature?: number;
+  timeoutSec?: number;
+}
+
+/** IPC 用途参数二次钳制；只接受数值，不接受端点或密钥。 */
+export function normalizeLlmCallOptions(temperature: unknown, timeoutSec: unknown): Required<LlmCallOptions> {
+  return {
+    temperature: typeof temperature === 'number' && Number.isFinite(temperature)
+      ? Math.min(2, Math.max(0, temperature))
+      : 0.2,
+    timeoutSec: typeof timeoutSec === 'number' && Number.isFinite(timeoutSec)
+      ? Math.min(300, Math.max(1, Math.round(timeoutSec)))
+      : HTTP_TIMEOUT_MS / 1000,
+  };
+}
+
 async function chat(
   eng: LlmEngineConfig,
   apiKey: string,
   prompt: string,
   fetchImpl: FetchLike,
+  options: LlmCallOptions = {},
 ): Promise<{ text: string; usage: ChatUsage }> {
   if (!eng.model) throw new Error(`${eng.name} 未配置模型名`);
   await assertPublicResolution(eng.baseURL);
@@ -380,10 +399,10 @@ async function chat(
     body: JSON.stringify({
       model: eng.model,
       messages: [{ role: 'user', content: prompt }],
-      temperature: 0.2,
+      temperature: options.temperature ?? 0.2,
       max_tokens: 2048, // 上限给足余量；字数规格由内核 checkLayerSpec 硬校验，超限判违规
     }),
-    signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
+    signal: AbortSignal.timeout((options.timeoutSec ?? HTTP_TIMEOUT_MS / 1000) * 1000),
   });
   if (!res.ok) throw new Error(safeErrorText(eng.name, res.status, await res.text().catch(() => '')));
   const data = (await res.json()) as { choices?: { message?: { content?: unknown } }[]; usage?: unknown };
@@ -479,13 +498,13 @@ export class LlmGatewayProvider implements LlmProvider {
     return out;
   }
 
-  private async race(prompt: string): Promise<{ text: string; engine: string; usage: ChatUsage }> {
+  private async race(prompt: string, options: LlmCallOptions = {}): Promise<{ text: string; engine: string; usage: ChatUsage }> {
     const all = this.callOrder();
     const order = all.slice(0, this.maxEnginesPerCall);
     const failures: string[] = [];
     for (const eng of order) {
       try {
-        const r = await chat(eng, this.keys[eng.id] ?? '', prompt, this.fetchImpl);
+        const r = await chat(eng, this.keys[eng.id] ?? '', prompt, this.fetchImpl, options);
         return { text: r.text, engine: eng.name, usage: r.usage };
       } catch (e) {
         failures.push(String((e as Error)?.message ?? e));
@@ -498,11 +517,11 @@ export class LlmGatewayProvider implements LlmProvider {
   }
 
   /** 逐层精炼（§2.2）：不分层绑定厂商，按延时顺序逐个试；全失败 → 抛错（内核记 refine_error 回退已生成层） */
-  async refineLayer(model: string, layer: RefineLayer, input: string, category: Category, ctx: { request_id: string; usage: string }): Promise<string> {
+  async refineLayer(model: string, layer: RefineLayer, input: string, category: Category, ctx: { request_id: string; usage: string; temperature?: number; timeoutSec?: number }): Promise<string> {
     void model; // 厂商由内部排队决定；内核传入的 model 仅用于 routeProxy 记账
     const prompt = buildLayerPrompt(layer, input, category);
     try {
-      const r = await this.race(prompt);
+      const r = await this.race(prompt, ctx);
       // 精炼调用的真实 usage 计入本次写入（cost = tokens × 单价，见 agent.write）
       this.usageAcc.calls += 1;
       if (r.usage.tokens === null) this.usageAcc.unknown = true;
@@ -514,9 +533,9 @@ export class LlmGatewayProvider implements LlmProvider {
   }
 
   /** 通用调用（judge/rerank 等用途）：同一套延时优先 + 逐个回退 */
-  async call(model: string, prompt: string, _ctx: { request_id: string; usage: string }): Promise<LlmCallResponse> {
+  async call(model: string, prompt: string, ctx: { request_id: string; usage: string; temperature?: number; timeoutSec?: number }): Promise<LlmCallResponse> {
     void model;
-    const r = await this.race(prompt);
+    const r = await this.race(prompt, ctx);
     return {
       text: r.text,
       tokens: r.usage.tokens ?? 0,

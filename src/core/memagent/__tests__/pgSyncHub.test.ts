@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PgSyncHub } from '../pgSyncHub.ts';
 import { SyncHub, reconcile, sha256hex, syncDown, syncUp } from '../sync.ts';
 import { InMemoryStorage } from '../storage.ts';
@@ -22,6 +22,48 @@ function mem(o: Partial<Memory> = {}): Memory {
     updated_at: NOW,
     ...o,
   };
+}
+
+type TestRows = { rows: Record<string, unknown>[] };
+type TestQuery = (sql: string, params?: unknown[]) => Promise<TestRows>;
+type TestGate = (sql: string, params: unknown[] | undefined, run: () => Promise<TestRows>) => Promise<TestRows>;
+interface TestTx { query: TestQuery }
+interface TestDb {
+  query: TestQuery;
+  transaction?: <T>(callback: (tx: TestTx) => Promise<T>) => Promise<T>;
+}
+
+/** 同时覆盖普通 query 与事务 callback 内的 tx.query，便于注入确定性的提交延迟/失败。 */
+function spyOnHubQueries(hub: PgSyncHub) {
+  const holder = hub as unknown as { db: TestDb };
+  const original = holder.db;
+  let gate: TestGate = (_sql, _params, run) => run();
+  const query = vi.fn<TestQuery>(async (sql, params) =>
+    gate(sql, params, () => original.query(sql, params)));
+  const transaction = vi.fn(async <T>(callback: (tx: TestTx) => Promise<T>): Promise<T> => {
+    if (!original.transaction) throw new Error('当前后端不支持 transaction');
+    return original.transaction((tx) => callback({
+      query: async (sql, params) => gate(sql, params, () => tx.query(sql, params)),
+    }));
+  });
+  holder.db = new Proxy(original, {
+    get(target, property, receiver) {
+      if (property === 'query') return query;
+      if (property === 'transaction') return transaction;
+      const value = Reflect.get(target, property, receiver) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  return {
+    query,
+    setGate(next: TestGate) { gate = next; },
+    restore() { holder.db = original; },
+  };
+
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 describe('PgSyncHub 与内存 SyncHub 语义一致', () => {
@@ -117,6 +159,151 @@ describe('PgSyncHub 与内存 SyncHub 语义一致', () => {
     expect(round).toHaveLength(1);
     expect(round[0].action).toBe('sync_up');
     expect(round[0].form).toBe('desktop');
+  });
+
+  it('并发：seq1 提交被延迟、seq2 先完成时，pull 不会把 seq1 永久跳过', async () => {
+    const probes = spyOnHubQueries(hub);
+    let releaseFirstInsert: (() => void) | undefined;
+    const firstInsertGate = new Promise<void>((resolve) => { releaseFirstInsert = resolve; });
+    let insertCount = 0;
+    probes.setGate(async (sql, _params, run) => {
+      if (sql.startsWith('INSERT INTO hub_memories') && !sql.includes('#loser#')) {
+        insertCount += 1;
+        if (insertCount === 1) await firstInsertGate;
+      }
+      return run();
+    });
+
+    const first = hub.push(mem({ mem_id: 'slow-seq1', content: 'slow first commit' }), 'desktop');
+    await vi.waitFor(() => expect(insertCount).toBe(1));
+    let secondFinished = false;
+    const second = hub.push(mem({ mem_id: 'fast-seq2', content: 'fast second commit' }), 'desktop');
+    void second.then(() => { secondFinished = true; });
+
+    // 给旧实现足够时间让 seq2 独立提交；事务实现下 seq2 必须等 seq1 释放游标行锁。
+    await delay(500);
+    const finishedBeforeRelease = secondFinished;
+    // PGlite 可能让 pull 排在未提交事务之后，因此不能在释放 gate 前死等它。
+    const beforeRelease = await Promise.race([
+      hub.pull({ team_id: 't1' }, 0),
+      delay(50).then(() => undefined),
+    ]);
+    releaseFirstInsert?.();
+    await Promise.all([first, second]);
+
+    // 客户端若采用释放前读到的 cursor，随后增量拉取仍必须拿到 seq1，不能因 cursor=2 永久漏掉。
+    const observedCursor = beforeRelease?.cursor ?? 0;
+    const missed = await hub.pull({ team_id: 't1' }, observedCursor);
+    expect(missed.items.map((m) => m.mem_id)).toContain('slow-seq1');
+    // 修复后 seq2 不能越过未提交的 seq1 先完成。
+    expect(finishedBeforeRelease).toBe(false);
+    const all = await hub.pull({ team_id: 't1' }, 0);
+    expect(all.items.map((m) => m.mem_id).sort()).toEqual(['fast-seq2', 'slow-seq1']);
+    const after = await hub.pull({ team_id: 't1' }, all.cursor);
+    expect(after.items).toHaveLength(0);
+    probes.restore();
+  }, 20_000);
+
+  it('pull 一致性：增量行读取后发生新提交，返回的 cursor 不得越过本页行集', async () => {
+    await hub.push(mem({ mem_id: 'snapshot-1', content: 'first snapshot row' }), 'desktop');
+    const probes = spyOnHubQueries(hub);
+    let markRowRead: (() => void) | undefined;
+    const rowRead = new Promise<void>((resolve) => { markRowRead = resolve; });
+    let releaseRows: (() => void) | undefined;
+    const rowsGate = new Promise<void>((resolve) => { releaseRows = resolve; });
+    let armed = true;
+    probes.setGate(async (sql, _params, run) => {
+      const isPullRows = sql.includes('is_loser = false') && sql.includes('version_seq > $2');
+      const result = await run();
+      if (armed && isPullRows) {
+        armed = false;
+        markRowRead?.();
+        await rowsGate;
+      }
+      return result;
+    });
+
+    const pulling = hub.pull({ team_id: 't1' }, 0);
+    await rowRead;
+    await hub.push(mem({ mem_id: 'snapshot-2', content: 'commits during pull' }), 'desktop');
+    releaseRows?.();
+    const page = await pulling;
+
+    expect(page.items.map((m) => m.mem_id)).toEqual(['snapshot-1']);
+    expect(page.cursor).toBe(1);
+    const next = await hub.pull({ team_id: 't1' }, page.cursor);
+    expect(next.items.map((m) => m.mem_id)).toEqual(['snapshot-2']);
+    expect(next.cursor).toBe(2);
+    probes.restore();
+  }, 20_000);
+
+  it('失败回滚：memory/seen 已写后 audit 失败，cursor、行、seen、audit 全部回滚；重试不跳号', async () => {
+    const probes = spyOnHubQueries(hub);
+    let failed = false;
+    probes.setGate(async (sql, _params, run) => {
+      if (!failed && sql.startsWith('INSERT INTO hub_audits')) {
+        failed = true;
+        throw new Error('injected audit failure');
+      }
+      return run();
+    });
+
+    await expect(hub.push(mem({ mem_id: 'rollback-me', content: 'shared rollback content' }), 'desktop'))
+      .rejects.toThrow('injected audit failure');
+    expect(await hub.getCursor()).toBe(0);
+    expect(await hub.auditCount()).toBe(0);
+    expect(await hub.reconcile({ team_id: 't1' })).toMatchObject({ items: [], losers: [], missing_local: [] });
+    const auditsBeforeRetry = await hub.auditCount(); // reconcile 的只读审计不属于失败 push
+
+    probes.restore();
+    // 使用相同内容换 mem_id：若失败事务的 hub_seen 未回滚，这里会被误判为 dedup。
+    expect(await hub.push(mem({ mem_id: 'after-rollback', content: 'shared rollback content' }), 'desktop'))
+      .toBe('applied');
+    expect(await hub.getCursor()).toBe(1);
+    const pulled = await hub.pull({ team_id: 't1' }, 0);
+    expect(pulled.cursor).toBe(1);
+    expect(pulled.items.map((m) => m.mem_id)).toEqual(['after-rollback']);
+    expect(await hub.auditsFrom(auditsBeforeRetry)).toHaveLength(2); // sync_up + sync_down
+  });
+
+  it('resolve 多步原子：第二条记忆写入失败时，胜者 seq、败者行、出队与审计全部回滚', async () => {
+    const base = mem({ mem_id: 'resolve-atomic', content: 'base', vclock: { desktop: 1 } });
+    await hub.push(base, 'desktop');
+    await hub.push({ ...base, content: 'winner edit', vclock: { desktop: 2 }, version: 2 }, 'desktop');
+    await hub.push({ ...base, content: 'conflicting edit', vclock: { mobile: 1 }, version: 2 }, 'mobile');
+    const [conflict] = await hub.listConflicts();
+    expect(conflict).toBeDefined();
+    const cursorBefore = await hub.getCursor();
+    const auditsBefore = await hub.auditCount();
+
+    const probes = spyOnHubQueries(hub);
+    let armed = false;
+    let resolveInsertCount = 0;
+    probes.setGate(async (sql, _params, run) => {
+      if (armed && sql.startsWith('INSERT INTO hub_memories')) {
+        resolveInsertCount += 1;
+        if (resolveInsertCount === 2) throw new Error('injected resolve loser failure');
+      }
+      return run();
+    });
+    armed = true;
+    await expect(hub.resolve(conflict.conflict_id, 'local')).rejects.toThrow('injected resolve loser failure');
+    armed = false;
+
+    expect(await hub.getCursor()).toBe(cursorBefore);
+    expect((await hub.listConflicts()).map((c) => c.conflict_id)).toContain(conflict.conflict_id);
+    expect(await hub.auditCount()).toBe(auditsBefore);
+    const afterFailure = await hub.reconcile({ team_id: 't1' });
+    expect(afterFailure.items.find((m) => m.mem_id === 'resolve-atomic')?.content).toBe('winner edit');
+    expect(afterFailure.losers).toHaveLength(0);
+
+    probes.restore();
+    await hub.resolve(conflict.conflict_id, 'local');
+    expect(await hub.listConflicts()).toHaveLength(0);
+    expect(await hub.getCursor()).toBe(cursorBefore + 2);
+    const resolved = await hub.reconcile({ team_id: 't1' });
+    expect(resolved.items.find((m) => m.mem_id === 'resolve-atomic')?.content).toBe('conflicting edit');
+    expect(resolved.losers).toHaveLength(1);
   });
 });
 

@@ -39,7 +39,7 @@ export const DATA_SUBDIRS = {
 export type DataSubdir = keyof typeof DATA_SUBDIRS;
 
 /** 逻辑文件名 → 归类子目录。两库/密钥环/审计不在这里（跟随指针库目录）。 */
-const FILE_PLACEMENT: Record<string, DataSubdir> = {
+export const FILE_PLACEMENT: Readonly<Record<string, DataSubdir>> = Object.freeze({
   // 配置
   'collector-cursor.json': 'config',
   'backup-config.json': 'config',
@@ -77,7 +77,7 @@ const FILE_PLACEMENT: Record<string, DataSubdir> = {
   'recall-hook-log.jsonl': 'logs',
   // 个人记忆库（独立文件，归 data，但位置在 main.ts 单独拼）
   'personal-memory.db.json': 'data',
-};
+});
 
 /** 历史子目录名（2026-11-18 前的档2 布局）：启动时由 dataRoot.ts 自动搬到 `data`。 */
 export const LEGACY_LIBRARY_SUBDIR = 'databases';
@@ -94,10 +94,10 @@ export function isChromiumReservedSubdir(name: string): boolean {
  * 逻辑目录名 → 归类子目录。backups / sync-hub / recall-hard / webchat-extension 等
  * 目录名本身就是落点（root/backups），不在此映射，classifiedDir 原样返回 root/<dir>。
  */
-const DIR_PLACEMENT: Record<string, DataSubdir> = {
+export const DIR_PLACEMENT: Readonly<Record<string, DataSubdir>> = Object.freeze({
   'memories-export': 'exports',
   'webchat-verify': 'exports',
-};
+});
 
 export function subdirForFile(fileName: string): DataSubdir | null {
   return FILE_PLACEMENT[fileName] ?? null;

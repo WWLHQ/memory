@@ -8,7 +8,10 @@ import {
 } from 'node:fs';
 import { dirname, join, normalize, posix, win32 } from 'node:path';
 import { AUDIT_FILE_NAME } from '../core/memagent/auditLog.ts';
-import { DATA_SUBDIRS, LEGACY_LIBRARY_SUBDIR } from '../shared/dataLayout.ts';
+import {
+  DATA_SUBDIRS, DIR_PLACEMENT, FILE_PLACEMENT, LEGACY_LIBRARY_SUBDIR,
+  classifiedDir, classifiedPath, subdirForFile,
+} from '../shared/dataLayout.ts';
 
 /** 默认数据目录名（安装包/便携包/开发态统一使用产品名目录） */
 export const DATA_ROOT_DIR_NAME = 'MultiAgent Memory';
@@ -21,39 +24,93 @@ export const DATA_ROOT_POINTER_VERSION = 1;
  */
 export const DEFAULT_DATA_ROOT_DRIVE = 'D:';
 
+/** 两个库及其附属文件的固定文件名（位置=目录，名字不由用户填，避免把库写到奇怪路径上） */
+export const LEDGER_FILE_NAME = 'memories.db.json';
+export const L0_FILE_NAME = 'memories.l0.json';
+/** L0 密钥环与 L0 原数据库同目录：拆库后「恢复 L0」需要的两件东西必须放在一起 */
+export const L0_KEYRING_FILE_NAME = 'l0-keyring.json';
+const LEDGER_JOURNAL_FILE_NAME = `${LEDGER_FILE_NAME}.journal.jsonl`;
+
 /**
- * 迁移白名单（userData 顶层文件）：
- * 记忆库、采集游标、主/悬浮日志、MCP 本地服务令牌、备份配置、账号审计镜像、Agent 接入配置。
- * 批次41-A：内核审计改落独立追加文件 `audit.jsonl`（跟记忆库同目录），必须一起带走——
- * 少了它就等于「换了目录，审计凭空没了」，而审计是合规账本。
+ * 不在 FILE_PLACEMENT 中的旧根级数据：两库/密钥环/审计/增量日志跟随指针库目录，
+ * app-shell 仍由调用方直接从数据根读取。其余文件全部由 FILE_PLACEMENT 派生，禁止另维护大名单。
  */
-export const DATA_ROOT_MIGRATE_FILES = [
-  'memories.db.json',
-  'memories.l0.json',
+const ROOT_ONLY_MIGRATE_FILES = [
+  LEDGER_FILE_NAME,
+  L0_FILE_NAME,
+  L0_KEYRING_FILE_NAME,
   AUDIT_FILE_NAME,
-  'collector-cursor.json',
-  'main.log',
-  'float.log',
-  'actions.log',
-  'mcp-token.txt',
-  'backup-config.json',
-  'home-audit.json',
-  'home-locks.json',
-  'home-accounts.json',
-  'home-mirror.json',
-  'agent-onboard.json',
-  // 阶段 A：托盘常驻 / 开机自启的开关（跟数据根走；不带走会在换目录后回到默认值）
+  LEDGER_JOURNAL_FILE_NAME,
   'app-shell.json',
-  'l0-keyring.json',
-  'llm-config.json',
-  'llm-keys.json',
-  // 批次48 A31-b：独立 billing 凭据槽（0600，与推理密钥分开；随数据根迁移）
-  'llm-billing-keys.json',
-  'llm-deepseek-key.txt',
 ] as const;
 
-/** 迁移数据子目录：备份历史 / 单条记忆导出 / 审计归档（批次41-A，轮转出的旧审计行都在这里） */
-export const DATA_ROOT_MIGRATE_DIRS = ['backups', 'memories-export', 'audit-archive'] as const;
+/**
+ * 迁移逻辑文件名清单（保留旧导出名）。实际查找同时覆盖当前归类位置与旧根平铺，
+ * 目标位置由 classifiedPath 决定；两库等指针文件仍先送到根，再由 main 的 adopt 流程送入所选库目录。
+ */
+export const DATA_ROOT_MIGRATE_FILES: readonly string[] = Object.freeze([
+  ...new Set<string>([...ROOT_ONLY_MIGRATE_FILES, ...Object.keys(FILE_PLACEMENT)]),
+]);
+
+/** 迁移逻辑目录名：backups/audit-archive 仍在根；其余由 DIR_PLACEMENT 派生（如 exports/memories-export）。 */
+export const DATA_ROOT_MIGRATE_DIRS: readonly string[] = Object.freeze([
+  ...new Set<string>(['backups', 'audit-archive', ...Object.keys(DIR_PLACEMENT)]),
+]);
+
+/** 这些文件不参与 FILE_PLACEMENT 归类，但旧布局/默认布局可能位于 root/data。 */
+const LIBRARY_FILE_NAMES = new Set([
+  LEDGER_FILE_NAME,
+  L0_FILE_NAME,
+  L0_KEYRING_FILE_NAME,
+  AUDIT_FILE_NAME,
+  LEDGER_JOURNAL_FILE_NAME,
+]);
+
+function normalizePaths(paths: string[]): string[] {
+  return [...new Set(paths.map((p) => normalize(p)))];
+}
+
+/** 迁移逻辑名是内部常量；即便映射对象被外部改坏，也绝不允许拼出 root 之外的路径。 */
+function assertSafeMigrationName(name: string): void {
+  if (!name || name === '.' || name === '..' || /[\\/\0:]/.test(name)) {
+    throw new Error(`不安全的数据根迁移名称：${JSON.stringify(name)}`);
+  }
+}
+
+/** 源/目标可能存在的位置：当前归类优先，其次旧根平铺；库文件再兼容默认 data/ 目录。 */
+function dataFileLocations(root: string, fileName: string): string[] {
+  assertSafeMigrationName(fileName);
+  const sub = subdirForFile(fileName);
+  if (sub && !Object.values(DATA_SUBDIRS).includes(sub)) {
+    throw new Error(`不安全的数据根归类：${fileName} -> ${String(sub)}`);
+  }
+  return normalizePaths(LIBRARY_FILE_NAMES.has(fileName)
+    ? [join(root, DATA_SUBDIRS.data, fileName), join(root, fileName)]
+    : [classifiedPath(root, fileName), join(root, fileName)]);
+}
+
+function dataDirLocations(root: string, dirName: string): string[] {
+  assertSafeMigrationName(dirName);
+  const sub = dirName in DIR_PLACEMENT ? DIR_PLACEMENT[dirName] : null;
+  if (sub && !Object.values(DATA_SUBDIRS).includes(sub)) {
+    throw new Error(`不安全的数据目录归类：${dirName} -> ${String(sub)}`);
+  }
+  return normalizePaths([
+    classifiedDir(root, dirName),
+    join(root, dirName),
+    ...(dirName === 'audit-archive' ? [join(root, DATA_SUBDIRS.data, dirName)] : []),
+  ]);
+}
+
+function firstExistingPath(paths: string[]): string | undefined {
+  return paths.find((p) => existsSync(p));
+}
+
+function firstExistingFile(paths: string[]): string | undefined {
+  return paths.find((p) => {
+    try { return statSync(p).isFile(); } catch { return false; }
+  });
+}
 
 export interface DataRootPointer {
   version: number;
@@ -183,12 +240,6 @@ export function clearDataRootMigrateFrom(file: string): boolean {
   });
   return true;
 }
-
-/** 两个库及其附属文件的固定文件名（位置=目录，名字不由用户填，避免把库写到奇怪路径上） */
-export const LEDGER_FILE_NAME = 'memories.db.json';
-export const L0_FILE_NAME = 'memories.l0.json';
-/** L0 密钥环与 L0 原数据库同目录：拆库后「恢复 L0」需要的两件东西必须放在一起 */
-export const L0_KEYRING_FILE_NAME = 'l0-keyring.json';
 
 export interface LibraryPaths {
   /** 数据根（指针 root，日志/账号/备份配置等其余数据仍落这里） */
@@ -390,10 +441,10 @@ export function ensureDirWritable(dir: string): { ok: true } | { ok: false; erro
 
 export function hasAnyData(dir: string): boolean {
   if (!existsSync(dir)) return false;
-  if (DATA_ROOT_MIGRATE_FILES.some((f) => existsSync(join(dir, f)))) return true;
-  return DATA_ROOT_MIGRATE_DIRS.some((d) => {
-    try { return readdirSync(join(dir, d)).length > 0; } catch { return false; }
-  });
+  if (DATA_ROOT_MIGRATE_FILES.some((f) => firstExistingPath(dataFileLocations(dir, f)))) return true;
+  return DATA_ROOT_MIGRATE_DIRS.some((d) => dataDirLocations(dir, d).some((candidate) => {
+    try { return readdirSync(candidate).length > 0; } catch { return false; }
+  }));
 }
 
 /** 统计已知数据文件/子目录（不含 data-root.json 指针） */
@@ -416,8 +467,16 @@ export function summarizeDataDir(dir: string): DataRootSummary {
       /* 无权限/已删除：跳过 */
     }
   };
-  for (const f of DATA_ROOT_MIGRATE_FILES) visit(join(dir, f));
-  for (const d of DATA_ROOT_MIGRATE_DIRS) visit(join(dir, d));
+  for (const f of DATA_ROOT_MIGRATE_FILES) {
+    const locations = dataFileLocations(dir, f);
+    const src = firstExistingFile(locations);
+    if (src) visit(src);
+  }
+  for (const d of DATA_ROOT_MIGRATE_DIRS) {
+    for (const src of dataDirLocations(dir, d)) {
+      try { if (statSync(src).isDirectory()) visit(src); } catch { /* 不存在/无权限：跳过 */ }
+    }
+  }
   return { dir: normalize(dir), files, bytes, newest: newest ? new Date(newest).toISOString() : '' };
 }
 
@@ -502,30 +561,48 @@ export function migrateDataRoot(
   }
   mkdirSync(to, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const legacyCfg = readJsonObject(join(from, 'backup-config.json'));
+  const backupCfgSrc = firstExistingFile(dataFileLocations(from, 'backup-config.json'));
+  const legacyCfg = backupCfgSrc ? readJsonObject(backupCfgSrc) : null;
   const legacyDbDir = typeof legacyCfg?.dbDir === 'string' && legacyCfg.dbDir.trim() ? normalize(legacyCfg.dbDir.trim()) : '';
   for (const file of DATA_ROOT_MIGRATE_FILES) {
-    let src = join(from, file);
+    let src = firstExistingFile(dataFileLocations(from, file)) ?? join(from, file);
     if (file === 'memories.db.json' && legacyDbDir) {
       const fromCfg = join(legacyDbDir, 'memories.db.json');
       if (existsSync(fromCfg)) { src = fromCfg; report.dbSource = fromCfg; }
     }
     if (!existsSync(src)) continue;
-    const dst = join(to, file);
-    if (existsSync(dst)) {
-      if (!opts.overwrite) { report.skipped.push(file); continue; }
-      try {
-        const backup = `${dst}.bak-${stamp}`;
-        renameSync(dst, backup);
-        report.backedUp.push(backup);
-      } catch (e) {
-        report.errors.push({ path: file, error: `备份目标文件失败：${String((e as Error)?.message ?? e)}` });
-        continue;
+    // 两库/密钥环/审计/ journal 仍先到新根，由 bootstrap/adopt 按用户选择的库目录归位；
+    // 其余文件严格按 dataLayout 放到 config/keys/accounts/logs/data，避免又写回旧平铺。
+    const targetRelative = LIBRARY_FILE_NAMES.has(file) ? file : classifiedPath('', file);
+    const dst = join(to, targetRelative);
+    // 报告沿用旧白名单的逻辑名，避免既有日志/测试把路径变化误判为另一类文件。
+    const reportName = file;
+    // 旧版本可能已把归类文件写到目标根。默认同样视为冲突，不能因新目标为空就再复制一份，
+    // 否则两个副本会让后续读取/钩子各看一份；overwrite 时两处旧副本都先备份。
+    const legacyDst = join(to, file);
+    // 不覆盖模式只看当前生效位置；旧平铺副本不能阻止把真实配置补迁到归类目录。
+    // 覆盖模式才同时处理旧平铺副本，避免遗留旧值在人工回退时造成歧义。
+    const conflictDsts = normalizePaths(opts.overwrite && subdirForFile(file) ? [dst, legacyDst] : [dst])
+      .filter((p) => firstExistingFile([p]));
+    if (conflictDsts.length > 0) {
+      if (!opts.overwrite) { report.skipped.push(reportName); continue; }
+      let backupFailed = false;
+      for (const conflict of conflictDsts) {
+        try {
+          const backup = `${conflict}.bak-${stamp}`;
+          renameSync(conflict, backup);
+          report.backedUp.push(backup);
+        } catch (e) {
+          report.errors.push({ path: reportName, error: `备份目标文件失败：${String((e as Error)?.message ?? e)}` });
+          backupFailed = true;
+        }
       }
+      if (backupFailed) continue;
     }
     try {
+      mkdirSync(dirname(dst), { recursive: true });
       copyFileSync(src, dst);
-      report.copied.push(file);
+      report.copied.push(reportName);
       if (file === 'backup-config.json') {
         const cfg = readJsonObject(dst);
         if (cfg) {
@@ -535,11 +612,15 @@ export function migrateDataRoot(
         }
       }
     } catch (e) {
-      report.errors.push({ path: file, error: String((e as Error)?.message ?? e) });
+      report.errors.push({ path: reportName, error: String((e as Error)?.message ?? e) });
     }
   }
   for (const dirName of DATA_ROOT_MIGRATE_DIRS) {
-    copyDirMissing(join(from, dirName), join(to, dirName), report, dirName);
+    const targetRelative = classifiedDir('', dirName) || dirName;
+    for (const src of dataDirLocations(from, dirName)) {
+      try { if (!statSync(src).isDirectory()) continue; } catch { continue; }
+      copyDirMissing(src, join(to, targetRelative), report, targetRelative);
+    }
   }
   return report;
 }

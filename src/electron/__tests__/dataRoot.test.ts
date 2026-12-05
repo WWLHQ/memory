@@ -11,6 +11,9 @@ import {
   summarizeDataDir, validateDataRootPath, wizardRequired, writeDataRootPointer,
   type DataRootPointer, type DataRootPointerRead,
 } from '../dataRoot.ts';
+import {
+  DIR_PLACEMENT, FILE_PLACEMENT, classifiedDir, classifiedPath,
+} from '../../shared/dataLayout.ts';
 
 const temps: string[] = [];
 function tempDir(tag: string): string {
@@ -245,7 +248,7 @@ describe('migrateDataRoot（复制、不覆盖、不删除）', () => {
     write(join(from, 'main.log'), 'line\n');
     write(join(from, 'backup-config.json'), JSON.stringify({ enabled: true, hour: 3, minute: 0, keepCount: 7, dir: '', dbDir: join(from, 'custom'), pendingMove: { from: 'x', toDir: 'y' } }));
     write(join(from, 'backups', 'memories-2026.json'), 'backup');
-    write(join(to, 'collector-cursor.json'), '{"cursor":{"keep":true}}');
+    write(join(to, 'config', 'collector-cursor.json'), '{"cursor":{"keep":true}}');
 
     const report = migrateDataRoot(from, to);
     expect(report.errors).toEqual([]);
@@ -253,13 +256,143 @@ describe('migrateDataRoot（复制、不覆盖、不删除）', () => {
     expect(report.copied).toContain('mcp-token.txt');
     expect(report.copied).toContain('backups/memories-2026.json');
     expect(report.skipped).toContain('collector-cursor.json');
-    expect(readFileSync(join(to, 'collector-cursor.json'), 'utf8')).toBe('{"cursor":{"keep":true}}');
+    expect(readFileSync(join(to, 'config', 'collector-cursor.json'), 'utf8')).toBe('{"cursor":{"keep":true}}');
+    expect(readFileSync(join(to, 'keys', 'mcp-token.txt'), 'utf8')).toBe('a'.repeat(64) + '\n');
     // 源数据保留
     expect(existsSync(join(from, 'memories.db.json'))).toBe(true);
-    const cfg = JSON.parse(readFileSync(join(to, 'backup-config.json'), 'utf8')) as Record<string, unknown>;
+    const cfg = JSON.parse(readFileSync(join(to, 'config', 'backup-config.json'), 'utf8')) as Record<string, unknown>;
     expect(cfg.enabled).toBe(true);
     expect(cfg.dbDir).toBeUndefined();
     expect(cfg.pendingMove).toBeUndefined();
+  });
+
+  test('当前归类布局 config/keys/accounts/data/exports 也能完整迁移', () => {
+    const from = tempDir('classified-from');
+    const to = tempDir('classified-to');
+    write(join(from, 'data', 'personal-memory.db.json'), '{"items":[]}');
+    write(join(from, 'config', 'collector-cursor.json'), '{"cursor":{"a":2}}');
+    write(join(from, 'keys', 'llm-keys.json'), '{"deepseek":"secret"}');
+    write(join(from, 'accounts', 'home-accounts.json'), '{"accounts":[]}');
+    write(join(from, 'logs', 'actions.log'), 'line\n');
+    write(join(from, 'exports', 'memories-export', 'm1.json'), '{}');
+    const report = migrateDataRoot(from, to);
+    expect(report.errors).toEqual([]);
+    expect(readFileSync(join(to, 'data', 'personal-memory.db.json'), 'utf8')).toBe('{"items":[]}');
+    expect(readFileSync(join(to, 'config', 'collector-cursor.json'), 'utf8')).toContain('"a":2');
+    expect(readFileSync(join(to, 'keys', 'llm-keys.json'), 'utf8')).toContain('secret');
+    expect(readFileSync(join(to, 'accounts', 'home-accounts.json'), 'utf8')).toBe('{"accounts":[]}');
+    expect(readFileSync(join(to, 'logs', 'actions.log'), 'utf8')).toBe('line\n');
+    expect(existsSync(join(to, 'exports', 'memories-export', 'm1.json'))).toBe(true);
+  });
+
+  test('FILE_PLACEMENT 全量覆盖：新旧来源均迁到当前位置，sync-hub 不属于迁移目录', () => {
+    const expectedFiles = Object.keys(FILE_PLACEMENT).sort();
+    expect(expectedFiles).toEqual(expect.arrayContaining([
+      'personal-memory.db.json', 'home-policy.json', 'home-mirror.key',
+      'tenant.json', 'members.json', 'personal-owner-bindings.json', 'lifecycle-approval.key',
+      'lifecycle-outbox.jsonl', 'recall-hook-status.json', 'recall-hook-log.jsonl',
+      'webchat-ingest.json', 'webchat-export-status.json',
+    ]));
+    expect(DATA_ROOT_MIGRATE_FILES).toEqual(expect.arrayContaining(expectedFiles));
+    expect(DATA_ROOT_MIGRATE_DIRS).toEqual(expect.arrayContaining(['backups', 'audit-archive', ...Object.keys(DIR_PLACEMENT)]));
+    expect(DATA_ROOT_MIGRATE_DIRS).not.toContain('sync-hub');
+
+    for (const layout of ['classified', 'flat'] as const) {
+      const from = tempDir(`full-${layout}-from`);
+      const to = tempDir(`full-${layout}-to`);
+      for (const file of expectedFiles) {
+        const src = layout === 'classified' ? classifiedPath(from, file) : join(from, file);
+        write(src, `${layout}:${file}`);
+      }
+      const report = migrateDataRoot(from, to);
+      expect(report.errors, `${layout} 不应有迁移错误`).toEqual([]);
+      for (const file of expectedFiles) {
+        const dst = classifiedPath(to, file);
+        expect(readFileSync(dst, 'utf8'), `${layout} → ${file}`).toBe(`${layout}:${file}`);
+        expect(existsSync(join(from, file)) || existsSync(classifiedPath(from, file))).toBe(true);
+        expect(report.copied).toContain(file);
+      }
+      expect(existsSync(join(to, 'sync-hub'))).toBe(false);
+
+      // 新根再迁一次（往返）：全部从归类位置读取，仍落在同一归类位置。
+      const third = tempDir(`full-${layout}-roundtrip`);
+      const again = migrateDataRoot(to, third);
+      expect(again.errors).toEqual([]);
+      for (const file of expectedFiles) {
+        expect(readFileSync(classifiedPath(third, file), 'utf8')).toBe(`${layout}:${file}`);
+      }
+    }
+  });
+
+  test('导出目录兼容根级与 exports/；库目录内 journal/audit-archive 不遗漏', () => {
+    const from = tempDir('dirs-from');
+    const to = tempDir('dirs-to');
+    write(join(from, 'memories-export', 'legacy.json'), 'legacy-export');
+    write(join(from, 'exports', 'memories-export', 'current.json'), 'current-export');
+    write(join(from, 'webchat-verify', 'legacy-webchat.json'), 'legacy-verify');
+    write(join(from, 'exports', 'webchat-verify', 'current-webchat.json'), 'current-verify');
+    write(join(from, 'data', 'memories.db.json'), 'LEDGER');
+    write(join(from, 'data', 'memories.db.json.journal.jsonl'), 'JOURNAL\n');
+    write(join(from, 'data', 'memories.l0.json'), 'L0');
+    write(join(from, 'data', 'l0-keyring.json'), 'KEYRING');
+    write(join(from, 'data', 'audit.jsonl'), 'AUDIT\n');
+    write(join(from, 'data', 'audit-archive', 'old-audit.jsonl'), 'ARCHIVE\n');
+
+    const report = migrateDataRoot(from, to);
+    expect(report.errors).toEqual([]);
+    for (const name of ['legacy.json', 'current.json']) {
+      expect(readFileSync(join(to, 'exports', 'memories-export', name), 'utf8'))
+        .toBe(name === 'legacy.json' ? 'legacy-export' : 'current-export');
+    }
+    for (const name of ['legacy-webchat.json', 'current-webchat.json']) {
+      expect(existsSync(join(to, 'exports', 'webchat-verify', name))).toBe(true);
+    }
+    expect(readFileSync(join(to, 'memories.db.json'), 'utf8')).toBe('LEDGER');
+    expect(readFileSync(join(to, 'memories.db.json.journal.jsonl'), 'utf8')).toBe('JOURNAL\n');
+    expect(readFileSync(join(to, 'memories.l0.json'), 'utf8')).toBe('L0');
+    expect(readFileSync(join(to, 'l0-keyring.json'), 'utf8')).toBe('KEYRING');
+    expect(readFileSync(join(to, 'audit.jsonl'), 'utf8')).toBe('AUDIT\n');
+    expect(readFileSync(join(to, 'audit-archive', 'old-audit.jsonl'), 'utf8')).toBe('ARCHIVE\n');
+    // 源不删除，两个导出旧位置都保留。
+    expect(existsSync(join(from, 'memories-export', 'legacy.json'))).toBe(true);
+    expect(existsSync(join(from, 'exports', 'memories-export', 'current.json'))).toBe(true);
+  });
+
+  test('冲突：当前归类目标与遗留根目标均不覆盖；overwrite 分别 .bak 后写入当前位置', () => {
+    const from = tempDir('conflict-from');
+    write(join(from, 'mcp-token.txt'), 'NEW-TOKEN');
+
+    const skipTo = tempDir('conflict-skip-to');
+    write(join(skipTo, 'keys', 'mcp-token.txt'), 'CURRENT-KEEP');
+    write(join(skipTo, 'mcp-token.txt'), 'LEGACY-KEEP');
+    const skipped = migrateDataRoot(from, skipTo);
+    expect(skipped.errors).toEqual([]);
+    expect(skipped.skipped).toContain('mcp-token.txt');
+    expect(readFileSync(join(skipTo, 'keys', 'mcp-token.txt'), 'utf8')).toBe('CURRENT-KEEP');
+    expect(readFileSync(join(skipTo, 'mcp-token.txt'), 'utf8')).toBe('LEGACY-KEEP');
+    expect(existsSync(join(from, 'mcp-token.txt'))).toBe(true);
+
+    const overwriteTo = tempDir('conflict-ow-to');
+    write(join(overwriteTo, 'keys', 'mcp-token.txt'), 'CURRENT-OLD');
+    write(join(overwriteTo, 'mcp-token.txt'), 'ROOT-OLD');
+    const overwritten = migrateDataRoot(from, overwriteTo, process.platform, { overwrite: true });
+    expect(overwritten.errors).toEqual([]);
+    expect(overwritten.copied).toContain('mcp-token.txt');
+    expect(overwritten.backedUp).toHaveLength(2);
+    expect(readFileSync(join(overwriteTo, 'keys', 'mcp-token.txt'), 'utf8')).toBe('NEW-TOKEN');
+    const backups = overwritten.backedUp.map((p) => readFileSync(p, 'utf8')).sort();
+    expect(backups).toEqual(['CURRENT-OLD', 'ROOT-OLD']);
+  });
+
+  test('hasAnyData/summarizeDataDir 识别归类文件与 exports 目录', () => {
+    const root = tempDir('classified-detect');
+    expect(hasAnyData(root)).toBe(false);
+    write(classifiedPath(root, 'home-mirror.key'), 'KEY');
+    write(join(classifiedDir(root, 'webchat-verify'), 'diag.json'), '{}');
+    expect(hasAnyData(root)).toBe(true);
+    const summary = summarizeDataDir(root);
+    expect(summary.files).toBe(2);
+    expect(summary.bytes).toBe(3 + 2);
   });
 
   test('L0 原数据库随记忆库一起迁移（批次37-A：只带走 L1–L6 会让 has_l0 行全部断链）', () => {

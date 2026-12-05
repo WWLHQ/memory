@@ -18,7 +18,7 @@ import { CONFLICT_VERDICTS } from './conflict.ts';
 import {
   GC_CONCURRENCY_NOTE, readAgentUsage, type AgentUsageRead,
 } from './agentUsage.ts';
-import { projectInScope, type McpAccount } from './mcpAuth.ts';
+import { projectInScope, auditInAccountScope, isAdmin, type McpAccount } from './mcpAuth.ts';
 import { McpToolError } from './mcpRecall.ts';
 import type { ConflictVerdict, MemAgent, StorageBackend } from './types.ts';
 
@@ -140,7 +140,10 @@ export async function runGcReportTool(
 
   // GAP-3：只读聚合，放在 gcFull 之后 —— 聚合失败不影响报告主体（与「读审计不阻断净化」同一口径）
   const agentUsage: AgentUsageRead = deps.storage
-    ? await readAgentUsage(deps.storage, deps.now ?? Date.now(), deps.windowDays ?? 7)
+    ? await readAgentUsage(
+      deps.storage, deps.now ?? Date.now(), deps.windowDays ?? 7,
+      isAdmin(account) ? undefined : (rows) => rows.filter((a) => auditInAccountScope(a, account)),
+    )
     : { ok: false, error: '未注入审计存储：本入口无法读取 Agent 侧聚合' };
 
   return {

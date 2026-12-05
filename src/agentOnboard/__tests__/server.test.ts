@@ -269,6 +269,43 @@ test('批次49 P1-10：GET /agents、/audit 非管理员仅见本租户', async 
   await h.stop();
 });
 
+test('2026-12-05：member 不能 configure/test/discover 他租户同名卡片，admin 保留全局运维', async () => {
+  const map = new Map<string, TenantContext>();
+  const e1Admin = 'sid-e1-admin';
+  const e1Member = 'sid-e1-member';
+  const e2Member = 'sid-e2-member';
+  map.set(e1Admin, { enterprise_id: 'e1', team_id: 't1', user_id: 'a1', perspective: 'team', session_id: e1Admin, role: 'admin' });
+  map.set(e1Member, { enterprise_id: 'e1', team_id: 't1', user_id: 'm1', perspective: 'team', session_id: e1Member, role: 'member' });
+  map.set(e2Member, { enterprise_id: 'e2', team_id: 't2', user_id: 'm2', perspective: 'team', session_id: e2Member, role: 'member' });
+  const h = await createServer({ port: 0, dataFile: tmpData(), probe: probeOk, getSession: (sid) => (sid ? map.get(sid) ?? null : null) });
+  try {
+    const post = (sid: string, path: string, body: unknown = {}) => fetch(h.url + path, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-session-id': sid }, body: JSON.stringify(body),
+    });
+    assert.equal((await (await post(e1Admin, '/agents', VALID)).json()).ok, true);
+
+    const testCross = await post(e2Member, '/agents/a1/test');
+    assert.equal(testCross.status, 403);
+    const configureCross = await post(e2Member, '/agents', { ...VALID, mcpTools: { recall_memory: { project_id: 'PWN' } } });
+    assert.equal(configureCross.status, 403);
+    const discoverCross = await post(e2Member, '/discover', { agents: [{ agent_name: 'a1' }] });
+    assert.equal(discoverCross.status, 403);
+
+    const cards = await (await fetch(h.url + '/agents', { headers: { 'x-session-id': e1Admin } })).json();
+    assert.equal(cards.cards[0].mcpTools.recall_memory.project_id, 'P1', '拒绝的 configure 不得改写原卡');
+    assert.equal(h.service.cards.get('a1')?.status, 'CONFIGURED', '拒绝的 test 不得拨测并改状态');
+
+    const ownTest = await post(e1Member, '/agents/a1/test');
+    assert.equal(ownTest.status, 200);
+    assert.equal((await ownTest.json()).ok, true);
+    const adminTest = await post(e1Admin, '/agents/a1/test');
+    assert.equal(adminTest.status, 200);
+    assert.equal((await adminTest.json()).ok, true);
+  } finally {
+    await h.stop();
+  }
+});
+
 test('批次26 P0-5：GET /audit 脱敏本机安装路径（不泄露 Windows/Unix 用户目录）', async () => {
   const s = fakeSessions();
   const localReason = `命中本机安装证据：C:\\Users\\whoami\\AppData\\Local\\Programs\\agent\\bin，/home/whoami/.local/bin`;

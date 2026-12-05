@@ -80,7 +80,10 @@ describe('FileTokenStore（0600 文件化）', () => {
     dirs.push(dir);
     const path = join(dir, 'mcp-tokens.json');
     const store = new FileTokenStore(path);
-    const { token } = store.mint({ user_id: 'alice', scope_project_ids: ['P1'], is_admin: false, created_by: 'u1' });
+    const { token } = store.mint({
+      user_id: 'alice', scope_project_ids: ['P1'], is_admin: false, created_by: 'u1',
+      enterprise_id: 'e2', team_id: 't2',
+    });
     expect(existsSync(path)).toBe(true);
 
     const reopened = new FileTokenStore(path);
@@ -88,6 +91,7 @@ describe('FileTokenStore（0600 文件化）', () => {
     expect(acct).not.toBeNull();
     expect(acct!.user_id).toBe('alice');
     expect(acct!.is_admin).toBe(false);
+    expect(acct).toMatchObject({ enterprise_id: 'e2', team_id: 't2' });
   });
 
   it('库缺失（ENOENT）→ 空库：resolve null（引导令牌兜底由 resolveAccountFor 负责）', () => {

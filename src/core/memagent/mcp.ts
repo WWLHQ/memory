@@ -11,6 +11,7 @@ import { InMemoryStorage } from './storage.ts';
 import { JsVectorBackend } from './vector.ts';
 import { FakeLlmProvider } from './llm.ts';
 import { assertMcpToken, DEFAULT_MCP_ACCOUNT, projectInScope, type McpAccount } from './mcpAuth.ts';
+import { scopedStorageForAccount } from './mcpAccountStorage.ts';
 import { resolveAccountFor, type TokenStorePort } from './tokenStore.ts';
 import type { MemberStorePort } from './memberStore.ts';
 import { MCP_INSTRUCTIONS, withRecallFirstNotes } from './mcpSchema.ts';
@@ -74,7 +75,8 @@ class Session {
   readonly storage: StorageBackend;
   constructor(account: McpAccount, storage?: StorageBackend, l0?: L0Port, pending?: PendingStore, personal?: PersonalMemoryStore, l0Backup?: { put(mem_id: string, blob: import('./l0Store.ts').L0Blob): Promise<void> }, hybrid?: HybridRecallOptions) {
     this.account = account;
-    this.storage = storage ?? new InMemoryStorage();
+    const baseStorage = storage ?? new InMemoryStorage();
+    this.storage = scopedStorageForAccount(baseStorage, account);
     this.ma = createMemAgent({
       form: 'desktop',
       account,
@@ -348,7 +350,7 @@ export function runMcpServer(opts: McpOptions): McpServerHandle {
 
         // ── growth_evolve（批次 B/C/D：自进化与场景画像；status/profile 只读，adopt/policy 写配置） ──
         case 'growth_evolve': {
-          send(socket, ok(req.id, await runGrowthEvolveTool(sessionStorage, p, { form: 'desktop' })));
+          send(socket, ok(req.id, await runGrowthEvolveTool(sessionStorage, p, { form: 'desktop', account: acct })));
           return;
         }
 

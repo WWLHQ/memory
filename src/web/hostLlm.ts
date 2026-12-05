@@ -9,6 +9,7 @@ import { hostCall, hostCapability } from '../desktop/hostBridge.ts';
 import { getStoredSessionId } from './Home/crossTabAuth.ts';
 import { UNSET_PROXY_ACCOUNTING, proxyModelMeta, type ProxyAccounting } from '../shared/proxyAccounting.ts';
 import { UNSET_MANUAL_BILLING, type ManualBilling } from '../shared/billing.ts';
+import { configuredUsagePolicy } from './models/modelConfig.ts';
 
 /** 引擎视图（与主进程 llmGateway.LlmEngineView 同形；keySet 只表「有没有」，绝不含密钥本体） */
 export interface LlmEngineView {
@@ -137,9 +138,10 @@ export function createHostLlm(): LlmProvider | null {
       return snapshot?.usable ? modelsFromSnapshot(snapshot) : [];
     },
     async refineLayer(_model: string, layer: RefineLayer, input: string, category: Category, ctx: { request_id: string; usage: string }): Promise<string> {
+      const policy = configuredUsagePolicy(ctx.usage);
       const r = await hostCall<{ ok: boolean; text?: string; tokens?: number | null; error?: string }>(
         'llm:refine',
-        [{ mode: 'layer', layer, input, category, request_id: ctx.request_id }, getStoredSessionId()],
+        [{ mode: 'layer', layer, input, category, request_id: ctx.request_id, usage: ctx.usage, ...policy }, getStoredSessionId()],
       );
       if (!r.ok) throw new Error(r.error ?? 'LLM 精炼失败');
       usage.calls += 1;
@@ -148,14 +150,26 @@ export function createHostLlm(): LlmProvider | null {
       return r.text ?? '';
     },
     async call(_model: string, prompt: string, ctx: { request_id: string; usage: string }): Promise<{ text: string; tokens: number }> {
+      const policy = configuredUsagePolicy(ctx.usage);
       const r = await hostCall<{ ok: boolean; text?: string; tokens?: number; error?: string }>(
         'llm:refine',
-        [{ mode: 'raw', prompt, request_id: ctx.request_id, usage: ctx.usage }, getStoredSessionId()],
+        [{ mode: 'raw', prompt, request_id: ctx.request_id, usage: ctx.usage, ...policy }, getStoredSessionId()],
       );
       if (!r.ok) throw new Error(r.error ?? 'LLM 调用失败');
       const text = r.text ?? '';
       // 批次48 A24：不再按字符数估算；上游未返回 usage → tokens=0
       return { text, tokens: typeof r.tokens === 'number' ? r.tokens : 0 };
+    },
+    async judgeDuplicate(_model: string, a: string, b: string, ctx: { request_id: string; usage: string }): Promise<number> {
+      const prompt = [
+        '你是记忆查重裁决器。判断下面两条记忆是否表达同一件事（允许措辞、详略不同）。',
+        '只输出一个 0 到 1 之间的小数：1=完全重复，0=完全无关；不要输出解释。',
+        '', `记忆 A：\n${a}`, '', `记忆 B：\n${b}`,
+      ].join('\n');
+      const r = await this.call(_model, prompt, { ...ctx, usage: 'judge' });
+      const score = Number.parseFloat(r.text.match(/\d+(?:\.\d+)?/)?.[0] ?? '');
+      if (!Number.isFinite(score)) throw new Error('裁决模型未返回可解析的 0–1 分数');
+      return Math.min(1, Math.max(0, score));
     },
   };
 }

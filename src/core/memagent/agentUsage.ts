@@ -151,9 +151,12 @@ export type AgentUsageRead =
 /** 读审计失败不阻断调用方（gc_report 仍要出报告）：ok:false 带原因，绝不拿空数组冒充「无使用」 */
 export async function readAgentUsage(
   storage: StorageBackend, now: number, windowDays = 7,
+  /** 非 admin 只聚合自己的审计；缺省不过滤仅供本机后台/管理员调用。 */
+  visibleAudits?: (rows: AuditRecord[]) => AuditRecord[],
 ): Promise<AgentUsageRead> {
   try {
-    const audits = await storage.queryAudit({});
+    const all = await storage.queryAudit({});
+    const audits = visibleAudits ? visibleAudits(all) : all;
     return { ok: true, usage: summarizeAgentUsage(audits, now, windowDays) };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };

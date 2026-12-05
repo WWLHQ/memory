@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_USAGES } from '../catalog.ts';
 import { coreLoadSources, coreSaveConfig, coreSimulateAuto, coreVectorCount, coreVectorProbe } from '../coreModels.ts';
-import { clearModelConfig, hydrateUsages, readModelConfig, sanitizeUsages, writeModelConfig } from '../modelConfig.ts';
+import { clearModelConfig, configuredUsagePolicy, hydrateUsages, readModelConfig, sanitizeUsages, writeModelConfig } from '../modelConfig.ts';
 import { getKernel, getKernelStorage, getKernelWithSeed, rebuildKernelFromModelConfig, resetKernelForTests } from '../../kernel.ts';
 import { applyHostLlmSnapshot, type LlmGatewaySnapshot } from '../../hostLlm.ts';
 import { coreSaveParams } from '../../params/coreParams.ts';
@@ -39,6 +39,21 @@ describe('模型配置持久化（Phase C3）', () => {
     expect(hydrated.write.apiKey).toBe('');
     expect(hydrated.judge.temperature).toBe(0); // R4 默认
     expect(hydrated.write.local).toBe(true);
+  });
+
+  it('用途执行策略：write 读取温度/超时，judge 恒 0，rerank/growth 明确未接入', () => {
+    writeModelConfig({
+      vectorKey: 'st', dims: 384, updatedAt: Date.now(),
+      usages: {
+        ...sanitizeUsages(usagesWithKey('')),
+        write: { ...DEFAULT_USAGES.write, temperature: 0.6, timeoutSec: 42 },
+        judge: { ...DEFAULT_USAGES.judge, temperature: 0.9, timeoutSec: 19 },
+      },
+    });
+    expect(configuredUsagePolicy('write')).toEqual({ temperature: 0.6, timeoutSec: 42 });
+    expect(configuredUsagePolicy('judge')).toEqual({ temperature: 0, timeoutSec: 19 });
+    expect(configuredUsagePolicy('rerank')).toBeUndefined();
+    expect(configuredUsagePolicy('growth')).toBeUndefined();
   });
 
   it('内核按已落盘维度构造：配置 768 维 → 新记忆 embedding = 768', async () => {

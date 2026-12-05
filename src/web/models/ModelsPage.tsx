@@ -168,7 +168,7 @@ export function ModelsPage() {
       const out = await coreSaveConfig(vectorKey, vector.label, vector.dims, usages);
       pushAudit(out.entry);
       const durable = out.persisted ? '已持久化' : '仅本次运行生效（localStorage 不可用/配额满）';
-      show(`已保存模型配置：向量=${vector.label}（${vector.dims} 维）· ${durable} · 重嵌入 ${out.reembedded} 条 · 4 用途校验通过 · 本地回退恒开`);
+      show(`已保存模型配置：向量=${vector.label}（${vector.dims} 维）· ${durable} · 重嵌入 ${out.reembedded} 条 · write/judge 温度与超时将在下次调用生效；本地/网络/端点/Key 未按用途路由，rerank/growth 仅保存档案`);
     } catch (e) {
       show(`保存失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {

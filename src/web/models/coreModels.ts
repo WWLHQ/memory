@@ -11,7 +11,7 @@ import { getKernelStorage, getTenant, newRequestId, KERNEL_FORM, rebuildKernelFr
 import { getHostLlmSnapshot, isLocalBase } from '../hostLlm.ts';
 import { proxyAccountingFromSnapshot, proxyCapsFromSnapshot, saveProxyCapsToLedger } from '../../core/memagent/paramsSnapshot.ts';
 import { normalizeProxyCap, proxyCostToday, proxyModelMeta, type ProxyCaps } from '../../shared/proxyAccounting.ts';
-import { readModelConfig, sanitizeUsages, writeModelConfig } from './modelConfig.ts';
+import { APPLIED_LLM_USAGES, ARCHIVED_LLM_USAGES, readModelConfig, sanitizeUsages, writeModelConfig } from './modelConfig.ts';
 import { vectorInfo } from './logic.ts';
 import type { LlmUsage, ModelConfigAuditEntry, ProxyAuditEntry, ProxyCallAuditEntry, ProxySource, UsageConfig, VectorModelKey } from './types.ts';
 
@@ -183,6 +183,9 @@ export async function coreSaveConfig(
       reembedded,
       persisted,
       api_key_persisted: false,
+      usage_applied: [...APPLIED_LLM_USAGES],
+      usage_archived: [...ARCHIVED_LLM_USAGES],
+      usage_note: 'write/judge 的温度与超时经 IPC 传入网关；本地/网络/端点/Key 仍未按用途路由。rerank/growth 无执行调用点。',
     },
   });
   // 保存配置不是代理调用：回执只带 param_save 里真实写下的字段，不编造 source/cost/mode。
