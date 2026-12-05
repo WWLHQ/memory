@@ -274,7 +274,7 @@
 | [src/web/Home/HomePage.tsx](src/web/Home/HomePage.tsx) | 99 | REQ-005 T9：首页装配容器（HomePage，§0.1/§0.2/§0.3 集成） | HomePage(fn), HomePageProps(type) |
 | [src/web/Home/LayerGraphPanel.tsx](src/web/Home/LayerGraphPanel.tsx) | 538 | 首页 L1–L6 关系图谱交互面板（批次8-B）： | LayerGraphPanel(fn), LayerGraphPanelProps(type) |
 | [src/web/Home/LoginModal.tsx](src/web/Home/LoginModal.tsx) | 426 | REQ-005 T8：登录卡片组件（§0.3 弹出子视图） | LoginModal(fn), LoginModalProps(type) |
-| [src/web/Home/ProgramLogPanel.tsx](src/web/Home/ProgramLogPanel.tsx) | 241 | 程序运行日志窗口（批次17 建，批次19 从首页迁至日志记录页）：真实尾读 <数据根>/actions.log。 | ProgramLogPanel(fn), ProgramLogPanelProps(type) |
+| [src/web/Home/ProgramLogPanel.tsx](src/web/Home/ProgramLogPanel.tsx) | 264 | 程序运行日志窗口（批次17 建，批次19 从首页迁至日志记录页）：真实尾读 <数据根>/actions.log。 | ProgramLogPanel(fn), ProgramLogPanelProps(type) |
 | [src/web/Home/TopBar.tsx](src/web/Home/TopBar.tsx) | 87 | REQ-005 T6：首页顶栏组件（登录态自适应，§0.2 顶栏） | TopBar(fn), TopBarProps(type) |
 | [src/web/Home/coreHome.ts](src/web/Home/coreHome.ts) | 499 | REQ-005 首页（真实可算）： | coreTraceLookup(fn), emptyGains(fn), getHomeFeed(fn), emptySync(fn), fetchMirrorItems(fn), L0_LOCK_ANOMALY_WINDOW_MS(const), TraceHit(type), MirrorItem(type), GetHomeFeedOpts(type), HomeStrataCount(type), HomeFacts(type), HomeRecallRow(type), HomeFeedResult(type), HomeStrataLayer(type) |
 | [src/web/Home/crossTabAuth.ts](src/web/Home/crossTabAuth.ts) | 216 | 跨 iframe 登录态共享（会话存储）—— REQ-005 T11 补充 | getStoredSessionId(fn), storeSessionId(fn), clearStoredSessionId(fn), setTestOverride(fn), hasActiveSession(fn), useCrossTabAuth(fn), SESSION_MAX_AGE_MS(const) |
@@ -356,14 +356,14 @@
 | [src/web/lifecycle/useToast.tsx](src/web/lifecycle/useToast.tsx) | 13 | — | useToast(fn) |
 | [src/web/login/LoginPage.tsx](src/web/login/LoginPage.tsx) | 275 | 登录页（D7）：常规桌面登录形态（应用标识 + 账号 + 密码 + 登录按钮），走真实 POST /api/login。 | LoginPage(fn) |
 | [src/web/login/loginEntry.tsx](src/web/login/loginEntry.tsx) | 18 | 登录页入口（login.html）：真实 /api/login，会话写入 localStorage（session:realpage）。 | — |
-| [src/web/logs/LogCards.tsx](src/web/logs/LogCards.tsx) | 337 | REQ-011 T3 日志列表（§2.2）+ 异常聚合卡（§2.3）+ 审计 modal（R-LOG6，按 request_id 真查内核账本）+ L0 授权卡（§2.4） | LogTable(fn), ErrorAggr(fn), AuditModal(fn), L0AuthCard(fn), LogTableProps(type), L0AuthCardProps(type) |
-| [src/web/logs/LogFilterBar.tsx](src/web/logs/LogFilterBar.tsx) | 84 | REQ-011 T3 过滤区（§2.1 六维）· 批次 E 按设计稿收成一条紧凑工具栏。 | LogFilterBar(fn) |
-| [src/web/logs/LogsPage.tsx](src/web/logs/LogsPage.tsx) | 273 | 日志记录页（REQ-011 / P15）· 定稿版式：级别过滤 + 异常聚合 6 类 + L0 授权跳转 + 行内详情 | LogsPage(fn) |
-| [src/web/logs/coreLogs.ts](src/web/logs/coreLogs.ts) | 66 | 日志记录页（REQ-011 / P15）接真内核：审计流存内核 InMemoryStorage（append-only）， | coreLoadLogs(fn), coreAuditChain(fn), coreL0Browse(fn) |
-| [src/web/logs/labels.ts](src/web/logs/labels.ts) | 18 | 日志页展示标签（规格常量）。日志数据真相 = 内核审计账本，无演示日志。 | ACTION_LABEL(const), FORM_LABEL(const) |
-| [src/web/logs/logic.ts](src/web/logs/logic.ts) | 182 | 日志记录页（REQ-011 / P15）纯逻辑层 | ensureRequestId(fn), classifyError(fn), aggrErrors(fn), aggrErrorsAll(fn), unclassifiedErrors(fn), filterLogs(fn), l0Precheck(fn), l0Record(fn), canDeleteAudit(fn), ERROR_TARGET(const), ERROR_TARGET_ROUTE(const), L0_MAX_FAIL(const), L0_LOCK_MS(const), L0_MIN_LEN(const), ErrorTargetRoute(type), ErrorAggrItem(type) |
+| [src/web/logs/LogCards.tsx](src/web/logs/LogCards.tsx) | 552 | REQ-011 T3 日志列表（§2.2）+ 异常聚合卡（§2.3）+ 审计 modal（R-LOG6，按 request_id 真查内核账本）+ L0 授权卡（§2.4） | LogTable(fn), ErrorAggr(fn), AuditModal(fn), L0AuthCard(fn), LogTableProps(type), L0AuthCardProps(type) |
+| [src/web/logs/LogFilterBar.tsx](src/web/logs/LogFilterBar.tsx) | 133 | REQ-011 T3 过滤区（§2.1 六维）：字段竖排 + 级别分段 + 动作分组弹层。 | LogFilterBar(fn) |
+| [src/web/logs/LogsPage.tsx](src/web/logs/LogsPage.tsx) | 277 | 日志记录页（REQ-011 / P15）· 设计稿版式：页头元信息 + 四页签 + 事件流/异常/L0。 | LogsPage(fn) |
+| [src/web/logs/coreLogs.ts](src/web/logs/coreLogs.ts) | 175 | 日志记录页（REQ-011 / P15）接真内核：审计流存内核 InMemoryStorage（append-only）， | toLogEntry(fn), coreLoadLogs(fn), coreAuditChain(fn), coreL0Browse(fn) |
+| [src/web/logs/labels.ts](src/web/logs/labels.ts) | 96 | 日志页展示标签（规格常量）。日志数据真相 = 内核审计账本，无演示日志。 | actionCategory(fn), ACTION_LABEL(const), FORM_LABEL(const), LEVEL_LABEL(const), ACTION_CATEGORY(const), ACTION_GROUPS(const), ActionCategory(type) |
+| [src/web/logs/logic.ts](src/web/logs/logic.ts) | 185 | 日志记录页（REQ-011 / P15）纯逻辑层 | ensureRequestId(fn), classifyError(fn), aggrErrors(fn), aggrErrorsAll(fn), unclassifiedErrors(fn), filterLogs(fn), l0Precheck(fn), l0Record(fn), canDeleteAudit(fn), ERROR_TARGET(const), ERROR_TARGET_ROUTE(const), L0_MAX_FAIL(const), L0_LOCK_MS(const), L0_MIN_LEN(const), ErrorTargetRoute(type), ErrorAggrItem(type) |
 | [src/web/logs/logsEntry.tsx](src/web/logs/logsEntry.tsx) | 11 | 日志记录页（REQ-011 / P15）入口 | — |
-| [src/web/logs/types.ts](src/web/logs/types.ts) | 52 | 日志记录页（REQ-011 / P15）数据模型 | LogEntry(type), LogFilter(type), L0State(type), LogLevel(type), LogForm(type), LogAction(type), ErrorKind(type) |
+| [src/web/logs/types.ts](src/web/logs/types.ts) | 60 | 日志记录页（REQ-011 / P15）数据模型 | LogEntry(type), LogFilter(type), L0State(type), LogLevel(type), LogForm(type), LogAction(type), ErrorKind(type) |
 | [src/web/logs/useToast.tsx](src/web/logs/useToast.tsx) | 13 | — | useToast(fn) |
 | [src/web/main.tsx](src/web/main.tsx) | 19 | 概览页入口（index.html）：批次57-B 按 Stratum A 版式整页重做（总览工作台），替换旧 .ovx 首页。 | — |
 | [src/web/mcp/McpPage.tsx](src/web/mcp/McpPage.tsx) | 204 | MCP 接入页（2026-11-21 新增；2026-12 按设计稿收敛口径与版式） | McpPage(fn) |
@@ -658,7 +658,7 @@
 | [specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md](specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md) | 102 | 批次 B 类 · 远端 PG 中枢（B4）+ 多机硬过滤（B1）+ 真实精炼（B3）方案 |
 | [specs/STRATUM-设计系统规格.md](specs/STRATUM-设计系统规格.md) | 100 | STRATUM 设计系统规格（方案A · 层析） |
 | [specs/acceptance.md](specs/acceptance.md) | 80 | title: 验收标准 |
-| [specs/code-map.md](specs/code-map.md) | 2414 | status: draft |
+| [specs/code-map.md](specs/code-map.md) | 2462 | status: draft |
 | [specs/demo-data-baseline.md](specs/demo-data-baseline.md) | 116 | 演示/种子数据基线清单（批次42 · 阶段0 冻结） |
 | [specs/memory-loop-enhancement-plan.md](specs/memory-loop-enhancement-plan.md) | 118 | 记忆闭环增强方案（回显 × 进化 × 生命周期 × 画像） |
 | [specs/project_id配置化_工程化落地方案.md](specs/project_id配置化_工程化落地方案.md) | 395 | project_id 配置化 · 工程化落地方案 |
@@ -744,7 +744,7 @@
 | [specs/接入Agent行为规范.md](specs/接入Agent行为规范.md) | 194 | 接入 Agent 行为规范 |
 | [specs/改哪里-任务到文件速查.md](specs/改哪里-任务到文件速查.md) | 47 | title: 改哪里：任务 → 文件（AGENTS §3 迁出） |
 | [specs/文档对齐确认需求稿.md](specs/文档对齐确认需求稿.md) | 124 | 文档对齐确认需求稿（批次43） |
-| [specs/检索召回方案-gpahal-bge-m3-int8-2026-12-03.md](specs/检索召回方案-gpahal-bge-m3-int8-2026-12-03.md) | 543 | 检索召回方案 · gpahal/bge-m3-onnx-int8（2026-12-03 · 优化版） |
+| [specs/检索召回方案-gpahal-bge-m3-int8-2026-12-03.md](specs/检索召回方案-gpahal-bge-m3-int8-2026-12-03.md) | 568 | 检索召回方案 · gpahal/bge-m3-onnx-int8（2026-12-03 · 优化版） |
 | [specs/检索召回链路改造-设计方案-2026-12-02.md](specs/检索召回链路改造-设计方案-2026-12-02.md) | 191 | 检索召回链路改造 · 设计方案（2026-12-02） |
 | [specs/记忆库写入分类与溯源规范.md](specs/记忆库写入分类与溯源规范.md) | 98 | 记忆库写入分类与溯源规范（草案） |
 | [specs/记忆库工具能力清单.md](specs/记忆库工具能力清单.md) | 126 | 记忆库工具能力清单（读 / 写 / 管理） |
@@ -988,7 +988,7 @@ src/web/Home/Dashboard.tsx 42b20234319d
 src/web/Home/HomePage.tsx 552b191d5fd5
 src/web/Home/LayerGraphPanel.tsx 7814443f3072
 src/web/Home/LoginModal.tsx cc3ff145bbcc
-src/web/Home/ProgramLogPanel.tsx 248e99020536
+src/web/Home/ProgramLogPanel.tsx 2458fc569b6d
 src/web/Home/TopBar.tsx 942ae5d186ec
 src/web/Home/coreHome.ts 74d824d6ff79
 src/web/Home/crossTabAuth.ts 8b8295c8d46f
@@ -1070,14 +1070,14 @@ src/web/lifecycle/useLifecycleMirror.ts 99f7105a6f07
 src/web/lifecycle/useToast.tsx 85cd09d2e1f5
 src/web/login/LoginPage.tsx ab7ef832b9a9
 src/web/login/loginEntry.tsx 9855ac21b42f
-src/web/logs/LogCards.tsx 2321af6e0d4d
-src/web/logs/LogFilterBar.tsx fec73e907b9a
-src/web/logs/LogsPage.tsx 58786a59cdee
-src/web/logs/coreLogs.ts 84d97af9ba74
-src/web/logs/labels.ts cf69f26b66ba
-src/web/logs/logic.ts 6c14b95b24e1
+src/web/logs/LogCards.tsx 5381f41357ab
+src/web/logs/LogFilterBar.tsx 91a5ebd3e282
+src/web/logs/LogsPage.tsx a5fd3c80c7b9
+src/web/logs/coreLogs.ts 926eab035917
+src/web/logs/labels.ts 05ddf4081eec
+src/web/logs/logic.ts ecea5c648edc
 src/web/logs/logsEntry.tsx e9e70ec7c1d4
-src/web/logs/types.ts c57557c7576e
+src/web/logs/types.ts bbf78a37c4f7
 src/web/logs/useToast.tsx 85cd09d2e1f5
 src/web/main.tsx c3a2e36cac32
 src/web/mcp/McpPage.tsx 801e93543a9f
@@ -1367,7 +1367,7 @@ specs/ROADMAP-批次45-租户归一与成员密钥域模型-方案.md 633abaaaad
 specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md 0c7857454a7d
 specs/STRATUM-设计系统规格.md 375da8d11302
 specs/acceptance.md 22e711c8939c
-specs/code-map.md aa4d7796e8e7
+specs/code-map.md 09ca2c358f7a
 specs/demo-data-baseline.md 1d9af215ac78
 specs/memory-loop-enhancement-plan.md f47ac02bca3d
 specs/project_id配置化_工程化落地方案.md aecc14b503c9
@@ -1453,7 +1453,7 @@ specs/批次46-真正冲突裁决与摘要合并统计_落地方案.md 30403514d
 specs/接入Agent行为规范.md f66474597609
 specs/改哪里-任务到文件速查.md 86efe439fccd
 specs/文档对齐确认需求稿.md 5da42259c355
-specs/检索召回方案-gpahal-bge-m3-int8-2026-12-03.md d7ba9412d95b
+specs/检索召回方案-gpahal-bge-m3-int8-2026-12-03.md 11ed5b5432ee
 specs/检索召回链路改造-设计方案-2026-12-02.md 125ee1483d13
 specs/记忆库写入分类与溯源规范.md 2fb0f14ebadc
 specs/记忆库工具能力清单.md 5da556d65280

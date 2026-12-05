@@ -112,7 +112,8 @@ describe('阶段5-B · 异常处置入口接真（A17）+ 顶栏原型文案清�
     expect(s).not.toMatch(/onJump/);
     expect(s).not.toMatch(/跳转处置/);
     expect(s).not.toMatch(/（占位）/);
-    expect(s).toContain('<ErrorAggr logs={shown} />');
+    expect(s).toContain('<ErrorAggr');
+    expect(s).toContain('logs={shown}');
   });
 
   it('⑨ 源码声明：LogCards 的 ErrorAggr 不再有 onJump 回调，真渲染 href', () => {

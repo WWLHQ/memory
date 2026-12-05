@@ -37,7 +37,8 @@ describe('LogsPage (P15-T4 编排，审计流来自内核)', () => {
   it('挂载渲染：全动作可见（验收用例①）+ n/a 告警卡（R-LOG2）', async () => {
     render(<LogsPage />);
     expect(screen.getByTestId('logs-page')).toBeInTheDocument();
-    // 全动作：清理归档/团队分配等在动作多选区均可见（列表批次24 起分页，每页 10 条）
+    // 全动作：动作分组弹层里可见（设计稿收进弹层，不再平铺）
+    fireEvent.click(screen.getByTestId('lf-actions'));
     await waitFor(() => expect(screen.getAllByText('清理归档').length).toBeGreaterThanOrEqual(1));
     expect(screen.getAllByText('团队分配').length).toBeGreaterThanOrEqual(1);
     await waitFor(() => expect(screen.getByTestId('missing-warn')).toHaveTextContent(/1 条日志缺少 request_id/));
@@ -59,6 +60,13 @@ describe('LogsPage (P15-T4 编排，审计流来自内核)', () => {
     await waitFor(() => expect(screen.getAllByTestId(/^log-\d+$/).length).toBeGreaterThan(0));
     const first = screen.getAllByTestId(/^log-\d+$/)[0];
     expect(first).toHaveClass('err-row');
+  });
+
+  it('分组标题每类只出现一次（异常置顶 / 常规事件），不随行重复', async () => {
+    render(<LogsPage />);
+    await waitFor(() => expect(screen.getAllByTestId(/^log-\d+$/)).toHaveLength(10));
+    expect(screen.getAllByText('异常置顶')).toHaveLength(1);
+    expect(screen.getAllByText('常规事件')).toHaveLength(1);
   });
 
   it('仅异常开关（验收用例②）', async () => {

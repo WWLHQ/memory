@@ -33,11 +33,14 @@ export interface ProgramLogPanelProps {
   scanLines?: number;
   /** 轮询间隔；0 = 关闭轮询（测试用） */
   pollMs?: number;
+  /** 把真实条数/错误数交给页签计数（不伪造） */
+  onStats?: (stats: { count: number; errors: number }) => void;
 }
 
 export function ProgramLogPanel({
   scanLines = DEFAULT_SCAN,
   pollMs = DEFAULT_POLL_MS,
+  onStats,
 }: ProgramLogPanelProps) {
   const capability = useMemo(() => hostCapability(), []);
   const [state, setState] = useState<PanelState>(
@@ -46,6 +49,7 @@ export function ProgramLogPanel({
   const [mode, setMode] = useState<ViewMode>('human');
   const [refreshedAt, setRefreshedAt] = useState<number | null>(null);
   const [copyState, setCopyState] = useState<'idle' | 'ok' | 'fail'>('idle');
+  const [copiedLine, setCopiedLine] = useState<string | null>(null);
   const alive = useRef(true);
   const inFlight = useRef(false);
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -108,6 +112,16 @@ export function ProgramLogPanel({
   const errors = state.kind === 'ok' ? countErrors(state.lines) : 0;
 
   useEffect(() => {
+    onStats?.({ count: shown.length, errors });
+  }, [onStats, shown.length, errors]);
+
+  useEffect(() => {
+    if (!copiedLine) return;
+    const timer = window.setTimeout(() => setCopiedLine(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copiedLine]);
+
+  useEffect(() => {
     const el = bodyRef.current;
     if (el && atBottom.current) el.scrollTop = el.scrollHeight;
   }, [state, mode]);
@@ -119,31 +133,39 @@ export function ProgramLogPanel({
     uiLog('ui', 'program_log_copy', { lines: state.lines.length, errors, copied: ok });
   };
 
+  const copyLine = async (key: string, raw: string) => {
+    const ok = await copyText(raw);
+    if (ok) setCopiedLine(key);
+    uiLog('ui', 'program_log_line_copy', { ok });
+  };
+
   return (
     <section className="program-log" id="programLog" data-testid="program-log">
       <div className="program-log-head">
         <h3>
-          🖥 程序运行日志 <span className="pl-sub">最近 {scanLines} 条 · 真实 actions.log · 可上下滚动</span>
+          程序运行日志 <span className="pl-sub">最近 {scanLines} 条</span>
         </h3>
         <div className="pl-actions">
-          <button
-            className={`btn${mode === 'human' ? ' active' : ''}`}
-            type="button"
-            data-testid="pl-mode-human"
-            aria-pressed={mode === 'human'}
-            onClick={() => setMode('human')}
-          >
-            人话
-          </button>
-          <button
-            className={`btn${mode === 'raw' ? ' active' : ''}`}
-            type="button"
-            data-testid="pl-mode-raw"
-            aria-pressed={mode === 'raw'}
-            onClick={() => setMode('raw')}
-          >
-            原文
-          </button>
+          <div className="pl-seg">
+            <button
+              className={mode === 'human' ? 'active' : ''}
+              type="button"
+              data-testid="pl-mode-human"
+              aria-pressed={mode === 'human'}
+              onClick={() => setMode('human')}
+            >
+              人话
+            </button>
+            <button
+              className={mode === 'raw' ? 'active' : ''}
+              type="button"
+              data-testid="pl-mode-raw"
+              aria-pressed={mode === 'raw'}
+              onClick={() => setMode('raw')}
+            >
+              原文
+            </button>
+          </div>
           {refreshedAt && (
             <span className="pl-meta">更新于 {formatLogClock(new Date(refreshedAt).toISOString())}</span>
           )}
@@ -190,12 +212,14 @@ export function ProgramLogPanel({
         >
           {shown.map((line, i) => {
             const h = humanizeProgramLog(line);
+            const key = `${line.ts ?? 'line'}-${i}`;
             return (
               <div
                 className={`pl-line ${line.level}`}
                 data-testid="program-log-line"
-                key={`${line.ts ?? 'line'}-${i}`}
-                title={line.raw}
+                key={key}
+                title={`${line.raw}\n点击复制原文`}
+                onClick={() => void copyLine(key, line.raw)}
               >
                 <span className="pl-time">{formatLogClock(line.ts)}</span>
                 <span className={`pl-level ${line.level}`}>{mode === 'human' ? h.level : (line.level === 'unknown' ? 'LOG' : line.level.toUpperCase())}</span>
@@ -221,18 +245,17 @@ export function ProgramLogPanel({
 
       {state.kind === 'ok' && errors > 0 && (
         <div className="pl-alert" id="programLogFeedback" data-testid="program-log-feedback">
-          <span>
-            ⚠ 最近 {state.lines.length} 条程序日志中有 {errors} 条错误。请复制诊断信息反馈给维护者。
-          </span>
+          <span>最近 {state.lines.length} 条含 {errors} 条错误。</span>
           <button className="btn" id="btnCopyDiagnostics" type="button" onClick={() => void onCopy()}>
-            {copyState === 'ok' ? '✅ 已复制' : copyState === 'fail' ? '复制失败（请重试）' : '📋 复制诊断信息'}
+            {copyState === 'ok' ? '已复制' : copyState === 'fail' ? '复制失败' : '复制诊断'}
           </button>
         </div>
       )}
 
-      {state.kind === 'ok' && state.path && (
-        <div className="pl-path" title={state.path}>
-          日志文件：{state.path}
+      {state.kind === 'ok' && (
+        <div className="pg-foot">
+          <span className="path" title={state.path ?? ''}>{state.path ?? '日志路径未记录'}</span>
+          <span className="right">{copiedLine ? '已复制原文' : '点击行复制原文'}</span>
         </div>
       )}
     </section>

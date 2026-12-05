@@ -19,16 +19,19 @@ export function ensureRequestId(list: LogEntry[]): { fixed: LogEntry[]; missing:
   return { fixed, missing };
 }
 
-/** error 分类（§2.3）：按 extra.kind 或 action 推断 */
+/** error 分类（§2.3）：真实账本错误码/动作/原因都可判别，不能只认 extra.kind。 */
 export function classifyError(l: LogEntry): ErrorKind | null {
   if (l.level !== 'error') return null;
-  const kind = String(l.extra?.kind ?? '');
-  if (kind.includes('熔断')) return 'breaker_open';
-  if (kind.includes('同步')) return 'sync_fail';
-  if (kind.includes('额度')) return 'quota_exceed';
-  if (kind.includes('L0')) return 'l0_decrypt_fail';
-  if (kind.includes('向量')) return 'vector_error';
-  if (kind.includes('冲突')) return 'conflict_pending';
+  const extra = l.extra ?? {};
+  const text = [
+    l.action, l.message, extra.kind, extra.error, extra.reason, extra.status, extra.code,
+  ].map((v) => String(v ?? '')).join(' ').toLowerCase();
+  if (/熔断|breaker|circuit|e_breaker/.test(text)) return 'breaker_open';
+  if (/l0|解密|decrypt|e_auth_l0|e_l0_/.test(text)) return 'l0_decrypt_fail';
+  if (/向量|vector|embed|onnx|e_vector/.test(text)) return 'vector_error';
+  if (/额度|quota|rate.?limit|429|token.*(limit|budget)|e_quota/.test(text)) return 'quota_exceed';
+  if (/同步|sync|对账|hash.?mismatch|e_sync/.test(text)) return 'sync_fail';
+  if (/冲突|conflict|裁决|pending/.test(text)) return 'conflict_pending';
   return null;
 }
 

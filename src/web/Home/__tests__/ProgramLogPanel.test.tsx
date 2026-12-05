@@ -54,7 +54,7 @@ describe('ProgramLogPanel', () => {
     expect(screen.getByText('00:00:05')).toBeInTheDocument();
     // 中文说明同时保留原始 scope:action，便于反馈维护者
     expect(screen.getByText('ui:step5')).toBeInTheDocument();
-    expect(screen.getByTestId('program-log-feedback').textContent).toContain('7 条程序日志中有 1 条错误');
+    expect(screen.getByTestId('program-log-feedback').textContent).toContain('最近 7 条含 1 条错误');
     expect(screen.getByTitle('C:\\data\\actions.log')).toBeInTheDocument();
     expect(screen.getByTestId('pl-mode-human')).toHaveAttribute('aria-pressed', 'true');
   });
@@ -126,9 +126,9 @@ describe('ProgramLogPanel', () => {
     render(<ProgramLogPanel pollMs={0} />);
 
     await waitFor(() => expect(screen.getByTestId('program-log-feedback')).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: '📋 复制诊断信息' }));
+    fireEvent.click(screen.getByRole('button', { name: '复制诊断' }));
 
-    await waitFor(() => expect(screen.getByRole('button', { name: '✅ 已复制' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: '已复制' })).toBeInTheDocument());
     const text = writeText.mock.calls[0][0] as string;
     expect(text).toContain('MultiAgent Memory 程序诊断信息');
     expect(text).toContain('日志文件: C:\\data\\actions.log');

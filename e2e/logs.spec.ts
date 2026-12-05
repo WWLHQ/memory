@@ -44,7 +44,7 @@ test.describe('日志记录页 · 真实账本', () => {
     const errors = collectErrors(page);
     await page.goto(APP);
     await expect(page.locator('[data-testid="logs-page"]')).toBeVisible();
-    await expect(page.locator('[data-testid="log-empty"]')).toContainText('无匹配日志');
+    await expect(page.locator('[data-testid="log-empty"]')).toContainText('账本暂无审计事件');
     await expect(page.locator('tr[data-testid^="log-"]')).toHaveCount(0);
     await expect(page.locator('tr.err-row')).toHaveCount(0);
     // 无日志 → 无缺 request_id 的 n/a 告警（R-LOG2 只在真实日志缺链时出现）

@@ -33,7 +33,7 @@ export async function seedLogsLedger(entries: LogEntry[] = SEED_LOGS): Promise<v
     await storage.appendAudit({
       request_id: e.request_id,
       action: e.action as AuditRecord['action'],
-      form: e.form,
+      form: e.form === 'unknown' ? undefined : e.form,
       ts: Date.parse(e.ts),
       detail: { message: e.message, level: e.level, extra: e.extra ?? {} },
     });
