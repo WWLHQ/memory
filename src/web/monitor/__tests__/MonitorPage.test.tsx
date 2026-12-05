@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MonitorPage } from '../MonitorPage.tsx';
 import { AlertTimeline } from '../AlertTimeline.tsx';
 import { SEED_ALERTS } from './fixtures.ts';
@@ -15,16 +15,19 @@ describe('MonitorPage (P6-T5 编排·真实账本接真版)', () => {
   it('空账本（jsdom 内存态）→ 22 张卡诚实空态：无真值标「暂无数据」，真实 0 / 无极简如实显示 + 无告警诚信空态（不伪造演示数字）', async () => {
     render(<MonitorPage />);
     await waitFor(() => expect(screen.getByTestId('metric-grid')).toBeInTheDocument());
-    const cards = [...document.querySelectorAll('[data-testid^="metric-"]')]
-      .filter((el) => el.getAttribute('data-testid') !== 'metric-grid');
+    // 账本全空：总览直接给空态，不摆「整体可控 / 0 项需关注」的假健康
+    expect(screen.getByTestId('monitor-empty')).toHaveTextContent('账本为空');
+    expect(screen.queryByTestId('monitor-health')).toBeNull();
+    expect(screen.queryByTestId('monitor-summary')).toBeNull();
+    const cards = [...document.querySelectorAll('.metric-row[data-testid^="metric-"]')];
     expect(cards).toHaveLength(22);
     // 2026-11-15 用户要求：检索表现置顶、精炼队列（后台任务组）置底。
     // 顺序由 useMonitorReal.metricsFromLedger 的返回数组决定（groupMetrics 用 Map 保插入序），
     // 所以必须锁生产输出，锁夹具（SEED_METRICS）抓不住生产重排。
     const groups = [...document.querySelectorAll('[data-testid^="mgroup-"]')].map((el) => el.getAttribute('data-testid'));
     expect(groups).toEqual([
-      'mgroup-检索性能(1h)', 'mgroup-Agent 使用(7d)', 'mgroup-Agent 健康', 'mgroup-采集与备份',
-      'mgroup-冷存储', 'mgroup-安全', 'mgroup-人工审核', 'mgroup-队列',
+      'mgroup-检索性能(1h)', 'mgroup-Agent 健康', 'mgroup-Agent 使用(7d)', 'mgroup-队列',
+      'mgroup-冷存储', 'mgroup-人工审核', 'mgroup-采集与备份', 'mgroup-安全',
     ]);
     // 诚实口径（B8 跨模块接真 + 批次64 新增 7 卡）：
     //   · 12 张无真实口径 → 「暂无数据」（不拿「—」/「正常」冒充读数）；    //   · 待裁决 / 超期7d / 质量门拦截 = 真实 0（空账本即真实健康态，显示「0条」而非未取数）；
@@ -41,7 +44,7 @@ describe('MonitorPage (P6-T5 编排·真实账本接真版)', () => {
     expect(counts['0字']).toBe(1);
     expect(vals).toContain('近 1 天没有极简检索');
     await waitFor(() => expect(screen.getByTestId('alerts-empty')).toBeInTheDocument());
-    expect(screen.getByTestId('alerts-empty')).toHaveTextContent('当前本机没有告警记录');
+    expect(screen.getByTestId('alerts-empty')).toHaveTextContent('暂无告警');
   });
 
   it('有真实账本（loadRealMonitorData 返回非空）→ 渲染指标网格 + 告警时间线', async () => {
@@ -71,14 +74,33 @@ describe('MonitorPage (P6-T5 编排·真实账本接真版)', () => {
     await waitFor(() => expect(screen.getByTestId('operations-status')).toBeInTheDocument());
     expect(screen.getByTestId('operations-summary')).toHaveTextContent('已完成 1');
     expect(screen.getByTestId('operations-summary')).toHaveTextContent('失败 1');
-    expect(screen.getByTestId('operations-list')).toHaveTextContent('定时任务·已完成');
-    expect(screen.getByTestId('operations-list')).toHaveTextContent('遗忘周期·失败');
+    expect(screen.getByTestId('operation-a')).toHaveTextContent('定时任务');
+    expect(screen.getByTestId('operation-a')).toHaveTextContent('已完成');
+    expect(screen.getByTestId('operation-b')).toHaveTextContent('遗忘周期');
+    expect(screen.getByTestId('operation-b')).toHaveTextContent('失败');
     first.unmount();
-    // 无相关审计 → 整块不渲染（诚实空态，不显示全 0 假卡）
+    // 无相关审计 → 任务页仍渲染诚实空态（不白屏）
     spy.mockResolvedValue({ available: true, memCount: 0, auditCount: 0, metrics: [], alerts: [], operations: [], operationEntries: [] });
     render(<MonitorPage />);
     await waitFor(() => expect(screen.getByTestId('monitor-page')).toBeInTheDocument());
-    expect(screen.queryByTestId('operations-status')).toBeNull();
+    expect(screen.getByTestId('operations-status')).toBeInTheDocument();
+    expect(screen.getByTestId('tasks-empty')).toHaveTextContent('暂无后台操作记录');
+  });
+
+  it('后台任务超过 8 条默认折叠，可展开全部', async () => {
+    const now = Date.now();
+    const entries = Array.from({ length: 10 }, (_, i) => ({
+      request_id: `r${i}`, action: 'memory_op', label: '记忆合并', status: 'succeeded' as const, ts: now - i * 1000,
+    }));
+    vi.spyOn(await import('../useMonitorReal.ts'), 'loadRealMonitorData')
+      .mockResolvedValue({ available: true, memCount: 0, auditCount: 10, metrics: [], alerts: [], operations: entries.map((e) => e.status), operationEntries: entries });
+    render(<MonitorPage />);
+    await waitFor(() => expect(screen.getByTestId('mon-tab-tasks')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('mon-tab-tasks'));
+    await waitFor(() => expect(screen.getByTestId('operations-status')).toBeInTheDocument());
+    expect(screen.getAllByTestId(/^operation-r/)).toHaveLength(8);
+    fireEvent.click(screen.getByTestId('tasks-more'));
+    expect(screen.getAllByTestId(/^operation-r/)).toHaveLength(10);
   });
 
   it('待裁决 = 当前冲突记忆数；历史 conflict_resolve 审计不冒充待办（批次48 A15）', async () => {
@@ -102,7 +124,7 @@ describe('MonitorPage (P6-T5 编排·真实账本接真版)', () => {
       .mockResolvedValue({ available: true, memCount: 0, auditCount: 0, metrics: [], alerts: SEED_ALERTS });
     render(<MonitorPage />);
     await waitFor(() => expect(screen.getAllByTestId(/^alert-\d+$/)).toHaveLength(SEED_ALERTS.length));
-    fireEvent.change(screen.getByTestId('f-level'), { target: { value: 'crit' } });
+    fireEvent.click(within(screen.getByTestId('f-level')).getByText('严重'));
     // SEED_ALERTS 中 crit 级 2 条（熔断 OPEN + 哈希校验失败）
     expect(screen.getAllByTestId(/^alert-\d+$/).length).toBe(2);
   });
@@ -187,11 +209,11 @@ describe('批次49：af 版式（六格汇总 / 时间窗 chips / 刷新按钮�
     });
     render(<MonitorPage />);
     await waitFor(() => expect(screen.getAllByTestId(/^alert-\d+$/)).toHaveLength(SEED_ALERTS.length));
-    expect(screen.getByTestId('alert-timeline').textContent).toContain('近 24 小时');
+    expect(screen.getByTestId('monitor-page').textContent).toContain('近 24 小时');
     // 7d 窗：SEED_ALERTS 全在 159 分钟内 → 5 条照显，hint 换「近 7 天」
     fireEvent.click(screen.getByTestId('f-window-7d'));
     expect(screen.getAllByTestId(/^alert-\d+$/)).toHaveLength(SEED_ALERTS.length);
-    expect(screen.getByTestId('alert-timeline').textContent).toContain('近 7 天');
+    expect(screen.getByTestId('monitor-page').textContent).toContain('近 7 天');
     expect(screen.getByTestId('f-window-7d').className).toContain('on');
     // 1h 窗：全在窗外 → 诚实空态「当前筛选无告警」
     fireEvent.click(screen.getByTestId('f-window-1h'));

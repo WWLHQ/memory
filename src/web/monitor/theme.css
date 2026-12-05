@@ -126,37 +126,34 @@ button.af-chip { font: inherit; font-family: var(--mono); }
 .af-li .ds { color: var(--muted); font-size: 11px; }
 .af-li .rt { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--muted); white-space: nowrap; }
 
-/* ── 指标卡布局辅助（全部指标折叠内：mgrid 自适应栅格；mon-mcard 级别染边；
-   .mval 24px mono 600；empty 虚线卡；这些是本页独有辅助类，度量按 af 令牌取值） ── */
-.mgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); align-items: start; gap: 8px; margin-top: 6px; }
-/* 批次52 统一规格（用户拍板「里面的卡片对齐外面的」）：容器规格沿用批次51——surface 底 + line 边 +
-   10px 圆角 + padding 12px 14px；级别只染边框不染整卡底；标题/说明 11px muted；数值对齐六格 af-stat 的 24px/600 mono ink */
-.mon-mcard {
-  background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
-  padding: 12px 14px; min-width: 0; display: flex; flex-direction: column; gap: 3px;
-}
-.mon-mcard.crit { border-color: color-mix(in srgb, var(--bad) 55%, var(--line)); }
-.mon-mcard.warn { border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); }
-.mon-mcard.empty { background: transparent; border-style: dashed; }
-.mon-mhead { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.mon-mhead .af-note { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; color: var(--muted); font-size: 11px; }
-.mon-mhint { color: var(--muted); font-size: 11px; line-height: 1.5; }
-.mon-mfoot { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
-.mon-mfoot .af-note { font-size: 11px; }
-.mparts { line-height: 1.5; }
-.mval {
-  font: 600 24px/1.25 var(--mono); color: var(--ink); font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-.mval.empty { color: var(--muted); font-size: 13px; font-weight: 500; }
-.level { font-size: 12px; line-height: 1; }
-.level.crit { color: var(--bad); }
-.level.warn { color: var(--warn); }
-.level.ok { color: var(--ok); }
-.level.empty { color: var(--muted); font-size: 10.5px; }
+/* ── 指标表（设计稿：搜索 / 只看异常 / 分组 chips / 行展开） ── */
+.metric-tools { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-left: auto; }
+.card-hd .metric-tools { margin-left: auto; }
+.metric-groups { padding: 0 0 8px; border-bottom: 1px solid var(--line); }
+.metric-table .metric-head { padding: 0 11px; }
+.metric-table .metric-group { border-bottom: 1px solid var(--line); }
+.metric-table .metric-group:last-of-type { border-bottom: 0; }
+.metric-table .metric-row .mval { font-size: 10.5px; }
+.metric-table .metric-row .metric-detail { cursor: default; }
 
-/* ── 响应式：≤900 三列卡区→单列（布局适配，非版式偏差） ── */
+.task-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
+.task-kpis .card + .card, .grid-3 .card + .card { margin-top: 0; }
+.task-kpi { padding: 9px 12px; }
+.task-num { margin-top: 2px; font: 650 22px/1.2 var(--mono); color: var(--txt); font-variant-numeric: tabular-nums; }
+.task-num em { margin-left: 3px; font: 9px var(--sans); font-style: normal; color: var(--dim); }
+.task-num.tone-warn { color: var(--warn); }
+[data-testid="operations-status"] td.mono { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card.tone-warn { border-color: color-mix(in srgb, var(--warn) 35%, var(--line)); }
+.summary.tone-warn { border-color: color-mix(in srgb, var(--warn) 42%, var(--line)); }
+.summary.tone-bad { border-color: color-mix(in srgb, var(--err) 45%, var(--line)); }
+
+@media (max-width: 760px) {
+  .mon-main { padding: 14px 12px 24px; }
+  .metric-tools { margin-left: 0; width: 100%; }
+  .metric-tools .input { flex: 1; width: auto !important; min-width: 120px; }
+  .task-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 @media (max-width: 900px) {
-  .af-g3 { grid-template-columns: 1fr; }
   .mon-main { padding: 14px 16px 20px; }
 }

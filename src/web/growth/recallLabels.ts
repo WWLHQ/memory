@@ -67,9 +67,9 @@ export const MONITOR_METRIC_TEXT: Record<string, MonitorText> = {
     threshold: '<99.5%',
     basis: '落盘校验',
   },
-  '哈希校验失败(24h)': {
+  '哈希校验失败': {
     label: '校验异常',
-    hint: '指纹不符条数',
+    hint: '全量指纹不符条数',
     unit: '条',
     threshold: '≥1 条',
     basis: '落盘校验',

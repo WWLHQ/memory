@@ -19,6 +19,21 @@ export interface MetricCard {
   jump: string;
 }
 
+export type AttentionTarget = 'metrics' | 'alerts' | 'tasks' | 'security' | 'dispute';
+
+/** 总览「需要关注」条目：只由当前指标阈值派生，不依赖告警审计 */
+export interface AttentionItem {
+  id: string;
+  level: Exclude<AlertLevel, 'ok'>;
+  title: string;
+  detail: string;
+  value: string;
+  source: string;
+  metric: string;
+  target: AttentionTarget;
+  action: '查看' | '处理';
+}
+
 /** 告警时间线条目 */
 export interface AlertItem {
   ts: string;
@@ -27,6 +42,14 @@ export interface AlertItem {
   request_id?: string;
   memory_id?: string;
   agent?: string;
+  /** 人话来源（如「后台任务」「安全」）；历史账本缺字段时页面回退「告警审计」 */
+  source?: string;
+  /** 一句补充，如阈值 / 恢复情况；不承载内部键 */
+  detail?: string;
+  /** true = 当前指标阈值实时派生，不是账本历史告警 */
+  live?: boolean;
+  /** 实时告警的站内去向 */
+  target?: 'metrics' | 'alerts' | 'tasks' | 'security' | 'dispute';
 }
 
 /** 筛选（12.2）：级别/时间窗/宿主 Agent */

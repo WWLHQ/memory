@@ -3,7 +3,7 @@
 > 由 `npm run code:index` 生成，请勿手改；改代码/文档后重跑即可。
 > 用法：先在本表定位文件与导出符号，再只读该文件的局部区间（省 token、少误改）。
 
-共 498 个源码文件、193 个文档。
+共 498 个源码文件、194 个文档。
 
 ## e2e
 
@@ -393,17 +393,17 @@
 | [src/web/models/modelsEntry.tsx](src/web/models/modelsEntry.tsx) | 11 | 大模型配置页（REQ-009 / P13）入口 | — |
 | [src/web/models/types.ts](src/web/models/types.ts) | 71 | P13 大模型配置页（REQ-009 13.2 / 19.8）数据模型 | VectorModelInfo(type), UsageConfig(type), ProxySource(type), ProxyCallAuditEntry(type), ModelConfigAuditEntry(type), VectorModelKey(type), LlmUsage(type), ProxyTier(type), ProxySelectMode(type), ProxyAuditEntry(type) |
 | [src/web/models/useToast.tsx](src/web/models/useToast.tsx) | 13 | — | useToast(fn) |
-| [src/web/monitor/AlertTimeline.tsx](src/web/monitor/AlertTimeline.tsx) | 65 | P6-T3 告警时间线（12.2 · 批次49 起 af-tl 版式：tm 时间 + b 标题 + af-note af-mono 元信息行） | AlertTimeline(fn) |
-| [src/web/monitor/MetricGrid.tsx](src/web/monitor/MetricGrid.tsx) | 58 | P6-T3 指标卡网格（12.1：8 组 20 卡 · 批次49 起 af-panel 版式，收进页面「全部指标」折叠） | MetricGrid(fn) |
-| [src/web/monitor/MonitorPage.tsx](src/web/monitor/MonitorPage.tsx) | 238 | 监控告警页（REQ-006 / P6 · 批次49 起 1:1 对齐设计真源 stratum-a-full.html pg-monitor 段）： | MonitorPage(fn) |
+| [src/web/monitor/AlertTimeline.tsx](src/web/monitor/AlertTimeline.tsx) | 72 | P6-T3 告警时间线（设计稿 12.2：时间 / 级别 / 消息 / 来源 / 处置 / 审计） | AlertTimeline(fn) |
+| [src/web/monitor/MetricGrid.tsx](src/web/monitor/MetricGrid.tsx) | 147 | P6-T3 指标表（设计稿 12.1：8 组 22 项 · 搜索 / 只看异常 / 分组 / 行展开） | MetricGrid(fn) |
+| [src/web/monitor/MonitorPage.tsx](src/web/monitor/MonitorPage.tsx) | 450 | 监控告警页（REQ-006 / P6 · 设计稿 按功能重构：总览 / 指标 / 告警 / 后台任务） | MonitorPage(fn) |
 | [src/web/monitor/coreMonitor.ts](src/web/monitor/coreMonitor.ts) | 39 | 监控仪表盘（REQ-006 / P6）接真内核：告警时间线读真实账本（action='monitor_alert'，只读回放，不再灌种子）。 | coreLoadAlerts(fn), coreRaiseAlert(fn) |
-| [src/web/monitor/logic.ts](src/web/monitor/logic.ts) | 47 | 监控仪表盘（REQ-006 / P6）纯逻辑层 | evalLevel(fn), inWindow(fn), filterAlerts(fn), groupMetrics(fn), percentile(fn), levelBadge(fn) |
+| [src/web/monitor/logic.ts](src/web/monitor/logic.ts) | 126 | 监控仪表盘（REQ-006 / P6）纯逻辑层 | evalLevel(fn), inWindow(fn), filterAlerts(fn), groupMetrics(fn), metricValueLabel(fn), metricStatus(fn), attentionFromMetrics(fn), alertsFromMetrics(fn), mergeAlerts(fn), percentile(fn), levelBadge(fn), MONITOR_GROUP_ORDER(const) |
 | [src/web/monitor/monitorEntry.tsx](src/web/monitor/monitorEntry.tsx) | 13 | 监控仪表盘（REQ-006 / P6）入口（T1 壳） | — |
-| [src/web/monitor/operationState.ts](src/web/monitor/operationState.ts) | 171 | REQ-013 / C5：异步操作真实状态机（借鉴 dsh-hindsight 的 operation 状态语义）。 | classifyOperationOutcome(fn), isTerminal(fn), shouldKeepPolling(fn), nextPollDelay(fn), operationLabel(fn), summarizeOperations(fn), operationEntriesFromAudits(fn), operationStatusFromAudits(fn), pollOperationUntilTerminal(fn), OPERATION_ACTION_SPECS(const), OperationEntry(type), OperationStatus(type) |
+| [src/web/monitor/operationState.ts](src/web/monitor/operationState.ts) | 196 | REQ-013 / C5：异步操作真实状态机（借鉴 dsh-hindsight 的 operation 状态语义）。 | classifyOperationOutcome(fn), isTerminal(fn), shouldKeepPolling(fn), nextPollDelay(fn), operationLabel(fn), summarizeOperations(fn), operationEntriesFromAudits(fn), operationStatusFromAudits(fn), pollOperationUntilTerminal(fn), OPERATION_ACTION_SPECS(const), OperationEntry(type), OperationStatus(type) |
 | [src/web/monitor/options.ts](src/web/monitor/options.ts) | 28 | 监控页宿主 Agent 筛选选项（批次48 A25：只由真实账本派生，不内置占位 agent 名）。 | agentOptionsFromLedger(fn), ALL_AGENTS_OPTION(const) |
-| [src/web/monitor/types.ts](src/web/monitor/types.ts) | 38 | 监控仪表盘（REQ-006 / P6）数据模型 | MetricCard(type), AlertItem(type), MonitorFilter(type), AlertLevel(type) |
+| [src/web/monitor/types.ts](src/web/monitor/types.ts) | 61 | 监控仪表盘（REQ-006 / P6）数据模型 | MetricCard(type), AttentionItem(type), AlertItem(type), MonitorFilter(type), AlertLevel(type), AttentionTarget(type) |
 | [src/web/monitor/useMonitorMirror.ts](src/web/monitor/useMonitorMirror.ts) | 13 | 监控仪表盘后端镜像：挂载视图上抛（G6 fire-and-forget，monitor_view）。 | useMonitorMirror(fn) |
-| [src/web/monitor/useMonitorReal.ts](src/web/monitor/useMonitorReal.ts) | 482 | 监控仪表盘（REQ-006 / P6）· 真实数据接真层 | percentile(fn), applyMonitorStats(fn), applyMonitorOps(fn), metricsFromLedger(fn), summaryFromLedger(fn), realLoadAlerts(fn), loadRealMonitorData(fn), MONITOR_REAL_DATA_SOURCE(const), MonitorStats(type), MonitorOps(type), SummaryStat(type), RealMonitor(type), RealStorage(type) |
+| [src/web/monitor/useMonitorReal.ts](src/web/monitor/useMonitorReal.ts) | 535 | 监控仪表盘（REQ-006 / P6）· 真实数据接真层 | percentile(fn), applyMonitorStats(fn), applyMonitorOps(fn), metricsFromLedger(fn), summaryFromLedger(fn), realLoadAlerts(fn), recallActivityFromAudits(fn), loadRealMonitorData(fn), MONITOR_REAL_DATA_SOURCE(const), MonitorStats(type), MonitorOps(type), SummaryStat(type), RecallBucket(type), RecallActivity(type), RealMonitor(type), RealStorage(type) |
 | [src/web/monitor/useToast.tsx](src/web/monitor/useToast.tsx) | 13 | — | useToast(fn) |
 | [src/web/overview/McpSwitchAlert.tsx](src/web/overview/McpSwitchAlert.tsx) | 65 | 首页「客户端 MCP 开关」提示条（T3 展示层 · 落点①）。 | McpSwitchAlert(fn), McpSwitchAlertProps(type) |
 | [src/web/overview/Overview.tsx](src/web/overview/Overview.tsx) | 136 | REQ-003 + REQ-005 配合展示（通览演示页） | Overview(fn) |
@@ -627,6 +627,7 @@
 | [specs/MANUAL-TEST-FIX-BATCH-61.md](specs/MANUAL-TEST-FIX-BATCH-61.md) | 81 | 批次 61：记忆反思页命名统一与全页面真实数据收口 |
 | [specs/MANUAL-TEST-FIX-BATCH-62.md](specs/MANUAL-TEST-FIX-BATCH-62.md) | 93 | 批次 62：Qoder 召回回显还原与原气泡验收 |
 | [specs/MANUAL-TEST-FIX-BATCH-63.md](specs/MANUAL-TEST-FIX-BATCH-63.md) | 58 | 批次 63：首页总览三处细节修正（去「省」/两组对齐） |
+| [specs/MANUAL-TEST-FIX-BATCH-64.md](specs/MANUAL-TEST-FIX-BATCH-64.md) | 59 | 批次64 · 监控告警页按设计稿修复与打包 |
 | [specs/MANUAL-TEST-FIX-BATCH-7.md](specs/MANUAL-TEST-FIX-BATCH-7.md) | 159 | status: done |
 | [specs/MANUAL-TEST-FIX-BATCH-8.md](specs/MANUAL-TEST-FIX-BATCH-8.md) | 143 | status: done |
 | [specs/MANUAL-TEST-FIX-BATCH-9.md](specs/MANUAL-TEST-FIX-BATCH-9.md) | 211 | status: done |
@@ -1022,7 +1023,7 @@ src/web/growth/evolutionTimeline.ts bf8be4ff9237
 src/web/growth/growthActivity.ts 1db98ef3f9b8
 src/web/growth/growthEntry.tsx 684b095cf5a6
 src/web/growth/logic.ts 53b37d83d095
-src/web/growth/recallLabels.ts cfde5cce0953
+src/web/growth/recallLabels.ts b8398ce7354c
 src/web/growth/spec.ts 23b335a7c6fb
 src/web/growth/types.ts 9f7dc4758ef7
 src/web/growth/useGrowthMirror.ts f485e5b5dae2
@@ -1094,17 +1095,17 @@ src/web/models/modelConfig.ts 929edda56559
 src/web/models/modelsEntry.tsx 3ddbadcf3a9e
 src/web/models/types.ts 973af42c99c1
 src/web/models/useToast.tsx 85cd09d2e1f5
-src/web/monitor/AlertTimeline.tsx 64134d8aa678
-src/web/monitor/MetricGrid.tsx f77b91cf059b
-src/web/monitor/MonitorPage.tsx 474883f952fd
+src/web/monitor/AlertTimeline.tsx 91535b3c4f0c
+src/web/monitor/MetricGrid.tsx c92960be368e
+src/web/monitor/MonitorPage.tsx 240441c108b7
 src/web/monitor/coreMonitor.ts 6b0c29922b63
-src/web/monitor/logic.ts 047ec4b39ad1
+src/web/monitor/logic.ts 0881fff2ddc1
 src/web/monitor/monitorEntry.tsx 4de3333a378e
-src/web/monitor/operationState.ts e7185e07928b
+src/web/monitor/operationState.ts 6a00ebdc7ede
 src/web/monitor/options.ts 59d853ad7cd4
-src/web/monitor/types.ts d685ccc9f522
+src/web/monitor/types.ts 3f12a7faacde
 src/web/monitor/useMonitorMirror.ts 9e87dd8cc071
-src/web/monitor/useMonitorReal.ts 16ce92b7a4f5
+src/web/monitor/useMonitorReal.ts b9184ed358ae
 src/web/monitor/useToast.tsx 85cd09d2e1f5
 src/web/overview/McpSwitchAlert.tsx a2936cd108fa
 src/web/overview/Overview.tsx af714c83cbf8
@@ -1323,6 +1324,7 @@ specs/MANUAL-TEST-FIX-BATCH-60.md 7792bbbb3767
 specs/MANUAL-TEST-FIX-BATCH-61.md 72a79627d562
 specs/MANUAL-TEST-FIX-BATCH-62.md 386e58b20ca1
 specs/MANUAL-TEST-FIX-BATCH-63.md d9bb4c448e5b
+specs/MANUAL-TEST-FIX-BATCH-64.md bbee33e11ca4
 specs/MANUAL-TEST-FIX-BATCH-7.md ae151c45c321
 specs/MANUAL-TEST-FIX-BATCH-8.md 486d92ec3ba0
 specs/MANUAL-TEST-FIX-BATCH-9.md 447ad4b41a67

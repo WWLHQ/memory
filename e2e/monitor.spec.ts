@@ -1,6 +1,6 @@
-// E2E 测试：监控仪表盘（REQ-006 / P6）自包含（系统分配端口）
-// 指标卡 = 真实账本实算：空账本时 20 卡全部「暂无数据」（真实 0 的卡如实显示 0）（值位不显示数字，不伪造 crit/warn）；
-// 告警时间线 = 真实 monitor_alert 审计，空账本 → 诚实空态。
+// E2E 测试：监控告警（REQ-006 / P6）自包含（系统分配端口）
+// 指标 = 真实账本实算 + 主进程拨测/队列回执：无样本显「暂无数据」，真实 0 如实显示，
+// 不伪造 crit/warn；空账本总览是空态，指标/告警/后台任务页签仍可核对真实空态。
 import { test, expect, disconnectBrowser, collectErrors } from './harness.ts';
 import { startStatic, type StaticServer } from './servers.ts';
 
@@ -17,61 +17,69 @@ test.afterAll(async () => {
   await disconnectBrowser();
 });
 
-test.describe('监控仪表盘 · 真实账本', () => {
-  test('22 指标卡渲染（af 版式收进「全部指标」折叠）：空值显「暂无数据」，人话短名，不伪造 crit/warn', async ({ page }) => {
+test.describe('监控告警 · 真实账本', () => {
+  test('空账本总览 → 诚实空态；四页签与页头操作可用', async ({ page }) => {
     const errors = collectErrors(page);
     await page.goto(APP);
     await expect(page.locator('[data-testid="monitor-page"]')).toBeVisible();
-    // 批次49：六格汇总（af-g3 af-stat）常驻真实派生
-    await expect(page.locator('[data-testid="monitor-summary"] .af-stat')).toHaveCount(6);
-    // 指标页签展示全部指标（P6-T3 全量功能保留）
+    await expect(page.locator('[data-testid="monitor-head"]')).toContainText('最后刷新');
+    await expect(page.locator('[data-testid="monitor-export"]')).toBeEnabled();
+    await expect(page.locator('[data-testid="monitor-refresh"]')).toBeVisible();
+    await expect(page.locator('[data-testid="monitor-empty"]')).toContainText('账本为空');
+    await expect(page.locator('[data-testid="monitor-summary"]')).toHaveCount(0);
+    for (const tab of ['overview', 'metrics', 'alerts', 'tasks']) {
+      await expect(page.locator(`[data-testid="mon-tab-${tab}"]`)).toBeVisible();
+    }
+    await expect(page.locator('[data-testid="mon-tab-metrics"]')).toContainText('22');
+    expect(errors).toEqual([]);
+  });
+
+  test('指标页：22 行表格 / 8 组 / 搜索与只看异常；空值显「暂无数据」，不伪造级别', async ({ page }) => {
+    await page.goto(APP);
     await page.locator('[data-testid="mon-tab-metrics"]').click();
     await expect(page.locator('[data-testid="metric-grid"]')).toBeVisible();
-    await expect(page.locator('.mon-mcard')).toHaveCount(22);
-    // 熔断无真实探活采样 → 「暂无数据」且级别 ok（诚实：不伪造严重告警）
-    await expect(page.locator('[data-testid="metric-熔断状态"]')).toHaveClass(/ok/);
+    await expect(page.locator('.metric-row')).toHaveCount(22);
+    await expect(page.locator('.metric-group')).toHaveCount(8);
+    await expect(page.locator('[data-testid="metric-熔断状态"]')).toHaveAttribute('data-level', 'ok');
     await expect(page.locator('[data-testid="metric-熔断状态"]')).toContainText('暂无数据');
     await expect(page.locator('[data-testid="metric-连通成功率(5min)"]')).toContainText('暂无数据');
-    await expect(page.locator('.mon-mcard.crit')).toHaveCount(0);
+    await expect(page.locator('.metric-row[data-level="crit"]')).toHaveCount(0);
     // 用户点名的四项必须是人话短名，页面不得再出现原始字段名 / 规格编号
     const text = await page.locator('[data-testid="metric-grid"]').innerText();
     for (const raw of ['payload_tokens', 'pipeline_llm_tokens', 'RawArchive', 'p95', 'p99', '12.1']) {
       expect(text, `UI 泄漏原始标记：${raw}`).not.toContain(raw);
     }
-    for (const label of ['注入量', '链路开销', '尾延迟', '精炼等待']) {
-      expect(text).toContain(label);
-    }
-    expect(errors).toEqual([]);
+    for (const label of ['注入量', '链路开销', '尾延迟', '精炼等待']) expect(text).toContain(label);
+    // 搜索命中一行；只看异常在空账本下没有可显示行 → 真实空态
+    await page.locator('[data-testid="metric-search"]').fill('熔断');
+    await expect(page.locator('.metric-row')).toHaveCount(1);
+    await expect(page.locator('[data-testid="metric-熔断状态"]')).toBeVisible();
+    await page.locator('[data-testid="metric-search"]').fill('');
+    await page.locator('[data-testid="only-bad"]').click();
+    await expect(page.locator('[data-testid="metrics-empty"]')).toContainText('当前筛选没有指标');
   });
 
-  test('告警时间线：空账本 → 诚实空态，无种子告警行', async ({ page }) => {
+  test('告警页：空账本诚实空态，级别按钮与 Agent 筛选不伪造记录', async ({ page }) => {
     await page.goto(APP);
     await page.locator('[data-testid="mon-tab-alerts"]').click();
-    await expect(page.locator('[data-testid="alerts-empty"]')).toContainText('当前本机没有告警记录');
-    await expect(page.locator('[data-testid^="alert-"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="alerts-empty"]')).toContainText('暂无告警');
     await expect(page.locator('[data-testid^="alert-req-"]')).toHaveCount(0);
-  });
-
-  test('筛选级别=严重 → 命中 0 条（无告警可筛）', async ({ page }) => {
-    await page.goto(APP);
-    await page.locator('[data-testid="mon-tab-alerts"]').click();
-    await page.locator('[data-testid="f-level"]').selectOption('crit');
+    await page.locator('[data-testid="f-level"]').getByRole('button', { name: '严重' }).click();
     await expect(page.locator('[data-testid="monitor-page"]')).toContainText('命中 0 条');
     await expect(page.locator('[data-testid="alerts-empty"]')).toBeVisible();
-    await expect(page.locator('[data-testid="alert-2"]')).toHaveCount(0);
-  });
-
-  test('宿主 Agent 筛选：选项由真实账本派生，空账本只保留「全部」', async ({ page }) => {
-    await page.goto(APP);
-    await page.locator('[data-testid="mon-tab-alerts"]').click();
     const opts = page.locator('[data-testid="f-agent"] option');
-    // 批次48 A25：不再内置 coder-01 / writer-02 / sync-00 之类占位名；空账本 = 仅「全部」
     await expect(opts).toHaveCount(1);
-    await expect(page.locator('[data-testid="f-agent"]')).toContainText('全部');
+    await expect(page.locator('[data-testid="f-agent"]')).toContainText('全部 Agent');
     await expect(page.locator('[data-testid="f-agent"]')).not.toContainText('sync-00');
-    await expect(page.locator('[data-testid="f-agent"]')).not.toContainText('coder-01');
-    await page.locator('[data-testid="f-agent"]').selectOption('all');
-    await expect(page.locator('[data-testid="monitor-page"]')).toContainText('命中 0 条');
-    await expect(page.locator('[data-testid="alerts-empty"]')).toBeVisible();
+  });
+
+  test('后台任务页：四格统计 + 表格空态，不白屏', async ({ page }) => {
+    await page.goto(APP);
+    await page.locator('[data-testid="mon-tab-tasks"]').click();
+    await expect(page.locator('[data-testid="operations-summary"]')).toContainText('排队中');
+    await expect(page.locator('[data-testid="operations-summary"]')).toContainText('已完成');
+    await expect(page.locator('[data-testid="operations-status"]')).toBeVisible();
+    await expect(page.locator('[data-testid="tasks-empty"]')).toContainText('暂无后台操作记录');
+    await expect(page.locator('[data-testid="tasks-empty"]')).toBeVisible();
   });
 });

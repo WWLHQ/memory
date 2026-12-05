@@ -27,7 +27,7 @@ describe('MonitorPage 下拉（A25）', () => {
     render(<MonitorPage />);
     await waitFor(() => expect(screen.getByTestId('f-agent')).toBeInTheDocument());
     const opts = [...(screen.getByTestId('f-agent') as HTMLSelectElement).options].map((o) => o.textContent);
-    expect(opts).toEqual(['全部']);
+    expect(opts).toEqual(['全部 Agent']);
   });
 
   it('账本有真实 agent 时选项随之出现；筛选后命中 0 条且空态可见', async () => {
@@ -38,7 +38,7 @@ describe('MonitorPage 下拉（A25）', () => {
     render(<MonitorPage />);
     await waitFor(() => expect(screen.getByTestId('f-agent')).toBeInTheDocument());
     const opts = [...(screen.getByTestId('f-agent') as HTMLSelectElement).options].map((o) => o.textContent);
-    expect(opts).toEqual(['全部', 'sync-00']);
+    expect(opts).toEqual(['全部 Agent', 'sync-00']);
     fireEvent.change(screen.getByTestId('f-agent'), { target: { value: 'sync-00' } });
     expect(screen.getByTestId('monitor-page')).toHaveTextContent('命中 0 条');
     expect(screen.getByTestId('alerts-empty')).toBeInTheDocument();

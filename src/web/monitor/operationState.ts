@@ -62,6 +62,10 @@ export interface OperationEntry {
   label: string;
   status: OperationStatus;
   ts: number;
+  /** 操作对象（记忆 ID / 全库）；缺字段不编造 */
+  object?: string;
+  /** 一句补充（相似度 / 层级 / 失败原因），不暴露内部键 */
+  note?: string;
 }
 
 /** 单类审计的映射规则：人读名 + 「从 detail 判状态」的纯函数。 */
@@ -111,11 +115,31 @@ export const OPERATION_ACTION_SPECS: Readonly<Record<string, OperationSpec>> = {
   },
 };
 
-/**
- * 从真实审计按 request_id 取每个后台操作的最新一条（窗口内），按时间倒序返回。
- * 复用 audit.jsonl、只读不改落盘；无相关审计 → 空数组（诚实空态）。
- * now / windowMs 可注入以便确定性测试。
- */
+const TASK_TEXT: Record<string, string> = {
+  decay: '遗忘周期', self_growth: '自生长', verdict_reminder: '冲突提醒',
+};
+
+function clip(s: string, n = 24): string {
+  return s.length > n ? `${s.slice(0, n)}…` : s;
+}
+
+/** 从真实 detail 提炼表格「对象 / 补充」；缺字段保持 undefined，不拿 request_id 冒充对象 */
+function detailView(action: string, d: Record<string, unknown>): { object?: string; note?: string } {
+  const str = (k: string) => (typeof d[k] === 'string' && d[k] ? d[k] as string : undefined);
+  const object = str('mem_id') ?? str('memory_id') ?? str('target_id') ?? str('new_id');
+  const task = str('task');
+  const taskText = task ? (TASK_TEXT[task] ?? '定时任务') : undefined;
+  const layer = str('from_layer') && str('to_layer') ? `${str('from_layer')}→${str('to_layer')}` : undefined;
+  const score = typeof d.score === 'number' ? `相似度 ${d.score.toFixed(2)}` : undefined;
+  const error = str('error');
+  const note = error ? `失败：${clip(error)}`
+    : action === 'schedule_run' ? taskText
+    : action === 'graft' ? score
+    : action === 'memory_op' ? layer
+    : action === 'gc' ? '全库'
+    : undefined;
+  return { object: object ?? (action === 'gc' ? '全库' : undefined), note };
+}
 export function operationEntriesFromAudits(
   audits: AuditRecord[], now: number = Date.now(), windowMs: number = 24 * HOUR,
 ): OperationEntry[] {
@@ -133,6 +157,7 @@ export function operationEntriesFromAudits(
       label: spec.label,
       status: spec.status(detail),
       ts: a.ts,
+      ...detailView(a.action, detail),
     });
   }
   return [...latest.values()].sort((x, y) => y.ts - x.ts);

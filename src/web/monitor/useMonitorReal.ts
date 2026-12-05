@@ -23,6 +23,7 @@ import { getKernelStorage } from '../kernel.ts';
 import type { AlertItem, MetricCard } from './types.ts';
 import type { RefineQueueSummary } from '../params/refineQueue.ts';
 import { agentOptionsFromLedger } from './options.ts';
+import { alertsFromMetrics, mergeAlerts } from './logic.ts';
 import { operationEntriesFromAudits, operationStatusFromAudits, type OperationEntry, type OperationStatus } from './operationState.ts';
 import { summarizeAgentUsage } from '../../core/memagent/agentUsage.ts';
 import { monitorValueText } from '../growth/recallLabels.ts';
@@ -103,7 +104,7 @@ export function applyMonitorStats(metrics: MetricCard[], stats: MonitorStats | n
         // 口径已剔除质量门过滤，见 agentProbe.computeWriteRate（方案 1）
         return { ...m, value: v, level: v < 99.5 ? 'warn' : 'ok' };
       }
-      case '哈希校验失败(24h)': {
+      case '哈希校验失败': {
         if (stats.checksumFail === null) return m;
         const v = stats.checksumFail;
         return { ...m, value: v, level: v > 0 ? 'crit' : 'ok' };
@@ -227,9 +228,10 @@ export function metricsFromLedger(
   // ③ 质量门拦截(24h)：write 审计里 action='filtered_l0_to_l1' 的行——正常过滤，不是失败（与写入率分母已剥离）。
   const qualityFiltered24h = audits.filter((a) => a.action === 'write' && within(a, DAY, now)
     && (a.detail as { action?: unknown } | undefined)?.action === 'filtered_l0_to_l1').length;
-  // ④ 定时任务失败(24h)：cron 真执行记录里 status='failed'（skipped 是「条件不满足主动跳过」，不算失败）。
+  // ④ 定时任务失败(24h)：cron 真执行记录里 status='error'（生产端真实值；兼容历史 'failed'）。
+  //    skipped 是「条件不满足主动跳过」，不算失败。
   const scheduleFailed24h = audits.filter((a) => a.action === 'schedule_run' && within(a, DAY, now)
-    && (a.detail as { status?: unknown } | undefined)?.status === 'failed').length;
+    && ['error', 'failed'].includes(String((a.detail as { status?: unknown } | undefined)?.status))).length;
   // ⑤ 解锁失败(24h)：l0_auth_fail（密码错）+ l0_auth_deny（越权拒绝），安全侧真实计数。
   const unlockFailed24h = audits.filter((a) => (a.action === 'l0_auth_fail' || a.action === 'l0_auth_deny') && within(a, DAY, now)).length;
 
@@ -264,7 +266,7 @@ export function metricsFromLedger(
     { group: '采集与备份', metric: '最近备份', value: '未取数', unit: '天', threshold: '>7 天 ⚠️', level: 'ok', jump: 'S3' },
     // 冷存储：写入率 / 校验异常由主进程 monitor:stats 覆盖；无主进程/无样本 → 未取数。
     { group: '冷存储', metric: '写入成功率', value: '未取数', unit: '%', threshold: '<99.5% ⚠️', level: 'ok', jump: '5.4' },
-    { group: '冷存储', metric: '哈希校验失败(24h)', value: '未取数', threshold: '>0 🔴', level: 'ok', jump: '5.4' },
+    { group: '冷存储', metric: '哈希校验失败', value: '未取数', threshold: '>0 🔴', level: 'ok', jump: '5.4' },
     // 质量门拦截是设计正确的主动过滤（不是写入失败），只做趋势；不要把数量当告警。
     { group: '冷存储', metric: '质量门拦截(24h)', value: qualityFiltered24h, unit: '条', threshold: '正常过滤', level: 'ok', jump: '5.4' },
     // 安全：密码错/越权拒绝的真实计数（安全页有明细，这里只看苗头）
@@ -297,15 +299,16 @@ export function metricsFromLedger(
       level: levelOf(refine?.pending ?? null, (n) => n > 1000, () => false),
       jump: 'P10(5.3)',
     },
-    // 定时任务失败：skipped 是「条件不满足主动跳过」（如样本不足、同步未接），不算失败，只有 failed 计入。
+    // 定时任务失败：生产端写 error，兼容历史 failed；skipped 是「条件不满足主动跳过」，不计入。
     { group: '队列', metric: '定时任务失败(24h)', value: scheduleFailed24h, unit: '次', threshold: '>0 ⚠️', level: levelOf(scheduleFailed24h, (n) => n > 0, () => false), jump: 'P9' },
   ];
 }
 
-/* ---------- 批次49：六格汇总（af-g3 af-stat）真实派生；无口径值位「— 未采集」整串（含文字，不是裸「—」） ---------- */
+/* ---------- 批次49：六格汇总（af-g3 af-stat）真实派生；无口径值位统一「暂无数据」 ---------- */
 
 /** 六格汇总单格：k 主名 + sub 副名；v 主值（unit 走 em 小字）；d 说明行（mut=true 走 muted 色）。
- * 批次51：tone 字段删除——数值一律墨色统一呈现，级别信号由说明行与「全部指标」小卡边框色承载 */
+ * 数值一律墨色统一呈现；tone 只在格顶加细强调线，不让整卡变色（避开 legacy .warn 全局底色）。
+ */
 export interface SummaryStat {
   k: string;
   sub: string;
@@ -313,10 +316,12 @@ export interface SummaryStat {
   unit?: string;
   d: string;
   mut: boolean;
+  /** 设计稿顶部强调色：warn=有真实待办 */
+  tone?: 'warn' | 'bad';
 }
 
-/** 未采集空态值：整串「— 未采集」（check-no-demo 禁裸「—」当值，故必须带文字） */
-const NO_SAMPLE = '— 未采集';
+/** 未采集空态值：统一显示「暂无数据」（不拿裸「—」当值） */
+const NO_SAMPLE = '暂无数据';
 
 function pctText(card: MetricCard | undefined): string {
   if (!card || card.value === '未取数') return NO_SAMPLE;
@@ -324,9 +329,9 @@ function pctText(card: MetricCard | undefined): string {
 }
 
 /**
- * 从最终 20 卡 + 记忆表 + 审计派生六格汇总（全部真实值，0 是真实健康态照显）：
- * ① Agent 健康=连通成功率卡（拨测）② 补炼队列=精炼队列卡 pending ③ 冷存储=mems decay_class 计数
- * ④ 人工审核=待裁决卡 ⑤ 检索 P95=24h 窗 recall latency_ms p95 ⑥ 今日召回=今日 recall 审计数。
+ * 从最终 22 卡 + 记忆表 + 审计派生六格汇总（全部真实值，0 是真实健康态照显）：
+ * ① Agent 健康=连通成功率卡（拨测）② 补炼队列=精炼等待卡 pending ③ 冷存储=mems decay_class 计数
+ * ④ 人工审核=待裁决卡 ⑤ 检索 95 分位=24h 窗 recall latency_ms ⑥ 今日召回=今日 recall 审计数。
  */
 export function summaryFromLedger(
   cards: MetricCard[], mems: Memory[], audits: AuditRecord[], now: number = Date.now(),
@@ -342,14 +347,17 @@ export function summaryFromLedger(
   const overdue = of('超期 7d');
 
   // ① Agent 健康（拨测）：连通率 + 熔断态说明；无拨测样本 → 未采集
-  const healthDetail = circuit && circuit.value !== '未取数'
-    ? `熔断 ${monitorValueText(circuit.value)}`
-    : '无拨测样本';
+  const latency = of('平均延迟');
+  const healthBits = [
+    circuit && circuit.value !== '未取数' ? `熔断 ${monitorValueText(circuit.value)}` : '无拨测样本',
+    latency && latency.value !== '未取数' ? `延迟 ${monitorValueText(latency.value)} 秒` : '',
+  ].filter(Boolean);
   const health: SummaryStat = {
     k: 'Agent 健康', sub: '拨测',
     v: pctText(conn),
-    d: conn && conn.value !== '未取数' ? healthDetail : '无拨测样本',
+    d: conn && conn.value !== '未取数' ? healthBits.join(' · ') : '无拨测样本',
     mut: !conn || conn.value === '未取数',
+    tone: conn?.level === 'crit' ? 'bad' : conn?.level === 'warn' ? 'warn' : undefined,
   };
 
   // ② 补炼队列（pending）：0 是真实空队列
@@ -383,24 +391,27 @@ export function summaryFromLedger(
         v: String(pendingReview),
         d: `超期 7 天 ${overdueN ?? 0} 条`,
         mut: false,
+        tone: pendingReview > 0 ? 'warn' : undefined,
       };
 
-  // ⑤ 检索 P95（24h）：recall latency_ms 分位数（独立于 1h 窗口卡，窗口按副名如实标 24h）
+  // ⑤ 检索 95 分位（24h）：recall latency_ms 分位数（独立于 1h 窗口卡，窗口按副名如实标 24h）
   const recall24h = audits.filter((a) => a.action === 'recall' && within(a, DAY, now));
   const latSamples = recall24h.map((a) => detailNum(a, 'latency_ms')).filter((v): v is number => v !== null);
   const p95 = percentile(latSamples, 0.95);
   const p95Stat: SummaryStat = p95 === null
-    ? { k: '检索 P95', sub: '24h', v: NO_SAMPLE, d: '24 小时内无召回记录', mut: true }
-    : { k: '检索 P95', sub: '24h', v: String(Math.round(p95)), unit: 'ms', d: `${latSamples.length} 次召回样本`, mut: false };
+    ? { k: '检索 95 分位', sub: '24h', v: NO_SAMPLE, d: '24 小时内无召回记录', mut: true }
+    : { k: '检索 95 分位', sub: '24h', v: String(Math.round(p95)), unit: 'ms', d: `${latSamples.length} 次召回样本`, mut: false };
 
   // ⑥ 今日召回：本地零点起的 recall 审计数（0 是真实「今天还没用过」）
   const dayStart = new Date(now); dayStart.setHours(0, 0, 0, 0);
   const todayRecalls = audits.filter((a) => a.action === 'recall' && typeof a.ts === 'number' && a.ts >= dayStart.getTime());
-  const withHits = todayRecalls.filter((a) => (detailNum(a, 'hits') ?? 0) > 0).length;
+  const hitKnown = todayRecalls.filter((a) => detailNum(a, 'hits') !== null);
+  const withHits = hitKnown.filter((a) => (detailNum(a, 'hits') ?? 0) > 0).length;
+  const hitUnknown = todayRecalls.length - hitKnown.length;
   const today: SummaryStat = {
     k: '今日召回', sub: '审计',
     v: String(todayRecalls.length), unit: '次',
-    d: `${withHits} 次有命中`,
+    d: `${withHits} 次有命中${hitUnknown > 0 ? ` · ${hitUnknown} 次未记录` : ''}`,
     mut: false,
   };
 
@@ -418,6 +429,44 @@ export async function realLoadAlerts(): Promise<AlertItem[]> {
     .filter((e): e is AlertItem => Boolean(e));
 }
 
+/* ---------- 近 24 小时召回活动（真实 recall 审计按小时聚合） ---------- */
+
+export interface RecallBucket { label: string; count: number; }
+
+export interface RecallActivity {
+  buckets: RecallBucket[];
+  total: number;
+  withHits: number;
+  hitRate: number | null;
+  payloadMedian: number | null;
+}
+
+/** 每小时召回量 + 命中率 + 注入中位数；无记录的小时不补数，空账本给出空数组 */
+export function recallActivityFromAudits(audits: AuditRecord[], now = Date.now()): RecallActivity {
+  const recalls = audits.filter((a) => a.action === 'recall' && within(a, DAY, now));
+  const hourStart = new Date(now); hourStart.setMinutes(0, 0, 0);
+  const buckets: RecallBucket[] = [];
+  for (let i = 23; i >= 0; i--) {
+    const from = hourStart.getTime() - i * HOUR;
+    const to = from + HOUR;
+    const inHour = recalls.filter((a) => typeof a.ts === 'number' && a.ts >= from && a.ts < to);
+    buckets.push({ label: String(new Date(from).getHours()).padStart(2, '0'), count: inHour.length });
+  }
+  const hitSamples = recalls.filter((a) => detailNum(a, 'hits') !== null);
+  const withHits = hitSamples.filter((a) => (detailNum(a, 'hits') ?? 0) > 0).length;
+  const payloads = recalls.map((a) => detailNum(a, 'payload_tokens')).filter((v): v is number => v !== null).sort((a, b) => a - b);
+  const mid = payloads.length === 0 ? null : payloads.length % 2 === 1
+    ? payloads[(payloads.length - 1) / 2]
+    : Math.round((payloads[payloads.length / 2 - 1] + payloads[payloads.length / 2]) / 2);
+  return {
+    buckets,
+    total: recalls.length,
+    withHits,
+    hitRate: hitSamples.length > 0 ? Math.round((withHits / hitSamples.length) * 100) : null,
+    payloadMedian: mid,
+  };
+}
+
 /* ---------- 一次性加载（页面所有展示数字的唯一真相源） ---------- */
 
 export interface RealMonitor {
@@ -432,8 +481,10 @@ export interface RealMonitor {
   operations?: OperationStatus[];
   /** REQ-013 / C5（T6-A）：同上但带 action/标签/时间，供页面列明细（同一份派生） */
   operationEntries?: OperationEntry[];
-  /** 批次49：六格汇总（af-g3 af-stat），全部真实派生；空账本也有真实 0 / 未采集口径 */
+  /** 批次49：六格汇总（af-g3 af-stat），全部真实派生；空账本也有真实 0 / 暂无数据口径 */
   summary?: SummaryStat[];
+  /** 近 24 小时真实召回活动（总览柱图） */
+  recallActivity?: RecallActivity;
 }
 
 // 真实账本实算标记（供构建产物核验）
@@ -469,9 +520,11 @@ export async function loadRealMonitorData(): Promise<RealMonitor> {
     memCount: mems.length,
     auditCount: audits.length,
     metrics,
-    alerts,
+    // 当前阈值告警在前，账本历史告警在后；两边都是真实数据，不伪造 monitor_alert。
+    alerts: mergeAlerts(alertsFromMetrics(metrics, now), alerts),
     // 批次49：六格汇总（从最终卡 + 记忆表 + 审计派生）
     summary: summaryFromLedger(metrics, mems, audits, now),
+    recallActivity: recallActivityFromAudits(audits, now),
     // 批次48 A25：选项只来自真实账本，空账本只留「全部」
     agentOptions: agentOptionsFromLedger(alerts, mems.map((m) => m.created_by_agent)),
     // REQ-013 / C5：从真实审计聚合后台操作状态（只读，不改落盘）；无相关审计 = 空数组诚实态

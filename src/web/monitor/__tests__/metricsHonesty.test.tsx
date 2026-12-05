@@ -1,4 +1,4 @@
-// 阶段4-I / B8：监控指标卡跨模块接真契约。
+﻿// 阶段4-I / B8：监控指标卡跨模块接真契约。
 // 旧实现：组名写「(1h)/(24h)/(1d)」却用全量审计零过滤；命中率 = recall 调用数/(recall+breach) 恒 100%；
 // 证据不足率分母里 evidence_thin 审计根本不写入账本 → 恒 0%；payload_tokens p95 / 延迟 p99
 // 谎称「账本无口径」显示「—」，而 agent.ts 的 recall 审计 detail 里本来就有 payload_tokens。
@@ -91,7 +91,7 @@ describe('监控指标时间窗口与真实字段（阶段4-I / B8 变异杀手�
     expect(cards).toHaveLength(22);
     const vals = Object.fromEntries(cards.map((c) => [c.metric, c.value]));
     // 主进程拨测相关（无 monitor 数据）：诚实空态
-    for (const k of ['连通成功率(5min)', '熔断状态', '平均延迟', '写入成功率', '哈希校验失败(24h)']) {
+    for (const k of ['连通成功率(5min)', '熔断状态', '平均延迟', '写入成功率', '哈希校验失败']) {
       expect(vals[k], k).toBe('未取数');
     }
     // 批次64 新增的 2 张主进程卡（采集器 / 最近备份）同样诚实空态
@@ -158,13 +158,13 @@ describe('监控指标时间窗口与真实字段（阶段4-I / B8 变异杀手�
     const empty = metricsFromLedger([], [], NOW);
     const first = render(<MetricGrid cards={empty} />);
     // 14 张无样本（检索性能 3 + 首查率 + Agent 健康 3 + 采集器/最近备份 + 冷存储 2 + 精炼成功/失败/等待 3）；其余 8 张显示真实值
-    expect(first.container.querySelectorAll('.mval.empty')).toHaveLength(14);
+    expect(first.container.querySelectorAll('.mval.none')).toHaveLength(14);
     expect(first.container.textContent).toContain('暂无数据');
     expect(first.container.textContent).toContain('近 1 天没有极简检索');
     first.unmount();
     // 第 0 张（命中率）设值后不再 empty
     const second = render(<MetricGrid cards={empty.map((c, i) => (i === 0 ? { ...c, value: 42 } : c))} />);
-    expect(second.container.querySelectorAll('.mval.empty')).toHaveLength(13);
+    expect(second.container.querySelectorAll('.mval.none')).toHaveLength(13);
   });
 
   it('源码声明契约：旧全量分母 / 假分位数 / 缺接线不得回流', () => {
@@ -287,7 +287,7 @@ const stats = (over: Partial<MonitorStats> = {}): MonitorStats => ({
     expect(m.find((c) => c.metric === '熔断状态')?.value).toBe('CLOSED');
     expect(m.find((c) => c.metric === '平均延迟')?.value).toBeCloseTo(0.12, 2);
     expect(m.find((c) => c.metric === '写入成功率')?.value).toBe(99);
-    expect(m.find((c) => c.metric === '哈希校验失败(24h)')?.value).toBe(0);
+    expect(m.find((c) => c.metric === '哈希校验失败')?.value).toBe(0);
     // 未覆盖的卡保持原值
     expect(m.find((c) => c.metric === '待裁决')?.value).toBe(0);
   });
@@ -337,7 +337,7 @@ const stats = (over: Partial<MonitorStats> = {}): MonitorStats => ({
     };
     const m = applyMonitorStats(base(), s);
     expect(m.find((c) => c.metric === '写入成功率')?.value).toBe('未取数');
-    expect(m.find((c) => c.metric === '哈希校验失败(24h)')?.value).toBe('未取数');
+    expect(m.find((c) => c.metric === '哈希校验失败')?.value).toBe('未取数');
   });
 });
 
@@ -390,14 +390,15 @@ describe('批次64：新增 7 张卡的真实口径（每条都断言真实值�
     expect(c?.level).toBe('ok');
   });
 
-  it('定时任务失败(24h)：只数 failed，skipped/ok 不算失败', () => {
+  it('定时任务失败(24h)：生产端 error 与历史 failed 都计数，skipped/ok 不算失败', () => {
     const audits = [
+      row({ action: 'schedule_run', detail: { task: 'decay', status: 'error' } }),
       row({ action: 'schedule_run', detail: { task: 'decay', status: 'failed' } }),
       row({ action: 'schedule_run', detail: { task: 'self_growth', status: 'skipped', result: { reason: 'insufficient_samples' } } }),
       row({ action: 'schedule_run', detail: { task: 'decay', status: 'ok' } }),
     ];
     const c = cardOf(audits, '定时任务失败(24h)');
-    expect(c?.value).toBe(1);
+    expect(c?.value).toBe(2);
     expect(c?.level).toBe('warn');
   });
 
@@ -450,13 +451,13 @@ describe('批次49：六格汇总 summaryFromLedger（真实派生 · af-g3）',
     const s = summaryFromLedger(cards, [], [], NOW);
     expect(s).toHaveLength(6);
     const byK = Object.fromEntries(s.map((x) => [x.k, x]));
-    expect(byK['Agent 健康'].v).toBe('— 未采集');
+    expect(byK['Agent 健康'].v).toBe('暂无数据');
     expect(byK['Agent 健康'].mut).toBe(true);
-    expect(byK['补炼队列'].v).toBe('— 未采集');
+    expect(byK['补炼队列'].v).toBe('暂无数据');
     expect(byK['冷存储'].v).toBe('0');
     expect(byK['人工审核'].v).toBe('0');
-    expect(byK['检索 P95'].v).toBe('— 未采集');
-    expect(byK['检索 P95'].mut).toBe(true);
+    expect(byK['检索 95 分位'].v).toBe('暂无数据');
+    expect(byK['检索 95 分位'].mut).toBe(true);
     expect(byK['今日召回'].v).toBe('0');
   });
 
@@ -494,42 +495,31 @@ describe('批次49：六格汇总 summaryFromLedger（真实派生 · af-g3）',
     expect(byK['冷存储'].d).toBe('归档 1 行另计');
     expect(byK['人工审核'].v).toBe('1');
     expect(byK['人工审核'].d).toContain('超期 7 天 0 条');
-    expect(byK['检索 P95'].v).toBe('120'); // 窗内样本 [40,120] → nearest-rank p95=120
-    expect(byK['检索 P95'].d).toBe('2 次召回样本');
+    expect(byK['检索 95 分位'].v).toBe('120'); // 窗内样本 [40,120] → nearest-rank p95=120
+    expect(byK['检索 95 分位'].d).toBe('2 次召回样本');
     expect(byK['今日召回'].v).toBe('2');
     expect(byK['今日召回'].d).toBe('1 次有命中');
   });
 
-  it('未采集值位是整串「— 未采集」，不是裸「—」（check-no-demo 契约）', () => {
+  it('未采集值位是整串「暂无数据」，不是裸「—」（check-no-demo 契约）', () => {
     const cards = metricsFromLedger([], [], NOW);
     for (const x of summaryFromLedger(cards, [], [], NOW)) {
-      if (x.v === '— 未采集') expect(x.v.length).toBeGreaterThan(1);
+      if (x.v === '暂无数据') expect(x.v.length).toBeGreaterThan(1);
     }
     const vs = summaryFromLedger(cards, [], [], NOW).map((x) => x.v);
     expect(vs).not.toContain('—');
   });
 });
 
-describe('批次52：全部指标小卡对齐六格 af-stat 规格（视觉契约，方向纠偏「内卡对齐外层」）', () => {
-  it('mon-mcard 与 af-stat 同容器规格（surface + line 边 + 10px + padding 12px 14px）；crit/warn 只染边框不染整卡底；数值 24px/600', () => {
+describe('批次63：指标页回归设计稿表格（视觉契约，替换旧卡片栅格）', () => {
+  it('保留搜索 / 分组 / 表格行样式；不再残留 mon-mcard 卡栅格', () => {
     const css = readFileSync(resolve(process.cwd(), 'src/web/monitor/theme.css'), 'utf8');
-    const block = css.match(/\.mon-mcard\s*\{[^}]*\}/)?.[0] ?? '';
-    expect(block).toContain('background: var(--surface)');
-    expect(block).toContain('border: 1px solid var(--line)');
-    expect(block).toContain('border-radius: 10px');
-    expect(block).toContain('padding: 12px 14px');
-    // 级别只染边框（与统一后的卡底同源混 line），不再整卡底染色
-    const crit = css.match(/\.mon-mcard\.crit\s*\{[^}]*\}/)?.[0] ?? '';
-    const warn = css.match(/\.mon-mcard\.warn\s*\{[^}]*\}/)?.[0] ?? '';
-    expect(crit).toContain('border-color');
-    expect(crit).toContain('var(--bad)');
-    expect(crit).not.toContain('background');
-    expect(warn).toContain('border-color');
-    expect(warn).toContain('var(--warn)');
-    expect(warn).not.toContain('background');
-    expect(css).not.toMatch(/\.mon-mcard\s*\{[^}]*--surface2/);
-    // 数值统一 24px/600（af-stat .v 与 .mval 同规格，批次52 回归设计稿）
-    expect(css).toMatch(/\.af-stat \.v\s*\{[^}]*font-size:\s*24px/);
-    expect(css).toMatch(/\.mval\s*\{[^}]*600 24px/);
+    expect(css).toContain('.metric-tools');
+    expect(css).toContain('.metric-groups');
+    expect(css).toContain('.metric-table .metric-row .mval');
+    expect(css).not.toContain('.mon-mcard');
+    expect(css).not.toContain('.mgrid');
   });
 });
+
+
