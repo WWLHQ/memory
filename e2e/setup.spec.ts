@@ -247,9 +247,9 @@ test.describe('首启向导 · 首次设置（打桩主进程 §6e，跑 dist �
     await expect(page.locator('[data-testid="setup-step-dirs"]')).toContainText('① 两个库的位置');
     await expect(page.locator('[data-testid="setup-dir-files"]')).toContainText('memories.db.json');
     await expect(page.locator('[data-testid="setup-step-dirs"]')).toContainText('密钥环同目录');
-    // ① 卡内第三行：两处备份目录（必选，沿用同款两列字段）
+    // ① 卡内第三行：两处备份目录（至少一处，沿用同款两列字段）
     await expect(page.locator('[data-testid="setup-step-backup"]')).toContainText('记忆库备份目录');
-    await expect(page.locator('[data-testid="setup-step-backup"]')).toContainText('必选');
+    await expect(page.locator('[data-testid="setup-backup-head"]')).toContainText('至少一处');
     // ②③ 按图编号（页签式向导：切到对应步骤才可见）
     await expect(page.locator('[data-testid="setup-step-password"]')).toContainText('② 设置 L0 管理密码');
     await page.locator('[data-testid="setup-chip-③"]').click();
@@ -260,10 +260,10 @@ test.describe('首启向导 · 首次设置（打桩主进程 §6e，跑 dist �
     await page.locator('[data-testid="setup-step-tab-3"]').click();
     await expect(page.locator('[data-testid="setup-llm-skip"]')).toBeVisible();
     // 进度严格三格，标题逐字照图
-    await expect(page.locator('[data-testid="setup-progress"]')).toContainText('进度 · 三步全部完成才可进入应用');
+    await expect(page.locator('[data-testid="setup-progress"]')).toContainText('三步必做 · 备份至少一处');
     await expect(page.locator('[data-testid="setup-chip-④"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="setup-finish"]')).toBeDisabled();
-    await expect(page.locator('[data-testid="setup-finish-hint"]')).toContainText('四项必需完成后才可点');
+    await expect(page.locator('[data-testid="setup-finish-hint"]')).toContainText('三项必做');
     expect(errors).toEqual([]);
   });
 
@@ -285,7 +285,7 @@ test.describe('首启向导 · 首次设置（打桩主进程 §6e，跑 dist �
     await expect(submit).toBeEnabled();
   });
 
-  test('备份：每列「选择目录」点完即落盘，回读后进度转绿（必选项）', async ({ page }) => {
+  test('备份：每列「选择」点完即落盘，回读后进度转绿（至少一处）', async ({ page }) => {
     const errors = collectErrors(page);
     await page.addInitScript(installSetupStub, FIRST_RUN);
     await page.goto(WIZARD);

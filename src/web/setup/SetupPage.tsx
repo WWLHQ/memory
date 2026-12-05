@@ -1,12 +1,7 @@
-// 首启向导（批次37-B 建；批次58 按定稿图逐字重做版式）。
-// 【版式红线】严格照定稿图：标题条 + setupDone 胶囊 + 三步绿框进度 + 三张白卡（①两库位置 ②L0 管理密码 ③恢复卡预览）
-// + 内容流末尾的必办条与三段状态栏。不自创进度 chip、不加彩色状态块、不改两列字段布局、不改按钮形态。
-// 图中示例值（D:\MemoryData / a3f9-c21e / 11,958 行）一律换成主进程真回读，绝不拿假数冒充真实读数。
-//
-// 用户上一条明确要求保留的两项，以**图中同款控件**落位，不引入新视觉语言：
-//   备份路径（必选）→ ① 卡内第三行「两列目录字段 + 选择目录」，选完即落盘；
-//   精炼大模型（可选）→ ③ 卡之后追加一张**同款白卡** ④，跳过确认弹窗同款卡片。
-// 门禁仍在主进程：setup:finish 要「密码已设 + 备份至少一处 + 本次真导出过恢复卡」；页面按钮不是唯一防线。
+// 首启向导（批次37-B 建；批次58 按定稿图重做版式）。
+// 版式：顶栏 + 页头 + 下划线页签 + 单张白卡 + 内容流末尾的单条导航；备份并入第①组。
+// 图中示例值一律换成主进程真回读，绝不拿假数冒充真实读数。
+// 门禁仍在主进程：setup:finish 要「密码已设 + 备份至少一处 + 本次真导出过恢复卡」。
 // 三条红线不变：码明文只显一次、没导出不给进、密码与卡同时丢失 L0 不可恢复必须摆在明面。
 import { useCallback, useEffect, useState } from 'react';
 import { hostCall, hostCapability } from '../../desktop/hostBridge.ts';
@@ -98,6 +93,10 @@ export function SetupPage({ onNavigate }: { onNavigate?: (url: string) => void }
   const [saveBusy, setSaveBusy] = useState(false);
   const [llmMsg, setLlmMsg] = useState<string | null>(null);
   const [askSkip, setAskSkip] = useState(false);
+  /** 密码显隐：默认遮住，用户主动点「显示」才明文 */
+  const [showPw, setShowPw] = useState(false);
+  /** ④ 已跳过时收成一条状态行，点「现在配置」再展开表单 */
+  const [llmFormOpen, setLlmFormOpen] = useState(false);
 
   const refresh = useCallback(async () => {
     if (!hostReady) return;
@@ -127,7 +126,7 @@ export function SetupPage({ onNavigate }: { onNavigate?: (url: string) => void }
     try {
       const res = await hostCall<Issued>('setup:setL0Password', [pw]);
       if (!res?.ok) setErr(res?.error ?? '设置失败');
-      else { afterIssue(res); setPw(''); setPw2(''); setStep(2); }
+      else { afterIssue(res); setPw(''); setPw2(''); setShowPw(false); setStep(2); }
     } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
   };
 
@@ -151,9 +150,8 @@ export function SetupPage({ onNavigate }: { onNavigate?: (url: string) => void }
       else {
         setExportedFile(res.file_name ?? null);
         setExportMsg(res.inside_data_root
-          ? `已导出「${res.file_name}」，但它和数据根在同一目录——同一次事故里会一起没，请另存一份到别处。`
-          : `已导出「${res.file_name}」：请把这张卡放到与这台电脑分开的地方。`);
-        setStep(3);
+          ? `已导出「${res.file_name}」，但与数据根同目录——同一次事故会一起没，请另存一份到别处。`
+          : `已导出「${res.file_name}」：请存到与这台电脑分开的地方。`);
       }
       await refresh();
     } catch (e) { setExportMsg(`导出失败：${errText(e)}`); } finally { setBusy(false); }
@@ -216,7 +214,8 @@ export function SetupPage({ onNavigate }: { onNavigate?: (url: string) => void }
       const res = await hostCall<ProbeResult & { usable?: boolean }>('setup:llmSave', [llmDraft()]);
       if (!res?.ok) { setErr(res?.error ?? '保存失败'); setProbe({ ok: false, error: res?.error }); return; }
       setProbe(res);
-      setLlmMsg(`已保存并启用：${res.engine?.name ?? ''} · ${res.engine?.model ?? ''}（${res.latencyMs ?? 0} ms）。L2–L5 精炼层从现在起可以生成。`);
+      const cost = typeof res.latencyMs === 'number' ? `${res.latencyMs} ms` : '延迟未记录';
+      setLlmMsg(`已保存并启用：${res.engine?.name ?? ''} · ${res.engine?.model ?? ''}（${cost}）。L2–L5 可生成。`);
       await refresh();
     } catch (e) { setErr(errText(e)); } finally { setSaveBusy(false); }
   };
@@ -240,7 +239,7 @@ export function SetupPage({ onNavigate }: { onNavigate?: (url: string) => void }
       if (!res?.ok) { setErr(res?.error ?? '无法记录跳过'); return; }
       await refresh();
       if (requiredDone) await finish();
-      else setLlmMsg('已记下「不加精炼模型」。上面还有必需步骤没完成，完成后即可进入应用。');
+      else setLlmMsg(null);
     } catch (e) { setErr(errText(e)); }
   };
 
@@ -277,79 +276,90 @@ export function SetupPage({ onNavigate }: { onNavigate?: (url: string) => void }
   const activePreset = presets.find((p) => p.preset === llm.preset) ?? null;
   const custom = !activePreset;
   const pwOk = strongPw(pw) && pw === pw2;
+  const pwChecks = [
+    { label: '≥12 位', on: pw.length >= MIN_PW },
+    { label: '大写', on: /[A-Z]/.test(pw) },
+    { label: '小写', on: /[a-z]/.test(pw) },
+    { label: '数字', on: /[0-9]/.test(pw) },
+    { label: '符号', on: /[^A-Za-z0-9]/.test(pw) },
+  ];
+  const pwMissing = pwChecks.filter((c) => !c.on).map((c) => c.label);
+  const pwHint = !pw ? '先输入密码' : pwMissing.length ? `还差 ${pwMissing.join(' / ')}` : pw !== pw2 ? '两次输入不一致' : '可以设置';
 
-  // 门禁：两库位置 + 备份（必选）+ L0 管理密码 + 恢复卡导出；精炼模型可选，不在其列
+  // 门禁：数据位置（两库 + 至少一处备份）+ L0 管理密码 + 恢复卡导出。精炼模型可选。
   const requiredDone = step1Done && backupDone && step2Done && step3Done;
-  const requiredCount = [step1Done, backupDone, step2Done, step3Done].filter(Boolean).length;
+  const requiredCount = [step1Done && backupDone, step2Done, step3Done].filter(Boolean).length;
+  const missingLabels = [
+    step1Done && backupDone ? '' : '数据位置',
+    step2Done ? '' : '密码',
+    step3Done ? '' : '恢复卡',
+  ].filter(Boolean);
+  const nextHint = !step1Done
+    ? '先选两库位置'
+    : !backupDone
+      ? '先设一处备份'
+      : !step2Done
+        ? '先设 L0 密码'
+        : !step3Done
+          ? '先导出恢复卡'
+          : '';
 
-  /** 图中三格进度：文案逐字照图，状态由 setup:state 真值决定（未完成 = 灰框，不冒充绿框） */
+  /** 三组进度：状态全部来自 setup:state 真值 */
   const progress = [
-    {
-      n: '①', title: '两库位置', ok: step1Done && backupDone, testid: 'setup-chip-①',
-      line2: step1Done ? 'ledgerDir · l0Dir 已选定' : 'ledgerDir · l0Dir 待选定',
-      line3: backupDone ? '绝对路径 · 拒 UNC/相对 · 可写探针通过 · 备份目录已设' : '绝对路径 · 拒 UNC/相对 · 可写探针通过 · 备份目录未设',
-    },
-    {
-      n: '②', title: 'L0 管理密码', ok: step2Done, testid: 'setup-chip-②',
-      line2: step2Done ? '密钥环已有 admin_wrap' : '密钥环尚无 admin_wrap',
-      line3: '更硬的本机判据：不设会话，只认密钥环',
-    },
-    {
-      n: '③', title: '恢复卡', ok: step3Done, testid: 'setup-chip-③',
-      line2: step3Done ? '本次真导出过一张' : '本次还没导出',
-      line3: 'setup:finish 只在真导出后才落 setupDone',
-    },
+    { n: '①', ok: step1Done && backupDone },
+    { n: '②', ok: step2Done },
+    { n: '③', ok: step3Done },
   ];
 
   return (
     <div className="sw-page" data-testid="setup-page">
-      {/* 内容区独立滚动：必办条与状态栏是内容流的最后两个节点（普通流，非 fixed/sticky），
-          滚到页尾才出现，不在页面底部常驻占位，也不会遮挡最后一张卡。 */}
-      <div className="sw-scroll" data-testid="setup-scroll">
-      {/* ── 标题条（设计稿：品牌行 / 首次设置 / 本机版本） ─────────── */}
-      <header className="sw-head">
-        <div className="sw-brandline">
-          <span className="sw-logo" aria-hidden="true">MA</span>
-          <span className="sw-product">MultiAgent Memory</span>
-          <span className="sw-divider" />
-          <h1>首次设置</h1>
-        </div>
-        <div className="sw-head-right">
-          <span className="sw-badge">本机 · v0.1.0</span>
-          <span className={`sw-badge ${requiredDone ? 'ok' : ''}`} data-testid="setup-done-badge">
-            {requiredDone ? '已完成 3 / 3' : `已完成 ${requiredCount} / 3`}
-          </span>
-        </div>
+      {/* 顶栏与内容区分离：内容区独立滚动，必办条与状态栏是内容流末尾的普通节点。 */}
+      <header className="sw-topbar">
+        <span className="sw-logo" aria-hidden="true">MA</span>
+        <span className="sw-product">MultiAgent Memory</span>
+        <span className="sw-pill">首次设置</span>
+        <span className="sw-topbar-right"><span>本机</span><span>v0.1.0</span></span>
       </header>
-      <div className="sw-leadrow">
-        <p className="sw-lead" data-testid="setup-intro">本机运行 · 3 步必做 · 约 2 分钟</p>
+      <div className="sw-scroll" data-testid="setup-scroll">
+      <div className="sw-pagehead">
+        <h1>首次设置</h1>
+        <p className="sw-subline" data-testid="setup-intro">
+          <span className="sw-live-dot" aria-hidden="true" />
+          <span>本机运行</span><span className="sw-sep" />
+          <span>3 步必做 · 约 2 分钟</span><span className="sw-sep" />
+          <span>已完成 <b className="sw-done" data-testid="setup-done-badge">{requiredCount} / 3</b></span>
+        </p>
       </div>
 
       {err && <div className="sw-error" role="alert" data-testid="setup-error">⚠️ {err}</div>}
 
-      {/* ── 步骤条：前三步必做，精炼模型可选；状态来自 setup:state ── */}
+      {/* ── 下划线页签：前三步必做，精炼模型可选；状态来自 setup:state ── */}
       <nav className="sw-steps" data-testid="setup-progress" aria-label="首次设置步骤">
-        <span className="sw-sr">进度 · 三步全部完成才可进入应用</span>
+        <span className="sw-sr">进度 · 三步必做 · 备份至少一处</span>
         {[
-          { n: '1', title: '数据位置', sub: '两库 + 备份', ok: step1Done && backupDone, chip: 'setup-chip-①' },
-          { n: '2', title: 'L0 密码', sub: '管理密码', ok: step2Done, chip: 'setup-chip-②' },
-          { n: '3', title: '恢复卡', sub: '一次性', ok: step3Done, chip: 'setup-chip-③' },
-          { n: '4', title: '精炼模型', sub: '可选', ok: llmConfigured || llmSkipped, chip: null },
+          { n: '1', title: '数据位置', ok: step1Done && backupDone, skip: false, chip: 'setup-chip-①', opt: false },
+          { n: '2', title: 'L0 密码', ok: step2Done, skip: false, chip: 'setup-chip-②', opt: false },
+          { n: '3', title: '恢复卡', ok: step3Done, skip: false, chip: 'setup-chip-③', opt: false },
+          { n: '4', title: '精炼模型', ok: llmConfigured, skip: llmSkipped && !llmConfigured, chip: null, opt: true },
         ].map((s, i) => (
           <button
-            key={s.n} type="button" className={`sw-step${step === i ? ' active' : ''}${s.ok ? ' ok' : ''}`}
+            key={s.n} type="button" className={`sw-step${step === i ? ' active' : ''}${s.ok ? ' ok' : ''}${s.skip ? ' skip' : ''}`}
             onClick={() => setStep(i)} aria-current={step === i ? 'step' : undefined}
             data-testid={s.chip ?? `setup-step-tab-${i}`}
           >
             <span className="sw-step-n">{s.ok ? '✓' : s.n}</span>
-            <span className="sw-step-txt"><b>{s.title}</b><em>{s.sub}</em></span>
+            <span className="sw-step-txt"><b>{s.title}</b>{s.opt && <i className="sw-opt">可选</i>}</span>
+            <span className={`sw-step-dot${s.ok ? ' ok' : s.skip ? ' skip' : ''}`} aria-hidden="true" />
           </button>
         ))}
       </nav>
 
       {/* ── ① 两个库的位置（图中：两列字段 + 橙色注记） ─────────── */}
       <section className="sw-card" data-testid="setup-step-dirs" hidden={step !== 0}>
-        <div className="sw-cap">① 两个库的位置（可同可不同）</div>
+        <div className="sw-card-head">
+          <div className="sw-cap">① 两个库的位置（可同可不同）</div>
+          <span className={`sw-state ${step1Done && backupDone ? 'ok' : ''}`}>{step1Done && backupDone ? '已设置' : '待设置'}</span>
+        </div>
         <div className="sw-two-col">
           <div className="sw-col">
             <label className="sw-label" htmlFor="sw-dir-ledger">L1–L6 记忆库目录</label>
@@ -370,34 +380,35 @@ export function SetupPage({ onNavigate }: { onNavigate?: (url: string) => void }
             </div>
           </div>
         </div>
-        <div className="sw-note-orange">
-          改选目录后需重启才生效；库目录与备份目录用同一套校验，不通过会如实报错、不写入配置。
-        </div>
+        <div className="sw-note-orange">改选目录需重启生效；校验不通过不写入。</div>
         {state && (
           <div className="sw-note" data-testid="setup-dir-files">
-            记忆库 {state.ledger_file.path}（{state.ledger_file.exists ? '已有文件，直接沿用，不覆盖' : '新库，首次写入时创建'}）；
-            原数据库 {state.l0_file.path}（{state.l0_file.exists ? '已有文件，直接沿用，不覆盖' : '新库，首次写入时创建'}）；
-            {state.same_dir ? '同一目录，仍是两个文件' : '分开存放'}。
+            记忆库 {state.ledger_file.path}（{state.ledger_file.exists ? '已有文件 · 沿用不覆盖' : '新库，首次写入时创建'}）；
+            原数据库 {state.l0_file.path}（{state.l0_file.exists ? '已有文件 · 沿用不覆盖' : '新库，首次写入时创建'}）；
+            {state.same_dir ? '同一目录 · 仍是两个文件' : '分开存放'}。
           </div>
         )}
         {!state && <div className="sw-note" data-testid="setup-dir-files">路径读取中…</div>}
 
-        {/* 新增（必选）：两处备份目录，沿用图中同一套「两列目录字段 + 选择目录」 */}
+        {/* 备份并入第①组：至少一处即可，两处可同可不同 */}
+        <div className="sw-subhead" data-testid="setup-backup-head">
+          <span>备份</span><span className="sw-tag">至少一处</span><span className="sw-subnote">二选一</span>
+        </div>
         <div className="sw-two-col sw-backup-row" data-testid="setup-step-backup">
           <div className="sw-col">
-            <label className="sw-label" htmlFor="sw-bk-ledger">记忆库备份目录（必选）</label>
+            <label className="sw-label" htmlFor="sw-bk-ledger">记忆库备份目录</label>
             <div className="sw-input-row">
               <input id="sw-bk-ledger" className="sw-input" data-testid="setup-backup-ledger" readOnly
                 value={bk.ledger || '未设置'} placeholder="未设置" />
-              <button className="sw-btn" data-testid="setup-backup-choose-ledger" onClick={() => void chooseBackupDir('ledger')}>选择目录</button>
+              <button className="sw-btn" data-testid="setup-backup-choose-ledger" onClick={() => void chooseBackupDir('ledger')}>选择</button>
             </div>
           </div>
           <div className="sw-col">
-            <label className="sw-label" htmlFor="sw-bk-l0">原数据库备份目录（必选）</label>
+            <label className="sw-label" htmlFor="sw-bk-l0">原数据库备份目录</label>
             <div className="sw-input-row">
               <input id="sw-bk-l0" className="sw-input" data-testid="setup-backup-l0" readOnly
                 value={bk.l0 || '未设置'} placeholder="未设置" />
-              <button className="sw-btn" data-testid="setup-backup-choose-l0" onClick={() => void chooseBackupDir('l0')}>选择目录</button>
+              <button className="sw-btn" data-testid="setup-backup-choose-l0" onClick={() => void chooseBackupDir('l0')}>选择</button>
             </div>
           </div>
         </div>
@@ -406,16 +417,23 @@ export function SetupPage({ onNavigate }: { onNavigate?: (url: string) => void }
 
       {/* ── ② 设置 L0 管理密码（图中：两列输入 + 主按钮 + 底注） ── */}
       <section className="sw-card" data-testid="setup-step-password" hidden={step !== 1}>
-        <div className="sw-cap">② 设置 L0 管理密码</div>
+        <div className="sw-card-head">
+          <div className="sw-cap">② 设置 L0 管理密码</div>
+          <span className={`sw-state ${step2Done ? 'ok' : ''}`}>{step2Done ? '已设置' : '待设置'}</span>
+        </div>
         {step2Done ? (
           <div className="sw-two-col" data-testid="setup-regen-form">
             <div className="sw-col">
               <label className="sw-label" htmlFor="sw-regen-pw" data-testid="setup-pw-set">本机已设置 L0 管理密码（旧码当场作废）</label>
               <div className="sw-input-row">
-                <input id="sw-regen-pw" className="sw-input" type="password" data-testid="setup-regen-pw"
-                  value={pw} placeholder="L0 管理密码" onChange={(e) => setPw(e.target.value)} />
+                <div className="sw-pw-wrap">
+                  <input id="sw-regen-pw" className="sw-input" type={showPw ? 'text' : 'password'} data-testid="setup-regen-pw"
+                    value={pw} placeholder="当前管理密码" onChange={(e) => setPw(e.target.value)} />
+                  <button type="button" className="sw-eye" data-testid="setup-regen-eye"
+                    aria-label={showPw ? '隐藏密码' : '显示密码'} onClick={() => setShowPw((v) => !v)}>{showPw ? '隐藏' : '显示'}</button>
+                </div>
                 <button className="sw-btn" data-testid="setup-regen" disabled={pw.length < 8 || busy}
-                  onClick={() => void regenCode()}>重新生成恢复码</button>
+                  onClick={() => void regenCode()}>重新生成</button>
               </div>
             </div>
             <div className="sw-col" />
@@ -424,19 +442,29 @@ export function SetupPage({ onNavigate }: { onNavigate?: (url: string) => void }
           <>
             <div className="sw-two-col" data-testid="setup-pw-form">
               <div className="sw-col">
-                <label className="sw-label" htmlFor="sw-pw">管理密码（≥12 位 · 大小写+数字+符号）</label>
+                <label className="sw-label" htmlFor="sw-pw">管理密码</label>
                 <div className="sw-input-row">
-                  <input id="sw-pw" className="sw-input" type="password" data-testid="setup-pw"
-                    value={pw} placeholder="••••••••••••" onChange={(e) => setPw(e.target.value)} />
+                  <div className="sw-pw-wrap">
+                    <input id="sw-pw" className="sw-input" type={showPw ? 'text' : 'password'} data-testid="setup-pw"
+                      value={pw} placeholder="••••••••••••" onChange={(e) => setPw(e.target.value)} />
+                    <button type="button" className="sw-eye" data-testid="setup-pw-eye"
+                      aria-label={showPw ? '隐藏密码' : '显示密码'} onClick={() => setShowPw((v) => !v)}>{showPw ? '隐藏' : '显示'}</button>
+                  </div>
                 </div>
               </div>
               <div className="sw-col">
                 <label className="sw-label" htmlFor="sw-pw2">确认密码</label>
                 <div className="sw-input-row">
-                  <input id="sw-pw2" className="sw-input" type="password" data-testid="setup-pw2"
+                  <input id="sw-pw2" className="sw-input" type={showPw ? 'text' : 'password'} data-testid="setup-pw2"
                     value={pw2} placeholder="••••••••" onChange={(e) => setPw2(e.target.value)} />
                 </div>
               </div>
+            </div>
+            <div className="sw-pw-aux">
+              <div className="sw-checks" data-testid="setup-pw-checks">
+                {pwChecks.map((c) => <span key={c.label} className={c.on ? 'on' : ''}>{c.on ? '●' : '○'} {c.label}</span>)}
+              </div>
+              <span className={`sw-hint${pwOk ? ' ok' : ''}`} data-testid="setup-pw-hint">{pwHint}</span>
             </div>
             <div className="sw-btn-row">
               <button className="sw-btn primary" data-testid="setup-pw-submit" disabled={!pwOk || busy}
@@ -445,52 +473,102 @@ export function SetupPage({ onNavigate }: { onNavigate?: (url: string) => void }
           </>
         )}
         <div className="sw-note" data-testid="setup-pw-why">
-          密码和恢复码都能解锁同一份密钥，但互不替代；恢复码是独立随机数，不是从密码算出来的。
+          密码与恢复码都能解锁同一密钥；恢复码独立随机、互不替代。
         </div>
       </section>
 
       {/* ── ③ 恢复卡预览（图中：右对齐两行 + 代码块 + 按钮 + 红框） ── */}
       <section className="sw-card" data-testid="setup-step-card" hidden={step !== 2}>
-        <div className="sw-cap">③ 恢复卡预览 · 明文只出现这一次</div>
-        <div className="sw-kv">
-          <span>密钥环指纹</span><code className="sw-mono" data-testid="setup-fingerprint">{issued?.fingerprint || state?.fingerprint || '尚未生成'}</code>
+        <div className="sw-card-head">
+          <div className="sw-cap">③ 恢复卡预览 · 明文只出现这一次</div>
+          <span className={`sw-state ${step3Done ? 'ok' : state?.card_pending ? 'warn' : ''}`}>
+            {step3Done ? '已导出' : state?.card_pending ? '待导出' : '未生成'}
+          </span>
         </div>
-        <div className="sw-kv">
-          <span>对应文件</span><code className="sw-mono" data-testid="setup-card-file">{exportedFile ?? '尚未导出（导出后这里显示真实文件名）'}</code>
-        </div>
-        <pre className="sw-code" data-testid={cardShown ? 'setup-code' : undefined}>
-{cardShown
-  ? `MultiAgent Memory · L0 恢复卡（一次性）
+        {!cardShown && !state?.card_pending && !step3Done ? (
+          <div className="sw-empty" data-testid="setup-card-none">
+            {step2Done ? (
+              <>
+                <span>还没有恢复卡：输入管理密码重新生成。</span>
+                <div className="sw-input-row sw-empty-regen">
+                  <input className="sw-input" type="password" data-testid="setup-card-regen-pw"
+                    value={pw} placeholder="当前管理密码" onChange={(e) => setPw(e.target.value)} />
+                  <button type="button" className="sw-btn primary" data-testid="setup-card-regen"
+                    disabled={pw.length < 8 || busy} onClick={() => void regenCode()}>重新生成</button>
+                </div>
+              </>
+            ) : (
+              <>
+                <span>还没有恢复码：先设置 L0 管理密码。</span>
+                <button type="button" className="sw-btn" data-testid="setup-card-back" onClick={() => setStep(1)}>去设密码</button>
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="sw-card3-grid">
+            <div className="sw-card3-main">
+              {cardShown ? (
+                <pre className="sw-code" data-testid="setup-code">
+{`MultiAgent Memory · L0 恢复卡
 恢复码: ${issued?.recovery_code_grouped ?? ''}
 密钥环: ${issued?.fingerprint ?? state?.fingerprint ?? '尚未生成'} · 生成: ${issued?.created_at ? new Date(issued.created_at).toLocaleString('zh-CN') : '本次会话'}
-用途: 安全页 + L0 恢复 → 输入恢复码（用过即作废并换新码）`
-  : state?.card_pending
-    ? '本次已有待导出的恢复卡（码明文不再回显），可直接点导出；若要重新看码只能换发新码。'
-    : '还没有恢复码：先完成第 ② 步（或点「重新生成恢复码」）。'}
-        </pre>
-        {cardShown && <div className="sw-note" data-testid="setup-code-once">这段明文只在这次生成时显示，关掉本页就再也看不到——所以下一步必须真的存下来。</div>}
-        {state?.card_pending && !cardShown && <div className="sw-note" data-testid="setup-card-pending">码明文不再回显，可直接导出。</div>}
-        {!cardShown && !state?.card_pending && (
-          <div className="sw-note" data-testid="setup-card-none">
-            <button type="button" className="sw-link" data-testid="setup-card-back" onClick={() => setStep(1)}>返回第 ② 步设置密码</button>
+用途: 安全页 → L0 恢复（用后作废）`}
+                </pre>
+              ) : state?.card_pending ? (
+                <div className="sw-state-pending" data-testid="setup-card-pending">本次待导出 · 码明文不再回显，可直接导出。</div>
+              ) : (
+                <div className="sw-state-pending" data-testid="setup-card-exported">本次已导出 · 码明文不再回显。</div>
+              )}
+              {cardShown && <div className="sw-note" data-testid="setup-code-once">这段明文只在这次生成时显示，关掉本页就再也看不到。</div>}
+              <div className="sw-btn-row" data-testid={cardShown ? 'setup-card-body' : undefined}>
+                <button className="sw-btn" data-testid="setup-copy" disabled={!cardShown} onClick={() => void copyCode()}>{copied ? '已复制' : '复制'}</button>
+                <button className={`sw-btn${step3Done && !state?.card_pending ? '' : ' primary'}`} data-testid="setup-export" disabled={busy || (!cardShown && !state?.card_pending)} onClick={() => void exportCard()}>
+                  {step3Done && !state?.card_pending ? '已导出' : '导出恢复卡'}
+                </button>
+                <span className="sw-subnote">{step3Done ? '已导出' : '另存为 .txt'}</span>
+              </div>
+              {exportMsg && <div className="sw-note" data-testid="setup-export-result">{exportMsg}</div>}
+            </div>
+            <aside className="sw-card3-side">
+              <div className="sw-kv">
+                <span>指纹</span><code className="sw-mono" data-testid="setup-fingerprint">{issued?.fingerprint || state?.fingerprint || '尚未生成'}</code>
+              </div>
+              <div className="sw-kv">
+                <span>生成</span><code>{issued?.created_at ? new Date(issued.created_at).toLocaleString('zh-CN') : '本次会话'}</code>
+              </div>
+              <div className="sw-kv">
+                <span>文件</span><code className="sw-mono" data-testid="setup-card-file">{exportedFile ?? (step3Done ? '已导出（文件名未记录）' : '尚未导出')}</code>
+              </div>
+            </aside>
           </div>
         )}
-        <div className="sw-btn-row" data-testid={cardShown ? 'setup-card-body' : undefined}>
-          <button className="sw-btn" data-testid="setup-copy" disabled={!cardShown} onClick={() => void copyCode()}>{copied ? '已复制到剪贴板' : '复制'}</button>
-          <button className="sw-btn primary" data-testid="setup-export" disabled={busy || (!cardShown && !state?.card_pending)} onClick={() => void exportCard()}>
-            另存为…
-          </button>
-        </div>
-        {exportMsg && <div className="sw-note" data-testid="setup-export-result">{exportMsg}</div>}
-        {!step3Done && <div className="sw-note" data-testid="setup-not-exported">尚未导出：不导出这张卡就不能进入应用。</div>}
+        {!step3Done && <div className="sw-note-orange" data-testid="setup-not-exported">尚未导出：不导出不能进入应用。</div>}
         <div className="sw-danger" data-testid="setup-card-warning">
-          明文只显示这一次，不会写入日志。管理密码与恢复卡同时丢失 = L0 原数据库不可恢复；请分开保存。
+          管理密码与恢复卡同时丢失 = L0 原数据库不可恢复；请分开保存。
         </div>
+        {step === 2 && (
+          <button type="button" className="sw-link sw-next-link" data-testid="setup-next-llm" onClick={() => setStep(3)}>
+            下一步：精炼模型（可选）
+          </button>
+        )}
       </section>
 
       {/* ── ④ 精炼大模型（可选）：与图中步骤卡完全同款，不引入新视觉语言 ── */}
       <section className="sw-card" data-testid="setup-step-llm" hidden={step !== 3}>
-        <div className="sw-cap">④ 精炼大模型（可选 · 连通后才保存）</div>
+        <div className="sw-card-head">
+          <div className="sw-cap">④ 精炼大模型（可选 · 连通后才保存）</div>
+          <span className={`sw-state ${llmConfigured ? 'ok' : llmSkipped ? 'warn' : ''}`}>
+            {llmConfigured ? '已启用' : llmSkipped ? '已跳过' : '未配置'}
+          </span>
+        </div>
+        {llmSkipped && !llmConfigured && !llmFormOpen ? (
+          <div className="sw-state-row" data-testid="setup-llm-skipped">
+            <span className="sw-state-badge">已跳过</span>
+            <span className="sw-state-text">仅 L1 原文入库；L2–L5 不生成。</span>
+            <button type="button" className="sw-btn" data-testid="setup-llm-configure" onClick={() => setLlmFormOpen(true)}>现在配置</button>
+          </div>
+        ) : (
+          <>
         {llmConfigured && (
           <div className="sw-note" data-testid="setup-llm-existing">
             已有可用引擎：{engines.filter((e) => e.enabled).map((e) => `${e.name} · ${e.model || '(未填模型)'}`).join('；') || '（无已启用引擎）'}
@@ -559,47 +637,44 @@ export function SetupPage({ onNavigate }: { onNavigate?: (url: string) => void }
           </button>
           {probe && (
             <span className={probe.ok ? 'sw-note sw-ok' : 'sw-note sw-bad'} data-testid="setup-llm-probe">
-              {probe.ok ? `✅ 连通（${probe.latencyMs ?? 0} ms · ${probe.model ?? ''}）` : `❌ ${probe.error ?? '不通'}`}
+              {probe.ok
+                ? `✅ 连通 · ${typeof probe.latencyMs === 'number' ? `${probe.latencyMs} ms` : '延迟未记录'}${probe.model ? ` · ${probe.model}` : ''}`
+                : `❌ ${probe.error ?? '不通'}`}
             </span>
           )}
         </div>
         <div className="sw-btn-row">
-          <button className="sw-link" data-testid="setup-llm-skip" onClick={() => setAskSkip(true)}>暂时不添加精炼大模型</button>
+          <button className="sw-link" data-testid="setup-llm-skip" onClick={() => setAskSkip(true)}>暂时跳过</button>
         </div>
+          </>
+        )}
         {llmMsg && <div className="sw-note" data-testid="setup-llm-msg">{llmMsg}</div>}
       </section>
 
-      <div className="sw-stepnav">
-        <button className="sw-btn" data-testid="setup-prev" disabled={step === 0} onClick={() => setStep((v) => Math.max(0, v - 1))}>上一步</button>
-        <span className="sw-stepnav-txt">第 {step + 1} / 4 步{step === 3 ? ' · 可选，不配也可用' : ''}</span>
-        {step < 3 && (
-          <button className="sw-btn" data-testid="setup-next" onClick={() => setStep((v) => Math.min(3, v + 1))}>下一步 →</button>
-        )}
-      </div>
-
-      {/* ── 状态栏（图中三段；示例假数换成主进程真回读） ─────────
-          2026-11-21 用户拍板（B 方案）：数据路径行与必办条都是普通内容节点，
-          放在滚动内容流末尾，滚到页尾才出现；页面底部不再常驻占位。 */}
+      {/* ── 状态栏（内容流内、必办条之前；只写本机真回读） ───────── */}
       <div className="sw-status" data-testid="setup-statusbar">
-        <span>本机数据根 · 备份 {state?.backup?.ledger_dir || state?.backup?.l0_dir ? '已设置' : '未设置'}</span>
-        <span>MultiAgent Memory v0.1.0</span>
+        <span>数据根 · 备份 {backupDone ? '已设置' : '未设置'}</span>
+        <span>本机运行</span>
       </div>
 
-      {/* ── 底部必办条（内容流最后一个节点：三个 ✓ + 说明 + 进入应用） ── */}
+      {/* ── 底部单条导航（内容流最后一个节点：进度 + 提示 + 上一步/下一步/进入应用） ── */}
       <footer className="sw-foot" data-testid="setup-step-finish">
         <div className="sw-foot-l">
           <span className="sw-dots">
             {progress.map((p) => <span key={p.n} className={`sw-dot${p.ok ? ' ok' : ''}`}>{p.ok ? '✓' : p.n}</span>)}
           </span>
           <span className="sw-foot-txt">
-            {step3Done ? '本次已导出 · ' : ''}
-            {requiredDone ? '三步全 ✓，可以进入应用。' : `必需项还差 ${4 - requiredCount} 项`}
+            {requiredDone ? '必需 3 / 3 · 全部完成' : `必需 ${requiredCount} / 3 · 还差 ${missingLabels.join('、')}`}
             {llmSkipped && !llmConfigured ? ' · 精炼模型已跳过' : ''}
           </span>
         </div>
         <div className="sw-foot-r">
-          {!requiredDone && <span className="sw-foot-hint" data-testid="setup-finish-hint">四项必需完成后才可点</span>}
-          <button className="sw-btn primary" data-testid="setup-finish" disabled={!requiredDone || busy} onClick={() => void finish()}>
+          {!requiredDone && <span className="sw-foot-hint" data-testid="setup-finish-hint">三项必做 · {nextHint}</span>}
+          <button className="sw-btn" data-testid="setup-prev" disabled={step === 0} onClick={() => setStep((v) => Math.max(0, v - 1))}>上一步</button>
+          {step < 2 && (
+            <button className="sw-btn primary" data-testid="setup-next" onClick={() => setStep((v) => Math.min(3, v + 1))}>下一步 →</button>
+          )}
+          <button hidden={step < 2} className="sw-btn primary" data-testid="setup-finish" disabled={!requiredDone || busy} onClick={() => void finish()}>
             进入应用 →
           </button>
         </div>

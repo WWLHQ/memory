@@ -100,7 +100,10 @@ function mockHost(opts: {
     ok: true, model: 'deepseek-chat', latencyMs: 300, usable: true,
     engine: { id: 'deepseek', name: 'DeepSeek', model: 'deepseek-chat' },
   }));
-  const skipLlm = vi.fn(() => Promise.resolve({ ok: true, skipped: true }));
+  const skipLlm = vi.fn(() => {
+    current = { ...current, llm: { ...current.llm, skipped: true } };
+    return Promise.resolve({ ok: true, skipped: true });
+  });
   w.api = { setup: { state, setL0Password, regenCode, exportCard, finish, reselectDirs, chooseBackupDir, setBackup, llmTest, llmSave, skipLlm } };
   /** 流程中途改主进程回显（模拟「导出后状态真的变了」） */
   const setState = (next: typeof FRESH) => { current = next; };
@@ -245,6 +248,18 @@ describe('SetupPage（批次37-B 首启强制向导）', () => {
     fireEvent.click(screen.getByTestId('setup-regen'));
     await waitFor(() => expect(regenCode).toHaveBeenCalled());
     expect(regenCode.mock.calls[0][0]).toBe('My-First-Pass1!');
+  });
+
+  it('密码已设但没有卡：③ 里输入管理密码可直接重新生成，不用退回 ②', async () => {
+    const { regenCode } = mockHost({ state: PW_ONLY });
+    render(<SetupPage />);
+    fireEvent.click(screen.getByTestId('setup-chip-③'));
+    await waitFor(() => expect(screen.getByTestId('setup-card-regen-pw')).toBeInTheDocument());
+    fireEvent.change(screen.getByTestId('setup-card-regen-pw'), { target: { value: 'My-First-Pass1!' } });
+    fireEvent.click(screen.getByTestId('setup-card-regen'));
+    await waitFor(() => expect(regenCode).toHaveBeenCalled());
+    expect(regenCode.mock.calls[0][0]).toBe('My-First-Pass1!');
+    await waitFor(() => expect(screen.getByTestId('setup-code').textContent).toContain(GROUPED));
   });
 
   it('卡待导出但码已不再回显：如实说明，绝不编一个码出来', async () => {
@@ -400,16 +415,39 @@ describe('SetupPage（批次58：备份路径 + 精炼大模型两个可选步�
     fireEvent.click(screen.getByTestId('setup-skip-confirm'));
     await waitFor(() => expect(h.skipLlm).toHaveBeenCalled());
     expect(onNavigate).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.getByTestId('setup-llm-msg').textContent).toContain('还有必需步骤'));
+    await waitFor(() => expect(screen.getByTestId('setup-llm-skipped')).toBeInTheDocument());
+    expect(screen.queryByTestId('setup-llm-msg')).toBeNull();
   });
 
-  it('备份未设 = 必需项没齐：进入应用不可点（批次58：备份必选）', async () => {
+  it('备份未设 = 第①组没齐：进入应用不可点，提示先设一处备份', async () => {
     mockHost({ state: { ...DONE, backup: { ...FRESH.backup } } });
     render(<SetupPage />);
     await waitFor(() => expect(screen.getByTestId('setup-finish')).toBeInTheDocument());
     expect(screen.getByTestId('setup-finish')).toBeDisabled();
-    expect(screen.getByTestId('setup-finish-hint').textContent).toContain('四项必需');
+    expect(screen.getByTestId('setup-finish-hint').textContent).toContain('三项必做');
+    expect(screen.getByTestId('setup-finish-hint').textContent).toContain('先设一处备份');
     expect(screen.getByTestId('setup-chip-①').className).not.toContain('ok');
+  });
+
+  it('卡已导出但码不回显：③ 仍显示已导出态与文件名回退，不退回「未生成」', async () => {
+    mockHost({ state: { ...DONE, card_pending: false } });
+    render(<SetupPage />);
+    fireEvent.click(screen.getByTestId('setup-chip-③'));
+    await waitFor(() => expect(screen.getByTestId('setup-card-exported')).toBeInTheDocument());
+    expect(screen.queryByTestId('setup-card-none')).toBeNull();
+    expect(screen.getByTestId('setup-card-file').textContent).toContain('已导出（文件名未记录）');
+    expect(screen.getByTestId('setup-finish')).not.toBeDisabled();
+  });
+
+  it('模型已跳过：④ 收成一条已跳过态，点「现在配置」才展开表单', async () => {
+    mockHost({ state: { ...FRESH, llm: { ...FRESH.llm, skipped: true } } });
+    render(<SetupPage />);
+    await waitFor(() => expect(screen.getByTestId('setup-llm-skipped')).toBeInTheDocument());
+    expect(screen.getByTestId('setup-llm-skipped').textContent).toContain('L2–L5 不生成');
+    expect(screen.queryByTestId('setup-llm-test')).toBeNull();
+    fireEvent.click(screen.getByTestId('setup-llm-configure'));
+    await waitFor(() => expect(screen.getByTestId('setup-llm-test')).toBeInTheDocument());
+    expect(screen.queryByTestId('setup-llm-skipped')).toBeNull();
   });
 
   it('进度三格：状态全部来自 setup:state（已设备份 / 已跳过模型 / 已导出卡）', async () => {
