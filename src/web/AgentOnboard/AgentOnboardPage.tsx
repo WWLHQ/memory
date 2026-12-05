@@ -429,10 +429,13 @@ export function AgentOnboardPage() {
           toast(`保存失败：${r.reason ?? '接入服务未确认'}；当前修改仅在本页，请重试`);
           logAgent({
             action: 'agent_onboard', agent: a.name, op: 'configure',
-            result: r.reason === 'version_conflict' ? 'rejected' : 'fail',
+            result: r.code === 'version_conflict' ? 'rejected' : 'fail',
             status: 'CONFIGURED', reason: r.reason, rev: a.rev,
           });
-          if (r.rev !== undefined) setAgents((prev) => prev.map((x, idx) => idx === i ? { ...x, rev: r.rev } : x));
+          if (r.code === 'version_conflict' && r.rev !== undefined) {
+            setAgents((prev) => prev.map((x, idx) => idx === i ? { ...x, rev: r.rev } : x));
+            void refreshBackend();
+          }
           return;
         }
         const saved = r.card;
@@ -630,10 +633,17 @@ export function AgentOnboardPage() {
     card.installHit = true;
     addAgentCard(f.agent, card);
     setAgents((prev) => [...prev, card]);
-    backend.save(card);
-    logAgent({ action: 'agent_onboard', agent: f.agent, op: 'manual_add', result: 'ok', status: 'CONFIGURED' });
-    refreshStats();
-    toast(`已新增接入卡片：${f.agent}（安装命中；MCP 连通待验证）`);
+    void backend.save(card).then((r) => {
+      logAgent({
+        action: 'agent_onboard', agent: f.agent, op: 'manual_add',
+        result: r.ok ? 'ok' : 'fail', status: r.ok ? 'CONFIGURED' : undefined,
+        reason: r.ok ? undefined : r.reason, rev: r.rev,
+      });
+      refreshStats();
+      toast(r.ok
+        ? `已新增并保存接入档案：${f.agent}（安装命中；MCP 连通待验证）`
+        : `卡片已新增，但服务端保存失败：${r.reason ?? '未确认'}；请勿视为配置已生效`);
+    });
   };
 
   // 登录门禁：未登录 → 提示并阻止
@@ -689,7 +699,7 @@ export function AgentOnboardPage() {
   const totalPassed = Object.values(stats).reduce((n, s) => n + (s.todayPassed ?? 0), 0);
   const passRate = totalTests > 0 ? `${((totalPassed / totalTests) * 100).toFixed(1)}%` : '无样本';
   const lastScanText = running ? '扫描中' : lastOnboardAt ? fmtClock(lastOnboardAt) : '未扫描';
-  const visibleAgents = useMemo(() => {
+  const visibleAgents = (() => {
     const q = query.trim().toLowerCase();
     const rank = (a: UiAgentCard) => (a.state === 'degraded' || (a.mcp?.checked && !a.mcp.ok) ? 0 : a.state === 'connected' ? 1 : 2);
     const filtered = agents.filter((a) => {
@@ -706,7 +716,7 @@ export function AgentOnboardPage() {
       if (r !== 0) return r;
       return (statsForAgent(stats, y.name)?.lastTestAt ?? 0) - (statsForAgent(stats, x.name)?.lastTestAt ?? 0);
     });
-  }, [agents, filter, query, sortMode, stats]);
+  })();
   const selectedAgent = visibleAgents.find((a) => a.name === selectedName) ?? visibleAgents[0] ?? null;
 
   return (

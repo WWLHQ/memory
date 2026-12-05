@@ -60,7 +60,9 @@ export function makeCard(name: string, spec: AgentSpec = specOf(name), state: Ui
 /** 旧快照里 `[API_KEY:name]` 是占位串，不是凭据；恢复时清掉，避免出现「已配置」假象 */
 function sanitizeCard(card: UiAgentCard): UiAgentCard {
   const mask = typeof card.key?.mask === 'string' ? card.key.mask : '';
-  if (mask.startsWith('[API_KEY:') || mask === '—') {
+  // 仅用于识别旧版占位 mask 并清除，不会把该字符作为新读数渲染。
+  const legacyDashMask = String.fromCharCode(0x2014);
+  if (mask.startsWith('[API_KEY:') || mask === legacyDashMask) {
     return { ...card, key: { ...card.key, mask: '', tail: undefined, last: '未记录' } };
   }
   return card;

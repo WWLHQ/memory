@@ -3,7 +3,7 @@
 // pinned+locked 与缺 L1 不碰、审计只有层名计数（新正文一字不入账本）。
 // 批次40-C 追加：深度按 L1 的料给（cap L3 的行不会被要求炼 L4/L5）、L6 独立通道（中间层判废不牵连索引，
 // 但 layer 不冒充深度）、太短行入队即 skipped、done 也记停层与原因码。
-import { mkdtempSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -13,7 +13,7 @@ import type { LlmProvider, Memory } from '../types.ts';
 import {
   REFINE_MAX_ROWS_PER_DAY, clampRefineQueue, dailyBudgetLeft, effectiveCap, emptyRefineQueue,
   enqueueRows, isRefinable, loadRefineQueue, markRefineFailed, markRefineSkipped, markRefined,
-  nextPending, reconcileAndPersistRefineQueue, reconcileRefineQueue, removeRefineQueueRowAndPersist,
+  mergeRefineOutcomeAfterAwait, nextPending, reconcileAndPersistRefineQueue, reconcileRefineQueue, removeRefineQueueRowAndPersist,
   refineRowLayers, removeRefineRows, retryFailed,
   saveRefineQueue, setRefineCap, settleRowOutcome, summarizeRefineQueue, dayKey,
   type RefineQueueState,
@@ -132,9 +132,29 @@ describe('队列状态：记账日、归一化与落盘', () => {
     expect(readFileSync(join(dir, 'refine-queue.json'), 'utf8')).not.toContain(L1);
   });
 
-  it('读不到的目录 = 空队列（不抛错、不冒充有进度）', () => {
-    const s = loadRefineQueue(join(mkdtempSync(join(tmpdir(), 'mam-refine-empty-')), 'nope'), NOW);
-    expect(s).toEqual(emptyRefineQueue(NOW));
+  it('非法 JSON 隔离原件并抛错，不再静默当成空队列覆盖配置', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mam-refine-corrupt-'));
+    const file = join(dir, 'refine-queue.json');
+    writeFileSync(file, '{"enabled":', 'utf8');
+    expect(() => loadRefineQueue(dir, NOW)).toThrow();
+    const quarantined = readdirSync(dir).find((n) => n.includes('.corrupt-'));
+    expect(quarantined).toBeTruthy();
+    expect(existsSync(file)).toBe(false);
+    expect(readFileSync(join(dir, quarantined!), 'utf8')).toBe('{"enabled":');
+  });
+
+  it('LLM 等待期间的新开关/配额和其它行结果不被旧快照覆盖，只合并本行与增量计数', () => {
+    const base = enqueueRows(emptyRefineQueue(NOW), [mem({ mem_id: 'a' }), mem({ mem_id: 'b' })], NOW).state;
+    const settledA = settleRowOutcome(base, 'a', { ok: true }, NOW);
+    const latestB = settleRowOutcome(
+      { ...base, enabled: false, cap_enabled: true, cap_rows: 17 },
+      'b', { ok: false, code: 'refine_error', error: 'x' }, NOW,
+    );
+    const merged = mergeRefineOutcomeAfterAwait(base, latestB, 'a', settledA);
+    expect(merged).toMatchObject({ enabled: false, cap_enabled: true, cap_rows: 17 });
+    expect(merged.items.a.state).toBe('done');
+    expect(merged.items.b.state).toBe('failed');
+    expect(merged.dayRows).toBe(2);
   });
 });
 

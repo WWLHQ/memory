@@ -2,7 +2,7 @@
 // 用户拍板口径（2026-11-02 22:xx）：写入只落 L0+脱敏 L1，L2–L6 交给后台异步队列补炼；
 // 单条最多试 3 个引擎；每日额度默认 500 行（已由参数页「限额/不限额」按钮运行时可控，仅管理员）；llm_partial 不自动重试（重试要人显式点）；
 // 队列状态落 refine-queue.json（重启续炼），文件里只有 mem_id 与状态，正文一个字都不落。
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { LlmProvider, Memory, StorageBackend, VectorBackend } from './types.ts';
 import { buildL6Input, layerSpecsFrom, makeLayerGenerator } from './memories.ts';
@@ -126,17 +126,34 @@ export function clampRefineQueue(raw: unknown, now = Date.now()): RefineQueueSta
 }
 
 export function loadRefineQueue(dir: string, now = Date.now()): RefineQueueState {
+  const path = join(dir, REFINE_QUEUE_FILE);
+  let raw: string;
   try {
-    return clampRefineQueue(JSON.parse(readFileSync(join(dir, REFINE_QUEUE_FILE), 'utf8')), now);
-  } catch {
-    return emptyRefineQueue(now);
+    raw = readFileSync(path, 'utf8');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return emptyRefineQueue(now);
+    throw e;
+  }
+  try {
+    return clampRefineQueue(JSON.parse(raw), now);
+  } catch (e) {
+    // 2026-12-05：损坏 ≠ 空队列。保留原件供排查/恢复，显式抛错让 worker 停止覆盖。
+    let quarantined = `${path}.corrupt-${now}`;
+    for (let i = 1; existsSync(quarantined); i++) quarantined = `${path}.corrupt-${now}-${i}`;
+    try { renameSync(path, quarantined); } catch { /* 改名失败仍抛原始解析错误，调用方不得继续写空队列 */ }
+    throw new Error(`补炼队列 JSON 损坏，已保留原件${existsSync(quarantined) ? `：${quarantined}` : ''}；拒绝以空队列覆盖：${String((e as Error)?.message ?? e)}`);
   }
 }
 
-/** 0600 落盘（与 llm-keys.json 同先例：状态文件不进备份白名单也不带正文） */
+/** 0600 + 临时文件 fsync + 原子 rename，避免崩溃留下半截 JSON。 */
 export function saveRefineQueue(dir: string, state: RefineQueueState): void {
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, REFINE_QUEUE_FILE), JSON.stringify(state, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+  const path = join(dir, REFINE_QUEUE_FILE);
+  const tmp = `${path}.tmp`;
+  writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+  const fd = openSync(tmp, 'r+');
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+  renameSync(tmp, path);
 }
 
 /** 该行是否「有 L1 但一个深层都没有」——补炼的唯一目标形态 */
@@ -221,6 +238,30 @@ export function setRefineCap(
   const r = opts.rows;
   const capRows = typeof r === 'number' && Number.isFinite(r) && r >= 1 ? Math.floor(r) : state.cap_rows;
   return { ...state, cap_enabled: true, cap_rows: capRows, updated_at: now };
+}
+
+/**
+ * LLM await 期间管理员可能改开关/配额或处理其它行：以最新文件为底，只覆盖本行结果。
+ * base 是本轮开始时快照，settled 是本行结算后的完整旧快照；latest=null 表示重读失败，沿用 settled。
+ */
+export function mergeRefineOutcomeAfterAwait(
+  base: RefineQueueState,
+  latest: RefineQueueState | null,
+  id: string,
+  settled: RefineQueueState,
+): RefineQueueState {
+  if (!latest) return settled;
+  return {
+    ...settled,
+    enabled: latest.enabled,
+    cap_enabled: latest.cap_enabled,
+    cap_rows: latest.cap_rows,
+    items: { ...latest.items, [id]: settled.items[id]! },
+    day: latest.day,
+    dayRows: latest.day === base.day
+      ? latest.dayRows + Math.max(0, settled.dayRows - base.dayRows)
+      : settled.dayRows,
+  };
 }
 
 /** 取下一个可跑条目（插入序）；未启用 / 无 pending / 当日额度用尽 → null */

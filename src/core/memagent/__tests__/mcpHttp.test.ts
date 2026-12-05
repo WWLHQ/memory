@@ -12,6 +12,7 @@ import { InMemoryStorage } from '../storage.ts';
 import type { L0Vault } from '../l0vault.ts';
 import { createTestVault, TEST_ADMIN_PW, TEST_ADMIN_ID } from './l0Kit.ts';
 import { MemoryPendingStore } from '../pendingWrites.ts';
+import { InMemoryPersonalStore } from '../personalStore.ts';
 import { InMemoryTokenStore } from '../tokenStore.ts';
 import type { Memory, RecallResult } from '../types.ts';
 
@@ -1620,6 +1621,93 @@ describe('D6-5 管理工具端到端（HTTP）', () => {  let handle: McpHttpHan
     expect(writeOut.isError).toBe(true);
     const writeIn = await callTool('write_memory', { content: '范围内写入', project_id: 'httpapp', category: 'fact', source_agent: 'workbuddy' }, carolToken);
     expect(writeIn.isError).toBe(false);
+  });
+});
+
+// 2026-12-05：HTTP 每令牌独立账户上下文（personal owner / 写入归属 / 待写队列）。
+describe('HTTP MCP 账户隔离（2026-12-05）', () => {
+  it('两账户 personal 不串读，write 落库归属当前令牌，pending 不跨账户重放', async () => {
+    const storage = new InMemoryStorage();
+    const personal = new InMemoryPersonalStore();
+    const pending = new MemoryPendingStore();
+    const tokens = new InMemoryTokenStore();
+    const alice = tokens.mint({
+      user_id: 'alice', enterprise_id: 'e1', team_id: 't1', scope_project_ids: ['P1'], created_by: 'admin',
+    }).token;
+    const bob = tokens.mint({
+      user_id: 'bob', enterprise_id: 'e2', team_id: 't2', scope_project_ids: ['P1'], created_by: 'admin',
+    }).token;
+    const now = Date.now();
+    for (const [owner, content] of [['alice', '爱丽丝独有偏好蓝莓'], ['bob', '鲍勃独有偏好草莓']] as const) {
+      await personal.put({
+        id: `pm_${owner}`, owner, content, source: 'quick_note', source_agent: null,
+        delivered_at: now, confirmed_at: now, state: 'confirmed', rejected_at: null,
+        layer: 'L1', content_hash: `h_${owner}`, sha256: 'a'.repeat(64), vclock: { desktop: 1 },
+        sync_state: 'local', sync_error: null, sync_result: null, team_shared: false,
+        team_id: null, version: 1, deleted: false, deleted_at: null,
+      });
+    }
+    const vault = (await createTestVault()).vault;
+    await vault.unlockWrite({ password: TEST_ADMIN_PW, admin_user_id: TEST_ADMIN_ID });
+    const handle = runMcpHttpServer({
+      port: 0, token: TOKEN, storage, personal, pending, tokenStore: tokens, l0: vault,
+    });
+    const endpoint = `http://127.0.0.1:${await handle.ready}/mcp`;
+    const call = async (id: number, token: string, name: string, args: Record<string, unknown>) => {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }),
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()) as {
+        result: {
+          isError: boolean; content: Array<{ text: string }>;
+          structuredContent?: { hits?: Array<{ mem_id: string; content?: string }>; pending_count?: number };
+        };
+      };
+    };
+    try {
+      const a = await call(1, alice, 'recall_memory', { project_id: 'P1', query: '偏好' });
+      const b = await call(2, bob, 'recall_memory', { project_id: 'P1', query: '偏好' });
+      expect(a.result.isError).toBe(false);
+      expect(b.result.isError).toBe(false);
+      expect(a.result.structuredContent?.hits?.map((h) => h.mem_id)).toContain('pm:pm_alice');
+      expect(a.result.structuredContent?.hits?.map((h) => h.mem_id)).not.toContain('pm:pm_bob');
+      expect(b.result.structuredContent?.hits?.map((h) => h.mem_id)).toContain('pm:pm_bob');
+      expect(b.result.structuredContent?.hits?.map((h) => h.mem_id)).not.toContain('pm:pm_alice');
+
+      const wa = await call(3, alice, 'write_memory', {
+        content: 'Alice 的项目写入：偏好使用中文回答并保留具体依据', project_id: 'P1', category: 'preference', source_agent: 'test-a',
+      });
+      const wb = await call(4, bob, 'write_memory', {
+        content: 'Bob 的项目写入：偏好使用英文回答并保留完整测试证据', project_id: 'P1', category: 'preference', source_agent: 'test-b',
+      });
+      if (wa.result.isError || wb.result.isError) {
+        throw new Error(`write failed: ${JSON.stringify({ wa: wa.result, wb: wb.result })}`);
+      }
+      const rows = await storage.listMemories({});
+      const aliceRow = rows.find((m) => m.user_id === 'alice');
+      const bobRow = rows.find((m) => m.user_id === 'bob');
+      expect(aliceRow).toMatchObject({ enterprise_id: 'e1', team_id: 't1' });
+      expect(bobRow).toMatchObject({ enterprise_id: 'e2', team_id: 't2' });
+
+      await pending.enqueue({
+        id: 'pend_alice_only', status: 'pending', created_at: now, content: '待重放 A',
+        category: 'fact', project_id: 'P1', source_agent: 'test-a',
+        created_by: 'alice', enterprise_id: 'e1', team_id: 't1',
+      });
+      const statusBob = await call(5, bob, 'get_write_status', {});
+      expect(statusBob.result.structuredContent?.pending_count).toBe(0);
+      expect((await pending.list()).map((p) => p.id)).toContain('pend_alice_only');
+      const statusAlice = await call(6, alice, 'get_write_status', {});
+      // L0 已解锁，Alice 的条目只由 Alice 自己的 status 触发重放；Bob 的 status 看不到也碰不到它。
+      expect(statusBob.result.structuredContent?.pending_count).toBe(0);
+      expect(statusAlice.result.structuredContent?.pending_count).toBe(0);
+      expect((await pending.list()).map((p) => p.id)).not.toContain('pend_alice_only');
+    } finally {
+      handle.stop();
+    }
   });
 });
 

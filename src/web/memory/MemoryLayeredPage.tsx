@@ -831,7 +831,7 @@ function DetailPanel({
         setReceipt({ err: true, text: `未写入：${text}` });
         return;
       }
-      setReceipt({ err: false, text: `已保存 · v${res.rec?.version ?? rec.version ?? '—'} · memory_op 审计` });
+      setReceipt({ err: false, text: `已保存 · v${res.rec?.version ?? rec.version ?? '未回执'} · memory_op 审计` });
     } catch (e) {
       const text = String((e as Error)?.message ?? e);
       setSaveError(text);

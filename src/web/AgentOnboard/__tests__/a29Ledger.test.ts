@@ -52,6 +52,23 @@ test('A29 租户隔离：只回放当前租户，跨租户不串读', async () =
   expect(only2.agents.map((a) => a.name)).toEqual(['Claude Code']);
 });
 
+test('A29 保存失败（result=fail）不把卡片回放成已配置，测试失败仍保留', () => {
+  const records = [
+    { request_id: 'r1', action: 'agent_onboard' as const, agent: 'Codex', ts: 1, detail: { enterprise_id: 'e1', team_id: 't1', result: 'ok', status: 'CONFIGURED', rev: 2 } },
+    { request_id: 'r2', action: 'agent_onboard' as const, agent: 'Codex', ts: 2, detail: { enterprise_id: 'e1', team_id: 't1', result: 'fail', reason: 'network_error', rev: 3 } },
+  ];
+  const ledger = rebuildAgentLedger(records, e1);
+  expect(ledger.agents).toHaveLength(1);
+  expect(ledger.agents[0].rev).toBe(2);
+  expect(ledger.agents[0].status).toBe('CONFIGURED');
+  const withTest = rebuildAgentLedger([
+    ...records,
+    { request_id: 'r3', action: 'agent_test' as const, agent: 'Codex', ts: 3, detail: { enterprise_id: 'e1', team_id: 't1', result: 'fail', reason: 'timeout', status: 'DEGRADED' } },
+  ], e1);
+  expect(withTest.agents[0].lastTest).toMatchObject({ ok: false, reason: 'timeout' });
+  expect(withTest.agents[0].status).toBe('DEGRADED');
+});
+
 test('A29 版本冲突（result=rejected）不改变状态', () => {
   const records = [
     { request_id: 'r1', action: 'agent_onboard' as const, agent: 'Codex', ts: 1, detail: { enterprise_id: 'e1', team_id: 't1', status: 'CONNECTED', rev: 2 } },

@@ -382,7 +382,7 @@ describe('WebchatAutoCard · 本轮结果表', () => {
     // 列名按真值：旧「已采」是去重跳过数，会被误读成累计入库；「失败」是会话级抽取失败，
     // 与摘要里的「失败 N 站」站点级不是一回事（2026-11-29 用户指出数值对不上）。
     const heads = Array.from(screen.getByTestId('wa-results').querySelectorAll('th')).map((h) => h.textContent);
-    expect(heads).toEqual(['站点', '结果', '发现', '已导出', '本轮跳过', '新增入库', '待重试', '说明']);
+    expect(heads).toEqual(['站点', '结果', '发现', '已导出', '本轮跳过', '新导出文件非入库数', '待重试', '说明']);
   });
 
   test('「已导出」列来自导出目录累计真账本，与本轮 exported 分开', async () => {

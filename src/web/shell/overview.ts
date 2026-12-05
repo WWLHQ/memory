@@ -316,13 +316,23 @@ export function auditMemo(a: AuditRecord): string {
   }
 }
 
-async function probeHealth(): Promise<OverviewHealth> {
-  const base = homeBaseUrl();
+/**
+ * 健康探测超时（2026-12-05）：旧值 3000ms 在 ONNX 召回 / collector 扫描造成的 CPU 尖峰期
+ * 实测被拖到 3.8–4.7s → F5 一次探测必红。提到 8000ms 覆盖观测尖峰：
+ * 服务真离线时 fetch 立即 ECONNREFUSED，不等满 8s；只有「服务在但主进程忙」才会等到响应。
+ */
+export const HEALTH_PROBE_TIMEOUT_MS = 8000;
+
+export async function probeHealth(
+  base: string = homeBaseUrl(),
+  timeoutMs: number = HEALTH_PROBE_TIMEOUT_MS,
+  fetchImpl: typeof fetch = fetch,
+): Promise<OverviewHealth> {
   if (!base) return { status: 'down', detail: '未配置 home 后端地址', checkedAt: Date.now() };
   const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-  const timer = ctrl ? setTimeout(() => ctrl.abort(), 3000) : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
   try {
-    const r = await fetch(`${base}/api/health`, { signal: ctrl?.signal });
+    const r = await fetchImpl(`${base}/api/health`, { signal: ctrl?.signal });
     return {
       status: r.ok ? 'ok' : 'down',
       detail: `HTTP ${r.status}${r.ok ? '' : '（后端未就绪）'}`,

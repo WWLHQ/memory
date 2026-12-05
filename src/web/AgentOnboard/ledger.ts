@@ -144,8 +144,10 @@ export function rebuildAgentLedger(records: AuditRecord[], tenant?: OnboardTenan
 
   for (const rec of list) {
     const d = detailOf(rec);
-    // 并发/版本冲突被拒绝的写入不改变状态
-    if (str(d.result) === 'rejected') continue;
+    // 配置保存失败/版本冲突都不改变卡片状态；agent_test 的 fail 仍要更新测试结论。
+    const result = str(d.result);
+    if (result === 'rejected') continue;
+    if (rec.action === 'agent_onboard' && result === 'fail') continue;
     const name = String(rec.agent ?? d.agent ?? '').trim();
     if (!name) continue;
     const key = normName(name);

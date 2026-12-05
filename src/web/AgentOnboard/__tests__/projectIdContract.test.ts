@@ -8,7 +8,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MCP_INSTRUCTIONS, MCP_TOOLS } from '../../../core/memagent/mcpSchema.ts';
-import { toServiceInput } from '../useBackendMirror.ts';
+import { saveOutcomeFromConfigureResult, toServiceInput } from '../useBackendMirror.ts';
 import type { UiAgentCard } from '../../../types/agentOnboard.ts';
 
 function projectIdDesc(toolName: string): string {
@@ -90,6 +90,19 @@ describe('D2 · 渲染层镜像下发 project_id 与内核账本逐字一致', (
     expect(input.mcpTools?.get_preferences).toMatchObject({ enabled: false, user_id: 'u1' });
     expect(input.isolation).toEqual({ project_share: false, preference_cross_project: true });
     expect(input.channels).toEqual({ webhook: true, apiPull: false });
+  });
+
+  it('保存回执：只有 ok=true 算成功；版本冲突保留 code，校验拒绝返回具体原因', () => {
+    expect(saveOutcomeFromConfigureResult({ ok: true, card: { rev: 8 } })).toMatchObject({ ok: true, rev: 8 });
+    const conflict = saveOutcomeFromConfigureResult({ ok: false, reason: 'version_conflict', rev: 9 });
+    expect(conflict).toMatchObject({ ok: false, code: 'version_conflict', rev: 9 });
+    expect(conflict.reason).toContain('版本已被其他操作更新');
+    const rejected = saveOutcomeFromConfigureResult({
+      ok: false, reason: 'validation_failed',
+      violations: [{ ok: false, msg: 'project_id 非法' }],
+    });
+    expect(rejected).toMatchObject({ ok: false, code: 'validation_failed', reason: 'project_id 非法' });
+    expect(saveOutcomeFromConfigureResult(null)).toMatchObject({ ok: false, reason: '接入服务未确认保存' });
   });
 });
 

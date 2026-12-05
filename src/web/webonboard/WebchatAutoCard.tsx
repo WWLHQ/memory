@@ -5,7 +5,7 @@
 //
 // 三条纪律：
 //   ① 「需要重新登录」必须显眼——登录失效后整条链路静默停摆，藏起来就是假装全自动；
-//   ② 本轮结果按站点列「发现 / 本轮跳过 / 新增入库 / 抽取失败」，没有分母就永远答不了「是不是漏了」；
+//   ② 本轮结果按站点列「发现 / 本轮跳过 / 新导出文件 / 抽取失败」，没有分母就永远答不了「是不是漏了」；
 //   ③ 立即采一轮会跑几十秒，按钮期间必须禁用并显示「正在采集」，不能让人重复点。
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { hostCall } from '../../desktop/hostBridge.ts';
@@ -480,7 +480,7 @@ const show = (paneName: 'auto' | 'sites' | 'import'): boolean => pane === 'all' 
               <div className="card-bd">
                 <div className="mini-stats">
                   <div className="mini-stat"><span>发现</span><b>{lastRound ? totals.scanned : '未采样'} 条</b></div>
-                  <div className="mini-stat"><span>新增</span><b>{lastRound ? totals.exported : '未采样'} 条</b></div>
+                  <div className="mini-stat"><span>新导出文件</span><b>{lastRound ? totals.exported : '未采样'} 个</b></div>
                   <div className="mini-stat"><span>去重跳过</span><b>{lastRound ? totals.skipped : '未采样'} 条</b></div>
                 </div>
                 <div className="wa-flow" style={{ marginTop: 8 }}>
@@ -653,7 +653,7 @@ const show = (paneName: 'auto' | 'sites' | 'import'): boolean => pane === 'all' 
         <div className="stack">
           <div className="kpis" style={{ marginBottom: 0 }}>
             <div className="kpi"><div className="k">本轮发现</div><div className="v">{lastRound ? totals.scanned : '未取数'}{lastRound && <em>条</em>}</div><div className="d">{lastRound?.results.length ?? 0} 个站点</div></div>
-            <div className="kpi"><div className="k">新增</div><div className="v">{lastRound ? totals.exported : '未取数'}{lastRound && <em>条</em>}</div><div className="d">已写入导出目录</div></div>
+            <div className="kpi"><div className="k">新导出文件</div><div className="v">{lastRound ? totals.exported : '未取数'}{lastRound && <em>个</em>}</div><div className="d">已写入导出目录，不等于记忆入库</div></div>
             <div className="kpi"><div className="k">跳过</div><div className="v">{lastRound ? totals.skipped : '未取数'}{lastRound && <em>条</em>}</div><div className="d">与已有记录重复</div></div>
             <div className={`kpi${needRelogin.length ? ' warn' : ''}`}><div className="k">待重试</div><div className="v">{st.lastRound ? st.lastRound.results.reduce((n, r) => n + (r.missing ?? 0), 0) : '未取数'}{st.lastRound && <em>条</em>}</div><div className="d">需登录 {needRelogin.length} 站 · 失败 {failures.length} 站</div></div>
           </div>
@@ -662,7 +662,7 @@ const show = (paneName: 'auto' | 'sites' | 'import'): boolean => pane === 'all' 
             <div className="card-hd"><h2>最近导入</h2><span className="badge">{lastRound?.at ? fmtTime(lastRound.at, '') : '还没有采过'}</span><span className="right"><button className="btn xs" type="button" data-testid="wa-failure-retry-top" disabled={anyTask} onClick={() => void runOnce()}>重试失败</button></span></div>
             {lastRound && lastRound.results.length > 0 ? (
               <table className="tbl" data-testid="wa-results">
-                <thead><tr><th>站点</th><th>结果</th><th>发现</th><th>已导出</th><th>本轮跳过</th><th>新增入库</th><th>待重试</th><th>说明</th></tr></thead>
+                <thead><tr><th>站点</th><th>结果</th><th>发现</th><th>已导出</th><th>本轮跳过</th><th>新导出文件<br /><span className="mini">非入库数</span></th><th>待重试</th><th>说明</th></tr></thead>
                 <tbody>
                   {lastRound.results.map((r) => (
                     <tr key={r.site} data-testid={`wa-row-${r.site}`}>

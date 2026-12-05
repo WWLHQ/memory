@@ -75,6 +75,8 @@ function toolEnabled(t: UiAgentCard['tools']['write'] | UiAgentCard['tools']['pr
 
 export interface SaveOutcome {
   ok: boolean;
+  /** 服务端机器码（如 version_conflict），不能只保留翻译后的人话 */
+  code?: string;
   rev?: number;
   reason?: string;
   card?: AgentCard;
@@ -85,6 +87,13 @@ export function configureFailureReason(r: { reason?: string; violations?: Array<
   const violations = r?.violations?.filter((v) => v.ok === false && v.msg).map((v) => v.msg).filter(Boolean);
   if (violations?.length) return violations.join('；');
   return r?.reason || '接入服务未确认保存';
+}
+
+export function saveOutcomeFromConfigureResult(r: unknown): SaveOutcome {
+  const res = r as { ok?: boolean; reason?: string; rev?: number; card?: AgentCard; violations?: Array<{ ok?: boolean; msg?: string }> } | null | undefined;
+  return res?.ok === true
+    ? { ok: true, rev: res.card?.rev ?? res.rev, card: res.card }
+    : { ok: false, code: res?.reason, rev: res?.rev, reason: configureFailureReason(res) };
 }
 
 /**
@@ -376,19 +385,14 @@ export function useBackendMirror(
     save: (a) => {
       try {
         return Promise.resolve(svcRef.current!.configure(toServiceInput(a)))
-          .then((r) => {
-            const res = r as { ok?: boolean; reason?: string; rev?: number; card?: AgentCard; violations?: Array<{ ok?: boolean; msg?: string }> };
-            return res?.ok === true
-              ? { ok: true, rev: res.card?.rev ?? res.rev, card: res.card }
-              : { ok: false, rev: res.rev, reason: configureFailureReason(res) };
-          })
+          .then(saveOutcomeFromConfigureResult)
           .catch((e: unknown) => ({
-            ok: false,
+            ok: false, code: 'network_error',
             reason: `接入服务不可达，配置未保存：${e instanceof Error ? e.message : String(e)}`,
           }));
       } catch (e) {
         return Promise.resolve({
-          ok: false,
+          ok: false, code: 'client_error',
           reason: `接入服务调用失败，配置未保存：${e instanceof Error ? e.message : String(e)}`,
         });
       }
