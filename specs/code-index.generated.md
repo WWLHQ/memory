@@ -167,7 +167,7 @@
 | [src/electron/denseWarmup.ts](src/electron/denseWarmup.ts) | 228 | P2（2026-12-05）：dense 持久向量「全量预热」——把库里每条可召回正文的 bge-m3 向量提前铺进 | runDenseWarmup(fn), DenseWarmupPageRow(type), DenseWarmupOptions(type), DenseWarmupProgress(type), DenseWarmupReport(type) |
 | [src/electron/dshProfile.ts](src/electron/dshProfile.ts) | 583 | DSH（DeepSeek Harness）profile 接入 · node 层（2026-11-27 批次 B，仅 Electron 主进程使用）。 | resolveDshProfile(fn), planDshPatch(fn), planDshPackage(fn), installRecallCard(fn), resolveRecallCardSource(fn), wireDshProfile(fn), probeDshProfile(fn), DSH_PROFILE_DEFAULT(const), DSH_MCP_ROW_ID(const), DSH_MCP_SERVER_NAME(const), DSH_MCP_PLUGIN_NAME(const), DSH_RECALL_CARD_PKG(const), DSH_PLUGIN_VENDOR_REL(const), DSH_RECALL_CARD_DEP(const), DSH_PLUGIN_SOURCE_RELATIVE(const), DSH_CLIENT_HEADER(const), DSH_CLIENT_ID(const), DshProfileLocation(type), DshPatchPlan(type), DshPackagePlan(type), DshPluginInstall(type), DshWireOptions(type), DshWireResult(type), DshProfileProbe(type) |
 | [src/electron/host-hooks/auto_feedback.mjs](src/electron/host-hooks/auto_feedback.mjs) | 353 | Stop 钩子：自动反馈采集——每轮回答结束后，检测正文 [n] 引用，提交 implicit=true 正向弱信号。 | — |
-| [src/electron/host-hooks/fold_card_check.mjs](src/electron/host-hooks/fold_card_check.mjs) | 302 | Stop 钩子：召回回显合规审计（2026-11-30 根治版） | pickBlockingIssues(fn), blockedRecently(fn), sliceCurrentTurn(fn), isFeedbackTurn(fn), lastUserText(fn), findTextAfterCard(fn), validateEcho(fn) |
+| [src/electron/host-hooks/fold_card_check.mjs](src/electron/host-hooks/fold_card_check.mjs) | 462 | Stop 钩子：召回回显合规审计（2026-11-30 根治版） | pickBlockingIssues(fn), blockedRecently(fn), sliceCurrentTurn(fn), isFeedbackTurn(fn), lastUserText(fn), findTextAfterCard(fn), longestCommonSubstringLen(fn), looksDuplicated(fn), classifyCardPlacement(fn), validateEcho(fn), parseHookEvent(fn), invokerDiag(fn), parentImage(fn), IS_MAIN(const) |
 | [src/electron/host-hooks/session_review.mjs](src/electron/host-hooks/session_review.mjs) | 236 | Stop 钩子：每轮回答收尾前的「复盘 + 沉淀结论」双闸门。 | — |
 | [src/electron/host-hooks/session_review_patch.mjs](src/electron/host-hooks/session_review_patch.mjs) | 217 | UserPromptSubmit 补漏钩子：检查上一条 assistant 回答是否含「复盘 + 沉淀结论」， | — |
 | [src/electron/hostHookInject.ts](src/electron/hostHookInject.ts) | 362 | 宿主钩子自动注入框架（2026-11-23 · 原子任务 24a） | probeHookHosts(fn), extractTagPath(fn), mergeAllHostHooks(fn), installedHookTags(fn), stageAllHookScripts(fn), injectHooksIntoHost(fn), HOST_HOOK_REGISTRY(const), HostHookSpec(type), HookCapableHost(type), HostProbeDeps(type), MergeResult(type), StageResult(type), InjectResult(type), HookEvent(type) |
@@ -658,7 +658,7 @@
 | [specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md](specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md) | 102 | 批次 B 类 · 远端 PG 中枢（B4）+ 多机硬过滤（B1）+ 真实精炼（B3）方案 |
 | [specs/STRATUM-设计系统规格.md](specs/STRATUM-设计系统规格.md) | 100 | STRATUM 设计系统规格（方案A · 层析） |
 | [specs/acceptance.md](specs/acceptance.md) | 80 | title: 验收标准 |
-| [specs/code-map.md](specs/code-map.md) | 2394 | status: draft |
+| [specs/code-map.md](specs/code-map.md) | 2414 | status: draft |
 | [specs/demo-data-baseline.md](specs/demo-data-baseline.md) | 116 | 演示/种子数据基线清单（批次42 · 阶段0 冻结） |
 | [specs/memory-loop-enhancement-plan.md](specs/memory-loop-enhancement-plan.md) | 118 | 记忆闭环增强方案（回显 × 进化 × 生命周期 × 画像） |
 | [specs/project_id配置化_工程化落地方案.md](specs/project_id配置化_工程化落地方案.md) | 395 | project_id 配置化 · 工程化落地方案 |
@@ -901,7 +901,7 @@ src/electron/denseVectorStore.ts 02cd0bd5cc34
 src/electron/denseWarmup.ts b0a2715058be
 src/electron/dshProfile.ts 350dd640a879
 src/electron/host-hooks/auto_feedback.mjs f53dd7a62625
-src/electron/host-hooks/fold_card_check.mjs 91db742a98e2
+src/electron/host-hooks/fold_card_check.mjs 53f2d385d005
 src/electron/host-hooks/session_review.mjs 9306573580eb
 src/electron/host-hooks/session_review_patch.mjs 2221d632dff5
 src/electron/hostHookInject.ts 62cca5672b79
@@ -1367,7 +1367,7 @@ specs/ROADMAP-批次45-租户归一与成员密钥域模型-方案.md 633abaaaad
 specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md 0c7857454a7d
 specs/STRATUM-设计系统规格.md 375da8d11302
 specs/acceptance.md 22e711c8939c
-specs/code-map.md b49f9d994439
+specs/code-map.md aa4d7796e8e7
 specs/demo-data-baseline.md 1d9af215ac78
 specs/memory-loop-enhancement-plan.md f47ac02bca3d
 specs/project_id配置化_工程化落地方案.md aecc14b503c9

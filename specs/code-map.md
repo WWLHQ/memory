@@ -2391,3 +2391,23 @@ status: draft
 > 双读合并 77,462 条（jsonl 独有 64,628、重复丢弃 35,942）。
 > C 闸双变异：去重失效（`if (false)`）→ 2 红；`since` 边界 `>=` 改 `>` → 1 红（首轮该变异曾全绿，即边界用例缺失；
 > 补「ts 恰好等于边界仍计入」后转红），还原后 26 例绿。上述计数为实跑瞬间快照，今天仍在增长的记录会让复跑数字 +1 左右。
+
+## 批次71（2026-12-05）：fold_card_check 的 bad-event 真因（import 即执行）+ 调用方诊断
+
+> 结论先行：**37% 的 bad-event 不是宿主漏传事件，是测试 import 本文件时顺带跑了一次 main()**。
+> 判定证据：`diag.argv0` = `vmThreads.js`（vitest worker）、`cwd` = 仓库、且这些时点 ±3s 内**没有**
+> 兄弟钩子 `session_review` 的 `invoked` 记录（逐日核对：`sr.invoked` 恒等于 `fcc 总数 − bad 数`，
+> 8 天 1:1 成立），即它们根本不是 Stop 事件。
+
+| 能力 | 代码落点 | 测试 |
+|---|---|---|
+| 入口闸门 | `fold_card_check.mjs` 尾部：`IS_MAIN`（`realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))`），仅当为入口才 `main()`；被 import 时不再读 stdin、不再写审计 | `foldCardCheck.test.ts`「入口闸门：被 import 时 IS_MAIN=false」 |
+| 调用方诊断 | `invokerDiag(raw, opts)`：`bytes / is_tty / argv0 / argv_rest / cwd / ppid / parent / env / ids`；`parentImage(ppid, run)` 用 `tasklist`（~150ms，仅异常路径）取父进程映像名，查不到留空不抛；`env` 只取 5 个指认宿主的键（全量 env 有 130+ 键会把审计行写到 4KB），`ids` 用显式映射取前 8 位（去前缀会让 `CODEBUDDY_SESSION_ID` 与 `CLAUDE_SESSION_ID` 撞名互相覆盖） | 真脚本 e2e「空 stdin 的审计必须带调用方诊断」+ 纯函数「只取少量 env、id 保留 8 位、父进程映像名解析」 |
+| 审计出口 | `pass(tag, detail, extra)` 支持附加字段，`extra` 直接展开（`...(extra || {})` 会被 `unicorn/no-useless-fallback-in-spread` 判错） | 同上 |
+
+> **门禁（2026-12-05 实跑）**：`foldCardCheck.test.ts` 35 例全绿；`npm run typecheck` 双 tsconfig 0 错；
+> `oxlint src/electron/host-hooks/ ...test.ts` 0 warning 0 error；`code:index` 按提交态重建后 check 绿。
+> C 闸变异 4 次全红：① bad-event 不带 `diag` → 1 红；② id 不截断 → 2 红；③ 入口闸门改成 `if (true)`
+> → 测试跑完在生产审计里多出一行 `warn:bad-event`（510 B，实测后已把审计按原长度截回）；④ `IS_MAIN` 恒 true → 断言 1 红。
+> 全量 `vitest run` 4956 例 / 3 红：`ProgramLogPanel`×2（并发 agent 正在改 `src/web/logs|Home` 文案，未提交）
+> 与 `phase6Gate`「干净仓库」（工作区非空，提交后复跑）。

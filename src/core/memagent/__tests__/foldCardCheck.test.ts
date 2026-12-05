@@ -156,13 +156,102 @@ describe('fold_card_check 只读审计（2026-11-30 根治：零阻断零回灌�
     return { ...r, audit, dir };
   }
 
-  it('真脚本·根治：卡后有正文 → exit 0 且无 hookSpecificOutput（结构上不可能回灌）', () => {
-    const r = runHook([recall, assistant('正文 🔎 本轮召回：req_TEST'), fixedCard, assistant('卡后又多说了一句')]);
+  /** 直接给裸 stdin（不经过 transcript）——用于验证 bad-event 兜底 */
+  function runHookRawStdin(dir: string, stdin: string) {
+    const r = spawnSync(process.execPath, [hook], {
+      input: stdin,
+      encoding: 'utf8',
+      env: { ...process.env, APPDATA: dir, LOCALAPPDATA: dir },
+    });
+    let audit = '';
+    try { audit = readFileSync(join(dir, 'MultiAgent Memory', 'logs', 'fold-card-check-audit.jsonl'), 'utf8'); } catch { /* no audit */ }
+    return { ...r, audit };
+  }
+
+  it('真脚本·bad-event 不再静默放行：非 JSON 事件 → warn:bad-event + 可观测原因', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fold-card-check-bad-'));
+    const r = runHookRawStdin(dir, 'not-json-at-all');
     expect(r.status).toBe(0);
-    expect(r.stdout).not.toContain('continue":false');
+    expect(r.stdout).toContain('"continue":true');
+    expect(r.audit).toContain('warn:bad-event');
+    expect(r.audit).toContain('unparsable');
+  });
+
+  it('真脚本·空 stdin → warn:bad-event（empty-stdin），不再是无声 pass:bad-event', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fold-card-check-empty-'));
+    const r = runHookRawStdin(dir, '');
+    expect(r.status).toBe(0);
+    expect(r.audit).toContain('warn:bad-event');
+    expect(r.audit).toContain('empty-stdin');
+  });
+
+  it('真脚本·空 stdin 的审计必须带调用方诊断（否则无法指认是谁在调）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fold-card-check-diag-'));
+    const r = spawnSync(process.execPath, [hook], {
+      input: '',
+      encoding: 'utf8',
+      env: { ...process.env, APPDATA: dir, LOCALAPPDATA: dir, FCC_DIAG_PARENT: '0', CODEBUDDY_SESSION_ID: 'sess_X-1234567890' },
+    });
+    expect(r.status).toBe(0);
+    const rec = JSON.parse(readFileSync(join(dir, 'MultiAgent Memory', 'logs', 'fold-card-check-audit.jsonl'), 'utf8').trim().split('\n').pop() as string);
+    expect(rec.decision).toBe('warn:bad-event');
+    expect(rec.diag.bytes).toBe(0);
+    expect(rec.diag.is_tty).toBe(false);
+    expect(rec.diag.argv0).toBe('fold_card_check.mjs');
+    expect(typeof rec.diag.ppid).toBe('number');
+    expect(rec.diag.cwd.length).toBeGreaterThan(0);
+    expect(rec.diag.ids.sid).toBe('sess_X-1');
+  });
+
+  it('invokerDiag / parentImage 纯函数：只取指认宿主的少量 env、id 只留前 8 位、父进程映像名解析', async () => {
+    // @ts-expect-error 钩子脚本是 .mjs 产物、无类型声明，这里只取纯函数做单测
+    const mod = await import('../../../electron/host-hooks/fold_card_check.mjs') as any;
+    const diag = mod.invokerDiag as (raw: string, o: any) => any;
+    const d = diag('', {
+      env: {
+        CODEBUDDY_HOST: 'workbuddy-desktop', PATH: 'C:/Windows', WORKBUDDY_APP_VERSION: 'x'.repeat(60),
+        CODEBUDDY_SESSION_ID: 'abcdef1234567890', CODEBUDDY_TOOL_CALL_ID: 'call_8ee99c6edfa64660bd8041ae',
+      },
+      argv: ['node', 'C:/a/b/fold_card_check.mjs', '--x'],
+      ppid: 4321, parent: 'WorkBuddy.exe', isTTY: false, cwd: 'D:/x',
+    });
+    expect(d.bytes).toBe(0);
+    expect(d.env.PATH).toBeUndefined();
+    expect(d.env.WORKBUDDY_APP_VERSION.length).toBe(40); // 超长截断，不把审计写爆
+    expect(d.env.CODEBUDDY_HOST).toBe('workbuddy-desktop');
+    expect(d.ids.sid).toBe('abcdef12');
+    expect(d.ids.tool).toBe('call_8ee');
+    expect(d.argv0).toBe('fold_card_check.mjs');
+    expect(d.argv_rest).toBe('--x');
+    expect(d.parent).toBe('WorkBuddy.exe');
+    const pi = mod.parentImage as (p: number, run: any) => string;
+    expect(pi(4321, () => '"node.exe","4321","Console","1","10,000 K"\r\n')).toBe('node.exe');
+    expect(pi(4321, () => '')).toBe('');
+    expect(pi(0, () => '"node.exe","1","Console","1","1 K"\r\n')).toBe('');
+  });
+
+  it('真脚本·重复输出（2026-12-05 真因）：卡前后各一整段近似正文 → 记「重复」', () => {
+    const body = '提交与推送已完成，8 个文件 +500 −94，门禁全绿，远端 main 同步。'.repeat(3);
+    const r = runHook([recall, assistant(`${body}\n\n🔎 本轮召回：req_TEST`), fixedCard, assistant(body)]);
+    expect(r.status).toBe(0);
     expect(r.stdout).not.toContain('hookSpecificOutput');
     expect(r.audit).toContain('echo:issues');
-    expect(r.audit).toContain('卡片后仍有 assistant 正文');
+    expect(r.audit).toContain('重复');
+  });
+
+  it('真脚本·新形态合规：卡前零正文 + 卡后一段正文 → ok', () => {
+    const body = '卡在前、正文只写一次，这一轮不再重复输出。'.repeat(4);
+    const r = runHook([recall, fixedCard, assistant(`${body}\n\n🔎 本轮召回：req_TEST`)]);
+    expect(r.status).toBe(0);
+    expect(r.audit).toContain('"decision":"ok"');
+    expect(r.audit).not.toContain('重复');
+  });
+
+  it('真脚本·卡前只有进度短句 + 卡后正文 → 合规（不误判为重复）', () => {
+    const body = '正文写在卡后，一次说完。'.repeat(8);
+    const r = runHook([recall, assistant('我先查一下。'), fixedCard, assistant(`${body}\n\n🔎 本轮召回：req_TEST`)]);
+    expect(r.status).toBe(0);
+    expect(r.audit).toContain('"decision":"ok"');
   });
 
   it('真脚本·死循环回归：卡后补确认话 → 只审计不阻断，且不误报「缺凭证」', () => {
@@ -230,13 +319,14 @@ describe('fold_card_check 只读审计（2026-11-30 根治：零阻断零回灌�
     expect(r.status).toBe(0);
   });
 
-  it('真脚本·本轮内卡后正文：只审计不阻断（根治优先于当场纠正）', () => {
+  it('真脚本·本轮内卡后短句：2026-12-05 起不按位置判违规（正文本来就在卡后）', () => {
     const r = runHook([
       user('真实提问'),
       assistant('正文 🔎 本轮召回：req_TEST'), fixedCard, assistant('卡后又多说了'),
     ]);
     expect(r.status).toBe(0);
-    expect(r.audit).toContain('echo:issues');
+    // 短句、与卡前不重复 → 合规；真正该判的是「卡前后各一整段重复」与「卡后确认语」
+    expect(r.audit).toContain('"decision":"ok"');
     expect(r.stdout).not.toContain('hookSpecificOutput');
   });
 
@@ -278,6 +368,37 @@ describe('fold_card_check 只读审计（2026-11-30 根治：零阻断零回灌�
     expect(second.status).toBe(0);
     expect(first.stdout).not.toContain('hookSpecificOutput');
     expect(second.stdout).not.toContain('hookSpecificOutput');
+  });
+
+  it('classifyCardPlacement 纯函数：卡先出=合规，卡前后重复=违规，确认语=违规', async () => {
+    // @ts-expect-error 钩子脚本是 .mjs 产物、无类型声明，这里只取纯函数做单测
+    const mod = await import('../../../electron/host-hooks/fold_card_check.mjs') as any;
+    const cls = mod.classifyCardPlacement as (b: string, a: string) => { ok: boolean; tag: string; reason?: string };
+    expect(cls('', '').tag).toBe('card-tail-empty');
+    expect(cls('', '卡后正文一段').tag).toBe('card-first');
+    expect(cls('', '卡后正文一段').ok).toBe(true);
+    const long = '同一段正文被写了两遍所以要判重复'.repeat(6);
+    expect(cls(long, long).ok).toBe(false);
+    expect(cls(long, long).tag).toBe('duplicated');
+    expect(cls(long, long).reason).toContain('重复');
+    expect(cls('我先查一下', long).ok).toBe(true);          // 进度短句不算正文
+    expect(cls(long, '（卡片已输出）').ok).toBe(false);      // 卡后确认语仍判违规
+  });
+
+  it('入口闸门：被 import 时 IS_MAIN=false（否则测试 import 会拿空 stdin 写生产审计）', async () => {
+    // @ts-expect-error 钩子脚本是 .mjs 产物、无类型声明
+    const mod = await import('../../../electron/host-hooks/fold_card_check.mjs') as any;
+    expect(mod.IS_MAIN).toBe(false);
+  });
+
+  it('parseHookEvent 纯函数：空 stdin/非 JSON 给原因，BOM 与前缀杂字可容忍', async () => {
+    // @ts-expect-error 同上
+    const mod = await import('../../../electron/host-hooks/fold_card_check.mjs') as any;
+    const parse = mod.parseHookEvent as (raw: string) => { evt?: any; error?: string };
+    expect(parse('').error).toContain('empty-stdin');
+    expect(parse('garbage').error).toContain('unparsable');
+    expect(parse('\uFEFF{"transcript_path":"x"}').evt?.transcript_path).toBe('x');
+    expect(parse('noise before {"transcript_path":"y"}').evt?.transcript_path).toBe('y');
   });
 
   it('blockedRecently 纯函数：同转录 10 分钟内算已阻断，超时/换转录/空状态都不算', async () => {
