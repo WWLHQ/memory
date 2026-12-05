@@ -2,9 +2,12 @@
 // module singleton：内核账本为唯一真相源（禁止注入种子）；confirm/reject/disputed 真实改记忆置信并写审计。
 import type { MemAgent } from '../../core/memagent/types.ts';
 import type { StorageBackend } from '../../core/memagent/types.ts';
-import { getKernel, getKernelStorage } from '../kernel.ts';
+import { getKernel, getKernelStorage, getTenant } from '../kernel.ts';
 import type { FeedbackDraft, FeedbackRecord } from './types.ts';
 import { isInternalPrefRow } from '../../core/memagent/paramsSnapshot.ts';
+import { resolveRecallLink } from '../../core/memagent/feedbackLink.ts';
+
+const UI_CLIENT = 'feedback-page';
 
 function getStorage(): StorageBackend {
   return getKernelStorage();
@@ -21,26 +24,79 @@ export interface FeedbackOutcome {
   request_id: string;
   /** 操作后的记忆置信（回显用） */
   confidence?: number;
+  /** 反馈 → 召回归因（有则写 recall_feedback；关联不到不猜） */
+  recall_link?: { linked: boolean; recall_id: string | null };
 }
 
 /** 提交反馈：内核 17.4 规则执行（confirm +0.1 / reject −0.05 / disputed 挂 9.7 裁决） */
 export async function coreSubmitFeedback(d: FeedbackDraft): Promise<FeedbackOutcome> {
   const ma = await getAgent();
-  // 批次48 A13：评分与原因一并写进内核审计（旧实现丢弃评分，页面统计全靠默认 3 星）
-  const r = await ma._feedback(d.memory_id, d.action, { rating: d.rating, comment: d.comment });
+  // 批次48 A13：评分与原因一并写进内核审计（旧实现丢弃评分，页面统计全靠默认 3 星）。
+  // T2：把调用方身份带进 memory_op.detail.client，看板「反馈可归因」才不是永远 0。
+  const r = await ma._feedback(d.memory_id, d.action, { rating: d.rating, comment: d.comment, client: UI_CLIENT });
   if (!r.ok) return { ok: false, trust_delta: 0, request_id: r.request_id };
-  return { ok: true, trust_delta: r.trust_delta, request_id: r.request_id, confidence: r.mem?.confidence };
+
+  // M1-3：页面没有显式 recall_id，按「最近一次含该记忆的召回」自动归因；
+  // 关联不到就保持 linked:false，绝不把猜测写成 recall_feedback。
+  let recallLink: { linked: boolean; recall_id: string | null } = { linked: false, recall_id: null };
+  try {
+    recallLink = await resolveRecallLink(getStorage(), d.memory_id, undefined, r.mem?.project_id);
+    if (recallLink.linked && recallLink.recall_id) {
+      const ts = Date.now();
+      await getStorage().appendAudit({
+        request_id: r.request_id, action: 'recall_feedback', ts,
+        project_id: r.mem?.project_id, user_id: getTenant().user_id,
+        detail: { recall_id: recallLink.recall_id, mem_id: d.memory_id, verdict: d.action, ts },
+      });
+    }
+  } catch {
+    // 归因审计失败不回滚已成功的反馈；回执如实保持 linked:false。
+    recallLink = { linked: false, recall_id: null };
+  }
+
+  return {
+    ok: true, trust_delta: r.trust_delta, request_id: r.request_id,
+    confidence: r.mem?.confidence, recall_link: recallLink,
+  };
 }
 
 /** memory_id 下拉选项 = 真实账本既有记忆（空库即空，无种子兜底） */
-export interface MemoryOption { id: string; summary: string }
+export interface MemoryOption {
+  id: string;
+  summary: string;
+  project_id: string;
+  decay_class: string;
+  version: number;
+  confidence: number | null;
+  recent_recalls: number;
+}
 
 export async function coreListMemoryOptions(): Promise<MemoryOption[]> {
   await getAgent();
-  const mems = await getStorage().listMemories({});
+  const [mems, recalls] = await Promise.all([
+    getStorage().listMemories({}),
+    getStorage().queryAudit({ action: 'recall' }),
+  ]);
+  const recallCount = new Map<string, number>();
+  for (const a of recalls) {
+    const ids = a.detail.mems;
+    if (!Array.isArray(ids)) continue;
+    for (const id of ids) {
+      if (typeof id !== 'string') continue;
+      recallCount.set(id, (recallCount.get(id) ?? 0) + 1);
+    }
+  }
   return mems
     .filter((m) => !m.merged_into && !isInternalPrefRow(m))
-    .map((m) => ({ id: m.mem_id, summary: (m.content_orig ?? m.content).slice(0, 60) }));
+    .map((m) => ({
+      id: m.mem_id,
+      summary: (m.content_orig ?? m.content).slice(0, 100),
+      project_id: m.project_id,
+      decay_class: m.decay_class,
+      version: m.version,
+      confidence: typeof m.confidence === 'number' ? m.confidence : null,
+      recent_recalls: recallCount.get(m.mem_id) ?? 0,
+    }));
 }
 
 /**

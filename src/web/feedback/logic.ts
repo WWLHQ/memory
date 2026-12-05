@@ -23,6 +23,14 @@ export function validateDraft(d: FeedbackDraft): { error: string | null; warning
   return { error: null, warning: null };
 }
 
+export interface MemoryReputation {
+  memory_id: string;
+  /** 该记忆已评分记录的均值 */
+  avgRating: number;
+  /** 该记忆已评分记录条数 */
+  count: number;
+}
+
 /** 统计卡（7.1/7.2） */
 export interface FeedbackStats {
   confirm: number;
@@ -32,8 +40,9 @@ export interface FeedbackStats {
   ratingDist: number[]; // index 0 → 1星
   avgRating: number;
   trustTotal: number;
-  topLiked: FeedbackRecord[];
-  topDisliked: FeedbackRecord[];
+  /** 按记忆聚合，至少 3 次真实评分才入榜 */
+  topLiked: MemoryReputation[];
+  topDisliked: MemoryReputation[];
 }
 
 export function statShare(list: FeedbackRecord[]): FeedbackStats {
@@ -46,7 +55,26 @@ export function statShare(list: FeedbackRecord[]): FeedbackStats {
     ratingDist[f.rating - 1] += 1;
     sum += f.rating;
   }
-  const byRating = [...rated].sort((a, b) => b.rating - a.rating);
+  // 口碑榜按记忆聚合，不用单条记录代表一条记忆；不足 3 次评分不冒充实证。
+  const byMem = new Map<string, number[]>();
+  for (const f of rated) {
+    const arr = byMem.get(f.memory_id) ?? [];
+    arr.push(f.rating);
+    byMem.set(f.memory_id, arr);
+  }
+  const ranked = [...byMem.entries()]
+    .map(([memory_id, ratings]) => ({
+      memory_id,
+      avgRating: ratings.reduce((s, n) => s + n, 0) / ratings.length,
+      count: ratings.length,
+    }))
+    .filter((x) => x.count >= 3);
+  const topLiked = [...ranked]
+    .sort((a, b) => b.avgRating - a.avgRating || b.count - a.count)
+    .slice(0, 2);
+  const topDisliked = [...ranked]
+    .sort((a, b) => a.avgRating - b.avgRating || b.count - a.count)
+    .slice(0, 2);
   return {
     confirm: list.filter((f) => f.action === 'confirm').length,
     reject: list.filter((f) => f.action === 'reject').length,
@@ -55,17 +83,17 @@ export function statShare(list: FeedbackRecord[]): FeedbackStats {
     ratingDist,
     avgRating: rated.length > 0 ? Math.round((sum / rated.length) * 100) / 100 : 0,
     trustTotal: Math.round(list.reduce((s, f) => s + f.trust_delta, 0) * 100) / 100,
-    topLiked: byRating.slice(0, 2),
-    topDisliked: byRating.slice(-2).reverse(),
+    topLiked,
+    topDisliked,
   };
 }
 
 /** 提交后的反馈记录（request_id 继承链路，fb_ 前缀） */
-export function composeRecord(d: FeedbackDraft, requestId: string): FeedbackRecord {
+export function composeRecord(d: FeedbackDraft, requestId: string, delta = trustDelta(d.action)): FeedbackRecord {
   return {
     ...d,
     id: requestId || `fb_${Date.now().toString(36)}`,
-    trust_delta: trustDelta(d.action),
+    trust_delta: delta,
     created_at: new Date().toISOString(),
   };
 }

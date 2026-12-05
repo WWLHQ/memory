@@ -17,6 +17,7 @@ import { projectInScope, type McpAccount } from './mcpAuth.ts';
 import { McpToolError } from './mcpRecall.ts';
 import { toMemoryView, type MemoryView } from './mcpReadTools.ts';
 import { recordFeedbackEvent, type FeedbackEventInput, type FeedbackSource } from './reflectionFeedback.ts';
+import { resolveRecallLink } from './feedbackLink.ts';
 import type {
   DecayClass, FeedbackKind, MemAgent, MemOp, MemOpPatch, StorageBackend,
 } from './types.ts';
@@ -226,35 +227,6 @@ export async function runFeedbackTool(
     request_id: r.request_id,
     recall_link: recallLink,
   };
-}
-
-/**
- * M1-3：把一次反馈归因到具体召回。
- * - 显式 recallId：必须真实存在且其 `detail.mems` 含该 mem_id 才算 linked（否则如实 linked:false）；
- * - 未显式给：在同项目、`detail.mems` 含该 mem_id 的召回里取 ts 最新一条；
- * - 关联不到 → `{ linked:false, recall_id:null }`，调用方据此**不写** recall_feedback 审计（M1-4）。
- */
-async function resolveRecallLink(
-  storage: StorageBackend,
-  memId: string,
-  explicitRecallId: string | undefined,
-  projectId: string | undefined,
-): Promise<{ linked: boolean; recall_id: string | null }> {
-  const recalls = await storage.queryAudit({ action: 'recall' });
-  const hasMem = (a: (typeof recalls)[number]): boolean => {
-    const mems = a.detail.mems;
-    return Array.isArray(mems) && mems.includes(memId);
-  };
-  if (explicitRecallId) {
-    const hit = recalls.find((a) => a.request_id === explicitRecallId && hasMem(a));
-    return hit ? { linked: true, recall_id: explicitRecallId } : { linked: false, recall_id: null };
-  }
-  const pool = recalls.filter(
-    (a) => hasMem(a) && (!projectId || a.project_id === undefined || a.project_id === projectId),
-  );
-  if (pool.length === 0) return { linked: false, recall_id: null };
-  pool.sort((a, b) => b.ts - a.ts);
-  return { linked: true, recall_id: pool[0].request_id };
 }
 
 /** 单条生命周期变更：11 个 op 全量转发 coreMemoryOp，locked / 版本 / 审计语义原样保留 */

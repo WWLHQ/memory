@@ -18,8 +18,15 @@ const actionDot = (a: FeedbackAction) => (a === 'confirm' ? 'var(--ok)' : a === 
 function clock(iso: string): string {
   const d = new Date(iso);
   if (!Number.isFinite(d.getTime())) return '时间不可读';
-  return d.toLocaleTimeString('zh-CN', { hour12: false });
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
+
+const MODE_LABEL: Record<string, string> = {
+  auto: '自动分流', top_insight: '顶层洞察', fact_first: '事实优先',
+  event_replay: '事件复盘', pattern_reasoning: '模式推理', minimal: '极简轻量',
+};
+const modeText = (m: string) => MODE_LABEL[m] ?? (m === '（审计未记录）' ? '未记录' : '其他模式');
 
 /** token 用量列：真实 injected/saved 组合展示；账本没记 → 写原因，不造假数 */
 function tokenText(r: RecallEchoRow): string {
@@ -40,25 +47,33 @@ export function FeedbackPage() {
   const [records, setRecords] = useState<FeedbackRecord[]>([]);
   const [echoes, setEchoes] = useState<RecallEchoRow[]>([]);
   const [echoError, setEchoError] = useState('');
-  const [submitted, setSubmitted] = useState<{ action: FeedbackAction; delta: number } | null>(null);
+  const [recordsError, setRecordsError] = useState('');
+  const [formError, setFormError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+  const [submitted, setSubmitted] = useState<{ action: FeedbackAction; delta: number; linked: boolean } | null>(null);
   const { node: toast, show } = useToast();
   const mirror = useFeedbackMirror();
 
   const loadAll = () => {
+    setRecordsError('');
+    setEchoError('');
     coreLoadFeedbackRecords()
       .then(setRecords)
-      .catch(() => {});
+      .catch((e) => { setRecords([]); setRecordsError(e instanceof Error ? e.message : String(e)); });
     coreLoadRecallEchoes()
-      .then((rows) => { setEchoes(rows); setEchoError(''); })
-      .catch((e) => setEchoError(e instanceof Error ? e.message : String(e)));
+      .then(setEchoes)
+      .catch((e) => { setEchoes([]); setEchoError(e instanceof Error ? e.message : String(e)); });
+    setReloadKey((k) => k + 1);
   };
 
   useEffect(() => {
     let alive = true;
-    coreLoadFeedbackRecords().then((list) => { if (alive) setRecords(list); }).catch(() => {});
+    coreLoadFeedbackRecords()
+      .then((list) => { if (alive) { setRecords(list); setRecordsError(''); } })
+      .catch((e) => { if (alive) { setRecords([]); setRecordsError(e instanceof Error ? e.message : String(e)); } });
     coreLoadRecallEchoes()
       .then((rows) => { if (alive) { setEchoes(rows); setEchoError(''); } })
-      .catch((e) => { if (alive) setEchoError(e instanceof Error ? e.message : String(e)); });
+      .catch((e) => { if (alive) { setEchoes([]); setEchoError(e instanceof Error ? e.message : String(e)); } });
     return () => { alive = false; };
   }, []);
 
@@ -72,32 +87,53 @@ export function FeedbackPage() {
     const d = new Date(r.created_at);
     return Number.isFinite(d.getTime()) && d.toDateString() === new Date().toDateString();
   }).length;
+  const todayEchoes = echoes.filter((r) => {
+    const d = new Date(r.created_at);
+    return Number.isFinite(d.getTime()) && d.toDateString() === new Date().toDateString();
+  }).length;
   const rated = stats.ratingDist.reduce((s, n) => s + n, 0);
-  const maxDist = Math.max(1, ...stats.ratingDist);
+
+  const updateDraft = (next: FeedbackDraft) => {
+    setDraft(next);
+    if (formError) setFormError('');
+  };
 
   const handleSubmit = async () => {
     if (v.error) {
+      setFormError(v.error);
       show(v.error);
       return;
     }
-    const out = await coreSubmitFeedback(draft);
-    if (!out.ok) {
-      show('内核未找到该记忆，反馈未记录');
+    setFormError('');
+    let out: Awaited<ReturnType<typeof coreSubmitFeedback>>;
+    try {
+      out = await coreSubmitFeedback(draft);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setFormError(`提交失败：${msg}`);
       return;
     }
-    const rec = composeRecord(draft, out.request_id);
+    if (!out.ok) {
+      setFormError('内核未找到该记忆，反馈未记录');
+      return;
+    }
+    const rec = composeRecord(draft, out.request_id, out.trust_delta);
     setRecords([rec, ...records]);
-    setSubmitted({ action: draft.action, delta: out.trust_delta });
+    setSubmitted({ action: draft.action, delta: out.trust_delta, linked: out.recall_link?.linked === true });
+    setReloadKey((k) => k + 1);
     mirror.audit('feedback', rec, out.request_id);
     show(
       draft.action === 'disputed'
         ? '已转冲突裁决队列'
-        : `反馈已记录：信任变化 ${out.trust_delta >= 0 ? '+' : ''}${out.trust_delta}`,
+        : `已记录：信任 ${out.trust_delta >= 0 ? '+' : ''}${out.trust_delta}`,
     );
     setDraft({ memory_id: '', action: 'confirm', rating: 0, comment: '' });
   };
 
-  const resetDraft = () => setDraft({ memory_id: '', action: 'confirm', rating: 0, comment: '' });
+  const resetDraft = () => {
+    setDraft({ memory_id: '', action: 'confirm', rating: 0, comment: '' });
+    setFormError('');
+  };
   const deltaPreview = draft.action === 'confirm' ? '+0.1' : draft.action === 'reject' ? '−0.05' : '0';
 
   return (
@@ -107,14 +143,14 @@ export function FeedbackPage() {
           <div>
             <h1>记忆反馈</h1>
             <div className="page-sub">
-              <span className={`live${echoError ? ' bad' : ''}`} />
-              <span>反馈直接写入审计</span>
+              <span className={`live${echoError || recordsError ? ' bad' : ''}`} />
+              <span>账本只读回显</span>
               <span className="sep" />
-              <span>今日 <b>{todayCount} 条</b></span>
+              <span>今日 <b>{recordsError ? '—' : `${todayCount} 条`}</b></span>
               <span className="sep" />
-              <span>确认会提升信任，拒绝会降低</span>
+              <span>未评分不计均分</span>
               <span className="sep" />
-              <span>争议转人工裁决</span>
+              <span>争议转人工</span>
             </div>
           </div>
           <div className="ph-actions">
@@ -133,13 +169,13 @@ export function FeedbackPage() {
           {submitted && (
             <div className="notice ok" style={{ borderLeftColor: 'var(--ok)', background: 'var(--ok-soft)', marginBottom: 10 }}>
               <span className="ni" style={{ color: 'var(--ok)' }}>✓</span>
-              <span><b>反馈已提交。</b>信任变化 {submitted.delta >= 0 ? '+' : ''}{submitted.delta}；记录已写入审计。</span>
+              <span><b>已记录。</b>信任 {submitted.delta >= 0 ? '+' : ''}{submitted.delta} · {submitted.linked ? '已关联召回' : '未关联召回'}</span>
               <button type="button" className="btn xs" style={{ marginLeft: 'auto' }} onClick={() => setTab('records')}>查看记录</button>
             </div>
           )}
 
           <div className="split">
-            <FeedbackForm draft={draft} onChange={setDraft} onSubmit={() => void handleSubmit()} onReset={resetDraft} />
+            <FeedbackForm draft={draft} onChange={updateDraft} onSubmit={() => void handleSubmit()} onReset={resetDraft} error={formError} reloadKey={reloadKey} />
             {v.warning && <div className="notice warn" data-testid="fb-warning"><span className="ni">!</span><span>{v.warning}</span></div>}
 
             <aside className="rail">
@@ -153,7 +189,7 @@ export function FeedbackPage() {
                     <div className="ir"><span>审计</span><b>写入一条</b></div>
                     {draft.action === 'disputed' && <div className="ir"><span>人工裁决</span><b className="bad">新增待办</b></div>}
                   </div>
-                  <div className="note mt8">信任变化由内核计算；反馈只调整权重，不改写内容或版本。</div>
+                  <div className="note mt8">只调整权重，不改原文与版本。</div>
                 </div>
                 <div className="card-ft"><span>信任变化由内核计算</span></div>
               </section>
@@ -162,7 +198,7 @@ export function FeedbackPage() {
                 <div className="card-hd"><h2>最近反馈</h2><div className="right"><button type="button" className="btn xs ghost" onClick={() => setTab('records')}>全部</button></div></div>
                 <div className="card-bd">
                   {records.length === 0 ? (
-                    <div className="note">账本暂无反馈记录。</div>
+                    <div className="note">暂无反馈记录。</div>
                   ) : records.slice(0, 4).map((r) => (
                     <div className="recent-row" key={r.id}>
                       <span className="dot" style={{ background: actionDot(r.action) }} />
@@ -171,7 +207,7 @@ export function FeedbackPage() {
                     </div>
                   ))}
                 </div>
-                <div className="card-ft"><span>来自账本真实反馈行</span></div>
+                <div className="card-ft"><span>账本回显</span></div>
               </section>
 
               <section className="card">
@@ -182,7 +218,7 @@ export function FeedbackPage() {
                     <div className="rr"><i>3</i><div>部分可用，需要人工再核对</div></div>
                     <div className="rr"><i>4–5</i><div>内容可靠，可以直接复用</div></div>
                   </div>
-                  <div className="note mt8">未评分不计入均分与分布，不用默认 3 星代替。</div>
+                  <div className="note mt8">未评分不计入均分与分布。</div>
                 </div>
               </section>
             </aside>
@@ -191,6 +227,12 @@ export function FeedbackPage() {
 
         <div hidden={tab !== 'records'}>
           <StatCards stats={stats} />
+          {recordsError && (
+            <div className="notice bad mt8" data-testid="feedback-records-error">
+              <span className="ni">!</span><span>反馈记录读取失败：{recordsError}</span>
+              <button type="button" className="btn xs" style={{ marginLeft: 'auto' }} onClick={loadAll}>重试</button>
+            </div>
+          )}
           <div className="split">
             <section className="card" data-testid="feedback-history-card">
               <div className="card-hd">
@@ -206,11 +248,12 @@ export function FeedbackPage() {
               </div>
               {records.length === 0 ? (
                 <div className="empty" data-testid="feedback-history-empty">
-                  <div className="ec">0</div><b>还没有反馈记录</b><span>提交第一条反馈后，这里会出现真实审计行。</span>
+                  <div className="ec">0</div><b>还没有反馈记录</b><span>提交后这里显示审计行。</span>
+                  <button type="button" className="btn sm" onClick={() => setTab('submit')}>去提交</button>
                 </div>
               ) : shownRecords.length === 0 ? (
                 <div className="empty" data-testid="feedback-history-filter-empty">
-                  <div className="ec">0</div><b>当前筛选没有记录</b><span>切回「全部」查看真实反馈。</span>
+                  <div className="ec">0</div><b>当前筛选没有记录</b><span>切回「全部」。</span>
                 </div>
               ) : (
                 <div className="table-wrap">
@@ -233,7 +276,7 @@ export function FeedbackPage() {
                   </table>
                 </div>
               )}
-              <div className="card-ft"><span>回显反馈：原因与评分均从审计读回，不补默认值</span><span className="right">显示 {Math.min(shownRecords.length, 10)} / {records.length} 条</span></div>
+              <div className="card-ft"><span>原因与评分从审计读回</span><span className="right">显示 {Math.min(shownRecords.length, 10)} / {records.length} 条</span></div>
             </section>
 
             <aside className="rail">
@@ -246,7 +289,7 @@ export function FeedbackPage() {
                       return (
                         <div className="dr" key={n}>
                           <span data-testid={`dist-${n}`}>{n}★<span className="sr-only">×{count}</span></span>
-                          <div className="meter"><i style={{ width: `${Math.round((count / maxDist) * 100)}%`, background: n <= 2 ? 'var(--err)' : n === 3 ? 'var(--warn)' : undefined }} /></div>
+                          <div className="meter"><i style={{ width: `${rated ? Math.round((count / rated) * 100) : 0}%`, background: n <= 2 ? 'var(--err)' : n === 3 ? 'var(--warn)' : undefined }} /></div>
                           <span className="n">{count}</span>
                         </div>
                       );
@@ -259,21 +302,21 @@ export function FeedbackPage() {
               <section className="card">
                 <div className="card-hd"><h2>口碑最高</h2></div>
                 <div className="card-bd">
-                  {stats.topLiked.length === 0 ? <div className="note">暂无已评分反馈。</div> : stats.topLiked.map((r) => (
-                    <div className="recent-row" key={r.id}><span className="dot" style={{ background: 'var(--ok)' }} /><b>{r.memory_id}</b><span>{r.rating}★</span></div>
+                  {stats.topLiked.length === 0 ? <div className="note">暂无满 3 次评分的记忆。</div> : stats.topLiked.map((r) => (
+                    <div className="recent-row" key={r.memory_id}><span className="dot" style={{ background: 'var(--ok)' }} /><b>{r.memory_id}</b><span>{r.avgRating.toFixed(1)}★ · {r.count} 次</span></div>
                   ))}
                 </div>
-                <div className="card-ft"><span>按真实评分排序</span></div>
+                <div className="card-ft"><span>至少 3 次评分入榜</span></div>
               </section>
 
               <section className="card">
                 <div className="card-hd"><h2>口碑最低</h2></div>
                 <div className="card-bd">
-                  {stats.topDisliked.length === 0 ? <div className="note">暂无已评分反馈。</div> : stats.topDisliked.map((r) => (
-                    <div className="recent-row" key={r.id}><span className="dot" style={{ background: 'var(--err)' }} /><b>{r.memory_id}</b><span>{r.rating}★</span></div>
+                  {stats.topDisliked.length === 0 ? <div className="note">暂无满 3 次评分的记忆。</div> : stats.topDisliked.map((r) => (
+                    <div className="recent-row" key={r.memory_id}><span className="dot" style={{ background: 'var(--err)' }} /><b>{r.memory_id}</b><span>{r.avgRating.toFixed(1)}★ · {r.count} 次</span></div>
                   ))}
                 </div>
-                <div className="card-ft"><span>仅作提示，不自动删除</span></div>
+                <div className="card-ft"><span>仅提示，不自动删除</span></div>
               </section>
             </aside>
           </div>
@@ -286,32 +329,33 @@ export function FeedbackPage() {
             </div>
           ) : echoes.length === 0 ? (
             <div className="card" data-testid="recall-echo-empty">
-              <div className="empty"><div className="ec">0</div><b>暂无召回审计</b><span>Agent 通过接口调用记忆后，这里才会出现真实记录。</span></div>
+              <div className="empty"><div className="ec">0</div><b>暂无召回审计</b><span>Agent 调用记忆后这里才有记录。</span></div>
             </div>
           ) : (
             <section className="card" data-testid="recall-echo-table">
               <div className="card-hd">
-                <h2>召回回显</h2><span className="badge">{echoes.length} 条</span><span className="mini">Agent 真实调用记录</span>
+                <h2>召回回显</h2><span className="badge">{echoes.length} 条</span><span className="mini">今日 {echoError ? '—' : `${todayEchoes} 次`}</span>
                 <div className="right"><button type="button" className="btn xs" onClick={loadAll}>刷新</button></div>
               </div>
               <div className="table-wrap">
                 <table className="table">
-                  <thead><tr><th style={{ width: 96 }}>时间</th><th>查询</th><th style={{ width: 56 }}>命中</th><th style={{ width: 70 }}>模式</th><th style={{ width: 110 }}>用量</th><th style={{ width: 120 }}>客户端</th></tr></thead>
+                  <thead><tr><th style={{ width: 92 }}>时间</th><th>查询</th><th style={{ width: 56 }}>命中</th><th style={{ width: 72 }}>模式</th><th style={{ width: 104 }}>用量</th><th style={{ width: 116 }}>客户端</th><th style={{ width: 58 }}>链路</th></tr></thead>
                   <tbody>
                     {echoes.map((r, i) => (
                       <tr key={r.request_id} data-testid={`recall-echo-row-${i}`}>
                         <td className="num">{clock(r.created_at)}</td>
                         <td className="trunc" title={r.query}><b>{clipText(r.query)}</b></td>
                         <td className="num">{r.hits !== null ? r.hits : '未取数'}</td>
-                        <td>{r.mode || '未记录'}</td>
+                        <td>{modeText(r.mode)}</td>
                         <td className="num">{tokenText(r)}</td>
                         <td className="trunc" title={r.client ?? '未记录'}>{r.client ?? '未记录'}</td>
+                        <td><a className="btn xs ghost" href={`audit.html?chain=${encodeURIComponent(r.request_id)}`} target="_blank" rel="noreferrer">查看</a></td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-              <div className="card-ft"><span>来自账本的召回审计，不含反馈或写操作</span><span className="right">缺失客户端显示「未记录」</span></div>
+              <div className="card-ft"><span>召回审计，不含反馈或写操作</span><span className="right">缺失字段写「未记录」</span></div>
             </section>
           )}
         </div>

@@ -30,7 +30,7 @@ export function StatCards({ stats }: { stats: FeedbackStats }) {
       </article>
       <article className="kpi">
         <div className="k">平均评分</div>
-        <div className="v" data-testid="stat-avg"><span className="sr-only">均分 </span>{avgText}<em> / 5</em></div>
+        <div className="v" data-testid="stat-avg"><span className="sr-only">均分 </span>{avgText}{rated > 0 ? <em> / 5</em> : null}</div>
         <div className="d">仅统计已评分 {rated} 条</div>
       </article>
     </div>

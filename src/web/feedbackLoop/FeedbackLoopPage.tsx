@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getKernel, getKernelStorage } from '../kernel.ts';
 import { useHostTheme } from '../shared/hostTheme.ts';
 import { uiLog } from '../shared/actionLog.ts';
+import { requestShellView } from '../shared/shellNavigate.ts';
 import { collectFeedbackLoopSnapshot, type FeedbackLoopSnapshot, type MetricValue } from './metrics.ts';
 import '../shared/p7FeedbackBoard.css';
 
@@ -20,17 +21,27 @@ const QUALITY_LABEL: Record<MetricValue['quality'], string> = {
 
 const STATUS_LABEL: Record<Tone, string> = { ok: '达标', warn: '需关注', bad: '需关注', muted: '不可核算' };
 
-function fmt(value: number | null, unit: MetricValue['unit']): string {
-  if (value === null) return '不可核算';
-  return unit === 'percent' ? `${value.toFixed(1).replace(/\.0$/, '')}%` : value.toLocaleString('zh-CN');
+function unitOf(key: string, unit: MetricValue['unit']): string {
+  if (unit === 'percent') return '%';
+  return key === 'feedback_driven_purification' ? '次' : '条';
 }
 
-function fmtUnit(value: number | null, unit: MetricValue['unit']): { n: string; u: string } {
+function fmt(key: string, value: number | null, unit: MetricValue['unit']): string {
+  if (value === null) return '不可核算';
+  const text = unit === 'percent' ? value.toFixed(1).replace(/\.0$/, '') : value.toLocaleString('zh-CN');
+  return `${text}${unitOf(key, unit)}`;
+}
+
+function fmtUnit(key: string, value: number | null, unit: MetricValue['unit']): { n: string; u: string } {
   if (value === null) return { n: '不可核算', u: '' };
   return unit === 'percent'
     ? { n: value.toFixed(1).replace(/\.0$/, ''), u: '%' }
-    : { n: value.toLocaleString('zh-CN'), u: '' };
+    : { n: value.toLocaleString('zh-CN'), u: unitOf(key, unit) };
 }
+
+const DECAY_LABEL: Record<string, string> = {
+  hot: '热', warm: '温', cold: '冷', archived: '归档', dormant: '休眠',
+};
 
 function toneOf(key: string, m: MetricValue): Tone {
   if (m.quality === 'unavailable' || m.value === null) return 'muted';
@@ -52,6 +63,13 @@ function toneOf(key: string, m: MetricValue): Tone {
 
 const MODE_LABEL: Record<string, string> = { suggest: '只出建议', auto: '自动采纳', off: '已关闭' };
 
+function stamp(ms: number): string {
+  const d = new Date(ms);
+  if (!Number.isFinite(d.getTime())) return '未取数';
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 export function FeedbackLoopPage() {
   useHostTheme();
   const [snap, setSnap] = useState<FeedbackLoopSnapshot | null>(null);
@@ -65,15 +83,15 @@ export function FeedbackLoopPage() {
 
   const load = useCallback(async () => {
     setBusy(true);
+    setError(null);
     try {
       const storage = getKernelStorage();
       const ma = getKernel();
       const next = await collectFeedbackLoopSnapshot(
         storage,
-        () => ma.gcFull({ project_id: 'P1', dry_run: true }) as Promise<{ report?: Record<string, number> }>,
+        () => ma.gcFull({ project_id: 'P1', dry_run: true }),
       );
       setSnap(next);
-      setError(null);
       uiLog('ui', 'feedback-loop:loaded', { metrics: next.metrics.length });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -106,8 +124,8 @@ export function FeedbackLoopPage() {
   const board = snap?.lifecycleBoard;
   const columns = board?.columns ?? [];
   const boardVal = (key: string) => columns.find((c) => c.key === key)?.metric.value ?? null;
-  const generated = snap ? new Date(snap.generatedAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }) : '未取数';
-  const summaryText = busy ? '读取中' : error ? '读取失败' : `${counts.ok} 达标 · ${counts.attention} 需关注${counts.muted ? ` · ${counts.muted} 不可核算` : ''}`;
+  const generated = snap && !error ? stamp(snap.generatedAt) : '—';
+  const summaryText = busy ? '读取中' : error ? '读取失败' : snap?.empty ? '暂无反馈' : `${counts.ok} 达标 · ${counts.attention} 需关注${counts.muted ? ` · ${counts.muted} 不可核算` : ''}`;
 
   const miss = (key: string) => metricByKey(key)?.metric.value ?? null;
   const flow = [
@@ -127,7 +145,7 @@ export function FeedbackLoopPage() {
   const qualityTag = (q: MetricValue['quality']) => <span className={`qtag ${q}`}>{QUALITY_LABEL[q]}</span>;
 
   function kpi(m: (typeof decorated)[number]) {
-    const v = fmtUnit(m.metric.value, m.metric.unit);
+    const v = fmtUnit(m.key, m.metric.value, m.metric.unit);
     return (
       <article className="kpi" data-status={m.tone} data-testid={`fb-kpi-${m.key}`} key={m.key}>
         <div className="kpi-top"><span className="kpi-label">{m.label}</span>{toneTag(m.tone)}</div>
@@ -138,7 +156,18 @@ export function FeedbackLoopPage() {
     );
   }
 
+  function emptyState() {
+    return (
+      <div className="empty-block" data-testid="fb-empty">
+        <div className="ec">◌</div><b>账本里还没有反馈</b>
+        <span>有召回反馈后，这里显示覆盖率与生命周期。</span>
+        <button className="btn sm" type="button" onClick={() => requestShellView('feedback')}>去反馈页</button>
+      </div>
+    );
+  }
+
   function overview() {
+    if (snap?.empty) return emptyState();
     const keys = ['coverage', 'strong_labels', 'evidence_thin', 'reject_rate'];
     return (
       <>
@@ -152,7 +181,7 @@ export function FeedbackLoopPage() {
         </section>
         <div className="section overview-grid">
           <section className="card flow-card" data-testid="fb-flow">
-            <div className="card-hd"><b>闭环四段</b><span className="mini">窗口内独立计数</span><span className="right mini">不计算转化率</span></div>
+            <div className="card-hd"><b>闭环四段</b><span className="mini">窗口内独立计数</span></div>
             <div className="flow">
               {flow.map((x) => (
                 <div className="flow-step" data-testid={`fb-flow-${x.key}`} key={x.key}>
@@ -171,7 +200,7 @@ export function FeedbackLoopPage() {
                 <button className="att-row" type="button" key={m.key} onClick={() => openMetric(m.key)}>
                   <span className={`att-dot ${m.tone === 'muted' ? 'muted' : m.tone === 'bad' ? 'bad' : ''}`} />
                   <span className="att-main"><span className="att-name">{m.label}</span><span className="att-note">{m.target}</span></span>
-                  <span className={`att-val ${m.tone === 'bad' ? 'bad' : ''}`}>{fmt(m.metric.value, m.metric.unit)}</span>
+                  <span className={`att-val ${m.tone === 'bad' ? 'bad' : ''}`}>{fmt(m.key, m.metric.value, m.metric.unit)}</span>
                   <span className="att-arrow">›</span>
                 </button>
               ))}
@@ -187,13 +216,14 @@ export function FeedbackLoopPage() {
     const total = snap.lifecycle.reduce((s, x) => s + x.count, 0);
     const max = Math.max(1, ...snap.lifecycle.map((x) => x.count));
     const sigTotal = board.signature.signed + board.signature.unsigned;
-    const sigPct = sigTotal ? Math.round((board.signature.signed / sigTotal) * 100) : 0;
+    const sigKnown = sigTotal > 0;
+    const sigPct = sigKnown ? Math.round((board.signature.signed / sigTotal) * 100) : 0;
     const stepCls: Record<string, string> = { candidate: 'candidate', approved: 'approved', applied: 'applied', rolled_back: 'rolled' };
     const stepSub: Record<string, string> = { candidate: '待审批', approved: '带审批痕迹', applied: '已写入', rolled_back: '失败回退' };
     const steps = ['candidate', 'approved', 'applied', 'rolled_back'];
     return (
       <section className="section" data-testid="fb-lifecycle">
-        <div className="sec-head"><h2>生命周期</h2><span className="sub">候选 → 批准 → 生效 → 回滚</span><span className="right mini">窗口内 · 待审批不落盘</span></div>
+        <div className="sec-head"><h2>生命周期</h2><span className="sub">候选 → 批准 → 生效 → 回滚</span><span className="right mini">窗口内</span></div>
         <div className="life-board">
           {steps.map((k, i) => {
             const v = boardVal(k);
@@ -212,22 +242,22 @@ export function FeedbackLoopPage() {
             <div className="dist">
               {snap.lifecycle.map((d) => (
                 <div className="dist-row" key={d.cls}>
-                  <span className="dist-label">{d.cls}</span>
+                  <span className="dist-label">{DECAY_LABEL[d.cls] ?? d.cls}</span>
                   <span className="dist-track"><i className={`dist-bar ${d.cls}`} style={{ width: `${Math.round((d.count / max) * 100)}%` }} /></span>
                   <span className="dist-count">{d.count.toLocaleString('zh-CN')}</span>
                 </div>
               ))}
-              <div className="dist-total">合计 {total.toLocaleString('zh-CN')} 条；迁移由衰减周期与反馈降档共同驱动。</div>
+              <div className="dist-total">合计 {total.toLocaleString('zh-CN')} 条 · 含衰减与反馈降档</div>
             </div>
           </section>
           <section className="card">
-            <div className="card-hd"><b>保护与审批</b>{board.signature.unsigned ? <span className="badge warn">未签名 {board.signature.unsigned}</span> : <span className="badge ok">已覆盖</span>}</div>
+            <div className="card-hd"><b>保护与审批</b>{!sigKnown ? <span className="badge plain">暂无审批</span> : board.signature.unsigned ? <span className="badge warn">未签名 {board.signature.unsigned}</span> : <span className="badge ok">已覆盖</span>}</div>
             <div className="guard">
               <div className="guard-row"><span className="k">保护阻断</span><span className="v warn">{board.blocked}</span></div>
               <div className="guard-row"><span className="k">版本冲突</span><span className="v bad">{board.conflict}</span></div>
-              <div className="guard-row"><span className="k">审批签名</span><span className="v">{board.signature.signed} / {sigTotal}</span></div>
-              <div className="sig"><div className="sig-top"><span>签名覆盖</span><b>{sigPct}%</b></div><div className="sig-track"><i style={{ width: `${sigPct}%` }} /></div>
-                <div className="sig-note">{board.signature.unsigned ? '执行器尚未开启强制签名。' : '全部带审批签名。'}</div></div>
+              <div className="guard-row"><span className="k">审批签名</span><span className="v">{sigKnown ? `${board.signature.signed} / ${sigTotal}` : '不可核算'}</span></div>
+              <div className="sig"><div className="sig-top"><span>签名覆盖</span><b>{sigKnown ? `${sigPct}%` : '—'}</b></div><div className="sig-track"><i style={{ width: `${sigPct}%` }} /></div>
+                <div className="sig-note">{!sigKnown ? '暂无审批记录' : board.signature.unsigned ? '未开启强制签名' : '全部带审批签名'}</div></div>
             </div>
           </section>
         </div>
@@ -245,9 +275,9 @@ export function FeedbackLoopPage() {
           <div className="policy-panel" data-testid="fb-policy">
             <div className="pp-hd">策略明细<button className="text-btn muted" type="button" onClick={() => setPolicyOpen(false)}>收起</button></div>
             <div className="pp-grid">
-              <div className="pp-row"><span className="k">来源</span><span className="v">{snap.policy.source === 'growth:v1' ? '已保存策略 · 本机账本' : '默认值 · 尚未保存'}</span></div>
+              <div className="pp-row"><span className="k">来源</span><span className="v">{snap.policy.source === 'growth:v1' ? '已保存' : '默认值'}</span></div>
               <div className="pp-row"><span className="k">反馈降档</span><span className="v">{snap.policy.enabled ? '已启用' : '未启用'} · 窗口 {snap.policy.windowDays} 天 · 阈值 {snap.policy.rejectDowngradeThreshold} 次拒绝</span></div>
-              <div className="pp-row"><span className="k">进化</span><span className="v">{MODE_LABEL[snap.policy.evolutionMode] ?? snap.policy.evolutionMode}，不自动改配置</span></div>
+              <div className="pp-row"><span className="k">进化</span><span className="v">{MODE_LABEL[snap.policy.evolutionMode] ?? '只出建议'} · 不改配置</span></div>
               <div className="pp-row"><span className="k">召回权重</span><span className="v">新鲜度 {Number(snap.policy.weights.w_f ?? 0).toFixed(2)} · 重要性 {Number(snap.policy.weights.w_i ?? 0).toFixed(2)} · 置信度 {Number(snap.policy.weights.w_c ?? 0).toFixed(2)} · 访问热度 {Number(snap.policy.weights.w_a ?? 0).toFixed(2)}</span></div>
               <div className="pp-row"><span className="k">净化</span><span className="v">{snap.purification.error ? `不可用：${snap.purification.error}` : `扫描 ${snap.purification.scanned ?? '未记录'} · 迁移 ${snap.purification.migrated ?? '未记录'} · 摘要 ${snap.purification.summariesCreated ?? '未记录'} · 合并 ${snap.purification.mergedOriginals ?? '未记录'} · 压缩 ${snap.purification.compressed ?? '未记录'}`}</span></div>
             </div>
@@ -282,7 +312,7 @@ export function FeedbackLoopPage() {
               <div className={`mt-item ${open ? 'open' : ''}`} data-testid={`fb-metric-${m.key}`} key={m.key}>
                 <button className="mt-row" type="button" aria-expanded={open} onClick={() => setOpenKeys((prev) => ({ ...prev, [m.key]: !prev[m.key] }))}>
                   <span className="mt-name">{m.label}<span className="m-target">目标 {m.target}</span></span>
-                  <span className="mt-value">{fmt(m.metric.value, m.metric.unit)}</span>
+                  <span className="mt-value">{fmt(m.key, m.metric.value, m.metric.unit)}</span>
                   <span className="mt-target">{m.target}</span>
                   <span><span className={`mt-status ${m.tone}`}><span className="dot" />{STATUS_LABEL[m.tone]}</span></span>
                   <span className="mt-quality">{qualityTag(m.metric.quality)}</span>
@@ -297,7 +327,7 @@ export function FeedbackLoopPage() {
           })}
         </div>
         <p className="fl-foot" style={{ marginTop: 10, color: 'var(--dim)', fontSize: 10 }}>
-          说明：覆盖率 = 窗口内被反馈归因的召回 / 总召回；强标签只数显式召回反馈，隐式信号不计入强标签；净化数字来自只读演算，零写入。
+          覆盖率 = 归因召回 / 总召回；强标签只数显式反馈；净化只读。
         </p>
       </section>
     );
@@ -323,11 +353,12 @@ export function FeedbackLoopPage() {
             {rulesOpen && (
               <div className="pop" role="dialog" aria-label="统计口径" data-testid="fb-rules">
                 <div className="pop-hd">统计口径 <button className="iconbtn close" type="button" aria-label="关闭" onClick={() => setRulesOpen(false)}>×</button></div>
-                <div className="pop-row"><span className="k">窗口</span><span className="v">近 {snap?.windowDays ?? 7} 天；数字取自本机账本，只读。</span></div>
-                <div className="pop-row"><span className="k">覆盖率</span><span className="v">有反馈归因的召回 / 全部召回。</span></div>
-                <div className="pop-row"><span className="k">强标签</span><span className="v">只数显式反馈；隐式只进弱标签。</span></div>
-                <div className="pop-row"><span className="k">不可核算</span><span className="v">分母为 0 或账本缺失；不补 0。</span></div>
-                <div className="pop-note">净化数字来自只读演算，不写记忆、不写审计。</div>
+                <div className="pop-row"><span className="k">窗口</span><span className="v">近 {snap?.windowDays ?? 7} 天 · 本机账本只读</span></div>
+                <div className="pop-row"><span className="k">覆盖率</span><span className="v">归因召回 / 全部召回</span></div>
+                <div className="pop-row"><span className="k">强标签</span><span className="v">只数显式反馈；隐式只进弱标签</span></div>
+                <div className="pop-row"><span className="k">不可核算</span><span className="v">分母为 0 或缺账本；不补 0</span></div>
+                <div className="pop-row"><span className="k">批准列</span><span className="v">带审批痕迹的执行尝试，含后续被阻断</span></div>
+                <div className="pop-note">净化只读，不落库。</div>
               </div>
             )}
           </div>
@@ -342,11 +373,11 @@ export function FeedbackLoopPage() {
           ))}
         </div>
 
-        {error && <div className="empty-block" data-testid="fb-error"><div className="ec">!</div><b>反馈读数不可用</b><span>本机账本没有返回读数；未显示任何估算值。</span><span className="code">{error}</span><button className="btn primary sm" type="button" onClick={() => void load()}>重试</button></div>}
-        {!error && !snap && <div className="skel-card" data-testid="fb-loading"><div className="skel"><i /><i /><i /><i /><i /><i /></div><div className="skel-kpis"><i /><i /><i /><i /></div></div>}
-        {!error && snap && tab === 'overview' && overview()}
-        {!error && snap && tab === 'lifecycle' && lifecycle()}
-        {!error && snap && tab === 'metrics' && metrics()}
+        {error && <div className="empty-block" data-testid="fb-error"><div className="ec">!</div><b>反馈读数不可用</b><span>账本未返回读数；未显示估算值。</span><span className="code">{error}</span><button className="btn primary sm" type="button" data-testid="fb-retry" onClick={() => void load()}>重试</button></div>}
+        {!error && busy && <div className="skel-card" data-testid="fb-loading"><div className="skel"><i /><i /><i /><i /><i /><i /></div><div className="skel-kpis"><i /><i /><i /><i /></div></div>}
+        {!error && !busy && snap && tab === 'overview' && overview()}
+        {!error && !busy && snap && tab === 'lifecycle' && lifecycle()}
+        {!error && !busy && snap && tab === 'metrics' && metrics()}
       </div>
     </div>
   );

@@ -10,7 +10,13 @@ interface Props {
   onChange: (next: FeedbackDraft) => void;
   onSubmit: () => void;
   onReset?: () => void;
+  error?: string;
+  /** 父级刷新后递增：重新拉取真实记忆候选 */
+  reloadKey?: number;
 }
+
+const DECAY_LABEL: Record<string, string> = { hot: '热', warm: '温', cold: '冷', archived: '归档' };
+const MAX_OPTIONS = 200;
 
 const ACTIONS: Array<{ id: FeedbackAction; label: string; note: string; delta: string; tone: string }> = [
   { id: 'confirm', label: '确认', note: '内容正确，可以继续使用', delta: '信任 +0.1', tone: '' },
@@ -18,19 +24,33 @@ const ACTIONS: Array<{ id: FeedbackAction; label: string; note: string; delta: s
   { id: 'disputed', label: '有争议', note: '与另一条说法冲突', delta: '转人工裁决', tone: 'dispute' },
 ];
 
-export function FeedbackForm({ draft, onChange, onSubmit, onReset }: Props) {
+export function FeedbackForm({ draft, onChange, onSubmit, onReset, error, reloadKey = 0 }: Props) {
   const [options, setOptions] = useState<MemoryOption[]>([]);
+  const [query, setQuery] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [localReload, setLocalReload] = useState(0);
 
   useEffect(() => {
     let alive = true;
+    setLoadError('');
     void coreListMemoryOptions()
       .then((opts) => { if (alive) setOptions(opts); })
-      .catch(() => { if (alive) setOptions([]); });
+      .catch((e) => {
+        if (!alive) return;
+        setOptions([]);
+        setLoadError(e instanceof Error ? e.message : String(e));
+      });
     return () => { alive = false; };
-  }, []);
+  }, [reloadKey, localReload]);
 
   const selected = options.find((o) => o.id === draft.memory_id);
   const tenant = getTenant();
+  const q = query.trim().toLowerCase();
+  const matched = q
+    ? options.filter((o) => o.id.toLowerCase().includes(q) || o.summary.toLowerCase().includes(q))
+    : options;
+  const limited = matched.slice(0, MAX_OPTIONS);
+  const visible = selected && !limited.some((o) => o.id === selected.id) ? [selected, ...limited] : limited;
   return (
     <section className="card" data-testid="feedback-form">
       <div className="card-hd">
@@ -41,7 +61,19 @@ export function FeedbackForm({ draft, onChange, onSubmit, onReset }: Props) {
         </div>
       </div>
       <div className="card-bd">
-        <label className="field" htmlFor="f-memory">
+        <label className="field" htmlFor="f-memory-search">
+          <span>搜索记忆</span>
+          <input
+            className="input"
+            id="f-memory-search"
+            data-testid="f-memory-search"
+            value={query}
+            placeholder="按 ID 或内容筛选"
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+
+        <label className="field mt8" htmlFor="f-memory">
           <span>选择记忆</span>
           <select
             className="select"
@@ -51,9 +83,20 @@ export function FeedbackForm({ draft, onChange, onSubmit, onReset }: Props) {
             onChange={(e) => onChange({ ...draft, memory_id: e.target.value })}
           >
             <option value="">— 请选择 —</option>
-            {options.map((o) => <option key={o.id} value={o.id}>{o.id} · {o.summary}</option>)}
+            {visible.map((o) => <option key={o.id} value={o.id}>{o.id} · {o.summary}</option>)}
           </select>
+          <span className="hint">
+            {loadError ? '候选读取失败' : options.length === 0 ? '账本暂无记忆' : `共 ${options.length} 条 · 显示 ${visible.length} 条`}
+            {!loadError && matched.length > MAX_OPTIONS ? `（仅前 ${MAX_OPTIONS} 条，请用搜索缩小）` : ''}
+          </span>
         </label>
+
+        {loadError && (
+          <div className="notice bad mt8" data-testid="feedback-memory-error">
+            <span className="ni">!</span><span>记忆候选读取失败：{loadError}</span>
+            <button type="button" className="btn xs" style={{ marginLeft: 'auto' }} onClick={() => setLocalReload((n) => n + 1)}>重试</button>
+          </div>
+        )}
 
         <div className="memory-summary" data-testid="memory-summary">
           {selected ? (
@@ -61,14 +104,19 @@ export function FeedbackForm({ draft, onChange, onSubmit, onReset }: Props) {
               <b>{selected.summary}</b>
               <div className="meta">
                 <span className="badge mono">{selected.id}</span>
-                <span className="sep" />
-                <span>摘要与来源以账本为准</span>
+                <span className="badge plain">{selected.project_id}</span>
+                <span className="badge plain">{DECAY_LABEL[selected.decay_class] ?? selected.decay_class}</span>
+                <span>版本 {selected.version}</span>
+                <span>信任 {selected.confidence === null ? '未记录' : selected.confidence.toFixed(2)}</span>
+                <span>近召回 {selected.recent_recalls} 次</span>
               </div>
             </>
           ) : (
-            <span className="note">选择一条记忆后，这里显示账本中的真实摘要与来源。</span>
+            <span className="note">选择后显示摘要、项目、档位与版本。</span>
           )}
         </div>
+
+        {error && <div className="notice bad mt8" data-testid="feedback-submit-error"><span className="ni">!</span><span>{error}</span></div>}
 
         <div className="field mt10">
           <span>判断</span>
@@ -92,7 +140,7 @@ export function FeedbackForm({ draft, onChange, onSubmit, onReset }: Props) {
         {draft.action === 'disputed' && (
           <div className="notice warn mt8" data-testid="disputed-hint">
             <span className="ni">!</span>
-            <span>提交后会挂起一条冲突记录，进入冲突裁决；在裁决前不会改变信任分。</span>
+            <span>提交后转冲突裁决；裁决前不改信任分。</span>
           </div>
         )}
 
@@ -128,7 +176,7 @@ export function FeedbackForm({ draft, onChange, onSubmit, onReset }: Props) {
             placeholder="写清楚为什么确认、拒绝或有争议；会写入审计。"
             onChange={(e) => onChange({ ...draft, comment: e.target.value })}
           />
-          <span className="hint">不允许空评论；拒绝时尤其需要原因，便于后续归因。</span>
+          <span className="hint">拒绝时建议写明原因，便于归因。</span>
         </label>
 
         <span className="sr-only" data-testid="ctx-user">{tenant.user_id}</span>
@@ -146,7 +194,7 @@ export function FeedbackForm({ draft, onChange, onSubmit, onReset }: Props) {
           >
             重置
           </button>
-          <span className="mini" style={{ marginLeft: 'auto' }}><span data-testid="injected-ctx">身份来自登录态 · 禁手填</span> · 提交后立即落审计，不改原文</span>
+          <span className="mini" style={{ marginLeft: 'auto' }}><span data-testid="injected-ctx">身份来自登录态 · 禁手填</span> · 落审计，不改原文</span>
         </div>
       </div>
     </section>

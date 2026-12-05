@@ -58,21 +58,32 @@ export function buildLifecycleProposals(
   memories: Memory[], audits: AuditRecord[], now: number,
 ): LifecycleProposal[] {
   const events = projectFeedbackEvents(audits).filter((e) => e.signal === 'explicit' && e.verdict === 'reject');
+  // 反馈页的 ma._feedback 只写 memory_op；此前只读 reflection_feedback，导致页面 reject 永远进不了候选。
+  // 没有 recall_id 的条目用 request_id 作为事件去重键，不伪造召回号。
+  const memoryRejects = audits.filter((a) => a.action === 'memory_op'
+    && a.detail?.op === 'reject' && typeof a.detail?.mem_id === 'string')
+    .map((a) => ({
+      event_id: a.request_id,
+      mem_id: String(a.detail.mem_id),
+      recall_id: typeof a.detail.recall_id === 'string' ? a.detail.recall_id : a.request_id,
+    }));
   return memories.filter((m) => !m.deleted).map((memory) => {
     const evidence = events.filter((e) => e.mem_id === memory.mem_id
       && e.target_version === memory.version && e.target_content_hash === sha256hex(memory.content));
-    const distinctRecalls = new Set(evidence.map((e) => e.recall_id)).size;
+    const memRejects = memoryRejects.filter((e) => e.mem_id === memory.mem_id);
+    const distinctRecalls = new Set([...evidence.map((e) => e.recall_id), ...memRejects.map((e) => e.recall_id)]).size;
     const enough = distinctRecalls >= MIN_EXPLICIT_REJECT_RECALLS;
     const protectedMemory = memory.locked || memory.pinned;
     const base = {
       policy_version: LIFECYCLE_POLICY_VERSION,
       project_id: memory.project_id, mem_id: memory.mem_id, target_version: memory.version,
-      target_content_hash: sha256hex(memory.content), evidence_event_ids: evidence.map((e) => e.event_id),
+      target_content_hash: sha256hex(memory.content),
+      evidence_event_ids: [...evidence.map((e) => e.event_id), ...memRejects.map((e) => e.event_id)],
     };
     if (!enough) return null;
     const proposal: LifecycleProposal = {
       ...base, proposal_id: '', stage: protectedMemory ? 'blocked' : 'candidate', action: 'trust_adjustment',
-      reason: protectedMemory ? 'locked/pinned 只记录候选，需先人工解除保护' : ` ${distinctRecalls} 次不同召回的显式 reject`,
+      reason: protectedMemory ? '受保护：需先人工解除' : `${distinctRecalls} 条显式拒绝`,
       observed_at: now, risk: 'low', proposed_patch: { confidence: clampConfidence((memory.confidence ?? 0.5) - 0.05) },
       approval: null,
     };

@@ -25,7 +25,7 @@ describe('FeedbackPage (P9-T4 编排)', () => {
     expect(screen.getByTestId('stat-cards')).toBeInTheDocument();
     // 批次54：页面整合「反馈（表单）+ 回显反馈（审计读回）」两块；批次55 改名「反馈」
     expect(screen.getByTestId('feedback-form').textContent).toContain('反馈');
-    expect(screen.getByTestId('feedback-history-card').textContent).toContain('回显反馈');
+    expect(screen.getByTestId('feedback-history-card').textContent).toContain('反馈记录');
     expect(getTenant().user_id).toBe('user_001');
     expect(screen.getByTestId('ctx-user')).toHaveTextContent('user_001');
     // 评分默认未选（0 = 未评分），不再替用户预填 3 星
@@ -93,10 +93,10 @@ describe('FeedbackPage (P9-T4 编排)', () => {
     expect(screen.getAllByTestId(/^recall-echo-row-/).length).toBe(2);
     // 新记录在前
     expect(screen.getByTestId('recall-echo-row-0')).toHaveTextContent('没有 client 字段的召回');
-    expect(screen.getByTestId('recall-echo-row-0')).toHaveTextContent('minimal');
+    expect(screen.getByTestId('recall-echo-row-0')).toHaveTextContent('极简轻量');
     expect(screen.getByTestId('recall-echo-row-1')).toHaveTextContent('端口约定是什么');
     expect(screen.getByTestId('recall-echo-row-1')).toHaveTextContent('Qoder/9.9.9');
-    expect(screen.getByTestId('recall-echo-row-1')).toHaveTextContent('auto');
+    expect(screen.getByTestId('recall-echo-row-1')).toHaveTextContent('自动分流');
     expect(screen.getByTestId('recall-echo-row-1')).toHaveTextContent('注入 320t');
     // memory_op 反馈审计不混进召回回显；无伪造的第 3 行
     expect(screen.queryByTestId('recall-echo-row-2')).toBeNull();
@@ -138,6 +138,25 @@ describe('FeedbackPage (P9-T4 编排)', () => {
     // 提交后从审计读回原文：原因与星级都能在历史表看到
     expect(screen.getByTestId('fb-comment-0')).toHaveTextContent('结论可直接复用');
     expect(screen.getByTestId('fb-row-0')).toHaveTextContent('4★');
+  });
+
+  it('反馈页提交带调用方，并自动归因到最近召回（M1-3）', async () => {
+    await getKernelStorage().appendAudit({
+      request_id: 'rec_for_feedback', action: 'recall', ts: Date.now(),
+      detail: { query: '项目技术栈', hits: 1, mode: 'auto', mems: ['mem_001'] },
+    });
+    render(<FeedbackPage />);
+    await waitOption('mem_001');
+    fireEvent.change(screen.getByTestId('f-memory'), { target: { value: 'mem_001' } });
+    fireEvent.click(screen.getByTestId('star-5'));
+    fireEvent.change(screen.getByTestId('f-comment'), { target: { value: '归因测试' } });
+    fireEvent.click(screen.getByTestId('fb-submit'));
+    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('+0.1'));
+
+    const ops = await getKernelStorage().queryAudit({ action: 'memory_op' });
+    expect((ops[ops.length - 1].detail as { client?: string }).client).toBe('feedback-page');
+    const links = await getKernelStorage().queryAudit({ action: 'recall_feedback' });
+    expect(links[links.length - 1].detail).toMatchObject({ recall_id: 'rec_for_feedback', mem_id: 'mem_001', verdict: 'confirm' });
   });
 
   it('页面挂载读历史真实评分：账本里 rating=5 的记录直接出现在分布与均分（批次48 A13）', async () => {

@@ -1,8 +1,8 @@
 // 反馈闭环验收看板 · 聚合口径测试（纯函数，无 DOM）
 // 锁定三条硬约束：① 分母为 0 时显示「不可核算」而不是 0；② 缺 client 时归因率如实为 0%；
-// ③ implicit 不进强标签（只数 recall_feedback 显式事件）。
+// ③ implicit 不进强标签（强标签 = memory_op 裁决 + reflection_feedback explicit）。
 import { describe, expect, it } from 'vitest';
-import { buildFeedbackLoopSnapshot } from '../metrics.ts';
+import { buildFeedbackLoopSnapshot, collectFeedbackLoopSnapshot } from '../metrics.ts';
 import type { AuditRecord, Memory } from '../../../core/memagent/types.ts';
 import { DEFAULT_EVOLUTION, DEFAULT_FEEDBACK_POLICY, DEFAULT_RECALL_WEIGHTS } from '../../../shared/growthConfig.ts';
 import type { GrowthConfig } from '../../../shared/growthConfig.ts';
@@ -14,10 +14,11 @@ function audit(action: AuditRecord['action'], ts: number, detail: Record<string,
   return { request_id, action, ts, form: 'web', detail } as AuditRecord;
 }
 
-function memory(mem_id: string, decay_class: Memory['decay_class']): Memory {
+function memory(mem_id: string, decay_class: Memory['decay_class'], over: Partial<Memory> = {}): Memory {
   return {
     mem_id, project_id: 'P1', category: 'fact', layer: 'L1', content: `内容 ${mem_id}`,
     decay_class, pinned: false, locked: false, version: 1, created_at: NOW - DAY, updated_at: NOW - DAY,
+    ...over,
   } as Memory;
 }
 
@@ -76,20 +77,65 @@ describe('反馈闭环看板 · 指标口径', () => {
     expect(withClient.metrics.find((m) => m.key === 'attributable')!.metric.value).toBe(100);
   });
 
-  it('强标签只数 recall_feedback 显式事件；覆盖率按不同召回去重', () => {
+  it('强标签 = memory_op + reflection_feedback explicit；recall_feedback 只用于覆盖率', () => {
     const audits = [
       audit('recall', NOW - DAY, {}, 'rec_a'),
       audit('recall', NOW - DAY + 10, {}, 'rec_b'),
       audit('recall', NOW - DAY + 20, {}, 'rec_c'),
+      audit('memory_op', NOW - DAY + 25, { op: 'confirm', mem_id: 'm1', client: 'feedback-page' }),
+      audit('memory_op', NOW - DAY + 26, { op: 'reject', mem_id: 'm2', client: 'feedback-page' }),
+      audit('reflection_feedback', NOW - DAY + 27, { event: { signal: 'explicit', verdict: 'confirm', mem_id: 'm1' } }),
       audit('recall_feedback', NOW - DAY + 30, { recall_id: 'rec_a', mem_id: 'm1', verdict: 'confirm' }),
       audit('recall_feedback', NOW - DAY + 31, { recall_id: 'rec_a', mem_id: 'm2', verdict: 'confirm' }),
     ];
     const snap = buildFeedbackLoopSnapshot({
       memories: [], audits, growth: growth(), growthFromLedger: true, purification: EMPTY_PURIFY, now: NOW,
     });
-    expect(snap.metrics.find((m) => m.key === 'strong_labels')!.metric.value).toBe(2);
+    expect(snap.metrics.find((m) => m.key === 'strong_labels')!.metric.value).toBe(3);
     // 3 次召回里只有 rec_a 被覆盖 → 33.3%
     expect(snap.metrics.find((m) => m.key === 'coverage')!.metric.value).toBe(33.3);
+    expect(snap.metrics.find((m) => m.key === 'strong_labels')!.note).toContain('隐式只进弱标签');
+  });
+
+  it('生命周期分布排除已合并与内部配置行', () => {
+    const snap = buildFeedbackLoopSnapshot({
+      memories: [
+        memory('a', 'hot'),
+        memory('merged', 'cold', { merged_into: 'a' } as Partial<Memory>),
+        memory('params:v1', 'hot', { user_id: 'system', content: 'params:v1:cfg' } as Partial<Memory>),
+      ],
+      audits: [], growth: growth(), growthFromLedger: true, purification: EMPTY_PURIFY, now: NOW,
+    });
+    expect(snap.lifecycle.reduce((s, x) => s + x.count, 0)).toBe(1);
+  });
+
+  it('生命周期候选接入反馈页 memory_op reject（不再只读 reflection_feedback）', () => {
+    const audits = [
+      audit('memory_op', NOW - 2 * DAY, { op: 'reject', mem_id: 'm1', client: 'feedback-page' }, 'op_1'),
+      audit('memory_op', NOW - DAY, { op: 'reject', mem_id: 'm1', client: 'feedback-page' }, 'op_2'),
+    ];
+    const snap = buildFeedbackLoopSnapshot({
+      memories: [memory('m1', 'hot')], audits, growth: growth(), growthFromLedger: true,
+      purification: EMPTY_PURIFY, now: NOW,
+    });
+    expect(snap.lifecycleBoard.columns.find((c) => c.key === 'candidate')!.metric.value).toBe(1);
+    expect(snap.lifecycleBoard.columns.find((c) => c.key === 'approved')!.metric.value).toBe(0);
+  });
+
+  it('生命周期四列只统计窗口内 lifecycle_op', () => {
+    const proposal = { proposal_id: 'p1', approval: { subject: 'u1', approved_at: 1 } };
+    const audits = [
+      audit('lifecycle_op', NOW - 40 * DAY, { proposal, status: 'applied' }, 'old'),
+      audit('lifecycle_op', NOW - DAY, { proposal, status: 'applied' }, 'new'),
+    ];
+    const snap = buildFeedbackLoopSnapshot({
+      memories: [], audits, growth: growth({ feedback_policy: { ...DEFAULT_FEEDBACK_POLICY, window_days: 7 } }),
+      growthFromLedger: true, purification: EMPTY_PURIFY, now: NOW,
+    });
+    const col = Object.fromEntries(snap.lifecycleBoard.columns.map((c) => [c.key, c.metric.value]));
+    expect(col.approved).toBe(1);
+    expect(col.applied).toBe(1);
+    expect(snap.empty).toBe(false);
   });
 
   it('生命周期分布按真实档位计数，策略状态来自 growth:v1', () => {
@@ -121,6 +167,7 @@ describe('反馈闭环看板 · 指标口径', () => {
       purification: EMPTY_PURIFY, now: NOW,
     });
     expect(snap.metrics.find((m) => m.key === 'implicit_capture')!.metric.value).toBe(1);
+    expect(snap.metrics.find((m) => m.key === 'strong_labels')!.metric.value).toBe(1);
     expect(snap.lifecycleBoard.columns.every((c) => c.metric.value === 0)).toBe(true);
     expect(snap.lifecycleBoard.signature).toEqual({ signed: 0, unsigned: 0 });
   });
@@ -142,6 +189,28 @@ describe('反馈闭环看板 · 指标口径', () => {
     expect(snap.lifecycleBoard.signature).toEqual({ signed: 3, unsigned: 1 });
     expect(snap.lifecycleBoard.blocked).toBe(1);
     expect(snap.lifecycleBoard.conflict).toBe(1);
+  });
+
+  it('collect 读取 gcFull 的扁平字段，不因 r.report 缺失而补 0', async () => {
+    const audits = [audit('recall', NOW - DAY, {}, 'rec_a')];
+    const storage = {
+      listMemories: async () => [memory('m1', 'hot')],
+      queryAudit: async () => audits,
+    };
+    const snap = await collectFeedbackLoopSnapshot(storage as never, async () => ({
+      scanned: 7, migrated: 3, summaries_created: 2, merged_originals: 1, compressed: 4,
+    }), NOW);
+    const m = snap.metrics.find((x) => x.key === 'purification_cycle')!;
+    expect(m.metric.value).toBe(3);
+    expect(m.note).toContain('扫描 7');
+  });
+
+  it('净化演算返回空对象时不可用，不补 0', async () => {
+    const storage = { listMemories: async () => [], queryAudit: async () => [] };
+    const snap = await collectFeedbackLoopSnapshot(storage as never, async () => ({}), NOW);
+    const m = snap.metrics.find((x) => x.key === 'purification_cycle')!;
+    expect(m.metric.value).toBeNull();
+    expect(m.metric.quality).toBe('unavailable');
   });
 
   it('净化演算失败时该项为不可用并带原因，不显示 0', () => {

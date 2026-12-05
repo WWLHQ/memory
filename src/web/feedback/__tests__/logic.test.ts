@@ -49,9 +49,18 @@ describe('statShare（7.1/7.2）', () => {
   it('trust 累计 = 3×0.1 − 0.05 = 0.25', () => {
     expect(s.trustTotal).toBe(0.25);
   });
-  it('TopN', () => {
-    expect(s.topLiked[0].rating).toBe(5);
-    expect(s.topDisliked[0].rating).toBe(2);
+  it('口碑榜按记忆聚合，至少 3 次评分才入榜', () => {
+    const rows = (mem: string, ratings: number[]) => ratings.map((rating, i) => ({
+      id: `${mem}-${i}`, memory_id: mem, action: 'confirm' as const, rating, comment: '', trust_delta: 0.1, created_at: '',
+    }));
+    const ranked = statShare([
+      ...rows('good', [5, 5, 4]),
+      ...rows('bad', [1, 2, 1]),
+      ...rows('thin', [5, 5]),
+    ]);
+    expect(ranked.topLiked[0]).toMatchObject({ memory_id: 'good', avgRating: 14 / 3, count: 3 });
+    expect(ranked.topDisliked[0]).toMatchObject({ memory_id: 'bad', avgRating: 4 / 3, count: 3 });
+    expect(ranked.topLiked.some((r) => r.memory_id === 'thin')).toBe(false);
   });
   it('未评分记录（rating=0）不进均值/分布/TopN，也不冒充 3 星（批次48 A13）', () => {
     const mixed = statShare([
@@ -60,8 +69,8 @@ describe('statShare（7.1/7.2）', () => {
     ]);
     expect(mixed.ratingDist).toEqual([0, 0, 0, 0, 1]);
     expect(mixed.avgRating).toBe(5);
-    expect(mixed.topLiked.map((r) => r.id)).toEqual(['b']);
-    expect(mixed.topDisliked.map((r) => r.id)).toEqual(['b']);
+    expect(mixed.topLiked).toEqual([]);
+    expect(mixed.topDisliked).toEqual([]);
     expect(mixed.total).toBe(2);      // 动作占比仍按全部记录
   });
 });

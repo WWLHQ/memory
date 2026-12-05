@@ -47,7 +47,7 @@ test.describe('用户反馈页 · 真实账本', () => {
   test('disputed → 冲突裁决提示（未选记忆时不伪造提交成功）', async ({ page }) => {
     await page.goto(APP);
     await page.locator('[data-testid="action-disputed"]').click();
-    await expect(page.locator('[data-testid="disputed-hint"]')).toContainText('进入冲突裁决');
+    await expect(page.locator('[data-testid="disputed-hint"]')).toContainText('冲突裁决');
     await page.locator('[data-testid="fb-submit"]').click();
     await expect(page.locator('[data-testid="toast"]')).toContainText('必填');
   });

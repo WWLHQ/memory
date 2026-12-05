@@ -5,7 +5,7 @@
 //   · 取不到的分母/分子一律 quality='unavailable' 并给出 reason，页面显示「不可核算」；
 //   · 净化数字走内核 gcFull(dry_run=true) 的真实演算，不写记忆、不写审计。
 import type { AuditRecord, Memory, StorageBackend } from '../../core/memagent/types.ts';
-import { growthConfigFromLedger } from '../../core/memagent/paramsSnapshot.ts';
+import { findGrowthMemory, growthConfigFromLedger, isInternalPrefRow } from '../../core/memagent/paramsSnapshot.ts';
 import { buildLifecycleProposals } from '../../core/memagent/lifecycleProposal.ts';
 import type { GrowthConfig } from '../../shared/growthConfig.ts';
 
@@ -62,10 +62,20 @@ export interface FeedbackLoopSnapshot {
     source: 'growth:v1' | 'default';
   };
   purification: PurificationSnapshot;
+  /** 窗口内没有任何审计行：设计稿的独立空态 */
+  empty: boolean;
 }
 
-interface GcLikeReport {
-  report?: { scanned?: number; migrated?: number; summaries_created?: number; merged_originals?: number; compressed?: number };
+interface GcFields {
+  scanned?: number;
+  migrated?: number;
+  summaries_created?: number;
+  merged_originals?: number;
+  compressed?: number;
+}
+interface GcLikeReport extends GcFields {
+  /** 兼容旧包装；coreGcFull 实际返回扁平字段 */
+  report?: GcFields;
 }
 type GcRunner = () => Promise<GcLikeReport>;
 
@@ -114,6 +124,7 @@ export function buildFeedbackLoopSnapshot(input: {
   const recalls = inWindow.filter((a) => a.action === 'recall');
   const recallFeedback = inWindow.filter((a) => a.action === 'recall_feedback');
   const verdictOps = inWindow.filter((a) => a.action === 'memory_op' && VERDICTS.has(String(detailOf(a).op ?? '')));
+  const activeMemories = memories.filter((m) => !m.deleted && !m.merged_into && !isInternalPrefRow(m));
 
   const scoredRecalls = new Set(recallFeedback.map((a) => String(detailOf(a).recall_id ?? '')).filter(Boolean));
   const coveredRecalls = new Set(
@@ -148,15 +159,18 @@ export function buildFeedbackLoopSnapshot(input: {
     .filter((e): e is { signal?: string } => typeof e === 'object' && e !== null);
   const implicitSignals = feedbackEvents.filter((e) => e.signal === 'implicit').length;
   const explicitSignals = feedbackEvents.filter((e) => e.signal === 'explicit').length;
+  // 强标签 = 全部显式反馈：memory_op 裁决 + reflection_feedback explicit。
+  // recall_feedback 只是「有召回归因」的子集，不能拿它当强标签总数（否则反馈页提交永远不计）。
+  const strongLabels = verdictOps.length + explicitSignals;
 
-  // T5：生命周期四列。候选来自提案演算（纯函数、零写入）；批准/生效/回滚来自 lifecycle_op 审计。
-  const lifecycleOps = audits.filter((a) => a.action === 'lifecycle_op');
+  // T5：生命周期四列。候选来自提案演算（纯函数、零写入）；批准/生效/回滚只数窗口内 lifecycle_op。
+  const lifecycleOps = inWindow.filter((a) => a.action === 'lifecycle_op');
   const opStatus = (a: AuditRecord): string => String(detailOf(a).status ?? '');
   const opProposal = (a: AuditRecord): { approval?: { signature?: string } | null } | null => {
     const p = detailOf(a).proposal;
     return typeof p === 'object' && p !== null ? (p as { approval?: { signature?: string } | null }) : null;
   };
-  const proposals = buildLifecycleProposals(memories, audits, now);
+  const proposals = buildLifecycleProposals(activeMemories, inWindow, now);
   const candidates = proposals.filter((p) => p.stage === 'candidate').length;
   const blockedProposals = proposals.filter((p) => p.stage === 'blocked').length;
   const approvedOps = lifecycleOps.filter((a) => opProposal(a)?.approval != null);
@@ -194,8 +208,8 @@ export function buildFeedbackLoopSnapshot(input: {
       key: 'strong_labels',
       label: '强标签样本量',
       target: '≥ 100 条/月',
-      metric: count(recallFeedback.length, 'recall_feedback 审计'),
-      note: '显式反馈事件条数（implicit 只进弱标签，不计入）',
+      metric: count(strongLabels, 'memory_op + reflection_feedback 审计'),
+      note: `显式反馈 ${strongLabels} 条；隐式只进弱标签`,
     },
     {
       key: 'evidence_thin',
@@ -215,10 +229,12 @@ export function buildFeedbackLoopSnapshot(input: {
       key: 'attributable',
       label: '反馈可归因',
       target: '100% 带 client',
-      metric: { ...attributableRate, source: 'memory_op 审计 detail.client' },
-      note: attributable === 0
-        ? 'memory_op 审计仍未写 client：本项按 0% 诚实显示'
-        : `${attributable}/${verdictOps.length} 条反馈带调用方身份`,
+      metric: { ...attributableRate, source: '反馈审计' },
+      note: verdictOps.length === 0
+        ? '暂无反馈裁决'
+        : attributable === 0
+          ? '反馈未带调用方'
+          : `${attributable}/${verdictOps.length} 条带调用方`,
     },
     {
       key: 'implicit_capture',
@@ -236,22 +252,27 @@ export function buildFeedbackLoopSnapshot(input: {
       metric: count(rejectDowngrades, 'growth_op 审计 event=reject_downgrade'),
       note: '反馈触发的降档事件数；总净化量占比不可核算（净化按批次迁移，非逐条事件）',
     },
-    {
-      key: 'purification_cycle',
-      label: '单周期净化（dry-run）',
-      target: '只演算，不落库',
-      metric: purification.error
-        ? { value: null, unit: 'count', quality: 'unavailable', source: 'gcFull(dry_run)', reason: purification.error }
-        : count(purification.migrated ?? 0, 'gcFull(dry_run)'),
-      note: purification.error
-        ? `演算失败：${purification.error}`
-        : `扫描 ${purification.scanned ?? 0} · 迁移 ${purification.migrated ?? 0} · 摘要 ${purification.summariesCreated ?? 0} · 合并原件 ${purification.mergedOriginals ?? 0} · 压缩 ${purification.compressed ?? 0}`,
-    },
+    (() => {
+      const hasPurification = [purification.scanned, purification.migrated, purification.summariesCreated,
+        purification.mergedOriginals, purification.compressed].some((v) => typeof v === 'number');
+      const unavailable = purification.error ?? (hasPurification ? null : '净化演算未返回读数');
+      return {
+        key: 'purification_cycle',
+        label: '单周期净化（只读）',
+        target: '只演算，不落库',
+        metric: unavailable
+          ? { value: null, unit: 'count', quality: 'unavailable', source: '净化演算（只读）', reason: unavailable }
+          : count(purification.migrated ?? 0, '净化演算（只读）'),
+        note: unavailable
+          ? `不可用：${unavailable}`
+          : `扫描 ${purification.scanned ?? '未记录'} · 迁移 ${purification.migrated ?? '未记录'} · 摘要 ${purification.summariesCreated ?? '未记录'} · 合并 ${purification.mergedOriginals ?? '未记录'} · 压缩 ${purification.compressed ?? '未记录'}`,
+      };
+    })(),
   ];
 
   const lifecycle = DECAY_CLASSES.map((cls) => ({
     cls,
-    count: memories.filter((m) => m.decay_class === cls).length,
+    count: activeMemories.filter((m) => m.decay_class === cls).length,
   }));
 
   return {
@@ -269,6 +290,7 @@ export function buildFeedbackLoopSnapshot(input: {
       source: input.growthFromLedger ? 'growth:v1' : 'default',
     },
     purification,
+    empty: inWindow.length === 0,
   };
 }
 
@@ -286,7 +308,7 @@ export async function collectFeedbackLoopSnapshot(
   };
   try {
     const r = await gc();
-    const report = r.report ?? {};
+    const report = r.report ?? r;
     purification = {
       dryRun: true,
       scanned: report.scanned ?? null,
@@ -295,10 +317,14 @@ export async function collectFeedbackLoopSnapshot(
       mergedOriginals: report.merged_originals ?? null,
       compressed: report.compressed ?? null,
     };
+    if (![purification.scanned, purification.migrated, purification.summariesCreated,
+      purification.mergedOriginals, purification.compressed].some((v) => typeof v === 'number')) {
+      purification.error = '净化演算未返回读数';
+    }
   } catch (err) {
     purification.error = err instanceof Error ? err.message : String(err);
   }
   return buildFeedbackLoopSnapshot({
-    memories, audits, growth, growthFromLedger: true, purification, now,
+    memories, audits, growth, growthFromLedger: findGrowthMemory(memories) !== null, purification, now,
   });
 }
