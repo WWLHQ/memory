@@ -152,6 +152,8 @@ export interface WriteInput {
   user_id?: string;
   session_id?: string;
   source_agent?: string;
+  /** 写入通道（页面来源）；审计用，不冒充 created_by_agent */
+  source_kind?: string;
   /** A4（§2.3）扩展打分旋钮：显式传入才落库；未传 → scoreMemory 走默认 0.5（兼容存量） */
   importance?: number;
   confidence?: number;
@@ -280,7 +282,8 @@ export async function coreWrite(input: WriteInput, ctx: WriteCtx): Promise<Write
           ...auditRef, project_id: input.project_id, user_id: input.user_id, ts: now,
           detail: {
             ...filteredAuditDetail(input.content, quality),
-            source_agent: input.source_agent, session_id: input.session_id,
+            source_agent: input.source_agent, source_kind: input.source_kind,
+            session_id: input.session_id,
             backup_error: String((e as Error)?.message ?? e),
           },
         });
@@ -296,7 +299,8 @@ export async function coreWrite(input: WriteInput, ctx: WriteCtx): Promise<Write
       ...auditRef, project_id: input.project_id, user_id: input.user_id, ts: now,
       detail: {
         ...filteredAuditDetail(input.content, quality),
-        source_agent: input.source_agent, session_id: input.session_id,
+        source_agent: input.source_agent, source_kind: input.source_kind,
+        session_id: input.session_id,
         ...(backup_id ? { backup_id, l0_backup: true } : {}),
       },
     });
@@ -340,7 +344,8 @@ export async function coreWrite(input: WriteInput, ctx: WriteCtx): Promise<Write
           detail: {
             dedup: 'exact_duplicate', duplicate_of: hit.mem_id,
             touch_error: String((e as Error)?.message ?? e),
-            source_agent: input.source_agent, session_id: input.session_id,
+            source_agent: input.source_agent, source_kind: input.source_kind,
+            session_id: input.session_id,
             cost_ms: Math.max(0, Date.now() - costStart),
           },
         });
@@ -358,6 +363,7 @@ export async function coreWrite(input: WriteInput, ctx: WriteCtx): Promise<Write
           mem_id: hit.mem_id,
           duplicate_of: hit.mem_id,
           source_agent: input.source_agent,
+          source_kind: input.source_kind,
           session_id: input.session_id,
           cost_ms: Math.max(0, Date.now() - costStart),
         },
@@ -553,6 +559,8 @@ export async function coreWrite(input: WriteInput, ctx: WriteCtx): Promise<Write
     detail: {
       dedup: graft ? 'grafted' : 'new',
       category: input.category,
+      source_agent: input.source_agent,
+      source_kind: input.source_kind,
       l0_encrypted: true,
       l0_envelope_v: 2,
       layers: produced,

@@ -40,16 +40,16 @@ describe('DedupCard（批次25 P0-3 诚实化）', () => {
     expect(screen.getByTestId('dedup-verdict')).toHaveTextContent('预览未见重复');
   });
 
-  it('说明真判重在内核提交时按四维执行，且未接大模型时只查 L1', () => {
+  it('说明当前分是本地词面预览、提交时由内核判重', () => {
     render(<DedupCard result={make({})} />);
     expect(screen.getByTestId('dedup-note')).toHaveTextContent('内核');
-    expect(screen.getByTestId('dedup-note')).toHaveTextContent('四维');
-    expect(screen.getByTestId('dedup-note')).toHaveTextContent('未接入大模型时只查 L1');
+    expect(screen.getByTestId('dedup-note')).toHaveTextContent('本地词面预览');
+    expect(screen.getByTestId('dedup-note')).not.toHaveTextContent('四维');
   });
 
   it('命中既有记忆 → 展示跳转链接', () => {
     render(<DedupCard result={make({ matched: { id: 'mem_001', content: 'x' } })} />);
-    expect(screen.getByTestId('matched-link')).toHaveAttribute('href', '/memory.html');
+    expect(screen.getByTestId('matched-link')).toHaveAttribute('href', '/memory.html?memory_id=mem_001');
   });
 
   it('不再提供点了不生效的「合并/覆盖/保留」三模式按钮', () => {
@@ -67,6 +67,6 @@ describe('DedupCard（批次25 P0-3 诚实化）', () => {
     expect(screen.queryByTestId('dedup-verdict')).not.toBeInTheDocument();
     expect(screen.getByTestId('dedup-card').className).toBe('card');
     expect(screen.getByTestId('dedup-note').textContent).not.toContain('低于阈值');
-    expect(screen.getByTestId('dedup-note')).toHaveTextContent('四维');
+    expect(screen.getByTestId('dedup-note')).toHaveTextContent('本地词面预览');
   });
 });

@@ -1,8 +1,20 @@
-// 批次42 阶段2 · Gate C 变异验证（2-C）
-// 目的：锁定 WritePage 的 session_id 由 newRequestId('sess') 真实生成，不得回退演示值 's1'。
-// 变异算子：把 session_id 写死为 's1' → 本文件断言 not.toBe('s1') 必失败，变异被「杀死」。
+// 写入页 session_id 真实性：只认当前登录会话（useSessionContext.sid），不再每次挂载随机生成。
+// 变异算子：把 session_id 改回 newRequestId('sess') → 本文件断言必失败。
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+
+const h = vi.hoisted(() => ({ sid: 'sid_e2e_real' }));
+vi.mock('../../shared/session.ts', () => ({
+  currentSessionId: () => h.sid,
+  fetchSessionContext: async () => null,
+  useSessionContext: () => ({
+    sid: h.sid,
+    context: { role: 'admin', user_id: 'admin', enterprise_id: 'e1', team_id: 't1' },
+    role: 'admin',
+    loading: false,
+  }),
+}));
+
 import { WritePage } from '../WritePage.tsx';
 import { resetKernelForTests, setKernelL0ForTests } from '../../kernel.ts';
 import { createTestVault } from '../../../core/memagent/__tests__/l0Kit.ts';
@@ -26,37 +38,31 @@ vi.mock('../coreWrite.ts', async (importOriginal) => {
 
 const typedCoreWrite = coreWriteMod.coreWrite as ReturnType<typeof vi.fn>;
 
-describe('WritePage session_id 真实唯一（Gate C 变异验证）', () => {
+describe('WritePage session_id 取当前登录会话', () => {
   beforeEach(async () => {
+    h.sid = 'sid_e2e_real';
     vi.clearAllMocks();
     resetKernelForTests();
     const { vault } = await createTestVault();
     setKernelL0ForTests({ l0: vault, l0Admin: vault });
   });
 
-  it('session_id 由 newRequestId 生成（非演示值 s1，且格式为 sess_ 前缀）', async () => {
+  it('session_id 原样使用当前 sid，不是演示值或随机值', async () => {
     render(<WritePage />);
-    fireEvent.change(screen.getByTestId('f-content'), { target: { value: 'session 唯一性验证内容' } });
+    fireEvent.change(screen.getByTestId('write-content'), { target: { value: 'session 真实性验证内容' } });
     fireEvent.click(screen.getByTestId('submit'));
     await waitFor(() => expect(typedCoreWrite).toHaveBeenCalled());
-    const callArg = typedCoreWrite.mock.calls[0]![0];
-    expect(callArg.session_id).not.toBe('s1');
-    expect(callArg.session_id).toMatch(/^sess_/);
+    expect(typedCoreWrite.mock.calls[0]![0].session_id).toBe('sid_e2e_real');
   });
 
-  it('两个独立 WritePage 实例 session_id 不同', async () => {
-    const { unmount } = render(<WritePage />);
-    fireEvent.change(screen.getByTestId('f-content'), { target: { value: '第一次写入内容' } });
-    fireEvent.click(screen.getByTestId('submit'));
-    await waitFor(() => expect(typedCoreWrite).toHaveBeenCalled());
-    const id1 = typedCoreWrite.mock.calls[0]![0].session_id;
-    unmount();
-    vi.clearAllMocks();
+  it('未登录（sid=null）→ 不编造 session_id', async () => {
+    h.sid = null as unknown as string;
     render(<WritePage />);
-    fireEvent.change(screen.getByTestId('f-content'), { target: { value: '第二次写入内容' } });
+    const session = screen.getByTestId('f-session') as HTMLInputElement;
+    expect(session.value).toBe('未登录');
+    fireEvent.change(screen.getByTestId('write-content'), { target: { value: '未登录写入不应伪造会话' } });
     fireEvent.click(screen.getByTestId('submit'));
     await waitFor(() => expect(typedCoreWrite).toHaveBeenCalled());
-    const id2 = typedCoreWrite.mock.calls[0]![0].session_id;
-    expect(id1).not.toBe(id2);
+    expect(typedCoreWrite.mock.calls[0]![0].session_id).toBe('');
   });
 });

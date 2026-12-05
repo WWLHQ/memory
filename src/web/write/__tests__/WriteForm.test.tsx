@@ -13,19 +13,21 @@ describe('WriteForm (T3)', () => {
     expect(screen.getByTestId('submit')).not.toBeDisabled();
   });
 
-  it('content 空 → 提交禁用并提示', () => {
-    const onChange = vi.fn();
-    render(<WriteForm draft={{ ...base, content: '   ' }} onChange={onChange} onSubmit={vi.fn()} />);
-    const submit = screen.getByTestId('submit') as HTMLButtonElement;
-    expect(submit.disabled).toBe(true);
+  it('content 空 → 提交后提示，不触发写入', () => {
+    const onSubmit = vi.fn();
+    render(<WriteForm draft={{ ...base, content: '   ' }} onChange={vi.fn()} onSubmit={onSubmit} />);
+    expect(screen.queryByTestId('form-errors')).toBeNull();
+    fireEvent.click(screen.getByTestId('submit'));
     expect(screen.getByTestId('form-errors')).toHaveTextContent('内容不能为空');
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 
-  it('project_id 空 → 提交禁用（R2）', () => {
-    const onChange = vi.fn();
-    render(<WriteForm draft={{ ...base, project_id: '' }} onChange={onChange} onSubmit={vi.fn()} />);
-    expect((screen.getByTestId('submit') as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByTestId('form-errors')).toHaveTextContent('project_id 必填');
+  it('项目空 → 提交后提示，不触发写入（R2）', () => {
+    const onSubmit = vi.fn();
+    render(<WriteForm draft={{ ...base, project_id: '' }} onChange={vi.fn()} onSubmit={onSubmit} />);
+    fireEvent.click(screen.getByTestId('submit'));
+    expect(screen.getByTestId('form-errors')).toHaveTextContent('项目不能为空');
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it('content ≥500 字 → 精炼提示出现', () => {
@@ -67,7 +69,7 @@ describe('WriteForm (T3)', () => {
   it('标签联想：无技术名词的纯中文内容 → 不出候选 chip，给诚实说明', () => {
     const draft = { ...base, content: '今天天气不错，心情很好，随便写点日常感受记录一下' };
     render(<WriteForm draft={draft} onChange={vi.fn()} onSubmit={vi.fn()} />);
-    expect(screen.getByTestId('tags-empty')).toHaveTextContent('输入包含技术名词的内容后');
+    expect(screen.getByTestId('tags-empty')).toHaveTextContent('输入技术内容后');
     expect(screen.queryByTestId(/^suggest-/)).not.toBeInTheDocument();
   });
 

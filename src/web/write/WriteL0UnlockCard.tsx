@@ -35,10 +35,10 @@ export function WriteL0UnlockCard({
     : status.phase === 'error'
       ? '状态不可读'
       : triggered
-        ? 'E_L0_LOCKED · 解锁后自动重放'
+        ? '解锁后自动重放'
         : role === 'member' && context?.user_id
-          ? '写解锁口令 · 只进这一次调用'
-          : '仅管理员 · 密码只进这一次调用';
+          ? '写解锁口令 · 仅本次调用'
+          : '仅管理员 · 仅本次调用';
 
   function submit() {
     if (busy) return;
@@ -71,7 +71,7 @@ export function WriteL0UnlockCard({
   }
 
   return (
-    <section className="af-panel af-unlock" data-testid="l0-unlock-card">
+    <section className="af-panel af-unlock" id="l0-unlock-card" data-testid="l0-unlock-card">
       <div className="af-ph">
         <h3>就地解锁 L0 写密钥</h3>
         <span className="hint">{hint}</span>
@@ -82,7 +82,7 @@ export function WriteL0UnlockCard({
         )}
         {status.phase === 'error' && (
           <p className="af-note bad" data-testid="l0-unlock-status-error">
-            写密钥状态读取失败 · {status.error ?? '原因未知'} —— 不猜已解锁，解锁入口不可用。
+            写密钥状态读取失败 · {status.error ?? '原因未知'}；不猜已解锁。
           </p>
         )}
         {status.phase === 'ready' && !done && (
@@ -113,7 +113,7 @@ export function WriteL0UnlockCard({
                     {busy ? '解锁中…' : '解锁并自动重放'}
                   </button>
                 </div>
-                <span className="af-note">密码用后即清，不落日志；成员请找管理员。</span>
+                <span className="af-note">密码用后即清；成员请找管理员。</span>
               </>
             ) : role === 'member' && context?.user_id ? (
               <>
@@ -146,8 +146,8 @@ export function WriteL0UnlockCard({
             ) : (
               <p className="af-note" data-testid="l0-unlock-need-admin">
                 {role === null
-                  ? '未登录：解锁写密钥需要会话。请先登录后由管理员输入管理密码解锁，或成员用写解锁口令解锁。'
-                  : '当前账号不是管理员：不给点了必然失败的按钮，请管理员到「安全页 → L0 管理 → 写密钥」解锁后再试。'}
+                  ? '未登录，无法解锁；请先登录。'
+                  : '仅管理员可解；请到「安全页」处理。'}
               </p>
             )}
             {error && <p className="af-note bad" data-testid="l0-unlock-error">解锁失败：{error}</p>}

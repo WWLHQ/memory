@@ -33,7 +33,7 @@ describe('WritePage · 批次41-W L0 写密钥锁定', () => {
     const vault = await unlockedVault();
     await vault.lockWrite({ admin_user_id: TEST_ADMIN_ID });
     render(<WritePage />);
-    fireEvent.change(screen.getByTestId('f-content'), { target: { value: '部署流水线构建失败：Node 版本需统一为 22 LTS' } });
+    fireEvent.change(screen.getByTestId('write-content'), { target: { value: '部署流水线构建失败：Node 版本需统一为 22 LTS' } });
     fireEvent.click(screen.getByTestId('submit'));
     // 批次58：解锁卡常驻右栏，被挡后从「将被挡」转「这条写入被挡（E_L0_LOCKED）」
     await waitFor(() => expect(screen.getByTestId('l0-unlock-alert')).toBeInTheDocument());
@@ -48,7 +48,7 @@ describe('WritePage · 批次41-W L0 写密钥锁定', () => {
     const vault = await unlockedVault();
     await vault.lockWrite({ admin_user_id: TEST_ADMIN_ID });
     render(<WritePage />);
-    fireEvent.change(screen.getByTestId('f-content'), { target: { value: '部署流水线构建失败：Node 版本需统一为 22 LTS' } });
+    fireEvent.change(screen.getByTestId('write-content'), { target: { value: '部署流水线构建失败：Node 版本需统一为 22 LTS' } });
     fireEvent.click(screen.getByTestId('submit'));
     await waitFor(() => expect(screen.getByTestId('l0-unlock-password')).toBeInTheDocument());
     fireEvent.change(screen.getByTestId('l0-unlock-password'), { target: { value: TEST_ADMIN_PW } });
@@ -66,7 +66,7 @@ describe('WritePage · 批次41-W L0 写密钥锁定', () => {
     const vault = await unlockedVault();
     await vault.lockWrite({ admin_user_id: TEST_ADMIN_ID });
     render(<WritePage />);
-    fireEvent.change(screen.getByTestId('f-content'), { target: { value: '部署流水线构建失败：Node 版本需统一为 22 LTS' } });
+    fireEvent.change(screen.getByTestId('write-content'), { target: { value: '部署流水线构建失败：Node 版本需统一为 22 LTS' } });
     fireEvent.click(screen.getByTestId('submit'));
     await waitFor(() => expect(screen.getByTestId('l0-unlock-password')).toBeInTheDocument());
     fireEvent.change(screen.getByTestId('l0-unlock-password'), { target: { value: 'wrong-pass' } });
@@ -86,7 +86,7 @@ describe('WritePage · 批次41-W L0 写密钥锁定', () => {
     // 锁回，模拟成员登录后写密钥是锁着的
     await vault.lockWrite({ admin_user_id: TEST_ADMIN_ID });
     render(<WritePage />);
-    fireEvent.change(screen.getByTestId('f-content'), { target: { value: '部署流水线构建失败：Node 版本需统一为 22 LTS' } });
+    fireEvent.change(screen.getByTestId('write-content'), { target: { value: '部署流水线构建失败：Node 版本需统一为 22 LTS' } });
     fireEvent.click(screen.getByTestId('submit'));
     await waitFor(() => expect(screen.getByTestId('l0-unlock-password')).toBeInTheDocument());
     // 成员分支：口令框占位为「你的写解锁口令」，且不被「请管理员解锁」挡住
@@ -108,7 +108,7 @@ describe('WritePage · 批次41-W L0 写密钥锁定', () => {
     // 不给 mem_2 发放口令
     await vault.lockWrite({ admin_user_id: TEST_ADMIN_ID });
     render(<WritePage />);
-    fireEvent.change(screen.getByTestId('f-content'), { target: { value: '部署流水线构建失败：Node 版本需统一为 22 LTS' } });
+    fireEvent.change(screen.getByTestId('write-content'), { target: { value: '部署流水线构建失败：Node 版本需统一为 22 LTS' } });
     fireEvent.click(screen.getByTestId('submit'));
     await waitFor(() => expect(screen.getByTestId('l0-unlock-password')).toBeInTheDocument());
     fireEvent.change(screen.getByTestId('l0-unlock-password'), { target: { value: 'whatever-1' } });
@@ -124,7 +124,9 @@ describe('WritePage · 批次41-W L0 写密钥锁定', () => {
     const vault = await unlockedVault();
     await vault.lockWrite({ admin_user_id: TEST_ADMIN_ID });
     render(<WritePage />);
-    // 初始：内核真实锁定 → 解锁卡如实渲染
+    // 初始：内核真实锁定 → 先出锁定横幅；点「就地解锁」才展开解锁表单
+    await waitFor(() => expect(screen.getByTestId('l0-lock-banner')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('l0-unlock-inline'));
     await waitFor(() => expect(screen.getByTestId('l0-unlock-card')).toBeInTheDocument());
     // 模拟「安全页 → 本账号写密钥」卡里解锁（不经过本页 UI），随后广播信号
     await vault.unlockWrite({ password: TEST_ADMIN_PW, admin_user_id: TEST_ADMIN_ID });

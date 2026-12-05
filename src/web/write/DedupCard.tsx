@@ -40,14 +40,17 @@ export function DedupCard({
             </div>
             {matched && (
               <div className="match">
-                <b>最接近：{matched.id}</b>
+                <b>最接近的记忆</b>
                 <div>{matched.content.length > 44 ? `${matched.content.slice(0, 44)}…` : matched.content}</div>
-                <span className="id">记忆 {matched.id} · 相似 {score.toFixed(2)} · 层 {layer}</span>
+                <span className="id">
+                  记忆 {matched.id} · 相似 {score.toFixed(2)} · 层 {layer}
+                  {matched.project_id ? ` · 项目 ${matched.project_id}` : ''}
+                </span>
               </div>
             )}
             <div className="row mt8">
               {matched && (
-                <a className="btn xs" href="/memory.html" data-testid="matched-link">查看候选</a>
+                <a className="btn xs" href={`/memory.html?memory_id=${encodeURIComponent(matched.id)}`} data-testid="matched-link">查看候选</a>
               )}
               <span className="mini">只做提示，不自动改写</span>
             </div>
@@ -56,12 +59,12 @@ export function DedupCard({
           <div className="empty sm" data-testid="dedup-empty">
             <div className="ec">0</div>
             <b>等待输入</b>
-            <span>输入内容后按当前候选实算词面相似度（本地 Jaccard · 不经大模型）；候选全部来自真实账本。</span>
+            <span>输入内容后按当前候选实算词面相似度；候选来自真实账本。</span>
           </div>
         )}
         <p className="note mt8" data-testid="dedup-note">
           {hasContent ? (is_duplicate ? '高于阈值，预计判重 · ' : '低于阈值，预计不判重 · ') : ''}
-          内核判重：四维比对，未接入大模型时只查 L1；结果四选一：新建 / 嫁接 / 保留 / 拦截。
+          当前分数是本地词面预览；提交时由内核判重。
         </p>
         <button type="button" className="btn xs mt8" onClick={() => requestShellView('growth')}>
           查看净化生长 →

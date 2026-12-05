@@ -38,7 +38,7 @@ describe('validateDraft', () => {
   it('project_id 空 → 不通过（R2）', () => {
     const r = validateDraft(draft({ project_id: '' }));
     expect(r.ok).toBe(false);
-    expect(r.errors).toContain('project_id 必填（全局注入，不可为空）');
+    expect(r.errors).toContain('项目不能为空');
   });
   it('有效草稿 → 通过', () => {
     expect(validateDraft(draft({ content: 'abc' })).ok).toBe(true);

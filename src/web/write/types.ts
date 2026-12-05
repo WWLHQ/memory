@@ -29,6 +29,7 @@ export interface MemoryDraft {
 export interface ExistingMemory {
   id: string;
   content: string;
+  project_id?: string;
 }
 
 /**
@@ -83,11 +84,17 @@ export interface WriteReceiptHistoryRow {
   request_id: string;
   ts: number;
   action: string;
+  /** 中文结果（新建条目 / 嫁接新版本 / 保留原记忆 / 完全重复 / 质量门拦截） */
   result: string;
+  /** 内核原始 dedup 值，只用于筛选，不直接展示 */
   dedup: string;
   sim: number | null;
   memory_id: string | null;
+  /** 真实落库层名（L1 / L2…）；取不到时写「未记录」 */
   layers: string;
+  /** 按 mem_id 回查到的 L1 脱敏正文；查不到为 null */
+  content: string | null;
+  /** 中文来源（会话 / 接口 / MCP / 采集 / 未记录） */
   source: string;
   /** filtered 行的拦截码与质量门版本（批次58 最近写入通栏如实展示；非 filtered 为 null） */
   filter_code: string | null;

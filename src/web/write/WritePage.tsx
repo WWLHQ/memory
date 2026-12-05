@@ -1,7 +1,7 @@
 // 写入记忆（按设计稿「写入页_设计稿_按功能重构」重建）：
 // 页头 → 写一条 / 最近写入两页签 → 左表单与回执、右查重/规则/来源；全部读真实账本。
 // 写入仍是 L0 封存 + 脱敏 L1 落库；四类回执照内核真实返回，被拒不做乐观成功。
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { WriteForm } from './WriteForm.tsx';
 import { DedupCard } from './DedupCard.tsx';
 import { WriteReceiptCard, WriteRecentWritesCard, WriteRefusalCard } from './WriteReceiptCard.tsx';
@@ -16,46 +16,62 @@ import { useSessionContext } from '../shared/session.ts';
 import { onL0WriteLockChanged } from '../shared/l0WriteLockSignal.ts';
 import { isL0LockedError } from '../../core/memagent/errors.ts';
 import { DEFAULT_PROJECT_ID, listProjectIds } from '../shared/kernelProjects.ts';
-import { newRequestId } from '../kernel.ts';
 import { QUALITY_GATE_VERSION } from '../../core/memagent/qualityGate.ts';
 import type {
   ExistingMemory, MemoryDraft, WriteReceipt, WriteReceiptHistoryRow, WriteRefusal,
 } from './types.ts';
 
-export function WritePage({ load = coreListExisting }: { load?: () => Promise<ExistingMemory[]> } = {}) {
+export function WritePage({ load = coreListExisting }: { load?: (projectId?: string) => Promise<ExistingMemory[]> } = {}) {
   useHostTheme();
-  const [sessionId] = useState(() => newRequestId('sess'));
+  const { sid, context } = useSessionContext();
   const [tab, setTab] = useState<'compose' | 'recent'>('compose');
   const [draft, setDraft] = useState<MemoryDraft>({
     content: '', category: 'fact', tags: [], source: 'conversation',
-    session_id: sessionId, project_id: DEFAULT_PROJECT_ID,
+    session_id: sid ?? '', project_id: DEFAULT_PROJECT_ID,
   });
   const [receipt, setReceipt] = useState<WriteReceipt | null>(null);
   const [refusal, setRefusal] = useState<WriteRefusal | null>(null);
   const [l0Locked, setL0Locked] = useState(false);
-  const [unlockedLocal, setUnlockedLocal] = useState(false);
+  const [unlockOpen, setUnlockOpen] = useState(false);
+  const [lockBannerDismissed, setLockBannerDismissed] = useState(false);
   const [l0Status, setL0Status] = useState<L0UnlockStatus>({ phase: 'loading' });
   const [history, setHistory] = useState<{ phase: 'loading' | 'ready' | 'error'; rows: WriteReceiptHistoryRow[]; error?: string }>({
-    phase: 'ready', rows: [],
+    phase: 'loading', rows: [],
   });
   const toast = useToast();
   const mirror = useWriteMirror();
 
-  const dedupLedger = useKernelLoad<ExistingMemory[]>('write-dedup', load);
+  const loadExisting = useCallback(() => load(draft.project_id), [load, draft.project_id]);
+  const dedupLedger = useKernelLoad<ExistingMemory[]>('write-dedup', loadExisting);
   const { phase, data: existingData, error: dedupError, retry: retryDedup, replace } = dedupLedger;
   const existing = existingData ?? [];
 
   useEffect(() => {
-    void listProjectIds().then((projects) => {
-      if (projects.length > 0) {
-        setDraft((d) => (projects.includes(d.project_id) ? d : { ...d, project_id: projects[0]! }));
-      }
-    });
+    void listProjectIds()
+      .then((projects) => {
+        if (projects.length > 0) {
+          setDraft((d) => (projects.includes(d.project_id) ? d : { ...d, project_id: projects[0]! }));
+        }
+      })
+      .catch(() => {
+        // 项目列表读不到不阻断写入；内核错误已在查重卡/回执中如实展示。
+      });
   }, [existingData]);
+
+  // 会话号只认当前登录会话，不再每次挂载随机造一个；未登录就留空并如实显示“未登录”。
+  useEffect(() => {
+    setDraft((d) => (d.session_id === (sid ?? '') ? d : { ...d, session_id: sid ?? '' }));
+  }, [sid]);
 
   const loadL0Status = () => {
     coreWriteStatus()
-      .then((s) => setL0Status({ phase: 'ready', unlocked: s.l0_unlocked }))
+      .then((s) => {
+        setL0Status({ phase: 'ready', unlocked: s.l0_unlocked });
+        if (s.l0_unlocked) {
+          setUnlockOpen(false);
+          setLockBannerDismissed(false);
+        }
+      })
       .catch((e: unknown) => setL0Status({ phase: 'error', error: kernelErrorText(e) }));
   };
   useEffect(loadL0Status, [receipt, refusal]);
@@ -68,7 +84,6 @@ export function WritePage({ load = coreListExisting }: { load?: () => Promise<Ex
   };
   useEffect(loadHistory, []);
 
-  const { sid, context } = useSessionContext();
   const prevSidRef = useRef(sid);
   useEffect(() => {
     if (prevSidRef.current === sid) return;
@@ -98,6 +113,7 @@ export function WritePage({ load = coreListExisting }: { load?: () => Promise<Ex
         const cw = await coreWrite({
           content: draft.content, category: draft.category,
           project_id: draft.project_id, session_id: draft.session_id, source: draft.source,
+          tags: draft.tags,
         });
         setL0Locked(false);
         setRefusal(null);
@@ -108,7 +124,7 @@ export function WritePage({ load = coreListExisting }: { load?: () => Promise<Ex
           layers: cw.layers,
           refinedBy: cw.refined_by,
         }));
-        void load().then((list) => replace(list)).catch(() => {});
+        void load(draft.project_id).then((list) => replace(list)).catch(() => {});
         loadHistory();
         mirror.audit(`memory_${cw.dedup_action}`);
         toast.show(
@@ -140,16 +156,26 @@ export function WritePage({ load = coreListExisting }: { load?: () => Promise<Ex
   }
 
   const handleUnlocked = () => {
-    setUnlockedLocal(true);
+    setUnlockOpen(false);
     loadL0Status();
     if (l0Locked) void doWrite();
   };
 
-  const showUnlockCard = !unlockedLocal
-    && (l0Status.phase === 'error' || (l0Status.phase === 'ready' && !l0Status.unlocked));
+  // 设计稿：锁定时先出横幅；点「就地解锁」才展开解锁表单，被这次写入挡下时也自动展开。
+  const showUnlockCard = unlockOpen || l0Locked || l0Status.phase === 'error';
+  const showLockBanner = l0Status.phase === 'ready'
+    && l0Status.unlocked === false && !l0Locked && !lockBannerDismissed;
   const recentRows = history.rows.filter((r) => r.filter_code === null);
   const tenant = context ? `${context.enterprise_id} / ${context.team_id}` : '本机租户';
-  const role = context?.role === 'admin' ? '管理员' : '成员';
+  const role = context ? (context.role === 'admin' ? '管理员' : '成员') : '未登录';
+  const clearDraft = () => {
+    setDraft({ ...draft, content: '', tags: [] });
+    setReceipt(null);
+    setRefusal(null);
+    setL0Locked(false);
+    setUnlockOpen(false);
+    setLockBannerDismissed(false);
+  };
   const refreshAll = () => {
     retryDedup();
     loadHistory();
@@ -165,11 +191,11 @@ export function WritePage({ load = coreListExisting }: { load?: () => Promise<Ex
             <h1>写入记忆</h1>
             <div className="page-sub">
               <span className={`live${phase === 'error' ? ' bad' : ''}`} />
-              <span>{phase === 'error' ? '账本读取失败' : '已连接本机账本'}</span>
+              <span>{phase === 'error' ? '账本读取失败' : phase === 'loading' ? '正在读取账本' : '已连接本机账本'}</span>
               <span className="sep" />
               <span>项目 <b>{draft.project_id || '未指定'}</b></span>
               <span className="sep" />
-              <span>会话 <b className="mono">{draft.session_id}</b></span>
+              <span>会话 <b className="mono">{draft.session_id || '未登录'}</b></span>
               <span className="sep" />
               <span>只写当前租户</span>
             </div>
@@ -185,10 +211,32 @@ export function WritePage({ load = coreListExisting }: { load?: () => Promise<Ex
           <button type="button" role="tab" aria-selected={tab === 'recent'} className={`tab${tab === 'recent' ? ' active' : ''}`} data-testid="write-tab-recent" onClick={() => setTab('recent')}>最近写入 <span className="num">{recentRows.length}</span></button>
         </div>
 
-        {l0Status.phase === 'error' && (
+        {l0Status.phase === 'error' && !showUnlockCard && (
           <div className="notice bad" data-testid="l0-status-error">
             <span className="ni">!</span>
-            <span>写密钥状态不可读（{l0Status.error}）—— 不猜已解锁，解锁入口不可用。</span>
+            <span>写密钥状态不可读（{l0Status.error}）；不猜已解锁。</span>
+          </div>
+        )}
+
+        {showLockBanner && (
+          <div className="lock-banner" data-testid="l0-lock-banner">
+            <span className="badge warn"><span className="dot" />L0 已锁定</span>
+            <span><b>这次写入会先被挡下。</b>解锁后自动重放。</span>
+            <div className="right">
+              <button
+                type="button"
+                className="btn xs"
+                data-testid="l0-unlock-inline"
+                onClick={() => {
+                  setUnlockOpen(true);
+                  setTimeout(() => {
+                    const el = document.querySelector('[data-testid="l0-unlock-card"]');
+                    if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'center' });
+                  }, 0);
+                }}
+              >就地解锁</button>
+              <button type="button" className="btn xs ghost" onClick={() => setLockBannerDismissed(true)}>稍后</button>
+            </div>
           </div>
         )}
 
@@ -206,7 +254,7 @@ export function WritePage({ load = coreListExisting }: { load?: () => Promise<Ex
                 draft={draft}
                 onChange={setDraft}
                 onSubmit={handleSubmit}
-                onClear={() => setDraft({ ...draft, content: '', tags: [] })}
+                onClear={clearDraft}
               />
 
               {showUnlockCard && (
@@ -215,19 +263,6 @@ export function WritePage({ load = coreListExisting }: { load?: () => Promise<Ex
 
               {receipt && <WriteReceiptCard receipt={receipt} />}
               {refusal && <WriteRefusalCard refusal={refusal} source={draft.source} />}
-              {!receipt && !refusal && (
-                <section className="card" data-testid="receipt-placeholder">
-                  <div className="card-hd"><h2>回执 · 待生成</h2><span className="right mini">只读</span></div>
-                  <div className="card-bd">
-                    <div className="empty">
-                      <div className="ec">0</div>
-                      <b>还没有回执</b>
-                      <span>本次写入未入库，不出成功回执；不计入最近写入。</span>
-                    </div>
-                  </div>
-                  <div className="card-ft"><span>提交后由内核签发</span><span className="right">请求号回填</span></div>
-                </section>
-              )}
             </div>
 
             <aside className="rail">
@@ -238,7 +273,7 @@ export function WritePage({ load = coreListExisting }: { load?: () => Promise<Ex
                     <div data-testid="kernel-error">
                       <b data-testid="kernel-error-title">读取查重候选失败：内核数据没读到</b>
                       <div className="note mt8" data-testid="kernel-error-reason">原因：{dedupError ?? '未知错误'}</div>
-                      <p className="note mt8">读取失败，不等于账本为空；请确认桌面端运行后重试。</p>
+                      <p className="note mt8">读取失败不等于账本为空。</p>
                       <button type="button" className="btn xs mt8" data-testid="kernel-retry" onClick={retryDedup}>重试</button>
                     </div>
                   </div>
@@ -263,7 +298,7 @@ export function WritePage({ load = coreListExisting }: { load?: () => Promise<Ex
                 <div className="card-hd"><h2>当前来源</h2></div>
                 <div className="card-bd">
                   <dl className="kv">
-                    <dt>会话</dt><dd className="mono">{draft.session_id}</dd>
+                    <dt>会话</dt><dd className="mono">{draft.session_id || '未登录'}</dd>
                     <dt>项目</dt><dd>{draft.project_id || '未指定'}</dd>
                     <dt>租户</dt><dd>{tenant}</dd>
                     <dt>写入人</dt><dd>{role}</dd>
@@ -274,7 +309,13 @@ export function WritePage({ load = coreListExisting }: { load?: () => Promise<Ex
             </aside>
           </div>
         ) : (
-          <WriteRecentWritesCard rows={recentRows} phase={history.phase} error={history.error} />
+          <WriteRecentWritesCard
+            rows={recentRows}
+            phase={history.phase}
+            error={history.error}
+            onRefresh={loadHistory}
+            onCompose={() => setTab('compose')}
+          />
         )}
       </div>
       {toast.node}

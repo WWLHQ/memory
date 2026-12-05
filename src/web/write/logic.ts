@@ -25,7 +25,7 @@ export function needsRefine(content: string): boolean {
 export function validateDraft(d: MemoryDraft): ValidationResult {
   const errors: string[] = [];
   if (d.content.trim().length < 1) errors.push('内容不能为空');
-  if (!d.project_id || d.project_id.trim().length === 0) errors.push('project_id 必填（全局注入，不可为空）');
+  if (!d.project_id || d.project_id.trim().length === 0) errors.push('项目不能为空');
   return { ok: errors.length === 0, errors };
 }
 
@@ -42,20 +42,55 @@ const TAG_STOPWORDS = new Set([
   'www', 'com', 'cn', 'http', 'https', 'localhost',
 ]);
 
+const CJK_STOPWORDS = new Set([
+  '我们', '你们', '他们', '这个', '那个', '这些', '那些', '一个', '一下', '进行', '需要', '可以', '应该',
+  '因为', '所以', '但是', '然后', '如果', '没有', '不是', '就是', '以及', '或者', '当前', '本次',
+  '今天', '天气', '心情', '随便', '日常', '感受', '记录',
+]);
+
+interface SegmentLike { segment: string; isWordLike?: boolean }
+type SegmenterCtor = new (locale: string, options: { granularity: 'word' }) => {
+  segment(input: string): Iterable<SegmentLike>;
+};
+
+/** 本地分词：优先 Intl.Segmenter；不支持时退回简单正则。不引入词表或模型。 */
+function candidateTokens(content: string): string[] {
+  const Segmenter = (Intl as unknown as { Segmenter?: SegmenterCtor }).Segmenter;
+  if (Segmenter) {
+    const out: string[] = [];
+    for (const part of new Segmenter('zh-CN', { granularity: 'word' }).segment(content)) {
+      if (!part.isWordLike) continue;
+      const raw = part.segment.trim();
+      if (/^[A-Za-z][A-Za-z0-9_.+#/-]{2,}$/.test(raw) || /^[\u4e00-\u9fff]{2,8}$/.test(raw)) out.push(raw);
+    }
+    return out;
+  }
+  return [
+    ...(content.match(/[A-Za-z][A-Za-z0-9_.+#/-]{2,}/g) || []),
+    ...(content.match(/[\u4e00-\u9fff]{2,6}/g) || []),
+  ];
+}
+
 /**
  * 标签联想（修复轮2）：从写入内容本地提取候选标签——不预置词表、不经大模型。
  * 规则：抽英文/技术 token（≥3 字符，含 .+#- 等技术记号），剥掉首尾连接符，
  * 停用词过滤、大小写去重、排除已选标签，按出现顺序最多 max 个。
  */
-export function suggestTagsFromContent(content: string, existing: readonly string[] = [], max = 8): string[] {
-  const tokens = content.match(/[A-Za-z][A-Za-z0-9_.+#/-]{2,}/g) || [];
+export function suggestTagsFromContent(
+  content: string,
+  existing: readonly string[] = [],
+  max = 8,
+  allowCjk = false,
+): string[] {
   const seen = new Set(existing.map((t) => t.toLowerCase()));
   const out: string[] = [];
-  for (const raw of tokens) {
+  for (const raw of candidateTokens(content)) {
+    const isCjk = /[\u4e00-\u9fff]/.test(raw);
+    if (isCjk && !allowCjk) continue;
     const t = raw.replace(/^[_.+#/-]+/, '').replace(/[_.+#/-]+$/, '');
-    if (t.length < 3) continue;
+    if (t.length < (isCjk ? 2 : 3)) continue;
     const key = t.toLowerCase();
-    if (TAG_STOPWORDS.has(key) || seen.has(key)) continue;
+    if ((isCjk ? CJK_STOPWORDS : TAG_STOPWORDS).has(isCjk ? t : key) || seen.has(key)) continue;
     seen.add(key);
     out.push(t);
     if (out.length >= max) break;

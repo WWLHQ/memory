@@ -235,6 +235,10 @@ export interface MemReq {
   user_id?: string;
   session_id?: string;
   source_agent?: string;
+  /** 写入通道（conversation/api/mcp 等）；与 source_agent 分离，不进 created_by_agent */
+  source_kind?: string;
+  /** 标签集合（可选） */
+  tags?: string[];
 }
 
 export interface WriteResult {

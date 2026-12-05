@@ -49,7 +49,7 @@ export function WriteReceiptCard({ receipt }: { receipt: WriteReceipt }) {
       <div className="card-bd">
         <div className="receipt-line" data-testid="receipt-action">
           <b>{filtered ? '本次写入未入库' : `已${ACTION_LABEL[receipt.dedup_action]}`}</b>
-          <span className="mini">{filtered ? '质量门挡下，未签发记忆编号' : '内核已落定，回执只读'}</span>
+          <span className="mini">{filtered ? '质量门挡下，未签发编号' : '内核已落定 · 只读'}</span>
         </div>
         <div className="receipt-fields">
           <div className="f">
@@ -71,7 +71,7 @@ export function WriteReceiptCard({ receipt }: { receipt: WriteReceipt }) {
         </div>
         <p className="note mt8">
           请求号 <span className="mono" data-testid="receipt-request-id">{receipt.request_id || '账本无链路'}</span>
-          {' '}· 字段来自内核返回 · 只读，不可重放 · 界面不再逐层展示。
+          {' '}· 字段来自内核 · 只读 · 不可重放。
         </p>
       </div>
     </section>
@@ -103,8 +103,8 @@ export function WriteRefusalCard({ refusal, source }: { refusal: WriteRefusal; s
         </p>
         <p className="note mt8">
           {refusal.l0_locked
-            ? '被挡正文没有落库；解锁成功后才会生成真实回执与记忆编号，并自动重放这一条。'
-            : '被拒请求不会留下可重放的回执；请按原因修正后重新提交。'}
+            ? '被挡正文未落库；解锁后自动重放并生成回执。'
+            : '被拒请求不留可重放回执；修正后重提。'}
         </p>
       </div>
     </section>
@@ -126,13 +126,20 @@ function recentKind(row: WriteReceiptHistoryRow): RecentFilter {
   return 'keep';
 }
 
+function contentText(content: string | null, source: string): string {
+  if (!content) return `未记录内容 · ${source}`;
+  return content.length > 56 ? `${content.slice(0, 56)}…` : content;
+}
+
 /** 最近写入通栏：只统计真实落库行（create/graft/keep），质量门拦截不计入 */
 export function WriteRecentWritesCard({
-  rows, phase, error,
+  rows, phase, error, onRefresh, onCompose,
 }: {
   rows: WriteReceiptHistoryRow[];
   phase: 'loading' | 'ready' | 'error';
   error?: string;
+  onRefresh?: () => void;
+  onCompose?: () => void;
 }) {
   const [filter, setFilter] = useState<RecentFilter>('all');
   const shown = useMemo(() => (filter === 'all' ? rows : rows.filter((r) => recentKind(r) === filter)), [filter, rows]);
@@ -141,7 +148,7 @@ export function WriteRecentWritesCard({
     <section className="card">
       <div className="card-hd">
         <h2>最近写入</h2>
-        <span className="badge">{rows.length} 条</span>
+        <span className="badge">最近 {rows.length} 条</span>
         <div className="right">
           <div className="seg" role="group" aria-label="写入动作筛选">
             {RECENT_FILTERS.map((f) => (
@@ -156,6 +163,7 @@ export function WriteRecentWritesCard({
               </button>
             ))}
           </div>
+          {onRefresh && <button type="button" className="btn xs ghost" onClick={onRefresh}>刷新</button>}
         </div>
       </div>
       {phase === 'loading' ? (
@@ -167,12 +175,13 @@ export function WriteRecentWritesCard({
       ) : rows.length === 0 ? (
         <div className="empty" data-testid="recent-writes-empty">
           <div className="ec">0</div>
-          <b>账本暂无写入（真实 0 条）</b>
+          <b>账本暂无写入</b>
           <span>只计真实落库行；质量门拦截不是写入，不计入。</span>
+          {onCompose && <button className="btn sm mt8" type="button" onClick={onCompose}>去写一条</button>}
         </div>
       ) : shown.length === 0 ? (
         <div className="empty" data-testid="recent-writes-filter-empty">
-          <div className="ec">0</div><b>当前筛选没有记录</b><span>切回「全部」查看真实写入行。</span>
+          <div className="ec">0</div><b>当前筛选没有记录</b><span>切回「全部」查看。</span>
         </div>
       ) : (
         <div className="table-wrap">
@@ -180,10 +189,10 @@ export function WriteRecentWritesCard({
             <thead>
               <tr>
                 <th style={{ width: 74 }}>时间</th>
-                <th style={{ width: 168 }}>记忆编号</th>
-                <th style={{ width: 124 }}>动作</th>
+                <th style={{ width: 160 }}>记忆编号</th>
+                <th style={{ width: 104 }}>动作</th>
                 <th style={{ width: 52 }}>层</th>
-                <th>结果</th>
+                <th>内容摘要</th>
                 <th style={{ width: 68 }} className="act">操作</th>
               </tr>
             </thead>
@@ -194,7 +203,7 @@ export function WriteRecentWritesCard({
                   <td className="num trunc" title={r.memory_id ?? '未写入'}>{r.memory_id ?? '未写入'}</td>
                   <td><span className={`badge ${recentKind(r) === 'create' ? 'ok' : recentKind(r) === 'graft' ? 'info' : 'warn'}`}>{r.result}</span></td>
                   <td className="num">{r.layers}</td>
-                  <td className="trunc">{r.source || '来源未记录'}</td>
+                  <td className="trunc" title={r.content ?? `来源：${r.source}`}>{contentText(r.content, r.source)}</td>
                   <td className="act">
                     <button
                       type="button"
