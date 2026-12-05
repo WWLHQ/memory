@@ -133,6 +133,34 @@ describe('coreUpdateContent：手动编辑过 L0→L1 质量门', () => {
 });
 
 // 批次24 口径2：一条记忆只带一个「层级生成时间」（layers_generated_at），入库时间仍是 created_at。
+describe('toRecord 缺字段不补默认值（诚实口径）', () => {
+  it('importance/confidence/access/halfLife/时间缺失 → null，不冒充 0.5 / 0 / 今天', () => {
+    const legacy = mem({ mem_id: 'legacy_missing', content: '历史行缺可选字段' });
+    delete (legacy as Partial<Memory>).importance;
+    delete (legacy as Partial<Memory>).confidence;
+    delete (legacy as Partial<Memory>).access_count;
+    delete (legacy as Partial<Memory>).reinforce_count;
+    delete (legacy as Partial<Memory>).half_life_days;
+    delete (legacy as Partial<Memory>).updated_at;
+    delete (legacy as Partial<Memory>).tags;
+    const rec = toRecord(legacy);
+    expect(rec.importance).toBeNull();
+    expect(rec.confidence).toBeNull();
+    expect(rec.access_count).toBeNull();
+    expect(rec.reinforce_count).toBeNull();
+    expect(rec.halfLifeDays).toBeNull();
+    expect(rec.updated_at).toBeNull();
+    expect(rec.tags).toEqual([]);
+    expect(rec.tags_recorded).toBe(false);
+  });
+
+  it('有字段时保留真实数值（缺省策略不覆盖账本）', () => {
+    const rec = toRecord(mem({ mem_id: 'with_fields', content: '有字段', importance: 0.23, half_life_days: 7 }));
+    expect(rec.importance).toBe(0.23);
+    expect(rec.halfLifeDays).toBe(7);
+  });
+});
+
 describe('layers_generated_at：内核字段 → 页面映射与改写刷新', () => {
   it('toRecord：有值转 ISO；历史行缺字段保持 undefined（不拿 created_at 冒充）', () => {
     const stamped = toRecord(mem({ mem_id: 'm5', content: '连接池扩到 50 后超时消失', layers_generated_at: NOW }));

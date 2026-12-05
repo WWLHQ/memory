@@ -52,14 +52,12 @@ describe('MemoryManagementPage v5 页头（批次 B）', () => {
       return el;
     });
     expect(screen.getByTestId('mm-head-count').textContent).toContain('2 条');
-    // 2026-11-22：删掉 tagline，标题下只剩一行真实读数（不再有第二行元信息，也不留空行）
+    // 页头只保留单行读数；账本位置/会话/L0 收进「库信息」
     expect(head.querySelector('.p0-tagline')).toBeNull();
     expect(head.querySelector('.p0-ph-meta')).toBeNull();
-    const truth = screen.getByTestId('mm-truthline');
-    for (const t of ['2 条记忆', '账本', '会话', 'L0', '冲突', '快照']) {
-      expect(truth.textContent).toContain(t);
-    }
-    expect(truth.textContent).not.toContain('六个视图同源');
+    expect(head.querySelector('[data-testid="mm-truthline"]')).toBeNull();
+    expect(head.textContent).toContain('0 冲突');
+    expect(head.textContent).toContain('读取于');
     // 右侧主操作：刷新 + 新建记忆
     expect(screen.getByText(/新建记忆/)).toBeInTheDocument();
   });

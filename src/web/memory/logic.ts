@@ -13,11 +13,12 @@ function now(): number {
  * - status=dormant → dormant
  * - 否则按 freshness = 0.5^(age/half)：≥0.5 hot，≥0.2 warm，其余 cold
  */
-export function decayClass(rec: MemoryRecord): DecayClass {
+export function decayClass(rec: MemoryRecord): DecayClass | null {
   if (rec.archived) return 'archived';
   if (rec.status === 'dormant') return 'dormant';
-  const half = rec.halfLifeDays > 0 ? rec.halfLifeDays : 30;
-  const freshness = Math.pow(0.5, rec.ageDays / half);
+  // 缺创建时间或半衰期 → 无法计算 freshness，返回 null，不拿 30 天默认值冒充
+  if (rec.halfLifeDays === null || rec.halfLifeDays <= 0 || rec.ageDays === null) return null;
+  const freshness = Math.pow(0.5, rec.ageDays / rec.halfLifeDays);
   if (freshness >= 0.5) return 'hot';
   if (freshness >= 0.2) return 'warm';
   return 'cold';
@@ -29,8 +30,13 @@ export function decayClass(rec: MemoryRecord): DecayClass {
 export function sortMemories(list: MemoryRecord[]): MemoryRecord[] {
   return [...list].sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-    if (b.confidence !== a.confidence) return b.confidence - a.confidence;
-    return b.importance - a.importance;
+    // 未记录排在已记录之后；两边都缺时按 importance 同样规则
+    const ac = a.confidence ?? -Infinity;
+    const bc = b.confidence ?? -Infinity;
+    if (bc !== ac) return bc - ac;
+    const ai = a.importance ?? -Infinity;
+    const bi = b.importance ?? -Infinity;
+    return bi - ai;
   });
 }
 
@@ -61,8 +67,8 @@ export function applyOp(rec: MemoryRecord, op: MemoryOp): OpResult {
 
   const bump = (r: MemoryRecord, di: number, dc: number): MemoryRecord => ({
     ...r,
-    importance: clamp(r.importance + di, 0.1, 1),
-    confidence: clamp(r.confidence + dc, 0.05, 1),
+    importance: r.importance === null ? null : clamp(r.importance + di, 0.1, 1),
+    confidence: r.confidence === null ? null : clamp(r.confidence + dc, 0.05, 1),
     updated_at: ts,
   });
 

@@ -126,7 +126,7 @@ describe('MemoryManagementPage 批次57 行右键常驻详情菜单', () => {
     expect(menu).toBeInTheDocument();
     expect(menu.textContent).toContain('右键详情甲内容');
     expect(menu.textContent).toContain('b57_ctx_a');
-    expect(menu.textContent).toContain('常驻 · 点外部不关闭');
+    expect(menu.textContent).toContain('常驻');
 
     // 点页面其它地方（空白区）→ 菜单仍在（常驻，不随外部点击消失）
     fireEvent.click(document.body);

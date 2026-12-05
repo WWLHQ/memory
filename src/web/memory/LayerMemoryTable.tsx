@@ -7,7 +7,8 @@ import { sourceLabel, statusLabel, typeLabel } from './layerLabels.ts';
 
 const COLS = ['记忆', '层内容', '类型', '重要度', '标记', '状态', '更新'] as const;
 
-function shortTime(iso: string): string {
+function shortTime(iso: string | null): string {
+  if (!iso) return '未记录';
   const d = new Date(iso);
   if (!Number.isFinite(d.getTime())) return '未记录';
   const p = (n: number) => String(n).padStart(2, '0');
@@ -18,7 +19,8 @@ function shortId(id: string): string {
   return id.startsWith('mem_') ? id.slice(4) : id;
 }
 
-function Imp({ v }: { v: number }) {
+function Imp({ v }: { v: number | null }) {
+  if (v === null) return <span className="mini">未记录</span>;
   const n = Math.max(0, Math.min(1, v));
   return (
     <span className="imp">

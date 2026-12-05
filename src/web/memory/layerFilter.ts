@@ -58,7 +58,7 @@ export function filterLayerPaged(
   if (f.updatedWithinDays > 0) {
     const cutoff = Date.now() - f.updatedWithinDays * 24 * 3600 * 1000;
     base = base.filter((m) => {
-      const ts = Date.parse(m.updated_at);
+      const ts = Date.parse(m.updated_at ?? '');
       return Number.isFinite(ts) ? ts >= cutoff : true;
     });
   }

@@ -10,7 +10,7 @@ import { decayClass } from './logic.ts';
 import { openMemoryFile } from './coreMemoryOps.ts';
 
 // 时间一律转本地时区展示，账本里的 UTC ISO 不直接给用户看。
-const localTime = (iso?: string) => (iso ? new Date(iso).toLocaleString('zh-CN') : '未取数');
+const localTime = (iso?: string | null) => (iso ? new Date(iso).toLocaleString('zh-CN') : '未记录');
 
 function locLabel(loc: MemoryStoreLocation | null): string {
   if (!loc) return '加载中…';
@@ -83,7 +83,7 @@ export function MemoryDrawer({
           {!rec.pinned && !rec.locked && !rec.archived && ''}
         </span>
         <b>标签</b><span>{rec.tags.join(', ') || '无'}</span>
-        <b>访问 / 强化</b><span>{rec.access_count} / {rec.reinforce_count}</span>
+        <b>访问 / 强化</b><span>{rec.access_count === null ? '未记录' : `${rec.access_count} / ${rec.reinforce_count ?? '未记录'}`}</span>
         <b>合并谱系</b><span>{rec.merged_from ? `合并自 ${rec.merged_from.join(', ')}` : '无'}</span>
         <b>创建 / 更新</b><span>{localTime(rec.created_at)} / {localTime(rec.updated_at)}</span>
         <b>层级生成</b><span data-testid="drawer-layer-gen-at">
@@ -144,13 +144,13 @@ export function MemoryDrawer({
         </button>
       </div>
       <div className="row" style={{ marginTop: 8 }}>
-        <label style={{ fontSize: 12, color: 'var(--muted)' }}>重要度 {Math.round(rec.importance * 100)}%</label>
+        <label style={{ fontSize: 12, color: 'var(--muted)' }}>重要度 {rec.importance === null ? '未记录' : `${Math.round(rec.importance * 100)}%`}</label>
         <div className="bar" style={{ flex: 1, height: 8, background: 'var(--panel2)', borderRadius: 4, overflow: 'hidden' }}>
-          <div data-testid="ro-importance" style={{ width: `${rec.importance * 100}%`, height: '100%', background: 'var(--accent)' }} />
+          <div data-testid="ro-importance" style={{ width: `${(rec.importance ?? 0) * 100}%`, height: '100%', background: 'var(--accent)' }} />
         </div>
-        <label style={{ fontSize: 12, color: 'var(--muted)' }}>置信 {Math.round(rec.confidence * 100)}%</label>
+        <label style={{ fontSize: 12, color: 'var(--muted)' }}>置信 {rec.confidence === null ? '未记录' : `${Math.round(rec.confidence * 100)}%`}</label>
         <div className="bar" style={{ flex: 1, height: 8, background: 'var(--panel2)', borderRadius: 4, overflow: 'hidden' }}>
-          <div data-testid="ro-confidence" style={{ width: `${rec.confidence * 100}%`, height: '100%', background: 'var(--ok)' }} />
+          <div data-testid="ro-confidence" style={{ width: `${(rec.confidence ?? 0) * 100}%`, height: '100%', background: 'var(--ok)' }} />
         </div>
         <span style={{ fontSize: 11, color: 'var(--dim)' }}>由程序控制（强化/裁决通道），可在生命周期页调参</span>
       </div>

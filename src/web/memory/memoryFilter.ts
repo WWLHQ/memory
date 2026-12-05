@@ -98,7 +98,7 @@ export function filterMemories(list: MemoryRecord[], f: MemoryFilter): MemoryRec
   const toTs = f.createdTo ? Date.parse(f.createdTo) : NaN;
   if (!Number.isNaN(fromTs) || !Number.isNaN(toTs)) {
     out = out.filter((m) => {
-      const ts = Date.parse(m.created_at);
+      const ts = Date.parse(m.created_at ?? '');
       if (Number.isNaN(ts)) return true; // 无法解析 → 不过滤（诚实保留）
       if (!Number.isNaN(fromTs) && ts < fromTs) return false;
       if (!Number.isNaN(toTs) && ts > toTs) return false;

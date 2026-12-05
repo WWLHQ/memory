@@ -35,12 +35,12 @@ test.describe('记忆管理页', () => {
     // 2026-11-22：tagline 描述文字删除；标题下只剩一行真实读数（两个红框合成一行）
     await expect(page.locator('.p0-tagline')).toHaveCount(0);
     await expect(page.locator('[data-testid="mm-page"]')).not.toContainText('六个视图同源');
-    const truth = page.locator('[data-testid="mm-truthline"]');
-    await expect(truth).toHaveCount(1);
-    for (const t of ['0 条记忆', '账本', '会话', 'L0', '冲突', '快照']) {
-      await expect(truth).toContainText(t);
-    }
-    // 不再有第二条元信息行：页头只有这一行读数
+    // 页头单行读数；账本位置/会话/L0 收进「库信息」浮层
+    const head = page.locator('[data-testid="mm-head"]');
+    await expect(head).toContainText('0 条');
+    await expect(head).toContainText('0 冲突');
+    await expect(head).toContainText('读取于');
+    await expect(page.locator('[data-testid="mm-truthline"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="mm-head"] .p0-ph-meta')).toHaveCount(0);
     await expect(page.locator('[data-testid="mm-head"] .p0-ph-sep')).toHaveCount(0);
     // 删掉重复副条后：筛选条与表格主体之间没有残留占位/空行
@@ -88,13 +88,11 @@ test.describe('记忆管理页', () => {
     await page.goto(APP);
     const m = await page.evaluate(() => {
       const h1 = document.querySelector('[data-testid="mm-head"] .mm-title-row h1') as HTMLElement | null;
-      const t = document.querySelector('[data-testid="mm-truthline"]') as HTMLElement | null;
+      const titleRow = document.querySelector('[data-testid="mm-head"] .mm-title-row') as HTMLElement | null;
       const head = document.querySelector('[data-testid="mm-head"]') as HTMLElement | null;
       const actions = document.querySelector('[data-testid="mm-head"] .mm-head-actions') as HTMLElement | null;
       const pageEl = document.querySelector('.mm-library-app .mm-page') as HTMLElement | null;
-      if (!h1 || !t || !head || !actions || !pageEl) return null;
-      const a = h1.getBoundingClientRect();
-      const b = t.getBoundingClientRect();
+      if (!h1 || !titleRow || !head || !actions || !pageEl) return null;
       const c = actions.getBoundingClientRect();
       const p = pageEl.getBoundingClientRect();
       const cs = getComputedStyle(head);
@@ -102,7 +100,7 @@ test.describe('记忆管理页', () => {
       const pageCs = getComputedStyle(pageEl);
       return {
         fontSize: parseFloat(h1cs.fontSize),
-        titleToTruth: b.top - a.bottom,
+        titleRowHeight: titleRow.getBoundingClientRect().height,
         headMarginBottom: parseFloat(cs.marginBottom),
         pageWidth: p.width,
         actionsRightGap: Math.abs((p.right - parseFloat(pageCs.paddingRight)) - c.right),
@@ -113,8 +111,7 @@ test.describe('记忆管理页', () => {
     expect(m).not.toBeNull();
     expect(m!.fontSize).toBeCloseTo(19, 0);
     expect(m!.pageWidth).toBeLessThanOrEqual(1180);
-    expect(m!.titleToTruth).toBeGreaterThanOrEqual(0);
-    expect(m!.titleToTruth).toBeLessThanOrEqual(10);
+    expect(m!.titleRowHeight).toBeLessThanOrEqual(28);
     expect(m!.headMarginBottom).toBeLessThanOrEqual(14);
     expect(m!.actionsRightGap).toBeLessThanOrEqual(2);
     expect(m!.overflowX).toBeLessThanOrEqual(1);

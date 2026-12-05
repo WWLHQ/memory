@@ -112,7 +112,7 @@ export function PersonalMemoryPanel({ open, onClose, onOpenFull }: PersonalMemor
         content: c.content,
         sourceAgent: c.sourceAgent ?? '未知 agent',
         sourceRefId: c.id,
-        originTs: Number.isFinite(Date.parse(c.createdAt)) ? Date.parse(c.createdAt) : undefined,
+        originTs: Number.isFinite(Date.parse(c.createdAt ?? '')) ? Date.parse(c.createdAt ?? '') : undefined,
       });
       setCandidates((prev) => prev.filter((x) => x.id !== c.id));
       refresh();
@@ -134,7 +134,7 @@ export function PersonalMemoryPanel({ open, onClose, onOpenFull }: PersonalMemor
         content: c.content,
         sourceAgent: c.sourceAgent ?? '未知 agent',
         sourceRefId: c.id,
-        originTs: Number.isFinite(Date.parse(c.createdAt)) ? Date.parse(c.createdAt) : undefined,
+        originTs: Number.isFinite(Date.parse(c.createdAt ?? '')) ? Date.parse(c.createdAt ?? '') : undefined,
       };
       const imported = await importPersonalFromAgent(input);
       try {

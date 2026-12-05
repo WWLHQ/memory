@@ -4,7 +4,8 @@ import type { MemoryRecord } from './types.ts';
 import { decayClass, summarizeContent } from './logic.ts';
 import { fmtLayerGen } from '../shared/layerTime.ts';
 
-function Pct({ v, warn, err }: { v: number; warn?: boolean; err?: boolean }) {
+function Pct({ v, warn, err }: { v: number | null; warn?: boolean; err?: boolean }) {
+  if (v === null) return <span className="dim">未记录</span>;
   const pct = Math.round(Math.max(0, Math.min(1, v)) * 100);
   return (
     <span className={`pct${err ? ' err' : warn ? ' warn' : ''}`} title={`${pct}%`}>
@@ -13,7 +14,8 @@ function Pct({ v, warn, err }: { v: number; warn?: boolean; err?: boolean }) {
   );
 }
 
-function fmt(iso: string): string {
+function fmt(iso: string | null): string {
+  if (!iso) return '未记录';
   try {
     return new Date(iso).toLocaleDateString('zh-CN');
   } catch {
@@ -55,13 +57,15 @@ export function MemoryRow({
       </td>
       <td style={colWidths ? { width: colWidths[4], minWidth: colWidths[4] } : undefined}><Pct v={rec.importance} /></td>
       <td style={colWidths ? { width: colWidths[5], minWidth: colWidths[5] } : undefined}><Pct v={rec.confidence} /></td>
-      <td style={colWidths ? { width: colWidths[6], minWidth: colWidths[6] } : undefined}>{rec.access_count} / {rec.reinforce_count}</td>
+      <td style={colWidths ? { width: colWidths[6], minWidth: colWidths[6] } : undefined}>
+        {rec.access_count === null ? '未记录' : `${rec.access_count} / ${rec.reinforce_count ?? '未记录'}`}
+      </td>
       <td style={colWidths ? { width: colWidths[7], minWidth: colWidths[7] } : undefined}>
         {rec.pinned && <span className="icon pinned" title="已置顶">📌</span>}
         {rec.locked && <span className="icon locked" title="已锁定">🔒</span>}
         {rec.archived && <span className="icon archived" title="已归档">🗄️</span>}
       </td>
-      <td style={colWidths ? { width: colWidths[8], minWidth: colWidths[8] } : undefined}><span className={`temp ${temp}`}>{temp}</span></td>
+      <td style={colWidths ? { width: colWidths[8], minWidth: colWidths[8] } : undefined}><span className={`temp ${temp ?? 'unknown'}`}>{temp ?? '未记录'}</span></td>
       <td style={colWidths ? { width: colWidths[9], minWidth: colWidths[9] } : undefined}><span className="status">{rec.status}</span></td>
       <td style={colWidths ? { width: colWidths[10], minWidth: colWidths[10] } : undefined}>
         {rec.merged_from && rec.merged_from.length > 0

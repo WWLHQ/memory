@@ -8,7 +8,6 @@ import type { MemAgent } from '../../core/memagent/types.ts';
 import { getKernel, getKernelStorage, newRequestId } from '../kernel.ts';
 import { currentSessionId } from '../shared/session.ts';
 import { homeBaseUrl } from '../backend.ts';
-import { policyFor } from '../../core/memagent/forgetting.ts';
 import { checkL0ToL1Quality, filteredAuditDetail, QUALITY_GATE_VERSION } from '../../core/memagent/qualityGate.ts';
 import { layerSpecOf, LAYER_SPECS } from '../../core/memagent/layerRules.ts';
 import { forgettingPrefsFromSnapshot, isInternalPrefRow, isInternalPrefContent } from '../../core/memagent/paramsSnapshot.ts';
@@ -58,28 +57,35 @@ function getAgent(): Promise<MemAgent> {
   return Promise.resolve(getKernel());
 }
 
-/** 内核 Memory → 页面 MemoryRecord（完整映射，列表/详情共用） */
+/** 内核 Memory → 页面 MemoryRecord（完整映射，列表/详情共用）。
+ * 缺失字段一律保留 null / undefined，页面显示「未记录」；不补 0.5、0 或当前时间。
+ */
 export function toRecord(m: Memory): MemoryRecord {
-  const ageDays = Math.max(0, Math.floor((Date.now() - (m.created_at ?? Date.now())) / DAY));
+  const createdMs = typeof m.created_at === 'number' && Number.isFinite(m.created_at) ? m.created_at : null;
+  const updatedMs = typeof m.updated_at === 'number' && Number.isFinite(m.updated_at) ? m.updated_at : null;
+  const ageDays = createdMs === null
+    ? null
+    : Math.max(0, Math.floor((Date.now() - createdMs) / DAY));
   return {
     id: m.mem_id,
     content: m.content, // L1 主内容 = 脱敏原文（未精炼记录也只有这一层真实内容）
     type: CATEGORY_TO_TYPE[m.category] ?? 'fact',
     tags: m.tags ?? [],
-    importance: m.importance ?? 0.5,
-    confidence: m.confidence ?? 0.5,
-    access_count: m.access_count ?? 0,
-    reinforce_count: m.reinforce_count ?? 0,
+    tags_recorded: m.tags !== undefined,
+    importance: m.importance ?? null,
+    confidence: m.confidence ?? null,
+    access_count: m.access_count ?? null,
+    reinforce_count: m.reinforce_count ?? null,
     pinned: m.pinned,
     locked: m.locked,
     archived: m.decay_class === 'archived',
     status: deriveMemoryStatus(m),
     merged_from: m.merged_from,
     merged_into: m.merged_into,
-    created_at: new Date(m.created_at ?? Date.now()).toISOString(),
-    updated_at: new Date(m.updated_at ?? m.created_at ?? Date.now()).toISOString(),
+    created_at: createdMs === null ? null : new Date(createdMs).toISOString(),
+    updated_at: updatedMs === null ? null : new Date(updatedMs).toISOString(),
     ageDays,
-    halfLifeDays: m.half_life_days ?? policyFor(m.category).half_life_days,
+    halfLifeDays: m.half_life_days ?? null,
     // §19.3 采集来源
     source_agent: m.created_by_agent,
     refined_by: m.refined_by,
@@ -106,7 +112,9 @@ function mergeBack(prev: MemoryRecord, m: Memory): MemoryRecord {
     locked: m.locked,
     archived: d === 'archived',
     status: deriveMemoryStatus(m),
-    updated_at: new Date(m.updated_at ?? Date.now()).toISOString(),
+    updated_at: typeof m.updated_at === 'number' && Number.isFinite(m.updated_at)
+      ? new Date(m.updated_at).toISOString()
+      : prev.updated_at,
     version: m.version,
     pending_sync: m.pending_sync,
     conflict_id: m.conflict_id,
@@ -189,8 +197,8 @@ export interface AgentMemoryCandidate {
   content: string;
   /** 来源 agent 名（coreListMemories 的 source_agent）；手动写入可能为 null */
   sourceAgent: string | null;
-  /** 原始创建时间 ISO（用于「日期」展示） */
-  createdAt: string;
+  /** 原始创建时间 ISO（用于「日期」展示）；null = 历史行未记录 */
+  createdAt: string | null;
   /** 可读层（如 L1） */
   layer: string | null;
   /** 页面六类（decision/pitfall/...） */

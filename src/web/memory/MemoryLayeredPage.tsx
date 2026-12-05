@@ -61,7 +61,8 @@ const L0_ACTION_TEXT: Record<string, string> = {
 type LayerContentMap = Record<LayerId, Record<string, string | null>>;
 type L0View = 'none' | 'session' | 'self';
 
-function shortTime(iso: string | number): string {
+function shortTime(iso: string | number | null): string {
+  if (iso === null) return '未记录';
   const d = new Date(iso);
   if (!Number.isFinite(d.getTime())) return '未记录';
   const p = (n: number) => String(n).padStart(2, '0');
@@ -358,7 +359,7 @@ export function MemoryLayeredPage({ load = coreListMemories }: { load?: () => Pr
         { k: '状态', v: statusLabel(selectedMem.status) },
         { k: '来源', v: selectedMem.source_agent ?? '手动' },
         { k: '该层内容', v: text ? `${text.length} 字` : '该层暂无内容' },
-        { k: '更新', v: selectedMem.updated_at },
+        { k: '更新', v: selectedMem.updated_at ?? '未记录' },
       ],
     });
   }, [selectedMem, selectedLayer, layerContent]);
@@ -852,7 +853,7 @@ function DetailPanel({
       <div className="kv"><span className="k">层级归属</span><span className="v">{rec.layer ?? '未记录'}{derivedFrom ? ' · 派生' : ' · 自身'}</span></div>
       <div className="kv"><span className="k">类型</span><span className="v">{typeLabel(rec.type)}</span></div>
       <div className="kv"><span className="k">状态</span><span className="v"><span className={`st ${rec.status}`}>{statusLabel(rec.status)}</span></span></div>
-      <div className="kv"><span className="k">重要度</span><span className="v">{rec.importance.toFixed(2)}</span></div>
+      <div className="kv"><span className="k">重要度</span><span className="v">{rec.importance === null ? '未记录' : rec.importance.toFixed(2)}</span></div>
       <div className="kv"><span className="k">更新</span><span className="v">{shortTime(rec.updated_at)}</span></div>
       <div className="kv"><span className="k">层生成</span><span className="v" data-testid="layered-layer-gen-at">{fmtLayerGen(rec.layers_generated_at)}</span></div>
 

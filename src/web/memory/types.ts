@@ -27,13 +27,15 @@ export interface MemoryRecord {
   content: string;
   type: MemoryType;
   tags: string[];
-  /** 0–1，下限 0.1（17.4） */
-  importance: number;
-  /** 0–1，下限 0.05（2.4.2 规则4） */
-  confidence: number;
-  /** 访问次数（与 reinforce 分家，17.4） */
-  access_count: number;
-  reinforce_count: number;
+  /** 账本是否真的记录了 tags；缺失与「记录为空数组」必须区分 */
+  tags_recorded?: boolean;
+  /** 0–1，下限 0.1（17.4）；null = 账本未记录，不补默认值 */
+  importance: number | null;
+  /** 0–1，下限 0.05（2.4.2 规则4）；null = 账本未记录 */
+  confidence: number | null;
+  /** 访问次数（与 reinforce 分家，17.4）；null = 账本未记录 */
+  access_count: number | null;
+  reinforce_count: number | null;
   pinned: boolean;
   locked: boolean;
   archived: boolean;
@@ -41,12 +43,12 @@ export interface MemoryRecord {
   /** 合并谱系（15.2 / 17.9） */
   merged_from?: string[];
   merged_into?: string;
-  created_at: string;
-  updated_at: string;
-  /** 距今天数（用于 decay 推导，17.5） */
-  ageDays: number;
-  /** 半衰期天数（17.5），下限钳制 >0 */
-  halfLifeDays: number;
+  created_at: string | null;
+  updated_at: string | null;
+  /** 距今天数（用于 decay 推导，17.5）；null = 无创建时间，无法计算 */
+  ageDays: number | null;
+  /** 半衰期天数（17.5）；null = 账本未记录，不拿类别默认值冒充 */
+  halfLifeDays: number | null;
   /** 采集来源（§19.3 双通道）：manual / webhook / mcp；undefined = 手动写入页 */
   source_agent?: string;
   /** 采集会话 ID（§5.4 幂等键的一部分） */

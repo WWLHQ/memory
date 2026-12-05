@@ -23,7 +23,7 @@ import {
   type LayerPolicySnapshot,
 } from './coreMemoryOps.ts';
 import { filterAndPaged, initialMemoryFilter, type MemoryFilter } from './memoryFilter.ts';
-import type { MemoryRecord } from './types.ts';
+import type { MemoryOp, MemoryRecord } from './types.ts';
 
 type TabId = 'memory' | 'attention' | 'layers';
 const TAB_IDS: TabId[] = ['memory', 'attention', 'layers'];
@@ -97,9 +97,38 @@ function fmtWhen(value: string | null | undefined, withDate = true): string {
     : `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
-function fmtImportance(v: number): string {
+function fmtImportance(v: number | null): string {
+  if (v === null) return '未记录';
   const n = Math.round(v * 100) / 100;
   return n === 0 ? '0.00' : n.toFixed(2);
+}
+
+function fmtCount(v: number | null): string {
+  return v === null ? '未记录' : String(v);
+}
+
+/** 表头稿 ID 口径：去掉 mem_ 前缀；超 8 位保留前 4 + … + 后 3，避免同前缀撞车。 */
+function displayId(id: string): string {
+  const body = id.replace(/^mem_/, '');
+  return body.length <= 8 ? body : `${body.slice(0, 4)}…${body.slice(-3)}`;
+}
+
+function decayText(value: string | null | undefined): string {
+  if (!value) return '未记录';
+  const labels: Record<string, string> = { hot: '热', warm: '温', cold: '冷', dormant: '休眠', archived: '归档', frozen: '冻结' };
+  return labels[value] ?? value;
+}
+
+function refinedView(m: MemoryRecord): string {
+  if (m.refined_by === 'llm') return 'LLM';
+  if (m.refined_by === 'llm_partial') return 'LLM（部分）';
+  if (m.refined_by === 'stub') return '模板（未接 LLM）';
+  return '未记录';
+}
+
+function agedNow(m: MemoryRecord, halfLife: number | null = m.halfLifeDays): boolean {
+  return halfLife !== null && m.ageDays !== null
+    && Number.isFinite(halfLife) && halfLife > 0 && m.ageDays > halfLife;
 }
 
 function statusView(m: MemoryRecord): { label: string; cls: string } {
@@ -126,7 +155,8 @@ function layerOf(m: MemoryRecord): string {
 /** 表头「写入来源」：只展示账本真实 source_agent，不拿精炼成本冒充来源。 */
 function writeSourceView(m: MemoryRecord): { label: string; auto: boolean; title: string } {
   const src = m.source_agent ?? '';
-  if (!src || src === 'manual') return { label: '手动写入', auto: false, title: '账本未记录采集来源 = 手动写入页' };
+  if (!src) return { label: '未记录来源', auto: false, title: '账本未记录 source_agent；不推断为手动写入' };
+  if (src === 'manual') return { label: '手动写入', auto: false, title: 'source_agent=manual' };
   if (src === 'webhook' || src === 'webchat') return { label: '网页采集', auto: true, title: `source_agent=${src}` };
   if (src === 'mcp') return { label: 'MCP', auto: true, title: 'source_agent=mcp' };
   return { label: src, auto: true, title: `source_agent=${src}` };
@@ -140,8 +170,7 @@ function attentionReasons(m: MemoryRecord): AttentionReason[] {
   if (m.conflict_id) out.push('冲突');
   if (m.pending_sync) out.push('待上行');
   if (m.locked) out.push('锁定');
-  if (m.status === 'archived' || m.status === 'dormant'
-    || (Number.isFinite(m.halfLifeDays) && m.halfLifeDays > 0 && m.ageDays > m.halfLifeDays)) {
+  if (m.status === 'archived' || m.status === 'dormant' || agedNow(m)) {
     out.push('到龄');
   }
   return out;
@@ -170,8 +199,10 @@ interface LayerStat {
 }
 
 /** 11 列账本（勾选 / ID / 摘要 / 层级 / 状态 / 重要性 / 半衰期 / 访问 / 最近更新 / 写入来源 / 操作）+ 行右键 */
-export const COL_WIDTHS_DEFAULT = [32, 72, 300, 48, 78, 94, 60, 48, 90, 100, 52];
-export const COL_WIDTHS_KEY = 'mm.grid.colWidths.v1';
+export const COL_WIDTHS_DEFAULT = [32, 72, 0, 48, 78, 94, 60, 48, 90, 100, 52];
+export const COL_WIDTHS_KEY = 'mm.grid.colWidths.v2';
+/** 摘要列 0 = auto：吸收剩余宽度，保持其余列与设计稿同宽 */
+const SUMMARY_COL = 2;
 
 /** 列宽读盘：只接受与列数一致、且在 [44,520] 内的真实数值（勾选列可窄到 24），异常时回落默认（不写坏账） */
 function readColWidths(): number[] {
@@ -179,7 +210,8 @@ function readColWidths(): number[] {
     const raw = localStorage.getItem(COL_WIDTHS_KEY);
     const arr = raw ? (JSON.parse(raw) as unknown) : null;
     if (Array.isArray(arr) && arr.length === COL_WIDTHS_DEFAULT.length
-      && arr.every((n, i) => typeof n === 'number' && Number.isFinite(n) && n >= (i === 0 ? 24 : 44) && n <= 520)) {
+      && arr.every((n, i) => typeof n === 'number' && Number.isFinite(n)
+        && (i === SUMMARY_COL ? n >= 0 : n >= (i === 0 ? 24 : 44)) && n <= 520)) {
       return arr as number[];
     }
   } catch {
@@ -231,7 +263,8 @@ export function MemoryGrid({
   function startResize(index: number, ev: React.PointerEvent) {
     ev.preventDefault();
     ev.stopPropagation();
-    dragRef.current = { index, startX: ev.clientX, startW: widthsRef.current[index] };
+    const startW = widthsRef.current[index] || Math.round(ev.currentTarget.parentElement?.getBoundingClientRect().width ?? 300);
+    dragRef.current = { index, startX: ev.clientX, startW };
     const move = (e: PointerEvent) => {
       const d = dragRef.current;
       if (!d) return;
@@ -282,7 +315,9 @@ export function MemoryGrid({
     setMenu({ rec, x, y });
   }
 
-  const totalWidth = widths.reduce((a, b) => a + b, 0);
+  // 摘要列 auto 不参与固定宽度；其余列之和 + 摘要最小宽 = 表格最小宽度
+  const fixedWidth = widths.reduce((sum, w, i) => sum + (i === SUMMARY_COL ? 0 : w), 0);
+  const minTableWidth = Math.max(1040, fixedWidth + 44);
   const heads: { label: string; cls?: string; sort?: boolean }[] = [
     { label: '', cls: 'mm-check-col' }, { label: 'ID' }, { label: '摘要', sort: true }, { label: '层级' },
     { label: '状态' }, { label: '重要性', cls: 'num', sort: true }, { label: '半衰期', cls: 'num', sort: true },
@@ -310,9 +345,11 @@ export function MemoryGrid({
 
   return (
     <div className="table-wrap mm-table-wrap">
-      <table className="grid mm-grid" data-testid="memory-table" style={{ minWidth: totalWidth }}>
+      <table className="grid mm-grid" data-testid="memory-table" style={{ minWidth: minTableWidth }}>
         <colgroup>
-          {widths.map((w, i) => <col key={i} style={{ width: w }} />)}
+          {widths.map((w, i) => (
+            <col key={i} className={i === SUMMARY_COL ? 'mm-col-summary' : undefined} style={i === SUMMARY_COL && w === 0 ? undefined : { width: w }} />
+          ))}
         </colgroup>
         <thead>
           <tr>
@@ -369,7 +406,7 @@ export function MemoryGrid({
                     onChange={() => toggleOne(m.id)}
                   />
                 </td>
-                <td className="mono idc" title={m.id}>{shortId(m.id, 12)}</td>
+                <td className="mono idc" title={m.id}>{displayId(m.id)}</td>
                 <td className="mm-summary" title={m.content}>
                   <span className="mm-type-chip">{TYPE_LABEL[m.type] ?? m.type}</span>
                   <span className="trunc">{m.content}</span>
@@ -384,14 +421,14 @@ export function MemoryGrid({
                   </span>
                 </td>
                 <td className="num">
-                  <span className="mm-impcell">
-                    <span className="mm-impbar"><i style={{ width: `${Math.round(m.importance * 100)}%` }} /></span>
+                  <span className={`mm-impcell ${m.importance === null ? 'missing' : ''}`}>
+                    <span className="mm-impbar"><i style={{ width: `${Math.round((m.importance ?? 0) * 100)}%` }} /></span>
                     <span>{fmtImportance(m.importance)}</span>
                   </span>
                 </td>
-                <td className="num">{Number.isFinite(m.halfLifeDays) ? `${m.halfLifeDays} 天` : '未记录'}</td>
-                <td className="num">{m.access_count}</td>
-                <td title={m.updated_at}>{fmtWhen(m.updated_at)}</td>
+                <td className="num">{m.halfLifeDays === null ? '未记录' : `${m.halfLifeDays} 天`}</td>
+                <td className="num">{fmtCount(m.access_count)}</td>
+                <td title={m.updated_at ?? undefined}>{fmtWhen(m.updated_at)}</td>
                 <td className="mm-source" title={ws.title}><i className={`dot-src ${ws.auto ? 'auto' : ''}`} />{ws.label}</td>
                 <td className="ra">
                   <span className="mm-row-actions">
@@ -481,6 +518,7 @@ export function MemoryManagementPage() {
   const [snapshotAt, setSnapshotAt] = useState<Date | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
+  const [opBusy, setOpBusy] = useState(false);
   const [attentionFilter, setAttentionFilter] = useState<'all' | AttentionReason>('all');
 
   const memories = useKernelLoad('memory-management-list', loadMemories);
@@ -579,10 +617,14 @@ export function MemoryManagementPage() {
       if (s.halfLifeDays !== undefined) {
         halfLife = `${s.halfLifeDays} 天（全局覆盖）`;
       } else if (count > 0) {
-        const hs = layerRows.map((m) => m.halfLifeDays).filter((n) => Number.isFinite(n) && n > 0);
-        const min = Math.min(...hs);
-        const max = Math.max(...hs);
-        halfLife = Number.isFinite(min) ? (min === max ? `${min} 天（按类别）` : `${min}–${max} 天（按类别）`) : '按类别默认';
+        const hs = layerRows
+          .map((m) => m.halfLifeDays)
+          .filter((n): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0);
+        const min = hs.length > 0 ? Math.min(...hs) : null;
+        const max = hs.length > 0 ? Math.max(...hs) : null;
+        halfLife = min !== null && max !== null
+          ? (min === max ? `${min} 天（按类别）` : `${min}–${max} 天（按类别）`)
+          : '按类别默认';
       } else {
         halfLife = '按类别默认';
       }
@@ -596,7 +638,7 @@ export function MemoryManagementPage() {
       for (const m of layerRows) {
         lastWrite = maxIso(lastWrite, m.updated_at);
         const half = s.halfLifeDays ?? m.halfLifeDays;
-        if (m.status === 'archived' || m.status === 'dormant' || (Number.isFinite(half) && half > 0 && m.ageDays > half)) {
+        if (m.status === 'archived' || m.status === 'dormant' || agedNow(m, half)) {
           aged += 1;
         }
       }
@@ -636,9 +678,9 @@ export function MemoryManagementPage() {
         { k: '层级', v: layerOf(selectedRecord), mono: true },
         { k: '状态', v: st.label },
         { k: '重要度', v: fmtImportance(selectedRecord.importance), mono: true },
-        { k: '置信度', v: selectedRecord.confidence.toFixed(2), mono: true },
-        { k: '访问', v: String(selectedRecord.access_count), mono: true },
-        { k: '最近更新', v: selectedRecord.updated_at },
+        { k: '置信度', v: selectedRecord.confidence === null ? '未记录' : selectedRecord.confidence.toFixed(2), mono: true },
+        { k: '访问', v: fmtCount(selectedRecord.access_count), mono: true },
+        { k: '最近更新', v: selectedRecord.updated_at ?? '未记录' },
         { k: '冲突', v: selectedRecord.conflict_id ?? '无记录' },
       ],
     });
@@ -693,6 +735,33 @@ export function MemoryManagementPage() {
     } catch (e) {
       setDrawerEdit({ ...drawerEdit, busy: false });
       setToast(`保存失败：${String((e as Error)?.message ?? e)}`);
+    }
+  }
+
+  /** 详情动作：全部走 coreApplyOp 的真实内核通道，成功后重读账本。 */
+  async function runRecordOp(rec: MemoryRecord, op: MemoryOp) {
+    if (opBusy) return;
+    if (rec.locked && op !== 'unlock') {
+      setToast('已锁定：先解锁再操作');
+      return;
+    }
+    setOpBusy(true);
+    try {
+      const r = await coreApplyOp(rec, op);
+      if (!r?.ok) {
+        setToast(r?.audit === 'locked_blocked' ? '操作失败：条目已锁定' : '操作失败：内核未执行');
+        return;
+      }
+      const msg: Partial<Record<MemoryOp, string>> = {
+        pin: '已置顶', unpin: '已取消置顶', lock: '已锁定', unlock: '已解锁',
+        archive: '已归档', restore: '已恢复', delete: '已删除',
+      };
+      setToast(`${msg[op] ?? '已完成'} · 审计 ${r.audit}`);
+      refreshAll();
+    } catch (e) {
+      setToast(`操作失败：${String((e as Error)?.message ?? e)}`);
+    } finally {
+      setOpBusy(false);
     }
   }
 
@@ -757,7 +826,7 @@ export function MemoryManagementPage() {
     const rank = (r: { rec: MemoryRecord }) => (r.rec.conflict_id ? 0 : r.rec.pending_sync ? 1 : r.rec.locked ? 2 : 3);
     return rows
       .filter((r) => r.reasons.length > 0)
-      .sort((a, b) => rank(a) - rank(b) || Date.parse(b.rec.updated_at) - Date.parse(a.rec.updated_at));
+      .sort((a, b) => rank(a) - rank(b) || Date.parse(b.rec.updated_at ?? '') - Date.parse(a.rec.updated_at ?? ''));
   }, [memories.data]);
 
   const attentionCounts = useMemo(() => {
@@ -766,8 +835,7 @@ export function MemoryManagementPage() {
       conflict: conflictLoad.phase === 'ok' ? Math.max(conflictLoad.data?.length ?? 0, rows.filter((m) => m.conflict_id).length) : null,
       pending: rows.filter((m) => m.pending_sync).length,
       locked: rows.filter((m) => m.locked).length,
-      aged: rows.filter((m) => m.status === 'archived' || m.status === 'dormant'
-        || (Number.isFinite(m.halfLifeDays) && m.halfLifeDays > 0 && m.ageDays > m.halfLifeDays)).length,
+      aged: rows.filter((m) => m.status === 'archived' || m.status === 'dormant' || agedNow(m)).length,
       categories: new Set(attentionAll.flatMap((r) => r.reasons)).size,
     };
   }, [memories.data, conflictLoad.phase, conflictLoad.data, attentionAll]);
@@ -810,15 +878,15 @@ export function MemoryManagementPage() {
   const sessionText = session.loading ? '会话读取中' : session.role === 'admin' ? '管理员' : session.role === 'member' ? '普通成员' : '未登录';
   const l0Text = l0.session ? `已解锁 ${formatRemaining(l0.remainingMs)}` : '已锁定';
   const conflictText = conflictLoad.phase === 'error'
-    ? '读取失败'
+    ? '冲突读取失败'
     : conflictLoad.phase === 'loading'
-      ? '读取中'
-      : `${attentionCounts.conflict ?? 0} 待裁决`;
+      ? '冲突读取中'
+      : `${attentionCounts.conflict ?? 0} 冲突`;
 
   return (
     <div className="mm-app mm-library-app" data-density={density} data-testid="mm-page">
       <div className="mm-page">
-        {/* 设计稿页头：19px 标题 + 条数/冲突/快照；右侧 L0 徽标 / 库信息 / 刷新 / ＋新建。 */}
+        {/* 设计稿页头：单行 19px 标题 + 条数/冲突/读取时间；其余读数收进「库信息」。 */}
         <header className="mm-head" data-testid="mm-head">
           <div className="mm-head-main">
             <div className="mm-title-row">
@@ -826,26 +894,15 @@ export function MemoryManagementPage() {
               <span className="mm-total-count" data-testid="mm-head-count">{(memories.data ?? []).length} 条</span>
               <button
                 type="button"
-                className="mm-conflict-chip"
+                className={`mm-conflict-chip${(attentionCounts.conflict ?? 0) > 0 ? ' bad' : ''}`}
                 onClick={() => goTab('attention')}
                 title="打开待处理队列（冲突 / 待上行 / 锁定 / 到龄）"
               >
                 {conflictText}
               </button>
-              <span className="mm-snap">{`快照 ${snapshotAt ? fmtWhen(snapshotAt.toISOString(), false) : '尚未读取'}`}</span>
-            </div>
-            <div className="mm-truthline" data-testid="mm-truthline" title="本页三个页签读同一份内核账本快照；以下均为真实读数，不是示例数据">
-              <span>{`账本 ${(memories.data ?? []).length} 条记忆`}</span>
-              <span className="mm-truth-sep">·</span>
-              <span>{storage.phase === 'ok' ? storageText : '账本位置读取中…'}</span>
-              <span className="mm-truth-sep">·</span>
-              <span>会话 {sessionText}</span>
-              <span className="mm-truth-sep">·</span>
-              <span>L0 {l0Text}</span>
-              <span className="mm-truth-sep">·</span>
-              <span>冲突 {conflictText}</span>
-              <span className="mm-truth-sep">·</span>
-              <span>{`快照 ${snapshotAt ? fmtWhen(snapshotAt.toISOString(), false) : '尚未读取'}`}</span>
+              <span className="mm-snap" title="本页读取账本的完成时间，不是账本版本时间">
+                {`读取于 ${snapshotAt ? fmtWhen(snapshotAt.toISOString(), false) : '尚未读取'}`}
+              </span>
             </div>
           </div>
           <div className="mm-head-actions">
@@ -875,7 +932,7 @@ export function MemoryManagementPage() {
                   <div><dt>会话</dt><dd>{sessionText}</dd></div>
                   <div><dt>L0</dt><dd>{l0Text}</dd></div>
                   <div><dt>冲突队列</dt><dd>{conflictText}</dd></div>
-                  <div><dt>快照</dt><dd>{snapshotAt ? fmtWhen(snapshotAt.toISOString(), false) : '尚未读取'}</dd></div>
+                  <div><dt>读取时间</dt><dd>{snapshotAt ? fmtWhen(snapshotAt.toISOString(), false) : '尚未读取'}</dd></div>
                 </dl>
                 <div className="mm-info-actions">
                   <button type="button" className="mm-btn" onClick={() => goView('security', 'security.html')}>L0 与安全</button>
@@ -975,12 +1032,12 @@ export function MemoryManagementPage() {
               ) : (memories.data?.length ?? 0) === 0 ? (
                 <div className="p0-empty dashed" data-testid="mm-empty-ledger">
                   <b>账本暂无记忆（真实 0 条）</b>
-                  <div>这里没有注入种子或演示条目；写入页产生第一条真实记忆后，此表才出现行。</div>
+                  <div>写入第一条记忆后显示。</div>
                 </div>
               ) : paged.total === 0 ? (
                 <div className="p0-empty dashed" data-testid="mm-empty-filter">
                   <b>当前筛选无命中</b>
-                  <div>{selectedLayer ? `层 ${selectedLayer} 在该筛选下没有记录。` : '筛选条件保留在筛选条里，可一键重置。'}</div>
+                  <div>{selectedLayer ? `层 ${selectedLayer} 无匹配记录。` : '当前筛选无匹配。'}</div>
                   <div className="p0-row-actions"><button type="button" className="mm-btn" onClick={resetFilter}>重置筛选</button></div>
                 </div>
               ) : (
@@ -1045,6 +1102,7 @@ export function MemoryManagementPage() {
                     <span className="mm-type-chip">{TYPE_LABEL[rec.type] ?? rec.type}</span>
                     <span className="cell-status"><i className={`dot ${st.cls}`} />{st.label}</span>
                     <span className="mm-spacer" />
+                    <button type="button" className="mm-icon-btn" disabled={!canOpenFile} title={canOpenFile ? '打开记忆文件' : '浏览器模式无法打开记忆文件'} onClick={() => void openFile(rec)} aria-label="打开记忆文件"><Glyph name="open" /></button>
                     <button type="button" className="mm-icon-btn" onClick={() => setSelectedId(null)} aria-label="关闭详情"><Glyph name="x" /></button>
                   </div>
                   <div className="mm-ins-badges">
@@ -1053,7 +1111,7 @@ export function MemoryManagementPage() {
                     {rec.locked ? <span className="tag red">锁定</span> : null}
                     {rec.conflict_id ? <span className="tag red">冲突</span> : null}
                   </div>
-                  <h2 className="mm-ins-title">{shortId(rec.id, 20)}</h2>
+                  <h2 className="mm-ins-title" title={rec.content} data-testid="mm-detail-content">{rec.content}</h2>
                   {drawerEdit && drawerEdit.id === rec.id ? (
                     <textarea
                       className="mm-drawer-edit"
@@ -1063,20 +1121,26 @@ export function MemoryManagementPage() {
                       aria-label="编辑记忆正文"
                       data-testid="mm-edit-input"
                     />
-                  ) : (
-                    <div className="mm-ins-content" data-testid="mm-detail-content">{rec.content}</div>
-                  )}
+                  ) : null}
                   <div className="mm-ins-facts">
-                    <div><span>重要性</span><b>{fmtImportance(rec.importance)}</b><i className="mm-impbar"><i style={{ width: `${Math.round(rec.importance * 100)}%` }} /></i></div>
-                    <div><span>半衰期</span><b>{Number.isFinite(rec.halfLifeDays) ? `${rec.halfLifeDays} 天` : '未记录'}</b></div>
-                    <div><span>访问 / 强化</span><b>{rec.access_count} / {rec.reinforce_count}</b></div>
+                    <div><span>重要性</span><b>{fmtImportance(rec.importance)}</b><i className="mm-impbar"><i style={{ width: `${Math.round((rec.importance ?? 0) * 100)}%` }} /></i></div>
+                    <div><span>半衰期</span><b>{rec.halfLifeDays === null ? '未记录' : `${rec.halfLifeDays} 天`}</b></div>
+                    <div><span>访问 / 强化</span><b>{fmtCount(rec.access_count)} / {fmtCount(rec.reinforce_count)}</b></div>
                     <div><span>写入来源</span><b>{ws.label}</b></div>
+                  </div>
+                  <div className="mm-ins-tags" data-testid="mm-detail-tags">
+                    <span className="mm-ins-label">标签</span>
+                    {rec.tags.length > 0 ? rec.tags.map((tag) => <span key={tag} className="tag gray">{tag}</span>) : (
+                      <span className="mm-ins-missing">{rec.tags_recorded === false ? '未记录' : '无标签'}</span>
+                    )}
                   </div>
                   <dl className="mm-detail-list mm-ins-meta">
                     <div><dt>ID</dt><dd className="mono">{rec.id}</dd></div>
                     <div><dt>层级</dt><dd>{layerOf(rec)}</dd></div>
-                    <div><dt>温度</dt><dd>{rec.decay_class ?? '未记录'}</dd></div>
-                    <div><dt>置信度</dt><dd>{rec.confidence.toFixed(2)}</dd></div>
+                    <div><dt>温度</dt><dd>{decayText(rec.decay_class)}</dd></div>
+                    <div><dt>置信度</dt><dd>{rec.confidence === null ? '未记录' : rec.confidence.toFixed(2)}</dd></div>
+                    <div><dt>精炼</dt><dd>{refinedView(rec)}</dd></div>
+                    <div><dt>锁定</dt><dd>{rec.locked ? '已锁定' : '未锁定'}</dd></div>
                     <div><dt>版本</dt><dd>{rec.version ?? '未记录'}</dd></div>
                     <div><dt>同步</dt><dd>{syncView(rec).label}</dd></div>
                     <div><dt>创建</dt><dd>{fmtWhen(rec.created_at)}</dd></div>
@@ -1094,13 +1158,18 @@ export function MemoryManagementPage() {
                       </>
                     ) : (
                       <>
-                        <button type="button" className="mm-btn primary" disabled={rec.locked} title={rec.locked ? 'locked：内核拒绝改写' : '编辑正文并写回原条目'} onClick={() => startDrawerEdit(rec)} data-testid="mm-edit-btn">
+                        <button type="button" className="mm-btn primary" disabled={rec.locked || opBusy} title={rec.locked ? '已锁定：先解锁' : '编辑正文并写回原条目'} onClick={() => startDrawerEdit(rec)} data-testid="mm-edit-btn">
                           编辑
                         </button>
-                        <button type="button" className="mm-btn" disabled={!canOpenFile} title={canOpenFile ? '在系统中打开记忆文件' : '浏览器模式无法打开记忆文件'} onClick={() => void openFile(rec)}>
-                          <Glyph name="open" />打开记忆文件
+                        <button type="button" className="mm-btn" disabled={rec.locked || opBusy} title={rec.locked ? '已锁定：先解锁' : '置顶这条记忆'} onClick={() => void runRecordOp(rec, rec.pinned ? 'unpin' : 'pin')} data-testid="mm-pin-btn">
+                          {rec.pinned ? '取消置顶' : '置顶'}
                         </button>
-                        <button type="button" className="mm-btn" onClick={() => setSelectedId(null)}>关闭</button>
+                        <button type="button" className="mm-btn" disabled={opBusy} title={rec.locked ? '解锁后可再次操作' : '锁定后仅可解锁'} onClick={() => void runRecordOp(rec, rec.locked ? 'unlock' : 'lock')} data-testid="mm-lock-btn">
+                          {rec.locked ? '解锁' : '锁定'}
+                        </button>
+                        <button type="button" className="mm-btn" disabled={rec.locked || opBusy} title={rec.locked ? '已锁定：先解锁' : rec.archived ? '恢复为活跃' : '归档这条记忆'} onClick={() => void runRecordOp(rec, rec.archived ? 'restore' : 'archive')} data-testid="mm-archive-btn">
+                          {rec.archived ? '恢复' : '归档'}
+                        </button>
                       </>
                     )}
                   </div>
@@ -1154,7 +1223,7 @@ export function MemoryManagementPage() {
               ) : memories.phase === 'error' ? (
                 <div className="p0-empty dashed"><b>账本没读到</b><div>原因：{memories.error}</div><div className="p0-row-actions"><button type="button" className="mm-btn" onClick={memories.retry}>重试</button></div></div>
               ) : attentionRows.length === 0 ? (
-                <div className="p0-empty" data-testid="mm-attention-empty"><b>没有待处理项</b><div>当前账本没有冲突、待上行、锁定或到龄记录。</div></div>
+                <div className="p0-empty" data-testid="mm-attention-empty"><b>没有待处理项</b><div>当前账本无待处理记录。</div></div>
               ) : (
                 <div className="mm-queue-wrap">
                   <table className="mm-queue" data-testid="mm-attention-table">
@@ -1177,7 +1246,7 @@ export function MemoryManagementPage() {
               <div className="mm-panel-foot">
                 <span>{attentionRows.length} 项</span>
                 <span className="lf-sp" />
-                <span>冲突在冲突裁决页处理；到龄与归档在生命周期页处理</span>
+                <span>冲突去裁决页；到龄/归档去生命周期页</span>
               </div>
             </div>
           </section>
@@ -1187,8 +1256,8 @@ export function MemoryManagementPage() {
               <h2>分层策略</h2>
               <span className="mm-panel-count">{layerStats.length} 层 · {layerTotal} 条</span>
               <span className="mm-spacer" />
-              <button type="button" className="mm-link" onClick={refreshAll}>刷新快照</button>
               <button type="button" className="mm-link" onClick={() => goView('params', 'params.html')}>查看参数 →</button>
+              <button type="button" className="mm-link" onClick={() => goView('security', 'security.html')}>L0 与安全 →</button>
             </div>
             {layerPolicy.phase === 'loading' ? (
               <div className="p0-empty">正在读取分层策略…</div>
@@ -1221,7 +1290,7 @@ export function MemoryManagementPage() {
             <div className="mm-panel-foot">
               <span>分层记录 {layerTotal} 条；L0 密文不计入此表</span>
               <span className="lf-sp" />
-              <span>到龄 = 温度 archived/dormant 或 ageDays &gt; 半衰期（按行快照计算）</span>
+              <span>到龄按行快照判定</span>
             </div>
           </section>
         )}
@@ -1243,7 +1312,7 @@ export function MemoryManagementPage() {
             <div className="mm-ctx-head">
               <b>记忆详情</b>
               <span className="mm-spacer" />
-              <span className="mm-ctx-hint">常驻 · 点外部不关闭</span>
+              <span className="mm-ctx-hint">常驻</span>
               <button type="button" className="mm-icon-btn" onClick={() => setCtxDetail(null)} aria-label="关闭详情" data-testid="mm-ctx-close"><Glyph name="x" /></button>
             </div>
             <div className="mm-drawer-sub">
@@ -1252,17 +1321,25 @@ export function MemoryManagementPage() {
               <span>{statusView(rec).label}</span>
               {rec.locked ? <span className="tag red">locked</span> : null}
             </div>
+            <div className="mm-ins-tags">
+              <span className="mm-ins-label">标签</span>
+              {rec.tags.length > 0 ? rec.tags.map((tag) => <span key={tag} className="tag gray">{tag}</span>) : (
+                <span className="mm-ins-missing">{rec.tags_recorded === false ? '未记录' : '无标签'}</span>
+              )}
+            </div>
             <dl className="mm-detail-list">
               <div><dt>ID</dt><dd className="mono">{rec.id}</dd></div>
               <div><dt>层级</dt><dd>{layerOf(rec)}</dd></div>
-              <div><dt>温度</dt><dd>{rec.decay_class ?? '未记录'}</dd></div>
+              <div><dt>温度</dt><dd>{decayText(rec.decay_class)}</dd></div>
               <div><dt>重要度</dt><dd>{fmtImportance(rec.importance)}</dd></div>
-              <div><dt>置信度</dt><dd>{rec.confidence.toFixed(2)}</dd></div>
-              <div><dt>访问 / 强化</dt><dd>{rec.access_count} / {rec.reinforce_count}</dd></div>
+              <div><dt>置信度</dt><dd>{rec.confidence === null ? '未记录' : rec.confidence.toFixed(2)}</dd></div>
+              <div><dt>访问 / 强化</dt><dd>{fmtCount(rec.access_count)} / {fmtCount(rec.reinforce_count)}</dd></div>
+              <div><dt>精炼</dt><dd>{refinedView(rec)}</dd></div>
+              <div><dt>锁定</dt><dd>{rec.locked ? '已锁定' : '未锁定'}</dd></div>
               <div><dt>创建</dt><dd>{fmtWhen(rec.created_at)}</dd></div>
               <div><dt>最近更新</dt><dd>{fmtWhen(rec.updated_at)}</dd></div>
-              <div><dt>半衰期</dt><dd>{rec.halfLifeDays} 天</dd></div>
-              <div><dt>来源</dt><dd>{rec.source_agent ?? '手动写入'}</dd></div>
+              <div><dt>半衰期</dt><dd>{rec.halfLifeDays === null ? '未记录' : `${rec.halfLifeDays} 天`}</dd></div>
+              <div><dt>来源</dt><dd>{writeSourceView(rec).label}</dd></div>
               <div><dt>版本</dt><dd>{rec.version ?? '未记录'}</dd></div>
               <div><dt>同步</dt><dd>{syncView(rec).label}</dd></div>
               <div><dt>冲突 ID</dt><dd className="mono">{rec.conflict_id ?? '无记录'}</dd></div>
