@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { AuditRecord } from '../types.ts';
 import {
   DEFAULT_FEEDBACK_POLICY, DEFAULT_RECALL_WEIGHTS, DEFAULT_SCHEDULE_FLAGS,
-  DEFAULT_EVOLUTION, DEFAULT_SCHEDULE_EXPRS, type GrowthConfig,
+  DEFAULT_EVOLUTION, DEFAULT_SCHEDULE_EXPRS, DEFAULT_SCORE_SHAPE, type GrowthConfig,
 } from '../../../shared/growthConfig.ts';
 import { InMemoryStorage } from '../storage.ts';
 import {
@@ -45,6 +45,7 @@ const currentConfig = (l1: number): GrowthConfig => ({
   // M0：新增两块必填字段，测试夹具取默认值（默认即改造前行为）
   evolution: { ...DEFAULT_EVOLUTION },
   schedule_exprs: { ...DEFAULT_SCHEDULE_EXPRS },
+  score_shape: { ...DEFAULT_SCORE_SHAPE },
 });
 
 /** 50 条（25 正 / 25 负）；分数 0.55 / 0.45，阈值 0.5 可分 */

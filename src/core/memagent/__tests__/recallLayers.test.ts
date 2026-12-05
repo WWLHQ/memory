@@ -79,13 +79,25 @@ describe('A4 · trimOrder（超预算先删哪层）', () => {
     for (const id of l3Ids) expect(r.hits.map((h) => h.mem_id)).toContain(id);
   });
 
-  it('auto 档不接管 trimOrder：L5 仍在（全局按分数裁剪，行为与改造前一致）', async () => {
+  /**
+   * 2026-12-05 口径变更：auto 档打分改成「rel 主导 + 元数据 ±δ 门控」后，L5 靠 conf 0.95
+   * 拿到的 0.13 系数优势被压成 0.013，不再能压过 rel 差异 —— 它现在是最低分、被裁掉。
+   * 这是预期结果（元数据不再能凭置信度把低 rel 条目顶上来），不是 trimOrder 接管。
+   * 判据随之从「L5 仍在」改为「按分数裁且不按层优先」：
+   *   · 手动模式的 trimOrder（先删 L5）由上一例 fact_first 钉住；
+   *   · auto 档这里验「只按 score 降序裁、payload 仍 ≤3000、conf 最低的 L2 反而保留」——
+   *     若 auto 开始接管 trimOrder 或按置信度优先删，这条会红。
+   */
+  it('auto 档不接管 trimOrder：只按分数裁（L2 置信度最低却保留）', async () => {
     const { ma, storage } = makeAgent();
-    const { l5Id } = await seedLayers(ma, storage, BIG);
+    await seedLayers(ma, storage, BIG);
 
     const r = await ma.recall({ query: KEY, project_id: 'P1', top_k: 5 });
 
     expect(r.payload_tokens).toBeLessThanOrEqual(3000);
-    expect(r.hits.map((h) => h.mem_id)).toContain(l5Id);
+    expect(r.hits.length).toBe(4); // 5 条候选裁 1 条
+    const scores = r.hits.map((h) => h.score);
+    expect(scores).toEqual([...scores].sort((a, b) => b - a));
+    expect(layersOf(r.hits)).toContain('L2'); // conf 0.06 最低，仍保留 → 不是按置信度裁
   });
 });

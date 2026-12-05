@@ -2359,3 +2359,18 @@ status: draft
 | 语义粗排接线（P3-A） | `types.ts` `HybridRecallOptions.denseScan`；`agent.ts` 三条降级纪律（降级不扫描 / 空 Map 整段回退 / 单条缺失回退 hash 不归 0）+ 语义分**不融合覆盖率** + 词法补选 `topK/2` + 审计 `rel_basis`/`dense_covered` | `hybridRecall.test.ts`「A 方案 · denseScan 全库语义粗排」4 例 |
 | 量纲对齐 | `hybridRank.ts` `blendUnrankedRel`：未进 RRF 榜者压到 `[0, floor)`，防止语义保底分（0.5–0.9）压过榜上命中 | `hybridRecall.test.ts`「blendUnrankedRel 量纲对齐」4 例 |
 | 索引保活 | `denseWarmup.ts` `onIndex`（正文去重**之前**回调，缓存命中轮同样回调）；`sqliteStorage.ts` `DenseIndexHook`/`attachDenseIndex`（put/CAS 后 ensure、delete 后 drop、钩子抛错不阻断账本）；`main.ts` 启动 20s + 预热完成/失败各 reload 一次 | `denseWarmup.test.ts`「onIndex 索引映射」3 例、`sqliteStorage.test.ts`「dense 索引钩子」4 例 |
+
+## 批次69（2026-12-05）：打分口径收口（score_shape 可配 / 门控 / rel 指数）
+
+> 方案真源：`specs/检索召回方案-gpahal-bge-m3-int8-2026-12-03.md` §十四。
+
+| 能力 | 代码落点 | 测试 |
+|---|---|---|
+| 形状配置 | `shared/growthConfig.ts`：`ScoreShape{gate_delta,rel_exp_boost}`、`DEFAULT_SCORE_SHAPE{0.10,0}`、`LEGACY_SCORE_SHAPE{1,0}`、`validScoreShape`；`GrowthConfig.score_shape` + `normalizeGrowthConfig` 坏块回退 | `shared/__tests__/growthConfig.test.ts`「打分形状契约」3 例 + 既有「合法自定义原样保留」补字段 |
+| 打分内核 | `forgetting.ts`：`scoreFromParts` 改 `rel^(1+κ·boost) × ((1-δ)+δ·线性和)`，`scoreMemory` 透传 `shape`；δ=1/κ=0 逐位回退旧公式；默认 κ=0（门控存在时 rel 指数负贡献） | `scoreParts.test.ts`「产品语义」4 例（κ=0 可手算 / δ=0 元数据退出 / δ=0.10 差距压到 1/10 / 两套口径并存）+ 原有逐位用例改双口径 |
+| 打分形状接线 | `agent.ts`：`scoreShape = manualMw ? LEGACY_SCORE_SHAPE : growthCfg.score_shape`（手动模式全幅保 A3，auto 门控），三处 `scoreMemory` 传入 | `recallModeWeights`（4 例全绿）、`recallLayers`（auto 裁剪用例按新口径改写） |
+| 离线评估同源 | `evolution/recallEval.ts`：`rescoreRow`/`rankIds` 加 `shape`、`EvalInput.shape`；纯权重比较显式传 LEGACY | `recallEval.test.ts` 新增「默认形状 ≠ LEGACY」1 例，端到端用例显式 LEGACY |
+| 配置继承 | `web/growth/coreGrowth.ts`：`score_shape` 列入 Omit 并 `?? ledger.score_shape`（保存任何块都不重置 δ/κ）；`regression.ts` 判重回归原样继承 | `coreGrowthPreserve.test.ts` 既有用例覆盖继承语义 |
+| 文案（产品语义） | `FeedbackLoopPage` 新增「这些权重的作用：只做门控微调」；`GrowthPage` 采纳提示改「门控微调」 | 无（文案，随页渲染） |
+
+> **门禁（2026-12-05 实跑）**：全量 `vitest run` 4939 例 / 6 红均为既有（AssistantPage、auditTrailHonesty×2、phase5E、phase5F、phase6Gate）；`tsc -p tsconfig.json` 与 `tsconfig.electron.json` 均 0 错；C 闸双变异红（`coef = lin` 忽略 δ → 5 红；`base = relevance` 忽略 κ → 2 红），还原后 64 例绿。

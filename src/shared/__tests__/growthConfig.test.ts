@@ -9,6 +9,7 @@ import {
   SCHEDULE_TASKS, normalizeGrowthConfig, normalizeEvolutionConfig, normalizeScheduleExprs,
   resolveScheduleExpr, validEvolutionConfig, validFeedbackPolicy, validRecallWeights, validThresholds,
   validateScheduleExpr, validWeights, minIntervalMinutes, EVOLUTION_MODES,
+  DEFAULT_SCORE_SHAPE, LEGACY_SCORE_SHAPE, validScoreShape,
 } from '../growthConfig.ts';
 import {
   MIN_NEGATIVES, MIN_SAMPLES, RECALL_SUGGEST_MIN_RECALLS, RECALL_SUGGEST_WINDOW_DAYS,
@@ -62,6 +63,8 @@ describe('growthConfig 单一真源', () => {
     // P2-9-③：mode_dispatch 为可选命名空间，未给出 = null（旧账本口径，不伪造词表）
     expect(normalizeGrowthConfig(custom)).toEqual({
       ...custom, evolution: DEFAULT_EVOLUTION, schedule_exprs: DEFAULT_SCHEDULE_EXPRS, mode_dispatch: null,
+      // 2026-12-05：score_shape 为必填项，未给出时取默认（δ=0.10 / κ=0）
+      score_shape: DEFAULT_SCORE_SHAPE,
     });
   });
 
@@ -141,6 +144,39 @@ describe('召回打分权重 recall_weights（GAP-1 契约层）', () => {
     expect(normalizeGrowthConfig({ recall_weights: w }).recall_weights).toEqual(w);
     // 0.1+0.2+0.3+0.4 在浮点下不精确等于 1 → 容差 1e-6 内必须仍判合法
     expect(validRecallWeights({ w_f: 0.1, w_i: 0.2, w_c: 0.3, w_a: 0.4 })).toBe(true);
+  });
+});
+
+/**
+ * 2026-12-05：打分形状 score_shape（δ 门控 / κ 的 rel 指数）。
+ * 这里的契约不是「旧账本行为不变」——新形状是有意的排序口径变更；契约是：
+ *   ① 默认值固定为 δ=0.10 / κ=0（δ 临时值，P2 后按样本重扫；κ=0 是离线重算结论，
+ *      门控存在时 rel 指数是负贡献，见 `specs/检索召回方案…` §十四）；
+ *   ② 坏块整块回退默认，绝不按比例修正；
+ *   ③ LEGACY(δ=1, κ=0) 必须能逐位回退旧公式（由 scoreParts.test 的逐位用例钉住）。
+ */
+describe('打分形状 score_shape（2026-12-05 契约层）', () => {
+  it('默认 δ=0.10 / κ=0；LEGACY 为 δ=1 / κ=0', () => {
+    expect(DEFAULT_SCORE_SHAPE).toEqual({ gate_delta: 0.10, rel_exp_boost: 0 });
+    expect(LEGACY_SCORE_SHAPE).toEqual({ gate_delta: 1, rel_exp_boost: 0 });
+    expect(validScoreShape(DEFAULT_SCORE_SHAPE)).toBe(true);
+    expect(validScoreShape(LEGACY_SCORE_SHAPE)).toBe(true);
+  });
+
+  it('缺字段 / 越界 / 非数字 / null → validScoreShape 为 false', () => {
+    expect(validScoreShape({ gate_delta: 0.1 })).toBe(false);                       // 缺 κ
+    expect(validScoreShape({ gate_delta: 1.2, rel_exp_boost: 0 })).toBe(false);     // δ 越界
+    expect(validScoreShape({ gate_delta: 0.1, rel_exp_boost: -0.1 })).toBe(false);  // κ 为负
+    expect(validScoreShape({ gate_delta: '0.1', rel_exp_boost: 0.2 })).toBe(false);
+    expect(validScoreShape(null)).toBe(false);
+  });
+
+  it('坏块整块回退默认；合法自定义原样保留（可存 δ=1/κ=0 作回退开关）', () => {
+    expect(normalizeGrowthConfig({ score_shape: { gate_delta: 5 } }).score_shape).toEqual(DEFAULT_SCORE_SHAPE);
+    expect(normalizeGrowthConfig({}).score_shape).toEqual(DEFAULT_SCORE_SHAPE);
+    const custom = { gate_delta: 0.05, rel_exp_boost: 0 };
+    expect(normalizeGrowthConfig({ score_shape: custom }).score_shape).toEqual(custom);
+    expect(normalizeGrowthConfig({ score_shape: LEGACY_SCORE_SHAPE }).score_shape).toEqual(LEGACY_SCORE_SHAPE);
   });
 });
 

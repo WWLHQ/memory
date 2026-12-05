@@ -6,7 +6,7 @@ import {
   samplesFromAudits, signTestP, type EvalSample,
 } from '../evolution/recallEval.ts';
 import type { MemDetailRow } from '../forgetting.ts';
-import type { RecallWeights } from '../../../shared/growthConfig.ts';
+import { LEGACY_SCORE_SHAPE, type RecallWeights } from '../../../shared/growthConfig.ts';
 import { InMemoryStorage } from '../storage.ts';
 import type { AuditRecord } from '../types.ts';
 
@@ -25,16 +25,24 @@ describe('M2-1：同批 mems_detail 两套权重重排（可手算复现）', ()
   const wFrom: RecallWeights = { w_f: 0.5, w_i: 0.2, w_c: 0.2, w_a: 0.1 };
   const wTo: RecallWeights = { w_f: 0.1, w_i: 0.2, w_c: 0.2, w_a: 0.5 };
 
-  it('rescoreRow 与手算一致', () => {
+  // 只用权重做变量时显式传 LEGACY（δ=1、κ=0），否则默认形状（δ=0.10/κ=0.20）会一起变。
+  it('rescoreRow 与手算一致（LEGACY 形状）', () => {
     // c: 0.9 * (0.5*0.9 + 0.2*0.5 + 0.2*0.5 + 0.1*0) = 0.9 * 0.65 = 0.585
-    expect(rescoreRow(rows[2], wFrom)).toBe(0.585);
+    expect(rescoreRow(rows[2], wFrom, LEGACY_SCORE_SHAPE)).toBe(0.585);
     // d: 0.9 * (0.1*0.5 + 0.2*0.5 + 0.2*0.5 + 0.5*1) = 0.9 * 0.75 = 0.675
-    expect(rescoreRow(rows[3], wTo)).toBe(0.675);
+    expect(rescoreRow(rows[3], wTo, LEGACY_SCORE_SHAPE)).toBe(0.675);
   });
 
-  it('from 序 [c,d,e,b,a] / to 序 [d,e,c,b,a]，与手算完全一致', () => {
-    expect(rankIds(rows, wFrom)).toEqual(['c', 'd', 'e', 'b', 'a']);
-    expect(rankIds(rows, wTo)).toEqual(['d', 'e', 'c', 'b', 'a']);
+  it('from 序 [c,d,e,b,a] / to 序 [d,e,c,b,a]（LEGACY 形状）', () => {
+    expect(rankIds(rows, wFrom, LEGACY_SCORE_SHAPE)).toEqual(['c', 'd', 'e', 'b', 'a']);
+    expect(rankIds(rows, wTo, LEGACY_SCORE_SHAPE)).toEqual(['d', 'e', 'c', 'b', 'a']);
+  });
+
+  it('默认形状（δ=0.10 / κ=0.20）与在线 scoreMemory 同源且与 LEGACY 不同', () => {
+    // c: rel=0.9 且 boost=0（κ 分支不生效）→ 0.9 * (0.9 + 0.1*0.65) = 0.9 * 0.965 = 0.8685
+    expect(rescoreRow(rows[2], wFrom)).toBeCloseTo(0.869, 3);
+    // 形状确实生效：默认值不等于 LEGACY 值，避免「参数被忽略」的假绿
+    expect(rescoreRow(rows[2], wFrom)).not.toBe(rescoreRow(rows[2], wFrom, LEGACY_SCORE_SHAPE));
   });
 });
 
@@ -124,7 +132,8 @@ describe('M2 端到端：权重改好 → suggest；纯函数不改账（M2-6）
 
   it('40 次同构召回：to 权重把 pos 顶到第一 → gain>0.02 且 p 显著 → suggest，topN 标注', () => {
     const samples = Array.from({ length: 40 }, () => ({ ...one }));
-    const r = evaluateRecallWeights({ samples, wFrom, wTo, minSamples: 30 });
+    // 纯权重比较：形状钉成 LEGACY，让「权重变化」是唯一变量
+    const r = evaluateRecallWeights({ samples, wFrom, wTo, minSamples: 30, shape: LEGACY_SCORE_SHAPE });
     expect(r.status).toBe('suggest');
     expect(r.samples).toBe(40);
     expect(r.improved).toBe(40);

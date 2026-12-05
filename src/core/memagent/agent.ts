@@ -27,6 +27,7 @@ import { matchedTerms } from './hitHighlight.ts';
 import { buildSupersedeHit, mergeSupersededHits, probeSupersededTargets } from './recallSupersede.ts';
 import { isConcreteMode, modeSpec, modeWeights, normalizeScene, resolveMode, type LayerKey, type ModeDispatchConfig } from './recallModes.ts';
 import type { RecallWeights } from '../../shared/growthConfig.ts';
+import { LEGACY_SCORE_SHAPE } from '../../shared/growthConfig.ts';
 import type { L0BlobStore } from './l0Store.ts';
 import { ulid } from './ulid.ts';
 import { createPersonalApi, selectPersonalRecall } from './personal.ts';
@@ -262,6 +263,13 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
       weightsSource = 'growth:v1';
     }
     const sampleTopN = growthCfg.evolution.sample_top_n;
+    // 2026-12-05：打分形状（δ 门控 / κ 的 rel 指数）与权重同源于 growth:v1；旧账本无该字段 → 默认新形状。
+    //
+    // 手动模式（5 个具体模式）保留 **全幅** 形状（LEGACY：δ=1、κ=0）：模式权重本身就是用户的显式排序
+    // 偏好——「fact_first = 我要最可信的」「event_replay = 我要最近的」，此时元数据就该主导。
+    // 实测依据：δ=0.10 会把 0.15 的置信度差压成 0.015，fact_first 的「高置信旧记忆胜出」直接不成立
+    // （recallModeWeights 用例红），等于把 A3 特性做废。auto 档才是「语义应主导」的场景，走新形状。
+    const scoreShape = manualMw ? LEGACY_SCORE_SHAPE : growthCfg.score_shape;
 
     // REQ-013 / C1：从 query 提取本地时区 query_timestamp（零命中回退到「现在」），仅当检测到时间意图时
     // 才对命中时间窗的记忆做温和加权（不打断既有排序；recallModes.ts 单一真源不变）。
@@ -431,7 +439,7 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
           : (qTokens
             ? fuseRelevance(cos, tokenCoverageWeighted(qTokens, docTokenSet(m.mem_id, m.content)), RELEVANCE_FUSION_LAMBDA)
             : cos);
-        let score = scoreMemory(m, relevance, now, recallWeights);
+        let score = scoreMemory(m, relevance, now, recallWeights, scoreShape);
         // REQ-013 / C1：仅当 query 检测到时间意图且记忆命中时间窗时温和加权（乘性，不破坏排序单调性）。
         if (timeDetected && hitTimeWindow(queryTs, m.created_at, TIME_WINDOW_MARGIN_MS)) score *= TIME_WINDOW_BONUS;
         return { m, relevance, score };
@@ -485,7 +493,7 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
             target,
             probe: p,
             // 口径不另立：目标分数仍走同一套 scoreMemory，relevance 取影子的相似度
-            score: scoreMemory(target, p.sim, now, recallWeights),
+            score: scoreMemory(target, p.sim, now, recallWeights, scoreShape),
             matched_terms: matchedTerms(req.query, target.content),
           }));
         }
@@ -564,7 +572,7 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
         for (const { m, sim } of backfill) {
           hits.push({
             mem_id: m.mem_id, content: m.content, layer: m.layer, decay_class: m.decay_class,
-            pinned: m.pinned, locked: m.locked, score: Math.round(scoreMemory(m, sim, now, recallWeights) * 1000) / 1000,
+            pinned: m.pinned, locked: m.locked, score: Math.round(scoreMemory(m, sim, now, recallWeights, scoreShape) * 1000) / 1000,
             evidence_ref: `l0:${m.mem_id}`,
             matched_terms: matchedTerms(req.query, m.content),
             ...(m.source_excerpt ? { source_excerpt: m.source_excerpt } : {}),

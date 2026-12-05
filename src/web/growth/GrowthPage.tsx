@@ -287,7 +287,7 @@ export function GrowthPage() {
       setReal(fresh);
       setRecallWeights(cfg.recall_weights);
       setAudit(fresh.growthAudit.slice().reverse());
-      show('已采纳召回权重建议：写入 growth:v1，下次召回按新权重排序');
+      show('已采纳召回权重建议：写入 growth:v1，下次召回按新权重做门控微调（相关性主导排序）');
     } catch {
       show('采纳失败：内核暂不可达');
     }

@@ -69,6 +69,43 @@ export const DEFAULT_RECALL_WEIGHTS: RecallWeights = {
   w_f: 0.35, w_i: 0.30, w_c: 0.15, w_a: 0.20,
 };
 
+/**
+ * 打分形状（2026-12-05 · 语义粗排收口）：把 `scoreMemory` 的两个可调旋钮从常量变成配置。
+ *
+ *   score = rel^(1 + κ·boost) × ((1-δ) + δ·(w_f·f + w_i·imp + w_c·conf + w_a·boost))
+ *
+ * 为什么必须可配、不能写死：δ 与 κ 的定标需要 30+ 条 dense-bge-m3 口径的召回样本，
+ * 当前审计里只有 17 条有效样本（`mems_detail` 长度 ≥3）。在这个量级上定死等于把小样本噪声
+ * 固化成产品行为，所以先固化**结构与缺口**，默认值只作临时值（2026-12-05 拍板 δ=0.10；κ 由 0.20 改为 0 ——
+ * 门控把系数压到 ±10% 之后，rel 指数项变成负贡献：plain 池 rel-top1 保留率 0.838 → 0.974，hybrid 0.851 → 0.872，
+ * dense 0.882 → 1.0）。P2 全量预热后样本上量，按「信噪比 ratio 与 rel-top1 保留率」重扫 δ∈{0.05,0.10,0.15}、κ∈{0,0.2,0.4}。
+ *
+ * 口径变更提示（不是兼容性 bug）：旧账本没有该字段 → 取本默认值，因此升级后**排序会发生一次
+ * 有意的变化**（元数据从「乘性主权重」降为「±δ 微调」）。需要退回旧口径时把 δ 设为 1、κ 设为 0，
+ * 此时公式逐位等于改造前的 `rel × 线性加权和`（单测钉住）。
+ */
+export interface ScoreShape {
+  /** 门控幅度 δ：1 = 元数据全幅（旧口径），0 = 元数据完全退出排序 */
+  gate_delta: number;
+  /** rel 指数系数 κ：0 = 线性；>0 时 boost 越饱和，rel 之间的差距被放大得越多 */
+  rel_exp_boost: number;
+}
+
+/**
+ * 默认形状：δ=0.10（元数据 ±10% 微调）+ κ=0（不做 rel 指数放大）。
+ * κ=0 是本轮离线重算的结论，不是省事：门控已经把系数压到窄带，再叠 rel 指数会让
+ * 「rel 高的条目反而被 boost 低的那一项拖下去」，三池的 rel-top1 保留率全部下降。
+ * 保留 κ 旋钮是为了 P2 样本上量后重扫，不是留个死字段。
+ */
+export const DEFAULT_SCORE_SHAPE: ScoreShape = {
+  gate_delta: 0.10, rel_exp_boost: 0,
+};
+
+/** 旧口径形状：δ=1、κ=0 —— 供 A/B 对照与回退使用，逐位等于改造前公式 */
+export const LEGACY_SCORE_SHAPE: ScoreShape = {
+  gate_delta: 1, rel_exp_boost: 0,
+};
+
 export const DEFAULT_THRESHOLDS: LayerThresholds = {
   L1: 0.70, L2: 0.75, L3: 0.80, L4: 0.85, L5: 0.90, L6: 0.90,
 };
@@ -436,6 +473,12 @@ export interface GrowthConfig {
    */
   recall_weights: RecallWeights;
   /**
+   * 打分形状（2026-12-05）。缺省/非法 → DEFAULT_SCORE_SHAPE（δ=0.10 / κ=0）。
+   * 注意：这不是「旧行为兼容」字段——旧账本读出来会按新形状排序，属有意变更；
+   * 回退旧口径需显式写 { gate_delta: 1, rel_exp_boost: 0 }。
+   */
+  score_shape: ScoreShape;
+  /**
    * 反馈回灌策略（批次61 GAP-2）。缺省/非法 → DEFAULT_FEEDBACK_POLICY（enabled:false），
    * 即「reject 只降 confidence」，与改造前逐字一致；只有用户显式启用才改变净化动作。
    */
@@ -480,9 +523,15 @@ export function validRecallWeights(v: unknown): v is RecallWeights {
   return Math.abs(sum - 1) <= 1e-6;
 }
 
-/** 阈值合法：六层齐全、各 0–1、L1→L6 单调不减 */
-export function validThresholds(v: unknown): v is LayerThresholds {
+/** 打分形状合法：两个旋钮都是 0–1 的有限数；缺一个或越界 → 整块回退默认（不按比例修正） */
+export function validScoreShape(v: unknown): v is ScoreShape {
   if (!v || typeof v !== 'object') return false;
+  const r = v as Record<string, unknown>;
+  return isUnit(r.gate_delta) && isUnit(r.rel_exp_boost);
+}
+
+/** 阈值合法：六层齐全、各 0–1、L1→L6 单调不减 */
+export function validThresholds(v: unknown): v is LayerThresholds {  if (!v || typeof v !== 'object') return false;
   const r = v as Record<string, unknown>;
   for (let i = 0; i < LAYERS.length; i++) {
     const cur = r[LAYERS[i]];
@@ -511,6 +560,7 @@ export function normalizeGrowthConfig(raw: unknown): GrowthConfig {
     thresholds: validThresholds(r.thresholds) ? { ...r.thresholds } : { ...DEFAULT_THRESHOLDS },
     schedule: normalizeScheduleFlags(r.schedule),
     recall_weights: validRecallWeights(r.recall_weights) ? { ...r.recall_weights } : { ...DEFAULT_RECALL_WEIGHTS },
+    score_shape: validScoreShape(r.score_shape) ? { ...r.score_shape } : { ...DEFAULT_SCORE_SHAPE },
     feedback_policy: validFeedbackPolicy(r.feedback_policy) ? { ...r.feedback_policy } : { ...DEFAULT_FEEDBACK_POLICY },
     evolution: normalizeEvolutionConfig(r.evolution),
     schedule_exprs: normalizeScheduleExprs(r.schedule_exprs),

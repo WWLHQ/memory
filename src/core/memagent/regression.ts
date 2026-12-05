@@ -407,6 +407,8 @@ export function evaluateRegression(
     // M0：进化可配项与调度表达式同样原样继承——判重回归只改写入权阈，不是进化轮本身。
     evolution: { ...current.evolution },
     schedule_exprs: { ...current.schedule_exprs },
+    // 2026-12-05：打分形状原样继承——判重回归不碰读出排序口径。
+    score_shape: { ...current.score_shape },
   };
   const after = {
     train: classify(train, bestWeights, bestThresholds),

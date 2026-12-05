@@ -7,7 +7,8 @@
 // 4) 诚实边界：只在 top N 内重排，第 N 名外换榜不可知（结论标注「在 top N 内评估」）。
 //
 // 本模块是**纯函数**：不读存储、不写审计。读取审计由调用方传入数组（M2-6：评估不做任何写入）。
-import type { RecallWeights } from '../../../shared/growthConfig.ts';
+import type { RecallWeights, ScoreShape } from '../../../shared/growthConfig.ts';
+import { DEFAULT_SCORE_SHAPE } from '../../../shared/growthConfig.ts';
 import { type MemDetailRow } from '../forgetting.ts';
 import type { AuditRecord } from '../types.ts';
 import { projectFeedbackEvents } from '../reflectionFeedback.ts';
@@ -24,17 +25,33 @@ export const DEFAULT_EVAL_K = 20;
 const round3 = (v: number): number => Math.round(v * 1000) / 1000;
 const avg = (xs: number[]): number => (xs.length === 0 ? 0 : xs.reduce((a, b) => a + b, 0) / xs.length);
 
-/** 用一套权重对 mems_detail 一行重算分数（与在线 scoreMemory 同一公式，但**不含 pinned +0.15**——tuple 未含 pinned，见诚实边界）。 */
-export function rescoreRow(row: MemDetailRow, w: RecallWeights): number {
+/**
+ * 用一套权重 + 打分形状对 mems_detail 一行重算分数
+ * （与在线 scoreMemory 同一公式，但**不含 pinned +0.15**——tuple 未含 pinned，见诚实边界）。
+ *
+ * shape 必须与在线生效值一致，否则离线结论与真实排序不同源。
+ * 默认取 `DEFAULT_SCORE_SHAPE`（δ=0.10 / κ=0）；只比较权重时传 `LEGACY_SCORE_SHAPE`，
+ * 让「权重变化」成为唯一变量（既有 A/B 用例的语义就是如此）。
+ */
+export function rescoreRow(
+  row: MemDetailRow, w: RecallWeights, shape: ScoreShape = DEFAULT_SCORE_SHAPE,
+): number {
   const [, rel, f, imp, conf, boost] = row;
-  const s = rel * (w.w_f * f + w.w_i * imp + w.w_c * conf + w.w_a * boost);
-  return round3(s);
+  const lin = w.w_f * f + w.w_i * imp + w.w_c * conf + w.w_a * boost;
+  const coef = 1 - shape.gate_delta + shape.gate_delta * lin;
+  const kappa = shape.rel_exp_boost;
+  const base = kappa > 0 && boost > 0
+    ? Math.pow(Math.max(0, Math.min(1, rel)), 1 + kappa * boost)
+    : rel;
+  return round3(base * coef);
 }
 
 /** 按一套权重给同一批 mems_detail 重排，返回 mem_id 顺序（分数降序；平分保持原序，稳定排序）。 */
-export function rankIds(rows: MemDetailRow[], w: RecallWeights): string[] {
+export function rankIds(
+  rows: MemDetailRow[], w: RecallWeights, shape: ScoreShape = DEFAULT_SCORE_SHAPE,
+): string[] {
   return rows
-    .map((row) => ({ id: row[0], score: rescoreRow(row, w) }))
+    .map((row) => ({ id: row[0], score: rescoreRow(row, w, shape) }))
     .sort((a, b) => b.score - a.score)
     .map((x) => x.id);
 }
@@ -132,6 +149,11 @@ export interface EvalInput {
   wTo: RecallWeights;
   /** 最小召回样本数（来自 evolution.min_samples.recall_count） */
   minSamples: number;
+  /**
+   * 打分形状（2026-12-05）。缺省 = DEFAULT_SCORE_SHAPE（与在线同源）。
+   * 只想比较权重、把形状固定成旧口径时传 LEGACY_SCORE_SHAPE（δ=1、κ=0）。
+   */
+  shape?: ScoreShape;
   /** 评估深度 k（默认 DEFAULT_EVAL_K=20） */
   k?: number;
   /** 护栏输入（可缺省=不设护栏）；由调用方按评估窗口算好传入 */
@@ -159,7 +181,8 @@ export interface RecallEvalResult {
 
 /** 单次召回：两套权重下各自重排后的 NDCG@k；无强正标签 → null（无法判别）。 */
 function evalOne(
-  rows: MemDetailRow[], labels: Record<string, number>, wFrom: RecallWeights, wTo: RecallWeights, k: number,
+  rows: MemDetailRow[], labels: Record<string, number>, wFrom: RecallWeights, wTo: RecallWeights,
+  k: number, shape: ScoreShape,
 ): { from: number; to: number } | null {
   const gainById = new Map<string, number>();
   let positives = 0;
@@ -169,8 +192,8 @@ function evalOne(
     if (g > 0) positives += 1;
   }
   if (positives === 0) return null;
-  const fromGains = rankIds(rows, wFrom).map((id) => gainById.get(id) ?? 0);
-  const toGains = rankIds(rows, wTo).map((id) => gainById.get(id) ?? 0);
+  const fromGains = rankIds(rows, wFrom, shape).map((id) => gainById.get(id) ?? 0);
+  const toGains = rankIds(rows, wTo, shape).map((id) => gainById.get(id) ?? 0);
   return { from: ndcgAtK(fromGains, k), to: ndcgAtK(toGains, k) };
 }
 
@@ -182,15 +205,16 @@ function evalOne(
  */
 export function evaluateRecallWeights(input: EvalInput): RecallEvalResult {
   const k = input.k ?? DEFAULT_EVAL_K;
+  const shape = input.shape ?? DEFAULT_SCORE_SHAPE;
   const strong: { from: number; to: number }[] = [];
   const weak: { from: number; to: number }[] = [];
   let topN = 0;
   for (const s of input.samples) {
     topN = Math.max(topN, s.rows.length);
-    const r = evalOne(s.rows, s.labels, input.wFrom, input.wTo, k);
+    const r = evalOne(s.rows, s.labels, input.wFrom, input.wTo, k, shape);
     if (r) strong.push(r);
     if (s.weakLabels) {
-      const wr = evalOne(s.rows, s.weakLabels, input.wFrom, input.wTo, k);
+      const wr = evalOne(s.rows, s.weakLabels, input.wFrom, input.wTo, k, shape);
       if (wr) weak.push(wr);
     }
   }

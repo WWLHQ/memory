@@ -59,8 +59,8 @@ export async function coreLoadGrowthConfig(): Promise<GrowthConfig> {
  * 写 growth:v1: preference 记录（旧记录 delete + 新记录 put，pinned 豁免 gc）+ param_save 审计。
  */
 export async function coreSaveGrowthConfig(
-  cfg: Omit<GrowthConfig, 'recall_weights' | 'feedback_policy' | 'evolution' | 'schedule_exprs'>
-    & Partial<Pick<GrowthConfig, 'recall_weights' | 'feedback_policy' | 'evolution' | 'schedule_exprs'>>,
+  cfg: Omit<GrowthConfig, 'recall_weights' | 'feedback_policy' | 'evolution' | 'schedule_exprs' | 'score_shape'>
+    & Partial<Pick<GrowthConfig, 'recall_weights' | 'feedback_policy' | 'evolution' | 'schedule_exprs' | 'score_shape'>>,
   requestId: string,
 ): Promise<{ request_id: string; mem_id: string; version: number }> {
   const { storage } = await getCtx();
@@ -74,6 +74,9 @@ export async function coreSaveGrowthConfig(
   const merged: GrowthConfig = {
     ...cfg,
     recall_weights: cfg.recall_weights ?? ledger.recall_weights,
+    // 2026-12-05：打分形状同样是「页面没有输入口」的块——不继承的话，任何一次保存
+    // （含采纳召回权重建议）都会把 δ/κ 静默重置成默认，等于用户调过的门控白调。
+    score_shape: cfg.score_shape ?? ledger.score_shape,
     feedback_policy: cfg.feedback_policy ?? ledger.feedback_policy,
     evolution: cfg.evolution ?? ledger.evolution,
     schedule_exprs: cfg.schedule_exprs ?? ledger.schedule_exprs,

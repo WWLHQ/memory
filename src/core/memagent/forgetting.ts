@@ -8,7 +8,7 @@ import { sha256hex } from './sync.ts';
 import type {
   AuditAction, AuditRecord, Category, DecayClass, Filter, Memory, StorageBackend, VectorBackend,
 } from './types.ts';
-import { DEFAULT_RECALL_WEIGHTS, type RecallWeights } from '../../shared/growthConfig.ts';
+import { DEFAULT_RECALL_WEIGHTS, DEFAULT_SCORE_SHAPE, type RecallWeights, type ScoreShape } from '../../shared/growthConfig.ts';
 import { readFeedbackSignals, type FeedbackSignalRead } from './feedbackSignal.ts';
 
 const DAY = 24 * 3600 * 1000;
@@ -77,28 +77,43 @@ export function scoreParts(m: Memory, now: number): ScoreParts {
   };
 }
 
-/** 第二步：按权重 + pinned 加分合成最终分并千分位取整。与旧 scoreMemory 逐位相同 */
+/** 第二步：按权重 + 打分形状 + pinned 加分合成最终分并千分位取整 */
 export function scoreFromParts(
   relevance: number,
   parts: ScoreParts,
   w: RecallWeights = SCORE_WEIGHTS,
   pinned = false,
+  shape: ScoreShape = DEFAULT_SCORE_SHAPE,
 ): number {
-  let score = relevance * (w.w_f * parts.f + w.w_i * parts.imp + w.w_c * parts.conf + w.w_a * parts.boost);
+  // 线性加权和（旧公式的系数项，值域 [0,1]）
+  const lin = w.w_f * parts.f + w.w_i * parts.imp + w.w_c * parts.conf + w.w_a * parts.boost;
+  // 2026-12-05：四分量从「乘性主权重」降为「门控微调」——δ=1 是全幅（旧口径），δ=0 是元数据完全退出。
+  // 原因（audit.mems_detail 实测）：语义口径下 rel 极差中位仅 0.054–0.134，而系数极差 0.07–0.21，
+  // 四分之三的召回里 rel 最高的条目被元数据挤出 top1；δ 把系数压到 [1-δ, 1]，让 rel 重新主导。
+  const coef = 1 - shape.gate_delta + shape.gate_delta * lin;
+  // rel 指数：κ>0 时 boost 越饱和、rel 差距被放大越多（boost 从「降低系数」改为「放大相关性」）
+  const kappa = shape.rel_exp_boost;
+  const base = kappa > 0 && parts.boost > 0
+    ? Math.pow(Math.max(0, Math.min(1, relevance)), 1 + kappa * parts.boost)
+    : relevance;
+  let score = base * coef;
   if (pinned) score += 0.15; // 置顶加分
   return Math.round(score * 1000) / 1000;
 }
 
 /**
- * 17.5/17.8 打分：score = relevance × (w_f·f + w_i·imp + w_c·conf + w_a·boost)
- * pinned +0.15 且免检进候选集（AC-03）；下限钳制防清零。
- * M1 后仅作薄包装（逻辑见 scoreParts + scoreFromParts），签名与调用点一行未变。
+ * 17.5/17.8 打分（2026-12-05 起形状可配）：
+ *   score = rel^(1+κ·boost) × ((1-δ) + δ·(w_f·f + w_i·imp + w_c·conf + w_a·boost))
+ * 默认 δ=0.10 / κ=0（κ 保留旋钮但不放大 rel，见 growthConfig 注释）；传 LEGACY_SCORE_SHAPE
+ * （δ=1、κ=0）即逐位回到改造前的
+ * `rel × 线性加权和`。pinned +0.15 且免检进候选集（AC-03）；下限钳制防清零。
  */
 export function scoreMemory(
   m: Memory, relevance: number, now: number,
   w: RecallWeights = SCORE_WEIGHTS,
+  shape: ScoreShape = DEFAULT_SCORE_SHAPE,
 ): number {
-  return scoreFromParts(relevance, scoreParts(m, now), w, m.pinned);
+  return scoreFromParts(relevance, scoreParts(m, now), w, m.pinned, shape);
 }
 
 /**

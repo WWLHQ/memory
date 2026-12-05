@@ -279,6 +279,8 @@ export function FeedbackLoopPage() {
               <div className="pp-row"><span className="k">反馈降档</span><span className="v">{snap.policy.enabled ? '已启用' : '未启用'} · 窗口 {snap.policy.windowDays} 天 · 阈值 {snap.policy.rejectDowngradeThreshold} 次拒绝</span></div>
               <div className="pp-row"><span className="k">进化</span><span className="v">{MODE_LABEL[snap.policy.evolutionMode] ?? '只出建议'} · 不改配置</span></div>
               <div className="pp-row"><span className="k">召回权重</span><span className="v">新鲜度 {Number(snap.policy.weights.w_f ?? 0).toFixed(2)} · 重要性 {Number(snap.policy.weights.w_i ?? 0).toFixed(2)} · 置信度 {Number(snap.policy.weights.w_c ?? 0).toFixed(2)} · 访问热度 {Number(snap.policy.weights.w_a ?? 0).toFixed(2)}</span></div>
+              {/* 2026-12-05 口径变更：四分量从「乘性主权重」降为「门控微调」——不改文案就是虚假承诺 */}
+              <div className="pp-row"><span className="k">这些权重的作用</span><span className="v">只做门控微调：相关性决定排序，四分量在 ±10% 内改写近似同分的条目</span></div>
               <div className="pp-row"><span className="k">净化</span><span className="v">{snap.purification.error ? `不可用：${snap.purification.error}` : `扫描 ${snap.purification.scanned ?? '未记录'} · 迁移 ${snap.purification.migrated ?? '未记录'} · 摘要 ${snap.purification.summariesCreated ?? '未记录'} · 合并 ${snap.purification.mergedOriginals ?? '未记录'} · 压缩 ${snap.purification.compressed ?? '未记录'}`}</span></div>
             </div>
           </div>
