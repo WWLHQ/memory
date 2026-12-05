@@ -96,8 +96,8 @@ function queryFrom(text) {
 }
 const looTargets = sampleEvenly(mems, LOO_N).filter((m) => queryFrom(textOf(m)).length >= 8);
 
-// 真实审计 query（2026-12-05 批次70：改走双读口——审计已迁 SQLite，只读 jsonl 会漏 12-05 之后的 query，
-// 评估样本会整体偏向旧提问）；去重后等距抽样，无人工标注，只做行为对比
+// 真实审计 query（2026-12-05 批次72：走单读口——唯一读源是 SQLite audit 表；jsonl 只是归档，
+// 批次70 的双读已撤）；去重后等距抽样，无人工标注，只做行为对比
 const auditQueries = [];
 try {
   const { loadAuditRecords } = await import('./audit-reader.mjs');

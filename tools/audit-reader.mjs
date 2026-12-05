@@ -1,22 +1,21 @@
 // tools/audit-reader.mjs
-// 审计双读口（批次70，2026-12-05）：内核审计已从 audit.jsonl 迁到 memories.sqlite.db 的 audit 表。
+// 审计**单读口**（批次72，2026-12-05）：唯一读源 = `memories.sqlite.db` 的 `audit` 表。
 //
-// 为什么必须双读（本轮实测，不是推测）：
-//   · 本机 `data/audit.jsonl` 最后一次写入是 12-05 10:30，之后全部召回只进 SQLite；
-//   · SQLite `audit` 表 18,654 行覆盖 12-01 20:21 → 现在，是 jsonl 的**超集**（recall 291 vs jsonl 163）；
-//   · 但 jsonl 里仍有一条 SQLite 没有的记录（`req_col_1796437814082_0_err|write`，切换瞬间丢的），
-//     所以不能简单「只读 SQLite」丢掉历史，也不能「两个都读」直接相加。
+// 为什么从双读改单读（上一版批次70 是 SQLite + audit.jsonl 并集去重）：
+//   · 双读把「同一事实」放在两处，判重 key（request_id|action|ts）是推断出来的、不是库约束，
+//     任何一处判重写错就静默丢数据，而且靠「实测重复只出现在 write」这种经验在支撑；
+//   · 调用方每处都要理解「哪边是超集」，三个脚本各写一遍就是三个犯错点。
 //
-// 合并规则（唯一）：
-//   1. SQLite 先入表，key = `request_id|action|ts`（毫秒级同一事件）；
-//   2. jsonl（在档 + audit-archive/）逐行补入，key 已存在则丢弃并计入 `duplicates_removed`；
-//   3. 结果按 ts 升序返回。
-//   实测的重复全部出现在 write 重试行（同一 request_id+ts 反复记）；本文件服务的 recall /
-//   mcp_call / mode_dispatch 三类动作实测零重复 —— 所以这个 key 不会把不同事件合并掉。
+// 改成单口前做过一次性合并（2026-12-05 22:03，可回滚）：
+//   · jsonl 独有 64,628 条已回填进 audit 表（备份 `backups/audit-single-reader-2026-12-05T14-03-37-083Z/`）；
+//   · 合并后唯一 key 77,577，与双读并集的 77,577 逐条一致（回填脚本按 key 差集插入，非全量覆盖）。
+//   · 表内仍留 5,825 条 `write` 重试重复（历史数据，未删以免改 seq），读取时按 key 去重，口径正确。
 //
-// 目录解析也一并收口：`data-root.json` 的 `ledgerDir` 才是账本真位置（`<root>/data`）。
-// recall-stats.mjs 原来按 `<root>/audit.jsonl` 找，文件早就不在那儿了 → 直接报「审计日志不存在」。
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+// 现在 jsonl 只是历史归档文件：本模块默认路径**不再读它**。
+//   需要分析单个归档文件时用 `loadJsonlRecords()`（--file 显式离线），与默认统计口径完全分离。
+//
+// 目录解析一并收口：`data-root.json` 的 `ledgerDir` 才是账本真位置（`<root>/data`）。
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -81,34 +80,41 @@ function parseLine(line) {
   }
 }
 
-/** 在档 + audit-archive/（文件名含 UTC 时间戳，字典序 = 时间序） */
-export function listAuditJsonlFiles(ledgerDir) {
-  const files = [];
-  const active = join(ledgerDir, AUDIT_FILE_NAME);
-  if (existsSync(active)) files.push(active);
-  const archiveDir = join(ledgerDir, 'audit-archive');
+/**
+ * jsonl 是否仍在增长（单读口的正确性守卫）。
+ * 单读口的前提是「只有 SQLite 在写」。若归档文件的修改时间晚于库内最新 ts，
+ * 说明还有旧版桌面端/旧路径在写 jsonl，此时只看 SQLite 会漏数 —— 必须显式告警，不能装作没看见。
+ * 只 stat 不读内容：这里只判断「有没有新写入」，不承担解析职责。
+ */
+function jsonlGrowthWarning(ledgerDir, latestTs) {
+  const f = join(ledgerDir, AUDIT_FILE_NAME);
+  if (!existsSync(f)) return null;
+  let mtimeMs = 0;
   try {
-    for (const name of readdirSync(archiveDir).filter((f) => f.endsWith('.jsonl')).sort()) {
-      files.push(join(archiveDir, name));
-    }
+    mtimeMs = statSync(f).mtimeMs;
   } catch {
-    // 没有归档目录属正常
+    return null;
   }
-  return files;
+  // 允许 60s 误差：合并/备份等操作也会碰 mtime
+  if (latestTs !== null && mtimeMs > latestTs + 60_000) {
+    return `audit.jsonl 的修改时间（${new Date(mtimeMs).toISOString()}）晚于库内最新记录（${new Date(latestTs).toISOString()}）：`
+      + '可能仍有旧进程/旧路径在写 jsonl，单读口会漏掉这部分，请确认只有一个写入方';
+  }
+  return null;
 }
 
 function loadSqliteRecords(dbPath, since) {
-  const out = { rows: 0, records: [], error: null, table_missing: false };
+  const out = { rows: 0, raw_rows: 0, records: [], error: null, table_missing: false, latest_ts: null };
   if (!existsSync(dbPath)) {
     out.error = `审计库不存在：${dbPath}`;
     return out;
   }
   let DatabaseSync;
   try {
-    // 动态加载：node < 22.5 没有 node:sqlite，此时退回只读 jsonl（并在 warnings 里说明）
     ({ DatabaseSync } = require('node:sqlite'));
   } catch {
-    out.error = '本机 Node 不支持 node:sqlite（需 ≥ 22.5），已退回只读 audit.jsonl';
+    // 不退回 jsonl：单读口一旦降级读第二源，就重新变回双口且无提示
+    out.error = '本机 Node 不支持 node:sqlite（需 ≥ 22.5）：审计无法读取，统计不可核算';
     return out;
   }
   let db = null;
@@ -124,6 +130,7 @@ function loadSqliteRecords(dbPath, since) {
       ? 'select doc from audit order by seq'
       : 'select doc from audit where ts >= ? order by seq';
     const rows = since === null ? db.prepare(sql).all() : db.prepare(sql).all(since);
+    out.raw_rows = rows.length;
     let bad = 0;
     for (const r of rows) {
       const o = parseLine(r.doc);
@@ -132,6 +139,12 @@ function loadSqliteRecords(dbPath, since) {
     }
     out.rows = out.records.length;
     if (bad > 0) out.error = `审计表有 ${bad} 行无法解析（已跳过，未猜）`;
+    try {
+      const t = db.prepare('select max(ts) t from audit').get();
+      out.latest_ts = typeof t?.t === 'number' ? t.t : null;
+    } catch {
+      // 取不到最新 ts 只是少一条守卫，不影响记录本身
+    }
   } catch (e) {
     out.error = `审计库读取失败：${String(e?.message ?? e)}`;
   } finally {
@@ -141,67 +154,88 @@ function loadSqliteRecords(dbPath, since) {
 }
 
 /**
- * 读取一批审计记录（SQLite 优先 + jsonl 补历史，去重后按 ts 升序）。
+ * 读取一批审计记录（**单读口**：只读 SQLite audit 表；表内同 key 重复行合并为一条）。
  * @param {object} opts
  * @param {string} opts.ledgerDir 账本目录（`<root>/data`）
- * @param {number|null} [opts.since] 只要 ts >= since 的记录（毫秒）
- * @param {boolean} [opts.withSqlite=true] 关掉则只读 jsonl（--file 显式指定单文件时用）
+ * @param {number|null} [opts.since] 只要 ts >= since 的记录（毫秒，闭区间，SQL 下推）
  */
-export function loadAuditRecords({ ledgerDir, since = null, withSqlite = true } = {}) {
+export function loadAuditRecords({ ledgerDir, since = null } = {}) {
   const warnings = [];
   const source = {
-    sqlite: { path: join(ledgerDir, LEDGER_DB_NAME), rows: 0, ok: false, error: null },
-    jsonl: { files: [], rows: 0, only_here: 0 },
+    kind: 'sqlite',
+    sqlite: { path: join(ledgerDir, LEDGER_DB_NAME), rows: 0, raw_rows: 0, ok: false, error: null },
   };
-  const byKey = new Map();
   let duplicatesRemoved = 0;
 
-  if (withSqlite) {
-    const s = loadSqliteRecords(source.sqlite.path, since);
-    source.sqlite.rows = s.rows;
-    source.sqlite.ok = s.rows > 0 && !s.error;
-    source.sqlite.error = s.error;
-    for (const o of s.records) {
-      const k = auditKey(o);
-      if (!byKey.has(k)) byKey.set(k, o);
-    }
-    if (s.error) warnings.push(s.error);
-  } else {
-    source.sqlite.error = '未启用（显式只读单个 jsonl 文件）';
-  }
+  const s = loadSqliteRecords(source.sqlite.path, since);
+  source.sqlite.rows = s.rows;
+  source.sqlite.raw_rows = s.raw_rows;
+  source.sqlite.error = s.error;
+  if (s.error) warnings.push(s.error);
 
-  const files = listAuditJsonlFiles(ledgerDir);
-  source.jsonl.files = files;
-  for (const f of files) {
-    let raw;
-    try {
-      raw = readFileSync(f, 'utf8');
-    } catch (e) {
-      warnings.push(`jsonl 读取失败（已跳过）：${f} — ${String(e?.message ?? e)}`);
+  // 表内按 key 去重：write 重试行（同一 request_id+action+ts）历史上会重复落库
+  const byKey = new Map();
+  for (const o of s.records) {
+    const k = auditKey(o);
+    if (byKey.has(k)) {
+      duplicatesRemoved += 1;
       continue;
     }
-    for (const line of raw.split('\n')) {
-      const o = parseLine(line);
-      if (!o) continue;
-      if (since !== null && !(o.ts >= since)) continue;
-      source.jsonl.rows += 1;
-      const k = auditKey(o);
-      if (byKey.has(k)) {
-        duplicatesRemoved += 1;
-        continue;
-      }
-      byKey.set(k, o);
-      source.jsonl.only_here += 1;
-    }
+    byKey.set(k, o);
   }
+  source.sqlite.ok = byKey.size > 0 && !s.error;
 
-  if (files.length === 0) warnings.push(`没有 audit.jsonl：${join(ledgerDir, AUDIT_FILE_NAME)}`);
-  if (!source.sqlite.ok && source.jsonl.rows === 0) {
-    warnings.push('SQLite 审计表与 audit.jsonl 都没有可用记录：统计不可核算');
+  const growth = jsonlGrowthWarning(ledgerDir, s.latest_ts);
+  if (growth) warnings.push(growth);
+  if (byKey.size === 0) {
+    warnings.push('审计表没有可用记录：统计不可核算（单读口只认 SQLite，不会退回读 jsonl）');
   }
 
   const records = [...byKey.values()].sort((a, b) => a.ts - b.ts);
   return { records, source, warnings, duplicates_removed: duplicatesRemoved };
+}
+
+/**
+ * 显式离线：读**单个** jsonl 归档文件（`--file` 专用）。
+ * 与默认统计口径完全分离 —— 它不参与 loadAuditRecords，也不在任何默认路径上被调用。
+ * @param {object} opts
+ * @param {string} opts.file jsonl 文件绝对/相对路径
+ * @param {number|null} [opts.since] ts >= since（毫秒，闭区间）
+ */
+export function loadJsonlRecords({ file, since = null } = {}) {
+  const warnings = [];
+  const byKey = new Map();
+  let duplicatesRemoved = 0;
+  let raw = '';
+  if (!file || !existsSync(file)) {
+    warnings.push(`jsonl 文件不存在：${file ?? '(未指定)'}`);
+    return { records: [], source: { kind: 'jsonl', file: file ?? null, rows: 0 }, warnings, duplicates_removed: 0 };
+  }
+  try {
+    raw = readFileSync(file, 'utf8');
+  } catch (e) {
+    warnings.push(`jsonl 读取失败：${file} — ${String(e?.message ?? e)}`);
+    return { records: [], source: { kind: 'jsonl', file, rows: 0 }, warnings, duplicates_removed: 0 };
+  }
+  let rows = 0;
+  for (const line of raw.split('\n')) {
+    const o = parseLine(line);
+    if (!o) continue;
+    if (since !== null && !(o.ts >= since)) continue;
+    rows += 1;
+    const k = auditKey(o);
+    if (byKey.has(k)) {
+      duplicatesRemoved += 1;
+      continue;
+    }
+    byKey.set(k, o);
+  }
+  return {
+    records: [...byKey.values()].sort((a, b) => a.ts - b.ts),
+    source: { kind: 'jsonl', file, rows },
+    warnings,
+    duplicates_removed: duplicatesRemoved,
+  };
 }
 
 export default loadAuditRecords;

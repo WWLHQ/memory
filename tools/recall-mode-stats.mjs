@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // tools/recall-mode-stats.mjs
 // 只读统计 mode_dispatch 审计：按 source / mode→applied / weights_source 分组。
-// 2026-12-05（批次70）：改走 tools/audit-reader.mjs 双读口——审计已迁 SQLite，
-//   只读 jsonl 会漏掉 12-05 10:30 之后的全部 mode_dispatch（本机 291 条里漏 128 条）。
+// 2026-12-05（批次72）：走 tools/audit-reader.mjs 单读口——唯一读源是 SQLite audit 表，
+//   jsonl 只是归档（批次70 的双读已撤，jsonl 独有历史已一次性回填进库）。
 // 参考 tools/recall-stats.mjs；不改库、不写审计。
 import { loadAuditRecords, resolveDataDirs } from './audit-reader.mjs';
 

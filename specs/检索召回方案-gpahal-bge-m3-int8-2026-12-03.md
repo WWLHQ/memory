@@ -540,3 +540,28 @@ node tools/recall-stats.mjs
 1. `eval-semantic-offline.mjs` 的语料仍读 JSON 账本（`embedding` 字段只在 JSON 里，SQLite `memories` 表未存向量）→ 语料会随 JSON 停写而老化。
 2. 审计 `latency_ms` 含非 UI 调用方与 128 s 异常值（hook/长任务），不能直接当「召回慢」的证据。
 3. δ 定标门槛：dense 有效样本（`mems_detail.length >= 3`）现 **22 条**（总 40 条），到 30+ 再扫 `δ∈{0.05,0.10,0.15}`。
+
+### 15.7 当天撤销：双读口 → 单读口（2026-12-05 22:0x，批次72）
+
+用户当天拍板「双读口要改为单读口」。§15.2 里「不能只读 SQLite」的两条理由，其中一条（切换瞬间那条记录）
+被这次的**一次性合并**解决，另一条（换机/重装后退化空表）本来也不是「靠双读」解决的（换机后 jsonl 同样不在）：
+
+| 双读的问题 | 单读的处置 |
+|---|---|
+| 同一事实两处，判重 key 是推断值不是库约束 | 库内唯一 key 77,577 成为唯一真相；判重只在同一源内做（`write` 重试行折叠） |
+| 三个脚本各自理解「哪边是超集」 | 一个入口、一个源、一种结构；`source` 里**没有** jsonl 字段 |
+| jsonl 早被停写，双读只是靠补历史维持完整外观 | jsonl 明确定位为归档；`--file` 才读它，与默认口径分离 |
+
+**一次性合并（可回滚）**：`VACUUM INTO` 备份 → 18,774 行；jsonl 独有 64,628 条按 key 差集插入 →
+83,402 行；唯一 key **77,577**，与双读并集 77,577 逐条一致；`recall` 1,700 行。
+表内 5,825 条 `write` 重试重复未删（删会改 `seq`），读取时按 key 折叠。
+
+**纪律变化（与 15.3 相反，按新规执行）**：不再「SQLite 不可用就退回 jsonl」。降级读第二源 = 重新变双口且无提示，
+所以现在一律 `records=[]` + warning 明说「统计不可核算，不会退回读 jsonl」。
+另加守卫 `jsonlGrowthWarning`：jsonl 的 mtime 晚于库内 `max(ts)`+60 s → 告警「可能仍有旧进程在写，单读口会漏数」，
+这条是单读口的正确性前提（只允许一个写入方），不是可选提示。
+
+**数据与钩子位置收口**：C 盘 `%APPDATA%\MultiAgent Memory` 只剩 `data-root.json`（205 B 引导指针，**必须留**：
+启动时还不知道数据根在哪）；旧钩子与 Electron 缓存残留最后一次写入是 11-22 22:08，已整体移到
+`D:/MultiAgent Memory/_migrated-from-appdata-2026-12-05/`（附 MANIFEST）。宿主 `settings.json` 的 4 条钩子命令
+全部指向 `D:/MultiAgent Memory/recall-hard/*.mjs`，逐条 `stat` 存在。

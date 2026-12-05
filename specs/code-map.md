@@ -2377,6 +2377,9 @@ status: draft
 
 ## 批次70（2026-12-05）：审计统计双读口（SQLite 优先 + jsonl 补历史）
 
+> **已被批次72 撤销**：双读在当天就收成单读口（JSON 独有历史一次性回填进 SQLite）。本节保留为历史，
+> 现行口径见批次72；`withSqlite` 参数与 `source.jsonl` 字段均已不存在，不要照本节写调用。
+
 > 方案真源：`specs/检索召回方案-gpahal-bge-m3-int8-2026-12-03.md` §十五。
 
 | 能力 | 代码落点 | 测试 |
@@ -2411,3 +2414,48 @@ status: draft
 > → 测试跑完在生产审计里多出一行 `warn:bad-event`（510 B，实测后已把审计按原长度截回）；④ `IS_MAIN` 恒 true → 断言 1 红。
 > 全量 `vitest run` 4956 例 / 3 红：`ProgramLogPanel`×2（并发 agent 正在改 `src/web/logs|Home` 文案，未提交）
 > 与 `phase6Gate`「干净仓库」（工作区非空，提交后复跑）。
+
+## 批次72（2026-12-05）：审计由双读口收成单读口 + 数据/钩子全部收口到 D 盘
+
+> 结论先行：批次70 的双读（SQLite + jsonl 并集去重）当天就撤了。审计唯一读源 = `memories.sqlite.db`
+> 的 `audit` 表；`audit.jsonl` 降级为历史归档，默认路径**不再读它**。
+
+### 72.1 为什么撤双读
+
+- 同一事实存在两处，判重 key（`request_id|action|ts`）是**推断值、不是库约束**，任何一处判重写错就静默丢数据；
+- 三个脚本各自要理解「哪边是超集」= 三个独立犯错点；
+- 双读还掩盖了一个事实：jsonl 自 12-05 10:30 起已被内核停写，双读只是靠「补历史」维持完整性外观。
+
+### 72.2 一次性合并（可回滚）
+
+| 步 | 结果 |
+|---|---|
+| 备份 | `VACUUM INTO` 快照 → `backups/audit-single-reader-2026-12-05T14-03-37-083Z/memories.sqlite.db`（18,774 行，与源逐数一致）+ `MANIFEST.json` |
+| 回填 | jsonl 独有 64,628 条按 key 差集插入 `audit` 表（`BEGIN IMMEDIATE` 单事务）→ 18,774 → 83,402 行 |
+| 校验 | 唯一 key **77,577**，与双读并集 77,577 逐条一致；`recall` 行 1,700。表内 5,825 条重复全为 `write` 重试，未删（删会改 `seq`），读取时按 key 折叠 |
+
+### 72.3 代码落点
+
+| 能力 | 落点 | 测试 |
+|---|---|---|
+| 单读口 | `loadAuditRecords({ledgerDir,since})` 只读 SQLite；返回 `source = {kind:'sqlite', sqlite:{path,rows,raw_rows,ok,error}}`，**结构上不存在 jsonl 字段** | `tools/__tests__/audit-reader.test.mjs` 9 例 |
+| 不静默降级 | 库缺失 / `node:sqlite` 不可用 / 无 `audit` 表 → `records=[]` + warning 明说「不会退回读 jsonl」，不再偷偷换源 | ①SQLite 缺失不退回 jsonl ②无 audit 表不拿 jsonl 顶替 |
+| 正确性守卫 | `jsonlGrowthWarning`：jsonl 的 mtime 晚于库内 `max(ts)`+60s → 告警「可能仍有旧进程在写，单读口会漏数」 | 「jsonl mtime 晚于最新记录 → 告警」 |
+| 离线逃生口 | `loadJsonlRecords({file,since})` 只解析指定文件，与默认口径完全分离；`--file` 走它 | 同名用例 |
+
+> **门禁（2026-12-05 实跑）**：`npm run test:tools` 27 例绿；`oxlint tools/` 0 warning 0 error；
+> 实跑 `recall-stats` 全量 83,402 行 → 77,577 条 / recall 1,700 次、`--since 2026-12-05T00:00+08:00` 153 次；
+> `recall-mode-stats` 1,467 条。
+> **C 闸三变异全红**：① SQLite 缺失时偷偷退回 jsonl → 2 红；② `since` SQL 下推 `>=` 改 `>` → 1 红；
+> ③ 表内去重失效 → 1 红；还原后 sha `a5b6dd14…` 与备份逐位一致。
+
+### 72.4 数据与钩子收口到 D 盘
+
+- 探明：`%APPDATA%\MultiAgent Memory` 只剩 `data-root.json`（205 B 指针）+ 5 个旧钩子 + Electron 缓存残留；
+  该目录最后一次写入是 **11-22 22:08**，之后 13 天无变化 → 旧 userData 的死副本，非现役。
+- 迁移：`recall-hard/`、`GPUPersistentCache/`、`GrShaderCache/`、`ShaderCache/`、`Local State` 整体移到
+  `D:/MultiAgent Memory/_migrated-from-appdata-2026-12-05/`（附 `MANIFEST.json` 记来源/时间/理由），C 盘只剩指针。
+- **唯一保留在 C 盘的是 `data-root.json`**：应用启动时还不知道数据根在 D 盘，靠这个 205 B 文件找过去。
+  把它也移走 = 应用找不到数据（除非硬编码，那会废掉「数据根可迁移」的设计），故保留。
+- 钩子：宿主 `settings.json` 的 4 条命令全部指向 `D:/MultiAgent Memory/recall-hard/*.mjs`，逐条 `stat` 存在（0 缺失）；
+  `fold_card_check.mjs` 为 12-05 21:51 版（21,019 B）。
