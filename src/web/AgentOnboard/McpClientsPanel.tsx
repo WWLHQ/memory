@@ -29,10 +29,13 @@ interface ClientRow {
   transport?: 'http' | 'stdio';
   /** 2026-11-18 实测连通：真调一次 tools/list 的结果（无令牌可读时缺省 → UI 说「实测 —」并说明原因） */
   live?: {
-    ok: boolean; status: number; tools?: number; error?: string; at: number;
+    ok: boolean; status: number; tools?: number; error?: string; at: number; ms?: number;
     /** 用的是哪份令牌：config=该客户端配置 / host=宿主（继承客户端）/ current=现役令牌（=片段里那份） */
     via?: 'config' | 'host' | 'current';
   };
+  /** 配置文件真实 mtime/大小（仅文件存在时有值）：用于配置时间与漂移指纹 */
+  configMtime?: number;
+  configSize?: number;
   /** 令牌与当前 mcp-token.txt 的关系；stale=配置里的令牌已失效（401） */
   tokenState?: 'live' | 'stale' | 'unknown';
   /** 批次41-X：配置里是否带显式身份头；false = 已接入但缺身份头（可点「补身份头」） */
@@ -73,20 +76,46 @@ interface WireReply {
   error?: string;
 }
 
+/** 真实观测事件：只记录实际扫描/写入/状态变化，写入本机 localStorage，不用演示值填充。 */
+export interface McpHistoryEvent {
+  at: number;
+  kind: 'diagnostic' | 'write' | 'pending' | 'drift';
+  status: 'ok' | 'warn' | 'bad';
+  code: string;
+  label: string;
+}
+
 /** 页面摘要条只读这些真值（全部来自 mcp:clients 回执；未扫描 = null，不用 0 冒充） */
 export interface McpSummary {
   available: boolean;
   endpoint: string;
   scannedAt: number | null;
+  liveAt: number | null;
+  /** 清单内客户端（有配置/程序证据，不含仅痕迹） */
   installed: number;
+  /** 本机真实检出（含仅安装痕迹） */
+  detected: number;
   wired: number;
   missingAuth: number;
+  /** 需手工：manual + missing_entry + no_config */
+  manual: number;
+  readFailed: number;
+  stopped: number;
+  traceOnly: number;
+  uninstalled: number;
+  pending: number;
+  pendingDetail: string;
   conflict: number;
   invalid: number;
   failed: number;
+  checked: number;
+  passed: number;
   serverOk: boolean | null;
   serverStatus: number | null;
+  serverTools: number | null;
   scanError: string;
+  history: McpHistoryEvent[];
+  drift: string[];
 }
 
 const STATE_LABEL: Record<McpWireState, { text: string; cls: string }> = {
@@ -317,9 +346,63 @@ function formatClock(ts: number): string {
   return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`;
 }
 
-export function McpClientsPanel({ onInstalledCount, onSummary }: {
+const HISTORY_KEY = 'memagent.mcp.history.v1';
+const BASELINE_KEY = 'memagent.mcp.config-baseline.v1';
+const HISTORY_MAX = 20;
+
+function loadStored<T>(key: string, fallback: T): T {
+  try {
+    const raw = globalThis.localStorage?.getItem(key);
+    return raw ? JSON.parse(raw) as T : fallback;
+  } catch { return fallback; }
+}
+
+function saveStored(key: string, value: unknown): void {
+  try { globalThis.localStorage?.setItem(key, JSON.stringify(value)); } catch { /* 存储不可用不影响扫描 */ }
+}
+
+function appendHistory(prev: McpHistoryEvent[], events: McpHistoryEvent[]): McpHistoryEvent[] {
+  if (events.length === 0) return prev;
+  const next = [...prev, ...events].slice(-HISTORY_MAX);
+  saveStored(HISTORY_KEY, next);
+  return next;
+}
+
+/** 配置指纹：mtime/大小 + 可读状态。只在本机保存，不含令牌。 */
+function configStamp(row: ClientRow): string {
+  return [
+    row.configMtime ?? 0, row.configSize ?? 0, row.state,
+    row.hasAuth ? 1 : 0, row.hasClientId === undefined ? '?' : row.hasClientId ? 1 : 0,
+    row.foundClientId ?? '', row.transport ?? '', row.foundUrl ?? '',
+  ].join('|');
+}
+
+function diagnosticEvent(row: ClientRow, fallbackAt: number): McpHistoryEvent {
+  const at = row.live?.at ?? fallbackAt;
+  if (row.live) {
+    const code = row.live.ok ? '200' : String(row.live.status || 'ERR');
+    return {
+      at, kind: 'diagnostic', status: row.live.ok ? 'ok' : 'bad', code,
+      label: `${row.name} · ${row.live.ok ? `${row.live.tools ?? '?'} 个工具` : (row.live.error ?? '实测失败')}`,
+    };
+  }
+  const code = row.state === 'missing_auth' ? '401'
+    : row.state === 'conflict' ? 'CONFLICT'
+      : row.state === 'invalid' ? 'PARSE' : 'UNKNOWN';
+  const status = row.state === 'wired' ? 'ok' : row.state === 'missing_auth' ? 'warn' : 'bad';
+  return { at, kind: 'diagnostic', status, code, label: `${row.name} · ${STATE_LABEL[row.state].text}` };
+}
+
+export interface McpPanelApi {
+  refresh: (opts?: { announce?: boolean; silent?: boolean }) => void;
+  wireAll: () => void;
+}
+
+export function McpClientsPanel({ onInstalledCount, onSummary, variant = 'embedded', apiRef }: {
   onInstalledCount?: (n: number) => void;
   onSummary?: (s: McpSummary) => void;
+  variant?: 'embedded' | 'page';
+  apiRef?: { current: McpPanelApi | null };
 } = {}) {
   const session = useSessionContext();
   const capability = hostCapability();
@@ -337,6 +420,23 @@ export function McpClientsPanel({ onInstalledCount, onSummary }: {
   const [fixHintId, setFixHintId] = useState('');
   /** 循环检测：上一轮的实测失败数，用于"由好变坏"时提示一次（不至于每 12 秒刷屏） */
   const lastFailedRef = useRef(0);
+  /** 页面视图：真实观测历史（本机 localStorage，最多 20 条） */
+  const [history, setHistory] = useState<McpHistoryEvent[]>(() => loadStored<McpHistoryEvent[]>(HISTORY_KEY, []));
+  /** 页面视图：配置 mtime/状态发生变化的客户端（不是 mock，来自扫描回执） */
+  const [driftIds, setDriftIds] = useState<string[]>([]);
+  /** 页面视图：写入成功但尚未实测通过的客户端 */
+  const [writePending, setWritePending] = useState<string[]>([]);
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<'all' | 'ok' | 'issue'>('all');
+  const [expandedId, setExpandedId] = useState('');
+  const lastSigRef = useRef<Record<string, string>>({});
+  const baselineRef = useRef<Record<string, string>>(loadStored<Record<string, string>>(BASELINE_KEY, {}));
+  const justWroteRef = useRef<Set<string>>(new Set());
+
+  const pushEvents = useCallback((events: McpHistoryEvent[]) => {
+    if (variant !== 'page' || events.length === 0) return;
+    setHistory((prev) => appendHistory(prev, events));
+  }, [variant]);
 
   const refresh = useCallback((opts: { announce?: boolean; silent?: boolean } = {}) => {
     if (capability === 'none') return Promise.resolve();
@@ -346,6 +446,50 @@ export function McpClientsPanel({ onInstalledCount, onSummary }: {
       .then((r) => {
         setScan(r);
         setScanError('');
+        if (variant === 'page') {
+          const visible = r.clients.filter((c) => c.installed && (c.installEvidence !== 'marker' || !c.displayPath));
+          const at = typeof r.scannedAt === 'number' ? r.scannedAt : Date.now();
+          // 诊断历史：只在上一次扫描后状态/实测结果变化时追加，避免 12 秒轮询刷屏。
+          const events: McpHistoryEvent[] = [];
+          for (const row of visible) {
+            const sig = `${row.state}|${row.live?.ok ? 1 : 0}|${row.live?.status ?? 0}|${row.live?.tools ?? -1}|${row.hasAuth ? 1 : 0}|${row.hasClientId === undefined ? '?' : row.hasClientId ? 1 : 0}`;
+            if (lastSigRef.current[row.id] !== sig) {
+              events.push(diagnosticEvent(row, at));
+              lastSigRef.current[row.id] = sig;
+            }
+          }
+          // 配置漂移：mtime/大小/可读状态与上次基线不同；自己刚写入的客户端不算漂移。
+          const nextBaseline = { ...baselineRef.current };
+          const changed:string[] = [];
+          for (const row of visible) {
+            if (!row.displayPath || row.configMtime === undefined) continue;
+            const stamp = configStamp(row);
+            const old = baselineRef.current[row.id];
+            if (old !== undefined && old !== stamp && !justWroteRef.current.has(row.id)) changed.push(row.id);
+            nextBaseline[row.id] = stamp;
+          }
+          baselineRef.current = nextBaseline;
+          saveStored(BASELINE_KEY, nextBaseline);
+          justWroteRef.current.clear();
+          if (changed.length > 0) {
+            const changedRows = changed.map((id) => visible.find((c) => c.id === id)).filter(Boolean) as ClientRow[];
+            events.push(...changedRows.map((row) => ({
+              at, kind: 'drift' as const, status: 'warn' as const, code: '变更',
+              label: `${row.name} · 配置已变化`,
+            })));
+          }
+          // 写入待生效：只有真实 tools/list 通过才移除。
+          setWritePending((prev) => prev.filter((id) => {
+            const row = visible.find((c) => c.id === id);
+            return !!row && row.live?.ok !== true;
+          }));
+          pushEvents(events);
+          // 保留仍存在的漂移项；已消失的客户端自动清理。
+          setDriftIds((prev) => Array.from(new Set([
+            ...prev.filter((id) => visible.some((c) => c.id === id)),
+            ...changed,
+          ])));
+        }
         if (opts.announce) {
           // 2026-11-28 用户反馈「检出 8 个为什么只列 6 个」：口径必须与清单一致——
           // 与 rows 用同一个判据（无配置文件路径的痕迹客户端也算真安装），只把「本该有配置却没有」
@@ -371,10 +515,11 @@ export function McpClientsPanel({ onInstalledCount, onSummary }: {
         const reason = String((e as Error)?.message ?? e);
         setScan(null);
         setScanError(reason);
+        pushEvents([{ at: Date.now(), kind: 'diagnostic', status: 'bad', code: 'SCAN', label: `本机扫描失败 · ${reason.slice(0, 80)}` }]);
         if (opts.announce) setMessage(`重新扫描失败：${reason}`);
       })
       .finally(() => { if (!opts.silent) setScanning(false); });
-  }, [capability]);
+  }, [capability, pushEvents, variant]);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
@@ -461,6 +606,12 @@ export function McpClientsPanel({ onInstalledCount, onSummary }: {
           ? `${headerOnly ? `已为 ${row.name} 补写身份头 ${MCP_CLIENT_HEADER_NAME}` : `已${r.repaired ? '修复配置格式（BOM/注释/尾逗号）并' : ''}写入 ${row.name}`}`
             + `${r.backupPath ? `（原文件已备份：${r.backupPath}）` : ''}；请重启该客户端后验证提示行`
           : `${row.name} 已是最新，未改动`);
+        if (r.changed) {
+          justWroteRef.current.add(row.id);
+          setWritePending((prev) => Array.from(new Set([...prev, row.id])));
+          setDriftIds((prev) => prev.filter((id) => id !== row.id));
+          pushEvents([{ at: Date.now(), kind: 'write', status: 'ok', code: '写入', label: `${row.name} · 配置已更新` }]);
+        }
         return refresh();
       })
       .catch((e) => setMessage(`写入失败：${String((e as Error)?.message ?? e)}`))
@@ -482,6 +633,12 @@ export function McpClientsPanel({ onInstalledCount, onSummary }: {
         ? `${row.name} 已改用 stdio 零维护形态${r.backupPath ? `（原配置已备份：${r.backupPath}）` : ''}：`
           + '配置里不再有令牌，令牌轮换/数据根搬家都不用重写；请重启该客户端后验证提示行'
         : `${row.name} 已是 stdio 形态，未改动`);
+      if (r.changed) {
+        justWroteRef.current.add(row.id);
+        setWritePending((prev) => Array.from(new Set([...prev, row.id])));
+        setDriftIds((prev) => prev.filter((id) => id !== row.id));
+        pushEvents([{ at: Date.now(), kind: 'write', status: 'ok', code: '写入', label: `${row.name} · 改用免令牌` }]);
+      }
       await refresh();
     } catch (e) {
       setMessage(`改用免令牌方式失败：${String((e as Error)?.message ?? e)}`);
@@ -499,13 +656,14 @@ export function McpClientsPanel({ onInstalledCount, onSummary }: {
     const failed: string[] = [];
     let changed = 0;
     let unchanged = 0;
+    const changedIds: string[] = [];
     for (let i = 0; i < targets.length; i += 1) {
       const row = targets[i];
       setMessage(`⇄ 正在改用免令牌方式：${i + 1}/${targets.length} · ${row.name}…`);
       try {
         const r = await hostCall<WireReply>('mcp:clientWire', [row.id, session.sid, 'stdio']);
         if (!r.ok) failed.push(`${row.name}（${r.error ?? '未知原因'}）`);
-        else if (r.changed) changed += 1;
+        else if (r.changed) { changed += 1; changedIds.push(row.id); }
         else unchanged += 1;
       } catch (e) {
         failed.push(`${row.name}（${String((e as Error)?.message ?? e)}）`);
@@ -516,6 +674,15 @@ export function McpClientsPanel({ onInstalledCount, onSummary }: {
       + (failed.length > 0 ? ` · 失败 ${failed.length} 个：${failed.join('；')}` : '')
       + '。请重启对应客户端后验证；此后令牌轮换无需再动任何客户端配置。',
     );
+    if (changedIds.length > 0) {
+      for (const id of changedIds) justWroteRef.current.add(id);
+      setWritePending((prev) => Array.from(new Set([...prev, ...changedIds])));
+      setDriftIds((prev) => prev.filter((id) => !changedIds.includes(id)));
+      pushEvents(changedIds.map((id) => {
+        const row = rows.find((r) => r.id === id);
+        return { at: Date.now(), kind: 'write' as const, status: 'ok' as const, code: '写入', label: `${row?.name ?? id} · 改用免令牌` };
+      }));
+    }
     setBusy('');
     await refresh();
   };
@@ -541,17 +708,27 @@ export function McpClientsPanel({ onInstalledCount, onSummary }: {
     const failed: string[] = [];
     let written = 0;
     let unchanged = 0;
+    const writtenIds: string[] = [];
     for (let i = 0; i < targets.length; i += 1) {
       const row = targets[i];
       setMessage(`⚡ 一键适配中：自动写入 ${i + 1}/${targets.length} · ${row.name}…`);
       try {
         const r = await hostCall<WireReply>('mcp:clientWire', [row.id, session.sid]);
         if (!r.ok) failed.push(`${row.name}（${r.error ?? '未知原因'}）`);
-        else if (r.changed) written += 1;
+        else if (r.changed) { written += 1; writtenIds.push(row.id); }
         else unchanged += 1;
       } catch (e) {
         failed.push(`${row.name}（${String((e as Error)?.message ?? e)}）`);
       }
+    }
+    if (writtenIds.length > 0) {
+      for (const id of writtenIds) justWroteRef.current.add(id);
+      setWritePending((prev) => Array.from(new Set([...prev, ...writtenIds])));
+      setDriftIds((prev) => prev.filter((id) => !writtenIds.includes(id)));
+      pushEvents(writtenIds.map((id) => {
+        const row = rows.find((r) => r.id === id);
+        return { at: Date.now(), kind: 'write' as const, status: 'ok' as const, code: '写入', label: `${row?.name ?? id} · 配置已更新` };
+      }));
     }
     let snippetsMade = 0;
     for (let i = 0; i < pending.length; i += 1) {
@@ -599,6 +776,7 @@ export function McpClientsPanel({ onInstalledCount, onSummary }: {
       .then((r) => {
         if (!r.ok) { setMessage(`一键打开失败：${r.error ?? '未知原因'}`); return; }
         markMcpPending(row.id);
+        justWroteRef.current.add(row.id);
         setPendingList(listMcpPending());
         setMessage('已清除禁用标记并备份原配置。请在设置里手动打开开关，或重新打开软件后生效。');
       })
@@ -607,6 +785,22 @@ export function McpClientsPanel({ onInstalledCount, onSummary }: {
   };
   const scannedAt = scan && typeof scan.scannedAt === 'number' ? formatClock(scan.scannedAt) : '';
   const endpoint = scan?.endpoint ?? MCP_ENDPOINT;
+  const activeRows = rows.filter((r) => !r.disabled);
+  const wiredActive = activeRows.filter((r) => r.state === 'wired').length;
+  const missingAuthActive = activeRows.filter((r) => r.state === 'missing_auth').length;
+  const manualActive = activeRows.filter((r) => r.state === 'manual' || r.state === 'missing_entry' || r.state === 'no_config').length;
+  const readFailedActive = activeRows.filter((r) => r.state === 'conflict' || r.state === 'invalid').length;
+  const stoppedActive = rows.filter((r) => r.disabled === true).length;
+  const pendingRows = activeRows.filter((r) => r.state !== 'wired' || r.live?.ok === false);
+  const pendingParts: Array<[string, number]> = [
+    ['缺令牌', pendingRows.filter((r) => r.state === 'missing_auth').length],
+    ['需手工', pendingRows.filter((r) => r.state === 'manual' || r.state === 'missing_entry' || r.state === 'no_config').length],
+    ['读取失败', pendingRows.filter((r) => r.state === 'conflict' || r.state === 'invalid').length],
+    ['实测失败', pendingRows.filter((r) => r.state === 'wired' && r.live?.ok === false).length],
+  ];
+  const pendingDetail = pendingParts.filter(([, n]) => n > 0).map(([label, n]) => `${label} ${n}`).join(' · ') || '无待处理';
+  const checked = scan?.live?.checked ?? 0;
+  const failed = scan?.live?.failed ?? 0;
 
   // 摘要上报：只报主进程回执里的真值（未扫描 → null / 0），页面据此渲染读数条
   useEffect(() => {
@@ -614,17 +808,35 @@ export function McpClientsPanel({ onInstalledCount, onSummary }: {
       available: capability !== 'none',
       endpoint,
       scannedAt: typeof scan?.scannedAt === 'number' ? scan.scannedAt : null,
+      liveAt: typeof scan?.live?.at === 'number' ? scan.live.at : null,
       installed: rows.length,
-      wired: stateCounts.wired,
-      missingAuth: stateCounts.missing_auth,
-      conflict: stateCounts.conflict,
-      invalid: stateCounts.invalid,
-      failed: scan?.live?.failed ?? 0,
+      detected: rows.length + traceOnly.length,
+      wired: wiredActive,
+      missingAuth: missingAuthActive,
+      manual: manualActive,
+      readFailed: readFailedActive,
+      stopped: stoppedActive,
+      traceOnly: traceOnly.length,
+      uninstalled: scan ? scan.clients.filter((c) => !c.installed).length : 0,
+      pending: pendingRows.length,
+      pendingDetail,
+      conflict: activeRows.filter((r) => r.state === 'conflict').length,
+      invalid: activeRows.filter((r) => r.state === 'invalid').length,
+      failed,
+      checked,
+      passed: Math.max(0, checked - failed),
       serverOk: scan?.live?.server ? scan.live.server.ok : null,
       serverStatus: scan?.live?.server ? scan.live.server.status : null,
+      serverTools: scan?.live?.server?.tools ?? null,
       scanError,
+      history,
+      drift: driftIds,
     });
-  }, [onSummary, capability, endpoint, scan, rows.length, stateCounts, scanError]);
+  }, [
+    onSummary, capability, endpoint, scan, rows.length, traceOnly.length, scannedAt, scanError,
+    wiredActive, missingAuthActive, manualActive, readFailedActive, stoppedActive, pendingRows.length,
+    pendingDetail, checked, failed, history, driftIds,
+  ]);
   const wireTargets = rows.filter(canWire);
   const snippetTargets = rows.filter((r) => !canWire(r) && (r.state !== 'wired' || needsClientId(r)));
   const stdioTargets = rows.filter(canStdio);
@@ -643,6 +855,257 @@ export function McpClientsPanel({ onInstalledCount, onSummary }: {
           : snippetTargets.length > 0
             ? `没有可自动写入的客户端：为 ${snippetTargets.length} 个客户端生成含令牌片段与接通步骤`
             : '全部客户端已接入，点击可复核');
+
+  const copyAllSnippets = async () => {
+    if (!session.sid) { setMessage('请先登录后再复制（HTTP 片段含令牌）'); return; }
+    if (rows.length === 0) { setMessage('没有可复制的客户端片段'); return; }
+    setBusy('copy-all');
+    const parts: string[] = [];
+    const failed: string[] = [];
+    for (const row of rows) {
+      try {
+        const r = await hostCall<{ ok: boolean; snippet?: string; error?: string }>(
+          'mcp:clientSnippet', row.transport === 'stdio' ? [row.id, session.sid, 'stdio'] : [row.id, session.sid],
+        );
+        if (r.ok && r.snippet) parts.push(`# ${row.name}\n${r.snippet}`);
+        else failed.push(`${row.name}（${r.error ?? '未知原因'}）`);
+      } catch (e) {
+        failed.push(`${row.name}（${String((e as Error)?.message ?? e)}）`);
+      }
+    }
+    if (parts.length > 0) {
+      try {
+        await navigator.clipboard.writeText(parts.join('\n\n'));
+        setMessage(`已复制 ${parts.length} 份客户端片段（含令牌，请勿外传）` + (failed.length ? `；失败 ${failed.length} 个` : ''));
+      } catch {
+        setMessage('浏览器拒绝剪贴板：请在详情中逐行复制');
+      }
+    } else {
+      setMessage(`片段生成失败：${failed.join('；') || '未知原因'}`);
+    }
+    setBusy('');
+  };
+
+  const rewriteDrift = async () => {
+    if (!session.sid) { setMessage('请先登录后再写入配置'); return; }
+    const targets = rows.filter((r) => driftIds.includes(r.id) && canWire(r));
+    if (targets.length === 0) { setMessage('漂移客户端均不可自动写入，请打开详情手工处理'); return; }
+    setBusy('drift-rewrite');
+    let changed = 0;
+    for (const row of targets) {
+      try {
+        const r = await hostCall<WireReply>('mcp:clientWire', [row.id, session.sid]);
+        if (r.ok && r.changed) {
+          changed += 1;
+          justWroteRef.current.add(row.id);
+          setDriftIds((prev) => prev.filter((id) => id !== row.id));
+          setWritePending((prev) => Array.from(new Set([...prev, row.id])));
+          pushEvents([{ at: Date.now(), kind: 'write', status: 'ok', code: '写入', label: `${row.name} · 漂移后重写` }]);
+        }
+      } catch { /* 汇总到下一次扫描 */ }
+    }
+    setMessage(`已重写 ${changed} 个漂移配置；其余保持原样`);
+    setBusy('');
+    await refresh();
+  };
+
+  useEffect(() => {
+    if (apiRef) apiRef.current = { refresh: (o) => { void refresh(o); }, wireAll: () => { void wireAll(); } };
+  });
+
+  if (variant === 'page') {
+    const q = query.trim().toLowerCase();
+    const match = (r: ClientRow) => !q || [r.name, r.id, r.displayPath ?? ''].some((v) => v.toLowerCase().includes(q));
+    const viewRows = rows.filter((r) => match(r) && (
+      filter === 'all'
+        ? true
+        : filter === 'ok'
+          ? r.state === 'wired' && r.disabled !== true
+          : r.disabled !== true && (r.state !== 'wired' || r.live?.ok === false)
+    ));
+    const okCount = activeRows.filter((r) => r.state === 'wired').length;
+    const issueCount = pendingRows.length;
+    const authBadge = (row: ClientRow) => row.hasAuth
+      ? { text: '已注入', cls: 'ok' }
+      : row.displayPath ? { text: '缺失', cls: 'bad' } : { text: '未取路径', cls: '' };
+    const cidText = (row: ClientRow) => row.hasClientId === true ? row.id
+      : row.foundClientId ? `不符：${row.foundClientId}`
+        : row.displayPath ? '缺失' : '待粘贴';
+    const primaryAction = (row: ClientRow) => {
+      if (!row.writable || !canWire(row)) return null;
+      const label = row.repairable ? '一键修复'
+        : row.state === 'wired' ? '补身份头'
+          : row.state === 'missing_auth' ? '补齐令牌' : '一键接入';
+      return { label, run: () => wire(row) };
+    };
+
+    return (
+      <section className="mcp-page-panel" id="mcpClients" data-testid="mcp-clients">
+        {writePending.length > 0 && (
+          <div className="notice warn" data-testid="mcp-pending">
+            <span className="ni">!</span>
+            <div><b>配置已写入，等待客户端重载。</b>{writePending.map((id) => rows.find((r) => r.id === id)?.name ?? id).join('、')}</div>
+            <div className="right"><button className="btn xs" type="button" onClick={() => { void refresh({ announce: true }); }}>立即核对</button></div>
+          </div>
+        )}
+        {driftIds.length > 0 && (
+          <div className="notice" data-testid="mcp-drift">
+            <span className="ni">i</span>
+            <div><b>{driftIds.length} 个配置已变化。</b>不影响现有连接，需要时重写。</div>
+            <div className="right"><button className="btn xs" type="button" disabled={busy !== ''} onClick={() => { void rewriteDrift(); }}>重新写入</button></div>
+          </div>
+        )}
+        {capability === 'none' && (
+          <div className="af-alert warn" data-testid="mcp-browser-note">浏览器模式读不到本机配置；请在桌面端打开。</div>
+        )}
+        {scanError && <div className="af-alert bad" data-testid="mcp-scan-error">读取本机配置失败：{scanError}</div>}
+        {!admin && capability !== 'none' && (
+          <div className="af-alert warn" data-testid="mcp-admin-gate">普通成员只读；写入与含令牌片段需管理员。</div>
+        )}
+        {scan?.live && scan.live.failed > 0 && (
+          <div className="af-alert bad" data-testid="mcp-live-alert">
+            <b>{scan.live.failed}/{scan.live.checked} 个客户端实测失败。</b>
+            {scan.live.server?.ok ? `服务端正常（HTTP 200 · ${scan.live.server.tools ?? '?'} 个工具）。` : `服务端也不通：${scan.live.server?.error ?? '未探测'}。`}
+          </div>
+        )}
+        {message && <div className="af-alert" data-testid="mcp-message">{message}</div>}
+
+        <div className="mcp-toolbar" data-testid="mcp-toolbar">
+          <div className="chips" data-filter-group="mcp-state">
+            <button className={`chip${filter === 'all' ? ' on' : ''}`} type="button" data-filter="all" onClick={() => setFilter('all')}>全部 <b>{rows.length}</b></button>
+            <button className={`chip${filter === 'ok' ? ' on' : ''}`} type="button" data-filter="ok" onClick={() => setFilter('ok')}>已接入 <b>{okCount}</b></button>
+            <button className={`chip${filter === 'issue' ? ' on' : ''}`} type="button" data-filter="warn" onClick={() => setFilter('issue')}>待处理 <b>{issueCount}</b></button>
+          </div>
+          <div className="right">
+            <input className="input" style={{ width: 172, height: 27 }} placeholder="搜索客户端" aria-label="搜索客户端" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <span className="badge" title="每 12 秒静默复检">12 秒轮询</span>
+            <button className="btn sm" type="button" data-testid="mcp-copy-all" disabled={!admin || busy !== '' || rows.length === 0} onClick={() => { void copyAllSnippets(); }}>复制全部片段</button>
+          </div>
+        </div>
+
+        <div className="card flush" id="mcp-table-card">
+          {viewRows.length > 0 ? (
+            <table className="tbl mcp-table" data-testid="mcp-table" id="mcp-table">
+              <thead><tr><th style={{ width: '35%' }}>客户端</th><th style={{ width: '14%' }}>配置状态</th><th style={{ width: '18%' }}>实测</th><th style={{ width: '15%' }}>身份头</th><th style={{ width: '18%', textAlign: 'right' }}>操作</th></tr></thead>
+              <tbody>
+                {viewRows.map((row) => {
+                  const pendingSwitch = pendingList.includes(row.id);
+                  const statusText = row.disabled === true ? '客户端已关闭' : pendingSwitch ? '待生效' : STATE_BADGE[row.state];
+                  const statusCls = row.disabled === true ? 'bad' : pendingSwitch ? 'warn' : STATE_LABEL[row.state].cls;
+                  const lv = liveBadge(row);
+                  const rb = runBadge(row);
+                  const tb = formBadge(row);
+                  const ab = authBadge(row);
+                  const action = primaryAction(row);
+                  const isOpen = expandedId === row.id;
+                  return (
+                    <Fragment key={row.id}>
+                      <tr data-client={row.id} data-state={row.state}>
+                        <td>
+                          <div className="client-cell">
+                            <div className="client-icon">{row.name.slice(0, 2).toUpperCase()}</div>
+                            <div style={{ minWidth: 0 }}>
+                              <div className="nm" data-testid={`client-${row.id}`}>{row.name}</div>
+                              <div className="path" title={row.displayPath ?? '无稳定配置路径'}>{row.displayPath ?? '无稳定配置路径'}</div>
+                              <div className="client-flags">
+                                <span className={`af-badge ${rb.cls}`} data-testid={`run-${row.id}`} title={rb.title}>{rb.text}</span>
+                                <span className={`af-badge ${tb.cls}`} data-testid={`transport-${row.id}`} title={tb.title}>{tb.text}</span>
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td>
+                          <span className={`badge ${statusCls}`} data-testid={`state-${row.id}`} title={STATE_LABEL[row.state].text}>{statusText}</span>
+                          <div className="mini">{row.configMtime ? `配置 ${formatClock(row.configMtime)}` : '配置时间未取数'}</div>
+                          {row.repairable && <span className="af-badge warn" data-testid={`repairable-${row.id}`} title="BOM/注释/尾逗号可无损修复">可修复</span>}
+                        </td>
+                        <td>
+                          <span className={`badge ${lv.cls}`} data-testid={`live-${row.id}`} title={lv.title}>{lv.text}</span>
+                          <div className="mini">{row.live?.ms !== undefined ? `${row.live.ms}ms` : row.live ? formatClock(row.live.at) : '未实测'}</div>
+                        </td>
+                        <td>
+                          <span className={`badge ${ab.cls}`} title={row.hasAuth ? '配置里已有 Authorization' : '配置里没有 Authorization'}>{ab.text}</span>
+                          <div className="mini mono" data-testid={`clientid-${row.id}`} title={`X-Memagent-Client：${cidText(row)}`}>X-Memagent-Client：{cidText(row)}</div>
+                        </td>
+                        <td>
+                          <div className="row-end" style={{ justifyContent: 'flex-end' }}>
+                            <button className="btn xs" type="button" data-testid={`detail-${row.id}`} onClick={() => setExpandedId(isOpen ? '' : row.id)}>{isOpen ? '收起' : '详情'}</button>
+                            {row.writable && <button className="btn xs" type="button" data-act="mcp-copy" disabled={!admin || busy !== ''} onClick={() => copySnippet(row)}>复制片段</button>}
+                            {!row.writable && <button className="btn xs primary" type="button" data-act="mcp-copy" disabled={!admin || busy !== ''} onClick={() => copySnippet(row)}>复制片段</button>}
+                            {action && <button className="btn xs primary" type="button" data-act="mcp-wire" data-testid={`wire-${row.id}`} disabled={!admin || busy !== ''} onClick={action.run}>{action.label}</button>}
+                            {!action && row.writable && <button className="btn xs" type="button" onClick={() => { void refresh({ announce: true }); }} title="重新扫描并实测全部客户端">复测</button>}
+                          </div>
+                        </td>
+                      </tr>
+                      {isOpen && (
+                        <tr className="mcp-detail"><td colSpan={5}><div className="inner">
+                          <div>
+                            <div className="guide" data-testid={`guide-${row.id}`}><b>{row.name}</b> · {guideFor(row, endpoint)}</div>
+                            <div className="endpoint" style={{ marginTop: 7 }}><span>{endpoint}</span><span className="right"><button className="btn xs" type="button" onClick={() => { void navigator.clipboard?.writeText(endpoint); }}>复制</button></span></div>
+                            {row.error && <div className="af-alert bad" style={{ marginTop: 6 }}>{row.error}</div>}
+                            {snippets[row.id] && <pre className="af-pre" data-testid={`snippet-${row.id}`}>{snippets[row.id]}</pre>}
+                            {row.note && <div className="af-note" style={{ marginTop: 6 }}>{row.note}</div>}
+                            {manualHintId === row.id && <div className="af-alert warn" data-testid={`manual-hint-${row.id}`}><b>手动打开位置：</b>{MCP_MANUAL_HINT}</div>}
+                          </div>
+                          <div className="af-stack" style={{ gap: 6 }}>
+                            <span className="af-note">触发规则：{row.rulesHint}</span>
+                            {row.foundUrl && row.state === 'conflict' && <span className="af-note">当前指向：{row.foundUrl}</span>}
+                            <div className="af-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                              {canStdio(row) && <button className="af-btn sm" type="button" data-testid={`stdio-${row.id}`} disabled={!admin || busy !== ''} onClick={() => { void toStdio(row); }}>改用免令牌</button>}
+                              {row.writable && row.format !== 'json' && row.format !== 'toml' && <span className="af-badge" data-testid={`stdio-na-${row.id}`}>免令牌不适用</span>}
+                              {row.disabled === true && row.format === 'json' && !pendingSwitch && <button className="af-btn sm" type="button" disabled={!session.sid || busy !== ''} onClick={() => enableSwitch(row)}>一键打开</button>}
+                              {pendingSwitch && <button className="af-btn sm" type="button" onClick={() => setManualHintId(row.id)}>去设置手动打开</button>}
+                              {needsFixHint(row) && <button className="af-btn sm" type="button" data-testid={`fix-hint-btn-${row.id}`} onClick={() => setFixHintId(fixHintId === row.id ? '' : row.id)}>{fixHintId === row.id ? '收起' : '怎么处理'}</button>}
+                            </div>
+                            {fixHintId === row.id && needsFixHint(row) && <div className="af-alert warn" data-testid={`fix-hint-${row.id}`}>{guideFor(row, endpoint)}{row.error ? `（${row.error}）` : ''}</div>}
+                          </div>
+                        </div></td></tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          ) : (
+            <div className="empty" data-testid="mcp-empty">
+              <div className="ec">0</div>
+              <b>{rows.length === 0 ? '未发现 MCP 客户端' : '没有匹配的客户端'}</b>
+              <span>{rows.length === 0 ? '本机没有可读配置，也没有安装痕迹。' : '调整筛选或清空搜索。'}</span>
+              <button className="btn sm" type="button" onClick={() => { setQuery(''); setFilter('all'); void refresh({ announce: true }); }}>重新扫描</button>
+            </div>
+          )}
+        </div>
+
+        <div className="grid-2" style={{ marginTop: 10 }}>
+          <section className="card">
+            <div className="card-hd"><h2>仅安装痕迹</h2><span className="badge">{traceOnly.length} 个</span></div>
+            <div className="card-bd">
+              {traceOnly.length > 0 ? traceOnly.map((r) => (
+                <div className="found-row" key={r.id}><b className="name">{r.name}</b><span className="badge warn">配置缺失</span><span className="meta"><span className="mini">不计入接入状态</span></span></div>
+              )) : <div className="note">无。</div>}
+            </div>
+          </section>
+          <section className="card">
+            <div className="card-hd"><h2>待生效</h2><span className="badge warn">{writePending.length} 个</span><span className="right mini">12 秒轮询</span></div>
+            <div className="card-bd">
+              {writePending.length > 0 ? writePending.map((id) => {
+                const row = rows.find((r) => r.id === id);
+                return <div className="found-row" key={id}><b className="name">{row?.name ?? id}</b><span className="badge warn">等待重载</span><span className="meta"><button className="btn xs" type="button" onClick={() => { void refresh({ announce: true }); }}>立即核对</button></span></div>;
+              }) : <div className="note">无。</div>}
+            </div>
+          </section>
+        </div>
+
+        <details className="af-det" style={{ marginTop: 8 }}>
+          <summary>高级操作</summary>
+          <div className="det-b af-row" style={{ gap: 6 }}>
+            <button className="af-btn sm" type="button" data-act="mcp-stdio-all" data-testid="mcp-stdio-all" disabled={!admin || busy !== '' || scanning || stdioTargets.length === 0} onClick={() => { void toStdioAll(); }}>全部改用免令牌（{stdioTargets.length}）</button>
+            <button className="af-btn sm" type="button" data-act="mcp-refresh" disabled={capability === 'none' || scanning} onClick={() => { setMessage(''); void refresh({ announce: true }); }}>{scanning ? '扫描中…' : '刷新状态'}</button>
+          </div>
+        </details>
+      </section>
+    );
+  }
 
   return (
     <section className="af-panel" id="mcpClients" data-testid="mcp-clients">

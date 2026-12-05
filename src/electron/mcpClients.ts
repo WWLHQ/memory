@@ -1,7 +1,7 @@
 // MCP 客户端配置读写 · node 层（批次15，仅 Electron 主进程使用）。
 // 只做三件事：① 读已知客户端配置判断接入状态；② 生成含令牌的配置片段（仅返回给受信渲染层，绝不写日志）；
 // ③ 对已知结构的 JSON/TOML 客户端做「备份 + 合并 + 原子替换」；未知格式只读或只给片段。
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import {
@@ -69,6 +69,10 @@ export interface McpClientStatus extends LiveProbeFields {
   writable: boolean;
   /** 配置文件的展示路径（~ 开头）；null = 该客户端无稳定路径 */
   displayPath: string | null;
+  /** 配置文件最后修改时间（epoch ms）；仅文件真实存在时有值。用于展示配置时间和发现静默改写。 */
+  configMtime?: number;
+  /** 配置文件字节数；与 configMtime 一起构成真实的配置漂移指纹。 */
+  configSize?: number;
   /** 展开后的真实路径（local），仅本机展示/写回用 */
   path: string | null;
   installed: boolean;
@@ -268,9 +272,20 @@ export function scanMcpClients(options: {
     // 只有泛配置痕迹、没有程序/数据目录也没配置 → 才标「仅痕迹」交给 UI 弱提示
     const installEvidence: McpClientStatus['installEvidence'] =
       configExists ? 'config' : appExists ? 'app' : markerExists ? 'marker' : 'none';
+    let configMtime: number | undefined;
+    let configSize: number | undefined;
+    if (configExists && path) {
+      try {
+        const st = statSync(path);
+        configMtime = st.mtimeMs;
+        configSize = st.size;
+      } catch { /* 读取瞬间被删/被占用：不伪造时间与大小 */ }
+    }
     const base = {
       id: spec.id, name: spec.name, badge: spec.badge, format: spec.format, writable: spec.writable,
       displayPath: spec.configPath ?? null, path, installed, installEvidence, rulesHint: spec.rulesHint,
+      ...(configMtime !== undefined ? { configMtime } : {}),
+      ...(configSize !== undefined ? { configSize } : {}),
       ...(spec.note ? { note: spec.note } : {}),
     };
     if (!path) return { ...base, state: 'manual' as const, hasAuth: false };

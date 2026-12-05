@@ -34,7 +34,7 @@ test.describe('MCP 接入页', () => {
     await expect(summary).toContainText('客户端');
     await expect(summary).toContainText('已写入配置');
     await expect(summary).toContainText('待处理');
-    await expect(summary).toContainText('实测失败');
+    await expect(summary).toContainText('实测通过');
     await expect(page.locator('[data-testid="mcp-tab-0"]')).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('[data-testid="mcp-tab-1"]')).toHaveAttribute('aria-selected', 'false');
     await page.locator('[data-testid="mcp-tab-1"]').click();
@@ -57,6 +57,8 @@ test.describe('MCP 接入页', () => {
         page: r('[data-testid="mcp-page"] .page'),
         toolbar: r('.mcp-toolbar'),
         panel: r('[data-testid="mcp-clients"]'),
+        panelBottom: document.querySelector('[data-testid="mcp-clients"]')?.getBoundingClientRect().bottom ?? 0,
+        toolbarBottom: document.querySelector('.mcp-toolbar')?.getBoundingClientRect().bottom ?? 0,
         emptyText: empty ? (empty.textContent ?? '').trim() : null,
         emptyRect: empty ? { w: empty.getBoundingClientRect().width } : null,
       };
@@ -67,7 +69,9 @@ test.describe('MCP 接入页', () => {
     expect(m.panel).not.toBeNull();
     expect(Math.abs(m.toolbar!.x - m.panel!.x)).toBeLessThanOrEqual(1);
     expect(Math.abs(m.toolbar!.w - m.panel!.w)).toBeLessThanOrEqual(1);
-    expect(m.panel!.y).toBeGreaterThan(m.toolbar!.y);
+    // 单层工具栏：工具栏在面板内部，不再有页面级第二层工具栏
+    expect(m.toolbar!.y).toBeGreaterThanOrEqual(m.panel!.y);
+    expect(m.toolbarBottom).toBeLessThanOrEqual(m.panelBottom + 1);
     expect(m.emptyText).not.toBeNull();
     expect(m.emptyText!.length).toBeGreaterThan(8);
     expect(m.emptyRect!.w).toBeGreaterThan(200);

@@ -19,6 +19,8 @@ export interface McpLiveProbe {
   error?: string;
   /** 探测时间（epoch ms） */
   at: number;
+  /** 本次 tools/list 往返耗时（毫秒）；同令牌共用一次探测时各行取同一份真实耗时 */
+  ms?: number;
   /**
    * 用的是哪份令牌（2026-11-28，口径透明）：
    *  · config  = 该客户端配置里存的令牌（默认）
@@ -88,7 +90,7 @@ export function probeMcpEndpoint(
     const done = (r: McpLiveProbe): void => {
       if (settled) return;
       settled = true;
-      resolve(r);
+      resolve({ ...r, ms: r.ms ?? Math.max(0, now() - at) });
     };
     const req = request({
       protocol: url.protocol,

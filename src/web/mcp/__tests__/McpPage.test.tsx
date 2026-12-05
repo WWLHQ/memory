@@ -20,17 +20,21 @@ describe('MCP 接入页', () => {
     expect(summary).toHaveTextContent('已写入配置');
     expect(summary).toHaveTextContent('待处理');
     // 浏览器模式：已安装 0、错误码 0，不伪造「已接入」
-    expect(summary).toHaveTextContent('实测失败');
+    expect(summary).toHaveTextContent('实测通过');
     expect(screen.getByTestId('mcp-tab-0')).toHaveAttribute('aria-selected', 'true');
     fireEvent.click(screen.getByTestId('mcp-tab-1'));
     expect(screen.getByTestId('mcp-tab-1')).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByTestId('mcp-readout')).toHaveTextContent('本机 MCP 服务端');
+    // 浏览器降级会回传全 0，但没有真实 scannedAt，不得把它当成扫描成功显示 200。
+    const diag = screen.getByTestId('mcp-diagnostics');
+    expect(diag).toHaveTextContent('暂无实测记录');
+    expect(diag).not.toHaveTextContent('本次扫描未发现配置异常');
+    expect(screen.getByText('尚未扫描，异常数未知；0 不代表正常。')).toBeInTheDocument();
   });
 
   it('浏览器模式无宿主桥 → 如实说明无法读取本机配置，不列客户端、不写「已接入」', async () => {
     render(<McpPage />);
-    expect(await screen.findByTestId('mcp-browser-note')).toHaveTextContent('浏览器模式无法读取本机客户端配置');
-    expect(screen.getByTestId('mcp-browser-note')).toHaveTextContent('不列出任何客户端');
+    expect(await screen.findByTestId('mcp-browser-note')).toHaveTextContent('浏览器模式读不到本机配置');
     // 状态摘要只可能为空态文案，不会出现客户端表格
     expect(screen.queryByTestId('mcp-table')).toBeNull();
   });
