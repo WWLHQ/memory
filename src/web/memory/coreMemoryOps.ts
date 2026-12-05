@@ -89,6 +89,9 @@ export function toRecord(m: Memory): MemoryRecord {
     version: m.version,
     pending_sync: m.pending_sync,
     conflict_id: m.conflict_id,
+    // L0 密文可能已拆到独立库（has_l0）或仍内嵌（content_l0_enc）；两者任一都算“有密文”
+    has_l0: Boolean(m.has_l0 || m.content_l0_enc),
+    has_l0_enc: Boolean(m.content_l0_enc),
   };
 }
 

@@ -39,9 +39,14 @@ function editContentRows(): Promise<number> {
     .then((rows) => rows.filter((a) => a.detail?.op === 'edit_content').length);
 }
 
-/** 渲染 → 等该行在指定层表格出现 → 点它打开右栏详情 */
+/** 渲染 → 进分层查阅 → 选层 → 等该行出现 → 点它打开右栏详情 */
 async function openRow(layer: 'L1' | 'L2', memId: string): Promise<HTMLElement> {
   render(<MemoryLayeredPage />);
+  await waitFor(() => expect(screen.getByTestId('layered-tab-browse')).toBeInTheDocument());
+  fireEvent.click(screen.getByTestId('layered-tab-browse'));
+  await waitFor(() => expect(screen.getByTestId('layer-strip')).toBeInTheDocument());
+  const chip = screen.getByTestId(`layer-chip-${layer}`);
+  if (chip.getAttribute('aria-pressed') !== 'true') fireEvent.click(chip);
   const row = await waitFor(() => {
     const el = within(screen.getByTestId(`${layer}-table`)).queryByTestId(`lrow-${memId}`);
     if (!el) throw new Error(`${layer} 行未就绪`);
@@ -66,7 +71,7 @@ describe('MemoryLayeredPage 保存写回（批次25 P0-1）', () => {
     fireEvent.change(edit, { target: { value: '改写后的层级内容已生效，超时阈值 300ms' } });
     fireEvent.click(screen.getByTestId('save'));
 
-    await waitFor(() => expect(screen.getByTestId('save')).toHaveTextContent('保存修改'));
+    await waitFor(() => expect(screen.getByTestId('save-receipt')).toHaveTextContent('已保存'));
     const m = await getStorage().getMemory('mem_w1');
     expect(m?.content).toBe('改写后的层级内容已生效，超时阈值 300ms');
     expect(m?.content_l1).toBe('改写后的层级内容已生效，超时阈值 300ms');
@@ -111,7 +116,7 @@ describe('MemoryLayeredPage 保存写回（批次25 P0-1）', () => {
     await waitFor(() => expect(edit).toHaveValue('内容四号原始文本'));
     fireEvent.change(edit, { target: { value: '改写后的内容四号文本，回滚耗时 120 秒' } });
     fireEvent.click(screen.getByTestId('save'));
-    await waitFor(() => expect(screen.getByTestId('save')).toHaveTextContent('保存修改'));
+    await waitFor(() => expect(screen.getByTestId('save-receipt')).toHaveTextContent('已保存'));
     expect((await getStorage().getMemory('mem_w4'))?.content).toBe('改写后的内容四号文本，回滚耗时 120 秒');
     await waitFor(() => expect(edit).toHaveValue('改写后的内容四号文本，回滚耗时 120 秒'));
     expect(within(screen.getByTestId('L1-table')).getByTestId('lrow-mem_w4')).toHaveTextContent('改写后的内容四号文本，回滚耗时 120 秒');
@@ -140,6 +145,8 @@ describe('MemoryLayeredPage 内核加载三态（批次25 P0-7）', () => {
     await waitFor(() => expect(screen.getByTestId('kernel-error')).toBeInTheDocument());
     fail = false;
     fireEvent.click(screen.getByTestId('kernel-retry'));
+    await waitFor(() => expect(screen.getByTestId('layered-tab-browse')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('layered-tab-browse'));
     await waitFor(() => {
       const el = within(screen.getByTestId('L1-table')).queryByTestId('lrow-mem_r1');
       if (!el) throw new Error('L1 行未就绪');
@@ -150,6 +157,8 @@ describe('MemoryLayeredPage 内核加载三态（批次25 P0-7）', () => {
 
   it('真空账本 → 诚实空态，不显示错误卡', async () => {
     render(<MemoryLayeredPage />);
+    await waitFor(() => expect(screen.getByTestId('layered-tab-browse')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('layered-tab-browse'));
     await waitFor(() => expect(screen.getByTestId('memory-empty')).toBeInTheDocument());
     expect(screen.queryByTestId('kernel-error')).not.toBeInTheDocument();
   });

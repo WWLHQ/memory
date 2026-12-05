@@ -66,6 +66,10 @@ export interface MemoryRecord {
   pending_sync?: boolean;
   /** 冲突 ID（存在即表示该行参与待裁决冲突；不等于任何同步结论） */
   conflict_id?: string;
+  /** 批次37：该条 L0 密文已搬进独立 L0 库（memories.l0.json） */
+  has_l0?: boolean;
+  /** 旧口径：L0 密文仍内嵌在记忆行上的 v2/v1 信封 */
+  has_l0_enc?: boolean;
 }
 
 /** 17.3 操作类型 */

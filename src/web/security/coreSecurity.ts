@@ -43,6 +43,11 @@ export interface L0AuditRow {
   action: string;
   op: string;
   ts: number;
+  /** 仅 l0_auth_fail 可能带：当次累计失败数与锁定截止时间（真实审计 detail） */
+  fails?: number;
+  locked_until?: number;
+  reason?: string;
+  user_id?: string;
 }
 
 /** L0 审计（真实内核账本）：l0_* 动作 + security_change 中 op 以 l0 开头的记录；最多 limit 条 */
@@ -52,10 +57,18 @@ export async function coreLoadL0Audit(limit = 30): Promise<L0AuditRow[]> {
     if (String(a.action).startsWith('l0')) return true;
     return a.action === 'security_change' && String((a.detail as { op?: string })?.op ?? '').startsWith('l0');
   });
-  return rows.slice(-limit).reverse().map((a) => ({
-    request_id: a.request_id, action: String(a.action),
-    op: String((a.detail as { op?: string })?.op ?? ''), ts: a.ts,
-  }));
+  return rows.slice(-limit).reverse().map((a) => {
+    const d = (a.detail ?? {}) as {
+      op?: string; fails?: number; locked_until?: number; reason?: string; user_id?: string;
+    };
+    return {
+      request_id: a.request_id, action: String(a.action),
+      op: String(d.op ?? ''), ts: a.ts,
+      fails: typeof d.fails === 'number' ? d.fails : undefined,
+      locked_until: typeof d.locked_until === 'number' ? d.locked_until : undefined,
+      reason: d.reason, user_id: d.user_id,
+    };
+  });
 }
 
 // ─── L0 密钥环管理（§4.4；主进程 IPC 再做管理员校验，页面只做只读展示与禁用） ───

@@ -19,13 +19,15 @@ export interface LayerFilterState {
   /** 创建时间区间（ISO 日期，闭区间；空 = 不过滤） */
   createdFrom: string;
   createdTo: string;
+  /** 更新日期：0=全部，7/30/90=近 N 天（设计稿口径） */
+  updatedWithinDays: number;
   pageSize: number;
   page: number;
 }
 
 export const LAYER_DEFAULT_FILTER: LayerFilterState = {
   search: '', type: 'all', status: 'all', source: 'all',
-  createdFrom: '', createdTo: '',
+  createdFrom: '', createdTo: '', updatedWithinDays: 0,
   pageSize: LAYER_DEFAULT_PAGE_SIZE, page: 1,
 };
 
@@ -52,7 +54,14 @@ export function filterLayerPaged(
   p: PageParams,
   hasContent: (m: MemoryRecord) => boolean,
 ): Paged<MemoryRecord> {
-  const base = filterMemories(list, f as MemoryFilter);
+  let base = filterMemories(list, f as MemoryFilter);
+  if (f.updatedWithinDays > 0) {
+    const cutoff = Date.now() - f.updatedWithinDays * 24 * 3600 * 1000;
+    base = base.filter((m) => {
+      const ts = Date.parse(m.updated_at);
+      return Number.isFinite(ts) ? ts >= cutoff : true;
+    });
+  }
   const withContent = base.filter(hasContent);
   // 分页口径单一真源：shared/paginate（越界 clamp、pageSize 至少 1）
   return paginate(withContent, p);

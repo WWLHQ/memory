@@ -258,18 +258,21 @@ test.describe('REQ-005 首页与登录 · 点击级 E2E', () => {
     await expect(page.locator('.af-graph .af-hub')).toHaveCount(6);
     await expect(page.locator('.af-graph .af-core-n')).toContainText('0');
 
-    // 真实分层界面：L6→L1 层明细由账本派生；空账本如实空态（无明细块、语义卡计数全 0）
+    // 真实分层界面：L6→L0 层阶梯由账本派生；空账本如实空态（无明细块、层轨道计数全 0）
     await page.goto(LAYERED);
     await expect(page.locator('[data-testid="layered-memory-page"]')).toBeVisible();
+    await expect(page.locator('[data-testid="layered-summary"]')).toContainText('L6 → L0');
+    await page.locator('[data-testid="layered-tab-browse"]').click();
     await expect(page.locator('[data-testid="memory-empty"]')).toContainText('记忆账本还是空的');
-    // 空账本不得出现任何层明细块（L6→L1 明细 + L0 解锁块）；[data-layer] 还包含固定语义说明卡，
-    // 所以按明细容器精确断言，并逐卡要求「有内容 0 条」——比旧的全局 [data-layer]=0 更严格。
+    // 空账本不得出现任何层明细块（旧 #layer-block-* 与 L0 堆叠块均不复活）
     await expect(page.locator('#layer-block-L6, #layer-block-L5, #layer-block-L4, #layer-block-L3, #layer-block-L2, #layer-block-L1')).toHaveCount(0);
     await expect(page.locator('[data-testid="l0-stack"] [data-layer]')).toHaveCount(0);
-    for (const L of ['L1', 'L2', 'L3', 'L4', 'L5', 'L6']) {
-      await expect(page.locator(`[data-testid="layer-card-${L}"]`)).toContainText('有内容 0 条');
+    // 新结构：七层轨道 chip 全在，空账本计数 0，旧六卡容器不复活
+    await expect(page.locator('[data-testid="layer-strip"] .lchip')).toHaveCount(7);
+    for (const L of ['L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L0']) {
+      await expect(page.locator(`[data-testid="layer-chip-${L}"]`)).toContainText('0');
     }
-    await expect(page.locator('[data-testid="layered-memory-page"]')).toContainText('L6→L1');
+    await expect(page.locator('[data-testid="layer-card-L1"]')).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 
