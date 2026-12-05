@@ -16,44 +16,45 @@ const PATHS: Record<BackupKind, string> = {
   l0: 'D:/data/memories.l0.json',
   keyring: 'D:/data/l0-keyring.json',
   audit: 'D:/data/audit.jsonl',
+  journal: 'D:/data/memories.db.json.journal.jsonl',
 };
 const TS = '2026-11-02T03-00-00-000Z';
 const has = (...present: string[]) => (p: string) => present.includes(p);
 
 describe('planBackupFiles（一次备份要复制哪些文件）', () => {
-  it('四源齐全 → 四条回执，前缀分别是 memories- / meml0- / l0key- / memaudit-，missing 为空', () => {
-    const plan = planBackupFiles(TS, PATHS, has(PATHS.ledger, PATHS.l0, PATHS.keyring, PATHS.audit));
+  it('五源齐全（含 journal）→ 五条回执，missing 为空', () => {
+    const plan = planBackupFiles(TS, PATHS, has(PATHS.ledger, PATHS.journal, PATHS.l0, PATHS.keyring, PATHS.audit));
     expect(plan.missing).toEqual([]);
-    expect(plan.files.map((f) => f.kind)).toEqual(['ledger', 'l0', 'keyring', 'audit']);
+    expect(plan.files.map((f) => f.kind)).toEqual(['ledger', 'journal', 'l0', 'keyring', 'audit']);
     expect(plan.files.map((f) => f.name)).toEqual([
-      `memories-${TS}.json`, `meml0-${TS}.json`, `l0key-${TS}.json`, `memaudit-${TS}.jsonl`,
+      `memories-${TS}.json`, `memjournal-${TS}.jsonl`, `meml0-${TS}.json`, `l0key-${TS}.json`, `memaudit-${TS}.jsonl`,
     ]);
-    expect(plan.files[1].src).toBe(PATHS.l0);
-    expect(plan.files[3].src).toBe(PATHS.audit);
+    expect(plan.files[2].src).toBe(PATHS.l0);
+    expect(plan.files[4].src).toBe(PATHS.audit);
   });
 
   it('L0 库还没生成（新装未写入）→ 如实标 missing，不冒充"已备份原数据库"', () => {
     const plan = planBackupFiles(TS, PATHS, has(PATHS.ledger, PATHS.keyring, PATHS.audit));
     expect(plan.files.map((f) => f.kind)).toEqual(['ledger', 'keyring', 'audit']);
-    expect(plan.missing).toEqual(['l0']);
+    expect(plan.missing).toEqual(['journal', 'l0']);
   });
 
   it('审计账本还没生成 → missing 里点名 audit（回执不能说"四件都备好了"）', () => {
     const plan = planBackupFiles(TS, PATHS, has(PATHS.ledger, PATHS.l0, PATHS.keyring));
     expect(plan.files.map((f) => f.kind)).toEqual(['ledger', 'l0', 'keyring']);
-    expect(plan.missing).toEqual(['audit']);
+    expect(plan.missing).toEqual(['journal', 'audit']);
   });
 
   it('四源全无 → files 空（调用方据此判"没有可备份的数据"）', () => {
     const plan = planBackupFiles(TS, PATHS, has());
     expect(plan.files).toEqual([]);
-    expect(plan.missing).toEqual(['ledger', 'l0', 'keyring', 'audit']);
+    expect(plan.missing).toEqual(['ledger', 'journal', 'l0', 'keyring', 'audit']);
   });
 
   it('只有 L0 原数据库（拆库后记忆库被清空）→ 仍然有备份要做，不能因为缺记忆库就整体拒绝', () => {
     const plan = planBackupFiles(TS, PATHS, has(PATHS.l0));
     expect(plan.files.map((f) => f.name)).toEqual([`meml0-${TS}.json`]);
-    expect(plan.missing).toEqual(['ledger', 'keyring', 'audit']);
+    expect(plan.missing).toEqual(['ledger', 'journal', 'keyring', 'audit']);
   });
 });
 

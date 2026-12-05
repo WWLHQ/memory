@@ -1,6 +1,6 @@
 # 检索召回方案 · gpahal/bge-m3-onnx-int8（2026-12-03 · 优化版）
 
-> **状态**：设计稿，**未实施**。本轮只优化方案文档，不改源码、不打包、不提交、不推送。
+> **状态**：**已实施（2026-12-04）**。分期 A–E 与装配 T1–T6 全部落地并随安装包交付；仅 T7「召回质量对比」待真实运行数据后结算（§八 末表、§九）。实施校正见 §六 末注，构建/运维口径与 T7 方法见 §十。
 > **模型锁定**：`gpahal/bge-m3-onnx-int8`（用户 2026-12-03 指定）。
 > **拍板（2026-12-03 本会话）**：路径 B / 接受 ~660MB 包 / 衰减 B1 / top-K 放宽到 14 / MMR 默认关。
 > **现查依据**：`hf-mirror` 模型文件树；本机进程·端口；`src/core/memagent/` 源码（`agent.ts` / `vector.ts` / `lifecycleProposal.ts` / `feedbackSignal.ts` / `evolution/loop.ts` / `dedup.ts` / `recallSupersede.ts` / `paramsSnapshot.ts` / `forgetting.ts` / `evidenceThin.ts` / `recallInsight.ts`）；`specs/检索召回链路改造-设计方案-2026-12-02.md`；`specs/reports/p1-6-7-8-reevaluation-2026-11-23.md`。
@@ -168,6 +168,13 @@ MMR(d) = λ·norm(RRF(d)) − (1−λ)·max_{s∈Selected} sim(d,s),  λ=0.7
 | `lifecycleProposal.ts` / `feedbackSignal.ts` / `evolution/loop.ts` / `dedup.ts` / `evidenceThin.ts` / `recallInsight.ts` / `forgetting.ts` / `memories.ts` | **不改** | 三系统零改动契约（§三） |
 | 6 处 `embedSync` 写入点 | **不改** | 主向量口径不变 |
 
+> **实施校正（2026-12-04，以最终落地的代码为准）**：
+> - 模型随包不走 `tools/package-builder.cjs` 新增逻辑：`tools/build-electron.cjs` 把 `native-runtime/` 生产子树复制进 `dist-electron/node_modules`（与 pglite 同机制），`electron-builder.config.cjs` 用 `extraResources` 携带 `models/bge-m3-int8`；`npm run package` 前置 `tools/ensure-native-runtime.cjs`（子树缺位补装 + 模型 SHA 门禁）。
+> - 原生依赖进 `package.json` dependencies：`tokenizers@0.23.2`、`onnxruntime-node@1.31.1`。
+> - 开关真源落在 `paramsSnapshot.ts` + 参数页五文件（`types/defaults/coreParams/logic/NormalConfigCard`），未改 `growth:v1`；`hybrid_enabled` 缺省 **true**（用户 2026-12-04 拍板），`hybrid_mmr` 缺省 false。
+> - 模型仓库改为 `MahradHosseini/bge-m3-onnx-int8`（原 `gpahal` 仓库已 404）；`model_quantized.onnx` 570,117,086B / `tokenizer.json` 17,082,799B，SHA256 与 HF LFS oid 双匹配。
+> - tokenizer 不是 `sentencepiece.bpe.model`：走 `tokenizer.json` + `tokenizers@0.23`（异步 encode 契约、输出为 getter）；缺位时 sparse 走 `dedup.ts` 词法降级。
+
 ---
 
 ## 七、冲突消解
@@ -196,6 +203,18 @@ MMR(d) = λ·norm(RRF(d)) − (1−λ)·max_{s∈Selected} sim(d,s),  λ=0.7
 
 每期按 `AGENTS.md §0` 过 **A·影响面回归 / B·效果验证 / C·代码级变异**；有源码改动走交付闭环（关端→打包→验产物→启端→核运行态）；提交前人工确认。
 
+**实施状态（2026-12-04，提交以 `git log` 为准）**：
+
+| 项 | 状态 | 提交 / 证据 |
+|---|---|---|
+| A 纯算法层（RRF/MMR 纯函数） | ✅ 完成 | 文件首入库 `9f1df57`；MMR 落地 `849f5fc` |
+| B Provider + lazy + 随包 | ✅ 完成 | `6af7a0b`（冷启动/异步契约）、`0e2bea0`（原生包随包） |
+| C agent 接入 + topK 14 + 审计 hybrid | ✅ 完成 | `0e1de56`；粗排限库 `32a67e4`；诊断收口 `902710e` |
+| D MMR 实验层（默认关） | ✅ 完成 | `849f5fc` |
+| E 旁字段回填（`hybridBackfill`） | ✅ 完成 | `849f5fc` |
+| T1–T6 装配·开关·交付（本方案落地补充项） | ✅ 完成 | `26d1e72`（装配+参数热改）、`0e2bea0`（原生包随包；含 pglite 复制顺序修复与三包终检） |
+| T7 召回质量对比 | ⏳ 待真实数据 | 方法见 §十 末条 |
+
 ---
 
 ## 九、验收口径
@@ -206,3 +225,199 @@ MMR(d) = λ·norm(RRF(d)) − (1−λ)·max_{s∈Selected} sim(d,s),  λ=0.7
 - **三系统专项**：生命周期提案形状与 `proposalHash` 不变；`feedbackSignal.vectorOf` 仍返回 hash 64；进化轮 `growth_op` 五态与回诊计划字段不变；recall 审计既有 detail 字段逐字不变。
 
 > 本轮为纯方案文档，无代码变异对象，三道闸门不适用；实施各期按原子动作逐条过闸。
+
+---
+
+## 十、构建 / 运维口径（2026-12-04 实施补齐）
+
+- **模型与原生包是构建机资产，不进 git**：`models/bge-m3-int8/`（6 文件，约 613MB）与 `native-runtime/` 均已 `.gitignore`。`npm run package` 前置 `tools/ensure-native-runtime.cjs`：子树缺位时用 npm 补装生产依赖，并校验模型文件存在与 SHA256。
+- **换机型打包前必须手动备模型**：`ensure-native-runtime.cjs` **只校验、不下载**（零出网红线）。新机步骤：从 HF `MahradHosseini/bge-m3-onnx-int8` 取 `model_quantized.onnx`（570,117,086B，SHA256 `17dbde8d…`）、`tokenizer.json`（17,082,799B，SHA256 `249df077…`）、`config.json`、`ort_config.json`、`special_tokens_map.json`、`tokenizer_config.json` 放入 `models/bge-m3-int8/`，再打包。
+- **交付验证清单必须覆盖全部 external 外置包**：`@electric-sql/pglite`、`tokenizers`、`onnxruntime-node`。2026-12-04 曾因 `copyNativeRuntime()` 整目录 `rmSync` 执行在 `copyPglite()` 之后，pglite 被抹掉，启动报 `Cannot find module '@electric-sql/pglite'`；修复 = `copyPglite()` 后置 + `build-electron.cjs` 内置三包终检（缺任一即构建失败）。
+- **打包后运行态核对**：`<APPDATA>/MultiAgent Memory/main.log` 出现 `bootstrap:done` 与 `bootstrap:hybrid {assembled:true, modelDir:…}`；8202/8204 监听；参数页「语义召回」默认开、「语义重排（实验）」默认关；重启后 L0 写密钥回到 `write_unlocked:false` 需重新解锁（预期安全行为）。
+- **T7 质量对比方法（待真实数据）**：`node tools/recall-stats.mjs --since <ISO>` 看未命中率 / 证据不足率 / 平均命中 / 延迟 p50·p95；审计 `detail.hybrid` 的 `dense_hits` / `sparse_hits` / `rrf` / `mmr_applied` 判 hybrid 是否真生效；按开关关、开两段区间对比 Recall@5 与 top1 覆盖，不回退才把 `hybrid_mmr` 列入默认开候选。
+
+---
+
+## 十一、卡顿修复（2026-12-05）：CPU 尖峰 + 主进程阻塞
+
+**现查证据（同一台 20 逻辑核机器，修复前 / 修复后）**
+
+| 指标 | 修复前 | 修复后 |
+|---|---|---|
+| 召回期间 `/api/health` 延迟 | 8.5s → 两次 >10s 超时 | 1–2ms（仅首帧 0.9s） |
+| 单次召回耗时（含冷启动） | 35.0s | 18.3s / 热态 11.9–14.1s |
+| 主进程 CPU 峰值 | 380–407%（10 线程） | 386–455%（4 线程，总 CPU 时间 -66%） |
+| 送入模型的候选 | 64 条 × 512 token | 24 条 × 实际长度（≤384） |
+
+**四处改动**
+
+1. `onnxEmbedding.ts`：`padMatrix` 改为按批内最长序列定宽（`padWidth`），上限仍 `maxLength`。原先 query 只有十几 token 也按 512 铺满，整批多算约 40 倍。
+2. `hybridRank.ts`：`DEFAULT_HYBRID_COARSE_TOP_K` 64 → 24；未入模型者沿用粗排保底相关度（不归 0，排序语义不变）。
+3. `hybridAssembly.ts` + `embedWorkerHost.ts` + `embedWorkerMain.ts`：tokenizer + ORT 推理整体搬进 `worker_threads`（产物 `dist-electron/embed-worker.cjs`，随 `dist-electron/**` 一起 asarUnpack）。主进程事件循环不再被 ONNX 拖死 —— 这是 health 从 >10s 回到 1ms 的唯一原因。`workerPath` 缺省或文件不存在时回退进程内推理。
+4. `hybridProvider.ts`：缓存超上限改为按插入序淘汰最旧 10%（原为整表清空），`cacheLimit` 2000 → 10000。整表清空会让下一次召回把候选全部重新编码，与「命中即快」的设计意图相反。
+
+**判据（防复发）**
+
+- 判「召回是否阻塞主进程」只看并发探针：召回进行中 `curl http://127.0.0.1:8201/api/health` 必须保持毫秒级；>3s 即为主进程被占。
+- `detail.stage_ms.hybrid` 是耗时唯一真源（其它 stage 均为个位数 ms）；调参前后都以此对比。
+- worker 失败必须显式抛错（`embedWorkerHost.test.ts` 锁住超时/崩溃/错误回包三条），上层据此降级 hash，绝不返回空向量冒充成功。
+
+---
+
+## 十二、召回耗时二次优化（2026-12-05 下午）：从「12–14s」到「冷 4.1s / 热 0.48s」
+
+**现查基线（同一台 20 逻辑核机器，审计 `detail.stage_ms` 为唯一真源）**
+
+| 时点 | 召回 latency | hybrid 段 | 送模型条数 |
+|---|---|---|---|
+| 13:54–14:00 | 92.9s / 128.2s / 99.7s / 34.1s | 92.3s / 127.6s / 98.9s / 33.6s | 64 |
+| 14:07–14:14 | 19.5s → 11.3–17.8s | 19.0s → 10.8–17.3s | 24 |
+| 14:24（三条重叠，排队放大） | 36.4 / 47.4 / 46.0s | 35.7 / 46.8 / 45.4s | 24 |
+
+**根因（实测拆解，不是猜）**：`stage_ms` 里除 `hybrid` 外全部个位数 ms（`list` 450–600ms），
+耗时 100% 在 hybrid 段；hybrid 段里 100% 在 `embedHybrid`。用真模型直测 1/8/24 条：
+`2687ms / 3758ms / 7024ms` —— **单条正文 ~300–470ms**，bge-m3（568M 参数）在 CPU 上就是这个量级。
+所以「调超时 / 调线程」都只能改观感，**唯一结构性出路是少编码 + 复用已有向量**。
+
+**四处改动**
+
+1. `electron/denseVectorStore.ts`（新增）：dense 向量按「正文 sha256」落盘到
+   `data/dense-vectors.sqlite.db`（派生数据，可删；上限 12000 条 ≈ 48MB，超出淘汰最旧 10%）。
+   任何 sqlite 异常都返回 null → 继续走模型，缓存故障绝不影响召回可用性。
+2. `core/memagent/hybridProvider.ts`：`embedHybrid` 三级命中 —— 进程内 → 落盘 → 才推理；
+   新增 `onStats`（`total/encoded/memoryHits/persistHits`）落 `hybrid:embed-stats` 动作日志，
+   让「这次召回到底编码了几条」可观测。
+3. `core/memagent/onnxEmbedding.ts`：
+   - **长度分桶**：按 token 数升序分批（输出按原下标回填）。真实候选长度极不均（10–384 token），
+     原序分块让短句陪长文 pad 到上限；分桶实测 7788ms → 5396ms（-31%）。
+   - **arena 反转**：`enableCpuMemArena/enableMemPattern` 由 false 改 true。当初关它是 batch=65×512
+     的保守选择；现在 16 条 × 256 × batch 8，实测 RSS +115MB、推理再 -28%（5396 → 3929ms）。
+   - 线程 `min(8, 核/2)`（worker 隔离后线程数只影响墙钟时间，不影响 UI）。
+4. `electron/hybridAssembly.ts` + `main.ts`：`maxLength` 384→256（3929 → 2834ms）；
+   装配 `vectorCachePath`；启动 15s 后 `warm()` 预热（模型加载 1.1–2.4s 挪出首次召回）。
+
+**实测结果（打包后 PID 2164，`hybrid:embed-stats` 逐条对账）**
+
+| 场景 | 召回 latency | 编码条数 | 说明 |
+|---|---|---|---|
+| 冷查询 #1 | 5.81s | 17 | 含首个 worker 批次 |
+| 同 query 复问 | **0.48s**（审计）/ 1.04s（tool_ms） | 0 | 全命中，hybrid 段 19ms |
+| 新 query | 5.12s / 4.75s / 4.13s | 17 / 15 / 15 | 稳定 ~300ms/条 |
+| 冷查询期间 `/api/health` | **1ms**（仅首帧 0.72s） | — | 主进程零阻塞，界面不卡 |
+
+落盘缓存 5 次召回后 62 条；同一 query 第二次起 hybrid 段只剩 19ms。
+
+**判据（防复发）**
+
+- 判「召回慢」先看 `stage_ms.hybrid` 与 `hybrid:embed-stats.encoded`：`encoded=0` 仍慢 = 问题不在模型。
+- 冷查询 ≈ `encoded × 300ms`（8 线程 / 256 上限）；要再降只能减候选数或换小模型，别再动超时。
+- arena 观察口径：RSS 只涨不落时先降 `maxBatch`/`maxLength`，最后才考虑关 arena。
+
+---
+
+## 十三、A 方案（2026-12-05 傍晚）：粗排换成全库 bge-m3 余弦 + 常驻索引保活
+
+**为什么要动粗排（P3 实测结论，不是推测）**
+
+预热铺满后 hybrid 段已降到 19–54ms，服务端总耗时 556–669ms 的大头变成 `list` 526–581ms：
+`storage.listMemories({})` 每次召回全量构造 8400+ 条 Memory（含 1024 维 hash embedding，JSON 48MB）。
+轻量读口（多路径 `json_extract` 只取评分字段）实测只降到 196ms —— 瓶颈是 48MB doc 的读取与解析本身，
+不是 embedding 字段单独，**达不到 10ms 量级，必须进程内常驻**。
+
+常驻后有一个绕不开的口径分叉：省掉 `Memory.embedding` 就没法再算 hash 余弦粗排
+（`baseRel = cosine(qvec_hash, m.embedding)`），而 `qvec` 是 64 维 hash 向量。两条路：
+
+| 路 | 做法 | 代价 |
+|---|---|---|
+| B | 再常驻一份 8405×1024 f32（24MB），保持 hash 余弦口径 | 两份矩阵 48MB，口径不变但质量不涨 |
+| **A（本轮）** | 粗排改用「query 的 bge-m3 向量 vs 全库已编码向量」的全库余弦 | 粗排口径变化（质量方向为正），需 A/B 观测 |
+
+选 A：常驻矩阵本来就是 bge-m3 向量，用它对 query 做一次全库点积（6014×1024 ≈ 6.2M 乘加，纯浮点），
+比再维护一份 hash 矩阵更省内存，且把「词面相似」换成「语义相似」——这是这次改造唯一的质量收益来源。
+
+### 13.1 口径决策：语义分**不**融合覆盖率
+
+原口径 `relevance = cos^0.4 × coverage^0.6`（`RELEVANCE_FUSION_LAMBDA=0.6`）是批次60 为修
+「长文被 hash 余弦稀释」打的补丁。搬到语义口径会立刻反噬：**覆盖率 0 时几何融合直接把分数乘成 0**，
+「同义改写、零共有词」的高语义条目全部归零（本轮单测就是这个场景先红的）。
+
+因此定两条：
+
+1. 语义口径 `baseRel = max(0, denseCos)`，**不融合覆盖率**（覆盖率是 hash 口径的补丁，不是语义口径的）。
+2. 硬标识符（错误码 / 配置键 / 单位）不靠覆盖率去惩罚语义候选，改由**词法补选**担保：
+   粗排候选 = 语义 top-K **∪** 覆盖率 > 0 的前 `topK/2` 条（去重，总数 ≤ 1.5×topK）。
+   这些条目进 RRF 后由 sparse（词法）路拿名次，不会因为「语义不够像」被整条丢掉。
+
+### 13.2 三条降级纪律（缺一条就会静默错）
+
+| 场景 | 必须的行为 | 落点 |
+|---|---|---|
+| provider 已降级（`denseEnabled=false`） | **不扫描**——hash 向量与 bge-m3 矩阵不同量纲，混算等于伪造相似度 | `agent.ts` 入口 gate |
+| 扫描返回空 Map（索引未 reload / 重建中） | **整段回退** hash 余弦旧口径，绝不把空结果当「都不相关」 | `agent.ts` `scanned.size > 0` |
+| 单条缺失（新写入还没编码） | 该条回退 hash 余弦，**不归 0**；`dense_covered` 如实少计 | `agent.ts` 逐条 `d !== undefined` |
+
+审计新增两个字段（`detail.hybrid`）：`rel_basis`（`dense-bge-m3` / `hash-cosine`）与 `dense_covered`。
+**没有 `rel_basis` 的旧审计 = 12-05 之前 hash 口径**，离线评估必须按它分组，不能跨口径直接算 NDCG 增量。
+
+### 13.3 索引保活（否则矩阵永远是空的）
+
+索引是派生数据，但它需要「记忆 → 正文 hash」的映射（`dense_mem` 表）才能把向量按 mem_id 装进矩阵。
+P2 预热只写了 `dense_vectors`（正文 → 向量），**没有写映射**，所以现网 6014 行向量一个都进不了矩阵。
+三条保活路径：
+
+1. **预热补建映射**：`runDenseWarmup` 每条正文回调 `onIndex`（在正文去重**之前**执行——同一正文挂多条记忆，
+   去重只省编码不省映射；缓存命中的行同样回调，这是现网 6014 行历史缺口的唯一补法）。
+2. **账本变更即通知**：`SqliteStorage.attachDenseIndex({ensure,drop})`，`putMemory` / `compareAndSwapMemory`
+   成功后 `ensure`、`deleteMemory` 后 `drop`。挂在存储层而不是逐个写入路径插桩——账本落盘只有这一处收口。
+   钩子抛错吞掉：索引是派生数据，不能反过来阻断写入。
+3. **reload 时机**：启动后 20s（不抢 bootstrap，早于 30s 预热）、预热完成/失败后各一次。
+   重建失败保留旧矩阵（`reload` 内部 try/catch + 原子替换），召回不因刷新失败而不可用。
+
+### 13.4 判据（防复发）
+
+- 判「语义粗排是否真生效」只看审计 `hybrid.rel_basis`：`dense-bge-m3` 且 `dense_covered` 接近候选总数。
+  出现 `hash-cosine` → 索引没 reload 或 provider 已降级，先查 `hybrid:dense-index-reload` 的 `size` 与 `hybrid:fallback`。
+- 判「索引是否健康」看 `hybrid:dense-index-reload` 的 `size`：应≈可召回条目数（8400 级），恒 0 即映射没建。
+- **不要给语义分搬覆盖率融合**：$\cos^{0.4}\times cov^{0.6}$ 在覆盖率 0 时归零，会静默吃掉语义召回的全部收益。
+- 语义口径下 `EVIDENCE_THIN_RELEVANCE=0.3`（hash 口径标定）尚未重新标定，属已知遗留（见 13.6）。
+
+### 13.5 实测（2026-12-05 17:1x，打包后 PID 23724，`memories.sqlite.db` 的 `audit` 表为唯一真源）
+
+**索引与预热**
+
+| 项 | 实测 |
+|---|---|
+| 启动 reload | `size=8406, ms=116~125`（从上一轮预热的 `dense_mem` 装载，不用等预热跑完） |
+| 预热（第二轮起） | `scanned=8406 / unique=6017 / encoded=0 / hits=6017 / elapsed=1653~1741ms` |
+| 预热（首轮，需编码） | 见 §十二：`encoded=6014 / 1145080ms`（19 分 05 秒） |
+| 预热后 reload | `size=8406, ms=119~121` |
+
+**召回（同机、同库 8402 候选）**
+
+| 北京时间 | 粗排口径 | latency | `list` | `dense-scan` | `hybrid` | `rel_basis` | `dense_covered` |
+|---|---|---|---|---|---|---|---|
+| 16:58:30 | hash 余弦（旧） | 933ms | 456ms | — | 455ms | 无字段 | — |
+| 17:13:17 | bge-m3 全库 | 980ms | 442ms | 46ms | 462ms | `dense-bge-m3` | 8402 |
+| 17:18:02 | bge-m3 全库 | 971ms | 448ms | 34ms | 462ms | `dense-bge-m3` | 8402 |
+
+三条读数说明：
+
+1. **`dense-scan` 34–46ms**：8402×1024 的四路展开点积，与 P3 预估（10–30ms）同量级，比 48MB JSON 解析便宜一个数量级。
+2. **总延迟没降**：`list` 仍是 442–456ms 的大头（本方案没换读口），`hybrid` 462ms 是**每次新 query 必付的 query 编码**（`hybrid:embed-stats` 实测 `total=1, encoded=1`，24 条候选全 `persistHits`）。要再降只有两条路：换轻量读口（`list`）或加 reranker 前先压 query 编码。
+3. **相关性区分度不足（本轮最重要的负面结论）**：query「参数页预热进度条空闲预热状态」的 top5 relevance 为
+   `0.807 / 0.804 / 0.790 / 0.774 / 0.764`——**跨度只有 0.043**，且 top1 是词面零覆盖、语义上无关的回显卡偏好条目。
+   bge-m3 余弦在中文长文之间普遍落在 0.6–0.8 区间，绝对值高但**相对区分度低**，单靠它定序会被 `scoreMemory`
+   的其它四分量主导。旧 hash 口径同一批 query 的 rel 跨度是 0.894–1.000（同样不算宽，但那是覆盖率融合后的相对序）。
+   → 这不是接线错误（`rel_basis`/`dense_covered` 都对），是**模型分辨率的物理边界**：要真正改善排序必须上
+   cross-encoder reranker（P4）或分数校准（见 13.6），本轮不宣称「质量提升」。
+
+### 13.6 遗留与下一步（不在本轮范围内）
+
+1. **`list` 442–456ms**：轻量读口（`json_extract` 取评分字段，P3 实测 196ms）尚未接进召回主路径。
+   A 方案的语义粗排已经不需要 `Memory.embedding`，接读口的阻塞点只剩「冷回填与影子探测仍用 hash 余弦」——
+   这两处可改为**定向小查询**（只取 cold/archived/dormant 与 merged 行的 embedding，各几百条），保住 0.85 阈值判据不变。
+2. **reranker（P4）**：等模型文件到位；当前 top5 跨度 0.043 就是它要解决的问题。
+3. **分数校准**：候选方案是把 dense 余弦做「本次候选内 min-max」而非绝对值。**未标定前不动**——
+   它会把 `relevance` 从「绝对相关度」改成「相对排名」，影响 `EVIDENCE_THIN_RELEVANCE=0.3` 的语义。
+4. **`EVIDENCE_THIN_RELEVANCE=0.3` 未按语义口径重标定**：hybrid 启用时 `relevance` 本就是 norm(RRF)（量级 0.1–1.0）
+   或本轮的对齐值，与 hash 口径的 0.3 阈值不是同一把尺；属既有缺陷，需在 T7 A/B 时一并标定。

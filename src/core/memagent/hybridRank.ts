@@ -14,12 +14,17 @@ export const DEFAULT_HYBRID_RANK_CONFIG: HybridRankConfig = {
 };
 
 /**
- * 粗排 top-K（2026-12-04 内存事故修复）：候选超过该数时先按保底相关度粗排，
- * 只把 top-K 送 dense 编码。背景：全库 ~8394 条一次性进 ONNX（512 token 批）会让
- * ORT 原生内存 +1.8GB 且永不归还（实测 RSS 725MB → 2678MB，模型权重 + arena 不释放），
- * 桌面端直接 2.4GB 卡死。64 条 × 512 token 是单次召回的合理上界。
+ * 粗排 top-K（2026-12-04 内存事故修复 / 2026-12-05 卡顿修复）：
+ * 候选超过该数时先按保底相关度粗排，只把 top-K 送 dense 编码。
+ * 背景：全库 ~8394 条一次性进 ONNX（512 token 批）会让 ORT 原生内存 +1.8GB 且永不归还
+ * （实测 RSS 725MB → 2678MB），桌面端 2.4GB 卡死。
+ * 2026-12-05 再收：64 条 × 512 token 仍使主进程 4 核打满 35s、/api/health 阻塞 >10s
+ * （界面卡假死），降到 24 条 —— RRF 融合只需每路有足够候选，24 条覆盖头部排序足够，
+ * 未入模型者沿用粗排保底相关度（不归 0，排序语义不变）。
+ * 2026-12-05 三收（召回太慢）：24 → 16。bge-m3-int8 单条 ~300ms，16 条是「top-5 命中质量」
+ * 与「单次编码 ≤5s」的折中；配合 dense 向量持久缓存，命中后整次召回只剩 query 一条要编码。
  */
-export const DEFAULT_HYBRID_COARSE_TOP_K = 64;
+export const DEFAULT_HYBRID_COARSE_TOP_K = 16;
 
 /** 消除浮点加法顺序差异，保证同分确定性排序（测试/审计可复现） */
 function round(v: number): number {
@@ -97,6 +102,49 @@ export function normalizeScores(list: Scored[]): Scored[] {
 }
 
 export type Similarity = (a: string, b: string) => number;
+
+/**
+ * A 方案（2026-12-05）：把「未进 RRF 榜的候选」压到「榜尾」之下，只保留相对次序。
+ *
+ * 为什么必须做：hybrid 启用时 `relevance` 有两个来源——进榜的是 norm(RRF)（0–1，榜尾可能只有 0.1），
+ * 未进榜的是粗排保底分。hash 口径下保底分很小（<0.15），两种量纲勉强可比；换成 bge-m3 全库余弦后
+ * 保底分是 0.5–0.9，会**大面积压过榜上命中**，等于把 RRF 的名次整个作废。
+ *
+ * 口径（诚实、可复现）：
+ *  - 榜上原值不动；
+ *  - 未上榜者按 `baseRel / max(baseRel)` 映射到 `[0, floor)`，`floor` = 榜上最小值；
+ *    因此任一未上榜者严格小于榜尾，「RRF 名次 > 保底序」不会被翻转；
+ *  - 榜为空（全部候选都没进融合，例如 dense 分全 ≤0）→ 原样返回 baseRel，没有可对齐的对象；
+ *  - 榜上分全为 0（normalizeScores 的退化分支）→ floor=0，未上榜者一律 0（与榜上同分，按 scoreMemory 其它分量排）。
+ */
+export function blendUnrankedRel(
+  rel: Map<string, number>,
+  baseRel: Map<string, number>,
+): Map<string, number> {
+  const out = new Map(rel);
+  if (rel.size === 0) {
+    for (const [id, v] of baseRel) out.set(id, v);
+    return out;
+  }
+  let floor = Number.POSITIVE_INFINITY;
+  for (const v of rel.values()) if (v < floor) floor = v;
+  const unranked: Array<[string, number]> = [];
+  let maxBase = 0;
+  for (const [id, v] of baseRel) {
+    if (rel.has(id)) continue;
+    unranked.push([id, v]);
+    if (v > maxBase) maxBase = v;
+  }
+  if (unranked.length === 0 || maxBase <= 0 || !Number.isFinite(floor)) {
+    for (const [id] of unranked) out.set(id, 0);
+    return out;
+  }
+  const cap = floor * (1 - 1e-9); // 严格小于榜尾：归一化到 [0, floor)
+  for (const [id, v] of unranked) {
+    out.set(id, round(Math.max(0, v) / maxBase * cap));
+  }
+  return out;
+}
 
 /**
  * MMR 贪心重排：argmax[λ·norm(RRF) − (1−λ)·max_{s∈Selected} sim(d,s)]。

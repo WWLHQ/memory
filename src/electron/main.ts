@@ -12,7 +12,7 @@ process.on('unhandledRejection', (reason) => {
 // - IPC：channel 常量统一在 ipcChannels.ts，启动时校验注册完整性（A2）。
 import { createServer, type HomeServer } from '../home/server.ts';
 import { createServer as createAgentOnboardServer } from '../agentOnboard/server.ts';
-import { FileStorage } from '../core/memagent/fileStorage.ts';
+import { SqliteStorage } from '../core/memagent/sqliteStorage.ts';
 import { FilePersonalStore } from '../core/memagent/personalStoreFile.ts';
 import { parsePersonalOwnerBindings, type PersonalOwnerBinding } from '../core/memagent/personalStore.ts';
 import { createPersonalApi, type PersonalSyncPort } from '../core/memagent/personal.ts';
@@ -63,7 +63,7 @@ import { attachLiveProbe } from './mcpProbe.ts';
 import { probeRunningClients } from './clientProcess.ts';
 import {
   applyProbeResult, applyProxyAccounting, LLM_PRESETS, llmEngineViews, loadLlmConfig, loadLlmGateway, loadLlmKeys, mergeLlmConfig,
-  saveLlmConfig, saveLlmKey, testEngine, type LlmConfigPatch, type LlmGatewayConfig, type LlmGatewayProvider,
+  normalizeLlmCallOptions, saveLlmConfig, saveLlmKey, testEngine, type LlmConfigPatch, type LlmGatewayConfig, type LlmGatewayProvider,
 } from './llmGateway.ts';
 import { BILLING_TTL_MS, LlmBillingService } from './llmBilling.ts';
 import { UNSET_MANUAL_BILLING } from '../shared/billing.ts';
@@ -116,9 +116,12 @@ import {
   REFINE_QUEUE_FILE, enqueueRows, loadRefineQueue, nextPending,
   reconcileAndPersistRefineQueue, reconcileRefineQueue, removeRefineQueueRowAndPersist,
   refineRowLayers, retryFailed, saveRefineQueue, setRefineCap, settleRowOutcome, summarizeRefineQueue,
+  mergeRefineOutcomeAfterAwait,
 } from '../core/memagent/refineQueue.ts';
 import { MemAgentError } from '../core/memagent/errors.ts';
 import { cleanupTempFiles, createHomeLockStore, createL0KeyringStore } from './l0KeyringStore.ts';
+import { decryptLedgerEnvelope, visibleL0Envelopes } from './l0LedgerAccess.ts';
+import { listAuditArchiveSources } from './auditArchiveBackup.ts';
 import type { L0GrantReq, L0UnlockReq } from '../core/memagent/types.ts';
 import { runForgettingCycle, archiveAgedMemories } from '../core/memagent/forgetting.ts';
 import {
@@ -134,11 +137,34 @@ import { runDedupRollbackCheck, runEvolutionRound, runRollbackCheck } from '../c
 import { JsVectorBackend } from '../core/memagent/vector.ts';
 import { createMemAgent } from '../core/memagent/agent.ts';
 import { createHybridRecallOptions } from './hybridAssembly.ts';
+import type { DenseMemIndex } from './denseMemIndex.ts';
+import { runDenseWarmup } from './denseWarmup.ts';
+import { EMPTY_WARMUP_STATUS, type DenseWarmupStatus } from '../shared/denseWarmupStatus.ts';
 import type { HybridRecallOptions } from '../core/memagent/types.ts';
+
+// P2.5（2026-12-05）：dense 预热进度的**唯一真值**——主进程写，参数页经 IPC 只读。
+// 只放计数与状态，不放正文/指纹/路径；未启用时保持 disabled（UI 据此不显示进度块）。
+let denseWarmupStatus: DenseWarmupStatus = { ...EMPTY_WARMUP_STATUS };
 
 // T6（2026-12-04）：hybrid 召回单例——bootstrap 构造一次，参数页开关热改 enabled/mmr。
 // 缺省口径（用户拍板）：未配置 = 开（enabled 默认 true）；MMR 实验层默认关。
 let hybridRecall: HybridRecallOptions | undefined;
+
+// A 方案（2026-12-05）：常驻向量索引句柄——装配层交出，主进程负责 reload 与 index/drop。
+// 不放进 hybridRecall：内核只应看到 `denseScan` 这个纯函数，不该拿到索引对象的其它能力。
+let denseMemIndexRef: DenseMemIndex | null = null;
+
+/** 索引 reload 收口：任何失败只记日志，绝不让召回因索引刷新失败而不可用 */
+function reloadDenseIndex(tag: string): void {
+  if (!denseMemIndexRef) return;
+  const started = Date.now();
+  try {
+    denseMemIndexRef.reload();
+    void mlog('hybrid:dense-index-reload', { tag, size: denseMemIndexRef.size, ms: Date.now() - started });
+  } catch (e) {
+    void mlog('hybrid:dense-index-reload-error', { tag, error: String((e as Error)?.message ?? e) });
+  }
+}
 
 /** 参数页保存后即时生效：读 params:v1 快照里的 hybrid_enabled / hybrid_mmr 热改单例字段 */
 async function refreshHybridFlags(): Promise<void> {
@@ -252,7 +278,7 @@ let L0_KEYRING_PATH: string;
 let MAIN_LOG: string;
 let BACKUP_CFG_PATH: string;
 let COLLECTOR_CURSOR_FILE: string;
-let storage: FileStorage;
+let storage: SqliteStorage;
 /**
  * 机器级租户三元组（45-A1 tenant.json 真源）。原为 bootstrap 局部 const；
  * T2 的 tenant:normalize handler 需要读它做归一目标 → 提升为模块级（bootstrap 内启动期一次性赋值，
@@ -818,7 +844,23 @@ function saveBackupConfig(cfg: BackupConfig): void {
  * 需要异地留存时请把数据目录整体纳入备份——这条边界写进 AGENTS §9 与手测报告，不假装备份覆盖了全量历史。
  */
 function backupPaths(): Record<BackupKind, string> {
-  return { ledger: DB_PATH, l0: L0_DB_PATH, keyring: L0_KEYRING_PATH, audit: AUDIT_PATH };
+  return {
+    ledger: DB_PATH,
+    journal: `${DB_PATH}.journal.jsonl`,
+    l0: L0_DB_PATH,
+    keyring: L0_KEYRING_PATH,
+    audit: AUDIT_PATH,
+  };
+}
+
+/** 审计归档随 ledgerDir；只复制真实文件，不递归跟随符号链接。 */
+function auditArchiveBackupSources(): { src: string; name: string }[] {
+  try {
+    return listAuditArchiveSources(AUDIT_PATH);
+  } catch (e) {
+    void mlog('backup:audit-archive-list-error', String((e as Error)?.message ?? e));
+    return [];
+  }
 }
 
 /** 按前缀滚动删除超出保留份数的旧备份（删除失败只忽略，不影响本次备份结果） */
@@ -845,6 +887,7 @@ async function runBackupOnce(
   try {
     // P1-13：备份只复制 memories.db.json；先把增量日志压缩进快照，否则最近写入不在备份里。
     storage.flushJournal();
+    // flush 后若仍有新增写入，journal 会重新出现；配方同时保留主快照与 journal，避免漏掉这部分。
     const plan = planBackupFiles(ts, backupPaths(), (p) => existsSync(p));
     if (plan.files.length === 0) {
       return { ok: false, error: '记忆库、原数据库与审计账本都还不存在（尚未产生记忆）' };
@@ -857,6 +900,14 @@ async function runBackupOnce(
       await copyFile(f.src, target);
       files.push({ kind: f.kind, name: f.name, size: (await stat(target)).size, dir });
       await rotateBackups(dir, BACKUP_PREFIX[f.kind], cfg.keepCount);
+    }
+    // 历史审计归档只增不删：按本轮备份时间建立子目录完整复制，不参与常规 keep 滚动。
+    for (const a of auditArchiveBackupSources()) {
+      const dir = backupTargetDir('audit', cfg, fallbackDir);
+      const target = join(dir, `${ts}-audit-archive`, a.name);
+      await mkdir(dirname(target), { recursive: true });
+      await copyFile(a.src, target);
+      files.push({ kind: 'audit', name: basename(target), size: (await stat(target)).size, dir });
     }
     cfg.lastRun = new Date().toISOString();
     cfg.lastOk = true;
@@ -1399,7 +1450,7 @@ function registerLlmIpc(): void {
     if (!llmGateway) throw new Error('LLM 网关未启用：请管理员在参数页配置并启用至少一个引擎（测试连通通过）');
     const p = (payload ?? {}) as {
       mode?: unknown; layer?: unknown; input?: unknown; category?: unknown; prompt?: unknown;
-      request_id?: unknown; usage?: unknown;
+      request_id?: unknown; usage?: unknown; temperature?: unknown; timeoutSec?: unknown;
     };
     const request_id = typeof p.request_id === 'string' && p.request_id ? p.request_id : 'llm-refine';
     if (p.mode === 'layer') {
@@ -1408,10 +1459,11 @@ function registerLlmIpc(): void {
         || !(LLM_REFINE_CATEGORIES as readonly unknown[]).includes(p.category)) {
         throw new Error('llm:refine 参数非法');
       }
+      const options = normalizeLlmCallOptions(p.temperature, p.timeoutSec);
       const text = await llmGateway.refineLayer(
         '', p.layer as Parameters<typeof llmGateway.refineLayer>[1], p.input,
         p.category as Parameters<typeof llmGateway.refineLayer>[3],
-        { request_id, usage: 'write' },
+        { request_id, usage: 'write', ...options },
       );
       // 批次48 A24：把本层调用的真实 usage 一并回传，渲染层内核按 tokens × 单价记账
       const usage = llmGateway.takeUsage();
@@ -1419,7 +1471,9 @@ function registerLlmIpc(): void {
     }
     if (p.mode === 'raw') {
       if (typeof p.prompt !== 'string' || !p.prompt) throw new Error('llm:refine 参数非法');
-      const r = await llmGateway.call('', p.prompt, { request_id, usage: typeof p.usage === 'string' ? p.usage : 'call' });
+      const usage = p.usage === 'judge' ? 'judge' : typeof p.usage === 'string' ? p.usage : 'call';
+      const options = normalizeLlmCallOptions(usage === 'judge' ? 0 : p.temperature, p.timeoutSec);
+      const r = await llmGateway.call('', p.prompt, { request_id, usage, ...options });
       return { ok: true, ...r };
     }
     throw new Error('llm:refine 参数非法');
@@ -1498,12 +1552,20 @@ async function backupBeforeKernelChange(dirPrefix: string, logAction: string): P
   const base = backupTargetDir('ledger', cfg, classifiedDir(USER_DATA, 'backups'));
   const dir = join(base, `${dirPrefix}-${ts}`);
   await mkdir(dir, { recursive: true });
-  // 批次37-D：批量改写账本前把三类落盘源一起备份 —— 只备记忆库会让 L0 原数据库成为唯一没有退路的那一份。
+  // 高风险变更前必须把已确认 journal 压进主快照；失败则拒绝后续破坏性操作。
+  storage.flushJournal();
+  // 四类当前源 + journal + 全部审计归档放入同一回滚目录，恢复时不需要另找增量/历史账。
   const copied: string[] = [];
   for (const src of Object.values(backupPaths())) {
     if (!existsSync(src)) continue;
     await copyFile(src, join(dir, basename(src)));
     copied.push(basename(src));
+  }
+  for (const a of auditArchiveBackupSources()) {
+    const target = join(dir, a.name);
+    await mkdir(dirname(target), { recursive: true });
+    await copyFile(a.src, target);
+    copied.push(a.name);
   }
   actionLog('kernel', logAction, { dir, copied });
   return dir;
@@ -1777,7 +1839,23 @@ function registerL0Ipc(vault: L0Vault, collectorVector: JsVectorBackend, pending
     if (!gate.ok) return { ok: false, error: gate.error };
     try {
       const id = await assertOwner(req?.l0_session_id, gate.ctx, IPC.l0Decrypt);
-      return { ok: true, content: await vault.decrypt({ ...req, l0_session_id: id }) };
+      // 2026-12-05 P0：project_id/owner 不能信任渲染层自报。按 mem_id 从账本取真实归属，
+      // 先做与记忆页相同的租户/用户可见性校验，再用真实字段执行 L0 项目/owner 授权。
+      if (!req || typeof req.mem_id !== 'string' || typeof req.project_id !== 'string' || typeof req.envelope !== 'string') {
+        throw new MemAgentError('E_AUTH_L0', '解密请求缺少 mem_id/project_id/envelope');
+      }
+      try {
+        const content = await decryptLedgerEnvelope({
+          storage, vault, ctx: gate.ctx, l0_session_id: id,
+          mem_id: req.mem_id, envelope: req.envelope,
+        });
+        return { ok: true, content };
+      } catch (e) {
+        if (e instanceof MemAgentError && e.code === 'E_AUTH_L0') {
+          actionLog('ipc', 'l0:decrypt', { denied: 'memory_not_visible', mem_id: req.mem_id }, { level: 'warn' });
+        }
+        throw e;
+      }
     } catch (e) { return l0Fail(e); }
   });
   handleIpc(IPC.l0Seal, async (_e, plain: string, sessionId?: string) => {
@@ -1804,8 +1882,10 @@ function registerL0Ipc(vault: L0Vault, collectorVector: JsVectorBackend, pending
       return { ok: false, error: `一次最多回读 ${L0_BLOBS_MAX_IDS} 条（本次 ${ids.length} 条，请分批）` };
     }
     const found = await l0Store.getAll(ids);
-    actionLog('ipc', 'l0:blobs', { asked: ids.length, found: found.size });
-    return { ok: true, envelopes: Object.fromEntries(found) };
+    // 密文也按账本可见性过滤：不能仅凭 mem_id 枚举其他租户/用户的信封。
+    const visible = await visibleL0Envelopes({ storage, found, ctx: gate.ctx });
+    actionLog('ipc', 'l0:blobs', { asked: ids.length, found: found.size, visible: visible.size });
+    return { ok: true, envelopes: Object.fromEntries(visible) };
   });
 
   /**
@@ -1901,7 +1981,13 @@ function registerL0Ipc(vault: L0Vault, collectorVector: JsVectorBackend, pending
     const id = await assertOwner(sid, ctx, channel);
     return makeL0Reader({
       l0Blobs: l0Store,
-      decrypt: (m, envelope) => vault.decrypt({ l0_session_id: id, project_id: m.project_id, mem_id: m.mem_id, envelope }),
+      decrypt: (m, envelope) => {
+        if (!memoryVisibleToSession(m, ctx)) throw new MemAgentError('E_AUTH_L0', '无权解密该记忆：租户/用户归属不匹配');
+        return vault.decrypt({
+          l0_session_id: id, project_id: m.project_id, mem_id: m.mem_id, envelope,
+          ...(typeof m.user_id === 'string' && m.user_id ? { owner_user_id: m.user_id } : {}),
+        });
+      },
     });
   };
 
@@ -2335,10 +2421,14 @@ const REFINE_TICK_MS = 15_000;
 let refineQueueDir = '';
 let refineInFlight = false;
 let refineTimer: ReturnType<typeof setInterval> | null = null;
+let kernelShutdownPromise: Promise<void> | null = null;
+/** bootstrap 注册的统一退出执行器；before-quit 不能只等一个可能尚未创建的 promise。 */
+let requestKernelShutdown: (() => Promise<void>) | null = null;
 
 const refineQueuePath = (): string => join(refineQueueDir, REFINE_QUEUE_FILE);
 
 async function runRefineTick(vector: JsVectorBackend): Promise<void> {
+  if (kernelShutdownPromise) return;
   if (refineInFlight || !refineQueueDir) return;
   refineInFlight = true;
   try {
@@ -2351,7 +2441,13 @@ async function runRefineTick(vector: JsVectorBackend): Promise<void> {
       storage, vector, llm: llmGateway, llmModel: 'llm-gateway',
       request_id: `req_refine_${now}`, now, actor: 'refine_queue',
     });
-    const settled = settleRowOutcome(state, id, r, now);
+    const settledStale = settleRowOutcome(state, id, r, now);
+    // LLM 调用期间管理员可能改开关/配额或重试其它行：重新读最新状态，只合并本行结果。
+    let latest: ReturnType<typeof loadRefineQueue> | null = null;
+    try { latest = loadRefineQueue(refineQueueDir); } catch (e) {
+      actionLog('kernel', 'refine:queue-reload-error', { mem_id: id, error: String((e as Error)?.message ?? e) }, { level: 'error' });
+    }
+    const settled = mergeRefineOutcomeAfterAwait(state, latest, id, settledStale);
     saveRefineQueue(refineQueueDir, settled);
     // 只记计数与层名：新正文、L1、原文一律不进动作日志
     actionLog('kernel', 'refine:row', {
@@ -2427,6 +2523,60 @@ function removeRefineQueueRow(id: string): void {
   } catch (e) {
     actionLog('kernel', 'refine:queue-remove-error', { error: String((e as Error)?.message ?? e) }, { level: 'warn' });
   }
+}
+
+/**
+ * 统一退出顺序（2026-12-05）：先停后台调度与入口，再给在途请求一个有界宽限，
+ * 最后 flush/close 存储与中枢。close 后 FileStorage 会拒绝晚到写入，避免无锁写。
+ */
+function shutdownKernelServices(services: {
+  storage: { close: () => void };
+  home: { close: () => void };
+  agentOnboard: { stop: () => Promise<void> | void };
+  recallHard?: { stop: () => Promise<void> | void } | null;
+  mcp: { stop: () => void };
+  mcpHttp: { stop: () => void };
+  webhookSrv: { close: (cb?: () => void) => void };
+  reconciler: { stop: () => void };
+}): Promise<void> {
+  if (kernelShutdownPromise) return kernelShutdownPromise;
+  kernelShutdownPromise = (async () => {
+    if (refineTimer) { clearInterval(refineTimer); refineTimer = null; }
+    services.reconciler.stop();
+    webchatAutoRef?.stop();
+    webchatAutoRef = null;
+    webchatIngestEndpoint = null;
+    services.home.close();
+    homeServerRef = null;
+    services.mcp.stop();
+    services.mcpHttp.stop();
+    try { services.webhookSrv.close(); } catch { /* 已关闭 */ }
+    await Promise.race([
+      Promise.allSettled([
+        Promise.resolve(services.agentOnboard.stop()),
+        Promise.resolve(services.recallHard?.stop()),
+      ]),
+      new Promise((resolve) => setTimeout(resolve, 2500)),
+    ]);
+    // 等待正在执行的补炼单行收尾；超时仍继续退出，由存储 close 的批次 flush 保证已有操作落盘。
+    const deadline = Date.now() + 2500;
+    while (refineInFlight && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+    try {
+      services.storage.close();
+      await mlog('kernel:storage-close', { result: 'flushed', refine_drained: !refineInFlight });
+    } catch (e) {
+      await mlog('kernel:storage-close-fail', { error: String((e as Error)?.message ?? e) });
+      actionLogError('kernel', 'storage:close-commit-fail', e, { note: '退出前未提交批次落盘失败，数据可能未保存' });
+    }
+    await Promise.allSettled([
+      l0VaultRef?.onExit(),
+      syncHub?.close(),
+    ]);
+    syncHub = null;
+  })().catch(async (e) => {
+    await mlog('kernel:shutdown-error', { error: String((e as Error)?.message ?? e) });
+  });
+  return kernelShutdownPromise;
 }
 
 function registerRefineIpc(): void {
@@ -2803,7 +2953,7 @@ async function openExternalGuarded(raw: string, parent: BrowserWindow | null): P
  */
 // ── §8 IPC 包装器 + 日志/存储 IPC ───────────────────────────────────────────
 /** 观测类通道：成功调用不写动作日志，避免「看日志」本身污染被看的日志（轮询会刷屏） */
-const QUIET_IPC_CHANNELS = new Set<string>([IPC.logTail]);
+const QUIET_IPC_CHANNELS = new Set<string>([IPC.logTail, IPC.hybridWarmupStatus]);
 
 /** 统一 IPC 包装：来源校验 + 耗时/异常动作日志（每个通道一行 ipc:action） */
 function handleIpc<A extends unknown[], R>(
@@ -2863,6 +3013,11 @@ function registerLogIpc(): void {
   handleIpc(IPC.logTail, (_e, limit?: unknown, sessionId?: unknown) => {
     requireSessionContext(sessionId, IPC.logTail);
     return tailActionLog(typeof limit === 'number' ? limit : 5);
+  });
+  // P2.5（2026-12-05）：dense 预热进度（只读）。回浅拷贝，防止渲染层拿到内部对象引用后改到真值。
+  handleIpc(IPC.hybridWarmupStatus, (_e, sessionId?: unknown) => {
+    requireSessionContext(sessionId, IPC.hybridWarmupStatus);
+    return { ...denseWarmupStatus };
   });
 }
 
@@ -3592,7 +3747,8 @@ async function bootstrap(): Promise<void> {
         keyring: join(USER_DATA, L0_KEYRING_FILE_NAME), audit: join(USER_DATA, AUDIT_FILE_NAME),
       };
   }
-  DB_PATH = LIB_PATHS.ledger;
+  // 2026-12-05 存储切换：SQLite 用独立文件，源 JSON 库保留不动（可回退：改回 FileStorage + 此行）。
+  DB_PATH = join(dirname(LIB_PATHS.ledger), 'memories.sqlite.db');
   L0_DB_PATH = LIB_PATHS.l0;
   AUDIT_PATH = LIB_PATHS.audit;
   L0_KEYRING_PATH = join(LIB_PATHS.l0Dir, L0_KEYRING_FILE_NAME);
@@ -3632,7 +3788,7 @@ async function bootstrap(): Promise<void> {
   // L0-first 拦截标记（2026-11-17 用户拍板）：不建独立备份文件——质量门拦截条目的原文密文
   // 直接落主 L0 库（key = bak_*，blob.status='filtered' + 归属），统计/展示/重判都从主库过滤。
   l0BackupStore = l0Store;
-  storage = new FileStorage(DB_PATH, { l0: l0Store, auditPath: AUDIT_PATH, journal: true });
+  storage = new SqliteStorage(DB_PATH, { l0: l0Store, auditPath: AUDIT_PATH, journal: true });
   // 上次损坏已隔离 → 本次是空库：必须让用户知道原件位置，不能静默开空库
   const corruptNotice = storage.takeCorruptionNotice();
   if (corruptNotice) void mlog('storage:corrupt-notice', corruptNotice);
@@ -4090,6 +4246,7 @@ async function bootstrap(): Promise<void> {
   // 45-A1：引导账户三元组来自租户真源（缺省 u1/t1/e1，行为等价；is_admin=true = 本机属主，D6-3 口径不变）
   const mcpBootstrapAccount = {
     ...tenantTriple, is_admin: true as const, scope_project_ids: ['*'],
+    kernel_user_id: tenantTriple.user_id,
   };
 
   // T4（2026-12-04）：hybrid 召回装配——bge-m3 int8 随包模型 + lazy ONNX，失败/缺文件降级单路 hash。
@@ -4100,11 +4257,113 @@ async function bootstrap(): Promise<void> {
   hybridRecall = createHybridRecallOptions({
     modelDir: hybridModelDir,
     enabled: true,
+    // 2026-12-05：编码/推理走 worker_threads（同目录 embed-worker.cjs，随 dist-electron 一起 unpacked），
+    // 主进程事件循环不再被 ONNX 拖死；dev 未构建该产物时自动回退进程内。
+    workerPath: join(__dirname, 'embed-worker.cjs'),
+    // 2026-12-05 召回提速：dense 向量按正文持久缓存，命中即跳过推理（单条 ~160-300ms）。
+    // 纯派生数据，与主库同目录；删掉该文件只会让下一次召回变慢，不影响任何语义。
+    vectorCachePath: join(dirname(DB_PATH), 'dense-vectors.sqlite.db'),
     onFallback: (reason) => { void mlog('hybrid:fallback', { reason }); },
+    onStats: (s) => { void mlog('hybrid:embed-stats', s); },
+    // A 方案（2026-12-05）：索引句柄交回主进程（reload / ensure / drop 由这里统一驱动）。
+    onIndexReady: (idx) => { denseMemIndexRef = idx; },
   });
   const hybrid = hybridRecall;
   await refreshHybridFlags(); // 参数快照里的开关覆盖缺省（缺省开）
   void mlog('bootstrap:hybrid', { assembled: Boolean(hybrid), modelDir: hybridModelDir });
+  // A 方案：账本一变更就通知索引（写入/合并/删除都走 storage 的 putMemory / deleteMemory）。
+  // 挂在这里而不是内核里：存储层是「账本已落盘」的唯一收口，比逐个写入路径插桩可靠。
+  if (denseMemIndexRef && typeof (storage as { attachDenseIndex?: unknown }).attachDenseIndex === 'function') {
+    const idx = denseMemIndexRef;
+    (storage as unknown as { attachDenseIndex(h: unknown): void }).attachDenseIndex({
+      ensure: (mem_id: string, text: string) => idx.ensure(mem_id, text),
+      drop: (mem_id: string) => idx.drop(mem_id),
+    });
+  }
+  // A 方案：启动后先把上次预热留在 dense_mem 里的映射装进内存矩阵（不等本轮预热跑完）。
+  // 20s 是「不抢 bootstrap」与「首次召回前就绪」的折中；预热在 30s 开始。
+  {
+    const idxTimer = setTimeout(() => reloadDenseIndex('startup'), 20_000);
+    idxTimer.unref?.();
+  }
+  // 启动空闲期预热（把模型加载 ~2.4s 挪出首次召回）；15s 后执行，不与 bootstrap 抢 CPU。
+  if (hybrid?.warm) {
+    const warm = hybrid.warm;
+    setTimeout(() => {
+      try { warm(); void mlog('hybrid:warm', { ok: true }); }
+      catch (e) { void mlog('hybrid:warm-error', { reason: String((e as Error)?.message ?? e) }); }
+    }, 15_000).unref?.();
+  }
+  // P2（2026-12-05）：持久向量全量预热——把每条可召回正文的 bge-m3 向量铺进
+  // dense-vectors.sqlite.db，召回只再编码 query（候选全命中缓存）。
+  //  - 幂等：命中即跳过，跑两次的第二次 encoded=0（不烧 CPU）。
+  //  - 断点续跑：进度只体现为「缓存里有没有这条」，中断后重启自动从缺口继续。
+  //  - 低优先级：分页 200 条、每批 8 条、批间让出 200ms；推理在 worker 线程，主进程只读写 sqlite。
+  //  - 降级即停：dense 一旦判死（provider 切 hash），写缓存就是给 bge-m3 口径塞 hash 向量。
+  // 逃生阀：MAM_DENSE_WARMUP=0 关闭；MAM_DENSE_WARMUP_SLEEP 调批间间隔（毫秒）。
+  if (hybrid?.denseWarmup && process.env.MAM_DENSE_WARMUP !== '0') {
+    const kit = hybrid.denseWarmup;
+    const sleepEnv = Number(process.env.MAM_DENSE_WARMUP_SLEEP ?? '');
+    // P2.5：分母取「启动那一刻的可召回条目数」（与预热同一条 WHERE），
+    // 拿缓存行数当分母会把进度算过 100%（缓存按唯一正文存，条目数按行计）。
+    const initialTotal = storage.countWarmupTexts();
+    denseWarmupStatus = { ...EMPTY_WARMUP_STATUS, state: 'pending', total: initialTotal };
+    const warmupTimer = setTimeout(() => {
+      const startedAt = Date.now();
+      // 日志按 30s 节流（700+ 批会把日志写爆），但内存状态按 1s 刷新——进度条要平滑，
+      // 这两个节奏是分开的：日志是排查用的，状态是给人看的。
+      let lastLogAt = startedAt;
+      denseWarmupStatus = {
+        ...EMPTY_WARMUP_STATUS, state: 'running', total: initialTotal, started_at: startedAt,
+      };
+      void mlog('hybrid:warmup-start', { cacheRows: kit.cacheRows(), total: initialTotal });
+      void runDenseWarmup({
+        loadPage: (after, limit) => Promise.resolve(storage.listWarmupTexts(after, limit)),
+        embed: (texts) => kit.embed(texts),
+        cache: { get: (t) => kit.get(t), set: (t, v) => kit.set(t, v) },
+        // A 方案：每扫到一条就建「mem_id ↔ 正文」映射。缓存命中的行也走这里——
+        // 现网 6014 行 dense_vectors 是 P2 只写缓存留下的，没有映射就永远装不进矩阵。
+        ...(denseMemIndexRef ? { onIndex: ({ mem_id, content }) => denseMemIndexRef!.ensure(mem_id, content) } : {}),
+        ...(Number.isFinite(sleepEnv) && sleepEnv >= 0 ? { sleepMs: sleepEnv } : {}),
+        minProgressIntervalMs: 1_000,
+        shouldStop: () => !kit.denseAlive(),
+        onProgress: (p) => {
+          denseWarmupStatus = {
+            ...denseWarmupStatus,
+            scanned: p.scanned, unique: p.unique, encoded: p.encoded, hits: p.hits,
+            failed: p.failed, batches: p.batches, elapsed_ms: p.elapsedMs,
+          };
+          if (Date.now() - lastLogAt >= 30_000) {
+            lastLogAt = Date.now();
+            void mlog('hybrid:warmup-progress', p);
+          }
+        },
+      })
+        .then((r) => {
+          denseWarmupStatus = {
+            ...denseWarmupStatus,
+            state: r.stopped ? 'error' : 'done',
+            scanned: r.scanned, unique: r.unique, encoded: r.encoded, hits: r.hits,
+            failed: r.failed, batches: r.batches, elapsed_ms: r.elapsedMs,
+            finished_at: Date.now(),
+            reason: r.stopped ? (r.reason ?? '预热中途停止') : null,
+          };
+          void mlog('hybrid:warmup-done', r);
+          actionLog('app', 'hybrid:warmup-done', r);
+          // A 方案：预热把新映射写进了 dense_mem，矩阵要重装一次才能按 id 扫到它们。
+          reloadDenseIndex('warmup-done');
+        })
+        .catch((e) => {
+          const reason = String((e as Error)?.message ?? e);
+          denseWarmupStatus = { ...denseWarmupStatus, state: 'error', finished_at: Date.now(), reason };
+          void mlog('hybrid:warmup-error', { reason });
+          actionLog('app', 'hybrid:warmup-error', { reason }, { level: 'error' });
+          // 中途失败也重装：已完成那部分映射仍然有效，不能因为尾巴失败就整轮不用
+          reloadDenseIndex('warmup-error');
+        });
+    }, 30_000);
+    warmupTimer.unref?.();
+  }
 
   const mcp = runMcpServer({ storage, port: MCP_PORT, token: mcpToken, l0: l0Vault, l0Backup: l0BackupStore, tokenStore, memberStore, account: mcpBootstrapAccount, pending: mcpPendingStore, personal: personalStoreRef ?? undefined, hookStatusFile: classifiedPath(USER_DATA, HOOK_STATUS_FILE), reflectionProvider: () => llmGateway, hybrid });
   mcp.ready
@@ -5737,32 +5996,9 @@ async function bootstrap(): Promise<void> {
   void mlog('bootstrap:done');
 
 
-  win.on('closed', () => {
-    // close() 内部会把未提交批次落盘；写盘失败（磁盘满/被占用/权限）现在会抛出。
-    // 这里必须兜住：退出路径不能被一个 flush 异常打断，导致 home/mcp/webhook 后续服务关不掉。
-    // 失败要可见（动作日志 + 主日志），绝不静默当作已保存。
-    try {
-      storage.close();
-      void mlog('kernel:storage-close', { result: 'flushed' });
-    } catch (e) {
-      void mlog('kernel:storage-close-fail', { error: String((e as Error)?.message ?? e) });
-      actionLogError('kernel', 'storage:close-commit-fail', e, {
-        note: '退出前未提交批次落盘失败，数据可能未保存',
-      });
-    }
-    home.close();
-    homeServerRef = null;
-    void agentOnboard.stop();
-    void recallHard?.stop(); // B 内置网关若在跑，退出时必须放掉 8300 端口
-    mcp.stop();
-    mcpHttp.stop();
-    webhookSrv.close();
-    reconciler.stop();
-    // 阶段 B：隐藏浏览器窗口与定时器必须一起收（否则退出时会留下无头窗口）
-    webchatAutoRef?.stop();
-    webchatAutoRef = null;
-    webchatIngestEndpoint = null;
-  });
+  const shutdown = () => shutdownKernelServices({ storage, home, agentOnboard, recallHard, mcp, mcpHttp, webhookSrv, reconciler });
+  requestKernelShutdown = shutdown;
+  win.on('closed', () => { void shutdown(); });
 }
 
 
@@ -5925,14 +6161,30 @@ if (app && gotSingleInstanceLock) {
   });
   // 未捕获异常/未处理拒绝由顶部 process.on 统一记录（app 上没有同名事件，别写 app.on）
   // L0 安全钩子（§4.4.3/§4.4.4）：退出清空内存密钥；锁屏/休眠在 whenReady 内注册（powerMonitor 需 app ready）
-  app.on('before-quit', () => {
-    // 阶段 A：一旦进入退出流程，关窗拦截必须让路（否则 app.quit() 会被 close 拦截吞掉，
-    // 表现为「点了退出没反应、只能杀进程」）
+  app.on('before-quit', (event) => {
+    // 阶段 A：一旦进入退出流程，关窗拦截必须让路（否则 app.quit() 会被 close 拦截吞掉）。
     quitting = true;
-    void l0VaultRef?.onExit().catch(() => undefined);
-    // 批次42-D：中枢优雅关闭——pglite 需显式 close 才保证 WASM 存储层完整刷盘；
-    // close 失败只忽略（退出路径绝不阻断），中枢本身是衍生镜像（真源在各端账本，可 syncUp 重建）。
-    void syncHub?.close().catch(() => undefined);
+    // 窗口可能已先关闭并启动统一 shutdown；等待同一个 promise，避免提前退出或重复并发关闭。
+    event.preventDefault();
+    void (async () => {
+      try {
+        const shutdown = requestKernelShutdown;
+        if (shutdown) {
+          await Promise.race([shutdown(), new Promise((resolve) => setTimeout(resolve, 6000))]);
+        } else {
+          await Promise.race([
+            Promise.allSettled([l0VaultRef?.onExit(), syncHub?.close()]),
+            new Promise((resolve) => setTimeout(resolve, 3000)),
+          ]);
+        }
+      } catch (e) {
+        actionLogError('app', 'before-quit:drain-error', e);
+      } finally {
+        // 防止 shutdown 异常或 app.exit 触发的二次 before-quit 再次进入等待。
+        requestKernelShutdown = null;
+        app.exit(0);
+      }
+    })();
   });
   app.on('browser-window-created', (_e, win) => {
     win.webContents.on('did-fail-load', (_e, code, desc, url) => console.error('[fail-load]', code, desc, url));

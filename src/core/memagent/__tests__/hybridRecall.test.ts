@@ -7,7 +7,7 @@ import { FakeLlmProvider } from '../llm.ts';
 import { InMemoryStorage } from '../storage.ts';
 import { JsVectorBackend } from '../vector.ts';
 import { BgeM3Int8Provider } from '../hybridProvider.ts';
-import { DEFAULT_HYBRID_RANK_CONFIG, sparseDot } from '../hybridRank.ts';
+import { DEFAULT_HYBRID_RANK_CONFIG, blendUnrankedRel, sparseDot } from '../hybridRank.ts';
 import { MemAgentError } from '../errors.ts';
 import type { EmbeddingProvider, HybridEmbedding, HybridRecallOptions } from '../types.ts';
 
@@ -185,5 +185,135 @@ describe('阶段C · sparse 内积纯函数', () => {
     const p = new BgeM3Int8Provider();
     const [q, d] = await p.embedHybrid(['E_L0_LOCKED timeout', 'E_L0_LOCKED timeout']);
     expect(sparseDot(q.sparse, d.sparse)).toBeGreaterThan(0);
+  });
+});
+
+describe('2026-12-05 召回耗时：粗排默认上界逐字锁定', () => {
+  it('DEFAULT_HYBRID_COARSE_TOP_K = 16（24→16 是为「单次召回 ≤5s」定的折中）', async () => {
+    const { DEFAULT_HYBRID_COARSE_TOP_K } = await import('../hybridRank.ts');
+    expect(DEFAULT_HYBRID_COARSE_TOP_K).toBe(16);
+  });
+});
+
+
+// A 方案（2026-12-05）：粗排保底相关度从「hash 余弦 × 覆盖率」换成「全库 bge-m3 余弦」。
+// 测的是**口径切换本身**与三条降级纪律，不测模型质量（质量需真库 A/B，见 specs 报告）。
+describe('A 方案 · denseScan 全库语义粗排', () => {
+  /** 三条候选：A 词面全中（旧口径必居粗排第一），B/C 词面零覆盖（只能靠语义抬上来） */
+  async function seedTriplet(ma: ReturnType<typeof makeAgent>['ma']) {
+    const a = await ma._seedMemory({ content: 'alpha config key', category: 'fact', project_id: 'P1', decay_class: 'hot' });
+    const b = await ma._seedMemory({ content: 'beta gamma delta', category: 'fact', project_id: 'P1', decay_class: 'hot' });
+    const c = await ma._seedMemory({ content: 'epsilon zeta eta', category: 'fact', project_id: 'P1', decay_class: 'hot' });
+    return { a, b, c };
+  }
+
+  it('命中：粗排由语义余弦决定，进模型的是 B（不是词面覆盖 100% 的 A）', async () => {
+    const provider = fakeHybrid();
+    const ids = { a: '', b: '', c: '' };
+    const seenQueries: number[][] = [];
+    const denseScan = (q: number[]): Map<string, number> => {
+      seenQueries.push(q);
+      return new Map([[ids.b, 0.9], [ids.c, 0.05], [ids.a, 0.01]]);
+    };
+    const { ma, storage } = makeAgent({ enabled: true, provider, coarseTopK: 1, denseScan });
+    const { a, b, c } = await seedTriplet(ma);
+    ids.a = a.mem_id; ids.b = b.mem_id; ids.c = c.mem_id;
+    await ma.recall({ query: 'alpha config', project_id: 'P1' });
+
+    // query 先单独编码一次（拿语义向量去扫描），再补候选正文 → 两次调用
+    expect(seenQueries).toHaveLength(1);
+    expect(seenQueries[0]).toEqual([1, 0, 0]);
+    // 语义第一是 B；A 虽非语义近邻，但词面覆盖 100%，按「词法补选」跟着进模型（topK/2=1 条）
+    expect(provider.lastTexts).toEqual([b.content, a.content]);
+    const audits = await storage.queryAudit({ action: 'recall' });
+    const hybrid = (audits[0]!.detail as { hybrid?: Record<string, unknown> }).hybrid!;
+    expect(hybrid.rel_basis).toBe('dense-bge-m3');
+    expect(hybrid.dense_covered).toBe(3);
+    expect(hybrid.coarse_rank).toEqual({ total: 3, embedded: 2, skipped: 1 });
+  });
+
+  it('扫描空 Map（索引未就绪）：整段回退旧口径，进模型的回到 A，审计写 hash-cosine', async () => {
+    const provider = fakeHybrid();
+    const { ma, storage } = makeAgent({
+      enabled: true, provider, coarseTopK: 1, denseScan: () => new Map<string, number>(),
+    });
+    const { a } = await seedTriplet(ma);
+    await ma.recall({ query: 'alpha config', project_id: 'P1' });
+    // 回退路径走「一次调用 = query + 候选」：A 词面全中，是粗排胜者
+    expect(provider.lastTexts).toEqual(['alpha config', a.content]);
+    const audits = await storage.queryAudit({ action: 'recall' });
+    expect((audits[0]!.detail as { hybrid?: Record<string, unknown> }).hybrid!.rel_basis).toBe('hash-cosine');
+  });
+
+  it('provider 已降级（denseEnabled=false）：不调用扫描，一次编码走旧路径', async () => {
+    let scanCalls = 0;
+    const provider = { ...fakeHybrid(), denseEnabled: false };
+    const { ma, storage } = makeAgent({
+      enabled: true, provider, coarseTopK: 1,
+      denseScan: () => { scanCalls += 1; return new Map<string, number>(); },
+    });
+    await seedTriplet(ma);
+    await ma.recall({ query: 'alpha config', project_id: 'P1' });
+    expect(scanCalls).toBe(0);
+    // 旧路径一次调用 = query + 1 条粗排胜者
+    expect(provider.lastTexts).toHaveLength(2);
+    const audits = await storage.queryAudit({ action: 'recall' });
+    expect((audits[0]!.detail as { hybrid?: Record<string, unknown> }).hybrid!.rel_basis).toBe('hash-cosine');
+  });
+
+  it('单条缺失（新写入未编码）：该条回退 hash 余弦，relevance 不归 0，dense_covered 如实计数', async () => {
+    const provider = fakeHybrid();
+    const ids = { a: '', b: '', c: '' };
+    const denseScan = (): Map<string, number> => new Map([[ids.b, 0.9]]); // 只有 B 被索引
+    const { ma, storage } = makeAgent({ enabled: true, provider, coarseTopK: 16, denseScan });
+    const { a, b, c } = await seedTriplet(ma);
+    ids.a = a.mem_id; ids.b = b.mem_id; ids.c = c.mem_id;
+    await ma.recall({ query: 'alpha config', project_id: 'P1' });
+
+    const audits = await storage.queryAudit({ action: 'recall' });
+    const detail = audits[0]!.detail as {
+      hybrid?: Record<string, unknown>;
+      mems_detail?: Array<[string, number, number, number, number, number]>;
+    };
+    expect(detail.hybrid!.dense_covered).toBe(1);
+    const relOf = (id: string): number => detail.mems_detail!.find((r) => r[0] === id)![1];
+    // A 词面全中：缺失语义向量 → 走 hash 余弦 × 覆盖率，必须 > 0
+    expect(relOf(a.mem_id)).toBeGreaterThan(0);
+    // B 有语义分 0.9 → 相关度应明显高于 C（缺向量、词面零覆盖）
+    expect(relOf(b.mem_id)).toBeGreaterThan(relOf(c.mem_id));
+  });
+});
+
+// A 方案配套：量纲对齐纯函数。语义保底分（0.5–0.9）不能让「没进 RRF 榜」的条目压过榜上命中。
+describe('A 方案 · blendUnrankedRel 量纲对齐', () => {
+  it('未上榜者按相对序压到榜尾之下（严格小于 floor）', () => {
+    const rel = new Map([['a', 1], ['b', 0.5]]);
+    const base = new Map([['a', 1], ['b', 0.5], ['c', 0.9], ['d', 0.3]]);
+    const out = blendUnrankedRel(rel, base);
+    expect(out.get('a')).toBe(1);
+    expect(out.get('b')).toBe(0.5);
+    expect(out.get('c')!).toBeLessThan(0.5);
+    expect(out.get('d')!).toBeLessThan(0.5);
+    // 相对序保留：c(0.9) > d(0.3)
+    expect(out.get('c')!).toBeGreaterThan(out.get('d')!);
+  });
+
+  it('榜为空：原样返回保底分（没有可对齐的对象）', () => {
+    const out = blendUnrankedRel(new Map(), new Map([['x', 0.72], ['y', 0]]));
+    expect(out.get('x')).toBe(0.72);
+    expect(out.get('y')).toBe(0);
+  });
+
+  it('全部在榜 / 保底分全 0：不改写、不产生 NaN', () => {
+    const all = blendUnrankedRel(new Map([['a', 1]]), new Map([['a', 0.9]]));
+    expect([...all.entries()]).toEqual([['a', 1]]);
+    const zero = blendUnrankedRel(new Map([['a', 0.4]]), new Map([['a', 0.4], ['z', 0]]));
+    expect(zero.get('z')).toBe(0);
+    expect(Number.isNaN(zero.get('z'))).toBe(false);
+  });
+
+  it('榜上全 0（归一化退化）：未上榜者也归 0，不虚高', () => {
+    const out = blendUnrankedRel(new Map([['a', 0]]), new Map([['a', 0], ['b', 0.8]]));
+    expect(out.get('b')).toBe(0);
   });
 });

@@ -22,7 +22,7 @@ import { cosine, embedSync, tokenize, DEFAULT_VECTOR_DIM } from './vector.ts';
 import { docTokenSet } from './docTokenSet.ts';
 // 阶段C（2026-12-03）：混合召回唯一接线点。未注入 / enabled=false 时本分支一行不执行，
 // 全部既有打分、分层、熔断、影子探测、三系统审计逐字不变。
-import { DEFAULT_HYBRID_RANK_CONFIG, DEFAULT_HYBRID_COARSE_TOP_K, hybridRelevance, sparseDot } from './hybridRank.ts';
+import { DEFAULT_HYBRID_RANK_CONFIG, DEFAULT_HYBRID_COARSE_TOP_K, blendUnrankedRel, hybridRelevance, sparseDot } from './hybridRank.ts';
 import { matchedTerms } from './hitHighlight.ts';
 import { buildSupersedeHit, mergeSupersededHits, probeSupersededTargets } from './recallSupersede.ts';
 import { isConcreteMode, modeSpec, modeWeights, normalizeScene, resolveMode, type LayerKey, type ModeDispatchConfig } from './recallModes.ts';
@@ -35,6 +35,7 @@ import type {
   AuditRecord, BrowseResult, DiscoverReq, DiscoverResult, DiscoverSignal, FeedbackKind, FeedbackResult, Form,
   GcFullReport, GcFullReq, GcReq, GcReport,
   Hit, L0AccessRequest, L0AccessRequestResult, L0AdminPort, L0GrantReq, L0GrantResult, L0GrantView, L0HeartbeatResult,
+  HybridEmbedding,
   L0MigrationResult, L0RequestView, L0UnlockReq, L0UnlockResult, L0VaultStatus,
   LogItem, LogPage, LogReq, MemAgent, MemAgentOptions, MemAgentSeedHooks, MemOp, MemOpPatch, MemOpResult, MemReq, Memory, Pref, RecallReq,
   RecallResult, RecallDispatchInfo, RecallSecondaryHint, SyncReq, SyncReport, WriteResult,
@@ -284,31 +285,99 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
     let hybridRel: Map<string, number> | null = null;
     let hybridDiag: (ReturnType<typeof hybridRelevance>['diag'] & {
       coarse_rank?: { total: number; embedded: number; skipped: number };
+      /** A 方案（2026-12-05）：粗排保底相关度的口径——dense-bge-m3 = 全库语义扫描；hash-cosine = 旧口径 */
+      rel_basis?: 'dense-bge-m3' | 'hash-cosine';
+      /** 全库语义扫描覆盖到的候选条数（缺失条目会回退 hash 余弦，故可能 < total） */
+      dense_covered?: number;
     }) | undefined;
     let coarseBaseRel: Map<string, number> | null = null;
     const hybridOpt = opts.hybrid;
     if (hybridOpt?.enabled && typeof hybridOpt.provider.embedHybrid === 'function') {
-      // 粗排保底相关度（2026-12-04 内存事故修复）：与未启用 hybrid 的轻量口径完全一致
-      // （hash cosine × 覆盖率融合）。未进模型的候选沿用该值，绝不归 0（旧实现归 0 属伪造冷相关度）。
-      const baseRel = new Map<string, number>();
-      for (const m of candidates) {
-        const cos0 = m.embedding ? cosine(qvec, m.embedding) : 0;
-        baseRel.set(m.mem_id, qTokens
-          ? fuseRelevance(cos0, tokenCoverageWeighted(qTokens, docTokenSet(m.mem_id, m.content)), RELEVANCE_FUSION_LAMBDA)
-          : cos0);
-      }
       const cfg = hybridOpt.cfg ?? DEFAULT_HYBRID_RANK_CONFIG;
       // 粗排 top-K：只把保底相关度最高的 K 条送 ONNX。背景（2026-12-04 内存事故）：
       // 全库 ~8394 条一次性进模型（512 token 批）→ ORT 原生内存 +1.8GB 且不归还 → 桌面端 2.4GB 卡死。
       const topK = Math.max(1, hybridOpt.coarseTopK ?? DEFAULT_HYBRID_COARSE_TOP_K);
-      const coarse = candidates.length > topK
-        ? [...candidates]
+
+      // ── A 方案（2026-12-05）：全库 bge-m3 余弦粗排 ──
+      // 旧口径 baseRel = hash cosine(qvec_hash, m.embedding) × 覆盖率——qvec 是 64 维 hash 向量，
+      // 与正文的语义几乎无关，粗排只能靠词面重合，长文与同义改写被系统性排到后面。
+      // 新口径：query 先用模型编码一次（持久缓存命中时不跑推理），再对常驻矩阵做全库余弦扫描，
+      // 拿真实的语义相似度当保底相关度。三条降级纪律：
+      //  1. provider 已降级（denseEnabled=false）→ 不扫描（hash 向量与 bge-m3 矩阵不同量纲）；
+      //  2. 扫描结果为空（索引未就绪/重建中）→ 整段回退旧口径，绝不当成「都不相关」；
+      //  3. 单条缺失（新写入还没编码）→ 该条回退 hash 余弦，不归 0（与旧实现同一纪律）。
+      const denseProvider = hybridOpt.provider as { denseEnabled?: boolean };
+      const scanDense = typeof hybridOpt.denseScan === 'function' && denseProvider.denseEnabled !== false
+        ? hybridOpt.denseScan
+        : null;
+      let qHybridFirst: HybridEmbedding | undefined;
+      let denseRel: Map<string, number> | null = null;
+      if (scanDense) {
+        const [qv] = await hybridOpt.provider.embedHybrid([req.query]);
+        if (qv && Array.isArray(qv.dense) && qv.dense.length > 0) {
+          const scanned = scanDense(qv.dense);
+          // size=0 = 索引空（首次启动尚未 reload/预热）→ 视为不可用，回退旧口径
+          if (scanned.size > 0) { denseRel = scanned; qHybridFirst = qv; }
+        }
+        mark('dense-scan');
+      }
+
+      const baseRel = new Map<string, number>();
+      let denseCovered = 0;
+      for (const m of candidates) {
+        // 旧口径（hash cosine × 覆盖率）：未扫描到 / 未启用 denseScan 时的唯一来源
+        const hashRel = (): number => {
+          const cos0 = m.embedding ? cosine(qvec, m.embedding) : 0;
+          return qTokens
+            ? fuseRelevance(cos0, tokenCoverageWeighted(qTokens, docTokenSet(m.mem_id, m.content)), RELEVANCE_FUSION_LAMBDA)
+            : cos0;
+        };
+        const d = denseRel?.get(m.mem_id);
+        if (d !== undefined) {
+          denseCovered += 1;
+          // **不融合覆盖率**：覆盖率是给 hash 余弦打的补丁（词面噪声大、长文被稀释），
+          // 而 bge-m3 余弦本身就是语义度量。若照搬 λ=0.6 的几何融合，覆盖率 0 会把
+          // 「同义改写、零共有词」的高语义条目直接乘成 0——语义路的收益当场归零。
+          // 硬标识符（错误码/配置键）不靠覆盖率惩罚语义候选，改由下面的词法补选与 sparse 路担保。
+          baseRel.set(m.mem_id, d > 0 ? d : 0); // 负余弦按 0 计，与 hybrid dense 路 filter(score>0) 同口径
+          continue;
+        }
+        baseRel.set(m.mem_id, hashRel());
+      }
+      // 粗排候选：语义 top-K ∪ 词法补选。
+      // 只取语义 top-K 会漏掉「query 里有明确错误码、但语义最近的很泛」的硬命中——这些条目
+      // 词面覆盖率高、语义分未必进前 16。补选按覆盖率取 top-K/2（覆盖率 0 的排在后面，等于不补），
+      // 合并后仍去重；总条数 ≤ 1.5×topK，缓存命中时只多几毫秒词法运算。
+      let coarse: Memory[];
+      if (denseRel) {
+        const byDense = [...candidates]
           .sort((a, b) => (baseRel.get(b.mem_id) ?? 0) - (baseRel.get(a.mem_id) ?? 0) || a.mem_id.localeCompare(b.mem_id))
-          .slice(0, topK)
-        : candidates;
+          .slice(0, topK);
+        const picked = new Set(byDense.map((m) => m.mem_id));
+        const lexCap = Math.max(1, Math.floor(topK / 2));
+        const lexExtra = qTokens
+          ? [...candidates]
+            .filter((m) => !picked.has(m.mem_id))
+            .map((m) => ({ m, cov: tokenCoverageWeighted(qTokens, docTokenSet(m.mem_id, m.content)) }))
+            .filter((x) => x.cov > 0)
+            .sort((a, b) => b.cov - a.cov || a.m.mem_id.localeCompare(b.m.mem_id))
+            .slice(0, lexCap)
+            .map((x) => x.m)
+          : [];
+        coarse = [...byDense, ...lexExtra];
+      } else {
+        coarse = candidates.length > topK
+          ? [...candidates]
+            .sort((a, b) => (baseRel.get(b.mem_id) ?? 0) - (baseRel.get(a.mem_id) ?? 0) || a.mem_id.localeCompare(b.mem_id))
+            .slice(0, topK)
+          : candidates;
+      }
       coarseBaseRel = baseRel;
+      // query 已在扫描前编码过 → 只补候选正文（省一次 query 推理，且保证两段用的是同一份 query 向量）
       const inputs = [req.query, ...coarse.map((m) => m.content)];
-      const vectors = await hybridOpt.provider.embedHybrid(inputs);
+      const vectors: HybridEmbedding[] = qHybridFirst
+        ? [qHybridFirst, ...await hybridOpt.provider.embedHybrid(coarse.map((m) => m.content))]
+        : await hybridOpt.provider.embedHybrid(inputs);
       if (vectors.length !== inputs.length) {
         throw new MemAgentError('E_VECTOR', `hybrid 双路输出条数 ${vectors.length} ≠ 输入 ${inputs.length}`);
       }
@@ -332,11 +401,23 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
         dense, sparse, cfg,
         ...(mmrActive ? { mmr: { enabled: true, sim: hybridOpt.mmr!.sim ?? denseSim } } : {}),
       });
-      hybridRel = out.rel;
-      // 粗排诊断如实落审计：候选总数、实际进模型条数、粗排跳过条数
-      hybridDiag = candidates.length > coarse.length
-        ? { ...out.diag, coarse_rank: { total: candidates.length, embedded: coarse.length, skipped: candidates.length - coarse.length } }
-        : out.diag;
+      hybridRel = denseRel
+        // A 方案：语义保底分（0.5–0.9）与 RRF 归一化分不同量纲，未上榜者必须压到榜尾之下，
+        // 否则「没进融合榜但语义像」的条目会大面积压过榜上命中，RRF 名次等于作废。
+        ? blendUnrankedRel(out.rel, baseRel)
+        : out.rel;
+      // 粗排诊断如实落审计：候选总数、实际进模型条数、粗排跳过条数、保底相关度口径与覆盖数。
+      // rel_basis 必须写：口径切换（hash 余弦 → bge-m3 余弦）会改变 relevance 的量纲与排名，
+      // 离线评估/回溯要能一眼分清「这条审计是哪套口径算出来的」，不能只靠日期猜。
+      hybridDiag = {
+        ...out.diag,
+        ...(denseRel
+          ? { rel_basis: 'dense-bge-m3' as const, dense_covered: denseCovered }
+          : { rel_basis: 'hash-cosine' as const }),
+        ...(candidates.length > coarse.length
+          ? { coarse_rank: { total: candidates.length, embedded: coarse.length, skipped: candidates.length - coarse.length } }
+          : {}),
+      };
       mark('hybrid');
     }
 
@@ -834,16 +915,16 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
 
   /** L0 锁定时暂存一条写入（不伪造 mem_id、不落明文），返回 pending_id */
   async function enqueuePending(req: MemReq & WriteKnobs): Promise<string> {
-    return pending.enqueue(req);
+    return pending.enqueue(req, account);
   }
 
   /** 解锁后重放全部 pending：队列空 → 零开销短路；仍锁定/出错 → 保留待下次，绝不丢 */
   async function flushPending(): Promise<{ flushed: number; failed: number }> {
-    return pending.flush(write);
+    return pending.flush(write, account);
   }
 
   async function countPending(): Promise<number> {
-    return pending.count();
+    return pending.count(account);
   }
 
   /** 是否真的接了 L0 通道；没有通道时 getWriteStatus 的 false 只是「读不到」，不是「未解锁」 */
@@ -854,12 +935,12 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
   /** 写前探锁：已解锁则顺带重放历史 pending，回报重放后的剩余条数（批次44-D4 三字段口径） */
   async function getWriteStatus(): Promise<{ l0_unlocked: boolean; writeDek_present: boolean; pending_count: number }> {
     const l0_unlocked = await writeUnlocked();
-    if (l0_unlocked) await pending.flush(write);
+    if (l0_unlocked) await pending.flush(write, account);
     return {
       l0_unlocked,
       // 写密钥（DEK）在内存 ⇔ 写入解锁：同一判据双命名，便于 Agent 与运维脚本对齐
       writeDek_present: l0_unlocked,
-      pending_count: await pending.count(),
+      pending_count: await pending.count(account),
     };
   }
 

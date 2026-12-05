@@ -14,6 +14,7 @@ import {
 } from '../shared/kernelLoad.tsx';
 import { getTenant, newRequestId } from '../kernel.ts';
 import { NormalConfigCard } from './NormalConfigCard.tsx';
+import { WarmupProgress } from './WarmupProgress.tsx';
 import { KbPolicyTable } from './KbPolicyTable.tsx';
 import { KbManagementCard } from './KbManagementCard.tsx';
 import { RefineQueueCard } from './RefineQueueCard.tsx';
@@ -201,6 +202,8 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
               <div className="af-ph"><h3>生命周期</h3><span className="hint">growth:v1 · 6h 调度</span></div>
               <div className="af-pb">
                 <NormalConfigCard cfg={cfg} section="growth" onChange={(next, label) => { setCfg(next); track(label); }} />
+                {/* P2.5：语义向量全量预热的进度（只在真跑/排期/异常停止时出现） */}
+                <WarmupProgress />
               </div>
             </section>
             <section className="af-panel" data-testid="param-group-taxonomy">

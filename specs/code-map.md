@@ -2325,3 +2325,37 @@ status: draft
 > **M3** `mcpRecall.ts` 去掉 `clientUsesBubbleFold(client)` → **3 例红灯**（`recallInsight` 档位 + `mcpHttp` C6 + 2026-11-21 卡判定）→ 还原 186/186 绿；
 > **M4** `dedup.ts` 缓存签名比较改成 `if (hit)` → **首轮未红灯**（原用例首次写入没有候选、根本没读缓存 —— 这是测试假绿）→ 补「写入两次让缓存真命中 → 改正文 → 旧正文必须新建 + 新正文必须判重」双向断言后 **1 例红灯** → 还原 10/10 绿。
 > **边界**：① 去重按 `project_id` 分域（`candidates` 只取同项目），跨项目同文仍各留一行——这是租户隔离口径，不是漏；② 编辑既有内容（`coreMemoryOp`）不走精确去重（那是改不在库里的新行，属另一条链路），但编辑后若与别行撞车，下次入库会按新正文判重；③ 摘要缓存按 `version + updated_at + 长度` 失效，不按内容哈希——若某路径改了正文却没推进版本，最长需一次重启或版本推进才自愈（当前所有正文改写路径均推进 version）；④ WorkBuddy 的口径由两个独立开关组成：`clientIsRichCardHost`（管「出不出卡」）与 `clientSupportsHtmlDetails`（管「吃不吃 HTML」）。要让它重新出卡就把 `workbuddy` 加回前者；要让它吃 HTML 折叠先**实机确认气泡真能折叠**再加进后者——2026-12-01 20:57 已实测它不能，别再凭「改档能治死循环」的推理往白名单里塞。
+
+---
+
+## 批次67（2026-12-04）：bge-m3 int8 语义召回装配与随包（T1–T6）
+
+> 方案真源：`specs/检索召回方案-gpahal-bge-m3-int8-2026-12-03.md`（状态已回写为实施完成，构建口径见其 §十）。
+
+| 能力 | 代码落点 | 测试 |
+|---|---|---|
+| 装配层（lazy、失败降级） | `src/electron/hybridAssembly.ts`：`createHybridRecallOptions`（开关关 / 模型缺文件 / 依赖异常 → `undefined` + `onFallback`，绝不抛错）、`BGE_MODEL_FILES`、`BGE_DIM=1024` | `src/electron/__tests__/hybridAssembly.test.ts`（正常 / 缺文件 / 开关关 / 异常降级） |
+| 主进程注入与热刷 | `src/electron/main.ts`：`hybridRecall` 单例、`refreshHybridFlags()`（参数页保存即生效，挂 `storagePutMemory`）、`bootstrap:hybrid` 日志、MCP TCP/HTTP/reflect 三处注入；打包路径 `<resources>/models/bge-m3-int8`，dev 走 `<root>/models/bge-m3-int8` | 手测 `main.log`；`mcpHttp.test.ts` 透传 |
+| ONNX 编码层 | `src/core/memagent/onnxEmbedding.ts`：tokenizers 0.23 异步 encode 契约（`EncodedInput \| Promise`、getter 取 ids）、`toInt64()`（BigInt64Array 严格类型）、prefix 空串判定 `!== undefined`；`hybridProvider.ts`：限线程 + 分块批量推理 | `src/core/memagent/__tests__/onnxEmbedding.test.ts`、`hybridProvider.test.ts` |
+| 零出网模型解析 | `src/core/memagent/modelFetch.ts`：删运行时镜像下载，只留 localPath/cacheDir + SHA256，缺文件抛「禁止下载模型（零出网红线）」 | `onnxEmbedding.test.ts`（缺文件拒绝用例） |
+| 融合排序与 MMR | `src/core/memagent/hybridRank.ts`：RRF k=60 / MMR λ=0.7 / 归一化；`agent.ts` 降维注入 `relevance`、topK 14、审计 `detail.hybrid`（`dense_hits/sparse_hits/rrf/mmr_applied`） | `hybridRank.test.ts`、`hybridMmr.test.ts`、`hybridRecall.test.ts`、`hybridBackfill.test.ts` |
+| 开关与参数页 | `src/core/memagent/paramsSnapshot.ts`（`hybrid_enabled` 缺省 true / `hybrid_mmr` 缺省 false）、`src/web/params/{types,defaults,coreParams,logic}.ts`、`NormalConfigCard.tsx`（两个开关 + 关闭警示） | `src/web/params/__tests__/ParamsPage.test.tsx` |
+| 原生包与随包构建 | `package.json`（deps + `package` 前置 `ensure-native-runtime`）、`tools/ensure-native-runtime.cjs`（子树补装 + 模型 SHA 门禁）、`tools/build-electron.cjs`（native 子树复制；**`copyPglite()` 后置 + 三包终检**）、`electron-builder.config.cjs`（`extraResources` 带模型） | 打包产物手验：`@electric-sql/pglite` / `tokenizers` / `onnxruntime-node` / `models/bge-m3-int8` 六文件全部就位 |
+
+> **诚实边界**：hybrid 只旁路产出 dense/sparse，主 `embedding` 口径一字未改；开关关 / 模型缺 / 依赖失败一律降级单路 hash，不阻断启动；`models/` 与 `native-runtime/` 均不入库，换机构建须手动备模型（`ensure-native-runtime` 只校验不下载）。
+> **已知坑（2026-12-04）**：`copyNativeRuntime()` 整目录 `rmSync(dist-electron/node_modules)` 若排在本函数之后，会把 pglite 抹掉 → 启动报 `Cannot find module '@electric-sql/pglite'`。现顺序：`copyNativeRuntime()` → `copyPglite()` → 三包终检。
+> **门禁（2026-12-04 实跑）**：`vitest run` 373 文件 / 4761 例全绿；`validate_project.py` 通过；打包产物约 613MB，`resources/app.asar.unpacked/dist-electron/main.cjs` 与 `dist-electron/main.cjs` 逐字节一致；C 闸双变异（`hybrid_enabled` 口径反转、装配缺文件判定抹掉）均红灯、还原后绿灯。
+
+## 批次68（2026-12-05）：召回提速 P1–P3-A（缓存指纹 / 全量预热 / 常驻索引 / 语义粗排）
+
+> 方案真源：`specs/检索召回方案-gpahal-bge-m3-int8-2026-12-03.md` §十二（缓存与预热）、§十三（A 方案语义粗排）。
+
+| 能力 | 代码落点 | 测试 |
+|---|---|---|
+| 向量缓存指纹（P1） | `src/electron/denseVectorStore.ts`：`buildVectorFingerprint({modelId,dim,maxLength,prefix})`、`dense_meta` 表校验（不一致整表清空）、key=`<指纹>\|sha256(正文)` | `src/electron/__tests__/denseVectorStore.test.ts`（12 例，含「meta 新 + 行旧」变异场景） |
+| 全量预热（P2） | `src/electron/denseWarmup.ts`：`runDenseWarmup`（幂等 / 断点续跑 / 正文去重 / 条数不符整批丢弃 / 连续 3 批失败停机 / 批间让出）；`sqliteStorage.listWarmupTexts`+`countWarmupTexts`（`json_extract` 只取正文、mem_id keyset 分页） | `denseWarmup.test.ts`（12 例）、`sqliteStorage.test.ts` 预热段 |
+| 预热进度条（P2.5） | `src/shared/denseWarmupStatus.ts`（percent 不伪造 / shouldShowWarmup）、`src/electron/main.ts`（模块级状态 1s 刷新 + `IPC.hybridWarmupStatus`）、`src/web/params/WarmupProgress.tsx` | `denseWarmupStatus.test.ts`（12 例）、`WarmupProgress.test.tsx`（6 例） |
+| 常驻索引（P3 地基） | `src/electron/denseMemIndex.ts`：`dense_mem(mem_id,hash)` 映射 + Float32Array 扁平矩阵（`ensure/drop/reload/scan`），缺失条目不出现在结果、维度/脏 BLOB 跳过；与向量缓存同库同连接 | `denseMemIndex.test.ts`（10 例） |
+| 语义粗排接线（P3-A） | `types.ts` `HybridRecallOptions.denseScan`；`agent.ts` 三条降级纪律（降级不扫描 / 空 Map 整段回退 / 单条缺失回退 hash 不归 0）+ 语义分**不融合覆盖率** + 词法补选 `topK/2` + 审计 `rel_basis`/`dense_covered` | `hybridRecall.test.ts`「A 方案 · denseScan 全库语义粗排」4 例 |
+| 量纲对齐 | `hybridRank.ts` `blendUnrankedRel`：未进 RRF 榜者压到 `[0, floor)`，防止语义保底分（0.5–0.9）压过榜上命中 | `hybridRecall.test.ts`「blendUnrankedRel 量纲对齐」4 例 |
+| 索引保活 | `denseWarmup.ts` `onIndex`（正文去重**之前**回调，缓存命中轮同样回调）；`sqliteStorage.ts` `DenseIndexHook`/`attachDenseIndex`（put/CAS 后 ensure、delete 后 drop、钩子抛错不阻断账本）；`main.ts` 启动 20s + 预热完成/失败各 reload 一次 | `denseWarmup.test.ts`「onIndex 索引映射」3 例、`sqliteStorage.test.ts`「dense 索引钩子」4 例 |

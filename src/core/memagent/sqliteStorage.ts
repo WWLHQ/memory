@@ -2,13 +2,61 @@
 // 基于 node:sqlite（Node ≥22.13 内置，零依赖），与 InMemoryStorage 接口同构：
 // memories/audit 两表，领域列冗余建索引供 Filter 下推，完整对象以 JSON doc 保真存取。
 import { DatabaseSync } from 'node:sqlite';
+import { isSealedL0, type L0BlobMeta, type L0BlobStore } from './l0Store.ts';
 import type { AuditQueryFilter, AuditRecord, CreateProjectInput, Filter, ListProjectsFilter, Memory, ProjectRecord, StorageBackend } from './types.ts';
+
+/** FileStorage 的审计回显同构（主进程设置页读 auditStats；SQLite 审计在库内，归档/损坏均为 0，如实写 0） */
+export interface SqliteAuditStats {
+  path: string;
+  archive_dir: string;
+  rows: number;
+  bytes: number;
+  archive_files: number;
+  archive_bytes: number;
+  archived_rows: number;
+  skipped_lines: number;
+  readonly: boolean;
+  migrated_rows: number;
+  legacy_rows_in_ledger: number;
+  corruption: null;
+}
+
+/**
+ * A 方案（2026-12-05）：dense 索引映射钩子。
+ * 存储层只负责「账本这一行的正文变了就通知一声」，具体怎么建映射（内存矩阵 / sqlite 索引表）
+ * 由装配层实现；存储层不认识向量、不认识 sqlite 索引表，更不能在这里算 embedding。
+ * 三条纪律：同步调用、失败不得影响账本提交、未接入时行为逐字不变。
+ */
+export interface DenseIndexHook {
+  /** 正文已落库：建立 mem_id → 正文 的映射（正文不变时应幂等，只更新 hash） */
+  ensure(mem_id: string, text: string): void;
+  /** 记忆已删除：清掉映射（矩阵行留空洞，由索引层自己决定） */
+  drop(mem_id: string): void;
+}
+
+/** drop-in 选项：与 FileStorage 的常用装配选项同构（L0 原数据库钩子；其余为兼容占位） */
+export interface SqliteStorageOptions {
+  l0?: L0BlobStore;
+  auditPath?: string;
+  journal?: boolean;
+  /** dense 索引映射钩子（构造后可用 `attachDenseIndex` 补注：hybrid 装配晚于 storage 构造） */
+  denseIndex?: DenseIndexHook;
+}
 
 export class SqliteStorage implements StorageBackend {
   private db: DatabaseSync;
   private open = true; // node:sqlite（22.x）无稳定 isOpen 属性，自管幂等关闭
+  private readonly opts: SqliteStorageOptions;
+  /** CAS 批量语义：SQLite 每条 run 已原子落盘；begin/commit 仅需事务分组，缺省 no-op 不破坏语义 */
+  private batching = false;
+  /** 待删旧 L0 密文：新密文与账本行先落，成功后才删旧信封（与 FileStorage commitBatch 同口径） */
+  private pendingL0Deletes = new Set<string>();
+  /** A 方案：dense 索引映射钩子（装配层补注；null = 未接入，行为与改造前逐字一致） */
+  private denseIndex: DenseIndexHook | null;
 
-  constructor(dbPath: string) {
+  constructor(dbPath: string, opts: SqliteStorageOptions = {}) {
+    this.opts = opts;
+    this.denseIndex = opts.denseIndex ?? null;
     this.db = new DatabaseSync(dbPath);
     this.db.exec('PRAGMA journal_mode = WAL;');
     this.db.exec(`
@@ -42,7 +90,48 @@ export class SqliteStorage implements StorageBackend {
     `);
   }
 
-  async putMemory(m: Memory): Promise<void> {
+  /** L0 拆分：与 FileStorage.splitL0FromRow 同口径——合法信封先落 L0 库，行只留 has_l0；
+   *  旧密文等本次账本提交后再删（pendingL0Deletes），失败保留孤儿不丢唯一原文。 */
+  private async splitL0FromRow(m: Memory, l0Meta?: L0BlobMeta): Promise<Memory> {
+    const l0 = this.opts.l0;
+    if (!l0) return m;
+    const envelope = m.content_l0_enc;
+    if (envelope) {
+      if (!isSealedL0(envelope)) return m; // 非法信封不搬不删，交给上层显式处理
+      await l0.put(m.mem_id, { envelope, sealed_at: m.updated_at ?? m.created_at, ...l0Meta });
+      this.pendingL0Deletes.delete(m.mem_id);
+      return { ...m, content_l0_enc: undefined, has_l0: true };
+    }
+    if (m.has_l0) {
+      this.pendingL0Deletes.delete(m.mem_id);
+      return m;
+    }
+    const stale = await l0.get(m.mem_id);
+    if (stale) this.pendingL0Deletes.add(m.mem_id);
+    return m;
+  }
+
+  /**
+   * A 方案（2026-12-05）：补注 dense 索引钩子。hybrid 装配晚于 storage 构造，只能事后挂上；
+   * 传 null 可摘掉（开关关闭 / 降级时停止维护索引）。重复调用以最后一次为准。
+   */
+  attachDenseIndex(hook: DenseIndexHook | null): void {
+    this.denseIndex = hook;
+  }
+
+  /** 账本已落盘 → 通知索引；索引失败只丢一条映射（下次 reload 会从 dense_mem 表重建），不阻断写入 */
+  private notifyDenseEnsure(mem_id: string, content: string | undefined): void {
+    if (!this.denseIndex || !content) return;
+    try { this.denseIndex.ensure(mem_id, content); } catch { /* 同上 */ }
+  }
+
+  private notifyDenseDrop(mem_id: string): void {
+    if (!this.denseIndex) return;
+    try { this.denseIndex.drop(mem_id); } catch { /* 同上 */ }
+  }
+
+  async putMemory(m: Memory, l0Meta?: L0BlobMeta): Promise<void> {
+    const row = await this.splitL0FromRow(m, l0Meta);
     this.db
       .prepare(
         `INSERT INTO memories (mem_id, project_id, layer, decay_class, doc)
@@ -53,7 +142,25 @@ export class SqliteStorage implements StorageBackend {
            decay_class = excluded.decay_class,
            doc = excluded.doc`,
       )
-      .run(m.mem_id, m.project_id, m.layer, m.decay_class, JSON.stringify(m));
+      .run(row.mem_id, row.project_id, row.layer, row.decay_class, JSON.stringify(row));
+    // 账本提交之后才通知索引：先建映射再落库，会留下「索引有这条、账本没有」的幽灵条目
+    this.notifyDenseEnsure(row.mem_id, row.content);
+    await this.flushPendingL0Deletes();
+  }
+
+  /** 账本已落盘 → 删旧密文；删除失败显式告警但不回滚账本（与 FileStorage.deleteL0Now 同口径） */
+  private async flushPendingL0Deletes(): Promise<void> {
+    if (this.pendingL0Deletes.size === 0) return;
+    const l0 = this.opts.l0;
+    if (!l0) return;
+    const failed: string[] = [];
+    for (const id of this.pendingL0Deletes) {
+      try { await l0.delete(id); this.pendingL0Deletes.delete(id); }
+      catch { failed.push(id); }
+    }
+    if (failed.length > 0) {
+      throw new Error(`账本已提交，但 L0 密文清理失败（保留为待核对孤儿）：${failed.join(', ')}`);
+    }
   }
 
   async getMemory(mem_id: string): Promise<Memory | null> {
@@ -88,9 +195,110 @@ export class SqliteStorage implements StorageBackend {
       .filter((m) => filter.include_deleted || !m.deleted); // 墓碑默认隐藏（D2）
   }
 
-  async deleteMemory(mem_id: string): Promise<void> {
-    this.db.prepare('DELETE FROM memories WHERE mem_id = ?').run(mem_id);
+  /**
+   * P2（2026-12-05）：dense 预热用的轻量遍历——只取 mem_id 与正文。
+   * 不走 `listMemories`：那会为 8400 条全量构造 Memory（含 1024 维 embedding），
+   * 峰值上百 MB；预热只需要正文。
+   *
+   * keyset 分页：`after` 传上一页最后一条 mem_id（首页空串），按 mem_id 升序返回游标之后的
+   * `limit` 条。不用 offset：预热期间用户仍在写入，offset 会因插入而错位（重复/漏扫）。
+   * 排除墓碑与已合并条目——它们不参与召回，编码了也是白算。
+   */
+  listWarmupTexts(after = '', limit = 200): { mem_id: string; content: string }[] {
+    const rows = this.db.prepare(
+      `SELECT mem_id, json_extract(doc, '$.content') AS content FROM memories
+       WHERE mem_id > ?
+         AND COALESCE(json_extract(doc, '$.deleted'), 0) = 0
+         AND json_extract(doc, '$.merged_into') IS NULL
+       ORDER BY mem_id
+       LIMIT ?`,
+    ).all(after, Math.max(1, limit)) as { mem_id: string; content?: string | null }[];
+    return rows.map((r) => ({
+      mem_id: r.mem_id,
+      content: typeof r.content === 'string' ? r.content : '',
+    }));
   }
+
+  /**
+   * P2.5（2026-12-05）：预热进度条的**分母**——与 `listWarmupTexts` 同一条 WHERE，
+   * 只算 COUNT(*)。单独成方法是因为分母必须是「启动那一刻的真实可召回条目数」，
+   * 拿缓存行数（唯一正文数）当分母会把进度条算到超过 100%。
+   *
+   * 只读一次（启动时），走 json_extract 全表扫约 20–40ms，不参与召回路径。
+   */
+  countWarmupTexts(): number {
+    try {
+      const row = this.db.prepare(
+        `SELECT COUNT(*) AS c FROM memories
+         WHERE COALESCE(json_extract(doc, '$.deleted'), 0) = 0
+           AND json_extract(doc, '$.merged_into') IS NULL`,
+      ).get() as { c?: number } | undefined;
+      return Number(row?.c ?? 0);
+    } catch {
+      // 分母不可核算时如实回 0：UI 显示不确定进度，绝不编一个数字凑 100%
+      return 0;
+    }
+  }
+
+  async deleteMemory(mem_id: string): Promise<void> {
+    const prev = await this.getMemory(mem_id);
+    this.db.prepare('DELETE FROM memories WHERE mem_id = ?').run(mem_id);
+    // 账本删除已提交 → 索引同步清映射（否则矩阵里会留下一条永远召不到、却占扫描位的行）
+    this.notifyDenseDrop(mem_id);
+    // 账本删除已提交 → 清 L0 密文；失败显式抛，绝不谎报「记忆未删」（与 FileStorage 同口径）
+    if (prev && this.opts.l0) {
+      try { await this.opts.l0.delete(mem_id); }
+      catch (e) { throw new Error(`记忆账本已提交，但 L0 密文清理失败（已保留为待核对孤儿）：${String((e as Error)?.message ?? e)}`); }
+    }
+    this.pendingL0Deletes.delete(mem_id);
+  }
+
+  /** 可选 CAS：version + content 双匹配才写；与 FileStorage 同口径，不满足返回 false 不盲写 */
+  async compareAndSwapMemory(expected: Memory, next: Memory): Promise<boolean> {
+    const current = await this.getMemory(expected.mem_id);
+    if (!current || current.deleted || current.version !== expected.version || current.content !== expected.content) return false;
+    const row = await this.splitL0FromRow(next);
+    const latest = await this.getMemory(expected.mem_id);
+    if (!latest || latest.deleted || latest.version !== expected.version || latest.content !== expected.content) return false;
+    this.db.prepare(
+      `UPDATE memories SET project_id = ?, layer = ?, decay_class = ?, doc = ? WHERE mem_id = ?`,
+    ).run(row.project_id, row.layer, row.decay_class, JSON.stringify(row), row.mem_id);
+    // 正文可能已改 → 映射 hash 必须跟着变（正文没变时 ensure 内部只是幂等 UPDATE）
+    this.notifyDenseEnsure(row.mem_id, row.content);
+    await this.flushPendingL0Deletes();
+    return true;
+  }
+
+  /** 批量模式：SQLite 每条 run 已原子落盘；分组仅为接口兼容，commit 时统一清理旧 L0 */
+  beginBatch(): void { this.batching = true; }
+  commitBatch(): void {
+    if (!this.batching && this.pendingL0Deletes.size === 0) return;
+    this.batching = false;
+    // L0 删除是异步端口；此处触发后不 await（commitBatch 接口是同步的），失败留孤儿由后续审计核对。
+    void this.flushPendingL0Deletes().catch(() => {});
+  }
+
+  /** journal 兼容：SQLite WAL 自身即增量日志；无 FileStorage 式 journal 可压，空实现保持调用方不炸 */
+  flushJournal(): void { /* WAL 自管，无需压缩 */ }
+
+  /** 设置页审计回显：SQLite 审计存库内，归档/损坏计数如实为 0，不伪造 */
+  get auditStats(): SqliteAuditStats {
+    const n = (this.db.prepare('SELECT COUNT(*) AS n FROM audit').get() as { n: number }).n;
+    return {
+      path: this.opts.auditPath ?? '(sqlite:audit table)',
+      archive_dir: '', rows: n, bytes: 0, archive_files: 0, archive_bytes: 0,
+      archived_rows: 0, skipped_lines: 0, readonly: false,
+      migrated_rows: 0, legacy_rows_in_ledger: 0, corruption: null,
+    };
+  }
+
+  /** SQLite WAL 自管并发，无 FileStorage 式写锁降级只读；恒可写（构造失败直接抛错，不静默开空库） */
+  get readOnly(): boolean { return false; }
+
+  /** SQLite 库结构损坏由 DatabaseSync 构造时抛错（调用方已捕获），无「启动后才发现」的隔离通知 */
+  takeCorruptionNotice(): { db_path: string; backup_path: string | null; error: string; ts: string } | null { return null; }
+  /** SQLite 库无 FileStorage 式旧库内嵌审计，无需迁移 */
+  migrateLegacyAudit(): number { return 0; }
 
   // ── 批次46-D6：项目注册表（多用户三池基础）──
   async createProject(input: CreateProjectInput): Promise<ProjectRecord> {

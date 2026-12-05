@@ -9,7 +9,10 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { OnnxEmbeddingProvider } from '../core/memagent/onnxEmbedding.ts';
+import { WorkerEmbeddingProvider } from '../core/memagent/embedWorkerHost.ts';
 import { BgeM3Int8Provider } from '../core/memagent/hybridProvider.ts';
+import { buildVectorFingerprint, createDenseVectorStore } from './denseVectorStore.ts';
+import type { DenseMemIndex } from './denseMemIndex.ts';
 import type { HybridRecallOptions } from '../core/memagent/types.ts';
 
 /** 随包模型必需文件（models/bge-m3-int8/ 下，缺任一即视为未装配） */
@@ -24,8 +27,32 @@ export interface HybridAssemblyOptions {
   enabled?: boolean;
   /** 降级/缺失审计回调（供主进程写 actions/audit；本模块不伪造审计内容） */
   onFallback?: (reason: string) => void;
-  /** ONNX 推理截断长度；缺省 512（召回文本短句为主，512 够用且省 CPU 内存） */
+  /**
+   * ONNX 推理截断长度上限；缺省 256（2026-12-05 由 384 下调）。
+   * 实际 padding 宽度由 onnxEmbedding 按批内最长序列动态计算，256 只是长文上界。
+   * 现查（16 条真实正文）：384 → 256 使推理 3929ms → 2834ms（-28%），
+   * 代价是超长正文只编码前 256 token（≈500 汉字）——记忆正文的关键信息集中在前段。
+   */
   maxLength?: number;
+  /**
+   * worker 脚本绝对路径（打包 = <dist-electron>/embed-worker.cjs）。
+   * 提供且文件存在 → 编码/推理在 worker_threads 内跑，主进程事件循环零阻塞；
+   * 缺省或文件不存在（dev 未构建 worker 产物）→ 回退进程内推理，语义逐字不变。
+   */
+  workerPath?: string;
+  /**
+   * dense 向量持久缓存文件（2026-12-05 召回提速）。提供即启用：
+   * 命中正文向量直接复用，跳过 ONNX 推理；缺省/构造失败 = 不缓存（语义不变，只是慢）。
+   */
+  vectorCachePath?: string;
+  /** 每批编码诊断（编码条数/内存命中/落盘命中），供装配层写动作日志 */
+  onStats?: (s: { total: number; encoded: number; memoryHits: number; persistHits: number }) => void;
+  /**
+   * A 方案（2026-12-05）：把常驻向量索引交出去，供主进程在「预热完成 / 写入变更」后
+   * `reload()` 与 `ensure/drop`。内核侧只通过 `denseScan` 同步扫描，不认识这个对象。
+   * 未配 vectorCachePath 时不回调（无索引）。
+   */
+  onIndexReady?: (index: DenseMemIndex) => void;
 }
 
 /**
@@ -43,18 +70,76 @@ export function createHybridRecallOptions(opts: HybridAssemblyOptions): HybridRe
     // 只建对象不加载模型：首次 embed 才 resolveModelFiles + import('tokenizers'/'onnxruntime-node')。
     // 动态 import 从本文件编译产物（dist-electron/main.cjs）向上解析 node_modules——
     // 打包态命中 dist-electron/node_modules（build-electron.cjs 复制的子树），dev 命中项目根。
-    const onnx = new OnnxEmbeddingProvider({
+    const onnxOpts = {
       modelId: 'MahradHosseini/bge-m3-onnx-int8',
-      files: BGE_MODEL_FILES,
+      files: [...BGE_MODEL_FILES],
       modelFile: 'model_quantized.onnx',
       localPath: opts.modelDir,
       dim: BGE_DIM,
       // bge-m3 不需要 query/passage 前缀（'' 是合法值，embed 里按 !== undefined 判）
       prefix: '',
-      maxLength: opts.maxLength ?? 512,
+      maxLength: opts.maxLength ?? 256,
+    };
+    // 优先 worker 隔离（2026-12-05）：进程内推理会把主进程事件循环拖死，
+    // 实测召回期间 /api/health >10s 无响应（桌面壳判离线 + 界面卡假死）。
+    const useWorker = Boolean(opts.workerPath && existsSync(opts.workerPath));
+    const dense = useWorker
+      ? new WorkerEmbeddingProvider({ workerPath: opts.workerPath!, onnx: { ...onnxOpts }, onError: opts.onFallback })
+      : new OnnxEmbeddingProvider(onnxOpts);
+    // 持久向量缓存：纯派生数据，构造失败返回 null（继续走模型，不降级、不阻塞）。
+    // P1（2026-12-05）：key 必须绑「编码口径指纹」（模型 + dim + maxLength + prefix），
+    // 换模型/改截断/改前缀 → 指纹变 → 旧向量整表作废，绝不让旧口径向量被当命中。
+    const denseCache = opts.vectorCachePath
+      ? createDenseVectorStore(
+        opts.vectorCachePath,
+        undefined,
+        buildVectorFingerprint({
+          modelId: onnxOpts.modelId,
+          dim: onnxOpts.dim,
+          maxLength: onnxOpts.maxLength,
+          prefix: onnxOpts.prefix,
+        }),
+      )
+      : null;
+    const provider = new BgeM3Int8Provider({
+      dense,
+      dim: BGE_DIM,
+      onFallback: opts.onFallback,
+      ...(denseCache ? { denseCache } : {}),
+      ...(opts.onStats ? { onStats: opts.onStats } : {}),
     });
-    const provider = new BgeM3Int8Provider({ dense: onnx, dim: BGE_DIM, onFallback: opts.onFallback });
-    return { enabled: true, provider };
+    // 预热：把模型加载（约 2.4s）挪到启动空闲期，避免首次召回多付一次冷启动。
+    const warmable = dense as { warm?: () => void };
+    const warm = typeof warmable.warm === 'function' ? () => warmable.warm!() : undefined;
+    // P2（2026-12-05）：持久向量预热的低层件。只暴露编码与缓存读写，分页遍历留在主进程
+    // （内核不知道 dense-vectors.sqlite.db 在哪；装配层也不知道记忆库怎么翻页）。
+    const denseWarmup = denseCache
+      ? {
+        embed: (texts: string[]) => dense.embed(texts),
+        get: (text: string) => denseCache.get(text),
+        set: (text: string, vec: number[]) => denseCache.set(text, vec),
+        cacheRows: () => denseCache.count,
+        // 降级后 provider 自己会切 hash，届时写进缓存的就不是 bge-m3 向量了 → 立即停。
+        denseAlive: () => provider.denseEnabled,
+      }
+      : undefined;
+    // A 方案（2026-12-05）：全库语义扫描——把「query 的 bge-m3 向量 vs 全库已编码向量」
+    // 交给内核当粗排保底相关度。降级（provider 已切 hash）时返回空 Map 表示「本口径不可用」，
+    // 内核据此整段回退 hash 余弦，不会把两种量纲的余弦混着排序。
+    const denseScan = denseCache
+      ? (queryDense: number[]): Map<string, number> =>
+        (provider.denseEnabled ? denseCache.memIndex.scan(queryDense) : new Map<string, number>())
+      : undefined;
+    if (denseCache) {
+      try { opts.onIndexReady?.(denseCache.memIndex); } catch { /* 索引交不出去不影响召回 */ }
+    }
+    return {
+      enabled: true,
+      provider,
+      ...(warm ? { warm } : {}),
+      ...(denseWarmup ? { denseWarmup } : {}),
+      ...(denseScan ? { denseScan } : {}),
+    };
   } catch (e) {
     opts.onFallback?.(`hybrid 装配失败：${String((e as Error)?.message ?? e)}`);
     return undefined;

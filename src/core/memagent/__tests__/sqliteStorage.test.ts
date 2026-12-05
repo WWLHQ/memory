@@ -144,6 +144,62 @@ describe('SqliteStorage 落盘持久化（桌面 P0 主源）', () => {
   });
 });
 
+describe('SqliteStorage drop-in 兼容（FileStorage 独有 API）', () => {
+  let dbPath: string;
+  let sqlite: SqliteStorage;
+  beforeEach(() => { dbPath = join(tmpdir(), `memagent-sqlite-compat-${randomUUID()}.db`); sqlite = new SqliteStorage(dbPath); });
+  afterEach(() => { sqlite.close(); rmSync(dbPath, { force: true }); rmSync(`${dbPath}-wal`, { force: true }); rmSync(`${dbPath}-shm`, { force: true }); });
+
+  it('CAS：version + content 双匹配才写，不匹配返回 false 且不改库', async () => {
+    await sqlite.putMemory(MEM_A);
+    const bad = await sqlite.compareAndSwapMemory({ ...MEM_A, version: 99 }, { ...MEM_A, content: 'tampered' });
+    expect(bad).toBe(false);
+    expect((await sqlite.getMemory('mem_a'))!.content).toBe('deploy docker compose v2');
+    const good = await sqlite.compareAndSwapMemory(MEM_A, { ...MEM_A, content: 'updated', version: 2 });
+    expect(good).toBe(true);
+    expect((await sqlite.getMemory('mem_a'))!.content).toBe('updated');
+  });
+
+  it('批量写 / journal 兼容 / 审计统计：调用方接口不炸且统计真实', async () => {
+    sqlite.beginBatch();
+    await sqlite.putMemory(MEM_B);
+    sqlite.commitBatch();
+    sqlite.flushJournal();
+    expect((await sqlite.getMemory('mem_b'))!.mem_id).toBe('mem_b');
+    await sqlite.appendAudit(AUDITS[0]!);
+    const stats = sqlite.auditStats;
+    expect(stats.rows).toBe(1);
+    expect(stats.legacy_rows_in_ledger).toBe(0);
+    expect(sqlite.takeCorruptionNotice()).toBeNull();
+    expect(sqlite.migrateLegacyAudit()).toBe(0);
+  });
+
+  it('L0 钩子：合法信封先落 L0 库、行只留 has_l0；审计统计仍工作', async () => {
+    const puts: Array<{ id: string; envelope: string }> = [];
+    const l0 = {
+      path: 'fake', readOnly: false,
+      async get() { return null; },
+      async put(id: string, blob: { envelope: string; sealed_at: number }) { puts.push({ id, envelope: blob.envelope }); },
+      async delete() {},
+      async ids() { return []; },
+      async count() { return 0; },
+      bytes() { return 0; },
+      beginBatch() {},
+      commitBatch() {},
+      close() {},
+    };
+    const withL0 = new SqliteStorage(dbPath, { l0 });
+    const envelope = JSON.stringify({ v: 2, alg: 'AES-256-GCM', iv: 'a', tag: 'b', ct: 'c' });
+    await withL0.putMemory({ ...MEM_A, content: 'secret', content_l0_enc: envelope });
+    expect(puts).toHaveLength(1);
+    expect(puts[0]!.id).toBe('mem_a');
+    const stored = await withL0.getMemory('mem_a');
+    expect(stored!.has_l0).toBe(true);
+    expect(stored!.content_l0_enc).toBeUndefined();
+    withL0.close();
+  });
+});
+
 describe('SqliteStorage × createMemAgent 集成冒烟', () => {
   let dbPath: string;
   let storages: SqliteStorage[];
@@ -180,5 +236,106 @@ describe('SqliteStorage × createMemAgent 集成冒烟', () => {
     expect(after.hits).toHaveLength(1);
     expect(after.hits[0].mem_id).toBe(seed.mem_id);
     expect(after.hits[0].content).toBe('k8s rolling update strategy tips');
+  });
+});
+
+// P2.5（2026-12-05）：预热分母与预热分页必须同一条 WHERE——
+// 分母多算墓碑/合并影子会把进度永远拖不到 100%，少算则会过早显示「完成」。
+describe('SqliteStorage 预热读取（listWarmupTexts / countWarmupTexts）', () => {
+  let dbPath: string;
+  let s: SqliteStorage;
+
+  beforeEach(() => {
+    dbPath = join(tmpdir(), `memagent-warmup-${randomUUID()}.db`);
+    s = new SqliteStorage(dbPath);
+  });
+  afterEach(() => {
+    try { s.close(); } catch { /* 已关闭 */ }
+    try { rmSync(dbPath, { force: true }); } catch { /* Windows 句柄延迟 */ }
+  });
+
+  it('分母只算可召回条目：墓碑与已合并影子都排除', async () => {
+    await s.putMemory({ ...MEM_A, mem_id: 'm1', content: '正常一' });
+    await s.putMemory({ ...MEM_A, mem_id: 'm2', content: '正常二' });
+    await s.putMemory({ ...MEM_A, mem_id: 'm3', content: '墓碑', deleted: true });
+    await s.putMemory({ ...MEM_A, mem_id: 'm4', content: '已合并', merged_into: 'sum_1' });
+    expect(s.countWarmupTexts()).toBe(2);
+    expect(s.listWarmupTexts('', 10).map((r) => r.mem_id)).toEqual(['m1', 'm2']);
+  });
+
+  it('keyset 分页：after 之后的条目按 mem_id 升序，且与分母一致', async () => {
+    for (let i = 1; i <= 5; i++) await s.putMemory({ ...MEM_A, mem_id: `m${i}`, content: `正文 ${i}` });
+    const page1 = s.listWarmupTexts('', 2);
+    expect(page1.map((r) => r.mem_id)).toEqual(['m1', 'm2']);
+    const page2 = s.listWarmupTexts(page1[page1.length - 1]!.mem_id, 2);
+    expect(page2.map((r) => r.mem_id)).toEqual(['m3', 'm4']);
+    expect(s.countWarmupTexts()).toBe(5);
+  });
+
+  it('空库返回 0（分母不可核算时不编数字）', () => {
+    expect(s.countWarmupTexts()).toBe(0);
+    expect(s.listWarmupTexts('', 10)).toEqual([]);
+  });
+});
+
+// A 方案（2026-12-05）：账本变更 → dense 索引映射钩子。存储层只负责「通知」，
+// 不在这里算向量、也不认识 sqlite 索引表；未接入时必须与改造前逐字一致。
+describe('SqliteStorage × dense 索引钩子', () => {
+  let dbPath: string;
+  let s: SqliteStorage;
+
+  beforeEach(() => {
+    dbPath = join(tmpdir(), `memagent-denseidx-${randomUUID()}.db`);
+    s = new SqliteStorage(dbPath);
+  });
+  afterEach(() => {
+    try { s.close(); } catch { /* 已关闭 */ }
+    try { rmSync(dbPath, { force: true }); } catch { /* Windows 句柄延迟 */ }
+  });
+
+  it('未接入：putMemory / deleteMemory 照旧，无任何额外副作用', async () => {
+    await s.putMemory({ ...MEM_A, mem_id: 'n1' });
+    expect((await s.getMemory('n1'))?.content).toBe(MEM_A.content);
+    await s.deleteMemory('n1');
+    expect(await s.getMemory('n1')).toBeNull();
+  });
+
+  it('putMemory 落库后 ensure；删除后 drop；重复落同正文不额外报错（幂等由索引层保证）', async () => {
+    const ensured: Array<[string, string]> = [];
+    const dropped: string[] = [];
+    s.attachDenseIndex({
+      ensure: (mem_id, text) => ensured.push([mem_id, text]),
+      drop: (mem_id) => dropped.push(mem_id),
+    });
+    await s.putMemory({ ...MEM_A, mem_id: 'd1', content: '正文一' });
+    await s.putMemory({ ...MEM_A, mem_id: 'd1', content: '正文一' });
+    await s.putMemory({ ...MEM_A, mem_id: 'd2', content: '正文二' });
+    expect(ensured).toEqual([['d1', '正文一'], ['d1', '正文一'], ['d2', '正文二']]);
+    await s.deleteMemory('d1');
+    expect(dropped).toEqual(['d1']);
+    // 传 null 摘钩：后续不再通知
+    s.attachDenseIndex(null);
+    await s.putMemory({ ...MEM_A, mem_id: 'd3', content: '正文三' });
+    expect(ensured).toHaveLength(3);
+  });
+
+  it('CAS 改写正文也要重建映射（正文变了 hash 必须跟着变）', async () => {
+    const ensured: Array<[string, string]> = [];
+    s.attachDenseIndex({ ensure: (id, t) => ensured.push([id, t]), drop: () => {} });
+    const orig: Memory = { ...MEM_A, mem_id: 'c1', content: '旧正文', version: 1 };
+    await s.putMemory(orig);
+    const next: Memory = { ...orig, content: '新正文', version: 2 };
+    await expect(s.compareAndSwapMemory(orig, next)).resolves.toBe(true);
+    expect(ensured.at(-1)).toEqual(['c1', '新正文']);
+  });
+
+  it('钩子抛错不影响账本提交（索引是派生数据，不能反过来阻断写入）', async () => {
+    s.attachDenseIndex({
+      ensure: () => { throw new Error('索引炸了'); },
+      drop: () => { throw new Error('索引炸了'); },
+    });
+    await expect(s.putMemory({ ...MEM_A, mem_id: 'e1', content: '照常写入' })).resolves.toBeUndefined();
+    expect((await s.getMemory('e1'))?.content).toBe('照常写入');
+    await expect(s.deleteMemory('e1')).resolves.toBeUndefined();
   });
 });

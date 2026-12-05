@@ -2,7 +2,7 @@
 // 记忆库（L1–L6）、L0 原数据库（密文）、L0 密钥环各自一个文件名前缀 + 同一时间戳，
 // 各自按保留份数滚动；历史列表按文件名里的时间戳段排序（三类前缀长度不同，整串排序会让一个库独占榜单）。
 // 批次41-A：审计账本（audit.jsonl）也纳进配方——它从记忆库里搬出去之后，「备了记忆库」不再等于「备了审计」。
-export type BackupKind = 'ledger' | 'l0' | 'keyring' | 'audit';
+export type BackupKind = 'ledger' | 'l0' | 'keyring' | 'audit' | 'journal';
 
 /** 备份种类 → 文件名前缀（旧版只有 memories-，因此记忆库前缀保持不变以兼容既有备份） */
 export const BACKUP_PREFIX: Record<BackupKind, string> = {
@@ -10,6 +10,7 @@ export const BACKUP_PREFIX: Record<BackupKind, string> = {
   l0: 'meml0-',
   keyring: 'l0key-',
   audit: 'memaudit-',
+  journal: 'memjournal-',
 };
 
 /** 备份种类 → 落盘扩展名：审计是追加式 JSONL，备出来也必须还是 JSONL（能直接 diff/回放） */
@@ -18,10 +19,11 @@ export const BACKUP_EXT: Record<BackupKind, string> = {
   l0: '.json',
   keyring: '.json',
   audit: '.jsonl',
+  journal: '.jsonl',
 };
 
 /** 固定顺序：记忆库在前，缺哪个源就少哪个回执 */
-export const BACKUP_KINDS: BackupKind[] = ['ledger', 'l0', 'keyring', 'audit'];
+export const BACKUP_KINDS: BackupKind[] = ['ledger', 'journal', 'l0', 'keyring', 'audit'];
 
 export interface BackupSourceFile {
   kind: BackupKind;
@@ -40,6 +42,7 @@ export type BackupGroup = 'ledger' | 'l0';
 
 export const BACKUP_GROUP: Record<BackupKind, BackupGroup> = {
   ledger: 'ledger',
+  journal: 'ledger',
   audit: 'ledger',
   l0: 'l0',
   keyring: 'l0',
@@ -101,7 +104,17 @@ export function planBackupFiles(
 
 /** 从备份文件名认出处：`meml0-2026-11-02T03-00-00-000Z.json` → 'l0'，`memaudit-….jsonl` → 'audit' */
 export function kindOfBackupName(name: string): BackupKind | null {
+  // 前缀存在包含关系时（memories-/memjournal- 不包含；仍按完整文件名解析），统一走配方判定。
   return BACKUP_KINDS.find((k) => name.startsWith(BACKUP_PREFIX[k]) && name.endsWith(BACKUP_EXT[k])) ?? null;
+}
+
+/** 审计归档不参与常规滚动删除；一次备份可携带多个归档文件。 */
+export interface ExtraBackupSource {
+  /** 源绝对路径 */
+  src: string;
+  /** 备份目录内保留的相对文件名（如 audit-archive/audit-....jsonl） */
+  name: string;
+  group: BackupGroup;
 }
 
 /** 时间戳段（第一个 `-` 之后）：各前缀长度不同，排序必须只用它 */
