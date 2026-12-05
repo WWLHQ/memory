@@ -60,16 +60,15 @@ export function TopBar({ onLogin, onLogout, sync }: TopBarProps) {
 
   const formLabel = sync ? FORM_LABEL[sync.form] : '桌面';
   const roleLabel = sync ? ROLE_LABEL[sync.role] : '主源';
-  // 同步引擎已实现但未接入内核 API / 主进程（agent.sync 抛 E_NOT_IMPLEMENTED）：
-  // 绝不以本地/旧审计冒充「已同步」，只如实标注未接入。
-  // 阶段5-E / B11：wired=false 时即使 lastReconcileAt 非零也不渲染 formatAgo()，
-  // 避免把账本时间显示成云端对账时间。
+  // 本机 PGlite 同步中枢与云端 PostgreSQL 复制不是一回事：
+  // wired 只表示有真实云端对账证据；false 不否定同步页已有的本机 push/pull/reconcile。
+  // 即使存在本机/历史同步审计，也不把它渲染成「云端已同步」。
   const syncText =
     sync?.wired === true
       ? `已同步 · ${formatAgo(sync.lastReconcileAt)}`
       : sync && sync.role === 'offline'
-        ? `离线 ${sync.pendingSync} 条待回传 · 同步未实现（本版本不提供云端同步）`
-        : `同步未实现（本版本不提供云端同步）${sync && sync.pendingSync > 0 ? ` · ${sync.pendingSync} 条待回传` : ''}`;
+        ? `离线 ${sync.pendingSync} 条待回传 · 云端同步未确认（未取得云端对账证据）；本机中枢见同步页`
+        : `云端同步未确认/未对账 · 本机同步中枢见「同步」页${sync && sync.pendingSync > 0 ? ` · ${sync.pendingSync} 条待回传` : ''}`;
 
   return (
     <div className="topbar" id="topbar">

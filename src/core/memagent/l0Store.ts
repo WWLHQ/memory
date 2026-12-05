@@ -55,6 +55,8 @@ export interface L0BlobStore {
   getAll?(mem_ids: readonly string[]): Promise<Map<string, string>>;
   put(mem_id: string, blob: L0Blob): Promise<void>;
   delete(mem_id: string): Promise<void>;
+  /** 可选同步删除：仅供 FileStorage.commitBatch 在账本落盘后调用；实现必须与 delete 同样 fail-closed。 */
+  deleteNow?(mem_id: string): void;
   /** 全部条目含元数据（L0 备份卡列表用）；未实现时调用方退化为 ids()+逐条 get */
   listAll?(): Promise<Map<string, L0Blob>>;
   /** 全部持有 L0 的 mem_id（完整性核对/重建扫描用） */
@@ -132,7 +134,9 @@ export class FileL0BlobStore implements L0BlobStore {
   private readonly mode: boolean;
   private readonly lockPath: string;
   private ownsLock = false;
-  private lockHolder: { pid: number; at: number } | null = null;
+  /** 同 PID 多实例时释放前核对 token，避免误删已被替换的他人锁。 */
+  private readonly lockToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  private lockHolder: { pid: number; at: number; token?: string } | null = null;
   private readonly fileMode: number;
 
   constructor(private readonly filePath: string, opts: FileL0BlobStoreOptions = {}) {
@@ -140,7 +144,14 @@ export class FileL0BlobStore implements L0BlobStore {
     this.lockPath = `${filePath}.lock`;
     this.fileMode = opts.mode ?? 0o600;
     this.mode = opts.readonly === true || !this.acquireLock();
-    this.doc = this.load();
+    try {
+      this.doc = this.load();
+    } catch (e) {
+      // load 可能已把损坏原件改名并抛出；构造失败不会走 close，必须在这里释放本实例
+      // 刚取得的锁，否则同进程立即重试会被自己的活 PID 锁挡成只读。
+      if (this.ownsLock) this.releaseOwnLock();
+      throw e;
+    }
   }
 
   get path(): string {
@@ -160,7 +171,8 @@ export class FileL0BlobStore implements L0BlobStore {
       try {
         const fd = openSync(this.lockPath, 'wx');
         try {
-          writeFileSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() }), 'utf8');
+          // 这里先创建再写 PID；空/半截锁必须靠下面的宽限期保护。
+          writeFileSync(fd, JSON.stringify({ pid: process.pid, at: Date.now(), token: this.lockToken }), 'utf8');
         } finally {
           closeSync(fd);
         }
@@ -173,18 +185,46 @@ export class FileL0BlobStore implements L0BlobStore {
           this.lockHolder = holder;
           return false;
         }
+        // 读不到 PID 可能是创建者尚未写完，绝不立即删除；仅确认明显陈旧后才回收。
+        if (!holder) {
+          const age = this.lockAgeMs();
+          // 无法确认锁龄（例如 stat 失败）时同样不删， fail-closed 避免误删他人锁。
+          if (age === null || age < 10_000) return false;
+        }
         try { unlinkSync(this.lockPath); } catch { /* 陈旧锁删不掉：下一轮再试 */ }
       }
     }
     return false;
   }
 
-  private readLockHolder(): { pid: number; at: number } | null {
+  private lockAgeMs(): number | null {
+    try { return Date.now() - statSync(this.lockPath).mtimeMs; } catch { return null; }
+  }
+
+  private readLockHolder(): { pid: number; at: number; token?: string } | null {
     try {
-      const raw = JSON.parse(readFileSync(this.lockPath, 'utf8')) as { pid?: unknown; at?: unknown };
-      if (typeof raw?.pid === 'number') return { pid: raw.pid, at: typeof raw.at === 'number' ? raw.at : 0 };
+      const raw = JSON.parse(readFileSync(this.lockPath, 'utf8')) as { pid?: unknown; at?: unknown; token?: unknown };
+      if (typeof raw?.pid === 'number') {
+        return { pid: raw.pid, at: typeof raw.at === 'number' ? raw.at : 0, ...(typeof raw.token === 'string' ? { token: raw.token } : {}) };
+      }
     } catch { /* 锁文件损坏视同陈旧 */ }
     return null;
+  }
+
+  /** 只删除仍由本实例持有的锁；同 PID 的新实例/替换锁绝不能被旧实例误删。 */
+  private releaseOwnLock(): void {
+    if (!this.ownsLock) return;
+    try {
+      const holder = this.readLockHolder();
+      // 无法核对归属（空/半截/损坏锁）时保留，宁可留下 stale 锁也不误删他人锁。
+      if (!holder) return;
+      if (holder.token) {
+        if (holder.token !== this.lockToken) return;
+      } else if (holder.pid !== process.pid) return; // 兼容无 token 的旧锁
+      unlinkSync(this.lockPath);
+    } catch { /* 释放失败：交由后续 stale 判定 */ } finally {
+      this.ownsLock = false;
+    }
   }
 
   private pidAlive(pid: number): boolean {
@@ -199,6 +239,7 @@ export class FileL0BlobStore implements L0BlobStore {
           : 'L0 原数据库处于只读模式，不可写入。',
       );
     }
+    if (!this.open) throw new L0StoreLockedError('L0 原数据库已关闭，不可写入。');
   }
 
   private load(): L0Doc {
@@ -229,8 +270,9 @@ export class FileL0BlobStore implements L0BlobStore {
     }
   }
 
-  /** 损坏原件改名保留（人工仍可取回），返回备份路径 */
+  /** 损坏原件改名保留（人工仍可取回），返回备份路径；只读/未取得锁时绝不动他人文件 */
   private backupCorrupt(): string | null {
+    if (this.mode) return null;
     try {
       let target = `${this.filePath}.corrupt`;
       for (let i = 1; existsSync(target); i++) target = `${this.filePath}.corrupt.${i}`;
@@ -307,6 +349,10 @@ export class FileL0BlobStore implements L0BlobStore {
   }
 
   async delete(mem_id: string): Promise<void> {
+    this.deleteNow(mem_id);
+  }
+
+  deleteNow(mem_id: string): void {
     this.assertWritable();
     const prev = this.doc.items[mem_id];
     if (prev === undefined) return; // 幂等
@@ -339,6 +385,8 @@ export class FileL0BlobStore implements L0BlobStore {
 
   /** 与 FileStorage.commitBatch 同口径：写盘失败保留批次，绝不「标已提交、实际没落盘」 */
   commitBatch(): void {
+    // close() 在 open=false 前提交；关闭后的晚到提交不能因 batching=false 静默成功。
+    if (!this.open) this.assertWritable();
     if (!this.batching) return;
     if (!this.dirty) {
       this.batching = false;
@@ -354,10 +402,7 @@ export class FileL0BlobStore implements L0BlobStore {
     if (this.mode) { this.open = false; return; }
     this.commitBatch();
     this.open = false;
-    if (this.ownsLock) {
-      try { unlinkSync(this.lockPath); } catch { /* 陈旧锁由下个实例按死 pid 判定 */ }
-      this.ownsLock = false;
-    }
+    this.releaseOwnLock();
   }
 }
 
@@ -389,6 +434,10 @@ export class InMemoryL0BlobStore implements L0BlobStore {
   }
 
   async delete(mem_id: string): Promise<void> {
+    this.deleteNow(mem_id);
+  }
+
+  deleteNow(mem_id: string): void {
     this.items.delete(mem_id);
   }
 

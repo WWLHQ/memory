@@ -250,7 +250,7 @@ function buildWorkItems(snap: OverviewSnapshot, view: HomeDerived): WorkItem[] {
   if (snap.pendingSync > 0) {
     out.push({
       key: 'sync', icon: '↻', tone: 'warn', title: `同步待回传 ${snap.pendingSync} 条`,
-      detail: snap.sync?.wired ? '镜像尚未确认' : '同步中枢尚未接通，回传不会自动发生',
+      detail: snap.sync?.wired ? '镜像尚未确认' : '尚无云端对账证据；可在同步页查看本机中枢队列并手动 push/pull',
       badge: '中', badgeTone: 'warn', action: '处理', target: 'sync',
     });
   }
@@ -897,7 +897,7 @@ export function OverviewPage() {
                     <span className={`live ${view.healthOk ? '' : 'bad'}`} />
                     <span>{snap.kernelMode === 'host' ? '本机主源' : '浏览器内存账本'}</span>
                     <span className="sep" />
-                    <span>同步 <b>{snap.sync?.wired ? (snap.sync.lastReconcileAt > 0 ? fmtLocal(snap.sync.lastReconcileAt) : '已接通 · 未对账') : '未接通'}</b></span>
+                    <span>同步 <b>{snap.sync?.wired ? (snap.sync.lastReconcileAt > 0 ? fmtLocal(snap.sync.lastReconcileAt) : '已接通 · 未对账') : '云端未确认'}</b></span>
                     <span className="sep" />
                     <span>L0 <b>{view.l0WriteLocked ? '已锁定' : view.l0WriteResolved ? '已解锁' : '状态未取数'}</b></span>
                   </div>
@@ -925,7 +925,7 @@ export function OverviewPage() {
               {snap.pendingSync > 0 && snap.sync?.wired !== true && (
                 <div className="notice warn home-notice" data-testid="home-offline">
                   <span className="ni">!</span>
-                  <div><b>同步中枢未接通。</b>{snap.pendingSync} 条待回传；回传不会自动发生。</div>
+                  <div><b>尚无云端对账证据。</b>{snap.pendingSync} 条待回传；可在同步页查看本机中枢并手动推送/拉取。</div>
                   <div className="right"><button className="btn xs" type="button" onClick={() => requestShellView('sync')}>查看队列</button></div>
                 </div>
               )}
@@ -1065,7 +1065,7 @@ export function OverviewPage() {
                       <div className="status-row">
                         <span className={`dot ${snap.sync?.wired ? '' : 'warn'}`} />
                         <span className="nm">同步</span>
-                        <b>{snap.sync?.wired ? (snap.sync.lastReconcileAt > 0 ? fmtLocal(snap.sync.lastReconcileAt) : '未对账') : '未接通'}</b>
+                        <b>{snap.sync?.wired ? (snap.sync.lastReconcileAt > 0 ? fmtLocal(snap.sync.lastReconcileAt) : '未对账') : '云端未确认'}</b>
                         <button className="link" type="button" onClick={() => requestShellView('sync')}>打开</button>
                       </div>
                       <div className="status-row">

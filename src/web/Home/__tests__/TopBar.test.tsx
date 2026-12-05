@@ -90,14 +90,14 @@ describe('T6 首页顶栏组件', () => {
     expect(container.querySelector('#hiUnauth')).not.toBeNull();
   });
 
-  it('同步未实现：syncPill 明确标注「本版本不提供云端同步」，绝不显示「已同步」', () => {
+  it('云端未对账：syncPill 显示未确认且不把账本时间当对账时间', () => {
     const { container } = renderTopBar({
       syncProp: { form: 'desktop', role: 'primary', lastReconcileAt: Date.now(), pendingSync: 2 },
     });
     fireEvent.click(container.querySelector('#btnOpenLogin')!);
     const pill = container.querySelector('#syncPill')!;
-    expect(pill.textContent).toContain('同步未实现');
-    expect(pill.textContent).toContain('本版本不提供云端同步');
+    expect(pill.textContent).toContain('云端同步未确认');
+    expect(pill.textContent).toContain('本机同步中枢');
     expect(pill.textContent).toContain('2 条待回传');
     expect(pill.textContent).not.toContain('已同步');
   });

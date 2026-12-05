@@ -78,8 +78,8 @@ export function Dashboard({ raw, sync, graph, effectGains, storageError, onRefre
       {sync && sync.pendingSync > 0 && (
         <div className="offline-banner">
           {sync.role === 'offline'
-            ? `离线 ${sync.pendingSync} 条待回传 · 同步未实现（本版本不提供云端同步）`
-            : `同步未实现（本版本不提供云端同步） · ${sync.pendingSync} 条待回传`}
+            ? `离线 ${sync.pendingSync} 条待回传 · 云端同步未确认；本机中枢状态见同步页`
+            : `云端同步未确认/未对账 · ${sync.pendingSync} 条待回传；可先在同步页执行本机 push/pull`}
         </div>
       )}
 

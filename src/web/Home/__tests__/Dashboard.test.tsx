@@ -154,10 +154,11 @@ describe('T7 首页 Dashboard 区块组件', () => {
     expect(container.textContent).toContain('离线 5 条待回传');
   });
 
-  it('同步未实现：待回传提示明确标注未实现，不得冒充离线', () => {
+  it('云端未对账：待回传提示指向本机中枢，不得冒充离线或云端已同步', () => {
     const unwired: SyncState = { form: 'desktop', role: 'primary', lastReconcileAt: 0, pendingSync: 2, wired: false };
     const { container } = renderAuth({ sync: unwired, onTrace: () => {} });
-    expect(container.textContent).toContain('同步未实现（本版本不提供云端同步） · 2 条待回传');
+    expect(container.textContent).toContain('云端同步未确认/未对账 · 2 条待回传');
+    expect(container.textContent).toContain('本机 push/pull');
     expect(container.textContent).not.toContain('离线 2 条待回传');
   });
 

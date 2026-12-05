@@ -140,7 +140,7 @@ describe('效果证据四卡：结构与顺序（真实渲染）', () => {
     const sub = head.querySelector('.page-sub')!.textContent!;
     expect(sub).toContain('本机主源');
     expect(sub).toContain('同步');
-    expect(sub).toContain('未接通');
+    expect(sub).toContain('云端未确认');
     expect(sub).toContain('L0');
     expect(screen.getByTestId('home-refresh')).toBeInTheDocument();
     expect(screen.getByTestId('home-write')).toBeInTheDocument();

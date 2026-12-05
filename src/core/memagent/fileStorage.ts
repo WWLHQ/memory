@@ -98,6 +98,8 @@ export class FileStorage implements StorageBackend {
    *  由 commitBatch() 一次性落盘（把 N 次全量同步写盘降为 1 次，避免卡死事件循环）。 */
   private batching = false;
   private dirty = false;
+  /** 账本提交成功后可安全删除的旧密文；任何落盘失败都保留，避免断链/唯一原文丢失。 */
+  private pendingL0Deletes = new Set<string>();
   /** 批次28-A：生效的只读态（构造传入，或写锁被其它活进程持有时自动降级） */
   private readonly mode: boolean;
   private readonly reloadOnMtime: boolean;
@@ -129,7 +131,19 @@ export class FileStorage implements StorageBackend {
     this.reloadOnMtime = opts.reloadOnMtime === true;
     this.l0 = opts.l0;
     this.mode = opts.readonly === true || !this.acquireLock();
-    this.doc = this.load();
+    try {
+      this.doc = this.load();
+    } catch (e) {
+      // 构造失败不会走 close；释放本次取得的锁，避免下次启动被自己的活 PID 挡成只读。
+      if (this.ownsLock) {
+        // 只释放仍可辨认属于本进程的锁；锁路径若已被其他 holder 替换则绝不删除。
+        if (this.readLockHolder()?.pid === process.pid) {
+          try { unlinkSync(this.lockPath); } catch { /* 释放失败：交由后续 stale 判定 */ }
+        }
+        this.ownsLock = false;
+      }
+      throw e;
+    }
     this.lastMtimeMs = this.statMtime();
     const auditPath = opts.auditPath ?? join(dir, AUDIT_FILE_NAME);
     try {
@@ -299,7 +313,7 @@ export class FileStorage implements StorageBackend {
     try { process.kill(pid, 0); return true; } catch { return false; }
   }
 
-  /** 只读写保护：统一报错文案（web 镜像只读 / 写锁被占），绝不静默假成功 */
+  /** 只读写保护：统一报错文案（web 镜像只读 / 写锁被占 / 已关闭），绝不静默假成功 */
   private assertWritable(): void {
     if (this.mode) {
       throw new StorageLockedError(
@@ -308,6 +322,7 @@ export class FileStorage implements StorageBackend {
           : '存储处于只读模式，不可写入。',
       );
     }
+    if (!this.open) throw new StorageLockedError('存储已关闭，不可写入。');
   }
 
   /** 只读镜像：账本文件 mtime 变化（桌面端写入）→ 整体重载，近实时反映写方数据 */
@@ -348,18 +363,45 @@ export class FileStorage implements StorageBackend {
 
   /** 提交批量：一次性同步写盘。写盘失败则原样上抛并保留批次（batching/dirty 不动），
    *  由调用方重试或 close() 兜底——绝不「标已提交、实际没落盘」。
-   *  落盘顺序固定三段：
-   *  ① L0 库先落、记忆库后落——反过来会留下「行说有自己的 L0、L0 库里没有」的断链；
-   *  ② 审计最后落——审计是「发生了什么」的账，绝不能先写下一条数据没落盘的审计（批次41-A）。 */
+   *  落盘顺序：新 L0 密文先落 → 记忆库提交 → 删除已解除关联的旧密文 → 审计最后落。
+   *  旧密文延后删除保证账本写失败时旧原文仍在；崩溃最多留下不可检索孤儿，不造成唯一原文丢失。 */
   commitBatch(): void {
-    if (!this.batching) return;
-    this.l0?.commitBatch();
+    // close() 在 open=false 之前提交当前批次；关闭后的晚到调用即使无批次也必须拒绝。
+    if (!this.open) this.assertWritable();
+    if (!this.batching && this.pendingL0Deletes.size === 0) return;
+    const wasBatching = this.batching;
+    const l0Deletes = [...this.pendingL0Deletes];
+    if (wasBatching) this.l0?.commitBatch();
     if (this.dirty) {
       this.persist();
       this.dirty = false;
     }
-    this.auditLog.commitBatch();
+    // 只有账本已持久化才允许删旧密文。删除失败保留待核对孤儿，不回滚已提交账本。
+    let firstDeleteError: unknown;
+    for (const id of l0Deletes) {
+      try {
+        if (this.l0?.deleteNow) {
+          this.l0.deleteNow(id);
+        } else {
+          // 自定义异步端口无法在同步 commit 中等待：保留标记，交给后续非批量 deleteMemory 重试。
+          // 不调用 void async 方法，避免未处理拒绝或账本未确认时删除。
+          continue;
+        }
+        this.pendingL0Deletes.delete(id);
+      } catch (e) {
+        firstDeleteError ??= e;
+        try {
+          this.auditLog.append({
+            request_id: `req_l0_orphan_${Date.now().toString(36)}`,
+            action: 'memory_op', ts: Date.now(), project_id: '',
+            detail: { op: 'l0_batch_orphan_warning', code: 'E_L0_DELETE_AFTER_LEDGER', mem_id: id, error: String((e as Error)?.message ?? e) },
+          });
+        } catch { /* 原始删除错误仍向上抛出 */ }
+      }
+    }
+    if (wasBatching) this.auditLog.commitBatch();
     this.batching = false;
+    if (firstDeleteError) throw firstDeleteError;
   }
 
   /** 读盘 → 结构：仅"文件不存在"视为空库；损坏/非法结构 → 备份 .corrupt + 显式抛错（D3） */
@@ -407,6 +449,8 @@ export class FileStorage implements StorageBackend {
   }
 
   private writeCorruptionNotice(backup: string | null, cause: unknown): void {
+    // 只读/未取得写锁的实例不得在别人的库旁留下任何修复痕迹。
+    if (this.mode) return;
     const notice: CorruptionNotice = {
       db_path: this.dbPath,
       backup_path: backup,
@@ -431,10 +475,12 @@ export class FileStorage implements StorageBackend {
     } catch {
       return null;
     }
-    try {
-      unlinkSync(this.noticePath);
-    } catch {
-      // 删除失败不阻塞；下次启动会再次提示
+    if (!this.mode) {
+      try {
+        unlinkSync(this.noticePath);
+      } catch {
+        // 删除失败不阻塞；下次启动会再次提示
+      }
     }
     try {
       const n = JSON.parse(raw) as CorruptionNotice;
@@ -446,6 +492,7 @@ export class FileStorage implements StorageBackend {
 
   /** 损坏原件备份为 <db>.corrupt（已存在则加序号）；移动而非删除，原件数据始终可人工恢复 */
   private backupCorrupt(): string | null {
+    if (this.mode) return null; // 只读镜像绝不 rename 写方/他人的主库
     try {
       let target = `${this.dbPath}.corrupt`;
       for (let i = 1; existsSync(target); i++) target = `${this.dbPath}.corrupt.${i}`;
@@ -511,15 +558,18 @@ export class FileStorage implements StorageBackend {
         op = JSON.parse(line) as JournalOp;
       } catch (e) {
         if (isLast && !raw.endsWith('\n')) {
-          // 追加到一半被杀死：最后一条未提交，截掉残行（前面完整条目全部保留）
-          truncateSync(this.journalPath, validEnd);
+          // 追加到一半被杀死：最后一条未提交。可写实例截掉残行；只读镜像只忽略，
+          // 必须保留写方正在追加的原始字节，绝不能 truncate 别人的 journal。
+          if (!this.mode) truncateSync(this.journalPath, validEnd);
           break;
         }
         let backup: string | null = null;
-        try {
-          backup = `${this.journalPath}.corrupt-${Date.now()}`;
-          copyFileSync(this.journalPath, backup);
-        } catch { /* 备份失败不掩盖原始错误 */ }
+        if (!this.mode) {
+          try {
+            backup = `${this.journalPath}.corrupt-${Date.now()}`;
+            copyFileSync(this.journalPath, backup);
+          } catch { /* 备份失败不掩盖原始错误 */ }
+        }
         this.writeCorruptionNotice(backup, e);
         throw new StorageCorruptError(this.journalPath, backup, e);
       }
@@ -565,6 +615,8 @@ export class FileStorage implements StorageBackend {
 
   /** 写盘策略：批量模式只标脏；开启增量日志时只追加本次变更（O(1)）；否则整库同步快照。 */
   private touch(op: JournalOp): void {
+    // put/delete 在抵达这里前可能 await 过 L0；若期间 close，绝不能继续落盘。
+    this.assertWritable();
     if (this.batching) {
       this.dirty = true;
     } else if (this.journal) {
@@ -603,31 +655,49 @@ export class FileStorage implements StorageBackend {
     if (envelope) {
       if (!isSealedL0(envelope)) return m; // 不合法信封：不搬不删，留给上层显式处理
       await l0.put(m.mem_id, { envelope, sealed_at: m.updated_at ?? m.created_at, ...l0Meta });
+      this.pendingL0Deletes.delete(m.mem_id);
       return { ...m, content_l0_enc: undefined, has_l0: true };
     }
-    if (m.has_l0) return m;
+    if (m.has_l0) {
+      this.pendingL0Deletes.delete(m.mem_id);
+      return m;
+    }
     const stale = await l0.get(m.mem_id);
     if (stale) {
-      try {
-        await l0.delete(m.mem_id);
-      } catch (e) {
-        // 记忆库里这条已经没有 L0 了，密文却删不掉：如实上抛，不留下「以为清了」的假状态
-        throw new Error(`L0 原数据库清理失败（${m.mem_id}）：${String((e as Error)?.message ?? e)}`);
-      }
+      // 一律等本次账本 put 持久化成功后再删；批量由 commitBatch 统一处理。
+      this.pendingL0Deletes.add(m.mem_id);
     }
     return m;
+  }
+
+  /** 非批量路径：账本已提交后才能删旧密文；失败保留待核对孤儿与重试标记。 */
+  private async deleteL0AfterLedger(
+    memId: string,
+    op: 'l0_orphan_warning' | 'l0_batch_orphan_warning' = 'l0_orphan_warning',
+    projectId = '',
+  ): Promise<void> {
+    if (!this.l0 || !this.pendingL0Deletes.has(memId)) return;
+    await this.deleteL0Now(memId, projectId, op);
+    this.pendingL0Deletes.delete(memId);
   }
 
   async putMemory(m: Memory, l0Meta?: L0BlobMeta): Promise<void> {
     this.assertWritable();
     if (!isSafeMemId(m.mem_id)) throw new Error('mem_id 形状非法（只允许字母/数字/._:-，且不得为原型键）');
     const row = this.l0 ? await this.splitL0FromRow(m, l0Meta) : m;
+    const cleanupAfterCommit = this.pendingL0Deletes.has(row.mem_id);
     const prev = this.doc.memories[row.mem_id];
     this.doc.memories[row.mem_id] = row;
-    this.touchOrRollback(() => {
-      if (prev === undefined) delete this.doc.memories[row.mem_id];
-      else this.doc.memories[row.mem_id] = prev;
-    }, { t: 'put', row });
+    try {
+      this.touchOrRollback(() => {
+        if (prev === undefined) delete this.doc.memories[row.mem_id];
+        else this.doc.memories[row.mem_id] = prev;
+      }, { t: 'put', row });
+    } catch (e) {
+      if (cleanupAfterCommit) this.pendingL0Deletes.delete(row.mem_id);
+      throw e;
+    }
+    if (!this.batching && cleanupAfterCommit) await this.deleteL0AfterLedger(row.mem_id);
   }
 
   async compareAndSwapMemory(expected: Memory, next: Memory): Promise<boolean> {
@@ -639,12 +709,19 @@ export class FileStorage implements StorageBackend {
     this.maybeReload();
     const latest = this.doc.memories[expected.mem_id];
     if (!latest || latest.deleted || latest.version !== expected.version || latest.content !== expected.content) return false;
+    const cleanupAfterCommit = this.pendingL0Deletes.has(row.mem_id);
     const prev = this.doc.memories[row.mem_id];
     this.doc.memories[row.mem_id] = row;
-    this.touchOrRollback(() => {
-      if (prev === undefined) delete this.doc.memories[row.mem_id];
-      else this.doc.memories[row.mem_id] = prev;
-    }, { t: 'put', row });
+    try {
+      this.touchOrRollback(() => {
+        if (prev === undefined) delete this.doc.memories[row.mem_id];
+        else this.doc.memories[row.mem_id] = prev;
+      }, { t: 'put', row });
+    } catch (e) {
+      if (cleanupAfterCommit) this.pendingL0Deletes.delete(row.mem_id);
+      throw e;
+    }
+    if (!this.batching && cleanupAfterCommit) await this.deleteL0AfterLedger(row.mem_id);
     return true;
   }
 
@@ -672,15 +749,48 @@ export class FileStorage implements StorageBackend {
     this.assertWritable();
     if (!isSafeMemId(mem_id)) throw new Error('mem_id 形状非法（拒绝删除原型键/越界 id）');
     const prev = this.doc.memories[mem_id];
-    if (prev === undefined) return; // 幂等：删不存在不抛
-    // 批次37：这条记忆物理消失 → L0 原数据库里的密文也必须同步消失（不留可解的孤儿）
-    const blob = this.l0 ? await this.l0.get(mem_id) : null;
-    if (this.l0 && blob) await this.l0.delete(mem_id);
+    if (prev === undefined) {
+      // 上次可能已提交账本删除但 L0 清理失败；幂等重试不能因行已不存在而跳过孤儿清理。
+      if (!this.batching) await this.deleteL0AfterLedger(mem_id);
+      return;
+    }
+    const hadPendingDelete = this.pendingL0Deletes.has(mem_id);
+    if (this.l0) this.pendingL0Deletes.add(mem_id);
     delete this.doc.memories[mem_id];
-    this.touchOrRollback(() => {
-      this.doc.memories[mem_id] = prev; // 写盘失败 → 撤销删除，不静默丢记忆
-      if (this.l0 && blob) void this.l0.put(mem_id, blob).catch(() => { /* 回滚失败：由完整性核对点名孤儿行 */ });
-    }, { t: 'del', id: mem_id });
+    try {
+      this.touchOrRollback(() => {
+        this.doc.memories[mem_id] = prev; // 写盘失败 → 撤销删除；此时 L0 尚未删除
+      }, { t: 'del', id: mem_id });
+    } catch (e) {
+      if (!hadPendingDelete) this.pendingL0Deletes.delete(mem_id);
+      throw e;
+    }
+    if (!this.batching) await this.deleteL0AfterLedger(mem_id, 'l0_orphan_warning', prev.project_id);
+  }
+
+  private async deleteL0Now(
+    memId: string,
+    projectId = '',
+    op: 'l0_orphan_warning' | 'l0_batch_orphan_warning' = 'l0_orphan_warning',
+  ): Promise<void> {
+    if (this.l0) {
+      try {
+        await this.l0.delete(memId);
+      } catch (e) {
+        // 账本删除已持久化，不能向调用方谎报“记忆未删”。保留孤儿密文并显式告警；
+        // 完整性核对可点名，严禁把它当作回滚账本的理由（那会让已确认删除复活）。
+        try {
+          this.auditLog.append({
+            request_id: `req_l0_orphan_${Date.now().toString(36)}`,
+            action: 'memory_op', ts: Date.now(), project_id: projectId,
+            detail: { op, code: 'E_L0_DELETE_AFTER_LEDGER', mem_id: memId, error: String((e as Error)?.message ?? e) },
+          });
+        } catch {
+          // 审计失败不改变已提交删除；原始清理错误仍通过异常暴露给调用方。
+        }
+        throw new Error(`记忆账本已提交，但 L0 密文清理失败（已保留为待核对孤儿）：${String((e as Error)?.message ?? e)}`);
+      }
+    }
   }
 
   // ── 批次46-D6：项目注册表（多用户三池基础）──

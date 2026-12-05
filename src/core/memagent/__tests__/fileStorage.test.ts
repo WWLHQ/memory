@@ -1,11 +1,14 @@
 // FileStorage 验收（§5.3）：零依赖纯文件实现，与 SqliteStorage 同接口 + 同契约。
 // 覆盖 6 方法 + 原子写 + 损坏降级 + close 幂等 + size + 写盘失败不静默丢批（批次25 P0-6）。
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import { FileStorage, StorageCorruptError, StorageLockedError } from '../fileStorage.ts';
+import { InMemoryL0BlobStore } from '../l0Store.ts';
 import type { Memory, AuditRecord } from '../types.ts';
+
+const ENV_FOR_STORAGE_TEST = '{"v":2,"alg":"AES-256-GCM","iv":"aGl2","tag":"aHRhZw","ct":"Y3Qx"}';
 
 function mem(id: string, over: Partial<Memory> = {}): Memory {
   return {
@@ -48,6 +51,34 @@ describe('FileStorage（桌面 P0 主源 · 零依赖纯文件）', () => {
     expect(Object.keys(doc.memories)).toEqual(['m1']);
     expect(doc.projects['P-user']).toBeTruthy();
     expect(readFileSync(`${db}.journal.jsonl`, 'utf8')).toBe('');
+  });
+
+  it('只读重放 journal：末尾半行只忽略，绝不截断或改写原字节', async () => {
+    const journal = `${JSON.stringify({ t: 'put', row: mem('m1') })}\n{"t":"put","row":`;
+    writeFileSync(`${db}.journal.jsonl`, journal, 'utf8');
+
+    const mirror = new FileStorage(db, { readonly: true, journal: true });
+    expect((await mirror.getMemory('m1'))?.content).toBe('content-m1');
+    expect(readFileSync(`${db}.journal.jsonl`, 'utf8')).toBe(journal);
+    mirror.close();
+    expect(readFileSync(`${db}.journal.jsonl`, 'utf8')).toBe(journal);
+  });
+
+  it('只读 journal 的完整坏行：只报错，不复制备份、不写通知，原字节保留', () => {
+    const journal = '{broken-complete-line}\n';
+    writeFileSync(`${db}.journal.jsonl`, journal, 'utf8');
+    const beforeNames = readdirSync(dir).sort();
+    let caught: unknown;
+    try {
+      new FileStorage(db, { readonly: true, journal: true });
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(StorageCorruptError);
+    expect((caught as StorageCorruptError).backupPath).toBeNull();
+    expect(readFileSync(`${db}.journal.jsonl`, 'utf8')).toBe(journal);
+    expect(existsSync(`${db}.corrupt-notice.json`)).toBe(false);
+    expect(readdirSync(dir).sort()).toEqual(beforeNames);
   });
 
   it('P2-11：mem_id 为原型键时拒绝写入/删除，历史文件里的原型键不载入', async () => {
@@ -126,6 +157,26 @@ describe('FileStorage（桌面 P0 主源 · 零依赖纯文件）', () => {
     s.close();
     s.close();
     expect(s.size).toBe(1);
+    await expect(s.putMemory(mem('m2'))).rejects.toBeInstanceOf(StorageLockedError);
+    await expect(s.deleteMemory('m1')).rejects.toBeInstanceOf(StorageLockedError);
+    expect(() => s.beginBatch()).toThrow(StorageLockedError);
+    expect(() => s.commitBatch()).toThrow(StorageLockedError);
+    expect(() => s.close()).not.toThrow();
+  });
+
+  it('等待 L0 期间 close：恢复后的晚到 put 不得再写账本', async () => {
+    let releaseGet: (value: null) => void = () => { throw new Error('gate not ready'); };
+    const gate = new Promise<null>((resolve) => { releaseGet = resolve; });
+    const l0 = new InMemoryL0BlobStore();
+    const originalGet = l0.get.bind(l0);
+    l0.get = async (id) => (id === 'm1' ? gate : originalGet(id));
+    const s = new FileStorage(db, { l0 });
+    const pending = s.putMemory(mem('m1')); // 进入 L0.get 后挂起
+    s.close();
+    releaseGet(null);
+    await expect(pending).rejects.toBeInstanceOf(StorageLockedError);
+    expect(s.size).toBe(0);
+    expect(existsSync(db)).toBe(false);
   });
 
   it('size 与 listMemories 一致（测试辅助契约）', async () => {
@@ -191,6 +242,35 @@ describe('FileStorage（桌面 P0 主源 · 零依赖纯文件）', () => {
     writeFileSync(db, JSON.stringify({ memories: 'oops', audit: [] }), 'utf8');
     expect(() => new FileStorage(db)).toThrowError(StorageCorruptError);
     expect(existsSync(`${db}.corrupt`)).toBe(true);
+  });
+
+  it('只读实例遇到损坏主库：明确报错但不 rename、不写损坏通知或任何修复文件', () => {
+    writeFileSync(db, '{broken-readonly', 'utf8');
+    const beforeNames = readdirSync(dir).sort();
+    let caught: unknown;
+    try {
+      new FileStorage(db, { readonly: true });
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(StorageCorruptError);
+    expect((caught as StorageCorruptError).backupPath).toBeNull();
+    expect(readFileSync(db, 'utf8')).toBe('{broken-readonly');
+    expect(existsSync(`${db}.corrupt`)).toBe(false);
+    expect(existsSync(`${db}.corrupt-notice.json`)).toBe(false);
+    expect(readdirSync(dir).sort()).toEqual(beforeNames);
+  });
+
+  it('只读实例读取损坏通知时不删除 sidecar，可重复读取且不毁他方证据', () => {
+    const notice = {
+      db_path: db, backup_path: `${db}.corrupt`, error: 'broken', ts: new Date().toISOString(),
+    };
+    writeFileSync(`${db}.corrupt-notice.json`, JSON.stringify(notice), 'utf8');
+    const ro = new FileStorage(db, { readonly: true });
+    expect(ro.takeCorruptionNotice()).toMatchObject({ db_path: db });
+    expect(existsSync(`${db}.corrupt-notice.json`)).toBe(true);
+    expect(ro.takeCorruptionNotice()).toMatchObject({ db_path: db });
+    ro.close();
   });
 
   it('已存在 .corrupt 备份 → 加序号，不覆盖历史', () => {
@@ -268,13 +348,62 @@ describe('FileStorage · 写盘失败不静默丢批（批次25 P0-6）', () => 
       .map((a) => a.request_id)).toEqual(['r1', 'r3']);
   });
 
-  it('deleteMemory 写盘失败 → 撤销删除（不静默丢记忆）', async () => {
-    const s = new FileStorage(db);
-    await s.putMemory(mem('m1'));
+  it('deleteMemory 写盘失败 → 撤销删除，且绝不先删 L0 唯一原文', async () => {
+    const l0 = new InMemoryL0BlobStore();
+    const s = new FileStorage(db, { l0 });
+    await s.putMemory(mem('m1', { content_l0_enc: ENV_FOR_STORAGE_TEST }));
+    const before = await l0.get('m1');
+    expect(before).not.toBeNull();
     block();
     await expect(s.deleteMemory('m1')).rejects.toThrow(/EISDIR/);
     expect(await s.getMemory('m1')).not.toBeNull();
     expect(s.size).toBe(1);
+    expect(await l0.get('m1')).not.toBeNull();
+    unblock();
+  });
+
+  it('账本删除已提交而 L0 删除失败：显式报错+审计，幂等重试可清理孤儿', async () => {
+    class FlakyL0 extends InMemoryL0BlobStore {
+      fail = false;
+      deletes = 0;
+      override async delete(id: string): Promise<void> {
+        this.deletes += 1;
+        if (this.fail) throw new Error('l0 disk full');
+        await super.delete(id);
+      }
+    }
+    const l0 = new FlakyL0();
+    const s = new FileStorage(db, { l0, auditPath: auditFile() });
+    await s.putMemory(mem('m1', { content_l0_enc: ENV_FOR_STORAGE_TEST }));
+    l0.fail = true;
+    await expect(s.deleteMemory('m1')).rejects.toThrow(/账本已提交.*l0 disk full/);
+    expect(await s.getMemory('m1')).toBeNull();
+    expect(await l0.get('m1')).not.toBeNull();
+    const warnings = (await s.queryAudit({})).filter((a) => a.detail?.op === 'l0_orphan_warning');
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.detail).toMatchObject({ mem_id: 'm1', code: 'E_L0_DELETE_AFTER_LEDGER' });
+
+    l0.fail = false;
+    await s.deleteMemory('m1'); // 行已不存在也必须重试上次孤儿清理
+    expect(await l0.get('m1')).toBeNull();
+    expect(l0.deletes).toBe(2);
+  });
+
+  it('批量清除旧 L0：账本提交失败保留密文，成功后才删除', async () => {
+    const l0 = new InMemoryL0BlobStore();
+    await l0.put('m1', { envelope: ENV_FOR_STORAGE_TEST, sealed_at: 1 });
+    writeFileSync(db, JSON.stringify({ memories: { m1: mem('m1') }, projects: {}, audit: [] }), 'utf8');
+    const s = new FileStorage(db, { l0 });
+    s.beginBatch();
+    await s.putMemory(mem('m1', { content: 'ledger-cleared' }));
+    expect(await l0.get('m1')).not.toBeNull(); // commit 前不删
+    block();
+    expect(() => s.commitBatch()).toThrow(/EISDIR/);
+    expect(await l0.get('m1')).not.toBeNull(); // 账本失败仍是断链可恢复依据
+    unblock();
+    s.commitBatch();
+    expect(await l0.get('m1')).toBeNull();
+    expect((await s.getMemory('m1'))?.content).toBe('ledger-cleared');
   });
 
   it('commitBatch 写盘失败 → 批次保留：障碍解除后再次提交/close 才真正落盘', async () => {

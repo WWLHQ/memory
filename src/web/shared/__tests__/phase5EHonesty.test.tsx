@@ -164,8 +164,9 @@ describe('5-E / B11 wired=false 诚实边界（C 类诚实重标注）', () => {
     const branch = s.slice(s.indexOf('const syncText'), s.indexOf('const syncText') + 400);
     expect(branch).toMatch(/sync\?\.wired === true/);
     expect(branch).toMatch(/formatAgo\(sync\.lastReconcileAt\)/);
-    expect(branch).toMatch(/同步未实现（本版本不提供云端同步）/);
-    expect(s).toMatch(/wired=false 时即使 lastReconcileAt 非零也不渲染 formatAgo/);
+    expect(branch).toMatch(/云端同步未确认/);
+    expect(branch).toMatch(/本机同步中枢/);
+    expect(s).toMatch(/即使存在本机\/历史同步审计，也不把它渲染成「云端已同步」/);
   });
 
   it('账本有 sync_up 审计 → lastReconcileAt 非零，但 wired 仍为 false', async () => {

@@ -103,7 +103,7 @@ export function answerOverviewQuestion(question: string, s: OverviewSnapshot): O
     return {
       question: q,
       lead: s.pendingSync > 0 ? `${s.pendingSync} 条待回传。` : '没有待回传记录。',
-      body: '同步引擎尚未接入内核（sync.wired=false）：本版本不提供云端同步，记录只在本机账本。',
+      body: '目前没有云端对账证据（sync.wired=false），不能显示“已同步”。本机同步中枢已在“同步”页提供 push/pull/reconcile；其队列、审计与云端复制不是同一状态。',
       state: base,
     };
   }

@@ -7,7 +7,7 @@ import net from 'node:net';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { FileStorage } from '../core/memagent/fileStorage.ts';
+import type { StorageBackend } from '../core/memagent/types.ts';
 
 const PROBE_INTERVAL_MS = 60_000;
 const WINDOW_MS = 5 * 60_000;
@@ -33,7 +33,7 @@ export interface MonitorStats {
 }
 
 interface ProbeDeps {
-  storage: FileStorage;
+  storage: StorageBackend;
   ledgerDir: string;
   ports: number[];
 }
