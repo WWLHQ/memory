@@ -307,6 +307,64 @@ describe('PgSyncHub 与内存 SyncHub 语义一致', () => {
   });
 });
 
+describe('PgSyncHub P2 页面能力（节点信息 / 已处理 / 两边都留 / 重建镜像）', () => {
+  let hub: PgSyncHub;
+  beforeEach(async () => { hub = new PgSyncHub(); await hub.init(); });
+  afterEach(async () => { await hub.close(); });
+
+  it('info：真实后端、版本、延迟与连接数；审计尾读按最近 N 条返回', async () => {
+    await hub.push(mem({ mem_id: 'i1', content: 'info row 1' }), 'desktop');
+    await hub.push(mem({ mem_id: 'i2', content: 'info row 2' }), 'desktop');
+    const info = await hub.info();
+    expect(info.backend).toBe('pglite');
+    expect(info.endpoint).toMatch(/^pglite:\/\//);
+    expect(info.version).toMatch(/PostgreSQL/i);
+    expect(info.latency_ms).not.toBeNull();
+    const tail = await hub.auditsTail(1, 't1');
+    expect(tail).toHaveLength(1);
+    expect(tail[0].action).toBe('sync_up');
+  }, 15_000);
+
+  it('两边都留：原子生成两个新 id、原记录转墓碑；listResolved 带 winner/by/时间', async () => {
+    await hub.push(mem({ mem_id: 'bf1', content: 'desk side', vclock: { desktop: 1 }, version: 1 }), 'desktop');
+    await hub.push(mem({ mem_id: 'bf1', content: 'web side', vclock: { web: 1 }, version: 2 }), 'web');
+    const [c] = await hub.listConflicts('t1');
+    expect(c).toBeTruthy();
+    const r = await hub.resolve(c.conflict_id, 'both', 'admin');
+    expect(r).toMatchObject({ status: 'resolved', winner: 'both' });
+    expect(r.mem_ids).toHaveLength(2);
+    expect(new Set(r.mem_ids).size).toBe(2);
+    const mirror = await hub.reconcile({ team_id: 't1' });
+    expect(mirror.items.find((m) => m.mem_id === 'bf1')?.deleted).toBe(true);
+    const a = mirror.items.find((m) => m.mem_id === r.mem_ids[0]);
+    const b = mirror.items.find((m) => m.mem_id === r.mem_ids[1]);
+    expect(a?.tags).toContain('sync-src:local');
+    expect(b?.tags).toContain('sync-src:remote');
+    const history = await hub.listResolved('t1', 10);
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({ conflict_id: c.conflict_id, status: 'resolved', resolved_by: 'admin' });
+    expect(history[0].resolution?.winner).toBe('both');
+    // 再裁决必须明确 already_resolved，不静默成功
+    expect((await hub.resolve(c.conflict_id, 'local', 'admin')).status).toBe('already_resolved');
+  }, 15_000);
+
+  it('rebuildMirror：清空本团队镜像/败者/冲突/幂等账本并落 rebuild 审计，其他团队不受影响', async () => {
+    await hub.push(mem({ mem_id: 'rb1', team_id: 't1', content: 'team one' }), 'desktop');
+    await hub.push(mem({ mem_id: 'rb2', team_id: 't2', content: 'team two' }), 'desktop');
+    await hub.push(mem({ mem_id: 'rb-cf', team_id: 't1', content: 'base', vclock: { desktop: 1 }, version: 1 }), 'desktop');
+    await hub.push(mem({ mem_id: 'rb-cf', team_id: 't1', content: 'parallel', vclock: { web: 1 }, version: 2 }), 'web');
+    const deleted = await hub.rebuildMirror('t1', 'admin');
+    expect(deleted.memories).toBeGreaterThanOrEqual(2);
+    expect(deleted.conflicts).toBe(1);
+    expect((await hub.reconcile({ team_id: 't1' })).items).toHaveLength(0);
+    expect(await hub.listConflicts('t1')).toHaveLength(0);
+    expect(await hub.listResolved('t1')).toHaveLength(0);
+    expect((await hub.reconcile({ team_id: 't2' })).items.map((m) => m.mem_id)).toContain('rb2');
+    const audits = await hub.auditsTail(5, 't1');
+    expect(audits.some((a) => a.detail?.rebuild === true)).toBe(true);
+  }, 15_000);
+});
+
 describe('PgSyncHub 落盘持久化（dataDir）', () => {
   let dataDir: string;
 

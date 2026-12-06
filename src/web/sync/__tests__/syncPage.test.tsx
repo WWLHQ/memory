@@ -1,9 +1,11 @@
-// 批次42-C：同步与裁决页验收 —— runSync 真实报告汇总 / §9.7 裁决队列 / resolve 转发 /
-// 中枢对账视图 / 失败如实展示（组件层 mock coreSyncPage，逻辑层 mock agent/hub）。
+// 批次42-C / 批次64：同步页验收 —— runSync 真实报告、P0 诚实性、三页签版式、裁决三选一、
+// 对账活行/墓碑拆分、通道状态与「平局入队」语义。组件层 mock coreSyncPage，逻辑层走真内核引擎。
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { SyncHub, sha256hex, stampForSync } from '../../../core/memagent/sync.ts';
-import { runSync, listSyncConflicts, resolveConflict, hubOverview, syncChannels } from '../coreSyncPage.ts';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { SyncHub, sha256hex, stampForSync, syncUp } from '../../../core/memagent/sync.ts';
+import {
+  hubOverview, listResolvedConflicts, listSyncConflicts, resolveConflict, runSync, syncChannels,
+} from '../coreSyncPage.ts';
 import type { Memory, SyncReport } from '../../../core/memagent/types.ts';
 import type { SyncConflict } from '../../../core/memagent/sync.ts';
 
@@ -34,7 +36,7 @@ describe('coreSyncPage（逻辑层）', () => {
     expect(r).toMatchObject({ ok: true, pushed: 2, pulled: 5, conflicts: 1, dedup: 1, behind: 1, lww: 1, l0_skipped: 3, cursor: 42, team_id: 't1' });
   });
 
-  it('runSync：agent 抛错 → ok:false + 真实错误码与阶段（权限失败如实展示，不静默）', async () => {
+  it('runSync：上行未返回 → pushed/pulled 必须是 null（不能用 0 冒充），并带真实错误码与阶段', async () => {
     const agent = {
       async sync(): Promise<SyncReport> {
         throw Object.assign(new Error('同步中枢未就绪'), { code: 'E_NOT_IMPLEMENTED' });
@@ -44,29 +46,61 @@ describe('coreSyncPage（逻辑层）', () => {
     expect(r.ok).toBe(false);
     expect(r.code).toBe('E_NOT_IMPLEMENTED');
     expect(r.phase).toBe('push');
-    expect(r.pushed).toBe(0);
+    expect(r.pushed).toBeNull();
+    expect(r.pulled).toBeNull();
     expect(r.error).toContain('同步中枢未就绪');
   });
 
-  it('syncChannels：直读真实中枢游标/审计，上行下行状态来自真实 sync_up/sync_down 审计', async () => {
+  it('runSync：上行成功、下行失败 → pushed 保留真实值，pulled 为 null', async () => {
+    let n = 0;
+    const agent = {
+      async sync(): Promise<SyncReport> {
+        n += 1;
+        if (n === 1) return { pushed: 4, pulled: 0, conflicts: 0, request_id: 'r1', audit: { request_id: 'r1', action: 'sync' } };
+        throw Object.assign(new Error('下行失败'), { code: 'E_SYNC_FAILED' });
+      },
+    };
+    const r = await runSync({ agent, team_id: 't1' });
+    expect(r).toMatchObject({ ok: false, pushed: 4, pulled: null, phase: 'pull', code: 'E_SYNC_FAILED' });
+  });
+
+  it('syncChannels：直读真实中枢游标/审计；三条真实通道；不再伪造 L0 通道行', async () => {
     const hub = new SyncHub();
     const local = { async listMemories() { return [mem({ mem_id: 'm_ch', content: 'channel row' })]; }, async putMemory() { /* noop */ } };
-    await (await import('../../../core/memagent/sync.ts')).syncUp(local, hub, 'desktop');
+    await syncUp(local, hub, 'desktop');
     const v = await syncChannels({ hub, team_id: 't1' });
     expect(v.ok).toBe(true);
     expect(v.node.status).toBe('ok');
     expect(v.audit_count).toBe(hub.auditCount());
-    expect(v.channels.find((c) => c.direction === '上行')?.status).toBe('ok');
-    expect(v.channels.some((c) => c.channel.includes('L0'))).toBe(true);
+    expect(v.last_up_count).toBe(1);
+    expect(v.channels.map((c) => c.channel)).toEqual(['团队记忆', '同步审计', '冲突裁决']);
+    expect(v.channels.some((c) => c.channel.includes('L0'))).toBe(false);
+    expect(v.recent.some((r) => r.action === 'sync_up')).toBe(true);
     // 绝不出现演示节点 node-1/node-2
     expect(JSON.stringify(v)).not.toMatch(/node-[12]/);
+  });
+
+  it('syncChannels：sync_fail 只表示平局入队，不得渲染成「上行失败」', async () => {
+    const hub = new SyncHub();
+    const web = { async listMemories() { return [mem({ mem_id: 'm_cf', content: 'web value', vclock: { web: 1 } })]; }, async putMemory() { /* noop */ } };
+    await syncUp(web, hub, 'web');
+    const desk = { async listMemories() { return [mem({ mem_id: 'm_cf', content: 'desk value', vclock: { desktop: 1 } })]; }, async putMemory() { /* noop */ } };
+    await syncUp(desk, hub, 'desktop');
+    const v = await syncChannels({ hub, team_id: 't1' });
+    expect(v.ok).toBe(true);
+    expect(v.pending_conflicts).toBe(1);
+    expect(JSON.stringify(v.channels)).not.toContain('上行失败');
+    const queue = v.channels.find((c) => c.channel === '冲突裁决');
+    expect(queue?.last_action).toBe('平局入队');
+    expect(queue?.status).toBe('warn');
+    expect(queue?.detail).toContain('1 条待裁决');
   });
 
   it('syncChannels：中枢不可达 → ok:false + 错误码（浏览器降级如实）', async () => {
     const v = await syncChannels({
       hub: {
         listConflicts: async () => [],
-        resolve: async () => { /* noop */ },
+        resolve: async () => ({ conflict_id: 'x', winner: 'local', status: 'not_found', mem_ids: [] }),
         reconcile: async () => ({ items: [], losers: [], missing_local: [] }),
         getCursor: async () => { throw Object.assign(new Error('宿主桥未就绪'), { code: 'E_NOT_IMPLEMENTED' }); },
       },
@@ -75,39 +109,86 @@ describe('coreSyncPage（逻辑层）', () => {
     expect(v.ok).toBe(false);
     expect(v.code).toBe('E_NOT_IMPLEMENTED');
     expect(v.node.status).toBe('fail');
-    expect(v.channels.every((c) => c.direction === '未接线' || c.status === 'fail')).toBe(true);
+    expect(v.channels.every((c) => c.status === 'fail')).toBe(true);
+    expect(v.last_up_count).toBeNull();
+    expect(v.recent).toEqual([]);
   });
 
-  it('裁决链路：内存中枢构造真冲突 → listSyncConflicts 列 pending → resolve 后队列清空', async () => {
+  it('裁决链路：真冲突 → list → resolve local → 队列清空 + 已处理历史可查', async () => {
     const hub = new SyncHub();
-    // 远端先上行（web 端）
     const other = { async listMemories() { return [mem({ mem_id: 'm1', content: 'web version', vclock: { web: 1 } })]; }, async putMemory() { /* noop */ } };
-    await (await import('../../../core/memagent/sync.ts')).syncUp(other, hub, 'web');
-    // 本端同 updated_at 全晚 → §9.7 队列
+    await syncUp(other, hub, 'web');
     const desk = { async listMemories() { return [mem({ content: 'desktop version', vclock: { desktop: 1 } })]; }, async putMemory() { /* noop */ } };
-    await (await import('../../../core/memagent/sync.ts')).syncUp(desk, hub, 'desktop');
+    await syncUp(desk, hub, 'desktop');
     const ctx = { hub, team_id: 't1' };
     const pending: SyncConflict[] = await listSyncConflicts(ctx);
     expect(pending).toHaveLength(1);
     expect(pending[0].local?.content).toBe('desktop version');
     expect(pending[0].remote?.content).toBe('web version');
-    await resolveConflict(pending[0].conflict_id, 'local', ctx);
+    const r = await resolveConflict(pending[0].conflict_id, 'local', ctx);
+    expect(r).toMatchObject({ status: 'resolved', winner: 'local', mem_ids: ['m1'] });
     expect(await listSyncConflicts(ctx)).toHaveLength(0);
-    // 裁决落中枢审计（conflict_resolve）
     expect(hub.audits.some((a) => a.action === 'conflict_resolve')).toBe(true);
+    const history = await listResolvedConflicts(ctx);
+    expect(history.ok).toBe(true);
+    expect(history.items[0]).toMatchObject({ conflict_id: pending[0].conflict_id, winner: 'local' });
   });
 
-  it('hubOverview：镜像行数 / 败者留档 / 指纹异常如实返回', async () => {
+  it('resolve 已处理冲突 → 明确报错，不再静默返回成功', async () => {
+    const hub = new SyncHub();
+    const other = { async listMemories() { return [mem({ mem_id: 'm1', content: 'web version', vclock: { web: 1 } })]; }, async putMemory() { /* noop */ } };
+    await syncUp(other, hub, 'web');
+    const desk = { async listMemories() { return [mem({ content: 'desktop version', vclock: { desktop: 1 } })]; }, async putMemory() { /* noop */ } };
+    await syncUp(desk, hub, 'desktop');
+    const ctx = { hub, team_id: 't1' };
+    const [c] = await listSyncConflicts(ctx);
+    await resolveConflict(c.conflict_id, 'remote', ctx);
+    await expect(resolveConflict(c.conflict_id, 'remote', ctx)).rejects.toMatchObject({ code: 'E_SYNC_STATE' });
+  });
+
+  it('两边都留：生成两个新 mem_id 并带来源标签，原记录转墓碑', async () => {
+    const hub = new SyncHub();
+    const other = { async listMemories() { return [mem({ mem_id: 'm1', content: 'web version', vclock: { web: 1 } })]; }, async putMemory() { /* noop */ } };
+    await syncUp(other, hub, 'web');
+    const desk = { async listMemories() { return [mem({ content: 'desktop version', vclock: { desktop: 1 } })]; }, async putMemory() { /* noop */ } };
+    await syncUp(desk, hub, 'desktop');
+    const [c] = await listSyncConflicts({ hub, team_id: 't1' });
+    const r = await resolveConflict(c.conflict_id, 'both', { hub, team_id: 't1' });
+    expect(r.status).toBe('resolved');
+    expect(r.mem_ids).toHaveLength(2);
+    expect(new Set(r.mem_ids).size).toBe(2);
+    const all = hub.reconcile({ team_id: 't1' }).items;
+    expect(all.find((m) => m.mem_id === 'm1')?.deleted).toBe(true);
+    const a = all.find((m) => m.mem_id === r.mem_ids[0]);
+    const b = all.find((m) => m.mem_id === r.mem_ids[1]);
+    expect(a?.tags).toContain('sync-src:local');
+    expect(b?.tags).toContain('sync-src:remote');
+    expect([a?.content, b?.content].sort()).toEqual(['desktop version', 'web version']);
+  });
+
+  it('hubOverview：活行/墓碑拆开计数；镜像失败时全部 null，绝不写 0', async () => {
     const hub = new SyncHub();
     const local = { async listMemories() { return [mem({ mem_id: 'm_ok', content: 'fine row' })]; }, async putMemory() { /* noop */ } };
-    await (await import('../../../core/memagent/sync.ts')).syncUp(local, hub, 'desktop');
-    // 中枢内篡改一行制造指纹异常（模拟远端脏数据）
-    const image = hub.reconcile({ team_id: 't1' });
-    expect(image.items).toHaveLength(1);
+    await syncUp(local, hub, 'desktop');
     const r = await hubOverview({ hub, team_id: 't1' });
-    expect(r).toMatchObject({ ok: true, mirror_rows: 1, losers: 0, integrity_issues: [], team_id: 't1' });
-    // sha256 红线工具本身可用（引用自引擎，防误删导出）
+    expect(r).toMatchObject({ ok: true, mirror_rows: 1, mirror_live: 1, mirror_tombstones: 0, losers: 0, integrity_issues: [], team_id: 't1' });
     expect(sha256hex('abc')).toBe(sha256hex(stampForSync(mem(), 'desktop') && 'abc'));
+
+    const failed = await hubOverview({
+      hub: {
+        listConflicts: async () => [],
+        resolve: async () => ({ conflict_id: 'x', winner: 'local', status: 'not_found', mem_ids: [] }),
+        reconcile: async () => { throw Object.assign(new Error('中枢离线'), { code: 'E_SYNC_HUB_UNREACHABLE' }); },
+      },
+      team_id: 't1',
+    });
+    expect(failed.ok).toBe(false);
+    expect(failed.mirror_rows).toBeNull();
+    expect(failed.mirror_live).toBeNull();
+    expect(failed.mirror_tombstones).toBeNull();
+    expect(failed.losers).toBeNull();
+    expect(failed.integrity_issues).toBeNull();
+    expect(failed.code).toBe('E_SYNC_HUB_UNREACHABLE');
   });
 });
 
@@ -116,22 +197,51 @@ describe('SyncPage（组件层）', () => {
     vi.resetModules();
   });
 
+  function channelsDefault() {
+    return {
+      ok: true,
+      node: {
+        name: '本机同步中枢（PgSyncHub）', status: 'ok' as const, detail: '进程内 pglite',
+        info: {
+          backend: 'pglite' as const, endpoint: 'pglite://sync-hub', version: 'PostgreSQL 17.0',
+          database: 'postgres', latency_ms: 2.1, connections: { active: 1, max: 100 },
+          checked_at: NOW, multi_tenant: false,
+        },
+      },
+      cursor: 0, audit_count: 0, pending_conflicts: 0,
+      last_sync_at: null, last_success_at: null, last_success_duration_ms: null,
+      last_up_count: null, last_down_count: null, recent: [],
+      channels: [
+        { channel: '团队记忆', direction: '双向' as const, cursor: 0, lag: null, last_at: null, last_action: null, status: 'idle' as const, detail: '待回传 0 · 下行落后 0' },
+        { channel: '同步审计', direction: '上行' as const, cursor: 0, lag: 0, last_at: null, last_action: null, status: 'ok' as const, detail: '随同步事务写入' },
+        { channel: '冲突裁决', direction: '人工' as const, cursor: 0, lag: 0, last_at: null, last_action: null, status: 'ok' as const, detail: '无待裁决' },
+      ],
+    };
+  }
+
   function mockCore(impl: {
     runSync?: typeof runSync;
+    runReconcile?: typeof import('../coreSyncPage.ts').runReconcile;
     listSyncConflicts?: typeof listSyncConflicts;
+    listResolvedConflicts?: typeof listResolvedConflicts;
     resolveConflict?: typeof resolveConflict;
     hubOverview?: typeof hubOverview;
     syncChannels?: typeof syncChannels;
+    rebuildMirror?: typeof import('../coreSyncPage.ts').rebuildMirror;
   }): void {
     vi.doMock('../coreSyncPage.ts', () => ({
       runSync: impl.runSync ?? vi.fn(),
+      runReconcile: impl.runReconcile ?? vi.fn(async () => ({ ok: true, backfilled: 0, integrity_issues: [], duration_ms: 12 })),
       listSyncConflicts: impl.listSyncConflicts ?? vi.fn(async () => []),
+      listResolvedConflicts: impl.listResolvedConflicts ?? vi.fn(async () => ({ ok: true, items: [] })),
       resolveConflict: impl.resolveConflict ?? vi.fn(),
-      hubOverview: impl.hubOverview ?? vi.fn(async () => ({ ok: true, mirror_rows: 0, losers: 0, integrity_issues: [], team_id: 't1' })),
-      syncChannels: impl.syncChannels ?? vi.fn(async () => ({
-        ok: true, node: { name: '本机同步中枢（PgSyncHub）', status: 'ok', detail: 'cursor=0' },
-        cursor: 0, audit_count: 0, channels: [],
+      rebuildMirror: impl.rebuildMirror ?? vi.fn(async () => ({ ok: true, deleted: { memories: 0, losers: 0, conflicts: 0, seen: 0 } })),
+      hubOverview: impl.hubOverview ?? vi.fn(async () => ({
+        ok: true, mirror_rows: 0, mirror_live: 0, mirror_tombstones: 0, losers: 0,
+        integrity_issues: [], local_memories: 0, local_tombstones: 0, local_pending: 0,
+        local_audits: 0, team_id: 't1',
       })),
+      syncChannels: impl.syncChannels ?? vi.fn(async () => channelsDefault()),
     }));
   }
 
@@ -140,71 +250,132 @@ describe('SyncPage（组件层）', () => {
     return render(<SyncPage />);
   }
 
-  it('立即同步：真报告渲染 pushed/pulled/conflicts/l0_skipped；同步失败如实展示错误', async () => {
+  it('立即同步失败：pushed/pulled 显示「未取数」，toast 带错误码，不显示 0 冒充', async () => {
     mockCore({
-      runSync: vi.fn(async () => ({ ok: false, pushed: 0, pulled: 0, conflicts: 0, team_id: 't1', error: '[E_NOT_IMPLEMENTED] 中枢未就绪' })),
+      runSync: vi.fn(async () => ({
+        ok: false, pushed: null, pulled: null, conflicts: null, team_id: 't1',
+        phase: 'push' as const, code: 'E_NOT_IMPLEMENTED', error: '中枢未就绪',
+      })),
     });
     const { unmount } = await mountPage();
     fireEvent.click(screen.getByTestId('btnSyncNow'));
     await waitFor(() => expect(screen.getByTestId('syncToast')).toHaveTextContent('同步失败'));
     expect(screen.getByTestId('syncToast')).toHaveTextContent('E_NOT_IMPLEMENTED');
-    unmount();
-  });
-
-  it('批次54：去页签堆叠分区——sync-tabs 不存在，同步/对账/L0 各分区同屏渲染', async () => {
-    mockCore({});
-    const { unmount } = await mountPage();
-    expect(screen.queryByTestId('sync-tabs')).toBeNull();
-    // 「立即同步」同时出现：面板标题 + 按钮（同屏堆叠的证据）
-    expect(screen.getAllByText('立即同步').length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText('L0 排除')).toBeInTheDocument();
-    expect(screen.getByTestId('btnSyncNow')).toBeInTheDocument();
-    unmount();
-  });
-
-  it('对齐设计稿：去冲突裁决链接指向 ../dispute.html；三页签骨架；未取数 stat 卡诚实显示 —', async () => {
-    mockCore({});
-    const { unmount } = await mountPage();
-    const link = screen.getByTestId('goto-dispute');
-    expect(link).toHaveAttribute('href', '../dispute.html');
-    expect(link).toHaveTextContent('去冲突裁决');
-    expect(screen.getByTestId('sync-tab-0')).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByTestId('sync-tab-1')).toHaveAttribute('aria-selected', 'false');
-    // run 未取数：stat 卡显示「未取数」并写原因，不伪造 0
     expect(screen.getByTestId('pushed')).toHaveTextContent('未取数');
     expect(screen.getByTestId('pulled')).toHaveTextContent('未取数');
-    // 设计稿「形态」说明条存在
-    expect(screen.getByText(/衍生可重建数据 · 真源在各端本地账本/)).toBeInTheDocument();
+    expect(screen.getByTestId('sync-error')).toBeInTheDocument();
     unmount();
   });
 
-  it('裁决队列：列出冲突 + 保留本端按钮触发 resolve + 成功 toast；空队列诚实空态', async () => {
+  it('下行失败：上行真实统计与 L0 排除保留，不把整轮写成「上行未完成」', async () => {
+    mockCore({
+      runSync: vi.fn(async () => ({
+        ok: false, pushed: 4, pulled: null, conflicts: 1, dedup: 2, behind: 1, lww: 3, l0_skipped: 2,
+        team_id: 't1', phase: 'pull' as const, code: 'E_SYNC_FAILED', error: '下行失败',
+      })),
+    });
+    const { unmount } = await mountPage();
+    fireEvent.click(screen.getByTestId('btnSyncNow'));
+    const report = () => screen.getByTestId('sync-report');
+    await waitFor(() => expect(report()).toHaveTextContent('上行 4 条'));
+    expect(screen.getByTestId('pushed')).toHaveTextContent('4');
+    expect(screen.getByTestId('pulled')).toHaveTextContent('未取数');
+    expect(screen.getByTestId('l0skipped')).toHaveTextContent('2');
+    expect(report()).toHaveTextContent('LWW 胜 3');
+    expect(report()).not.toHaveTextContent('上行未完成');
+    unmount();
+  });
+
+  it('对账读取失败：指纹异常写「未取数」，不得用「无」冒充已检查', async () => {
+    mockCore({
+      hubOverview: vi.fn(async () => ({ ok: false, error: '中枢未就绪', team_id: 't1', mirror_rows: null, mirror_live: null, mirror_tombstones: null, losers: null, integrity_issues: null, local_memories: 0, local_tombstones: 0, local_pending: 0, local_audits: 0 })),
+    });
+    const { unmount } = await mountPage();
+    await waitFor(() => expect(screen.getByTestId('overview-error')).toHaveTextContent('中枢不可用'));
+    const row = screen.getByText('指纹异常').closest('tr');
+    expect(row).not.toBeNull();
+    expect(within(row as HTMLElement).getAllByText('未取数')).toHaveLength(2);
+    expect(within(row as HTMLElement).queryByText('无')).toBeNull();
+    expect(screen.getByTestId('losers')).toHaveTextContent('未取数');
+    unmount();
+  });
+
+  it('版式：三页签 + sync-grid 双栏 + 同步/对账/待裁决/节点卡；底部「形态」说明条已删除', async () => {
+    mockCore({});
+    const { unmount } = await mountPage();
+    expect(screen.getByTestId('sync-tab-0')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('sync-tab-1')).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByTestId('sync-tab-2')).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByText('镜像对账')).toBeInTheDocument();
+    expect(screen.getByText('同步范围')).toBeInTheDocument();
+    expect(screen.getByText('最近同步')).toBeInTheDocument();
+    expect(screen.queryByText('形态')).toBeNull();
+    expect(screen.getByTestId('pushed')).toHaveTextContent('未取数');
+    expect(screen.getByTestId('pulled')).toHaveTextContent('未取数');
+    unmount();
+  });
+
+  it('「仅对账」走真实 runReconcile 并在 toast 报补缺条数', async () => {
+    const runReconcile = vi.fn(async () => ({ ok: true, backfilled: 3, integrity_issues: [], duration_ms: 30 }));
+    mockCore({ runReconcile });
+    const { unmount } = await mountPage();
+    fireEvent.click(screen.getByTestId('btnReconcile'));
+    await waitFor(() => expect(runReconcile).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByTestId('syncToast')).toHaveTextContent('补缺 3 行'));
+    unmount();
+  });
+
+  it('冲突卡：行内二次确认后调用 resolve；成功后队列清空并显示诚实空态', async () => {
     const conflict = {
       conflict_id: 'cf_x', mem_id: 'm1', team_id: 't1', project_id: 'P1',
       local: mem({ content: 'local text' }), remote: mem({ content: 'remote text' }),
       local_form: 'desktop' as const, remote_form: 'web' as const, status: 'pending' as const,
     };
     let pending: SyncConflict[] = [conflict];
-    // 裁决即从中枢队列移除（语义与真 PgSyncHub.resolve 一致）——组件 refresh 读到空队列
     const resolveConflictMock = vi.fn(async (id: string) => {
       pending = pending.filter((c) => c.conflict_id !== id);
+      return { conflict_id: id, winner: 'local' as const, status: 'resolved' as const, mem_ids: ['m1'] };
     });
     mockCore({
       listSyncConflicts: vi.fn(async () => pending),
       resolveConflict: resolveConflictMock,
     });
     const { unmount } = await mountPage();
-    await waitFor(() => expect(screen.getByTestId(`conflict-cf_x`)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('conflict-cf_x')).toBeInTheDocument());
     expect(screen.getByText('local text')).toBeInTheDocument();
     expect(screen.getByText('remote text')).toBeInTheDocument();
     fireEvent.click(screen.getByText('保留本端'));
+    expect(screen.getByText(/确认保留本端/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText('确认'));
     await waitFor(() => expect(resolveConflictMock).toHaveBeenCalledWith('cf_x', 'local'));
-    // resolve 后页面刷新 → 队列空 → 诚实空态
     await waitFor(() => expect(screen.getByTestId('noConflicts')).toBeInTheDocument());
     unmount();
   });
 
-  it('裁决失败（如权限 401/403）：错误如实展示，不假装成功', async () => {
+  it('两边都留：确认文案与成功 toast 明确两条新记忆', async () => {
+    const conflict = {
+      conflict_id: 'cf_b', mem_id: 'm2', team_id: 't1', project_id: 'P1',
+      local: mem({ mem_id: 'm2', content: 'a' }), remote: mem({ mem_id: 'm2', content: 'b' }),
+      local_form: 'desktop' as const, remote_form: 'web' as const, status: 'pending' as const,
+    };
+    const resolveConflictMock = vi.fn(async (id: string) => ({
+      conflict_id: id, winner: 'both' as const, status: 'resolved' as const, mem_ids: ['n1', 'n2'],
+    }));
+    mockCore({
+      listSyncConflicts: vi.fn(async () => [conflict]),
+      resolveConflict: resolveConflictMock,
+    });
+    const { unmount } = await mountPage();
+    await waitFor(() => expect(screen.getByTestId('conflict-cf_b')).toBeInTheDocument());
+    fireEvent.click(within(screen.getByTestId('conflict-cf_b')).getByText('两边都留'));
+    expect(screen.getByText(/生成两条带来源的新记忆/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText('确认'));
+    await waitFor(() => expect(resolveConflictMock).toHaveBeenCalledWith('cf_b', 'both'));
+    await waitFor(() => expect(screen.getByTestId('syncToast')).toHaveTextContent('生成 2 条新记忆'));
+    unmount();
+  });
+
+  it('裁决失败（如权限 403）：错误如实展示，不假装成功', async () => {
     mockCore({
       listSyncConflicts: vi.fn(async () => [{
         conflict_id: 'cf_y', mem_id: 'm1', team_id: 't1', project_id: 'P1',
@@ -215,13 +386,27 @@ describe('SyncPage（组件层）', () => {
     const { unmount } = await mountPage();
     await waitFor(() => expect(screen.getByTestId('conflict-cf_y')).toBeInTheDocument());
     fireEvent.click(screen.getByText('保留镜像'));
+    fireEvent.click(screen.getByText('确认'));
     await waitFor(() => expect(screen.getByTestId('syncToast')).toHaveTextContent('裁决失败'));
     expect(screen.getByTestId('syncToast')).toHaveTextContent('403');
     unmount();
   });
 
+  it('通道页：三条真实通道按设计表头渲染；节点/重建卡可见', async () => {
+    mockCore({});
+    const { unmount } = await mountPage();
+    fireEvent.click(screen.getByTestId('sync-tab-2'));
+    await waitFor(() => expect(screen.getByTestId('channel-table')).toBeInTheDocument());
+    expect(screen.getByText('团队记忆')).toBeInTheDocument();
+    expect(screen.getByText('同步审计')).toBeInTheDocument();
+    expect(screen.getByText('冲突裁决')).toBeInTheDocument();
+    expect(screen.getByText('滞后')).toBeInTheDocument();
+    expect(screen.getAllByText('重建镜像').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByTestId('rebuild-open')).toBeInTheDocument();
+    unmount();
+  });
+
   it('跟随壳层深色主题：挂载即设置 html[data-theme="dark"]', async () => {
-    // 批次55：深色主题适配正向断言
     localStorage.setItem('memdesk.shell.theme.v1', 'dark');
     try {
       mockCore({});

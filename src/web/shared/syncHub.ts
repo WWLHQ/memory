@@ -2,7 +2,10 @@
 // 桌面壳内经 IPC；纯浏览器或宿主桥不可用 → kernel 不注入 hub，sync() 如实报 E_NOT_IMPLEMENTED。
 // 方法签名与 PgSyncHub 结构同构（引擎 syncUp/syncDown/reconcile 双兼容），IB 语义在中枢侧（§2）。
 import type { ErrorCode, Form, Memory } from '../../core/memagent/types.ts';
-import type { PushOutcome, SyncAudit, SyncConflict } from '../../core/memagent/sync.ts';
+import type {
+  PushOutcome, ResolveResult, ResolveWinner, SyncAudit, SyncConflict,
+} from '../../core/memagent/sync.ts';
+import type { SyncHubInfo } from '../../core/memagent/pgSyncHub.ts';
 import { MemAgentError } from '../../core/memagent/errors.ts';
 import { hostCall } from '../../desktop/hostBridge.ts';
 import { getStoredSessionId } from '../Home/crossTabAuth.ts';
@@ -52,9 +55,32 @@ export class HostSyncHub {
     return unwrap(res, 'E_NOT_IMPLEMENTED').conflicts;
   }
 
-  async resolve(conflict_id: string, winner: 'local' | 'remote'): Promise<void> {
-    const res = await hostCall<IpcResult<Record<string, never>>>('sync:resolve', [conflict_id, winner, sid()]);
-    unwrap(res, 'E_NOT_IMPLEMENTED');
+  async resolve(conflict_id: string, winner: ResolveWinner): Promise<ResolveResult> {
+    const res = await hostCall<IpcResult<{ result: ResolveResult }>>('sync:resolve', [conflict_id, winner, sid()]);
+    return unwrap(res, 'E_NOT_IMPLEMENTED').result;
+  }
+
+  /** 节点真实状态（后端/版本/延迟/连接数）；主进程直读 PgSyncHub */
+  async info(): Promise<SyncHubInfo> {
+    const res = await hostCall<IpcResult<{ info: SyncHubInfo }>>('sync:info', [sid()]);
+    return unwrap(res, 'E_NOT_IMPLEMENTED').info;
+  }
+
+  async auditsTail(limit = 100, team_id?: string): Promise<SyncAudit[]> {
+    const res = await hostCall<IpcResult<{ audits: SyncAudit[] }>>('sync:auditsTail', [limit, team_id, sid()]);
+    return unwrap(res, 'E_NOT_IMPLEMENTED').audits;
+  }
+
+  async listResolved(team_id?: string, limit = 20): Promise<SyncConflict[]> {
+    const res = await hostCall<IpcResult<{ conflicts: SyncConflict[] }>>('sync:resolved', [team_id, limit, sid()]);
+    return unwrap(res, 'E_NOT_IMPLEMENTED').conflicts;
+  }
+
+  async rebuildMirror(team_id: string): Promise<{ memories: number; losers: number; conflicts: number; seen: number }> {
+    const res = await hostCall<IpcResult<{ deleted: { memories: number; losers: number; conflicts: number; seen: number } }>>(
+      'sync:rebuild', [team_id, sid()],
+    );
+    return unwrap(res, 'E_NOT_IMPLEMENTED').deleted;
   }
 
   async getCursor(): Promise<number> {

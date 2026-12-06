@@ -5507,11 +5507,17 @@ async function bootstrap(): Promise<void> {
     if (!gate.ok) return { ok: false, code: gate.code ?? 'E_AUTH_SESSION', error: gate.error };
     if (!syncHubReady()) return { ok: false, code: 'E_NOT_IMPLEMENTED', error: '同步中枢未就绪（sync-hub 初始化失败，见 actions.log）' };
     if (typeof conflictId !== 'string' || !conflictId) return { ok: false, error: 'sync:resolve 需要 conflict_id' };
-    if (winner !== 'local' && winner !== 'remote') return { ok: false, error: "sync:resolve winner 只能是 'local' | 'remote'" };
+    if (winner !== 'local' && winner !== 'remote' && winner !== 'both') return { ok: false, error: "sync:resolve winner 只能是 'local' | 'remote' | 'both'" };
     try {
-      await syncHub!.resolve(conflictId, winner);
-      actionLog('kernel', 'sync:resolve', { conflict_id: conflictId, winner, by: gate.ctx.user_id });
-      return { ok: true };
+      const result = await syncHub!.resolve(conflictId, winner, gate.ctx.user_id);
+      if (result.status !== 'resolved') {
+        return {
+          ok: false, code: 'E_SYNC_STATE',
+          error: result.status === 'already_resolved' ? '该冲突已被处理，请刷新队列' : '冲突不存在或已失效，请刷新队列',
+        };
+      }
+      actionLog('kernel', 'sync:resolve', { conflict_id: conflictId, winner, mem_ids: result.mem_ids, by: gate.ctx.user_id });
+      return { ok: true, result };
     } catch (e) { return l0Fail(e); }
   });
   handleIpc(IPC.syncCursor, async (_e, sessionId?: string) => {
@@ -5533,6 +5539,47 @@ async function bootstrap(): Promise<void> {
     try {
       const audits = await syncHub!.auditsFrom(Number(start) || 0);
       return { ok: true, audits };
+    } catch (e) { return l0Fail(e); }
+  });
+  handleIpc(IPC.syncInfo, async (_e, sessionId?: string) => {
+    const gate = requireSession(sessionId, IPC.syncInfo);
+    if (!gate.ok) return { ok: false, code: gate.code ?? 'E_AUTH_SESSION', error: gate.error };
+    if (!syncHubReady()) return { ok: false, code: 'E_NOT_IMPLEMENTED', error: '同步中枢未就绪（sync-hub 初始化失败，见 actions.log）' };
+    try { return { ok: true, info: await syncHub!.info() }; } catch (e) { return l0Fail(e); }
+  });
+  handleIpc(IPC.syncAuditsTail, async (_e, limit?: unknown, teamId?: unknown, sessionId?: string) => {
+    const gate = requireSession(sessionId, IPC.syncAuditsTail);
+    if (!gate.ok) return { ok: false, code: gate.code ?? 'E_AUTH_SESSION', error: gate.error };
+    if (!syncHubReady()) return { ok: false, code: 'E_NOT_IMPLEMENTED', error: '同步中枢未就绪（sync-hub 初始化失败，见 actions.log）' };
+    try {
+      const audits = await syncHub!.auditsTail(
+        Number(limit) || 100,
+        typeof teamId === 'string' && teamId ? teamId : undefined,
+      );
+      return { ok: true, audits };
+    } catch (e) { return l0Fail(e); }
+  });
+  handleIpc(IPC.syncResolved, async (_e, teamId?: unknown, limit?: unknown, sessionId?: string) => {
+    const gate = requireSession(sessionId, IPC.syncResolved);
+    if (!gate.ok) return { ok: false, code: gate.code ?? 'E_AUTH_SESSION', error: gate.error };
+    if (!syncHubReady()) return { ok: false, code: 'E_NOT_IMPLEMENTED', error: '同步中枢未就绪（sync-hub 初始化失败，见 actions.log）' };
+    try {
+      const conflicts = await syncHub!.listResolved(
+        typeof teamId === 'string' && teamId ? teamId : undefined,
+        Number(limit) || 20,
+      );
+      return { ok: true, conflicts };
+    } catch (e) { return l0Fail(e); }
+  });
+  handleIpc(IPC.syncRebuild, async (_e, teamId?: unknown, sessionId?: string) => {
+    const gate = requireAdmin(sessionId, IPC.syncRebuild);
+    if (!gate.ok) return { ok: false, code: gate.code ?? 'E_AUTH_SESSION', error: gate.error };
+    if (!syncHubReady()) return { ok: false, code: 'E_NOT_IMPLEMENTED', error: '同步中枢未就绪（sync-hub 初始化失败，见 actions.log）' };
+    if (typeof teamId !== 'string' || !teamId) return { ok: false, error: 'sync:rebuild 需要 team_id' };
+    try {
+      const deleted = await syncHub!.rebuildMirror(teamId, gate.ctx.user_id);
+      actionLog('kernel', 'sync:rebuild', { team_id: teamId, by: gate.ctx.user_id, deleted }, { level: 'warn' });
+      return { ok: true, deleted };
     } catch (e) { return l0Fail(e); }
   });
 

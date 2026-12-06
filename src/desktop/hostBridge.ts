@@ -126,6 +126,7 @@ export type HostMethod =
   /** 批次42-B：云端同步中枢（主进程 PgSyncHub 代理） */
   | 'sync:push' | 'sync:pull' | 'sync:reconcile' | 'sync:conflicts' | 'sync:resolve'
   | 'sync:cursor' | 'sync:auditCount' | 'sync:auditsFrom'
+  | 'sync:info' | 'sync:auditsTail' | 'sync:resolved' | 'sync:rebuild'
   | 'llm:config' | 'llm:configSet' | 'llm:test' | 'llm:refine'
   /** Reflect 工作台：主进程受信编排、证据反馈与审计历史 */
   | 'reflect:run' | 'reflect:feedback' | 'reflect:history'
@@ -271,6 +272,10 @@ const CHANNEL_TO_NATIVE: Record<HostMethod, [string, string]> = {
   'sync:cursor': ['sync', 'cursor'],
   'sync:auditCount': ['sync', 'auditCount'],
   'sync:auditsFrom': ['sync', 'auditsFrom'],
+  'sync:info': ['sync', 'info'],
+  'sync:auditsTail': ['sync', 'auditsTail'],
+  'sync:resolved': ['sync', 'resolved'],
+  'sync:rebuild': ['sync', 'rebuild'],
   'llm:config': ['llm', 'config'],
   'llm:configSet': ['llm', 'setConfig'],
   'llm:test': ['llm', 'test'],

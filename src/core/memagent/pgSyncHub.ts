@@ -11,7 +11,10 @@
 import { PGlite } from '@electric-sql/pglite';
 import type { Pool } from 'pg';
 import { ulid } from './ulid.ts';
-import { sha256hex, type SyncAudit, type SyncConflict, vcCompare } from './sync.ts';
+import {
+  sha256hex, vcCompare, vcTick,
+  type ResolveResult, type ResolveWinner, type SyncAudit, type SyncConflict,
+} from './sync.ts';
 import type { Form, Memory } from './types.ts';
 
 type PushResult = 'applied' | 'dedup' | 'behind' | 'conflict' | 'lww';
@@ -114,6 +117,17 @@ export interface CanonicalTenant {
   user_id?: string;
 }
 
+/** 远端连接串脱敏：只保留协议/host:port/database，绝不把账号密码带进渲染层 */
+function sanitizePgEndpoint(raw: string): string {
+  try {
+    const u = new URL(raw);
+    const db = u.pathname && u.pathname !== '/' ? u.pathname : '';
+    return `${u.protocol}//${u.host}${db}`;
+  } catch {
+    return 'postgres://（连接串格式不可读）';
+  }
+}
+
 export interface PgSyncHubOptions {
   /** B4：远端 PG 连接串；设了且 pg 已安装 → 走远端后端 */
   pgUrl?: string;
@@ -121,6 +135,18 @@ export interface PgSyncHubOptions {
   canonicalTenant?: CanonicalTenant;
   /** B1：开启跨机团队硬过滤（默认关；单机 pglite 无意义） */
   multiTenant?: boolean;
+}
+
+/** 节点真实状态（页面「中枢连接」卡）：不含密码/连接串凭据 */
+export interface SyncHubInfo {
+  backend: 'pglite' | 'postgres';
+  endpoint: string;
+  version: string | null;
+  database: string | null;
+  latency_ms: number | null;
+  connections: { active: number; max: number } | null;
+  checked_at: number;
+  multi_tenant: boolean;
 }
 
 const SCHEMA = `
@@ -165,6 +191,8 @@ export class PgSyncHub {
   private readonly canonicalTenant?: CanonicalTenant;
   private readonly multiTenant: boolean;
   private readonly isRemote: boolean;
+  /** 脱敏后的节点地址（远端去掉账号密码；本机只报 pglite 数据目录名） */
+  private readonly endpointHint: string;
 
   /** 构造向后兼容：可只传 dataDir（现状）；B4 用 opts.pgUrl 接远端；B1 用 opts.canonicalTenant/multiTenant 开硬过滤 */
   constructor(dataDir?: string, opts?: PgSyncHubOptions) {
@@ -173,9 +201,12 @@ export class PgSyncHub {
     if (opts?.pgUrl) {
       this.isRemote = true;
       this.db = new PgRemoteBackend(opts.pgUrl);
+      this.endpointHint = sanitizePgEndpoint(opts.pgUrl);
     } else {
       this.isRemote = false;
       this.db = new PgliteBackend(dataDir);
+      const leaf = dataDir ? dataDir.split(/[\\/]/).filter(Boolean).pop() : '';
+      this.endpointHint = leaf ? `pglite://${leaf}` : 'pglite://memory';
     }
   }
 
@@ -336,7 +367,7 @@ export class PgSyncHub {
     const cursor = Number(result.rows[0]?.cursor ?? 0);
     const items = docs
       .filter((m) => !(m.category === 'preference' && scope.user_id && m.user_id && m.user_id !== scope.user_id));
-    await this.audit({ action: 'sync_down', form, team_id: scope.team_id, mem_ids: items.map((m) => m.mem_id), detail: { since, count: items.length } });
+    await this.audit({ action: 'sync_down', form, team_id: scope.team_id, mem_ids: items.map((m) => m.mem_id), detail: { since, count: items.length, cursor } });
     return { items, cursor };
   }
 
@@ -367,39 +398,205 @@ export class PgSyncHub {
     return rows.rows.map((r) => r.doc);
   }
 
-  async resolve(conflict_id: string, winner: 'local' | 'remote'): Promise<void> {
-    await this.inWriteTransaction(async (tx) => {
+  /**
+   * 9.7 人工裁决：local / remote 保留一边（另一边转 archived 败者）；both 生成两条带来源的新记忆，
+   * 原键转墓碑。已处理或不存在时返回明确状态，绝不静默假装成功。
+   */
+  async resolve(conflict_id: string, winner: ResolveWinner, by?: string): Promise<ResolveResult> {
+    return this.inWriteTransaction(async (tx) => {
       await tx.query("SELECT v FROM hub_meta WHERE k = 'cursor' FOR UPDATE");
-      const rows = await tx.query<{ doc: SyncConflict }>(
-        "SELECT doc FROM hub_conflicts WHERE conflict_id = $1 AND status = 'pending'", [conflict_id],
+      const rows = await tx.query<{ doc: SyncConflict; status: string }>(
+        'SELECT doc, status FROM hub_conflicts WHERE conflict_id = $1', [conflict_id],
       );
-      if (rows.rows.length === 0) return;
+      if (rows.rows.length === 0) return { conflict_id, winner, status: 'not_found', mem_ids: [] };
       const c = rows.rows[0].doc;
-      const win = winner === 'local' ? c.local : c.remote;
-      const lose = winner === 'local' ? c.remote : c.local;
-      const seq = await this.nextVersionSeq(tx);
+      if (rows.rows[0].status !== 'pending') {
+        return { conflict_id, winner, status: 'already_resolved', mem_ids: c.resolution?.mem_ids ?? [] };
+      }
+
+      const now = Date.now();
+      const resolution = { winner, mem_ids: [] as string[], at: now, by: by ?? null };
+      let memIds: string[];
+
+      if (winner === 'both') {
+        const version = Math.max(c.local.version, c.remote.version) + 1;
+        const mk = (side: 'local' | 'remote'): Memory => {
+          const src = side === 'local' ? c.local : c.remote;
+          const form = side === 'local' ? c.local_form : c.remote_form;
+          return {
+            ...src, mem_id: `mem_${ulid()}`, version, updated_at: now, created_at: now,
+            vclock: vcTick(src.vclock, form), pending_sync: false,
+            deleted: false, deleted_at: undefined, conflict_id: undefined,
+            tags: [...new Set([...(src.tags ?? []), 'synced-both', `sync-src:${side}`, `sync-conflict:${c.conflict_id}`])],
+          };
+        };
+        const a = mk('local');
+        const b = mk('remote');
+        const insertNew = async (m: Memory) => {
+          const seq = await this.nextVersionSeq(tx);
+          await tx.query(
+            `INSERT INTO hub_memories (team_id, key, mem_id, is_loser, version_seq, sha256, doc)
+             VALUES ($1, $2, $2, false, $3, $4, $5::jsonb)
+             ON CONFLICT (team_id, key) DO UPDATE SET version_seq = excluded.version_seq, doc = excluded.doc`,
+            [c.team_id, m.mem_id, seq, m.sha256 ?? sha256hex(m.content), JSON.stringify(m)],
+          );
+          await tx.query(
+            `INSERT INTO hub_seen (team_id, sha256, mem_id) VALUES ($1, $2, $3)
+             ON CONFLICT (team_id, sha256) DO UPDATE SET mem_id = excluded.mem_id`,
+            [c.team_id, sha256hex(m.content), m.mem_id],
+          );
+        };
+        await insertNew(a);
+        await insertNew(b);
+        const tombSeq = await this.nextVersionSeq(tx);
+        const tomb = {
+          ...c.local, content: '', deleted: true, deleted_at: now, updated_at: now,
+          version: Math.max(c.local.version, c.remote.version) + 2,
+          vclock: vcTick(c.local.vclock, c.local_form), sha256: null, conflict_id: undefined,
+        };
+        await tx.query(
+          `INSERT INTO hub_memories (team_id, key, mem_id, is_loser, version_seq, sha256, doc)
+           VALUES ($1, $2, $2, false, $3, NULL, $4::jsonb)
+           ON CONFLICT (team_id, key) DO UPDATE SET version_seq = excluded.version_seq, sha256 = NULL, doc = excluded.doc`,
+          [c.team_id, c.mem_id, tombSeq, JSON.stringify(tomb)],
+        );
+        memIds = [a.mem_id, b.mem_id];
+      } else {
+        const win = winner === 'local' ? c.local : c.remote;
+        const lose = winner === 'local' ? c.remote : c.local;
+        const seq = await this.nextVersionSeq(tx);
+        await tx.query(
+          `INSERT INTO hub_memories (team_id, key, mem_id, is_loser, version_seq, sha256, doc)
+           VALUES ($1, $2, $2, false, $3, $4, $5::jsonb)
+           ON CONFLICT (team_id, key) DO UPDATE SET version_seq = excluded.version_seq, doc = excluded.doc`,
+          [c.team_id, c.mem_id, seq, win.sha256 ?? null, JSON.stringify({ ...win, version: win.version + 1 }),],
+        );
+        const loserSeq = await this.nextVersionSeq(tx);
+        await tx.query(
+          `INSERT INTO hub_memories (team_id, key, mem_id, is_loser, version_seq, sha256, doc)
+           VALUES ($1, $2 || '#loser#' || $3, $2, true, $4, $5, $6::jsonb)
+           ON CONFLICT (team_id, key) DO UPDATE SET version_seq = excluded.version_seq, doc = excluded.doc`,
+          [c.team_id, c.mem_id, ulid(), loserSeq, lose.sha256 ?? null,
+            JSON.stringify({ ...lose, decay_class: 'archived' as const, version: lose.version + 1 })],
+        );
+        memIds = [c.mem_id];
+      }
+
+      resolution.mem_ids = memIds;
       await tx.query(
-        `INSERT INTO hub_memories (team_id, key, mem_id, is_loser, version_seq, sha256, doc)
-         VALUES ($1, $2, $2, false, $3, $4, $5::jsonb)
-         ON CONFLICT (team_id, key) DO UPDATE SET version_seq = excluded.version_seq, doc = excluded.doc`,
-        [c.team_id, c.mem_id, seq, win.sha256 ?? null, JSON.stringify({ ...win, version: win.version + 1 })],
+        `UPDATE hub_conflicts SET status = 'resolved', doc = doc || $2::jsonb WHERE conflict_id = $1`,
+        [conflict_id, JSON.stringify({ status: 'resolved', resolved_at: now, resolved_by: by ?? null, resolution })],
       );
-      const loserSeq = await this.nextVersionSeq(tx);
-      await tx.query(
-        `INSERT INTO hub_memories (team_id, key, mem_id, is_loser, version_seq, sha256, doc)
-         VALUES ($1, $2 || '#loser#' || $3, $2, true, $4, $5, $6::jsonb)
-         ON CONFLICT (team_id, key) DO UPDATE SET version_seq = excluded.version_seq, doc = excluded.doc`,
-        [c.team_id, c.mem_id, ulid(), loserSeq, lose.sha256 ?? null,
-          JSON.stringify({ ...lose, decay_class: 'archived' as const, version: lose.version + 1 })],
-      );
-      await tx.query("UPDATE hub_conflicts SET status = 'resolved' WHERE conflict_id = $1", [conflict_id]);
-      await this.audit({ action: 'conflict_resolve', form: c.local_form, team_id: c.team_id, mem_ids: [c.mem_id], version: win.version, detail: { conflict_id, winner } }, tx);
+      await this.audit({
+        action: 'conflict_resolve', form: c.local_form, team_id: c.team_id, mem_ids: memIds,
+        detail: { conflict_id, winner, by: by ?? null, mem_ids: memIds },
+      }, tx);
+      return { conflict_id, winner, status: 'resolved', mem_ids: memIds };
     });
+  }
+
+  /**
+   * 重建镜像：清空本团队的镜像行、幂等账本、冲突与已处理记录；不动任何端账本。
+   * 各端随后需全量上行，其他端未上行前镜像不完整——页面必须如实提示。
+   */
+  async rebuildMirror(team_id: string, by?: string): Promise<{ memories: number; losers: number; conflicts: number; seen: number }> {
+    this.assertSameTenant(team_id);
+    return this.inWriteTransaction(async (tx) => {
+      await tx.query("SELECT v FROM hub_meta WHERE k = 'cursor' FOR UPDATE");
+      const countRows = await tx.query<{ rows: string; losers: string }>(
+        `SELECT count(*) FILTER (WHERE key NOT LIKE '%#loser#%')::text AS rows,
+                count(*) FILTER (WHERE key LIKE '%#loser#%')::text AS losers
+         FROM hub_memories WHERE team_id = $1`, [team_id],
+      );
+      const conflicts = await tx.query<{ n: string }>(
+        "SELECT count(*)::text AS n FROM hub_conflicts WHERE doc->>'team_id' = $1", [team_id],
+      );
+      const seen = await tx.query<{ n: string }>(
+        'SELECT count(*)::text AS n FROM hub_seen WHERE team_id = $1', [team_id],
+      );
+      const out = {
+        memories: Number(countRows.rows[0]?.rows ?? 0),
+        losers: Number(countRows.rows[0]?.losers ?? 0),
+        conflicts: Number(conflicts.rows[0]?.n ?? 0),
+        seen: Number(seen.rows[0]?.n ?? 0),
+      };
+      await tx.query('DELETE FROM hub_memories WHERE team_id = $1', [team_id]);
+      await tx.query('DELETE FROM hub_seen WHERE team_id = $1', [team_id]);
+      await tx.query("DELETE FROM hub_conflicts WHERE doc->>'team_id' = $1", [team_id]);
+      await this.audit({
+        action: 'sync_reconcile', form: 'desktop', team_id, mem_ids: [],
+        detail: { rebuild: true, by: by ?? null, deleted: out },
+      }, tx);
+      return out;
+    });
+  }
+
+  /** 页面节点卡：真实后端、版本、延迟与连接数；统计查询失败只降级为 null，不伪造 */
+  async info(): Promise<SyncHubInfo> {
+    let version: string | null = null;
+    let database: string | null = null;
+    let latency: number | null = null;
+    let connections: { active: number; max: number } | null = null;
+    try {
+      const t0 = performance.now();
+      const r = await this.db.query<{ version: string; db: string }>(
+        'SELECT version() AS version, current_database() AS db',
+      );
+      latency = Math.max(0, Math.round((performance.now() - t0) * 10) / 10);
+      version = r.rows[0]?.version ?? null;
+      database = r.rows[0]?.db ?? null;
+    } catch { /* 节点仍可达但版本不可读：下面单独测 ping */ }
+    if (latency === null) {
+      try {
+        const t0 = performance.now();
+        await this.db.query('SELECT 1');
+        latency = Math.max(0, Math.round((performance.now() - t0) * 10) / 10);
+      } catch { latency = null; }
+    }
+    try {
+      const r = await this.db.query<{ active: number | string; max: number | string }>(
+        `SELECT (SELECT count(*)::int FROM pg_stat_activity) AS active,
+                (SELECT setting::int FROM pg_settings WHERE name = 'max_connections') AS max`,
+      );
+      const active = Number(r.rows[0]?.active);
+      const max = Number(r.rows[0]?.max);
+      if (Number.isFinite(active) && Number.isFinite(max)) connections = { active, max };
+    } catch { connections = null; }
+    return {
+      backend: this.isRemote ? 'postgres' : 'pglite',
+      endpoint: this.endpointHint,
+      version, database, latency_ms: latency, connections,
+      checked_at: Date.now(), multi_tenant: this.multiTenant,
+    };
   }
 
   async getCursor(): Promise<number> {
     const r = await this.db.query<{ v: string }>("SELECT v FROM hub_meta WHERE k = 'cursor'");
     return r.rows.length > 0 ? Number(r.rows[0].v) : 0;
+  }
+
+  /** 页面尾部审计：按 seq 倒序取最近 N 条再转正序（不用 MAX(seq) 当数组下标） */
+  async auditsTail(limit = 100, team_id?: string): Promise<SyncAudit[]> {
+    const n = Math.min(500, Math.max(1, Math.floor(limit)));
+    const r = await this.db.query<SyncAudit & { ts: string }>(
+      `SELECT request_id, action, form, team_id, mem_ids, version, sha256, ts, detail
+       FROM hub_audits WHERE ($1::text IS NULL OR team_id = $1)
+       ORDER BY seq DESC LIMIT $2`,
+      [team_id ?? null, n],
+    );
+    return r.rows.map((row) => ({ ...row, ts: Number(row.ts) })).reverse();
+  }
+
+  /** 已处理冲突（含 winner/by/时间与两边正文），按裁决时间倒序 */
+  async listResolved(team_id?: string, limit = 20): Promise<SyncConflict[]> {
+    const n = Math.min(100, Math.max(1, Math.floor(limit)));
+    const r = await this.db.query<{ doc: SyncConflict }>(
+      `SELECT doc FROM hub_conflicts
+       WHERE status = 'resolved' AND ($1::text IS NULL OR doc->>'team_id' = $1)
+       ORDER BY COALESCE((doc->>'resolved_at')::bigint, 0) DESC LIMIT $2`,
+      [team_id ?? null, n],
+    );
+    return r.rows.map((row) => row.doc);
   }
 
   /** 审计游标（syncUp 引擎截取本轮审计用）：返回最大 seq，与 auditsFrom 的 seq 口径一致 */

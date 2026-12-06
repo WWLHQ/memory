@@ -467,6 +467,14 @@ const sync = {
     ipcRenderer.invoke(IPC.syncAuditCount, sessionId) as Promise<{ ok: boolean; count?: number; error?: string }>,
   auditsFrom: (start: number, sessionId?: string | null) =>
     ipcRenderer.invoke(IPC.syncAuditsFrom, start, sessionId) as Promise<{ ok: boolean; audits?: unknown[]; error?: string }>,
+  info: (sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.syncInfo, sessionId) as Promise<{ ok: boolean; info?: unknown; error?: string }>,
+  auditsTail: (limit: number, teamId?: string, sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.syncAuditsTail, limit, teamId, sessionId) as Promise<{ ok: boolean; audits?: unknown[]; error?: string }>,
+  resolved: (teamId?: string, limit?: number, sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.syncResolved, teamId, limit, sessionId) as Promise<{ ok: boolean; conflicts?: unknown[]; error?: string }>,
+  rebuild: (teamId: string, sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.syncRebuild, teamId, sessionId) as Promise<{ ok: boolean; deleted?: unknown; error?: string }>,
 };
 
 // 批次62：硬前置召回 A/B/C 三层开关。state 读真值（需会话）；set 会改宿主配置 / 起停网关 / 切门禁（仅管理员）。

@@ -237,6 +237,11 @@ export const IPC = {
   syncCursor: 'sync:cursor',
   syncAuditCount: 'sync:auditCount',
   syncAuditsFrom: 'sync:auditsFrom',
+  /** 批次64：同步页 P2 真数据——节点信息 / 尾部审计 / 已处理冲突 / 重建镜像 */
+  syncInfo: 'sync:info',
+  syncAuditsTail: 'sync:auditsTail',
+  syncResolved: 'sync:resolved',
+  syncRebuild: 'sync:rebuild',
   /**
    * 第一轮个人记忆本机闭环：独立存储（personal-memory.db.json）的单一数据面。
    * 参数 (op, payload, sessionId)；owner 由主进程按会话解析，渲染层不得自报。

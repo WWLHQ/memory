@@ -88,6 +88,21 @@ export interface SyncConflict {
   remote_form: Form;
   /** last-writer-wins 还是挂 9.7 队列（自动 LWW 锁定，仅全晚挂队列） */
   status: 'pending' | 'resolved';
+  /** 人工裁决回执（PgSyncHub 持久化到 conflict doc；旧记录可能缺省） */
+  resolved_at?: number;
+  resolved_by?: string;
+  resolution?: { winner: ResolveWinner; mem_ids: string[]; at: number; by?: string };
+}
+
+/** 人工裁决三选一：两边都留 = 生成两条带来源的新记忆，原记录转墓碑 */
+export type ResolveWinner = 'local' | 'remote' | 'both';
+
+export interface ResolveResult {
+  conflict_id: string;
+  winner: ResolveWinner;
+  status: 'resolved' | 'not_found' | 'already_resolved';
+  /** 裁决后真正落镜像的 mem_id；both 时为两个新 id */
+  mem_ids: string[];
 }
 
 export interface SyncAudit {
@@ -210,7 +225,7 @@ export class SyncHub {
         items.push({ ...m });
       }
     }
-    this.audit({ action: 'sync_down', form, team_id: scope.team_id, mem_ids: items.map((m) => m.mem_id), detail: { since, count: items.length } });
+    this.audit({ action: 'sync_down', form, team_id: scope.team_id, mem_ids: items.map((m) => m.mem_id), detail: { since, count: items.length, cursor: this.cursor } });
     return { items, cursor: this.cursor };
   }
 
@@ -234,17 +249,53 @@ export class SyncHub {
     return [...this.conflicts.values()].filter((c) => c.status === 'pending');
   }
 
-  resolve(conflict_id: string, winner: 'local' | 'remote'): void {
+  resolve(conflict_id: string, winner: ResolveWinner, by?: string): ResolveResult {
     const c = this.conflicts.get(conflict_id);
-    if (!c) return;
+    if (!c) return { conflict_id, winner, status: 'not_found', mem_ids: [] };
+    if (c.status === 'resolved') return { conflict_id, winner, status: 'already_resolved', mem_ids: c.resolution?.mem_ids ?? [] };
     const bucket = this.bucket(c.team_id);
-    const win = winner === 'local' ? c.local : c.remote;
-    const lose = winner === 'local' ? c.remote : c.local;
-    bucket.set(c.mem_id, { ...win, version: win.version + 1 });
-    bucket.set(`${c.mem_id}#loser#${ulid()}`, { ...lose, decay_class: 'archived', version: lose.version + 1 });
+    const now = Date.now();
+    let memIds: string[] = [c.mem_id];
+    if (winner === 'both') {
+      // 两边都留：原键转墓碑，两个新 id 各自保留来源标签；绝不覆盖任一边正文
+      const stamp = `${c.conflict_id}:${now}`;
+      const mk = (side: 'local' | 'remote'): Memory => {
+        const src = side === 'local' ? c.local : c.remote;
+        const form = side === 'local' ? c.local_form : c.remote_form;
+        const mem_id = `mem_${ulid()}`;
+        return {
+          ...src, mem_id, version: Math.max(c.local.version, c.remote.version) + 1,
+          updated_at: now, created_at: now, vclock: vcTick(src.vclock, form),
+          pending_sync: false, deleted: false, deleted_at: undefined, conflict_id: undefined,
+          tags: [...new Set([...(src.tags ?? []), 'synced-both', `sync-src:${side}`, `sync-conflict:${stamp}`])],
+        };
+      };
+      const a = mk('local');
+      const b = mk('remote');
+      bucket.set(c.mem_id, {
+        ...c.local, content: '', deleted: true, deleted_at: now, updated_at: now,
+        version: Math.max(c.local.version, c.remote.version) + 2,
+        vclock: vcTick(c.local.vclock, c.local_form), sha256: undefined, conflict_id: undefined,
+      });
+      bucket.set(a.mem_id, a);
+      bucket.set(b.mem_id, b);
+      this.versions.set(c.mem_id, ++this.cursor);
+      this.versions.set(a.mem_id, ++this.cursor);
+      this.versions.set(b.mem_id, ++this.cursor);
+      memIds = [a.mem_id, b.mem_id];
+    } else {
+      const win = winner === 'local' ? c.local : c.remote;
+      const lose = winner === 'local' ? c.remote : c.local;
+      bucket.set(c.mem_id, { ...win, version: win.version + 1 });
+      bucket.set(`${c.mem_id}#loser#${ulid()}`, { ...lose, decay_class: 'archived', version: lose.version + 1 });
+      this.versions.set(c.mem_id, ++this.cursor);
+    }
     c.status = 'resolved';
-    this.versions.set(c.mem_id, ++this.cursor);
-    this.audit({ action: 'conflict_resolve', form: c.local_form, team_id: c.team_id, mem_ids: [c.mem_id], version: win.version, detail: { conflict_id, winner } });
+    c.resolved_at = now;
+    c.resolved_by = by;
+    c.resolution = { winner, mem_ids: memIds, at: now, by };
+    this.audit({ action: 'conflict_resolve', form: c.local_form, team_id: c.team_id, mem_ids: memIds, version: undefined, detail: { conflict_id, winner, by: by ?? null, mem_ids: memIds } });
+    return { conflict_id, winner, status: 'resolved', mem_ids: memIds };
   }
 
   getCursor(): number {
@@ -258,6 +309,20 @@ export class SyncHub {
 
   auditsFrom(start: number): SyncAudit[] {
     return this.audits.slice(start);
+  }
+
+  /** 页面通道视图尾读：从最近 N 条审计反推状态（避免用 MAX(seq) 当数组下标） */
+  auditsTail(limit = 100, team_id?: string): SyncAudit[] {
+    const list = team_id ? this.audits.filter((a) => a.team_id === team_id) : this.audits;
+    return list.slice(Math.max(0, list.length - Math.max(1, limit)));
+  }
+
+  /** 已处理冲突（最近 N 条），供页面「已处理」卡如实展示 */
+  listResolved(team_id?: string, limit = 20): SyncConflict[] {
+    return [...this.conflicts.values()]
+      .filter((c) => c.status === 'resolved' && (!team_id || c.team_id === team_id))
+      .sort((a, b) => (b.resolved_at ?? 0) - (a.resolved_at ?? 0))
+      .slice(0, Math.max(1, limit));
   }
 }
 
@@ -289,7 +354,7 @@ export interface SyncHubLike {
   reconcile(scope: { team_id: string }):
     Promise<{ items: Memory[]; losers: Memory[]; missing_local: string[] }> | { items: Memory[]; losers: Memory[]; missing_local: string[] };
   listConflicts(team_id?: string): Promise<SyncConflict[]> | SyncConflict[];
-  resolve(conflict_id: string, winner: 'local' | 'remote'): Promise<void> | void;
+  resolve(conflict_id: string, winner: ResolveWinner, by?: string): Promise<ResolveResult> | ResolveResult;
   getCursor(): Promise<number> | number;
   auditCount(): Promise<number> | number;
   auditsFrom(start: number, team_id?: string): Promise<SyncAudit[]> | SyncAudit[];
