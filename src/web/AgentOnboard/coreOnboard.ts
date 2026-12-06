@@ -158,7 +158,7 @@ export function computeOnboardGains(
     ? {
         // 0 省额时不再显示「-0%」（负零是计算痕迹，不是人话）
         icon: '🪙', title: 'Token 节省', big: savedPct && savedPct > 0 ? `-${savedPctText}%` : '0%',
-        desc: `本周期共 <b>${samples.length} 次召回</b>，实注入 <b>${groupNum(sampledInjected)}t</b>、少注入 <b>${groupNum(sampledSaved)}t</b>；省量占「省量 + 注入」的比例`,
+        desc: `累计共 <b>${samples.length} 次召回</b>，实注入 <b>${groupNum(sampledInjected)}t</b>、少注入 <b>${groupNum(sampledSaved)}t</b>；省量占「省量 + 注入」的比例（全部历史，不是今日）`,
         src: '内核账本 · 省量占省量加注入',
       }
     : {
@@ -192,8 +192,8 @@ export function computeOnboardGains(
           ? `${groupNum(savedTokens)}t（未设单价）`
           : formatCny(savedCny),
         desc: savedCny === null
-          ? `本周期共 <b>${rollup.all_calls} 次召回</b>，累计少注入 <b>${groupNum(savedTokens)}t</b>；还没设置单价，金额就先不估算——到「治理 → 全局参数 → 成本与配额」填一次「成本单价」，这张卡就按同一份单价折算`
-          : `本周期共 <b>${rollup.all_calls} 次召回</b>，累计少注入 <b>${groupNum(savedTokens)}t</b>；金额按「全局参数」里的单价（¥${price}/百万词元）折算，属估算值`,
+          ? `累计共 <b>${rollup.all_calls} 次召回</b>，累计少注入 <b>${groupNum(savedTokens)}t</b>；还没设置单价，金额就先不估算——到「治理 → 全局参数 → 成本与配额」填一次「成本单价」，这张卡就按同一份单价折算`
+          : `累计共 <b>${rollup.all_calls} 次召回</b>，累计少注入 <b>${groupNum(savedTokens)}t</b>；金额按「全局参数」里的单价（¥${price}/百万词元）折算，属估算值`,
         src: '内核账本 · 按「全局参数」单价折算',
       }
     : { icon: '💸', title: '模型成本节省', big: '未取数', desc: '暂无召回账本 · 发起召回后自动累计真实省量', src: '内核账本 · 按「全局参数」单价折算' };

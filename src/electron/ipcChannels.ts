@@ -221,6 +221,8 @@ export const IPC = {
   webchatAutoLogin: 'webchatAuto:login',
   /** 原子任务 B：监控仪表盘只读聚合（Agent 健康 + 写入率 + 校验异常）；公开观测，不需会话 */
   monitorStats: 'monitor:stats',
+  /** 首页运行状态卡：整机 CPU / 物理内存只读采样；公开观测，不需会话 */
+  systemUsage: 'system:usage',
   /** 批次39：L2–L6 后台补炼队列 —— 状态（需会话）/ 开关与补炼与重试失败行（仅管理员） */
   refineState: 'refine:state',
   refineSetEnabled: 'refine:setEnabled',

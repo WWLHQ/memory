@@ -67,8 +67,8 @@ test.describe('REQ-005 首页与登录 · 点击级 E2E', () => {
     // 标题 + 效果证据四卡（真实账本聚合；浏览器空账本显示「未取数」，不伪造）
     await expect(page.locator('.page-head h1')).toContainText('首页');
     await expect(page.locator('.home-kpis .home-kpi')).toHaveCount(4);
-    // 页脚只留审计行 + 数据来源；HTTP/端口/登录串已整组移到壳层状态栏最右（图3），页面内不再有第二份
-    await expect(page.locator('.home-foot')).toContainText('audit.jsonl');
+    // 页脚只留近 1 小时召回 + 数据来源；HTTP/端口/登录串已整组移到壳层状态栏最右（图3），页面内不再有第二份
+    await expect(page.locator('.home-foot')).toContainText('近 1 小时召回');
     await expect(page.locator('[data-testid="overview-foot-source"]')).toContainText('数据来源');
     await expect(page.locator('.home-foot')).not.toContainText('HTTP');
     await expect(page.locator('.home-foot')).not.toContainText('home :');
@@ -209,23 +209,22 @@ test.describe('REQ-005 首页与登录 · 点击级 E2E', () => {
     expect(errors).toEqual([]);
   });
 
-  test('⑤ request_id 溯源：审计页链路视图真查账本，未命中如实「账本无链路」', async ({ page }) => {
+  test('⑤ request_id 溯源：审计页链路视图真查账本，未命中如实「账本无此请求」', async ({ page }) => {
     const errors = collectErrors(page);
     // 旧首页的 `.rid` + 审计弹窗已下线（功能迁至审计页链路视图）；如实确认现行首页无该弹窗
     await page.goto(HOME);
     await expect(page.locator('#auditModal')).toHaveCount(0);
     await expect(page.locator('#auditRid')).toHaveCount(0);
 
-    // 审计页按 ?chain= 真查内核账本：该 id 不存在 → 5 段链路全为「账本无链路」，不补造证据
+    // 审计页按 ?chain= 真查内核账本：该 id 不存在 → 不渲染任何链路段，只给「账本无此请求」
     await page.goto(`${AUDIT}?chain=e2e_real_1`);
     await expect(page.locator('[data-testid="audit-page"]')).toBeVisible();
-    await expect(page.locator('[data-testid="chain-view"]')).toBeVisible();
-    await expect(page.locator('[data-testid="chain-view"]')).toContainText('e2e_real_1');
-    await expect(page.locator('[data-testid="chain-view"]')).toContainText('共 0 行真实审计');
-    await expect(page.locator('[data-testid="chain-view"]')).toContainText('账本无链路');
-    await expect(page.locator('[data-testid="chain-view"]')).not.toContainText('模拟');
+    await expect(page.locator('[data-testid="chain-not-found"]')).toBeVisible();
+    await expect(page.locator('[data-testid="chain-not-found"]')).toContainText('e2e_real_1');
+    await expect(page.locator('[data-testid="chain-not-found"]')).toContainText('账本无此请求');
+    await expect(page.locator('[data-testid="chain-not-found"]')).not.toContainText('模拟');
     await expect(page.locator('tr[data-testid^="row-"]')).toHaveCount(0);
-    await expect(page.locator('[data-testid="clear-chain"]')).toBeVisible();
+    await expect(page.getByRole('button', { name: '返回事件流' })).toBeVisible();
     expect(errors).toEqual([]);
   });
 
@@ -288,9 +287,9 @@ test.describe('REQ-005 首页与登录 · 点击级 E2E', () => {
     const kpiCols = await page.locator('.home-kpis').evaluate((el) => getComputedStyle(el).gridTemplateColumns);
     expect(kpiCols.split(' ').filter(Boolean).length).toBe(2);
     const width = async (sel: string) => Math.round((await page.locator(sel).boundingBox())!.width);
-    // 单列后右栏（引擎/运行状态/快捷入口）不再并排，三张卡片一律同宽
+    // 单列后右栏（运行状态/引擎）不再并排，卡片一律同宽；快捷入口已取消
     expect(await width('[data-testid="home-status"]')).toBe(await width('[data-testid="home-engine"]'));
-    expect(await width('[data-testid="home-quick"]')).toBe(await width('[data-testid="home-engine"]'));
+    await expect(page.locator('[data-testid="home-quick"]')).toHaveCount(0);
     // 图谱在单列下仍保留可读高度（不塌成 0）
     const graph = await page.locator('.af-graph').boundingBox();
     expect(graph).toBeTruthy();
@@ -398,7 +397,7 @@ test.describe('REQ-005 首页与登录 · 点击级 E2E', () => {
     await expect(page.locator('[data-testid="overview-page"]')).toBeVisible();
 
     const foot = page.locator('.home-foot');
-    await expect(foot).toContainText('audit.jsonl');
+    await expect(foot).toContainText('近 1 小时召回');
     await expect(page.locator('[data-testid="overview-foot-source"]')).toContainText('数据来源');
     // 端口 / HTTP 状态 / 登录串一律不在这里出现
     await expect(foot).not.toContainText('HTTP');
@@ -413,7 +412,7 @@ test.describe('REQ-005 首页与登录 · 点击级 E2E', () => {
     expect(errors).toEqual([]);
   });
 
-  test('⑪ 宽屏两栏对齐：审计/需要处理/召回同宽，引擎/运行状态/快捷入口同宽', async ({ page }) => {
+  test('⑪ 宽屏两栏对齐：图谱/近 1 小时召回/需要处理同宽，运行状态/引擎同宽', async ({ page }) => {
     const errors = collectErrors(page);
     // 用户桌面内容区 ≈1050px：两栏仍是 1fr + 300px，最易暴露两套栅格宽度漂移
     await page.setViewportSize({ width: 1050, height: 900 });
@@ -424,21 +423,19 @@ test.describe('REQ-005 首页与登录 · 点击级 E2E', () => {
       if (!b) throw new Error(`未找到 ${sel}`);
       return { x: Math.round(b.x), w: Math.round(b.width) };
     };
-    const audit = '.ov-left .af-panel:nth-child(3)';
-    const a = await box(audit);
-    const work = await box('[data-testid="home-worklist"]');
+    const graph = '.ov-left .af-panel:nth-child(1)';
+    const a = await box(graph);
     const recall = await box('[data-testid="home-recall-table"]');
-    expect(work.x).toBe(a.x);
-    expect(work.w).toBe(a.w);
+    const work = await box('[data-testid="home-worklist"]');
     expect(recall.x).toBe(a.x);
     expect(recall.w).toBe(a.w);
+    expect(work.x).toBe(a.x);
+    expect(work.w).toBe(a.w);
     const engine = await box('[data-testid="home-engine"]');
     const status = await box('[data-testid="home-status"]');
-    const quick = await box('[data-testid="home-quick"]');
     expect(status.x).toBe(engine.x);
     expect(status.w).toBe(engine.w);
-    expect(quick.x).toBe(engine.x);
-    expect(quick.w).toBe(engine.w);
+    await expect(page.locator('[data-testid="home-quick"]')).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 });

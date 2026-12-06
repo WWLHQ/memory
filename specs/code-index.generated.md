@@ -3,7 +3,7 @@
 > 由 `npm run code:index` 生成，请勿手改；改代码/文档后重跑即可。
 > 用法：先在本表定位文件与导出符号，再只读该文件的局部区间（省 token、少误改）。
 
-共 510 个源码文件、196 个文档。
+共 512 个源码文件、196 个文档。
 
 ## e2e
 
@@ -143,7 +143,7 @@
 
 | 文件 | 行数 | 摘要 | 导出 |
 |---|---|---|---|
-| [src/desktop/hostBridge.ts](src/desktop/hostBridge.ts) | 527 | 宿主桥（iframe 场景）：把 preload 能力透传给概览页 iframe 内的子页面。 | hostLog(fn), handleBridgeMessage(fn), isEmbedded(fn), installHostBridge(fn), hostCall(fn), hostCapability(fn), HOST_ACCEPTED_ERROR_PREFIX(const), HostLogOptions(type), HostMethod(type) |
+| [src/desktop/hostBridge.ts](src/desktop/hostBridge.ts) | 530 | 宿主桥（iframe 场景）：把 preload 能力透传给概览页 iframe 内的子页面。 | hostLog(fn), handleBridgeMessage(fn), isEmbedded(fn), installHostBridge(fn), hostCall(fn), hostCapability(fn), HOST_ACCEPTED_ERROR_PREFIX(const), HostLogOptions(type), HostMethod(type) |
 | [src/desktop/hostScan.ts](src/desktop/hostScan.ts) | 195 | 宿主真扫（discover 真实化）· 纯类型 + 纯匹配层（零 node 依赖，可安全打进浏览器包）。 | matchAgentsFromProcesses(fn), matchAgentsFromMcp(fn), matchAgentsFromConfigFiles(fn), mergeHostAgents(fn), AGENT_FINGERPRINTS(const), AgentFingerprint(type), HostAgentFound(type), HostScanResult(type), HostScanApi(type) |
 | [src/desktop/ipcStorage.ts](src/desktop/ipcStorage.ts) | 110 | 桌面端存储桥接（Electron 渲染进程侧）：把内核 StorageBackend 接口经 preload 暴露的 | IpcStorageBackend(class), StorageIpc(type) |
 
@@ -173,24 +173,25 @@
 | [src/electron/hostHookInject.ts](src/electron/hostHookInject.ts) | 362 | 宿主钩子自动注入框架（2026-11-23 · 原子任务 24a） | probeHookHosts(fn), extractTagPath(fn), mergeAllHostHooks(fn), installedHookTags(fn), stageAllHookScripts(fn), injectHooksIntoHost(fn), HOST_HOOK_REGISTRY(const), HostHookSpec(type), HookCapableHost(type), HostProbeDeps(type), MergeResult(type), StageResult(type), InjectResult(type), HookEvent(type) |
 | [src/electron/hostScan.ts](src/electron/hostScan.ts) | 163 | 宿主真扫 · node IO 层（仅 Electron 主进程使用）： | parseTasklistCsv(fn), parseWmicJson(fn), listProcessNames(fn), detectMcpEntries(fn), detectConfigFiles(fn), scanHost(fn) |
 | [src/electron/hybridAssembly.ts](src/electron/hybridAssembly.ts) | 148 | T4（2026-12-04）：hybrid 召回装配层——lazy 构造 bge-m3 int8 ONNX 双路 provider 并注入 MemAgent。 | createHybridRecallOptions(fn), BGE_MODEL_FILES(const), BGE_DIM(const), HybridAssemblyOptions(type) |
-| [src/electron/ipcChannels.ts](src/electron/ipcChannels.ts) | 300 | preload 暴露的 IPC channel 清单（唯一真源）。 | missingChannels(fn), formatBootFailure(fn), handleBootFailure(fn), IPC(const), SHELL_SHORTCUT_CHANNEL(const), PRELOAD_CHANNELS(const), BootFailureDeps(type), ShellShortcut(type) |
+| [src/electron/ipcChannels.ts](src/electron/ipcChannels.ts) | 302 | preload 暴露的 IPC channel 清单（唯一真源）。 | missingChannels(fn), formatBootFailure(fn), handleBootFailure(fn), IPC(const), SHELL_SHORTCUT_CHANNEL(const), PRELOAD_CHANNELS(const), BootFailureDeps(type), ShellShortcut(type) |
 | [src/electron/l0KeyringStore.ts](src/electron/l0KeyringStore.ts) | 98 | L0 密钥环落盘适配（§4.4.8）：l0-keyring.json 原子写（temp → fsync → rename）， | writeFileAtomic(fn), createL0KeyringStore(fn), createHomeLockStore(fn), cleanupTempFiles(fn) |
 | [src/electron/l0LedgerAccess.ts](src/electron/l0LedgerAccess.ts) | 68 | 职责：L0 信封读取/解密前的账本归属校验。渲染层自报的 project/owner 一律不作为授权依据。 | authoritativeL0DecryptRequest(fn), decryptLedgerEnvelope(fn), visibleL0Envelopes(fn) |
 | [src/electron/lifecycleIpc.ts](src/electron/lifecycleIpc.ts) | 47 | 生命周期执行器 · 页面入口的受信编排（2026-11-30） | createLifecycleIpcHandler(fn), LifecycleIpcDeps(type) |
 | [src/electron/llmBilling.ts](src/electron/llmBilling.ts) | 407 | 批次48 A31-b：厂商余额查询适配器（主进程唯一真源）。 | billingGetJson(fn), loadBillingCredentials(fn), saveBillingCredential(fn), BILLING_CREDS_FILE(const), BILLING_TTL_MS(const), NO_ENDPOINT_VENDORS(const), LOCAL_BILLING_VENDORS(const), deepseekBilling(const), kimiBilling(const), siliconflowBilling(const), openrouterBilling(const), BILLING_ADAPTERS(const), LlmBillingService(class), BillingBalance(type), BillingFetchOutcome(type), BillingAdapter(type), BillingServiceDeps(type), EngineBillingView(type) |
 | [src/electron/llmGateway.ts](src/electron/llmGateway.ts) | 705 | 批次32：LLM 精炼网关（主进程唯一真源）——通用 OpenAI 兼容**多引擎**，路由口径「哪个能用、哪个快用哪个」。 | normalizeBaseUrl(fn), defaultLlmConfig(fn), loadLlmConfig(fn), saveLlmConfig(fn), loadLlmKeys(fn), saveLlmKey(fn), keyExists(fn), buildLayerPrompt(fn), chatEndpoint(fn), normalizeLlmCallOptions(fn), applyProxyAccounting(fn), testEngine(fn), applyProbeResult(fn), loadLlmGateway(fn), llmEngineViews(fn), mergeLlmConfig(fn), LLM_CONFIG_FILE(const), LLM_KEYS_FILE(const), LEGACY_DEEPSEEK_KEY_FILE(const), LLM_PRESETS(const), LlmGatewayProvider(class), LlmEngineConfig(type), LlmGatewayConfig(type), LlmPreset(type), LlmCallOptions(type), EngineTestResult(type), LlmGatewayView(type), LlmEnginePatch(type), LlmAddEngine(type), LlmConfigPatch(type), LlmEngineView(type) |
-| [src/electron/main.ts](src/electron/main.ts) | 6308 | Electron 主进程入口： | — |
+| [src/electron/main.ts](src/electron/main.ts) | 6311 | Electron 主进程入口： | — |
 | [src/electron/mcpBridgeScript.ts](src/electron/mcpBridgeScript.ts) | 139 | stdio 桥接脚本（2026-11-18，用户要求「客户端配置改成 stdio launcher 现读令牌，轮换零维护」）。 | ensureMcpBridgeScript(fn), MCP_BRIDGE_SCRIPT(const) |
 | [src/electron/mcpClients.ts](src/electron/mcpClients.ts) | 638 | MCP 客户端配置读写 · node 层（批次15，仅 Electron 主进程使用）。 | expandHome(fn), applyRecallEvidence(fn), scanMcpClients(fn), snippetForClient(fn), inheritedHostOf(fn), readStoredToken(fn), ensureDshRecallCard(fn), wireMcpClient(fn), enableMcpClient(fn), McpClientStatus(type), McpClientsScan(type), McpWireResult(type), McpRecallEvidence(type) |
 | [src/electron/mcpProbe.ts](src/electron/mcpProbe.ts) | 190 | MCP 端点实测探活（2026-11-18，用户要求「实测连通」列 + 循环检测）。 | parseToolsCount(fn), probeMcpEndpoint(fn), attachLiveProbe(fn), McpLiveProbe(type), ProbeOptions(type), LiveProbeFields(type), LiveProbeTarget(type) |
 | [src/electron/ownerBindings.ts](src/electron/ownerBindings.ts) | 104 | 个人记忆账号绑定真源（OB-1）：数据根级 personal-owner-bindings.json（0600），与 tenant.json 同级同规格。 | loadOwnerBindings(fn), normalizeOwnerBindingsInput(fn), writeOwnerBindings(fn), OWNER_BINDINGS_FILE_NAME(const), OWNER_BINDINGS_SCHEMA(const), WriteOwnerBindingsResult(type) |
-| [src/electron/preload.ts](src/electron/preload.ts) | 529 | Electron preload：contextIsolation 开启下，经 contextBridge 向渲染进程暴露存储桥接面与运行标识。 | — |
+| [src/electron/preload.ts](src/electron/preload.ts) | 535 | Electron preload：contextIsolation 开启下，经 contextBridge 向渲染进程暴露存储桥接面与运行标识。 | — |
 | [src/electron/recallGateway.ts](src/electron/recallGateway.ts) | 187 | 批次62 UI 开关 · B：应用内置 LLM 网关（OpenAI-compatible 反向代理）。 | isLoopback(fn), rewriteRequest(fn), fetchPrelude(fn), startRecallGateway(fn), RecallGatewayOptions(type), RecallGatewayHandle(type) |
 | [src/electron/recallHard.ts](src/electron/recallHard.ts) | 384 | 批次62 UI 开关 · 主进程控制器：A 宿主钩子 / B 内置网关 / C 严格门禁 三层统一编排。 | readHookRunState(fn), mergeHostHooks(fn), hostHookInstalled(fn), extractHookPathFromCommand(fn), findInstalledHookPath(fn), RECALL_HARD_HOOK_TAG(const), HOOK_STATUS_FILE(const), RecallHardController(class), RecallHardControllerOptions(type), RecallHardState(type) |
 | [src/electron/recallHookScript.ts](src/electron/recallHookScript.ts) | 92 | 批次62 · A 层钩子脚本「稳定化」：把 force_recall.mjs 复制到数据根固定位置，宿主配置只指向这一份。 | stableHookScriptPath(fn), ensureStableHookScript(fn), STABLE_HOOK_REL(const), StableHookScriptResult(type), StableHookScriptDeps(type) |
 | [src/electron/reflectIpc.ts](src/electron/reflectIpc.ts) | 86 | — | createReflectIpcHandlers(fn), ReflectIpcDeps(type), ReflectHistory(type) |
 | [src/electron/runHostHookAutoInject.ts](src/electron/runHostHookAutoInject.ts) | 85 | 原子任务24B · 启动时宿主钩子自动注入的编排层（main.ts bootstrap 调用）。 | resolveHostHookSourceDir(fn), runHostHookAutoInject(fn), AutoInjectDeps(type), AutoInjectSummary(type) |
 | [src/electron/storageIpc.ts](src/electron/storageIpc.ts) | 112 | 批次47 P0-3：存储数据面四条「读写/审计」通道统一走登录会话闸门。 | createStorageReadWriteHandlers(fn), StorageIpcDeps(type), StorageReadWriteHandlers(type) |
+| [src/electron/systemUsage.ts](src/electron/systemUsage.ts) | 90 | 首页运行状态卡的真实系统遥测：整机 CPU 与物理内存。 | cpuTimesFromCpus(fn), cpuPctBetween(fn), sampleSystemUsage(fn), CpuTimesSample(type) |
 | [src/electron/tenantSource.ts](src/electron/tenantSource.ts) | 94 | 批次45-A1 单一租户真源：数据根级 tenant.json（0600），类比 dataRoot 指针 / mcp-token.txt 的启动期指针文件。 | loadOrCreateTenant(fn), readTenantFile(fn), writeTenant(fn), TENANT_FILE_NAME(const), TENANT_SCHEMA(const), WriteTenantResult(type) |
 | [src/electron/webchatAutoCollect.ts](src/electron/webchatAutoCollect.ts) | 819 | 阶段 B：网页会话无头自动采集器（Electron 侧接线）。 | createWebchatAutoCollector(fn), AUTO_FALLBACK_CONFIG(const), AutoCollectorDeps(type), AutoStateView(type), RepairProgressView(type), RepairResult(type), WebchatAutoCollector(type) |
 | [src/electron/webchatAutoConfig.ts](src/electron/webchatAutoConfig.ts) | 1523 | 阶段 B（无头自动采集）的纯逻辑层：配置、采集账、去重判据、页内驱动脚本。 | normalizeCustomSite(fn), normalizeAutoConfig(fn), entryUrlFor(fn), parseAutoPatch(fn), autoDir(fn), autoConfigPath(fn), autoStatePath(fn), autoLedgerPath(fn), readAutoConfig(fn), writeAutoConfig(fn), normalizeAutoState(fn), normalizeRepairRecord(fn), readAutoState(fn), writeAutoState(fn), isAbnormalSiteStatus(fn), mergeRepairResults(fn), mergeRepairRound(fn), countAbnormal(fn), sitesToRepair(fn), clearAbnormalResults(fn), appendLedger(fn), withTimeout(fn), snapshotAfterRelease(fn), buildDriverScript(fn), isAllowedDetailUrl(fn), buildDetailExtractScript(fn), parseDriverResult(fn), formatDiag(fn), summarizeSteps(fn), pickNewChats(fn), judgeSite(fn), AUTO_DIR_NAME(const), AUTO_CONFIG_FILE(const), AUTO_STATE_FILE(const), AUTO_LEDGER_FILE(const), AUTO_MIN_INTERVAL(const), AUTO_MAX_INTERVAL(const), AUTO_DEFAULT_INTERVAL(const), AUTO_MAX_CHATS_PER_ROUND(const), AUTO_MAX_CHATS_MANUAL(const), AUTO_MAX_ATTEMPTS_ROUND(const), AUTO_MAX_ATTEMPTS_MANUAL(const), AUTO_MAX_CHATS_SWEEP(const), AUTO_MAX_ATTEMPTS_SWEEP(const), AUTO_SWEEP_MAX_BATCHES(const), AUTO_MIN_PER_ROUND(const), AUTO_MAX_PER_ROUND(const), DEFAULT_AUTO_CONFIG(const), SITE_ENTRY_URL(const), DEFAULT_AUTO_STATE(const), ABNORMAL_SITE_STATUSES(const), AUTO_SITE_BUDGET_MS(const), AUTO_LOAD_TIMEOUT_MS(const), CustomSiteDef(type), WebchatAutoConfig(type), SiteRoundResult(type), RoundSummary(type), AutoActivity(type), RepairRecord(type), AutoState(type), DriverChat(type), SidebarDiag(type), DriverStep(type), DriverResult(type), PageSnapshot(type), AutoPatch(type), SiteStatus(type), AbnormalSiteStatus(type) |
@@ -233,6 +234,7 @@
 | [src/shared/recallHardConfig.ts](src/shared/recallHardConfig.ts) | 114 | 硬前置召回 A/B/C 三层开关的**配置单一真源**（批次62 UI 开关）。 | validRecallHardPort(fn), validRecallUpstream(fn), recallHardBaseUrl(fn), normalizeRecallHardConfig(fn), memberForbiddenFields(fn), parseRecallHardPatch(fn), RECALL_HARD_CONFIG_FILE(const), DEFAULT_RECALL_HARD_CONFIG(const), RECALL_HARD_DEFAULT_PORT(const), RECALL_HARD_MIN_PORT(const), RECALL_HARD_MAX_PORT(const), MEMBER_EDITABLE_KEYS(const), RecallHardConfig(type) |
 | [src/shared/sessionKey.ts](src/shared/sessionKey.ts) | 6 | — | SESSION_STORAGE_KEY(const) |
 | [src/shared/storageMutationAuth.ts](src/shared/storageMutationAuth.ts) | 193 | 统一写权限闸门（P0-1~P0-4）：HTTP /api/kernel/invoke 与 Electron IPC 的 | authorizeStorageMutation(fn), StorageMutationInput(type), StorageMutation(type), StorageMutationVerdict(type) |
+| [src/shared/systemUsage.ts](src/shared/systemUsage.ts) | 29 | 运行状态卡的系统遥测口径（主进程采样 → 渲染层展示）。 | SystemUsageOk(type), SystemUsageFail(type), SystemUsageSnapshot(type) |
 | [src/shared/tenantDefaults.ts](src/shared/tenantDefaults.ts) | 24 | 批次45-A1 单一租户真源：本机规范租户三元组的**缺省值**与**校验**。 | normalizeTenantTriple(fn), DEFAULT_TENANT(const), TenantTriple(type) |
 | [src/shared/timeWindow.ts](src/shared/timeWindow.ts) | 143 | REQ-013 / C1：本地时区相对时间解析与「时间窗命中」判定（纯函数，零依赖）。 | parseRelativeTime(fn), extractQueryTimestamp(fn), hitTimeWindow(fn), DAY_MS(const), TIME_WINDOW_MARGIN_MS(const), TIME_WINDOW_BONUS(const), TimeIntent(type) |
 | [src/shared/webchatSites.ts](src/shared/webchatSites.ts) | 30 | 网页对话导出支持的站点（应用侧唯一词表）。 | webchatSiteLabel(fn), WEBCHAT_SITES(const), WebchatSite(type) |
@@ -418,7 +420,7 @@
 | [src/web/monitor/useToast.tsx](src/web/monitor/useToast.tsx) | 13 | — | useToast(fn) |
 | [src/web/overview/McpSwitchAlert.tsx](src/web/overview/McpSwitchAlert.tsx) | 65 | 首页「客户端 MCP 开关」提示条（T3 展示层 · 落点①）。 | McpSwitchAlert(fn), McpSwitchAlertProps(type) |
 | [src/web/overview/Overview.tsx](src/web/overview/Overview.tsx) | 136 | REQ-003 + REQ-005 配合展示（通览演示页） | Overview(fn) |
-| [src/web/overview/OverviewPage.tsx](src/web/overview/OverviewPage.tsx) | 1157 | 首页总览工作台（STRATUM 1:1 复刻 · 设计真源 stratum-a-full.html pg-home）： | deriveHomeView(fn), OverviewPage(fn), HomeDerived(type) |
+| [src/web/overview/OverviewPage.tsx](src/web/overview/OverviewPage.tsx) | 1152 | 首页总览工作台（STRATUM 1:1 复刻 · 设计真源 stratum-a-full.html pg-home）： | deriveHomeView(fn), OverviewPage(fn), HomeDerived(type) |
 | [src/web/overview/overviewEntry.tsx](src/web/overview/overviewEntry.tsx) | 20 | REQ-003 + REQ-005 通览演示页入口 | — |
 | [src/web/overview/overviewPageData.ts](src/web/overview/overviewPageData.ts) | 201 | 问账本（壳层「记忆助手」复用）：只转述真实账本快照能证实的内容，不编造模型回答。 | answerOverviewQuestion(fn), OVERVIEW_SUGGESTIONS(const), OverviewAnswer(type) |
 | [src/web/params/AppShellCard.tsx](src/web/params/AppShellCard.tsx) | 156 | 阶段 A · 参数页「后台常驻」卡片：托盘常驻 + 开机自启两个二选一开关。 | AppShellCard(fn) |
@@ -536,7 +538,7 @@
 | [src/web/shell/humanLog.ts](src/web/shell/humanLog.ts) | 164 | 底部「输出 / 问题」面板的人话翻译层（2026-11-22）： | humanActionLabel(fn), humanizeLogLine(fn), problemsIntro(fn), HumanLogLine(type), HumanSeverity(type) |
 | [src/web/shell/layers.ts](src/web/shell/layers.ts) | 79 | L1–L6 / L0 面板真实数据（S7）：只在中心页为「分层 L1–L6」或「L0 密文」时显示的壳层条。 | loadLayerPanel(fn), PANEL_LAYERS(const), LayerCount(type), LayerPanelView(type), PanelLayer(type) |
 | [src/web/shell/navCounts.ts](src/web/shell/navCounts.ts) | 45 | 批次54：功能导航角标的真实数据加载器。 | loadNavCounts(fn), NavCountId(type), NavCounts(type) |
-| [src/web/shell/overview.ts](src/web/shell/overview.ts) | 646 | 壳层「概览」数据条（批次48 S2）：只从真实链路取值，逐项标明来源与失败原因。 | auditMemo(fn), probeHealth(fn), loadMcpPanel(fn), loadOverview(fn), HEALTH_PROBE_TIMEOUT_MS(const), OverviewHealth(type), OverviewBilling(type), OverviewAuditRow(type), OverviewRecentAudits(type), OverviewConflictQueue(type), OverviewTodayPanel(type), OverviewTokenPanel(type), OverviewRefinePanel(type), OverviewMcpRow(type), OverviewMcpPanel(type), OverviewEngineRow(type), OverviewEnginePanel(type), OverviewDataRoot(type), OverviewL0Write(type), OverviewSnapshot(type) |
+| [src/web/shell/overview.ts](src/web/shell/overview.ts) | 670 | 壳层「概览」数据条（批次48 S2）：只从真实链路取值，逐项标明来源与失败原因。 | auditMemo(fn), probeHealth(fn), loadMcpPanel(fn), loadSystemUsage(fn), loadOverview(fn), HEALTH_PROBE_TIMEOUT_MS(const), OverviewHealth(type), OverviewBilling(type), OverviewAuditRow(type), OverviewRecentAudits(type), OverviewConflictQueue(type), OverviewTodayPanel(type), OverviewTokenPanel(type), OverviewRefinePanel(type), OverviewMcpRow(type), OverviewMcpPanel(type), OverviewEngineRow(type), OverviewEnginePanel(type), OverviewDataRoot(type), OverviewL0Write(type), OverviewSnapshot(type), OverviewSystemUsage(type) |
 | [src/web/shell/shellStatus.ts](src/web/shell/shellStatus.ts) | 198 | REQ-014 / T7（C8）：侧栏状态卡的真实数据加载器。 | loadPendingCount(fn), loadRefineBrief(fn), loadMcpSwitchBrief(fn), loadWebIssueBrief(fn), loadShellStatus(fn), toNavStatusSource(fn), SHELL_STATUS_POLL_MS(const), RefineBrief(type), McpSwitchBrief(type), WebIssueBrief(type), ShellStatusSnapshot(type) |
 | [src/web/shell/statusbar.ts](src/web/shell/statusbar.ts) | 137 | 状态栏真实数据（S7）：账本位置 / L0 保险库状态 / 采集器后台状态。 | loadL0Write(fn), loadL0Status(fn), loadCollectorStatus(fn), loadStatusbar(fn), shortLocation(fn), StoragePlaceView(type), CollectorView(type), StatusSnapshot(type), L0WriteView(type), StatusbarPart(type) |
 | [src/web/shell/strataScale.ts](src/web/shell/strataScale.ts) | 92 | 功能导航栏底部的「层级刻度」（批次53 定义 / 批次55 改数据源）：L0–L6 七档的真实计数。 | strataViewFromOverview(fn), STRATA_LAYERS(const), StrataLayerSpec(type), StrataRowView(type), StrataScaleView(type), StrataSnapshotLike(type), StrataLayerId(type) |
@@ -884,7 +886,7 @@ src/core/memagent/webchatAudit.ts d81d76202825
 src/core/memagent/webchatAuditStore.ts e3c4a0a6445e
 src/core/memagent/webchatPurge.ts c03228de79fa
 src/core/memagent/webhook.ts c68effcdd311
-src/desktop/hostBridge.ts 88453075c310
+src/desktop/hostBridge.ts b9dd94664cfc
 src/desktop/hostScan.ts 186d00e075c1
 src/desktop/ipcStorage.ts fe0199a43c07
 src/electron/actionLog.ts 4f0d6d2ad7da
@@ -909,24 +911,25 @@ src/electron/host-hooks/session_review_patch.mjs 2221d632dff5
 src/electron/hostHookInject.ts 62cca5672b79
 src/electron/hostScan.ts 694d58d7048c
 src/electron/hybridAssembly.ts 06a2ba764eec
-src/electron/ipcChannels.ts 3f121a3d155b
+src/electron/ipcChannels.ts e6702bb09fd4
 src/electron/l0KeyringStore.ts 0f5b94f2375a
 src/electron/l0LedgerAccess.ts af8c1a25e7ff
 src/electron/lifecycleIpc.ts 87940c275ecf
 src/electron/llmBilling.ts d595849943b0
 src/electron/llmGateway.ts 3a0d378db466
-src/electron/main.ts bf6a8f1b8bab
+src/electron/main.ts c9d551252d81
 src/electron/mcpBridgeScript.ts 506265c204e7
 src/electron/mcpClients.ts 74d08de18c46
 src/electron/mcpProbe.ts 3e135ad83259
 src/electron/ownerBindings.ts eedb9bf6c881
-src/electron/preload.ts bfdbc986484c
+src/electron/preload.ts 1ad7fe3d1feb
 src/electron/recallGateway.ts 73955c936ed4
 src/electron/recallHard.ts 64a9af74ce5e
 src/electron/recallHookScript.ts 45175ce0c9d1
 src/electron/reflectIpc.ts ba4182be6546
 src/electron/runHostHookAutoInject.ts ce3f4305cf54
 src/electron/storageIpc.ts 6875b2a9a35b
+src/electron/systemUsage.ts ca2b80207718
 src/electron/tenantSource.ts 87de24ab1084
 src/electron/webchatAutoCollect.ts 0aa630aebf03
 src/electron/webchatAutoConfig.ts eed09340b656
@@ -959,6 +962,7 @@ src/shared/proxyAccounting.ts 5af6f44a262f
 src/shared/recallHardConfig.ts 6dfca4e6477d
 src/shared/sessionKey.ts ab2fa7617802
 src/shared/storageMutationAuth.ts 04b5168c3182
+src/shared/systemUsage.ts 80e3779169bc
 src/shared/tenantDefaults.ts 881e1ff9c969
 src/shared/timeWindow.ts a3da99f12d96
 src/shared/webchatSites.ts c3c69f88cd38
@@ -980,7 +984,7 @@ src/web/AgentOnboard/agentOnboardEntry.tsx 84134b804309
 src/web/AgentOnboard/autoDiscovery.ts 8954a2bd09a4
 src/web/AgentOnboard/autoOnboard.ts 5253049c9233
 src/web/AgentOnboard/cards.ts a085fc6e16e8
-src/web/AgentOnboard/coreOnboard.ts 32ff2c65f7ba
+src/web/AgentOnboard/coreOnboard.ts aa95058f801c
 src/web/AgentOnboard/ledger.ts c82b1bd2dc75
 src/web/AgentOnboard/onboardState.ts 3b1368aac6d8
 src/web/AgentOnboard/startupAutoOnboard.ts 5c3242001170
@@ -1134,7 +1138,7 @@ src/web/monitor/useMonitorReal.ts b9184ed358ae
 src/web/monitor/useToast.tsx 85cd09d2e1f5
 src/web/overview/McpSwitchAlert.tsx a2936cd108fa
 src/web/overview/Overview.tsx af714c83cbf8
-src/web/overview/OverviewPage.tsx e7f2f20d8ae5
+src/web/overview/OverviewPage.tsx 0eb9d326a0bc
 src/web/overview/overviewEntry.tsx 5f4488678cc7
 src/web/overview/overviewPageData.ts 73b8ca98a22a
 src/web/params/AppShellCard.tsx a8937554be29
@@ -1252,7 +1256,7 @@ src/web/shell/dock.ts ef9dface9fb6
 src/web/shell/humanLog.ts 961e90e0e45a
 src/web/shell/layers.ts 94fb183fba90
 src/web/shell/navCounts.ts 29d436b7129f
-src/web/shell/overview.ts 3762df45e447
+src/web/shell/overview.ts 89b0271b0bd0
 src/web/shell/shellStatus.ts 228e63b93b1b
 src/web/shell/statusbar.ts 7d12ffcd8319
 src/web/shell/strataScale.ts 1f27d6bde9d4

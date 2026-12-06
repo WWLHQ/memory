@@ -28,6 +28,7 @@ import { classifyExternalLink } from '../shared/externalLink.ts';
 import { scanHost } from './hostScan.ts';
 import { IPC, missingChannels, handleBootFailure, SHELL_SHORTCUT_CHANNEL, type ShellShortcut } from './ipcChannels.ts';
 import { initAgentProbe, getMonitorStats } from './agentProbe.ts';
+import { sampleSystemUsage } from './systemUsage.ts';
 import { createStorageReadWriteHandlers } from './storageIpc.ts';
 import { checkDataUse } from './dataUseGate.ts';
 import { initActionLog, actionLog, actionLogError, tailActionLog } from './actionLog.ts';
@@ -4215,6 +4216,8 @@ async function bootstrap(): Promise<void> {
   // 原子任务 B：监控仪表盘只读聚合（Agent 健康 + 写入率 + 校验异常）由主进程定时拨测提供。
   // 注册 IPC（公开只读观测，不需会话）；启动 60s 一轮拨测 + 慢计算缓存 + 每 5 分钟落 agent_probe 审计。
   handleIpc(IPC.monitorStats, () => getMonitorStats());
+  // 首页运行状态卡：整机 CPU / 内存只读采样（公开观测，不需会话）
+  handleIpc(IPC.systemUsage, () => sampleSystemUsage());
   initAgentProbe({
     storage,
     ledgerDir: LIB_PATHS?.ledgerDir ?? USER_DATA,

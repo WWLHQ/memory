@@ -1,5 +1,5 @@
 ﻿// 首页总览工作台（STRATUM 1:1 复刻 · 设计真源 stratum-a-full.html pg-home）：
-// af-head → L0/MCP 提示 → 效果四卡 → 双栏（左：图谱/异常/最近审计；右：今日概览/TOKEN 节省率/补炼/MCP/引擎）→ 页脚端口行。
+// af-head → L0/MCP 提示 → 效果四卡 → 双栏（左：图谱/近 1 小时召回/需要处理；右：运行状态/今日概览/TOKEN 节省率/补炼/MCP/引擎）→ 页脚端口行。
 // 所有读数来自 loadOverview 单次真实取数：内核账本 / 审计 / 主进程 IPC（refine:state · mcp:clients · llm:config · dataRoot:get）/ /api/health。
 // 读不到就显示「读不到 / 未取数 / —」并给原因，绝不用演示数或 0 冒充成功读数。
 // 问账本问答框已独立为整页（assistant.html · src/web/assistant/AssistantPage.tsx），本页不再渲染底部输入框。
@@ -7,12 +7,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   loadMcpPanel,
   loadOverview,
+  loadSystemUsage,
   type OverviewSnapshot,
   type OverviewRefinePanel,
   type OverviewMcpPanel,
   type OverviewEnginePanel,
   type OverviewTokenPanel,
   type OverviewTodayPanel,
+  type OverviewSystemUsage,
 } from '../shell/overview.ts';
 import { useHostTheme } from '../shared/hostTheme.ts';
 import { formatSavedPct } from '../shared/savedPct.ts';
@@ -168,9 +170,9 @@ export function deriveHomeView(s: OverviewSnapshot): HomeDerived {
 
 /** 效果证据四卡（真实账本聚合；空账本 = 未取数，不伪造演示数字）。
  *  版式对齐 design/ui/首页_插入总览模块_设计稿.html 的 .home-kpi；
- *  徽标只写可验证口径（账本累计/本机账本/估算/未取数），不写「近 30 天」等账本没有的窗口。 */
+ *  徽标只写可验证口径（累计/本机账本/估算/未取数），不写「近 30 天」等账本没有的窗口。 */
 const KPI_TONE = ['', 'green', 'violet', 'amber'] as const;
-const KPI_BADGE = ['账本累计', '账本累计', '本机账本', '估算'] as const;
+const KPI_BADGE = ['累计', '累计', '本机账本', '估算'] as const;
 
 function splitBig(big: string): { head: string; tail: string } {
   const m = big.match(/^([^\s]+)\s+(.+)$/);
@@ -565,20 +567,6 @@ function StrataRow({ graph }: { graph: LayerGraph }) {
   );
 }
 
-/** 异常行：设计稿模板 = af-alert（error→bad / 其余→warn）+ tag + 单行文本 + rid mono 内联（无独立卡片版式）。 */
-function AnomalyRow({ a }: { a: RawAnomaly }) {
-  const err = a.level === 'error';
-  return (
-    <div className={`af-alert ${err ? 'bad' : 'warn'}`}>
-      <span className="tag">{err ? '阻断' : '提醒'}</span>
-      <span style={{ minWidth: 0 }}>
-        {a.title}{a.detail ? `：${a.detail}` : ''}
-        {a.request_id ? <span className="af-mono" style={{ marginLeft: 6, opacity: .8 }}>{a.request_id}</span> : null}
-      </span>
-    </div>
-  );
-}
-
 /** 补炼队列：设计稿模板 = af-ph(h3 + 今日 hint，无链接) + prog + prog-lb + 两行说明列表；引擎态并入「运行中/待引擎」行。 */
 function RefinePanel({ p }: { p: OverviewRefinePanel }) {
   if (!p.available || !p.ok || !p.view) {
@@ -737,6 +725,44 @@ function TokenPanel({ p }: { p: OverviewTokenPanel }) {
   );
 }
 
+function usageTone(pct: number | null): '' | 'warn' | 'bad' {
+  if (pct == null) return '';
+  if (pct >= 90) return 'bad';
+  if (pct >= 75) return 'warn';
+  return '';
+}
+
+function fmtMemGb(bytes: number | null): string {
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return '未取数';
+  return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+}
+
+/** 运行状态里的整机 CPU / 内存：桌面主进程真实采样；浏览器或读不到一律「未取数」。 */
+function SystemUsageRows({ u }: { u?: OverviewSystemUsage }) {
+  const ok = u?.ok === true;
+  const cpu = ok && u.cpuPct != null ? `${u.cpuPct.toFixed(1)}%` : ok ? '采样中' : '未取数';
+  const mem = ok && u.memPct != null ? `${u.memPct.toFixed(1)}%` : ok ? '采样中' : '未取数';
+  const memTitle = ok
+    ? `已用 ${fmtMemGb(u.memUsedBytes)} / 共 ${fmtMemGb(u.memTotalBytes)}`
+    : (u?.error ?? '系统遥测不可用');
+  return (
+    <>
+      <div className="status-row" data-testid="home-cpu">
+        <span className={`dot ${ok && u.cpuPct != null ? usageTone(u.cpuPct) : 'none'}`.trim()} />
+        <span className="nm">CPU 使用率</span>
+        <b title={ok ? '整机 CPU 使用率（主进程采样）' : (u?.error ?? '未取数')}>{cpu}</b>
+        <span className="link" style={{ cursor: 'default' }}>整机</span>
+      </div>
+      <div className="status-row" data-testid="home-mem">
+        <span className={`dot ${ok && u.memPct != null ? usageTone(u.memPct) : 'none'}`.trim()} />
+        <span className="nm">内存使用率</span>
+        <b title={memTitle}>{mem}</b>
+        <span className="link" style={{ cursor: 'default' }}>整机</span>
+      </div>
+    </>
+  );
+}
+
 /** payload 走势（近 N 次召回 payload_tokens；纯真实序列，不足 2 个样本不画） */
 function Sparkline({ series }: { series: number[] }) {
   const w = 280, h = 34, pad = 3;
@@ -860,6 +886,25 @@ export function OverviewPage() {
     }, MCP_SWITCH_POLL_MS);
     return () => clearInterval(timer);
   }, []);
+
+  /** CPU / 内存实时值：桌面主进程采样；每 5 秒刷新，只合并这两个读数，不重读账本。 */
+  const hasSystemUsage = snap?.systemUsage != null;
+  useEffect(() => {
+    if (!hasSystemUsage) return;
+    let cancelled = false;
+    let timer = 0;
+    const tick = async () => {
+      if (!document.hidden) {
+        try {
+          const systemUsage = await loadSystemUsage();
+          if (!cancelled) setSnap((prev) => (prev ? { ...prev, systemUsage } : prev));
+        } catch { /* 读取失败：保留上一轮，卡片按字段自身状态诚实显示 */ }
+      }
+      if (!cancelled) timer = window.setTimeout(tick, 5000);
+    };
+    timer = window.setTimeout(tick, 5000);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [hasSystemUsage]);
 
   const switchState = useMemo(
     () => (snap && view
@@ -1003,58 +1048,13 @@ export function OverviewPage() {
                     <StrataRow graph={view.graph} />
                   </section>
 
-                  <section className="af-panel">
-                    <div className="af-ph"><h3>异常速览</h3><span className="hint">近 30 分钟 · 窗口聚合</span></div>
-                    <div className="af-pb" data-testid="home-anomalies">
-                      {view.anomalies.length === 0
-                        ? <p className="af-note">账本里没有异常：无 LLM 降级、召回零命中或 L0 写入锁定记录。</p>
-                        : (
-                          <>
-                            <div className="af-stack" style={{ gap: 7 }}>
-                              {view.anomalies.map((a, i) => <AnomalyRow key={`${a.title}-${i}`} a={a} />)}
-                            </div>
-                            <p className="af-note" style={{ marginTop: 8 }}>正文不进首页；本条随窗口老化自动消失，可凭 request_id 到日志页真查。</p>
-                          </>
-                        )}
-                    </div>
-                  </section>
-
-                  <section className="af-panel">
-                    <div className="af-ph">
-                      <h3>最近审计</h3>
-                      <span className="hint">{snap.recentAudits.ok ? `audit.jsonl · 追加式 · ${snap.recentAudits.total} 行` : 'audit.jsonl'}</span>
-                    </div>
-                    {!snap.recentAudits.ok
-                      ? <div className="af-pb"><div className="af-note bad">{snap.recentAudits.error ?? '审计未取到'}</div></div>
-                      : snap.recentAudits.rows.length === 0
-                        ? <div className="af-pb"><div className="af-note">账本为空：还没有审计记录。</div></div>
-                        : (
-                          <div className="af-audit" data-testid="home-audit">
-                            {snap.recentAudits.rows.map((r, i) => (
-                              <div className="row" key={`${r.t}-${i}`}>
-                                <span className="t">{r.t}</span>
-                                <span className="a">{r.action}</span>
-                                <span className="m">{r.memo}</span>
-                              </div>
-                            ))}
-                            <div className="row more">
-                              <button className="af-link" type="button" onClick={() => requestShellView('audit')}>查看全部审计 →</button>
-                            </div>
-                          </div>
-                        )}
-                  </section>
+                  <RecallTable snap={snap} />
 
                   <WorkList snap={snap} view={view} />
-                  <RecallTable snap={snap} />
                 </div>
 
                 <div className="ov-right home-rail af-stack">
-                  {/* 右栏顺序（用户 2026-11-21）：今日概览上移至 TOKEN 节省率位置（首位），其余顺延 */}
-                  <TodayPanel p={snap.today} />
-                  <TokenPanel p={snap.token} />
-                  <RefinePanel p={snap.refine} />
-                  <McpPanel p={snap.mcp} />
-                  <EnginePanel p={snap.engines} />
+                  {/* 右栏顺序（2026-12-06）：运行状态置顶；其后今日概览 → TOKEN 节省率 → 补炼 → MCP → 引擎 */}
                   <section className="card" data-testid="home-status">
                     <div className="card-hd">
                       <h2>运行状态</h2>
@@ -1100,20 +1100,15 @@ export function OverviewPage() {
                           : '未配置'}</b>
                         <button className="link" type="button" onClick={() => requestShellView('cost')}>配置</button>
                       </div>
+                      <SystemUsageRows u={snap.systemUsage} />
                     </div>
                   </section>
 
-                  <section className="card" data-testid="home-quick">
-                    <div className="card-hd"><h2>快捷入口</h2></div>
-                    <div className="card-bd" style={{ padding: 9 }}>
-                      <div className="quick-grid">
-                        <button className="quick-tile" type="button" onClick={() => requestShellView(snap.session ? 'write' : 'login')}><span className="qi">＋</span><span>写入记忆</span></button>
-                        <button className="quick-tile" type="button" onClick={() => requestShellView(snap.session ? 'retrieval' : 'login')}><span className="qi">⌕</span><span>检索</span></button>
-                        <button className="quick-tile" type="button" onClick={() => requestShellView(snap.session ? 'dispute' : 'login')}><span className="qi">⚖</span><span>冲突裁决</span>{snap.conflictQueue?.ok && (snap.conflictQueue.count ?? 0) > 0 ? <em>{snap.conflictQueue.count}</em> : null}</button>
-                        <button className="quick-tile" type="button" onClick={() => requestShellView('logs')}><span className="qi">≡</span><span>日志</span></button>
-                      </div>
-                    </div>
-                  </section>
+                  <TodayPanel p={snap.today} />
+                  <TokenPanel p={snap.token} />
+                  <RefinePanel p={snap.refine} />
+                  <McpPanel p={snap.mcp} />
+                  <EnginePanel p={snap.engines} />
                 </div>
               </div>
 
@@ -1121,7 +1116,7 @@ export function OverviewPage() {
 
               <div className="home-foot">
                 <span>口径：本机内核账本；数字可溯源到审计。</span>
-                <span>{snap.recentAudits.ok ? `audit.jsonl ${snap.recentAudits.total} 行` : 'audit.jsonl 不可读'}</span>
+                <span>{snap.facts ? `近 1 小时召回 ${snap.facts.recallHour ?? '未取数'} 次` : '近 1 小时召回未取数'}</span>
                 <span className="right" data-testid="overview-foot-source">
                   数据来源 getHomeFeed（单次账本读取） · {view.dateText} 更新
                 </span>

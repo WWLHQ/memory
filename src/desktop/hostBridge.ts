@@ -142,6 +142,8 @@ export type HostMethod =
   | 'webchatAuto:state' | 'webchatAuto:set' | 'webchatAuto:run' | 'webchatAuto:sweep' | 'webchatAuto:clearIssues' | 'webchatAuto:login'
   /** 原子任务 B：监控仪表盘只读聚合（Agent 健康 + 写入率 + 校验异常）；公开观测 */
   | 'monitor:stats'
+  /** 首页运行状态卡：整机 CPU / 物理内存只读采样；公开观测 */
+  | 'system:usage'
   /** P2.5：dense 全量预热进度（只读观测，参数页进度条用） */
   | 'hybrid:warmupStatus';
 
@@ -296,6 +298,7 @@ const CHANNEL_TO_NATIVE: Record<HostMethod, [string, string]> = {
   'webchatAuto:clearIssues': ['webchatAuto', 'clearIssues'],
   'webchatAuto:login': ['webchatAuto', 'login'],
   'monitor:stats': ['monitor', 'stats'],
+  'system:usage': ['system', 'usage'],
 };
 
 /** 顶层窗口是否具备原生 preload 能力 */

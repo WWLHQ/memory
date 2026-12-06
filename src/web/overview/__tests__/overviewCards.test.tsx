@@ -18,9 +18,14 @@ const css = [
 const h = vi.hoisted(() => ({
   loadOverview: vi.fn(),
   loadMcpPanel: vi.fn(),
+  loadSystemUsage: vi.fn(),
 }));
 
-vi.mock('../../shell/overview.ts', () => ({ loadOverview: h.loadOverview, loadMcpPanel: h.loadMcpPanel }));
+vi.mock('../../shell/overview.ts', () => ({
+  loadOverview: h.loadOverview,
+  loadMcpPanel: h.loadMcpPanel,
+  loadSystemUsage: h.loadSystemUsage,
+}));
 vi.mock('../../kernel.ts', () => ({ rebuildKernelForDataPlane: vi.fn() }));
 vi.mock('../../shared/hostTheme.ts', () => ({ useHostTheme: () => 'light' }));
 vi.mock('../../shared/shellNavigate.ts', () => ({ requestShellView: vi.fn() }));
@@ -76,6 +81,7 @@ function snap(over: Partial<OverviewSnapshot> = {}): OverviewSnapshot {
     mcp: MCP_OK,
     engines: ENGINES_OK,
     dataRoot: { available: true, root: 'D:\\data', error: null },
+    systemUsage: { ok: true, checkedAt: 1, cpuPct: 12.3, memUsedBytes: 8 * 1024 ** 3, memTotalBytes: 16 * 1024 ** 3, memPct: 50, error: null },
     l0Write: { available: true, unlocked: true, detail: null },
     ...over,
   };
@@ -98,7 +104,9 @@ describe('效果证据四卡：结构与顺序（真实渲染）', () => {
   beforeEach(() => {
     h.loadOverview.mockReset();
     h.loadMcpPanel.mockReset();
+    h.loadSystemUsage.mockReset();
     h.loadMcpPanel.mockResolvedValue(MCP_OK);
+    h.loadSystemUsage.mockResolvedValue({ ok: true, checkedAt: 2, cpuPct: 13.4, memUsedBytes: 9 * 1024 ** 3, memTotalBytes: 16 * 1024 ** 3, memPct: 56.3, error: null });
   });
 
   it('四卡同容器、同 class，hk-top/hk-value/hk-foot 齐全；图标 emoji 不渲染', async () => {
@@ -115,16 +123,16 @@ describe('效果证据四卡：结构与顺序（真实渲染）', () => {
       expect(card.querySelector('.hk-foot')).not.toBeNull();
       expect(card.querySelector('.hk-label')!.textContent).not.toMatch(/[🪙⚡🔁💸]/u);
     }
-    // 真实徽标不冒充窗口：账本没有「近 30 天」聚合，就只写「账本累计」
-    expect(wrap.textContent).toContain('账本累计');
+    // 真实徽标不冒充窗口：账本没有「近 30 天」聚合，Token/效率卡只写「累计」
+    expect(wrap.textContent).toContain('累计');
     expect(wrap.textContent).not.toContain('近 30 天');
   });
 
-  it('批次52 右栏顺序：今日概览上移至首位（原 TOKEN 节省率位置）→ TOKEN → 补炼 → MCP → 引擎', async () => {
+  it('右栏顺序：运行状态置顶 → 今日概览 → TOKEN → 补炼 → MCP → 引擎', async () => {
     h.loadOverview.mockResolvedValue(snap());
     render(<OverviewPage />);
-    await waitFor(() => expect(screen.getByTestId('home-today')).toBeInTheDocument());
-    const order = ['home-today', 'home-token', 'home-refine', 'home-mcp', 'home-engine'].map((id) => screen.getByTestId(id));
+    await waitFor(() => expect(screen.getByTestId('home-status')).toBeInTheDocument());
+    const order = ['home-status', 'home-today', 'home-token', 'home-refine', 'home-mcp', 'home-engine'].map((id) => screen.getByTestId(id));
     expect(order[0].parentElement).toBe(order[1].parentElement);
     for (let i = 0; i < order.length - 1; i += 1) {
       expect(order[i].compareDocumentPosition(order[i + 1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -156,22 +164,41 @@ describe('效果证据四卡：结构与顺序（真实渲染）', () => {
     expect(screen.getAllByRole('button', { name: '登录' }).length).toBeGreaterThan(0);
   });
 
-  it('新版式四块真实区域齐全：需要处理 / 近 1 小时召回 / 运行状态 / 记忆层级', async () => {
+  it('新版式真实区域：需要处理 / 近 1 小时召回 / 运行状态 / 记忆层级；异常速览与快捷入口已取消', async () => {
     h.loadOverview.mockResolvedValue(snap());
     render(<OverviewPage />);
     expect(await screen.findByTestId('home-worklist')).toBeInTheDocument();
-    expect(screen.getByTestId('home-recall-table')).toBeInTheDocument();
+    expect(screen.getAllByTestId('home-recall-table')).toHaveLength(1);
     expect(screen.getByTestId('home-status')).toBeInTheDocument();
-    expect(screen.getByTestId('home-quick')).toBeInTheDocument();
+    expect(screen.queryByTestId('home-quick')).toBeNull();
+    expect(screen.queryByTestId('home-anomalies')).toBeNull();
+    expect(screen.queryByTestId('home-audit')).toBeNull();
     expect(screen.getByTestId('home-layer-card')).toBeInTheDocument();
     expect(screen.getByTestId('home-overview-embed')).toBeInTheDocument();
     // 召回表：真实 query、命中、质量缺失显示未记录、无 request_id 显示账本无链路
     expect(screen.getByText('首页信息架构')).toBeInTheDocument();
     expect(screen.getAllByText('未记录').length).toBeGreaterThan(0);
     expect(screen.getByText('账本无链路')).toBeInTheDocument();
+    // 运行状态卡：真实 CPU / 内存读取 + 整机标注
+    expect(screen.getByTestId('home-cpu').textContent).toContain('12.3%');
+    expect(screen.getByTestId('home-mem').textContent).toContain('50.0%');
+    expect(screen.getByTestId('home-cpu').textContent).toContain('整机');
+    expect(screen.getByTestId('home-mem').textContent).toContain('整机');
   });
 
-  it('异常速览 = af-alert 模板行（error→bad）+ hint 近 30 分钟', async () => {
+  it('系统遥测读不到 → CPU / 内存如实「未取数」，不拿 0 冒充', async () => {
+    h.loadOverview.mockResolvedValue(snap({
+      systemUsage: { ok: false, checkedAt: 1, cpuPct: null, memUsedBytes: null, memTotalBytes: null, memPct: null, error: '非桌面壳：无 system:usage 通道' },
+    }));
+    render(<OverviewPage />);
+    const cpu = await screen.findByTestId('home-cpu');
+    expect(cpu.textContent).toContain('未取数');
+    expect(cpu.textContent).not.toContain('0.0%');
+    expect(screen.getByTestId('home-mem').textContent).toContain('未取数');
+    expect(screen.getByTestId('home-cpu').querySelector('b')?.getAttribute('title')).toContain('无 system:usage 通道');
+  });
+
+  it('异常不再单独成卡，但仍进入「需要处理」待办', async () => {
     h.loadOverview.mockResolvedValue(snap({
       raw: {
         gains: [], activeMemories: [], todos: [],
@@ -179,13 +206,9 @@ describe('效果证据四卡：结构与顺序（真实渲染）', () => {
       },
     }));
     render(<OverviewPage />);
-    const wrap = await screen.findByTestId('home-anomalies');
-    const ph = wrap.parentElement!.querySelector('.af-ph')!;
-    expect(ph.querySelector('.hint')!.textContent).toBe('近 30 分钟 · 窗口聚合');
-    const alert = wrap.querySelector('.af-alert.bad')!;
-    expect(alert).not.toBeNull();
-    expect(alert.textContent).toContain('LLM 降级');
-    expect(alert.textContent).toContain('req_ab12');
+    const worklist = await screen.findByTestId('home-worklist');
+    expect(worklist.textContent).toContain('LLM 降级');
+    expect(screen.queryByTestId('home-anomalies')).toBeNull();
   });
 
   it('层级条不再按层配色：strata bar 走默认 accent（设计稿口径）', () => {

@@ -5,6 +5,7 @@ import { IPC, SHELL_SHORTCUT_CHANNEL, type ShellShortcut } from './ipcChannels.t
 import { SESSION_STORAGE_KEY } from '../shared/sessionKey.ts';
 import type { ActionLogTailResult } from '../shared/actionLog.ts';
 import type { DenseWarmupStatus } from '../shared/denseWarmupStatus.ts';
+import type { SystemUsageSnapshot } from '../shared/systemUsage.ts';
 
 /**
  * 批次26-B P1-2：数据面 IPC 的会话自动附带。
@@ -506,6 +507,11 @@ const monitor = {
   stats: () => ipcRenderer.invoke(IPC.monitorStats),
 };
 
+// 首页运行状态卡：整机 CPU / 物理内存只读采样。公开观测，不需会话。
+const system = {
+  usage: () => ipcRenderer.invoke(IPC.systemUsage) as Promise<SystemUsageSnapshot>,
+};
+
 /**
  * 顶部自绘标题栏（批次48 S10）：把壳层当前主题同步给主进程的窗口按钮覆盖层。
  * 只改系统绘制的三个按钮的底色/符号色；按钮行为（最小化/最大化/关闭）仍归系统。
@@ -525,4 +531,4 @@ const shell = {
 };
 
 contextBridge.exposeInMainWorld('__ELECTRON__', true);
-contextBridge.exposeInMainWorld('api', { storage, reflect, lifecycle, personal, hostScan, hostAgentDetect, tenant, ownerBindings, mcpClients, collector, chatExports, webchatExport, webchatAudit, webchatPurge, webchatExt, backup, dataRoot, log, recallWarmup, l0, setup, legacy, ledgerReset, rulesRejudge, ledgerFields, refineQueue, sync, llm, recallHard, appShell, webchatAuto, monitor, shell });
+contextBridge.exposeInMainWorld('api', { storage, reflect, lifecycle, personal, hostScan, hostAgentDetect, tenant, ownerBindings, mcpClients, collector, chatExports, webchatExport, webchatAudit, webchatPurge, webchatExt, backup, dataRoot, log, recallWarmup, l0, setup, legacy, ledgerReset, rulesRejudge, ledgerFields, refineQueue, sync, llm, recallHard, appShell, webchatAuto, monitor, system, shell });

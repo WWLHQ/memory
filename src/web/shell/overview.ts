@@ -26,6 +26,7 @@ import { getDataRoot } from '../memory/dataRoot.ts';
 import { humanErrorText } from '../shared/kernelLoad.tsx';
 import { computeSavedPct } from '../shared/savedPct.ts';
 import type { McpWireState } from '../../agentOnboard/mcpClients.ts';
+import type { SystemUsageSnapshot } from '../../shared/systemUsage.ts';
 import { coreListConflicts } from '../../core/memagent/conflict.ts';
 
 export interface OverviewHealth {
@@ -135,6 +136,9 @@ export interface OverviewEnginePanel {
   error: string | null;
 }
 
+/** 运行状态卡的系统遥测（主进程 system:usage；浏览器或失败时 ok=false + 原因） */
+export type OverviewSystemUsage = SystemUsageSnapshot;
+
 /** 数据根（dataRoot:get）；非桌面壳诚实不可用 */
 export interface OverviewDataRoot {
   available: boolean;
@@ -193,6 +197,8 @@ export interface OverviewSnapshot {
   mcp: OverviewMcpPanel;
   engines: OverviewEnginePanel;
   dataRoot: OverviewDataRoot;
+  /** 整机 CPU / 内存实时采样；老快照或浏览器模式可缺省（卡片显示未取数） */
+  systemUsage?: OverviewSystemUsage;
 }
 
 interface RawBillingEngine {
@@ -513,6 +519,21 @@ async function loadEnginePanel(sid: string | null): Promise<OverviewEnginePanel>
   }
 }
 
+/** 系统遥测：主进程只读采样；非桌面壳/失败一律 ok:false + 原因，不补 0。 */
+export async function loadSystemUsage(): Promise<OverviewSystemUsage> {
+  const empty = (error: string): OverviewSystemUsage => ({
+    ok: false, checkedAt: Date.now(), cpuPct: null, memUsedBytes: null, memTotalBytes: null, memPct: null, error,
+  });
+  if (hostCapability() === 'none') return empty('非桌面壳：无 system:usage 通道');
+  try {
+    const r = await hostCall<SystemUsageSnapshot>('system:usage', []);
+    if (!r || typeof r !== 'object') return empty('主进程未返回系统遥测');
+    return r;
+  } catch (e) {
+    return empty(`系统遥测读取失败：${describeError(e)}`);
+  }
+}
+
 /** 数据根：dataRoot:get 真目录；非桌面壳诚实不可用 */
 async function loadDataRoot(): Promise<OverviewDataRoot> {
   if (hostCapability() === 'none') {
@@ -567,6 +588,7 @@ export async function loadOverview(): Promise<OverviewSnapshot> {
     dataRoot,
     l0WriteGuard,
     conflictQueue,
+    systemUsage,
   ] = await Promise.all([
     getHomeFeed(getKernelStorage()).catch((e) => ({
       raw: { gains: [], anomalies: [], activeMemories: [], todos: [] } as RawHomeFeed,
@@ -588,6 +610,7 @@ export async function loadOverview(): Promise<OverviewSnapshot> {
     loadDataRoot(),
     loadL0WriteBounded(),
     loadConflictQueue(),
+    loadSystemUsage(),
   ]);
 
   const f = feed as typeof feed & {
@@ -630,6 +653,7 @@ export async function loadOverview(): Promise<OverviewSnapshot> {
     mcp,
     engines,
     dataRoot,
+    systemUsage,
     // 写锁只认 shared/l0WriteState（内核 getWriteStatus）—— 成员也读得到；
     // 不再从 requireAdmin 的 l0Status 里取，否则成员会被误报「读不到写锁」。
     l0Write: l0WriteGuard.status === 'ok'

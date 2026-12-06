@@ -15,7 +15,13 @@ const h = vi.hoisted(() => ({
   l0UnlockWriteForMember: vi.fn(),
 }));
 
-vi.mock('../../shell/overview.ts', () => ({ loadOverview: h.loadOverview, loadMcpPanel: h.loadMcpPanel }));
+vi.mock('../../shell/overview.ts', () => ({
+  loadOverview: h.loadOverview,
+  loadMcpPanel: h.loadMcpPanel,
+  loadSystemUsage: vi.fn(async () => ({
+    ok: false, checkedAt: Date.now(), cpuPct: null, memUsedBytes: null, memTotalBytes: null, memPct: null, error: '测试未提供系统遥测',
+  })),
+}));
 vi.mock('../../kernel.ts', () => ({
   rebuildKernelForDataPlane: vi.fn(),
   getKernel: () => ({
