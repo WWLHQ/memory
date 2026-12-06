@@ -39,6 +39,8 @@ export interface HostHookSpec {
 
 export const HOST_HOOK_REGISTRY: readonly HostHookSpec[] = [
   { tag: 'force_recall.mjs', event: 'UserPromptSubmit', timeout: 5, role: '首步强制召回', defaultOn: true },
+  // Phase 3：仅新会话首轮注入交接包；失败 fail-open，不阻断提问（DSH 未确认 hooks API，不在此列）。
+  { tag: 'session_handoff.mjs', event: 'UserPromptSubmit', timeout: 6, role: '首轮交接包注入（WorkBuddy）', defaultOn: true },
   { tag: 'session_review_patch.mjs', event: 'UserPromptSubmit', timeout: 5, role: '复盘补漏（提问前）', defaultOn: true },
   { tag: 'session_review.mjs', event: 'Stop', timeout: 10, role: '复盘沉淀闸门（收尾）', defaultOn: true },
   { tag: 'auto_feedback.mjs', event: 'Stop', timeout: 10, role: '自动反馈采集', defaultOn: false },

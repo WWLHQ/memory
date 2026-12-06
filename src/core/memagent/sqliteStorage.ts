@@ -513,6 +513,15 @@ export class SqliteStorage implements StorageBackend {
     return rows.reduce((n, r) => n + (this.recordMatches(JSON.parse(r.doc) as AuditRecord, filter) ? 1 : 0), 0);
   }
 
+  /**
+   * 会话层窄句柄：SessionStore 与 memories/audit 共用同一个 DatabaseSync 连接，
+   * 保证单写者、单备份、同一个 WAL；只暴露 exec/prepare，不把整个存储实现交出去。
+   */
+  getSessionDb(): Pick<DatabaseSync, 'exec' | 'prepare'> {
+    if (!this.open) throw new Error('SqliteStorage 已关闭，不能继续读写会话表');
+    return this.db;
+  }
+
   /** 优雅关闭（测试/进程退出前调用，确保 WAL 落盘）；幂等，重复调用无害 */
   close(): void {
     if (!this.open) return;

@@ -38,6 +38,8 @@ export function deleteAllowed(): boolean {
 export interface ManageToolOpts {
   /** 是否放行不可逆的 delete（服务端开关）；由两端在启动时一次性注入 */
   allowDelete: boolean;
+  /** 2026-12-06：调用方身份（MCP 层已解析的 client），随 memory_op 审计落账本；TCP/旧入口可不传 */
+  client?: string;
 }
 
 export interface FeedbackToolResult {
@@ -251,7 +253,7 @@ export async function runManageMemoryTool(
   }
   const patch = parsePatch(args.patch, op);
   await assertInScope(storage, memId, account);
-  const r = await ma.memoryOp(memId, op, patch);
+  const r = await ma.memoryOp(memId, op, patch, opts.client);
   return {
     ok: r.ok,
     ...(r.blocked_locked ? { blocked_locked: true } : {}),

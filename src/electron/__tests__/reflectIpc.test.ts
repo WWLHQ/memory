@@ -68,13 +68,18 @@ describe('Reflect 工作台 IPC', () => {
     expect(await storage.queryAudit({})).toHaveLength(count);
   });
 
-  it('历史按项目可见性过滤，成员看不到普通 P1 项目', async () => {
+  it('历史按租户/用户边界过滤：成员能看到本机 P1 的反思记录，跨租户行仍不可见', async () => {
     const storage = await setup();
     await storage.appendAudit({ request_id: 'req_mine', action: 'reflect', ts: 3, project_id: 'P-u1', detail: { ok: true } });
+    await storage.appendAudit({
+      request_id: 'req_other_tenant', action: 'reflect', ts: 4, project_id: 'P1',
+      enterprise_id: 'e2', team_id: 't9', detail: { ok: true },
+    });
     const adminApi = handlers(storage).api;
-    expect((await adminApi.history({}, 'sid')).reflect.map((x) => x.request_id)).toEqual(['req_mine', 'req_reflect']);
+    expect((await adminApi.history({}, 'sid')).reflect.map((x) => x.request_id)).toEqual(['req_other_tenant', 'req_mine', 'req_reflect']);
+    // 成员：P1（general 池）不再是空白原因，但仍不能读其它企业/团队的行
     const memberApi = handlers(storage, member).api;
-    expect((await memberApi.history({}, 'sid')).reflect.map((x) => x.request_id)).toEqual(['req_mine']);
+    expect((await memberApi.history({}, 'sid')).reflect.map((x) => x.request_id)).toEqual(['req_mine', 'req_reflect']);
     await expect(memberApi.history({ limit: 0 }, 'sid')).rejects.toThrow('1–500');
   });
 });

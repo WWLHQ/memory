@@ -75,6 +75,87 @@ describe('DeltaPanel 无基线（假改善修复）', () => {
 });
 
 /**
+ * 2026-12-06 用户问「自生长基线 F1 怎么没有」：
+ * 账本里 8 条 weight_regression（kind=dedup_regression、status=not_adopted）都带真实测试集基线 F1，
+ * 旧口径只认 adopted → 一律显示「无基线」，把真实基线全藏掉了。
+ * 红线：有实测基线就印基线 F1 + 「未采纳」，绝不把它当成改善量（仍不带正负号、不标绿）。
+ */
+describe('DeltaPanel 已评估未采纳 → 显示真实基线 F1', () => {
+  it('未采纳的真实回归 → 基线 F1 + 未采纳 + 原因人话，且不冒充改善量', () => {
+    render(
+      <DeltaPanel
+        {...baseProps}
+        delta={0}
+        deltaMetric="none"
+        baseline={{ f1: 1, at: Date.UTC(2026, 11, 5, 10, 0, 0), reason: 'f1_gain_below_threshold' }}
+        evalCount={8}
+      />,
+    );
+    const v = screen.getByTestId('delta-value');
+    expect(v.textContent).toBe('基线 F1 1.000');
+    expect(v.textContent).not.toContain('+');
+    expect(v.getAttribute('data-dir')).toBe('none');
+    expect(screen.getByTestId('delta-verdict')).toHaveTextContent('未采纳');
+    // 原因在副标题与空态说明里各出现一次（两处都必须是同一句人话，不是「未给出原因」）
+    expect(screen.getAllByText(/测试集 F1 提升未达 ≥0\.02/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByTestId('delta-empty')).toHaveTextContent('8 次真实评估');
+  });
+});
+
+/**
+ * 2026-12-06 用户追问「F1 要真正出现 Δ」：
+ * 账本里未采纳的回归同样带真实 after.f1（before/after 都是测试集实测值）。
+ * 旧口径只认 adopted → 未采纳时一个数字都不印，用户看不到「这次调完到底变了多少」。
+ * 红线：Δ 是本次评估的前后差（配置没改），所以徽标恒「未采纳」、颜色走中性，不得冒充已生效收益。
+ */
+describe('DeltaPanel 未采纳也印真实 Δ', () => {
+  it('基线 + after 都在 → 印 Δ，徽标「未采纳」，副标题给前后 F1，颜色中性', () => {
+    render(
+      <DeltaPanel
+        {...baseProps}
+        delta={0}
+        deltaMetric="none"
+        baseline={{ f1: 0.9, at: Date.UTC(2026, 11, 5, 10, 0, 0), reason: 'f1_gain_below_threshold', afterF1: 0.92 }}
+        evalCount={3}
+      />,
+    );
+    const v = screen.getByTestId('delta-value');
+    expect(v.textContent).toBe('Δ +0.020');
+    expect(v.getAttribute('data-dir')).toBe('flat');
+    expect(screen.getByTestId('delta-verdict')).toHaveTextContent('未采纳');
+    expect(screen.getAllByText(/0\.900 → 0\.920/).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('F1 已到 1.000 上限 → Δ 0.000，并说明是饱和而非「没测到」', () => {
+    render(
+      <DeltaPanel
+        {...baseProps}
+        delta={0}
+        deltaMetric="none"
+        baseline={{ f1: 1, at: Date.UTC(2026, 11, 5, 10, 0, 0), reason: 'f1_gain_below_threshold', afterF1: 1 }}
+        evalCount={8}
+      />,
+    );
+    expect(screen.getByTestId('delta-value').textContent).toBe('Δ 0.000');
+    expect(screen.getByTestId('delta-empty')).toHaveTextContent('1.000 上限');
+    expect(screen.getByTestId('delta-empty')).toHaveTextContent('不是没测到');
+  });
+
+  it('只有基线、没有 after → 仍只印基线 F1，并把 Δ 标成不可核算（不编 0）', () => {
+    render(
+      <DeltaPanel
+        {...baseProps}
+        delta={0}
+        deltaMetric="none"
+        baseline={{ f1: 0.85, at: Date.UTC(2026, 11, 5, 10, 0, 0), reason: 'f1_gain_below_threshold' }}
+      />,
+    );
+    expect(screen.getByTestId('delta-value').textContent).toBe('基线 F1 0.850');
+    expect(screen.getByTestId('delta-empty')).toHaveTextContent('没有 after 值');
+  });
+});
+
+/**
  * 2026-11-14 用户硬性要求：**原始 JSON 禁止出现在 UI**，整页换成人话。
  * 审计回放区此前直接把 `payload`（账本 JSON 原文）吐到页面上，用户看不懂。
  */

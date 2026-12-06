@@ -31,6 +31,7 @@ import { hostCapability } from '../../desktop/hostBridge.ts';
 import { useHostTheme } from '../shared/hostTheme.ts';
 import { useSessionContext } from '../shared/session.ts';
 import { requestShellView } from '../shared/shellNavigate.ts';
+import { SessionCoverageCard } from './SessionCoverageCard.tsx';
 import './theme.css';
 import '../shared/connPage.css';
 
@@ -840,6 +841,8 @@ export function AgentOnboardPage() {
                   })}
                 </div>
               )}
+
+              <SessionCoverageCard />
 
               <section className="card">
                 <div className="card-hd"><h2>默认策略</h2><span className="right mini">自动绑定沿用，可逐卡修改</span></div>

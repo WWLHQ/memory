@@ -16,18 +16,19 @@ afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 const pathFor = (tag: string) => join(dir, 'recall-hard', tag);
 
 describe('闸门A · 影响面：注册表与召回钩子口径', () => {
-  test('注册表含五个钩子，tag 唯一，事件正确', () => {
-    expect(HOST_HOOK_REGISTRY).toHaveLength(5);
+  test('注册表含六个钩子，tag 唯一，事件正确', () => {
+    expect(HOST_HOOK_REGISTRY).toHaveLength(6);
     const tags = HOST_HOOK_REGISTRY.map((s) => s.tag);
-    expect(new Set(tags).size).toBe(5);
+    expect(new Set(tags).size).toBe(6);
     expect(HOST_HOOK_REGISTRY.find((s) => s.tag === 'force_recall.mjs')?.event).toBe('UserPromptSubmit');
+    expect(HOST_HOOK_REGISTRY.find((s) => s.tag === 'session_handoff.mjs')?.event).toBe('UserPromptSubmit');
     expect(HOST_HOOK_REGISTRY.filter((s) => s.event === 'Stop')).toHaveLength(3);
   });
 
-  test('空配置合并 → 默认四条启用、auto_feedback 默认关（UserPromptSubmit 2 / Stop 2）', () => {
+  test('空配置合并 → 默认五条启用、auto_feedback 默认关（UserPromptSubmit 3 / Stop 2）', () => {
     const r = mergeAllHostHooks({}, {}, pathFor);
     const hooks = r.config.hooks as Record<string, unknown[]>;
-    expect(hooks.UserPromptSubmit).toHaveLength(2); // force_recall + session_review_patch
+    expect(hooks.UserPromptSubmit).toHaveLength(3); // force_recall + session_review_patch + session_handoff
     expect(hooks.Stop).toHaveLength(2);             // session_review + fold_card_check
     expect(r.changedTags).toContain('fold_card_check.mjs');
     expect(r.changedTags).not.toContain('auto_feedback.mjs');

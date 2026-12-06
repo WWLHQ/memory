@@ -124,7 +124,7 @@ function mergeBack(prev: MemoryRecord, m: Memory): MemoryRecord {
 /** 17.3 操作：内核执行（locked 拒绝 / 钳制 / 版本推进 / memory_op 审计）→ 映射页面回执 */
 export async function coreApplyOp(rec: MemoryRecord, op: MemoryOp): Promise<OpResult> {
   const ma = await getAgent();
-  const r = await ma._memoryOp(rec.id, op as CoreOp);
+  const r = await ma._memoryOp(rec.id, op as CoreOp, undefined, 'desktop');
   if (!r.ok) {
     // G4：locked 约束拒绝（记录不变）
     return { rec, audit: 'locked_blocked', ok: false };

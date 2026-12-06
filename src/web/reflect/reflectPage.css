@@ -184,6 +184,9 @@ html[data-theme="dark"] .reflect-btn.primary { color: #082032; }
 .reflect-link-row i { color: var(--accent); font-style: normal; }
 .reflect-link-row b { font-weight: 600; }
 .reflect-query-cell { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 客户端列：宽度收口、长标识单行省略；旧审计没有该字段时弱化显示「未记录」 */
+.reflect-client-cell { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.reflect-client-cell.is-empty { color: var(--faint); }
 .reflect-modal { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 20px; background: rgba(15, 23, 42, .48); }
 .reflect-modal-card { width: min(620px, 100%); max-height: 85vh; overflow: auto; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: 0 18px 50px rgba(15, 23, 42, .24); }
 .reflect-modal-card header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }

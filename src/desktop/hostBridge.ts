@@ -74,6 +74,9 @@ export type HostMethod =
   | 'mcp:clientEnable'
   | 'collector:triggerNow'
   | 'collector:status'
+  /** 跨 Agent 会话共享 Phase 1：只读会话列表/详情/健康度 */
+  | 'session:list' | 'session:get' | 'session:status' | 'session:coverage'
+  | 'session:handoff' | 'session:share' | 'session:summarize'
   | 'chatExports:get'
   | 'chatExports:open'
   | 'chatExports:set'
@@ -177,6 +180,13 @@ const CHANNEL_TO_NATIVE: Record<HostMethod, [string, string]> = {
   'mcp:clientEnable': ['mcpClients', 'enable'],
   'collector:triggerNow': ['collector', 'triggerNow'],
   'collector:status': ['collector', 'status'],
+  'session:list': ['sessions', 'list'],
+  'session:get': ['sessions', 'get'],
+  'session:status': ['sessions', 'status'],
+  'session:coverage': ['sessions', 'coverage'],
+  'session:handoff': ['sessions', 'handoff'],
+  'session:share': ['sessions', 'share'],
+  'session:summarize': ['sessions', 'summarize'],
   'chatExports:get': ['chatExports', 'get'],
   'chatExports:open': ['chatExports', 'open'],
   'chatExports:set': ['chatExports', 'set'],

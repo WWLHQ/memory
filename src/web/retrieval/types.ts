@@ -114,6 +114,8 @@ export interface RecallHistoryRow {
   injected_tokens: number;
   latency_ms: number | null;
   evidence_thin: boolean;
+  /** 调用方（audit.detail.client：MCP initialize.clientInfo / 显式身份头 / UA；旧行未记录 → null） */
+  client: string | null;
 }
 
 /** 最近召回（右侧栏时间线用；同样只取账本 recall 审计行） */
@@ -124,4 +126,6 @@ export interface RecentRecallRow {
   hits: number;
   /** 本次真实注入 token（audit.injected_tokens；旧行缺失时回落实 payload_tokens） */
   injected_tokens: number;
+  /** 调用方（audit.detail.client：MCP initialize.clientInfo / UA 识别；旧行未记录 → null） */
+  client: string | null;
 }

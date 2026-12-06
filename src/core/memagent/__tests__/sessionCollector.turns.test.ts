@@ -1,0 +1,145 @@
+// 采集器 turns 验收（Phase 1）：
+//   · assistant 进 session_turns，但不自动进 memories（roles 仍只采 user）；
+//   · Qoder CN（.qoder-cn/projects，Claude 同构）与 Codex（response_item）能解析；
+//   · WorkBuddy 旧 md 工作日志 sessionRoles=[]，不伪装成对话；
+//   · 连续两轮扫描 + SessionStore 落库不重复。
+// @vitest-environment node
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { SqliteStorage } from '../sqliteStorage.ts';
+import { SessionStore } from '../sessionStore.ts';
+import {
+  defaultAgentSources,
+  scanSessionLogs,
+  type SessionLogSource,
+} from '../sessionCollector.ts';
+
+const roots: string[] = [];
+const storages: SqliteStorage[] = [];
+
+function root(): string {
+  const d = join(tmpdir(), `memagent-collector-turns-${randomUUID()}`);
+  mkdirSync(d, { recursive: true });
+  roots.push(d);
+  return d;
+}
+
+function write(path: string, content: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, content, 'utf8');
+}
+
+function sources(base: string): SessionLogSource[] {
+  return [
+    { name: 'claude-code', parser: 'claude-jsonl', dir: join(base, 'claude'), recursive: true, maxDepth: 2, roles: ['user'] },
+    { name: 'qoder-cn', parser: 'claude-jsonl', dir: join(base, 'qoder'), recursive: true, maxDepth: 2, roles: ['user'] },
+    { name: 'codex', parser: 'codex-jsonl', dir: join(base, 'codex'), recursive: true, maxDepth: 2, roles: ['user'] },
+    { name: 'deepseek-harness', parser: 'dsh-projcache', dir: join(base, 'dsh'), filePattern: /^session-.*\.json$/, roles: ['user'] },
+    { name: 'workbuddy', parser: 'workbuddy-md', dir: join(base, 'workbuddy'), recursive: true, maxDepth: 3, filePattern: /\.md$/, roles: ['assistant'], sessionRoles: [] },
+  ];
+}
+
+function fixtures(base: string): void {
+  write(join(base, 'claude', 'p', 'a.jsonl'), [
+    JSON.stringify({ type: 'user', sessionId: 'sess-claude', timestamp: '2026-12-01T00:00:00.000Z', message: { role: 'user', content: 'Claude 用户目标：改造采集器' } }),
+    JSON.stringify({ type: 'assistant', sessionId: 'sess-claude', timestamp: '2026-12-01T00:00:01.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'Claude 助手答复：已读代码。' }] } }),
+    JSON.stringify({ type: 'assistant', sessionId: 'sess-claude', message: { role: 'assistant', content: [{ type: 'thinking', text: '内部思考不采' }] } }),
+  ].join('\n') + '\n');
+
+  write(join(base, 'qoder', 'p', 'b.jsonl'), [
+    JSON.stringify({ type: 'workspace-directories', sessionId: 'sess-qoder', directories: ['D:/x'] }),
+    JSON.stringify({ type: 'user', sessionId: 'sess-qoder', timestamp: '2026-12-02T00:00:00.000Z', message: { role: 'user', content: [{ type: 'text', text: 'Qoder 用户目标' }] } }),
+    JSON.stringify({ type: 'assistant', sessionId: 'sess-qoder', timestamp: '2026-12-02T00:00:01.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'Qoder 助手答复' }] } }),
+  ].join('\n') + '\n');
+
+  write(join(base, 'codex', 'rollout-a.jsonl'), [
+    JSON.stringify({ timestamp: '2026-12-03T00:00:00.000Z', ordinal: 0, type: 'session_meta', payload: { id: 'sess-codex', cwd: 'D:/x' } }),
+    JSON.stringify({ timestamp: '2026-12-03T00:00:01.000Z', ordinal: 1, type: 'response_item', payload: { type: 'message', role: 'developer', content: [{ type: 'input_text', text: '开发者指令不采' }] } }),
+    JSON.stringify({ timestamp: '2026-12-03T00:00:02.000Z', ordinal: 2, type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Codex 用户目标' }] } }),
+    JSON.stringify({ timestamp: '2026-12-03T00:00:03.000Z', ordinal: 3, type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Codex 助手答复' }] } }),
+  ].join('\n') + '\n');
+
+  write(join(base, 'dsh', 'session-1.json'), JSON.stringify({
+    version: 1,
+    record: {
+      identity: { cwd: 'D:/x', createdAt: 1_700_000_000_000 },
+      rows: { turnOutline: { val: { turns: [{ turn: 1, seq: 1, prompt: 'DSH 用户目标', response: 'DSH 助手答复' }] } } },
+    },
+  }));
+
+  write(join(base, 'workbuddy', 'memory', 'log.md'), '## 工作日志\n- 完成 A\n');
+}
+
+afterEach(() => {
+  for (const s of storages.splice(0)) {
+    try { s.close(); } catch { /* ignore */ }
+  }
+  for (const d of roots.splice(0)) {
+    try { rmSync(d, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+});
+
+describe('scanSessionLogs.turns', () => {
+  it('采集 user+assistant turns；assistant 不进 memories；WorkBuddy 工作日志不产会话', async () => {
+    const base = root();
+    fixtures(base);
+    const seen = new Set<string>();
+    const r = await scanSessionLogs({ sources: sources(base), seenHashes: seen, maxItemsPerRun: 500 });
+
+    expect(r.turns).toHaveLength(8); // claude2 + qoder2 + codex2 + dsh2
+    expect(r.items).toHaveLength(5); // 4 个 user + workbuddy 1 个 assistant 工作日志
+    expect(r.items.every((i) => i.agent !== 'workbuddy' || i.role === 'assistant')).toBe(true);
+    expect(r.roleSkipped).toBe(4); // 四个源的 assistant 被 memories 角色门挡下
+    expect(r.turns!.filter((t) => t.role === 'assistant')).toHaveLength(4);
+    expect(r.turns!.filter((t) => t.role === 'user')).toHaveLength(4);
+
+    const agents = new Set(r.turns!.map((t) => t.source_agent));
+    expect(agents).toEqual(new Set(['claude-code', 'qoder-cn', 'codex', 'deepseek-harness']));
+    const codexUser = r.turns!.find((t) => t.source_agent === 'codex' && t.role === 'user');
+    expect(codexUser?.content).toBe('Codex 用户目标');
+    const qoderAssistant = r.turns!.find((t) => t.source_agent === 'qoder-cn' && t.role === 'assistant');
+    expect(qoderAssistant?.content).toBe('Qoder 助手答复');
+  });
+
+  it('连续两轮扫描 + SessionStore：会话/轮次不重复', async () => {
+    const base = root();
+    fixtures(base);
+    const dir = join(base, 'db');
+    mkdirSync(dir, { recursive: true });
+    const storage = new SqliteStorage(join(dir, 'test.sqlite.db'));
+    storages.push(storage);
+    const store = new SessionStore(storage.getSessionDb(), { now: () => 1_000_000 });
+    const seen = new Set<string>();
+
+    const r1 = await scanSessionLogs({ sources: sources(base), seenHashes: seen, maxItemsPerRun: 500, sessionVisibility: 'project' });
+    const a1 = store.appendTurns(r1.turns ?? []);
+    expect(a1.sessionsCreated).toBe(4);
+    expect(a1.turnsInserted).toBe(8);
+
+    const r2 = await scanSessionLogs({
+      sources: sources(base), seenHashes: seen, cursor: r1.cursors, maxItemsPerRun: 500, sessionVisibility: 'project',
+    });
+    expect(r2.items).toHaveLength(0);
+    // JSONL 增量后没有新行；整块 JSON/Markdown 全文未变 → 不重复产 turns
+    expect(r2.turns).toHaveLength(0);
+    const a2 = store.appendTurns(r2.turns ?? []);
+    expect(a2.turnsInserted).toBe(0);
+    expect(store.health()).toMatchObject({ sessions: 4, turns: 8 });
+  });
+
+  it('defaultAgentSources 接上 .qoder-cn/projects 与 .codex/sessions', () => {
+    const home = root();
+    mkdirSync(join(home, '.qoder-cn', 'projects'), { recursive: true });
+    mkdirSync(join(home, '.codex', 'sessions'), { recursive: true });
+    const all = defaultAgentSources({ home, agents: ['Qoder CN', 'Codex'] });
+    const qoder = all.find((s) => s.name === 'qoder-cn');
+    const codex = all.find((s) => s.name === 'codex');
+    expect(qoder?.dir).toBe(join(home, '.qoder-cn', 'projects'));
+    expect(qoder?.parser).toBe('claude-jsonl');
+    expect(codex?.dir).toBe(join(home, '.codex', 'sessions'));
+    expect(codex?.parser).toBe('codex-jsonl');
+  });
+});

@@ -136,6 +136,30 @@ describe('coreMemoryOp（17.3 / P4）', () => {
     expect(audits[1].detail.op).toBe('archive');
     expect(audits[0].request_id).toBe('req_test1');
   });
+
+  it('client 归因（2026-12-06）：ctx.client 随 memory_op 审计落 detail；缺省不写字段（不伪造归因）', async () => {
+    const s = new InMemoryStorage();
+    await s.putMemory(seed());
+    await coreMemoryOp('m1', 'remember', { ...ctx(s), client: 'workbuddy/1.4.2' });
+    const audits = await s.queryAudit({ action: 'memory_op' });
+    expect(audits).toHaveLength(1);
+    expect((audits[0].detail as { client?: string }).client).toBe('workbuddy/1.4.2');
+
+    // 锁定拒绝路径同样落 client（blocked_locked 的审计也要能归因）
+    const s2 = new InMemoryStorage();
+    await s2.putMemory(seed({ locked: true }));
+    await coreMemoryOp('m1', 'remember', { ...ctx(s2), client: 'qoder-cn' });
+    const blocked = await s2.queryAudit({ action: 'memory_op' });
+    expect(blocked[0].detail.blocked).toBe('locked');
+    expect((blocked[0].detail as { client?: string }).client).toBe('qoder-cn');
+
+    // 缺省（系统维护 / 旧入口）不写字段
+    const s3 = new InMemoryStorage();
+    await s3.putMemory(seed());
+    await coreMemoryOp('m1', 'remember', ctx(s3));
+    const a3 = await s3.queryAudit({ action: 'memory_op' });
+    expect((a3[0].detail as { client?: string }).client).toBeUndefined();
+  });
 });
 
 describe('coreFeedback（17.4 trust_delta）', () => {

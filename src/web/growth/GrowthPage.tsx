@@ -213,6 +213,10 @@ export function GrowthPage() {
   const lastTuned = audit.filter((a) => a.event === 'weight_tuned').slice(0, 1)[0];
   const deltaBefore = lastTuned ? extractDeltaBefore(lastTuned) : null;
   const adopted = regressionRecords.find((r) => r.kind === 'adopted' && r.before && r.after);
+  // 已评估但未采纳：账本里仍有真实测试集 F1（before/after），属于「有基线、无改善」。
+  // 2026-12-06 用户问「自生长基线 F1 怎么没有」——旧口径只认 adopted，把这些真实基线全藏掉了。
+  const lastEval = regressionRecords.find((r) => r.kind === 'not_adopted' && r.before);
+  const evalCount = regressionRecords.filter((r) => r.kind === 'not_adopted').length;
   const hasF1Baseline = Boolean(adopted?.before && adopted.after);
   const deltaMetric: DeltaMetric = hasF1Baseline ? 'f1_gain'
     : lastTuned && deltaBefore !== null ? 'hitrate_delta' : 'none';
@@ -230,6 +234,22 @@ export function GrowthPage() {
     : deltaMetric === 'hitrate_delta' ? '命中率差'
       : '尚未调参';
   const deltaSrc = adopted?.ts ? `${new Date(adopted.ts).toLocaleDateString('zh-CN')} 已采纳` : '无对比基线';
+  /** 2026-12-06（用户：F1 要真正出现 Δ）：未采纳的回归同样有真实 after.f1，
+      Δ = 本次评估的前后差（配置未改动，所以卡片注明「未采纳」，不冒充已生效收益）。 */
+  const evalDelta = lastEval?.before && lastEval?.after
+    ? Math.round((lastEval.after.f1 - lastEval.before.f1) * 1000) / 1000
+    : null;
+  const hasEvalDelta = evalDelta !== null;
+  const gainBig = deltaMetric === 'none' && !hasEvalDelta ? '无基线' : deltaBig;
+  const gainDeltaBig = hasEvalDelta && deltaMetric === 'none'
+    ? `${evalDelta! > 0 ? '+' : evalDelta! < 0 ? '-' : ''}${Math.abs(evalDelta!).toFixed(3)}`
+    : gainBig;
+  const gainDesc = deltaMetric === 'none' && hasEvalDelta
+    ? `F1 ${lastEval!.before!.f1.toFixed(3)} → ${lastEval!.after!.f1.toFixed(3)}`
+    : deltaDesc;
+  const gainSrc = deltaMetric === 'none' && hasEvalDelta
+    ? `${new Date(lastEval!.ts).toLocaleDateString('zh-CN')} 未采纳`
+    : deltaSrc;
 
   const wCheck = validateWeights(weights);
   const tCheck = validateThresholds(thresholds);
@@ -543,9 +563,9 @@ export function GrowthPage() {
                 </div>
                 <div className="gain" data-testid="growth-gain-delta">
                   <h3>自生长 F1</h3>
-                  <div className={`big ${deltaMetric === 'none' ? 'ink' : ''}`}>{deltaBig}</div>
-                  <div className="desc">{deltaDesc}</div>
-                  <div className="src">{deltaSrc}</div>
+                  <div className={`big ${deltaMetric === 'none' && !hasEvalDelta ? 'ink' : ''}`}>{gainDeltaBig}</div>
+                  <div className="desc">{gainDesc}</div>
+                  <div className="src">{gainSrc}</div>
                 </div>
                 <div className="gain" data-testid="growth-gain-pending">
                   <h3>待处理</h3>
@@ -688,6 +708,11 @@ export function GrowthPage() {
                   currentHitRate={metrics.recall_samples > 0 ? metrics.hit_rate : undefined}
                   audit={audit} onManualTrigger={handleManualTrigger} regression={real?.regression ?? { kind: 'never_run', ts: null }}
                   receipt={receipt}
+                  baseline={lastEval?.before ? {
+                    f1: lastEval.before.f1, at: lastEval.ts, reason: lastEval.reason,
+                    afterF1: lastEval.after?.f1 ?? null,
+                  } : null}
+                  evalCount={evalCount}
                 />
                 <OptimizationList opts={opts} />
               </div>

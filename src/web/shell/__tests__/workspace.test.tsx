@@ -197,7 +197,7 @@ describe('工作台壳层', () => {
     const { container } = await renderShell();
     const groups = Array.from(container.querySelectorAll('.tree .tree-group')).map((e) => e.textContent);
     expect(groups).toEqual(['工作台', '记忆管理', '连接', '治理', '智能']);
-    expect(container.querySelectorAll('.tree .tree-row')).toHaveLength(24);
+    expect(container.querySelectorAll('.tree .tree-row')).toHaveLength(25);
 
     // 2026-11-28 用户要求：取消「记忆库」「Agent 接入」后面的数字角标（条数/卡片数不是待办信号）
     await act(async () => { await Promise.resolve(); });

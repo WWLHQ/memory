@@ -17,6 +17,7 @@ import { autoPageSize } from '../shared/paginate.ts';
 import { publishSelection } from '../shared/selectionChannel.ts';
 import { useSessionContext } from '../shared/session.ts';
 import { requestShellView } from '../shared/shellNavigate.ts';
+import { focusSession } from '../shared/sessionFocus.ts';
 import { formatRemaining, useL0Session } from '../shared/useL0Session.ts';
 import {
   coreApplyOp, coreLayerPolicy, coreListMemories, coreUpdateContent, openMemoryFile, storageLocation,
@@ -410,6 +411,22 @@ export function MemoryGrid({
                 <td className="mm-summary" title={m.content}>
                   <span className="mm-type-chip">{TYPE_LABEL[m.type] ?? m.type}</span>
                   <span className="trunc">{m.content}</span>
+                  {m.session_id ? (
+                    <button
+                      type="button"
+                      className="mm-session-chip"
+                      title={`来源会话 ${m.session_id}；打开交接页查看脱敏摘要`}
+                      data-testid={`mm-session-chip-${m.id}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        focusSession(m.session_id!);
+                        requestShellView('sessions');
+                        if (window.parent === window) window.location.href = 'sessions.html';
+                      }}
+                    >
+                      来源会话
+                    </button>
+                  ) : null}
                 </td>
                 <td><span className="tag gray mm-layer-chip">{layerOf(m)}</span></td>
                 <td>

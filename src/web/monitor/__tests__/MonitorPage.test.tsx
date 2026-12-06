@@ -19,15 +19,14 @@ describe('MonitorPage (P6-T5 编排·真实账本接真版)', () => {
     expect(screen.getByTestId('monitor-empty')).toHaveTextContent('账本为空');
     expect(screen.queryByTestId('monitor-health')).toBeNull();
     expect(screen.queryByTestId('monitor-summary')).toBeNull();
-    const cards = [...document.querySelectorAll('.metric-row[data-testid^="metric-"]')];
+    const cards = [...document.querySelectorAll('.metric-card[data-testid^="metric-"]')];
     expect(cards).toHaveLength(22);
-    // 2026-11-15 用户要求：检索表现置顶、精炼队列（后台任务组）置底。
-    // 顺序由 useMonitorReal.metricsFromLedger 的返回数组决定（groupMetrics 用 Map 保插入序），
-    // 所以必须锁生产输出，锁夹具（SEED_METRICS）抓不住生产重排。
+    // 2026-12-06 用户要求「分组即栏」：栏与栏按卡片数降序（5→4→3→2→1，同数按设计稿分组顺序稳定排序）。
+    // 空账本各栏张数：检索性能5 / 队列4 / Agent 健康3 / 冷存储3 / Agent 使用2 / 人工审核2 / 采集与备份2 / 安全1。
     const groups = [...document.querySelectorAll('[data-testid^="mgroup-"]')].map((el) => el.getAttribute('data-testid'));
     expect(groups).toEqual([
-      'mgroup-检索性能(1h)', 'mgroup-Agent 健康', 'mgroup-Agent 使用(7d)', 'mgroup-队列',
-      'mgroup-冷存储', 'mgroup-人工审核', 'mgroup-采集与备份', 'mgroup-安全',
+      'mgroup-检索性能(1h)', 'mgroup-队列', 'mgroup-Agent 健康', 'mgroup-冷存储',
+      'mgroup-Agent 使用(7d)', 'mgroup-人工审核', 'mgroup-采集与备份', 'mgroup-安全',
     ]);
     // 诚实口径（B8 跨模块接真 + 批次64 新增 7 卡）：
     //   · 12 张无真实口径 → 「暂无数据」（不拿「—」/「正常」冒充读数）；    //   · 待裁决 / 超期7d / 质量门拦截 = 真实 0（空账本即真实健康态，显示「0条」而非未取数）；

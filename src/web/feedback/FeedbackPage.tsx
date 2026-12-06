@@ -339,7 +339,7 @@ export function FeedbackPage() {
               </div>
               <div className="table-wrap">
                 <table className="table">
-                  <thead><tr><th style={{ width: 92 }}>时间</th><th>查询</th><th style={{ width: 42 }}>命中</th><th style={{ width: 72 }}>模式</th><th style={{ width: 312 }}>用量</th><th style={{ width: 116 }}>客户端</th><th style={{ width: 58 }}>链路</th></tr></thead>
+                  <thead><tr><th style={{ width: 92 }}>时间</th><th>查询</th><th>命中</th><th>模式</th><th>用量</th><th>客户端</th><th>链路</th></tr></thead>
                   <tbody>
                     {echoes.map((r, i) => (
                       <tr key={r.request_id} data-testid={`recall-echo-row-${i}`}>

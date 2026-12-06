@@ -140,10 +140,26 @@ describe('分支嫁接（§6.2）', () => {
     expect(graftAudit[0].detail).toMatchObject({
       new_id: created.mem_id, target_id: 'm1', layer: 'L1', threshold: 0.70,
     });
+    // 2026-12-06：graft 审计带 client 归因（写入入参的调用方身份）
+    expect((graftAudit[0].detail as { client?: string }).client).toBeUndefined();
     // 两条记忆都进向量索引
     const hits = await vector.search(embedSync(created.content_l1!), 5, {});
     expect(hits.map((h) => h.mem_id)).toContain(created.mem_id);
     expect(hits.map((h) => h.mem_id)).toContain('m1');
+  });
+
+  it('graft 审计带 client（2026-12-06）：写入入参的调用方身份随 graft 审计落 detail.client', async () => {
+    const { storage, vector, ctx } = setup();
+    await storage.putMemory(seed());
+    await vector.upsert('m1', seed().content_l1!, { project_id: 'P1', layer: 'L2' });
+    const r = await coreWrite(
+      { content: '报表导出与权限审计：每季度复核 3 次，审计留痕归档，复核结果归档', category: 'fact', project_id: 'P1', client: 'workbuddy/1.4.2' } as never,
+      ctx(),
+    );
+    expect(r.dedup.action).toBe('grafted');
+    const graftAudit = await storage.queryAudit({ action: 'graft' });
+    expect(graftAudit).toHaveLength(1);
+    expect((graftAudit[0].detail as { client?: string }).client).toBe('workbuddy/1.4.2');
   });
 
   it('深层命中：L1 不重复、L2 重复 → graft@L2，停止生成 L3–L6', async () => {

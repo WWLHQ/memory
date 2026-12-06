@@ -38,10 +38,14 @@ describe('R3 reflect_memory MCP 编排', () => {
     await storage.putMemory(reflectMemoryRow());
     const out = await runReflectTool(agent(), storage, { query: '如何存储', project_id: 'P1' }, {
       provider: () => new FakeReflectionProvider([output]),
+      client: 'workbuddy/1.4.2',
     }, DEFAULT_MCP_ACCOUNT);
     expect(out.payload).toMatchObject({ ok: true, project_id: 'P1', resolved_from: 'explicit' });
     expect(out.payload).not.toHaveProperty('display');
-    expect((await storage.queryAudit({ action: 'reflect' })).length).toBe(1);
+    const audits = await storage.queryAudit({ action: 'reflect' });
+    expect(audits.length).toBe(1);
+    // 2026-12-06：调用方落 reflect 审计，供页面「客户端」列显示（不传则不写该字段）
+    expect((audits[0].detail as Record<string, unknown>).client).toBe('workbuddy/1.4.2');
   });
 
   it('无真实模型明确报错，不返回模板答案', async () => {

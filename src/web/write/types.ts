@@ -96,6 +96,10 @@ export interface WriteReceiptHistoryRow {
   content: string | null;
   /** 中文来源（会话 / 接口 / MCP / 采集 / 未记录） */
   source: string;
+  /** 调用方（audit.detail.client；旧行未记录 → null，显示「未记录」） */
+  client: string | null;
+  /** 同一行的写入主体（audit.detail.source_agent）：采集器写入没有 client，用它照实显示「采集器 · xxx」 */
+  source_agent: string | null;
   /** filtered 行的拦截码与质量门版本（批次58 最近写入通栏如实展示；非 filtered 为 null） */
   filter_code: string | null;
   gate_version: number | null;

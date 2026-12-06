@@ -144,6 +144,24 @@
 .lifecycle7-page .detail-card .fresh-box { margin-top: 8px; }
 .lifecycle7-page .detail-card .locked-hint.show { display: block; }
 .lifecycle7-page .rule-grid { margin-top: 2px; }
+/* 2026-12-06（用户反馈）：「衰减规则」里「温度分布」与「口径」必须同一行、等宽、等高。
+   真因：共享 .cols-2 在 @media(max-width:1100px) 被压成 1fr（应用内容区常窄于 1100px），
+   于是两卡竖排、且按 1.16fr / .84fr 排时宽度也不等。这里只对本页衰减面板提高优先级覆盖：
+   两列各 1fr；两卡纵向 flex + 页脚贴底，卡片高度由同一行拉齐。 */
+.lifecycle7-page [data-testid="lifecycle-decay"] .cols-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+}
+.lifecycle7-page [data-testid="lifecycle-decay"] .cols-2 > .card {
+  display: flex; flex-direction: column; min-width: 0; margin-bottom: 0;
+}
+.lifecycle7-page [data-testid="lifecycle-decay"] .cols-2 > .card > .card-hd { flex: none; }
+.lifecycle7-page [data-testid="lifecycle-decay"] .cols-2 > .card > .pipe-foot { margin-top: auto; }
+/* 极窄窗口（<860px）回到单列：两卡并排会挤到读不清，这是唯一允许的例外 */
+@media (max-width: 860px) {
+  .lifecycle7-page [data-testid="lifecycle-decay"] .cols-2 { grid-template-columns: minmax(0, 1fr); }
+}
 .lifecycle7-page .preview-table th:nth-child(1) { width: auto; }
 .lifecycle7-page .preview-table th:nth-child(2) { width: 64px; }
 .lifecycle7-page .preview-table th:nth-child(3) { width: 70px; }

@@ -237,6 +237,8 @@ export interface MemReq {
   source_agent?: string;
   /** 写入通道（conversation/api/mcp 等）；与 source_agent 分离，不进 created_by_agent */
   source_kind?: string;
+  /** 调用方标识（MCP clientInfo / 显式身份头 / 本机页面）；只落审计，不参与打分与查重 */
+  client?: string;
   /** 标签集合（可选） */
   tags?: string[];
 }
@@ -710,7 +712,10 @@ export type AuditAction =
   // 与内核 recall 审计的 stage_ms 分开：前者是端到端（含门禁/序列化），后者是纯管线。
   | 'mcp_timing'
   // P1-4：管理员普通数据读取留痕（不含正文，只记方法/条数/目标 id）
-  | 'admin_read';
+  | 'admin_read'
+  // 跨 Agent 会话共享（Phase 1）：只记会话/轮次 id、计数、哈希；绝不记轮次正文。
+  | 'session_ingest' | 'session_summary' | 'session_read'
+  | 'session_handoff' | 'session_share' | 'session_forget';
 
 export interface AuditRef {
   request_id: string;
@@ -1264,12 +1269,12 @@ export interface MemAgent {
    */
   hasL0Channel?(): boolean;
   // ---- 批次44-D5-2：MCP 治理工具正式入口（与下方测试钩子同源，均转发 coreMemoryOp / coreFeedback） ----
-  /** 单记忆操作（17.3/P4）：端壳状态变更统一走内核（G4 约束 + 钳制 + 版本 + 审计） */
-  memoryOp(mem_id: string, op: MemOp, patch?: MemOpPatch): Promise<MemOpResult>;
+  /** 单记忆操作（17.3/P4）：端壳状态变更统一走内核（G4 约束 + 钳制 + 版本 + 审计）；client=调用方身份，随 memory_op 审计落账本 */
+  memoryOp(mem_id: string, op: MemOp, patch?: MemOpPatch, client?: string): Promise<MemOpResult>;
   /** 用户反馈（17.4）：confirm +0.1 / reject −0.05 / disputed 挂 9.7 裁决 */
   feedback(mem_id: string, kind: FeedbackKind, meta?: { rating?: number; comment?: string; client?: string }): Promise<FeedbackResult>;
   /** 兼容别名：端壳历史代码与测试灌数仍走下划线钩子，不删不改行为 */
-  _memoryOp(mem_id: string, op: MemOp, patch?: MemOpPatch): Promise<MemOpResult>;
+  _memoryOp(mem_id: string, op: MemOp, patch?: MemOpPatch, client?: string): Promise<MemOpResult>;
   /** 批次48 A13：meta.rating（1–5）与 comment 随反馈审计落账本（缺省则记为未评分） */
   _feedback(mem_id: string, kind: FeedbackKind, meta?: { rating?: number; comment?: string; client?: string }): Promise<FeedbackResult>;
   /**

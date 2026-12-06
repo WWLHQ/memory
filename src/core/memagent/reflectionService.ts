@@ -19,6 +19,8 @@ export interface ReflectionServiceOptions {
   storage: StorageBackend;
   provider(): LlmProvider | null | undefined;
   pricingCnyPerMTok(): number | null | undefined;
+  /** 调用方标识（MCP clientInfo / 显式身份头 / 本机页面）；只落审计，缺省即不写该字段 */
+  client?: string;
   timeoutMs?: number;
   now?(): number;
   newRequestId?(): string;
@@ -378,7 +380,7 @@ async function appendReflectAudit(
     action: 'reflect',
     project_id: projectId,
     ts: observedAt,
-    detail: { ...detail, latency_ms: observedAt - startedAt },
+    detail: { ...detail, latency_ms: observedAt - startedAt, ...(options.client ? { client: options.client } : {}) },
   };
   await options.storage.appendAudit(record as AuditRecord);
   return requestId;

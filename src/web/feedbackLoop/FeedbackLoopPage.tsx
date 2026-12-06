@@ -169,15 +169,23 @@ export function FeedbackLoopPage() {
   function overview() {
     if (snap?.empty) return emptyState();
     const keys = ['coverage', 'strong_labels', 'evidence_thin', 'reject_rate'];
+    // 2026-12-06：达标数只占全板一部分时，必须当场说清「为什么」——
+    // 否则 8 项里只有 2 项打上「达标」看起来像统计坏了，其实是窗口内真的没有显式反馈。
+    const strong = miss('strong_labels');
+    const coverage = miss('coverage');
+    const acceptanceNote = strong === 0 && coverage === 0
+      ? `窗口内 0 条显式反馈（confirm / reject / disputed）：反馈覆盖率与强标签必然为 0，reject 占比与反馈可归因也无法核算。全板 ${counts.total} 项中 ${counts.ok} 项达标 · ${counts.attention} 项需关注 · ${counts.muted} 项不可核算；提交 1 条反馈即可改变。`
+      : `全板 ${counts.total} 项：达标 ${counts.ok} · 需关注 ${counts.attention} · 不可核算 ${counts.muted}（窗口 ${snap?.windowDays ?? 7} 天，口径见「指标明细」）。`;
     return (
       <>
         <section className="section">
           <div className="sec-head">
             <h2>验收读数</h2><span className="sub">4 项关键指标</span>
-            <span className="right"><span className={`badge ${counts.attention ? 'warn' : 'ok'}`}>{counts.ok} / {counts.total} 达标</span>
+            <span className="right"><span className={`badge ${counts.attention ? 'warn' : 'ok'}`}>{counts.ok} 达标 / 共 {counts.total} 项</span>
               <button type="button" className="text-btn" onClick={() => { setTab('metrics'); setFilter('all'); }}>全部 {counts.total} 项 →</button></span>
           </div>
           <div className="kpis">{keys.map((k) => { const m = metricByKey(k); return m ? kpi(m) : null; })}</div>
+          <div className="accept-note" data-testid="fb-accept-note">{acceptanceNote}</div>
         </section>
         <div className="section overview-grid">
           <section className="card flow-card" data-testid="fb-flow">

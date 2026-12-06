@@ -1,4 +1,4 @@
-import { projectInScope, type McpAccount } from '../core/memagent/mcpAuth.ts';
+import { auditInAccountScope, type McpAccount } from '../core/memagent/mcpAuth.ts';
 import { projectFeedbackEvents, recordFeedbackEvent, type ReflectionFeedbackEvent } from '../core/memagent/reflectionFeedback.ts';
 import type { AuditRecord, StorageBackend } from '../core/memagent/types.ts';
 import type { SessionTenant } from '../shared/memoryOwnership.ts';
@@ -74,7 +74,12 @@ export function createReflectIpcHandlers(deps: ReflectIpcDeps) {
       if (!Number.isFinite(since) || (since as number) < 0) throw new Error('since 必须为非负时间戳');
       const account = accountFor(gate.ctx);
       const audits = await deps.storage.queryAudit({ action: 'reflect', since: since as number });
-      const reflect = audits.filter((row) => !row.project_id || projectInScope(account, row.project_id))
+      // 2026-12-06：页面读侧改用「租户/用户边界」而不是「项目池作用域」。
+      // 旧写法 projectInScope 让 member 看不到本地默认业务项目（P1 属 general 池、成员令牌 scope 为空
+      // → fail-closed），于是本机唯一一条真实反思审计被过滤掉，页面恒显示「暂无反思审计」；
+      // 而同一登录态的检索/反馈/记忆库页都直接读内核账本，口径不一致。
+      // 这里保留跨租户/跨用户隔离（auditInAccountScope），只去掉与页面不符的项目池限制。
+      const reflect = audits.filter((row) => auditInAccountScope(row, account))
         .sort((a, b) => b.ts - a.ts).slice(0, limit as number);
       const visibleIds = new Set(reflect.map((row) => row.request_id));
       const feedbackAudits = await deps.storage.queryAudit({ action: 'reflection_feedback', since: since as number });

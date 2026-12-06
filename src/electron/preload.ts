@@ -215,6 +215,38 @@ const collector = {
   }>,
 };
 
+// 跨 Agent 会话共享 Phase 1：列表 / 详情 / 健康度。只读；详情里的轮次已是脱敏 L1，不含 L0。
+const sessions = {
+  list: (filter?: Record<string, unknown>, sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.sessionList, filter ?? {}, sessionId ?? sidArg()) as Promise<{
+      ok: boolean; items?: unknown[]; total?: number; limit?: number; offset?: number; hasMore?: boolean; error?: string;
+    }>,
+  get: (sessionId: string, opts?: { include_turns?: boolean; turn_limit?: number; turn_start?: number }, authSessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.sessionGet, { session_id: sessionId, ...opts }, authSessionId ?? sidArg()) as Promise<{
+      ok: boolean; session?: unknown; turns?: unknown[]; total_turns?: number; error?: string;
+    }>,
+  status: (sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.sessionStatus, sessionId ?? sidArg()) as Promise<{
+      ok: boolean; sessions?: number; turns?: number; deleted?: number; error?: string;
+    }>,
+  coverage: (sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.sessionCoverage, sessionId ?? sidArg()) as Promise<{
+      ok: boolean; health?: unknown; agents?: unknown[]; collector?: unknown; error?: string;
+    }>,
+  handoff: (payload?: Record<string, unknown>, sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.sessionHandoff, payload ?? {}, sessionId ?? sidArg()) as Promise<{
+      ok: boolean; pack?: unknown; error?: string;
+    }>,
+  share: (payload: Record<string, unknown>, sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.sessionShare, payload, sessionId ?? sidArg()) as Promise<{
+      ok: boolean; session?: unknown; error?: string;
+    }>,
+  summarize: (payload: Record<string, unknown>, sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.sessionSummarize, payload, sessionId ?? sidArg()) as Promise<{
+      ok: boolean; result?: unknown; error?: string;
+    }>,
+};
+
 // 记忆库自动备份桥（记忆库管理页 P8 扩展）：备份位置/时间用户可设置，主进程调度器到点自动备份
 // 批次7：写配置/选目录/立即备份属敏感操作 → 主进程按 sessionId 校验管理员；读操作保持可用。
 const backup = {
@@ -531,4 +563,4 @@ const shell = {
 };
 
 contextBridge.exposeInMainWorld('__ELECTRON__', true);
-contextBridge.exposeInMainWorld('api', { storage, reflect, lifecycle, personal, hostScan, hostAgentDetect, tenant, ownerBindings, mcpClients, collector, chatExports, webchatExport, webchatAudit, webchatPurge, webchatExt, backup, dataRoot, log, recallWarmup, l0, setup, legacy, ledgerReset, rulesRejudge, ledgerFields, refineQueue, sync, llm, recallHard, appShell, webchatAuto, monitor, system, shell });
+contextBridge.exposeInMainWorld('api', { storage, reflect, lifecycle, personal, hostScan, hostAgentDetect, tenant, ownerBindings, mcpClients, collector, sessions, chatExports, webchatExport, webchatAudit, webchatPurge, webchatExt, backup, dataRoot, log, recallWarmup, l0, setup, legacy, ledgerReset, rulesRejudge, ledgerFields, refineQueue, sync, llm, recallHard, appShell, webchatAuto, monitor, system, shell });

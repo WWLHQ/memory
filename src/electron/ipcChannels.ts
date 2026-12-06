@@ -25,6 +25,14 @@ export const IPC = {
   mcpClientEnable: 'mcp:clientEnable',
   collectorTriggerNow: 'collector:triggerNow',
   collectorStatus: 'collector:status',
+  /** 跨 Agent 会话共享 Phase 1：列表 / 详情 / 健康度（只读；MCP 侧 Phase 2 再接） */
+  sessionList: 'session:list',
+  sessionGet: 'session:get',
+  sessionStatus: 'session:status',
+  sessionCoverage: 'session:coverage',
+  sessionHandoff: 'session:handoff',
+  sessionShare: 'session:share',
+  sessionSummarize: 'session:summarize',
   /** 网页版对话导出目录（chat-exports）：渲染层读真实路径 / 打开目录（引导插件设置用） */
   chatExportsGet: 'chatExports:get',
   chatExportsOpen: 'chatExports:open',

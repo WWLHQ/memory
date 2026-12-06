@@ -119,7 +119,7 @@ async function migrateOne(rec: LifecycleRecord, target: MemoryStatus): Promise<{
     return { ok: true, rec, request_id: '' }; // 已处目标态，跳过
   }
   const ma = await getAgent();
-  const r = await ma._memoryOp(rec.id, 'migrate', { decay_class: STATUS_TO_DECAY[target] });
+  const r = await ma._memoryOp(rec.id, 'migrate', { decay_class: STATUS_TO_DECAY[target] }, 'desktop');
   if (!r.ok) {
     return { ok: false, request_id: r.request_id, message: '已锁定（G4）：仅可解锁' };
   }
@@ -139,13 +139,13 @@ export async function coreLifeOp(records: LifecycleRecord[], rec: LifecycleRecor
     const ma = await getAgent();
     // G4：锁定态唯一可操作 = 解锁（op.locked === false → 内核 unlock）
     if (rec.locked && op.locked === false) {
-      const r = await ma._memoryOp(rec.id, 'unlock');
+      const r = await ma._memoryOp(rec.id, 'unlock', undefined, 'desktop');
       return {
         ok: r.ok, affected: r.mem ? [mergeBack(rec, r.mem)] : [rec],
         audit: 'lifecycle_change', request_id: r.request_id, message: r.ok ? '已解锁。' : '已锁定（G4）',
       };
     }
-    const r = await ma._memoryOp(rec.id, 'param', op);
+    const r = await ma._memoryOp(rec.id, 'param', op, 'desktop');
     if (!r.ok) {
       return { ok: false, affected: [], audit: 'lifecycle_param', request_id: r.request_id, message: '已锁定（G4）：仅可解锁' };
     }

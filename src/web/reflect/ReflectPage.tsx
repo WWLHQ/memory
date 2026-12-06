@@ -6,6 +6,7 @@ import type { AuditRecord } from '../../core/memagent/types.ts';
 import { Icon } from '../shell/Icons.tsx';
 import { uiLog } from '../shared/actionLog.ts';
 import { useHostTheme } from '../shared/hostTheme.ts';
+import { clientName, clientTitle } from '../shared/clientName.ts';
 import { loadReflectHistory, runReflect, sendReflectFeedback, type ReflectHistory, type ReflectPayload } from './reflectApi.ts';
 
 const TABS = [
@@ -272,7 +273,7 @@ function RunsView({ history, historyError, result }: { history: ReflectHistory |
     <div className="reflect-table-wrap">
       {history === null ? <Empty title={historyError ? '真实审计不可读' : '正在读取真实审计'}>{historyError ?? '不展示虚构审计。'}</Empty>
         : history.reflect.length === 0 ? <Empty title="暂无反思审计">执行只读综合后，这里会显示真实结果。</Empty>
-          : <table><thead><tr><th>时间</th><th>问题</th><th>项目</th><th>证据 / 冲突</th><th>模型</th><th>结果</th><th>详情</th></tr></thead><tbody>
+          : <table><thead><tr><th>时间</th><th>问题</th><th>项目</th><th>证据 / 冲突</th><th>模型</th><th>客户端</th><th>结果</th><th>详情</th></tr></thead><tbody>
             {history.reflect.map((row) => {
               const conflicts = numericValue(row.detail.conflicts);
               return <tr key={row.request_id}>
@@ -281,6 +282,7 @@ function RunsView({ history, historyError, result }: { history: ReflectHistory |
                 <td>{row.project_id ?? '未记录'}</td>
                 <td>{readout(evidenceValue(row.detail.evidence))} / {readout(conflicts)}</td>
                 <td>{readout(numericValue(row.detail.llm_calls))}</td>
+                <td className={row.detail.client ? 'reflect-client-cell trunc' : 'reflect-client-cell trunc is-empty'} title={clientTitle(typeof row.detail.client === 'string' ? row.detail.client : null)} data-testid={`reflect-client-${row.request_id}`}>{clientName(typeof row.detail.client === 'string' ? row.detail.client : null)}</td>
                 <td><Tag tone={row.detail.ok === true ? (conflicts !== null && conflicts > 0 ? 'warn' : 'ok') : 'bad'}>{row.detail.ok === true ? (conflicts !== null && conflicts > 0 ? '有冲突' : '完成') : '失败'}</Tag></td>
                 <td><button type="button" className="btn xs ghost" onClick={() => setDetailRow(row)}>查看</button></td>
               </tr>;
@@ -303,7 +305,7 @@ function RecordsView({ history, historyError, result, scope, setScope }: {
 }) {
   const count = history ? history.feedback.length : historyError ? '不可用' : undefined;
   return <div className="reflect-module">
-    <div className="reflect-module-title"><div><h2>反思记录</h2><p>同一问题可追溯每次综合的证据集、模型、用量与失败原因。</p></div><Tag>最近 100 条 · 项目可见性过滤</Tag></div>
+    <div className="reflect-module-title"><div><h2>反思记录</h2><p>同一问题可追溯每次综合的证据集、模型、用量与失败原因。</p></div><Tag>最近 100 条 · 租户/用户可见性过滤</Tag></div>
     <div className="row mb10">
       <div className="seg" role="tablist" aria-label="记录类型">
         <button type="button" role="tab" aria-selected={scope === 'runs'} className={scope === 'runs' ? 'on' : ''} onClick={() => setScope('runs')}>反思记录</button>

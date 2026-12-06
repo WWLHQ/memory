@@ -9,7 +9,10 @@ export const VECTOR_MODELS: VectorModelInfo[] = [
   { key: 'ds', label: 'deepseek-embed（云端）', dims: 768, deploy: '云端', needsKey: true },
 ];
 
-export const DEFAULT_VECTOR_KEY: VectorModelKey = 'st';
+// 2026-12-06：默认向量模型改为 bge-m3（本地、1024 维）。
+// 只改页面默认选中项；内核未保存过配置时仍用 JS 起步实现的 DEFAULT_VECTOR_DIM（64），
+// 用户点「保存 model_config」才按 1024 维重建索引（保存会明示重嵌入条数）。
+export const DEFAULT_VECTOR_KEY: VectorModelKey = 'bge-m3';
 
 export const USAGE_KEYS: LlmUsage[] = ['write', 'judge', 'rerank', 'growth'];
 

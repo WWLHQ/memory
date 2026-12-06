@@ -3,8 +3,8 @@
 // 变异算子：① pipeline_llm_tokens 640→0 反向；② breach_detail 写死估算文案；③ payload_tokens 伪造 3100；④ project_id 写死 'P1'。
 // 任一变异若未被本文件断言拦截，即视为 Gate C 失效（测试无法「杀死」变异）。
 import { describe, it, expect, beforeEach } from 'vitest';
-import { coreEngine, coreRecentRecalls, coreLastRecall, beijingDayStart } from '../coreEngine.ts';
-import { resetKernelForTests, getKernelWithSeed } from '../../kernel.ts';
+import { coreEngine, coreRecentRecalls, coreLastRecall, coreRecallHistory, beijingDayStart } from '../coreEngine.ts';
+import { getKernelStorage, resetKernelForTests, getKernelWithSeed } from '../../kernel.ts';
 
 const SEED = { content: '缓存 TTL 设为 300s（生产默认）', category: 'fact', project_id: 'P-real' } as const;
 
@@ -64,6 +64,8 @@ describe('coreEngine 真实数据不变量（Gate C 变异验证）', () => {
     expect(top.hits).toBe(r.hits.length);
     // 注入 t 取审计 injected_tokens（= payload + 背景），旧行缺失时才回落 payload
     expect(top.injected_tokens).toBe(r.budget.injected_total_tokens);
+    // 调用方只认审计 detail.client；页面发起的召回未带 client → null（不得编造调用方）
+    expect(top.client === null || typeof top.client === 'string').toBe(true);
     expect(today).toBeGreaterThanOrEqual(1);
   });
 
@@ -91,5 +93,25 @@ describe('coreEngine 真实数据不变量（Gate C 变异验证）', () => {
   it('账本零召回 → coreLastRecall 返回 null（右栏写原因，不编数）', async () => {
     resetKernelForTests();
     expect(await coreLastRecall()).toBeNull();
+  });
+
+  // 2026-12-06：最近查询/最近召回的「客户端」列只认审计 detail.client，旧行必须如实为空
+  it('客户端列取审计 detail.client；旧行没有该字段时为 null（不得补猜）', async () => {
+    resetKernelForTests();
+    const storage = getKernelStorage();
+    await storage.appendAudit({
+      request_id: 'req_cli_with', action: 'recall', ts: 2_000, project_id: 'P-cli',
+      detail: { query: '带调用方的召回', hits: 1, client: 'workbuddy/1.4.2' },
+    });
+    await storage.appendAudit({
+      request_id: 'req_cli_legacy', action: 'recall', ts: 1_000, project_id: 'P-cli',
+      detail: { query: '旧行没记调用方', hits: 0 },
+    });
+    const history = await coreRecallHistory(5);
+    expect(history.map((r) => r.request_id)).toEqual(['req_cli_with', 'req_cli_legacy']);
+    expect(history[0].client).toBe('workbuddy/1.4.2');
+    expect(history[1].client).toBeNull();
+    const recent = await coreRecentRecalls(2);
+    expect(recent.rows[0].client).toBe('workbuddy/1.4.2');
   });
 });

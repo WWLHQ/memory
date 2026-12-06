@@ -100,6 +100,11 @@ import {
   type CollectorCursor, type ScanResult,
 } from '../core/memagent/sessionCollector.ts';
 import { DAEMON_DIR_NAME, drainCollectPending, PENDING_DIR_NAME } from '../core/memagent/collectDaemon.ts';
+import { SessionStore } from '../core/memagent/sessionStore.ts';
+import { summarizeSession, summarizeStaleSessions } from '../core/memagent/sessionSummary.ts';
+import { buildHandoffPack } from '../core/memagent/sessionHandoff.ts';
+import { sessionInAccountScope, sessionTurnsReadable, type ScopeAccount } from '../core/memagent/mcpAuth.ts';
+import { isSessionStatus, isSessionVisibility, resolveDefaultSessionVisibility, type SessionRecord } from '../core/memagent/sessionTypes.ts';
 import { createFilePendingCodec } from '../core/memagent/pendingCrypto.ts';
 import { coreWrite } from '../core/memagent/memories.ts';
 import { checkL0ToL1Quality } from '../core/memagent/qualityGate.ts';
@@ -280,6 +285,8 @@ let MAIN_LOG: string;
 let BACKUP_CFG_PATH: string;
 let COLLECTOR_CURSOR_FILE: string;
 let storage: SqliteStorage;
+/** Phase 1 会话层：与 storage 同库；初始化失败置 null，IPC 如实报“会话存储未初始化”，不造假。 */
+let sessionStore: SessionStore | null = null;
 /**
  * 机器级租户三元组（45-A1 tenant.json 真源）。原为 bootstrap 局部 const；
  * T2 的 tenant:normalize handler 需要读它做归一目标 → 提升为模块级（bootstrap 内启动期一次性赋值，
@@ -3790,6 +3797,17 @@ async function bootstrap(): Promise<void> {
   // 直接落主 L0 库（key = bak_*，blob.status='filtered' + 归属），统计/展示/重判都从主库过滤。
   l0BackupStore = l0Store;
   storage = new SqliteStorage(DB_PATH, { l0: l0Store, auditPath: AUDIT_PATH, journal: true });
+  // Phase 1 会话层：同一 SQLite 连接建 sessions/session_turns，不另开第二个库。
+  // 建表失败不阻断记忆主链路，但必须显式留痕；会话 IPC 会返回“未初始化”，不伪造空会话。
+  try {
+    sessionStore = new SessionStore(storage.getSessionDb());
+    void mlog('session:store-ready', sessionStore.health());
+  } catch (e) {
+    sessionStore = null;
+    const msg = String((e as Error)?.message ?? e);
+    void mlog('session:store-init-failed', { error: msg });
+    actionLog('session', 'store-init-failed', { error: msg }, { level: 'error' });
+  }
   // 上次损坏已隔离 → 本次是空库：必须让用户知道原件位置，不能静默开空库
   const corruptNotice = storage.takeCorruptionNotice();
   if (corruptNotice) void mlog('storage:corrupt-notice', corruptNotice);
@@ -4192,7 +4210,7 @@ async function bootstrap(): Promise<void> {
         form: 'desktop', account, storage, l0: l0Vault, l0Backup: l0BackupStore,
         llm: new FakeLlmProvider(), vector: new JsVectorBackend(), hybrid,
       });
-      const out = await runReflectTool(ma, storage, args, { provider: () => llmGateway }, account);
+      const out = await runReflectTool(ma, storage, args, { provider: () => llmGateway, client: 'desktop' }, account);
       return out.payload;
     },
   });
@@ -4385,7 +4403,7 @@ async function bootstrap(): Promise<void> {
     warmupTimer.unref?.();
   }
 
-  const mcp = runMcpServer({ storage, port: MCP_PORT, token: mcpToken, l0: l0Vault, l0Backup: l0BackupStore, tokenStore, memberStore, account: mcpBootstrapAccount, pending: mcpPendingStore, personal: personalStoreRef ?? undefined, hookStatusFile: classifiedPath(USER_DATA, HOOK_STATUS_FILE), reflectionProvider: () => llmGateway, hybrid });
+  const mcp = runMcpServer({ storage, port: MCP_PORT, token: mcpToken, l0: l0Vault, l0Backup: l0BackupStore, tokenStore, memberStore, account: mcpBootstrapAccount, pending: mcpPendingStore, personal: personalStoreRef ?? undefined, hookStatusFile: classifiedPath(USER_DATA, HOOK_STATUS_FILE), reflectionProvider: () => llmGateway, hybrid, sessionStore: sessionStore ?? undefined });
   mcp.ready
     .then((p) => { void mlog('bootstrap:mcp-listening', { port: p }); })
     .catch((e) => { void mlog('bootstrap:mcp-listen-error', String((e as Error)?.message ?? e)); });
@@ -4417,6 +4435,8 @@ async function bootstrap(): Promise<void> {
     lifecycleOutboxFile: classifiedPath(USER_DATA, 'lifecycle-outbox.jsonl'),
     lifecycleApprovalKeyFile: classifiedPath(USER_DATA, 'lifecycle-approval.key'),
     reflectionProvider: () => llmGateway,
+    // Phase 2：四个会话共享工具（list/get/handoff/share）
+    sessionStore: sessionStore ?? undefined,
     // 批次41-R：同一条也落 actions.log（批次34 对 llm:* 的同一口径）——日志页读的是 actions.log，
     // 只写 main.log 等于「明细页有没有被点开过」对用户不可见。值只有 ok/miss，无 id、无正文。
     onViewDetail: (outcome) => {
@@ -4587,6 +4607,21 @@ async function bootstrap(): Promise<void> {
   } catch {
     // 建目录失败不阻塞启动；扫描阶段会如实记录 skip
   }
+  /**
+   * 接入页的 project_share 真正决定「新建会话」默认可见性：全部已配置 Agent 都开启 → project，
+   * 任一 Agent 关闭 → private（保守，宁可少共享也不越权）。只影响新采集，已有会话不追溯。
+   */
+  const defaultSessionVisibility = (): 'private' | 'project' => {
+    try {
+      const file = classifiedPath(USER_DATA, 'agent-onboard.json');
+      if (!existsSync(file)) return 'project';
+      const state = JSON.parse(readFileSync(file, 'utf-8')) as { cards?: Record<string, { isolation?: { project_share?: unknown } }> };
+      const flags = Object.values(state.cards ?? {}).map((c) => c?.isolation?.project_share);
+      return resolveDefaultSessionVisibility(flags);
+    } catch {
+      return 'project';
+    }
+  };
   const buildSources = () => [
     ...defaultAgentSources({ agents: detectedAgentNames.length > 0 ? detectedAgentNames : undefined }),
     webchatExportSource(chatExportsDir),
@@ -4600,6 +4635,14 @@ async function bootstrap(): Promise<void> {
       cursor: collectorCursor,
       seenHashes: collectorSeen,
       maxItemsPerRun: COLLECTOR_MAX_PER_ROUND, // 单轮上限 50 条，防大批量灌入卡死事件循环
+      maxTurnsPerRun: COLLECTOR_MAX_PER_ROUND * 20, // 会话轮次含 assistant：单轮 1000 条，游标续采
+      // 会话层：同用户同机同 project_id 的 MVP 共享域；租户边界沿用本机 tenantTriple。
+      // 可见性由接入页共享策略决定，每轮现取；原文仍只在本机 UI。
+      sessionProjectId: 'P1',
+      sessionVisibility: defaultSessionVisibility(),
+      sessionOwnerUserId: tenantTriple.user_id,
+      sessionTeamId: tenantTriple.team_id,
+      sessionEnterpriseId: tenantTriple.enterprise_id,
     }),
     runOnStart: false,
     // 批次41-D（P1-12）：失败退避参数 + 记账回调（只落原因码，绝不落正文）
@@ -4676,6 +4719,71 @@ async function bootstrap(): Promise<void> {
       const canAdvance = committed && applied !== null && applied.failed === 0;
       lastApply = applied ? { ...applied, ts: Date.now() } : null;
       if (canAdvance) {
+        // Phase 1：会话轮次与记忆同一轮落库。appendTurns 失败会抛错 → 游标不推进，下轮重采；
+        // 记忆已提交、轮次未提交时，重扫靠 coreWrite/session_turns 双重幂等兜底，不会重复。
+        if (sessionStore && (scan.turns?.length ?? 0) > 0) {
+          try {
+            const sr = sessionStore.appendTurns(scan.turns!);
+            void mlog('session:ingest', {
+              sessionsCreated: sr.sessionsCreated, sessionsUpdated: sr.sessionsUpdated,
+              turnsInserted: sr.turnsInserted, turnsSkipped: sr.turnsSkipped,
+            });
+            actionLog('session', 'ingest', {
+              sessionsCreated: sr.sessionsCreated, sessionsUpdated: sr.sessionsUpdated,
+              turnsInserted: sr.turnsInserted, turnsSkipped: sr.turnsSkipped,
+            });
+            if (sr.turnsInserted > 0) {
+              await storage.appendAudit({
+                request_id: `req_session_${Date.now()}`,
+                action: 'session_ingest',
+                ts: Date.now(),
+                project_id: 'P1',
+                enterprise_id: tenantTriple.enterprise_id,
+                team_id: tenantTriple.team_id,
+                detail: {
+                  sessions_created: sr.sessionsCreated,
+                  sessions_updated: sr.sessionsUpdated,
+                  turns_inserted: sr.turnsInserted,
+                  turns_skipped: sr.turnsSkipped,
+                  session_ids: sr.session_ids.slice(0, 20),
+                },
+              });
+              // Phase 2：后台补摘要（不阻塞扫描；无 LLM 时规则摘要，source=heuristic）。
+              const storeForSummary = sessionStore;
+              if (storeForSummary) {
+                void summarizeStaleSessions(storeForSummary, {
+                  provider: llmGateway,
+                  limit: 1,
+                  minIdleMs: 5 * 60_000,
+                  projectId: 'P1',
+                  onAudit: async (e) => {
+                    try {
+                      await storage.appendAudit({
+                        request_id: `req_sesssum_${Date.now()}`,
+                        action: 'session_summary',
+                        ts: Date.now(),
+                        project_id: e.project_id,
+                        enterprise_id: tenantTriple.enterprise_id,
+                        team_id: tenantTriple.team_id,
+                        detail: {
+                          session_id: e.session_id, source: e.source, version: e.version,
+                          ...(e.model ? { model: e.model } : {}), warnings_count: e.warnings_count,
+                        },
+                      });
+                    } catch { /* 审计失败不影响采集 */ }
+                  },
+                }).catch((err) => {
+                  void mlog('session:summary-failed', { error: String((err as Error)?.message ?? err) });
+                });
+              }
+            }
+          } catch (e) {
+            const msg = String((e as Error)?.message ?? e);
+            void mlog('session:ingest-failed', { error: msg });
+            actionLog('session', 'ingest-failed', { error: msg }, { level: 'error' });
+            throw new Error(`collector:session-ingest-failed(${msg})`);
+          }
+        }
         collectorCursor = scan.cursors;
         try {
           await mkdir(USER_DATA, { recursive: true });
@@ -5209,6 +5317,182 @@ async function bootstrap(): Promise<void> {
       opened.ok ? {} : { level: 'warn' },
     );
     return opened.ok ? { ok: true } : { ok: false, error: opened.error };
+  });
+
+  // ── 跨 Agent 会话共享 Phase 3：本机会话交接 UI 的 IPC ─────────────────────
+  // 会话正文只在本机渲染层看；MCP 永不返回 L0 原文。这里同样不返回 L0 密文。
+  const localSessionAccount = (ctx: TenantContext): ScopeAccount => ({
+    user_id: ctx.user_id,
+    team_id: ctx.team_id,
+    enterprise_id: ctx.enterprise_id,
+    is_admin: ctx.role === 'admin',
+    scope_project_ids: ['*'],
+    kernel_user_id: tenantTriple.user_id,
+  });
+  const canEditSession = (ctx: TenantContext, row: SessionRecord): boolean => (
+    ctx.role === 'admin'
+    || row.owner_user_id === ctx.user_id
+    || (!!row.owner_user_id && row.owner_user_id === tenantTriple.user_id)
+  );
+  const appendSessionAudit = async (action: 'session_read' | 'session_handoff' | 'session_share' | 'session_summary', projectId: string, detail: Record<string, unknown>): Promise<void> => {
+    try {
+      await storage.appendAudit({
+        request_id: `req_${action}_${Date.now()}`,
+        action,
+        ts: Date.now(),
+        project_id: projectId,
+        enterprise_id: tenantTriple.enterprise_id,
+        team_id: tenantTriple.team_id,
+        detail,
+      });
+    } catch (e) {
+      void mlog('session:audit-failed', { action, error: String((e as Error)?.message ?? e) });
+    }
+  };
+
+  handleIpc(IPC.sessionList, (_e, filter?: unknown, sessionId?: unknown) => {
+    const ctx = requireSessionContext(sessionId, IPC.sessionList);
+    if (!sessionStore) return { ok: false, error: '会话存储未初始化（见启动日志 session:store-init-failed）' };
+    const f = filter && typeof filter === 'object' ? filter as Record<string, unknown> : {};
+    const page = sessionStore.listSessions({
+      account: localSessionAccount(ctx),
+      project_id: typeof f.project_id === 'string' && f.project_id.trim() !== '' ? f.project_id : 'P1',
+      ...(typeof f.agent === 'string' && f.agent.trim() !== '' ? { agent: f.agent } : {}),
+      ...(typeof f.status === 'string' && isSessionStatus(f.status) ? { status: f.status } : {}),
+      ...(typeof f.visibility === 'string' && isSessionVisibility(f.visibility) ? { visibility: f.visibility } : {}),
+      ...(typeof f.since === 'number' && Number.isFinite(f.since) ? { since: f.since } : {}),
+      ...(typeof f.query === 'string' && f.query.trim() !== '' ? { query: f.query } : {}),
+      ...(typeof f.limit === 'number' ? { limit: f.limit } : {}),
+      ...(typeof f.offset === 'number' ? { offset: f.offset } : {}),
+      ...(f.include_deleted === true ? { includeDeleted: true } : {}),
+      ...(f.include_archived === true ? { includeArchived: true } : {}),
+    });
+    return { ok: true, ...page };
+  });
+
+  handleIpc(IPC.sessionGet, async (_e, payload?: unknown, sessionId?: unknown) => {
+    const ctx = requireSessionContext(sessionId, IPC.sessionGet);
+    if (!sessionStore) return { ok: false, error: '会话存储未初始化（见启动日志 session:store-init-failed）' };
+    const p = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {};
+    const sid = typeof p.session_id === 'string' ? p.session_id.trim() : '';
+    if (sid === '') return { ok: false, error: '缺少 session_id' };
+    const account = localSessionAccount(ctx);
+    const r = sessionStore.getSession(sid, {
+      includeTurns: p.include_turns !== false,
+      account,
+      ...(typeof p.turn_limit === 'number' ? { turnLimit: p.turn_limit } : {}),
+      ...(typeof p.turn_start === 'number' ? { turnStart: p.turn_start } : {}),
+    });
+    if (!r) return { ok: false, error: `会话不存在、已删除或当前账号不可见：${sid}` };
+    const turnsReadable = sessionTurnsReadable(r.session, account);
+    const safe = turnsReadable ? r : { ...r, turns: [], total_turns: r.session.turn_count };
+    await appendSessionAudit('session_read', r.session.project_id, {
+      session_id: sid,
+      scope: ctx.role === 'admin' ? 'admin' : 'local',
+      turns: safe.turns.length,
+      turns_hidden: !turnsReadable,
+    });
+    return { ok: true, ...safe, turns_hidden: !turnsReadable };
+  });
+
+  handleIpc(IPC.sessionStatus, (_e, sessionId?: unknown) => {
+    const ctx = requireSessionContext(sessionId, IPC.sessionStatus);
+    if (!sessionStore) return { ok: false, error: '会话存储未初始化（见启动日志 session:store-init-failed）' };
+    const account = localSessionAccount(ctx);
+    return { ok: true, ...sessionStore.health(account), collector: { running: !reconciler.stopped, intervalMs: reconciler.intervalMs } };
+  });
+
+  handleIpc(IPC.sessionCoverage, (_e, sessionId?: unknown) => {
+    const ctx = requireSessionContext(sessionId, IPC.sessionCoverage);
+    if (!sessionStore) return { ok: false, error: '会话存储未初始化（见启动日志 session:store-init-failed）' };
+    const account = localSessionAccount(ctx);
+    return {
+      ok: true,
+      health: sessionStore.health(account),
+      agents: sessionStore.coverage(account),
+      collector: {
+        running: !reconciler.stopped,
+        intervalMs: reconciler.intervalMs,
+        ...(lastApply ? { last: { written: lastApply.written, filtered: lastApply.filtered, failed: lastApply.failed, ts: lastApply.ts } } : {}),
+      },
+    };
+  });
+
+  handleIpc(IPC.sessionHandoff, async (_e, payload?: unknown, sessionId?: unknown) => {
+    const ctx = requireSessionContext(sessionId, IPC.sessionHandoff);
+    if (!sessionStore) return { ok: false, error: '会话存储未初始化（见启动日志 session:store-init-failed）' };
+    const p = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {};
+    try {
+      const pack = await buildHandoffPack(sessionStore, storage, localSessionAccount(ctx), {
+        ...(typeof p.project_id === 'string' && p.project_id.trim() !== '' ? { project_id: p.project_id.trim() } : {}),
+        ...(typeof p.target_agent === 'string' && p.target_agent.trim() !== '' ? { target_agent: p.target_agent.trim() } : {}),
+        ...(typeof p.query === 'string' && p.query.trim() !== '' ? { query: p.query.trim() } : {}),
+        ...(Array.isArray(p.session_ids) ? { session_ids: p.session_ids.filter((x): x is string => typeof x === 'string') } : {}),
+        ...(typeof p.budget_tokens === 'number' ? { budget_tokens: p.budget_tokens } : {}),
+        ...(p.include_evidence === false ? { include_evidence: false } : {}),
+      });
+      await appendSessionAudit('session_handoff', pack.project_id, {
+        pack_id: pack.pack_id,
+        session_ids: pack.sessions.map((s) => s.session_id),
+        target_agent: pack.target_agent ?? undefined,
+        tokens: pack.token_estimate,
+        warnings_count: pack.warnings.length,
+      });
+      return { ok: true, pack };
+    } catch (e) {
+      return { ok: false, error: String((e as Error)?.message ?? e) };
+    }
+  });
+
+  handleIpc(IPC.sessionShare, async (_e, payload?: unknown, sessionId?: unknown) => {
+    const ctx = requireSessionContext(sessionId, IPC.sessionShare);
+    if (!sessionStore) return { ok: false, error: '会话存储未初始化（见启动日志 session:store-init-failed）' };
+    const p = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {};
+    const sid = typeof p.session_id === 'string' ? p.session_id.trim() : '';
+    if (!sid) return { ok: false, error: '缺少 session_id' };
+    const account = localSessionAccount(ctx);
+    const current = sessionStore.getSession(sid, { includeTurns: false });
+    if (!current) return { ok: false, error: `会话不存在或已删除：${sid}` };
+    if (!sessionInAccountScope(current.session, account)) return { ok: false, error: '当前账号无权修改该会话' };
+    if (!canEditSession(ctx, current.session)) return { ok: false, error: '只有会话所有者或管理员可以修改共享范围' };
+    if (p.visibility !== undefined && !isSessionVisibility(p.visibility)) return { ok: false, error: 'visibility 必须是 private/project/team' };
+    if (p.pinned !== undefined && typeof p.pinned !== 'boolean') return { ok: false, error: 'pinned 必须是布尔值' };
+    if (p.archived !== undefined && typeof p.archived !== 'boolean') return { ok: false, error: 'archived 必须是布尔值' };
+    if (p.visibility === undefined && p.pinned === undefined && p.archived === undefined) return { ok: false, error: '没有可修改的字段' };
+    const updated = sessionStore.updateSharing(sid, {
+      ...(p.visibility !== undefined ? { visibility: p.visibility } : {}),
+      ...(p.pinned !== undefined ? { pinned: p.pinned } : {}),
+      ...(p.archived !== undefined ? { archived: p.archived } : {}),
+    });
+    if (!updated) return { ok: false, error: '会话更新失败（可能已删除）' };
+    await appendSessionAudit('session_share', updated.project_id, {
+      session_id: sid,
+      from: current.session.visibility,
+      to: updated.visibility,
+    });
+    return { ok: true, session: updated };
+  });
+
+  handleIpc(IPC.sessionSummarize, async (_e, payload?: unknown, sessionId?: unknown) => {
+    const ctx = requireSessionContext(sessionId, IPC.sessionSummarize);
+    if (!sessionStore) return { ok: false, error: '会话存储未初始化（见启动日志 session:store-init-failed）' };
+    const p = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {};
+    const sid = typeof p.session_id === 'string' ? p.session_id.trim() : '';
+    if (!sid) return { ok: false, error: '缺少 session_id' };
+    const current = sessionStore.getSession(sid, { includeTurns: false });
+    if (!current) return { ok: false, error: `会话不存在或已删除：${sid}` };
+    if (!sessionInAccountScope(current.session, localSessionAccount(ctx))) return { ok: false, error: '当前账号无权访问该会话' };
+    if (!canEditSession(ctx, current.session)) return { ok: false, error: '只有会话所有者或管理员可以重新总结' };
+    const result = await summarizeSession(sessionStore, sid, {
+      provider: llmGateway,
+      useLlm: p.use_llm !== false,
+      force: true,
+      onAudit: (event) => appendSessionAudit('session_summary', event.project_id, {
+        session_id: event.session_id, source: event.source, version: event.version, warnings_count: event.warnings_count,
+      }),
+    });
+    if (!result) return { ok: false, error: '会话没有可总结的轮次，或摘要写入失败' };
+    return { ok: true, result };
   });
 
   handleIpc(IPC.collectorStatus, (_e, sessionId?: unknown) => {

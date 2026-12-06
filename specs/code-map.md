@@ -2459,3 +2459,140 @@ status: draft
   把它也移走 = 应用找不到数据（除非硬编码，那会废掉「数据根可迁移」的设计），故保留。
 - 钩子：宿主 `settings.json` 的 4 条命令全部指向 `D:/MultiAgent Memory/recall-hard/*.mjs`，逐条 `stat` 存在（0 缺失）；
   `fold_card_check.mjs` 为 12-05 21:51 版（21,019 B）。
+
+---
+
+## 批次73：页面读数口径六项修正（2026-12-06）
+
+### 73.1 改了什么
+
+| # | 页面 | 改动 | 落点 |
+|---|---|---|---|
+| 1 | 检索页 | 「最近召回」表新增**客户端**列（取 `audit.detail.client`；旧行未记录 → 写「未记录」） | `src/web/retrieval/types.ts`(`RecentRecallRow.client`)、`coreEngine.ts`(`coreRecentRecalls`)、`RecentRecallsCard.tsx`、`retrieval.css`(栅格 5 列) |
+| 2 | 反思页 | 历史读侧从「项目池作用域」改为「租户/用户边界」，member 不再被挡掉本机 P1 记录 | `src/electron/reflectIpc.ts`(`auditInAccountScope`)、`ReflectPage.tsx`(标签文案) |
+| 3 | 反馈页 | 召回回显表只给「时间」写死 92px，其余 6 列由 `table-layout: fixed` 均分 | `src/web/feedback/FeedbackPage.tsx` |
+| 4 | 监控页 | 总览 `grid-2` 由 `align-items:start` 改 `stretch` + 卡片纵向 flex + 页脚贴底 → 同行左右卡片等高 | `src/web/monitor/theme.css` |
+| 5 | 反馈看板 | 「验收读数」补达标拆分与原因行（全板 N 项 / 达标 / 需关注 / 不可核算 + 0 显式反馈的直接后果） | `src/web/feedbackLoop/FeedbackLoopPage.tsx`、`src/web/shared/p7FeedbackBoard.css`(`.accept-note`) |
+| 6 | 大模型配置页 | 默认向量模型改 `bge-m3`（1024 维），未知 key 回退也用默认模型 | `src/web/models/catalog.ts`(`DEFAULT_VECTOR_KEY`)、`logic.ts`(`vectorInfo`) |
+
+### 73.2 反思页「全空」真因（实测）
+
+- 账本全量 `reflect` 审计只有 **1 条**（2026-11-26，`project_id=P1`）。
+- 旧 `history` 用 `projectInScope` 判定：`P1` 属 general 池，member 的 `scope_project_ids=['P-shared','P-<uid>']` → **fail-closed 全部过滤**，页面恒「暂无反思审计」；同一登录态的检索/反馈/记忆库页都直读账本，口径不一致。
+- 现改为 `auditInAccountScope`（保留跨企业/跨用户隔离，只去掉与页面不符的项目池限制）。
+
+### 73.3 三道闸门（2026-12-06 实跑）
+
+- **A 影响面**：全量 `npx vitest run` → **389 文件 / 5018 例全绿**；`tsc --noEmit`（渲染层 + `tsconfig.electron.json`）双绿；`oxlint` 987 文件 0 error（9 warning 为既有）；`test:tools` 27 例绿；`code:index:check` 通过；`check:no-demo`、`check:test-noise` 通过。
+- **B 效果**：新增/改写 5 条断言：客户端列渲染（有值 + 未记录）、反思历史按租户边界可见（member 见 P1、跨租户不可见）、回显表仅时间列写死宽度、默认向量模型 = bge-m3/1024、保存后重嵌入 1024 维。打包产物 `app.asar` 内 `ret-recent-client` / `fb-accept-note` / `.mon-page .grid-2` 三处标记各命中 1 次。
+- **C 变异**：三处代码级变异全部红灯并原样还原后复绿——① 客户端列恒「未记录」→ 1 红；② `history` 恢复按 `P1/P-shared` 过滤 → 1 红；③ `DEFAULT_VECTOR_KEY` 改回 `st` → 2 红。
+
+### 73.4 交付
+
+关端（进程 0 + 8200~8204 无监听）→ `package`（`package.json` sha256 打包前后一致）→ 产物 `release/installer/`（setup.exe 642,720,346 B）→ `main.cjs` 与 `dist-electron/main.cjs` 逐字节一致 → 启端 `bootstrap:done` + 8200~8204 LISTENING → 页面 200。
+
+---
+
+## 批次74：客户端列补全 + 首页/监控间距对齐（2026-12-06）
+
+### 74.1 改了什么
+
+| # | 页面 | 改动 | 落点 |
+|---|---|---|---|
+| 1 | 首页（overview） | 「最近审计」去掉自带 `margin-top:10px`，间距只由 `.hm-page` 的 flex gap(10px) 决定（原为 10+10=20px，唯一一处双倍间距） | `src/web/overview/homePage.css` |
+| 2 | 检索页「最近查询」 | 表内新增**客户端**列；`RecallHistoryRow.client` ← 审计 `detail.client`（旧行 → 未记录） | `src/web/retrieval/types.ts`、`coreEngine.ts`(`coreRecallHistory`)、`RetrievalPage.tsx`、`retrieval.css`(`.ret-client-cell`) |
+| 3 | 监控页总览 | 两个 `.grid-2` 合并为一个 `.mon-cards` 栅格：两列等宽 + `grid-auto-rows:1fr` 每行等高 + 卡片纵向 flex、页脚贴底；「最近告警」补齐 `card-ft` | `src/web/monitor/MonitorPage.tsx`、`theme.css` |
+| 4 | 写入页「最近写入」 | 新增**客户端**列；审计落 `detail.client`（本机页面写 `desktop`） | `src/core/memagent/types.ts`(`MemReq.client`)、`memories.ts`(`WriteInput.client` + 5 处写入审计)、`mcpHttp.ts`、`src/web/write/coreWrite.ts`、`types.ts`、`WriteReceiptCard.tsx` |
+| 5 | 反思页「反思记录」 | 新增**客户端**列；`ReflectionServiceOptions.client` 落 `reflect` 审计 | `src/core/memagent/reflectionService.ts`、`mcpReflectTool.ts`、`mcpHttp.ts`、`src/electron/main.ts`(本机页面写 `desktop`)、`ReflectPage.tsx`、`reflectPage.css` |
+| 附 | 共用 | 客户端显示口径唯一真源：去版本段 + `desktop/local-ui` → 「本机页面」+ 空值「未记录」 | `src/web/shared/clientName.ts`（`clientName` / `clientTitle`） |
+
+### 74.2 客户端归因链路（后续排障先看这张表）
+
+| 通道 | client 值来源 | 落审计位置 |
+|---|---|---|
+| HTTP MCP (8204) | `initialize.clientInfo` → 显式头 `X-Memagent-Client` → UA 兜底 | recall / write / reflect 全部 `detail.client` |
+| TCP MCP (8202) | 无身份识别 → `undefined`（页面显示「未记录」，不补猜） | 同上（缺省不写该字段） |
+| 本机页面 | `coreWrite` → `'desktop'`；`main.ts` reflect IPC → `'desktop'` | write / reflect |
+| 反思内部召回 | 固定 `'reflect_memory'`（区别于宿主，说明这次召回是反思发起的） | recall |
+
+### 74.3 三道闸门（2026-12-06 实跑）
+
+- **A 影响面**：`npx vitest run` → **393 文件 / 5029 例全绿**；`tsc --noEmit`（渲染层 + `tsconfig.electron.json`）双绿；`oxlint` 831 文件 0 error（9 warning 既有）；`test:tools` 全过；`code:index --write` + `--check` 一致；`check:no-demo`、`check:test-noise` 通过。
+- **B 效果**：新增 4 个用例文件 + 3 处断言加强：`clientName.test.ts`（去版本/本机页面/未记录）、`historyClient.test.tsx`（最近查询列 + 旧行未记录）、`overviewGrid.test.tsx`（单个 `.mon-cards` 装 4 卡 + CSS 栅格契约）、`homeSpacing.test.ts`（gap 唯一 + margin-top:0）、`mcpReflectTool`（reflect 审计带 client）、`WritePage`（本机写入落 `client:'desktop'` 且表内显示「本机页面」）。
+- **C 变异**：四处代码级变异全部红灯，还原后复绿——① `home-recent-audit` 恢复 `margin-top:10px`；② `grid-auto-rows` 改 `auto`；③ `coreRecallHistory` 的 client 恒 `null`；④ 写入审计去掉 `client` 字段。
+- **布局实测边界**：Electron 渲染进程无 preload 时页面是空账本态（无四卡 DOM），浏览器直连静态端口量不到真实卡片几何；本轮以「单栅格 + 等宽 + 行等高」的 CSS 与 DOM 契约用例为准，像素级确认留待用户目视。
+
+### 74.4 交付
+
+关端（4 进程终止 → 8200~8204 无监听）→ `package`（`package.json` sha256 前后一致）→ 产物 `release/installer/`（setup.exe 642,720,374 B，15:11）→ `main.cjs` 与 `dist-electron/main.cjs` 逐字节一致（`fa6f0337…`）→ `app.asar` 内 `mon-cards`/`home-recent-audit`/`reflect-client-cell`/`history-client`/`recent-client` 均命中 → 启端 `bootstrap:done` + 8200~8204 LISTENING + 五页 HTTP 200。
+
+---
+
+## 批次75：绑定 U1 + 三页布局修正 + F1 基线（2026-12-06）
+
+### 75.1 改了什么
+
+| # | 页面 | 改动 | 落点 |
+|---|---|---|---|
+| 1 | 个人记忆页 | 登录账号 `13838528400` → 内核账号 `u1` 显式绑定写入真源 `keys/personal-owner-bindings.json`（`{schema:'owner-bindings/1', bindings:[…]}`，0600）；重启后 `bootstrap:personal-owner-bindings = count 1 / kernel u1` | 数据根文件（不是代码） |
+| 2 | 首页 | 左/右栏内相邻卡片清零 `margin-top`：需要处理 / 近 1 小时召回 / 记忆层级 与顶部「最近审计」间距统一为 10px（原 20px 是 `.card + .card{margin-top:10px}` 与 `.af-stack` gap 叠加） | `src/web/overview/homePage.css` |
+| 3 | 监控页 | `.mon-cards > .card + .card{margin-top:0}`：栅格内第 2/3/4 张卡不再整体下移 10px，「需要关注」与「近 24 小时召回」顶边/底边齐平 | `src/web/monitor/theme.css` |
+| 4 | 层级管理 · 规则页 | 层阈值与层规格同排等宽（`.rules-row` 覆盖基础 `.cols-2` 的 1.16fr/.84fr）；L0 安全改为整行独立卡（`.rules-l0`），内部 6 张小卡同排一行（`repeat(6,minmax(0,1fr))`） | `src/web/memory/MemoryLayeredPage.tsx`、`layeredPage.css` |
+| 5 | 净化生长 · 自生长收益 | 「已评估未采纳」也展示真实基线 F1（`Δ 无基线` → `基线 F1 x.xxx` + 「未采纳」+ 原因人话 + 「已有 N 次真实评估」）；只有账本零回归才写无基线 | `src/web/growth/GrowthPage.tsx`、`GrowthPanels.tsx`（`DeltaPanel` 新增 `baseline`/`evalCount`） |
+
+### 75.2 F1 基线缺失真因（实测）
+
+- 账本 34 条回归相关审计：`weight_regression` **8 条**（全部 `kind=dedup_regression / status=not_adopted / reason=f1_gain_below_threshold`）、`insufficient_samples` 2 条、`weight_tuned`（adopted）**0 条**。
+- 旧口径 `deltaMetric` 只认 `kind==='adopted'` → 有实测基线也不展示，页面一律「Δ 无基线」。
+- 现在：未采纳分支保留 `before.f1`（实测测试集基线，样例为 1.000 已饱和 → 提升恒 0 < 0.02，故永不采纳），页面印「基线 F1 1.000 · 未采纳」，仍不带正负号、不标绿（不得把基线当改善量）。
+
+### 75.3 三道闸门（2026-12-06 实跑）
+
+- **A 影响面**：`npx vitest run` → **394 文件 / 5034 例全绿**；`oxlint`（overview/monitor/memory/growth）0 error（7 warning 既有）；`test:tools` fail 0；`code:index --write` + `--check` 一致（515 源文件）；`check:no-demo`、`check:test-noise` 通过。
+  - **类型检查未全绿**：`tsc --noEmit` 仅 3 条错，全部落在**并发会话**正在写的 `src/core/memagent/sessionStore.ts`（未跟踪新文件，2 条 cast）与 `sessionCollector.ts`（1 条未用 import）；本轮 4 个改动文件 0 错。按「只处理本对话工作」不代改。
+- **B 效果**：新增/加强 4 处断言 —— `homeSpacing`（左栏邻卡 margin=0）、`overviewGrid`（mon-cards 邻卡 margin=0）、`layeredRulesLayout`（DOM：`.rules-row` 装层阈值+层规格、`.rules-l0` 紧随其后且含 6 小卡；CSS：等宽 + 6 列）、`deltaPanel`（未采纳 → 基线 F1 + 未采纳，不出现 + 号）。绑定侧：`resolvePersonalOwner('13838528400','u1', file/env)` 两种来源均 `bound:true via binding`。
+- **C 变异**：四处代码级变异全部红灯、还原后复绿 —— ① `homePage.css` margin 改回 10px；② `theme.css` margin 改回 10px；③ `.rules-row` 改回 `1.16fr .84fr`；④ `DeltaPanel.baselineF1` 恒 null。
+
+### 75.4 交付
+
+关端（4 进程 → 8200~8204 无监听）→ `package`（`package.json` sha256 前后一致）→ `release/installer` setup.exe 642,721,876 B（15:42）→ `app.asar.unpacked/dist-electron/main.cjs` 与 `dist-electron/main.cjs` 逐字节一致（`800031b8…`）→ asar 内 `rules-row` / `rules-l0` / `基线 F1` / `af-stack>.card+.card` / `mon-cards>.card+.card` 全部命中 → 启端 `bootstrap:done` + 8200~8204 LISTENING + 绑定 `count 1`（env 与文件同值）+ 8 个页面 HTTP 200（静态端口 63168）。
+  - **并发会话提示**：打包时另一会话正在改 `src/core/memagent/sessionStore.ts`（15:43 仍在写），本轮产物包含其当时快照；其后续改动需他们自行重建。
+
+## 76. 批次76 · 版式对齐与审计客户端口径（2026-12-06 下午）
+
+| # | 页面 | 改动 | 文件 |
+|---|---|---|---|
+| 1 | 首页 | 左栏卡片间距一律相同：`.ov-module` 两栏 `align-items:stretch` 拉到同底边，`.home-main` 用 `justify-content:space-between` 等分剩余高度 —— 记忆层级卡下方那块 ~60px 整栏空白带消失（宽度本已等同 216→911，真问题是竖向剩余高度） | `src/web/overview/homePage.css` |
+| 2 | 监控 · 全部指标 | 22 项从「竖排表格行」改为**每个指标一张小卡片、一行 5 张**（`repeat(5,minmax(0,1fr))`）；卡面=状态点+指标短名+当前值+阈值口径+状态徽标，点击卡片就地展开依据（`hidden` 隐藏不删 DOM，整页文本/aria 与旧版一致） | `src/web/monitor/MetricGrid.tsx`、`theme.css` |
+| 3 | 生命周期 · 衰减规则 | 「温度分布」与「口径」同排、等宽、等高：本页衰减面板覆盖共享 `.cols-2` → `repeat(2,minmax(0,1fr))` + `align-items:stretch`，两卡纵向 flex、`.pipe-foot` 贴底 | `src/web/lifecycle/lifecyclePage.css` |
+| 4 | 净化生长 · 自生长 F1 | 未采纳的回归也印 **真实 Δ**（`Δ +0.020` / `Δ 0.000`），徽标仍「未采纳」、颜色中性；只有基线无 after 时才退回「基线 F1 x.xxx」并注明 Δ 不可核算 | `src/web/growth/GrowthPage.tsx`、`GrowthPanels.tsx` |
+| 5 | 写入页 · 客户端列 | 采集器写入（`detail.source_agent=collector:xxx`）没有 client 时按**同一行** source_agent 显示「采集器 · xxx」；有 client 永远以 client 为准 | `src/web/shared/clientName.ts`、`src/web/write/{types,coreWrite,WriteReceiptCard}.ts(x)` |
+
+### 76.1 真因记录（这两条最容易再犯）
+
+- **媒体查询按「内容区宽度」算，不是窗口宽度**：应用内容区约 1000px 时，共享 `@media(max-width:1100px)` 会把 `.cols-2` 压成 `1fr` → 生命周期两卡竖排（截图正是竖排）。所谓「排一行」不是加 `display:flex` 就行，必须**提高选择器优先级**覆盖媒体查询里的 `1fr`，并给 ≤860px 留单列回退。同理，监控指标卡断点不能在 1180/980 折成 4/3 列，否则用户永远看不到「一行 5 张」。
+- **首页空白带的真因是「两栏高度不等」，不是宽度**：`.ov-module` 用 `align-items:start` 时，左栏（4 卡）比右栏矮 54px，剩余空间露出页面底色 `#F3F5F8`，看起来像一块空白卡。修法是两栏 stretch + 左栏等分剩余，间距仍由 gap(10px) 与 space-between 两处决定。
+
+### 76.2 审计 client 覆盖率（当下实测，86637 行）
+
+| action | 行数 | 带 client |
+|---|---|---|
+| recall | 1787 | **1763（98.7%）** |
+| mode_dispatch | 1554 | **1538（99.0%）** |
+| write | 55846 | 2（0.004%）—— 5.5 万行几乎全是采集器写入，只带 `source_agent` |
+| graft / mcp_call / memory_op / mcp_timing | 8231 / 3002 / 9042 / 1007 | 0 |
+| 其余（agent_probe / log_view / security_change…） | — | 0 |
+
+结论：只有 recall / mode_dispatch 两条链路真的写 client；页面「客户端」列看到的空值来自 ① 采集器写入没有调用方身份 ② memory_op/mcp_call 等路径未落 client ③ 修复前的历史行不可能回填。
+
+## 77. 批次77 · 左栏间距修正 / 分组即栏 / 三路径落 client（2026-12-06 傍晚）
+
+| # | 页面/链路 | 改动 | 文件 |
+|---|---|---|---|
+| 1 | 首页 | 撤销批次76 的 `space-between`（它把剩余高度摊进左栏间距，左右不等距）；左栏间距只由 `gap:10px` 决定，与右栏一致；两栏同底边仍由 `.ov-module{align-items:stretch}` 保证 | `src/web/overview/homePage.css` |
+| 2 | 监控 · 全部指标 | **分组即栏**：每个分组占一栏（栏头=组名+口径+数量），栏内卡片向下堆叠（flex column, gap 6px）；栏与栏按卡片数**降序**（5→4→3→2→1，同数按设计稿分组顺序稳定排序）；栏容器 `repeat(auto-fill,minmax(180px,1fr))` 自适应（~1000px 内容区 5 栏），≤560px 降 2 栏 | `src/web/monitor/MetricGrid.tsx`、`theme.css` |
+| 3 | 审计 client 归因 | ① `mcp_call`：client 落 `detail.client`（记录级 agent 是首调合规口径，两者并存不混用）；② `graft`：`detail.client = input.client`；③ `memory_op`：`coreMemoryOp` ctx 增 `client`，三条审计（locked 拒绝 / delete 墓碑 / 常规）都落；MCP `manage_memory` 透传已解析 client，端壳（记忆/生命周期/检索页）传 `'desktop'`；缺省不写字段（系统维护 / TCP 无身份不伪造归因） | `src/core/memagent/{memories,agent,types,mcpHttp,mcpManageTools,agentUsage,mcpGcTools}.ts`、`src/web/{memory,lifecycle,retrieval}/core*.ts` |
+
+### 77.1 判据
+- agentUsage / gc_report 的「verdict 不可按 Agent 拆分」口径注释已同步：memory_op 自 2026-12-06 起新行才带 client，历史行与系统维护行没有，聚合仍按项目级。
+- 锁死用例：`homeSpacing.test.ts`（禁 space-between + 两栏 gap 一致）、`MonitorPage.test`（分组栏降序）、`metricsHonesty`（栏容器契约 + 禁旧网格残留）、`memop.test`（client 三分支）、`merge.test`（graft client）、`mcpManageTools.test`（opts.client）、`mcpHttp.test`（mcp_call detail.client）。

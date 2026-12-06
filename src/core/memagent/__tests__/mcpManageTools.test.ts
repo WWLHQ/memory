@@ -370,6 +370,19 @@ describe('批次44-D5-2：manage_memory（11 操作 + G4 + delete 门禁）', ()
     expect(unlocked.blocked_locked).toBeUndefined();
   });
 
+  it('client 归因（2026-12-06）：opts.client 随 memory_op 审计落 detail；缺省不写字段', async () => {
+    await runManageMemoryTool(ma, storage, { mem_id: 'mem_1', action: 'pin' }, FULL_ACCOUNT,
+      { ...OPTS_OFF, client: 'qoder-cn/1.0' });
+    const audits = await storage.queryAudit({ action: 'memory_op' });
+    expect(audits).toHaveLength(1);
+    expect((audits[0].detail as { client?: string }).client).toBe('qoder-cn/1.0');
+
+    await runManageMemoryTool(ma, storage, { mem_id: 'mem_1', action: 'unpin' }, FULL_ACCOUNT, OPTS_OFF);
+    const all = await storage.queryAudit({ action: 'memory_op' });
+    expect(all).toHaveLength(2);
+    expect((all[1].detail as { client?: string }).client).toBeUndefined();
+  });
+
   it('delete 默认拒绝（不改库）；显式放行才落墓碑、清正文与 L0、回 mem:null', async () => {
     await expect(runManageMemoryTool(ma, storage, { mem_id: 'mem_1', action: 'delete' }, FULL_ACCOUNT, OPTS_OFF))
       .rejects.toThrow(/默认不开放|MCP_ALLOW_DELETE/);

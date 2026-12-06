@@ -122,6 +122,8 @@ button{cursor:pointer}
 
 /* ── 4 个关键读数 ─────────────────────────────────────────── */
 .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+/* 达标拆分与原因（2026-12-06）：只打 2 个「达标」时必须写清分母与原因，不让人怀疑统计坏了 */
+.accept-note{margin-top:8px;padding:7px 10px;border:1px solid var(--line);border-left:3px solid var(--line);border-radius:6px;background:var(--panel2);color:var(--muted);font-size:10.5px;line-height:1.6}
 .kpi{position:relative;min-width:0;background:var(--panel);border:1px solid var(--line);border-top:2px solid var(--line);border-radius:8px;padding:11px 12px 10px}
 .kpi[data-status="ok"]{border-top-color:rgba(21,128,61,.55)}
 .kpi[data-status="warn"]{border-top-color:rgba(180,83,9,.55)}

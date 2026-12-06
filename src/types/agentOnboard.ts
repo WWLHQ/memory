@@ -52,7 +52,11 @@ export interface UserPreferencesTool {
   /** 同上：仅保存接入档案，不等于执行端已禁用 */
   enabled?: boolean;
 }
-/** 项目/偏好隔离策略档案；执行端尚未按 Agent 强制，不得宣称已隔离 */
+/**
+ * 项目/偏好隔离策略档案。
+ * Phase 3 起 project_share 真正决定「新采集会话」默认可见性（全部开启=project，任一关闭=private）；
+ * preference_cross_project 仍仅存档，执行端未按 Agent 强制，不得宣称已隔离。
+ */
 export interface AgentIsolation {
   project_share: boolean;
   preference_cross_project: boolean;

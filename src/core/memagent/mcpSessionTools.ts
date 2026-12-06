@@ -1,0 +1,400 @@
+// 会话共享 MCP 工具（Phase 2）：HTTP 8204 与 TCP 8202 共用这一份实现，避免两端漂移。
+//
+// 工具：list_sessions / get_session / handoff_context / share_session
+// 红线：
+//   · 任何返回都不含 L0 密文；team 可见性只给摘要，不给逐轮正文；
+//   · private 会话只对 owner/admin 可见；
+//   · handoff_context 是召回等价入口：同时写一条 source='handoff' 的 recall 审计 + session_handoff 审计；
+//   · 审计只记 id/计数/哈希，不记正文。
+import { ulid } from './ulid.ts';
+import { estTokens } from './recallInsight.ts';
+import { McpToolError } from './mcpRecall.ts';
+import {
+  projectInScope,
+  sessionInAccountScope,
+  sessionTurnsReadable,
+  type ScopeAccount,
+} from './mcpAuth.ts';
+import {
+  isSessionStatus,
+  isSessionVisibility,
+  type SessionRecord,
+  type SessionStatus,
+  type SessionSummary,
+  type SessionTurn,
+} from './sessionTypes.ts';
+import type { SessionStore } from './sessionStore.ts';
+import type { SessionSummaryAuditEvent } from './sessionSummary.ts';
+import { parseStoredSummary, summarizeSession, summaryExcerpt } from './sessionSummary.ts';
+import { buildHandoffPack, type HandoffPack } from './sessionHandoff.ts';
+import type { StorageBackend } from './types.ts';
+
+export interface SessionToolDeps {
+  /** 摘要审计回调（handoff 即时补摘要时用） */
+  onSummaryAudit?: (event: SessionSummaryAuditEvent) => void | Promise<void>;
+}
+
+export interface SessionPublicView {
+  session_id: string;
+  project_id: string;
+  source_agent: string;
+  title: string;
+  status: string;
+  visibility: string;
+  turn_count: number;
+  user_turn_count: number;
+  assistant_turn_count: number;
+  last_activity_at: number;
+  started_at?: number;
+  ended_at?: number;
+  summary_source: string;
+  summary_confidence?: number;
+  summary_at?: number;
+  summary_excerpt: string;
+  decision_count: number;
+  open_task_count: number;
+  pinned: boolean;
+}
+
+function requireStore(store: SessionStore | null | undefined): SessionStore {
+  if (!store) throw new McpToolError('会话存储未装配：请确认桌面端已启动且 session store 初始化成功');
+  return store;
+}
+
+function publicView(s: SessionRecord): SessionPublicView {
+  const summary = parseStoredSummary(s.summary_json);
+  return {
+    session_id: s.session_id,
+    project_id: s.project_id,
+    source_agent: s.source_agent,
+    title: s.title,
+    status: s.status,
+    visibility: s.visibility,
+    turn_count: s.turn_count,
+    user_turn_count: s.user_turn_count,
+    assistant_turn_count: s.assistant_turn_count,
+    last_activity_at: s.last_activity_at,
+    ...(s.started_at !== undefined ? { started_at: s.started_at } : {}),
+    ...(s.ended_at !== undefined ? { ended_at: s.ended_at } : {}),
+    summary_source: s.summary_source,
+    ...(typeof s.summary_confidence === 'number' ? { summary_confidence: s.summary_confidence } : {}),
+    ...(s.summary_at !== undefined ? { summary_at: s.summary_at } : {}),
+    summary_excerpt: summaryExcerpt(s, 180),
+    decision_count: summary?.decisions.length ?? 0,
+    open_task_count: summary?.next_actions.length ?? 0,
+    pinned: s.pinned === true,
+  };
+}
+
+function publicTurn(t: SessionTurn): { turn_id: string; seq: number; role: string; content: string; ts?: number } {
+  return {
+    turn_id: t.turn_id,
+    seq: t.seq,
+    role: t.role,
+    content: t.content,
+    ...(t.ts !== undefined ? { ts: t.ts } : {}),
+  };
+}
+
+function parseSince(v: unknown): number | undefined {
+  if (v === undefined || v === null || v === '') return undefined;
+  if (typeof v === 'number' && Number.isFinite(v)) return Math.trunc(v);
+  if (typeof v === 'string') {
+    // 兼容 JSON 客户端把毫秒时间戳序列化成字符串
+    if (/^\d{10,16}$/.test(v.trim())) {
+      const n = Number(v.trim());
+      if (Number.isFinite(n)) return Math.trunc(n);
+    }
+    const t = Date.parse(v);
+    if (Number.isFinite(t)) return t;
+  }
+  throw new McpToolError('list_sessions.since 须为毫秒时间戳或 ISO/YYYY-MM-DD 日期字符串');
+}
+
+function clampInt(v: unknown, min: number, max: number, fallback: number): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(v)));
+}
+
+async function collectVisible(
+  store: SessionStore,
+  account: ScopeAccount,
+  filter: { project_id?: string; agent?: string; status?: SessionStatus; since?: number; query?: string },
+): Promise<SessionRecord[]> {
+  const out: SessionRecord[] = [];
+  let offset = 0;
+  for (let page = 0; page < 12; page++) {
+    const p = store.listSessions({
+      ...filter,
+      limit: 200,
+      offset,
+    });
+    for (const s of p.items) if (sessionInAccountScope(s, account)) out.push(s);
+    if (!p.hasMore) break;
+    offset += p.items.length;
+  }
+  return out;
+}
+
+/** list_sessions：只列可见会话摘要，不含原文/轮次。 */
+export async function runListSessionsTool(
+  store: SessionStore | null | undefined,
+  args: Record<string, unknown>,
+  account: ScopeAccount,
+): Promise<Record<string, unknown>> {
+  const s = requireStore(store);
+  const projectId = typeof args.project_id === 'string' && args.project_id.trim() ? args.project_id.trim() : undefined;
+  if (projectId && !projectInScope(account, projectId)) {
+    throw new McpToolError(`当前 MCP 令牌作用域不含项目 ${projectId}（会话列表权限校验）`);
+  }
+  const agent = typeof args.agent === 'string' && args.agent.trim() ? args.agent.trim() : undefined;
+  const statusRaw = typeof args.status === 'string' ? args.status.trim() || undefined : undefined;
+  if (statusRaw !== undefined && !isSessionStatus(statusRaw)) {
+    throw new McpToolError('list_sessions.status 须为 active/idle/closed/error');
+  }
+  const since = parseSince(args.since);
+  const query = typeof args.query === 'string' && args.query.trim() ? args.query.trim() : undefined;
+  const limit = clampInt(args.limit, 1, 100, 20);
+  const offset = clampInt(args.offset, 0, Number.MAX_SAFE_INTEGER, 0);
+  const rows = await collectVisible(s, account, {
+    ...(projectId ? { project_id: projectId } : {}),
+    ...(agent ? { agent } : {}),
+    ...(statusRaw ? { status: statusRaw } : {}),
+    ...(since !== undefined ? { since } : {}),
+    ...(query ? { query } : {}),
+  });
+  rows.sort((a, b) => b.last_activity_at - a.last_activity_at || b.created_at - a.created_at);
+  const page = rows.slice(offset, offset + limit);
+  return {
+    ok: true,
+    project_id: projectId ?? null,
+    total: rows.length,
+    limit,
+    offset,
+    has_more: offset + page.length < rows.length,
+    items: page.map(publicView),
+  };
+}
+
+/** get_session：摘要 + 脱敏轮次（team 只给摘要）。 */
+export async function runGetSessionTool(
+  store: SessionStore | null | undefined,
+  storage: StorageBackend,
+  args: Record<string, unknown>,
+  account: ScopeAccount,
+  deps: SessionToolDeps = {},
+): Promise<Record<string, unknown>> {
+  const s = requireStore(store);
+  const sid = typeof args.session_id === 'string' ? args.session_id.trim() : '';
+  if (!sid) throw new McpToolError('get_session.session_id 必填');
+  const base = s.getSession(sid, { includeTurns: false });
+  if (!base) throw new McpToolError(`会话不存在或已删除：${sid}`);
+  if (!sessionInAccountScope(base.session, account)) {
+    throw new McpToolError('当前 MCP 令牌无权访问该会话（可见性/租户边界）');
+  }
+  let session = base.session;
+  let summary = parseStoredSummary(session.summary_json);
+  const summaryWarnings: string[] = [];
+  if (!summary || session.summary_source === 'none') {
+    const r = await summarizeSession(s, sid, { useLlm: false, onAudit: deps.onSummaryAudit });
+    if (r) {
+      summary = r.summary;
+      summaryWarnings.push(...r.warnings);
+      session = s.getSession(sid, { includeTurns: false })?.session ?? session;
+    }
+  }
+  const includeTurns = args.include_turns !== false;
+  const canReadTurns = sessionTurnsReadable(session, account);
+  const turnLimit = clampInt(args.turn_limit, 1, 100, 80);
+  const turnStart = typeof args.turn_start === 'number' && Number.isFinite(args.turn_start)
+    ? Math.max(0, Math.trunc(args.turn_start))
+    : undefined;
+  const detail = includeTurns && canReadTurns
+    ? s.getSession(sid, { includeTurns: true, turnLimit, ...(turnStart !== undefined ? { turnStart } : {}) })
+    : null;
+  const turns = detail?.turns.map(publicTurn) ?? [];
+  const warnings: string[] = [...summaryWarnings];
+  if (!canReadTurns) warnings.push('team_summary_only: team 可见性只返回摘要，不返回逐轮正文');
+  if (!summary) warnings.push('no_summary: 该会话暂无可解析摘要');
+  try {
+    await storage.appendAudit({
+      request_id: `req_session_read_${ulid()}`,
+      action: 'session_read',
+      ts: Date.now(),
+      project_id: session.project_id,
+      enterprise_id: account.enterprise_id,
+      team_id: account.team_id,
+      user_id: account.user_id,
+      detail: { session_id: sid, scope: 'mcp', turns_returned: turns.length, include_turns: includeTurns },
+    });
+  } catch { /* 审计失败不阻断读取 */ }
+  return {
+    ok: true,
+    session: publicView(session),
+    summary,
+    turns,
+    total_turns: base.total_turns,
+    turn_limit: turnLimit,
+    warnings,
+  };
+}
+
+/** handoff_context：生成交接包；同时写 recall(source=handoff) + session_handoff 审计。 */
+export async function runHandoffContextTool(
+  store: SessionStore | null | undefined,
+  storage: StorageBackend,
+  args: Record<string, unknown>,
+  account: ScopeAccount,
+  deps: SessionToolDeps & { client?: string; now?: number } = {},
+): Promise<{ pack: HandoffPack; text: string }> {
+  const s = requireStore(store);
+  const projectId = typeof args.project_id === 'string' && args.project_id.trim() ? args.project_id.trim() : 'P1';
+  if (!projectInScope(account, projectId)) {
+    throw new McpToolError(`当前 MCP 令牌作用域不含项目 ${projectId}（交接包权限校验）`);
+  }
+  if (args.session_ids !== undefined && !Array.isArray(args.session_ids)) {
+    throw new McpToolError('handoff_context.session_ids 须为字符串数组');
+  }
+  if (args.session_ids !== undefined && (args.session_ids as unknown[]).some((x) => typeof x !== 'string')) {
+    throw new McpToolError('handoff_context.session_ids 只能包含字符串');
+  }
+  if (args.budget_tokens !== undefined && (typeof args.budget_tokens !== 'number' || !Number.isFinite(args.budget_tokens))) {
+    throw new McpToolError('handoff_context.budget_tokens 须为数字');
+  }
+  if (args.include_evidence !== undefined && typeof args.include_evidence !== 'boolean') {
+    throw new McpToolError('handoff_context.include_evidence 须为布尔值');
+  }
+  const now = deps.now ?? Date.now();
+  const pack = await buildHandoffPack(s, storage, account, {
+    project_id: projectId,
+    ...(typeof args.target_agent === 'string' && args.target_agent.trim() ? { target_agent: args.target_agent.trim() } : {}),
+    ...(typeof args.query === 'string' ? { query: args.query } : {}),
+    ...(Array.isArray(args.session_ids) ? { session_ids: args.session_ids as string[] } : {}),
+    ...(typeof args.budget_tokens === 'number' ? { budget_tokens: args.budget_tokens } : {}),
+    ...(typeof args.include_evidence === 'boolean' ? { include_evidence: args.include_evidence } : {}),
+  }, {
+    now,
+    ...(deps.onSummaryAudit ? { onSummaryAudit: deps.onSummaryAudit } : {}),
+  });
+
+  const mems = pack.project_snapshot.background.map((x) => x.mem_id);
+  try {
+    // 召回等价审计：严格首步门禁/召回统计把 handoff 视为一次真实召回，source 明确标 handoff。
+    await storage.appendAudit({
+      request_id: `req_handoff_${ulid()}`,
+      action: 'recall',
+      ts: now,
+      project_id: projectId,
+      enterprise_id: account.enterprise_id,
+      team_id: account.team_id,
+      user_id: account.user_id,
+      agent: deps.client,
+      detail: {
+        query: typeof args.query === 'string' ? args.query : '',
+        hits: mems.length,
+        payload_tokens: estTokens(pack.markdown),
+        scene: 'history_query',
+        mode: 'auto',
+        source: 'handoff',
+        scope: 'handoff',
+        mems,
+        evidence_thin: false,
+        latency_ms: 0,
+        pipeline_llm_tokens: 0,
+        ...(deps.client ? { client: deps.client } : {}),
+      },
+    });
+  } catch { /* 审计失败不阻断交接包 */ }
+  try {
+    await storage.appendAudit({
+      request_id: `req_session_handoff_${ulid()}`,
+      action: 'session_handoff',
+      ts: now,
+      project_id: projectId,
+      enterprise_id: account.enterprise_id,
+      team_id: account.team_id,
+      user_id: account.user_id,
+      detail: {
+        pack_id: pack.pack_id,
+        session_ids: pack.sessions.map((x) => x.session_id),
+        target_agent: pack.target_agent,
+        tokens: pack.token_estimate,
+        warnings_count: pack.warnings.length,
+        omitted_count: pack.omitted.length,
+      },
+    });
+  } catch { /* 审计失败不阻断交接包 */ }
+
+  return { pack, text: pack.markdown };
+}
+
+/** share_session：改可见性/置顶/归档；仅 owner 或 admin。 */
+export async function runShareSessionTool(
+  store: SessionStore | null | undefined,
+  storage: StorageBackend,
+  args: Record<string, unknown>,
+  account: ScopeAccount,
+): Promise<Record<string, unknown>> {
+  const s = requireStore(store);
+  const sid = typeof args.session_id === 'string' ? args.session_id.trim() : '';
+  if (!sid) throw new McpToolError('share_session.session_id 必填');
+  const found = s.getSession(sid, { includeTurns: false, includeDeleted: false });
+  if (!found) throw new McpToolError(`会话不存在或已删除：${sid}`);
+  const session = found.session;
+  const isOwner = Boolean(session.owner_user_id) && (session.owner_user_id === account.user_id || session.owner_user_id === account.kernel_user_id);
+  if (account.is_admin !== true && !isOwner) {
+    throw new McpToolError('只有会话所有者或管理员可以修改共享范围/置顶/归档');
+  }
+  if (args.visibility !== undefined && !isSessionVisibility(args.visibility)) {
+    throw new McpToolError('share_session.visibility 须为 private/project/team');
+  }
+  if (args.pinned !== undefined && typeof args.pinned !== 'boolean') {
+    throw new McpToolError('share_session.pinned 须为布尔值');
+  }
+  if (args.archived !== undefined && typeof args.archived !== 'boolean') {
+    throw new McpToolError('share_session.archived 须为布尔值');
+  }
+  if (args.visibility === undefined && args.pinned === undefined && args.archived === undefined) {
+    throw new McpToolError('share_session 至少提供一个变更：visibility / pinned / archived');
+  }
+  if (args.visibility === 'team' && (!session.team_id || !session.enterprise_id)) {
+    throw new McpToolError('该会话缺少团队/企业归属，不能设为 team 可见');
+  }
+  const updated = s.updateSharing(sid, {
+    ...(args.visibility !== undefined ? { visibility: args.visibility } : {}),
+    ...(args.pinned !== undefined ? { pinned: args.pinned as boolean } : {}),
+    ...(args.archived !== undefined ? { archived: args.archived as boolean } : {}),
+  });
+  if (!updated) throw new McpToolError(`会话更新失败（不存在或已删除）：${sid}`);
+  try {
+    await storage.appendAudit({
+      request_id: `req_session_share_${ulid()}`,
+      action: 'session_share',
+      ts: Date.now(),
+      project_id: updated.project_id,
+      enterprise_id: account.enterprise_id,
+      team_id: account.team_id,
+      user_id: account.user_id,
+      detail: {
+        session_id: sid,
+        from: session.visibility,
+        to: updated.visibility,
+        pinned: updated.pinned,
+        archived: updated.archived_at !== undefined,
+      },
+    });
+  } catch { /* 审计失败不阻断更新 */ }
+  return {
+    ok: true,
+    session_id: updated.session_id,
+    visibility: updated.visibility,
+    pinned: updated.pinned,
+    archived: updated.archived_at !== undefined,
+    updated_at: updated.updated_at,
+  };
+}
+
+/** 摘要对象对外投影：只给结构化摘要，不泄露内部列。 */
+export function buildSessionSummaryView(summary: SessionSummary | null): SessionSummary | null {
+  return summary;
+}

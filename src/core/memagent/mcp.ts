@@ -29,6 +29,11 @@ import { runGrowthEvolveTool } from './mcpGrowthTools.ts';
 import { runHookStatusTool } from './mcpHookTools.ts';
 import { runCreateProjectTool, runMintTokenTool } from './mcpProjectTools.ts';
 import { runReflectTool } from './mcpReflectTool.ts';
+import type { SessionStore } from './sessionStore.ts';
+import {
+  runGetSessionTool, runHandoffContextTool, runListSessionsTool, runShareSessionTool,
+} from './mcpSessionTools.ts';
+import type { SessionSummaryAuditEvent } from './sessionSummary.ts';
 import { runLifecycleOpTool } from './mcpLifecycleTools.ts';
 
 const VERSION = '2.0';
@@ -131,6 +136,8 @@ export interface McpOptions {
   hookStatusFile?: string;
   /** R3：Reflect 真实模型 accessor；配置热替换后每次调用现取，缺省 null = LLM_UNAVAILABLE */
   reflectionProvider?: () => LlmProvider | null | undefined;
+  /** Phase 2：会话存储；缺省时四个会话工具明确报错（不伪造空数据） */
+  sessionStore?: SessionStore;
 }
 
 export interface McpServerHandle {
@@ -202,6 +209,23 @@ export function runMcpServer(opts: McpOptions): McpServerHandle {
       const sessionStorage = sess.storage;
       const acct = sess.account; // D6-4：会话账户（每 socket 各自，不再全局共享）
       const sessionUser = acct.user_id;
+      const onSummaryAudit = async (e: SessionSummaryAuditEvent): Promise<void> => {
+        try {
+          await sessionStorage.appendAudit({
+            request_id: `req_sesssum_${Date.now()}`,
+            action: 'session_summary',
+            ts: Date.now(),
+            project_id: e.project_id,
+            enterprise_id: acct.enterprise_id,
+            team_id: acct.team_id,
+            user_id: acct.user_id,
+            detail: {
+              session_id: e.session_id, source: e.source, version: e.version,
+              ...(e.model ? { model: e.model } : {}), warnings_count: e.warnings_count,
+            },
+          });
+        } catch { /* 审计失败不阻断 */ }
+      };
 
       switch (method) {
         // ── recall_memory ──────────────────────────────────────────────
@@ -368,6 +392,29 @@ export function runMcpServer(opts: McpOptions): McpServerHandle {
         }
         case 'mint_token': {
           send(socket, ok(req.id, await runMintTokenTool(opts.tokenStore, p, acct)));
+          return;
+        }
+
+        // ── Phase 2：跨 Agent 会话共享（与 HTTP 8204 共用 mcpSessionTools） ──
+        case 'list_sessions': {
+          send(socket, ok(req.id, await runListSessionsTool(opts.sessionStore, p, acct)));
+          return;
+        }
+        case 'get_session': {
+          send(socket, ok(req.id, await runGetSessionTool(opts.sessionStore, sessionStorage, p, acct, {
+            onSummaryAudit,
+          })));
+          return;
+        }
+        case 'handoff_context': {
+          const out = await runHandoffContextTool(opts.sessionStore, sessionStorage, p, acct, {
+            onSummaryAudit,
+          });
+          send(socket, ok(req.id, out.pack));
+          return;
+        }
+        case 'share_session': {
+          send(socket, ok(req.id, await runShareSessionTool(opts.sessionStore, sessionStorage, p, acct)));
           return;
         }
 

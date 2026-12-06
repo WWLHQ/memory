@@ -54,6 +54,8 @@ export async function coreWrite(
     session_id: input.session_id,
     // source 是写入通道，不是 Agent 身份：不能塞进 source_agent，否则会污染 created_by_agent
     source_kind: input.source,
+    // 本机写入页的调用方固定标识（审计「客户端」列显示为「本机页面」）
+    client: 'desktop',
     tags: input.tags,
   });
   return {
@@ -196,6 +198,8 @@ export async function coreWriteReceipts(limit = 10): Promise<WriteReceiptHistory
       layers: layerText(d.layers),
       content,
       source: sourceText(a, d),
+      client: typeof d.client === 'string' && d.client.trim() ? d.client.trim() : null,
+      source_agent: typeof d.source_agent === 'string' && d.source_agent.trim() ? d.source_agent.trim() : null,
       filter_code: filterCode,
       gate_version: typeof d.gate_version === 'number' ? d.gate_version : null,
     } satisfies WriteReceiptHistoryRow;

@@ -96,7 +96,7 @@ async function loadMemByMids(mids: string[]): Promise<Map<string, Memory | null>
 /** 检索结果「记住 / 忘记」：真走内核 17.3 操作（remember/forget 提升或降低权重并记 memory_op 审计） */
 export async function coreReorderMemory(memId: string, op: 'remember' | 'forget'): Promise<{ ok: boolean; blocked_locked: boolean }> {
   const ma = await getAgent();
-  const r = await ma._memoryOp(memId, op);
+  const r = await ma._memoryOp(memId, op, undefined, 'desktop');
   return { ok: r.ok, blocked_locked: Boolean(r.blocked_locked) };
 }
 
@@ -314,6 +314,7 @@ export async function coreRecentRecalls(limit = 5): Promise<{ rows: RecentRecall
         query: typeof d.query === 'string' ? d.query : '（未记录查询词）',
         hits,
         injected_tokens: injected,
+        client: typeof d.client === 'string' && d.client.trim() ? d.client.trim() : null,
       };
     });
   return { rows: mapped, today };
@@ -351,6 +352,7 @@ export async function coreRecallHistory(limit = 10): Promise<RecallHistoryRow[]>
           : (typeof d.payload_tokens === 'number' ? d.payload_tokens : 0),
         latency_ms: typeof d.latency_ms === 'number' ? d.latency_ms : null,
         evidence_thin: d.evidence_thin === true,
+        client: typeof d.client === 'string' && d.client.trim() ? d.client.trim() : null,
       };
     });
 }

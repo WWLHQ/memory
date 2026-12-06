@@ -43,6 +43,11 @@ import { runGrowthEvolveTool } from './mcpGrowthTools.ts';
 import { runHookStatusTool } from './mcpHookTools.ts';
 import { runCreateProjectTool, runMintTokenTool } from './mcpProjectTools.ts';
 import { runReflectTool } from './mcpReflectTool.ts';
+import type { SessionStore } from './sessionStore.ts';
+import type { SessionSummaryAuditEvent } from './sessionSummary.ts';
+import {
+  runGetSessionTool, runHandoffContextTool, runListSessionsTool, runShareSessionTool,
+} from './mcpSessionTools.ts';
 
 const PROTOCOL_VERSION = '2025-06-18';
 
@@ -244,6 +249,8 @@ export interface McpHttpOptions {
   latestRoundAt?: () => Promise<number | null>;
   /** R3：Reflect 真实模型 accessor；每次调用现取以匹配配置热替换，缺省 null */
   reflectionProvider?: () => LlmProvider | null | undefined;
+  /** Phase 2：会话存储（跨 Agent 会话共享）；缺省未装配时四个会话工具明确报错 */
+  sessionStore?: SessionStore;
   /**
    * 生命周期执行器落盘（2026-11-30）：outbox JSONL 绝对路径。
    * 缺省 = 不装配 → lifecycle_op(action=outbox) 如实回 available:false，apply 照常执行但不入队。
@@ -267,7 +274,12 @@ const WRITE_GATE_TOOLS = new Set([
   'write_memory', 'manage_memory', 'feedback', 'gc_report', 'create_project', 'mint_token',
   // 2026-11-30：lifecycle_op 可写（approve/apply），不在首步召回后不放行
   'lifecycle_op',
+  // Phase 2：share_session 会改可见性/归档，属于写操作
+  'share_session',
 ]);
+
+/** 召回等价入口：handoff_context 自带项目背景/决策/证据，可直接作为首步调用。 */
+const RECALL_EQUIVALENT_TOOLS = new Set(['recall_memory', 'handoff_context']);
 
 /** 结果末块：模型未必读 initialize.instructions，这里再要求一次展示方式。
  *  bubble-details（Qoder / fold 自证客户端）是真 <details>/<summary> 气泡，summary 不含 ▶ 且数字直连本次召回；
@@ -480,6 +492,28 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
   const lifecycleOutbox = opts.lifecycleOutboxFile
     ? new LifecycleOutbox(createFileOutboxIo(opts.lifecycleOutboxFile))
     : null;
+
+  /** Phase 2：handoff/get_session 即时补规则摘要时落 session_summary 审计（不含正文）。 */
+  const appendSessionSummaryAudit = async (acct: McpAccount, e: SessionSummaryAuditEvent): Promise<void> => {
+    try {
+      await storage.appendAudit({
+        request_id: `req_sesssum_${ulid()}`,
+        action: 'session_summary',
+        ts: Date.now(),
+        project_id: e.project_id,
+        enterprise_id: acct.enterprise_id,
+        team_id: acct.team_id,
+        user_id: acct.user_id,
+        detail: {
+          session_id: e.session_id,
+          source: e.source,
+          version: e.version,
+          ...(e.model ? { model: e.model } : {}),
+          warnings_count: e.warnings_count,
+        },
+      });
+    } catch { /* 审计失败不阻断 */ }
+  };
   async function callTool(name: string, args: Record<string, unknown>, client: string, acct: McpAccount, renderFold = false, renderFoldFlat = false): Promise<{ result: unknown; text?: string }> {
     const currentMa = agentFor(acct);
     const scopedStorage = acct.is_admin === true ? storage : scopedStorageForAccount(storage, acct);
@@ -493,6 +527,7 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
       case 'reflect_memory': {
         const out = await runReflectTool(currentMa, scopedStorage, args, {
           provider: opts.reflectionProvider ?? (() => null),
+          client,
         }, acct);
         return { result: out.payload, text: out.text };
       }
@@ -531,6 +566,7 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
           user_id: acct.user_id,
           session_id: p.session_id ? String(p.session_id) : undefined,
           source_agent: sa,
+          client,
           ...knobs,
         };
         // A3 / 批次44-D4：L0 锁定时不丢——暂存 pending 队列，解锁后自动重放落库。
@@ -576,7 +612,8 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
       }
       case 'manage_memory': {
         // 批次44-D5-2：单条生命周期治理（与 TCP 共用 runManageMemoryTool，delete 受同一门禁）
-        return { result: await runManageMemoryTool(currentMa, scopedStorage, args, acct, { allowDelete }) };
+        // 2026-12-06：把已解析的 client 落进 memory_op 审计（与 feedback 同口径）
+        return { result: await runManageMemoryTool(currentMa, scopedStorage, args, acct, { allowDelete, client }) };
       }
       case 'gc_report': {
         // 批次44-D5-3：遗忘周期报告（与 TCP 共用 runGcReportTool，默认 dry_run=true）
@@ -615,6 +652,24 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
         // structuredContent 必须是 JSON 对象（MCP 规范），数组统一包一层 items
         return { result: { items: out } };
       }
+      // ── Phase 2：跨 Agent 会话共享（两通道共用 mcpSessionTools） ──
+      case 'list_sessions':
+        return { result: await runListSessionsTool(opts.sessionStore, args, acct) };
+      case 'get_session':
+        return {
+          result: await runGetSessionTool(opts.sessionStore, scopedStorage, args, acct, {
+            onSummaryAudit: (e) => appendSessionSummaryAudit(acct, e),
+          }),
+        };
+      case 'handoff_context': {
+        const out = await runHandoffContextTool(opts.sessionStore, scopedStorage, args, acct, {
+          client,
+          onSummaryAudit: (e) => appendSessionSummaryAudit(acct, e),
+        });
+        return { result: out.pack, text: out.text };
+      }
+      case 'share_session':
+        return { result: await runShareSessionTool(opts.sessionStore, scopedStorage, args, acct) };
       default:
         throw new Error(`未知工具 ${name}`);
     }
@@ -639,6 +694,9 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
         user_id: acct.user_id,
         ts: Date.now(),
         detail: {
+          // 2026-12-06（用户要求）：client 同步落 detail（审计页「客户端」列读 detail.client；
+          // 记录级 agent 字段是首调合规口径，两者不混用）
+          client,
           session_id: reliable ? sid : 'ua-fallback',
           reliable,
           first_call: reliable ? firstCall : false,
@@ -757,7 +815,7 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
         // 其余任何 feedback（含显式 confirm/reject）仍照旧受门禁约束。
         const implicitEventOnly = name === 'feedback'
           && args.implicit === true && String(args.recall_id ?? '').trim() !== '';
-        if (reliable && !recalled && name !== 'recall_memory' && !implicitEventOnly
+        if (reliable && !recalled && !RECALL_EQUIVALENT_TOOLS.has(name) && !implicitEventOnly
           && (WRITE_GATE_TOOLS.has(name) || strictGate)) {
           // 轮级判定下「本会话尚未调用」会变成假话（上一轮明明查过）→ 用专用文案，说清是「本轮」没查
           const blockedText = useRound && recallAt !== undefined && roundAt !== null
@@ -778,6 +836,10 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
         }
         try {
           const out = await callTool(name, args, client, acct, renderFold, renderFoldFlat);
+          // Phase 2：handoff_context 是召回等价入口；成功后才解锁，失败不冒充已召回。
+          if (name === 'handoff_context' && reliable) {
+            rememberSession(recallAtByActor, actor, Date.now());
+          }
           // P1-9：工具段结束——recall_memory 时它 ≈ 内核 latency_ms（差值即 runRecallTool 的包装开销）
           const tToolDone = Date.now();
           // recall 首块 = 提示行（兼容纯文本客户端），随后完整 JSON、折叠明细（批次13）；同时给 structuredContent。
@@ -811,7 +873,7 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
               : [{ type: 'text', text: JSON.stringify(out.result, null, 2) }];
           // 批次47（L2）：未召回（任意会话）且非 recall 自身 → 末块追加软提醒，不拦截，保体验。
           // 可靠会话召回后 recalled 变 true 即不再提醒；不可靠会话无法确认召回，常驻软提醒（推动其带会话头）。
-          if (!recalled && name !== 'recall_memory') {
+          if (!recalled && !RECALL_EQUIVALENT_TOOLS.has(name)) {
             content.push({ type: 'text', text: RECALL_FIRST_REMINDER });
           }
           // P1-9：序列化/回显拼装段结束（结构化 JSON + markdown + 回显约束三块文本都在这里生成）

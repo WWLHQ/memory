@@ -114,9 +114,12 @@
 /* ── 总览模块：保持现有 af-* 真实组件，只收紧到设计稿尺寸 ── */
 /* 单栏双列：左侧图谱/异常/审计/需要处理/召回，右侧今日/TOKEN/补炼/MCP/引擎/运行状态/快捷入口。
    用同一个 grid 承载两列，任一列内卡片从不断开，列宽与卡片间距（10px）在所有断点保持一致。 */
-.hm-page .ov-module { display: grid; grid-template-columns: minmax(0, 1fr) var(--rail-w); gap: 12px; align-items: start; }
+.hm-page .ov-module { display: grid; grid-template-columns: minmax(0, 1fr) var(--rail-w); gap: 12px; align-items: stretch; }
 .hm-page .ov-left, .hm-page .ov-right { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .hm-page .ov-module .af-stack { gap: 10px; }
+/* 列内相邻卡片只靠 gap（10px）：基础 .card + .card{margin-top:10px} 与 gap 叠加会把
+   「需要处理 / 近 1 小时召回 / 记忆层级」撑成 20px，与顶层「最近审计」的 10px 不一致。 */
+.hm-page .ov-module .af-stack > .card + .card { margin-top: 0; }
 .hm-page .ov-module .af-panel { border-radius: 8px; }
 .hm-page .ov-module .af-ph { min-height: 36px; gap: 7px; padding: 7px 12px; background: #FBFCFD; }
 .hm-page .ov-module .af-ph h3 { font-size: 12px; font-weight: 650; }
@@ -147,6 +150,12 @@
 .hm-page .hg-hint { margin-left: auto; color: var(--dim); font-size: 9.5px; white-space: nowrap; }
 
 /* ── 双栏工作区（容器即 .ov-module；.home-grid/.home-main/.home-rail 保留给 E2E 断言） ── */
+/* 2026-12-06（用户反馈：记忆层级卡下留 60px 整栏空白，看着像间距不均）：
+   两栏由 grid 拉到同一底边（align-items:stretch），左栏剩余高度按等距分给各卡之间，
+   「卡片 ↔ 卡片」的间距一律相同，不再出现「最后一卡下留一大块页面底色」的空白带。
+   判据：左栏卡片间距只由两处决定 —— flex 的 gap:10px（最小间距）+ space-between（等分剩余）。 */
+/* 2026-12-06 二次修正（用户反馈）：左栏卡片间距要与右栏一致（10px），不许 space-between
+   把剩余高度摊进间距里——左栏间距只由 gap 一处决定；两栏同底边由 .ov-module stretch 保证。 */
 .hm-page .home-main { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .hm-page .home-rail { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .hm-page .home-main .card + .card, .hm-page .home-rail .card + .card { margin-top: 0; }
@@ -202,8 +211,9 @@
 .hm-page .quick-tile span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hm-page .quick-tile em { margin-left: auto; font: 9px var(--mono); font-style: normal; color: var(--dim); }
 
-/* 最近审计：放在整页最下面（页脚之上），宽度与左栏「记忆层级」卡一致 = 内容宽 - 右栏 - 栏间距 */
-.hm-page .home-recent-audit { margin-top: 10px; width: calc(100% - var(--rail-w) - 12px); max-width: 100%; }
+/* 最近审计：放在整页最下面（页脚之上），宽度与左栏「记忆层级」卡一致 = 内容宽 - 右栏 - 栏间距。
+   间距一律交给 .hm-page 的 flex gap（10px）：这里若再写 margin-top，会与 gap 叠加成 20px（2026-12-06 修）。 */
+.hm-page .home-recent-audit { margin-top: 0; width: calc(100% - var(--rail-w) - 12px); max-width: 100%; }
 
 /* 层级分布（在左栏内，宽度随左栏 = 与「需要处理」卡同宽） */
 .hm-page .layer-card { margin-top: 0; }

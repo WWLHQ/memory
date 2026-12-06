@@ -790,3 +790,7 @@ html[data-theme="dark"] .mm-ctx-head { background: #242a32; border-bottom-color:
 html[data-theme="dark"] ::-webkit-scrollbar-thumb { background: #4a525d; border-color: #171b21; }
 html[data-theme="dark"] ::-webkit-scrollbar-track { background: #171b21; }
 ::-webkit-scrollbar-corner { background: var(--panel); }
+
+/* Phase 3：来源会话 chip（可选字段；历史行无 session_id 则不渲染） */
+.mm-session-chip { display: inline-block; margin-left: 5px; padding: 0 5px; border: 1px solid var(--brand-line, rgba(0,136,204,.35)); border-radius: 8px; color: var(--brand-text, #006a9e); background: var(--brand-soft, rgba(0,136,204,.1)); font-size: 9px; line-height: 16px; vertical-align: middle; white-space: nowrap; }
+.mm-session-chip:hover { text-decoration: underline; }

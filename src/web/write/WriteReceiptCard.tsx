@@ -3,6 +3,7 @@
 // 最近写入 = 通栏卡 + 动作筛选 + 真实落库行（质量门拦截不计入）。
 import { useMemo, useState } from 'react';
 import type { SourceKind, WriteReceipt, WriteReceiptHistoryRow, WriteRefusal } from './types.ts';
+import { clientName, clientTitle } from '../shared/clientName.ts';
 
 const ACTION_LABEL: Record<WriteReceipt['dedup_action'], string> = {
   create: '新建条目',
@@ -192,6 +193,7 @@ export function WriteRecentWritesCard({
                 <th style={{ width: 160 }}>记忆编号</th>
                 <th style={{ width: 104 }}>动作</th>
                 <th style={{ width: 52 }}>层</th>
+                <th style={{ width: 96 }}>客户端</th>
                 <th>内容摘要</th>
                 <th style={{ width: 68 }} className="act">操作</th>
               </tr>
@@ -203,6 +205,7 @@ export function WriteRecentWritesCard({
                   <td className="num trunc" title={r.memory_id ?? '未写入'}>{r.memory_id ?? '未写入'}</td>
                   <td><span className={`badge ${recentKind(r) === 'create' ? 'ok' : recentKind(r) === 'graft' ? 'info' : 'warn'}`}>{r.result}</span></td>
                   <td className="num">{r.layers}</td>
+                  <td className="trunc" title={clientTitle(r.client, r.source_agent)} data-testid={`recent-client-${r.request_id}`}>{clientName(r.client, r.source_agent)}</td>
                   <td className="trunc" title={r.content ?? `来源：${r.source}`}>{contentText(r.content, r.source)}</td>
                   <td className="act">
                     <button

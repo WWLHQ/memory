@@ -170,8 +170,24 @@ describe('记忆反思工作台页面', () => {
     expect(within(modal).getByText(/审计不持久化完整回答/)).toBeTruthy();
   });
 
-  it('审计缺少证据、冲突或调用字段时显示未记录，不补零', async () => {
+  it('记录表新增「客户端」列：有审计字段的显示调用方，旧行显示未记录', async () => {
     m.loadReflectHistory.mockResolvedValue({
+      reflect: [
+        { ...recordedHistory.reflect[0]!, detail: { ...recordedHistory.reflect[0]!.detail, client: 'workbuddy/1.4.2' } },
+        { request_id: 'req_no_client', action: 'reflect', ts: recordedAt - 1000, project_id: 'P1', detail: { ok: true } },
+      ],
+      feedback: [],
+    });
+    render(<ReflectPage />);
+    await waitFor(() => expect(m.loadReflectHistory).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
+    const table = screen.getByRole('table');
+    expect(within(table).getByText('客户端')).toBeTruthy();
+    expect(screen.getByTestId(`reflect-client-${result.request_id}`)).toHaveTextContent('workbuddy');
+    expect(screen.getByTestId('reflect-client-req_no_client')).toHaveTextContent('未记录');
+  });
+
+  it('审计缺少证据、冲突或调用字段时显示未记录，不补零', async () => {    m.loadReflectHistory.mockResolvedValue({
       reflect: [{ request_id: 'req_legacy', action: 'reflect', ts: recordedAt, project_id: 'P1', detail: { ok: true } }],
       feedback: [],
     });

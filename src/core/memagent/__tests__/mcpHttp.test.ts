@@ -84,6 +84,7 @@ describe('MCP HTTP（批次2 信任边界）', () => {
       'recall_memory', 'reflect_memory', 'write_memory', 'list_projects', 'get_preferences', 'get_write_status',
       'recall_hook_status', 'list_memories', 'growth_evolve', 'get_memory', 'feedback', 'manage_memory',
       'gc_report', 'create_project', 'mint_token', 'lifecycle_op',
+      'list_sessions', 'get_session', 'handoff_context', 'share_session',
     ]);
     // 批次14：措辞为「优先使用本工具 + 未命中/不可用再回退」，不是硬禁用
     const recallDesc = body.result.tools.find((t) => t.name === 'recall_memory')?.description ?? '';
@@ -1452,10 +1453,10 @@ describe('批次44-D5-4：recall_memory(scope=session)（HTTP 8204 端到端）'
     return ((await res.json()) as { result: Record<string, unknown> }).result;
   }
 
-  it('tools/list 已是 16 个工具（新增 lifecycle_op）；recall/write schema 含 session_id；instructions 点名会话视图', async () => {
+  it('tools/list 已是 20 个工具（新增 4 个会话共享工具）；recall/write schema 含 session_id；instructions 点名会话视图', async () => {
     const list = await rpc('tools/list');
     const tools = list.tools as Array<{ name: string; inputSchema: { properties: Record<string, unknown> } }>;
-    expect(tools.map((t) => t.name)).toHaveLength(16); // R3 reflect_memory + 2026-11-30 lifecycle_op
+    expect(tools.map((t) => t.name)).toHaveLength(20); // R3 reflect_memory + lifecycle_op + Phase 2 会话共享
     const props = tools.find((t) => t.name === 'recall_memory')!.inputSchema.properties;
     expect(props).toHaveProperty('scope');
     expect(props).toHaveProperty('session_id');
@@ -1759,14 +1760,14 @@ describe('批次47：L1 工具描述首步召回 + L2 会话门禁（HTTP 8204�
   });
   afterAll(() => { handle?.stop(); });
 
-  it('L1：tools/list 全部 14 工具描述带「首步召回」前缀（recall=🔴、其余=⚠️，且保留原描述）', async () => {
+  it('L1：tools/list 全部 20 工具描述带「首步召回/召回等价」前缀（recall=🔴、handoff=✅、其余=⚠️，且保留原描述）', async () => {
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     });
     const tools = ((await res.json()) as { result: { tools: Array<{ name: string; description: string }> } }).result.tools;
-    expect(tools).toHaveLength(16);
+    expect(tools).toHaveLength(20);
     const recall = tools.find((t) => t.name === 'recall_memory')!;
     expect(recall.description).toContain('🔴【本会话第一步】');
     expect(recall.description).toContain('优先使用本工具'); // 原描述保留
@@ -1867,11 +1868,13 @@ describe('批次47：L1 工具描述首步召回 + L2 会话门禁（HTTP 8204�
     );
     const first = afterRecall.find((a) => (a.detail as { first_call?: boolean }).first_call === true);
     expect(first, '应有一条 first_call=true 的 mcp_call 审计').toBeTruthy();
-    const d = first!.detail as { session_id: string; reliable: boolean; tool: string; recalled_before: boolean };
+    const d = first!.detail as { session_id: string; reliable: boolean; tool: string; recalled_before: boolean; client?: string };
     expect(d.session_id).toBe(sid);
     expect(d.reliable).toBe(true);
     expect(d.tool).toBe('recall_memory');
     expect(d.recalled_before).toBe(false); // 首个调用前确实未召回
+    // 2026-12-06：client 同步落 detail（审计页「客户端」列读 detail.client，记录级 agent 是首调合规口径）
+    expect(d.client).toBe('TestAgent/1.0');
   });
 
   it('L3-b：可靠会话首个调用是写（被门禁拦截）→ mcp_call 审计 first_call=true 且 tool=write_memory、recalled_before=false', async () => {

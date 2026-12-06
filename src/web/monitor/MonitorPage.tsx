@@ -194,7 +194,8 @@ export function MonitorPage({ load = loadRealMonitorData }: { load?: () => Promi
         </div>
       )}
 
-      <div className="grid-2">
+      {/* 四张卡片同一栅格：两列等宽 + 每行等高（grid-auto-rows:1fr），行/列边界全部对齐 */}
+      <div className="mon-cards">
         <section className="card">
           <div className="card-hd">
             <h2>需要关注</h2>
@@ -250,9 +251,7 @@ export function MonitorPage({ load = loadRealMonitorData }: { load?: () => Promi
           </div>
           <div className="card-ft"><span>来自真实召回审计；无记录的小时不补数</span></div>
         </section>
-      </div>
 
-      <div className="grid-2 mt10">
         <section className="card">
           <div className="card-hd">
             <h2>最近告警</h2><span className={`badge ${alertsAll.length ? 'warn' : 'ok'}`}>{alertsAll.length} 条</span>
@@ -270,6 +269,7 @@ export function MonitorPage({ load = loadRealMonitorData }: { load?: () => Promi
               </div>
             ))}
           </div>
+          <div className="card-ft"><span>按时间倒序；未取数项不当作正常</span><span className="right">共 {alertsAll.length} 条</span></div>
         </section>
 
         <section className="card">

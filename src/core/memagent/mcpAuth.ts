@@ -108,6 +108,47 @@ export function assertMemoryInAccountScope(row: unknown, account: ScopeAccount, 
   if (row && !memoryInAccountScope(row, account)) throw new Error(message);
 }
 
+/**
+ * 会话可见性（Phase 2）：在项目三池之上再加会话 visibility 与租户边界。
+ * - private：仅 owner 或 admin；没有 owner 的 private 默认拒绝，不猜“大概是自己”。
+ * - project：项目在令牌作用域内，且租户字段一致；
+ * - team：同企业/同团队且项目在作用域内；跨团队一律拒绝；
+ * - admin：保留本机运维视图。
+ */
+export function sessionInAccountScope(row: unknown, account: ScopeAccount): boolean {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return false;
+  if (account.is_admin === true) return true;
+  const s = row as Record<string, unknown>;
+  const enterprise = typeof s.enterprise_id === 'string' ? s.enterprise_id : '';
+  const team = typeof s.team_id === 'string' ? s.team_id : '';
+  const acctEnterprise = account.enterprise_id || 'e1';
+  const acctTeam = account.team_id || 't1';
+  if (Boolean(enterprise || team) && (!enterprise || !team)) return false;
+  if (enterprise && enterprise !== acctEnterprise) return false;
+  if (team && team !== acctTeam) return false;
+  if (!enterprise && !team && (acctEnterprise !== 'e1' || acctTeam !== 't1')) return false;
+  const projectId = typeof s.project_id === 'string' ? s.project_id : '';
+  if (!projectId || !projectInScope(account, projectId)) return false;
+  const visibility = s.visibility;
+  const owner = typeof s.owner_user_id === 'string' ? s.owner_user_id : '';
+  if (visibility === 'private') {
+    return Boolean(owner) && (owner === account.user_id || owner === account.kernel_user_id);
+  }
+  if (visibility === 'team') {
+    return Boolean(team) && team === acctTeam;
+  }
+  // project 及未知/旧数据：按项目共享处理，但仍受上面租户闭包约束
+  return true;
+}
+
+/** 团队共享只给摘要，不返回逐轮正文；project/private 在可见范围内可读脱敏轮次。 */
+export function sessionTurnsReadable(row: unknown, account: ScopeAccount): boolean {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return false;
+  if (account.is_admin === true) return true;
+  const s = row as Record<string, unknown>;
+  return s.visibility !== 'team';
+}
+
 /** 项目可见性/作用域校验（D6-2 三池模型）：
  *  shared → 全体恒可见；archive → 仅 admin；user → 仅 owner 或 admin；general → 按 scope 列表（'*' 全放行）。
  *  统一口径下沉到 recall/list/get/write/manage/gc 各门禁点（批次26-B P1-10 的 scope 列表仅作用于 general 池）。 */

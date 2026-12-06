@@ -72,3 +72,16 @@ P13 大模型配置（向量/LLM 模型）、P14 自我净化与生长页字段�
 - **C7 保真/免责声明强化（仅明细页 footer）**：把本机明细页 footer（`recallInsight.ts:868-874`）强化为完整保真声明（数字同源 / 以最新为准 / 不含令牌 / 不编造）。**明确不做** system prelude 中性提示扩展（不偏离 `recallPrelude.ts:4`「绝不注入话术」），聊天回显不加任何免责话术。
 - **C8 侧栏真实状态卡（事件驱动 + 轻量轮询）**：复用既有 `hostCall` 通道拉取**真实可读**的 `collector:status` / `l0:pendingWrites` / `refine:state`，侧栏组件轻量轮询（`SHELL_STATUS_POLL_MS = 12_000`，落在 10–15s）展示「采集进行中 / 写入兜底 N 条待解冻 / 精炼队列 M 条」；读不到即不展示，不拿 0 或「空闲」冒充读数。同步面**如实声明不接入**：`sync:*` 全为主动触发或需会话的通道，没有被动状态通道，不伪造「同步中」。**不做** 25s 长轮询、**不做** 一键部署向导（Electron 自带服务，与 `AGENTS.md §0.1` 纯净度、打包纪律冲突）。
 详情：任务拆分见 [`specs/tasks/RECALL-SHAPING-P1.md`](../tasks/RECALL-SHAPING-P1.md)；论证见 [`specs/reports/dsh-hindsight-local-对比与借鉴-2026-11-14.md`](../reports/dsh-hindsight-local-对比与借鉴-2026-11-14.md)。
+
+## REQ-015 跨 Agent 会话共享与交接
+在同一用户、同一台机器、同一 `project_id` 下，让 Agent A 的**记忆 + 会话上下文**在 Agent B 一次工具调用中直接接手，用户不需要重新介绍项目背景。复用现有 `Memory` / L0 / MCP / `project_id` 共享域，不新建第二个记忆库；新增“会话一等公民 + 交接层”。
+- **会话实体**：新增 `sessions` / `session_turns`，稳定 `session_id`（优先源内原生 ID，否则 `source_agent + relative_path + workspace_root + first_user_turn_sha256`），保存标题、来源 Agent、起止时间、轮次数、摘要、可见性；不把完整原文灌进 `memories` 表。
+- **采集**：在现有 `sessionCollector.ts` 上增加 `turns` 输出；`roles` 写记忆仍默认 `['user']`，`sessionRoles` 写会话默认 `['user','assistant']`；首批补 Qoder CN `.qoder-cn/projects` 与 Codex `.codex/sessions`，修正 DSH 会话 ID；不假设所有 Agent 都有稳定会话文件。
+- **交接包**：新增 `handoff_context`，返回项目背景卡 + 已定决策 + 待办 + 关键文件 + 脱敏 `[S1]` 证据 + 告警；默认 2,500 tokens、上限 6,000。新增 `list_sessions` / `get_session` / `share_session`，工具总数 16 → 20；`recall_memory` 原语义不变。
+- **隐私**：默认只共享摘要 + 最多 20 条脱敏片段；原文仅所有者本机 UI 解锁；MCP 永不返回 L0 原文；`private` / `project` / `team` 三档可见性；`share_session` 仅所有者或管理员。
+- **触发**：MCP `handoff_context` 为主路径；WorkBuddy 钩子作为增强；其它宿主用“复制开场提示词”兜底；不做把 A 的会话文件写进 B 的原生会话克隆。
+- **Phase 3 UI（2026-12-06 已实施）**：`sessions.html` 会话交接页（筛选/摘要/交接包预览与 token 估算/复制交接包与开场提示词/共享/重新总结/脱敏轮次）+ `session:coverage/handoff/share/summarize` IPC；Agent 接入页显示真实采集覆盖（来源 Agent/会话数/轮次数/最近采集），`project_share` 决定新采集会话默认可见性（全部开启=`project`，任一关闭=`private`，已有会话不追溯）；记忆页可选“来源会话”chip 跳到交接页。
+- **自动触发边界**：仅 WorkBuddy 等已确认 hooks 协议的宿主注入 `session_handoff.mjs`（新会话首轮、失败 fail-open）；DSH 插件未确认 turn-start API，只提供 MCP + 复制提示词，不冒充自动注入。
+- **实施**：Phase 0 源探测 → Phase 1 会话存储与采集 → Phase 2 摘要/交接/MCP → Phase 3 UI/钩子 → Phase 4 团队/跨设备（可选）。每步按 A 影响面回归 / B 效果验证 / C 变异验证三道闸门收尾。
+
+> 状态：**Phase 1/2/3 已实施（2026-12-06）**。`sessions` / `session_turns`、采集器 `turns`、Qoder CN / Codex 源与 `session:list/get/status` IPC 已落地；Phase 2 的摘要（无 LLM 回退 `heuristic`）、项目背景卡、交接包与 4 个 MCP 工具（`list_sessions` / `get_session` / `handoff_context` / `share_session`）已接入 HTTP 8204 / TCP 8202，并完成权限、审计与预算裁剪；Phase 3 的会话交接页、IPC、接入覆盖、`project_share` 生效、记忆页来源会话 chip 与 WorkBuddy 首轮交接钩子已落地。验证结果见 `memagent-phase3-verify-*.log`；Phase 4（团队/跨设备）**尚未实施**，不得读成已交付。详细设计、影响面、原子任务与三道闸门见 [`specs/方案-跨Agent会话共享与交接-2026-12-06.md`](方案-跨Agent会话共享与交接-2026-12-06.md)；需求正文见 [`specs/需求规格书.md`](需求规格书.md) §19.27。

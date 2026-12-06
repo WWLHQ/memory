@@ -52,6 +52,12 @@ describe('WritePage 集成（T5）', () => {
     expect(table.textContent).toContain('新建条目');
     expect(table.textContent).toContain('L1');
     expect(table.textContent).not.toContain('new');
+    // 2026-12-06：新增「客户端」列——本机写入页真实写出的行必须标「本机页面」并落进审计 detail.client
+    expect(table.textContent).toContain('客户端');
+    expect(table.textContent).toContain('本机页面');
+    const audits = await getKernelStorage().queryAudit({ action: 'write' });
+    const saved = audits.find((a) => (a.detail as Record<string, unknown> | undefined)?.client === 'desktop');
+    expect(saved).toBeTruthy();
   });
 
   it('修复轮3：项目用户可修改（必填保留，清空后提交被校验拦下）', () => {

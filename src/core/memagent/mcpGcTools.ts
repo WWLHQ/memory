@@ -34,7 +34,7 @@ export const GC_REPORT_NOTE =
   + 'dry_run 缺省 true 按账本快照演算、全程零写入零审计（audit_written=false），显式 false 才落库；'
   + '本工具走 ma.gcFull()，与 ma.gc() 是两条独立路径，勿同时执行以免双计；'
   + '批次61 GAP-3 新增 agent_usage：按 detail.client 聚合 recall 次数 / 省量 / 证据不足与 mcp_call 次数 / 首调合规，'
-  + 'verdict 分布只能到项目级（memory_op 审计无 client 字段，不可按 Agent 拆分）；该段只读审计、不写不演算。';
+  + 'verdict 分布只能到项目级（memory_op 审计 2026-12-06 起新行才带 client，历史行与系统维护行没有，不可按 Agent 拆分）；该段只读审计、不写不演算。';
 
 export interface GcReportToolResult {
   ok: true;

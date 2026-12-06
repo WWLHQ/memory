@@ -62,6 +62,17 @@ describe('记忆库表格 · 列宽拖拽与动作列', () => {
     vi.restoreAllMocks();
   });
 
+  it('来源会话 chip：有 session_id 才出现，且不抢占行点击', () => {
+    renderGrid([rec({ session_id: 'ses_from_memory' })]);
+    const chip = screen.getByTestId('mm-session-chip-mem_e2e_1');
+    expect(chip.textContent).toContain('来源会话');
+    // 行选中由 chip 的 stopPropagation 阻止；导航本身由壳层/hostBridge 负责，不在单测里触发。
+    expect(chip.getAttribute('title')).toContain('ses_from_memory');
+    cleanup();
+    renderGrid([rec({ session_id: undefined })]);
+    expect(screen.queryByTestId('mm-session-chip-mem_e2e_1')).toBeNull();
+  });
+
   it('动作列 = 查看 + 更多；更多菜单含全部真实动作（编辑/复制ID/复制内容/跳分层/打开文件/删除）', () => {
     const h = renderGrid();
     const actions = document.querySelector('[data-testid="memory-row-mem_e2e_1"] .mm-row-actions') as HTMLElement;

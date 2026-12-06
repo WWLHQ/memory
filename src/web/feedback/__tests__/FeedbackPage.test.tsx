@@ -102,6 +102,20 @@ describe('FeedbackPage (P9-T4 编排)', () => {
     expect(screen.queryByTestId('recall-echo-row-2')).toBeNull();
   });
 
+  it('召回回显列宽：只有「时间」写死宽度，其余列等分（table-layout: fixed 自动均分）', async () => {
+    await getKernelStorage().appendAudit({
+      request_id: 'req_recall_w', action: 'recall', ts: 1729000000100,
+      detail: { query: '列宽口径', hits: 1, mode: 'auto', injected_tokens: 10, saved_tokens: 0, mems: [] },
+    });
+    render(<FeedbackPage />);
+    await waitFor(() => expect(screen.getByTestId('recall-echo-table')).toBeInTheDocument());
+    const ths = Array.from(screen.getByTestId('recall-echo-table').querySelectorAll('thead th'));
+    expect(ths.map((th) => th.textContent)).toEqual(['时间', '查询', '命中', '模式', '用量', '客户端', '链路']);
+    // 除时间外不得再写死宽度，否则列宽不均（2026-12-06 用户要求）
+    for (const th of ths.slice(1)) expect((th as HTMLElement).style.width).toBe('');
+    expect((ths[0] as HTMLElement).style.width).toBe('92px');
+  });
+
   it('批次63 召回归显空态诚实：账本无 recall 审计 → 空态文案 + 不渲染表格（绝不伪造行）', async () => {
     render(<FeedbackPage />);
     await waitFor(() => expect(screen.getByTestId('recall-echo-empty')).toBeInTheDocument());

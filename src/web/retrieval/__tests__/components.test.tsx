@@ -209,8 +209,8 @@ describe('ContextPanel (T5)', () => {
 
 describe('RecentRecallsCard（右栏最近召回）', () => {
   const rows = [
-    { request_id: 'req_a', ts: Date.UTC(2026, 10, 19, 8, 0, 0), query: 'SolidWorks 插件 批量转换', hits: 3, injected_tokens: 1840 },
-    { request_id: 'req_b', ts: Date.UTC(2026, 10, 19, 7, 12, 44), query: 'MCP 身份头 串号归并', hits: 2, injected_tokens: 960 },
+    { request_id: 'req_a', ts: Date.UTC(2026, 10, 19, 8, 0, 0), query: 'SolidWorks 插件 批量转换', hits: 3, injected_tokens: 1840, client: 'workbuddy' },
+    { request_id: 'req_b', ts: Date.UTC(2026, 10, 19, 7, 12, 44), query: 'MCP 身份头 串号归并', hits: 2, injected_tokens: 960, client: null },
   ];
   it('时间按北京时间显示（UTC 08:00 → 16:00:00）', () => {
     expect(fmtClock(Date.UTC(2026, 10, 19, 8, 0, 0))).toBe('16:00:00');
@@ -223,6 +223,11 @@ describe('RecentRecallsCard（右栏最近召回）', () => {
     expect(first).toHaveTextContent('SolidWorks 插件 批量转换');
     expect(first).toHaveTextContent('3');
     expect(first).toHaveTextContent('1840');
+  });
+  it('客户端列显示审计记录的调用方；旧行未记录时如实写「未记录」', () => {
+    render(<RecentRecallsCard phase="ready" rows={rows} today={38} onRefresh={() => {}} onOpenAudit={() => {}} />);
+    expect(screen.getByTestId('recent-client-req_a')).toHaveTextContent('workbuddy');
+    expect(screen.getByTestId('recent-client-req_b')).toHaveTextContent('未记录');
   });
   it('点一行 → 带 request_id 打开审计', () => {
     const open = vi.fn();

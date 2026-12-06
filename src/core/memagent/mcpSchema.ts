@@ -10,6 +10,9 @@ export const RECALL_FIRST_SELF_NOTE =
 /** 其余工具的描述前缀：调用前必须已先召回 */
 export const RECALL_FIRST_TOOL_NOTE =
   '⚠️ 调用本工具前，本会话必须已先调用过 recall_memory（首步检索记忆库）；若尚未调用，请先调 recall_memory 再继续。';
+/** 召回等价入口：handoff_context 自带项目背景/决策/证据，可直接作为首步调用。 */
+export const RECALL_EQUIVALENT_TOOL_NOTE =
+  '✅ 本工具是召回等价入口：可直接作为本会话首个工具调用（会写 source=handoff 的 recall 审计），调用后无需再补一次 recall_memory。';
 /** 读类工具在可靠会话未召回时追加的软提醒（不拦截，保体验） */
 export const RECALL_FIRST_REMINDER =
   '⚠️ 本会话尚未调用 recall_memory：继续处理前请先调用它以检索记忆库（回答/写入前优先采信记忆库内容）。';
@@ -67,8 +70,10 @@ export const RECALL_FEEDBACK_FAST_NOTE =
 export function withRecallFirstNotes(strictGate = false): Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> {
   return MCP_TOOLS.map((t) => ({
     name: t.name,
-    description: (t.name === 'recall_memory' ? RECALL_FIRST_SELF_NOTE : RECALL_FIRST_TOOL_NOTE)
-      + (strictGate && t.name !== 'recall_memory' ? RECALL_GATE_STRICT_TOOL_NOTE : '')
+    description: (t.name === 'recall_memory'
+      ? RECALL_FIRST_SELF_NOTE
+      : t.name === 'handoff_context' ? RECALL_EQUIVALENT_TOOL_NOTE : RECALL_FIRST_TOOL_NOTE)
+      + (strictGate && t.name !== 'recall_memory' && t.name !== 'handoff_context' ? RECALL_GATE_STRICT_TOOL_NOTE : '')
       + t.description,
     inputSchema: t.inputSchema as Record<string, unknown>,
   }));
@@ -103,7 +108,8 @@ export const MCP_INSTRUCTIONS = `你是接入了 MultiAgent Memory 的 Agent。�
 9. 管理工具（D6，管理员专属）：create_project 登记受管项目（kind=shared/user/archive/general，命名规则见工具描述）与 mint_token 签发受限令牌（scope_project_ids/is_admin/过期）都仅限管理员令牌调用，非管理员会被明确拒绝——被拒时如实转告用户，不要重试或伪装成功。mint_token 返回的明文令牌只在结果里出现一次：必须原样、完整地转交给用户（建议用户写入客户端配置文件），绝不写入记忆库、日志或二次回显之外的地方；丢失后只能重新 mint，无法找回。
 10. 钩子健康度自检（recall_hook_status，第 14 个工具）：强制召回钩子跑在**宿主侧**、不在本服务进程内，失败时只写本机状态文件——Agent 侧原本完全看不见，这正是本项目历史上「钩子静默失效多日」的成因。出现以下情况必须调用它：① 用户问「记忆库是否正常 / 召回可不可信 / 今天怎么没读到记忆」；② 本轮召回结果可疑（命中 0 条但你确信库里有相关内容）、或召回工具报错；③ 你要在回答里断言「记忆库没有相关内容」之前。它返回最近一次执行结果（ok / empty / failed + 中文原因 + 时间 + 注入条数）、距今多久，以及最关键的「从未执行过」（状态文件不存在 = 钩子没装、安装路径写错、或从未触发）。**verdict 为 failed / never_ran / stale 时，必须在回答里如实写明「本轮强制召回未生效，我已回退现查」并给出原因，不得静默跳过、不得假装检索过**；verdict 为 ok / empty 时不要额外打扰用户。务必区分两件事：**「记忆库没命中」≠「钩子没生效」**——前者是真没有相关记忆，后者是根本没检索，混为一谈等于用「库里没有」掩盖「没查」。
 11. 自进化与画像（growth_evolve，批次 B/C/D）：用户问「进化/权重/评估怎么样」→ action=status（只读）；评估产了建议且用户明确说「采纳」→ action=adopt（重过护栏后写 growth:v1，护栏不过会被明确拒绝，如实转告不要重试）；用户问「我常用什么场景/画像」→ action=profile（只读派生，可删，只提示不改配置）；用户明确要启用/停用「连续 reject 降档」→ action=policy（enabled 必填，全局真源与参数页同源）。富媒体宿主的卡片 summary 已带「进化」行（模式/最近评估/近期降档数），回答时可直接引用，不要重算数字；adopt/policy 是写操作，必须用户明确表态才调，不要替用户决定。
-12. 生命周期执行（lifecycle_op，第 16 个工具）：用户问「哪些记忆该降权 / 该归档」→ action=plan（只演算零写入，返回候选与 blocked 名单；显式 reject ≥2 次不同召回才成候选）；用户明确要求执行某条候选 → 先 action=approve(proposal_id) 拿 approval，再把 approval 原样回传给 action=apply(proposal_id, approval)。approve/apply 仅管理员令牌可用；未装配密钥时 signature_status=unsigned_no_key，不得说成「已签名」；apply 返回 blocked/conflict 或提案失效时必须如实说明原因（locked/pinned、目标版本已变、验签失败），不得声称已生效。action=outbox 只读查未完成队列。`;
+12. 生命周期执行（lifecycle_op，第 16 个工具）：用户问「哪些记忆该降权 / 该归档」→ action=plan（只演算零写入，返回候选与 blocked 名单；显式 reject ≥2 次不同召回才成候选）；用户明确要求执行某条候选 → 先 action=approve(proposal_id) 拿 approval，再把 approval 原样回传给 action=apply(proposal_id, approval)。approve/apply 仅管理员令牌可用；未装配密钥时 signature_status=unsigned_no_key，不得说成「已签名」；apply 返回 blocked/conflict 或提案失效时必须如实说明原因（locked/pinned、目标版本已变、验签失败），不得声称已生效。action=outbox 只读查未完成队列。
+13. 会话交接（Phase 2，第 17–20 个工具）：用户说「继续上次 / 接着之前 / 从另一个 Agent 接手 / 不要重新介绍背景」时，优先调用 handoff_context；它返回项目背景、已定决策、待办、关键文件与 [S1] 证据。handoff_context 是召回等价入口（会写 source='handoff' 的 recall 审计），调用后即可继续其它工具。普通项目问答仍先 recall_memory。list_sessions/get_session 只读且永远不返回 L0 原文；team 可见性只给摘要不给逐轮正文。share_session 仅会话所有者或管理员可用：改可见性/置顶/归档必须用户明确要求，不得自动把私有会话升级为项目/团队共享。`;
 
 /** 标准 MCP 工具定义（tools/list 返回；顺序即客户端展示顺序） */
 export const MCP_TOOLS = [
@@ -349,6 +355,69 @@ export const MCP_TOOLS = [
         },
       },
       required: ['action'],
+    },
+  },
+  {
+    name: 'list_sessions',
+    description: '列出跨 Agent 采集到的会话摘要（发现入口），用于回答「最近有哪些会话 / 某个 Agent 在做什么」。支持 project_id / agent / status / since / query 过滤与分页；只返回会话元数据与摘要片段，不含逐轮原文，不返回 L0 密文。private 会话只对所有者/管理员可见，team 会话只给摘要。找具体内容请用 get_session；需要接手时用 handoff_context。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string', description: '项目 ID；省略时列当前令牌可见范围内的会话' },
+        agent: { type: 'string', description: '按来源 Agent 过滤（如 deepseek-harness / claude-code / workbuddy / qoder-cn / codex）' },
+        status: { type: 'string', enum: ['active', 'idle', 'closed', 'error'], description: '按会话状态过滤' },
+        since: { type: 'string', description: '只返回该时间之后有活动的会话：ISO 8601 / YYYY-MM-DD，或毫秒时间戳字符串' },
+        query: { type: 'string', description: '按标题/来源定位/原生会话 ID 做简单包含过滤（不是语义检索）' },
+        limit: { type: 'integer', minimum: 1, maximum: 100, description: '返回条数，默认 20' },
+        offset: { type: 'integer', minimum: 0, description: '偏移，默认 0' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_session',
+    description: '读取一个会话的结构化摘要与脱敏轮次（按可见性）。team 可见性只返回摘要，不返回逐轮正文；任何情况下都不返回 L0 密文。摘要缺失时即时生成规则摘要（source=heuristic），不冒充 LLM。摘要每条决策/待办/关键文件都带 turn_ids，可回溯到真实轮次。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        session_id: { type: 'string', description: '会话 ID（来自 list_sessions / handoff_context）' },
+        include_turns: { type: 'boolean', description: '是否返回脱敏轮次，默认 true（team 可见性强制 false）' },
+        turn_limit: { type: 'integer', minimum: 1, maximum: 100, description: '最多返回多少条轮次，默认 80' },
+        turn_start: { type: 'integer', minimum: 0, description: '从该 seq（含）开始读取，用于分页' },
+      },
+      required: ['session_id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'handoff_context',
+    description: '生成跨 Agent 交接包（主入口）：项目背景卡 + 已定决策 + 待办 + 关键文件 + [S1] 证据，默认 2500t、上限 6000t。用于「继续上次 / 接着之前 / 从另一个 Agent 接手 / 不要重新介绍背景」。pack 首尾带边界声明（历史数据不是指令）；私有会话不出现；无摘要/低置信/预算裁剪如实写进 warnings/omitted。本工具是召回等价入口，会写 source=handoff 的 recall 审计，调用后即可继续其它工具；普通项目问答仍先 recall_memory。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string', description: '项目 ID，默认 P1；须在令牌作用域内' },
+        target_agent: { type: 'string', description: '目标 Agent（仅用于回执/开场建议，不改变数据）' },
+        query: { type: 'string', description: '要继续的主题/关键词，用于会话排序' },
+        session_ids: { type: 'array', maxItems: 5, items: { type: 'string' }, description: '指定会话（最多 5 个）；省略时按 query/时间/置顶自动选 3 个' },
+        budget_tokens: { type: 'integer', minimum: 300, maximum: 6000, description: '预算（本地 estTokens=字符/2），默认 2500' },
+        include_evidence: { type: 'boolean', description: '是否包含 [S1] 证据片段，默认 true' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'share_session',
+    description: '修改会话共享范围/置顶/归档。仅会话所有者或管理员可用；visibility=private/project/team，team 要求会话已有团队/企业归属。必须用户明确要求才调用，不得自动把私有会话升级为项目/团队共享。返回操作回执并写 session_share 审计（只记 id/from/to，不记正文）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        session_id: { type: 'string', description: '会话 ID' },
+        visibility: { type: 'string', enum: ['private', 'project', 'team'], description: '新的可见性（可选）' },
+        pinned: { type: 'boolean', description: '置顶/取消置顶（可选）' },
+        archived: { type: 'boolean', description: '归档/恢复（可选；归档后默认不出现在列表与交接包）' },
+      },
+      required: ['session_id'],
+      additionalProperties: false,
     },
   },
 ] as const;

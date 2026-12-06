@@ -91,7 +91,7 @@ describe('审计回显事件类型诚实化（阶段4-G / B6 变异杀手）', (
     const row = screen.getByTestId('audit-entry-0');
     expect(row).toHaveTextContent('模型配置');
     expect(row).toHaveTextContent('vector=');
-    expect(row).toHaveTextContent('384 维');
+    expect(row).toHaveTextContent('1024 维');
     expect(row).toHaveTextContent('重嵌入');
     expect(row).not.toHaveTextContent('llm_proxy_source=');
     expect(row).not.toHaveTextContent('cost=¥');

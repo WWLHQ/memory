@@ -154,6 +154,8 @@ export interface WriteInput {
   source_agent?: string;
   /** 写入通道（页面来源）；审计用，不冒充 created_by_agent */
   source_kind?: string;
+  /** 调用方标识（MCP initialize.clientInfo / 显式身份头 / 本机页面固定标识）；只落审计，旧行缺省即未记录 */
+  client?: string;
   /** A4（§2.3）扩展打分旋钮：显式传入才落库；未传 → scoreMemory 走默认 0.5（兼容存量） */
   importance?: number;
   confidence?: number;
@@ -284,6 +286,7 @@ export async function coreWrite(input: WriteInput, ctx: WriteCtx): Promise<Write
             ...filteredAuditDetail(input.content, quality),
             source_agent: input.source_agent, source_kind: input.source_kind,
             session_id: input.session_id,
+            client: input.client,
             backup_error: String((e as Error)?.message ?? e),
           },
         });
@@ -301,6 +304,7 @@ export async function coreWrite(input: WriteInput, ctx: WriteCtx): Promise<Write
         ...filteredAuditDetail(input.content, quality),
         source_agent: input.source_agent, source_kind: input.source_kind,
         session_id: input.session_id,
+            client: input.client,
         ...(backup_id ? { backup_id, l0_backup: true } : {}),
       },
     });
@@ -346,6 +350,7 @@ export async function coreWrite(input: WriteInput, ctx: WriteCtx): Promise<Write
             touch_error: String((e as Error)?.message ?? e),
             source_agent: input.source_agent, source_kind: input.source_kind,
             session_id: input.session_id,
+            client: input.client,
             cost_ms: Math.max(0, Date.now() - costStart),
           },
         });
@@ -365,6 +370,7 @@ export async function coreWrite(input: WriteInput, ctx: WriteCtx): Promise<Write
           source_agent: input.source_agent,
           source_kind: input.source_kind,
           session_id: input.session_id,
+            client: input.client,
           cost_ms: Math.max(0, Date.now() - costStart),
         },
       });
@@ -561,6 +567,7 @@ export async function coreWrite(input: WriteInput, ctx: WriteCtx): Promise<Write
       category: input.category,
       source_agent: input.source_agent,
       source_kind: input.source_kind,
+      client: input.client,
       l0_encrypted: true,
       l0_envelope_v: 2,
       layers: produced,
@@ -587,6 +594,7 @@ export async function coreWrite(input: WriteInput, ctx: WriteCtx): Promise<Write
       detail: {
         new_id: mem.mem_id, target_id: graft.target.mem_id, layer: graft.layer,
         score: round3(graft.score), threshold: graft.threshold,
+        client: input.client,
       },
     });
   }
@@ -899,7 +907,7 @@ export async function coreGcFull(
 export async function coreMemoryOp(
   mem_id: string,
   op: MemOp,
-  ctx: { storage: StorageBackend; vector: VectorBackend; request_id: string; now: number },
+  ctx: { storage: StorageBackend; vector: VectorBackend; request_id: string; now: number; /** 调用方身份（2026-12-06：随 memory_op 审计落账本；缺省不写字段，不伪造归因） */ client?: string },
   patch: MemOpPatch = {},
 ): Promise<MemOpResult> {
   const { storage, vector, request_id, now } = ctx;
@@ -910,7 +918,7 @@ export async function coreMemoryOp(
   if (m.locked && op !== 'unlock') {
     await storage.appendAudit({
       request_id, action: 'memory_op', ts: now, project_id: m.project_id,
-      detail: { op, blocked: 'locked', mem_id },
+      detail: { op, blocked: 'locked', mem_id, ...(ctx.client ? { client: ctx.client } : {}) },
     });
     return { ok: false, blocked_locked: true, mem: m, request_id };
   }
@@ -973,7 +981,7 @@ export async function coreMemoryOp(
       await vector.remove(mem_id);
       await storage.appendAudit({
         request_id, action: 'memory_op', ts: now, project_id: m.project_id,
-        detail: { op, deleted: true, mem_id, tombstone: true },
+        detail: { op, deleted: true, mem_id, tombstone: true, ...(ctx.client ? { client: ctx.client } : {}) },
       });
       return { ok: true, mem: null, request_id };
     }
@@ -985,7 +993,7 @@ export async function coreMemoryOp(
   }
   await storage.appendAudit({
     request_id, action: 'memory_op', ts: now, project_id: m.project_id,
-    detail: { op, mem_id, importance: next?.importance, confidence: next?.confidence, decay_class: next?.decay_class },
+    detail: { op, mem_id, importance: next?.importance, confidence: next?.confidence, decay_class: next?.decay_class, ...(ctx.client ? { client: ctx.client } : {}) },
   });
   return { ok: true, mem: next, request_id };
 }

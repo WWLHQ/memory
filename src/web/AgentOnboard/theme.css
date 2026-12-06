@@ -257,3 +257,10 @@ html[data-theme="dark"] body { background: #060B16; color: #E4EDF8; }
   .af-steps { flex-direction: column; }
   .aob-main { padding: 14px 16px 20px; }
 }
+
+/* Phase 3：采集覆盖（真实会话库读数；无来源显示未发现） */
+.coverage-list { display: flex; flex-direction: column; gap: 6px; }
+.coverage-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid var(--line2, #e6ecf3); border-radius: 6px; background: var(--surface2, #edf1f6); font-size: 10px; }
+.coverage-agent { min-width: 110px; color: var(--brand-text, #006a9e); font-weight: 600; }
+.coverage-row b { font-size: 11px; }
+.coverage-when { margin-left: auto; color: var(--muted, #5a6b82); }

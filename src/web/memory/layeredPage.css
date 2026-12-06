@@ -72,6 +72,16 @@
 
 /* 规则页 */
 .layered-page .thr-table td { height: 33px; }
+/* 2026-12-06 用户要求：层阈值与层规格同一行、同宽；
+   L0 安全整行拉宽（跨两列），内部 6 张小卡同排一行。
+   基础 .cols-2 是 1.16fr/.84fr 不等宽，这里覆盖成等宽；
+   相邻卡片必须清零 margin-top（基础 .card+.card=10px 会把右卡顶边压低 10px）。 */
+.layered-page .rules-row { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
+.layered-page .rules-row > .card + .card { margin-top: 0; }
+.layered-page .rules-row > .card { display: flex; flex-direction: column; }
+.layered-page .rules-row .spec-row { grid-template-columns: 118px minmax(0, 1fr) 60px; }
+.layered-page .rules-l0 { margin-top: 0; }
+.layered-page .rules-l0 .safety { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .layered-page .rule-foot { display: flex; align-items: center; gap: 7px; margin-top: 9px; flex-wrap: wrap; }
 .layered-page .rule-foot .msg { font-size: 10px; color: var(--dim); }
 .layered-page .rule-foot .msg.err { color: var(--err); }

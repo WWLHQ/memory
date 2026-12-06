@@ -24,6 +24,7 @@ import { zstdDecompressSync } from 'node:zlib';
 import { isL0LockedError } from './errors.ts';
 import { EXACT_DEDUP_MIN_KEY, normalizeExactKey } from './dedup.ts';
 import { PLUGIN_INJECTION_MARKER } from './recallPrelude.ts';
+import { normalizeSessionTitle, type SessionTurnInput, type SessionVisibility } from './sessionTypes.ts';
 
 /** 让出事件循环（避免大文件批量处理时阻塞 Electron 主进程 → 窗口"未响应"） */
 const yieldToEventLoop = (): Promise<void> => new Promise((res) => setImmediate(res));
@@ -104,6 +105,44 @@ export function parseClaudeJsonl(line: string): ParsedMessage[] | null {
   }
   if (text.trim() === '') return null;
   const role: 'user' | 'assistant' = o.type === 'user' ? 'user' : 'assistant';
+  return [{ role, content: text, ts, session_id: sid, seq }];
+}
+
+// ─── Codex CLI 会话 JSONL 解析器 ──────────────────────────────────────────────
+//
+// 本机实测（~/.codex/sessions/rollout-*.jsonl，2026-12-06 只读看结构，不采正文）：
+//   {"timestamp":"ISO","ordinal":N,"type":"session_meta","payload":{"id":"<uuid>",...}}
+//   {"timestamp":"ISO","ordinal":N,"type":"response_item","payload":{"type":"message",
+//      "role":"user"|"assistant"|"developer","content":[{"type":"input_text"|"output_text","text":"…"}]}}
+//   event_msg / turn_context / world_state / … → 不采（工具事件、上下文快照，不是对话正文）
+// developer 是宿主注入的系统/开发者指令，必须拒采；assistant 的 output_text 才是回答。
+// 时间戳是 ISO 字符串；坏行/半行跳过。
+export function parseCodexJsonl(line: string): ParsedMessage[] | null {
+  const t = line.trim();
+  if (!t) return null;
+  let o: Record<string, unknown>;
+  try { o = JSON.parse(t) as Record<string, unknown>; } catch { return null; }
+  if (o.type !== 'response_item') return null;
+  const p = o.payload as Record<string, unknown> | undefined;
+  if (!p || p.type !== 'message') return null;
+  const role = p.role;
+  if (role !== 'user' && role !== 'assistant') return null;
+  const c = p.content;
+  if (!Array.isArray(c)) return null;
+  const parts: string[] = [];
+  for (const b of c) {
+    if (!b || typeof b !== 'object') continue;
+    const blk = b as { type?: unknown; text?: unknown };
+    if (typeof blk.text !== 'string') continue;
+    // input_text / output_text / text 都算正文；图片/工具引用没有 text，自然跳过
+    if (blk.type === 'input_image' || blk.type === 'image_blob_ref') continue;
+    parts.push(blk.text);
+  }
+  const text = parts.join('\n').replace(/<environment_context\b[^>]*>[\s\S]*?<\/environment_context>/gi, '').trim();
+  if (text === '') return null;
+  const ts = typeof o.timestamp === 'string' ? Date.parse(o.timestamp) || undefined : undefined;
+  const seq = typeof o.ordinal === 'number' && Number.isFinite(o.ordinal) ? o.ordinal : undefined;
+  const sid = typeof p.session_id === 'string' ? p.session_id : undefined;
   return [{ role, content: text, ts, session_id: sid, seq }];
 }
 
@@ -378,7 +417,7 @@ export interface SessionLogSource {
   /** 来源标识（source_agent，写进审计 + 记忆 created_by_agent） */
   name: string;
   /** 解析器类型 */
-  parser: 'claude-jsonl' | 'workbuddy-md' | 'workbuddy-jsonl' | 'jsonl' | 'markdown' | 'dsh-zstd-jsonl' | 'dsh-projcache' | 'webchat-md';
+  parser: 'claude-jsonl' | 'workbuddy-md' | 'workbuddy-jsonl' | 'codex-jsonl' | 'jsonl' | 'markdown' | 'dsh-zstd-jsonl' | 'dsh-projcache' | 'webchat-md';
   /** 会话日志目录（缺失 → 诚实 skip） */
   dir: string;
   /** 文件名过滤（缺省按 parser 选：jsonl 类 *.jsonl，markdown 类 *.md，dsh-zstd-jsonl 类 *.jsonl.zstd） */
@@ -402,10 +441,18 @@ export interface SessionLogSource {
    * 显式写 `roles: ['assistant']` 保留采集，旁白交给 L0→L1 质量门拦。
    */
   roles?: Array<ParsedMessage['role']>;
+  /**
+   * 会话层角色白名单（与 roles 分离）。缺省 user+assistant；`[]` = 该源不产会话。
+   * 注意：WorkBuddy 旧 md 是 Agent 工作日志，不是对话，必须显式 `sessionRoles: []`，
+   * 否则会被误当成“助手会话”展示（不造假是会话层的硬规则）。
+   */
+  sessionRoles?: Array<ParsedMessage['role']>;
 }
 
 /** 批次35 缺省采集角色：只采用户消息 */
 const DEFAULT_COLLECT_ROLES: Array<ParsedMessage['role']> = ['user'];
+/** 会话层缺省角色：完整对话要 user + assistant */
+const DEFAULT_SESSION_ROLES: Array<ParsedMessage['role']> = ['user', 'assistant'];
 
 // ─── zstd 增量解压（DSH session.v4.jsonl.zstd 专用） ─────────────────────────
 
@@ -542,6 +589,11 @@ export interface ScanResult {
   roleSkipped: number;
   skipped: string[];
   items: CollectedItem[];
+  /**
+   * 会话层轮次（与 items 分离）：assistant 也在这里，但只进 session_turns，不自动进 memories。
+   * 旧测试/旧调用方可以不带此字段；扫描器实际返回时恒为空数组或真实轮次。
+   */
+  turns?: SessionTurnInput[];
   cursors: CollectorCursor;
   ts: number;
 }
@@ -554,6 +606,15 @@ export interface ScanOptions {
   seenHashes?: Set<string>;
   /** 本轮最多产出多少条（限流，防大批量灌入卡死事件循环；缺省不限） */
   maxItemsPerRun?: number;
+  /** 本轮最多产出多少会话轮次（assistant 不计入 maxItemsPerRun；缺省不限） */
+  maxTurnsPerRun?: number;
+  /** 会话层归属 project_id（缺省 P1；不改变 memories 的 project 口径） */
+  sessionProjectId?: string;
+  /** 会话层可见性（缺省由 SessionStore 决定 private；主进程显式传 project 才共享） */
+  sessionVisibility?: SessionVisibility;
+  sessionOwnerUserId?: string;
+  sessionTeamId?: string;
+  sessionEnterpriseId?: string;
 }
 
 function sha256(s: string): string {
@@ -562,6 +623,29 @@ function sha256(s: string): string {
 
 function sha256Buf(b: Buffer): string {
   return createHash('sha256').update(b).digest('hex');
+}
+
+/** 稳定会话键：source_agent + 原生 ID/相对路径 + project_id（方案 §5.4 的实现子集）。 */
+export function buildSessionKey(sourceAgent: string, nativeOrLocator: string, projectId = 'P1'): string {
+  return sha256(`${sourceAgent}\n${nativeOrLocator}\n${projectId}`);
+}
+
+/** 统计 [0,end) 内的换行数：JSONL 增量扫描时用它还原稳定行号，避免续采后 seq 从 0 重排。 */
+function countNewlines(buf: Buffer, end: number): number {
+  let n = 0;
+  const stop = Math.min(Math.max(0, end), buf.byteLength);
+  for (let i = 0; i < stop; i++) if (buf[i] === 0x0a) n++;
+  return n;
+}
+
+/**
+ * 源内原生会话 ID：Claude/WorkBuddy/Qoder 有 sessionId；DSH/网页导出以文件为会话；
+ * Codex 的 response_item 行不带 sessionId（只有首行 session_meta 有），用相对路径兜底。
+ */
+function nativeSessionIdFor(src: SessionLogSource, _rel: string, m: ParsedMessage): string | undefined {
+  if (src.parser === 'dsh-projcache' || src.parser === 'webchat-md' || src.parser === 'codex-jsonl') return undefined;
+  const sid = typeof m.session_id === 'string' ? m.session_id.trim() : '';
+  return sid !== '' ? sid : undefined;
 }
 
 /**
@@ -573,16 +657,61 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
   const { sources, cursor: prevCursor = {}, seenHashes = new Set(), maxItemsPerRun } = opts;
   const cursors: CollectorCursor = { ...prevCursor };
   const items: CollectedItem[] = [];
+  const turns: SessionTurnInput[] = [];
   const skipped: string[] = [];
+  const sessionProjectId = opts.sessionProjectId ?? 'P1';
+  const sessionVisibility = opts.sessionVisibility;
   let collected = 0;
   let deduped = 0;
   /** 批次35：因角色不在源白名单（缺省只采 user）而被采集口挡下的消息数 */
   let roleSkipped = 0;
   /** 本轮已新采消息数（去重命中不占限流名额），限流以此为准 */
   let processedThisRun = 0;
-  /** 限流：本轮新采消息达到上限后停止继续采（游标保留，下周期接着采） */
-  const shouldStop = (): boolean => maxItemsPerRun !== undefined && processedThisRun >= maxItemsPerRun;
+  /** 会话层本轮限流；达到上限后停止继续采（游标停在当前行/帧，下周期续采） */
+  let turnCapReached = false;
+  /** 限流：本轮新采消息/轮次达到上限后停止继续采（游标保留，下周期接着采） */
+  const shouldStop = (): boolean => turnCapReached
+    || (maxItemsPerRun !== undefined && processedThisRun >= maxItemsPerRun);
   const markProcessed = (): void => { processedThisRun++; };
+
+  /**
+   * 会话轮次入列（与记忆 items 解耦）：
+   *   · 会话角色白名单独立于 memories 的 roles；assistant 走这里，不会自动进 memories；
+   *   · seq 必须是源内稳定序（JSONL 用行号，整块解析用下标），否则增量续采会撞 UNIQUE(session_id, seq)；
+   *   · 标题只在 user 轮次上给，assistant 不抢标题；存储层仍会用首条 user 兜底。
+   */
+  const pushTurn = (src: SessionLogSource, rel: string, m: ParsedMessage, seq: number): void => {
+    if (turnCapReached) return;
+    if (opts.maxTurnsPerRun !== undefined && turns.length >= opts.maxTurnsPerRun) {
+      turnCapReached = true;
+      skipped.push(`${src.name}: 本轮会话轮次已达上限 ${opts.maxTurnsPerRun}，剩余下周期续采`);
+      return;
+    }
+    const sessionRoles = src.sessionRoles ?? DEFAULT_SESSION_ROLES;
+    if (!sessionRoles.includes(m.role)) return;
+    const content = stripPluginInjection(m.content).trim();
+    if (content === '') return;
+    const agent = agentFor(src, rel);
+    const native = nativeSessionIdFor(src, rel, m);
+    const sessionKey = buildSessionKey(agent, native ?? rel, sessionProjectId);
+    const n = Math.max(0, Math.trunc(seq));
+    turns.push({
+      session_key: sessionKey,
+      project_id: sessionProjectId,
+      source_agent: agent,
+      ...(native ? { native_session_id: native } : {}),
+      source_locator: rel,
+      ...(m.role === 'user' ? { title: normalizeSessionTitle(content) } : {}),
+      ...(sessionVisibility ? { visibility: sessionVisibility } : {}),
+      ...(opts.sessionOwnerUserId ? { owner_user_id: opts.sessionOwnerUserId } : {}),
+      ...(opts.sessionTeamId ? { team_id: opts.sessionTeamId } : {}),
+      ...(opts.sessionEnterpriseId ? { enterprise_id: opts.sessionEnterpriseId } : {}),
+      seq: n,
+      role: m.role,
+      content,
+      ...(typeof m.ts === 'number' && Number.isFinite(m.ts) ? { ts: m.ts } : {}),
+    });
+  };
 
   for (const src of sources) {
     const roles = src.roles ?? DEFAULT_COLLECT_ROLES; // 批次35：缺省只采用户消息
@@ -643,19 +772,24 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
         return '文件被重写（前缀指纹不一致）';
       };
 
-      if (src.parser === 'claude-jsonl' || src.parser === 'jsonl' || src.parser === 'workbuddy-jsonl') {
+      if (src.parser === 'claude-jsonl' || src.parser === 'jsonl' || src.parser === 'workbuddy-jsonl' || src.parser === 'codex-jsonl') {
         // JSONL 增量（字节游标）：只处理完整 \n 结尾的行；未写完的尾行留到下周期
         const startOffset = prefixValid(prev?.offset ?? 0) ? (prev?.offset ?? 0) : 0;
         const why = startOffset === 0 ? resetReason(prev?.offset ?? 0) : null;
         if (why) skipped.push(`${key}: ${why}，重置全量采集`);
-        const parse = src.parseLine ?? (src.parser === 'workbuddy-jsonl' ? parseWorkbuddyJsonl : parseClaudeJsonl);
+        const parse = src.parseLine ?? (
+          src.parser === 'workbuddy-jsonl' ? parseWorkbuddyJsonl
+            : src.parser === 'codex-jsonl' ? parseCodexJsonl
+              : parseClaudeJsonl
+        );
         let lineStart = startOffset;
         let fileNew = 0;
+        let lineNo = countNewlines(buf, startOffset);
         for (let i = startOffset; i < buf.byteLength; i++) {
           if (buf[i] !== 0x0a) continue; // '\n'
           const lineEnd = i + 1;
           const line = buf.toString('utf8', lineStart, i);
-          if (line.trim() === '') { lineStart = lineEnd; continue; }
+          if (line.trim() === '') { lineStart = lineEnd; lineNo++; continue; }
           if (shouldStop()) {
             skipped.push(`${key}: 本轮已达限流上限 ${maxItemsPerRun}，剩余下周期`);
             break; // 游标停在行首 → 下周期从此行续采
@@ -666,7 +800,10 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
           }
           const msgs = parse(line);
           const list = Array.isArray(msgs) ? msgs : msgs ? [msgs] : [];
+          let sub = 0;
           for (const m of list) {
+            // 会话轮次先入列：assistant 不进 memories，但要能还原“当时怎么解决的”。
+            pushTurn(src, rel, m, lineNo * 1000 + sub++);
             if (!roles.includes(m.role)) { roleSkipped++; continue; } // 角色不在源白名单 → 采集口挡下
             const hash = sha256(`${m.content}|${m.session_id ?? ''}|${key}`);
             if (seenHashes.has(hash)) {
@@ -682,7 +819,9 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
             });
             markProcessed(); // 只有新采消息占限流名额
           }
+          if (turnCapReached) break; // 游标停在本行行首：本行未入列的轮次下周期重采（Store 幂等）
           lineStart = lineEnd; // 该行完整消费后才推进游标
+          lineNo++;
         }
         cursors[key] = {
           v: CURSOR_V, offset: lineStart,
@@ -716,8 +855,9 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
             continue;
           }
           let stop = false;
+          let zline = 0;
           for (const line of text.split('\n')) {
-            if (line.trim() === '') continue;
+            if (line.trim() === '') { zline++; continue; }
             if (shouldStop()) {
               skipped.push(`${key}: 本轮已达限流上限 ${maxItemsPerRun}，剩余下周期`);
               stop = true;
@@ -730,7 +870,9 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
             }
             const msgs = parse(line);
             const list = Array.isArray(msgs) ? msgs : msgs ? [msgs] : [];
+            let sub = 0;
             for (const m of list) {
+              pushTurn(src, rel, m, zline * 1000 + sub++);
               if (!roles.includes(m.role)) { roleSkipped++; continue; } // 角色不在源白名单 → 采集口挡下
               const hash = sha256(`${m.content}|${m.session_id ?? ''}|${key}`);
               if (seenHashes.has(hash)) {
@@ -746,6 +888,7 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
               });
               markProcessed();
             }
+            zline++;
           }
           if (stop) break; // 游标停在当前 frame 起点（frame 内已采消息靠 seenHashes 去重）
           consumed = tail;
@@ -780,6 +923,8 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
           }
           continue;
         }
+        // 会话层：整块解析的全部角色都入列（assistant 只进 session_turns）；seq 用解析下标，重复扫描由 Store 幂等。
+        for (let ti = 0; ti < allMsgs.length; ti++) pushTurn(src, rel, allMsgs[ti], ti);
         let idx = startIdx;
         let fileNew = 0;
         let stoppedByCap = false;
@@ -821,7 +966,7 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
     }
   }
 
-  return { collected, deduped, roleSkipped, skipped, items, cursors, ts: Date.now() };
+  return { collected, deduped, roleSkipped, skipped, items, turns, cursors, ts: Date.now() };
 }
 
 // ─── 周期对账器（§5.1 双链路补偿，可配周期，预设 5min） ───────────────────────
@@ -1047,6 +1192,8 @@ export function defaultAgentSources(o: DefaultSourcesOpts = {}): SessionLogSourc
     category: 'fact',
     filePattern: /\.md$/,
     roles: ['assistant'],
+    // 这是 Agent 工作日志，不是对话：会话层显式关闭，避免被 UI 误展示成“助手会话”。
+    sessionRoles: [],
   });
   // WorkBuddy 新版会话日志（P0 止血，2026-11-12）：客户端 11-06 起把会话正文迁到
   // ~/.workbuddy/projects/**/*.jsonl，旧 md 源随之停产 → 11-06~11-10 连续 5 天 0 入库。
@@ -1074,7 +1221,11 @@ export function defaultAgentSources(o: DefaultSourcesOpts = {}): SessionLogSourc
   });
   // 扩展 agent 会话/记忆目录映射（按 agent 名 → 常见路径；目录不存在由 scan 诚实 skip）
   const agentSourceMap: Record<string, { parser: SessionLogSource['parser']; dir: string; category: string; filePattern?: RegExp }> = {
-    'Qoder CN': { parser: 'claude-jsonl', dir: join(home, '.qoder', 'sessions'), category: 'context', filePattern: /\.jsonl$/ },
+    // 2026-12-06 本机只读实测：Qoder CN 的会话在 .qoder-cn/projects/**/*.jsonl，
+    // 行结构与 Claude Code 同构（type:user/assistant + message.content[].text）。
+    'Qoder CN': { parser: 'claude-jsonl', dir: join(home, '.qoder-cn', 'projects'), category: 'context', filePattern: /\.jsonl$/ },
+    // Codex CLI：~/.codex/sessions/rollout-*.jsonl，response_item.payload.role/content。
+    'Codex': { parser: 'codex-jsonl', dir: join(home, '.codex', 'sessions'), category: 'context', filePattern: /\.jsonl$/ },
     'Trae Code CN': { parser: 'claude-jsonl', dir: join(home, '.trae', 'sessions'), category: 'context', filePattern: /\.jsonl$/ },
     'Zcode': { parser: 'claude-jsonl', dir: join(home, '.zcode', 'sessions'), category: 'context', filePattern: /\.jsonl$/ },
     'Cursor': { parser: 'claude-jsonl', dir: join(home, '.cursor', 'sessions'), category: 'context', filePattern: /\.jsonl$/ },

@@ -12,6 +12,8 @@ import type { LlmProvider, MemAgent, StorageBackend } from './types.ts';
 
 export interface ReflectToolOptions {
   provider(): LlmProvider | null | undefined;
+  /** 调用方标识：落 reflect 审计，供页面「客户端」列显示；TCP 无身份时为 undefined */
+  client?: string;
   timeoutMs?: number;
 }
 
@@ -45,6 +47,7 @@ export async function runReflectTool(
     storage,
     provider: options.provider,
     pricingCnyPerMTok: () => price,
+    ...(options.client ? { client: options.client } : {}),
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
   });
   return {

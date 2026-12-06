@@ -563,6 +563,8 @@
 .ret-table tbody tr:hover td { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
 .ret-table .num { text-align: right; font-variant-numeric: tabular-nums; font-family: var(--mono); }
 .ret-table .mono { font-family: var(--mono); }
+/* 客户端列：只占内容宽，长标识单行省略（完整值走 title 提示） */
+.ret-table .ret-client-cell { max-width: 108px; color: var(--muted); }
 
 /* ========== 6. 结果列表（紧凑行） ========== */
 .ret-reslist-card { padding: 8px 10px 10px; }
@@ -1001,7 +1003,7 @@
 .ret-recent-head,
 .ret-recent-row {
   display: grid;
-  grid-template-columns: 60px minmax(0, 1fr) 34px 50px;
+  grid-template-columns: 60px minmax(0, 1fr) 34px 50px 72px;
   gap: 6px;
   align-items: center;
 }
@@ -1034,6 +1036,13 @@
 .ret-recent-row:last-child { border-bottom: 0; }
 .ret-recent-row:hover { background: color-mix(in srgb, var(--accent) 7%, var(--surface)); }
 .ret-recent-time { color: var(--muted); font-size: 10.5px; }
+.ret-recent-client {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--muted);
+}
 .ret-recent-q {
   overflow: hidden;
   text-overflow: ellipsis;

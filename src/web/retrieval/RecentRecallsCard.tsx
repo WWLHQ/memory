@@ -44,6 +44,7 @@ export function RecentRecallsCard({ phase, rows, today, error, onRefresh, onOpen
         <span>查询摘要</span>
         <span className="num">命中</span>
         <span className="num">注入量</span>
+        <span>客户端</span>
       </div>
 
       {phase === 'loading' && <div className="ret-recent-empty">读取账本召回记录…</div>}
@@ -68,6 +69,13 @@ export function RecentRecallsCard({ phase, rows, today, error, onRefresh, onOpen
           <span className="ret-recent-q">{r.query}</span>
           <span className="num">{r.hits}</span>
           <span className="num">{r.injected_tokens}</span>
+          <span
+            className="ret-recent-client"
+            data-testid={`recent-client-${r.request_id}`}
+            title={r.client ?? '该次召回审计未记录调用方'}
+          >
+            {r.client ?? '未记录'}
+          </span>
         </button>
       ))}
     </section>

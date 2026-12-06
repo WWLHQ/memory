@@ -280,7 +280,7 @@ export const GROWTH_EVENT_LABEL: Record<string, string> = {
 };
 
 export function DeltaPanel({
-  series, delta, deltaMetric, currentHitRate, audit, onManualTrigger, regression, receipt,
+  series, delta, deltaMetric, currentHitRate, audit, onManualTrigger, regression, receipt, baseline, evalCount,
 }: {
   series: DeltaPoint[];
   delta: number;
@@ -294,6 +294,10 @@ export function DeltaPanel({
   regression: RegressionOutcome;
   /** 手动触发的真实审计回执（request_id / action / 账本累计条数） */
   receipt: GrowthReceipt | null;
+  /** 最近一次「已评估未采纳」回归的真实测试集基线 F1（无采纳时用它说明有基线、只是没改善） */
+  baseline?: { f1: number; at: number; reason?: string; afterF1?: number | null } | null;
+  /** 账本里「已评估未采纳」的条数（只说真实跑过几次，不推断原因以外的东西） */
+  evalCount?: number;
 }) {
   // M0-3：方向判定（带浮点噪声阈值，避免 -0.0001 误判为「变差」）。
   // 语义：ok/danger 表达「效果好/坏」，不套股市红涨绿跌。
@@ -307,19 +311,38 @@ export function DeltaPanel({
       : dir === 'bad' ? 'var(--danger,#ff5d5d)'
       : 'var(--muted,#a9b6c4)';
   const deltaDir: DeltaDir = noBaseline ? 'none' : dirOf(delta);
+  // 有「已评估未采纳」的真实回归 → 基线 F1 是实测值（不是改善量），照实展示；没有才写「无基线」。
+  const baselineF1 = typeof baseline?.f1 === 'number' && Number.isFinite(baseline.f1) ? baseline.f1 : null;
+  const baselineReason = baseline?.reason ? (REASON_TEXT[baseline.reason] ?? baseline.reason) : '未达采纳门槛';
+  /** 2026-12-06（用户：F1 要真正出现 Δ）：未采纳的回归同样带真实 after.f1，
+      Δ = 本次评估的 F1 变化（配置没动，所以它不是「已生效的改善量」，徽标恒「未采纳」）。 */
+  const evalAfterF1 = typeof baseline?.afterF1 === 'number' && Number.isFinite(baseline.afterF1)
+    ? baseline.afterF1 : null;
+  const evalDelta = baselineF1 !== null && evalAfterF1 !== null
+    ? Math.round((evalAfterF1 - baselineF1) * 1000) / 1000
+    : null;
   const metricLabel = noBaseline
-    ? (typeof currentHitRate === 'number' && Number.isFinite(currentHitRate)
-      ? `当前命中率 ${(currentHitRate * 100).toFixed(1)}%`
-      : '')
+    ? (baselineF1 !== null && baseline
+      ? (evalAfterF1 !== null
+        ? `本次评估 F1 ${baselineF1.toFixed(3)} → ${evalAfterF1.toFixed(3)} · ${baselineReason}`
+        : `上次评估 ${new Date(baseline.at).toLocaleDateString('zh-CN')} · ${baselineReason}`)
+      : typeof currentHitRate === 'number' && Number.isFinite(currentHitRate)
+        ? `当前命中率 ${(currentHitRate * 100).toFixed(1)}%`
+        : '')
     : deltaMetric === 'f1_gain' ? '测试集 F1 提升' : '调参前后命中率差';
-  const verdictLabel = noBaseline ? '无基线'
+  const verdictLabel = noBaseline ? (baselineF1 !== null ? '未采纳' : '无基线')
     : deltaDir === 'good' ? '改善'
       : deltaDir === 'bad' ? '变差'
         : '持平';
-  // 无基线 → 不印数字（印任何数字都会被读成"改善量"）
+  // 无基线 → 不印数字（印任何数字都会被读成"改善量"）；
+  // 有实测基线：未采纳时印本次评估的 Δ（真实前后差，徽标「未采纳」说明配置没改）。
   const deltaText = noBaseline
-    ? 'Δ 无基线'
+    ? (evalDelta !== null
+      ? `Δ ${evalDelta > 0 ? '+' : evalDelta < 0 ? '-' : ''}${Math.abs(evalDelta).toFixed(3)}`
+      : baselineF1 !== null ? `基线 F1 ${baselineF1.toFixed(3)}` : 'Δ 无基线')
     : `Δ ${delta > 0 ? '+' : delta < 0 ? '-' : ''}${Math.abs(delta).toFixed(3)}`;
+  // 未采纳时的 Δ 不代表「已生效的收益」，颜色一律走中性；只有已采纳才按方向着色。
+  const showDir: DeltaDir = noBaseline && evalDelta !== null ? 'flat' : deltaDir;
   const max = Math.max(0.06, ...series.map((p) => Math.abs(p.delta)));
   const W = 560, H = 120, PAD = 28;
   const step = (W - PAD * 2) / Math.max(1, series.length - 1);
@@ -334,19 +357,25 @@ export function DeltaPanel({
       </div>
       <div className="row" style={{ alignItems: 'baseline', gap: 12, marginTop: 4 }}>
         <span
-          data-testid="delta-value" data-dir={deltaDir}
-          style={{ fontSize: 26, fontWeight: 800, color: colorOf(deltaDir) }}
+          data-testid="delta-value" data-dir={showDir}
+          style={{ fontSize: 26, fontWeight: 800, color: colorOf(showDir) }}
         >
           {deltaText}
         </span>
-        <span data-testid="delta-verdict" data-dir={deltaDir} className={`badge ${deltaDir === 'good' ? 'ok' : deltaDir === 'bad' ? 'bad' : 'plain'}`}>
+        <span data-testid="delta-verdict" data-dir={showDir} className={`badge ${showDir === 'good' ? 'ok' : showDir === 'bad' ? 'bad' : 'plain'}`}>
           {verdictLabel}
         </span>
         {metricLabel && <span className="dim">{metricLabel}</span>}
       </div>
       {series.length === 0 ? (
         <div data-testid="delta-empty" className="empty">
-          暂无真实调参记录。点击「手动触发」产生第一条，或等待周日 03:00 调度。
+          {evalDelta !== null && evalAfterF1 !== null
+            ? (evalDelta === 0 && baselineF1 !== null && baselineF1 >= 1
+              ? `已有 ${evalCount ?? 1} 次真实评估，均未采纳：本次 Δ 0.000（F1 ${baselineF1.toFixed(3)} → ${evalAfterF1.toFixed(3)}，${baselineReason}）。测试集 F1 已到 1.000 上限，权重微调没有提升空间，不是没测到。`
+              : `已有 ${evalCount ?? 1} 次真实评估，均未采纳：本次 Δ ${evalDelta > 0 ? '+' : evalDelta < 0 ? '-' : ''}${Math.abs(evalDelta).toFixed(3)}（F1 ${baselineF1!.toFixed(3)} → ${evalAfterF1.toFixed(3)}，${baselineReason}）。Δ 是本次评估的前后差，配置未改动。`)
+            : baselineF1 !== null
+              ? `已有 ${evalCount ?? 1} 次真实评估，均未采纳：基线 F1 ${baselineF1.toFixed(3)}（${baselineReason}）。账本只留下基线、没有 after 值，Δ 不可核算。`
+              : '暂无真实调参记录。点击「手动触发」产生第一条，或等待周日 03:00 调度。'}
         </div>
       ) : (
         <svg data-testid="delta-chart" width="100%" viewBox={`0 0 ${W} ${H}`} style={{ marginTop: 8, maxWidth: W }}>

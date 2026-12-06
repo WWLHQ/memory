@@ -35,6 +35,13 @@ describe('ModelsPage（Phase C3 接真）', () => {
     await waitFor(() => expect(screen.getByTestId('models-page')).toBeInTheDocument());
   });
 
+  it('未保存过配置时默认选中 bge-m3（1024 维），不是旧的 st/384', async () => {
+    render(<ModelsPage />);
+    expect((screen.getByTestId('vector-select') as HTMLSelectElement).value).toBe('bge-m3');
+    expect(screen.getByTestId('vector-dims')).toHaveTextContent('1024');
+    await waitFor(() => expect(screen.getByTestId('models-page')).toBeInTheDocument());
+  });
+
   it('LLM 精炼引擎整块挂在「引擎」页签内（与向量模型同段），不在其它页签', async () => {
     render(<ModelsPage />);
     await waitFor(() => expect(document.querySelector('[data-testid="llm-engine-card"]')).not.toBeNull());
@@ -66,13 +73,13 @@ describe('ModelsPage（Phase C3 接真）', () => {
     openTab(1);
     fireEvent.click(screen.getByTestId('save-config'));
     await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('已持久化'));
-    expect(screen.getByTestId('toast')).toHaveTextContent('384 维');
+    expect(screen.getByTestId('toast')).toHaveTextContent('1024 维');
     expect(screen.getByTestId('toast')).toHaveTextContent('重嵌入 1 条');
 
     const cfg = readModelConfig();
-    expect(cfg).toMatchObject({ vectorKey: 'st', dims: 384 });
+    expect(cfg).toMatchObject({ vectorKey: 'bge-m3', dims: 1024 });
     const stored = await getKernelStorage().getMemory(before.mem_id);
-    expect(stored?.embedding).toHaveLength(384);
+    expect(stored?.embedding).toHaveLength(1024);
 
     const audits = await getKernelStorage().queryAudit({ action: 'param_save' });
     expect(audits).toHaveLength(1);

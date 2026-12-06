@@ -86,9 +86,9 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
     return `req_${ulid()}`;
   }
 
-  /** 单记忆操作（17.3/P4）：locked 约束 + 钳制 + 版本 + 审计，端壳状态变更唯一通道 */
-  async function memoryOp(mem_id: string, op: MemOp, patch?: MemOpPatch): Promise<MemOpResult> {
-    return coreMemoryOp(mem_id, op, { storage, vector, request_id: newRequestId(), now: Date.now() }, patch);
+  /** 单记忆操作（17.3/P4）：locked 约束 + 钳制 + 版本 + 审计，端壳状态变更唯一通道；client=调用方身份随审计落账本 */
+  async function memoryOp(mem_id: string, op: MemOp, patch?: MemOpPatch, client?: string): Promise<MemOpResult> {
+    return coreMemoryOp(mem_id, op, { storage, vector, request_id: newRequestId(), now: Date.now(), client }, patch);
   }
 
   /** 用户反馈（17.4）：trust_delta 内核计算（confirm +0.1 / reject −0.05 / disputed 挂裁决） */

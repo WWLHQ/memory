@@ -723,7 +723,7 @@ export function MemoryLayeredPage({ load = coreListMemories }: { load?: () => Pr
 
         {tab === 'rules' && (
           <section className="panel show" data-testid="layered-rules">
-            <div className="cols-2">
+            <div className="cols-2 rules-row">
               <div className="card">
                 <div className="card-hd"><h2>层阈值</h2><span className="count">越层门槛</span><div className="right"><span className="mini">L1 → L6 单调不减</span></div></div>
                 <div className="table-wrap">
@@ -760,33 +760,33 @@ export function MemoryLayeredPage({ load = coreListMemories }: { load?: () => Pr
               </div>
 
               <div className="card">
-                <div className="card-hd"><h2>L0 安全</h2><div className="right"><span className={`badge ${l0Visible ? 'ok' : 'bad'}`}>{l0Visible ? l0Label : '锁定'}</span></div></div>
-                <div className="safety">
-                  <div><b>AES-256</b>独立密文库</div>
-                  <div><b>{L0_POLICY.dekBytes} B 密钥</b>信封 v{L0_POLICY.envelopeVersion}</div>
-                  <div><b>空闲 5 分钟</b>自动上锁</div>
-                  <div><b>{L0_POLICY.maxFailedAttempts} 次失败</b>锁 {Math.round(L0_POLICY.lockMs / 60000)} 分钟</div>
-                  <div><b>每次查阅</b>写审计</div>
-                  <div><b>不参与检索</b>只授权查阅</div>
-                </div>
-                <div className="hint" style={{ marginTop: 9 }}>管理员用管理密码；成员用 grant_id + 一次性密码。</div>
-                <div style={{ marginTop: 8 }}><button className="btn sm" onClick={() => setTab('l0')}>去解锁</button></div>
+                <div className="card-hd"><h2>层规格</h2><div className="right"><span className="mini">L0 不参与检索</span></div></div>
+                <div className="spec-row head"><span>层</span><span className="lim">上限</span><span className="lim">起始词</span></div>
+                {(['L6', 'L5', 'L4', 'L3', 'L2', 'L1', 'L0'] as LayerId[]).map((id) => {
+                  const L = LAYERS.find((x) => x.id === id)!;
+                  return (
+                    <div className="spec-row" key={id} data-testid={`spec-${id}`}>
+                      <span className="ly" data-layer={id}><span className="sq" /><span className="id">{id}</span><span className="nm">{L.name}</span></span>
+                      <span className="lim">{capText(id)}</span>
+                      <span className="lim">{startText(id)}</span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
-            <div className="card">
-              <div className="card-hd"><h2>层规格</h2><div className="right"><span className="mini">L0 不参与检索</span></div></div>
-              <div className="spec-row head"><span>层</span><span className="lim">上限</span><span className="lim">起始词</span></div>
-              {(['L6', 'L5', 'L4', 'L3', 'L2', 'L1', 'L0'] as LayerId[]).map((id) => {
-                const L = LAYERS.find((x) => x.id === id)!;
-                return (
-                  <div className="spec-row" key={id} data-testid={`spec-${id}`}>
-                    <span className="ly" data-layer={id}><span className="sq" /><span className="id">{id}</span><span className="nm">{L.name}</span></span>
-                    <span className="lim">{capText(id)}</span>
-                    <span className="lim">{startText(id)}</span>
-                  </div>
-                );
-              })}
+            <div className="card rules-l0">
+              <div className="card-hd"><h2>L0 安全</h2><div className="right"><span className={`badge ${l0Visible ? 'ok' : 'bad'}`}>{l0Visible ? l0Label : '锁定'}</span></div></div>
+              <div className="safety">
+                <div><b>AES-256</b>独立密文库</div>
+                <div><b>{L0_POLICY.dekBytes} B 密钥</b>信封 v{L0_POLICY.envelopeVersion}</div>
+                <div><b>空闲 5 分钟</b>自动上锁</div>
+                <div><b>{L0_POLICY.maxFailedAttempts} 次失败</b>锁 {Math.round(L0_POLICY.lockMs / 60000)} 分钟</div>
+                <div><b>每次查阅</b>写审计</div>
+                <div><b>不参与检索</b>只授权查阅</div>
+              </div>
+              <div className="hint" style={{ marginTop: 9 }}>管理员用管理密码；成员用 grant_id + 一次性密码。</div>
+              <div style={{ marginTop: 8 }}><button className="btn sm" onClick={() => setTab('l0')}>去解锁</button></div>
             </div>
           </section>
         )}

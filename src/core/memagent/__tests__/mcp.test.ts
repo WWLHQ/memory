@@ -66,13 +66,14 @@ describe('MCP Server（§19.5）', () => {
     expect(r.result).toBeUndefined();
   });
 
-  it('tools/list 返回十六个工具且 schema 正确', async () => {
+  it('tools/list 返回二十个工具且 schema 正确', async () => {
     const r = await rpcCall(PORT, { jsonrpc: '2.0', id: 1, method: 'tools/list', params: { token: TOKEN } });
     const tools = (r.result as { tools: Array<{ name: string; inputSchema?: { required?: string[] } }> }).tools;
     expect(tools.map((t) => t.name)).toEqual([
       'recall_memory', 'reflect_memory', 'write_memory', 'list_projects', 'get_preferences', 'get_write_status',
       'recall_hook_status', 'list_memories', 'growth_evolve', 'get_memory', 'feedback', 'manage_memory',
       'gc_report', 'create_project', 'mint_token', 'lifecycle_op',
+      'list_sessions', 'get_session', 'handoff_context', 'share_session',
     ]);
     const recallTool = tools.find((t) => t.name === 'recall_memory')!;
     expect(recallTool.inputSchema!.required).toEqual(['query']); // project_id 可省略（批次11）
@@ -758,12 +759,12 @@ describe('批次44-D5-3：gc_report（TCP）', () => {
   const call = (id: number, method: string, params: Record<string, unknown> = {}) =>
     rpcCall(port, { jsonrpc: '2.0', id, method, params: { token: TOKEN, ...params } });
 
-  it('tools/list 暴露 16 个工具，gc_report schema 要求 project_id', async () => {
+  it('tools/list 暴露 20 个工具，gc_report schema 要求 project_id', async () => {
     const r = await call(1000, 'tools/list');
     const tools = (r.result as {
       tools: Array<{ name: string; inputSchema?: { required?: string[]; properties?: Record<string, unknown> } }>;
     }).tools;
-    expect(tools.map((t) => t.name)).toHaveLength(16); // 2026-11-30 新增 lifecycle_op（生命周期执行器对外暴露）
+    expect(tools.map((t) => t.name)).toHaveLength(20); // 2026-12-06 会话共享 Phase 2：list/get/handoff/share
     const gc = tools.find((t) => t.name === 'gc_report')!;
     expect(gc.inputSchema!.required).toEqual(['project_id']);
     expect(gc.inputSchema!.properties).toHaveProperty('resolve_conflicts');
@@ -951,7 +952,7 @@ describe('批次44-D5-4：recall_memory(scope=session)（TCP 8202 端到端）',
   it('tools/list：recall_memory 增 scope/session_id；initialize 指令点名会话视图', async () => {
     const list = await call(1100, 'tools/list');
     const tools = (list.result as { tools: Array<{ name: string; inputSchema: { properties: Record<string, unknown> } }> }).tools;
-    expect(tools.map((t) => t.name)).toHaveLength(16); // 2026-11-30 新增 lifecycle_op（生命周期执行器对外暴露）
+    expect(tools.map((t) => t.name)).toHaveLength(20); // 2026-12-06 会话共享 Phase 2：list/get/handoff/share
     const props = tools.find((t) => t.name === 'recall_memory')!.inputSchema.properties;
     expect(props).toHaveProperty('scope');
     expect(props).toHaveProperty('session_id');

@@ -10,8 +10,9 @@
 // 不估算、不补零；某个维度没有数据就如实为 0 并由页面显示「暂无数据」。
 //
 // 诚实边界（不得美化）：
-//  · `memory_op` 审计**没有 client 字段** → verdict 分布只能到项目级，不能拆到 Agent；
-//    因此 `verdicts_attributable` 恒为 false，页面必须照此标注，不得把这些数摊到 Agent 头上。
+//  · `memory_op` 审计自 2026-12-06 起新行才可能带 client（feedback / manage_memory / 端壳操作），
+//    历史行与系统维护操作（l0_split / field_backfill / rebuild 等）没有 → verdict 分布仍按项目级聚合，
+//    `verdicts_attributable` 恒为 false，页面必须照此标注，不得把这些数摊到 Agent 头上。
 //  · 缺 `client` 的 recall 审计归入「未标识」，绝不猜成某个 Agent（AC C3）。
 import type { AuditRecord, StorageBackend } from './types.ts';
 import { resolveEvidenceThin } from './evidenceThin.ts';
@@ -25,7 +26,7 @@ export const AGENT_USAGE_NOTE =
   '口径：全部来自审计逐条计数（recall / mcp_call / memory_op），非实时、不含本轮未落审计的调用；'
   + 'recalls / saved_tokens / evidence_thin 取自 recall 审计的 detail（client 为当时上报值，缺失归「未标识」）；'
   + 'calls / 首调合规取自 mcp_call 审计（记录级 agent 字段；首调合规 = 会话第一次 tools/call 就是 recall_memory，分母只算带 Mcp-Session-Id 的可靠会话）；'
-  + 'verdict 分布取自 memory_op 审计，该审计无 client 字段，故只能到项目级、不可按 Agent 拆分；'
+  + 'verdict 分布取自 memory_op 审计（2026-12-06 起新行带 client，但历史行与系统维护行没有），故仍按项目级聚合、不可按 Agent 拆分；'
   + '本聚合只读，不写审计、不改记忆。';
 
 export interface AgentUsageRow {

@@ -130,30 +130,45 @@ function parseArgs(rawInput) {
   return { ok: true, order, verdict, memId, requestId: requestId && requestId !== '-' ? requestId : undefined };
 }
 
+/**
+ * 卡片本体（Client 侧折叠卡）不依赖任何 Host 服务；这里的命令只服务卡片上的
+ * 「N 有用 / N 没用」按钮，因此必须按「可选能力」接入。
+ * 2026-12-06 实机确诊（plugin_manager 清单第三页）：在未声明 inject 的上下文里访问
+ * ctx.commands 会直接抛 `cannot get property "commands" without inject`，把整条插件
+ * fiber 打成 failed（enabled 仍为 true、只有 diagnostic），随包的 Client 折叠卡渲染
+ * 一并不生效——表现正是「文件全在、哈希全对、卡片完全没出现」。
+ * 改用 ctx.inject(['commands'], ...) 后，命令服务缺席只少一个反馈按钮，绝不再拖垮卡片。
+ */
 export function apply(ctx) {
-  ctx.commands.register({
-    name: COMMAND_NAME,
-    description: '为本次召回的第 N 条命中记录「有用 / 没用」（MultiAgent Memory）',
-    input: { hint: '<第几条> <useful|useless> <mem_id> [request_id]' },
-    recordInput: false,
-    handler: async ({ rawInput }) => {
-      const parsed = parseArgs(rawInput);
-      if (!parsed.ok) return { kind: 'error', text: parsed.error };
-      const root = readDataRoot();
-      if (!root.ok) return { kind: 'error', text: root.error };
-      const token = readToken(root.root);
-      if (!token) return { kind: 'error', text: `未找到 mcp-token.txt（已查 ${root.root}\\keys 与根目录）` };
-      const args = {
-        mem_id: parsed.memId,
-        verdict: parsed.verdict,
-        event_mode: true,
-        source: 'recall_card',
-        ...(parsed.requestId ? { recall_id: parsed.requestId } : {}),
-      };
-      const result = await callFeedback(token, args);
-      if (!result.ok) return { kind: 'error', text: result.error };
-      const label = parsed.verdict === 'confirm' ? '有用' : '没用';
-      return { kind: 'success', text: `已记录：第 ${parsed.order} 条标记${label}` };
-    },
+  ctx.inject(['commands'], (cctx) => {
+    try {
+      cctx.commands.register({
+        name: COMMAND_NAME,
+        description: '为本次召回的第 N 条命中记录「有用 / 没用」（MultiAgent Memory）',
+        input: { hint: '<第几条> <useful|useless> <mem_id> [request_id]' },
+        recordInput: false,
+        handler: async ({ rawInput }) => {
+          const parsed = parseArgs(rawInput);
+          if (!parsed.ok) return { kind: 'error', text: parsed.error };
+          const root = readDataRoot();
+          if (!root.ok) return { kind: 'error', text: root.error };
+          const token = readToken(root.root);
+          if (!token) return { kind: 'error', text: `未找到 mcp-token.txt（已查 ${root.root}\\keys 与根目录）` };
+          const args = {
+            mem_id: parsed.memId,
+            verdict: parsed.verdict,
+            event_mode: true,
+            source: 'recall_card',
+            ...(parsed.requestId ? { recall_id: parsed.requestId } : {}),
+          };
+          const result = await callFeedback(token, args);
+          if (!result.ok) return { kind: 'error', text: result.error };
+          const label = parsed.verdict === 'confirm' ? '有用' : '没用';
+          return { kind: 'success', text: `已记录：第 ${parsed.order} 条标记${label}` };
+        },
+      });
+    } catch (error) {
+      console.error('[memagent-card] 反馈命令注册失败（仅影响卡片上的有用/没用按钮，折叠卡照常渲染）', error);
+    }
   });
 }

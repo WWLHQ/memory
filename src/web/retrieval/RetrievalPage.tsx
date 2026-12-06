@@ -18,6 +18,7 @@ import { AuditTrailCard } from './AuditTrailCard.tsx';
 import { useToast } from './useToast.tsx';
 import { useHostTheme } from '../shared/hostTheme.ts';
 import { requestShellView } from '../shared/shellNavigate.ts';
+import { clientName, clientTitle } from '../shared/clientName.ts';
 import { sceneName, modeName, sceneLabel, modeLabel, resolveSceneBudget, BUDGET_HARD, BUDGET_SOFT, BUDGET_WARN } from './logic.ts';
 import type { Scene, Mode } from './types.ts';
 import type { BudgetData, RecallHistoryRow, RecentRecallRow } from './types.ts';
@@ -470,7 +471,7 @@ export function RetrievalPage() {
                     <thead>
                       <tr>
                         <th>查询</th><th>场景</th><th>模式</th><th>命中</th>
-                        <th>内核注入</th><th>耗时</th><th>时间</th><th>状态</th>
+                        <th>内核注入</th><th>耗时</th><th>时间</th><th>客户端</th><th>状态</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -486,6 +487,7 @@ export function RetrievalPage() {
                           <td className="num">{r.injected_tokens}t</td>
                           <td className="num">{r.latency_ms === null ? '未采集' : `${r.latency_ms} ms`}</td>
                           <td className="mono">{fmtTs(r.ts)}</td>
+                          <td className="ret-client-cell trunc" title={clientTitle(r.client)} data-testid={`history-client-${r.request_id}`}>{clientName(r.client)}</td>
                           <td>{r.evidence_thin ? '证据不足' : r.hits > 0 ? '命中' : '无命中'}</td>
                         </tr>
                       ))}

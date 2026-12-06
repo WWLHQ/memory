@@ -1,13 +1,17 @@
 // P13 纯逻辑（T2）：向量模型信息 / Key 脱敏 / 用途校验 / 反代理择优与审计
 import type { LlmUsage, ProxyCallAuditEntry, ProxySelectMode, ProxySource, UsageConfig, VectorModelInfo, VectorModelKey } from './types.ts';
-import { VECTOR_MODELS } from './catalog.ts';
+import { DEFAULT_VECTOR_KEY, VECTOR_MODELS } from './catalog.ts';
 import { remainingText } from '../../shared/proxyAccounting.ts';
 
 /** R3：fallback_local 恒开，无关闭入口 */
 export const FALLBACK_ALWAYS_ON = true;
 
 export function vectorInfo(key: VectorModelKey): VectorModelInfo {
-  return VECTOR_MODELS.find((m) => m.key === key) ?? VECTOR_MODELS[0];
+  const found = VECTOR_MODELS.find((m) => m.key === key);
+  if (found) return found;
+  // 未知 key 回退到页面默认模型（DEFAULT_VECTOR_KEY = bge-m3/1024），与选择器首项保持一致，
+  // 不能让「显示 384 维」比默认口径更旧。
+  return VECTOR_MODELS.find((m) => m.key === DEFAULT_VECTOR_KEY) ?? VECTOR_MODELS[0];
 }
 
 /** R2：Key 脱敏展示 —— 只露前 2 位，其余打码 */
