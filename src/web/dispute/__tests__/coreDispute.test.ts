@@ -41,6 +41,23 @@ describe('46-3 端壳：配对与裁决均下沉内核（无硬编码）', () =>
     expect(list[0].old_id).toBe('old');
     expect(list[0].new_id).toBe('new');
     expect(list[0].dispute_flag).toBe(true);
+    // 没有真实冲突审计 → 首次记录时间如实 null，不回退成旧记忆创建时间
+    expect(list[0].created_at).toBeNull();
+    expect(list[0].overdue_days).toBeNull();
+  });
+
+  it('conflict 首次记录时间取真实审计；confidence 缺失如实 null，不补默认值', async () => {
+    const storage = new InMemoryStorage();
+    await storage.putMemory(mem({ mem_id: 'old', conflict_id: CID }));
+    await storage.putMemory(mem({ mem_id: 'new', conflict_id: CID, created_at: NOW - DAY }));
+    await storage.appendAudit({
+      request_id: 'req_seen_46_3', action: 'memory_op', ts: NOW - DAY,
+      detail: { op: 'disputed', conflict_pair: { conflict_id: CID } },
+    });
+    const [rec] = await coreConflicts({ storage });
+    expect(rec.old_confidence).toBeNull();
+    expect(rec.new_confidence).toBeNull();
+    expect(rec.created_at).toBe(new Date(NOW - DAY).toISOString());
   });
 
   it('auto_override 走内核：状态真变，审计 project_id 取真实归属而非硬编码 P1', async () => {
@@ -100,12 +117,12 @@ describe('46-3 端壳：配对与裁决均下沉内核（无硬编码）', () =>
     expect(rows[0].resolved).toBe(true);
     expect(rows[0].old_id).toBe('old');
     expect(rows[0].new_id).toBe('new');
-    expect(rows[0].note).toContain('自动覆盖');
+    expect(rows[0].note).toBe('旧值归档，新值置信 +0.1');
     // 内核真实 request_id 与页面返回的 id 同源（不编造）
     expect(out.kernel_request_ids.length).toBeGreaterThan(0);
   });
 
-  it('对手缺失（测试夹具 ID）→ 如实空态不抛错、零写入，保住 DisputePage toast 回归', async () => {
+  it('对手缺失（测试夹具 ID）→ 如实拒绝、零写入，调用方不得当成功', async () => {
     const storage = new InMemoryStorage();
     const fake = {
       id: 'cf_fake', old_id: 'mem_020', new_id: 'mem_021',
@@ -116,6 +133,9 @@ describe('46-3 端壳：配对与裁决均下沉内核（无硬编码）', () =>
     };
     const out = await coreVerdict(fake, 'auto_override', { storage });
     expect(out.kernel_request_ids.length).toBeGreaterThan(0);
+    expect(out.ok).toBe(false);
+    expect(out.resolved).toBe(false);
+    expect(out.reason).toContain('对手缺失');
     expect(await storage.queryAudit({})).toHaveLength(0);
   });
 });

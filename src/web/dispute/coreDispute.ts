@@ -32,24 +32,25 @@ export async function coreConflicts(ctx: DisputeCtx = getCtx()): Promise<Conflic
     const oldM = mems.find((m) => m.mem_id === pair.old_id);
     const newM = mems.find((m) => m.mem_id === pair.new_id);
     if (!oldM || !newM) continue; // 对手缺失 → 不伪造对
-    const createdAt = oldM.created_at ?? Date.now();
+    // 冲突首次记录时间只认内核审计；没有就如实 null，不回退旧记忆 created_at
+    const createdAt = pair.first_seen_at ?? null;
     out.push({
       id: pair.conflict_id,
       old_id: oldM.mem_id,
       new_id: newM.mem_id,
       old_content: oldM.content ?? '',
       new_content: newM.content ?? '',
-      old_confidence: oldM.confidence ?? 0.5,
-      new_confidence: newM.confidence ?? 0.5,
+      old_confidence: oldM.confidence ?? null,
+      new_confidence: newM.confidence ?? null,
       // 内核无 detect_conflicts 检测引擎：如实 null，不再硬编码 0.8 / 按正文猜类型
       conflict_type: pair.conflict_type,
       conflict_score: pair.conflict_score,
       dispute_flag: true,
-      overdue_days: Math.max(0, Math.floor((Date.now() - createdAt) / DAY)),
-      created_at: new Date(createdAt).toISOString(),
+      overdue_days: createdAt === null ? null : Math.max(0, Math.floor((Date.now() - createdAt) / DAY)),
+      created_at: createdAt === null ? null : new Date(createdAt).toISOString(),
     });
   }
-  return out.sort((x, y) => y.overdue_days - x.overdue_days);
+  return out.sort((x, y) => (y.overdue_days ?? -1) - (x.overdue_days ?? -1));
 }
 
 /** 裁决历史行（参考稿底部「裁决历史」表）：全部来自账本 conflict_resolve 成对审计 */
@@ -68,12 +69,17 @@ export interface ConflictHistoryRow {
   note: string;
 }
 
-const VERDICT_LABEL: Record<Verdict, string> = {
-  auto_override: '自动覆盖',
-  user_confirm: '人工确认',
-  merge: '合并',
-  hold: '挂起',
-};
+/** 表格「说明」列统一用设计稿短句，不把 pending/deprecated 等内部词暴露给用户 */
+export function verdictNote(v: Verdict, merged?: string): string {
+  const notes: Record<Verdict, string> = {
+    auto_override: '旧值归档，新值置信 +0.1',
+    user_confirm: '保留旧值，新值挂争议',
+    merge: '两条归档，生成合并记忆',
+    hold: '维持争议，等待后续处理',
+  };
+  if (v === 'merge' && merged) return `两条归档，合并为 ${merged}`;
+  return notes[v];
+}
 
 /** 读账本里真实的裁决历史（最新在前）；不补演示行，空账本返回空数组 */
 export async function coreConflictHistory(ctx: DisputeCtx = getCtx()): Promise<ConflictHistoryRow[]> {
@@ -96,7 +102,7 @@ export async function coreConflictHistory(ctx: DisputeCtx = getCtx()): Promise<C
       new_id: typeof d.new_id === 'string' ? d.new_id : '',
       conflict_id: typeof d.conflict_id === 'string' ? d.conflict_id : undefined,
       ts: a.ts,
-      note: `${VERDICT_LABEL[verdict]} · ${pending ? '保持 pending（未落定）' : '已落定'}${merged ? ` · 合并记忆 ${merged}` : ''}`,
+      note: verdictNote(verdict, merged),
     });
   }
   return out.sort((x, y) => y.ts - x.ts);

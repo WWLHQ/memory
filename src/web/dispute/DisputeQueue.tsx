@@ -11,13 +11,17 @@ interface Props {
   selectedId?: string;
 }
 
-/** 等待时长人话化：<48h 显示 xh，否则 xd */
-function waitText(createdAt: string, now: number): string {
+/** 等待时长人话化：<48h 显示 xh，否则 xd；冲突时间未记录时如实显示「未记录」 */
+function waitText(createdAt: string | null, now: number): string {
+  if (!createdAt) return '未记录';
   const ms = Math.max(0, now - new Date(createdAt).getTime());
+  if (!Number.isFinite(ms)) return '未记录';
   const h = Math.floor(ms / 3600000);
   if (h < 48) return `${Math.max(1, h)}h`;
   return `${Math.floor(h / 24)}d`;
 }
+
+const confText = (v: number | null): string => (typeof v === 'number' ? String(v) : '未记录');
 
 const clip = (s: string, n = 22): string => (s.length > n ? `${s.slice(0, n)}…` : s);
 
@@ -61,11 +65,11 @@ export function DisputeQueue({ list, now = Date.now(), onSelect, selectedId }: P
               <span className="mid" data-testid={`q-new-${i}`} title={r.new_id}>{clip(r.new_id)}</span>
               <em>{r.old_content}</em>
             </span>
-            <span className="num">{r.old_confidence}</span>
-            <span className="num">{r.new_confidence}</span>
+            <span className="num">{confText(r.old_confidence)}</span>
+            <span className="num">{confText(r.new_confidence)}</span>
             <span className="wait">
               {waitText(r.created_at, now)}
-              {overdue && <b className="af-badge bad" data-testid={`q-overdue-${i}`}>超期 {od}d</b>}
+              {overdue && od !== null && <b className="af-badge bad" data-testid={`q-overdue-${i}`}>超期 {od}d</b>}
             </span>
             <span className="act">
               <button type="button" className="q-go" onClick={(e) => { e.stopPropagation(); onSelect(r.id); }}>裁决</button>

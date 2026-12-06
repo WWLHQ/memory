@@ -37,22 +37,27 @@ test.describe('冲突裁决页 · 真实账本', () => {
     await expect(page.locator('[data-testid="dispute-filter"]')).toBeVisible();
     await expect(page.locator('[data-testid="dispute-filter-all"]')).toContainText('全部 0');
     await expect(page.locator('[data-testid="dispute-filter-overdue"]')).toContainText('超期 >7 天 0');
-    await expect(page.locator('[data-testid="dispute-filter-type"]')).toBeDisabled();
+    await expect(page.locator('[data-testid="dispute-filter-type"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="dispute-empty"]')).toContainText('没有待裁决冲突');
-    // ② 双栏对比：标题与未选中占位常驻，两侧面板不出现
-    await expect(page.locator('[data-testid="compare-panel"]')).toContainText('双栏对比');
+    // ② 冲突详情：标题与未选中占位常驻，两侧面板不出现
+    await expect(page.locator('[data-testid="detail"]')).toContainText('冲突详情');
     await expect(page.locator('[data-testid="compare-empty"]')).toContainText('选择左侧一条冲突');
     await expect(page.locator('[data-testid="panel-old"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="panel-new"]')).toHaveCount(0);
-    // ③ 裁决方式与动作：人工可用、AI 禁用写原因、四项动作常驻但禁用
-    await expect(page.locator('[data-testid="dispute-mode-human"]')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.locator('[data-testid="dispute-mode-ai"]')).toBeDisabled();
-    await expect(page.locator('[data-testid="dispute-mode-ai"]')).toHaveAttribute('title', /内核未提供 AI 裁决通道/);
+    // ③ 无 AI / 类型假动作；四项动作常驻但禁用，并给出原因
+    await expect(page.locator('[data-testid="dispute-mode-human"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="dispute-mode-ai"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="verdict-panel"]')).toBeVisible();
     for (const v of ['auto_override', 'user_confirm', 'merge', 'hold']) {
       await expect(page.locator(`[data-testid="verdict-${v}"]`)).toBeDisabled();
+      await expect(page.locator(`[data-testid="verdict-${v}"]`)).toHaveAttribute('title', '请先在左侧选择一条冲突');
     }
-    // ④ 裁决历史：切到处理记录页签后，表头常驻，无记录时一行如实空态
+    // ④ 口径浮层：只说明真实规则，不展示假动作
+    await page.locator('[data-testid="dispute-rules-btn"]').click();
+    await expect(page.locator('[data-testid="dispute-rules"]')).toContainText('AI 裁决与类型筛选');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-testid="dispute-rules"]')).toHaveCount(0);
+    // ⑤ 裁决历史：切到处理记录页签后，表头常驻，无记录时一行如实空态
     await page.locator('[data-testid="dispute-tab-history"]').click();
     await expect(page.locator('[data-testid="audit-log"]')).toContainText('时间');
     await expect(page.locator('[data-testid="audit-log"]')).toContainText('说明');

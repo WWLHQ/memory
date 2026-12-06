@@ -12,21 +12,24 @@ export function initialConflictId(search: string): string | null {
   return id || null;
 }
 
-/** 冲突类型中文可读名（9.7 四类） */
+/** 冲突类型中文可读名（9.7 四类）；无检测结果时只显示「未检测」 */
 export function typeLabel(t: ConflictType | null): string {
-  // 批次46-3：内核无检测引擎 → 不伪造类型，如实显示「未检测」
-  if (t === null) return '未检测（内核无检测引擎）';
+  if (t === null) return '未检测';
   return CONFIRM_TYPE_LABEL[t] ?? t;
 }
 
-/** 距今天数（注入 now 可测；默认 Date.now） */
-export function overdueDays(createdAt: string, now: number = Date.now()): number {
-  return Math.max(0, Math.floor((now - new Date(createdAt).getTime()) / 86400000));
+/** 距今天数（注入 now 可测）；冲突首次记录时间缺失时返回 null，不补 0 */
+export function overdueDays(createdAt: string | null, now: number = Date.now()): number | null {
+  if (!createdAt) return null;
+  const ts = new Date(createdAt).getTime();
+  if (!Number.isFinite(ts)) return null;
+  return Math.max(0, Math.floor((now - ts) / 86400000));
 }
 
-/** 超期判定（12.1）：>7 天高亮 */
+/** 超期判定（12.1）：>7 天高亮；时间未记录时不得判成「今天」 */
 export function isOverdue(r: ConflictRecord, now: number = Date.now()): boolean {
-  return overdueDays(r.created_at, now) > 7;
+  const days = overdueDays(r.created_at, now);
+  return days !== null && days > 7;
 }
 
 export interface VerdictResult {
@@ -48,7 +51,9 @@ export function applyVerdict(rec: ConflictRecord, v: Verdict): VerdictResult {
     case 'auto_override':
       return {
         old_status: 'deprecated',
-        new_confidence: Math.min(1, Math.round((rec.new_confidence + 0.1) * 100) / 100),
+        ...(rec.new_confidence === null
+          ? {}
+          : { new_confidence: Math.min(1, Math.round((rec.new_confidence + 0.1) * 100) / 100) }),
         replaced_by: rec.new_id,
       };
     case 'user_confirm':
@@ -65,10 +70,10 @@ export function applyVerdict(rec: ConflictRecord, v: Verdict): VerdictResult {
 /** 成对审计对象（16.2 / 18.4 约束5）：old_id + new_id 必须成对 */
 export function auditPair(rec: ConflictRecord, v: Verdict, requestId: string): ConflictAudit {
   const note: Record<Verdict, string> = {
-    auto_override: '旧值 deprecated，新值信任 +0.1',
-    user_confirm: '保留旧值，新值挂 dispute',
-    merge: '两条均 deprecated，生成合并记忆',
-    hold: '维持 dispute 待后续',
+    auto_override: '旧值归档，新值置信 +0.1',
+    user_confirm: '保留旧值，新值挂争议',
+    merge: '两条归档，生成合并记忆',
+    hold: '维持争议，等待后续处理',
   };
   return { action: 'dispute', old_id: rec.old_id, new_id: rec.new_id, verdict: v, request_id: requestId, note: note[v] };
 }
@@ -77,5 +82,5 @@ export function auditPair(rec: ConflictRecord, v: Verdict, requestId: string): C
 export function queueSort(list: ConflictRecord[], now: number = Date.now()): ConflictRecord[] {
   return list
     .filter((r) => r.dispute_flag)
-    .sort((a, b) => overdueDays(b.created_at, now) - overdueDays(a.created_at, now));
+    .sort((a, b) => (overdueDays(b.created_at, now) ?? -1) - (overdueDays(a.created_at, now) ?? -1));
 }

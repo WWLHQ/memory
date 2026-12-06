@@ -34,33 +34,83 @@ describe('DisputePage (P7-T5 编排·真实账本接真版)', () => {
     expect(screen.getByTestId('panel-new')).toBeInTheDocument();
   });
 
-  it('批次63 对齐设计稿：双栏对比标题含 conflict_id、hint 含 mem_id 候选、旧值 del / 新值 ins 差异标记', async () => {
+  it('批次63 对齐设计稿：标题写「冲突详情 cf_xxx」、hint 含 mem_id 候选、旧值 del / 新值 ins 差异标记', async () => {
     const live = [SEED_CONFLICTS[0]];
     vi.spyOn(await import('../coreDispute.ts'), 'coreConflicts').mockResolvedValue(live);
     render(<DisputePage />);
     await waitFor(() => expect(screen.getAllByTestId(/^queue-item-/).length).toBe(1));
     fireEvent.click(screen.getAllByTestId(/^queue-item-/)[0]);
-    // 面板头：双栏对比 · <conflict_id> + <old_id> → <new_id> 候选
-    expect(screen.getByText(`双栏对比 · ${SEED_CONFLICTS[0].id}`)).toBeInTheDocument();
+    expect(screen.getByTestId('detail').querySelector('.detail-hd h2')).toHaveTextContent(`冲突详情 ${SEED_CONFLICTS[0].id}`);
     expect(screen.getByText(`${SEED_CONFLICTS[0].old_id} → ${SEED_CONFLICTS[0].new_id} 候选`)).toBeInTheDocument();
-    // 旧值 <del> / 新值 <ins>（文本仍在，标记包裹）
-    expect(screen.getByTestId('panel-old').querySelector('del')).toBeTruthy();
     expect(screen.getByTestId('panel-old').querySelector('del')?.textContent).toBe(SEED_CONFLICTS[0].old_content);
-    expect(screen.getByTestId('panel-new').querySelector('ins')).toBeTruthy();
     expect(screen.getByTestId('panel-new').querySelector('ins')?.textContent).toBe(SEED_CONFLICTS[0].new_content);
   });
 
-  it('裁决走内核（_memoryOp + 成对审计）→ 审计历史 + toast', async () => {
+  it('裁决成功 → 内核真实回执 + 处理记录 + 中文说明', async () => {
     const live = [SEED_CONFLICTS[0]];
-    vi.spyOn(await import('../coreDispute.ts'), 'coreConflicts').mockResolvedValue(live);
-    render(<DisputePage />);
+    const verdict = vi.fn(async () => ({
+      kernel_request_ids: ['req_ok_01'], ok: true, resolved: true, note: 'ok',
+    }));
+    render(<DisputePage load={async () => live} loadHistory={async () => []} verdict={verdict} />);
     await waitFor(() => expect(screen.getAllByTestId(/^queue-item-/).length).toBe(1));
     fireEvent.click(screen.getAllByTestId(/^queue-item-/)[0]);
     fireEvent.click(screen.getByTestId('verdict-auto_override'));
     fireEvent.click(screen.getByTestId('verdict-confirm-exec'));
-    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent(/旧值 deprecated/));
+    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('旧值归档'));
     expect(screen.getByTestId('audit-log')).toBeInTheDocument();
-    expect(screen.getByTestId('audit-row-0')).toHaveTextContent(/req_/);
+    expect(screen.getByTestId('audit-row-0')).toHaveTextContent('req_ok_01');
+    expect(screen.getByTestId('audit-row-0')).toHaveTextContent('旧值归档');
+  });
+
+  it('P0：内核拒绝不得伪装成功，不写即时历史', async () => {
+    const live = [SEED_CONFLICTS[0]];
+    const verdict = vi.fn(async () => ({
+      kernel_request_ids: ['req_rejected_01'], ok: false, resolved: false,
+      reason: 'locked 记忆仅 unlock 放行（G4），不计入 resolved', note: 'refused',
+    }));
+    render(<DisputePage load={async () => live} loadHistory={async () => []} verdict={verdict} />);
+    await waitFor(() => expect(screen.getAllByTestId(/^queue-item-/).length).toBe(1));
+    fireEvent.click(screen.getAllByTestId(/^queue-item-/)[0]);
+    fireEvent.click(screen.getByTestId('verdict-auto_override'));
+    fireEvent.click(screen.getByTestId('verdict-confirm-exec'));
+    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('裁决未执行'));
+    expect(screen.getByTestId('toast')).toHaveTextContent('locked 记忆仅 unlock 放行');
+    expect(screen.queryByTestId('audit-row-0')).not.toBeInTheDocument();
+  });
+
+  it('P1：confidence / 冲突时间缺失 → 显示「未记录」，不补 0.50 / 今天', async () => {
+    const incomplete = {
+      ...SEED_CONFLICTS[0], old_confidence: null, new_confidence: null,
+      created_at: null, overdue_days: null,
+    };
+    render(<DisputePage load={async () => [incomplete]} loadHistory={async () => []} />);
+    await waitFor(() => expect(screen.getAllByTestId(/^queue-item-/).length).toBe(1));
+    expect(screen.getAllByTestId(/^queue-item-/)[0]).toHaveTextContent('置信 未记录 / 未记录');
+    expect(screen.getByTestId('panel-old')).toHaveTextContent('置信 未记录');
+    expect(screen.getByTestId('panel-new')).toHaveTextContent('置信 未记录');
+    expect(screen.getByTestId('detail')).toHaveTextContent('创建 未记录');
+    expect(screen.getByTestId('detail')).not.toHaveTextContent('0.50');
+  });
+
+  it('P0：裁决已落定但队列回读失败 → 不得改说成「裁决失败」', async () => {
+    const live = [SEED_CONFLICTS[0]];
+    const verdict = vi.fn(async () => ({
+      kernel_request_ids: ['req_ok_02'], ok: true, resolved: true, note: 'ok',
+    }));
+    let loads = 0;
+    const load = vi.fn(async () => {
+      loads += 1;
+      if (loads === 1) return live;
+      throw new Error('E_IPC_TIMEOUT 宿主桥 3s 未回话');
+    });
+    render(<DisputePage load={load} loadHistory={async () => []} verdict={verdict} />);
+    await waitFor(() => expect(screen.getAllByTestId(/^queue-item-/).length).toBe(1));
+    fireEvent.click(screen.getAllByTestId(/^queue-item-/)[0]);
+    fireEvent.click(screen.getByTestId('verdict-auto_override'));
+    fireEvent.click(screen.getByTestId('verdict-confirm-exec'));
+    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('裁决已提交，队列刷新失败'));
+    expect(screen.getByTestId('toast')).not.toHaveTextContent('裁决失败');
+    expect(screen.getByTestId('audit-row-0')).toHaveTextContent('req_ok_02');
   });
 
   // 批次25 P0-7：内核读不到 ≠ 无待裁决冲突（原来 catch 里保持空列表 → 被说成「无冲突」）
@@ -74,22 +124,18 @@ describe('DisputePage (P7-T5 编排·真实账本接真版)', () => {
     expect(screen.queryByTestId('queue')).not.toBeInTheDocument();
   });
   // 2026-11-21：参考稿筛选行 / 裁决方式 / 真实裁决历史
-  it('筛选行：超期 >7 天为真实筛选，类型筛选因内核未采样禁用并写原因', async () => {
+  it('筛选行只保留真实「全部 / 超期」；切超期会改选第一条可见冲突', async () => {
     // 夹具 0 超期 3 天、夹具 1 超期 9 天：筛选必须按真实 overdue_days 生效
     const live = [SEED_CONFLICTS[0], SEED_CONFLICTS[1]];
-    vi.spyOn(await import('../coreDispute.ts'), 'coreConflicts').mockResolvedValue(live);
     render(<DisputePage load={async () => live} loadHistory={async () => []} />);
     await waitFor(() => expect(screen.getAllByTestId(/^queue-item-/).length).toBe(2));
-    // 类型筛选：禁用且原因可见
-    const typeBtn = screen.getByTestId('dispute-filter-type');
-    expect(typeBtn).toBeDisabled();
-    expect(typeBtn.getAttribute('title')).toContain('未采样');
-    // 超期筛选：只剩 9 天那条，切回全部恢复两条
+    expect(screen.queryByTestId('dispute-filter-type')).not.toBeInTheDocument();
     expect(screen.getByTestId('dispute-filter-all')).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByTestId('dispute-filter-overdue'));
     expect(screen.getByTestId('dispute-filter-overdue')).toHaveAttribute('aria-pressed', 'true');
     await waitFor(() => expect(screen.getAllByTestId(/^queue-item-/).length).toBe(1));
     expect(screen.getAllByTestId(/^queue-item-/)[0]).toHaveTextContent(SEED_CONFLICTS[1].id);
+    expect(screen.getByTestId('detail').querySelector('.detail-hd h2')).toHaveTextContent(`冲突详情 ${SEED_CONFLICTS[1].id}`);
     fireEvent.click(screen.getByTestId('dispute-filter-all'));
     await waitFor(() => expect(screen.getAllByTestId(/^queue-item-/).length).toBe(2));
   });
@@ -105,14 +151,16 @@ describe('DisputePage (P7-T5 编排·真实账本接真版)', () => {
     expect(screen.queryAllByTestId(/^queue-item-/).length).toBe(0);
   });
 
-  it('裁决方式：人工可用；AI 裁决未接内核 → 禁用并写原因', async () => {
+  it('设计稿不展示 AI / 类型假动作；口径浮层可开合', async () => {
     render(<DisputePage load={async () => [SEED_CONFLICTS[0]]} loadHistory={async () => []} />);
     await waitFor(() => expect(screen.getAllByTestId(/^queue-item-/).length).toBe(1));
-    fireEvent.click(screen.getAllByTestId(/^queue-item-/)[0]);
-    expect(screen.getByTestId('dispute-mode-human')).toHaveAttribute('aria-pressed', 'true');
-    const ai = screen.getByTestId('dispute-mode-ai');
-    expect(ai).toBeDisabled();
-    expect(ai.getAttribute('title')).toContain('内核未提供 AI 裁决通道');
+    expect(screen.queryByTestId('dispute-mode-human')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('dispute-mode-ai')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('dispute-rules-btn'));
+    expect(screen.getByTestId('dispute-rules')).toBeVisible();
+    expect(screen.getByTestId('dispute-rules')).toHaveTextContent('AI 裁决与类型筛选');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('dispute-rules')).not.toBeInTheDocument());
   });
 
   it('裁决历史：读账本 conflict_resolve 审计（真实 request_id 与 pending/merged 如实展示）', async () => {
@@ -134,8 +182,13 @@ describe('DisputePage (P7-T5 编排·真实账本接真版)', () => {
     // loadHistory 是异步账本回读：历史行到达前断言会撞空态（既有竞态），改为等真实行出现再逐条断言
     await waitFor(() => expect(screen.getByTestId('audit-row-0')).toBeInTheDocument());
     expect(screen.getByTestId('audit-row-0')).toHaveTextContent('req_hist_01');
-    expect(screen.getByTestId('audit-row-0')).toHaveTextContent('保持 pending');
+    expect(screen.getByTestId('audit-row-0')).toHaveTextContent('保持待裁决');
+    fireEvent.click(screen.getByTestId('audit-row-0'));
+    expect(screen.getByTestId('history-detail')).toHaveTextContent('mem_a');
+    expect(screen.getByTestId('audit-row-0')).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(screen.getByTestId('audit-row-1'));
     expect(screen.getByTestId('audit-row-1')).toHaveTextContent('mem_merged');
+    expect(screen.getByTestId('history-detail')).toHaveTextContent('mem_merged');
   });
 
   // 2026-11-21 用户打回：空账本时双栏对比 / 裁决方式与动作 / 裁决历史被条件渲染整块吃掉。
@@ -149,28 +202,24 @@ describe('DisputePage (P7-T5 编排·真实账本接真版)', () => {
     expect($.getByTestId('dispute-filter')).toBeInTheDocument();
     expect($.getByTestId('dispute-filter-all')).toHaveTextContent('全部 0');
     expect($.getByTestId('dispute-filter-overdue')).toHaveTextContent('超期 >7 天 0');
-    expect($.getByTestId('dispute-filter-type')).toBeDisabled();
+    expect($.queryByTestId('dispute-filter-type')).toBeNull();
     expect($.getByTestId('dispute-empty').textContent).toContain('没有待裁决冲突');
     expect($.getByTestId('queue')).toBeInTheDocument();
 
     // ② 双栏对比：标题与两侧信息位常驻，未选中给占位而不是整块消失
     const compare = $.getByTestId('compare-panel');
     expect(compare).toBeInTheDocument();
-    expect(compare).toHaveTextContent('双栏对比');
+    expect($.getByTestId('detail').querySelector('.detail-hd h2')).toHaveTextContent('冲突详情');
     expect($.getByTestId('compare-empty')).toHaveTextContent('选择左侧一条冲突');
     expect($.queryByTestId('panel-old')).toBeNull();
     expect($.queryByTestId('panel-new')).toBeNull();
 
-    // ③ 裁决方式与动作：人工可选、AI 禁用写原因、四项动作常驻但禁用并写原因
-    expect($.getByTestId('dispute-verdict-mode')).toBeInTheDocument();
-    expect($.getByTestId('dispute-mode-human')).toHaveAttribute('aria-pressed', 'true');
-    const ai = $.getByTestId('dispute-mode-ai');
-    expect(ai).toBeDisabled();
-    expect(ai.getAttribute('title')).toContain('内核未提供 AI 裁决通道');
+    // ③ 四项动作常驻但禁用，并给出可执行的下一步提示
     expect($.getByTestId('verdict-panel')).toBeInTheDocument();
     for (const v of ['auto_override', 'user_confirm', 'merge', 'hold']) {
       const btn = $.getByTestId(`verdict-${v}`);
       expect(btn).toBeDisabled();
+      expect(btn).toHaveAttribute('title', '请先在左侧选择一条冲突');
     }
 
     // ④ 裁决历史：表头常驻，无记录时表体一行如实空态（不整块隐藏）
@@ -241,7 +290,9 @@ describe('DisputePage (P7-T5 编排·真实账本接真版)', () => {
     });
     const [audit] = await storage.queryAudit({ action: 'conflict_resolve' });
     // ④ 历史表出现对应 request_id 行；队列真实出队（旧值归档）
-    await waitFor(() => expect($.getByTestId('audit-row-0')).toHaveTextContent(audit.request_id));
+    await waitFor(() => expect($.getByTestId('audit-row-0')).toHaveTextContent(/req_/));
+    fireEvent.click($.getByTestId('audit-row-0'));
+    expect($.getByTestId('history-detail')).toHaveTextContent(audit.request_id);
     await waitFor(() => expect($.getByTestId('dispute-empty')).toBeInTheDocument());
     expect($.queryAllByTestId(/^queue-item-/).length).toBe(0);
     expect((await storage.getMemory('mem_real_old'))?.decay_class).toBe('archived');
@@ -268,7 +319,7 @@ describe('DisputeVerdict (T4)', () => {
   it('渲染 4 按钮，且不预生成假 request_id（真实 id 只能由内核裁决返回，批次48 A19）', () => {
     render(<DisputeVerdict record={base} onVerdict={() => {}} />);
     expect(screen.queryByText(/req_[0-9A-Za-z]+/)).toBeNull();
-    expect(screen.getByTestId('req-hint')).toHaveTextContent('内核裁决返回');
+    expect(screen.getByTestId('req-hint')).toHaveTextContent('回执由内核返回');
     expect(screen.getByTestId('verdict-panel')).toBeInTheDocument();
     expect(screen.getAllByTestId(/^verdict-(auto_override|user_confirm|merge|hold)$/).length).toBe(4);
   });

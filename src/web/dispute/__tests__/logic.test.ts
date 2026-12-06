@@ -58,7 +58,7 @@ describe('auditPair', () => {
     expect(a.new_id).toBe('n1');
     expect(a.action).toBe('dispute');
     expect(a.request_id).toBe('req_x');
-    expect(a.note).toContain('deprecated');
+    expect(a.note).toContain('旧值归档');
   });
   it('各 verdict note 不同', () => {
     const ns = (['auto_override', 'user_confirm', 'merge', 'hold'] as const).map(
@@ -91,7 +91,7 @@ describe('种子覆盖', () => {
     ).toBe(true);
   });
   it('含超期>7d 与已替代样本', () => {
-    expect(SEED_CONFLICTS.some((r) => r.overdue_days > 7)).toBe(true);
+    expect(SEED_CONFLICTS.some((r) => (r.overdue_days ?? -1) > 7)).toBe(true);
     expect(SEED_CONFLICTS.some((r) => r.replaced_by)).toBe(true);
   });
 });

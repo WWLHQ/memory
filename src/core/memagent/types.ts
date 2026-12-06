@@ -373,6 +373,8 @@ export interface ConflictPair {
   project_id: string;
   conflict_score: null;
   conflict_type: null;
+  /** 冲突首次被账本记录的时间；没有真实审计记录时为 null，不回退成记忆创建时间 */
+  first_seen_at: number | null;
   /** 口径说明（不伪造分数/类型） */
   note: string;
 }

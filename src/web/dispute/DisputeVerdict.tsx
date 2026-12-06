@@ -6,10 +6,10 @@ import type { ConflictRecord, Verdict } from './types.ts';
 import { applyVerdict } from './logic.ts';
 
 export const VERDICTS: { key: Verdict; label: string; cls: string; desc: string }[] = [
-  { key: 'auto_override', label: '自动覆盖', cls: '', desc: '旧值 deprecated · 新值信任 +0.1' },
-  { key: 'user_confirm', label: '人工确认', cls: 'primary', desc: '保留旧值 · 新值挂 dispute' },
-  { key: 'merge', label: '合并', cls: '', desc: '两条均 deprecated · 生成合并记忆' },
-  { key: 'hold', label: '挂起', cls: 'danger', desc: '维持 dispute 待后续裁决' },
+  { key: 'auto_override', label: '自动覆盖', cls: 'danger', desc: '旧值归档 · 新值置信 +0.1' },
+  { key: 'user_confirm', label: '人工确认', cls: 'primary', desc: '保留旧值 · 新值挂争议' },
+  { key: 'merge', label: '合并', cls: 'danger', desc: '两条归档 · 生成合并记忆' },
+  { key: 'hold', label: '挂起', cls: 'warn', desc: '维持争议 · 等待后续' },
 ];
 
 interface Props {
@@ -23,7 +23,7 @@ export function DisputeVerdict({ record, onVerdict }: Props) {
     <div className="verdict" data-testid="verdict-panel">
       <div className="v-head">
         <b>{record ? `裁决 ${record.id}` : '裁决（未选中）'}</b>
-        <span className="mid" data-testid="req-hint">request_id = 内核裁决返回（成功后见下方历史）</span>
+        <span className="mid" data-testid="req-hint">回执由内核返回，旧 / 新成对写入审计</span>
       </div>
       <div className="v-grid" data-testid="verdict-buttons">
         {VERDICTS.map((vb) => (

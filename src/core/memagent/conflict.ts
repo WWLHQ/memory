@@ -48,14 +48,36 @@ export async function coreListConflicts(
   storage: StorageBackend,
   opts: { projectId?: string } = {},
 ): Promise<ConflictPair[]> {
-  const [mems, audits] = await Promise.all([
+  const [mems, audits, memoryOps] = await Promise.all([
     storage.listMemories({}),
     storage.queryAudit({ action: 'conflict_resolve' }),
+    // 冲突首次落账时间只从真实审计推导：feedback disputed 的 memory_op.conflict_pair，
+    // 或保持 pending 的 conflict_resolve。没有审计 → null，绝不用记忆 created_at 冒充。
+    storage.queryAudit({ action: 'memory_op' }),
   ]);
   const pairs: ConflictPair[] = [];
   const seen = new Set<string>();
+  const firstSeen = new Map<string, number>();
+  const markSeen = (cid: string, ts: number): void => {
+    if (!cid || !Number.isFinite(ts)) return;
+    const prev = firstSeen.get(cid);
+    if (prev === undefined || ts < prev) firstSeen.set(cid, ts);
+  };
+  for (const a of memoryOps) {
+    const d = a.detail as Record<string, unknown>;
+    const pair = d.conflict_pair;
+    if (!pair || typeof pair !== 'object') continue;
+    const cid = (pair as Record<string, unknown>).conflict_id;
+    if (typeof cid === 'string' && cid) markSeen(cid, a.ts);
+  }
+  for (const a of audits) {
+    const d = a.detail as Record<string, unknown>;
+    if (d.pending !== true) continue;
+    const cid = typeof d.conflict_id === 'string' ? d.conflict_id : '';
+    if (cid) markSeen(cid, a.ts);
+  }
 
-  const push = (cid: string, oldM: Memory, newM: Memory): void => {
+  const push = (cid: string, oldM: Memory, newM: Memory, auditSeenAt: number | null = null): void => {
     if (seen.has(cid)) return;                                   // 路径 1 / 2 同源去重
     if (!isLive(oldM) || !isLive(newM)) return;
     if (oldM.project_id !== newM.project_id) return;            // 跨项目拒绝
@@ -68,6 +90,7 @@ export async function coreListConflicts(
       project_id: oldM.project_id,
       conflict_score: null,
       conflict_type: null,
+      first_seen_at: firstSeen.get(cid) ?? auditSeenAt,
       note: CONFLICT_NOTE,
     });
   };
@@ -96,7 +119,7 @@ export async function coreListConflicts(
     const cid = typeof d.conflict_id === 'string' && d.conflict_id
       ? d.conflict_id
       : `audit_${a.request_id}`;
-    push(cid, oldM, newM);
+    push(cid, oldM, newM, a.ts);
   }
 
   return pairs;

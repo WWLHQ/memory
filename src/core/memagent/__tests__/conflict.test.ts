@@ -104,10 +104,24 @@ describe('46-3 A · 真实配对（不伪造对手 / 不猜分数与类型）', 
     const pairs = await coreListConflicts(storage);
     expect(pairs).toHaveLength(1);
     expect(pairs[0].conflict_id).toBe('cf_pend');
+    expect(pairs[0].first_seen_at).toBe(NOW - DAY); // 冲突首次时间取 pending 审计，不用记忆 created_at
     // 路径 1 再给同一对打 conflict_id 标记，仍只入队一次
     await storage.putMemory({ ...(await storage.getMemory('a_old'))!, conflict_id: 'cf_pend' });
     await storage.putMemory({ ...(await storage.getMemory('a_new'))!, conflict_id: 'cf_pend' });
     expect(await coreListConflicts(storage)).toHaveLength(1);
+  });
+
+  it('pending 审计缺 conflict_id：仍以该审计时间作为首次记录', async () => {
+    const storage = new InMemoryStorage();
+    await storage.putMemory(mem({ mem_id: 'b_old', created_at: NOW - 3 * DAY }));
+    await storage.putMemory(mem({ mem_id: 'b_new', created_at: NOW - 2 * DAY }));
+    await storage.appendAudit({
+      request_id: 'req_no_cid', action: 'conflict_resolve', ts: NOW - 5 * DAY,
+      detail: { old_id: 'b_old', new_id: 'b_new', pending: true, verdict: 'user_confirm' },
+    });
+    const [pair] = await coreListConflicts(storage);
+    expect(pair.conflict_id).toBe('audit_req_no_cid');
+    expect(pair.first_seen_at).toBe(NOW - 5 * DAY);
   });
 });
 
