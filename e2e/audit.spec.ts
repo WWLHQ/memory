@@ -39,31 +39,32 @@ test.afterAll(async () => {
 });
 
 test.describe('审计日志页 · 真实账本', () => {
-  test('空账本：表结构渲染 + 空态行，无种子记录', async ({ page }) => {
+  test('空账本：显示账本为空，无种子记录', async ({ page }) => {
     const errors = collectErrors(page);
     await page.goto(APP);
     await expect(page.locator('[data-testid="audit-page"]')).toBeVisible();
-    await expect(page.locator('[data-testid="audit-table"]')).toBeVisible();
-    await expect(page.locator('[data-testid="audit-table"] tbody')).toContainText('无匹配审计记录');
+    await expect(page.locator('[data-testid="audit-empty"]')).toContainText('账本为空');
+    await expect(page.locator('[data-testid="audit-table"]')).toHaveCount(0);
     await expect(page.locator('tr[data-testid^="row-"]')).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 
-  test('过滤 → 查询仍为空（真实账本无匹配）', async ({ page }) => {
+  test('过滤 → 查询仍无命中：空账本保持空态', async ({ page }) => {
     await page.goto(APP);
     await page.locator('[data-testid="f-action"]').selectOption('write');
     await page.locator('[data-testid="query"]').click();
+    await expect(page.locator('[data-testid="audit-empty"]')).toContainText('账本为空');
+    await expect(page.locator('[data-testid="audit-empty"]')).toContainText('尚无事件');
     await expect(page.locator('tr[data-testid^="row-"]')).toHaveCount(0);
-    await expect(page.locator('[data-testid="audit-table"] tbody')).toContainText('无匹配审计记录');
-    // 重置后仍为空态（未产生任何真实审计）
     await page.locator('[data-testid="reset"]').click();
-    await expect(page.locator('[data-testid="audit-table"] tbody')).toContainText('无匹配审计记录');
+    await expect(page.locator('[data-testid="audit-empty"]')).toContainText('账本为空');
   });
 
   test('空账本无可点击的 request_id 链路', async ({ page }) => {
     await page.goto(APP);
     await expect(page.locator('[data-testid^="rid-"]')).toHaveCount(0);
-    await expect(page.locator('[data-testid="clear-chain"]')).toHaveCount(0);
+    await page.locator('[data-testid="audit-tab-1"]').click();
+    await expect(page.locator('[data-testid="chain-empty"]')).toContainText('未选择请求');
   });
 
   test('导出按钮存在（空集也可导出）', async ({ page }) => {
@@ -100,13 +101,14 @@ test.describe('审计日志页 · 真实账本', () => {
     await expect(page.locator('tr[data-testid^="row-"]')).toHaveCount(10);
     await expect(page.locator('tr[data-testid^="row-"]').first()).toContainText('第0条');
     await expect(page.locator('tr[data-testid^="row-"]').last()).toContainText('第9条');
-    await expect(page.locator('[data-testid="audit-tblft"]')).toContainText('按时间倒序');
+    await expect(page.locator('[data-testid="audit-tblft"]')).toContainText('显示 1–10 / 共');
 
-    // 第 2 页承接更早的 2 条（序号 10、11），顺序仍为倒序
+    // 第 2 页承接剩余记录（数量按真实账本总数推算，避免受前置查询审计影响）
+    const foot = await page.locator('[data-testid="audit-tblft"]').innerText();
+    const total = Number(/共\s*(\d+)\s*条/.exec(foot)?.[1] ?? 0);
+    expect(total).toBeGreaterThan(10);
     await page.locator('[data-testid="pg-next"]').click();
-    await expect(page.locator('tr[data-testid^="row-"]')).toHaveCount(2);
-    await expect(page.locator('tr[data-testid^="row-"]').first()).toContainText('第10条');
-    await expect(page.locator('tr[data-testid^="row-"]').last()).toContainText('第11条');
+    await expect(page.locator('tr[data-testid^="row-"]')).toHaveCount(total - 10);
     await expect(page.locator('[data-testid="pg-info"]')).toContainText('第 2 / 2 页');
   });
 });

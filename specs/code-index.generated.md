@@ -43,7 +43,7 @@
 |---|---|---|---|
 | [src/core/memagent/agent.ts](src/core/memagent/agent.ts) | 1204 | createMemAgent（§1 入口）：内核装配 + 9 核心API + 全动作审计（§3.2） | isEvidenceThin(fn), createMemAgent(fn), EVIDENCE_THIN_RELEVANCE(const) |
 | [src/core/memagent/agentUsage.ts](src/core/memagent/agentUsage.ts) | 175 | 批次61 GAP-3：Agent 侧 × 桌面侧双向可观测。 | summarizeAgentUsage(fn), readAgentUsage(fn), CLIENT_UNKNOWN(const), AGENT_USAGE_NOTE(const), GC_CONCURRENCY_NOTE(const), AgentUsageRow(type), AgentUsageSummary(type), AgentUsageRead(type) |
-| [src/core/memagent/auditLog.ts](src/core/memagent/auditLog.ts) | 414 | 内核审计账本（批次41-A）：从 memories.db.json 里搬出来，独立成追加式 JSONL。 | AUDIT_FILE_NAME(const), AUDIT_ACTIVE_MAX_BYTES(const), AuditLogCorruptError(class), AuditLogLockedError(class), FileAuditLog(class), AuditFilter(type), AuditLogStats(type), FileAuditLogOptions(type) |
+| [src/core/memagent/auditLog.ts](src/core/memagent/auditLog.ts) | 421 | 内核审计账本（批次41-A）：从 memories.db.json 里搬出来，独立成追加式 JSONL。 | auditAgentOf(fn), AUDIT_FILE_NAME(const), AUDIT_ACTIVE_MAX_BYTES(const), AuditLogCorruptError(class), AuditLogLockedError(class), FileAuditLog(class), AuditFilter(type), AuditLogStats(type), FileAuditLogOptions(type) |
 | [src/core/memagent/collectDaemon.ts](src/core/memagent/collectDaemon.ts) | 188 | 批次44-A：独立采集守护（headless）——daemon 只做「扫描 + 指纹去重 + 暂存分片」，**永不碰账本**。 | runDaemonRound(fn), drainCollectPending(fn), DAEMON_DIR_NAME(const), PENDING_DIR_NAME(const), DaemonState(type), DaemonRoundReport(type), DrainReport(type) |
 | [src/core/memagent/conflict.ts](src/core/memagent/conflict.ts) | 256 | 批次46-3：内核冲突裁决原子 API（方案 §3 / §9.7 + P7 hold） | coreListConflicts(fn), coreResolveConflict(fn), CONFLICT_NOTE(const), CONFLICT_VERDICTS(const) |
 | [src/core/memagent/crypto.ts](src/core/memagent/crypto.ts) | 349 | L0 加密层（§4.1）：AES-256-GCM + PBKDF2 派生密钥。 | encryptL0(fn), parseL0Envelope(fn), decryptL0(fn), randomBytes(fn), generateDek(fn), newWrapSalt(fn), deriveKek(fn), kekIterOf(fn), wrapSecret(fn), unwrapSecret(fn), encryptL0WithKey(fn), parseL0EnvelopeV2(fn), decryptL0WithKey(fn), L0_KEK_ITER(const), L0_LEGACY_KEK_ITER(const), MAX_KDF_ITER(const), L0_DEK_BYTES(const), MASK(const), L0_KEY_BYTES(const), L0Envelope(type), L0EnvelopeV2(type), L0Wrap(type) |
@@ -126,8 +126,8 @@
 | [src/core/memagent/regression.ts](src/core/memagent/regression.ts) | 557 | 批次48 A23.3：写入期判重决策的离线回归（用户已定 6 条定义，原方案落地）。 | suggestRecallWeights(fn), collectDedupSamples(fn), countSamples(fn), classify(fn), splitSamples(fn), evaluateRegression(fn), runGrowthRegression(fn), regressionRequestId(fn), computeDedupRollbackPlan(fn), dedupDropExceeded(fn), REGRESSION_WINDOW_DAYS(const), MIN_SAMPLES(const), MIN_NEGATIVES(const), MIN_F1_GAIN(const), MAX_PRECISION_DROP(const), THRESHOLD_MIN(const), THRESHOLD_MAX(const), RECALL_SUGGEST_WINDOW_DAYS(const), RECALL_SUGGEST_MIN_RECALLS(const), RecallSuggestionMetrics(type), RecallSuggestion(type), DedupSample(type), SampleCounts(type), ClassificationMetrics(type), MetricsBundle(type), RegressionOptions(type), RegressionRunOptions(type), DedupRollbackPlan(type), RegressionRunResult(type) |
 | [src/core/memagent/rejudge.ts](src/core/memagent/rejudge.ts) | 222 | 存量「按当前规则重判」（批次36-C）：规则收紧后，已落库的行不会自己变干净——本模块把 | scanRowsForRejudge(fn), rejudgeRows(fn), RejudgeDecision(type), RejudgePreview(type), RejudgeReport(type), RejudgeCtx(type) |
 | [src/core/memagent/sessionCollector.ts](src/core/memagent/sessionCollector.ts) | 1255 | 自有 Agent 会话自动采集器（§5.1 双链路补偿 · P0 自有形态，可调周期对账，预设 5min） | stripPluginInjection(fn), isPluginInjected(fn), parseClaudeJsonl(fn), parseWorkbuddyMd(fn), parseWorkbuddyJsonl(fn), parseDshProjcache(fn), parseWebchatMd(fn), scanSessionLogs(fn), createReconciler(fn), defaultAgentSources(fn), webchatSiteOf(fn), agentFor(fn), webchatExportSource(fn), applyScanToStore(fn), ParsedMessage(type), SessionLogSource(type), FileCursor(type), CollectorCursor(type), CollectedItem(type), ScanResult(type), ScanOptions(type), ReconcileOptions(type), Reconciler(type), DefaultSourcesOpts(type), CollectorBridgeOpts(type), ApplyScanResult(type), LineParser(type), BlockParser(type) |
-| [src/core/memagent/sqliteStorage.ts](src/core/memagent/sqliteStorage.ts) | 433 | SqliteStorage（§5.3）：桌面/CLI 本地库 = P0 主源（需求规格书 §2 端壳注入、§5.3 存储端点表）。 | SqliteStorage(class), SqliteAuditStats(type), DenseIndexHook(type), SqliteStorageOptions(type) |
-| [src/core/memagent/storage.ts](src/core/memagent/storage.ts) | 157 | StorageBackend 接口实现（§5.3）：InMemoryStorage 用于测试/演示； | InMemoryStorage(class) |
+| [src/core/memagent/sqliteStorage.ts](src/core/memagent/sqliteStorage.ts) | 434 | SqliteStorage（§5.3）：桌面/CLI 本地库 = P0 主源（需求规格书 §2 端壳注入、§5.3 存储端点表）。 | SqliteStorage(class), SqliteAuditStats(type), DenseIndexHook(type), SqliteStorageOptions(type) |
+| [src/core/memagent/storage.ts](src/core/memagent/storage.ts) | 158 | StorageBackend 接口实现（§5.3）：InMemoryStorage 用于测试/演示； | InMemoryStorage(class) |
 | [src/core/memagent/sync.ts](src/core/memagent/sync.ts) | 389 | REQ-008 云同步（同步机制详细设计 §1–§8）：sha256 幂等 + 向量时钟 LWW + SyncHub 中枢 + 三端引擎 | sha256hex(fn), vcCompare(fn), vcTick(fn), stampForSync(fn), syncUp(fn), syncDown(fn), reconcile(fn), filterSyncAudits(fn), SyncHub(class), SyncConflict(type), SyncAudit(type), SyncUpReport(type), SyncHubLike(type), VClock(type), PushOutcome(type), AnySyncHub(type) |
 | [src/core/memagent/tenantNormalize.ts](src/core/memagent/tenantNormalize.ts) | 182 | 批次45-A2 存量账本租户归一：把历史行的 team_id/enterprise_id 重盖成 tenant.json 规范值（user_id 保留原值）。 | scanRowsForTenantNormalize(fn), normalizeTenantFields(fn), TenantNormalizeTarget(type), TenantNormalizeDecision(type), TenantNormalizePreview(type), TenantNormalizeReport(type), TenantNormalizeCtx(type) |
 | [src/core/memagent/tokenStore.ts](src/core/memagent/tokenStore.ts) | 307 | 令牌代理（D6-4，方案 A1 / 子方案 §3.2）：文件化令牌库 mcp-tokens.json（0600） | resolveAccountFor(fn), InMemoryTokenStore(class), FileTokenStore(class), TokenRecord(type), MintTokenInput(type), MintedToken(type), TokenStorePort(type) |
@@ -286,15 +286,15 @@
 | [src/web/Home/useLoginMirror.ts](src/web/Home/useLoginMirror.ts) | 130 | REQ-005 T11：前端登录 API client（镜像，§0.3 / 对齐 REQ-003 useBackendMirror） | useLoginMirror(fn), UseLoginMirrorOptions(type) |
 | [src/web/assistant/AssistantPage.tsx](src/web/assistant/AssistantPage.tsx) | 122 | 记忆助手 · 整页（2026-11-10 用户要求：原悬浮窗改为整页页面）。 | AssistantPage(fn) |
 | [src/web/assistant/assistantEntry.tsx](src/web/assistant/assistantEntry.tsx) | 13 | 记忆助手整页入口（2026-11-10：由壳层悬浮窗改为独立中心页） | — |
-| [src/web/audit/AuditPage.tsx](src/web/audit/AuditPage.tsx) | 313 | 审计日志页（REQ-006 / P11）· 定稿 9 列。审计上抛走 POST /api/mirror/audit（coreAudit 实现）。 / 链路视图 / 双导出 | AuditPage(fn) |
-| [src/web/audit/AuditTable.tsx](src/web/audit/AuditTable.tsx) | 120 | 审计日志页（REQ-006 / P11）审计列表（T4）· 定稿 9 列 | AuditTable(fn), AuditTableProps(type) |
-| [src/web/audit/ChainView.tsx](src/web/audit/ChainView.tsx) | 28 | 链路视图（18.2-E）· 定稿 5 段：只连真实存在的事件，缺失段显示「—」，不补造节点。 | ChainView(fn) |
-| [src/web/audit/FilterBar.tsx](src/web/audit/FilterBar.tsx) | 57 | 审计过滤栏（T3）· 批次 E 按设计稿收成一条工具栏。 | FilterBar(fn) |
+| [src/web/audit/AuditPage.tsx](src/web/audit/AuditPage.tsx) | 390 | 审计日志页（REQ-006 / P11）· 9 列事件流 + 5 段链路 + 全量导出。 | AuditPage(fn) |
+| [src/web/audit/AuditTable.tsx](src/web/audit/AuditTable.tsx) | 130 | 审计日志页（REQ-006 / P11）审计列表（T4）· 定稿 9 列 | AuditTable(fn), AuditTableProps(type) |
+| [src/web/audit/ChainView.tsx](src/web/audit/ChainView.tsx) | 118 | 链路追踪（18.2-E）：5 段只连真实事件，缺失段显示「未记录」；链路事件表按时间正序。 | ChainView(fn) |
+| [src/web/audit/FilterBar.tsx](src/web/audit/FilterBar.tsx) | 55 | 审计过滤栏（T3）· 批次 E 按设计稿收成一条工具栏。 | FilterBar(fn) |
 | [src/web/audit/auditEntry.tsx](src/web/audit/auditEntry.tsx) | 11 | 审计日志页（REQ-011 / P11）入口：挂载 AuditPage。 | — |
 | [src/web/audit/auditLink.ts](src/web/audit/auditLink.ts) | 26 | 审计行 → 检索页「链路上下文」的真实跳转契约（阶段5-A / A15）。 | retrievalContextHref(fn), readTrailRequestId(fn), trailEntries(fn), RETRIEVAL_CONTEXT_PAGE(const), RETRIEVAL_CONTEXT_PARAM(const) |
-| [src/web/audit/coreAudit.ts](src/web/audit/coreAudit.ts) | 131 | 审计日志页（REQ-006 / P11）接真内核：审计流存内核 InMemoryStorage（append-only）， | coreLoadAudit(fn), coreLoadAuditPage(fn), CoreAuditPage(type) |
-| [src/web/audit/logic.ts](src/web/audit/logic.ts) | 168 | 审计日志页（REQ-006 / P11）纯逻辑层 | actionLabel(fn), initialAuditFilter(fn), initialAuditChain(fn), filterEntries(fn), localInputToIso(fn), chainByRequest(fn), exportCsv(fn), exportJson(fn), chainStages(fn), ACTION_LABEL(const), ChainStage(type) |
-| [src/web/audit/types.ts](src/web/audit/types.ts) | 59 | 审计日志页（REQ-006 / P11）数据模型 | AuditEntry(type), AuditFilter(type), AuditAction(type) |
+| [src/web/audit/coreAudit.ts](src/web/audit/coreAudit.ts) | 214 | 审计日志页（REQ-006 / P11）接真内核：审计流存内核 InMemoryStorage（append-only）， | coreLoadAudit(fn), coreLoadAuditPage(fn), CoreAuditPage(type) |
+| [src/web/audit/logic.ts](src/web/audit/logic.ts) | 304 | 审计日志页（REQ-006 / P11）纯逻辑层 | actionLabel(fn), actionCategory(fn), resultLabel(fn), resultTone(fn), sourceLabel(fn), resourceTypeLabel(fn), objectText(fn), statusLabel(fn), durationText(fn), auditStamp(fn), auditClock(fn), auditRange(fn), initialAuditFilter(fn), initialAuditChain(fn), hasActiveFilter(fn), filterEntries(fn), localInputToIso(fn), chainByRequest(fn), exportCsv(fn), exportJson(fn), chainStages(fn), ACTION_LABEL(const), STATUS_LABEL(const), ChainStage(type) |
+| [src/web/audit/types.ts](src/web/audit/types.ts) | 69 | 审计日志页（REQ-006 / P11）数据模型 | AuditEntry(type), AuditFilter(type), AuditAction(type) |
 | [src/web/audit/useAuditMirror.ts](src/web/audit/useAuditMirror.ts) | 20 | 审计日志页后端镜像（T5）：沿用 ?backend= 覆盖模式。 | useAuditMirror(fn), AuditMirror(type) |
 | [src/web/audit/useToast.tsx](src/web/audit/useToast.tsx) | 13 | — | useToast(fn) |
 | [src/web/backend.ts](src/web/backend.ts) | 156 | 本机后端地址单一真源（与 src/electron/main.ts 的 MIRROR_PORT / AGENT_ONBOARD_PORT 对齐）。 | backendParam(fn), agentBackendParam(fn), homeBaseUrl(fn), onboardBaseUrl(fn), rememberHomeBase(fn), discoverTrustedDevBackend(fn), HOME_BASE(const), ONBOARD_BASE(const), DEV_FALLBACK_PORTS(const) |
@@ -447,7 +447,7 @@
 | [src/web/reflect/ReflectPage.tsx](src/web/reflect/ReflectPage.tsx) | 539 | — | ReflectPage(fn) |
 | [src/web/reflect/reflectApi.ts](src/web/reflect/reflectApi.ts) | 39 | — | runReflect(fn), loadReflectHistory(fn), sendReflectFeedback(fn), ReflectHistory(type), ReflectQuery(type), ReflectPayload(type) |
 | [src/web/reflect/reflectEntry.tsx](src/web/reflect/reflectEntry.tsx) | 11 | — | — |
-| [src/web/retrieval/AuditTrailCard.tsx](src/web/retrieval/AuditTrailCard.tsx) | 62 | 检索页「审计链路上下文」卡（阶段5-A / A15 接线）。 | AuditTrailCard(fn) |
+| [src/web/retrieval/AuditTrailCard.tsx](src/web/retrieval/AuditTrailCard.tsx) | 63 | 检索页「审计链路上下文」卡（阶段5-A / A15 接线）。 | AuditTrailCard(fn) |
 | [src/web/retrieval/BudgetPanel.tsx](src/web/retrieval/BudgetPanel.tsx) | 166 | REQ-012 T5 右侧栏三块：Token 预算（R9 三档 + 分段量表）· 召回漏斗 · 裁剪明细。 | TokenBudgetCard(fn), FunnelCard(fn), TrimCard(fn), BudgetPanel(fn) |
 | [src/web/retrieval/ContextPanel.tsx](src/web/retrieval/ContextPanel.tsx) | 74 | REQ-012 T5 命中上下文（§4）：正文 → 命中原因 → 只读参数 → 查看/反馈。 | ContextPanel(fn) |
 | [src/web/retrieval/ModeBanner.tsx](src/web/retrieval/ModeBanner.tsx) | 78 | REQ-012 T5 生效横幅（§2）：一条蓝色场景带 —— 场景徽标 + 该场景的硬口径（重排/预算/纪律）， | ModeBanner(fn) |
@@ -787,7 +787,7 @@ src/auth/loginService.ts 3c57ba76b623
 src/auth/memberSync.ts dd7d2d4ed60e
 src/core/memagent/agent.ts 1870307b59c8
 src/core/memagent/agentUsage.ts a4b8dbcf37b7
-src/core/memagent/auditLog.ts 9c4890a28bfd
+src/core/memagent/auditLog.ts 0afc04176633
 src/core/memagent/collectDaemon.ts bdcf9d6f0db9
 src/core/memagent/conflict.ts e537b2588f67
 src/core/memagent/crypto.ts 6e17a556762a
@@ -808,7 +808,7 @@ src/core/memagent/evolution/versioning.ts 3770f490c0c7
 src/core/memagent/feedbackLink.ts 0300363b015a
 src/core/memagent/feedbackSignal.ts 2a1f8388fdd0
 src/core/memagent/fieldBackfill.ts 51662cbf7677
-src/core/memagent/fileStorage.ts 6892e9fcca85
+src/core/memagent/fileStorage.ts c89db26672ac
 src/core/memagent/forgetting.ts 0e408a6b12d0
 src/core/memagent/hitHighlight.ts cb393dd329f3
 src/core/memagent/hybridProvider.ts d8abf1c3bfed
@@ -870,8 +870,8 @@ src/core/memagent/reflectionService.ts af01076a33ef
 src/core/memagent/regression.ts cf22d9ca49f6
 src/core/memagent/rejudge.ts fbbb37ee97b1
 src/core/memagent/sessionCollector.ts fbcf4da8c370
-src/core/memagent/sqliteStorage.ts 7bb537400d4a
-src/core/memagent/storage.ts fa11e3ec70c5
+src/core/memagent/sqliteStorage.ts 4dd9015e683e
+src/core/memagent/storage.ts 5e656acc5953
 src/core/memagent/sync.ts 137bbd6b4a46
 src/core/memagent/tenantNormalize.ts 3cbf77699400
 src/core/memagent/tokenStore.ts 9db1fd3b34f4
@@ -1000,15 +1000,15 @@ src/web/Home/tenantContext.tsx dca1237f1d83
 src/web/Home/useLoginMirror.ts 117ba2379474
 src/web/assistant/AssistantPage.tsx 594ced13ce52
 src/web/assistant/assistantEntry.tsx baba7df9f187
-src/web/audit/AuditPage.tsx ee74799fd8db
-src/web/audit/AuditTable.tsx a3d4841046a1
-src/web/audit/ChainView.tsx 0831f16c9e31
-src/web/audit/FilterBar.tsx 9691be59d76d
+src/web/audit/AuditPage.tsx 5a37dba9a64d
+src/web/audit/AuditTable.tsx 4d0dfa2c08e8
+src/web/audit/ChainView.tsx 1793ebb2c718
+src/web/audit/FilterBar.tsx 264b7788fb2f
 src/web/audit/auditEntry.tsx c6055389d0fa
 src/web/audit/auditLink.ts c202a89c574b
-src/web/audit/coreAudit.ts afefd9853ca3
-src/web/audit/logic.ts 2ccf4468ebae
-src/web/audit/types.ts a4adfbeac113
+src/web/audit/coreAudit.ts aecc36c79fa0
+src/web/audit/logic.ts e56bf5542dcd
+src/web/audit/types.ts c9b025e1ae83
 src/web/audit/useAuditMirror.ts 34865de958b6
 src/web/audit/useToast.tsx 85cd09d2e1f5
 src/web/backend.ts 8fdc10aa241d
@@ -1161,7 +1161,7 @@ src/web/params/useToast.tsx 85cd09d2e1f5
 src/web/reflect/ReflectPage.tsx 6f6112451f92
 src/web/reflect/reflectApi.ts ee76a3646ff6
 src/web/reflect/reflectEntry.tsx 6d0a7e931d92
-src/web/retrieval/AuditTrailCard.tsx b44565e6fa9b
+src/web/retrieval/AuditTrailCard.tsx 46883d01beea
 src/web/retrieval/BudgetPanel.tsx 8bb032c4cd03
 src/web/retrieval/ContextPanel.tsx f7c75a6a4377
 src/web/retrieval/ModeBanner.tsx 68b813e7dcc7

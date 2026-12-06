@@ -111,13 +111,20 @@ function displayActionOf(a: AuditRecord): string {
   return typeof shown === 'string' && shown ? shown : a.action;
 }
 
+/** 审计行的来源 Agent：顶层 agent 优先，其次 detail.source_agent / detail.agent（历史行只有后者）。 */
+export function auditAgentOf(a: AuditRecord): string {
+  const d = a.detail as Record<string, unknown> | undefined;
+  const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : '');
+  return text(a.agent) || text(d?.source_agent) || text(d?.agent);
+}
+
 function matches(a: AuditRecord, filter: AuditFilter): boolean {
   if (filter.request_id && a.request_id !== filter.request_id) return false;
   if (filter.action && a.action !== filter.action) return false;
   if (filter.display_action && displayActionOf(a) !== filter.display_action) return false;
   if (filter.since !== undefined && a.ts < filter.since) return false;
   if (filter.until !== undefined && a.ts > filter.until) return false;
-  if (filter.agent && a.agent !== filter.agent) return false;
+  if (filter.agent && auditAgentOf(a) !== filter.agent) return false;
   return true;
 }
 

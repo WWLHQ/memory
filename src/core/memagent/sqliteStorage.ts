@@ -2,6 +2,7 @@
 // 基于 node:sqlite（Node ≥22.13 内置，零依赖），与 InMemoryStorage 接口同构：
 // memories/audit 两表，领域列冗余建索引供 Filter 下推，完整对象以 JSON doc 保真存取。
 import { DatabaseSync } from 'node:sqlite';
+import { auditAgentOf } from './auditLog.ts';
 import { isSealedL0, type L0BlobMeta, type L0BlobStore } from './l0Store.ts';
 import type { AuditQueryFilter, AuditRecord, CreateProjectInput, Filter, ListProjectsFilter, Memory, ProjectRecord, StorageBackend } from './types.ts';
 
@@ -378,7 +379,7 @@ export class SqliteStorage implements StorageBackend {
   }
 
   private recordMatches(a: AuditRecord, filter: AuditQueryFilter): boolean {
-    if (filter.agent && a.agent !== filter.agent) return false;
+    if (filter.agent && auditAgentOf(a) !== filter.agent) return false;
     if (filter.display_action) {
       const shown = (a.detail as Record<string, unknown> | undefined)?.action;
       if ((typeof shown === 'string' && shown ? shown : a.action) !== filter.display_action) return false;

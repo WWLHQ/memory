@@ -3,6 +3,7 @@
 import type { AuditQueryFilter, AuditRecord, CreateProjectInput, Filter, ListProjectsFilter, Memory, ProjectRecord, StorageBackend } from './types.ts';
 import { IpcStorageBackend } from '../../desktop/ipcStorage.ts';
 import { hostCall, hostCapability } from '../../desktop/hostBridge.ts';
+import { auditAgentOf } from './auditLog.ts';
 
 /** 经宿主桥（原生 preload 或 iframe 消息桥）转发到主进程的存储后端 */
 class HostBridgeStorage implements StorageBackend {
@@ -125,7 +126,7 @@ export class InMemoryStorage implements StorageBackend {
       }
       if (filter.since !== undefined && a.ts < filter.since) return false;
       if (filter.until !== undefined && a.ts > filter.until) return false;
-      if (filter.agent && a.agent !== filter.agent) return false;
+      if (filter.agent && auditAgentOf(a) !== filter.agent) return false;
       return true;
     });
   }

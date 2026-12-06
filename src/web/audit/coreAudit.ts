@@ -4,7 +4,7 @@
 import type { AuditAction as CoreAuditAction, AuditQueryFilter, AuditRecord, MemAgent } from '../../core/memagent/types.ts';
 import type { StorageBackend } from '../../core/memagent/types.ts';
 import { resolveEvidenceThin } from '../../core/memagent/evidenceThin.ts';
-import { getKernel, getKernelStorage, getTenant } from '../kernel.ts';
+import { getKernel, getKernelStorage } from '../kernel.ts';
 import type { AuditEntry, AuditFilter } from './types.ts';
 
 interface AuditCtx {
@@ -16,40 +16,118 @@ function getCtx(): AuditCtx {
   return { ma: getKernel(), storage: getKernelStorage() };
 }
 
-/**
- * 内核 AuditRecord → 页面 AuditEntry 映射。
- * 真实内核审计字段有限（无 ip_address/device_info/enterprise_id 细粒度来源），
- * 取不到时统一写「无 / 未取数 / 账本无链路」这类原因文案，不伪造；resource_id 取 detail.mem_id / detail.resource_id / detail.id。
- */
+/** 只取真实出现的字符串；空白不当作值 */
+function str(v: unknown): string | undefined {
+  return typeof v === 'string' && v.trim() ? v.trim() : undefined;
+}
+
+/** 只取有限数字；0 是真实值，保留 */
+function fin(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+}
+
+function firstStr(d: Record<string, unknown>, keys: string[]): string | undefined {
+  for (const key of keys) {
+    const v = str(d[key]);
+    if (v) return v;
+  }
+  return undefined;
+}
+
+function firstNum(d: Record<string, unknown>, keys: string[]): number | undefined {
+  for (const key of keys) {
+    const v = fin(d[key]);
+    if (v !== undefined) return v;
+  }
+  return undefined;
+}
+
+/** 动作 → 对象类型（仅用于展示；detail 明确给出 resource_type 时以真实值为准） */
+function inferredResourceType(action: string): string {
+  if (['write', 'verify', 'dispute', 'archive', 'ban', 'merge', 'graft', 'memory_op', 'recall', 'cold_recall', 'filtered_l0_to_l1'].includes(action)) return 'memory';
+  if (['recall_skip', 'recall_breach', 'rerank_on', 'rerank_fallback', 'mode_dispatch', 'mode_feedback', 'dispatch_config_applied', 'dispatch_config_fallback', 'depth_guard', 'conflict_arbitrated', 'mode_fallback', 'evidence_thin'].includes(action)) return 'recall';
+  if (action.startsWith('l0_')) return 'l0';
+  if (action === 'security_change') return 'policy';
+  if (action.startsWith('agent_') || action === 'auto_bind' || action === 'unbound' || action === 'agent_probe') return 'agent';
+  if (action === 'log_view') return 'log';
+  if (action.startsWith('mcp_')) return 'mcp';
+  if (action === 'schedule_run') return 'schedule';
+  return '';
+}
+
+/** 真实对象 id：只从 detail 已有字段取，取不到留空（页面显示「未记录」） */
+function resourceIdOf(action: string, d: Record<string, unknown>): string {
+  const direct = firstStr(d, ['mem_id', 'resource_id', 'grant_id', 'auth_id', 'id', 'task', 'tool', 'layer', 'applied_mode', 'mode', 'agent']);
+  if (direct) return direct;
+  const mems = Array.isArray(d.mems) ? d.mems : [];
+  for (const v of mems) {
+    if (typeof v === 'string' && v.trim()) return v;
+  }
+  if (action === 'agent_probe') return firstStr(d, ['agent', 'source_agent']) ?? '';
+  return '';
+}
+
+/** 结果码统一成可读数据源；页面再用 resultLabel 转中文，导出保留原码 */
+function resultOf(d: Record<string, unknown>): string | undefined {
+  const raw = firstStr(d, ['result', 'status', 'outcome']);
+  if (raw) return raw;
+  if (d.error) return 'error';
+  if (d.ok === false) return 'failed';
+  if (d.ok === true) return 'ok';
+  return undefined;
+}
+
+/** 备注只取真实字段；缺省时用同一行真实计数拼一句短说明，不补造 */
+function noteOf(action: string, d: Record<string, unknown>): string | undefined {
+  const explicit = firstStr(d, ['message', 'note', 'reason']);
+  if (explicit) return explicit;
+  const error = firstStr(d, ['error']);
+  if (error) return error;
+  if (action === 'agent_probe') {
+    const rate = fin(d.connectivityRate);
+    const latency = fin(d.avgLatencyMs);
+    const parts = [rate !== undefined ? `连通 ${rate}%` : '', latency !== undefined ? `平均 ${latency} ms` : ''].filter(Boolean);
+    return parts.length ? parts.join(' · ') : undefined;
+  }
+  if (action === 'mcp_call' || action === 'mcp_timing') {
+    const tool = firstStr(d, ['tool']);
+    return tool ? `工具 ${tool}` : undefined;
+  }
+  if (action === 'schedule_run') {
+    const task = firstStr(d, ['task']);
+    return task ? `任务 ${task}` : undefined;
+  }
+  return undefined;
+}
+
+/** 内核 AuditRecord → 页面 AuditEntry 映射；缺值留空，绝不回退当前租户/默认 memory/0。 */
 function toAuditEntry(a: AuditRecord): AuditEntry {
   const d = a.detail as Record<string, unknown>;
-  const tenant = getTenant();
-  const rid = (d.mem_id ?? d.resource_id ?? d.id ?? '账本无链路') as string;
-  const resultRaw = (d.result ?? d.status ?? d.outcome) as string | undefined;
-  const noteRaw = (d.message ?? d.note ?? d.reason) as string | undefined;
+  const action = str(d.action) ?? a.action;
+  const type = str(d.resource_type) ?? inferredResourceType(action);
   return {
-    enterprise_id: (d.enterprise_id as string) ?? tenant.enterprise_id,
-    user_id: a.user_id ?? (d.user_id as string) ?? tenant.user_id,
-    ip_address: (d.ip_address as string) ?? '无',
-    device_info: (d.device_info as string) ?? '无',
-    action: (d.action as AuditEntry['action']) ?? (a.action as unknown as AuditEntry['action']),
-    resource_type: (d.resource_type as string) ?? 'memory',
-    resource_id: rid,
-    old_status: d.old_status as string | undefined,
-    new_status: d.new_status as string | undefined,
-    old_id: d.old_id as string | undefined,
-    new_id: d.new_id as string | undefined,
+    enterprise_id: str(a.enterprise_id) ?? str(d.enterprise_id) ?? '',
+    user_id: str(a.user_id) ?? str(d.user_id) ?? '',
+    ip_address: str(d.ip_address) ?? '',
+    device_info: str(d.device_info) ?? '',
+    action: action as AuditEntry['action'],
+    resource_type: type,
+    resource_id: resourceIdOf(action, d),
+    old_status: str(d.old_status),
+    new_status: str(d.new_status),
+    old_id: str(d.old_id),
+    new_id: str(d.new_id),
     // #46：审计页展示按口径归一（corrected → relevance → legacy），不把旧 score 口径假象显示成真实证据质量。
     evidence_thin: resolveEvidenceThin(d).thin ?? undefined,
     request_id: a.request_id,
-    payload_tokens: (d.payload_tokens as number) ?? 0,
-    pipeline_llm_tokens: (d.pipeline_llm_tokens as number) ?? 0,
+    payload_tokens: fin(d.payload_tokens),
+    pipeline_llm_tokens: fin(d.pipeline_llm_tokens),
     created_at: new Date(a.ts).toISOString(),
-    agent: a.agent ?? (d.agent as string) ?? undefined,
-    result: resultRaw || undefined,
-    source: (d.source as string) ?? (a.agent ? `agent: ${a.agent}` : undefined),
-    duration_ms: typeof d.duration_ms === 'number' ? d.duration_ms : undefined,
-    note: noteRaw || undefined,
+    agent: str(a.agent) ?? str(d.agent) ?? str(d.source_agent),
+    result: resultOf(d),
+    source: str(d.source) ?? str(a.form),
+    duration_ms: firstNum(d, ['duration_ms', 'cost_ms', 'latency_ms', 'total_ms', 'avgLatencyMs', 'ms']),
+    note: noteOf(action, d),
   };
 }
 
@@ -87,7 +165,7 @@ function toPageQueryFilter(filter: AuditFilter): AuditQueryFilter {
  */
 export async function coreLoadAudit(filter: AuditFilter = {}): Promise<AuditEntry[]> {
   const { storage } = await getCtx();
-  const audits = await storage.queryAudit(toQueryFilter(filter));
+  const audits = await storage.queryAudit(toPageQueryFilter(filter));
   // 事件流按时间倒序（最新在前），分页由页面层在倒序结果上切片。
   // 链路视图仍由 chainByRequest 单独升序排列（看一次请求的先后因果），两者互不影响。
   return audits
@@ -99,6 +177,8 @@ export interface CoreAuditPage {
   items: AuditEntry[];
   /** 过滤后可查总条数（服务端计数；不是本页条数） */
   total: number;
+  /** 未加筛选的账本总条数；用于区分「账本为空」与「筛选无命中」 */
+  ledgerTotal: number;
   page: number;
   pageSize: number;
 }
@@ -117,14 +197,17 @@ export async function coreLoadAuditPage(
   const current = Math.max(1, Math.floor(page));
   const query = toPageQueryFilter(filter);
   const offset = (current - 1) * size;
-  const [audits, total] = await Promise.all([
+  const [audits, total, ledgerTotal] = await Promise.all([
     storage.queryAudit({ ...query, limit: size, offset }),
     storage.countAudit
       ? storage.countAudit(query)
       : storage.queryAudit(query).then((rows) => rows.length),
+    storage.countAudit
+      ? storage.countAudit({})
+      : storage.queryAudit({}).then((rows) => rows.length),
   ]);
   const items = audits
     .map(toAuditEntry)
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
-  return { items, total, page: current, pageSize: size };
+  return { items, total, ledgerTotal, page: current, pageSize: size };
 }

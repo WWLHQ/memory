@@ -22,23 +22,21 @@ export function FilterBar({ filter, onChange, onQuery, onReset }: {
             {actions.map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </label>
-        <label className="af-field af-time">
-          <span>起</span>
-          <input className="cx-input" data-testid="f-from" type="datetime-local"
-            value={filter.from ?? ''}
-            onChange={(e) => onChange({ ...filter, from: e.target.value })} />
-        </label>
-        <span className="af-arrow" aria-hidden="true">→</span>
-        <label className="af-field af-time">
-          <span>止</span>
-          <input className="cx-input" data-testid="f-to" type="datetime-local"
-            value={filter.to ?? ''}
-            onChange={(e) => onChange({ ...filter, to: e.target.value })} />
-        </label>
+        <div className="af-field af-time-group">
+          <span>时间</span>
+          <div className="af-range">
+            <input className="cx-input" data-testid="f-from" aria-label="起始时间" type="datetime-local"
+              value={filter.from ?? ''}
+              onChange={(e) => onChange({ ...filter, from: e.target.value })} />
+            <span className="af-arrow" aria-hidden="true">→</span>
+            <input className="cx-input" data-testid="f-to" aria-label="结束时间" type="datetime-local"
+              value={filter.to ?? ''}
+              onChange={(e) => onChange({ ...filter, to: e.target.value })} />
+          </div>
+        </div>
         <label className="af-field">
           <span>请求 ID</span>
-          <input className="cx-input" data-testid="f-rid" placeholder="精确匹配"
-            value={filter.request_id ?? ''}
+          <input className="cx-input" data-testid="f-rid" placeholder="精确匹配" value={filter.request_id ?? ''}
             onChange={(e) => onChange({ ...filter, request_id: e.target.value })} />
         </label>
         <label className="af-field">

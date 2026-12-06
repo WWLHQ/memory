@@ -51,7 +51,8 @@ export function AuditTrailCard({ search }: { search: string }) {
         <div data-testid="trail-rows">
           {rows.map((e, i) => (
             <div className="ret-trail-row" key={`${e.request_id}-${i}`} data-testid={`trail-row-${i}`}>
-              {fmtBeijing(e.created_at)} · <span className="ret-act">{actionLabel(e.action)}</span> · 对象 {e.resource_id} · 注入 {e.payload_tokens}t
+              {fmtBeijing(e.created_at)} · <span className="ret-act">{actionLabel(e.action)}</span> · 对象 {e.resource_id || '未记录'}
+              {typeof e.payload_tokens === 'number' ? ` · 注入 ${e.payload_tokens}t` : ' · 注入未记录'}
             </div>
           ))}
         </div>

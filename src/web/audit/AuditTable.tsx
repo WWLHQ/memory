@@ -1,17 +1,20 @@
-// 审计日志页（REQ-006 / P11）审计列表（T4）· 定稿 9 列
+﻿// 审计日志页（REQ-006 / P11）审计列表（T4）· 定稿 9 列
 // 时间 / 事件 / request_id / 对象 / 结果 / 会话主体 / 来源 / 耗时 / 备注
 // 点 request_id 展开同链路全行（18.2-E）+ 备注列 ↗ 跳检索页真实链路上下文（阶段5-A 接真）。
 // 固定表头 + 可拖拽列宽（固化到 localStorage，重登/刷新后保持）；分页由父组件持有，行序号用全局下标。
 import type { AuditEntry } from './types.ts';
-import { actionLabel } from './logic.ts';
+import {
+  actionCategory, actionLabel, auditStamp, durationText, objectText, resultLabel, resultTone,
+  sourceLabel, statusLabel,
+} from './logic.ts';
 import { retrievalContextHref } from './auditLink.ts';
 import { ColResizeHandle, useColWidths } from '../shared/useColWidths.tsx';
 import '../shared/tableResize.css';
 
-/** 9 列默认宽度（px）；固化键 auditColWidths */
-const AUDIT_COL_DEFAULTS = [80, 70, 118, 58, 50, 76, 60, 46, 76] as const;
+/** 9 列默认宽度（px，取自设计稿 104/100/128/150/62/136/132/58/flex）；固化键 auditColWidths */
+const AUDIT_COL_DEFAULTS = [104, 100, 128, 150, 62, 136, 132, 58, 160] as const;
 const AUDIT_COL_KEY = 'auditColWidths';
-const AUDIT_COL_LABELS = ['时间', '事件', '请求 ID', '对象', '结果', '会话主体', '来源', '耗时', '备注'];
+const AUDIT_COL_LABELS = ['时间', '事件', 'request_id', '对象', '结果', '会话主体', '来源', '耗时', '备注'];
 
 export interface AuditTableProps {
   /** 当前页要渲染的审计行（分页在父组件完成） */
@@ -22,12 +25,11 @@ export interface AuditTableProps {
   indexOffset?: number;
 }
 
-/** 结果语义色：拒绝/失败=err，阻止/跳过=warn，其余=ok；缺失不染色 */
-function resultTone(result?: string): string {
-  if (!result) return '';
-  if (/拒绝|denied|deny|fail|error|401|403/i.test(result)) return 'err';
-  if (/阻止|blocked|skip|跳过|warn/i.test(result)) return 'warn';
-  return 'ok';
+function noteOf(e: AuditEntry): string {
+  if (e.note) return e.note;
+  if (e.old_status && e.new_status) return `${statusLabel(e.old_status)} → ${statusLabel(e.new_status)}`;
+  if (e.old_id && e.new_id) return `${e.old_id} → ${e.new_id}`;
+  return '';
 }
 
 export function AuditTable({ entries, activeRequestId, onToggleChain, indexOffset = 0 }: AuditTableProps) {
@@ -40,11 +42,17 @@ export function AuditTable({ entries, activeRequestId, onToggleChain, indexOffse
         </div>
       )}
       <div className="tbl-scroll">
-        <table className="atable col-fixed p0-table" data-testid="audit-table">
+        <table className="atable col-fixed p0-table audit-table" data-testid="audit-table">
           <thead>
             <tr>
               {AUDIT_COL_LABELS.map((h, i) => (
-                <th key={i} style={{ width: widths[i] }} data-testid={`audit-th-${i}`} data-w={widths[i]}>
+                <th
+                  key={i}
+                  className={`audit-col-${i}`}
+                  style={{ width: widths[i] }}
+                  data-testid={`audit-th-${i}`}
+                  data-w={widths[i]}
+                >
                   {h}
                   <ColResizeHandle col={i} onCol={startResize} />
                 </th>
@@ -58,54 +66,56 @@ export function AuditTable({ entries, activeRequestId, onToggleChain, indexOffse
               entries.map((e, n) => {
                 const i = indexOffset + n;
                 const label = actionLabel(e.action);
-                const note = e.note
-                  || (e.old_status && e.new_status ? `${e.old_status}→${e.new_status}` : '')
-                  || (e.old_id && e.new_id ? `${e.old_id}→${e.new_id}` : '');
+                const res = resultLabel(e.result);
+                const note = noteOf(e);
+                const subject = e.user_id || '未记录';
                 return (
                   <tr
                     key={`${e.request_id}-${i}`}
                     className={activeRequestId && e.request_id === activeRequestId ? 'chain' : ''}
                     data-testid={`row-${e.request_id}-${i}`}
                   >
-                    <td className="dim mono">
-                      {new Date(e.created_at).toLocaleTimeString('zh-CN', { hour12: false })}
-                      <div className="p0-note" style={{ margin: 0 }}>
-                        {new Date(e.created_at).toLocaleDateString('zh-CN')}
+                    <td className="dim mono audit-col-0" title={e.created_at}>{auditStamp(e.created_at)}</td>
+                    <td className="audit-col-1">
+                      <div className="ev-name" title={e.action}>
+                        <i className={`audit-cat cat-${actionCategory(e.action)}`} aria-hidden="true" />
+                        {label}
                       </div>
                     </td>
-                    <td>
-                      <div className="ev-name" title={label}>{label}</div>
-                      {label !== e.action && <div className="act-raw p0-note mono" title={e.action}>{e.action}</div>}
+                    <td className="audit-col-2">
+                      {e.request_id ? (
+                        <span
+                          className={`rid mono${activeRequestId === e.request_id ? ' active' : ''}`}
+                          data-testid={`rid-${e.request_id}-${i}`}
+                          title="展开该请求的链路视图"
+                          onClick={() => onToggleChain(e.request_id)}
+                        >
+                          {e.request_id}
+                        </span>
+                      ) : <span className="dim">未记录</span>}
                     </td>
-                    <td>
-                      <span
-                        className={`rid mono${activeRequestId === e.request_id ? ' active' : ''}`}
-                        data-testid={`rid-${e.request_id}-${i}`}
-                        title="展开该请求的链路视图"
-                        onClick={() => onToggleChain(e.request_id)}
-                      >
-                        {e.request_id}
-                      </span>
-                    </td>
-                    <td>
-                      <span>{e.resource_type}/{e.resource_id}</span>
+                    <td className="audit-col-3">
+                      <span className="audit-obj" title={objectText(e)}>{objectText(e)}</span>
                       {e.evidence_thin && <span className="ev" data-testid="ev-thin"> · 证据不足</span>}
                     </td>
-                    <td>{e.result ? <span className={`p0-tag ${resultTone(e.result)}`}>{e.result}</span> : <span className="dim">—</span>}</td>
-                    <td>
-                      <span>{e.user_id}@{e.ip_address}</span>
-                      {e.agent && <div className="p0-note">agent: {e.agent}</div>}
+                    <td className="audit-col-4">
+                      {res ? <span className={`p0-tag ${resultTone(e.result)}`} title={e.result}>{res}</span> : <span className="dim">未记录</span>}
                     </td>
-                    <td className="dim src" title={e.source ?? undefined}>{e.source ?? '无'}</td>
-                    <td className="num">{e.duration_ms !== undefined ? `${e.duration_ms} ms` : '未取数'}</td>
-                    <td>
-                      <span className="dim" title={note || undefined}>{note || '无'}</span>
-                      <a
-                        href={retrievalContextHref(e.request_id)}
-                        data-testid={`jump-${e.request_id}-${i}`}
-                        title="跳检索页查看该请求的真实审计链路上下文"
-                        style={{ marginLeft: 6 }}
-                      >↗</a>
+                    <td className="audit-col-5">
+                      <span>{subject}</span>
+                      <span className="audit-ip"> · {e.ip_address || 'IP 未记录'}</span>
+                    </td>
+                    <td className="dim src audit-col-6" title={sourceLabel(e)}>{sourceLabel(e)}</td>
+                    <td className="num audit-col-7">{durationText(e.duration_ms)}</td>
+                    <td className="audit-col-8">
+                      <div className="audit-note-row">
+                        <span className="dim audit-note" title={note || '未记录'}>{note || '未记录'}</span>
+                        <a
+                          href={retrievalContextHref(e.request_id)}
+                          data-testid={`jump-${e.request_id}-${i}`}
+                          title="查看检索页链路上下文"
+                        >↗</a>
+                      </div>
                     </td>
                   </tr>
                 );

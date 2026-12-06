@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path';
 import type { L0BlobStore, L0BlobMeta } from './l0Store.ts';
 import { isSealedL0 } from './l0Store.ts';
 import type { AuditLogStats } from './auditLog.ts';
-import { AUDIT_FILE_NAME, AuditLogCorruptError, FileAuditLog } from './auditLog.ts';
+import { AUDIT_FILE_NAME, AuditLogCorruptError, FileAuditLog, auditAgentOf } from './auditLog.ts';
 import type { AuditQueryFilter, AuditRecord, CreateProjectInput, Filter, ListProjectsFilter, Memory, ProjectRecord, StorageBackend } from './types.ts';
 import { isSafeMemId } from '../../shared/memoryOwnership.ts';
 
@@ -845,7 +845,7 @@ export class FileStorage implements StorageBackend {
     }
     if (filter.since !== undefined && a.ts < filter.since) return false;
     if (filter.until !== undefined && a.ts > filter.until) return false;
-    if (filter.agent && a.agent !== filter.agent) return false;
+    if (filter.agent && auditAgentOf(a) !== filter.agent) return false;
     return true;
   }
 

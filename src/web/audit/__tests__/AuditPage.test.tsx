@@ -23,9 +23,44 @@ describe('AuditPage 集成（T5，审计流来自内核）', () => {
   it('渲染过滤栏与列表（账本 8 条）', async () => {
     render(<AuditPage />);
     expect(screen.getByTestId('filter-bar')).toBeInTheDocument();
-    expect(screen.getByTestId('audit-table')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('audit-table')).toBeInTheDocument());
     await waitFor(() => expect(screen.getAllByTestId(/row-req_/)).toHaveLength(8));
   });
+
+  it('筛选无命中：区分账本总条数与当前筛选 0 条', async () => {
+    render(<AuditPage />);
+    await waitFor(() => expect(screen.getAllByTestId(/row-req_/)).toHaveLength(8));
+    fireEvent.change(screen.getByTestId('f-rid'), { target: { value: 'req_not_found' } });
+    fireEvent.click(screen.getByTestId('query'));
+    await waitFor(() => expect(screen.getByTestId('audit-empty')).toBeInTheDocument());
+    expect(screen.getByTestId('audit-empty')).toHaveTextContent('无匹配事件');
+    expect(screen.getByTestId('audit-empty')).toHaveTextContent('账本共 8 条 · 当前筛选 0 条');
+    expect(screen.getByTestId('audit-meta-count')).toHaveTextContent('账本 8 条');
+    expect(screen.queryByTestId('audit-table')).toBeNull();
+  });
+
+  it('账本为空：显示账本为空，不冒充筛选无命中', async () => {
+    resetKernelForTests();
+    render(<AuditPage />);
+    await waitFor(() => expect(screen.getByTestId('audit-empty')).toBeInTheDocument());
+    expect(screen.getByTestId('audit-empty')).toHaveTextContent('账本为空');
+    expect(screen.getByTestId('audit-empty')).not.toHaveTextContent('当前筛选');
+    expect(screen.queryByTestId('audit-table')).toBeNull();
+  });
+
+  it('链路查无：显示账本无此请求，并返回事件流', async () => {
+    window.history.replaceState({}, '', '/audit.html?chain=req_nope');
+    try {
+      render(<AuditPage />);
+      await waitFor(() => expect(screen.getByTestId('chain-not-found')).toBeInTheDocument());
+      expect(screen.getByTestId('chain-not-found')).toHaveTextContent('账本无此请求');
+      fireEvent.click(screen.getByText('返回事件流'));
+      await waitFor(() => expect(screen.getByTestId('audit-table')).toBeInTheDocument());
+    } finally {
+      window.history.replaceState({}, '', '/audit.html');
+    }
+  });
+
 
   it('查询 action=召回 → 只显示召回行', async () => {
     render(<AuditPage />);
@@ -47,9 +82,9 @@ describe('AuditPage 集成（T5，审计流来自内核）', () => {
     await seedAuditLedger(EXTRA_AUDIT);
     render(<AuditPage />);
     await waitFor(() => expect(screen.getAllByTestId(/row-req_/)).toHaveLength(10));
-    // 最新一条（10-09 18:40 归档）在首行；表底口径写明倒序
+    // 最新一条（10-09 18:40 归档）在首行；表底写明范围与总条数
     expect(screen.getAllByTestId(/row-req_/)[0]).toHaveAttribute('data-testid', 'row-req_d4-0');
-    expect(screen.getByTestId('audit-tblft').textContent).toContain('按时间倒序');
+    expect(screen.getByTestId('audit-tblft').textContent).toContain('显示 1–10 / 共 14 条');
 
     fireEvent.click(screen.getByTestId('pg-next'));
     await waitFor(() => expect(screen.getAllByTestId(/row-req_/)).toHaveLength(4));
@@ -72,7 +107,7 @@ describe('AuditPage 集成（T5，审计流来自内核）', () => {
     render(<AuditPage />);
     await waitFor(() => expect(screen.getAllByTestId(/row-req_/)).toHaveLength(8));
     fireEvent.click(screen.getByTestId('export-csv'));
-    expect(screen.getByTestId('toast')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('toast')).toBeInTheDocument());
   });
 
   it('evidence_thin 行可见', async () => {
@@ -88,8 +123,8 @@ describe('AuditPage 集成（T5，审计流来自内核）', () => {
     // v5 页头：标题 + 元信息行（账本条数真实反映）
     expect(screen.getByTestId('audit-head').textContent).toContain('审计日志');
     expect(screen.getByTestId('audit-meta-count').textContent).toContain('账本 14 条');
-    // v5 表底：左统计（显示/共） + 右紧凑 pager（数字窗口）
-    expect(screen.getByTestId('audit-tblft').textContent).toContain('显示 10 行 / 共 14 行');
+    // v5 表底：范围 + 总条数（设计稿「显示 1–10 / 共 N 条」）
+    expect(screen.getByTestId('audit-tblft').textContent).toContain('显示 1–10 / 共 14 条');
     expect(screen.getByTestId('pg-info').textContent).toContain('第 1 / 2 页');
     expect(screen.getByTestId('pg-page-2')).toBeInTheDocument();
 
@@ -113,36 +148,36 @@ describe('AuditPage 集成（T5，审计流来自内核）', () => {
     // 第 2 页（倒序后为最早 4 条）点 req_a1 链路 → 页码回第 1 页，只显示该链路 3 行
     fireEvent.click(screen.getAllByTestId(/^rid-req_a1-/)[0]);
     await waitFor(() => expect(screen.getByTestId('pg-info').textContent).toContain('第 1 / 1 页'));
-    expect(screen.getAllByTestId(/row-req_a1-/)).toHaveLength(3);
-    expect(screen.getByTestId('audit-tblft').textContent).toContain('共 3 行');
+    expect(screen.getAllByTestId(/chain-row-req_a1-/)).toHaveLength(3);
+    expect(screen.getByTestId('chain-tblft').textContent).toContain('共 3 行');
 
     fireEvent.click(screen.getByTestId('clear-chain'));
-    expect(screen.getByTestId('pg-info').textContent).toContain('第 1 / 2 页');
-    expect(screen.getByTestId('audit-tblft').textContent).toContain('共 14 行');
+    await waitFor(() => expect(screen.getByTestId('pg-info').textContent).toContain('第 1 / 2 页'));
+    expect(screen.getByTestId('audit-tblft').textContent).toContain('共 14 条');
   });
 
   it('表头：9 列固定表头 + 拖把手调宽固化（重新挂载仍保持）', async () => {
     render(<AuditPage />);
     await waitFor(() => expect(screen.getByTestId('audit-table')).toBeInTheDocument());
     expect(screen.getAllByTestId(/^audit-th-\d+$/)).toHaveLength(9);
-    expect(screen.getByTestId('audit-th-0')).toHaveAttribute('data-w', '80');
+    expect(screen.getByTestId('audit-th-0')).toHaveAttribute('data-w', '104');
     expect(screen.queryByTestId('audit-col-reset')).toBeNull();
 
-    fireEvent.mouseDown(screen.getByTestId('col-resize-0'), { clientX: 80 });
+    fireEvent.mouseDown(screen.getByTestId('col-resize-0'), { clientX: 104 });
     act(() => {
-      fireEvent.mouseMove(document, { clientX: 190 });
+      fireEvent.mouseMove(document, { clientX: 214 });
       fireEvent.mouseUp(document);
     });
-    expect(screen.getByTestId('audit-th-0')).toHaveAttribute('data-w', '190');
-    expect(JSON.parse(localStorage.getItem('auditColWidths') ?? '[]')[0]).toBe(190);
+    expect(screen.getByTestId('audit-th-0')).toHaveAttribute('data-w', '214');
+    expect(JSON.parse(localStorage.getItem('auditColWidths') ?? '[]')[0]).toBe(214);
     expect(screen.getByTestId('audit-col-reset')).toBeInTheDocument();
 
     cleanup();
     render(<AuditPage />);
-    await waitFor(() => expect(screen.getByTestId('audit-th-0')).toHaveAttribute('data-w', '190'));
+    await waitFor(() => expect(screen.getByTestId('audit-th-0')).toHaveAttribute('data-w', '214'));
 
     fireEvent.click(screen.getByTestId('audit-col-reset'));
-    expect(screen.getByTestId('audit-th-0')).toHaveAttribute('data-w', '80');
+    expect(screen.getByTestId('audit-th-0')).toHaveAttribute('data-w', '104');
   });
 
   it('跟随壳层深色主题：挂载即设置 html[data-theme="dark"]', () => {
