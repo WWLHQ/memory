@@ -65,8 +65,10 @@ function route(method: string) {
   if (method === 'session:coverage') {
     return Promise.resolve({
       ok: true,
-      health: { sessions: 1, turns: 2, deleted: 0 },
-      agents: [{ agent: 'claude-code', sessions: 1, turns: 2, last_activity_at: SESSION.last_activity_at }],
+      health: { sessions: 1, turns: 2, deleted: 0, pending_summary: 0, failed: 0, storage_bytes: 4096 },
+      agents: [{ agent: 'claude-code', sessions: 1, turns: 2, last_activity_at: SESSION.last_activity_at, source_path: 'C:/logs/claude', enabled: true }],
+      projects: [{ project_id: 'P1', sessions: 1 }],
+      sources: { enabled: 1, total: 4 },
       collector: { running: true, intervalMs: 300000, last: { written: 2, filtered: 0, failed: 0, ts: 1_790_000_000_000 } },
     });
   }
@@ -81,6 +83,7 @@ function route(method: string) {
       ],
       total_turns: 2,
       turns_hidden: false,
+      can_edit: true,
     });
   }
   if (method === 'session:handoff') return Promise.resolve({ ok: true, pack: PACK });
@@ -97,13 +100,16 @@ beforeEach(() => {
 describe('SessionsPage', () => {
   it('列表 + 详情 + 交接包预览 + 共享按钮：全部来自 hostCall 真实回包', async () => {
     render(<SessionsPage />);
-    expect((await screen.findAllByText('把 A 会话摘要给 B 用')).length).toBeGreaterThan(0);
-    expect(screen.getByTestId('sessions-coverage').textContent).toContain('1个来源 Agent');
-    expect(screen.getByText('主路径走 handoff_context')).toBeTruthy();
+    expect((await screen.findAllByText('跨 Agent 交接')).length).toBeGreaterThan(0);
+    expect(screen.getByTestId('sessions-coverage').textContent).toContain('1 / 4');
+    expect(screen.getByTestId('sessions-coverage').textContent).toContain('待总结');
+    expect(screen.getAllByText('主路径走 handoff_context').length).toBeGreaterThan(0);
+    const getCall = hostCall.mock.calls.find((c) => c[0] === 'session:get');
+    expect(getCall?.[1]).toEqual([SESSION.session_id, { include_turns: true, turn_limit: 200 }]);
     await waitFor(() => {
       expect(hostCall.mock.calls.some((c) => c[0] === 'session:handoff')).toBe(true);
     });
-    expect(screen.getByText(/实际约 321 tokens/)).toBeTruthy();
+    expect(screen.getByText(/约 321 tokens/)).toBeTruthy();
     expect(screen.getByText(/llm_unavailable/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('tab', { name: '交接包预览' }));
@@ -124,7 +130,7 @@ describe('SessionsPage', () => {
   it('无会话时显示诚实空态，不渲染假条目', async () => {
     hostCall.mockImplementation((method: string) => {
       if (method === 'session:coverage') {
-        return Promise.resolve({ ok: true, health: { sessions: 0, turns: 0, deleted: 0 }, agents: [], collector: { running: false, intervalMs: 300000 } });
+        return Promise.resolve({ ok: true, health: { sessions: 0, turns: 0, deleted: 0, pending_summary: 0, failed: 0, storage_bytes: 0 }, agents: [], projects: [], sources: { enabled: 0, total: 4 }, collector: { running: false, intervalMs: 300000 } });
       }
       if (method === 'session:list') return Promise.resolve({ ok: true, items: [], total: 0, limit: 50, offset: 0, hasMore: false });
       if (method === 'session:handoff') return Promise.resolve({ ok: false, error: 'no session' });
@@ -134,6 +140,26 @@ describe('SessionsPage', () => {
     expect(await screen.findByText('未发现可交接会话')).toBeTruthy();
     expect(screen.getByText('选择左侧会话')).toBeTruthy();
     expect(screen.queryByTestId(/session-item-/)).toBeNull();
+  });
+
+  it('只读账号：不显示共享/总结/原文按钮，但可看脱敏摘要', async () => {
+    hostCall.mockImplementation((method: string) => {
+      if (method === 'session:coverage') return route(method);
+      if (method === 'session:list') return route(method);
+      if (method === 'session:get') {
+        return Promise.resolve({
+          ok: true, session: SESSION, total_turns: 2, turns_hidden: false, can_edit: false,
+          turns: [{ turn_id: 't1', session_id: SESSION.session_id, seq: 0, role: 'user', content: '主路径走 handoff_context', content_sha: 'x', chars: 20 }],
+        });
+      }
+      if (method === 'session:handoff') return route(method);
+      throw new Error(`unexpected ${method}`);
+    });
+    render(<SessionsPage />);
+    expect(await screen.findByText('只读')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '共享到团队' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '重新总结' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '查看原文' })).toBeNull();
   });
 
   it('宿主未连接：显示人话错误，不把异常当成功', async () => {

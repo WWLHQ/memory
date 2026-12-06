@@ -5392,7 +5392,7 @@ async function bootstrap(): Promise<void> {
       turns: safe.turns.length,
       turns_hidden: !turnsReadable,
     });
-    return { ok: true, ...safe, turns_hidden: !turnsReadable };
+    return { ok: true, ...safe, turns_hidden: !turnsReadable, can_edit: canEditSession(ctx, r.session) };
   });
 
   handleIpc(IPC.sessionStatus, (_e, sessionId?: unknown) => {
@@ -5406,10 +5406,21 @@ async function bootstrap(): Promise<void> {
     const ctx = requireSessionContext(sessionId, IPC.sessionCoverage);
     if (!sessionStore) return { ok: false, error: '会话存储未初始化（见启动日志 session:store-init-failed）' };
     const account = localSessionAccount(ctx);
+    const sources = buildSources();
+    const sourceByAgent = new Map(sources.map((s) => [s.name, s]));
+    const agents = sessionStore.coverage(account).map((a) => {
+      const src = sourceByAgent.get(a.agent);
+      return src ? { ...a, source_path: src.dir, enabled: existsSync(src.dir) } : a;
+    });
     return {
       ok: true,
       health: sessionStore.health(account),
-      agents: sessionStore.coverage(account),
+      agents,
+      projects: sessionStore.projects(account),
+      sources: {
+        enabled: sources.filter((s) => existsSync(s.dir)).length,
+        total: sources.length,
+      },
       collector: {
         running: !reconciler.stopped,
         intervalMs: reconciler.intervalMs,

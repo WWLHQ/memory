@@ -484,7 +484,11 @@ export async function buildHandoffPack(
   opts: HandoffOptions = {},
 ): Promise<HandoffPack> {
   const now = opts.now ?? Date.now();
-  const projectId = (args.project_id ?? 'P1').trim() || 'P1';
+  const requestedProject = (args.project_id ?? '').trim();
+  const projectId = requestedProject || store.projects(account)[0]?.project_id || '';
+  if (!projectId) {
+    throw new Error('未发现可交接项目；请先采集会话，或显式指定 project_id。');
+  }
   if (!projectInScope(account, projectId)) {
     throw new Error(`当前 MCP 令牌作用域不含项目 ${projectId}（交接包权限校验）`);
   }

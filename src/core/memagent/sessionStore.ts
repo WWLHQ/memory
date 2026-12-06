@@ -517,10 +517,44 @@ export class SessionStore {
     }));
   }
 
+  /** 当前账号可见的项目聚合（项目筛选器的真实来源）。 */
+  projects(account?: ScopeAccount): Array<{ project_id: string; sessions: number }> {
+    if (account && account.is_admin !== true) {
+      const rows = this.db.prepare('SELECT * FROM sessions WHERE deleted_at IS NULL AND archived_at IS NULL')
+        .all() as unknown as SessionRow[];
+      const byProject = new Map<string, number>();
+      for (const s of rows.map(rowToSession).filter((x) => sessionInAccountScope(x, account))) {
+        byProject.set(s.project_id, (byProject.get(s.project_id) ?? 0) + 1);
+      }
+      return [...byProject.entries()]
+        .map(([project_id, sessions]) => ({ project_id, sessions }))
+        .sort((a, b) => b.sessions - a.sessions || a.project_id.localeCompare(b.project_id));
+    }
+    const rows = this.db.prepare(`
+      SELECT project_id, COUNT(*) AS sessions FROM sessions
+      WHERE deleted_at IS NULL AND archived_at IS NULL
+      GROUP BY project_id ORDER BY sessions DESC, project_id ASC
+    `).all() as unknown as Array<{ project_id: string; sessions: number }>;
+    return rows.map((r) => ({ project_id: r.project_id, sessions: r.sessions }));
+  }
+
+  /** SQLite 主库占用（sessions 与记忆同库；只报文件页大小，不冒充会话独占体积）。 */
+  storageBytes(): number {
+    try {
+      const page = this.db.prepare('PRAGMA page_count').get() as { page_count?: number } | undefined;
+      const size = this.db.prepare('PRAGMA page_size').get() as { page_size?: number } | undefined;
+      return Math.max(0, Number(page?.page_count ?? 0) * Number(size?.page_size ?? 0));
+    } catch {
+      return 0;
+    }
+  }
+
   health(account?: ScopeAccount): SessionHealth {
+    const isPending = (x: SessionRecord): boolean => x.summary_source === 'none' || !x.summary_json;
     if (account && account.is_admin !== true) {
       const rows = this.db.prepare('SELECT * FROM sessions WHERE deleted_at IS NULL').all() as unknown as SessionRow[];
       const visible = rows.map(rowToSession).filter((x) => sessionInAccountScope(x, account));
+      const active = visible.filter((x) => x.archived_at === undefined || x.archived_at === null);
       const sessions = visible.length;
       const turns = visible.reduce((n, x) => n + x.turn_count, 0);
       const times = visible.map((x) => x.last_activity_at).filter((n) => Number.isFinite(n));
@@ -528,6 +562,9 @@ export class SessionStore {
         sessions,
         turns,
         deleted: 0,
+        pending_summary: active.filter(isPending).length,
+        failed: active.filter((x) => x.status === 'error').length,
+        storage_bytes: this.storageBytes(),
         ...(times.length > 0 ? { earliest_activity_at: Math.min(...times), latest_activity_at: Math.max(...times) } : {}),
       };
     }
@@ -539,10 +576,22 @@ export class SessionStore {
       FROM sessions
     `).get() as { n: number; deleted: number | null; min_ts: number | null; max_ts: number | null };
     const t = this.db.prepare('SELECT COUNT(*) AS n FROM session_turns').get() as { n: number };
+    const pending = this.db.prepare(`
+      SELECT COUNT(*) AS n FROM sessions
+      WHERE deleted_at IS NULL AND archived_at IS NULL
+        AND (summary_source = 'none' OR summary_json IS NULL OR summary_json = '')
+    `).get() as { n: number };
+    const failed = this.db.prepare(`
+      SELECT COUNT(*) AS n FROM sessions
+      WHERE deleted_at IS NULL AND archived_at IS NULL AND status = 'error'
+    `).get() as { n: number };
     return {
       sessions: s.n,
       turns: t.n,
       deleted: s.deleted ?? 0,
+      pending_summary: pending.n,
+      failed: failed.n,
+      storage_bytes: this.storageBytes(),
       ...(s.min_ts !== null ? { earliest_activity_at: s.min_ts } : {}),
       ...(s.max_ts !== null ? { latest_activity_at: s.max_ts } : {}),
     };

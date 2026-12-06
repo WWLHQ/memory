@@ -17,13 +17,23 @@ export interface SessionDetailResp {
   turns?: SessionTurn[];
   total_turns?: number;
   turns_hidden?: boolean;
+  /** 服务端按当前账号判定：所有者或管理员才能共享/重新总结。 */
+  can_edit?: boolean;
   error?: string;
 }
 
 export interface SessionCoverageResp {
   ok: boolean;
-  health?: { sessions: number; turns: number; deleted: number; latest_activity_at?: number; earliest_activity_at?: number };
+  health?: {
+    sessions: number; turns: number; deleted: number;
+    latest_activity_at?: number; earliest_activity_at?: number;
+    pending_summary?: number; failed?: number; storage_bytes?: number;
+  };
   agents?: SessionAgentCoverage[];
+  /** 当前账号可见项目（项目筛选器的真实来源）。 */
+  projects?: Array<{ project_id: string; sessions: number }>;
+  /** 采集源：enabled=目录存在，total=当前默认源总数。 */
+  sources?: { enabled: number; total: number };
   collector?: {
     running: boolean;
     intervalMs: number;
@@ -54,7 +64,10 @@ export interface SessionSummarizeResp {
 export function hostErrorMessage(e: unknown): string {
   const msg = String((e as Error)?.message ?? e);
   if (/宿主能力不可用|宿主能力缺失|Host bridge|ECONNREFUSED/i.test(msg)) {
-    return '桌面端未连接：请从记忆助手客户端打开本页（浏览器直开只能看代码，拿不到会话数据）。';
+    return '桌面端未连接：请从客户端打开本页。';
+  }
+  if (/需要登录|会话已过期|未登录|session.*expired/i.test(msg)) {
+    return '请先登录后再查看会话交接。';
   }
   return msg;
 }
@@ -64,7 +77,9 @@ export function listSessions(filter: SessionListFilter = {}): Promise<SessionLis
 }
 
 export function getSession(sessionId: string, opts: { include_turns?: boolean; turn_limit?: number } = {}): Promise<SessionDetailResp> {
-  return hostCall<SessionDetailResp>('session:get', [{ session_id: sessionId, ...opts }]);
+  // preload 契约为 get(sessionId, opts)；iframe 桥透传时必须保持两个位置参数，
+  // 否则 sessionId 会被当成对象，主进程判「缺少 session_id」。
+  return hostCall<SessionDetailResp>('session:get', [sessionId, opts]);
 }
 
 export function getCoverage(): Promise<SessionCoverageResp> {

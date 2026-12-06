@@ -171,6 +171,12 @@ export interface SessionHealth {
   deleted: number;
   latest_activity_at?: number;
   earliest_activity_at?: number;
+  /** 未总结会话数（summary_source='none' 或没有 summary_json；不含归档/删除） */
+  pending_summary?: number;
+  /** status='error' 的会话数（不含归档/删除） */
+  failed?: number;
+  /** 会话与记忆共用的 SQLite 文件占用（page_count × page_size，字节） */
+  storage_bytes?: number;
 }
 
 /**
@@ -190,6 +196,10 @@ export interface SessionAgentCoverage {
   sessions: number;
   turns: number;
   last_activity_at?: number;
+  /** 采集源目录（由主进程按默认源映射补齐；没有映射时不填） */
+  source_path?: string;
+  /** 目录当前是否存在（存在=可扫描；不表示已启用开关） */
+  enabled?: boolean;
 }
 
 /** 结构化摘要（Phase 2 生成；Phase 1 只落 schema/校验，不伪造内容）。 */
