@@ -67,6 +67,7 @@ function route(method: string) {
       ok: true,
       health: { sessions: 1, turns: 2, deleted: 0, pending_summary: 0, failed: 0, storage_bytes: 4096 },
       agents: [{ agent: 'claude-code', sessions: 1, turns: 2, last_activity_at: SESSION.last_activity_at, source_path: 'C:/logs/claude', enabled: true }],
+      unsupported: [{ agent: 'Trae Code CN', path: 'C:/Trae/database.db', reason: '会话库加密，暂无读取器' }],
       projects: [{ project_id: 'P1', sessions: 1 }],
       sources: { enabled: 1, total: 4 },
       collector: { running: true, intervalMs: 300000, last: { written: 2, filtered: 0, failed: 0, ts: 1_790_000_000_000 } },
@@ -125,6 +126,31 @@ describe('SessionsPage', () => {
     await waitFor(() => {
       expect(hostCall).toHaveBeenCalledWith('session:share', [{ session_id: SESSION.session_id, visibility: 'team' }]);
     });
+  });
+
+  it('采集覆盖抽屉：真实列出已安装但无稳定会话文件的 Agent 与路径', async () => {
+    render(<SessionsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: '采集覆盖' }));
+    expect(await screen.findByText('Trae Code CN')).toBeTruthy();
+    expect(screen.getByText('C:/Trae/database.db')).toBeTruthy();
+    expect(screen.getByText('会话库加密，暂无读取器')).toBeTruthy();
+  });
+
+  it('回填历史：点击后调用 session:backfill，并轮询到完成', async () => {
+    hostCall.mockImplementation((method: string) => {
+      if (method === 'session:backfill') {
+        return Promise.resolve({ ok: true, started: true, status: { running: true, done: false, rounds: 0, turns: 0, sessionsCreated: 0, sessionsUpdated: 0, skipped: [] } });
+      }
+      if (method === 'session:backfillStatus') {
+        return Promise.resolve({ ok: true, status: { running: false, done: true, rounds: 1, turns: 12, sessionsCreated: 2, sessionsUpdated: 0, skipped: [] } });
+      }
+      return route(method);
+    });
+    render(<SessionsPage />);
+    const btn = await screen.findByRole('button', { name: '回填历史' });
+    await act(async () => { fireEvent.click(btn); });
+    await waitFor(() => expect(hostCall).toHaveBeenCalledWith('session:backfill', []));
+    await waitFor(() => expect(hostCall).toHaveBeenCalledWith('session:backfillStatus', []));
   });
 
   it('无会话时显示诚实空态，不渲染假条目', async () => {

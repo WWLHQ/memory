@@ -30,6 +30,8 @@ export interface SessionCoverageResp {
     pending_summary?: number; failed?: number; storage_bytes?: number;
   };
   agents?: SessionAgentCoverage[];
+  /** 已安装但没有可读会话文件的 Agent（真实路径 + 原因，不硬扫）。 */
+  unsupported?: Array<{ agent: string; path: string; reason: string }>;
   /** 当前账号可见项目（项目筛选器的真实来源）。 */
   projects?: Array<{ project_id: string; sessions: number }>;
   /** 采集源：enabled=目录存在，total=当前默认源总数。 */
@@ -39,6 +41,27 @@ export interface SessionCoverageResp {
     intervalMs: number;
     last?: { written: number; filtered: number; failed: number; ts: number };
   };
+  error?: string;
+}
+
+export interface SessionBackfillStatus {
+  running: boolean;
+  done: boolean;
+  rounds: number;
+  turns: number;
+  sessionsCreated: number;
+  sessionsUpdated: number;
+  skipped: string[];
+  startedAt?: number;
+  finishedAt?: number;
+  error?: string;
+  note?: string;
+}
+
+export interface SessionBackfillResp {
+  ok: boolean;
+  started?: boolean;
+  status?: SessionBackfillStatus;
   error?: string;
 }
 
@@ -84,6 +107,15 @@ export function getSession(sessionId: string, opts: { include_turns?: boolean; t
 
 export function getCoverage(): Promise<SessionCoverageResp> {
   return hostCall<SessionCoverageResp>('session:coverage', []);
+}
+
+/** 只补历史会话轮次，不动记忆库；独立游标可断点续跑。 */
+export function startSessionBackfill(): Promise<SessionBackfillResp> {
+  return hostCall<SessionBackfillResp>('session:backfill', []);
+}
+
+export function getSessionBackfillStatus(): Promise<{ ok: boolean; status?: SessionBackfillStatus; error?: string }> {
+  return hostCall('session:backfillStatus', []);
 }
 
 export function getHandoff(args: {

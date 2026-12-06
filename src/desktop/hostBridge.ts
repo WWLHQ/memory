@@ -76,6 +76,7 @@ export type HostMethod =
   | 'collector:status'
   /** 跨 Agent 会话共享 Phase 1：只读会话列表/详情/健康度 */
   | 'session:list' | 'session:get' | 'session:status' | 'session:coverage'
+  | 'session:backfill' | 'session:backfillStatus'
   | 'session:handoff' | 'session:share' | 'session:summarize'
   | 'chatExports:get'
   | 'chatExports:open'
@@ -184,6 +185,8 @@ const CHANNEL_TO_NATIVE: Record<HostMethod, [string, string]> = {
   'session:get': ['sessions', 'get'],
   'session:status': ['sessions', 'status'],
   'session:coverage': ['sessions', 'coverage'],
+  'session:backfill': ['sessions', 'backfill'],
+  'session:backfillStatus': ['sessions', 'backfillStatus'],
   'session:handoff': ['sessions', 'handoff'],
   'session:share': ['sessions', 'share'],
   'session:summarize': ['sessions', 'summarize'],

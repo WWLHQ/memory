@@ -608,6 +608,11 @@ export interface ScanOptions {
   maxItemsPerRun?: number;
   /** 本轮最多产出多少会话轮次（assistant 不计入 maxItemsPerRun；缺省不限） */
   maxTurnsPerRun?: number;
+  /**
+   * 只补会话历史：不产 memories 条目、不消耗 maxItemsPerRun；只把 user+assistant 轮次写入
+   * session_turns。用于「会话层上线前旧游标已读完」的一次性回填，绝不能清空记忆库。
+   */
+  sessionOnly?: boolean;
   /** 会话层归属 project_id（缺省 P1；不改变 memories 的 project 口径） */
   sessionProjectId?: string;
   /** 会话层可见性（缺省由 SessionStore 决定 private；主进程显式传 project 才共享） */
@@ -670,8 +675,9 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
   /** 会话层本轮限流；达到上限后停止继续采（游标停在当前行/帧，下周期续采） */
   let turnCapReached = false;
   /** 限流：本轮新采消息/轮次达到上限后停止继续采（游标保留，下周期接着采） */
+  const memoryItemsEnabled = opts.sessionOnly !== true;
   const shouldStop = (): boolean => turnCapReached
-    || (maxItemsPerRun !== undefined && processedThisRun >= maxItemsPerRun);
+    || (memoryItemsEnabled && maxItemsPerRun !== undefined && processedThisRun >= maxItemsPerRun);
   const markProcessed = (): void => { processedThisRun++; };
 
   /**
@@ -801,6 +807,13 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
           const msgs = parse(line);
           const list = Array.isArray(msgs) ? msgs : msgs ? [msgs] : [];
           let sub = 0;
+          if (!memoryItemsEnabled) {
+            for (const m of list) pushTurn(src, rel, m, lineNo * 1000 + sub++);
+            if (turnCapReached) break; // 游标停在本行行首；下一轮回填从该行续读
+            lineStart = lineEnd;
+            lineNo++;
+            continue;
+          }
           for (const m of list) {
             // 会话轮次先入列：assistant 不进 memories，但要能还原“当时怎么解决的”。
             pushTurn(src, rel, m, lineNo * 1000 + sub++);
@@ -871,6 +884,12 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
             const msgs = parse(line);
             const list = Array.isArray(msgs) ? msgs : msgs ? [msgs] : [];
             let sub = 0;
+            if (!memoryItemsEnabled) {
+              for (const m of list) pushTurn(src, rel, m, zline * 1000 + sub++);
+              if (turnCapReached) { stop = true; break; }
+              zline++;
+              continue;
+            }
             for (const m of list) {
               pushTurn(src, rel, m, zline * 1000 + sub++);
               if (!roles.includes(m.role)) { roleSkipped++; continue; } // 角色不在源白名单 → 采集口挡下
@@ -909,7 +928,7 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
         // 批次35：整块解析先过角色白名单再算下标——游标 msgIndex 记的是「过滤后」的位置，续采口径才稳定
         const allMsgs = parse(rawText, src.name);
         const msgs = allMsgs.filter((m) => roles.includes(m.role));
-        roleSkipped += allMsgs.length - msgs.length;
+        if (memoryItemsEnabled) roleSkipped += allMsgs.length - msgs.length;
         const unchanged = prev?.v === CURSOR_V && prev.contentSha === wholeSha;
         // 无续采位 = 上次已整文件采完（msgIndex 缺省视为文件尾）
         const startIdx = unchanged ? (prev?.msgIndex ?? msgs.length) : 0;
@@ -921,6 +940,22 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
               : sha256(`${m.content}|${src.name}|${rel}`);
             if (seenHashes.has(h)) deduped++;
           }
+          continue;
+        }
+        if (!memoryItemsEnabled) {
+          // 回填：按解析下标逐条入列，轮次上限到达时把 msgIndex 留在下一条，下一轮续读。
+          let ti = startIdx;
+          for (; ti < allMsgs.length; ti++) {
+            if (turnCapReached) break;
+            pushTurn(src, rel, allMsgs[ti], ti);
+          }
+          cursors[key] = {
+            v: CURSOR_V,
+            offset: buf.byteLength,
+            contentSha: wholeSha,
+            lastRun: Date.now(),
+            ...(ti < allMsgs.length ? { msgIndex: ti } : {}),
+          };
           continue;
         }
         // 会话层：整块解析的全部角色都入列（assistant 只进 session_turns）；seq 用解析下标，重复扫描由 Store 幂等。
@@ -1151,10 +1186,54 @@ export function createReconciler(opts: ReconcileOptions): Reconciler {
 export interface DefaultSourcesOpts {
   /** 用户主目录（缺省 process.env.USERPROFILE / HOME） */
   home?: string;
+  /** Windows 漫游 AppData（缺省 process.env.APPDATA）；Trae/Cursor 等 VS Code 系数据在这里 */
+  appData?: string;
   /** workbuddy 根目录（缺省 ~/workbuddy） */
   workbuddyRoot?: string;
   /** 需要采集的 agent 名（白名单，缺省全部默认 agent；已检测到的已安装 agent 列表传入后扩展源） */
   agents?: string[];
+}
+
+/**
+ * 已检测到安装、但没有稳定/可读会话文件的 Agent。
+ * 只报告真实存在的路径；路径不存在就不编造“已安装”。
+ * 2026-12-06 本机实测：
+ *   · Trae CN 的会话库是 `ModularData/ai-agent/database.db`，文件头非 SQLite（加密），不能当明文读；
+ *   · Zcode 的 `cli/db/db.sqlite` 有 session/message/part 表但本机 0 行；
+ *   · Cursor 只有 `~/.cursor/mcp.json`，没有可读会话文件；
+ *   · Gemini CLI / Qwen Code 本机未安装（`~/.gemini`、`~/.qwen` 不存在），不硬扫。
+ */
+export interface UnsupportedSessionSource {
+  agent: string;
+  path: string;
+  reason: string;
+}
+
+export function unsupportedAgentSessionSources(o: DefaultSourcesOpts = {}): UnsupportedSessionSource[] {
+  const home = o.home ?? process.env.USERPROFILE ?? process.env.HOME ?? '';
+  const appData = o.appData ?? process.env.APPDATA
+    ?? (process.platform === 'win32' ? join(home, 'AppData', 'Roaming') : '');
+  if (!home) return [];
+  const out: UnsupportedSessionSource[] = [];
+  const seen = new Set<string>();
+  const add = (agent: string, path: string, reason: string) => {
+    if (seen.has(agent) || !path || !existsSync(path)) return;
+    seen.add(agent);
+    out.push({ agent, path, reason });
+  };
+  add('Trae Code CN', join(appData, 'Trae CN', 'ModularData', 'ai-agent', 'database.db'),
+    '会话库为加密 SQLite（文件头非 SQLite），当前无解密/读取器；原 ~/.trae/sessions 不存在');
+  add('Zcode', join(home, '.zcode', 'cli', 'db', 'db.sqlite'),
+    'SQLite 有 session/message/part 表，但本机 0 行；原 ~/.zcode/sessions 不存在');
+  add('Cursor', join(home, '.cursor'),
+    '只有 mcp.json，没有可读会话文件；原 ~/.cursor/sessions 不存在');
+  add('Cursor', join(appData, 'Cursor', 'User', 'globalStorage', 'state.vscdb'),
+    'VS Code 全局状态库，不是稳定会话文件；未适配');
+  add('Gemini CLI', join(home, '.gemini'),
+    '本机未发现会话文件；原 ~/.gemini/sessions 路径不成立，未硬扫');
+  add('Qwen Code', join(home, '.qwen'),
+    '本机未发现会话文件；原 ~/.qwen/sessions 路径不成立，未硬扫');
+  return out;
 }
 
 /**
@@ -1226,16 +1305,17 @@ export function defaultAgentSources(o: DefaultSourcesOpts = {}): SessionLogSourc
     'Qoder CN': { parser: 'claude-jsonl', dir: join(home, '.qoder-cn', 'projects'), category: 'context', filePattern: /\.jsonl$/ },
     // Codex CLI：~/.codex/sessions/rollout-*.jsonl，response_item.payload.role/content。
     'Codex': { parser: 'codex-jsonl', dir: join(home, '.codex', 'sessions'), category: 'context', filePattern: /\.jsonl$/ },
-    'Trae Code CN': { parser: 'claude-jsonl', dir: join(home, '.trae', 'sessions'), category: 'context', filePattern: /\.jsonl$/ },
-    'Zcode': { parser: 'claude-jsonl', dir: join(home, '.zcode', 'sessions'), category: 'context', filePattern: /\.jsonl$/ },
-    'Cursor': { parser: 'claude-jsonl', dir: join(home, '.cursor', 'sessions'), category: 'context', filePattern: /\.jsonl$/ },
-    'Gemini CLI': { parser: 'claude-jsonl', dir: join(home, '.gemini', 'sessions'), category: 'context', filePattern: /\.jsonl$/ },
-    'Qwen Code': { parser: 'claude-jsonl', dir: join(home, '.qwen', 'sessions'), category: 'context', filePattern: /\.jsonl$/ },
+    // 2026-12-06 实测：Trae CN / Zcode / Cursor / Gemini CLI / Qwen Code 都没有可读会话文件。
+    // 原映射的 `~/.trae/sessions`、`~/.zcode/sessions`、`~/.cursor/sessions`、`~/.gemini/sessions`、
+    // `~/.qwen/sessions` 全部不存在；Trae 的真实会话库是加密 SQLite，Zcode 的表为空，Cursor 只有 mcp.json。
+    // 因此不把它们塞进扫描源（避免每轮 skip 噪声 + 假装“已适配”），改由
+    // unsupportedAgentSessionSources() 在覆盖抽屉里如实列出真实路径与原因。
   };
   // 按白名单扩展（缺省：全部映射都进；传入 agents 白名单则只进白名单 + 默认 claude/workbuddy）
   const wantAll = !o.agents || o.agents.length === 0;
   for (const [name, spec] of Object.entries(agentSourceMap)) {
     if (!wantAll && !o.agents!.includes(name)) continue;
+    if (!existsSync(spec.dir)) continue; // 目录不存在就不注册：不把“未安装”伪装成“无匹配文件”
     out.push({
       name: name.toLowerCase().replace(/\s+/g, '-'),
       parser: spec.parser,

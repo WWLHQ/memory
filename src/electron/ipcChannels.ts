@@ -30,6 +30,9 @@ export const IPC = {
   sessionGet: 'session:get',
   sessionStatus: 'session:status',
   sessionCoverage: 'session:coverage',
+  /** 会话历史回填：独立游标、只补 session_turns；不碰记忆库/采集游标 */
+  sessionBackfillStart: 'session:backfill',
+  sessionBackfillStatus: 'session:backfillStatus',
   sessionHandoff: 'session:handoff',
   sessionShare: 'session:share',
   sessionSummarize: 'session:summarize',

@@ -715,7 +715,8 @@ export type AuditAction =
   | 'admin_read'
   // 跨 Agent 会话共享（Phase 1）：只记会话/轮次 id、计数、哈希；绝不记轮次正文。
   | 'session_ingest' | 'session_summary' | 'session_read'
-  | 'session_handoff' | 'session_share' | 'session_forget';
+  | 'session_handoff' | 'session_share' | 'session_forget'
+  | 'session_backfill';
 
 export interface AuditRef {
   request_id: string;

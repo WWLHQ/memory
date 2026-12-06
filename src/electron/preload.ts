@@ -233,6 +233,14 @@ const sessions = {
     ipcRenderer.invoke(IPC.sessionCoverage, sessionId ?? sidArg()) as Promise<{
       ok: boolean; health?: unknown; agents?: unknown[]; collector?: unknown; error?: string;
     }>,
+  backfill: (sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.sessionBackfillStart, sessionId ?? sidArg()) as Promise<{
+      ok: boolean; started?: boolean; status?: unknown; error?: string;
+    }>,
+  backfillStatus: (sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.sessionBackfillStatus, sessionId ?? sidArg()) as Promise<{
+      ok: boolean; status?: unknown; error?: string;
+    }>,
   handoff: (payload?: Record<string, unknown>, sessionId?: string | null) =>
     ipcRenderer.invoke(IPC.sessionHandoff, payload ?? {}, sessionId ?? sidArg()) as Promise<{
       ok: boolean; pack?: unknown; error?: string;

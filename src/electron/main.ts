@@ -96,7 +96,7 @@ import { createWebhook, HashIndex } from '../core/memagent/webhook.ts';
 import { createWebhookHttpServer } from './webhookServer.ts';
 import type { AuditAction, Category, Form, Memory } from '../core/memagent/types.ts';
 import {
-  createReconciler, applyScanToStore, defaultAgentSources, webchatExportSource,
+  createReconciler, applyScanToStore, defaultAgentSources, scanSessionLogs, unsupportedAgentSessionSources, webchatExportSource,
   type CollectorCursor, type ScanResult,
 } from '../core/memagent/sessionCollector.ts';
 import { DAEMON_DIR_NAME, drainCollectPending, PENDING_DIR_NAME } from '../core/memagent/collectDaemon.ts';
@@ -284,6 +284,7 @@ let L0_KEYRING_PATH: string;
 let MAIN_LOG: string;
 let BACKUP_CFG_PATH: string;
 let COLLECTOR_CURSOR_FILE: string;
+let SESSION_BACKFILL_CURSOR_FILE: string;
 let storage: SqliteStorage;
 /** Phase 1 会话层：与 storage 同库；初始化失败置 null，IPC 如实报“会话存储未初始化”，不造假。 */
 let sessionStore: SessionStore | null = null;
@@ -3761,6 +3762,7 @@ async function bootstrap(): Promise<void> {
   AUDIT_PATH = LIB_PATHS.audit;
   L0_KEYRING_PATH = join(LIB_PATHS.l0Dir, L0_KEYRING_FILE_NAME);
   COLLECTOR_CURSOR_FILE = classifiedPath(USER_DATA, 'collector-cursor.json');
+  SESSION_BACKFILL_CURSOR_FILE = classifiedPath(USER_DATA, 'session-backfill-cursor.json');
   MAIN_LOG = classifiedPath(USER_DATA, 'main.log');
   BACKUP_CFG_PATH = classifiedPath(USER_DATA, 'backup-config.json');
   // 第一轮个人记忆：独立文件，与 memories.db.json / 审计账本分开（不扩 Memory 主表）
@@ -4622,16 +4624,142 @@ async function bootstrap(): Promise<void> {
       return 'project';
     }
   };
-  const buildSources = () => [
+  /**
+   * 源顺序轮转：固定按 Claude → WorkBuddy → Qoder → Codex … 顺序扫时，单轮 50 条上限
+   * 会让后面的源永远轮不到（本次 Codex/DSH 0 游标即此坑）。每轮从不同源开始，保证公平。
+   */
+  const allSources = () => [
     ...defaultAgentSources({ agents: detectedAgentNames.length > 0 ? detectedAgentNames : undefined }),
     webchatExportSource(chatExportsDir),
   ];
+  const buildSources = (offset = 0) => {
+    const all = allSources();
+    if (all.length === 0) return all;
+    const start = ((Math.trunc(offset) % all.length) + all.length) % all.length;
+    return start === 0 ? all : [...all.slice(start), ...all.slice(0, start)];
+  };
+  let collectorRotation = 0;
   // source 用函数形式：每轮现取游标与 agent 白名单，保证增量续采与动态扩展都生效
   let lastApply: { written: number; filtered: number; duplicated: number; failed: number; failed_l0_locked: number; ts: number } | null = null;
+
+  // ── 会话历史回填（2026-12-06）────────────────────────────────────────────
+  // 会话层上线前，旧采集游标已经把 Claude/DSH 的文件读到 EOF，但当时没有 session_turns；
+  // 旧路径不会重放历史，所以覆盖表永远 0。回填使用独立游标 + sessionOnly 扫描：
+  //   · 只写 session_turns，不产 memories、不碰 collector-cursor/seenHashes；
+  //   · 不依赖 L0 写密钥（会话表是 L1 明文），L0 锁定时仍可补历史；
+  //   · 每轮最多 2000 轮，源顺序轮转，完成后保存独立游标，可断点续跑。
+  const SESSION_BACKFILL_MAX_TURNS = 2000;
+  const SESSION_BACKFILL_MAX_ROUNDS = 200;
+  let sessionBackfillCursor: CollectorCursor = {};
+  let sessionBackfillInFlight = false;
+  let sessionBackfillState: {
+    running: boolean; done: boolean; rounds: number; turns: number;
+    sessionsCreated: number; sessionsUpdated: number; skipped: string[];
+    startedAt?: number; finishedAt?: number; error?: string; note?: string;
+  } = { running: false, done: false, rounds: 0, turns: 0, sessionsCreated: 0, sessionsUpdated: 0, skipped: [] };
+
+  const loadSessionBackfillCursor = async (): Promise<void> => {
+    try {
+      const raw = JSON.parse(await readFile(SESSION_BACKFILL_CURSOR_FILE, 'utf8')) as { cursor?: CollectorCursor };
+      sessionBackfillCursor = raw.cursor ?? {};
+    } catch {
+      sessionBackfillCursor = {}; // 首次 / 损坏：从零开始；session_turns 的 INSERT OR IGNORE 保证幂等
+    }
+  };
+  const saveSessionBackfillCursor = async (): Promise<void> => {
+    await mkdir(USER_DATA, { recursive: true });
+    await writeFile(SESSION_BACKFILL_CURSOR_FILE, JSON.stringify({
+      cursor: sessionBackfillCursor,
+      updatedAt: new Date().toISOString(),
+    }), 'utf8');
+  };
+
+  const runSessionBackfill = async (): Promise<void> => {
+    if (sessionBackfillInFlight) return;
+    if (!sessionStore) {
+      sessionBackfillState = { ...sessionBackfillState, running: false, done: false, error: '会话存储未初始化' };
+      return;
+    }
+    sessionBackfillInFlight = true;
+    const startedAt = Date.now();
+    sessionBackfillState = {
+      running: true, done: false, rounds: 0, turns: 0,
+      sessionsCreated: 0, sessionsUpdated: 0, skipped: [], startedAt,
+    };
+    actionLog('session', 'backfill-start', { maxTurnsPerRound: SESSION_BACKFILL_MAX_TURNS });
+    try {
+      await loadSessionBackfillCursor();
+      for (let round = 0; round < SESSION_BACKFILL_MAX_ROUNDS; round++) {
+        const sources = buildSources(round);
+        const scan = await scanSessionLogs({
+          sources,
+          cursor: sessionBackfillCursor,
+          maxTurnsPerRun: SESSION_BACKFILL_MAX_TURNS,
+          sessionOnly: true,
+          sessionProjectId: 'P1',
+          sessionVisibility: defaultSessionVisibility(),
+          sessionOwnerUserId: tenantTriple.user_id,
+          sessionTeamId: tenantTriple.team_id,
+          sessionEnterpriseId: tenantTriple.enterprise_id,
+        });
+        sessionBackfillCursor = scan.cursors;
+        await saveSessionBackfillCursor();
+        const turns = scan.turns ?? [];
+        if (turns.length > 0) {
+          const sr = sessionStore.appendTurns(turns);
+          sessionBackfillState.turns += turns.length;
+          sessionBackfillState.sessionsCreated += sr.sessionsCreated;
+          sessionBackfillState.sessionsUpdated += sr.sessionsUpdated;
+        }
+        sessionBackfillState.rounds = round + 1;
+        sessionBackfillState.skipped = scan.skipped.slice(-20);
+        void mlog('session:backfill-round', {
+          round: round + 1, turns: turns.length,
+          created: sessionBackfillState.sessionsCreated, updated: sessionBackfillState.sessionsUpdated,
+          skipped: scan.skipped.length,
+        });
+        if (turns.length === 0) {
+          sessionBackfillState.done = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      if (!sessionBackfillState.done) {
+        sessionBackfillState.note = `达到 ${SESSION_BACKFILL_MAX_ROUNDS} 轮上限，可再次运行继续`;
+      }
+      sessionBackfillState.finishedAt = Date.now();
+      actionLog('session', 'backfill-done', {
+        rounds: sessionBackfillState.rounds, turns: sessionBackfillState.turns,
+        sessionsCreated: sessionBackfillState.sessionsCreated,
+        sessionsUpdated: sessionBackfillState.sessionsUpdated,
+        done: sessionBackfillState.done, note: sessionBackfillState.note,
+      });
+      await appendSessionAudit('session_backfill', 'P1', {
+        rounds: sessionBackfillState.rounds,
+        turns: sessionBackfillState.turns,
+        sessions_created: sessionBackfillState.sessionsCreated,
+        sessions_updated: sessionBackfillState.sessionsUpdated,
+        done: sessionBackfillState.done,
+      });
+    } catch (e) {
+      const msg = String((e as Error)?.message ?? e);
+      sessionBackfillState.error = msg;
+      sessionBackfillState.finishedAt = Date.now();
+      void mlog('session:backfill-error', { error: msg });
+      actionLog('session', 'backfill-error', { error: msg }, { level: 'error' });
+    } finally {
+      sessionBackfillState.running = false;
+      sessionBackfillInFlight = false;
+    }
+  };
+
   const reconciler = createReconciler({
     intervalMs: COLLECTOR_INTERVAL_MS, // §5.1 预设 5min
-    source: () => ({
-      sources: buildSources(),
+    source: () => {
+      const sources = buildSources(collectorRotation);
+      collectorRotation = sources.length > 0 ? (collectorRotation + 1) % sources.length : 0;
+      return {
+      sources,
       cursor: collectorCursor,
       seenHashes: collectorSeen,
       maxItemsPerRun: COLLECTOR_MAX_PER_ROUND, // 单轮上限 50 条，防大批量灌入卡死事件循环
@@ -4643,7 +4771,8 @@ async function bootstrap(): Promise<void> {
       sessionOwnerUserId: tenantTriple.user_id,
       sessionTeamId: tenantTriple.team_id,
       sessionEnterpriseId: tenantTriple.enterprise_id,
-    }),
+      };
+    },
     runOnStart: false,
     // 批次41-D（P1-12）：失败退避参数 + 记账回调（只落原因码，绝不落正文）
     backoffCapMs: COLLECTOR_BACKOFF_CAP_MS,
@@ -5334,7 +5463,7 @@ async function bootstrap(): Promise<void> {
     || row.owner_user_id === ctx.user_id
     || (!!row.owner_user_id && row.owner_user_id === tenantTriple.user_id)
   );
-  const appendSessionAudit = async (action: 'session_read' | 'session_handoff' | 'session_share' | 'session_summary', projectId: string, detail: Record<string, unknown>): Promise<void> => {
+  const appendSessionAudit = async (action: 'session_read' | 'session_handoff' | 'session_share' | 'session_summary' | 'session_backfill', projectId: string, detail: Record<string, unknown>): Promise<void> => {
     try {
       await storage.appendAudit({
         request_id: `req_${action}_${Date.now()}`,
@@ -5402,6 +5531,20 @@ async function bootstrap(): Promise<void> {
     return { ok: true, ...sessionStore.health(account), collector: { running: !reconciler.stopped, intervalMs: reconciler.intervalMs } };
   });
 
+  handleIpc(IPC.sessionBackfillStart, (_e, sessionId?: unknown) => {
+    const gate = requireDataUse(sessionId, IPC.sessionBackfillStart);
+    if (!gate.ok) return { ok: false, error: gate.error };
+    if (!sessionStore) return { ok: false, error: '会话存储未初始化（见启动日志 session:store-init-failed）' };
+    if (sessionBackfillInFlight) return { ok: false, error: '会话历史回填正在运行，请稍后查看进度' };
+    void runSessionBackfill();
+    return { ok: true, started: true, status: sessionBackfillState };
+  });
+
+  handleIpc(IPC.sessionBackfillStatus, (_e, sessionId?: unknown) => {
+    requireSessionContext(sessionId, IPC.sessionBackfillStatus);
+    return { ok: true, status: sessionBackfillState };
+  });
+
   handleIpc(IPC.sessionCoverage, (_e, sessionId?: unknown) => {
     const ctx = requireSessionContext(sessionId, IPC.sessionCoverage);
     if (!sessionStore) return { ok: false, error: '会话存储未初始化（见启动日志 session:store-init-failed）' };
@@ -5416,6 +5559,7 @@ async function bootstrap(): Promise<void> {
       ok: true,
       health: sessionStore.health(account),
       agents,
+      unsupported: unsupportedAgentSessionSources(),
       projects: sessionStore.projects(account),
       sources: {
         enabled: sources.filter((s) => existsSync(s.dir)).length,

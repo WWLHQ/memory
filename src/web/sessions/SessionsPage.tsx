@@ -7,8 +7,9 @@ import type { SessionAgentCoverage, SessionRecord, SessionTurn } from '../../cor
 import { takeFocusedSession } from '../shared/sessionFocus.ts';
 import { requestShellView } from '../shared/shellNavigate.ts';
 import {
-  getCoverage, getHandoff, getSession, hostErrorMessage, listSessions, shareSession, summarizeSession,
-  type SessionCoverageResp, type SessionDetailResp,
+  getCoverage, getHandoff, getSession, getSessionBackfillStatus, hostErrorMessage, listSessions, shareSession,
+  startSessionBackfill, summarizeSession,
+  type SessionBackfillStatus, type SessionCoverageResp, type SessionDetailResp,
 } from './sessionsApi.ts';
 
 type Tab = 'summary' | 'pack' | 'turns';
@@ -95,6 +96,7 @@ export function SessionsPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [coverageOpen, setCoverageOpen] = useState(false);
+  const [backfill, setBackfill] = useState<SessionBackfillStatus | null>(null);
   const [focusDetail, setFocusDetail] = useState(false);
   const requested = useRef(parseQuerySession());
   const itemsRef = useRef<SessionRecord[]>([]);
@@ -220,6 +222,48 @@ export function SessionsPage() {
     }
   };
 
+  useEffect(() => {
+    if (!backfill?.running) return;
+    let stopped = false;
+    let timer: number | undefined;
+    const tick = async () => {
+      try {
+        const r = await getSessionBackfillStatus();
+        if (stopped) return;
+        if (r.ok && r.status) {
+          setBackfill(r.status);
+          if (!r.status.running) {
+            setNotice(r.status.error
+              ? `会话回填失败：${r.status.error}`
+              : `会话回填完成：新增/更新 ${r.status.sessionsCreated} / ${r.status.sessionsUpdated} 个会话，补入 ${r.status.turns} 轮`);
+            await loadList(selectedId);
+            return;
+          }
+        }
+      } catch {
+        // 下次轮询继续；不把瞬时 IPC 失败当成回填失败
+      }
+      timer = window.setTimeout(() => void tick(), 1000);
+    };
+    void tick();
+    return () => { stopped = true; if (timer) window.clearTimeout(timer); };
+  }, [backfill?.running, loadList, selectedId]);
+
+  const onBackfill = async () => {
+    if (backfill?.running) return;
+    setBusy('backfill');
+    setNotice('正在回填历史会话：只补会话轮次，不改记忆库。');
+    try {
+      const r = await startSessionBackfill();
+      if (!r.ok) throw new Error(r.error || '会话回填启动失败');
+      setBackfill(r.status ?? { running: true, done: false, rounds: 0, turns: 0, sessionsCreated: 0, sessionsUpdated: 0, skipped: [] });
+    } catch (e) {
+      setError(hostErrorMessage(e));
+    } finally {
+      setBusy('');
+    }
+  };
+
   const onShare = async (next: 'private' | 'project' | 'team') => {
     if (!selected) return;
     if (!canEdit) { setNotice('只有会话所有者或管理员可以修改共享范围'); return; }
@@ -292,6 +336,9 @@ export function SessionsPage() {
           <b>{coverage?.collector?.running ? '采集器运行中' : coverage?.ok ? '采集器已停止' : '采集器状态未知'}</b>
           <span>{coverage?.health ? `${coverage.health.sessions} 会话 / ${coverage.health.turns} 轮次` : '未取数'}</span>
           <button className="sp-btn ghost" type="button" onClick={() => setCoverageOpen(true)}>采集覆盖</button>
+          <button className="sp-btn ghost" type="button" disabled={!!busy || backfill?.running} onClick={() => void onBackfill()}>
+            {backfill?.running ? '回填中…' : '回填历史'}
+          </button>
           <button className="sp-btn ghost" type="button" disabled={loading} onClick={() => void loadList(selectedId)}>刷新</button>
         </div>
       </header>
@@ -635,6 +682,30 @@ export function SessionsPage() {
                 <div className="sp-agent-path mono">{a.source_path || '源路径未取数'}</div>
               </div>
             ))}
+            {(coverage?.unsupported?.length ?? 0) > 0 ? (
+              <div className="sp-unsupported">
+                <b>已安装、暂无稳定会话文件</b>
+                {coverage!.unsupported!.map((u) => (
+                  <div key={`${u.agent}:${u.path}`} className="sp-unsupported-row">
+                    <div className="sp-agent-name"><b>{u.agent}</b><span className="sp-muted">未适配</span></div>
+                    <div className="sp-agent-meta">{u.reason}</div>
+                    <div className="sp-agent-path mono">{u.path}</div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            <div className="sp-backfill">
+              <div className="sp-agent-name"><b>历史会话回填</b><span className={backfill?.error ? 'sp-bad-text' : 'sp-muted'}>
+                {backfill?.error ? `失败：${backfill.error}` : backfill?.running
+                  ? `运行中 · 第 ${backfill.rounds} 轮 · ${backfill.turns} 轮`
+                  : backfill?.done ? `已完成 · ${backfill.sessionsCreated} 新会话 / ${backfill.turns} 轮`
+                    : '未运行'}
+              </span></div>
+              <div className="sp-agent-meta">只补 session_turns，不产记忆、不碰采集游标；L0 锁定时也可运行。</div>
+              <button className="sp-btn" type="button" disabled={!!busy || backfill?.running} onClick={() => void onBackfill()}>
+                {backfill?.running ? '回填中…' : '开始回填历史会话'}
+              </button>
+            </div>
             <div className="sp-drawer-foot">
               <span className="sp-muted">启用/停用请到 Agent 接入页。</span>
               <button className="sp-btn" type="button" onClick={() => requestShellView('agent')}>去 Agent 接入</button>

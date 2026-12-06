@@ -14,6 +14,7 @@ import { SessionStore } from '../sessionStore.ts';
 import {
   defaultAgentSources,
   scanSessionLogs,
+  unsupportedAgentSessionSources,
   type SessionLogSource,
 } from '../sessionCollector.ts';
 
@@ -104,6 +105,33 @@ describe('scanSessionLogs.turns', () => {
     expect(qoderAssistant?.content).toBe('Qoder 助手答复');
   });
 
+  it('sessionOnly 回填：不受 maxItemsPerRun 限制，不产 memories / 不占 roleSkipped', async () => {
+    const base = root();
+    fixtures(base);
+    const seen = new Set<string>();
+    const r = await scanSessionLogs({
+      sources: sources(base),
+      seenHashes: seen,
+      maxItemsPerRun: 1, // 常规采集会在这里被截断；回填必须一次读完
+      maxTurnsPerRun: 10_000,
+      sessionOnly: true,
+    });
+
+    expect(r.items).toHaveLength(0);
+    expect(r.roleSkipped).toBe(0);
+    expect(r.turns).toHaveLength(8);
+    expect(seen.size).toBe(0); // 回填不污染常规采集的幂等集合
+
+    const again = await scanSessionLogs({
+      sources: sources(base),
+      cursor: r.cursors,
+      maxItemsPerRun: 1,
+      maxTurnsPerRun: 10_000,
+      sessionOnly: true,
+    });
+    expect(again.turns).toHaveLength(0);
+  });
+
   it('连续两轮扫描 + SessionStore：会话/轮次不重复', async () => {
     const base = root();
     fixtures(base);
@@ -141,5 +169,35 @@ describe('scanSessionLogs.turns', () => {
     expect(qoder?.parser).toBe('claude-jsonl');
     expect(codex?.dir).toBe(join(home, '.codex', 'sessions'));
     expect(codex?.parser).toBe('codex-jsonl');
+  });
+
+  it('不注册 Trae/Zcode/Cursor/Gemini/Qwen 的假路径；缺失目录不硬扫', () => {
+    const home = root();
+    mkdirSync(join(home, '.qoder-cn', 'projects'), { recursive: true });
+    const all = defaultAgentSources({
+      home,
+      agents: ['Qoder CN', 'Codex', 'Trae Code CN', 'Zcode', 'Cursor', 'Gemini CLI', 'Qwen Code'],
+    });
+    expect(all.some((s) => s.name === 'qoder-cn')).toBe(true);
+    // 本 fixture 没有 ~/.codex：缺失目录不得注册，避免每轮产生“源不存在”的假 skip
+    expect(all.some((s) => s.name === 'codex')).toBe(false);
+    for (const name of ['trae-code-cn', 'zcode', 'cursor', 'gemini-cli', 'qwen-code']) {
+      expect(all.some((s) => s.name === name), name).toBe(false);
+    }
+  });
+
+  it('unsupportedAgentSessionSources 只报告真实存在的路径与原因', () => {
+    const home = root();
+    const appData = join(home, 'Roaming');
+    write(join(appData, 'Trae CN', 'ModularData', 'ai-agent', 'database.db'), 'not-sqlite');
+    write(join(home, '.zcode', 'cli', 'db', 'db.sqlite'), 'SQLite format 3\0');
+    write(join(home, '.cursor', 'mcp.json'), '{}');
+    const list = unsupportedAgentSessionSources({ home, appData });
+    expect(list.map((x) => x.agent)).toEqual(['Trae Code CN', 'Zcode', 'Cursor']);
+    expect(list[0].path).toBe(join(appData, 'Trae CN', 'ModularData', 'ai-agent', 'database.db'));
+    expect(list[0].reason).toContain('加密');
+
+    const empty = unsupportedAgentSessionSources({ home: join(home, 'empty'), appData: join(home, 'none') });
+    expect(empty).toEqual([]);
   });
 });

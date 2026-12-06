@@ -131,6 +131,11 @@ html[data-theme="dark"] .sp-btn.primary { color: #082032; }
 .sp-agent-name b { font-size: 11px; }
 .sp-agent-meta { margin-top: 2px; color: var(--muted); font-size: 9px; }
 .sp-agent-path { margin-top: 3px; overflow-wrap: anywhere; color: var(--ink2); font-size: 9px; }
+.sp-unsupported { margin: 12px 0; padding-top: 10px; border-top: 1px dashed var(--line2); }
+.sp-unsupported > b { display: block; margin-bottom: 8px; font-size: 11px; }
+.sp-unsupported-row { margin-top: 8px; padding: 8px; border: 1px solid var(--line2); border-radius: 6px; }
+.sp-backfill { margin: 12px 0; padding: 10px; border: 1px solid var(--line2); border-radius: 8px; background: var(--bg2); }
+.sp-backfill .sp-btn { margin-top: 8px; }
 .sp-drawer-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 10px; padding-bottom: 6px; border-top: 1px solid var(--line2); }
 .sp-bad-text { color: var(--bad); font-size: 9px; }
 @media (max-width: 1200px) {
