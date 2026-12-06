@@ -202,8 +202,8 @@
 .hm-page .quick-tile span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hm-page .quick-tile em { margin-left: auto; font: 9px var(--mono); font-style: normal; color: var(--dim); }
 
-/* 最近审计：放在整页最下面（页脚之上），与上方双栏留出同样的 10px 间距 */
-.hm-page .home-recent-audit { margin-top: 10px; }
+/* 最近审计：放在整页最下面（页脚之上），宽度与左栏「记忆层级」卡一致 = 内容宽 - 右栏 - 栏间距 */
+.hm-page .home-recent-audit { margin-top: 10px; width: calc(100% - var(--rail-w) - 12px); max-width: 100%; }
 
 /* 层级分布（在左栏内，宽度随左栏 = 与「需要处理」卡同宽） */
 .hm-page .layer-card { margin-top: 0; }
@@ -260,6 +260,7 @@ html[data-theme="dark"] .hm-page .status-row .dot.none { background: var(--muted
 @media (max-width: 900px) {
   .hm-page .ov-module { grid-template-columns: 1fr; }
   .hm-page .home-rail { display: flex; }
+  .hm-page .home-recent-audit { width: 100%; }
 }
 @media (max-width: 800px) {
   .hm-page .home-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }

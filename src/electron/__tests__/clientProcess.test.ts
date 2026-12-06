@@ -1,6 +1,6 @@
 // T6 · 桌面客户端运行态匹配（纯函数，不依赖真实进程表）
 import { describe, expect, it } from 'vitest';
-import { CLIENT_PROCESS_NAMES, matchRunningClients, normalizeProcessName, probeRunningClients, resetProcessCache } from '../clientProcess.ts';
+import { CLIENT_PROCESS_NAMES, matchRunningClients, normalizeProcessName, parseTasklistCsv, probeRunningClients, resetProcessCache } from '../clientProcess.ts';
 
 describe('T6 · matchRunningClients', () => {
   it('进程表里出现 WorkBuddy.exe → workbuddy 已启动、qoder 未启动', () => {
@@ -54,10 +54,26 @@ describe('T6 · matchRunningClients', () => {
     expect(normalizeProcessName('codex-windows-sandbox-service')).toBe('codex-windows-sandbox-service');
   });
 
-  it('映射表包含所有已确认 exe 名的客户端（含 claude-code / codex）', () => {
+  it('映射表包含所有已确认 exe 名的客户端（含 claude-code / codex / scnet）', () => {
     expect(Object.keys(CLIENT_PROCESS_NAMES).sort()).toEqual(
-      ['claude-code', 'codex', 'cursor', 'deepseek-harness', 'qoder-cn', 'trae-cn', 'workbuddy', 'zcode'],
+      ['claude-code', 'codex', 'cursor', 'deepseek-harness', 'qoder-cn', 'scnet', 'trae-cn', 'workbuddy', 'zcode'],
     );
+  });
+
+  it('2026-12-06 实机：SCNet 计算服务进程名「计算服务.exe」→ scnet 已启动', () => {
+    const r = matchRunningClients(['计算服务.exe', 'explorer.exe']);
+    expect(r.scnet).toBe(true);
+  });
+
+  it('tasklist 的 GBK 字节解码后仍能认出「计算服务.exe」（不再因乱码报未启动）', () => {
+    // 「计算服务.exe」的 GBK 字节：计 BC C6 · 算 CB E3 · 服 B7 FE · 务 CE F1
+    const gbkLine = new TextDecoder('gbk').decode(Buffer.from([
+      0x22, 0xbc, 0xc6, 0xcb, 0xe3, 0xb7, 0xfe, 0xce, 0xf1, 0x2e, 0x65, 0x78, 0x65, 0x22,
+      0x2c, 0x22, 0x34, 0x34, 0x37, 0x36, 0x22,
+    ]));
+    const r = matchRunningClients(parseTasklistCsv(gbkLine));
+    expect(parseTasklistCsv(gbkLine)).toEqual(['计算服务.exe']);
+    expect(r.scnet).toBe(true);
   });
 });
 

@@ -85,6 +85,7 @@ describe('DisputePage (P7-T5 编排·真实账本接真版)', () => {
     };
     render(<DisputePage load={async () => [incomplete]} loadHistory={async () => []} />);
     await waitFor(() => expect(screen.getAllByTestId(/^queue-item-/).length).toBe(1));
+    fireEvent.click(screen.getAllByTestId(/^queue-item-/)[0]);
     expect(screen.getAllByTestId(/^queue-item-/)[0]).toHaveTextContent('置信 未记录 / 未记录');
     expect(screen.getByTestId('panel-old')).toHaveTextContent('置信 未记录');
     expect(screen.getByTestId('panel-new')).toHaveTextContent('置信 未记录');

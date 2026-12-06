@@ -186,7 +186,7 @@ export function AgentOnboardPage() {
   /** 最近一次完成扫描的时间（真实 lastOnboardAt，HH:mm） */
   const [lastOnboardAt, setLastOnboardAt] = useState<number | null>(() => initial?.lastOnboardAt ?? null);
   /** 发现信号（关掉的信号不参与下一轮扫描） */
-  const [signals, setSignals] = useState<DiscoverSignals>({ mcp: true, proc: true, hb: true, manual: false });
+  const [signals, setSignals] = useState<DiscoverSignals>({ mcp: true, proc: true, hb: true, manual: true });
   /** 胶囊筛选 / 搜索 / 排序 */
   const [filter, setFilter] = useState<'all' | 'ok' | 'warn'>('all');
   const [query, setQuery] = useState('');

@@ -438,6 +438,9 @@ test.describe('REQ-005 首页与登录 · 点击级 E2E', () => {
     expect(work.y).toBeLessThan(recall.y);
     await expect(page.locator('[data-testid="home-recent-audit"]')).toBeVisible();
     const audit = await box('[data-testid="home-recent-audit"]');
+    // 2026-12-06：最近审计仍在页底，但宽度收窄到与「记忆层级」左栏卡一致
+    expect(audit.x).toBe(a.x);
+    expect(audit.w).toBe(a.w);
     expect(audit.y).toBeGreaterThan(layer.y);
     const engine = await box('[data-testid="home-engine"]');
     const status = await box('[data-testid="home-status"]');

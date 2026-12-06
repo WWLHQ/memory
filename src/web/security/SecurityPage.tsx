@@ -315,6 +315,11 @@ export function SecurityPage() {
   const desensOn = sanitizeL1(probeRaw) !== probeRaw;
   const desensOut = sanitizeL1(probeRaw);
 
+  // 成员会话下 `l0:status` 是管理员专属（主进程 requireAdmin），读不到完整密钥环是权限设计，不是故障；
+  // 成员自己的写锁状态由「我的写解锁」卡负责。这里不再把「普通成员」和「L0 密钥环不可读」计成 2 项需处理。
+  // 若某些环境下成员真读到了 L0 状态（l0 非空），仍按真实状态展示。
+  const memberL0Limited = role === 'member' && !l0;
+
   const checks: Array<{ k: string; v: string; tone: CheckTone; testid: string }> = [
     {
       k: '登录会话',
@@ -327,8 +332,9 @@ export function SecurityPage() {
     {
       k: '管理员角色',
       testid: 'chk-role',
-      tone: role === 'admin' ? 'ok' : 'warn',
-      v: role === 'admin' ? '管理员（维护操作可用）' : role === 'member' ? '普通成员（维护操作只读）' : '未登录（维护操作不可用）',
+      // 成员是有效角色，只是维护操作只读；不计为「需处理」，未登录才需处理。
+      tone: role === 'admin' ? 'ok' : role === 'member' ? 'info' : 'warn',
+      v: role === 'admin' ? '管理员（维护操作可用）' : role === 'member' ? '普通成员（维护操作只读；需要维护时切换管理员）' : '未登录（维护操作不可用）',
     },
     {
       k: '密码策略',
@@ -339,10 +345,14 @@ export function SecurityPage() {
     {
       k: 'L0 密钥环',
       testid: 'chk-l0',
-      tone: l0Err ? 'err' : l0 ? (l0.write_unlocked ? 'warn' : 'ok') : 'info',
-      v: l0Err ? `读取失败：${humanError(l0Err)}` : l0
-        ? `管理密码包装 ${l0.has_admin_wrap ? '已设置' : '未设置'} · 写密钥 ${l0.write_unlocked ? '已解锁' : '锁定'} · 活跃授权 ${l0.active_grants}`
-        : '读取中…',
+      tone: l0Err ? (memberL0Limited ? 'info' : 'err') : l0 ? (l0.write_unlocked ? 'warn' : 'ok') : 'info',
+      v: memberL0Limited
+        ? '成员只读：完整密钥环仅管理员可读；写锁状态看「我的写解锁」卡'
+        : l0Err
+          ? `读取失败：${humanError(l0Err)}`
+          : l0
+            ? `管理密码包装 ${l0.has_admin_wrap ? '已设置' : '未设置'} · 写密钥 ${l0.write_unlocked ? '已解锁' : '锁定'} · 活跃授权 ${l0.active_grants}`
+            : '读取中…',
     },
     {
       k: 'L0 读写审计',
@@ -462,8 +472,8 @@ return (
           </div>
           <div className="cx-kpi">
             <div className="k">L0 密钥环</div>
-            <div className={`v sm${l0Err ? ' err' : ''}`}>{l0Err ? '不可用' : l0 ? (l0.write_unlocked ? '已解锁' : '已锁定') : '读取中'}</div>
-            <div className={l0Err ? 'd err' : 'd'} title={l0Err || undefined}>{l0Err ? humanError(l0Err) : l0 ? `包装${l0.has_admin_wrap ? '已设置' : '未设置'} · 活跃授权 ${l0.active_grants}` : '读取内核密钥环状态中'}</div>
+            <div className={`v sm${l0Err && !memberL0Limited ? ' err' : ''}`}>{memberL0Limited ? '成员只读' : l0Err ? '不可用' : l0 ? (l0.write_unlocked ? '已解锁' : '已锁定') : '读取中'}</div>
+            <div className={l0Err && !memberL0Limited ? 'd err' : 'd'} title={l0Err || undefined}>{memberL0Limited ? '完整密钥环仅管理员可读；写锁见「我的写解锁」' : l0Err ? humanError(l0Err) : l0 ? `包装${l0.has_admin_wrap ? '已设置' : '未设置'} · 活跃授权 ${l0.active_grants}` : '读取内核密钥环状态中'}</div>
           </div>
           <div className="cx-kpi">
             <div className="k">待处理</div>
@@ -599,7 +609,7 @@ return (
                   <div className="sec-shortcuts">
                     <button type="button" className="cx-btn" data-testid="security-jump-accounts" onClick={() => jumpToTab(1, 'admin-accounts-card')}>成员与角色 <b>{role === 'admin' ? accounts.length : '未取数'}</b></button>
                     <button type="button" className="cx-btn" data-testid="security-jump-policy" onClick={() => jumpToTab(1, 'pwd-upper')}>密码策略 <b>{policyErr ? '默认值' : policy.min_len}</b></button>
-                    <button type="button" className="cx-btn" data-testid="security-jump-l0" onClick={() => jumpToTab(1, 'l0-admin-card')}>解锁 L0 <b>{l0Err ? '不可用' : l0?.write_unlocked ? '已解锁' : '锁定'}</b></button>
+                    <button type="button" className="cx-btn" data-testid="security-jump-l0" onClick={() => jumpToTab(1, 'l0-admin-card')}>解锁 L0 <b>{memberL0Limited ? '成员只读' : l0Err ? '不可用' : l0?.write_unlocked ? '已解锁' : '锁定'}</b></button>
                     <button type="button" className="cx-btn" data-testid="security-jump-danger" onClick={() => setTab(3)}>维护任务 <b>{MAINT_TASK_COUNT}</b></button>
                   </div>
                 </div>

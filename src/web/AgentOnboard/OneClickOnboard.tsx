@@ -17,7 +17,7 @@ const SIGNALS = [
   { value: 'mcp', label: 'MCP 注册表', defChecked: true },
   { value: 'proc', label: '本机进程', defChecked: true },
   { value: 'hb', label: 'Webhook 心跳', defChecked: true },
-  { value: 'manual', label: '手动兜底', defChecked: false },
+  { value: 'manual', label: '手动兜底', defChecked: true },
 ] as const;
 
 /** 徽标 p0/p1/p2/p3 → 设计稿 af-badge 同色系 */

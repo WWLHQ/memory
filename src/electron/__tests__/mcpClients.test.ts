@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { MCP_ENDPOINT, enableMcpClient, expandHome, scanMcpClients, snippetForClient, wireMcpClient } from '../mcpClients.ts';
+import { MCP_ENDPOINT, enableMcpClient, expandHome, resolveAppDataDir, scanMcpClients, snippetForClient, wireMcpClient } from '../mcpClients.ts';
 
 const TOKEN = 'node-token-xyz789';
 const temps: string[] = [];
@@ -304,6 +304,18 @@ describe('批次27 Trae CN 真写', () => {
   test('%APPDATA% 路径展开', () => {
     expect(expandHome('%APPDATA%/Trae CN/User/mcp.json', '/h', '/a')).toBe(join('/a', 'Trae CN/User/mcp.json'));
     expect(expandHome('~/.x', '/h', '/a')).toBe(join('/h', '.x'));
+  });
+
+  test('2026-12-06：APPDATA 指向不存在目录时回退到用户目录，Trae 配置不再误判缺失', () => {
+    const home = tempHome();
+    const old = process.env.APPDATA;
+    try {
+      process.env.APPDATA = join(home, 'no-such-appdata');
+      expect(resolveAppDataDir(home)).toBe(join(home, 'AppData', 'Roaming'));
+    } finally {
+      if (old === undefined) delete process.env.APPDATA;
+      else process.env.APPDATA = old;
+    }
   });
 
   test('Trae：已有其它服务器 → missing_entry；一键写入保留原条目并补本服务；复扫 wired', () => {

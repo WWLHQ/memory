@@ -313,16 +313,11 @@ export function SetupPage({ onNavigate }: { onNavigate?: (url: string) => void }
 
   return (
     <div className="sw-page" data-testid="setup-page">
-      {/* 顶栏与内容区分离：内容区独立滚动，必办条与状态栏是内容流末尾的普通节点。 */}
-      <header className="sw-topbar">
-        <span className="sw-logo" aria-hidden="true">MA</span>
-        <span className="sw-product">MultiAgent Memory</span>
-        <span className="sw-pill">首次设置</span>
-        <span className="sw-topbar-right"><span>本机</span><span>v0.1.0</span></span>
-      </header>
+      {/* 2026-12-06 用户要求：取消顶部栏，内容区从「首启设置」页头直接开始；
+          内容区仍独立滚动，必办条与状态栏是内容流末尾的普通节点。 */}
       <div className="sw-scroll" data-testid="setup-scroll">
       <div className="sw-pagehead">
-        <h1>首次设置</h1>
+        <h1>首启设置</h1>
         <p className="sw-subline" data-testid="setup-intro">
           <span className="sw-live-dot" aria-hidden="true" />
           <span>本机运行</span><span className="sw-sep" />
@@ -334,7 +329,7 @@ export function SetupPage({ onNavigate }: { onNavigate?: (url: string) => void }
       {err && <div className="sw-error" role="alert" data-testid="setup-error">⚠️ {err}</div>}
 
       {/* ── 下划线页签：前三步必做，精炼模型可选；状态来自 setup:state ── */}
-      <nav className="sw-steps" data-testid="setup-progress" aria-label="首次设置步骤">
+      <nav className="sw-steps" data-testid="setup-progress" aria-label="首启设置步骤">
         <span className="sw-sr">进度 · 三步必做 · 备份至少一处</span>
         {[
           { n: '1', title: '数据位置', ok: step1Done && backupDone, skip: false, chip: 'setup-chip-①', opt: false },

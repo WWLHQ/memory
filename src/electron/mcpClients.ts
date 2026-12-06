@@ -142,11 +142,24 @@ export interface McpWireResult {
   error?: string;
 }
 
+/**
+ * 解析 Windows 的 `%APPDATA%`。
+ * 2026-12-06 实机：宿主/启动脚本可能注入一个**不存在**的 APPDATA（本机为 C:\LHQ\AppData\Roaming），
+ * 旧实现直接采用环境变量，导致真实存在的 `C:\Users\LHQ\AppData\Roaming\Trae CN\User\mcp.json` 被判「配置缺失」。
+ * 只有环境变量指向真实存在的目录才采用，否则回退到当前用户目录下的 AppData/Roaming。
+ * 测试与调用方仍可显式传 appData 覆盖本函数。
+ */
+export function resolveAppDataDir(home = homedir()): string {
+  const env = process.env.APPDATA?.trim();
+  if (env && existsSync(env)) return env;
+  return join(home, 'AppData', 'Roaming');
+}
+
 /** ~ → home；%APPDATA%/ → Roaming；其它相对路径按 home 拼接 */
 export function expandHome(
   rel: string,
   home = homedir(),
-  appData = process.env.APPDATA ?? join(home, 'AppData', 'Roaming'),
+  appData = resolveAppDataDir(home),
 ): string {
   if (rel === '~') return home;
   if (rel.startsWith('~/')) return join(home, rel.slice(2));
@@ -258,7 +271,7 @@ export function scanMcpClients(options: {
   recallEvidence?: readonly McpRecallEvidence[];
 } = {}): McpClientsScan {
   const home = options.home ?? homedir();
-  const appData = options.appData ?? process.env.APPDATA ?? join(home, 'AppData', 'Roaming');
+  const appData = options.appData ?? resolveAppDataDir(home);
   const endpoint = options.endpoint ?? MCP_ENDPOINT;
   const clients: McpClientStatus[] = MCP_CLIENT_SPECS.map((spec) => {
     const path = spec.configPath ? expandHome(spec.configPath, home, appData) : null;
@@ -413,7 +426,7 @@ export function readStoredToken(
     return spec.inheritsFrom ? readStoredToken(spec.inheritsFrom, options) : null;
   }
   const home = options.home ?? homedir();
-  const appData = options.appData ?? process.env.APPDATA ?? join(home, 'AppData', 'Roaming');
+  const appData = options.appData ?? resolveAppDataDir(home);
   const path = expandHome(spec.configPath, home, appData);
   const read = readConfig(path, spec.format);
   if (read.error) return null;
@@ -452,7 +465,7 @@ function wireMcpRow(
     return { ok: false, error: '该客户端不支持自动写入（请复制配置片段后手工添加）' };
   }
   const home = options.home ?? homedir();
-  const appData = options.appData ?? process.env.APPDATA ?? join(home, 'AppData', 'Roaming');
+  const appData = options.appData ?? resolveAppDataDir(home);
   const endpoint = options.endpoint ?? MCP_ENDPOINT;
   const wantStdio = options.mode === 'stdio';
   let stdio: McpStdioTarget | undefined;
@@ -587,7 +600,7 @@ export function enableMcpClient(
     return { ok: false, error: '该客户端配置不是 JSON，暂不支持自动打开开关（请到设置中手动打开）' };
   }
   const home = options.home ?? homedir();
-  const appData = options.appData ?? process.env.APPDATA ?? join(home, 'AppData', 'Roaming');
+  const appData = options.appData ?? resolveAppDataDir(home);
   const endpoint = options.endpoint ?? MCP_ENDPOINT;
   const path = expandHome(spec.configPath, home, appData);
   const read = readConfig(path, spec.format);

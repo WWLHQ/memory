@@ -41,33 +41,7 @@ html:has(.sw-page:not(.sw-page-solo)), body:has(.sw-page:not(.sw-page-solo)), #r
 }
 .sw-page-solo .sw-card { width: min(720px, 100%); margin: 0; }
 
-/* ── 顶栏（整页宽，不随内容滚动） ─────────────────────────── */
-.sw-topbar {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  height: 54px;
-  padding: 0 30px;
-  background: var(--sw-card);
-  border-bottom: 1px solid var(--sw-line);
-}
-.sw-logo {
-  width: 24px; height: 24px; border-radius: 6px; flex: none;
-  background: #1e293b; color: #fff;
-  font: 700 9px/24px var(--sw-mono); text-align: center; letter-spacing: .2px;
-}
-.sw-product { font-size: 13px; font-weight: 650; color: var(--sw-ink); white-space: nowrap; }
-.sw-pill {
-  font-size: 11px; color: var(--sw-primary); background: #e8f4f8;
-  border: 1px solid #cfe8ef; border-radius: 999px; padding: 2px 9px; white-space: nowrap;
-}
-.sw-topbar-right {
-  margin-left: auto; display: flex; align-items: center; gap: 10px;
-  font-size: 11px; color: var(--sw-faint); white-space: nowrap;
-}
-
-/* ── 内容区（唯一滚动容器） ─────────────────────────────── */
+/* ── 内容区（唯一滚动容器；2026-12-06 起取消顶部栏） ───────── */
 .sw-scroll {
   flex: 1 1 auto;
   min-height: 0;
@@ -308,8 +282,6 @@ html[data-theme="dark"] .sw-page {
   --sw-red: #f87171;
   --sw-red-soft: rgba(248, 113, 113, .10);
 }
-html[data-theme="dark"] .sw-logo { background: #e4edf8; color: #06121f; }
-html[data-theme="dark"] .sw-pill { background: rgba(34, 211, 238, .10); border-color: #22505c; }
 html[data-theme="dark"] .sw-input,
 html[data-theme="dark"] .sw-btn,
 html[data-theme="dark"] .sw-dot { border-color: #2a3e60; }
@@ -326,7 +298,6 @@ html[data-theme="dark"] .sw-foot { box-shadow: 0 1px 2px rgba(0, 0, 0, .30); }
 html[data-theme="dark"] .sw-modal { box-shadow: 0 16px 40px rgba(0, 0, 0, .55); }
 
 @media (max-width: 760px) {
-  .sw-topbar { padding: 0 16px; }
   .sw-scroll { padding: 16px 16px 0; }
   .sw-steps { gap: 16px; }
   .sw-step { gap: 5px; }

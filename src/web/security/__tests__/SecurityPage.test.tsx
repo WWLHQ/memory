@@ -402,23 +402,18 @@ describe('SecurityPage (P12-T4 编排)', () => {
     await waitFor(() => expect(screen.getByTestId('chk-chain')).toHaveTextContent(/sealed 2/));
   });
 
-  it('需处理项：成员会话下管理员/L0 不再给死路按钮，改为「退出换管理员登录」的可执行入口', async () => {
+  it('2026-12-06：成员会话不再把「普通成员」和「L0 密钥环需管理员」计成 2 项需处理', async () => {
     session.role = 'member';
     render(<SecurityPage />);
     const chip = screen.getByTestId('security-issue-chip');
-    await waitFor(() => expect(chip.textContent).toMatch(/项需处理/));
-    fireEvent.click(chip);
-    const roleIssue = screen.getByTestId('sec-issue-chk-role');
-    // 人话：讲清是权限设计不是故障，且点名"自己没法提权"
-    expect(roleIssue.textContent).toContain('普通成员');
-    expect(roleIssue.textContent).toContain('不能自提权');
-    // 按钮是真正可执行的方向（换管理员账号），不再跳到对成员禁用的账号表/L0 卡
-    const fixBtn = screen.getAllByTestId('sec-fix-admin-login');
-    expect(fixBtn.length).toBeGreaterThan(0);
-    expect(fixBtn[0].textContent).toContain('管理员账号重新登录');
-    expect(screen.queryByTestId('sec-fix-role')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('sec-fix-l0')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('sec-fix-chain')).not.toBeInTheDocument();
+    await waitFor(() => expect(chip.textContent).toBe('全部检查通过'));
+    expect(chip).toBeDisabled();
+    expect(screen.queryByTestId('sec-issue-chk-role')).toBeNull();
+    expect(screen.queryByTestId('sec-issue-chk-l0')).toBeNull();
+    expect(screen.queryByTestId('sec-fix-admin-login')).toBeNull();
+    // 角色仍如实展示「普通成员」，只是不再算异常
+    expect(screen.getByTestId('chk-role').textContent).toContain('普通成员');
+    expect(screen.getByTestId('chk-l0').textContent).toContain('成员只读');
   });
 
   it('跟随壳层深色主题：挂载即设置 html[data-theme="dark"]', () => {

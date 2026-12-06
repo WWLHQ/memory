@@ -137,9 +137,11 @@ describe('SetupPage（批次37-B 首启强制向导）', () => {
     expect(screen.queryByTestId('setup-step-dirs')).toBeNull();
   });
 
-  it('挂载即读主进程进度：两个库路径与「新库/沿用」按真值回显', async () => {
+  it('挂载即读主进程进度：两个库路径与「新库/沿用」按真值回显；标题为首启设置且无顶部栏', async () => {
     const { state } = mockHost({ state: WITH_FILES });
     render(<SetupPage />);
+    expect(screen.getByRole('heading', { name: '首启设置' })).toBeInTheDocument();
+    expect(document.querySelector('.sw-topbar')).toBeNull();
     await waitFor(() => expect(screen.getByTestId('setup-step-dirs')).toBeInTheDocument());
     expect(state).toHaveBeenCalled();
     const dirs = screen.getByTestId('setup-step-dirs').textContent ?? '';

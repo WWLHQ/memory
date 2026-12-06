@@ -12,6 +12,9 @@ export const CLIENT_PROCESS_NAMES: Record<string, readonly string[]> = {
   'claude-code': ['claude'],
   'codex': ['codex'],
   'trae-cn': ['trae cn', 'trae'],
+  // 2026-12-06 实机：SCNet 客户端主进程是「计算服务.exe」（D:\Program Files\scnet-client）。
+  // 旧表没有它 → 面板只能显示「不可测」；补上真实进程名后按进程判定已启动/未启动。
+  'scnet': ['计算服务', 'scnet-client', 'scnet'],
   'cursor': ['cursor'],
   'workbuddy': ['workbuddy-app', 'workbuddy'],
   'zcode': ['zcode'],
@@ -35,16 +38,42 @@ export function matchRunningClients(processNames: readonly string[]): Record<str
   return out;
 }
 
-/** 列出当前进程名（失败不抛：返回空数组，扫描照常）。 */
+/** 解析 `tasklist /FO CSV /NH`：每行第一个 CSV 字段即映像名。 */
+export function parseTasklistCsv(text: string): string[] {
+  return text.split(/\r?\n/)
+    .map((line) => /^"([^"]+)"/.exec(line.trim())?.[1] ?? '')
+    .filter((n) => n.length > 0);
+}
+
+/**
+ * 列出当前进程名（失败不抛：返回空数组，扫描照常）。
+ * 2026-12-06 实机纠错：Windows `tasklist` 按系统 OEM 代码页输出（本机 GBK），
+ * 直接按 UTF-8 解码会把「计算服务.exe」变成乱码 → SCNet 明明开着仍显示「未启动」。
+ * 首选 PowerShell 并以 UTF-8 输出（约 190ms）；不可用时回退 tasklist + GBK 解码。
+ */
 export function listProcessNames(): string[] {
   try {
     if (process.platform === 'win32') {
-      const out = execSync('tasklist /FO CSV /NH', {
-        encoding: 'utf8', windowsHide: true, timeout: 4000,
+      try {
+        const out = execSync(
+          'powershell -NoProfile -NonInteractive -Command "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Get-Process | ForEach-Object { $_.ProcessName }"',
+          { encoding: 'utf8', windowsHide: true, timeout: 4000 },
+        );
+        const names = out.split(/\r?\n/).map((n) => n.trim()).filter((n) => n.length > 0);
+        if (names.length > 0) return names;
+      } catch {
+        // PowerShell 不可用：回退 tasklist（保持旧路径可用）
+      }
+      const buf = execSync('tasklist /FO CSV /NH', {
+        encoding: 'buffer', windowsHide: true, timeout: 4000,
       });
-      return out.split(/\r?\n/)
-        .map((line) => /^"([^"]+)"/.exec(line.trim())?.[1] ?? '')
-        .filter((n) => n.length > 0);
+      let text: string;
+      try {
+        text = new TextDecoder('gbk').decode(buf);
+      } catch {
+        text = buf.toString('utf8');
+      }
+      return parseTasklistCsv(text);
     }
     const out = execSync('ps -A -o comm=', { encoding: 'utf8', timeout: 4000 });
     return out.split(/\r?\n/)

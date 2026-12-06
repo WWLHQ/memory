@@ -484,8 +484,11 @@ describe('工作台壳层', () => {
 
     // 直接用目标文档派发 contextmenu（createHTMLDocument 无 defaultView，RTL fireEvent 取不到 window）
     const fireCtx = (node: Element, x: number, y: number) => {
-      const ev = doc.createEvent('MouseEvent');
-      ev.initMouseEvent('contextmenu', true, true, window, 0, x, y, x, y, false, false, false, false, 2, null);
+      // createHTMLDocument 无 defaultView，不能把全局 window 传给 initMouseEvent（jsdom 会拒绝跨文档 Window）；
+      // 直接构造全局 MouseEvent 再派发到目标文档节点，壳层只读坐标与 button。
+      const ev = new window.MouseEvent('contextmenu', {
+        bubbles: true, cancelable: true, clientX: x, clientY: y, screenX: x, screenY: y, button: 2,
+      });
       act(() => { node.dispatchEvent(ev); });
       return ev;
     };
@@ -578,8 +581,9 @@ describe('工作台壳层', () => {
     const tr = doc.createElement('tr');
     tr.setAttribute('data-testid', 'row-mem_fixture_2');
     (doc.body ?? doc.documentElement).appendChild(tr);
-    const ev = doc.createEvent('MouseEvent');
-    ev.initMouseEvent('contextmenu', true, true, window, 0, 0, 0, 0, 0, false, false, false, false, 2, null);
+    const ev = new window.MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, clientX: 0, clientY: 0, screenX: 0, screenY: 0, button: 2,
+    });
     act(() => { tr.dispatchEvent(ev); });
     expect(screen.getByTestId('ctx-rowmenu-details')).toBeDisabled();
     expect(screen.getByTestId('ctx-rowmenu-details').getAttribute('title')).toContain('记忆管理页');
