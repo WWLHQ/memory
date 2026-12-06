@@ -399,14 +399,29 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
    *  否则不继承任何召回状态/调用方归因（防伪造「已召回」与污染 client 审计）。 */
   const bindingBySession = new Map<string, string>();
   /**
-   * 批次47（L2）+ 第四层（2026-11-17）：会话 → **最近一次调用 recall_memory 的时间戳**。
+   * 批次47（L2）+ 第四层（2026-11-17）+ 2026-12-06 归因改造：
+   * 归因键 → **最近一次调用 recall_memory 的时间戳**。
    * 只跟踪「带 Mcp-Session-Id 的可靠会话」——会话身份由服务端在 initialize 时签发并关联（协议级，不依赖客户端配置），
    * 因此对标准 MCP 客户端身份可靠；不带会话头的 UA 兜底请求一律按「不可靠」处理（只软提醒、不硬拦，防 §9 串号误杀）。
    *
    * 为什么从布尔改成时间戳：布尔是会话级口径——一次召回就把整个会话解锁，之后每一轮都放行，
    * 硬拦截等于形同虚设。存时间戳才能和「钩子账本里最近一轮的起点」比大小，判出「本轮有没有召回」。
+   *
+   * 为什么 key 从 sid 换成 actor（2026-12-06）：富媒体宿主每次 tools/call 重建 Mcp-Session-Id，
+   * 用 sid 作 key 会让「recall 记在 sid-A、write 落在 sid-B」→ 明明召回过却被硬拦。
+   * 改成 client（显式身份头优先）+ 租户三元组 + 轮起点：同一宿主同一用户跨 sid 共享召回状态，
+   * 不同 client / 不同 user 仍严格隔离，硬拦强度不变（不降级软提醒）。
+   * roundAt 为 null（账本读不到）时带 'session' 后缀 → 退化为进程内会话级，不跨轮误放行。
    */
-  const recallAtBySession = new Map<string, number>();
+  const recallAtByActor = new Map<string, number>();
+  /**
+   * 只有声明了 X-Memagent-Client 显式身份头的宿主才启用跨 sid 归因。
+   * 未声明的客户端一律退回 sid（既有行为逐字不变，A 闸门零回归）。
+   */
+  const actorKey = (attributionClient: string | undefined, acct: McpAccount, sid: string, roundAt: number | null): string =>
+    attributionClient
+      ? ['actor', attributionClient, acct.enterprise_id, acct.team_id, acct.user_id, roundAt ?? 'session'].join('\u0000')
+      : ['sid', sid].join('\u0000');
   /** 轮级开关（可传求值函数，与 strictRecallGate 同法） */
   const roundScoped = (): boolean => {
     const v = opts.roundScopedRecall;
@@ -614,7 +629,7 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
     toolName: string, reliable: boolean, firstCall: boolean, recalledBefore: boolean, sid: string,
     client: string, acct: McpAccount,
     /** 第四层：把「这次按什么口径判的」也写进审计——否则事后无法区分会话级与轮级 */
-    round?: { roundScoped: boolean; roundAt: number | null; recallAt: number | null },
+    round?: { roundScoped: boolean; roundAt: number | null; recallAt: number | null; actor?: string; actorAttribution?: boolean },
   ): Promise<void> {
     try {
       const record: AuditRecord = {
@@ -629,6 +644,13 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
           first_call: reliable ? firstCall : false,
           recalled_before: reliable ? recalledBefore : false,
           tool: toolName,
+          ...(round?.actorAttribution && round.actor
+            ? {
+              // 归因键只落脱敏哈希，禁止明文 client+user 进审计（脱敏红线）。
+              actor_key_hash: createHash('sha256').update(round.actor, 'utf8').digest('hex').slice(0, 12),
+              attribution: 'actor',
+            }
+            : { attribution: 'sid' }),
           ...(round?.roundScoped
             ? { round_scoped: true, round_at: round.roundAt, recall_at: round.recallAt }
             : {}),
@@ -668,7 +690,7 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
    *  @param renderFold 本请求是否声明了折叠渲染能力（`X-Memagent-Render: fold`，T8）；只影响 recall 档位
    *  @param renderFoldFlat 本请求是否声明「只能折叠一层」（`X-Memagent-Render: fold-flat`，2026-11-29）；
    *         仍走气泡档，但四段不嵌套（SCNet 实测会把嵌套 `<details>` 提升为同级行） */
-  async function handleRpc(req: Record<string, unknown>, client: string, acct: McpAccount, incomingSid: string, renderFold = false, strictGate = false, renderFoldFlat = false): Promise<Record<string, unknown>> {
+  async function handleRpc(req: Record<string, unknown>, client: string, acct: McpAccount, incomingSid: string, renderFold = false, strictGate = false, renderFoldFlat = false, attributionClient?: string): Promise<Record<string, unknown>> {
     const method = String(req.method ?? '');
     const id = ('id' in req ? (req.id as number | string | null | undefined) : null) ?? null;
     const params = (req.params && typeof req.params === 'object' ? req.params : {}) as Record<string, unknown>;
@@ -710,9 +732,11 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
          *   轮级（roundScopedRecall）：召回时间必须晚于「钩子账本里最近一轮」的起点。
          * 账本读不到（钩子没装 / 文件被删）→ 退回会话级，不让读盘故障把工具全锁死。
          */
-        const recallAt = reliable ? recallAtBySession.get(incomingSid) : undefined;
         const useRound = reliable && roundScoped();
         const roundAt = useRound ? await currentRoundAt() : null;
+        // 归因键按 client+user+轮起点取（仅显式身份头宿主）；computed 必须在 roundAt 之后。
+        const actor = actorKey(attributionClient, acct, incomingSid, roundAt);
+        const recallAt = reliable ? recallAtByActor.get(actor) : undefined;
         const recalled = recallAt !== undefined && (!useRound || roundAt === null || recallAt > roundAt);
         // 批次47（L3-b）：首调合规审计（在标记 called/recalled 之前取快照，确保 first_call / recalled_before 准确）。
         const firstCall = reliable && !calledBySession.has(incomingSid);
@@ -720,6 +744,8 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
           roundScoped: useRound,
           roundAt,
           recallAt: recallAt ?? null,
+          actor,
+          actorAttribution: Boolean(attributionClient),
         });
         if (reliable) rememberSession(calledBySession, incomingSid, true);
         // P1-9：门禁段结束——含 currentRoundAt() 读钩子账本 + emitMcpCallAudit 落盘，二者都在内核之外
@@ -745,9 +771,10 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
             },
           };
         }
-        // recall 调用即记录本会话的召回时间（仅可靠会话跟踪；不可靠会话无法可靠归因，按软提醒常驻处理）。
+        // recall 调用即按 actor 记召回时间（仅可靠会话跟踪；不可靠会话无法可靠归因，按软提醒常驻处理）。
+        // key 用 client+user+轮起点而非 sid：宿主每次调用换 sid 时仍能跨调用共享召回状态。
         if (name === 'recall_memory' && reliable) {
-          rememberSession(recallAtBySession, incomingSid, Date.now());
+          rememberSession(recallAtByActor, actor, Date.now());
         }
         try {
           const out = await callTool(name, args, client, acct, renderFold, renderFoldFlat);
@@ -1020,7 +1047,7 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
             ?? (ua && (isIdentifiableUserAgent(ua) || isTrustedClientSelfName(uaCached)) ? uaCached : undefined)
             ?? clientFromUserAgent(ua);
 
-          const rpcResp = await handleRpc(payload, client, reqAccount, incomingSid, renderFold, strictGate, renderFoldFlat);
+          const rpcResp = await handleRpc(payload, client, reqAccount, incomingSid, renderFold, strictGate, renderFoldFlat, declaredClient);
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify(rpcResp));
         } catch (e) {
