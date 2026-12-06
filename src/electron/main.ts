@@ -4294,6 +4294,23 @@ async function bootstrap(): Promise<void> {
       catch (e) { void mlog('hybrid:warm-error', { reason: String((e as Error)?.message ?? e) }); }
     }, 15_000).unref?.();
   }
+  // 进程内召回候选缓存预热（2026-12-06）：list 段每召 ~500ms 来自 48MB doc 读取+解析，
+  // 常驻后命中≈0ms。10s 启动空闲期把高频 project 读一次进缓存，首召不再付这笔钱；
+  // 失败只降命中率、不改账本（warmListCache 内部异常照常抛到这里的 catch）。
+  {
+    const cacheTimer = setTimeout(() => {
+      const t0 = Date.now();
+      void Promise.all([
+        storage.warmListCache({ project_id: 'P1' }),
+        storage.warmListCache({ project_id: 'P_SYSTEM' }),
+      ]).then(([p1, system]) => {
+        void mlog('list-cache:warm', { p1, system, ms: Date.now() - t0, ...storage.listCacheStats() });
+      }).catch((e) => {
+        void mlog('list-cache:warm-error', { reason: String((e as Error)?.message ?? e) });
+      });
+    }, 10_000);
+    cacheTimer.unref?.();
+  }
   // P2（2026-12-05）：持久向量全量预热——把每条可召回正文的 bge-m3 向量铺进
   // dense-vectors.sqlite.db，召回只再编码 query（候选全命中缓存）。
   //  - 幂等：命中即跳过，跑两次的第二次 encoded=0（不烧 CPU）。

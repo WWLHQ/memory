@@ -54,6 +54,17 @@ export class SqliteStorage implements StorageBackend {
   private pendingL0Deletes = new Set<string>();
   /** A 方案：dense 索引映射钩子（装配层补注；null = 未接入，行为与改造前逐字一致） */
   private denseIndex: DenseIndexHook | null;
+  /**
+   * 进程内召回候选缓存（2026-12-06）：listMemories 每次读 48MB doc + JSON.parse ≈500ms，
+   * 命中缓存 ≈0ms。按 project 维护 `mem_id → Memory` 有序表（插入顺序 = rowid 顺序），
+   * 写回 access_count 时只局部打补丁，绝不整批清空——否则每次召回后的 writeback 都会
+   * 让下一次召回重新付 500ms。无 project_id 的全库读口明确绕过，避免同一批对象再驻留一份。
+   */
+  private listCache = new Map<string, Map<string, Memory>>();
+  private listCacheVersion = -1;
+  private listCacheHits = 0;
+  private listCacheMisses = 0;
+  private listCacheEnabled = true;
 
   constructor(dbPath: string, opts: SqliteStorageOptions = {}) {
     this.opts = opts;
@@ -144,6 +155,7 @@ export class SqliteStorage implements StorageBackend {
            doc = excluded.doc`,
       )
       .run(row.mem_id, row.project_id, row.layer, row.decay_class, JSON.stringify(row));
+    this.patchListCache(row); // 本连接写不改变 data_version → 按 mem_id 局部打补丁
     // 账本提交之后才通知索引：先建映射再落库，会留下「索引有这条、账本没有」的幽灵条目
     this.notifyDenseEnsure(row.mem_id, row.content);
     await this.flushPendingL0Deletes();
@@ -172,7 +184,83 @@ export class SqliteStorage implements StorageBackend {
     return m && !m.deleted ? m : null; // 墓碑对常规读取不可见
   }
 
+  /**
+   * 只缓存「单 project、无墓碑/层/衰减额外过滤」的读口——这正是召回 P1/P_SYSTEM 的形状。
+   * 其它形状仍走库，避免为一个罕见 filter 再驻留一份 8500 条对象。
+   */
+  private listCacheProject(filter: Filter): string | null {
+    if (!filter.project_id || filter.layer || filter.decay_class || filter.include_deleted) return null;
+    return filter.project_id;
+  }
+
+  /** 跨连接写检测：SQLite 的 data_version 对本连接自己的写不变，对外部连接写 +1。 */
+  private currentDataVersion(): number {
+    try {
+      const row = this.db.prepare('PRAGMA data_version').get() as { data_version?: number } | undefined;
+      return Number(row?.data_version ?? 0);
+    } catch {
+      return 0; // 探测失败就退化成「版本未知」：下次读仍走库，绝不拿旧缓存冒充
+    }
+  }
+
+  /** 外部连接写过 → 整批作废；本连接的写走下面的 patch，不调这里。 */
+  private invalidateListCache(): void {
+    this.listCache.clear();
+  }
+
+  /** 本连接写：按 mem_id 局部打补丁，writeback 改 access_count 不再让下次召回重付 500ms。 */
+  private patchListCache(row: Memory): void {
+    for (const [pid, map] of this.listCache) {
+      if (pid !== row.project_id && map.has(row.mem_id)) map.delete(row.mem_id); // project 迁移
+    }
+    const map = this.listCache.get(row.project_id);
+    if (!map) return; // 该 project 尚未缓存 → 按需从库装载，无需提前占内存
+    map.set(row.mem_id, JSON.parse(JSON.stringify(row)) as Memory); // 与落库 doc 同构（undefined 字段不残留）
+  }
+
+  private dropFromListCache(mem_id: string): void {
+    for (const map of this.listCache.values()) map.delete(mem_id);
+  }
+
+  /** 启动空闲预热：把指定 project 的候选集读一次进缓存；失败只影响命中率，不改账本。 */
+  async warmListCache(filter: Filter = { project_id: 'P1' }): Promise<number> {
+    return (await this.listMemories(filter)).length;
+  }
+
+  /** 逃生阀/测试钩子：关闭后所有读口走库，结果口径不变（C 变异验证用）。 */
+  setListCacheEnabled(enabled: boolean): void {
+    this.listCacheEnabled = enabled;
+    if (!enabled) this.invalidateListCache();
+  }
+
+  clearListCache(): void { this.invalidateListCache(); }
+
+  listCacheStats(): { enabled: boolean; entries: number; hits: number; misses: number } {
+    return {
+      enabled: this.listCacheEnabled,
+      entries: this.listCache.size,
+      hits: this.listCacheHits,
+      misses: this.listCacheMisses,
+    };
+  }
+
   async listMemories(filter: Filter): Promise<Memory[]> {
+    const projectId = this.listCacheProject(filter);
+    if (projectId) {
+      if (this.listCacheEnabled) {
+        const dv = this.currentDataVersion();
+        if (dv !== this.listCacheVersion) {
+          this.listCache.clear(); // 外部连接改过账本 → 整批缓存作废
+          this.listCacheVersion = dv;
+        }
+        const cached = this.listCache.get(projectId);
+        if (cached) {
+          this.listCacheHits += 1;
+          return [...cached.values()].filter((m) => !m.deleted); // 墓碑默认隐藏（D2），缓存内保留供 patch 用
+        }
+      }
+      this.listCacheMisses += 1;
+    }
     const conds: string[] = [];
     const params: string[] = [];
     if (filter.project_id) {
@@ -191,9 +279,14 @@ export class SqliteStorage implements StorageBackend {
     const rows = this.db
       .prepare(`SELECT doc FROM memories ${where} ORDER BY rowid`)
       .all(...params) as { doc: string }[];
-    return rows
-      .map((r) => JSON.parse(r.doc) as Memory)
-      .filter((m) => filter.include_deleted || !m.deleted); // 墓碑默认隐藏（D2）
+    const parsed = rows.map((r) => JSON.parse(r.doc) as Memory);
+    const result = parsed.filter((m) => filter.include_deleted || !m.deleted); // 墓碑默认隐藏（D2）
+    if (projectId && this.listCacheEnabled) {
+      // parsed 含墓碑、按 rowid 顺序——正好是缓存要保的「项目全量快照」
+      this.listCache.set(projectId, new Map(parsed.map((m) => [m.mem_id, m] as const)));
+      this.listCacheVersion = this.currentDataVersion(); // 读期间的外部写也要计入版本
+    }
+    return result;
   }
 
   /**
@@ -244,6 +337,7 @@ export class SqliteStorage implements StorageBackend {
   async deleteMemory(mem_id: string): Promise<void> {
     const prev = await this.getMemory(mem_id);
     this.db.prepare('DELETE FROM memories WHERE mem_id = ?').run(mem_id);
+    this.dropFromListCache(mem_id);
     // 账本删除已提交 → 索引同步清映射（否则矩阵里会留下一条永远召不到、却占扫描位的行）
     this.notifyDenseDrop(mem_id);
     // 账本删除已提交 → 清 L0 密文；失败显式抛，绝不谎报「记忆未删」（与 FileStorage 同口径）
@@ -264,6 +358,7 @@ export class SqliteStorage implements StorageBackend {
     this.db.prepare(
       `UPDATE memories SET project_id = ?, layer = ?, decay_class = ?, doc = ? WHERE mem_id = ?`,
     ).run(row.project_id, row.layer, row.decay_class, JSON.stringify(row), row.mem_id);
+    this.patchListCache(row);
     // 正文可能已改 → 映射 hash 必须跟着变（正文没变时 ensure 内部只是幂等 UPDATE）
     this.notifyDenseEnsure(row.mem_id, row.content);
     await this.flushPendingL0Deletes();
@@ -422,6 +517,7 @@ export class SqliteStorage implements StorageBackend {
   close(): void {
     if (!this.open) return;
     this.open = false;
+    this.invalidateListCache(); // 释放常驻的 Memory[]，避免关闭后仍占几十 MB
     this.db.close();
   }
 

@@ -339,3 +339,109 @@ describe('SqliteStorage × dense 索引钩子', () => {
     await expect(s.deleteMemory('e1')).resolves.toBeUndefined();
   });
 });
+
+// 进程内候选缓存（2026-12-06）：list 段 478–631ms 的根因是 48MB doc 读取+解析；
+// 缓存只覆盖带 project_id 的读口，命中后不读库、结果逐条不变。
+describe('SqliteStorage 进程内候选缓存（list 段降延迟）', () => {
+  let dbPath: string;
+  let s: SqliteStorage;
+
+  beforeEach(() => {
+    dbPath = join(tmpdir(), `memagent-listcache-${randomUUID()}.db`);
+    s = new SqliteStorage(dbPath);
+  });
+  afterEach(() => {
+    try { s.close(); } catch { /* 已关闭 */ }
+    try { rmSync(dbPath, { force: true }); } catch { /* Windows 句柄延迟 */ }
+    try { rmSync(`${dbPath}-wal`, { force: true }); } catch { /* Windows 句柄延迟 */ }
+    try { rmSync(`${dbPath}-shm`, { force: true }); } catch { /* Windows 句柄延迟 */ }
+  });
+
+  async function seed(n: number): Promise<void> {
+    for (let i = 1; i <= n; i++) {
+      await s.putMemory({ ...MEM_A, mem_id: `m${i}`, project_id: 'P1', content: `正文 ${i}` });
+    }
+  }
+
+  it('命中返回同一份数据、数组独立（调用方排序不污染缓存）', async () => {
+    await seed(2);
+    const first = await s.listMemories({ project_id: 'P1' });
+    const second = await s.listMemories({ project_id: 'P1' });
+    expect(second).toEqual(first);
+    expect(second).not.toBe(first);
+    expect(s.listCacheStats()).toMatchObject({ hits: 1, misses: 1, entries: 1 });
+  });
+
+  it('本连接 put / delete / CAS 后缓存立即失效', async () => {
+    await seed(1);
+    await s.listMemories({ project_id: 'P1' });
+    await s.putMemory({ ...MEM_A, mem_id: 'm2', project_id: 'P1', content: '新增' });
+    expect((await s.listMemories({ project_id: 'P1' })).map((m) => m.mem_id)).toEqual(['m1', 'm2']);
+    await s.deleteMemory('m1');
+    expect((await s.listMemories({ project_id: 'P1' })).map((m) => m.mem_id)).toEqual(['m2']);
+    const prev = (await s.getMemory('m2'))!;
+    await expect(s.compareAndSwapMemory(prev, { ...prev, content: '改写', version: 2 })).resolves.toBe(true);
+    expect((await s.listMemories({ project_id: 'P1' }))[0]!.content).toBe('改写');
+  });
+
+  it('外部连接写经 data_version 检出，旧缓存绝不冒充新账本', async () => {
+    await seed(1);
+    await s.listMemories({ project_id: 'P1' });
+    const other = new SqliteStorage(dbPath);
+    try {
+      await other.putMemory({ ...MEM_A, mem_id: 'm9', project_id: 'P1', content: '外部写' });
+      expect((await s.listMemories({ project_id: 'P1' })).map((m) => m.mem_id)).toContain('m9');
+    } finally {
+      other.close();
+    }
+  });
+
+  it('writeback 更新 access_count 只打补丁，缓存仍命中且值立即正确', async () => {
+    await seed(2);
+    await s.listMemories({ project_id: 'P1' }); // miss
+    await s.listMemories({ project_id: 'P1' }); // hit
+    const prev = (await s.getMemory('m1'))!;
+    await s.putMemory({ ...prev, access_count: 9, last_access_time: 1234 });
+    const before = s.listCacheStats();
+    const rows = await s.listMemories({ project_id: 'P1' });
+    expect(rows.find((m) => m.mem_id === 'm1')!.access_count).toBe(9);
+    expect(s.listCacheStats().hits).toBe(before.hits + 1);
+    expect(s.listCacheStats().misses).toBe(before.misses);
+  });
+
+  it('project 迁移后旧项目缓存不再出现该条', async () => {
+    await seed(1);
+    await s.listMemories({ project_id: 'P1' });
+    await s.putMemory({ ...MEM_A, mem_id: 'm1', project_id: 'P2', content: '迁移' });
+    expect((await s.listMemories({ project_id: 'P1' })).map((m) => m.mem_id)).toEqual([]);
+    expect((await s.listMemories({ project_id: 'P2' })).map((m) => m.mem_id)).toEqual(['m1']);
+  });
+
+  it('无 project_id 的读口不缓存（避免同一批对象再驻留一份）', async () => {
+    await seed(1);
+    await s.listMemories({});
+    await s.listMemories({});
+    expect(s.listCacheStats()).toMatchObject({ entries: 0, hits: 0, misses: 0 });
+  });
+
+  it('预热后真实命中，条数从库里来不编数字', async () => {
+    await seed(3);
+    const warmed = await s.warmListCache({ project_id: 'P1' });
+    expect(warmed).toBe(3);
+    const before = s.listCacheStats();
+    expect((await s.listMemories({ project_id: 'P1' })).map((m) => m.mem_id)).toEqual(['m1', 'm2', 'm3']);
+    expect(s.listCacheStats().hits).toBe(before.hits + 1);
+  });
+
+  it('关缓存结果逐条不变，但每次都读库（C 变异验证锚点）', async () => {
+    await seed(2);
+    const cached1 = await s.listMemories({ project_id: 'P1' });
+    const cached2 = await s.listMemories({ project_id: 'P1' });
+    s.setListCacheEnabled(false);
+    const raw1 = await s.listMemories({ project_id: 'P1' });
+    const raw2 = await s.listMemories({ project_id: 'P1' });
+    expect(raw1).toEqual(cached1);
+    expect(raw2).toEqual(cached2);
+    expect(s.listCacheStats()).toMatchObject({ hits: 1, misses: 3, entries: 0 });
+  });
+});
