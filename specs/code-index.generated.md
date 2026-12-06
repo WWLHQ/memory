@@ -276,7 +276,7 @@
 | [src/web/Home/LoginModal.tsx](src/web/Home/LoginModal.tsx) | 426 | REQ-005 T8：登录卡片组件（§0.3 弹出子视图） | LoginModal(fn), LoginModalProps(type) |
 | [src/web/Home/ProgramLogPanel.tsx](src/web/Home/ProgramLogPanel.tsx) | 264 | 程序运行日志窗口（批次17 建，批次19 从首页迁至日志记录页）：真实尾读 <数据根>/actions.log。 | ProgramLogPanel(fn), ProgramLogPanelProps(type) |
 | [src/web/Home/TopBar.tsx](src/web/Home/TopBar.tsx) | 87 | REQ-005 T6：首页顶栏组件（登录态自适应，§0.2 顶栏） | TopBar(fn), TopBarProps(type) |
-| [src/web/Home/coreHome.ts](src/web/Home/coreHome.ts) | 499 | REQ-005 首页（真实可算）： | coreTraceLookup(fn), emptyGains(fn), getHomeFeed(fn), emptySync(fn), fetchMirrorItems(fn), L0_LOCK_ANOMALY_WINDOW_MS(const), TraceHit(type), MirrorItem(type), GetHomeFeedOpts(type), HomeStrataCount(type), HomeFacts(type), HomeRecallRow(type), HomeFeedResult(type), HomeStrataLayer(type) |
+| [src/web/Home/coreHome.ts](src/web/Home/coreHome.ts) | 535 | REQ-005 首页（真实可算）： | coreTraceLookup(fn), emptyGains(fn), getHomeFeed(fn), emptySync(fn), fetchMirrorItems(fn), L0_LOCK_ANOMALY_WINDOW_MS(const), TraceHit(type), MirrorItem(type), GetHomeFeedOpts(type), HomeStrataCount(type), HomeFacts(type), HomeRecallRow(type), HomeRecentMemory(type), HomeFeedResult(type), HomeStrataLayer(type) |
 | [src/web/Home/crossTabAuth.ts](src/web/Home/crossTabAuth.ts) | 216 | 跨 iframe 登录态共享（会话存储）—— REQ-005 T11 补充 | getStoredSessionId(fn), storeSessionId(fn), clearStoredSessionId(fn), setTestOverride(fn), hasActiveSession(fn), useCrossTabAuth(fn), SESSION_MAX_AGE_MS(const) |
 | [src/web/Home/layerGraph.ts](src/web/Home/layerGraph.ts) | 328 | 首页 L1–L6 关系图谱数据推导（批次8-A，纯函数）： | categoryMeta(fn), memoryLayerText(fn), deriveLayerGraph(fn), emptyLayerGraph(fn), GRAPH_LAYERS(const), GRAPH_CATEGORIES(const), LayerMeta(type), CategoryMeta(type), LayerHubNode(type), MemoryGraphNode(type), LayerGraphEdge(type), LayerGraphStats(type), LayerGraph(type), LayerGraphOptions(type), GraphLayerId(type), GraphCategoryId(type), GraphEdgeKind(type) |
 | [src/web/Home/layerGraphLayout.ts](src/web/Home/layerGraphLayout.ts) | 190 | 首页 L1–L6 关系图谱布局（批次8-A，纯函数）： | layoutLayerGraph(fn), LayoutPoint(type), PositionedHub(type), PositionedNode(type), PositionedEdge(type), LayoutSpoke(type), LayerGraphLayout(type), LayerGraphLayoutOptions(type) |
@@ -284,7 +284,7 @@
 | [src/web/Home/programLogLabels.ts](src/web/Home/programLogLabels.ts) | 296 | 程序运行日志「人话」层（批次24）：把 actions.log 的 scope:action + detail 翻成一句中文。 | detailNote(fn), actionTitle(fn), humanizeProgramLog(fn), SCOPE_LABEL(const), LEVEL_LABEL(const), HumanLogLine(type) |
 | [src/web/Home/tenantContext.tsx](src/web/Home/tenantContext.tsx) | 147 | REQ-005 T5：全局租户上下文 Provider（React，§0.1 / §0.3） | TenantProvider(fn), useTenant(fn), useTenantRestoring(fn), useLogin(fn), useLogout(fn), TenantProviderProps(type), LoginFn(type), LogoutFn(type) |
 | [src/web/Home/useLoginMirror.ts](src/web/Home/useLoginMirror.ts) | 130 | REQ-005 T11：前端登录 API client（镜像，§0.3 / 对齐 REQ-003 useBackendMirror） | useLoginMirror(fn), UseLoginMirrorOptions(type) |
-| [src/web/assistant/AssistantPage.tsx](src/web/assistant/AssistantPage.tsx) | 122 | 记忆助手 · 整页（2026-11-10 用户要求：原悬浮窗改为整页页面）。 | AssistantPage(fn) |
+| [src/web/assistant/AssistantPage.tsx](src/web/assistant/AssistantPage.tsx) | 124 | 记忆助手 · 整页（2026-11-10 用户要求：原悬浮窗改为整页页面）。 | AssistantPage(fn) |
 | [src/web/assistant/assistantEntry.tsx](src/web/assistant/assistantEntry.tsx) | 13 | 记忆助手整页入口（2026-11-10：由壳层悬浮窗改为独立中心页） | — |
 | [src/web/audit/AuditPage.tsx](src/web/audit/AuditPage.tsx) | 390 | 审计日志页（REQ-006 / P11）· 9 列事件流 + 5 段链路 + 全量导出。 | AuditPage(fn) |
 | [src/web/audit/AuditTable.tsx](src/web/audit/AuditTable.tsx) | 130 | 审计日志页（REQ-006 / P11）审计列表（T4）· 定稿 9 列 | AuditTable(fn), AuditTableProps(type) |
@@ -418,9 +418,9 @@
 | [src/web/monitor/useToast.tsx](src/web/monitor/useToast.tsx) | 13 | — | useToast(fn) |
 | [src/web/overview/McpSwitchAlert.tsx](src/web/overview/McpSwitchAlert.tsx) | 65 | 首页「客户端 MCP 开关」提示条（T3 展示层 · 落点①）。 | McpSwitchAlert(fn), McpSwitchAlertProps(type) |
 | [src/web/overview/Overview.tsx](src/web/overview/Overview.tsx) | 136 | REQ-003 + REQ-005 配合展示（通览演示页） | Overview(fn) |
-| [src/web/overview/OverviewPage.tsx](src/web/overview/OverviewPage.tsx) | 1149 | 首页总览工作台（STRATUM 1:1 复刻 · 设计真源 stratum-a-full.html pg-home）： | deriveHomeView(fn), OverviewPage(fn), HomeDerived(type) |
+| [src/web/overview/OverviewPage.tsx](src/web/overview/OverviewPage.tsx) | 1157 | 首页总览工作台（STRATUM 1:1 复刻 · 设计真源 stratum-a-full.html pg-home）： | deriveHomeView(fn), OverviewPage(fn), HomeDerived(type) |
 | [src/web/overview/overviewEntry.tsx](src/web/overview/overviewEntry.tsx) | 20 | REQ-003 + REQ-005 通览演示页入口 | — |
-| [src/web/overview/overviewPageData.ts](src/web/overview/overviewPageData.ts) | 148 | 问账本（壳层「记忆助手」复用）：只转述真实账本快照能证实的内容，不编造模型回答。 | answerOverviewQuestion(fn), OVERVIEW_SUGGESTIONS(const), OverviewAnswer(type) |
+| [src/web/overview/overviewPageData.ts](src/web/overview/overviewPageData.ts) | 201 | 问账本（壳层「记忆助手」复用）：只转述真实账本快照能证实的内容，不编造模型回答。 | answerOverviewQuestion(fn), OVERVIEW_SUGGESTIONS(const), OverviewAnswer(type) |
 | [src/web/params/AppShellCard.tsx](src/web/params/AppShellCard.tsx) | 156 | 阶段 A · 参数页「后台常驻」卡片：托盘常驻 + 开机自启两个二选一开关。 | AppShellCard(fn) |
 | [src/web/params/AuditSyncCard.tsx](src/web/params/AuditSyncCard.tsx) | 82 | 参数页「审计与同步」只读卡：签名封存读真实服务端 integrity，租户来自内核， | AuditSyncCard(fn) |
 | [src/web/params/DevPanel.tsx](src/web/params/DevPanel.tsx) | 98 | P5-T3 开发者模式（折叠面板，暴露底层参数；2.4.3 / 2.4.1 / 15.3 / 9.10 / 15.1） | DevPanel(fn) |
@@ -536,7 +536,7 @@
 | [src/web/shell/humanLog.ts](src/web/shell/humanLog.ts) | 164 | 底部「输出 / 问题」面板的人话翻译层（2026-11-22）： | humanActionLabel(fn), humanizeLogLine(fn), problemsIntro(fn), HumanLogLine(type), HumanSeverity(type) |
 | [src/web/shell/layers.ts](src/web/shell/layers.ts) | 79 | L1–L6 / L0 面板真实数据（S7）：只在中心页为「分层 L1–L6」或「L0 密文」时显示的壳层条。 | loadLayerPanel(fn), PANEL_LAYERS(const), LayerCount(type), LayerPanelView(type), PanelLayer(type) |
 | [src/web/shell/navCounts.ts](src/web/shell/navCounts.ts) | 45 | 批次54：功能导航角标的真实数据加载器。 | loadNavCounts(fn), NavCountId(type), NavCounts(type) |
-| [src/web/shell/overview.ts](src/web/shell/overview.ts) | 617 | 壳层「概览」数据条（批次48 S2）：只从真实链路取值，逐项标明来源与失败原因。 | auditMemo(fn), probeHealth(fn), loadMcpPanel(fn), loadOverview(fn), HEALTH_PROBE_TIMEOUT_MS(const), OverviewHealth(type), OverviewBilling(type), OverviewAuditRow(type), OverviewRecentAudits(type), OverviewTodayPanel(type), OverviewTokenPanel(type), OverviewRefinePanel(type), OverviewMcpRow(type), OverviewMcpPanel(type), OverviewEngineRow(type), OverviewEnginePanel(type), OverviewDataRoot(type), OverviewL0Write(type), OverviewSnapshot(type) |
+| [src/web/shell/overview.ts](src/web/shell/overview.ts) | 646 | 壳层「概览」数据条（批次48 S2）：只从真实链路取值，逐项标明来源与失败原因。 | auditMemo(fn), probeHealth(fn), loadMcpPanel(fn), loadOverview(fn), HEALTH_PROBE_TIMEOUT_MS(const), OverviewHealth(type), OverviewBilling(type), OverviewAuditRow(type), OverviewRecentAudits(type), OverviewConflictQueue(type), OverviewTodayPanel(type), OverviewTokenPanel(type), OverviewRefinePanel(type), OverviewMcpRow(type), OverviewMcpPanel(type), OverviewEngineRow(type), OverviewEnginePanel(type), OverviewDataRoot(type), OverviewL0Write(type), OverviewSnapshot(type) |
 | [src/web/shell/shellStatus.ts](src/web/shell/shellStatus.ts) | 198 | REQ-014 / T7（C8）：侧栏状态卡的真实数据加载器。 | loadPendingCount(fn), loadRefineBrief(fn), loadMcpSwitchBrief(fn), loadWebIssueBrief(fn), loadShellStatus(fn), toNavStatusSource(fn), SHELL_STATUS_POLL_MS(const), RefineBrief(type), McpSwitchBrief(type), WebIssueBrief(type), ShellStatusSnapshot(type) |
 | [src/web/shell/statusbar.ts](src/web/shell/statusbar.ts) | 137 | 状态栏真实数据（S7）：账本位置 / L0 保险库状态 / 采集器后台状态。 | loadL0Write(fn), loadL0Status(fn), loadCollectorStatus(fn), loadStatusbar(fn), shortLocation(fn), StoragePlaceView(type), CollectorView(type), StatusSnapshot(type), L0WriteView(type), StatusbarPart(type) |
 | [src/web/shell/strataScale.ts](src/web/shell/strataScale.ts) | 92 | 功能导航栏底部的「层级刻度」（批次53 定义 / 批次55 改数据源）：L0–L6 七档的真实计数。 | strataViewFromOverview(fn), STRATA_LAYERS(const), StrataLayerSpec(type), StrataRowView(type), StrataScaleView(type), StrataSnapshotLike(type), StrataLayerId(type) |
@@ -992,7 +992,7 @@ src/web/Home/LayerGraphPanel.tsx 7814443f3072
 src/web/Home/LoginModal.tsx cc3ff145bbcc
 src/web/Home/ProgramLogPanel.tsx 2458fc569b6d
 src/web/Home/TopBar.tsx 942ae5d186ec
-src/web/Home/coreHome.ts 74d824d6ff79
+src/web/Home/coreHome.ts 70f93ffc1c1b
 src/web/Home/crossTabAuth.ts 8b8295c8d46f
 src/web/Home/layerGraph.ts 2dc599f96226
 src/web/Home/layerGraphLayout.ts 8215d57492af
@@ -1000,7 +1000,7 @@ src/web/Home/programLog.ts 4dd7748fe50e
 src/web/Home/programLogLabels.ts 18fbabdfd8a3
 src/web/Home/tenantContext.tsx dca1237f1d83
 src/web/Home/useLoginMirror.ts 117ba2379474
-src/web/assistant/AssistantPage.tsx 594ced13ce52
+src/web/assistant/AssistantPage.tsx 11e2678b38de
 src/web/assistant/assistantEntry.tsx baba7df9f187
 src/web/audit/AuditPage.tsx 5a37dba9a64d
 src/web/audit/AuditTable.tsx 4d0dfa2c08e8
@@ -1089,7 +1089,7 @@ src/web/memory/LayerMemoryTable.tsx 7386b63d6f2d
 src/web/memory/MemoryActions.tsx 9983e64102b0
 src/web/memory/MemoryDrawer.tsx 1f27cb176c93
 src/web/memory/MemoryLayeredPage.tsx fb3fc144172c
-src/web/memory/MemoryManagementPage.tsx a45dd9cb875c
+src/web/memory/MemoryManagementPage.tsx fdb06b65806b
 src/web/memory/MemoryPage.tsx 5fd1a531e64c
 src/web/memory/MemoryRow.tsx 31db3d819e21
 src/web/memory/MemoryTable.tsx d0e26f9d929e
@@ -1134,9 +1134,9 @@ src/web/monitor/useMonitorReal.ts b9184ed358ae
 src/web/monitor/useToast.tsx 85cd09d2e1f5
 src/web/overview/McpSwitchAlert.tsx a2936cd108fa
 src/web/overview/Overview.tsx af714c83cbf8
-src/web/overview/OverviewPage.tsx 21170cc9b9ed
+src/web/overview/OverviewPage.tsx e7f2f20d8ae5
 src/web/overview/overviewEntry.tsx 5f4488678cc7
-src/web/overview/overviewPageData.ts 7ef475872c4a
+src/web/overview/overviewPageData.ts 73b8ca98a22a
 src/web/params/AppShellCard.tsx a8937554be29
 src/web/params/AuditSyncCard.tsx ac7c03e7c963
 src/web/params/DevPanel.tsx f0c7f29fadba
@@ -1252,7 +1252,7 @@ src/web/shell/dock.ts ef9dface9fb6
 src/web/shell/humanLog.ts 961e90e0e45a
 src/web/shell/layers.ts 94fb183fba90
 src/web/shell/navCounts.ts 29d436b7129f
-src/web/shell/overview.ts 3a6fa4dc2d36
+src/web/shell/overview.ts 3762df45e447
 src/web/shell/shellStatus.ts 228e63b93b1b
 src/web/shell/statusbar.ts 7d12ffcd8319
 src/web/shell/strataScale.ts 1f27d6bde9d4

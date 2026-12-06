@@ -19,6 +19,8 @@ const m = vi.hoisted(() => ({
     pendingSync: 0,
     facts: { memories: 7, audits: 12, writeToday: 0, recallToday: 2, conflicts: 1 },
     strata: [],
+    recentMemories: [] as unknown[],
+    conflictQueue: { ok: true, count: 0, error: null },
     effectGains: [],
     graph: { nodes: [] as unknown[], edges: [] as unknown[] },
     recentAudits: { status: 'ok' as const, detail: '', items: [] as unknown[] },
@@ -48,7 +50,7 @@ describe('记忆助手整页', () => {
     await waitFor(() => expect(m.loadOverview).toHaveBeenCalledTimes(1));
     expect(screen.getByTestId('memory-assistant-page')).toBeTruthy();
     expect(screen.getByTestId('ma-state').textContent).toContain('规则问答（非大模型）');
-    expect(screen.getByTestId('ma-state').textContent).toContain('只解释本次快照');
+    expect(screen.getByTestId('ma-state').textContent).toContain('账本读取');
     // 建议问题可点
     expect(screen.getByRole('button', { name: '账本里有多少条记忆？' })).toBeTruthy();
   });
@@ -60,6 +62,102 @@ describe('记忆助手整页', () => {
     const answer = screen.getByTestId('ma-answer');
     expect(answer.textContent).toContain('账本里有 7 条记忆');
     expect(answer.textContent).toContain('累计审计 12 条');
+  });
+
+  it('成本：只报余额视图，不拿引擎数冒充金额，也不重复同一句', async () => {
+    m.loadOverview.mockResolvedValueOnce({
+      ...m.defaultOverview,
+      billing: { status: 'ok', detail: '1 个引擎厂商实时可查', live: 1, total: 6 },
+    } as never);
+    render(<AssistantPage />);
+    await waitFor(() => expect(m.loadOverview).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: '成本余额能查吗？' }));
+    const answer = screen.getByTestId('ma-answer');
+    expect(answer.textContent).toContain('本页没有成本金额');
+    expect(answer.textContent).toContain('1/6 个引擎可查实时余额');
+    expect(answer.textContent).not.toContain('本页只转述余额视图状态');
+    expect(answer.textContent).not.toContain('1 个引擎厂商实时可查'); // 不再重复同一句
+  });
+
+  it('最近记住：返回最近入库标题/层级/时间，而不是只报总数', async () => {
+    m.loadOverview.mockResolvedValueOnce({
+      ...m.defaultOverview,
+      session: true,
+      recentMemories: [
+        { mem_id: 'm1', title: 'SolidWorks COM 注册失败', layer: 'L1', created_at: Date.UTC(2026, 11, 6, 3, 22, 0), category: 'lesson' },
+      ],
+    } as never);
+    render(<AssistantPage />);
+    await waitFor(() => expect(m.loadOverview).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: '最近记住了什么？' }));
+    const answer = screen.getByTestId('ma-answer');
+    expect(answer.textContent).toContain('最近入库 1 条');
+    expect(answer.textContent).toContain('SolidWorks COM 注册失败');
+    expect(answer.textContent).toContain('L1');
+    expect(answer.textContent).not.toContain('账本里有 7 条记忆');
+  });
+
+  it('未登录不泄露最近入库标题', () => {
+    const out = answerOverviewQuestion('最近记住了什么？', {
+      ...m.defaultOverview,
+      session: false,
+      recentMemories: [{ mem_id: 'm1', title: '不该出现的标题', layer: 'L1', created_at: 1, category: 'lesson' }],
+    } as never);
+    expect(out.lead).toContain('需登录');
+    expect(`${out.lead}${out.body}`).not.toContain('不该出现的标题');
+  });
+
+  it('异常：error 项只列一次，提醒数不含 error', () => {
+    const out = answerOverviewQuestion('审计里有什么异常？', {
+      ...m.defaultOverview,
+      raw: {
+        ...m.defaultOverview.raw,
+        anomalies: [
+          { level: 'error', title: 'LLM 反代理降级', detail: 'quota', request_id: 'r1' },
+          { level: 'warn', title: '召回零命中', detail: 'q', request_id: 'r2' },
+        ],
+      },
+    } as never);
+    expect(out.lead).toContain('1 条阻断 · 1 条提醒');
+    expect(out.body.split('LLM 反代理降级').length).toBe(2); // 只出现一次
+  });
+
+  it('冲突：用裁决队列计数，不用记忆主表 conflict_id 冒充「待裁决」', () => {
+    const queue = answerOverviewQuestion('现在有多少冲突待裁决？', {
+      ...m.defaultOverview,
+      conflictQueue: { ok: true, count: 0, error: null },
+      facts: { ...m.defaultOverview.facts, conflicts: 3 },
+    } as never);
+    expect(queue.lead).toContain('0 条冲突待裁决');
+    const fallback = answerOverviewQuestion('现在有多少冲突待裁决？', {
+      ...m.defaultOverview,
+      conflictQueue: undefined,
+      facts: { ...m.defaultOverview.facts, conflicts: 3 },
+    } as never);
+    expect(fallback.lead).toContain('记忆主表有 3 条含冲突标记');
+    expect(fallback.lead).not.toContain('待裁决');
+  });
+
+  it('同步：读快照 wired/lastReconcileAt，不硬编码未接通', () => {
+    const out = answerOverviewQuestion('同步成功了吗？', {
+      ...m.defaultOverview,
+      pendingSync: 0,
+      sync: { lastReconcileAt: Date.UTC(2026, 11, 6, 3, 22, 0), pendingSync: 0, wired: true },
+    } as never);
+    expect(out.lead).toContain('同步已接通');
+    expect(out.body).toContain('最近对账');
+    expect(out.body).not.toContain('未接通');
+  });
+
+  it('清空：只清当前会话，不重读账本', async () => {
+    render(<AssistantPage />);
+    await waitFor(() => expect(m.loadOverview).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: '账本里有多少条记忆？' }));
+    expect(screen.getByTestId('ma-answer')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('ma-clear'));
+    expect(screen.queryByTestId('ma-answer')).toBeNull();
+    expect(screen.getByTestId('ma-body').textContent).toContain('只依据本次快照');
+    expect(m.loadOverview).toHaveBeenCalledTimes(1);
   });
 
   it('问登录/权限：未登录如实说账本查询也需要登录，不再声称「本地账本仍可读」（2026-11-16）', () => {
@@ -102,7 +200,7 @@ describe('记忆助手整页', () => {
     fireEvent.change(input, { target: { value: '审计里有什么异常？' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(screen.getByTestId('ma-answer')).toBeTruthy());
-    expect(screen.getByTestId('ma-answer').textContent).toContain('审计里没有异常');
+    expect(screen.getByTestId('ma-answer').textContent).toContain('审计无已知异常');
     expect(input).toHaveValue('');
   });
 

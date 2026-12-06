@@ -1,7 +1,7 @@
 // 壳层「概览」数据条（批次48 S2）：只从真实链路取值，逐项标明来源与失败原因。
 //
 // 数据源：
-//   · 内核账本 getHomeFeed(getKernelStorage()) —— 累计记忆 / 累计动作（审计条数）/ 近 1h 调用 / 待裁决
+//   · 内核账本 getHomeFeed(getKernelStorage()) —— 累计记忆 / 累计动作（审计条数）/ 近 1h 调用 / 冲突标记
 //   · home server /api/health —— 后端可达性（HTTP 状态）
 //   · 本机会话标记 hasActiveSession() —— 是否登录（只读布尔）
 //   · llm:billing —— 需要会话；非桌面壳/未登录/未初始化一律给原因，不显示编造余额
@@ -10,7 +10,7 @@
 
 import { homeBaseUrl } from '../backend.ts';
 import { hasActiveSession } from '../Home/crossTabAuth.ts';
-import { getHomeFeed, emptySync } from '../Home/coreHome.ts';
+import { getHomeFeed, emptySync, type HomeRecentMemory } from '../Home/coreHome.ts';
 import { emptyLayerGraph, type LayerGraph } from '../Home/layerGraph.ts';
 import type { RawHomeFeed } from '../../home/dashboard.ts';
 import { getKernelStorage } from '../kernel.ts';
@@ -26,6 +26,7 @@ import { getDataRoot } from '../memory/dataRoot.ts';
 import { humanErrorText } from '../shared/kernelLoad.tsx';
 import { computeSavedPct } from '../shared/savedPct.ts';
 import type { McpWireState } from '../../agentOnboard/mcpClients.ts';
+import { coreListConflicts } from '../../core/memagent/conflict.ts';
 
 export interface OverviewHealth {
   status: 'ok' | 'down';
@@ -54,6 +55,13 @@ export interface OverviewRecentAudits {
   rows: OverviewAuditRow[];
   /** 全量审计行数（提示「查看全部」口径）；读不到为 0 */
   total: number;
+  error: string | null;
+}
+
+/** 冲突裁决页同源队列（不是记忆主表 conflict_id 原始计数） */
+export interface OverviewConflictQueue {
+  ok: boolean;
+  count: number | null;
   error: string | null;
 }
 
@@ -169,6 +177,10 @@ export interface OverviewSnapshot {
   strata: HomeStrataCount[] | null;
   /** 近 1 小时最近 8 条真实召回（首页召回表；读不到时为空） */
   recentRecalls?: HomeRecallRow[];
+  /** 最近入库的真实记忆（记忆助手「最近记住了什么」用；读不到时为空） */
+  recentMemories?: HomeRecentMemory[];
+  /** 冲突裁决页同源队列；读不到时 ok=false，不拿 raw conflict_id 冒充 */
+  conflictQueue?: OverviewConflictQueue;
   /** 批次57-B：层级图谱 / 效果证据四卡（来自 getHomeFeed，同一次账本读取） */
   effectGains: Gain[];
   graph: LayerGraph;
@@ -530,6 +542,16 @@ async function loadL0WriteBounded(): Promise<Awaited<ReturnType<typeof loadL0Wri
   }
 }
 
+/** 冲突裁决页同源队列：与「冲突裁决」页共用 coreListConflicts，避免两处口径漂移。 */
+async function loadConflictQueue(): Promise<OverviewConflictQueue> {
+  try {
+    const pairs = await coreListConflicts(getKernelStorage());
+    return { ok: true, count: pairs.length, error: null };
+  } catch (e) {
+    return { ok: false, count: null, error: describeError(e) };
+  }
+}
+
 /** 真实加载：所有来源并行，任一失败都只影响自身字段，不影响其它读数 */
 export async function loadOverview(): Promise<OverviewSnapshot> {
   const session = hasActiveSession();
@@ -544,6 +566,7 @@ export async function loadOverview(): Promise<OverviewSnapshot> {
     engines,
     dataRoot,
     l0WriteGuard,
+    conflictQueue,
   ] = await Promise.all([
     getHomeFeed(getKernelStorage()).catch((e) => ({
       raw: { gains: [], anomalies: [], activeMemories: [], todos: [] } as RawHomeFeed,
@@ -554,6 +577,7 @@ export async function loadOverview(): Promise<OverviewSnapshot> {
       facts: null as HomeFacts | null,
       strata: null as HomeStrataCount[] | null,
       recentRecalls: [] as HomeRecallRow[],
+      recentMemories: [] as HomeRecentMemory[],
     })),
     probeHealth(),
     probeBilling(session),
@@ -563,6 +587,7 @@ export async function loadOverview(): Promise<OverviewSnapshot> {
     loadEnginePanel(sid),
     loadDataRoot(),
     loadL0WriteBounded(),
+    loadConflictQueue(),
   ]);
 
   const f = feed as typeof feed & {
@@ -573,6 +598,7 @@ export async function loadOverview(): Promise<OverviewSnapshot> {
     strata?: HomeStrataCount[] | null;
     sync?: { lastReconcileAt?: number; pendingSync?: number; wired?: boolean };
     recentRecalls?: HomeRecallRow[];
+    recentMemories?: HomeRecentMemory[];
   };
   return {
     loadedAt: Date.now(),
@@ -594,6 +620,9 @@ export async function loadOverview(): Promise<OverviewSnapshot> {
       wired: f.sync?.wired === true,
     },
     recentRecalls: f.recentRecalls ?? [],
+    // 记忆标题属于账本内容：未登录不下发到快照，避免只靠 UI 遮挡。
+    recentMemories: session ? f.recentMemories ?? [] : [],
+    conflictQueue,
     recentAudits: auditPanels.recent,
     today: auditPanels.today,
     token: auditPanels.token,

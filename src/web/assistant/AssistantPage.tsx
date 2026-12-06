@@ -57,6 +57,10 @@ export function AssistantPage() {
         <b>记忆助手</b>
         <span className="ma-spring" />
         <button
+          className="ma-tool ma-clear" type="button" onClick={() => setThread([])} disabled={thread.length === 0}
+          title="清空本次会话" aria-label="清空本次会话" data-testid="ma-clear"
+        >清空</button>
+        <button
           className="ma-tool" type="button" onClick={() => void reload()} disabled={busy}
           title="重新读取真实账本" aria-label="重新读取真实账本" data-testid="ma-refresh"
         ><Icon name="refresh" size={12} /></button>
@@ -66,14 +70,14 @@ export function AssistantPage() {
         {err
           ? `账本读取失败：${err}`
           : overview
-            ? `规则问答（非大模型）· 账本读取 ${new Date(overview.loadedAt).toLocaleTimeString('zh-CN')} · 只解释本次快照，不含演示数据`
+            ? `规则问答（非大模型）· 账本读取 ${new Date(overview.loadedAt).toLocaleTimeString('zh-CN')}`
             : busy ? '正在读取真实账本…' : '账本尚未读取'}
       </div>
 
       <div className="ma-body" ref={bodyRef} data-testid="ma-body">
         {thread.length === 0 ? (
           <div className="ma-empty">
-            规则问答（非大模型）：可问成本、异常、冲突、同步、记忆条数…回答只依据本次真实账本快照，不做自由生成。
+            可问成本、异常、冲突、同步、记忆条数；只依据本次快照。
           </div>
         ) : thread.map((a, i) => (
           <div className="ma-answer" key={`${a.question}-${i}`} data-testid="ma-answer">
@@ -112,9 +116,7 @@ export function AssistantPage() {
         ><Icon name="play2" size={13} /></button>
       </div>
       <div className="ma-foot">
-        Enter 发送 · Shift+Enter 换行 · 切换标签不丢会话
-        <br />
-        刷新约定：本页「重读」只重新取本页数据（不丢会话）；F5 刷新全部打开的页面与壳层读数。
+        Enter 发送 · Shift+Enter 换行 · 重读只更新本页
       </div>
     </div>
   );

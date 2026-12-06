@@ -23,7 +23,7 @@ const raw: RawHomeFeed = {
     { title: '反代理 claude-free 额度 90%', detail: '临 proxy_budget', level: 'warn', request_id: 'req_x3', jump: 'P13' },
   ],
   activeMemories: [{ title: '为什么上次重构失败', hits: 3, decayClass: 'hot', request_id: 'req_001' }],
-  todos: [{ label: '⚖️ 待裁决 3 条', detail: '9.7 冲突队列', request_id: 'req_003', kind: 'dispute' }],
+  todos: [{ label: '⚖️ 冲突标记 3 条', detail: '是否待裁决以「冲突裁决」页为准', request_id: 'req_003', kind: 'dispute' }],
 };
 
 const sync: SyncState = { form: 'desktop', role: 'primary', lastReconcileAt: Date.now(), pendingSync: 0 };

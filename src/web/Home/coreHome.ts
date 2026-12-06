@@ -1,7 +1,7 @@
 // REQ-005 首页（真实可算）：
 //  · coreTraceLookup：.rid 点击溯源，真查 home server mirror 账本（/api/mirror/audit）；查询失败由 mirrorClient 记录并可见，不冒充「查无」。
-//  · getHomeFeed：挂载后异步聚合「内核账本真实数据」——四卡（累计记忆/累计动作/近1h调用/待裁决）+
-//    异常速览 + 近 1h 召回 Top3 + 待裁决 全部来自 storage（内核审计 / 记忆主表）真实计算。
+//  · getHomeFeed：挂载后异步聚合「内核账本真实数据」——四卡（累计记忆/累计动作/近1h调用/冲突标记）+
+//    异常速览 + 近 1h 召回 Top3 + 冲突标记 全部来自 storage（内核审计 / 记忆主表）真实计算。
 //  设计不变量：首页任何数字都来自真实账本或可明确溯源；无示例/写死假文案（取代原 SEED 硬编码）。
 import { mirrorFetch } from '../mirrorClient.ts';
 import { kernelErrorText } from '../shared/kernelLoad.tsx';
@@ -43,7 +43,7 @@ export async function coreTraceLookup(requestId: string, limit = 200): Promise<T
  *  · 累计记忆：内核记忆主表条数
  *  · 累计动作：审计流水累计条数
  *  · 近 1h 调用：审计 ts ≥ now−sinceMs 的条数
- *  · 待裁决：含 conflict_id 的记忆（9.7 冲突队列）
+ *  · 冲突标记：含 conflict_id 的记忆（是否待裁决以「冲突裁决」页同源队列为准）
  */
 function buildGains(memories: Memory[], audits: AuditRecord[], conflictCount: number, sinceMs: number, now: number): Gain[] {
   const recent = audits.filter((a) => typeof a.ts === 'number' && now - a.ts <= sinceMs).length;
@@ -51,7 +51,7 @@ function buildGains(memories: Memory[], audits: AuditRecord[], conflictCount: nu
     { icon: '🧠', title: '累计记忆', big: String(memories.length), desc: '内核记忆主表条数', src: '内核账本·实时' },
     { icon: '📝', title: '累计动作', big: String(audits.length), desc: '审计流水累计条数', src: '内核账本·实时' },
     { icon: '⚡', title: '近 1h 调用', big: String(recent), desc: `审计 ts ≥ now−${Math.round(sinceMs / 60000)}min`, src: '内核账本·实时' },
-    { icon: '⚖', title: '待裁决', big: String(conflictCount), desc: '9.7 冲突队列', src: '内核账本·实时' },
+    { icon: '⚖', title: '冲突标记', big: String(conflictCount), desc: '含 conflict_id 的记忆', src: '内核账本·实时' },
   ];
 }
 
@@ -204,7 +204,7 @@ async function deriveRecallTop3(audits: AuditRecord[], storage: StorageBackend, 
 }
 
 /**
- * 待办（真实）：9.7 冲突队列——含 conflict_id 的记忆。
+ * 待办（真实）：含 conflict_id 的记忆只作「冲突标记」，不冒充已入队的待裁决冲突。
  * request_id 必须来自真实冲突审计（dispute / conflict_resolve / conflict_detected 且 detail 引用该记忆或 conflict_id）；
  * 账本没有这类审计 → request_id 留空串（旧实现把 conflicts[0].mem_id 当 request_id，属冒用/合成，已移除）。
  */
@@ -216,8 +216,8 @@ function deriveTodos(memories: Memory[], audits: AuditRecord[]): TodoItem[] {
   const requestId = findConflictRequestId(first.mem_id, conflictId, audits);
   return [
     {
-      label: `待裁决 ${conflicts.length} 条`,
-      detail: '9.7 冲突队列',
+      label: `冲突标记 ${conflicts.length} 条`,
+      detail: '是否待裁决以「冲突裁决」页为准',
       request_id: requestId,
       kind: 'dispute',
     },
@@ -249,7 +249,7 @@ function findConflictRequestId(memId: string, conflictId: string, audits: AuditR
 
 /**
  * 聚合首页真实 feed（内核账本，无示例/假数据）。
- *  · gains：累计记忆 / 累计动作 / 近 1h 调用 / 待裁决（实时计算）
+ *  · gains：累计记忆 / 累计动作 / 近 1h 调用 / 冲突标记（实时计算）
  *  · anomalies：内核审计派生 ∪ mirror 镜像派生（真实）
  *  · activeMemories：recall 审计 mem_id 计频 Top3（真实）
  *  · todos：冲突记忆（真实）
@@ -278,7 +278,7 @@ export interface HomeFacts {
   recallToday: number;
   /** 近 1 小时 action=recall 条数（首页「近 1 小时召回」口径） */
   recallHour?: number;
-  /** 含 conflict_id 的记忆条数（待裁决） */
+  /** 含 conflict_id 的记忆条数（冲突标记；不等于裁决队列条数） */
   conflicts: number;
   /** 冷/休眠/归档记忆条数（用户可见「冷 / 归档」口径） */
   coldOrArchived?: number;
@@ -300,6 +300,15 @@ export interface HomeRecallRow {
   request_id: string;
 }
 
+/** 最近入库的真实记忆（记忆助手「最近记住了什么」用；只取可读正文，不碰 L0 密文） */
+export interface HomeRecentMemory {
+  mem_id: string;
+  title: string;
+  layer: Exclude<HomeStrataLayer, 'L0'>;
+  created_at: number;
+  category: string;
+}
+
 export interface HomeFeedResult {
   raw: RawHomeFeed;
   sync: SyncState;
@@ -313,6 +322,31 @@ export interface HomeFeedResult {
   strata: HomeStrataCount[] | null;
   /** 近 1 小时最近 8 条真实召回；storage 读不到时为空数组 */
   recentRecalls: HomeRecallRow[];
+  /** 最近入库的真实记忆（最多 3 条；读不到/无内容时为空） */
+  recentMemories: HomeRecentMemory[];
+}
+
+/** 最近入库：按真实 created_at 倒序，只取有可读正文的未删除记忆；不补示例、不取 L0 密文。 */
+function deriveRecentMemories(memories: Memory[], limit = 3): HomeRecentMemory[] {
+  const rows = memories
+    .filter((m) => m.deleted !== true && typeof m.created_at === 'number' && Number.isFinite(m.created_at) && m.created_at > 0)
+    .slice()
+    .sort((a, b) => b.created_at - a.created_at);
+  const out: HomeRecentMemory[] = [];
+  for (const m of rows) {
+    if (String(m.layer) === 'L0') continue;
+    const text = String(m.content ?? m.content_l1 ?? '').trim();
+    if (!text) continue;
+    out.push({
+      mem_id: m.mem_id,
+      title: text.length > 60 ? `${text.slice(0, 60)}…` : text,
+      layer: m.layer as Exclude<HomeStrataLayer, 'L0'>,
+      created_at: m.created_at,
+      category: String(m.category),
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
 }
 
 /**
@@ -465,6 +499,7 @@ export async function getHomeFeed(storage: StorageBackend, opts: GetHomeFeedOpts
     : null;
 
   const graph = storageOk ? deriveLayerGraph(memories) : emptyLayerGraph();
+  const recentMemories = storageOk ? deriveRecentMemories(memories) : [];
   // 批次55：L0 用账本行原文标记，L1–L6 直接取同一份 deriveLayerGraph 的层节点计数；
   // 不再让层级刻度自己二次调用 storage.listMemories / browse，避免会话或刷新时序造成一侧成功一侧失败。
   const strata: HomeStrataCount[] | null = storageOk
@@ -483,6 +518,7 @@ export async function getHomeFeed(storage: StorageBackend, opts: GetHomeFeedOpts
     facts,
     strata,
     recentRecalls: storageOk ? deriveRecentRecalls(audits, memories, now, sinceMs) : [],
+    recentMemories,
   };
 }
 

@@ -142,7 +142,7 @@ function statusView(m: MemoryRecord): { label: string; cls: string } {
 }
 
 function syncView(m: MemoryRecord): { label: string; cls: string; title: string } {
-  if (m.conflict_id) return { label: '冲突', cls: 'red', title: `冲突 ${m.conflict_id}，待裁决` };
+  if (m.conflict_id) return { label: '冲突', cls: 'red', title: `冲突标记 ${m.conflict_id}；是否待裁决以「冲突裁决」页为准` };
   if (m.pending_sync) return { label: '待上行', cls: 'amber', title: '内核 pending_sync=true，尚待回传' };
   if (m.version !== undefined) return { label: `本端 v${m.version}`, cls: 'gray', title: '本端账本版本号；页面不读取同步游标，不断言已同步' };
   return { label: '本端账本', cls: 'gray', title: '本端账本记录；同步游标页面未读取' };
@@ -1188,7 +1188,7 @@ export function MemoryManagementPage() {
             </div>
             <div className="mm-stat-grid">
               {([
-                { key: '冲突', label: '冲突', n: attentionCounts.conflict, sub: '待裁决', tone: 'bad', cta: '去裁决 →', go: () => goView('dispute', 'dispute.html') },
+                { key: '冲突', label: '冲突', n: attentionCounts.conflict, sub: '含 conflict_id', tone: 'bad', cta: '去裁决 →', go: () => goView('dispute', 'dispute.html') },
                 { key: '待上行', label: '待上行', n: attentionCounts.pending, sub: '尚未回传', tone: 'warn', cta: '查看 →' },
                 { key: '锁定', label: '已锁定', n: attentionCounts.locked, sub: '仅可解锁', tone: '', cta: '查看 →' },
                 { key: '到龄', label: '到龄', n: attentionCounts.aged, sub: '超过半衰期', tone: 'warn', cta: '去生命周期 →', go: () => goView('lifecycle', 'lifecycle.html') },

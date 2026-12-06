@@ -30,6 +30,7 @@
 }
 .ma-tool:hover:not(:disabled) { background: var(--panel); color: var(--text); }
 .ma-tool:disabled { opacity: 0.55; cursor: default; }
+.ma-clear { width: auto; padding: 0 6px; font: inherit; font-size: 11px; }
 
 .ma-state {
   font-size: 11px; color: var(--muted); font-family: ui-monospace, Consolas, monospace;

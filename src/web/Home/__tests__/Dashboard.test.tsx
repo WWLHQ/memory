@@ -31,7 +31,7 @@ const raw: RawHomeFeed = {
     { title: '项目技术栈约束', hits: 2, decayClass: 'warm', request_id: 'req_002' },
     { title: '周报模板', hits: 1, decayClass: 'cold', request_id: 'req_004' },
   ],
-  todos: [{ label: '⚖️ 待裁决 3 条', detail: '9.7 冲突队列', request_id: 'req_003', kind: 'dispute' }],
+  todos: [{ label: '⚖️ 冲突标记 3 条', detail: '是否待裁决以「冲突裁决」页为准', request_id: 'req_003', kind: 'dispute' }],
 };
 
 const onlineSync: SyncState = { form: 'desktop', role: 'primary', lastReconcileAt: Date.now(), pendingSync: 0 };
@@ -109,8 +109,9 @@ describe('T7 首页 Dashboard 区块组件', () => {
     // 异常首个为 error（置顶）
     const firstItem = container.querySelector('.stat .item');
     expect(firstItem?.classList.contains('err')).toBe(true);
-    // 待办含 9.7 待裁决
-    expect(text).toContain('待裁决 3 条');
+    // 待办只报冲突标记，不冒充已入队待裁决
+    expect(text).toContain('冲突标记 3 条');
+    expect(text).not.toContain('待裁决 3 条');
   });
 
   it('点击 .rid → 触发 onTrace(request_id) 回调', () => {

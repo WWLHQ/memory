@@ -239,12 +239,20 @@ function buildWorkItems(snap: OverviewSnapshot, view: HomeDerived): WorkItem[] {
       action: '查看', target: 'logs',
     });
   }
-  const conflicts = snap.facts?.conflicts ?? 0;
-  if (conflicts > 0) {
+  const rawConflicts = snap.facts?.conflicts ?? 0;
+  const queue = snap.conflictQueue;
+  const pending = queue?.ok === true && queue.count !== null ? queue.count : null;
+  if (pending !== null && pending > 0) {
     out.push({
-      key: 'conflict', icon: '⚖', tone: '', title: `${conflicts} 条冲突待裁决`,
-      detail: '冲突记忆需人工确认后才能合并或保留', badge: '待办', badgeTone: '',
+      key: 'conflict', icon: '⚖', tone: '', title: `${pending} 条冲突待裁决`,
+      detail: '与「冲突裁决」页同源，只计可成对、同项目的冲突', badge: '待办', badgeTone: '',
       action: '裁决', target: 'dispute',
+    });
+  } else if (pending === null && rawConflicts > 0) {
+    out.push({
+      key: 'conflict', icon: '⚖', tone: 'warn', title: `${rawConflicts} 条冲突标记`,
+      detail: '裁决队列未取到；是否待裁决以「冲突裁决」页为准', badge: '未取数', badgeTone: 'warn',
+      action: '查看', target: 'dispute',
     });
   }
   if (snap.pendingSync > 0) {
@@ -366,7 +374,7 @@ function LayerCard({ snap }: { snap: OverviewSnapshot }) {
         <div className="layer-sum">
           <span>L1–L6 分布</span><span className="sep" />
           <span>精炼 <b>{snap.graph.stats.refined}</b></span><span className="sep" />
-          <span>冲突 <b>{snap.facts?.conflicts ?? snap.graph.stats.conflicts}</b> 条</span><span className="sep" />
+          <span>冲突标记 <b>{snap.facts?.conflicts ?? snap.graph.stats.conflicts}</b> 条</span><span className="sep" />
           <span>冷 / 归档 <b>{snap.facts?.coldOrArchived ?? '未取数'}</b></span>
         </div>
         <div className="layer-bar" data-testid="home-layer-bar" aria-label="记忆层级分布">
@@ -988,7 +996,7 @@ export function OverviewPage() {
                         ))}
                       </div>
                       <span className="hg-hint">
-                        {view.graph.stats.total} 节点 · {view.graph.stats.merges} 合并边 · {view.graph.stats.conflicts} 冲突
+                        {view.graph.stats.total} 节点 · {view.graph.stats.merges} 合并边 · {view.graph.stats.conflicts} 冲突标记
                       </span>
                     </div>
                     <LayerGraphSvg graph={view.graph} focus={focus} />
@@ -1101,7 +1109,7 @@ export function OverviewPage() {
                       <div className="quick-grid">
                         <button className="quick-tile" type="button" onClick={() => requestShellView(snap.session ? 'write' : 'login')}><span className="qi">＋</span><span>写入记忆</span></button>
                         <button className="quick-tile" type="button" onClick={() => requestShellView(snap.session ? 'retrieval' : 'login')}><span className="qi">⌕</span><span>检索</span></button>
-                        <button className="quick-tile" type="button" onClick={() => requestShellView(snap.session ? 'dispute' : 'login')}><span className="qi">⚖</span><span>冲突裁决</span>{snap.facts && snap.facts.conflicts > 0 ? <em>{snap.facts.conflicts}</em> : null}</button>
+                        <button className="quick-tile" type="button" onClick={() => requestShellView(snap.session ? 'dispute' : 'login')}><span className="qi">⚖</span><span>冲突裁决</span>{snap.conflictQueue?.ok && (snap.conflictQueue.count ?? 0) > 0 ? <em>{snap.conflictQueue.count}</em> : null}</button>
                         <button className="quick-tile" type="button" onClick={() => requestShellView('logs')}><span className="qi">≡</span><span>日志</span></button>
                       </div>
                     </div>

@@ -76,7 +76,7 @@ describe('getHomeFeed（首页真实可算，内核账本聚合）', () => {
     expect(byTitle['累计记忆']).toBe('1');
     expect(byTitle['累计动作']).toBe('2');
     expect(byTitle['近 1h 调用']).toBe('2');
-    expect(byTitle['待裁决']).toBe('0');
+    expect(byTitle['冲突标记']).toBe('0');
     expect(feed.raw.gains!.every((g) => g.src.includes('内核账本'))).toBe(true);
     // L1–L6 图谱：同一批真实记忆推导（1 条 L1 记忆）
     expect(feed.graph.stats.total).toBe(1);
@@ -204,12 +204,13 @@ describe('getHomeFeed（首页真实可算，内核账本聚合）', () => {
     expect(old.recentRecalls).toEqual([]);
   });
 
-  it('含 conflict_id 的记忆 → 真实待裁决待办；无冲突审计时 request_id 留空（不把 mem_id 冒充 request_id）', async () => {
+  it('含 conflict_id 的记忆 → 冲突标记待办，不冒充已入队的待裁决；无冲突审计时 request_id 留空', async () => {
     const conflictMem = { ...memA, mem_id: 'mem_c', conflict_id: 'cf_1' } as unknown as Memory;
     const feed = await getHomeFeed(fakeStorage({ memories: [conflictMem] }));
     expect(feed.raw.todos!).toHaveLength(1);
     expect(feed.raw.todos![0].kind).toBe('dispute');
-    expect(feed.raw.todos![0].label).toContain('待裁决');
+    expect(feed.raw.todos![0].label).toContain('冲突标记');
+    expect(feed.raw.todos![0].detail).toContain('冲突裁决');
     expect(feed.raw.todos![0].request_id).toBe(''); // 批次48 A11：不冒用 mem_id
   });
 
@@ -287,6 +288,22 @@ describe('getHomeFeed（首页真实可算，内核账本聚合）', () => {
   it('账本可读 → storageError 为 null（真空账本也算「读到」）', async () => {
     const feed = await getHomeFeed(fakeStorage({}));
     expect(feed.storageError).toBeNull();
+  });
+
+  it('最近入库：按 created_at 倒序、跳过 L0/已删/空正文，最多 3 条', async () => {
+    const rows = [
+      { ...memA, mem_id: 'm1', content: '第一条', created_at: 100 },
+      { ...memA, mem_id: 'm2', content: '已删除', created_at: 200, deleted: true },
+      { ...memA, mem_id: 'm3', content: '', created_at: 300 },
+      { ...memA, mem_id: 'm4', content: '第二条', created_at: 400 },
+      { ...memA, mem_id: 'm5', content: '第三条', created_at: 500 },
+      { ...memA, mem_id: 'm6', content: '第四条', created_at: 600 },
+      { ...memA, mem_id: 'm7', layer: 'L0', content: 'L0 密文不入助手', created_at: 700 },
+    ] as unknown as Memory[];
+    const feed = await getHomeFeed(fakeStorage({ memories: rows }));
+    expect(feed.recentMemories.map((m) => m.title)).toEqual(['第四条', '第三条', '第二条']);
+    expect(feed.recentMemories[0]).toMatchObject({ mem_id: 'm6', layer: 'L1', category: 'lesson' });
+    expect(feed.recentMemories.some((m) => m.title.includes('L0'))).toBe(false);
   });
 
   it('storage 不可达 → 安全降级为空（不抛），依赖 mirror 兜底', async () => {
