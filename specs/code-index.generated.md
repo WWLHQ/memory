@@ -131,7 +131,7 @@
 | [src/core/memagent/sessionStore.ts](src/core/memagent/sessionStore.ts) | 627 | SessionStore（跨 Agent 会话共享 Phase 1）：与 memories/audit 同库的 sessions + session_turns。 | sessionStatusOf(fn), SessionStore(class), SessionListOptions(type), SessionStoreOptions(type), SessionDb(type) |
 | [src/core/memagent/sessionSummary.ts](src/core/memagent/sessionSummary.ts) | 393 | 会话摘要（跨 Agent 会话共享 Phase 2） | buildHeuristicSummary(fn), parseStoredSummary(fn), summarizeSession(fn), summaryExcerpt(fn), summarizeStaleSessions(fn), SessionSummaryAuditEvent(type), SessionSummaryResult(type), SessionSummaryOptions(type) |
 | [src/core/memagent/sessionTypes.ts](src/core/memagent/sessionTypes.ts) | 358 | 会话层类型（跨 Agent 会话共享 Phase 1） | isSessionVisibility(fn), isSessionStatus(fn), isSessionSummarySource(fn), normalizeSessionTitle(fn), resolveDefaultSessionVisibility(fn), validateSessionSummary(fn), SESSION_SUMMARY_SCHEMA_VERSION(const), SESSION_VISIBILITIES(const), SESSION_STATUSES(const), SESSION_SUMMARY_SOURCES(const), SESSION_TURN_MAX_CHARS(const), SESSION_TITLE_MAX_CHARS(const), SessionTurnInput(type), SessionRecord(type), SessionTurn(type), SessionListFilter(type), SessionSharePatch(type), SessionListPage(type), SessionAppendResult(type), SessionHealth(type), SessionAgentCoverage(type), SessionSummaryDecision(type), SessionSummaryAction(type), SessionSummaryKeyFile(type), SessionSummary(type), SessionVisibility(type), SessionStatus(type), SessionRole(type), SessionSummarySource(type), SessionSummaryValidation(type) |
-| [src/core/memagent/sqliteStorage.ts](src/core/memagent/sqliteStorage.ts) | 539 | SqliteStorage（§5.3）：桌面/CLI 本地库 = P0 主源（需求规格书 §2 端壳注入、§5.3 存储端点表）。 | SqliteStorage(class), SqliteAuditStats(type), DenseIndexHook(type), SqliteStorageOptions(type) |
+| [src/core/memagent/sqliteStorage.ts](src/core/memagent/sqliteStorage.ts) | 603 | SqliteStorage（§5.3）：桌面/CLI 本地库 = P0 主源（需求规格书 §2 端壳注入、§5.3 存储端点表）。 | SqliteStorage(class), SqliteAuditStats(type), DenseIndexHook(type), SqliteStorageOptions(type) |
 | [src/core/memagent/storage.ts](src/core/memagent/storage.ts) | 158 | StorageBackend 接口实现（§5.3）：InMemoryStorage 用于测试/演示； | InMemoryStorage(class) |
 | [src/core/memagent/sync.ts](src/core/memagent/sync.ts) | 454 | REQ-008 云同步（同步机制详细设计 §1–§8）：sha256 幂等 + 向量时钟 LWW + SyncHub 中枢 + 三端引擎 | sha256hex(fn), vcCompare(fn), vcTick(fn), stampForSync(fn), syncUp(fn), syncDown(fn), reconcile(fn), filterSyncAudits(fn), SyncHub(class), SyncConflict(type), ResolveResult(type), SyncAudit(type), SyncUpReport(type), SyncHubLike(type), VClock(type), ResolveWinner(type), PushOutcome(type), AnySyncHub(type) |
 | [src/core/memagent/tenantNormalize.ts](src/core/memagent/tenantNormalize.ts) | 182 | 批次45-A2 存量账本租户归一：把历史行的 team_id/enterprise_id 重盖成 tenant.json 规范值（user_id 保留原值）。 | scanRowsForTenantNormalize(fn), normalizeTenantFields(fn), TenantNormalizeTarget(type), TenantNormalizeDecision(type), TenantNormalizePreview(type), TenantNormalizeReport(type), TenantNormalizeCtx(type) |
@@ -317,7 +317,7 @@
 | [src/web/dispute/types.ts](src/web/dispute/types.ts) | 47 | 冲突裁决页（REQ-006 / P7）数据模型 | ConflictRecord(type), ConflictAudit(type), ConflictType(type), Verdict(type) |
 | [src/web/dispute/useDisputeMirror.ts](src/web/dispute/useDisputeMirror.ts) | 24 | 冲突裁决页后端镜像（阶段5-C 口径统一）：真接 home server POST /api/mirror/audit。 | useDisputeMirror(fn), DisputeMirror(type) |
 | [src/web/dispute/useToast.tsx](src/web/dispute/useToast.tsx) | 22 | 轻量 toast hook（T5）：返回展示节点与 show(msg) | useToast(fn) |
-| [src/web/feedbackLoop/FeedbackLoopPage.tsx](src/web/feedbackLoop/FeedbackLoopPage.tsx) | 395 | 反馈看板 · 按功能重构设计稿：总览 / 生命周期 / 指标明细。 | FeedbackLoopPage(fn) |
+| [src/web/feedbackLoop/FeedbackLoopPage.tsx](src/web/feedbackLoop/FeedbackLoopPage.tsx) | 408 | 反馈看板 · 按功能重构设计稿：总览 / 生命周期 / 指标明细。 | FeedbackLoopPage(fn) |
 | [src/web/feedbackLoop/feedbackLoopEntry.tsx](src/web/feedbackLoop/feedbackLoopEntry.tsx) | 9 | — | — |
 | [src/web/feedbackLoop/metrics.ts](src/web/feedbackLoop/metrics.ts) | 331 | 反馈闭环验收看板 · 真实数据聚合（只读） | buildFeedbackLoopSnapshot(fn), collectFeedbackLoopSnapshot(fn), MetricValue(type), AcceptanceMetric(type), PurificationSnapshot(type), LifecycleBoard(type), FeedbackLoopSnapshot(type), Quality(type) |
 | [src/web/feedback/FeedbackForm.tsx](src/web/feedback/FeedbackForm.tsx) | 202 | 记忆反馈表单（按设计稿重建）：选择记忆 → 判断卡 → 星级 → 原因 → 提交。 | FeedbackForm(fn) |
@@ -672,7 +672,7 @@
 | [specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md](specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md) | 102 | 批次 B 类 · 远端 PG 中枢（B4）+ 多机硬过滤（B1）+ 真实精炼（B3）方案 |
 | [specs/STRATUM-设计系统规格.md](specs/STRATUM-设计系统规格.md) | 100 | STRATUM 设计系统规格（方案A · 层析） |
 | [specs/acceptance.md](specs/acceptance.md) | 80 | title: 验收标准 |
-| [specs/code-map.md](specs/code-map.md) | 2599 | status: draft |
+| [specs/code-map.md](specs/code-map.md) | 2613 | status: draft |
 | [specs/demo-data-baseline.md](specs/demo-data-baseline.md) | 116 | 演示/种子数据基线清单（批次42 · 阶段0 冻结） |
 | [specs/memory-loop-enhancement-plan.md](specs/memory-loop-enhancement-plan.md) | 118 | 记忆闭环增强方案（回显 × 进化 × 生命周期 × 画像） |
 | [specs/project_id配置化_工程化落地方案.md](specs/project_id配置化_工程化落地方案.md) | 395 | project_id 配置化 · 工程化落地方案 |
@@ -892,7 +892,7 @@ src/core/memagent/sessionHandoff.ts 50c1ee4b908b
 src/core/memagent/sessionStore.ts a716beb32cbc
 src/core/memagent/sessionSummary.ts b31111a2323d
 src/core/memagent/sessionTypes.ts 3a8e53ba32b9
-src/core/memagent/sqliteStorage.ts f089a725c243
+src/core/memagent/sqliteStorage.ts 3b24706685b9
 src/core/memagent/storage.ts 5e656acc5953
 src/core/memagent/sync.ts 9a91ba87831a
 src/core/memagent/tenantNormalize.ts 3cbf77699400
@@ -1048,7 +1048,7 @@ src/web/dispute/logic.ts b04da1d87595
 src/web/dispute/types.ts 40691f542f42
 src/web/dispute/useDisputeMirror.ts a2f4cf373f8e
 src/web/dispute/useToast.tsx c650d8662672
-src/web/feedbackLoop/FeedbackLoopPage.tsx 4b0be87a84f0
+src/web/feedbackLoop/FeedbackLoopPage.tsx 076e0f50c7b3
 src/web/feedbackLoop/feedbackLoopEntry.tsx 14087c40bc0b
 src/web/feedbackLoop/metrics.ts 715c7979a25b
 src/web/feedback/FeedbackForm.tsx 5333749a4e87
@@ -1398,7 +1398,7 @@ specs/ROADMAP-批次45-租户归一与成员密钥域模型-方案.md 633abaaaad
 specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md 0c7857454a7d
 specs/STRATUM-设计系统规格.md 375da8d11302
 specs/acceptance.md 22e711c8939c
-specs/code-map.md b849c8e34f51
+specs/code-map.md 0852b755be84
 specs/demo-data-baseline.md 1d9af215ac78
 specs/memory-loop-enhancement-plan.md f47ac02bca3d
 specs/project_id配置化_工程化落地方案.md aecc14b503c9
@@ -1486,12 +1486,12 @@ specs/改哪里-任务到文件速查.md 86efe439fccd
 specs/文档对齐确认需求稿.md 5da42259c355
 specs/方案-召回门禁归因改造-2026-12-06.md 4c8b16988176
 specs/方案-根治采集utility进程常驻-2026-12-06.md ee9160a9a0fd
-specs/方案-跨Agent会话共享与交接-2026-12-06.md ab220f64504e
+specs/方案-跨Agent会话共享与交接-2026-12-06.md 7b358d6d0460
 specs/检索召回方案-gpahal-bge-m3-int8-2026-12-03.md 11ed5b5432ee
 specs/检索召回链路改造-设计方案-2026-12-02.md 125ee1483d13
 specs/记忆库写入分类与溯源规范.md 2fb0f14ebadc
 specs/记忆库工具能力清单.md 5da556d65280
-specs/需求规格书.md bafb16dd8140
+specs/需求规格书.md fe0fadd11da6
 specs/需求规格书_Agent接入页字段级交互规格.md 82b58862d8ab
 specs/需求规格书_Agent界面内联记忆标识.md 30fb7a62df34
 specs/需求规格书_UI页面设计.md 5eb3b29ea0bd

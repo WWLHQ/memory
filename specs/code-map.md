@@ -2596,3 +2596,17 @@ status: draft
 ### 77.1 判据
 - agentUsage / gc_report 的「verdict 不可按 Agent 拆分」口径注释已同步：memory_op 自 2026-12-06 起新行才带 client，历史行与系统维护行没有，聚合仍按项目级。
 - 锁死用例：`homeSpacing.test.ts`（禁 space-between + 两栏 gap 一致）、`MonitorPage.test`（分组栏降序）、`metricsHonesty`（栏容器契约 + 禁旧网格残留）、`memop.test`（client 三分支）、`merge.test`（graft client）、`mcpManageTools.test`（opts.client）、`mcpHttp.test`（mcp_call detail.client）。
+
+## 78. 批次78 · 登录假死根修 / 反馈明细卡片 / 净化生长列宽与压字 / 首页末卡撑满（2026-12-06 晚）
+
+| # | 页面/链路 | 改动 | 文件 |
+|---|---|---|---|
+| 1 | 净化生长 · 调度策略 | 调度表列宽重分配：下次到期 14%→10.5%（×3/4）、宿主 11%→22%（×2），差额从最近运行（27→19.5）与时刻让出，六列合计 100%；窄屏回退保留 | `src/web/shared/p7Growth.css` |
+| 2 | 净化生长 · 五维判重 | 压字根修：`.dim` 标签列 64px→128px（容下「LLM 裁决（llm_judge）」），标签溢出加省略号兜底，条形图不再被压 | `src/web/shared/p7Growth.css` |
+| 3 | 登录假死 | 真因（actions.log 实测）：登录请求本身 54–59ms，但登录后多块面板同时全量拉 `queryAudit({})`（≈180ms/次全表 JSON.parse 8.6 万行）+ `listMemories({})`（≈280ms）+ `system:usage`（最长 3.5s，被前面的扫描阻塞放大），主进程事件循环被连续同步扫描占住 ≈10s → 全窗假死。根修 = SqliteStorage 两条进程内缓存：审计全表缓存（键 = count+max_seq，审计只追加、账本一动即失效）；全库记忆缓存（键 = PRAGMA data_version，本连接写走 patchListCache 局部打补丁，外部写自动失效），同屏 burst 只付一次全表成本。⚠ 两个坑：`data_version` 只对**其他连接**的写生效（本连接写必须 patch）；listCacheProject 对「带 project 但带 layer/decay」返回 null，全库分支必须用「无任何过滤条件」判断，否则吞掉过滤条件 | `src/core/memagent/sqliteStorage.ts` |
+| 4 | 反馈看板 · 指标明细 | 表格行 → 卡片网格一行 5 张（≤820→3 列、≤560→2 列）；卡面 = 指标名+状态徽标+当前值+目标+质量；点卡片就地展开口径与数据源；旧 `.mt-head/.mt-row/.mt-item` 选择器连同 900/760px 断点里的重排规则一并删除 | `src/web/feedbackLoop/FeedbackLoopPage.tsx`、`src/web/shared/p7FeedbackBoard.css` |
+| 5 | 首页 | 左栏末卡（记忆层级）`flex:1 1 auto` 撑满剩余高度：两栏同底边，最近审计距记忆层级 = 10px（= 卡间距），第三种方案（前两轮 space-between / flex-start 均被否） | `src/web/overview/homePage.css` |
+| 6 | 监控 | 分组降序加固：乱序自造数据直接渲染 MetricGrid，锁「列序 = 卡片数降序、同数按设计稿组序」（发现并修正测试期望错误：同数 1 时 Agent 使用(7d) 先于 安全） | `src/web/monitor/__tests__/metricOrder.test.tsx` |
+
+### 78.1 打包坑（第二次遇到）
+- png→ico 自动转换偶发静默缺失：makensis 报 `.icon-ico/icon.ico can't open file`（本目录根本没生成）。重跑 package 即恢复——遇到这个错误先重试一次再排查。

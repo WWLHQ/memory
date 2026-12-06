@@ -180,9 +180,11 @@ td .badge{transform:translateY(-1px)}
 .sample{border:1px solid var(--line);border-radius:7px;background:var(--panel2);padding:10px 11px;margin:2px 0 10px}
 .sample .txt{font-size:12.5px;line-height:1.55;color:var(--txt)}
 .sample .meta{display:flex;gap:7px;flex-wrap:wrap;margin-top:5px;font:10px var(--mono);color:var(--dim)}
-.dim{display:grid;grid-template-columns:64px minmax(0,1fr) 48px 40px;gap:8px;align-items:center;min-height:29px;border-bottom:1px dashed var(--line);font-size:11px}
+/* 2026-12-06（用户）：标签「LLM 裁决（llm_judge）」最长 ≈124px，64px 列里 nowrap 直接
+   压到条形图上（压字）。列宽放大到 128px 容下最长标签；卡片窄屏时列收缩由 1fr 吃掉。 */
+.dim{display:grid;grid-template-columns:128px minmax(0,1fr) 48px 40px;gap:8px;align-items:center;min-height:29px;border-bottom:1px dashed var(--line);font-size:11px}
 .dim:last-child{border-bottom:0}
-.dim .dn{color:var(--muted);white-space:nowrap}
+.dim .dn{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dim .bar{height:5px;border-radius:3px;background:#e6ebf1;overflow:hidden}
 .dim .bar i{display:block;height:100%;border-radius:3px;background:var(--accent)}
 .dim .dv{font:10.5px var(--mono);color:var(--txt);text-align:right;font-variant-numeric:tabular-nums}
@@ -473,11 +475,13 @@ input.switch:focus-visible{outline:2px solid var(--accent-line);outline-offset:2
 @media (max-width:820px){.p7-page .sched-table th:nth-child(5),.p7-page .sched-table td:nth-child(5){display:none}.p7-page .sched-table th:nth-child(1){width:32%}.p7-page .sched-table th:nth-child(3){width:30%}}
 
 .p7-page .sched-table{table-layout:fixed}
-.p7-page .sched-table th:nth-child(1){width:25%}
-.p7-page .sched-table th:nth-child(2){width:15%}
-.p7-page .sched-table th:nth-child(3){width:27%}
-.p7-page .sched-table th:nth-child(4){width:14%}
-.p7-page .sched-table th:nth-child(5){width:11%}
+/* 2026-12-06（用户）：「下次到期」列缩到原 3/4（14%→10.5%），「宿主」列加倍（11%→22%）；
+   差额从「最近运行」（27%→19.5%）与「时刻」里让出，启用列保住开关空间。 */
+.p7-page .sched-table th:nth-child(1){width:23%}
+.p7-page .sched-table th:nth-child(2){width:13%}
+.p7-page .sched-table th:nth-child(3){width:19.5%}
+.p7-page .sched-table th:nth-child(4){width:10.5%}
+.p7-page .sched-table th:nth-child(5){width:22%}
 .p7-page .sched-table th:nth-child(6){width:8%}
 .p7-page .sched-table td:nth-child(2),.p7-page .sched-table td:nth-child(4){white-space:nowrap}
 @media (max-width:820px){

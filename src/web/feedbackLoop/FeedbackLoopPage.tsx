@@ -314,20 +314,33 @@ export function FeedbackLoopPage() {
             </button>
           ))}
         </div></div>
-        <div className="metrics">
-          <div className="mt-head"><span>指标</span><span>当前</span><span>目标</span><span>状态</span><span>质量</span><span /></div>
+        {/* 2026-12-06（用户）：指标明细由竖排表格行改为卡片网格，一行 5 张（≤820→3 列、≤560→2 列）。
+            卡面 = 指标名 + 状态徽标 + 当前值 + 目标 + 质量标签；点卡片就地展开口径与数据源。 */}
+        <div className="metrics mcards">
           {filtered.length === 0 ? <div className="metrics-empty">没有匹配的指标。</div> : filtered.map((m) => {
             const open = !!openKeys[m.key];
             return (
-              <div className={`mt-item ${open ? 'open' : ''}`} data-testid={`fb-metric-${m.key}`} key={m.key}>
-                <button className="mt-row" type="button" aria-expanded={open} onClick={() => setOpenKeys((prev) => ({ ...prev, [m.key]: !prev[m.key] }))}>
-                  <span className="mt-name">{m.label}<span className="m-target">目标 {m.target}</span></span>
-                  <span className="mt-value">{fmt(m.key, m.metric.value, m.metric.unit)}</span>
-                  <span className="mt-target">{m.target}</span>
-                  <span><span className={`mt-status ${m.tone}`}><span className="dot" />{STATUS_LABEL[m.tone]}</span></span>
+              <div
+                className={`fb-mcard ${open ? 'open' : ''}`}
+                data-testid={`fb-metric-${m.key}`}
+                key={m.key}
+                role="button"
+                tabIndex={0}
+                aria-expanded={open}
+                onClick={() => setOpenKeys((prev) => ({ ...prev, [m.key]: !prev[m.key] }))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpenKeys((prev) => ({ ...prev, [m.key]: !prev[m.key] })); }
+                }}
+              >
+                <div className="fmc-top">
+                  <span className="mt-name" title={m.label}>{m.label}</span>
+                  <span className={`mt-status ${m.tone}`}><span className="dot" />{STATUS_LABEL[m.tone]}</span>
+                </div>
+                <div className="fmc-value">{fmt(m.key, m.metric.value, m.metric.unit)}</div>
+                <div className="fmc-meta">
+                  <span className="fmc-target">目标 {m.target}</span>
                   <span className="mt-quality">{qualityTag(m.metric.quality)}</span>
-                  <span className="mt-chev">›</span>
-                </button>
+                </div>
                 <div className="mt-detail"><div className="mt-detail-inner">
                   <div className="mt-note">{m.note}{m.metric.reason ? <div className="mt-reason">原因：{m.metric.reason}</div> : null}</div>
                   <div className="mt-source"><b>数据源</b>{m.metric.source}<div style={{ marginTop: 4 }}><b>质量</b>{qualityTag(m.metric.quality)}</div></div>

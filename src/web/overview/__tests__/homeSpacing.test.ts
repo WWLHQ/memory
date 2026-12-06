@@ -40,4 +40,11 @@ describe('首页顶层间距', () => {
     expect(rail).toContain('gap: 10px');
     expect(rail).not.toContain('space-between');
   });
+
+  it('左栏末卡撑满剩余高度：记忆层级与最近审计的距离 = 卡片间距（10px）', () => {
+    // 2026-12-06 用户三次反馈：最近审计与记忆层级之间的大空档 = 右栏比左栏高出的剩余高度。
+    // 判据：左栏末卡 flex 撑满 → 两栏同底边，最近审计只隔 hm-page 的 10px gap。
+    const grow = css.match(/\.hm-page \.home-main > \.card:last-child \{[^}]*\}/)?.[0] ?? '';
+    expect(grow).toContain('flex: 1 1 auto');
+  });
 });

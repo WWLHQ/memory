@@ -159,6 +159,11 @@
 .hm-page .home-main { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .hm-page .home-rail { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .hm-page .home-main .card + .card, .hm-page .home-rail .card + .card { margin-top: 0; }
+/* 2026-12-06 三次反馈：「最近审计」在双栏之下整宽放置，左栏（4 卡）比右栏矮 ~54px，
+   剩余高度变成记忆层级与最近审计之间的大空档。space-between（摊进间距）与 flex-start
+   （沉底空白）都被否了——现在让左栏末卡（记忆层级）撑满剩余高度：两栏同底边，
+   最近审计距记忆层级正好 10px（= hm-page gap），与左栏卡间间距完全一致。 */
+.hm-page .home-main > .card:last-child { flex: 1 1 auto; min-height: 0; }
 
 /* 需要处理 */
 .hm-page .task-list { display: flex; flex-direction: column; }

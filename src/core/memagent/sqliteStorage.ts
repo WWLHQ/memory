@@ -65,6 +65,17 @@ export class SqliteStorage implements StorageBackend {
   private listCacheHits = 0;
   private listCacheMisses = 0;
   private listCacheEnabled = true;
+  /**
+   * 登录假死优化（2026-12-06）：登录后多块面板同时挂载，各自全量拉 queryAudit({}) /
+   * listMemories({})——每笔全表 JSON.parse ≈180/280ms，在主进程事件循环上串成数秒，
+   * 整窗假死。两条进程内缓存让同屏 burst 只付一次全表成本：
+   *  · audit 全表缓存：审计只追加（无 DELETE/UPDATE），键 = (count, max_seq)，
+   *    新增一行即失效，绝不拿旧账本冒充；
+   *  · 全库记忆缓存：记忆会变更，键 = PRAGMA data_version（任何写都失效），保守但正确。
+   * 返回时都做浅拷贝（调用方可能就地 sort），对象仍共享——与 InMemoryStorage 同语义。
+   */
+  private auditFullCache: { key: string; rows: AuditRecord[] } | null = null;
+  private fullListCache: { key: number; rows: Memory[] } | null = null;
 
   constructor(dbPath: string, opts: SqliteStorageOptions = {}) {
     this.opts = opts;
@@ -206,10 +217,18 @@ export class SqliteStorage implements StorageBackend {
   /** 外部连接写过 → 整批作废；本连接的写走下面的 patch，不调这里。 */
   private invalidateListCache(): void {
     this.listCache.clear();
+    this.fullListCache = null; // 关闭/清空时一并释放全库快照（几十 MB 常驻）
   }
 
   /** 本连接写：按 mem_id 局部打补丁，writeback 改 access_count 不再让下次召回重付 500ms。 */
   private patchListCache(row: Memory): void {
+    // 全库缓存同样局部打补丁：新行追加（rowid 递增）、旧行原位替换，排序与扫库结果一致
+    if (this.fullListCache) {
+      const idx = this.fullListCache.rows.findIndex((m) => m.mem_id === row.mem_id);
+      const clone = JSON.parse(JSON.stringify(row)) as Memory;
+      if (idx >= 0) this.fullListCache.rows[idx] = clone;
+      else this.fullListCache.rows.push(clone);
+    }
     for (const [pid, map] of this.listCache) {
       if (pid !== row.project_id && map.has(row.mem_id)) map.delete(row.mem_id); // project 迁移
     }
@@ -219,6 +238,10 @@ export class SqliteStorage implements StorageBackend {
   }
 
   private dropFromListCache(mem_id: string): void {
+    if (this.fullListCache) {
+      const idx = this.fullListCache.rows.findIndex((m) => m.mem_id === mem_id);
+      if (idx >= 0) this.fullListCache.rows.splice(idx, 1);
+    }
     for (const map of this.listCache.values()) map.delete(mem_id);
   }
 
@@ -246,21 +269,37 @@ export class SqliteStorage implements StorageBackend {
 
   async listMemories(filter: Filter): Promise<Memory[]> {
     const projectId = this.listCacheProject(filter);
-    if (projectId) {
-      if (this.listCacheEnabled) {
-        const dv = this.currentDataVersion();
-        if (dv !== this.listCacheVersion) {
-          this.listCache.clear(); // 外部连接改过账本 → 整批缓存作废
-          this.listCacheVersion = dv;
-        }
-        const cached = this.listCache.get(projectId);
-        if (cached) {
-          this.listCacheHits += 1;
-          return [...cached.values()].filter((m) => !m.deleted); // 墓碑默认隐藏（D2），缓存内保留供 patch 用
-        }
+    // 登录假死优化：**仅当 filter 为空（{} 或只带 include_deleted）**才走全库缓存——
+    // listCacheProject 对「带 project 但带 layer/decay」的读口也返回 null（不可按项目缓存），
+    // 那些必须照常走 SQL 过滤，绝不能被全库分支吞掉过滤条件。
+    const isUnfilteredScan = !filter.project_id && !filter.layer && !filter.decay_class;
+    if (!projectId && isUnfilteredScan) {
+      const includeDeleted = filter.include_deleted === true;
+      const dv = this.listCacheEnabled ? this.currentDataVersion() : -2;
+      if (this.fullListCache?.key === dv) {
+        const rows = this.fullListCache.rows;
+        return includeDeleted ? rows.slice() : rows.filter((m) => !m.deleted);
       }
-      this.listCacheMisses += 1;
+      const parsed = this.scanMemoriesAll();
+      if (this.listCacheEnabled && parsed.length <= 50_000) {
+        // 读期间的外部写也要计入版本（与 per-project 缓存同口径）；本连接写走 patchListCache
+        this.fullListCache = { key: this.currentDataVersion(), rows: parsed };
+      }
+      return includeDeleted ? parsed.slice() : parsed.filter((m) => !m.deleted);
     }
+    if (this.listCacheEnabled) {
+      const dv = this.currentDataVersion();
+      if (dv !== this.listCacheVersion) {
+        this.listCache.clear(); // 外部连接改过账本 → 整批缓存作废
+        this.listCacheVersion = dv;
+      }
+      const cached = this.listCache.get(projectId!);
+      if (cached) {
+        this.listCacheHits += 1;
+        return [...cached.values()].filter((m) => !m.deleted); // 墓碑默认隐藏（D2），缓存内保留供 patch 用
+      }
+    }
+    this.listCacheMisses += 1;
     const conds: string[] = [];
     const params: string[] = [];
     if (filter.project_id) {
@@ -287,6 +326,12 @@ export class SqliteStorage implements StorageBackend {
       this.listCacheVersion = this.currentDataVersion(); // 读期间的外部写也要计入版本
     }
     return result;
+  }
+
+  /** 全库扫描（无 project 过滤）：登录假死优化的回填路径，与 listMemories 主路径同一 rowid 顺序。 */
+  private scanMemoriesAll(): Memory[] {
+    const rows = this.db.prepare('SELECT doc FROM memories ORDER BY rowid').all() as { doc: string }[];
+    return rows.map((r) => JSON.parse(r.doc) as Memory);
   }
 
   /**
@@ -485,6 +530,15 @@ export class SqliteStorage implements StorageBackend {
   async queryAudit(filter: AuditQueryFilter): Promise<AuditRecord[]> {
     const { where, params } = this.auditWhere(filter);
     const paged = filter.limit !== undefined || filter.offset !== undefined;
+    // 登录假死优化：无条件全量读（多面板聚合口径）走只追加缓存，键=(count,max_seq)——
+    // 审计行只追加不可变，账本一动键就变，绝不返回旧账本。
+    if (!where && !paged && !filter.agent && !filter.display_action) {
+      const key = this.auditLedgerKey();
+      if (this.auditFullCache?.key === key) return this.auditFullCache.rows.slice();
+      const rows = this.scanAuditAll();
+      this.auditFullCache = { key, rows };
+      return rows.slice();
+    }
     // 分页查询最新在前；无分页的旧调用保持 seq 顺序。
     const order = paged ? 'ORDER BY ts DESC, seq DESC' : 'ORDER BY seq';
     // agent / display_action 不在冗余列上，需要回读 doc 再过滤；此时先拉过滤后的行，分页在内存里做，保证不漏行。
@@ -501,6 +555,16 @@ export class SqliteStorage implements StorageBackend {
     if (!needsDocFilter) return records;
     const matched = records.filter((a) => this.recordMatches(a, filter));
     return matched.slice(offset, limit < 0 ? undefined : offset + limit);
+  }
+
+  private auditLedgerKey(): string {
+    const row = this.db.prepare('SELECT COUNT(*) AS n, COALESCE(MAX(seq), 0) AS s FROM audit').get() as { n: number; s: number };
+    return `${row.n}:${row.s}`;
+  }
+
+  private scanAuditAll(): AuditRecord[] {
+    const rows = this.db.prepare('SELECT doc FROM audit ORDER BY seq').all() as { doc: string }[];
+    return rows.map((r) => JSON.parse(r.doc) as AuditRecord);
   }
 
   async countAudit(filter: AuditQueryFilter): Promise<number> {

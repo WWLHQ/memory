@@ -234,29 +234,35 @@ button{cursor:pointer}
 .seg button b{font:9.5px var(--mono);font-weight:500;margin-left:3px;color:var(--dim)}
 .seg button.on b{color:var(--accent)}
 .metric-toolbar .right{margin-left:auto;display:flex;align-items:center;gap:8px}
+/* ── 指标明细（2026-12-06 用户要求：卡片网格，一行 5 张；旧竖排表格行已删） ── */
 .metrics{background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}
-.mt-head,.mt-row{display:grid;grid-template-columns:minmax(180px,1.45fr) 88px 108px 84px 82px 16px;gap:10px;align-items:center}
-.mt-head{padding:9px 13px;background:#fbfcfd;border-bottom:1px solid var(--line);color:var(--dim);font-size:9.5px}
-.mt-head span:nth-child(2),.mt-head span:nth-child(3){text-align:right}
-.mt-item{border-bottom:1px solid #eef2f6}
-.mt-item:last-child{border-bottom:0}
-.mt-row{width:100%;border:0;background:transparent;text-align:left;padding:10px 13px;transition:.1s}
-.mt-row:hover{background:#f8fafc}
-.mt-item.open .mt-row{background:#f7fafb}
+.metrics.mcards{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;padding:10px;overflow:visible}
+.metrics.mcards .metrics-empty{grid-column:1/-1}
+.fb-mcard{display:flex;flex-direction:column;gap:4px;min-width:0;padding:9px 11px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);cursor:pointer;transition:.12s}
+.fb-mcard:hover{background:#f8fafc;border-color:#c9d4de}
+.fb-mcard.open{background:#f7fafb;border-color:#c9d4de}
+.fb-mcard:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.fb-mcard .fmc-top{display:flex;align-items:center;gap:6px;min-width:0}
+.fb-mcard .fmc-top .mt-status{margin-left:auto;flex:none}
+.fb-mcard .fmc-value{font:650 17px/1.25 var(--mono);color:var(--txt);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fb-mcard .fmc-meta{display:flex;align-items:center;gap:6px;min-width:0;font-size:9.5px;color:var(--muted)}
+.fb-mcard .fmc-target{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fb-mcard .fmc-meta .mt-quality{margin-left:auto;flex:none}
+/* 卡片内展开的口径区：旧版贴着行内左侧线，现在改成卡片内独立块（不再用表格行的负边距） */
+.fb-mcard .mt-detail{padding:6px 0 0;background:transparent}
+.fb-mcard.open .mt-detail{display:block}
+.fb-mcard .mt-detail-inner{grid-template-columns:1fr;padding-top:7px}
+@media (max-width:820px){.metrics.mcards{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:560px){.metrics.mcards{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .mt-name{min-width:0;font-size:11.5px;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mt-name .m-target{display:none;margin-top:2px;color:var(--dim);font-size:9px;font-weight:400}
-.mt-value{text-align:right;font:600 12px var(--mono);color:var(--txt);font-variant-numeric:tabular-nums;white-space:nowrap}
-.mt-value .un{font-size:10px;font-weight:500;color:var(--dim)}
-.mt-target{text-align:right;color:var(--muted);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mt-status{display:inline-flex;align-items:center;gap:4px;font-size:10px;white-space:nowrap}
 .mt-status .dot{width:5px;height:5px;border-radius:50%;background:currentColor}
 .mt-status.ok{color:var(--ok)}.mt-status.warn{color:var(--warn)}.mt-status.bad{color:var(--err)}.mt-status.muted{color:var(--dim)}
 .mt-quality{display:inline-flex;align-items:center;justify-content:flex-start}
 .mt-quality .qtag{margin-left:0}
-.mt-chev{color:#b4c0cc;font-size:11px;text-align:right;transition:.15s}
-.mt-item.open .mt-chev{transform:rotate(90deg)}
 .mt-detail{display:none;padding:0 13px 11px 13px;background:#f7fafb}
-.mt-item.open .mt-detail{display:block}
+.fb-mcard.open .mt-detail{display:block}
 .mt-detail-inner{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(150px,.9fr);gap:12px;padding-top:9px;border-top:1px solid #e7edf2}
 .mt-note{font-size:10.5px;line-height:1.6;color:var(--muted)}
 .mt-source{font-size:9.5px;line-height:1.6;color:var(--dim)}
@@ -308,9 +314,6 @@ button{cursor:pointer}
 @media (max-width:900px){
   .overview-grid,.life-grid{grid-template-columns:1fr}
   .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .mt-head,.mt-row{grid-template-columns:minmax(160px,1.4fr) 82px 92px 74px 16px}
-  .mt-head span:nth-child(3),.mt-target{display:none}
-  .mt-name .m-target{display:block}
 }
 @media (max-width:760px){
   .page{padding:12px 12px 20px}
@@ -336,16 +339,7 @@ button{cursor:pointer}
   .policy-item{padding:5px 10px;border-right:0}
   .policy-detail{margin-left:0;width:100%;border-left:0;border-top:1px solid var(--line);padding:5px 10px}
   .policy-panel .pp-grid{grid-template-columns:1fr}
-  .mt-head{display:none}
-  .mt-row{grid-template-columns:minmax(0,1fr) auto 16px;grid-template-rows:auto auto;gap:3px 8px;padding:10px 11px}
-  .mt-name{grid-column:1;grid-row:1}
-  .mt-name .m-target{display:none}
-  .mt-value{grid-column:2;grid-row:1;font-size:11.5px;align-self:start}
-  .mt-target{display:block;grid-column:1;grid-row:2;text-align:left;font-size:9.5px}
-  .mt-quality{display:none}
-  .mt-status{grid-column:2;grid-row:2;justify-self:end;align-self:center}
-  .mt-chev{grid-column:3;grid-row:1 / span 2;align-self:center}
-  .mt-detail{padding:0 11px 10px}
+  .mt-detail{padding:6px 0 0}
   .mt-detail-inner{grid-template-columns:1fr;gap:6px}
   .metric-toolbar .right{margin-left:0;width:100%}
   .pop{width:min(326px,calc(100vw - 28px));right:0}
