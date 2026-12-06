@@ -393,7 +393,7 @@ export function MonitorPage({ load = loadRealMonitorData }: { load?: () => Promi
           ) : (
             <div className="table-wrap">
               <table className="table">
-                <thead><tr><th style={{ width: 96 }}>时间</th><th>操作</th><th style={{ width: 92 }}>状态</th><th style={{ width: 150 }}>对象</th><th style={{ width: 70 }} className="act">详情</th></tr></thead>
+                <thead><tr><th style={{ width: '20%' }}>时间</th><th style={{ width: '20%' }}>操作</th><th style={{ width: '20%' }}>状态</th><th style={{ width: '20%' }}>对象</th><th style={{ width: '20%' }} className="act">详情</th></tr></thead>
                 <tbody>
                   {shownOps.map((op) => (
                     <tr key={op.request_id} data-testid={`operation-${op.request_id}`}>

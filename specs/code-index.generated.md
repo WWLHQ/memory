@@ -1032,7 +1032,7 @@ src/web/feedbackLoop/FeedbackLoopPage.tsx 56c9a9ccdaae
 src/web/feedbackLoop/feedbackLoopEntry.tsx 14087c40bc0b
 src/web/feedbackLoop/metrics.ts 715c7979a25b
 src/web/feedback/FeedbackForm.tsx 5333749a4e87
-src/web/feedback/FeedbackPage.tsx fa9bd1b326c2
+src/web/feedback/FeedbackPage.tsx c058f77c194c
 src/web/feedback/StatCards.tsx 62abd45eb5ce
 src/web/feedback/coreFeedback.ts dc89544d530a
 src/web/feedback/feedbackEntry.tsx 5e220be682d8
@@ -1126,7 +1126,7 @@ src/web/models/types.ts 973af42c99c1
 src/web/models/useToast.tsx 85cd09d2e1f5
 src/web/monitor/AlertTimeline.tsx 91535b3c4f0c
 src/web/monitor/MetricGrid.tsx c92960be368e
-src/web/monitor/MonitorPage.tsx 240441c108b7
+src/web/monitor/MonitorPage.tsx 03ad0acd4ee2
 src/web/monitor/coreMonitor.ts 6b0c29922b63
 src/web/monitor/logic.ts 0881fff2ddc1
 src/web/monitor/monitorEntry.tsx 4de3333a378e
@@ -1256,7 +1256,7 @@ src/web/shell/dock.ts ef9dface9fb6
 src/web/shell/humanLog.ts 961e90e0e45a
 src/web/shell/layers.ts 94fb183fba90
 src/web/shell/navCounts.ts 29d436b7129f
-src/web/shell/overview.ts 89b0271b0bd0
+src/web/shell/overview.ts 124d62fa0730
 src/web/shell/shellStatus.ts 228e63b93b1b
 src/web/shell/statusbar.ts 7d12ffcd8319
 src/web/shell/strataScale.ts 1f27d6bde9d4

@@ -161,12 +161,16 @@
 }
 @media (max-width: 860px) {
   .lifecycle7-page .page { padding: 14px; }
-  .lifecycle7-page .gains { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lifecycle7-page .gains { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .lifecycle7-page .gain { padding: 9px; }
+  .lifecycle7-page .gain .big { font-size: 19px; }
   .lifecycle7-page .dash-grid, .lifecycle7-page .cols-2 { grid-template-columns: 1fr; }
 }
 @media (max-width: 560px) {
   .lifecycle7-page .page { padding: 11px; }
-  .lifecycle7-page .gains { grid-template-columns: 1fr; }
+  .lifecycle7-page .gains { gap: 6px; }
+  .lifecycle7-page .gain { padding: 7px; }
+  .lifecycle7-page .gain .big { font-size: 17px; }
   .lifecycle7-page .page-head { flex-direction: column; }
   .lifecycle7-page .ph-actions { margin-left: 0; }
 }
