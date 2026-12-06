@@ -191,7 +191,7 @@
 | [src/electron/reflectIpc.ts](src/electron/reflectIpc.ts) | 86 | — | createReflectIpcHandlers(fn), ReflectIpcDeps(type), ReflectHistory(type) |
 | [src/electron/runHostHookAutoInject.ts](src/electron/runHostHookAutoInject.ts) | 85 | 原子任务24B · 启动时宿主钩子自动注入的编排层（main.ts bootstrap 调用）。 | resolveHostHookSourceDir(fn), runHostHookAutoInject(fn), AutoInjectDeps(type), AutoInjectSummary(type) |
 | [src/electron/storageIpc.ts](src/electron/storageIpc.ts) | 112 | 批次47 P0-3：存储数据面四条「读写/审计」通道统一走登录会话闸门。 | createStorageReadWriteHandlers(fn), StorageIpcDeps(type), StorageReadWriteHandlers(type) |
-| [src/electron/systemUsage.ts](src/electron/systemUsage.ts) | 90 | 首页运行状态卡的真实系统遥测：整机 CPU 与物理内存。 | cpuTimesFromCpus(fn), cpuPctBetween(fn), sampleSystemUsage(fn), CpuTimesSample(type) |
+| [src/electron/systemUsage.ts](src/electron/systemUsage.ts) | 136 | 首页运行状态卡的真实遥测：本软件全部进程的 CPU 与内存，不是整机。 | cpuTimesFromCpus(fn), cpuPctBetween(fn), aggregateAppMetrics(fn), sampleSystemUsage(fn), CpuTimesSample(type), AppUsageAggregate(type) |
 | [src/electron/tenantSource.ts](src/electron/tenantSource.ts) | 94 | 批次45-A1 单一租户真源：数据根级 tenant.json（0600），类比 dataRoot 指针 / mcp-token.txt 的启动期指针文件。 | loadOrCreateTenant(fn), readTenantFile(fn), writeTenant(fn), TENANT_FILE_NAME(const), TENANT_SCHEMA(const), WriteTenantResult(type) |
 | [src/electron/webchatAutoCollect.ts](src/electron/webchatAutoCollect.ts) | 819 | 阶段 B：网页会话无头自动采集器（Electron 侧接线）。 | createWebchatAutoCollector(fn), AUTO_FALLBACK_CONFIG(const), AutoCollectorDeps(type), AutoStateView(type), RepairProgressView(type), RepairResult(type), WebchatAutoCollector(type) |
 | [src/electron/webchatAutoConfig.ts](src/electron/webchatAutoConfig.ts) | 1523 | 阶段 B（无头自动采集）的纯逻辑层：配置、采集账、去重判据、页内驱动脚本。 | normalizeCustomSite(fn), normalizeAutoConfig(fn), entryUrlFor(fn), parseAutoPatch(fn), autoDir(fn), autoConfigPath(fn), autoStatePath(fn), autoLedgerPath(fn), readAutoConfig(fn), writeAutoConfig(fn), normalizeAutoState(fn), normalizeRepairRecord(fn), readAutoState(fn), writeAutoState(fn), isAbnormalSiteStatus(fn), mergeRepairResults(fn), mergeRepairRound(fn), countAbnormal(fn), sitesToRepair(fn), clearAbnormalResults(fn), appendLedger(fn), withTimeout(fn), snapshotAfterRelease(fn), buildDriverScript(fn), isAllowedDetailUrl(fn), buildDetailExtractScript(fn), parseDriverResult(fn), formatDiag(fn), summarizeSteps(fn), pickNewChats(fn), judgeSite(fn), AUTO_DIR_NAME(const), AUTO_CONFIG_FILE(const), AUTO_STATE_FILE(const), AUTO_LEDGER_FILE(const), AUTO_MIN_INTERVAL(const), AUTO_MAX_INTERVAL(const), AUTO_DEFAULT_INTERVAL(const), AUTO_MAX_CHATS_PER_ROUND(const), AUTO_MAX_CHATS_MANUAL(const), AUTO_MAX_ATTEMPTS_ROUND(const), AUTO_MAX_ATTEMPTS_MANUAL(const), AUTO_MAX_CHATS_SWEEP(const), AUTO_MAX_ATTEMPTS_SWEEP(const), AUTO_SWEEP_MAX_BATCHES(const), AUTO_MIN_PER_ROUND(const), AUTO_MAX_PER_ROUND(const), DEFAULT_AUTO_CONFIG(const), SITE_ENTRY_URL(const), DEFAULT_AUTO_STATE(const), ABNORMAL_SITE_STATUSES(const), AUTO_SITE_BUDGET_MS(const), AUTO_LOAD_TIMEOUT_MS(const), CustomSiteDef(type), WebchatAutoConfig(type), SiteRoundResult(type), RoundSummary(type), AutoActivity(type), RepairRecord(type), AutoState(type), DriverChat(type), SidebarDiag(type), DriverStep(type), DriverResult(type), PageSnapshot(type), AutoPatch(type), SiteStatus(type), AbnormalSiteStatus(type) |
@@ -234,7 +234,7 @@
 | [src/shared/recallHardConfig.ts](src/shared/recallHardConfig.ts) | 114 | 硬前置召回 A/B/C 三层开关的**配置单一真源**（批次62 UI 开关）。 | validRecallHardPort(fn), validRecallUpstream(fn), recallHardBaseUrl(fn), normalizeRecallHardConfig(fn), memberForbiddenFields(fn), parseRecallHardPatch(fn), RECALL_HARD_CONFIG_FILE(const), DEFAULT_RECALL_HARD_CONFIG(const), RECALL_HARD_DEFAULT_PORT(const), RECALL_HARD_MIN_PORT(const), RECALL_HARD_MAX_PORT(const), MEMBER_EDITABLE_KEYS(const), RecallHardConfig(type) |
 | [src/shared/sessionKey.ts](src/shared/sessionKey.ts) | 6 | — | SESSION_STORAGE_KEY(const) |
 | [src/shared/storageMutationAuth.ts](src/shared/storageMutationAuth.ts) | 193 | 统一写权限闸门（P0-1~P0-4）：HTTP /api/kernel/invoke 与 Electron IPC 的 | authorizeStorageMutation(fn), StorageMutationInput(type), StorageMutation(type), StorageMutationVerdict(type) |
-| [src/shared/systemUsage.ts](src/shared/systemUsage.ts) | 29 | 运行状态卡的系统遥测口径（主进程采样 → 渲染层展示）。 | SystemUsageOk(type), SystemUsageFail(type), SystemUsageSnapshot(type) |
+| [src/shared/systemUsage.ts](src/shared/systemUsage.ts) | 30 | 运行状态卡的遥测口径（主进程采样 → 渲染层展示）。 | SystemUsageOk(type), SystemUsageFail(type), SystemUsageSnapshot(type) |
 | [src/shared/tenantDefaults.ts](src/shared/tenantDefaults.ts) | 24 | 批次45-A1 单一租户真源：本机规范租户三元组的**缺省值**与**校验**。 | normalizeTenantTriple(fn), DEFAULT_TENANT(const), TenantTriple(type) |
 | [src/shared/timeWindow.ts](src/shared/timeWindow.ts) | 143 | REQ-013 / C1：本地时区相对时间解析与「时间窗命中」判定（纯函数，零依赖）。 | parseRelativeTime(fn), extractQueryTimestamp(fn), hitTimeWindow(fn), DAY_MS(const), TIME_WINDOW_MARGIN_MS(const), TIME_WINDOW_BONUS(const), TimeIntent(type) |
 | [src/shared/webchatSites.ts](src/shared/webchatSites.ts) | 30 | 网页对话导出支持的站点（应用侧唯一词表）。 | webchatSiteLabel(fn), WEBCHAT_SITES(const), WebchatSite(type) |
@@ -420,7 +420,7 @@
 | [src/web/monitor/useToast.tsx](src/web/monitor/useToast.tsx) | 13 | — | useToast(fn) |
 | [src/web/overview/McpSwitchAlert.tsx](src/web/overview/McpSwitchAlert.tsx) | 65 | 首页「客户端 MCP 开关」提示条（T3 展示层 · 落点①）。 | McpSwitchAlert(fn), McpSwitchAlertProps(type) |
 | [src/web/overview/Overview.tsx](src/web/overview/Overview.tsx) | 136 | REQ-003 + REQ-005 配合展示（通览演示页） | Overview(fn) |
-| [src/web/overview/OverviewPage.tsx](src/web/overview/OverviewPage.tsx) | 1152 | 首页总览工作台（STRATUM 1:1 复刻 · 设计真源 stratum-a-full.html pg-home）： | deriveHomeView(fn), OverviewPage(fn), HomeDerived(type) |
+| [src/web/overview/OverviewPage.tsx](src/web/overview/OverviewPage.tsx) | 1180 | 首页总览工作台（STRATUM 1:1 复刻 · 设计真源 stratum-a-full.html pg-home）： | deriveHomeView(fn), OverviewPage(fn), HomeDerived(type) |
 | [src/web/overview/overviewEntry.tsx](src/web/overview/overviewEntry.tsx) | 20 | REQ-003 + REQ-005 通览演示页入口 | — |
 | [src/web/overview/overviewPageData.ts](src/web/overview/overviewPageData.ts) | 201 | 问账本（壳层「记忆助手」复用）：只转述真实账本快照能证实的内容，不编造模型回答。 | answerOverviewQuestion(fn), OVERVIEW_SUGGESTIONS(const), OverviewAnswer(type) |
 | [src/web/params/AppShellCard.tsx](src/web/params/AppShellCard.tsx) | 156 | 阶段 A · 参数页「后台常驻」卡片：托盘常驻 + 开机自启两个二选一开关。 | AppShellCard(fn) |
@@ -929,7 +929,7 @@ src/electron/recallHookScript.ts 45175ce0c9d1
 src/electron/reflectIpc.ts ba4182be6546
 src/electron/runHostHookAutoInject.ts ce3f4305cf54
 src/electron/storageIpc.ts 6875b2a9a35b
-src/electron/systemUsage.ts ca2b80207718
+src/electron/systemUsage.ts d7b84916a076
 src/electron/tenantSource.ts 87de24ab1084
 src/electron/webchatAutoCollect.ts 0aa630aebf03
 src/electron/webchatAutoConfig.ts eed09340b656
@@ -962,7 +962,7 @@ src/shared/proxyAccounting.ts 5af6f44a262f
 src/shared/recallHardConfig.ts 6dfca4e6477d
 src/shared/sessionKey.ts ab2fa7617802
 src/shared/storageMutationAuth.ts 04b5168c3182
-src/shared/systemUsage.ts 80e3779169bc
+src/shared/systemUsage.ts f40b9b37074c
 src/shared/tenantDefaults.ts 881e1ff9c969
 src/shared/timeWindow.ts a3da99f12d96
 src/shared/webchatSites.ts c3c69f88cd38
@@ -984,7 +984,7 @@ src/web/AgentOnboard/agentOnboardEntry.tsx 84134b804309
 src/web/AgentOnboard/autoDiscovery.ts 8954a2bd09a4
 src/web/AgentOnboard/autoOnboard.ts 5253049c9233
 src/web/AgentOnboard/cards.ts a085fc6e16e8
-src/web/AgentOnboard/coreOnboard.ts aa95058f801c
+src/web/AgentOnboard/coreOnboard.ts d038723336b3
 src/web/AgentOnboard/ledger.ts c82b1bd2dc75
 src/web/AgentOnboard/onboardState.ts 3b1368aac6d8
 src/web/AgentOnboard/startupAutoOnboard.ts 5c3242001170
@@ -1138,7 +1138,7 @@ src/web/monitor/useMonitorReal.ts b9184ed358ae
 src/web/monitor/useToast.tsx 85cd09d2e1f5
 src/web/overview/McpSwitchAlert.tsx a2936cd108fa
 src/web/overview/Overview.tsx af714c83cbf8
-src/web/overview/OverviewPage.tsx 0eb9d326a0bc
+src/web/overview/OverviewPage.tsx 44f4011aa70f
 src/web/overview/overviewEntry.tsx 5f4488678cc7
 src/web/overview/overviewPageData.ts 73b8ca98a22a
 src/web/params/AppShellCard.tsx a8937554be29

@@ -46,7 +46,7 @@ describe('getOnboardGains（效果证据四卡真实聚合）', () => {
     }));
     const g = await getOnboardGains(s);
     // 省量 1000t /（省量 1000t + 注入 600t）= 62.5%（保留真实小数，不再四舍五入成 63%）
-    expect(g[0].big).toBe('-62.5%');
+    expect(g[0].big).toBe('62.5%');
     expect(g[0].desc).toContain('2 次召回');
     // 2026-11-16：解释区改说人话，不再渲染「750/1500」这种参数算式，只留真实读数
     expect(g[0].desc).toContain('1,000t');

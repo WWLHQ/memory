@@ -172,7 +172,7 @@ export function deriveHomeView(s: OverviewSnapshot): HomeDerived {
  *  版式对齐 design/ui/首页_插入总览模块_设计稿.html 的 .home-kpi；
  *  徽标只写可验证口径（累计/本机账本/估算/未取数），不写「近 30 天」等账本没有的窗口。 */
 const KPI_TONE = ['', 'green', 'violet', 'amber'] as const;
-const KPI_BADGE = ['累计', '累计', '本机账本', '估算'] as const;
+const KPI_BADGE = ['全部', '累计', '本机账本', '估算'] as const;
 
 function splitBig(big: string): { head: string; tail: string } {
   const m = big.match(/^([^\s]+)\s+(.+)$/);
@@ -715,7 +715,7 @@ function TokenPanel({ p }: { p: OverviewTokenPanel }) {
       <div className="v">{has ? <>{formatSavedPct(p.savedPct)}<em>%</em></> : (p.ok ? '未采样' : '未取数')}</div>
       <div className={`d${has ? '' : ' mut'}`}>
         {has
-          ? <>▲ 召回 {p.recallCount} 次 · 省 {(p.savedTokens / 1000).toFixed(1)}k tokens</>
+          ? <>▲ 今日召回 {p.recallCount} 次 · 省 {(p.savedTokens / 1000).toFixed(1)}k tokens</>
           : noSample
             ? '召回账本未记录省量与注入量（旧账）· 新一轮召回后自动采样'
             : p.ok ? '今日暂无召回 · 发起召回后自动采样' : (p.error ?? '账本读不到')}
@@ -737,27 +737,27 @@ function fmtMemGb(bytes: number | null): string {
   return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 }
 
-/** 运行状态里的整机 CPU / 内存：桌面主进程真实采样；浏览器或读不到一律「未取数」。 */
+/** 运行状态里的本软件 CPU / 内存：桌面主进程采样全部应用进程；浏览器或读不到一律「未取数」。 */
 function SystemUsageRows({ u }: { u?: OverviewSystemUsage }) {
   const ok = u?.ok === true;
   const cpu = ok && u.cpuPct != null ? `${u.cpuPct.toFixed(1)}%` : ok ? '采样中' : '未取数';
   const mem = ok && u.memPct != null ? `${u.memPct.toFixed(1)}%` : ok ? '采样中' : '未取数';
   const memTitle = ok
-    ? `已用 ${fmtMemGb(u.memUsedBytes)} / 共 ${fmtMemGb(u.memTotalBytes)}`
+    ? `本软件全部进程工作集 ${fmtMemGb(u.memUsedBytes)} / 整机 ${fmtMemGb(u.memTotalBytes)}${u.memPct != null ? `（占 ${u.memPct.toFixed(1)}%）` : ''}`
     : (u?.error ?? '系统遥测不可用');
   return (
     <>
       <div className="status-row" data-testid="home-cpu">
         <span className={`dot ${ok && u.cpuPct != null ? usageTone(u.cpuPct) : 'none'}`.trim()} />
         <span className="nm">CPU 使用率</span>
-        <b title={ok ? '整机 CPU 使用率（主进程采样）' : (u?.error ?? '未取数')}>{cpu}</b>
-        <span className="link" style={{ cursor: 'default' }}>整机</span>
+        <b title={ok ? '本软件全部进程占整机 CPU（主进程 + 渲染 + GPU）' : (u?.error ?? '未取数')}>{cpu}</b>
+        <span className="link" style={{ cursor: 'default' }}>本软件</span>
       </div>
       <div className="status-row" data-testid="home-mem">
         <span className={`dot ${ok && u.memPct != null ? usageTone(u.memPct) : 'none'}`.trim()} />
         <span className="nm">内存使用率</span>
         <b title={memTitle}>{mem}</b>
-        <span className="link" style={{ cursor: 'default' }}>整机</span>
+        <span className="link" style={{ cursor: 'default' }}>本软件</span>
       </div>
     </>
   );
@@ -1048,9 +1048,13 @@ export function OverviewPage() {
                     <StrataRow graph={view.graph} />
                   </section>
 
+                  {/* 左栏顺序（2026-12-06）：图谱 → 需要处理 → 近 1 小时召回 → 记忆层级。
+                      记忆层级卡放进左栏，宽度与「需要处理」卡逐像素一致。 */}
+                  <WorkList snap={snap} view={view} />
+
                   <RecallTable snap={snap} />
 
-                  <WorkList snap={snap} view={view} />
+                  <LayerCard snap={snap} />
                 </div>
 
                 <div className="ov-right home-rail af-stack">
@@ -1112,7 +1116,31 @@ export function OverviewPage() {
                 </div>
               </div>
 
-              <LayerCard snap={snap} />
+              {/* 最近审计：按用户要求放回，并固定在整页最下面（页脚之上） */}
+              <section className="af-panel home-recent-audit" data-testid="home-recent-audit">
+                <div className="af-ph">
+                  <h3>最近审计</h3>
+                  <span className="hint">{snap.recentAudits.ok ? `audit.jsonl · 追加式 · ${snap.recentAudits.total} 行` : 'audit.jsonl'}</span>
+                </div>
+                {!snap.recentAudits.ok
+                  ? <div className="af-pb"><div className="af-note bad">{snap.recentAudits.error ?? '审计未取到'}</div></div>
+                  : snap.recentAudits.rows.length === 0
+                    ? <div className="af-pb"><div className="af-note">账本为空：还没有审计记录。</div></div>
+                    : (
+                      <div className="af-audit" data-testid="home-audit">
+                        {snap.recentAudits.rows.map((r, i) => (
+                          <div className="row" key={`${r.t}-${i}`}>
+                            <span className="t">{r.t}</span>
+                            <span className="a">{r.action}</span>
+                            <span className="m">{r.memo}</span>
+                          </div>
+                        ))}
+                        <div className="row more">
+                          <button className="af-link" type="button" onClick={() => requestShellView('audit')}>查看全部审计 →</button>
+                        </div>
+                      </div>
+                    )}
+              </section>
 
               <div className="home-foot">
                 <span>口径：本机内核账本；数字可溯源到审计。</span>

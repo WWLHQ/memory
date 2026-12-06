@@ -156,10 +156,10 @@ export function computeOnboardGains(
   // 真实读数照旧保留，只是改用一句能读懂的话讲它的意思。
   const g1: Gain = savedPct !== null
     ? {
-        // 0 省额时不再显示「-0%」（负零是计算痕迹，不是人话）
-        icon: '🪙', title: 'Token 节省', big: savedPct && savedPct > 0 ? `-${savedPctText}%` : '0%',
-        desc: `累计共 <b>${samples.length} 次召回</b>，实注入 <b>${groupNum(sampledInjected)}t</b>、少注入 <b>${groupNum(sampledSaved)}t</b>；省量占「省量 + 注入」的比例（全部历史，不是今日）`,
-        src: '内核账本 · 省量占省量加注入',
+        // 0 省额时不再显示「-0%」（负零是计算痕迹，不是人话）；节省率本身是正数，不加负号
+        icon: '🪙', title: 'Token 节省', big: savedPct && savedPct > 0 ? `${savedPctText}%` : '0%',
+        desc: `全部历史共 <b>${samples.length} 次召回</b>，实注入 <b>${groupNum(sampledInjected)}t</b>、少注入 <b>${groupNum(sampledSaved)}t</b>；省量占「省量 + 注入」的比例（今日值见右栏）`,
+        src: '内核账本 · 全部历史 · 省量占省量加注入',
       }
     : {
         icon: '🪙', title: 'Token 节省', big: '未采样',

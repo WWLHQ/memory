@@ -123,8 +123,9 @@ describe('效果证据四卡：结构与顺序（真实渲染）', () => {
       expect(card.querySelector('.hk-foot')).not.toBeNull();
       expect(card.querySelector('.hk-label')!.textContent).not.toMatch(/[🪙⚡🔁💸]/u);
     }
-    // 真实徽标不冒充窗口：账本没有「近 30 天」聚合，Token/效率卡只写「累计」
+    // 真实徽标不冒充窗口：Token 卡写「全部」、效率卡写「累计」；账本没有「近 30 天」聚合
     expect(wrap.textContent).toContain('累计');
+    expect(wrap.textContent).toContain('全部');
     expect(wrap.textContent).not.toContain('近 30 天');
   });
 
@@ -172,18 +173,24 @@ describe('效果证据四卡：结构与顺序（真实渲染）', () => {
     expect(screen.getByTestId('home-status')).toBeInTheDocument();
     expect(screen.queryByTestId('home-quick')).toBeNull();
     expect(screen.queryByTestId('home-anomalies')).toBeNull();
-    expect(screen.queryByTestId('home-audit')).toBeNull();
+    expect(screen.getByTestId('home-recent-audit')).toBeInTheDocument();
     expect(screen.getByTestId('home-layer-card')).toBeInTheDocument();
     expect(screen.getByTestId('home-overview-embed')).toBeInTheDocument();
+    // 左栏顺序：需要处理 → 近 1 小时召回 → 记忆层级（宽度同左栏）
+    const workEl = screen.getByTestId('home-worklist');
+    const recallEl = screen.getByTestId('home-recall-table');
+    const layerEl = screen.getByTestId('home-layer-card');
+    expect(workEl.compareDocumentPosition(recallEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(recallEl.compareDocumentPosition(layerEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // 召回表：真实 query、命中、质量缺失显示未记录、无 request_id 显示账本无链路
     expect(screen.getByText('首页信息架构')).toBeInTheDocument();
     expect(screen.getAllByText('未记录').length).toBeGreaterThan(0);
     expect(screen.getByText('账本无链路')).toBeInTheDocument();
-    // 运行状态卡：真实 CPU / 内存读取 + 整机标注
+    // 运行状态卡：真实 CPU / 内存读取 + 本软件标注
     expect(screen.getByTestId('home-cpu').textContent).toContain('12.3%');
     expect(screen.getByTestId('home-mem').textContent).toContain('50.0%');
-    expect(screen.getByTestId('home-cpu').textContent).toContain('整机');
-    expect(screen.getByTestId('home-mem').textContent).toContain('整机');
+    expect(screen.getByTestId('home-cpu').textContent).toContain('本软件');
+    expect(screen.getByTestId('home-mem').textContent).toContain('本软件');
   });
 
   it('系统遥测读不到 → CPU / 内存如实「未取数」，不拿 0 冒充', async () => {

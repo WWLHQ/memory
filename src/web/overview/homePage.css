@@ -202,7 +202,10 @@
 .hm-page .quick-tile span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hm-page .quick-tile em { margin-left: auto; font: 9px var(--mono); font-style: normal; color: var(--dim); }
 
-/* 层级分布 */
+/* 最近审计：放在整页最下面（页脚之上），与上方双栏留出同样的 10px 间距 */
+.hm-page .home-recent-audit { margin-top: 10px; }
+
+/* 层级分布（在左栏内，宽度随左栏 = 与「需要处理」卡同宽） */
 .hm-page .layer-card { margin-top: 0; }
 .hm-page .layer-card .card-bd { padding: 11px 12px 10px; }
 .hm-page .layer-sum { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 10px; color: var(--dim); }
