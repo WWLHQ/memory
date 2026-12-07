@@ -1,28 +1,56 @@
 // StorageBackend 接口实现（§5.3）：InMemoryStorage 用于测试/演示；
 // FileStorage（fileStorage.ts，桌面/CLI 本地库 = P0 主源）/ ServerStorage / SystemStorage 为各端实现（接口同构）。
-import type { AuditQueryFilter, AuditRecord, CreateProjectInput, Filter, ListProjectsFilter, Memory, ProjectRecord, StorageBackend } from './types.ts';
-import { IpcStorageBackend } from '../../desktop/ipcStorage.ts';
+import type { AuditDigest, AuditQueryFilter, AuditRecord, CreateProjectInput, Filter, ListProjectsFilter, Memory, ProjectRecord, StorageBackend } from './types.ts';
+import { IpcStorageBackend, StorageReadCache } from '../../desktop/ipcStorage.ts';
 import { hostCall, hostCapability } from '../../desktop/hostBridge.ts';
 import { auditAgentOf } from './auditLog.ts';
+import { digestAuditRows, projectAuditRows, projectMemoryRowsLean } from './ledgerView.ts';
 
 /** 经宿主桥（原生 preload 或 iframe 消息桥）转发到主进程的存储后端 */
 class HostBridgeStorage implements StorageBackend {
-  putMemory(m: Memory): Promise<void> { return hostCall<void>('storage:putMemory', [m]); }
+  // 2026-12-06 卡顿根修：中心区页面跑在 iframe 里，走的就是这条桥；全量审计/记忆读口
+  // 每次要搬 35MB / 50MB，卡片同屏挂载与轮询会反复占满线程 → 与 IpcStorageBackend 同一套
+  // 并发合流 + 1.2s 读缓存 + 写后失效（口径见 desktop/ipcStorage.ts#StorageReadCache）。
+  private readonly cache = new StorageReadCache();
+  putMemory(m: Memory): Promise<void> { this.cache.invalidate(); return hostCall<void>('storage:putMemory', [m]); }
   getMemory(mem_id: string): Promise<Memory | null> { return hostCall<Memory | null>('storage:getMemory', [mem_id]); }
-  listMemories(filter: Filter): Promise<Memory[]> { return hostCall<Memory[]>('storage:listMemories', [filter]); }
-  deleteMemory(mem_id: string): Promise<void> { return hostCall<void>('storage:deleteMemory', [mem_id]); }
-  appendAudit(a: AuditRecord): Promise<void> { return hostCall<void>('storage:appendAudit', [a]); }
+  listMemories(filter: Filter): Promise<Memory[]> {
+    return this.cache.read('listMemories', JSON.stringify(filter ?? {}),
+      () => hostCall<Memory[]>('storage:listMemories', [filter]), (v) => v.slice());
+  }
+  deleteMemory(mem_id: string): Promise<void> { this.cache.invalidate(); return hostCall<void>('storage:deleteMemory', [mem_id]); }
+  appendAudit(a: AuditRecord): Promise<void> { this.cache.invalidate(); return hostCall<void>('storage:appendAudit', [a]); }
   queryAudit(filter: AuditQueryFilter): Promise<AuditRecord[]> {
-    return hostCall<AuditRecord[]>('storage:queryAudit', [filter]);
+    return this.cache.read('queryAudit', JSON.stringify(filter ?? {}),
+      () => hostCall<AuditRecord[]>('storage:queryAudit', [filter]), (v) => v.slice());
   }
   countAudit(filter: AuditQueryFilter): Promise<number> {
-    return hostCall<number>('storage:countAudit', [filter]);
+    return this.cache.read('countAudit', JSON.stringify(filter ?? {}),
+      () => hostCall<number>('storage:countAudit', [filter]), (v) => v);
+  }
+  // ── 批次81：只读投影 / 聚合（同一条桥，同缓存；明细页仍走 queryAudit 取全量）──
+  queryAuditLite(filter: AuditQueryFilter): Promise<AuditRecord[]> {
+    return this.cache.read('queryAuditLite', JSON.stringify(filter ?? {}),
+      () => hostCall<AuditRecord[]>('storage:queryAuditLite', [filter]), (v) => v.slice());
+  }
+  queryAuditDigest(opts: { since: number; dayStart: number; topN?: number }): Promise<AuditDigest> {
+    // digest 体积只有几十个数字，不需要缓存合流（每次都是账本当前真值）
+    return hostCall<AuditDigest>('storage:auditDigest', [opts]);
+  }
+  listMemoriesLean(filter: Filter): Promise<Memory[]> {
+    return this.cache.read('listMemoriesLean', JSON.stringify(filter ?? {}),
+      () => hostCall<Memory[]>('storage:listMemoriesLean', [filter]), (v) => v.slice());
   }
   // ── 批次46-D6：项目注册表（渲染→主进程转发）──
   createProject(input: CreateProjectInput): Promise<ProjectRecord> { return hostCall<ProjectRecord>('storage:createProject', [input]); }
   getProject(project_id: string): Promise<ProjectRecord | null> { return hostCall<ProjectRecord | null>('storage:getProject', [project_id]); }
   listProjects(filter?: ListProjectsFilter): Promise<ProjectRecord[]> { return hostCall<ProjectRecord[]>('storage:listProjects', [filter]); }
 }
+
+/** 同一渲染窗口共享的存储桥实例（读缓存与并发合流都挂在它上面；无 preload 时保持 null） */
+let sharedIpcBridge: IpcStorageBackend | null = null;
+/** iframe 内共享的宿主消息桥（同一 iframe 里多个 agent 共用一个读缓存，写后统一失效） */
+let sharedHostBridge: HostBridgeStorage | null = null;
 
 export class InMemoryStorage implements StorageBackend {
   private mems = new Map<string, Memory>();
@@ -40,12 +68,14 @@ export class InMemoryStorage implements StorageBackend {
   constructor() {
     if (typeof window !== 'undefined') {
       if (window.__ELECTRON__ === true && window.api?.storage) {
-        return new IpcStorageBackend(window.api.storage) as unknown as InMemoryStorage;
+        // 2026-12-06：同一窗口内共用一个桥接实例（读缓存/并发合流才跨页面生效；
+        // 每个 InMemoryStorage 新建一份缓存时，同屏两个 agent 仍会各拉一遍 35MB 账本）。
+        return (sharedIpcBridge ??= new IpcStorageBackend(window.api.storage)) as unknown as InMemoryStorage;
       }
       // 仅父窗口确有原生 preload 时才走桥；纯浏览器通览页的 iframe 无桥可依，
       // 直接落进程内内存账本（诚实空态），避免每次读都等 3s 桥超时。
       if (window.parent !== window && hostCapability() === 'bridge') {
-        return new HostBridgeStorage() as unknown as InMemoryStorage;
+        return (sharedHostBridge ??= new HostBridgeStorage()) as unknown as InMemoryStorage;
       }
     }
   }
@@ -142,6 +172,19 @@ export class InMemoryStorage implements StorageBackend {
 
   async countAudit(filter: AuditQueryFilter): Promise<number> {
     return this.filterAudits(filter).length;
+  }
+
+  // ── 批次81：列表页只读投影与聚合（内存后端就地算，供测试走与桌面同一条路径）──
+  async queryAuditLite(filter: AuditQueryFilter): Promise<AuditRecord[]> {
+    return projectAuditRows(await this.queryAudit(filter));
+  }
+
+  async queryAuditDigest(opts: { since: number; dayStart: number; topN?: number }): Promise<AuditDigest> {
+    return digestAuditRows(this.audits, opts);
+  }
+
+  async listMemoriesLean(filter: Filter): Promise<Memory[]> {
+    return projectMemoryRowsLean(await this.listMemories(filter));
   }
 
   /** 测试辅助 */

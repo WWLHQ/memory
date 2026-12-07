@@ -29,7 +29,7 @@ import { summarizeAgentUsage } from '../../core/memagent/agentUsage.ts';
 import { monitorValueText } from '../growth/recallLabels.ts';
 import { hostCall } from '../../desktop/hostBridge.ts';
 
-export type RealStorage = Pick<StorageBackend, 'listMemories' | 'queryAudit'>;
+export type RealStorage = Pick<StorageBackend, 'listMemories' | 'queryAudit' | 'queryAuditLite'>;
 
 function getRealStorage(): RealStorage {
   // 全站同一份账本（桌面 = 主进程持久库；浏览器 = 进程内单例）。
@@ -506,7 +506,8 @@ export async function loadRealMonitorData(): Promise<RealMonitor> {
   const { refineQueueState } = await import('../params/refineQueue.ts');
   const [mems, audits, alerts, refine, mon, ops] = await Promise.all([
     storage.listMemories({}),
-    storage.queryAudit({}),
+    // 批次81：指标卡只算统计口径，审计走只读投影（同一过滤语义，detail 白名单）
+    storage.queryAuditLite ? storage.queryAuditLite({}) : storage.queryAudit({}),
     realLoadAlerts(),
     refineQueueState(),
     loadMonitorStats(),

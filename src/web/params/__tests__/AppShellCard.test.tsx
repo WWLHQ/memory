@@ -91,6 +91,29 @@ describe('AppShellCard', () => {
     expect((screen.getByTestId('as-auto-pick').querySelector('[data-value="on"]') as HTMLButtonElement).disabled).toBe(true);
   });
 
+  test('控件是带圆点的选择按钮：role=radio + aria-checked，选中项才有圆点填充', async () => {
+    // 2026-12-06 用户要求「后台常驻改选择按钮」：不是开关（aria-pressed），是单选组 + 圆点。
+    setHost({ state: async () => base({ keepInTray: true, autoStart: false }) });
+    render(<AppShellCard />);
+    await waitFor(() => expect(screen.getByTestId('as-keep-pick')).toBeTruthy());
+    const group = screen.getByTestId('as-keep-pick');
+    expect(group.getAttribute('role')).toBe('radiogroup');
+    expect(group.className).toContain('rh-pick-radio');
+    const on = group.querySelector('[data-value="on"]') as HTMLElement;
+    const off = group.querySelector('[data-value="off"]') as HTMLElement;
+    expect(on.getAttribute('role')).toBe('radio');
+    expect(on.getAttribute('aria-checked')).toBe('true');
+    expect(off.getAttribute('aria-checked')).toBe('false');
+    expect(on.className).toContain('active');
+    expect(off.className).not.toContain('active');
+    // 圆点必须真在 DOM 里（CSS 才能画出实心点），不能只在样式表里凭空写
+    expect(on.querySelector('.rh-dot')).toBeTruthy();
+    expect(off.querySelector('.rh-dot')).toBeTruthy();
+    // 两个选项都已改成单选按钮，不再残留 aria-pressed 的开关语义
+    expect(on.hasAttribute('aria-pressed')).toBe(false);
+    expect(off.hasAttribute('aria-pressed')).toBe(false);
+  });
+
   test('保存失败：如实报错，不假装已生效', async () => {
     setHost({
       set: async () => ({ ...base({ keepInTray: true, autoStart: true }), ok: false, error: '写盘失败：EACCES' }),

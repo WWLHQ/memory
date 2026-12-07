@@ -107,6 +107,17 @@ function asRecord(detail: unknown): Record<string, unknown> {
  *    真实花费/省量其实都由 recall 审计的 injected_tokens/saved_tokens 累加得出（rollupRecalls）。
  * 账本为空 → 显「未取数 / 未采样」并说明原因，绝不回退示例数字。
  */
+/** 召回全量聚合（来自主进程 digest；也是「全部历史」口径的唯一来源） */
+export interface RecallAggregate {
+  calls: number;
+  hitsSum: number;
+  savedTokens: number;
+  injectedTokens: number;
+  sampledCount: number;
+  sampledSaved: number;
+  sampledInjected: number;
+}
+
 export function computeOnboardGains(
   audits: AuditRecord[],
   memories: Memory[],
@@ -117,16 +128,30 @@ export function computeOnboardGains(
    * undefined = 未提供，退回从 memories 里找参数快照（接入页直读原始账本时用）。
    */
   unitPrice?: number | null,
+  /**
+   * 召回聚合覆盖（2026-12-06 批次81）：首页拿到的是主进程算好的全量摘要，
+   * 渲染层手里只有 24 小时窗口明细，不能再拿窗口行冒充「全部历史累计」。
+   * 传了就用摘要里的全量口径；不传（接入页直读原始账本）逐个审计行现算，行为逐字不变。
+   */
+  recallAgg?: RecallAggregate | null,
 ): Gain[] {
   const recalls = audits.filter((a) => a.action === 'recall');
-  const hitsSum = recalls.reduce((s, a) => {
-    const h = Number(asRecord(a.detail).hits ?? 0);
-    return Number.isFinite(h) ? s + h : s;
-  }, 0);
+  const hitsSum = recallAgg
+    ? recallAgg.hitsSum
+    : recalls.reduce((s, a) => {
+        const h = Number(asRecord(a.detail).hits ?? 0);
+        return Number.isFinite(h) ? s + h : s;
+      }, 0);
   const projects = new Set(memories.map((m) => m.project_id)).size;
   // 模型成本节省：与召回回显 money.all 同源——recall 审计持久化的省量 token × 参数快照单价。
   // 单价未设置 → 只显示真实省量（t），不编造金额；连 recall 审计都没有 → 未取数。
-  const rollup = rollupRecalls(audits, now);
+  const rollup = recallAgg
+    ? {
+        today_calls: 0, today_injected_tokens: 0, today_saved_tokens: 0, today_legacy_calls: 0, today_unknown_usage_calls: 0,
+        all_calls: recallAgg.calls, all_injected_tokens: recallAgg.injectedTokens, all_saved_tokens: recallAgg.savedTokens,
+        all_legacy_calls: Math.max(0, recallAgg.calls - recallAgg.sampledCount), all_unknown_usage_calls: 0,
+      }
+    : rollupRecalls(audits, now);
   const price = unitPrice === undefined
     ? normalizeUnitPrice(findParamsSnapshot(memories)?.cfg?.cost_cny_per_mtok)
     : normalizeUnitPrice(unitPrice);
@@ -137,18 +162,28 @@ export function computeOnboardGains(
   // Token 节省真实口径（2026-11-21 用户拍板）：省量 ÷（省量 + 注入），与成本节省同一批 recall 审计字段。
   // 只统计同时带 saved_tokens 与 injected_tokens（旧账无 injected 时按 payload 兜底）的采样记录；
   // 旧账（无 saved_tokens）无法核算比例 → 如实「未采样」，绝不拿固定预算 1500 硬套。
-  const samples: Array<{ saved: number; injected: number }> = [];
-  for (const a of recalls) {
-    const d = asRecord(a.detail);
-    const saved = Number(d.saved_tokens);
-    const injected = Number(d.injected_tokens ?? d.payload_tokens);
-    if (Number.isFinite(saved) && saved >= 0 && Number.isFinite(injected) && injected >= 0) {
-      samples.push({ saved, injected });
-    }
-  }
-  const sampledSaved = samples.reduce((s, x) => s + x.saved, 0);
-  const sampledInjected = samples.reduce((s, x) => s + x.injected, 0);
-  const savedPct = samples.length > 0 ? computeSavedPct(sampledSaved, sampledInjected) : null;
+  const sampled = recallAgg
+    // 聚合口径：采样条数与省/注入累计都由主进程算好，不再逐行重扫（口径完全一致）
+    ? { count: recallAgg.sampledCount, saved: recallAgg.sampledSaved, injected: recallAgg.sampledInjected }
+    : (() => {
+        let count = 0;
+        let saved = 0;
+        let injected = 0;
+        for (const a of recalls) {
+          const d = asRecord(a.detail);
+          const sv = Number(d.saved_tokens);
+          const inj = Number(d.injected_tokens ?? d.payload_tokens);
+          if (!Number.isFinite(sv) || sv < 0 || !Number.isFinite(inj) || inj < 0) continue;
+          count += 1;
+          saved += sv;
+          injected += inj;
+        }
+        return { count, saved, injected };
+      })();
+  const sampledSaved = sampled.saved;
+  const sampledInjected = sampled.injected;
+  const sampledCount = sampled.count;
+  const savedPct = sampledCount > 0 ? computeSavedPct(sampledSaved, sampledInjected) : null;
   const savedPctText = formatSavedPct(savedPct);
 
   // 2026-11-16 用户要求：卡片解释区一律说人话，禁止出现参数渲染
@@ -158,7 +193,7 @@ export function computeOnboardGains(
     ? {
         // 0 省额时不再显示「-0%」（负零是计算痕迹，不是人话）；节省率本身是正数，不加负号
         icon: '🪙', title: 'Token 节省', big: savedPct && savedPct > 0 ? `${savedPctText}%` : '0%',
-        desc: `全部历史共 <b>${samples.length} 次召回</b>，实注入 <b>${groupNum(sampledInjected)}t</b>、少注入 <b>${groupNum(sampledSaved)}t</b>；省量占「省量 + 注入」的比例（今日值见右栏）`,
+        desc: `全部历史共 <b>${sampledCount} 次召回</b>，实注入 <b>${groupNum(sampledInjected)}t</b>、少注入 <b>${groupNum(sampledSaved)}t</b>；省量占「省量 + 注入」的比例（今日值见右栏）`,
         src: '内核账本 · 全部历史 · 省量占省量加注入',
       }
     : {
@@ -203,8 +238,9 @@ export function computeOnboardGains(
 
 /** 从 storage 读账本后计算效果证据四卡（接入页/测试沿用；首页走 getHomeFeed 的同口径纯函数） */
 export async function getOnboardGains(storage: StorageBackend): Promise<Gain[]> {
+  // 批次81：四卡只用召回/记忆口径，审计走只读投影（不再搬整本账本）；记忆仍全量（要算注入预览/参数快照）
   const [audits, memories] = await Promise.all([
-    storage.queryAudit({}),
+    storage.queryAuditLite ? storage.queryAuditLite({}) : storage.queryAudit({}),
     storage.listMemories({}),
   ]);
   return computeOnboardGains(audits, memories);

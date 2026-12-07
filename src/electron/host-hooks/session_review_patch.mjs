@@ -86,16 +86,22 @@ function readLastAssistantText(tp) {
   const lines = readFileSync(tp, 'utf8').split('\n');
   const from = Math.max(0, lines.length - 300);
   const cardLine = lastCardLine(lines, from);
-  const start = cardLine >= from ? cardLine - 1 : lines.length - 1;
-  for (let i = start; i >= from; i -= 1) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    let obj;
-    try { obj = JSON.parse(line); } catch { continue; }
-    const t = assistantText(obj);
-    if (t.trim()) return t;
-  }
-  return '';
+  const scan = (start) => {
+    for (let i = start; i >= from; i -= 1) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      let obj;
+      try { obj = JSON.parse(line); } catch { continue; }
+      const t = assistantText(obj);
+      if (t.trim()) return t;
+    }
+    return '';
+  };
+  // 2026-12-06 修：卡先出形态（卡前零正文）下，只往卡前找会取到空串 → 误判「缺复盘」→ 每轮注入补漏。
+  // 先找卡前实质正文（兼容旧的卡在末尾形态），卡前为空再取卡后那条正文。
+  const before = cardLine >= from ? scan(cardLine - 1) : '';
+  if (before) return before;
+  return scan(lines.length - 1);
 }
 /** Stop 回灌轮放行：与另两个钩子同判据，避免对同一条违规末条反复补漏 */
 function isFeedbackTurn(tp) {

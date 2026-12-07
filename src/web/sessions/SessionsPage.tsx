@@ -416,7 +416,7 @@ export function SessionsPage() {
       <header className="sp-head">
         <div>
           <div className="sp-kicker">跨 Agent</div>
-          <h1>会话交接</h1>
+          <h1>项目共享</h1>
           <p>查看脱敏摘要与交接包；原文走记忆库 L0 解锁。</p>
         </div>
         <div className="sp-health">

@@ -75,3 +75,47 @@ describe('IpcStorageBackend 转发', () => {
     expect(ipc.listProjects).toHaveBeenCalledWith(filter);
   });
 });
+
+// 2026-12-06 卡顿根修：全量账本跨进程搬 35MB/50MB，多卡片同屏挂载会反复占满主线程。
+// 这一组测试钉住三件事：并发合流、短 TTL 复用、写入立刻失效（不许拿旧读冒充新账本）。
+describe('IpcStorageBackend 读合并与缓存', () => {
+  it('同一 filter 并发 3 次 queryAudit 只发 1 次 IPC，各自拿到独立数组', async () => {
+    const ipc = fakeIpc();
+    let resolve!: (v: AuditRecord[]) => void;
+    const gate = new Promise<AuditRecord[]>((r) => { resolve = r; });
+    (ipc.queryAudit as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => gate);
+    const b = new IpcStorageBackend(ipc);
+    const p1 = b.queryAudit({});
+    const p2 = b.queryAudit({});
+    const p3 = b.queryAudit({});
+    resolve([{ request_id: 'r1', action: 'write', ts: 1, detail: {} } as AuditRecord]);
+    const [a1, a2, a3] = await Promise.all([p1, p2, p3]);
+    expect(ipc.queryAudit).toHaveBeenCalledTimes(1);
+    expect(a1).toHaveLength(1);
+    expect(a1).not.toBe(a2); // 浅拷贝：调用方就地 sort 不会污染别人
+    expect(a2).not.toBe(a3);
+  });
+
+  it('TTL 内重复读复用结果；写入后立刻重新取（绝不回旧账本）', async () => {
+    const ipc = fakeIpc();
+    const b = new IpcStorageBackend(ipc);
+    await b.queryAudit({});
+    await b.queryAudit({});
+    expect(ipc.queryAudit).toHaveBeenCalledTimes(1);
+    await b.appendAudit({ request_id: 'r2', action: 'write', ts: 2, detail: {} } as AuditRecord);
+    await b.queryAudit({});
+    expect(ipc.queryAudit).toHaveBeenCalledTimes(2);
+  });
+
+  it('不同 filter 不互相顶掉；listMemories 同样合流', async () => {
+    const ipc = fakeIpc();
+    const b = new IpcStorageBackend(ipc);
+    await Promise.all([b.listMemories({ project_id: 'P1' }), b.listMemories({ project_id: 'P1' })]);
+    expect(ipc.listMemories).toHaveBeenCalledTimes(1);
+    await b.listMemories({ project_id: 'P2' });
+    expect(ipc.listMemories).toHaveBeenCalledTimes(2);
+    await b.queryAudit({ action: 'write' });
+    await b.queryAudit({ action: 'recall' });
+    expect(ipc.queryAudit).toHaveBeenCalledTimes(2);
+  });
+});

@@ -14,6 +14,25 @@ import { computeOnboardGains, emptyOnboardGains } from '../AgentOnboard/coreOnbo
 import { deriveLayerGraph, emptyLayerGraph, type LayerGraph } from './layerGraph.ts';
 import { findParamsSnapshot, isInternalPrefRow } from '../../core/memagent/paramsSnapshot.ts';
 import { normalizeUnitPrice } from '../../core/memagent/recallInsight.ts';
+import { digestAuditRows, type AuditDigest } from '../../core/memagent/ledgerView.ts';
+
+/** 批次81：首页明细窗口。全量口径（累计条数/累计命中/Top3/同步时间）由主进程 digest 给，
+ *  明细节（异常、近 1h 召回行、待办溯源）只看最近 24 小时，不再为了几行明细搬整本账本。 */
+export const AUDIT_DETAIL_WINDOW_MS = 24 * 3_600_000;
+
+/** 窗口行 + 补充行合并（按 ts 升序；同 request_id+ts+action 视为同一行，不重复计数） */
+export function mergeAuditRows(windowRows: readonly AuditRecord[], extra: readonly AuditRecord[]): AuditRecord[] {
+  const seen = new Set(windowRows.map((a) => `${a.request_id}|${a.ts}|${a.action}`));
+  const out = [...windowRows];
+  for (const a of extra) {
+    const k = `${a.request_id}|${a.ts}|${a.action}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(a);
+  }
+  out.sort((x, y) => (Number(x.ts) || 0) - (Number(y.ts) || 0));
+  return out;
+}
 
 export interface TraceHit {
   source: string;
@@ -45,19 +64,27 @@ export async function coreTraceLookup(requestId: string, limit = 200): Promise<T
  *  · 近 1h 调用：审计 ts ≥ now−sinceMs 的条数
  *  · 冲突标记：含 conflict_id 的记忆（是否待裁决以「冲突裁决」页同源队列为准）
  */
-function buildGains(memories: Memory[], audits: AuditRecord[], conflictCount: number, sinceMs: number, now: number): Gain[] {
-  const recent = audits.filter((a) => typeof a.ts === 'number' && now - a.ts <= sinceMs).length;
+/**
+ * 四卡（纯函数）。
+ * 2026-12-06 批次81：计数改由主进程聚合摘要给出（total / sinceTotal），
+ * 不再为了「累计动作」这一个数字把 88,912 行审计搬进渲染层。
+ */
+function buildGains(
+  memories: Memory[],
+  totals: { total: number; recent: number; sinceMs: number },
+  conflictCount: number,
+): Gain[] {
   return [
     { icon: '🧠', title: '累计记忆', big: String(memories.length), desc: '内核记忆主表条数', src: '内核账本·实时' },
-    { icon: '📝', title: '累计动作', big: String(audits.length), desc: '审计流水累计条数', src: '内核账本·实时' },
-    { icon: '⚡', title: '近 1h 调用', big: String(recent), desc: `审计 ts ≥ now−${Math.round(sinceMs / 60000)}min`, src: '内核账本·实时' },
+    { icon: '📝', title: '累计动作', big: String(totals.total), desc: '审计流水累计条数', src: '内核账本·实时' },
+    { icon: '⚡', title: '近 1h 调用', big: String(totals.recent), desc: `审计 ts ≥ now−${Math.round(totals.sinceMs / 60000)}min`, src: '内核账本·实时' },
     { icon: '⚖', title: '冲突标记', big: String(conflictCount), desc: '含 conflict_id 的记忆', src: '内核账本·实时' },
   ];
 }
 
 /** 未加载/内核不可达时的四卡占位（全 0，真实语义：账本为空） */
 export function emptyGains(): Gain[] {
-  return buildGains([], [], 0, 3_600_000, Date.now());
+  return buildGains([], { total: 0, recent: 0, sinceMs: 3_600_000 }, 0);
 }
 
 /** mirror 账本单条（home server /api/mirror/audit 回填形状） */
@@ -174,30 +201,20 @@ function deriveMirrorAnomalies(items: MirrorItem[]): AnomalyItem[] {
 }
 
 /** 近 1h 召回 Top3（真实）：按 recall 审计的 mem_id 计频，取前三并补真实标题 / decay */
-async function deriveRecallTop3(audits: AuditRecord[], storage: StorageBackend, topN: number): Promise<ActiveMemory[]> {
-  const freq = new Map<string, { count: number; lastReq: string }>();
-  for (const a of audits) {
-    if (a.action !== 'recall') continue;
-    const mems = asRecord(a.detail).mems;
-    if (!Array.isArray(mems)) continue;
-    for (const id of mems as unknown[]) {
-      if (typeof id !== 'string') continue;
-      const cur = freq.get(id) ?? { count: 0, lastReq: a.request_id };
-      cur.count += 1;
-      cur.lastReq = a.request_id;
-      freq.set(id, cur);
-    }
-  }
-  const ranked = [...freq.entries()].sort((x, y) => y[1].count - x[1].count).slice(0, topN);
+async function deriveRecallTop3(
+  digestTop: AuditDigest['recallTop'],
+  storage: StorageBackend,
+): Promise<ActiveMemory[]> {
   const out: ActiveMemory[] = [];
-  for (const [memId, info] of ranked) {
+  for (const info of digestTop) {
+    const memId = info.mem_id;
     const m = await storage.getMemory(memId);
     if (!m) continue;
     out.push({
       title: m.content.length > 40 ? `${m.content.slice(0, 40)}…` : m.content,
       hits: info.count,
       decayClass: m.decay_class === 'archived' || m.decay_class === 'dormant' ? 'cold' : m.decay_class,
-      request_id: info.lastReq,
+      request_id: info.request_id,
     });
   }
   return out;
@@ -411,21 +428,45 @@ export async function getHomeFeed(storage: StorageBackend, opts: GetHomeFeedOpts
   let activeMemories: ActiveMemory[] = [];
   let todos: TodoItem[] = [];
   let memories: Memory[] = [];
-  let audits: AuditRecord[] = [];
+  let audits: AuditRecord[] = [];   // 明细窗口（异常 / 近 1h 召回行 / 待办溯源）
+  let digest: AuditDigest | null = null;
   let storageOk = false;
   let storageError: string | null = null;
+
+  const dayStartMs = (() => { const d = new Date(now); d.setHours(0, 0, 0, 0); return d.getTime(); })();
+  const windowSince = now - AUDIT_DETAIL_WINDOW_MS;
 
   // 成本单价必须从「过滤前」的原始账本取：参数快照属于内部配置行，过滤后就不在 memories 里了。
   // 这样首页「模型成本节省」卡与「全局参数 → 成本与配额 → 成本单价」读的是同一行、同一份配置。
   let unitPrice: number | null = null;
   try {
-    [audits, memories] = await Promise.all([storage.queryAudit({}), storage.listMemories({})]);
+    // 批次81：三个读口——① 主进程聚合摘要（全量计数/累计命中/Top3/同步时间）；
+    // ② 只读投影的 24h 明细窗口；③ 精简记忆投影（正文只留一句摘要，分层/关系字段全保留）。
+    // 后端未实现这些可选读口（如老测试替身）时逐项回退到原 queryAudit / listMemories，语义不变。
+    if (storage.queryAuditDigest) {
+      const lite = storage.queryAuditLite?.bind(storage) ?? storage.queryAudit.bind(storage);
+      const [d, win, conflicts, mems] = await Promise.all([
+        storage.queryAuditDigest({ since: now - sinceMs, dayStart: dayStartMs, topN: 3 }),
+        lite({ since: windowSince }),
+        // 冲突溯源要按「最近一次真实处置」找 request_id；只补最近 50 条，不把全量冲突裁决搬过来
+        lite({ action: 'conflict_resolve', limit: 50 }),
+        storage.listMemoriesLean ? storage.listMemoriesLean({}) : storage.listMemories({}),
+      ]);
+      digest = d;
+      audits = mergeAuditRows(win, conflicts);
+      memories = mems;
+    } else {
+      const rows = await storage.queryAudit({});
+      digest = digestAuditRows(rows, { since: now - sinceMs, dayStart: dayStartMs, topN: 3 });
+      audits = rows;
+      memories = await storage.listMemories({});
+    }
     unitPrice = normalizeUnitPrice(findParamsSnapshot(memories)?.cfg?.cost_cny_per_mtok);
     // 内部配置快照（params:/growth: + system 用户）不是用户记忆：不参与分层读数/待办/增益
     memories = memories.filter((m) => !isInternalPrefRow(m));
     storageOk = true;
     anomalies = anomalies.concat(deriveKernelAnomalies(audits, now));
-    activeMemories = await deriveRecallTop3(audits, storage, 3);
+    activeMemories = await deriveRecallTop3(digest.recallTop, storage);
     todos = deriveTodos(memories, audits);
   } catch (e) {
     /* storage 不可达 → 仅用 mirror 兜底（浏览器无内核）；原因上抛给 UI 明示，绝不冒充空账本 */
@@ -433,7 +474,11 @@ export async function getHomeFeed(storage: StorageBackend, opts: GetHomeFeedOpts
   }
 
   const conflictCount = memories.filter((m) => Boolean((m as { conflict_id?: unknown }).conflict_id)).length;
-  const gains = buildGains(memories, audits, conflictCount, sinceMs, now);
+  const gains = buildGains(
+    memories,
+    { total: digest?.total ?? 0, recent: digest?.sinceTotal ?? 0, sinceMs },
+    conflictCount,
+  );
 
   if (opts.mirrorItems?.length) {
     anomalies = anomalies.concat(deriveMirrorAnomalies(opts.mirrorItems));
@@ -458,15 +503,8 @@ export async function getHomeFeed(storage: StorageBackend, opts: GetHomeFeedOpts
   // 阶段5-E / B11：lastReconcileAt 只记录账本里真实出现过的同步类审计时间，供 wired=true 时展示；
   // wired=false 时 TopBar 完全不读取它，绝不把本地/历史审计时间渲染成「已同步」。
   // SyncHub 的集成测试与进程内中枢不构成云端同步已接通的证据，不拿来翻 wired。
-  const SYNC_ACTIONS = new Set<AuditRecord['action']>([
-    'sync', 'sync_up', 'sync_down', 'sync_reconcile',
-  ]);
-  const syncAudits = audits.filter(
-    (a) => SYNC_ACTIONS.has(a.action) && !(a.action === 'sync' && a.detail?.implemented === false),
-  );
-  const lastReconcileAt = storageOk && syncAudits.length > 0
-    ? Math.max(...syncAudits.map((a) => (typeof a.ts === 'number' ? a.ts : 0)))
-    : 0;
+  // 最近一条真实同步类审计的 ts 由主进程摘要给（窗口外的历史同步也不会被漏掉）。
+  const lastReconcileAt = storageOk ? (digest?.lastSyncTs ?? 0) : 0;
   const pendingSync = memories.filter((m) => m.pending_sync === true).length;
   const sync: SyncState = {
     form: 'desktop',
@@ -476,21 +514,13 @@ export async function getHomeFeed(storage: StorageBackend, opts: GetHomeFeedOpts
     wired: false,
   };
 
-  const dayStart = new Date(now);
-  dayStart.setHours(0, 0, 0, 0);
-  const facts: HomeFacts | null = storageOk
+  const facts: HomeFacts | null = storageOk && digest
     ? {
         memories: memories.length,
-        audits: audits.length,
-        writeToday: audits.filter(
-          (a) => a.action === 'write' && typeof a.ts === 'number' && a.ts >= dayStart.getTime(),
-        ).length,
-        recallToday: audits.filter(
-          (a) => a.action === 'recall' && typeof a.ts === 'number' && a.ts >= dayStart.getTime(),
-        ).length,
-        recallHour: audits.filter(
-          (a) => a.action === 'recall' && typeof a.ts === 'number' && a.ts >= now - sinceMs,
-        ).length,
+        audits: digest.total,
+        writeToday: digest.todayByAction.write ?? 0,
+        recallToday: digest.todayByAction.recall ?? 0,
+        recallHour: digest.sinceByAction.recall ?? 0,
         conflicts: conflictCount,
         coldOrArchived: memories.filter(
           (m) => m.decay_class === 'cold' || m.decay_class === 'dormant' || m.decay_class === 'archived',
@@ -513,7 +543,18 @@ export async function getHomeFeed(storage: StorageBackend, opts: GetHomeFeedOpts
     raw: { gains, anomalies: sorted, activeMemories, todos },
     sync,
     graph,
-    effectGains: storageOk ? computeOnboardGains(audits, memories, Date.now(), unitPrice) : emptyOnboardGains(),
+    // 全部历史口径走摘要（窗口里只有 24h，不能拿窗口行冒充累计）；单价仍取原始参数快照
+    effectGains: storageOk && digest
+      ? computeOnboardGains(audits, memories, Date.now(), unitPrice, {
+        calls: digest.recall.count,
+        hitsSum: digest.recall.hitsSum,
+        savedTokens: digest.recall.savedTokens,
+        injectedTokens: digest.recall.injectedTokens,
+        sampledCount: digest.recall.sampledCount,
+        sampledSaved: digest.recall.sampledSaved,
+        sampledInjected: digest.recall.sampledInjected,
+      })
+      : emptyOnboardGains(),
     storageError,
     facts,
     strata,

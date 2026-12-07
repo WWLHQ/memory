@@ -40,7 +40,8 @@
 .sec-issue-grid > div { color: var(--ink2); font-size: 11.5px; line-height: 1.6; }
 .sec-issue-grid span { display: block; color: var(--faint); font-size: 10.5px; margin-bottom: 1px; }
 
-.sec-audit-chain { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+/* 2026-12-06 批次82：审计链小卡片一排放 5 个（签名链/已签名/未签名旧段/最近写入/算法） */
+.sec-audit-chain { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
 .sec-audit-chain > div {
   padding: 9px 11px; border: 1px solid var(--line2); border-radius: 6px; background: var(--surface2);
   display: flex; flex-direction: column; gap: 2px;

@@ -213,7 +213,11 @@ window.__ModuleLoader__.load({
       const ctx = ctxRef;
       const attempts = [];
       try {
-        const sessions = ctx && ctx.sessions;
+        // 2026-12-07：直接读 ctx.sessions / ctx.remote 会在未声明 inject 的上下文里抛
+        // 「cannot get property "…" without inject」——与 Host 侧那个把 fiber 打成 failed
+        // 的坑同源。改用 ctx.get 取可选服务：缺席时返回 undefined，按钮只会诚实报
+        // 「宿主未暴露命令通道」，绝不会炸掉卡片本体。
+        const sessions = ctx && typeof ctx.get === 'function' ? ctx.get('sessions') : null;
         if (sessions) {
           const get = typeof sessions.get === 'function' ? sessions.get.bind(sessions) : null;
           const session = get ? (get(sessionId) || (typeof sessions.open === 'function' ? sessions.open(sessionId) : null)) : null;
@@ -221,8 +225,9 @@ window.__ModuleLoader__.load({
             attempts.push(session.command(line));
           }
         }
-        if (!attempts.length && ctx && ctx.remote && ctx.remote.commands && typeof ctx.remote.commands.execute === 'function') {
-          attempts.push(ctx.remote.commands.execute(sessionId, line, []));
+        const remote = ctx && typeof ctx.get === 'function' ? ctx.get('remote') : null;
+        if (!attempts.length && remote && remote.commands && typeof remote.commands.execute === 'function') {
+          attempts.push(remote.commands.execute(sessionId, line, []));
         }
       } catch (error) {
         return { ok: false, error: String((error && error.message) || error) };

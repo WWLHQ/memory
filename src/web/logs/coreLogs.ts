@@ -143,7 +143,8 @@ export function toLogEntry(a: AuditRecord): LogEntry {
 /** 内核审计流 → 页面 LogEntry（展示映射） */
 export async function coreLoadLogs(): Promise<LogEntry[]> {
   const { storage } = await getCtx();
-  const audits = await storage.queryAudit({});
+  // 批次81：日志列表走只读投影（动作/时间/来源/说明/错误都在白名单）；全链路按 request_id 仍取全量
+  const audits = await (storage.queryAuditLite ? storage.queryAuditLite({}) : storage.queryAudit({}));
   return audits.map(toLogEntry);
 }
 

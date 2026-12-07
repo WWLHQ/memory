@@ -113,6 +113,10 @@ import {
 } from '../core/memagent/sessionTypes.ts';
 import { createFilePendingCodec } from '../core/memagent/pendingCrypto.ts';
 import { coreWrite } from '../core/memagent/memories.ts';
+import { runShareIpc } from './shareIpc.ts';
+import { exportShare } from '../core/memagent/share/index.ts';
+import { loadShareConfig } from '../core/memagent/share/config.ts';
+import type { ShareSessionSource } from '../core/memagent/share/types.ts';
 import { checkL0ToL1Quality } from '../core/memagent/qualityGate.ts';
 import { L0Vault } from '../core/memagent/l0vault.ts';
 import { demoteStubLayers, scanStubLayers } from '../core/memagent/legacyLayers.ts';
@@ -3140,6 +3144,21 @@ async function registerStorageIpc(): Promise<void> {
   };
   handleIpc(IPC.storagePutMemory, async (_e, m, sessionId?: unknown) => {
     const r = await rw.putMemory(m, sessionId);
+    // auto_export=all：桌面端任意写入后增量重投影（与 share_write 后触发同一条导出路径）
+    try {
+      const cfg = loadShareConfig(USER_DATA).config;
+      if (cfg.enabled && cfg.auto_export === 'all') {
+        setTimeout(() => {
+          void exportShare({ root: USER_DATA, storage, config: cfg }, { mode: 'incremental' })
+            .then((out) => {
+              if (!out.ok) actionLog('kernel', 'share:auto-export-failed', { code: out.error?.code, message: out.error?.message }, { level: 'warn' });
+            })
+            .catch((e) => actionLog('kernel', 'share:auto-export-failed', { error: String((e as Error)?.message ?? e) }, { level: 'warn' }));
+        }, 0).unref?.();
+      }
+    } catch {
+      /* 自动导出失败不影响写入 */
+    }
     // 批次48 A16：参数快照写入后立即刷新反代理记账（后续路由/审计用新值，无需重启）
     // T6：同挂点热刷 hybrid 开关（参数页保存即时生效，无需重启）
     const content = (m as { content?: unknown } | null)?.content;
@@ -3202,6 +3221,27 @@ async function registerStorageIpc(): Promise<void> {
     const ctx = requireSessionContext(sessionId, IPC.storageCountAudit);
     await recordAdminRead(ctx, 'countAudit', n);
     return n;
+  });
+  // ── 批次81：列表页只读投影 / 审计聚合 / 记忆精简投影 ──
+  // 目的：整本账本（audit 35.3MB / memories 53.1MB）不再每次跨进程搬，渲染层只拿投影/聚合。
+  // 三通道与 queryAudit 同一会话闸门、同一租户可见性过滤；明细页仍走 storage:queryAudit 取全量。
+  handleIpc(IPC.storageQueryAuditLite, async (_e, f, sessionId?: unknown) => {
+    const rows = await rw.queryAuditLite(f, sessionId);
+    const ctx = requireSessionContext(sessionId, IPC.storageQueryAuditLite);
+    await recordAdminRead(ctx, 'queryAuditLite', rows.length);
+    return rows;
+  });
+  handleIpc(IPC.storageAuditDigest, async (_e, o, sessionId?: unknown) => {
+    const d = await rw.auditDigest(o, sessionId);
+    const ctx = requireSessionContext(sessionId, IPC.storageAuditDigest);
+    await recordAdminRead(ctx, 'auditDigest', d.total);
+    return d;
+  });
+  handleIpc(IPC.storageListMemoriesLean, async (_e, f, sessionId?: unknown) => {
+    const rows = await rw.listMemoriesLean(f, sessionId);
+    const ctx = requireSessionContext(sessionId, IPC.storageListMemoriesLean);
+    await recordAdminRead(ctx, 'listMemoriesLean', rows.length);
+    return rows;
   });
   // ── 批次46-D6 / 批次49 P1-9：项目注册表（多用户三池基础）──
   // 创建是全局注册表变更（可决定他人可见性），仅管理员；读按会话可见性过滤，避免成员枚举 user 私池。
@@ -4498,7 +4538,7 @@ async function bootstrap(): Promise<void> {
     warmupTimer.unref?.();
   }
 
-  const mcp = runMcpServer({ storage, port: MCP_PORT, token: mcpToken, l0: l0Vault, l0Backup: l0BackupStore, tokenStore, memberStore, account: mcpBootstrapAccount, pending: mcpPendingStore, personal: personalStoreRef ?? undefined, hookStatusFile: classifiedPath(USER_DATA, HOOK_STATUS_FILE), reflectionProvider: () => llmGateway, hybrid, sessionStore: sessionStore ?? undefined });
+  const mcp = runMcpServer({ storage, port: MCP_PORT, token: mcpToken, l0: l0Vault, l0Backup: l0BackupStore, tokenStore, memberStore, account: mcpBootstrapAccount, pending: mcpPendingStore, personal: personalStoreRef ?? undefined, hookStatusFile: classifiedPath(USER_DATA, HOOK_STATUS_FILE), reflectionProvider: () => llmGateway, hybrid, sessionStore: sessionStore ?? undefined, shareRoot: USER_DATA });
   mcp.ready
     .then((p) => { void mlog('bootstrap:mcp-listening', { port: p }); })
     .catch((e) => { void mlog('bootstrap:mcp-listen-error', String((e as Error)?.message ?? e)); });
@@ -4532,6 +4572,8 @@ async function bootstrap(): Promise<void> {
     reflectionProvider: () => llmGateway,
     // Phase 2：四个会话共享工具（list/get/handoff/share）
     sessionStore: sessionStore ?? undefined,
+    // 跨 Agent 共享投影：五个 share_* 工具的数据根
+    shareRoot: USER_DATA,
     // 批次41-R：同一条也落 actions.log（批次34 对 llm:* 的同一口径）——日志页读的是 actions.log，
     // 只写 main.log 等于「明细页有没有被点开过」对用户不可见。值只有 ok/miss，无 id、无正文。
     onViewDetail: (outcome) => {
@@ -6593,10 +6635,6 @@ async function bootstrap(): Promise<void> {
     });
   }
 
-  // 所有 IPC 注册完毕：preload 声明了但没注册的 channel = 渲染层死桥；宁可启动失败也不静默
-  const missing = missingChannels(registeredIpcChannels);
-  if (missing.length > 0) throw new Error(`IPC 注册缺失: ${missing.join(', ')}`);
-
   // 首启向导页尚未纳入自绘标题栏（它自己就是独立页面，本轮不改它），因此只在工作台窗口上去掉系统标题栏。
   const wizardFirst = isWizardIncomplete();
   // 批次48 S10：顶部只有壳层自绘的一条标题栏；系统只保留三个窗口按钮覆盖在右侧
@@ -6734,6 +6772,85 @@ async function bootstrap(): Promise<void> {
       });
     });
   }
+
+  // 跨 Agent 共享：IPC（权限由主进程会话判定）+ 启动增量对齐（延迟 3s，避开启动峰值）
+  handleIpc(IPC.shareInvoke, async (_e, op: unknown, payload?: unknown, sid?: string) =>
+    runShareIpc({
+      root: USER_DATA,
+      storage,
+      getSessionContext: (s) => homeServerRef?.getSessionContext(s ?? undefined) ?? null,
+      write: async (input) => {
+        const r = await coreWrite(
+          { content: input.content, category: input.category, project_id: input.project_id, source_agent: 'share' },
+          {
+            storage,
+            vector: new JsVectorBackend(),
+            account: mcpBootstrapAccount,
+            request_id: `req_share_${Date.now()}`,
+            now: Date.now(),
+            l0: l0Vault,
+            l0Backup: l0BackupStore,
+          },
+        );
+        return { mem_id: r.mem_id };
+      },
+      personal: async () => {
+        const store = personalStoreRef;
+        if (!store) return [];
+        const rows = await store.list(mcpBootstrapAccount.user_id);
+        return rows.map((r) => ({
+          id: r.id,
+          content: r.content,
+          state: r.state,
+          ...(typeof (r as unknown as { scope?: unknown }).scope === 'string'
+            ? { scope: (r as unknown as { scope: string }).scope }
+            : {}),
+        }));
+      },
+      sessions: async () => {
+        const store = sessionStore;
+        if (!store) return [];
+        const page = store.listSessions({ limit: 60 });
+        const out: ShareSessionSource[] = [];
+        for (const s of page.items) {
+          let summary: ShareSessionSource['summary'] = null;
+          if (s.summary_json) {
+            try {
+              const raw = JSON.parse(s.summary_json) as ShareSessionSource['summary'];
+              summary = raw ? { goal: raw.goal, decisions: raw.decisions, pitfalls: raw.pitfalls, next_actions: raw.next_actions } : null;
+            } catch {
+              summary = null;
+            }
+          }
+          out.push({
+            session_id: s.session_id,
+            project_id: s.project_id,
+            title: s.title,
+            visibility: s.visibility,
+            last_activity_at: s.last_activity_at,
+            summary,
+          });
+        }
+        return out;
+      },
+      openPath: (p) => shell.openPath(p),
+      log: (action, detail) => actionLog('kernel', action, detail),
+    }, String(op ?? ''), (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>, sid ?? null),
+  );
+
+  setTimeout(() => {
+    const cfg = loadShareConfig(USER_DATA).config;
+    if (!cfg.enabled || cfg.auto_export === 'off') return;
+    void exportShare({ root: USER_DATA, storage, account: mcpBootstrapAccount, config: cfg }, { mode: 'incremental' })
+      .then((r) => {
+        if (!r.ok) actionLog('kernel', 'share:auto-export-failed', { code: r.error?.code, message: r.error?.message }, { level: 'warn' });
+      })
+      .catch((e) => actionLog('kernel', 'share:auto-export-failed', { error: String((e as Error)?.message ?? e) }, { level: 'warn' }));
+  }, 3000).unref?.();
+
+  // 所有 IPC 注册完毕（含 share:invoke）：preload 声明了但没注册的 channel = 渲染层死桥；宁可启动失败也不静默
+  const missing = missingChannels(registeredIpcChannels);
+  if (missing.length > 0) throw new Error(`IPC 注册缺失: ${missing.join(', ')}`);
 
   // 首扫自带 10s 延迟（startFirstScan 内部 setTimeout），不依赖窗口事件，避免事件名写错导致永不触发
   startFirstScan();

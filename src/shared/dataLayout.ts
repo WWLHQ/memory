@@ -50,6 +50,9 @@ export const FILE_PLACEMENT: Readonly<Record<string, DataSubdir>> = Object.freez
   'webchat-ingest.json': 'config',
   'webchat-export-status.json': 'config',
   'refine-queue.json': 'config',
+  // 跨 Agent 共享（2026-12-07）：配置与机器状态都归 config/；投影目录走 exports/，不进 FILE_PLACEMENT
+  'share-config.json': 'config',
+  'share-state.json': 'config',
   // 生命周期执行器（2026-11-30）：outbox 意图队列跟配置走，审批密钥单独进 keys/
   'lifecycle-outbox.jsonl': 'config',
   // 密钥与身份

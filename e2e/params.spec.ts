@@ -63,6 +63,15 @@ test.describe('全局参数页', () => {
   // 全部用例带真实登录会话：保存走 /api/kernel/invoke 写入后端账本（刷新不丢）
   test.beforeEach(async ({ page }) => { await useSession(page, ADMIN_SID); });
 
+  test('系统页签可见「跨 Agent 共享」；纯浏览器如实报不可用，不伪造 rev', async ({ page }) => {
+    await page.goto(APP);
+    await paramsTab(page, 3);
+    await expect(page.getByRole('heading', { name: '跨 Agent 共享' })).toBeVisible();
+    await expect(page.getByText(/只在桌面端可用/)).toBeVisible();
+    await expect(page.getByText('○ 未启用')).toBeVisible();
+    await expect(page.getByText('未导出')).toBeVisible();
+  });
+
   test('默认档位（中/数月/开/重要）+ 分类策略与计价入口各自落在正确页签', async ({ page }) => {
     const errors = collectErrors(page);
     await page.goto(APP);

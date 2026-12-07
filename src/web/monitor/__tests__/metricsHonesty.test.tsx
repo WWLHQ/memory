@@ -512,28 +512,13 @@ describe('批次49：六格汇总 summaryFromLedger（真实派生 · af-g3）',
 });
 
 describe('批次63：指标页回归设计稿表格（视觉契约，替换旧卡片栅格）', () => {
-  it('保留搜索 / 分组 / 卡片样式；不再残留 mon-mcard 卡栅格', () => {
+  it('保留搜索 / 分组 / 表格行样式；不再残留 mon-mcard 卡栅格', () => {
     const css = readFileSync(resolve(process.cwd(), 'src/web/monitor/theme.css'), 'utf8');
     expect(css).toContain('.metric-tools');
     expect(css).toContain('.metric-groups');
-    expect(css).toContain('.metric-card .mval');
+    expect(css).toContain('.metric-table .metric-row .mval');
     expect(css).not.toContain('.mon-mcard');
     expect(css).not.toContain('.mgrid');
-  });
-
-  // 2026-12-06 用户二次调整「分组即栏」：每个分组一栏、栏内卡片向下堆叠，栏宽由 auto-fill 自适应。
-  it('分组即栏：栏容器 auto-fill ≥180px 自适应；栏内卡片 flex 纵向堆叠', () => {
-    const css = readFileSync(resolve(process.cwd(), 'src/web/monitor/theme.css'), 'utf8');
-    const flow = css.match(/\.metric-groups-flow \{[^}]*\}/)?.[0] ?? '';
-    expect(flow).toContain('repeat(auto-fill, minmax(180px, 1fr))');
-    const colCards = css.match(/\.metric-col \.metric-cards \{[^}]*\}/)?.[0] ?? '';
-    expect(colCards).toContain('flex-direction: column');
-    const card = css.match(/\.metric-card \{[^}]*\}/)?.[0] ?? '';
-    expect(card).toContain('flex-direction: column');
-    expect(css).toContain('.metric-card .mc-name');
-    expect(css).toContain('.metric-card .mc-thr');
-    // 旧「组内一行 5 张」的行优先网格不允许残留
-    expect(css).not.toContain('.metric-cards {\n  display: grid;');
   });
 });
 

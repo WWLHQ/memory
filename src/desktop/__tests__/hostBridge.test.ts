@@ -188,8 +188,47 @@ describe('批次2：hostBridge 信任边界（来源 / channel / 回包 targetOr
     expect(post).toHaveBeenCalled();
     for (const call of post.mock.calls) expect(call[1]).toBe(window.location.origin);
 
-    await vi.advanceTimersByTimeAsync(4000);
+    // 2026-12-06：探测 3 秒后不再立即判死，再静默等 3 秒（total 6 秒）；
+    // 实测 bridge p90 已到 7.6 秒，3 秒窗口会把「主线程正忙」误报成「没装桥」。
+    await vi.advanceTimersByTimeAsync(7000);
     await expect(p).rejects.toThrow(/宿主桥不可达/);
+    Object.defineProperty(window, 'parent', { value: window, configurable: true, writable: true });
+  });
+
+  test('2026-12-06：探测期满 3 秒不立刻判死；第 4 秒才回包仍能拿到结果', async () => {
+    const reqIds: string[] = [];
+    const fakeParent = {
+      __ELECTRON__: true,
+      api: {},
+      postMessage: (payload: unknown) => {
+        const req = (payload as Record<string, { id: string }>)[REQ];
+        if (req) reqIds.push(req.id);
+      },
+    } as unknown as Window;
+    Object.defineProperty(window, 'parent', { value: fakeParent, configurable: true, writable: true });
+    const { hostCall } = await import('../hostBridge.ts');
+
+    vi.useFakeTimers();
+    const p = hostCall<{ ok: boolean }>('mcp:clients', ['sid_1', { fast: true }]);
+    const settled = p.then((v) => ({ ok: true as const, v }), (e: Error) => ({ ok: false as const, e }));
+    await Promise.resolve();
+
+    // 过 3.5 秒（旧实现此时已报「宿主桥不可达」），仍不应 reject
+    await vi.advanceTimersByTimeAsync(3500);
+    let done = false;
+    void settled.then(() => { done = true; });
+    await Promise.resolve();
+    expect(done).toBe(false);
+
+    // 第 4 秒父窗口终于处理完（渲染层长任务结束）→ 结果照常返回
+    window.dispatchEvent(new MessageEvent('message', {
+      origin: window.location.origin,
+      source: window.parent,
+      data: { [RES]: { id: reqIds[reqIds.length - 1], ok: true, data: { ok: true } } },
+    } as MessageEventInit));
+    const r = await settled;
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.v).toEqual({ ok: true });
     Object.defineProperty(window, 'parent', { value: window, configurable: true, writable: true });
   });
 

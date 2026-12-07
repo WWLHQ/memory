@@ -3,6 +3,8 @@
 import type { L0BlobStore, L0BlobMeta } from './l0Store.ts';
 import type { PendingStore, WriteKnobs } from './pendingWrites.ts';
 import type { LayerViolationCode } from './layerRules.ts';
+import type { AuditDigest } from './ledgerView.ts';
+export type { AuditDigest } from './ledgerView.ts';
 
 /** 端形态（19.10 端谱） */
 export type Form = 'desktop' | 'web' | 'mobile' | 'mac' | 'linux' | 'cli';
@@ -717,7 +719,9 @@ export type AuditAction =
   | 'session_ingest' | 'session_summary' | 'session_read'
   | 'session_handoff' | 'session_share' | 'session_forget' | 'session_retention'
   | 'session_export' | 'session_import'
-  | 'session_backfill';
+  | 'session_backfill'
+  // 跨 Agent 共享投影（agent-memory-share，2026-12-07）：只记 id / rev / 计数 / 哈希，绝不记正文。
+  | 'share_read' | 'share_write' | 'share_export' | 'share_import' | 'share_conflict' | 'share_bootstrap';
 
 export interface AuditRef {
   request_id: string;
@@ -832,6 +836,17 @@ export interface Memory {
   /** 删除墓碑（D2）：删除不物理消失，置 deleted 并保留版本/时钟供同步传播；默认列表/读取不可见 */
   deleted?: boolean;
   deleted_at?: number;
+  // ---- 跨 Agent 共享投影（2026-12-07）：全部可选，旧库零迁移、无校验器强约束 ----
+  /** 稳定度（天）：缺省由 share/derive.stabilityOf 计算；≥180 才允许进 FACT.md */
+  stability_days?: number;
+  /** 事实有效期（ms）；过期不进投影，历史条目转 archive/facts-expired.md */
+  valid_until?: number;
+  /** 共享敏感级；缺省按 'team'。'private' 一律不导出（整条排除，不做半遮） */
+  sensitivity?: 'public' | 'team' | 'private';
+  /** 来源：本地写入 / 共享回写 / 迁移包导入；缺省 'local' */
+  origin?: 'local' | 'share' | 'share-import';
+  /** 最近一次进入共享投影的 rev（便于溯源与冲突裁决） */
+  share_rev?: number;
 }
 
 /** ---------- 记忆操作（17.3，P8 三操作/P4 调参共用一条内核通道） ---------- */
@@ -1156,6 +1171,17 @@ export interface StorageBackend {
   /** 审计（append-only） */
   appendAudit(a: AuditRecord): Promise<void>;
   queryAudit(filter: AuditQueryFilter): Promise<AuditRecord[]>;
+  /**
+   * 可选：列表页只读投影（批次81）。
+   * 过滤语义与 queryAudit 完全一致，只是 detail 仅带白名单字段、超长值截断并标注；
+   * 明细页必须按 request_id 用 queryAudit 重取全量，不得拿投影冒充原文。
+   * 未实现时调用方回退 queryAudit（浏览器直连 HTTP 场景）。
+   */
+  queryAuditLite?(filter: AuditQueryFilter): Promise<AuditRecord[]>;
+  /** 可选：审计聚合摘要（主进程一次算好；未实现时调用方用 queryAudit 本地算同一口径） */
+  queryAuditDigest?(opts: { since: number; dayStart: number; topN?: number }): Promise<AuditDigest>;
+  /** 可选：记忆列表精简投影（首页/图谱/统计用；正文只留一句摘要，分层与关系字段全保留） */
+  listMemoriesLean?(filter: Filter): Promise<Memory[]>;
   /** 可选：按同一过滤条件计数（分页页脚用）。未实现时调用方只可按 queryAudit 结果计数。 */
   countAudit?(filter: AuditQueryFilter): Promise<number>;
   /** 批量写入模式（会话采集等大批量入库）：begin 后写操作延迟落盘，commit 一次性持久化。

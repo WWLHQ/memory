@@ -1,4 +1,4 @@
-﻿// MCP 工具服务契约测试（§19.5）：三工具 schema + 参数校验 + 阶梯精炼管道 + 批次2 信任边界
+// MCP 工具服务契约测试（§19.5）：三工具 schema + 参数校验 + 阶梯精炼管道 + 批次2 信任边界
 import { describe, expect, it, beforeAll, afterAll } from 'vitest';
 import { createConnection } from 'node:net';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -74,6 +74,7 @@ describe('MCP Server（§19.5）', () => {
       'recall_hook_status', 'list_memories', 'growth_evolve', 'get_memory', 'feedback', 'manage_memory',
       'gc_report', 'create_project', 'mint_token', 'lifecycle_op',
       'list_sessions', 'get_session', 'handoff_context', 'share_session', 'forget_session',
+      'share_status', 'share_read', 'share_write', 'share_export', 'share_import',
     ]);
     const recallTool = tools.find((t) => t.name === 'recall_memory')!;
     expect(recallTool.inputSchema!.required).toEqual(['query']); // project_id 可省略（批次11）
@@ -764,7 +765,7 @@ describe('批次44-D5-3：gc_report（TCP）', () => {
     const tools = (r.result as {
       tools: Array<{ name: string; inputSchema?: { required?: string[]; properties?: Record<string, unknown> } }>;
     }).tools;
-    expect(tools.map((t) => t.name)).toHaveLength(21); // 2026-12-06 会话共享 Phase 2：list/get/handoff/share + forget
+    expect(tools.map((t) => t.name)).toHaveLength(26); // 会话共享 + forget_session + share_* ×5
     const gc = tools.find((t) => t.name === 'gc_report')!;
     expect(gc.inputSchema!.required).toEqual(['project_id']);
     expect(gc.inputSchema!.properties).toHaveProperty('resolve_conflicts');
@@ -952,7 +953,7 @@ describe('批次44-D5-4：recall_memory(scope=session)（TCP 8202 端到端）',
   it('tools/list：recall_memory 增 scope/session_id；initialize 指令点名会话视图', async () => {
     const list = await call(1100, 'tools/list');
     const tools = (list.result as { tools: Array<{ name: string; inputSchema: { properties: Record<string, unknown> } }> }).tools;
-    expect(tools.map((t) => t.name)).toHaveLength(21); // 2026-12-06 会话共享 Phase 2：list/get/handoff/share + forget
+    expect(tools.map((t) => t.name)).toHaveLength(26); // 会话共享 + forget_session + share_* ×5
     const props = tools.find((t) => t.name === 'recall_memory')!.inputSchema.properties;
     expect(props).toHaveProperty('scope');
     expect(props).toHaveProperty('session_id');

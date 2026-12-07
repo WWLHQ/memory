@@ -39,7 +39,7 @@ export const PAGES: Record<PageKey, { file: string; label: string; source: strin
   feedback: { file: 'feedback.html', label: '反馈页', source: 'REQ-006 P9 · 真实账本反馈' },
   assistant: { file: 'assistant.html', label: '记忆助手页', source: 'loadOverview 同源快照 · 问答只转述真实账本' },
   reflect: { file: 'reflect.html', label: '记忆反思页', source: 'reflect:run 真实只读反思 · reflect:history 审计与反馈事件' },
-  sessions: { file: 'sessions.html', label: '会话交接页', source: 'session:list/get/coverage · session:handoff/share/summarize（脱敏 L1）' },
+  sessions: { file: 'sessions.html', label: '项目共享页', source: 'session:list/get/coverage · session:handoff/share/summarize（脱敏 L1）' },
   'feedback-loop': { file: 'feedback-loop.html', label: '反馈看板', source: 'audit.jsonl + memories + growth:v1 + gcFull(dry_run) 只读聚合' },
 };
 
@@ -82,8 +82,6 @@ export const NAV: NavEntry[] = [
   { kind: 'item', id: 'retrieval', label: '检索', icon: 'search', emoji: '🔍', page: 'retrieval' },
   // 2026-11-30：反思移到工作台组、紧跟检索；反馈仍在检索下方
   { kind: 'item', id: 'reflect', label: '反思', icon: 'spark', emoji: '🔎', page: 'reflect' },
-  // Phase 3：跨 Agent 交接是独立概念，不进记忆库六页签；排在反思之后。
-  { kind: 'item', id: 'sessions', label: '会话交接', icon: 'agent', emoji: '🔗', page: 'sessions' },
   // 批次54：反馈上移到工作台（检索下方），不再放治理组；批次55 「用户反馈」改名「反馈」
   { kind: 'item', id: 'feedback', label: '反馈', icon: 'pen', emoji: '💬', page: 'feedback' },
   { kind: 'item', id: 'monitor', label: '监控', icon: 'play', emoji: '📡', page: 'monitor' },
@@ -93,6 +91,8 @@ export const NAV: NavEntry[] = [
   { kind: 'item', id: 'layered', label: '层级管理', icon: 'layers', emoji: '🧬', page: 'layered' },
   { kind: 'item', id: 'lifecycle', label: '生命周期', icon: 'clock', emoji: '♻️', page: 'lifecycle' },
   { kind: 'item', id: 'growth', label: '净化生长', icon: 'layers', emoji: '🌱', page: 'growth' },
+  // 2026-12-06 批次82：原「会话交接」改名「项目共享」，移入记忆管理组、排在反馈看板上面
+  { kind: 'item', id: 'sessions', label: '项目共享', icon: 'agent', emoji: '🔗', page: 'sessions' },
   { kind: 'item', id: 'feedback-loop', label: '反馈看板', icon: 'check', emoji: '✅', page: 'feedback-loop' },
   { kind: 'item', id: 'dispute', label: '冲突裁决', icon: 'warn', emoji: '⚖️', page: 'dispute' },
   { kind: 'group', label: '连接' },

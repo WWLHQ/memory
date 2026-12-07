@@ -208,7 +208,8 @@ export function rebuildAgentLedger(records: AuditRecord[], tenant?: OnboardTenan
 
 /** 从内核账本读取并重建（租户隔离：只回放当前租户的接入事件） */
 export async function loadAgentLedger(storage: StorageBackend, tenant: OnboardTenant): Promise<AgentLedger> {
-  const audits = await storage.queryAudit({});
+  // 批次81：接入台账只读投影（动作/状态/时间/来源都在白名单里）
+  const audits = await (storage.queryAuditLite ? storage.queryAuditLite({}) : storage.queryAudit({}));
   return rebuildAgentLedger(audits, tenant);
 }
 

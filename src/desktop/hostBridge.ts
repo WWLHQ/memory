@@ -15,6 +15,18 @@ const REQ = '__memagent_host_req__';
 const RES = '__memagent_host_res__';
 const RETRY_MS = 250;
 const MAX_RETRY = 12;
+/**
+ * 探测期满后的静默等待（2026-12-06 实测：桥不是「不通」，是渲染层主线程被长任务占住）。
+ *
+ * 现状证据：actions.log 里 `host:*` 的 bridge 调用 p50 只有 38–385ms，但 p90 6–11s、
+ * p99 20–34s、最大 53s；同一时刻主进程 `ipc:*` 多为 0–45ms —— 说明请求发出后卡在
+ * **渲染进程的事件循环**（同源 iframe 与壳层共用主线程），3 秒探测窗口一到期就误报
+ * 「父窗口未安装桥或非同源」，首页于是把「MCP 客户端」抹成「未取数」。
+ *
+ * 因此探测 3 秒（继续重发，覆盖父窗口尚未就绪）之后不立即判死，再静默等 3 秒
+ * （不再重发，避免把父窗口刷屏）：只有连续 6 秒一条回包都没有，才是真的没装桥。
+ */
+const PROBE_SILENT_MS = 3_000;
 /** 同一请求 id 的去重窗口：客户端重发只是探测父窗口就绪，绝不能重复执行原生副作用 */
 const DEDUPE_TTL_MS = 10_000;
 
@@ -55,6 +67,8 @@ export const HOST_ACCEPTED_ERROR_PREFIX = '宿主已受理';
 export type HostMethod =
   | 'storage:putMemory' | 'storage:getMemory' | 'storage:listMemories'
   | 'storage:deleteMemory' | 'storage:appendAudit' | 'storage:queryAudit' | 'storage:countAudit'
+  /** 批次81：列表页只读投影 / 审计聚合 / 记忆精简投影 */
+  | 'storage:queryAuditLite' | 'storage:auditDigest' | 'storage:listMemoriesLean'
   | 'storage:createProject' | 'storage:getProject' | 'storage:listProjects'
   | 'storage:location'
   | 'storage:openMemoryFile'
@@ -68,6 +82,8 @@ export type HostMethod =
   | 'owner-bindings:read' | 'owner-bindings:set'
   /** 第一轮个人记忆本机闭环：独立存储单一数据面（owner 由主进程按会话解析） */
   | 'personal:invoke'
+  /** 跨 Agent 共享投影（2026-12-07）：单一通道 + op */
+  | 'share:invoke'
   | 'mcp:clients'
   | 'mcp:clientSnippet'
   | 'mcp:clientWire'
@@ -161,6 +177,9 @@ const CHANNEL_TO_NATIVE: Record<HostMethod, [string, string]> = {
   'storage:appendAudit': ['storage', 'appendAudit'],
   'storage:queryAudit': ['storage', 'queryAudit'],
   'storage:countAudit': ['storage', 'countAudit'],
+  'storage:queryAuditLite': ['storage', 'queryAuditLite'],
+  'storage:auditDigest': ['storage', 'queryAuditDigest'],
+  'storage:listMemoriesLean': ['storage', 'listMemoriesLean'],
   'storage:createProject': ['storage', 'createProject'],
   'storage:getProject': ['storage', 'getProject'],
   'storage:listProjects': ['storage', 'listProjects'],
@@ -176,6 +195,7 @@ const CHANNEL_TO_NATIVE: Record<HostMethod, [string, string]> = {
   'owner-bindings:read': ['ownerBindings', 'read'],
   'owner-bindings:set': ['ownerBindings', 'set'],
   'personal:invoke': ['personal', 'invoke'],
+  'share:invoke': ['share', 'invoke'],
   'mcp:clients': ['mcpClients', 'list'],
   'mcp:clientSnippet': ['mcpClients', 'snippet'],
   'mcp:clientWire': ['mcpClients', 'wire'],
@@ -454,12 +474,14 @@ async function callViaParent<T>(method: HostMethod, args: unknown[]): Promise<T>
     let settled = false;
     let accepted = false;
     let acceptTimer: ReturnType<typeof setTimeout> | null = null;
+    let silentTimer: number | null = null;
 
     const finish = (fn: () => void) => {
       if (settled) return;
       settled = true;
       window.clearInterval(timer);
       if (acceptTimer) window.clearTimeout(acceptTimer);
+      if (silentTimer) window.clearTimeout(silentTimer);
       window.removeEventListener('message', onMsg);
       fn();
     };
@@ -489,8 +511,11 @@ async function callViaParent<T>(method: HostMethod, args: unknown[]): Promise<T>
     const timer = window.setInterval(() => {
       wait += 1;
       if (wait >= MAX_RETRY) {
-        // 连「已受理」回执都没收到 → 这才是真的父窗口没装桥 / 非同源
-        finish(() => reject(new Error('宿主桥不可达（父窗口未安装桥或非同源）')));
+        // 重发够了：转入静默等待。仍未收到任何回包才判桥不可达（真没装桥 / 非同源）。
+        window.clearInterval(timer);
+        silentTimer = window.setTimeout(() => {
+          finish(() => reject(new Error('宿主桥不可达（父窗口未安装桥或非同源）')));
+        }, PROBE_SILENT_MS);
         return;
       }
       post();

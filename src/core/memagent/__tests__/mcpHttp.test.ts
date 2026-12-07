@@ -1,4 +1,4 @@
-﻿// MCP streamable-http 契约测试（批次2 信任边界）：token 鉴权 / 拒绝浏览器 Origin / 体积上限 / 租户闭包
+// MCP streamable-http 契约测试（批次2 信任边界）：token 鉴权 / 拒绝浏览器 Origin / 体积上限 / 租户闭包
 // 批次33-C 追加：一次性召回明细页（GET /recall/<id>）的可点、失效与 Origin/Host 闸门。
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { request } from 'node:http';
@@ -85,6 +85,7 @@ describe('MCP HTTP（批次2 信任边界）', () => {
       'recall_hook_status', 'list_memories', 'growth_evolve', 'get_memory', 'feedback', 'manage_memory',
       'gc_report', 'create_project', 'mint_token', 'lifecycle_op',
       'list_sessions', 'get_session', 'handoff_context', 'share_session', 'forget_session',
+      'share_status', 'share_read', 'share_write', 'share_export', 'share_import',
     ]);
     // 批次14：措辞为「优先使用本工具 + 未命中/不可用再回退」，不是硬禁用
     const recallDesc = body.result.tools.find((t) => t.name === 'recall_memory')?.description ?? '';
@@ -1456,7 +1457,7 @@ describe('批次44-D5-4：recall_memory(scope=session)（HTTP 8204 端到端）'
   it('tools/list 已是 21 个工具（新增 4 个会话共享 + forget）；recall/write schema 含 session_id；instructions 点名会话视图', async () => {
     const list = await rpc('tools/list');
     const tools = list.tools as Array<{ name: string; inputSchema: { properties: Record<string, unknown> } }>;
-    expect(tools.map((t) => t.name)).toHaveLength(21); // R3 reflect_memory + lifecycle_op + Phase 2 会话共享 + forget
+    expect(tools.map((t) => t.name)).toHaveLength(26); // R3 + Phase 2 + forget_session + share_* ×5
     const props = tools.find((t) => t.name === 'recall_memory')!.inputSchema.properties;
     expect(props).toHaveProperty('scope');
     expect(props).toHaveProperty('session_id');
@@ -1767,7 +1768,7 @@ describe('批次47：L1 工具描述首步召回 + L2 会话门禁（HTTP 8204�
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     });
     const tools = ((await res.json()) as { result: { tools: Array<{ name: string; description: string }> } }).result.tools;
-    expect(tools).toHaveLength(21);
+    expect(tools).toHaveLength(26);
     const recall = tools.find((t) => t.name === 'recall_memory')!;
     expect(recall.description).toContain('🔴【本会话第一步】');
     expect(recall.description).toContain('优先使用本工具'); // 原描述保留
@@ -2156,6 +2157,11 @@ describe('批次 RAG · C 组：展示要求三处与实际 display.markdown 逐
     expect(MCP_INSTRUCTIONS).toContain('仅非富媒体宿主');
     const tool = MCP_TOOLS.find((t) => t.name === 'recall_memory')!;
     expect(tool.description).toContain('show_widget');
+    // 2026-12-06 根治：schema 描述里也不许再留「必须是最后一个工具调用 / 其后零文字」这类
+    // agent loop 做不到的禁令，否则模型每轮被逼着重写正文（卡后重复输出的直接诱因）。
+    expect(tool.description).toContain('出卡后只给空内容');
+    expect(tool.description).not.toContain('必须是本轮最后一个工具调用');
+    expect(tool.description).not.toContain('回答绝对末尾');
   });
 
   // 2026-11-29 用户纠偏：富媒体宿主只出卡、零文本摘要行；非富媒体宿主行为逐字不变
@@ -2173,6 +2179,17 @@ describe('批次 RAG · C 组：展示要求三处与实际 display.markdown 逐
     expect(widget).toContain('show_widget');
     expect(widget).toContain('不要原样输出 display.markdown');
     expect(widget).not.toContain('把上一条 display.markdown 单行原样输出');
+    // 2026-12-06 根治「卡片后又重复输出」：旧口径「show_widget 必须是最后一个工具调用、
+    // 其后不得再输出任何文字」在 agent loop 里结构上做不到（工具返回后运行时必然再要一条
+    // assistant 消息）→ 模型被逼重写整段正文 → 卡前卡后同一段渲染两次（实测 3053/3051 字）。
+    // 新口径必须写明：卡后只给空内容、严禁重写正文；且不得再出现那句做不到的禁令。
+    expect(widget).toContain('出卡顺序');
+    expect(widget).toContain('必然再要一条 assistant 消息');
+    expect(widget).toContain('只给空内容');
+    expect(widget).toContain('严禁重写正文');
+    expect(widget).toContain('先出卡（卡前零正文）');
+    expect(widget).not.toContain('必须是本轮最后一个工具调用');
+    expect(widget).not.toContain('其后不得再输出任何文字');
     // 非富媒体宿主仍保留原文本摘要回退口径
     const plain = recallEchoNote('markdown-compact', null);
     expect(plain).toContain('把上一条 display.markdown 单行原样输出');

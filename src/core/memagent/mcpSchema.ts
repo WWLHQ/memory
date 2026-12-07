@@ -115,7 +115,7 @@ export const MCP_INSTRUCTIONS = `你是接入了 MultiAgent Memory 的 Agent。�
 export const MCP_TOOLS = [
   {
     name: 'recall_memory',
-    description: '检索项目记忆库（关键词 / 历史决策 / 踩坑 / 偏好 / 事实）。优先使用本工具：回答本项目相关问题（实现、架构、历史决定、踩过的坑、用户偏好）前先调用；未命中或工具不可用时再回退读代码或客户端本地笔记（本地 memory 文件不是本记忆库）。需要跨多条记忆综合、比较冲突或追溯证据时，先调用 recall_memory 解锁门禁，再调用 reflect_memory；Reflect 默认只读，不会把单条精炼或策略进化冒充为综合。返回命中、项目背景、token 省量与本次/今日/全部金额；project_id 可省略（唯一项目自动定位）。调用后**先判 display.card 是否为 null**：非 null（富媒体宿主）时**不要输出任何文本摘要行、不要原样输出 display.markdown、不要自行展开明细**；卡片怎么出由宿主定（DSH 桌面端走本地插件自动渲染、不要调用任何出卡工具；CodeBuddy 必须调用 show_widget）；正文照常写、末尾零回显文本；为 null（纯文本宿主）才在回答末尾原样输出 display.markdown：**仅 bubble-details 使用真 HTML 折叠标签，其余档位文本通道零 HTML**；摘要恒为一整行（纯 Markdown 档行首「▶ ⚙ 模式简称」+「🎯 命中 N 条 (Nt) ｜ 📎 背景 N 条 (Nt) ｜ ⚡ 省 …t ｜ 💰 ¥…（省 ¥…）｜ 今日 N 次 ｜ 全部 N 次」，告警短版内联行尾，已压到约 2 行宽）；bubble-details 的 summary 由服务端生成，形如「🧠 Memory ｜ 命中 …」，不含 ▶，数字取自本次真实召回。服务端按客户端能力选档，但其余三档 markdown 都不含折叠/高亮标签：Qoder 系及折叠能力自证客户端收到真 <details>/<summary> 气泡（summary 不含 ▶，数字取自本次真实召回）+「📊 本次召回统计汇总」+「🎯 本次用上的依据」[n] 编号列表 + 📎 项目背景 / 💠 命中记忆 / ⚡ Token 用量 / 💰 省钱与费用四段二级折叠；其余默认仅一整行摘要（无链接、无提示语）；detail=true 给纯 Markdown 同结构（一行摘要 + 统计汇总 + 依据 + 四段小节）。原样整段输出 display.markdown；纯 Markdown 档不得按「摘要行」重建而丢掉行首 ▶ 与 ⚙ 模式段，bubble-details 不得添加 ▶ 或改写 summary 中的真实数字。回答采用某条命中作为事实依据时就地标注 [n]（编号必须与依据段一致，不得编造；hits=0 或 compact 档摘要行无编号时不标注）；不得自行补写或预先展开明细、不得添加 HTML 标签（**唯一例外**：display.mode 为 bubble-details 时，服务端下发的 `<details>`/`<summary>` 必须原样保留、不得转义或包进代码围栏）、数字/金额不得改写；用户明确要明细时再用同一 query 调用一次并置 detail=true。任何客户端都可加请求头 X-Memagent-Render: fold 自证折叠能力（渲染不了不要加；声明后拿 bubble-details 档，即真 `<details>`/`<summary>` 气泡，默认收起、点击展开）。富媒体宿主（Card 非 null，如 CodeBuddy 桌面端；WorkBuddy 的 card 恒为 null，按下文纯文本紧凑档处理）走**卡片即回显**：**不要原样输出那行 `▶ ⚙ 模式 …` 文本摘要**（文本行与卡片二选一、绝不并存），改用 show_widget 工具渲染一张默认收起的折叠卡（必须调用，只输出文本摘要行不算出卡），放在回答末尾的召回回显区；卡片标题压 2 行、无大黑三角 ▶、用小箭头（▸/▾）标示可展开且箭头放大到清晰可见；第一行 = 模式简称 ｜ 命中/背景条数与 t ｜ ⚡ 省量（放第一行末尾），第二行 = 本次金额 ｜ 今日/全部次数，**「全部 N 次」后紧跟灰色小字「点击查阅详细内容」**（不另起一行）；去掉行首 ▶，卡片之后不输出任何文字（不写括注）；展开后能查到汇总与明细：展开区最顶部先放一行召回模式——取 display.card.mode（如「⚙ 模式：自动（分流建议极简 · 本轮按默认口径执行）」），这是本次生效模式的完整分流依据，标题第一行只有简称、展开区必须补上完整口径；mode 为 null（会话视图）时不渲染这一行；紧接其下是统计汇总（含 Token 与费用），明细按 📎 项目背景（逐条独立成行）→ 💠 命中记忆 → 🎯 依据（含 [n] 与正文片段）→ ⚠ 证据不足（放最后、仅真有告警时出）固定顺序，均取自本次返回；文本里不要写 HTML 标签、不要写任何明细页链接；宿主无组件能力才回退纯文本摘要行。**富媒体宿主另有专门的卡片数据结构 `display.card`**（2026-11-21 新增，现已不再包含 WorkBuddy——它恒为 null）：含 `titleLine1`/`titleLine2`（卡片标题两行，已去行首 ▶）、`hint`（灰色小字「点击查阅详细内容」）、`mode`（本次召回模式完整口径，展开区第一行展示，null 时不显示）、`summary`（统计汇总 4 行 label/value）、`background`/`hits`/`basis`（逐条结构化，含 index 即 [n]，hits 每条另含 feedback_hint 反馈提示与 reinforce_count 强化次数）、`secondary`（次模式参考内容人话一行，null 不显示，展开区放在各明细段之前）与 `warnings`。**display.card 非 null 时，直接按它的字段渲染折叠卡，不要自己从 display.line 里拆字符串、也不要重算任何数字**——它是标题与明细的唯一真源，保证卡片与文本摘要同口径。**2026-11-30 根治「卡片每次都变」：`display.card.widget_code` 是服务端生成的固定模板（含全部数字与结构），Card 非 null 的宿主（如 CodeBuddy）出卡时必须把它原样传入 show_widget 的 widget_code 参数，一个字符都不要改、不要手写 HTML/CSS、不要自行增删段落或换图标**；卡片必须放在回答绝对末尾、其后零文字。**show_widget 必须是本轮最后一个工具调用，出卡后立刻停止生成——「卡片已输出」「卡后零文字」这类确认话本身就是违规的卡后正文，会触发 Stop 钩子审计；不要为回显纠偏重写整条回答。**'
+    description: '检索项目记忆库（关键词 / 历史决策 / 踩坑 / 偏好 / 事实）。优先使用本工具：回答本项目相关问题（实现、架构、历史决定、踩过的坑、用户偏好）前先调用；未命中或工具不可用时再回退读代码或客户端本地笔记（本地 memory 文件不是本记忆库）。需要跨多条记忆综合、比较冲突或追溯证据时，先调用 recall_memory 解锁门禁，再调用 reflect_memory；Reflect 默认只读，不会把单条精炼或策略进化冒充为综合。返回命中、项目背景、token 省量与本次/今日/全部金额；project_id 可省略（唯一项目自动定位）。调用后**先判 display.card 是否为 null**：非 null（富媒体宿主）时**不要输出任何文本摘要行、不要原样输出 display.markdown、不要自行展开明细**；卡片怎么出由宿主定（DSH 桌面端走本地插件自动渲染、不要调用任何出卡工具；CodeBuddy 必须调用 show_widget）；正文照常写、末尾零回显文本；为 null（纯文本宿主）才在回答末尾原样输出 display.markdown：**仅 bubble-details 使用真 HTML 折叠标签，其余档位文本通道零 HTML**；摘要恒为一整行（纯 Markdown 档行首「▶ ⚙ 模式简称」+「🎯 命中 N 条 (Nt) ｜ 📎 背景 N 条 (Nt) ｜ ⚡ 省 …t ｜ 💰 ¥…（省 ¥…）｜ 今日 N 次 ｜ 全部 N 次」，告警短版内联行尾，已压到约 2 行宽）；bubble-details 的 summary 由服务端生成，形如「🧠 Memory ｜ 命中 …」，不含 ▶，数字取自本次真实召回。服务端按客户端能力选档，但其余三档 markdown 都不含折叠/高亮标签：Qoder 系及折叠能力自证客户端收到真 <details>/<summary> 气泡（summary 不含 ▶，数字取自本次真实召回）+「📊 本次召回统计汇总」+「🎯 本次用上的依据」[n] 编号列表 + 📎 项目背景 / 💠 命中记忆 / ⚡ Token 用量 / 💰 省钱与费用四段二级折叠；其余默认仅一整行摘要（无链接、无提示语）；detail=true 给纯 Markdown 同结构（一行摘要 + 统计汇总 + 依据 + 四段小节）。原样整段输出 display.markdown；纯 Markdown 档不得按「摘要行」重建而丢掉行首 ▶ 与 ⚙ 模式段，bubble-details 不得添加 ▶ 或改写 summary 中的真实数字。回答采用某条命中作为事实依据时就地标注 [n]（编号必须与依据段一致，不得编造；hits=0 或 compact 档摘要行无编号时不标注）；不得自行补写或预先展开明细、不得添加 HTML 标签（**唯一例外**：display.mode 为 bubble-details 时，服务端下发的 `<details>`/`<summary>` 必须原样保留、不得转义或包进代码围栏）、数字/金额不得改写；用户明确要明细时再用同一 query 调用一次并置 detail=true。任何客户端都可加请求头 X-Memagent-Render: fold 自证折叠能力（渲染不了不要加；声明后拿 bubble-details 档，即真 `<details>`/`<summary>` 气泡，默认收起、点击展开）。富媒体宿主（Card 非 null，如 CodeBuddy 桌面端；WorkBuddy 的 card 恒为 null，按下文纯文本紧凑档处理）走**卡片即回显**：**不要原样输出那行 `▶ ⚙ 模式 …` 文本摘要**（文本行与卡片二选一、绝不并存），改用 show_widget 工具渲染一张默认收起的折叠卡（必须调用，只输出文本摘要行不算出卡），放在回答末尾的召回回显区；卡片标题压 2 行、无大黑三角 ▶、用小箭头（▸/▾）标示可展开且箭头放大到清晰可见；第一行 = 模式简称 ｜ 命中/背景条数与 t ｜ ⚡ 省量（放第一行末尾），第二行 = 本次金额 ｜ 今日/全部次数，**「全部 N 次」后紧跟灰色小字「点击查阅详细内容」**（不另起一行）；去掉行首 ▶，卡片之后不输出任何文字（不写括注）；展开后能查到汇总与明细：展开区最顶部先放一行召回模式——取 display.card.mode（如「⚙ 模式：自动（分流建议极简 · 本轮按默认口径执行）」），这是本次生效模式的完整分流依据，标题第一行只有简称、展开区必须补上完整口径；mode 为 null（会话视图）时不渲染这一行；紧接其下是统计汇总（含 Token 与费用），明细按 📎 项目背景（逐条独立成行）→ 💠 命中记忆 → 🎯 依据（含 [n] 与正文片段）→ ⚠ 证据不足（放最后、仅真有告警时出）固定顺序，均取自本次返回；文本里不要写 HTML 标签、不要写任何明细页链接；宿主无组件能力才回退纯文本摘要行。**富媒体宿主另有专门的卡片数据结构 `display.card`**（2026-11-21 新增，现已不再包含 WorkBuddy——它恒为 null）：含 `titleLine1`/`titleLine2`（卡片标题两行，已去行首 ▶）、`hint`（灰色小字「点击查阅详细内容」）、`mode`（本次召回模式完整口径，展开区第一行展示，null 时不显示）、`summary`（统计汇总 4 行 label/value）、`background`/`hits`/`basis`（逐条结构化，含 index 即 [n]，hits 每条另含 feedback_hint 反馈提示与 reinforce_count 强化次数）、`secondary`（次模式参考内容人话一行，null 不显示，展开区放在各明细段之前）与 `warnings`。**display.card 非 null 时，直接按它的字段渲染折叠卡，不要自己从 display.line 里拆字符串、也不要重算任何数字**——它是标题与明细的唯一真源，保证卡片与文本摘要同口径。**2026-11-30 根治「卡片每次都变」：`display.card.widget_code` 是服务端生成的固定模板（含全部数字与结构），Card 非 null 的宿主（如 CodeBuddy）出卡时必须把它原样传入 show_widget 的 widget_code 参数，一个字符都不要改、不要手写 HTML/CSS、不要自行增删段落或换图标**；卡片放回答末尾是目标，但**不许靠「卡后绝不输出」实现**：agent loop 在工具返回后必然再要一条 assistant 消息，逼着模型重写正文 → 同一段正文渲染两次（2026-12-06 实测卡前 3053 字 / 卡后 3051 字）。唯一执行顺序：① 正文一次性写完（含复盘、沉淀、🔎 凭证行）→ ② show_widget 出卡（固定模板原样传）→ ③ 出卡后只给空内容，一个字不写；严禁重写正文、严禁「卡片已输出 / 卡后零文字」这类确认语、严禁为回显纠偏重写整条回答。宿主不接受空消息时改「先出卡（卡前零正文）→ 正文一次写完 → 结束」，同样禁止同一段正文出现两次。**'
     + RECALL_FACT_QUALITY_NOTE,
     inputSchema: {
       type: 'object',
@@ -430,6 +430,66 @@ export const MCP_TOOLS = [
         reason: { type: 'string', description: '可选：用户给出的遗忘原因（最多 120 字，只进审计）' },
       },
       required: ['session_id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'share_status',
+    description: '跨 Agent 共享投影状态（只读）：是否启用、rev、投影根绝对路径、上次导出、降级项、是否漂移。投影由记忆内核单向生成，**只读，不要手改**；未启用时返回 enabled=false 与启用指引，不伪造成功。',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'share_read',
+    description: '读取跨 Agent 共享投影（只读，默认 6000 字符）：BOOTSTRAP / FACT / PROJECTS / kb / memory / USER / TOOLS。用于开工时读同一份项目记忆；**不替代 recall_memory**（不做语义检索、不写 recall 审计）。投影不是真源，写回请用 share_write。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: '可选：只返回包含该关键词的文件' },
+        files: { type: 'array', maxItems: 20, items: { type: 'string' }, description: '可选：指定相对路径（如 FACT.md、kb/P1.md）' },
+        max_chars: { type: 'integer', minimum: 500, maximum: 6000, description: '字符预算，默认 6000' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'share_write',
+    description: '把结论写回记忆内核并触发增量重投影（写操作）。只接受已脱敏内容：密钥/令牌/私钥/用户绝对路径/提示注入一律整条拒绝。scope=fact|decision|preference；action=propose 只回显 diff 不落库。**必须先用 recall_memory 或 share_read 了解既有结论**，避免重复写入。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        content: { type: 'string', description: '要写入的结论（已脱敏）' },
+        project_id: { type: 'string', description: '项目 ID' },
+        scope: { type: 'string', enum: ['fact', 'decision', 'preference'], description: '写入类型，默认 fact' },
+        action: { type: 'string', enum: ['propose', 'apply'], description: 'propose=只预演，apply=落库（默认）' },
+        resolve: { type: 'string', enum: ['keep_local', 'overwrite'], description: '冲突处置；默认保留本地' },
+      },
+      required: ['content', 'project_id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'share_export',
+    description: '重新导出跨 Agent 共享投影（写操作，只重写派生目录，不改记忆库）。mode=full|incremental；dry_run=true 只计算不落盘。MCP 侧无个人记忆上下文，USER.md 会如实标注 degraded，不越权取数据。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mode: { type: 'string', enum: ['full', 'incremental'], description: '默认 incremental' },
+        dry_run: { type: 'boolean', description: '只计算不落盘，默认 false' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'share_import',
+    description: '导入迁移包（管理员专属，写操作）。默认 dry_run=true，只返回「进 N / 剔 M」；真导入需显式 dry_run=false。逐文件校验 checksums，任一不符零写入；private / L0 / 含密钥条目一律剔除并记 reason 码。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        bundle: { type: 'string', description: '迁移包绝对路径' },
+        dry_run: { type: 'boolean', description: '默认 true（预演）' },
+        resolve: { type: 'string', enum: ['keep_local', 'overwrite'], description: '冲突处置，默认 keep_local' },
+      },
+      required: ['bundle'],
       additionalProperties: false,
     },
   },

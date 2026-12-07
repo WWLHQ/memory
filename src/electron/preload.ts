@@ -30,6 +30,10 @@ const storage = {
   appendAudit: (a: unknown) => ipcRenderer.invoke(IPC.storageAppendAudit, a, sidArg()),
   queryAudit: (f: unknown) => ipcRenderer.invoke(IPC.storageQueryAudit, f, sidArg()),
   countAudit: (f: unknown) => ipcRenderer.invoke(IPC.storageCountAudit, f, sidArg()),
+  // 批次81：列表页只读投影 / 聚合摘要 / 记忆精简投影（明细页仍走 queryAudit 取全量）
+  queryAuditLite: (f: unknown) => ipcRenderer.invoke(IPC.storageQueryAuditLite, f, sidArg()),
+  queryAuditDigest: (o: unknown) => ipcRenderer.invoke(IPC.storageAuditDigest, o, sidArg()),
+  listMemoriesLean: (f: unknown) => ipcRenderer.invoke(IPC.storageListMemoriesLean, f, sidArg()),
   // ── 批次46-D6：项目注册表（多用户三池基础）──
   createProject: (input: unknown, sessionId?: string | null) => ipcRenderer.invoke(IPC.storageCreateProject, input, sessionId ?? sidArg()),
   getProject: (id: string, sessionId?: string | null) => ipcRenderer.invoke(IPC.storageGetProject, id, sessionId ?? sidArg()),
@@ -587,4 +591,12 @@ const shell = {
 };
 
 contextBridge.exposeInMainWorld('__ELECTRON__', true);
-contextBridge.exposeInMainWorld('api', { storage, reflect, lifecycle, personal, hostScan, hostAgentDetect, tenant, ownerBindings, mcpClients, collector, sessions, chatExports, webchatExport, webchatAudit, webchatPurge, webchatExt, backup, dataRoot, log, recallWarmup, l0, setup, legacy, ledgerReset, rulesRejudge, ledgerFields, refineQueue, sync, llm, recallHard, appShell, webchatAuto, monitor, system, shell });
+// 跨 Agent 共享投影（2026-12-07）：单一通道 + op 白名单；权限由主进程按会话判定
+const share = {
+  invoke: (op: string, payload?: unknown, sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.shareInvoke, op, payload ?? {}, sessionId ?? sidArg()) as Promise<{
+      ok: boolean; data?: unknown; error?: string; code?: string;
+    }>,
+};
+
+contextBridge.exposeInMainWorld('api', { storage, reflect, lifecycle, personal, share, hostScan, hostAgentDetect, tenant, ownerBindings, mcpClients, collector, sessions, chatExports, webchatExport, webchatAudit, webchatPurge, webchatExt, backup, dataRoot, log, recallWarmup, l0, setup, legacy, ledgerReset, rulesRejudge, ledgerFields, refineQueue, sync, llm, recallHard, appShell, webchatAuto, monitor, system, shell });

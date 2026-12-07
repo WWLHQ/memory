@@ -490,6 +490,24 @@ describe('登录假死优化：全库/全表读缓存（2026-12-06）', () => {
     expect(await s.queryAudit({ action: 'recall' })).toHaveLength(1);
   });
 
+  it('queryAudit({}) 增量续读：追加后只补新行，结果与全表一致（不许漏行/重复）', async () => {
+    for (const a of AUDITS) await s.appendAudit(a);
+    expect((await s.queryAudit({})).map((r) => r.request_id)).toEqual(['req_1', 'req_2', 'req_2']);
+    // 追加两行 → 缓存键变（count/max_seq 变），走增量补读
+    await s.appendAudit({ request_id: 'req_3', action: 'recall', ts: 400, detail: {} });
+    await s.appendAudit({ request_id: 'req_4', action: 'write', ts: 500, detail: {} });
+    const rows = await s.queryAudit({});
+    expect(rows.map((r) => r.request_id)).toEqual(['req_1', 'req_2', 'req_2', 'req_3', 'req_4']);
+    expect(rows).toHaveLength(5);
+    // 增量拼接的结果必须与「直接整表扫」逐条相同
+    const truth = await s.queryAudit({ action: 'recall' });
+    expect(rows.filter((r) => r.action === 'recall').map((r) => r.request_id))
+      .toEqual(truth.map((r) => r.request_id));
+    // 缓存对象不被调用方就地排序污染（浅拷贝语义）
+    rows.reverse();
+    expect((await s.queryAudit({})).map((r) => r.request_id)).toEqual(['req_1', 'req_2', 'req_2', 'req_3', 'req_4']);
+  });
+
   it('全库缓存不超过上限（>5 万条不驻留内存）；close 后缓存清空', async () => {
     await s.putMemory(MEM_A);
     const dv0 = (s as unknown as { currentDataVersion(): number }).currentDataVersion();

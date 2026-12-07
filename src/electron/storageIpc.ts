@@ -7,11 +7,12 @@
 //
 // 批次48 A7：putMemory 追加归属校验（与 home server HTTP 数据面同一判据）。
 import { IPC } from './ipcChannels.ts';
-import type { StorageBackend } from '../core/memagent/types.ts';
+import type { AuditRecord, Memory, StorageBackend } from '../core/memagent/types.ts';
 import {
   auditVisibleToSession, findExistingMemoryRow, memoryVisibleToSession, sanitizeAuditForSession, type SessionTenant,
 } from '../shared/memoryOwnership.ts';
 import { authorizeStorageMutation } from '../shared/storageMutationAuth.ts';
+import { digestAuditRows, projectAuditRows, projectMemoryRowsLean, type AuditDigest } from '../core/memagent/ledgerView.ts';
 
 export interface StorageIpcDeps {
   storage: Pick<StorageBackend, 'putMemory' | 'getMemory' | 'listMemories' | 'queryAudit' | 'getProject'>;
@@ -33,6 +34,12 @@ export interface StorageReadWriteHandlers {
   listMemories: (f: unknown, sessionId?: unknown) => ReturnType<StorageBackend['listMemories']>;
   queryAudit: (f: unknown, sessionId?: unknown) => ReturnType<StorageBackend['queryAudit']>;
   countAudit: (f: unknown, sessionId?: unknown) => Promise<number>;
+  /** 批次81：列表页只读投影（同一过滤语义，detail 只带白名单字段并截断标注） */
+  queryAuditLite: (f: unknown, sessionId?: unknown) => Promise<AuditRecord[]>;
+  /** 批次81：审计聚合摘要（主进程一次算好；会话可见性过滤后才计入） */
+  auditDigest: (opts: unknown, sessionId?: unknown) => Promise<AuditDigest>;
+  /** 批次81：记忆精简投影（正文只留一句摘要；内部配置行保留全文） */
+  listMemoriesLean: (f: unknown, sessionId?: unknown) => Promise<Memory[]>;
 }
 
 export function createStorageReadWriteHandlers(deps: StorageIpcDeps): StorageReadWriteHandlers {
@@ -93,6 +100,47 @@ export function createStorageReadWriteHandlers(deps: StorageIpcDeps): StorageRea
       const start = Math.max(0, Math.floor(offset ?? 0));
       const size = limit === undefined ? visible.length : Math.max(0, Math.floor(limit));
       return visible.slice(start, start + size).map((a) => sanitizeAuditForSession(a, session));
+    },
+    /**
+     * 批次81：列表页只读投影。
+     * 口径与 queryAudit 完全一致（同过滤、同租户可见性、同 sanitize），只是 detail 走白名单 + 截断，
+     * 明细抽屉必须按 request_id 走 queryAudit 重取全量——绝不拿投影冒充原文。
+     */
+    queryAuditLite: async (f, sessionId) => {
+      deps.requireSession(sessionId, IPC.storageQueryAuditLite);
+      const session = deps.getSessionContext(sessionId);
+      if (!session) throw new Error('需要登录后操作（会话已过期或未登录）');
+      const filter = (f ?? {}) as Parameters<StorageBackend['queryAudit']>[0];
+      const { limit, offset, ...base } = filter;
+      const rows = await storage.queryAudit(base);
+      const visible = rows.filter((a) => auditVisibleToSession(a, session));
+      const paged = limit !== undefined || offset !== undefined
+        ? (() => {
+            visible.sort((a, b) => b.ts - a.ts);
+            const start = Math.max(0, Math.floor(offset ?? 0));
+            const size = limit === undefined ? visible.length : Math.max(0, Math.floor(limit));
+            return visible.slice(start, start + size);
+          })()
+        : visible;
+      return projectAuditRows(paged.map((a) => sanitizeAuditForSession(a, session)));
+    },
+    auditDigest: async (opts, sessionId) => {
+      deps.requireSession(sessionId, IPC.storageAuditDigest);
+      const session = deps.getSessionContext(sessionId);
+      if (!session) throw new Error('需要登录后操作（会话已过期或未登录）');
+      const o = (opts ?? {}) as { since?: unknown; dayStart?: unknown; topN?: unknown };
+      const since = typeof o.since === 'number' && Number.isFinite(o.since) ? o.since : Date.now() - 3_600_000;
+      const dayStart = typeof o.dayStart === 'number' && Number.isFinite(o.dayStart) ? o.dayStart : 0;
+      const topN = typeof o.topN === 'number' && Number.isFinite(o.topN) ? o.topN : 3;
+      const rows = (await storage.queryAudit({})).filter((a) => auditVisibleToSession(a, session));
+      return digestAuditRows(rows, { since, dayStart, topN });
+    },
+    listMemoriesLean: async (f, sessionId) => {
+      deps.requireSession(sessionId, IPC.storageListMemoriesLean);
+      const session = deps.getSessionContext(sessionId);
+      if (!session) throw new Error('需要登录后操作（会话已过期或未登录）');
+      const rows = await storage.listMemories(f as Parameters<StorageBackend['listMemories']>[0]);
+      return projectMemoryRowsLean(rows.filter((m) => memoryVisibleToSession(m, session)));
     },
     countAudit: async (f, sessionId) => {
       deps.requireSession(sessionId, IPC.storageCountAudit);

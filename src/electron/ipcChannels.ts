@@ -10,6 +10,10 @@ export const IPC = {
   storageAppendAudit: 'storage:appendAudit',
   storageQueryAudit: 'storage:queryAudit',
   storageCountAudit: 'storage:countAudit',
+  /** 批次81：列表页只读投影 / 聚合摘要 / 记忆精简投影（明细仍走 storage:queryAudit 全量） */
+  storageQueryAuditLite: 'storage:queryAuditLite',
+  storageAuditDigest: 'storage:auditDigest',
+  storageListMemoriesLean: 'storage:listMemoriesLean',
   storageCreateProject: 'storage:createProject',
   storageGetProject: 'storage:getProject',
   storageListProjects: 'storage:listProjects',
@@ -267,6 +271,8 @@ export const IPC = {
    * 参数 (op, payload, sessionId)；owner 由主进程按会话解析，渲染层不得自报。
    */
   personalInvoke: 'personal:invoke',
+  /** 跨 Agent 共享投影（2026-12-07）：单一通道 + op 白名单（status/config/export/import/rules/write） */
+  shareInvoke: 'share:invoke',
   /**
    * 顶部自绘标题栏（批次48 S10）：把壳层当前主题同步给主进程的窗口按钮覆盖层。
    * 只改系统绘制的三个窗口按钮的底色/符号色，不接管按钮行为（最小化/最大化/关闭仍由系统完成）。

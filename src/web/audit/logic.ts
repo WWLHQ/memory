@@ -75,6 +75,13 @@ export const ACTION_LABEL: Record<AuditAction, string> = {
   audit_delete: '审计删除',
   weight_regression: '权重回归',
   weight_tuned: '权重已调',
+  // 跨 Agent 共享投影（2026-12-07）
+  share_read: '共享读取',
+  share_write: '共享写入',
+  share_export: '共享导出',
+  share_import: '共享导入',
+  share_conflict: '共享冲突',
+  share_bootstrap: '共享引导',
 };
 
 const ACTION_CATEGORY: Partial<Record<AuditAction, string>> = {
@@ -84,6 +91,8 @@ const ACTION_CATEGORY: Partial<Record<AuditAction, string>> = {
   agent_onboard: 'agent', agent_test: 'agent', agent_rotate: 'agent', agent_revoke: 'agent', auto_bind: 'agent', unbound: 'agent', agent_probe: 'agent',
   mcp_call: 'mcp', mcp_timing: 'mcp', log_view: 'log', schedule_run: 'schedule',
   admin_read: 'security', login: 'security', login_fail: 'security', logout: 'security',
+  share_read: 'mcp', share_write: 'mcp', share_export: 'mcp', share_import: 'mcp', share_conflict: 'mcp',
+  share_bootstrap: 'security',
 };
 
 /** 未知动作不显示英文原文；原文只放进 title，供排查 */

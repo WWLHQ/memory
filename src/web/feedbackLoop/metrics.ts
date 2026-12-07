@@ -300,7 +300,10 @@ export async function collectFeedbackLoopSnapshot(
   gc: GcRunner,
   now = Date.now(),
 ): Promise<FeedbackLoopSnapshot> {
-  const [memories, audits] = await Promise.all([storage.listMemories({}), storage.queryAudit({})]);
+  // 批次81：看板是统计页，审计走只读投影（同一过滤语义、detail 只带白名单字段），
+  // 不再把 35MB 整本账本拉进渲染层；记忆仍取全量（分层/类别/正文摘要都要用真实行）。
+  const audits = await (storage.queryAuditLite ? storage.queryAuditLite({}) : storage.queryAudit({}));
+  const memories = await storage.listMemories({});
   const growth = growthConfigFromLedger(memories);
   let purification: PurificationSnapshot = {
     dryRun: true, scanned: null, migrated: null, summariesCreated: null, mergedOriginals: null, compressed: null,

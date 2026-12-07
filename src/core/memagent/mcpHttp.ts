@@ -48,6 +48,7 @@ import type { SessionSummaryAuditEvent } from './sessionSummary.ts';
 import {
   runForgetSessionTool, runGetSessionTool, runHandoffContextTool, runListSessionsTool, runShareSessionTool,
 } from './mcpSessionTools.ts';
+import { dispatchShareTool } from './share/mcp.ts';
 
 const PROTOCOL_VERSION = '2025-06-18';
 
@@ -251,6 +252,8 @@ export interface McpHttpOptions {
   reflectionProvider?: () => LlmProvider | null | undefined;
   /** Phase 2：会话存储（跨 Agent 会话共享）；缺省未装配时四个会话工具明确报错 */
   sessionStore?: SessionStore;
+  /** 跨 Agent 共享投影：数据根绝对路径；缺省 = 五个 share_* 工具如实报未配置 */
+  shareRoot?: string;
   /**
    * 生命周期执行器落盘（2026-11-30）：outbox JSONL 绝对路径。
    * 缺省 = 不装配 → lifecycle_op(action=outbox) 如实回 available:false，apply 照常执行但不入队。
@@ -278,6 +281,8 @@ const WRITE_GATE_TOOLS = new Set([
   'share_session',
   // P1：forget_session 删除轮次/摘要，属于不可逆写操作
   'forget_session',
+  // 跨 Agent 共享（2026-12-07）：写回 / 重导出 / 导入都会改状态
+  'share_write', 'share_export', 'share_import',
 ]);
 
 /** 召回等价入口：handoff_context 自带项目背景/决策/证据，可直接作为首步调用。 */
@@ -300,7 +305,7 @@ export function recallEchoNote(mode: RecallDisplayMode, cardRender: 'auto' | 'wi
     const widgetNote = cardRender === 'widget'
       // 2026-11-30 根治「卡片每次都变」：服务端下发固定 widget_code，模型原样传，禁止手写样式。
       ? '**【最高优先·固定卡模板】把 display.card.widget_code 的值原样传入 show_widget 的 widget_code 参数，一个字符都不要改、不要手写 HTML/CSS、不要自行增删段落或换图标**——该模板由服务端生成、结构恒定，是根治卡片每次变形的唯一方式；本轮所有字段数字已在模板里填好，不得重算或替换。'
-        + '**出卡后立刻停止生成——show_widget 必须是本轮最后一个工具调用，其后不得再输出任何文字（包括「卡片已输出」「卡后零文字」这类确认话，它们本身就是违规的卡后正文，会触发 Stop 钩子审计）；本轮也不需要为回显纠偏重写整条回答。**'
+        + '**【出卡顺序·根治重复输出】卡在末尾是目标，但 agent loop 里工具返回后运行时**必然再要一条 assistant 消息**——旧口径「show_widget 之后不得再输出任何文字」结构上做不到，模型只好把整段正文重写一遍，于是正文渲染两次（2026-12-06 实测「卡前 3053 字 / 卡后 3051 字」）。按下面唯一形态执行：① 正文一次性写完（含复盘、沉淀、🔎 凭证行）；② 调用 show_widget 出卡，固定模板原样传；③ 出卡后若运行时仍要一条消息，**只给空内容，一个字都不要写**——严禁重写正文、严禁追加「卡片已输出 / 卡后零文字」这类确认语、严禁为回显纠偏重写整条回答。若该宿主不接受空消息，则改为「先出卡（卡前零正文）→ 正文一次写完 → 结束」，同样绝不允许同一段正文出现两次（Stop 钩子按「卡前卡后重复」判定违规）。**'
       : '';
     return '【展示要求·卡片即回显·只出卡不出文本】本次 display.card 非 null。'
       + how + '。' + widgetNote
@@ -675,6 +680,30 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
         return { result: await runShareSessionTool(opts.sessionStore, scopedStorage, args, acct) };
       case 'forget_session':
         return { result: await runForgetSessionTool(opts.sessionStore, scopedStorage, args, acct) };
+      // ── 跨 Agent 共享投影（2026-12-07）：只读/写回/导出/导入 ──
+      case 'share_status':
+      case 'share_read':
+      case 'share_write':
+      case 'share_export':
+      case 'share_import':
+        return {
+          result: await dispatchShareTool(name, args, {
+            root: opts.shareRoot,
+            storage: scopedStorage,
+            account: acct,
+            write: async (input) => {
+              const r = await currentMa.write({
+                content: input.content,
+                category: input.category,
+                project_id: input.project_id,
+                user_id: acct.user_id,
+                source_agent: 'share',
+                client,
+              });
+              return { mem_id: r.mem_id };
+            },
+          }),
+        };
       default:
         throw new Error(`未知工具 ${name}`);
     }

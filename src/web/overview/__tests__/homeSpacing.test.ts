@@ -41,10 +41,22 @@ describe('首页顶层间距', () => {
     expect(rail).not.toContain('space-between');
   });
 
-  it('左栏末卡撑满剩余高度：记忆层级与最近审计的距离 = 卡片间距（10px）', () => {
-    // 2026-12-06 用户三次反馈：最近审计与记忆层级之间的大空档 = 右栏比左栏高出的剩余高度。
-    // 判据：左栏末卡 flex 撑满 → 两栏同底边，最近审计只隔 hm-page 的 10px gap。
+  it('图谱卡也不许被拉高：按原尺寸定高，剩余高度不再由任何卡片吸收', () => {
+    // 2026-12-06 用户五次反馈：让 L1–L6 图谱卡吸收高度差同样是「把卡片拉高」，一并撤销。
+    // 判据：末卡与图谱卡都必须 flex: 0 0 auto；图谱 SVG 不许放开 max-height。
     const grow = css.match(/\.hm-page \.home-main > \.card:last-child \{[^}]*\}/)?.[0] ?? '';
-    expect(grow).toContain('flex: 1 1 auto');
+    expect(grow).not.toContain('flex: 1 1 auto');
+    expect(css).not.toMatch(/\.hm-page \.home-main > \.card:last-child \{[^}]*flex:\s*1 1 auto/s);
+    const graph = css.match(/\.hm-page \.home-main > \.ov-graph-card \{[^}]*\}/)?.[0] ?? '';
+    expect(graph).toContain('flex: 0 0 auto');
+    expect(graph).not.toContain('flex: 1 1 auto');
+    // 最近审计已并入左栏：整宽约束改左栏宽、间距与其它卡一致（margin-top: 0，交给 gap）
+    const recent = css.match(/\.hm-page \.home-recent-audit \{[^}]*\}/)?.[0] ?? '';
+    expect(recent).toContain('margin-top: 0');
+    expect(recent).toContain('width: 100%');
+    expect(css).not.toMatch(/\.home-recent-audit[^{]*\{[^}]*calc\(100% - var\(--rail-w\)/s);
+    const main = css.match(/\.hm-page \.home-main \{[^}]*\}/)?.[0] ?? '';
+    expect(main).toContain('gap: 10px');
+    expect(main).not.toContain('space-between');
   });
 });

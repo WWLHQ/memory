@@ -23,7 +23,10 @@ export type AuditAction =
   | 'weight_update' | 'weight_rollback' | 'insufficient_samples'
   | 'gc' | 'llm_proxy' | 'llm_fallback' | 'sync_fail' | 'conflict_resolve'
   | 'login' | 'sync_up' | 'sync_down' | 'sync_reconcile' | 'team_assign'
-  | 'audit_delete' | 'weight_regression' | 'weight_tuned';
+  | 'audit_delete' | 'weight_regression' | 'weight_tuned'
+  // 跨 Agent 共享投影（2026-12-07）：只记 id / rev / 计数 / 哈希
+  | 'share_read' | 'share_write' | 'share_export' | 'share_import'
+  | 'share_conflict' | 'share_bootstrap';
 
 export interface AuditEntry {
   enterprise_id: string;

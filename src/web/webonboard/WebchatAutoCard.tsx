@@ -123,9 +123,11 @@ export function WebchatAutoCard({ onSummary, pane = 'all' }: {
 
   useEffect(() => { void load(); void loadDir(); void loadExports(); }, [load, loadDir, loadExports]);
 
-  // 常驻轻量轮询（2s）：主进程的任务是在后台跑的，卡片不轮询就永远拿旧快照——
+  // 常驻轻量轮询：主进程的任务是在后台跑的，卡片不轮询就永远拿旧快照——
   // 旧实现只在修复期间轮询，于是后台采集时卡片还写「空闲」、按钮还能点，
   // 点下去被主进程按 running 拒绝，用户看到的就是「点完一秒就停、没进度」（2026-11-29 实事故）。
+  // 2026-12-06 卡顿收紧：任务进行中保持 2s；空闲降到 12s（原来空闲也 2s，每次都读目录+两路 IPC），
+  // 且页面不可见时整拍跳过。轮询间隔见下方 taskLive 之后的 effect。
   // epoch 守卫：任何动作回执落地时 +1；在途轮询若发现 epoch 变了就丢弃结果，
   // 保证回执的新快照不会被更旧的轮询回包盖回去（替代原来的 clearingRef 刀口）。
   const epochRef = useRef(0);
@@ -136,15 +138,22 @@ export function WebchatAutoCard({ onSummary, pane = 'all' }: {
     if (r.state) setState(r.state);
   }, []);
 
-  useEffect(() => {
-    if (!available) return;
-    const t = window.setInterval(() => { void pollOnce(); void loadExports(); }, 2_000);
-    return () => window.clearInterval(t);
-  }, [available, loadExports, pollOnce]);
-
-  // 秒表：任务进行中每秒刷新一次「已 x 秒」，不依赖 2s 轮询的粒度
+  // 秒表：任务进行中每秒刷新一次「已 x 秒」，不依赖轮询粒度
   const [nowTick, setNowTick] = useState(() => Date.now());
   const taskLive = running || clearing || Boolean(state?.activity);
+
+  useEffect(() => {
+    if (!available) return;
+    let timer = 0;
+    const period = taskLive ? 2_000 : 12_000;
+    const tick = () => {
+      if (!document.hidden) { void pollOnce(); void loadExports(); }
+      timer = window.setTimeout(tick, period);
+    };
+    timer = window.setTimeout(tick, period);
+    return () => window.clearTimeout(timer);
+  }, [available, loadExports, pollOnce, taskLive]);
+
   useEffect(() => {
     if (!taskLive) return;
     const t = window.setInterval(() => setNowTick(Date.now()), 1_000);

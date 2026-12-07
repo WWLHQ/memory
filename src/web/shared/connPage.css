@@ -714,7 +714,10 @@ button{cursor:pointer}
   .conn-layout{grid-template-columns:minmax(0,1fr) 320px}
   .wa-grid{grid-template-columns:minmax(0,1fr) 310px}
   .model-grid,.sync-grid{grid-template-columns:minmax(0,1fr)}
-  .model-rail{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  /* 2026-12-06 批次82：网关状态 / 配置状态等宽等高、水平对齐——
+     `.card + .card` 的 margin-top:10px 在栅格里会把第二张卡压低 10px，必须清零；行高一致 + 卡片撑满行高。 */
+  .model-rail{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:stretch}
+  .model-rail > .card{margin-top:0;min-width:0;height:100%}
   .sync-grid .rail{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   .engine-row{grid-template-columns:22px 160px minmax(0,1fr) 70px 60px auto}
   .mcp-detail .inner{grid-template-columns:minmax(0,1fr) 250px}

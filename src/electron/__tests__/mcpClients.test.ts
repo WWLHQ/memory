@@ -318,6 +318,30 @@ describe('批次27 Trae CN 真写', () => {
     }
   });
 
+  test('2026-12-06 二次实机：env APPDATA 存在但不是用户 Roaming（C:\\LHQ\\...）→ 仍取 <home>/AppData/Roaming', () => {
+    const home = tempHome();
+    const fakeEnv = join(home, 'fake-host-appdata');
+    mkdirSync(join(home, 'AppData', 'Roaming'), { recursive: true });
+    mkdirSync(fakeEnv, { recursive: true });
+    const old = process.env.APPDATA;
+    try {
+      process.env.APPDATA = fakeEnv;
+      // 判据不是「env 存不存在」，而是「哪个是真 Roaming」：标准布局优先
+      expect(resolveAppDataDir(home)).toBe(join(home, 'AppData', 'Roaming'));
+      // 真实 TRAE 配置写在标准路径 → 必须被检出（不是 配置缺失 / 仅安装痕迹）
+      const traeDir = join(home, 'AppData', 'Roaming', 'Trae CN', 'User');
+      mkdirSync(traeDir, { recursive: true });
+      writeFileSync(join(traeDir, 'mcp.json'), JSON.stringify({ mcpServers: {} }), 'utf8');
+      // 不显式传 appData：走 resolveAppDataDir 的真实判定
+      const st = scanMcpClients({ home }).clients.find((c) => c.id === 'trae-cn')!;
+      expect(st.installEvidence).toBe('config');
+      expect(st.installed).toBe(true);
+    } finally {
+      if (old === undefined) delete process.env.APPDATA;
+      else process.env.APPDATA = old;
+    }
+  });
+
   test('Trae：已有其它服务器 → missing_entry；一键写入保留原条目并补本服务；复扫 wired', () => {
     const home = tempHome();
     const traeDir = join(home, 'Trae CN', 'User');

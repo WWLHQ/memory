@@ -9,6 +9,7 @@ import {
   mirrorBackendUrl, mirrorReport, mirrorFetch, getLastMirrorFailure,
   resetMirrorFailures, subscribeMirrorFailure, MIRROR_FAILURE_EVENT,
 } from '../../mirrorClient.ts';
+import { storeSessionId, clearStoredSessionId } from '../../Home/crossTabAuth.ts';
 import { installMirrorFailureNotice, resetMirrorFailureNoticeForTests } from '../mirrorFailureNotice.ts';
 
 const src = (p: string) => readFileSync(resolve(process.cwd(), p), 'utf8');
@@ -23,6 +24,9 @@ describe('阶段5-C · mirror 真接 + 失败可见', () => {
   beforeEach(() => {
     setBackend('');
     sessionStorage.clear();
+    // 2026-12-06：未登录不上抛（服务端必然 401，实测 4.4h 抛了 2344 次纯失败请求）。
+    // 本节用例考察的是「有会话时的失败可见」，所以先建立真实会话；无会话的行为由 ⑦ 单独钉住。
+    storeSessionId('sid_mirror_test');
     resetMirrorFailures();
     resetMirrorFailureNoticeForTests();
     document.body.innerHTML = '';
@@ -31,6 +35,8 @@ describe('阶段5-C · mirror 真接 + 失败可见', () => {
   });
   afterEach(() => {
     vi.unstubAllGlobals();
+    clearStoredSessionId();
+    resetMirrorFailures();
     resetMirrorFailureNoticeForTests();
     document.body.innerHTML = '';
     setBackend('');
@@ -82,8 +88,32 @@ describe('阶段5-C · mirror 真接 + 失败可见', () => {
     expect(getLastMirrorFailure()).toBeNull();
   });
 
-  it('⑦ mirrorFetch HTTP 500 → 返回空且记录失败（不把「连不上」冒充「查无」）', async () => {
-    fetchSpy.mockResolvedValueOnce({ ok: false, status: 500 });
+  // 2026-12-06 卡顿根修（实测：actions.log 中 POST /api/mirror/audit 2344 次、几乎全是 401，
+  // 每分钟 ~7 次的纯失败请求 + 每失败一行错误日志 → 界面持续被占住）。
+  it('⑲ 未登录（无会话）→ 一条都不上抛，也不记失败（未登录是已知状态，不是故障）', () => {
+    clearStoredSessionId();
+    mirrorReport('write', 'write_memory');
+    mirrorReport('recall', 'recall');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(getLastMirrorFailure()).toBeNull();
+  });
+
+  it('⑳ 会话失效（401）→ 熔断 60s：后续上抛全部跳过，只记一次失败', async () => {
+    fetchSpy.mockResolvedValue({ ok: false, status: 401 });
+    const seen: string[] = [];
+    const off = subscribeMirrorFailure((f) => seen.push(f.reason));
+    mirrorReport('write', 'a');
+    await vi.waitFor(() => expect(seen).toHaveLength(1));
+    // 熔断窗口内的连续上抛不再发请求、不再弹失败
+    mirrorReport('write', 'b');
+    mirrorReport('write', 'c');
+    await Promise.resolve();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(seen).toHaveLength(1);
+    off();
+  });
+
+  it('⑦ mirrorFetch HTTP 500 → 返回空且记录失败（不把「连不上」冒充「查无」）', async () => {    fetchSpy.mockResolvedValueOnce({ ok: false, status: 500 });
     expect(await mirrorFetch('audit')).toEqual({ items: [], total: 0 });
     expect(getLastMirrorFailure()?.reason).toBe('HTTP 500');
   });
@@ -189,7 +219,7 @@ describe('阶段5-C · mirror 真接 + 失败可见', () => {
   });
 
   it('⑰ 有登录会话时上抛/查询都携带 x-session-id（服务端按会话收账）', async () => {
-    window.localStorage.setItem('session:realpage', 's_test_1');
+    storeSessionId('s_test_1');
     try {
       mirrorReport('audit', 'security_change');
       await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
@@ -201,7 +231,7 @@ describe('阶段5-C · mirror 真接 + 失败可见', () => {
       const getInit = (fetchSpy.mock.calls[1][1] ?? {}) as { headers?: Record<string, string> };
       expect(getInit.headers?.['x-session-id']).toBe('s_test_1');
     } finally {
-      window.localStorage.removeItem('session:realpage');
+      storeSessionId('sid_mirror_test');
     }
   });
 

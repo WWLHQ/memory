@@ -64,8 +64,10 @@ const TEXT: Record<McpSwitchView, Pick<McpSwitchState, 'title' | 'detail' | 'foo
   },
   unknown: {
     title: '客户端 MCP 开关状态未知',
-    detail: '本机客户端配置没读到，不能据此判断开关是否打开。',
-    footnote: '点「重读」重新读取真实状态。',
+    // 2026-12-06 实测：这一路的失败几乎都是「桥往返被渲染层长任务挤掉」（同一刻主进程只用了 0–45ms），
+    // 不是配置读不到。文案必须把「这次没读到」和「开关关着」分开，避免用户去改根本没问题的配置。
+    detail: '本机客户端配置这次没读到（读取超时，不是配置缺失），不能据此判断开关是否打开。',
+    footnote: '每 12 秒自动复核；点「重读」只重取这一路，不重读账本。',
   },
   ok: { title: '', detail: '', footnote: '' },
 };

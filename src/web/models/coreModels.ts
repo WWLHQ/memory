@@ -41,7 +41,11 @@ function usedByModel(audits: { ts: number; action: string; detail: Record<string
 
 async function getCtx(): Promise<Ctx> {
   const storage = getKernelStorage();
-  const [audits, mems] = await Promise.all([storage.queryAudit({}), storage.listMemories({})]);
+  // 批次81：模型用量统计走只读投影（llm_proxy 明细字段都在白名单）；记忆仍全量（要读参数快照/正文）
+  const [audits, mems] = await Promise.all([
+    storage.queryAuditLite ? storage.queryAuditLite({}) : storage.queryAudit({}),
+    storage.listMemories({}),
+  ]);
   const used = usedByModel(audits);
   // 反代理源单一真源：主进程网关快照（hostLlm），不再内置虚构目录（批次42 阶段3-B）。
   // 只保留真实引擎（enabled 且可用：本地，或云端已置 Key）；used 由账本当日 llm_proxy 明细实算。
@@ -248,7 +252,7 @@ export async function coreVectorProbe(vectorKey: VectorModelKey, apiKey: string)
  */
 export async function coreAuditTail(): Promise<ProxyAuditEntry[]> {
   const storage = getKernelStorage();
-  const records = await storage.queryAudit({});
+  const records = await (storage.queryAuditLite ? storage.queryAuditLite({}) : storage.queryAudit({}));
   return records
     .filter((a) =>
       a.action === 'llm_proxy'

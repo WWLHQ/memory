@@ -20,7 +20,7 @@ import { SCHEDULE_KEYS, validRecallWeights, type ScheduleKey } from '../../share
 import { summarizeAgentUsage, type AgentUsageSummary } from '../../core/memagent/agentUsage.ts';
 import { evolutionTimelineFromLedger, type EvolutionTimelineEntry } from './evolutionTimeline.ts';
 
-export type RealStorage = Pick<StorageBackend, 'listMemories' | 'queryAudit'>;
+export type RealStorage = Pick<StorageBackend, 'listMemories' | 'queryAudit' | 'queryAuditLite'>;
 
 const DAY = 24 * 3600 * 1000;
 
@@ -464,7 +464,7 @@ export async function loadRealGrowthData(): Promise<RealGrowth> {
   const storage = getRealStorage();
   const [mems, audits] = await Promise.all([
     storage.listMemories({}),
-    storage.queryAudit({}),
+    storage.queryAuditLite ? storage.queryAuditLite({}) : storage.queryAudit({}),
   ]);
   const growthAudit = audits
     .filter((a) => a.action === 'growth_op')

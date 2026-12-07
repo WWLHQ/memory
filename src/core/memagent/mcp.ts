@@ -35,6 +35,7 @@ import {
 } from './mcpSessionTools.ts';
 import type { SessionSummaryAuditEvent } from './sessionSummary.ts';
 import { runLifecycleOpTool } from './mcpLifecycleTools.ts';
+import { dispatchShareTool } from './share/mcp.ts';
 
 const VERSION = '2.0';
 
@@ -139,6 +140,8 @@ export interface McpOptions {
   reflectionProvider?: () => LlmProvider | null | undefined;
   /** Phase 2：会话存储；缺省时四个会话工具明确报错（不伪造空数据） */
   sessionStore?: SessionStore;
+  /** 跨 Agent 共享投影：数据根绝对路径；缺省 = 五个 share_* 工具如实报未配置 */
+  shareRoot?: string;
 }
 
 export interface McpServerHandle {
@@ -420,6 +423,30 @@ export function runMcpServer(opts: McpOptions): McpServerHandle {
         }
         case 'forget_session': {
           send(socket, ok(req.id, await runForgetSessionTool(opts.sessionStore, sessionStorage, p, acct)));
+          return;
+        }
+
+        // ── 跨 Agent 共享投影（2026-12-07）：与 HTTP 8204 同参同回执 ──
+        case 'share_status':
+        case 'share_read':
+        case 'share_write':
+        case 'share_export':
+        case 'share_import': {
+          send(socket, ok(req.id, await dispatchShareTool(method, p, {
+            root: opts.shareRoot,
+            storage: sessionStorage,
+            account: acct,
+            write: async (input) => {
+              const r = await s.write({
+                content: input.content,
+                category: input.category,
+                project_id: input.project_id,
+                user_id: sessionUser,
+                source_agent: 'share',
+              });
+              return { mem_id: r.mem_id };
+            },
+          })));
           return;
         }
 

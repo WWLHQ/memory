@@ -70,11 +70,13 @@ export class SqliteStorage implements StorageBackend {
    * listMemories({})——每笔全表 JSON.parse ≈180/280ms，在主进程事件循环上串成数秒，
    * 整窗假死。两条进程内缓存让同屏 burst 只付一次全表成本：
    *  · audit 全表缓存：审计只追加（无 DELETE/UPDATE），键 = (count, max_seq)，
-   *    新增一行即失效，绝不拿旧账本冒充；
+   *    新增一行即失效，绝不拿旧账本冒充；2026-12-06 起改为**增量续读**：
+   *    键变了只补 `seq > 已缓存末号` 的新行（实测全表 8.8 万行/35MB，每次全扫 ~280ms，
+   *    而账本每写一条都会让缓存失效 → 读口几乎每次都全扫，主线程被反复占住）。
    *  · 全库记忆缓存：记忆会变更，键 = PRAGMA data_version（任何写都失效），保守但正确。
    * 返回时都做浅拷贝（调用方可能就地 sort），对象仍共享——与 InMemoryStorage 同语义。
    */
-  private auditFullCache: { key: string; rows: AuditRecord[] } | null = null;
+  private auditFullCache: { key: string; rows: AuditRecord[]; lastSeq: number } | null = null;
   private fullListCache: { key: number; rows: Memory[] } | null = null;
 
   constructor(dbPath: string, opts: SqliteStorageOptions = {}) {
@@ -533,10 +535,24 @@ export class SqliteStorage implements StorageBackend {
     // 登录假死优化：无条件全量读（多面板聚合口径）走只追加缓存，键=(count,max_seq)——
     // 审计行只追加不可变，账本一动键就变，绝不返回旧账本。
     if (!where && !paged && !filter.agent && !filter.display_action) {
-      const key = this.auditLedgerKey();
-      if (this.auditFullCache?.key === key) return this.auditFullCache.rows.slice();
+      const { n, s, key } = this.auditLedgerKeyParts();
+      const cached = this.auditFullCache;
+      if (cached?.key === key) return cached.rows.slice();
+      // 增量续读：账本只追加，键变了通常只是尾部多了几行——补读差量即可，不必再扫全表。
+      // 行数对不上（历史被删/被外部重写）就退回全表扫描，绝不拿拼接结果冒充完整账本。
+      if (cached && s > cached.lastSeq && n - cached.rows.length > 0) {
+        const added = this.db
+          .prepare('SELECT seq, doc FROM audit WHERE seq > ? ORDER BY seq')
+          .all(cached.lastSeq) as { seq: number; doc: string }[];
+        if (added.length === n - cached.rows.length) {
+          for (const r of added) cached.rows.push(JSON.parse(r.doc) as AuditRecord);
+          cached.key = key;
+          cached.lastSeq = s;
+          return cached.rows.slice();
+        }
+      }
       const rows = this.scanAuditAll();
-      this.auditFullCache = { key, rows };
+      this.auditFullCache = { key, rows, lastSeq: s };
       return rows.slice();
     }
     // 分页查询最新在前；无分页的旧调用保持 seq 顺序。
@@ -557,9 +573,9 @@ export class SqliteStorage implements StorageBackend {
     return matched.slice(offset, limit < 0 ? undefined : offset + limit);
   }
 
-  private auditLedgerKey(): string {
+  private auditLedgerKeyParts(): { n: number; s: number; key: string } {
     const row = this.db.prepare('SELECT COUNT(*) AS n, COALESCE(MAX(seq), 0) AS s FROM audit').get() as { n: number; s: number };
-    return `${row.n}:${row.s}`;
+    return { n: row.n, s: row.s, key: `${row.n}:${row.s}` };
   }
 
   private scanAuditAll(): AuditRecord[] {

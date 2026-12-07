@@ -144,15 +144,23 @@ export interface McpWireResult {
 
 /**
  * 解析 Windows 的 `%APPDATA%`。
- * 2026-12-06 实机：宿主/启动脚本可能注入一个**不存在**的 APPDATA（本机为 C:\LHQ\AppData\Roaming），
- * 旧实现直接采用环境变量，导致真实存在的 `C:\Users\LHQ\AppData\Roaming\Trae CN\User\mcp.json` 被判「配置缺失」。
- * 只有环境变量指向真实存在的目录才采用，否则回退到当前用户目录下的 AppData/Roaming。
- * 测试与调用方仍可显式传 appData 覆盖本函数。
+ *
+ * 2026-12-06 两次实机踩坑：
+ *  ① 宿主注入的 APPDATA 可能指向**不存在**的目录 → 旧实现直接采用，真实配置被判「配置缺失」；
+ *  ② 第一次修成「env 存在就用」还不够：本机 env = `C:\LHQ\AppData\Roaming` **确实存在**（里面只有
+ *     Microsoft 子目录），于是 TRAE 仍在 `C:\LHQ\AppData\Roaming\Trae CN\User\mcp.json` 找 → 找不到 →
+ *     显示「配置缺失 / 仅安装痕迹」，而真实配置文件在 `C:\Users\LHQ\AppData\Roaming\Trae CN\User\mcp.json`。
+ *
+ * 所以判据不是「env 存不存在」，而是「哪个才是当前用户真正的 Roaming」：
+ * 由 homedir() 推出的 `<home>/AppData/Roaming` 存在时**优先**采用（Windows 标准布局，homedir 由系统账户给出、
+ * 不受宿主注入影响），不存在才退回 env。测试与调用方仍可显式传 appData 覆盖本函数。
  */
 export function resolveAppDataDir(home = homedir()): string {
+  const standard = join(home, 'AppData', 'Roaming');
+  if (existsSync(standard)) return standard;
   const env = process.env.APPDATA?.trim();
   if (env && existsSync(env)) return env;
-  return join(home, 'AppData', 'Roaming');
+  return standard;
 }
 
 /** ~ → home；%APPDATA%/ → Roaming；其它相对路径按 home 拼接 */

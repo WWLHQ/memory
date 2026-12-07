@@ -147,6 +147,70 @@ describe('putMemory 归属校验（A7）', () => {
       .resolves.toBeUndefined();
   });
 
+  it('批次81：列表投影/聚合三通道同样要会话，且投影口径与全量可对齐', async () => {
+    const { storage, h } = make(MEMBER);
+
+    // 无会话一律拒绝（投影不是「免鉴权的旁路」）
+    await expect(h.queryAuditLite({})).rejects.toThrow('需要登录');
+    await expect(h.auditDigest({})).rejects.toThrow('需要登录');
+    await expect(h.listMemoriesLean({})).rejects.toThrow('需要登录');
+
+    const tenant = { enterprise_id: 'e1', team_id: 't1', user_id: 'u1' };
+    await storage.appendAudit({
+      request_id: 'r_big', action: 'recall', ts: 500, ...tenant,
+      detail: {
+        hits: 2, ok: true, latency_ms: 37, mems: ['m1', 'm2'],
+        query: 'q'.repeat(400),
+        dedup_eval: { checked: 900 }, layer_decisions: [{ layer: 'L1' }],
+        saved_tokens: 900, injected_tokens: 100,
+      },
+    });
+    await storage.appendAudit({ request_id: 'r_w', action: 'write', ts: 600, ...tenant, detail: { ok: true } });
+    // 他租户行：投影与聚合都必须看不见
+    await storage.appendAudit({
+      request_id: 'r_foreign', action: 'recall', ts: 700, enterprise_id: 'e2', team_id: 't2', user_id: 'u1',
+      detail: { hits: 99, saved_tokens: 1_000_000, injected_tokens: 1 },
+    });
+
+    const full = await h.queryAudit({}, 's_ok');
+    const lite = await h.queryAuditLite({}, 's_ok');
+    // 行集合与顺序一致：投影只裁字段，不裁行、不改可见性
+    expect(lite.map((a) => a.request_id)).toEqual(full.map((a) => a.request_id));
+    expect(lite.map((a) => a.request_id).sort()).toEqual(['r_big', 'r_w']);
+
+    const big = lite.find((a) => a.request_id === 'r_big')!;
+    expect(big.detail.ok).toBe(true);
+    expect(big.detail.latency_ms).toBe(37);
+    expect(big.detail).not.toHaveProperty('dedup_eval');
+    expect(big.detail).not.toHaveProperty('layer_decisions');
+    // 超长 query 截断且带标注——不许静默改字
+    expect(String(big.detail.query).endsWith('…（已截断）')).toBe(true);
+    // 全量通道仍是原文（明细抽屉靠它重取）
+    const fullBig = full.find((a) => a.request_id === 'r_big')!;
+    expect(String(fullBig.detail.query)).toHaveLength(400);
+    expect(fullBig.detail).toHaveProperty('dedup_eval');
+
+    // 聚合：只算本会话可见行，口径与逐行手算一致
+    const digest = await h.auditDigest({ since: 0, dayStart: 0, topN: 3 }, 's_ok');
+    expect(digest.total).toBe(2);
+    expect(digest.byAction).toEqual({ recall: 1, write: 1 });
+    expect(digest.recall.count).toBe(1);
+    expect(digest.recall.hitsSum).toBe(2);
+    expect(digest.recall.savedTokens).toBe(900);
+    expect(digest.recall.sampledCount).toBe(1);
+    expect(digest.recallTop.map((t) => t.mem_id).sort()).toEqual(['m1', 'm2']);
+
+    // 记忆精简投影：大字段不下发，归属过滤仍生效
+    await storage.putMemory({ ...MEM, mem_id: 'm_lean', content: 'c'.repeat(500), embedding: [0.1], content_l2: 'x' } as Memory);
+    await storage.putMemory({ ...MEM, mem_id: 'm_other_user', user_id: 'u2' });
+    const lean = await h.listMemoriesLean({}, 's_ok');
+    expect(lean.map((m) => m.mem_id)).toEqual(['m_lean']);
+    const row = lean[0] as unknown as Record<string, unknown>;
+    expect(row).not.toHaveProperty('embedding');
+    expect(row).not.toHaveProperty('content_l2');
+    expect(String(row.content).endsWith('…（已截断）')).toBe(true);
+  });
+
   it('P0-4：member 不能写他人私有项目；自己私有项目缺 user_id 时自动补 owner', async () => {
     const { storage, h } = make(MEMBER);
     await storage.createProject({

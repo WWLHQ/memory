@@ -74,3 +74,24 @@
 .rh-line { font-size: 11px; color: var(--faint); margin-top: 8px; line-height: 1.6; }
 .rh-warn { font-size: 11px; color: var(--warn); margin-top: 6px; line-height: 1.55; }
 .rh-err { font-size: 11px; color: var(--bad); margin-top: 6px; line-height: 1.55; }
+
+/* 2026-12-06 用户要求：「后台常驻」两组控件改成带圆点的选择按钮（单选观感）。
+   与页内连体分段（.rh-pick 默认样式）区分：两个独立圆角按钮、选中态用实心圆点 + 描边强调，
+   不改任何交互逻辑（仍是 aria-checked 的单选组，点一次即落库并回读真值）。 */
+.rh-pick.rh-pick-radio { display: inline-flex; gap: 6px; border: 0; border-radius: 0; overflow: visible; }
+.rh-pick-radio .rh-choice {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--line); border-radius: 8px; padding: 5px 12px;
+}
+.rh-pick-radio .rh-dot {
+  width: 11px; height: 11px; border-radius: 50%; flex: none;
+  border: 1.5px solid var(--line); background: transparent;
+}
+.rh-pick-radio .rh-choice.active {
+  background: var(--surface); color: var(--text);
+  border-color: var(--accent); font-weight: 600;
+}
+.rh-pick-radio .rh-choice.active .rh-dot {
+  border-color: var(--accent); background: var(--accent);
+  box-shadow: inset 0 0 0 2.5px var(--surface);
+}

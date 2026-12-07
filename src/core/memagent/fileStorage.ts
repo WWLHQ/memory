@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path';
 import type { L0BlobStore, L0BlobMeta } from './l0Store.ts';
 import { isSealedL0 } from './l0Store.ts';
 import type { AuditLogStats } from './auditLog.ts';
+import { atomicWriteFileSync } from './atomicFile.ts';
 import { AUDIT_FILE_NAME, AuditLogCorruptError, FileAuditLog, auditAgentOf } from './auditLog.ts';
 import type { AuditQueryFilter, AuditRecord, CreateProjectInput, Filter, ListProjectsFilter, Memory, ProjectRecord, StorageBackend } from './types.ts';
 import { isSafeMemId } from '../../shared/memoryOwnership.ts';
@@ -505,27 +506,8 @@ export class FileStorage implements StorageBackend {
 
   /** 同步原子写：写 .tmp → fsync → rename（断电/崩溃后旧文件或新文件至少有一个完整版本） */
   private persist(): void {
-    const tmp = `${this.dbPath}.tmp`;
-    writeFileSync(tmp, JSON.stringify(this.doc), 'utf8');
-    // fsync 数据文件：避免 rename 已返回但页缓存未落盘，断电后得到 0 字节/截断文件
-    const fd = openSync(tmp, 'r+');
-    try {
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    renameSync(tmp, this.dbPath);
-    // 目录 fsync 保证 rename 本身持久化（Windows 不支持打开目录 → 尽力而为）
-    try {
-      const dirFd = openSync(dirname(this.dbPath), 'r');
-      try {
-        fsyncSync(dirFd);
-      } finally {
-        closeSync(dirFd);
-      }
-    } catch {
-      // 平台不支持目录 fsync：忽略（文件级 fsync 已生效）
-    }
+    // 2026-12-07：原子写抽到 atomicFile.ts，共享投影复用同一时序；tmp 名仍为 `<db>.tmp`，行为逐行等价
+    atomicWriteFileSync(this.dbPath, JSON.stringify(this.doc));
     if (this.journal) {
       // 快照已包含全部增量 → 清空日志。清空失败也不丢数据：旧日志重放同样幂等。
       try {

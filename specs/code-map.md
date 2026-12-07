@@ -2610,3 +2610,91 @@ status: draft
 
 ### 78.1 打包坑（第二次遇到）
 - png→ico 自动转换偶发静默缺失：makensis 报 `.icon-ico/icon.ico can't open file`（本目录根本没生成）。重跑 package 即恢复——遇到这个错误先重试一次再排查。
+
+## 79. 批次79 · 首页末卡回归 / 指标回表格 / 卡顿与卡死根修（2026-12-06 夜）
+
+| # | 页面/链路 | 改动 | 文件 |
+|---|---|---|---|
+| 1 | 首页 | 撤销批次78 的「末卡（记忆层级）flex 撑满」（用户否：文字卡被拉高、留白进卡内）。剩余高度改由**图谱卡**承担（`flex:1 1 auto` + SVG `height:100%`、`max-height:none`）——图表本身可伸缩；记忆层级回到自然高度，两栏仍同底边，「记忆层级 → 最近审计」= gap 10px | `src/web/overview/homePage.css` |
+| 2 | 监控 · 全部指标 | 用户「分组排序不对，改回表格状态」→ 整套「分组即栏」撤掉，回到设计稿表格（分组标题 + 每指标一行，`groupMetrics` 固定组序，不按条数排序）；`MetricGrid.tsx`/`theme.css` 恢复旧版，删除 `metricOrder`/`overviewGrid` 两个栏布局用例，`metricsHonesty` 改成「栏容器与卡片样式不得残留」的反向契约 | `src/web/monitor/{MetricGrid.tsx,theme.css}`、`__tests__/*` |
+| 3 | 渲染层读口 | 卡顿根修①：两个存储桥（顶层 preload / iframe 宿主桥）统一 `StorageReadCache` —— 同 filter 并发只发一次、结果缓存 1.2s、本实例写后立即失效；同一窗口/iframe 内共享实例（多 agent 共用一份缓存） | `src/desktop/ipcStorage.ts`、`src/core/memagent/storage.ts` |
+| 4 | mirror 上抛 | 卡顿根修②（实测 4.4h 内 POST /api/mirror/audit 2344 次、几乎全 401，每次失败还写一行日志 + 派发事件触发重渲染）：无会话不上抛；401/403 熔断 60s；同「来源+动作」失败日志 60s 只记一次；`resetMirrorFailures` 一并复位熔断 | `src/web/mirrorClient.ts` |
+| 5 | 主进程账本缓存 | 卡顿根修③：`queryAudit({})` 全表缓存由「键一变就整表重扫」改为**增量续读**（只补 `seq > 已缓存末号`；行数对不上才回退全扫） | `src/core/memagent/sqliteStorage.ts` |
+| 6 | 网页端接入卡 | 轮询由「空闲也 2s」改为「任务中 2s / 空闲 12s」，页面不可见整拍跳过（原来每次读目录 + 两路 IPC） | `src/web/webonboard/WebchatAutoCard.tsx` |
+
+### 79.1 判据（当下实测，不是估计）
+- 账本规模：`audit` 87,902 行 / 35.0MB，`memories` 8,865 行 / 50.3MB（`node:sqlite` 直读）。
+- 单次跨进程代价：`structuredClone` 审计全量 ≈401ms、记忆全量 ≈119ms；全表读+parse ≈282ms。
+- actions.log 通道延迟（4.4h 采样）：`llm:billing` p50 1336ms/p90 20.5s、`storage:queryAudit` p90 2.2s/p99 15.3s，且所有 `host:` 通道 p99 齐刷刷 ≈15s —— 说明是**渲染侧长任务**（不是主进程慢）：主进程侧同通道 `ipc:` ms 多为 0–300ms。
+- 锁死用例：`ipcStorage.test`（并发合流/短 TTL/写后失效）、`sqliteStorage.test`（增量续读不漏行/不重复）、`mirrorHonesty.test` ⑲⑳（无会话不上抛 / 401 熔断）、`MonitorPage.test`（表格行 22 张 + 固定组序）、`metricsHonesty`（禁栏布局残留）。
+
+## 80. 批次80 · 首页「MCP 开关状态未知」真因：桥往返被渲染层长任务挤掉（2026-12-06 夜）
+
+| # | 位置 | 改动 | 文件 |
+|---|---|---|---|
+| 1 | 宿主桥 | 探测 3 秒（12×250ms 重发）到期后**不再立刻判死**，再静默等 3 秒（共 6 秒）才报「宿主桥不可达」；静默期收到 ack 仍能转长等待并拿结果 | `src/desktop/hostBridge.ts` |
+| 2 | MCP 面板读数 | 桥超时单独标 `transient`（「本机界面忙，这次没读到」），不与「配置缺失」混为一谈 | `src/web/shell/overview.ts` |
+| 3 | 首页落盘 | 新增 `applyMcpPanel`：读到过真值时一次超时**不抹状态**（miss<3 保留旧值）；首次失败标 transient、**不弹红条**；连续 2 次才降级「未知」 | `src/web/overview/OverviewPage.tsx` |
+| 4 | 「重读」 | 只重取 `mcp:clients` 这一路（不再整页 `loadOverview` 搬 35MB 账本），失败留可见回执 | 同上 + `McpSwitchAlert.tsx`（新增 `note`） |
+| 5 | 文案 | unknown：`本机客户端配置这次没读到（读取超时，不是配置缺失）…`；脚注说明「12 秒自动复核 / 重读只取这一路」 | `src/web/shared/mcpSwitch.ts` |
+
+### 80.1 判据（actions.log 实测，非估计）
+- `mcp:clients` 共 3563 次：失败 137（**全部是 `宿主桥不可达`**，耗时 3005–3015ms 恰好撞 3 秒窗口），且**全部落在 18:00 之后**（此前 05–09 时 0 失败）。
+- 同一通道失败的那一刻，主进程侧 `ipc:mcp:clients` 仍 39–45ms 成功 → **请求没到主进程，卡在渲染进程事件循环**。
+- 成功调用的延迟分位：`mcp:clients|bridge` p50 **38ms** / p90 **7624ms** / p99 **34.2s** / max 53.1s；`system:usage|bridge` p50 208ms / p99 24.6s；连顶层 `native` 通道（`collector:status`）p90 都有 5.1s → **整条渲染线程被长任务占住**，不是桥不通。
+- `storage:queryAudit|bridge` p50 **1333ms**（全量账本跨进程搬一次），是长任务的主要来源（批次79 只做了同 filter 合流 + 1.2s TTL，未做投影）。
+- 钉住它的用例：`hostBridge.test`（第 4 秒回包仍成功 / 7 秒才判死）、`mcpTransient.test`（一次不弹红条、两次才弹、重读只走一路）。
+
+## 81. 批次81 · 账本瘦身：列表页只读投影 / 主进程聚合 / 首页与监控定稿（2026-12-06 夜）
+
+| # | 位置 | 改动 | 文件 |
+|---|---|---|---|
+| 1 | 投影与聚合内核（新） | `ledgerView.ts`：① `projectAuditRow(s)` 列表投影——只整字段丢**实测零读取**的黑洞块（`dedup_eval` 4.03MB/12,495 行、`layer_decisions` 2.36MB/15,398 行），其余 detail 字段一个不少，超长串截断并标 `…（已截断）`、超长数组/对象标「另有 n 项/个字段」，**JSON 载荷整段保留**（截断会让 `JSON.parse` 失败）；② `projectMemoryRow(s)` / `projectMemoryRowLean(s)` 记忆投影——丢 embedding / L0 密文 / L6 / 分层正文，正文截 120/60，内部参数与生长配置行保全文；③ `digestAuditRows(rows,{since,dayStart,topN})` 单遍聚合 | `src/core/memagent/ledgerView.ts`（新） |
+| 2 | 三条新通道 | `storage:queryAuditLite`（同 filter / 同租户可见性 / 同 sanitize 后再投影）、`storage:auditDigest`（先按会话过滤再聚合）、`storage:listMemoriesLean`（过滤后精简投影）；全部同一道会话闸门 + `recordAdminRead` 留痕 | `src/core/memagent/{types,storage}.ts`、`src/desktop/{hostBridge,ipcStorage}.ts`、`src/electron/{ipcChannels,preload,storageIpc,main}.ts`、`src/web/httpStorage.ts` |
+| 3 | 首页 | 账本读取重构：`queryAuditDigest` + 24h 窗口 `queryAuditLite` + 冲突最近 50 条 `queryAuditLite` + `listMemoriesLean` 四路并行；`buildGains` / `deriveRecallTop3` 改吃 digest（不再扫全行）；后端无新读口时逐项回退原 `queryAudit` / `listMemories`，语义不变 | `src/web/Home/coreHome.ts`、`src/web/AgentOnboard/coreOnboard.ts`（新增 `RecallAggregate`） |
+| 4 | 统计/日志/模型/生长/反馈/接入 | 列表与统计页统一 `storage.queryAuditLite ? … : storage.queryAudit(…)` 回退写法；反馈页召回次数走投影（**必须 bind**，裸取方法会丢 `this` → 内存后端内部 `this.queryAudit` 报错 → 下拉整页为空） | `src/web/{feedbackLoop/metrics,growth/useGrowthReal,AgentOnboard/ledger,models/coreModels,logs/coreLogs,feedback/coreFeedback,monitor/useMonitorReal}.ts` |
+| 5 | 首页布局 | ① 撤销批次79 的「图谱卡吸收高度差」：`.ov-graph-card` 回 `flex:0 0 auto`、SVG 不再放开 `max-height`；② 「最近审计」整宽卡移入**左栏末位**（紧跟记忆层级，间距交给 `gap:10px`，宽度 100%） | `src/web/overview/{OverviewPage.tsx,homePage.css}` |
+| 6 | 监控 · 全部指标 | 按用户定稿改**卡片栅格**：一行 5 张（≤820→3 列、≤560→2 列），卡面 = 状态点 + 指标名 + 状态徽标 → 当前值 → 阈值 → 依据（依据恒在 DOM，CSS 控显隐）；旧 `.metric-row/.metric-head/.mname/.mval` 整套选择器连断点重排一并删除 | `src/web/monitor/{MetricGrid.tsx,theme.css}`、`src/web/shared/connPage.css` |
+
+### 81.1 判据（当下实测，不是估计）
+- 账本规模（`node:sqlite` 直读，2026-12-06 20:40）：`audit` 88,952 行 / detail JSON 合计 **35.32MB**；`memories` 8,965 行。
+- detail 字节分布（前 5）：`dedup_eval` 4.03MB、`layer_decisions` 2.36MB、`mem_id` 1.44MB、`hash` 1.34MB、`session_id` 0.60MB —— 前两个是**唯一**的成块黑洞，渲染层零读取；其余都是几十字节的零散字段。
+- 投影实测收益：审计 35.32MB → **28.46MB（−19.4%）**；记忆精简投影 53.1MB → **3.18MB（−94%）**；首页 24h 窗口审计仅 **2.18MB**（全量的 6%）。
+- 为什么**不用白名单**：首版按「渲染层读到的字段」手抄白名单，漏掉接入台账走的 `str(d.enterprise_id/team_id)`、`detail.config` 等间接读取 → 租户过滤全空，`a29Ledger` 3 例、`coreReal` 4 例当场变红。教训写进文件头：投影的价值是省字节，不是省字段。
+- 第二个坑：截断把 `entry.payload`（JSON 串）截断 → 生长页 `JSON.parse` 失败 → 权重建议卡整块消失（`growthLoop` A 例红）。现在结构化串按 64KB 上限整段保留，普通长文本照旧截断。
+- 全量门禁：`vitest` 405 文件 / 5107 例全绿；两套 `tsc` 零错；`oxlint` 0 error（9 条既有 warning）；`test:tools` 29/29；`check:no-demo`、`check:test-noise` 通过。
+- 钉住它的用例：`ledgerView.test`（黑洞字段丢弃 / 其余字段一个不少 / 截断标注 / JSON 保留 / 配置行保全文 / digest 与全量口径一致 / `lastSyncTs` 排除 `implemented:false` 占位行）、`storageIpc.test`（三通道无会话必拒 / 投影不改行集合与可见性 / 全量通道仍是原文 / digest 只算可见行）、`homeSpacing.test`（图谱卡不许拉高 / 最近审计并入左栏且 margin-top:0 / 禁 `calc(100% - var(--rail-w))`）。
+
+### 81.2 用户返工（2026-12-06 21:27）：监控改回表格 + 回显重复输出根治
+
+| # | 事项 | 做法 | 位置 |
+|---|---|---|---|
+| 1 | 监控「全部指标」改回表格 | 卡片方案被判不对，整组还原到批次80 的表格版（`.metric-head` / `.metric-row` / `.mname/.mval/.mthr/.mstate`），连带恢复 `metricOrder.test`、`overviewGrid.test` 两个被删用例与 `e2e/monitor.spec.ts` 的 `.metric-row` 选择器；`useMonitorReal.ts` 的 `queryAuditLite` 切换属于账本瘦身，保留 | `src/web/monitor/*`、`src/web/shared/connPage.css`、`e2e/monitor.spec.ts` |
+| 2 | 卡片后重复输出（第十六次复发） | 真因＝**下发指令自相矛盾**：`recallEchoNote` 与 `mcpSchema` 的 recall_memory 描述都写「show_widget 必须是本轮最后一个工具调用，其后不得再输出任何文字」，而 agent loop 在工具返回后必然再要一条 assistant 消息 → 模型只能把正文写在卡前、再在卡后被逼重写一遍（审计实测卡前 3053 字 / 卡后 3051 字）。两处指令改为「正文一次写完 → 出卡 → 卡后只给空内容、严禁重写」+ 兜底「先出卡（卡前零正文）→ 正文一次写完」 | `src/core/memagent/mcpHttp.ts#recallEchoNote`、`src/core/memagent/mcpSchema.ts` |
+| 3 | 钉住它 | `mcpHttp.test` 正向锁 `出卡顺序 / 必须再要一条 assistant 消息 / 只给空内容 / 严禁重写正文 / 先出卡（卡前零正文）`，反向锁 `not.toContain('必须是本轮最后一个工具调用')`、`not.toContain('其后不得再输出任何文字')`、`not.toContain('回答绝对末尾')`；变异验证：两处指令任一退回旧口径 → 用例立刻变红 | `src/core/memagent/__tests__/mcpHttp.test.ts` |
+
+- 判据补充：`fold_card_check.mjs` 2026-12-05 起按**重复**判、不按位置判（`classifyCardPlacement`：`card-tail-empty` / `card-first` / `card-first-with-preamble` 合规，`duplicated` / `confirm-tail` 违规）；审计落 `logs/fold-card-check-audit.jsonl`。它是只读审计，不能撤回已渲染文字，所以约束力必须在生成侧——这次改的就是生成侧指令。
+- 全量门禁（返工后）：`vitest` 407 文件 / 5117 例全绿；双 `tsc` 零错；`oxlint` 0 error（9 warning）；`test:tools` 29/29；`check:no-demo`、`check:test-noise` 通过。
+
+### 81.3 用户第二轮返工（2026-12-06 21:45）：监控再退一版 + 后台常驻圆点选择按钮 + 回显三方对齐
+
+| # | 事项 | 做法 | 位置 |
+|---|---|---|---|
+| 1 | 监控「全部指标」再往前一版 | 退回 `84def0c`（批次73 之前的**表格版**）：`.metric-table` + `.metric-head` + `.metric-row`（`.mname / .mval / .mthr / .mstate / .arrow / .metric-detail`）逐行排列，分组仍是 `.metric-group` 竖向分节；卡片栅格（`.metric-col / .metric-cards / .metric-card`）停用。`theme.css` 只回迁 4 条表格覆盖（`.metric-table .metric-head / .metric-group / .metric-row .mval / .metric-row .metric-detail`），**其余 `.mon-cards` 四卡栅格样式必须留在 HEAD**（整文件回退会让 `overviewGrid.test` 立刻红）。删掉只服务于栅格的 `metricOrder.test.tsx` | `src/web/monitor/{MetricGrid.tsx,theme.css}`、`src/web/monitor/__tests__/{MonitorPage,metricsHonesty}.test.tsx`、`e2e/monitor.spec.ts` |
+| 2 | 全局参数 → 系统 → 后台常驻 | 控件从「连体分段按钮」改成**带圆点的选择按钮**：`rh-pick-radio` 修饰类 + `.rh-dot`，两个独立圆角按钮，选中＝实心圆点 + accent 描边；语义从 `aria-pressed`（开关）改成 `role=radio` + `aria-checked`（单选组）。交互逻辑一字未改（点一次即落库 + 回读真值 + 无常驻则自启禁用） | `src/web/params/{AppShellCard.tsx,recallHard.css}` |
+| 3 | 回显三方对齐（核实，非新改） | ① `mcpHttp.ts#recallEchoNote` / ② `mcpSchema.ts` 的 recall_memory 描述里「必须是本轮最后一个工具调用 / 其后不得再输出任何文字 / 回答绝对末尾」三句均已消失，替换为「正文一次写完 → 出卡 → 卡后只给空内容」+ 兜底「先出卡（卡前零正文）」；③ 用户级 + 项目 MEMORY.md 的旧措辞「卡后零文字」同步改写。判据：`mcpHttp.test` 正向 5 锁 + 反向 3 锁 | 见 81.2 |
+| 4 | 复盘补漏钩子（卡先出的连带 bug） | `readLastAssistantText` 原实现只往**卡前**找正文；卡先出形态下卡前为空 → 取到空串 → 每条都误判「缺复盘」并注入补漏。改成「先找卡前实质正文（兼容卡在末尾），为空再取卡后正文」。实机验证：无复盘 → patch，有复盘 → PASS | `src/electron/host-hooks/session_review_patch.mjs`（部署副本 `recall-hard/session_review_patch.mjs` 同步改） |
+
+- 门禁：`vitest` 406 文件 / 5116 例全绿；双 `tsc` 零错；`oxlint` 0 error（9 warning）；`test:tools` 29/29；`check:no-demo`、`check:test-noise` 通过；索引已重建。
+
+### 81.4 用户第三轮（2026-12-06 22:00）：导航改名移位 + 两处版式 + 临时文件清理
+
+| # | 事项 | 做法 | 位置 |
+|---|---|---|---|
+| 1 | 「会话交接」改名「项目共享」并移入记忆管理组、排在反馈看板上面 | NAV 中 sessions 项从工作台组（反思之后）移到记忆管理组 `growth` 与 `feedback-loop` 之间，label 改「项目共享」；`PAGES.sessions.label` 改「项目共享页」；页面 `<h1>` 同步改；接入页采集覆盖卡的跳转按钮改「打开项目共享 →」。文件名/路由/IPC 一律不动（sessions.html 只换显示名） | `src/web/shell/views.ts`、`src/web/sessions/SessionsPage.tsx`、`src/web/AgentOnboard/SessionCoverageCard.tsx`、`src/web/shell/__tests__/views.test.ts` |
+| 2 | 大模型配置「网关状态 / 配置状态」等宽等高、水平对齐 | 根因＝全局 `.card + .card{margin-top:10px}` 在 ≤1100px 的两列栅格里把第二张卡（配置状态）压低 10px。修法：`.model-rail{align-items:stretch}` + `.model-rail > .card{margin-top:0;min-width:0;height:100%}`（两列本来就是 1fr 等宽） | `src/web/shared/connPage.css`（≤1100 媒体查询块） |
+| 3 | 账号与安全「审计链」小卡片一排放 5 个 | HTML 本来就是 5 项（签名链/已签名/未签名旧段/最近写入/算法），CSS 栅格却是 repeat(4) → 「算法」被挤到第二行。改 repeat(5)；窄屏 2 列/单列降级保留 | `src/web/security/securityWorkspace.css` |
+| 4 | 清理工作区历史临时文件 | 删除根目录 59 个 `.tmp-*`（56 文件 + 3 目录：runtime 抓屏/会话审计/安装器探测脚本），复核 REMAIN=0 | 仓库根目录 |
+
+- 钉住它的用例：`src/web/shared/__tests__/batch82Layout.test.ts` 三例（页面标题同步、`.model-rail > .card` 对齐规则、审计链 repeat(5)）；C 闸三处变异（审计链退 4 列 / 对齐规则删除 / 导航退旧名）全部 RED 后还原（md5 一致）。
+- 门禁：`vitest` 407 文件 / 5119 例全绿（首轮 1 例 SessionsPage 并发抖动、单跑与复跑均过）；双 `tsc` 零错；`oxlint` 0 error（9 既有 warning）；`test:tools`、`check:no-demo`、`check:test-noise` 通过；索引已重建。

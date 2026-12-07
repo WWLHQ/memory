@@ -3,7 +3,7 @@
 // 所有读数来自 loadOverview 单次真实取数：内核账本 / 审计 / 主进程 IPC（refine:state · mcp:clients · llm:config · dataRoot:get）/ /api/health。
 // 读不到就显示「读不到 / 未取数 / —」并给原因，绝不用演示数或 0 冒充成功读数。
 // 问账本问答框已独立为整页（assistant.html · src/web/assistant/AssistantPage.tsx），本页不再渲染底部输入框。
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   loadMcpPanel,
   loadOverview,
@@ -794,14 +794,35 @@ export function OverviewPage() {
   const [mcpBusy, setMcpBusy] = useState(false);
   const [mcpError, setMcpError] = useState<string | null>(null);
   const [mcpHint, setMcpHint] = useState<string | null>(null);
+  /** 「重读」的可见回执（只针对这一路；成功不留字，失败如实说一次） */
+  const [mcpReloadNote, setMcpReloadNote] = useState<string | null>(null);
+  /** MCP 客户端配置连续没读到的次数：一次桥超时（渲染层主线程被长任务挤掉）不算结论 */
+  const mcpMissRef = useRef(0);
   /** 首页就地解锁弹窗：点「去解锁」一次即弹出输入框（不再先跳安全页） */
   const [unlockOpen, setUnlockOpen] = useState(false);
+
+  /**
+   * 把一次 MCP 面板读数落进快照（首页 12 秒复核与「重读」共用）。
+   * 诚实边界：桥往返超时只说明「这一趟没读到」，不能说配置没了 ——
+   * 首次失败先标 transient（界面不据此下结论），连续 2 次才降级为「未知」。
+   */
+  const applyMcpPanel = useCallback((mcp: OverviewMcpPanel) => {
+    mcpMissRef.current = mcp.ok ? 0 : mcpMissRef.current + 1;
+    const miss = mcpMissRef.current;
+    setSnap((prev) => {
+      if (!prev) return prev;
+      // 已经读到过的真值，一次超时不足以抹掉（12 秒后自然复核）
+      if (!mcp.ok && prev.mcp.ok && miss < 3) return prev;
+      return { ...prev, mcp: mcp.ok ? mcp : { ...mcp, transient: miss < 2 } };
+    });
+  }, []);
 
   const reload = useCallback(async () => {
     setMcpError(null);
     try {
       const next = await loadOverview();
       setSnap(next);
+      mcpMissRef.current = next.mcp.ok ? 0 : 1;
       setErr(null);
     } catch (e) {
       setErr((e as { message?: string })?.message ?? String(e));
@@ -878,14 +899,14 @@ export function OverviewPage() {
     const timer = setInterval(() => {
       void loadMcpPanel(currentSessionId())
         .then((mcp) => {
-          setSnap((prev) => (prev ? { ...prev, mcp } : prev));
+          applyMcpPanel(mcp);
           // ①顺带让过期的待生效自动掉（TTL 到期不发事件）
           setMcpPendingIds(listMcpPending());
         })
         .catch(() => { /* 复核失败：保留上一轮，不冒充最新 */ });
     }, MCP_SWITCH_POLL_MS);
     return () => clearInterval(timer);
-  }, []);
+  }, [applyMcpPanel]);
 
   /** CPU / 内存实时值：桌面主进程采样；每 5 秒刷新，只合并这两个读数，不重读账本。 */
   const hasSystemUsage = snap?.systemUsage != null;
@@ -935,6 +956,19 @@ export function OverviewPage() {
     // ①登记共享待生效：首页/接入页/壳层三处一起保持「待生效」，不再只有本页知道
     markMcpPending(id);
     setMcpPendingIds(listMcpPending());
+  };
+
+  /** 「重读」只重取 MCP 客户端配置这一路（不重读 35MB 账本），并把结果如实告诉用户 */
+  const onMcpReload = async () => {
+    setMcpReloadNote(null);
+    try {
+      const mcp = await loadMcpPanel(currentSessionId());
+      mcpMissRef.current = mcp.ok ? 0 : 2;
+      setSnap((prev) => (prev ? { ...prev, mcp: mcp.ok ? mcp : { ...mcp, transient: false } } : prev));
+      if (!mcp.ok) setMcpReloadNote(mcp.error ?? '这次仍没读到');
+    } catch (e) {
+      setMcpReloadNote(String((e as Error)?.message ?? e));
+    }
   };
 
   return (
@@ -1008,17 +1042,19 @@ export function OverviewPage() {
                 </div>
               )}
 
-              {/* T3 落点①：客户端 MCP 开关状态（服务端在线但客户端关了 → 红条 + 一键打开） */}
-              {switchState && (
+              {/* T3 落点①：客户端 MCP 开关状态（服务端在线但客户端关了 → 红条 + 一键打开）。
+                  瞬时读不到（transient）先不弹红条：12 秒复核成一次就自动恢复，不吓人也不冒充。 */}
+              {switchState && !(switchState.view === 'unknown' && snap?.mcp.transient === true) && (
                 <McpSwitchAlert
                   state={switchState}
                   busy={mcpBusy}
                   error={mcpError}
                   hint={mcpHint}
+                  note={mcpReloadNote}
                   onEnable={() => void onMcpEnable()}
                   onManual={() => setMcpHint(MCP_MANUAL_HINT)}
                   onLaunch={() => setMcpHint(MCP_LAUNCH_HINT)}
-                  onReload={() => void reload()}
+                  onReload={() => void onMcpReload()}
                 />
               )}
 
@@ -1048,13 +1084,39 @@ export function OverviewPage() {
                     <StrataRow graph={view.graph} />
                   </section>
 
-                  {/* 左栏顺序（2026-12-06）：图谱 → 需要处理 → 近 1 小时召回 → 记忆层级。
-                      记忆层级卡放进左栏，宽度与「需要处理」卡逐像素一致。 */}
+                  {/* 左栏顺序（2026-12-06）：图谱 → 需要处理 → 近 1 小时召回 → 记忆层级 → 最近审计。
+                      记忆层级 / 最近审计都在左栏内：两卡间距只由左栏 gap 决定（10px），
+                      不再靠拉高图谱卡去凑两栏底边（图谱卡回原尺寸）。 */}
                   <WorkList snap={snap} view={view} />
 
                   <RecallTable snap={snap} />
 
                   <LayerCard snap={snap} />
+
+                  <section className="af-panel home-recent-audit" data-testid="home-recent-audit">
+                    <div className="af-ph">
+                      <h3>最近审计</h3>
+                      <span className="hint">{snap.recentAudits.ok ? `audit.jsonl · 追加式 · ${snap.recentAudits.total} 行` : 'audit.jsonl'}</span>
+                    </div>
+                    {!snap.recentAudits.ok
+                      ? <div className="af-pb"><div className="af-note bad">{snap.recentAudits.error ?? '审计未取到'}</div></div>
+                      : snap.recentAudits.rows.length === 0
+                        ? <div className="af-pb"><div className="af-note">账本为空：还没有审计记录。</div></div>
+                        : (
+                          <div className="af-audit" data-testid="home-audit">
+                            {snap.recentAudits.rows.map((r, i) => (
+                              <div className="row" key={`${r.t}-${i}`}>
+                                <span className="t">{r.t}</span>
+                                <span className="a">{r.action}</span>
+                                <span className="m">{r.memo}</span>
+                              </div>
+                            ))}
+                            <div className="row more">
+                              <button className="af-link" type="button" onClick={() => requestShellView('audit')}>查看全部审计 →</button>
+                            </div>
+                          </div>
+                        )}
+                  </section>
                 </div>
 
                 <div className="ov-right home-rail af-stack">
@@ -1115,32 +1177,6 @@ export function OverviewPage() {
                   <EnginePanel p={snap.engines} />
                 </div>
               </div>
-
-              {/* 最近审计：按用户要求放回，并固定在整页最下面（页脚之上） */}
-              <section className="af-panel home-recent-audit" data-testid="home-recent-audit">
-                <div className="af-ph">
-                  <h3>最近审计</h3>
-                  <span className="hint">{snap.recentAudits.ok ? `audit.jsonl · 追加式 · ${snap.recentAudits.total} 行` : 'audit.jsonl'}</span>
-                </div>
-                {!snap.recentAudits.ok
-                  ? <div className="af-pb"><div className="af-note bad">{snap.recentAudits.error ?? '审计未取到'}</div></div>
-                  : snap.recentAudits.rows.length === 0
-                    ? <div className="af-pb"><div className="af-note">账本为空：还没有审计记录。</div></div>
-                    : (
-                      <div className="af-audit" data-testid="home-audit">
-                        {snap.recentAudits.rows.map((r, i) => (
-                          <div className="row" key={`${r.t}-${i}`}>
-                            <span className="t">{r.t}</span>
-                            <span className="a">{r.action}</span>
-                            <span className="m">{r.memo}</span>
-                          </div>
-                        ))}
-                        <div className="row more">
-                          <button className="af-link" type="button" onClick={() => requestShellView('audit')}>查看全部审计 →</button>
-                        </div>
-                      </div>
-                    )}
-              </section>
 
               <div className="home-foot">
                 <span>口径：本机内核账本；数字可溯源到审计。</span>

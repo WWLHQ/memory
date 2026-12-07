@@ -34,7 +34,7 @@ describe('壳层导航映射', () => {
     expect(pages.some((p) => PAGES[p].file === 'overview.html')).toBe(false);
   });
 
-  it('功能导航为五组 26 项，名称、顺序与真实页面一一对应（2026-12-06 Phase 3 新增「会话交接」；历史批次命名保持不变）', () => {
+  it('功能导航为五组 26 项，名称、顺序与真实页面一一对应（2026-12-06 批次82：「会话交接」改名「项目共享」并移入记忆管理组、排在反馈看板上面）', () => {
     const groups = NAV.flatMap((e) => e.kind === 'group' ? [e.label] : []);
     expect(groups).toEqual(['工作台', '记忆管理', '连接', '治理', '智能']);
 
@@ -46,9 +46,6 @@ describe('壳层导航映射', () => {
       { id: 'retrieval', label: '检索', page: 'retrieval' },
       // 2026-11-30：反思移到工作台组检索下方（从记忆管理组移出）
       { id: 'reflect', label: '反思', page: 'reflect' },
-      // Phase 3：跨 Agent 交接独立成页，排在反思之后
-      { id: 'sessions', label: '会话交接', page: 'sessions' },
-      // 批次54：反馈上移到工作台（检索下方）；批次55 改名「反馈」
       { id: 'feedback', label: '反馈', page: 'feedback' },
       { id: 'monitor', label: '监控', page: 'monitor' },
       { id: 'memory-bank', label: '记忆库', page: 'memory' },
@@ -57,6 +54,8 @@ describe('壳层导航映射', () => {
       { id: 'layered', label: '层级管理', page: 'layered' },
       { id: 'lifecycle', label: '生命周期', page: 'lifecycle' },
       { id: 'growth', label: '净化生长', page: 'growth' },
+      // 2026-12-06 批次82：「会话交接」改名「项目共享」，移入记忆管理组、排在反馈看板上面
+      { id: 'sessions', label: '项目共享', page: 'sessions' },
       // 2026-11-30：反馈看板（原「反馈闭环验收」，audit + memories + growth + gc 只读聚合）
       { id: 'feedback-loop', label: '反馈看板', page: 'feedback-loop' },
       { id: 'dispute', label: '冲突裁决', page: 'dispute' },

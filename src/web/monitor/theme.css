@@ -225,3 +225,11 @@ html[data-theme="dark"] .metric-card.open { background: rgba(255, 255, 255, .035
 @media (max-width: 900px) {
   .mon-main { padding: 14px 16px 20px; }
 }
+
+/* 2026-12-06 用户要求「再往前改一版」：指标回到表格行（.metric-table / .metric-head / .metric-row），
+   卡片栅格（.metric-col / .metric-cards / .metric-card）随之停用；这四条是表格版在 theme 里的全部覆盖。 */
+.metric-table .metric-head { padding: 0 11px; }
+.metric-table .metric-group { border-bottom: 1px solid var(--line); }
+.metric-table .metric-group:last-of-type { border-bottom: 0; }
+.metric-table .metric-row .mval { font-size: 10.5px; }
+.metric-table .metric-row .metric-detail { cursor: default; }

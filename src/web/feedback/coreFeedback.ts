@@ -73,9 +73,16 @@ export interface MemoryOption {
 
 export async function coreListMemoryOptions(): Promise<MemoryOption[]> {
   await getAgent();
+  // 批次81：召回次数改走只读投影。注意必须 bind——`getStorage().queryAuditLite` 取出来就是裸函数，
+  // 直接调用会丢 this（内存后端内部还要 await this.queryAudit），实测报
+  // TypeError: Cannot read properties of undefined (reading 'queryAudit') → 整页下拉为空。
+  const storage = getStorage();
+  const readRecalls = storage.queryAuditLite
+    ? storage.queryAuditLite.bind(storage)
+    : storage.queryAudit.bind(storage);
   const [mems, recalls] = await Promise.all([
-    getStorage().listMemories({}),
-    getStorage().queryAudit({ action: 'recall' }),
+    storage.listMemories({}),
+    readRecalls({ action: 'recall' }),
   ]);
   const recallCount = new Map<string, number>();
   for (const a of recalls) {

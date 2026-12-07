@@ -24,7 +24,12 @@ const listeners = new Set<(f: MirrorFailure) => void>();
 export function getLastMirrorFailure(): MirrorFailure | null { return lastFailure; }
 
 /** 复位失败状态（测试与「恢复成功后清提示」用；不清空订阅者） */
-export function resetMirrorFailures(): void { lastFailure = null; }
+export function resetMirrorFailures(): void {
+  lastFailure = null;
+  // 熔断与日志限流同样复位：否则「恢复」后还要白等 60s 才重新上抛
+  mirrorBlockedUntil = 0;
+  failureLogAt.clear();
+}
 
 /** 订阅失败事件，返回取消订阅函数；订阅者异常不影响其它订阅者 */
 export function subscribeMirrorFailure(cb: (f: MirrorFailure) => void): () => void {
@@ -35,6 +40,20 @@ export function subscribeMirrorFailure(cb: (f: MirrorFailure) => void): () => vo
 function reasonOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e ?? 'unknown');
 }
+
+/**
+ * 2026-12-06 卡顿根修（实测证据：actions.log 里 POST /api/mirror/audit 共 2344 次、集中在 339 个秒里
+ * （≈7 次/秒的瞬时风暴）、几乎全是 401，
+ * 4.4 小时 2344 次；每次失败还会 uiLog 写一行 + 派发 CustomEvent 触发重渲染）。
+ * 未登录时上抛必然 401，既不产生任何账本，也不产生任何用户可行动信息 —— 只会拖慢界面。
+ *  · 无会话：直接不发（不是"静默失败"——未登录本来就是已知状态，界面有登录门禁）。
+ *  · 服务端回 401/403：熔断 60s，期间不再发（令牌失效/后端未就绪时同样不打风暴）。
+ *  · 同一 source+action 的失败日志 60s 内只记一次（保留可观测性，去掉刷屏）。
+ */
+let mirrorBlockedUntil = 0;
+const MIRROR_BLOCK_MS = 60_000;
+const failureLogAt = new Map<string, number>();
+const FAILURE_LOG_THROTTLE_MS = 60_000;
 
 /** 记录一次真实失败：绝不抛错、绝不中断调用方 */
 function recordFailure(source: string, action: string, reason: string): void {
@@ -48,6 +67,11 @@ function recordFailure(source: string, action: string, reason: string): void {
       window.dispatchEvent(new CustomEvent(MIRROR_FAILURE_EVENT, { detail: f }));
     }
   } catch { /* 环境不支持 CustomEvent 时仍有订阅者与日志 */ }
+  // 日志限流：同一「来源+动作」60s 内只写一行，避免一次风暴把 actions.log 灌满
+  const key = `${source}|${action}`;
+  const last = failureLogAt.get(key) ?? 0;
+  if (f.at - last < FAILURE_LOG_THROTTLE_MS) return;
+  failureLogAt.set(key, f.at);
   uiLog('mirror', 'report_failed', { source, action, reason }, { level: 'error' });
 }
 
@@ -55,16 +79,26 @@ function recordFailure(source: string, action: string, reason: string): void {
 export function mirrorReport(source: string, action: string, requestId?: string, payload?: unknown): void {
   const base = mirrorBackendUrl();
   if (!base) return;
+  // 无会话不上抛：服务端必然 401（见文件头注释），此时发出去只会变成请求风暴
+  const sid = currentSessionId();
+  if (!sid) return;
+  if (Date.now() < mirrorBlockedUntil) return;
   try {
-    // 批次47 P0-1：账本按登录会话归属；无会话时不伪造身份，交给服务端如实 401 → 记为可见失败。
-    const sid = currentSessionId();
     fetch(`${base}/api/mirror/audit`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(sid ? { 'x-session-id': sid } : {}) },
+      headers: { 'Content-Type': 'application/json', 'x-session-id': sid },
       body: JSON.stringify({ source, action, request_id: requestId, payload: payload ?? null }),
       keepalive: true,
     })
-      .then((res) => { if (!res.ok) recordFailure(source, action, `HTTP ${res.status}`); })
+      .then((res) => {
+        if (res.status === 401 || res.status === 403) {
+          // 会话失效：熔断 60s，只记一次可见失败（不是每条都弹提示）
+          mirrorBlockedUntil = Date.now() + MIRROR_BLOCK_MS;
+          recordFailure(source, action, `HTTP ${res.status}`);
+          return;
+        }
+        if (!res.ok) recordFailure(source, action, `HTTP ${res.status}`);
+      })
       .catch((e) => recordFailure(source, action, reasonOf(e)));
   } catch (e) {
     recordFailure(source, action, reasonOf(e));

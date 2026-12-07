@@ -4,7 +4,7 @@
 // UI 铁律：整页人话；内部键只用于查表与 data-testid，不进可见文本。
 import { useMemo, useState } from 'react';
 import type { MetricCard } from './types.ts';
-import { groupMetrics, metricStatus, metricValueLabel, MONITOR_GROUP_ORDER } from './logic.ts';
+import { groupMetrics, metricStatus, metricValueLabel } from './logic.ts';
 import { monitorGroupText, monitorText } from '../growth/recallLabels.ts';
 
 const GROUP_HINT: Record<string, string> = {
@@ -17,12 +17,6 @@ const GROUP_HINT: Record<string, string> = {
   '采集与备份': '主进程状态',
   '安全': '管理入口',
 };
-
-/** 设计稿分组顺序（同卡片数时按此稳定排序，不因渲染抖动） */
-const GROUP_RANK: Record<string, number> = Object.fromEntries(
-  MONITOR_GROUP_ORDER.map((g, i) => [g, i]),
-);
-const groupRank = (g: string): number => GROUP_RANK[g] ?? 99;
 
 export function MetricGrid({ cards }: { cards: MetricCard[] }) {
   const [query, setQuery] = useState('');
@@ -46,12 +40,6 @@ export function MetricGrid({ cards }: { cards: MetricCard[] }) {
     [cards, group, q, onlyBad],
   );
   const shown = visible.reduce((n, [, list]) => n + list.length, 0);
-  // 2026-12-06 用户要求「分组即栏」：每个分组占一栏、栏内卡片向下堆叠，
-  // 栏与栏按卡片数 5→4→3→2→1 从左到右降序（同数按设计稿分组顺序稳定排序）。
-  const columns = useMemo(
-    () => [...visible].sort(([ga, a], [gb, b]) => (b.length - a.length) || (groupRank(ga) - groupRank(gb))),
-    [visible],
-  );
 
   const toggle = (metric: string) => {
     setOpen((prev) => {
@@ -88,7 +76,7 @@ export function MetricGrid({ cards }: { cards: MetricCard[] }) {
           <span className="mini">显示 {shown} / {cards.length} 项</span>
         </div>
       </div>
-      <div className="card-bd tight metric-body">
+      <div className="card-bd tight metric-table">
       <div className="chips metric-groups" role="group" aria-label="指标分组">
         <button type="button" className={`chip${group === 'all' ? ' on' : ''}`} onClick={() => setGroup('all')}>全部</button>
         {groups.map(([g]) => (
@@ -98,56 +86,53 @@ export function MetricGrid({ cards }: { cards: MetricCard[] }) {
         ))}
       </div>
 
-      {/* 2026-12-06 用户要求「分组即栏」：每个分组占一栏（栏头=组名+口径+数量），栏内卡片向下堆叠；
-          栏与栏按卡片数降序排列（5→4→3→2→1，同数按设计稿分组顺序）。卡面只放：
-          状态点 + 指标名 + 当前值 + 阈值口径 + 状态徽标；点卡片就地展开「怎么算的」依据。 */}
-      <div className="metric-groups-flow" data-testid="metric-groups-flow">
-        {columns.filter(([, list]) => list.length > 0).map(([g, list]) => (
-          <section key={g} className="metric-col" data-testid={`mgroup-${g}`} data-count={list.length}>
-            <div className="metric-group-hd">
-              <b>{monitorGroupText(g)}</b>
-              <span className="mini">{GROUP_HINT[g] ?? '真实指标'}</span>
-              <span className={`badge${list.some((c) => c.level !== 'ok') ? ' warn' : ''}`}>{list.length} 项</span>
-            </div>
-            <div className="metric-cards">
-              {list.map((c) => {
-                const t = monitorText(c.metric);
-                const st = metricStatus(c);
-                const empty = c.value === '未取数' && !c.parts;
-                const isOpen = open.has(c.metric);
-                return (
-                  <div
-                    key={c.metric}
-                    className={`metric-card${isOpen ? ' open' : ''}`}
-                    data-testid={`metric-${c.metric}`}
-                    data-level={c.level}
-                    role="button"
-                    tabIndex={0}
-                    aria-expanded={isOpen}
-                    onClick={() => toggle(c.metric)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(c.metric); }
-                    }}
-                  >
-                    <div className="mc-top">
-                      <span className={`sw ${empty || c.value === '无极简' ? 'none' : c.level === 'crit' ? 'bad' : c.level === 'warn' ? 'warn' : ''}`} />
-                      <span className="mc-name" title={t.label}>{t.label}</span>
-                      <span className={`badge ${st.cls}`}>{st.text}</span>
-                    </div>
-                    <div className={`mval${empty ? ' none' : ''}`}>{metricValueLabel(c)}</div>
-                    <div className="mc-thr" title={`${t.threshold} · ${t.basis}`}>{t.threshold} · {t.basis}</div>
-                    {/* 依据随卡片常驻、收起时用 hidden 隐藏（不是删 DOM）：整页文本与 aria 一致，展开不新增节点 */}
-                    <div className="mc-detail" hidden={!isOpen}>
-                      {t.hint}。依据：{t.basis}。
-                      {c.metric === '精炼成功' && c.parts ? ` 另有 ${c.parts.skipped} 条因内容太少跳过。` : ''}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        ))}
+      <div className="metric-head" aria-hidden="true">
+        <span>指标</span><span>当前值</span><span>阈值</span><span>状态</span><span />
       </div>
+
+      {visible.filter(([, list]) => list.length > 0).map(([g, list]) => (
+        <section key={g} className="metric-group" data-testid={`mgroup-${g}`}>
+          <div className="metric-group-hd">
+            <b>{monitorGroupText(g)}</b>
+            <span className="mini">{GROUP_HINT[g] ?? '真实指标'}</span>
+            <span className={`badge${list.some((c) => c.level !== 'ok') ? ' warn' : ''}`}>{list.length} 项</span>
+          </div>
+          {list.map((c) => {
+            const t = monitorText(c.metric);
+            const st = metricStatus(c);
+            const empty = c.value === '未取数' && !c.parts;
+            const isOpen = open.has(c.metric);
+            return (
+              <div
+                key={c.metric}
+                className={`metric-row${isOpen ? ' open' : ''}`}
+                data-testid={`metric-${c.metric}`}
+                data-level={c.level}
+                onClick={() => toggle(c.metric)}
+              >
+                <div className="mname">
+                  <span className={`sw ${empty || c.value === '无极简' ? 'none' : c.level === 'crit' ? 'bad' : c.level === 'warn' ? 'warn' : ''}`} />
+                  <span>{t.label}</span>
+                </div>
+                <div className={`mval${empty ? ' none' : ''}`}>{metricValueLabel(c)}</div>
+                <div className="mthr">{t.threshold} · {t.basis}</div>
+                <div className="mstate"><span className={`badge ${st.cls}`}>{st.text}</span></div>
+                <button
+                  type="button"
+                  className="arrow"
+                  aria-label={`${isOpen ? '收起' : '展开'}${t.label}详情`}
+                  aria-expanded={isOpen}
+                  onClick={(e) => { e.stopPropagation(); toggle(c.metric); }}
+                >›</button>
+                <div className="metric-detail">
+                  {t.hint}。依据：{t.basis}。
+                  {c.metric === '精炼成功' && c.parts ? ` 另有 ${c.parts.skipped} 条因内容太少跳过。` : ''}
+                </div>
+              </div>
+            );
+          })}
+        </section>
+      ))}
 
       {shown === 0 && (
         <div className="empty sm" data-testid="metrics-empty">
@@ -155,7 +140,7 @@ export function MetricGrid({ cards }: { cards: MetricCard[] }) {
         </div>
       )}
       </div>
-      <div className="card-ft"><span>「暂无数据」= 无真实样本</span><span className="right">点击卡片展开依据</span></div>
+      <div className="card-ft"><span>「暂无数据」= 无真实样本</span><span className="right">点击行展开依据</span></div>
     </section>
   );
 }

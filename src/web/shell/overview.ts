@@ -120,6 +120,9 @@ export interface OverviewMcpPanel {
   endpoint: string | null;
   clients: OverviewMcpRow[];
   error: string | null;
+  /** 这次是「瞬时没读到」（桥往返被渲染层长任务挤掉），不是配置缺失：
+   *  首页不据此立刻下「开关状态未知」的结论，等下一次 12 秒复核。 */
+  transient?: boolean;
 }
 
 /** 引擎延迟排行（llm:config 引擎 lastLatencyMs；未拨测 = null，不编造） */
@@ -491,7 +494,16 @@ export async function loadMcpPanel(sid: string | null): Promise<OverviewMcpPanel
       }));
     return { ok: true, available: true, endpoint: r.endpoint ?? null, clients, error: null };
   } catch (e) {
-    return { ok: false, available: true, endpoint: null, clients: [], error: `读取本机配置失败：${describeError(e)}` };
+    // 2026-12-06 实测：`宿主桥不可达` 的真实成因几乎都是渲染层主线程被长任务占住
+    // （bridge p50 38ms / p90 7.6s / p99 34s，同刻主进程 ipc 仅 0–45ms），不是配置读不到。
+    // 这一路单独标成 transient，让首页等下一轮复核，别把「MCP 开关」直接抹成未知。
+    const raw = describeError(e);
+    const timeout = /宿主桥不可达|超时|timeout|timed out/i.test(raw);
+    return {
+      ok: false, available: true, endpoint: null, clients: [],
+      error: timeout ? '本机界面忙，这次没读到（稍后自动重试）' : `读取本机配置失败：${raw}`,
+      transient: timeout,
+    };
   }
 }
 

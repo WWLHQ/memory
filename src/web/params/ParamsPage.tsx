@@ -17,6 +17,7 @@ import { NormalConfigCard } from './NormalConfigCard.tsx';
 import { WarmupProgress } from './WarmupProgress.tsx';
 import { KbPolicyTable } from './KbPolicyTable.tsx';
 import { KbManagementCard } from './KbManagementCard.tsx';
+import { ShareCard } from './ShareCard.tsx';
 import { RefineQueueCard } from './RefineQueueCard.tsx';
 import { RecallHardCard } from './RecallHardCard.tsx';
 import { AppShellCard } from './AppShellCard.tsx';
@@ -240,6 +241,7 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
               <section className="af-panel" data-testid="param-group-data">
                 <div className="af-ph"><h3>数据位置</h3><span className="hint">桌面壳真实落盘</span></div>
                 <div className="af-pb"><KbManagementCard section="data" /></div>
+            <div className="af-pb"><ShareCard /></div>
               </section>
               <section className="af-panel" data-testid="param-group-backup">
                 <div className="af-ph"><h3>自动备份</h3><span className="hint">每天一次</span></div>

@@ -8,6 +8,8 @@ export interface McpSwitchAlertProps {
   busy?: boolean;
   error?: string | null;
   hint?: string | null;
+  /** 「重读」的可见回执：只在这一路确实没读到时出现，成功不留字 */
+  note?: string | null;
   onEnable: () => void;
   onManual: () => void;
   onLaunch: () => void;
@@ -58,6 +60,11 @@ export function McpSwitchAlert(p: McpSwitchAlertProps) {
         </div>
       ) : null}
       <div className="af-note mcp-switch-note">{p.state.footnote}</div>
+      {p.note ? (
+        <div className="af-note" role="status" data-testid="mcp-switch-reload-note">
+          刚才这次仍没读到：{p.note}（12 秒后自动复核）
+        </div>
+      ) : null}
       {p.error ? <div className="af-alert bad" role="alert" data-testid="mcp-switch-error">一键打开失败：{p.error}</div> : null}
     </div>
   );

@@ -7,6 +7,8 @@
 //
 // 没有对应原型（design/ui/ 下无「托盘/自启」原型）：交互沿用同页既有二选一组件（rh-pick / rh-choice），
 // 保证与本页「硬前置召回」卡视觉一致，不另造一套控件。
+// 2026-12-06 用户要求：这两组改成「带圆点的选择按钮」（单选观感），不再用连体分段；
+// 于是加 rh-pick-radio 修饰类 + .rh-dot 圆点，语义同时改成 role=radio / aria-checked。
 import { useCallback, useEffect, useState } from 'react';
 import { appShellAvailable, appShellSet, appShellState, type AppShellStateView } from './appShell.ts';
 import './recallHard.css';
@@ -19,28 +21,24 @@ function Pick(props: {
   onPick: (on: boolean) => void;
 }) {
   const { label, on, disabled, testId, onPick } = props;
+  const opt = (v: boolean, text: string) => (
+    <button
+      type="button"
+      role="radio"
+      className={`rh-choice${on === v ? ' active' : ''}`}
+      data-value={v ? 'on' : 'off'}
+      aria-checked={on === v}
+      disabled={disabled}
+      onClick={() => onPick(v)}
+    >
+      <span className="rh-dot" aria-hidden="true" />
+      {text}
+    </button>
+  );
   return (
-    <span className="rh-pick" role="radiogroup" aria-label={label} data-testid={testId}>
-      <button
-        type="button"
-        className={`rh-choice${on ? ' active' : ''}`}
-        data-value="on"
-        aria-pressed={on}
-        disabled={disabled}
-        onClick={() => onPick(true)}
-      >
-        启用
-      </button>
-      <button
-        type="button"
-        className={`rh-choice${on ? '' : ' active'}`}
-        data-value="off"
-        aria-pressed={!on}
-        disabled={disabled}
-        onClick={() => onPick(false)}
-      >
-        不启用
-      </button>
+    <span className="rh-pick rh-pick-radio" role="radiogroup" aria-label={label} data-testid={testId}>
+      {opt(true, '启用')}
+      {opt(false, '不启用')}
     </span>
   );
 }
