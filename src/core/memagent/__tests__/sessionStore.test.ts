@@ -5,7 +5,7 @@
 //   · 列表过滤、分页、详情轮次、摘要更新。
 // @vitest-environment node
 // （node:sqlite 仅存在于 Node 运行时，jsdom 客户端环境无法打包内建模块）
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -30,6 +30,17 @@ function makeStore(now = 1_000_000): { store: SessionStore; storage: SqliteStora
     idFactory: () => `TEST${String(++n).padStart(22, '0')}`,
   });
   return { store, storage, dir };
+}
+
+function sha256(s: string): string {
+  return createHash('sha256').update(s, 'utf8').digest('hex');
+}
+
+/** 直接写 memories.doc：模拟存量库，不经过 coreWrite/L0。 */
+function insertMemoryDoc(storage: SqliteStorage, doc: Record<string, unknown>): void {
+  storage.getSessionDb().prepare(
+    'INSERT INTO memories (mem_id, project_id, layer, decay_class, doc) VALUES (?, ?, ?, ?, ?)',
+  ).run(String(doc.mem_id), String(doc.project_id ?? 'P1'), 'L1', 'warm', JSON.stringify(doc));
 }
 
 function turn(over: Partial<SessionTurnInput> = {}): SessionTurnInput {
@@ -191,6 +202,73 @@ describe('SessionStore', () => {
     expect(store.getSession(privateRow.session_id, { account: { ...account } })).not.toBeNull();
     const otherRow = store.listSessions().items.find((s) => s.session_key === 'other-private')!;
     expect(store.getSession(otherRow.session_id, { account: { ...account } })).toBeNull();
+  });
+
+  it('ensureSessions 先分配 canonical ID；后续 appendTurns 复用同一会话、不丢首轮', () => {
+    const { store } = makeStore();
+    const turns = [
+      turn({ session_key: 'k1', seq: 0, content: '首轮目标', ts: 1000 }),
+      turn({ session_key: 'k1', seq: 1, role: 'assistant', content: '首轮回答', ts: 1001 }),
+      turn({ session_key: 'k2', seq: 0, content: '另一个会话', ts: 1002 }),
+    ];
+    const ids = store.ensureSessions(turns);
+    expect(ids.size).toBe(2);
+    expect(store.listSessions().total).toBe(2);
+    const firstId = ids.get('k1')!;
+    expect(store.getSession(firstId)!.total_turns).toBe(1); // 首轮占位
+    store.appendTurns(turns);
+    const detail = store.getSession(firstId)!;
+    expect(detail.total_turns).toBe(2);
+    expect(detail.turns.map((t) => t.content)).toEqual(['首轮目标', '首轮回答']);
+  });
+
+  it('旧版 session_id 回填：legacy_key 可解析、getSession 接受旧 ID、mem_id 直链', () => {
+    const { store, storage } = makeStore(10_000);
+    const oldId = 'claude-code:D--LHQ/project/a.jsonl';
+    insertMemoryDoc(storage, {
+      mem_id: 'mem_legacy_1', project_id: 'P1', content: '旧会话里的用户目标',
+      session_id: oldId, created_at: 1000,
+    });
+    const r = store.backfillLegacyFromMemories({ ownerUserId: 'u1', teamId: 't1', enterpriseId: 'e1' });
+    expect(r.sessions_created).toBe(1);
+    expect(r.turns_inserted).toBe(1);
+
+    const ref = store.resolveSessionRef(oldId);
+    expect(ref).not.toBeNull();
+    expect(ref!.legacy_key).toBe(oldId);
+    const detail = store.getSession(oldId);
+    expect(detail!.session.session_id).toBe(ref!.session_id);
+    expect(detail!.session.legacy).toBe(1);
+    expect(detail!.turns[0].mem_id).toBe('mem_legacy_1');
+    expect(store.listSessions({ account: {
+      user_id: 'u1', team_id: 't1', enterprise_id: 'e1', scope_project_ids: ['*'], kernel_user_id: 'u1',
+    } }).items[0].session_id).toBe(ref!.session_id);
+
+    const again = store.backfillLegacyFromMemories({ ownerUserId: 'u1' });
+    expect(again.sessions_created).toBe(0);
+    expect(store.health()).toMatchObject({ sessions: 1, turns: 1 });
+
+    // C2：不存在的 canonical / 旧 ID 一律如实 null，不把别会话兜底出来。
+    expect(store.resolveSessionRef('ses_does_not_exist')).toBeNull();
+    expect(store.getSession('agent:missing:file.jsonl')).toBeNull();
+  });
+
+  it('linkTurnMemories 用 content_sha + 同一 session_id 回链，不误链其它会话', () => {
+    const { store, storage } = makeStore();
+    const content = '需要回链的用户轮次';
+    store.appendTurns([turn({ session_key: 'k1', content, ts: 1000 })]);
+    const sessionId = store.listSessions().items[0].session_id;
+    insertMemoryDoc(storage, {
+      mem_id: 'mem_link_1', project_id: 'P1', content, sha256: sha256(content),
+      session_id: sessionId, created_at: 1000,
+    });
+    insertMemoryDoc(storage, {
+      mem_id: 'mem_other', project_id: 'P1', content, sha256: sha256(content),
+      session_id: 'ses_other', created_at: 1001,
+    });
+    const linked = store.linkTurnMemories([sessionId]);
+    expect(linked).toEqual({ linked: 1, unlinked: 0 });
+    expect(store.getSession(sessionId)!.turns[0].mem_id).toBe('mem_link_1');
   });
 
   it('setSummary 只更新摘要字段，不改正文/可见性', () => {

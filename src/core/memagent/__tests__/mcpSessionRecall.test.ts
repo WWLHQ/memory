@@ -9,6 +9,7 @@ import { McpToolError, runRecallTool } from '../mcpRecall.ts';
 import type { L0Vault } from '../l0vault.ts';
 import { createTestVault } from './l0Kit.ts';
 import type { MemAgent, Memory } from '../types.ts';
+import type { SessionRef } from '../sessionTypes.ts';
 
 const ACCOUNT = { user_id: 'u1', team_id: 't1', enterprise_id: 'e1' };
 const FULL_ACCOUNT = { ...ACCOUNT, scope_project_ids: ['*'] };
@@ -41,11 +42,12 @@ beforeAll(async () => {
   sharedVault = (await createTestVault()).vault;
 });
 
-function fixture() {
+function fixture(sessionRefResolver?: (ref: string) => SessionRef | null) {
   const storage = new InMemoryStorage();
   const ma: MemAgent = createMemAgent({
     form: 'desktop', account: ACCOUNT,
     llm: new FakeLlmProvider(), vector: new JsVectorBackend(), storage, l0: sharedVault,
+    sessionRefResolver,
   });
   return { storage, ma };
 }
@@ -196,6 +198,19 @@ describe('批次44-D5-4：runRecallTool 参数校验（C2 输入变异矩阵）'
     expect(out.payload.project_id).toBe('P1');
     expect(out.payload.display.markdown).toBeTruthy();
     expect(out.text).toContain('命中');
+  });
+
+  it('canonical ses_ 经 resolver 并上 legacy_key：仍命中旧 session_id 写下的历史行', async () => {
+    const r = fixture((ref) => (ref === 'ses_x'
+      ? { session_id: 'ses_x', project_id: 'P1', legacy_key: 'S1' }
+      : null));
+    await seed(r.storage);
+    const out = await runRecallTool(
+      r.ma, r.storage,
+      { query: '刚才', project_id: 'P1', scope: 'session', session_id: 'ses_x', top_k: 5 },
+      undefined, undefined, FULL_ACCOUNT,
+    );
+    expect(out.payload.hits.map((h) => h.mem_id).sort()).toEqual(['s1_a', 's1_b', 's1_c']);
   });
 
   it('C2 输入变异：scope=project 却给 session_id → 仍走项目召回，不误入会话分支', async () => {

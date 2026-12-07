@@ -80,6 +80,8 @@ export interface SessionTurnInput {
 export interface SessionRecord {
   session_id: string;
   session_key: string;
+  /** 旧版会话主键（`agent:file` 形）；新会话为空。用于把存量记忆链回 canonical session_id。 */
+  legacy_key?: string;
   project_id: string;
   owner_user_id?: string;
   team_id?: string;
@@ -155,6 +157,27 @@ export interface SessionListPage {
   limit: number;
   offset: number;
   hasMore: boolean;
+}
+
+/** 统一会话引用：接受 canonical `ses_...` 或旧版 `agent:file`。 */
+export interface SessionRef {
+  session_id: string;
+  project_id: string;
+  legacy_key?: string;
+}
+
+/** 旧版记忆 → 会话实体回填结果（幂等；不伪造 0 会话）。 */
+export interface SessionLegacyBackfillResult {
+  sessions_created: number;
+  turns_inserted: number;
+  skipped_existing: number;
+  skipped_empty: number;
+}
+
+/** session_turns.mem_id 回链结果。 */
+export interface SessionTurnLinkResult {
+  linked: number;
+  unlinked: number;
 }
 
 export interface SessionAppendResult {

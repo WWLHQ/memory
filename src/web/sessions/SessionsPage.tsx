@@ -126,7 +126,19 @@ export function SessionsPage() {
       setItems(next);
       setTotal(list.total ?? next.length);
       setCoverage(cov.ok ? cov : { ok: false, error: cov.error });
-      const want = preferId || requested.current;
+      let want = preferId || requested.current;
+      // 记忆页 chip 传的是旧版 `agent:file`：先让服务端按 legacy_key 解析成 canonical，
+      // 再选中列表里的真实会话；解析不到才退回第一项，不静默“点了没反应”。
+      if (want && !next.some((s) => s.session_id === want)) {
+        try {
+          const d = await getSession(want, { include_turns: false });
+          if (d.ok && d.session) {
+            want = d.session.session_id;
+            requested.current = want;
+            setDetail(d);
+          }
+        } catch { /* 旧会话未迁移/已删除：保持原 ID，下面如实回落 */ }
+      }
       setSelectedId((cur) => {
         const candidate = want || cur;
         if (candidate && next.some((s) => s.session_id === candidate)) return candidate;

@@ -715,6 +715,8 @@ export interface CollectedItem {
   hash: string;         // 幂等键 SHA-256
   seq: number;
   category?: string;
+  /** 与 SessionTurnInput.session_key 同源；主进程用它把 Memory.session_id 写成 canonical ses_。 */
+  session_key?: string;
 }
 
 // ─── 目录枚举（递归，带深度上限；异步，避免阻塞事件循环） ──────────────────────
@@ -825,6 +827,13 @@ function nativeSessionIdFor(src: SessionLogSource, _rel: string, m: ParsedMessag
   return sid !== '' ? sid : undefined;
 }
 
+/** items 与 turns 共用同一把会话键，避免两处算法漂移。 */
+function sessionKeyFor(src: SessionLogSource, rel: string, m: ParsedMessage, projectId: string): string {
+  const agent = agentFor(src, rel);
+  const native = nativeSessionIdFor(src, rel, m);
+  return buildSessionKey(agent, native ?? rel, projectId);
+}
+
 /**
  * 扫所有会话源，增量采新消息（返回条目 + 新游标，不写库）。
  * 异步（fs/promises + setImmediate 让出事件循环，避免 Electron 主进程"未响应"）。
@@ -871,7 +880,7 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
     if (content === '') return;
     const agent = agentFor(src, rel);
     const native = nativeSessionIdFor(src, rel, m);
-    const sessionKey = buildSessionKey(agent, native ?? rel, sessionProjectId);
+    const sessionKey = sessionKeyFor(src, rel, m, sessionProjectId);
     const n = Math.max(0, Math.trunc(seq));
     turns.push({
       session_key: sessionKey,
@@ -935,6 +944,7 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
           items.push({
             key, agent: src.name, role: m.role, content: stripPluginInjection(m.content),
             hash, seq: m.seq ?? i, category: src.category,
+            session_key: sessionKeyFor(src, rel, m, sessionProjectId),
           });
           markProcessed();
         }
@@ -1047,6 +1057,7 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
             items.push({
               key, agent: src.name, role: m.role, content: stripPluginInjection(m.content),
               hash, seq: m.seq ?? items.length, category: src.category,
+              session_key: sessionKeyFor(src, rel, m, sessionProjectId),
             });
             markProcessed(); // 只有新采消息占限流名额
           }
@@ -1122,6 +1133,7 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
               items.push({
                 key, agent: src.name, role: m.role, content: stripPluginInjection(m.content),
                 hash, seq: m.seq ?? items.length, category: src.category,
+                session_key: sessionKeyFor(src, rel, m, sessionProjectId),
               });
               markProcessed();
             }
@@ -1207,6 +1219,7 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
           items.push({
             key, agent: agentFor(src, rel), role: m.role, content: stripPluginInjection(m.content),
             hash, seq: m.seq ?? idx, category: src.category,
+            session_key: sessionKeyFor(src, rel, m, sessionProjectId),
           });
           markProcessed();
         }
@@ -1752,6 +1765,11 @@ export interface CollectorBridgeOpts {
     source_agent?: string;
     session_id?: string;
   }) => Promise<{ mem_id: string; dedup: { action: string } }>;
+  /**
+   * 把 item 的 session_key 解析成 canonical `ses_...`。
+   * 缺省/未命中时回退旧的 `item.key`（兼容旧调用方与纯内存测试）。
+   */
+  sessionIdFor?: (item: CollectedItem) => string | undefined;
   /** 审计写口（§4.3 全链路可追溯） */
   audit?: (rec: {
     request_id: string; action: string; ts: number; project_id?: string;
@@ -1819,7 +1837,7 @@ export async function applyScanToStore(scan: ScanResult, opts: CollectorBridgeOp
         category,
         project_id: opts.project_id ?? 'P1',
         source_agent: `collector:${item.agent}`,
-        session_id: item.key,
+        session_id: opts.sessionIdFor?.(item) ?? item.key,
       });
       if (r.dedup.action === 'new') written++;
       else if (r.dedup.action === 'filtered') filtered++; // 质量门拦下：已有 filtered 审计，不是丢失

@@ -131,8 +131,13 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
       throw new MemAgentError('E_VECTOR', 'top_k 须在 1–14');
     }
     const all = await storage.listMemories({ project_id: req.project_id });
+    // 新旧会话主键兼容：canonical `ses_` 可解析到旧 `agent:file`；两套 ID 都参与精确匹配。
+    const resolved = opts.sessionRefResolver?.(sid) ?? null;
+    const sessionIds = new Set<string>([sid]);
+    if (resolved?.session_id) sessionIds.add(resolved.session_id);
+    if (resolved?.legacy_key) sessionIds.add(resolved.legacy_key);
     const candidates = all
-      .filter((m) => m.session_id === sid && !m.deleted && !m.merged_into)
+      .filter((m) => m.session_id !== undefined && sessionIds.has(m.session_id) && !m.deleted && !m.merged_into)
       .sort((a, b) => (b.created_at - a.created_at) || b.mem_id.localeCompare(a.mem_id));
     const limited = candidates.slice(0, topK);
     const preCapTokens = limited.reduce((n, m) => n + estTokens(m.content), 0);

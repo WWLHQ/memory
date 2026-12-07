@@ -102,6 +102,7 @@ import {
 } from '../core/memagent/sessionCollector.ts';
 import { DAEMON_DIR_NAME, drainCollectPending, PENDING_DIR_NAME } from '../core/memagent/collectDaemon.ts';
 import { SessionStore } from '../core/memagent/sessionStore.ts';
+import { storageForAccount } from '../core/memagent/mcpAccountStorage.ts';
 import { summarizeSession, summarizeStaleSessions } from '../core/memagent/sessionSummary.ts';
 import { buildHandoffPack } from '../core/memagent/sessionHandoff.ts';
 import { sessionInAccountScope, sessionTurnsReadable, type ScopeAccount } from '../core/memagent/mcpAuth.ts';
@@ -3862,6 +3863,23 @@ async function bootstrap(): Promise<void> {
   tenantTriple = loadOrCreateTenant(USER_DATA);
   void mlog('bootstrap:tenant-source', { file: classifiedPath(USER_DATA, 'tenant.json'), ...tenantTriple });
   actionLog('app', 'bootstrap:tenant-source', { user_id: tenantTriple.user_id, team_id: tenantTriple.team_id, enterprise_id: tenantTriple.enterprise_id });
+  // Phase 1 存量接桥：把旧 `Memory.session_id`（agent:file）回填成 sessions/session_turns，
+  // 让 1,259 个旧会话在会话页可见、并能被记忆页 chip 解析。幂等，不原地改 memories 行。
+  if (sessionStore) {
+    try {
+      const legacy = sessionStore.backfillLegacyFromMemories({
+        ownerUserId: tenantTriple.user_id,
+        teamId: tenantTriple.team_id,
+        enterpriseId: tenantTriple.enterprise_id,
+      });
+      void mlog('session:legacy-backfill', legacy);
+      actionLog('session', 'legacy-backfill', legacy);
+    } catch (e) {
+      const msg = String((e as Error)?.message ?? e);
+      void mlog('session:legacy-backfill-failed', { error: msg });
+      actionLog('session', 'legacy-backfill-failed', { error: msg }, { level: 'error' });
+    }
+  }
   // 第二轮 owner 口径：登录账号 → 内核账号显式绑定。OB-1 起真源为本机文件 personal-owner-bindings.json
   // （管理员可在安全页 UI 维护）；env MAM_PERSONAL_OWNER_BINDINGS 仍保留为最高优先覆盖（现网语义不变）。
   // 损坏（文件或 env）= 明确告警 + 保持空表，绝不猜映射：未绑定的个人条目仅本机可见，agent 不召回。
@@ -4728,6 +4746,7 @@ async function bootstrap(): Promise<void> {
         const turns = scan.turns ?? [];
         if (turns.length > 0) {
           const sr = sessionStore.appendTurns(turns);
+          sessionStore.linkTurnMemories(sr.session_ids);
           sessionBackfillState.turns += turns.length;
           sessionBackfillState.sessionsCreated += sr.sessionsCreated;
           sessionBackfillState.sessionsUpdated += sr.sessionsUpdated;
@@ -4820,8 +4839,14 @@ async function bootstrap(): Promise<void> {
       const writtenIds: string[] = [];
       let applied: { written: number; filtered: number; duplicated: number; failed: number; failed_l0_locked: number } | null = null;
       let committed = false;
+      // 同一批 turns 先建 canonical 会话实体；Memory.session_id 随之为 `ses_...`，
+      // 不再写旧的 `source:file`，从根上消除新旧两套会话主键。
+      const sessionIds = sessionStore && (scan.turns?.length ?? 0) > 0
+        ? sessionStore.ensureSessions(scan.turns!)
+        : new Map<string, string>();
       try {
         applied = await applyScanToStore(scan, {
+          sessionIdFor: (item) => (item.session_key ? sessionIds.get(item.session_key) : undefined),
           write: async (input) => {
             const r = await coreWrite(
               {
@@ -4874,6 +4899,8 @@ async function bootstrap(): Promise<void> {
         if (sessionStore && (scan.turns?.length ?? 0) > 0) {
           try {
             const sr = sessionStore.appendTurns(scan.turns!);
+            const linked = sessionStore.linkTurnMemories(sr.session_ids);
+            void mlog('session:turn-link', linked);
             void mlog('session:ingest', {
               sessionsCreated: sr.sessionsCreated, sessionsUpdated: sr.sessionsUpdated,
               turnsInserted: sr.turnsInserted, turnsSkipped: sr.turnsSkipped,
@@ -5604,7 +5631,8 @@ async function bootstrap(): Promise<void> {
     if (!sessionStore) return { ok: false, error: '会话存储未初始化（见启动日志 session:store-init-failed）' };
     const p = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {};
     try {
-      const pack = await buildHandoffPack(sessionStore, storage, localSessionAccount(ctx), {
+      const account = localSessionAccount(ctx);
+      const pack = await buildHandoffPack(sessionStore, storageForAccount(storage, account), account, {
         ...(typeof p.project_id === 'string' && p.project_id.trim() !== '' ? { project_id: p.project_id.trim() } : {}),
         ...(typeof p.target_agent === 'string' && p.target_agent.trim() !== '' ? { target_agent: p.target_agent.trim() } : {}),
         ...(typeof p.query === 'string' && p.query.trim() !== '' ? { query: p.query.trim() } : {}),

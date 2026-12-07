@@ -78,7 +78,7 @@ class Session {
   ma: ReturnType<typeof createMemAgent>;
   readonly account: McpAccount;
   readonly storage: StorageBackend;
-  constructor(account: McpAccount, storage?: StorageBackend, l0?: L0Port, pending?: PendingStore, personal?: PersonalMemoryStore, l0Backup?: { put(mem_id: string, blob: import('./l0Store.ts').L0Blob): Promise<void> }, hybrid?: HybridRecallOptions) {
+  constructor(account: McpAccount, storage?: StorageBackend, l0?: L0Port, pending?: PendingStore, personal?: PersonalMemoryStore, l0Backup?: { put(mem_id: string, blob: import('./l0Store.ts').L0Blob): Promise<void> }, hybrid?: HybridRecallOptions, sessionStore?: SessionStore) {
     this.account = account;
     const baseStorage = storage ?? new InMemoryStorage();
     this.storage = scopedStorageForAccount(baseStorage, account);
@@ -97,6 +97,7 @@ class Session {
       personal,
       // T4：hybrid 双路召回（缺省 undefined = 单路 hash 逐字不变）
       hybrid,
+      sessionRefResolver: (ref) => sessionStore?.resolveSessionRef(ref) ?? null,
     });
   }
 }
@@ -178,7 +179,7 @@ export function runMcpServer(opts: McpOptions): McpServerHandle {
     const st = stateOf(socket);
     if (!st.session) {
       // D6-4：会话账户 = 鉴权时解析出的账户（st.account 已在鉴权点赋值，兜底引导账户防御）
-      st.session = new Session(st.account ?? account, opts.storage, opts.l0, sharedPending, opts.personal, opts.l0Backup, opts.hybrid);
+      st.session = new Session(st.account ?? account, opts.storage, opts.l0, sharedPending, opts.personal, opts.l0Backup, opts.hybrid, opts.sessionStore);
     }
     return st.session;
   }

@@ -14,6 +14,7 @@ import { SqliteStorage } from '../sqliteStorage.ts';
 import { SessionStore } from '../sessionStore.ts';
 import {
   agentSessionInventory,
+  applyScanToStore,
   buildAgentCoverage,
   defaultAgentSources,
   parseScnetJsonl,
@@ -135,6 +136,27 @@ describe('scanSessionLogs.turns', () => {
       sessionOnly: true,
     });
     expect(again.turns).toHaveLength(0);
+  });
+
+  it('sessionIdFor 把 Memory.session_id 写成 canonical ses_，不落旧 source:file', async () => {
+    const base = root();
+    fixtures(base);
+    const scan = await scanSessionLogs({ sources: sources(base), maxItemsPerRun: 500 });
+    const ids = new Map<string, string>();
+    for (const item of scan.items) {
+      if (item.session_key && !ids.has(item.session_key)) ids.set(item.session_key, `ses_${ids.size + 1}`);
+    }
+    const written: string[] = [];
+    await applyScanToStore(scan, {
+      project_id: 'P1',
+      sessionIdFor: (item) => (item.session_key ? ids.get(item.session_key) : undefined),
+      write: async (input) => {
+        written.push(String(input.session_id ?? ''));
+        return { mem_id: `mem_${written.length}`, dedup: { action: 'new' } };
+      },
+    });
+    expect(written.length).toBeGreaterThan(0);
+    expect(written.every((id) => id.startsWith('ses_'))).toBe(true);
   });
 
   it('连续两轮扫描 + SessionStore：会话/轮次不重复', async () => {

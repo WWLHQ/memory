@@ -1206,6 +1206,11 @@ export interface MemAgentOptions {
    * 装配点不自动构造 provider：真模型与 tokenizer 随包就位前，保持零行为变化。
    */
   hybrid?: HybridRecallOptions;
+  /**
+   * 会话 ID 解析口（scope='session'）：把 canonical `ses_...` 解析到旧版 `agent:file`，
+   * 使新旧两套会话主键都能命中同一批会话工作记忆。缺省 = 只按传入 ID 精确匹配（零改变）。
+   */
+  sessionRefResolver?: (ref: string) => { session_id: string; legacy_key?: string } | null;
 }
 
 /** createMemAgent 返回的核心 API 面（§2） */

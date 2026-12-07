@@ -15,7 +15,7 @@ import { JsVectorBackend } from './vector.ts';
 import { FakeLlmProvider } from './llm.ts';
 import { ulid } from './ulid.ts';
 import { assertMcpToken, tokenFromHeaders, DEFAULT_MCP_ACCOUNT, projectInScope, type McpAccount } from './mcpAuth.ts';
-import { scopedStorageForAccount } from './mcpAccountStorage.ts';
+import { scopedStorageForAccount, storageForAccount } from './mcpAccountStorage.ts';
 import { resolveAccountFor, type TokenStorePort } from './tokenStore.ts';
 import type { MemberStorePort } from './memberStore.ts';
 import {
@@ -393,6 +393,7 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
       pending: sharedPending,
       personal: opts.personal,
       hybrid: opts.hybrid,
+      sessionRefResolver: (ref) => opts.sessionStore?.resolveSessionRef(ref) ?? null,
     });
     agentCache.set(key, agent);
     if (agentCache.size > 64) {
@@ -516,7 +517,7 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
   };
   async function callTool(name: string, args: Record<string, unknown>, client: string, acct: McpAccount, renderFold = false, renderFoldFlat = false): Promise<{ result: unknown; text?: string }> {
     const currentMa = agentFor(acct);
-    const scopedStorage = acct.is_admin === true ? storage : scopedStorageForAccount(storage, acct);
+    const scopedStorage = storageForAccount(storage, acct);
     switch (name) {
       case 'recall_memory': {
         const out = await runRecallTool(currentMa, scopedStorage, args, undefined, client, acct, {

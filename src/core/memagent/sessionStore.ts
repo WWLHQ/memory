@@ -22,14 +22,17 @@ import {
   normalizeSessionTitle,
   type SessionAppendResult,
   type SessionHealth,
+  type SessionLegacyBackfillResult,
   type SessionListFilter,
   type SessionListPage,
   type SessionRecord,
+  type SessionRef,
   type SessionSharePatch,
   type SessionStatus,
   type SessionSummarySource,
   type SessionTurn,
   type SessionTurnInput,
+  type SessionTurnLinkResult,
   type SessionVisibility,
 } from './sessionTypes.ts';
 
@@ -51,6 +54,7 @@ export interface SessionStoreOptions {
 interface SessionRow {
   session_id: string;
   session_key: string;
+  legacy_key: string | null;
   project_id: string;
   owner_user_id: string | null;
   team_id: string | null;
@@ -122,6 +126,7 @@ function rowToSession(r: SessionRow): SessionRecord {
   return {
     session_id: r.session_id,
     session_key: r.session_key,
+    ...(r.legacy_key ? { legacy_key: r.legacy_key } : {}),
     project_id: r.project_id,
     ...(r.owner_user_id ? { owner_user_id: r.owner_user_id } : {}),
     ...(r.team_id ? { team_id: r.team_id } : {}),
@@ -186,6 +191,7 @@ export class SessionStore {
       CREATE TABLE IF NOT EXISTS sessions (
         session_id        TEXT PRIMARY KEY,
         session_key       TEXT NOT NULL UNIQUE,
+        legacy_key        TEXT,
         project_id        TEXT NOT NULL,
         owner_user_id     TEXT,
         team_id           TEXT,
@@ -245,6 +251,11 @@ export class SessionStore {
     if (!names.has('archived_at')) {
       this.db.exec('ALTER TABLE sessions ADD COLUMN archived_at INTEGER');
     }
+    if (!names.has('legacy_key')) {
+      this.db.exec('ALTER TABLE sessions ADD COLUMN legacy_key TEXT');
+    }
+    this.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_legacy_key
+      ON sessions(legacy_key) WHERE legacy_key IS NOT NULL`);
   }
 
   /**
@@ -400,6 +411,241 @@ export class SessionStore {
     return result;
   }
 
+  /**
+   * 旧版 `memories.session_id`（agent:file）→ canonical sessions/session_turns 的一次性回填。
+   * 直接读同库 `memories.doc` 的 JSON 字段；按 legacy_key 幂等，重复启动不会重复插入。
+   * 旧记忆行不原地改写：`Memory.session_id` 保留旧值，由 sessions.legacy_key 做映射。
+   */
+  backfillLegacyFromMemories(opts: {
+    ownerUserId?: string;
+    teamId?: string;
+    enterpriseId?: string;
+  } = {}): SessionLegacyBackfillResult {
+    const empty: SessionLegacyBackfillResult = {
+      sessions_created: 0, turns_inserted: 0, skipped_existing: 0, skipped_empty: 0,
+    };
+    let missing: { n: number };
+    try {
+      missing = this.db.prepare(`
+        SELECT COUNT(*) AS n FROM (
+          SELECT DISTINCT json_extract(doc, '$.session_id') AS sid, project_id AS pid
+          FROM memories
+          WHERE json_extract(doc, '$.session_id') IS NOT NULL
+            AND json_extract(doc, '$.session_id') <> ''
+            AND instr(json_extract(doc, '$.session_id'), ':') > 0
+        ) x
+        LEFT JOIN sessions s ON s.legacy_key = x.sid
+        WHERE s.session_id IS NULL
+      `).get() as { n: number };
+    } catch {
+      return empty; // 测试/纯会话库没有 memories 表：如实 0 回填，不伪造
+    }
+    if (Number(missing?.n ?? 0) === 0) return empty;
+
+    const rows = this.db.prepare(`
+      SELECT mem_id, project_id,
+             json_extract(doc, '$.session_id') AS sid,
+             COALESCE(json_extract(doc, '$.content'), json_extract(doc, '$.content_l1'), '') AS content,
+             COALESCE(json_extract(doc, '$.created_at'), json_extract(doc, '$.updated_at'), 0) AS ts,
+             COALESCE(json_extract(doc, '$.role'), 'user') AS role
+      FROM memories
+      WHERE json_extract(doc, '$.session_id') IS NOT NULL
+        AND json_extract(doc, '$.session_id') <> ''
+        AND instr(json_extract(doc, '$.session_id'), ':') > 0
+      ORDER BY sid, ts, mem_id
+    `).all() as unknown as Array<{
+      mem_id: string; project_id: string; sid: string; content: string; ts: number; role: string;
+    }>;
+
+    const groups = new Map<string, typeof rows>();
+    for (const r of rows) {
+      const sid = String(r.sid ?? '').trim();
+      if (!sid) continue;
+      const list = groups.get(sid);
+      if (list) list.push(r);
+      else groups.set(sid, [r]);
+    }
+
+    const now = this.now();
+    const result: SessionLegacyBackfillResult = { ...empty };
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const insertSession = this.db.prepare(`
+        INSERT OR IGNORE INTO sessions (
+          session_id, session_key, legacy_key, project_id, owner_user_id, team_id, enterprise_id,
+          source_agent, native_session_id, source_locator, title, status, visibility,
+          started_at, ended_at, last_activity_at, turn_count, user_turn_count, assistant_turn_count,
+          legacy, summary_json, summary_text, summary_version, summary_source, summary_model,
+          summary_at, summary_confidence, deleted_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, 'private', ?, ?, ?, 0, 0, 0,
+                  1, NULL, NULL, NULL, 'none', NULL, NULL, NULL, NULL, ?, ?)
+      `);
+      const insertTurn = this.db.prepare(`
+        INSERT OR IGNORE INTO session_turns
+          (turn_id, session_id, seq, role, content, content_sha, ts, chars, mem_id, meta_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+      `);
+      const updateAgg = this.db.prepare(`
+        UPDATE sessions SET turn_count = ?, user_turn_count = ?, assistant_turn_count = ?,
+          started_at = ?, ended_at = ?, last_activity_at = ?, updated_at = ?
+        WHERE session_id = ?
+      `);
+
+      for (const [sid, list] of groups) {
+        const first = list[0];
+        if (!first) continue;
+        const projectId = String(first.project_id || 'P1');
+        const colon = sid.indexOf(':');
+        const sourceAgent = colon > 0 ? sid.slice(0, colon) : 'legacy';
+        const sourceLocator = colon >= 0 && colon + 1 < sid.length ? sid.slice(colon + 1) : sid;
+        const firstContent = String(list.find((x) => String(x.content ?? '').trim() !== '')?.content ?? '');
+        const title = normalizeSessionTitle(firstContent) || FALLBACK_TITLE;
+        const times = list.map((x) => Number(x.ts)).filter((n) => Number.isFinite(n) && n > 0);
+        const startedAt = times.length > 0 ? Math.min(...times) : now;
+        const endedAt = times.length > 0 ? Math.max(...times) : now;
+        const lastActivity = Math.max(startedAt, endedAt);
+        const status = sessionStatusOf(lastActivity, now);
+        const sessionId = `ses_${this.idFactory(now)}`;
+        const info = insertSession.run(
+          sessionId, sha256(`legacy\n${sid}\n${projectId}`), sid, projectId,
+          opts.ownerUserId ?? null, opts.teamId ?? null, opts.enterpriseId ?? null,
+          sourceAgent, sourceLocator, title, status,
+          startedAt, endedAt, lastActivity, now, now,
+        );
+        if (Number(info.changes ?? 0) === 0) {
+          result.skipped_existing++;
+          continue;
+        }
+        result.sessions_created++;
+        let seq = 0;
+        let userTurns = 0;
+        let assistantTurns = 0;
+        for (const r of list) {
+          const clean = sanitizeL1(stripPluginInjection(String(r.content ?? ''))).trim().slice(0, SESSION_TURN_MAX_CHARS);
+          if (clean === '') {
+            result.skipped_empty++;
+            continue;
+          }
+          const role = r.role === 'assistant' ? 'assistant' : 'user';
+          const turnId = `${sessionId}_t${seq}`;
+          const turnInfo = insertTurn.run(
+            turnId, sessionId, seq, role, clean, sha256(clean),
+            Number.isFinite(Number(r.ts)) && Number(r.ts) > 0 ? Number(r.ts) : null,
+            clean.length, r.mem_id ?? null,
+          );
+          if (Number(turnInfo.changes ?? 0) > 0) result.turns_inserted++;
+          if (role === 'assistant') assistantTurns++; else userTurns++;
+          seq++;
+        }
+        updateAgg.run(userTurns + assistantTurns, userTurns, assistantTurns, startedAt, endedAt, lastActivity, now, sessionId);
+      }
+      this.db.exec('COMMIT');
+    } catch (e) {
+      try { this.db.exec('ROLLBACK'); } catch { /* 保留原错误 */ }
+      throw e;
+    }
+    return result;
+  }
+
+  /**
+   * 用现有 content_sha ↔ memories.doc.sha256 回链 session_turns.mem_id。
+   * 不新增采集器字段，也不复制正文；精确同文才链，链不上如实留在 unlinked。
+   */
+  linkTurnMemories(sessionIds?: readonly string[]): SessionTurnLinkResult {
+    const ids = Array.isArray(sessionIds)
+      ? [...new Set(sessionIds.filter((x): x is string => typeof x === 'string' && x.trim() !== ''))]
+      : [];
+    const whereIds = ids.length > 0 ? ` AND session_turns.session_id IN (${ids.map(() => '?').join(',')})` : '';
+    const count = (): number => {
+      const row = this.db.prepare(`
+        SELECT COUNT(*) AS n FROM session_turns
+        WHERE mem_id IS NULL AND role = 'user'${whereIds}
+      `).get(...ids) as { n: number };
+      return Number(row?.n ?? 0);
+    };
+    let temp = false;
+    try {
+      const before = count();
+      // 先用一次 json_extract 建临时映射，再按索引 UPDATE；避免 42k 轮次对 9k 大 doc
+      // 逐行做 json_extract 的相关子查询（真实库实测会从秒级退化到分钟级）。
+      this.db.exec('DROP TABLE IF EXISTS temp.tmp_mem_link');
+      this.db.exec(`
+        CREATE TEMP TABLE tmp_mem_link AS
+        SELECT json_extract(doc, '$.session_id') AS session_id,
+               json_extract(doc, '$.sha256') AS content_sha,
+               MIN(mem_id) AS mem_id
+        FROM memories
+        WHERE json_extract(doc, '$.session_id') IS NOT NULL
+          AND json_extract(doc, '$.sha256') IS NOT NULL
+        GROUP BY session_id, content_sha
+      `);
+      temp = true;
+      this.db.exec('CREATE INDEX temp.idx_tmp_mem_link ON tmp_mem_link(session_id, content_sha)');
+      this.db.prepare(`
+        UPDATE session_turns SET mem_id = (
+          SELECT l.mem_id FROM tmp_mem_link l
+          WHERE l.session_id = session_turns.session_id
+            AND l.content_sha = session_turns.content_sha
+          LIMIT 1
+        )
+        WHERE session_turns.mem_id IS NULL AND session_turns.role = 'user'${whereIds}
+          AND EXISTS (
+            SELECT 1 FROM tmp_mem_link l
+            WHERE l.session_id = session_turns.session_id
+              AND l.content_sha = session_turns.content_sha
+          )
+      `).run(...ids);
+      const after = count();
+      return { linked: Math.max(0, before - after), unlinked: after };
+    } catch {
+      return { linked: 0, unlinked: 0 };
+    } finally {
+      if (temp) {
+        try { this.db.exec('DROP TABLE IF EXISTS temp.tmp_mem_link'); } catch { /* 保留原错误 */ }
+      }
+    }
+  }
+
+  /**
+   * 先建会话实体，返回 `session_key -> canonical session_id`。
+   * 复用 appendTurns 的 upsert/标题/租户逻辑：每个 key 先写首轮占位，随后 appendTurns
+   * 再补齐全量轮次（INSERT OR IGNORE 幂等），避免再写一套建会话 SQL。
+   */
+  ensureSessions(turns: readonly SessionTurnInput[]): Map<string, string> {
+    const firstByKey = new Map<string, SessionTurnInput>();
+    for (const t of turns) {
+      if (!t || typeof t.session_key !== 'string' || t.session_key.trim() === '') continue;
+      if (!firstByKey.has(t.session_key)) firstByKey.set(t.session_key, t);
+    }
+    const out = new Map<string, string>();
+    if (firstByKey.size === 0) return out;
+    this.appendTurns([...firstByKey.values()]);
+    for (const key of firstByKey.keys()) {
+      const row = this.getSessionByKey(key);
+      if (row) out.set(key, row.session_id);
+    }
+    return out;
+  }
+
+  /** 统一解析 canonical `ses_` 或旧版 `agent:file`；找不到如实返回 null。 */
+  resolveSessionRef(ref: string): SessionRef | null {
+    const key = typeof ref === 'string' ? ref.trim() : '';
+    if (!key) return null;
+    const row = this.findSessionRow(key);
+    if (!row || row.deleted_at !== null) return null;
+    return {
+      session_id: row.session_id,
+      project_id: row.project_id,
+      ...(row.legacy_key ? { legacy_key: row.legacy_key } : {}),
+    };
+  }
+
+  private findSessionRow(ref: string): SessionRow | undefined {
+    const byId = this.db.prepare('SELECT * FROM sessions WHERE session_id = ?').get(ref) as SessionRow | undefined;
+    if (byId) return byId;
+    return this.db.prepare('SELECT * FROM sessions WHERE legacy_key = ?').get(ref) as SessionRow | undefined;
+  }
+
   /** 按 session_key 找会话（采集器重复扫描时用于对齐，不直接暴露给 UI）。 */
   getSessionByKey(sessionKey: string): SessionRecord | null {
     const row = this.db.prepare('SELECT * FROM sessions WHERE session_key = ?').get(sessionKey) as SessionRow | undefined;
@@ -410,13 +656,14 @@ export class SessionStore {
     sessionId: string,
     opts: { includeTurns?: boolean; turnLimit?: number; turnStart?: number; includeDeleted?: boolean; account?: ScopeAccount } = {},
   ): { session: SessionRecord; turns: SessionTurn[]; total_turns: number } | null {
-    const row = this.db.prepare('SELECT * FROM sessions WHERE session_id = ?').get(sessionId) as SessionRow | undefined;
+    const row = this.findSessionRow(sessionId);
     if (!row) return null;
     if (row.deleted_at !== null && !opts.includeDeleted) return null;
     const session = rowToSession(row);
     if (opts.account && !sessionInAccountScope(session, opts.account)) return null;
+    const canonicalId = row.session_id;
     const total = (this.db.prepare('SELECT COUNT(*) AS n FROM session_turns WHERE session_id = ?')
-      .get(sessionId) as { n: number }).n;
+      .get(canonicalId) as { n: number }).n;
     if (opts.includeTurns === false) return { session, turns: [], total_turns: total };
     const limit = clampInt(opts.turnLimit, 1, MAX_TURN_LIMIT, DEFAULT_TURN_LIMIT);
     const start = typeof opts.turnStart === 'number' && Number.isFinite(opts.turnStart)
@@ -424,9 +671,9 @@ export class SessionStore {
       : null;
     const rows = (start === null
       ? this.db.prepare('SELECT * FROM session_turns WHERE session_id = ? ORDER BY seq ASC LIMIT ?')
-        .all(sessionId, limit)
+        .all(canonicalId, limit)
       : this.db.prepare('SELECT * FROM session_turns WHERE session_id = ? AND seq >= ? ORDER BY seq ASC LIMIT ?')
-        .all(sessionId, start, limit)) as unknown as TurnRow[];
+        .all(canonicalId, start, limit)) as unknown as TurnRow[];
     return { session, turns: rows.map(rowToTurn), total_turns: total };
   }
 
@@ -647,8 +894,9 @@ export class SessionStore {
 
   /** share_session：只改可见性/置顶/归档，不触正文；不自动升降可见性由调用方显式传值决定。 */
   updateSharing(sessionId: string, patch: SessionSharePatch): SessionRecord | null {
-    const existing = this.db.prepare('SELECT * FROM sessions WHERE session_id = ?').get(sessionId) as SessionRow | undefined;
+    const existing = this.findSessionRow(sessionId);
     if (!existing || existing.deleted_at !== null) return null;
+    const canonicalId = existing.session_id;
     const now = this.now();
     const visibility = patch.visibility !== undefined
       ? (isSessionVisibility(patch.visibility) ? patch.visibility : existing.visibility)
@@ -662,8 +910,8 @@ export class SessionStore {
     this.db.prepare(`
       UPDATE sessions SET visibility = ?, pinned = ?, archived_at = ?, updated_at = ?
       WHERE session_id = ? AND deleted_at IS NULL
-    `).run(visibility, pinned, archivedAt, now, sessionId);
-    const row = this.db.prepare('SELECT * FROM sessions WHERE session_id = ?').get(sessionId) as SessionRow | undefined;
+    `).run(visibility, pinned, archivedAt, now, canonicalId);
+    const row = this.db.prepare('SELECT * FROM sessions WHERE session_id = ?').get(canonicalId) as SessionRow | undefined;
     return row ? rowToSession(row) : null;
   }
 }
