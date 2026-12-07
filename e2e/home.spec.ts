@@ -236,7 +236,7 @@ test.describe('REQ-005 首页与登录 · 点击级 E2E', () => {
     await page.getByRole('button', { name: /登出（清除本机会话）/ }).click();
     await expect(page.locator('#loginAccount')).toBeVisible();
     await expect(page.locator('[data-testid="login-session-valid"]')).toHaveCount(0);
-    expect(await page.evaluate(() => localStorage.getItem('session:realpage'))).toBeFalsy();
+    expect(await page.evaluate(() => sessionStorage.getItem('session:realpage'))).toBeFalsy();
 
     await page.goto(HOME);
     // 登录态文字已统一到壳层状态栏；概览页只保留未登录提示与「登录」入口的显隐

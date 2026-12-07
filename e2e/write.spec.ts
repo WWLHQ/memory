@@ -29,23 +29,27 @@ test.describe('写入页', () => {
     await expect(head).not.toContainText('WRITE');
     await expect(head).not.toContainText('INGEST');
     // 浏览器无宿主 L0 通道：如实提示「写密钥状态不可读，不猜已解锁」，并出就地解锁卡
-    await expect(page.locator('[data-testid="l0-status-error"]')).toContainText('不猜已解锁');
-    await expect(page.locator('[data-testid="l0-unlock-card"]')).toBeVisible();
+    const unlockCard = page.locator('[data-testid="l0-unlock-card"]');
+    await expect(unlockCard).toBeVisible();
+    await expect(unlockCard).toContainText('不猜已解锁');
     // 修复轮3：project_id 用户可修改（不再是 readonly）
     await expect(page.locator('[data-testid="f-project"]')).not.toHaveAttribute('readonly');
     expect(errors).toEqual([]);
   });
 
-  test('空内容 → 提交禁用', async ({ page }) => {
+  test('空内容 → 点击提交就地给出校验错误', async ({ page }) => {
     await page.goto(APP);
-    await expect(page.locator('[data-testid="submit"]')).toBeDisabled();
+    await page.locator('[data-testid="submit"]').click();
+    const errors = page.locator('[data-testid="form-errors"]');
+    await expect(errors).toBeVisible();
+    await expect(errors).toContainText('内容不能为空');
   });
 
   test('纯浏览器无主进程密钥环 → 写入如实报 E_L0_LOCKED，不产生回执/明文落库', async ({ page }) => {
     await page.goto(APP);
     // 批次40-B 起入库门槛会先拦「短且无硬事实」，这句话带 120 秒/504 状态码这类硬事实，
     // 因此能过质量门、把断言打在真正要观测的 E_L0_LOCKED 上。
-    await page.locator('[data-testid="f-content"]').fill('部署前必须检查数据库迁移脚本，上次回滚耗时 120 秒，网关报 504 状态码');
+    await page.locator('[data-testid="write-content"]').fill('部署前必须检查数据库迁移脚本，上次回滚耗时 120 秒，网关报 504 状态码');
     await expect(page.locator('[data-testid="submit"]')).toBeEnabled();
     await page.locator('[data-testid="submit"]').click();
     // 批次41-W：写密钥锁定不再甩原始 `E_L0_LOCKED`，而是就地出「解锁写密钥」提示（正文见 L0WriteUnlock 卡），

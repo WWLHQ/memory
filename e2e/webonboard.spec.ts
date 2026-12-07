@@ -34,7 +34,7 @@ test.describe('网页端接入页', () => {
     await expect(summary).toContainText('启用站点');
     await expect(summary).toContainText('正常');
     await expect(summary).toContainText('需登录');
-    await expect(summary).toContainText('本轮新增');
+    await expect(summary).toContainText('本轮新导出文件');
     await expect(summary).toContainText('不可用');
     await expect(page.locator('[data-testid="webonboard-tab-0"]')).toHaveAttribute('aria-selected', 'true');
     // 浏览器静态环境无主进程通道：自动采集如实降级，不伪造采集卡片/读数

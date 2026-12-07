@@ -45,12 +45,12 @@ async function login(page: import('playwright-core').Page) {
 }
 
 test.describe('登录态跨页共享', () => {
-  test('登录页登录后切到首页/接入页，不重复登录（同一 localStorage 会话）', async ({ page }) => {
+  test('登录页登录后切到首页/接入页，不重复登录（同一 sessionStorage 会话）', async ({ page }) => {
     const errors = collectErrors(page);
     await login(page);
 
-    // 会话已写入（跨页共享的载体）
-    const sid = await page.evaluate(() => localStorage.getItem('session:realpage'));
+    // 会话已写入（跨页共享的载体；安全整改后不再长期落 localStorage）
+    const sid = await page.evaluate(() => sessionStorage.getItem('session:realpage'));
     expect(sid).toBeTruthy();
 
     // 首页（OverviewPage）：读同一份会话 → 不出现登录门控（登录态文字统一在壳层状态栏，见图3 改造）
@@ -67,11 +67,11 @@ test.describe('登录态跨页共享', () => {
     expect(errors).toEqual([]);
   });
 
-  test('未登录时 localStorage 无 session；登录后才写入', async ({ page }) => {
+  test('未登录时 sessionStorage 无 session；登录后才写入', async ({ page }) => {
     const errors = collectErrors(page);
     await page.goto(LOGIN_APP);
     await expect(page.locator('[data-testid="login-page"]')).toBeVisible();
-    const before = await page.evaluate(() => localStorage.getItem('session:realpage'));
+    const before = await page.evaluate(() => sessionStorage.getItem('session:realpage'));
     expect(before).toBeFalsy();
     await expect(page.locator('[data-testid="login-session-valid"]')).toHaveCount(0);
 
@@ -80,7 +80,7 @@ test.describe('登录态跨页共享', () => {
     await page.getByRole('button', { name: /^登录$/ }).click();
     await expect(page.locator('[data-testid="login-session-valid"]')).toBeVisible({ timeout: 10_000 });
 
-    const after = await page.evaluate(() => localStorage.getItem('session:realpage'));
+    const after = await page.evaluate(() => sessionStorage.getItem('session:realpage'));
     expect(after).toBeTruthy();
     expect(after!.length).toBeGreaterThan(0);
 

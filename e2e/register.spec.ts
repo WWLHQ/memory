@@ -80,7 +80,7 @@ test.describe('用户注册功能', () => {
     await page.getByRole('button', { name: /^登录$/ }).click();
     await expect(page.locator('[data-testid="login-session-valid"]')).toBeVisible({ timeout: 10_000 });
     await expect(page.locator('[data-testid="login-session-valid"]')).toContainText(ACC);
-    expect(await page.evaluate(() => localStorage.getItem('session:realpage'))).toBeTruthy();
+    expect(await page.evaluate(() => sessionStorage.getItem('session:realpage'))).toBeTruthy();
     expect(errors).toEqual([]);
   });
 
@@ -123,6 +123,6 @@ test.describe('用户注册功能', () => {
     });
     expect(r.status).toBe(400);
     expect(r.body.reason).toBe('invalid_captcha');
-    expect(r.body.message).toContain('验证码错误');
+    expect(r.body.message).toContain('防脚本校验失败或已过期');
   });
 });

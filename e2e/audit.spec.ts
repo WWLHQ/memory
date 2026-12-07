@@ -93,7 +93,7 @@ test.describe('审计日志页 · 真实账本', () => {
       expect(res.ok).toBe(true);
     }
 
-    await page.addInitScript(([sid]) => localStorage.setItem('session:realpage', sid as string), [ADMIN_SID]);
+    await page.addInitScript(([sid]) => sessionStorage.setItem('session:realpage', sid as string), [ADMIN_SID]);
     await page.goto(APP_BACKEND);
     await expect(page.locator('[data-testid="audit-page"]')).toBeVisible();
 

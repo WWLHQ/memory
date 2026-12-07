@@ -63,7 +63,7 @@ test.describe('REQ-003 Agent 接入页 · 点击级 E2E', () => {
   // 同时预置真实持久化接入名单（3 张卡 = 卡片快照；Codex pref 以布尔 false 存储 → R3 回归）。
   test.beforeEach(async ({ page }) => {
     await page.addInitScript((sid) => {
-      localStorage.setItem('session:realpage', sid);
+      sessionStorage.setItem('session:realpage', sid);
       type Snap = {
         name: string; badge: string; label: string; method: string;
         conn: number; circuit: string; latency: number; fail: number; recover: number;
@@ -192,7 +192,7 @@ test.describe('REQ-003 Agent 接入页 · 点击级 E2E', () => {
     await expect(page.locator('#toast')).toContainText('no-card');
 
     await card.locator('[data-act="save"]').click();
-    await expect(page.locator('#toast')).toContainText('已保存 deepseek harness 接入配置');
+    await expect(page.locator('#toast')).toContainText('已保存 deepseek harness 接入档案');
 
     // 真实后端确实被调用（best-effort 镜像）
     await expect.poll(() => calls.length).toBeGreaterThan(0);

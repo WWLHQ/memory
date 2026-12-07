@@ -22,7 +22,7 @@ test.describe('会话交接页', () => {
     const errors = collectErrors(page);
     await page.goto(APP);
     await expect(page.locator('[data-testid="sessions-page"]')).toBeVisible();
-    await expect(page.locator('[data-testid="sessions-page"] h1')).toHaveText('会话交接');
+    await expect(page.locator('[data-testid="sessions-page"] h1')).toHaveText('项目共享');
     await expect(page.locator('[data-testid="sessions-coverage"]')).toContainText('采集源');
     await expect(page.locator('[data-testid="sessions-coverage"]')).toContainText('待总结');
     await expect(page.getByRole('button', { name: '导出会话包' })).toBeVisible();

@@ -27,12 +27,12 @@ async function gotoTab(page: Page, i: 0 | 1 | 2): Promise<void> {
 }
 
 test.describe('大模型配置页', () => {
-  test('C1 页面渲染：向量卡 384 维 + 4 用途表 + 反代理诚实空态（未配置引擎）', async ({ page }) => {
+  test('C1 页面渲染：向量卡 1024 维 + 4 用途表 + 反代理诚实空态（未配置引擎）', async ({ page }) => {
     const errors = collectErrors(page);
     await page.goto(APP);
     await expect(page.locator('[data-testid="models-page"]')).toBeVisible();
-    // 引擎页：向量 384 维
-    await expect(page.locator('[data-testid="vector-dims"]')).toContainText('384');
+    // 引擎页：默认 bge-m3 向量 1024 维
+    await expect(page.locator('[data-testid="vector-dims"]')).toContainText('1024');
     // 计费页：四用途表
     await gotoTab(page, 1);
     await expect(page.locator('[data-testid="usage-write"]')).toBeVisible();
@@ -70,22 +70,22 @@ test.describe('大模型配置页', () => {
       // 只读文案；accept 由 harness 全局容错接管（重复 accept 会报 already handled）
       dialogMsg = d.message();
     });
-    // 引擎页选模型 → 确认框含新维度与重嵌入估时
-    await page.locator('[data-testid="vector-select"]').selectOption('bge-m3');
-    expect(dialogMsg).toContain('1024');
+    // 引擎页选模型 → 确认框含新维度与重嵌入估时（默认 bge-m3/1024 → 选 st/384）
+    await page.locator('[data-testid="vector-select"]').selectOption('st');
+    expect(dialogMsg).toContain('384');
     expect(dialogMsg).toContain('重嵌入');
-    await expect(page.locator('[data-testid="vector-dims"]')).toContainText('1024');
+    await expect(page.locator('[data-testid="vector-dims"]')).toContainText('384');
     // 保存前不伪造重建进度：选择即可继续操作（R5 锁定仅在真实保存期间）
     await expect(page.locator('[data-testid="vector-select"]')).toBeEnabled();
     // 保存在计费页
     await gotoTab(page, 1);
     await page.locator('[data-testid="save-config"]').click();
     await expect(page.locator('[data-testid="toast"]')).toContainText('已持久化');
-    await expect(page.locator('[data-testid="toast"]')).toContainText('1024 维');
+    await expect(page.locator('[data-testid="toast"]')).toContainText('384 维');
     // 真落盘：刷新后配置仍在（localStorage）
     await page.reload();
-    await expect(page.locator('[data-testid="vector-select"]')).toHaveValue('bge-m3');
-    await expect(page.locator('[data-testid="vector-dims"]')).toContainText('1024');
+    await expect(page.locator('[data-testid="vector-select"]')).toHaveValue('st');
+    await expect(page.locator('[data-testid="vector-dims"]')).toContainText('384');
   });
 
   test('R2 Key 脱敏：勾网络通道并输入 Key → 展示为 [API_KEY:xx****]', async ({ page }) => {

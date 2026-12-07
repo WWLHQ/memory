@@ -7,7 +7,7 @@ import { dirname, join, basename, extname, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer as createHomeServer } from '../src/home/server.ts';
 import type { HomeServer } from '../src/home/server.ts';
-import { importLockSnapshot } from '../src/auth/loginService.ts';
+import { importLockSnapshot, resetAuthStore } from '../src/auth/loginService.ts';
 import type { RunningServer } from '../src/agentOnboard/server.ts';
 import { InMemoryStorage } from '../src/core/memagent/storage.ts';
 import { InMemoryPersonalStore } from '../src/core/memagent/personalStore.ts';
@@ -39,6 +39,11 @@ export interface StaticServer {
  * @param subdir 相对仓库根的服务子目录（如 'dist'）；缺省则服务整个仓库
  */
 export function startStatic(port = 8123, subdir = ''): Promise<StaticServer> {
+  // loginService 的账号表是模块级 Map，单 worker 串跑多个 spec 时会沿用上一个 spec 的
+  // 账号/管理员口令（例如前一个 spec 改过 admin 密码 → 下一个 spec 播种被「已有 admin 不覆盖」
+  // 挡住，登录直接 401）。生产每次起服都是新进程，这里在每个 spec 起静态站点时等价重启一次。
+  // 必须放在 spec 预注册测试账号之前（startStatic 均先于 registerAccount 调用）。
+  resetAuthStore();
   const base = normalize(join(ROOT, subdir));
   // Windows 路径大小写不敏感：越界判定必须同口径比较，且前缀边界是目录分隔符
   const baseLower = base.toLowerCase();

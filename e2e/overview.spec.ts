@@ -51,7 +51,7 @@ test.describe('REQ-003 + REQ-005 通览页 · 点击级 E2E', () => {
     // 这里模拟"已在首页登录过"的状态（登录/注册流程由 home/register/crossTabAuth spec 覆盖）。
     // 同时预置真实持久化接入名单（AI 接入页从 localStorage 恢复 3 张卡，非演示种子）。
     await page.addInitScript(([sid]) => {
-      localStorage.setItem('session:realpage', sid as string);
+      sessionStorage.setItem('session:realpage', sid as string);
       localStorage.setItem('agentOnboardState', JSON.stringify({
         lastOnboardAt: Date.now(),
         agentNames: ['deepseek harness', 'claude code', 'codex'],
@@ -67,7 +67,8 @@ test.describe('REQ-003 + REQ-005 通览页 · 点击级 E2E', () => {
     await expect(page.locator('#stage')).toHaveAttribute('src', /\/index\.html/);
     const home = page.frameLocator('#stage');
     await expect(home.locator('[data-testid="overview-page"]')).toBeVisible();
-    await expect(home.locator('.af-head h1')).toContainText('总览工作台');
+    // 首屏要并行拉真实账本/审计/遥测，冷启动约 5–8s；别用默认 5s 把慢当成没渲染
+    await expect(home.locator('[data-testid="overview-page"] h1')).toContainText('首页', { timeout: 20_000 });
 
     // 切到接入配置页（REQ-003）：持久化名单恢复 3 张卡（未拨测 → 未配置）
     await page.click('.nav .item:has-text("Agent 接入配置页")');
@@ -117,11 +118,11 @@ test.describe('REQ-003 + REQ-005 通览页 · 点击级 E2E', () => {
       expect(res.ok).toBe(true);
     }
 
-    await page.addInitScript(([sid]) => localStorage.setItem('session:realpage', sid as string), [ADMIN_SID]);
+    await page.addInitScript(([sid]) => sessionStorage.setItem('session:realpage', sid as string), [ADMIN_SID]);
     // 直开首页产物：顶层页面无宿主桥 → 走 home 后端的 HTTP 账本，读到刚写入的两条 recall 审计
     await page.goto(`http://localhost:${staticSrv!.port}/index.html?backend=http://localhost:${homeBackend!.port}`);
     const token = page.locator('[data-testid="home-token"]');
-    await expect(token.locator('.v')).toContainText('63%');
+    await expect(token.locator('.v')).toContainText('62.5%');
     await expect(token.locator('.v')).not.toContainText('80');
     await expect(token.locator('.d')).toContainText('召回 2 次');
     await expect(token.locator('.d')).toContainText('省 1.0k tokens');

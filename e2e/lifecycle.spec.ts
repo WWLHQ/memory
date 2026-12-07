@@ -74,7 +74,7 @@ test.afterAll(async () => {
 });
 
 async function openSeeded(page: import('playwright-core').Page): Promise<void> {
-  await page.addInitScript(([sid]) => localStorage.setItem('session:realpage', sid as string), [ADMIN_SID]);
+  await page.addInitScript(([sid]) => sessionStorage.setItem('session:realpage', sid as string), [ADMIN_SID]);
   await page.goto(APP);
   await expect(page.locator('[data-testid="lifecycle-page"]')).toBeVisible();
 }

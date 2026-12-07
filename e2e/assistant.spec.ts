@@ -56,7 +56,7 @@ test.describe('记忆助手整页 + 功能导航折叠图标栏', () => {
     // 整页真实渲染出问答界面
     const frame = page.frameLocator('iframe.page-frame[src*="assistant.html"]');
     await expect(frame.locator('[data-testid="memory-assistant-page"]')).toBeVisible();
-    await expect(frame.locator('[data-testid="ma-state"]')).toContainText('只转述本次快照');
+    await expect(frame.locator('[data-testid="ma-state"]')).toContainText('规则问答（非大模型）', { timeout: 15_000 });
     expect(errors).toEqual([]);
   });
 

@@ -105,10 +105,10 @@ test.describe('壳层 · 登录弹窗与右键菜单（真实后端）', () => {
     await expect(page.locator('[data-testid="slm-session-team"]')).toHaveText(TEAM);
     await expect(page.locator('[data-testid="slm-session-role"]')).toHaveText(/管理员|成员/);
     await expect(page.locator('[data-testid="slm-notice"]')).toContainText('登录成功');
-    // 状态区如实显示身份；会话仍存 session:realpage
+    // 状态区如实显示身份；会话存 sessionStorage（安全整改后不落 localStorage）
     await expect(page.locator('[data-testid="shell-avatar"]')).toBeVisible();
     await expect(page.locator('[data-testid="sb-session"]')).toContainText(ACCOUNT);
-    const sid = await page.evaluate(() => localStorage.getItem('session:realpage'));
+    const sid = await page.evaluate(() => sessionStorage.getItem('session:realpage'));
     expect(sid).toBeTruthy();
 
     // 登出：真实 /api/logout + 清除本机会话
@@ -116,7 +116,7 @@ test.describe('壳层 · 登录弹窗与右键菜单（真实后端）', () => {
     await expect(page.locator('[data-testid="slm-notice"]')).toContainText('已登出');
     await expect(page.locator('[data-testid="slm-account"]')).toBeVisible();
     await expect(page.locator('[data-testid="sb-session"]')).toContainText('只读');
-    expect(await page.evaluate(() => localStorage.getItem('session:realpage'))).toBeNull();
+    expect(await page.evaluate(() => sessionStorage.getItem('session:realpage'))).toBeNull();
     expect(errors).toEqual([]);
   });
 
@@ -322,12 +322,12 @@ test.describe('壳层 · 登录弹窗与右键菜单（真实后端）', () => {
     await expect(page.locator('[data-testid^="shell-tab-"]').filter({ hasText: '个人记忆' })).toBeVisible();
 
     // MCP 接入：连接组新页。壳层 iframe 走父窗口桥，但浏览器态的顶层没有原生宿主能力
-    // → 面板如实降级为「读取本机配置失败」，绝不列出客户端、绝不写「已接入」。
+    // → KPI 如实显示「未取数」，绝不列出客户端、绝不写「已接入」。
     await page.getByRole('treeitem', { name: 'MCP 接入', exact: true }).click();
     const mcpFrame = page.frameLocator('iframe.page-frame[title*="mcp.html"]');
     await expect(mcpFrame.locator('[data-testid="mcp-page"]')).toBeVisible();
     await expect(mcpFrame.locator('[data-testid="mcp-clients"]')).toBeVisible();
-    await expect(mcpFrame.locator('[data-testid="mcp-scan-error"]')).toContainText('读取本机配置失败');
+    await expect(mcpFrame.locator('[data-testid="mcp-summary"]')).toContainText('未实测');
     await expect(mcpFrame.locator('[data-testid="mcp-table"]')).toHaveCount(0);
     // 没有真扫结果时连「七态总览」都不渲染：不把未知渲染成「已接入」
     await expect(mcpFrame.locator('[data-testid="mcp-state-summary"]')).toHaveCount(0);
@@ -353,10 +353,12 @@ test.describe('壳层 · 登录弹窗与右键菜单（真实后端）', () => {
     // 绝不把「读不到」渲染成「当前账本无待裁决冲突」的空态，也绝不编造队列行。
     // （真实空账本的诚实空态与真实行由 dispute.spec.ts / 单测在无桥环境覆盖。）
     await expect(frame.locator('[data-testid="kernel-error"]')).toBeVisible({ timeout: 15000 });
-    await expect(frame.locator('[data-testid="kernel-error-title"]')).toContainText('读取待裁决冲突队列失败');
+    await expect(frame.locator('[data-testid="kernel-error"]')).toContainText('冲突队列不可用');
     await expect(frame.locator('[data-testid="dispute-empty"]')).toHaveCount(0);
     await expect(frame.locator('[data-testid^="queue-item-"]')).toHaveCount(0);
-    await expect(frame.locator('[data-testid="dispute-filter"]')).toHaveCount(0);
+    await expect(frame.locator('[data-testid="dispute-filter"]')).toBeVisible();
+    // 筛选项如实置灰为「不可用」，不是可操作的空队列
+    await expect(frame.locator('[data-testid="dispute-filter"] button').first()).toBeDisabled();
     await expect(frame.locator('[data-testid="verdict-panel"]')).toHaveCount(0);
     await expect(frame.locator('[data-testid="audit-log"]')).toHaveCount(0);
     expect(errors).toEqual([]);
