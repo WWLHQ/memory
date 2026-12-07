@@ -21,19 +21,24 @@ import {
   isSessionVisibility,
   normalizeSessionTitle,
   type SessionAppendResult,
+  type SessionForgetResult,
   type SessionHealth,
   type SessionLegacyBackfillResult,
   type SessionListFilter,
   type SessionListPage,
   type SessionRecord,
   type SessionRef,
+  type SessionRetentionResult,
   type SessionSharePatch,
+  type SessionSourceHealth,
+  type SessionSourceScanStat,
   type SessionStatus,
   type SessionSummarySource,
   type SessionTurn,
   type SessionTurnInput,
   type SessionTurnLinkResult,
   type SessionVisibility,
+  SESSION_RETENTION_DEFAULTS,
 } from './sessionTypes.ts';
 
 /** 存储层只需要这两个方法；不把整个 DatabaseSync 暴露给会话业务。 */
@@ -182,6 +187,8 @@ export class SessionStore {
   private readonly db: SessionDb;
   private readonly now: () => number;
   private readonly idFactory: (now: number) => string;
+  /** 状态刷新节流：列表/覆盖页高频读，最多每分钟落一次 idle/closed。 */
+  private lastStatusRefresh = 0;
 
   constructor(db: SessionDb, opts: SessionStoreOptions = {}) {
     this.db = db;
@@ -241,6 +248,20 @@ export class SessionStore {
       );
       CREATE INDEX IF NOT EXISTS idx_session_turns_session_seq
         ON session_turns(session_id, seq);
+
+      -- P1 源健康度：每个采集源一行；只存计数/时间/原因码，不存正文。
+      CREATE TABLE IF NOT EXISTS session_source_health (
+        agent           TEXT PRIMARY KEY,
+        last_scan_at    INTEGER,
+        last_nonzero_at INTEGER,
+        zero_streak_days INTEGER NOT NULL DEFAULT 0,
+        files_seen      INTEGER NOT NULL DEFAULT 0,
+        files_changed   INTEGER NOT NULL DEFAULT 0,
+        turns_new       INTEGER NOT NULL DEFAULT 0,
+        sessions_new    INTEGER NOT NULL DEFAULT 0,
+        reason          TEXT,
+        updated_at      INTEGER NOT NULL
+      );
     `);
     // Phase 2 迁移：旧库没有 pinned/archived_at，就地补列（只加元数据，不动正文）。
     const cols = this.db.prepare('PRAGMA table_info(sessions)').all() as unknown as Array<{ name: string }>;
@@ -294,6 +315,11 @@ export class SessionStore {
         const existing = this.db
           .prepare('SELECT * FROM sessions WHERE session_key = ?')
           .get(sessionKey) as SessionRow | undefined;
+        // 已遗忘的墓碑不能因重新扫描而复活：session_key 仍保留，但轮次/摘要不再写回。
+        if (existing && existing.deleted_at !== null) {
+          result.turnsSkipped += group.length;
+          continue;
+        }
         const first = group[0];
         // 标题只认首条 user；只有 assistant 的会话用来源文件名兜底，不能拿“我先看一下”当标题。
         const titleSource = group.find((t) => t.role === 'user');
@@ -392,6 +418,7 @@ export class SessionStore {
               WHEN ? IS NULL THEN last_activity_at
               WHEN ? > last_activity_at THEN ?
               ELSE last_activity_at END,
+            status = CASE WHEN status = 'error' THEN status ELSE ? END,
             updated_at = ?
           WHERE session_id = ?
         `).run(
@@ -399,6 +426,7 @@ export class SessionStore {
           agg.min_ts, agg.min_ts, agg.min_ts,
           agg.max_ts, agg.max_ts, agg.max_ts,
           agg.max_ts, agg.max_ts, agg.max_ts,
+          sessionStatusOf(Math.max(agg.max_ts ?? now, existing?.last_activity_at ?? now), now),
           now, sessionId,
         );
         result.session_ids.push(sessionId);
@@ -656,6 +684,7 @@ export class SessionStore {
     sessionId: string,
     opts: { includeTurns?: boolean; turnLimit?: number; turnStart?: number; includeDeleted?: boolean; account?: ScopeAccount } = {},
   ): { session: SessionRecord; turns: SessionTurn[]; total_turns: number } | null {
+    this.refreshStatuses();
     const row = this.findSessionRow(sessionId);
     if (!row) return null;
     if (row.deleted_at !== null && !opts.includeDeleted) return null;
@@ -678,6 +707,7 @@ export class SessionStore {
   }
 
   listSessions(filter: SessionListOptions = {}): SessionListPage {
+    this.refreshStatuses();
     const where: string[] = [];
     const params: Array<string | number> = [];
     if (!filter.includeDeleted) where.push('deleted_at IS NULL');
@@ -733,6 +763,7 @@ export class SessionStore {
 
   /** 按来源 Agent 聚合真实覆盖读数；只读计数，不返回正文/来源路径。 */
   coverage(account?: ScopeAccount): SessionAgentCoverage[] {
+    this.refreshStatuses();
     if (account && account.is_admin !== true) {
       const rows = this.db.prepare(`
         SELECT * FROM sessions
@@ -766,6 +797,7 @@ export class SessionStore {
 
   /** 当前账号可见的项目聚合（项目筛选器的真实来源）。 */
   projects(account?: ScopeAccount): Array<{ project_id: string; sessions: number }> {
+    this.refreshStatuses();
     if (account && account.is_admin !== true) {
       const rows = this.db.prepare('SELECT * FROM sessions WHERE deleted_at IS NULL AND archived_at IS NULL')
         .all() as unknown as SessionRow[];
@@ -797,6 +829,7 @@ export class SessionStore {
   }
 
   health(account?: ScopeAccount): SessionHealth {
+    this.refreshStatuses();
     const isPending = (x: SessionRecord): boolean => x.summary_source === 'none' || !x.summary_json;
     if (account && account.is_admin !== true) {
       const rows = this.db.prepare('SELECT * FROM sessions WHERE deleted_at IS NULL').all() as unknown as SessionRow[];
@@ -890,6 +923,224 @@ export class SessionStore {
       LIMIT ?
     `).all(...params) as unknown as SessionRow[];
     return rows.map(rowToSession);
+  }
+
+  /**
+   * 状态刷新：active（5 分钟内）/idle（24 小时内）/closed（更早）。
+   * error 保留人工/采集失败态，不被按时间冲掉。节流 60s，避免列表页每次读都写库。
+   */
+  refreshStatuses(now = this.now(), force = false): number {
+    if (!force && now - this.lastStatusRefresh < 60_000) return 0;
+    this.lastStatusRefresh = now;
+    let changes = 0;
+    const run = (sql: string, params: Array<string | number>): void => {
+      const info = this.db.prepare(sql).run(...params);
+      changes += Number(info.changes ?? 0);
+    };
+    run(`UPDATE sessions SET status = 'active'
+      WHERE deleted_at IS NULL AND status <> 'error'
+        AND status <> 'active' AND last_activity_at >= ?`, [now - 5 * 60_000]);
+    run(`UPDATE sessions SET status = 'idle'
+      WHERE deleted_at IS NULL AND status <> 'error'
+        AND status <> 'idle' AND last_activity_at < ? AND last_activity_at >= ?`, [now - 5 * 60_000, now - 24 * 60 * 60_000]);
+    run(`UPDATE sessions SET status = 'closed'
+      WHERE deleted_at IS NULL AND status <> 'error'
+        AND status <> 'closed' AND last_activity_at < ?`, [now - 24 * 60 * 60_000]);
+    return changes;
+  }
+
+  /**
+   * 遗忘一个会话（P1）：保留 session_id/session_key 墓碑防止重扫复活，
+   * 删除全部脱敏轮次与摘要，并清空标题/来源定位；不触碰 memories 表里的历史记忆。
+   */
+  forgetSession(sessionId: string, opts: { now?: number } = {}): SessionForgetResult | null {
+    const row = this.findSessionRow(sessionId);
+    if (!row) return null;
+    const now = opts.now ?? this.now();
+    if (row.deleted_at !== null) {
+      return { session_id: row.session_id, turns_deleted: 0, forgotten_at: row.deleted_at, already_forgotten: true };
+    }
+    let turnsDeleted = 0;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const turnInfo = this.db.prepare('DELETE FROM session_turns WHERE session_id = ?').run(row.session_id);
+      turnsDeleted = Number(turnInfo.changes ?? 0);
+      this.db.prepare(`
+        UPDATE sessions SET
+          deleted_at = ?, archived_at = COALESCE(archived_at, ?), status = 'closed',
+          title = '（已遗忘）', source_locator = NULL, native_session_id = NULL,
+          summary_json = NULL, summary_text = NULL, summary_version = NULL,
+          summary_source = 'none', summary_model = NULL, summary_at = NULL, summary_confidence = NULL,
+          turn_count = 0, user_turn_count = 0, assistant_turn_count = 0, updated_at = ?
+        WHERE session_id = ? AND deleted_at IS NULL
+      `).run(now, now, now, row.session_id);
+      this.db.exec('COMMIT');
+    } catch (e) {
+      try { this.db.exec('ROLLBACK'); } catch { /* 保留原错误 */ }
+      throw e;
+    }
+    return { session_id: row.session_id, turns_deleted: turnsDeleted, forgotten_at: now, already_forgotten: false };
+  }
+
+  /**
+   * 保留期（P1）：摘要 180 天、原文轮次 90 天、总库 1GB；超容量先清最旧原文，摘要保留。
+   * 只删 session_turns / 摘要列，不删 sessions 元数据；墓碑不受影响。
+   */
+  purgeSessionRetention(opts: {
+    now?: number;
+    summaryDays?: number;
+    rawDays?: number;
+    maxBytes?: number;
+  } = {}): SessionRetentionResult {
+    const now = opts.now ?? this.now();
+    const summaryDays = clampInt(opts.summaryDays, 1, 3650, SESSION_RETENTION_DEFAULTS.summaryDays);
+    const rawDays = clampInt(opts.rawDays, 1, 3650, SESSION_RETENTION_DEFAULTS.rawDays);
+    const maxBytes = typeof opts.maxBytes === 'number' && Number.isFinite(opts.maxBytes)
+      ? Math.max(16 * 1024 * 1024, Math.trunc(opts.maxBytes))
+      : SESSION_RETENTION_DEFAULTS.maxBytes;
+    const summaryCutoff = now - summaryDays * 86_400_000;
+    const rawCutoff = now - rawDays * 86_400_000;
+    const bytesBefore = this.storageBytes();
+    let summariesCleared = 0;
+    let turnsDeleted = 0;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const summaryInfo = this.db.prepare(`
+        UPDATE sessions SET
+          summary_json = NULL, summary_text = NULL, summary_version = NULL,
+          summary_source = 'none', summary_model = NULL, summary_at = NULL, summary_confidence = NULL
+        WHERE deleted_at IS NULL AND summary_at IS NOT NULL AND summary_at < ?
+      `).run(summaryCutoff);
+      summariesCleared = Number(summaryInfo.changes ?? 0);
+      const turnInfo = this.db.prepare(`
+        DELETE FROM session_turns
+        WHERE (ts IS NOT NULL AND ts < ?)
+           OR (ts IS NULL AND session_id IN (
+             SELECT session_id FROM sessions WHERE last_activity_at < ?
+           ))
+      `).run(rawCutoff, rawCutoff);
+      turnsDeleted += Number(turnInfo.changes ?? 0);
+      // 按总容量上限继续清最旧轮次（每批 500，最多 40 批；不删除摘要）。
+      let sizeTrimmed = false;
+      for (let i = 0; i < 40; i++) {
+        if (this.storageBytes() <= maxBytes) break;
+        sizeTrimmed = true;
+        const batch = this.db.prepare(`
+          DELETE FROM session_turns WHERE turn_id IN (
+            SELECT turn_id FROM session_turns ORDER BY COALESCE(ts, 0) ASC, turn_id ASC LIMIT 500
+          )
+        `).run();
+        const n = Number(batch.changes ?? 0);
+        turnsDeleted += n;
+        if (n === 0) break;
+      }
+      // 轮次删除后重算元数据计数；摘要与可见性不动。
+      this.db.exec(`
+        UPDATE sessions SET
+          turn_count = (SELECT COUNT(*) FROM session_turns t WHERE t.session_id = sessions.session_id),
+          user_turn_count = (SELECT COUNT(*) FROM session_turns t WHERE t.session_id = sessions.session_id AND t.role = 'user'),
+          assistant_turn_count = (SELECT COUNT(*) FROM session_turns t WHERE t.session_id = sessions.session_id AND t.role = 'assistant')
+      `);
+      this.db.exec('COMMIT');
+      // 文件页不会因 DELETE 自动缩小；确实超容量时做一次 VACUUM（放在事务外）。
+      if (sizeTrimmed) {
+        try { this.db.exec('VACUUM'); } catch { /* 后台任务失败不阻塞；下次再试 */ }
+      }
+      return {
+        summaries_cleared: summariesCleared,
+        turns_deleted: turnsDeleted,
+        bytes_before: bytesBefore,
+        bytes_after: this.storageBytes(),
+        max_bytes: maxBytes,
+        summary_days: summaryDays,
+        raw_days: rawDays,
+        size_trimmed: sizeTrimmed,
+        ran_at: now,
+      };
+    } catch (e) {
+      try { this.db.exec('ROLLBACK'); } catch { /* 保留原错误 */ }
+      throw e;
+    }
+  }
+
+  /** 记录本轮采集源健康度；无新增时按最近一次有新增时间累计 0 新增天数。 */
+  recordSourceHealth(stats: readonly SessionSourceScanStat[], now = this.now()): SessionSourceHealth[] {
+    const out: SessionSourceHealth[] = [];
+    for (const stat of stats) {
+      const agent = String(stat.agent ?? '').trim();
+      if (!agent) continue;
+      const prev = this.db.prepare('SELECT * FROM session_source_health WHERE agent = ?')
+        .get(agent) as unknown as {
+          agent: string; last_scan_at: number | null; last_nonzero_at: number | null;
+          zero_streak_days: number; files_seen: number; files_changed: number;
+          turns_new: number; sessions_new: number; reason: string | null; updated_at: number;
+        } | undefined;
+      const nonzero = Number(stat.turns_new ?? 0) > 0 || Number(stat.sessions_new ?? 0) > 0;
+      const lastNonzero = nonzero ? now : (prev?.last_nonzero_at ?? null);
+      const zeroStreak = nonzero
+        ? 0
+        : lastNonzero === null
+          ? 1
+          : Math.max(1, Math.floor((now - lastNonzero) / 86_400_000));
+      const reason = typeof stat.reason === 'string' && stat.reason.trim() !== '' ? stat.reason.trim() : null;
+      this.db.prepare(`
+        INSERT INTO session_source_health
+          (agent, last_scan_at, last_nonzero_at, zero_streak_days, files_seen, files_changed, turns_new, sessions_new, reason, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(agent) DO UPDATE SET
+          last_scan_at = excluded.last_scan_at,
+          last_nonzero_at = excluded.last_nonzero_at,
+          zero_streak_days = excluded.zero_streak_days,
+          files_seen = excluded.files_seen,
+          files_changed = excluded.files_changed,
+          turns_new = excluded.turns_new,
+          sessions_new = excluded.sessions_new,
+          reason = excluded.reason,
+          updated_at = excluded.updated_at
+      `).run(
+        agent, now, lastNonzero, zeroStreak,
+        Math.max(0, Math.trunc(Number(stat.files_seen ?? 0))),
+        Math.max(0, Math.trunc(Number(stat.files_changed ?? 0))),
+        Math.max(0, Math.trunc(Number(stat.turns_new ?? 0))),
+        Math.max(0, Math.trunc(Number(stat.sessions_new ?? 0))),
+        reason, now,
+      );
+      out.push({
+        agent, last_scan_at: now,
+        ...(lastNonzero !== null ? { last_nonzero_at: lastNonzero } : {}),
+        zero_streak_days: zeroStreak,
+        files_seen: Math.max(0, Math.trunc(Number(stat.files_seen ?? 0))),
+        files_changed: Math.max(0, Math.trunc(Number(stat.files_changed ?? 0))),
+        turns_new: Math.max(0, Math.trunc(Number(stat.turns_new ?? 0))),
+        sessions_new: Math.max(0, Math.trunc(Number(stat.sessions_new ?? 0))),
+        ...(reason ? { reason } : {}),
+        updated_at: now,
+      });
+    }
+    return out;
+  }
+
+  /** 全部源健康度（按最近扫描倒序）；未扫描过的源不会伪造 0。 */
+  sourceHealth(): SessionSourceHealth[] {
+    const rows = this.db.prepare(`
+      SELECT * FROM session_source_health ORDER BY last_scan_at DESC, agent ASC
+    `).all() as unknown as Array<{
+      agent: string; last_scan_at: number | null; last_nonzero_at: number | null;
+      zero_streak_days: number; files_seen: number; files_changed: number;
+      turns_new: number; sessions_new: number; reason: string | null; updated_at: number;
+    }>;
+    return rows.map((r) => ({
+      agent: r.agent,
+      ...(r.last_scan_at !== null ? { last_scan_at: r.last_scan_at } : {}),
+      ...(r.last_nonzero_at !== null ? { last_nonzero_at: r.last_nonzero_at } : {}),
+      zero_streak_days: Number(r.zero_streak_days ?? 0),
+      files_seen: Number(r.files_seen ?? 0),
+      files_changed: Number(r.files_changed ?? 0),
+      turns_new: Number(r.turns_new ?? 0),
+      sessions_new: Number(r.sessions_new ?? 0),
+      ...(r.reason ? { reason: r.reason } : {}),
+      updated_at: r.updated_at,
+    }));
   }
 
   /** share_session：只改可见性/置顶/归档，不触正文；不自动升降可见性由调用方显式传值决定。 */

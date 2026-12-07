@@ -288,4 +288,101 @@ describe('SessionStore', () => {
     expect(row.visibility).toBe('project');
     expect(row.turn_count).toBe(1);
   });
+
+  it('refreshStatuses：按最近活动切 active/idle/closed，error 保持；60 秒内节流', () => {
+    const { store, storage } = makeStore(10_000);
+    store.appendTurns([
+      turn({ session_key: 'active', ts: 10_000, content: '刚活动' }),
+      turn({ session_key: 'idle', ts: 10_000 - 6 * 60_000, content: '六分钟前' }),
+      turn({ session_key: 'closed', ts: 10_000 - 25 * 60 * 60_000, content: '一天前' }),
+      turn({ session_key: 'err', ts: 10_000, content: '异常会话' }),
+    ]);
+    const err = store.listSessions().items.find((s) => s.session_key === 'err')!;
+    storage.getSessionDb().prepare("UPDATE sessions SET status = 'error' WHERE session_id = ?").run(err.session_id);
+
+    const changed = store.refreshStatuses(10_000, true);
+    expect(changed).toBeGreaterThan(0);
+    const byKey = new Map(store.listSessions().items.map((s) => [s.session_key, s.status]));
+    expect(byKey.get('active')).toBe('active');
+    expect(byKey.get('idle')).toBe('idle');
+    expect(byKey.get('closed')).toBe('closed');
+    expect(byKey.get('err')).toBe('error');
+    expect(store.refreshStatuses(10_000 + 30_000, false)).toBe(0);
+  });
+
+  it('forgetSession：写墓碑并删轮次，幂等；后续同 key 追加不复活', () => {
+    const { store, storage } = makeStore(10_000);
+    store.appendTurns([
+      turn({ session_key: 'k1', seq: 0, content: '要遗忘的会话', ts: 9000 }),
+      turn({ session_key: 'k1', seq: 1, role: 'assistant', content: '回答', ts: 9001 }),
+    ]);
+    const id = store.listSessions().items[0].session_id;
+    const r = store.forgetSession(id, { now: 10_000 });
+    expect(r).toMatchObject({ session_id: id, turns_deleted: 2, already_forgotten: false });
+    expect(store.getSession(id)).toBeNull();
+    expect(store.listSessions().total).toBe(0);
+    const tomb = store.getSession(id, { includeDeleted: true })!;
+    expect(tomb.session.deleted_at).toBe(10_000);
+    expect(tomb.session.title).toBe('（已遗忘）');
+    expect(tomb.session.summary_json).toBeUndefined();
+    expect(tomb.total_turns).toBe(0);
+    expect(store.forgetSession(id)).toMatchObject({ already_forgotten: true, turns_deleted: 0 });
+
+    const again = store.appendTurns([turn({ session_key: 'k1', seq: 2, content: '不应复活', ts: 11_000 })]);
+    expect(again.turnsInserted).toBe(0);
+    expect(store.getSession(id)).toBeNull();
+    expect((storage.getSessionDb().prepare('SELECT COUNT(*) AS n FROM session_turns').get() as { n: number }).n).toBe(0);
+  });
+
+  it('purgeSessionRetention：过期摘要与原文按天清理，最近会话保留', () => {
+    const { store, storage } = makeStore(200 * 86_400_000);
+    store.appendTurns([
+      turn({ session_key: 'old', ts: 1000, content: '很旧的会话' }),
+      turn({ session_key: 'old', seq: 1, role: 'assistant', content: '旧回答', ts: 2000 }),
+      turn({ session_key: 'new', ts: 200 * 86_400_000 - 1000, content: '最近的会话' }),
+    ]);
+    const rows = store.listSessions().items;
+    const oldId = rows.find((s) => s.session_key === 'old')!.session_id;
+    const newId = rows.find((s) => s.session_key === 'new')!.session_id;
+    storage.getSessionDb().prepare(`
+      UPDATE sessions SET summary_json = '{}', summary_text = '旧摘要', summary_version = 1,
+        summary_source = 'heuristic', summary_at = 1000 WHERE session_id = ?
+    `).run(oldId);
+    storage.getSessionDb().prepare(`
+      UPDATE sessions SET summary_json = '{}', summary_text = '新摘要', summary_version = 1,
+        summary_source = 'heuristic', summary_at = ? WHERE session_id = ?
+    `).run(200 * 86_400_000, newId);
+
+    const r = store.purgeSessionRetention({ now: 200 * 86_400_000, summaryDays: 180, rawDays: 90 });
+    expect(r.summaries_cleared).toBe(1);
+    expect(r.turns_deleted).toBe(2);
+    expect(store.getSession(oldId, { includeTurns: false })!.session.summary_json).toBeUndefined();
+    expect(store.getSession(oldId)!.total_turns).toBe(0);
+    expect(store.getSession(newId)!.total_turns).toBe(1);
+    expect(store.getSession(newId, { includeTurns: false })!.session.summary_text).toBe('新摘要');
+  });
+
+  it('recordSourceHealth：0 新增按天累计，只有真实新增才清零；未扫描源不伪造', () => {
+    const { store } = makeStore(10 * 86_400_000);
+    expect(store.sourceHealth()).toEqual([]);
+    store.recordSourceHealth([{
+      agent: 'codex', files_seen: 3, files_changed: 1, turns_new: 0, sessions_new: 0, reason: 'no_new_turns',
+    }], 10 * 86_400_000);
+    let h = store.sourceHealth()[0];
+    expect(h).toMatchObject({ agent: 'codex', zero_streak_days: 1, files_changed: 1, reason: 'no_new_turns' });
+
+    store.recordSourceHealth([{
+      agent: 'codex', files_seen: 3, files_changed: 1, turns_new: 2, sessions_new: 1,
+    }], 10 * 86_400_000 + 60_000);
+    h = store.sourceHealth()[0];
+    expect(h.zero_streak_days).toBe(0);
+    expect(h.last_nonzero_at).toBe(10 * 86_400_000 + 60_000);
+
+    store.recordSourceHealth([{
+      agent: 'codex', files_seen: 3, files_changed: 1, turns_new: 0, sessions_new: 0,
+    }], 12 * 86_400_000 + 60_000);
+    h = store.sourceHealth()[0];
+    expect(h.zero_streak_days).toBe(2);
+    expect(store.sourceHealth().find((x) => x.agent === 'claude-code')).toBeUndefined();
+  });
 });

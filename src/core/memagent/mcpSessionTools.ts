@@ -394,6 +394,60 @@ export async function runShareSessionTool(
   };
 }
 
+/**
+ * forget_session（P1）：墓碑 + 删除该会话的脱敏轮次与摘要。
+ * 只允许 owner/admin；只删会话表，不删 memories 里的历史记忆，也不碰 L0。
+ */
+export async function runForgetSessionTool(
+  store: SessionStore | null | undefined,
+  storage: StorageBackend,
+  args: Record<string, unknown>,
+  account: ScopeAccount,
+): Promise<Record<string, unknown>> {
+  const s = requireStore(store);
+  const sid = typeof args.session_id === 'string' ? args.session_id.trim() : '';
+  if (!sid) throw new McpToolError('forget_session.session_id 必填');
+  const found = s.getSession(sid, { includeTurns: false, includeDeleted: true });
+  if (!found) throw new McpToolError(`会话不存在：${sid}`);
+  const session = found.session;
+  if (!sessionInAccountScope(session, account)) {
+    throw new McpToolError('当前 MCP 令牌无权访问该会话（可见性/租户边界）');
+  }
+  const isOwner = Boolean(session.owner_user_id)
+    && (session.owner_user_id === account.user_id || session.owner_user_id === account.kernel_user_id);
+  if (account.is_admin !== true && !isOwner) {
+    throw new McpToolError('只有会话所有者或管理员可以遗忘会话');
+  }
+  const reason = typeof args.reason === 'string' ? args.reason.trim().slice(0, 120) : '';
+  const result = s.forgetSession(sid);
+  if (!result) throw new McpToolError(`会话不存在：${sid}`);
+  if (!result.already_forgotten) {
+    try {
+      await storage.appendAudit({
+        request_id: `req_session_forget_${ulid()}`,
+        action: 'session_forget',
+        ts: Date.now(),
+        project_id: session.project_id,
+        enterprise_id: account.enterprise_id,
+        team_id: account.team_id,
+        user_id: account.user_id,
+        detail: {
+          session_id: result.session_id,
+          turns_deleted: result.turns_deleted,
+          ...(reason ? { reason } : {}),
+        },
+      });
+    } catch { /* 审计失败不阻断遗忘 */ }
+  }
+  return {
+    ok: true,
+    session_id: result.session_id,
+    turns_deleted: result.turns_deleted,
+    forgotten_at: result.forgotten_at,
+    already_forgotten: result.already_forgotten,
+  };
+}
+
 /** 摘要对象对外投影：只给结构化摘要，不泄露内部列。 */
 export function buildSessionSummaryView(summary: SessionSummary | null): SessionSummary | null {
   return summary;

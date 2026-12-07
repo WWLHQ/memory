@@ -109,7 +109,7 @@ export const MCP_INSTRUCTIONS = `你是接入了 MultiAgent Memory 的 Agent。�
 10. 钩子健康度自检（recall_hook_status，第 14 个工具）：强制召回钩子跑在**宿主侧**、不在本服务进程内，失败时只写本机状态文件——Agent 侧原本完全看不见，这正是本项目历史上「钩子静默失效多日」的成因。出现以下情况必须调用它：① 用户问「记忆库是否正常 / 召回可不可信 / 今天怎么没读到记忆」；② 本轮召回结果可疑（命中 0 条但你确信库里有相关内容）、或召回工具报错；③ 你要在回答里断言「记忆库没有相关内容」之前。它返回最近一次执行结果（ok / empty / failed + 中文原因 + 时间 + 注入条数）、距今多久，以及最关键的「从未执行过」（状态文件不存在 = 钩子没装、安装路径写错、或从未触发）。**verdict 为 failed / never_ran / stale 时，必须在回答里如实写明「本轮强制召回未生效，我已回退现查」并给出原因，不得静默跳过、不得假装检索过**；verdict 为 ok / empty 时不要额外打扰用户。务必区分两件事：**「记忆库没命中」≠「钩子没生效」**——前者是真没有相关记忆，后者是根本没检索，混为一谈等于用「库里没有」掩盖「没查」。
 11. 自进化与画像（growth_evolve，批次 B/C/D）：用户问「进化/权重/评估怎么样」→ action=status（只读）；评估产了建议且用户明确说「采纳」→ action=adopt（重过护栏后写 growth:v1，护栏不过会被明确拒绝，如实转告不要重试）；用户问「我常用什么场景/画像」→ action=profile（只读派生，可删，只提示不改配置）；用户明确要启用/停用「连续 reject 降档」→ action=policy（enabled 必填，全局真源与参数页同源）。富媒体宿主的卡片 summary 已带「进化」行（模式/最近评估/近期降档数），回答时可直接引用，不要重算数字；adopt/policy 是写操作，必须用户明确表态才调，不要替用户决定。
 12. 生命周期执行（lifecycle_op，第 16 个工具）：用户问「哪些记忆该降权 / 该归档」→ action=plan（只演算零写入，返回候选与 blocked 名单；显式 reject ≥2 次不同召回才成候选）；用户明确要求执行某条候选 → 先 action=approve(proposal_id) 拿 approval，再把 approval 原样回传给 action=apply(proposal_id, approval)。approve/apply 仅管理员令牌可用；未装配密钥时 signature_status=unsigned_no_key，不得说成「已签名」；apply 返回 blocked/conflict 或提案失效时必须如实说明原因（locked/pinned、目标版本已变、验签失败），不得声称已生效。action=outbox 只读查未完成队列。
-13. 会话交接（Phase 2，第 17–20 个工具）：用户说「继续上次 / 接着之前 / 从另一个 Agent 接手 / 不要重新介绍背景」时，优先调用 handoff_context；它返回项目背景、已定决策、待办、关键文件与 [S1] 证据。handoff_context 是召回等价入口（会写 source='handoff' 的 recall 审计），调用后即可继续其它工具。普通项目问答仍先 recall_memory。list_sessions/get_session 只读且永远不返回 L0 原文；team 可见性只给摘要不给逐轮正文。share_session 仅会话所有者或管理员可用：改可见性/置顶/归档必须用户明确要求，不得自动把私有会话升级为项目/团队共享。`;
+13. 会话交接（Phase 2/P1，第 17–21 个工具）：用户说「继续上次 / 接着之前 / 从另一个 Agent 接手 / 不要重新介绍背景」时，优先调用 handoff_context；它返回项目背景、已定决策、待办、关键文件与 [S1] 证据。handoff_context 是召回等价入口（会写 source='handoff' 的 recall 审计），调用后即可继续其它工具。普通项目问答仍先 recall_memory。list_sessions/get_session 只读且永远不返回 L0 原文；team 可见性只给摘要不给逐轮正文。share_session 仅会话所有者或管理员可用：改可见性/置顶/归档必须用户明确要求，不得自动把私有会话升级为项目/团队共享。forget_session 是不可逆的遗忘操作：只在用户明确要求删除某个会话时调用；它写墓碑、删除该会话的脱敏轮次与摘要，不删除 memories 里的历史记忆，也不碰 L0。`;
 
 /** 标准 MCP 工具定义（tools/list 返回；顺序即客户端展示顺序） */
 export const MCP_TOOLS = [
@@ -415,6 +415,19 @@ export const MCP_TOOLS = [
         visibility: { type: 'string', enum: ['private', 'project', 'team'], description: '新的可见性（可选）' },
         pinned: { type: 'boolean', description: '置顶/取消置顶（可选）' },
         archived: { type: 'boolean', description: '归档/恢复（可选；归档后默认不出现在列表与交接包）' },
+      },
+      required: ['session_id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'forget_session',
+    description: '遗忘一个会话（不可逆）：写墓碑并删除该会话的脱敏轮次与摘要，保留 session_id 防止重扫复活；不删除 memories 里的历史记忆、不碰 L0 密文。仅会话所有者或管理员可用，必须用户明确要求才调用。返回实际删除的轮次数并写 session_forget 审计（只记 id/计数/原因，不记正文）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        session_id: { type: 'string', description: '会话 ID（来自 list_sessions / handoff_context）' },
+        reason: { type: 'string', description: '可选：用户给出的遗忘原因（最多 120 字，只进审计）' },
       },
       required: ['session_id'],
       additionalProperties: false,

@@ -5,6 +5,7 @@
 //   · 每条决策/待办/文件都保留 turn_ids，指向真实 session_turns.turn_id；
 //   · 摘要只读已脱敏的 L1 轮次（SessionStore 已 sanitizeL1），不碰 L0 密文。
 import { ulid } from './ulid.ts';
+import { routeProxy, type ProxyPick } from './llm.ts';
 import type { LlmProvider } from './types.ts';
 import {
   SESSION_SUMMARY_SCHEMA_VERSION,
@@ -25,6 +26,10 @@ export interface SessionSummaryAuditEvent {
   source: SessionSummarySource;
   version: number;
   model?: string;
+  /** 统一反代理路由来源/花费/回退原因（P1：摘要与写入同一套 routeProxy 口径） */
+  proxy_source?: string;
+  proxy_cost?: number;
+  proxy_reason?: string;
   warnings_count: number;
 }
 
@@ -36,6 +41,8 @@ export interface SessionSummaryResult {
   model?: string;
   summary: SessionSummary;
   warnings: string[];
+  /** 本次摘要走 routeProxy 的真实选择；未走模型时不填。 */
+  proxy?: { model: string | null; source: string; cost: number; fallback: boolean; reason: string };
 }
 
 export interface SessionSummaryOptions {
@@ -45,6 +52,8 @@ export interface SessionSummaryOptions {
   /** true = 即使已有摘要也重新生成 */
   force?: boolean;
   now?: () => number;
+  /** P1：与写入共用 routeProxy 的封顶/当日花费快照；缺省不限制低价档、不封顶。 */
+  proxy?: { priceCap?: number | null; costCap?: number | null; usedToday?: number };
   onAudit?: (event: SessionSummaryAuditEvent) => void | Promise<void>;
 }
 
@@ -88,17 +97,6 @@ function turnIdOf(turn: SessionTurn): string {
   return turn.turn_id;
 }
 
-function pickModel(provider: LlmProvider | null | undefined): string | null {
-  if (!provider) return null;
-  let models: ReturnType<LlmProvider['listModels']> = [];
-  try { models = provider.listModels(); } catch { return null; }
-  const usable = models.filter((m) => Number.isFinite(m.quota) && m.quota > m.used);
-  const free = usable.find((m) => m.tier === 'free');
-  if (free) return free.model;
-  const cheap = usable.filter((m) => m.tier === 'cheap').sort((a, b) => a.price - b.price)[0];
-  if (cheap) return cheap.model;
-  return usable[0]?.model ?? null;
-}
 
 /** 规则摘要：不猜事实，只从真实轮次里抽句；每条都带 turn_id。 */
 export function buildHeuristicSummary(turns: readonly SessionTurn[], title = ''): SessionSummary {
@@ -174,7 +172,7 @@ export function buildHeuristicSummary(turns: readonly SessionTurn[], title = '')
   };
 }
 
-function renderSummaryText(summary: SessionSummary): string {
+export function renderSummaryText(summary: SessionSummary): string {
   const lines: string[] = [];
   if (summary.goal) lines.push(`目标：${summary.goal}`);
   if (summary.background.length) lines.push(`背景：${summary.background.join('；')}`);
@@ -269,19 +267,33 @@ async function buildLlmSummary(
   turns: readonly SessionTurn[],
   title: string,
   requestId: string,
-): Promise<{ summary: SessionSummary; model: string } | { error: string }> {
-  const model = pickModel(provider);
-  if (!model) return { error: DEFAULT_WARNING_LLM_UNAVAILABLE };
+  proxy: SessionSummaryOptions['proxy'] = {},
+): Promise<{ summary: SessionSummary; model: string; pick: ProxyPick } | { error: string; pick: ProxyPick }> {
+  let pick: ProxyPick;
   try {
-    const resp = await provider.call(model, llmPrompt(turns), { request_id: requestId, usage: 'session_summary' });
-    const parsed = parseLlmJson(resp.text);
-    if (!parsed) return { error: DEFAULT_WARNING_LLM_INVALID };
-    const validated = validateSessionSummary(parsed);
-    if (!validated.ok) return { error: DEFAULT_WARNING_LLM_INVALID };
-    const withTitle = validated.value.title ? validated.value : { ...validated.value, ...(title ? { title: clip(title, 80) } : {}) };
-    return { summary: mapLlmTurnIds(withTitle, turns), model };
+    pick = routeProxy(
+      provider.listModels(),
+      proxy.priceCap ?? null,
+      proxy.costCap ?? null,
+      proxy.usedToday ?? 0,
+    );
   } catch {
-    return { error: DEFAULT_WARNING_LLM_UNAVAILABLE };
+    return {
+      error: DEFAULT_WARNING_LLM_UNAVAILABLE,
+      pick: { model: null, source: 'agent:local', cost: 0, fallback: true, reason: '模型列表不可读' },
+    };
+  }
+  if (!pick.model) return { error: DEFAULT_WARNING_LLM_UNAVAILABLE, pick };
+  try {
+    const resp = await provider.call(pick.model, llmPrompt(turns), { request_id: requestId, usage: 'session_summary' });
+    const parsed = parseLlmJson(resp.text);
+    if (!parsed) return { error: DEFAULT_WARNING_LLM_INVALID, pick };
+    const validated = validateSessionSummary(parsed);
+    if (!validated.ok) return { error: DEFAULT_WARNING_LLM_INVALID, pick };
+    const withTitle = validated.value.title ? validated.value : { ...validated.value, ...(title ? { title: clip(title, 80) } : {}) };
+    return { summary: mapLlmTurnIds(withTitle, turns), model: pick.model, pick };
+  } catch {
+    return { error: DEFAULT_WARNING_LLM_UNAVAILABLE, pick };
   }
 }
 
@@ -315,9 +327,11 @@ export async function summarizeSession(
   let summary = buildHeuristicSummary(turns, session.title);
   let source: SessionSummarySource = 'heuristic';
   let model: string | undefined;
+  let proxyPick: ProxyPick | undefined;
 
   if (opts.useLlm !== false && opts.provider) {
-    const llm = await buildLlmSummary(opts.provider, turns, session.title, `req_sesssum_${ulid()}`);
+    const llm = await buildLlmSummary(opts.provider, turns, session.title, `req_sesssum_${ulid()}`, opts.proxy);
+    proxyPick = llm.pick;
     if ('summary' in llm) {
       summary = llm.summary;
       source = 'llm';
@@ -349,6 +363,11 @@ export async function summarizeSession(
       source,
       version,
       ...(model ? { model } : {}),
+      ...(proxyPick ? {
+        proxy_source: proxyPick.source,
+        proxy_cost: proxyPick.cost,
+        proxy_reason: proxyPick.reason,
+      } : {}),
       warnings_count: warnings.length,
     });
   } catch {
@@ -362,6 +381,7 @@ export async function summarizeSession(
     ...(model ? { model } : {}),
     summary,
     warnings,
+    ...(proxyPick ? { proxy: { ...proxyPick } } : {}),
   };
 }
 

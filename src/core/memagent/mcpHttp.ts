@@ -46,7 +46,7 @@ import { runReflectTool } from './mcpReflectTool.ts';
 import type { SessionStore } from './sessionStore.ts';
 import type { SessionSummaryAuditEvent } from './sessionSummary.ts';
 import {
-  runGetSessionTool, runHandoffContextTool, runListSessionsTool, runShareSessionTool,
+  runForgetSessionTool, runGetSessionTool, runHandoffContextTool, runListSessionsTool, runShareSessionTool,
 } from './mcpSessionTools.ts';
 
 const PROTOCOL_VERSION = '2025-06-18';
@@ -276,6 +276,8 @@ const WRITE_GATE_TOOLS = new Set([
   'lifecycle_op',
   // Phase 2：share_session 会改可见性/归档，属于写操作
   'share_session',
+  // P1：forget_session 删除轮次/摘要，属于不可逆写操作
+  'forget_session',
 ]);
 
 /** 召回等价入口：handoff_context 自带项目背景/决策/证据，可直接作为首步调用。 */
@@ -671,6 +673,8 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
       }
       case 'share_session':
         return { result: await runShareSessionTool(opts.sessionStore, scopedStorage, args, acct) };
+      case 'forget_session':
+        return { result: await runForgetSessionTool(opts.sessionStore, scopedStorage, args, acct) };
       default:
         throw new Error(`未知工具 ${name}`);
     }

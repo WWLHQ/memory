@@ -29,6 +29,7 @@ import { PLUGIN_INJECTION_MARKER } from './recallPrelude.ts';
 import {
   normalizeSessionTitle,
   type SessionAgentCoverage,
+  type SessionSourceScanStat,
   type SessionTurnInput,
   type SessionVisibility,
 } from './sessionTypes.ts';
@@ -767,6 +768,8 @@ export interface ScanResult {
    * 旧测试/旧调用方可以不带此字段；扫描器实际返回时恒为空数组或真实轮次。
    */
   turns?: SessionTurnInput[];
+  /** 单源健康度统计（P1）：文件数/变化数/新增轮次/原因，不含正文。 */
+  source_stats?: SessionSourceScanStat[];
   cursors: CollectorCursor;
   ts: number;
 }
@@ -845,6 +848,7 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
   const items: CollectedItem[] = [];
   const turns: SessionTurnInput[] = [];
   const skipped: string[] = [];
+  const sourceStats: SessionSourceScanStat[] = [];
   const sessionProjectId = opts.sessionProjectId ?? 'P1';
   const sessionVisibility = opts.sessionVisibility;
   let collected = 0;
@@ -901,6 +905,14 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
   };
 
   for (const src of sources) {
+    const turnsBefore = turns.length;
+    const stat: SessionSourceScanStat = {
+      agent: src.name,
+      files_seen: 0,
+      files_changed: 0,
+      turns_new: 0,
+    };
+    try {
     const roles = src.roles ?? DEFAULT_COLLECT_ROLES; // 批次35：缺省只采用户消息
     if (!existsSync(src.dir)) {
       skipped.push(`${src.name}: 目录不存在（${src.dir}）`);
@@ -916,6 +928,8 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
         skipped.push(`${src.name}: SQLite 读取失败 ${String((e as Error)?.message ?? e)}`);
         continue;
       }
+      stat.files_seen = sessions.length;
+      stat.files_changed = sessions.filter((s) => s.messages.length > 0).length;
       for (const s of sessions) {
         if (shouldStop()) {
           skipped.push(`${src.name}: 本轮已达限流上限 ${maxItemsPerRun}，剩余下周期续采`);
@@ -965,6 +979,7 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
         src.recursive ?? (src.parser === 'claude-jsonl' || src.parser === 'workbuddy-jsonl' || src.parser === 'scnet-jsonl'),
         src.maxDepth ?? 4,
       );
+      stat.files_seen = files.length;
     } catch (e) {
       skipped.push(`${src.name}: 目录枚举失败 ${String((e as Error)?.message ?? e)}`);
       continue;
@@ -1008,6 +1023,7 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
       if (src.parser === 'claude-jsonl' || src.parser === 'jsonl' || src.parser === 'workbuddy-jsonl' || src.parser === 'codex-jsonl' || src.parser === 'scnet-jsonl') {
         // JSONL 增量（字节游标）：只处理完整 \n 结尾的行；未写完的尾行留到下周期
         const startOffset = prefixValid(prev?.offset ?? 0) ? (prev?.offset ?? 0) : 0;
+        if (buf.byteLength > startOffset) stat.files_changed++;
         const why = startOffset === 0 ? resetReason(prev?.offset ?? 0) : null;
         if (why) skipped.push(`${key}: ${why}，重置全量采集`);
         const parse = src.parseLine ?? (
@@ -1072,6 +1088,7 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
       } else if (src.parser === 'dsh-zstd-jsonl') {
         // DSH 会话日志（zstd）：按 frame 边界增量；尾部不完整 frame 不推进，下周期重试
         const startOffset = prefixValid(prev?.offset ?? 0) ? (prev?.offset ?? 0) : 0;
+        if (buf.byteLength > startOffset) stat.files_changed++;
         const why = startOffset === 0 ? resetReason(prev?.offset ?? 0) : null;
         if (why) skipped.push(`${key}: ${why}，重置全量采集`);
         const parse = src.parseLine ?? parseClaudeJsonl;
@@ -1160,6 +1177,7 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
         const msgs = allMsgs.filter((m) => roles.includes(m.role));
         if (memoryItemsEnabled) roleSkipped += allMsgs.length - msgs.length;
         const unchanged = prev?.v === CURSOR_V && prev.contentSha === wholeSha;
+        if (!unchanged) stat.files_changed++;
         // 无续采位 = 上次已整文件采完（msgIndex 缺省视为文件尾）
         const startIdx = unchanged ? (prev?.msgIndex ?? msgs.length) : 0;
         if (unchanged && startIdx >= msgs.length) {
@@ -1230,9 +1248,15 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
       // 每处理完一个文件让出一次事件循环（防大文件批量处理卡死主进程）
       await yieldToEventLoop();
     }
+    } finally {
+      stat.turns_new = Math.max(0, turns.length - turnsBefore);
+      const reason = [...skipped].reverse().find((x) => x.startsWith(`${src.name}:`));
+      if (reason) stat.reason = reason;
+      sourceStats.push(stat);
+    }
   }
 
-  return { collected, deduped, roleSkipped, skipped, items, turns, cursors, ts: Date.now() };
+  return { collected, deduped, roleSkipped, skipped, items, turns, source_stats: sourceStats, cursors, ts: Date.now() };
 }
 
 // ─── 周期对账器（§5.1 双链路补偿，可配周期，预设 5min） ───────────────────────

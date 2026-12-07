@@ -7,8 +7,8 @@ import type { SessionAgentCoverage, SessionRecord, SessionTurn } from '../../cor
 import { takeFocusedSession } from '../shared/sessionFocus.ts';
 import { requestShellView } from '../shared/shellNavigate.ts';
 import {
-  getCoverage, getHandoff, getSession, getSessionBackfillStatus, hostErrorMessage, listSessions, shareSession,
-  startSessionBackfill, summarizeSession,
+  exportSessionPack, forgetSession, getCoverage, getHandoff, getSession, getSessionBackfillStatus, hostErrorMessage,
+  importSessionPack, listSessions, shareSession, startSessionBackfill, summarizeSession,
   type SessionBackfillStatus, type SessionCoverageResp, type SessionDetailResp,
 } from './sessionsApi.ts';
 
@@ -101,6 +101,7 @@ export function SessionsPage() {
   const requested = useRef(parseQuerySession());
   const itemsRef = useRef<SessionRecord[]>([]);
   const gridRef = useRef<HTMLDivElement>(null);
+  const importRef = useRef<HTMLInputElement>(null);
 
   const loadList = useCallback(async (preferId?: string) => {
     setLoading(true);
@@ -223,6 +224,10 @@ export function SessionsPage() {
   const failed = coverage?.health?.failed;
   const storage = coverage?.health?.storage_bytes;
   const nonPrivate = items.filter((s) => s.visibility !== 'private').length;
+  const staleSources = (coverage?.source_health ?? []).filter((x) =>
+    (x.files_changed > 0 && x.zero_streak_days >= 2)
+    || (!!x.reason && /不存在|失败|不支持|不可读/.test(x.reason)),
+  );
 
   const copyText = async (text: string, label: string) => {
     if (!text.trim()) { setNotice(`${label}为空`); return; }
@@ -317,6 +322,77 @@ export function SessionsPage() {
     }
   };
 
+  const onExportPack = async () => {
+    const password = window.prompt('设置会话包口令（至少 8 位；导入时需同一口令）');
+    if (!password) return;
+    setBusy('export');
+    setError('');
+    setNotice('');
+    try {
+      const r = await exportSessionPack({
+        project_id: selected?.project_id || project || 'P1',
+        ...(selected ? { session_ids: [selected.session_id] } : {}),
+        password,
+      });
+      if (!r.ok || !r.json || !r.filename) throw new Error(r.error || '导出会话包失败');
+      const blob = new Blob([r.json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = r.filename;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNotice(`已导出 ${r.sessions ?? 0} 个会话 / ${r.turns ?? 0} 轮（加密包 ${fmtBytes(r.bytes)}）`);
+    } catch (e) {
+      setError(hostErrorMessage(e));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const onImportFile = async (file: File | null | undefined) => {
+    if (!file) return;
+    const password = window.prompt('输入会话包口令');
+    if (!password) return;
+    setBusy('import');
+    setError('');
+    setNotice('');
+    try {
+      const raw = await file.text();
+      const r = await importSessionPack(raw, password);
+      if (!r.ok) throw new Error(r.error || '导入会话包失败');
+      setNotice(`已导入 ${r.imported ?? 0} 个新会话，合并 ${r.merged ?? 0} 个，跳过 ${r.skipped ?? 0} 个；新增 ${r.turns_imported ?? 0} 轮`);
+      if (r.warnings?.length) setNotice(`导入完成，告警：${r.warnings.slice(0, 3).join('；')}`);
+      await loadList();
+    } catch (e) {
+      setError(hostErrorMessage(e));
+    } finally {
+      setBusy('');
+      if (importRef.current) importRef.current.value = '';
+    }
+  };
+
+  const onForget = async () => {
+    if (!selected) return;
+    if (!canEdit) { setNotice('只有会话所有者或管理员可以遗忘会话'); return; }
+    if (!window.confirm('遗忘后该会话的轮次与摘要将被删除且不可恢复；确认继续？')) return;
+    setBusy('forget');
+    setError('');
+    setNotice('');
+    try {
+      const r = await forgetSession(selected.session_id);
+      if (!r.ok) throw new Error(r.error || '遗忘会话失败');
+      setNotice(r.already_forgotten
+        ? '该会话此前已遗忘，无需重复操作'
+        : `已遗忘会话，删除 ${r.turns_deleted ?? 0} 条脱敏轮次`);
+      await loadList();
+    } catch (e) {
+      setError(hostErrorMessage(e));
+    } finally {
+      setBusy('');
+    }
+  };
+
   const openMemory = async (memId?: string) => {
     if (memId) await copyText(memId, '记忆 ID');
     requestShellView('memory');
@@ -351,6 +427,20 @@ export function SessionsPage() {
           <button className="sp-btn ghost" type="button" disabled={!!busy || backfill?.running} onClick={() => void onBackfill()}>
             {backfill?.running ? '回填中…' : '回填历史'}
           </button>
+          <button className="sp-btn ghost" type="button" disabled={!!busy} onClick={() => void onExportPack()}>
+            {busy === 'export' ? '导出中…' : '导出会话包'}
+          </button>
+          <button className="sp-btn ghost" type="button" disabled={!!busy} onClick={() => importRef.current?.click()}>
+            {busy === 'import' ? '导入中…' : '导入会话包'}
+          </button>
+          <input
+            ref={importRef}
+            type="file"
+            accept=".json,.memsession.json,application/json"
+            style={{ display: 'none' }}
+            data-testid="session-import-file"
+            onChange={(e) => void onImportFile(e.target.files?.[0])}
+          />
           <button className="sp-btn ghost" type="button" disabled={loading} onClick={() => void loadList(selectedId)}>刷新</button>
         </div>
       </header>
@@ -390,6 +480,19 @@ export function SessionsPage() {
         </div>
       </div>
 
+      {staleSources.length > 0 ? (
+        <div className="sp-alert bad" role="status" data-testid="session-source-health-warning">
+          采集源健康告警：
+          {staleSources.slice(0, 3).map((x) => (
+            <span key={x.agent}>
+              {x.agent}（{x.files_changed > 0 && x.zero_streak_days >= 2
+                ? `连续 ${x.zero_streak_days} 天 0 新增；文件有变化`
+                : x.reason}）
+            </span>
+          )).join('、')}
+          {staleSources.length > 3 ? ` 等 ${staleSources.length} 个源` : ''}
+        </div>
+      ) : null}
       {error ? <div className="sp-alert bad" role="alert">{error}</div> : null}
       {notice ? <div className="sp-alert info" role="status">{notice}</div> : null}
 
@@ -512,6 +615,11 @@ export function SessionsPage() {
                       {busy === 'summary' ? '总结中…' : '重新总结'}
                     </button>
                   ) : null}
+                  {canEdit ? (
+                    <button className="sp-btn ghost" type="button" disabled={!!busy} onClick={() => void onForget()}>
+                      {busy === 'forget' ? '遗忘中…' : '遗忘会话'}
+                    </button>
+                  ) : null}
                   {canEdit && selected.visibility !== 'project' ? (
                     <button className="sp-btn" type="button" disabled={!!busy} onClick={() => void onShare('project')}>共享到项目</button>
                   ) : null}
@@ -562,6 +670,18 @@ export function SessionsPage() {
               <div className="sp-tabbody">
                 {tab === 'summary' && (
                   <div className="sp-summary">
+                    {pack?.project_snapshot ? (
+                      <div className="sp-evidence-block" data-testid="project-snapshot-card">
+                        <h3>项目背景卡 <span className="sp-token">v{pack.project_snapshot.schema_version ?? 1} · {fmtTime(pack.project_snapshot.generated_at)}</span></h3>
+                        <p>{pack.project_snapshot.background?.[0]?.content || '未提取到项目背景'}</p>
+                        <div className="sp-summary-grid">
+                          <div><b>约束</b><span>{pack.project_snapshot.constraints?.length ? pack.project_snapshot.constraints.join('；') : '未记录'}</span></div>
+                          <div><b>踩坑</b><span>{pack.project_snapshot.pitfalls?.length ? pack.project_snapshot.pitfalls.join('；') : '未记录'}</span></div>
+                          <div><b>待办</b><span>{pack.project_snapshot.open_tasks?.length ? pack.project_snapshot.open_tasks.join('；') : '未记录'}</span></div>
+                          <div><b>关键文件</b><span>{pack.project_snapshot.key_files?.length ? pack.project_snapshot.key_files.map((f) => f.path).join('、') : '未记录'}</span></div>
+                        </div>
+                      </div>
+                    ) : null}
                     {summary ? (
                       <>
                         <div className="sp-summary-lead">

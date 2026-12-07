@@ -70,7 +70,7 @@ afterAll(() => {
 });
 
 describe('MCP HTTP 会话工具接线（Phase 2）', () => {
-  it('tools/list 含 4 个会话工具；handoff_context 可作为首步调用并解锁 share_session', async () => {
+  it('tools/list 含 5 个会话工具；handoff_context 可作为首步调用并解锁 share_session', async () => {
     const init = await fetch(`http://127.0.0.1:${port}/mcp`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
@@ -82,7 +82,7 @@ describe('MCP HTTP 会话工具接线（Phase 2）', () => {
     const list = await rpc('tools/list');
     const names = (list.result as { tools: Array<{ name: string }> }).tools.map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining([
-      'list_sessions', 'get_session', 'handoff_context', 'share_session',
+      'list_sessions', 'get_session', 'handoff_context', 'share_session', 'forget_session',
     ]));
 
     // 未先 recall，直接 handoff_context：必须放行（召回等价入口）

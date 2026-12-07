@@ -107,11 +107,18 @@ export interface HandoffPack {
   target_agent: string | null;
   sessions: HandoffSessionRef[];
   project_snapshot: {
+    /** 快照 schema；新增字段只追加，旧客户端可忽略。 */
+    schema_version: 1;
     project_id: string;
+    generated_at: number;
     background: HandoffBackgroundItem[];
     preferences: HandoffBackgroundItem[];
     decisions: string[];
     constraints: string[];
+    pitfalls: string[];
+    open_tasks: string[];
+    key_files: Array<{ path: string; why?: string }>;
+    session_ids: string[];
   };
   decisions: HandoffDecision[];
   open_tasks: HandoffAction[];
@@ -581,18 +588,23 @@ export async function buildHandoffPack(
   let bgLimit = backgroundAll.length;
   let evidenceLimit = MAX_EVIDENCE;
 
+  let assembled = assemble(selected, backgroundAll, bgLimit, evidenceLimit, includeEvidence, projectId, args.target_agent ?? null, warnings, omitted);
   const projectSnapshot = () => {
     const bg = backgroundAll.slice(0, bgLimit);
     return {
+      schema_version: 1 as const,
       project_id: projectId,
+      generated_at: now,
       background: bg,
       preferences: bg.filter((x) => x.category === 'preference'),
-      decisions: selected.flatMap((d) => d.summary.decisions.map((x) => x.text)).slice(0, 8),
-      constraints: selected.flatMap((d) => d.summary.constraints).slice(0, 8),
+      decisions: assembled.decisions.map((x) => x.text).slice(0, 8),
+      constraints: assembled.constraints.slice(0, 8),
+      pitfalls: assembled.pitfalls.slice(0, 8),
+      open_tasks: assembled.openTasks.map((x) => x.text).slice(0, 8),
+      key_files: assembled.keyFiles.slice(0, 8).map((x) => ({ path: x.path, ...(x.why ? { why: x.why } : {}) })),
+      session_ids: assembled.sessions.map((x) => x.session_id),
     };
   };
-
-  let assembled = assemble(selected, backgroundAll, bgLimit, evidenceLimit, includeEvidence, projectId, args.target_agent ?? null, warnings, omitted);
   let tokens = estTokens(assembled.markdown);
 
   // 1) 证据裁剪

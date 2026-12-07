@@ -36,6 +36,13 @@ export const IPC = {
   sessionHandoff: 'session:handoff',
   sessionShare: 'session:share',
   sessionSummarize: 'session:summarize',
+  /** P1：遗忘会话（墓碑 + 删除轮次/摘要）；owner/admin 专属 */
+  sessionForget: 'session:forget',
+  /** P1：手动执行保留期清理；管理员专属 */
+  sessionRetention: 'session:retention',
+  /** P2：跨设备会话包（加密；只含摘要 + 脱敏轮次） */
+  sessionExportPack: 'session:exportPack',
+  sessionImportPack: 'session:importPack',
   /** 网页版对话导出目录（chat-exports）：渲染层读真实路径 / 打开目录（引导插件设置用） */
   chatExportsGet: 'chatExports:get',
   chatExportsOpen: 'chatExports:open',

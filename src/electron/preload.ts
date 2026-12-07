@@ -253,6 +253,22 @@ const sessions = {
     ipcRenderer.invoke(IPC.sessionSummarize, payload, sessionId ?? sidArg()) as Promise<{
       ok: boolean; result?: unknown; error?: string;
     }>,
+  forget: (payload: Record<string, unknown>, sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.sessionForget, payload, sessionId ?? sidArg()) as Promise<{
+      ok: boolean; session_id?: string; turns_deleted?: number; already_forgotten?: boolean; error?: string;
+    }>,
+  retention: (sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.sessionRetention, sessionId ?? sidArg()) as Promise<{
+      ok: boolean; result?: unknown; error?: string;
+    }>,
+  exportPack: (payload: Record<string, unknown>, sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.sessionExportPack, payload, sessionId ?? sidArg()) as Promise<{
+      ok: boolean; filename?: string; json?: string; bytes?: number; sessions?: number; turns?: number; error?: string;
+    }>,
+  importPack: (payload: Record<string, unknown>, sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.sessionImportPack, payload, sessionId ?? sidArg()) as Promise<{
+      ok: boolean; imported?: number; merged?: number; skipped?: number; turns_imported?: number; sessions?: unknown[]; warnings?: string[]; error?: string;
+    }>,
 };
 
 // 记忆库自动备份桥（记忆库管理页 P8 扩展）：备份位置/时间用户可设置，主进程调度器到点自动备份

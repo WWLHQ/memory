@@ -109,6 +109,18 @@ describe('scanSessionLogs.turns', () => {
     expect(codexUser?.content).toBe('Codex 用户目标');
     const qoderAssistant = r.turns!.find((t) => t.source_agent === 'qoder-cn' && t.role === 'assistant');
     expect(qoderAssistant?.content).toBe('Qoder 助手答复');
+
+    // P1 源健康度：逐源统计，不含正文；有变化的源 turns_new > 0。
+    expect(r.source_stats).toHaveLength(5);
+    const withTurns = r.source_stats!.filter((s) => s.turns_new > 0);
+    expect(withTurns).toHaveLength(4);
+    for (const s of withTurns) {
+      expect(s.files_seen).toBeGreaterThan(0);
+      expect(s.files_changed).toBeGreaterThan(0);
+      expect(JSON.stringify(s)).not.toContain('Codex 用户目标');
+    }
+    const workbuddy = r.source_stats!.find((s) => s.agent === 'workbuddy');
+    expect(workbuddy).toMatchObject({ turns_new: 0 });
   });
 
   it('sessionOnly 回填：不受 maxItemsPerRun 限制，不产 memories / 不占 roleSkipped', async () => {

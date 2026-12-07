@@ -93,6 +93,10 @@ function route(method: string) {
   if (method === 'session:handoff') return Promise.resolve({ ok: true, pack: PACK });
   if (method === 'session:share') return Promise.resolve({ ok: true, session: { ...SESSION, visibility: 'team' } });
   if (method === 'session:summarize') return Promise.resolve({ ok: true, result: { source: 'heuristic' } });
+  if (method === 'session:forget') return Promise.resolve({ ok: true, turns_deleted: 2, already_forgotten: false });
+  if (method === 'session:exportPack') {
+    return Promise.resolve({ ok: true, filename: 'sessions-demo.memsession.json', json: '{"format":"mam.session.pack"}', bytes: 128, sessions: 1, turns: 2 });
+  }
   throw new Error(`unexpected ${method}`);
 }
 
@@ -115,6 +119,9 @@ describe('SessionsPage', () => {
     });
     expect(screen.getByText(/约 321 tokens/)).toBeTruthy();
     expect(screen.getByText(/llm_unavailable/)).toBeTruthy();
+    expect(await screen.findByTestId('project-snapshot-card')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '导出会话包' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '导入会话包' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('tab', { name: '交接包预览' }));
     expect(screen.getByTestId('handoff-markdown').textContent).toContain('[SESSION_PACK_V1]');
@@ -154,6 +161,36 @@ describe('SessionsPage', () => {
     await act(async () => { fireEvent.click(btn); });
     await waitFor(() => expect(hostCall).toHaveBeenCalledWith('session:backfill', []));
     await waitFor(() => expect(hostCall).toHaveBeenCalledWith('session:backfillStatus', []));
+  });
+
+  it('导出会话包：调 session:exportPack；遗忘会话调 session:forget 并刷新列表', async () => {
+    const prompt = vi.spyOn(window, 'prompt').mockReturnValue('correct-horse-1');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:demo');
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      render(<SessionsPage />);
+      await screen.findByTestId('sessions-page');
+      await waitFor(() => expect(screen.getByRole('button', { name: '导出会话包' })).toBeTruthy());
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '导出会话包' })); });
+      await waitFor(() => expect(hostCall).toHaveBeenCalledWith('session:exportPack', [{
+        project_id: 'P1', session_ids: [SESSION.session_id], password: 'correct-horse-1',
+      }]));
+      expect(await screen.findByText(/已导出 1 个会话/)).toBeTruthy();
+
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '遗忘会话' })); });
+      await waitFor(() => expect(hostCall).toHaveBeenCalledWith('session:forget', [{
+        session_id: SESSION.session_id, reason: '',
+      }]));
+      expect(await screen.findByText(/删除 2 条脱敏轮次/)).toBeTruthy();
+    } finally {
+      prompt.mockRestore();
+      confirm.mockRestore();
+      create.mockRestore();
+      revoke.mockRestore();
+      click.mockRestore();
+    }
   });
 
   it('无会话时显示诚实空态，不渲染假条目', async () => {

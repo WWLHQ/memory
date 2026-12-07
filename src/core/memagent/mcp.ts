@@ -31,7 +31,7 @@ import { runCreateProjectTool, runMintTokenTool } from './mcpProjectTools.ts';
 import { runReflectTool } from './mcpReflectTool.ts';
 import type { SessionStore } from './sessionStore.ts';
 import {
-  runGetSessionTool, runHandoffContextTool, runListSessionsTool, runShareSessionTool,
+  runForgetSessionTool, runGetSessionTool, runHandoffContextTool, runListSessionsTool, runShareSessionTool,
 } from './mcpSessionTools.ts';
 import type { SessionSummaryAuditEvent } from './sessionSummary.ts';
 import { runLifecycleOpTool } from './mcpLifecycleTools.ts';
@@ -416,6 +416,10 @@ export function runMcpServer(opts: McpOptions): McpServerHandle {
         }
         case 'share_session': {
           send(socket, ok(req.id, await runShareSessionTool(opts.sessionStore, sessionStorage, p, acct)));
+          return;
+        }
+        case 'forget_session': {
+          send(socket, ok(req.id, await runForgetSessionTool(opts.sessionStore, sessionStorage, p, acct)));
           return;
         }
 

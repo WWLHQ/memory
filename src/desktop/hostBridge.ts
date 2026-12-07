@@ -78,6 +78,7 @@ export type HostMethod =
   | 'session:list' | 'session:get' | 'session:status' | 'session:coverage'
   | 'session:backfill' | 'session:backfillStatus'
   | 'session:handoff' | 'session:share' | 'session:summarize'
+  | 'session:forget' | 'session:retention' | 'session:exportPack' | 'session:importPack'
   | 'chatExports:get'
   | 'chatExports:open'
   | 'chatExports:set'
@@ -190,6 +191,10 @@ const CHANNEL_TO_NATIVE: Record<HostMethod, [string, string]> = {
   'session:handoff': ['sessions', 'handoff'],
   'session:share': ['sessions', 'share'],
   'session:summarize': ['sessions', 'summarize'],
+  'session:forget': ['sessions', 'forget'],
+  'session:retention': ['sessions', 'retention'],
+  'session:exportPack': ['sessions', 'exportPack'],
+  'session:importPack': ['sessions', 'importPack'],
   'chatExports:get': ['chatExports', 'get'],
   'chatExports:open': ['chatExports', 'open'],
   'chatExports:set': ['chatExports', 'set'],

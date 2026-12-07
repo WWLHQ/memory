@@ -202,6 +202,68 @@ export interface SessionHealth {
   storage_bytes?: number;
 }
 
+/** 单个采集源的健康读数（P1：文件在变但连续 0 新增要能报警）。 */
+export interface SessionSourceHealth {
+  agent: string;
+  /** 最近一次实际扫描时间；未扫描过则不填（不伪造 0） */
+  last_scan_at?: number;
+  /** 最近一次扫到新增会话/轮次的时间；从未有新增则不填 */
+  last_nonzero_at?: number;
+  /** 连续 0 新增天数（按最近一次有新增时间计算；从未新增按 1 天起算） */
+  zero_streak_days: number;
+  /** 本轮发现文件数；不可读源为 0 且带 reason */
+  files_seen: number;
+  /** 本轮有增量/内容变化的文件数 */
+  files_changed: number;
+  /** 本轮新增轮次数 */
+  turns_new: number;
+  /** 本轮新增会话数；采集层拿不到时为 0，不编造 */
+  sessions_new: number;
+  /** 最近一轮的跳过/失败原因（只记原因码或短文案，不含正文） */
+  reason?: string;
+  updated_at: number;
+}
+
+/** 采集器单源统计：由 scanSessionLogs 产出，供主进程落 session_source_health。 */
+export interface SessionSourceScanStat {
+  agent: string;
+  files_seen: number;
+  files_changed: number;
+  turns_new: number;
+  sessions_new?: number;
+  reason?: string;
+}
+
+/** 遗忘一个会话：墓碑保留主键，轮次/摘要/标题内容删除。 */
+export interface SessionForgetResult {
+  session_id: string;
+  turns_deleted: number;
+  forgotten_at: number;
+  /** 幂等重复遗忘时为 true，不重复写墓碑 */
+  already_forgotten: boolean;
+}
+
+/** 保留期执行结果；所有计数来自真实 DELETE/UPDATE，不用估算。 */
+export interface SessionRetentionResult {
+  summaries_cleared: number;
+  turns_deleted: number;
+  bytes_before: number;
+  bytes_after: number;
+  max_bytes: number;
+  summary_days: number;
+  raw_days: number;
+  /** true = 因总容量上限继续清最旧轮次 */
+  size_trimmed: boolean;
+  ran_at: number;
+}
+
+/** 保留期默认值（方案 §12.4：摘要 180 天、原文 90 天、总量 1GB）。 */
+export const SESSION_RETENTION_DEFAULTS = {
+  summaryDays: 180,
+  rawDays: 90,
+  maxBytes: 1024 * 1024 * 1024,
+} as const;
+
 /**
  * 接入页 project_share → 新采集会话默认可见性（Phase 3）。
  * 无任何有效开关视为项目共享（兼容历史卡片）；任一个显式关闭 → private（保守，宁可少共享）。

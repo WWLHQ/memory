@@ -34,6 +34,12 @@ export interface SessionCoverageResp {
   unsupported?: Array<{ agent: string; path: string; reason: string }>;
   /** 当前账号可见项目（项目筛选器的真实来源）。 */
   projects?: Array<{ project_id: string; sessions: number }>;
+  /** P1 源健康度：只报告数/时间/原因，不含正文。 */
+  source_health?: Array<{
+    agent: string; last_scan_at?: number; last_nonzero_at?: number; zero_streak_days: number;
+    files_seen: number; files_changed: number; turns_new: number; sessions_new: number;
+    reason?: string; updated_at: number;
+  }>;
   /** 采集源：enabled=目录存在，total=当前默认源总数。 */
   sources?: { enabled: number; total: number };
   collector?: {
@@ -80,6 +86,26 @@ export interface SessionShareResp {
 export interface SessionSummarizeResp {
   ok: boolean;
   result?: { source: string; summary?: SessionSummary; warnings?: string[] };
+  error?: string;
+}
+
+export interface SessionExportResp {
+  ok: boolean;
+  filename?: string;
+  json?: string;
+  bytes?: number;
+  sessions?: number;
+  turns?: number;
+  error?: string;
+}
+
+export interface SessionImportResp {
+  ok: boolean;
+  imported?: number;
+  merged?: number;
+  skipped?: number;
+  turns_imported?: number;
+  warnings?: string[];
   error?: string;
 }
 
@@ -135,4 +161,23 @@ export function shareSession(sessionId: string, patch: { visibility?: string; pi
 
 export function summarizeSession(sessionId: string, useLlm = true): Promise<SessionSummarizeResp> {
   return hostCall<SessionSummarizeResp>('session:summarize', [{ session_id: sessionId, use_llm: useLlm }]);
+}
+
+/** P1：遗忘会话（墓碑 + 删除轮次/摘要）；仅 owner/admin。 */
+export function forgetSession(sessionId: string, reason = ''): Promise<{ ok: boolean; turns_deleted?: number; already_forgotten?: boolean; error?: string }> {
+  return hostCall('session:forget', [{ session_id: sessionId, reason }]);
+}
+
+/** P2：导出加密会话包；只含摘要 + 脱敏 L1 轮次。 */
+export function exportSessionPack(args: {
+  project_id?: string;
+  session_ids?: string[];
+  password: string;
+}): Promise<SessionExportResp> {
+  return hostCall<SessionExportResp>('session:exportPack', [args]);
+}
+
+/** P2：导入加密会话包；按 session_key 合并，不覆盖本地已有轮次。 */
+export function importSessionPack(json: string, password: string): Promise<SessionImportResp> {
+  return hostCall<SessionImportResp>('session:importPack', [{ json, password }]);
 }

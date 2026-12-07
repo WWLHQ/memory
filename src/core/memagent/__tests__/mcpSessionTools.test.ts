@@ -16,6 +16,7 @@ import { SessionStore } from '../sessionStore.ts';
 import type { SessionTurnInput } from '../sessionTypes.ts';
 import { DEFAULT_MCP_ACCOUNT, type ScopeAccount } from '../mcpAuth.ts';
 import {
+  runForgetSessionTool,
   runGetSessionTool,
   runHandoffContextTool,
   runListSessionsTool,
@@ -264,6 +265,27 @@ describe('会话共享 MCP 工具（Phase 2）', () => {
     expect(visible.items.some((x) => x.session_id === sid)).toBe(false);
     const all = store.listSessions({ project_id: 'P1', includeArchived: true });
     expect(all.items.some((x) => x.session_id === sid)).toBe(true);
+  });
+
+  it('forget_session：owner 可遗忘并写审计；重复调用幂等；非 owner 拒绝', async () => {
+    const { store, storage } = makeStore();
+    const sid = seedSession(store, { key: 'a', owner: 'u1', visibility: 'private' });
+    const other = seedSession(store, { key: 'b', owner: 'u2', visibility: 'private' });
+
+    await expect(runForgetSessionTool(store, storage, { session_id: other }, U1))
+      .rejects.toThrow('无权访问');
+
+    const out = await runForgetSessionTool(store, storage, { session_id: sid, reason: '用户要求' }, U1);
+    expect(out).toMatchObject({ ok: true, session_id: sid, turns_deleted: 2, already_forgotten: false });
+    expect(store.getSession(sid)).toBeNull();
+    const audits = await storage.queryAudit({ action: 'session_forget', limit: 10 });
+    expect(audits).toHaveLength(1);
+    expect(audits[0].detail).toMatchObject({ session_id: sid, turns_deleted: 2, reason: '用户要求' });
+    expect(JSON.stringify(audits[0].detail)).not.toContain('跨 Agent');
+
+    const again = await runForgetSessionTool(store, storage, { session_id: sid }, U1);
+    expect(again.already_forgotten).toBe(true);
+    expect((await storage.queryAudit({ action: 'session_forget', limit: 10 }))).toHaveLength(1);
   });
 
   it('share_session：admin 可管理任意会话，但不能给缺少团队归属的会话设 team', async () => {
