@@ -6,7 +6,7 @@
 // 随后 SendKeys 全发给自己的窗口，用户只看到多一个空白标签且**没有任何报错**。
 // 所以下面几条断言是回归护栏，不是形式：必须真抢前台 + 抢不到就退出 + 发完按键回读标题。
 import { describe, it, expect } from 'vitest';
-import { join } from 'node:path';
+import { win32 } from 'node:path';
 import {
   browserInternalUrl, browserExecutableCandidates, buildExtensionPageActivationScript,
   extensionPageActivation, resolveBrowserExecutable,
@@ -113,7 +113,7 @@ describe('browserLaunch', () => {
   });
 
   it('Edge 从 ProgramFiles(x86) 找到 msedge.exe', () => {
-    const target = join(env['ProgramFiles(x86)'], 'Microsoft', 'Edge', 'Application', 'msedge.exe');
+    const target = win32.join(env['ProgramFiles(x86)'], 'Microsoft', 'Edge', 'Application', 'msedge.exe');
     const exe = resolveBrowserExecutable('edge', {
       env, platform: 'win32', exists: (p) => p === target,
     });
@@ -130,7 +130,7 @@ describe('browserLaunch', () => {
     });
     expect(exe).toBe(target);
     expect(browserExecutableCandidates('qq', { env, platform: 'win32', exists: () => false }))
-      .toContain(join(env.ProgramFiles, 'Tencent', 'QQBrowser', 'QQBrowser.exe'));
+      .toContain(win32.join(env.ProgramFiles, 'Tencent', 'QQBrowser', 'QQBrowser.exe'));
   });
 
   it('非 Windows 或找不到浏览器时诚实返回 null，不退回 shell.openExternal', () => {

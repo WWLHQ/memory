@@ -167,7 +167,7 @@ export interface DataRootMigration {
  * ensureDirWritable 校验，不在此处探测（纯函数、不碰 fs）。
  */
 export function defaultDataRoot(appDataDir: string, platform: string = process.platform): string {
-  if (platform === 'win32') return join(DEFAULT_DATA_ROOT_DRIVE + '\\', DATA_ROOT_DIR_NAME);
+  if (platform === 'win32') return win32.join(DEFAULT_DATA_ROOT_DRIVE + '\\', DATA_ROOT_DIR_NAME);
   return join(normalize(appDataDir), DATA_ROOT_DIR_NAME);
 }
 

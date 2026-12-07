@@ -3,7 +3,7 @@
 // 只能从浏览器 Preferences 里读 download.default_directory 推出来；读不到就回落系统默认下载目录。
 // 这里锁住：字段缺失是正常情况、JSON 损坏不抛错、非绝对路径不接受、Win 路径大小写不敏感。
 import { describe, it, expect } from 'vitest';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import {
   browserPreferenceFiles, browserUserDataDirs, detectChatExportsDirs, detectDownloadDirs,
   downloadDirFromPreferences, samePath, siteExportStats,
@@ -85,7 +85,7 @@ describe('siteExportStats（按站点数导出文件）', () => {
     return siteExportStats({
       dir: 'C:\\dl\\chat-exports',
       listDirs: () => Object.keys(tree),
-      listFiles: (p) => tree[p.split('\\').pop() ?? ''] ?? [],
+      listFiles: (p) => tree[basename(p)] ?? [],
     });
   }
 

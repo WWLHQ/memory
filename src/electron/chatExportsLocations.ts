@@ -7,7 +7,7 @@
 //
 // 探测不到时回落 `%USERPROFILE%\Downloads\chat-exports`（Windows 默认下载目录），
 // 再不行返回空数组，由调用方退回数据根，绝不瞎猜别的盘符。
-import { isAbsolute, join, normalize } from 'node:path';
+import { isAbsolute, join, normalize, win32 } from 'node:path';
 
 export interface ChatExportsLocationOptions {
   env: NodeJS.ProcessEnv;
@@ -58,9 +58,13 @@ export function downloadDirFromPreferences(text: string | null): string | null {
   const dir = (parsed as { download?: { default_directory?: unknown } } | null)?.download?.default_directory;
   if (typeof dir !== 'string') return null;
   const trimmed = dir.trim();
-  if (!trimmed || !isAbsolute(trimmed)) return null;
+  if (!trimmed) return null;
+  // Windows 盘符/UNC 绝对路径在 Linux 上 path.isAbsolute 会判 false（CI 跑 Linux 单测），
+  // 这里按 Windows 语义显式识别，避免把真实绝对路径误判成相对路径而回落默认下载目录。
+  const winAbs = /^[a-zA-Z]:[\\/]/.test(trimmed) || /^\\\\[^\\]+[\\/]/.test(trimmed);
+  if (!isAbsolute(trimmed) && !winAbs) return null;
   // 去掉末尾分隔符（「D:\DL\」与「D:\DL」是同一个目录），但盘符根（「D:\」）要保留
-  const normalized = normalize(trimmed);
+  const normalized = winAbs ? win32.normalize(trimmed) : normalize(trimmed);
   const stripped = normalized.replace(/[\\/]+$/, '');
   if (!stripped) return normalized;
   if (/^[a-zA-Z]:$/.test(stripped)) return normalized;

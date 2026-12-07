@@ -15,7 +15,7 @@
 //   a) 用 AttachThreadInput + SetForegroundWindow 真抢前台，并用 GetForegroundWindow 回读确认；
 //   b) 抢不到就 exit 3，绝不盲发按键（否则按键会落到用户当前窗口里乱按）；
 //   c) 发完按键回读窗口标题，没变成扩展页就 exit 4 —— 失败要能自证，不能靠用户猜。
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, win32 } from 'node:path';
 
 export type SupportedBrowser = 'edge' | 'qq';
 
@@ -157,6 +157,11 @@ function cleanIconPath(icon: string): string {
 
 export function browserExecutableCandidates(browser: SupportedBrowser, opts: BrowserLaunchOptions): string[] {
   const env = opts.env;
+  // 这些全是 Windows 安装路径；在 Linux CI 上跑单测时也必须按 Windows 分隔符拼接，
+  // 否则 `join` 会产出 `C:\Program Files/Microsoft/...`，与真实字符串比对不上。
+  const pjoin = opts.platform === 'win32' ? win32.join : join;
+  const pdirname = opts.platform === 'win32' ? win32.dirname : dirname;
+  const pbasename = opts.platform === 'win32' ? win32.basename : basename;
   const icons = (opts.registryIcons ?? []).map(cleanIconPath).filter(Boolean);
   const out: string[] = [];
   const add = (p?: string): void => {
@@ -165,23 +170,23 @@ export function browserExecutableCandidates(browser: SupportedBrowser, opts: Bro
   };
 
   if (browser === 'edge') {
-    add(join(env['ProgramFiles(x86)'] ?? '', 'Microsoft', 'Edge', 'Application', 'msedge.exe'));
-    add(join(env.ProgramFiles ?? '', 'Microsoft', 'Edge', 'Application', 'msedge.exe'));
-    add(join(env.LOCALAPPDATA ?? '', 'Microsoft', 'Edge', 'Application', 'msedge.exe'));
+    add(pjoin(env['ProgramFiles(x86)'] ?? '', 'Microsoft', 'Edge', 'Application', 'msedge.exe'));
+    add(pjoin(env.ProgramFiles ?? '', 'Microsoft', 'Edge', 'Application', 'msedge.exe'));
+    add(pjoin(env.LOCALAPPDATA ?? '', 'Microsoft', 'Edge', 'Application', 'msedge.exe'));
     for (const icon of icons) {
-      if (basename(icon).toLowerCase() === 'msedge.exe') add(icon);
+      if (pbasename(icon).toLowerCase() === 'msedge.exe') add(icon);
     }
     return out.filter((p) => !p.startsWith('Microsoft'));
   }
 
-  add(join(env.ProgramFiles ?? '', 'Tencent', 'QQBrowser', 'QQBrowser.exe'));
-  add(join(env['ProgramFiles(x86)'] ?? '', 'Tencent', 'QQBrowser', 'QQBrowser.exe'));
-  add(join(env.LOCALAPPDATA ?? '', 'Tencent', 'QQBrowser', 'Application', 'QQBrowser.exe'));
-  add(join(env.LOCALAPPDATA ?? '', 'Tencent', 'QQBrowser', 'QQBrowser.exe'));
+  add(pjoin(env.ProgramFiles ?? '', 'Tencent', 'QQBrowser', 'QQBrowser.exe'));
+  add(pjoin(env['ProgramFiles(x86)'] ?? '', 'Tencent', 'QQBrowser', 'QQBrowser.exe'));
+  add(pjoin(env.LOCALAPPDATA ?? '', 'Tencent', 'QQBrowser', 'Application', 'QQBrowser.exe'));
+  add(pjoin(env.LOCALAPPDATA ?? '', 'Tencent', 'QQBrowser', 'QQBrowser.exe'));
   for (const icon of icons) {
-    const name = basename(icon).toLowerCase();
+    const name = pbasename(icon).toLowerCase();
     if (name === 'qqbrowser.exe') add(icon);
-    else if (name === 'app.ico' || name.endsWith('.ico')) add(join(dirname(icon), 'QQBrowser.exe'));
+    else if (name === 'app.ico' || name.endsWith('.ico')) add(pjoin(pdirname(icon), 'QQBrowser.exe'));
   }
   return out.filter((p) => !p.startsWith('Tencent'));
 }

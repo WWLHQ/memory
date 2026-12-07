@@ -113,7 +113,10 @@ function collectStrings(value: unknown, out: string[]): void {
 function entryHasTag(entry: unknown, tag: string): boolean {
   const strs: string[] = [];
   collectStrings(entry, strs);
-  return strs.some((s) => s.includes(tag));
+  // 文件系统大小写不敏感（Windows）：路径/文件名被写成 FORCE_RECALL.MJS 也要认作已装，
+  // 否则每次启动都会误判缺失并重写（本地 Windows 与 Linux CI 同口径）。
+  const needle = tag.toLowerCase();
+  return strs.some((s) => s.toLowerCase().includes(needle));
 }
 
 /** 从某条 command 里取出钩子脚本路径（优先引号内整段，兼容空格路径）。 */
@@ -210,7 +213,7 @@ export function mergeAllHostHooks(
     hooks[ev] = hooks[ev].filter((entry) => {
       const strs: string[] = [];
       collectStrings(entry, strs);
-      return !strs.some((s) => [...allTags].some((t) => s.includes(t) && !eventMatchesTag(ev, t)));
+      return !strs.some((s) => [...allTags].some((t) => s.toLowerCase().includes(t.toLowerCase()) && !eventMatchesTag(ev, t)));
     });
     if (hooks[ev].length === 0) delete hooks[ev];
   }

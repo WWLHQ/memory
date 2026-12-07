@@ -133,6 +133,7 @@ test.describe('日志记录页 · 真实账本', () => {
 
     // 浅色：浅底深字，级别色对浅底达标
     await apply('light');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
     const light = await readVars();
     expect(light.theme).toBe('light');
     expect(hexLum(light.bg)).toBeGreaterThan(0.8);
@@ -142,6 +143,7 @@ test.describe('日志记录页 · 真实账本', () => {
 
     // 深色：深底浅字，级别色对深底达标
     await apply('dark');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     const dark = await readVars();
     expect(dark.theme).toBe('dark');
     expect(hexLum(dark.bg)).toBeLessThan(0.08);
@@ -153,13 +155,31 @@ test.describe('日志记录页 · 真实账本', () => {
     expect(dark.track).not.toBe(light.track);
 
     // 跟随系统：系统深色 → 深色令牌；系统浅色 → 浅色令牌
-    await page.emulateMedia({ colorScheme: 'dark' });
+    // 跟随系统：用可控的 matchMedia 桩验证「system → 解析系统深/浅色」；
+    // 并发下 Chromium 的 emulateMedia 与 reload 会竞速，不能把系统偏好当稳定输入。
+    await page.addInitScript(() => {
+      const scheme = localStorage.getItem('e2e:color-scheme');
+      if (scheme !== 'dark' && scheme !== 'light') return;
+      const orig = window.matchMedia.bind(window);
+      window.matchMedia = ((q: string) => {
+        if (!q.includes('prefers-color-scheme')) return orig(q);
+        return {
+          matches: scheme === 'dark', media: q, onchange: null,
+          addListener() {}, removeListener() {},
+          addEventListener() {}, removeEventListener() {},
+          dispatchEvent() { return false; },
+        } as MediaQueryList;
+      }) as typeof window.matchMedia;
+    });
+    await page.evaluate(() => localStorage.setItem('e2e:color-scheme', 'dark'));
     await apply('system');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     expect((await readVars()).theme).toBe('dark');
-    await page.emulateMedia({ colorScheme: 'light' });
+    await page.evaluate(() => localStorage.setItem('e2e:color-scheme', 'light'));
     await page.reload();
     await expect(page.locator('[data-testid="logs-page"]')).toBeVisible();
     await logsTab(page, 2);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
     expect((await readVars()).theme).toBe('light');
     expect(errors).toEqual([]);
   });
