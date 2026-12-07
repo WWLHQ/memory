@@ -55,7 +55,7 @@ function copyNativeRuntime() {
   const ortSrc = path.join(SRC, 'onnxruntime-node');
   if (!fs.existsSync(ortSrc)) {
     console.log('native-runtime 未就绪（dev 构建），跳过 ONNX 原生包复制（运行时走项目 node_modules）');
-    return;
+    return false;
   }
   fs.rmSync(DST, { recursive: true, force: true });
   fs.mkdirSync(DST, { recursive: true });
@@ -73,23 +73,24 @@ function copyNativeRuntime() {
     && fs.existsSync(path.join(DST, 'onnxruntime-node', 'package.json'));
   if (!ok) throw new Error('ONNX 原生包复制不完整（缺 tokenizers / onnxruntime-node）');
   console.log('native-runtime 子树已复制到 dist-electron/node_modules（win-x64 二进制）');
+  return true;
 }
-copyNativeRuntime();
+const hasNativeRuntime = copyNativeRuntime();
 // 2026-12-04 修复：copyNativeRuntime 会整目录重灌 dist-electron/node_modules，
 // copyPglite 必须在其之后执行，否则 pglite 被抹掉（打包后启动报 Cannot find module '@electric-sql/pglite'）。
 copyPglite();
 
-// 终检：两类外置包都必须在 dist-electron/node_modules 就位（防再犯顺序错）
-for (const p of [
-  '@electric-sql/pglite/package.json',
-  'tokenizers/package.json',
-  'onnxruntime-node/package.json',
-]) {
+// 终检：两类外置包都必须在 dist-electron/node_modules 就位（防再犯顺序错）。
+// dev 干净检出无 native-runtime 时只校验 pglite；tokenizers/onnx 走项目根 node_modules，
+// 不应要求 dist-electron 里凭空出现（CI 的 build:electron 就是这条路径）。
+const externals = ['@electric-sql/pglite/package.json'];
+if (hasNativeRuntime) externals.push('tokenizers/package.json', 'onnxruntime-node/package.json');
+for (const p of externals) {
   if (!fs.existsSync(path.join(root, 'dist-electron', 'node_modules', p))) {
     throw new Error(`外置包缺失：dist-electron/node_modules/${p}`);
   }
 }
-console.log('外置包终检 OK（pglite + tokenizers + onnxruntime-node）');
+console.log(`外置包终检 OK（pglite${hasNativeRuntime ? ' + tokenizers + onnxruntime-node' : ''}）`);
 console.log('main.cjs built OK（pglite 外置并随 dist-electron 携带）');
 
 buildSync({
