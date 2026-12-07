@@ -1251,6 +1251,11 @@ export function unsupportedAgentSessionSources(o: DefaultSourcesOpts = {}): Unsu
     '本机未发现会话文件；原 ~/.gemini/sessions 路径不成立，未硬扫');
   add('Qwen Code', join(home, '.qwen'),
     '本机未发现会话文件；原 ~/.qwen/sessions 路径不成立，未硬扫');
+  // 2026-12-07 实测：SCNet 的会话索引在 ~/.sclaw/agent/threads.json，正文是
+  // ~/.sclaw/agent/projects/**/sessions/*.jsonl；目录与凭据同根，当前未验证/适配其 JSONL 结构，
+  // 因此只报真实路径与原因，不硬扫、不把会话正文读进记忆库。
+  add('SCNet 计算服务', join(home, '.sclaw', 'agent', 'projects'),
+    '会话 JSONL 在客户端私有目录（~/.sclaw/agent/projects），当前未适配其结构；凭据同根，未硬扫');
   return out;
 }
 
@@ -1292,7 +1297,7 @@ const AGENT_SESSION_RULES: Record<string, AgentSessionRule> = {
   'trae code cn': { sources: [], unsupportedAgent: 'Trae Code CN', noStoreReason: '本机未发现 Trae CN 会话库' },
   'zcode': { sources: [], unsupportedAgent: 'Zcode', noStoreReason: '本机未发现 Zcode 会话库' },
   'cursor': { sources: [], unsupportedAgent: 'Cursor', noStoreReason: '本机未发现 Cursor 会话文件' },
-  'scnet 计算服务': { sources: [], noStoreReason: 'SCNet 客户端未提供可读的本机会话文件' },
+  'scnet 计算服务': { sources: [], unsupportedAgent: 'SCNet 计算服务', noStoreReason: '本机未发现 SCNet 会话目录' },
 };
 
 /**
