@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { actionLabel, filterEntries, chainByRequest, exportCsv, exportJson, initialAuditFilter, initialAuditChain } from '../logic.ts';
+import { actionLabel, filterEntries, chainByRequest, exportCsv, exportJson, initialAuditFilter, initialAuditChain, sourceLabel } from '../logic.ts';
 import { SEED_AUDIT } from './fixtures.ts';
 import type { AuditAction, AuditEntry, AuditFilter } from '../types.ts';
 
@@ -15,6 +15,20 @@ describe('actionLabel', () => {
     expect(actionLabel('recall')).toBe('召回');
     expect(actionLabel('recall_breach')).toBe('召回超支');
     expect(actionLabel('mode_dispatch')).toBe('模式分流');
+  });
+});
+
+describe('sourceLabel 来源列（渠道 · Agent）', () => {
+  it('渠道与 Agent 同时存在时并列显示，并翻译采集器前缀', () => {
+    expect(sourceLabel(ent({ agent: 'workbuddy', source: 'desktop' }))).toBe('桌面端 · workbuddy');
+    expect(sourceLabel(ent({ agent: 'collector:workbuddy-projects', source: 'collector' }))).toBe('采集器 · workbuddy-projects');
+  });
+  it('只有 Agent 或只有渠道时不硬凑另一半', () => {
+    expect(sourceLabel(ent({ agent: 'codebuddy-recall-hook' }))).toBe('codebuddy-recall-hook');
+    expect(sourceLabel(ent({ source: 'auto' }))).toBe('自动分流');
+  });
+  it('两者都无显示未记录，不编造来源', () => {
+    expect(sourceLabel(ent({}))).toBe('未记录');
   });
 });
 

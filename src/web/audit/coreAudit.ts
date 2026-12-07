@@ -123,7 +123,9 @@ function toAuditEntry(a: AuditRecord): AuditEntry {
     payload_tokens: fin(d.payload_tokens),
     pipeline_llm_tokens: fin(d.pipeline_llm_tokens),
     created_at: new Date(a.ts).toISOString(),
-    agent: str(a.agent) ?? str(d.agent) ?? str(d.source_agent),
+    // Agent 来源：顶层 agent → detail.agent → 采集器 source_agent → detail.client（MCP/页面调用方身份）
+    // 逐行取本行真实字段，缺值留空（页面显示「未记录」），不跨行借用、不补猜。
+    agent: str(a.agent) ?? str(d.agent) ?? str(d.source_agent) ?? str(d.client),
     result: resultOf(d),
     source: str(d.source) ?? str(a.form),
     duration_ms: firstNum(d, ['duration_ms', 'cost_ms', 'latency_ms', 'total_ms', 'avgLatencyMs', 'ms']),

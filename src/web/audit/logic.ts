@@ -132,13 +132,27 @@ const SOURCE_LABELS: Record<string, string> = {
   collector: '采集器', auto: '自动分流', mcp: 'MCP', cli: '命令行', mobile: '移动端',
 };
 
-/** 来源：Agent 优先，其次 form/source 中文映射；内部名不外露 */
+/**
+ * 来源列：渠道中文名 + 真实 Agent 名（来源于哪个 Agent）。
+ * 两者都真实存在时并列显示「渠道 · Agent」；缺哪个就不硬凑，都不明显示「未记录」。
+ * 采集器前缀（collector:xxx）转成「采集器 · xxx」，不把英文内部名铺到界面。
+ */
 export function sourceLabel(e: AuditEntry): string {
-  if (e.agent) return `Agent · ${e.agent}`;
   const raw = (e.source ?? '').trim();
-  if (!raw) return '未记录';
   const key = raw.toLowerCase().split(':')[0];
-  return SOURCE_LABELS[key] ?? SOURCE_LABELS[raw] ?? '未记录';
+  const channel = raw ? (SOURCE_LABELS[key] ?? SOURCE_LABELS[raw] ?? '') : '';
+  const agent = (e.agent ?? '').trim();
+  const agentText = agent
+    ? (/^collector:/i.test(agent) ? `采集器 · ${agent.replace(/^collector:/i, '')}` : agent)
+    : '';
+  if (channel && agentText) {
+    // 采集器前缀已含渠道名，避免「采集器 · 采集器 · xxx」重复
+    if (agentText.startsWith('采集器') && channel === '采集器') return agentText;
+    return `${channel} · ${agentText}`;
+  }
+  if (agentText) return agentText;
+  if (channel) return channel;
+  return '未记录';
 }
 
 const TYPE_LABELS: Record<string, string> = {

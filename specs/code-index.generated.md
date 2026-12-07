@@ -318,8 +318,8 @@
 | [src/web/audit/FilterBar.tsx](src/web/audit/FilterBar.tsx) | 55 | 审计过滤栏（T3）· 批次 E 按设计稿收成一条工具栏。 | FilterBar(fn) |
 | [src/web/audit/auditEntry.tsx](src/web/audit/auditEntry.tsx) | 11 | 审计日志页（REQ-011 / P11）入口：挂载 AuditPage。 | — |
 | [src/web/audit/auditLink.ts](src/web/audit/auditLink.ts) | 26 | 审计行 → 检索页「链路上下文」的真实跳转契约（阶段5-A / A15）。 | retrievalContextHref(fn), readTrailRequestId(fn), trailEntries(fn), RETRIEVAL_CONTEXT_PAGE(const), RETRIEVAL_CONTEXT_PARAM(const) |
-| [src/web/audit/coreAudit.ts](src/web/audit/coreAudit.ts) | 214 | 审计日志页（REQ-006 / P11）接真内核：审计流存内核 InMemoryStorage（append-only）， | coreLoadAudit(fn), coreLoadAuditPage(fn), CoreAuditPage(type) |
-| [src/web/audit/logic.ts](src/web/audit/logic.ts) | 313 | 审计日志页（REQ-006 / P11）纯逻辑层 | actionLabel(fn), actionCategory(fn), resultLabel(fn), resultTone(fn), sourceLabel(fn), resourceTypeLabel(fn), objectText(fn), statusLabel(fn), durationText(fn), auditStamp(fn), auditClock(fn), auditRange(fn), initialAuditFilter(fn), initialAuditChain(fn), hasActiveFilter(fn), filterEntries(fn), localInputToIso(fn), chainByRequest(fn), exportCsv(fn), exportJson(fn), chainStages(fn), ACTION_LABEL(const), STATUS_LABEL(const), ChainStage(type) |
+| [src/web/audit/coreAudit.ts](src/web/audit/coreAudit.ts) | 216 | 审计日志页（REQ-006 / P11）接真内核：审计流存内核 InMemoryStorage（append-only）， | coreLoadAudit(fn), coreLoadAuditPage(fn), CoreAuditPage(type) |
+| [src/web/audit/logic.ts](src/web/audit/logic.ts) | 327 | 审计日志页（REQ-006 / P11）纯逻辑层 | actionLabel(fn), actionCategory(fn), resultLabel(fn), resultTone(fn), sourceLabel(fn), resourceTypeLabel(fn), objectText(fn), statusLabel(fn), durationText(fn), auditStamp(fn), auditClock(fn), auditRange(fn), initialAuditFilter(fn), initialAuditChain(fn), hasActiveFilter(fn), filterEntries(fn), localInputToIso(fn), chainByRequest(fn), exportCsv(fn), exportJson(fn), chainStages(fn), ACTION_LABEL(const), STATUS_LABEL(const), ChainStage(type) |
 | [src/web/audit/types.ts](src/web/audit/types.ts) | 72 | 审计日志页（REQ-006 / P11）数据模型 | AuditEntry(type), AuditFilter(type), AuditAction(type) |
 | [src/web/audit/useAuditMirror.ts](src/web/audit/useAuditMirror.ts) | 20 | 审计日志页后端镜像（T5）：沿用 ?backend= 覆盖模式。 | useAuditMirror(fn), AuditMirror(type) |
 | [src/web/audit/useToast.tsx](src/web/audit/useToast.tsx) | 13 | — | useToast(fn) |
@@ -1071,8 +1071,8 @@ src/web/audit/ChainView.tsx 1793ebb2c718
 src/web/audit/FilterBar.tsx 264b7788fb2f
 src/web/audit/auditEntry.tsx c6055389d0fa
 src/web/audit/auditLink.ts c202a89c574b
-src/web/audit/coreAudit.ts aecc36c79fa0
-src/web/audit/logic.ts a9aacf2c6eae
+src/web/audit/coreAudit.ts f170098bdafa
+src/web/audit/logic.ts 74099268580c
 src/web/audit/types.ts 2e9030746752
 src/web/audit/useAuditMirror.ts 34865de958b6
 src/web/audit/useToast.tsx 85cd09d2e1f5

@@ -40,6 +40,22 @@ describe('coreAudit 真实字段映射', () => {
     expect(timing.duration_ms).toBe(61799);
   });
 
+  it('detail.client 进入 Agent（recall/mode_dispatch 的调用方身份），逐行取本行真实字段', async () => {
+    await seed([
+      {
+        request_id: 'req_rc', action: 'recall', ts: Date.now(), form: 'desktop',
+        detail: { client: 'workbuddy', source: 'auto', hits: 3 },
+      },
+      {
+        request_id: 'req_hook', action: 'mode_dispatch', ts: Date.now() + 1, form: 'desktop',
+        detail: { client: 'codebuddy-recall-hook', source: 'auto', mode: 'minimal' },
+      },
+    ]);
+    const rows = await coreLoadAudit({});
+    expect(rows.find((r) => r.request_id === 'req_rc')?.agent).toBe('workbuddy');
+    expect(rows.find((r) => r.request_id === 'req_hook')?.agent).toBe('codebuddy-recall-hook');
+  });
+
   it('缺企业/用户/IP/耗时/Token 时留空，不回落当前租户、不补 0、不写 fake memory', async () => {
     await seed([
       {
