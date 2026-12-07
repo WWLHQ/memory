@@ -784,7 +784,7 @@
 | [specs/检索召回方案-gpahal-bge-m3-int8-2026-12-03.md](specs/检索召回方案-gpahal-bge-m3-int8-2026-12-03.md) | 568 | 检索召回方案 · gpahal/bge-m3-onnx-int8（2026-12-03 · 优化版） |
 | [specs/检索召回链路改造-设计方案-2026-12-02.md](specs/检索召回链路改造-设计方案-2026-12-02.md) | 191 | 检索召回链路改造 · 设计方案（2026-12-02） |
 | [specs/记忆库写入分类与溯源规范.md](specs/记忆库写入分类与溯源规范.md) | 98 | 记忆库写入分类与溯源规范（草案） |
-| [specs/记忆库工具能力清单.md](specs/记忆库工具能力清单.md) | 137 | 记忆库工具能力清单（读 / 写 / 管理） |
+| [specs/记忆库工具能力清单.md](specs/记忆库工具能力清单.md) | 147 | 记忆库工具能力清单（读 / 写 / 管理） |
 | [specs/需求规格书.md](specs/需求规格书.md) | 4503 | title: 需求规格书 |
 | [specs/需求规格书_Agent接入页字段级交互规格.md](specs/需求规格书_Agent接入页字段级交互规格.md) | 188 | title: 需求规格书_Agent接入页字段级交互规格 |
 | [specs/需求规格书_Agent界面内联记忆标识.md](specs/需求规格书_Agent界面内联记忆标识.md) | 101 | title: 需求规格书_Agent界面内联记忆标识 |
@@ -1526,11 +1526,11 @@ specs/改哪里-任务到文件速查.md 86efe439fccd
 specs/文档对齐确认需求稿.md 5da42259c355
 specs/方案-召回门禁归因改造-2026-12-06.md 4c8b16988176
 specs/方案-根治采集utility进程常驻-2026-12-06.md ee9160a9a0fd
-specs/方案-跨Agent会话共享与交接-2026-12-06.md 260757f0b332
+specs/方案-跨Agent会话共享与交接-2026-12-06.md 111a072b2f10
 specs/检索召回方案-gpahal-bge-m3-int8-2026-12-03.md 11ed5b5432ee
 specs/检索召回链路改造-设计方案-2026-12-02.md 125ee1483d13
 specs/记忆库写入分类与溯源规范.md 2fb0f14ebadc
-specs/记忆库工具能力清单.md afe6cfff6c4d
+specs/记忆库工具能力清单.md 776b09549335
 specs/需求规格书.md 54af62ac6132
 specs/需求规格书_Agent接入页字段级交互规格.md 82b58862d8ab
 specs/需求规格书_Agent界面内联记忆标识.md 30fb7a62df34
