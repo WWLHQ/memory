@@ -897,6 +897,10 @@ export interface ModelInfo {
 export interface LlmCallCtx {
   request_id: string;
   usage: string;                  // write/judge/rerank/growth
+  /** S0：输出 token 上限；缺省由 provider 保持历史默认 */
+  max_tokens?: number;
+  temperature?: number;
+  timeoutSec?: number;
 }
 
 export interface LlmResp {
@@ -913,6 +917,8 @@ export interface LlmCallResponse {
   tokens: number;
   source?: string;
   fallback?: boolean;
+  /** S0：供应商结束原因（length 表示被 max_tokens 截断） */
+  finish_reason?: string;
   usage?: {
     prompt_tokens?: number;
     completion_tokens?: number;

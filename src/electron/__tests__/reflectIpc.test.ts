@@ -12,8 +12,19 @@ async function setup() {
   const memory = reflectMemoryRow();
   await storage.putMemory(memory);
   await storage.appendAudit({
+    request_id: 'req_recall', action: 'recall', ts: 1, project_id: 'P1',
+    detail: { mems: ['m1'], evidence_objects: [{ mem_id: memory.mem_id, version: 1, content_hash: sha256hex(memory.content) }] },
+  });
+  await storage.appendAudit({
     request_id: 'req_reflect', action: 'reflect', ts: 2, project_id: 'P1',
-    detail: { ok: true, evidence_objects: [{ ref: 'E1', mem_id: memory.mem_id, version: 1, content_hash: sha256hex(memory.content) }] },
+    user_id: 'u1', team_id: 't1', enterprise_id: 'e1',
+    detail: {
+      ok: true, recall_request_id: 'req_recall',
+      evidence_objects: [{
+        ref: 'E1', mem_id: memory.mem_id, version: 1, content_hash: sha256hex(memory.content),
+        recall_request_id: 'req_recall',
+      }],
+    },
   });
   return storage;
 }
@@ -27,21 +38,25 @@ function handlers(storage: InMemoryStorage, ctx = admin) {
 }
 
 describe('Reflect 工作台 IPC', () => {
-  it('无会话拒绝，且页面不能开启写回', async () => {
+  it('无会话拒绝；写回策略交给内核拒绝并审计，不静默降级', async () => {
     const storage = await setup();
     const { api, runReflect } = handlers(storage);
     await expect(api.run({ query: 'q' })).rejects.toThrow('需要登录');
-    await expect(api.run({ query: 'q', write_policy: 'persist_observation' }, 'sid')).rejects.toThrow('仅开放只读查询');
-    expect(runReflect).not.toHaveBeenCalled();
+    await api.run({ query: 'q', write_policy: 'persist_observation' }, 'sid');
+    expect(runReflect).toHaveBeenCalledWith(
+      { query: 'q', write_policy: 'persist_observation' },
+      expect.objectContaining({ user_id: 'u1' }), 'sid',
+    );
   });
 
-  it('主进程强制 read_only，并按真实会话角色解析账户', async () => {
+  it('不篡改调用方 write_policy，并把会话号传进审计身份', async () => {
     const storage = await setup();
     const { api, runReflect } = handlers(storage);
     await api.run({ query: 'q', actor: '伪造身份' }, 'sid');
     expect(runReflect).toHaveBeenCalledWith(
-      { query: 'q', actor: '伪造身份', write_policy: 'read_only' },
+      { query: 'q', actor: '伪造身份' },
       expect.objectContaining({ user_id: 'u1', is_admin: true, scope_project_ids: ['*'] }),
+      'sid',
     );
   });
 
@@ -55,7 +70,9 @@ describe('Reflect 工作台 IPC', () => {
     expect(await storage.getMemory('m1')).toEqual(before);
     const audits = await storage.queryAudit({ action: 'reflection_feedback' });
     expect(audits).toHaveLength(1);
-    expect(audits[0].detail.event).toMatchObject({ signal: 'explicit', source: 'ui', actor: 'u1', reflection_id: 'req_reflect' });
+    expect(audits[0].detail.event).toMatchObject({
+      signal: 'explicit', source: 'ui', actor: 'u1', reflection_id: 'req_reflect', recall_id: 'req_recall',
+    });
   });
 
   it('证据版本变化后拒绝反馈，审计不增加', async () => {
@@ -70,13 +87,21 @@ describe('Reflect 工作台 IPC', () => {
 
   it('历史按租户/用户边界过滤：成员能看到本机 P1 的反思记录，跨租户行仍不可见', async () => {
     const storage = await setup();
-    await storage.appendAudit({ request_id: 'req_mine', action: 'reflect', ts: 3, project_id: 'P-u1', detail: { ok: true } });
+    await storage.appendAudit({
+      request_id: 'req_mine', action: 'reflect', ts: 3, project_id: 'P-u1',
+      user_id: 'u1', team_id: 't1', enterprise_id: 'e1', detail: { ok: true },
+    });
     await storage.appendAudit({
       request_id: 'req_other_tenant', action: 'reflect', ts: 4, project_id: 'P1',
-      enterprise_id: 'e2', team_id: 't9', detail: { ok: true },
+      user_id: 'u2', enterprise_id: 'e2', team_id: 't9', detail: { ok: true },
+    });
+    // S0-1：缺 user_id 的历史反思行不再按“共享”放行；admin 仍可运维查看。
+    await storage.appendAudit({
+      request_id: 'req_legacy', action: 'reflect', ts: 5, project_id: 'P1',
+      enterprise_id: 'e1', team_id: 't1', detail: { ok: true },
     });
     const adminApi = handlers(storage).api;
-    expect((await adminApi.history({}, 'sid')).reflect.map((x) => x.request_id)).toEqual(['req_other_tenant', 'req_mine', 'req_reflect']);
+    expect((await adminApi.history({}, 'sid')).reflect.map((x) => x.request_id)).toEqual(['req_legacy', 'req_other_tenant', 'req_mine', 'req_reflect']);
     // 成员：P1（general 池）不再是空白原因，但仍不能读其它企业/团队的行
     const memberApi = handlers(storage, member).api;
     expect((await memberApi.history({}, 'sid')).reflect.map((x) => x.request_id)).toEqual(['req_mine', 'req_reflect']);

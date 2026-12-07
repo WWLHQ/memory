@@ -366,10 +366,12 @@ export interface LlmCallOptions {
   /** 写入/裁决等用途温度；缺省保持历史值 0.2，judge 由 IPC 固定为 0。 */
   temperature?: number;
   timeoutSec?: number;
+  /** S0：输出 token 上限；缺省保持历史 2048 */
+  max_tokens?: number;
 }
 
 /** IPC 用途参数二次钳制；只接受数值，不接受端点或密钥。 */
-export function normalizeLlmCallOptions(temperature: unknown, timeoutSec: unknown): Required<LlmCallOptions> {
+export function normalizeLlmCallOptions(temperature: unknown, timeoutSec: unknown): Required<Pick<LlmCallOptions, 'temperature' | 'timeoutSec'>> {
   return {
     temperature: typeof temperature === 'number' && Number.isFinite(temperature)
       ? Math.min(2, Math.max(0, temperature))
@@ -386,7 +388,7 @@ async function chat(
   prompt: string,
   fetchImpl: FetchLike,
   options: LlmCallOptions = {},
-): Promise<{ text: string; usage: ChatUsage }> {
+): Promise<{ text: string; usage: ChatUsage; finish_reason?: string }> {
   if (!eng.model) throw new Error(`${eng.name} 未配置模型名`);
   await assertPublicResolution(eng.baseURL);
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -400,15 +402,22 @@ async function chat(
       model: eng.model,
       messages: [{ role: 'user', content: prompt }],
       temperature: options.temperature ?? 0.2,
-      max_tokens: 2048, // 上限给足余量；字数规格由内核 checkLayerSpec 硬校验，超限判违规
+      // S0：调用方可按预算档收紧；仍保留历史上限 2048 作为缺省。
+      max_tokens: typeof options.max_tokens === 'number' && Number.isFinite(options.max_tokens)
+        ? Math.min(8_192, Math.max(1, Math.round(options.max_tokens)))
+        : 2_048,
     }),
     signal: AbortSignal.timeout((options.timeoutSec ?? HTTP_TIMEOUT_MS / 1000) * 1000),
   });
   if (!res.ok) throw new Error(safeErrorText(eng.name, res.status, await res.text().catch(() => '')));
-  const data = (await res.json()) as { choices?: { message?: { content?: unknown } }[]; usage?: unknown };
+  const data = (await res.json()) as {
+    choices?: { message?: { content?: unknown }; finish_reason?: unknown }[];
+    usage?: unknown;
+  };
   const text = data.choices?.[0]?.message?.content;
   if (typeof text !== 'string' || !text.trim()) throw new Error(`${eng.name} 返回空内容`);
-  return { text: text.trim(), usage: parseUsage(data.usage) };
+  const finishReason = typeof data.choices?.[0]?.finish_reason === 'string' ? data.choices[0].finish_reason : undefined;
+  return { text: text.trim(), usage: parseUsage(data.usage), ...(finishReason ? { finish_reason: finishReason } : {}) };
 }
 
 // ── 路由 Provider（注入内核的 LlmProvider 实现）───────────────────────────────
@@ -498,14 +507,14 @@ export class LlmGatewayProvider implements LlmProvider {
     return out;
   }
 
-  private async race(prompt: string, options: LlmCallOptions = {}): Promise<{ text: string; engine: string; usage: ChatUsage }> {
+  private async race(prompt: string, options: LlmCallOptions = {}): Promise<{ text: string; engine: string; usage: ChatUsage; finish_reason?: string }> {
     const all = this.callOrder();
     const order = all.slice(0, this.maxEnginesPerCall);
     const failures: string[] = [];
     for (const eng of order) {
       try {
         const r = await chat(eng, this.keys[eng.id] ?? '', prompt, this.fetchImpl, options);
-        return { text: r.text, engine: eng.name, usage: r.usage };
+        return { text: r.text, engine: eng.name, usage: r.usage, ...(r.finish_reason ? { finish_reason: r.finish_reason } : {}) };
       } catch (e) {
         failures.push(String((e as Error)?.message ?? e));
       }
@@ -533,7 +542,7 @@ export class LlmGatewayProvider implements LlmProvider {
   }
 
   /** 通用调用（judge/rerank 等用途）：同一套延时优先 + 逐个回退 */
-  async call(model: string, prompt: string, ctx: { request_id: string; usage: string; temperature?: number; timeoutSec?: number }): Promise<LlmCallResponse> {
+  async call(model: string, prompt: string, ctx: { request_id: string; usage: string; temperature?: number; timeoutSec?: number; max_tokens?: number }): Promise<LlmCallResponse> {
     void model;
     const r = await this.race(prompt, ctx);
     return {
@@ -541,6 +550,7 @@ export class LlmGatewayProvider implements LlmProvider {
       tokens: r.usage.tokens ?? 0,
       source: 'llm_gateway',
       fallback: false,
+      ...(r.finish_reason ? { finish_reason: r.finish_reason } : {}),
       ...(r.usage.tokens === null ? {} : {
         usage: {
           total_tokens: r.usage.tokens,

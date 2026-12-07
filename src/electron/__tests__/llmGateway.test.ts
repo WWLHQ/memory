@@ -33,7 +33,7 @@ afterEach(() => { for (const d of temps.splice(0)) rmSync(d, { recursive: true, 
 
 // ── mock 引擎服务器 ────────────────────────────────────────────────────────────
 
-interface Captured { engine: string; url: string; auth: string | null; body: { model?: string; temperature?: number; messages?: { content?: string }[] } }
+interface Captured { engine: string; url: string; auth: string | null; body: { model?: string; temperature?: number; max_tokens?: number; messages?: { content?: string }[] } }
 const captures: Captured[] = [];
 const failing = new Set<string>(); // 放 engine 名 → 该引擎所有请求 500
 const noUsage = new Set<string>(); // 放 engine 名 → 该引擎响应不带 usage
@@ -56,7 +56,7 @@ function chatServer(engine: string): Server {
       }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
-        choices: [{ message: { content: `mock-${engine}-out` } }],
+        choices: [{ message: { content: `mock-${engine}-out` }, finish_reason: 'stop' }],
         ...(noUsage.has(engine) ? {} : { usage: { total_tokens: MOCK_TOKENS } }),
       }));
     });
@@ -249,9 +249,11 @@ describe('LlmGatewayProvider usable/listModels/call', () => {
     expect(normalizeLlmCallOptions(undefined, undefined)).toEqual({ temperature: 0.2, timeoutSec: 60 });
     captures.length = 0;
     const p = new LlmGatewayProvider({ engines: [eng('ollama')] }, {});
-    await p.call('', '提示词', { request_id: 'r-options', usage: 'write', temperature: 0.37, timeoutSec: 12 });
+    const r = await p.call('', '提示词', { request_id: 'r-options', usage: 'write', temperature: 0.37, timeoutSec: 12, max_tokens: 321 });
     expect(captures).toHaveLength(1);
     expect(captures[0].body.temperature).toBe(0.37);
+    expect(captures[0].body.max_tokens).toBe(321);
+    expect(r.finish_reason).toBe('stop');
   });
 
   test('takeUsage：精炼累计真实 usage，取用即清零；上游无 usage 如实 null', async () => {

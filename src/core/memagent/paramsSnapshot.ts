@@ -59,6 +59,14 @@ export interface ParamsSnapshot {
     proxy_daily_quota?: number | null;
     /** 批次48 A24 反代理封顶（旧快照可能缺字段 → 未设置，不回落 0.01 / 2） */
     proxy_price_cap?: number | null;
+    /** S0：Reflect 开关骨架（参数页后续接入；缺省 = 开启 / 最多 3 轮 / 只读） */
+    reflect?: {
+      enabled?: boolean;
+      rounds_max?: number;
+      writeback?: 'off' | 'suggest' | 'persist';
+      auto_review?: boolean;
+      compat_v1?: boolean;
+    };
     proxy_cost_cap?: number | null;
     /**
      * T6（2026-12-04）hybrid 双路召回开关：缺省开（用户拍板「默认开」），仅显式 false 关闭；

@@ -175,33 +175,36 @@ export async function runFeedbackTool(
   await assertInScope(storage, memId, account);
 
   if (eventMode) {
-    const recallId = requiredId(rawRecallId, 'feedback.recall_id（事件模式必须可归因）');
-    const source = args.source ?? 'recall_card';
-    if (typeof source !== 'string' || !['recall_card', 'reflect_card', 'cli', 'ui', 'stop_hook'].includes(source)) {
-      throw new McpToolError('feedback.source 非法');
-    }
     const optional = (field: string): string | undefined => {
       const value = args[field];
       if (value === undefined) return undefined;
       if (typeof value !== 'string' || !value.trim() || value.length > 128) throw new McpToolError(`feedback.${field} 非法`);
       return value.trim();
     };
+    const reflectionId = optional('reflection_id');
+    const recallId = rawRecallId === undefined ? undefined : requiredId(rawRecallId, 'feedback.recall_id');
+    // S0-4：反思卡可只给 reflection_id，由证据行反查真实 recall；普通卡片仍必须给 recall_id。
+    if (!reflectionId && !recallId) throw new McpToolError('feedback.recall_id 缺失（事件模式必须可归因）');
+    const source = args.source ?? 'recall_card';
+    if (typeof source !== 'string' || !['recall_card', 'reflect_card', 'cli', 'ui', 'stop_hook'].includes(source)) {
+      throw new McpToolError('feedback.source 非法');
+    }
     const note = args.note === undefined ? undefined : String(args.note).slice(0, 2_000);
     const eventInput: FeedbackEventInput = {
-      recall_id: recallId, mem_id: memId, verdict: verdict as FeedbackKind,
+      ...(recallId ? { recall_id: recallId } : {}), mem_id: memId, verdict: verdict as FeedbackKind,
       signal: implicit ? 'implicit' : 'explicit', actor: account.user_id, source: source as FeedbackSource,
-      reflection_id: optional('reflection_id'), evidence_ref: optional('evidence_ref'),
+      ...(reflectionId ? { reflection_id: reflectionId } : {}), evidence_ref: optional('evidence_ref'),
       supersedes_event_id: optional('supersedes_event_id'), note,
     };
     const result = await recordFeedbackEvent(storage, eventInput);
     if (result.status === 'stale') {
-      return { ok: false, mem: null, trust_delta: 0, request_id: recallId,
+      return { ok: false, mem: null, trust_delta: 0, request_id: recallId ?? reflectionId ?? '',
         recall_link: { linked: false, recall_id: null }, event_status: 'stale', reason: result.reason };
     }
     const current = await storage.getMemory(memId);
     return {
-      ok: true, mem: current ? toMemoryView(current) : null, trust_delta: 0, request_id: recallId,
-      recall_link: { linked: true, recall_id: recallId }, ...(implicit ? { implicit: true } : {}),
+      ok: true, mem: current ? toMemoryView(current) : null, trust_delta: 0, request_id: result.event.recall_id,
+      recall_link: { linked: true, recall_id: result.event.recall_id }, ...(implicit ? { implicit: true } : {}),
       event_status: result.status, ...(result.status === 'duplicate' ? { duplicate: true } : {}),
       event_id: result.event.event_id, event: result.event,
     };

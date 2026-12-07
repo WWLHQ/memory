@@ -3,6 +3,7 @@ import type { LlmCallResponse, LlmProvider, Memory } from '../types.ts';
 export class FakeReflectionProvider implements LlmProvider {
   readonly isStub = false;
   readonly prompts: string[] = [];
+  readonly calls: Array<{ prompt: string; ctx?: { request_id: string; usage: string; max_tokens?: number } }> = [];
   private index = 0;
 
   constructor(private responses: Array<string | Error | (() => Promise<LlmCallResponse>)>) {}
@@ -11,8 +12,9 @@ export class FakeReflectionProvider implements LlmProvider {
     return [{ model: 'reflect-test', price: 0, tier: 'free' as const, quota: Number.POSITIVE_INFINITY, used: 0 }];
   }
 
-  async call(_model: string, prompt: string): Promise<LlmCallResponse> {
+  async call(_model: string, prompt: string, ctx?: { request_id: string; usage: string; max_tokens?: number }): Promise<LlmCallResponse> {
     this.prompts.push(prompt);
+    this.calls.push({ prompt, ...(ctx ? { ctx } : {}) });
     const response = this.responses[Math.min(this.index, this.responses.length - 1)];
     this.index += 1;
     if (response instanceof Error) throw response;

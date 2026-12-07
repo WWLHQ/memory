@@ -21,6 +21,7 @@ export interface ReflectInput {
 export interface ReflectBudget {
   level: ReflectBudgetLevel;
   max_tokens: number;
+  max_rounds: number;
   max_evidence: number;
   max_evidence_chars: number;
   max_prompt_chars: number;
@@ -56,11 +57,22 @@ export interface ReflectConflict {
   resolution: 'unresolved' | 'possibly_time_dependent';
 }
 
+export interface ReflectRoundUsage {
+  round: number;
+  query_hash: string;
+  query_len: number;
+  hits: number;
+  new_evidence: number;
+  ms: number;
+}
+
 export interface ReflectUsage {
   recall_rounds: number;
+  rounds: ReflectRoundUsage[];
   candidates: number;
   evidence_used: number;
   llm_calls: number;
+  answer_truncated: boolean;
   tokens: {
     prompt: EchoFact<number>;
     completion: EchoFact<number>;
@@ -96,7 +108,8 @@ export interface ReflectResult {
 export type ReflectErrorCode =
   | 'INVALID_ARGUMENT' | 'FORBIDDEN' | 'NO_EVIDENCE' | 'EVIDENCE_THIN'
   | 'CONFLICTING_EVIDENCE' | 'BUDGET_EXCEEDED' | 'LLM_UNAVAILABLE'
-  | 'CITATION_INVALID' | 'TIMEOUT' | 'ECHO_FACT_MISSING' | 'WRITE_NOT_SUPPORTED';
+  | 'CITATION_INVALID' | 'TIMEOUT' | 'ECHO_FACT_MISSING' | 'WRITE_NOT_SUPPORTED'
+  | 'REFLECT_DISABLED';
 
 export class ReflectError extends Error {
   constructor(readonly code: ReflectErrorCode, message: string, readonly details?: Record<string, unknown>) {
@@ -114,4 +127,6 @@ export interface ReflectionModelOutput {
   conclusions: ReflectConclusion[];
   uncertainties: string[];
   conflicts: ReflectConflict[];
+  /** 模型认为证据不足时提出的补充检索词（≤2 条，纯主题，不得指定 mem_id）；缺省=无需补查 */
+  search_plan?: string[];
 }

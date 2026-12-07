@@ -7,7 +7,7 @@ import { IPC } from './ipcChannels.ts';
 export interface ReflectIpcDeps {
   storage: StorageBackend;
   requireSession: (sessionId: unknown, channel: string) => { ok: true; ctx: SessionTenant } | { ok: false; error: string };
-  runReflect: (args: Record<string, unknown>, account: McpAccount) => Promise<unknown>;
+  runReflect: (args: Record<string, unknown>, account: McpAccount, sessionId?: string) => Promise<unknown>;
 }
 
 export interface ReflectHistory {
@@ -32,10 +32,8 @@ export function createReflectIpcHandlers(deps: ReflectIpcDeps) {
       if (!gate.ok) throw new Error(gate.error);
       if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Reflect 参数必须为对象');
       const args = raw as Record<string, unknown>;
-      if (args.write_policy !== undefined && args.write_policy !== 'read_only') {
-        throw new Error('Reflect 页面当前仅开放只读查询');
-      }
-      return deps.runReflect({ ...args, write_policy: 'read_only' }, accountFor(gate.ctx));
+      // 只读限制由内核对 write_policy 统一拒绝并落审计；这里不再提前抛错，避免「页面拒绝了但账本没有」。
+      return deps.runReflect(args, accountFor(gate.ctx), typeof sessionId === 'string' ? sessionId : undefined);
     },
 
     feedback: async (raw: unknown, sessionId?: unknown) => {
@@ -79,11 +77,13 @@ export function createReflectIpcHandlers(deps: ReflectIpcDeps) {
       // → fail-closed），于是本机唯一一条真实反思审计被过滤掉，页面恒显示「暂无反思审计」；
       // 而同一登录态的检索/反馈/记忆库页都直接读内核账本，口径不一致。
       // 这里保留跨租户/跨用户隔离（auditInAccountScope），只去掉与页面不符的项目池限制。
-      const reflect = audits.filter((row) => auditInAccountScope(row, account))
+      const reflect = audits.filter((row) => auditInAccountScope(row, account, { requireUser: true }))
         .sort((a, b) => b.ts - a.ts).slice(0, limit as number);
       const visibleIds = new Set(reflect.map((row) => row.request_id));
       const feedbackAudits = await deps.storage.queryAudit({ action: 'reflection_feedback', since: since as number });
-      const feedback = projectFeedbackEvents(feedbackAudits).filter((event) => visibleIds.has(event.recall_id));
+      const feedback = projectFeedbackEvents(feedbackAudits).filter((event) =>
+        visibleIds.has(event.recall_id)
+        || (event.reflection_id !== null && visibleIds.has(event.reflection_id)));
       return { reflect, feedback };
     },
   };

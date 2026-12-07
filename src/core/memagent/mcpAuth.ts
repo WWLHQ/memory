@@ -94,12 +94,16 @@ export function memoryInAccountScope(row: unknown, account: ScopeAccount): boole
 }
 
 /** 审计行使用同一租户规则；非 admin 只能读本人或共享/内核行。 */
-export function auditInAccountScope(row: unknown, account: ScopeAccount): boolean {
+export function auditInAccountScope(
+  row: unknown, account: ScopeAccount, opts: { requireUser?: boolean } = {},
+): boolean {
   if (!row || typeof row !== 'object' || Array.isArray(row)) return false;
   if (account.is_admin === true) return true;
   const a = row as Record<string, unknown>;
   if (!memoryInAccountScope(a, account)) return false;
   const uid = typeof a.user_id === 'string' ? a.user_id : '';
+  // S0-1：反思审计必须可归因到具体用户；缺 user_id 的历史行不再按“共享”放行。
+  if (opts.requireUser && !uid) return false;
   return !uid || uid === account.user_id || uid === 'system' || uid === 'refine_queue';
 }
 

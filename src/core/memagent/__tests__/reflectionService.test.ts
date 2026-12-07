@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { InMemoryStorage } from '../storage.ts';
 import { parseReflectInput } from '../reflectContract.ts';
-import { reflectMemory, type ReflectionServiceOptions } from '../reflectionService.ts';
+import { reflectMemory, auditReflectParseFailure, type ReflectionServiceOptions } from '../reflectionService.ts';
 import type { ReflectionModelOutput } from '../reflectTypes.ts';
 import type { Hit, Memory, RecallResult } from '../types.ts';
 import { FakeReflectionProvider, reflectMemoryRow } from './reflectionFixtures.ts';
@@ -48,7 +48,7 @@ describe('R1/R2 只读 Reflect 服务', () => {
     expect(result.answer).toBe(validOutput.answer);
     expect(result.based_on[0]).toMatchObject({ ref: 'E1', mem_id: 'm1', version: 1 });
     expect(result.usage.tokens.total).toMatchObject({ value: 150, quality: 'provider_reported' });
-    expect(result.usage.cost.amount_cny.value).toBeCloseTo(0.0003);
+    expect(result.usage.cost.amount_cny).toMatchObject({ value: 0.0003, quality: 'derived' });
     expect(result.writeback.status).toBe('not_requested');
     const audit = await storage.queryAudit({ action: 'reflect' });
     expect(audit).toHaveLength(1);
@@ -146,6 +146,101 @@ describe('R1/R2 只读 Reflect 服务', () => {
     const result = await run();
     expect(result.usage.tokens.total).toMatchObject({ value: null, quality: 'unavailable' });
     expect(result.usage.cost.amount_cny).toMatchObject({ value: null, quality: 'unavailable' });
+  });
+
+  it('S0-1/S0-2：审计带身份与会话，max_tokens 真正下传', async () => {
+    const provider = new FakeReflectionProvider([JSON.stringify(validOutput)]);
+    const { storage, run } = await setup({
+      provider: () => provider,
+      identity: { user_id: 'u1', team_id: 't1', enterprise_id: 'e1', session_id: 's1' },
+      client: 'desktop',
+    });
+    const result = await run();
+    expect(provider.calls[0].ctx).toMatchObject({ usage: 'reflect', max_tokens: 1200 });
+    expect(result.usage).toMatchObject({ recall_rounds: 1, answer_truncated: false });
+    expect((await storage.queryAudit({ action: 'reflect' }))[0]).toMatchObject({
+      user_id: 'u1', team_id: 't1', enterprise_id: 'e1',
+      detail: { client: 'desktop', session_id: 's1', requested_max_tokens: 1200, answer_truncated: false },
+    });
+  });
+
+  it('S0-2：provider 报 length 时标记 answer_truncated，并计入 truncated', async () => {
+    const { run } = await setup({
+      provider: () => new FakeReflectionProvider([() => Promise.resolve({
+        text: JSON.stringify(validOutput), tokens: 1200, finish_reason: 'length',
+        usage: { prompt_tokens: 100, completion_tokens: 1200, total_tokens: 1300 },
+      })]),
+    });
+    const result = await run();
+    expect(result.usage).toMatchObject({ answer_truncated: true, truncated: true });
+  });
+
+  it('S0-3：search_plan 触发第二轮检索，证据随轮次增长', async () => {
+    const m1 = reflectMemoryRow();
+    const m2 = reflectMemoryRow({ mem_id: 'm2', content: '部署位置在本地机房。' });
+    let recalls = 0;
+    const recall = async () => {
+      recalls += 1;
+      const rows = recalls === 1 ? [m1] : [m2];
+      return {
+        hits: rows.map(hit), payload_tokens: 10, pipeline_llm_tokens: 0,
+        budget: { soft: 1500, warn: 2000, hard: 3000, status: 'ok' as const },
+        mode: 'auto' as const, hit_keywords: [], secondary_mode_hint: null, dispatch: null,
+        request_id: `recall-${recalls}`, scanned_memories: 2,
+        background: { items: [], tokens: 0, candidates: 0 },
+        savings: { corpus_tokens: 10, payload_tokens: 10, background_tokens: 0, injected_tokens: 10, budget_trimmed_tokens: 0, saved_tokens: 0 },
+      } satisfies RecallResult;
+    };
+    const provider = new FakeReflectionProvider([
+      JSON.stringify({ ...validOutput, search_plan: ['部署位置'] }),
+      JSON.stringify(validOutput),
+    ]);
+    const { storage, service } = await setup({ recall, provider: () => provider }, [m1, m2]);
+    const result = await reflectMemory(parseReflectInput({
+      query: '项目如何存储？', project_id: 'P1', include_based_on: true,
+    }), service);
+    expect(recalls).toBe(2);
+    expect(provider.prompts).toHaveLength(2);
+    expect(provider.prompts[1]).toContain('部署位置在本地机房');
+    expect(result.usage.rounds).toHaveLength(2);
+    expect(result.usage.rounds[1]).toMatchObject({ round: 2, new_evidence: 1 });
+    expect(result.based_on).toHaveLength(2);
+    expect(result.usage.recall_rounds).toBe(2);
+    expect((await storage.queryAudit({ action: 'reflect' }))[0].detail.rounds).toHaveLength(2);
+  });
+
+  it('S0-5：开关关闭明确拒绝并审计；roundsMax 可把高档压回单轮', async () => {
+    const disabled = await setup({ flags: { enabled: false, roundsMax: 3, writeback: 'off', autoReview: false, compatV1: false } });
+    await expect(disabled.run()).rejects.toMatchObject({ code: 'REFLECT_DISABLED' });
+    expect((await disabled.storage.queryAudit({ action: 'reflect' }))[0].detail.code).toBe('REFLECT_DISABLED');
+
+    let recalls = 0;
+    const single = await setup({
+      recall: async () => {
+        recalls += 1;
+        return {
+          hits: [hit(reflectMemoryRow())], payload_tokens: 1, pipeline_llm_tokens: 0,
+          budget: { soft: 1500, warn: 2000, hard: 3000, status: 'ok' as const },
+          mode: 'auto' as const, hit_keywords: [], secondary_mode_hint: null, dispatch: null,
+          request_id: 'r1', scanned_memories: 1, background: { items: [], tokens: 0, candidates: 0 },
+          savings: { corpus_tokens: 1, payload_tokens: 1, background_tokens: 0, injected_tokens: 1, budget_trimmed_tokens: 0, saved_tokens: 0 },
+        } satisfies RecallResult;
+      },
+      provider: () => new FakeReflectionProvider([
+        JSON.stringify({ ...validOutput, search_plan: ['补充'] }),
+        JSON.stringify(validOutput),
+      ]),
+      flags: { enabled: true, roundsMax: 1, writeback: 'off', autoReview: false, compatV1: false },
+    });
+    await reflectMemory(parseReflectInput({ query: 'q', project_id: 'P1', budget: 'high' }), single.service);
+    expect(recalls).toBe(1);
+  });
+
+  it('S0-1：参数解析失败也落审计', async () => {
+    const { storage, service } = await setup();
+    const auditId = await auditReflectParseFailure(service, 'P1', 'q', 'bad input');
+    const audit = (await storage.queryAudit({ action: 'reflect' }))[0];
+    expect(audit).toMatchObject({ request_id: auditId, detail: { ok: false, code: 'INVALID_ARGUMENT', phase: 'parse' } });
   });
 
   it('拒绝尚未开放的写回策略', async () => {

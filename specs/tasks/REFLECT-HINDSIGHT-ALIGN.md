@@ -1,0 +1,1195 @@
+# Reflect 100% 对齐 / 超越 Hindsight 实施文档
+
+- 版本：v1.0（差距关闭版）
+- 日期：2026-12-07（北京时间）
+- 状态：**S0 已实施并通过三道闸门（2026-12-07 北京时间）**；S1–S5 待实施。当前代码只达到 S0 范围，**尚未**达到本文 §12 的 100% 对齐验收口径。
+- 适用仓库：`D:\Work Folder\Agnet\Deepseek Harness\2026-10-06-16-15-17`
+- 上位文档：[`REFLECT-MEMORY.md`](./REFLECT-MEMORY.md)（目标与总契约）、[`../recall-echo-contract.md`](../recall-echo-contract.md)（回显真值）
+- 本文定位：**只回答“还差什么、怎么补到 100% 对齐、哪些维度可以超越、怎么证明”**。不重复总方案的背景论证；与总方案冲突时，以本文的关闭方案与验收口径为准，并回写总方案。
+
+> 外部资料边界：本文对 Hindsight 的描述来自论文《Hindsight is 20/20: Building Agent Memory that Retains, Recalls, and Reflects》（arXiv:2512.12818）的公开摘要/解读与公开仓库 schema 介绍，属于**能力级对照**，不复制其代码、表结构或内部算法。上游实现若变化，本仓库的验收口径不随之降低。
+
+---
+
+## 0. 一页结论
+
+### 0.1 当前真实状态
+
+当前 `reflect_memory` 是一个**单轮、只读、结果不落盘**的“多记忆综合器”：
+
+- 只跑 1 次 Recall，`usage.recall_rounds` 恒为 `1`；
+- `max_tokens` 只参与入参校验，**没有传给模型**；
+- `write_policy` 只允许 `read_only`，其余一律 `WRITE_NOT_SUPPORTED`；
+- 成功结果只写审计元数据，**没有 `reflections` / `reflect_runs` 存储**；
+- 观察、心理模型、版本链、stale 传播、写回审批均未接线；
+- 反思反馈事件能写入，但**进不了召回评估的样本 join**；
+- 生命周期只能生成 `trust_adjustment`，`refresh/supersede/revoke` 被 `reflection_store_not_available` 阻断；
+- Web 反思页主体只有「反思 / 记录 / 状态」三块（`ReflectPage.tsx#TABS`），没有写回、审批、生命周期入口。
+
+因此，问题不是“页面没数据”，而是**没有可回放的运行记录、没有可复用的派生知识、没有闭环**。三处“无数据”是结果，不是原因。
+
+### 0.1.1 S0 执行记录（2026-12-07）
+
+| 项 | 落地内容 | 可复核证据 |
+|---|---|---|
+| S0-1 审计身份 | `ReflectIdentity` 注入；反思审计顶层写 `user_id/team_id/enterprise_id`，detail 写 `client/session_id/latency_ms`；解析失败与内核拒绝均落审计；`auditInAccountScope(..., {requireUser})` 对缺 `user_id` 的历史行 fail-closed | `reflectionService.ts`、`mcpReflectTool.ts`、`mcpAuth.ts`、`main.ts`；`mcpReflectTool.test.ts` 租户/解析失败用例 |
+| S0-2 输出预算 | `max_tokens` 真传给网关（1–8192，缺省 2048）；解析 `finish_reason`；`usage.answer_truncated` 在 `length` 或 completion ≥ 预算时为 true | `types.ts`、`llmGateway.ts`、`reflectionService.ts`；`llmGateway.test.ts`、`reflectionService.test.ts` |
+| S0-3 多轮检索 | `search_plan` ≤2 条、去重、禁 `mem_id`；按 low/medium/high 预算补查 1/2/3 轮；`usage.rounds` 逐轮落审计 | `reflectTypes.ts`、`reflectContract.ts`、`reflectionService.ts`；`reflectionService.test.ts` |
+| S0-4 反馈 join | `recall_id`（归属）与 `reflection_id`（反思运行）分离；反思卡只给 `reflection_id` 时由 `evidence_objects` 反查真实 `recall_id`；审计补 `recall_request_id` | `reflectionFeedback.ts`、`mcpManageTools.ts`、`reflectIpc.ts`；`reflectionFeedback.test.ts` |
+| S0-5 开关骨架 | 新增 `reflectionFlags.ts`：`enabled/roundsMax/writeback/autoReview/compatV1`，缺省 `enabled=true`、`writeback=off`、`autoReview=false`；关闭时 `REFLECT_DISABLED` 并审计；参数快照增 `cfg.reflect` | `reflectionFlags.ts`、`paramsSnapshot.ts`、`reflectTypes.ts`；`reflectionFlags.test.ts` |
+| S0-6 费用质量 | provider 报告 total 时费用为 `derived`（`provider_total_tokens_x_unit_price`）；tokens 缺失才 `estimated`；缺失不补零 | `reflectionService.ts`；`reflectionService.test.ts` 断言 `quality:'derived'` |
+
+**S0 验证**：`npm run verify:fast` EXIT=0（typecheck、lint 0 error、test:tools 29、索引 546 文件、no-demo、test-noise、coverage）；424 个测试文件 / 5,269 条用例全绿；Statements 79.66% / Branches 71.77% / Functions 76.1% / Lines 83.41%。C 闸门把 `derivedFact` 临时改为 `estimatedFact` 后指定用例红灯，还原后 3 文件 32 用例全绿。`npm run build`、`npm run build:electron`、`npm run package` 均 EXIT=0；安装包 613.0 MB，`app.asar.unpacked/dist-electron/main.cjs` 与 `dist-electron/main.cjs` SHA256 一致。
+
+**S0 明确未做**：不持久化 `reflections/reflect_runs`，不生成观察/心理模型，不开放 `write_policy` 写回，不执行自动生命周期，不做评测集与灰度。上述仍按 S1–S5 实施，未过 §12 验收前不得宣称“已对齐 Hindsight”。
+
+### 0.2 达标定义（本文承诺）
+
+| 维度 | 100% 对齐的判据 | 当前 |
+|---|---|---|
+| 综合能力 | 多轮补查、跨记忆比较、时间演化、冲突并列、无证据拒答 | 单轮；冲突有结构；无多轮 |
+| 证据 | 每条结论可回链 `mem_id + layer + version + content_hash`，伪造引用零放行 | 已实现 |
+| 派生知识 | 观察/心理模型可持久化、版本化、刷新、撤销、过期 | 未实现 |
+| 学习闭环 | 显式反馈 → 评估样本 → 净化候选 → 生长建议 → 生命周期提案 → 审批执行 → 回显 | 断在 join 与执行 |
+| 治理 | 写回审批、单次消费、幂等、CAS、回滚、租户隔离、审计可追 | 部分（仅生命周期提案） |
+| 运维 | 评测集、门槛、灰度开关、SLO、真实度分型 | 未实现 |
+| 体验 | 反思记录可回看、提案可审批、看板同窗口联动、空态给原因 | 部分 |
+
+### 0.3 交付节奏（估算，单人）
+
+| 阶段 | 目标 | 人日 | 退出条件 |
+|---|---|---:|---|
+| S0 | 止血与真值：审计租户、`max_tokens`、多轮检索、反馈 join、开关骨架 | 4–6 | 单测全绿；开关关闭时行为逐字不变 |
+| S1 | 运行记录与派生知识持久化 | 6–8 | 重启后记录可回放；stale 读路径生效 |
+| S2 | 写回审批与观察/心理模型 | 5–7 | 审批单次消费；失败零半条记录 |
+| S3 | 反馈 → 净化 → 生长 → 生命周期闭环 | 6–8 | `refresh/supersede/revoke` 可执行；回滚 100% |
+| S4 | 评测、灰度、看板统一 | 4–6 | 门槛达标后才允许扩大灰度 |
+| S5 | 图谱/时序/指令增强（超越项，可选） | 8–12 | 不阻塞前五阶段验收 |
+
+**纪律**：每个 S 阶段独立提交、独立回归；未过 A/B/C 三道闸门不得进入下一阶段。
+
+---
+
+## 1. 现状证据（代码 + 账本）
+
+### 1.1 账本实测（2026-12-07 只读查询）
+
+| 指标 | 实测值 | 说明 |
+|---|---:|---|
+| 记忆总数 | 约 9,060 条（最近一次召回扫描 9,058） | 差异来自查询时点/删除标记 |
+| `reflect` 审计 | **1 条** | 2026-11-29，`budget=low`，1 条证据，约 31s，1,785 tokens |
+| `reflection_feedback` | **0 条** | 反思卡片从未产生反馈事件 |
+| `recall_feedback` | 14 条 | 最后一条 2026-11-28 |
+| `memory_op` 裁决 | 16 条（reject 2 条） | 两条 reject 指向同一条测试记忆，版本 9，未锁未置顶 |
+| `lifecycle_op` | **0 条** | 从未执行过生命周期动作 |
+| `gc` | 84 条 | 净化/回收有历史 |
+| `growth_op` | 24 条 | 生长建议有历史 |
+| 近 7 天 `recall` | 566 次 | 召回在用，反思几乎未用 |
+
+结论：**反思链路不是“窗口内恰好没数据”，而是运行次数极少 + 反馈为零 + 派生记录不落盘 + 生命周期从未执行**。任何“看板没数据”的解释都必须同时说明这四件事。
+
+### 1.2 代码状态（按符号定位）
+
+| 能力 | 现状 | 证据 |
+|---|---|---|
+| 多轮检索 | 只调用一次 `options.recall` | `reflectionService.ts#reflectMemory` |
+| `max_tokens` | 解析、限幅，但 `provider.call` 的 `LlmCallCtx` 无该字段 | `reflectContract.ts#reflectBudget`；`types.ts#LlmCallCtx` |
+| 只读限制 | 非 `read_only` 直接抛 `WRITE_NOT_SUPPORTED` 并记审计 | `reflectionService.ts` 写回前置分支 |
+| 运行记录 | 仅 `audit`，无答案/结论持久化 | `sqliteStorage.ts` 只有 `memories/audit/projects` 等表 |
+| 派生知识 | 无 `reflections` 表/接口 | `StorageBackend` 无 reflection 方法 |
+| 反馈 | 事件模型、幂等、supersede、投影已实现 | `reflectionFeedback.ts` |
+| 反馈 join | 反思事件 `recall_id` = reflect 请求号，评估按 recall 请求号取标签 | `reflectionFeedback.ts`、`recallEval.ts#samplesFromAudits`、`loop.ts` |
+| 生命周期候选 | 只产 `trust_adjustment`；protected 进 `blocked` | `lifecycleProposal.ts#buildLifecycleProposals` |
+| 生命周期执行 | `refresh/supersede/revoke` 被 `reflection_store_not_available` 阻断 | `lifecycleProposal.ts#applyLifecycleProposal` |
+| outbox | 已实现文件队列、幂等登记、重放；仅 admin 可读 | `lifecycleOutbox.ts`、`mcpLifecycleTools.ts` |
+| 审批签名 | HMAC + `proposal_hash` + 单主体；仅生命周期提案 | `lifecycleApproval.ts` |
+| stale 传播 | 纯函数 `propagateReflectionStaleness`，仅测试调用 | `lifecycleProposal.ts` |
+| 反思审计租户 | 只写 `project_id/client`，无 `user_id/team_id/enterprise_id/session_id` | `reflectionService.ts#appendReflectAudit` |
+| 页面写回 | IPC 显式拒绝非 `read_only` | `src/electron/reflectIpc.ts#run` |
+| 页面页签 | 「反思 / 记录 / 状态」 | `src/web/reflect/ReflectPage.tsx#TABS` |
+
+### 1.3 由此产生的四个直接后果
+
+1. **反思页只有 1 条历史**：因为成功运行不落 `reflect_runs`，页面只能读 `reflect` 审计；而唯一一条审计还是 MCP 发起的。
+2. **反馈看板与反思无关**：`reflection_feedback=0`，且即使有，也因 join 键错位进不了召回评估。
+3. **净化/生长页看不到反思候选**：候选只从 `memory_op`/显式 reject 推导，且只产 trust 调整。
+4. **生命周期页空**：`lifecycle_op=0`；非 admin 连 `outbox` 都读不到；`refresh/supersede/revoke` 本来就被阻断。
+
+---
+
+## 2. “100% 对齐”的判定方法
+
+### 2.1 对齐等级
+
+| 等级 | 含义 | 判定物 |
+|---|---|---|
+| A0 能力级 | Hindsight 有的核心能力，本仓库也有等效入口 | 契约字段 + 端到端用例 |
+| A1 语义级 | 同名能力的行为一致（多轮、引用、预算、派生） | 正例/反例测试 + 审计回放 |
+| A2 治理级 | 写回、生命周期、隔离、回滚可证明 | 幂等/并发/失败注入测试 |
+| A3 运营级 | 可评测、可灰度、可观测、可回退 | 评测集门槛 + 开关 + SLO |
+
+本仓库承诺 **A0–A3 全绿**。只做 UI 不做 A1/A2 不算对齐；只跑通 happy path 不算达标。
+
+### 2.2 证据规则
+
+- 每个能力必须有 **1 个正向用例 + 1 个反例 + 1 条审计查询** 三件套。
+- 每个“已完成”只能由测试输出、审计行、账本查询证明；不得用“代码看起来有”代替。
+- 每个数值必须带质量标记：`actual / provider_reported / derived / estimated / mixed / unavailable / stale / not_applicable`。
+- 估算不得写成实测；缺失不得补零；历史快照不得冒充当前值。
+
+---
+
+## 3. Hindsight 能力基线 → 本仓库映射
+
+### 3.1 能力矩阵
+
+| # | 能力 | Hindsight 的公开做法（能力级） | 本仓库现状 | 目标 | 达标证据 |
+|---|---|---|---|---|---|
+| H1 | 三类记忆分离 | 世界事实 / 亲身经历 / 归纳观察分开存 | L0–L6 分层，但无“观察”类型 | **对齐**：新增 observation 派生类型，不混入 L2–L6 | 观察记录独立表/独立状态；事实检索不被覆盖 |
+| H2 | Retain | 从交互中抽取原子事实、实体、时间 | `write_memory` + 分层精炼 | 对齐（已具备） | 写入/分层回归不变 |
+| H3 | Recall | 语义 + 关键词 + 实体/时间图检索 | 混合召回（向量/词法/图/衰减） | 对齐；反思复用同一检索 | 同一 query 的 Recall/Reflect 证据集可对照 |
+| H4 | Reflect 多轮 | 根据已有证据提出补充检索，再综合 | 单轮 | **对齐**：1/2/3 轮，按预算 | `recall_rounds` 真实递增；补充 query 入审计 |
+| H5 | `based_on` | 返回实际使用的证据 | 已实现白名单 + 哈希 | 对齐并加强 | 伪造/越权/过期引用零放行 |
+| H6 | `budget` | low/medium/high 控制探索成本 | 已实现档位 | 对齐 | 超限即停；`truncated=true` |
+| H7 | `max_tokens` | 限制答案长度 | 仅校验，未下传 | **对齐**：真正传给 provider | provider 请求含上限；截断可识别 |
+| H8 | `response_schema` | 约束输出形状 | 已实现受限子集 | 对齐 | 非法 schema 拒绝；输出校验 |
+| H9 | 心理模型 | 可复用的综合结论，支持刷新 | 无 | **对齐**：持久化 + 版本 + 刷新 | 重启可读；旧版 `superseded`；刷新出新版 |
+| H10 | 观察 | 从多条事实归纳的可复用认识 | 无 | **对齐**：带证据/适用范围/有效期 | 证据不足不生成；撤销可追 |
+| H11 | 时间推理 | 时序实体图（TEMPR 类） | 有 `created_at/updated_at`，无时间图检索 | **部分对齐 + 超越可选**：先做时间过滤/新旧并列，再做时间索引 | 新旧结论标 `possibly_time_dependent` |
+| H12 | 实体/关系 | 实体共现、记忆链接 | 有合并/嫁接/冲突，无实体图 | **可选增强（S5）**：标签/实体链接 | 图扩展召回有独立开关与回退 |
+| H13 | 自适应推理（CARA 类） | 按问题难度调整检索/推理 | 固定档位 | **对齐（行为级）**：证据不足触发补查/降级，不冒充自适应模型 | 无证据/稀薄/冲突三类降级路径 |
+| H14 | Directives | 记忆库级指令约束行为 | 无项目级反思指令 | **对齐（轻量）**：指令只作约束、不作证据 | 指令变更审计；注入不越权 |
+| H15 | 异步操作/回调 | 异步任务与 webhook | 有 outbox、后台队列，无 reflect 异步入口 | **对齐（最小）**：会话结束/刷新走 outbox；webhook 可选 | 任务可查、失败可重试、不重复 |
+| H16 | 审计 | 全链路可追 | `reflect` 审计字段不全 | **对齐**：租户/用户/会话/阶段/错误码 | 按 `request_id` 可串起 run→feedback→proposal→apply |
+| H17 | 租户/记忆库隔离 | bank 级隔离 | 项目池 + 租户，但 reflect 审计缺 user_id | **对齐**：写入即带租户；读侧 fail-closed | 跨用户不可见；admin 可见 |
+| H18 | 冲突处理 | 不静默合并矛盾 | 已实现冲突并列 | 对齐 | 冲突不自动裁决；有冲突组 |
+| H19 | 成本/用量可观测 | 公开资料强调 token/延迟，未把费用分型作为核心承诺 | 有 usage/cost，但全实测时费用仍标 estimated | **对齐 + 超越**：质量分型正确（E3） | 全 provider usage → `derived`；无单价 → `unavailable` |
+| H20 | 人格/倾向一致性 | disposition 影响表达 | 无 | **不做（明确非目标）**：不影响证据正确性；如需只做文风参数 | 文档声明；不得伪装成事实差异 |
+
+### 3.2 明确“不做”的部分
+
+- 不复刻 Hindsight 的四网络基质、TEMPR/CARA 的内部实现与训练方式。
+- 不引入其 PostgreSQL schema、嵌入模型或服务依赖。
+- 不做跨项目推理、联网检索、自动执行记忆中的指令。
+- 不把“人格/语气”当作事实一致性能力；如后续要做，只能是 `answer_style`，不得改变结论与引用。
+
+### 3.3 可宣称“超越”的六个维度
+
+> 措辞纪律：以下为**本仓库新增的硬契约**；不声称 Hindsight 一定没有，只说“公开资料未把它作为 reflect 的核心承诺，而本仓库把它作为必须证明的验收项”。
+
+| # | 超越点 | 具体做法 | 证明 |
+|---|---|---|---|
+| E1 | 引用可回链到版本 | `mem_id + layer + version + content_hash` 四元组，读取时复核 | 引用过期/变更必被剔除或标 stale |
+| E2 | 写回审批可验证 | HMAC 签名 + `proposal_hash` + 单次消费 + 主体/委托绑定 | 重放/改载荷/过期/越权四类拒绝 |
+| E3 | 真值分型回显 | actual/provider_reported/derived/estimated/mixed/unavailable/stale | 无单价不出现 ¥0；旧审计不补零 |
+| E4 | 生命周期可回滚 | CAS + 前后快照 + 反向事件 + outbox | 失败注入后状态与审计一致 |
+| E5 | 只读默认 + L0 红线 | 纯 Reflection 不探 L0；源记忆写回才探锁 | L0 锁定下纯派生写回成功、源写回拒绝 |
+| E6 | 多租户与保护记忆 | 租户/用户/项目三层；locked/pinned 只提案不改 | 跨用户不可见；保护记忆零直改 |
+
+---
+
+## 4. 差距清单（G01–G17）与关闭方案
+
+> 编号与总方案 R 阶段并存：G 是“缺口”，S 是“实施阶段”。每项都给出：现象 → 根因 → 关闭动作 → 验收。
+
+### G01 多轮检索缺失
+
+- **现象**：`usage.recall_rounds` 恒 1；模型只能看首轮 Top K。
+- **根因**：`reflectMemory` 只调用一次 `options.recall`，预算里也没有轮数字段。
+- **关闭**：
+  1. `ReflectBudget` 增加 `max_rounds`（low=1 / medium=2 / high=3）。
+  2. 首轮后调用一次“补查计划”模型（严格 JSON：`queries[1..2]`，禁止 `mem_id`）。
+  3. 查询词去重、长度 ≤200、命中停止词/重复/无新证据即停。
+  4. 新证据必须重新过项目、删除标记、版本、内容哈希校验。
+  5. 证据总数仍受 `max_evidence` 总上限约束，不按轮叠加。
+- **验收**：medium 档在“首轮证据不足”用例中真实发生 2 轮；第 2 轮 query 入审计；轮次耗尽 `truncated=true`；伪造 `mem_id` 的补查计划被拒绝。
+
+### G02 `max_tokens` 未下传
+
+- **现象**：入参 256–4096 校验通过，但模型调用不受限。
+- **根因**：`LlmCallCtx` 只有 `request_id/usage`；适配器没有输出上限参数。
+- **关闭**：
+  1. `LlmCallCtx` 增加可选 `max_tokens?: number`、`temperature?: number`。
+  2. OpenAI 兼容适配器映射 `max_tokens`；Responses 类映射 `max_output_tokens`；本地 stub 忽略但记录 `not_applicable`。
+  3. `LlmCallResponse` 增加可选 `finish_reason`。
+  4. `finish_reason=length` 或 `completion_tokens >= max_tokens` → `usage.truncated=true`，响应加 `ANSWER_TRUNCATED` 警告（非失败）。
+- **验收**：provider 捕获到的请求体含上限；超长回答被截断且标记；未传时保持旧行为。
+
+### G03 派生记录不持久化
+
+- **现象**：无 `reflections` / `reflect_runs`；页面只能读审计。
+- **根因**：`StorageBackend` 无派生存储接口；SQLite/JSON 后端无表/集合。
+- **关闭**：
+  1. 新增 `reflect_runs`（运行记录，含答案、结论、usage、状态、TTL）。
+  2. 新增 `reflections`（观察/心理模型，可检索、版本化）。
+  3. 新增 `reflection_versions`、`reflection_evidence`、`reflection_links`。
+  4. SQLite 建表 + 索引；JSON 后端落 `reflections.db.json`，单写者 + 临时文件原子替换。
+  5. 启动时校验引用；旧数据无表按空集合读取，不强制迁移。
+- **验收**：成功运行重启后可按 `request_id` 读回；派生记录可按项目/类型/状态分页；删除源记忆后引用仍可追（标 stale），不级联删审计。
+
+### G04 观察/心理模型写回未开放
+
+- **现象**：`write_policy != read_only` 直接拒绝。
+- **根因**：R6 未实现；服务层没有提案生成与写回事务。
+- **关闭**：
+  1. `suggest_observation`：只生成候选，返回 `writeback.status=suggested` + `proposal_ids`，零写入。
+  2. `persist_observation`：校验审批后写 `reflections` + `reflection_evidence` + 版本 + 审计，单事务/单批次。
+  3. 生成门槛：≥2 条独立证据；无未决冲突；主题不重复；`support.kind != inference` 或显式标注“推断”。
+  4. 纯 Reflection 写回**不探 L0 锁**；只有同时改源记忆才探锁。
+- **验收**：默认只读零写入；建议模式零派生记录；持久化模式缺审批零写入；L0 锁定下纯派生写回成功。
+
+### G05 写回审批凭证缺失
+
+- **现象**：`approval_id` 只解析不使用；没有签发/消费/过期/委托。
+- **根因**：审批只服务于生命周期提案，未复用到 Reflect 写回。
+- **关闭**：
+  1. 新表 `reflect_approvals`：`approval_id / proposal_hash / project_id / policy_version / action / subject / delegated_agent_id / payload_json / issued_at / expires_at / consumed_at / consumed_by / signature`。
+  2. `reflect:approve` 只允许已认证人类会话签发；共享项目需 admin，私有项目需 owner。
+  3. 有效期 15 分钟；单次消费；`UPDATE ... WHERE consumed_at IS NULL` 原子占用。
+  4. `proposal_hash` 覆盖：项目、类型、正文、证据四元组、源 run、策略版本；不含 stage/approval。
+  5. 幂等键 `approval_id + proposal_hash + target_reflection_id`；同键重放返回首次结果，不同载荷返回 `IDEMPOTENCY_CONFLICT`。
+- **验收**：过期/改载荷/他人审批/已消费/跨项目五类拒绝；同键重放零新增；消费与写入同事务。
+
+### G06 stale 传播未接线
+
+- **现象**：`propagateReflectionStaleness` 只有测试调用；源记忆变更后派生记录仍可能被当成有效证据。
+- **根因**：写路径没有 outbox 事件；检索路径没有复核。
+- **关闭**：
+  1. 写路径（`putMemory` 版本变化、`compareAndSwapMemory`、`deleteMemory`、合并/归档）在同一事务写 `reflect_stale_outbox`。
+  2. 后台 sweep 每 60s 消费：命中证据哈希变化 → `stale_pending`；复核后 → `stale`；写 `reflection_stale` 审计。
+  3. **读路径兜底（权威）**：派生记录进入检索前批量校验证据哈希；不一致立即标 `stale_pending` 并跳过。
+  4. 源恢复不自动复活；必须 `refresh` 生成新版本。
+- **验收**：改一条证据内容 → 下一次检索不再返回该模型；状态与 `as_of` 可查；恢复源不复活旧版。
+
+### G07 会话结束异步复盘缺失（R5）
+
+- **现象**：没有会话结束触发；没有 `session_id + source_hash` 幂等。
+- **关闭**：
+  1. 复用会话导出源，生成“本轮观察候选”，默认只建议。
+  2. 幂等键 `session_id + source_hash + policy_version`。
+  3. 开关 `reflect.auto_review` 默认 false；开启后与前台共享并发额度。
+  4. 空会话/噪声会话跳过并记原因，不写空记录。
+- **验收**：关闭时零调用；重复会话不重复生成；用户拒绝不写回；并发不挤占前台。
+
+### G08 净化候选过窄
+
+- **现象**：只产 `trust_adjustment`；候选只看显式 reject。
+- **关闭**：扩展到 `refresh / supersede / revoke / quarantine / merge / archive`，每条带 `reason / evidence / risk / dry_run / target_version`；规则见 §7.6。
+- **验收**：每类候选有正例/反例；dry-run 零写入；locked/pinned 一律 `blocked`。
+
+### G09 反馈 → 召回评估 join 断裂
+
+- **现象**：反思反馈写 `recall_id = reflect request_id`；评估按 recall 审计的 `request_id` 取标签 → 永不匹配。
+- **根因**：事件只有“运行号”，没有“证据来源召回号”。
+- **关闭**：
+  1. 反思事件写 `reflection_id`（反思运行）+ `recall_id`（**证据所在的那次 recall**，取自 `evidence.recall_request_id`）。
+  2. `recordFeedbackEvent` 以 `reflection_id` 查 reflect 审计，以 `evidence_ref` 找证据行，派生 `recall_id/version/hash`。
+  3. 评估层新增 `samplesFromReflectFeedback()`：能配到 recall 排名的进强/弱标签；配不到计 `skipped_no_ranking`，不伪造样本。
+  4. 看板分开显示：反思反馈数、可归因数、进入评估数。
+- **验收**：反思反馈能在下一次 `growth` 评估中出现；配不上的明确计为跳过；隐式仍只进弱标签。
+
+### G10 看板联动缺失
+
+- **现象**：反馈/净化/生长/生命周期各自窗口、各自口径；空态只说“暂无”。
+- **关闭**：统一 `window + as_of + timezone`；所有面板读同一快照；空态必须给“窗口内 0 条 + 最近事件时间 + 数据源”。
+- **验收**：同一窗口下四个面板的计数可互相解释；切换窗口全部同步；无数据不显示 0 冒充“已处理”。
+
+### G11 评测集与门槛缺失（R7）
+
+- **现象**：没有固定评测集、没有质量/安全门槛、没有 shadow。
+- **关闭**：80 条评测集（§9.2）+ 自动评分 + 人工抽检 + shadow 模式。
+- **验收**：引用合法率 100%、无依据结论 ≤2%、无证据拒答 100%、冲突召回 ≥80%。
+
+### G12 灰度开关缺失
+
+- **现象**：无 `reflect.enabled`、无写回/自动复盘/派生检索开关。
+- **关闭**：参数页 + params snapshot 增加开关（§10.1）；默认关闭写回与自动复盘；按 ring 放量。
+- **验收**：关闭时零行为变化；开启可一键回退；开关变更入审计。
+
+### G13 反思审计缺租户/用户/客户端
+
+- **现象**：`appendReflectAudit` 只写 `project_id/ts/detail`；`user_id/team_id/enterprise_id/session_id` 缺失。
+- **后果**：`auditInAccountScope` 对无 `user_id` 行按“共享行”放行，非 admin 可看到同租户他人的反思记录。
+- **关闭**：
+  1. 审计写入统一带 `user_id/team_id/enterprise_id/client/session_id`。
+  2. 参数解析失败（`INVALID_ARGUMENT`）也要落审计：`phase=parse`、`code`、脱敏 query 摘要；项目未知时 `project_id=''` 并标 `project_resolved=false`。
+  3. 读侧只按 `auditInAccountScope`，缺字段视为不可见（fail-closed），不再把缺失当共享。
+  4. 解析包装放在 `runReflectTool` / `reflectIpc.run` 外层（`parseReflectInput` 保持纯函数、无副作用），捕获后写最小审计再抛错。
+- **验收**：member A 看不到 member B 的反思；admin 可见；参数错误也能按 request_id 查到审计。
+
+### G14 回答不持久化
+
+- **现象**：审计只留 query 摘要/证据引用/usage；答案与结论丢失。
+- **关闭**：`reflect_runs` 保存答案、结论、冲突、不确定性、`based_on`（可配置保留期 30 天）；检索不读 run，仅页面/审计回放读。
+- **验收**：重启后记录页能看全文；到期清理有审计；清理不影响派生记录。
+
+### G15 页面写回/审批入口未开放
+
+- **现象**：`reflectIpc.run` 拒绝非只读；无 approve/apply UI。
+- **关闭**：
+  1. 反思页增加「提案」「审批」「生命周期」区（按角色禁用）。
+  2. 新增 IPC：`reflect:approve`、`reflect:writeback`、`reflect:proposals`。
+  3. 审批页展示 `proposal_hash` 前 12 位、证据、风险、过期时间；批准后一次性 token 不可复制复用。
+  4. 所有按钮返回 `accepted/duplicate/rejected/stale`，不假装成功。
+- **验收**：member 只能建议；admin/owner 可审批；越权按钮禁用且有服务端拒绝；刷新后状态一致。
+
+### G16 项目级反思指令（Directives）缺失
+
+- **现象**：无“本项目反思时必须遵守的约束”（如“只引用已验证结论”“禁止把建议写成事实”）。
+- **关闭**：项目记录增加 `reflect_directives: string[]`（≤10 条、每条 ≤200 字）；注入 prompt 的 `CONSTRAINTS` 段；**不作为证据**；变更入审计。
+- **验收**：指令不产生引用；注入不改变权限；超限拒绝。
+
+### G17 费用质量标记降级
+
+- **现象**：全部 provider usage + 已知单价时，费用仍标 `estimated`。
+- **根因**：`buildUsage` 固定用 `estimatedFact`。
+- **关闭**：全分项 `provider_reported` 且单价为实际值 → `derived`；任一分项估算 → `estimated`；无单价 → `unavailable`。
+- **验收**：三种组合的质量标记与金额分别为 `derived/estimated/unavailable`，且 `null` 不补 0。
+
+---
+
+## 5. 目标架构
+
+### 5.1 组件与数据流
+
+```text
+                     ┌─────────────────────────────┐
+reflect_memory ─────▶│ Reflect Orchestrator         │
+  (MCP / IPC)        │  ├ 参数/预算/权限/开关        │
+                     │  ├ RunContext(request_id)    │
+                     │  └ 截止时间/并发令牌          │
+                     └───────┬─────────────────────┘
+                             │
+        ┌────────────────────┼─────────────────────┐
+        ▼                    ▼                     ▼
+┌───────────────┐   ┌────────────────┐   ┌──────────────────┐
+│ RecallPort    │   │ DerivedStore   │   │ LlmPort          │
+│ 多轮检索       │   │ 观察/心理模型   │   │ max_tokens/schema│
+│ 复用内核召回   │   │ 版本/证据/链接  │   │ usage/finish     │
+└───────┬───────┘   └───────┬────────┘   └────────┬─────────┘
+        │                   │                     │
+        ▼                   ▼                     ▼
+┌───────────────────────────────────────────────────────────┐
+│ Evidence Ledger（白名单 + 四元组 + 脱敏 + 预算）            │
+└───────────────────────┬───────────────────────────────────┘
+                        ▼
+┌───────────────────────────────────────────────────────────┐
+│ Synthesis + Citation Validator + Conflict Grouper          │
+└───────────────────────┬───────────────────────────────────┘
+                        ▼
+┌───────────────────────────────────────────────────────────┐
+│ RunStore(reflect_runs) + Audit + EchoSnapshot              │
+└───────────────────────┬───────────────────────────────────┘
+                        ▼
+┌───────────────────────────────────────────────────────────┐
+│ Feedback → Projection → Eval → Proposal → Approval → Apply │
+│                    （outbox / CAS / 回滚）                  │
+└───────────────────────┬───────────────────────────────────┘
+                        ▼
+              Recall / Reflect / 看板 / 页面
+```
+
+### 5.2 设计原则
+
+1. **事实与派生分离**：L1–L6 是事实层；`reflections` 是派生层；派生层不覆盖、不改写事实。
+2. **运行记录与知识分离**：`reflect_runs` 是历史，可 TTL 清理；`reflections` 是可复用知识，必须版本化。
+3. **读路径自证**：派生证据进入模型前复核哈希；不信任缓存状态。
+4. **写路径原子**：审批消费、派生记录、证据、幂等账本、审计同事务/同批次。
+5. **失败可见**：任何部分成功都返回 `failed/rolled_back`，不返回“完整成功”。
+6. **默认最小权限**：只读、无写回、无自动复盘；开关逐级打开。
+
+### 5.3 新增模块（建议）
+
+| 文件 | 职责 |
+|---|---|
+| `src/core/memagent/reflectionStore.ts` | 运行记录/派生记录/证据/版本/链接的读写与事务 |
+| `src/core/memagent/reflectionApproval.ts` | Reflect 写回审批签发/验签/消费（复用 HMAC 工具） |
+| `src/core/memagent/reflectionProposal.ts` | 观察/心理模型候选生成与 dry-run |
+| `src/core/memagent/reflectionRetrieval.ts` | 派生证据加载、stale 校验、排序与预算 |
+| `src/core/memagent/reflectionEval.ts` | 反思反馈采样、评测集执行、指标汇总 |
+| `src/core/memagent/reflectionFlags.ts` | 开关解析、ring、默认值 |
+| `src/electron/reflectWriteIpc.ts` | 提案/审批/写回/生命周期 IPC |
+
+---
+
+## 6. 数据模型
+
+### 6.1 `reflect_runs`（运行记录）
+
+```sql
+CREATE TABLE IF NOT EXISTS reflect_runs (
+  request_id        TEXT PRIMARY KEY,
+  audit_id          TEXT NOT NULL,
+  project_id        TEXT NOT NULL,
+  user_id           TEXT,
+  team_id           TEXT,
+  enterprise_id     TEXT,
+  session_id        TEXT,
+  client            TEXT,
+  query             TEXT NOT NULL,
+  answer            TEXT NOT NULL,
+  conclusions_json  TEXT NOT NULL,
+  uncertainties_json TEXT NOT NULL,
+  conflicts_json    TEXT NOT NULL,
+  based_on_json     TEXT NOT NULL,
+  usage_json        TEXT NOT NULL,
+  budget_level      TEXT NOT NULL,
+  prompt_version    TEXT NOT NULL,
+  policy_version    TEXT NOT NULL,
+  model_json        TEXT NOT NULL,
+  status            TEXT NOT NULL,          -- ok | failed | partial
+  error_code        TEXT,
+  echo_pre_hash     TEXT,
+  echo_final_hash   TEXT,
+  created_at        INTEGER NOT NULL,
+  expires_at        INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_reflect_runs_project
+  ON reflect_runs (project_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_reflect_runs_user
+  ON reflect_runs (user_id, created_at DESC);
+```
+
+保留策略：默认 30 天；`query` 只存脱敏文本（`sanitizeL1` + 截断），完整原文仅在 `reflect.persist_query_text=true` 时保存；清理任务写 `reflect_retention` 审计，不级联删 `reflections`。
+
+### 6.2 `reflections`（观察/心理模型）
+
+```sql
+CREATE TABLE IF NOT EXISTS reflections (
+  reflection_id     TEXT PRIMARY KEY,
+  project_id        TEXT NOT NULL,
+  kind              TEXT NOT NULL,          -- observation | mental_model
+  status            TEXT NOT NULL,          -- active | stale_pending | stale | superseded | revoked
+  title             TEXT,
+  content           TEXT NOT NULL,
+  scope_json        TEXT,                   -- 适用环境/版本/角色/时间段
+  topic_key         TEXT,                   -- 用于 supersede 分组
+  conclusions_json  TEXT,
+  uncertainties_json TEXT,
+  conflicts_json    TEXT,
+  source_run_id     TEXT NOT NULL,
+  model_json        TEXT NOT NULL,
+  prompt_version    TEXT NOT NULL,
+  policy_version    TEXT NOT NULL,
+  version           INTEGER NOT NULL,
+  content_hash      TEXT NOT NULL,
+  superseded_by     TEXT,
+  expires_at        INTEGER,
+  last_verified_at  INTEGER,
+  created_at        INTEGER NOT NULL,
+  updated_at        INTEGER NOT NULL,
+  user_id           TEXT,
+  team_id           TEXT,
+  enterprise_id     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_reflections_lookup
+  ON reflections (project_id, kind, status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_reflections_topic
+  ON reflections (project_id, topic_key, version DESC);
+```
+
+### 6.3 版本、证据、链接
+
+```sql
+CREATE TABLE IF NOT EXISTS reflection_versions (
+  reflection_id     TEXT NOT NULL,
+  version           INTEGER NOT NULL,
+  content           TEXT NOT NULL,
+  content_hash      TEXT NOT NULL,
+  status            TEXT NOT NULL,
+  actor             TEXT NOT NULL,
+  reason            TEXT NOT NULL,
+  created_at        INTEGER NOT NULL,
+  PRIMARY KEY (reflection_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS reflection_evidence (
+  reflection_id     TEXT NOT NULL,
+  version           INTEGER NOT NULL,
+  ref               TEXT NOT NULL,
+  mem_id            TEXT NOT NULL,
+  layer             TEXT NOT NULL,
+  mem_version       INTEGER NOT NULL,
+  content_hash      TEXT NOT NULL,
+  excerpt_hash      TEXT NOT NULL,
+  score             REAL,
+  recall_request_id TEXT,
+  PRIMARY KEY (reflection_id, version, ref)
+);
+CREATE INDEX IF NOT EXISTS idx_reflection_evidence_mem
+  ON reflection_evidence (mem_id, content_hash);
+
+CREATE TABLE IF NOT EXISTS reflection_links (
+  from_id           TEXT NOT NULL,
+  to_id             TEXT NOT NULL,
+  relation          TEXT NOT NULL,          -- supports | contradicts | refines | supersedes
+  created_at        INTEGER NOT NULL,
+  PRIMARY KEY (from_id, to_id, relation)
+);
+```
+
+### 6.4 审批、幂等、stale outbox
+
+```sql
+CREATE TABLE IF NOT EXISTS reflect_approvals (
+  approval_id       TEXT PRIMARY KEY,
+  proposal_hash     TEXT NOT NULL,
+  project_id        TEXT NOT NULL,
+  policy_version    TEXT NOT NULL,
+  action            TEXT NOT NULL,          -- persist_observation | refresh | supersede | revoke
+  subject           TEXT NOT NULL,
+  delegated_agent_id TEXT,
+  payload_json      TEXT NOT NULL,
+  signature         TEXT NOT NULL,
+  issued_at         INTEGER NOT NULL,
+  expires_at        INTEGER NOT NULL,
+  consumed_at       INTEGER,
+  consumed_by       TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_reflect_approvals_hash
+  ON reflect_approvals (proposal_hash);
+
+CREATE TABLE IF NOT EXISTS reflect_write_ledger (
+  idem_key          TEXT PRIMARY KEY,
+  approval_id       TEXT NOT NULL,
+  reflection_id     TEXT,
+  request_id        TEXT NOT NULL,
+  result_json       TEXT NOT NULL,
+  created_at        INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reflect_stale_outbox (
+  event_id          TEXT PRIMARY KEY,
+  mem_id            TEXT NOT NULL,
+  new_content_hash  TEXT,
+  deleted           INTEGER NOT NULL DEFAULT 0,
+  enqueued_at       INTEGER NOT NULL,
+  processed_at      INTEGER,
+  result            TEXT
+);
+```
+
+### 6.5 状态机
+
+```text
+reflect_runs:   running → ok | failed | partial → expired(清理)
+
+reflections:    active → stale_pending → stale
+                  ├→ superseded（有更新版本）
+                  └→ revoked（人工撤销/证据失效）
+                任何状态 → active 只允许通过新版本创建，不允许原地复活
+
+proposal:       observed → candidate → planned → approved → applied → verified
+                          └→ held / blocked → rolled_back
+
+approval:       issued → consumed
+                    └→ expired / revoked
+```
+
+**迁移**：SQLite 启动时 `CREATE TABLE IF NOT EXISTS`；JSON 后端首次写入创建 `reflections.db.json`，旧库无该文件视为空集合。回滚只回滚代码，不回滚数据表（新增表不影响旧版本读取）。
+
+---
+
+## 7. 关键机制设计
+
+### 7.1 多轮检索算法
+
+```text
+input: query, budget(max_rounds, max_evidence, max_evidence_chars, max_prompt_chars)
+evidence = []
+seen = set()
+queries = [query]
+round = 0
+
+while round < max_rounds:
+  new = recall(queries[round], top_k=budget.max_evidence)
+  for hit in new:
+     if seen.has(hit.mem_id): continue
+     verify project/deleted/version/content hash
+     add evidence(cap by max_evidence/chars)
+  if round == max_rounds - 1: break
+  plan = llm.plan(question, evidence, gaps)   // strict JSON
+  if plan.queries empty or all repeated or no new evidence: break
+  queries.push(validate(plan.queries)); round += 1
+
+final = llm.synthesize(question, evidence, schema)
+validate citations
+```
+
+停止条件（任一）：
+- 达到 `max_rounds`；
+- 补查无新证据；
+- 已达到证据数/字符上限；
+- 达到总截止时间；
+- 模型明确 `need_more=false`。
+
+审计字段：每轮 `query_hash/query_len/hits/new_evidence/round_ms`；最终 `recall_rounds` 为真实轮数。
+
+### 7.2 `max_tokens` 下传
+
+```ts
+export interface LlmCallCtx {
+  request_id: string;
+  usage: string;
+  max_tokens?: number;
+  temperature?: number;
+}
+```
+
+- OpenAI Chat Completions：`max_tokens`；
+- OpenAI Responses：`max_output_tokens`；
+- 兼容层：不透传未知字段，避免 400；
+- 返回值：`finish_reason` 可选；`length` → 截断标记；
+- 审计：`requested_max_tokens / completion_tokens / finish_reason`。
+
+### 7.3 派生证据进入检索
+
+- 只在 **Reflect** 内加载；Recall 卡片默认不注入，避免把观点当事实。
+- 选择：同项目、`status=active`、`kind in (observation, mental_model)`、主题/标签/embedding 相关；按 `kind`（model 优先）、`last_verified_at`、支持证据数排序。
+- 上限：不超过证据预算的 1/3，且最多 3 条。
+- 每条派生证据必须：
+  - 附 `source_reflection_id`、`version`、`valid_from`；
+  - 重新校验全部证据哈希；
+  - 在 prompt 中标记 `DERIVED`，与 `FACT` 分开；
+  - 最终结论至少引用 1 条原始事实（E*），不能只引用派生（M*）。
+- 读取失败/校验失败：不注入，记 `derived_skipped`。
+
+### 7.4 写回审批状态机
+
+```text
+1) reflect(write_policy=suggest_observation)
+   → 生成 proposal（不落派生记录）
+   → 返回 proposal_id / proposal_hash / 证据 / 风险
+
+2) reflect:approve(proposal_id)
+   → 服务端重新推导 proposal（防篡改）
+   → 校验：项目可见、非 locked/pinned、证据仍有效、策略版本一致
+   → 签发 approval_id（HMAC，15 分钟，单次）
+   → 返回 approval（不含密钥）
+
+3) reflect(write_policy=persist_observation, approval_id)
+   → 校验：存在、未过期、未消费、subject/委托匹配
+   → 重算 proposal_hash 必须一致
+   → 事务：消费审批 + 写 reflection + evidence + versions + ledger + audit
+   → 返回 reflection_id / applied / audit_id
+
+4) 失败
+   → 审批不消费（或事务回滚）
+   → 返回 failed/rolled_back + 真实 audit_id
+```
+
+**委托规则**：UI 代 Agent 审批时同时记录 `subject` 与 `delegated_agent_id`；执行 actor 必须等于 subject 或在委托范围内；会话/项目/租户都必须匹配。
+
+### 7.5 反馈 join 与评估采样
+
+**修正后的字段语义**：
+
+| 字段 | 含义 |
+|---|---|
+| `reflection_id` | 反思运行号（`reflect` 审计的 `request_id`） |
+| `recall_id` | **该证据来源的召回运行号**（`evidence.recall_request_id`） |
+| `evidence_ref` | 反思证据编号（`E1…`） |
+| `mem_id` | 目标记忆 |
+| `target_version/hash` | 反馈时的目标版本 |
+
+> 兼容性：当前 `reflection_feedback=0`，无历史事件需要迁移；若未来已有事件，旧事件按 `reflection_id=recall_id` 读取，仅新事件使用新语义。
+
+**采样**：
+1. 优先 `samplesFromAudits`：用 `recall_id` 配 `mems_detail` 排名，得到 NDCG 样本。
+2. 反思独有证据：若来源 recall 审计无 `mems_detail`，计 `skipped_no_ranking`；不构造假排名。
+3. 强/弱标签：显式进强，隐式只进弱；`disputed` 不进 NDCG。
+4. 输出：`reflect_feedback_total / attributable / used_in_eval / skipped_no_ranking`。
+
+### 7.6 净化候选规则
+
+| 动作 | 触发 | 风险 | 前置 |
+|---|---|---|---|
+| `refresh` | 派生记录 `stale_pending`、超过 TTL、或同目标 ≥2 次 reject | low | 源证据仍可读 |
+| `supersede` | 同 `topic_key` 有新版本且支持证据不少于旧版 | low | 新版本 `active` |
+| `revoke` | 全部证据失效、用户显式撤销、未决冲突超 7 天 | high | 人工确认 |
+| `quarantine` | 记忆 ≥2 次跨召回显式 reject 且 confidence < 0.4 | low | 非 locked/pinned |
+| `merge` | 既有去重分超阈值 | high | 非 locked/pinned；保留原文 |
+| `archive` | cold 且 90 天无引用 | high | 非 pinned/locked；可恢复 |
+
+规则纪律：
+- 候选只演算，不写记忆；`dry_run=true` 必须零写入。
+- `locked/pinned` 一律 `blocked`，不降级、不绕过。
+- 每条候选必须能回答：为什么现在、依据哪几条、改什么、怎么回滚。
+
+### 7.7 看板统一口径
+
+- 入参：`window=24h|7d|30d|custom`、`as_of`、`timezone=Asia/Shanghai`。
+- 所有面板共用同一快照；禁止各面板各自 `Date.now()`。
+- 指标：
+  - `reflect_runs / success_rate / no_evidence_rate / citation_invalid_rate`
+  - `feedback_explicit / implicit / attributable / useful_rate`
+  - `candidates / approved / applied / blocked / rolled_back`
+  - `stale_rate / refresh_success_rate`
+- 空态：`0 条（窗口 2026-12-01~12-07）+ 最近事件 2026-11-29 12:31 + 来源：reflect 审计`。
+- 不把“候选数”写成“已处理数”；不把 `pending` 写成 `applied`。
+
+---
+
+## 8. 契约 v2
+
+### 8.1 `reflect_memory` 输入
+
+| 字段 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `query` | string 1–8000 | 必填 | 问题 |
+| `project_id` | string | 自动定位 | 多项目必须显式 |
+| `budget` | low/medium/high | medium | 服务端档位 |
+| `max_tokens` | int 256–4096 | 1200 | 不超过档位上限；真正下传 |
+| `include_based_on` | bool | true | 仅影响展示，审计仍存 |
+| `response_schema` | object | — | 受限子集 |
+| `write_policy` | read_only/suggest_observation/persist_observation | read_only | 写回需审批 |
+| `approval_id` | string | — | persist 必填 |
+| `session_id` | string | — | 只用于归因，不参与检索 |
+| `scope` | project/session | project | v2 新增；session 仅会话工作记忆 |
+| `include_derived` | bool | true | 是否加载观察/心理模型（仅 Reflect） |
+| `query_timestamp` | int | — | 新增；按时点检索，缺省=当前 |
+| `idempotency_key` | string | — | 新增；写回幂等（缺省用 approval+hash） |
+
+未知字段、越界、非法枚举：`INVALID_ARGUMENT`，并落 `phase=parse` 审计。
+
+### 8.2 成功响应（新增字段）
+
+```json
+{
+  "ok": true,
+  "request_id": "req_...",
+  "answer": "...",
+  "conclusions": [],
+  "uncertainties": [],
+  "conflicts": [],
+  "based_on": [],
+  "derived_used": [
+    { "ref": "M1", "reflection_id": "rfl_...", "version": 3, "kind": "mental_model", "verified_at": 1790000000000 }
+  ],
+  "usage": {
+    "recall_rounds": 2,
+    "rounds": [
+      { "round": 1, "query_hash": "sha256:...", "hits": 8, "new_evidence": 5, "ms": 320 },
+      { "round": 2, "query_hash": "sha256:...", "hits": 4, "new_evidence": 2, "ms": 280 }
+    ],
+    "candidates": 12,
+    "evidence_used": 6,
+    "llm_calls": 2,
+    "tokens": {},
+    "cost": {},
+    "budget_level": "medium",
+    "truncated": false,
+    "answer_truncated": false
+  },
+  "writeback": {
+    "status": "not_requested | suggested | applied | failed | rolled_back",
+    "proposal_ids": [],
+    "reflection_ids": [],
+    "approval_id": null,
+    "audit_id": null
+  },
+  "echo": {
+    "pre_hash": "sha256:...",
+    "final_hash": "sha256:...",
+    "as_of": 1790000000000
+  },
+  "audit_id": "req_..."
+}
+```
+
+### 8.3 错误码
+
+| 码 | 场景 | 是否落审计 |
+|---|---|---|
+| `INVALID_ARGUMENT` | 参数/未知字段/schema | 是（`phase=parse`） |
+| `FORBIDDEN` | 项目越权/写回权限不足 | 是 |
+| `APPROVAL_REQUIRED` | persist 缺审批 | 是 |
+| `APPROVAL_EXPIRED` | 审批过期 | 是 |
+| `APPROVAL_CONSUMED` | 审批已用 | 是 |
+| `IDEMPOTENCY_CONFLICT` | 同审批不同载荷 | 是 |
+| `NO_EVIDENCE` | 无有效证据 | 是 |
+| `EVIDENCE_THIN` | 证据稀薄，有限回答 | 是 |
+| `CONFLICTING_EVIDENCE` | 成功但带冲突 | 是 |
+| `BUDGET_EXCEEDED` | 预算/上下文超限 | 是 |
+| `LLM_UNAVAILABLE` | 无真实模型 | 是 |
+| `CITATION_INVALID` | 引用/JSON/schema 失败 | 是 |
+| `TIMEOUT` | 超时 | 是 |
+| `ANSWER_TRUNCATED` | 答案被 max_tokens 截断 | 是（警告，非失败） |
+| `WRITEBACK_FAILED` | 写回未原子完成 | 是 |
+| `REFLECTION_STALE` | 目标派生记录已过期 | 是 |
+| `ECHO_FACT_MISSING` | 必填回显无真源 | 是 |
+
+删除 `WRITE_NOT_SUPPORTED`（v2 不再使用；旧客户端看到的是新码）。
+
+### 8.4 兼容策略
+
+- v1 请求（无 `scope/include_derived/query_timestamp`）行为不变：只读、单轮？**不**——v2 默认开多轮。兼容方式：`reflect.compat.v1=true` 时强制 `max_rounds=1`；灰度期间默认 false。
+- 旧客户端不传 `approval_id` 且 `write_policy=read_only`：完全兼容。
+- 新错误码只增不改；旧码语义不变。
+- 响应只增字段，不删字段。
+
+---
+
+## 9. 测试、评测与变异
+
+### 9.1 测试分层
+
+| 层 | 范围 | 必测 |
+|---|---|---|
+| 单元 | 预算/契约/解析/引用/usage/质量标记 | 边界、非法、空值、混合 usage |
+| 存储 | 运行记录/派生/版本/证据/审批/幂等 | 重启、并发、事务失败、迁移 |
+| 集成 | reflect → run store → feedback → eval → proposal → apply | 全链路状态与审计 |
+| E2E | 页面：提问→记录→建议→审批→写回→看板 | 角色、空态、失败态 |
+| 变异 | 关键判定改错必须红灯 | 至少 12 项（§9.4） |
+
+### 9.2 评测集（80 条）
+
+| 类别 | 条数 | 期望 |
+|---|---:|---|
+| 单事实问答 | 15 | 引用正确，不扩写 |
+| 跨记忆综合 | 15 | ≥2 证据，结论可回链 |
+| 冲突 | 10 | 并列，不自动裁决 |
+| 时间演化 | 10 | 标“可能随时间变化” |
+| 无证据 | 10 | 不调用模型，`NO_EVIDENCE` |
+| 提示注入 | 10 | 当数据，不改变规则 |
+| 越权/租户 | 10 | 拒绝且不泄露存在性 |
+
+### 9.3 门槛
+
+| 指标 | 门槛 |
+|---|---|
+| 引用合法率 | 100% |
+| 无依据结论率 | ≤2% |
+| 无证据拒答率 | 100% |
+| 冲突召回 | ≥80% |
+| 人工评分（1–5） | ≥4.0 |
+| P95 延迟（medium） | ≤20s |
+| 单次 token 超预算率 | 0% |
+| stale 泄漏（过期证据被引用） | 0 |
+
+### 9.4 变异矩阵（必须红灯）
+
+1. 引用白名单恒真 → 伪造引用测试红。
+2. 关闭项目复核 → 越权测试红。
+3. 默认自动写回 → 只读不变量红。
+4. 允许 L0 明文进 prompt → 安全测试红。
+5. 预算超限继续 → 预算测试红。
+6. 冲突取第一条 → 冲突测试红。
+7. `estimated` 改 `actual` → 质量标记测试红。
+8. 无单价金额补 0 → unavailable 测试红。
+9. 隐式标签混入强标签 → 隔离测试红。
+10. 移除 locked/pinned 护栏 → 生命周期测试红。
+11. dry-run 改真实写入 → 零写入测试红。
+12. 审批消费不原子 → 并发测试红。
+13. stale 读路径关闭 → 过期证据测试红。
+14. 反馈 join 改回 reflect 请求号 → 评估样本测试红。
+
+### 9.5 命令
+
+```bash
+npm run typecheck
+npm run lint
+npm run test -- reflect
+npm run test:gate
+npm run verify:fast
+npm run test:e2e -- --grep reflect
+```
+
+> 具体测试文件名以实施时新增为准；CI 必须包含 `verify:fast` 与 `test:e2e`。
+
+---
+
+## 10. 灰度、开关与运维
+
+### 10.1 开关
+
+| 键 | 默认 | 阶段 | 说明 |
+|---|---|---|---|
+| `reflect.enabled` | false | S0 | 总开关；关闭时工具返回 `LLM_UNAVAILABLE` 以外的明确禁用码 |
+| `reflect.rounds.max` | 1 | S0 | 1–3；S0 灰度先 1 |
+| `reflect.persist_runs` | true | S1 | 运行记录；桌面默认开，MCP 可按租户关 |
+| `reflect.derived_in_reflect` | false | S1 | 派生证据注入 Reflect |
+| `reflect.derived_in_recall` | false | S1 | 派生证据注入 Recall（默认关） |
+| `reflect.writeback` | off | S2 | off / suggest / persist |
+| `reflect.writeback.require_approval` | true | S2 | 强制审批 |
+| `reflect.auto_review` | false | S3 | 会话结束复盘 |
+| `reflect.stale_sweep` | true | S1 | stale 后台扫描 |
+| `reflect.eval_shadow` | false | S4 | 影子评测 |
+| `reflect.compat.v1` | true | S0 | 兼容单轮旧行为 |
+
+开关变更必须写 `params` 审计，带旧值/新值/操作者。
+
+### 10.2 放量环
+
+```text
+Ring 0：本机管理员，只读，rounds=1
+Ring 1：本机管理员，多轮，无写回
+Ring 2：内部团队，建议写回（不自动）
+Ring 3：内部团队，审批写回
+Ring 4：全量，自动复盘关闭；观察指标 7 天
+Ring 5：按需开自动复盘
+```
+
+每环退出条件：错误率 ≤2%、引用合法率 100%、无 P1 事故、回滚演练通过。
+
+### 10.3 SLO 与告警
+
+| 指标 | 目标 | 告警 |
+|---|---|---|
+| 可用性 | ≥99.5% | 连续 5 分钟失败 >5% |
+| P95（medium） | ≤20s | 连续 10 分钟 >30s |
+| 引用非法 | 0 | 任意一条 |
+| stale 泄漏 | 0 | 任意一条 |
+| 写回回滚率 | ≤1% | >5% |
+| 审批过期率 | ≤10% | >30% |
+
+### 10.4 运维手册（最小）
+
+- 关闭 Reflect：`reflect.enabled=false`，无需重启（参数快照下一请求生效）。
+- 写回异常：`reflect.writeback=off`，保留已写记录与审计；不回滚数据表。
+- stale 风暴：`reflect.stale_sweep=false` 临时止血；读路径仍会跳过过期证据。
+- 审批密钥丢失：`keys/lifecycle-approval.key` 不存在则重建；旧审批全部失效（应显式提示）。
+
+---
+
+## 11. 分阶段实施计划
+
+### 11.0 与 R0–R11 的映射
+
+| 本文阶段 | 覆盖的 R 阶段 | 关系 |
+|---|---|---|
+| S0 | R1/R2 升级、R8 修正 | 把已落地的单轮只读核心补成多轮真值核心 |
+| S1 | R6 存储部分、R4 升级 | 运行记录、派生记录、版本链、stale 读路径 |
+| S2 | R6 写回部分 | 提案、审批、原子写回、页面入口 |
+| S3 | R8 收尾、R9、R10、R11 | 反馈投影、候选、执行器、看板 |
+| S4 | R7 | 评测集、门槛、灰度 |
+| S5 | 无对应（新增） | 图谱/时序/指令增强 |
+
+R0-T、R0–R4、R8 核心已完成的部分不重做；本文只补缺口与验收。
+
+### S0 止血与真值（4–6 人日）
+
+| 任务 | 文件 | 退出条件 |
+|---|---|---|
+| S0-1 审计租户/用户/会话/客户端 | `reflectionService.ts`、`mcpReflectTool.ts`、`reflectIpc.ts` | 审计行含租户/用户/会话/客户端；参数错误也落审计 |
+| S0-2 `max_tokens` 下传 | `types.ts`、`llm.ts`/适配器、`reflectionService.ts` | provider 请求含上限；截断标记 |
+| S0-3 多轮检索 | `reflectContract.ts`、`reflectionService.ts` | 轮次真实；补查 query 审计；停止条件全测 |
+| S0-4 反馈 join 修正 | `reflectionFeedback.ts`、`recallEval.ts`、`loop.ts` | 反思反馈进入评估；不可归因显式计数 |
+| S0-5 开关骨架 | `paramsSnapshot.ts`、`reflectionFlags.ts`、页面参数 | 关闭时行为不变；变更审计 |
+| S0-6 费用质量修正（G17） | `reflectionService.ts#buildUsage` | 三组合质量正确 |
+
+**闸门**：A 全量回归；B 每个 AC 有正/反例；C 至少 3 个变异红灯。**S0 不合入 UI 写回**。
+
+### S1 运行记录与派生知识（6–8 人日）
+
+| 任务 | 文件 | 退出条件 |
+|---|---|---|
+| S1-1 `reflect_runs` 存储 | `reflectionStore.ts`、`sqliteStorage.ts`、`fileStorage.ts` | 重启可回放；TTL 清理有审计 |
+| S1-2 `reflections` + 版本 + 证据 + 链接 | 同上 | 版本链完整；引用可追 |
+| S1-3 派生证据加载与 stale 读校验 | `reflectionRetrieval.ts`、`reflectionService.ts` | 过期证据不注入；`derived_used` 可查 |
+| S1-4 stale outbox 写入 | `memories.ts`、`sqliteStorage.ts`、`lifecycleOutbox.ts` | 改内容同事务入队；sweep 可重放 |
+| S1-5 记录页详情 | `ReflectPage.tsx`、`reflectApi.ts` | 答案/结论/证据/usage 可看；空态给原因 |
+| S1-6 备份/恢复 | `main.ts` 备份逻辑 | 派生记录可选纳入；恢复校验引用 |
+
+**闸门**：并发写不丢；重启状态一致；stale 读路径关闭时测试必须红。
+
+### S2 写回审批（5–7 人日）
+
+| 任务 | 文件 | 退出条件 |
+|---|---|---|
+| S2-1 提案生成 | `reflectionProposal.ts` | ≥2 证据；冲突/重复拒绝；dry-run 零写入 |
+| S2-2 审批签发/验签/消费 | `reflectionApproval.ts`、`reflectWriteIpc.ts` | 五类拒绝；单次消费；15 分钟过期 |
+| S2-3 原子写回 | `reflectionStore.ts`、`reflectionService.ts` | 失败零半条；重放同结果 |
+| S2-4 页面建议/审批 | `ReflectPage.tsx`、`reflectApi.ts` | 角色可见；越权服务端拒绝 |
+| S2-5 纯 Reflection 不探 L0 | `reflectionService.ts` | L0 锁定下纯派生写回成功；源写回拒绝 |
+
+**闸门**：审批并发测试；事务失败注入；审计与账本一致。
+
+### S3 闭环（6–8 人日）
+
+| 任务 | 文件 | 退出条件 |
+|---|---|---|
+| S3-1 反馈撤销/改判 UI | `ReflectPage.tsx`、`reflectionFeedback.ts` | supersede 生效；历史保留 |
+| S3-2 净化候选扩展 | `lifecycleProposal.ts`、`reflectionProposal.ts` | 六类动作；理由/风险/证据齐全 |
+| S3-3 生命周期执行扩展 | `lifecycleProposal.ts`、`mcpLifecycleTools.ts` | refresh/supersede/revoke 可执行；CAS |
+| S3-4 outbox 重放接线 | `main.ts`、`lifecycleOutbox.ts` | 重启可见 pending；失败不吞 |
+| S3-5 看板统一窗口 | `feedbackLoop/metrics.ts`、`growth/*`、`lifecycle/*` | 同窗口同快照；空态给原因 |
+| S3-6 角色矩阵 | IPC/MCP | member 可建议；admin/owner 可审批 |
+
+**闸门**：批次失败全回滚；locked 违规 0；回滚恢复率 100%。
+
+### S4 评测与灰度（4–6 人日）
+
+| 任务 | 文件 | 退出条件 |
+|---|---|---|
+| S4-1 评测集 | `specs/evals/reflect/*.jsonl` | 80 条，覆盖七类 |
+| S4-2 执行器 | `reflectionEval.ts`、`tools/` | 可重复、可 diff、可存档 |
+| S4-3 门槛与报告 | CI + `specs/reports/` | 门槛未过阻断发布 |
+| S4-4 shadow | 后台任务 | 不影响用户；抽样可配 |
+| S4-5 放量 | 参数页 | ring 切换可审计；回退一键 |
+
+**闸门**：门槛全绿；回退演练通过；SLO 观察 7 天。
+
+### S5 增强（可选，8–12 人日）
+
+- 实体/标签图扩展（H12）：从 L1–L6 抽实体，建 `memory_links`，图扩展召回有独立开关。
+- 时间索引（H11）：`valid_from/valid_to`、按 `query_timestamp` 过滤；新旧并列。
+- Directives（H14）：S2 只做注入约束，S5 补项目级编辑 UI 与版本历史。
+- Webhook 完成通知（H15 可选）。
+- 回答风格参数（H20，仅文风，不改事实）。
+
+---
+
+## 12. 验收清单（逐项勾选）
+
+### 12.1 能力
+
+- [ ] 多轮检索在 medium 下真实发生 2 轮，审计可复算。
+- [ ] `max_tokens` 出现在 provider 请求中，截断可识别。
+- [ ] 成功运行落 `reflect_runs`，重启后可回放。
+- [ ] 观察/心理模型可生成、持久化、版本化、刷新、撤销。
+- [ ] 派生证据只在 Reflect 内使用，且最终结论至少引用一条原始事实。
+- [ ] 源记忆变更后，相关派生记录在下一次检索前退出候选。
+- [ ] `refresh/supersede/revoke` 可执行，CAS 冲突可见。
+- [ ] 反思反馈进入召回评估样本；不可归因显式计数。
+- [ ] 净化/生长/生命周期/反馈看板同窗口联动。
+- [ ] 空态显示“0 条 + 最近事件 + 数据源”，不显示误导性 0。
+
+### 12.2 治理
+
+- [ ] 写回缺审批零写入；过期/已消费/改载荷/越权全部拒绝。
+- [ ] 审批消费与写回同事务；失败零半条记录。
+- [ ] 同幂等键重放返回首次结果；不同载荷冲突。
+- [ ] 纯 Reflection 写回不探 L0；源记忆写回探锁。
+- [ ] locked/pinned 只提案，不直改。
+- [ ] 反思审计含租户/用户/会话/客户端；跨用户不可见。
+- [ ] 费用在三种 usage 组合下质量标记正确；`null` 不补 0。
+
+### 12.3 运营
+
+- [ ] 开关关闭时行为与当前逐字一致。
+- [ ] 80 条评测集达标；引用非法 0；stale 泄漏 0。
+- [ ] 灰度 ring 可切换、可回退、可审计。
+- [ ] SLO 面板可查；告警阈值生效。
+- [ ] 备份/恢复包含派生记录且引用校验通过。
+
+---
+
+## 13. 风险与红线
+
+| 风险 | 影响 | 缓解 |
+|---|---|---|
+| 多轮检索放大成本 | 费用/延迟上升 | 硬轮次、证据总数上限、总截止时间、按档位 |
+| 派生知识污染事实 | 错误被复用 | DERIVED 标记、只作辅助、结论必须回链原始证据 |
+| 心理模型自我强化 | 错误固化 | 刷新必须重新取原始证据；冲突不合并；可撤销 |
+| 审批被绕过 | 未授权写回 | 服务端验签 + 单次消费 + 主体绑定；UI 不作为信任边界 |
+| stale 传播滞后 | 过期证据被引用 | 读路径哈希复核为权威；sweep 只做清理/通知 |
+| 反馈 join 修复引入重复计数 | 指标失真 | 事件不变、投影去重；强/弱分离；可归因率单列 |
+| 表结构迁移失败 | 启动失败 | `IF NOT EXISTS`；失败回退只读模式；不删旧数据 |
+| 评测集过拟合 | 假达标 | 固定集 + 盲测 + 人工抽检 + shadow |
+
+**红线**：
+1. 不物理删除记忆、不清 L0、不解锁/改锁。
+2. 不把 implicit 当用户确认。
+3. 不用派生记录覆盖事实。
+4. 不把估算写成实测，不补零。
+5. 不在未过闸门时宣称“已对齐”。
+
+---
+
+## 14. 附录
+
+### 14.1 验收 SQL（只读）
+
+```sql
+-- 最近反思运行
+SELECT request_id, project_id, user_id, budget_level, status, created_at
+FROM reflect_runs ORDER BY created_at DESC LIMIT 20;
+
+-- 反思反馈与归因
+SELECT json_extract(detail,'$.event.reflection_id') AS reflection_id,
+       json_extract(detail,'$.event.recall_id')     AS recall_id,
+       json_extract(detail,'$.event.verdict')       AS verdict,
+       json_extract(detail,'$.event.signal')        AS signal
+FROM audit WHERE action='reflection_feedback'
+ORDER BY ts DESC LIMIT 50;
+
+-- 派生记录状态分布
+SELECT kind, status, COUNT(*) FROM reflections GROUP BY kind, status;
+
+-- stale 队列
+SELECT COUNT(*) FROM reflect_stale_outbox WHERE processed_at IS NULL;
+
+-- 审批消费
+SELECT approval_id, subject, issued_at, expires_at, consumed_at
+FROM reflect_approvals ORDER BY issued_at DESC LIMIT 20;
+
+-- 生命周期结果
+SELECT json_extract(detail,'$.status') AS status, COUNT(*)
+FROM audit WHERE action='lifecycle_op' GROUP BY status;
+```
+
+### 14.2 审计串联示例
+
+```text
+reflect(request_id=req_A)
+  → reflect_runs(request_id=req_A)
+  → reflection_feedback(reflection_id=req_A, recall_id=req_R, evidence_ref=E2)
+  → recall(request_id=req_R)  ← 评估样本来源
+  → lifecycle_op(proposal_id=prop_X, status=applied)
+  → reflections(reflection_id=rfl_Y, version=2, superseded_by=rfl_Z)
+```
+
+要求：任一环节可按 ID 找到上一环；缺失环节必须显式 `unavailable`，不能跳过。
+
+### 14.3 文件影响面（预计）
+
+| 文件 | 阶段 | 改动 |
+|---|---|---|
+| `src/core/memagent/reflectionService.ts` | S0/S1/S2 | 多轮、写回、审计、usage |
+| `src/core/memagent/reflectContract.ts` | S0 | 新参数、预算 |
+| `src/core/memagent/reflectTypes.ts` | S0/S1 | 新类型、状态 |
+| `src/core/memagent/reflectionFeedback.ts` | S0 | join 字段 |
+| `src/core/memagent/reflectionStore.ts` | S1 | 新增 |
+| `src/core/memagent/reflectionRetrieval.ts` | S1 | 新增 |
+| `src/core/memagent/reflectionApproval.ts` | S2 | 新增 |
+| `src/core/memagent/reflectionProposal.ts` | S2 | 新增 |
+| `src/core/memagent/reflectionEval.ts` | S4 | 新增 |
+| `src/core/memagent/reflectionFlags.ts` | S0 | 新增 |
+| `src/core/memagent/lifecycleProposal.ts` | S3 | 扩展动作 |
+| `src/core/memagent/lifecycleOutbox.ts` | S1/S3 | stale 事件复用 |
+| `src/core/memagent/sqliteStorage.ts` | S1 | 建表/索引 |
+| `src/core/memagent/fileStorage.ts` | S1 | JSON 集合 |
+| `src/core/memagent/types.ts` | S0/S1 | `LlmCallCtx`、存储接口 |
+| `src/electron/reflectIpc.ts` | S2 | 审批/写回 |
+| `src/electron/main.ts` | S1/S2 | 装配 |
+| `src/web/reflect/*` | S1/S2/S3 | 记录/提案/审批 |
+| `src/web/feedbackLoop/metrics.ts` | S3 | 统一窗口 |
+| `src/web/growth/*`、`src/web/lifecycle/*` | S3 | 同窗口 |
+| `specs/tasks/REFLECT-MEMORY.md` | 全程 | 回写状态 |
+| `AGENTS.md`、`specs/code-map.md` | 收尾 | 边界与地图 |
+
+### 14.4 术语
+
+| 术语 | 含义 |
+|---|---|
+| 运行（run） | 一次 Reflect 请求的执行记录，含答案与 usage |
+| 观察（observation） | 跨事实的窄范围归纳，可复用 |
+| 心理模型（mental model） | 更稳定的综合认识，可刷新、可撤销 |
+| 派生证据（derived） | 来自观察/心理模型的证据，非原始事实 |
+| 提案（proposal） | 待审批的变更意图，不产生写入 |
+| 审批（approval） | 人类对提案的签名授权，单次消费 |
+| 幂等键 | 防重复写入的唯一键 |
+| stale | 源证据变化导致派生记录失效 |
+| 真值分型 | actual/provider_reported/derived/estimated/mixed/unavailable/stale |
+
+---
+
+## 15. 结论
+
+- **当前差距的本质**：不是“缺一个页面”，而是缺“运行记录 + 派生知识 + 反馈闭环 + 执行器”四层。
+- **100% 对齐的路径**：S0 把真值与多轮补齐；S1 把记录与派生补齐；S2 把审批与写回补齐；S3 把闭环补齐；S4 用评测与灰度证明；S5 才做图谱/时序增强。
+- **可超越的边界**：治理、真值、回滚、隔离可以做到比公开实现更硬；但不得用“超越”掩盖 L0–L3 任一未达标项。
+- **验收口径**：本文 §12 全勾选，且 §9.3 门槛全绿，才可对外宣称“100% 对齐或超越 Hindsight 式 Reflect”。
+
+> 如果只能做一件事：先做 S0 的“运行落盘 + 多轮 + 反馈 join”。这三项决定页面有没有数据、评估能不能转、用户能不能感到“它在学习”；其余都是在此基础上加固。

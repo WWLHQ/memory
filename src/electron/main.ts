@@ -4340,12 +4340,16 @@ async function bootstrap(): Promise<void> {
   const reflectIpc = createReflectIpcHandlers({
     storage,
     requireSession,
-    runReflect: async (args, account) => {
+    runReflect: async (args, account, sessionId) => {
       const ma = createMemAgent({
         form: 'desktop', account, storage, l0: l0Vault, l0Backup: l0BackupStore,
         llm: new FakeLlmProvider(), vector: new JsVectorBackend(), hybrid,
       });
-      const out = await runReflectTool(ma, storage, args, { provider: () => llmGateway, client: 'desktop' }, account);
+      const out = await runReflectTool(ma, storage, args, {
+        provider: () => llmGateway,
+        client: 'desktop',
+        ...(sessionId ? { session_id: sessionId } : {}),
+      }, account);
       return out.payload;
     },
   });

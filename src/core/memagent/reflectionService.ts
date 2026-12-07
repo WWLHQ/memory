@@ -2,17 +2,24 @@
 import { sha256hex } from './sync.ts';
 import { sanitizeL1 } from './layerRules.ts';
 import {
-  estimatedFact, providerFact, unavailableFact,
+  derivedFact, estimatedFact, providerFact, unavailableFact,
 } from './echoFacts.ts';
 import { reflectBudget } from './reflectContract.ts';
 import {
   ReflectError, type ReflectAuditRecord, type ReflectConclusion, type ReflectConflict,
   type ReflectEvidence, type ReflectInput, type ReflectionModelOutput, type ReflectResult,
-  type ReflectUsage,
+  type ReflectRoundUsage, type ReflectUsage,
 } from './reflectTypes.ts';
 import type {
   AuditRecord, LlmCallResponse, LlmProvider, ModelInfo, Memory, RecallReq, RecallResult, StorageBackend,
 } from './types.ts';
+
+export interface ReflectIdentity {
+  user_id?: string;
+  team_id?: string;
+  enterprise_id?: string;
+  session_id?: string;
+}
 
 export interface ReflectionServiceOptions {
   recall(req: RecallReq): Promise<RecallResult>;
@@ -21,6 +28,10 @@ export interface ReflectionServiceOptions {
   pricingCnyPerMTok(): number | null | undefined;
   /** 调用方标识（MCP clientInfo / 显式身份头 / 本机页面）；只落审计，缺省即不写该字段 */
   client?: string;
+  /** S0：租户/用户/会话归属；缺省保持旧审计形状（不伪造 system） */
+  identity?: ReflectIdentity;
+  /** S0：开关（由调用方按参数快照解析）；缺省 = 默认开启、写回关闭、最多 3 轮 */
+  flags?: import('./reflectionFlags.ts').ReflectFlags;
   timeoutMs?: number;
   now?(): number;
   newRequestId?(): string;
@@ -101,11 +112,18 @@ function parseModelOutput(raw: string, evidence: ReflectEvidence[]): ReflectionM
     };
   });
   if (conclusions.length === 0 && conflicts.length === 0) invalid('至少需要一条 conclusion 或 conflict');
+  let searchPlan: string[] | undefined;
+  if (parsed.search_plan !== undefined) {
+    if (!Array.isArray(parsed.search_plan) || parsed.search_plan.length > 2) invalid('search_plan 必须为 ≤2 条的字符串数组');
+    searchPlan = parsed.search_plan.map((item) => text(item, 'search_plan', 200));
+    if (new Set(searchPlan).size !== searchPlan.length) invalid('search_plan 含重复检索词');
+  }
   return {
     answer,
     conclusions,
     uncertainties: parsed.uncertainties as string[],
     conflicts,
+    ...(searchPlan === undefined ? {} : { search_plan: searchPlan }),
   };
 }
 
@@ -148,8 +166,10 @@ function modelPrompt(input: ReflectInput, evidence: ReflectEvidence[]): string {
       conclusions: [{ text: '结论', support: { kind: 'single_source|multi_source|inference', method: 'evidence_coverage_v1', evidence_count: 1, contradiction_count: 0, calibrated_probability: null }, evidence_refs: ['E1'] }],
       uncertainties: ['未决问题'],
       conflicts: [{ topic: '冲突主题', positions: [{ text: '立场', evidence_refs: ['E1'] }, { text: '另一立场', evidence_refs: ['E2'] }], resolution: 'unresolved|possibly_time_dependent' }],
+      search_plan: ['证据不足时可补查的主题（0–2 条，禁止写 mem_id）'],
     }),
     '所有 evidence_refs 必须逐字引用 EVIDENCE.ref。存在冲突时必须放入 conflicts，不得静默合并；无证据支持时写入 uncertainties。',
+    '只有现有证据不足以回答时才给 search_plan（1–2 条检索主题），并同时给出当前最佳答案；证据充分时省略或给空数组。search_plan 不得指定 mem_id、不得重复。',
     input.response_schema ? `answer 还必须满足以下受限 JSON Schema：${JSON.stringify(input.response_schema)}` : '',
     `QUESTION\n${input.query}`,
     `EVIDENCE\n${JSON.stringify(evidence.map(({ ref, mem_id, layer, version, excerpt }) => ({ ref, mem_id, layer, version, excerpt })))}`,
@@ -169,11 +189,21 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
   const newId = options.newRequestId ?? (() => crypto.randomUUID());
   const requestId = newId();
   const startedAt = now();
-  const budget = reflectBudget(input.budget, input.max_tokens);
+  const flags = options.flags ?? { enabled: true, roundsMax: 3, writeback: 'off' as const, autoReview: false, compatV1: false };
+  const budget = reflectBudget(input.budget, input.max_tokens, {
+    maxRounds: flags.roundsMax,
+    singleRound: flags.compatV1,
+  });
   const projectId = input.project_id;
   // 设计稿「记录/最近反思」需要问题文本；审计只存脱敏后的短预览，避免把密钥/URL 原样落盘。
   const auditQuery = sanitizeL1(input.query).trim().slice(0, 300);
   if (!projectId) throw new ReflectError('FORBIDDEN', 'Reflect 必须显式指定 project_id');
+  if (!flags.enabled) {
+    const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
+      ok: false, code: 'REFLECT_DISABLED', query: auditQuery, write_policy: input.write_policy,
+    });
+    throw new ReflectError('REFLECT_DISABLED', 'Reflect 已被参数开关关闭', { audit_id: audit });
+  }
   if (input.write_policy !== 'read_only') {
     const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
       ok: false, code: 'WRITE_NOT_SUPPORTED', query: auditQuery, write_policy: input.write_policy,
@@ -181,61 +211,82 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
     throw new ReflectError('WRITE_NOT_SUPPORTED', 'R0–R3 仅支持 read_only；建议与持久化写回尚未开放', { audit_id: audit });
   }
 
-  const recall = await options.recall({
-    query: input.query,
-    project_id: projectId,
-    top_k: budget.max_evidence,
-    scope: 'project',
-    scene: 'default',
-    ...(input.session_id ? { client: 'reflect_memory' } : {}),
-  });
   const evidence: ReflectEvidence[] = [];
   const seen = new Set<string>();
+  const rounds: ReflectRoundUsage[] = [];
   let evidenceChars = 0;
   let truncated = false;
-  for (const hit of recall.hits) {
-    if (evidence.length >= budget.max_evidence) { truncated = true; break; }
-    if (seen.has(hit.mem_id)) continue;
-    const memory: Memory | null = await options.storage.getMemory(hit.mem_id);
-    const check: EvidenceCheck = {
-      memory,
-      hash: memory ? sha256hex(memory.content) : '',
-      usable: Boolean(memory && memory.project_id === projectId && !memory.deleted
-        && memory.version >= 1 && memory.content === hit.content),
-    };
-    if (!check.usable || !memory) continue;
-    seen.add(hit.mem_id);
-    const clean = sanitizeL1(hit.content).trim();
-    if (!clean) continue;
-    const remaining = budget.max_evidence_chars - evidenceChars;
-    if (remaining <= 0) { truncated = true; break; }
-    const excerpt = clean.length > remaining ? clean.slice(0, remaining) : clean;
-    if (excerpt.length < clean.length) truncated = true;
-    evidenceChars += excerpt.length;
-    evidence.push({
-      ref: `E${evidence.length + 1}`,
-      mem_id: hit.mem_id,
-      layer: hit.layer,
-      version: memory.version,
-      content_hash: check.hash,
-      excerpt,
-      recall_request_id: recall.request_id,
-      score: hit.score,
-      matched_terms: hit.matched_terms ?? [],
+  let candidates = 0;
+
+  const collect = async (query: string, round: number): Promise<{ hits: number; added: number }> => {
+    const t0 = now();
+    const recall = await options.recall({
+      query,
+      project_id: projectId,
+      top_k: budget.max_evidence,
+      scope: 'project',
+      scene: 'default',
+      client: 'reflect_memory',
     });
-  }
+    const ms = now() - t0;
+    const before = evidence.length;
+    candidates += recall.hits.length;
+    for (const hit of recall.hits) {
+      if (evidence.length >= budget.max_evidence) { truncated = true; break; }
+      if (seen.has(hit.mem_id)) continue;
+      const memory: Memory | null = await options.storage.getMemory(hit.mem_id);
+      const check: EvidenceCheck = {
+        memory,
+        hash: memory ? sha256hex(memory.content) : '',
+        usable: Boolean(memory && memory.project_id === projectId && !memory.deleted
+          && memory.version >= 1 && memory.content === hit.content),
+      };
+      if (!check.usable || !memory) continue;
+      seen.add(hit.mem_id);
+      const clean = sanitizeL1(hit.content).trim();
+      if (!clean) continue;
+      const remaining = budget.max_evidence_chars - evidenceChars;
+      if (remaining <= 0) { truncated = true; break; }
+      const excerpt = clean.length > remaining ? clean.slice(0, remaining) : clean;
+      if (excerpt.length < clean.length) truncated = true;
+      evidenceChars += excerpt.length;
+      evidence.push({
+        ref: `E${evidence.length + 1}`,
+        mem_id: hit.mem_id,
+        layer: hit.layer,
+        version: memory.version,
+        content_hash: check.hash,
+        excerpt,
+        recall_request_id: recall.request_id,
+        score: hit.score,
+        matched_terms: hit.matched_terms ?? [],
+      });
+    }
+    const added = evidence.length - before;
+    rounds.push({
+      round,
+      query_hash: sha256hex(query),
+      query_len: query.length,
+      hits: recall.hits.length,
+      new_evidence: added,
+      ms,
+    });
+    return { hits: recall.hits.length, added };
+  };
+
+  await collect(input.query, 1);
   if (evidence.length === 0) {
     const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
-      ok: false, code: 'NO_EVIDENCE', query: auditQuery, candidates: recall.hits.length,
-      recall_request_id: recall.request_id, write_policy: input.write_policy,
+      ok: false, code: 'NO_EVIDENCE', query: auditQuery, candidates,
+      rounds, recall_request_id: null, write_policy: input.write_policy,
     });
     throw new ReflectError('NO_EVIDENCE', '没有通过项目、版本与内容校验的证据', { audit_id: audit });
   }
-  const prompt = modelPrompt(input, evidence);
+  let prompt = modelPrompt(input, evidence);
   if (prompt.length > budget.max_prompt_chars) {
     const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
       ok: false, code: 'BUDGET_EXCEEDED', query: auditQuery, prompt_chars: prompt.length,
-      recall_request_id: recall.request_id, write_policy: input.write_policy,
+      rounds, write_policy: input.write_policy,
     });
     throw new ReflectError('BUDGET_EXCEEDED', '证据 prompt 超出预算档上限', { audit_id: audit, prompt_chars: prompt.length });
   }
@@ -250,45 +301,66 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
   }
   if (!provider || provider.isStub || !model) {
     const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
-      ok: false, code: 'LLM_UNAVAILABLE', query: auditQuery, candidates: recall.hits.length,
-      evidence: evidence.map((e) => e.ref), recall_request_id: recall.request_id, write_policy: input.write_policy,
+      ok: false, code: 'LLM_UNAVAILABLE', query: auditQuery, candidates,
+      evidence: evidence.map((e) => e.ref), rounds, write_policy: input.write_policy,
     });
     throw new ReflectError('LLM_UNAVAILABLE', '未配置可用真实模型；Reflect 不会用模板或 stub 冒充综合', { audit_id: audit });
   }
+  const activeProvider = provider;
+  const activeModel = model;
 
   const calls: LlmCallResponse[] = [];
-  let output: ReflectionModelOutput | null = null;
   let lastError: unknown = null;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    let response: LlmCallResponse;
-    try {
-      response = await withTimeout(provider.call(model.model, prompt + (attempt ? '\n\n上一次输出未通过严格校验，请修正 JSON 与引用。' : ''), {
-        request_id: requestId,
-        usage: 'reflect',
-      }), options.timeoutMs ?? 60_000);
-    } catch (error) {
-      const code = error instanceof ReflectError ? error.code : 'LLM_UNAVAILABLE';
-      const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
-        ok: false, code, query: auditQuery, candidates: recall.hits.length, evidence: evidence.map((e) => e.ref),
-        llm_calls: calls.length + 1, recall_request_id: recall.request_id, write_policy: input.write_policy,
-      });
-      throw new ReflectError(code, code === 'TIMEOUT' ? 'Reflect 模型调用超时' : 'Reflect 模型调用失败', { audit_id: audit });
+  const callModel = async (promptText: string): Promise<ReflectionModelOutput | null> => {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const response = await withTimeout(activeProvider.call(
+        activeModel.model,
+        promptText + (attempt ? '\n\n上一次输出未通过严格校验，请修正 JSON 与引用。' : ''),
+        { request_id: requestId, usage: 'reflect', max_tokens: budget.max_tokens },
+      ), options.timeoutMs ?? 60_000);
+      calls.push(response);
+      try {
+        const parsed = parseModelOutput(response.text, evidence);
+        if (input.response_schema) validateSchemaValue(parsed.answer, input.response_schema, 'answer');
+        return parsed;
+      } catch (error) {
+        lastError = error;
+      }
     }
-    calls.push(response);
-    try {
-      const parsed = parseModelOutput(response.text, evidence);
-      if (input.response_schema) validateSchemaValue(parsed.answer, input.response_schema, 'answer');
-      output = parsed;
-      break;
-    } catch (error) {
-      lastError = error;
+    return null;
+  };
+
+  let output: ReflectionModelOutput | null = null;
+  try {
+    output = await callModel(prompt);
+    while (output?.search_plan?.length && rounds.length < budget.max_rounds) {
+      let added = 0;
+      for (const query of output.search_plan) {
+        if (rounds.length >= budget.max_rounds) break;
+        const r = await collect(query, rounds.length + 1);
+        added += r.added;
+      }
+      if (added === 0) break;
+      const nextPrompt = modelPrompt(input, evidence);
+      if (nextPrompt.length > budget.max_prompt_chars) { truncated = true; break; }
+      prompt = nextPrompt;
+      const next = await callModel(prompt);
+      if (!next) { output = null; break; }
+      output = next;
     }
+  } catch (error) {
+    const code = error instanceof ReflectError ? error.code : 'LLM_UNAVAILABLE';
+    const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
+      ok: false, code, query: auditQuery, candidates, evidence: evidence.map((e) => e.ref),
+      llm_calls: calls.length, rounds, write_policy: input.write_policy,
+    });
+    throw new ReflectError(code, code === 'TIMEOUT' ? 'Reflect 模型调用超时' : 'Reflect 模型调用失败', { audit_id: audit });
   }
   if (!output) {
     const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
-      ok: false, code: 'CITATION_INVALID', query: auditQuery, candidates: recall.hits.length,
+      ok: false, code: 'CITATION_INVALID', query: auditQuery, candidates,
       evidence: evidence.map((e) => e.ref), llm_calls: calls.length,
-      recall_request_id: recall.request_id, write_policy: input.write_policy,
+      rounds, write_policy: input.write_policy,
     });
     throw new ReflectError('CITATION_INVALID', '模型输出未通过严格 JSON、Schema 或引用白名单校验', {
       audit_id: audit, cause: String((lastError as Error)?.message ?? lastError),
@@ -296,13 +368,21 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
   }
 
   const observedAt = now();
-  const usage = buildUsage(calls, budget.level, evidence.length, recall.hits.length, observedAt, options.pricingCnyPerMTok(), truncated);
+  const usage = buildUsage(
+    calls, budget.level, evidence.length, candidates, observedAt,
+    options.pricingCnyPerMTok(), truncated, rounds, budget.max_tokens,
+  );
+  const firstRecallId = evidence[0]?.recall_request_id ?? null;
   const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
-    ok: true, query: auditQuery, candidates: recall.hits.length, evidence: evidence.map((e) => e.ref),
-    evidence_objects: evidence.map(({ ref, mem_id, version, content_hash }) => ({ ref, mem_id, version, content_hash })),
+    ok: true, query: auditQuery, candidates, evidence: evidence.map((e) => e.ref),
+    evidence_objects: evidence.map(({ ref, mem_id, version, content_hash, recall_request_id }) => ({
+      ref, mem_id, version, content_hash, recall_request_id,
+    })),
     evidence_hashes: evidence.map((e) => e.content_hash), llm_calls: calls.length,
-    recall_request_id: recall.request_id, write_policy: input.write_policy,
-    conflicts: output.conflicts.length, usage,
+    recall_request_id: firstRecallId, recall_request_ids: [...new Set(evidence.map((e) => e.recall_request_id))],
+    write_policy: input.write_policy, requested_max_tokens: budget.max_tokens,
+    answer_truncated: usage.answer_truncated,
+    conflicts: output.conflicts.length, usage, rounds,
   });
   return {
     ok: true,
@@ -334,7 +414,8 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T
 
 function buildUsage(
   calls: LlmCallResponse[], level: ReflectUsage['budget_level'],
-  evidenceUsed: number, candidates: number, observedAt: number, price: number | null | undefined, truncated: boolean,
+  evidenceUsed: number, candidates: number, observedAt: number, price: number | null | undefined,
+  truncated: boolean, rounds: ReflectUsage['rounds'], maxTokens: number,
 ): ReflectUsage {
   const withUsage = calls.filter((call) => call.usage);
   let tokens: ReflectUsage['tokens'];
@@ -354,34 +435,76 @@ function buildUsage(
       total: total === null ? unavailableFact('reflection_provider', 'provider_total_usage_missing', observedAt) : providerFact(total, 'reflection_provider', observedAt),
     };
   }
+  const last = calls[calls.length - 1];
+  const answerTruncated = Boolean(last && (last.finish_reason === 'length'
+    || (typeof last.usage?.completion_tokens === 'number' && last.usage.completion_tokens >= maxTokens)));
   const validPrice = typeof price === 'number' && Number.isFinite(price) && price >= 0 ? price : null;
   const amount: import('./echoFacts.ts').EchoFact<number> = tokens.total.value !== null && validPrice !== null
-    ? estimatedFact<number>(tokens.total.value * validPrice / 1_000_000, 'local_pricing', 'provider_total_tokens_x_unit_price', observedAt)
+    ? (tokens.total.quality === 'provider_reported'
+      ? derivedFact<number>(tokens.total.value * validPrice / 1_000_000, 'local_pricing', 'provider_total_tokens_x_unit_price', observedAt)
+      : estimatedFact<number>(tokens.total.value * validPrice / 1_000_000, 'local_pricing', 'estimated_total_tokens_x_unit_price', observedAt))
     : unavailableFact<number>(tokens.total.value === null ? 'reflection_provider' : 'local_pricing', tokens.total.value === null ? 'provider_total_usage_missing' : 'unit_price_unset', observedAt);
   return {
-    recall_rounds: 1,
+    recall_rounds: rounds.length,
+    rounds,
     candidates,
     evidence_used: evidenceUsed,
     llm_calls: calls.length,
+    answer_truncated: answerTruncated,
     tokens,
     cost: { amount_cny: amount, currency: 'CNY' },
     budget_level: level,
-    truncated,
+    truncated: truncated || answerTruncated,
   };
 }
 
+type ReflectAuditSink = Pick<ReflectionServiceOptions, 'storage' | 'identity' | 'client' | 'now' | 'newRequestId'>;
+
 async function appendReflectAudit(
-  options: ReflectionServiceOptions, requestId: string, projectId: string, startedAt: number,
+  options: ReflectAuditSink, requestId: string, projectId: string, startedAt: number,
   detail: Record<string, unknown>,
 ): Promise<string> {
   const observedAt = (options.now ?? Date.now)();
+  const identity = options.identity ?? {};
   const record: ReflectAuditRecord = {
     request_id: requestId,
     action: 'reflect',
     project_id: projectId,
     ts: observedAt,
-    detail: { ...detail, latency_ms: observedAt - startedAt, ...(options.client ? { client: options.client } : {}) },
+    ...(identity.user_id ? { user_id: identity.user_id } : {}),
+    ...(identity.team_id ? { team_id: identity.team_id } : {}),
+    ...(identity.enterprise_id ? { enterprise_id: identity.enterprise_id } : {}),
+    detail: {
+      ...detail,
+      latency_ms: observedAt - startedAt,
+      ...(options.client ? { client: options.client } : {}),
+      ...(identity.session_id ? { session_id: identity.session_id } : {}),
+    },
   };
   await options.storage.appendAudit(record as AuditRecord);
   return requestId;
+}
+
+/** S0：参数解析失败也落审计（此前 INVALID_ARGUMENT 完全不可见）。 */
+export async function auditReflectParseFailure(
+  options: ReflectAuditSink, projectId: string | undefined, query: unknown, message: string,
+): Promise<string> {
+  const requestId = (options.newRequestId ?? (() => crypto.randomUUID()))();
+  const startedAt = (options.now ?? Date.now)();
+  const preview = typeof query === 'string' ? sanitizeL1(query).trim().slice(0, 300) : null;
+  return appendReflectAudit(options, requestId, projectId ?? '', startedAt, {
+    ok: false, code: 'INVALID_ARGUMENT', phase: 'parse', error: message, query: preview,
+  });
+}
+
+/** S0：IPC 侧策略拒绝也走同一审计口，避免出现「页面拒绝了但账本没有」。 */
+export async function auditReflectRejection(
+  options: ReflectAuditSink, projectId: string | undefined, query: unknown, code: string, message: string,
+): Promise<string> {
+  const requestId = (options.newRequestId ?? (() => crypto.randomUUID()))();
+  const startedAt = (options.now ?? Date.now)();
+  const preview = typeof query === 'string' ? sanitizeL1(query).trim().slice(0, 300) : null;
+  return appendReflectAudit(options, requestId, projectId ?? '', startedAt, {
+    ok: false, code, phase: 'gate', error: message, query: preview,
+  });
 }

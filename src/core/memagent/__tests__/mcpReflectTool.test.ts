@@ -46,6 +46,20 @@ describe('R3 reflect_memory MCP 编排', () => {
     expect(audits.length).toBe(1);
     // 2026-12-06：调用方落 reflect 审计，供页面「客户端」列显示（不传则不写该字段）
     expect((audits[0].detail as Record<string, unknown>).client).toBe('workbuddy/1.4.2');
+    // S0-1：租户/用户归属写顶层，供 tenant fail-closed 读侧使用
+    expect(audits[0]).toMatchObject({ user_id: DEFAULT_MCP_ACCOUNT.user_id, team_id: DEFAULT_MCP_ACCOUNT.team_id, enterprise_id: DEFAULT_MCP_ACCOUNT.enterprise_id });
+  });
+
+  it('S0-1：参数解析失败也写 INVALID_ARGUMENT 审计', async () => {
+    const storage = new InMemoryStorage();
+    await expect(runReflectTool(agent(), storage, { query: '', project_id: 'P1' }, { provider: () => null }))
+      .rejects.toBeInstanceOf(Error);
+    const audits = await storage.queryAudit({ action: 'reflect' });
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({
+      user_id: DEFAULT_MCP_ACCOUNT.user_id,
+      detail: { ok: false, code: 'INVALID_ARGUMENT', phase: 'parse' },
+    });
   });
 
   it('无真实模型明确报错，不返回模板答案', async () => {

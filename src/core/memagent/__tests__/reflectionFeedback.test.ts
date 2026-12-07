@@ -11,11 +11,11 @@ async function setup() {
   await storage.putMemory(reflectMemoryRow());
   await storage.appendAudit({
     request_id: 'req_recall', action: 'recall', ts: 1, project_id: 'P1',
-    detail: { mems: ['m1'], mems_detail: [['m1', 1, 1, 1, 1, 0]], evidence_objects: [{ mem_id: 'm1', version: 1, content_hash: (await import('../sync.ts')).sha256hex(reflectMemoryRow().content) }] },
+    detail: { mems: ['m1'], mems_detail: [['m1', 1, 1, 1, 1, 0]], evidence_objects: [{ mem_id: 'm1', version: 1, content_hash: (await import('../sync.ts')).sha256hex(reflectMemoryRow().content), recall_request_id: 'req_recall' }] },
   });
   await storage.appendAudit({
     request_id: 'req_reflect', action: 'reflect', ts: 2, project_id: 'P1',
-    detail: { evidence_objects: [{ ref: 'E1', mem_id: 'm1', version: 1, content_hash: (await import('../sync.ts')).sha256hex(reflectMemoryRow().content) }] },
+    detail: { recall_request_id: 'req_recall', evidence_objects: [{ ref: 'E1', mem_id: 'm1', version: 1, content_hash: (await import('../sync.ts')).sha256hex(reflectMemoryRow().content), recall_request_id: 'req_recall' }] },
   });
   return storage;
 }
@@ -98,9 +98,25 @@ describe('R8 反馈事件闭环', () => {
       ...explicit, recall_id: 'req_reflect', reflection_id: 'req_reflect', evidence_ref: 'E1', source: 'reflect_card',
     });
     expect(ok.status).toBe('accepted');
+    if (ok.status !== 'accepted') throw new Error('setup');
+    expect(ok.event.recall_id).toBe('req_recall');
+    expect(ok.event.reflection_id).toBe('req_reflect');
+    expect((await storage.queryAudit({ action: 'reflection_feedback' }))[0].request_id).toBe('req_recall');
     expect(await recordFeedbackEvent(storage, {
       ...explicit, recall_id: 'req_reflect', reflection_id: 'req_reflect', evidence_ref: 'E99',
     })).toMatchObject({ status: 'stale', reason: 'evidence_not_in_reflection' });
+  });
+
+  it('S0-4：反思卡只给 reflection_id 时由证据行反查真实 recall，修复 join 断链', async () => {
+    const storage = await setup();
+    const result = await recordFeedbackEvent(storage, {
+      ...explicit, recall_id: undefined, reflection_id: 'req_reflect', evidence_ref: 'E1', source: 'reflect_card',
+    });
+    expect(result.status).toBe('accepted');
+    if (result.status !== 'accepted') throw new Error('setup');
+    expect(result.event.recall_id).toBe('req_recall');
+    expect(projectFeedback(await storage.queryAudit({ action: 'reflection_feedback' }), 'req_recall').strong).toEqual({ m1: 1 });
+    expect(projectFeedback(await storage.queryAudit({ action: 'reflection_feedback' }), 'req_reflect').strong).toEqual({});
   });
 
   it('locked/pinned 只记事件，状态逐字不变', async () => {

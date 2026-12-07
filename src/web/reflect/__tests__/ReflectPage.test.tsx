@@ -17,7 +17,8 @@ const result: ReflectPayload = {
     excerpt: '项目使用本地优先存储。', recall_request_id: 'req_recall_ui', score: 0.9, matched_terms: ['本地'],
   }],
   usage: {
-    recall_rounds: 1, candidates: 3, evidence_used: 1, llm_calls: 1, budget_level: 'medium', truncated: false,
+    recall_rounds: 1, rounds: [{ round: 1, query_hash: 'h', query_len: 4, hits: 3, new_evidence: 1, ms: 2 }],
+    candidates: 3, evidence_used: 1, llm_calls: 1, budget_level: 'medium', truncated: false, answer_truncated: false,
     tokens: {
       prompt: { value: 100, quality: 'provider_reported', source: 'provider' },
       completion: { value: 50, quality: 'provider_reported', source: 'provider' },

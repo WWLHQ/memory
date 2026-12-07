@@ -3,9 +3,9 @@ import {
 } from './reflectTypes.ts';
 
 const BUDGETS: Record<ReflectBudgetLevel, Omit<ReflectBudget, 'level'>> = {
-  low: { max_tokens: 512, max_evidence: 3, max_evidence_chars: 2_000, max_prompt_chars: 12_000 },
-  medium: { max_tokens: 1_200, max_evidence: 6, max_evidence_chars: 4_000, max_prompt_chars: 24_000 },
-  high: { max_tokens: 2_400, max_evidence: 10, max_evidence_chars: 6_000, max_prompt_chars: 40_000 },
+  low: { max_tokens: 512, max_rounds: 1, max_evidence: 3, max_evidence_chars: 2_000, max_prompt_chars: 12_000 },
+  medium: { max_tokens: 1_200, max_rounds: 2, max_evidence: 6, max_evidence_chars: 4_000, max_prompt_chars: 24_000 },
+  high: { max_tokens: 2_400, max_rounds: 3, max_evidence: 10, max_evidence_chars: 6_000, max_prompt_chars: 40_000 },
 };
 
 const INPUT_KEYS = new Set([
@@ -43,9 +43,18 @@ function assertSchema(schema: unknown, depth = 0): void {
   if (schema.additionalProperties !== undefined && schema.additionalProperties !== false) invalid('response_schema 仅允许 additionalProperties:false');
 }
 
-export function reflectBudget(level: ReflectBudgetLevel, requestedMaxTokens = 1_200): ReflectBudget {
+export function reflectBudget(
+  level: ReflectBudgetLevel,
+  requestedMaxTokens = 1_200,
+  opts: { maxRounds?: number; singleRound?: boolean } = {},
+): ReflectBudget {
   const base = BUDGETS[level];
-  return { level, ...base, max_tokens: Math.min(requestedMaxTokens, base.max_tokens) };
+  const cap = opts.maxRounds === undefined ? base.max_rounds : Math.min(base.max_rounds, Math.max(1, Math.round(opts.maxRounds)));
+  return {
+    level, ...base,
+    max_tokens: Math.min(requestedMaxTokens, base.max_tokens),
+    max_rounds: opts.singleRound ? 1 : cap,
+  };
 }
 
 export function parseReflectInput(raw: unknown): ReflectInput {

@@ -25,7 +25,8 @@ export interface ReflectionFeedbackEvent {
 }
 
 export interface FeedbackEventInput {
-  recall_id: string;
+  /** 召回请求号（非反思卡反馈必填；反思卡反馈由 evidence 行反查，可省略） */
+  recall_id?: string;
   reflection_id?: string;
   evidence_ref?: string;
   mem_id: string;
@@ -103,13 +104,14 @@ export async function recordFeedbackEvent(
 ): Promise<RecordFeedbackResult> {
   const memory = await storage.getMemory(input.mem_id);
   if (!memory || memory.deleted) return { status: 'stale', reason: 'memory_missing_or_deleted' };
-  const recall = (await storage.queryAudit({ request_id: input.recall_id, action: 'recall' }))[0];
-  const reflect = (await storage.queryAudit({ request_id: input.recall_id, action: 'reflect' }))[0];
   let reflectionId: string | null = null;
+  let sourceRecallId: string | null = null;
   let evidenceVersion: number | undefined;
   let evidenceHash: string | undefined;
   if (input.reflection_id) {
-    if (input.reflection_id !== input.recall_id || !reflect || reflect.project_id !== memory.project_id) {
+    // S0-4：反思卡反馈的 join 键是「证据行所属的 recall」，不是 reflect 请求号。
+    const reflect = (await storage.queryAudit({ request_id: input.reflection_id, action: 'reflect' }))[0];
+    if (!reflect || reflect.project_id !== memory.project_id) {
       return { status: 'stale', reason: 'reflection_unavailable' };
     }
     const rows = reflect.detail.evidence_objects;
@@ -118,10 +120,19 @@ export async function recordFeedbackEvent(
     if (!isRecord(match) || typeof match.version !== 'number' || typeof match.content_hash !== 'string') {
       return { status: 'stale', reason: 'evidence_not_in_reflection' };
     }
+    const lineage = typeof match.recall_request_id === 'string' && match.recall_request_id
+      ? match.recall_request_id
+      : (typeof reflect.detail.recall_request_id === 'string' ? reflect.detail.recall_request_id : null);
+    if (!lineage) return { status: 'stale', reason: 'evidence_recall_unavailable' };
+    const recall = (await storage.queryAudit({ request_id: lineage, action: 'recall' }))[0];
+    if (!recall) return { status: 'stale', reason: 'evidence_recall_unavailable' };
+    sourceRecallId = lineage;
     evidenceVersion = match.version;
     evidenceHash = match.content_hash;
     reflectionId = input.reflection_id;
   } else {
+    if (!input.recall_id) return { status: 'stale', reason: 'recall_id_required' };
+    const recall = (await storage.queryAudit({ request_id: input.recall_id, action: 'recall' }))[0];
     if (!recall || recall.project_id !== memory.project_id
       || !Array.isArray(recall.detail.mems) || !recall.detail.mems.includes(memory.mem_id)) {
       return { status: 'stale', reason: 'evidence_not_in_recall' };
@@ -131,6 +142,7 @@ export async function recordFeedbackEvent(
     if (!isRecord(match) || typeof match.version !== 'number' || typeof match.content_hash !== 'string') {
       return { status: 'stale', reason: 'evidence_snapshot_missing' };
     }
+    sourceRecallId = input.recall_id;
     evidenceVersion = match.version;
     evidenceHash = match.content_hash;
   }
@@ -138,8 +150,9 @@ export async function recordFeedbackEvent(
     || (evidenceHash !== undefined && sha256hex(memory.content) !== evidenceHash)) {
     return { status: 'stale', reason: 'target_version_changed' };
   }
+  if (!sourceRecallId) return { status: 'stale', reason: 'evidence_recall_unavailable' };
   const eventBase = {
-    recall_id: input.recall_id,
+    recall_id: sourceRecallId,
     reflection_id: reflectionId,
     evidence_ref: input.evidence_ref ?? null,
     mem_id: memory.mem_id,
@@ -168,7 +181,7 @@ export async function recordFeedbackEvent(
     ...(input.note ? { note: input.note.slice(0, 2_000) } : {}),
   };
   await storage.appendAudit({
-    request_id: input.recall_id, action: 'reflection_feedback', ts: now,
+    request_id: sourceRecallId, action: 'reflection_feedback', ts: now,
     project_id: memory.project_id, user_id: input.actor, detail: { event },
   });
   return { status: 'accepted', event };

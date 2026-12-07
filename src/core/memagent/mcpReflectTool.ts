@@ -1,6 +1,7 @@
 // MCP reflect_memory 编排：与 recall_memory 共用项目定位、作用域与真实单价快照；不生成召回回显卡。
 import { parseReflectInput } from './reflectContract.ts';
-import { reflectMemory } from './reflectionService.ts';
+import { auditReflectParseFailure, reflectMemory, type ReflectIdentity } from './reflectionService.ts';
+import { resolveReflectFlags } from './reflectionFlags.ts';
 import { ReflectError, type ReflectInput, type ReflectResult } from './reflectTypes.ts';
 import {
   McpToolError, projectInfosFromMemories, resolveProjectId,
@@ -14,6 +15,8 @@ export interface ReflectToolOptions {
   provider(): LlmProvider | null | undefined;
   /** 调用方标识：落 reflect 审计，供页面「客户端」列显示；TCP 无身份时为 undefined */
   client?: string;
+  /** 本机渲染层会话号；只进审计，不参与检索 */
+  session_id?: string;
   timeoutMs?: number;
 }
 
@@ -30,10 +33,23 @@ export async function runReflectTool(
   account: McpAccount = DEFAULT_MCP_ACCOUNT,
 ): Promise<ReflectToolOutput> {
   let input: ReflectInput;
+  const identity: ReflectIdentity = {
+    user_id: account.user_id,
+    team_id: account.team_id,
+    enterprise_id: account.enterprise_id,
+  };
   try {
     input = parseReflectInput(args);
   } catch (error) {
-    if (error instanceof ReflectError) throw new McpToolError(error.message);
+    if (error instanceof ReflectError) {
+      const projectId = typeof args.project_id === 'string' ? args.project_id : undefined;
+      await auditReflectParseFailure({
+        storage,
+        ...(options.client ? { client: options.client } : {}),
+        identity,
+      }, projectId, args.query, error.message);
+      throw new McpToolError(error.message);
+    }
     throw error;
   }
   const allMems = await storage.listMemories({});
@@ -42,6 +58,7 @@ export async function runReflectTool(
     throw new McpToolError(`当前 MCP 令牌作用域不含项目 ${project.project_id}（三池可见性校验）`);
   }
   const price = normalizeUnitPrice(findParamsSnapshot(allMems)?.cfg?.cost_cny_per_mtok);
+  const flags = resolveReflectFlags(findParamsSnapshot(allMems)?.cfg);
   const result = await reflectMemory({ ...input, project_id: project.project_id }, {
     recall: (req) => ma.recall({ ...req, client: 'reflect_memory' }),
     storage,
@@ -49,6 +66,11 @@ export async function runReflectTool(
     pricingCnyPerMTok: () => price,
     ...(options.client ? { client: options.client } : {}),
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    identity: {
+      ...identity,
+      ...((input.session_id ?? options.session_id) ? { session_id: input.session_id ?? options.session_id } : {}),
+    },
+    flags,
   });
   return {
     payload: { ...result, project_id: project.project_id, resolved_from: project.resolved_from },
