@@ -228,7 +228,9 @@ function zcodeTextOf(content: unknown): string {
 }
 
 export async function readZcodeSessions(dbPath: string): Promise<ZcodeSession[]> {
-  const { DatabaseSync } = await import('node:sqlite');
+  // 用 getBuiltinModule 而不是 import('node:sqlite')：Node 22 的 builtinModules 尚未登记 sqlite，
+  // Vite 会把动态 import 当第三方包解析并在 CI 里报「Cannot bundle Node.js built-in」。
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
     const sessions = db.prepare(
