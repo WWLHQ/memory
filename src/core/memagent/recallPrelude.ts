@@ -89,8 +89,7 @@ export const RECALL_EMPTY_HINT = [
   RECALL_PRELUDE_CLOSE,
 ].join('\n');
 
-/** 把命中正文拼成一段可注入的文本；**零命中返回强制重试指令块**（不再返回 null）。 */
-export function buildRecallPrelude(hits: RecallHit[]): string | null {
+/** 把命中正文拼成一段可注入的文本；**零命中返回强制重试指令块**（不再返回 null）。 */export function buildRecallPrelude(hits: RecallHit[]): string | null {
   const lines: string[] = [];
   for (const hit of hits) {
     if (typeof hit.content !== 'string') continue;
@@ -116,6 +115,24 @@ export function buildRecallPrelude(hits: RecallHit[]): string | null {
     RECALL_PRELUDE_CLOSE,
   ].join('\n');
   return block.slice(0, MAX_PRELUDE_CHARS);
+}
+
+/**
+ * 通道④（二期 S7）：把共享摘要追加到召回 prelude 之后。
+ * 纯函数，保证总长不超 MAX_PRELUDE_CHARS；预算不足或 share 为空时原样返回。
+ * 共享摘要只读投影，绝不写 share_read 审计。
+ */
+export function appendSharePrelude(prelude: string | null, share: string | null): string | null {
+  if (!share) return prelude;
+  const base = prelude ?? '';
+  const room = MAX_PRELUDE_CHARS - base.length - (base ? 2 : 0);
+  if (room < 120) return prelude;
+  let extra = share;
+  if (extra.length > room) {
+    const cut = extra.lastIndexOf('\n', room);
+    extra = extra.slice(0, cut > 80 ? cut : room);
+  }
+  return base ? `${base}\n\n${extra}` : extra;
 }
 
 /** 取最后一条 user 消息的文本（string / OpenAI 多模态 parts 都吃），供召回 query。 */

@@ -11,8 +11,9 @@ import { request as httpsRequest } from 'node:https';
 import { readFile } from 'node:fs/promises';
 import {
   parseMcpRpcBody, extractRecallHits, buildRecallPrelude,
-  lastUserQuery, injectSystemPrelude, MAX_QUERY_CHARS,
+  lastUserQuery, injectSystemPrelude, MAX_QUERY_CHARS, appendSharePrelude,
 } from '../core/memagent/recallPrelude.ts';
+import { readSharePrelude } from '../core/memagent/share/prelude.ts';
 import { recallHardBaseUrl, validRecallUpstream } from '../shared/recallHardConfig.ts';
 import { resolveRecallDataRoot } from '../core/memagent/pointerRoot.ts';
 import { classifiedPath } from '../shared/dataLayout.ts';
@@ -85,7 +86,9 @@ export async function fetchPrelude(query: string, opts: RecallGatewayOptions): P
     if (!q) return null;
     if (opts.recallRaw) {
       const raw = await opts.recallRaw(q);
-      return raw ? buildRecallPrelude(extractRecallHits(parseMcpRpcBody(raw))) : null;
+      return raw
+        ? appendSharePrelude(buildRecallPrelude(extractRecallHits(parseMcpRpcBody(raw))), readSharePrelude(resolveRecallDataRoot()))
+        : null;
     }
     const url = opts.mcpUrl || process.env.MEMAGENT_MCP_URL || DEFAULT_MCP_URL;
     if (!isLoopback(url)) return null;
@@ -105,7 +108,7 @@ export async function fetchPrelude(query: string, opts: RecallGatewayOptions): P
     }, init.sid, timeoutMs);
     const parsed = parseMcpRpcBody(recall.raw);
     if (!parsed) return null;
-    return buildRecallPrelude(extractRecallHits(parsed));
+    return appendSharePrelude(buildRecallPrelude(extractRecallHits(parsed)), readSharePrelude(resolveRecallDataRoot()));
   } catch {
     return null;
   }

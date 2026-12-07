@@ -14,7 +14,9 @@ import {
   MAX_QUERY_CHARS, buildHookOutput, buildRecallPrelude, extractRecallHits, lastUserQuery,
   parseMcpRpcBody, RECALL_PRELUDE_OPEN, RECALL_EMPTY_HINT, injectSystemPrelude,
   buildHookRunState, serializeHookRunState, parseHookRunState, type HookRunState,
+  appendSharePrelude,
 } from './recallPrelude.ts';
+import { readSharePrelude } from './share/prelude.ts';
 import { resolveRecallDataRoot } from './pointerRoot.ts';
 import { classifiedPath } from '../../shared/dataLayout.ts';
 
@@ -253,8 +255,10 @@ export async function runHook(text: string): Promise<Record<string, unknown>> {
      * 成功但零命中 = 合法结果（如新项目），记 empty 而非 failed，避免误报故障。
      */
     const hasHits = prelude !== RECALL_EMPTY_HINT;
+    // 二期 S7 通道④：命中块之后追加共享投影摘要；读取失败/未启用一律 null，不影响召回。
+    const injected = appendSharePrelude(prelude, readSharePrelude(resolveRecallDataRoot()));
     await recordStatus(buildHookRunState(hasHits ? 'ok' : 'empty', now(), hasHits ? hits.length : 0));
-    return buildHookOutput(prelude);
+    return buildHookOutput(injected);
   } catch (e) {
     log(`skip: ${String((e as Error)?.message ?? e).slice(0, 120)}`);
     await recordStatus(buildHookRunState('failed', now(), 0, 'rpc_error'));
@@ -290,6 +294,12 @@ export async function hookSelfTest(): Promise<string> {
   const hso = out.hookSpecificOutput as Record<string, unknown> | undefined;
   assert(hso?.hookEventName === 'UserPromptSubmit', 'stdout 契约 hookEventName 正确');
   assert(hso?.additionalContext === block, 'additionalContext 命中正文');
+
+  // 二期 S7：共享摘要追加在召回块之后，且不超总预算。
+  const withShare = appendSharePrelude(block, '【跨 Agent 共享记忆 · rev 3】\n· 事实：共享事实A');
+  assert(withShare?.startsWith(block ?? ''), '共享摘要不替换召回块');
+  assert(withShare?.includes('共享事实A'), '共享摘要真的追加');
+  assert((withShare?.length ?? 0) <= 6000, '追加后不超总预算');
 
   const sse = parseMcpRpcBody('event: message\ndata: {"result":{"structuredContent":{"hits":[]}}}\n\n');
   const sseResult = sse?.result as Record<string, unknown> | undefined;

@@ -1001,9 +1001,59 @@ AC-2 …
 
 - 不新增页面（第一版）
 - 不改 `DIR_PLACEMENT`（`dataLayout.test.ts:86` 精确断言两项）
-- 不改 `recallPrelude` 签名
+- 不改 `recallPrelude` 的既有函数签名（二期只新增 `appendSharePrelude`，不改 `buildRecallPrelude`）
 - 不把投影加入备份类型
 - 不引入 YAML 依赖
 - 不写 `SOUL.md` / `IDENTITY.md` / `USER.md` 正文
 - 不迁移 `BOOT.md` / `HEARTBEAT.md` / `state/`
 - 不让 MCP 侧触达规则文件
+
+---
+
+## 16. 二期（已交付）与三期（待立项）
+
+> 本节是后续扩展升级的唯一路线入口。二期已实现并验收；三期只登记边界与准入条件，**未开工、不得对外宣称可用**。
+
+### 16.1 二期 · S7 通道④：召回前共享摘要注入（已交付 2026-12-07）
+
+**目标**：让走硬前置召回（A 钩子）或内置 LLM 网关（B）的 Agent，不用先显式调用 `share_read`，也能在 system prelude 里拿到一份共享项目常识；`share_read` 仍是需要完整文件时的显式入口。
+
+**实现**：
+
+| 部件 | 落点 | 行为 |
+|---|---|---|
+| 摘要渲染 | `share/prelude.ts` `renderSharePrelude` | 纯函数；项目最多 3 个、事实最多 4 条；单条事实压成一行并截断 160 字；总长 ≤1200 字 |
+| 投影读取 | `share/prelude.ts` `readSharePrelude` | 仅当 `enabled=true` **且** `manifest.json` 存在时读 `structured/facts.json`、`structured/projects.json`；坏文件跳过、失败一律 `null`（fail-open） |
+| 拼接 | `recallPrelude.ts` `appendSharePrelude` | 追加在召回块之后，不覆盖；总长仍受 `MAX_PRELUDE_CHARS=6000` 约束，预算不足时不硬塞半截 |
+| A 钩子 | `recallHook.ts` | 召回结果拼好后追加共享摘要，再写入 `additionalContext` |
+| B 网关 | `electron/recallGateway.ts` | `fetchPrelude` 两个返回点都追加共享摘要 |
+
+**边界**：
+
+- 只读投影，**不写 `share_read` 审计**，不触发导出、不建索引，不访问 L0/私密会话。
+- `enabled=false` 或尚未导出 → 摘要为 `null`，prelude 与一期字节一致（回滚开关仍有效）。
+- 摘要是「项目 + 事实」的静态摘要，不做按 query 的相关度排序；需要精确定位仍用 `share_read`。
+- 不改变 `buildRecallPrelude(hits)` 签名；不改变 `injectSystemPrelude` / 钩子 stdout 契约。
+- 投影内容已过三道闸，摘要不再二次拼接路径、令牌或原文。
+
+**验收**：`share.prelude.test.ts` 10 条（禁用/未导出/正常/坏文件/预算/追加不覆盖）；`recallHook` 自检新增 3 条追加断言；`tsc` 双工程 0 错、oxlint 0 错。
+
+**已知限制**：摘要只在召回链路注入；纯 MCP 直连且不经过钩子/网关的客户端仍要显式 `share_read`。摘要固定取前 3 项目/前 4 事实，项目多时不做轮换。
+
+### 16.2 三期 · 待立项能力（未实现）
+
+| 能力 | 解决的问题 | 准入条件 | 主要风险 / 不做的事 |
+|---|---|---|---|
+| 多机 / 团队同步 | 共享目录只在本机，换机或协作者拿不到同一份投影 | 出现 ≥2 台常用设备或 ≥2 名协作者真实诉求 | 不做中心服务；只做显式导入导出/受控目录同步；冲突以 `rev`+`mem_id` 呈现，不自动覆盖 |
+| 共享写入合并策略 | 多 Agent 同时 `share_write` 同一主题会堆重复条目 | 重复条目率 >10% 或出现真实冲突投诉 | 先做去重建议与人工合并，不引入第二套向量索引；不改内核 `coreWrite` 语义 |
+| 细粒度权限（按项目/成员） | 当前只有「共享开/关」与管理员/成员两级 | 出现按项目隔离的明确要求 | 复用现有角色模型，不新建权限系统；默认仍全项目共享 |
+| 外部只读订阅 | 让未装桌面端的 Agent 只读消费投影 | 有外部 Agent 接入需求且能接受显式拉取 | 只暴露只读 bundle/静态文件，不发令牌、不开公网端口；不做双向写 |
+| 独立页 / rev 回滚 UI | 参数页卡片承载不了多 rev 对比、逐文件 diff | 协作者 >3 人或回滚诉求 ≥2 次 | 仍复用同一 IPC 与审计，不新增第二套后端；先做只读历史，再做回滚 |
+| 共享使用观测 | 无法回答「哪些 Agent 真读了、读了哪档」 | 需要按渠道统计读取效果 | 只扩展既有 `audit.jsonl` 动作，不新建审计文件；不记录正文 |
+
+**三期统一约束**：
+
+- 不引入第二套存储/索引/端口/进程/权限模型/审计文件；所有能力仍以 `memories.db.json` + `memories.l0.json` + `audit.jsonl` 为唯一真源。
+- 投影永远是派生只读物，任何三期能力不得让 Agent 直接改投影。
+- 默认关闭；新增能力必须有独立开关与回滚路径，关闭后行为回到二期。
+- 每项开工前补本节对应的 AC、测试矩阵与变异清单，验收后再改「已交付」。
