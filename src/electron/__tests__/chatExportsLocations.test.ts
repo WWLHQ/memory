@@ -43,7 +43,7 @@ describe('chatExportsLocations', () => {
 
   it('Preferences 候选覆盖 Edge 与 QQ 的每个 profile', () => {
     const listDirs = (p: string): string[] =>
-      p.includes('Microsoft\\Edge') ? ['Default', 'Profile 1'] : ['Default'];
+      /Microsoft[\\/]Edge/.test(p) ? ['Default', 'Profile 1'] : ['Default'];
     const files = browserPreferenceFiles(opts({ listDirs }));
     expect(files).toContain(join(LOCAL, 'Microsoft', 'Edge', 'User Data', 'Default', 'Preferences'));
     expect(files).toContain(join(LOCAL, 'Microsoft', 'Edge', 'User Data', 'Profile 1', 'Preferences'));

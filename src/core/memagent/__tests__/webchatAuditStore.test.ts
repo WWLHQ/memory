@@ -78,6 +78,6 @@ describe('审计快照读取：布局兼容', () => {
   });
 
   it('审计目录固定在数据根下（不跟导出目录走，避免污染用户下载目录）', () => {
-    expect(resolveAuditDir('C:\\data')).toBe('C:\\data\\webchat-audit');
+    expect(resolveAuditDir('C:\\data')).toBe(join('C:\\data', 'webchat-audit'));
   });
 });

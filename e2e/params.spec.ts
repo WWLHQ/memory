@@ -167,16 +167,25 @@ test.describe('全局参数页', () => {
 
   test('几何：每个页签内两列网格同排同宽；系统页四卡 2×2', async ({ page }) => {
     await page.goto(APP);
-    const box = (sel: string) => page.evaluate((s) => {
+    await expect(page.locator('[data-testid="params-page"]')).toBeVisible();
+    // 一次 evaluate 量同一帧：异步数据/字体加载若在两次测量之间把页面顶下去，
+    // 会把「同一行」误判成 30+px 的 y 差（Linux CI 字体更慢，Windows 本地不复现）。
+    const boxes = (sels: string[]) => page.evaluate((list) => list.map((s) => {
       const el = document.querySelector(s);
       if (!el) return null;
       const b = el.getBoundingClientRect();
       return { x: b.x, y: b.y, w: b.width, h: b.height, bottom: b.bottom };
-    }, sel);
+    }), sels);
+    const settle = () => page.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    }));
+    await page.evaluate(async () => { await document.fonts.ready; });
+    await settle();
 
     // 记忆策略：生命周期在左、分类策略在右，同一行等高
-    const growth = await box('[data-testid="param-group-growth"]');
-    const taxonomy = await box('[data-testid="param-group-taxonomy"]');
+    const [growth, taxonomy] = await boxes([
+      '[data-testid="param-group-growth"]', '[data-testid="param-group-taxonomy"]',
+    ]);
     expect(growth).not.toBeNull();
     expect(taxonomy).not.toBeNull();
     expect(growth!.x).toBeLessThan(taxonomy!.x);
@@ -185,8 +194,10 @@ test.describe('全局参数页', () => {
 
     // 成本与队列：计价在左、补炼队列在右，同排等宽（顶部对齐，不强行拉高）
     await paramsTab(page, 2);
-    const cost = await box('[data-testid="param-group-cost"]');
-    const queue = await box('[data-testid="param-group-queue"]');
+    await settle();
+    const [cost, queue] = await boxes([
+      '[data-testid="param-group-cost"]', '[data-testid="param-group-queue"]',
+    ]);
     expect(cost).not.toBeNull();
     expect(queue).not.toBeNull();
     expect(Math.abs(cost!.w - queue!.w)).toBeLessThanOrEqual(1);
@@ -194,11 +205,12 @@ test.describe('全局参数页', () => {
 
     // 系统：数据位置 / 自动备份 同排，后台常驻 / 审计与同步 同排
     await paramsTab(page, 3);
-    const data = await box('[data-testid="param-group-data"]');
-    const backup = await box('[data-testid="param-group-backup"]');
-    const shell = await box('[data-testid="param-group-shell"]');
-    const audit = await box('[data-testid="param-group-audit"]');
-    const share = await box('[data-testid="param-group-share"]');
+    await settle();
+    const [data, backup, shell, audit, share] = await boxes([
+      '[data-testid="param-group-data"]', '[data-testid="param-group-backup"]',
+      '[data-testid="param-group-shell"]', '[data-testid="param-group-audit"]',
+      '[data-testid="param-group-share"]',
+    ]);
     expect(data).not.toBeNull();
     expect(backup).not.toBeNull();
     expect(shell).not.toBeNull();
@@ -216,7 +228,8 @@ test.describe('全局参数页', () => {
 
     // 高级：底层参数独占整行，宽度 = 系统页一整行
     await paramsTab(page, 4);
-    const dev = await box('[data-testid="param-group-dev"]');
+    await settle();
+    const [dev] = await boxes(['[data-testid="param-group-dev"]']);
     expect(dev).not.toBeNull();
     expect(Math.abs(dev!.w - (backup!.x + backup!.w - data!.x))).toBeLessThanOrEqual(2);
   });
