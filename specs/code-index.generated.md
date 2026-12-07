@@ -504,7 +504,7 @@
 | [src/web/security/useSecurityMirror.ts](src/web/security/useSecurityMirror.ts) | 16 | 账号与安全页后端镜像（阶段5-C 口径统一）：真接 home server POST /api/mirror/audit。 | useSecurityMirror(fn), SecurityMirror(type) |
 | [src/web/security/useToast.tsx](src/web/security/useToast.tsx) | 13 | — | useToast(fn) |
 | [src/web/sessions/SessionsPage.tsx](src/web/sessions/SessionsPage.tsx) | 851 | 会话交接页（Phase 3）：把「Agent A 的会话」做成一页可筛选、可预览、可复制、可共享的交接台。 | SessionsPage(fn) |
-| [src/web/sessions/sessionsApi.ts](src/web/sessions/sessionsApi.ts) | 183 | 会话交接页 → 本机 IPC 的薄封装。 | hostErrorMessage(fn), listSessions(fn), getSession(fn), getCoverage(fn), startSessionBackfill(fn), getSessionBackfillStatus(fn), getHandoff(fn), shareSession(fn), summarizeSession(fn), forgetSession(fn), exportSessionPack(fn), importSessionPack(fn), SessionListResp(type), SessionDetailResp(type), SessionCoverageResp(type), SessionBackfillStatus(type), SessionBackfillResp(type), SessionHandoffResp(type), SessionShareResp(type), SessionSummarizeResp(type), SessionExportResp(type), SessionImportResp(type) |
+| [src/web/sessions/sessionsApi.ts](src/web/sessions/sessionsApi.ts) | 184 | 会话交接页 → 本机 IPC 的薄封装。 | hostErrorMessage(fn), listSessions(fn), getSession(fn), getCoverage(fn), startSessionBackfill(fn), getSessionBackfillStatus(fn), getHandoff(fn), shareSession(fn), summarizeSession(fn), forgetSession(fn), exportSessionPack(fn), importSessionPack(fn), SessionListResp(type), SessionDetailResp(type), SessionCoverageResp(type), SessionBackfillStatus(type), SessionBackfillResp(type), SessionHandoffResp(type), SessionShareResp(type), SessionSummarizeResp(type), SessionExportResp(type), SessionImportResp(type) |
 | [src/web/sessions/sessionsEntry.tsx](src/web/sessions/sessionsEntry.tsx) | 10 | — | — |
 | [src/web/setup/SetupPage.tsx](src/web/setup/SetupPage.tsx) | 702 | 首启向导（批次37-B 建；批次58 按定稿图重做版式）。 | SetupPage(fn) |
 | [src/web/setup/setupEntry.tsx](src/web/setup/setupEntry.tsx) | 12 | 首启向导入口（批次37-B） | — |
@@ -1236,7 +1236,7 @@ src/web/security/types.ts 7a4d935eaa18
 src/web/security/useSecurityMirror.ts 26ac38844bbb
 src/web/security/useToast.tsx 85cd09d2e1f5
 src/web/sessions/SessionsPage.tsx 2c908b579dbc
-src/web/sessions/sessionsApi.ts dbfa2140a7e1
+src/web/sessions/sessionsApi.ts 7135fc2aa4c8
 src/web/sessions/sessionsEntry.tsx 82f92948ab2b
 src/web/setup/SetupPage.tsx f608d7dba6a8
 src/web/setup/setupEntry.tsx 4da0cba9fe95
