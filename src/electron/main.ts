@@ -96,7 +96,8 @@ import { createWebhook, HashIndex } from '../core/memagent/webhook.ts';
 import { createWebhookHttpServer } from './webhookServer.ts';
 import type { AuditAction, Category, Form, Memory } from '../core/memagent/types.ts';
 import {
-  createReconciler, applyScanToStore, defaultAgentSources, scanSessionLogs, unsupportedAgentSessionSources, webchatExportSource,
+  agentSessionInventory, buildAgentCoverage,
+  createReconciler, applyScanToStore, defaultAgentSources, scanSessionLogs, webchatExportSource,
   type CollectorCursor, type ScanResult,
 } from '../core/memagent/sessionCollector.ts';
 import { DAEMON_DIR_NAME, drainCollectPending, PENDING_DIR_NAME } from '../core/memagent/collectDaemon.ts';
@@ -4625,11 +4626,31 @@ async function bootstrap(): Promise<void> {
     }
   };
   /**
+   * 接入页当前卡片名单（唯一事实源：用户接入/移除几个 Agent，覆盖列表就跟着变几个）。
+   * 文件缺失/损坏时返回空数组，由调用方回退到宿主探测名单，绝不硬编码 10 个。
+   */
+  const onboardCardNames = (): string[] => {
+    try {
+      const file = classifiedPath(USER_DATA, 'agent-onboard.json');
+      if (!existsSync(file)) return [];
+      const state = JSON.parse(readFileSync(file, 'utf-8')) as { cards?: Record<string, unknown> };
+      return Object.keys(state.cards ?? {}).filter((n) => typeof n === 'string' && n.trim() !== '');
+    } catch {
+      return [];
+    }
+  };
+  /** 采集源白名单：优先接入页卡片（随接入数量动态扩展），其次宿主探测名单，最后缺省全量映射。 */
+  const sourceAgentNames = (): string[] | undefined => {
+    const onboard = onboardCardNames();
+    if (onboard.length > 0) return onboard;
+    return detectedAgentNames.length > 0 ? detectedAgentNames : undefined;
+  };
+  /**
    * 源顺序轮转：固定按 Claude → WorkBuddy → Qoder → Codex … 顺序扫时，单轮 50 条上限
    * 会让后面的源永远轮不到（本次 Codex/DSH 0 游标即此坑）。每轮从不同源开始，保证公平。
    */
   const allSources = () => [
-    ...defaultAgentSources({ agents: detectedAgentNames.length > 0 ? detectedAgentNames : undefined }),
+    ...defaultAgentSources({ agents: sourceAgentNames() }),
     webchatExportSource(chatExportsDir),
   ];
   const buildSources = (offset = 0) => {
@@ -5550,16 +5571,21 @@ async function bootstrap(): Promise<void> {
     if (!sessionStore) return { ok: false, error: '会话存储未初始化（见启动日志 session:store-init-failed）' };
     const account = localSessionAccount(ctx);
     const sources = buildSources();
-    const sourceByAgent = new Map(sources.map((s) => [s.name, s]));
-    const agents = sessionStore.coverage(account).map((a) => {
-      const src = sourceByAgent.get(a.agent);
-      return src ? { ...a, source_path: src.dir, enabled: existsSync(src.dir) } : a;
-    });
+    const rows = sessionStore.coverage(account);
+    // 接入页有几张卡就返回几条：名单来自 agent-onboard.json，不再只列“库里已有会话”的 6 个源。
+    const onboard = onboardCardNames();
+    const inventoryNames = onboard.length > 0
+      ? onboard
+      : (detectedAgentNames.length > 0 ? detectedAgentNames : rows.map((a) => a.agent));
+    const agents = buildAgentCoverage(agentSessionInventory(inventoryNames), rows);
+    const unsupported = agents
+      .filter((a) => a.state === 'unsupported')
+      .map((a) => ({ agent: a.agent, path: a.source_path ?? '', reason: a.reason ?? '当前不可读' }));
     return {
       ok: true,
       health: sessionStore.health(account),
       agents,
-      unsupported: unsupportedAgentSessionSources(),
+      unsupported,
       projects: sessionStore.projects(account),
       sources: {
         enabled: sources.filter((s) => existsSync(s.dir)).length,

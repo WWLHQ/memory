@@ -24,7 +24,12 @@ import { zstdDecompressSync } from 'node:zlib';
 import { isL0LockedError } from './errors.ts';
 import { EXACT_DEDUP_MIN_KEY, normalizeExactKey } from './dedup.ts';
 import { PLUGIN_INJECTION_MARKER } from './recallPrelude.ts';
-import { normalizeSessionTitle, type SessionTurnInput, type SessionVisibility } from './sessionTypes.ts';
+import {
+  normalizeSessionTitle,
+  type SessionAgentCoverage,
+  type SessionTurnInput,
+  type SessionVisibility,
+} from './sessionTypes.ts';
 
 /** 让出事件循环（避免大文件批量处理时阻塞 Electron 主进程 → 窗口"未响应"） */
 const yieldToEventLoop = (): Promise<void> => new Promise((res) => setImmediate(res));
@@ -1209,6 +1214,15 @@ export interface UnsupportedSessionSource {
   reason: string;
 }
 
+/** Agent 名归一：接入页展示名与采集源名都按小写、单空格比较（`Claude Code` = `claude-code`）。 */
+export function normalizeAgentName(name: string): string {
+  return String(name ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[-_]+/g, ' ')
+    .replace(/\s+/g, ' ');
+}
+
 export function unsupportedAgentSessionSources(o: DefaultSourcesOpts = {}): UnsupportedSessionSource[] {
   const home = o.home ?? process.env.USERPROFILE ?? process.env.HOME ?? '';
   const appData = o.appData ?? process.env.APPDATA
@@ -1216,7 +1230,11 @@ export function unsupportedAgentSessionSources(o: DefaultSourcesOpts = {}): Unsu
   if (!home) return [];
   const out: UnsupportedSessionSource[] = [];
   const seen = new Set<string>();
+  const want = o.agents && o.agents.length > 0
+    ? new Set(o.agents.map(normalizeAgentName))
+    : null;
   const add = (agent: string, path: string, reason: string) => {
+    if (want && !want.has(normalizeAgentName(agent))) return;
     if (seen.has(agent) || !path || !existsSync(path)) return;
     seen.add(agent);
     out.push({ agent, path, reason });
@@ -1234,6 +1252,145 @@ export function unsupportedAgentSessionSources(o: DefaultSourcesOpts = {}): Unsu
   add('Qwen Code', join(home, '.qwen'),
     '本机未发现会话文件；原 ~/.qwen/sessions 路径不成立，未硬扫');
   return out;
+}
+
+/**
+ * 接入页卡片 → 会话采集源的绑定结果。
+ * state 只描述“本机真实能力”：source=已注册可扫目录；unsupported=有载体但读不了；no_store=没找到可读会话文件。
+ * 接入页新增一个没有登记规则的 Agent 时，仍会返回 no_store（不是从列表里消失）。
+ */
+export type AgentSessionBindingState = 'source' | 'unsupported' | 'no_store';
+
+export interface AgentSessionBinding {
+  agent: string;
+  state: AgentSessionBindingState;
+  sources: string[];
+  paths: string[];
+  reason?: string;
+}
+
+interface AgentSessionRule {
+  /** 聚合到该卡片的采集源名（必须是 defaultAgentSources 可能注册的名字） */
+  sources: string[];
+  /** 本机有真实载体但不可读时，用哪个 unsupported 条目的路径/原因 */
+  unsupportedAgent?: string;
+  /** 连真实载体都没发现时的原因 */
+  noStoreReason?: string;
+}
+
+/**
+ * 接入页 10 个 Agent 的显式绑定表。新增 Agent 不必改这里也能出现在覆盖列表里（no_store），
+ * 但要真正采集，必须同时有 defaultAgentSources 的源和这里的 sources 映射。
+ */
+const AGENT_SESSION_RULES: Record<string, AgentSessionRule> = {
+  'claude code': { sources: ['claude-code'] },
+  'codex': { sources: ['codex'], unsupportedAgent: 'Codex' },
+  'qoder cn': { sources: ['qoder-cn'], unsupportedAgent: 'Qoder CN' },
+  'deepseek harness': { sources: ['deepseek-harness'] },
+  'workbuddy': { sources: ['workbuddy', 'workbuddy-projects'] },
+  'qwen code': { sources: [], unsupportedAgent: 'Qwen Code', noStoreReason: '本机未发现 ~/.qwen（Qwen Code 未安装或没有会话文件）' },
+  'trae code cn': { sources: [], unsupportedAgent: 'Trae Code CN', noStoreReason: '本机未发现 Trae CN 会话库' },
+  'zcode': { sources: [], unsupportedAgent: 'Zcode', noStoreReason: '本机未发现 Zcode 会话库' },
+  'cursor': { sources: [], unsupportedAgent: 'Cursor', noStoreReason: '本机未发现 Cursor 会话文件' },
+  'scnet 计算服务': { sources: [], noStoreReason: 'SCNet 客户端未提供可读的本机会话文件' },
+};
+
+/**
+ * 按接入页当前卡片名单生成会话适配清单（保持卡片顺序；每张卡都返回一条）。
+ * 只统计“目录真实存在”的源：未安装的 Agent 不会因为默认源列表里有名字就假装已适配。
+ */
+export function agentSessionInventory(agents: readonly string[], o: DefaultSourcesOpts = {}): AgentSessionBinding[] {
+  const home = o.home ?? process.env.USERPROFILE ?? process.env.HOME ?? '';
+  const registered = new Map(
+    defaultAgentSources({ ...o, agents: [...agents] }).map((s) => [s.name, s] as const),
+  );
+  const unsupported = new Map(
+    unsupportedAgentSessionSources({ ...o, agents: [...agents] }).map((u) => [normalizeAgentName(u.agent), u] as const),
+  );
+  return agents.map((raw) => {
+    const key = normalizeAgentName(raw);
+    const rule = AGENT_SESSION_RULES[key];
+    if (!rule) {
+      return {
+        agent: raw,
+        state: 'no_store',
+        sources: [],
+        paths: [],
+        reason: '该 Agent 尚未登记会话适配器（可在 sessionCollector 的 AGENT_SESSION_RULES 增加映射）',
+      };
+    }
+    const live = rule.sources.filter((name) => {
+      const src = registered.get(name);
+      return !!src && !!src.dir && existsSync(src.dir);
+    });
+    if (live.length > 0) {
+      return {
+        agent: raw,
+        state: 'source',
+        sources: live,
+        paths: live.map((name) => registered.get(name)!.dir),
+      };
+    }
+    const blocked = unsupported.get(normalizeAgentName(rule.unsupportedAgent ?? raw));
+    if (blocked) {
+      return {
+        agent: raw,
+        state: 'unsupported',
+        sources: [],
+        paths: [blocked.path],
+        reason: blocked.reason,
+      };
+    }
+    return {
+      agent: raw,
+      state: 'no_store',
+      sources: [],
+      paths: [],
+      reason: !home
+        ? '无法确定用户主目录，未探测会话文件'
+        : rule.noStoreReason ?? '本机未发现该 Agent 的可读会话文件',
+    };
+  });
+}
+
+/**
+ * 把存储层按 source_agent 的读数聚合到接入页卡片（WorkBuddy 两个源相加）。
+ * 只返回传入的卡片绑定，保证列表长度 = 接入页当前卡片数；webchat-export 等非卡片源
+ * 仍计入全局 health，但不混进 Agent 覆盖列表。
+ */
+export function buildAgentCoverage(
+  bindings: readonly AgentSessionBinding[],
+  rows: ReadonlyArray<{ agent: string; sessions: number; turns: number; last_activity_at?: number }>,
+): SessionAgentCoverage[] {
+  const bySource = new Map(rows.map((r) => [r.agent, r] as const));
+  return bindings.map((binding) => {
+    let sessions = 0;
+    let turns = 0;
+    let last: number | undefined;
+    for (const name of binding.sources) {
+      const row = bySource.get(name);
+      if (!row) continue;
+      sessions += row.sessions;
+      turns += row.turns;
+      if (row.last_activity_at !== undefined) {
+        last = last === undefined ? row.last_activity_at : Math.max(last, row.last_activity_at);
+      }
+    }
+    const state = binding.state === 'source'
+      ? (sessions > 0 ? 'collecting' : 'idle')
+      : binding.state;
+    return {
+      agent: binding.agent,
+      sessions,
+      turns,
+      ...(last !== undefined ? { last_activity_at: last } : {}),
+      ...(binding.paths.length > 0 ? { source_path: binding.paths[0] } : {}),
+      enabled: binding.state === 'source',
+      state,
+      ...(binding.reason ? { reason: binding.reason } : {}),
+      ...(binding.sources.length > 0 ? { sources: [...binding.sources] } : {}),
+    };
+  });
 }
 
 /**

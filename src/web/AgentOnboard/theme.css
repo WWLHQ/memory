@@ -264,3 +264,4 @@ html[data-theme="dark"] body { background: #060B16; color: #E4EDF8; }
 .coverage-agent { min-width: 110px; color: var(--brand-text, #006a9e); font-weight: 600; }
 .coverage-row b { font-size: 11px; }
 .coverage-when { margin-left: auto; color: var(--muted, #5a6b82); }
+.coverage-path { flex-basis: 100%; color: var(--muted, #5a6b82); font-size: 9px; word-break: break-all; }

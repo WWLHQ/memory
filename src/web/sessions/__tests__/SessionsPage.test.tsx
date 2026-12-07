@@ -66,7 +66,10 @@ function route(method: string) {
     return Promise.resolve({
       ok: true,
       health: { sessions: 1, turns: 2, deleted: 0, pending_summary: 0, failed: 0, storage_bytes: 4096 },
-      agents: [{ agent: 'claude-code', sessions: 1, turns: 2, last_activity_at: SESSION.last_activity_at, source_path: 'C:/logs/claude', enabled: true }],
+      agents: [
+        { agent: 'claude-code', sessions: 1, turns: 2, last_activity_at: SESSION.last_activity_at, source_path: 'C:/logs/claude', enabled: true, state: 'collecting' },
+        { agent: 'Trae Code CN', sessions: 0, turns: 0, source_path: 'C:/Trae/database.db', enabled: false, state: 'unsupported', reason: '会话库加密，暂无读取器' },
+      ],
       unsupported: [{ agent: 'Trae Code CN', path: 'C:/Trae/database.db', reason: '会话库加密，暂无读取器' }],
       projects: [{ project_id: 'P1', sessions: 1 }],
       sources: { enabled: 1, total: 4 },

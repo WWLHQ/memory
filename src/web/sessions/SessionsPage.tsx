@@ -672,28 +672,27 @@ export function SessionsPage() {
               <b>Agent 采集覆盖</b>
               <button className="sp-btn ghost" type="button" onClick={() => setCoverageOpen(false)}>关闭</button>
             </div>
-            {agents.length === 0 ? <p className="sp-muted">未取数。</p> : agents.map((a) => (
-              <div key={a.agent} className="sp-agent-row">
-                <div className="sp-agent-name">
-                  <b>{a.agent}</b>
-                  <span className={a.enabled === false ? 'sp-bad-text' : 'sp-muted'}>{a.enabled === false ? '目录缺失' : a.enabled ? '已发现' : '未取数'}</span>
-                </div>
-                <div className="sp-agent-meta">{a.sessions} 会话 · {a.turns} 轮次 · 最近 {fmtTime(a.last_activity_at)}</div>
-                <div className="sp-agent-path mono">{a.source_path || '源路径未取数'}</div>
-              </div>
-            ))}
-            {(coverage?.unsupported?.length ?? 0) > 0 ? (
-              <div className="sp-unsupported">
-                <b>已安装、暂无稳定会话文件</b>
-                {coverage!.unsupported!.map((u) => (
-                  <div key={`${u.agent}:${u.path}`} className="sp-unsupported-row">
-                    <div className="sp-agent-name"><b>{u.agent}</b><span className="sp-muted">未适配</span></div>
-                    <div className="sp-agent-meta">{u.reason}</div>
-                    <div className="sp-agent-path mono">{u.path}</div>
+            {agents.length === 0 ? <p className="sp-muted">未取数。</p> : agents.map((a) => {
+              const usable = !a.state || a.state === 'collecting' || a.state === 'idle';
+              const label = a.state === 'unsupported' ? '不可读'
+                : a.state === 'no_store' ? '无会话文件'
+                  : a.state === 'idle' ? '已适配 · 暂无会话'
+                    : a.enabled === false ? '目录缺失' : '已发现';
+              return (
+                <div key={a.agent} className="sp-agent-row">
+                  <div className="sp-agent-name">
+                    <b>{a.agent}</b>
+                    <span className={usable ? 'sp-muted' : 'sp-bad-text'}>{label}</span>
                   </div>
-                ))}
-              </div>
-            ) : null}
+                  <div className="sp-agent-meta">
+                    {usable
+                      ? `${a.sessions} 会话 · ${a.turns} 轮次 · 最近 ${fmtTime(a.last_activity_at)}`
+                      : a.reason || '未登记原因'}
+                  </div>
+                  <div className="sp-agent-path mono">{a.source_path || '源路径未取数'}</div>
+                </div>
+              );
+            })}
             <div className="sp-backfill">
               <div className="sp-agent-name"><b>历史会话回填</b><span className={backfill?.error ? 'sp-bad-text' : 'sp-muted'}>
                 {backfill?.error ? `失败：${backfill.error}` : backfill?.running

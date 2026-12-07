@@ -190,6 +190,16 @@ export function resolveDefaultSessionVisibility(flags: readonly unknown[]): 'pri
   return bools.every((v) => v) ? 'project' : 'private';
 }
 
+/**
+ * 单个 Agent 的会话适配状态（接入页覆盖卡/会话页共用）：
+ *   · collecting：已注册真实会话源，且库里有会话；
+ *   · idle：已注册真实会话源，但当前 0 会话；
+ *   · unsupported：本机确有会话载体，但当前不可读（加密/空库/仅配置）；
+ *   · no_store：本机未发现该 Agent 的可读会话文件。
+ * 后两种必须带 reason，绝不把“未适配”伪装成 0 会话。
+ */
+export type SessionAgentState = 'collecting' | 'idle' | 'unsupported' | 'no_store';
+
 /** 单个采集 Agent 的真实会话覆盖读数（Phase 3 接入页/会话页共用）。 */
 export interface SessionAgentCoverage {
   agent: string;
@@ -200,6 +210,12 @@ export interface SessionAgentCoverage {
   source_path?: string;
   /** 目录当前是否存在（存在=可扫描；不表示已启用开关） */
   enabled?: boolean;
+  /** 适配状态；缺省由调用方按旧口径解释（仅当旧宿主未返回时） */
+  state?: SessionAgentState;
+  /** state=unsupported / no_store 的真实原因（如实展示，不补 0） */
+  reason?: string;
+  /** 聚合到该卡片的采集源名（WorkBuddy 的旧 md 源 + 新版 projects 源会合并） */
+  sources?: string[];
 }
 
 /** 结构化摘要（Phase 2 生成；Phase 1 只落 schema/校验，不伪造内容）。 */

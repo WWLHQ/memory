@@ -12,6 +12,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { SqliteStorage } from '../sqliteStorage.ts';
 import { SessionStore } from '../sessionStore.ts';
 import {
+  agentSessionInventory,
+  buildAgentCoverage,
   defaultAgentSources,
   scanSessionLogs,
   unsupportedAgentSessionSources,
@@ -199,5 +201,76 @@ describe('scanSessionLogs.turns', () => {
 
     const empty = unsupportedAgentSessionSources({ home: join(home, 'empty'), appData: join(home, 'none') });
     expect(empty).toEqual([]);
+  });
+});
+
+// 接入页「全部 Agent」适配：卡片数量与顺序驱动覆盖列表；不可读/无文件如实注明。
+describe('接入页 Agent 会话适配清单', () => {
+  const CARDS = [
+    'Claude Code', 'Codex', 'Qoder CN', 'deepseek harness', 'WorkBuddy',
+    'Qwen Code', 'Trae Code CN', 'Zcode', 'Cursor', 'SCNet 计算服务',
+  ];
+
+  function fixture(): { home: string; appData: string } {
+    const home = root();
+    const appData = join(home, 'Roaming');
+    for (const d of ['.claude/projects', '.qoder-cn/projects', '.codex/sessions', '.workbuddy/projects', 'workbuddy']) {
+      mkdirSync(join(home, d), { recursive: true });
+    }
+    mkdirSync(join(home, '.dsh', 'storages', 'session_projcache', 'sessions'), { recursive: true });
+    write(join(appData, 'Trae CN', 'ModularData', 'ai-agent', 'database.db'), 'not-sqlite');
+    write(join(home, '.zcode', 'cli', 'db', 'db.sqlite'), 'SQLite format 3\0');
+    write(join(home, '.cursor', 'mcp.json'), '{}');
+    return { home, appData };
+  }
+
+  it('接入页 10 个 Agent 全部返回，且状态与真实载体一致', () => {
+    const { home, appData } = fixture();
+    const list = agentSessionInventory(CARDS, { home, appData });
+    expect(list.map((x) => x.agent)).toEqual(CARDS);
+    const by = new Map(list.map((x) => [x.agent, x]));
+    expect(by.get('Claude Code')?.state).toBe('source');
+    expect(by.get('Qoder CN')?.state).toBe('source');
+    expect(by.get('Codex')?.state).toBe('source');
+    expect(by.get('deepseek harness')?.state).toBe('source');
+    expect(by.get('WorkBuddy')?.sources).toEqual(['workbuddy', 'workbuddy-projects']);
+    expect(by.get('Trae Code CN')?.state).toBe('unsupported');
+    expect(by.get('Trae Code CN')?.reason).toContain('加密');
+    expect(by.get('Zcode')?.state).toBe('unsupported');
+    expect(by.get('Cursor')?.state).toBe('unsupported');
+    expect(by.get('Qwen Code')?.state).toBe('no_store');
+    expect(by.get('SCNet 计算服务')?.state).toBe('no_store');
+  });
+
+  it('清单数量随接入卡片增减：不写死 10 条，新增未知 Agent 也不丢行', () => {
+    const { home, appData } = fixture();
+    expect(agentSessionInventory(['Claude Code'], { home, appData })).toHaveLength(1);
+    const grew = agentSessionInventory(['Claude Code', 'New Agent'], { home, appData });
+    expect(grew).toHaveLength(2);
+    expect(grew[1]).toMatchObject({ agent: 'New Agent', state: 'no_store' });
+    expect(grew[1].reason).toContain('尚未登记');
+    expect(agentSessionInventory([], { home, appData })).toEqual([]);
+  });
+
+  it('覆盖读数按卡片聚合：WorkBuddy 两个源相加，非卡片源不混进列表', () => {
+    const { home, appData } = fixture();
+    const bindings = agentSessionInventory(['WorkBuddy'], { home, appData });
+    const rows = [
+      { agent: 'workbuddy', sessions: 2, turns: 5, last_activity_at: 100 },
+      { agent: 'workbuddy-projects', sessions: 3, turns: 7, last_activity_at: 200 },
+      { agent: 'webchat-export', sessions: 1, turns: 1, last_activity_at: 300 },
+    ];
+    const coverage = buildAgentCoverage(bindings, rows);
+    expect(coverage).toHaveLength(1);
+    expect(coverage[0]).toMatchObject({
+      agent: 'WorkBuddy', sessions: 5, turns: 12, last_activity_at: 200, state: 'collecting',
+      sources: ['workbuddy', 'workbuddy-projects'],
+    });
+  });
+
+  it('已适配但库里 0 会话显示 idle，不伪造采集读数', () => {
+    const { home, appData } = fixture();
+    const coverage = buildAgentCoverage(agentSessionInventory(['Claude Code'], { home, appData }), []);
+    expect(coverage[0]).toMatchObject({ agent: 'Claude Code', sessions: 0, turns: 0, state: 'idle' });
   });
 });
