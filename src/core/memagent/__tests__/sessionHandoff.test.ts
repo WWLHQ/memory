@@ -246,6 +246,26 @@ describe('交接包（Phase 2）', () => {
     expect(pack.sessions.length).toBeLessThanOrEqual(5);
   });
 
+  it('逐会话告警只为纳入会话生成，不随候选总数膨胀', async () => {
+    const { store, storage } = makeStore();
+    for (let i = 0; i < 20; i++) {
+      const sid = seed(store, {
+        key: `bulk-${i}`,
+        owner: 'u1',
+        visibility: 'project',
+        first: `会话 ${i} 已定：统一走交接包。`,
+        second: `下一步：处理第 ${i} 个边界。`,
+        third: `待确认：第 ${i} 个边界是否要证据？`,
+      });
+      await summarizeSession(store, sid, { useLlm: false });
+    }
+    const pack = await buildHandoffPack(store, storage, U1, { project_id: 'P1' }, { now: NOW });
+    const perSession = new Set(pack.warnings.map((w) => w.session_id).filter(Boolean));
+    expect(perSession.size).toBeLessThanOrEqual(pack.sessions.length);
+    expect(pack.warnings.length).toBeLessThanOrEqual(40);
+    expect(pack.omitted.length).toBeLessThanOrEqual(40);
+  });
+
   it('项目背景卡：最多 12 条、总 token 不超 800', async () => {
     const { storage } = makeStore();
     for (let i = 0; i < 20; i++) {

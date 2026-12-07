@@ -565,6 +565,10 @@ export async function buildHandoffPack(
 
   const audit = ensureAuditHook(opts, storage, account);
   const data: SessionData[] = [];
+  let noSummaryCount = 0;
+  const staleSessionIds = new Set<string>();
+  const lowConfidenceSessionIds = new Set<string>();
+  const summaryOnlySessionIds = new Set<string>();
   for (const s of candidates) {
     let summary = parseStoredSummary(s.summary_json);
     let sourceSession = s;
@@ -576,24 +580,21 @@ export async function buildHandoffPack(
       }
     }
     if (!summary) {
-      warnings.push({ code: 'no_summary', message: '会话没有可用摘要，已跳过', session_id: s.session_id });
-      omitted.push({ kind: 'session', reason: 'no_summary', id: s.session_id });
+      noSummaryCount++;
+      if (requested.includes(s.session_id)) {
+        warnings.push({ code: 'no_summary', message: '会话没有可用摘要，已跳过', session_id: s.session_id });
+        omitted.push({ kind: 'session', reason: 'no_summary', id: s.session_id });
+      }
       continue;
     }
     if (sourceSession.summary_at && now - sourceSession.summary_at > 7 * 86_400_000) {
-      warnings.push({ code: 'summary_stale', message: '摘要超过 7 天未更新', session_id: s.session_id });
+      staleSessionIds.add(s.session_id);
     }
     if (typeof sourceSession.summary_confidence === 'number' && sourceSession.summary_confidence < 0.5) {
-      warnings.push({ code: 'low_confidence', message: '摘要置信度低于 0.5', session_id: s.session_id });
+      lowConfidenceSessionIds.add(s.session_id);
     }
     const turnsReadable = sessionTurnsReadable(sourceSession, account);
-    if (!turnsReadable) {
-      warnings.push({
-        code: 'team_summary_only',
-        message: 'team 可见性只纳入摘要，不纳入逐轮正文或证据片段',
-        session_id: s.session_id,
-      });
-    }
+    if (!turnsReadable) summaryOnlySessionIds.add(s.session_id);
     const detail = store.getSession(s.session_id, {
       includeTurns: turnsReadable,
       turnLimit: 500,
@@ -607,6 +608,12 @@ export async function buildHandoffPack(
     });
   }
 
+  if (noSummaryCount > 0) {
+    warnings.push({
+      code: 'no_summary',
+      message: `${noSummaryCount} 个会话没有可用摘要，已跳过`,
+    });
+  }
   const terms = queryTerms(args.query ?? '');
   const heuristicSessions = data.filter((d) => d.session.summary_source === 'heuristic').length;
   if (heuristicSessions > 0) {
@@ -623,8 +630,28 @@ export async function buildHandoffPack(
   data.sort((a, b) => b.score - a.score || b.session.last_activity_at - a.session.last_activity_at);
   const wanted = requested.length > 0 ? Math.min(data.length, MAX_SESSIONS) : Math.min(DEFAULT_SESSIONS, data.length);
   let selected = data.slice(0, wanted);
-  for (const d of data.slice(selected.length)) {
-    omitted.push({ kind: 'session', reason: 'max_sessions', id: d.session.session_id, detail: d.session.title });
+  if (data.length > selected.length) {
+    omitted.push({
+      kind: 'session',
+      reason: 'max_sessions',
+      detail: `另有 ${data.length - selected.length} 个会话未纳入（单包上限 ${wanted} 个）`,
+    });
+  }
+  // 逐会话告警只对真正纳入的会话发；否则一个几千会话的项目会产出上千条噪音。
+  for (const d of selected) {
+    if (staleSessionIds.has(d.session.session_id)) {
+      warnings.push({ code: 'summary_stale', message: '摘要超过 7 天未更新', session_id: d.session.session_id });
+    }
+    if (lowConfidenceSessionIds.has(d.session.session_id)) {
+      warnings.push({ code: 'low_confidence', message: '摘要置信度低于 0.5', session_id: d.session.session_id });
+    }
+    if (summaryOnlySessionIds.has(d.session.session_id)) {
+      warnings.push({
+        code: 'team_summary_only',
+        message: 'team 可见性只纳入摘要，不纳入逐轮正文或证据片段',
+        session_id: d.session.session_id,
+      });
+    }
   }
 
   const backgroundAll = await buildProjectBackground(storage, projectId, undefined, undefined, {
@@ -666,15 +693,19 @@ export async function buildHandoffPack(
       omitted.push({ kind: 'evidence', reason: 'budget', detail: `保留 ${evidenceLimit} 条` });
     }
   }
-  // 2) 低分会话裁剪
+  // 2) 低分会话裁剪（只记聚合告警，避免逐会话刷屏）
+  let budgetDropped = 0;
   while (tokens > budget && selected.length > 1) {
     const dropped = selected[selected.length - 1];
     if (!dropped) break;
     selected = selected.slice(0, -1);
-    omitted.push({ kind: 'session', reason: 'budget', id: dropped.session.session_id, detail: dropped.session.title });
-    warnings.push({ code: 'budget_trimmed', message: '低分会话按预算裁剪', session_id: dropped.session.session_id });
+    budgetDropped++;
     assembled = assemble(selected, backgroundAll, bgLimit, evidenceLimit, includeEvidence, projectId, args.target_agent ?? null, warnings, omitted);
     tokens = estTokens(assembled.markdown);
+  }
+  if (budgetDropped > 0) {
+    warnings.push({ code: 'budget_trimmed', message: `低分会话按预算裁剪 ${budgetDropped} 个` });
+    omitted.push({ kind: 'session', reason: 'budget', detail: `裁剪 ${budgetDropped} 个` });
   }
   // 3) 背景细节裁剪
   while (tokens > budget && bgLimit > 0) {
@@ -683,6 +714,16 @@ export async function buildHandoffPack(
     assembled = assemble(selected, backgroundAll, bgLimit, evidenceLimit, includeEvidence, projectId, args.target_agent ?? null, warnings, omitted);
     tokens = estTokens(assembled.markdown);
   }
+  // 逐会话告警只保留最终纳入的会话；no_summary/session_skipped 是显式请求的回执，保留。
+  const includedSessionIds = new Set(selected.map((d) => d.session.session_id));
+  for (let i = warnings.length - 1; i >= 0; i--) {
+    const w = warnings[i];
+    if (w?.session_id && !includedSessionIds.has(w.session_id)
+      && w.code !== 'no_summary' && w.code !== 'session_skipped') {
+      warnings.splice(i, 1);
+    }
+  }
+
   // 4) 硬截断只作为最后兜底，并明确告警
   if (tokens > budget) {
     const cut = Math.max(0, budget * 2 - 80);
