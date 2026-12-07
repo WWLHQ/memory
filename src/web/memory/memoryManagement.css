@@ -784,12 +784,12 @@ html[data-theme="dark"] .mm-ctx-head { background: #242a32; border-bottom-color:
   .mm-drawer { width: 280px; }
 }
 
-::-webkit-scrollbar { width: 11px; height: 11px; }
-::-webkit-scrollbar-track { background: var(--panel); }
-::-webkit-scrollbar-thumb { background: #b9c2cc; border: 3px solid var(--panel); border-radius: 6px; }
-html[data-theme="dark"] ::-webkit-scrollbar-thumb { background: #4a525d; border-color: #171b21; }
-html[data-theme="dark"] ::-webkit-scrollbar-track { background: #171b21; }
-::-webkit-scrollbar-corner { background: var(--panel); }
+/* 2026-12-07 用户反馈粗条与界面不协调：与 p0.css / shell theme.css 统一为 7px 令牌化细条 */
+::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 30%, transparent); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--muted) 52%, transparent); }
+::-webkit-scrollbar-corner { background: transparent; }
 
 /* Phase 3：来源会话 chip（可选字段；历史行无 session_id 则不渲染） */
 .mm-session-chip { display: inline-block; margin-left: 5px; padding: 0 5px; border: 1px solid var(--brand-line, rgba(0,136,204,.35)); border-radius: 8px; color: var(--brand-text, #006a9e); background: var(--brand-soft, rgba(0,136,204,.1)); font-size: 9px; line-height: 16px; vertical-align: middle; white-space: nowrap; }

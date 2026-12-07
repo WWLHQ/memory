@@ -75,4 +75,15 @@ describe('L1 · STRATUM 令牌契约', () => {
     expect(shell).toMatch(/--rail:\s*#04070F/i);
     expect(shell).toMatch(/--rail-ink:\s*#8296B0/i);
   });
+
+  it('2026-12-07 细滚动条三处同宽：壳层 / iframe 内页 / 记忆库页均为 7px', () => {
+    const mm = read('../../memory/memoryManagement.css');
+    for (const [name, css] of [['shell', shell], ['p0(iframe)', p0], ['memoryManagement', mm]] as const) {
+      expect(css, name).toMatch(/::-webkit-scrollbar\s*\{\s*width:\s*7px;\s*height:\s*7px;/);
+      expect(css, name).toMatch(/::-webkit-scrollbar-thumb\s*\{\s*background:\s*color-mix\(in srgb, var\(--muted\) 30%/);
+    }
+    // 记忆库页原 11px 写死色值不得回潮
+    expect(mm).not.toMatch(/::-webkit-scrollbar\s*\{\s*width:\s*11px/);
+    expect(mm).not.toMatch(/scrollbar-thumb[^}]*#[0-9A-Fa-f]{6}/);
+  });
 });

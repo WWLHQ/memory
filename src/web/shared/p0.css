@@ -287,8 +287,10 @@ body {
 
 /* 滚动条跟随主题（批次50）：浅色浅 / 深色深，令牌取值自动亮暗；
    此前无规则时 Chromium 默认深灰滚动条在浅色主题下不随应用内主题切换 */
-::-webkit-scrollbar { width: 12px; height: 12px; }
+/* 2026-12-07 用户反馈粗条与界面不协调：12px→7px，thumb 40%→30%（hover 65%→52%），圆角 7→4。
+   注意：中心区是同源 iframe，此文件管 iframe 内页面；shell/theme.css 另管壳层自身，两处必须同宽。 */
+::-webkit-scrollbar { width: 7px; height: 7px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 40%, transparent); border-radius: 7px; }
-::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--muted) 65%, transparent); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 30%, transparent); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--muted) 52%, transparent); }
 ::-webkit-scrollbar-corner { background: transparent; }

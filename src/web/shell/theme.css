@@ -735,13 +735,13 @@ html[data-theme='dark'] .app-mark {
 
 /* 批次50：滚动条跟随主题（浅色浅 / 深色深）——此前无任何自定义规则，Chromium 默认
    深灰滚动条在浅色主题下不随应用内主题切换（跟随的是系统 nativeTheme）。令牌取值自动亮暗。 */
-.shell ::-webkit-scrollbar { width: 12px; height: 12px; }
+.shell ::-webkit-scrollbar { width: 7px; height: 7px; }
 .shell ::-webkit-scrollbar-track { background: transparent; }
 .shell ::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--muted) 40%, transparent);
-  border-radius: 7px;
+  background: color-mix(in srgb, var(--muted) 30%, transparent);
+  border-radius: 4px;
 }
-.shell ::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--muted) 65%, transparent); }
+.shell ::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--muted) 52%, transparent); }
 .shell ::-webkit-scrollbar-corner { background: transparent; }
 
 /* 窄窗口：按定稿 1160px 规则收窄，文档名不隐藏（1280 / 1024 均验证） */
@@ -1137,7 +1137,10 @@ html[data-theme='dark'] .app-mark {
   border-bottom: 1px solid var(--line);
   overflow-x: auto;
   overflow-y: hidden;
+  scrollbar-width: thin;
 }
+/* 标签栏横向滚动条比全局更细，避免粗条压过标签文字 */
+.tabstrip::-webkit-scrollbar { height: 3px; }
 .vtab {
   position: relative;
   display: flex;

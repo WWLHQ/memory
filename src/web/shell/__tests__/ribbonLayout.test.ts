@@ -86,6 +86,9 @@ describe('STRATUM 壳层版式契约', () => {
     // 滚动条跟随主题：令牌取值（浅色浅/深色深），禁止写死色值
     expect(css).toMatch(/\.shell ::-webkit-scrollbar-thumb\s*\{[^}]*var\(--muted\)/);
     expect(css).not.toMatch(/scrollbar-thumb[^}]*#[0-9A-Fa-f]{3,6}/);
+    // 2026-12-07 用户反馈粗条与界面不协调：全局滚动条 12px→7px，标签栏横条再收细到 3px
+    expect(css).toMatch(/\.shell ::-webkit-scrollbar\s*\{\s*width:\s*7px;\s*height:\s*7px;/);
+    expect(css).toMatch(/\.tabstrip::-webkit-scrollbar\s*\{\s*height:\s*3px;/);
   });
 });
 
