@@ -55,6 +55,7 @@ html[data-theme="dark"] .cx-page { --cx-accent: #22D3EE; --cx-soft: rgba(34, 211
 .cx-badge.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 38%, var(--line)); background: color-mix(in srgb, var(--ok) 7%, var(--surface)); }
 .cx-badge.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 38%, var(--line)); background: color-mix(in srgb, var(--warn) 7%, var(--surface)); }
 .cx-badge.err { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 38%, var(--line)); background: color-mix(in srgb, var(--bad) 7%, var(--surface)); }
+.cx-badge.hint { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 32%, var(--line)); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
 .cx-badge .led { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .cx-caret {
   width: 5px; height: 5px; margin-left: 1px; margin-top: -2px;

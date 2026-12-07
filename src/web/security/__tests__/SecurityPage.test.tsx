@@ -322,6 +322,37 @@ describe('SecurityPage (P12-T4 编排)', () => {
     expect(screen.getByTestId('l0-status-grants')).toHaveTextContent('有效授权 1');
   });
 
+  it('2026-12-07：写密钥解锁只算「提示」不算「需处理」，操作是锁定写密钥', async () => {
+    mockHomeBackend();
+    const { vault } = await createTestVault(); // setup 默认 true：管理密码已设、写密钥已解锁
+    setKernelL0ForTests({ l0: vault, l0Admin: vault });
+    render(<SecurityPage />);
+
+    const row = screen.getByTestId('chk-l0');
+    await waitFor(() => expect(row).toHaveTextContent('已解锁'));
+    expect(row).toHaveTextContent('提示');
+    expect(row).not.toHaveTextContent('需处理');
+
+    const chip = screen.getByTestId('security-issue-chip');
+    if (!chip.hasAttribute('disabled')) fireEvent.click(chip);
+    expect(screen.queryByTestId('sec-issue-chk-l0')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('sec-lock-write'));
+    await waitFor(() => expect(row).toHaveTextContent('通过'));
+    await waitFor(() => expect(screen.getByTestId('sec-l0-action')).toHaveTextContent('去解锁'));
+  });
+
+  it('2026-12-07：写密钥锁定后，操作文案回到「去解锁」', async () => {
+    mockHomeBackend();
+    const { vault } = await createTestVault();
+    await vault.lockWrite({ admin_user_id: 'admin' });
+    setKernelL0ForTests({ l0: vault, l0Admin: vault });
+    render(<SecurityPage />);
+
+    await waitFor(() => expect(screen.getByTestId('chk-l0')).toHaveTextContent('锁定'));
+    expect(screen.getByTestId('sec-l0-action')).toHaveTextContent('去解锁');
+  });
+
   it('L0 管理（非管理员）：仅只读提示，不展示管理表单', () => {
     session.role = 'member';
     render(<SecurityPage />);

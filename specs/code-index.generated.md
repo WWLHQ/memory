@@ -3,7 +3,7 @@
 > 由 `npm run code:index` 生成，请勿手改；改代码/文档后重跑即可。
 > 用法：先在本表定位文件与导出符号，再只读该文件的局部区间（省 token、少误改）。
 
-共 544 个源码文件、198 个文档。
+共 545 个源码文件、198 个文档。
 
 ## e2e
 
@@ -510,11 +510,12 @@
 | [src/web/security/RebuildFromL0Card.tsx](src/web/security/RebuildFromL0Card.tsx) | 265 | 安全页 · 按 L0 原文重建 L1–L6 卡（批次37-E） | RebuildFromL0Card(fn) |
 | [src/web/security/RulesRejudgeCard.tsx](src/web/security/RulesRejudgeCard.tsx) | 183 | 安全页 · 规则重判存量卡（批次36-C） | RulesRejudgeCard(fn) |
 | [src/web/security/SecurityCards.tsx](src/web/security/SecurityCards.tsx) | 122 | P12-T3 角色矩阵（只读）+ 成员表（真实账号，只读）+ 密钥表（真实 /api/keys：轮换/吊销） | RoleMatrixCard(fn), MemberTable(fn), KeyTable(fn) |
-| [src/web/security/SecurityPage.tsx](src/web/security/SecurityPage.tsx) | 810 | 账号与安全页（REQ-006 / P12）T4 编排 | SecurityPage(fn) |
+| [src/web/security/SecurityPage.tsx](src/web/security/SecurityPage.tsx) | 849 | 账号与安全页（REQ-006 / P12）T4 编排 | SecurityPage(fn) |
 | [src/web/security/TenantIdentityCard.tsx](src/web/security/TenantIdentityCard.tsx) | 194 | 安全页 · 「本机租户身份」卡（管理员与成员权限设计 §14.2，2026-11-15 用户确认新增； | TenantIdentityCard(fn) |
 | [src/web/security/accountsClient.ts](src/web/security/accountsClient.ts) | 321 | 账号管理 API client（批次7）：走 home server 的管理员接口，权限由后端强制。 | fetchMyContext(fn), fetchAccounts(fn), updateAccount(fn), fetchApiKeys(fn), mintApiKey(fn), revokeApiKey(fn), fetchMirrorIntegrity(fn), resealMirrorAudit(fn), fetchPwdPolicy(fn), savePwdPolicy(fn), changeOwnPassword(fn), AccountView(type), TenantMigrationNotice(type), ApiKeyRecord(type), MirrorIntegrityView(type), ResealOutcome(type), ApiResult(type) |
 | [src/web/security/coreSecurity.ts](src/web/security/coreSecurity.ts) | 143 | 账号与安全页（REQ-006 / P12）接真内核：安全操作真写 storage 审计账本 | coreSecurityAudit(fn), coreLoadSecurityAudit(fn), coreLoadL0Audit(fn), coreL0Status(fn), coreL0SetupAdminPassword(fn), coreL0ChangeAdminPassword(fn), coreL0ListRequests(fn), coreL0ListGrants(fn), coreL0Grant(fn), coreL0Deny(fn), coreL0Revoke(fn), coreL0UnlockWrite(fn), coreL0UnlockWriteForMember(fn), coreL0AddMemberWriteWrap(fn), coreL0RemoveMemberWriteWrap(fn), coreL0MyWriteWrap(fn), coreL0LockWrite(fn), coreL0Migrate(fn), L0AuditRow(type) |
 | [src/web/security/defaults.ts](src/web/security/defaults.ts) | 17 | 账号与安全页规格常量（密码策略 / 禁用词 / 角色矩阵）。 | DEFAULT_POLICY(const), FORBIDDEN_PATTERNS(const), ROLE_MATRIX(const) |
+| [src/web/security/l0Check.ts](src/web/security/l0Check.ts) | 28 | L0 密钥环在「安全检查」里的展示口径（纯函数，便于单测）。 | l0CheckTone(fn), l0ActionLabel(fn), L0CheckTone(type) |
 | [src/web/security/logic.ts](src/web/security/logic.ts) | 44 | 账号与安全页（REQ-006 / P12）纯逻辑层 | validatePwd(fn), canCrossTeam(fn), rotateWarn(fn), inGrace(fn), maskKey(fn), ROTATE_GRACE_HOURS(const), ROTATE_WARN_DAYS(const) |
 | [src/web/security/ownerBindingLabels.ts](src/web/security/ownerBindingLabels.ts) | 21 | 「个人记忆账号绑定」卡中文名唯一来源（OB-3）。 | BINDING_FIELD_LABELS(const), BINDING_FIELD_KEYS(const), BINDING_CONFIRM_WORD(const), BINDING_SOURCE_LABELS(const), BindingFieldKey(type) |
 | [src/web/security/securityEntry.tsx](src/web/security/securityEntry.tsx) | 11 | 账号与安全页（REQ-006 / P12）入口（T1 壳） | — |
@@ -1262,11 +1263,12 @@ src/web/security/PwdPolicyCard.tsx 40f24aab852f
 src/web/security/RebuildFromL0Card.tsx 3c9d97ea2504
 src/web/security/RulesRejudgeCard.tsx 60d6f8ac9d2e
 src/web/security/SecurityCards.tsx bcda9baacd8d
-src/web/security/SecurityPage.tsx a51d06b7410c
+src/web/security/SecurityPage.tsx e08cb7a14c15
 src/web/security/TenantIdentityCard.tsx 728b3fd15237
 src/web/security/accountsClient.ts d4fa8ed7329d
 src/web/security/coreSecurity.ts 4b2ac8aa123a
 src/web/security/defaults.ts e5b4b56b9629
+src/web/security/l0Check.ts 70206cc4a503
 src/web/security/logic.ts 8b9c8e8ce379
 src/web/security/ownerBindingLabels.ts 34b45cbb4187
 src/web/security/securityEntry.tsx 2e5268781ae1

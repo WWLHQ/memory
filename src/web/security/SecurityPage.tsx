@@ -5,7 +5,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { DEFAULT_POLICY } from './defaults.ts';
 import { useSecurityMirror } from './useSecurityMirror.ts';
-import { coreL0Status, coreLoadL0Audit, coreSecurityAudit, type L0AuditRow } from './coreSecurity.ts';
+import { coreL0Status, coreLoadL0Audit, coreSecurityAudit, coreL0LockWrite, type L0AuditRow } from './coreSecurity.ts';
 import { newRequestId } from '../kernel.ts';
 import { sanitizeL1 } from '../../core/memagent/layerRules.ts';
 import type { L0VaultStatus } from '../../core/memagent/types.ts';
@@ -28,6 +28,7 @@ import { TenantIdentityCard } from './TenantIdentityCard.tsx';
 import { OwnerBindingsCard } from './OwnerBindingsCard.tsx';
 import { useSessionContext, currentSessionId } from '../shared/session.ts';
 import { hostCall } from '../../desktop/hostBridge.ts';
+import { l0ActionLabel, l0CheckTone } from './l0Check.ts';
 import { logoutCurrentSession } from '../shell/ShellLoginDialog.tsx';
 import { requestShellView } from '../shared/shellNavigate.ts';
 import { useToast } from './useToast.tsx';
@@ -85,7 +86,7 @@ const L0_ACTION_TEXT: Record<string, string> = {
 /** 维护页签登记的真实任务数（与页面卡片一一对应；不再用 issues 现算） */
 const MAINT_TASK_COUNT = 11;
 
-type CheckTone = 'ok' | 'warn' | 'err' | 'info';
+type CheckTone = 'ok' | 'warn' | 'err' | 'info' | 'hint';
 
 interface Remedy {
   why: string;
@@ -113,10 +114,9 @@ const REMEDY: Record<string, Remedy> = {
     after: '读取后转为通过。',
   },
   'chk-l0': {
-    why: '完整密钥环仅管理员可读。',
-    need: '用管理员登录；成员仍可看写锁状态。',
-    after: '管理员登录后转为正常。',
-    action: 'admin-login',
+    why: '密钥环状态读取失败。',
+    need: '管理员会话；确认桌面端主进程可达后重新读取。',
+    after: '读取成功后恢复。',
   },
   'chk-l0audit': {
     why: '安全审计不可读或为空。',
@@ -175,6 +175,7 @@ export function SecurityPage() {
   const [issueMsg, setIssueMsg] = useState('');
   const [issueErr, setIssueErr] = useState('');
   const [resealing, setResealing] = useState(false);
+  const [locking, setLocking] = useState(false);
 
   const audit = async (msg: string, detail: Record<string, unknown> = {}) => {
     const requestId = newRequestId('req');
@@ -345,7 +346,7 @@ export function SecurityPage() {
     {
       k: 'L0 密钥环',
       testid: 'chk-l0',
-      tone: l0Err ? (memberL0Limited ? 'info' : 'err') : l0 ? (l0.write_unlocked ? 'warn' : 'ok') : 'info',
+      tone: l0CheckTone(l0, l0Err, memberL0Limited),
       v: memberL0Limited
         ? '成员只读：完整密钥环仅管理员可读；写锁状态看「我的写解锁」卡'
         : l0Err
@@ -386,6 +387,8 @@ export function SecurityPage() {
   // 只把 warn/err 计为「需处理」；清单与计数用同一数组，保证一一对应
   const issues = checks.filter((c) => c.tone === 'warn' || c.tone === 'err');
   const issueCount = issues.length;
+  // 解锁写密钥属于提示，不计入「需处理」；单独计数用于顶部与 KPI 口径。
+  const hintCount = checks.filter((c) => c.tone === 'hint').length;
 
   const jumpToTab = (index: number, testid: string) => {
     setTab(index);
@@ -430,6 +433,26 @@ export function SecurityPage() {
       : '没有需要封存的旧段（状态未变）。');
   };
 
+  // 写密钥锁：直接从安全检查行执行，不再把管理员导向「重新登录」这种无效路径。
+  const doLockWrite = async () => {
+    setIssueMsg('');
+    setIssueErr('');
+    if (role !== 'admin') {
+      setIssueErr('[E_ADMIN_REQUIRED] 锁定写密钥需要管理员会话（主进程同样强制）');
+      return;
+    }
+    setLocking(true);
+    try {
+      await coreL0LockWrite();
+      await refreshChecks();
+      setIssueMsg('写密钥已锁定：新的 L0 写入将返回 E_L0_LOCKED；需要写入时再解锁。');
+    } catch (e) {
+      setIssueErr(`[E_L0_LOCK_FAILED] ${errText(e)}`);
+    } finally {
+      setLocking(false);
+    }
+  };
+
 return (
     <div className="p0-page af-page" data-testid="security-page">
       <div className="cx-page">
@@ -442,17 +465,17 @@ return (
             <button type="button" className="cx-btn" data-testid="security-refresh-all" onClick={() => void refreshChecks()}>重新检查</button>
             <button
               type="button"
-              className={`cx-badge ${issueCount > 0 ? 'warn' : 'ok'}`}
+              className={`cx-badge ${issueCount > 0 ? 'warn' : hintCount > 0 ? 'hint' : 'ok'}`}
               data-testid="security-issue-chip"
               aria-expanded={issuesOpen}
               aria-controls="sec-issue-list"
-              title={issueCount > 0 ? `展开这 ${issueCount} 项分别是什么、怎么处理` : '当前没有需处理项'}
+              title={issueCount > 0 ? `展开这 ${issueCount} 项分别是什么、怎么处理` : hintCount > 0 ? `${hintCount} 条提示：不是故障，按需处理` : '当前没有需处理项'}
               style={{ cursor: issueCount > 0 ? 'pointer' : 'default', height: 29, padding: '0 10px' }}
               disabled={issueCount === 0}
               onClick={() => setIssuesOpen((v) => !v)}
             >
               <span className="led" />
-              {issueCount > 0 ? `${issueCount} 项需处理` : '全部检查通过'}
+              {issueCount > 0 ? `${issueCount} 项需处理` : hintCount > 0 ? `${hintCount} 条提示` : '全部检查通过'}
               {issueCount > 0 && <span className="cx-caret" aria-hidden />}
             </button>
           </div>
@@ -478,7 +501,7 @@ return (
           <div className="cx-kpi">
             <div className="k">待处理</div>
             <div className={`v sm${issueCount > 0 ? ' warn' : ''}`}>{issueCount > 0 ? `${issueCount} 项` : '0 项'}</div>
-            <div className={issueCount > 0 ? 'd warn' : 'd ok'}>{issueCount > 0 ? issues.map((c) => c.k).join(' · ') : '全部检查通过'}</div>
+            <div className={issueCount > 0 ? 'd warn' : hintCount > 0 ? 'd' : 'd ok'}>{issueCount > 0 ? issues.map((c) => c.k).join(' · ') : hintCount > 0 ? `${hintCount} 条提示（非故障）` : '全部检查通过'}</div>
           </div>
         </div>
 
@@ -521,10 +544,15 @@ return (
                   </div>
                 );
               })}
-              {issueMsg && <div className="cx-note ok" data-testid="sec-issue-msg">{issueMsg}</div>}
-              {issueErr && <div className="cx-note err" data-testid="sec-issue-err">{issueErr}</div>}
             </div>
           </section>
+        )}
+
+        {issueMsg && (
+          <div className="cx-note ok" data-testid="sec-issue-msg" style={{ margin: '8px 0' }}>{issueMsg}</div>
+        )}
+        {issueErr && (
+          <div className="cx-note err" data-testid="sec-issue-err" style={{ margin: '8px 0' }}>{issueErr}</div>
         )}
 
         <nav className="cx-tabs" role="tablist" aria-label="账号与安全分组">
@@ -556,11 +584,22 @@ return (
                       {checks.map((c) => (
                         <tr key={c.k} data-testid={c.testid}>
                           <td>{c.k}</td>
-                          <td><span className={`cx-badge ${c.tone === 'warn' ? 'warn' : c.tone === 'err' ? 'err' : c.tone === 'ok' ? 'ok' : ''}`}>{c.tone === 'ok' ? '通过' : c.tone === 'warn' ? '需处理' : c.tone === 'err' ? '失败' : '只读'}</span></td>
+                          <td><span className={`cx-badge ${c.tone === 'ok' ? 'ok' : c.tone === 'warn' ? 'warn' : c.tone === 'err' ? 'err' : c.tone === 'hint' ? 'hint' : ''}`}>{c.tone === 'ok' ? '通过' : c.tone === 'warn' ? '需处理' : c.tone === 'err' ? '失败' : c.tone === 'hint' ? '提示' : '只读'}</span></td>
                           <td className="sec-check-desc">{c.v}</td>
                           <td>
                             {c.testid === 'chk-l0' && (
-                              <button type="button" className="link" onClick={() => jumpToTab(2, 'l0-admin-card')}>去解锁</button>
+                              l0?.write_unlocked ? (
+                                <button
+                                  type="button" className="link" data-testid="sec-lock-write"
+                                  disabled={locking || role !== 'admin'}
+                                  onClick={() => void doLockWrite()}
+                                >{locking ? '锁定中…' : '锁定写密钥'}</button>
+                              ) : (
+                                <button
+                                  type="button" className="link" data-testid="sec-l0-action"
+                                  onClick={() => jumpToTab(2, 'l0-admin-card')}
+                                >{l0ActionLabel(l0, memberL0Limited)}</button>
+                              )
                             )}
                             {c.testid === 'chk-chain' && (chain?.legacy_unsealed ?? 0) > 0 && (
                               <button
