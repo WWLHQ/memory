@@ -248,9 +248,11 @@ export async function runHandoffContextTool(
   deps: SessionToolDeps & { client?: string; now?: number } = {},
 ): Promise<{ pack: HandoffPack; text: string }> {
   const s = requireStore(store);
-  const projectId = typeof args.project_id === 'string' && args.project_id.trim() ? args.project_id.trim() : 'P1';
-  if (!projectInScope(account, projectId)) {
-    throw new McpToolError(`当前 MCP 令牌作用域不含项目 ${projectId}（交接包权限校验）`);
+  const requestedProject = typeof args.project_id === 'string' && args.project_id.trim()
+    ? args.project_id.trim()
+    : undefined;
+  if (requestedProject && !projectInScope(account, requestedProject)) {
+    throw new McpToolError(`当前 MCP 令牌作用域不含项目 ${requestedProject}（交接包权限校验）`);
   }
   if (args.session_ids !== undefined && !Array.isArray(args.session_ids)) {
     throw new McpToolError('handoff_context.session_ids 须为字符串数组');
@@ -266,7 +268,7 @@ export async function runHandoffContextTool(
   }
   const now = deps.now ?? Date.now();
   const pack = await buildHandoffPack(s, storage, account, {
-    project_id: projectId,
+    ...(requestedProject ? { project_id: requestedProject } : {}),
     ...(typeof args.target_agent === 'string' && args.target_agent.trim() ? { target_agent: args.target_agent.trim() } : {}),
     ...(typeof args.query === 'string' ? { query: args.query } : {}),
     ...(Array.isArray(args.session_ids) ? { session_ids: args.session_ids as string[] } : {}),
@@ -278,6 +280,7 @@ export async function runHandoffContextTool(
   });
 
   const mems = pack.project_snapshot.background.map((x) => x.mem_id);
+  const projectId = pack.project_id;
   try {
     // 召回等价审计：严格首步门禁/召回统计把 handoff 视为一次真实召回，source 明确标 handoff。
     await storage.appendAudit({
@@ -342,6 +345,11 @@ export async function runShareSessionTool(
   if (!found) throw new McpToolError(`会话不存在或已删除：${sid}`);
   const session = found.session;
   const isOwner = Boolean(session.owner_user_id) && (session.owner_user_id === account.user_id || session.owner_user_id === account.kernel_user_id);
+  if (!sessionInAccountScope(session, account)) {
+    throw new McpToolError(session.visibility === 'private' && !isOwner
+      ? '只有会话所有者或管理员可以修改共享范围/置顶/归档'
+      : '当前 MCP 令牌无权访问该会话（可见性/租户边界）');
+  }
   if (account.is_admin !== true && !isOwner) {
     throw new McpToolError('只有会话所有者或管理员可以修改共享范围/置顶/归档');
   }

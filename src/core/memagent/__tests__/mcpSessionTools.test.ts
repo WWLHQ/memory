@@ -256,7 +256,7 @@ describe('会话共享 MCP 工具（Phase 2）', () => {
 
     await expect(runShareSessionTool(store, storage, {
       session_id: other, visibility: 'project',
-    }, U1)).rejects.toThrow('只有会话所有者或管理员');
+    }, U1)).rejects.toThrow(/无权访问|只有会话所有者/);
 
     // 归档后默认列表不返回，显式 includeArchived 才返回
     const archived = await runShareSessionTool(store, storage, { session_id: sid, archived: true }, U1);
@@ -286,6 +286,22 @@ describe('会话共享 MCP 工具（Phase 2）', () => {
     const again = await runForgetSessionTool(store, storage, { session_id: sid }, U1);
     expect(again.already_forgotten).toBe(true);
     expect((await storage.queryAudit({ action: 'session_forget', limit: 10 }))).toHaveLength(1);
+  });
+
+  it('share_session：owner_user_id 相同但租户不同仍拒绝（不能只看 owner）', async () => {
+    const { store, storage } = makeStore();
+    const r = store.appendTurns([turn({
+      session_key: 'cross-tenant',
+      owner_user_id: 'u1',
+      team_id: 't2',
+      enterprise_id: 'e2',
+      visibility: 'private',
+      seq: 0,
+      content: '跨租户会话不应被修改',
+    })]);
+    await expect(runShareSessionTool(store, storage, {
+      session_id: r.session_ids[0], visibility: 'project',
+    }, U1)).rejects.toThrow('无权访问');
   });
 
   it('share_session：admin 可管理任意会话，但不能给缺少团队归属的会话设 team', async () => {

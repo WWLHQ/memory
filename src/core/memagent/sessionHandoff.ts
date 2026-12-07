@@ -11,6 +11,7 @@ import type { Memory, StorageBackend } from './types.ts';
 import {
   projectInScope,
   sessionInAccountScope,
+  sessionTurnsReadable,
   type ScopeAccount,
 } from './mcpAuth.ts';
 import type { SessionRecord, SessionSummary, SessionTurn } from './sessionTypes.ts';
@@ -117,11 +118,13 @@ export interface HandoffPack {
     constraints: string[];
     pitfalls: string[];
     open_tasks: string[];
+    open_questions: string[];
     key_files: Array<{ path: string; why?: string }>;
     session_ids: string[];
   };
   decisions: HandoffDecision[];
   open_tasks: HandoffAction[];
+  open_questions: string[];
   key_files: HandoffKeyFile[];
   constraints: string[];
   pitfalls: string[];
@@ -239,22 +242,30 @@ function sessionScore(session: SessionRecord, summary: SessionSummary, terms: re
   return 0.45 * q + 0.25 * recency + 0.15 + 0.10 * pinned + 0.05 * diversity;
 }
 
-async function visibleSessions(
+interface VisibleSessions {
+  visible: SessionRecord[];
+  hidden: number;
+}
+
+/** 列出项目内全部会话，再按当前身份拆分可见/不可见；hidden 只用于告警计数，不暴露 id/标题。 */
+function visibleSessions(
   store: SessionStore,
   account: ScopeAccount,
   projectId: string,
-): Promise<SessionRecord[]> {
+): VisibleSessions {
   const out: SessionRecord[] = [];
+  let hidden = 0;
   let offset = 0;
   for (let page = 0; page < 10; page++) {
     const p = store.listSessions({ project_id: projectId, limit: 200, offset });
     for (const s of p.items) {
       if (sessionInAccountScope(s, account)) out.push(s);
+      else hidden++;
     }
     if (!p.hasMore) break;
     offset += p.items.length;
   }
-  return out;
+  return { visible: out, hidden };
 }
 
 function ensureAuditHook(opts: HandoffOptions, storage: StorageBackend, account: ScopeAccount) {
@@ -315,6 +326,7 @@ interface Assembled {
   sessions: HandoffSessionRef[];
   decisions: HandoffDecision[];
   openTasks: HandoffAction[];
+  openQuestions: string[];
   keyFiles: HandoffKeyFile[];
   constraints: string[];
   pitfalls: string[];
@@ -340,6 +352,7 @@ function assemble(
   const seenDecision = new Set<string>();
   const openTasks: HandoffAction[] = [];
   const seenTask = new Set<string>();
+  const openQuestions: string[] = [];
   const keyFiles: HandoffKeyFile[] = [];
   const seenFile = new Set<string>();
   const constraints: string[] = [];
@@ -370,6 +383,9 @@ function assemble(
         ...(act.turn_ids[0] ? { turn_id: act.turn_ids[0] } : {}),
         citations,
       });
+    }
+    for (const q of d.summary.open_questions) {
+      if (!openQuestions.some((x) => normText(x) === normText(q))) openQuestions.push(q);
     }
     for (const f of d.summary.key_files) {
       const key = f.path.toLowerCase();
@@ -429,10 +445,13 @@ function assemble(
   }
   md.push('');
   md.push('## 待办/未决问题');
-  if (openTasks.length === 0) md.push('- 未发现待办');
-  else for (const a of openTasks) {
-    const cite = a.citations.length ? ` ${a.citations.map((c) => `[${c}]`).join('')}` : '';
-    md.push(`- ${a.text}${cite}${a.owner ? `（负责：${a.owner}）` : ''}`);
+  if (openTasks.length === 0 && openQuestions.length === 0) md.push('- 未发现待办或未决问题');
+  else {
+    for (const a of openTasks) {
+      const cite = a.citations.length ? ` ${a.citations.map((c) => `[${c}]`).join('')}` : '';
+      md.push(`- 待办：${a.text}${cite}${a.owner ? `（负责：${a.owner}）` : ''}`);
+    }
+    for (const q of openQuestions) md.push(`- 未决：${q}`);
   }
   md.push('');
   md.push('## 关键文件/命令');
@@ -470,6 +489,7 @@ function assemble(
     sessions,
     decisions,
     openTasks,
+    openQuestions,
     keyFiles,
     constraints,
     pitfalls,
@@ -507,7 +527,22 @@ export async function buildHandoffPack(
   const warnings: HandoffWarning[] = [];
   const omitted: HandoffOmitted[] = [];
 
-  const all = await visibleSessions(store, account, projectId);
+  const listed = visibleSessions(store, account, projectId);
+  const all = listed.visible;
+  if (listed.hidden > 0) {
+    warnings.push({
+      code: 'private_sessions_skipped',
+      message: `${listed.hidden} 个私有/越权会话未纳入交接包（仅统计数量，不暴露 id/标题）`,
+    });
+  }
+  const unavailableSources = store.sourceHealth().filter((x) =>
+    Boolean(x.reason) && /不存在|失败|不可读|不支持|加密/.test(x.reason ?? ''));
+  if (unavailableSources.length > 0) {
+    warnings.push({
+      code: 'source_unavailable',
+      message: `${unavailableSources.length} 个采集源当前不可用：${unavailableSources.slice(0, 3).map((x) => x.agent).join('、')}`,
+    });
+  }
   let candidates = all;
   const requested = Array.isArray(args.session_ids)
     ? args.session_ids.map((s) => String(s).trim()).filter(Boolean)
@@ -551,12 +586,23 @@ export async function buildHandoffPack(
     if (typeof sourceSession.summary_confidence === 'number' && sourceSession.summary_confidence < 0.5) {
       warnings.push({ code: 'low_confidence', message: '摘要置信度低于 0.5', session_id: s.session_id });
     }
-    const detail = store.getSession(s.session_id, { includeTurns: true, turnLimit: 500 });
+    const turnsReadable = sessionTurnsReadable(sourceSession, account);
+    if (!turnsReadable) {
+      warnings.push({
+        code: 'team_summary_only',
+        message: 'team 可见性只纳入摘要，不纳入逐轮正文或证据片段',
+        session_id: s.session_id,
+      });
+    }
+    const detail = store.getSession(s.session_id, {
+      includeTurns: turnsReadable,
+      turnLimit: 500,
+    });
     if (!detail) continue;
     data.push({
       session: sourceSession,
       summary,
-      turns: detail.turns,
+      turns: turnsReadable ? detail.turns : [],
       score: 0,
     });
   }
@@ -601,6 +647,7 @@ export async function buildHandoffPack(
       constraints: assembled.constraints.slice(0, 8),
       pitfalls: assembled.pitfalls.slice(0, 8),
       open_tasks: assembled.openTasks.map((x) => x.text).slice(0, 8),
+      open_questions: assembled.openQuestions.slice(0, 8),
       key_files: assembled.keyFiles.slice(0, 8).map((x) => ({ path: x.path, ...(x.why ? { why: x.why } : {}) })),
       session_ids: assembled.sessions.map((x) => x.session_id),
     };
@@ -654,6 +701,7 @@ export async function buildHandoffPack(
     project_snapshot: projectSnapshot(),
     decisions: assembled.decisions,
     open_tasks: assembled.openTasks,
+    open_questions: assembled.openQuestions,
     key_files: assembled.keyFiles,
     constraints: assembled.constraints,
     pitfalls: assembled.pitfalls,

@@ -91,6 +91,24 @@ interface RecallResult {
 
 参数非法（缺 `session_id`、空串、非字符串、`scope` 非法、`top_k` 非 1–10 整数）在 MCP 层回 `-32602`，内核 `sessionRecall()` 再兜一层 `E_VECTOR`；不带 `scope` 或 `scope='project'` 时 `session_id` 不参与过滤，既有召回行为完全不变。
 
+### 2.1.2 会话存储与交接 API（Phase 1–4，2026-12-07）
+
+MCP 的 `list_sessions` / `get_session` / `handoff_context` / `share_session` / `forget_session` 与桌面 IPC 共用同一内核实现，不在端壳复制业务。
+
+| API | 签名 | 返回/约束 |
+|---|---|---|
+| 列会话 | `SessionStore.listSessions(filter) → SessionListPage` | 支持 `project_id/agent/status/visibility/since/query/limit/offset/includeArchived/includeDeleted/account`；不含轮次正文 |
+| 读会话 | `SessionStore.getSession(id, opts) → { session, turns, total_turns }` | `includeTurns=false` 只回摘要；`team` 非 owner 在 MCP 层强制 `turns=[]` |
+| 追加轮次 | `SessionStore.appendTurns(inputs) → SessionAppendResult` | `UNIQUE(session_id, seq)` + `session_key` 幂等；落库前 `sanitizeL1`，不写 L0 |
+| 摘要 | `summarizeSession(store, id, opts)` | 无 LLM/JSON 非法回退 `heuristic`；写 `session_summary` 审计，不冒充 `llm` |
+| 交接包 | `buildHandoffPack(store, storage, account, args, opts) → HandoffPack` | 默认 2500t/上限 6000t；`team` 非 owner 不拼逐轮证据；私有/越权只告警计数；`omitted/warnings` 如实 |
+| 共享 | `SessionStore.updateSharing(id, patch)` | 仅 owner/admin；`team` 要求已有团队/企业归属；写 `session_share` 审计 |
+| 遗忘 | `SessionStore.forgetSession(id)` | 写墓碑、删该会话轮次/摘要；不删 `memories`/L0；重复调用 `already_forgotten` |
+| 保留期 | `SessionStore.purgeSessionRetention(opts)` | 摘要 180 天、原文 90 天、总量 1GB；先清最旧原文，摘要保留 |
+| 跨设备包 | `exportSessionPack` / `importSessionPack` | AES-256-GCM + scrypt；只含摘要 + 脱敏 L1；按 `session_key` 合并；拒绝复活墓碑 |
+
+`handoff_context` 同时写一条 `action='recall'`（`detail.source='handoff'`）与一条 `session_handoff` 审计；所有审计只记 id/计数/哈希，不记正文。MCP 任何工具都不返回 L0 原文。
+
 ### 2.2 写入 `write`
 ```ts
 interface MemReq {

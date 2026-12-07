@@ -141,12 +141,18 @@ export function sessionInAccountScope(row: unknown, account: ScopeAccount): bool
   return true;
 }
 
-/** 团队共享只给摘要，不返回逐轮正文；project/private 在可见范围内可读脱敏轮次。 */
+/**
+ * 可见性矩阵里的“脱敏轮次”权限：
+ * - private/project：可见范围内可读；
+ * - team：仅 owner 或 admin 可读，其他同团队身份只给摘要。
+ */
 export function sessionTurnsReadable(row: unknown, account: ScopeAccount): boolean {
   if (!row || typeof row !== 'object' || Array.isArray(row)) return false;
   if (account.is_admin === true) return true;
   const s = row as Record<string, unknown>;
-  return s.visibility !== 'team';
+  if (s.visibility !== 'team') return true;
+  const owner = typeof s.owner_user_id === 'string' ? s.owner_user_id : '';
+  return Boolean(owner) && (owner === account.user_id || owner === account.kernel_user_id);
 }
 
 /** 项目可见性/作用域校验（D6-2 三池模型）：
