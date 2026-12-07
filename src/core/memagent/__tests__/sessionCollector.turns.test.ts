@@ -6,6 +6,7 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -15,6 +16,8 @@ import {
   agentSessionInventory,
   buildAgentCoverage,
   defaultAgentSources,
+  parseScnetJsonl,
+  readZcodeSessions,
   scanSessionLogs,
   unsupportedAgentSessionSources,
   type SessionLogSource,
@@ -160,6 +163,86 @@ describe('scanSessionLogs.turns', () => {
     expect(store.health()).toMatchObject({ sessions: 4, turns: 8 });
   });
 
+  it('SCNet JSONL：只采 message.content 的 text 块，session/toolResult 不采', async () => {
+    const base = root();
+    const dir = join(base, 'scnet');
+    write(join(dir, 'proj', 'sessions', '2026-12-07T00-00-00-000Z_sess.jsonl'), [
+      JSON.stringify({ type: 'session', version: 3, id: 'scnet-sess-1', timestamp: '2026-12-07T00:00:00.000Z', cwd: 'D:/x' }),
+      JSON.stringify({ type: 'message', id: 'e1', timestamp: '2026-12-07T00:00:01.000Z', message: { role: 'user', content: 'SCNet 用户目标' } }),
+      JSON.stringify({ type: 'message', id: 'e2', timestamp: '2026-12-07T00:00:02.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'SCNet 助手答复' }, { type: 'toolCall', name: 'read', arguments: {} }] } }),
+      JSON.stringify({ type: 'message', id: 'e3', timestamp: '2026-12-07T00:00:03.000Z', message: { role: 'toolResult', content: [{ type: 'text', text: '工具结果不采' }] } }),
+    ].join('\n') + '\n');
+    const r = await scanSessionLogs({
+      sources: [{ name: 'scnet', parser: 'scnet-jsonl', dir, recursive: true, maxDepth: 4 }],
+      maxItemsPerRun: 100,
+    });
+    expect(r.turns).toHaveLength(2);
+    expect(r.turns?.map((t) => t.role)).toEqual(['user', 'assistant']);
+    expect(r.turns?.[1].content).toBe('SCNet 助手答复');
+    expect(r.items).toHaveLength(1);
+    expect(r.roleSkipped).toBe(1);
+    expect(parseScnetJsonl('{"type":"session","id":"x"}')).toBeNull();
+    expect(parseScnetJsonl('{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall"}]}}')).toBeNull();
+
+    const dirDb = join(base, 'db');
+    mkdirSync(dirDb, { recursive: true });
+    const storage = new SqliteStorage(join(dirDb, 'scnet.sqlite.db'));
+    storages.push(storage);
+    const store = new SessionStore(storage.getSessionDb(), { now: () => 1_000_000 });
+    const applied = store.appendTurns(r.turns ?? []);
+    expect(applied).toMatchObject({ sessionsCreated: 1, turnsInserted: 2 });
+    expect(store.health()).toMatchObject({ sessions: 1, turns: 2 });
+    expect(store.listSessions({ project_id: 'P1' }).items[0].title).toBe('SCNet 用户目标');
+  });
+
+  it('Zcode SQLite：读 session/message/part，只取 text part，空库如实 0 轮', async () => {
+    const base = root();
+    const dbPath = join(base, '.zcode', 'cli', 'db', 'db.sqlite');
+    mkdirSync(dirname(dbPath), { recursive: true });
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT, time_created INTEGER, time_updated INTEGER, time_archived INTEGER);
+      CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT, sequence INTEGER);
+      CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT, sequence INTEGER);
+    `);
+    db.prepare('INSERT INTO session VALUES (?,?,?,?,NULL)').run('zses-1', 'Zcode 会话', 1_700_000_000_000, 1_700_000_000_100);
+    db.prepare('INSERT INTO message VALUES (?,?,?,?,?,?)').run('m1', 'zses-1', 1_700_000_000_000, 1_700_000_000_000, JSON.stringify({ role: 'user' }), 1);
+    db.prepare('INSERT INTO message VALUES (?,?,?,?,?,?)').run('m2', 'zses-1', 1_700_000_000_100, 1_700_000_000_100, JSON.stringify({ role: 'assistant' }), 2);
+    db.prepare('INSERT INTO part VALUES (?,?,?,?,?,?,?)').run('p1', 'm1', 'zses-1', 1_700_000_000_000, 1_700_000_000_000, JSON.stringify({ type: 'text', text: 'Zcode 用户目标' }), 1);
+    db.prepare('INSERT INTO part VALUES (?,?,?,?,?,?,?)').run('p2', 'm2', 'zses-1', 1_700_000_000_100, 1_700_000_000_100, JSON.stringify({ type: 'tool', tool: 'read' }), 1);
+    db.prepare('INSERT INTO part VALUES (?,?,?,?,?,?,?)').run('p3', 'm2', 'zses-1', 1_700_000_000_101, 1_700_000_000_101, JSON.stringify({ type: 'text', text: 'Zcode 助手答复' }), 2);
+    db.close();
+
+    const parsed = await readZcodeSessions(dbPath);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].session_id).toBe('zses-1');
+    expect(parsed[0].messages.map((m) => m.content)).toEqual(['Zcode 用户目标', 'Zcode 助手答复']);
+
+    const r = await scanSessionLogs({
+      sources: [{ name: 'zcode', parser: 'zcode-sqlite', dir: dbPath }],
+      maxItemsPerRun: 100,
+    });
+    expect(r.turns).toHaveLength(2);
+    expect(r.turns?.map((t) => t.native_session_id)).toEqual(['zses-1', 'zses-1']);
+    expect(r.items).toHaveLength(1);
+    expect(r.roleSkipped).toBe(1);
+
+    const dirDb = join(base, 'db');
+    mkdirSync(dirDb, { recursive: true });
+    const storage = new SqliteStorage(join(dirDb, 'zcode.sqlite.db'));
+    storages.push(storage);
+    const store = new SessionStore(storage.getSessionDb(), { now: () => 1_000_000 });
+    const applied = store.appendTurns(r.turns ?? []);
+    expect(applied).toMatchObject({ sessionsCreated: 1, turnsInserted: 2 });
+    expect(store.health()).toMatchObject({ sessions: 1, turns: 2 });
+    expect(store.listSessions({ project_id: 'P1' }).items[0].title).toBe('Zcode 用户目标');
+
+    const home = join(base, 'home');
+    mkdirSync(join(home, '.zcode', 'cli', 'db'), { recursive: true });
+    writeFileSync(join(home, '.zcode', 'cli', 'db', 'db.sqlite'), '');
+    expect(agentSessionInventory(['Zcode'], { home })[0]).toMatchObject({ state: 'source', sources: ['zcode'] });
+  });
+
   it('defaultAgentSources 接上 .qoder-cn/projects 与 .codex/sessions', () => {
     const home = root();
     mkdirSync(join(home, '.qoder-cn', 'projects'), { recursive: true });
@@ -195,7 +278,7 @@ describe('scanSessionLogs.turns', () => {
     write(join(home, '.zcode', 'cli', 'db', 'db.sqlite'), 'SQLite format 3\0');
     write(join(home, '.cursor', 'mcp.json'), '{}');
     const list = unsupportedAgentSessionSources({ home, appData });
-    expect(list.map((x) => x.agent)).toEqual(['Trae Code CN', 'Zcode', 'Cursor']);
+    expect(list.map((x) => x.agent)).toEqual(['Trae Code CN', 'Cursor']);
     expect(list[0].path).toBe(join(appData, 'Trae CN', 'ModularData', 'ai-agent', 'database.db'));
     expect(list[0].reason).toContain('加密');
 
@@ -236,10 +319,22 @@ describe('接入页 Agent 会话适配清单', () => {
     expect(by.get('WorkBuddy')?.sources).toEqual(['workbuddy', 'workbuddy-projects']);
     expect(by.get('Trae Code CN')?.state).toBe('unsupported');
     expect(by.get('Trae Code CN')?.reason).toContain('加密');
-    expect(by.get('Zcode')?.state).toBe('unsupported');
+    expect(by.get('Zcode')?.state).toBe('source');
+    expect(by.get('Zcode')?.sources).toEqual(['zcode']);
     expect(by.get('Cursor')?.state).toBe('unsupported');
     expect(by.get('Qwen Code')?.state).toBe('no_store');
     expect(by.get('SCNet 计算服务')?.state).toBe('no_store');
+  });
+
+  it('SCNet 目录存在即登记为可扫源，不再归入不可读', () => {
+    const home = root();
+    const dir = join(home, '.sclaw', 'agent', 'projects');
+    mkdirSync(join(dir, 'p', 'sessions'), { recursive: true });
+    write(join(dir, 'p', 'sessions', 's.jsonl'), '{"type":"session","id":"s"}\n');
+    const b = agentSessionInventory(['SCNet 计算服务'], { home, appData: join(home, 'Roaming') });
+    expect(b[0]).toMatchObject({ agent: 'SCNet 计算服务', state: 'source', sources: ['scnet'], paths: [dir] });
+    const src = defaultAgentSources({ home, agents: ['SCNet 计算服务'] }).find((s) => s.name === 'scnet');
+    expect(src?.parser).toBe('scnet-jsonl');
   });
 
   it('清单数量随接入卡片增减：不写死 10 条，新增未知 Agent 也不丢行', () => {

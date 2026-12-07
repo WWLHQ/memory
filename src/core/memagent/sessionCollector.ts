@@ -15,6 +15,8 @@
 //   · claude          ：~/.claude/projects/*/*.jsonl（message.content 为字符串或 [{type:text|tool_result}]）
 //   · workbuddy       ：~/workbuddy/*/.workbuddy/memory/*.md（UTF-8 Markdown，## 分块 + 列表项）
 //   · workbuddy-jsonl ：~/.workbuddy/projects/**/*.jsonl（P0 止血，顶层 role/content，见下方解析器注释）
+//   · scnet-jsonl     ：~/.sclaw/agent/projects/**/sessions/*.jsonl（pi-coding-agent v3 会话；message.content[].text）
+//   · zcode-sqlite    ：~/.zcode/cli/db/db.sqlite（session/message/part 三表，正文在 part.data）
 // 其它 Agent 可实现 parseLine/parseMarkdown 注入。
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -149,6 +151,168 @@ export function parseCodexJsonl(line: string): ParsedMessage[] | null {
   const seq = typeof o.ordinal === 'number' && Number.isFinite(o.ordinal) ? o.ordinal : undefined;
   const sid = typeof p.session_id === 'string' ? p.session_id : undefined;
   return [{ role, content: text, ts, session_id: sid, seq }];
+}
+
+// ─── SCNet（pi-coding-agent）会话 JSONL 解析器 ─────────────────────────────────
+//
+// 2026-12-07 从 SCNet 客户端 bundle 的 SessionManager 实现核对到真实结构：
+//   {"type":"session","version":3,"id":"<uuid>","timestamp":"ISO","cwd":"…"}   ← 头行，不采
+//   {"type":"message","id":"…","parentId":"…","timestamp":"ISO",
+//    "message":{"role":"user"|"assistant","content":[{"type":"text","text":"…"},
+//              {"type":"toolCall",…}],"timestamp":<epoch ms>}}                  ← 对话正文
+//   toolResult / bashExecution / custom / usage / model_change / session_info → 不采
+// 只取 content 里的 text 块；工具调用、推理块与工具结果都不是用户/助手说的话。
+// 坏行/半行跳过；session 头行由解析器返回 null，不伪造消息。
+export function parseScnetJsonl(line: string): ParsedMessage[] | null {
+  const t = line.trim();
+  if (!t) return null;
+  let o: Record<string, unknown>;
+  try { o = JSON.parse(t) as Record<string, unknown>; } catch { return null; }
+  if (o.type !== 'message') return null;
+  const msg = o.message as Record<string, unknown> | undefined;
+  if (!msg || typeof msg !== 'object') return null;
+  const role = msg.role;
+  if (role !== 'user' && role !== 'assistant') return null;
+  const c = msg.content;
+  let text = '';
+  if (typeof c === 'string') {
+    text = c;
+  } else if (Array.isArray(c)) {
+    text = c
+      .map((b) => {
+        if (!b || typeof b !== 'object') return '';
+        const blk = b as { type?: unknown; text?: unknown };
+        return blk.type === 'text' && typeof blk.text === 'string' ? blk.text : '';
+      })
+      .filter(Boolean)
+      .join('\n');
+  } else {
+    return null;
+  }
+  if (text.trim() === '') return null;
+  const msgTs = typeof msg.timestamp === 'number' && Number.isFinite(msg.timestamp) ? msg.timestamp : undefined;
+  const lineTs = typeof o.timestamp === 'string' ? Date.parse(o.timestamp) || undefined : undefined;
+  return [{ role, content: text, ts: msgTs ?? lineTs }];
+}
+
+// ─── Zcode SQLite 读取器（session/message/part） ────────────────────────────────
+//
+// 2026-12-07 只读核对本机 ~/.zcode/cli/db/db.sqlite 的真实 schema（当前 0 行）：
+//   session(id, title, project_id, directory, time_created, time_updated, time_archived, …)
+//   message(id, session_id, time_created, time_updated, data JSON, sequence)
+//   part(id, message_id, session_id, time_created, time_updated, data JSON, sequence)
+// OpenCode 同源 schema：message.data 有 role，正文在 part.data.type='text' 的 text 字段；
+// reasoning / tool / step-* / file / patch 都不是对话正文，必须跳过。
+// 这里用 node:sqlite 动态导入：sessionCollector 还在浏览器类型链路里被引用，顶层静态导入会把
+// node:sqlite 带进渲染层构建。只在真正扫描桌面端时加载。
+export interface ZcodeSession {
+  session_id: string;
+  title?: string;
+  messages: ParsedMessage[];
+}
+
+function zcodeTextOf(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((b) => {
+        if (!b || typeof b !== 'object') return '';
+        const blk = b as { type?: unknown; text?: unknown };
+        return typeof blk.text === 'string' && (blk.type === 'text' || blk.type === undefined) ? blk.text : '';
+      })
+      .filter(Boolean)
+      .join('\n');
+  }
+  return '';
+}
+
+export async function readZcodeSessions(dbPath: string): Promise<ZcodeSession[]> {
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const sessions = db.prepare(
+      'SELECT id, title, time_created, time_updated FROM session WHERE time_archived IS NULL ORDER BY time_updated, id',
+    ).all() as Array<{ id?: unknown; title?: unknown; time_created?: unknown; time_updated?: unknown }>;
+    const messageStmt = db.prepare(
+      'SELECT rowid, id, session_id, sequence, time_created, data FROM message WHERE session_id = ? ORDER BY sequence, rowid',
+    );
+    const partStmt = db.prepare(
+      'SELECT rowid, id, message_id, sequence, time_created, data FROM part WHERE session_id = ? ORDER BY sequence, rowid',
+    );
+    const out: ZcodeSession[] = [];
+    for (const s of sessions) {
+      const sid = typeof s.id === 'string' ? s.id : String(s.id ?? '');
+      if (!sid) continue;
+      const rows = messageStmt.all(sid) as Array<{
+        rowid?: unknown; id?: unknown; sequence?: unknown; time_created?: unknown; data?: unknown;
+      }>;
+      const parts = partStmt.all(sid) as Array<{
+        rowid?: unknown; message_id?: unknown; sequence?: unknown; time_created?: unknown; data?: unknown;
+      }>;
+      const partsByMessage = new Map<string, Array<{ seq: number; data: unknown }>>();
+      for (const p of parts) {
+        const mid = typeof p.message_id === 'string' ? p.message_id : String(p.message_id ?? '');
+        if (!mid) continue;
+        let data: unknown = p.data;
+        if (typeof data === 'string') {
+          try { data = JSON.parse(data); } catch { continue; }
+        }
+        const seq = typeof p.sequence === 'number' && Number.isFinite(p.sequence)
+          ? p.sequence
+          : (typeof p.rowid === 'number' ? p.rowid : 0);
+        const list = partsByMessage.get(mid) ?? [];
+        list.push({ seq, data });
+        partsByMessage.set(mid, list);
+      }
+      const messages: ParsedMessage[] = [];
+      for (const row of rows) {
+        let data: unknown = row.data;
+        if (typeof data === 'string') {
+          try { data = JSON.parse(data); } catch { continue; }
+        }
+        if (!data || typeof data !== 'object') continue;
+        const d = data as Record<string, unknown>;
+        const nested = d.message as Record<string, unknown> | undefined;
+        const role = d.role ?? nested?.role;
+        if (role !== 'user' && role !== 'assistant') continue;
+        const mid = typeof row.id === 'string' ? row.id : String(row.id ?? '');
+        const textParts = partsByMessage.get(mid) ?? [];
+        const texts = [...textParts]
+          .sort((a, b) => a.seq - b.seq)
+          .map((p) => {
+            if (!p.data || typeof p.data !== 'object') return '';
+            const part = p.data as Record<string, unknown>;
+            return part.type === 'text' && typeof part.text === 'string' ? part.text : '';
+          })
+          .filter((x) => x.trim() !== '');
+        const text = texts.length > 0 ? texts.join('\n') : zcodeTextOf(d.content ?? nested?.content);
+        if (text.trim() === '') continue;
+        const ts = typeof row.time_created === 'number' && Number.isFinite(row.time_created)
+          ? row.time_created
+          : (typeof (d.time as Record<string, unknown> | undefined)?.created === 'number'
+            ? Number((d.time as Record<string, unknown>).created)
+            : undefined);
+        const seq = typeof row.sequence === 'number' && Number.isFinite(row.sequence) ? row.sequence : undefined;
+        messages.push({
+          role,
+          content: text,
+          ...(ts !== undefined ? { ts } : {}),
+          session_id: sid,
+          ...(seq !== undefined ? { seq } : {}),
+        });
+      }
+      if (messages.length > 0) {
+        out.push({
+          session_id: sid,
+          ...(typeof s.title === 'string' && s.title.trim() !== '' ? { title: s.title.trim() } : {}),
+          messages,
+        });
+      }
+    }
+    return out;
+  } finally {
+    db.close();
+  }
 }
 
 // ─── workbuddy Markdown 解析器 ────────────────────────────────────────────────
@@ -422,9 +586,11 @@ export interface SessionLogSource {
   /** 来源标识（source_agent，写进审计 + 记忆 created_by_agent） */
   name: string;
   /** 解析器类型 */
-  parser: 'claude-jsonl' | 'workbuddy-md' | 'workbuddy-jsonl' | 'codex-jsonl' | 'jsonl' | 'markdown' | 'dsh-zstd-jsonl' | 'dsh-projcache' | 'webchat-md';
-  /** 会话日志目录（缺失 → 诚实 skip） */
+  parser: 'claude-jsonl' | 'workbuddy-md' | 'workbuddy-jsonl' | 'codex-jsonl' | 'scnet-jsonl' | 'zcode-sqlite' | 'jsonl' | 'markdown' | 'dsh-zstd-jsonl' | 'dsh-projcache' | 'webchat-md';
+  /** 会话日志目录（缺失 → 诚实 skip）；parser='zcode-sqlite' 时是 SQLite 库文件 */
   dir: string;
+  /** SQLite 库路径（仅 parser='zcode-sqlite'；缺省用 dir） */
+  dbPath?: string;
   /** 文件名过滤（缺省按 parser 选：jsonl 类 *.jsonl，markdown 类 *.md，dsh-zstd-jsonl 类 *.jsonl.zstd） */
   filePattern?: RegExp;
   /** 递归子目录（Claude projects 下的 jsonl 用） */
@@ -653,7 +819,8 @@ function countNewlines(buf: Buffer, end: number): number {
  * Codex 的 response_item 行不带 sessionId（只有首行 session_meta 有），用相对路径兜底。
  */
 function nativeSessionIdFor(src: SessionLogSource, _rel: string, m: ParsedMessage): string | undefined {
-  if (src.parser === 'dsh-projcache' || src.parser === 'webchat-md' || src.parser === 'codex-jsonl') return undefined;
+  // SCNet 的 session id 在文件头，parseLine 逐行拿不到；用相对路径作稳定原生定位。
+  if (src.parser === 'dsh-projcache' || src.parser === 'webchat-md' || src.parser === 'codex-jsonl' || src.parser === 'scnet-jsonl') return undefined;
   const sid = typeof m.session_id === 'string' ? m.session_id.trim() : '';
   return sid !== '' ? sid : undefined;
 }
@@ -730,6 +897,51 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
       skipped.push(`${src.name}: 目录不存在（${src.dir}）`);
       continue;
     }
+    // Zcode 是 SQLite 库，不是文件目录：直接读 session/message/part，走与 JSONL 相同的
+    // pushTurn / 角色白名单 / 幂等口径。没有行时如实 0 轮，不伪造。
+    if (src.parser === 'zcode-sqlite') {
+      let sessions: ZcodeSession[];
+      try {
+        sessions = await readZcodeSessions(src.dbPath ?? src.dir);
+      } catch (e) {
+        skipped.push(`${src.name}: SQLite 读取失败 ${String((e as Error)?.message ?? e)}`);
+        continue;
+      }
+      for (const s of sessions) {
+        if (shouldStop()) {
+          skipped.push(`${src.name}: 本轮已达限流上限 ${maxItemsPerRun}，剩余下周期续采`);
+          break;
+        }
+        const rel = `zcode/${s.session_id}`;
+        const key = `${src.name}:${rel}`;
+        let fileNew = 0;
+        for (let i = 0; i < s.messages.length; i++) {
+          if (shouldStop()) {
+            skipped.push(`${key}: 本轮已达限流上限 ${maxItemsPerRun}，剩余下周期`);
+            break;
+          }
+          if (fileNew >= (src.maxMessagesPerFile ?? 500)) {
+            skipped.push(`${key}: 超过单会话上限 ${src.maxMessagesPerFile ?? 500}，剩余下周期`);
+            break;
+          }
+          const m = s.messages[i];
+          pushTurn(src, rel, m, i);
+          if (!roles.includes(m.role)) { roleSkipped++; continue; }
+          const hash = sha256(`${m.content}|${m.session_id ?? ''}|${key}`);
+          if (seenHashes.has(hash)) { deduped++; continue; }
+          seenHashes.add(hash);
+          collected++;
+          fileNew++;
+          items.push({
+            key, agent: src.name, role: m.role, content: stripPluginInjection(m.content),
+            hash, seq: m.seq ?? i, category: src.category,
+          });
+          markProcessed();
+        }
+      }
+      cursors[`${src.name}:sqlite`] = { v: CURSOR_V, offset: 0, contentSha: '', lastRun: Date.now() };
+      continue;
+    }
     const pattern = src.filePattern ?? (
       src.parser === 'workbuddy-md' || src.parser === 'markdown' || src.parser === 'webchat-md' ? /\.md$/
       : src.parser === 'dsh-zstd-jsonl' ? /\.jsonl\.zstd$/
@@ -740,7 +952,7 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
     try {
       files = await listFiles(
         src.dir, pattern,
-        src.recursive ?? (src.parser === 'claude-jsonl' || src.parser === 'workbuddy-jsonl'),
+        src.recursive ?? (src.parser === 'claude-jsonl' || src.parser === 'workbuddy-jsonl' || src.parser === 'scnet-jsonl'),
         src.maxDepth ?? 4,
       );
     } catch (e) {
@@ -783,7 +995,7 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
         return '文件被重写（前缀指纹不一致）';
       };
 
-      if (src.parser === 'claude-jsonl' || src.parser === 'jsonl' || src.parser === 'workbuddy-jsonl' || src.parser === 'codex-jsonl') {
+      if (src.parser === 'claude-jsonl' || src.parser === 'jsonl' || src.parser === 'workbuddy-jsonl' || src.parser === 'codex-jsonl' || src.parser === 'scnet-jsonl') {
         // JSONL 增量（字节游标）：只处理完整 \n 结尾的行；未写完的尾行留到下周期
         const startOffset = prefixValid(prev?.offset ?? 0) ? (prev?.offset ?? 0) : 0;
         const why = startOffset === 0 ? resetReason(prev?.offset ?? 0) : null;
@@ -791,7 +1003,8 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
         const parse = src.parseLine ?? (
           src.parser === 'workbuddy-jsonl' ? parseWorkbuddyJsonl
             : src.parser === 'codex-jsonl' ? parseCodexJsonl
-              : parseClaudeJsonl
+              : src.parser === 'scnet-jsonl' ? parseScnetJsonl
+                : parseClaudeJsonl
         );
         let lineStart = startOffset;
         let fileNew = 0;
@@ -1204,7 +1417,7 @@ export interface DefaultSourcesOpts {
  * 只报告真实存在的路径；路径不存在就不编造“已安装”。
  * 2026-12-06 本机实测：
  *   · Trae CN 的会话库是 `ModularData/ai-agent/database.db`，文件头非 SQLite（加密），不能当明文读；
- *   · Zcode 的 `cli/db/db.sqlite` 有 session/message/part 表但本机 0 行；
+ *   · Zcode 已由 `readZcodeSessions()` 直读 session/message/part（本机 0 行，如实 idle）；
  *   · Cursor 只有 `~/.cursor/mcp.json`，没有可读会话文件；
  *   · Gemini CLI / Qwen Code 本机未安装（`~/.gemini`、`~/.qwen` 不存在），不硬扫。
  */
@@ -1241,8 +1454,6 @@ export function unsupportedAgentSessionSources(o: DefaultSourcesOpts = {}): Unsu
   };
   add('Trae Code CN', join(appData, 'Trae CN', 'ModularData', 'ai-agent', 'database.db'),
     '会话库为加密 SQLite（文件头非 SQLite），当前无解密/读取器；原 ~/.trae/sessions 不存在');
-  add('Zcode', join(home, '.zcode', 'cli', 'db', 'db.sqlite'),
-    'SQLite 有 session/message/part 表，但本机 0 行；原 ~/.zcode/sessions 不存在');
   add('Cursor', join(home, '.cursor'),
     '只有 mcp.json，没有可读会话文件；原 ~/.cursor/sessions 不存在');
   add('Cursor', join(appData, 'Cursor', 'User', 'globalStorage', 'state.vscdb'),
@@ -1251,11 +1462,6 @@ export function unsupportedAgentSessionSources(o: DefaultSourcesOpts = {}): Unsu
     '本机未发现会话文件；原 ~/.gemini/sessions 路径不成立，未硬扫');
   add('Qwen Code', join(home, '.qwen'),
     '本机未发现会话文件；原 ~/.qwen/sessions 路径不成立，未硬扫');
-  // 2026-12-07 实测：SCNet 的会话索引在 ~/.sclaw/agent/threads.json，正文是
-  // ~/.sclaw/agent/projects/**/sessions/*.jsonl；目录与凭据同根，当前未验证/适配其 JSONL 结构，
-  // 因此只报真实路径与原因，不硬扫、不把会话正文读进记忆库。
-  add('SCNet 计算服务', join(home, '.sclaw', 'agent', 'projects'),
-    '会话 JSONL 在客户端私有目录（~/.sclaw/agent/projects），当前未适配其结构；凭据同根，未硬扫');
   return out;
 }
 
@@ -1295,9 +1501,9 @@ const AGENT_SESSION_RULES: Record<string, AgentSessionRule> = {
   'workbuddy': { sources: ['workbuddy', 'workbuddy-projects'] },
   'qwen code': { sources: [], unsupportedAgent: 'Qwen Code', noStoreReason: '本机未发现 ~/.qwen（Qwen Code 未安装或没有会话文件）' },
   'trae code cn': { sources: [], unsupportedAgent: 'Trae Code CN', noStoreReason: '本机未发现 Trae CN 会话库' },
-  'zcode': { sources: [], unsupportedAgent: 'Zcode', noStoreReason: '本机未发现 Zcode 会话库' },
+  'zcode': { sources: ['zcode'], noStoreReason: '本机未发现 ~/.zcode/cli/db/db.sqlite' },
   'cursor': { sources: [], unsupportedAgent: 'Cursor', noStoreReason: '本机未发现 Cursor 会话文件' },
-  'scnet 计算服务': { sources: [], unsupportedAgent: 'SCNet 计算服务', noStoreReason: '本机未发现 SCNet 会话目录' },
+  'scnet 计算服务': { sources: ['scnet'], noStoreReason: '本机未发现 SCNet 会话目录' },
 };
 
 /**
@@ -1461,17 +1667,21 @@ export function defaultAgentSources(o: DefaultSourcesOpts = {}): SessionLogSourc
     filePattern: /^session-.*\.json$/,
   });
   // 扩展 agent 会话/记忆目录映射（按 agent 名 → 常见路径；目录不存在由 scan 诚实 skip）
-  const agentSourceMap: Record<string, { parser: SessionLogSource['parser']; dir: string; category: string; filePattern?: RegExp }> = {
+  const agentSourceMap: Record<string, { parser: SessionLogSource['parser']; dir: string; category: string; filePattern?: RegExp; name?: string }> = {
     // 2026-12-06 本机只读实测：Qoder CN 的会话在 .qoder-cn/projects/**/*.jsonl，
     // 行结构与 Claude Code 同构（type:user/assistant + message.content[].text）。
     'Qoder CN': { parser: 'claude-jsonl', dir: join(home, '.qoder-cn', 'projects'), category: 'context', filePattern: /\.jsonl$/ },
     // Codex CLI：~/.codex/sessions/rollout-*.jsonl，response_item.payload.role/content。
     'Codex': { parser: 'codex-jsonl', dir: join(home, '.codex', 'sessions'), category: 'context', filePattern: /\.jsonl$/ },
-    // 2026-12-06 实测：Trae CN / Zcode / Cursor / Gemini CLI / Qwen Code 都没有可读会话文件。
-    // 原映射的 `~/.trae/sessions`、`~/.zcode/sessions`、`~/.cursor/sessions`、`~/.gemini/sessions`、
-    // `~/.qwen/sessions` 全部不存在；Trae 的真实会话库是加密 SQLite，Zcode 的表为空，Cursor 只有 mcp.json。
-    // 因此不把它们塞进扫描源（避免每轮 skip 噪声 + 假装“已适配”），改由
-    // unsupportedAgentSessionSources() 在覆盖抽屉里如实列出真实路径与原因。
+    // SCNet 计算服务：pi-coding-agent v3 会话文件（session 头行 + message 行），
+    // 目录在客户端私有根 ~/.sclaw/agent/projects；只读扫描，不碰同根凭据。
+    'SCNet 计算服务': { parser: 'scnet-jsonl', name: 'scnet', dir: join(home, '.sclaw', 'agent', 'projects'), category: 'context', filePattern: /\.jsonl$/ },
+    // Zcode：session/message/part 三表 SQLite；只读打开，正文在 part.data.text。
+    'Zcode': { parser: 'zcode-sqlite', dir: join(home, '.zcode', 'cli', 'db', 'db.sqlite'), category: 'context' },
+    // 2026-12-06 实测：Trae CN / Cursor / Gemini CLI / Qwen Code 都没有可读会话文件。
+    // 原映射的 `~/.trae/sessions`、`~/.cursor/sessions`、`~/.gemini/sessions`、`~/.qwen/sessions`
+    // 全部不存在；Trae 的真实会话库是加密 SQLite，Cursor 只有 mcp.json。Zcode 已改为 SQLite 直读，
+    // SCNet 已改为 JSONL 直读；其余仍未登记为扫描源，由 unsupportedAgentSessionSources() 如实列出。
   };
   // 按白名单扩展（缺省：全部映射都进；传入 agents 白名单则只进白名单 + 默认 claude/workbuddy）
   const wantAll = !o.agents || o.agents.length === 0;
@@ -1479,7 +1689,7 @@ export function defaultAgentSources(o: DefaultSourcesOpts = {}): SessionLogSourc
     if (!wantAll && !o.agents!.includes(name)) continue;
     if (!existsSync(spec.dir)) continue; // 目录不存在就不注册：不把“未安装”伪装成“无匹配文件”
     out.push({
-      name: name.toLowerCase().replace(/\s+/g, '-'),
+      name: spec.name ?? name.toLowerCase().replace(/\s+/g, '-'),
       parser: spec.parser,
       dir: spec.dir,
       recursive: true,
