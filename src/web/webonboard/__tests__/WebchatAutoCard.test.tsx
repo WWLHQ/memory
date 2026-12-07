@@ -260,11 +260,14 @@ describe('WebchatAutoCard · 采集进行中', () => {
   });
 
   test('点「立即采一轮」：回执的 state 覆盖页面（不靠前端自己猜结果）', async () => {
+    // 页面按本机时区渲染；断言也按本机时区算，避免 CI（UTC）与本地（UTC+8）两套结果。
+    const at = new Date('2026-11-18T22:10:00+08:00').getTime();
+    const localHm = `${String(new Date(at).getHours()).padStart(2, '0')}:${String(new Date(at).getMinutes()).padStart(2, '0')}`;
     const run = vi.fn(async () => ({
       ok: true,
       state: base({
         lastRound: {
-          at: new Date('2026-11-18T22:10:00+08:00').getTime(), trigger: 'manual',
+          at, trigger: 'manual',
           results: [{ site: 'deepseek', status: 'exported', scanned: 4, exported: 2 }],
         },
       }),
@@ -278,7 +281,7 @@ describe('WebchatAutoCard · 采集进行中', () => {
     await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.getByTestId('wa-row-deepseek')).toBeTruthy());
     expect(screen.getByTestId('wa-row-deepseek').textContent).toContain('已导出');
-    expect(screen.getByTestId('wa-last-at').textContent).toContain('22:10');
+    expect(screen.getByTestId('wa-last-at').textContent).toContain(localHm);
   });
 });
 
