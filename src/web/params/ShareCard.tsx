@@ -71,8 +71,7 @@ export function ShareCard() {
 
   return (
     <section className="af-card" style={{ padding: 16 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-        <h3 style={{ margin: 0 }}>跨 Agent 共享</h3>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'baseline' }}>
         <span style={{ fontSize: 12, color: enabled ? '#0a7' : '#888' }}>{enabled ? '● 已启用' : '○ 未启用'}</span>
       </div>
       <p style={{ fontSize: 13, color: '#555', margin: '8px 0' }}>

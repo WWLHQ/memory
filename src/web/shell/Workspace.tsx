@@ -505,14 +505,14 @@ export function Workspace() {
     setMessage(`已切换到「${item.label}」。`);
   }, []);
 
-  // T3（§14.1）管理台默认视图：管理员登录后默认落「管理台」（复用 security.html 检查摘要页签）；
-  // 成员与未登录保持首页。只在会话身份首次解析时决定，且用户已手动切换过则不插手。
+  // 管理员登录后默认落「账号与安全」（检查摘要就是其首个页签）；成员与未登录保持首页。
+  // 只在会话身份首次解析时决定，且用户已手动切换过则不插手。
   useEffect(() => {
     if (adminDefaultAppliedRef.current || !identity) return;
     adminDefaultAppliedRef.current = true;
     if (identity.role === 'admin' && !userNavigatedRef.current) {
-      const admin = NAV.find((n): n is NavItem => n.kind === 'item' && n.id === 'admin-console');
-      if (admin) openView(admin);
+      const security = NAV.find((n): n is NavItem => n.kind === 'item' && n.id === 'security');
+      if (security) openView(security);
     }
   }, [identity, openView]);
 
@@ -948,15 +948,9 @@ export function Workspace() {
   }, [runShellShortcut, palOpen, keysOpen]);
 
   const navEntries = useMemo(() => {
-    // T3（§14.1）：「管理台」仅管理员可见；身份未确认（null）前同样不显示，避免成员登录前闪现。
-    // 剔除后若治理组变孤立分组则一并清理。
-    if (identity?.role !== 'admin') {
-      return NAV
-        .filter((e) => e.kind !== 'item' || e.id !== 'admin-console')
-        .filter((e, i, all) => e.kind !== 'group' || (i + 1 < all.length && all[i + 1].kind === 'item'));
-    }
-    return NAV;
-  }, [identity]);
+    // 「管理台」已并入「账号与安全」，不再有仅管理员可见的导航入口；这里只清理空分组。
+    return NAV.filter((e, i, all) => e.kind !== 'group' || (i + 1 < all.length && all[i + 1].kind === 'item'));
+  }, []);
   // v5 命令条面包屑：当前标签所属的导航分组名（按 NAV 顺序扫描，未命中时显示「工作台」）
   const activeNavGroup = useMemo(() => {
     let group = '';
@@ -1033,7 +1027,7 @@ export function Workspace() {
   // ── Ctrl+K 命令面板条目（v5）：原「文件/编辑/视图/工具/帮助」菜单 + Ribbon 全量命令收进面板；
   //    分组顺序见 views.ts PALETTE_GROUPS；无对应能力的命令置灰并写原因，绝不伪造执行结果。
   const paletteItems: PaletteItem[] = useMemo(() => {
-    // 「转到页面」：全量导航项（含管理台按当前身份过滤后的口径），前 8 个快捷视图带 Ctrl+N 提示
+    // 「转到页面」：全量导航项，前 8 个快捷视图带 Ctrl+N 提示
     const goItems: PaletteItem[] = navEntries
       .filter((e): e is NavItem => e.kind === 'item')
       .map((n) => ({

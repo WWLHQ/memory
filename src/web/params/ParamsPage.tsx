@@ -241,7 +241,6 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
               <section className="af-panel" data-testid="param-group-data">
                 <div className="af-ph"><h3>数据位置</h3><span className="hint">桌面壳真实落盘</span></div>
                 <div className="af-pb"><KbManagementCard section="data" /></div>
-            <div className="af-pb"><ShareCard /></div>
               </section>
               <section className="af-panel" data-testid="param-group-backup">
                 <div className="af-ph"><h3>自动备份</h3><span className="hint">每天一次</span></div>
@@ -254,6 +253,10 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
               <section className="af-panel" data-testid="param-group-audit">
                 <div className="af-ph"><h3>审计与同步</h3><span className="hint">只读</span></div>
                 <div className="af-pb"><AuditSyncCard /></div>
+              </section>
+              <section className="af-panel" data-testid="param-group-share" style={{ gridColumn: '1 / -1' }}>
+                <div className="af-ph"><h3>跨 Agent 共享</h3><span className="hint">只读投影 · 写回走 share_write</span></div>
+                <div className="af-pb"><ShareCard /></div>
               </section>
             </div>
           </div>

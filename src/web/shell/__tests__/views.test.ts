@@ -34,7 +34,7 @@ describe('壳层导航映射', () => {
     expect(pages.some((p) => PAGES[p].file === 'overview.html')).toBe(false);
   });
 
-  it('功能导航为五组 26 项，名称、顺序与真实页面一一对应（2026-12-06 批次82：「会话交接」改名「项目共享」并移入记忆管理组、排在反馈看板上面）', () => {
+  it('功能导航为五组 25 项，名称、顺序与真实页面一一对应（2026-12-07：「管理台」并入「账号与安全」，不再保留重复入口）', () => {
     const groups = NAV.flatMap((e) => e.kind === 'group' ? [e.label] : []);
     expect(groups).toEqual(['工作台', '记忆管理', '连接', '治理', '智能']);
 
@@ -65,8 +65,6 @@ describe('壳层导航映射', () => {
       { id: 'web-onboard', label: '网页端接入', page: 'webonboard' },
       { id: 'cost', label: '大模型配置', page: 'models' },
       { id: 'sync', label: '同步中枢', page: 'sync' },
-      // T3（§14.1）：管理台复用 security.html 检查摘要页签；成员侧由 Workspace 过滤不渲染
-      { id: 'admin-console', label: '管理台', page: 'security' },
       { id: 'params', label: '全局参数', page: 'params' },
       { id: 'security', label: '账号与安全', page: 'security' },
       { id: 'logs', label: '日志记录', page: 'logs' },
@@ -74,7 +72,7 @@ describe('壳层导航映射', () => {
       { id: 'setup', label: '首启向导', page: 'setup' },
       { id: 'assistant', label: '记忆助手', page: 'assistant' },
     ]);
-    expect(items).toHaveLength(26);
+    expect(items).toHaveLength(25);
     expect(PAGES.reflect.label).toBe('记忆反思页');
     expect(PAGES.sessions.file).toBe('sessions.html');
     // 旧的可展开子树、演示通览不再出现；首启向导已纳入治理组。

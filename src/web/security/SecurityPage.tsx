@@ -144,7 +144,7 @@ const REMEDY: Record<string, Remedy> = {
 export function SecurityPage() {
   useHostTheme();
   const [tab, setTab] = useState(0);
-  // T3（§14.1）：管理台入口 href '?tab=overview' → 落「检查摘要」页签（壳层管理台复用本页，不新增入口）
+  // 2026-12-07：管理台入口已并入本页，「管理台」不再是独立导航项；?tab=overview 仍兼容旧链接。
   useEffect(() => {
     const t = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('tab') : null;
     if (t === 'overview') setTab(0);

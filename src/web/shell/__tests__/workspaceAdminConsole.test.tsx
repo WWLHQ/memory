@@ -1,6 +1,6 @@
-// T3（管理员与成员权限设计 §14.1 / AC-9）：管理台默认视图。
-// - 管理员登录后壳层默认落「管理台」（复用 security.html?tab=overview），顶栏出现「管理员视图·操作留痕」与「回到工作台」；
-// - 成员登录后仍默认首页，导航不出现「管理台」项；
+// 2026-12-07：管理员默认视图（原管理台并入账号与安全）。
+// - 管理员登录后壳层默认落「账号与安全」（security.html，检查摘要是其首个页签）；
+// - 成员登录后仍默认首页，导航不出现「管理台」重复入口；
 // - 一键切回工作台不改变数据可用性（仅切视图）。
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -137,15 +137,15 @@ async function renderShell() {
   return r;
 }
 
-describe('T3 管理台默认视图（AC-9）', () => {
-  it('管理员登录后默认落「管理台」：激活标签为管理台、iframe 指向 security.html?tab=overview，顶栏角色为管理员且有「回到工作台」', async () => {
+describe('管理员默认视图（原管理台并入账号与安全）', () => {
+  it('管理员登录后默认落「账号与安全」：iframe 指向 security.html，顶栏角色为管理员且有「回到工作台」', async () => {
     localStorage.setItem(SESSION_STORAGE_KEY, 'sid_admin_console');
     m.ctx = ADMIN_CTX;
     const { container } = await renderShell();
     // 中心区按标签各挂一个 iframe，激活面板带 .active —— 断言必须取激活面板，不是第一个 iframe
     await waitFor(() => {
       const frame = container.querySelector('.page-pane.active iframe.page-frame') as HTMLIFrameElement | null;
-      expect(frame?.getAttribute('src')).toContain('/security.html?tab=overview');
+      expect(frame?.getAttribute('src')).toContain('/security.html');
     });
     // STRATUM 标题栏：管理员标识改为头像 + 「admin · 管理员」角色文案（原留痕徽标已并入角色说明）
     expect(screen.getByTestId('shell-role').textContent).toContain('admin · 管理员');
@@ -158,7 +158,7 @@ describe('T3 管理台默认视图（AC-9）', () => {
     m.ctx = ADMIN_CTX;
     const { container } = await renderShell();
     await waitFor(() => {
-      expect((container.querySelector('.page-pane.active iframe.page-frame') as HTMLIFrameElement | null)?.getAttribute('src')).toContain('/security.html?tab=overview');
+      expect((container.querySelector('.page-pane.active iframe.page-frame') as HTMLIFrameElement | null)?.getAttribute('src')).toContain('/security.html');
     });
     await act(async () => { fireEvent.click(screen.getByTestId('shell-back-workbench')); });
     await waitFor(() => {

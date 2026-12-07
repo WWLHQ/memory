@@ -63,13 +63,15 @@ test.describe('全局参数页', () => {
   // 全部用例带真实登录会话：保存走 /api/kernel/invoke 写入后端账本（刷新不丢）
   test.beforeEach(async ({ page }) => { await useSession(page, ADMIN_SID); });
 
-  test('系统页签可见「跨 Agent 共享」；纯浏览器如实报不可用，不伪造 rev', async ({ page }) => {
+  test('系统页签可见独立的「跨 Agent 共享」卡片；纯浏览器如实报不可用，不伪造 rev', async ({ page }) => {
     await page.goto(APP);
     await paramsTab(page, 3);
-    await expect(page.getByRole('heading', { name: '跨 Agent 共享' })).toBeVisible();
-    await expect(page.getByText(/只在桌面端可用/)).toBeVisible();
-    await expect(page.getByText('○ 未启用')).toBeVisible();
-    await expect(page.getByText('未导出')).toBeVisible();
+    const share = page.locator('[data-testid="param-group-share"]');
+    await expect(share.getByRole('heading', { name: '跨 Agent 共享' })).toBeVisible();
+    await expect(page.locator('[data-testid="param-group-data"]')).not.toContainText('跨 Agent 共享');
+    await expect(share).toContainText('只在桌面端可用');
+    await expect(share).toContainText('○ 未启用');
+    await expect(share).toContainText('未导出');
   });
 
   test('默认档位（中/数月/开/重要）+ 分类策略与计价入口各自落在正确页签', async ({ page }) => {
@@ -196,16 +198,21 @@ test.describe('全局参数页', () => {
     const backup = await box('[data-testid="param-group-backup"]');
     const shell = await box('[data-testid="param-group-shell"]');
     const audit = await box('[data-testid="param-group-audit"]');
+    const share = await box('[data-testid="param-group-share"]');
     expect(data).not.toBeNull();
     expect(backup).not.toBeNull();
     expect(shell).not.toBeNull();
     expect(audit).not.toBeNull();
+    expect(share).not.toBeNull();
     expect(data!.x).toBeLessThan(backup!.x);
     expect(Math.abs(data!.y - backup!.y)).toBeLessThanOrEqual(1);
     expect(Math.abs(data!.w - backup!.w)).toBeLessThanOrEqual(1);
     expect(shell!.y).toBeGreaterThan(data!.y);
     expect(Math.abs(shell!.y - audit!.y)).toBeLessThanOrEqual(1);
     expect(Math.abs(shell!.w - audit!.w)).toBeLessThanOrEqual(1);
+    // 跨 Agent 共享：独占整行，位于系统两列之上方，宽度 = 数据位置 + 间距 + 自动备份
+    expect(share!.y).toBeGreaterThan(shell!.y);
+    expect(Math.abs(share!.w - (backup!.x + backup!.w - data!.x))).toBeLessThanOrEqual(2);
 
     // 高级：底层参数独占整行，宽度 = 系统页一整行
     await paramsTab(page, 4);
