@@ -335,9 +335,6 @@
 | [src/web/dispute/types.ts](src/web/dispute/types.ts) | 47 | 冲突裁决页（REQ-006 / P7）数据模型 | ConflictRecord(type), ConflictAudit(type), ConflictType(type), Verdict(type) |
 | [src/web/dispute/useDisputeMirror.ts](src/web/dispute/useDisputeMirror.ts) | 24 | 冲突裁决页后端镜像（阶段5-C 口径统一）：真接 home server POST /api/mirror/audit。 | useDisputeMirror(fn), DisputeMirror(type) |
 | [src/web/dispute/useToast.tsx](src/web/dispute/useToast.tsx) | 22 | 轻量 toast hook（T5）：返回展示节点与 show(msg) | useToast(fn) |
-| [src/web/feedbackLoop/FeedbackLoopPage.tsx](src/web/feedbackLoop/FeedbackLoopPage.tsx) | 408 | 反馈看板 · 按功能重构设计稿：总览 / 生命周期 / 指标明细。 | FeedbackLoopPage(fn) |
-| [src/web/feedbackLoop/feedbackLoopEntry.tsx](src/web/feedbackLoop/feedbackLoopEntry.tsx) | 9 | — | — |
-| [src/web/feedbackLoop/metrics.ts](src/web/feedbackLoop/metrics.ts) | 334 | 反馈闭环验收看板 · 真实数据聚合（只读） | buildFeedbackLoopSnapshot(fn), collectFeedbackLoopSnapshot(fn), MetricValue(type), AcceptanceMetric(type), PurificationSnapshot(type), LifecycleBoard(type), FeedbackLoopSnapshot(type), Quality(type) |
 | [src/web/feedback/FeedbackForm.tsx](src/web/feedback/FeedbackForm.tsx) | 202 | 记忆反馈表单（按设计稿重建）：选择记忆 → 判断卡 → 星级 → 原因 → 提交。 | FeedbackForm(fn) |
 | [src/web/feedback/FeedbackPage.tsx](src/web/feedback/FeedbackPage.tsx) | 366 | 记忆反馈（按设计稿「反馈页_设计稿_按功能重构」重建）： | FeedbackPage(fn) |
 | [src/web/feedback/StatCards.tsx](src/web/feedback/StatCards.tsx) | 38 | 反馈统计 KPI（按设计稿重建）：确认 / 拒绝 / 争议 / 信任累计 / 平均评分。 | StatCards(fn) |
@@ -347,6 +344,9 @@
 | [src/web/feedback/types.ts](src/web/feedback/types.ts) | 28 | 用户反馈页（REQ-006 / P9）数据模型 | FeedbackDraft(type), InjectedContext(type), FeedbackRecord(type), FeedbackAction(type) |
 | [src/web/feedback/useFeedbackMirror.ts](src/web/feedback/useFeedbackMirror.ts) | 21 | 用户反馈页后端镜像（阶段5-C 口径统一）：真接 home server POST /api/mirror/audit。 | useFeedbackMirror(fn), FeedbackMirror(type) |
 | [src/web/feedback/useToast.tsx](src/web/feedback/useToast.tsx) | 13 | — | useToast(fn) |
+| [src/web/feedbackLoop/FeedbackLoopPage.tsx](src/web/feedbackLoop/FeedbackLoopPage.tsx) | 408 | 反馈看板 · 按功能重构设计稿：总览 / 生命周期 / 指标明细。 | FeedbackLoopPage(fn) |
+| [src/web/feedbackLoop/feedbackLoopEntry.tsx](src/web/feedbackLoop/feedbackLoopEntry.tsx) | 9 | — | — |
+| [src/web/feedbackLoop/metrics.ts](src/web/feedbackLoop/metrics.ts) | 334 | 反馈闭环验收看板 · 真实数据聚合（只读） | buildFeedbackLoopSnapshot(fn), collectFeedbackLoopSnapshot(fn), MetricValue(type), AcceptanceMetric(type), PurificationSnapshot(type), LifecycleBoard(type), FeedbackLoopSnapshot(type), Quality(type) |
 | [src/web/growth/DedupCards.tsx](src/web/growth/DedupCards.tsx) | 142 | P14-T3 自净化侧组件：五维评分卡 + 短路嫁接流程 + 24h 统计 + 开发者调参（6.1/6.2，G7） | DedupCard(fn), ShortCircuitFlow(fn), DevTunePanel(fn) |
 | [src/web/growth/EvolutionSettingsCard.tsx](src/web/growth/EvolutionSettingsCard.tsx) | 213 | M0-5：自生长进化设置卡 —— 频率可改（周期/时间）+ 参数可配 + 可行性预测。 | EvolutionSettingsCard(fn) |
 | [src/web/growth/EvolutionTimelineCard.tsx](src/web/growth/EvolutionTimelineCard.tsx) | 210 | M4：进化时间线 + 参数漂移仪表（展示层，只渲染真实审计投影）。 | EvolutionTimelineCard(fn) |
@@ -1090,9 +1090,6 @@ src/web/dispute/logic.ts b04da1d87595
 src/web/dispute/types.ts 40691f542f42
 src/web/dispute/useDisputeMirror.ts a2f4cf373f8e
 src/web/dispute/useToast.tsx c650d8662672
-src/web/feedbackLoop/FeedbackLoopPage.tsx 076e0f50c7b3
-src/web/feedbackLoop/feedbackLoopEntry.tsx 14087c40bc0b
-src/web/feedbackLoop/metrics.ts a79997706799
 src/web/feedback/FeedbackForm.tsx 5333749a4e87
 src/web/feedback/FeedbackPage.tsx 95dad9667e8e
 src/web/feedback/StatCards.tsx 62abd45eb5ce
@@ -1102,6 +1099,9 @@ src/web/feedback/logic.ts 2c28f2609d15
 src/web/feedback/types.ts 938ae560ed3e
 src/web/feedback/useFeedbackMirror.ts 6bd1d844d78c
 src/web/feedback/useToast.tsx 85cd09d2e1f5
+src/web/feedbackLoop/FeedbackLoopPage.tsx 076e0f50c7b3
+src/web/feedbackLoop/feedbackLoopEntry.tsx 14087c40bc0b
+src/web/feedbackLoop/metrics.ts a79997706799
 src/web/growth/DedupCards.tsx 33cdfdbd50d7
 src/web/growth/EvolutionSettingsCard.tsx 6bb9d28af224
 src/web/growth/EvolutionTimelineCard.tsx 9bcda02c8208

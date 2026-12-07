@@ -116,7 +116,11 @@ for (const dir of SCAN_DIRS) {
   const abs = join(ROOT, dir);
   if (existsSync(abs)) files.push(...(await walk(abs)));
 }
-files.sort();
+// 按归一化相对路径排序：绝对路径在 Windows 用 `\\`、Linux 用 `/`，
+// 直接 sort 会让 `feedback/` 与 `feedbackLoop/` 在两个平台得到相反顺序，
+// 导致同一份索引在 Linux CI 上被误判为过期。
+const relKey = (abs) => relative(ROOT, abs).split(sep).join('/');
+files.sort((a, b) => (relKey(a) < relKey(b) ? -1 : relKey(a) > relKey(b) ? 1 : 0));
 
 const entries = [];
 for (const abs of files) {
@@ -140,7 +144,7 @@ for (const dir of DOC_DIRS) {
 }
 const readme = join(ROOT, 'README.md');
 if (existsSync(readme)) docFiles.push(readme);
-docFiles.sort();
+docFiles.sort((a, b) => (relKey(a) < relKey(b) ? -1 : relKey(a) > relKey(b) ? 1 : 0));
 
 const docEntries = [];
 for (const abs of docFiles) {
