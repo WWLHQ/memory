@@ -33,8 +33,7 @@ export async function seedLogsLedger(entries: LogEntry[] = SEED_LOGS): Promise<v
     await storage.appendAudit({
       request_id: e.request_id,
       action: e.action as AuditRecord['action'],
-      // 日志页的 collector 是展示分类，不是内核端形态；落审计时不伪造 Form。
-      form: e.form === 'unknown' || e.form === 'collector' ? undefined : e.form,
+      form: e.form === 'unknown' ? undefined : e.form,
       ts: Date.parse(e.ts),
       detail: { message: e.message, level: e.level, extra: e.extra ?? {} },
     });
