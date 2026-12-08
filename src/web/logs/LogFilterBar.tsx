@@ -17,7 +17,7 @@ const LEVELS: { value: LogFilter['level']; label: string }[] = [
   { value: 'warn', label: '警告' },
   { value: 'error', label: '错误' },
 ];
-const FORMS: LogForm[] = ['desktop', 'web', 'mobile', 'mac', 'linux', 'cli', 'unknown'];
+const FORMS: LogForm[] = ['desktop', 'web', 'mobile', 'mac', 'linux', 'cli', 'collector', 'unknown'];
 
 export function LogFilterBar({ filter, onChange, onReset, count }: Props) {
   const [open, setOpen] = useState(false);

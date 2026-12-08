@@ -831,7 +831,7 @@ export function AgentOnboardPage() {
                       >
                         <div className="agent-logo">{initials(a.name)}</div>
                         <div style={{ minWidth: 0 }}>
-                          <div className="agent-name"><b>{a.name}</b><span className={`badge ${stt.cls}`}>{stt.text}</span><span className="badge plain">优先 {a.badge.toUpperCase()}</span></div>
+                          <div className="agent-name"><b>{a.name}</b><span className={`badge ${stt.cls}`}>{stt.text}</span></div>
                           <div className="agent-sub"><span>最近检测 {last}</span><span className="sep" /><span>{credential ? '凭据已配置' : '凭据未配置'}</span><span className="sep" /><span>探测 {st?.tests ?? 0} 次</span></div>
                           <div className="agent-metrics"><span>通过率<b>{conn}</b></span><span>平均耗时<b>{lat}</b></span><span>凭据<b>{keyMask}</b></span></div>
                         </div>
@@ -856,16 +856,6 @@ export function AgentOnboardPage() {
                 </div>
               </section>
 
-              <section className="card" data-testid="mcp-moved-entry">
-                <div className="card-hd">
-                  <h2>MCP 客户端</h2><span className="badge info">独立页</span>
-                  <span className="right"><button className="btn sm" type="button" data-testid="mcp-moved-open" onClick={() => {
-                    if (window.parent && window.parent !== window) requestShellView('mcp-clients');
-                    else window.location.href = 'mcp.html';
-                  }}>打开 MCP 接入 →</button></span>
-                </div>
-                <div className="card-bd"><div className="note">客户端清单、配置写入与实测连通，统一在「MCP 接入」维护，本页不再重复。</div></div>
-              </section>
             </div>
 
             <aside className="rail">
@@ -983,7 +973,6 @@ export function AgentOnboardPage() {
                     return (
                       <div className={`found${d.bound ? '' : ' unbound'}`} key={d.name} data-disc={i}>
                         <div className="found-head">
-                          <span className={`af-badge ${d.badge === 'p0' ? 'acc' : d.badge === 'p1' ? 'ok' : d.badge === 'p2' ? 'warn' : ''}`}>{d.label}</span>
                           <b>{d.name}</b>
                           {st}
                           <span className="found-actions">
@@ -1015,7 +1004,6 @@ export function AgentOnboardPage() {
                   <div className="found" key={f.agent}>
                     <div className="found-head">
                       <b>{f.agent}</b>
-                      <span className="badge">{f.label}</span>
                       <span className="found-actions"><button className="btn xs" type="button" onClick={() => onAddCardForInstalled(f)}>新增接入卡片</button></span>
                     </div>
                     <div className="found-meta mini">{f.via === 'cli' ? 'CLI' : f.via === 'app' ? '桌面端' : f.via === 'startmenu' ? '开始菜单' : f.via === 'config' ? '配置文件' : '注册表'} · {f.source}{f.version ? ` · v${f.version}` : ''}</div>

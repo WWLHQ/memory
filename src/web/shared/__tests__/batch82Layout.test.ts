@@ -34,4 +34,18 @@ describe('批次82 版式契约', () => {
     expect(css).toContain('.sec-audit-chain { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }');
     expect(css).toContain('.sec-audit-chain { grid-template-columns: repeat(2, minmax(0, 1fr)); }');
   });
+
+  it('2026-12-07：安全检查与加密基线等高、快捷入口已取消', () => {
+    const css = readFileSync(`${ROOT}/src/web/security/securityWorkspace.css`, 'utf8');
+    const grid = css.match(/\.sec-overview-grid \{[\s\S]*?\}/);
+    expect(grid?.[0]).toContain('align-items: stretch');
+    expect(css).toContain('.sec-overview-grid .cx-stack > .cx-panel { flex: 1; }');
+    // 反向锁：快捷入口卡片样式/按钮不得回流（security-jump-audit 是审计页独立入口，不在该卡片）
+    expect(css).not.toContain('.sec-shortcuts');
+    const page = readFileSync(`${ROOT}/src/web/security/SecurityPage.tsx`, 'utf8');
+    for (const id of ['security-jump-accounts', 'security-jump-policy', 'security-jump-l0', 'security-jump-danger']) {
+      expect(page).not.toContain(id);
+    }
+    expect(page).not.toMatch(/<h3>快捷入口<\/h3>/);
+  });
 });

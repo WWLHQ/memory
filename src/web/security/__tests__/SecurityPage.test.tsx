@@ -472,8 +472,8 @@ describe('SecurityPage (P12-T4 编排)', () => {
     }
     // 未注入 L0 密钥环 → 读数如实写「不可用」，不伪造「已解锁」
     await waitFor(() => expect(readout).toHaveTextContent('不可用'));
-    // 快捷入口真跳转到密码策略面板
-    fireEvent.click(screen.getByTestId('security-jump-policy'));
-    expect(screen.getByTestId('pwd-upper')).toBeInTheDocument();
+    // 快捷入口已取消（2026-12-07 用户要求）：概览区不再有跳转按钮
+    expect(screen.queryByText('快捷入口')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('security-jump-policy')).not.toBeInTheDocument();
   });
 });

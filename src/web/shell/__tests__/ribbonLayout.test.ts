@@ -37,6 +37,9 @@ describe('STRATUM 壳层版式契约', () => {
     expect(workspace).toContain('tb-sub');
     const cmdEntryBlock = css.match(/\.cmd-entry\s*\{[^}]*\}/)?.[0] ?? '';
     expect(cmdEntryBlock).not.toContain('margin: 0 auto');
+    // 2026-12-07 用户要求：搜索栏宽度缩窄一半 420px→210px；锁死防回潮
+    expect(cmdEntryBlock).toMatch(/flex:\s*0 1 210px/);
+    expect(cmdEntryBlock).not.toMatch(/flex:\s*0 1 420px/);
     const titlebarBlock = css.match(/\.titlebar\s*\{[^}]*\}/)?.[0] ?? '';
     expect(titlebarBlock).not.toContain('justify-content: center');
   });

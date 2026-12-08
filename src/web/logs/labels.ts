@@ -25,7 +25,7 @@ export const ACTION_LABEL: Record<string, string> = {
 
 export const FORM_LABEL: Record<string, string> = {
   desktop: '桌面', web: '网页', mobile: '移动', mac: 'macOS', linux: 'Linux', cli: '命令行',
-  unknown: '未记录',
+  collector: '采集器', unknown: '未记录',
 };
 
 export const LEVEL_LABEL: Record<string, string> = {

@@ -20,9 +20,6 @@ const SIGNALS = [
   { value: 'manual', label: '手动兜底', defChecked: true },
 ] as const;
 
-/** 徽标 p0/p1/p2/p3 → 设计稿 af-badge 同色系 */
-const BADGE_CLS: Record<string, string> = { p0: 'acc', p1: 'ok', p2: 'warn', p3: '' };
-
 interface Props {
   form: Form;
   discovered: DiscoveredAgent[];
@@ -50,8 +47,6 @@ interface Props {
 }
 
 interface FoundCardProps {
-  badge: string;
-  label: string;
   name: string;
   unbound?: boolean;
   dataDisc?: number;
@@ -59,12 +54,11 @@ interface FoundCardProps {
   meta: ReactNode;
 }
 
-/** 接入卡片统一外壳：首行 badge + 名称 + 右侧操作，次行元信息；发现卡片与已安装卡片共用。 */
-function FoundCard({ badge, label, name, unbound = false, dataDisc, actions, meta }: FoundCardProps) {
+/** 接入卡片统一外壳：首行名称 + 右侧操作，次行元信息；优先级徽标已取消（2026-12-07 用户要求）。 */
+function FoundCard({ name, unbound = false, dataDisc, actions, meta }: FoundCardProps) {
   return (
     <div className={`found${unbound ? ' unbound' : ''}`} data-disc={dataDisc}>
       <div className="found-head">
-        <span className={`af-badge ${BADGE_CLS[badge] ?? ''}`}>{label}</span>
         <b>{name}</b>
         <span className="found-actions">{actions}</span>
       </div>
@@ -158,8 +152,6 @@ export function OneClickOnboard(props: Props) {
                 return (
                   <FoundCard
                     key={d.name}
-                    badge={d.badge}
-                    label={d.label}
                     name={d.name}
                     unbound={!d.bound}
                     dataDisc={i}
@@ -198,8 +190,6 @@ export function OneClickOnboard(props: Props) {
                 {freshInstalled && freshInstalled.length > 0 && freshInstalled.map((f) => (
                   <FoundCard
                     key={f.agent}
-                    badge={f.badge}
-                    label={f.label}
                     name={f.agent}
                     actions={
                       <button className="af-btn sm" onClick={() => props.onAddCardForInstalled?.(f)}>

@@ -1,12 +1,15 @@
 /* 账号与安全页的局部版式（批次 E）。通用骨架在 shared/cxPage.css，
-   这里只放概览表、基线、快捷入口、场景卡与审计读数等本页专用排版。 */
+   这里只放概览表、基线、场景卡与审计读数等本页专用排版。 */
 
 .sec-overview-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.65fr) minmax(280px, 1fr);
   gap: 12px;
-  align-items: start;
+  /* 安全检查（左）与加密基线（右）等高对齐；2026-12-07 取消快捷入口后右列只余一卡 */
+  align-items: stretch;
 }
+/* 右列单卡撑满网格行高，与左列安全检查底边齐平 */
+.sec-overview-grid .cx-stack > .cx-panel { flex: 1; }
 .sec-cols { display: flex; gap: 12px; align-items: flex-start; }
 .sec-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 .sec-checks { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
@@ -22,10 +25,6 @@
 .sec-baseline span { color: var(--muted); font-size: 10.5px; }
 .sec-baseline b { color: var(--ink); font: 600 11.5px var(--mono); overflow-wrap: anywhere; }
 .sec-baseline em { color: var(--faint); font-style: normal; font-size: 10.5px; }
-
-.sec-shortcuts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
-.sec-shortcuts .cx-btn { justify-content: space-between; width: 100%; padding: 0 9px; }
-.sec-shortcuts b { color: var(--muted); font: 600 10.5px var(--mono); }
 
 .sec-mini { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 8px 0 0; color: var(--muted); font-size: 11px; }
 .sec-mini span { min-width: 0; }
@@ -60,5 +59,5 @@
   .sec-issue-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 560px) {
-  .sec-baseline, .sec-shortcuts, .sec-audit-chain { grid-template-columns: 1fr; }
+  .sec-baseline, .sec-audit-chain { grid-template-columns: 1fr; }
 }

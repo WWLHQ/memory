@@ -2,8 +2,8 @@
 // 规格：§1 数据模型 / §2.1 过滤 / §2.3 异常分类 / §2.4 L0 授权 / R-LOG1~8。
 
 export type LogLevel = 'info' | 'warn' | 'error';
-/** 端（19.10）；unknown = 审计行未记录 form，不得用 web 冒充 */
-export type LogForm = 'desktop' | 'web' | 'mobile' | 'mac' | 'linux' | 'cli' | 'unknown';
+/** 端（19.10）；collector = 审计行无 form 时从 detail.source 兜底；unknown = 两者皆无 */
+export type LogForm = 'desktop' | 'web' | 'mobile' | 'mac' | 'linux' | 'cli' | 'collector' | 'unknown';
 
 /** 全动作枚举（4.3.1 全量子集，§0）；与内核 AuditAction 保持同一口径 */
 export type LogAction =

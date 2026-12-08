@@ -109,7 +109,7 @@ export function AgentCard(props: AgentCardProps) {
           <div className="agent-logo">{initials(a.name)}</div>
           <div style={{ minWidth: 0 }}>
             <h2>{a.name}</h2>
-            <div className="sub">优先 {a.badge.toUpperCase()} · {tenantOverride ?? a.tenant}</div>
+            <div className="sub">{tenantOverride ?? a.tenant}</div>
           </div>
         </div>
 

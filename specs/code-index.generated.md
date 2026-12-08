@@ -3,7 +3,7 @@
 > 由 `npm run code:index` 生成，请勿手改；改代码/文档后重跑即可。
 > 用法：先在本表定位文件与导出符号，再只读该文件的局部区间（省 token、少误改）。
 
-共 559 个源码文件、205 个文档。
+共 559 个源码文件、206 个文档。
 
 ## e2e
 
@@ -692,6 +692,7 @@
 | [specs/MANUAL-TEST-FIX-BATCH-65.md](specs/MANUAL-TEST-FIX-BATCH-65.md) | 51 | 批次65 · OPT-6 审计索引 + 看板窗口化查询（打包） |
 | [specs/MANUAL-TEST-FIX-BATCH-66.md](specs/MANUAL-TEST-FIX-BATCH-66.md) | 54 | 批次66 · Reflect S2 写回审批收口（打包，未提交） |
 | [specs/MANUAL-TEST-FIX-BATCH-67.md](specs/MANUAL-TEST-FIX-BATCH-67.md) | 53 | 批次67 · Reflect S3 闭环（打包，未提交） |
+| [specs/MANUAL-TEST-FIX-BATCH-68.md](specs/MANUAL-TEST-FIX-BATCH-68.md) | 40 | 批次68 · 12-07 UI 收敛（接入页/安全页/命令框/日志采集器端） |
 | [specs/MANUAL-TEST-FIX-BATCH-7.md](specs/MANUAL-TEST-FIX-BATCH-7.md) | 159 | status: done |
 | [specs/MANUAL-TEST-FIX-BATCH-8.md](specs/MANUAL-TEST-FIX-BATCH-8.md) | 143 | status: done |
 | [specs/MANUAL-TEST-FIX-BATCH-9.md](specs/MANUAL-TEST-FIX-BATCH-9.md) | 211 | status: done |
@@ -710,7 +711,7 @@
 | [specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md](specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md) | 102 | 批次 B 类 · 远端 PG 中枢（B4）+ 多机硬过滤（B1）+ 真实精炼（B3）方案 |
 | [specs/STRATUM-设计系统规格.md](specs/STRATUM-设计系统规格.md) | 100 | STRATUM 设计系统规格（方案A · 层析） |
 | [specs/acceptance.md](specs/acceptance.md) | 80 | title: 验收标准 |
-| [specs/code-map.md](specs/code-map.md) | 2749 | status: draft |
+| [specs/code-map.md](specs/code-map.md) | 2759 | status: draft |
 | [specs/demo-data-baseline.md](specs/demo-data-baseline.md) | 116 | 演示/种子数据基线清单（批次42 · 阶段0 冻结） |
 | [specs/memory-loop-enhancement-plan.md](specs/memory-loop-enhancement-plan.md) | 118 | 记忆闭环增强方案（回显 × 进化 × 生命周期 × 画像） |
 | [specs/project_id配置化_工程化落地方案.md](specs/project_id配置化_工程化落地方案.md) | 395 | project_id 配置化 · 工程化落地方案 |
@@ -1461,6 +1462,7 @@ specs/MANUAL-TEST-FIX-BATCH-64.md bbee33e11ca4
 specs/MANUAL-TEST-FIX-BATCH-65.md f4361310af32
 specs/MANUAL-TEST-FIX-BATCH-66.md 97781417e11b
 specs/MANUAL-TEST-FIX-BATCH-67.md 445a7c4fe28f
+specs/MANUAL-TEST-FIX-BATCH-68.md b3cf6c8002d6
 specs/MANUAL-TEST-FIX-BATCH-7.md ae151c45c321
 specs/MANUAL-TEST-FIX-BATCH-8.md 486d92ec3ba0
 specs/MANUAL-TEST-FIX-BATCH-9.md 447ad4b41a67
@@ -1479,7 +1481,7 @@ specs/ROADMAP-批次45-租户归一与成员密钥域模型-方案.md 633abaaaad
 specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md 0c7857454a7d
 specs/STRATUM-设计系统规格.md 375da8d11302
 specs/acceptance.md 22e711c8939c
-specs/code-map.md 532c16d462aa
+specs/code-map.md 95312ef13184
 specs/demo-data-baseline.md 1d9af215ac78
 specs/memory-loop-enhancement-plan.md f47ac02bca3d
 specs/project_id配置化_工程化落地方案.md aecc14b503c9

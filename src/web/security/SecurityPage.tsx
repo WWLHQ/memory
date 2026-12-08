@@ -83,9 +83,6 @@ const L0_ACTION_TEXT: Record<string, string> = {
   security_change: '安全变更',
 };
 
-/** 维护页签登记的真实任务数（与页面卡片一一对应；不再用 issues 现算） */
-const MAINT_TASK_COUNT = 11;
-
 type CheckTone = 'ok' | 'warn' | 'err' | 'info' | 'hint';
 
 interface Remedy {
@@ -638,18 +635,6 @@ return (
                   </p>
                   <div className="cx-toolbar" style={{ marginTop: 8 }}>
                     <button type="button" className="cx-btn" data-testid="security-refresh-checks" onClick={() => void refreshChecks()}>重新读取</button>
-                  </div>
-                </div>
-              </section>
-
-              <section className="cx-panel">
-                <div className="cx-ph"><h3>快捷入口</h3><span className="hint">按需跳转</span></div>
-                <div className="cx-pb">
-                  <div className="sec-shortcuts">
-                    <button type="button" className="cx-btn" data-testid="security-jump-accounts" onClick={() => jumpToTab(1, 'admin-accounts-card')}>成员与角色 <b>{role === 'admin' ? accounts.length : '未取数'}</b></button>
-                    <button type="button" className="cx-btn" data-testid="security-jump-policy" onClick={() => jumpToTab(1, 'pwd-upper')}>密码策略 <b>{policyErr ? '默认值' : policy.min_len}</b></button>
-                    <button type="button" className="cx-btn" data-testid="security-jump-l0" onClick={() => jumpToTab(1, 'l0-admin-card')}>解锁 L0 <b>{memberL0Limited ? '成员只读' : l0Err ? '不可用' : l0?.write_unlocked ? '已解锁' : '锁定'}</b></button>
-                    <button type="button" className="cx-btn" data-testid="security-jump-danger" onClick={() => setTab(3)}>维护任务 <b>{MAINT_TASK_COUNT}</b></button>
                   </div>
                 </div>
               </section>

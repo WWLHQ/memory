@@ -15,7 +15,7 @@ function rec(action: string, detail: Record<string, unknown>, extra: Partial<Aud
 }
 
 describe('真实账本映射（无 message/level/form 的历史行）', () => {
-  it('detail.error 判 error；缺 form 记未记录，不伪造 web；agent 从 detail 取', () => {
+  it('detail.error 判 error；缺 form 时从 detail.source 兜底显示采集器；agent 从 detail 取', () => {
     const e = toLogEntry(rec('write', {
       source: 'collector',
       agent: 'workbuddy-projects',
@@ -23,11 +23,17 @@ describe('真实账本映射（无 message/level/form 的历史行）', () => {
       mem_id: 'mem_01TEST',
     }));
     expect(e.level).toBe('error');
-    expect(e.form).toBe('unknown');
+    expect(e.form).toBe('collector');
     expect(e.agent).toBe('workbuddy-projects');
     expect(e.message).toContain('E_L0_LOCKED');
     expect(e.message).not.toContain('{"');
     expect(e.extra?.mem_id).toBe('mem_01TEST');
+  });
+
+  it('端兜底只认已知 form 取值：未知 source 仍 unknown，绝不伪造；行内 form 优先', () => {
+    expect(toLogEntry(rec('write', { source: 'mystery-backend' })).form).toBe('unknown');
+    expect(toLogEntry(rec('write', { source: 'collector' })).form).toBe('collector');
+    expect(toLogEntry(rec('write', { source: 'collector' }, { form: 'desktop' as AuditRecord['form'] })).form).toBe('desktop');
   });
 
   it('recall 用 hits/latency 生成人话，不回落 JSON', () => {

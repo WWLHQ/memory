@@ -602,9 +602,10 @@ html[data-theme='dark'] .app-mark {
 }
 .tb-tag.ro { color: var(--amber); background: transparent; }
 
-/* 命令框（2026-11-21 用户要求：顶栏内容全部靠左，不再居中）：⌕ 前缀 + 占位 + <kbd>Ctrl K</kbd> */
+/* 命令框（2026-11-21 用户要求：顶栏内容全部靠左，不再居中）：⌕ 前缀 + 占位 + <kbd>Ctrl K</kbd>
+   2026-12-07 用户要求：搜索栏宽度缩窄一半 420px→210px */
 .cmd-entry {
-  flex: 0 1 420px;
+  flex: 0 1 210px;
   min-width: 0;
   height: 28px;
   margin: 0;

@@ -2746,3 +2746,13 @@ status: draft
 |---|---|---|
 | 存为反思草稿 | `web/reflect/ReflectPage.tsx` `RunDetailModal`：类型下拉（insight/decision/pitfall/note）+「存为草稿」，`persistReflectDraft({run_id, kind, project_id?})`；非管理员、非成功运行禁用并在 hint 写明原因；服务端拒绝（如 `E_WRITEBACK_OFF`）原样展示不冒充成功；成功显示草稿号/版本/证据数与单源多源 | `ReflectPage.test.tsx`「OPT-4 反思库页面」5 例（禁用/成功/拒绝/检索/空态） |
 | 反思库检索 | 同文件 `LibraryView`：记录页第三签「反思库」，项目 + 关键词 +「含草稿」，调 `searchReflections({project_id, query, limit:20, include_drafts})`；行内草稿/弱证据标签、证据数徽标（≥2 绿 / 1 黄）、命中词、截断省略号、扫描/命中/展示三计数 | 同上；断言默认 `include_drafts:false`、空关键词不检索、零命中如实写扫描与命中数 |
+
+### 批次68（2026-12-07）：UI 收敛（接入页/安全页/命令框/日志采集器端）
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 接入页取消优先级徽标与「MCP 入口卡」 | `web/AgentOnboard/views.tsx`（AgentCard 去 badge、去 mcp-moved 卡）、`AgentOnboardPage.tsx` | `components.test.tsx`（徽标/入口卡零 DOM）、`AgentOnboardPage.test.tsx` |
+| 安全页取消快捷入口、左右列等高 | `web/security/SecurityPage.tsx`（去 sec-shortcuts/jumpToTab/MAINT 主），`securityWorkspace.css`（右列单卡拉伸） | `SecurityPage.test.tsx`、`batch82Layout.test.ts`「等高」 |
+| 标题栏命令框 420px → 210px | `web/shell/theme.css` `.cmd-entry` | `ribbonLayout.test.ts`（C 闸变异：改回 420px → 1 例红） |
+| 日志页新增「采集器」端 | `web/logs/coreLogs.ts`（`sourceForm` 由 `detail.source` 兜底）、`types.ts`、`Home/programLogLabels.ts` | `coreLogs.test.ts`（真有 source 才归采集器，不猜） |
+

@@ -144,18 +144,18 @@ describe('壳层导航映射', () => {
     expect(paramsPage).not.toContain('WebchatAutoCard');
   });
 
-  it('2026-11-21：MCP 接入独立成页并将客户端状态整块迁出 Agent 页；自带插件导出卡迁至网页端接入页', () => {
+  it('2026-11-21：MCP 接入独立成页并将客户端状态整块迁出 Agent 页；自带插件导出卡迁至网页端接入页（2026-12-07 起连入口卡也取消）', () => {
     const vite = readFileSync(`${ROOT}/vite.config.ts`, 'utf8');
     expect(vite.includes("'mcp.html'")).toBe(true);
     expect(existsSync(`${ROOT}/mcp.html`)).toBe(true);
     expect(existsSync(`${ROOT}/src/web/mcp/McpPage.tsx`)).toBe(true);
     expect(PAGES.mcp.file).toBe('mcp.html');
-    // Agent 页不再渲染 MCP 面板与导出卡，只留指向新页的入口（不重复展示、不留死链）
+    // Agent 页不再渲染 MCP 面板/导出卡/入口卡；MCP 页仍可由侧栏「MCP 接入」直达（不留死链）
     const agent = readFileSync(`${ROOT}/src/web/AgentOnboard/AgentOnboardPage.tsx`, 'utf8');
     expect(agent).not.toContain('<McpClientsPanel');
     expect(agent).not.toContain('WebChatExportCard');
-    expect(agent).toContain('mcp-moved-entry');
-    expect(agent).toContain("requestShellView('mcp-clients')");
+    expect(agent).not.toContain('mcp-moved-entry');
+    expect(agent).not.toContain("requestShellView('mcp-clients')");
     // 网页端接入页持有迁入的导出卡，且采集卡仍在（两张互补卡同页）
     const web = readFileSync(`${ROOT}/src/web/webonboard/WebOnboardPage.tsx`, 'utf8');
     expect(web).toContain('WebChatExportCard');

@@ -399,9 +399,9 @@ describe('AgentOnboardPage', () => {
     const claudeRow = document.querySelector('[data-disc="1"]') as HTMLElement;
     expect(claudeRow.textContent).toContain('安装痕迹（config）');
     expect(claudeRow.textContent).toContain('proc · claude.exe');
-    // MCP 明细已迁独立页，接入页只留入口，不再重复摘要
+    // MCP 明细与入口卡均已取消（2026-12-07 用户要求）；接入页不再重复摘要/入口
     expect(document.querySelector('[data-testid="mcp-wire-summary"]')).toBeNull();
-    expect(document.querySelector('[data-testid="mcp-moved-entry"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="mcp-moved-entry"]')).toBeNull();
   });
 
   it('非桌面壳（浏览器）：自动接入如实失败 → 失败提示 + 指向「手动检测」', async () => {

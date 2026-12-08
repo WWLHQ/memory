@@ -33,16 +33,22 @@ test('一键接入：四段进度 + 3 发现项（Cursor 演示行已移除）+ 
   expect(screen.getAllByText('自动发现 · 已绑定 ✓').length).toBe(2);
   expect(screen.getAllByText('自动发现 · 已绑定 ⚠ 待手动补').length).toBe(1); // Codex 未通
   expect(document.querySelectorAll('[data-unbind]')).toHaveLength(3); // 仅已绑定项可撤销
-  // 批次48 af 契约：af-badge 状态与撤销按钮在首行（与 af-badge/名称平齐），信号在次行
+  // 批次48 af 契约：状态与撤销按钮在首行（与名称平齐），信号在次行；
+  // 2026-12-07 用户要求取消优先级徽标（MVP·P0/P1、兜底·P2、扩展·P3），首行只留名称+状态+撤销
   const heads = document.querySelectorAll('#found .found .found-head');
   expect(heads).toHaveLength(3);
   heads.forEach((h) => {
-    expect(h.querySelector('.af-badge')).not.toBeNull();
+    expect(h.querySelector('.af-badge.acc')).toBeNull(); // 优先级徽标已取消（p0 原为 acc 色）
     expect(h.querySelector('b')).not.toBeNull();
-    expect(h.querySelector('.found-actions .af-badge')).not.toBeNull();
+    expect(h.querySelector('.found-actions .af-badge')).not.toBeNull(); // 连通状态保留
   });
   expect(document.querySelectorAll('#found .found-head [data-unbind]')).toHaveLength(3);
   expect(document.querySelectorAll('#found .found .found-meta .dim')).toHaveLength(3);
+  // 2026-12-07 优先级徽标全局反向锁：MVP·P0/P1、兜底·P2、扩展·P3 一律不在页面出现
+  const foundText = document.querySelector('#found')?.textContent ?? '';
+  for (const label of ['MVP·P0', 'MVP·P1', '兜底·P2', '扩展·P3', '自有·P0']) {
+    expect(foundText).not.toContain(label);
+  }
 });
 
 test('已安装 Agent 卡片：与发现卡片同构（首行 badge/名称/右侧操作 + 次行元信息）', () => {
@@ -64,7 +70,8 @@ test('已安装 Agent 卡片：与发现卡片同构（首行 badge/名称/右�
   );
   const card = document.querySelector('#installedAgents .found') as HTMLElement;
   expect(card).not.toBeNull();
-  expect(card.querySelector('.found-head .af-badge')?.textContent).toBe('扩展·P3');
+  // 2026-12-07 取消优先级徽标：发现卡首行不再有扩展·P3 等标签
+  expect(card.querySelector('.found-head .af-badge')).toBeNull();
   expect(card.querySelector('.found-head b')?.textContent).toBe('Cursor');
   expect(card.querySelector('.found-head .found-actions button')?.textContent).toContain('新增接入卡片');
   expect(card.querySelector('.found-meta')?.textContent).toContain('桌面端已装');

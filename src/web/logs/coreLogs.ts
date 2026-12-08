@@ -17,7 +17,7 @@ function getCtx(): LogsCtx {
   return { ma: getKernel(), storage: getKernelStorage() };
 }
 
-const FORMS = new Set<LogForm>(['desktop', 'web', 'mobile', 'mac', 'linux', 'cli', 'unknown']);
+const FORMS = new Set<LogForm>(['desktop', 'web', 'mobile', 'mac', 'linux', 'cli', 'collector', 'unknown']);
 const LEVELS = new Set<LogEntry['level']>(['info', 'warn', 'error']);
 const ERROR_ACTIONS = new Set(['sync_fail', 'l0_auth_fail', 'login_fail', 'recall_breach']);
 const WARN_ACTIONS = new Set([
@@ -125,7 +125,12 @@ export function toLogEntry(a: AuditRecord): LogEntry {
   const action = String(a.action);
   const label = ACTION_LABEL[action] ?? action;
   const agent = scalar(a.agent) ?? scalar(d.agent) ?? scalar(d.source_agent) ?? undefined;
-  const form = a.form && FORMS.has(a.form as LogForm) ? (a.form as LogForm) : 'unknown';
+  // 端：优先行内 form；历史行缺 form 时从 detail.source 兜底（采集器写入行 source=collector）。
+  // 仅当 source 命中已知 form 取值才采纳，其余仍 unknown，绝不伪造 web。
+  const rowForm = a.form && FORMS.has(a.form as LogForm) ? (a.form as LogForm) : undefined;
+  const srcValue = scalar(d.source);
+  const sourceForm = srcValue && FORMS.has(srcValue as LogForm) ? (srcValue as LogForm) : undefined;
+  const form = rowForm ?? sourceForm ?? 'unknown';
   return {
     ts: new Date(a.ts).toISOString(),
     level: levelOf(a, d),
