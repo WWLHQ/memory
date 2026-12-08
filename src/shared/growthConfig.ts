@@ -198,6 +198,13 @@ export interface EvolutionConfig {
   min_samples: EvolutionMinSamples;
   rollback: EvolutionRollback;
   guard: EvolutionGuard;
+  /**
+   * OPT-5（1–90，默认 14）：一条召回权重建议自**产出日**起多少天内可被 `adopt`。
+   * 建议是某个评估窗口下的结论，窗口滑走后再采纳等于拿旧结论改新数据。
+   * 过期后 `adopt` 默认拒绝（`suggestion_expired`），仅管理员可 `force:true` 显式越过（护栏仍生效）。
+   * 旧账本缺该键 → 取 14，不因新键缺失把整块 evolution 打回默认。
+   */
+  suggestion_ttl_days: number;
 }
 
 /**
@@ -213,6 +220,9 @@ export const DEFAULT_EVOLUTION: EvolutionConfig = {
   min_samples: { dedup_total: 40, dedup_negatives: 10, recall_count: 30, recall_tagged: 10, dispatch_tagged: 10 },
   rollback: { after_days: 7, min_recalls: 20, max_drop: 0.03, mode_dispatch_max_drop: 0.10 },
   guard: { cooldown_days: 7, max_step: 0.05, max_drift: 0.15 },
+  // OPT-5：改造前建议永不过期（=Infinity）；14 天是新口径，与 recall 评估窗口（7 天），
+  // 留一倍余量让「本周产的建议本周内一定能采纳」。
+  suggestion_ttl_days: 14,
 };
 
 const isNumIn = (v: unknown, lo: number, hi: number): v is number =>
@@ -240,7 +250,9 @@ function validEvolutionBody(r: Record<string, unknown>): boolean {
     && (rb.mode_dispatch_max_drop === undefined || isNumIn(rb.mode_dispatch_max_drop, 0.05, 0.30))
     && isIntIn(g.cooldown_days, 1, 90)
     && isNumIn(g.max_step, 0.01, 0.20)
-    && isNumIn(g.max_drift, 0.05, 0.50);
+    && isNumIn(g.max_drift, 0.05, 0.50)
+    // OPT-5 新增：旧账本无该键 → 视为合法（取默认 14），不因新键缺失把整块打回默认
+    && (r.suggestion_ttl_days === undefined || isIntIn(r.suggestion_ttl_days, 1, 90));
 }
 
 export function validEvolutionConfig(v: unknown): v is EvolutionConfig {
@@ -259,6 +271,7 @@ export function cloneDefaultEvolution(mode: EvolutionMode = DEFAULT_EVOLUTION.mo
     min_samples: { ...DEFAULT_EVOLUTION.min_samples },
     rollback: { ...DEFAULT_EVOLUTION.rollback },
     guard: { ...DEFAULT_EVOLUTION.guard },
+    suggestion_ttl_days: DEFAULT_EVOLUTION.suggestion_ttl_days,
   };
 }
 
@@ -297,6 +310,9 @@ export function normalizeEvolutionConfig(raw: unknown): EvolutionConfig {
         ? rb.mode_dispatch_max_drop : DEFAULT_EVOLUTION.rollback.mode_dispatch_max_drop,
     },
     guard: { cooldown_days: g.cooldown_days, max_step: g.max_step, max_drift: g.max_drift },
+    // 旧账本缺键 → 默认 14（与 dispatch_days 同一处理口径，绝不回退成 0/undefined）
+    suggestion_ttl_days: isIntIn(r.suggestion_ttl_days, 1, 90)
+      ? r.suggestion_ttl_days : DEFAULT_EVOLUTION.suggestion_ttl_days,
   };
 }
 

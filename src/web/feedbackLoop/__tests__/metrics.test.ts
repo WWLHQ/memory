@@ -2,7 +2,7 @@
 // 锁定三条硬约束：① 分母为 0 时显示「不可核算」而不是 0；② 缺 client 时归因率如实为 0%；
 // ③ implicit 不进强标签（强标签 = memory_op 裁决 + reflection_feedback explicit）。
 import { describe, expect, it } from 'vitest';
-import { buildFeedbackLoopSnapshot, collectFeedbackLoopSnapshot } from '../metrics.ts';
+import { buildFeedbackLoopSnapshot, collectFeedbackLoopSnapshot, FEEDBACK_WINDOW_DAYS } from '../metrics.ts';
 import type { AuditRecord, Memory } from '../../../core/memagent/types.ts';
 import { DEFAULT_EVOLUTION, DEFAULT_FEEDBACK_POLICY, DEFAULT_RECALL_WEIGHTS } from '../../../shared/growthConfig.ts';
 import type { GrowthConfig } from '../../../shared/growthConfig.ts';
@@ -222,5 +222,69 @@ describe('反馈闭环看板 · 指标口径', () => {
     expect(m.metric.value).toBeNull();
     expect(m.metric.quality).toBe('unavailable');
     expect(m.metric.reason).toBe('ma 不可用');
+  });
+});
+
+// ── OPT-6（2026-12-08）：窗口下推 + 30 天统一口径 ──
+describe('OPT-6：看板窗口化查询', () => {
+  /** 模拟存储层：按 filter.since/until 真过滤（与 sqlite auditWhere 同义，闭区间） */
+  function windowedStorage(audits: AuditRecord[]) {
+    const seen: { since?: number }[] = [];
+    return {
+      seen,
+      storage: {
+        listMemories: async () => [memory('m1', 'hot')],
+        queryAuditLite: async (f: { since?: number; until?: number } = {}) => {
+          seen.push({ since: f.since });
+          return audits.filter((a) => (f.since === undefined || a.ts >= f.since)
+            && (f.until === undefined || a.ts <= f.until));
+        },
+        queryAudit: async () => audits,
+      },
+    };
+  }
+
+  it('AC-OPT6-4：窗口默认 30 天 —— 查询 since、返回 windowDays、页面常量三处同源', async () => {
+    const { seen, storage } = windowedStorage([]);
+    const snap = await collectFeedbackLoopSnapshot(storage as never, async () => ({}), NOW);
+    expect(FEEDBACK_WINDOW_DAYS).toBe(30);
+    expect(snap.windowDays).toBe(30);
+    expect(seen).toEqual([{ since: NOW - 30 * DAY }]);
+    // 纯函数缺省同样 30，不再回落到 7
+    expect(buildFeedbackLoopSnapshot({
+      memories: [], audits: [], growth: growth(), growthFromLedger: true, purification: EMPTY_PURIFY, now: NOW,
+    }).windowDays).toBe(30);
+  });
+
+  it('AC-OPT6-3：窗口下推结果与「全量 + 内存过滤」逐条等价，含 ts == since 边界', async () => {
+    const audits = [
+      audit('recall', NOW - 31 * DAY, { mems: [{ mem_id: 'm_old' }] }, 'rec_old'), // 窗口外
+      audit('recall', NOW - 30 * DAY, { mems: [{ mem_id: 'm1' }] }, 'rec_edge'), // 边界：必须计入
+      audit('memory_op', NOW - 30 * DAY + 1, { op: 'confirm', mem_id: 'm1', recall_id: 'rec_edge' }, 'op_edge'),
+      audit('recall', NOW - DAY, { mems: [{ mem_id: 'm1' }] }, 'rec_new'),
+    ];
+    const { storage } = windowedStorage(audits);
+    const pushed = await collectFeedbackLoopSnapshot(storage as never, async () => ({
+      scanned: 10, migrated: 2, summaries_created: 1, merged_originals: 3, compressed: 0,
+    }), NOW);
+    const memoryFiltered = buildFeedbackLoopSnapshot({
+      memories: [memory('m1', 'hot')], audits, growth: growth(), growthFromLedger: true,
+      purification: EMPTY_PURIFY, now: NOW,
+    });
+    expect(pushed.metrics).toEqual(memoryFiltered.metrics);
+    expect(pushed.lifecycle).toEqual(memoryFiltered.lifecycle);
+    expect(pushed.empty).toBe(false);
+    // 覆盖率口径：边界召回在内 → 2 次召回、1 次有归因
+    expect(pushed.metrics.find((m) => m.key === 'coverage')!.note).toContain('1/2');
+  });
+
+  it('AC-OPT6-6：30 天内 0 条 → empty=true，指标为不可核算，不补 0', async () => {
+    const audits = [audit('recall', NOW - 60 * DAY, { mems: [] }, 'rec_old')];
+    const { storage } = windowedStorage(audits);
+    const snap = await collectFeedbackLoopSnapshot(storage as never, async () => ({}), NOW);
+    expect(snap.empty).toBe(true);
+    const coverage = snap.metrics.find((m) => m.key === 'coverage')!;
+    expect(coverage.metric.value).toBeNull();
+    expect(coverage.metric.quality).toBe('unavailable');
   });
 });

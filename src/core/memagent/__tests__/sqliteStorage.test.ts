@@ -847,3 +847,95 @@ describe('S1-B：派生知识四表（reflections / versions / evidence / links�
     expect(row.scope).toBeNull();
   });
 });
+
+// ── OPT-6（2026-12-08）：审计索引 + 窗口化查询 ──
+// 口径：索引由构造函数同步 DDL 建立（IF NOT EXISTS），旧库启动自动补齐；查询计划断言不靠耗时。
+describe('OPT-6：审计窗口化索引', () => {
+  let dbPath: string;
+
+  beforeEach(() => {
+    dbPath = join(tmpdir(), `memagent-opt6-${randomUUID()}.db`);
+  });
+  afterEach(() => {
+    rmSync(dbPath, { force: true });
+    rmSync(`${dbPath}-wal`, { force: true });
+    rmSync(`${dbPath}-shm`, { force: true });
+  });
+
+  function indexNames(path: string): string[] {
+    const raw = new DatabaseSync(path);
+    try {
+      return (raw.prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='audit' ORDER BY name")
+        .all() as { name: string }[]).map((r) => r.name);
+    } finally {
+      raw.close();
+    }
+  }
+
+  it('AC-OPT6-1：旧库（无新索引）启动自动补两索引；再次启动不报错且不重复建', () => {
+    // 造一个「升级前」的库：只有 audit 表 + 老索引 idx_audit_query
+    const legacy = new DatabaseSync(dbPath);
+    legacy.exec(`
+      CREATE TABLE audit (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        request_id TEXT NOT NULL, action TEXT NOT NULL, ts INTEGER NOT NULL, doc TEXT NOT NULL
+      );
+      CREATE INDEX idx_audit_query ON audit (request_id, action, ts);
+      INSERT INTO audit (request_id, action, ts, doc) VALUES ('r1', 'recall', 100, '{}');
+    `);
+    legacy.close();
+    expect(indexNames(dbPath)).not.toContain('idx_audit_action_ts');
+
+    const s1 = new SqliteStorage(dbPath);
+    s1.close();
+    const after = indexNames(dbPath);
+    expect(after).toContain('idx_audit_action_ts');
+    expect(after).toContain('idx_audit_ts');
+    expect(after).toContain('idx_audit_query'); // 老索引保留（按 request_id 取明细仍用它）
+
+    // 幂等：再启动一次不抛错、索引集合不变
+    const s2 = new SqliteStorage(dbPath);
+    s2.close();
+    expect(indexNames(dbPath)).toEqual(after);
+  });
+
+  it('AC-OPT6-2：action + ts 窗口查询走 idx_audit_action_ts；按 ts 倒序不建临时 B-TREE', () => {
+    const s = new SqliteStorage(dbPath);
+    s.close();
+    const raw = new DatabaseSync(dbPath);
+    try {
+      const planOf = (sql: string): string =>
+        (raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[])
+          .map((r) => r.detail).join(' | ');
+      // 看板/生长/反思的典型形态：若干 action + 时间窗
+      const byAction = planOf("SELECT doc FROM audit WHERE action IN ('recall','recall_feedback') AND ts >= 100");
+      expect(byAction).toContain('USING INDEX idx_audit_action_ts');
+      // 全量按时间倒序（审计页/digest）
+      const byTs = planOf('SELECT doc FROM audit ORDER BY ts DESC');
+      expect(byTs).toContain('USING INDEX idx_audit_ts');
+      expect(byTs).not.toContain('TEMP B-TREE');
+      // 窗口内按时间倒序
+      const byTsSince = planOf('SELECT doc FROM audit WHERE ts >= 100 ORDER BY ts DESC');
+      expect(byTsSince).toContain('USING INDEX idx_audit_ts');
+      expect(byTsSince).not.toContain('TEMP B-TREE');
+    } finally {
+      raw.close();
+    }
+  });
+
+  it('AC-OPT6-3：since 为闭区间边界（ts == since 计入），结果与内存过滤逐条等价', async () => {
+    const s = new SqliteStorage(dbPath);
+    try {
+      for (const rec of AUDITS) await s.appendAudit(rec);
+      const since = 200;
+      const query = await s.queryAudit({ since });
+      const memoryFiltered = (await s.queryAudit({})).filter((a) => a.ts >= since);
+      expect(query).toEqual(memoryFiltered);
+      expect(query.map((a) => a.ts)).toEqual([200, 300]); // 边界行 200 必须在内
+      // until 同样是闭区间
+      expect((await s.queryAudit({ until: 200 })).map((a) => a.ts)).toEqual([100, 200]);
+    } finally {
+      s.close();
+    }
+  });
+});

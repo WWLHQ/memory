@@ -739,18 +739,46 @@ function fmtWeights(w: RecallWeights): string {
  * 红线：
  *  · 自生长只**产建议**（applied:false），此处不自动应用；只有用户点「采纳建议」才写 growth:v1.recall_weights；
  *  · 无建议时显「暂无建议」，不显示 0 冒充「已评估」；
- *  · 当前权重已等于建议值时按钮置灰（幂等，不重复写账本）。
+ *  · 当前权重已等于建议值时按钮置灰（幂等，不重复写账本）；
+ *  · OPT-5：建议带有效期（evolution.suggestion_ttl_days，派生自建议 ts，不写库）——
+ *    未过期显「剩余 N 天」，过期后按钮变「需强制采纳」，须二次确认才落库（与 MCP adopt 的 force 门同口径）。
  */
 export function RecallWeightCard({
-  current, suggestion, onApply,
+  current, suggestion, ttlDays, onApply,
 }: {
   current: RecallWeights;
   suggestion: RecallSuggestionView | null;
+  /** OPT-5：evolution.suggestion_ttl_days（1–90，缺省 14）；账本没带时按默认 14 展示，不冒充「永不过期」 */
+  ttlDays?: number;
   onApply: (to: RecallWeights) => void;
 }) {
   const applied = suggestion
     ? RECALL_KEYS.every((k) => Math.abs(current[k] - suggestion.to[k]) < 1e-9)
     : false;
+  const [forceArmed, setForceArmed] = useState(false);
+  // 建议换新（或清空）时退出强制确认态，避免上一次的「已武装」跑到新建议上
+  useEffect(() => { setForceArmed(false); }, [suggestion?.at]);
+  if (!suggestion) {
+    return (
+      <div className="card" data-testid="recall-weight-card">
+        <div className="card-hd">
+          <h2>召回权重</h2><span className="badge plain">growth:v1</span>
+          <span className="right">只建议，不自动改</span>
+        </div>
+        <div className="note" data-testid="recall-weight-current">当前：{fmtWeights(current)}</div>
+        <div className="note" data-testid="recall-weight-empty">
+          暂无建议：召回样本不足 30 次，或权重已无调整空间。
+        </div>
+      </div>
+    );
+  }
+  const ttl = typeof ttlDays === 'number' && Number.isInteger(ttlDays) && ttlDays >= 1 && ttlDays <= 90
+    ? ttlDays : 14;
+  const DAY = 24 * 3600_000;
+  const expiresAt = suggestion.at + ttl * DAY;
+  const expired = Date.now() > expiresAt;
+  const daysLeft = expired ? 0 : Math.ceil((expiresAt - Date.now()) / DAY);
+  const expiryText = expired ? '已过期' : `剩余 ${daysLeft} 天`;
   return (
     <div className="card" data-testid="recall-weight-card">
       <div className="card-hd">
@@ -758,41 +786,53 @@ export function RecallWeightCard({
         <span className="right">只建议，不自动改</span>
       </div>
       <div className="note" data-testid="recall-weight-current">当前：{fmtWeights(current)}</div>
-      {suggestion ? (
-        <div data-testid="recall-weight-suggestion">
-          <div className="foot">最新建议 · {fmtTime(suggestion.at)} · {typeof suggestion.recalls === 'number' ? `${suggestion.recalls} 次召回` : '审计未带召回数'}</div>
-          {RECALL_KEYS.map((k) => {
-            const from = suggestion.from[k];
-            const to = suggestion.to[k];
-            const changed = Math.abs(to - from) > 1e-9;
-            return (
-              <div className={`weight-row${changed ? '' : ' adopted'}`} key={k}>
-                <span className="k">{RECALL_KEY_LABEL[k]}{' '}</span>
-                <div className="wbars">
-                  <i className="cur" style={{ width: `${from * 100}%` }} />
-                  <i className="sug" style={{ width: `${to * 100}%` }} />
-                </div>
-                <span className="wv">{from.toFixed(2)} → {to.toFixed(2)}</span>
-                <span className={`d ${changed ? 'up' : 'flat'}`}>{changed ? signed(to - from, 2) : '未变'}</span>
+      <div data-testid="recall-weight-suggestion">
+        <div className="foot">最新建议 · {fmtTime(suggestion.at)} · {typeof suggestion.recalls === 'number' ? `${suggestion.recalls} 次召回` : '审计未带召回数'} · 有效期 {ttl} 天（{expiryText}）</div>
+        {RECALL_KEYS.map((k) => {
+          const from = suggestion.from[k];
+          const to = suggestion.to[k];
+          const changed = Math.abs(to - from) > 1e-9;
+          return (
+            <div className={`weight-row${changed ? '' : ' adopted'}`} key={k}>
+              <span className="k">{RECALL_KEY_LABEL[k]}{' '}</span>
+              <div className="wbars">
+                <i className="cur" style={{ width: `${from * 100}%` }} />
+                <i className="sug" style={{ width: `${to * 100}%` }} />
               </div>
-            );
-          })}
-          <div className="foot">建议：{fmtWeights(suggestion.to)}</div>
-          <div className="foot">理由：{suggestion.reason || '未给出理由'}</div>
-          <div className="weight-actions">
-            <span className="reason">采纳后写入 growth:v1</span>
-            <div className="right">
+              <span className="wv">{from.toFixed(2)} → {to.toFixed(2)}</span>
+              <span className={`d ${changed ? 'up' : 'flat'}`}>{changed ? signed(to - from, 2) : '未变'}</span>
+            </div>
+          );
+        })}
+        <div className="foot">建议：{fmtWeights(suggestion.to)}</div>
+        <div className="foot">理由：{suggestion.reason || '未给出理由'}</div>
+        {expired && (
+          <div className="note" data-testid="recall-weight-expired" style={{ color: 'var(--warn,#e6a23c)' }}>
+            该建议已过有效期（产出后 {ttl} 天内有效）：过期后再采纳等于拿旧评估结论改新数据。确需采纳请二次确认强制执行，护栏与冷却期仍会生效。
+          </div>
+        )}
+        <div className="weight-actions">
+          <span className="reason">采纳后写入 growth:v1</span>
+          <div className="right">
+            {!expired ? (
               <button className="btn primary sm" data-testid="recall-weight-apply" disabled={applied} onClick={() => onApply(suggestion.to)}>
                 {applied ? '已采纳' : '采纳建议'}
               </button>
-            </div>
+            ) : forceArmed ? (
+              <>
+                <button className="btn sm" data-testid="recall-weight-force-cancel" onClick={() => setForceArmed(false)}>取消</button>
+                <button className="btn primary sm" data-testid="recall-weight-force" onClick={() => onApply(suggestion.to)}>
+                  确认强制采纳
+                </button>
+              </>
+            ) : (
+              <button className="btn sm" data-testid="recall-weight-force-arm" onClick={() => setForceArmed(true)}>
+                需强制采纳
+              </button>
+            )}
           </div>
         </div>
-      ) : (
-        <div className="note" data-testid="recall-weight-empty">
-          暂无建议：召回样本不足 30 次，或权重已无调整空间。
-        </div>
-      )}
+      </div>
     </div>
   );
 }

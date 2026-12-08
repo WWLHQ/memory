@@ -137,4 +137,28 @@ describe('EvolutionSettingsCard（M0-5）', () => {
     expect(e.window.recall_days).toBe(DEFAULT_EVOLUTION.window.recall_days);
     expect(e.min_samples.dedup_total).toBe(DEFAULT_EVOLUTION.min_samples.dedup_total);
   });
+
+  it('OPT-5：建议有效期(天) 输入 1–90 可改，随保存回传 evolution.suggestion_ttl_days；提示写明过期需强制采纳', () => {
+    const onSave = vi.fn();
+    render(
+      <EvolutionSettingsCard
+        evolution={DEFAULT_EVOLUTION}
+        scheduleExprs={DEFAULT_SCHEDULE_EXPRS}
+        audit={[]}
+        onSave={onSave}
+      />,
+    );
+    const ttl = screen.getByTestId('suggestion-ttl-days') as HTMLInputElement;
+    expect(ttl.value).toBe(String(DEFAULT_EVOLUTION.suggestion_ttl_days));
+    expect(ttl.min).toBe('1');
+    expect(ttl.max).toBe('90');
+    expect(screen.getByTestId('suggestion-ttl-hint').textContent).toContain('强制采纳');
+
+    fireEvent.change(ttl, { target: { value: '30' } });
+    fireEvent.click(screen.getByTestId('evolution-save'));
+    const [e] = onSave.mock.calls[0];
+    expect(e.suggestion_ttl_days).toBe(30);
+    // 同一次保存不改进化模式与调度节奏
+    expect(e.mode).toBe('suggest');
+  });
 });

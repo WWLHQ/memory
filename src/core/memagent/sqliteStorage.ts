@@ -9,6 +9,8 @@ import type { ReflectRunFilter, ReflectRunRecord } from './reflectionStore.ts';
 import type { ReflectionDerivedStore } from './reflectionStore.ts';
 import { REFLECTION_DERIVED_DDL, SqliteReflectionDerivedStore } from './reflectionDerivedSqlite.ts';
 import { buildStaleEvent, REFLECT_STALE_OUTBOX_DDL, type ReflectOutboxStore, type StaleOutboxEvent } from './reflectionOutbox.ts';
+import { REFLECT_APPROVAL_DDL, type ReflectApprovalStore } from './reflectionApproval.ts';
+import { SqliteReflectApprovalStore } from './reflectionApprovalSqlite.ts';
 
 /** FileStorage 的审计回显同构（主进程设置页读 auditStats；SQLite 审计在库内，归档/损坏均为 0，如实写 0） */
 export interface SqliteAuditStats {
@@ -91,6 +93,8 @@ export class SqliteStorage implements StorageBackend {
   readonly reflections: ReflectionDerivedStore;
   /** S1-4：stale outbox 端口（写路径同事务登记；消费侧按事件反查派生记录） */
   readonly reflectOutbox: ReflectOutboxStore;
+  /** S2：Reflect 写回审批与幂等账本（规格 §6.4） */
+  readonly reflectApprovals: ReflectApprovalStore;
   /** outbox 事件号尾序：同一毫秒内多次写同一 mem_id 也不撞主键 */
   private staleSeq = 0;
 
@@ -118,6 +122,14 @@ export class SqliteStorage implements StorageBackend {
       );
       CREATE INDEX IF NOT EXISTS idx_audit_query
         ON audit (request_id, action, ts);
+      -- OPT-6（2026-12-08）：窗口化查询索引。
+      -- idx_audit_action_ts 服务「某几类 action + 时间窗」（看板/生长/反思：最左列等值 + 第二列范围）；
+      -- idx_audit_ts 服务全量按时间倒序（审计页/digest：避免全表排序）。
+      -- 两者 IF NOT EXISTS + 同步 DDL，旧库启动自动补；idx_audit_query 保留给按 request_id 精确取明细。
+      CREATE INDEX IF NOT EXISTS idx_audit_action_ts
+        ON audit (action, ts DESC);
+      CREATE INDEX IF NOT EXISTS idx_audit_ts
+        ON audit (ts DESC);
       CREATE TABLE IF NOT EXISTS projects (
         project_id   TEXT PRIMARY KEY,
         kind         TEXT NOT NULL,
@@ -175,6 +187,9 @@ export class SqliteStorage implements StorageBackend {
     // S1-4：stale outbox（规格 §6.4）。写路径与记忆写入同事务登记，后台 60s 消费。
     this.db.exec(REFLECT_STALE_OUTBOX_DDL);
     this.reflectOutbox = this.createOutboxStore();
+    // S2：Reflect 写回审批 + 幂等账本（规格 §6.4）。旧库启动即补齐两张表。
+    this.db.exec(REFLECT_APPROVAL_DDL);
+    this.reflectApprovals = new SqliteReflectApprovalStore(this.db);
   }
 
   /** L0 拆分：与 FileStorage.splitL0FromRow 同口径——合法信封先落 L0 库，行只留 has_l0；

@@ -291,6 +291,8 @@ describe('M0 evolution 配置（默认值必须等于改造前常量）', () => 
       min_samples: { dedup_total: 80, dedup_negatives: 20, recall_count: 60, recall_tagged: 20, dispatch_tagged: 10 },
       // 2026-11-26 新增 mode_dispatch_max_drop：旧配置缺该键 → 取默认 0.10，其余逐字段保留
       rollback: { ...custom.rollback, mode_dispatch_max_drop: 0.10 }, guard: custom.guard,
+      // OPT-5 新增 suggestion_ttl_days：旧配置缺该键 → 取默认 14（不因新键缺失把整块打回默认）
+      suggestion_ttl_days: 14,
     });
     expect(Object.keys(got)).not.toContain('evil_extra');
   });

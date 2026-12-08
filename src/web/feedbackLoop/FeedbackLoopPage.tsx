@@ -5,7 +5,7 @@ import { getKernel, getKernelStorage } from '../kernel.ts';
 import { useHostTheme } from '../shared/hostTheme.ts';
 import { uiLog } from '../shared/actionLog.ts';
 import { requestShellView } from '../shared/shellNavigate.ts';
-import { collectFeedbackLoopSnapshot, type FeedbackLoopSnapshot, type MetricValue } from './metrics.ts';
+import { collectFeedbackLoopSnapshot, FEEDBACK_WINDOW_DAYS, type FeedbackLoopSnapshot, type MetricValue } from './metrics.ts';
 import '../shared/p7FeedbackBoard.css';
 
 type Tone = 'ok' | 'warn' | 'bad' | 'muted';
@@ -175,7 +175,7 @@ export function FeedbackLoopPage() {
     const coverage = miss('coverage');
     const acceptanceNote = strong === 0 && coverage === 0
       ? `窗口内 0 条显式反馈（confirm / reject / disputed）：反馈覆盖率与强标签必然为 0，reject 占比与反馈可归因也无法核算。全板 ${counts.total} 项中 ${counts.ok} 项达标 · ${counts.attention} 项需关注 · ${counts.muted} 项不可核算；提交 1 条反馈即可改变。`
-      : `全板 ${counts.total} 项：达标 ${counts.ok} · 需关注 ${counts.attention} · 不可核算 ${counts.muted}（窗口 ${snap?.windowDays ?? 7} 天，口径见「指标明细」）。`;
+      : `全板 ${counts.total} 项：达标 ${counts.ok} · 需关注 ${counts.attention} · 不可核算 ${counts.muted}（窗口 ${snap?.windowDays ?? FEEDBACK_WINDOW_DAYS} 天，口径见「指标明细」）。`;
     return (
       <>
         <section className="section">
@@ -364,7 +364,7 @@ export function FeedbackLoopPage() {
             <h1>反馈看板</h1>
             <div className="page-sub">
               <span className={`live ${busy ? 'wait' : error ? 'bad' : ''}`} />
-              <span>{busy ? '读取中' : error ? '读取失败' : `近 ${snap?.windowDays ?? 7} 天`}</span>
+              <span>{busy ? '读取中' : error ? '读取失败' : `近 ${snap?.windowDays ?? FEEDBACK_WINDOW_DAYS} 天`}</span>
               <span className="sep" /><span>更新 <b className="mono">{generated}</b></span>
               <span className="sep" /><span>{summaryText}</span>
               <span className="sr-only" data-testid="fb-summary">{summaryText} · {counts.total} 项</span>
@@ -376,7 +376,7 @@ export function FeedbackLoopPage() {
             {rulesOpen && (
               <div className="pop" role="dialog" aria-label="统计口径" data-testid="fb-rules">
                 <div className="pop-hd">统计口径 <button className="iconbtn close" type="button" aria-label="关闭" onClick={() => setRulesOpen(false)}>×</button></div>
-                <div className="pop-row"><span className="k">窗口</span><span className="v">近 {snap?.windowDays ?? 7} 天 · 本机账本只读</span></div>
+                <div className="pop-row"><span className="k">窗口</span><span className="v">近 {snap?.windowDays ?? FEEDBACK_WINDOW_DAYS} 天 · 与生长窗口同源 · 本机账本只读</span></div>
                 <div className="pop-row"><span className="k">覆盖率</span><span className="v">归因召回 / 全部召回</span></div>
                 <div className="pop-row"><span className="k">强标签</span><span className="v">只数显式反馈；隐式只进弱标签</span></div>
                 <div className="pop-row"><span className="k">不可核算</span><span className="v">分母为 0 或缺账本；不补 0</span></div>

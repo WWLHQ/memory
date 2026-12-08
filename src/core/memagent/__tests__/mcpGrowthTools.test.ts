@@ -4,10 +4,11 @@ import { DEFAULT_RECALL_WEIGHTS, normalizeGrowthConfig, type EvolutionConfig, ty
 import { InMemoryStorage } from '../storage.ts';
 import { growthConfigFromLedger, saveGrowthConfigToLedger } from '../paramsSnapshot.ts';
 import { adoptSuggestedRecallWeights } from '../evolution/loop.ts';
+import { previewRecallWeights } from '../evolution/recallPreview.ts';
 import { buildSceneProfile } from '../evolution/sceneProfile.ts';
 import { growthCardSummary, runGrowthEvolveTool } from '../mcpGrowthTools.ts';
 import { historyMemories } from '../evolution/versioning.ts';
-import type { Memory } from '../types.ts';
+import type { AuditRecord, Memory } from '../types.ts';
 
 const NOW = 1_700_000_000_000;
 const DAY = 24 * 3600 * 1000;
@@ -318,5 +319,201 @@ describe('批次 B/C/D：runGrowthEvolveTool（MCP 编排）', () => {
     const r = await runGrowthEvolveTool(storage, { action: 'rollback', family: 'mode_dispatch', force: true }, { form: 'desktop', now: NOW });
     expect(r.rollback?.status).toBe('none');
     expect((await storage.queryAudit({})).length).toBe(before);
+  });
+});
+
+describe('OPT-5：建议 TTL + 采纳预估（growth_evolve 编排）', () => {
+  const ADMIN = { user_id: 'u1', team_id: 't1', enterprise_id: 'e1', scope_project_ids: ['*'], is_admin: true };
+  const MEMBER = { user_id: 'u2', team_id: 't1', enterprise_id: 'e1', scope_project_ids: ['P1'], is_admin: false };
+  /** LOOSE + 最小带标签样本 1（preview 预估可用） */
+  const LOOSE_T = (ev: EvolutionConfig): void => {
+    LOOSE(ev);
+    ev.min_samples.recall_tagged = 1;
+  };
+  /** tuple = [mem_id, rel, f, imp, conf, boost]；与 recallPreview.test.ts 同一 fixture */
+  const ROWS: Array<[string, number, number, number, number, number]> = [
+    ['m1', 0.62, 0.8, 0.1, 0.0, 0],
+    ['m2', 0.58, 0.5, 0.5, 0.0, 0],
+    ['m3', 0.60, 0.1, 0.9, 0.6, 0],
+  ];
+
+  function recallAudit(requestId: string, ts: number, rows: unknown): AuditRecord {
+    return { request_id: requestId, action: 'recall', ts, project_id: 'P1', detail: { mems_detail: rows } } as unknown as AuditRecord;
+  }
+  function feedbackAudit(recallId: string, memId: string, verdict: 'confirm' | 'reject'): AuditRecord {
+    return {
+      request_id: `fb_${recallId}_${memId}`, action: 'recall_feedback', ts: NOW, project_id: 'P1',
+      detail: { recall_id: recallId, mem_id: memId, verdict },
+    } as unknown as AuditRecord;
+  }
+
+  it('AC-OPT5-1：建议 15 天前产出（TTL 14）→ status.expired=true；adopt 拒绝 suggestion_expired + adopt_rejected 审计；配置不变', async () => {
+    const storage = new InMemoryStorage();
+    await seedConfig(storage, LOOSE);
+    await seedSuggestion(storage, NOW - 15 * DAY);
+    const st = await runGrowthEvolveTool(storage, { action: 'status' }, { form: 'desktop', now: NOW });
+    expect(st.suggestion?.expired).toBe(true);
+    expect(st.suggestion?.days_left).toBe(0);
+    expect(st.suggestion?.ttl_days).toBe(14);
+
+    const cfgBefore = growthConfigFromLedger(await storage.listMemories({}));
+    const r = await runGrowthEvolveTool(storage, { action: 'adopt' }, { form: 'desktop', now: NOW });
+    expect(r.applied).toBe(false);
+    expect(r.reason).toBe('suggestion_expired');
+    expect(r.expired).toBe(true);
+    expect(r.ttl_days).toBe(14);
+    expect(r.from).toEqual({ ...DEFAULT_RECALL_WEIGHTS });
+    const rejected = (await storage.queryAudit({ action: 'growth_op' }))
+      .filter((a) => (a.detail as { event?: unknown }).event === 'adopt_rejected');
+    expect(rejected).toHaveLength(1);
+    const d = rejected[0].detail as { forced?: boolean; applied?: boolean; from?: unknown };
+    expect(d.forced).toBe(false);
+    expect(d.applied).toBe(false);
+    expect(d.from).toEqual({ ...DEFAULT_RECALL_WEIGHTS });
+    // 配置未变、没有 adopted 审计
+    expect(growthConfigFromLedger(await storage.listMemories({})).recall_weights).toEqual(cfgBefore.recall_weights);
+    expect((await storage.queryAudit({ action: 'growth_op' }))
+      .filter((a) => (a.detail as { event?: unknown }).event === 'adopted')).toHaveLength(0);
+  });
+
+  it('AC-OPT5-2：force:true 越过过期门 → 采纳成功且审计 forced:true；护栏不受 force 影响（步长超限照拒）', async () => {
+    const storage = new InMemoryStorage();
+    await seedConfig(storage, LOOSE);
+    await seedSuggestion(storage, NOW - 15 * DAY);
+    const r = await runGrowthEvolveTool(storage, { action: 'adopt', force: true }, { form: 'desktop', now: NOW });
+    expect(r.applied).toBe(true);
+    expect(r.forced).toBe(true);
+    expect(growthConfigFromLedger(await storage.listMemories({})).recall_weights).toEqual(SUGGEST_TO);
+    const adopted = (await storage.queryAudit({ action: 'growth_op' }))
+      .filter((a) => (a.detail as { event?: unknown }).event === 'adopted');
+    expect(adopted).toHaveLength(1);
+    expect((adopted[0].detail as { forced?: unknown }).forced).toBe(true);
+
+    // force 只越「过期」这一道：护栏（步长 0.5 > 0.20）照样拒绝
+    const storage2 = new InMemoryStorage();
+    await seedConfig(storage2, LOOSE);
+    await storage2.appendAudit({
+      request_id: 'sug_big', action: 'growth_op', ts: NOW - 15 * DAY, project_id: 'P_SYSTEM',
+      detail: {
+        phase: 'evolution', event: 'suggest_recall_weights', family: 'recall_weights', status: 'suggested', applied: false,
+        from: DEFAULT_RECALL_WEIGHTS, to: { w_f: 0.9, w_i: 0.05, w_c: 0.03, w_a: 0.02 },
+        reason: '步长超限的建议',
+      },
+    });
+    const r2 = await runGrowthEvolveTool(storage2, { action: 'adopt', force: true }, { form: 'desktop', now: NOW });
+    expect(r2.applied).toBe(false);
+    expect(r2.reason).toContain('护栏');
+  });
+
+  it('adopt force 非布尔 → McpToolError；无建议时 force 无意义（走原「没有可采纳的建议」拒绝）', async () => {
+    const storage = new InMemoryStorage();
+    await seedConfig(storage, LOOSE);
+    await expect(runGrowthEvolveTool(storage, { action: 'adopt', force: 'yes' }, { form: 'desktop', now: NOW }))
+      .rejects.toThrow('force 须为布尔值');
+    const r = await runGrowthEvolveTool(storage, { action: 'adopt', force: true }, { form: 'desktop', now: NOW });
+    expect(r.applied).toBe(false);
+    expect(r.reason).toContain('没有可采纳的建议');
+  });
+
+  it('AC-OPT5-3/4：preview 只读（配置快照深度相等）+ 恰好一条 preview 审计；结果与纯函数直调逐字一致', async () => {
+    const storage = new InMemoryStorage();
+    await seedConfig(storage, LOOSE_T);
+    // current 权重写入账本（preview 从账本读现行权重，建议 to=SUGGEST_TO 作为 proposed）
+    const cfg0 = growthConfigFromLedger(await storage.listMemories({}));
+    const CURRENT = { w_f: 0.6, w_i: 0.3, w_c: 0.1, w_a: 0.0 };
+    await saveGrowthConfigToLedger(storage, { ...cfg0, recall_weights: CURRENT }, { requestId: 'w1', form: 'desktop' });
+    await seedSuggestion(storage);
+    await storage.appendAudit(recallAudit('rec_1', NOW - DAY, ROWS));
+    await storage.appendAudit(feedbackAudit('rec_1', 'm3', 'confirm'));
+
+    const cfgBefore = growthConfigFromLedger(await storage.listMemories({}));
+    const beforeAudits = (await storage.queryAudit({})).length;
+    const r = await runGrowthEvolveTool(storage, { action: 'preview' }, { form: 'desktop', now: NOW });
+    // 只读：配置深度不变；只多一条 preview 审计
+    expect(growthConfigFromLedger(await storage.listMemories({}))).toEqual(cfgBefore);
+    const growthOps = (await storage.queryAudit({ action: 'growth_op' }))
+      .filter((a) => (a.detail as { event?: unknown }).event === 'preview');
+    expect((await storage.queryAudit({})).length).toBe(beforeAudits + 1);
+    expect(growthOps).toHaveLength(1);
+    expect((growthOps[0].detail as { applied?: boolean }).applied).toBe(false);
+
+    // 与纯函数直调同一输入 → 逐字一致（同源，不另算一套）
+    const expected = previewRecallWeights({
+      recallAudits: [recallAudit('rec_1', NOW - DAY, ROWS)],
+      feedbackAudits: [feedbackAudit('rec_1', 'm3', 'confirm')],
+      current: CURRENT, proposed: SUGGEST_TO,
+      windowDays: 30, now: NOW, minTagged: 1,
+    });
+    expect(r.preview).toEqual(expected);
+    expect(r.preview?.metric).toBe('ndcg10');
+    expect(r.preview?.samples).toBe(1);
+    expect(r.preview?.labels).toBe(1);
+  });
+
+  it('AC-OPT5-5：无强标签 → metric=rank_churn 且 NDCG 三项 null；样本 0 → insufficient', async () => {
+    const storage = new InMemoryStorage();
+    await seedConfig(storage, LOOSE_T);
+    // current 与 proposed 取 recallPreview.test.ts 的同一对手算权重（换权重必换榜，churn=1）
+    const cfg0 = growthConfigFromLedger(await storage.listMemories({}));
+    await saveGrowthConfigToLedger(storage, { ...cfg0, recall_weights: { w_f: 0.6, w_i: 0.3, w_c: 0.1, w_a: 0.0 } }, { requestId: 'w1', form: 'desktop' });
+    await storage.appendAudit({
+      request_id: 'sug_flip', action: 'growth_op', ts: NOW - 1000, project_id: 'P_SYSTEM',
+      detail: {
+        phase: 'evolution', event: 'suggest_recall_weights', family: 'recall_weights', status: 'suggested', applied: false,
+        from: { w_f: 0.6, w_i: 0.3, w_c: 0.1, w_a: 0.0 }, to: { w_f: 0.1, w_i: 0.4, w_c: 0.5, w_a: 0.0 },
+        reason: '换榜建议',
+      },
+    });
+    await storage.appendAudit(recallAudit('rec_1', NOW - DAY, ROWS));
+    const r = await runGrowthEvolveTool(storage, { action: 'preview' }, { form: 'desktop', now: NOW });
+    expect(r.preview?.metric).toBe('rank_churn');
+    expect(r.preview?.current).toBeNull();
+    expect(r.preview?.proposed).toBeNull();
+    expect(r.preview?.delta).toBeNull();
+    expect(r.preview?.rank_churn).toBe(1);
+
+    const storage2 = new InMemoryStorage();
+    await seedConfig(storage2, LOOSE_T);
+    await seedSuggestion(storage2);
+    const r2 = await runGrowthEvolveTool(storage2, { action: 'preview' }, { form: 'desktop', now: NOW });
+    expect(r2.preview?.insufficient).toBe(true);
+    expect(r2.preview?.samples).toBe(0);
+  });
+
+  it('AC-OPT5-7：非管理员 preview → 明确拒绝且零审计写入', async () => {
+    const storage = new InMemoryStorage();
+    await seedConfig(storage, LOOSE_T);
+    await seedSuggestion(storage);
+    await storage.appendAudit(recallAudit('rec_1', NOW - DAY, ROWS));
+    const before = (await storage.queryAudit({})).length;
+    await expect(runGrowthEvolveTool(storage, { action: 'preview' }, { form: 'desktop', now: NOW, account: MEMBER }))
+      .rejects.toThrow('仅管理员');
+    expect((await storage.queryAudit({})).length).toBe(before);
+    // admin 可用
+    const r = await runGrowthEvolveTool(storage, { action: 'preview' }, { form: 'desktop', now: NOW, account: ADMIN });
+    expect(r.preview?.samples).toBe(1);
+  });
+
+  it('AC-OPT5-6：旧账本 evolution 缺 suggestion_ttl_days → 取 14、其余字段不回退；window_days 越界拒绝', async () => {
+    const storage = new InMemoryStorage();
+    const base = normalizeGrowthConfig(null);
+    const oldEv = { ...base.evolution } as unknown as Record<string, unknown>;
+    delete oldEv.suggestion_ttl_days;
+    await storage.putMemory({
+      mem_id: 'growth_old', project_id: 'P_SYSTEM', user_id: 'system', enterprise_id: '', team_id: '',
+      category: 'preference', layer: 'L2',
+      content: `growth:v1:${JSON.stringify({ ...base, evolution: oldEv })}`,
+      decay_class: 'hot', pinned: true, locked: false, version: 1, created_at: NOW, updated_at: NOW,
+    } as Memory);
+    await seedSuggestion(storage, NOW - 15 * DAY);
+    const r = await runGrowthEvolveTool(storage, { action: 'status' }, { form: 'desktop', now: NOW });
+    expect(r.suggestion_ttl_days).toBe(14);
+    expect(r.suggestion?.expired).toBe(true); // 用 14 算过期，不用 0/∞ 冒充
+    expect(r.mode).toBe('suggest'); // M-OPT5-5：新键缺失不把整块打回默认
+
+    await expect(runGrowthEvolveTool(storage, { action: 'preview', window_days: 0 }, { form: 'desktop', now: NOW, account: ADMIN }))
+      .rejects.toThrow('window_days');
+    await expect(runGrowthEvolveTool(storage, { action: 'preview', window_days: 91 }, { form: 'desktop', now: NOW, account: ADMIN }))
+      .rejects.toThrow('window_days');
   });
 });

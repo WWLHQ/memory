@@ -2222,7 +2222,7 @@ status: draft
 
 ## 记忆反思（Reflect）：只读实现与反馈/生命周期闭环（2026-11-29）
 
-> `reflect_memory` 已注册为第 15 个 MCP 工具，仅开放只读综合。运行记录持久化（S1-A）、派生记录四表与 stale 读路径（S1-B1）、派生证据注入（S1-B2，默认关）、stale outbox + 60s 消费（S1-4）、记录页改读 `reflect_runs`（S1-5）均已接线；**仍未实现**：写回审批（S2，故生产环境暂无 `reflections` 写入者）、R11 看板、生命周期 `refresh/supersede/revoke` 执行（S3）。相关路径必须明确拒绝，不得把提案或 pending 写成已生效。
+> `reflect_memory` 已注册为第 15 个 MCP 工具。运行记录持久化（S1-A）、派生记录四表与 stale 读路径（S1-B1）、派生证据注入（S1-B2，默认关）、stale outbox + 60s 消费（S1-4）、记录页改读 `reflect_runs`（S1-5）均已接线。**S2 写回审批已全落地（S2-1 提案 / S2-2 审批 / S2-3 原子写回 / S2-4 页面与越权 / S2-5 不探 L0）**：`write_policy` 非 read_only 且 `reflect.writeback` 上限 ≥ suggest 时才开建议/持久化路径；缺审批零写入、失败补偿释放 claim、同幂等键重放零新增。S3 未实现；默认 `writeback=off` 时非 read_only 仍抛 `WRITE_NOT_SUPPORTED`，相关路径必须明确拒绝，不得把提案或 pending 写成已生效。
 
 | 交付物 | 落点 | 说明 |
 |---|---|---|
@@ -2236,13 +2236,18 @@ status: draft
 | 60s 后台消费 | `reflectStaleSweep.ts` / `src/electron/main.ts` | S1-4：`setInterval(60_000)` + `unref`，每轮重读 `reflect.stale_sweep`（参数页保存即生效）；开关关不读库、空跑不写日志；单批上限 50，消费逻辑只在 core `consumeStaleOutbox`，不另写判定 |
 | 反思开关（参数页） | `reflectionFlags.ts` / `web/params/ReflectFlagsCard.tsx` / `web/params/coreParams.ts` | S1-B2.2：四个开关（运行记录落盘 / 定时失效扫描 / 派生注入 / 本次是否用观点层）人话呈现；默认值与解析统一走服务端 `resolveReflectFlags`，页面不另写默认表；`derived_in_reflect` 关时总闸 disabled 并说明原因 |
 | 运行记录页 | `web/reflect/ReflectPage.tsx#RunsView` / `electron/reflectIpc.ts` / `web/reflect/reflectApi.ts` | S1-5：改读 `reflect_runs`（`runs=null` 表示后端无该端口 → 降级审计流水并说明「不含完整回答」）；详情弹层给完整回答/结论/证据/用量/注入清单，用量按 quality 区分模型上报与估算、缺失写「未记录」不补 0 |
+| 写回提案 | `reflectionProposal.ts` / `__tests__/reflectionProposal.test.ts` | S2-1：`buildReflectionProposal` 四道门槛（≥2 独立证据 / 无未决冲突 / 主题不重复 / 正文非空）；推断类结论 `inference_marked=true` 且 `risk=high`；`reflectionProposalHash` 覆盖项目+类型+正文+证据四元组+源 run+策略版本，**不含 approval 段**（与 lifecycleProposal 同威胁模型，审批落盘后 hash 不变可自证）；纯函数零写入 |
+| 写回审批 | `reflectionApproval.ts` / `reflectionApprovalSqlite.ts` / `types.ts#reflectApprovals` / `sqliteStorage.ts` / `storage.ts#InMemoryReflectApprovalStore` / `__tests__/reflectionApproval.test.ts` | S2-2：`reflect_approvals` + `reflect_write_ledger` 两表（旧库启动即补）；`signReflectApproval` HMAC-SHA256 覆盖 `hash+subject+issued_at`；`judgeReflectApproval` 五类拒绝纯判定（缺审批/过期/已消费/改载荷/越权）；`claimApproval` `UPDATE...WHERE consumed_at IS NULL` 原子占用；`unclaimApproval` 仅本 holder 持有才释放（失败补偿）；15 分钟 TTL；`recordWrite` `ON CONFLICT DO NOTHING` 保首次结果 |
+| 原子写回协调 | `reflectionWriteback.ts` / `__tests__/reflectionWriteback.test.ts` | S2-3/S2-5：`persistReflection` 幂等优先（同键重放零新增）→ 五类判定 → 原子 claim → `saveReflection`（SQLite 内部单事务落整包）→ 记账；`saveReflection` 抛错 → `unclaimApproval` 补偿释放绝不留孤儿审批；缺审批端口/缺派生库 → `WRITEBACK_STORE_MISSING` 零写入；证据落 `excerpt_hash` 不存原文。**S2-5 已由用例钉住**：L0 锁定态（`isUnlocked()` 恒 false）下照样写成功，且 `isUnlocked`/`putMemory`/`deleteMemory` 三类探针零调用。**S2-1 重复拒绝在此接线**：`loadDuplicateGuard` 查同项目 active 记录的 topic_key 与 content_hash，`issueReflectApproval` 用它填 `existing_topic_keys` 并对「同正文已存在」直接返回 `TOPIC_DUPLICATE`（此前 `existing_topic_keys` 是死参数、门槛永不触发） |
+| 页面建议 / 审批 | `reflectIpc.ts`(`approve`/`writeback`/`proposals`/`canApproveReflectProject`) / `ipcChannels.ts` / `preload.ts` / `hostBridge.ts` / `web/reflect/reflectApi.ts` / `web/reflect/ReflectPage.tsx` / `__tests__/reflectIpc.test.ts` / `web/reflect/__tests__/ReflectPage.test.tsx` | S2-4：三条 IPC——`reflect:approve` 从已成功运行签发凭证（`issueReflectApproval`）、`reflect:writeback` 用已签发凭证把**原提案**原子落库、`reflect:proposals` 只读列表（admin 全部 / 成员本人签发，投影不含签名）。**执行写回不重跑 `reflect:run`**（hash 含 `source_run_id`，重跑必 `PROPOSAL_HASH_MISMATCH`），改由 `payload_json.source_run_id` → `getReflectRun` → `proposalFromRun` 精确重建。越权单一判据 `canApproveReflectProject`：admin 全放行 / 私有项目需 owner / 共享项目对成员拒绝 / 未登记 fail-closed，签发与执行共用；页面 `canApprove` 只是禁用提示。审计 `action='reflect_approve'` 成功与拒绝都落。**G15 已补齐**：`ReflectApprovalView` 增 `risk`/`evidence_count`/`inference_marked`（`describeApproval` 按 `payload.source_run_id` 重建提案取值，取不到给 null 不默认 low/0）与 `orphan_write`（已消费超 60s 无账本 = 孤儿审批，页面标「已消费·未记账」）；页面行展示 hash 前 12 位、证据条数、风险标签、含推断标记 |
+| 写回服务接线 | `reflectionService.ts` / `reflectTypes.ts#writeback` | S2-3：`write_policy` 非 read_only 且 `flags.writeback>=suggest` 才走写回；`suggest_observation` 出候选零写入（`status=suggested`）；`persist_observation` 需 `approval_id`+审批密钥+主体，成功 `status=persisted`、缺件降级 `not_requested` 并写审计；`off` 档维持 `WRITE_NOT_SUPPORTED`（既有测试钉死）；`ReflectResult.writeback` 扩 `status/suggested/persisted` + `replayed?` |
 | MCP 接入 | `mcpSchema.ts` / `mcpHttp.ts` / `mcp.ts` / `electron/main.ts` | HTTP/TCP 一致分发；仅 Recall 生成回显卡；真实 provider 通过 accessor 热读取 |
 | 反馈事件 | `reflectionFeedback.ts` / `mcpManageTools.ts` / `evolution/recallEval.ts` / `evolution/loop.ts` | 卡片反馈只写事件；显式/隐式隔离；版本快照缺失或变化返回 stale；新事件进入生长采样 |
 | 生命周期 | `lifecycleProposal.ts` / `types.ts` / `fileStorage.ts` / `storage.ts` | 候选与执行分离、locked/pinned 阻断、人工审批、原子 CAS、审计失败回滚、幂等重放、stale_pending 传播函数 |
 | 工作台 UI | `src/web/reflect/` / `src/electron/reflectIpc.ts` / `src/desktop/hostBridge.ts` / `src/web/shell/views.ts` | 融合原工作台“记忆管理”组，统一命名“记忆反思 / 反思”；确认稿上方页头 + 横向八页签 + 2×2 状态卡；真实只读综合、证据反馈与项目可见历史，缺失字段不补零 |
 | 协作指针 | `AGENTS.md` §1.1 | 保持根文件精简，详细规则指向 specs |
 
-**边界**：outbox 已接线（S1-4：写路径同事务登记 + 60s 消费），但 `reflections` 的生产写入者仍缺（写回审批属 S2），所以真机上消费到的「0 事件」是预期、不是链路不通；`refresh/supersede/revoke` 无论后端是否具备 `reflections` 端口，当前一律返回 `reflection_store_not_available`（`lifecycleProposal.ts:163`，S3 再放开）；未实现 CAS 的后端拒绝生命周期执行。生命周期执行器仅限受信内核调用，审批无签名、未对外开放。回显必须区分 actual / provider_reported / derived / estimated / mixed / unavailable，无单价不补零；隐式反馈永不直接改 trust 或生命周期。详细验收与未完成项见 `specs/tasks/REFLECT-MEMORY.md`。
+**边界**：outbox 已接线（S1-4：写路径同事务登记 + 60s 消费）；`reflections` 的生产写入者已由 S2-3/S2-4 打通（`reflect:writeback` → `persistReflection` → `saveReflection`），因此真机「0 事件」若仍出现，要看是否**没有任何提案被签发审批**（`write_policy=read_only` 或审批未执行），不能再归因为「写入者缺失」；`refresh/supersede/revoke` 无论后端是否具备 `reflections` 端口，当前一律返回 `reflection_store_not_available`（`lifecycleProposal.ts:163`，S3 再放开）；未实现 CAS 的后端拒绝生命周期执行。生命周期执行器仅限受信内核调用，审批无签名、未对外开放。回显必须区分 actual / provider_reported / derived / estimated / mixed / unavailable，无单价不补零；隐式反馈永不直接改 trust 或生命周期。详细验收与未完成项见 `specs/tasks/REFLECT-MEMORY.md`。
 
 ## 网页端接入：一键清理异常（2026-11-29）
 
@@ -2706,3 +2711,38 @@ status: draft
 
 - 钉住它的用例：`src/web/shared/__tests__/batch82Layout.test.ts` 三例（页面标题同步、`.model-rail > .card` 对齐规则、审计链 repeat(5)）；C 闸三处变异（审计链退 4 列 / 对齐规则删除 / 导航退旧名）全部 RED 后还原（md5 一致）。
 - 门禁：`vitest` 407 文件 / 5119 例全绿（首轮 1 例 SessionsPage 并发抖动、单跑与复跑均过）；双 `tsc` 零错；`oxlint` 0 error（9 既有 warning）；`test:tools`、`check:no-demo`、`check:test-noise` 通过；索引已重建。
+
+## 批次83（2026-12-08）：OPT-5 建议 TTL + 采纳预估 + 回溯试算
+
+> 方案真源：`specs/优化方案_净化生长反思_六项批次_2026-12-08.md` §5。不自动采纳（`evolution.mode` 仍默认 suggest）。
+
+| 能力 | 代码落点 | 测试 |
+|---|---|---|
+| 建议 TTL 配置 | `shared/growthConfig.ts`：`EvolutionConfig.suggestion_ttl_days`（1–90，默认 14）；旧账本缺键取 14，不整块回退 | `shared/__tests__/growthConfig.test.ts`「合法自定义原样保留」补字段 |
+| TTL 派生与预估纯函数 | `evolution/recallPreview.ts`：`suggestionExpiry`（`[ts, ts+ttl]` 闭区间、非法 ttl 取 14 不用 0 冒充）、`previewRecallWeights`（账本 `recall.detail.mems_detail` 同批候选换权重重排，复用 `recallEval.rankIds/ndcgAtK`；labels=0 只报 `rank_churn` 不冒充 NDCG；样本不足 `insufficient` 全 null；`beijingDay` UTC+08:00 归日） | `recallPreview.test.ts` 9 例（手算 fixture 容差 1e-9 / 边界 / 窗口钳制 1–90 / skipped_unparsable 不回填） |
+| 编排接线 | `mcpGrowthTools.ts`：`status` 建议带 `expires_at/expired/ttl_days/days_left`；`adopt` 过期默认拒绝（`suggestion_expired` + `growth_op event='adopt_rejected'` 审计），管理员 `force:true` 越过期门（护栏/冷却仍生效，审计 `forced:true`）；新增 `action='preview'`（管理员专属、配置只读、写一条 `growth_op preview` 审计）；`window_days` 1–90 越界拒绝 | `mcpGrowthTools.test.ts` 新增 7 例（AC-OPT5-1/2/3/4/5/6/7）；`evolution/loop.ts` `LoopOptions.forced` 透传进 adopted 审计 |
+| 页面过期态 | `web/growth/GrowthPanels.tsx` `RecallWeightCard`：建议行加「有效期 N 天（剩余 N 天/已过期）」；过期按钮变「需强制采纳」→ 二次确认才落库（与 MCP force 同口径）；`EvolutionSettingsCard` 新增「建议有效期(天)」输入（1–90）+ 提示文案；`GrowthPage` 传 `ttl_days` | `recallWeightCard.test.tsx` 3 例 + `evolutionSettingsCard.test.tsx` 补 1 例 |
+
+> 门禁：`verify:fast`（typecheck/oxlint/test:tools/索引新鲜度/覆盖率）通过；`test:gate` 全量；C 闸变异 M-OPT5-1（过期判断极性 `expires_at > now`）→ 6 例红，还原后 33 例绿。遗留：`lifecycleIpc`/`ReflectPage` 各 1 例红属工作树里 REQ-015/S3 未提交工作的既有失败，与本批文件零交集。
+
+## 批次84（2026-12-08）：OPT-6 审计索引 + 看板窗口化查询
+
+> 方案真源：`specs/优化方案_净化生长反思_六项批次_2026-12-08.md` §6。只加索引 + 下推窗口，不改审计表结构、不改 `audit.jsonl` 文件通道、不改任何指标定义。
+
+| 能力 | 代码落点 | 测试 |
+|---|---|---|
+| 两个审计索引 | `core/memagent/sqliteStorage.ts` DDL：`idx_audit_action_ts ON audit (action, ts DESC)`（若干 action + 时间窗）、`idx_audit_ts ON audit (ts DESC)`（全量按时间倒序）；均 `IF NOT EXISTS` 同步 DDL，旧库启动自动补；`idx_audit_query` 保留给按 `request_id` 取明细 | `sqliteStorage.test.ts` AC-OPT6-1（旧库升级自动补 + 幂等）、AC-OPT6-2（`EXPLAIN QUERY PLAN` 走 `idx_audit_action_ts` / `idx_audit_ts`，`ORDER BY ts DESC` 无 `TEMP B-TREE`）、AC-OPT6-3（`since/until` 闭区间边界与内存过滤逐条等价） |
+| 窗口下推 | `web/feedbackLoop/metrics.ts`：导出 `FEEDBACK_WINDOW_DAYS = 30`（与生长窗口同源）；`buildFeedbackLoopSnapshot` 缺省窗口改 30；`collectFeedbackLoopSnapshot` 把 `since = now − 30 天` 下推到 `queryAuditLite`，不再全表拉取后内存过滤（内存过滤保留为兜底，两侧同 since） | `metrics.test.ts` AC-OPT6-4（查询 since / 返回 windowDays / 页面常量三处同源）、AC-OPT6-3（下推结果与全量+内存过滤逐条相等，含 `ts == since` 边界）、AC-OPT6-6（30 天 0 条 → `empty=true`、指标不可核算不补 0） |
+| 页面文案 | `web/feedbackLoop/FeedbackLoopPage.tsx`：「近 N 天」全部取 `snap.windowDays ?? FEEDBACK_WINDOW_DAYS`；口径弹层写「与生长窗口同源」 | 同上常量断言，页面不再出现 `?? 7` |
+
+> 门禁：`verify:fast` 全绿（436 文件 / 5501 例；lines 83.69%）；`test:gate` 4 分片全过。C 闸变异：M-OPT6-3（`idx_audit_action_ts` 左列改 `request_id`）→ AC-OPT6-2 红；M-OPT6-2（`ts >= ?` 改 `ts > ?`）→ AC-OPT6-3 边界红；均原样还原后转绿。
+> AC-OPT6-5 实测（真实账本 `memories.sqlite.db` 副本，97,836 行审计、窗口内 80,359 行，5 次中位数）：全量拉取+内存过滤 214.7ms → 窗口下推 87.9ms（**下降 59.1%**，结果一致=true，计划 `SEARCH audit USING INDEX idx_audit_ts (ts>?)`）。测量脚本为一次性临时物，未入库。
+
+### 批次84 补记（同日）：OPT-4 页面层接线
+
+> 比对方案时发现 OPT-4 核心/IPC 已就绪但页面未接线，补齐后与方案 §4 完全一致。
+
+| 能力 | 代码落点 | 测试 |
+|---|---|---|
+| 存为反思草稿 | `web/reflect/ReflectPage.tsx` `RunDetailModal`：类型下拉（insight/decision/pitfall/note）+「存为草稿」，`persistReflectDraft({run_id, kind, project_id?})`；非管理员、非成功运行禁用并在 hint 写明原因；服务端拒绝（如 `E_WRITEBACK_OFF`）原样展示不冒充成功；成功显示草稿号/版本/证据数与单源多源 | `ReflectPage.test.tsx`「OPT-4 反思库页面」5 例（禁用/成功/拒绝/检索/空态） |
+| 反思库检索 | 同文件 `LibraryView`：记录页第三签「反思库」，项目 + 关键词 +「含草稿」，调 `searchReflections({project_id, query, limit:20, include_drafts})`；行内草稿/弱证据标签、证据数徽标（≥2 绿 / 1 黄）、命中词、截断省略号、扫描/命中/展示三计数 | 同上；断言默认 `include_drafts:false`、空关键词不检索、零命中如实写扫描与命中数 |

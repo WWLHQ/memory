@@ -71,11 +71,12 @@ describe('lifecycle:op 页面入口', () => {
     const member = handler(storage, MEMBER);
     const plan = await admin({ action: 'plan' }, 'sid') as { candidates: Array<{ proposal_id: string }> };
     const pid = plan.candidates[0].proposal_id;
-    await expect(member({ action: 'approve', proposal_id: pid }, 'sid')).rejects.toThrow(/仅管理员/);
+    // S3-6 门序：作用域门禁先于 owner/管理员判定（member 的 IPC 会话不含 P1 作用域 → 作用域拒绝）
+    await expect(member({ action: 'approve', proposal_id: pid }, 'sid')).rejects.toThrow(/作用域不含项目/);
     await expect(member({
       action: 'apply', proposal_id: pid,
       approval: { subject: 'u9', approved_at: 1, proposal_hash: 'x' },
-    }, 'sid')).rejects.toThrow(/仅管理员/);
+    }, 'sid')).rejects.toThrow(/作用域不含项目/);
   });
 
   it('admin approve → apply 全链路：签名、生效、outbox 终态', async () => {

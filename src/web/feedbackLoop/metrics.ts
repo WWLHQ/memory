@@ -80,6 +80,12 @@ interface GcLikeReport extends GcFields {
 type GcRunner = () => Promise<GcLikeReport>;
 
 const DAY = 24 * 3600 * 1000;
+/**
+ * OPT-6（2026-12-08）：看板统计窗口单一真源。
+ * 与生长（`evolution.window.recall_days` 默认 30）同口径，避免同一页面「反馈覆盖率」与「生长样本」看的不是同一段时间。
+ * 页面文案、查询 `since`、返回的 `windowDays` 三处都取它，不许各处再写 7。
+ */
+export const FEEDBACK_WINDOW_DAYS = 30;
 const VERDICTS = new Set(['confirm', 'reject', 'disputed']);
 const DECAY_CLASSES = ['hot', 'warm', 'cold', 'archived', 'dormant'] as const;
 
@@ -116,7 +122,7 @@ export function buildFeedbackLoopSnapshot(input: {
   now: number;
   windowDays?: number;
 }): FeedbackLoopSnapshot {
-  const windowDays = input.windowDays ?? 7;
+  const windowDays = input.windowDays ?? FEEDBACK_WINDOW_DAYS;
   const since = input.now - windowDays * DAY;
   const { memories, audits, growth, purification, now } = input;
 
@@ -302,7 +308,12 @@ export async function collectFeedbackLoopSnapshot(
 ): Promise<FeedbackLoopSnapshot> {
   // 批次81：看板是统计页，审计走只读投影（同一过滤语义、detail 只带白名单字段），
   // 不再把 35MB 整本账本拉进渲染层；记忆仍取全量（分层/类别/正文摘要都要用真实行）。
-  const audits = await (storage.queryAuditLite ? storage.queryAuditLite({}) : storage.queryAudit({}));
+  // OPT-6：窗口下推到存储层（since 进 SQL），只取 30 天内的行，不再全表拉取后内存过滤；
+  // 内存里的 inWindow 过滤保留为兜底（两侧同一 since，结果逐条等价，见 metrics.test AC-OPT6-3）。
+  const since = now - FEEDBACK_WINDOW_DAYS * DAY;
+  const audits = await (storage.queryAuditLite
+    ? storage.queryAuditLite({ since })
+    : storage.queryAudit({ since }));
   const memories = await storage.listMemories({});
   const growth = growthConfigFromLedger(memories);
   let purification: PurificationSnapshot = {

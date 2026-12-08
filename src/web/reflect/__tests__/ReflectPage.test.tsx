@@ -2,9 +2,19 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReflectHistory, ReflectPayload } from '../reflectApi.ts';
 
-const m = vi.hoisted(() => ({ loadReflectHistory: vi.fn(), runReflect: vi.fn(), sendReflectFeedback: vi.fn() }));
+const m = vi.hoisted(() => ({
+  loadReflectHistory: vi.fn(), runReflect: vi.fn(), sendReflectFeedback: vi.fn(),
+  loadReflectProposals: vi.fn(), approveReflect: vi.fn(), executeReflectWriteback: vi.fn(),
+  persistReflectDraft: vi.fn(), searchReflections: vi.fn(),
+}));
 vi.mock('../reflectApi.ts', () => m);
 vi.mock('../../shared/actionLog.ts', () => ({ uiLog: vi.fn() }));
+// S2-4：审批入口按角色可见——只替换 useSessionContext，其余导出口保持真实（避免连带破坏 hostBridge 读会话号）
+const session = vi.hoisted(() => ({ useSessionContext: vi.fn() }));
+vi.mock('../../shared/session.ts', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useSessionContext: session.useSessionContext,
+}));
 
 import { ReflectPage } from '../ReflectPage.tsx';
 
@@ -37,9 +47,16 @@ const recordedHistory: ReflectHistory = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  session.useSessionContext.mockReturnValue({ sid: null, context: null, role: null, loading: false } as never);
   m.loadReflectHistory.mockResolvedValue({ reflect: [], feedback: [], runs: null });
   m.runReflect.mockResolvedValue(result);
   m.sendReflectFeedback.mockResolvedValue({ status: 'accepted' });
+  m.loadReflectProposals.mockResolvedValue({ ok: true, approvals: [] });
+  m.persistReflectDraft.mockResolvedValue({
+    reflection_id: 'rfl_new', version: 1, kind: 'insight', status: 'draft', evidence_count: 1,
+    evidence_strength: 'single', topic_key: 'k1', created: true, content_hash: 'h1',
+  });
+  m.searchReflections.mockResolvedValue({ scanned: 0, matched: 0, hits: [], method: 'local_lexical_v1' });
 });
 
 async function openQuery() {
@@ -49,7 +66,7 @@ async function openQuery() {
 }
 
 describe('记忆反思工作台页面', () => {
-  it('使用上方页头、横向三页签，未开放能力明确标注', async () => {
+  it('使用上方页头、横向三页签，写回能力按审批口径标注', async () => {
     render(<ReflectPage />);
     await waitFor(() => expect(m.loadReflectHistory).toHaveBeenCalled());
     expect(screen.getByTestId('reflect-head')).toBeTruthy();
@@ -60,7 +77,10 @@ describe('记忆反思工作台页面', () => {
     }
     expect(screen.queryByRole('button', { name: '导出结果' })).toBeNull();
     expect(screen.getByText('自动写回')).toBeTruthy();
-    expect(screen.getAllByText('未开放').length).toBeGreaterThan(0);
+    // S2-4：写回不再写「未开放」，改为「需审批」；未登录时审批入口显示「需登录」
+    expect(screen.getAllByText('需审批').length).toBeGreaterThan(0);
+    expect(screen.getByText('提案审批与执行')).toBeTruthy();
+    expect(screen.getAllByText('需登录').length).toBeGreaterThan(0);
   });
 
   it('状态页保留四张真实状态卡片、质量图例和角色边界', async () => {
@@ -75,7 +95,12 @@ describe('记忆反思工作台页面', () => {
     for (const quality of ['实读', '模型上报', '推导', '估算', '不可用']) {
       expect(within(view).getByText(quality, { exact: true })).toBeTruthy();
     }
-    expect(within(view).getByText('审批 / 执行').closest('tr')).toHaveTextContent('未开放');
+    // S2-4：审批 / 执行按角色开放（未登录成员列写「需登录」，管理员列「可用」）；派生记录队列仍未开放（S3 才做）
+    const approveRow = within(view).getByText('审批 / 执行').closest('tr');
+    expect(approveRow).toHaveTextContent('需登录');
+    expect(approveRow).toHaveTextContent('可用');
+    expect(within(view).getByText('派生记录队列').closest('tr')).toHaveTextContent('未开放');
+    expect(within(view).getByTestId('reflect-role-note')).toHaveTextContent('共享项目审批需管理员');
     expect(within(view).queryByText('LLM_UNAVAILABLE')).toBeNull();
     expect(within(view).getByText(/失败与空结果分开呈现/)).toBeTruthy();
   });
@@ -90,7 +115,8 @@ describe('记忆反思工作台页面', () => {
     const expectedTime = new Date(recordedAt).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' });
     expect(screen.getByTestId('reflect-result')).toHaveTextContent(expectedTime);
     expect(screen.getByTestId('reflect-result')).toHaveTextContent('项目使用本地优先存储。');
-    fireEvent.click(screen.getByRole('button', { name: '证据有用' }));
+    // S3-1 后按钮文案为 VERDICT_LABEL（confirm='有用'），逐证据一组
+    fireEvent.click(screen.getByRole('button', { name: '有用' }));
     await waitFor(() => expect(m.sendReflectFeedback).toHaveBeenCalledWith(expect.objectContaining({ recall_id: 'req_reflect_ui', evidence_ref: 'E1', mem_id: 'm1', verdict: 'confirm' })));
     expect(await screen.findByRole('status')).toHaveTextContent('不可变审计');
   });
@@ -298,5 +324,237 @@ describe('S1-5 记录签改读运行记录（reflect_runs）', () => {
     expect(await screen.findByText('本机还没有运行记录')).toBeTruthy();
     expect(screen.getByText(/「运行记录」开关未打开/)).toBeTruthy();
     expect(screen.queryByTestId('reflect-runs-table')).toBeNull();
+  });
+});
+
+// ── S2-4：页面建议 / 审批（角色可见 + 越权禁用 + 签发→执行链路）───────────────
+const suggested: ReflectPayload = {
+  ...result,
+  writeback: { status: 'suggested', proposal_ids: ['rp_req_reflect_ui'], reflection_ids: [], approval_id: null, audit_id: null },
+};
+const privateSuggested: ReflectPayload = { ...suggested, project_id: 'P-u1' };
+const issued = {
+  ok: true as const, approval_id: 'apv_ui_1', proposal_id: 'rp_req_reflect_ui', proposal_hash: 'a'.repeat(64),
+  project_id: 'P1', subject: 'user:u1', risk: 'low' as const, inference_marked: false, evidence_count: 2,
+  issued_at: 1000, expires_at: 1000 + 15 * 60 * 1000,
+};
+
+function signedInAs(role: 'admin' | 'member', user_id = 'u1') {
+  session.useSessionContext.mockReturnValue({ sid: 'sid', context: { user_id }, role, loading: false } as never);
+}
+
+async function runSuggested(payload: ReflectPayload = suggested) {
+  m.runReflect.mockResolvedValue(payload);
+  await openQuery();
+  fireEvent.click(screen.getByRole('button', { name: '开始只读反思' }));
+  return screen.findByTestId('reflect-writeback-suggested');
+}
+
+describe('记忆反思页面 · 建议与审批（S2-4）', () => {
+  it('管理员可签发：签发→执行两步都真调用，通知区分首写与重放', async () => {
+    signedInAs('admin');
+    m.approveReflect.mockResolvedValue(issued);
+    m.executeReflectWriteback.mockResolvedValue({
+      ok: true, status: 'persisted', approval_id: 'apv_ui_1', reflection_id: 'refl_abcd1234',
+      replayed: false, project_id: 'P1', source_run_id: 'req_reflect_ui',
+    });
+    const panel = await runSuggested();
+    const button = within(panel).getByTestId('reflect-approve') as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    expect(button.textContent).toContain('签发审批并执行写回');
+    expect(panel).toHaveTextContent('管理员可签发');
+
+    fireEvent.click(button);
+    await waitFor(() => expect(m.approveReflect).toHaveBeenCalledWith({ run_id: 'req_reflect_ui' }));
+    await waitFor(() => expect(m.executeReflectWriteback).toHaveBeenCalledWith({ approval_id: 'apv_ui_1' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('已单次消费');
+  });
+
+  it('重放同一审批时通知写明同键重放零新增，不假装又写了一条', async () => {
+    signedInAs('admin');
+    m.approveReflect.mockResolvedValue(issued);
+    m.executeReflectWriteback.mockResolvedValue({
+      ok: true, status: 'persisted', approval_id: 'apv_ui_1', reflection_id: 'refl_abcd1234',
+      replayed: true, project_id: 'P1', source_run_id: 'req_reflect_ui',
+    });
+    const panel = await runSuggested();
+    fireEvent.click(within(panel).getByTestId('reflect-approve'));
+    expect(await screen.findByRole('status')).toHaveTextContent('同键重放零新增');
+  });
+
+  it('成员对共享项目：签发按钮禁用并写明需管理员，不发越权请求', async () => {
+    signedInAs('member');
+    const panel = await runSuggested();
+    const button = within(panel).getByTestId('reflect-approve') as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.textContent).toContain('需管理员 / 私有项目 owner');
+    expect(panel).toHaveTextContent('共享项目需管理员；私有项目需 owner');
+    fireEvent.click(button);
+    expect(m.approveReflect).not.toHaveBeenCalled();
+  });
+
+  it('成员对本人私有项目：签发按钮可用（owner 口径）', async () => {
+    signedInAs('member', 'u1');
+    const panel = await runSuggested(privateSuggested);
+    expect((within(panel).getByTestId('reflect-approve') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('未登录：签发按钮禁用且写明未登录不可签发', async () => {
+    const panel = await runSuggested();
+    expect((within(panel).getByTestId('reflect-approve') as HTMLButtonElement).disabled).toBe(true);
+    expect(panel).toHaveTextContent('未登录不可签发');
+  });
+
+  it('签发被服务端拒绝时如实显示错误码，不留「已写回」假状态', async () => {
+    signedInAs('admin');
+    m.approveReflect.mockRejectedValue(new Error('APPROVAL_FORBIDDEN：共享项目需管理员签发审批'));
+    const panel = await runSuggested();
+    fireEvent.click(within(panel).getByTestId('reflect-approve'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('共享项目需管理员签发审批');
+    expect(m.executeReflectWriteback).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('reflect-writeback-persisted')).toBeNull();
+  });
+
+  it('已签发待执行清单按角色标注可见范围，并给出 hash 前 12 位、证据、风险与到期时间', async () => {
+    signedInAs('member');
+    m.loadReflectProposals.mockResolvedValue({
+      ok: true,
+      approvals: [{
+        approval_id: 'apv_ui_1', project_id: 'P-u1', proposal_hash: 'abcdef123456' + 'f'.repeat(52),
+        policy_version: 'reflect.policy.v1', action: 'persist_observation', subject: 'user:u1',
+        source_run_id: 'req_reflect_ui', issued_at: 1000, expires_at: 1000 + 15 * 60 * 1000,
+        consumed_at: null, consumed_by: null,
+        risk: 'high', evidence_count: 3, inference_marked: true, orphan_write: false,
+      }],
+    });
+    render(<ReflectPage />);
+    await waitFor(() => expect(m.loadReflectProposals).toHaveBeenCalled());
+    const card = await screen.findByTestId('reflect-approvals-card');
+    expect(card).toHaveTextContent('本人签发');
+    const row = await screen.findByTestId('reflect-approval-apv_ui_1');
+    expect(row).toHaveTextContent('abcdef123456');
+    expect(row).not.toHaveTextContent('f'.repeat(52)); // 只给前 12 位，不铺全量 hash
+    expect(row).toHaveTextContent('P-u1');
+    // G15：证据与风险必须可见，且推断类要标出来
+    expect(row).toHaveTextContent('3 条证据');
+    expect(row).toHaveTextContent('风险高');
+    expect(row).toHaveTextContent('含推断');
+  });
+
+  it('G15 缺源运行时如实说「风险未知 / 证据未知」，不冒充低风险', async () => {
+    signedInAs('admin');
+    m.loadReflectProposals.mockResolvedValue({
+      ok: true,
+      approvals: [{
+        approval_id: 'apv_ui_2', project_id: 'P1', proposal_hash: 'a'.repeat(64),
+        policy_version: 'reflect.policy.v1', action: 'persist_observation', subject: 'user:u1',
+        source_run_id: null, issued_at: 1000, expires_at: 2000,
+        consumed_at: null, consumed_by: null,
+        risk: null, evidence_count: null, inference_marked: null, orphan_write: null,
+      }],
+    });
+    render(<ReflectPage />);
+    await waitFor(() => expect(m.loadReflectProposals).toHaveBeenCalled());
+    const row = await screen.findByTestId('reflect-approval-apv_ui_2');
+    expect(row).toHaveTextContent('风险未知');
+    expect(row).toHaveTextContent('证据未知');
+    expect(row).not.toHaveTextContent('风险低');
+  });
+});
+
+// ── OPT-4：页面层接线（存为草稿 / 反思库检索 / 草稿与弱证据标签）───────────────
+describe('OPT-4 反思库页面', () => {
+  const libraryRun = {
+    request_id: 'req_lib', audit_id: 'req_lib', project_id: 'P1', user_id: 'u1',
+    query: '总结权重建议', answer: '建议把召回权重微调后观察一周。',
+    conclusions: [], uncertainties: [], conflicts: [],
+    based_on: [{ ref: 'E1', mem_id: 'm1', layer: 'L2', version: 1, content_hash: 'h', excerpt: '权重', recall_request_id: 'r1', score: 0.9, matched_terms: ['权重'] }],
+    usage: result.usage, budget_level: 'medium' as const,
+    prompt_version: 'reflect.prompt.v1', policy_version: 'reflect.policy.v1',
+    model: { model: 'reflect-test', tier: 'free' as const },
+    status: 'ok' as const, error_code: null, echo_pre_hash: null, echo_final_hash: null,
+    created_at: recordedAt, expires_at: null,
+  };
+
+  async function openRunDetail() {
+    m.loadReflectHistory.mockResolvedValue({ reflect: [], feedback: [], runs: [libraryRun] });
+    render(<ReflectPage />);
+    await waitFor(() => expect(m.loadReflectHistory).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
+    fireEvent.click(await screen.findByTestId('reflect-run-req_lib'));
+    return screen.findByTestId('reflect-run-detail');
+  }
+
+  it('OPT-4：未登录时「存为草稿」禁用并写明原因，不静默失败', async () => {
+    const detail = await openRunDetail();
+    const btn = within(detail).getByTestId('reflect-draft-persist') as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    expect(within(detail).getByTestId('reflect-draft-hint')).toHaveTextContent('仅管理员可落稿');
+    fireEvent.click(btn);
+    expect(m.persistReflectDraft).not.toHaveBeenCalled();
+  });
+
+  it('OPT-4：管理员点击存草稿 → 调 reflect:persist（run_id + 类型），成功显示草稿号与证据数', async () => {
+    signedInAs('admin');
+    const detail = await openRunDetail();
+    fireEvent.change(within(detail).getByTestId('reflect-draft-kind'), { target: { value: 'pitfall' } });
+    fireEvent.click(within(detail).getByTestId('reflect-draft-persist'));
+    expect(m.persistReflectDraft).toHaveBeenCalledWith({ run_id: 'req_lib', kind: 'pitfall' });
+    const ok = await within(detail).findByTestId('reflect-draft-ok');
+    expect(ok).toHaveTextContent('已新建草稿');
+    expect(ok).toHaveTextContent('rfl_new');
+    expect(ok).toHaveTextContent('1 条证据');
+  });
+
+  it('OPT-4：服务端拒绝（如 writeback=off）→ 原样显示原因，不冒充成功', async () => {
+    signedInAs('admin');
+    m.persistReflectDraft.mockRejectedValue(new Error('E_WRITEBACK_OFF：反思写回策略为 off（只读），不允许落稿'));
+    const detail = await openRunDetail();
+    fireEvent.click(within(detail).getByTestId('reflect-draft-persist'));
+    await waitFor(() => expect(within(detail).queryByTestId('reflect-draft-ok')).toBeNull());
+    expect(detail).toHaveTextContent('不允许落稿');
+  });
+
+  it('OPT-4：反思库检索默认不含草稿；结果行显示草稿/弱证据标签与证据数徽标', async () => {
+    m.searchReflections.mockResolvedValue({
+      scanned: 12, matched: 1, method: 'local_lexical_v1',
+      hits: [{
+        reflection_id: 'rfl_hit', version: 2, kind: 'insight', status: 'draft', title: '召回权重建议',
+        excerpt: '建议把召回权重微调后观察一周。', truncated: false, score: 0.83,
+        match_terms: ['召回', '权重'], evidence_refs: ['E1'], evidence_count: 1,
+        evidence_strength: 'single', topic_key: 'k1', updated_at: recordedAt,
+      }],
+    });
+    render(<ReflectPage />);
+    await waitFor(() => expect(m.loadReflectHistory).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
+    fireEvent.click(screen.getByRole('tab', { name: '反思库' }));
+    fireEvent.change(screen.getByTestId('reflect-library-project'), { target: { value: 'P1' } });
+    fireEvent.change(screen.getByTestId('reflect-library-query'), { target: { value: '召回 权重' } });
+    fireEvent.click(screen.getByTestId('reflect-library-search'));
+    expect(m.searchReflections).toHaveBeenCalledWith({ project_id: 'P1', query: '召回 权重', limit: 20, include_drafts: false });
+    const row = await screen.findByTestId('reflect-library-hit-rfl_hit');
+    expect(row).toHaveTextContent('召回权重建议');
+    expect(row).toHaveTextContent('草稿');
+    expect(row).toHaveTextContent('弱证据');
+    expect(row).toHaveTextContent('1 条');
+    expect(row).toHaveTextContent('召回、权重');
+    expect(screen.getByText(/扫描 12 条 · 命中 1 条/)).toBeTruthy();
+  });
+
+  it('OPT-4：空关键词不检索并提示；零命中如实写扫描/命中数', async () => {
+    render(<ReflectPage />);
+    await waitFor(() => expect(m.loadReflectHistory).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
+    fireEvent.click(screen.getByRole('tab', { name: '反思库' }));
+    fireEvent.click(screen.getByTestId('reflect-library-search'));
+    expect(m.searchReflections).not.toHaveBeenCalled();
+    expect(screen.getByText('请输入检索关键词')).toBeTruthy();
+
+    m.searchReflections.mockResolvedValue({ scanned: 9, matched: 0, hits: [], method: 'local_lexical_v1' });
+    fireEvent.change(screen.getByTestId('reflect-library-query'), { target: { value: '不存在的词' } });
+    fireEvent.click(screen.getByTestId('reflect-library-search'));
+    expect(await screen.findByText('没有匹配「不存在的词」的反思')).toBeTruthy();
+    expect(screen.getByText(/扫描 9 条、词法命中 0 条/)).toBeTruthy();
   });
 });

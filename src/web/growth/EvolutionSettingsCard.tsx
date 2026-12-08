@@ -155,7 +155,10 @@ export function EvolutionSettingsCard({
         <NumField testid="window-recall-days" label="召回窗口(天)" value={draftE.window.recall_days} min={1} max={90} onChange={(v) => patchWin({ recall_days: v })} />
         <NumField testid="window-dispatch-days" label="分流窗口(天)" value={draftE.window.dispatch_days} min={1} max={365} onChange={(v) => patchWin({ dispatch_days: v })} />
         <NumField testid="sample-top-n" label="采样条数" value={draftE.sample_top_n} min={10} max={50} onChange={(v) => patchE({ sample_top_n: v })} />
+        {/* OPT-5：建议有效期（1–90，默认 14）。过期后 adopt 默认拒绝，需强制采纳（护栏仍生效） */}
+        <NumField testid="suggestion-ttl-days" label="建议有效期(天)" value={draftE.suggestion_ttl_days} min={1} max={90} onChange={(v) => patchE({ suggestion_ttl_days: v })} />
       </div>
+      <div className="note" data-testid="suggestion-ttl-hint">建议自产出日起 {draftE.suggestion_ttl_days} 天内可直接采纳；过期后默认拒绝，需强制采纳（护栏与冷却期仍生效）。</div>
 
       <div className="row" style={{ marginTop: 8, gap: 16, flexWrap: 'wrap' }}>
         <NumField testid="rollback-after-days" label="回滚天数" value={draftE.rollback.after_days} min={1} max={90} onChange={(v) => patchRollback({ after_days: v })} />

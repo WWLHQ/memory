@@ -34,6 +34,8 @@ export interface LoopOptions {
   now: number;
   enterpriseId?: string;
   teamId?: string;
+  /** OPT-5：用户显式越过建议过期门（仅 TTL 门通过后为 true；护栏/冷却不受影响，审计记 forced:true） */
+  forced?: boolean;
 }
 
 export type LoopStatus = 'adopted' | 'rejected' | 'insufficient' | 'guarded' | 'rolled_back';
@@ -427,9 +429,10 @@ export async function adoptSuggestedRecallWeights(
     : undefined;
   await appendGrowthOp(storage, opts, {
     phase: 'evolution',
-    reason: `用户一键采纳（suggest 模式建议 → 手动落库）${latest.ev?.reason ? `：${latest.ev.reason}` : ''}`
+    reason: `用户一键采纳（suggest 模式建议 → 手动落库）${opts.forced ? '【强制采纳：建议已过有效期，用户显式越过 TTL 门】' : ''}${latest.ev?.reason ? `：${latest.ev.reason}` : ''}`
       + (rollbackPlan ? '' : '；建议审计无评估基线，未挂回诊计划'),
     event: 'adopted', family: 'recall_weights', applied: true, adopted_via: 'manual',
+    ...(opts.forced ? { forced: true } : {}),
     from: latest.from, to: latest.to, eval: latest.ev, guard, history_saved,
     ...(rollbackPlan ? { rollback_plan: rollbackPlan } : {}),
   });

@@ -717,7 +717,7 @@ export function GrowthPage() {
                 <OptimizationList opts={opts} />
               </div>
               <div className="cols-main">
-                <RecallWeightCard current={recallWeights} suggestion={real?.recallSuggestion ?? null} onApply={handleApplyRecallWeights} />
+                <RecallWeightCard current={recallWeights} suggestion={real?.recallSuggestion ?? null} ttlDays={evolution.suggestion_ttl_days} onApply={handleApplyRecallWeights} />
                 <FeedbackLoopCard policy={feedbackPolicy} signal={real?.feedbackSignal ?? null} onSave={handleSaveFeedbackPolicy} />
               </div>
             </>

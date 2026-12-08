@@ -79,6 +79,97 @@ describe('R8 反馈事件闭环', () => {
     expect(projection).toMatchObject({ strong: {}, weak: {}, counts: { implicit: 1 } });
   });
 
+  it('S3-1：withdraw 撤销必须携带 supersedes_event_id，裸撤销拒绝且不落审计', async () => {
+    const storage = await setup();
+    const before = (await storage.queryAudit({})).length;
+    await expect(recordFeedbackEvent(storage, { ...explicit, verdict: 'withdraw', source: 'ui' }))
+      .rejects.toThrow('supersedes_event_id');
+    expect(await storage.queryAudit({})).toHaveLength(before);
+    // 隐式 withdraw 在投影层同样过滤（只认显式撤销）
+    const implicitWithdraw: AuditRecord[] = [{
+      request_id: 'r', action: 'reflection_feedback', ts: 1,
+      detail: { event: {
+        event_id: 'evt_w', recall_id: 'req_recall', reflection_id: null, evidence_ref: null, mem_id: 'm1',
+        target_version: 1, target_content_hash: 'h', verdict: 'withdraw', signal: 'implicit', actor: 'u1',
+        source: 'ui', idempotency_key: 'k', supersedes_event_id: 'evt_x', policy_version: FEEDBACK_POLICY_VERSION, created_at: 1,
+      } },
+    } as unknown as AuditRecord];
+    expect(projectFeedbackEvents(implicitWithdraw)).toHaveLength(0);
+  });
+
+  it('S3-1：改判后撤销——三层历史全保留，投影回到「无有效反馈」', async () => {
+    const storage = await setup();
+    const first = await recordFeedbackEvent(storage, explicit);
+    if (first.status !== 'accepted') throw new Error('setup');
+    const second = await recordFeedbackEvent(storage, {
+      ...explicit, verdict: 'reject', supersedes_event_id: first.event.event_id,
+    });
+    if (second.status !== 'accepted') throw new Error('setup');
+    const revoke = await recordFeedbackEvent(storage, {
+      ...explicit, verdict: 'withdraw', supersedes_event_id: second.event.event_id,
+    });
+    expect(revoke.status).toBe('accepted');
+    if (revoke.status !== 'accepted') throw new Error('setup');
+    // 历史保留：审计流水三条原样在，supersede 链完整
+    const all = await storage.queryAudit({ action: 'reflection_feedback' });
+    expect(all).toHaveLength(3);
+    const ids = all.map((row) => (row.detail.event as { event_id: string }).event_id);
+    expect(ids).toContain(first.event.event_id);
+    expect(ids).toContain(second.event.event_id);
+    // 投影：只有撤销占位 active，不产生任何强/弱标签
+    const projected = projectFeedbackEvents(all);
+    expect(projected).toHaveLength(1);
+    expect(projected[0]).toMatchObject({ verdict: 'withdraw', supersedes_event_id: second.event.event_id });
+    const projection = projectFeedback(all, 'req_recall');
+    expect(projection.strong).toEqual({});
+    expect(projection.weak).toEqual({});
+    expect(projection.counts).toMatchObject({ explicit: 1, confirm: 0, reject: 0, disputed: 0 });
+    expect(projection.counts.explicit).toBe(1); // withdraw 只计信号数，不重复计 verdict
+  });
+
+  it('S3-1：撤销他人主体或不同目标的事件被拒（supersede 校验）', async () => {
+    const storage = await setup();
+    const mine = await recordFeedbackEvent(storage, explicit);
+    if (mine.status !== 'accepted') throw new Error('setup');
+    const otherActor = {
+      ...explicit, actor: 'u2',
+      reflection_id: 'req_reflect', recall_id: 'req_reflect', evidence_ref: 'E1', source: 'reflect_card' as const,
+    };
+    // u2 撤销 u1 的事件 → actor 不匹配
+    await expect(recordFeedbackEvent(storage, {
+      ...otherActor, verdict: 'withdraw', supersedes_event_id: mine.event.event_id,
+    })).rejects.toThrow('supersedes_event_id');
+    // u1 拿不存在的目标事件号撤销 → 目标不存在
+    await expect(recordFeedbackEvent(storage, {
+      ...explicit, verdict: 'withdraw', supersedes_event_id: 'evt_ghost',
+    })).rejects.toThrow('supersedes_event_id');
+    // 全部被拒：审计无新增
+    expect(await storage.queryAudit({ action: 'reflection_feedback' })).toHaveLength(1);
+  });
+
+  it('S3-1：撤销隐式反馈后改判重新提交，投影取最新有效事件', async () => {
+    const storage = await setup();
+    const weak = await recordFeedbackEvent(storage, { ...explicit, signal: 'implicit' });
+    if (weak.status !== 'accepted') throw new Error('setup');
+    // 撤销是显式动作（隐式事件只能是 confirm，见 feedbackEventFromAudit 的隐式约束）
+    const revoke = await recordFeedbackEvent(storage, {
+      ...explicit, signal: 'explicit', verdict: 'withdraw', supersedes_event_id: weak.event.event_id,
+    });
+    if (revoke.status !== 'accepted') throw new Error('setup');
+    // 重新确认：以 withdraw 事件为父级改判，投影只保留最新有效事件
+    const again = await recordFeedbackEvent(storage, {
+      ...explicit, signal: 'explicit', supersedes_event_id: revoke.event.event_id,
+    });
+    expect(again.status).toBe('accepted');
+    const projected = projectFeedbackEvents(await storage.queryAudit({ action: 'reflection_feedback' }));
+    expect(projected).toHaveLength(1);
+    expect(projected[0]).toMatchObject({ verdict: 'confirm', supersedes_event_id: revoke.event.event_id });
+    // 重新提交的是显式事件 → 进强标签，弱标签为空（显式覆盖隐式）
+    const feedback = projectFeedback(await storage.queryAudit({ action: 'reflection_feedback' }), 'req_recall');
+    expect(feedback.strong).toEqual({ m1: 1 });
+    expect(feedback.weak).toEqual({});
+  });
+
   it('伪造归因、越权项目、版本变化全部拒绝或 stale', async () => {
     const storage = await setup();
     expect(await recordFeedbackEvent(storage, { ...explicit, recall_id: 'req_ghost' })).toMatchObject({ status: 'stale' });
