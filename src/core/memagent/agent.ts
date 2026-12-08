@@ -8,10 +8,16 @@ import { MemoryPendingStore, PendingWrites, type WriteKnobs } from './pendingWri
 import {
   buildMemsDetail, fuseRelevance, hardFilter, scoreMemory, tokenCoverageWeighted, RELEVANCE_FUSION_LAMBDA,
 } from './forgetting.ts';
-import { findParamsSnapshot, growthConfigFromLedger, modeDispatchFromLedger, proxyCapsFromSnapshot } from './paramsSnapshot.ts';
+import { findParamsSnapshot, graphExpandEnabled, growthConfigFromLedger, modeDispatchFromLedger, proxyCapsFromSnapshot, timeIndexEnabled } from './paramsSnapshot.ts';
 import { applyDepthGuard, buildConflictNotes } from './recallModeKernel.ts';
 import { proxyCostToday } from '../../shared/proxyAccounting.ts';
 import { extractQueryTimestamp, hitTimeWindow, TIME_WINDOW_MARGIN_MS, TIME_WINDOW_BONUS } from '../../shared/timeWindow.ts';
+// S5-H11/H12：时间索引与实体图扩展（纯函数 + 可选存储端口；关闭时一行不执行）
+import {
+  filterAsOf, isValidAt, memoryValidity, parseQueryTimestampValue, parseTimeFilterMode, timeCounterparts,
+  type TimeFilterInfo,
+} from './timeIndex.ts';
+import type { GraphExpansionInfo } from './entityGraph.ts';
 import {
   BACKGROUND_MAX_TOKENS, CHARS_PER_BUDGET_UNIT, computeRecallSavings, estTokens, normalizeUnitPrice,
   selectRecallBackground,
@@ -246,6 +252,22 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
     const all = await storage.listMemories({ project_id: req.project_id });
     mark('list');
     const minimal = mode === 'minimal';
+
+    // S5-H11 时间索引：只有调用方显式 `time_filter='as_of'` 才改变候选集；
+    // 参数页开关关闭时明确记 skipped（不假装过滤过），非法参数一律拒绝而不是静默降级。
+    const requestedTimeMode = parseTimeFilterMode(req.time_filter);
+    if (requestedTimeMode === null) throw new MemAgentError('E_VECTOR', 'time_filter 非法（只接受 off / as_of）');
+    let asOfTs: number | null = null;
+    let timeSkip: 'disabled' | null = null;
+    if (requestedTimeMode === 'as_of') {
+      const parsedTs = parseQueryTimestampValue(req.query_timestamp, now);
+      if (parsedTs === null) throw new MemAgentError('E_VECTOR', 'query_timestamp 非法（毫秒数或 ISO 时间字符串）');
+      if (!timeIndexEnabled(pSystemMems)) timeSkip = 'disabled';
+      else asOfTs = parsedTs;
+    }
+    const timeScope = asOfTs === null ? null : filterAsOf(all, asOfTs);
+    const scopeAll = timeScope ? timeScope.kept : all;
+    const allById = new Map(all.map((m) => [m.mem_id, m] as const));
     // A4（召回模式接线）：分层取用只对手动模式生效——auto 档的候选集与裁剪顺序保持改造前口径。
     // 模式一旦确定，就带着三张表：selectPriority（谁先被取用）/ trimOrder（超预算先删谁）/ disabledLayers（压根不取）。
     const modeSpecNow = isConcreteMode(req.mode) ? modeSpec(resolved.mode) : null;
@@ -282,7 +304,7 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
 
     // 17.8 第一层：硬过滤（pinned 免检直进候选；默认只扫 Hot/Warm，AC-11）
     // A4：手动模式的 disabledLayers（如 minimal 禁 L2/L5）在这一层直接剔除，连候选都不进。
-    const candidates = all.filter((m) => hardFilter(m)
+    const candidates = scopeAll.filter((m) => hardFilter(m)
       && (!minimal || m.decay_class === 'hot' || m.decay_class === 'warm')
       && !disabledLayers.includes(m.layer as LayerKey));
 
@@ -481,7 +503,7 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
     if (!minimal) {
       const probes = probeSupersededTargets({
         queryVec: qvec,
-        memories: all,
+        memories: scopeAll,
         cosine,
         // 目标若已在命中里也照样探测：那种情况由 mergeSupersededHits 打 superseded 标，
         // 不重复追加也不改正文。这里只排除「绝对不该再出现」的 id（当前为空）。
@@ -510,6 +532,85 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
       }
     }
     mark('probe');
+
+    // S5-H12 实体图 1 跳扩展：只从本次前 3 条命中出发，按共享实体补 ≤2 条邻居。
+    // 独立开关（请求显式 graph_expand 优先，否则 cfg.graph_expand 缺省关）；端口缺失时如实跳过。
+    let graphInfo: GraphExpansionInfo | null = null;
+    const graphWanted = req.graph_expand === undefined ? graphExpandEnabled(pSystemMems) : req.graph_expand === true;
+    if (!minimal && graphWanted && storage.memoryLinks && hits.length > 0) {
+      const parents = hits.slice(0, 3);
+      const neighbors = await storage.memoryLinks.neighbors(req.project_id, parents.map((h) => h.mem_id), 6);
+      const addedIds: string[] = [];
+      const addedVia: string[] = [];
+      for (const neighbor of neighbors) {
+        if (addedIds.length >= 2) break;
+        const m = allById.get(neighbor.mem_id);
+        if (!m || !hardFilter(m) || hits.some((h) => h.mem_id === m.mem_id) || addedIds.includes(m.mem_id)) continue;
+        if (asOfTs !== null && !isValidAt(m, asOfTs)) continue;
+        const parent = parents[0];
+        hits.push({
+          mem_id: m.mem_id, content: m.content, layer: m.layer, decay_class: m.decay_class,
+          pinned: m.pinned, locked: m.locked,
+          // 图扩展命中只作「关联线索」：分数按父命中 0.6 折算，不压过直接语义命中。
+          score: Math.round(parent.score * 0.6 * 1000) / 1000,
+          evidence_ref: `l0:${m.mem_id}`,
+          matched_terms: matchedTerms(req.query, m.content),
+          graph_expanded_from: parent.mem_id,
+          graph_via: neighbor.via,
+          ...(m.source_excerpt ? { source_excerpt: m.source_excerpt } : {}),
+          ...(m.reinforce_count !== undefined ? { reinforce_count: m.reinforce_count } : {}),
+        });
+        addedIds.push(m.mem_id);
+        addedVia.push(neighbor.via);
+        consideredIds.add(m.mem_id);
+      }
+      if (addedIds.length > 0) graphInfo = { expanded: addedIds.length, ids: addedIds, via: addedVia };
+      // 只有真的走过图扩展才落该分段，关闭时 stage_ms 键集合与旧行为完全一致
+      mark('graph');
+    }
+
+    // S5-H11 新旧并列：时间过滤开启时，把同冲突对/同合并血缘的另一版本补进来（≤2 条），
+    // 标注 historical / future，让调用方看到「这条在查询时点已失效 / 当时尚未生效」。
+    let timeInfo: TimeFilterInfo | null = null;
+    if (asOfTs !== null) {
+      const pairs = timeCounterparts({ hits, all, ts: asOfTs, limit: 2 });
+      const historicalIds: string[] = [];
+      for (const pair of pairs) {
+        const parent = hits.find((h) => h.mem_id === pair.paired_with);
+        if (!parent) continue;
+        const validity = memoryValidity(pair.memory);
+        hits.push({
+          mem_id: pair.memory.mem_id, content: pair.memory.content, layer: pair.memory.layer,
+          decay_class: pair.memory.decay_class, pinned: pair.memory.pinned, locked: pair.memory.locked,
+          score: Math.round(parent.score * 0.9 * 1000) / 1000,
+          evidence_ref: `l0:${pair.memory.mem_id}`,
+          matched_terms: matchedTerms(req.query, pair.memory.content),
+          temporal_state: pair.state,
+          valid_from: validity.from,
+          valid_to: validity.to,
+          ...(pair.memory.source_excerpt ? { source_excerpt: pair.memory.source_excerpt } : {}),
+        });
+        historicalIds.push(pair.memory.mem_id);
+        consideredIds.add(pair.memory.mem_id);
+      }
+      timeInfo = {
+        mode: 'as_of',
+        query_timestamp: asOfTs,
+        excluded: timeScope?.excluded ?? 0,
+        historical_included: historicalIds.length,
+        historical_ids: historicalIds,
+      };
+      // 命中本身的时点角色也带出（current），与历史/未来版本形成可读的「新旧并列」。
+      hits = hits.map((h) => {
+        if (h.temporal_state) return h;
+        const m = allById.get(h.mem_id);
+        if (!m) return { ...h, temporal_state: 'current' as const };
+        const v = memoryValidity(m);
+        return { ...h, temporal_state: 'current' as const, valid_from: v.from, valid_to: v.to };
+      });
+      // 时间过滤真正执行才落该分段（关闭/未请求时键集合不变）
+      mark('time');
+    }
 
     // 2.4.1/R9：超硬熔断 3000t → 按分数从低到高丢弃直到预算内。
     // 初始命中与冷回填后都必须走同一裁剪，payload_tokens 必须按最终 hits 重算。
@@ -567,7 +668,7 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
     let evidence_thin: boolean | undefined;
     if (isEvidenceThin(scored)) {
       evidence_thin = true;
-      const backfill = all
+      const backfill = scopeAll
         .filter((m) => !minimal && (m.decay_class === 'cold' || m.decay_class === 'archived' || m.decay_class === 'dormant') && m.embedding)
         .map((m) => ({ m, sim: cosine(qvec, m.embedding!) }))
         .filter(({ sim }) => sim >= 0.85)
@@ -658,7 +759,7 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
       const secondarySpec = modeSpec(resolved.secondary);
       // A11：取材池复用主链路硬过滤（deleted / merged_into / 低置信 / 非 hot-warm），
       // 冷层或已淘汰的记忆不得借「次模式参考」绕开准入重新下发。
-      const pool = all.filter((m) => hardFilter(m)
+      const pool = scopeAll.filter((m) => hardFilter(m)
         && !consideredIds.has(m.mem_id)
         && !disabledLayers.includes(m.layer as LayerKey));
       let picked: Memory | undefined;
@@ -685,8 +786,8 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
     // A4：被禁用的层也不得以「背景」身份回灌，否则 minimal 绕开候选过滤仍会看到 L2/L5
     // A11：已作为次模式 hint 下发的条目不再重复进背景。
     const backgroundPool = disabledLayers.length > 0
-      ? all.filter((m) => !disabledLayers.includes(m.layer as LayerKey))
-      : all;
+      ? scopeAll.filter((m) => !disabledLayers.includes(m.layer as LayerKey))
+      : scopeAll;
     const backgroundExcludeIds = new Set(consideredIds);
     if (secondaryMemId) backgroundExcludeIds.add(secondaryMemId);
     const background = selectRecallBackground(backgroundPool, backgroundExcludeIds, {
@@ -735,6 +836,9 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
       ...(conflictNotes.length ? { conflict_notes: conflictNotes } : {}),
       depth_guard: depthGuard,
       dispatch_config_source: snapshot ? 'growth:v1.mode_dispatch' : 'baseline',
+      // S5：只在真正生效时出现（关闭/未请求时结果逐字不变）
+      ...(timeInfo ? { time_filter: timeInfo } : {}),
+      ...(graphInfo ? { graph_expansion: graphInfo } : {}),
     };
     // 阶段4-I / B8：把真实可采的监控字段写进审计 detail（监控页与审计页据此实算，历史缺字段的行不计入）。
     //  · evidence_thin：2.4.3 逃生阀的真实结果（undefined = 未触发，落 false，不拿「无字段」冒充 false 之外的语义）；
@@ -822,6 +926,10 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
       injected_tokens: savings.injected_tokens,
       saved_tokens: savings.saved_tokens,
       budget_trimmed_tokens: savings.budget_trimmed_tokens,
+      // S5-H11/H12：时间过滤与图扩展事实（与结果同源；未生效时一个字段都不多写）
+      ...(timeInfo ? { time_index: timeInfo } : {}),
+      ...(timeSkip ? { time_index_skip: timeSkip } : {}),
+      ...(graphInfo ? { graph_expand: graphInfo } : {}),
       // REQ-013 / C1：时间窗解析结果——让监控/审计页能实算「时间词query占比」「时间窗命中率」
       ...(timeDetected ? {
         query_timestamp: queryTs,

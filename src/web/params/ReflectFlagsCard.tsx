@@ -106,6 +106,37 @@ export function ReflectFlagsCard({ cfg, onChange, onRollback }: Props) {
         <span className="dim">%（0 = 不抽样；只写 shadow 审计，不影响前台请求）</span>
       </div>
 
+      <div className="row">
+        <label>回答风格</label>
+        <select
+          value={r.answer_style} data-testid="reflect-answer-style"
+          onChange={(e) => set({ answer_style: e.target.value as ReflectConfig['answer_style'] }, `反思回答风格=${e.target.value}`)}
+        >
+          <option value="neutral">中性（默认）</option>
+          <option value="concise">简短</option>
+          <option value="detailed">详细</option>
+        </select>
+        <span className="dim">只改表达，不改事实、证据与引用校验</span>
+      </div>
+
+      <ToggleRow
+        label="项目指令" testId="reflect-directives" checked={r.directives}
+        hint="把该项目在「项目指令」页写的约束加进提示（只作约束，绝不当证据）"
+        onToggle={(on) => set({ directives: on }, `反思项目指令=${onOff(on)}`)}
+      />
+
+      <div className="row">
+        <label>完成通知</label>
+        <input
+          type="url" value={r.webhook_url} placeholder="https://…（留空 = 只在本地留通知记录）"
+          data-testid="reflect-webhook-url" style={{ minWidth: 280 }}
+          onChange={(e) => set({ webhook_url: e.target.value }, '反思完成通知地址有改动')}
+        />
+      </div>
+      <div className="note" data-testid="reflect-webhook-note">
+        反思成功后在本地 outbox 留一条事件（只含计数与项目，不含回答正文），配了地址才投递；失败自动退避重试，最多 5 次。
+      </div>
+
       {canRollback && (
         <div className="row">
           <label>回退</label>

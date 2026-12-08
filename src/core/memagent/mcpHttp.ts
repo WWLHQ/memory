@@ -250,6 +250,8 @@ export interface McpHttpOptions {
   latestRoundAt?: () => Promise<number | null>;
   /** R3：Reflect 真实模型 accessor；每次调用现取以匹配配置热替换，缺省 null */
   reflectionProvider?: () => LlmProvider | null | undefined;
+  /** S5-H15：反思完成通知端口（主进程 outbox + webhook）；缺省不通知 */
+  reflectNotify?: import('./reflectionNotify.ts').ReflectNotifyPort;
   /** Phase 2：会话存储（跨 Agent 会话共享）；缺省未装配时四个会话工具明确报错 */
   sessionStore?: SessionStore;
   /** 跨 Agent 共享投影：数据根绝对路径；缺省 = 五个 share_* 工具如实报未配置 */
@@ -553,6 +555,7 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
         const out = await runReflectTool(currentMa, scopedStorage, args, {
           provider: opts.reflectionProvider ?? (() => null),
           client,
+          ...(opts.reflectNotify ? { notify: opts.reflectNotify } : {}),
         }, acct);
         return { result: out.payload, text: out.text };
       }

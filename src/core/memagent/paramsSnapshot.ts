@@ -10,6 +10,7 @@ import {
   normalizeProxyCap, type ProxyAccounting, type ProxyCaps,
 } from '../../shared/proxyAccounting.ts';
 import { normalizeGrowthConfig, normalizeModeDispatch, type GrowthConfig, type ModeDispatchSnapshot } from '../../shared/growthConfig.ts';
+import { DIRECTIVE_PREFIX } from './reflectDirectives.ts';
 
 export const PARAMS_PREF_PREFIX = 'params:v1:';
 /**
@@ -26,7 +27,7 @@ export const GROWTH_PREF_PREFIX = 'growth:v1:';
 export const GROWTH_HISTORY_PREFIX = 'growth:v1:history:';
 
 /** 内部配置前缀：这些行只服务参数页/生长页读取配置，不是用户记忆 */
-const INTERNAL_PREF_PREFIXES = [PARAMS_PREF_PREFIX, GROWTH_PREF_PREFIX, GROWTH_HISTORY_PREFIX];
+const INTERNAL_PREF_PREFIXES = [PARAMS_PREF_PREFIX, GROWTH_PREF_PREFIX, GROWTH_HISTORY_PREFIX, DIRECTIVE_PREFIX];
 
 /**
  * 内部配置快照行（system 用户 + params/growth 前缀）。
@@ -80,7 +81,17 @@ export interface ParamsSnapshot {
       ring_prev?: 'off' | 'canary' | 'full';
       /** S4：后台 shadow 抽样百分比（0–100），缺省 0 */
       shadow_sample?: number;
+      /** S5-H20：回答风格默认值（neutral / concise / detailed），缺省 neutral */
+      answer_style?: 'neutral' | 'concise' | 'detailed';
+      /** S5-H14：是否注入项目指令（只作约束；缺省开） */
+      directives?: boolean;
+      /** S5-H15：反思完成通知的 webhook 地址；缺省空 = 只留本机 outbox 不投递 */
+      webhook_url?: string;
     };
+    /** S5-H11：时间索引独立开关（缺省开；关闭 = query_timestamp 过滤被忽略并如实审计） */
+    time_index?: boolean;
+    /** S5-H12：实体图 1 跳扩展独立开关（缺省关；关闭 = 召回逐字回到未接入前） */
+    graph_expand?: boolean;
     proxy_cost_cap?: number | null;
     /**
      * T6（2026-12-04）hybrid 双路召回开关：缺省开（用户拍板「默认开」），仅显式 false 关闭；
@@ -209,8 +220,7 @@ export async function saveProxyCapsToLedger(
   return { mem_id: mem.mem_id, version: mem.version };
 }
 
-/** 生长页只认自己的 preference 记录（preference / system / growth:v1: 前缀） */
-export function findGrowthMemory(mems: Memory[]): Memory | null {
+/** 生长页只认自己的 preference 记录（preference / system / growth:v1: 前缀） */export function findGrowthMemory(mems: Memory[]): Memory | null {
   return mems.find(
     (m) => m.category === 'preference' && m.user_id === 'system'
       && m.content.startsWith(GROWTH_PREF_PREFIX)
@@ -293,4 +303,35 @@ export async function saveGrowthConfigToLedger(
     detail: { kind: 'growth_config', growth: cfg, version: mem.version },
   });
   return { mem_id: mem.mem_id, version: mem.version };
+}
+
+// ── S5（2026-12-08）：召回增强 / 通知的开关读取（单一真源，页面与主进程共用） ──
+
+/** S5-H11：时间索引独立开关；旧快照缺字段 = 开（只在调用方显式 time_filter='as_of' 时生效） */
+export function timeIndexEnabled(mems: Memory[]): boolean {
+  return findParamsSnapshot(mems)?.cfg?.time_index !== false;
+}
+
+/** S5-H12：实体图 1 跳扩展开关；缺省关，显式 true 才开（关闭 = 召回逐字回到未接入前） */
+export function graphExpandEnabled(mems: Memory[]): boolean {
+  return findParamsSnapshot(mems)?.cfg?.graph_expand === true;
+}
+
+/** S5-H15：通知地址归一；只接受 http(s)、≤2048 字符，其余一律 null（不猜、不改写） */
+export function normalizeWebhookUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const url = raw.trim();
+  if (!url || url.length > 2_048) return null;
+  if (!/^https?:\/\//i.test(url)) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** S5-H15：当前配置的 webhook 地址（未配置/非法 = null，投递端只留本机 outbox） */
+export function reflectWebhookUrl(mems: Memory[]): string | null {
+  return normalizeWebhookUrl(findParamsSnapshot(mems)?.cfg?.reflect?.webhook_url);
 }

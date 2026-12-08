@@ -14,10 +14,14 @@ export const DEFAULT_CONFIG: NormalConfig = {
   proxy_daily_quota: null,
   hybrid_enabled: true,
   hybrid_mmr: false,
+  // S5：时间索引缺省开（只在显式 as_of 时生效）；实体图扩展开缺省关（会改变召回结果，opt-in）
+  time_index: true,
+  graph_expand: false,
   // S1：与 reflectionFlags 的 DEFAULT_REFLECT_FLAGS 逐字同口径（不在页面另造一套默认）
   reflect: {
     persist_runs: true, stale_sweep: true, derived_in_reflect: false, include_derived: true,
     ring: 'full', ring_prev: null, shadow_sample: 0,
+    answer_style: 'neutral', directives: true, webhook_url: '',
   },
 };
 

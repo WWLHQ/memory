@@ -29,6 +29,8 @@ describe('S0-5 Reflect 开关与预算轮次', () => {
       enabled: false, roundsMax: 2, writeback: 'persist', autoReview: false, compatV1: true,
       persistRuns: true, staleSweep: true, derivedInReflect: false, includeDerived: true,
       ring: 'full', ringPrev: null, shadowSample: 0,
+      // S5：风格默认 neutral（不新增 prompt 行）、指令注入默认开（无指令时零影响）
+      answerStyle: 'neutral', directives: true,
     });
   });
 

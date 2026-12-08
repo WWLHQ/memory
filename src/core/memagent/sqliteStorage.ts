@@ -11,6 +11,7 @@ import { REFLECTION_DERIVED_DDL, SqliteReflectionDerivedStore } from './reflecti
 import { buildStaleEvent, REFLECT_STALE_OUTBOX_DDL, type ReflectOutboxStore, type StaleOutboxEvent } from './reflectionOutbox.ts';
 import { REFLECT_APPROVAL_DDL, type ReflectApprovalStore } from './reflectionApproval.ts';
 import { SqliteReflectApprovalStore } from './reflectionApprovalSqlite.ts';
+import { extractEntities, MEMORY_ENTITY_MAX, type MemoryLinkStore, type MemoryNeighbor } from './entityGraph.ts';
 
 /** FileStorage 的审计回显同构（主进程设置页读 auditStats；SQLite 审计在库内，归档/损坏均为 0，如实写 0） */
 export interface SqliteAuditStats {
@@ -95,6 +96,8 @@ export class SqliteStorage implements StorageBackend {
   readonly reflectOutbox: ReflectOutboxStore;
   /** S2：Reflect 写回审批与幂等账本（规格 §6.4） */
   readonly reflectApprovals: ReflectApprovalStore;
+  /** S5-H12：实体图（记忆 ↔ 实体倒排）；写入与 putMemory 同事务维护 */
+  readonly memoryLinks: MemoryLinkStore;
   /** outbox 事件号尾序：同一毫秒内多次写同一 mem_id 也不撞主键 */
   private staleSeq = 0;
 
@@ -174,6 +177,18 @@ export class SqliteStorage implements StorageBackend {
         ON reflect_runs (project_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_reflect_runs_user
         ON reflect_runs (user_id, created_at DESC);
+      -- S5-H12（2026-12-08）：实体图倒排（记忆 ↔ 实体）。旧库启动即补齐，无需迁移脚本。
+      -- 只存实体键与权重，不复制正文；图扩展召回按 (project_id, entity) 反查同项目邻居。
+      CREATE TABLE IF NOT EXISTS memory_links (
+        mem_id     TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        entity     TEXT NOT NULL,
+        weight     REAL NOT NULL DEFAULT 1,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (mem_id, entity)
+      );
+      CREATE INDEX IF NOT EXISTS idx_memory_links_entity
+        ON memory_links (project_id, entity);
     `);
     // S1-B2.1 补列：CREATE TABLE IF NOT EXISTS 对已存在的旧表不生效，加列必须单独 ALTER。
     // 只加一列派生注入清单，不动正文列（旧行该列保持 NULL = 当时没有注入概念，不补空数组）。
@@ -190,6 +205,26 @@ export class SqliteStorage implements StorageBackend {
     // S2：Reflect 写回审批 + 幂等账本（规格 §6.4）。旧库启动即补齐两张表。
     this.db.exec(REFLECT_APPROVAL_DDL);
     this.reflectApprovals = new SqliteReflectApprovalStore(this.db);
+    // S5-H12：图扩展只读口（写入见 replaceMemoryLinks，与 putMemory 同事务）
+    this.memoryLinks = {
+      neighbors: async (projectId: string, memIds: readonly string[], limit: number) => {
+        const ids = [...new Set(memIds.filter((id) => typeof id === 'string' && id))];
+        if (ids.length === 0 || !projectId) return [];
+        const cap = Math.max(1, Math.min(Math.floor(limit) || 0, 20));
+        const marks = ids.map(() => '?').join(',');
+        const rows = this.db.prepare(
+          `SELECT l.mem_id AS mem_id, MIN(l.entity) AS via, COUNT(*) AS shared
+             FROM memory_links l
+            WHERE l.project_id = ?
+              AND l.mem_id NOT IN (${marks})
+              AND l.entity IN (SELECT entity FROM memory_links WHERE mem_id IN (${marks}))
+            GROUP BY l.mem_id
+            ORDER BY shared DESC, l.mem_id ASC
+            LIMIT ?`,
+        ).all(projectId, ...ids, ...ids, cap) as unknown as Array<{ mem_id: string; via: string; shared: number }>;
+        return rows.map((r): MemoryNeighbor => ({ mem_id: r.mem_id, via: r.via, shared: Number(r.shared) }));
+      },
+    };
   }
 
   /** L0 拆分：与 FileStorage.splitL0FromRow 同口径——合法信封先落 L0 库，行只留 has_l0；
@@ -338,11 +373,29 @@ export class SqliteStorage implements StorageBackend {
         .run(row.mem_id, row.project_id, row.layer, row.decay_class, JSON.stringify(row));
       // S1-4：正文变化同事务登记；新插入 / 正文未变不登记
       this.enqueueStaleChange(prev, { mem_id: row.mem_id, content: typeof row.content === 'string' ? row.content : '' }, now);
+      // S5-H12：实体倒排同事务维护（删旧 + 写新）；失败会让整个 put 回滚，不留半套边
+      this.replaceMemoryLinks(row, now);
     });
     this.patchListCache(row); // 本连接写不改变 data_version → 按 mem_id 局部打补丁
     // 账本提交之后才通知索引：先建映射再落库，会留下「索引有这条、账本没有」的幽灵条目
     this.notifyDenseEnsure(row.mem_id, row.content);
     await this.flushPendingL0Deletes();
+  }
+
+  /** S5-H12：把一条记忆的实体倒排重写（调用方保证在事务内）；固定 ≤12 条，不复制正文。 */
+  private replaceMemoryLinks(m: Memory, now: number): void {
+    this.db.prepare('DELETE FROM memory_links WHERE mem_id = ?').run(m.mem_id);
+    const entities = extractEntities(m).slice(0, MEMORY_ENTITY_MAX);
+    if (entities.length === 0) return;
+    const insert = this.db.prepare(
+      `INSERT INTO memory_links (mem_id, project_id, entity, weight, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(mem_id, entity) DO UPDATE SET
+         project_id = excluded.project_id,
+         weight = excluded.weight,
+         updated_at = excluded.updated_at`,
+    );
+    for (const entity of entities) insert.run(m.mem_id, m.project_id, entity, 1, now);
   }
 
   /** 账本已落盘 → 删旧密文；删除失败显式告警但不回滚账本（与 FileStorage.deleteL0Now 同口径） */
@@ -560,6 +613,8 @@ export class SqliteStorage implements StorageBackend {
       this.db.prepare('DELETE FROM memories WHERE mem_id = ?').run(mem_id);
       // S1-4：删除也要登记（引用它的派生记录必须失效）；本来就没有这行 → 不登记
       this.enqueueStaleChange(prevDoc, null, now);
+      // S5-H12：实体边同步清除，避免图扩展把已删记忆当邻居补回
+      this.db.prepare('DELETE FROM memory_links WHERE mem_id = ?').run(mem_id);
     });
     this.dropFromListCache(mem_id);
     // 账本删除已提交 → 索引同步清映射（否则矩阵里会留下一条永远召不到、却占扫描位的行）

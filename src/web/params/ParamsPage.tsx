@@ -21,6 +21,7 @@ import { ShareCard } from './ShareCard.tsx';
 import { RefineQueueCard } from './RefineQueueCard.tsx';
 import { RecallHardCard } from './RecallHardCard.tsx';
 import { ReflectFlagsCard } from './ReflectFlagsCard.tsx';
+import { RecallEnhanceCard } from './RecallEnhanceCard.tsx';
 import { AppShellCard } from './AppShellCard.tsx';
 import { AuditSyncCard } from './AuditSyncCard.tsx';
 import { DevPanel } from './DevPanel.tsx';
@@ -240,6 +241,9 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
                   onChange={(next, label) => { setCfg(next); track(label); }}
                   onRollback={rollbackRing}
                 />
+                <div style={{ marginTop: 14 }}>
+                  <RecallEnhanceCard cfg={cfg} onChange={(next, label) => { setCfg(next); track(label); }} />
+                </div>
               </div>
             </section>
           </div>

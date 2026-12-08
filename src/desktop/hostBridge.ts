@@ -155,6 +155,8 @@ export type HostMethod =
   | 'reflect:approve' | 'reflect:proposals' | 'reflect:writeback'
   /** OPT-4：存为反思草稿（仅管理员 + writeback≠off）/ 本地词法检索反思库（只读） */
   | 'reflect:persist' | 'reflect:search'
+  /** S5-H14：项目级反思指令（读 / 保存 / 版本历史） */
+  | 'reflect:directive:get' | 'reflect:directive:save' | 'reflect:directive:history'
   /** 生命周期执行器（2026-11-30）：页面按钮 → 主进程与 MCP lifecycle_op 同一内核 */
   | 'lifecycle:op'
   /** 批次48 A31：厂商余额视图（需会话）/ 独立 billing 凭据（仅管理员） */
@@ -329,6 +331,9 @@ const CHANNEL_TO_NATIVE: Record<HostMethod, [string, string]> = {
   'reflect:approve': ['reflect', 'approve'], 'reflect:proposals': ['reflect', 'proposals'],
   'reflect:writeback': ['reflect', 'writeback'],
   'reflect:persist': ['reflect', 'persist'], 'reflect:search': ['reflect', 'search'],
+  'reflect:directive:get': ['reflect', 'directiveGet'],
+  'reflect:directive:save': ['reflect', 'directiveSave'],
+  'reflect:directive:history': ['reflect', 'directiveHistory'],
   'lifecycle:op': ['lifecycle', 'op'],
   'llm:billing': ['llm', 'billing'],
   'llm:billingKey': ['llm', 'setBillingKey'],

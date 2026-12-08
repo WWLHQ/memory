@@ -1,5 +1,5 @@
-import { auditInAccountScope, type McpAccount } from '../core/memagent/mcpAuth.ts';
-import { projectFeedbackEvents, recordFeedbackEvent, type ReflectionFeedbackEvent } from '../core/memagent/reflectionFeedback.ts';
+import { randomUUID } from 'node:crypto';
+import { auditInAccountScope, type McpAccount } from '../core/memagent/mcpAuth.ts';import { projectFeedbackEvents, recordFeedbackEvent, type ReflectionFeedbackEvent } from '../core/memagent/reflectionFeedback.ts';
 import { auditReflectParseFailure } from '../core/memagent/reflectionService.ts';
 import {
   parsePersistDraftInput, parseSearchReflectionsInput, persistReflectionDraft, searchReflections,
@@ -7,6 +7,7 @@ import {
 import { DEFAULT_REFLECT_FLAGS, type ReflectFlags } from '../core/memagent/reflectionFlags.ts';
 import type { ReflectRunRecord } from '../core/memagent/reflectionStore.ts';
 import { issueReflectApproval, persistReflection, proposalFromRun } from '../core/memagent/reflectionWriteback.ts';
+import { listDirectiveHistory, loadDirective, saveDirective } from '../core/memagent/reflectDirectives.ts';
 import type { ReflectApprovalRecord } from '../core/memagent/reflectionApproval.ts';
 import type { AuditRecord, ProjectRecord, StorageBackend } from '../core/memagent/types.ts';
 import type { SessionTenant } from '../shared/memoryOwnership.ts';
@@ -311,7 +312,55 @@ export function createReflectIpcHandlers(deps: ReflectIpcDeps) {
       const input = parseSearchReflectionsInput(raw);
       return searchReflections(deps.storage, input);
     },
+
+    /** S5-H14：项目指令读取（当前版 + 版本历史）。任何登录角色可读，不返回其它项目。 */
+    directiveGet: async (raw: unknown, sessionId?: unknown) => {
+      const gate = deps.requireSession(sessionId, IPC.reflectDirectiveGet);
+      if (!gate.ok) throw new Error(gate.error);
+      const projectId = directiveProjectId(raw);
+      const directive = await loadDirective(deps.storage, projectId);
+      const history = await listDirectiveHistory(deps.storage, projectId, 20);
+      return { ok: true, project_id: projectId, directive, history };
+    },
+
+    /** S5-H14：保存项目指令 —— 共享/general 项目仅管理员，私有项目 `P-<本人>` 允许本人。 */
+    directiveSave: async (raw: unknown, sessionId?: unknown) => {
+      const gate = deps.requireSession(sessionId, IPC.reflectDirectiveSave);
+      if (!gate.ok) throw new Error(gate.error);
+      const input = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+      const projectId = directiveProjectId(input);
+      const isOwnerPrivate = projectId === `P-${gate.ctx.user_id}`;
+      if (gate.ctx.role !== 'admin' && !isOwnerPrivate) {
+        throw new Error('只有管理员或该私有项目所有者可以编辑项目指令');
+      }
+      if (typeof input.text !== 'string') throw new Error('指令正文必须为字符串（空字符串 = 清空）');
+      const saved = await saveDirective(deps.storage, {
+        project_id: projectId,
+        text: input.text,
+        request_id: `req_directive_${randomUUID()}`,
+        updated_by: gate.ctx.user_id,
+        enterprise_id: gate.ctx.enterprise_id,
+        team_id: gate.ctx.team_id,
+      });
+      return { ok: true, project_id: projectId, ...saved };
+    },
+
+    /** S5-H14：版本历史（只读）。 */
+    directiveHistory: async (raw: unknown, sessionId?: unknown) => {
+      const gate = deps.requireSession(sessionId, IPC.reflectDirectiveHistory);
+      if (!gate.ok) throw new Error(gate.error);
+      const projectId = directiveProjectId(raw);
+      return { ok: true, project_id: projectId, history: await listDirectiveHistory(deps.storage, projectId, 50) };
+    },
   };
+}
+
+/** S5-H14：项目 ID 校验（1–128 字符）；缺省显式拒绝，不猜「当前项目」。 */
+function directiveProjectId(raw: unknown): string {
+  const input = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  const projectId = typeof input.project_id === 'string' ? input.project_id.trim() : '';
+  if (!projectId || projectId.length > 128) throw new Error('project_id 必填（1–128 字符）');
+  return projectId;
 }
 
 /** S2-4 页面读投影：只给「凭证元数据 + 源运行号」，不含签名与载荷全文。 */

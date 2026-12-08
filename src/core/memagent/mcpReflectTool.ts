@@ -22,6 +22,8 @@ export interface ReflectToolOptions {
   approvalKey?(): string;
   /** S2-4：审批主体标识（user:… / agent:…）；与签发时一致才合法 */
   approvalSubject?: string;
+  /** S5-H15：完成通知端口（主进程 outbox + webhook）；未注入 = 不通知 */
+  notify?: import('./reflectionNotify.ts').ReflectNotifyPort;
 }
 
 export interface ReflectToolOutput {
@@ -77,6 +79,7 @@ export async function runReflectTool(
     flags,
     ...(options.approvalKey ? { approvalKey: options.approvalKey } : {}),
     ...(options.approvalSubject ? { approvalSubject: options.approvalSubject } : {}),
+    ...(options.notify ? { notify: options.notify } : {}),
   });
   return {
     payload: { ...result, project_id: project.project_id, resolved_from: project.resolved_from },

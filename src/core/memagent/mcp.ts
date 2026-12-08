@@ -138,6 +138,8 @@ export interface McpOptions {
   hookStatusFile?: string;
   /** R3：Reflect 真实模型 accessor；配置热替换后每次调用现取，缺省 null = LLM_UNAVAILABLE */
   reflectionProvider?: () => LlmProvider | null | undefined;
+  /** S5-H15：反思完成通知端口（主进程 outbox + webhook）；缺省不通知 */
+  reflectNotify?: import('./reflectionNotify.ts').ReflectNotifyPort;
   /** Phase 2：会话存储；缺省时四个会话工具明确报错（不伪造空数据） */
   sessionStore?: SessionStore;
   /** 跨 Agent 共享投影：数据根绝对路径；缺省 = 五个 share_* 工具如实报未配置 */
@@ -243,6 +245,7 @@ export function runMcpServer(opts: McpOptions): McpServerHandle {
         case 'reflect_memory': {
           const out = await runReflectTool(s, sessionStorage, p, {
             provider: opts.reflectionProvider ?? (() => null),
+            ...(opts.reflectNotify ? { notify: opts.reflectNotify } : {}),
           }, acct);
           send(socket, ok(req.id, out.payload));
           return;

@@ -11,6 +11,7 @@ import {
   type RecallCardData, type RecallEchoSnapshot, type RecallMoney, type RecallRollup,
 } from './recallInsight.ts';
 import { growthCardSummary } from './mcpGrowthTools.ts';
+import { parseQueryTimestampValue } from './timeIndex.ts';
 
 /** 批次32-C：聊天窗口明细档位（HTML 折叠 / 纯 Markdown 四小节 / 短摘要 + 按需展开） */
 export type RecallDisplayMode = 'bubble-details' | 'html-details' | 'markdown-full' | 'markdown-compact';
@@ -249,6 +250,20 @@ export async function runRecallTool(
   if (!projectInScope(account, project.project_id)) {
     throw new McpToolError(`当前 MCP 令牌作用域不含项目 ${project.project_id}（三池可见性校验，D6-2）`);
   }
+  // S5-H11：时间索引参数（非法值明确拒绝；未传时字段不出现，内核行为逐字不变）
+  const rawTimeFilter = args.time_filter;
+  if (rawTimeFilter !== undefined && rawTimeFilter !== 'off' && rawTimeFilter !== 'as_of') {
+    throw new McpToolError(`recall_memory.time_filter 非法：${String(rawTimeFilter)}（允许 off / as_of）`);
+  }
+  let queryTimestamp: number | undefined;
+  if (args.query_timestamp !== undefined) {
+    const parsed = parseQueryTimestampValue(args.query_timestamp, Date.now());
+    if (parsed === null) throw new McpToolError('recall_memory.query_timestamp 须为 ISO 8601 时间字符串或毫秒数');
+    queryTimestamp = parsed;
+  }
+  if (args.graph_expand !== undefined && typeof args.graph_expand !== 'boolean') {
+    throw new McpToolError('recall_memory.graph_expand 须为布尔值');
+  }
   const recall = await ma.recall({
     project_id: project.project_id,
     query,
@@ -259,6 +274,9 @@ export async function runRecallTool(
     // 批次44-D5-4：scope=project 时两个字段均为 undefined/缺省，项目召回路径行为完全不变
     scope: viewScope,
     session_id: sessionId,
+    ...(rawTimeFilter === undefined ? {} : { time_filter: rawTimeFilter }),
+    ...(queryTimestamp === undefined ? {} : { query_timestamp: queryTimestamp }),
+    ...(args.graph_expand === undefined ? {} : { graph_expand: args.graph_expand as boolean }),
   });
   // 累计口径必须包含本次召回：时钟取召回完成之后（召回审计的 ts 不晚于此刻）
   const stamp = now ?? Date.now();

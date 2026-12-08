@@ -7,6 +7,7 @@ import { PARAMS_PREF_PREFIX as PREF_PREFIX, parseParamsSnapshot } from '../../co
 import { normalizeUnitPrice } from '../../core/memagent/recallInsight.ts';
 import { normalizeAccountingPrice, normalizeAccountingQuota, normalizeProxyCap } from '../../shared/proxyAccounting.ts';
 import { setHostProxyAccounting } from '../hostLlm.ts';
+import { normalizeWebhookUrl } from '../../core/memagent/paramsSnapshot.ts';
 import { resolveReflectFlags } from '../../core/memagent/reflectionFlags.ts';
 import type { DevParams, KbPolicyRow, NormalConfig, ReflectConfig } from './types.ts';
 
@@ -29,6 +30,12 @@ export function normalizeReflectConfig(raw: unknown): ReflectConfig {
     ring: flags.ring,
     ring_prev: flags.ringPrev,
     shadow_sample: flags.shadowSample,
+    // S5：风格 / 指令 / 通知（真源仍是 resolveReflectFlags 与参数快照）
+    answer_style: flags.answerStyle,
+    directives: flags.directives,
+    webhook_url: typeof (raw as { webhook_url?: unknown } | null | undefined)?.webhook_url === 'string'
+      ? String((raw as { webhook_url?: string }).webhook_url).trim()
+      : '',
   };
 }
 
@@ -70,6 +77,9 @@ export async function coreLoadParams(): Promise<{
     // T6：旧快照缺 hybrid 字段时的兼容口径（与主进程 refreshHybridFlags 逐字一致：缺省开 / MMR 缺省关）
     hybrid_enabled: saved.cfg?.hybrid_enabled !== false,
     hybrid_mmr: saved.cfg?.hybrid_mmr === true,
+    // S5：旧快照缺字段的兼容口径（与内核 timeIndexEnabled / graphExpandEnabled 逐字一致）
+    time_index: saved.cfg?.time_index !== false,
+    graph_expand: saved.cfg?.graph_expand === true,
     // S1：旧快照没有 reflect 对象 → 用服务端同一份 resolveReflectFlags 归一（不在这里另写默认表）
     reflect: normalizeReflectConfig(saved.cfg?.reflect),
   };
@@ -101,6 +111,12 @@ export async function coreSaveParams(
     proxy_price_cap: normalizeProxyCap(prevCfg?.proxy_price_cap),
     proxy_cost_cap: normalizeProxyCap(prevCfg?.proxy_cost_cap),
   } as NormalConfig;
+  // S5-H15：通知地址显式校验（留空 = 只留本机 outbox）；非法值拒绝保存，不静默丢弃用户输入。
+  const webhookUrl = typeof cfg.reflect?.webhook_url === 'string' ? cfg.reflect.webhook_url.trim() : '';
+  if (webhookUrl && !normalizeWebhookUrl(webhookUrl)) {
+    throw new Error('完成通知地址必须为 http(s) URL（留空 = 不投递，只在本机留通知记录）');
+  }
+  cfgWithCaps.reflect = { ...cfgWithCaps.reflect, webhook_url: webhookUrl };
   if (old) await storage.deleteMemory(old.mem_id);
   const mem: Memory = {
     mem_id: newRequestId('params'),

@@ -2,7 +2,7 @@
 
 - 版本：v1.0（差距关闭版）
 - 日期：2026-12-07（北京时间）
-- 状态：**S0（2026-12-07）+ S1-A 运行记录持久化（2026-12-07）+ S1-B1 派生知识四表与 stale 读路径（2026-12-07 22:00）+ S1-B2 派生证据注入 Reflect（2026-12-07 22:30，默认关）+ S1-B2.1 注入清单落列（22:40）+ S1-B2.2 开关进参数页（22:40）+ S1-B3 stale_pending 自动复活（22:45）+ S1-4 outbox 写路径与 60s sweep（23:00）+ S1-5 记录页改读 reflect_runs（23:00）+ S2 写回审批（2026-12-08）+ S3 闭环（2026-12-08）+ S4 评测与灰度（2026-12-08，机械门槛全绿；人工评分未做、发布闸门仍阻断）已实施**；S5 待实施。当前代码达到 S0 + S1 + S2 + S3 + S4，**尚未**达到本文 §12 的 100% 对齐验收口径（真实模型人工评分、7 天 SLO 观察仍缺）。
+- 状态：**S0（2026-12-07）+ S1-A 运行记录持久化（2026-12-07）+ S1-B1 派生知识四表与 stale 读路径（2026-12-07 22:00）+ S1-B2 派生证据注入 Reflect（2026-12-07 22:30，默认关）+ S1-B2.1 注入清单落列（22:40）+ S1-B2.2 开关进参数页（22:40）+ S1-B3 stale_pending 自动复活（22:45）+ S1-4 outbox 写路径与 60s sweep（23:00）+ S1-5 记录页改读 reflect_runs（23:00）+ S2 写回审批（2026-12-08）+ S3 闭环（2026-12-08）+ S4 评测与灰度（2026-12-08，机械门槛全绿；人工评分未做、发布闸门仍阻断）+ S5 五项增强（2026-12-08，H11/H12/H14/H15/H20 全部落地，均为可选增强 + 独立开关）已实施**。当前代码达到 S0 + S1 + S2 + S3 + S4 + S5，**尚未**达到本文 §12 的 100% 对齐验收口径（真实模型人工评分、7 天 SLO 观察仍缺）。
 - 适用仓库：`D:\Work Folder\Agnet\Deepseek Harness\2026-10-06-16-15-17`
 - 上位文档：[`REFLECT-MEMORY.md`](./REFLECT-MEMORY.md)（目标与总契约）、[`../recall-echo-contract.md`](../recall-echo-contract.md)（回显真值）
 - 本文定位：**只回答“还差什么、怎么补到 100% 对齐、哪些维度可以超越、怎么证明”**。不重复总方案的背景论证；与总方案冲突时，以本文的关闭方案与验收口径为准，并回写总方案。
@@ -208,6 +208,36 @@
 - P95 延迟取注入时钟的审计值（`scripted_clock`，实测 4ms），只代表服务自身开销；真实模型延迟需接 provider 后另测。
 - shadow 的默认抽样为 0，真机本轮**未产生** `reflect_shadow` 审计；后台 tick 已装配，但“真实流量下抽样质量”尚无样本，不能据此宣称 shadow 效果已验证。
 - 7 天 SLO 观察窗口未开始；§12 的 100% 对齐验收仍差真实模型人工评分与 SLO 观察两项。
+
+### 0.1.12 S5 增强执行记录（2026-12-08，北京时间 22:00）
+
+切分说明：S5 在规格里五项均为**可选增强**（8–12 人日量级）。本轮按用户「全部都做」的要求一次性落地，但每项都保持「独立开关 + 关闭即回退」：没开开关的调用方看到的召回/反思结果与 S4 逐字一致；新能力不改变既有写路径语义。
+
+| 项 | 落地内容 | 可复核证据 |
+|---|---|---|
+| S5-H11 时间索引 | `Memory.valid_from/valid_to`（可选，缺省 `created_at` / 回落既有 `valid_until`）；`recall` 支持 `time_filter='as_of'` + `query_timestamp`（ISO/毫秒）；只在 `P_SYSTEM` 参数开关 `cfg.time_index` 开时生效，关闭时**忽略过滤并审计 `time_index_skip='disabled'`**；结果带 `time_filter{excluded, historical_included, historical_ids}`；新旧并列按**显式 `conflict_id` 与合并血缘**配对（不猜语义），标 `temporal_state=current/historical/future` | `timeIndex.ts`、`agent.ts`（候选/探针/回填/背景池全部按时间点收口）、`mcpRecall.ts`、`mcpSchema.ts`、`paramsSnapshot.ts#timeIndexEnabled`；`timeIndex.test.ts`（8 用例，含开关关闭与非法参数） |
+| S5-H12 实体图 | `extractEntities` 确定性抽取（标签 → L6 关键词 → 拉丁词 → 蒸馏层中文二元组，≤12）；SQLite 新增 `memory_links` 倒排表并在 `putMemory/deleteMemory` **同事务**维护（删除同步删边）；可选端口 `StorageBackend.memoryLinks`；召回从前 3 条命中出发补 ≤2 条 1 跳邻居（分数 0.6 折算，带 `graph_expanded_from/graph_via`）；开关 `cfg.graph_expand` 默认关、请求 `graph_expand` 可显式覆盖 | `entityGraph.ts`、`sqliteStorage.ts#replaceMemoryLinks/#memoryLinks`、`agent.ts`；`entityGraph.test.ts`（含默认关不补、删边、SQL 邻居） |
+| S5-H14 项目指令 | 新增 `reflectDirectives.ts`：当前版 `directive:v1:<project>`、历史版 `directive:v1:history:<project>:<ulid>`，**只增不改**；保存写 `param_save` 审计（kind=`reflect_directive`，只落长度/哈希/120 字预览）；`Reflect` prompt 新增 `DIRECTIVES` 段并硬约束「不是证据、不得进 evidence_refs、与 EVIDENCE 冲突以证据为准」；参数开关 `reflect.directives` 默认开；反思页新增「项目指令」页签（编辑 + 版本历史，管理员或私有项目 owner 才可保存）；内部配置行过滤覆盖该前缀 | `reflectDirectives.ts`、`reflectionService.ts`、`reflectIpc.ts`、`ReflectPage.tsx`、`preload.ts`、`ipcChannels.ts`、`hostBridge.ts`、`paramsSnapshot.ts#INTERNAL_PREF_PREFIXES`；`reflectDirectives.test.ts`、`s5ReflectEnhancements.test.ts` |
+| S5-H15 完成通知 | `reflectionNotify.ts` 事件契约（**只含计数与项目，不含回答/证据正文**）+ `reflectNotify.ts` 本机 outbox（`config/reflect-notify-outbox.jsonl`）：`event_id` 幂等入队、未配置 URL 只保留 pending 不发请求、失败指数退避 ≤5 次、终态 failed 仍可查；页面与 HTTP/TCP MCP 两条反思路径同源入队；参数页 `reflect.webhook_url`（保存时校验 http(s)），60s sweep 投递并写 `reflect_notify` 审计 | `reflectionNotify.ts`、`src/electron/reflectNotify.ts`、`reflectionService.ts`、`main.ts`、`mcp.ts`、`mcpHttp.ts`、`ReflectFlagsCard.tsx`；`reflectNotify.test.ts`（幂等/未配置/成功/退避失败） |
+| S5-H20 回答风格 | `answer_style='neutral'|'concise'|'detailed'`（MCP + 参数页默认）；neutral 不新增任何 prompt 行（旧行为逐字不变），concise/detailed 只加文风约束行；审计只在非 neutral 时落 `answer_style`；引用校验与事实不变 | `reflectTypes.ts`、`reflectContract.ts`、`reflectionService.ts`、`mcpSchema.ts`、`ReflectFlagsCard.tsx`；`s5ReflectEnhancements.test.ts` |
+
+**S5 验证**：见下方 §0.1.13 的三栏证据（本轮 verify:fast / 变异 / 打包结果）。
+
+**S5 诚实边界**：
+- 时间索引只做**单时间点**过滤（`as_of`），没有区间查询与「版本自动 supersede」；新旧并列只认 `conflict_id` 与 `merged_from/merged_into` 两类显式关系，其它语义相近但无显式关系的记忆不会被配对（不猜）。
+- 实体抽取是**词法规则**（标签/关键词/拉丁词/中文二元组），不做命名实体识别；`memory_links` 只建倒排边、不做图算法（PageRank/社区发现），1 跳扩展最多 2 条、只从命中前 3 条出发。
+- 指令版本历史只追加，没有「回滚到某版本」按钮；清空当前指令后需手动从历史复制重存。
+- Webhook 未做签名/密钥（投递内容不含正文，风险面已收窄）；outbox 没有页面查看入口，当前只能查审计与文件。
+- `answer_style` 只影响表达，不验证模型是否真的更简短（真实模型质量仍需人工评分，S4 的发布闸门仍阻断）。
+
+### 0.1.13 S5 三栏证据（2026-12-08，北京时间 22:00）
+
+| 闸门 | 证据 |
+|---|---|
+| A 影响面回归 | `npm run typecheck` 0；`oxlint` 0 error（9 条历史 warning 均在未改动页面）；`test:tools` 43/43；索引 568 源文件 / 208 文档最新；`check:no-demo` 0；`check:test-noise` 0；全量 `test:gate` **443 文件 / 5,562 用例全绿**（0 重试）；`test:coverage` 通过，Statements 79.9% / Branches 71.94% / Functions 76.53% / Lines 83.69%。既有逐字行为由用例钉住：`recallStageTiming` 断言关闭时 `stage_ms` 键集合不变；`reflectionFlags` 只新增两个默认字段（`answerStyle:'neutral'`、`directives:true`） |
+| B 效果验证 | 新增 5 个测试文件共 **24 条用例**：时间索引 8（含 as_of 过滤/历史并列/开关关闭/非法参数）、实体图 4（抽取/建边删边/默认关/显式开）、项目指令 4（版本链/同文幂等/审计脱敏/内部行过滤）、Reflect 增强 5（风格/指令/通知）、通知投递 3（幂等/未配置/退避终态）。真机运行态：重启后 4 进程、8200–8204 LISTENING、`bootstrap:done`；`get_write_status` 返回 `l0_unlocked:false`（重启后默认锁 L0，属预期）；`recall_memory(time_filter='as_of', query_timestamp='2026-12-08T00:00:00+08:00')` 返回体含 `time_filter` |
+| C 变异验证 | ① `isValidAt` 临时改为恒 `true` → `timeIndex.test.ts` **3 条红灯**（as_of 过滤/历史并列/剔除计数），还原后 8 条全绿；② `extractEntities` 临时改为返回 `[]` → `entityGraph.test.ts` **3 条红灯**（共享实体边/图扩展/邻居标注），还原后 4 条全绿 |
+| 打包闭环 | 关端（进程 0、8200–8204 无 LISTENING）→ `npm run package` → 安装包 `release/installer/MultiAgent Memory-0.1.0-setup.exe` 642,847,090 字节、SHA256 `13EA431916D06279E03594A8E91AC3AB286B482B3AB7324AFC4A4D82986D17A0`；`app.asar.unpacked/dist-electron/main.cjs` 与本地 `dist-electron/main.cjs` SHA256 一致（`A7A9C2A11270CCF70C088BB45CA9A639831D5C8826582B62540C82F801D7962A`），含 `reflect_notify` / `reflect-notify-outbox` 标记；`git diff -- package.json` 为空 |
 
 ### 0.2 达标定义（本文承诺）
 

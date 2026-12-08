@@ -38,6 +38,10 @@ export interface ReflectFlags {
   ringPrev: ReflectRing | null;
   /** S4：后台 shadow 反思抽样百分比（0–100）；0 = 不抽样 */
   shadowSample: number;
+  /** S5-H20：回答风格默认值（只改文风；显式请求可覆盖） */
+  answerStyle: 'neutral' | 'concise' | 'detailed';
+  /** S5-H14：是否把项目指令注入 prompt（只作约束、绝不作证据） */
+  directives: boolean;
 }
 
 export const DEFAULT_REFLECT_FLAGS: ReflectFlags = {
@@ -53,6 +57,8 @@ export const DEFAULT_REFLECT_FLAGS: ReflectFlags = {
   ring: 'full',
   ringPrev: null,
   shadowSample: 0,
+  answerStyle: 'neutral',
+  directives: true,
 };
 
 function bool(value: unknown, fallback: boolean): boolean {
@@ -79,6 +85,9 @@ export function resolveReflectFlags(cfg: ParamsSnapshot['cfg'] | Record<string, 
   const shadowSample = typeof r.shadow_sample === 'number' && Number.isFinite(r.shadow_sample)
     ? Math.min(100, Math.max(0, r.shadow_sample))
     : DEFAULT_REFLECT_FLAGS.shadowSample;
+  const answerStyle = r.answer_style === 'concise' || r.answer_style === 'detailed' || r.answer_style === 'neutral'
+    ? r.answer_style
+    : DEFAULT_REFLECT_FLAGS.answerStyle;
   return {
     // S4：ring=off 是总停用；ring=canary 只压写回与自动复盘，不改变只读综合能力
     enabled: bool(r.enabled, DEFAULT_REFLECT_FLAGS.enabled) && ring !== 'off',
@@ -93,5 +102,7 @@ export function resolveReflectFlags(cfg: ParamsSnapshot['cfg'] | Record<string, 
     ring,
     ringPrev: ringOf(r.ring_prev),
     shadowSample,
+    answerStyle,
+    directives: bool(r.directives, DEFAULT_REFLECT_FLAGS.directives),
   };
 }

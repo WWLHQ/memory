@@ -27,6 +27,12 @@ export interface ReflectConfig {
   ring_prev: ReflectRing | null;
   /** S4：后台 shadow 抽样百分比（0–100，默认 0） */
   shadow_sample: number;
+  /** S5-H20：回答风格默认值（只改文风，不改事实与引用） */
+  answer_style: 'neutral' | 'concise' | 'detailed';
+  /** S5-H14：是否注入项目指令（只作约束，默认开） */
+  directives: boolean;
+  /** S5-H15：反思完成通知 webhook（空 = 只留本机 outbox，不投递） */
+  webhook_url: string;
 }
 
 /** 普通配置（文案化四项 + 批次11 成本单价） */
@@ -45,6 +51,10 @@ export interface NormalConfig {
   hybrid_enabled: boolean;
   /** 阶段 D 实验层：缺省关，显式 true 才开（且仅 critical 场景生效） */
   hybrid_mmr: boolean;
+  /** S5-H11：时间索引独立开关（缺省开；关闭后 time_filter='as_of' 被忽略并审计） */
+  time_index: boolean;
+  /** S5-H12：实体图 1 跳扩展（缺省关；关闭 = 召回逐字回到未接入前） */
+  graph_expand: boolean;
   /** S1：反思开关（缺省 = 运行记录开 / 失效校验开 / 观点层注入关 / 允许携带开） */
   reflect: ReflectConfig;
 }

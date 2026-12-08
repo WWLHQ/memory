@@ -55,6 +55,8 @@ export const FILE_PLACEMENT: Readonly<Record<string, DataSubdir>> = Object.freez
   'share-state.json': 'config',
   // 生命周期执行器（2026-11-30）：outbox 意图队列跟配置走，审批密钥单独进 keys/
   'lifecycle-outbox.jsonl': 'config',
+  // S5-H15（2026-12-08）：反思完成通知 outbox 跟配置走（只存事件元数据，不存正文）
+  'reflect-notify-outbox.jsonl': 'config',
   // 密钥与身份
   'mcp-token.txt': 'keys',
   'mcp-tokens.json': 'keys',

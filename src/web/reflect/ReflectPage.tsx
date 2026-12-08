@@ -12,11 +12,12 @@ import { useSessionContext } from '../shared/session.ts';
 import {
   approveReflect, executeReflectWriteback, loadReflectHistory, loadReflectProposals, persistReflectDraft, runReflect,
   searchReflections, sendReflectFeedback,
-  type ReflectApprovalItem, type ReflectHistory, type ReflectPayload, type ReflectSearchPayload,
+  loadReflectDirective, saveReflectDirective,
+  type ReflectApprovalItem, type ReflectDirectiveHistoryItem, type ReflectHistory, type ReflectPayload, type ReflectSearchPayload,
 } from './reflectApi.ts';
 
 const TABS = [
-  ['work', '反思'], ['records', '记录'], ['status', '状态'],
+  ['work', '反思'], ['records', '记录'], ['status', '状态'], ['directives', '项目指令'],
 ] as const;
 type Tab = typeof TABS[number][0];
 type Verdict = 'confirm' | 'reject' | 'disputed' | 'withdraw';
@@ -886,7 +887,111 @@ export function ReflectPage() {
         {tab === 'work' && <WorkView query={query} setQuery={setQuery} project={project} setProject={setProject} budget={budget} setBudget={setBudget} maxTokens={maxTokens} setMaxTokens={setMaxTokens} includeEvidence={includeEvidence} setIncludeEvidence={setIncludeEvidence} execute={() => void execute()} busy={busy} historyLoading={historyLoading} result={result} history={history} historyError={historyError} actionError={actionError} onFeedback={(ref, verdict, supersedesEventId) => void feedback(ref, verdict, supersedesEventId)} onGotoRecords={() => switchTab('records')} writePolicy={writePolicy} setWritePolicy={setWritePolicy} role={role} canApprove={canApprove} onApproveAndWrite={() => void approveAndWrite()} approvals={approvals} approvalsError={approvalsError} />}
         {tab === 'records' && <RecordsView history={history} historyError={historyError} result={result} scope={recordScope} setScope={setRecordScope} role={role} project={project} />}
         {tab === 'status' && <StatusView history={history} historyError={historyError} actionError={actionError} result={result} role={role} />}
+        {tab === 'directives' && <DirectivesView project={targetProjectId} canEdit={canApprove} />}
       </main>
     </div>
   </div>;
 }
+
+/** S5-H14：项目级反思指令 —— 只作约束、绝不作证据；保存写 param_save 审计，历史只增。 */
+function DirectivesView({ project, canEdit }: { project: string; canEdit: boolean }) {
+  const [text, setText] = useState('');
+  const [version, setVersion] = useState<number | null>(null);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const [history, setHistory] = useState<ReflectDirectiveHistoryItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const load = useCallback(async () => {
+    if (!project) {
+      setError('先在「反思」页填写项目 ID，再来编辑该项目的指令。');
+      setText('');
+      setVersion(null);
+      setHistory([]);
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      const payload = await loadReflectDirective(project);
+      setText(payload.directive?.text ?? '');
+      setVersion(payload.directive?.version ?? null);
+      setUpdatedAt(payload.directive?.updated_at ?? null);
+      setHistory(payload.history);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [project]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const save = async () => {
+    if (!project) return;
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const saved = await saveReflectDirective({ project_id: project, text });
+      setNotice(saved.cleared
+        ? `已清空 ${project} 的指令（旧版已进历史，v${saved.version}）`
+        : `已保存 ${project} 的指令（v${saved.version}，${saved.text_len} 字）`);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return <div className="reflect-directives">
+    <div className="reflect-card">
+      <div className="reflect-card-head">
+        <div>
+          <h3>项目指令（Directives）</h3>
+          <div className="reflect-note">
+            指令只约束表达与取舍，<b>不会当成证据</b>，也不会出现在引用里；与证据冲突时以证据为准。
+          </div>
+        </div>
+        <div className="reflect-note">项目 <b>{project || '（未填写）'}</b>
+          {version !== null ? <> · 当前 v{version}</> : null}
+          {updatedAt !== null ? <> · {new Date(updatedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}</> : null}
+        </div>
+      </div>
+      <textarea
+        aria-label="项目指令正文"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        rows={6}
+        maxLength={2000}
+        placeholder="例如：回答时优先给结论，再给依据；不要建议我周末加班。"
+        disabled={loading || saving}
+      />
+      <div className="reflect-note">最多 2000 字，当前 {text.length} 字。清空后当前指令失效，旧版仍可在下方历史里回看。</div>
+      {!canEdit && <div className="reflect-alert" role="alert">只有管理员或该私有项目所有者可以保存；当前为只读。</div>}
+      {error && <div className="reflect-alert" role="alert">{error}</div>}
+      {notice && <div className="reflect-success" role="status">{notice}</div>}
+      <div className="reflect-actions">
+        <button type="button" className="btn ghost" onClick={() => void load()} disabled={loading || saving}>刷新</button>
+        <button type="button" className="btn primary" onClick={() => void save()} disabled={!canEdit || !project || loading || saving}>
+          {saving ? '保存中…' : '保存指令'}
+        </button>
+      </div>
+    </div>
+    <div className="reflect-card">
+      <div className="reflect-card-head"><h3>版本历史</h3><div className="reflect-note">只增不改；{history.length} 条</div></div>
+      {history.length === 0
+        ? <div className="reflect-note">暂无历史版本。</div>
+        : <ul className="reflect-directive-history">
+          {history.map((item) => <li key={String(item.version) + String(item.updated_at)}>
+            <div className="reflect-note">v{item.version} · {new Date(item.updated_at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })} · {item.updated_by}</div>
+            <pre>{item.text}</pre>
+          </li>)}
+        </ul>}
+    </div>
+  </div>;
+}
+

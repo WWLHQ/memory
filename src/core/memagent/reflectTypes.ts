@@ -5,6 +5,8 @@ export type ReflectionProvider = LlmProvider;
 
 export type ReflectBudgetLevel = 'low' | 'medium' | 'high';
 export type ReflectWritePolicy = 'read_only' | 'suggest_observation' | 'persist_observation';
+/** S5-H20：回答风格（只改文风，不改事实与引用；缺省 neutral = 与未接入前逐字一致） */
+export type ReflectAnswerStyle = 'neutral' | 'concise' | 'detailed';
 
 export interface ReflectInput {
   query: string;
@@ -18,6 +20,8 @@ export interface ReflectInput {
   session_id?: string;
   /** §8.1：是否加载观察/心理模型（仅 Reflect）；服务端开关 reflect.derived_in_reflect 关闭时整条路径不启用 */
   include_derived: boolean;
+  /** S5-H20：回答风格（可选）；仅改表达，不改事实、证据与引用校验 */
+  answer_style?: ReflectAnswerStyle;
 }
 
 export interface ReflectBudget {

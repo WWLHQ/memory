@@ -159,6 +159,45 @@ export function loadReflectHistory(): Promise<ReflectHistory> {
   return hostCall<ReflectHistory>('reflect:history', [{ limit: 100 }]);
 }
 
+// ── S5-H14：项目级反思指令（只作约束，不作证据） ─────────────────────────────
+export interface ReflectDirective {
+  project_id: string;
+  text: string;
+  updated_at: number;
+  updated_by: string;
+  version: number;
+}
+
+export interface ReflectDirectiveHistoryItem {
+  text: string;
+  updated_at: number;
+  updated_by: string;
+  version: number;
+}
+
+export interface ReflectDirectivePayload {
+  ok: boolean;
+  project_id: string;
+  directive: ReflectDirective | null;
+  history: ReflectDirectiveHistoryItem[];
+}
+
+export function loadReflectDirective(project_id: string): Promise<ReflectDirectivePayload> {
+  return hostCall<ReflectDirectivePayload>('reflect:directive:get', [{ project_id }]);
+}
+
+export function saveReflectDirective(input: { project_id: string; text: string }): Promise<{
+  ok: boolean; project_id: string; mem_id: string; version: number; cleared: boolean; text_len: number;
+}> {
+  return hostCall('reflect:directive:save', [input]);
+}
+
+export function loadReflectDirectiveHistory(project_id: string): Promise<{
+  ok: boolean; project_id: string; history: ReflectDirectiveHistoryItem[];
+}> {
+  return hostCall('reflect:directive:history', [{ project_id }]);
+}
+
 export function sendReflectFeedback(input: {
   recall_id: string;
   evidence_ref: string;

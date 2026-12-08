@@ -229,6 +229,10 @@ export const IPC = {
   /** OPT-4：反思草稿落库（管理员 + writeback≠off + 证据门槛）与本地词法检索（只读） */
   reflectPersist: 'reflect:persist',
   reflectSearch: 'reflect:search',
+  /** S5-H14：项目级反思指令（读 / 保存 / 版本历史）；保存需管理员或私有项目 owner */
+  reflectDirectiveGet: 'reflect:directive:get',
+  reflectDirectiveSave: 'reflect:directive:save',
+  reflectDirectiveHistory: 'reflect:directive:history',
   /** 生命周期执行器（2026-11-30）：plan/approve/apply/outbox，需登录会话；approve/apply 由内核再校管理员 */
   lifecycleOp: 'lifecycle:op',
   /** 批次48 A31：厂商余额查询（需会话；force=true 为页面手动刷新，绕过 10 分钟 TTL；余额查询不写 llm_proxy 审计） */

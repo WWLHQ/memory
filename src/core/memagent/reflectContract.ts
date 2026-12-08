@@ -10,7 +10,7 @@ const BUDGETS: Record<ReflectBudgetLevel, Omit<ReflectBudget, 'level'>> = {
 
 const INPUT_KEYS = new Set([
   'query', 'project_id', 'budget', 'max_tokens', 'include_based_on', 'response_schema',
-  'write_policy', 'approval_id', 'session_id', 'include_derived',
+  'write_policy', 'approval_id', 'session_id', 'include_derived', 'answer_style',
 ]);
 
 function invalid(message: string): never {
@@ -75,6 +75,10 @@ export function parseReflectInput(raw: unknown): ReflectInput {
   if (writePolicy !== 'read_only' && writePolicy !== 'suggest_observation' && writePolicy !== 'persist_observation') invalid('write_policy 非法');
   if (raw.include_based_on !== undefined && typeof raw.include_based_on !== 'boolean') invalid('include_based_on 必须为布尔值');
   if (raw.include_derived !== undefined && typeof raw.include_derived !== 'boolean') invalid('include_derived 必须为布尔值');
+  if (raw.answer_style !== undefined
+    && raw.answer_style !== 'neutral' && raw.answer_style !== 'concise' && raw.answer_style !== 'detailed') {
+    invalid('answer_style 非法（neutral / concise / detailed）');
+  }
   for (const key of ['project_id', 'approval_id', 'session_id'] as const) {
     const value = raw[key];
     if (value !== undefined && (typeof value !== 'string' || value.length < 1 || value.length > 128)) invalid(`${key} 非法`);
@@ -92,5 +96,6 @@ export function parseReflectInput(raw: unknown): ReflectInput {
     ...(raw.session_id === undefined ? {} : { session_id: raw.session_id as string }),
     // §8.1：缺省 true（是否真的注入还由服务端开关 reflect.derived_in_reflect 决定，默认关）
     include_derived: raw.include_derived === undefined ? true : raw.include_derived as boolean,
+    ...(raw.answer_style === undefined ? {} : { answer_style: raw.answer_style as import('./reflectTypes.ts').ReflectAnswerStyle }),
   };
 }

@@ -55,6 +55,10 @@ const reflect = {
   // OPT-4：存为反思草稿（仅管理员）/ 本地词法检索反思库（只读）
   persist: (input: unknown) => ipcRenderer.invoke(IPC.reflectPersist, input, sidArg()),
   search: (input: unknown) => ipcRenderer.invoke(IPC.reflectSearch, input, sidArg()),
+  // S5-H14：项目级反思指令（读 / 保存 / 版本历史）
+  directiveGet: (input: unknown) => ipcRenderer.invoke(IPC.reflectDirectiveGet, input, sidArg()),
+  directiveSave: (input: unknown) => ipcRenderer.invoke(IPC.reflectDirectiveSave, input, sidArg()),
+  directiveHistory: (input: unknown) => ipcRenderer.invoke(IPC.reflectDirectiveHistory, input, sidArg()),
 };
 
 // 生命周期执行器（2026-11-30）：页面按钮 → 主进程受信编排 → 与 MCP lifecycle_op 同一内核实现

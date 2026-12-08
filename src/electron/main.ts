@@ -202,6 +202,7 @@ import { reflectMemory } from '../core/memagent/reflectionService.ts';
 import { parseReflectInput } from '../core/memagent/reflectContract.ts';
 import { resolveReflectFlags } from '../core/memagent/reflectionFlags.ts';
 import { createReflectIpcHandlers } from './reflectIpc.ts';
+import { createReflectNotifier } from './reflectNotify.ts';
 import { startReflectShadowSweep } from './reflectShadowSweep.ts';
 import { loadOrCreateApprovalKey } from '../core/memagent/lifecycleApproval.ts';
 import { startReflectStaleSweep } from './reflectStaleSweep.ts';
@@ -4360,6 +4361,11 @@ async function bootstrap(): Promise<void> {
     void mlog('bootstrap:reflect-approval-key-unavailable', String((e as { message?: string })?.message ?? e));
   }
   const reflectApprovalKeyValue = reflectApprovalKey;
+  // S5-H15：反思完成通知 outbox（本机可查、幂等入队）；投递器每 60s 扫一次，未配置地址不发请求。
+  const reflectNotifier = createReflectNotifier({
+    filePath: classifiedPath(USER_DATA, 'reflect-notify-outbox.jsonl'),
+    storage,
+  });
   const reflectIpc = createReflectIpcHandlers({
     storage,
     requireSession,
@@ -4378,6 +4384,8 @@ async function bootstrap(): Promise<void> {
         // S2-4：persist 档写回要验签；主体必须与签发时的 subject 一致（页面签发恒为 user:<本人>）
         ...(reflectApprovalKeyValue ? { approvalKey: () => reflectApprovalKeyValue } : {}),
         approvalSubject: `user:${account.user_id}`,
+        // S5-H15：只入队（落本机 outbox）；投递由后台 sweep 按参数页配置决定
+        notify: reflectNotifier.enqueue,
       }, account);
       return out.payload;
     },
@@ -4391,6 +4399,10 @@ async function bootstrap(): Promise<void> {
   // OPT-4：反思草稿落库（管理员 + writeback≠off + 证据门槛）与本地词法检索（只读）
   handleIpc(IPC.reflectPersist, (_e, input, sessionId?: unknown) => reflectIpc.persist(input, sessionId));
   handleIpc(IPC.reflectSearch, (_e, input, sessionId?: unknown) => reflectIpc.search(input, sessionId));
+  // S5-H14：项目级反思指令（读 / 保存 / 版本历史；保存仅管理员或私有项目 owner）
+  handleIpc(IPC.reflectDirectiveGet, (_e, input, sessionId?: unknown) => reflectIpc.directiveGet(input, sessionId));
+  handleIpc(IPC.reflectDirectiveSave, (_e, input, sessionId?: unknown) => reflectIpc.directiveSave(input, sessionId));
+  handleIpc(IPC.reflectDirectiveHistory, (_e, input, sessionId?: unknown) => reflectIpc.directiveHistory(input, sessionId));
   // 2026-11-30：生命周期执行器页面入口（与 MCP lifecycle_op 同内核；outbox/密钥按 dataLayout 注入）
   const lifecycleOp = createLifecycleIpcHandler({
     storage,
@@ -4505,6 +4517,11 @@ async function bootstrap(): Promise<void> {
       return { ok: true };
     },
   });
+  // S5-H15：通知 outbox 投递（60s 一次）。未配置地址时只保留 pending 行，不发网络请求。
+  const reflectNotifyTimer = setInterval(() => {
+    void reflectNotifier.sweep().catch((e) => mlog('reflect-notify:sweep-failed', String((e as Error)?.message ?? e)));
+  }, 60_000);
+  reflectNotifyTimer.unref?.();
   // A 方案：账本一变更就通知索引（写入/合并/删除都走 storage 的 putMemory / deleteMemory）。
   // 挂在这里而不是内核里：存储层是「账本已落盘」的唯一收口，比逐个写入路径插桩可靠。
   if (denseMemIndexRef && typeof (storage as { attachDenseIndex?: unknown }).attachDenseIndex === 'function') {
@@ -4616,7 +4633,7 @@ async function bootstrap(): Promise<void> {
     warmupTimer.unref?.();
   }
 
-  const mcp = runMcpServer({ storage, port: MCP_PORT, token: mcpToken, l0: l0Vault, l0Backup: l0BackupStore, tokenStore, memberStore, account: mcpBootstrapAccount, pending: mcpPendingStore, personal: personalStoreRef ?? undefined, hookStatusFile: classifiedPath(USER_DATA, HOOK_STATUS_FILE), reflectionProvider: () => llmGateway, hybrid, sessionStore: sessionStore ?? undefined, shareRoot: USER_DATA });
+  const mcp = runMcpServer({ storage, port: MCP_PORT, token: mcpToken, l0: l0Vault, l0Backup: l0BackupStore, tokenStore, memberStore, account: mcpBootstrapAccount, pending: mcpPendingStore, personal: personalStoreRef ?? undefined, hookStatusFile: classifiedPath(USER_DATA, HOOK_STATUS_FILE), reflectionProvider: () => llmGateway, reflectNotify: reflectNotifier.enqueue, hybrid, sessionStore: sessionStore ?? undefined, shareRoot: USER_DATA });
   mcp.ready
     .then((p) => { void mlog('bootstrap:mcp-listening', { port: p }); })
     .catch((e) => { void mlog('bootstrap:mcp-listen-error', String((e as Error)?.message ?? e)); });
@@ -4653,6 +4670,8 @@ async function bootstrap(): Promise<void> {
       actionLog('kernel', 'lifecycle_outbox_reconcile', r);
     },
     reflectionProvider: () => llmGateway,
+    // S5-H15：HTTP MCP 路径的反思完成也入同一 outbox（与页面路径同源，event_id 幂等）
+    reflectNotify: reflectNotifier.enqueue,
     // Phase 2：四个会话共享工具（list/get/handoff/share）
     sessionStore: sessionStore ?? undefined,
     // 跨 Agent 共享投影：五个 share_* 工具的数据根

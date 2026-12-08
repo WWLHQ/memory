@@ -93,6 +93,12 @@ export interface RecallReq {
   scope?: 'project' | 'session';
   /** scope='session' 时必填：写入时用的同一个 session_id；历史行无该字段不进会话视图 */
   session_id?: string;
+  /** S5-H11：按时间点检索。'off'（缺省）= 旧行为；'as_of' = 只取在 query_timestamp 有效的记忆 */
+  time_filter?: 'off' | 'as_of';
+  /** S5-H11：查询时点（毫秒）。缺省 = 现在；仅 time_filter='as_of' 时参与过滤 */
+  query_timestamp?: number;
+  /** S5-H12：本次是否允许 1 跳实体图扩展；缺省按参数开关 cfg.graph_expand */
+  graph_expand?: boolean;
 }
 
 export interface Hit {
@@ -132,6 +138,15 @@ export interface Hit {
   source_excerpt?: string;
   /** P2-9-①：本条作为显式冲突对 winner 时附带的仲裁说明（与 prompt 内置行同源） */
   conflict_note?: string;
+  /** S5-H11：本条在时间轴上的角色（仅 time_filter='as_of' 时出现，旧行为不带该字段） */
+  temporal_state?: 'current' | 'historical' | 'future';
+  /** S5-H11：本条的有效期（与账本一致；仅时间过滤开启时带出，便于调用方判断新旧） */
+  valid_from?: number;
+  valid_to?: number | null;
+  /** S5-H12：本条由哪条命中经实体图扩展而来（人工补入时为空） */
+  graph_expanded_from?: string;
+  /** S5-H12：扩展所经由的共享实体 */
+  graph_via?: string;
 }
 
 export interface Budget {
@@ -227,6 +242,10 @@ export interface RecallResult {
   depth_guard?: import('./recallModeKernel.ts').DepthGuardInfo;
   /** P2-9-③ 本次分流配置来源：内核基线 / growth:v1.mode_dispatch */
   dispatch_config_source?: 'baseline' | 'growth:v1.mode_dispatch';
+  /** S5-H11：时间过滤事实（仅 time_filter='as_of' 真正执行时出现；关闭/未请求时逐字不变） */
+  time_filter?: import('./timeIndex.ts').TimeFilterInfo;
+  /** S5-H12：实体图扩展事实（仅真正补入邻居时出现） */
+  graph_expansion?: import('./entityGraph.ts').GraphExpansionInfo;
 }
 
 /** ---------- 写入（§2.2 / 2.2 / 6.1） ---------- */
@@ -680,6 +699,8 @@ export type AuditAction =
   | 'reflection_feedback' | 'lifecycle_op'
   /** S2-4：Reflect 写回审批签发（detail = { ok, approval_id, proposal_hash, project_id, expires_at, role }） */
   | 'reflect_approve'
+  /** S5-H15：反思完成通知的入队/投递结果（detail = { ok, event_id, status, attempt, http_status? }） */
+  | 'reflect_notify'
   // S1-4：stale outbox 消费结果（detail = { mem_id, deleted, new_content_hash, stale_marked }）
   | 'reflection_stale'
   | 'llm_proxy' | 'llm_fallback' | 'log_view' | 'l0_view'
@@ -845,6 +866,13 @@ export interface Memory {
   stability_days?: number;
   /** 事实有效期（ms）；过期不进投影，历史条目转 archive/facts-expired.md */
   valid_until?: number;
+  /**
+   * S5-H11 时间索引：事实生效时间（ms）；缺省 = created_at（旧账本零迁移）。
+   * 与 `valid_to` 组成左闭右开区间，供 `query_timestamp` 过滤与新旧并列使用。
+   */
+  valid_from?: number;
+  /** S5-H11：事实失效时间（ms）；缺省回落 `valid_until`。 */
+  valid_to?: number;
   /** 共享敏感级；缺省按 'team'。'private' 一律不导出（整条排除，不做半遮） */
   sensitivity?: 'public' | 'team' | 'private';
   /** 来源：本地写入 / 共享回写 / 迁移包导入；缺省 'local' */
@@ -1208,6 +1236,12 @@ export interface StorageBackend {
    * 服务层把 write_policy=persist_observation 降级为「缺审批零写入」并如实写审计，不得假装已审批。
    */
   reflectApprovals?: import('./reflectionApproval.ts').ReflectApprovalStore;
+  /**
+   * 可选（S5-H12）：实体图 1 跳邻居读取口。
+   * 写入侧由 SQLite 后端在 putMemory 同一事务维护 `memory_links`；未实现的后端图扩展如实跳过
+   * （不拿内存 Map 冒充持久化，也不在召回时临时全库重扫）。
+   */
+  memoryLinks?: import('./entityGraph.ts').MemoryLinkStore;
   /**
    * 可选：列表页只读投影（批次81）。
    * 过滤语义与 queryAudit 完全一致，只是 detail 仅带白名单字段、超长值截断并标注；
