@@ -1,0 +1,161 @@
+{
+  "schema_v": 1,
+  "bands_selected": [
+    "ambiguous",
+    "high",
+    "near_threshold"
+  ],
+  "counts": {
+    "write_records": 52289,
+    "write_duplicates_removed": 0,
+    "with_eval": 12636,
+    "invalid": 0,
+    "no_eval": 39653
+  },
+  "band_counts": {
+    "ambiguous": 3435,
+    "high": 4874,
+    "near_threshold": 560,
+    "other": 0
+  },
+  "emitted": 8869,
+  "merged": {
+    "true": 5109,
+    "false": 7527,
+    "ratio": 0.4043
+  },
+  "score_histogram_05": [
+    {
+      "label": "0.00-0.05",
+      "count": 0
+    },
+    {
+      "label": "0.05-0.10",
+      "count": 0
+    },
+    {
+      "label": "0.10-0.15",
+      "count": 0
+    },
+    {
+      "label": "0.15-0.20",
+      "count": 0
+    },
+    {
+      "label": "0.20-0.25",
+      "count": 0
+    },
+    {
+      "label": "0.25-0.30",
+      "count": 4
+    },
+    {
+      "label": "0.30-0.35",
+      "count": 66
+    },
+    {
+      "label": "0.35-0.40",
+      "count": 519
+    },
+    {
+      "label": "0.40-0.45",
+      "count": 676
+    },
+    {
+      "label": "0.45-0.50",
+      "count": 652
+    },
+    {
+      "label": "0.50-0.55",
+      "count": 1091
+    },
+    {
+      "label": "0.55-0.60",
+      "count": 1692
+    },
+    {
+      "label": "0.60-0.65",
+      "count": 693
+    },
+    {
+      "label": "0.65-0.70",
+      "count": 325
+    },
+    {
+      "label": "0.70-0.75",
+      "count": 227
+    },
+    {
+      "label": "0.75-0.80",
+      "count": 232
+    },
+    {
+      "label": "0.80-0.85",
+      "count": 1585
+    },
+    {
+      "label": "0.85-0.90",
+      "count": 336
+    },
+    {
+      "label": "0.90-0.95",
+      "count": 1017
+    },
+    {
+      "label": "0.95-1.00",
+      "count": 3521
+    }
+  ],
+  "by_layer": [
+    {
+      "layer": "L1",
+      "n": 8869
+    }
+  ],
+  "threshold_sweep": [
+    {
+      "t": 0.35,
+      "merged_if": 12566
+    },
+    {
+      "t": 0.4,
+      "merged_if": 12047
+    },
+    {
+      "t": 0.45,
+      "merged_if": 11371
+    },
+    {
+      "t": 0.5,
+      "merged_if": 10719
+    },
+    {
+      "t": 0.55,
+      "merged_if": 9628
+    },
+    {
+      "t": 0.6,
+      "merged_if": 7936
+    },
+    {
+      "t": 0.65,
+      "merged_if": 7243
+    },
+    {
+      "t": 0.7,
+      "merged_if": 6918
+    },
+    {
+      "t": 0.75,
+      "merged_if": 6691
+    },
+    {
+      "t": 0.8,
+      "merged_if": 6459
+    },
+    {
+      "t": 0.85,
+      "merged_if": 4874
+    }
+  ]
+}
