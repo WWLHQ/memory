@@ -48,6 +48,13 @@ const reflect = {
   run: (args: unknown) => ipcRenderer.invoke(IPC.reflectRun, args, sidArg()),
   feedback: (input: unknown) => ipcRenderer.invoke(IPC.reflectFeedback, input, sidArg()),
   history: (input?: unknown) => ipcRenderer.invoke(IPC.reflectHistory, input ?? {}, sidArg()),
+  // S2-4：写回审批签发（越权由主进程按角色/项目归属拒绝）与提案只读列表
+  approve: (input: unknown) => ipcRenderer.invoke(IPC.reflectApprove, input, sidArg()),
+  proposals: (input?: unknown) => ipcRenderer.invoke(IPC.reflectProposals, input ?? {}, sidArg()),
+  writeback: (input: unknown) => ipcRenderer.invoke(IPC.reflectWriteback, input, sidArg()),
+  // OPT-4：存为反思草稿（仅管理员）/ 本地词法检索反思库（只读）
+  persist: (input: unknown) => ipcRenderer.invoke(IPC.reflectPersist, input, sidArg()),
+  search: (input: unknown) => ipcRenderer.invoke(IPC.reflectSearch, input, sidArg()),
 };
 
 // 生命周期执行器（2026-11-30）：页面按钮 → 主进程受信编排 → 与 MCP lifecycle_op 同一内核实现

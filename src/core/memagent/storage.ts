@@ -12,6 +12,7 @@ import {
   type ReflectionVersionRecord, type ReflectRunFilter, type ReflectRunRecord,
 } from './reflectionStore.ts';
 import { buildStaleEvent, type ReflectOutboxStore, type StaleOutboxEvent } from './reflectionOutbox.ts';
+import type { ReflectApprovalStore, ReflectApprovalRecord, ReflectWriteLedgerRecord } from './reflectionApproval.ts';
 
 /** 经宿主桥（原生 preload 或 iframe 消息桥）转发到主进程的存储后端 */
 class HostBridgeStorage implements StorageBackend {
@@ -176,6 +177,74 @@ class InMemoryReflectionDerivedStore implements ReflectionDerivedStore {
   }
 }
 
+/**
+ * S2-2：Reflect 写回审批与幂等账本的内存实现（语义对齐 SQLite：
+ * 原子占用 = 仅 consumed_at 为 null 时占位成功；同 idem_key 不覆盖首次结果）。
+ * 仅为让服务层/读路径用例能走与桌面端同一条接口，不跨进程，不代表持久化——
+ * 桌面端以 SqliteStorage.reflectApprovals 为准。
+ */
+export class InMemoryReflectApprovalStore implements ReflectApprovalStore {
+  private approvals = new Map<string, ReflectApprovalRecord>();
+  private ledger = new Map<string, ReflectWriteLedgerRecord>();
+
+  async issueApproval(a: ReflectApprovalRecord): Promise<void> {
+    // ON CONFLICT(approval_id) DO NOTHING：同 id 已存在不覆盖
+    if (!this.approvals.has(a.approval_id)) this.approvals.set(a.approval_id, { ...a });
+  }
+
+  async getApproval(approval_id: string): Promise<ReflectApprovalRecord | null> {
+    const row = this.approvals.get(approval_id);
+    return row ? structuredClone(row) : null;
+  }
+
+  /** S2-4：与 SQLite 同口径的读侧列表（issued_at 倒序 + project_id/unconsumed 过滤） */
+  async listApprovals(filter: { project_id?: string; unconsumed?: boolean; limit?: number } = {}): Promise<ReflectApprovalRecord[]> {
+    let rows = [...this.approvals.values()];
+    if (filter.project_id !== undefined) rows = rows.filter((r) => r.project_id === filter.project_id);
+    if (filter.unconsumed) rows = rows.filter((r) => r.consumed_at === null);
+    rows.sort((a, b) => b.issued_at - a.issued_at || (a.approval_id < b.approval_id ? -1 : 1));
+    const limit = Math.max(0, Math.floor(filter.limit ?? 50));
+    return rows.slice(0, limit).map((row) => structuredClone(row));
+  }
+
+  async claimApproval(approval_id: string, consumed_by: string, now: number): Promise<boolean> {
+    const row = this.approvals.get(approval_id);
+    // 与 SQLite 的 `UPDATE ... WHERE consumed_at IS NULL` 同语义：并发只有一个赢家
+    if (!row || row.consumed_at !== null) return false;
+    row.consumed_at = now;
+    row.consumed_by = consumed_by;
+    return true;
+  }
+
+  async getWriteResult(idem_key: string): Promise<ReflectWriteLedgerRecord | null> {
+    const row = this.ledger.get(idem_key);
+    return row ? structuredClone(row) : null;
+  }
+
+  async recordWrite(rec: ReflectWriteLedgerRecord): Promise<void> {
+    // ON CONFLICT(idem_key) DO NOTHING：保首次结果，重放零新增
+    if (!this.ledger.has(rec.idem_key)) this.ledger.set(rec.idem_key, { ...rec });
+  }
+
+  /** 验收 12.2：与 SQLite 同口径按审批号查账本 */
+  async listWriteResultsByApproval(approval_id: string): Promise<ReflectWriteLedgerRecord[]> {
+    return [...this.ledger.values()]
+      .filter((r) => r.approval_id === approval_id)
+      .sort((a, b) => b.created_at - a.created_at)
+      .slice(0, 5)
+      .map((r) => structuredClone(r));
+  }
+
+  async unclaimApproval(approval_id: string, holder: string, _now: number): Promise<boolean> {
+    // 与 SQLite 同语义：仅当「本 holder 持有占用」时释放，避免误释放他人已消费的审批
+    const row = this.approvals.get(approval_id);
+    if (!row || row.consumed_at === null || row.consumed_by !== holder) return false;
+    row.consumed_at = null;
+    row.consumed_by = null;
+    return true;
+  }
+}
+
 export class InMemoryStorage implements StorageBackend {
   private mems = new Map<string, Memory>();
   private audits: AuditRecord[] = [];
@@ -185,6 +254,8 @@ export class InMemoryStorage implements StorageBackend {
   readonly reflections: ReflectionDerivedStore = new InMemoryReflectionDerivedStore();
   /** S1-4：stale outbox（内存实现；写路径的 putMemory/CAS/delete 会往里登记） */
   readonly reflectOutbox: ReflectOutboxStore = new InMemoryReflectOutbox();
+  /** S2-2：Reflect 写回审批 + 幂等账本（内存实现，语义对齐 SQLite） */
+  readonly reflectApprovals: ReflectApprovalStore = new InMemoryReflectApprovalStore();
   private staleSeq = 0;
 
   /** 与 SQLite 后端同口径：新插入不登记；正文没变（只改访问计数等）不登记 */

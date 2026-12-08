@@ -18,6 +18,10 @@ export interface ReflectToolOptions {
   /** 本机渲染层会话号；只进审计，不参与检索 */
   session_id?: string;
   timeoutMs?: number;
+  /** S2-4：HMAC 审批密钥（persist 档写回验签用）；缺省 = 后端未装配，persist 降级为零写入 */
+  approvalKey?(): string;
+  /** S2-4：审批主体标识（user:… / agent:…）；与签发时一致才合法 */
+  approvalSubject?: string;
 }
 
 export interface ReflectToolOutput {
@@ -71,6 +75,8 @@ export async function runReflectTool(
       ...((input.session_id ?? options.session_id) ? { session_id: input.session_id ?? options.session_id } : {}),
     },
     flags,
+    ...(options.approvalKey ? { approvalKey: options.approvalKey } : {}),
+    ...(options.approvalSubject ? { approvalSubject: options.approvalSubject } : {}),
   });
   return {
     payload: { ...result, project_id: project.project_id, resolved_from: project.resolved_from },

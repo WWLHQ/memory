@@ -42,6 +42,35 @@ async function setup(options: Partial<ReflectionServiceOptions> = {}, rows?: Mem
   return { storage, service, run: () => reflectMemory(parseReflectInput({ query: '项目如何存储？', project_id: 'P1' }), service) };
 }
 
+describe('S0-1 参数错误落审计', () => {
+  it('非法预算档 / 越界 max_tokens → 抛 INVALID_ARGUMENT 且审计留痕', async () => {
+    const { storage, service } = await setup();
+    await expect(reflectMemory(
+      { query: '项目如何存储？', project_id: 'P1', budget: 'enormous', max_tokens: 1200, write_policy: 'read_only' } as unknown as Parameters<typeof reflectMemory>[0],
+      service,
+    )).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    const audit = (await storage.queryAudit({ action: 'reflect' }))[0];
+    expect(audit.detail).toMatchObject({ ok: false, code: 'INVALID_ARGUMENT', phase: 'parse' });
+    expect(String(audit.detail.error)).toContain('budget');
+
+    await expect(reflectMemory(
+      { query: '项目如何存储？', project_id: 'P1', budget: 'low', max_tokens: 'abc', write_policy: 'read_only' } as unknown as Parameters<typeof reflectMemory>[0],
+      service,
+    )).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect((await storage.queryAudit({ action: 'reflect' })).length).toBe(2);
+  });
+
+  it('缺 project_id → 抛 FORBIDDEN 但同样留审计（不静默拒绝）', async () => {
+    const { storage, service } = await setup();
+    await expect(reflectMemory(
+      { query: '项目如何存储？', project_id: '', budget: 'medium', max_tokens: 1200, write_policy: 'read_only' } as unknown as Parameters<typeof reflectMemory>[0],
+      service,
+    )).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    const audit = (await storage.queryAudit({ action: 'reflect' }))[0];
+    expect(audit.detail).toMatchObject({ ok: false, code: 'INVALID_ARGUMENT', phase: 'parse' });
+  });
+});
+
 describe('R1/R2 只读 Reflect 服务', () => {
   it('正常综合：引用只能指向白名单证据，审计与用量可回查', async () => {
     const { storage, run } = await setup();

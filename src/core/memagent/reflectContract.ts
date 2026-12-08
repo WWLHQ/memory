@@ -49,6 +49,11 @@ export function reflectBudget(
   opts: { maxRounds?: number; singleRound?: boolean } = {},
 ): ReflectBudget {
   const base = BUDGETS[level];
+  // S0-1 收口：档位非法/上限非法在这里就明确拒绝，不靠「访问 undefined 属性」的 TypeError 冒充参数错误
+  if (!base) invalid('budget 非法（只接受 low / medium / high）');
+  if (!Number.isInteger(requestedMaxTokens) || requestedMaxTokens < 1 || requestedMaxTokens > 8_192) {
+    invalid('max_tokens 须为 1–8192 的整数');
+  }
   const cap = opts.maxRounds === undefined ? base.max_rounds : Math.min(base.max_rounds, Math.max(1, Math.round(opts.maxRounds)));
   return {
     level, ...base,

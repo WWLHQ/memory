@@ -65,6 +65,8 @@ export const FILE_PLACEMENT: Readonly<Record<string, DataSubdir>> = Object.freez
   'members.json': 'keys',
   'personal-owner-bindings.json': 'keys',
   'lifecycle-approval.key': 'keys',
+  // Reflect 写回审批（S2-4）：与 lifecycle 分域，各自一把 HMAC 密钥
+  'reflect-approval.key': 'keys',
   // 账号与登录审计（home-mirror.key 必须与 home-audit.json 同目录：mirrorLedger 用 dirname(auditFile)）
   'home-accounts.json': 'accounts',
   'home-locks.json': 'accounts',

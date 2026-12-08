@@ -678,6 +678,8 @@ export type AuditAction =
   | 'recall' | 'write' | 'graft' | 'gc' | 'auto_bind' | 'unbound' | 'sync'
   | 'reflect'
   | 'reflection_feedback' | 'lifecycle_op'
+  /** S2-4：Reflect 写回审批签发（detail = { ok, approval_id, proposal_hash, project_id, expires_at, role }） */
+  | 'reflect_approve'
   // S1-4：stale outbox 消费结果（detail = { mem_id, deleted, new_content_hash, stale_marked }）
   | 'reflection_stale'
   | 'llm_proxy' | 'llm_fallback' | 'log_view' | 'l0_view'
@@ -1200,6 +1202,12 @@ export interface StorageBackend {
    * 未实现 = 该后端只靠读路径兜底（每次 Reflect 前校验），不假装有后台失效。
    */
   reflectOutbox?: import('./reflectionOutbox.ts').ReflectOutboxStore;
+  /**
+   * 可选（S2）：Reflect 写回审批与幂等账本（规格 §6.4，reflect_approvals / reflect_write_ledger）。
+   * 签发/原子消费/幂等重放由 S2-2/S2-3 使用。未实现 = 该后端不支持审批写回，
+   * 服务层把 write_policy=persist_observation 降级为「缺审批零写入」并如实写审计，不得假装已审批。
+   */
+  reflectApprovals?: import('./reflectionApproval.ts').ReflectApprovalStore;
   /**
    * 可选：列表页只读投影（批次81）。
    * 过滤语义与 queryAudit 完全一致，只是 detail 仅带白名单字段、超长值截断并标注；

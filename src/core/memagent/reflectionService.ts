@@ -6,10 +6,12 @@ import {
 } from './echoFacts.ts';
 import { reflectBudget } from './reflectContract.ts';
 import { DEFAULT_REFLECT_FLAGS } from './reflectionFlags.ts';
-import { buildReflectRunRecord, persistReflectRun, REFLECT_RUN_PROMPT_VERSION_DERIVED } from './reflectionStore.ts';
+import { buildReflectRunRecord, persistReflectRun, REFLECT_RUN_PROMPT_VERSION, REFLECT_RUN_PROMPT_VERSION_DERIVED } from './reflectionStore.ts';
 import {
   loadDerivedEvidence, sweepStaleReflections, type DerivedEvidence, type StaleSweepResult,
 } from './reflectionRetrieval.ts';
+import { buildReflectionProposal } from './reflectionProposal.ts';
+import { persistReflection } from './reflectionWriteback.ts';
 import {
   ReflectError, type ReflectAuditRecord, type ReflectConclusion, type ReflectConflict,
   type ReflectEvidence, type ReflectInput, type ReflectionModelOutput, type ReflectResult,
@@ -40,6 +42,10 @@ export interface ReflectionServiceOptions {
   timeoutMs?: number;
   now?(): number;
   newRequestId?(): string;
+  /** S2-3：HMAC 审批密钥（persist 档写回验签用）；缺省 = 后端未装配，persist 降级为零写入 */
+  approvalKey?(): string;
+  /** S2-3：审批主体标识（agent:xxx / user:xxx）；与签发时一致才合法 */
+  approvalSubject?: string;
 }
 
 interface EvidenceCheck {
@@ -218,21 +224,37 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
   const requestId = newId();
   const startedAt = now();
   const flags = options.flags ?? DEFAULT_REFLECT_FLAGS;
-  const budget = reflectBudget(input.budget, input.max_tokens, {
-    maxRounds: flags.roundsMax,
-    singleRound: flags.compatV1,
-  });
+  // S0-1（2026-12-08 收口）：参数错误也要落审计——预算/上限非法时先记账再抛，不留「拒绝了但账本没痕」
+  const auditQuery = typeof input.query === 'string' ? sanitizeL1(input.query).trim().slice(0, 300) : '';
+  let budget: import('./reflectTypes.ts').ReflectBudget;
+  try {
+    budget = reflectBudget(input.budget, input.max_tokens, {
+      maxRounds: flags.roundsMax,
+      singleRound: flags.compatV1,
+    });
+  } catch (error) {
+    const audit = await appendReflectAudit(options, requestId, input.project_id ?? '', startedAt, {
+      ok: false, code: 'INVALID_ARGUMENT', phase: 'parse',
+      error: (error as Error).message, query: auditQuery, write_policy: input.write_policy,
+    });
+    throw new ReflectError('INVALID_ARGUMENT', (error as Error).message, { audit_id: audit });
+  }
   const projectId = input.project_id;
   // 设计稿「记录/最近反思」需要问题文本；审计只存脱敏后的短预览，避免把密钥/URL 原样落盘。
-  const auditQuery = sanitizeL1(input.query).trim().slice(0, 300);
-  if (!projectId) throw new ReflectError('FORBIDDEN', 'Reflect 必须显式指定 project_id');
+  if (!projectId) {
+    const audit = await appendReflectAudit(options, requestId, '', startedAt, {
+      ok: false, code: 'INVALID_ARGUMENT', phase: 'parse',
+      error: 'Reflect 必须显式指定 project_id', query: auditQuery, write_policy: input.write_policy,
+    });
+    throw new ReflectError('FORBIDDEN', 'Reflect 必须显式指定 project_id', { audit_id: audit });
+  }
   if (!flags.enabled) {
     const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
       ok: false, code: 'REFLECT_DISABLED', query: auditQuery, write_policy: input.write_policy,
     });
     throw new ReflectError('REFLECT_DISABLED', 'Reflect 已被参数开关关闭', { audit_id: audit });
   }
-  if (input.write_policy !== 'read_only') {
+  if (input.write_policy !== 'read_only' && flags.writeback === 'off') {
     const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
       ok: false, code: 'WRITE_NOT_SUPPORTED', query: auditQuery, write_policy: input.write_policy,
     });
@@ -508,6 +530,77 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
     ...staleDetail,
     ...derivedDetail,
   });
+  // S2-3：write_policy 非 read_only 时走写回协调（suggest 零写入 / persist 需审批）。
+  let writebackStatus: 'not_requested' | 'suggested' | 'persisted' = 'not_requested';
+  let proposalIds: string[] = [];
+  let reflectionIds: string[] = [];
+  let writebackApprovalId: string | null = null;
+  let writebackAuditId: string | null = null;
+  let writebackReplayed = false;
+  if (input.write_policy !== 'read_only') {
+    const proposalInput = {
+      proposal_id: `rp_${requestId}`,
+      project_id: projectId,
+      kind: 'observation' as const,
+      content: output.answer,
+      topic_key: null,
+      conclusions: output.conclusions,
+      uncertainties: output.uncertainties,
+      conflicts: output.conflicts,
+      evidence,
+      source_run_id: requestId,
+      model: activeModel,
+      prompt_version: derived.length ? REFLECT_RUN_PROMPT_VERSION_DERIVED : REFLECT_RUN_PROMPT_VERSION,
+      now: observedAt,
+    };
+    const proposalResult = buildReflectionProposal(proposalInput);
+    if (!proposalResult.ok) {
+      // 门槛不过（证据不足/未决冲突/正文空）→ 零写入，如实写审计后降级为 not_requested
+      writebackStatus = 'not_requested';
+      writebackAuditId = await appendReflectAudit(options, requestId, projectId, startedAt, {
+        ok: false, code: proposalResult.code, writeback_reject: proposalResult.reason,
+        write_policy: input.write_policy,
+      });
+    } else {
+      const proposal = proposalResult.proposal;
+      proposalIds = [proposal.proposal_id];
+      if (input.write_policy === 'suggest_observation') {
+        // 建议模式：只出候选，零派生记录（规格 G04.1）
+        writebackStatus = 'suggested';
+      } else {
+        // persist_observation：缺 approval_id 或后端无审批端口 → 零写入（规格 G04.2/G05）
+        if (!input.approval_id || !options.storage.reflectApprovals || !options.approvalKey?.() || !options.approvalSubject) {
+          writebackStatus = 'not_requested';
+          writebackAuditId = await appendReflectAudit(options, requestId, projectId, startedAt, {
+            ok: false, code: 'WRITE_NOT_SUPPORTED', writeback_reject: 'persist_observation 需有效审批凭证与审批密钥',
+            write_policy: input.write_policy,
+          });
+        } else {
+          const verdict = await persistReflection({
+            storage: options.storage,
+            proposal,
+            subject: options.approvalSubject,
+            approvalKey: options.approvalKey(),
+            now: observedAt,
+            approval_id: input.approval_id,
+          });
+          if (verdict.ok) {
+            writebackStatus = 'persisted';
+            writebackApprovalId = verdict.approval_id;
+            reflectionIds = verdict.replayed ? [] : [verdict.reflection_id];
+            writebackReplayed = verdict.replayed;
+          } else {
+            writebackStatus = 'not_requested';
+            writebackAuditId = await appendReflectAudit(options, requestId, projectId, startedAt, {
+              ok: false, code: verdict.code, writeback_reject: verdict.reason, write_policy: input.write_policy,
+            });
+          }
+        }
+      }
+      // 写回结果也留痕在成功审计里（suggested / persisted / 拒绝降级）
+      writebackAuditId = writebackAuditId ?? audit;
+    }
+  }
   return {
     ok: true,
     request_id: requestId,
@@ -518,7 +611,14 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
     based_on: input.include_based_on ? evidence : [],
     ...(derivedEnabled ? { derived_used: derivedUsed } : {}),
     usage,
-    writeback: { status: 'not_requested', proposal_ids: [], reflection_ids: [], approval_id: null, audit_id: null },
+    writeback: {
+      status: writebackStatus,
+      proposal_ids: proposalIds,
+      reflection_ids: reflectionIds,
+      approval_id: writebackApprovalId,
+      audit_id: writebackAuditId,
+      ...(writebackReplayed ? { replayed: true } : {}),
+    },
     audit_id: audit,
     run_persisted: persist.persisted,
   };
@@ -649,3 +749,17 @@ export async function auditReflectRejection(
     ok: false, code, phase: 'gate', error: message, query: preview,
   });
 }
+
+// ── OPT-4：反思草稿落库 + 证据门槛 + 本地词法检索 ────────────────────────────
+// 实现在 reflectionDraft.ts（本文件已 700+ 行；这两件事只依赖存储端口，独立成文件便于单测与变异）。
+// 这里统一再导出，调用方按规格从 reflectionService 取即可，不必知道文件切分。
+export {
+  DRAFT_KINDS, DRAFT_CONTENT_MAX, DRAFT_TITLE_MAX, DRAFT_TOPIC_KEY_MAX,
+  EVIDENCE_MIN_FOR_DRAFT, SEARCH_DEFAULT_STATUS, SEARCH_DRAFT_STATUS, SEARCH_EXCERPT_MAX, SEARCH_SCAN_LIMIT,
+  WEAK_EVIDENCE_KIND,
+  defaultTopicKey, draftGate, matchTerms, parsePersistDraftInput, parseSearchReflectionsInput,
+  persistReflectionDraft, searchReflections, verifyDraftEvidence,
+  type DraftEvidenceCheck, type DraftEvidenceItem, type DraftGateResult,
+  type EvidenceStrength, type PersistDraftInput, type PersistDraftOptions, type PersistDraftResult,
+  type ReflectionDraftKind, type ReflectionSearchHit, type SearchReflectionsInput, type SearchReflectionsResult,
+} from './reflectionDraft.ts';

@@ -189,8 +189,17 @@ export function filterReflectRuns(rows: ReflectRunRecord[], filter: ReflectRunFi
 // 2) 状态迁移只能按 from 条件推进，绝不覆盖别处已写的新状态（stale 与 revoke 会打架）；
 // 3) 空值如实为 null / 缺省，不补 0、不补空串（与 reflect_runs 同口径）。
 
-export type ReflectionKind = 'observation' | 'mental_model';
-export type ReflectionStatus = 'active' | 'stale_pending' | 'stale' | 'superseded' | 'revoked';
+/**
+ * §6.2 kind：S1 原有观察/心理模型 + OPT-4 草稿四类（insight/decision/pitfall 需 ≥2 条已校验证据，note 为弱证据便签）。
+ * 表上是 TEXT NOT NULL 无 CHECK，扩展枚举不需要迁移。
+ */
+export type ReflectionKind = 'observation' | 'mental_model' | 'insight' | 'decision' | 'pitfall' | 'note';
+/**
+ * §6.2 status：S1 五态 + OPT-4 的 draft（草稿：默认检索不可见、不是已确认知识）。
+ * 「弱证据」不单独占一个 status——它是证据条数派生的事实（见 reflectionDraft.ts），
+ * 避免「状态位」与「证据表」两处真源打架。
+ */
+export type ReflectionStatus = 'active' | 'stale_pending' | 'stale' | 'superseded' | 'revoked' | 'draft';
 /** §6.3 链接关系：支持 / 矛盾 / 细化 / 取代 */
 export type ReflectionLinkRelation = 'supports' | 'contradicts' | 'refines' | 'supersedes';
 /** §6.2 scope_json：适用环境 / 版本 / 角色 / 时间段；只收标量，避免把任意结构塞进索引 */

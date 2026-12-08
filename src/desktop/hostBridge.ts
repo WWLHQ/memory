@@ -151,6 +151,10 @@ export type HostMethod =
   | 'llm:config' | 'llm:configSet' | 'llm:test' | 'llm:refine'
   /** Reflect 工作台：主进程受信编排、证据反馈与审计历史 */
   | 'reflect:run' | 'reflect:feedback' | 'reflect:history'
+  /** S2-4：写回审批签发 / 提案列表 / 用凭证执行写回（角色鉴权在主进程） */
+  | 'reflect:approve' | 'reflect:proposals' | 'reflect:writeback'
+  /** OPT-4：存为反思草稿（仅管理员 + writeback≠off）/ 本地词法检索反思库（只读） */
+  | 'reflect:persist' | 'reflect:search'
   /** 生命周期执行器（2026-11-30）：页面按钮 → 主进程与 MCP lifecycle_op 同一内核 */
   | 'lifecycle:op'
   /** 批次48 A31：厂商余额视图（需会话）/ 独立 billing 凭据（仅管理员） */
@@ -322,6 +326,9 @@ const CHANNEL_TO_NATIVE: Record<HostMethod, [string, string]> = {
   'llm:refine': ['llm', 'refine'],
   'reflect:run': ['reflect', 'run'],  'reflect:feedback': ['reflect', 'feedback'],
   'reflect:history': ['reflect', 'history'],
+  'reflect:approve': ['reflect', 'approve'], 'reflect:proposals': ['reflect', 'proposals'],
+  'reflect:writeback': ['reflect', 'writeback'],
+  'reflect:persist': ['reflect', 'persist'], 'reflect:search': ['reflect', 'search'],
   'lifecycle:op': ['lifecycle', 'op'],
   'llm:billing': ['llm', 'billing'],
   'llm:billingKey': ['llm', 'setBillingKey'],

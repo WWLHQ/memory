@@ -4,6 +4,9 @@ import type { AuditRecord, FeedbackKind, StorageBackend } from './types.ts';
 
 export const FEEDBACK_POLICY_VERSION = 'reflection-feedback-v1';
 export type FeedbackSource = 'recall_card' | 'reflect_card' | 'cli' | 'ui' | 'stop_hook';
+/** S3-1：撤销/改判走 supersede 事件。'withdraw' 只用于撤销（必须携带 supersedes_event_id），
+ *  投影时不计入任何 verdict 标签——被撤销的目标回到「无有效反馈」状态，历史保留。 */
+export type FeedbackVerdict = FeedbackKind | 'withdraw';
 
 export interface ReflectionFeedbackEvent {
   event_id: string;
@@ -13,7 +16,7 @@ export interface ReflectionFeedbackEvent {
   mem_id: string;
   target_version: number;
   target_content_hash: string;
-  verdict: FeedbackKind;
+  verdict: FeedbackVerdict;
   signal: 'explicit' | 'implicit';
   actor: string;
   source: FeedbackSource;
@@ -30,7 +33,7 @@ export interface FeedbackEventInput {
   reflection_id?: string;
   evidence_ref?: string;
   mem_id: string;
-  verdict: FeedbackKind;
+  verdict: FeedbackVerdict;
   signal: 'explicit' | 'implicit';
   actor: string;
   source: FeedbackSource;
@@ -60,9 +63,10 @@ export function feedbackEventFromAudit(audit: AuditRecord): ReflectionFeedbackEv
   const e = audit.detail.event;
   if (typeof e.event_id !== 'string' || typeof e.mem_id !== 'string' || typeof e.recall_id !== 'string'
     || typeof e.actor !== 'string' || typeof e.idempotency_key !== 'string') return null;
-  if (e.verdict !== 'confirm' && e.verdict !== 'reject' && e.verdict !== 'disputed') return null;
+  if (e.verdict !== 'confirm' && e.verdict !== 'reject' && e.verdict !== 'disputed' && e.verdict !== 'withdraw') return null;
   if (e.signal !== 'explicit' && e.signal !== 'implicit') return null;
   if (e.signal === 'implicit' && e.verdict !== 'confirm') return null;
+  if (e.verdict === 'withdraw' && e.signal !== 'explicit') return null;
   return e as unknown as ReflectionFeedbackEvent;
 }
 
@@ -91,6 +95,8 @@ export function projectFeedback(audits: AuditRecord[], recallId: string): Feedba
   const counts = { explicit: 0, implicit: 0, confirm: 0, reject: 0, disputed: 0 };
   for (const event of projectFeedbackEvents(audits)) {
     if (event.recall_id !== recallId) continue;
+    // S3-1：withdraw 是撤销动作，不是 verdict——不进强弱标签、不计入 verdict 计数
+    if (event.verdict === 'withdraw') { counts[event.signal] += 1; continue; }
     const bucket = event.signal === 'implicit' ? weak : strong;
     bucket[event.mem_id] = event.verdict === 'confirm' ? 1 : event.verdict === 'reject' ? 0 : 0;
     counts[event.signal] += 1;
@@ -151,6 +157,10 @@ export async function recordFeedbackEvent(
     return { status: 'stale', reason: 'target_version_changed' };
   }
   if (!sourceRecallId) return { status: 'stale', reason: 'evidence_recall_unavailable' };
+  // S3-1：撤销必须有被撤销的对象——裸 withdraw 不允许，防止「撤销不存在的历史」
+  if (input.verdict === 'withdraw' && !input.supersedes_event_id) {
+    throw new McpToolError('withdraw 撤销必须携带 supersedes_event_id（指向要撤销的原反馈事件）');
+  }
   const eventBase = {
     recall_id: sourceRecallId,
     reflection_id: reflectionId,
