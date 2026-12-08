@@ -1,8 +1,11 @@
-// S0（2026-12-07）：Reflect 开关骨架。
+// S0（2026-12-07）：Reflect 开关骨架；S4（2026-12-08）补灰度档位与 shadow 抽样。
 //
 // 只做「读取 + 钳制 + 默认兼容」，不新增参数页控件；参数页写入后下一次请求生效。
-// 纪律：缺省必须保持现有行为（enabled=true、writeback=off），显式非法值回默认而不是猜。
+// 纪律：缺省必须保持现有行为（enabled=true、writeback=off、ring=full、shadow=0），显式非法值回默认而不是猜。
 import type { ParamsSnapshot } from './paramsSnapshot.ts';
+
+/** S4：灰度档位。off = 一律拒绝；canary = 只读（强制关写回/自动复盘）；full = 按其它开关执行 */
+export type ReflectRing = 'off' | 'canary' | 'full';
 
 export interface ReflectFlags {
   /** 总开关；关闭时明确拒绝，不静默降级 */
@@ -29,6 +32,12 @@ export interface ReflectFlags {
    * 关掉后即使调用方没显式关、derived_in_reflect 也开着，仍不注入——参数页能一处关死观点层。
    */
   includeDerived: boolean;
+  /** S4：灰度档位；canary 把写回与自动复盘压成只读，off 等于全局停用 */
+  ring: ReflectRing;
+  /** S4：上一次的档位（参数页「一键回退」读它；没有历史 = null） */
+  ringPrev: ReflectRing | null;
+  /** S4：后台 shadow 反思抽样百分比（0–100）；0 = 不抽样 */
+  shadowSample: number;
 }
 
 export const DEFAULT_REFLECT_FLAGS: ReflectFlags = {
@@ -41,10 +50,17 @@ export const DEFAULT_REFLECT_FLAGS: ReflectFlags = {
   staleSweep: true,
   derivedInReflect: false,
   includeDerived: true,
+  ring: 'full',
+  ringPrev: null,
+  shadowSample: 0,
 };
 
 function bool(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback;
+}
+
+function ringOf(value: unknown): ReflectRing | null {
+  return value === 'off' || value === 'canary' || value === 'full' ? value : null;
 }
 
 /** 参数快照 cfg.reflect 的容错解析；未知字段忽略，越界钳制，绝不抛错阻断 Reflect。 */
@@ -59,15 +75,23 @@ export function resolveReflectFlags(cfg: ParamsSnapshot['cfg'] | Record<string, 
   const writeback = r.writeback === 'suggest' || r.writeback === 'persist' || r.writeback === 'off'
     ? r.writeback
     : DEFAULT_REFLECT_FLAGS.writeback;
+  const ring = ringOf(r.ring) ?? DEFAULT_REFLECT_FLAGS.ring;
+  const shadowSample = typeof r.shadow_sample === 'number' && Number.isFinite(r.shadow_sample)
+    ? Math.min(100, Math.max(0, r.shadow_sample))
+    : DEFAULT_REFLECT_FLAGS.shadowSample;
   return {
-    enabled: bool(r.enabled, DEFAULT_REFLECT_FLAGS.enabled),
+    // S4：ring=off 是总停用；ring=canary 只压写回与自动复盘，不改变只读综合能力
+    enabled: bool(r.enabled, DEFAULT_REFLECT_FLAGS.enabled) && ring !== 'off',
     roundsMax: Math.min(3, Math.max(1, rounds)),
-    writeback,
-    autoReview: bool(r.auto_review, DEFAULT_REFLECT_FLAGS.autoReview),
+    writeback: ring === 'canary' ? 'off' : writeback,
+    autoReview: ring === 'canary' ? false : bool(r.auto_review, DEFAULT_REFLECT_FLAGS.autoReview),
     compatV1: bool(r.compat_v1, DEFAULT_REFLECT_FLAGS.compatV1),
     persistRuns: bool(r.persist_runs, DEFAULT_REFLECT_FLAGS.persistRuns),
     staleSweep: bool(r.stale_sweep, DEFAULT_REFLECT_FLAGS.staleSweep),
     derivedInReflect: bool(r.derived_in_reflect, DEFAULT_REFLECT_FLAGS.derivedInReflect),
     includeDerived: bool(r.include_derived, DEFAULT_REFLECT_FLAGS.includeDerived),
+    ring,
+    ringPrev: ringOf(r.ring_prev),
+    shadowSample,
   };
 }

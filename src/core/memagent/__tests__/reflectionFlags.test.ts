@@ -28,6 +28,7 @@ describe('S0-5 Reflect 开关与预算轮次', () => {
     expect(resolveReflectFlags({ reflect: { enabled: false, rounds_max: 2, writeback: 'persist', compat_v1: true } })).toEqual({
       enabled: false, roundsMax: 2, writeback: 'persist', autoReview: false, compatV1: true,
       persistRuns: true, staleSweep: true, derivedInReflect: false, includeDerived: true,
+      ring: 'full', ringPrev: null, shadowSample: 0,
     });
   });
 
@@ -60,5 +61,37 @@ describe('S0-5 Reflect 开关与预算轮次', () => {
     expect(resolveReflectFlags({ reflect: { derived_in_reflect: true, include_derived: false } })).toMatchObject({
       derivedInReflect: true, includeDerived: false,
     });
+  });
+});
+
+describe('S4 灰度档位与 shadow 抽样', () => {
+  it('缺省全量、无历史档位、不抽样（旧快照行为逐字不变）', () => {
+    expect(resolveReflectFlags(undefined)).toMatchObject({ ring: 'full', ringPrev: null, shadowSample: 0 });
+    expect(resolveReflectFlags({ reflect: {} }).ring).toBe('full');
+  });
+
+  it('ring=off 等于停用；显式 enabled 也救不回来（停用优先）', () => {
+    expect(resolveReflectFlags({ reflect: { ring: 'off', enabled: true } }).enabled).toBe(false);
+    expect(resolveReflectFlags({ reflect: { ring: 'off' } }).enabled).toBe(false);
+  });
+
+  it('ring=canary 压成只读：写回强制 off、自动复盘强制关，但只读综合仍可用', () => {
+    const flags = resolveReflectFlags({ reflect: {
+      ring: 'canary', writeback: 'persist', auto_review: true, enabled: true,
+    } });
+    expect(flags.enabled).toBe(true);
+    expect(flags.writeback).toBe('off');
+    expect(flags.autoReview).toBe(false);
+  });
+
+  it('ring_prev 只认合法档位；shadow_sample 越界钳到 0–100、非数字回 0', () => {
+    expect(resolveReflectFlags({ reflect: { ring: 'canary', ring_prev: 'full' } })).toMatchObject({
+      ring: 'canary', ringPrev: 'full',
+    });
+    expect(resolveReflectFlags({ reflect: { ring_prev: 'half' } }).ringPrev).toBeNull();
+    expect(resolveReflectFlags({ reflect: { shadow_sample: 150 } }).shadowSample).toBe(100);
+    expect(resolveReflectFlags({ reflect: { shadow_sample: -3 } }).shadowSample).toBe(0);
+    expect(resolveReflectFlags({ reflect: { shadow_sample: 'yes' } }).shadowSample).toBe(0);
+    expect(resolveReflectFlags({ reflect: { shadow_sample: 12.6 } }).shadowSample).toBe(12.6);
   });
 });

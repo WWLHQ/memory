@@ -676,7 +676,7 @@ export interface LogPage {
 /** ---------- 审计（§3.2，全动作可查 4.3/18.2-E） ---------- */
 export type AuditAction =
   | 'recall' | 'write' | 'graft' | 'gc' | 'auto_bind' | 'unbound' | 'sync'
-  | 'reflect'
+  | 'reflect' | 'reflect_shadow'
   | 'reflection_feedback' | 'lifecycle_op'
   /** S2-4：Reflect 写回审批签发（detail = { ok, approval_id, proposal_hash, project_id, expires_at, role }） */
   | 'reflect_approve'

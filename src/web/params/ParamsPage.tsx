@@ -92,15 +92,19 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
     setChanged((prev) => [...new Set([...prev, label])]);
   };
 
-  const handleSave = async () => {
-    if (errors.length > 0) {
-      show(`保存被拦截：${errors[0]}`);
+  const handleSave = async (override?: NormalConfig) => {
+    const target = override ?? cfg;
+    // override 只来自「灰度一键回退」：按目标配置重新校验，不拿界面上尚未生效的旧值冒充通过
+    const blocked = override ? validateAll(target, kbs, dev) : errors;
+    if (blocked.length > 0) {
+      show(`保存被拦截：${blocked[0]}`);
       return;
     }
     const requestId = newRequestId('req');
     try {
-      const r = await coreSaveParams(cfg, kbs, dev, requestId); // 内核真写 + param_save 审计
-      mirror.save(cfg, kbs, dev, r.request_id);
+      const r = await coreSaveParams(target, kbs, dev, requestId); // 内核真写 + param_save 审计
+      if (override) setCfg(target);
+      mirror.save(target, kbs, dev, r.request_id);
       setReceipt({ request_id: r.request_id, version: r.version, savedAt: r.savedAt });
       setSaveErr(null);
       show(`已保存全局参数（${r.request_id}）`);
@@ -110,6 +114,14 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
       setSaveErr(`[${code}] ${kernelErrorText(e)}`);
       show(`保存失败：${code}`); // 真实错误码，不写成「暂不可达」猜测
     }
+  };
+
+  /** S4-5：一键回退——直接以上一档 ring 保存，不等用户再点保存；保存失败保留原状并显示真实错误码。 */
+  const rollbackRing = () => {
+    const prev = cfg.reflect.ring_prev;
+    if (!prev || prev === cfg.reflect.ring) return;
+    touchedRef.current = true;
+    void handleSave({ ...cfg, reflect: { ...cfg.reflect, ring: prev } });
   };
 
   const lastSavedAt = receipt?.savedAt ?? saved?.savedAt;
@@ -172,7 +184,7 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
               </span>
             </span>
             <button type="button" className="cx-btn" data-testid="discard-btn" disabled={changed.length === 0} onClick={discard}>放弃</button>
-            <button type="button" className="cx-btn primary" data-testid="save-btn" onClick={handleSave}>保存<span style={{ opacity: .72, fontSize: 10.5 }}>Ctrl S</span></button>
+            <button type="button" className="cx-btn primary" data-testid="save-btn" onClick={() => { void handleSave(); }}>保存<span style={{ opacity: .72, fontSize: 10.5 }}>Ctrl S</span></button>
           </div>
         </header>
 
@@ -223,7 +235,11 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
             <section className="af-panel" data-testid="param-group-reflect" style={{ marginTop: 14 }}>
               <div className="af-ph"><h3>反思（Reflect）</h3><span className="hint">params:v1 · 保存后生效</span></div>
               <div className="af-pb">
-                <ReflectFlagsCard cfg={cfg} onChange={(next, label) => { setCfg(next); track(label); }} />
+                <ReflectFlagsCard
+                  cfg={cfg}
+                  onChange={(next, label) => { setCfg(next); track(label); }}
+                  onRollback={rollbackRing}
+                />
               </div>
             </section>
           </div>

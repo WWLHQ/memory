@@ -8,6 +8,9 @@ export type Retention = 'long' | 'months' | 'weeks' | 'short';
 /** 重要程度档位 */
 export type ImportanceLevel = 'normal' | 'important' | 'locked';
 
+/** S4：灰度档位（off=停用 / canary=只读小流量 / full=全量按开关执行） */
+export type ReflectRing = 'off' | 'canary' | 'full';
+
 /** 反思（Reflect）开关：只影响本机只读综合行为，不写回记忆 */
 export interface ReflectConfig {
   /** 成功运行落 reflect_runs（重启可按 request_id 回放） */
@@ -18,6 +21,12 @@ export interface ReflectConfig {
   derived_in_reflect: boolean;
   /** 允许调用方携带观点层的服务端总闸（默认开，关掉后即使调用方要也不注入） */
   include_derived: boolean;
+  /** S4：灰度档位（默认全量） */
+  ring: ReflectRing;
+  /** S4：上一次档位；存在且与当前不同 = 可一键回退 */
+  ring_prev: ReflectRing | null;
+  /** S4：后台 shadow 抽样百分比（0–100，默认 0） */
+  shadow_sample: number;
 }
 
 /** 普通配置（文案化四项 + 批次11 成本单价） */

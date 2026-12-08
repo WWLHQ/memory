@@ -144,7 +144,8 @@ export class ReflectError extends Error {
 }
 
 export interface ReflectAuditRecord extends AuditRecord {
-  action: 'reflect';
+  /** S4：shadow 运行写 reflect_shadow，避免混进用户反思记录 */
+  action: 'reflect' | 'reflect_shadow';
 }
 
 export interface ReflectionModelOutput {

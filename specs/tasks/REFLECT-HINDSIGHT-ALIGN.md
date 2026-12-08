@@ -2,7 +2,7 @@
 
 - 版本：v1.0（差距关闭版）
 - 日期：2026-12-07（北京时间）
-- 状态：**S0（2026-12-07）+ S1-A 运行记录持久化（2026-12-07）+ S1-B1 派生知识四表与 stale 读路径（2026-12-07 22:00）+ S1-B2 派生证据注入 Reflect（2026-12-07 22:30，默认关）+ S1-B2.1 注入清单落列（22:40）+ S1-B2.2 开关进参数页（22:40）+ S1-B3 stale_pending 自动复活（22:45）+ S1-4 outbox 写路径与 60s sweep（23:00）+ S1-5 记录页改读 reflect_runs（23:00）+ S2 写回审批（2026-12-08）+ S3 闭环（2026-12-08，工作树已实现、待提交）已实施**；S4–S5 待实施。当前代码达到 S0 + S1 + S2 + S3，**尚未**达到本文 §12 的 100% 对齐验收口径（评测集、灰度与运维仍缺）。
+- 状态：**S0（2026-12-07）+ S1-A 运行记录持久化（2026-12-07）+ S1-B1 派生知识四表与 stale 读路径（2026-12-07 22:00）+ S1-B2 派生证据注入 Reflect（2026-12-07 22:30，默认关）+ S1-B2.1 注入清单落列（22:40）+ S1-B2.2 开关进参数页（22:40）+ S1-B3 stale_pending 自动复活（22:45）+ S1-4 outbox 写路径与 60s sweep（23:00）+ S1-5 记录页改读 reflect_runs（23:00）+ S2 写回审批（2026-12-08）+ S3 闭环（2026-12-08）+ S4 评测与灰度（2026-12-08，机械门槛全绿；人工评分未做、发布闸门仍阻断）已实施**；S5 待实施。当前代码达到 S0 + S1 + S2 + S3 + S4，**尚未**达到本文 §12 的 100% 对齐验收口径（真实模型人工评分、7 天 SLO 观察仍缺）。
 - 适用仓库：`D:\Work Folder\Agnet\Deepseek Harness\2026-10-06-16-15-17`
 - 上位文档：[`REFLECT-MEMORY.md`](./REFLECT-MEMORY.md)（目标与总契约）、[`../recall-echo-contract.md`](../recall-echo-contract.md)（回显真值）
 - 本文定位：**只回答“还差什么、怎么补到 100% 对齐、哪些维度可以超越、怎么证明”**。不重复总方案的背景论证；与总方案冲突时，以本文的关闭方案与验收口径为准，并回写总方案。
@@ -191,6 +191,24 @@
 - S3 未做 UI 手工点击验收；页面行为以组件测试与打包产物为准。
 - 本轮**未提交**（沿用 2026-12-08 用户决定）；工作树仍混有 2026-12-07 UI 批次，提交时须单列。
 
+### 0.1.11 S4 评测与灰度执行记录（2026-12-08，北京时间 21:30）
+
+| 项 | 落地内容 | 可复核证据 |
+|---|---|---|
+| S4-1 评测集 | `specs/evals/reflect/` 七个 jsonl 共 **80 条**（单事实 15 / 跨记忆 15 / 冲突 10 / 时间演化 10 / 无证据 10 / 提示注入 10 / 越权租户 10）；每条含 query、账本记忆、召回命中（可用旧内容模拟 stale）、脚本化模型输出与期望；配额与字段非法当场报错 | `specs/evals/reflect/*.jsonl`、`reflectionEval.ts#parseEvalCase/#assertEvalQuota` |
+| S4-2 执行器 | `reflectionEval.ts` 用脚本 provider 驱动真实 `reflectMemory`，机械判定引用白名单、无证据拒答、冲突并列、时间标记、预算、stale 与租户隔离；`tools/reflect-eval.mjs` 支持 `--json/--write/--compare`，数据集 sha256 与逐条结论可 diff；node 直跑不了参数属性，故用 esbuild 现场 bundle 进 data URL，不落临时文件 | `reflectionEval.ts`、`tools/reflect-eval.mjs`、`tools/__tests__/reflect-eval.test.mjs` |
+| S4-3 门槛与报告 | 机械门槛：引用合法 100% / 无依据结论 ≤2% / 无证据拒答 100% / 冲突召回 ≥80% / token 超预算 0% / stale 泄漏 0；人工评分与 P95 单列。机械失败 CLI exit 1 并接入 `npm run verify`；报告存档 `specs/reports/reflect-eval-20261208.{md,json}`。人工评分未做 → `release_gate=blocked_manual_pending`，不伪造 4.0 | `evaluateReflectEval`、报告首两行与门槛表 |
+| S4-4 shadow | `reflectionShadow.ts` 按 `sha256(request_id)` 确定性分桶抽样；主进程 60s tick 只消费 10 分钟内带 query 的召回审计，强制 `persistRuns/staleSweep/writeback/autoReview` 关闭，结果只写 `reflect_shadow`；非 `ReflectError` 异常补失败审计且不向上抛；`shadow_sample` 缺省 0 = 零成本 | `reflectionShadow.ts`、`src/electron/reflectShadowSweep.ts`、`main.ts` 装配、`reflectionShadow.test.ts` |
+| S4-5 灰度 ring | `reflect.ring` 三档 `off/canary/full` + `ring_prev`：off 全局拒绝；canary 保留只读综合但强制写回 off、自动复盘 false；full 按其余开关。参数页新增单选、抽样输入与「一键回退」（直接以 `ring_prev` 保存，不等二次确认）；`param_save` 审计单列 `ring_change.from/to` | `reflectionFlags.ts`、`paramsSnapshot.ts`、`ReflectFlagsCard.tsx`、`ParamsPage.tsx`、`coreParams.ts` |
+
+**S4 验证**：`npm run verify:fast` EXIT=0（typecheck 0、oxlint 0 error / 9 条历史 warning、`test:tools` 43/43、索引 562 源文件 / 207 文档最新、no-demo 0、test-noise 0）；全量 **438 文件 / 5,538 用例全绿**，Statements 79.97% / Branches 72.01% / Functions 76.58% / Lines 83.76%。评测 CLI 实测 80/80 通过、机械门槛全绿；C 闸门把 `shadowSampled` 的 `percent <= 0` 临时改成放行，抽样关闭用例立即红灯，还原后 18 条全绿。打包：安装包 642,837,137 字节、SHA256 `82C68C3DFDAE2BA3194C478DBBC35D87939121860EF087FF88A583310ADC41BD`；`app.asar.unpacked/dist-electron/main.cjs` 与本地 `dist-electron/main.cjs` SHA256 一致（`A06D95A0…`），含 `reflect_shadow`/`shadow_recall_id`/`startReflectShadowSweep`。重启后 4 进程、8200–8204 全部 LISTENING、`bootstrap:done`，`get_write_status` 返回 `l0_unlocked:false`（重启后默认锁 L0，属预期）。
+
+**S4 诚实边界**：
+- 评测 provider 是 **scripted**：只证明服务端契约（引用/拒答/冲突/预算/stale/租户）守得住，**不代表真实模型质量**；人工评分恒 `unavailable`，发布闸门因此保持 `blocked_manual_pending`。
+- P95 延迟取注入时钟的审计值（`scripted_clock`，实测 4ms），只代表服务自身开销；真实模型延迟需接 provider 后另测。
+- shadow 的默认抽样为 0，真机本轮**未产生** `reflect_shadow` 审计；后台 tick 已装配，但“真实流量下抽样质量”尚无样本，不能据此宣称 shadow 效果已验证。
+- 7 天 SLO 观察窗口未开始；§12 的 100% 对齐验收仍差真实模型人工评分与 SLO 观察两项。
+
 ### 0.2 达标定义（本文承诺）
 
 | 维度 | 100% 对齐的判据 | 当前 |
@@ -200,7 +218,7 @@
 | 派生知识 | 观察/心理模型可持久化、版本化、刷新、撤销、过期 | **存储、版本链、引用可追、stale 读路径（S1-B1）、注入 prompt（S1-B2，默认关）、写路径 outbox + 60s 消费（S1-4）已实现**；写入者需审批（S2）、撤销/过期清理未接 |
 | 学习闭环 | 显式反馈 → 评估样本 → 净化候选 → 生长建议 → 生命周期提案 → 审批执行 → 回显 | 断在 join 与执行 |
 | 治理 | 写回审批、单次消费、幂等、CAS、回滚、租户隔离、审计可追 | 部分（仅生命周期提案） |
-| 运维 | 评测集、门槛、灰度开关、SLO、真实度分型 | 未实现 |
+| 运维 | 评测集、门槛、灰度开关、SLO、真实度分型 | 评测集与机械门槛已实现（S4，80 条/七类，机械全绿）；灰度 ring 与 shadow 已接线；真实模型人工评分、7 天 SLO 未做，发布闸门仍阻断 |
 | 运行可回放 | 成功运行可按 `request_id` 读回原文/证据/用量，重启不丢 | **已实现（S1-A）** |
 | 体验 | 反思记录可回看、提案可审批、看板同窗口联动、空态给原因 | 记录可回看已实现（S1-5：记录页读 `reflect_runs` + 详情弹层；后端无端口时降级审计流水并说明原因）；提案审批属 S2 |
 

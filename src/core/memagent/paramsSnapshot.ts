@@ -74,6 +74,12 @@ export interface ParamsSnapshot {
       derived_in_reflect?: boolean;
       /** S1-B2：允许调用方携带观点层的服务端总闸，缺省开 */
       include_derived?: boolean;
+      /** S4：灰度档位 off/canary/full，缺省 full */
+      ring?: 'off' | 'canary' | 'full';
+      /** S4：上一次档位（一键回退目标） */
+      ring_prev?: 'off' | 'canary' | 'full';
+      /** S4：后台 shadow 抽样百分比（0–100），缺省 0 */
+      shadow_sample?: number;
     };
     proxy_cost_cap?: number | null;
     /**

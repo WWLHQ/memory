@@ -1,7 +1,7 @@
 // S1 · 参数页「反思开关」卡片单测：
 // 四个开关只改自己那一个字段（不改其它配置）/ 人话标签（不出现英文字段名）/
 // 观点层注入关闭时「允许调用携带」禁用且给出说明 / 默认值与服务端口径一致。
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, test, vi } from 'vitest';
 import { ReflectFlagsCard } from '../ReflectFlagsCard.tsx';
@@ -57,9 +57,43 @@ describe('ReflectFlagsCard · 反思开关', () => {
   test('UI 铁律：卡片文案是中文人话，不出现 persist_runs / derived_in_reflect 等字段名', () => {
     const { container } = render(<ReflectFlagsCard cfg={cfgWith()} onChange={() => {}} />);
     const text = container.textContent ?? '';
-    for (const raw of ['persist_runs', 'stale_sweep', 'derived_in_reflect', 'include_derived']) {
+    for (const raw of ['persist_runs', 'stale_sweep', 'derived_in_reflect', 'include_derived', 'shadow_sample']) {
       expect(text).not.toContain(raw);
     }
     expect(text).toContain('不写回记忆');
+  });
+
+  test('S4：默认全量档位；切到小流量只读只改 ring', async () => {
+    const onChange = vi.fn();
+    const cfg = cfgWith();
+    render(<ReflectFlagsCard cfg={cfg} onChange={onChange} />);
+    expect(screen.getByTestId('reflect-ring-full')).toBeChecked();
+
+    await userEvent.click(screen.getByTestId('reflect-ring-canary'));
+    const [next, label] = onChange.mock.calls[0] as [NormalConfig, string];
+    expect(next.reflect.ring).toBe('canary');
+    expect(next.reflect).toEqual({ ...cfg.reflect, ring: 'canary' });
+    expect(label).toBe('反思灰度=小流量只读');
+  });
+
+  test('S4：后台抽样输入钳到 0–100 并写回 shadow_sample', async () => {
+    const onChange = vi.fn();
+    render(<ReflectFlagsCard cfg={cfgWith()} onChange={onChange} />);
+    fireEvent.change(screen.getByTestId('reflect-shadow-sample'), { target: { value: '150' } });
+    const last = onChange.mock.calls[onChange.mock.calls.length - 1] as [NormalConfig, string];
+    expect(last[0].reflect.shadow_sample).toBe(100);
+    expect(last[1]).toBe('反思后台抽样=100%');
+  });
+
+  test('S4：有上一档且与当前不同才显示一键回退，点击调用 onRollback', async () => {
+    const onRollback = vi.fn();
+    const { rerender } = render(
+      <ReflectFlagsCard cfg={cfgWith({ ring: 'canary', ring_prev: 'full' })} onChange={() => {}} onRollback={onRollback} />,
+    );
+    await userEvent.click(screen.getByTestId('reflect-ring-rollback'));
+    expect(onRollback).toHaveBeenCalledTimes(1);
+
+    rerender(<ReflectFlagsCard cfg={cfgWith({ ring: 'full', ring_prev: 'full' })} onChange={() => {}} onRollback={onRollback} />);
+    expect(screen.queryByTestId('reflect-ring-rollback')).toBeNull();
   });
 });

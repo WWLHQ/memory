@@ -198,8 +198,11 @@ async function refreshHybridFlags(): Promise<void> {
 }
 import { FakeLlmProvider } from '../core/memagent/llm.ts';
 import { runReflectTool } from '../core/memagent/mcpReflectTool.ts';
+import { reflectMemory } from '../core/memagent/reflectionService.ts';
+import { parseReflectInput } from '../core/memagent/reflectContract.ts';
 import { resolveReflectFlags } from '../core/memagent/reflectionFlags.ts';
 import { createReflectIpcHandlers } from './reflectIpc.ts';
+import { startReflectShadowSweep } from './reflectShadowSweep.ts';
 import { loadOrCreateApprovalKey } from '../core/memagent/lifecycleApproval.ts';
 import { startReflectStaleSweep } from './reflectStaleSweep.ts';
 import { createLifecycleIpcHandler } from './lifecycleIpc.ts';
@@ -4463,6 +4466,45 @@ async function bootstrap(): Promise<void> {
   const hybrid = hybridRecall;
   await refreshHybridFlags(); // 参数快照里的开关覆盖缺省（缺省开）
   void mlog('bootstrap:hybrid', { assembled: Boolean(hybrid), modelDir: hybridModelDir });
+  // S4-4：shadow 反思抽样（参数页 shadow_sample，缺省 0 = 不跑）。只读、只写 reflect_shadow 审计，
+  // 不回给用户、不落 reflect_runs、不触发 stale；失败只计数，绝不冒泡到主进程。
+  startReflectShadowSweep({
+    storage,
+    flags: async () => resolveReflectFlags(findParamsSnapshot(await storage.listMemories({}))?.cfg),
+    log: (event, data) => { void mlog(event, data); },
+    run: async ({ query, project_id, identity, shadow_recall_id }) => {
+      const flags = resolveReflectFlags(findParamsSnapshot(await storage.listMemories({}))?.cfg);
+      const ma = createMemAgent({
+        form: 'desktop',
+        account: {
+          user_id: identity.user_id ?? '',
+          team_id: identity.team_id ?? '',
+          enterprise_id: identity.enterprise_id ?? '',
+        },
+        storage, l0: l0Vault, l0Backup: l0BackupStore,
+        llm: new FakeLlmProvider(), vector: new JsVectorBackend(), hybrid,
+      });
+      await reflectMemory(parseReflectInput({
+        query,
+        project_id,
+        budget: 'low',
+        max_tokens: 512,
+        write_policy: 'read_only',
+        include_derived: false,
+      }), {
+        recall: (req) => ma.recall({ ...req, client: 'reflect_shadow' }),
+        storage,
+        provider: () => llmGateway,
+        // shadow 不回给用户，金额不是它要回答的问题；缺省单价 → unavailable，不猜
+        pricingCnyPerMTok: () => null,
+        flags: { ...flags, persistRuns: false, staleSweep: false, writeback: 'off', autoReview: false },
+        identity: { ...identity, session_id: shadow_recall_id },
+        client: 'reflect_shadow',
+        auditAction: 'reflect_shadow',
+      });
+      return { ok: true };
+    },
+  });
   // A 方案：账本一变更就通知索引（写入/合并/删除都走 storage 的 putMemory / deleteMemory）。
   // 挂在这里而不是内核里：存储层是「账本已落盘」的唯一收口，比逐个写入路径插桩可靠。
   if (denseMemIndexRef && typeof (storage as { attachDenseIndex?: unknown }).attachDenseIndex === 'function') {

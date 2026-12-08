@@ -1,13 +1,15 @@
-// S1（2026-12-07）· 参数页「反思开关」卡片。
+// S1（2026-12-07）· 参数页「反思开关」卡片；S4（2026-12-08）补灰度档位、shadow 抽样与一键回退。
 //
-// 这四项只影响本机 Reflect（跨记忆只读综合）的行为，不改变只读语义、不写回记忆：
-// 落运行记录 / 校验派生记录是否失效 / 把观点层注入 prompt / 是否允许调用方携带观点层。
+// 这些项只影响本机 Reflect（跨记忆只读综合）的行为，不改变只读语义、不写回记忆：
+// 运行记录 / 失效复核 / 观点层注入 / 允许携带 / 灰度档位 / 后台抽样。
 // 文案走人话（不出现 persist_runs 这类字段名），默认值说明写在每行右侧，改动由页面统一记「未保存」。
-import type { NormalConfig, ReflectConfig } from './types.ts';
+import type { NormalConfig, ReflectConfig, ReflectRing } from './types.ts';
 
 interface Props {
   cfg: NormalConfig;
   onChange: (next: NormalConfig, changed: string) => void;
+  /** S4-5：一键回退到上一档（页面直接保存，不再等用户点保存） */
+  onRollback?: () => void;
 }
 
 interface RowProps {
@@ -18,6 +20,12 @@ interface RowProps {
   disabled?: boolean;
   onToggle: (on: boolean) => void;
 }
+
+const RING_LABEL: Record<ReflectRing, string> = {
+  off: '关闭',
+  canary: '小流量只读',
+  full: '全量',
+};
 
 function ToggleRow({ label, hint, checked, testId, disabled, onToggle }: RowProps) {
   return (
@@ -32,12 +40,13 @@ function ToggleRow({ label, hint, checked, testId, disabled, onToggle }: RowProp
   );
 }
 
-export function ReflectFlagsCard({ cfg, onChange }: Props) {
+export function ReflectFlagsCard({ cfg, onChange, onRollback }: Props) {
   const r: ReflectConfig = cfg.reflect;
   const set = (patch: Partial<ReflectConfig>, label: string) => {
     onChange({ ...cfg, reflect: { ...r, ...patch } }, label);
   };
   const onOff = (on: boolean) => (on ? '开' : '关');
+  const canRollback = Boolean(r.ring_prev && r.ring_prev !== r.ring);
 
   return (
     <div className="card" data-testid="reflect-flags">
@@ -65,6 +74,47 @@ export function ReflectFlagsCard({ cfg, onChange }: Props) {
         disabled={!r.derived_in_reflect}
         onToggle={(on) => set({ include_derived: on }, `反思允许携带观点层=${onOff(on)}`)}
       />
+
+      <div className="row" role="radiogroup" aria-label="反思灰度档位">
+        <label>灰度档位</label>
+        {(Object.keys(RING_LABEL) as ReflectRing[]).map((ring) => (
+          <label key={ring} style={{ marginRight: 10 }}>
+            <input
+              type="radio" name="reflect-ring" checked={r.ring === ring}
+              data-testid={`reflect-ring-${ring}`}
+              onChange={() => set({ ring }, `反思灰度=${RING_LABEL[ring]}`)}
+            />
+            {RING_LABEL[ring]}
+          </label>
+        ))}
+      </div>
+      <div className="note" data-testid="reflect-ring-note">
+        关闭 = 反思一律拒绝；小流量只读 = 保留只读综合，强制关闭写回与自动复盘；全量 = 按其余开关执行。
+      </div>
+
+      <div className="row">
+        <label>后台抽样</label>
+        <input
+          type="number" min={0} max={100} step={1} value={r.shadow_sample}
+          data-testid="reflect-shadow-sample"
+          onChange={(e) => {
+            const raw = Number(e.target.value);
+            const value = Number.isFinite(raw) ? Math.min(100, Math.max(0, Math.round(raw))) : 0;
+            set({ shadow_sample: value }, `反思后台抽样=${value}%`);
+          }}
+        />
+        <span className="dim">%（0 = 不抽样；只写 shadow 审计，不影响前台请求）</span>
+      </div>
+
+      {canRollback && (
+        <div className="row">
+          <label>回退</label>
+          <button type="button" data-testid="reflect-ring-rollback" onClick={onRollback}>
+            回退到上一档（{RING_LABEL[r.ring_prev as ReflectRing]}）
+          </button>
+          <span className="dim">点击立即保存并回到上一档，便于灰度出问题时一键收口</span>
+        </div>
+      )}
 
       {!r.derived_in_reflect && (
         <div className="note" data-testid="reflect-derived-off-note">

@@ -46,6 +46,8 @@ export interface ReflectionServiceOptions {
   approvalKey?(): string;
   /** S2-3：审批主体标识（agent:xxx / user:xxx）；与签发时一致才合法 */
   approvalSubject?: string;
+  /** S4：审计动作；shadow 运行写 reflect_shadow，避免混进用户反思记录 */
+  auditAction?: 'reflect' | 'reflect_shadow';
 }
 
 interface EvidenceCheck {
@@ -699,7 +701,7 @@ function buildUsage(
   };
 }
 
-type ReflectAuditSink = Pick<ReflectionServiceOptions, 'storage' | 'identity' | 'client' | 'now' | 'newRequestId'>;
+type ReflectAuditSink = Pick<ReflectionServiceOptions, 'storage' | 'identity' | 'client' | 'now' | 'newRequestId' | 'auditAction'>;
 
 async function appendReflectAudit(
   options: ReflectAuditSink, requestId: string, projectId: string, startedAt: number,
@@ -709,7 +711,7 @@ async function appendReflectAudit(
   const identity = options.identity ?? {};
   const record: ReflectAuditRecord = {
     request_id: requestId,
-    action: 'reflect',
+    action: options.auditAction ?? 'reflect',
     project_id: projectId,
     ts: observedAt,
     ...(identity.user_id ? { user_id: identity.user_id } : {}),

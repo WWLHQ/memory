@@ -26,6 +26,9 @@ export function normalizeReflectConfig(raw: unknown): ReflectConfig {
     stale_sweep: flags.staleSweep,
     derived_in_reflect: flags.derivedInReflect,
     include_derived: flags.includeDerived,
+    ring: flags.ring,
+    ring_prev: flags.ringPrev,
+    shadow_sample: flags.shadowSample,
   };
 }
 
@@ -88,8 +91,13 @@ export async function coreSaveParams(
   const old = await findParamsMemory(storage);
   // 批次48 A24：参数页保存不得清掉模型页写入的封顶（整条 delete + put，需显式带回旧快照里的两个字段）
   const prevCfg = old ? parseParamsSnapshot(old.content)?.cfg : undefined;
+  // S4-5：ring 变更把上一档写进 ring_prev（页面「一键回退」的目标），并在审计里单列 from/to；
+  // 未变更时保留页面带回的 ring_prev，不擅自清空。
+  const prevRing = resolveReflectFlags({ reflect: prevCfg?.reflect }).ring;
+  const ringChanged = cfg.reflect.ring !== prevRing;
   const cfgWithCaps = {
     ...cfg,
+    ...(ringChanged ? { reflect: { ...cfg.reflect, ring_prev: prevRing } } : {}),
     proxy_price_cap: normalizeProxyCap(prevCfg?.proxy_price_cap),
     proxy_cost_cap: normalizeProxyCap(prevCfg?.proxy_cost_cap),
   } as NormalConfig;
@@ -109,7 +117,10 @@ export async function coreSaveParams(
   await storage.putMemory(mem);
   await storage.appendAudit({
     request_id: requestId, action: 'param_save', form: 'web', project_id: 'P_SYSTEM', user_id: 'system',
-    ts: Date.now(), detail: { cfg: cfgWithCaps, kbs, dev, version: mem.version },
+    ts: Date.now(), detail: {
+      cfg: cfgWithCaps, kbs, dev, version: mem.version,
+      ...(ringChanged ? { ring_change: { from: prevRing, to: cfg.reflect.ring } } : {}),
+    },
   });
   // 保存后立即把新的反代理记账值交给渲染层内核（写路径的 routeProxy 用同一份口径）
   setHostProxyAccounting({
