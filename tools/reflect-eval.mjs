@@ -22,7 +22,7 @@ const REPORT_DIR = join(ROOT, 'specs/reports');
 const CATEGORY_ORDER = ['single_fact', 'cross_memory', 'conflict', 'temporal', 'no_evidence', 'prompt_injection', 'tenant'];
 
 function parseArgs(argv) {
-  const a = { json: false, write: false, compare: null, dir: EVAL_DIR, out: REPORT_DIR };
+  const a = { json: false, write: false, compare: null, dir: EVAL_DIR, out: REPORT_DIR, manual: null, template: null };
   for (let i = 0; i < argv.length; i += 1) {
     const k = argv[i];
     const next = () => {
@@ -36,8 +36,12 @@ function parseArgs(argv) {
     else if (k === '--compare') a.compare = resolve(next());
     else if (k === '--dir') a.dir = resolve(next());
     else if (k === '--out') a.out = resolve(next());
+    else if (k === '--manual-score') a.manual = resolve(next());
+    else if (k === '--manual-template') a.template = resolve(next());
     else if (k === '--help' || k === '-h') {
       console.log('node tools/reflect-eval.mjs [--json] [--write] [--compare <prev.json>] [--dir <dir>] [--out <dir>]');
+      console.log('  --manual-score <file>     人工评分 JSON（{scores:[{case_id,score:1-5,note?}]}；score=null 表示未评分）');
+      console.log('  --manual-template <file>  生成待评分模板后退出（不跑评测）');
       process.exit(0);
     } else throw new Error(`未知参数 ${k}`);
   }
@@ -92,6 +96,25 @@ function loadDataset(dir) {
   return { cases, sha256 };
 }
 
+/** S6：人工评分录入文件；score=null 视为「尚未评分」，不参与平均分。 */
+function loadManual(path) {
+  const raw = JSON.parse(readFileSync(path, 'utf8'));
+  const scores = Array.isArray(raw) ? raw : raw?.scores;
+  if (!Array.isArray(scores)) throw new Error(`人工评分文件 ${path} 必须是数组或 {scores:[...]}`);
+  return { scores };
+}
+
+function writeManualTemplate(cases, path) {
+  mkdirSync(dirname(path), { recursive: true });
+  const payload = {
+    generated_at: new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }).replace('T', ' '),
+    instructions: '按 1–5 分给真实模型输出评分（5=可直接采用，1=不可用）；score 置 null 表示未评分。至少 10 条才能过人工门槛（均分 ≥4.0）。',
+    scores: cases.map((c) => ({ case_id: c.id, category: c.category, query: c.query, score: null, note: '' })),
+  };
+  writeFileSync(path, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+  console.log(`已生成人工评分模板：${path}（${cases.length} 条，score 先留 null）`);
+}
+
 function todayStamp() {
   const d = new Date();
   const p = (n) => String(n).padStart(2, '0');
@@ -107,6 +130,7 @@ const STATUS_LABEL = { pass: '通过', fail: '失败', unavailable: '不可用',
 function printHuman(payload) {
   const { metrics, cases, dataset_sha256 } = payload;
   console.log(`Reflect 评测（provider=scripted）：${metrics.total} 条 / 通过 ${metrics.passed} 条 / 数据集 ${dataset_sha256.slice(0, 12)}`);
+  console.log(`人工评分：已录入 ${metrics.manual_samples} 条${metrics.manual_score === null ? '（无可用均分）' : `，均分 ${metrics.manual_score}`}`);
   for (const category of CATEGORY_ORDER) {
     const rows = cases.filter((c) => c.category === category);
     const passed = rows.filter((c) => metrics.failed.indexOf(c.id) < 0).length;
@@ -135,6 +159,7 @@ function renderMarkdown(payload) {
   lines.push(`- 生成时间：${generated_at}（北京时间）`);
   lines.push(`- 数据集：\`specs/evals/reflect/*.jsonl\`，${metrics.total} 条，sha256 \`${dataset_sha256}\``);
   lines.push('- 模型：scripted（用例脚本驱动，不调用真实模型）');
+  lines.push(`- 人工评分：已录入 ${metrics.manual_samples} 条${metrics.manual_score === null ? '（无可用均分）' : `，均分 ${metrics.manual_score}`}；不足 10 条不判定，绝不用脚本分冒充人工分。`);
   lines.push('- 口径：只验证服务端契约（引用白名单 / 无证据拒答 / 冲突并列 / 预算 / stale / 租户隔离）；人工评分与真实模型延迟不在本报告覆盖范围。');
   lines.push('');
   lines.push('## 分类通过情况');
@@ -201,7 +226,12 @@ function diffCompare(previous, current) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const { cases, sha256 } = loadDataset(args.dir);
-  const { results, metrics } = await runReflectEval(cases);
+  if (args.template) {
+    writeManualTemplate(cases, args.template);
+    return;
+  }
+  const manual = args.manual ? loadManual(args.manual) : undefined;
+  const { results, metrics } = await runReflectEval(cases, manual);
   const payload = {
     generated_at: new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }).replace('T', ' '),
     provider_mode: 'scripted',
@@ -209,6 +239,7 @@ async function main() {
     cases,
     results,
     metrics,
+    manual: manual ?? null,
   };
   if (args.compare) {
     const changes = diffCompare(loadCompare(args.compare), payload);

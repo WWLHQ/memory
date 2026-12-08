@@ -158,6 +158,7 @@ export async function runEvolutionRound(
         phase: 'evolution', reason: ev.reason,
         event: 'suggest_recall_weights', family: 'recall_weights', applied: false, status: ev.status,
         from: proposal.from, to: proposal.to, eval: ev, skipped_old: built.skippedOld,
+        skipped_unattributed: built.unattributedFeedback,
       });
     } else {
       const guard = guardRecallWeights(

@@ -2,6 +2,7 @@ import { hostCall } from '../../desktop/hostBridge.ts';
 import type { ReflectionFeedbackEvent } from '../../core/memagent/reflectionFeedback.ts';
 import type { ReflectRunRecord } from '../../core/memagent/reflectionStore.ts';
 import type { ReflectBudgetLevel, ReflectResult, ReflectWritePolicy } from '../../core/memagent/reflectTypes.ts';
+import type { ReflectSloReport } from '../../core/memagent/reflectionSlo.ts';
 import type { AuditRecord } from '../../core/memagent/types.ts';
 
 export type ReflectPayload = ReflectResult & { project_id: string; resolved_from: 'explicit' | 'single_project' };
@@ -196,6 +197,14 @@ export function loadReflectDirectiveHistory(project_id: string): Promise<{
   ok: boolean; project_id: string; history: ReflectDirectiveHistoryItem[];
 }> {
   return hostCall('reflect:directive:history', [{ project_id }]);
+}
+
+// ── S6：SLO 只读面板（规格 §10.3 / §12.3） ───────────────────────────────────
+export interface ReflectSloPayload extends ReflectSloReport { ok: boolean }
+
+/** 读取 SLO 面板（缺省 7 天窗口）；指标算不出时返回 insufficient_data / unavailable，不补 0。 */
+export function loadReflectSlo(input: { window_days?: number } = {}): Promise<ReflectSloPayload> {
+  return hostCall<ReflectSloPayload>('reflect:slo', [input]);
 }
 
 export function sendReflectFeedback(input: {

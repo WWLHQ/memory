@@ -223,6 +223,32 @@ describe('Reflect 工作台 IPC', () => {
     expect(degraded.runs).toBeNull();
     expect(degraded.reflect.length).toBeGreaterThan(0);
   });
+
+  it('S6：SLO 面板真读窗口内审计；观察不足 7 天不宣称通过，端口缺失的指标如实 unavailable', async () => {
+    const storage = await setup();
+    const now = Date.now();
+    const base = { action: 'reflect' as const, project_id: 'P1', user_id: 'u1', team_id: 't1', enterprise_id: 'e1' };
+    await storage.appendAudit({
+      ...base, request_id: 'req_slo_ok', ts: now - 1_000,
+      detail: { ok: true, latency_ms: 1_200, usage: { budget_level: 'medium' } },
+    });
+    await storage.appendAudit({
+      ...base, request_id: 'req_slo_bad', ts: now - 2_000, detail: { ok: false, code: 'CITATION_INVALID' },
+    });
+    const { api } = handlers(storage);
+    const report = await api.slo({}, 'sid');
+    expect(report.ok).toBe(true);
+    expect(report.observation.state).toBe('observing');
+    expect(report.observation.required_days).toBe(7);
+    expect(report.indicators.find((i) => i.key === 'citation_invalid')!.value).toBe(1);
+    expect(report.indicators.find((i) => i.key === 'p95_latency_medium')!.value).toBe(1_200);
+    // 本机没有审批记录 → 样本不足（不拿 0 条过期冒充达标）
+    expect(report.indicators.find((i) => i.key === 'writeback_rollback')!.status).toBe('insufficient_data');
+    expect(report.indicators.find((i) => i.key === 'approval_expired')!.status).toBe('insufficient_data');
+    expect(report.verdict).toBe('alert');
+    await expect(api.slo({ window_days: 0 }, 'sid')).rejects.toThrow('1–30');
+    await expect(api.slo({}, undefined)).rejects.toThrow('需要登录');
+  });
 });
 
 // ── S2-4：页面建议 / 审批（规格 §11 S2-4、G05.2、G15）────────────────────────

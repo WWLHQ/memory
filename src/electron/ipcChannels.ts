@@ -233,6 +233,8 @@ export const IPC = {
   reflectDirectiveGet: 'reflect:directive:get',
   reflectDirectiveSave: 'reflect:directive:save',
   reflectDirectiveHistory: 'reflect:directive:history',
+  /** S6：SLO 只读面板（可用性 / P95 / 引用非法 / stale / 写回孤儿 / 审批过期 + 7 天观察窗口） */
+  reflectSlo: 'reflect:slo',
   /** 生命周期执行器（2026-11-30）：plan/approve/apply/outbox，需登录会话；approve/apply 由内核再校管理员 */
   lifecycleOp: 'lifecycle:op',
   /** 批次48 A31：厂商余额查询（需会话；force=true 为页面手动刷新，绕过 10 分钟 TTL；余额查询不写 llm_proxy 审计） */

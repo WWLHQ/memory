@@ -162,6 +162,24 @@ export async function persistReflectRun(
   }
 }
 
+/**
+ * S1-1 / S6 补齐：清理过期运行记录（`expires_at < now`）。
+ * 不抛错：TTL 清理失败只记 `supported/deleted` 交给调用方审计，绝不阻断启动。
+ */
+export async function purgeExpiredReflectRuns(
+  storage: Pick<StorageBackend, 'purgeExpiredReflectRuns'>,
+  now: number,
+): Promise<{ supported: boolean; deleted: number }> {
+  const purge = storage.purgeExpiredReflectRuns;
+  if (typeof purge !== 'function') return { supported: false, deleted: 0 };
+  try {
+    const deleted = await purge.call(storage, now);
+    return { supported: true, deleted: Number.isFinite(deleted) ? deleted : 0 };
+  } catch {
+    return { supported: true, deleted: 0 };
+  }
+}
+
 /** 列表过滤：语义与 StorageBackend.listReflectRuns 一致；内存/HTTP 后端复用同一份实现保证口径一致 */
 export function filterReflectRuns(rows: ReflectRunRecord[], filter: ReflectRunFilter = {}): ReflectRunRecord[] {
   const matched = rows.filter((row) => {

@@ -59,6 +59,8 @@ const reflect = {
   directiveGet: (input: unknown) => ipcRenderer.invoke(IPC.reflectDirectiveGet, input, sidArg()),
   directiveSave: (input: unknown) => ipcRenderer.invoke(IPC.reflectDirectiveSave, input, sidArg()),
   directiveHistory: (input: unknown) => ipcRenderer.invoke(IPC.reflectDirectiveHistory, input, sidArg()),
+  // S6：SLO 只读面板
+  slo: (input?: unknown) => ipcRenderer.invoke(IPC.reflectSlo, input ?? {}, sidArg()),
 };
 
 // 生命周期执行器（2026-11-30）：页面按钮 → 主进程受信编排 → 与 MCP lifecycle_op 同一内核实现

@@ -410,6 +410,18 @@ export class InMemoryStorage implements StorageBackend {
     return filterReflectRuns([...this.reflectRuns.values()], filter).map((row) => structuredClone(row));
   }
 
+  /** S1-1：TTL 清理（内存后端同样按 expires_at 真删，便于测试同一口径） */
+  async purgeExpiredReflectRuns(now: number): Promise<number> {
+    let deleted = 0;
+    for (const [id, row] of this.reflectRuns) {
+      if (row.expires_at !== null && row.expires_at < now) {
+        this.reflectRuns.delete(id);
+        deleted += 1;
+      }
+    }
+    return deleted;
+  }
+
   // ── 批次81：列表页只读投影与聚合（内存后端就地算，供测试走与桌面同一条路径）──
   async queryAuditLite(filter: AuditQueryFilter): Promise<AuditRecord[]> {
     return projectAuditRows(await this.queryAudit(filter));

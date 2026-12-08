@@ -61,6 +61,35 @@ describe('封顶持久化（A24）', () => {
   });
 });
 
+describe('S6 验收 12.3：灰度 ring 可切换、可回退、可审计', () => {
+  it('切换档位写 ring_prev 与 param_save.ring_change；一键回退再写回上一档', async () => {
+    await coreSaveParams(DEFAULT_CONFIG, DEFAULT_KB_POLICIES, DEFAULT_DEV, 'req_ring_full');
+    await coreSaveParams(
+      { ...DEFAULT_CONFIG, reflect: { ...DEFAULT_CONFIG.reflect, ring: 'canary' } },
+      DEFAULT_KB_POLICIES, DEFAULT_DEV, 'req_ring_canary',
+    );
+    const switched = await coreLoadParams();
+    expect(switched?.cfg.reflect.ring).toBe('canary');
+    expect(switched?.cfg.reflect.ring_prev).toBe('full');
+    const storage = getKernelStorage();
+    const canaryAudit = (await storage.queryAudit({ action: 'param_save' }))
+      .find((row) => row.request_id === 'req_ring_canary')!;
+    expect(canaryAudit.detail.ring_change).toEqual({ from: 'full', to: 'canary' });
+
+    // 页面「一键回退」= 直接用 ring_prev 再存一次（不等二次确认）
+    await coreSaveParams(
+      { ...switched!.cfg, reflect: { ...switched!.cfg.reflect, ring: 'full' } },
+      switched!.kbs, switched!.dev, 'req_ring_rollback',
+    );
+    const back = await coreLoadParams();
+    expect(back?.cfg.reflect.ring).toBe('full');
+    expect(back?.cfg.reflect.ring_prev).toBe('canary');
+    const rollbackAudit = (await storage.queryAudit({ action: 'param_save' }))
+      .find((row) => row.request_id === 'req_ring_rollback')!;
+    expect(rollbackAudit.detail.ring_change).toEqual({ from: 'canary', to: 'full' });
+  });
+});
+
 describe('模拟与真实路由同一份取值（A24）', () => {
   it('未设置 price_cap → 低价档不入选（仅免费可代理），设置后才命中低价', async () => {
     applyHostLlmSnapshot(SNAP);

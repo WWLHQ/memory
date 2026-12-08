@@ -730,12 +730,18 @@ function buildUsage(
     const prompt = promptKnown ? withUsage.reduce((sum, call) => sum + (call.usage?.prompt_tokens ?? 0), 0) : null;
     const completion = completionKnown ? withUsage.reduce((sum, call) => sum + (call.usage?.completion_tokens ?? 0), 0) : null;
     const totalKnown = withUsage.every((call) => typeof call.usage?.total_tokens === 'number');
-    const total = totalKnown ? withUsage.reduce((sum, call) => sum + (call.usage?.total_tokens ?? 0), 0)
-      : prompt !== null && completion !== null ? prompt + completion : null;
+    // 总 token 只有两种情况：上游直接报了 total（provider_reported）；
+    // 或只有 prompt+completion、由本地相加（estimated，不把求和写成上游实测）。
+    const computedTotal = prompt !== null && completion !== null ? prompt + completion : null;
+    const total = totalKnown ? withUsage.reduce((sum, call) => sum + (call.usage?.total_tokens ?? 0), 0) : computedTotal;
     tokens = {
       prompt: prompt === null ? unavailableFact('reflection_provider', 'provider_prompt_usage_missing', observedAt) : providerFact(prompt, 'reflection_provider', observedAt),
       completion: completion === null ? unavailableFact('reflection_provider', 'provider_completion_usage_missing', observedAt) : providerFact(completion, 'reflection_provider', observedAt),
-      total: total === null ? unavailableFact('reflection_provider', 'provider_total_usage_missing', observedAt) : providerFact(total, 'reflection_provider', observedAt),
+      total: total === null
+        ? unavailableFact('reflection_provider', 'provider_total_usage_missing', observedAt)
+        : totalKnown
+          ? providerFact(total, 'reflection_provider', observedAt)
+          : estimatedFact(total, 'local_estimate', 'prompt_plus_completion', observedAt),
     };
   }
   const last = calls[calls.length - 1];

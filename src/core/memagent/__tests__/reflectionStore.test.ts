@@ -3,9 +3,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   REFLECT_RUN_QUERY_MAX, REFLECT_RUN_RETENTION_DAYS, REFLECT_RUN_PROMPT_VERSION, REFLECT_RUN_POLICY_VERSION,
-  buildReflectRunRecord, filterReflectRuns, persistReflectRun,
+  buildReflectRunRecord, filterReflectRuns, persistReflectRun, purgeExpiredReflectRuns,
   type ReflectRunBuildInput, type ReflectRunRecord,
 } from '../reflectionStore.ts';
+import { InMemoryStorage } from '../storage.ts';
 import type { ReflectUsage } from '../reflectTypes.ts';
 
 const usage: ReflectUsage = {
@@ -112,6 +113,26 @@ describe('persistReflectRun 的诚实降级', () => {
     const outcome = await persistReflectRun({ saveReflectRun: async (run) => { saved.push(run); } }, buildReflectRunRecord(input()));
     expect(outcome).toEqual({ persisted: true });
     expect(saved[0]).toMatchObject({ request_id: 'reflect-1', answer: '本地优先。', status: 'ok' });
+  });
+});
+
+describe('purgeExpiredReflectRuns（S1-1：TTL 清理与如实降级）', () => {
+  it('无端口 → supported=false / deleted=0，不把「没清」说成「已清」', async () => {
+    await expect(purgeExpiredReflectRuns({}, 1_000)).resolves.toEqual({ supported: false, deleted: 0 });
+  });
+
+  it('按 expires_at 真删过期记录，保留未到期；清理异常不阻断启动', async () => {
+    const storage = new InMemoryStorage();
+    const active = buildReflectRunRecord(input({ request_id: 'r_active', now: 1_000 }));
+    const expired = { ...buildReflectRunRecord(input({ request_id: 'r_expired', now: 1_000 })), expires_at: 500 };
+    await storage.saveReflectRun(active);
+    await storage.saveReflectRun(expired);
+    await expect(purgeExpiredReflectRuns(storage, 1_000)).resolves.toEqual({ supported: true, deleted: 1 });
+    expect(await storage.getReflectRun('r_expired')).toBeNull();
+    expect(await storage.getReflectRun('r_active')).not.toBeNull();
+
+    const broken = await purgeExpiredReflectRuns({ purgeExpiredReflectRuns: async () => { throw new Error('busy'); } }, 1_000);
+    expect(broken).toEqual({ supported: true, deleted: 0 });
   });
 });
 

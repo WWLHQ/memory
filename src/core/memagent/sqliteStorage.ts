@@ -882,6 +882,13 @@ export class SqliteStorage implements StorageBackend {
     );
   }
 
+  /** S1-1：TTL 清理；返回真实删除条数（`changes`），不吞失败也不虚报 */
+  async purgeExpiredReflectRuns(now: number): Promise<number> {
+    const result = this.db.prepare('DELETE FROM reflect_runs WHERE expires_at < ?').run(now);
+    const changes = Number(result.changes ?? 0);
+    return Number.isFinite(changes) ? changes : 0;
+  }
+
   async getReflectRun(request_id: string): Promise<ReflectRunRecord | null> {
     const row = this.db.prepare('SELECT * FROM reflect_runs WHERE request_id = ?').get(request_id) as Record<string, unknown> | undefined;
     return row ? this.rowToReflectRun(row) : null;

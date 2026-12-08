@@ -9,6 +9,7 @@ import type { ReflectRunRecord } from '../core/memagent/reflectionStore.ts';
 import { issueReflectApproval, persistReflection, proposalFromRun } from '../core/memagent/reflectionWriteback.ts';
 import { listDirectiveHistory, loadDirective, saveDirective } from '../core/memagent/reflectDirectives.ts';
 import type { ReflectApprovalRecord } from '../core/memagent/reflectionApproval.ts';
+import { REFLECT_SLO_DEFAULT_WINDOW_DAYS, computeReflectSlo } from '../core/memagent/reflectionSlo.ts';
 import type { AuditRecord, ProjectRecord, StorageBackend } from '../core/memagent/types.ts';
 import type { SessionTenant } from '../shared/memoryOwnership.ts';
 import { IPC } from './ipcChannels.ts';
@@ -135,6 +136,67 @@ export function createReflectIpcHandlers(deps: ReflectIpcDeps) {
         runs = rows.filter((row) => isAdmin || row.user_id === gate.ctx.user_id);
       }
       return { reflect, feedback, runs };
+    },
+
+    /**
+     * S6（规格 §12.3）：SLO 只读面板。数据全部真读，指标算不出就报不可用/样本不足，
+     * 不拿 0 冒充达标；观察窗口不足 7 天时 verdict 恒为 observe。
+     * 可见性与「记录」页同口径：成员只看本人数据，管理员看全量。
+     */
+    slo: async (raw: unknown, sessionId?: unknown) => {
+      const gate = deps.requireSession(sessionId, IPC.reflectSlo);
+      if (!gate.ok) throw new Error(gate.error);
+      const input = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+      const windowDays = input.window_days === undefined ? REFLECT_SLO_DEFAULT_WINDOW_DAYS : input.window_days;
+      if (!Number.isInteger(windowDays) || (windowDays as number) < 1 || (windowDays as number) > 30) {
+        throw new Error('window_days 须为 1–30 的整数');
+      }
+      const now = deps.now ? deps.now() : Date.now();
+      const since = now - (windowDays as number) * 86_400_000;
+      const account = accountFor(gate.ctx);
+      const audits = (await deps.storage.queryAudit({ action: 'reflect', since }))
+        .filter((row) => auditInAccountScope(row, account, { requireUser: true }));
+      const isAdmin = gate.ctx.role === 'admin';
+      let runs: ReflectRunRecord[] = [];
+      const listRuns = deps.storage.listReflectRuns;
+      if (listRuns) {
+        runs = (await listRuns.call(deps.storage, { since, limit: 500 }))
+          .filter((row) => isAdmin || row.user_id === gate.ctx.user_id);
+      }
+
+      let approvals: Array<{ issued_at: number; expires_at: number; consumed_at: number | null }> | null = null;
+      let writeback: { consumed: number; orphaned: number } | null = null;
+      const store = deps.storage.reflectApprovals;
+      if (store) {
+        try {
+          const rows = await store.listApprovals({ unconsumed: false, limit: 500 });
+          const mine = `user:${gate.ctx.user_id}`;
+          const visible = isAdmin ? rows : rows.filter((row) => row.subject === mine);
+          approvals = visible.map((row) => ({
+            issued_at: row.issued_at, expires_at: row.expires_at, consumed_at: row.consumed_at,
+          }));
+          if (typeof store.listWriteResultsByApproval === 'function') {
+            const consumed = visible.filter((row) => row.consumed_at !== null).slice(0, 200);
+            let orphaned = 0;
+            for (const row of consumed) {
+              const ledgerRows = await store.listWriteResultsByApproval(row.approval_id);
+              if (ledgerRows.length === 0 && now - (row.consumed_at as number) > 60_000) orphaned += 1;
+            }
+            writeback = { consumed: consumed.length, orphaned };
+          }
+        } catch {
+          approvals = null; // 读失败与「未装配」都如实报不可用，不当作 0 条过期
+          writeback = null;
+        }
+      }
+
+      return {
+        ok: true,
+        ...computeReflectSlo({
+          audits, runs, approvals, now, windowDays: windowDays as number,
+          signals: { stale_blocked: countStaleBlocked(audits), writeback },
+        }),
+      };
     },
 
     /**
@@ -451,6 +513,22 @@ async function describeApproval(storage: StorageBackend, row: ReflectApprovalRec
   } catch {
     return { ...base, orphan_write: orphanWrite }; // 读库异常不阻断列表，保持 null 让页面显示「无从复核」
   }
+}
+
+/** S6：本窗口读路径拦截的 stale 注入条数（审计 derived_skipped 里 reason=stale 的计数）。 */
+function countStaleBlocked(audits: AuditRecord[]): number {
+  let total = 0;
+  for (const row of audits) {
+    const skipped = (row.detail as Record<string, unknown> | undefined)?.derived_skipped;
+    if (!Array.isArray(skipped)) continue;
+    for (const item of skipped) {
+      if (!item || typeof item !== 'object') continue;
+      const entry = item as { reason?: unknown; count?: unknown };
+      if (entry.reason !== 'stale') continue;
+      total += typeof entry.count === 'number' && Number.isFinite(entry.count) ? entry.count : 1;
+    }
+  }
+  return total;
 }
 
 /**

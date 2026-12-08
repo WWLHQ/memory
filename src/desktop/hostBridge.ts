@@ -157,6 +157,8 @@ export type HostMethod =
   | 'reflect:persist' | 'reflect:search'
   /** S5-H14：项目级反思指令（读 / 保存 / 版本历史） */
   | 'reflect:directive:get' | 'reflect:directive:save' | 'reflect:directive:history'
+  /** S6：SLO 只读面板 */
+  | 'reflect:slo'
   /** 生命周期执行器（2026-11-30）：页面按钮 → 主进程与 MCP lifecycle_op 同一内核 */
   | 'lifecycle:op'
   /** 批次48 A31：厂商余额视图（需会话）/ 独立 billing 凭据（仅管理员） */
@@ -334,6 +336,7 @@ const CHANNEL_TO_NATIVE: Record<HostMethod, [string, string]> = {
   'reflect:directive:get': ['reflect', 'directiveGet'],
   'reflect:directive:save': ['reflect', 'directiveSave'],
   'reflect:directive:history': ['reflect', 'directiveHistory'],
+  'reflect:slo': ['reflect', 'slo'],
   'lifecycle:op': ['lifecycle', 'op'],
   'llm:billing': ['llm', 'billing'],
   'llm:billingKey': ['llm', 'setBillingKey'],

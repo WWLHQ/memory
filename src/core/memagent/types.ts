@@ -701,6 +701,8 @@ export type AuditAction =
   | 'reflect_approve'
   /** S5-H15：反思完成通知的入队/投递结果（detail = { ok, event_id, status, attempt, http_status? }） */
   | 'reflect_notify'
+  /** S1-1 / S6：reflect_runs TTL 清理（detail = { deleted, reason }），0 条不写 */
+  | 'reflect_run_purge'
   // S1-4：stale outbox 消费结果（detail = { mem_id, deleted, new_content_hash, stale_marked }）
   | 'reflection_stale'
   | 'llm_proxy' | 'llm_fallback' | 'log_view' | 'l0_view'
@@ -1217,6 +1219,11 @@ export interface StorageBackend {
   saveReflectRun?(run: import('./reflectionStore.ts').ReflectRunRecord): Promise<void>;
   getReflectRun?(request_id: string): Promise<import('./reflectionStore.ts').ReflectRunRecord | null>;
   listReflectRuns?(filter: import('./reflectionStore.ts').ReflectRunFilter): Promise<import('./reflectionStore.ts').ReflectRunRecord[]>;
+  /**
+   * 可选（S1-1 TTL 清理）：删除 `expires_at < now` 的运行记录，返回真实删除条数。
+   * 未实现的后端由调用方记 `supported=false` 并跳过，不把「没清」说成「已清」。
+   */
+  purgeExpiredReflectRuns?(now: number): Promise<number>;
   /**
    * 可选（S1-B）：派生知识（reflections + 版本 + 证据 + 链接，规格 §6.2 §6.3）。
    * 只给一个端口而不是四个平铺方法：版本、证据、链接必须与记录同事务落，

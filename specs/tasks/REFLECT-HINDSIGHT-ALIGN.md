@@ -2,7 +2,7 @@
 
 - 版本：v1.0（差距关闭版）
 - 日期：2026-12-07（北京时间）
-- 状态：**S0（2026-12-07）+ S1-A 运行记录持久化（2026-12-07）+ S1-B1 派生知识四表与 stale 读路径（2026-12-07 22:00）+ S1-B2 派生证据注入 Reflect（2026-12-07 22:30，默认关）+ S1-B2.1 注入清单落列（22:40）+ S1-B2.2 开关进参数页（22:40）+ S1-B3 stale_pending 自动复活（22:45）+ S1-4 outbox 写路径与 60s sweep（23:00）+ S1-5 记录页改读 reflect_runs（23:00）+ S2 写回审批（2026-12-08）+ S3 闭环（2026-12-08）+ S4 评测与灰度（2026-12-08，机械门槛全绿；人工评分未做、发布闸门仍阻断）+ S5 五项增强（2026-12-08，H11/H12/H14/H15/H20 全部落地，均为可选增强 + 独立开关）已实施**。当前代码达到 S0 + S1 + S2 + S3 + S4 + S5，**尚未**达到本文 §12 的 100% 对齐验收口径（真实模型人工评分、7 天 SLO 观察仍缺）。
+- 状态：**S0（2026-12-07）+ S1-A 运行记录持久化（2026-12-07）+ S1-B1 派生知识四表与 stale 读路径（2026-12-07 22:00）+ S1-B2 派生证据注入 Reflect（2026-12-07 22:30，默认关）+ S1-B2.1 注入清单落列（22:40）+ S1-B2.2 开关进参数页（22:40）+ S1-B3 stale_pending 自动复活（22:45）+ S1-4 outbox 写路径与 60s sweep（23:00）+ S1-5 记录页改读 reflect_runs（23:00）+ S2 写回审批（2026-12-08）+ S3 闭环（2026-12-08）+ S4 评测与灰度（2026-12-08，机械门槛全绿）+ S5 五项增强（2026-12-08，H11/H12/H14/H15/H20）+ S6 验收与发布闭环（2026-12-08，SLO 面板 + 人工评分工具 + §12 逐项证据）已实施**。当前代码达到 S0–S6；§12 自动可验证项全绿，**发布闸门仍为 `blocked_manual_pending`**（真实模型人工评分 0/80、7 天 SLO 观察未满）。报告见 [`../reports/reflect-acceptance-20261208.md`](../reports/reflect-acceptance-20261208.md)。
 - 适用仓库：`D:\Work Folder\Agnet\Deepseek Harness\2026-10-06-16-15-17`
 - 上位文档：[`REFLECT-MEMORY.md`](./REFLECT-MEMORY.md)（目标与总契约）、[`../recall-echo-contract.md`](../recall-echo-contract.md)（回显真值）
 - 本文定位：**只回答“还差什么、怎么补到 100% 对齐、哪些维度可以超越、怎么证明”**。不重复总方案的背景论证；与总方案冲突时，以本文的关闭方案与验收口径为准，并回写总方案。
@@ -239,6 +239,26 @@
 | C 变异验证 | ① `isValidAt` 临时改为恒 `true` → `timeIndex.test.ts` **3 条红灯**（as_of 过滤/历史并列/剔除计数），还原后 8 条全绿；② `extractEntities` 临时改为返回 `[]` → `entityGraph.test.ts` **3 条红灯**（共享实体边/图扩展/邻居标注），还原后 4 条全绿 |
 | 打包闭环 | 关端（进程 0、8200–8204 无 LISTENING）→ `npm run package` → 安装包 `release/installer/MultiAgent Memory-0.1.0-setup.exe` 642,847,090 字节、SHA256 `13EA431916D06279E03594A8E91AC3AB286B482B3AB7324AFC4A4D82986D17A0`；`app.asar.unpacked/dist-electron/main.cjs` 与本地 `dist-electron/main.cjs` SHA256 一致（`A7A9C2A11270CCF70C088BB45CA9A639831D5C8826582B62540C82F801D7962A`），含 `reflect_notify` / `reflect-notify-outbox` 标记；`git diff -- package.json` 为空 |
 
+### 0.1.14 S6 验收与发布闭环执行记录（2026-12-08）
+
+S6 的目标不是再加能力，而是把 §12 从「口头对齐」变成「可复跑的证据」：自动项补用例与报告，人工项做成可执行工具，缺数据时明确阻断。
+
+| 项 | 落地内容 | 可复核证据 |
+|---|---|---|
+| S6-1 SLO 面板 | 新增 `reflectionSlo.ts`（纯计算，6 项指标：可用性 / P95(medium) / 引用非法 / stale 拦截 / 写回孤儿近似 / 审批过期），阈值对齐 §10.2；样本不足 `insufficient_data`、端口缺失 `unavailable`，观察 <7 天 verdict 恒 `observe`；`reflect:slo` IPC + 状态页第五张卡 | `reflectionSlo.ts`、`reflectIpc.ts#slo`、`ipcChannels.ts`、`preload.ts`、`hostBridge.ts`、`main.ts`、`reflectApi.ts`、`ReflectPage.tsx`；`reflectionSlo.test.ts`（6 条）、`reflectIpc.test.ts`、`ReflectPage.test.tsx` |
+| S6-2 人工评分 | `reflectionEval.ts#summarizeManualScores`：1–5 整数、未知/重复用例当场拒绝、`score=null` 视为未评分；≥10 条且均分 ≥4.0 才过闸门，否则 `unavailable` 并保持 `blocked_manual_pending`；CLI 增 `--manual-score` 与 `--manual-template`（模板不预填分数） | `reflectionEval.ts`、`tools/reflect-eval.mjs`；`reflectionEval.test.ts`（4 条 S6 用例）；模板 `specs/reports/reflect-manual-score-20261208.json` |
+| S6-3 验收补证 | ① 反思反馈孤儿计数：`samplesFromAudits` 新增 `unattributedFeedback`（新事件 + 旧 `recall_feedback` 行分别计数），生长审计端 `skipped_unattributed`；② 费用第三种组合：上游只报 prompt/completion 时总 token 与费用标 `estimated`（原实现误标 `provider_reported`）；③ ring 切换/回退审计用例；④ 备份/恢复（含 WAL）后派生记录可读、引用校验零误标 | `evolution/recallEval.ts`、`evolution/loop.ts`、`reflectionService.ts`；`recallEval.test.ts`、`reflectionService.test.ts`、`a24Caps.test.ts`、`sqliteStorage.test.ts` |
+| S6-4 验收报告 | `specs/reports/reflect-acceptance-20261208.md`：§12 逐项「判据 → 证据命令 → 结论」，未达项单列并给出可执行步骤；§12 勾选处就地补证据括注 | 该报告 + 本文 §12 |
+| S6-5 S1-1 遗留补齐 | `reflect_runs` TTL 清理：新增可选端口 `purgeExpiredReflectRuns`（SQLite 真删 + 内存同口径 + 无端口如实降级），`main.ts` 启动清一次 + 每日一次，真删才写 `reflect_run_purge` 审计与动作日志，0 条不制造噪音 | `reflectionStore.ts#purgeExpiredReflectRuns`、`storage.ts`、`sqliteStorage.ts`、`main.ts`；`reflectionStore.test.ts`、`sqliteStorage.test.ts` |
+
+**S6 验证**：`verify:fast` EXIT=0（typecheck / lint 0 error / test:tools 43 / 索引 569 源文件 209 文档 / no-demo / test-noise / 覆盖率）；全量 **444 文件 / 5,580 用例全绿**，Statements 79.91% / Branches 71.97% / Functions 76.58% / Lines 83.72%。C 闸门三次代码级变异（SLO 可用性恒 ok、人工评分样本门槛恒真、TTL 过期判断短路）分别打红 1 条 / 3 条 / 1 条指定用例，还原后全绿。
+
+**S6 诚实边界**：
+- 真实模型人工评分 **0/80**：评测执行器仍是 scripted，只证明服务端契约；模板 80 条 `score` 全为 `null`，未伪造任何分数。
+- 7 天 SLO 观察未满：真实数据根当前 `reflect` 审计 0 条（未配置模型），面板显示「样本不足 / 观察中」；观察起点记为 2026-12-08。
+- 「写回回滚率」用「已消费 >60s 无账本行」的孤儿审批近似，不是严格事务回滚计数器；「stale 泄漏」按读路径结构判据记 0 并单列拦截数，运行时没有独立泄漏信号。
+- 12.2 审批同事务、源记忆写回探锁两项保持未勾选，理由见 §12 与验收报告 §2。
+
 ### 0.2 达标定义（本文承诺）
 
 | 维度 | 100% 对齐的判据 | 当前 |
@@ -248,7 +268,7 @@
 | 派生知识 | 观察/心理模型可持久化、版本化、刷新、撤销、过期 | **存储、版本链、引用可追、stale 读路径（S1-B1）、注入 prompt（S1-B2，默认关）、写路径 outbox + 60s 消费（S1-4）已实现**；写入者需审批（S2）、撤销/过期清理未接 |
 | 学习闭环 | 显式反馈 → 评估样本 → 净化候选 → 生长建议 → 生命周期提案 → 审批执行 → 回显 | 断在 join 与执行 |
 | 治理 | 写回审批、单次消费、幂等、CAS、回滚、租户隔离、审计可追 | 部分（仅生命周期提案） |
-| 运维 | 评测集、门槛、灰度开关、SLO、真实度分型 | 评测集与机械门槛已实现（S4，80 条/七类，机械全绿）；灰度 ring 与 shadow 已接线；真实模型人工评分、7 天 SLO 未做，发布闸门仍阻断 |
+| 运维 | 评测集、门槛、灰度开关、SLO、真实度分型 | 评测集与机械门槛已实现（S4，80 条/七类，机械全绿）；灰度 ring 与 shadow 已接线；SLO 面板已上线（S6，六指标 + 7 天观察，样本不足/端口缺失不补 0）；真实模型人工评分 0/80、7 天观察未满，发布闸门仍 `blocked_manual_pending` |
 | 运行可回放 | 成功运行可按 `request_id` 读回原文/证据/用量，重启不丢 | **已实现（S1-A）** |
 | 体验 | 反思记录可回看、提案可审批、看板同窗口联动、空态给原因 | 记录可回看已实现（S1-5：记录页读 `reflect_runs` + 详情弹层；后端无端口时降级审计流水并说明原因）；提案审批属 S2 |
 
@@ -1185,7 +1205,7 @@ R0-T、R0–R4、R8 核心已完成的部分不重做；本文只补缺口与验
 
 | 任务 | 文件 | 退出条件 |
 |---|---|---|
-| S1-1 `reflect_runs` 存储 | `reflectionStore.ts`、`sqliteStorage.ts`、`fileStorage.ts` | 重启可回放（**已交付，S1-A**）；TTL 清理有审计（未做） |
+| S1-1 `reflect_runs` 存储 | `reflectionStore.ts`、`sqliteStorage.ts`、`fileStorage.ts` | 重启可回放（**已交付，S1-A**）；TTL 清理有审计（**已交付，S6-5**：启动 + 每日清理 `expires_at < now`，真删才写 `reflect_run_purge`，0 条不写；SQLite/内存同口径，无端口如实跳过） |
 | S1-2 `reflections` + 版本 + 证据 + 链接 | 同上 | 版本链完整；引用可追（**已交付，S1-B1**；JSON 后端未接） |
 | S1-3 派生证据加载与 stale 读校验 | `reflectionRetrieval.ts`、`reflectionService.ts` | 过期证据不注入；`derived_used` 可查（**已交付：B1 = stale 读校验，B2 = 加载与注入；默认由 `reflect.derived_in_reflect` 关闭**） |
 | S1-4 stale outbox 写入 | `memories.ts`、`sqliteStorage.ts`、`lifecycleOutbox.ts` | 改内容同事务入队；sweep 可重放 |
@@ -1272,14 +1292,14 @@ R0-T、R0–R4、R8 核心已完成的部分不重做；本文只补缺口与验
 
 ### 12.1 能力
 
-- [ ] 多轮检索在 medium 下真实发生 2 轮，审计可复算。
-- [ ] `max_tokens` 出现在 provider 请求中，截断可识别。
-- [ ] 成功运行落 `reflect_runs`，重启后可回放。
+- [x] 多轮检索在 medium 下真实发生 2 轮，审计可复算。（2026-12-08 S6：`reflectionService.test.ts`「S0-3：search_plan 触发第二轮检索」，默认 medium，断言实际轮次与审计 `usage.rounds` 2/2）
+- [x] `max_tokens` 出现在 provider 请求中，截断可识别。（2026-12-08 S6：`reflectionService.test.ts`「S0-1/S0-2：审计带身份与会话，max_tokens 真正下传」；`llmGateway.test.ts` 截断用例）
+- [x] 成功运行落 `reflect_runs`，重启后可回放。（2026-12-08 S6：`sqliteStorage.test.ts`「close 后重开同路径：按 request_id 读回全文、证据、用量（重启回放）」）
 - [x] 观察/心理模型可生成、持久化、版本化、刷新、撤销。（2026-12-08：S3-3 用例覆盖 refresh / supersede / revoke 全链路）
-- [ ] 派生证据只在 Reflect 内使用，且最终结论至少引用一条原始事实。
-- [ ] 源记忆变更后，相关派生记录在下一次检索前退出候选。
+- [x] 派生证据只在 Reflect 内使用，且最终结论至少引用一条原始事实。（2026-12-08 S6：`reflectionService.test.ts`「结论只引 M1 不引 E* → CITATION_INVALID」「结论引 E1 + M1 → 通过」双向用例）
+- [x] 源记忆变更后，相关派生记录在下一次检索前退出候选。（2026-12-08 S6：`reflectionRetrieval.test.ts` 源哈希变更/源已删不注入；`reflectionService.test.ts` 读路径 sweep 标 `stale_pending`）
 - [x] `refresh/supersede/revoke` 可执行，CAS 冲突可见。（2026-12-08：`mcpLifecycleTools.test.ts` S3-3 的 CAS 冲突与全链路用例）
-- [ ] 反思反馈进入召回评估样本；不可归因显式计数。
+- [x] 反思反馈进入召回评估样本；不可归因显式计数。（2026-12-08 S6：`recallEval.test.ts` 新用例——`reflection_feedback` 进样本，孤儿反馈（新事件 + 旧 `recall_feedback` 行）分别计入 `unattributedFeedback`，不摊进样本）
 - [x] 净化/生长/生命周期/反馈看板同窗口联动。（2026-12-08：OPT-6 统一 30 天窗口；S3-5 看板候选改取 `lifecycle:op plan` 同一次演算，含派生记录候选）
 - [x] 空态显示“0 条 + 最近事件 + 数据源”，不显示误导性 0。（2026-12-08：看板空态给出窗口天数、窗口内 0 条、最近事件=窗口内无、数据源=本机审计）
 
@@ -1289,17 +1309,17 @@ R0-T、R0–R4、R8 核心已完成的部分不重做；本文只补缺口与验
 - [ ] 审批消费与写回同事务；失败零半条记录。（**2026-12-08 收口：跨两张表做不到严格同事务，改为「claim → saveReflection 自身单事务 → 记账本 → 异常 unclaim」补偿式；已消费超 60s 无账本的孤儿审批在页面标「已消费·未记账」，不假装一致**）
 - [x] 同幂等键重放返回首次结果；不同载荷冲突。（2026-12-08：写回幂等账本 + 审批五类拒绝用例）
 - [ ] 纯 Reflection 写回不探 L0；源记忆写回探锁。（**2026-12-08 收口：前半由「L0 锁定态零探锁」用例钉住；后半无对象——S2 不存在源记忆写回路径，S3 生命周期执行器落地时再验**）
-- [ ] locked/pinned 只提案，不直改。
-- [ ] 反思审计含租户/用户/会话/客户端；跨用户不可见。
-- [ ] 费用在三种 usage 组合下质量标记正确；`null` 不补 0。
+- [x] locked/pinned 只提案，不直改。（2026-12-08 S6：`lifecycleProposal.test.ts`「locked/pinned 提案 blocked，执行拒绝且状态不变」+「伪造已审批提案也不能绕过」）
+- [x] 反思审计含租户/用户/会话/客户端；跨用户不可见。（2026-12-08 S6：`reflectionService.test.ts`「S0-1/S0-2：审计带身份与会话」；`reflectIpc.test.ts`「历史按租户/用户边界过滤」+ `mcpReflectTool.test.ts` 租户隔离用例）
+- [x] 费用在三种 usage 组合下质量标记正确；`null` 不补 0。（2026-12-08 S6：上游报 total→`derived`；只报 prompt/completion→总 token 与费用 `estimated`（新用例，改掉此前把求和写成 `provider_reported`）；无 usage→`unavailable`，三者均有断言）
 
 ### 12.3 运营
 
-- [ ] 开关关闭时行为与当前逐字一致。
-- [ ] 80 条评测集达标；引用非法 0；stale 泄漏 0。
-- [ ] 灰度 ring 可切换、可回退、可审计。
-- [ ] SLO 面板可查；告警阈值生效。
-- [ ] 备份/恢复包含派生记录且引用校验通过。
+- [x] 开关关闭时行为与当前逐字一致。（2026-12-08 S6：`reflectionService.test.ts`「S0-5：开关关闭明确拒绝并审计」「S1-A：开关关闭只写审计、不落运行记录」；派生注入默认关的用例断言输出与基线逐字一致）
+- [x] 80 条评测集达标；引用非法 0；stale 泄漏 0。（2026-12-08 S6：`npm run eval:reflect` 80/80，报告 `specs/reports/reflect-eval-20261208.md`）
+- [x] 灰度 ring 可切换、可回退、可审计。（2026-12-08 S6：`a24Caps.test.ts` 新用例——切换写 `ring_prev` 与 `param_save.ring_change`，一键回退再写回；页面 `ReflectFlagsCard.test.tsx` 覆盖按钮禁用态）
+- [x] SLO 面板可查；告警阈值生效。（2026-12-08 S6：新增 `reflectionSlo.ts` + `reflect:slo` + 状态页第五张卡；`reflectionSlo.test.ts` 与 `reflectIpc.test.ts` 覆盖阈值、样本不足、端口缺失、7 天观察；阈值与 §10.2 一致）
+- [x] 备份/恢复包含派生记录且引用校验通过。（2026-12-08 S6：`sqliteStorage.test.ts` 新用例——整库（含 WAL）复制到新路径后派生记录/证据可读，`sweepStaleReflections` 检查 1 条、零误标）
 
 ---
 

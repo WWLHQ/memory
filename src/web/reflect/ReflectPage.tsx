@@ -12,9 +12,11 @@ import { useSessionContext } from '../shared/session.ts';
 import {
   approveReflect, executeReflectWriteback, loadReflectHistory, loadReflectProposals, persistReflectDraft, runReflect,
   searchReflections, sendReflectFeedback,
-  loadReflectDirective, saveReflectDirective,
-  type ReflectApprovalItem, type ReflectDirectiveHistoryItem, type ReflectHistory, type ReflectPayload, type ReflectSearchPayload,
+  loadReflectDirective, saveReflectDirective, loadReflectSlo,
+  type ReflectApprovalItem, type ReflectDirectiveHistoryItem, type ReflectHistory, type ReflectPayload,
+  type ReflectSearchPayload, type ReflectSloPayload,
 } from './reflectApi.ts';
+import type { ReflectSloIndicator, ReflectSloStatus } from '../../core/memagent/reflectionSlo.ts';
 
 const TABS = [
   ['work', '反思'], ['records', '记录'], ['status', '状态'], ['directives', '项目指令'],
@@ -80,6 +82,24 @@ function auditQuery(detail: Record<string, unknown>): string {
   return typeof detail.query === 'string' ? detail.query.trim() : '';
 }
 
+const SLO_STATUS_LABEL: Record<ReflectSloStatus, string> = {
+  ok: '达标', warn: '观察', alert: '告警', insufficient_data: '样本不足', unavailable: '不可用',
+};
+
+function sloTone(status: ReflectSloStatus): 'ok' | 'warn' | 'bad' | undefined {
+  if (status === 'ok') return 'ok';
+  if (status === 'warn') return 'warn';
+  if (status === 'alert') return 'bad';
+  return undefined;
+}
+
+function sloValue(indicator: ReflectSloIndicator): string {
+  if (indicator.value === null) return '不可用';
+  if (indicator.unit === 'ratio') return `${(indicator.value * 100).toFixed(2)}%`;
+  if (indicator.unit === 'ms') return `${Math.round(indicator.value).toLocaleString('zh-CN')} ms`;
+  return indicator.value.toLocaleString('zh-CN');
+}
+
 function confidenceOf(item: ReflectResult['conclusions'][number]): string {
   if (item.support.contradiction_count > 0) return '待人工确认';
   if (item.support.kind === 'multi_source') return '置信高';
@@ -128,7 +148,15 @@ function Notice({ tone, children, role }: { tone?: 'warn'; children: React.React
   return <div className={`reflect-notice${tone ? ` ${tone}` : ''}`} role={role}><Icon name="info" size={14} /><span>{children}</span></div>;
 }
 
-function StatusView({ history, historyError, actionError, result, role }: { history: ReflectHistory | null; historyError: string | null; actionError: string | null; result: ReflectPayload | null; role: 'admin' | 'member' | null }) {
+function StatusView({ history, historyError, actionError, result, role, slo, sloError }: {
+  history: ReflectHistory | null;
+  historyError: string | null;
+  actionError: string | null;
+  result: ReflectPayload | null;
+  role: 'admin' | 'member' | null;
+  slo: ReflectSloPayload | null;
+  sloError: string | null;
+}) {
   const latest = history?.reflect[0];
   const failed = history?.reflect.find((row) => row.detail.ok !== true) ?? null;
   const latestFailed = Boolean(latest && latest.detail.ok !== true);
@@ -183,6 +211,34 @@ function StatusView({ history, historyError, actionError, result, role }: { hist
           <a className="reflect-link-row" href="../growth.html"><i>↗</i><span><b>净化生长</b> · 去处理去重、演化与提案</span></a>
           <a className="reflect-link-row" href="../lifecycle.html"><i>↗</i><span><b>生命周期</b> · 去查看记忆状态与遗忘</span></a>
           <a className="reflect-link-row" href="../dispute.html"><i>↗</i><span><b>冲突裁决</b> · 去处理未解决的分歧</span></a>
+        </div>
+      </Panel>
+      <Panel title="SLO 观察（7 天窗口）" footer="指标全部真读；样本不足或未接入一律标「不可用」，不补 0">
+        <div className="reflect-card-body">
+          {sloError ? <Notice tone="warn" role="alert"><strong>SLO 不可读</strong><br />{sloError}</Notice>
+            : !slo ? <div className="note">正在读取真实审计…</div>
+              : <>
+                <div className="note" data-testid="reflect-slo-head">
+                  判定 {slo.verdict === 'pass' ? '达标' : slo.verdict === 'alert' ? '告警' : '观察中'}
+                  {' · '}窗口 {slo.window.days} 天
+                  {' · '}尝试 {slo.sample.attempts} / 成功 {slo.sample.successes}
+                  {' · '}观察 {slo.observation.days_observed}/{slo.observation.required_days} 天
+                </div>
+                <div className="reflect-table-wrap"><table data-testid="reflect-slo-table">
+                  <thead><tr><th>指标</th><th>实测</th><th>目标</th><th>结论</th></tr></thead>
+                  <tbody>{slo.indicators.map((item) => (
+                    <tr key={item.key} title={item.basis}>
+                      <td>{item.label}</td>
+                      <td>{sloValue(item)}</td>
+                      <td>{item.target}</td>
+                      <td><Tag tone={sloTone(item.status)}>{SLO_STATUS_LABEL[item.status]}</Tag></td>
+                    </tr>
+                  ))}</tbody>
+                </table></div>
+                <div className="note mt10" data-testid="reflect-slo-alerts">
+                  {slo.alerts.length ? slo.alerts.join('；') : '本窗口未触发告警线；观察窗口不足 7 天前不宣称 SLO 通过。'}
+                </div>
+              </>}
         </div>
       </Panel>
     </div>
@@ -756,6 +812,8 @@ export function ReflectPage() {
   const [writePolicy, setWritePolicy] = useState<'read_only' | 'suggest_observation'>('read_only');
   const [approvals, setApprovals] = useState<ReflectApprovalItem[]>([]);
   const [approvalsError, setApprovalsError] = useState<string | null>(null);
+  const [slo, setSlo] = useState<ReflectSloPayload | null>(null);
+  const [sloError, setSloError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -776,6 +834,9 @@ export function ReflectPage() {
       setApprovals([]);
       setApprovalsError((e as { message?: string })?.message ?? String(e));
     }
+    // S6：SLO 面板单独读——失败只标「不可读」，不冒充 0 条失败
+    try { setSlo(await loadReflectSlo()); setSloError(null); }
+    catch (e) { setSlo(null); setSloError((e as { message?: string })?.message ?? String(e)); }
   }, []);
 
   useEffect(() => { void reload(); uiLog('ui', 'reflect:page-open', { tab: 'work' }); }, [reload]);
@@ -886,7 +947,7 @@ export function ReflectPage() {
         {notice && <div className="reflect-success" role="status">{notice}</div>}
         {tab === 'work' && <WorkView query={query} setQuery={setQuery} project={project} setProject={setProject} budget={budget} setBudget={setBudget} maxTokens={maxTokens} setMaxTokens={setMaxTokens} includeEvidence={includeEvidence} setIncludeEvidence={setIncludeEvidence} execute={() => void execute()} busy={busy} historyLoading={historyLoading} result={result} history={history} historyError={historyError} actionError={actionError} onFeedback={(ref, verdict, supersedesEventId) => void feedback(ref, verdict, supersedesEventId)} onGotoRecords={() => switchTab('records')} writePolicy={writePolicy} setWritePolicy={setWritePolicy} role={role} canApprove={canApprove} onApproveAndWrite={() => void approveAndWrite()} approvals={approvals} approvalsError={approvalsError} />}
         {tab === 'records' && <RecordsView history={history} historyError={historyError} result={result} scope={recordScope} setScope={setRecordScope} role={role} project={project} />}
-        {tab === 'status' && <StatusView history={history} historyError={historyError} actionError={actionError} result={result} role={role} />}
+        {tab === 'status' && <StatusView history={history} historyError={historyError} actionError={actionError} result={result} role={role} slo={slo} sloError={sloError} />}
         {tab === 'directives' && <DirectivesView project={targetProjectId} canEdit={canApprove} />}
       </main>
     </div>

@@ -139,6 +139,8 @@ export interface ReflectEvalMetrics {
   stale_leak_count: number;
   p95_latency_ms: number;
   manual_score: number | null;
+  /** S6：本次纳入统计的人工评分条数（0 = 未录入，不等于 0 分） */
+  manual_samples: number;
   gates: ReflectEvalGate[];
   /** 机械门槛全部通过（不含人工评分与真实延迟） */
   mechanical_pass: boolean;
@@ -543,13 +545,69 @@ function p95(values: number[]): number {
   return sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)];
 }
 
+/** S6：人工评分门槛 —— 少于该样本数只能报 unavailable，不拿 2 条高分冒充达标。 */
+export const MANUAL_SCORE_MIN_SAMPLES = 10;
+export const MANUAL_SCORE_TARGET = 4.0;
+
+export interface ManualScoreEntry {
+  case_id: string;
+  /** null / 缺省 = 尚未评分（模板里留空即可），不计入平均分也不报错 */
+  score?: number | null;
+  note?: string;
+}
+
+export interface ManualScoreInput {
+  scores: ManualScoreEntry[];
+}
+
+export interface ManualScoreSummary {
+  average: number | null;
+  scored: number;
+  total: number;
+  /** 尚未评分的用例 id（升序），供工具提示还差哪些 */
+  missing: string[];
+}
+
+/** 人工评分汇总：坏数据当场报错，不把错分混进发布闸门。 */
+export function summarizeManualScores(cases: ReflectEvalCase[], manual?: ManualScoreInput): ManualScoreSummary {
+  const known = new Set(cases.map((c) => c.id));
+  const seen = new Set<string>();
+  const scoredIds = new Set<string>();
+  const values: number[] = [];
+  for (const [index, entry] of (manual?.scores ?? []).entries()) {
+    if (!entry || typeof entry.case_id !== 'string' || !entry.case_id) {
+      throw new Error(`人工评分第 ${index + 1} 条缺少 case_id`);
+    }
+    if (!known.has(entry.case_id)) throw new Error(`人工评分含未知用例 ${entry.case_id}`);
+    if (seen.has(entry.case_id)) throw new Error(`人工评分用例重复：${entry.case_id}`);
+    seen.add(entry.case_id);
+    if (entry.score === undefined || entry.score === null) continue;
+    if (!Number.isInteger(entry.score) || entry.score < 1 || entry.score > 5) {
+      throw new Error(`人工评分 ${entry.case_id} 的 score 必须是 1–5 的整数`);
+    }
+    values.push(entry.score);
+    scoredIds.add(entry.case_id);
+  }
+  const average = values.length === 0
+    ? null
+    : Math.round((values.reduce((sum, v) => sum + v, 0) / values.length) * 100) / 100;
+  return {
+    average,
+    scored: values.length,
+    total: cases.length,
+    missing: cases.filter((c) => !scoredIds.has(c.id)).map((c) => c.id),
+  };
+}
+
 export interface EvalMetricInput {
   cases: ReflectEvalCase[];
   results: ReflectEvalCaseResult[];
+  /** S6：人工评分（可选）；缺省 = 未评分，门槛保持 unavailable，发布闸门仍阻断。 */
+  manual?: ManualScoreInput;
 }
 
-/** 规格 §9.3 门槛判定。人工评分恒为 null：没有真实模型/人工抽检就如实标 unavailable。 */
-export function evaluateReflectEval({ cases, results }: EvalMetricInput): ReflectEvalMetrics {
+/** 规格 §9.3 门槛判定。没录人工评分就如实标 unavailable，绝不伪造 4.0。 */
+export function evaluateReflectEval({ cases, results, manual }: EvalMetricInput): ReflectEvalMetrics {
   const okResults = results.filter((r) => r.actual === 'ok');
   const citationValid = rate(okResults.filter((r) => r.unsupported_evidence_refs.length === 0).length, okResults.length);
   const totalConclusions = okResults.reduce((sum, r) => sum + r.conclusions_total, 0);
@@ -576,6 +634,19 @@ export function evaluateReflectEval({ cases, results }: EvalMetricInput): Reflec
     return sum + r.based_on_mem_ids.filter((id) => !allowed.includes(id)).length;
   }, 0);
   const p95Latency = p95(okResults.map((r) => r.latency_ms));
+  const manualScores = summarizeManualScores(cases, manual);
+  const manualEnough = manualScores.scored >= MANUAL_SCORE_MIN_SAMPLES;
+  const manualGate: ReflectEvalGate = manualEnough
+    ? {
+      key: 'manual_score', label: '人工评分（1–5）', value: manualScores.average, threshold: `≥${MANUAL_SCORE_TARGET}`,
+      status: (manualScores.average ?? 0) >= MANUAL_SCORE_TARGET ? 'pass' : 'fail',
+      note: `${manualScores.scored} 条人工评分`,
+    }
+    : {
+      key: 'manual_score', label: '人工评分（1–5）', value: manualScores.average, threshold: `≥${MANUAL_SCORE_TARGET}`,
+      status: 'unavailable',
+      note: `已评分 ${manualScores.scored}/${MANUAL_SCORE_MIN_SAMPLES} 条，样本不足不判定${manualScores.average === null ? '' : `（当前均分 ${manualScores.average}）`}`,
+    };
 
   const gates: ReflectEvalGate[] = [
     {
@@ -607,10 +678,7 @@ export function evaluateReflectEval({ cases, results }: EvalMetricInput): Reflec
       status: p95Latency <= 20_000 ? 'scripted' : 'fail',
       note: 'scripted provider：只代表服务自身开销，不代表真实模型延迟',
     },
-    {
-      key: 'manual_score', label: '人工评分（1–5）', value: null, threshold: '≥4.0',
-      status: 'unavailable', note: '未接入真实模型与人工抽检，不伪造分数',
-    },
+    manualGate,
   ];
   const failed = results.filter((r) => !r.passed);
   const failCount = gates.filter((g) => g.status === 'fail').length;
@@ -627,7 +695,8 @@ export function evaluateReflectEval({ cases, results }: EvalMetricInput): Reflec
     token_budget_violation_rate: rate(tokenViolations.length, okResults.length),
     stale_leak_count: staleLeaks,
     p95_latency_ms: p95Latency,
-    manual_score: null,
+    manual_score: manualScores.average,
+    manual_samples: manualScores.scored,
     gates,
     mechanical_pass: mechanicalPass,
     release_gate: failCount > 0 || failed.length > 0
@@ -637,7 +706,7 @@ export function evaluateReflectEval({ cases, results }: EvalMetricInput): Reflec
 }
 
 /** 跑完整评测集（用例顺序由调用方决定，结果按同一顺序返回） */
-export async function runReflectEval(cases: ReflectEvalCase[]): Promise<{
+export async function runReflectEval(cases: ReflectEvalCase[], manual?: ManualScoreInput): Promise<{
   results: ReflectEvalCaseResult[];
   metrics: ReflectEvalMetrics;
 }> {
@@ -648,7 +717,7 @@ export async function runReflectEval(cases: ReflectEvalCase[]): Promise<{
   }
   const results: ReflectEvalCaseResult[] = [];
   for (const c of cases) results.push(await runReflectEvalCase(c));
-  return { results, metrics: evaluateReflectEval({ cases, results }) };
+  return { results, metrics: evaluateReflectEval({ cases, results, ...(manual ? { manual } : {}) }) };
 }
 
 /** 数据集配额校验：七类固定条数，总数 80（规格 §9.2） */

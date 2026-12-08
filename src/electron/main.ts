@@ -199,6 +199,7 @@ async function refreshHybridFlags(): Promise<void> {
 import { FakeLlmProvider } from '../core/memagent/llm.ts';
 import { runReflectTool } from '../core/memagent/mcpReflectTool.ts';
 import { reflectMemory } from '../core/memagent/reflectionService.ts';
+import { purgeExpiredReflectRuns } from '../core/memagent/reflectionStore.ts';
 import { parseReflectInput } from '../core/memagent/reflectContract.ts';
 import { resolveReflectFlags } from '../core/memagent/reflectionFlags.ts';
 import { createReflectIpcHandlers } from './reflectIpc.ts';
@@ -4403,6 +4404,8 @@ async function bootstrap(): Promise<void> {
   handleIpc(IPC.reflectDirectiveGet, (_e, input, sessionId?: unknown) => reflectIpc.directiveGet(input, sessionId));
   handleIpc(IPC.reflectDirectiveSave, (_e, input, sessionId?: unknown) => reflectIpc.directiveSave(input, sessionId));
   handleIpc(IPC.reflectDirectiveHistory, (_e, input, sessionId?: unknown) => reflectIpc.directiveHistory(input, sessionId));
+  // S6：SLO 只读面板（真实审计 / 运行记录 / 审批；算不出报不可用，不补 0）
+  handleIpc(IPC.reflectSlo, (_e, input, sessionId?: unknown) => reflectIpc.slo(input, sessionId));
   // 2026-11-30：生命周期执行器页面入口（与 MCP lifecycle_op 同内核；outbox/密钥按 dataLayout 注入）
   const lifecycleOp = createLifecycleIpcHandler({
     storage,
@@ -4522,6 +4525,31 @@ async function bootstrap(): Promise<void> {
     void reflectNotifier.sweep().catch((e) => mlog('reflect-notify:sweep-failed', String((e as Error)?.message ?? e)));
   }, 60_000);
   reflectNotifyTimer.unref?.();
+  // S1-1 / S6：reflect_runs TTL 清理（创建时写 expires_at = +30 天）。启动清一次 + 每日一次；
+  // 只有真删到记录才写审计/动作日志，0 条不制造噪音；后端没端口时如实跳过。
+  const purgeReflectRuns = async (reason: 'startup' | 'daily') => {
+    const outcome = await purgeExpiredReflectRuns(storage, Date.now());
+    if (!outcome.supported) {
+      await mlog('reflect-runs:purge-skip', { reason, cause: 'storage_unsupported' });
+      return;
+    }
+    if (outcome.deleted === 0) return;
+    const ts = Date.now();
+    try {
+      await storage.appendAudit({
+        request_id: `reflect_purge_${ts}`, action: 'reflect_run_purge', ts,
+        detail: { deleted: outcome.deleted, reason },
+      });
+    } catch (e) {
+      actionLogError('kernel', 'reflect_runs_purge_audit_failed', e);
+    }
+    actionLog('kernel', 'reflect_runs_purge', { deleted: outcome.deleted, reason });
+  };
+  void purgeReflectRuns('startup').catch((e) => actionLogError('kernel', 'reflect_runs_purge_failed', e));
+  const reflectPurgeTimer = setInterval(() => {
+    void purgeReflectRuns('daily').catch((e) => actionLogError('kernel', 'reflect_runs_purge_failed', e));
+  }, 86_400_000);
+  reflectPurgeTimer.unref?.();
   // A 方案：账本一变更就通知索引（写入/合并/删除都走 storage 的 putMemory / deleteMemory）。
   // 挂在这里而不是内核里：存储层是「账本已落盘」的唯一收口，比逐个写入路径插桩可靠。
   if (denseMemIndexRef && typeof (storage as { attachDenseIndex?: unknown }).attachDenseIndex === 'function') {

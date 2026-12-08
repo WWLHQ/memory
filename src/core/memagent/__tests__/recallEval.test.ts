@@ -201,4 +201,36 @@ describe('M2 端到端：权重改好 → suggest；纯函数不改账（M2-6）
     expect(built.samples[0].weakLabels).toEqual({ B: 1 });
     expect(evaluateRecallWeights({ samples: built.samples, wFrom, wTo, minSamples: 1 }).samples).toBe(0);
   });
+
+  it('S6 验收 12.1：反思反馈进入评估样本；找不到 recall 的反馈显式计入 unattributedFeedback', () => {
+    const recall: AuditRecord = { request_id: 'r1', action: 'recall', ts: 1, detail: { mems_detail: rows } };
+    const explicit: AuditRecord = {
+      request_id: 'evt1', action: 'reflection_feedback', ts: 2,
+      detail: { event: {
+        event_id: 'evt1', recall_id: 'r1', reflection_id: null, evidence_ref: null, mem_id: 'B',
+        target_version: 1, target_content_hash: 'h', verdict: 'confirm', signal: 'explicit', actor: 'u1',
+        source: 'reflect_card', idempotency_key: 'k1', supersedes_event_id: null,
+        policy_version: 'reflection-feedback-v1', created_at: 2,
+      } },
+    };
+    const orphanEvent: AuditRecord = {
+      request_id: 'evt2', action: 'reflection_feedback', ts: 3,
+      detail: { event: {
+        event_id: 'evt2', recall_id: 'r_ghost', reflection_id: null, evidence_ref: null, mem_id: 'A',
+        target_version: 1, target_content_hash: 'h', verdict: 'reject', signal: 'explicit', actor: 'u1',
+        source: 'reflect_card', idempotency_key: 'k2', supersedes_event_id: null,
+        policy_version: 'reflection-feedback-v1', created_at: 3,
+      } },
+    };
+    const legacyOrphan: AuditRecord = {
+      request_id: 'fb_legacy', action: 'recall_feedback', ts: 4,
+      detail: { recall_id: 'r_ghost2', mem_id: 'A', verdict: 'reject' },
+    };
+    const built = samplesFromAudits([recall], [explicit, orphanEvent, legacyOrphan]);
+    expect(built.samples).toHaveLength(1);
+    expect(built.samples[0].labels).toEqual({ B: 1 });
+    // 两条孤儿反馈（新事件 + 旧行）各自计数，不摊进样本、也不冒充「无标签 recall」
+    expect(built.unattributedFeedback).toBe(2);
+    expect(built.skippedUnlabeled).toBe(0);
+  });
 });

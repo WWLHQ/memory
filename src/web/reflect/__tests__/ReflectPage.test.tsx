@@ -5,7 +5,7 @@ import type { ReflectHistory, ReflectPayload } from '../reflectApi.ts';
 const m = vi.hoisted(() => ({
   loadReflectHistory: vi.fn(), runReflect: vi.fn(), sendReflectFeedback: vi.fn(),
   loadReflectProposals: vi.fn(), approveReflect: vi.fn(), executeReflectWriteback: vi.fn(),
-  persistReflectDraft: vi.fn(), searchReflections: vi.fn(),
+  persistReflectDraft: vi.fn(), searchReflections: vi.fn(), loadReflectSlo: vi.fn(),
 }));
 vi.mock('../reflectApi.ts', () => m);
 vi.mock('../../shared/actionLog.ts', () => ({ uiLog: vi.fn() }));
@@ -57,6 +57,18 @@ beforeEach(() => {
     evidence_strength: 'single', topic_key: 'k1', created: true, content_hash: 'h1',
   });
   m.searchReflections.mockResolvedValue({ scanned: 0, matched: 0, hits: [], method: 'local_lexical_v1' });
+  m.loadReflectSlo.mockResolvedValue({
+    ok: true,
+    window: { days: 7, since: 0, until: 1 },
+    sample: { attempts: 3, successes: 3, runs: 3, approvals: 0 },
+    observation: { required_days: 7, days_observed: 2.5, since: 1, state: 'observing' },
+    indicators: [{
+      key: 'availability', label: '可用性', value: 1, unit: 'ratio', target: '≥99.5%', alert_when: '<95%',
+      status: 'ok', samples: 3, basis: '测试口径',
+    }],
+    alerts: [],
+    verdict: 'observe',
+  });
 });
 
 async function openQuery() {
@@ -83,15 +95,21 @@ describe('记忆反思工作台页面', () => {
     expect(screen.getAllByText('需登录').length).toBeGreaterThan(0);
   });
 
-  it('状态页保留四张真实状态卡片、质量图例和角色边界', async () => {
+  it('状态页保留真实状态卡片（含 SLO 观察）、质量图例和角色边界', async () => {
     render(<ReflectPage />);
     await waitFor(() => expect(m.loadReflectHistory).toHaveBeenCalled());
     fireEvent.click(screen.getByRole('button', { name: '状态' }));
     const view = screen.getByTestId('reflect-status-view');
-    expect(view.querySelectorAll('.reflect-grid-equal > .reflect-card')).toHaveLength(4);
-    for (const title of ['数据质量口径', '角色与开放范围', '运行状态', '相关页面']) {
+    expect(view.querySelectorAll('.reflect-grid-equal > .reflect-card')).toHaveLength(5);
+    for (const title of ['数据质量口径', '角色与开放范围', '运行状态', '相关页面', 'SLO 观察（7 天窗口）']) {
       expect(within(view).getByText(title)).toBeTruthy();
     }
+    // S6：SLO 面板真读；观察不足 7 天时判定必须是「观察中」，不能显示达标
+    const sloHead = within(view).getByTestId('reflect-slo-head');
+    expect(sloHead).toHaveTextContent('观察中');
+    expect(sloHead).toHaveTextContent('2.5/7 天');
+    expect(within(view).getByTestId('reflect-slo-table')).toHaveTextContent('可用性');
+    expect(within(view).getByTestId('reflect-slo-alerts')).toHaveTextContent('不宣称 SLO 通过');
     for (const quality of ['实读', '模型上报', '推导', '估算', '不可用']) {
       expect(within(view).getByText(quality, { exact: true })).toBeTruthy();
     }

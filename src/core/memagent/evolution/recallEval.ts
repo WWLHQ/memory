@@ -264,11 +264,13 @@ export function isMemDetailRow(v: unknown): v is MemDetailRow {
  * M2 审计适配器（纯函数，**只读**）：把 recall 审计与 recall_feedback 审计转成 EvalSample[]。
  * - 强标签只认 `recall_feedback` 的 confirm=1 / reject=0；disputed 属中标签，不进强 NDCG；
  * - 旧 recall 审计无 `mems_detail` → 计入 skippedOld 并跳过（M1-5），不补零、不推断。
+ * - S6（验收 12.1）：反馈事件找不到对应 recall 审计时计入 unattributedFeedback 并单列，
+ *   不摊进样本、也不当作「无标签的 recall」。
  */
 export function samplesFromAudits(
   recallAudits: AuditRecord[],
   feedbackAudits: AuditRecord[],
-): { samples: EvalSample[]; skippedOld: number; skippedUnlabeled: number } {
+): { samples: EvalSample[]; skippedOld: number; skippedUnlabeled: number; unattributedFeedback: number } {
   // 1) 按 recall_id 收强标签
   const labelsByRecall = new Map<string, Record<string, number>>();
   const weakByRecall = new Map<string, Record<string, number>>();
@@ -291,6 +293,16 @@ export function samplesFromAudits(
     bucket.set(d.recall_id, target);
   }
   // 2) 逐条 recall 取 mems_detail 配对
+  const recallIds = new Set(recallAudits.filter((a) => a.action === 'recall').map((a) => a.request_id));
+  let unattributedFeedback = 0;
+  for (const event of projectFeedbackEvents(feedbackAudits)) {
+    if (!recallIds.has(event.recall_id)) unattributedFeedback += 1;
+  }
+  for (const a of feedbackAudits) {
+    if (a.action !== 'recall_feedback') continue;
+    const d = a.detail as { recall_id?: unknown };
+    if (typeof d.recall_id === 'string' && !recallIds.has(d.recall_id)) unattributedFeedback += 1;
+  }
   const samples: EvalSample[] = [];
   let skippedOld = 0;
   let skippedUnlabeled = 0;
@@ -307,5 +319,5 @@ export function samplesFromAudits(
     if (rows.length === 0) { skippedOld += 1; continue; }
     samples.push({ rows, labels: labels ?? {}, ...(weakLabels ? { weakLabels } : {}) });
   }
-  return { samples, skippedOld, skippedUnlabeled };
+  return { samples, skippedOld, skippedUnlabeled, unattributedFeedback };
 }

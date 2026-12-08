@@ -178,6 +178,19 @@ describe('R1/R2 只读 Reflect 服务', () => {
     expect(result.usage.cost.amount_cny).toMatchObject({ value: null, quality: 'unavailable' });
   });
 
+  it('S6 验收 12.2：上游只报 prompt/completion（未报 total）→ 总 token 与费用标 estimated，不冒充实测', async () => {
+    const { run } = await setup({
+      provider: () => new FakeReflectionProvider([() => Promise.resolve({
+        text: JSON.stringify(validOutput), tokens: 0,
+        usage: { prompt_tokens: 100, completion_tokens: 50 },
+      })]),
+      pricingCnyPerMTok: () => 2,
+    });
+    const result = await run();
+    expect(result.usage.tokens.total).toMatchObject({ value: 150, quality: 'estimated' });
+    expect(result.usage.cost.amount_cny).toMatchObject({ value: 0.0003, quality: 'estimated' });
+  });
+
   it('S0-1/S0-2：审计带身份与会话，max_tokens 真正下传', async () => {
     const provider = new FakeReflectionProvider([JSON.stringify(validOutput)]);
     const { storage, run } = await setup({

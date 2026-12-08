@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  EVAL_CATEGORY_QUOTA, EVAL_TOTAL_QUOTA, assertEvalQuota, evaluateReflectEval,
-  parseEvalCase, runReflectEval, runReflectEvalCase, type ReflectEvalCategory,
+  EVAL_CATEGORY_QUOTA, EVAL_TOTAL_QUOTA, MANUAL_SCORE_MIN_SAMPLES, assertEvalQuota, evaluateReflectEval,
+  parseEvalCase, runReflectEval, runReflectEvalCase, summarizeManualScores, type ReflectEvalCategory,
 } from '../reflectionEval.ts';
 
 const DIR = join(process.cwd(), 'specs/evals/reflect');
@@ -111,5 +111,58 @@ describe('S4-2 执行器与 S4-3 门槛', () => {
     const metrics = evaluateReflectEval({ cases, results: tampered });
     expect(metrics.citation_valid_rate).toBeLessThan(1);
     expect(metrics.release_gate).toBe('blocked_threshold');
+  });
+});
+
+describe('S6 人工评分与发布闸门', () => {
+  it('未录入人工评分：manual_samples=0、门槛 unavailable、发布闸门仍阻断', async () => {
+    const cases = loadAll();
+    const { metrics } = await runReflectEval(cases);
+    expect(metrics.manual_samples).toBe(0);
+    expect(metrics.manual_score).toBeNull();
+    expect(metrics.gates.find((g) => g.key === 'manual_score')!.status).toBe('unavailable');
+    expect(metrics.release_gate).toBe('blocked_manual_pending');
+  });
+
+  it('人工评分满 10 条且均分 ≥4.0 → 闸门 pass；低于 4.0 → 按门槛失败阻断', async () => {
+    const cases = loadAll();
+    const good = cases.slice(0, MANUAL_SCORE_MIN_SAMPLES).map((c) => ({ case_id: c.id, score: 5 }));
+    const passed = await runReflectEval(cases, { scores: good });
+    expect(passed.metrics.manual_samples).toBe(MANUAL_SCORE_MIN_SAMPLES);
+    expect(passed.metrics.manual_score).toBe(5);
+    expect(passed.metrics.gates.find((g) => g.key === 'manual_score')!.status).toBe('pass');
+    expect(passed.metrics.release_gate).toBe('pass');
+
+    const bad = cases.slice(0, MANUAL_SCORE_MIN_SAMPLES).map((c) => ({ case_id: c.id, score: 2 }));
+    const blocked = await runReflectEval(cases, { scores: bad });
+    expect(blocked.metrics.gates.find((g) => g.key === 'manual_score')!.status).toBe('fail');
+    expect(blocked.metrics.release_gate).toBe('blocked_threshold');
+  });
+
+  it('score=null 表示未评分，不计入平均分；不足 10 条仍 unavailable', async () => {
+    const cases = loadAll();
+    const manual = {
+      scores: [
+        { case_id: cases[0].id, score: null },
+        { case_id: cases[1].id, score: 4 },
+      ],
+    };
+    const summary = summarizeManualScores(cases, manual);
+    expect(summary.scored).toBe(1);
+    expect(summary.average).toBe(4);
+    expect(summary.missing).toContain(cases[0].id);
+    const { metrics } = await runReflectEval(cases, manual);
+    expect(metrics.gates.find((g) => g.key === 'manual_score')!.status).toBe('unavailable');
+    expect(metrics.gates.find((g) => g.key === 'manual_score')!.note).toContain('1/10');
+  });
+
+  it('坏评分当场拒绝：越界 / 非整数 / 未知用例 / 重复', () => {
+    const cases = loadAll();
+    const run = (scores: Array<{ case_id: string; score: number | null }>) => () => summarizeManualScores(cases, { scores });
+    expect(run([{ case_id: cases[0].id, score: 0 }])).toThrow(/1–5/);
+    expect(run([{ case_id: cases[0].id, score: 6 }])).toThrow(/1–5/);
+    expect(run([{ case_id: cases[0].id, score: 3.5 }])).toThrow(/整数/);
+    expect(run([{ case_id: 'ghost-case', score: 5 }])).toThrow(/未知用例/);
+    expect(run([{ case_id: cases[0].id, score: 5 }, { case_id: cases[0].id, score: 4 }])).toThrow(/重复/);
   });
 });

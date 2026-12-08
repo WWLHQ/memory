@@ -2,7 +2,7 @@
 // @vitest-environment node
 // （node:sqlite 仅存在于 Node 运行时，jsdom 客户端环境无法打包内建模块）
 import { randomUUID } from 'node:crypto';
-import { rmSync } from 'node:fs';
+import { copyFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -14,7 +14,8 @@ import { SqliteStorage } from '../sqliteStorage.ts';
 import { JsVectorBackend } from '../vector.ts';
 import type { AuditRecord, Memory, StorageBackend } from '../types.ts';
 import { reflectionContentHash } from '../reflectionStore.ts';
-import { reflectionBundle } from './reflectionFixtures.ts';
+import { sweepStaleReflections } from '../reflectionRetrieval.ts';
+import { reflectionBundle, reflectMemoryRow } from './reflectionFixtures.ts';
 import type { ReflectRunRecord } from '../reflectionStore.ts';
 
 const ACCOUNT = { user_id: 'u1', team_id: 't1', enterprise_id: 'e1' };
@@ -604,6 +605,15 @@ describe('S1-A：Reflect 运行记录（reflect_runs）落盘与回放', () => {
     expect(rows[0]).toMatchObject({ answer: '改判后的答案', status: 'failed', error_code: 'TIMEOUT' });
   });
 
+  it('S1-1：purgeExpiredReflectRuns 只删已过期记录，返回真实删除条数', async () => {
+    await sqlite.saveReflectRun(run({ request_id: 'old', created_at: 1_000, expires_at: 1_500 }));
+    await sqlite.saveReflectRun(run({ request_id: 'fresh', created_at: 1_000, expires_at: 5_000 }));
+    expect(await sqlite.purgeExpiredReflectRuns(2_000)).toBe(1);
+    expect(await sqlite.getReflectRun('old')).toBeNull();
+    expect(await sqlite.getReflectRun('fresh')).not.toBeNull();
+    expect(await sqlite.purgeExpiredReflectRuns(2_000)).toBe(0);
+  });
+
   it('listReflectRuns 按项目/状态过滤并按 created_at 倒序', async () => {
     await sqlite.saveReflectRun(run({ request_id: 'r1', created_at: 100 }));
     await sqlite.saveReflectRun(run({ request_id: 'r2', created_at: 300 }));
@@ -759,6 +769,33 @@ describe('S1-B：派生知识四表（reflections / versions / evidence / links�
     ]);
     expect(await reopened.reflections.getReflection('rfl-none')).toBeNull();
     reopened.close();
+  });
+
+  it('备份/恢复（验收 12.3）：整库复制后派生记录与证据可读，引用校验通过、零误标 stale', async () => {
+    await sqlite.putMemory(reflectMemoryRow());
+    await sqlite.reflections.saveReflection(reflectionBundle());
+    sqlite.close();
+
+    const backupPath = join(tmpdir(), `memagent-backup-${randomUUID()}.db`);
+    copyFileSync(dbPath, backupPath);
+    // close 后可能仍有 WAL 未合并：备份实现按文件组复制，这里同样带上，避免测出假阴性
+    for (const suffix of ['-wal', '-shm']) {
+      if (existsSync(`${dbPath}${suffix}`)) copyFileSync(`${dbPath}${suffix}`, `${backupPath}${suffix}`);
+    }
+    const restored = new SqliteStorage(backupPath);
+    try {
+      expect(await restored.reflections.getReflection('rfl-1')).toMatchObject({ status: 'active', version: 1 });
+      expect(await restored.reflections.listReflectionEvidence('rfl-1', 1)).toHaveLength(1);
+      const sweep = await sweepStaleReflections(restored, { project_id: 'P1', now: 2_000 });
+      expect(sweep.checked).toBe(1);
+      expect(sweep.stale_marked).toEqual([]);
+      expect((await restored.reflections.getReflection('rfl-1'))!.status).toBe('active');
+    } finally {
+      restored.close();
+      rmSync(backupPath, { force: true });
+      rmSync(`${backupPath}-wal`, { force: true });
+      rmSync(`${backupPath}-shm`, { force: true });
+    }
   });
 
   it('版本链：写 v2 后当前版本推进，v1 的正文与证据仍在（历史不可被覆盖）', async () => {
