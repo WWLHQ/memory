@@ -198,7 +198,9 @@ async function refreshHybridFlags(): Promise<void> {
 }
 import { FakeLlmProvider } from '../core/memagent/llm.ts';
 import { runReflectTool } from '../core/memagent/mcpReflectTool.ts';
+import { resolveReflectFlags } from '../core/memagent/reflectionFlags.ts';
 import { createReflectIpcHandlers } from './reflectIpc.ts';
+import { loadOrCreateApprovalKey } from '../core/memagent/lifecycleApproval.ts';
 import { startReflectStaleSweep } from './reflectStaleSweep.ts';
 import { createLifecycleIpcHandler } from './lifecycleIpc.ts';
 import { readFile, appendFile, mkdir, writeFile, copyFile, readdir, unlink, stat } from 'node:fs/promises';
@@ -4346,9 +4348,21 @@ async function bootstrap(): Promise<void> {
   await refreshProxyAccounting();
   void mlog('bootstrap:llm-gateway', { usable: !!llmGateway });
   registerLlmIpc();
+  // S2-4：写回审批 HMAC 密钥（keys/reflect-approval.key）；读失败不阻断启动，approve 会如实拒绝签发。
+  // 与 lifecycle-approval.key 分开：两个审批域各自一把密钥，凭证不可跨域互用。
+  let reflectApprovalKey: string | null = null;
+  try {
+    reflectApprovalKey = await loadOrCreateApprovalKey(classifiedPath(USER_DATA, 'reflect-approval.key'));
+  } catch (e) {
+    void mlog('bootstrap:reflect-approval-key-unavailable', String((e as { message?: string })?.message ?? e));
+  }
+  const reflectApprovalKeyValue = reflectApprovalKey;
   const reflectIpc = createReflectIpcHandlers({
     storage,
     requireSession,
+    ...(reflectApprovalKeyValue ? { approvalKey: () => reflectApprovalKeyValue } : {}),
+    // OPT-4：落稿/检索按参数快照的真实开关判定（未配置 → 默认 writeback=off → 拒绝落稿）
+    flags: async () => resolveReflectFlags(findParamsSnapshot(await storage.listMemories({}))?.cfg),
     runReflect: async (args, account, sessionId) => {
       const ma = createMemAgent({
         form: 'desktop', account, storage, l0: l0Vault, l0Backup: l0BackupStore,
@@ -4358,6 +4372,9 @@ async function bootstrap(): Promise<void> {
         provider: () => llmGateway,
         client: 'desktop',
         ...(sessionId ? { session_id: sessionId } : {}),
+        // S2-4：persist 档写回要验签；主体必须与签发时的 subject 一致（页面签发恒为 user:<本人>）
+        ...(reflectApprovalKeyValue ? { approvalKey: () => reflectApprovalKeyValue } : {}),
+        approvalSubject: `user:${account.user_id}`,
       }, account);
       return out.payload;
     },
@@ -4365,6 +4382,12 @@ async function bootstrap(): Promise<void> {
   handleIpc(IPC.reflectRun, (_e, args, sessionId?: unknown) => reflectIpc.run(args, sessionId));
   handleIpc(IPC.reflectFeedback, (_e, input, sessionId?: unknown) => reflectIpc.feedback(input, sessionId));
   handleIpc(IPC.reflectHistory, (_e, input, sessionId?: unknown) => reflectIpc.history(input, sessionId));
+  handleIpc(IPC.reflectApprove, (_e, input, sessionId?: unknown) => reflectIpc.approve(input, sessionId));
+  handleIpc(IPC.reflectProposals, (_e, input, sessionId?: unknown) => reflectIpc.proposals(input, sessionId));
+  handleIpc(IPC.reflectWriteback, (_e, input, sessionId?: unknown) => reflectIpc.writeback(input, sessionId));
+  // OPT-4：反思草稿落库（管理员 + writeback≠off + 证据门槛）与本地词法检索（只读）
+  handleIpc(IPC.reflectPersist, (_e, input, sessionId?: unknown) => reflectIpc.persist(input, sessionId));
+  handleIpc(IPC.reflectSearch, (_e, input, sessionId?: unknown) => reflectIpc.search(input, sessionId));
   // 2026-11-30：生命周期执行器页面入口（与 MCP lifecycle_op 同内核；outbox/密钥按 dataLayout 注入）
   const lifecycleOp = createLifecycleIpcHandler({
     storage,
@@ -4582,6 +4605,11 @@ async function bootstrap(): Promise<void> {
     // 2026-11-30：生命周期执行器落盘（outbox 意向队列 + 审批 HMAC 密钥，各自按 dataLayout 归类）
     lifecycleOutboxFile: classifiedPath(USER_DATA, 'lifecycle-outbox.jsonl'),
     lifecycleApprovalKeyFile: classifiedPath(USER_DATA, 'lifecycle-approval.key'),
+    // S3-4：启动对账（只报有 pending 的情况）；明细见 actions.log 的 lifecycle_outbox_reconcile。
+    onLifecycleReconcile: (r) => {
+      void mlog('bootstrap:lifecycle-outbox-reconciled', r);
+      actionLog('kernel', 'lifecycle_outbox_reconcile', r);
+    },
     reflectionProvider: () => llmGateway,
     // Phase 2：四个会话共享工具（list/get/handoff/share）
     sessionStore: sessionStore ?? undefined,

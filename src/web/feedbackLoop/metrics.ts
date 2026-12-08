@@ -121,6 +121,11 @@ export function buildFeedbackLoopSnapshot(input: {
   purification: PurificationSnapshot;
   now: number;
   windowDays?: number;
+  /**
+   * S3-5：看板与生命周期页同快照——候选数取 `lifecycle:op plan` 的同一份演算结果
+   * （含派生记录 refresh/supersede/revoke 候选），而不是在这里再算一遍少了派生记录的版本。
+   */
+  lifecyclePlan?: { candidate: number; blocked: number };
 }): FeedbackLoopSnapshot {
   const windowDays = input.windowDays ?? FEEDBACK_WINDOW_DAYS;
   const since = input.now - windowDays * DAY;
@@ -177,8 +182,13 @@ export function buildFeedbackLoopSnapshot(input: {
     return typeof p === 'object' && p !== null ? (p as { approval?: { signature?: string } | null }) : null;
   };
   const proposals = buildLifecycleProposals(activeMemories, inWindow, now);
-  const candidates = proposals.filter((p) => p.stage === 'candidate').length;
-  const blockedProposals = proposals.filter((p) => p.stage === 'blocked').length;
+  // S3-5：调用方给了同一次 plan 的读数就用它（含派生记录候选），否则退回本地只算记忆候选。
+  const candidates = input.lifecyclePlan
+    ? input.lifecyclePlan.candidate
+    : proposals.filter((p) => p.stage === 'candidate').length;
+  const blockedProposals = input.lifecyclePlan
+    ? input.lifecyclePlan.blocked
+    : proposals.filter((p) => p.stage === 'blocked').length;
   const approvedOps = lifecycleOps.filter((a) => opProposal(a)?.approval != null);
   const signedOps = approvedOps.filter((a) => typeof opProposal(a)?.approval?.signature === 'string'
     && (opProposal(a)?.approval?.signature ?? '').length > 0);
@@ -188,8 +198,10 @@ export function buildFeedbackLoopSnapshot(input: {
   const conflictOps = lifecycleOps.filter((a) => opStatus(a) === 'conflict');
   const lifecycleBoard: LifecycleBoard = {
     columns: [
-      { key: 'candidate', label: '候选', metric: count(candidates, 'buildLifecycleProposals（零写入演算）'),
-        note: '显式 reject ≥2 次不同召回才入列；候选不落盘、不改记忆' },
+      { key: 'candidate', label: '候选', metric: count(candidates, input.lifecyclePlan ? 'lifecycle:op plan（同快照，含派生记录）' : 'buildLifecycleProposals（零写入演算）'),
+        note: input.lifecyclePlan
+          ? '与生命周期页同一次 plan 演算（含派生记录 refresh/supersede/revoke 候选）；候选不落盘、不改记忆'
+          : '显式 reject ≥2 次不同召回才入列；未取到 plan 时不含派生记录候选，候选不落盘、不改记忆' },
       { key: 'approved', label: '批准', metric: count(approvedOps.length, 'lifecycle_op 审计带 approval'),
         note: '审批动作本身不单独立审计，此列数「带审批痕迹的执行尝试」（含后续被阻断的）' },
       { key: 'applied', label: '生效', metric: count(appliedOps.length, 'lifecycle_op 审计 status=applied'),
@@ -305,6 +317,7 @@ export async function collectFeedbackLoopSnapshot(
   storage: StorageBackend,
   gc: GcRunner,
   now = Date.now(),
+  lifecyclePlan?: { candidate: number; blocked: number },
 ): Promise<FeedbackLoopSnapshot> {
   // 批次81：看板是统计页，审计走只读投影（同一过滤语义、detail 只带白名单字段），
   // 不再把 35MB 整本账本拉进渲染层；记忆仍取全量（分层/类别/正文摘要都要用真实行）。
@@ -339,6 +352,6 @@ export async function collectFeedbackLoopSnapshot(
     purification.error = err instanceof Error ? err.message : String(err);
   }
   return buildFeedbackLoopSnapshot({
-    memories, audits, growth, growthFromLedger: findGrowthMemory(memories) !== null, purification, now,
+    memories, audits, growth, growthFromLedger: findGrowthMemory(memories) !== null, purification, now, lifecyclePlan,
   });
 }

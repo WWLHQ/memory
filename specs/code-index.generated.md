@@ -3,7 +3,7 @@
 > 由 `npm run code:index` 生成，请勿手改；改代码/文档后重跑即可。
 > 用法：先在本表定位文件与导出符号，再只读该文件的局部区间（省 token、少误改）。
 
-共 559 个源码文件、203 个文档。
+共 559 个源码文件、205 个文档。
 
 ## e2e
 
@@ -82,7 +82,7 @@
 | [src/core/memagent/ledgerView.ts](src/core/memagent/ledgerView.ts) | 284 | 列表页只读投影（批次81，2026-12-06） | projectAuditRow(fn), projectAuditRows(fn), projectMemoryRow(fn), projectMemoryRows(fn), projectMemoryRowLean(fn), projectMemoryRowsLean(fn), digestAuditRows(fn), AUDIT_DETAIL_DROP_KEYS(const), AUDIT_LITE_STRING_MAX(const), AUDIT_LITE_NESTED_STRING_MAX(const), AUDIT_LITE_ARRAY_MAX(const), AUDIT_LITE_OBJECT_MAX(const), TRUNCATED_MARK(const), AUDIT_LITE_STRUCTURED_MAX(const), MEMORY_LITE_CONTENT_MAX(const), MEMORY_LEAN_CONTENT_MAX(const), AuditDigest(type) |
 | [src/core/memagent/legacyLayers.ts](src/core/memagent/legacyLayers.ts) | 164 | 遗留账本清理（批次24）：把「未接真实 LLM 却带 L2–L6」的历史行诚实降级回 L1。 | isStubDeepLayered(fn), isMislabeledLayer(fn), scanStubLayers(fn), demoteStubLayers(fn), LegacyScan(type), LegacyDemoteReport(type), LegacyDemoteCtx(type) |
 | [src/core/memagent/lifecycleApproval.ts](src/core/memagent/lifecycleApproval.ts) | 63 | T5（2026-11-29）：审批 HMAC 签名。node 专用（node:crypto），不要被浏览器端 import。 | signApproval(fn), verifyApprovalSignature(fn), loadOrCreateApprovalKey(fn), APPROVAL_SIGNATURE_ALG(const) |
-| [src/core/memagent/lifecycleOutbox.ts](src/core/memagent/lifecycleOutbox.ts) | 181 | T5（2026-11-29）：生命周期 outbox —— 提案执行意图的持久化队列。 | createFileOutboxIo(fn), LifecycleOutbox(class), LifecycleOutboxEntry(type), OutboxIo(type), OutboxStatus(type) |
+| [src/core/memagent/lifecycleOutbox.ts](src/core/memagent/lifecycleOutbox.ts) | 201 | T5（2026-11-29）：生命周期 outbox —— 提案执行意图的持久化队列。 | reconcilePendingOnRestart(fn), createFileOutboxIo(fn), LifecycleOutbox(class), LifecycleOutboxEntry(type), OutboxIo(type), OutboxStatus(type) |
 | [src/core/memagent/lifecycleProposal.ts](src/core/memagent/lifecycleProposal.ts) | 472 | — | proposalHash(fn), buildLifecycleProposals(fn), approveLifecycleProposal(fn), applyLifecycleProposal(fn), propagateReflectionStaleness(fn), LIFECYCLE_POLICY_VERSION(const), MIN_EXPLICIT_REJECT_RECALLS(const), ARCHIVE_IDLE_DAYS(const), REVOKE_CONFLICT_DAYS(const), LifecycleProposal(type), ReflectionLifecycleRecord(type), ReflectionCandidateInput(type), ApplyLifecycleResult(type), ApplyLifecycleOptions(type), LifecycleStage(type), LifecycleAction(type) |
 | [src/core/memagent/llm.ts](src/core/memagent/llm.ts) | 84 | LlmProvider（§5.1）+ 内核统一反代理路由（19.8：先免费 → 后低价 ≤ price_cap → cost_cap → 回退本地） | routeProxy(fn), FakeLlmProvider(class), ProxyPick(type) |
 | [src/core/memagent/mcp.ts](src/core/memagent/mcp.ts) | 541 | MCP Server（§19.5）：JSON-RPC 2.0 over TCP，暴露记忆工具，供 Agent 调用记忆助手。 | runMcpServer(fn), McpOptions(type), McpServerHandle(type) |
@@ -91,7 +91,7 @@
 | [src/core/memagent/mcpGcTools.ts](src/core/memagent/mcpGcTools.ts) | 179 | MCP 遗忘引擎报告编排（批次44-D5-3 → 批次46-4）：gc_report。 | runGcReportTool(fn), GC_REPORT_NOTE(const), GcReportToolResult(type), GcReportDeps(type) |
 | [src/core/memagent/mcpGrowthTools.ts](src/core/memagent/mcpGrowthTools.ts) | 381 | MCP 自进化工具编排（批次 B/C/D + OPT-5）：growth_evolve = status \| adopt \| preview \| profile \| policy \| rollback。 | countRejectDowngrades(fn), growthCardSummary(fn), latestRecallSuggestion(fn), runGrowthEvolveTool(fn), GrowthEvolveResult(type) |
 | [src/core/memagent/mcpHookTools.ts](src/core/memagent/mcpHookTools.ts) | 179 | MCP 钩子健康度自检（第 13 个工具 `recall_hook_status`）。 | hookReasonZh(fn), runHookStatusTool(fn), HOOK_STATUS_STALE_MS(const), HOOK_STATUS_FILENAME(const), HookStatusReport(type), HookStatusDeps(type), HookVerdict(type) |
-| [src/core/memagent/mcpHttp.ts](src/core/memagent/mcpHttp.ts) | 1189 | 标准 MCP（Model Context Protocol）streamable-http 服务器 | normalizeClientLabel(fn), clientFromInitialize(fn), clientFromUserAgent(fn), isIdentifiableUserAgent(fn), isTrustedClientSelfName(fn), clientFromExplicitHeader(fn), clientDeclaresFold(fn), clientDeclaresFlatFold(fn), clientDeclaresStrictGate(fn), recallEchoNote(fn), runMcpHttpServer(fn), MCP_CLIENT_HEADER(const), MCP_RENDER_HEADER(const), MCP_STRICT_GATE_HEADER(const), McpHttpOptions(type), McpHttpHandle(type) |
+| [src/core/memagent/mcpHttp.ts](src/core/memagent/mcpHttp.ts) | 1206 | 标准 MCP（Model Context Protocol）streamable-http 服务器 | normalizeClientLabel(fn), clientFromInitialize(fn), clientFromUserAgent(fn), isIdentifiableUserAgent(fn), isTrustedClientSelfName(fn), clientFromExplicitHeader(fn), clientDeclaresFold(fn), clientDeclaresFlatFold(fn), clientDeclaresStrictGate(fn), recallEchoNote(fn), runMcpHttpServer(fn), MCP_CLIENT_HEADER(const), MCP_RENDER_HEADER(const), MCP_STRICT_GATE_HEADER(const), McpHttpOptions(type), McpHttpHandle(type) |
 | [src/core/memagent/mcpLifecycleTools.ts](src/core/memagent/mcpLifecycleTools.ts) | 281 | 生命周期执行器对外暴露（2026-11-30）：MCP 工具 `lifecycle_op` 的内核实现。 | runLifecycleOpTool(fn), LifecycleOpOptions(type) |
 | [src/core/memagent/mcpManageTools.ts](src/core/memagent/mcpManageTools.ts) | 267 | MCP 治理工具编排（批次44-D5-2）：feedback / manage_memory。 | deleteAllowed(fn), runFeedbackTool(fn), runManageMemoryTool(fn), ManageToolOpts(type), FeedbackToolResult(type), ManageToolResult(type) |
 | [src/core/memagent/mcpProjectTools.ts](src/core/memagent/mcpProjectTools.ts) | 171 | MCP 管理工具编排（D6-5 / 子方案 §3.3）：create_project / mint_token。 | runCreateProjectTool(fn), runMintTokenTool(fn), CreateProjectToolResult(type), MintTokenToolResult(type) |
@@ -210,10 +210,10 @@
 | [src/electron/ipcChannels.ts](src/electron/ipcChannels.ts) | 335 | preload 暴露的 IPC channel 清单（唯一真源）。 | missingChannels(fn), formatBootFailure(fn), handleBootFailure(fn), IPC(const), SHELL_SHORTCUT_CHANNEL(const), PRELOAD_CHANNELS(const), BootFailureDeps(type), ShellShortcut(type) |
 | [src/electron/l0KeyringStore.ts](src/electron/l0KeyringStore.ts) | 98 | L0 密钥环落盘适配（§4.4.8）：l0-keyring.json 原子写（temp → fsync → rename）， | writeFileAtomic(fn), createL0KeyringStore(fn), createHomeLockStore(fn), cleanupTempFiles(fn) |
 | [src/electron/l0LedgerAccess.ts](src/electron/l0LedgerAccess.ts) | 68 | 职责：L0 信封读取/解密前的账本归属校验。渲染层自报的 project/owner 一律不作为授权依据。 | authoritativeL0DecryptRequest(fn), decryptLedgerEnvelope(fn), visibleL0Envelopes(fn) |
-| [src/electron/lifecycleIpc.ts](src/electron/lifecycleIpc.ts) | 47 | 生命周期执行器 · 页面入口的受信编排（2026-11-30） | createLifecycleIpcHandler(fn), LifecycleIpcDeps(type) |
+| [src/electron/lifecycleIpc.ts](src/electron/lifecycleIpc.ts) | 48 | 生命周期执行器 · 页面入口的受信编排（2026-11-30） | createLifecycleIpcHandler(fn), LifecycleIpcDeps(type) |
 | [src/electron/llmBilling.ts](src/electron/llmBilling.ts) | 407 | 批次48 A31-b：厂商余额查询适配器（主进程唯一真源）。 | billingGetJson(fn), loadBillingCredentials(fn), saveBillingCredential(fn), BILLING_CREDS_FILE(const), BILLING_TTL_MS(const), NO_ENDPOINT_VENDORS(const), LOCAL_BILLING_VENDORS(const), deepseekBilling(const), kimiBilling(const), siliconflowBilling(const), openrouterBilling(const), BILLING_ADAPTERS(const), LlmBillingService(class), BillingBalance(type), BillingFetchOutcome(type), BillingAdapter(type), BillingServiceDeps(type), EngineBillingView(type) |
 | [src/electron/llmGateway.ts](src/electron/llmGateway.ts) | 727 | 批次32：LLM 精炼网关（主进程唯一真源）——通用 OpenAI 兼容**多引擎**，路由口径「哪个能用、哪个快用哪个」。 | normalizeBaseUrl(fn), defaultLlmConfig(fn), loadLlmConfig(fn), saveLlmConfig(fn), loadLlmKeys(fn), saveLlmKey(fn), keyExists(fn), buildLayerPrompt(fn), chatEndpoint(fn), normalizeLlmCallOptions(fn), applyProxyAccounting(fn), testEngine(fn), applyProbeResult(fn), loadLlmGateway(fn), llmEngineViews(fn), mergeLlmConfig(fn), LLM_CONFIG_FILE(const), LLM_KEYS_FILE(const), LEGACY_DEEPSEEK_KEY_FILE(const), LLM_PRESETS(const), LlmGatewayProvider(class), LlmEngineConfig(type), LlmGatewayConfig(type), LlmPreset(type), LlmCallOptions(type), EngineTestResult(type), LlmGatewayView(type), LlmEnginePatch(type), LlmAddEngine(type), LlmConfigPatch(type), LlmEngineView(type) |
-| [src/electron/main.ts](src/electron/main.ts) | 7141 | Electron 主进程入口： | — |
+| [src/electron/main.ts](src/electron/main.ts) | 7146 | Electron 主进程入口： | — |
 | [src/electron/mcpBridgeScript.ts](src/electron/mcpBridgeScript.ts) | 139 | stdio 桥接脚本（2026-11-18，用户要求「客户端配置改成 stdio launcher 现读令牌，轮换零维护」）。 | ensureMcpBridgeScript(fn), MCP_BRIDGE_SCRIPT(const) |
 | [src/electron/mcpClients.ts](src/electron/mcpClients.ts) | 659 | MCP 客户端配置读写 · node 层（批次15，仅 Electron 主进程使用）。 | resolveAppDataDir(fn), expandHome(fn), applyRecallEvidence(fn), scanMcpClients(fn), snippetForClient(fn), inheritedHostOf(fn), readStoredToken(fn), ensureDshRecallCard(fn), wireMcpClient(fn), enableMcpClient(fn), McpClientStatus(type), McpClientsScan(type), McpWireResult(type), McpRecallEvidence(type) |
 | [src/electron/mcpProbe.ts](src/electron/mcpProbe.ts) | 190 | MCP 端点实测探活（2026-11-18，用户要求「实测连通」列 + 循环检测）。 | parseToolsCount(fn), probeMcpEndpoint(fn), attachLiveProbe(fn), McpLiveProbe(type), ProbeOptions(type), LiveProbeFields(type), LiveProbeTarget(type) |
@@ -356,9 +356,9 @@
 | [src/web/feedback/types.ts](src/web/feedback/types.ts) | 28 | 用户反馈页（REQ-006 / P9）数据模型 | FeedbackDraft(type), InjectedContext(type), FeedbackRecord(type), FeedbackAction(type) |
 | [src/web/feedback/useFeedbackMirror.ts](src/web/feedback/useFeedbackMirror.ts) | 21 | 用户反馈页后端镜像（阶段5-C 口径统一）：真接 home server POST /api/mirror/audit。 | useFeedbackMirror(fn), FeedbackMirror(type) |
 | [src/web/feedback/useToast.tsx](src/web/feedback/useToast.tsx) | 13 | — | useToast(fn) |
-| [src/web/feedbackLoop/FeedbackLoopPage.tsx](src/web/feedbackLoop/FeedbackLoopPage.tsx) | 408 | 反馈看板 · 按功能重构设计稿：总览 / 生命周期 / 指标明细。 | FeedbackLoopPage(fn) |
+| [src/web/feedbackLoop/FeedbackLoopPage.tsx](src/web/feedbackLoop/FeedbackLoopPage.tsx) | 418 | 反馈看板 · 按功能重构设计稿：总览 / 生命周期 / 指标明细。 | FeedbackLoopPage(fn) |
 | [src/web/feedbackLoop/feedbackLoopEntry.tsx](src/web/feedbackLoop/feedbackLoopEntry.tsx) | 9 | — | — |
-| [src/web/feedbackLoop/metrics.ts](src/web/feedbackLoop/metrics.ts) | 345 | 反馈闭环验收看板 · 真实数据聚合（只读） | buildFeedbackLoopSnapshot(fn), collectFeedbackLoopSnapshot(fn), FEEDBACK_WINDOW_DAYS(const), MetricValue(type), AcceptanceMetric(type), PurificationSnapshot(type), LifecycleBoard(type), FeedbackLoopSnapshot(type), Quality(type) |
+| [src/web/feedbackLoop/metrics.ts](src/web/feedbackLoop/metrics.ts) | 358 | 反馈闭环验收看板 · 真实数据聚合（只读） | buildFeedbackLoopSnapshot(fn), collectFeedbackLoopSnapshot(fn), FEEDBACK_WINDOW_DAYS(const), MetricValue(type), AcceptanceMetric(type), PurificationSnapshot(type), LifecycleBoard(type), FeedbackLoopSnapshot(type), Quality(type) |
 | [src/web/growth/DedupCards.tsx](src/web/growth/DedupCards.tsx) | 142 | P14-T3 自净化侧组件：五维评分卡 + 短路嫁接流程 + 24h 统计 + 开发者调参（6.1/6.2，G7） | DedupCard(fn), ShortCircuitFlow(fn), DevTunePanel(fn) |
 | [src/web/growth/EvolutionSettingsCard.tsx](src/web/growth/EvolutionSettingsCard.tsx) | 216 | M0-5：自生长进化设置卡 —— 频率可改（周期/时间）+ 参数可配 + 可行性预测。 | EvolutionSettingsCard(fn) |
 | [src/web/growth/EvolutionTimelineCard.tsx](src/web/growth/EvolutionTimelineCard.tsx) | 210 | M4：进化时间线 + 参数漂移仪表（展示层，只渲染真实审计投影）。 | EvolutionTimelineCard(fn) |
@@ -381,14 +381,14 @@
 | [src/web/kernel.ts](src/web/kernel.ts) | 250 | 统一内核接入口：全部页面共用同一份账本（唯一真相源）。 | getTenant(fn), bindTenant(fn), syncTenantFromHost(fn), kernelAccount(fn), setKernelStorageForTests(fn), getKernelStorage(fn), rebuildKernelForDataPlane(fn), setKernelL0ForTests(fn), getKernelWithSeed(fn), getKernel(fn), createKernelOnSameStorage(fn), rebuildKernelFromModelConfig(fn), resetKernelForTests(fn), newRequestId(fn), KERNEL_FORM(const), KernelTenant(type), KernelOverrides(type) |
 | [src/web/lifecycle/LifecycleCard.tsx](src/web/lifecycle/LifecycleCard.tsx) | 89 | 生命周期页（REQ-006 / P4）选中项详情：真实字段 + 状态迁移轨 + 回执。 | LifecycleCard(fn) |
 | [src/web/lifecycle/LifecyclePage.tsx](src/web/lifecycle/LifecyclePage.tsx) | 570 | 生命周期页（REQ-006 / P4）· 2026-12-04 按设计稿四页签重排 | LifecyclePage(fn) |
-| [src/web/lifecycle/LifecycleProposalPanel.tsx](src/web/lifecycle/LifecycleProposalPanel.tsx) | 250 | 生命周期执行器：候选 → 审批 → 生效 → 回滚 + outbox 队列。 | LifecycleProposalPanel(fn), GovernanceStats(type) |
+| [src/web/lifecycle/LifecycleProposalPanel.tsx](src/web/lifecycle/LifecycleProposalPanel.tsx) | 269 | 生命周期执行器：候选 → 审批 → 生效 → 回滚 + outbox 队列。 | LifecycleProposalPanel(fn), GovernanceStats(type) |
 | [src/web/lifecycle/ParamPanel.tsx](src/web/lifecycle/ParamPanel.tsx) | 116 | 生命周期页（REQ-006 / P4）调参面板：本地即时预览，页面层合并写入。 | ParamPanel(fn) |
 | [src/web/lifecycle/constants.ts](src/web/lifecycle/constants.ts) | 4 | 生命周期阈值常量（9.10.1）。列表数据真相 = 内核账本，无演示记忆。 | N_DAYS(const), M_DAYS(const) |
 | [src/web/lifecycle/coreLifecycle.ts](src/web/lifecycle/coreLifecycle.ts) | 170 | 生命周期页（REQ-006 / P4）接真内核：迁移/调参/批量统一走 ma._memoryOp | deriveStatus(fn), toLifecycleRecord(fn), coreListLifecycle(fn), coreLifeOp(fn), DECAY_TO_STATUS(const), STATUS_TO_DECAY(const) |
 | [src/web/lifecycle/labels.ts](src/web/lifecycle/labels.ts) | 39 | 生命周期页中文标签：状态/温度只在一处维护，避免表格、详情、日志各写一套。 | statusLabel(fn), tempLabel(fn), isPersistedStatus(fn), STATUS_ORDER(const), PERSISTED_STATUS_ORDER(const), STATUS_LABEL(const), TEMP_LABEL(const) |
 | [src/web/lifecycle/lifecycleEntry.tsx](src/web/lifecycle/lifecycleEntry.tsx) | 12 | 生命周期页（REQ-010 / P4）入口：挂载 LifecyclePage。 | — |
 | [src/web/lifecycle/lifecycleFilter.ts](src/web/lifecycle/lifecycleFilter.ts) | 19 | 生命周期页（REQ-006 / P4）· 分页纯逻辑 | pagedList(fn), LIFECYCLE_DEFAULT_PAGE_SIZE(const), LIFECYCLE_PAGE_SIZES(const), LifecyclePageSize(type) |
-| [src/web/lifecycle/lifecycleOpApi.ts](src/web/lifecycle/lifecycleOpApi.ts) | 93 | 生命周期页 · 执行器桥（2026-11-30） | planLifecycle(fn), approveLifecycle(fn), applyLifecycle(fn), loadLifecycleOutbox(fn), LifecyclePlanRow(type), LifecyclePlan(type), LifecycleApproval(type), LifecycleApproveResult(type), LifecycleApplyResult(type), LifecycleOutboxPending(type), LifecycleOutboxState(type) |
+| [src/web/lifecycle/lifecycleOpApi.ts](src/web/lifecycle/lifecycleOpApi.ts) | 95 | 生命周期页 · 执行器桥（2026-11-30） | planLifecycle(fn), approveLifecycle(fn), applyLifecycle(fn), loadLifecycleOutbox(fn), LifecyclePlanRow(type), LifecyclePlan(type), LifecycleApproval(type), LifecycleApproveResult(type), LifecycleApplyResult(type), LifecycleOutboxPending(type), LifecycleOutboxState(type) |
 | [src/web/lifecycle/logic.ts](src/web/lifecycle/logic.ts) | 92 | 生命周期页（REQ-006 / P4）纯逻辑层 | freshnessPreview(fn), canMigrate(fn), importanceLevel(fn), staleCheck(fn), applyLifecycle(fn), STATUS_FLOW(const) |
 | [src/web/lifecycle/types.ts](src/web/lifecycle/types.ts) | 59 | 生命周期页（REQ-006 / P4）数据模型 | LifecycleFieldPresence(type), LifecycleRecord(type), OpResult(type), MemoryStatus(type), DecayClass(type), LifeOp(type) |
 | [src/web/lifecycle/useLifecycleMirror.ts](src/web/lifecycle/useLifecycleMirror.ts) | 14 | 生命周期页后端镜像（阶段5-C 口径统一）：真接 home server POST /api/mirror/audit。 | useLifecycleMirror(fn), LifecycleMirror(type) |
@@ -690,6 +690,8 @@
 | [specs/MANUAL-TEST-FIX-BATCH-63.md](specs/MANUAL-TEST-FIX-BATCH-63.md) | 58 | 批次 63：首页总览三处细节修正（去「省」/两组对齐） |
 | [specs/MANUAL-TEST-FIX-BATCH-64.md](specs/MANUAL-TEST-FIX-BATCH-64.md) | 59 | 批次64 · 监控告警页按设计稿修复与打包 |
 | [specs/MANUAL-TEST-FIX-BATCH-65.md](specs/MANUAL-TEST-FIX-BATCH-65.md) | 51 | 批次65 · OPT-6 审计索引 + 看板窗口化查询（打包） |
+| [specs/MANUAL-TEST-FIX-BATCH-66.md](specs/MANUAL-TEST-FIX-BATCH-66.md) | 54 | 批次66 · Reflect S2 写回审批收口（打包，未提交） |
+| [specs/MANUAL-TEST-FIX-BATCH-67.md](specs/MANUAL-TEST-FIX-BATCH-67.md) | 53 | 批次67 · Reflect S3 闭环（打包，未提交） |
 | [specs/MANUAL-TEST-FIX-BATCH-7.md](specs/MANUAL-TEST-FIX-BATCH-7.md) | 159 | status: done |
 | [specs/MANUAL-TEST-FIX-BATCH-8.md](specs/MANUAL-TEST-FIX-BATCH-8.md) | 143 | status: done |
 | [specs/MANUAL-TEST-FIX-BATCH-9.md](specs/MANUAL-TEST-FIX-BATCH-9.md) | 211 | status: done |
@@ -760,7 +762,7 @@
 | [specs/tasks/RECALL-SCORE-FIX.md](specs/tasks/RECALL-SCORE-FIX.md) | 141 | 召回打分修复（批次60）：长文本被余弦系统性稀释 |
 | [specs/tasks/RECALL-SHAPING-P1.md](specs/tasks/RECALL-SHAPING-P1.md) | 225 | title: P1 客户端整形改造（借鉴 dsh-hindsight 第 6/7/8 项） |
 | [specs/tasks/RECALL-SHAPING.md](specs/tasks/RECALL-SHAPING.md) | 141 | title: 召回质量增强（借鉴 Hindsight 客户端整形层） |
-| [specs/tasks/REFLECT-HINDSIGHT-ALIGN.md](specs/tasks/REFLECT-HINDSIGHT-ALIGN.md) | 1330 | Reflect 100% 对齐 / 超越 Hindsight 实施文档 |
+| [specs/tasks/REFLECT-HINDSIGHT-ALIGN.md](specs/tasks/REFLECT-HINDSIGHT-ALIGN.md) | 1376 | Reflect 100% 对齐 / 超越 Hindsight 实施文档 |
 | [specs/tasks/REFLECT-MEMORY.md](specs/tasks/REFLECT-MEMORY.md) | 910 | 记忆反思（Reflect）能力实施方案 |
 | [specs/tasks/RETRIEVAL.md](specs/tasks/RETRIEVAL.md) | 110 | REQ-012 检索页 — 任务拆分（原子任务 · 供 Agent 执行） |
 | [specs/tasks/SECURITY.md](specs/tasks/SECURITY.md) | 31 | P12 账号与安全页 任务拆分（REQ-006 / 4.1 / 4.2 / 3.2 / 18.2-A） |
@@ -884,7 +886,7 @@ src/core/memagent/ledgerReset.ts 02fddcaebf0b
 src/core/memagent/ledgerView.ts 786c34ddd8bc
 src/core/memagent/legacyLayers.ts 8f912218cef5
 src/core/memagent/lifecycleApproval.ts 0f5a9c36c2c4
-src/core/memagent/lifecycleOutbox.ts 3ed1dca4cb14
+src/core/memagent/lifecycleOutbox.ts 10a3acd3ad00
 src/core/memagent/lifecycleProposal.ts 1f95d38fba19
 src/core/memagent/llm.ts 955305b12883
 src/core/memagent/mcp.ts 569c8fc3963a
@@ -893,7 +895,7 @@ src/core/memagent/mcpAuth.ts 7fe1ac2877c8
 src/core/memagent/mcpGcTools.ts a0088bc168b4
 src/core/memagent/mcpGrowthTools.ts 0e156fedd5b4
 src/core/memagent/mcpHookTools.ts bb77f7d25e75
-src/core/memagent/mcpHttp.ts 3c2ed7b9646c
+src/core/memagent/mcpHttp.ts f127609b3b92
 src/core/memagent/mcpLifecycleTools.ts a940e28d045a
 src/core/memagent/mcpManageTools.ts 572b75e44d9e
 src/core/memagent/mcpProjectTools.ts 0a8a5e4f45df
@@ -1002,10 +1004,10 @@ src/electron/hybridAssembly.ts 06a2ba764eec
 src/electron/ipcChannels.ts fbbd87f3d189
 src/electron/l0KeyringStore.ts 0f5b94f2375a
 src/electron/l0LedgerAccess.ts af8c1a25e7ff
-src/electron/lifecycleIpc.ts 87940c275ecf
+src/electron/lifecycleIpc.ts 506932539056
 src/electron/llmBilling.ts d595849943b0
 src/electron/llmGateway.ts 7da9c5f748be
-src/electron/main.ts 3805a5d3443f
+src/electron/main.ts 031f37e033b8
 src/electron/mcpBridgeScript.ts 506265c204e7
 src/electron/mcpClients.ts 5792639b6df1
 src/electron/mcpProbe.ts 3e135ad83259
@@ -1128,9 +1130,9 @@ src/web/feedback/logic.ts 2c28f2609d15
 src/web/feedback/types.ts 938ae560ed3e
 src/web/feedback/useFeedbackMirror.ts 6bd1d844d78c
 src/web/feedback/useToast.tsx 85cd09d2e1f5
-src/web/feedbackLoop/FeedbackLoopPage.tsx 4f0ad5fccc67
+src/web/feedbackLoop/FeedbackLoopPage.tsx 9121e551cd7c
 src/web/feedbackLoop/feedbackLoopEntry.tsx 14087c40bc0b
-src/web/feedbackLoop/metrics.ts 1c57188d46b8
+src/web/feedbackLoop/metrics.ts 1722c3585e2d
 src/web/growth/DedupCards.tsx 33cdfdbd50d7
 src/web/growth/EvolutionSettingsCard.tsx f03fa4e59e8a
 src/web/growth/EvolutionTimelineCard.tsx 9bcda02c8208
@@ -1153,14 +1155,14 @@ src/web/httpStorage.ts 8e05693d53b6
 src/web/kernel.ts 41e2a5d2c068
 src/web/lifecycle/LifecycleCard.tsx 70bddb3467a4
 src/web/lifecycle/LifecyclePage.tsx 520b23f10068
-src/web/lifecycle/LifecycleProposalPanel.tsx 584c4176de99
+src/web/lifecycle/LifecycleProposalPanel.tsx a9e8f7c5abd5
 src/web/lifecycle/ParamPanel.tsx d7ae2a197658
 src/web/lifecycle/constants.ts 4bbab102ec8b
 src/web/lifecycle/coreLifecycle.ts 292d5f82abee
 src/web/lifecycle/labels.ts f09f722ef335
 src/web/lifecycle/lifecycleEntry.tsx 225990005638
 src/web/lifecycle/lifecycleFilter.ts cbb3033fb339
-src/web/lifecycle/lifecycleOpApi.ts ea9ef48a974d
+src/web/lifecycle/lifecycleOpApi.ts 5aa3fb5b7ca2
 src/web/lifecycle/logic.ts 7574f2b0fe12
 src/web/lifecycle/types.ts b7ae30ae3bc8
 src/web/lifecycle/useLifecycleMirror.ts 99f7105a6f07
@@ -1457,6 +1459,8 @@ specs/MANUAL-TEST-FIX-BATCH-62.md 386e58b20ca1
 specs/MANUAL-TEST-FIX-BATCH-63.md d9bb4c448e5b
 specs/MANUAL-TEST-FIX-BATCH-64.md bbee33e11ca4
 specs/MANUAL-TEST-FIX-BATCH-65.md f4361310af32
+specs/MANUAL-TEST-FIX-BATCH-66.md 97781417e11b
+specs/MANUAL-TEST-FIX-BATCH-67.md 445a7c4fe28f
 specs/MANUAL-TEST-FIX-BATCH-7.md ae151c45c321
 specs/MANUAL-TEST-FIX-BATCH-8.md 486d92ec3ba0
 specs/MANUAL-TEST-FIX-BATCH-9.md 447ad4b41a67
@@ -1527,7 +1531,7 @@ specs/tasks/RECALL-HIGHLIGHT.md ed83180a0849
 specs/tasks/RECALL-SCORE-FIX.md 60241239cf8f
 specs/tasks/RECALL-SHAPING-P1.md 95d36635f6b1
 specs/tasks/RECALL-SHAPING.md ea503c66775f
-specs/tasks/REFLECT-HINDSIGHT-ALIGN.md d563c30daeee
+specs/tasks/REFLECT-HINDSIGHT-ALIGN.md 42f5dbfd8425
 specs/tasks/REFLECT-MEMORY.md f50b601bdaf9
 specs/tasks/RETRIEVAL.md c9a2b6c83a87
 specs/tasks/SECURITY.md 8a4a4441bc8f

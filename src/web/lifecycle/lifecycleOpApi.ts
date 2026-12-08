@@ -5,6 +5,8 @@ import { hostCall } from '../../desktop/hostBridge.ts';
 export interface LifecyclePlanRow {
   proposal_id: string;
   mem_id: string;
+  /** S3-3：派生记录目标的真实 id（mem_id 为空时用它展示，不补造） */
+  target_reflection_id?: string | null;
   project_id: string;
   stage: 'candidate' | 'blocked' | string;
   action: string;

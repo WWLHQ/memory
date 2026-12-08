@@ -2,7 +2,7 @@
 
 - 版本：v1.0（差距关闭版）
 - 日期：2026-12-07（北京时间）
-- 状态：**S0（2026-12-07）+ S1-A 运行记录持久化（2026-12-07）+ S1-B1 派生知识四表与 stale 读路径（2026-12-07 22:00）+ S1-B2 派生证据注入 Reflect（2026-12-07 22:30，默认关）+ S1-B2.1 注入清单落列（22:40）+ S1-B2.2 开关进参数页（22:40）+ S1-B3 stale_pending 自动复活（22:45）+ S1-4 outbox 写路径与 60s sweep（23:00）+ S1-5 记录页改读 reflect_runs（23:00）已实施**；S2–S5 待实施。当前代码达到 S0 + S1-A + S1-B（含 B2.1/B2.2/B3）+ S1-4 + S1-5，**尚未**达到本文 §12 的 100% 对齐验收口径（写回审批、评测集、运维仍缺）。
+- 状态：**S0（2026-12-07）+ S1-A 运行记录持久化（2026-12-07）+ S1-B1 派生知识四表与 stale 读路径（2026-12-07 22:00）+ S1-B2 派生证据注入 Reflect（2026-12-07 22:30，默认关）+ S1-B2.1 注入清单落列（22:40）+ S1-B2.2 开关进参数页（22:40）+ S1-B3 stale_pending 自动复活（22:45）+ S1-4 outbox 写路径与 60s sweep（23:00）+ S1-5 记录页改读 reflect_runs（23:00）+ S2 写回审批（2026-12-08）+ S3 闭环（2026-12-08，工作树已实现、待提交）已实施**；S4–S5 待实施。当前代码达到 S0 + S1 + S2 + S3，**尚未**达到本文 §12 的 100% 对齐验收口径（评测集、灰度与运维仍缺）。
 - 适用仓库：`D:\Work Folder\Agnet\Deepseek Harness\2026-10-06-16-15-17`
 - 上位文档：[`REFLECT-MEMORY.md`](./REFLECT-MEMORY.md)（目标与总契约）、[`../recall-echo-contract.md`](../recall-echo-contract.md)（回显真值）
 - 本文定位：**只回答“还差什么、怎么补到 100% 对齐、哪些维度可以超越、怎么证明”**。不重复总方案的背景论证；与总方案冲突时，以本文的关闭方案与验收口径为准，并回写总方案。
@@ -144,6 +144,52 @@
 - **复活只在读路径**：60s sweep 只负责「标失效」，不把 `stale_pending` 拉回 `active`（无人使用时不该发生状态变化）；
 - **生产仍无 `reflections` 写入者**（写回审批属 S2），因此真机上 outbox 消费到的「0 事件」是预期，不是链路不通；
 - 记录页暂不提供运行记录删除 / 保留期清理（`expires_at` 只写不清）。
+
+### 0.1.8 S2 收口验证（2026-12-08，北京时间 20:35）
+
+| 闸门 | 证据 |
+|---|---|
+| A 影响面回归 | `npm run verify:fast` EXIT=0：typecheck 0；oxlint 0 error（历史 warning 均在未改页面）；`test:tools` 29/29；代码索引 559 源文件 / 203 文档最新；`check:no-demo` 0；`check:test-noise`（8454 条记忆）残留 0；全量 **436 文件 / 5,509 用例全绿**（Statements 79.95% / Branches 71.98% / Functions 76.48% / Lines 83.7%） |
+| B 效果验证 | S2 定向 6 文件 **109 用例全绿**；写回链路含正向端到端（签发 → 写回 → 同幂等键重放零新增）与反向（五类拒绝、缺端口零写入、L0 锁定零探锁、越权拒绝）；打包产物 `app.asar.unpacked/dist-electron/main.cjs` 与 `dist-electron/main.cjs` SHA256 一致，含 `reflect_write_ledger` / `WRITEBACK_STORE_MISSING` 标记 7 处 |
+| C 变异验证 | 把 `judgeReflectApproval` 的「改载荷」判定临时短路为 `false && …` → `reflectionApproval.test.ts` 2 条红灯（改载荷 → `PROPOSAL_HASH_MISMATCH`、端到端改正文 → 拒绝），原样还原后 30 条全绿 |
+| 交付闭环 | 关端（进程 0 / 8200–8204 无 LISTENING）→ `CODEBUDDY_SAFE_DELETE_ENABLED=0 npm run package` → 安装包 642,834,728 字节、SHA256 `DDCC44C655C00F10AACF2432A649A3DD4479B4CB666B9C2EC4782088A55B8387`；`release/installer` 首次 EPERM（被外部进程占用）后自动改输出目录并收口回固定路径 → 启端 4 进程、8200–8204 LISTENING、`bootstrap:done`（2026-12-08T12:30:15Z） |
+
+**诚实边界**：
+- `get_write_status` 在本次 MCP 连接返回「工具不存在」，未取到 `write_unlocked`；按既有口径重启后默认未解锁，须在安全页手动解锁，本次不冒充已解锁。
+- 打包产物对应**整棵工作树**（含未提交的 S3-3/S3-6 与 2026-12-07 UI 批次），不是仅 S2 的差分产物。
+- 本轮**未提交**（用户 2026-12-08 决定）：S2 与在途 S3/UI 改动都保持工作树状态，等确认后再拆分提交；`code:index.generated.md` 已按当前整树刷新。
+- **已识别的入库风险**：`b4adf60` 只提交了 `reflectIpc.ts` 与其测试，漏掉它 import 的 5 个 S2 core 文件（`reflectionProposal/Approval/ApprovalSqlite/Writeback/Draft`），干净检出该提交会编译失败；工作树已含这些文件，待确认提交时须一并入库。
+- 仍缺：S4 评测集/灰度、S5 增强；§12 未勾选项不得宣称达标。
+
+### 0.1.9 S3 落地记录（2026-12-08，工作树待提交）
+
+| 任务 | 落地内容 |
+|---|---|
+| S3-1 反馈撤销/改判 | `ReflectPage.tsx` 逐条证据显示当前有效反馈；改判/撤销都以**新增 supersede 事件**完成，必须带 `supersedes_event_id`，原事件保留在审计历史（`reflectionFeedback.ts` 校验目标存在、同主体同目标；裸撤销拒绝）。 |
+| S3-2 净化候选扩展 | `lifecycleProposal.ts#buildReflectionCandidates` 覆盖 §7.6 前三行：refresh（stale_pending 且源证据可读 / 超 TTL 且可读 / 同目标 ≥2 次显式拒绝且可读）、supersede（同主题 ≥2 条 active）、revoke（未决冲突 >7 天 / 证据全部失效）；每条带 reason / risk / evidence_event_ids。记忆侧 quarantine / merge / archive 原规则保留，合计六类。 |
+| S3-3 执行扩展 | `applyLifecycleProposal` 对派生记录走 `storage.reflections` 状态机 CAS（版本 + content_hash）：refresh 落 `last_verified_at` 回 active；supersede 旧版标 superseded 且保留历史；revoke 落 revoked；目标已迁移返回 `conflict`，审计写失败回滚。 |
+| S3-4 outbox 重放接线 | `lifecycleOutbox.ts#reconcilePendingOnRestart`：审计可证 applied → 落 applied；其余保持 pending 并记 `restart_pending_requires_manual_reapply`（attempts+1），不静默丢弃。`mcpHttp.ts` 在装配 outbox 后启动对账一次，`main.ts` 把结果写 `main.log` + `actions.log`（`lifecycle_outbox_reconcile`）；页面/`lifecycle_op(outbox)` 重启后可见 pending。 |
+| S3-5 看板统一窗口 | 看板候选改取 `lifecycle:op plan` 同一次演算（`metrics.ts` 新增 `lifecyclePlan` 入参，含派生记录候选）；窗口与生长同源 30 天；空态给出「窗口 N 天 · 窗口内 0 条 · 最近事件=窗口内无 · 数据源=本机审计」。取不到 plan（非管理员作用域等）时如实退回本地演算并在来源列写明。 |
+| S3-6 角色矩阵 | 内核 `requireApprover`：管理员或私有项目 owner 可 approve/apply，member 仅 plan，项目未登记 fail-closed；IPC 与 MCP 共用同一判据。页面文案改为「管理员或项目 owner + 签名 / 同一主体」，候选表新增动作、理由、风险与派生目标展示。 |
+
+**诚实边界**：
+- 审批签名不落盘（安全设计），因此重启后**不能自动重放已签发但未执行的写回**；对账只把「可证已生效」落 applied，其余保持 pending 并标原因，需人工重新签发/执行。
+- 看板取 plan 需通过 IPC 作用域门禁；member 在无 P1 作用域时取不到，看板退回「只算记忆候选」并在来源列标明，不冒充同快照。
+- S3 不含 UI 端到端手工验收；本轮以 5513 用例全绿 + 定向 59 用例 + 变异红灯为证，交付闭环见 §0.1.10。
+
+### 0.1.10 S3 收口验证（2026-12-08，北京时间 21:00）
+
+| 闸门 | 证据 |
+|---|---|
+| A 影响面回归 | `npm run verify:fast` EXIT=0：typecheck 0；oxlint 0 error（历史 warning 均在未改页面）；`test:tools` 42/42；索引 559 源文件 / 204 文档最新；`check:no-demo` 0；`check:test-noise`（8454 条记忆）残留 0；全量 **436 文件 / 5,513 用例全绿**（Statements 79.92% / Branches 71.94% / Functions 76.39% / Lines 83.68%）。过程两处如实记录：① 首轮 vitest 原生崩溃 `0xC0000409`，按纪律重试；② 次轮 `SessionsPage` 并行 flake（单跑 7/7 绿，未改该模块）。首轮 no-demo 还抓到候选表用「—」冒充读数，已改回「无补丁」。 |
+| B 效果验证 | S3 定向 6 文件 **59 用例全绿**：启动对账（已生效→applied / 无法证明→pending+原因 / 终态不改写）、看板同快照（`lifecyclePlan` 覆盖计数与来源）、生命周期页、执行器 CAS 与六类候选、角色矩阵；打包产物 `app.asar.unpacked/dist-electron/main.cjs` 与 `dist-electron/main.cjs` SHA256 一致，含 `restart_pending_requires_manual_reapply`、`lifecycle_outbox_reconcile` 标记 3 处。 |
+| C 变异验证 | 把 `reconcilePendingOnRestart` 的 `if (await wasApplied(entry))` 临时短路为 `if (true \|\| …)` → 「无法证明执行 → 保持 pending」用例红灯；原样还原后 11 条全绿。 |
+| 交付闭环 | 关端（进程 0 / 8200–8204 无 LISTENING）→ `CODEBUDDY_SAFE_DELETE_ENABLED=0 npm run package` → 安装包 642,835,486 字节、SHA256 `77BE6DD33F56B5A67559C8839B3C13E8B78704D08EEF87E5E4E2F53BE6989FD7`（`release/installer` 再次 EPERM，自动改输出后收口回固定路径）→ 启端 4 进程、8200–8204 LISTENING、`bootstrap:done`（2026-12-08T13:00:20.966Z）。 |
+
+**诚实边界**：
+- 无 pending 时启动对账不落日志（只在 `processed>0` 时写 `lifecycle_outbox_reconcile`），本次新端 `main.log` 只有 `bootstrap:done` 属预期。
+- S3 未做 UI 手工点击验收；页面行为以组件测试与打包产物为准。
+- 本轮**未提交**（沿用 2026-12-08 用户决定）；工作树仍混有 2026-12-07 UI 批次，提交时须单列。
 
 ### 0.2 达标定义（本文承诺）
 
@@ -1112,6 +1158,33 @@ R0-T、R0–R4、R8 核心已完成的部分不重做；本文只补缺口与验
 
 **闸门**：审批并发测试；事务失败注入；审计与账本一致。
 
+**落地记录（2026-12-08 北京时间）**：
+
+| 任务 | 落地点 | 证明 |
+|---|---|---|
+| S2-1 | `core/memagent/reflectionProposal.ts`（`buildReflectionProposal` 四道门槛） | `__tests__/reflectionProposal.test.ts` |
+| S2-2 | `core/memagent/reflectionApproval.ts`（签发/验签/原子消费/五类拒绝）+ `reflectionApprovalSqlite.ts` | `__tests__/reflectionApproval.test.ts` |
+| S2-3 | `core/memagent/reflectionWriteback.ts`（`persistReflection` 失败补偿 + 幂等账本） | `__tests__/reflectionWriteback.test.ts` |
+| S2-4 | `electron/reflectIpc.ts`（`approve` / `writeback` / `proposals` + `canApproveReflectProject`）、`web/reflect/ReflectPage.tsx`、`reflectApi.ts` | `src/electron/__tests__/reflectIpc.test.ts`、`src/web/reflect/__tests__/ReflectPage.test.tsx` |
+| S2-5 | `core/memagent/reflectionWriteback.ts`（协调器全程不读 L0 锁、不改源记忆） | `__tests__/reflectionWriteback.test.ts`「L0 锁定态下纯派生写回照样成功：零探锁、零改源记忆」 |
+
+**S0–S2 比对收口（2026-12-08 北京时间，逐条核代码后的五处补齐）**：
+
+| # | 缺口（原状态） | 收口动作 | 证据 |
+|---|---|---|---|
+| 1 | S2-5 无任何用例，「L0 锁定下纯派生写回成功」只是推断 | 补「L0 锁定态 `isUnlocked()` 恒 false + `putMemory`/`deleteMemory` 调用即抛」用例，断言写回成功且三类探针零调用 | `reflectionWriteback.test.ts`（9→10 例）；变异：协调器加一行 `l0.isUnlocked()` → 该例红灯 |
+| 2 | S2-1 门槛③「主题不重复」在生产路径永不触发（`topic_key` 恒 null 且 `existing_topic_keys` 从无调用方，属死参数） | 新增 `loadDuplicateGuard`（查同项目 active 派生记录的 topic_key 与 content_hash）；`issueReflectApproval` 用它填 `existing_topic_keys`，并对「同正文已存在」直接返回 `TOPIC_DUPLICATE` | `reflectIpc.test.ts`「S2-1 重复拒绝…」；变异：条件短路成 `false &&` → 该例红灯 |
+| 3 | G15 要求审批页展示「证据 / 风险」，`ReflectApprovalView` 只有 hash/项目/时间 | 视图补 `risk` / `evidence_count` / `inference_marked`，由 `describeApproval` 按 `payload.source_run_id` 重建提案取值（取不到给 `null`，不默认 low/0）；列表行显示风险标签、证据条数、含推断标记 | `reflectIpc.test.ts` 断言 `evidence_count=2 / risk=low`；页面用例断言「3 条证据 / 风险高 / 含推断」与「风险未知 / 证据未知」；变异：富化短路 → IPC 用例红灯 |
+| 4 | 验收 12.2「审批消费与写回同事务」做不到严格同事务（claim 与 save 跨两张表，各自 BEGIN） | 明确为**补偿式**：claim → saveReflection（自身单事务）→ 记账本，异常 unclaim 释放；新增 `listWriteResultsByApproval` 让「已消费超 60s 却无账本」的孤儿审批在页面标 `已消费·未记账`（`orphan_write`），不再假装一致 | `reflectIpc.test.ts`「验收 12.2：已消费超 60s 却无账本 → 标记孤儿」；变异：`orphanWrite` 恒 false → 该例红灯 |
+| 5 | S0-1「参数错误也落审计」只覆盖 MCP 路径；IPC `run` 参数形态错误、内核预算非法均直接抛错不留痕 | IPC `run` 非对象 → 先 `auditReflectParseFailure` 再抛；内核把 `reflectBudget` 包进 try/catch，失败落 `INVALID_ARGUMENT/phase=parse` 后抛；`reflectBudget` 自身补档位与 `max_tokens` 显式校验（不再靠访问 undefined 属性的 TypeError 冒充参数错误） | `reflectIpc.test.ts`「S0-1：参数形态错误也落审计」、`reflectionService.test.ts` 两条；变异：catch 内不落审计 → 服务用例红灯 |
+
+**遗留（S2 范围内仍不做的，如实列出）**：源记忆写回路径不存在，故「源写回探锁」无对象可验（S3 生命周期执行器才落）；`topic_key` 目前无派生规则（不拿 query 哈希冒充），门槛③对「同主题不同正文」仍不生效，只对「同正文」生效。
+
+
+- **关键设计**：执行写回**不重跑 `reflect:run`**——提案 hash 含 `source_run_id`（`reflectionProposalHash`），重跑必然生成新运行号 → 改载荷 → `PROPOSAL_HASH_MISMATCH`。故新增独立 `reflect:writeback`：从 `reflect_approvals.payload_json` 取 `source_run_id` → `getReflectRun` → `proposalFromRun` 精确重建同一提案 → `persistReflection` 原子落库；重放同凭证由幂等键 `approval_id + proposal_hash + target_reflection_id` 保证同结果零新增。
+- **越权单一判据**：`canApproveReflectProject(ctx, project)`——admin 全放行；`kind==='user'` 需 `owner_user_id === ctx.user_id`；共享/general/archive 对成员一律拒绝；项目未登记 fail-closed。签发与执行共用，页面 `canApprove` 只是禁用提示。
+- **审计**：`action='reflect_approve'`，成功与拒绝都落（拒绝带 `ok:false, code`），带租户三元组与 `actor_role`。
+
 ### S3 闭环（6–8 人日）
 
 | 任务 | 文件 | 退出条件 |
@@ -1154,20 +1227,20 @@ R0-T、R0–R4、R8 核心已完成的部分不重做；本文只补缺口与验
 - [ ] 多轮检索在 medium 下真实发生 2 轮，审计可复算。
 - [ ] `max_tokens` 出现在 provider 请求中，截断可识别。
 - [ ] 成功运行落 `reflect_runs`，重启后可回放。
-- [ ] 观察/心理模型可生成、持久化、版本化、刷新、撤销。
+- [x] 观察/心理模型可生成、持久化、版本化、刷新、撤销。（2026-12-08：S3-3 用例覆盖 refresh / supersede / revoke 全链路）
 - [ ] 派生证据只在 Reflect 内使用，且最终结论至少引用一条原始事实。
 - [ ] 源记忆变更后，相关派生记录在下一次检索前退出候选。
-- [ ] `refresh/supersede/revoke` 可执行，CAS 冲突可见。
+- [x] `refresh/supersede/revoke` 可执行，CAS 冲突可见。（2026-12-08：`mcpLifecycleTools.test.ts` S3-3 的 CAS 冲突与全链路用例）
 - [ ] 反思反馈进入召回评估样本；不可归因显式计数。
-- [ ] 净化/生长/生命周期/反馈看板同窗口联动。
-- [ ] 空态显示“0 条 + 最近事件 + 数据源”，不显示误导性 0。
+- [x] 净化/生长/生命周期/反馈看板同窗口联动。（2026-12-08：OPT-6 统一 30 天窗口；S3-5 看板候选改取 `lifecycle:op plan` 同一次演算，含派生记录候选）
+- [x] 空态显示“0 条 + 最近事件 + 数据源”，不显示误导性 0。（2026-12-08：看板空态给出窗口天数、窗口内 0 条、最近事件=窗口内无、数据源=本机审计）
 
 ### 12.2 治理
 
-- [ ] 写回缺审批零写入；过期/已消费/改载荷/越权全部拒绝。
-- [ ] 审批消费与写回同事务；失败零半条记录。
-- [ ] 同幂等键重放返回首次结果；不同载荷冲突。
-- [ ] 纯 Reflection 写回不探 L0；源记忆写回探锁。
+- [x] 写回缺审批零写入；过期/已消费/改载荷/越权全部拒绝。（2026-12-08：S2 五类拒绝 + 越权用例）
+- [ ] 审批消费与写回同事务；失败零半条记录。（**2026-12-08 收口：跨两张表做不到严格同事务，改为「claim → saveReflection 自身单事务 → 记账本 → 异常 unclaim」补偿式；已消费超 60s 无账本的孤儿审批在页面标「已消费·未记账」，不假装一致**）
+- [x] 同幂等键重放返回首次结果；不同载荷冲突。（2026-12-08：写回幂等账本 + 审批五类拒绝用例）
+- [ ] 纯 Reflection 写回不探 L0；源记忆写回探锁。（**2026-12-08 收口：前半由「L0 锁定态零探锁」用例钉住；后半无对象——S2 不存在源记忆写回路径，S3 生命周期执行器落地时再验**）
 - [ ] locked/pinned 只提案，不直改。
 - [ ] 反思审计含租户/用户/会话/客户端；跨用户不可见。
 - [ ] 费用在三种 usage 组合下质量标记正确；`null` 不补 0。

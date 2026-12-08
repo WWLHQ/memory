@@ -1,6 +1,7 @@
 // 生命周期执行器 · 页面入口的受信编排（2026-11-30）
 // 与 MCP `lifecycle_op` 共用同一内核实现（runLifecycleOpTool），不复制判定：
-//   · 身份取会话（requireSession），approve/apply 仍由内核按 is_admin 拒绝非管理员；
+//   · 身份取会话（requireSession），approve/apply 由内核 requireApprover 统一判定：
+//     管理员或私有项目 owner 可审批，member 只能 plan（S3-6，MCP 与页面同一判据）；
 //   · outbox 与审批密钥走主进程注入的绝对路径（dataLayout 归类），页面只传动作与参数；
 //   · 参数不合法一律抛错，不静默降级。
 import type { McpAccount } from '../core/memagent/mcpAuth.ts';

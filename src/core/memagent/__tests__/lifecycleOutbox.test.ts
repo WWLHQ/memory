@@ -7,7 +7,7 @@ import {
   approveLifecycleProposal, applyLifecycleProposal, buildLifecycleProposals, proposalHash,
 } from '../lifecycleProposal.ts';
 import { signApproval, verifyApprovalSignature } from '../lifecycleApproval.ts';
-import { LifecycleOutbox } from '../lifecycleOutbox.ts';
+import { LifecycleOutbox, reconcilePendingOnRestart } from '../lifecycleOutbox.ts';
 
 function memIo(initial = '') {
   let text = initial;
@@ -114,5 +114,41 @@ describe('T5 审批签名：载荷绑定与门禁', () => {
     const [proposal] = buildLifecycleProposals([(await storage.getMemory('m1'))!], await storage.queryAudit({}), 10);
     const approved = approveLifecycleProposal(proposal, 'u1', 10);
     expect(proposalHash(approved)).toBe(proposalHash(proposal));
+  });
+});
+
+describe('S3-4 重启对账：pending 可见、失败不吞', () => {
+  const enqueuePending = async (box: LifecycleOutbox) => {
+    await box.enqueue({ proposal_id: 'p1', mem_id: 'm1', project_id: 'P1', action: 'trust_adjustment', request_id: 'req1' });
+  };
+
+  it('审计可证已 applied → 落 applied，不再留僵尸 pending', async () => {
+    const h = memIo();
+    const box = new LifecycleOutbox(h.io, () => 100);
+    await enqueuePending(box);
+    const r = await reconcilePendingOnRestart(box, async (e) => e.proposal_id === 'p1');
+    expect(r).toEqual({ processed: 1, failed: 0, resumed: 0 });
+    expect((await box.list())[0]).toMatchObject({ status: 'applied', reason: 'restart_reconciled_applied' });
+  });
+
+  it('无法证明执行 → 保持 pending 并记原因与尝试次数，不静默丢弃', async () => {
+    const h = memIo();
+    const box = new LifecycleOutbox(h.io, () => 100);
+    await enqueuePending(box);
+    const r = await reconcilePendingOnRestart(box, async () => false);
+    expect(r).toEqual({ processed: 1, failed: 0, resumed: 1 });
+    expect((await box.pending())[0]).toMatchObject({
+      status: 'pending', attempts: 1, reason: 'restart_pending_requires_manual_reapply',
+    });
+  });
+
+  it('终态条目不被对账改写', async () => {
+    const h = memIo();
+    const box = new LifecycleOutbox(h.io, () => 100);
+    await enqueuePending(box);
+    await box.settle('p1', 'blocked', 'protected_memory');
+    const r = await reconcilePendingOnRestart(box, async () => true);
+    expect(r).toEqual({ processed: 0, failed: 0, resumed: 0 });
+    expect((await box.list())[0]).toMatchObject({ status: 'blocked', reason: 'protected_memory', attempts: 1 });
   });
 });

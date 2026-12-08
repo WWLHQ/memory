@@ -22,6 +22,17 @@ const STATUS_LABEL: Record<LifecycleApplyResult['status'], string> = {
   applied: '已生效', blocked: '已阻断', conflict: '冲突（版本已变）', rolled_back: '已回滚',
 };
 
+/** S3-2：六类动作的中文标签只在这一处维护；未知动作原样显示，不猜。 */
+const ACTION_LABEL: Record<string, string> = {
+  refresh: '复核激活', supersede: '取代旧版', revoke: '撤销',
+  quarantine: '隔离', merge: '合并', archive: '归档',
+};
+
+/** S3-3：派生记录候选没有 mem_id，用真实 target_reflection_id 展示，绝不补造 id。 */
+function targetLabel(row: { mem_id?: string; target_reflection_id?: string | null; proposal_id: string }): string {
+  return row.mem_id || row.target_reflection_id || row.proposal_id;
+}
+
 export function LifecycleProposalPanel({ onStats }: { onStats?: (s: GovernanceStats) => void }) {
   const [plan, setPlan] = useState<LifecyclePlan | null>(null);
   const [outbox, setOutbox] = useState<LifecycleOutboxState | null>(null);
@@ -76,8 +87,8 @@ export function LifecycleProposalPanel({ onStats }: { onStats?: (s: GovernanceSt
       const r = await approveLifecycle(row.proposal_id, row.project_id);
       setApprovals((prev) => ({ ...prev, [row.proposal_id]: r.approval }));
       setNotice(r.signature_status === 'signed'
-        ? `已审批：${row.mem_id}`
-        : `已审批（未装配签名密钥）：${row.mem_id}`);
+        ? `已审批：${targetLabel(row)}`
+        : `已审批（未装配签名密钥）：${targetLabel(row)}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -94,7 +105,7 @@ export function LifecycleProposalPanel({ onStats }: { onStats?: (s: GovernanceSt
     try {
       const r = await applyLifecycle(row.proposal_id, approval, row.project_id);
       setApplied((prev) => ({ ...prev, [row.proposal_id]: r }));
-      setNotice(`${STATUS_LABEL[r.status]}：${row.mem_id} · ${r.audit_request_id}`);
+      setNotice(`${STATUS_LABEL[r.status]}：${targetLabel(row)} · ${r.audit_request_id}`);
       setPlan(await planLifecycle());
       await loadOutbox();
     } catch (err) {
@@ -150,7 +161,7 @@ export function LifecycleProposalPanel({ onStats }: { onStats?: (s: GovernanceSt
       <section className="card">
         <div className="card-hd">
           <h2>候选</h2><span className="count">{plan ? plan.count : '未取数'}</span>
-          <span className="badge plain">≥2 次拒绝</span><span className="badge plain">零写入</span>
+          <span className="badge plain">拒绝 ≥2 或派生规则</span><span className="badge plain">零写入</span>
           <div className="right"><span className="badge plain">审批后执行</span></div>
         </div>
 
@@ -158,14 +169,14 @@ export function LifecycleProposalPanel({ onStats }: { onStats?: (s: GovernanceSt
         {notice && <p className="lp-notice">{notice}</p>}
         {!plan && !error && <p className="lp-muted">正在读取账本…</p>}
         {plan && plan.count === 0 && (
-          <p className="lp-muted">当前没有候选：同一记忆在 ≥2 次不同召回被显式拒绝才入列。</p>
+          <p className="lp-muted">当前没有候选：同一记忆需在 ≥2 次不同召回被显式拒绝，或派生记录命中 stale/TTL/未决冲突规则，才入列。</p>
         )}
 
         {plan && plan.count > 0 && (
           <div className="table-wrap">
             <table className="cand-table">
               <thead>
-                <tr><th>记忆</th><th>阶段</th><th>变更</th><th>依据</th><th>审批</th><th>执行</th></tr>
+                <tr><th>目标</th><th>动作</th><th>阶段</th><th>变更</th><th>依据</th><th>审批</th><th>执行</th></tr>
               </thead>
               <tbody>
                 {plan.candidates.map((row) => {
@@ -175,9 +186,17 @@ export function LifecycleProposalPanel({ onStats }: { onStats?: (s: GovernanceSt
                     <tr key={row.proposal_id}>
                       <td>
                         <div className="mem-cell">
-                          <div className="mid"><span>{row.mem_id}</span><span className="ver">v{row.target_version}</span></div>
-                          <div className="snippet">{row.proposal_id}</div>
+                          <div className="mid">
+                            <span>{targetLabel(row)}</span>
+                            {!row.mem_id && <span className="badge plain">派生</span>}
+                            <span className="ver">v{row.target_version}</span>
+                          </div>
+                          <div className="snippet" title={row.proposal_id}>{row.reason}</div>
                         </div>
+                      </td>
+                      <td>
+                        <span className="badge plain">{ACTION_LABEL[row.action] ?? row.action}</span>
+                        {row.risk === 'high' && <span className="badge warn">高风险</span>}
                       </td>
                       <td>{row.stage === 'blocked' ? <span className="badge warn">阻断</span> : <span className="badge info">候选</span>}</td>
                       <td>
@@ -186,7 +205,7 @@ export function LifecycleProposalPanel({ onStats }: { onStats?: (s: GovernanceSt
                           <span className="to">{typeof row.proposed_patch.confidence === 'number' ? row.proposed_patch.confidence : row.proposed_patch.decay_class ?? '无补丁'}</span>
                         </span>
                       </td>
-                      <td><span className="evidence">{row.evidence_count} 条拒绝</span></td>
+                      <td><span className="evidence">{row.evidence_count} 条证据</span></td>
                       <td>
                         {approval ? <span className="badge ok">已审批</span> : (
                           <button type="button" className="btn xs" onClick={() => void onApprove(row)}
@@ -237,8 +256,8 @@ export function LifecycleProposalPanel({ onStats }: { onStats?: (s: GovernanceSt
 
         <section className="card">
           <div className="card-hd"><h2>执行约束</h2><span className="badge plain">只读</span></div>
-          <div className="kv-row"><span className="k">审批</span><span className="v">管理员 + 签名</span></div>
-          <div className="kv-row"><span className="k">执行</span><span className="v">同一管理员</span></div>
+          <div className="kv-row"><span className="k">审批</span><span className="v">管理员或项目 owner + 签名</span></div>
+          <div className="kv-row"><span className="k">执行</span><span className="v">同一主体</span></div>
           <div className="kv-row"><span className="k">回滚</span><span className="v">同一提案</span></div>
           <div className="kv-row"><span className="k">写入</span><span className="v">队列 → 账本</span></div>
           <div className="pipe-foot"><span className="badge plain">锁定/置顶阻断</span><span className="badge plain">不复制判定</span></div>

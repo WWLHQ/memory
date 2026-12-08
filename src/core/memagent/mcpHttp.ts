@@ -37,7 +37,7 @@ import type { PersonalMemoryStore } from './personalStore.ts';
 import { runGetMemoryTool, runListMemoriesTool } from './mcpReadTools.ts';
 import { deleteAllowed, runFeedbackTool, runManageMemoryTool } from './mcpManageTools.ts';
 import { runLifecycleOpTool } from './mcpLifecycleTools.ts';
-import { LifecycleOutbox, createFileOutboxIo } from './lifecycleOutbox.ts';
+import { LifecycleOutbox, createFileOutboxIo, reconcilePendingOnRestart } from './lifecycleOutbox.ts';
 import { runGcReportTool } from './mcpGcTools.ts';
 import { runGrowthEvolveTool } from './mcpGrowthTools.ts';
 import { runHookStatusTool } from './mcpHookTools.ts';
@@ -261,6 +261,8 @@ export interface McpHttpOptions {
   lifecycleOutboxFile?: string;
   /** 审批 HMAC 密钥文件（keys/lifecycle-approval.key）。缺省 = 未配置 → approve 只能出 unsigned，apply 不强制验签 */
   lifecycleApprovalKeyFile?: string;
+  /** S3-4：启动对账结果回调（有 pending 才回；调用方负责落日志，本模块不打印） */
+  onLifecycleReconcile?: (r: { processed: number; failed: number; resumed: number }) => void;
 }
 
 export interface McpHttpHandle {
@@ -500,6 +502,21 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
   const lifecycleOutbox = opts.lifecycleOutboxFile
     ? new LifecycleOutbox(createFileOutboxIo(opts.lifecycleOutboxFile))
     : null;
+
+  // S3-4：启动对账（批次S3）。上次进程在 enqueue 与 settle 之间崩掉时，pending 会留到下次启动：
+  // 审计可证已 applied 的落 applied；其余保持 pending 并记录需人工重放，不静默丢弃。
+  // 对账失败不阻断启动：pending 原样保留，下次启动再对。
+  if (lifecycleOutbox) {
+    void reconcilePendingOnRestart(lifecycleOutbox, async (entry) => {
+      const rows = await storage.queryAudit({ action: 'lifecycle_op' });
+      return rows.some((row) => {
+        const detail = (row.detail ?? {}) as { status?: unknown; proposal?: { proposal_id?: string } };
+        return String(detail.status ?? '') === 'applied' && detail.proposal?.proposal_id === entry.proposal_id;
+      });
+    }).then((r) => {
+      if (r.processed > 0 || r.failed > 0) opts.onLifecycleReconcile?.(r);
+    }).catch(() => { /* 对账失败不阻断启动 */ });
+  }
 
   /** Phase 2：handoff/get_session 即时补规则摘要时落 session_summary 审计（不含正文）。 */
   const appendSessionSummaryAudit = async (acct: McpAccount, e: SessionSummaryAuditEvent): Promise<void> => {

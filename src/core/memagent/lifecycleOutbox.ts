@@ -158,6 +158,26 @@ export class LifecycleOutbox {
   }
 }
 
+/**
+ * S3-4：启动对账。进程在 enqueue 与 settle 之间崩掉时，重启后必须能看见这条 pending，
+ * 而不是当它没发生过。这里只做「可证事实优先」的对账：
+ *   · 审计能证明已 applied（同 proposal_id 且 status=applied）→ 落 applied，清掉僵尸 pending；
+ *   · 其余保持 pending 并记录 `restart_pending_requires_manual_reapply`（attempts+1），
+ *     审批签名不落盘、无法在重启后自动重放，绝不伪造成功、也不静默丢弃。
+ */
+export async function reconcilePendingOnRestart(
+  outbox: LifecycleOutbox,
+  wasApplied: (entry: LifecycleOutboxEntry) => Promise<boolean>,
+): Promise<{ processed: number; failed: number; resumed: number }> {
+  let resumed = 0;
+  const r = await outbox.replayPending(async (entry) => {
+    if (await wasApplied(entry)) return { status: 'applied' as const, reason: 'restart_reconciled_applied' };
+    resumed += 1;
+    return { status: 'pending' as const, reason: 'restart_pending_requires_manual_reapply' };
+  });
+  return { ...r, resumed };
+}
+
 /** Node 文件实现：整份读、临时文件 + rename 原子覆盖写（不留在半截状态） */
 export function createFileOutboxIo(filePath: string): OutboxIo {
   return {

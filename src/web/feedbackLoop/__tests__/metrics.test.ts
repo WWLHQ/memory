@@ -191,6 +191,17 @@ describe('反馈闭环看板 · 指标口径', () => {
     expect(snap.lifecycleBoard.conflict).toBe(1);
   });
 
+  it('S3-5：给了 lifecycle:op plan 读数就用同一快照（含派生候选），不再本地少算', () => {
+    const snap = buildFeedbackLoopSnapshot({
+      memories: [], audits: [], growth: growth(), growthFromLedger: true, purification: EMPTY_PURIFY, now: NOW,
+      lifecyclePlan: { candidate: 3, blocked: 2 },
+    });
+    const col = Object.fromEntries(snap.lifecycleBoard.columns.map((c) => [c.key, c.metric.value]));
+    expect(col.candidate).toBe(3);
+    expect(snap.lifecycleBoard.blocked).toBe(2);
+    expect(snap.lifecycleBoard.columns[0].metric.source).toContain('lifecycle:op plan');
+  });
+
   it('collect 读取 gcFull 的扁平字段，不因 r.report 缺失而补 0', async () => {
     const audits = [audit('recall', NOW - DAY, {}, 'rec_a')];
     const storage = {

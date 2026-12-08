@@ -40,19 +40,70 @@ function requireAdmin(acct: McpAccount, action: string): void {
   if (!isAdmin(acct)) throw new Error(`lifecycle_op(action=${action}) 仅管理员可用（当前令牌非 admin）`);
 }
 
+/** S3-6 角色矩阵：member 可建议（plan），审批/执行 = admin 或私有项目 owner（G05.2 同口径）。
+ *  单一判据，approve 与 apply 共用；项目未登记 fail-closed。 */
+async function requireApprover(storage: StorageBackend, acct: McpAccount, proposal: LifecycleProposal, action: string): Promise<void> {
+  if (isAdmin(acct)) return;
+  const project = await storage.getProject(proposal.project_id);
+  if (project?.kind === 'user' && project.owner_user_id === acct.user_id) return;
+  throw new Error(
+    project?.kind === 'user'
+      ? `lifecycle_op(action=${action})：私有项目 ${proposal.project_id} 的 owner 不是当前用户，拒绝审批`
+      : `lifecycle_op(action=${action})：仅管理员或私有项目 owner 可审批（${proposal.project_id} 非当前用户私有池）`,
+  );
+}
+
+/** S3-3：plan/approve/apply 都要能看见派生记录候选——从派生库读记录与证据行，读不到如实缺省。 */
+async function loadReflectionCandidates(storage: StorageBackend, projectId: string) {
+  const store = storage.reflections;
+  if (!store) return undefined;
+  try {
+    const records = await store.listReflections(projectId ? { project_id: projectId } : {});
+    const evidence: Record<string, Array<{ mem_id: string; content_hash: string }>> = {};
+    for (const r of records.slice(0, 200)) {
+      const rows = await store.listReflectionEvidence(r.reflection_id);
+      evidence[r.reflection_id] = rows.map((e) => ({ mem_id: e.mem_id, content_hash: e.content_hash }));
+    }
+    return { records, evidence };
+  } catch {
+    return undefined; // 读失败 ≠ 没有候选；宁可少列也不编造
+  }
+}
+
 async function findProposal(
   storage: StorageBackend, projectId: string, proposalId: string, now: number,
 ): Promise<LifecycleProposal> {
-  const [memories, audits] = await Promise.all([
+  const [memories, audits, reflections] = await Promise.all([
     storage.listMemories(projectId ? { project_id: projectId } : {}),
     storage.queryAudit({}),
+    loadReflectionCandidates(storage, projectId),
   ]);
-  const found = buildLifecycleProposals(memories as Memory[], audits as AuditRecord[], now)
+  const found = buildLifecycleProposals(memories as Memory[], audits as AuditRecord[], now, reflections)
     .find((p) => p.proposal_id === proposalId);
   if (!found) {
-    throw new Error('lifecycle_op：提案不存在或已失效（目标记忆版本/证据已变化，请重新 plan）');
+    throw new Error('lifecycle_op：提案不存在或已失效（目标记忆/记录版本或证据已变化，请重新 plan）');
   }
   return found;
+}
+
+/** S3-3：apply 专用——重新演算找不到提案时（目标状态已迁移 / 证据已变 / 已执行过），
+ *  从 lifecycle_op 审计里找回该提案的最近载荷重建；签名与 CAS 门禁照常判定，不降级放行。
+ *  已 applied 的直接回提案（applyLifecycleProposal 的 replay 判定按同 request_id 命中）。 */
+async function findProposalForApply(
+  storage: StorageBackend, projectId: string, proposalId: string, now: number,
+): Promise<LifecycleProposal> {
+  try {
+    return await findProposal(storage, projectId, proposalId, now);
+  } catch (error) {
+    const rows = (await storage.queryAudit({ action: 'lifecycle_op' }))
+      .filter((r) => (r.detail?.proposal as LifecycleProposal | undefined)?.proposal_id === proposalId)
+      .sort((a, b) => b.ts - a.ts);
+    const applied = rows.find((r) => r.detail?.status === 'applied');
+    if (applied) return applied.detail.proposal as LifecycleProposal;
+    const latest = rows.find((r) => r.detail?.status === 'approved_intent' || r.detail?.status === 'blocked' || r.detail?.status === 'conflict');
+    if (latest) return latest.detail.proposal as LifecycleProposal;
+    throw error;
+  }
 }
 
 function readApproval(raw: unknown): { subject: string; approved_at: number; proposal_hash: string; signature?: string } {
@@ -94,20 +145,37 @@ export async function runLifecycleOpTool(
     if (projectId && !projectInScope(acct, projectId)) {
       throw new Error(`lifecycle_op.plan：当前令牌作用域不含项目 ${projectId}`);
     }
-    const [allMemories, allAudits] = await Promise.all([
+    const [allMemories, allAudits, reflections] = await Promise.all([
       storage.listMemories(projectId ? { project_id: projectId } : {}),
       storage.queryAudit({}),
+      loadReflectionCandidates(storage, projectId),
     ]);
     const memories = allMemories.filter((m) => memoryInAccountScope(m, acct)
       && projectInScope(acct, m.project_id));
-    const audits = allAudits.filter((a) => auditInAccountScope(a, acct));
-    const proposals = buildLifecycleProposals(memories as Memory[], audits as AuditRecord[], now())
-      .filter((p) => !projectId || p.project_id === projectId);
+    // S3-6：候选证据的可见性按「被引用的记忆」判定，不按反馈人——
+    // 管理员/他人对成员自有记忆的显式拒绝，是 owner 做治理决策的必要证据。
+    // 放宽仅限本 plan 演算：引用了作用域外记忆的行仍然不可见。
+    const scopeMemIds = new Set(memories.map((m) => m.mem_id));
+    const refsScopeMemoryOnly = (a: AuditRecord): boolean => {
+      const d = (a.detail ?? {}) as Record<string, unknown>;
+      const event = typeof d.event === 'object' && d.event !== null ? (d.event as { mem_id?: unknown }) : null;
+      const rows = Array.isArray(d.evidence_objects) ? (d.evidence_objects as Array<{ mem_id?: unknown }>) : [];
+      const ids = [d.mem_id, event?.mem_id, ...rows.map((r) => r?.mem_id),
+        ...(Array.isArray(d.mems) ? (d.mems as unknown[]) : [])]
+        .filter((v): v is string => typeof v === 'string' && v.length > 0);
+      return ids.length > 0 && ids.every((id) => scopeMemIds.has(id));
+    };
+    const audits = allAudits.filter((a) => auditInAccountScope(a, acct) || refsScopeMemoryOnly(a));
+    const proposals = buildLifecycleProposals(memories as Memory[], audits as AuditRecord[], now(), reflections)
+      .filter((p) => !projectId || p.project_id === projectId)
+      // 成员只看得到自己作用域内的提案（私有池 + 共享）；派生记录候选按项目归属过滤
+      .filter((p) => p.target_reflection_id === null || projectInScope(acct, p.project_id));
     return {
       action, project_id: projectId || null, dry_run: true, writes: 0,
       count: proposals.length,
       candidates: proposals.map((p) => ({
-        proposal_id: p.proposal_id, mem_id: p.mem_id, project_id: p.project_id,
+        proposal_id: p.proposal_id, mem_id: p.mem_id || null, project_id: p.project_id,
+        target_reflection_id: p.target_reflection_id,
         stage: p.stage, action: p.action, risk: p.risk, reason: p.reason,
         target_version: p.target_version, target_content_hash: p.target_content_hash,
         proposed_patch: p.proposed_patch,
@@ -119,11 +187,36 @@ export async function runLifecycleOpTool(
   if (action !== 'approve' && action !== 'apply') {
     throw new Error(`lifecycle_op.action 非法：${action}（允许 plan / approve / apply / outbox）`);
   }
-  requireAdmin(acct, action);
   const proposalId = typeof args.proposal_id === 'string' ? args.proposal_id.trim() : '';
   if (!proposalId) throw new Error('lifecycle_op.proposal_id 必填（来自 action=plan）');
   const projectId = typeof args.project_id === 'string' ? args.project_id : '';
-  const proposal = await findProposal(storage, projectId, proposalId, now());
+  let proposal: LifecycleProposal;
+  try {
+    proposal = action === 'apply'
+      ? await findProposalForApply(storage, projectId, proposalId, now())
+      : await findProposal(storage, projectId, proposalId, now());
+  } catch (error) {
+    // apply 专用重放口：提案执行后状态已迁移（如 refresh 后 stale_pending→active），
+    // 重新演算不再出候选——此时按「同提案 + 同主体」的已生效审计判重放，不挡恢复路径。
+    if (action !== 'apply') throw error;
+    const replayRequestId = `req_${sha256hex(proposalId + acct.user_id).slice(0, 32)}`;
+    const previous = await storage.queryAudit({ request_id: replayRequestId, action: 'lifecycle_op' });
+    const appliedRow = previous.find((row) => row.detail?.status === 'applied');
+    if (!appliedRow) throw error;
+    if (opts.outbox) await opts.outbox.settle(proposalId, 'applied');
+    return {
+      action, status: 'applied', audit_request_id: replayRequestId,
+      proposal_id: proposalId,
+      mem_id: (appliedRow.detail?.proposal as LifecycleProposal | undefined)?.mem_id ?? null,
+      version: null, replayed: true,
+    };
+  }
+  // S3-6：作用域门禁先拦（比 owner 判定更早、不泄露归属细节，见 mcpLifecycleTools.test S3-6）
+  if (!projectInScope(acct, proposal.project_id)) {
+    throw new Error(`lifecycle_op(action=${action})：当前令牌作用域不含项目 ${proposal.project_id}`);
+  }
+  // 审批/执行 = admin 或私有项目 owner；越权显式拒绝，不静默降级
+  await requireApprover(storage, acct, proposal, action);
 
   // P2-6：审批密钥是「签名审批」承诺的前提。缺文件时既不冒充已签名，也不允许无签名执行，
   // 直接失败并点名配置（本机桌面装配总会传 keys/lifecycle-approval.key）。
@@ -138,6 +231,13 @@ export async function runLifecycleOpTool(
     const approvedAt = now();
     const sig = signApproval(proposal, subject, approvedAt, key);
     const approved = approveLifecycleProposal(proposal, subject, approvedAt, sig);
+    // S3-3：审批意图落审计（含完整提案载荷）——apply 在目标状态迁移后仍能按载荷重建并诚实判定 CAS，
+    // 而不是因「重新演算不出候选」把已签名审批变成废纸。仍不改记忆、不动 outbox。
+    await storage.appendAudit({
+      request_id: `req_${sha256hex(`approve:${proposal.proposal_id}:${subject}`).slice(0, 32)}`,
+      action: 'lifecycle_op', ts: approvedAt, project_id: proposal.project_id,
+      detail: { proposal, actor: subject, status: 'approved_intent' },
+    });
     return {
       action, signature_status: 'signed',
       proposal_id: proposal.proposal_id, mem_id: proposal.mem_id,

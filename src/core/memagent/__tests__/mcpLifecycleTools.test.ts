@@ -111,8 +111,9 @@ describe('lifecycle_op：执行器对外暴露', () => {
     }, ADMIN, opts)).rejects.toThrow(/不一致/);
 
     await storage.putMemory(reflectMemoryRow({ version: 2, confidence: 0.8 }));
-    await expect(runLifecycleOpTool(storage, { action: 'apply', proposal_id: pid, approval: approved.approval }, ADMIN, opts))
-      .rejects.toThrow(/提案不存在或已失效/);
+    // S3-3 口径：目标版本已变 → apply 返回 conflict（CAS 冲突可见），绝不错改新版本
+    const drifted = await runLifecycleOpTool(storage, { action: 'apply', proposal_id: pid, approval: approved.approval }, ADMIN, opts) as { status: string };
+    expect(drifted.status).toBe('conflict');
     expect(await storage.getMemory('m1')).toMatchObject({ version: 2, confidence: 0.8 });
   });
 
@@ -145,5 +146,256 @@ describe('lifecycle_op：执行器对外暴露', () => {
     expect(withBox.available).toBe(true);
     expect(withBox.summary.pending).toBe(1);
     expect(withBox.pending[0].proposal_id).toBe('p1');
+  });
+});
+
+/** ===== S3 闭环（2026-12-08）：六类候选 + refresh/supersede/revoke 可执行 + 角色矩阵 ===== */
+import { reflectionBundle } from './reflectionFixtures.ts';
+import { applyLifecycleProposal } from '../lifecycleProposal.ts';
+import { approveLifecycleProposal, proposalHash } from '../lifecycleProposal.ts';
+import type { ReflectionBundle } from '../reflectionStore.ts';
+
+async function saveBundle(storage: InMemoryStorage, bundle: ReflectionBundle): Promise<void> {
+  await storage.reflections.saveReflection(bundle);
+}
+
+function evidenceRow(reflection_id: string, mem: { mem_id: string; content: string }, version = 1) {
+  return {
+    reflection_id, version, ref: `E-${mem.mem_id}`, mem_id: mem.mem_id, layer: 'L2',
+    mem_version: version, content_hash: sha256hex(mem.content), excerpt_hash: 'x', score: null, recall_request_id: null,
+  };
+}
+
+describe('S3：六类候选与派生记录执行', () => {
+  it('S3-2 plan 列出六类候选：refresh / supersede / revoke / quarantine / merge / archive，理由风险证据齐全', async () => {
+    const storage = new InMemoryStorage();
+    const m1 = reflectMemoryRow({ confidence: 0.3 }); // quarantine：2 次显式拒绝 + confidence < 0.4
+    const cold = reflectMemoryRow({ mem_id: 'm_cold', content: '冷记忆：早年的临时记录。', decay_class: 'cold' });
+    const dup1 = reflectMemoryRow({ mem_id: 'm_dup1', content: '完全重复的一句话。' });
+    const dup2 = reflectMemoryRow({ mem_id: 'm_dup2', content: '完全重复的一句话。', created_at: 2 });
+    const live = reflectMemoryRow({ mem_id: 'm_live', content: '仍有效的证据行。' });
+    for (const m of [m1, cold, dup1, dup2, live]) await storage.putMemory(m);
+    // quarantine：2 次显式拒绝 + confidence 0.3（cold 不拒 → 不混入）
+    for (const recall_id of ['q1', 'q2']) {
+      await storage.appendAudit({ request_id: recall_id, action: 'recall', ts: 1, project_id: 'P1',
+        detail: { mems: ['m1'], evidence_objects: [{ mem_id: 'm1', version: 1, content_hash: sha256hex(reflectMemoryRow().content) }] } });
+      await recordFeedbackEvent(storage, { recall_id, mem_id: 'm1', verdict: 'reject', signal: 'explicit', actor: 'u1', source: 'recall_card' });
+    }
+    // 派生记录：refresh（stale_pending，证据可读）/ supersede（同题新版）/ revoke（证据已死）
+    await saveBundle(storage, reflectionBundle({
+      reflection: { reflection_id: 'r_stale', project_id: 'P1', status: 'stale_pending', topic_key: null },
+      evidence: [evidenceRow('r_stale', live)],
+    }));
+    await saveBundle(storage, reflectionBundle({
+      reflection: { reflection_id: 'r_sup_old', project_id: 'P1', status: 'active', topic_key: 'tk', version: 1 },
+      evidence: [evidenceRow('r_sup_old', live)],
+    }));
+    await saveBundle(storage, reflectionBundle({
+      reflection: {
+        reflection_id: 'r_sup_new', project_id: 'P1', status: 'active', topic_key: 'tk', version: 2,
+        content: '同主题更新版本，内容不同。',
+      },
+      evidence: [evidenceRow('r_sup_new', live)],
+    }));
+    await saveBundle(storage, reflectionBundle({
+      reflection: { reflection_id: 'r_dead', project_id: 'P1', status: 'active', topic_key: null },
+      evidence: [evidenceRow('r_dead', { mem_id: 'm_gone', content: '已删除记忆的旧正文' })],
+    }));
+
+    const plan = await runLifecycleOpTool(storage, { action: 'plan' }, ADMIN) as {
+      candidates: Array<{ action: string; risk: string; reason: string; target_reflection_id: string | null; proposed_patch: Record<string, unknown>; evidence_count: number }>;
+    };
+    const actions = plan.candidates.map((c) => c.action);
+    for (const a of ['refresh', 'supersede', 'revoke', 'quarantine', 'merge', 'archive']) {
+      expect(actions, `缺少 ${a} 候选：${JSON.stringify(actions)}`).toContain(a);
+    }
+    const sup = plan.candidates.find((c) => c.action === 'supersede')!;
+    expect(sup.target_reflection_id).toBe('r_sup_old');
+    expect(sup.proposed_patch.superseded_by).toBe('r_sup_new');
+    const revoke = plan.candidates.find((c) => c.action === 'revoke')!;
+    expect(revoke.risk).toBe('high');
+    expect(revoke.reason).toContain('证据已失效');
+    for (const c of plan.candidates) expect(c.reason.length).toBeGreaterThan(4);
+  });
+
+  it('S3-3 refresh 全链路：approve→apply 复核激活（verified_at 落值），重放 replayed', async () => {
+    const dir = await tempDir();
+    const storage = new InMemoryStorage();
+    const live = reflectMemoryRow({ mem_id: 'm_live', content: '仍有效的证据行。' });
+    await storage.putMemory(live);
+    await saveBundle(storage, reflectionBundle({
+      reflection: { reflection_id: 'r_stale', project_id: 'P1', status: 'stale_pending', topic_key: null, last_verified_at: null },
+      evidence: [evidenceRow('r_stale', live)],
+    }));
+    const opts = { approvalKeyFile: join(dir, 'lifecycle-approval.key') };
+    const plan = await runLifecycleOpTool(storage, { action: 'plan' }, ADMIN) as {
+      candidates: Array<{ proposal_id: string; action: string; target_reflection_id: string | null }>;
+    };
+    const cand = plan.candidates.find((c) => c.action === 'refresh')!;
+    expect(cand.target_reflection_id).toBe('r_stale');
+    const approved = await runLifecycleOpTool(storage, { action: 'approve', proposal_id: cand.proposal_id }, ADMIN, opts) as {
+      approval: { subject: string; approved_at: number; proposal_hash: string; signature: string };
+    };
+    const applied = await runLifecycleOpTool(storage, {
+      action: 'apply', proposal_id: cand.proposal_id, approval: approved.approval,
+    }, ADMIN, opts) as { status: string; replayed: boolean };
+    expect(applied.status).toBe('applied');
+    expect(applied.replayed).toBe(false);
+    const rec = await storage.reflections.getReflection('r_stale');
+    expect(rec?.status).toBe('active');
+    expect(rec?.last_verified_at).not.toBeNull();
+    // 重放：同 request 再 apply → applied+replayed，不二次改状态
+    const again = await runLifecycleOpTool(storage, {
+      action: 'apply', proposal_id: cand.proposal_id, approval: approved.approval,
+    }, ADMIN, opts) as { status: string; replayed: boolean };
+    expect(again).toMatchObject({ status: 'applied', replayed: true });
+    const audit = (await storage.queryAudit({ action: 'lifecycle_op' })).filter((a) => a.detail.status === 'applied');
+    expect(audit.some((a) => a.detail.after_status === 'active' && a.detail.target === 'reflection')).toBe(true);
+  });
+
+  it('S3-3 CAS 冲突可见：审批后状态被并发迁移 → conflict，绝不错改', async () => {
+    const dir = await tempDir();
+    const storage = new InMemoryStorage();
+    const live = reflectMemoryRow({ mem_id: 'm_live', content: '仍有效的证据行。' });
+    await storage.putMemory(live);
+    await saveBundle(storage, reflectionBundle({
+      reflection: { reflection_id: 'r_stale', project_id: 'P1', status: 'stale_pending', topic_key: null },
+      evidence: [evidenceRow('r_stale', live)],
+    }));
+    const opts = { approvalKeyFile: join(dir, 'lifecycle-approval.key') };
+    const plan = await runLifecycleOpTool(storage, { action: 'plan' }, ADMIN) as {
+      candidates: Array<{ proposal_id: string; action: string }>;
+    };
+    const cand = plan.candidates.find((c) => c.action === 'refresh')!;
+    const approved = await runLifecycleOpTool(storage, { action: 'approve', proposal_id: cand.proposal_id }, ADMIN, opts) as {
+      approval: { subject: string; approved_at: number; proposal_hash: string; signature: string };
+    };
+    // 并发：另一条路径先把记录复活（from=stale_pending 抢先成功）
+    expect(await storage.reflections.setReflectionStatus('r_stale', 'active', { now: 5, from: 'stale_pending' })).toBe(true);
+    const applied = await runLifecycleOpTool(storage, {
+      action: 'apply', proposal_id: cand.proposal_id, approval: approved.approval,
+    }, ADMIN, opts) as { status: string };
+    expect(applied.status).toBe('conflict');
+    const rec = await storage.reflections.getReflection('r_stale');
+    expect(rec?.status).toBe('active'); // 未被二次改写
+    // 冲突归因可辨：是「目标状态漂移」这一层拦下的，不是深层 CAS 兜底
+    const conflictRow = (await storage.queryAudit({ action: 'lifecycle_op' })).find((a) => a.detail?.status === 'conflict');
+    expect(conflictRow?.detail?.reason).toBe('refresh_target_status_changed');
+    const blocked = (await storage.queryAudit({ action: 'lifecycle_op' })).some((a) => a.detail.status === 'conflict');
+    expect(blocked).toBe(true);
+  });
+
+  it('S3-3 supersede/revoke 可执行：旧版标 superseded（历史版本保留）/ revoke 后 revoked', async () => {
+    const dir = await tempDir();
+    const storage = new InMemoryStorage();
+    const live = reflectMemoryRow({ mem_id: 'm_live', content: '仍有效的证据行。' });
+    await storage.putMemory(live);
+    await saveBundle(storage, reflectionBundle({
+      reflection: { reflection_id: 'r_old', project_id: 'P1', status: 'active', topic_key: 'tk', version: 1 },
+      evidence: [evidenceRow('r_old', live)],
+    }));
+    await saveBundle(storage, reflectionBundle({
+      reflection: {
+        reflection_id: 'r_new', project_id: 'P1', status: 'active', topic_key: 'tk', version: 2,
+        content: '同主题更新版本。',
+      },
+      evidence: [evidenceRow('r_new', live)],
+    }));
+    await saveBundle(storage, reflectionBundle({
+      reflection: { reflection_id: 'r_dead', project_id: 'P1', status: 'active', topic_key: null },
+      evidence: [evidenceRow('r_dead', { mem_id: 'm_gone', content: '已删除记忆的旧正文' })],
+    }));
+    const opts = { approvalKeyFile: join(dir, 'lifecycle-approval.key') };
+    const plan = await runLifecycleOpTool(storage, { action: 'plan' }, ADMIN) as {
+      candidates: Array<{ proposal_id: string; action: string; target_reflection_id: string | null }>;
+    };
+    for (const action of ['supersede', 'revoke'] as const) {
+      const cand = plan.candidates.find((c) => c.action === action)!;
+      const approved = await runLifecycleOpTool(storage, { action: 'approve', proposal_id: cand.proposal_id }, ADMIN, opts) as {
+        approval: { subject: string; approved_at: number; proposal_hash: string; signature: string };
+      };
+      const applied = await runLifecycleOpTool(storage, {
+        action: 'apply', proposal_id: cand.proposal_id, approval: approved.approval,
+      }, ADMIN, opts) as { status: string };
+      expect(applied, `${action} 应 applied`).toMatchObject({ status: 'applied' });
+    }
+    expect((await storage.reflections.getReflection('r_old'))?.status).toBe('superseded');
+    expect((await storage.reflections.getReflection('r_old'))?.superseded_by).toBe('r_new');
+    expect((await storage.reflections.getReflection('r_dead'))?.status).toBe('revoked');
+    // 历史保留：三个记录的版本行都还在
+    expect(await storage.reflections.listReflectionVersions('r_old')).toHaveLength(1);
+    expect(await storage.reflections.listReflectionVersions('r_new')).toHaveLength(1);
+    expect(await storage.reflections.listReflectionVersions('r_dead')).toHaveLength(1);
+  });
+
+  it('S3-3 派生库缺省：apply blocked reflection_store_not_available，不假装成功', async () => {
+    const storage = new InMemoryStorage();
+    const now = 1_000_000;
+    const proposal: Parameters<typeof applyLifecycleProposal>[1] = {
+      proposal_id: 'prop_x', policy_version: 'lifecycle-v1', stage: 'approved', action: 'refresh',
+      project_id: 'P1', mem_id: '', target_reflection_id: 'r_x', target_version: 1, target_content_hash: 'h',
+      reason: '测试', observed_at: now, evidence_event_ids: [], risk: 'low', proposed_patch: {},
+      approval: { subject: 'u1', approved_at: now },
+    };
+    // 未装配 reflections 端口的后端：如实 blocked，不抛「不可用」以外的假成功
+    const bare = Object.assign(Object.create(Object.getPrototypeOf(storage)), storage) as InMemoryStorage & { reflections?: unknown };
+    delete (bare as { reflections?: unknown }).reflections;
+    const r = await applyLifecycleProposal(bare as never, proposal, 'u1', now);
+    expect(r).toMatchObject({ status: 'blocked' });
+    const audit = (await storage.queryAudit({ action: 'lifecycle_op' })).at(-1);
+    expect(audit?.detail).toMatchObject({ status: 'blocked', reason: 'reflection_store_not_available' });
+    expect(proposalHash(approveLifecycleProposal(proposal, 'u1', now))).toBeTruthy();
+  });
+
+  it('S3-6 角色矩阵：私有项目 owner 可审批执行；共享项目成员仅可 plan；他人私有池拒绝', async () => {
+    const dir = await tempDir();
+    const storage = new InMemoryStorage();
+    await storage.createProject({ project_id: 'P-u9', kind: 'user', owner_user_id: 'u9', created_by: 'u9' });
+    await storage.createProject({ project_id: 'P-u2', kind: 'user', owner_user_id: 'u2', created_by: 'u2' });
+    const own = reflectMemoryRow({ mem_id: 'm_own', project_id: 'P-u9', content: 'u9 私有池里的记忆。' });
+    const others = reflectMemoryRow({ mem_id: 'm_u2', project_id: 'P-u2', content: 'u2 私有池里的记忆。' });
+    for (const m of [own, others]) {
+      await storage.putMemory(m);
+      for (const recall_id of [`${m.mem_id}-r1`, `${m.mem_id}-r2`]) {
+        await storage.appendAudit({ request_id: recall_id, action: 'recall', ts: 1, project_id: m.project_id,
+          detail: { mems: [m.mem_id], evidence_objects: [{ mem_id: m.mem_id, version: 1, content_hash: sha256hex(m.content) }] } });
+        await recordFeedbackEvent(storage, { recall_id, mem_id: m.mem_id, verdict: 'reject', signal: 'explicit', actor: 'u1', source: 'recall_card' });
+      }
+    }
+    const opts = { approvalKeyFile: join(dir, 'lifecycle-approval.key') };
+    const plan = await runLifecycleOpTool(storage, { action: 'plan' }, MEMBER) as {
+      candidates: Array<{ proposal_id: string; project_id: string; mem_id: string | null; action: string }>;
+    };
+    // member 可建议：能看到自己私有池的候选
+    const ownCand = plan.candidates.find((c) => c.project_id === 'P-u9' && c.mem_id === 'm_own');
+    expect(ownCand).toBeTruthy();
+    // owner 审批 + 执行自己的私有池提案 → 全链路成功
+    const approved = await runLifecycleOpTool(storage, { action: 'approve', proposal_id: ownCand!.proposal_id }, MEMBER, opts) as {
+      approval: { subject: string; approved_at: number; proposal_hash: string; signature: string };
+    };
+    expect(approved.approval.subject).toBe('u9');
+    const applied = await runLifecycleOpTool(storage, {
+      action: 'apply', proposal_id: ownCand!.proposal_id, approval: approved.approval,
+    }, MEMBER, opts) as { status: string };
+    expect(applied.status).toBe('applied');
+    // 共享池提案：member 审批被拒（仅管理员或私有项目 owner）
+    await rejectedMemory(storage);
+    const sharedPlan = await runLifecycleOpTool(storage, { action: 'plan' }, ADMIN) as {
+      candidates: Array<{ proposal_id: string; project_id: string; mem_id: string | null }>;
+    };
+    const shared = sharedPlan.candidates.find((c) => c.project_id === 'P1' && c.mem_id === 'm1');
+    expect(shared).toBeTruthy();
+    await expect(runLifecycleOpTool(storage, { action: 'approve', proposal_id: shared!.proposal_id }, MEMBER))
+      .rejects.toThrow(/仅管理员或私有项目 owner/);
+    // 他人私有池：作用域门禁先拦（比 owner 判定更早、不泄露归属细节），同样拒绝
+    const u2Cand = sharedPlan.candidates.find((c) => c.project_id === 'P-u2');
+    expect(u2Cand).toBeTruthy();
+    await expect(runLifecycleOpTool(storage, { action: 'approve', proposal_id: u2Cand!.proposal_id }, MEMBER))
+      .rejects.toThrow(/作用域不含项目 P-u2/);
+    // admin 不受限
+    const adminApproved = await runLifecycleOpTool(storage, { action: 'approve', proposal_id: shared!.proposal_id }, ADMIN, opts) as {
+      approval: { subject: string };
+    };
+    expect(adminApproved.approval.subject).toBe('u1');
   });
 });

@@ -6,6 +6,7 @@ import { useHostTheme } from '../shared/hostTheme.ts';
 import { uiLog } from '../shared/actionLog.ts';
 import { requestShellView } from '../shared/shellNavigate.ts';
 import { collectFeedbackLoopSnapshot, FEEDBACK_WINDOW_DAYS, type FeedbackLoopSnapshot, type MetricValue } from './metrics.ts';
+import { planLifecycle } from '../lifecycle/lifecycleOpApi.ts';
 import '../shared/p7FeedbackBoard.css';
 
 type Tone = 'ok' | 'warn' | 'bad' | 'muted';
@@ -87,9 +88,17 @@ export function FeedbackLoopPage() {
     try {
       const storage = getKernelStorage();
       const ma = getKernel();
+      // S3-5：看板与生命周期页共用同一次 plan 演算（含派生记录候选）；取不到时如实退回本地演算。
+      const plan = await planLifecycle().catch(() => null);
+      const lifecyclePlan = plan ? {
+        candidate: plan.candidates.filter((c) => c.stage === 'candidate').length,
+        blocked: plan.candidates.filter((c) => c.stage === 'blocked').length,
+      } : undefined;
       const next = await collectFeedbackLoopSnapshot(
         storage,
         () => ma.gcFull({ project_id: 'P1', dry_run: true }),
+        Date.now(),
+        lifecyclePlan,
       );
       setSnap(next);
       uiLog('ui', 'feedback-loop:loaded', { metrics: next.metrics.length });
@@ -160,6 +169,7 @@ export function FeedbackLoopPage() {
     return (
       <div className="empty-block" data-testid="fb-empty">
         <div className="ec">◌</div><b>账本里还没有反馈</b>
+        <span>窗口 {snap?.windowDays ?? FEEDBACK_WINDOW_DAYS} 天 · 窗口内召回 0 条 · 最近事件：窗口内无 · 数据源：本机审计（只读）</span>
         <span>有召回反馈后，这里显示覆盖率与生命周期。</span>
         <button className="btn sm" type="button" onClick={() => requestShellView('feedback')}>去反馈页</button>
       </div>
