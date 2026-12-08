@@ -2222,19 +2222,27 @@ status: draft
 
 ## 记忆反思（Reflect）：只读实现与反馈/生命周期闭环（2026-11-29）
 
-> `reflect_memory` 已注册为第 15 个 MCP 工具，仅开放只读综合。R6 派生记录持久化/outbox、R11 看板与 Reflect 写回未实现；相关路径必须明确拒绝，不得把提案或 pending 写成已生效。
+> `reflect_memory` 已注册为第 15 个 MCP 工具，仅开放只读综合。运行记录持久化（S1-A）、派生记录四表与 stale 读路径（S1-B1）、派生证据注入（S1-B2，默认关）、stale outbox + 60s 消费（S1-4）、记录页改读 `reflect_runs`（S1-5）均已接线；**仍未实现**：写回审批（S2，故生产环境暂无 `reflections` 写入者）、R11 看板、生命周期 `refresh/supersede/revoke` 执行（S3）。相关路径必须明确拒绝，不得把提案或 pending 写成已生效。
 
 | 交付物 | 落点 | 说明 |
 |---|---|---|
 | 全真回显 | `echoFacts.ts` / `recallInsight.ts` / `mcpRecall.ts` | 统一 `EchoSnapshot`，actual/provider_reported/derived/estimated/unavailable 分型；无单价不补零 |
-| 只读 Reflect | `reflectContract.ts` / `reflectionService.ts` / `mcpReflectTool.ts` | 受限输入、单轮 Recall、证据版本/哈希复核、严格 JSON/Schema/引用/冲突校验、真实 usage 与审计 |
+| 只读 Reflect | `reflectContract.ts` / `reflectionService.ts` / `mcpReflectTool.ts` | 受限输入、多次补查 Recall、证据版本/哈希复核、严格 JSON/Schema/引用/冲突校验、真实 usage 与审计 |
+| 运行记录持久化 | `reflectionStore.ts` / `sqliteStorage.ts` / `storage.ts` / `types.ts` | S1-A：成功运行落 `reflect_runs`（UPSERT 幂等），`request_id` 可回放；落盘失败只降级为不可回放，结论与审计不变 |
+| 派生知识存储 | `reflectionStore.ts#ReflectionDerivedStore` / `reflectionDerivedSqlite.ts` / `storage.ts` / `sqliteStorage.ts` | S1-B1：`reflections` + 版本 + 证据 + 链接四表同事务落；按项目/类型/状态分页；`findReflectionsByEvidence` 源记忆被删后仍可追；状态迁移吃 `from` 守卫 |
+| 派生知识读校验 | `reflectionRetrieval.ts` / `reflectionService.ts` | S1-B1：Reflect 前复核派生记录当前版本的全部证据哈希，不一致/源已删 → `stale_pending`；判定复用 `propagateReflectionStaleness`，端口缺失/读错只降级并进审计 |
+| 派生证据注入 | `reflectionRetrieval.ts#loadDerivedEvidence` / `reflectionService.ts#modelPrompt` / `#parseModelOutput` / `#fitPromptBudget` | S1-B2：同项目 active 记录按相关度/类型/复核时间/证据数排序，上限 min(3, 预算/3)；注入前重校验哈希；prompt 里 `DERIVED`(M*) 与 `EVIDENCE`(FACT,E*) 分开，结论必须至少引 1 条 E*；超预算先丢派生条目；`reflect.derived_in_reflect` 缺省关 |
+| 派生失效 outbox | `reflectionOutbox.ts` / `sqliteStorage.ts` / `storage.ts` | S1-4：写路径 `putMemory`/CAS/`deleteMemory` 在同一事务（`BEGIN IMMEDIATE`）登记事件；新插入与「正文没变」不登记；同批同 `mem_id` 折叠为最后一次；`processed_at`/`result` 用 COALESCE 保幂等，失败只记 `error` 不无限重试 |
+| 60s 后台消费 | `reflectStaleSweep.ts` / `src/electron/main.ts` | S1-4：`setInterval(60_000)` + `unref`，每轮重读 `reflect.stale_sweep`（参数页保存即生效）；开关关不读库、空跑不写日志；单批上限 50，消费逻辑只在 core `consumeStaleOutbox`，不另写判定 |
+| 反思开关（参数页） | `reflectionFlags.ts` / `web/params/ReflectFlagsCard.tsx` / `web/params/coreParams.ts` | S1-B2.2：四个开关（运行记录落盘 / 定时失效扫描 / 派生注入 / 本次是否用观点层）人话呈现；默认值与解析统一走服务端 `resolveReflectFlags`，页面不另写默认表；`derived_in_reflect` 关时总闸 disabled 并说明原因 |
+| 运行记录页 | `web/reflect/ReflectPage.tsx#RunsView` / `electron/reflectIpc.ts` / `web/reflect/reflectApi.ts` | S1-5：改读 `reflect_runs`（`runs=null` 表示后端无该端口 → 降级审计流水并说明「不含完整回答」）；详情弹层给完整回答/结论/证据/用量/注入清单，用量按 quality 区分模型上报与估算、缺失写「未记录」不补 0 |
 | MCP 接入 | `mcpSchema.ts` / `mcpHttp.ts` / `mcp.ts` / `electron/main.ts` | HTTP/TCP 一致分发；仅 Recall 生成回显卡；真实 provider 通过 accessor 热读取 |
 | 反馈事件 | `reflectionFeedback.ts` / `mcpManageTools.ts` / `evolution/recallEval.ts` / `evolution/loop.ts` | 卡片反馈只写事件；显式/隐式隔离；版本快照缺失或变化返回 stale；新事件进入生长采样 |
 | 生命周期 | `lifecycleProposal.ts` / `types.ts` / `fileStorage.ts` / `storage.ts` | 候选与执行分离、locked/pinned 阻断、人工审批、原子 CAS、审计失败回滚、幂等重放、stale_pending 传播函数 |
 | 工作台 UI | `src/web/reflect/` / `src/electron/reflectIpc.ts` / `src/desktop/hostBridge.ts` / `src/web/shell/views.ts` | 融合原工作台“记忆管理”组，统一命名“记忆反思 / 反思”；确认稿上方页头 + 横向八页签 + 2×2 状态卡；真实只读综合、证据反馈与项目可见历史，缺失字段不补零 |
 | 协作指针 | `AGENTS.md` §1.1 | 保持根文件精简，详细规则指向 specs |
 
-**边界**：真实 Reflection 记录存储与 outbox 尚未接线，`refresh/supersede/revoke` 明确返回 `reflection_store_not_available`；未实现 CAS 的后端拒绝生命周期执行。生命周期执行器仅限受信内核调用，审批无签名、未对外开放。回显必须区分 actual / provider_reported / derived / estimated / mixed / unavailable，无单价不补零；隐式反馈永不直接改 trust 或生命周期。详细验收与未完成项见 `specs/tasks/REFLECT-MEMORY.md`。
+**边界**：outbox 已接线（S1-4：写路径同事务登记 + 60s 消费），但 `reflections` 的生产写入者仍缺（写回审批属 S2），所以真机上消费到的「0 事件」是预期、不是链路不通；`refresh/supersede/revoke` 无论后端是否具备 `reflections` 端口，当前一律返回 `reflection_store_not_available`（`lifecycleProposal.ts:163`，S3 再放开）；未实现 CAS 的后端拒绝生命周期执行。生命周期执行器仅限受信内核调用，审批无签名、未对外开放。回显必须区分 actual / provider_reported / derived / estimated / mixed / unavailable，无单价不补零；隐式反馈永不直接改 trust 或生命周期。详细验收与未完成项见 `specs/tasks/REFLECT-MEMORY.md`。
 
 ## 网页端接入：一键清理异常（2026-11-29）
 

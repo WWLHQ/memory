@@ -199,6 +199,7 @@ async function refreshHybridFlags(): Promise<void> {
 import { FakeLlmProvider } from '../core/memagent/llm.ts';
 import { runReflectTool } from '../core/memagent/mcpReflectTool.ts';
 import { createReflectIpcHandlers } from './reflectIpc.ts';
+import { startReflectStaleSweep } from './reflectStaleSweep.ts';
 import { createLifecycleIpcHandler } from './lifecycleIpc.ts';
 import { readFile, appendFile, mkdir, writeFile, copyFile, readdir, unlink, stat } from 'node:fs/promises';
 import { join, extname, normalize, sep, basename, dirname } from 'node:path';
@@ -4266,6 +4267,12 @@ async function bootstrap(): Promise<void> {
   }, 30_000);
   l0Sweeper.unref?.();
   l0VaultRef = l0Vault;
+  // S1-4：stale outbox 消费（60s）。写路径已在同一事务登记「源记忆变了」，
+  // 这里只是定时把未处理事件兑现成 stale_pending；开关 reflect.stale_sweep 关着时空转不读库。
+  startReflectStaleSweep({
+    storage,
+    log: (event, data) => { void mlog(event, data); },
+  });
   void mlog('bootstrap:l0-vault-ready', { keyring: l0KeyringFile, ...(await l0Vault.status()) });
 
   const agentOnboard = await createAgentOnboardServer({

@@ -678,6 +678,8 @@ export type AuditAction =
   | 'recall' | 'write' | 'graft' | 'gc' | 'auto_bind' | 'unbound' | 'sync'
   | 'reflect'
   | 'reflection_feedback' | 'lifecycle_op'
+  // S1-4：stale outbox 消费结果（detail = { mem_id, deleted, new_content_hash, stale_marked }）
+  | 'reflection_stale'
   | 'llm_proxy' | 'llm_fallback' | 'log_view' | 'l0_view'
   | 'l0_auth_request' | 'l0_auth_grant' | 'l0_auth_deny' | 'l0_auth_revoke' | 'l0_auth_expire'
   | 'memory_op'
@@ -1177,6 +1179,27 @@ export interface StorageBackend {
   /** 审计（append-only） */
   appendAudit(a: AuditRecord): Promise<void>;
   queryAudit(filter: AuditQueryFilter): Promise<AuditRecord[]>;
+  /**
+   * 可选（S1-A）：Reflect 运行记录（reflect_runs）落盘与回读。
+   * 未实现时 Reflect 照常可用，只是不持久化——调用方须把 run_persisted=false 写进审计，不得假装已存。
+   * 同一 request_id 重复提交按更新处理（重放幂等），绝不产生两行。
+   */
+  saveReflectRun?(run: import('./reflectionStore.ts').ReflectRunRecord): Promise<void>;
+  getReflectRun?(request_id: string): Promise<import('./reflectionStore.ts').ReflectRunRecord | null>;
+  listReflectRuns?(filter: import('./reflectionStore.ts').ReflectRunFilter): Promise<import('./reflectionStore.ts').ReflectRunRecord[]>;
+  /**
+   * 可选（S1-B）：派生知识（reflections + 版本 + 证据 + 链接，规格 §6.2 §6.3）。
+   * 只给一个端口而不是四个平铺方法：版本、证据、链接必须与记录同事务落，
+   * 拆开暴露会让调用方有机会只写一半。未实现 = 派生知识不可回放/不可追引用，
+   * 调用方必须如实降级（reflect 审计写 stale 跳过原因），不得用内存 Map 冒充已持久化。
+   */
+  reflections?: import('./reflectionStore.ts').ReflectionDerivedStore;
+  /**
+   * 可选（S1-4）：stale outbox（规格 §6.4）。
+   * 写路径在同一事务里登记「这条记忆变了」；后台 60s 消费后把相关派生记录标 stale_pending。
+   * 未实现 = 该后端只靠读路径兜底（每次 Reflect 前校验），不假装有后台失效。
+   */
+  reflectOutbox?: import('./reflectionOutbox.ts').ReflectOutboxStore;
   /**
    * 可选：列表页只读投影（批次81）。
    * 过滤语义与 queryAudit 完全一致，只是 detail 仅带白名单字段、超长值截断并标注；

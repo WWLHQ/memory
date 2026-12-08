@@ -1,5 +1,6 @@
 import { auditInAccountScope, type McpAccount } from '../core/memagent/mcpAuth.ts';
 import { projectFeedbackEvents, recordFeedbackEvent, type ReflectionFeedbackEvent } from '../core/memagent/reflectionFeedback.ts';
+import type { ReflectRunRecord } from '../core/memagent/reflectionStore.ts';
 import type { AuditRecord, StorageBackend } from '../core/memagent/types.ts';
 import type { SessionTenant } from '../shared/memoryOwnership.ts';
 import { IPC } from './ipcChannels.ts';
@@ -13,6 +14,11 @@ export interface ReflectIpcDeps {
 export interface ReflectHistory {
   reflect: AuditRecord[];
   feedback: ReflectionFeedbackEvent[];
+  /**
+   * S1-5：可回放的运行记录（reflect_runs）。
+   * null = 后端没有这个端口（如实说「不支持」，不拿审计冒充运行记录）；[] = 后端支持但本机没有记录。
+   */
+  runs: ReflectRunRecord[] | null;
 }
 
 export function createReflectIpcHandlers(deps: ReflectIpcDeps) {
@@ -84,7 +90,16 @@ export function createReflectIpcHandlers(deps: ReflectIpcDeps) {
       const feedback = projectFeedbackEvents(feedbackAudits).filter((event) =>
         visibleIds.has(event.recall_id)
         || (event.reflection_id !== null && visibleIds.has(event.reflection_id)));
-      return { reflect, feedback };
+
+      // S1-5：运行记录是「回放」的真源，审计只是流水。后端没有该端口时返回 null（页面如实降级），
+      // 不把审计行包装成运行记录。可见性与审计同口径：本人记录；管理员可看全部。
+      let runs: ReflectRunRecord[] | null = null;
+      if (typeof deps.storage.listReflectRuns === 'function') {
+        const rows = await deps.storage.listReflectRuns({ limit: limit as number });
+        const isAdmin = gate.ctx.role === 'admin';
+        runs = rows.filter((row) => isAdmin || row.user_id === gate.ctx.user_id);
+      }
+      return { reflect, feedback, runs };
     },
   };
 }

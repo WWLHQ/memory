@@ -221,8 +221,8 @@ describe('ParamsPage × 场景分组与摘要（批次63）', () => {
     render(<ParamsPage />);
     await waitFor(() => expect(screen.getByTestId('speed-mid')).toBeChecked());
 
-    expect(screen.getByTestId('sum-param-count')).toHaveTextContent('22');
-    for (const g of ['recall', 'growth', 'sync', 'audit', 'cost', 'data', 'backup', 'shell']) {
+    expect(screen.getByTestId('sum-param-count')).toHaveTextContent('26');
+    for (const g of ['recall', 'growth', 'sync', 'audit', 'cost', 'data', 'backup', 'shell', 'reflect']) {
       expect(screen.getByTestId(`param-group-${g}`)).toBeInTheDocument();
     }
     // 分组写明来源/默认值，不是平铺字段

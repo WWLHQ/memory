@@ -1,6 +1,7 @@
 ﻿import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { EchoFact } from '../../core/memagent/echoFacts.ts';
 import type { ReflectionFeedbackEvent } from '../../core/memagent/reflectionFeedback.ts';
+import type { ReflectRunRecord } from '../../core/memagent/reflectionStore.ts';
 import type { ReflectBudgetLevel, ReflectResult } from '../../core/memagent/reflectTypes.ts';
 import type { AuditRecord } from '../../core/memagent/types.ts';
 import { Icon } from '../shell/Icons.tsx';
@@ -269,28 +270,105 @@ function DetailModal({ row, result, onClose }: { row: AuditRecord; result: Refle
 
 function RunsView({ history, historyError, result }: { history: ReflectHistory | null; historyError: string | null; result: ReflectPayload | null }) {
   const [detailRow, setDetailRow] = useState<AuditRecord | null>(null);
-  return <Panel title="审计流水" footer="审计保存证据对象、引用、用量事实与冲突数，不持久化完整回答；刷新页面后，完整结果仅保留在当前标签页内。">
-    <div className="reflect-table-wrap">
-      {history === null ? <Empty title={historyError ? '真实审计不可读' : '正在读取真实审计'}>{historyError ?? '不展示虚构审计。'}</Empty>
-        : history.reflect.length === 0 ? <Empty title="暂无反思审计">执行只读综合后，这里会显示真实结果。</Empty>
-          : <table><thead><tr><th>时间</th><th>问题</th><th>项目</th><th>证据 / 冲突</th><th>模型</th><th>客户端</th><th>结果</th><th>详情</th></tr></thead><tbody>
-            {history.reflect.map((row) => {
-              const conflicts = numericValue(row.detail.conflicts);
-              return <tr key={row.request_id}>
-                <td>{time(row.ts)}</td>
-                <td className="reflect-query-cell" title={auditQuery(row.detail) || '审计未记录问题'}>{auditQuery(row.detail) || '未记录'}</td>
-                <td>{row.project_id ?? '未记录'}</td>
-                <td>{readout(evidenceValue(row.detail.evidence))} / {readout(conflicts)}</td>
-                <td>{readout(numericValue(row.detail.llm_calls))}</td>
-                <td className={row.detail.client ? 'reflect-client-cell trunc' : 'reflect-client-cell trunc is-empty'} title={clientTitle(typeof row.detail.client === 'string' ? row.detail.client : null)} data-testid={`reflect-client-${row.request_id}`}>{clientName(typeof row.detail.client === 'string' ? row.detail.client : null)}</td>
-                <td><Tag tone={row.detail.ok === true ? (conflicts !== null && conflicts > 0 ? 'warn' : 'ok') : 'bad'}>{row.detail.ok === true ? (conflicts !== null && conflicts > 0 ? '有冲突' : '完成') : '失败'}</Tag></td>
-                <td><button type="button" className="btn xs ghost" onClick={() => setDetailRow(row)}>查看</button></td>
-              </tr>;
-            })}
-          </tbody></table>}
-    </div>
-    {detailRow && <DetailModal row={detailRow} result={result} onClose={() => setDetailRow(null)} />}
+  const [detailRun, setDetailRun] = useState<ReflectRunRecord | null>(null);
+  const runs = history?.runs ?? null;
+  // S1-5：运行记录是回放的真源（完整回答、结论、证据、用量）。后端没这个端口时如实降级到审计流水。
+  if (history === null) {
+    return <Panel title="运行记录" footer="不展示虚构记录。">
+      <Empty title={historyError ? '运行记录不可读' : '正在读取本机运行记录'}>{historyError ?? '只读本机账本。'}</Empty>
+    </Panel>;
+  }
+  if (runs === null) {
+    return <Panel title="审计流水" footer="本机后端不支持运行记录，审计保存证据对象、引用、用量事实与冲突数，不持久化完整回答。">
+      <div className="note mb10" data-testid="reflect-runs-unsupported">本机内核没有运行记录端口，只能回看审计流水（不含完整回答）。</div>
+      <AuditRunsTable rows={history.reflect} onDetail={setDetailRow} />
+      {detailRow && <DetailModal row={detailRow} result={result} onClose={() => setDetailRow(null)} />}
+    </Panel>;
+  }
+  return <Panel title="运行记录" footer="成功反思在本机留一条可回放记录：完整回答、结论、证据与用量；重启后仍可回看。">
+    {runs.length === 0
+      ? <Empty title="本机还没有运行记录">可能「运行记录」开关未打开，或还没有成功跑过一次反思。</Empty>
+      : <div className="reflect-table-wrap">
+        <table data-testid="reflect-runs-table"><thead><tr><th>时间</th><th>问题</th><th>项目</th><th>证据 / 冲突</th><th>模型</th><th>落盘</th><th>结果</th><th>详情</th></tr></thead><tbody>
+          {runs.map((run) => {
+            const conflicts = run.conflicts.length;
+            return <tr key={run.request_id}>
+              <td>{time(run.created_at)}</td>
+              <td className="reflect-query-cell" title={run.query}>{run.query || '未记录'}</td>
+              <td>{run.project_id}</td>
+              <td>{run.based_on.length} / {conflicts}</td>
+              <td>{run.model?.model || '未记录'}</td>
+              <td>{run.expires_at ? `保留至 ${time(run.expires_at)}` : '不设过期'}</td>
+              <td><Tag tone={run.status === 'ok' ? (conflicts > 0 ? 'warn' : 'ok') : 'bad'}>
+                {run.status === 'ok' ? (conflicts > 0 ? '有冲突' : '完成') : run.status === 'partial' ? '部分完成' : '失败'}
+              </Tag></td>
+              <td><button type="button" className="btn xs ghost" data-testid={`reflect-run-${run.request_id}`} onClick={() => setDetailRun(run)}>查看</button></td>
+            </tr>;
+          })}
+        </tbody></table>
+      </div>}
+    {detailRun && <RunDetailModal run={detailRun} onClose={() => setDetailRun(null)} />}
   </Panel>;
+}
+
+/** 运行记录详情：只列本机真存下来的字段，缺值写「未记录」，不补 0、不猜。 */
+function RunDetailModal({ run, onClose }: { run: ReflectRunRecord; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  const usage = run.usage;
+  return <div className="reflect-modal" role="dialog" aria-modal="true" aria-label="运行记录详情" data-testid="reflect-run-detail" onClick={onClose}>
+    <div className="reflect-modal-card" onClick={(e) => e.stopPropagation()}>
+      <header><h3>运行记录详情</h3><button type="button" className="btn xs ghost" aria-label="关闭" onClick={onClose}>关闭</button></header>
+      <dl className="reflect-kv">
+        <dt>请求</dt><dd><code>{run.request_id}</code></dd>
+        <dt>时间</dt><dd>{time(run.created_at)}</dd>
+        <dt>项目</dt><dd>{run.project_id}</dd>
+        <dt>结果</dt><dd><Tag tone={run.status === 'ok' ? 'ok' : 'bad'}>{run.status === 'ok' ? '完成' : run.status === 'partial' ? '部分完成' : '失败'}</Tag>{run.error_code ? ` · ${humanError(run.error_code)}` : ''}</dd>
+        <dt>问题</dt><dd>{run.query || '未记录'}</dd>
+        <dt>结论 / 冲突</dt><dd>{run.conclusions.length} / {run.conflicts.length}</dd>
+        <dt>证据</dt><dd>{run.based_on.length === 0 ? '未记录' : run.based_on.map((e) => `${e.ref}·${e.mem_id}·v${e.version}`).join('，')}</dd>
+        <dt>Token</dt><dd>{typeof usage?.tokens?.total?.value === 'number' ? `${usage.tokens.total.value.toLocaleString('zh-CN')}（${usage.tokens.total.quality === 'provider_reported' ? '模型上报' : '估算'}）` : '未记录'}</dd>
+        <dt>口径</dt><dd>{run.prompt_version} · {run.policy_version}</dd>
+      </dl>
+      <div className="reflect-modal-answer"><h4>完整回答</h4><p>{run.answer}</p></div>
+      {run.conclusions.length > 0 && <>
+        <h4 className="mt10">结论</h4>
+        <ul className="note mt10">
+          {run.conclusions.map((c, i) => <li key={i}>{c.text}<span className="mini"> 引用 {c.evidence_refs.join('、')}</span></li>)}
+        </ul>
+      </>}
+      {run.uncertainties.length > 0 && <div className="note mt10">不确定：{run.uncertainties.join('；')}</div>}
+      {run.derived_used && run.derived_used.length > 0 && (
+        <div className="note mt10" data-testid="reflect-run-derived">本次注入观点层：{run.derived_used.map((d) => `${d.ref}·${d.reflection_id}·v${d.version}`).join('，')}</div>
+      )}
+    </div>
+  </div>;
+}
+
+function AuditRunsTable({ rows, onDetail }: {
+  rows: AuditRecord[]; onDetail: (row: AuditRecord) => void;
+}) {
+  return <div className="reflect-table-wrap">
+    {rows.length === 0 ? <Empty title="暂无反思审计">执行只读综合后，这里会显示真实结果。</Empty>
+      : <table><thead><tr><th>时间</th><th>问题</th><th>项目</th><th>证据 / 冲突</th><th>模型</th><th>客户端</th><th>结果</th><th>详情</th></tr></thead><tbody>
+        {rows.map((row) => {
+          const conflicts = numericValue(row.detail.conflicts);
+          return <tr key={row.request_id}>
+            <td>{time(row.ts)}</td>
+            <td className="reflect-query-cell" title={auditQuery(row.detail) || '审计未记录问题'}>{auditQuery(row.detail) || '未记录'}</td>
+            <td>{row.project_id ?? '未记录'}</td>
+            <td>{readout(evidenceValue(row.detail.evidence))} / {readout(conflicts)}</td>
+            <td>{readout(numericValue(row.detail.llm_calls))}</td>
+            <td className={row.detail.client ? 'reflect-client-cell trunc' : 'reflect-client-cell trunc is-empty'} title={clientTitle(typeof row.detail.client === 'string' ? row.detail.client : null)} data-testid={`reflect-client-${row.request_id}`}>{clientName(typeof row.detail.client === 'string' ? row.detail.client : null)}</td>
+            <td><Tag tone={row.detail.ok === true ? (conflicts !== null && conflicts > 0 ? 'warn' : 'ok') : 'bad'}>{row.detail.ok === true ? (conflicts !== null && conflicts > 0 ? '有冲突' : '完成') : '失败'}</Tag></td>
+            <td><button type="button" className="btn xs ghost" onClick={() => onDetail(row)}>查看</button></td>
+          </tr>;
+        })}
+      </tbody></table>}
+  </div>;
 }
 
 function FeedbackView({ history, historyError }: { history: ReflectHistory | null; historyError: string | null }) {

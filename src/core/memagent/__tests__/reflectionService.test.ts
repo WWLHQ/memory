@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { InMemoryStorage } from '../storage.ts';
 import { parseReflectInput } from '../reflectContract.ts';
-import { reflectMemory, auditReflectParseFailure, type ReflectionServiceOptions } from '../reflectionService.ts';
+import { reflectMemory, auditReflectParseFailure, fitPromptBudget, type ReflectionServiceOptions } from '../reflectionService.ts';
+import { DEFAULT_REFLECT_FLAGS } from '../reflectionFlags.ts';
 import type { ReflectionModelOutput } from '../reflectTypes.ts';
 import type { Hit, Memory, RecallResult } from '../types.ts';
-import { FakeReflectionProvider, reflectMemoryRow } from './reflectionFixtures.ts';
+import { FakeReflectionProvider, reflectMemoryRow, reflectionBundle } from './reflectionFixtures.ts';
 
 const validOutput: ReflectionModelOutput = {
   answer: '项目采用本地优先存储。',
@@ -210,7 +211,7 @@ describe('R1/R2 只读 Reflect 服务', () => {
   });
 
   it('S0-5：开关关闭明确拒绝并审计；roundsMax 可把高档压回单轮', async () => {
-    const disabled = await setup({ flags: { enabled: false, roundsMax: 3, writeback: 'off', autoReview: false, compatV1: false } });
+    const disabled = await setup({ flags: { ...DEFAULT_REFLECT_FLAGS, enabled: false } });
     await expect(disabled.run()).rejects.toMatchObject({ code: 'REFLECT_DISABLED' });
     expect((await disabled.storage.queryAudit({ action: 'reflect' }))[0].detail.code).toBe('REFLECT_DISABLED');
 
@@ -230,7 +231,7 @@ describe('R1/R2 只读 Reflect 服务', () => {
         JSON.stringify({ ...validOutput, search_plan: ['补充'] }),
         JSON.stringify(validOutput),
       ]),
-      flags: { enabled: true, roundsMax: 1, writeback: 'off', autoReview: false, compatV1: false },
+      flags: { ...DEFAULT_REFLECT_FLAGS, roundsMax: 1 },
     });
     await reflectMemory(parseReflectInput({ query: 'q', project_id: 'P1', budget: 'high' }), single.service);
     expect(recalls).toBe(1);
@@ -247,5 +248,249 @@ describe('R1/R2 只读 Reflect 服务', () => {
     const { service } = await setup();
     await expect(reflectMemory(parseReflectInput({ query: 'q', project_id: 'P1', write_policy: 'persist_observation', approval_id: 'a' }), service))
       .rejects.toMatchObject({ code: 'WRITE_NOT_SUPPORTED' });
+  });
+
+  it('S1-A：成功运行落 reflect_runs，审计当场标注可回放，可按 request_id 读回', async () => {
+    const { storage, run } = await setup({
+      identity: { user_id: 'u1', team_id: 't1', enterprise_id: 'e1', session_id: 's1' },
+      client: 'workbuddy/1.4.2',
+    });
+    const result = await run();
+    expect(result.run_persisted).toBe(true);
+
+    const stored = await storage.getReflectRun(result.request_id);
+    expect(stored).toMatchObject({
+      request_id: result.request_id,
+      audit_id: result.audit_id,
+      project_id: 'P1',
+      user_id: 'u1', team_id: 't1', enterprise_id: 'e1', session_id: 's1',
+      client: 'workbuddy/1.4.2',
+      answer: validOutput.answer,
+      status: 'ok',
+      error_code: null,
+      budget_level: 'medium',
+      model: { model: 'reflect-test', tier: 'free' },
+    });
+    // 证据与用量必须原样回放，不能只存一个「成功」摘要
+    expect(stored!.based_on).toHaveLength(1);
+    expect(stored!.based_on[0]).toMatchObject({ ref: 'E1', mem_id: 'm1', content_hash: expect.any(String) });
+    expect(stored!.usage.tokens.total).toMatchObject({ value: 150, quality: 'provider_reported' });
+    expect(stored!.usage.rounds).toHaveLength(1);
+
+    const audit = (await storage.queryAudit({ action: 'reflect' }))[0];
+    expect(audit.detail).toMatchObject({ ok: true, run_persisted: true });
+    expect(audit.detail).not.toHaveProperty('run_persist_skip');
+    expect((await storage.listReflectRuns({ project_id: 'P1' })).map((r) => r.request_id)).toEqual([result.request_id]);
+  });
+
+  it('S1-A：开关关闭只写审计不落记录，并如实写 run_persist_skip=disabled', async () => {
+    const { storage, run } = await setup({ flags: { ...DEFAULT_REFLECT_FLAGS, persistRuns: false } });
+    const result = await run();
+    expect(result.run_persisted).toBe(false);
+    expect(await storage.getReflectRun(result.request_id)).toBeNull();
+    expect(await storage.listReflectRuns({})).toHaveLength(0);
+    expect((await storage.queryAudit({ action: 'reflect' }))[0].detail).toMatchObject({
+      ok: true, run_persisted: false, run_persist_skip: 'disabled',
+    });
+  });
+
+  it('S1-A：落盘失败不拖挂结论，审计标注 persist_failed', async () => {
+    const { storage, service } = await setup();
+    storage.saveReflectRun = async () => { throw new Error('disk full'); };
+    const result = await reflectMemory(parseReflectInput({ query: '项目如何存储？', project_id: 'P1' }), service);
+    expect(result.ok).toBe(true);
+    expect(result.answer).toBe(validOutput.answer);
+    expect(result.run_persisted).toBe(false);
+    expect((await storage.queryAudit({ action: 'reflect' }))[0].detail).toMatchObject({
+      ok: true, run_persisted: false, run_persist_skip: 'persist_failed',
+    });
+  });
+});
+
+describe('S1-B 读路径 stale 校验接入 Reflect（开关 + 审计留痕）', () => {
+  const NEW_CONTENT = '项目改为云端优先，密钥交给托管服务。';
+
+  it('默认开启：证据与当前源记忆不一致 → 本次 Reflect 前标 stale_pending，并在审计留痕', async () => {
+    const { storage, run } = await setup({}, [reflectMemoryRow({ content: NEW_CONTENT })]);
+    // fixture 的证据哈希指向旧正文，而库里 m1 已经换成新正文 → 这条派生知识必须失效
+    await storage.reflections.saveReflection(reflectionBundle());
+
+    const result = await run();
+    expect(result.ok).toBe(true);
+    expect((await storage.reflections.getReflection('rfl-1'))?.status).toBe('stale_pending');
+    const audit = await storage.queryAudit({ action: 'reflect' });
+    expect(audit[0].detail).toMatchObject({ ok: true, derived_checked: 1, derived_stale_marked: ['rfl-1'] });
+  });
+
+  it('关闭 stale_sweep：不校验、不标、不写这几个字段（反向用例）', async () => {
+    const { storage, run } = await setup(
+      { flags: { ...DEFAULT_REFLECT_FLAGS, staleSweep: false } },
+      [reflectMemoryRow({ content: NEW_CONTENT })],
+    );
+    await storage.reflections.saveReflection(reflectionBundle());
+
+    await run();
+    expect((await storage.reflections.getReflection('rfl-1'))?.status).toBe('active');
+    const detail = (await storage.queryAudit({ action: 'reflect' }))[0].detail;
+    expect(detail).not.toHaveProperty('derived_checked');
+    expect(detail).not.toHaveProperty('derived_stale_marked');
+  });
+
+  it('没有派生记录时零噪音：审计不出现 derived_* 字段', async () => {
+    const { storage, run } = await setup();
+    await run();
+    const detail = (await storage.queryAudit({ action: 'reflect' }))[0].detail;
+    expect(detail).not.toHaveProperty('derived_checked');
+  });
+
+  it('校验先于取证据：即使本次跑成 NO_EVIDENCE，失效标记也照样落库并进审计', async () => {
+    const { storage, run } = await setup({}, []);
+    await storage.reflections.saveReflection(reflectionBundle());
+
+    await expect(run()).rejects.toMatchObject({ code: 'NO_EVIDENCE' });
+    expect((await storage.reflections.getReflection('rfl-1'))?.status).toBe('stale_pending');
+    expect((await storage.queryAudit({ action: 'reflect' }))[0].detail)
+      .toMatchObject({ code: 'NO_EVIDENCE', derived_checked: 1, derived_stale_marked: ['rfl-1'] });
+  });
+
+  it('S1-B3 源恢复 → 本次 Reflect 前自动复活，并在审计留下 derived_revived', async () => {
+    const { storage, run } = await setup();
+    await storage.reflections.saveReflection(reflectionBundle());
+    // 上轮被标 stale_pending（源当时不一致），现在证据已重新一致
+    expect(await storage.reflections.setReflectionStatus('rfl-1', 'stale_pending', { now: 900, from: 'active' })).toBe(true);
+
+    const result = await run();
+    expect(result.ok).toBe(true);
+    expect((await storage.reflections.getReflection('rfl-1'))?.status).toBe('active');
+
+    const audits = await storage.queryAudit({ action: 'reflect' });
+    const revived = audits.find((a) => Array.isArray(a.detail.derived_revived));
+    expect(revived?.detail).toMatchObject({ derived_checked: 1, derived_revived: ['rfl-1'] });
+  });
+});
+
+describe('S1-B2 派生证据注入（开关 · 引用纪律 · 审计留痕）', () => {
+  const on = { ...DEFAULT_REFLECT_FLAGS, derivedInReflect: true };
+  const withDerived = (content = '本项目本地优先，密钥不离开本机。') => reflectionBundle({ reflection: { content } });
+
+  it('默认关闭：不注入、prompt 无 DERIVED、结果无 derived_used（行为与注入前一致）', async () => {
+    const provider = new FakeReflectionProvider([JSON.stringify(validOutput)]);
+    const { storage, run } = await setup({ provider: () => provider });
+    await storage.reflections.saveReflection(withDerived());
+
+    const result = await run();
+    expect(result.derived_used).toBeUndefined();
+    expect(provider.prompts[0]).not.toContain('DERIVED');
+    const detail = (await storage.queryAudit({ action: 'reflect' }))[0].detail;
+    expect(detail).not.toHaveProperty('derived_injected');
+    expect(detail).not.toHaveProperty('derived_skipped');
+  });
+
+  it('开关打开：DERIVED 段与 FACT 分开，结果与审计同一份注入清单，运行记录标 prompt v2', async () => {
+    const provider = new FakeReflectionProvider([JSON.stringify(validOutput)]);
+    const { storage, run } = await setup({ provider: () => provider, flags: on });
+    await storage.reflections.saveReflection(withDerived());
+
+    const result = await run();
+    expect(provider.prompts[0]).toContain('DERIVED');
+    expect(provider.prompts[0]).toContain('source_reflection_id');
+    expect(provider.prompts[0]).toContain('必须至少包含 1 条 EVIDENCE 里的 E*');
+    expect(result.derived_used).toEqual([
+      { ref: 'M1', reflection_id: 'rfl-1', version: 1, kind: 'observation', verified_at: 1_000 },
+    ]);
+    // 只引 E1 是允许的：注入不等于必须引用
+    const detail = (await storage.queryAudit({ action: 'reflect' }))[0].detail;
+    expect(detail).toMatchObject({
+      derived_injected: 1,
+      derived_objects: [{ ref: 'M1', reflection_id: 'rfl-1', version: 1, kind: 'observation' }],
+    });
+    expect(detail).not.toHaveProperty('derived_cited');
+    expect((await storage.getReflectRun(result.request_id))!.prompt_version).toBe('reflect.prompt.v2');
+    // S1-B2.1：运行记录里的注入清单与返回的 derived_used 必须同一份（不再靠 prompt_version 猜）
+    expect((await storage.getReflectRun(result.request_id))!.derived_used).toEqual(result.derived_used);
+  });
+
+  it('include_derived=false：即使开关打开也不注入（调用方可显式关掉观点层）', async () => {
+    const provider = new FakeReflectionProvider([JSON.stringify(validOutput)]);
+    const { storage, service } = await setup({ provider: () => provider, flags: on });
+    await storage.reflections.saveReflection(withDerived());
+
+    const result = await reflectMemory(
+      parseReflectInput({ query: '项目如何存储？', project_id: 'P1', include_derived: false }),
+      service,
+    );
+    expect(result.derived_used).toBeUndefined();
+    expect(provider.prompts[0]).not.toContain('DERIVED');
+  });
+
+  it('服务端总闸 include_derived=false：调用方没关，也不注入（参数页一处关死观点层）', async () => {
+    const provider = new FakeReflectionProvider([JSON.stringify(validOutput)]);
+    const { storage, run } = await setup({ provider: () => provider, flags: { ...on, includeDerived: false } });
+    await storage.reflections.saveReflection(withDerived());
+
+    const result = await run(); // run() 走默认输入（include_derived 缺省 true）
+    expect(result.derived_used).toBeUndefined();
+    expect(provider.prompts[0]).not.toContain('DERIVED');
+    expect((await storage.queryAudit({ action: 'reflect' }))[0].detail).not.toHaveProperty('derived_injected');
+  });
+
+  it('结论只引 M1 不引 E* → CITATION_INVALID（观点不能自证，重试一次仍拒）', async () => {
+    const bad = {
+      ...validOutput,
+      conclusions: [{ ...validOutput.conclusions[0], evidence_refs: ['M1'] }],
+    };
+    const provider = new FakeReflectionProvider([JSON.stringify(bad)]);
+    const { storage, run } = await setup({ provider: () => provider, flags: on });
+    await storage.reflections.saveReflection(withDerived());
+
+    await expect(run()).rejects.toMatchObject({ code: 'CITATION_INVALID' });
+    expect(provider.prompts).toHaveLength(2);
+  });
+
+  it('结论引 E1 + M1 → 通过；审计把「真被引用的 M1」与「注入了几条」分开记', async () => {
+    const output = {
+      ...validOutput,
+      conclusions: [{
+        text: '本地优先，且历来如此',
+        support: { kind: 'multi_source' as const, method: 'evidence_coverage_v1' as const, evidence_count: 2, contradiction_count: 0, calibrated_probability: null },
+        evidence_refs: ['E1', 'M1'],
+      }],
+    };
+    const provider = new FakeReflectionProvider([JSON.stringify(output)]);
+    const { storage, run } = await setup({ provider: () => provider, flags: on });
+    await storage.reflections.saveReflection(withDerived());
+
+    const result = await run();
+    expect(result.conclusions[0].evidence_refs).toEqual(['E1', 'M1']);
+    const detail = (await storage.queryAudit({ action: 'reflect' }))[0].detail;
+    expect(detail).toMatchObject({ derived_injected: 1, derived_cited: ['M1'] });
+  });
+
+  it('stale_sweep 关闭时源已变 → 不注入并如实记 derived_skipped=stale（不静默降级）', async () => {
+    const provider = new FakeReflectionProvider([JSON.stringify(validOutput)]);
+    const { storage, run } = await setup(
+      { provider: () => provider, flags: { ...on, staleSweep: false } },
+      [reflectMemoryRow({ content: '改成云端优先，密钥交给托管服务。' })],
+    );
+    await storage.reflections.saveReflection(withDerived());
+
+    const result = await run();
+    expect(result.derived_used).toEqual([]);
+    const detail = (await storage.queryAudit({ action: 'reflect' }))[0].detail;
+    expect(detail.derived_skipped).toEqual([{ reason: 'stale', count: 1 }]);
+    expect(detail).not.toHaveProperty('derived_injected');
+  });
+
+  it('fitPromptBudget：超限先从末位丢派生条目，丢空仍超限才把超限交给调用方', () => {
+    const build = (items: string[]) => items.map((i) => i.repeat(100)).join('') + '#'.repeat(20);
+    const fitted = fitPromptBudget(['a', 'b', 'c'], build, 250);
+    expect(fitted.items).toEqual(['a', 'b']);
+    expect(fitted.dropped).toBe(1);
+    expect(fitted.prompt.length).toBeLessThanOrEqual(250);
+
+    const over = fitPromptBudget(['a', 'b'], (items) => items.join('') + '#'.repeat(30), 10);
+    expect(over.items).toEqual([]);
+    expect(over.dropped).toBe(2);
+    expect(over.prompt.length).toBe(30); // 仍超限 → 调用方判 BUDGET_EXCEEDED
   });
 });

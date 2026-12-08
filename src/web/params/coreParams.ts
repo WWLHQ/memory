@@ -7,11 +7,26 @@ import { PARAMS_PREF_PREFIX as PREF_PREFIX, parseParamsSnapshot } from '../../co
 import { normalizeUnitPrice } from '../../core/memagent/recallInsight.ts';
 import { normalizeAccountingPrice, normalizeAccountingQuota, normalizeProxyCap } from '../../shared/proxyAccounting.ts';
 import { setHostProxyAccounting } from '../hostLlm.ts';
-import type { DevParams, KbPolicyRow, NormalConfig } from './types.ts';
+import { resolveReflectFlags } from '../../core/memagent/reflectionFlags.ts';
+import type { DevParams, KbPolicyRow, NormalConfig, ReflectConfig } from './types.ts';
 
 interface ParamsCtx {
   ma: MemAgent;
   storage: StorageBackend;
+}
+
+/**
+ * S1：reflect 开关归一。真源是服务端 resolveReflectFlags（缺省 / 非法值回默认都只有一套），
+ * 页面只做驼峰↔下划线映射，避免两处默认值漂移。
+ */
+export function normalizeReflectConfig(raw: unknown): ReflectConfig {
+  const flags = resolveReflectFlags({ reflect: raw } as Record<string, unknown>);
+  return {
+    persist_runs: flags.persistRuns,
+    stale_sweep: flags.staleSweep,
+    derived_in_reflect: flags.derivedInReflect,
+    include_derived: flags.includeDerived,
+  };
 }
 
 function getCtx(): ParamsCtx {
@@ -52,6 +67,8 @@ export async function coreLoadParams(): Promise<{
     // T6：旧快照缺 hybrid 字段时的兼容口径（与主进程 refreshHybridFlags 逐字一致：缺省开 / MMR 缺省关）
     hybrid_enabled: saved.cfg?.hybrid_enabled !== false,
     hybrid_mmr: saved.cfg?.hybrid_mmr === true,
+    // S1：旧快照没有 reflect 对象 → 用服务端同一份 resolveReflectFlags 归一（不在这里另写默认表）
+    reflect: normalizeReflectConfig(saved.cfg?.reflect),
   };
   setHostProxyAccounting({ price_cny_per_kcall: cfg.proxy_price_cny_per_kcall, daily_quota: cfg.proxy_daily_quota });
   return {

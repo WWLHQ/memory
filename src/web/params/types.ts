@@ -8,6 +8,18 @@ export type Retention = 'long' | 'months' | 'weeks' | 'short';
 /** 重要程度档位 */
 export type ImportanceLevel = 'normal' | 'important' | 'locked';
 
+/** 反思（Reflect）开关：只影响本机只读综合行为，不写回记忆 */
+export interface ReflectConfig {
+  /** 成功运行落 reflect_runs（重启可按 request_id 回放） */
+  persist_runs: boolean;
+  /** 每次反思前校验派生记录是否失效（stale 读路径） */
+  stale_sweep: boolean;
+  /** 把已存续的观点层注进 prompt（默认关） */
+  derived_in_reflect: boolean;
+  /** 允许调用方携带观点层的服务端总闸（默认开，关掉后即使调用方要也不注入） */
+  include_derived: boolean;
+}
+
 /** 普通配置（文案化四项 + 批次11 成本单价） */
 export interface NormalConfig {
   forget_speed: ForgetSpeed;
@@ -24,6 +36,8 @@ export interface NormalConfig {
   hybrid_enabled: boolean;
   /** 阶段 D 实验层：缺省关，显式 true 才开（且仅 critical 场景生效） */
   hybrid_mmr: boolean;
+  /** S1：反思开关（缺省 = 运行记录开 / 失效校验开 / 观点层注入关 / 允许携带开） */
+  reflect: ReflectConfig;
 }
 
 /** 知识库策略行（17.6 六类知识库） */

@@ -32,11 +32,12 @@ const recordedAt = Date.UTC(2026, 10, 29, 1, 20);
 const recordedHistory: ReflectHistory = {
   reflect: [{ request_id: result.request_id, action: 'reflect', ts: recordedAt, project_id: 'P1', detail: { ok: true, query: '总结项目', usage: result.usage, evidence: ['E1'], conflicts: 0, llm_calls: 1 } }],
   feedback: [],
+  runs: null,
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
-  m.loadReflectHistory.mockResolvedValue({ reflect: [], feedback: [] });
+  m.loadReflectHistory.mockResolvedValue({ reflect: [], feedback: [], runs: null });
   m.runReflect.mockResolvedValue(result);
   m.sendReflectFeedback.mockResolvedValue({ status: 'accepted' });
 });
@@ -230,16 +231,72 @@ describe('记忆反思工作台页面', () => {
     fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
     expect(screen.getAllByText('读取中', { exact: true }).length).toBeGreaterThan(0);
     expect(screen.queryByRole('tab', { name: /反馈事件 0/ })).toBeNull();
-    finish({ reflect: [], feedback: [] });
+    finish({ reflect: [], feedback: [], runs: null });
     expect(await screen.findByRole('tab', { name: /反馈事件 0/ })).toBeTruthy();
   });
 
   it('结果存在但审计回读失败时明确显示审计时间不可用', async () => {
-    m.loadReflectHistory.mockResolvedValueOnce({ reflect: [], feedback: [] }).mockRejectedValueOnce(new Error('审计读取失败'));
+    m.loadReflectHistory.mockResolvedValueOnce({ reflect: [], feedback: [], runs: null }).mockRejectedValueOnce(new Error('审计读取失败'));
     await openQuery();
     fireEvent.click(screen.getByRole('button', { name: '开始只读反思' }));
     const view = await screen.findByTestId('reflect-result');
     expect(view).toHaveTextContent('审计时间不可用');
     expect(view).toHaveTextContent('真实模型返回的综合结论。');
+  });
+});
+
+describe('S1-5 记录签改读运行记录（reflect_runs）', () => {
+  const run = {
+    request_id: 'req_run_ui', audit_id: 'req_run_ui', project_id: 'P1', user_id: 'u1',
+    query: '总结项目存储方案', answer: '项目采用本地优先存储，密钥不离开本机。',
+    conclusions: [{ text: '密钥留在本机。', support: { kind: 'single_source' as const, method: 'evidence_coverage_v1', evidence_count: 1, contradiction_count: 0, calibrated_probability: null }, evidence_refs: ['E1'] }],
+    uncertainties: ['模型未验证部署环境。'],
+    conflicts: [],
+    based_on: [{ ref: 'E1', mem_id: 'm1', layer: 'L2', version: 1, content_hash: 'h1', excerpt: '本地优先', recall_request_id: 'r1', score: 0.9, matched_terms: ['本地'] }],
+    usage: result.usage, budget_level: 'medium' as const,
+    prompt_version: 'reflect.prompt.v1', policy_version: 'reflect.policy.v1',
+    model: { model: 'reflect-test', tier: 'free' as const },
+    status: 'ok' as const, error_code: null, echo_pre_hash: null, echo_final_hash: null,
+    created_at: recordedAt, expires_at: recordedAt + 30 * 24 * 3600 * 1000,
+  };
+
+  it('有运行记录：表格列出真记录，详情展示完整回答与结论（不再只有审计流水）', async () => {
+    m.loadReflectHistory.mockResolvedValue({ reflect: [], feedback: [], runs: [run] });
+    render(<ReflectPage />);
+    await waitFor(() => expect(m.loadReflectHistory).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
+
+    const table = await screen.findByTestId('reflect-runs-table');
+    expect(table).toHaveTextContent('总结项目存储方案');
+    expect(table).toHaveTextContent('reflect-test');
+    expect(table).toHaveTextContent('保留至');
+
+    fireEvent.click(screen.getByTestId('reflect-run-req_run_ui'));
+    const detail = await screen.findByTestId('reflect-run-detail');
+    expect(detail).toHaveTextContent('项目采用本地优先存储，密钥不离开本机。');
+    expect(detail).toHaveTextContent('密钥留在本机。');
+    expect(detail).toHaveTextContent('E1·m1·v1');
+  });
+
+  it('后端没有运行记录端口 → 如实说明并用审计流水兜底（不拿审计冒充运行记录）', async () => {
+    m.loadReflectHistory.mockResolvedValue(recordedHistory); // runs: null
+    render(<ReflectPage />);
+    await waitFor(() => expect(m.loadReflectHistory).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
+
+    expect(await screen.findByTestId('reflect-runs-unsupported')).toHaveTextContent('没有运行记录端口');
+    expect(screen.queryByTestId('reflect-runs-table')).toBeNull();
+    expect(screen.getByText('总结项目', { exact: false })).toBeTruthy();
+  });
+
+  it('运行记录为空 → 空态写清原因（开关可能未开），不显示伪造记录', async () => {
+    m.loadReflectHistory.mockResolvedValue({ reflect: [], feedback: [], runs: [] });
+    render(<ReflectPage />);
+    await waitFor(() => expect(m.loadReflectHistory).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
+
+    expect(await screen.findByText('本机还没有运行记录')).toBeTruthy();
+    expect(screen.getByText(/「运行记录」开关未打开/)).toBeTruthy();
+    expect(screen.queryByTestId('reflect-runs-table')).toBeNull();
   });
 });

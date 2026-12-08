@@ -15,6 +15,20 @@ export interface ReflectFlags {
   autoReview: boolean;
   /** 兼容旧行为：强制单轮（灰度期可开） */
   compatV1: boolean;
+  /** S1：成功运行落 reflect_runs（桌面默认开）；关闭时只写审计，不产生可回放记录 */
+  persistRuns: boolean;
+  /** S1-B：每次 Reflect 前做派生记录 stale 校验（读路径兜底，规格 G06）；关闭 = 不校验、不标 stale */
+  staleSweep: boolean;
+  /**
+   * S1-B2：把派生知识（观察/心理模型）注入 Reflect prompt（规格 §7.3 / §10.1）。
+   * 默认关——关闭时 Reflect 行为与注入前逐字一致；开启仍需 input.include_derived 未显式置 false。
+   */
+  derivedInReflect: boolean;
+  /**
+   * S1-B2（参数页接入）：调用侧 include_derived 的服务端总闸，默认开。
+   * 关掉后即使调用方没显式关、derived_in_reflect 也开着，仍不注入——参数页能一处关死观点层。
+   */
+  includeDerived: boolean;
 }
 
 export const DEFAULT_REFLECT_FLAGS: ReflectFlags = {
@@ -23,6 +37,10 @@ export const DEFAULT_REFLECT_FLAGS: ReflectFlags = {
   writeback: 'off',
   autoReview: false,
   compatV1: false,
+  persistRuns: true,
+  staleSweep: true,
+  derivedInReflect: false,
+  includeDerived: true,
 };
 
 function bool(value: unknown, fallback: boolean): boolean {
@@ -47,5 +65,9 @@ export function resolveReflectFlags(cfg: ParamsSnapshot['cfg'] | Record<string, 
     writeback,
     autoReview: bool(r.auto_review, DEFAULT_REFLECT_FLAGS.autoReview),
     compatV1: bool(r.compat_v1, DEFAULT_REFLECT_FLAGS.compatV1),
+    persistRuns: bool(r.persist_runs, DEFAULT_REFLECT_FLAGS.persistRuns),
+    staleSweep: bool(r.stale_sweep, DEFAULT_REFLECT_FLAGS.staleSweep),
+    derivedInReflect: bool(r.derived_in_reflect, DEFAULT_REFLECT_FLAGS.derivedInReflect),
+    includeDerived: bool(r.include_derived, DEFAULT_REFLECT_FLAGS.includeDerived),
   };
 }

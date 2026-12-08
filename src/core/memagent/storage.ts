@@ -5,6 +5,13 @@ import { IpcStorageBackend, StorageReadCache } from '../../desktop/ipcStorage.ts
 import { hostCall, hostCapability } from '../../desktop/hostBridge.ts';
 import { auditAgentOf } from './auditLog.ts';
 import { digestAuditRows, projectAuditRows, projectMemoryRowsLean } from './ledgerView.ts';
+import {
+  filterReflections, filterReflectRuns,
+  type ReflectionBundle, type ReflectionDerivedStore, type ReflectionEvidenceRecord,
+  type ReflectionLinkRecord, type ReflectionQueryFilter, type ReflectionRecord, type ReflectionStatus,
+  type ReflectionVersionRecord, type ReflectRunFilter, type ReflectRunRecord,
+} from './reflectionStore.ts';
+import { buildStaleEvent, type ReflectOutboxStore, type StaleOutboxEvent } from './reflectionOutbox.ts';
 
 /** 经宿主桥（原生 preload 或 iframe 消息桥）转发到主进程的存储后端 */
 class HostBridgeStorage implements StorageBackend {
@@ -52,10 +59,145 @@ let sharedIpcBridge: IpcStorageBackend | null = null;
 /** iframe 内共享的宿主消息桥（同一 iframe 里多个 agent 共用一个读缓存，写后统一失效） */
 let sharedHostBridge: HostBridgeStorage | null = null;
 
+/**
+ * S1-4：stale outbox 的内存实现（语义对齐 SQLite：幂等标记、只取未处理、按入队序）。
+ * 与派生知识端口一样，只为让用例走同一条接口；桌面端以 SqliteStorage.reflectOutbox 为准。
+ */
+class InMemoryReflectOutbox implements ReflectOutboxStore {
+  private events: StaleOutboxEvent[] = [];
+
+  async enqueueStaleEvent(event: StaleOutboxEvent): Promise<void> {
+    if (this.events.some((e) => e.event_id === event.event_id)) return; // 主键去重
+    this.events.push({ ...event });
+  }
+
+  async listPendingStaleEvents(limit: number): Promise<StaleOutboxEvent[]> {
+    return this.events
+      .filter((e) => e.processed_at === null)
+      .slice(0, Math.max(1, Math.floor(limit)))
+      .map((e) => ({ ...e }));
+  }
+
+  async markStaleEventProcessed(event_id: string, processed_at: number, result: string): Promise<void> {
+    const event = this.events.find((e) => e.event_id === event_id);
+    if (!event || event.processed_at !== null) return; // 幂等：首次处理结果不被覆盖
+    event.processed_at = processed_at;
+    event.result = result;
+  }
+}
+
+/**
+ * S1-B：派生知识端口的内存实现。
+ * 只为让服务层/读路径的用例能走与桌面端同一条接口（真读、真写、真迁状态），
+ * 它不跨进程，不代表持久化——桌面端以 SqliteStorage.reflections 为准。
+ * 写入语义逐条对齐 SQLite：整包替换该版本的证据集合、状态迁移只在 from 匹配时生效。
+ */
+class InMemoryReflectionDerivedStore implements ReflectionDerivedStore {
+  private rows = new Map<string, ReflectionRecord>();
+  private versions = new Map<string, ReflectionVersionRecord>();
+  private evidence = new Map<string, ReflectionEvidenceRecord>();
+  private links = new Map<string, ReflectionLinkRecord>();
+
+  async saveReflection(bundle: ReflectionBundle): Promise<void> {
+    const { reflection: r, version: v, evidence, links } = bundle;
+    // 证据按 (id, version) 先清后写：重放少写引用时，旧引用不得残留
+    for (const key of this.evidence.keys()) {
+      if (key.startsWith(`${r.reflection_id}|${v.version}|`)) this.evidence.delete(key);
+    }
+    for (const e of evidence) {
+      this.evidence.set(`${e.reflection_id}|${e.version}|${e.ref}`, structuredClone(e));
+    }
+    this.versions.set(`${v.reflection_id}|${v.version}`, structuredClone(v));
+    for (const link of links) {
+      this.links.set(`${link.from_id}|${link.to_id}|${link.relation}`, structuredClone(link));
+    }
+    this.rows.set(r.reflection_id, structuredClone(r));
+  }
+
+  async getReflection(reflection_id: string): Promise<ReflectionRecord | null> {
+    const row = this.rows.get(reflection_id);
+    return row ? structuredClone(row) : null;
+  }
+
+  async listReflections(filter: ReflectionQueryFilter): Promise<ReflectionRecord[]> {
+    return filterReflections([...this.rows.values()], filter).map((row) => structuredClone(row));
+  }
+
+  async listReflectionVersions(reflection_id: string): Promise<ReflectionVersionRecord[]> {
+    return [...this.versions.values()]
+      .filter((row) => row.reflection_id === reflection_id)
+      .sort((a, b) => a.version - b.version)
+      .map((row) => structuredClone(row));
+  }
+
+  async listReflectionEvidence(reflection_id: string, version?: number): Promise<ReflectionEvidenceRecord[]> {
+    return [...this.evidence.values()]
+      .filter((row) => row.reflection_id === reflection_id && (version === undefined || row.version === version))
+      .sort((a, b) => a.version - b.version || (a.ref < b.ref ? -1 : 1))
+      .map((row) => structuredClone(row));
+  }
+
+  async listReflectionLinks(reflection_id: string): Promise<ReflectionLinkRecord[]> {
+    return [...this.links.values()]
+      .filter((row) => row.from_id === reflection_id)
+      .sort((a, b) => a.created_at - b.created_at || (a.to_id < b.to_id ? -1 : 1))
+      .map((row) => structuredClone(row));
+  }
+
+  async setReflectionStatus(
+    reflection_id: string,
+    status: ReflectionStatus,
+    opts: { now: number; from?: ReflectionStatus; superseded_by?: string | null; verified_at?: number },
+  ): Promise<boolean> {
+    const row = this.rows.get(reflection_id);
+    if (!row) return false;
+    if (opts.from !== undefined && row.status !== opts.from) return false;
+    row.status = status;
+    row.updated_at = opts.now;
+    if (opts.superseded_by !== undefined) row.superseded_by = opts.superseded_by;
+    // 与 SQLite 后端同口径：只有状态真的推进了才写复核时间
+    if (opts.verified_at !== undefined) row.last_verified_at = opts.verified_at;
+    return true;
+  }
+
+  async findReflectionsByEvidence(
+    mem_id: string,
+    opts?: { content_hash?: string },
+  ): Promise<Array<{ reflection_id: string; version: number; mem_id: string; content_hash: string }>> {
+    return [...this.evidence.values()]
+      .filter((row) => row.mem_id === mem_id && (opts?.content_hash === undefined || row.content_hash === opts.content_hash))
+      .sort((a, b) => (a.reflection_id < b.reflection_id ? -1 : a.reflection_id > b.reflection_id ? 1 : a.version - b.version))
+      .map((row) => ({
+        reflection_id: row.reflection_id,
+        version: row.version,
+        mem_id: row.mem_id,
+        content_hash: row.content_hash,
+      }));
+  }
+}
+
 export class InMemoryStorage implements StorageBackend {
   private mems = new Map<string, Memory>();
   private audits: AuditRecord[] = [];
   private projects = new Map<string, ProjectRecord>();
+  private reflectRuns = new Map<string, ReflectRunRecord>();
+  /** S1-B：派生知识端口（内存实现，语义与 SQLite 对齐） */
+  readonly reflections: ReflectionDerivedStore = new InMemoryReflectionDerivedStore();
+  /** S1-4：stale outbox（内存实现；写路径的 putMemory/CAS/delete 会往里登记） */
+  readonly reflectOutbox: ReflectOutboxStore = new InMemoryReflectOutbox();
+  private staleSeq = 0;
+
+  /** 与 SQLite 后端同口径：新插入不登记；正文没变（只改访问计数等）不登记 */
+  private enqueueStaleChange(prev: Memory | undefined, next: Memory | null): void {
+    if (!prev) return;
+    const prevContent = typeof prev.content === 'string' ? prev.content : '';
+    const nextContent = next ? (typeof next.content === 'string' ? next.content : '') : null;
+    if (nextContent !== null && nextContent === prevContent) return;
+    const event = buildStaleEvent({
+      mem_id: prev.mem_id, content: nextContent, now: Date.now(), seq: (this.staleSeq += 1),
+    });
+    void this.reflectOutbox.enqueueStaleEvent(event);
+  }
 
   /** 批量写入模式：内存后端本就零 IO，no-op（接口对齐，FileStorage 才真正延迟写盘）。 */
   beginBatch(): void { /* no-op */ }
@@ -81,13 +223,17 @@ export class InMemoryStorage implements StorageBackend {
   }
 
   async putMemory(m: Memory): Promise<void> {
+    const prev = this.mems.get(m.mem_id);
     this.mems.set(m.mem_id, { ...m });
+    // S1-4：与 SQLite 后端同口径——新插入无引用者不登记；正文没变（只改 access_count 等）不登记
+    this.enqueueStaleChange(prev, m);
   }
 
   async compareAndSwapMemory(expected: Memory, next: Memory): Promise<boolean> {
     const current = this.mems.get(expected.mem_id);
     if (!current || current.version !== expected.version || current.content !== expected.content) return false;
     this.mems.set(next.mem_id, { ...next });
+    this.enqueueStaleChange(current, next);
     return true;
   }
 
@@ -107,7 +253,10 @@ export class InMemoryStorage implements StorageBackend {
   }
 
   async deleteMemory(mem_id: string): Promise<void> {
+    const prev = this.mems.get(mem_id);
     this.mems.delete(mem_id);
+    // S1-4：删除同样让引用它的派生知识失效（不存在的 mem_id 不登记）
+    this.enqueueStaleChange(prev, null);
   }
 
   // ── 批次46-D6：项目注册表（内存实现）──
@@ -172,6 +321,22 @@ export class InMemoryStorage implements StorageBackend {
 
   async countAudit(filter: AuditQueryFilter): Promise<number> {
     return this.filterAudits(filter).length;
+  }
+
+  // ── S1-A：Reflect 运行记录（reflect_runs）——
+  // 内存实现只为让同一套服务/编排用例能验证「有落盘口时真的写、读得回」；
+  // 它不跨进程，不代表持久化，桌面端以 SqliteStorage 为准。
+  async saveReflectRun(run: ReflectRunRecord): Promise<void> {
+    this.reflectRuns.set(run.request_id, structuredClone(run)); // 同 request_id 覆盖 = 重放幂等
+  }
+
+  async getReflectRun(request_id: string): Promise<ReflectRunRecord | null> {
+    const row = this.reflectRuns.get(request_id);
+    return row ? structuredClone(row) : null;
+  }
+
+  async listReflectRuns(filter: ReflectRunFilter): Promise<ReflectRunRecord[]> {
+    return filterReflectRuns([...this.reflectRuns.values()], filter).map((row) => structuredClone(row));
   }
 
   // ── 批次81：列表页只读投影与聚合（内存后端就地算，供测试走与桌面同一条路径）──

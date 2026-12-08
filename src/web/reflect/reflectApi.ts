@@ -1,5 +1,6 @@
 import { hostCall } from '../../desktop/hostBridge.ts';
 import type { ReflectionFeedbackEvent } from '../../core/memagent/reflectionFeedback.ts';
+import type { ReflectRunRecord } from '../../core/memagent/reflectionStore.ts';
 import type { ReflectBudgetLevel, ReflectResult } from '../../core/memagent/reflectTypes.ts';
 import type { AuditRecord } from '../../core/memagent/types.ts';
 
@@ -8,6 +9,8 @@ export type ReflectPayload = ReflectResult & { project_id: string; resolved_from
 export interface ReflectHistory {
   reflect: AuditRecord[];
   feedback: ReflectionFeedbackEvent[];
+  /** S1-5：可回放的运行记录；null = 本机后端不支持该端口（页面降级到审计流水） */
+  runs: ReflectRunRecord[] | null;
 }
 
 export interface ReflectQuery {

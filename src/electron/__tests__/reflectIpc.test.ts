@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { InMemoryStorage } from '../../core/memagent/storage.ts';
 import { sha256hex } from '../../core/memagent/sync.ts';
+import type { ReflectRunRecord } from '../../core/memagent/reflectionStore.ts';
 import { reflectMemoryRow } from '../../core/memagent/__tests__/reflectionFixtures.ts';
 import { createReflectIpcHandlers } from '../reflectIpc.ts';
 
@@ -106,5 +107,45 @@ describe('Reflect 工作台 IPC', () => {
     const memberApi = handlers(storage, member).api;
     expect((await memberApi.history({}, 'sid')).reflect.map((x) => x.request_id)).toEqual(['req_mine', 'req_reflect']);
     await expect(memberApi.history({ limit: 0 }, 'sid')).rejects.toThrow('1–500');
+  });
+
+  it('S1-5 运行记录随历史返回：本人可见、成员看不到他人；后端无端口时如实给 null', async () => {
+    const storage = await setup();
+    const run = (request_id: string, user_id: string): ReflectRunRecord => ({
+      request_id, audit_id: request_id, project_id: 'P1', user_id,
+      query: '总结项目', answer: '本地优先。', conclusions: [], uncertainties: [], conflicts: [], based_on: [],
+      usage: {
+        recall_rounds: 1, rounds: [], candidates: 1, evidence_used: 1, llm_calls: 1,
+        answer_truncated: false,
+        tokens: {
+          prompt: { value: 10, quality: 'estimated', source: 'test' },
+          completion: { value: 5, quality: 'estimated', source: 'test' },
+          total: { value: 15, quality: 'estimated', source: 'test' },
+        },
+        cost: { amount_cny: { value: 0.001, quality: 'estimated', source: 'test' }, currency: 'CNY' },
+        budget_level: 'medium', truncated: false,
+      },
+      budget_level: 'medium' as const,
+      prompt_version: 'reflect.prompt.v1', policy_version: 'reflect.policy.v1',
+      model: { model: 'reflect-test', tier: 'free' as const },
+      status: 'ok' as const, error_code: null, echo_pre_hash: null, echo_final_hash: null,
+      created_at: 10, expires_at: null,
+    });
+    await storage.saveReflectRun(run('req_run_mine', 'u1'));
+    await storage.saveReflectRun(run('req_run_other', 'u2'));
+
+    const memberApi = handlers(storage, member).api;
+    expect((await memberApi.history({}, 'sid')).runs?.map((r) => r.request_id)).toEqual(['req_run_mine']);
+    // 管理员可运维查看全部
+    expect((await handlers(storage).api.history({}, 'sid')).runs?.map((r) => r.request_id).sort())
+      .toEqual(['req_run_mine', 'req_run_other']);
+
+    // 后端没有 listReflectRuns 端口 → null（页面降级到审计流水），不拿审计冒充运行记录
+    const noPort = {
+      queryAudit: (f: Parameters<InMemoryStorage['queryAudit']>[0]) => storage.queryAudit(f),
+    } as unknown as InMemoryStorage;
+    const degraded = await handlers(noPort).api.history({}, 'sid');
+    expect(degraded.runs).toBeNull();
+    expect(degraded.reflect.length).toBeGreaterThan(0);
   });
 });

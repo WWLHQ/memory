@@ -2,7 +2,7 @@
 
 - 版本：v1.0（差距关闭版）
 - 日期：2026-12-07（北京时间）
-- 状态：**S0 已实施并通过三道闸门（2026-12-07 北京时间）**；S1–S5 待实施。当前代码只达到 S0 范围，**尚未**达到本文 §12 的 100% 对齐验收口径。
+- 状态：**S0（2026-12-07）+ S1-A 运行记录持久化（2026-12-07）+ S1-B1 派生知识四表与 stale 读路径（2026-12-07 22:00）+ S1-B2 派生证据注入 Reflect（2026-12-07 22:30，默认关）+ S1-B2.1 注入清单落列（22:40）+ S1-B2.2 开关进参数页（22:40）+ S1-B3 stale_pending 自动复活（22:45）+ S1-4 outbox 写路径与 60s sweep（23:00）+ S1-5 记录页改读 reflect_runs（23:00）已实施**；S2–S5 待实施。当前代码达到 S0 + S1-A + S1-B（含 B2.1/B2.2/B3）+ S1-4 + S1-5，**尚未**达到本文 §12 的 100% 对齐验收口径（写回审批、评测集、运维仍缺）。
 - 适用仓库：`D:\Work Folder\Agnet\Deepseek Harness\2026-10-06-16-15-17`
 - 上位文档：[`REFLECT-MEMORY.md`](./REFLECT-MEMORY.md)（目标与总契约）、[`../recall-echo-contract.md`](../recall-echo-contract.md)（回显真值）
 - 本文定位：**只回答“还差什么、怎么补到 100% 对齐、哪些维度可以超越、怎么证明”**。不重复总方案的背景论证；与总方案冲突时，以本文的关闭方案与验收口径为准，并回写总方案。
@@ -13,7 +13,9 @@
 
 ## 0. 一页结论
 
-### 0.1 当前真实状态
+### 0.1 当前真实状态（S0 之前的快照，只作历史对照）
+
+> 2026-12-07 加注：下面这段写于 S0 动工前，其中「单轮」「max_tokens 未下传」「无租户审计」三项已被 S0 关闭，读时以 §0.1.1 / §0.1.2 为准。保留原文是为了让后来者看到差距是怎么被定位的，不删。
 
 当前 `reflect_memory` 是一个**单轮、只读、结果不落盘**的“多记忆综合器”：
 
@@ -43,24 +45,126 @@
 
 **S0 明确未做**：不持久化 `reflections/reflect_runs`，不生成观察/心理模型，不开放 `write_policy` 写回，不执行自动生命周期，不做评测集与灰度。上述仍按 S1–S5 实施，未过 §12 验收前不得宣称“已对齐 Hindsight”。
 
+### 0.1.2 S1-A 执行记录（2026-12-07）
+
+切分说明：S1 按 §6 拆成 A/B 两刀。**A = 运行记录持久化（本表）**；B = `reflections` 派生知识 + 版本链 + stale 读路径（动工时再拆 B1/B2，见 §0.1.3）。
+
+| 项 | 落地内容 | 可复核证据 |
+|---|---|---|
+| S1-A-1 数据模型 | 新增 `reflect_runs` 表（25 列，字段与 §6.1 一一对应）+ `idx_reflect_runs_project` / `idx_reflect_runs_user`；文本类列 `*_json` 保真存取，不再做二次改写 | `sqliteStorage.ts` 建表段、`reflectionStore.ts#ReflectRunRecord` |
+| S1-A-2 存储端口 | `StorageBackend` 增**可选** `saveReflectRun/getReflectRun/listReflectRuns`（六个后端不必同时实现，未实现如实降级）；内存与 SQLite 两处实现，`request_id` 冲突走 UPSERT（重放幂等、绝不两行） | `types.ts#StorageBackend`、`storage.ts#InMemoryStorage`、`sqliteStorage.ts` |
+| S1-A-3 落盘时机 | 成功运行**先落运行记录、再写审计**，审计当场写 `run_persisted` 与 `run_persist_skip`（`disabled`/`storage_unsupported`/`persist_failed`），事后不补写口径 | `reflectionService.ts#reflectMemory` |
+| S1-A-4 失败语义 | `persistReflectRun` 不抛错：落盘失败只降级为「本次不可回放」，结论、审计、返回码全部不变 | `reflectionStore.ts#persistReflectRun`；`reflectionService.test.ts` 落盘失败用例 |
+| S1-A-5 开关 | `reflect.persist_runs`，缺省 `true`；非法值回默认开（不因配置错误丢可回放记录） | `reflectionFlags.ts`、`reflectionFlags.test.ts` |
+| S1-A-6 脱敏口径 | `query` 只存与审计同一份脱敏截断预览（≤300 字），`based_on` 存证据对象（ref/mem_id/version/content_hash/recall_request_id）供回链，`expires_at = created_at + 30 天` | `reflectionStore.ts`；`reflectionStore.test.ts` |
+
+**S1-A 验证**：`npm run verify:fast`——typecheck 通过、oxlint 0 error、`test:tools` 29/29、代码索引 547 文件最新、no-demo 与 test-noise 通过；全量 `vitest run --coverage` **425 文件 / 5,287 用例全绿**，Statements 79.68% / Branches 71.79% / Functions 76.14% / Lines 83.43%。C 闸门把 `run_persisted: persist.persisted` 临时改成恒 `true`，S1-A 两条反向用例（开关关闭、落盘失败）立即红灯，还原后 21 条全绿。B 闸门含真重启：`SqliteStorage.close()` → 同路径重开后按 `request_id` 读回全文/证据/用量。
+
+**S1-A 明确未做**：失败运行不入库（仍只有审计）；页面「记录」页签仍读审计、未改读 `reflect_runs`；保留期只写 `expires_at`，清理任务未接。（派生四表与派生注入已由 §0.1.3 / §0.1.4 交付。）
+
+### 0.1.3 S1-B 执行记录（2026-12-07，北京时间 22:00）
+
+切分说明：S1-B 进一步拆成 **B1 = 派生知识四表 + 读路径 stale 校验（本表，已交付）** 与 **B2 = 派生证据注入 Reflect（§0.1.4，已交付）**。B1 只保证「存得进、读得回、失效能被判出来」，不改变模型看到什么——因此 B1 阶段现有 Reflect 输出逐字不变。
+
+| 项 | 落地内容 | 可复核证据 |
+|---|---|---|
+| S1-B1-1 数据模型 | 新增 `reflections` / `reflection_versions` / `reflection_evidence` / `reflection_links` 四表（列与 §6.2 §6.3 一一对应）+ `idx_reflections_lookup` / `idx_reflections_topic` / `idx_reflection_evidence_mem`；旧库启动 `CREATE TABLE IF NOT EXISTS` 即补齐，无需迁移脚本 | `reflectionDerivedSqlite.ts#REFLECTION_DERIVED_DDL`、`sqliteStorage.ts` 构造段 |
+| S1-B1-2 存储端口 | `StorageBackend` 增**单个可选端口** `reflections?: ReflectionDerivedStore`（不是八个平铺方法：版本/证据/链接必须与记录同事务落，拆开暴露就会有人只写一半）；未实现即如实降级，不用内存 Map 冒充持久化 | `reflectionStore.ts#ReflectionDerivedStore`、`types.ts#StorageBackend` |
+| S1-B1-3 写入语义 | `saveReflection` 在一个事务里写「记录 + 该版本 + 该版本证据 + 链接」；证据按 `(id, version)` **先清后写**（重放少写引用时旧引用不得残留）；同 `(id, version)` 重放按覆盖（幂等），`created_at` 不重写 | `reflectionDerivedSqlite.ts#saveReflection`；`sqliteStorage.test.ts` 重放用例 |
+| S1-B1-4 读回与分页 | `listReflections` 按项目/类型/状态/主题/时间过滤，`updated_at DESC, reflection_id ASC` 分页；`listReflectionVersions` 升序给版本链；`listReflectionEvidence` 可按版本取；`findReflectionsByEvidence` 源记忆被删后仍能反查引用者 | 同上 + `reflectionStore.ts#filterReflections` |
+| S1-B1-5 状态迁移 | `setReflectionStatus(id, status, {from})` 只在当前状态等于 `from` 时推进，返回是否真的改了；不覆盖别处写入，不为不存在的 id 造行 | `reflectionDerivedSqlite.ts#setReflectionStatus` |
+| S1-B1-6 读路径 stale（G06 权威判据） | `sweepStaleReflections`：每次 Reflect 前取本项目 `active` 派生记录 → 复核当前版本全部证据哈希 → 不一致/源已删的标 `stale_pending`；判定复用 `propagateReflectionStaleness`，源已删用哨兵哈希 `!source_missing` 走同一分支，不写第二套规则 | `reflectionRetrieval.ts`；`reflectionRetrieval.test.ts` |
+| S1-B1-7 接入与审计 | 校验在取证据**之前**执行（所以即使本次跑成 `NO_EVIDENCE`，失效标记照样落库）；审计写 `derived_checked` / `derived_stale_marked`，存储读错才写 `derived_check_skip=store_failed`；两个字段都没有 = 无派生记录，零噪音 | `reflectionService.ts#reflectMemory`；`reflectionService.test.ts` |
+| S1-B1-8 开关 | `reflect.stale_sweep`，缺省 `true`；非法值回默认开（默认必须校验，否则失效派生知识会被当成有效证据） | `reflectionFlags.ts`、`reflectionFlags.test.ts` |
+| S1-B1-9 降级 | 端口缺失 → `storage_unsupported` 静默跳过；读库异常 → `store_failed` 如实上报；两者都不抛错、不阻断 Reflect | `reflectionRetrieval.ts`；`reflectionRetrieval.test.ts` |
+
+**S1-B1 验证**：逐项退出码全 0——`typecheck` 0、`lint` 0 error（9 条历史 warning 均在未改动的页面）、`test:tools` 29/29、`code:index:check` 549 源文件/199 文档最新、`check:no-demo` 0、`check:test-noise` 0、`vitest run --coverage` 0；全量 **426 文件 / 5,308 用例全绿**，Statements 79.72% / Branches 71.81% / Functions 76.19% / Lines 83.47%。环境坑（已在记忆库里）：`vitest --coverage` 收尾清理 `coverage/` 会被 safe-delete 批量删除护栏拦（426 文件 > 50 阈值），须 `CODEBUDDY_SAFE_DELETE_ENABLED=0`。C 闸门把 `verifyReflectionEvidence` 的哈希比较临时短路成 `if (false && …)`，5 条用例（纯判定 1 / 读路径 3 / 服务端到端 1）立即红灯，还原后全绿——顺带证明「哈希比对只有一处」；此前比对分别写在 `verify` 与 `sweep` 两处，短路 `verify` 时 sweep 用例照样绿，等于把重复实现暴露出来，已合并成单一判定点。
+
+**S1-B1 明确未做**：`stale_sweep` 只做读路径，未接 outbox 写路径与 60s 后台 sweep（S1-4）；写回仍需审批（S2），因此生产环境暂无 `reflections` 写入者——四表在真机上为空属预期，不是缺陷；FileStorage（JSON 后端）未接该端口（桌面默认 SQLite，JSON 后端按需再补）；页面「记录」页签仍读审计（S1-5）；保留期只写 `expires_at`，清理任务未接。（派生证据注入已由 §0.1.4 交付。）
+
+### 0.1.4 S1-B2 执行记录（2026-12-07，北京时间 22:30）
+
+| 项 | 落地内容 | 可复核证据 |
+|---|---|---|
+| S1-B2-1 选择 | `loadDerivedEvidence`：只取本项目 `status=active`、`kind in (observation, mental_model)`、未过 `expires_at` 的记录；相关度 = 查询词（拉丁词 + 中文二元组）出现在标题/主题键/正文的个数，0 即不注入（记 `no_relevant`），不拿「沾边」观点凑数 | `reflectionRetrieval.ts#loadDerivedEvidence`、`#queryTerms`、`#relevanceOf` |
+| S1-B2-2 排序与上限 | 排序：相关度 → `mental_model` 优先 → `last_verified_at` 近者优先 → 支持证据条数多者优先 → `updated_at`；条数上限 **min(3, floor(证据预算/3))**（low=1 / medium=2 / high=3），候选池先截 20 条再复核，避免脏库拖慢 Reflect | `reflectionRetrieval.ts#derivedItemCap`、`#DERIVED_CANDIDATE_MAX` |
+| S1-B2-3 注入前复核 | 每条注入前重新比对**当前版本全部证据哈希**，判定只调 `verifyReflectionEvidence`（与 `sweepStaleReflections` 同一处，不写第二套）；源已变/已删 → 不注入并记 `stale`；此处**只读**，状态迁移仍归 sweep | 同上；`reflectionRetrieval.test.ts`（源已变用例断言仍为 `active`） |
+| S1-B2-4 prompt 分层 | prompt 新增 `DERIVED` 段（`M*` + `source_reflection_id` / `version` / `kind` / `valid_from` / `verified_at` / 脱敏 `excerpt`，单条截 400 字），与 `EVIDENCE`（FACT，`E*`）分开；硬约束三条：DERIVED 只能当待验证假设、与 EVIDENCE 冲突以 EVIDENCE 为准并进 `conflicts`、**每条 conclusion 的 `evidence_refs` 至少含 1 条 `E*`** | `reflectionService.ts#modelPrompt` |
+| S1-B2-5 引用校验 | `parseModelOutput` 白名单 = `E*` ∪ `M*`；只引 `M*` 不引 `E*` 的结论判 `CITATION_INVALID`（重试一次仍拒）；冲突立场允许引 `M*`（观点互斥本身是信息） | `reflectionService.ts#parseModelOutput`；`reflectionService.test.ts`（只引 M1 用例） |
+| S1-B2-6 预算兜底 | `fitPromptBudget`：注入把 prompt 顶出档位上限时，先按末位丢派生条目（记 `derived_skipped=budget`），丢空仍超限才 `BUDGET_EXCEEDED`——开注入不得让原本能过的请求失败 | `reflectionService.ts#fitPromptBudget`；单测 |
+| S1-B2-7 返回与审计 | 结果新增 `derived_used[{ref, reflection_id, version, kind, verified_at}]`；审计 `derived_injected` / `derived_objects` / `derived_cited`（真被引用）/ `derived_skipped[{reason,count}]`，**注入 ≠ 被采信**分开记；注入时运行记录 `prompt_version` 升 `reflect.prompt.v2`；**S1-B2.1 起**同一份清单同时落 `reflect_runs.derived_used_json`（旧库启动 ALTER 补列），回放不再靠 prompt_version 猜 | `reflectionService.ts#reflectMemory`、`reflectionStore.ts#REFLECT_RUN_PROMPT_VERSION_DERIVED`、`sqliteStorage.ts#saveReflectRun` |
+| S1-B2-8 开关与契约 | 服务端开关 `reflect.derived_in_reflect` 缺省 **false**（规格 §10.1），关闭时零注入、零新字段、prompt 逐字不变；调用侧 `include_derived` 缺省 true，可显式关掉观点层；`INVALID_ARGUMENT` 对新字段做布尔校验 | `reflectionFlags.ts`、`reflectContract.ts`、`mcpSchema.ts` |
+
+**S1-B2 验证**：`typecheck` 0、`lint` 0 error、`test:tools` 29/29、`code:index:check` 最新、`no-demo` 0、`test-noise` 0、`vitest run --coverage` 0（全量结果见本轮交付说明）。C 闸门三处代码级变异各自红灯并已原样还原：① 把「结论必须含 `E*`」短路 `if (false && …)` → 「只引 M1」用例红灯；② 把相关度门槛短路 → 「无关不注入」用例红灯；③ 把 `fitPromptBudget` 的裁剪循环短路 → 预算用例红灯。
+
+**S1-B2 明确未做**：生产环境仍无 `reflections` 写入者（写回审批属 S2），所以真机上 `derived_in_reflect` 即便打开也是「零注入」——只有先有派生记录才谈得上注入；后台 60s sweep 与 outbox 写路径仍属 S1-4。（`derived_used` 已由 S1-B2.1 落 `reflect_runs.derived_used_json`；四个反思开关已由 S1-B2.2 接入参数页「反思」分组；`stale_pending` 已由 S1-B3 支持源恢复自动复活。）
+
+### 0.1.5 S1-B2.1 / S1-B2.2 执行记录（2026-12-07，北京时间 22:40）
+
+| ID | 交付 | 落点 |
+|---|---|---|
+| S1-B2.1 注入清单落列 | `reflect_runs` 新增 `derived_used_json`（未注入为 NULL，不补空数组）；旧库启动用 `PRAGMA table_info` 判定后 `ALTER TABLE` 补列（`CREATE TABLE IF NOT EXISTS` 对旧表不生效）；运行记录与返回的 `derived_used` 同一份，不再靠 `prompt_version=v2` 猜 | `reflectionStore.ts#ReflectRunRecord`、`sqliteStorage.ts#saveReflectRun/#rowToReflectRun`；`sqliteStorage.test.ts`（落盘回放 + 旧库补列） |
+| S1-B2.2 开关进参数页 | 参数页「召回」分组新增「反思开关」卡：运行记录 / 失效复核 / 观点层注入 / 允许调用携带；旧快照缺 `cfg.reflect` 时用服务端同一份 `resolveReflectFlags` 归一（页面不另写默认表）；新增服务端总闸 `reflect.include_derived`（默认开），关掉后调用方要也不注入 | `web/params/ReflectFlagsCard.tsx`、`coreParams.ts#normalizeReflectConfig`、`reflectionFlags.ts`、`reflectionService.ts`；`ReflectFlagsCard.test.tsx`、`reflectionFlags.test.ts`、`reflectionService.test.ts` |
+
+**验证**：`typecheck` 0；`reflectionFlags` / `reflectionService` / `sqliteStorage` / 参数页 11 文件 135 用例全绿；C 闸门两处变异各自红灯（① `saveReflectRun` 恒写 NULL → 2 条落盘用例红；② 去掉 `flags.includeDerived` → 「总闸关闭不注入」红），均已原样还原。
+
+### 0.1.6 S1-B3 执行记录（2026-12-07，北京时间 22:45）
+
+| ID | 交付 | 落点 |
+|---|---|---|
+| S1-B3-1 复活条件 | `sweepStaleReflections` 扫描范围扩到 `active` + `stale_pending`；复活须同时满足：当前版本证据**非空**、全部哈希与当下源一致、未过 `expires_at` | `reflectionRetrieval.ts#sweepStaleReflections` |
+| S1-B3-2 状态迁移 | `setReflectionStatus(id, 'active', { from:'stale_pending', verified_at })`：`revoked` / `superseded` 永不被拉起；只有迁移真的发生才写 `last_verified_at`（SQLite 与内存两后端同口径） | `reflectionStore.ts#ReflectionDerivedStore`、`reflectionDerivedSqlite.ts`、`storage.ts` |
+| S1-B3-3 审计 | `StaleSweepResult.revived` → 审计 `derived_revived`（与 `derived_stale_marked` 并列，拉回与标记都要留痕） | `reflectionService.ts#reflectMemory` |
+
+**验证**：`reflectionRetrieval` / `reflectionService` / `sqliteStorage` / `reflectionStore` 四组 105 用例全绿；C 闸门把 `if (verdict.valid)` 短路成 `if (false && …)` → 「源回滚自动回 active」用例红灯，还原后全绿。
+
+**S1-B3 明确未做**：复活只在读路径发生（每次 Reflect 前），后台 60s sweep 属 S1-4；`stale`（已终态失效）不参与复活，只能 refresh 出新版本。
+
+
+### 0.1.7 S1-4 / S1-5 执行记录（2026-12-07，北京时间 23:00）
+
+| ID | 交付 | 落点 |
+|---|---|---|
+| S1-4-1 建表 | `reflect_stale_outbox`（`event_id` / `mem_id` / `new_content_hash` / `deleted` / `enqueued_at` / `processed_at` / `result`）+ 部分索引 `idx_reflect_stale_outbox_pending`；`SqliteStorage` 构造即建（`IF NOT EXISTS`，旧库启动补齐，无需迁移脚本） | `reflectionOutbox.ts#REFLECT_STALE_OUTBOX_DDL`、`sqliteStorage.ts` 构造函数 |
+| S1-4-2 端口与事件号 | `ReflectOutboxStore`（入队 / 取未处理升序 / 标记已处理）；`event_id = <mem_id>:<now>:<seq 补零 6 位> `，同毫秒同记忆多次写入时「按 `event_id` 排序」仍等于写入顺序 | `reflectionOutbox.ts#buildStaleEvent` |
+| S1-4-3 写路径同事务登记 | SQLite：`putMemory` / `compareAndSwapMemory` / `deleteMemory` 各包进 `BEGIN IMMEDIATE … COMMIT`（异常 ROLLBACK），**同一事务内**登记事件——写不进去就不算写过；内存后端同口径 | `sqliteStorage.ts#withTx`、`storage.ts#InMemoryStorage` |
+| S1-4-4 登记门槛 | 新插入不登记（无引用者）；正文没变不登记（只改 `access_count` / 版本号不得把观点层打成 stale）；删除登记 `deleted=1` + `hash=null` | 两后端的 `enqueueStaleChange` |
+| S1-4-5 消费 | 取一批（`STALE_OUTBOX_BATCH_MAX = 50`）→ 按 `mem_id` 反查引用它的派生记录 → 引用哈希 ≠ 当下哈希的 `active` 记录标 `stale_pending`（`from='active'` 守卫）→ 写 `processed_at` / `result` + 审计 `reflection_stale`（`request_id = stale_<event_id>`，`detail.events` 记本条折叠了几个事件）；同批同 `mem_id` 以**最后一次**事件的哈希为准 | `reflectionOutbox.ts#consumeStaleOutbox` |
+| S1-4-6 幂等与失败 | `markStaleEventProcessed` 用 `COALESCE(processed_at, ?)` / `COALESCE(result, ?)` 保首次处理事实；单条失败只把该条记 `result='error'`（可见、不无限重试、同批其余照跑）；端口缺失 / 读库失败返回 `skipped_reason`，**绝不抛错打断写路径或定时器** | 同上、`sqliteStorage.ts#createOutboxStore` |
+| S1-4-7 60s 后台 | `startReflectStaleSweep`：`setInterval(60_000)` + `unref`；每轮**重读**开关 `reflect.stale_sweep`（参数页保存即生效，无需重启）；开关关 → 返回 `null`、不读库、不动状态；空跑（0 事件 0 失败）不写日志，防每天 1440 条刷屏 | `reflectStaleSweep.ts`、`main.ts`（`l0Sweeper` 之后启动） |
+| S1-5-1 记录页改读 | `ReflectHistory.runs: ReflectRunRecord[] \| null`，`null` = 后端没有运行记录端口（不是空列表）；可见性按 `isAdmin \|\| row.user_id === ctx.user_id` 过滤 | `reflectIpc.ts`、`web/reflect/reflectApi.ts` |
+| S1-5-2 三态渲染 | 加载中 / `runs === null` → 降级审计流水 + `reflect-runs-unsupported`（人话：「本机内核没有运行记录端口，只能回看审计流水（不含完整回答）」）/ 表格（时间·问题·项目·证据·模型·落盘·结果·详情，`reflect-runs-table`） | `ReflectPage.tsx#RunsView` |
+| S1-5-3 运行详情 | 详情弹层给完整回答、结论、证据、用量与注入的观点层清单（`reflect-run-derived`）；用量按 `quality` 区分「模型上报 / 估算」，缺失写「未记录」，不补 0 | `ReflectPage.tsx#RunDetailModal` |
+
+**S1-4 / S1-5 验证**：`reflectionOutbox`(9) + `reflectStaleSweep`(5) + `sqliteStorage`(40) + `reflectionService`(34) + `reflectionRetrieval`(23) + `reflectionStore`(11) 六组 **122 用例全绿**；`reflectIpc` / `ReflectPage` / `ReflectFlagsCard` / `ParamsPage` 四组 **51 用例全绿**；`tsc --noEmit` 0。C 闸门四处代码级变异各自红灯并已原样还原：① SQLite 恒写 `NULL`（不落 `derived_used`）→ 2 红；② 去掉 `flags.includeDerived` → 1 红；③ `if (false && verdict.valid)` 短路复活门槛 → 1 红；④ 写路径不登记 outbox → 7 红。
+
+**S1-4 / S1-5 明确未做**：
+- **FileStorage（JSON 后端）未接** `reflections` / `reflectOutbox` 端口 → 该后端下 `consumeStaleOutbox` 返回 `skipped_reason='storage_unsupported'`（桌面默认走 SQLite，JSON 后端按需再补）；
+- **失败事件不自动重放**：`result='error'` 后保持已处理，需运维清 `processed_at` 才重试（定时器里不做自动重试，避免坏一条卡住整批）；
+- **复活只在读路径**：60s sweep 只负责「标失效」，不把 `stale_pending` 拉回 `active`（无人使用时不该发生状态变化）；
+- **生产仍无 `reflections` 写入者**（写回审批属 S2），因此真机上 outbox 消费到的「0 事件」是预期，不是链路不通；
+- 记录页暂不提供运行记录删除 / 保留期清理（`expires_at` 只写不清）。
+
 ### 0.2 达标定义（本文承诺）
 
 | 维度 | 100% 对齐的判据 | 当前 |
 |---|---|---|
-| 综合能力 | 多轮补查、跨记忆比较、时间演化、冲突并列、无证据拒答 | 单轮；冲突有结构；无多轮 |
+| 综合能力 | 多轮补查、跨记忆比较、时间演化、冲突并列、无证据拒答 | 多轮补查已实现（S0-3）；时间演化仍缺 |
 | 证据 | 每条结论可回链 `mem_id + layer + version + content_hash`，伪造引用零放行 | 已实现 |
-| 派生知识 | 观察/心理模型可持久化、版本化、刷新、撤销、过期 | 未实现 |
+| 派生知识 | 观察/心理模型可持久化、版本化、刷新、撤销、过期 | **存储、版本链、引用可追、stale 读路径（S1-B1）、注入 prompt（S1-B2，默认关）、写路径 outbox + 60s 消费（S1-4）已实现**；写入者需审批（S2）、撤销/过期清理未接 |
 | 学习闭环 | 显式反馈 → 评估样本 → 净化候选 → 生长建议 → 生命周期提案 → 审批执行 → 回显 | 断在 join 与执行 |
 | 治理 | 写回审批、单次消费、幂等、CAS、回滚、租户隔离、审计可追 | 部分（仅生命周期提案） |
 | 运维 | 评测集、门槛、灰度开关、SLO、真实度分型 | 未实现 |
-| 体验 | 反思记录可回看、提案可审批、看板同窗口联动、空态给原因 | 部分 |
+| 运行可回放 | 成功运行可按 `request_id` 读回原文/证据/用量，重启不丢 | **已实现（S1-A）** |
+| 体验 | 反思记录可回看、提案可审批、看板同窗口联动、空态给原因 | 记录可回看已实现（S1-5：记录页读 `reflect_runs` + 详情弹层；后端无端口时降级审计流水并说明原因）；提案审批属 S2 |
+
 
 ### 0.3 交付节奏（估算，单人）
 
 | 阶段 | 目标 | 人日 | 退出条件 |
 |---|---|---:|---|
 | S0 | 止血与真值：审计租户、`max_tokens`、多轮检索、反馈 join、开关骨架 | 4–6 | 单测全绿；开关关闭时行为逐字不变 |
-| S1 | 运行记录与派生知识持久化 | 6–8 | 重启后记录可回放；stale 读路径生效 |
+| S1 | 运行记录与派生知识持久化 | 6–8 | 重启后记录可回放（**A 已交付**）；派生记录可读 + stale 读路径生效（**B1 已交付**）；派生证据注入（**B2 已交付，默认关**）；写路径 outbox + 60s 消费（**S1-4 已交付**）；记录页改读 `reflect_runs`（**S1-5 已交付**） |
 | S2 | 写回审批与观察/心理模型 | 5–7 | 审批单次消费；失败零半条记录 |
 | S3 | 反馈 → 净化 → 生长 → 生命周期闭环 | 6–8 | `refresh/supersede/revoke` 可执行；回滚 100% |
 | S4 | 评测、灰度、看板统一 | 4–6 | 门槛达标后才允许扩大灰度 |
@@ -258,8 +362,8 @@
   1. 写路径（`putMemory` 版本变化、`compareAndSwapMemory`、`deleteMemory`、合并/归档）在同一事务写 `reflect_stale_outbox`。
   2. 后台 sweep 每 60s 消费：命中证据哈希变化 → `stale_pending`；复核后 → `stale`；写 `reflection_stale` 审计。
   3. **读路径兜底（权威）**：派生记录进入检索前批量校验证据哈希；不一致立即标 `stale_pending` 并跳过。
-  4. 源恢复不自动复活；必须 `refresh` 生成新版本。
-- **验收**：改一条证据内容 → 下一次检索不再返回该模型；状态与 `as_of` 可查；恢复源不复活旧版。
+  4. **源恢复自动复活（2026-12-07 用户拍板，替换原「必须 refresh」口径）**：`stale_pending` 在下次读路径校验时，若「当前版本证据非空、全部哈希与当下源一致、未过期」→ 回 `active` 并记 `last_verified_at`，审计写 `derived_revived`。守卫：只从 `stale_pending` 迁出（`from` 条件），`revoked` / `superseded` 永不被拉起；无证据可复核的记录不复活（没有反例 ≠ 已验证）。
+- **验收**：改一条证据内容 → 下一次检索不再返回该模型；状态与 `as_of` 可查；源恢复后下一次校验回 `active` 且审计有 `derived_revived`。
 
 ### G07 会话结束异步复盘缺失（R5）
 
@@ -437,6 +541,7 @@ CREATE TABLE IF NOT EXISTS reflect_runs (
   prompt_version    TEXT NOT NULL,
   policy_version    TEXT NOT NULL,
   model_json        TEXT NOT NULL,
+  derived_used_json TEXT,                  -- S1-B2.1 注入清单（M* 引用）；未注入为 NULL，不补空数组
   status            TEXT NOT NULL,          -- ok | failed | partial
   error_code        TEXT,
   echo_pre_hash     TEXT,
@@ -577,7 +682,8 @@ reflect_runs:   running → ok | failed | partial → expired(清理)
 reflections:    active → stale_pending → stale
                   ├→ superseded（有更新版本）
                   └→ revoked（人工撤销/证据失效）
-                任何状态 → active 只允许通过新版本创建，不允许原地复活
+                stale_pending → active：S1-B3 起允许「源恢复」原地复活（from 守卫 + 证据全一致 + 未过期）
+                其余任何状态 → active 仍只允许通过新版本创建
 
 proposal:       observed → candidate → planned → approved → applied → verified
                           └→ held / blocked → rolled_back
@@ -907,8 +1013,9 @@ npm run test:e2e -- --grep reflect
 |---|---|---|---|
 | `reflect.enabled` | false | S0 | 总开关；关闭时工具返回 `LLM_UNAVAILABLE` 以外的明确禁用码 |
 | `reflect.rounds.max` | 1 | S0 | 1–3；S0 灰度先 1 |
-| `reflect.persist_runs` | true | S1 | 运行记录；桌面默认开，MCP 可按租户关 |
-| `reflect.derived_in_reflect` | false | S1 | 派生证据注入 Reflect |
+| `reflect.persist_runs` | true | S1 | 运行记录；桌面默认开，MCP 可按租户关（参数页已接入） |
+| `reflect.derived_in_reflect` | false | S1 | 派生证据注入 Reflect（**参数页「反思开关」已接入**） |
+| `reflect.include_derived` | true | S1 | 调用侧 `include_derived` 的服务端总闸；关掉后调用方要也不注入（参数页已接入） |
 | `reflect.derived_in_recall` | false | S1 | 派生证据注入 Recall（默认关） |
 | `reflect.writeback` | off | S2 | off / suggest / persist |
 | `reflect.writeback.require_approval` | true | S2 | 强制审批 |
@@ -984,9 +1091,9 @@ R0-T、R0–R4、R8 核心已完成的部分不重做；本文只补缺口与验
 
 | 任务 | 文件 | 退出条件 |
 |---|---|---|
-| S1-1 `reflect_runs` 存储 | `reflectionStore.ts`、`sqliteStorage.ts`、`fileStorage.ts` | 重启可回放；TTL 清理有审计 |
-| S1-2 `reflections` + 版本 + 证据 + 链接 | 同上 | 版本链完整；引用可追 |
-| S1-3 派生证据加载与 stale 读校验 | `reflectionRetrieval.ts`、`reflectionService.ts` | 过期证据不注入；`derived_used` 可查 |
+| S1-1 `reflect_runs` 存储 | `reflectionStore.ts`、`sqliteStorage.ts`、`fileStorage.ts` | 重启可回放（**已交付，S1-A**）；TTL 清理有审计（未做） |
+| S1-2 `reflections` + 版本 + 证据 + 链接 | 同上 | 版本链完整；引用可追（**已交付，S1-B1**；JSON 后端未接） |
+| S1-3 派生证据加载与 stale 读校验 | `reflectionRetrieval.ts`、`reflectionService.ts` | 过期证据不注入；`derived_used` 可查（**已交付：B1 = stale 读校验，B2 = 加载与注入；默认由 `reflect.derived_in_reflect` 关闭**） |
 | S1-4 stale outbox 写入 | `memories.ts`、`sqliteStorage.ts`、`lifecycleOutbox.ts` | 改内容同事务入队；sweep 可重放 |
 | S1-5 记录页详情 | `ReflectPage.tsx`、`reflectApi.ts` | 答案/结论/证据/usage 可看；空态给原因 |
 | S1-6 备份/恢复 | `main.ts` 备份逻辑 | 派生记录可选纳入；恢复校验引用 |

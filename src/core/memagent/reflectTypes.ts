@@ -16,6 +16,8 @@ export interface ReflectInput {
   write_policy: ReflectWritePolicy;
   approval_id?: string;
   session_id?: string;
+  /** §8.1：是否加载观察/心理模型（仅 Reflect）；服务端开关 reflect.derived_in_reflect 关闭时整条路径不启用 */
+  include_derived: boolean;
 }
 
 export interface ReflectBudget {
@@ -86,6 +88,16 @@ export interface ReflectUsage {
   truncated: boolean;
 }
 
+export interface ReflectDerivedUsed {
+  /** prompt 里的 `M*` 编号，与 conclusions / conflicts 的引用逐字对应 */
+  ref: string;
+  reflection_id: string;
+  version: number;
+  kind: 'observation' | 'mental_model';
+  /** 本次复核证据哈希通过的时间 */
+  verified_at: number;
+}
+
 export interface ReflectResult {
   ok: true;
   request_id: string;
@@ -94,6 +106,8 @@ export interface ReflectResult {
   uncertainties: string[];
   conflicts: ReflectConflict[];
   based_on: ReflectEvidence[];
+  /** §8.2：本次真正注入并允许被引用的派生证据；开关未启用时不出现该字段 */
+  derived_used?: ReflectDerivedUsed[];
   usage: ReflectUsage;
   writeback: {
     status: 'not_requested';
@@ -103,6 +117,8 @@ export interface ReflectResult {
     audit_id: string | null;
   };
   audit_id: string;
+  /** S1：本次运行是否已落 reflect_runs；false 时审计 detail.run_persist_skip 给出原因 */
+  run_persisted?: boolean;
 }
 
 export type ReflectErrorCode =

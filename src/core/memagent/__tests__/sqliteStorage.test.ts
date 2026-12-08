@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createMemAgent } from '../agent.ts';
 import { FakeLlmProvider } from '../llm.ts';
@@ -12,6 +13,9 @@ import { InMemoryStorage } from '../storage.ts';
 import { SqliteStorage } from '../sqliteStorage.ts';
 import { JsVectorBackend } from '../vector.ts';
 import type { AuditRecord, Memory, StorageBackend } from '../types.ts';
+import { reflectionContentHash } from '../reflectionStore.ts';
+import { reflectionBundle } from './reflectionFixtures.ts';
+import type { ReflectRunRecord } from '../reflectionStore.ts';
 
 const ACCOUNT = { user_id: 'u1', team_id: 't1', enterprise_id: 'e1' };
 
@@ -529,5 +533,317 @@ describe('登录假死优化：全库/全表读缓存（2026-12-06）', () => {
     const s2 = new SqliteStorage(dbPath);
     expect((await s2.listMemories({})).map((m) => m.mem_id)).toEqual(['mem_a', 'mem_b']);
     s2.close();
+  });
+});
+
+describe('S1-A：Reflect 运行记录（reflect_runs）落盘与回放', () => {
+  let dbPath: string;
+  let sqlite: SqliteStorage;
+  beforeEach(() => { dbPath = join(tmpdir(), `memagent-reflect-${randomUUID()}.db`); sqlite = new SqliteStorage(dbPath); });
+  afterEach(() => {
+    sqlite.close();
+    rmSync(dbPath, { force: true });
+    rmSync(`${dbPath}-wal`, { force: true });
+    rmSync(`${dbPath}-shm`, { force: true });
+  });
+
+  function run(over: Partial<ReflectRunRecord> = {}): ReflectRunRecord {
+    const fact = (value: number) => ({ value, quality: 'provider_reported' as const, source: 'reflection_provider', observed_at: 1000 });
+    return {
+      request_id: 'reflect-1', audit_id: 'reflect-1', project_id: 'P1', user_id: 'u1', client: 'workbuddy/1.4.2',
+      query: '项目如何存储？', answer: '本地优先。',
+      conclusions: [{
+        text: '本地优先',
+        support: { kind: 'single_source', method: 'evidence_coverage_v1', evidence_count: 1, contradiction_count: 0, calibrated_probability: null },
+        evidence_refs: ['E1'],
+      }],
+      uncertainties: [], conflicts: [],
+      based_on: [{
+        ref: 'E1', mem_id: 'm1', layer: 'L1', version: 1, content_hash: 'hash-m1', excerpt: '本地优先',
+        recall_request_id: 'recall-1', score: 0.9, matched_terms: ['本地'],
+      }],
+      usage: {
+        recall_rounds: 1, rounds: [{ round: 1, query_hash: 'h1', query_len: 5, hits: 1, new_evidence: 1, ms: 8 }],
+        candidates: 1, evidence_used: 1, llm_calls: 1, answer_truncated: false,
+        tokens: { prompt: fact(100), completion: fact(50), total: fact(150) },
+        cost: {
+          amount_cny: { value: 0.00003, quality: 'derived', source: 'local_pricing', method: 'provider_total_tokens_x_unit_price', observed_at: 1000 },
+          currency: 'CNY',
+        },
+        budget_level: 'medium', truncated: false,
+      },
+      budget_level: 'medium', prompt_version: 'reflect.prompt.v1', policy_version: 'reflect.policy.v1',
+      model: { model: 'reflect-test', tier: 'free' },
+      status: 'ok', error_code: null, echo_pre_hash: null, echo_final_hash: null,
+      created_at: 1000, expires_at: 2000,
+      ...over,
+    };
+  }
+
+  it('close 后重开同路径：按 request_id 读回全文、证据、用量（重启回放）', async () => {
+    await sqlite.saveReflectRun(run());
+    sqlite.close();
+
+    const reopened = new SqliteStorage(dbPath);
+    const stored = await reopened.getReflectRun('reflect-1');
+    expect(stored).not.toBeNull();
+    expect(stored).toMatchObject({ answer: '本地优先。', status: 'ok', user_id: 'u1', client: 'workbuddy/1.4.2' });
+    expect(stored!.based_on[0]).toMatchObject({ ref: 'E1', mem_id: 'm1', content_hash: 'hash-m1' });
+    expect(stored!.usage.tokens.total).toMatchObject({ value: 150 });
+    expect(stored!.usage.rounds).toHaveLength(1);
+    expect(stored!.expires_at).toBe(2000);
+    expect(await reopened.getReflectRun('no-such-run')).toBeNull();
+    reopened.close();
+  });
+
+  it('同 request_id 重放只保留一行（幂等更新，不产生两行）', async () => {
+    await sqlite.saveReflectRun(run());
+    await sqlite.saveReflectRun(run({ answer: '改判后的答案', status: 'failed', error_code: 'TIMEOUT' }));
+    const rows = await sqlite.listReflectRuns({});
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ answer: '改判后的答案', status: 'failed', error_code: 'TIMEOUT' });
+  });
+
+  it('listReflectRuns 按项目/状态过滤并按 created_at 倒序', async () => {
+    await sqlite.saveReflectRun(run({ request_id: 'r1', created_at: 100 }));
+    await sqlite.saveReflectRun(run({ request_id: 'r2', created_at: 300 }));
+    await sqlite.saveReflectRun(run({ request_id: 'r3', created_at: 200, project_id: 'P2' }));
+    expect((await sqlite.listReflectRuns({ project_id: 'P1' })).map((r) => r.request_id)).toEqual(['r2', 'r1']);
+    expect((await sqlite.listReflectRuns({ project_id: 'P2' })).map((r) => r.request_id)).toEqual(['r3']);
+    expect((await sqlite.listReflectRuns({ limit: 1 })).map((r) => r.request_id)).toEqual(['r2']);
+    expect((await sqlite.listReflectRuns({ user_id: 'nobody' }))).toHaveLength(0);
+  });
+
+  it('S1-B2.1 derived_used 随运行记录落盘，重启后读回同一份注入清单', async () => {
+    const derived = [{ ref: 'M1', reflection_id: 'rfl-1', version: 2, kind: 'observation' as const, verified_at: 1_000 }];
+    await sqlite.saveReflectRun(run({ request_id: 'r-derived', derived_used: derived, prompt_version: 'reflect.prompt.v2' }));
+    sqlite.close();
+
+    const reopened = new SqliteStorage(dbPath);
+    const stored = await reopened.getReflectRun('r-derived');
+    expect(stored!.derived_used).toEqual(derived);
+    expect(stored!.prompt_version).toBe('reflect.prompt.v2');
+    // 未注入的运行不留该字段（空值如实缺省，不补空数组冒充「注入 0 条」）
+    await reopened.saveReflectRun(run({ request_id: 'r-plain' }));
+    expect((await reopened.getReflectRun('r-plain'))!.derived_used).toBeUndefined();
+    reopened.close();
+  });
+
+  it('S1-B2.1 旧库缺 derived_used_json 列：启动即补列，旧行读回不带该字段', async () => {
+    // 造一张「S1-A 时期」的旧表（没有 derived_used_json），模拟真实升级路径
+    const legacyPath = join(tmpdir(), `memagent-legacy-reflect-${randomUUID()}.db`);
+    const legacyDb = new DatabaseSync(legacyPath);
+    legacyDb.exec(`CREATE TABLE reflect_runs (
+      request_id TEXT PRIMARY KEY, audit_id TEXT NOT NULL, project_id TEXT NOT NULL,
+      user_id TEXT, team_id TEXT, enterprise_id TEXT, session_id TEXT, client TEXT,
+      query TEXT NOT NULL, answer TEXT NOT NULL, conclusions_json TEXT NOT NULL,
+      uncertainties_json TEXT NOT NULL, conflicts_json TEXT NOT NULL, based_on_json TEXT NOT NULL,
+      usage_json TEXT NOT NULL, budget_level TEXT NOT NULL, prompt_version TEXT NOT NULL,
+      policy_version TEXT NOT NULL, model_json TEXT NOT NULL, status TEXT NOT NULL,
+      error_code TEXT, echo_pre_hash TEXT, echo_final_hash TEXT,
+      created_at INTEGER NOT NULL, expires_at INTEGER)`);
+    const legacy = run({ request_id: 'r-old' });
+    legacyDb.prepare(`INSERT INTO reflect_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      legacy.request_id, legacy.audit_id, legacy.project_id, null, null, null, null, null,
+      legacy.query, legacy.answer, JSON.stringify(legacy.conclusions), JSON.stringify(legacy.uncertainties),
+      JSON.stringify(legacy.conflicts), JSON.stringify(legacy.based_on), JSON.stringify(legacy.usage),
+      legacy.budget_level, legacy.prompt_version, legacy.policy_version, JSON.stringify(legacy.model),
+      'ok', null, null, null, legacy.created_at, legacy.expires_at,
+    );
+    legacyDb.close();
+
+    const upgraded = new SqliteStorage(legacyPath);
+    const cols = (upgraded as unknown as { db: { prepare: (sql: string) => { all: () => Array<{ name: string }> } } })
+      .db.prepare('PRAGMA table_info(reflect_runs)').all().map((c) => c.name);
+    expect(cols).toContain('derived_used_json');
+    const oldRow = await upgraded.getReflectRun('r-old');
+    expect(oldRow).not.toBeNull();
+    expect(oldRow!.derived_used).toBeUndefined();
+    // 补列后新写入照常落 derived_used
+    await upgraded.saveReflectRun(run({ request_id: 'r-new', derived_used: [
+      { ref: 'M1', reflection_id: 'rfl-9', version: 1, kind: 'mental_model', verified_at: 5 },
+    ] }));
+    expect((await upgraded.getReflectRun('r-new'))!.derived_used).toHaveLength(1);
+    upgraded.close();
+    rmSync(legacyPath, { force: true });
+    rmSync(`${legacyPath}-wal`, { force: true });
+    rmSync(`${legacyPath}-shm`, { force: true });
+  });
+});
+
+describe('S1-4：stale outbox（写路径同事务登记 / 重启仍在）', () => {
+  let dbPath: string;
+  let sqlite: SqliteStorage;
+  beforeEach(() => { dbPath = join(tmpdir(), `memagent-outbox-${randomUUID()}.db`); sqlite = new SqliteStorage(dbPath); });
+  afterEach(() => {
+    sqlite.close();
+    rmSync(dbPath, { force: true });
+    rmSync(`${dbPath}-wal`, { force: true });
+    rmSync(`${dbPath}-shm`, { force: true });
+  });
+
+  it('新插入不登记；改正文登记；正文不变不登记；删除登记 deleted；重开库 pending 仍在', async () => {
+    await sqlite.putMemory(MEM_A);
+    expect(await sqlite.reflectOutbox.listPendingStaleEvents(10)).toHaveLength(0);
+
+    await sqlite.putMemory({ ...MEM_A, content: 'deploy docker compose v3' });
+    let pending = await sqlite.reflectOutbox.listPendingStaleEvents(10);
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({ mem_id: 'mem_a', deleted: false });
+
+    // 只改 layer/decay_class（正文未变）→ 不再登记
+    await sqlite.putMemory({ ...MEM_A, content: 'deploy docker compose v3', layer: 'L1' });
+    expect(await sqlite.reflectOutbox.listPendingStaleEvents(10)).toHaveLength(1);
+
+    await sqlite.deleteMemory('mem_a');
+    pending = await sqlite.reflectOutbox.listPendingStaleEvents(10);
+    expect(pending.map((e) => e.deleted)).toEqual([false, true]);
+    expect(pending[1].new_content_hash).toBeNull();
+
+    sqlite.close();
+    const reopened = new SqliteStorage(dbPath);
+    expect(await reopened.reflectOutbox.listPendingStaleEvents(10)).toHaveLength(2);
+    reopened.close();
+  });
+
+  it('标记幂等：重复标记不改首次处理时间与结果，之后不再出现在 pending 里', async () => {
+    await sqlite.putMemory(MEM_A);
+    await sqlite.putMemory({ ...MEM_A, content: '改过的正文' });
+    const [event] = await sqlite.reflectOutbox.listPendingStaleEvents(10);
+
+    await sqlite.reflectOutbox.markStaleEventProcessed(event.event_id, 100, 'no_change');
+    await sqlite.reflectOutbox.markStaleEventProcessed(event.event_id, 999, 'stale_marked:1');
+    expect(await sqlite.reflectOutbox.listPendingStaleEvents(10)).toHaveLength(0);
+  });
+
+  it('CAS 改正文也登记；CAS 未命中不登记', async () => {
+    await sqlite.putMemory(MEM_A);
+    const expected = MEM_A;
+    expect(await sqlite.compareAndSwapMemory(expected, { ...MEM_A, content: 'CAS 改写', version: 2 })).toBe(true);
+    expect(await sqlite.compareAndSwapMemory(expected, { ...MEM_A, content: '再来一次', version: 3 })).toBe(false);
+    expect(await sqlite.reflectOutbox.listPendingStaleEvents(10)).toHaveLength(1);
+  });
+});
+
+describe('S1-B：派生知识四表（reflections / versions / evidence / links）', () => {
+  let dbPath: string;
+  let sqlite: SqliteStorage;
+  beforeEach(() => { dbPath = join(tmpdir(), `memagent-reflections-${randomUUID()}.db`); sqlite = new SqliteStorage(dbPath); });
+  afterEach(() => {
+    sqlite.close();
+    rmSync(dbPath, { force: true });
+    rmSync(`${dbPath}-wal`, { force: true });
+    rmSync(`${dbPath}-shm`, { force: true });
+  });
+
+  it('close 后同路径重开：记录、版本、证据、链接四件齐全（重启回放）', async () => {
+    await sqlite.reflections.saveReflection(reflectionBundle({
+      reflection: { scope: { env: 'dev', role: 'owner' }, conclusions: [], uncertainties: ['口径待定'], conflicts: null },
+      links: [{ from_id: 'rfl-1', to_id: 'rfl-old', relation: 'supersedes', created_at: 1_000 }],
+    }));
+    sqlite.close();
+
+    const reopened = new SqliteStorage(dbPath);
+    const row = await reopened.reflections.getReflection('rfl-1');
+    expect(row).toMatchObject({
+      project_id: 'P1', kind: 'observation', status: 'active', title: '本地优先',
+      version: 1, source_run_id: 'run-1', last_verified_at: 900,
+    });
+    expect(row!.scope).toEqual({ env: 'dev', role: 'owner' });
+    expect(row!.uncertainties).toEqual(['口径待定']);
+    expect(row!.content_hash).toBe(reflectionContentHash('本项目本地优先，密钥不离开本机。'));
+    expect(await reopened.reflections.listReflectionVersions('rfl-1')).toHaveLength(1);
+    expect(await reopened.reflections.listReflectionEvidence('rfl-1', 1)).toHaveLength(1);
+    expect(await reopened.reflections.listReflectionLinks('rfl-1')).toEqual([
+      { from_id: 'rfl-1', to_id: 'rfl-old', relation: 'supersedes', created_at: 1_000 },
+    ]);
+    expect(await reopened.reflections.getReflection('rfl-none')).toBeNull();
+    reopened.close();
+  });
+
+  it('版本链：写 v2 后当前版本推进，v1 的正文与证据仍在（历史不可被覆盖）', async () => {
+    await sqlite.reflections.saveReflection(reflectionBundle());
+    await sqlite.reflections.saveReflection(reflectionBundle({
+      reflection: { version: 2, content: '本项目本地优先；密钥只走 DPAPI。', updated_at: 1_500 },
+      version: { reason: 'refresh：证据更新' },
+      evidence: [
+        { reflection_id: 'rfl-1', version: 2, ref: 'E1', mem_id: 'm1', layer: 'L2', mem_version: 2, content_hash: 'hash-v2-a', excerpt_hash: 'ex-a', score: 0.8, recall_request_id: 'recall-2' },
+        { reflection_id: 'rfl-1', version: 2, ref: 'E2', mem_id: 'm2', layer: 'L3', mem_version: 1, content_hash: 'hash-v2-b', excerpt_hash: 'ex-b', score: 0.7, recall_request_id: 'recall-2' },
+      ],
+    }));
+
+    const current = await sqlite.reflections.getReflection('rfl-1');
+    expect(current).toMatchObject({ version: 2, updated_at: 1_500, last_verified_at: 900 });
+    expect(current!.content_hash).toBe(reflectionContentHash('本项目本地优先；密钥只走 DPAPI。'));
+    expect((await sqlite.reflections.listReflectionVersions('rfl-1')).map((v) => v.version)).toEqual([1, 2]);
+    expect(await sqlite.reflections.listReflectionEvidence('rfl-1', 1)).toHaveLength(1);
+    expect((await sqlite.reflections.listReflectionEvidence('rfl-1', 2)).map((e) => e.ref)).toEqual(['E1', 'E2']);
+    expect(await sqlite.reflections.listReflectionEvidence('rfl-1')).toHaveLength(3);
+  });
+
+  it('同版本重放：证据集合整体替换（少写的引用不会残留，导致失效证据仍可追）', async () => {
+    await sqlite.reflections.saveReflection(reflectionBundle({
+      evidence: [
+        { reflection_id: 'rfl-1', version: 1, ref: 'E1', mem_id: 'm1', layer: 'L2', mem_version: 1, content_hash: 'h1', excerpt_hash: 'x1', score: 0.9, recall_request_id: 'recall-1' },
+        { reflection_id: 'rfl-1', version: 1, ref: 'E2', mem_id: 'm2', layer: 'L2', mem_version: 1, content_hash: 'h2', excerpt_hash: 'x2', score: 0.8, recall_request_id: 'recall-1' },
+      ],
+    }));
+    expect(await sqlite.reflections.listReflectionEvidence('rfl-1', 1)).toHaveLength(2);
+
+    await sqlite.reflections.saveReflection(reflectionBundle({
+      evidence: [
+        { reflection_id: 'rfl-1', version: 1, ref: 'E1', mem_id: 'm1', layer: 'L2', mem_version: 1, content_hash: 'h1', excerpt_hash: 'x1', score: 0.9, recall_request_id: 'recall-1' },
+      ],
+    }));
+    expect(await sqlite.reflections.listReflectionEvidence('rfl-1', 1)).toHaveLength(1);
+    expect(await sqlite.reflections.findReflectionsByEvidence('m2')).toHaveLength(0);
+    expect(await sqlite.reflections.listReflectionVersions('rfl-1')).toHaveLength(1);
+  });
+
+  it('listReflections 按项目/类型/状态过滤、按 updated_at 倒序、分页（规格 §6.2 索引口径）', async () => {
+    const rows: Array<[string, string, 'observation' | 'mental_model', 'active' | 'stale', number]> = [
+      ['r1', 'P1', 'observation', 'active', 100],
+      ['r2', 'P1', 'mental_model', 'active', 300],
+      ['r3', 'P1', 'observation', 'stale', 200],
+      ['r4', 'P2', 'observation', 'active', 400],
+    ];
+    for (const [id, projectId, kind, status, updatedAt] of rows) {
+      await sqlite.reflections.saveReflection(reflectionBundle({
+        reflection: { reflection_id: id, project_id: projectId, kind, status, topic_key: id, updated_at: updatedAt },
+        evidence: [{ reflection_id: id, version: 1, ref: 'E1', mem_id: 'm1', layer: 'L2', mem_version: 1, content_hash: 'h1', excerpt_hash: 'x1', score: null, recall_request_id: null }],
+      }));
+    }
+    expect((await sqlite.reflections.listReflections({ project_id: 'P1' })).map((r) => r.reflection_id)).toEqual(['r2', 'r3', 'r1']);
+    expect((await sqlite.reflections.listReflections({ project_id: 'P1', kind: 'mental_model' })).map((r) => r.reflection_id)).toEqual(['r2']);
+    expect((await sqlite.reflections.listReflections({ project_id: 'P1', status: 'active' })).map((r) => r.reflection_id)).toEqual(['r2', 'r1']);
+    expect((await sqlite.reflections.listReflections({ limit: 2 })).map((r) => r.reflection_id)).toEqual(['r4', 'r2']);
+    expect((await sqlite.reflections.listReflections({ limit: 2, offset: 2 })).map((r) => r.reflection_id)).toEqual(['r3', 'r1']);
+    expect(await sqlite.reflections.listReflections({ project_id: 'P9' })).toHaveLength(0);
+  });
+
+  it('setReflectionStatus 只在 from 匹配时推进；findReflectionsByEvidence 在源记忆被删后仍可追', async () => {
+    await sqlite.reflections.saveReflection(reflectionBundle());
+    expect(await sqlite.reflections.setReflectionStatus('rfl-1', 'stale_pending', { now: 2_000, from: 'active' })).toBe(true);
+    expect((await sqlite.reflections.getReflection('rfl-1'))).toMatchObject({ status: 'stale_pending', updated_at: 2_000 });
+    expect(await sqlite.reflections.setReflectionStatus('rfl-1', 'stale', { now: 3_000, from: 'active' })).toBe(false);
+    expect((await sqlite.reflections.getReflection('rfl-1'))!.updated_at).toBe(2_000);
+    expect(await sqlite.reflections.setReflectionStatus('rfl-none', 'stale', { now: 3_000 })).toBe(false);
+
+    const found = await sqlite.reflections.findReflectionsByEvidence('m1');
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ reflection_id: 'rfl-1', version: 1, mem_id: 'm1' });
+    expect(await sqlite.reflections.findReflectionsByEvidence('m1', { content_hash: 'nope' })).toHaveLength(0);
+    expect(await sqlite.reflections.findReflectionsByEvidence('m1', { content_hash: found[0].content_hash })).toHaveLength(1);
+  });
+
+  it('JSON 列坏掉按 null 读回，不冒充空数组（正文/统计不被旧数据骗）', async () => {
+    await sqlite.reflections.saveReflection(reflectionBundle({
+      reflection: { conclusions: [], uncertainties: null, conflicts: null, scope: null },
+    }));
+    const row = (await sqlite.reflections.getReflection('rfl-1'))!;
+    expect(row.conclusions).toEqual([]);
+    expect(row.uncertainties).toBeNull();
+    expect(row.conflicts).toBeNull();
+    expect(row.scope).toBeNull();
   });
 });

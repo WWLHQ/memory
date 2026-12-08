@@ -134,7 +134,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'reflect_memory',
-    description: '跨记忆只读综合（Hindsight 式 Reflect）：先由 Recall 取候选，再经项目/版本/内容复核、脱敏、证据白名单与严格 JSON 引用校验后调用真实模型。返回 conclusions、uncertainties、conflicts 与 based_on 证据；冲突必须保留，禁止伪造概率。R0–R3 仅支持 write_policy=read_only，不写回记忆；无真实模型返回 LLM_UNAVAILABLE，不用模板或 stub 冒充。Reflect 不生成召回回显卡片，不得把其 usage 或金额补成 0。',
+    description: '跨记忆只读综合（Hindsight 式 Reflect）：先由 Recall 取候选，再经项目/版本/内容复核、脱敏、证据白名单与严格 JSON 引用校验后调用真实模型。返回 conclusions、uncertainties、conflicts 与 based_on 证据；冲突必须保留，禁止伪造概率。R0–R3 仅支持 write_policy=read_only，不写回记忆；无真实模型返回 LLM_UNAVAILABLE，不用模板或 stub 冒充。S1 起成功运行会在本机落一条运行记录（reflect_runs，参数开关 reflect.persist_runs 默认开，可用 request_id 回放），这不是写回记忆、也不改变只读语义；返回的 run_persisted=false 表示本次未落盘（审计 detail.run_persist_skip 给原因），不得说成已保存。S1-B2 起，当参数开关 reflect.derived_in_reflect 打开且 include_derived≠false 时，已存续的观察/心理模型会以 DERIVED 段（M* 编号）注入 prompt，与 EVIDENCE（FACT，E*）严格分开；每条结论必须至少引用 1 条 E*，只引 M* 的输出按无效处理；注入清单见 derived_used，审计 detail.derived_injected / derived_cited / derived_skipped 分别记录「注入了几条 / 真被引用几条 / 为何没注入」，注入≠被采信，不得混说。Reflect 不生成召回回显卡片，不得把其 usage 或金额补成 0。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -143,6 +143,7 @@ export const MCP_TOOLS = [
         budget: { type: 'string', enum: ['low', 'medium', 'high'], description: '预算档，默认 medium；同时限制模型输出、证据条数与 prompt 大小' },
         max_tokens: { type: 'integer', minimum: 256, maximum: 4096, description: '模型输出 token 上限，且不得超过预算档上限' },
         include_based_on: { type: 'boolean', description: '是否返回 based_on 证据，默认 true；false 时仍保留审计中的引用与哈希' },
+        include_derived: { type: 'boolean', description: '是否加载已存的观察/心理模型（默认 true，仅 Reflect 生效）；仍受参数开关 reflect.derived_in_reflect（默认关）控制' },
         response_schema: { type: 'object', description: 'answer 字段的受限 JSON Schema；不支持 $ref/pattern/任意 additionalProperties' },
         write_policy: { type: 'string', enum: ['read_only'], description: 'R0–R3 只允许 read_only；建议与持久化写回尚未开放' },
         session_id: { type: 'string', description: '可选会话溯源标识（1–128 字符）' },

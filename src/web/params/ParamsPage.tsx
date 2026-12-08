@@ -20,6 +20,7 @@ import { KbManagementCard } from './KbManagementCard.tsx';
 import { ShareCard } from './ShareCard.tsx';
 import { RefineQueueCard } from './RefineQueueCard.tsx';
 import { RecallHardCard } from './RecallHardCard.tsx';
+import { ReflectFlagsCard } from './ReflectFlagsCard.tsx';
 import { AppShellCard } from './AppShellCard.tsx';
 import { AuditSyncCard } from './AuditSyncCard.tsx';
 import { DevPanel } from './DevPanel.tsx';
@@ -31,8 +32,8 @@ import './paramsPage.css';
 
 type ParamsSnapshot = Awaited<ReturnType<typeof coreLoadParams>>;
 
-/** 可编辑参数量：内核读取 9（遗忘/保留/自动整理/重要程度/成本单价/反代理单价/日配额 + hybrid 2）+ 仅记录 13。 */
-const CFG_FIELD_COUNT = 9;
+/* * 可编辑参数量：内核读取 13（遗忘/保留/自动整理/重要程度/成本单价/反代理单价/日配额 + hybrid 2 + 反思 4）+ 仅记录 13。 */
+const CFG_FIELD_COUNT = 13;
 const DEV_FIELD_COUNT = 13;
 const EDITABLE_PARAM_COUNT = CFG_FIELD_COUNT + DEV_FIELD_COUNT;
 
@@ -213,11 +214,17 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
             </section>
           </div>
 
-          {/* 召回：强制召回 + 底层权重 */}
+          {/* 召回：强制召回 + 底层权重 + 反思开关 */}
           <div hidden={tab !== 1} data-testid="params-pane-1">
             <section className="af-panel" data-testid="param-group-recall">
               <div className="af-ph"><h3>强制召回</h3><span className="hint">A/B/C 独立保存 · 宿主配置</span></div>
               <div className="af-pb"><RecallHardCard /></div>
+            </section>
+            <section className="af-panel" data-testid="param-group-reflect" style={{ marginTop: 14 }}>
+              <div className="af-ph"><h3>反思（Reflect）</h3><span className="hint">params:v1 · 保存后生效</span></div>
+              <div className="af-pb">
+                <ReflectFlagsCard cfg={cfg} onChange={(next, label) => { setCfg(next); track(label); }} />
+              </div>
             </section>
           </div>
 

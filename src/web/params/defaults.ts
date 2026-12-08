@@ -14,6 +14,8 @@ export const DEFAULT_CONFIG: NormalConfig = {
   proxy_daily_quota: null,
   hybrid_enabled: true,
   hybrid_mmr: false,
+  // S1：与 reflectionFlags 的 DEFAULT_REFLECT_FLAGS 逐字同口径（不在页面另造一套默认）
+  reflect: { persist_runs: true, stale_sweep: true, derived_in_reflect: false, include_derived: true },
 };
 
 export const SPEED_LABEL: Record<NormalConfig['forget_speed'], string> = {

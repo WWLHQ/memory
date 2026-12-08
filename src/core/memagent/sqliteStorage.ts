@@ -5,6 +5,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { auditAgentOf } from './auditLog.ts';
 import { isSealedL0, type L0BlobMeta, type L0BlobStore } from './l0Store.ts';
 import type { AuditQueryFilter, AuditRecord, CreateProjectInput, Filter, ListProjectsFilter, Memory, ProjectRecord, StorageBackend } from './types.ts';
+import type { ReflectRunFilter, ReflectRunRecord } from './reflectionStore.ts';
+import type { ReflectionDerivedStore } from './reflectionStore.ts';
+import { REFLECTION_DERIVED_DDL, SqliteReflectionDerivedStore } from './reflectionDerivedSqlite.ts';
+import { buildStaleEvent, REFLECT_STALE_OUTBOX_DDL, type ReflectOutboxStore, type StaleOutboxEvent } from './reflectionOutbox.ts';
 
 /** FileStorage 的审计回显同构（主进程设置页读 auditStats；SQLite 审计在库内，归档/损坏均为 0，如实写 0） */
 export interface SqliteAuditStats {
@@ -79,6 +83,17 @@ export class SqliteStorage implements StorageBackend {
   private auditFullCache: { key: string; rows: AuditRecord[]; lastSeq: number } | null = null;
   private fullListCache: { key: number; rows: Memory[] } | null = null;
 
+  /**
+   * S1-B：派生知识端口（reflections / 版本 / 证据 / 链接）。
+   * 与记忆主表共用同一个 DatabaseSync 连接（单写者、同一 WAL），因此 `saveReflection`
+   * 可以用真正的事务保证「记录 + 版本 + 证据 + 链接」一起成、一起败。
+   */
+  readonly reflections: ReflectionDerivedStore;
+  /** S1-4：stale outbox 端口（写路径同事务登记；消费侧按事件反查派生记录） */
+  readonly reflectOutbox: ReflectOutboxStore;
+  /** outbox 事件号尾序：同一毫秒内多次写同一 mem_id 也不撞主键 */
+  private staleSeq = 0;
+
   constructor(dbPath: string, opts: SqliteStorageOptions = {}) {
     this.opts = opts;
     this.denseIndex = opts.denseIndex ?? null;
@@ -112,7 +127,54 @@ export class SqliteStorage implements StorageBackend {
         created_by   TEXT NOT NULL,
         doc          TEXT NOT NULL
       );
+      -- S1-A（2026-12-07）：Reflect 运行记录（规格 REFLECT-HINDSIGHT-ALIGN §6.1）。
+      -- 列冗余出来是为了按项目/用户/时间走索引，正文类字段一律 JSON 保真。
+      CREATE TABLE IF NOT EXISTS reflect_runs (
+        request_id         TEXT PRIMARY KEY,
+        audit_id           TEXT NOT NULL,
+        project_id         TEXT NOT NULL,
+        user_id            TEXT,
+        team_id            TEXT,
+        enterprise_id      TEXT,
+        session_id         TEXT,
+        client             TEXT,
+        query              TEXT NOT NULL,
+        answer             TEXT NOT NULL,
+        conclusions_json   TEXT NOT NULL,
+        uncertainties_json TEXT NOT NULL,
+        conflicts_json     TEXT NOT NULL,
+        based_on_json      TEXT NOT NULL,
+        usage_json         TEXT NOT NULL,
+        budget_level       TEXT NOT NULL,
+        prompt_version     TEXT NOT NULL,
+        policy_version     TEXT NOT NULL,
+        model_json         TEXT NOT NULL,
+        -- S1-B2.1：注入清单（derived_used），未注入为 NULL，不补空数组
+        derived_used_json  TEXT,
+        status             TEXT NOT NULL,
+        error_code         TEXT,
+        echo_pre_hash      TEXT,
+        echo_final_hash    TEXT,
+        created_at         INTEGER NOT NULL,
+        expires_at         INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_reflect_runs_project
+        ON reflect_runs (project_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_reflect_runs_user
+        ON reflect_runs (user_id, created_at DESC);
     `);
+    // S1-B2.1 补列：CREATE TABLE IF NOT EXISTS 对已存在的旧表不生效，加列必须单独 ALTER。
+    // 只加一列派生注入清单，不动正文列（旧行该列保持 NULL = 当时没有注入概念，不补空数组）。
+    const runCols = this.db.prepare('PRAGMA table_info(reflect_runs)').all() as unknown as Array<{ name: string }>;
+    if (!runCols.some((c) => c.name === 'derived_used_json')) {
+      this.db.exec('ALTER TABLE reflect_runs ADD COLUMN derived_used_json TEXT');
+    }
+    // S1-B：派生知识四表（规格 §6.2 §6.3）。旧库启动即补齐，不需要迁移脚本。
+    this.db.exec(REFLECTION_DERIVED_DDL);
+    this.reflections = new SqliteReflectionDerivedStore(this.db);
+    // S1-4：stale outbox（规格 §6.4）。写路径与记忆写入同事务登记，后台 60s 消费。
+    this.db.exec(REFLECT_STALE_OUTBOX_DDL);
+    this.reflectOutbox = this.createOutboxStore();
   }
 
   /** L0 拆分：与 FileStorage.splitL0FromRow 同口径——合法信封先落 L0 库，行只留 has_l0；
@@ -155,19 +217,113 @@ export class SqliteStorage implements StorageBackend {
     try { this.denseIndex.drop(mem_id); } catch { /* 同上 */ }
   }
 
+  /**
+   * S1-4：写路径与 outbox 同事务。node:sqlite 的 run() 单条已原子，但「记忆行 + 事件行」
+   * 两条必须一起成或一起败——否则会出现「正文改了、没人知道要标失效」。
+   */
+  private withTx<T>(fn: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = fn();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch { /* 回滚失败保持原错抛出 */ }
+      throw error;
+    }
+  }
+
+  /** 读一行正文（只读 content，用于判断「这次写有没有改正文」；不存在返回 null） */
+  private readDocContent(mem_id: string): { mem_id: string; content: string } | null {
+    const row = this.db.prepare('SELECT doc FROM memories WHERE mem_id = ?').get(mem_id) as { doc: string } | undefined;
+    if (!row) return null;
+    try {
+      const m = JSON.parse(row.doc) as Memory;
+      return { mem_id, content: typeof m.content === 'string' ? m.content : '' };
+    } catch {
+      return { mem_id, content: '' };
+    }
+  }
+
+  /**
+   * 正文真变了才登记事件：新插入没有引用者（无需事件）；正文相同（只改 access_count 等）
+   * 也不该让派生知识失效——否则每次召回回写都把观点层打成 stale。
+   */
+  private enqueueStaleChange(
+    prev: { mem_id: string; content: string } | null,
+    next: { mem_id: string; content: string } | null,
+    now: number,
+  ): void {
+    if (!prev) return;
+    if (next && next.content === prev.content) return;
+    const event = buildStaleEvent({
+      mem_id: prev.mem_id,
+      content: next ? next.content : null,
+      now,
+      seq: (this.staleSeq += 1),
+    });
+    this.insertStaleEvent(event);
+  }
+
+  private insertStaleEvent(event: StaleOutboxEvent): void {
+    this.db.prepare(`
+      INSERT INTO reflect_stale_outbox (event_id, mem_id, new_content_hash, deleted, enqueued_at, processed_at, result)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(event_id) DO NOTHING
+    `).run(
+      event.event_id, event.mem_id, event.new_content_hash, event.deleted ? 1 : 0,
+      event.enqueued_at, event.processed_at, event.result,
+    );
+  }
+
+  private createOutboxStore(): ReflectOutboxStore {
+    return {
+      enqueueStaleEvent: async (event: StaleOutboxEvent) => { this.insertStaleEvent(event); },
+      listPendingStaleEvents: async (limit: number) => {
+        const n = Math.max(1, Math.floor(limit));
+        const rows = this.db.prepare(
+          'SELECT * FROM reflect_stale_outbox WHERE processed_at IS NULL ORDER BY enqueued_at ASC, event_id ASC LIMIT ?',
+        ).all(n) as Record<string, unknown>[];
+        return rows.map((row) => ({
+          event_id: row.event_id as string,
+          mem_id: row.mem_id as string,
+          new_content_hash: typeof row.new_content_hash === 'string' ? row.new_content_hash : null,
+          deleted: Number(row.deleted) === 1,
+          enqueued_at: Number(row.enqueued_at),
+          processed_at: typeof row.processed_at === 'number' ? row.processed_at : null,
+          result: typeof row.result === 'string' ? row.result : null,
+        }));
+      },
+      markStaleEventProcessed: async (event_id: string, processed_at: number, result: string) => {
+        // 幂等：首次处理时间与结果都不被后来的重复消费改写
+        this.db.prepare(
+          `UPDATE reflect_stale_outbox
+              SET processed_at = COALESCE(processed_at, ?), result = COALESCE(result, ?)
+            WHERE event_id = ?`,
+        ).run(processed_at, result, event_id);
+      },
+    };
+  }
+
   async putMemory(m: Memory, l0Meta?: L0BlobMeta): Promise<void> {
     const row = await this.splitL0FromRow(m, l0Meta);
-    this.db
-      .prepare(
-        `INSERT INTO memories (mem_id, project_id, layer, decay_class, doc)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(mem_id) DO UPDATE SET
-           project_id = excluded.project_id,
-           layer = excluded.layer,
-           decay_class = excluded.decay_class,
-           doc = excluded.doc`,
-      )
-      .run(row.mem_id, row.project_id, row.layer, row.decay_class, JSON.stringify(row));
+    const prev = this.readDocContent(row.mem_id);
+    const now = Date.now();
+    this.withTx(() => {
+      this.db
+        .prepare(
+          `INSERT INTO memories (mem_id, project_id, layer, decay_class, doc)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(mem_id) DO UPDATE SET
+             project_id = excluded.project_id,
+             layer = excluded.layer,
+             decay_class = excluded.decay_class,
+             doc = excluded.doc`,
+        )
+        .run(row.mem_id, row.project_id, row.layer, row.decay_class, JSON.stringify(row));
+      // S1-4：正文变化同事务登记；新插入 / 正文未变不登记
+      this.enqueueStaleChange(prev, { mem_id: row.mem_id, content: typeof row.content === 'string' ? row.content : '' }, now);
+    });
     this.patchListCache(row); // 本连接写不改变 data_version → 按 mem_id 局部打补丁
     // 账本提交之后才通知索引：先建映射再落库，会留下「索引有这条、账本没有」的幽灵条目
     this.notifyDenseEnsure(row.mem_id, row.content);
@@ -383,7 +539,13 @@ export class SqliteStorage implements StorageBackend {
 
   async deleteMemory(mem_id: string): Promise<void> {
     const prev = await this.getMemory(mem_id);
-    this.db.prepare('DELETE FROM memories WHERE mem_id = ?').run(mem_id);
+    const prevDoc = this.readDocContent(mem_id);
+    const now = Date.now();
+    this.withTx(() => {
+      this.db.prepare('DELETE FROM memories WHERE mem_id = ?').run(mem_id);
+      // S1-4：删除也要登记（引用它的派生记录必须失效）；本来就没有这行 → 不登记
+      this.enqueueStaleChange(prevDoc, null, now);
+    });
     this.dropFromListCache(mem_id);
     // 账本删除已提交 → 索引同步清映射（否则矩阵里会留下一条永远召不到、却占扫描位的行）
     this.notifyDenseDrop(mem_id);
@@ -402,9 +564,15 @@ export class SqliteStorage implements StorageBackend {
     const row = await this.splitL0FromRow(next);
     const latest = await this.getMemory(expected.mem_id);
     if (!latest || latest.deleted || latest.version !== expected.version || latest.content !== expected.content) return false;
-    this.db.prepare(
-      `UPDATE memories SET project_id = ?, layer = ?, decay_class = ?, doc = ? WHERE mem_id = ?`,
-    ).run(row.project_id, row.layer, row.decay_class, JSON.stringify(row), row.mem_id);
+    const prevDoc = this.readDocContent(row.mem_id);
+    const now = Date.now();
+    this.withTx(() => {
+      this.db.prepare(
+        `UPDATE memories SET project_id = ?, layer = ?, decay_class = ?, doc = ? WHERE mem_id = ?`,
+      ).run(row.project_id, row.layer, row.decay_class, JSON.stringify(row), row.mem_id);
+      // S1-4：CAS 改了正文也要登记（版本变了但正文没变则不登记）
+      this.enqueueStaleChange(prevDoc, { mem_id: row.mem_id, content: typeof row.content === 'string' ? row.content : '' }, now);
+    });
     this.patchListCache(row);
     // 正文可能已改 → 映射 hash 必须跟着变（正文没变时 ensure 内部只是幂等 UPDATE）
     this.notifyDenseEnsure(row.mem_id, row.content);
@@ -591,6 +759,118 @@ export class SqliteStorage implements StorageBackend {
     }
     const rows = this.db.prepare(`SELECT doc FROM audit ${where}`).all(...params) as { doc: string }[];
     return rows.reduce((n, r) => n + (this.recordMatches(JSON.parse(r.doc) as AuditRecord, filter) ? 1 : 0), 0);
+  }
+
+  // ── S1-A：Reflect 运行记录（reflect_runs，规格 §6.1）──
+  // 同一 request_id 重复提交按更新处理（重放幂等），绝不产生两行；JSON 列保真存取，不做二次改写。
+  async saveReflectRun(run: ReflectRunRecord): Promise<void> {
+    this.db.prepare(`
+      INSERT INTO reflect_runs (
+        request_id, audit_id, project_id, user_id, team_id, enterprise_id, session_id, client,
+        query, answer, conclusions_json, uncertainties_json, conflicts_json, based_on_json,
+        usage_json, budget_level, prompt_version, policy_version, model_json, derived_used_json, status,
+        error_code, echo_pre_hash, echo_final_hash, created_at, expires_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(request_id) DO UPDATE SET
+        audit_id = excluded.audit_id,
+        project_id = excluded.project_id,
+        user_id = excluded.user_id,
+        team_id = excluded.team_id,
+        enterprise_id = excluded.enterprise_id,
+        session_id = excluded.session_id,
+        client = excluded.client,
+        query = excluded.query,
+        answer = excluded.answer,
+        conclusions_json = excluded.conclusions_json,
+        uncertainties_json = excluded.uncertainties_json,
+        conflicts_json = excluded.conflicts_json,
+        based_on_json = excluded.based_on_json,
+        usage_json = excluded.usage_json,
+        budget_level = excluded.budget_level,
+        prompt_version = excluded.prompt_version,
+        policy_version = excluded.policy_version,
+        model_json = excluded.model_json,
+        derived_used_json = excluded.derived_used_json,
+        status = excluded.status,
+        error_code = excluded.error_code,
+        echo_pre_hash = excluded.echo_pre_hash,
+        echo_final_hash = excluded.echo_final_hash,
+        created_at = excluded.created_at,
+        expires_at = excluded.expires_at
+    `).run(
+      run.request_id, run.audit_id, run.project_id,
+      run.user_id ?? null, run.team_id ?? null, run.enterprise_id ?? null,
+      run.session_id ?? null, run.client ?? null,
+      run.query, run.answer,
+      JSON.stringify(run.conclusions), JSON.stringify(run.uncertainties),
+      JSON.stringify(run.conflicts), JSON.stringify(run.based_on),
+      JSON.stringify(run.usage), run.budget_level,
+      run.prompt_version, run.policy_version, JSON.stringify(run.model),
+      run.derived_used && run.derived_used.length ? JSON.stringify(run.derived_used) : null,
+      run.status, run.error_code, run.echo_pre_hash, run.echo_final_hash,
+      run.created_at, run.expires_at,
+    );
+  }
+
+  async getReflectRun(request_id: string): Promise<ReflectRunRecord | null> {
+    const row = this.db.prepare('SELECT * FROM reflect_runs WHERE request_id = ?').get(request_id) as Record<string, unknown> | undefined;
+    return row ? this.rowToReflectRun(row) : null;
+  }
+
+  async listReflectRuns(filter: ReflectRunFilter): Promise<ReflectRunRecord[]> {
+    const conds: string[] = [];
+    const params: (string | number)[] = [];
+    if (filter.project_id) { conds.push('project_id = ?'); params.push(filter.project_id); }
+    if (filter.user_id) { conds.push('user_id = ?'); params.push(filter.user_id); }
+    if (filter.status) { conds.push('status = ?'); params.push(filter.status); }
+    if (filter.since !== undefined) { conds.push('created_at >= ?'); params.push(filter.since); }
+    if (filter.until !== undefined) { conds.push('created_at <= ?'); params.push(filter.until); }
+    const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+    const offset = Math.max(0, Math.floor(filter.offset ?? 0));
+    const limit = filter.limit === undefined ? -1 : Math.max(0, Math.floor(filter.limit));
+    const rows = this.db
+      .prepare(`SELECT * FROM reflect_runs ${where} ORDER BY created_at DESC, request_id DESC LIMIT ? OFFSET ?`)
+      .all(...params, limit, offset) as Record<string, unknown>[];
+    return rows.map((row) => this.rowToReflectRun(row));
+  }
+
+  /** 列 → 记录：空值只能是 null/缺省（不补 0、不补空串），JSON 列按写入时的结构原样解析 */
+  private rowToReflectRun(row: Record<string, unknown>): ReflectRunRecord {
+    const str = (key: string): string | undefined => (typeof row[key] === 'string' && row[key] ? row[key] as string : undefined);
+    const json = <T>(key: string, fallback: T): T => {
+      const raw = row[key];
+      return typeof raw === 'string' ? JSON.parse(raw) as T : fallback;
+    };
+    return {
+      request_id: row.request_id as string,
+      audit_id: row.audit_id as string,
+      project_id: row.project_id as string,
+      ...(str('user_id') ? { user_id: str('user_id') } : {}),
+      ...(str('team_id') ? { team_id: str('team_id') } : {}),
+      ...(str('enterprise_id') ? { enterprise_id: str('enterprise_id') } : {}),
+      ...(str('session_id') ? { session_id: str('session_id') } : {}),
+      ...(str('client') ? { client: str('client') } : {}),
+      query: row.query as string,
+      answer: row.answer as string,
+      conclusions: json('conclusions_json', []),
+      uncertainties: json('uncertainties_json', []),
+      conflicts: json('conflicts_json', []),
+      based_on: json('based_on_json', []),
+      usage: json('usage_json', {} as ReflectRunRecord['usage']),
+      budget_level: row.budget_level as ReflectRunRecord['budget_level'],
+      prompt_version: row.prompt_version as string,
+      policy_version: row.policy_version as string,
+      model: json('model_json', { model: '', tier: 'free' as const }),
+      ...(typeof row.derived_used_json === 'string'
+        ? { derived_used: json('derived_used_json', [] as NonNullable<ReflectRunRecord['derived_used']>) }
+        : {}),
+      status: row.status as ReflectRunRecord['status'],
+      error_code: typeof row.error_code === 'string' ? row.error_code : null,
+      echo_pre_hash: typeof row.echo_pre_hash === 'string' ? row.echo_pre_hash : null,
+      echo_final_hash: typeof row.echo_final_hash === 'string' ? row.echo_final_hash : null,
+      created_at: row.created_at as number,
+      expires_at: typeof row.expires_at === 'number' ? row.expires_at : null,
+    };
   }
 
   /**

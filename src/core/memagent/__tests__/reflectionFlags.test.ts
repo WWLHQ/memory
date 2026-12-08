@@ -27,6 +27,38 @@ describe('S0-5 Reflect 开关与预算轮次', () => {
     });
     expect(resolveReflectFlags({ reflect: { enabled: false, rounds_max: 2, writeback: 'persist', compat_v1: true } })).toEqual({
       enabled: false, roundsMax: 2, writeback: 'persist', autoReview: false, compatV1: true,
+      persistRuns: true, staleSweep: true, derivedInReflect: false, includeDerived: true,
+    });
+  });
+
+  it('S1-A：persist_runs 只认布尔值，非法值回默认开（不因配置错误丢掉可回放记录）', () => {
+    expect(resolveReflectFlags({ reflect: { persist_runs: false } }).persistRuns).toBe(false);
+    expect(resolveReflectFlags({ reflect: { persist_runs: true } }).persistRuns).toBe(true);
+    expect(resolveReflectFlags({ reflect: { persist_runs: 'no' } }).persistRuns).toBe(true);
+    expect(resolveReflectFlags({ reflect: {} }).persistRuns).toBe(true);
+  });
+
+  it('S1-B：stale_sweep 只认布尔值，非法值回默认开（默认必须校验，否则派生知识可被当成有效证据）', () => {
+    expect(resolveReflectFlags({ reflect: { stale_sweep: false } }).staleSweep).toBe(false);
+    expect(resolveReflectFlags({ reflect: { stale_sweep: 0 } }).staleSweep).toBe(true);
+    expect(resolveReflectFlags({ reflect: {} }).staleSweep).toBe(true);
+  });
+
+  it('S1-B2：derived_in_reflect 默认关，只认布尔值（关着就不许观点进 prompt）', () => {
+    expect(resolveReflectFlags(undefined).derivedInReflect).toBe(false);
+    expect(resolveReflectFlags({ reflect: {} }).derivedInReflect).toBe(false);
+    expect(resolveReflectFlags({ reflect: { derived_in_reflect: true } }).derivedInReflect).toBe(true);
+    expect(resolveReflectFlags({ reflect: { derived_in_reflect: 'yes' } }).derivedInReflect).toBe(false);
+  });
+
+  it('S1-B2 · 参数页总闸：include_derived 默认开，只认布尔值（关掉后调用方要也不注入）', () => {
+    expect(resolveReflectFlags(undefined).includeDerived).toBe(true);
+    expect(resolveReflectFlags({ reflect: {} }).includeDerived).toBe(true);
+    expect(resolveReflectFlags({ reflect: { include_derived: false } }).includeDerived).toBe(false);
+    expect(resolveReflectFlags({ reflect: { include_derived: 'off' } }).includeDerived).toBe(true);
+    // 总闸与注入开关相互独立：一个是「能不能带」，一个是「这次要不要带」
+    expect(resolveReflectFlags({ reflect: { derived_in_reflect: true, include_derived: false } })).toMatchObject({
+      derivedInReflect: true, includeDerived: false,
     });
   });
 });
