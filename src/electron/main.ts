@@ -131,7 +131,7 @@ import { buildRecoveryCard, formatRecoveryCode } from '../core/memagent/l0Recove
 import {
   REFINE_QUEUE_FILE, enqueueRows, loadRefineQueue, nextPending,
   reconcileAndPersistRefineQueue, reconcileRefineQueue, removeRefineQueueRowAndPersist,
-  refineRowLayers, retryFailed, saveRefineQueue, setRefineCap, settleRowOutcome, summarizeRefineQueue,
+  refineRowLayers, refineRetryLeft, retryFailed, saveRefineQueue, setRefineCap, settleRowOutcome, summarizeRefineQueue,
   mergeRefineOutcomeAfterAwait,
 } from '../core/memagent/refineQueue.ts';
 import { MemAgentError } from '../core/memagent/errors.ts';
@@ -1484,7 +1484,7 @@ function registerLlmIpc(): void {
     if (!llmGateway) throw new Error('LLM 网关未启用：请管理员在参数页配置并启用至少一个引擎（测试连通通过）');
     const p = (payload ?? {}) as {
       mode?: unknown; layer?: unknown; input?: unknown; category?: unknown; prompt?: unknown;
-      request_id?: unknown; usage?: unknown; temperature?: unknown; timeoutSec?: unknown;
+      request_id?: unknown; usage?: unknown; temperature?: unknown; timeoutSec?: unknown; max_tokens?: unknown;
     };
     const request_id = typeof p.request_id === 'string' && p.request_id ? p.request_id : 'llm-refine';
     if (p.mode === 'layer') {
@@ -1493,7 +1493,7 @@ function registerLlmIpc(): void {
         || !(LLM_REFINE_CATEGORIES as readonly unknown[]).includes(p.category)) {
         throw new Error('llm:refine 参数非法');
       }
-      const options = normalizeLlmCallOptions(p.temperature, p.timeoutSec);
+      const options = normalizeLlmCallOptions(p.temperature, p.timeoutSec, p.max_tokens);
       const text = await llmGateway.refineLayer(
         '', p.layer as Parameters<typeof llmGateway.refineLayer>[1], p.input,
         p.category as Parameters<typeof llmGateway.refineLayer>[3],
@@ -2474,6 +2474,8 @@ async function runRefineTick(vector: JsVectorBackend): Promise<void> {
     const r = await refineRowLayers(id, {
       storage, vector, llm: llmGateway, llmModel: 'llm-gateway',
       request_id: `req_refine_${now}`, now, actor: 'refine_queue',
+      // OPT-2：当日剩余重试额度（settleRowOutcome 会把本行实际重试次数记回队列）
+      retryLeft: refineRetryLeft(state, now),
     });
     const settledStale = settleRowOutcome(state, id, r, now);
     // LLM 调用期间管理员可能改开关/配额或重试其它行：重新读最新状态，只合并本行结果。

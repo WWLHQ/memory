@@ -369,6 +369,41 @@ describe('无真实 LLM 的精炼诚实性（Phase C 验收）', () => {
     expect(created.content_l2).toBeUndefined();
     expect(created.graft_to).toBeTruthy();
   });
+
+  it('OPT-1 影子模式：嫁接行为逐字不变，write 审计新增 graft_delta', async () => {
+    const s = new InMemoryStorage();
+    const first = await coreWrite(
+      { content: '连接池配置过小导致超时，改为 50 后恢复', category: 'pitfall', project_id: 'P1' },
+      wctx(s, 1_800_000_000_000, 'req_shadow_1'),
+    );
+    const before = (await s.getMemory(first.mem_id))!;
+
+    const second = await coreWrite(
+      { content: '连接池配置过小导致超时，改为 50 后恢复；补充联系人：李四，电话 13900002222', category: 'pitfall', project_id: 'P1' },
+      wctx(s, 1_800_000_000_001, 'req_shadow_2'),
+    );
+
+    // 行为不变：仍然嫁接，目标正文一字不改，confidence 仍 +0.01
+    expect(second.dedup.action).toBe('grafted');
+    const after = (await s.getMemory(first.mem_id))!;
+    expect(after.content_l1).toBe(before.content_l1);
+    expect(after.content_l2).toBe(before.content_l2);
+    expect(after.confidence ?? 0.5).toBeCloseTo((before.confidence ?? 0.5) + 0.01, 6);
+
+    // 审计新增：graft_delta 只记录、不参与分支
+    const audits = await s.queryAudit({ action: 'write' });
+    const row = audits.find((a) => (a.detail as Record<string, unknown>).mem_id === second.mem_id)!;
+    const gd = (row.detail as Record<string, unknown>).graft_delta as Record<string, unknown>;
+    expect(gd).toBeTruthy();
+    expect(gd.schema_v).toBe(1);
+    expect(gd.mode).toBe('shadow');
+    // 影子期只要求「判定与度量一致」：具体落 ok 还是 weak 取决于新增句子的长度，
+    // 阈值校准正是后续用真实分布要做的事，不在单测里写死。
+    expect(gd.verdict === 'ok' || gd.verdict === 'weak').toBe(true);
+    expect(Number(gd.containment)).toBeGreaterThan(0.3);
+    expect(Number(gd.containment)).toBeLessThanOrEqual(1);
+    expect(gd.target_id).toBe(first.mem_id);
+  });
 });
 
 describe('真实 LLM 精炼落地（refined_by 诚实化）', () => {

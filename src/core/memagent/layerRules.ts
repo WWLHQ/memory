@@ -53,6 +53,22 @@ export function layerSpecOf(id: RefineLayer): LayerSpec {
   return LAYER_SPECS.find((s) => s.id === id)!;
 }
 
+/** L6（无字数上限）的输出 token 兜底；也是 `maxChars=null` 的统一回落值。 */
+export const LAYER_MAX_OUTPUT_TOKENS_FALLBACK = 512;
+
+/**
+ * OPT-2：单层输出 token 硬上限，由 `layerRules.maxChars` 同源推导。
+ * - `maxChars=null`（L6）→ 512；
+ * - 其余 → `ceil(maxChars × 1.4) + 24`（中文按 ~1 字/token 估，留 40% + 24 的格式余量）：
+ *   L2≈444、L3≈304、L4≈192、L5≈108。
+ * 纯函数：不读配置、不随时间变化，审计可复算。
+ */
+export function layerMaxOutputTokens(layer: RefineLayer): number {
+  const maxChars = layerSpecOf(layer).maxChars;
+  if (maxChars === null) return LAYER_MAX_OUTPUT_TOKENS_FALLBACK;
+  return Math.ceil(maxChars * 1.4) + 24;
+}
+
 /** 逐层查重阈值（§6.1）——默认值单一真源在 shared/growthConfig.ts（页面可改，内核按账本配置执行） */
 export const DEDUP_THRESHOLDS: Record<RefineLayer, number> = { ...DEFAULT_THRESHOLDS };
 

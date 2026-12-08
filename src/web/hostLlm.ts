@@ -137,11 +137,16 @@ export function createHostLlm(): LlmProvider | null {
     listModels(): ModelInfo[] {
       return snapshot?.usable ? modelsFromSnapshot(snapshot) : [];
     },
-    async refineLayer(_model: string, layer: RefineLayer, input: string, category: Category, ctx: { request_id: string; usage: string }): Promise<string> {
+    async refineLayer(_model: string, layer: RefineLayer, input: string, category: Category, ctx: { request_id: string; usage: string; max_tokens?: number; temperature?: number }): Promise<string> {
       const policy = configuredUsagePolicy(ctx.usage);
       const r = await hostCall<{ ok: boolean; text?: string; tokens?: number | null; error?: string }>(
         'llm:refine',
-        [{ mode: 'layer', layer, input, category, request_id: ctx.request_id, usage: ctx.usage, ...policy }, getStoredSessionId()],
+        [{
+          mode: 'layer', layer, input, category, request_id: ctx.request_id, usage: ctx.usage, ...policy,
+          // OPT-2：把本层输出 token 硬上限透传给主进程网关（旧宿主忽略该字段即兼容）
+          ...(typeof ctx.max_tokens === 'number' ? { max_tokens: ctx.max_tokens } : {}),
+          ...(typeof ctx.temperature === 'number' ? { temperature: ctx.temperature } : {}),
+        }, getStoredSessionId()],
       );
       if (!r.ok) throw new Error(r.error ?? 'LLM 精炼失败');
       usage.calls += 1;

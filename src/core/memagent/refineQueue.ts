@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { LlmProvider, Memory, StorageBackend, VectorBackend } from './types.ts';
 import { buildL6Input, layerSpecsFrom, makeLayerGenerator } from './memories.ts';
 import {
-  LAYER_ORDER, checkLayerSpecDetailed, depthCapFor, headlineLayer, isFullyRefined, layerSpecOf, meaningfulLength,
+  LAYER_ORDER, checkLayerSpecDetailed, depthCapFor, headlineLayer, isFullyRefined, layerBand, layerSpecOf, meaningfulLength,
   targetLayers, type LayerViolation, type RefineLayer,
 } from './layerRules.ts';
 import { sha256hex } from './sync.ts';
@@ -24,6 +24,17 @@ export const REFINE_MAX_ENGINES_PER_CALL = 3;
  *   本常量只剩两个用途：① 没有存过限额时的默认值；② `cap_rows` 缺失/非法时的回落值。
  */
 export const REFINE_MAX_ROWS_PER_DAY = 500;
+
+/**
+ * OPT-2：单行最多重试几次（只针对 `too_long` / `bad_json`）。
+ * 改成 0 即完整回滚到「不重试」的旧行为。
+ */
+export const REFINE_RETRY_MAX_PER_ROW = 1;
+/**
+ * OPT-2：每个记账日（UTC+08:00）最多重试多少次。重试是**额外**调用，
+ * 与补炼行数额度分开计，避免重试把成本闸门绕空。
+ */
+export const REFINE_RETRY_DAILY_CAP = 100;
 
 export type RefineItemState = 'pending' | 'done' | 'failed' | 'skipped';
 
@@ -65,6 +76,9 @@ export interface RefineQueueState {
   cap_enabled: boolean;
   /** 限额时每个自然日最多补炼多少行（≥1 的整数）；不限额时这个值不生效、但保留供切回限额时复用 */
   cap_rows: number;
+  /** OPT-2：重试次数的记账日与当日已用次数（与行数额度分开，跨日归零） */
+  retry_day: string;
+  retry_count: number;
   items: Record<string, RefineQueueItem>;
   updated_at: number;
 }
@@ -84,6 +98,7 @@ export function emptyRefineQueue(now = Date.now()): RefineQueueState {
   return {
     version: 1, enabled: true, day: dayKey(now), dayRows: 0,
     cap_enabled: true, cap_rows: REFINE_MAX_ROWS_PER_DAY,
+    retry_day: dayKey(now), retry_count: 0,
     items: {}, updated_at: now,
   };
 }
@@ -120,9 +135,64 @@ export function clampRefineQueue(raw: unknown, now = Date.now()): RefineQueueSta
     cap_enabled: r.cap_enabled !== false,
     cap_rows: typeof r.cap_rows === 'number' && Number.isFinite(r.cap_rows) && r.cap_rows >= 1
       ? Math.floor(r.cap_rows) : REFINE_MAX_ROWS_PER_DAY,
+    // OPT-2：跨日归零；坏值不冒充已用次数
+    retry_day: day,
+    retry_count: r.retry_day === day && typeof r.retry_count === 'number' && Number.isFinite(r.retry_count) && r.retry_count > 0
+      ? Math.floor(r.retry_count) : 0,
     items,
     updated_at: typeof r.updated_at === 'number' ? r.updated_at : now,
   };
+}
+
+/** OPT-2：当日还剩多少次重试额度（跨日按满额） */
+export function refineRetryLeft(state: RefineQueueState, now = Date.now()): number {
+  const used = state.retry_day === dayKey(now) ? state.retry_count : 0;
+  return Math.max(0, REFINE_RETRY_DAILY_CAP - used);
+}
+
+/** OPT-2：把本行实际发生的重试次数记进当日额度（调用方负责落盘） */
+export function addRefineRetryUsage(
+  state: RefineQueueState, attempted: number, now = Date.now(),
+): RefineQueueState {
+  if (!Number.isFinite(attempted) || attempted <= 0) return state;
+  const day = dayKey(now);
+  const used = state.retry_day === day ? state.retry_count : 0;
+  return { ...state, retry_day: day, retry_count: used + Math.floor(attempted), updated_at: now };
+}
+
+/**
+ * OPT-2：L6 `bad_json` 的本地容错——剥 ```json 围栏、取第一个平衡的 `{...}`。
+ * 返回 null = 修不了（交给一次重试）；返回值仍要过 `checkLayerSpecDetailed`，不绕过规格校验。
+ */
+export function repairJsonText(text: string): string | null {
+  let t = (text ?? '').trim();
+  if (!t) return null;
+  const fence = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(t);
+  if (fence) t = fence[1].trim();
+  const start = t.indexOf('{');
+  if (start < 0) return null;
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = start; i < t.length; i++) {
+    const ch = t[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') { inStr = true; continue; }
+    if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) {
+        const candidate = t.slice(start, i + 1);
+        try { JSON.parse(candidate); return candidate; } catch { return null; }
+      }
+    }
+  }
+  return null;
 }
 
 export function loadRefineQueue(dir: string, now = Date.now()): RefineQueueState {
@@ -261,6 +331,11 @@ export function mergeRefineOutcomeAfterAwait(
     dayRows: latest.day === base.day
       ? latest.dayRows + Math.max(0, settled.dayRows - base.dayRows)
       : settled.dayRows,
+    // OPT-2：重试额度同样按「最新为底 + 本行增量」合并，别把 await 期间别的行的重试覆盖掉
+    retry_day: latest.retry_day === base.retry_day ? latest.retry_day : settled.retry_day,
+    retry_count: latest.retry_day === base.retry_day
+      ? latest.retry_count + Math.max(0, settled.retry_count - base.retry_count)
+      : settled.retry_count,
   };
 }
 
@@ -445,15 +520,16 @@ export function summarizeRefineQueue(state: RefineQueueState, queuePath: string,
 export function settleRowOutcome(
   state: RefineQueueState,
   mem_id: string,
-  r: Pick<RefineRowResult, 'ok' | 'code' | 'error' | 'stop_layer' | 'stop_code'>,
+  r: Pick<RefineRowResult, 'ok' | 'code' | 'error' | 'stop_layer' | 'stop_code' | 'retry'>,
   now = Date.now(),
 ): RefineQueueState {
-  if (r.ok) return markRefined(state, mem_id, now, { layer: r.stop_layer, code: r.stop_code });
+  const attempted = r.retry?.attempted ?? 0;
+  if (r.ok) return addRefineRetryUsage(markRefined(state, mem_id, now, { layer: r.stop_layer, code: r.stop_code }), attempted, now);
   // 这三类是「这一行本身没得炼」：不占额度、放回队列也没用（no_llm 不在此列——引擎回来就该重试）
   if (r.code === 'no_source' || r.code === 'protected' || r.code === 'thin') {
-    return markRefineSkipped(state, mem_id, r.error ?? r.code, now, r.code);
+    return addRefineRetryUsage(markRefineSkipped(state, mem_id, r.error ?? r.code, now, r.code), attempted, now);
   }
-  return markRefineFailed(state, mem_id, r.error ?? r.code ?? '未知失败', now, r.stop_code);
+  return addRefineRetryUsage(markRefineFailed(state, mem_id, r.error ?? r.code ?? '未知失败', now, r.stop_code), attempted, now);
 }
 
 // ── 单行补炼（worker 每轮调一次；与正常写入管道同源，不复制实现）────────────────
@@ -466,6 +542,8 @@ export interface RefineRowCtx {
   llmModel?: string;
   request_id: string;
   now: number;
+  /** OPT-2：当日剩余重试额度（缺省 = 单行上限；生产 worker 传实际余额） */
+  retryLeft?: number;
   /** 审计署名：后台队列没有会话，固定记队列自身的身份，绝不冒充某个用户点了什么 */
   actor: string;
 }
@@ -490,6 +568,18 @@ export interface RefineRowResult {
   error?: string;
   /** 判废层的完整原因码（只到审计，不进正文） */
   violations?: LayerViolation[];
+  /** OPT-2：本行重试情况（不带 = 未进重试逻辑；`attempted:0` = 进了但没重试） */
+  retry?: RefineRetryInfo;
+  /** OPT-2：L6 围栏 JSON 在本地剥皮后直接合规（没有额外调用） */
+  json_repaired?: boolean;
+}
+
+export interface RefineRetryInfo {
+  attempted: number;
+  codes: string[];
+  success: boolean;
+  /** 想重试但当日额度已用完 */
+  skipped?: 'daily_cap';
 }
 
 /**
@@ -520,10 +610,19 @@ export async function refineRowLayers(mem_id: string, ctx: RefineRowCtx): Promis
   let error: string | undefined;
   let stopLayer: RefineLayer | undefined;
   let stopCode: RefineStopCode | undefined;
+  // OPT-2：只给 `too_long` / `bad_json` 一次纠正机会；太短/缺关键词/缺前缀不重试（重试只会逼模型编造）
+  const dailyLeft = Math.max(0, ctx.retryLeft ?? REFINE_RETRY_DAILY_CAP);
+  const retryBudget = Math.max(0, Math.min(REFINE_RETRY_MAX_PER_ROW, dailyLeft));
+  let retries = 0;
+  const retryCodes: string[] = [];
+  let retrySuccess = false;
+  let retrySkipped: 'daily_cap' | undefined;
+  let jsonRepaired = false;
   for (let i = 1; i < targets.length; i++) {
     const layer = targets[i];
     const upstream = layer === 'L6' ? buildL6Input(generated) : generated[targets[i - 1]];
     if (!upstream) break;
+    const spec = layerSpecOf(layer);
     let out = '';
     try {
       out = await generator.call(layer, upstream);
@@ -533,7 +632,45 @@ export async function refineRowLayers(mem_id: string, ctx: RefineRowCtx): Promis
       stopCode = 'refine_error';
       break;  // 传输失败 = 这一行的引擎预算已用完，不再往下烧
     }
-    const bad = checkLayerSpecDetailed(layerSpecOf(layer), out, upstream);
+    let bad = checkLayerSpecDetailed(spec, out, upstream);
+    // ① L6 围栏 JSON：先本地剥皮（不算一次调用），仍要过同一规格校验
+    if (bad.length > 0 && layer === 'L6' && bad[0].code === 'bad_json') {
+      const fixed = repairJsonText(out);
+      if (fixed !== null && checkLayerSpecDetailed(spec, fixed, upstream).length === 0) {
+        out = fixed;
+        jsonRepaired = true;
+        bad = [];
+      }
+    }
+    // ② 物理上限 + 一次纠正：超长/坏 JSON 才重试，且整行最多 REFINE_RETRY_MAX_PER_ROW 次
+    if (bad.length > 0 && (bad[0].code === 'too_long' || bad[0].code === 'bad_json')) {
+      const firstBad = bad[0];
+      if (retries >= retryBudget) {
+        // 只有「当日额度本来就用完了」才记 daily_cap；单行上限用完不算额度问题
+        if (dailyLeft <= 0) retrySkipped = 'daily_cap';
+      } else {
+        retries++;
+        retryCodes.push(firstBad.code);
+        const band = layerBand(spec, upstream);
+        const retryInput = upstream + (firstBad.code === 'too_long'
+          ? `\n\n【重试】上一版 ${out.trim().length} 字，超过本层上限 ${band.max ?? spec.maxChars ?? '?'} 字；请压缩到不超过 ${band.max ?? spec.maxChars ?? '?'} 字，保留源文中的错误码、状态码、配置项。`
+          : '\n\n【重试】上一版不是合法 JSON。只输出一个 JSON 对象：{"keywords":[...],"projections":[...]}；不要代码围栏、不要解释。');
+        try {
+          out = await generator.call(layer, retryInput, firstBad.code === 'bad_json' ? { temperature: 0.2 } : undefined);
+        } catch (e) {
+          error = String((e as Error)?.message ?? e).slice(0, REASON_MAX);
+          stopLayer = layer;
+          stopCode = 'refine_error';
+          break;
+        }
+        bad = checkLayerSpecDetailed(spec, out, upstream);
+        if (bad.length === 0) {
+          retrySuccess = true;
+          generated[layer] = out;
+          continue;
+        }
+      }
+    }
     if (bad.length > 0) {
       violations.push(...bad);
       stopLayer = layer;
@@ -546,6 +683,10 @@ export async function refineRowLayers(mem_id: string, ctx: RefineRowCtx): Promis
     generated[layer] = out;
   }
 
+  const retry: RefineRetryInfo = {
+    attempted: retries, codes: retryCodes, success: retrySuccess,
+    ...(retrySkipped ? { skipped: retrySkipped } : {}),
+  };
   const produced = LAYER_ORDER.filter((id) => generated[id] !== undefined);
   const llmCalls = generator.calls();
   if (produced.length <= 1) {    return {
@@ -553,6 +694,7 @@ export async function refineRowLayers(mem_id: string, ctx: RefineRowCtx): Promis
       violations: violations.length ? violations : undefined,
       code: error ? 'refine_error' : 'spec_violation',
       error: error ?? '首层（L2）就没有产出：模型答复不合规格或为空',
+      retry, ...(jsonRepaired ? { json_repaired: true } : {}),
     };
   }
   const deepest = headlineLayer(produced, targets);
@@ -585,7 +727,8 @@ export async function refineRowLayers(mem_id: string, ctx: RefineRowCtx): Promis
     detail: {
       op: 'layer_refine', actor: ctx.actor, mem_id,
       from_layer: m.layer, to_layer: deepest, layers: produced, targets,
-      refined_by: refinedBy, llm_calls: llmCalls,
+      refined_by: refinedBy, llm_calls: llmCalls, retry,
+      ...(jsonRepaired ? { json_repaired: true } : {}),
       ...(stopLayer ? { stop_layer: stopLayer } : {}),
       ...(stopCode ? { stop_code: stopCode } : {}),
       ...(violations.length ? { violation_codes: violations.map((v) => `${v.layer}:${v.code}`) } : {}),
@@ -595,6 +738,7 @@ export async function refineRowLayers(mem_id: string, ctx: RefineRowCtx): Promis
 
   return {
     mem_id, ok: true, layers: produced, to_layer: deepest, targets, refined_by: refinedBy, llm_calls: llmCalls,
+    retry, ...(jsonRepaired ? { json_repaired: true } : {}),
     ...(stopLayer ? { stop_layer: stopLayer } : {}),
     ...(stopCode ? { stop_code: stopCode } : {}),
     ...(violations.length ? { violations } : {}),

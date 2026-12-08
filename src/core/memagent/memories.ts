@@ -17,7 +17,7 @@ import type { L0Blob, L0BlobStore } from './l0Store.ts';
 import { embedSync, DEFAULT_VECTOR_DIM } from './vector.ts';
 import { checkL0ToL1Quality, filteredAuditDetail, QUALITY_GATE_VERSION } from './qualityGate.ts';
 import {
-  LAYER_ORDER, checkLayerSpecDetailed, headlineLayer, layerSpecOf,
+  LAYER_ORDER, checkLayerSpecDetailed, headlineLayer, layerMaxOutputTokens, layerSpecOf,
   isFullyRefined, meaningfulLength, targetLayers,
   type RefineLayer,
 } from './layerRules.ts';
@@ -29,6 +29,10 @@ import { growthConfigFromLedger } from './paramsSnapshot.ts';
 import { ulid } from './ulid.ts';
 import { sha256hex } from './sync.ts';
 import { classifyLayer, runForgettingCycle } from './forgetting.ts';
+import {
+  computeGraftDelta, graftActionFor, graftConfidenceStep, GRAFT_DELTA_MODE,
+  type GraftAction, type GraftDelta,
+} from './graftDelta.ts';
 import { CONFLICT_VERDICTS, coreListConflicts, coreResolveConflict } from './conflict.ts';
 import { sanitizeL1 } from './layerRules.ts';
 
@@ -95,7 +99,8 @@ export function buildL6Input(generated: Partial<Record<RefineLayer, string>>): s
 interface LayerGenerator {
   /** 是否有真实 LLM 可生成 L2–L6（stub/无模型/未实现 → false） */
   readonly canLlm: boolean;
-  call(layer: RefineLayer, input: string): Promise<string>;
+  /** OPT-2：`opts.temperature` 只给重试用（bad_json 用 0.2），缺省沿用供应商默认。 */
+  call(layer: RefineLayer, input: string, opts?: { temperature?: number }): Promise<string>;
   calls(): number;
 }
 
@@ -119,11 +124,14 @@ export function makeLayerGenerator(
   return {
     canLlm,
     calls: () => calls,
-    async call(layer, input) {
+    async call(layer, input, opts) {
       if (!llm || !model) return '';
       if (typeof llm.refineLayer === 'function') {
         calls++;
-        const out = await llm.refineLayer(model, layer, input, category, { request_id, usage: 'write' });
+        const out = await llm.refineLayer(model, layer, input, category, {
+          request_id, usage: 'write', max_tokens: layerMaxOutputTokens(layer),
+          ...(opts?.temperature === undefined ? {} : { temperature: opts.temperature }),
+        });
         return typeof out === 'string' ? out.trim() : '';
       }
       if (!legacy) {
@@ -395,6 +403,9 @@ export async function coreWrite(input: WriteInput, ctx: WriteCtx): Promise<Write
   const violations: string[] = [];
   let refineError: string | undefined;
   let graft: { target: Memory; layer: RefineLayer; score: number; threshold: number } | null = null;
+  // OPT-1（影子模式）：只在「分数过阈值、真要嫁接」时计算，只写审计、不参与任何行为分支。
+  // 历史行没有这个字段 = 当时未计算，绝不回填（回填等于伪造）。
+  let graftDelta: (GraftDelta & { target_id: string; layer: RefineLayer; action: GraftAction }) | null = null;
   // 批次48 A23.3：写入期决策埋点 —— 最优候选的五维分 + 当时阈值 + 是否合并。
   // 只记「真正参与决策的那一对」（每层覆盖为最深一层/命中层），旧记录没有这段就不参与回归
   // （规则 6：冷启动不回溯推断历史五维分）。
@@ -455,6 +466,19 @@ export async function coreWrite(input: WriteInput, ctx: WriteCtx): Promise<Write
       };
     }
     if (dup.best && dup.best.score >= dup.threshold) {
+      const delta = computeGraftDelta(text, dup.best.mem, { layer });
+      const action = graftActionFor(delta, GRAFT_DELTA_MODE);
+      graftDelta = { ...delta, target_id: dup.best.mem.mem_id, layer, action };
+      if (action === 'detach') {
+        // 影子模式不会走到这里（graftActionFor 恒返回 graft）；enforce 下拒绝嫁接：
+        // 目标一字不改、新行独立保留，审计用 graft_skipped 说明原因。
+        dedupEval = dedupEval ? { ...dedupEval, merged: false } : dedupEval;
+        decisions.push({
+          layer, action: 'generated', by, score: dup.best.score, threshold: dup.threshold,
+          candidates: dup.evaluated, reason: `差异过大（containment=${delta.containment}），拒绝嫁接`,
+        });
+        break;
+      }
       decisions.push({
         layer, action: 'duplicate', by, score: dup.best.score, threshold: dup.threshold,
         candidates: dup.evaluated, reason: `命中 ${dup.best.mem.mem_id}（分支嫁接）`,
@@ -546,7 +570,7 @@ export async function coreWrite(input: WriteInput, ctx: WriteCtx): Promise<Write
     const updatedTarget: Memory = {
       ...t,
       grafted_from: [...(t.grafted_from ?? []), mem.mem_id],
-      confidence: clamp((t.confidence ?? 0.5) + 0.01, CLAMP.confidence),
+      confidence: clamp((t.confidence ?? 0.5) + graftConfidenceStep(graftDelta?.action ?? 'graft'), CLAMP.confidence),
       last_access_time: now,
       version: t.version + 1,
       updated_at: now,
@@ -578,6 +602,9 @@ export async function coreWrite(input: WriteInput, ctx: WriteCtx): Promise<Write
       refine_error: refineError,
       graft_to: graft?.target.mem_id,
       graft_layer: graft?.layer,
+      // OPT-1：影子期只记录；enforce 拒绝嫁接时这里为空 + graft_skipped 说明原因
+      ...(graftDelta ? { graft_delta: graftDelta } : {}),
+      ...(graftDelta?.action === 'detach' ? { graft_skipped: 'low_containment' } : {}),
       score: graft ? round3(graft.score) : 0,
       threshold: graft?.threshold,
       mem_id: mem.mem_id,

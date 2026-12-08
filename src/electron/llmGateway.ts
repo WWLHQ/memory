@@ -371,8 +371,10 @@ export interface LlmCallOptions {
 }
 
 /** IPC 用途参数二次钳制；只接受数值，不接受端点或密钥。 */
-export function normalizeLlmCallOptions(temperature: unknown, timeoutSec: unknown): Required<Pick<LlmCallOptions, 'temperature' | 'timeoutSec'>> {
-  return {
+export function normalizeLlmCallOptions(
+  temperature: unknown, timeoutSec: unknown, maxTokens?: unknown,
+): Required<Pick<LlmCallOptions, 'temperature' | 'timeoutSec'>> & Pick<LlmCallOptions, 'max_tokens'> {
+  const options: Required<Pick<LlmCallOptions, 'temperature' | 'timeoutSec'>> & Pick<LlmCallOptions, 'max_tokens'> = {
     temperature: typeof temperature === 'number' && Number.isFinite(temperature)
       ? Math.min(2, Math.max(0, temperature))
       : 0.2,
@@ -380,6 +382,11 @@ export function normalizeLlmCallOptions(temperature: unknown, timeoutSec: unknow
       ? Math.min(300, Math.max(1, Math.round(timeoutSec)))
       : HTTP_TIMEOUT_MS / 1000,
   };
+  // OPT-2：越界钳制而不是报错（旧渲染层不传 = 保持历史 2048 默认）
+  if (typeof maxTokens === 'number' && Number.isFinite(maxTokens)) {
+    options.max_tokens = Math.min(4_096, Math.max(32, Math.round(maxTokens)));
+  }
+  return options;
 }
 
 async function chat(
@@ -526,9 +533,14 @@ export class LlmGatewayProvider implements LlmProvider {
   }
 
   /** 逐层精炼（§2.2）：不分层绑定厂商，按延时顺序逐个试；全失败 → 抛错（内核记 refine_error 回退已生成层） */
-  async refineLayer(model: string, layer: RefineLayer, input: string, category: Category, ctx: { request_id: string; usage: string; temperature?: number; timeoutSec?: number }): Promise<string> {
+  async refineLayer(model: string, layer: RefineLayer, input: string, category: Category, ctx: { request_id: string; usage: string; temperature?: number; timeoutSec?: number; max_tokens?: number }): Promise<string> {
     void model; // 厂商由内部排队决定；内核传入的 model 仅用于 routeProxy 记账
-    const prompt = buildLayerPrompt(layer, input, category);
+    const limit = typeof ctx.max_tokens === 'number' && Number.isFinite(ctx.max_tokens)
+      ? Math.min(4_096, Math.max(32, Math.round(ctx.max_tokens)))
+      : undefined;
+    // OPT-2：物理上限 + 提示词双重约束；厂商忽略 max_tokens 时，这行提示仍能减少超长
+    const prompt = buildLayerPrompt(layer, input, category)
+      + (limit === undefined ? '' : `\n\n输出硬上限 ${limit} tokens（超过会被截断并判废；请一次写完整、不要重复）。`);
     try {
       const r = await this.race(prompt, ctx);
       // 精炼调用的真实 usage 计入本次写入（cost = tokens × 单价，见 agent.write）

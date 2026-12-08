@@ -256,6 +256,20 @@ describe('LlmGatewayProvider usable/listModels/call', () => {
     expect(r.finish_reason).toBe('stop');
   });
 
+  test('OPT-2：refineLayer 把 max_tokens 写进请求体，并在提示词声明硬上限', async () => {
+    captures.length = 0;
+    const p = new LlmGatewayProvider({ engines: [eng('ollama')] }, {});
+    await p.refineLayer('', 'L2', '源文', 'fact', { ...CTX, max_tokens: 444 });
+    expect(captures).toHaveLength(1);
+    expect(captures[0].body.max_tokens).toBe(444);
+    expect(captures[0].body.messages?.[0]?.content).toContain('输出硬上限 444 tokens');
+    // 不传 = 历史默认 2048，旧调用方行为不变
+    captures.length = 0;
+    await p.refineLayer('', 'L2', '源文', 'fact', CTX);
+    expect(captures[0].body.max_tokens).toBe(2048);
+    expect(captures[0].body.messages?.[0]?.content).not.toContain('输出硬上限');
+  });
+
   test('takeUsage：精炼累计真实 usage，取用即清零；上游无 usage 如实 null', async () => {
     const c = cfg();
     const p = new LlmGatewayProvider(c, KEYS);

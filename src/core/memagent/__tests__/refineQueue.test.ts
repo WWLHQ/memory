@@ -11,13 +11,14 @@ import { InMemoryStorage } from '../storage.ts';
 import { embedSync, JsVectorBackend, DEFAULT_VECTOR_DIM } from '../vector.ts';
 import type { LlmProvider, Memory } from '../types.ts';
 import {
-  REFINE_MAX_ROWS_PER_DAY, clampRefineQueue, dailyBudgetLeft, effectiveCap, emptyRefineQueue,
+  REFINE_MAX_ROWS_PER_DAY, addRefineRetryUsage, clampRefineQueue, dailyBudgetLeft, effectiveCap, emptyRefineQueue,
   enqueueRows, isRefinable, loadRefineQueue, markRefineFailed, markRefineSkipped, markRefined,
   mergeRefineOutcomeAfterAwait, nextPending, reconcileAndPersistRefineQueue, reconcileRefineQueue, removeRefineQueueRowAndPersist,
-  refineRowLayers, removeRefineRows, retryFailed,
+  refineRetryLeft, refineRowLayers, removeRefineRows, repairJsonText, retryFailed,
   saveRefineQueue, setRefineCap, settleRowOutcome, summarizeRefineQueue, dayKey,
   type RefineQueueState,
 } from '../refineQueue.ts';
+import { layerMaxOutputTokens } from '../layerRules.ts';
 
 const NOW = 1_800_000_000_000; // 2027-01-15T08:00:00Z → UTC+08:00 记账日 2027-01-15
 /**
@@ -634,5 +635,146 @@ describe('批次40-C：深度按料给 + L6 独立通道 + 停在哪儿记哪儿
     const after = (await storage.getMemory('q_thin'))!;
     expect(after).toEqual(before);
     expect((await storage.queryAudit({})).length).toBe(0);
+  });
+
+  // ── OPT-2：分层 token 上限 + 两类重试 ─────────────────────────────────────
+  it('OPT-2：layerMaxOutputTokens 与 LAYER_SPECS 同源（L2=444 / L3=304 / L4=192 / L5=108 / L6=512）', () => {
+    expect((['L2', 'L3', 'L4', 'L5', 'L6'] as const).map((l) => layerMaxOutputTokens(l)))
+      .toEqual([444, 304, 192, 108, 512]);
+  });
+
+  it('OPT-2：每层把 max_tokens 传给 Provider（旧 Provider 忽略也兼容）', async () => {
+    const seen: Array<{ layer: string; max?: number }> = [];
+    const out: Record<string, string> = { ...LADDER, L6: L6_OK };
+    const llm: LlmProvider = {
+      isStub: false, listModels: () => [], call: async () => ({ text: '', tokens: 0 }),
+      refineLayer: async (_m, layer, _input, _cat, ctx) => {
+        seen.push({ layer, max: ctx.max_tokens });
+        return out[layer] ?? '';
+      },
+    };
+    const storage = await seeded([mem({ mem_id: 'q_tokens' })]);
+    expect((await refineRowLayers('q_tokens', rowCtx(storage, llm))).ok).toBe(true);
+    expect(seen).toEqual([
+      { layer: 'L2', max: 444 }, { layer: 'L3', max: 304 }, { layer: 'L4', max: 192 },
+      { layer: 'L5', max: 108 }, { layer: 'L6', max: 512 },
+    ]);
+  });
+
+  it('OPT-2：too_long 重试一次后合规 → 全炼到、retry.success=true、多一次调用', async () => {
+    const out: Record<string, string> = { ...LADDER, L6: L6_OK };
+    let l2Calls = 0;
+    const llm: LlmProvider = {
+      isStub: false, listModels: () => [], call: async () => ({ text: '', tokens: 0 }),
+      refineLayer: async (_m, layer) => {
+        if (layer === 'L2' && l2Calls++ === 0) return '超'.repeat(400);
+        return out[layer] ?? '';
+      },
+    };
+    const storage = await seeded([mem({ mem_id: 'q_long_retry' })]);
+    const r = await refineRowLayers('q_long_retry', rowCtx(storage, llm));
+    expect(r).toMatchObject({ ok: true, refined_by: 'llm', llm_calls: 6 });
+    expect(r.retry).toEqual({ attempted: 1, codes: ['too_long'], success: true });
+    const audit = (await storage.queryAudit({ action: 'memory_op' }))[0] as { detail: Record<string, unknown> };
+    expect(audit.detail.retry).toEqual({ attempted: 1, codes: ['too_long'], success: true });
+    expect(audit.detail.llm_calls).toBe(6);
+  });
+
+  it('OPT-2：两次都 too_long → 该层判 too_long，且没有第三次调用（L6 独立通道照常试一次）', async () => {
+    let l2Calls = 0;
+    const llm: LlmProvider = {
+      isStub: false, listModels: () => [], call: async () => ({ text: '', tokens: 0 }),
+      refineLayer: async (_m, layer) => {
+        if (layer === 'L6') return L6_OK;
+        l2Calls++;
+        return '超'.repeat(400);
+      },
+    };
+    const storage = await seeded([mem({ mem_id: 'q_long_twice' })]);
+    const r = await refineRowLayers('q_long_twice', rowCtx(storage, llm));
+    expect(r).toMatchObject({ ok: true, refined_by: 'llm_partial', stop_layer: 'L2', stop_code: 'too_long' });
+    expect(r.retry).toEqual({ attempted: 1, codes: ['too_long'], success: false });
+    expect(l2Calls).toBe(2);
+  });
+
+  it('OPT-2：too_short 不重试（重试只会逼模型编造）', async () => {
+    const llm: LlmProvider = {
+      isStub: false, listModels: () => [], call: async () => ({ text: '', tokens: 0 }),
+      refineLayer: async (_m, layer) => layer === 'L6' ? L6_OK : '太短。',
+    };
+    const storage = await seeded([mem({ mem_id: 'q_short' })]);
+    const r = await refineRowLayers('q_short', rowCtx(storage, llm));
+    expect(r).toMatchObject({ ok: true, stop_layer: 'L2', stop_code: 'too_short' });
+    expect(r.retry).toEqual({ attempted: 0, codes: [], success: false });
+  });
+
+  it('OPT-2：当日重试额度为 0 → 只生成不重试，retry.skipped=daily_cap', async () => {
+    let l2Calls = 0;
+    const llm: LlmProvider = {
+      isStub: false, listModels: () => [], call: async () => ({ text: '', tokens: 0 }),
+      refineLayer: async (_m, layer) => {
+        if (layer === 'L6') return L6_OK;
+        l2Calls++;
+        return '超'.repeat(400);
+      },
+    };
+    const storage = await seeded([mem({ mem_id: 'q_capped' })]);
+    const r = await refineRowLayers('q_capped', { ...rowCtx(storage, llm), retryLeft: 0 });
+    expect(r).toMatchObject({ ok: true, stop_layer: 'L2', stop_code: 'too_long' });
+    expect(r.retry).toEqual({ attempted: 0, codes: [], success: false, skipped: 'daily_cap' });
+    expect(l2Calls).toBe(1);
+  });
+
+  it('OPT-2：L6 围栏 JSON 本地剥皮即合规 → json_repaired，不额外调用', async () => {
+    const out: Record<string, string> = { ...LADDER };
+    const llm: LlmProvider = {
+      isStub: false, listModels: () => [], call: async () => ({ text: '', tokens: 0 }),
+      refineLayer: async (_m, layer) => layer === 'L6' ? '```json\n' + L6_OK + '\n```' : out[layer] ?? '',
+    };
+    const storage = await seeded([mem({ mem_id: 'q_fenced' })]);
+    const r = await refineRowLayers('q_fenced', rowCtx(storage, llm));
+    expect(r).toMatchObject({ ok: true, json_repaired: true });
+    expect(r.retry).toEqual({ attempted: 0, codes: [], success: false });
+    expect((await storage.getMemory('q_fenced'))!.content_l6).toBe(L6_OK);
+  });
+
+  it('OPT-2：L6 第一次坏 JSON → 重试一次成功后写入（temperature=0.2）', async () => {
+    const out: Record<string, string> = { ...LADDER };
+    let l6Calls = 0;
+    const temps: Array<number | undefined> = [];
+    const llm: LlmProvider = {
+      isStub: false, listModels: () => [], call: async () => ({ text: '', tokens: 0 }),
+      refineLayer: async (_m, layer, _input, _cat, ctx) => {
+        if (layer !== 'L6') return out[layer] ?? '';
+        temps.push(ctx.temperature);
+        return l6Calls++ === 0 ? 'not-json' : L6_OK;
+      },
+    };
+    const storage = await seeded([mem({ mem_id: 'q_json_retry' })]);
+    const r = await refineRowLayers('q_json_retry', rowCtx(storage, llm));
+    expect(r).toMatchObject({ ok: true, refined_by: 'llm' });
+    expect(r.retry).toEqual({ attempted: 1, codes: ['bad_json'], success: true });
+    expect(temps).toEqual([undefined, 0.2]);
+  });
+
+  it('OPT-2：repairJsonText 只剥围栏/取平衡对象，不伪造 JSON', () => {
+    expect(repairJsonText('```json\n{"keywords":["a"],"projections":[]}\n```')).toBe('{"keywords":["a"],"projections":[]}');
+    expect(repairJsonText('前言 {"a":1} 后记')).toBe('{"a":1}');
+    expect(repairJsonText('no json')).toBeNull();
+    expect(repairJsonText('{"a":')).toBeNull();
+  });
+
+  it('OPT-2：重试次数按记账日累计、跨日归零，settleRowOutcome 自动记账', () => {
+    let s = emptyRefineQueue(NOW);
+    s = addRefineRetryUsage(s, 2, NOW);
+    expect(s.retry_count).toBe(2);
+    expect(refineRetryLeft(s, NOW)).toBe(98);
+    const settled = settleRowOutcome(s, 'q_x', {
+      ok: true, retry: { attempted: 1, codes: ['too_long'], success: true },
+    }, NOW);
+    expect(settled.retry_count).toBe(3);
+    expect(clampRefineQueue(s, NOW).retry_count).toBe(2);
+    expect(clampRefineQueue(s, NOW + 86_400_000).retry_count).toBe(0);
+    expect(refineRetryLeft(s, NOW + 86_400_000)).toBe(100);
   });
 });
