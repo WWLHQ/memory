@@ -157,3 +157,25 @@ test('末尾卡片无 session store 时不借用其它会话的最近 payload', 
   assert.equal(tailPayloadFor(null), null);
   assert.equal(tailPayloadFor(storeFor('empty-session')), null);
 });
+
+/* ---------------- 2026-12-07 Host/Client 服务取法结构回归（Gate C） ---------------- */
+
+test('Host index.js 用可选 ctx.inject 注册反馈命令，无顶层硬访问', () => {
+  const hostPath = join(here, '..', '..', 'dsh-plugins', 'memagent-recall-card', 'index.js');
+  const source = readFileSync(hostPath, 'utf8');
+  // 修法：命令服务按可选能力注入
+  assert.match(source, /ctx\.inject\(\s*\[\s*['"]commands['"]\s*\]\s*,/,
+    'Host 必须用 ctx.inject(["commands"], ...) 可选注入，否则缺服务时整条 fiber 变 failed');
+  assert.match(source, /cctx\.commands\.register\(/, '命令注册必须发生在注入回调内');
+  // 原缺陷：顶层硬访问 ctx.commands / 导出硬依赖 inject
+  assert.doesNotMatch(source, /(^|[^\w.])ctx\.commands\./, '不得在顶层直接访问 ctx.commands');
+  assert.doesNotMatch(source, /export\s+const\s+inject\b/, '不得导出硬依赖 inject');
+});
+
+test('Client submitFeedback 用可选 ctx.get 取服务，无 ctx.sessions/ctx.remote 硬访问', () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  assert.match(source, /ctx\.get\(\s*['"]sessions['"]\s*\)/, '必须用 ctx.get("sessions") 取会话服务');
+  assert.match(source, /ctx\.get\(\s*['"]remote['"]\s*\)/, '必须用 ctx.get("remote") 取远程命令通道');
+  assert.doesNotMatch(source, /const sessions = ctx && ctx\.sessions\b/, '不得硬访问 ctx.sessions');
+  assert.doesNotMatch(source, /ctx\.remote\.commands\b/, '不得硬访问 ctx.remote.commands');
+});
