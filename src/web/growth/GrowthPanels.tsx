@@ -15,7 +15,7 @@ export function GrowthCards({ m, empty }: { m: GrowthMetrics; empty?: boolean })
     ['confirmed', '确认数', String(m.confirmed), 'm-confirmed'],
     ['rejected', '拒绝数', String(m.rejected), 'm-rejected'],
     ['low_quality', '低质占比', empty ? '未记录' : `${(m.low_quality_ratio * 100).toFixed(0)}%`, 'm-lowq'],
-    ['level_L6', 'L6 命中', empty ? '未记录' : `${(m.level_stats_L6 * 100).toFixed(0)}%`, 'm-l6'],
+    ['level_L6', '深层命中占比', empty ? '未记录' : `${(m.level_stats_L6 * 100).toFixed(0)}%`, 'm-l6'],
     ['latency', '检索耗时', m.latency_samples > 0 ? `${Math.round(m.latency_ms)}ms` : '未取数', 'm-latency'],
   ];
   return (
@@ -30,7 +30,7 @@ export function GrowthCards({ m, empty }: { m: GrowthMetrics; empty?: boolean })
             <label>{label}</label><b>{val}</b>
             <small>{key === 'hit_rate'
               ? `${m.recall_hits} / ${m.recall_samples || 0} 次召回`
-              : key === 'latency' ? 'detail.latency_ms 账本实算' : '账本实算'}</small>
+              : key === 'latency' ? '按账本记录实算' : '账本实算'}</small>
           </div>
         ))}
       </div>
@@ -102,7 +102,7 @@ export function regressionStatusText(r: RegressionOutcome): string {
   if (r.kind === 'not_adopted') {
     return `已评估未达门槛（${r.reason ?? '未给出原因'}）· ${metricsText} · 未采纳，配置未改动`;
   }
-  return `已采纳：${metricsText} · 权重/阈值已写入 growth:v1 账本`;
+  return `已采纳：${metricsText} · 权重/阈值已写入本机配置`;
 }
 
 const REGRESSION_VERDICT: Record<RegressionRecord['kind'], { text: string; cls: string }> = {
@@ -173,7 +173,7 @@ export function RegressionTable({ records }: { records: RegressionRecord[] }) {
                       {verdict.text}
                     </span>
                   </td>
-                  <td>{r.applied ? 'growth:v1 已改' : '未修改'}</td>
+                  <td>{r.applied ? '配置已改' : '未修改'}</td>
                 </tr>
               );
             })}
@@ -519,7 +519,7 @@ export function EvolutionEffectCard({ records, minTotal = 40, minNeg = 10 }: { r
             <tbody>
               {dimRows.map((r) => (
                 <tr key={r.k} data-testid={`dim-row-${r.k}`}>
-                  <td>{DIM_LABEL[r.k]}<span className="mono">（{r.k}）</span></td>
+                  <td>{DIM_LABEL[r.k]}</td>
                   <td>{r.before.toFixed(2)}</td>
                   <td>{r.after.toFixed(2)}</td>
                   <td style={{ color: r.changed ? 'var(--accent,#4f8cff)' : 'var(--muted,#a9b6c4)' }}>{signed(r.delta, 2)}</td>
@@ -537,7 +537,7 @@ export function EvolutionEffectCard({ records, minTotal = 40, minNeg = 10 }: { r
             <tbody>
               {layerRows.map((r) => (
                 <tr key={r.l} data-testid={`layer-row-${r.l}`}>
-                  <td>{r.l}</td>
+                  <td>第{r.l.slice(1)}层</td>
                   <td>{r.before.toFixed(2)}</td>
                   <td>{r.after.toFixed(2)}</td>
                   <td style={{ color: r.changed ? 'var(--accent,#4f8cff)' : 'var(--muted,#a9b6c4)' }}>{signed(r.delta, 2)}</td>
@@ -762,7 +762,7 @@ export function RecallWeightCard({
     return (
       <div className="card" data-testid="recall-weight-card">
         <div className="card-hd">
-          <h2>召回权重</h2><span className="badge plain">growth:v1</span>
+          <h2>召回权重</h2><span className="badge plain">本机配置</span>
           <span className="right">只建议，不自动改</span>
         </div>
         <div className="note" data-testid="recall-weight-current">当前：{fmtWeights(current)}</div>
@@ -782,7 +782,7 @@ export function RecallWeightCard({
   return (
     <div className="card" data-testid="recall-weight-card">
       <div className="card-hd">
-        <h2>召回权重</h2><span className="badge plain">growth:v1</span>
+        <h2>召回权重</h2><span className="badge plain">本机配置</span>
         <span className="right">只建议，不自动改</span>
       </div>
       <div className="note" data-testid="recall-weight-current">当前：{fmtWeights(current)}</div>
@@ -812,7 +812,7 @@ export function RecallWeightCard({
           </div>
         )}
         <div className="weight-actions">
-          <span className="reason">采纳后写入 growth:v1</span>
+          <span className="reason">采纳后写入本机配置</span>
           <div className="right">
             {!expired ? (
               <button className="btn primary sm" data-testid="recall-weight-apply" disabled={applied} onClick={() => onApply(suggestion.to)}>

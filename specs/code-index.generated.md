@@ -3,7 +3,7 @@
 > 由 `npm run code:index` 生成，请勿手改；改代码/文档后重跑即可。
 > 用法：先在本表定位文件与导出符号，再只读该文件的局部区间（省 token、少误改）。
 
-共 571 个源码文件、212 个文档。
+共 571 个源码文件、213 个文档。
 
 ## e2e
 
@@ -327,7 +327,7 @@
 | [src/web/Home/ProgramLogPanel.tsx](src/web/Home/ProgramLogPanel.tsx) | 264 | 程序运行日志窗口（批次17 建，批次19 从首页迁至日志记录页）：真实尾读 <数据根>/actions.log。 | ProgramLogPanel(fn), ProgramLogPanelProps(type) |
 | [src/web/Home/TopBar.tsx](src/web/Home/TopBar.tsx) | 87 | REQ-005 T6：首页顶栏组件（登录态自适应，§0.2 顶栏） | TopBar(fn), TopBarProps(type) |
 | [src/web/Home/coreHome.ts](src/web/Home/coreHome.ts) | 576 | REQ-005 首页（真实可算）： | mergeAuditRows(fn), coreTraceLookup(fn), emptyGains(fn), getHomeFeed(fn), emptySync(fn), fetchMirrorItems(fn), AUDIT_DETAIL_WINDOW_MS(const), L0_LOCK_ANOMALY_WINDOW_MS(const), TraceHit(type), MirrorItem(type), GetHomeFeedOpts(type), HomeStrataCount(type), HomeFacts(type), HomeRecallRow(type), HomeRecentMemory(type), HomeFeedResult(type), HomeStrataLayer(type) |
-| [src/web/Home/crossTabAuth.ts](src/web/Home/crossTabAuth.ts) | 216 | 跨 iframe 登录态共享（会话存储）—— REQ-005 T11 补充 | getStoredSessionId(fn), storeSessionId(fn), clearStoredSessionId(fn), setTestOverride(fn), hasActiveSession(fn), useCrossTabAuth(fn), SESSION_MAX_AGE_MS(const) |
+| [src/web/Home/crossTabAuth.ts](src/web/Home/crossTabAuth.ts) | 228 | 跨 iframe 登录态共享（会话存储）—— REQ-005 T11 补充 | getStoredSessionId(fn), storeSessionId(fn), clearStoredSessionId(fn), setTestOverride(fn), hasActiveSession(fn), useCrossTabAuth(fn), SESSION_MAX_AGE_MS(const) |
 | [src/web/Home/layerGraph.ts](src/web/Home/layerGraph.ts) | 328 | 首页 L1–L6 关系图谱数据推导（批次8-A，纯函数）： | categoryMeta(fn), memoryLayerText(fn), deriveLayerGraph(fn), emptyLayerGraph(fn), GRAPH_LAYERS(const), GRAPH_CATEGORIES(const), LayerMeta(type), CategoryMeta(type), LayerHubNode(type), MemoryGraphNode(type), LayerGraphEdge(type), LayerGraphStats(type), LayerGraph(type), LayerGraphOptions(type), GraphLayerId(type), GraphCategoryId(type), GraphEdgeKind(type) |
 | [src/web/Home/layerGraphLayout.ts](src/web/Home/layerGraphLayout.ts) | 190 | 首页 L1–L6 关系图谱布局（批次8-A，纯函数）： | layoutLayerGraph(fn), LayoutPoint(type), PositionedHub(type), PositionedNode(type), PositionedEdge(type), LayoutSpoke(type), LayerGraphLayout(type), LayerGraphLayoutOptions(type) |
 | [src/web/Home/programLog.ts](src/web/Home/programLog.ts) | 113 | 程序运行日志窗口的纯函数（批次17 建，批次19 起由日志记录页使用）：解析 actions.log 行、UTC+08:00 时间展示、诊断文本与剪贴板复制。 | parseProgramLogLine(fn), formatLogClock(fn), formatLogDate(fn), formatLocalDateTime(fn), countErrors(fn), buildDiagnostics(fn), copyText(fn), ProgramLogLine(type) |
@@ -374,11 +374,11 @@
 | [src/web/growth/EvolutionSettingsCard.tsx](src/web/growth/EvolutionSettingsCard.tsx) | 216 | M0-5：自生长进化设置卡 —— 频率可改（周期/时间）+ 参数可配 + 可行性预测。 | EvolutionSettingsCard(fn) |
 | [src/web/growth/EvolutionTimelineCard.tsx](src/web/growth/EvolutionTimelineCard.tsx) | 210 | M4：进化时间线 + 参数漂移仪表（展示层，只渲染真实审计投影）。 | EvolutionTimelineCard(fn) |
 | [src/web/growth/GrowthExtraCards.tsx](src/web/growth/GrowthExtraCards.tsx) | 234 | 净化生长页 · 设计稿补齐的只读卡片（阈值 / 红线 / 漂移 / 回诊 / 约束 / 成长审计）。 | ThresholdCard(fn), RedlineCard(fn), DriftCard(fn), RollbackPlanCard(fn), RunConstraintsCard(fn), GrowthAuditTable(fn) |
-| [src/web/growth/GrowthPage.tsx](src/web/growth/GrowthPage.tsx) | 786 | 自我净化与生长页（REQ-009 / P14）· 真实数据接真版 | GrowthPage(fn) |
+| [src/web/growth/GrowthPage.tsx](src/web/growth/GrowthPage.tsx) | 808 | 自我净化与生长页（REQ-009 / P14）· 真实数据接真版 | GrowthPage(fn) |
 | [src/web/growth/GrowthPanels.tsx](src/web/growth/GrowthPanels.tsx) | 921 | P14-T3 自生长侧组件：指标卡 + 五项优化 + Δ 收益曲线 + 调度时间轴（7.1/7.2/13.3） | GrowthCards(fn), OptimizationList(fn), regressionStatusText(fn), RegressionTable(fn), DeltaPanel(fn), EvolutionEffectCard(fn), ScheduleTimeline(fn), AgentUsageCard(fn), RecallWeightCard(fn), FeedbackLoopCard(fn), GROWTH_EVENT_LABEL(const) |
 | [src/web/growth/coreGrowth.ts](src/web/growth/coreGrowth.ts) | 151 | 自我净化与生长页（REQ-009 / P14）接真内核：优化/调度动作审计真写 storage 账本 | coreGrowthAudit(fn), coreLoadGrowthAudit(fn), coreLoadGrowthConfig(fn), coreSaveGrowthConfig(fn), coreRunGrowthRegression(fn), coreRunEvolution(fn), RegressionReceipt(type), EvolutionRunReceipt(type) |
 | [src/web/growth/evolutionTimeline.ts](src/web/growth/evolutionTimeline.ts) | 265 | M4（收尾）：进化时间线 + 参数漂移仪表 的纯数据层。 | evolutionTimelineFromLedger(fn), rollbackStateOf(fn), driftRows(fn), recallDrift(fn), dedupDrift(fn), thresholdDrift(fn), RECALL_LABELS(const), DEDUP_LABELS(const), THRESHOLD_LABELS(const), EvolutionTimelineEntry(type), RollbackStateView(type), DriftRow(type), TimelineDecision(type), RollbackState(type) |
-| [src/web/growth/growthActivity.ts](src/web/growth/growthActivity.ts) | 96 | 净化生长页 · 概览/使用审计共用的真实活动投影（只搬运账本字段，不补零、不造事件）。 | activityRows(fn), ActivityRow(type), ActivityKind(type) |
+| [src/web/growth/growthActivity.ts](src/web/growth/growthActivity.ts) | 120 | 净化生长页 · 概览/使用审计共用的真实活动投影（只搬运账本字段，不补零、不造事件）。 | activityRows(fn), ActivityRow(type), ActivityKind(type) |
 | [src/web/growth/growthEntry.tsx](src/web/growth/growthEntry.tsx) | 11 | 自我净化与生长页（REQ-009 / P14）入口 | — |
 | [src/web/growth/logic.ts](src/web/growth/logic.ts) | 139 | P14 纯逻辑（T2）：五维加权 / 逐层阈值 / 短路嫁接 / 优化评估 / Δ 收益 / 调度校验 / 审计 | weightedScore(fn), layerThresholdOf(fn), isDuplicate(fn), validateWeights(fn), validateThresholds(fn), shortCircuitPath(fn), evaluateOptimizations(fn), growthDelta(fn), appendTunedPoint(fn), validateSchedule(fn), auditOptimization(fn) |
 | [src/web/growth/recallLabels.ts](src/web/growth/recallLabels.ts) | 253 | 全站 UI「人话名」唯一真源（2026-11-14 用户硬性要求：UI 不出原始字段名 / JSON / 英文枚举）。 | fmtRecallWeights(fn), monitorText(fn), monitorGroupText(fn), monitorValueText(fn), monitorMetricKeys(fn), RECALL_KEY_LABEL(const), MONITOR_METRIC_TEXT(const), MONITOR_GROUP_TEXT(const), MonitorText(type) |
@@ -391,8 +391,8 @@
 | [src/web/httpStorage.ts](src/web/httpStorage.ts) | 135 | 批次28-A：浏览器内核数据面 —— StorageBackend 的 HTTP 透传实现。 | fetchKernelInfo(fn), KernelUnavailableError(class), HttpStorageBackend(class), HttpStorageOptions(type), KernelInfo(type) |
 | [src/web/kernel.ts](src/web/kernel.ts) | 250 | 统一内核接入口：全部页面共用同一份账本（唯一真相源）。 | getTenant(fn), bindTenant(fn), syncTenantFromHost(fn), kernelAccount(fn), setKernelStorageForTests(fn), getKernelStorage(fn), rebuildKernelForDataPlane(fn), setKernelL0ForTests(fn), getKernelWithSeed(fn), getKernel(fn), createKernelOnSameStorage(fn), rebuildKernelFromModelConfig(fn), resetKernelForTests(fn), newRequestId(fn), KERNEL_FORM(const), KernelTenant(type), KernelOverrides(type) |
 | [src/web/lifecycle/LifecycleCard.tsx](src/web/lifecycle/LifecycleCard.tsx) | 89 | 生命周期页（REQ-006 / P4）选中项详情：真实字段 + 状态迁移轨 + 回执。 | LifecycleCard(fn) |
-| [src/web/lifecycle/LifecyclePage.tsx](src/web/lifecycle/LifecyclePage.tsx) | 573 | 生命周期页（REQ-006 / P4）· 2026-12-04 按设计稿四页签重排 | LifecyclePage(fn) |
-| [src/web/lifecycle/LifecycleProposalPanel.tsx](src/web/lifecycle/LifecycleProposalPanel.tsx) | 309 | 生命周期执行器：候选 → 审批 → 生效 → 回滚 + outbox 队列。 | LifecycleProposalPanel(fn), GovernanceStats(type) |
+| [src/web/lifecycle/LifecyclePage.tsx](src/web/lifecycle/LifecyclePage.tsx) | 578 | 生命周期页（REQ-006 / P4）· 2026-12-04 按设计稿四页签重排 | LifecyclePage(fn) |
+| [src/web/lifecycle/LifecycleProposalPanel.tsx](src/web/lifecycle/LifecycleProposalPanel.tsx) | 429 | 生命周期执行器：候选 → 审批 → 生效 → 回滚 + outbox 队列。 | LifecycleProposalPanel(fn), GovernanceStats(type) |
 | [src/web/lifecycle/ParamPanel.tsx](src/web/lifecycle/ParamPanel.tsx) | 116 | 生命周期页（REQ-006 / P4）调参面板：本地即时预览，页面层合并写入。 | ParamPanel(fn) |
 | [src/web/lifecycle/constants.ts](src/web/lifecycle/constants.ts) | 4 | 生命周期阈值常量（9.10.1）。列表数据真相 = 内核账本，无演示记忆。 | N_DAYS(const), M_DAYS(const) |
 | [src/web/lifecycle/coreLifecycle.ts](src/web/lifecycle/coreLifecycle.ts) | 170 | 生命周期页（REQ-006 / P4）接真内核：迁移/调参/批量统一走 ma._memoryOp | deriveStatus(fn), toLifecycleRecord(fn), coreListLifecycle(fn), coreLifeOp(fn), DECAY_TO_STATUS(const), STATUS_TO_DECAY(const) |
@@ -579,7 +579,7 @@
 | [src/web/shared/personalPort.ts](src/web/shared/personalPort.ts) | 152 | 个人记忆数据面端口（第一轮本机闭环）：桌面壳 → 主进程 IPC；纯浏览器 → 登录后端 HTTP。 | createHostPersonalPort(fn), createHttpPersonalPort(fn), getPersonalPort(fn), loadPersonalSnapshot(fn), quickAddPersonal(fn), confirmPersonal(fn), rejectPersonal(fn), revokePersonal(fn), removePersonal(fn), importPersonalFromAgent(fn), rejectPersonalFromAgent(fn), pushPersonalToTeam(fn), retryPersonalSync(fn), PersonalPort(type), PersonalOpName(type) |
 | [src/web/shared/savedPct.ts](src/web/shared/savedPct.ts) | 21 | Token 节省率显示口径：先保留两位小数，四舍五入后若变成 100% 但真实值仍小于 100%， | computeSavedPct(fn), formatSavedPct(fn) |
 | [src/web/shared/selectionChannel.ts](src/web/shared/selectionChannel.ts) | 71 | 选中项回传通道（S4）：中心区真实页面把「用户当前选中的一条真实记录」回传给壳层属性检查器。 | parseSelection(fn), publishSelection(fn), SELECTION_MSG(const), SelectionField(type), SelectionPayload(type) |
-| [src/web/shared/session.ts](src/web/shared/session.ts) | 73 | 当前会话（批次7）：跨 iframe 共享的 sessionId + home server /api/me 的真实上下文。 | currentSessionId(fn), fetchSessionContext(fn), useSessionContext(fn), SessionState(type), SessionRole(type) |
+| [src/web/shared/session.ts](src/web/shared/session.ts) | 80 | 当前会话（批次7）：跨 iframe 共享的 sessionId + home server /api/me 的真实上下文。 | currentSessionId(fn), fetchSessionContext(fn), useSessionContext(fn), SessionState(type), SessionRole(type) |
 | [src/web/shared/sessionFocus.ts](src/web/shared/sessionFocus.ts) | 21 | 记忆页 → 会话交接页的深链（同源 iframe 共享 sessionStorage，避免把查询串塞进壳层 goto 协议）。 | focusSession(fn), takeFocusedSession(fn) |
 | [src/web/shared/shellNavigate.ts](src/web/shared/shellNavigate.ts) | 12 | 中心区 iframe → 壳层导航（概览页快捷胶囊 / 洞察跳转用）。 | requestShellView(fn), SHELL_GOTO_MSG(const) |
 | [src/web/shared/syncHub.ts](src/web/shared/syncHub.ts) | 103 | 渲染层同步中枢代理（批次42-B）：把内核 AnySyncHub 接口转发到主进程 PgSyncHub。 | HostSyncHub(class) |
@@ -592,7 +592,7 @@
 | [src/web/shell/ShellLoginDialog.tsx](src/web/shell/ShellLoginDialog.tsx) | 289 | 壳层登录弹窗（批次49）：菜单栏 / 快速访问工具条 / 登录状态处三处入口共用同一个实例。 | logoutCurrentSession(fn), ShellLoginDialog(fn), ShellLoginDialogProps(type) |
 | [src/web/shell/ShellStatusCard.tsx](src/web/shell/ShellStatusCard.tsx) | 160 | REQ-014 / T7（C8）：系统状态条（批次58 起常驻命令条右端，原侧栏卡位已移除）。 | ShellStatusCard(fn), EndpointBrief(type) |
 | [src/web/shell/StrataScale.tsx](src/web/shell/StrataScale.tsx) | 52 | 功能导航栏底部的「层级刻度」（批次53）：L0–L6 七档真实计数。 | StrataScale(fn) |
-| [src/web/shell/Workspace.tsx](src/web/shell/Workspace.tsx) | 1950 | 工作台壳层（批次48 S1 建；v5 重设计改造）：36px 标题栏 + 44px 上下文命令条 + 导航树 + 标签条 | Workspace(fn), ShellShortcutAction(type) |
+| [src/web/shell/Workspace.tsx](src/web/shell/Workspace.tsx) | 1995 | 工作台壳层（批次48 S1 建；v5 重设计改造）：36px 标题栏 + 44px 上下文命令条 + 导航树 + 标签条 | Workspace(fn), ShellShortcutAction(type) |
 | [src/web/shell/dock.ts](src/web/shell/dock.ts) | 177 | 底部面板真实数据源（S6）：输出=程序动作日志尾读；问题=该日志派生的错误/警告； | loadOutputLog(fn), problemsFromLog(fn), countActionableProblems(fn), loadScheduleRuns(fn), auditMentions(fn), loadAuditForMemory(fn), OutputLogView(type), ProblemRow(type), ScheduleRun(type), AuditRow(type), DockResult(type) |
 | [src/web/shell/humanLog.ts](src/web/shell/humanLog.ts) | 164 | 底部「输出 / 问题」面板的人话翻译层（2026-11-22）： | humanActionLabel(fn), humanizeLogLine(fn), problemsIntro(fn), HumanLogLine(type), HumanSeverity(type) |
 | [src/web/shell/layers.ts](src/web/shell/layers.ts) | 79 | L1–L6 / L0 面板真实数据（S7）：只在中心页为「分层 L1–L6」或「L0 密文」时显示的壳层条。 | loadLayerPanel(fn), PANEL_LAYERS(const), LayerCount(type), LayerPanelView(type), PanelLayer(type) |
@@ -710,6 +710,7 @@
 | [specs/MANUAL-TEST-FIX-BATCH-70.md](specs/MANUAL-TEST-FIX-BATCH-70.md) | 51 | 批次 70 手动测试报告（S5 五项增强） |
 | [specs/MANUAL-TEST-FIX-BATCH-71.md](specs/MANUAL-TEST-FIX-BATCH-71.md) | 47 | 批次 71 手动测试报告（S6 验收与发布闭环） |
 | [specs/MANUAL-TEST-FIX-BATCH-72.md](specs/MANUAL-TEST-FIX-BATCH-72.md) | 82 | 批次 72 手动测试报告（反馈 / 生命周期 / 反思数据打通 · P0 + 模型门禁） |
+| [specs/MANUAL-TEST-FIX-BATCH-73.md](specs/MANUAL-TEST-FIX-BATCH-73.md) | 54 | 批次73 · 会话假登录态修复（2026-12-09） |
 | [specs/MANUAL-TEST-FIX-BATCH-8.md](specs/MANUAL-TEST-FIX-BATCH-8.md) | 143 | status: done |
 | [specs/MANUAL-TEST-FIX-BATCH-9.md](specs/MANUAL-TEST-FIX-BATCH-9.md) | 211 | status: done |
 | [specs/MANUAL-TEST-PHASE-A.md](specs/MANUAL-TEST-PHASE-A.md) | 126 | status: done |
@@ -805,7 +806,7 @@
 | [specs/working-set/multiuser-design-status.md](specs/working-set/multiuser-design-status.md) | 125 | 多用户隔离设计 · 落盘状态总览 |
 | [specs/workspace-view-gap-2026-11-08.md](specs/workspace-view-gap-2026-11-08.md) | 55 | 工作台中心区 · 逐页差距清单（第 1 步） |
 | [specs/优化方案_净化生长反思_六项批次_2026-12-08.md](specs/优化方案_净化生长反思_六项批次_2026-12-08.md) | 593 | 优化方案：净化 / 生长 / 反思六项，拆批落地 |
-| [specs/修复方案_反馈与生命周期数据打通_2026-12-08.md](specs/修复方案_反馈与生命周期数据打通_2026-12-08.md) | 406 | 修复方案：反馈与生命周期数据打通（2026-12-08） |
+| [specs/修复方案_反馈与生命周期数据打通_2026-12-08.md](specs/修复方案_反馈与生命周期数据打通_2026-12-08.md) | 424 | 修复方案：反馈与生命周期数据打通（2026-12-08） |
 | [specs/净化生长逻辑_实现说明.md](specs/净化生长逻辑_实现说明.md) | 322 | 净化生长逻辑 · 实现说明（调用链 + 审计字段 + 状态机） |
 | [specs/召回模式SystemPrompt模板.md](specs/召回模式SystemPrompt模板.md) | 139 | 召回模式 System Prompt 记忆模板（含冲突约束） |
 | [specs/召回模式内核增量规格条款-草案.md](specs/召回模式内核增量规格条款-草案.md) | 102 | status: 已批准（2026-11-25 用户拍板三项：①显式冲突对 ②硬下限守卫 ③growth:v1 命名空间 + 整块回退） |
@@ -1120,7 +1121,7 @@ src/web/Home/LoginModal.tsx cc3ff145bbcc
 src/web/Home/ProgramLogPanel.tsx 2458fc569b6d
 src/web/Home/TopBar.tsx 942ae5d186ec
 src/web/Home/coreHome.ts 472182e34ab2
-src/web/Home/crossTabAuth.ts 8b8295c8d46f
+src/web/Home/crossTabAuth.ts ffd9bd348d2d
 src/web/Home/layerGraph.ts 2dc599f96226
 src/web/Home/layerGraphLayout.ts 8215d57492af
 src/web/Home/programLog.ts 4dd7748fe50e
@@ -1160,22 +1161,22 @@ src/web/feedback/logic.ts 2c28f2609d15
 src/web/feedback/types.ts 938ae560ed3e
 src/web/feedback/useFeedbackMirror.ts 6bd1d844d78c
 src/web/feedback/useToast.tsx 85cd09d2e1f5
-src/web/feedbackLoop/FeedbackLoopPage.tsx 575cae601eb4
+src/web/feedbackLoop/FeedbackLoopPage.tsx 966dfdb1d242
 src/web/feedbackLoop/feedbackLoopEntry.tsx 14087c40bc0b
-src/web/feedbackLoop/metrics.ts 3c4d88247c6f
-src/web/growth/DedupCards.tsx 33cdfdbd50d7
+src/web/feedbackLoop/metrics.ts 2074803efa1a
+src/web/growth/DedupCards.tsx 53d73ddaa1b0
 src/web/growth/EvolutionSettingsCard.tsx f03fa4e59e8a
 src/web/growth/EvolutionTimelineCard.tsx 9bcda02c8208
-src/web/growth/GrowthExtraCards.tsx f0646adba025
-src/web/growth/GrowthPage.tsx b4566d064bd7
-src/web/growth/GrowthPanels.tsx c0b1c4074506
+src/web/growth/GrowthExtraCards.tsx 6f92abc4ad89
+src/web/growth/GrowthPage.tsx c54084863a3a
+src/web/growth/GrowthPanels.tsx 293dbe97a575
 src/web/growth/coreGrowth.ts 6e4861d14dbe
 src/web/growth/evolutionTimeline.ts bf8be4ff9237
-src/web/growth/growthActivity.ts 1db98ef3f9b8
+src/web/growth/growthActivity.ts f4ea0a123577
 src/web/growth/growthEntry.tsx 684b095cf5a6
 src/web/growth/logic.ts 53b37d83d095
 src/web/growth/recallLabels.ts b8398ce7354c
-src/web/growth/spec.ts 23b335a7c6fb
+src/web/growth/spec.ts 7d2587e30f46
 src/web/growth/types.ts 9f7dc4758ef7
 src/web/growth/useGrowthMirror.ts f485e5b5dae2
 src/web/growth/useGrowthReal.ts 1daa46488585
@@ -1184,8 +1185,8 @@ src/web/hostLlm.ts b602a6e1f557
 src/web/httpStorage.ts 8e05693d53b6
 src/web/kernel.ts 41e2a5d2c068
 src/web/lifecycle/LifecycleCard.tsx 70bddb3467a4
-src/web/lifecycle/LifecyclePage.tsx 4f576b30308f
-src/web/lifecycle/LifecycleProposalPanel.tsx c80d71773113
+src/web/lifecycle/LifecyclePage.tsx 16af4b2da45b
+src/web/lifecycle/LifecycleProposalPanel.tsx de0ef36b4ed1
 src/web/lifecycle/ParamPanel.tsx d7ae2a197658
 src/web/lifecycle/constants.ts 4bbab102ec8b
 src/web/lifecycle/coreLifecycle.ts 292d5f82abee
@@ -1292,7 +1293,7 @@ src/web/params/sharePort.ts b15041da9950
 src/web/params/types.ts fc7fe399deb9
 src/web/params/useParamsMirror.ts 5529b48cfccc
 src/web/params/useToast.tsx 85cd09d2e1f5
-src/web/reflect/ReflectPage.tsx 484231030f43
+src/web/reflect/ReflectPage.tsx 9a9cce54f616
 src/web/reflect/reflectApi.ts 47b6beebf638
 src/web/reflect/reflectEntry.tsx 6d0a7e931d92
 src/web/retrieval/AuditTrailCard.tsx 46883d01beea
@@ -1372,7 +1373,7 @@ src/web/shared/paginate.ts 2d638d875228
 src/web/shared/personalPort.ts 8a4f39b09c7a
 src/web/shared/savedPct.ts a9216f39eec7
 src/web/shared/selectionChannel.ts e826341f42e1
-src/web/shared/session.ts b4c94cf68615
+src/web/shared/session.ts d1ed2a9ff4ff
 src/web/shared/sessionFocus.ts 376e02255999
 src/web/shared/shellNavigate.ts b8b75188302d
 src/web/shared/syncHub.ts 743347fff9db
@@ -1385,7 +1386,7 @@ src/web/shell/PersonalMemoryPanel.tsx cc61ed8a26d6
 src/web/shell/ShellLoginDialog.tsx eab40cd6a2f5
 src/web/shell/ShellStatusCard.tsx 5b5b07d9613e
 src/web/shell/StrataScale.tsx bdbf17e3ce0e
-src/web/shell/Workspace.tsx f2a948352c08
+src/web/shell/Workspace.tsx 53d1c242728b
 src/web/shell/dock.ts ef9dface9fb6
 src/web/shell/humanLog.ts 961e90e0e45a
 src/web/shell/layers.ts 94fb183fba90
@@ -1498,6 +1499,7 @@ specs/MANUAL-TEST-FIX-BATCH-7.md ae151c45c321
 specs/MANUAL-TEST-FIX-BATCH-70.md be9e8025c014
 specs/MANUAL-TEST-FIX-BATCH-71.md 1c9cb5788a23
 specs/MANUAL-TEST-FIX-BATCH-72.md 5fbeaeb9b187
+specs/MANUAL-TEST-FIX-BATCH-73.md fe5e58984fdf
 specs/MANUAL-TEST-FIX-BATCH-8.md 486d92ec3ba0
 specs/MANUAL-TEST-FIX-BATCH-9.md 447ad4b41a67
 specs/MANUAL-TEST-PHASE-A.md 0bf20313dd75
@@ -1593,7 +1595,7 @@ specs/working-set/mcp-extension-contract.md 3c44fec7f85b
 specs/working-set/multiuser-design-status.md 55c32084c05f
 specs/workspace-view-gap-2026-11-08.md 05e258838ea9
 specs/优化方案_净化生长反思_六项批次_2026-12-08.md 0c88ccc5db37
-specs/修复方案_反馈与生命周期数据打通_2026-12-08.md 8d6f0805452e
+specs/修复方案_反馈与生命周期数据打通_2026-12-08.md ba7ac90bd3c8
 specs/净化生长逻辑_实现说明.md 2099c8a36d7e
 specs/召回模式SystemPrompt模板.md f4a10a6f2d6c
 specs/召回模式内核增量规格条款-草案.md c819be244e2b

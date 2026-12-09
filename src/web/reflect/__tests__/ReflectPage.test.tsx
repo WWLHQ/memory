@@ -113,11 +113,11 @@ describe('记忆反思工作台页面', () => {
     for (const quality of ['实读', '模型上报', '推导', '估算', '不可用']) {
       expect(within(view).getByText(quality, { exact: true })).toBeTruthy();
     }
-    // F3：派生记录队列已是自动 stale/TTL 巡检，不再标「未开放」
+    // F3：派生记录队列已是自动过期/到期巡检，不再标「未开放」
     const approveRow = within(view).getByText('审批 / 执行').closest('tr');
     expect(approveRow).toHaveTextContent('需登录');
     expect(approveRow).toHaveTextContent('可用');
-    expect(within(view).getByText('派生记录 stale/TTL 巡检').closest('tr')).toHaveTextContent('自动');
+    expect(within(view).getByText('派生记录过期 / 到期巡检').closest('tr')).toHaveTextContent('自动');
     expect(within(view).getByTestId('reflect-role-note')).toHaveTextContent('共享项目审批需管理员');
     expect(within(view).queryByText('LLM_UNAVAILABLE')).toBeNull();
     expect(within(view).getByText(/失败与空结果分开呈现/)).toBeTruthy();

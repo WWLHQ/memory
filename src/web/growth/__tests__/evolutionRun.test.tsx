@@ -37,9 +37,9 @@ describe('M5-2 手动跑一轮进化', () => {
     expect(receipt).toContain('还需 30 次');
     expect(receipt).not.toContain('adopted');
     // 真实新增审计：只有 feedback_policy 那一条（recalls=0 时召回族不写审计）
-    expect(receipt).toContain('本轮新增 1 条 growth_op 审计');
-    // 无回诊计划 → none
-    expect(receipt).toContain('回诊：none');
+    expect(receipt).toContain('本轮新增 1 条生长审计');
+    // 无回诊计划 → 无需回诊
+    expect(receipt).toContain('回诊：无需回诊');
   });
 
   it('core 层回执与账本一致：added = growth_op 真实增量', async () => {

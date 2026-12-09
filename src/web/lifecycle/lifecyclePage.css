@@ -192,3 +192,10 @@
   .lifecycle7-page .page-head { flex-direction: column; }
   .lifecycle7-page .ph-actions { margin-left: 0; }
 }
+.lifecycle7-page .decay-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.75;
+  opacity: .68;
+  max-width: 860px;
+}

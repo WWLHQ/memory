@@ -147,9 +147,9 @@ export function FeedbackLoopPage() {
       value: flowValue('strong_labels', null),
       reason: (() => {
         const v = flowValue('strong_labels', null);
-        if (v === null) return '不可核算：账本未返回 memory_op / reflection_feedback 明细';
-        if (v === 0) return `窗口 ${days} 天内 memory_op 裁决与反思显式反馈均为 0`;
-        return `窗口 ${days} 天内的 memory_op 裁决 + 反思显式反馈`;
+        if (v === null) return '不可核算：账本未返回记忆反馈与反思反馈明细';
+        if (v === 0) return `窗口 ${days} 天内没有「有用 / 不适用 / 有争议」的明确反馈`;
+        return `窗口 ${days} 天内的记忆反馈判定 + 反思反馈`;
       })(),
     },
     {
@@ -164,8 +164,8 @@ export function FeedbackLoopPage() {
       value: flowValue('feedback_driven_purification', null),
       reason: (() => {
         const v = flowValue('feedback_driven_purification', null);
-        if (v === null) return '不可核算：growth_op 审计未返回';
-        if (v === 0) return `反馈降档策略${snap?.policy.enabled ? '已启用' : '未启用'}，窗口内 growth_op reject_downgrade 为 0`;
+        if (v === null) return '不可核算：生长审计未返回';
+        if (v === 0) return `反馈降档策略${snap?.policy.enabled ? '已启用' : '未启用'}，窗口内没有发生反馈降档`;
         return '窗口内真实发生的反馈降档事件';
       })(),
     },
@@ -174,9 +174,9 @@ export function FeedbackLoopPage() {
       value: boardVal('applied'),
       reason: (() => {
         const v = boardVal('applied');
-        if (v === null) return '不可核算：lifecycle_op 审计未返回';
-        if (v === 0) return '窗口内无 lifecycle_op applied；候选需管理员或私有项目 owner 审批后执行';
-        return '窗口内真实写入的 lifecycle_op applied';
+        if (v === null) return '不可核算：生命周期审计未返回';
+        if (v === 0) return '窗口内没有已生效的调整；候选需管理员或私有项目 owner 审批后执行';
+        return '窗口内真实生效的生命周期调整';
       })(),
     },
   ];
@@ -221,7 +221,7 @@ export function FeedbackLoopPage() {
     const strong = miss('strong_labels');
     const coverage = miss('coverage');
     const acceptanceNote = strong === 0 && coverage === 0
-      ? `窗口内 0 条显式反馈（confirm / reject / disputed）：反馈覆盖率与强标签必然为 0，reject 占比与反馈可归因也无法核算。全板 ${counts.total} 项中 ${counts.ok} 项达标 · ${counts.attention} 项需关注 · ${counts.muted} 项不可核算；提交 1 条反馈即可改变。`
+      ? `窗口内 0 条明确反馈（有用 / 不适用 / 有争议）：反馈覆盖率与明确反馈量必然为 0，拒绝占比与反馈可归因也无法核算。全板 ${counts.total} 项中 ${counts.ok} 项达标 · ${counts.attention} 项需关注 · ${counts.muted} 项不可核算；提交 1 条反馈即可改变。`
       : `全板 ${counts.total} 项：达标 ${counts.ok} · 需关注 ${counts.attention} · 不可核算 ${counts.muted}（窗口 ${snap?.windowDays ?? FEEDBACK_WINDOW_DAYS} 天，口径见「指标明细」）。`;
     return (
       <>
@@ -293,8 +293,8 @@ export function FeedbackLoopPage() {
           })}
         </div>
         <div className="hint" data-testid="fb-life-window-note">
-          口径：候选/阻断来自同一次 plan 演算（全量候选，含派生记录，不受窗口裁剪）；
-          批准/生效/回滚来自窗口内 lifecycle_op 审计。四列不混算，也不把累计值当窗口值。
+          口径：候选/阻断来自同一次只读演算（全量候选，含派生记录，不受窗口裁剪）；
+          批准/生效/回滚来自窗口内的生命周期审计。四列不混算，也不把累计值当窗口值。
         </div>
         <div className="life-grid">
           <section className="card">
@@ -402,7 +402,7 @@ export function FeedbackLoopPage() {
           })}
         </div>
         <p className="fl-foot" style={{ marginTop: 10, color: 'var(--dim)', fontSize: 10 }}>
-          覆盖率 = 归因召回 / 总召回；强标签只数显式反馈；净化只读。
+          覆盖率 = 有反馈的召回 / 全部召回；明确反馈只数人工给出的判定；净化只读。
         </p>
       </section>
     );
@@ -430,10 +430,10 @@ export function FeedbackLoopPage() {
                 <div className="pop-hd">统计口径 <button className="iconbtn close" type="button" aria-label="关闭" onClick={() => setRulesOpen(false)}>×</button></div>
                 <div className="pop-row"><span className="k">窗口</span><span className="v">近 {snap?.windowDays ?? FEEDBACK_WINDOW_DAYS} 天 · 与生长窗口同源 · 本机账本只读</span></div>
                 <div className="pop-row"><span className="k">覆盖率</span><span className="v">归因召回 / 全部召回</span></div>
-                <div className="pop-row"><span className="k">强标签</span><span className="v">只数显式反馈；隐式只进弱标签</span></div>
+                <div className="pop-row"><span className="k">明确反馈</span><span className="v">只数人工判定；自动采信只算弱信号</span></div>
                 <div className="pop-row"><span className="k">不可核算</span><span className="v">分母为 0 或缺账本；不补 0</span></div>
                 <div className="pop-row"><span className="k">批准列</span><span className="v">带审批痕迹的执行尝试，含后续被阻断</span></div>
-                <div className="pop-note">净化只读，不落库。</div>
+                <div className="pop-row"><span className="k">净化</span><span className="v">只演算，不落库</span></div>
               </div>
             )}
           </div>

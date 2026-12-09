@@ -27,6 +27,29 @@ const REGRESSION_TARGET: Record<RegressionRecord['kind'], string> = {
   adopted: '判重权重',
 };
 
+/** 动作代号 → 人话（页面「审结」列不再露出 apply_recall_weights 这类内部名） */
+const ACTION_TEXT: Record<string, string> = {
+  apply_recall_weights: '采纳召回权重建议',
+  enable_feedback_downgrade: '启用拒绝降档',
+  disable_feedback_downgrade: '停用拒绝降档',
+  save_evolution_settings: '保存进化设置',
+  save_growth_config: '保存判重参数',
+  weight_tuned: '采纳权重调优',
+  keyword_refined: '精炼关键词规则',
+};
+
+/**
+ * 2026-12-09 修：真实账本里的旧 growth_op 条目可能没有 action 字段（只有 event/at），
+ * 直接调 startsWith 会让整页渲染崩溃成白屏。缺失/非字符串一律按「已记录」处理，不猜动作。
+ */
+function actionText(action: unknown): string {
+  const a = typeof action === 'string' ? action : '';
+  if (!a) return '已记录';
+  if (ACTION_TEXT[a]) return ACTION_TEXT[a];
+  if (a.startsWith('toggle_')) return `切换调度（${a.slice(7)}）`;
+  return '已记录';
+}
+
 export function activityRows(
   growthAudit: GrowthAuditEntry[],
   regression: RegressionRecord[],
@@ -47,14 +70,15 @@ export function activityRows(
       ts: e.at,
       kind,
       title,
-      result: e.action || '已记录',
-      target: 'growth:v1',
+      result: actionText(e.action),
+      target: '本机配置',
       requestId: e.requestId ?? '账本未带',
     });
   }
 
   for (const r of regression) {
-    const f1 = r.before && r.after ? `F1 ${r.before.f1.toFixed(3)} → ${r.after.f1.toFixed(3)}` : 'F1 未记录';
+    const hasF1 = Number.isFinite(r.before?.f1) && Number.isFinite(r.after?.f1);
+    const f1 = hasF1 ? `F1 ${r.before!.f1.toFixed(3)} → ${r.after!.f1.toFixed(3)}` : 'F1 未记录';
     rows.push({
       id: `reg-${r.requestId}-${r.ts}`,
       ts: r.ts,

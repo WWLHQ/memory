@@ -112,9 +112,18 @@ function ensureChannel(): void {
 /** 父窗口 → iframe 的登录态同步（BroadcastChannel 不可用时的兜底，也可让新 iframe 快速拿到会话）。 */
 function installWindowBridge(): void {
   if (typeof window === 'undefined' || window.parent === window) return;
-  try {
-    window.parent.postMessage({ type: SESSION_REQUEST }, location.origin);
-  } catch { /* ignore */ }
+  const request = () => {
+    try {
+      window.parent.postMessage({ type: SESSION_REQUEST }, location.origin);
+    } catch { /* ignore */ }
+  };
+  request();
+  // 2026-12-09：iframe 常在登录之前就已加载（首屏就是它），那一次索取必然落空。
+  // 以后每次页面重新可见/从缓存恢复都再问一次父窗口，否则只能一直显示「请先登录」。
+  window.addEventListener('pageshow', request);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !getStoredSessionId()) request();
+  });
   window.addEventListener('message', (e: MessageEvent) => {
     if (e.origin !== location.origin) return;
     const data = e.data as { type?: string; sid?: unknown } | null;
@@ -142,6 +151,9 @@ if (typeof window !== 'undefined' && window.parent === window) {
 }
 
 installWindowBridge();
+// 2026-12-09：每一帧都要订阅频道。此前只有「发送方」在广播时才建频道，
+// 接收方从不订阅 → 登录发生在 iframe 加载之后时，iframe 永远收不到 SESSION_SET。
+ensureChannel();
 
 export function getStoredSessionId(): string | null {
   const store = sessionStore();

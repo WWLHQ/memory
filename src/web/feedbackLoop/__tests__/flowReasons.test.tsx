@@ -56,10 +56,10 @@ describe('反馈看板 · 闭环四段原因（F4）', () => {
     render(<FeedbackLoopPage />);
     await waitFor(() => expect(screen.getByTestId('fb-flow')).toBeInTheDocument());
 
-    expect(screen.getByTestId('fb-flow-reason-feedback')).toHaveTextContent('窗口 30 天内 memory_op 裁决与反思显式反馈均为 0');
+    expect(screen.getByTestId('fb-flow-reason-feedback')).toHaveTextContent('窗口 30 天内没有「有用 / 不适用 / 有争议」的明确反馈');
     expect(screen.getByTestId('fb-flow-reason-purify')).toHaveTextContent('只读演算');
     expect(screen.getByTestId('fb-flow-reason-growth')).toHaveTextContent('未启用');
-    expect(screen.getByTestId('fb-flow-reason-growth')).toHaveTextContent('reject_downgrade 为 0');
+    expect(screen.getByTestId('fb-flow-reason-growth')).toHaveTextContent('窗口内没有发生反馈降档');
     expect(screen.getByTestId('fb-flow-reason-lifecycle')).toHaveTextContent('需管理员或私有项目 owner 审批后执行');
   });
 

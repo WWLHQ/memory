@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { formatLogClock } from '../Home/programLog.ts';
-import { getStoredSessionId, hasActiveSession } from '../Home/crossTabAuth.ts';
+import { getStoredSessionId, hasActiveSession, SESSION_CHANGED_EVENT } from '../Home/crossTabAuth.ts';
 import { fetchSessionContext } from '../shared/session.ts';
 import type { TenantContext } from '../../types/home.ts';
 import { Icon } from './Icons.tsx';
@@ -343,11 +343,17 @@ export function Workspace() {
   useEffect(() => { writeStore(STORE_ZOOM, String(zoom)); }, [zoom]);
 
   // 登录态跟随其它标签/iframe 的存储变化（只读展示真实会话是否存在）
+  // 2026-12-09：sessionStorage 变化不再触发 storage 事件，必须同时听壳内广播，
+  // 否则子页 401 自愈清掉会话后，壳层仍显示「member · 成员」与旧账号。
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onStore = () => setSessionActive(hasActiveSession());
     window.addEventListener('storage', onStore);
-    return () => window.removeEventListener('storage', onStore);
+    window.addEventListener(SESSION_CHANGED_EVENT, onStore);
+    return () => {
+      window.removeEventListener('storage', onStore);
+      window.removeEventListener(SESSION_CHANGED_EVENT, onStore);
+    };
   }, []);
 
   // 写锁（写密钥）状态变化 → 状态栏立刻重读真实 l0Status；同时主动重挂首页 iframe
@@ -376,6 +382,45 @@ export function Workspace() {
       .catch(() => { if (alive) { setIdentity(null); setIdentityChecked(true); } });
     return () => { alive = false; };
   }, []);
+
+  // 登录态出现/消失时重新核对真实身份，并让首页 iframe 以当前会话重载。
+  // 2026-12-09 事故：服务端会话失效后，壳层仍用挂载时缓存的 identity 显示「member」，
+  // 而首页/STRATA 的每次读取都是 no_session → 同一屏里既「已登录」又「请先登录」。
+  const prevSessionActive = useRef(sessionActive);
+  useEffect(() => {
+    if (prevSessionActive.current === sessionActive) return;
+    const lost = prevSessionActive.current && !sessionActive;
+    prevSessionActive.current = sessionActive;
+    const sid = getStoredSessionId();
+    if (!sid) {
+      setIdentity(null);
+      setIdentityChecked(true);
+      if (lost) setMessage('登录已过期（服务端已不认这个会话）：请点右上角头像重新登录，登录后各页自动恢复。');
+      return undefined;
+    }
+    let alive = true;
+    fetchSessionContext(sid).then((ctx) => {
+      if (!alive) return;
+      setIdentity(ctx);
+      setIdentityChecked(true);
+    });
+    // 首页是中心区 iframe：只有重挂才会带着新会话重新 loadOverview，否则停在旧的「请先登录」
+    setHomeReloadNonce((n) => n + 1);
+    return () => { alive = false; };
+  }, [sessionActive]);
+
+  // 窗口重新获得焦点时复核一次会话：服务端重启/会话被吊销后，不必等某个子页报 401，
+  // 壳层自己就会回落成「未登录」，不再长时间挂着失效的身份标识。
+  useEffect(() => {
+    if (!sessionActive) return;
+    const onFocus = () => {
+      const sid = getStoredSessionId();
+      if (!sid) { setSessionActive(false); return; }
+      void fetchSessionContext(sid).then((ctx) => setIdentity(ctx));
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [sessionActive]);
 
   /**
    * 启动即自动发现并接入本机 Agent（2026-11-16 用户要求：软件起来就扫，不等切到接入页）。

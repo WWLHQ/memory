@@ -30,12 +30,12 @@ export function ThresholdCard({ thresholds }: { thresholds: LayerThresholds }) {
       <div className="card-hd">
         <h2>判重阈值</h2>
         <span className="badge plain">6 层</span>
-        <span className="right">L1 → L6</span>
+        <span className="right">由浅到深 6 层</span>
       </div>
       <div className="layer-grid">
         {LAYERS.map((l) => (
           <div className="layer" key={l}>
-            <span>{l}</span>
+            <span>第{l.slice(1)}层</span>
             <b>{thresholds[l].toFixed(2)}</b>
             <i style={{ width: `${thresholds[l] * 100}%` }} />
           </div>
@@ -65,7 +65,7 @@ export function RedlineCard({
   const auditVerified = audit.length > 0 && traceable === '可回查';
   const rows: Array<[string, string, boolean | null]> = [
     ['五维权重和', sum.toFixed(3), weightOk],
-    ['逐层阈值单调', `${thresholds.L1.toFixed(2)} → ${thresholds.L6.toFixed(2)}`, thresholdOk],
+    ['逐层阈值单调', `${thresholds.L1.toFixed(2)} → ${thresholds.L6.toFixed(2)}（由浅到深）`, thresholdOk],
     ['衰减调度保留', '每日 02:00', scheduleOk],
     ['审计可回查', traceable, audit.length === 0 ? null : traceable === '可回查'],
     ['空账本不补零', '按空态展示', true],

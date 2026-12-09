@@ -1,7 +1,7 @@
 // 当前会话（批次7）：跨 iframe 共享的 sessionId + home server /api/me 的真实上下文。
 // 用于敏感操作的 UI 门禁展示（管理员/普通成员/未登录）——真正的权限判定在主进程 IPC 与后端。
 import { useEffect, useState } from 'react';
-import { getStoredSessionId, SESSION_CHANGED_EVENT } from '../Home/crossTabAuth.ts';
+import { clearStoredSessionId, getStoredSessionId, SESSION_CHANGED_EVENT } from '../Home/crossTabAuth.ts';
 import { homeBaseUrl } from '../backend.ts';
 import type { TenantContext } from '../../types/home.ts';
 
@@ -23,11 +23,18 @@ export function currentSessionId(): string | null {
   }
 }
 
-/** 拉取 /api/me：未登录/后端不可达一律返回 null（绝不伪造身份） */
+/** 拉取 /api/me：未登录/后端不可达一律返回 null（绝不伪造身份）。
+ *  401/403 = 服务端不认这个 sid（重启、过期、被吊销）→ 就地清掉本地会话：
+ *  否则界面继续显示「已登录 · member」，而每个读取接口都 401，形成假登录态。
+ *  5xx / 网络失败属于后端暂时不可用，保留会话供重试，绝不当成登出。 */
 export async function fetchSessionContext(sid: string | null = currentSessionId()): Promise<TenantContext | null> {
   if (!sid) return null;
   try {
     const res = await fetch(`${homeBaseUrl()}/api/me`, { headers: { 'x-session-id': sid } });
+    if (res.status === 401 || res.status === 403) {
+      if (sid === currentSessionId()) clearStoredSessionId();
+      return null;
+    }
     if (!res.ok) return null;
     const body = (await res.json()) as { context?: TenantContext };
     return body.context ?? null;

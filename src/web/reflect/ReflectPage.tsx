@@ -186,7 +186,7 @@ function StatusView({ history, historyError, actionError, result, role, slo, slo
           <tr><td>提交反馈</td><td><Tag tone="ok">可用</Tag></td><td><Tag tone="ok">可用</Tag></td></tr>
           <tr><td>查看提案</td><td>{proposalCell}</td><td><Tag tone="ok">全部提案</Tag></td></tr>
           <tr><td>审批 / 执行</td><td>{!signedIn ? <Tag tone="warn">需登录</Tag> : <Tag tone="warn">私有项目 owner</Tag>}</td><td><Tag tone="ok">可用</Tag></td></tr>
-          <tr><td>派生记录 stale/TTL 巡检</td><td><Tag tone="ok">自动</Tag></td><td><Tag tone="ok">自动</Tag></td></tr>
+          <tr><td>派生记录过期 / 到期巡检</td><td><Tag tone="ok">自动</Tag></td><td><Tag tone="ok">自动</Tag></td></tr>
         </tbody></table></div>
         <div className="note mt10" data-testid="reflect-role-note">
           共享项目审批需管理员；私有项目（本人私有池）需 owner。越权请求由主进程拒绝并落审计，页面禁用只是提示。
@@ -319,7 +319,7 @@ function ResultView({ result, history, historyError, onFeedback, busy, role, can
               {currentVerdict && <button type="button" disabled={busy} data-testid={`reflect-feedback-withdraw-${item.ref}`}
                 onClick={() => onFeedback(item.ref, 'withdraw', active!.event_id)}>撤销反馈</button>}
             </div>
-            {currentVerdict && <p className="reflect-muted">改判或撤销都通过新增 supersede 事件完成，原事件保留在审计历史中（「记录」页可查）。</p>}
+            {currentVerdict && <p className="reflect-muted">改判或撤销都会新增一条判定并保留原记录，历史在审计里可查（「记录」页可回看）。</p>}
           </details>;
           })}
         </div>}
@@ -338,7 +338,7 @@ function ResultView({ result, history, historyError, onFeedback, busy, role, can
         </div>
       </div>
     </Panel>}
-    {wb.status === 'persisted' && <Panel title="已写回派生记录" footer="派生记录进入检索前会复核证据哈希；源记忆变化即标 stale。">
+    {wb.status === 'persisted' && <Panel title="已写回派生记录" footer="派生记录进入检索前会复核证据指纹；源记忆变化后会自动标记为已过期。">
       <div className="reflect-card-body" data-testid="reflect-writeback-persisted">
         <dl className="reflect-kv">
           <dt>派生记录</dt><dd>{wb.reflection_ids.length ? <code>{wb.reflection_ids.map((id) => shortId(id)).join('、')}</code> : (wb.replayed ? '同键重放，零新增' : '未记录')}</dd>
@@ -351,7 +351,7 @@ function ResultView({ result, history, historyError, onFeedback, busy, role, can
 
 function FeedbackRow({ event }: { event: ReflectionFeedbackEvent }) {
   const tone = event.verdict === 'confirm' ? 'ok' : event.verdict === 'reject' ? 'bad' : event.verdict === 'withdraw' ? 'brand' : 'warn';
-  return <tr><td>{time(event.created_at)}</td><td><Tag tone="brand">{sourceLabel(event.source)}</Tag><small>{event.signal === 'explicit' ? '显式' : '隐式'}</small></td><td><code>{shortId(event.mem_id)}</code><small>{event.evidence_ref ?? '未指定证据'}</small></td><td><Tag tone={tone}>{VERDICT_LABEL[event.verdict] ?? event.verdict}</Tag>{event.supersedes_event_id && <small>supersedes {shortId(event.supersedes_event_id)}</small>}</td><td><code>v{event.target_version} · {shortId(event.target_content_hash)}</code></td><td><code>{shortId(event.event_id)}</code></td></tr>;
+  return <tr><td>{time(event.created_at)}</td><td><Tag tone="brand">{sourceLabel(event.source)}</Tag><small>{event.signal === 'explicit' ? '显式' : '隐式'}</small></td><td><code>{shortId(event.mem_id)}</code><small>{event.evidence_ref ?? '未指定证据'}</small></td><td><Tag tone={tone}>{VERDICT_LABEL[event.verdict] ?? event.verdict}</Tag>{event.supersedes_event_id && <small>替代 {shortId(event.supersedes_event_id)}</small>}</td><td><code>v{event.target_version} · {shortId(event.target_content_hash)}</code></td><td><code>{shortId(event.event_id)}</code></td></tr>;
 }
 
 function DetailModal({ row, result, onClose }: { row: AuditRecord; result: ReflectPayload | null; onClose: () => void }) {
@@ -512,7 +512,7 @@ function RunDetailModal({ run, role, project, onClose }: {
             {persisting ? '写入中' : '存为草稿'}
           </button>
           <span className="mini" data-testid="reflect-draft-hint">
-            {disabledReason ?? '证据门槛：洞察/决策需 ≥1 条有效引用，踩坑需 ≥2 条；writeback=off 时服务端拒绝。'}
+            {disabledReason ?? '证据门槛：观点 / 决策需 ≥1 条有效引用，踩坑需 ≥2 条；写策略为只读时服务端会拒绝。'}
           </span>
         </div>
         {draftOk && <div className="note mt10" data-testid="reflect-draft-ok">{draftOk}</div>}
@@ -594,7 +594,7 @@ function LibraryView({ project }: { project: string }) {
     } finally { setBusy(false); }
   }
 
-  return <Panel title="反思库检索" footer="本地词法检索（method=local_lexical_v1），只读派生表；不改记忆正文、层级与置信度。">
+  return <Panel title="反思库检索" footer="本地词法检索，只读派生表；不改记忆正文、层级与置信度。">
     <div className="row mb10" style={{ gap: 8, flexWrap: 'wrap' }}>
       <input className="input" style={{ maxWidth: 160 }} value={proj} onChange={(e) => setProj(e.target.value)}
         aria-label="检索项目" data-testid="reflect-library-project" placeholder="项目 ID" />
@@ -732,7 +732,7 @@ function WorkView({ query, setQuery, project, setProject, budget, setBudget, max
                   <span className="ni">!</span>
                   <span>
                     <b>反思模型没有接通。</b>
-                    最近一次运行返回「模型不可用」（LLM_UNAVAILABLE）：请到「参数 → 模型引擎」启用一个可用引擎并填好密钥；本页不会用模板或旧结论冒充反思结果。
+                    最近一次运行返回「模型不可用」：请到「参数 → 模型引擎」启用一个可用引擎并填好密钥；本页不会用模板或旧结论冒充反思结果。
                     {latest ? <span className="mini"> · 失败记录 {time(latest.ts)}</span> : null}
                   </span>
                 </div>
@@ -786,7 +786,7 @@ function WorkView({ query, setQuery, project, setProject, budget, setBudget, max
             <dl className="kv mt8">
               <dt>项目</dt><dd>{project || '按单项目解析'}</dd>
               <dt>证据原文</dt><dd>{includeEvidence ? '返回' : '不返回'}</dd>
-              <dt>L0 原文</dt><dd>不注入</dd>
+              <dt>加密原文</dt><dd>不注入</dd>
               <dt>锁定记忆</dt><dd>只读</dd>
             </dl>
           </div>
@@ -935,7 +935,7 @@ export function ReflectPage() {
       if (out.status === 'stale') throw new Error(`反馈未记录：${out.reason ?? '证据版本已变化'}`);
       setNotice(out.status === 'duplicate' ? '该反馈已存在，未重复写入。'
         : verdict === 'withdraw' ? '已撤销原反馈；历史事件保留在审计中。'
-        : supersedesEventId ? '已改判：原反馈事件被新判定 supersede，历史保留。'
+        : supersedesEventId ? '已改判：原反馈被新判定替代，历史保留。'
         : '反馈事件已写入不可变审计。');
       uiLog('ui', 'reflect:feedback', { request_id: result.request_id, verdict, status: out.status, supersedes: supersedesEventId ?? null });
       await reload();

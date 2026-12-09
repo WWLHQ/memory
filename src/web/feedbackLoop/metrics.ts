@@ -198,16 +198,16 @@ export function buildFeedbackLoopSnapshot(input: {
   const conflictOps = lifecycleOps.filter((a) => opStatus(a) === 'conflict');
   const lifecycleBoard: LifecycleBoard = {
     columns: [
-      { key: 'candidate', label: '候选', metric: count(candidates, input.lifecyclePlan ? 'lifecycle:op plan（同快照，含派生记录）' : 'buildLifecycleProposals（零写入演算）'),
+      { key: 'candidate', label: '候选', metric: count(candidates, input.lifecyclePlan ? '生命周期候选演算（同快照，含派生记录）' : '生命周期候选演算（零写入）'),
         note: input.lifecyclePlan
-          ? '与生命周期页同一次 plan 演算（含派生记录 refresh/supersede/revoke 候选）；候选不落盘、不改记忆'
-          : '显式 reject ≥2 次不同召回才入列；未取到 plan 时不含派生记录候选，候选不落盘、不改记忆' },
-      { key: 'approved', label: '批准', metric: count(approvedOps.length, 'lifecycle_op 审计带 approval'),
-        note: '审批动作本身不单独立审计，此列数「带审批痕迹的执行尝试」（含后续被阻断的）' },
-      { key: 'applied', label: '生效', metric: count(appliedOps.length, 'lifecycle_op 审计 status=applied'),
-        note: `其中 ${signedOps.length} 条带 HMAC 审批签名` },
-      { key: 'rolled_back', label: '回滚', metric: count(rolledBackOps.length, 'lifecycle_op 审计 status=rolled_back'),
-        note: '审计写失败时 CAS 回滚记忆；回滚数应恒为生效失败子集' },
+          ? '与生命周期页同一次只读演算（含派生记录的复核/取代/撤销候选）；候选不落盘、不改记忆'
+          : '同一记忆被 2 次不同判定的拒绝才入列；未取到完整演算时不含派生记录候选，候选不落盘、不改记忆' },
+      { key: 'approved', label: '批准', metric: count(approvedOps.length, '生命周期审计（带审批痕迹）'),
+        note: '审批动作本身不单独记账，此列数「带审批痕迹的执行尝试」（含后续被阻断的）' },
+      { key: 'applied', label: '生效', metric: count(appliedOps.length, '生命周期审计（状态=已生效）'),
+        note: `其中 ${signedOps.length} 条带审批签名` },
+      { key: 'rolled_back', label: '回滚', metric: count(rolledBackOps.length, '生命周期审计（状态=已回滚）'),
+        note: '记账失败时按版本号回滚记忆；回滚数应恒为生效失败的子集' },
     ],
     blocked: blockedOps.length + blockedProposals,
     conflict: conflictOps.length,
@@ -219,29 +219,29 @@ export function buildFeedbackLoopSnapshot(input: {
       key: 'coverage',
       label: '反馈覆盖率',
       target: '≥ 15%',
-      metric: { ...coverage, source: 'recall + recall_feedback 审计' },
+      metric: { ...coverage, source: '召回与反馈审计' },
       note: `窗口内 ${covered.size}/${recalls.length} 次召回有反馈归因`,
     },
     {
       key: 'strong_labels',
-      label: '强标签样本量',
+      label: '明确反馈量',
       target: '≥ 100 条/月',
-      metric: count(strongLabels, 'memory_op + reflection_feedback 审计'),
-      note: `显式反馈 ${strongLabels} 条；隐式只进弱标签`,
+      metric: count(strongLabels, '记忆反馈与反思反馈审计'),
+      note: `明确反馈 ${strongLabels} 条；隐式采信只算弱信号`,
     },
     {
       key: 'evidence_thin',
       label: '证据不足率',
       target: '≤ 5%',
-      metric: { ...thinRate, source: 'recall 审计 detail.evidence_thin' },
+      metric: { ...thinRate, source: '召回审计（证据不足标记）' },
       note: `${evidenceThin} 次召回被判证据不足`,
     },
     {
       key: 'reject_rate',
-      label: 'reject 占比',
+      label: '拒绝占比',
       target: '≤ 10%',
-      metric: { ...rejectRate, source: 'memory_op 审计' },
-      note: `confirm ${confirm} · reject ${reject} · disputed ${disputed}`,
+      metric: { ...rejectRate, source: '记忆反馈审计' },
+      note: `有用 ${confirm} · 不适用 ${reject} · 有争议 ${disputed}`,
     },
     {
       key: 'attributable',
@@ -258,7 +258,7 @@ export function buildFeedbackLoopSnapshot(input: {
       key: 'implicit_capture',
       label: '隐式采信自动提交',
       target: '≥ 1 条/周期，且不进强标签',
-      metric: count(implicitSignals, 'reflection_feedback 审计 signal=implicit'),
+      metric: count(implicitSignals, '反思反馈审计（隐式信号）'),
       note: implicitSignals === 0
         ? '尚无隐式事件：Stop 钩子未接线或回答未引用 [n]；显式强标签不受影响'
         : `${implicitSignals} 条隐式 / ${explicitSignals} 条显式；隐式只作弱信号，不改 trust / 档位 / 生命周期`,
@@ -267,7 +267,7 @@ export function buildFeedbackLoopSnapshot(input: {
       key: 'feedback_driven_purification',
       label: '反馈驱动净化',
       target: '≥ 1 次/周期',
-      metric: count(rejectDowngrades, 'growth_op 审计 event=reject_downgrade'),
+      metric: count(rejectDowngrades, '生长审计（反馈降档事件）'),
       note: '反馈触发的降档事件数；总净化量占比不可核算（净化按批次迁移，非逐条事件）',
     },
     {
@@ -275,10 +275,10 @@ export function buildFeedbackLoopSnapshot(input: {
       label: '冲突自动检测',
       target: '引擎自动配对',
       metric: {
-        value: null, unit: 'count', quality: 'unavailable', source: '冲突页 / conflict.ts',
-        reason: '内核未实现 detect_conflicts 检测引擎：不伪造 conflict_score / conflict_type',
+        value: null, unit: 'count', quality: 'unavailable', source: '冲突页 / 冲突检测',
+        reason: '自动冲突检测尚未接入：不伪造冲突分与冲突类型',
       },
-      note: '未接入自动检测；disputed 仍会挂 conflict_id，配对规则为「同项目 live + 向量相似度 ≥ 0.75」，需人工在冲突页裁决',
+      note: '未接入自动检测；标为「有争议」的反馈仍会挂上冲突编号，配对规则为「同项目且内容相近」，需人工在冲突页裁决',
     },
     (() => {
       const hasPurification = [purification.scanned, purification.migrated, purification.summariesCreated,

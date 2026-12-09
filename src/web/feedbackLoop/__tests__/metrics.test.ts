@@ -94,7 +94,7 @@ describe('反馈闭环看板 · 指标口径', () => {
     expect(snap.metrics.find((m) => m.key === 'strong_labels')!.metric.value).toBe(3);
     // 3 次召回里只有 rec_a 被覆盖 → 33.3%
     expect(snap.metrics.find((m) => m.key === 'coverage')!.metric.value).toBe(33.3);
-    expect(snap.metrics.find((m) => m.key === 'strong_labels')!.note).toContain('隐式只进弱标签');
+    expect(snap.metrics.find((m) => m.key === 'strong_labels')!.note).toContain('隐式采信只算弱信号');
   });
 
   it('生命周期分布排除已合并与内部配置行', () => {
@@ -199,7 +199,7 @@ describe('反馈闭环看板 · 指标口径', () => {
     const col = Object.fromEntries(snap.lifecycleBoard.columns.map((c) => [c.key, c.metric.value]));
     expect(col.candidate).toBe(3);
     expect(snap.lifecycleBoard.blocked).toBe(2);
-    expect(snap.lifecycleBoard.columns[0].metric.source).toContain('lifecycle:op plan');
+    expect(snap.lifecycleBoard.columns[0].metric.source).toContain('生命周期候选演算');
   });
 
   it('collect 读取 gcFull 的扁平字段，不因 r.report 缺失而补 0', async () => {

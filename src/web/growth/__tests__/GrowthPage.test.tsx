@@ -156,3 +156,18 @@ describe('ScheduleTimeline × 调度架构与未调度标注（A23.4）', () => 
     expect(screen.getByTestId('schedule-timeline')).not.toHaveTextContent('已调度');
   });
 });
+
+describe('GrowthPage 旧账本兼容', () => {
+  beforeEach(() => resetKernelForTests());
+
+  it('growth_op 条目缺 action 时不白屏（2026-12-09 startsWith 崩溃回归）', async () => {
+    // 旧账本真实存在只有 event/at、没有 action 的 growth_op 条目
+    await coreGrowthAudit(
+      { event: 'weight_tuned', at: Date.now() } as unknown as Parameters<typeof coreGrowthAudit>[0],
+      'req_no_action',
+    );
+    render(<GrowthPage />);
+    await waitFor(() => expect(screen.getByTestId('gtab-2')).toBeInTheDocument());
+    expect(screen.getByTestId('growth-page')).toBeInTheDocument();
+  });
+});

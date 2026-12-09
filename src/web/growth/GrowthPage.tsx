@@ -60,6 +60,13 @@ const EVOLUTION_MODE_LABEL: Record<EvolutionConfig['mode'], string> = {
 
 const TAB_LABELS = ['概览', '净化判重', '生长效果', '进化回诊', '调度策略', '使用审计'] as const;
 
+const EVOLUTION_DECISION_LABEL: Record<string, string> = {
+  adopted: '已采纳', rejected: '未采纳', insufficient: '样本不足', guarded: '护栏拦截', suggested: '已出建议',
+};
+const ROLLBACK_STATUS_LABEL: Record<string, string> = {
+  none: '无需回诊', not_due: '未到期', insufficient: '样本不足', ok: '正常', rolled_back: '已回滚', skipped: '已跳过',
+};
+
 /**
  * 把底层异常还原成可读原因。进化轮属于「必须能自我诊断」的链路：
  * 只写「内核暂不可达」会把真因（如 2026-11-14 的 request_id 非法）永久吞掉。
@@ -90,6 +97,8 @@ export function GrowthPage() {
   const [schedule, setSchedule] = useState<ScheduleItem[]>([]);
   const [audit, setAudit] = useState<GrowthAuditEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  // 「打不开」多半是账本大、读取久：超过 12 秒给出明确进度话术与手动重读，而不是一片空白
+  const [slowLoad, setSlowLoad] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [real, setReal] = useState<RealGrowth | null>(null);
   const [receipt, setReceipt] = useState<GrowthReceipt | null>(null);
@@ -145,6 +154,12 @@ export function GrowthPage() {
     })();
     return () => { alive = false; };
   }, []);
+
+  useEffect(() => {
+    if (!loading) { setSlowLoad(false); return; }
+    const t = setTimeout(() => setSlowLoad(true), 12000);
+    return () => clearTimeout(t);
+  }, [loading]);
 
   const metrics = useMemo<GrowthMetrics>(() => real?.metrics ?? EMPTY_METRICS, [real]);
   // GAP-3：未加载/空账本时给一份「全空」画像 —— 卡片据此显示「暂无数据」，而不是 0
@@ -279,7 +294,7 @@ export function GrowthPage() {
     const requestId = newRequestId('req');
     try {
       await coreSaveGrowthConfig({ weights, thresholds, schedule: flagsOf(schedule) }, requestId);
-      show('判重参数已写入内核 preference 账本（真实审计 param_save）· 下次写入即按新配置查重');
+      show('判重参数已保存到本机配置（已写审计）· 下次写入即按新配置查重');
     } catch {
       show('保存失败：内核暂不可达');
     }
@@ -307,7 +322,7 @@ export function GrowthPage() {
       setReal(fresh);
       setRecallWeights(cfg.recall_weights);
       setAudit(fresh.growthAudit.slice().reverse());
-      show('已采纳召回权重建议：写入 growth:v1，下次召回按新权重做门控微调（相关性主导排序）');
+      show('已采纳召回权重建议：已保存到本机配置，下次召回按新权重做细微调序（相关性仍主导排序）');
     } catch {
       show('采纳失败：内核暂不可达');
     }
@@ -333,7 +348,7 @@ export function GrowthPage() {
       await coreGrowthAudit(entry, requestId);
       reportMirror('feedback_policy_changed', requestId, entry);
       setFeedbackPolicy(next);
-      show(`反馈策略已${next.enabled ? '启用' : '停用'}：写入 growth:v1.feedback_policy`);
+      show(`反馈策略已${next.enabled ? '启用' : '停用'}：已保存到本机配置`);
     } catch {
       show('反馈策略保存失败：内核暂不可达');
     }
@@ -413,7 +428,7 @@ export function GrowthPage() {
       setEvolution(cfg.evolution);
       setScheduleExprs(cfg.schedule_exprs);
       setAudit(fresh.growthAudit.slice().reverse());
-      show('自生长进化设置已写入 growth:v1（真实审计 evolution_settings_changed）');
+      show('自生长进化设置已保存（已写审计）');
     } catch {
       show('进化设置保存失败：内核暂不可达');
     }
@@ -429,15 +444,15 @@ export function GrowthPage() {
     try {
       const r = await coreRunEvolution({ force: true });
       if (r.mode === 'off') {
-        const msg = '进化已关闭（mode=off）：本轮没有运行，也没有写任何审计';
+        const msg = '进化已关闭：本轮没有运行，也没有写任何审计';
         setEvoReceipt(msg);
         show(msg);
         return;
       }
       const recall = r.round.decisions.find((d) => d.family === 'recall_weights');
-      const parts: string[] = [`本轮新增 ${r.added} 条 growth_op 审计`];
-      if (recall) parts.push(`召回权重：${recall.status}（${recall.reason}）`);
-      parts.push(`回诊：${r.rollback.status}`);
+      const parts: string[] = [`本轮新增 ${r.added} 条生长审计`];
+      if (recall) parts.push(`召回权重：${EVOLUTION_DECISION_LABEL[recall.status] ?? recall.status}（${recall.reason}）`);
+      parts.push(`回诊：${ROLLBACK_STATUS_LABEL[r.rollback.status] ?? r.rollback.status}`);
       const msg = parts.join(' · ');
       setEvoReceipt(msg);
       show(msg);
@@ -466,7 +481,14 @@ export function GrowthPage() {
     return (
       <div className="p7-page growth7-page" data-testid="growth-page">
         <div>
-          <div className="card"><div className="empty">正在读取真实账本…</div></div>
+          <div className="card">
+            <div className="empty">
+              正在读取真实账本…{slowLoad ? '（记忆库较大时会更久，仍在读取，请稍等）' : ''}
+            </div>
+            {slowLoad && (
+              <button className="btn sm" data-testid="growth-slow-retry" onClick={() => void reloadAll()}>重新读取</button>
+            )}
+          </div>
         </div>
       </div>
     );

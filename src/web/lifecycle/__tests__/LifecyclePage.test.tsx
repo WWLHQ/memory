@@ -75,6 +75,8 @@ describe('LifecyclePage 集成（T5）', () => {
     fireEvent.click(screen.getByTestId('lifecycle-tab-decay'));
     expect(screen.getByTestId('lifecycle-decay')).not.toHaveAttribute('hidden');
     expect(screen.getByTestId('decay-thresholds')).toHaveTextContent('90');
+    expect(screen.getByTestId('decay-freshness-note')).toHaveTextContent('每过一个半衰期就减半');
+    expect(screen.getByTestId('decay-freshness-note')).toHaveTextContent('不会改动记忆内容');
   });
 
   it('筛选/搜索只作用于真实记录', async () => {

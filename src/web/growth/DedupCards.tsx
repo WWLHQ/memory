@@ -30,7 +30,7 @@ export function DedupCard({
     <div className="card" data-testid="dedup-card">
       <div className="card-hd">
         <h2>五维判重</h2><span className="badge info">真实样本</span>
-        <span className="right">{sample.target} · 阈值 {threshold.toFixed(2)}</span>
+        <span className="right">第{sample.target.slice(1)}层 · 阈值 {threshold.toFixed(2)}</span>
       </div>
       <div className="sample">
         <div className="txt" data-testid="sample-label">{sample.label}</div>
@@ -49,9 +49,9 @@ export function DedupCard({
       })}
       <div className="score">
         <span className="sv" data-testid="dedup-score">综合分 <b>{score.toFixed(3)}</b></span>
-        <span className="th" data-testid="dedup-target">目标层 {sample.target} · 阈值 {threshold.toFixed(2)}</span>
+        <span className="th" data-testid="dedup-target">目标第 {sample.target.slice(1)} 层 · 阈值 {threshold.toFixed(2)}</span>
         <span className={`badge ${dup ? 'warn' : 'ok'}`} data-testid="dedup-verdict">
-          {dup ? 'is_duplicate=true → 合并' : '未命中 → 短路嫁接'}
+          {dup ? '判定为重复 → 合并' : '未命中 → 短路嫁接'}
         </span>
       </div>
     </div>
@@ -71,7 +71,7 @@ export function ShortCircuitFlow({ steps, stats }: { steps: ShortCircuitStep[]; 
           <span key={`${s.layer}-${i}`} style={{ display: 'contents' }}>
             <div className="flow-arrow">›</div>
             <div className={`flow-node ${s.hit ? 'hit' : 'miss'}`}>
-              <small>{s.layer}</small><b>{s.hit ? '合并·停止' : '未命中'}</b>
+              <small>第{s.layer.slice(1)}层</small><b>{s.hit ? '合并·停止' : '未命中'}</b>
             </div>
           </span>
         ))}
@@ -128,10 +128,10 @@ export function DevTunePanel({
           </label>
         ))}
       </div>
-      <div className="note" style={{ marginTop: 8 }}>R1：权重和=1.0；阈值 L1→L6 单调不减。</div>
+      <div className="note" style={{ marginTop: 8 }}>R1：权重和=1.0；六层阈值由浅到深单调不减。</div>
       <div className="form-foot">
         <button className="btn primary sm" data-testid="save-growth-config" onClick={onSave}>保存到内核</button>
-        <span className="right foot">写入 preference 账本</span>
+        <span className="right foot">写入本机配置</span>
       </div>
       <div className="note" style={{ marginTop: 4 }}>
         未点保存 = 仅本地草稿；内核查重仍按账本里已保存的配置执行。

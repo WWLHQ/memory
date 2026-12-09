@@ -353,7 +353,7 @@ export function LifecyclePage() {
                         <div className="mp"><label>回滚</label><b>{gov.rolledBack ?? '不可用'}</b><small>累计</small></div>
                       </div>
                       <div className="hint" data-testid="gov-window-note">
-                        口径：候选=本次 plan 全量演算（含派生记录），审批/生效/回滚=窗口内 lifecycle_op 审计；切窗口只影响后三列。
+                        口径：候选=本次只读演算的全量结果（含派生记录），审批/生效/回滚=窗口内的生命周期审计；切窗口只影响后三列。
                       </div>
                       <div className="pipe-foot"><span className={`badge ${gov.available ? 'ok' : 'warn'}`}>{gov.available ? '队列正常' : '队列不可用'}</span><span>{gov.pending === null ? '待重试未知' : `${gov.pending} 待重试`}</span></div>
                     </section>
@@ -490,9 +490,14 @@ export function LifecyclePage() {
                 <div className="rule-grid" data-testid="decay-thresholds">
                   <div className="rule"><label>休眠阈值</label><b>{N_DAYS}<span>天</span></b><small>触发</small></div>
                   <div className="rule"><label>归档阈值</label><b>{M_DAYS}<span>天</span></b><small>触发</small></div>
-                  <div className="rule"><label>新鲜度</label><b className="word">指数</b><small>0.5^(年龄/半衰期)</small></div>
+                  <div className="rule"><label>新鲜度</label><b className="word">指数下降</b><small>每过一个半衰期减半</small></div>
                   <div className="rule"><label>下限</label><b>0.05</b><small>保底</small></div>
                 </div>
+                <p className="decay-note" data-testid="decay-freshness-note">
+                  新鲜度是给每条记忆打的「还新不新」的分（0.05～1）：每过一个半衰期就减半，
+                  刚放久时掉得快、越往后掉得越慢，所以叫指数衰减。分数越低越先被建议降温、休眠、归档；
+                  它只影响排序和去留建议，不会改动记忆内容，最低保底 0.05。
+                </p>
               </section>
 
               <div className="cols-2">
