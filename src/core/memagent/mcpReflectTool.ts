@@ -6,7 +6,7 @@ import { ReflectError, type ReflectInput, type ReflectResult } from './reflectTy
 import {
   McpToolError, projectInfosFromMemories, resolveProjectId,
 } from './mcpRecall.ts';
-import { projectInScope, DEFAULT_MCP_ACCOUNT, type McpAccount } from './mcpAuth.ts';
+import { classifyProject, projectInScope, DEFAULT_MCP_ACCOUNT, type McpAccount } from './mcpAuth.ts';
 import { findParamsSnapshot } from './paramsSnapshot.ts';
 import { normalizeUnitPrice } from './recallInsight.ts';
 import type { LlmProvider, MemAgent, StorageBackend } from './types.ts';
@@ -60,7 +60,10 @@ export async function runReflectTool(
   }
   const allMems = await storage.listMemories({});
   const project = resolveProjectId(projectInfosFromMemories(allMems), input.project_id);
-  if (!projectInScope(account, project.project_id)) {
+  // 2026-12-09：与 lifecycle_op plan 同口径——读路径只隔离「他人私有池」，
+  // general / shared 池对同租户可见。原先严格按 scope_project_ids 判定，导致本机成员账号
+  // （scope 只有 P-shared / P-<自己>）在反思页永远报「作用域不含项目 P1」，根本跑不了。
+  if (classifyProject(project.project_id) === 'user' && !projectInScope(account, project.project_id)) {
     throw new McpToolError(`当前 MCP 令牌作用域不含项目 ${project.project_id}（三池可见性校验）`);
   }
   const price = normalizeUnitPrice(findParamsSnapshot(allMems)?.cfg?.cost_cny_per_mtok);

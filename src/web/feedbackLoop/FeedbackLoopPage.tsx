@@ -137,11 +137,48 @@ export function FeedbackLoopPage() {
   const summaryText = busy ? '读取中' : error ? '读取失败' : snap?.empty ? '暂无反馈' : `${counts.ok} 达标 · ${counts.attention} 需关注${counts.muted ? ` · ${counts.muted} 不可核算` : ''}`;
 
   const miss = (key: string) => metricByKey(key)?.metric.value ?? null;
+  const days = snap?.windowDays ?? FEEDBACK_WINDOW_DAYS;
+  const flowValue = (key: string, fallback: number | null) => miss(key) ?? fallback;
+  // F4（2026-12-08）：四段里的每个 0 都要能说明「为什么是 0」（窗口 / 策略 / 未审批），
+  // 不允许静默空白——静默空白正是「数据没接通」的错觉来源。
   const flow = [
-    { key: 'feedback', no: '01', label: '反馈', value: miss('strong_labels'), unit: '条', sub: '显式反馈' },
-    { key: 'purify', no: '02', label: '净化', value: snap?.purification.migrated ?? null, unit: '条', sub: '只读演算迁移' },
-    { key: 'growth', no: '03', label: '生长', value: miss('feedback_driven_purification'), unit: '次', sub: '反馈降档' },
-    { key: 'lifecycle', no: '04', label: '生命周期', value: boardVal('applied'), unit: '条', sub: '已生效' },
+    {
+      key: 'feedback', no: '01', label: '反馈', unit: '条', sub: '显式反馈',
+      value: flowValue('strong_labels', null),
+      reason: (() => {
+        const v = flowValue('strong_labels', null);
+        if (v === null) return '不可核算：账本未返回 memory_op / reflection_feedback 明细';
+        if (v === 0) return `窗口 ${days} 天内 memory_op 裁决与反思显式反馈均为 0`;
+        return `窗口 ${days} 天内的 memory_op 裁决 + 反思显式反馈`;
+      })(),
+    },
+    {
+      key: 'purify', no: '02', label: '净化', unit: '条', sub: '只读演算迁移',
+      value: snap?.purification.migrated ?? null,
+      reason: snap?.purification.error
+        ? `不可用：${snap.purification.error}`
+        : `只读演算：本轮将迁移 ${snap?.purification.migrated ?? '未记录'} 条，不写库`,
+    },
+    {
+      key: 'growth', no: '03', label: '生长', unit: '次', sub: '反馈降档',
+      value: flowValue('feedback_driven_purification', null),
+      reason: (() => {
+        const v = flowValue('feedback_driven_purification', null);
+        if (v === null) return '不可核算：growth_op 审计未返回';
+        if (v === 0) return `反馈降档策略${snap?.policy.enabled ? '已启用' : '未启用'}，窗口内 growth_op reject_downgrade 为 0`;
+        return '窗口内真实发生的反馈降档事件';
+      })(),
+    },
+    {
+      key: 'lifecycle', no: '04', label: '生命周期', unit: '条', sub: '已生效',
+      value: boardVal('applied'),
+      reason: (() => {
+        const v = boardVal('applied');
+        if (v === null) return '不可核算：lifecycle_op 审计未返回';
+        if (v === 0) return '窗口内无 lifecycle_op applied；候选需管理员或私有项目 owner 审批后执行';
+        return '窗口内真实写入的 lifecycle_op applied';
+      })(),
+    },
   ];
 
   function openMetric(key: string) {
@@ -206,6 +243,7 @@ export function FeedbackLoopPage() {
                   <div className="flow-idx">{x.no}</div><div className="flow-label">{x.label}</div>
                   <div className="flow-value">{x.value === null ? <span className="un">—</span> : <>{x.value.toLocaleString('zh-CN')}<span className="unit">{x.unit}</span></>}</div>
                   <div className="flow-sub">{x.sub}</div>
+                  <div className="flow-reason" data-testid={`fb-flow-reason-${x.key}`}>{x.reason}</div>
                 </div>
               ))}
             </div>
@@ -253,6 +291,10 @@ export function FeedbackLoopPage() {
               </div>
             );
           })}
+        </div>
+        <div className="hint" data-testid="fb-life-window-note">
+          口径：候选/阻断来自同一次 plan 演算（全量候选，含派生记录，不受窗口裁剪）；
+          批准/生效/回滚来自窗口内 lifecycle_op 审计。四列不混算，也不把累计值当窗口值。
         </div>
         <div className="life-grid">
           <section className="card">
@@ -396,7 +438,12 @@ export function FeedbackLoopPage() {
             )}
           </div>
         </div>
-
+        {!error && !busy && snap && counts.attention > 0 && (
+          <div className="hint" data-testid="fb-attention" role="status">
+            需关注 {counts.attention} 项：{attention.slice(0, 3).map((m) => `${m.label}（${m.note}）`).join('；')}
+            {attention.length > 3 ? `；其余 ${attention.length - 3} 项见指标明细` : ''}
+          </div>
+        )}
         <div className="tabs" role="tablist" aria-label="反馈看板视图" data-testid="fb-tabs">
           {([['overview', '总览', ''], ['lifecycle', '生命周期', boardVal('applied')], ['metrics', '指标明细', counts.total]] as const).map(([id, label, badge]) => (
             <button key={id} type="button" role="tab" className={`tab${tab === id ? ' active' : ''}`} aria-selected={tab === id}

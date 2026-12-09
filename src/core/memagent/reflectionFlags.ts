@@ -42,13 +42,19 @@ export interface ReflectFlags {
   answerStyle: 'neutral' | 'concise' | 'detailed';
   /** S5-H14：是否把项目指令注入 prompt（只作约束、绝不作证据） */
   directives: boolean;
+  /**
+   * 2026-12-08（用户要求「人工审批太麻烦」）：反思成功后自动把结论落为派生知识（reflections 四表），
+   * 不要求 approval_id。默认**开**；关掉则回到「必须先审批再写回」的旧路径。
+   * 证据门槛、冲突门槛、审计与失败降级一条不改——自动只是省掉人工签名这一步。
+   */
+  autoPersist: boolean;
 }
 
 export const DEFAULT_REFLECT_FLAGS: ReflectFlags = {
   enabled: true,
   roundsMax: 3,
   writeback: 'off',
-  autoReview: false,
+  autoReview: true,
   compatV1: false,
   persistRuns: true,
   staleSweep: true,
@@ -59,6 +65,7 @@ export const DEFAULT_REFLECT_FLAGS: ReflectFlags = {
   shadowSample: 0,
   answerStyle: 'neutral',
   directives: true,
+  autoPersist: true,
 };
 
 function bool(value: unknown, fallback: boolean): boolean {
@@ -104,5 +111,6 @@ export function resolveReflectFlags(cfg: ParamsSnapshot['cfg'] | Record<string, 
     shadowSample,
     answerStyle,
     directives: bool(r.directives, DEFAULT_REFLECT_FLAGS.directives),
+    autoPersist: bool(r.auto_persist, DEFAULT_REFLECT_FLAGS.autoPersist),
   };
 }

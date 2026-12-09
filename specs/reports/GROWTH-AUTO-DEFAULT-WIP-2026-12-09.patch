@@ -1,0 +1,61 @@
+﻿diff --git a/src/shared/__tests__/growthConfig.test.ts b/src/shared/__tests__/growthConfig.test.ts
+index 59a3c41..cfb544a 100644
+--- a/src/shared/__tests__/growthConfig.test.ts
++++ b/src/shared/__tests__/growthConfig.test.ts
+@@ -211,8 +211,8 @@ describe('反馈回灌策略 feedback_policy（GAP-2 契约层）', () => {
+ 
+ // ==================== M0：自我进化配置（规格 SELF-EVOLUTION §2 / AC M0-5） ====================
+ describe('M0 evolution 配置（默认值必须等于改造前常量）', () => {
+-  it('默认值与 regression.ts 历史常量逐字对齐，且 mode 默认 suggest', () => {
+-    expect(DEFAULT_EVOLUTION.mode).toBe('suggest');
++  it('默认值与 regression.ts 历史常量逐字对齐，且 mode 默认 auto（2026-12-09 起）', () => {
++    expect(DEFAULT_EVOLUTION.mode).toBe('auto');
+     expect(DEFAULT_EVOLUTION.window.dedup_days).toBe(REGRESSION_WINDOW_DAYS);
+     expect(DEFAULT_EVOLUTION.window.recall_days).toBe(RECALL_SUGGEST_WINDOW_DAYS);
+     expect(DEFAULT_EVOLUTION.min_samples.dedup_total).toBe(MIN_SAMPLES);
+@@ -230,9 +230,11 @@ describe('M0 evolution 配置（默认值必须等于改造前常量）', () =>
+   });
+ 
+   it('M0-5：mode 非法 → suggest，绝不回退 auto', () => {
+-    for (const bad of ['AUTO', 'on', '', null, 1, undefined]) {
++    for (const bad of ['AUTO', 'on', '', null, 1]) {
+       expect(normalizeEvolutionConfig({ ...DEFAULT_EVOLUTION, mode: bad }).mode).toBe('suggest');
+     }
++    // 缺省（undefined）= 没配置过 → 默认档 auto；只有显式脏值才降级 suggest
++    expect(normalizeEvolutionConfig({ ...DEFAULT_EVOLUTION, mode: undefined }).mode).toBe('auto');
+     expect(EVOLUTION_MODES).toEqual(['off', 'suggest', 'auto']);
+   });
+ 
+diff --git a/src/shared/growthConfig.ts b/src/shared/growthConfig.ts
+index d38bf98..a70c146 100644
+--- a/src/shared/growthConfig.ts
++++ b/src/shared/growthConfig.ts
+@@ -214,7 +214,9 @@ export interface EvolutionConfig {
+  * `recall_tagged=10` 是 M2 评估器的最小带标签样本，改造前无对应常量（此前从未验证过召回权重）。
+  */
+ export const DEFAULT_EVOLUTION: EvolutionConfig = {
+-  mode: 'suggest',
++  // 2026-12-09：用户要求「生长不要只出建议、从不采纳」——默认改为 auto。
++  // 统计门槛、护栏、冷却期与回诊计划一条不改；只是不再要求用户再点一次「采纳」。
++  mode: 'auto',
+   window: { dedup_days: 30, recall_days: 7, dispatch_days: 30 },
+   sample_top_n: 20,
+   min_samples: { dedup_total: 40, dedup_negatives: 10, recall_count: 30, recall_tagged: 10, dispatch_tagged: 10 },
+@@ -276,14 +278,15 @@ export function cloneDefaultEvolution(mode: EvolutionMode = DEFAULT_EVOLUTION.mo
+ }
+ 
+ /**
+- * 归一化：mode 单独处理（非法 → suggest，绝不 auto）；其余字段任一非法 → 整块回退默认。
++ * 归一化：mode 单独处理（缺省 → 默认档；非法 → suggest，绝不因脏值回退 auto）；其余字段任一非法 → 整块回退默认。
+  * 保留合法 mode 是有意为之：用户显式选了 auto/off，不应因别的字段脏了就被改成 suggest。
+  * 输出逐字段重建，绝不把账本里的未知字段带回来。
+  */
+ export function normalizeEvolutionConfig(raw: unknown): EvolutionConfig {
+   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+   const mode: EvolutionMode =
+-    r.mode === 'off' || r.mode === 'auto' || r.mode === 'suggest' ? r.mode : 'suggest';
++    r.mode === undefined ? DEFAULT_EVOLUTION.mode
++      : r.mode === 'off' || r.mode === 'auto' || r.mode === 'suggest' ? r.mode : 'suggest';
+   if (!validEvolutionBody(r)) return cloneDefaultEvolution(mode);
+   const w = r.window as unknown as EvolutionWindow;
+   const m = r.min_samples as unknown as EvolutionMinSamples;

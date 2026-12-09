@@ -137,6 +137,8 @@ describe('M1-3 / M1-4：feedback ↔ recall 归因', () => {
       ma, storage, { mem_id: 'mem_1', verdict: 'confirm', recall_id: 'req_recall_A' }, FULL_ACCOUNT,
     );
     expect(r.trust_delta).toBe(0.1);
+    expect(r.event_status).toBe('accepted');
+    expect(r.projected).toBe(true);
     expect(r.recall_link).toEqual({ linked: true, recall_id: 'req_recall_A' });
 
     const rows = await storage.queryAudit({ action: 'recall_feedback' });

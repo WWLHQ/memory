@@ -11,6 +11,7 @@ import {
   type RecallCardData, type RecallEchoSnapshot, type RecallMoney, type RecallRollup,
 } from './recallInsight.ts';
 import { growthCardSummary } from './mcpGrowthTools.ts';
+import { autoFeedbackOnRecall } from './autoFeedback.ts';
 import { parseQueryTimestampValue } from './timeIndex.ts';
 
 /** 批次32-C：聊天窗口明细档位（HTML 折叠 / 纯 Markdown 四小节 / 短摘要 + 按需展开） */
@@ -343,6 +344,15 @@ export async function runRecallTool(
     ? growthCardSummary(allMems, await storage.queryAudit({ action: 'growth_op' }), stamp)
     : null;
   const card = richHost ? buildRecallCardData(recall, hint, price, growthRow) : null;
+  // 2026-12-09：自动回显反馈——召回成功后异步把「近期复用」写成隐式 confirm + 分流正标签。
+  // 只写事件/标签，不改 trust；失败静默，不阻断本次召回。
+  void autoFeedbackOnRecall(storage, {
+    recall_id: recall.request_id,
+    project_id: project.project_id,
+    mem_ids: recall.hits.map((h) => h.mem_id),
+    actor: account.user_id,
+    now: stamp,
+  });
   return {
     payload: {
       ...recall,

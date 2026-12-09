@@ -962,6 +962,13 @@ export interface LlmCallResponse {
 
 export interface LlmProvider {
   listModels(): ModelInfo[];
+  /**
+   * 2026-12-08：宿主网关自证「至少有一个可调用引擎」。
+   * `listModels()` 是**路由台账**（云端引擎未配代理单价/配额时按批次48 A16 不入表），
+   * 它为空不等于网关没有可调用模型；Reflect 这类不依赖计价台账的调用方据此区分两者。
+   * 缺省 undefined = 只能按 listModels 判定（与旧行为一致）。
+   */
+  usable?(): boolean;
   /** 仅负责"这个 model 怎么调"；反代理路由由内核统一实现（19.8） */
   call(model: string, prompt: string, ctx: LlmCallCtx): Promise<LlmCallResponse>;
   /**

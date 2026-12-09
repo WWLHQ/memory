@@ -4406,6 +4406,41 @@ async function bootstrap(): Promise<void> {
   handleIpc(IPC.reflectDirectiveHistory, (_e, input, sessionId?: unknown) => reflectIpc.directiveHistory(input, sessionId));
   // S6：SLO 只读面板（真实审计 / 运行记录 / 审批；算不出报不可用，不补 0）
   handleIpc(IPC.reflectSlo, (_e, input, sessionId?: unknown) => reflectIpc.slo(input, sessionId));
+  // 2026-12-09：对话过程中自动反思。不要求用户先输关键词：
+  // 每轮生长调度先看「近 7 天、轮次 ≥8、24h 内没反思过」的会话，最多跑 1 个；
+  // 受 reflect.auto_review / enabled / ring 控制，失败只放弃本轮，不影响生长主链。
+  const runAutoReflectSweep = async (): Promise<Record<string, unknown>> => {
+    const now = Date.now();
+    const flags = resolveReflectFlags(findParamsSnapshot(await storage.listMemories({}))?.cfg);
+    if (!flags.enabled || !flags.autoReview || flags.ring === 'off') return { skipped: 'flag_off' };
+    if (!sessionStore) return { skipped: 'session_store_unavailable' };
+    const page = sessionStore.listSessions({ since: now - 7 * 24 * 3600 * 1000, limit: 20 });
+    const reflected = new Set((await storage.queryAudit({ action: 'reflect' }))
+      .filter((a) => a.ts > now - 24 * 3600 * 1000)
+      .map((a) => String((a.detail as { session_id?: unknown }).session_id ?? '')));
+    const due = page.items.find((s) => !!s.owner_user_id && s.turn_count >= 8
+      && !reflected.has(s.session_id));
+    if (!due) return { ran: 0, reason: 'no_due_session' };
+    const owner = due.owner_user_id!;
+    const account = {
+      user_id: owner, team_id: tenantTriple.team_id, enterprise_id: tenantTriple.enterprise_id,
+      is_admin: false, scope_project_ids: ['P-shared', `P-${owner}`],
+    };
+    const ma = createMemAgent({
+      form: 'desktop', account, storage, l0: l0Vault, l0Backup: l0BackupStore,
+      llm: new FakeLlmProvider(), vector: new JsVectorBackend(), hybrid,
+    });
+    const out = await runReflectTool(ma, storage, {
+      query: '总结本次会话的决策、待办、错误与可复用结论',
+      budget: 'medium', max_tokens: 2000, include_based_on: true,
+      write_policy: 'persist_observation', session_id: due.session_id, include_derived: true,
+    }, {
+      provider: () => llmGateway, client: 'auto_reflect', session_id: due.session_id,
+      ...(reflectApprovalKeyValue ? { approvalKey: () => reflectApprovalKeyValue } : {}),
+      approvalSubject: `user:${owner}`, notify: reflectNotifier.enqueue,
+    }, account);
+    return { ran: 1, session_id: due.session_id, ok: (out.payload as { ok?: boolean }).ok ?? null };
+  };
   // 2026-11-30：生命周期执行器页面入口（与 MCP lifecycle_op 同内核；outbox/密钥按 dataLayout 注入）
   const lifecycleOp = createLifecycleIpcHandler({
     storage,
@@ -6563,10 +6598,16 @@ async function bootstrap(): Promise<void> {
     } catch (e) {
       evolution = { error: String(e) };
     }
+    let autoReflect: Record<string, unknown> | undefined;
+    try {
+      autoReflect = await runAutoReflectSweep();
+    } catch (e) {
+      autoReflect = { error: String(e) };
+    }
     if (result.status === 'insufficient_samples') {
       return {
         status: 'skipped',
-        result: { reason: 'insufficient_samples', counts: result.counts, accumulating: true, evolution },
+        result: { reason: 'insufficient_samples', counts: result.counts, accumulating: true, evolution, auto_reflect: autoReflect },
       };
     }
     if (result.status === 'not_adopted') {
@@ -6574,7 +6615,7 @@ async function bootstrap(): Promise<void> {
         status: 'skipped',
         result: {
           reason: result.reason, not_adopted: true, counts: result.counts,
-          before_f1: result.before.test.f1, after_f1: result.after.test.f1, evolution,
+          before_f1: result.before.test.f1, after_f1: result.after.test.f1, evolution, auto_reflect: autoReflect,
         },
       };
     }
@@ -6582,7 +6623,7 @@ async function bootstrap(): Promise<void> {
       status: 'ok',
       result: {
         adopted: true, counts: result.counts,
-        before_f1: result.before.test.f1, after_f1: result.after.test.f1, evolution,
+        before_f1: result.before.test.f1, after_f1: result.after.test.f1, evolution, auto_reflect: autoReflect,
       },
     };
   };

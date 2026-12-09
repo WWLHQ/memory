@@ -24,6 +24,9 @@ export interface LifecyclePlan {
   dry_run: true;
   writes: 0;
   count: number;
+  /** F2：被租户/私有池边界挡掉的记忆行数（候选 0 时可解释） */
+  filtered_by_scope?: number;
+  scope_rule?: 'admin_all' | 'tenant';
   candidates: LifecyclePlanRow[];
 }
 

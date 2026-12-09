@@ -76,6 +76,25 @@ describe('ReflectFlagsCard · 反思开关', () => {
     expect(label).toBe('反思灰度=小流量只读');
   });
 
+  test('2026-12-09：后台自动反思开关——默认关，开=20%，再关=0', async () => {
+    const onChange = vi.fn();
+    const cfg = cfgWith();
+    const { rerender } = render(<ReflectFlagsCard cfg={cfg} onChange={onChange} />);
+    expect(screen.getByTestId('reflect-auto-shadow')).not.toBeChecked();
+
+    await userEvent.click(screen.getByTestId('reflect-auto-shadow'));
+    const opened = onChange.mock.calls[onChange.mock.calls.length - 1] as [NormalConfig, string];
+    expect(opened[0].reflect.shadow_sample).toBe(20);
+    expect(opened[1]).toBe('反思后台自动反思=开（20%）');
+
+    rerender(<ReflectFlagsCard cfg={{ ...cfg, reflect: { ...cfg.reflect, shadow_sample: 20 } }} onChange={onChange} />);
+    expect(screen.getByTestId('reflect-auto-shadow')).toBeChecked();
+    await userEvent.click(screen.getByTestId('reflect-auto-shadow'));
+    const closed = onChange.mock.calls[onChange.mock.calls.length - 1] as [NormalConfig, string];
+    expect(closed[0].reflect.shadow_sample).toBe(0);
+    expect(closed[1]).toBe('反思后台自动反思=关');
+  });
+
   test('S4：后台抽样输入钳到 0–100 并写回 shadow_sample', async () => {
     const onChange = vi.fn();
     render(<ReflectFlagsCard cfg={cfgWith()} onChange={onChange} />);

@@ -26,12 +26,21 @@ describe('S0-5 Reflect 开关与预算轮次', () => {
       roundsMax: 1, writeback: 'off',
     });
     expect(resolveReflectFlags({ reflect: { enabled: false, rounds_max: 2, writeback: 'persist', compat_v1: true } })).toEqual({
-      enabled: false, roundsMax: 2, writeback: 'persist', autoReview: false, compatV1: true,
+      enabled: false, roundsMax: 2, writeback: 'persist', autoReview: true, compatV1: true,
       persistRuns: true, staleSweep: true, derivedInReflect: false, includeDerived: true,
       ring: 'full', ringPrev: null, shadowSample: 0,
       // S5：风格默认 neutral（不新增 prompt 行）、指令注入默认开（无指令时零影响）
       answerStyle: 'neutral', directives: true,
+      // 2026-12-08：自动落库默认开（免人工审批，仍过证据门槛并写审计）
+      autoPersist: true,
     });
+  });
+
+  it('2026-12-08：auto_persist 只认布尔值，缺省开（关掉才回到「必须审批」）', () => {
+    expect(resolveReflectFlags(undefined).autoPersist).toBe(true);
+    expect(resolveReflectFlags({ reflect: {} }).autoPersist).toBe(true);
+    expect(resolveReflectFlags({ reflect: { auto_persist: false } }).autoPersist).toBe(false);
+    expect(resolveReflectFlags({ reflect: { auto_persist: 'no' } }).autoPersist).toBe(true);
   });
 
   it('S1-A：persist_runs 只认布尔值，非法值回默认开（不因配置错误丢掉可回放记录）', () => {

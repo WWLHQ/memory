@@ -132,11 +132,31 @@ describe('R3 reflect_memory MCP 编排', () => {
     }
   });
 
-  it('令牌作用域不含项目时在 Recall 前拒绝', async () => {
+  it('general 池未授权项目不再被拦，但没有通过校验的证据就如实 NO_EVIDENCE', async () => {
     const storage = new InMemoryStorage();
     await storage.putMemory(reflectMemoryRow());
     await expect(runReflectTool(agent(), storage, { query: 'q', project_id: 'P_OTHER' }, {
       provider: () => new FakeReflectionProvider([output]),
-    }, { ...DEFAULT_MCP_ACCOUNT, scope_project_ids: ['P1'] })).rejects.toMatchObject({ message: expect.stringContaining('作用域不含') });
+    }, { ...DEFAULT_MCP_ACCOUNT, scope_project_ids: ['P1'] })).rejects.toMatchObject({ code: 'NO_EVIDENCE' });
+  });
+
+  it('他人私有池仍被作用域拦在 Recall 之前', async () => {
+    const storage = new InMemoryStorage();
+    await storage.putMemory(reflectMemoryRow());
+    await storage.putMemory(reflectMemoryRow({ mem_id: 'm9', project_id: 'P-u2', content: 'u2 私有池内容一' }));
+    await storage.putMemory(reflectMemoryRow({ mem_id: 'm10', project_id: 'P-u2', content: 'u2 私有池内容二' }));
+    await expect(runReflectTool(agent(), storage, { query: 'q', project_id: 'P-u2' }, {
+      provider: () => new FakeReflectionProvider([output]),
+    }, { ...DEFAULT_MCP_ACCOUNT, is_admin: false, user_id: 'u1', scope_project_ids: ['P1'] })).rejects.toMatchObject({ message: expect.stringContaining('作用域不含') });
+  });
+
+  it('2026-12-09：general 池（P1）不再被成员 scope 拦死——反思页可跑', async () => {
+    // 本机成员账号 scope 只有 P-shared / P-<自己>，旧判据让反思页永远报「作用域不含项目 P1」
+    const storage = new InMemoryStorage();
+    await storage.putMemory(reflectMemoryRow());
+    const r = await runReflectTool(agent(), storage, { query: 'q' }, {
+      provider: () => new FakeReflectionProvider([output]),
+    }, { ...DEFAULT_MCP_ACCOUNT, scope_project_ids: ['P-shared'] }) as { payload: { answer?: string } };
+    expect(r.payload.answer).toBeTruthy();
   });
 });

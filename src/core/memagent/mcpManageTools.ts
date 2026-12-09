@@ -55,6 +55,9 @@ export interface FeedbackToolResult {
   duplicate?: boolean;
   event_id?: string;
   event_status?: 'accepted' | 'duplicate' | 'stale';
+  /** 2026-12-09 双写：事件 accepted 后是否已投影到 trust（memory_op） */
+  projected?: boolean;
+  projection_error?: string;
   event?: import('./reflectionFeedback.ts').ReflectionFeedbackEvent;
   reason?: string;
 }
@@ -157,9 +160,21 @@ export async function runFeedbackTool(
   }
   // 批次 A1：implicit 仅布尔且仅 confirm 可携，其它组合明确拒绝，不静默降级
   const implicit = args.implicit === true;
-  const eventMode = implicit || args.event_mode === true;
+  // 2026-12-09：卡片来源默认走事件流（event_mode=true），再按 projection 投影到 trust；
+  // 显式 event_mode=false 仍保留旧的「只写 memory_op」路径。
+  const source = args.source ?? 'recall_card';
+  if (typeof source !== 'string' || !['recall_card', 'reflect_card', 'cli', 'ui', 'stop_hook'].includes(source)) {
+    throw new McpToolError('feedback.source 非法');
+  }
+  const cardSource = source === 'recall_card' || source === 'reflect_card';
+  const projection = args.projection === undefined
+    ? (cardSource && args.event_mode === undefined)
+    : args.projection;
   if (args.event_mode !== undefined && typeof args.event_mode !== 'boolean') {
     throw new McpToolError('feedback.event_mode 须为布尔值');
+  }
+  if (typeof projection !== 'boolean') {
+    throw new McpToolError('feedback.projection 须为布尔值');
   }
   if (args.implicit !== undefined && typeof args.implicit !== 'boolean') {
     throw new McpToolError('feedback.implicit 须为布尔值');
@@ -172,6 +187,9 @@ export async function runFeedbackTool(
   if (rawRecallId !== undefined && (typeof rawRecallId !== 'string' || !rawRecallId.trim())) {
     throw new McpToolError('feedback.recall_id 非法：须为非空字符串（recall_memory 回执里的 request_id）');
   }
+  // 只有能归因的卡片反馈才默认进事件流；没给 recall_id 的老调用仍走 memory_op 自动关联。
+  const eventMode = implicit || args.event_mode === true
+    || (args.event_mode === undefined && cardSource && rawRecallId !== undefined);
   await assertInScope(storage, memId, account);
 
   if (eventMode) {
@@ -185,10 +203,6 @@ export async function runFeedbackTool(
     const recallId = rawRecallId === undefined ? undefined : requiredId(rawRecallId, 'feedback.recall_id');
     // S0-4：反思卡可只给 reflection_id，由证据行反查真实 recall；普通卡片仍必须给 recall_id。
     if (!reflectionId && !recallId) throw new McpToolError('feedback.recall_id 缺失（事件模式必须可归因）');
-    const source = args.source ?? 'recall_card';
-    if (typeof source !== 'string' || !['recall_card', 'reflect_card', 'cli', 'ui', 'stop_hook'].includes(source)) {
-      throw new McpToolError('feedback.source 非法');
-    }
     const note = args.note === undefined ? undefined : String(args.note).slice(0, 2_000);
     const eventInput: FeedbackEventInput = {
       ...(recallId ? { recall_id: recallId } : {}), mem_id: memId, verdict: verdict as FeedbackKind,
@@ -202,21 +216,57 @@ export async function runFeedbackTool(
         recall_link: { linked: false, recall_id: null }, event_status: 'stale', reason: result.reason };
     }
     const current = await storage.getMemory(memId);
+    // 双写（2026-12-09）：事件只能记信号，trust 仍由 kernel 的 coreFeedback 投影。
+    // 只在事件首次 accepted 时投影，duplicate 不重复改分；implicit 永不投影。
+    let projected = false;
+    let trustDelta = 0;
+    let projectionError: string | undefined;
+    if (projection && !implicit && result.status === 'accepted') {
+      try {
+        const pr = await ma.feedback(memId, verdict as FeedbackKind, {
+          client: opts.client,
+          ...(result.event.recall_id ? { recall_id: result.event.recall_id } : {}),
+        });
+        projected = pr.ok;
+        trustDelta = pr.trust_delta;
+        if (!pr.ok) projectionError = 'projection_failed';
+        // 投影同时补一条 recall_feedback（与历史显式反馈的账本形状一致），
+        // 让「按召回归因」的候选/回归仍能读到这条反馈。
+        if (pr.ok && result.event.recall_id) {
+          await storage.appendAudit({
+            request_id: result.event.recall_id, action: 'recall_feedback', ts: Date.now(),
+            project_id: current?.project_id, user_id: account.user_id,
+            detail: { recall_id: result.event.recall_id, mem_id: memId, verdict, ts: Date.now(), source, projected: true },
+          });
+        }
+      } catch (e) {
+        projectionError = String((e as Error)?.message ?? e);
+      }
+    }
+    const latest = projected ? await storage.getMemory(memId) : current;
     return {
-      ok: true, mem: current ? toMemoryView(current) : null, trust_delta: 0, request_id: result.event.recall_id,
+      ok: true, mem: latest ? toMemoryView(latest) : null, trust_delta: trustDelta,
+      request_id: result.event.recall_id,
       recall_link: { linked: true, recall_id: result.event.recall_id }, ...(implicit ? { implicit: true } : {}),
       event_status: result.status, ...(result.status === 'duplicate' ? { duplicate: true } : {}),
+      ...(projected ? { projected: true } : {}),
+      ...(projectionError ? { projection_error: projectionError } : {}),
       event_id: result.event.event_id, event: result.event,
     };
   }
 
-  // 内核行为一行不改：trust_delta 仍由 coreFeedback 计算（M1-3 只新增归因审计）
-  const r = await ma.feedback(memId, verdict as FeedbackKind, { client: opts.client });
-  // M1-3 归因：显式 recall_id 优先，否则按「最近一次含该 mem_id 的召回」自动关联；
-  // 关联不到只回 linked:false，不写 recall_feedback，绝不把猜测当标签（M1-4）。
+  // 内核行为不改：trust_delta 仍由 coreFeedback 计算（M1-3 只新增归因审计）
+  // F9：先解析归因再提交，把 recall_id 一并写进 memory_op——生命周期候选按不同召回次数判重，
+  // 旧实现只写 recall_feedback，memory_op 里没有 recall_id，候选去重永远只剩 1 次。
+  const before = await storage.getMemory(memId);
   const recallLink = await resolveRecallLink(
-    storage, memId, typeof rawRecallId === 'string' ? rawRecallId.trim() : undefined, r.mem?.project_id,
+    storage, memId, typeof rawRecallId === 'string' ? rawRecallId.trim() : undefined, before?.project_id,
   );
+  const r = await ma.feedback(memId, verdict as FeedbackKind, {
+    client: opts.client, ...(recallLink.recall_id ? { recall_id: recallLink.recall_id } : {}),
+  });
+  // M1-3 归因审计：显式 recall_id 优先，否则按「最近一次含该 mem_id 的召回」自动关联；
+  // 关联不到只回 linked:false，不写 recall_feedback，绝不把猜测当标签（M1-4）。
   if (recallLink.linked && recallLink.recall_id) {
     const ts = Date.now();
     await storage.appendAudit({

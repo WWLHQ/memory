@@ -1042,6 +1042,9 @@ export async function coreFeedback(
     rating?: number; comment?: string;
     /** T2（2026-11-29）：调用方身份（MCP 客户端）。缺省不写字段，不伪造「已归因」。 */
     client?: string;
+    /** F9（2026-12-09）：本次反馈归因到的召回 request_id；缺省不写字段。
+     * 生命周期候选按「不同召回次数」判重，没有它就只能退回 request_id，永远只有 1 次。 */
+    recall_id?: string;
   },
 ): Promise<FeedbackResult> {
   const { storage, request_id, now, rating, comment } = ctx;
@@ -1105,6 +1108,7 @@ export async function coreFeedback(
     detail: {
       op: kind, trust_delta: delta, mem_id, confidence: next.confidence,
       ...(ctx.client ? { client: ctx.client } : {}),
+      ...(ctx.recall_id ? { recall_id: ctx.recall_id } : {}),
       ...(next.half_life_days !== undefined && next.half_life_days !== m.half_life_days
         ? { half_life_days: next.half_life_days }
         : {}),

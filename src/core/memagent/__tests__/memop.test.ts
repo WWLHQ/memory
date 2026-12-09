@@ -186,6 +186,20 @@ describe('coreFeedback（17.4 trust_delta）', () => {
     expect(m?.confidence).toBe(0.05);
   });
 
+  it('F9：显式归因把 recall_id 写进 memory_op（生命周期按不同召回去重才成立）', async () => {
+    const s = new InMemoryStorage();
+    await s.putMemory(seed());
+    await coreFeedback('m1', 'reject', { storage: s, request_id: 'req_fb_recall', now: 0, recall_id: 'req_recall_1' });
+    const audits = await s.queryAudit({ action: 'memory_op' });
+    const rec = audits.find((a) => a.request_id === 'req_fb_recall');
+    expect((rec?.detail as { recall_id?: string } | undefined)?.recall_id).toBe('req_recall_1');
+    // 未给 recall_id 时不伪造字段
+    await coreFeedback('m1', 'reject', { storage: s, request_id: 'req_fb_recall2', now: 1 });
+    const audits2 = await s.queryAudit({ action: 'memory_op' });
+    const rec2 = audits2.find((a) => a.request_id === 'req_fb_recall2');
+    expect((rec2?.detail as { recall_id?: string } | undefined)?.recall_id).toBeUndefined();
+  });
+
   it('disputed：trust 分不动，挂 9.7 裁决（conflict_id）', async () => {
     const s = new InMemoryStorage();
     await s.putMemory(seed({ confidence: 0.7 }));

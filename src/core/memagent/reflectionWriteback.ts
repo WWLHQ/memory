@@ -62,6 +62,18 @@ export interface PersistReflectionOptions {
   target_reflection_id?: string;
 }
 
+/** F4（2026-12-09）：派生反思的 TTL。observation 90 天、mental_model 180 天；
+ * 只在写回时写入真实 expires_at，到期由 lifecycleProposal 的 refresh 规则接住（不静默删除）。 */
+export const REFLECTION_TTL_DAYS: Record<ReflectionRecord['kind'], number> = {
+  observation: 90,
+  mental_model: 180,
+  insight: 180,
+  decision: 180,
+  pitfall: 90,
+  note: 30,
+};
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 /** 组装写回用的 ReflectionBundle（证据落 excerpt_hash，主表落 content_hash，版本/链接同包） */
 export function buildWritebackBundle(proposal: ReflectionProposal, reflection_id: string, subject: string, now: number): ReflectionBundle {
   const reflection: ReflectionRecord = {
@@ -83,7 +95,7 @@ export function buildWritebackBundle(proposal: ReflectionProposal, reflection_id
     version: 1,
     content_hash: sha256hex(proposal.content),
     superseded_by: null,
-    expires_at: null,
+    expires_at: now + REFLECTION_TTL_DAYS[proposal.kind] * DAY_MS,
     last_verified_at: null,
     created_at: now,
     updated_at: now,

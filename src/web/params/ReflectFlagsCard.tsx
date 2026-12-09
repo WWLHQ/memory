@@ -92,6 +92,15 @@ export function ReflectFlagsCard({ cfg, onChange, onRollback }: Props) {
         关闭 = 反思一律拒绝；小流量只读 = 保留只读综合，强制关闭写回与自动复盘；全量 = 按其余开关执行。
       </div>
 
+      {/* 2026-12-09（用户要求）：是否开启后台自动反思由用户在这里决定，不再只能改配置文件 */}
+      <ToggleRow
+        label="后台自动反思" testId="reflect-auto-shadow" checked={r.shadow_sample > 0}
+        hint="每 60 秒扫最近 10 分钟的召回，按下方比例自动发起反思（会消耗模型 token）；关闭 = 只保留手动与 Agent 调用"
+        onToggle={(on) => {
+          const next = on ? (r.shadow_sample > 0 ? r.shadow_sample : 20) : 0;
+          set({ shadow_sample: next }, `反思后台自动反思=${on ? `开（${next}%）` : '关'}`);
+        }}
+      />
       <div className="row">
         <label>后台抽样</label>
         <input

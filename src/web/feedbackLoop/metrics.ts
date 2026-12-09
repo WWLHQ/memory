@@ -270,6 +270,16 @@ export function buildFeedbackLoopSnapshot(input: {
       metric: count(rejectDowngrades, 'growth_op 审计 event=reject_downgrade'),
       note: '反馈触发的降档事件数；总净化量占比不可核算（净化按批次迁移，非逐条事件）',
     },
+    {
+      key: 'conflict_detection',
+      label: '冲突自动检测',
+      target: '引擎自动配对',
+      metric: {
+        value: null, unit: 'count', quality: 'unavailable', source: '冲突页 / conflict.ts',
+        reason: '内核未实现 detect_conflicts 检测引擎：不伪造 conflict_score / conflict_type',
+      },
+      note: '未接入自动检测；disputed 仍会挂 conflict_id，配对规则为「同项目 live + 向量相似度 ≥ 0.75」，需人工在冲突页裁决',
+    },
     (() => {
       const hasPurification = [purification.scanned, purification.migrated, purification.summariesCreated,
         purification.mergedOriginals, purification.compressed].some((v) => typeof v === 'number');

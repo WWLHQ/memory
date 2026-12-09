@@ -352,6 +352,9 @@ export function LifecyclePage() {
                         <div className="mp"><label>生效</label><b>{gov.applied ?? '不可用'}</b><small>累计</small></div>
                         <div className="mp"><label>回滚</label><b>{gov.rolledBack ?? '不可用'}</b><small>累计</small></div>
                       </div>
+                      <div className="hint" data-testid="gov-window-note">
+                        口径：候选=本次 plan 全量演算（含派生记录），审批/生效/回滚=窗口内 lifecycle_op 审计；切窗口只影响后三列。
+                      </div>
                       <div className="pipe-foot"><span className={`badge ${gov.available ? 'ok' : 'warn'}`}>{gov.available ? '队列正常' : '队列不可用'}</span><span>{gov.pending === null ? '待重试未知' : `${gov.pending} 待重试`}</span></div>
                     </section>
 

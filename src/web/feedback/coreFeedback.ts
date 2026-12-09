@@ -31,16 +31,26 @@ export interface FeedbackOutcome {
 /** 提交反馈：内核 17.4 规则执行（confirm +0.1 / reject −0.05 / disputed 挂 9.7 裁决） */
 export async function coreSubmitFeedback(d: FeedbackDraft): Promise<FeedbackOutcome> {
   const ma = await getAgent();
-  // 批次48 A13：评分与原因一并写进内核审计（旧实现丢弃评分，页面统计全靠默认 3 星）。
-  // T2：把调用方身份带进 memory_op.detail.client，看板「反馈可归因」才不是永远 0。
-  const r = await ma._feedback(d.memory_id, d.action, { rating: d.rating, comment: d.comment, client: UI_CLIENT });
-  if (!r.ok) return { ok: false, trust_delta: 0, request_id: r.request_id };
-
-  // M1-3：页面没有显式 recall_id，按「最近一次含该记忆的召回」自动归因；
-  // 关联不到就保持 linked:false，绝不把猜测写成 recall_feedback。
+  // F9：先解析召回归因，再把它写进 memory_op。旧实现只在事后补 recall_feedback，
+  // memory_op 没有 recall_id，生命周期候选按「不同召回次数」判重就永远只有 1 次。
   let recallLink: { linked: boolean; recall_id: string | null } = { linked: false, recall_id: null };
   try {
-    recallLink = await resolveRecallLink(getStorage(), d.memory_id, undefined, r.mem?.project_id);
+    const mem = await getStorage().getMemory(d.memory_id);
+    recallLink = await resolveRecallLink(getStorage(), d.memory_id, undefined, mem?.project_id);
+  } catch {
+    recallLink = { linked: false, recall_id: null };
+  }
+  // 批次48 A13：评分与原因一并写进内核审计（旧实现丢弃评分，页面统计全靠默认 3 星）。
+  // T2：把调用方身份带进 memory_op.detail.client，看板「反馈可归因」才不是永远 0。
+  const r = await ma._feedback(d.memory_id, d.action, {
+    rating: d.rating, comment: d.comment, client: UI_CLIENT,
+    ...(recallLink.recall_id ? { recall_id: recallLink.recall_id } : {}),
+  });
+  if (!r.ok) return { ok: false, trust_delta: 0, request_id: r.request_id };
+
+  // M1-3：同一份归因同时落 recall_feedback（独立审计行动），
+  // 关联不到就保持 linked:false，绝不把猜测写成 recall_feedback。
+  try {
     if (recallLink.linked && recallLink.recall_id) {
       const ts = Date.now();
       await getStorage().appendAudit({

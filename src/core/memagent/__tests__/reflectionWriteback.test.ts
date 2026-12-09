@@ -83,6 +83,13 @@ describe('buildWritebackBundle', () => {
     }
     expect(bundle.evidence.length).toBe(p.evidence.length);
   });
+
+  it('F4：写出真实 expires_at（observation 90 天），不再永远为 null', () => {
+    const p = makeProposal();
+    const bundle = buildWritebackBundle(p, deriveReflectionId(p), 'agent-x', NOW);
+    expect(bundle.reflection.kind).toBe('observation');
+    expect(bundle.reflection.expires_at).toBe(NOW + 90 * 86_400_000);
+  });
 });
 
 describe('persistReflection', () => {

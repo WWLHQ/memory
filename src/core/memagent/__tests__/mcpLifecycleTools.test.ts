@@ -166,6 +166,49 @@ function evidenceRow(reflection_id: string, mem: { mem_id: string; content: stri
   };
 }
 
+/** F2（2026-12-08）：plan 读口径只保留租户边界 + 他人私有池隔离。
+ *  成员令牌默认 scope 只有 P-shared / P-<自己>，旧口径把 general 池（本机主项目 P1）整片过滤，
+ *  页面「候选 0」看起来像数据没接通。写路径门禁不变。 */
+describe('F2：plan 读口径（租户边界而非令牌项目作用域）', () => {
+  it('成员令牌 scope 不含 P1 → plan 仍列出 P1 候选，并回报 filtered_by_scope / scope_rule', async () => {
+    const storage = new InMemoryStorage();
+    await rejectedMemory(storage); // m1 在 P1，2 次不同召回显式拒绝
+    const member = { ...MEMBER, scope_project_ids: ['P-shared', 'P-u9'] };
+    const plan = await runLifecycleOpTool(storage, { action: 'plan' }, member) as {
+      count: number; filtered_by_scope: number; scope_rule: string;
+      candidates: Array<{ mem_id: string | null; project_id: string; action: string }>;
+    };
+    expect(plan.scope_rule).toBe('tenant');
+    expect(plan.filtered_by_scope).toBe(0);
+    expect(plan.candidates.some((c) => c.mem_id === 'm1' && c.project_id === 'P1')).toBe(true);
+  });
+
+  it('他人私有池（P-u2）仍被隔离并计入 filtered_by_scope，不因放宽读口径而泄露', async () => {
+    const storage = new InMemoryStorage();
+    await storage.createProject({ project_id: 'P-u2', kind: 'user', owner_user_id: 'u2', created_by: 'u2' });
+    const others = reflectMemoryRow({ mem_id: 'm_u2', project_id: 'P-u2', content: 'u2 私有池里的记忆。' });
+    await storage.putMemory(others);
+    for (const recall_id of ['u2-r1', 'u2-r2']) {
+      await storage.appendAudit({ request_id: recall_id, action: 'recall', ts: 1, project_id: 'P-u2',
+        detail: { mems: ['m_u2'], evidence_objects: [{ mem_id: 'm_u2', version: 1, content_hash: sha256hex(others.content) }] } });
+      await recordFeedbackEvent(storage, { recall_id, mem_id: 'm_u2', verdict: 'reject', signal: 'explicit', actor: 'u2', source: 'recall_card' });
+    }
+    const member = { ...MEMBER, scope_project_ids: ['P-shared', 'P-u9'] };
+    const plan = await runLifecycleOpTool(storage, { action: 'plan' }, member) as {
+      filtered_by_scope: number; candidates: Array<{ project_id: string }>;
+    };
+    expect(plan.candidates.some((c) => c.project_id === 'P-u2')).toBe(false);
+    expect(plan.filtered_by_scope).toBe(1);
+  });
+
+  it('显式传不在作用域的项目 → 写路径语义仍抛错（读请省略 project_id）', async () => {
+    const storage = new InMemoryStorage();
+    const member = { ...MEMBER, scope_project_ids: ['P-shared', 'P-u9'] };
+    await expect(runLifecycleOpTool(storage, { action: 'plan', project_id: 'P1' }, member))
+      .rejects.toThrow(/作用域不含项目 P1/);
+  });
+});
+
 describe('S3：六类候选与派生记录执行', () => {
   it('S3-2 plan 列出六类候选：refresh / supersede / revoke / quarantine / merge / archive，理由风险证据齐全', async () => {
     const storage = new InMemoryStorage();

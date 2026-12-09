@@ -25,6 +25,8 @@ type Tab = typeof TABS[number][0];
 type Verdict = 'confirm' | 'reject' | 'disputed' | 'withdraw';
 const VERDICT_LABEL: Record<string, string> = { confirm: '有用', reject: '不适用', disputed: '争议', withdraw: '已撤销' };
 type RecordScope = 'runs' | 'feedback' | 'library';
+/** 2026-12-08：新增「自动落库」写策略（免人工审批），并作为默认档 */
+type WritePolicyUi = 'read_only' | 'suggest_observation' | 'persist_observation';
 
 const QUALITY: Record<string, string> = {
   actual: '实际值', provider_reported: '模型上报', derived: '推导值', estimated: '估算值',
@@ -184,7 +186,7 @@ function StatusView({ history, historyError, actionError, result, role, slo, slo
           <tr><td>提交反馈</td><td><Tag tone="ok">可用</Tag></td><td><Tag tone="ok">可用</Tag></td></tr>
           <tr><td>查看提案</td><td>{proposalCell}</td><td><Tag tone="ok">全部提案</Tag></td></tr>
           <tr><td>审批 / 执行</td><td>{!signedIn ? <Tag tone="warn">需登录</Tag> : <Tag tone="warn">私有项目 owner</Tag>}</td><td><Tag tone="ok">可用</Tag></td></tr>
-          <tr><td>派生记录队列</td><td><Tag tone="warn">未开放</Tag></td><td><Tag tone="warn">未开放</Tag></td></tr>
+          <tr><td>派生记录 stale/TTL 巡检</td><td><Tag tone="ok">自动</Tag></td><td><Tag tone="ok">自动</Tag></td></tr>
         </tbody></table></div>
         <div className="note mt10" data-testid="reflect-role-note">
           共享项目审批需管理员；私有项目（本人私有池）需 owner。越权请求由主进程拒绝并落审计，页面禁用只是提示。
@@ -200,7 +202,7 @@ function StatusView({ history, historyError, actionError, result, role, slo, slo
             <dt>记忆库</dt><dd><Tag tone={history ? 'ok' : historyError ? 'bad' : undefined}>{history ? '可读' : historyError ? '不可读' : '读取中'}</Tag></dd>
             <dt>模型调用</dt><dd><Tag tone={result ? 'ok' : latestFailed ? 'bad' : undefined}>{result ? '已返回' : latest ? (latest.detail.ok === true ? '最近成功' : '最近失败') : historyError ? '不可用' : history ? '无记录' : '读取中'}</Tag></dd>
             <dt>最近失败</dt><dd>{history ? (failed ? `${time(failed.ts)} · ${failCode || '已记录'}` : '无记录') : historyError ? '不可用' : '读取中'}</dd>
-            <dt>写策略</dt><dd>只读</dd>
+            <dt>写策略</dt><dd>默认自动落库（仍过证据门槛；可选只读/建议）</dd>
             <dt>审计</dt><dd>{history ? `最近 ${history.reflect.length} 条` : historyError ? '不可用' : '读取中'}</dd>
           </dl>
           <div className="note mt10">失败与空结果分开呈现，不用模板答案冒充综合；最近失败取可见审计中最新的一条失败记录。</div>
@@ -396,6 +398,17 @@ function RunsView({ history, historyError, result, role, project }: {
   if (runs === null) {
     return <Panel title="审计流水" footer="本机后端不支持运行记录，审计保存证据对象、引用、用量事实与冲突数，不持久化完整回答。">
       <div className="note mb10" data-testid="reflect-runs-unsupported">本机内核没有运行记录端口，只能回看审计流水（不含完整回答）。</div>
+      <AuditRunsTable rows={history.reflect} onDetail={setDetailRow} />
+      {detailRow && <DetailModal row={detailRow} result={result} onClose={() => setDetailRow(null)} />}
+    </Panel>;
+  }
+  // F3（2026-12-08）：运行记录端口存在但还没写入（回放记录 2026-12-07 才上线），
+  // 而审计里确有历史运行 → 用审计兜底并写明「不回填」，不让页面看起来像什么都没跑过。
+  if (runs.length === 0 && history.reflect.length > 0) {
+    return <Panel title="审计流水" footer="审计保存证据对象、引用、用量事实与失败码，不持久化完整回答；更早的运行不会回填成运行记录。">
+      <div className="note mb10" data-testid="reflect-runs-audit-fallback">
+        本机还没有可回放的运行记录（该能力 2026-12-07 上线）；下面 {history.reflect.length} 条来自审计，只保留证据、用量与失败原因，<b>不会回填</b>成完整回答。
+      </div>
       <AuditRunsTable rows={history.reflect} onDetail={setDetailRow} />
       {detailRow && <DetailModal row={detailRow} result={result} onClose={() => setDetailRow(null)} />}
     </Panel>;
@@ -663,7 +676,7 @@ function WorkView({ query, setQuery, project, setProject, budget, setBudget, max
   historyLoading: boolean;
   result: ReflectPayload | null; history: ReflectHistory | null; historyError: string | null; actionError: string | null;
   onFeedback: (ref: string, verdict: Verdict, supersedesEventId?: string) => void; onGotoRecords: () => void;
-  writePolicy: 'read_only' | 'suggest_observation'; setWritePolicy: (v: 'read_only' | 'suggest_observation') => void;
+  writePolicy: WritePolicyUi; setWritePolicy: (v: WritePolicyUi) => void;
   role: 'admin' | 'member' | null; canApprove: boolean;
   onApproveAndWrite: () => void; approvals: ReflectApprovalItem[]; approvalsError: string | null;
 }) {
@@ -708,6 +721,23 @@ function WorkView({ query, setQuery, project, setProject, budget, setBudget, max
         <section className="card">
           <div className="card-hd"><h2>要反思什么</h2><span className="badge info">只读</span><div className="right mini">执行时才调用模型</div></div>
           <div className="card-bd">
+            {/* 2026-12-08：模型没接通要常驻显性提示——不能等用户点完才发现，也不能用模板冒充 */}
+            {(() => {
+              const latest = history?.reflect?.[0];
+              const code = latest && typeof latest.detail?.code === 'string' ? latest.detail.code : '';
+              const down = code === 'LLM_UNAVAILABLE' || /模型不可用/.test(actionError ?? '');
+              if (!down) return null;
+              return (
+                <div className="notice bad mb10" role="status" data-testid="reflect-model-down">
+                  <span className="ni">!</span>
+                  <span>
+                    <b>反思模型没有接通。</b>
+                    最近一次运行返回「模型不可用」（LLM_UNAVAILABLE）：请到「参数 → 模型引擎」启用一个可用引擎并填好密钥；本页不会用模板或旧结论冒充反思结果。
+                    {latest ? <span className="mini"> · 失败记录 {time(latest.ts)}</span> : null}
+                  </span>
+                </div>
+              );
+            })()}
             <label className="field" htmlFor="reflect-query">
               <span>希望记忆反思回答什么？</span>
               <textarea id="reflect-query" className="textarea" rows={3} maxLength={8000} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="例如：整理当前部署方案的决策、证据与尚未解决的分歧" />
@@ -719,12 +749,13 @@ function WorkView({ query, setQuery, project, setProject, budget, setBudget, max
             </div>
             <div className="reflect-form-grid mt10">
               <label className="field"><span>写策略</span>
-                <select className="select" value={writePolicy} onChange={(e) => setWritePolicy(e.target.value as 'read_only' | 'suggest_observation')} data-testid="reflect-write-policy">
-                  <option value="read_only">只读 · 不产生写回候选</option>
+                <select className="select" value={writePolicy} onChange={(e) => setWritePolicy(e.target.value as WritePolicyUi)} data-testid="reflect-write-policy">
+                  <option value="persist_observation">自动落库 · 免人工审批（默认）</option>
                   <option value="suggest_observation">建议 · 出候选零写入</option>
+                  <option value="read_only">只读 · 不产生派生知识</option>
                 </select>
               </label>
-              <span className="mini" style={{ marginLeft: 'auto' }}>持久化写回须先签发审批（15 分钟 · 单次）</span>
+              <span className="mini" style={{ marginLeft: 'auto' }}>自动落库仍过证据门槛并写审计；选「只读」才完全不写</span>
             </div>
             <div className="row mt10">
               <label className="reflect-switch-row"><input type="checkbox" checked={includeEvidence} onChange={(e) => setIncludeEvidence(e.target.checked)} /><span>返回证据原文与版本</span></label>
@@ -732,8 +763,8 @@ function WorkView({ query, setQuery, project, setProject, budget, setBudget, max
             </div>
             {actionError && <div className="notice bad mt10" role="alert"><span className="ni">!</span><span><b>本次反思失败。</b>{actionError}</span><button className="btn xs" type="button" onClick={execute} disabled={busy}>重试</button></div>}
             <div className="row mt10">
-              <button className="btn primary" type="button" onClick={execute} disabled={busy || !query.trim()}>{busy ? '正在综合…' : '开始只读反思'}</button>
-              <span className="mini">将召回真实记忆并调用模型，产生 token 成本</span>
+              <button className="btn primary" type="button" onClick={execute} disabled={busy || !query.trim()} data-testid="reflect-run">{busy ? '正在综合…' : '开始反思'}</button>
+              <span className="mini">{writePolicy === 'read_only' ? '只读：不写任何派生知识' : '将召回真实记忆并调用模型，产生 token 成本'}</span>
             </div>
           </div>
         </section>
@@ -750,7 +781,7 @@ function WorkView({ query, setQuery, project, setProject, budget, setBudget, max
             <div className="reflect-budget-nums">
               <div className="b"><span>证据上限</span><b>{budget === 'low' ? 3 : budget === 'high' ? 10 : 6}</b></div>
               <div className="b"><span>输出上限</span><b>{maxTokens}</b></div>
-              <div className="b"><span>写策略</span><b className="sm">只读</b></div>
+              <div className="b"><span>写策略</span><b className="sm">{writePolicy === 'persist_observation' ? '自动落库' : writePolicy === 'suggest_observation' ? '仅建议' : '只读'}</b></div>
             </div>
             <dl className="kv mt8">
               <dt>项目</dt><dd>{project || '按单项目解析'}</dd>
@@ -768,7 +799,7 @@ function WorkView({ query, setQuery, project, setProject, budget, setBudget, max
             <div className="rule-list">
               <div className="rr"><i>✓</i><div>真实召回与跨记忆综合</div></div>
               <div className="rr"><i>✓</i><div>严格引用与冲突校验</div></div>
-              <div className="rr"><i>·</i><div>自动写回 <span className="badge warn">需审批</span></div></div>
+              <div className="rr"><i>✓</i><div>自动写回 <span className="badge ok">默认免审批</span><span> · 过证据门槛并写审计</span></div></div>
               <div className="rr"><i>·</i><div>提案审批与执行 <span className="badge warn">{role === 'admin' ? '管理员可用' : role === 'member' ? '仅私有项目 owner' : '需登录'}</span></div></div>
             </div>
           </div>
@@ -809,7 +840,7 @@ export function ReflectPage() {
   const [budget, setBudget] = useState<ReflectBudgetLevel>('medium');
   const [maxTokens, setMaxTokens] = useState(1200);
   const [includeEvidence, setIncludeEvidence] = useState(true);
-  const [writePolicy, setWritePolicy] = useState<'read_only' | 'suggest_observation'>('read_only');
+  const [writePolicy, setWritePolicy] = useState<WritePolicyUi>('persist_observation');
   const [approvals, setApprovals] = useState<ReflectApprovalItem[]>([]);
   const [approvalsError, setApprovalsError] = useState<string | null>(null);
   const [slo, setSlo] = useState<ReflectSloPayload | null>(null);

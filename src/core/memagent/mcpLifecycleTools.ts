@@ -10,7 +10,7 @@
 // 纪律：审批主体必须等于执行者；不签名不冒充已签名（无密钥时 signature_status=unsigned）；
 // 任何失败都不吞成成功，status 原样回传。
 import type { AuditRecord, Memory, StorageBackend } from './types.ts';
-import { isAdmin, projectInScope } from './mcpAuth.ts';
+import { classifyProject, isAdmin, projectInScope } from './mcpAuth.ts';
 import type { McpAccount } from './mcpAuth.ts';
 import { auditInAccountScope, memoryInAccountScope } from './mcpAuth.ts';
 import {
@@ -143,15 +143,20 @@ export async function runLifecycleOpTool(
   if (action === 'plan') {
     const projectId = typeof args.project_id === 'string' ? args.project_id.trim() : '';
     if (projectId && !projectInScope(acct, projectId)) {
-      throw new Error(`lifecycle_op.plan：当前令牌作用域不含项目 ${projectId}`);
+      throw new Error(`lifecycle_op.plan：当前令牌作用域不含项目 ${projectId}（只想看全部可读候选请省略 project_id）`);
     }
     const [allMemories, allAudits, reflections] = await Promise.all([
       storage.listMemories(projectId ? { project_id: projectId } : {}),
       storage.queryAudit({}),
       loadReflectionCandidates(storage, projectId),
     ]);
+    // F2（2026-12-08）：plan 是零写入演算，读口径只保留「租户边界 + 他人私有池隔离」，
+    // 不再用令牌 scope_project_ids 过滤 general 池。成员令牌默认 scope 只有
+    // P-shared / P-<自己>，会把本机主项目（P1）的候选静默清成 0，页面看起来「数据没接通」。
+    // 写路径（approve/apply）的作用域门禁在下方 projectInScope 判定，一行未改。
     const memories = allMemories.filter((m) => memoryInAccountScope(m, acct)
-      && projectInScope(acct, m.project_id));
+      && (classifyProject(m.project_id) !== 'user' || projectInScope(acct, m.project_id)));
+    const filteredByScope = allMemories.length - memories.length;
     // S3-6：候选证据的可见性按「被引用的记忆」判定，不按反馈人——
     // 管理员/他人对成员自有记忆的显式拒绝，是 owner 做治理决策的必要证据。
     // 放宽仅限本 plan 演算：引用了作用域外记忆的行仍然不可见。
@@ -173,6 +178,9 @@ export async function runLifecycleOpTool(
     return {
       action, project_id: projectId || null, dry_run: true, writes: 0,
       count: proposals.length,
+      /** F2：被租户/私有池边界挡掉的记忆行数——候选为 0 时能区分「真的没有」与「作用域过滤掉了」 */
+      filtered_by_scope: filteredByScope,
+      scope_rule: isAdmin(acct) ? 'admin_all' : 'tenant',
       candidates: proposals.map((p) => ({
         proposal_id: p.proposal_id, mem_id: p.mem_id || null, project_id: p.project_id,
         target_reflection_id: p.target_reflection_id,

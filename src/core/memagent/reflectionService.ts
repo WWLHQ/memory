@@ -12,6 +12,7 @@ import {
 } from './reflectionRetrieval.ts';
 import { buildReflectionProposal } from './reflectionProposal.ts';
 import { persistReflection } from './reflectionWriteback.ts';
+import { persistDerivedReflection } from './reflectionPersist.ts';
 import { loadDirective } from './reflectDirectives.ts';
 import { buildReflectNotifyEvent, type ReflectNotifyPort } from './reflectionNotify.ts';
 import {
@@ -273,7 +274,10 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
     });
     throw new ReflectError('REFLECT_DISABLED', 'Reflect 已被参数开关关闭', { audit_id: audit });
   }
-  if (input.write_policy !== 'read_only' && flags.writeback === 'off') {
+  // 2026-12-08：自动落库（默认开）不需要审批凭证，因此不被 writeback=off 拦死；
+  // 带 approval_id 的审批写回仍受 writeback 档位约束，两条路互不放水。
+  const autoPersistRun = flags.autoPersist && input.write_policy === 'persist_observation' && !input.approval_id;
+  if (input.write_policy !== 'read_only' && flags.writeback === 'off' && !autoPersistRun) {
     const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
       ok: false, code: 'WRITE_NOT_SUPPORTED', query: auditQuery, write_policy: input.write_policy,
     });
@@ -425,6 +429,13 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
   try {
     provider = options.provider() ?? null;
     model = provider?.listModels().find((m) => m.model);
+    // 2026-12-08（实测修复）：`listModels()` 是路由台账——云端引擎未配置代理单价/配额时按
+    // 批次48 A16 不入表，于是「网关明明 usable、agens/openrouter 直调 200」却在这里被判
+    // LLM_UNAVAILABLE，反思页与派生知识全空。Reflect 的模型选择不依赖计价台账，
+    // 网关自证有可调用引擎时退化为「由网关按延时排队」，并如实标注网关自动选路。
+    if (!model && provider?.usable?.()) {
+      model = { model: 'gateway:auto', tier: 'free', price: 0, quota: Number.POSITIVE_INFINITY, used: 0 };
+    }
   } catch {
     provider = null;
   }
@@ -630,6 +641,25 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
         // 建议模式：只出候选，零派生记录（规格 G04.1）
         writebackStatus = 'suggested';
       } else {
+        // 2026-12-08：自动落库（默认开）——已过证据/冲突门槛的提案直接写派生知识，
+        // 不再要求 approval_id。失败只降级并写审计，绝不阻断反思结果。
+        if (flags.autoPersist && !input.approval_id) {
+          const saved = await persistDerivedReflection(options.storage, {
+            proposal, subject: options.approvalSubject ?? 'system:auto_persist', now: observedAt,
+          });
+          if (saved.persisted) {
+            writebackStatus = 'persisted';
+            reflectionIds = saved.reflection_id ? [saved.reflection_id] : [];
+            writebackAuditId = audit;
+          } else {
+            writebackStatus = 'not_requested';
+            writebackAuditId = await appendReflectAudit(options, requestId, projectId, startedAt, {
+              ok: false, code: 'WRITEBACK_SAVE_FAILED',
+              writeback_reject: `自动落库失败：${saved.reason ?? 'unknown'}`,
+              write_policy: input.write_policy,
+            });
+          }
+        } else
         // persist_observation：缺 approval_id 或后端无审批端口 → 零写入（规格 G04.2/G05）
         if (!input.approval_id || !options.storage.reflectApprovals || !options.approvalKey?.() || !options.approvalSubject) {
           writebackStatus = 'not_requested';

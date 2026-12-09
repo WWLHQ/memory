@@ -98,6 +98,22 @@ describe('R1/R2 只读 Reflect 服务', () => {
     await expect(run()).rejects.toMatchObject({ code: 'LLM_UNAVAILABLE' });
   });
 
+  it('网关 usable 但路由台账为空（云端未配代理计价）→ 不由 Reflect 判死，走网关自动选路', async () => {
+    // 2026-12-08：LlmGateway 的 listModels() 是路由台账，云端引擎未配单价/配额时不入表，
+    // 网关仍然 usable。旧判据把这种情况当成「没有真实模型」，反思与派生知识因此长期为 0。
+    const calls: string[] = [];
+    const provider = {
+      listModels: () => [],
+      usable: () => true,
+      async call(model: string) { calls.push(model); return { text: JSON.stringify(validOutput), tokens: 12 }; },
+    };
+    const { storage, run } = await setup({ provider: () => provider });
+    const result = await run();
+    expect(result.answer).toBe(validOutput.answer);
+    expect(calls).toEqual(['gateway:auto']);
+    expect((await storage.queryAudit({ action: 'reflect' }))[0].detail.ok).toBe(true);
+  });
+
   it('模型列表读取失败返回 LLM_UNAVAILABLE 并写审计', async () => {
     const { storage, run } = await setup({ provider: () => ({
       listModels() { throw new Error('provider unavailable'); },
@@ -290,6 +306,61 @@ describe('R1/R2 只读 Reflect 服务', () => {
     const { service } = await setup();
     await expect(reflectMemory(parseReflectInput({ query: 'q', project_id: 'P1', write_policy: 'persist_observation', approval_id: 'a' }), service))
       .rejects.toMatchObject({ code: 'WRITE_NOT_SUPPORTED' });
+  });
+
+  // 写回门槛要求 ≥2 条独立证据（不同 mem_id），因此自动落库用例用两条记忆 + 双源结论
+  const twoSourceOutput: ReflectionModelOutput = {
+    answer: '项目使用本地优先存储，且密钥不离开本机。',
+    conclusions: [{
+      text: '本地优先存储且密钥不出本机',
+      support: { kind: 'multi_source', method: 'evidence_coverage_v1', evidence_count: 2, contradiction_count: 0, calibrated_probability: null },
+      evidence_refs: ['E1', 'E2'],
+    }],
+    uncertainties: [], conflicts: [],
+  };
+  const twoSourceSetup = (options: Partial<ReflectionServiceOptions> = {}) => setup({
+    provider: () => new FakeReflectionProvider([JSON.stringify(twoSourceOutput)]), ...options,
+  }, [
+    reflectMemoryRow({ mem_id: 'm1', content: '项目使用本地优先存储。' }),
+    reflectMemoryRow({ mem_id: 'm2', content: '密钥不离开本机。' }),
+  ]);
+
+  it('2026-12-08 自动落库：persist_observation 无审批也直接写派生知识，结果标 persisted', async () => {
+    const { storage, service } = await twoSourceSetup();
+    const result = await reflectMemory(parseReflectInput({
+      query: '项目如何存储？', project_id: 'P1', write_policy: 'persist_observation',
+    }), service);
+    expect(result.writeback.status).toBe('persisted');
+    expect(result.writeback.reflection_ids).toHaveLength(1);
+    const rows = await storage.reflections.listReflections({ project_id: 'P1' });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].source_run_id).toBe('reflect-1');
+    // 免审批不等于免审计：成功审计存在且带写回状态
+    const audit = (await storage.queryAudit({ action: 'reflect' })).find((r) => r.detail?.ok === true);
+    expect(audit).toBeTruthy();
+  });
+
+  it('关掉 autoPersist → 回到「必须审批」，零写入', async () => {
+    const { storage, service } = await twoSourceSetup({ flags: { ...DEFAULT_REFLECT_FLAGS, autoPersist: false } });
+    await expect(reflectMemory(parseReflectInput({
+      query: '项目如何存储？', project_id: 'P1', write_policy: 'persist_observation',
+    }), service)).rejects.toMatchObject({ code: 'WRITE_NOT_SUPPORTED' });
+    expect(await storage.reflections.listReflections({ project_id: 'P1' })).toHaveLength(0);
+  });
+
+  it('自动落库失败不阻断反思：结果仍 ok，审计记 WRITEBACK_SAVE_FAILED', async () => {
+    const { storage, service } = await twoSourceSetup();
+    (storage.reflections as unknown as { saveReflection: () => Promise<void> }).saveReflection = async () => {
+      throw new Error('disk full');
+    };
+    const result = await reflectMemory(parseReflectInput({
+      query: '项目如何存储？', project_id: 'P1', write_policy: 'persist_observation',
+    }), service);
+    expect(result.ok).toBe(true);
+    expect(result.writeback.status).toBe('not_requested');
+    const failed = (await storage.queryAudit({ action: 'reflect' }))
+      .find((r) => r.detail?.code === 'WRITEBACK_SAVE_FAILED');
+    expect(failed).toBeTruthy();
   });
 
   it('S1-A：成功运行落 reflect_runs，审计当场标注可回放，可按 request_id 读回', async () => {

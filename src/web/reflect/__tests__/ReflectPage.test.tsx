@@ -89,8 +89,8 @@ describe('记忆反思工作台页面', () => {
     }
     expect(screen.queryByRole('button', { name: '导出结果' })).toBeNull();
     expect(screen.getByText('自动写回')).toBeTruthy();
-    // S2-4：写回不再写「未开放」，改为「需审批」；未登录时审批入口显示「需登录」
-    expect(screen.getAllByText('需审批').length).toBeGreaterThan(0);
+    // F3（2026-12-09）：默认档是自动落库、免人工审批；只有「建议」档才需审批
+    expect(screen.getAllByText('默认免审批').length).toBeGreaterThan(0);
     expect(screen.getByText('提案审批与执行')).toBeTruthy();
     expect(screen.getAllByText('需登录').length).toBeGreaterThan(0);
   });
@@ -113,21 +113,47 @@ describe('记忆反思工作台页面', () => {
     for (const quality of ['实读', '模型上报', '推导', '估算', '不可用']) {
       expect(within(view).getByText(quality, { exact: true })).toBeTruthy();
     }
-    // S2-4：审批 / 执行按角色开放（未登录成员列写「需登录」，管理员列「可用」）；派生记录队列仍未开放（S3 才做）
+    // F3：派生记录队列已是自动 stale/TTL 巡检，不再标「未开放」
     const approveRow = within(view).getByText('审批 / 执行').closest('tr');
     expect(approveRow).toHaveTextContent('需登录');
     expect(approveRow).toHaveTextContent('可用');
-    expect(within(view).getByText('派生记录队列').closest('tr')).toHaveTextContent('未开放');
+    expect(within(view).getByText('派生记录 stale/TTL 巡检').closest('tr')).toHaveTextContent('自动');
     expect(within(view).getByTestId('reflect-role-note')).toHaveTextContent('共享项目审批需管理员');
     expect(within(view).queryByText('LLM_UNAVAILABLE')).toBeNull();
     expect(within(view).getByText(/失败与空结果分开呈现/)).toBeTruthy();
+  });
+
+  it('默认自动落库（免审批），也保留只读档；模型不可用时常驻提示', async () => {
+    m.loadReflectHistory.mockResolvedValue(recordedHistory);
+    await openQuery();
+    // 默认写策略 = persist_observation（用户 2026-12-08：人工审批太麻烦）
+    fireEvent.click(screen.getByTestId('reflect-run'));
+    await waitFor(() => expect(m.runReflect).toHaveBeenCalledWith(expect.objectContaining({ write_policy: 'persist_observation' })));
+    // 切回只读档后必须发 read_only，不许偷偷落库
+    m.runReflect.mockClear();
+    fireEvent.change(screen.getByTestId('reflect-write-policy'), { target: { value: 'read_only' } });
+    fireEvent.click(screen.getByTestId('reflect-run'));
+    await waitFor(() => expect(m.runReflect).toHaveBeenCalledWith(expect.objectContaining({ write_policy: 'read_only' })));
+  });
+
+  it('模型没接通 → 页面常驻提示「反思模型没有接通」，并指向参数页引擎', async () => {
+    m.loadReflectHistory.mockResolvedValue({
+      reflect: [{ request_id: 'req_model_down', action: 'reflect', ts: recordedAt, project_id: 'P1',
+        detail: { ok: false, code: 'LLM_UNAVAILABLE', error: '未配置真实模型' } }],
+      feedback: [], runs: [],
+    });
+    render(<ReflectPage />);
+    const banner = await screen.findByTestId('reflect-model-down');
+    expect(banner).toHaveTextContent('反思模型没有接通');
+    expect(banner).toHaveTextContent('参数 → 模型引擎');
+    expect(banner).toHaveTextContent('不会用模板或旧结论冒充');
   });
 
   it('查询只发真实只读参数，证据反馈写事件且结果时间来自审计', async () => {
     m.loadReflectHistory.mockResolvedValue(recordedHistory);
     await openQuery();
     fireEvent.change(screen.getByLabelText(/^项目$/), { target: { value: 'P1' } });
-    fireEvent.click(screen.getByRole('button', { name: '开始只读反思' }));
+    fireEvent.click(screen.getByRole('button', { name: '开始反思' }));
     expect(await screen.findByTestId('reflect-result')).toHaveTextContent('真实模型返回的综合结论。');
     expect(m.runReflect).toHaveBeenCalledWith(expect.objectContaining({ query: '总结项目', project_id: 'P1', budget: 'medium' }));
     const expectedTime = new Date(recordedAt).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' });
@@ -142,7 +168,7 @@ describe('记忆反思工作台页面', () => {
   it('模型不可用时只显示真实错误，不显示演示结果或伪造状态失败', async () => {
     m.runReflect.mockRejectedValueOnce(new Error('LLM_UNAVAILABLE：未配置真实模型'));
     await openQuery();
-    fireEvent.click(screen.getByRole('button', { name: '开始只读反思' }));
+    fireEvent.click(screen.getByRole('button', { name: '开始反思' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('模型不可用');
     expect(screen.queryByTestId('reflect-result')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '状态' }));
@@ -178,7 +204,7 @@ describe('记忆反思工作台页面', () => {
   it('缺失 usage 显示不可用，不补零', async () => {
     m.runReflect.mockResolvedValueOnce({ ...result, usage: { ...result.usage, tokens: { ...result.usage.tokens, total: { value: null, quality: 'unavailable', source: 'provider' } } } });
     await openQuery();
-    fireEvent.click(screen.getByRole('button', { name: '开始只读反思' }));
+    fireEvent.click(screen.getByRole('button', { name: '开始反思' }));
     const view = await screen.findByTestId('reflect-result');
     const token = within(view).getByText('Token 总量').closest('dt')?.nextElementSibling;
     expect(token).toHaveTextContent('不可用');
@@ -282,7 +308,7 @@ describe('记忆反思工作台页面', () => {
   it('结果存在但审计回读失败时明确显示审计时间不可用', async () => {
     m.loadReflectHistory.mockResolvedValueOnce({ reflect: [], feedback: [], runs: null }).mockRejectedValueOnce(new Error('审计读取失败'));
     await openQuery();
-    fireEvent.click(screen.getByRole('button', { name: '开始只读反思' }));
+    fireEvent.click(screen.getByRole('button', { name: '开始反思' }));
     const view = await screen.findByTestId('reflect-result');
     expect(view).toHaveTextContent('审计时间不可用');
     expect(view).toHaveTextContent('真实模型返回的综合结论。');
@@ -333,6 +359,20 @@ describe('S1-5 记录签改读运行记录（reflect_runs）', () => {
     expect(screen.getByText('总结项目', { exact: false })).toBeTruthy();
   });
 
+  it('F3：运行记录为空但审计有历史 → 审计兜底 + 明示「不回填」，不伪造完整回答', async () => {
+    m.loadReflectHistory.mockResolvedValue({ reflect: recordedHistory.reflect, feedback: [], runs: [] });
+    render(<ReflectPage />);
+    await waitFor(() => expect(m.loadReflectHistory).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
+
+    const note = await screen.findByTestId('reflect-runs-audit-fallback');
+    expect(note).toHaveTextContent('不会回填');
+    expect(screen.getByText('总结项目', { exact: false })).toBeTruthy();
+    // 审计不是运行记录：不得出现可回放记录表格，也不得出现伪造的完整回答
+    expect(screen.queryByTestId('reflect-runs-table')).toBeNull();
+    expect(screen.queryByText('本机还没有运行记录')).toBeNull();
+  });
+
   it('运行记录为空 → 空态写清原因（开关可能未开），不显示伪造记录', async () => {
     m.loadReflectHistory.mockResolvedValue({ reflect: [], feedback: [], runs: [] });
     render(<ReflectPage />);
@@ -364,7 +404,7 @@ function signedInAs(role: 'admin' | 'member', user_id = 'u1') {
 async function runSuggested(payload: ReflectPayload = suggested) {
   m.runReflect.mockResolvedValue(payload);
   await openQuery();
-  fireEvent.click(screen.getByRole('button', { name: '开始只读反思' }));
+  fireEvent.click(screen.getByRole('button', { name: '开始反思' }));
   return screen.findByTestId('reflect-writeback-suggested');
 }
 
