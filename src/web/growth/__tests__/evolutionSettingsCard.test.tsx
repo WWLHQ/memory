@@ -20,7 +20,7 @@ function rec(ts: number, negatives: number, total = 1): AuditRecord {
 
 
 describe('EvolutionSettingsCard（M0-5）', () => {
-  it('默认渲染：mode=suggest + 4 个频率输入 + 可行性文案', () => {
+  it('默认渲染：mode=auto + 4 个频率输入 + 可行性文案', () => {
     render(
       <EvolutionSettingsCard
         evolution={DEFAULT_EVOLUTION}
@@ -29,7 +29,7 @@ describe('EvolutionSettingsCard（M0-5）', () => {
         onSave={() => {}}
       />,
     );
-    expect((screen.getByTestId('evolution-mode') as HTMLSelectElement).value).toBe('suggest');
+    expect((screen.getByTestId('evolution-mode') as HTMLSelectElement).value).toBe('auto');
     expect(screen.getByTestId('expr-input-decay')).toBeInTheDocument();
     expect(screen.getByTestId('expr-input-self_growth')).toBeInTheDocument();
     expect(screen.getByTestId('feasibility').textContent).toContain('可行性');
@@ -104,7 +104,7 @@ describe('EvolutionSettingsCard（M0-5）', () => {
     fireEvent.click(screen.getByTestId('evolution-save'));
     expect(onSave).toHaveBeenCalledTimes(1);
     const [e, x] = onSave.mock.calls[0];
-    expect(e.mode).toBe('suggest');
+    expect(e.mode).toBe('auto');
     expect((x as ScheduleExprs).self_growth).toBe(DEFAULT_SCHEDULE_EXPRS.self_growth);
     expect(screen.getByTestId('evolution-saved').textContent).toBe('已保存');
   });
@@ -159,6 +159,6 @@ describe('EvolutionSettingsCard（M0-5）', () => {
     const [e] = onSave.mock.calls[0];
     expect(e.suggestion_ttl_days).toBe(30);
     // 同一次保存不改进化模式与调度节奏
-    expect(e.mode).toBe('suggest');
+    expect(e.mode).toBe('auto');
   });
 });

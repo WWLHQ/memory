@@ -100,6 +100,7 @@ import {
   createReconciler, applyScanToStore, defaultAgentSources, scanSessionLogs, webchatExportSource,
   type CollectorCursor, type ScanResult,
 } from '../core/memagent/sessionCollector.ts';
+import { importTraeSessions } from '../core/memagent/traeImport.ts';
 import { DAEMON_DIR_NAME, drainCollectPending, PENDING_DIR_NAME } from '../core/memagent/collectDaemon.ts';
 import { SessionStore } from '../core/memagent/sessionStore.ts';
 import { storageForAccount } from '../core/memagent/mcpAccountStorage.ts';
@@ -5923,6 +5924,88 @@ async function bootstrap(): Promise<void> {
         ...(lastApply ? { last: { written: lastApply.written, filtered: lastApply.filtered, failed: lastApply.failed, ts: lastApply.ts } } : {}),
       },
     };
+  });
+
+  // ── Trae CN 加密会话库显式采集（2026-12-10）─────────────────────────────
+  // 密钥只在 Trae 运行时可读，解密 800MB+ 库耗时数十秒：不进自动采集循环，只由接入页显式触发。
+  // 主进程持有密钥与明文库（临时目录，用完即删）；IPC 只回统计，不回密钥/路径/正文。
+  let traeImportInFlight = false;
+  handleIpc(IPC.traeImport, async (_e, sessionId?: unknown) => {
+    const gate = requireDataUse(sessionId, IPC.traeImport);
+    if (!gate.ok) return { ok: false, error: gate.error, sessions: 0, turns: 0 };
+    if (!sessionStore) return { ok: false, error: '会话存储未初始化（见启动日志 session:store-init-failed）', sessions: 0, turns: 0 };
+    if (traeImportInFlight) return { ok: false, error: 'Trae 会话采集正在进行，请稍后查看覆盖表', sessions: 0, turns: 0 };
+
+    const appData = process.env.APPDATA
+      ?? (process.platform === 'win32' ? join(process.env.USERPROFILE ?? '', 'AppData', 'Roaming') : '');
+    const dbPath = join(appData, 'Trae CN', 'ModularData', 'ai-agent', 'database.db');
+    // 开发态用仓库 tools/；打包态脚本随 extraResources 落在 <resources>/trae-tools/。
+    const scriptPath = app.isPackaged
+      ? join(process.resourcesPath, 'trae-tools', 'trae-key-scan.py')
+      : join(process.cwd(), 'tools', 'trae-key-scan.py');
+
+    traeImportInFlight = true;
+    const started = Date.now();
+    try {
+      const result = await importTraeSessions({ dbPath, scriptPath });
+      if (!result.ok || !result.prepared) {
+        void mlog('trae:import-failed', { error: result.error, ms: Date.now() - started });
+        actionLog('trae', 'import-failed', { error: result.error, ms: Date.now() - started }, { level: 'warn' });
+        return {
+          ok: false, error: result.error, sessions: 0, turns: 0,
+          ...(result.keyMode ? { keyMode: result.keyMode } : {}),
+        };
+      }
+
+      // 会话层落库：与常规采集同口径（ensureSessions 建实体 + appendTurns 幂等 + 审计）。
+      // 只写会话轮次，不产 memories——正文的记忆层由常规采集器按 L0 口径另走，这里不伪造记忆。
+      requireSessionContext(sessionId, IPC.traeImport);
+      const prepared = result.prepared;
+      const ids = sessionStore.ensureSessions(prepared);
+      const sr = sessionStore.appendTurns(prepared);
+      sessionStore.linkTurnMemories(sr.session_ids);
+      try {
+        await storage.appendAudit({
+          request_id: `req_trae_${Date.now()}`,
+          action: 'session_ingest' as AuditAction,
+          ts: Date.now(),
+          project_id: 'P1',
+          enterprise_id: tenantTriple.enterprise_id,
+          team_id: tenantTriple.team_id,
+          detail: {
+            source: 'trae-import', sessions_created: sr.sessionsCreated, sessions_updated: sr.sessionsUpdated,
+            turns_inserted: sr.turnsInserted, turns_skipped: sr.turnsSkipped,
+            key_mode: result.keyMode ?? 'unknown', ms: Date.now() - started,
+          },
+        });
+      } catch (e) {
+        void mlog('trae:audit-failed', { error: String((e as Error)?.message ?? e) });
+      }
+      void mlog('trae:import-done', {
+        sessions: result.sessions, turns: result.turns, inserted: sr.turnsInserted,
+        created: Object.keys(ids).length, ms: Date.now() - started,
+      });
+      actionLog('trae', 'import-done', {
+        sessions: result.sessions, turns: result.turns, inserted: sr.turnsInserted, ms: Date.now() - started,
+      });
+      return {
+        ok: true,
+        sessions: result.sessions,
+        turns: result.turns,
+        inserted: sr.turnsInserted,
+        skipped: sr.turnsSkipped,
+        ...(result.samples ? { samples: result.samples } : {}),
+        ...(result.keyMode ? { keyMode: result.keyMode } : {}),
+        ...(result.elapsedMs !== undefined ? { elapsedMs: result.elapsedMs } : {}),
+        ...(result.scannedMb !== undefined ? { scannedMb: result.scannedMb } : {}),
+      };
+    } catch (e) {
+      const msg = String((e as Error)?.message ?? e);
+      void mlog('trae:import-exception', { error: msg });
+      return { ok: false, error: `采集异常：${msg.slice(0, 200)}`, sessions: 0, turns: 0 };
+    } finally {
+      traeImportInFlight = false;
+    }
   });
 
   handleIpc(IPC.sessionHandoff, async (_e, payload?: unknown, sessionId?: unknown) => {

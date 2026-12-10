@@ -9,6 +9,7 @@ import { currentSessionId } from '../shared/session.ts';
 import type { DockResult } from './dock.ts';
 import { loadCollectorStatus, type CollectorView } from './statusbar.ts';
 import { loadPendingWrites } from './taskpane.ts';
+import { readL0WriteState } from '../shared/l0WriteState.ts';
 import type { NavStatusSource } from '../shared/navStatusChannel.ts';
 import { listMcpPending } from '../shared/mcpPending.ts';
 
@@ -55,8 +56,19 @@ const errText = (e: unknown): string => String((e as Error)?.message ?? e);
 
 /** MCP 写入兜底队列：只取真实计数（正文不在返回值里，壳内也拿不到） */
 export async function loadPendingCount(): Promise<DockResult<number>> {
-  const r = await loadPendingWrites();
+  let r = await loadPendingWrites();
   if (r.status !== 'ok') return { status: r.status, detail: r.detail };
+  if (r.view.count > 0) {
+    // 2026-12-10 用户反馈「写入兜底好久不消」：解锁后不能干等下一次 MCP 写入才重放。
+    // getWriteStatus 在内核已解锁时会顺带重放 pending；这里主动触发一次并重读真实计数。
+    try {
+      const st = await readL0WriteState();
+      if (st.unlocked === true) {
+        const again = await loadPendingWrites();
+        if (again.status === 'ok') r = again;
+      }
+    } catch { /* 读不到就保持原计数，下一轮 12s 再试 */ }
+  }
   return { status: 'ok', view: r.view.count };
 }
 

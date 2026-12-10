@@ -1492,11 +1492,11 @@ export function unsupportedAgentSessionSources(o: DefaultSourcesOpts = {}): Unsu
     out.push({ agent, path, reason });
   };
   add('Trae Code CN', join(appData, 'Trae CN', 'ModularData', 'ai-agent', 'database.db'),
-    '会话库为加密 SQLite（文件头非 SQLite），当前无解密/读取器；原 ~/.trae/sessions 不存在');
-  add('Cursor', join(home, '.cursor'),
-    '只有 mcp.json，没有可读会话文件；原 ~/.cursor/sessions 不存在');
+    '会话库是加密数据库（database.db 文件头非 SQLite），本版没有解密读取器，无法自动采集');
+  // 2026-12-10 修正：~/.cursor 目录本身不等于「有会话但读不了」——它通常只有 mcp.json。
+  // 只有真的存在 state.vscdb 时才归为「暂不支持读取」，否则统一走 no_store（未发现会话）。
   add('Cursor', join(appData, 'Cursor', 'User', 'globalStorage', 'state.vscdb'),
-    'VS Code 全局状态库，不是稳定会话文件；未适配');
+    'VS Code 全局状态库（state.vscdb），本版未适配读取');
   add('Gemini CLI', join(home, '.gemini'),
     '本机未发现会话文件；原 ~/.gemini/sessions 路径不成立，未硬扫');
   add('Qwen Code', join(home, '.qwen'),
@@ -1538,10 +1538,10 @@ const AGENT_SESSION_RULES: Record<string, AgentSessionRule> = {
   'qoder cn': { sources: ['qoder-cn'], unsupportedAgent: 'Qoder CN' },
   'deepseek harness': { sources: ['deepseek-harness'] },
   'workbuddy': { sources: ['workbuddy', 'workbuddy-projects'] },
-  'qwen code': { sources: [], unsupportedAgent: 'Qwen Code', noStoreReason: '本机未发现 ~/.qwen（Qwen Code 未安装或没有会话文件）' },
+  'qwen code': { sources: [], unsupportedAgent: 'Qwen Code', noStoreReason: '本机未安装 ~/.qwen（Qwen Code 未安装，或没有可读会话文件）' },
   'trae code cn': { sources: [], unsupportedAgent: 'Trae Code CN', noStoreReason: '本机未发现 Trae CN 会话库' },
   'zcode': { sources: ['zcode'], noStoreReason: '本机未发现 ~/.zcode/cli/db/db.sqlite' },
-  'cursor': { sources: [], unsupportedAgent: 'Cursor', noStoreReason: '本机未发现 Cursor 会话文件' },
+  'cursor': { sources: [], noStoreReason: '未发现 Cursor 会话库（~/.cursor 只有 mcp.json，state.vscdb 不存在）' },
   'scnet 计算服务': { sources: ['scnet'], noStoreReason: '本机未发现 SCNet 会话目录' },
 };
 

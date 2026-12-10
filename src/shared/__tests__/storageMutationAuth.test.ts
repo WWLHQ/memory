@@ -57,6 +57,13 @@ describe('authorizeStorageMutation · P0-3 审计写入', () => {
     }
   });
 
+  it('成员可写判重回归审计（2026-12-10 手动触发被拒回归）', () => {
+    for (const action of ['insufficient_samples', 'weight_regression', 'weight_tuned']) {
+      const v = authorizeStorageMutation({ mutation: 'appendAudit', session: MEMBER, incoming: audit({ action }) });
+      expect(v.ok).toBe(true);
+    }
+  });
+
   it('成员伪造 security_change / admin_seed 等管理审计一律拒绝；管理员放行', () => {
     for (const action of ['security_change', 'admin_seed', 'login', 'role_change', 'audit_delete', 'param_save']) {
       expect(authorizeStorageMutation({
@@ -123,7 +130,8 @@ describe('authorizeStorageMutation · createProject', () => {
 
 describe('authorizeStorageMutation · P1-1 审计白名单', () => {
   it('白名单外的动作（含内部定时/系统动作）一律拒绝', () => {
-    for (const action of ['schedule_run', 'weight_tuned', 'l0_auth_grant', 'mcp_tool_unknown']) {
+    // weight_tuned 已于 2026-12-10 放行（判重回归的普通维护动作），不再属于拒绝清单
+    for (const action of ['schedule_run', 'l0_auth_grant', 'mcp_tool_unknown']) {
       expect(authorizeStorageMutation({
         mutation: 'appendAudit', session: MEMBER, incoming: audit({ action }),
       }).ok).toBe(false);

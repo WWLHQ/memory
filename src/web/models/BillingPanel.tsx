@@ -72,7 +72,7 @@ function CredentialCell(props: {
   const v = props.view;
   const needsManagement = v.id === 'openrouter';
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 220 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 200 }}>
       <span className="dim" data-testid={`billing-key-state-${v.id}`}>
         {v.keySet
           ? `已配置（${v.credentialSource === 'billing' ? '独立 billing 槽' : '沿用推理 key'}）`
@@ -165,7 +165,8 @@ export function BillingPanel(p: Props) {
       {p.views.length === 0 ? (
         <div className="dim" data-testid="billing-empty" style={{ padding: '6px 0' }}>尚无引擎配置</div>
       ) : (
-        <table className="tbl" style={{ width: '100%', marginTop: 8 }}>
+        <div className="billing-table-wrap">
+        <table className="tbl billing-table" style={{ marginTop: 8 }}>
           <thead>
             <tr>
               <th>引擎</th>
@@ -204,6 +205,7 @@ export function BillingPanel(p: Props) {
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </div>
   );

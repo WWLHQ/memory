@@ -5,7 +5,7 @@ import { buildRankSamples, proposeWeightStep } from '../evolution/rankWeightStep
 import { adoptSuggestedWeightStep, runEvolutionRound, validWeightStepProposal } from '../evolution/loop.ts';
 import { InMemoryStorage } from '../storage.ts';
 import { growthConfigFromLedger, saveGrowthConfigToLedger } from '../paramsSnapshot.ts';
-import { DEFAULT_RECALL_WEIGHTS, normalizeGrowthConfig } from '../../../shared/growthConfig.ts';
+import { DEFAULT_EVOLUTION, DEFAULT_RECALL_WEIGHTS, normalizeGrowthConfig } from '../../../shared/growthConfig.ts';
 import type { AuditRecord } from '../types.ts';
 
 const DAY = 24 * 3600 * 1000;
@@ -91,7 +91,9 @@ describe('adoptSuggestedWeightStep（手动采纳）', () => {
 
   it('进化轮 suggest 模式只产建议不写配置', async () => {
     const storage = new InMemoryStorage();
-    await saveGrowthConfigToLedger(storage, normalizeGrowthConfig({}), { requestId: 'seed', form: 'desktop' });
+    await saveGrowthConfigToLedger(storage, normalizeGrowthConfig({
+      evolution: { ...DEFAULT_EVOLUTION, mode: 'suggest' },
+    }), { requestId: 'seed', form: 'desktop' });
     for (const a of [...rankChain('r1', NOW - DAY), ...rankChain('r2', NOW - DAY / 2)]) await storage.appendAudit(a);
     await runEvolutionRound(storage, { requestId: 'evo1', form: 'desktop', now: NOW });
     const cfg = growthConfigFromLedger(await storage.listMemories({}));

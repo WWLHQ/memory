@@ -36,7 +36,7 @@ describe('SessionCoverageCard', () => {
     expect(screen.queryByTestId('coverage-deepseek-harness')).toBeNull();
   });
 
-  it('接入页每张卡都出现在覆盖列表：已适配/不可读/无文件分别标注', async () => {
+  it('接入页每张卡都出现在覆盖列表：已适配/暂不支持/未发现会话分别标注', async () => {
     hostCall.mockResolvedValue({
       ok: true,
       health: { sessions: 5, turns: 12 },
@@ -54,9 +54,9 @@ describe('SessionCoverageCard', () => {
     expect(screen.getByText('已适配 3/5')).toBeTruthy();
     expect(screen.getByTestId('coverage-state-Claude Code').textContent).toBe('采集中');
     expect(screen.getByTestId('coverage-state-Codex').textContent).toBe('已适配·暂无会话');
-    expect(screen.getByTestId('coverage-state-Trae Code CN').textContent).toBe('不可读');
+    expect(screen.getByTestId('coverage-state-Trae Code CN').textContent).toBe('暂不支持读取');
     expect(screen.getByTestId('coverage-Trae Code CN').textContent).toContain('会话库为加密 SQLite');
-    expect(screen.getByTestId('coverage-state-Qwen Code').textContent).toBe('无会话文件');
+    expect(screen.getByTestId('coverage-state-Qwen Code').textContent).toBe('未发现会话');
   });
 
   it('宿主未连接：显示桌面端未连接，不把异常当 0 条', async () => {

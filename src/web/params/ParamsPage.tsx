@@ -149,7 +149,8 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  const TABS = ['记忆策略', '召回', '成本与队列', '系统', '高级'] as const;
+  // 2026-12-10 用户要求：反思独立成页签，不再塞在「召回」里
+  const TABS = ['记忆策略', '召回', '反思', '成本与队列', '系统', '高级'] as const;
   const savedAtText = lastSavedAt ? fmtShort(lastSavedAt) : '时间未记录';
   const statusLabel = changed.length
     ? `${changed.length} 项未保存`
@@ -233,7 +234,17 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
               <div className="af-ph"><h3>强制召回</h3><span className="hint">A/B/C 独立保存 · 宿主配置</span></div>
               <div className="af-pb"><RecallHardCard /></div>
             </section>
-            <section className="af-panel" data-testid="param-group-reflect" style={{ marginTop: 14 }}>
+            <section className="af-panel" data-testid="param-group-recall-enhance" style={{ marginTop: 14 }}>
+              <div className="af-ph"><h3>召回增强</h3><span className="hint">params:v1 · 保存后生效</span></div>
+              <div className="af-pb">
+                <RecallEnhanceCard cfg={cfg} onChange={(next, label) => { setCfg(next); track(label); }} />
+              </div>
+            </section>
+          </div>
+
+          {/* 反思：反思参数卡单独成页签（2026-12-10 用户要求） */}
+          <div hidden={tab !== 2} data-testid="params-pane-2">
+            <section className="af-panel" data-testid="param-group-reflect">
               <div className="af-ph"><h3>反思（Reflect）</h3><span className="hint">params:v1 · 保存后生效</span></div>
               <div className="af-pb">
                 <ReflectFlagsCard
@@ -241,15 +252,12 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
                   onChange={(next, label) => { setCfg(next); track(label); }}
                   onRollback={rollbackRing}
                 />
-                <div style={{ marginTop: 14 }}>
-                  <RecallEnhanceCard cfg={cfg} onChange={(next, label) => { setCfg(next); track(label); }} />
-                </div>
               </div>
             </section>
           </div>
 
           {/* 成本与队列：计价 + 补炼队列 */}
-          <div className="cx-grid2" hidden={tab !== 2} data-testid="params-pane-2">
+          <div className="cx-grid2" hidden={tab !== 3} data-testid="params-pane-3">
             <section className="af-panel" data-testid="param-group-cost">
               <div className="af-ph"><h3>计价与配额</h3><span className="hint">params:v1 · 成本页同源</span></div>
               <div className="af-pb">
@@ -263,7 +271,7 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
           </div>
 
           {/* 系统：数据位置 / 自动备份 / 后台常驻 / 审计与同步 */}
-          <div hidden={tab !== 3} data-testid="params-pane-3">
+          <div hidden={tab !== 4} data-testid="params-pane-4">
             <div className="cx-grid2 params-system">
               <section className="af-panel" data-testid="param-group-data">
                 <div className="af-ph"><h3>数据位置</h3><span className="hint">桌面壳真实落盘</span></div>
@@ -289,7 +297,7 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
           </div>
 
           {/* 高级：底层参数 */}
-          <div hidden={tab !== 4} data-testid="params-pane-4">
+          <div hidden={tab !== 5} data-testid="params-pane-5">
             <section className="af-panel" data-testid="param-group-dev">
               <div className="af-ph"><h3>开发者模式</h3><span className="hint">{DEV_FIELD_COUNT} 项 · 仅记录，不生效</span></div>
               <div className="af-pb">

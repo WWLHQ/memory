@@ -29,6 +29,11 @@ export const IPC = {
   mcpClientEnable: 'mcp:clientEnable',
   collectorTriggerNow: 'collector:triggerNow',
   collectorStatus: 'collector:status',
+  /**
+   * Trae CN 加密会话库显式采集（2026-12-10）：扫描进程内密钥 → SQLCipher4 解密 → 读会话 → 落库。
+   * 需登录会话（admin/member 放行）；密钥只在主进程内存流动，通道只回统计，不回密钥/路径/正文。
+   */
+  traeImport: 'trae:import',
   /** 跨 Agent 会话共享 Phase 1：列表 / 详情 / 健康度（只读；MCP 侧 Phase 2 再接） */
   sessionList: 'session:list',
   sessionGet: 'session:get',

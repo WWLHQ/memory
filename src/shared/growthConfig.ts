@@ -214,7 +214,9 @@ export interface EvolutionConfig {
  * `recall_tagged=10` 是 M2 评估器的最小带标签样本，改造前无对应常量（此前从未验证过召回权重）。
  */
 export const DEFAULT_EVOLUTION: EvolutionConfig = {
-  mode: 'suggest',
+  // 2026-12-09：用户要求「生长不要只出建议、从不采纳」——默认改为 auto。
+  // 统计门槛、护栏、冷却期与回诊计划一条不改；只是不再要求用户再点一次「采纳」。
+  mode: 'auto',
   window: { dedup_days: 30, recall_days: 7, dispatch_days: 30 },
   sample_top_n: 20,
   min_samples: { dedup_total: 40, dedup_negatives: 10, recall_count: 30, recall_tagged: 10, dispatch_tagged: 10 },
@@ -283,7 +285,8 @@ export function cloneDefaultEvolution(mode: EvolutionMode = DEFAULT_EVOLUTION.mo
 export function normalizeEvolutionConfig(raw: unknown): EvolutionConfig {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const mode: EvolutionMode =
-    r.mode === 'off' || r.mode === 'auto' || r.mode === 'suggest' ? r.mode : 'suggest';
+    r.mode === undefined ? DEFAULT_EVOLUTION.mode
+      : r.mode === 'off' || r.mode === 'auto' || r.mode === 'suggest' ? r.mode : 'suggest';
   if (!validEvolutionBody(r)) return cloneDefaultEvolution(mode);
   const w = r.window as unknown as EvolutionWindow;
   const m = r.min_samples as unknown as EvolutionMinSamples;

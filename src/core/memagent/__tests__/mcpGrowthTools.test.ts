@@ -59,10 +59,10 @@ async function seedSuggestion(storage: InMemoryStorage, ts = NOW - 1000, withEva
 }
 
 describe('批次 B：growthCardSummary（卡片进化行，纯函数）', () => {
-  it('默认配置：模式 suggest ｜ 暂无评估记录；growth_op 有建议 → 已产建议待采纳', () => {
+  it('默认配置：模式 auto ｜ 暂无评估记录；growth_op 有建议 → 已产建议待采纳', () => {
     const row = growthCardSummary([], [], NOW);
     expect(row.label).toBe('进化');
-    expect(row.value).toContain('模式 suggest');
+    expect(row.value).toContain('模式 auto');
     expect(row.value).toContain('暂无评估记录');
 
     const audits = [{
@@ -221,7 +221,7 @@ describe('批次 B/C/D：runGrowthEvolveTool（MCP 编排）', () => {
     const before = (await storage.queryAudit({})).length;
     const r = await runGrowthEvolveTool(storage, { action: 'status' }, { form: 'desktop', now: NOW });
     expect(r.action).toBe('status');
-    expect(r.mode).toBe('suggest');
+    expect(r.mode).toBe('auto');
     expect(r.weights).toEqual({ ...DEFAULT_RECALL_WEIGHTS });
     expect(r.latest_eval?.event).toBe('suggest_recall_weights');
     expect(r.suggestion?.to).toEqual(SUGGEST_TO);
@@ -509,7 +509,7 @@ describe('OPT-5：建议 TTL + 采纳预估（growth_evolve 编排）', () => {
     const r = await runGrowthEvolveTool(storage, { action: 'status' }, { form: 'desktop', now: NOW });
     expect(r.suggestion_ttl_days).toBe(14);
     expect(r.suggestion?.expired).toBe(true); // 用 14 算过期，不用 0/∞ 冒充
-    expect(r.mode).toBe('suggest'); // M-OPT5-5：新键缺失不把整块打回默认
+    expect(r.mode).toBe('auto'); // M-OPT5-5：新键缺失不把整块打回默认（2026-12-09 默认档已改 auto）
 
     await expect(runGrowthEvolveTool(storage, { action: 'preview', window_days: 0 }, { form: 'desktop', now: NOW, account: ADMIN }))
       .rejects.toThrow('window_days');

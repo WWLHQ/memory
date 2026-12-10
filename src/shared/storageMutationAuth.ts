@@ -45,6 +45,9 @@ const MEMBER_AUDIT_ACTIONS = new Set<string>([
   'recall_breach', 'cold_recall', 'evidence_thin', 'conflict_resolve', 'merge',
   'mode_dispatch', 'mode_feedback', 'dispatch_config_applied', 'dispatch_config_fallback',
   'depth_guard', 'conflict_arbitrated', 'rerank_fallback', 'mcp_call', 'mcp_timing',
+  // 2026-12-10：判重回归的三个审计动作属普通内核维护动作（不是管理/安全动作）。
+  // 缺失时成员点「手动触发」会被 appendAudit 拒绝，页面只能显示「内核暂不可达」。
+  'insufficient_samples', 'weight_regression', 'weight_tuned',
 ]);
 
 function fail(reason: string): StorageMutationVerdict {

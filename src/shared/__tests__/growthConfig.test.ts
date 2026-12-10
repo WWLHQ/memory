@@ -211,8 +211,8 @@ describe('反馈回灌策略 feedback_policy（GAP-2 契约层）', () => {
 
 // ==================== M0：自我进化配置（规格 SELF-EVOLUTION §2 / AC M0-5） ====================
 describe('M0 evolution 配置（默认值必须等于改造前常量）', () => {
-  it('默认值与 regression.ts 历史常量逐字对齐，且 mode 默认 suggest', () => {
-    expect(DEFAULT_EVOLUTION.mode).toBe('suggest');
+  it('默认值与 regression.ts 历史常量逐字对齐，且 mode 默认 auto（2026-12-09 起）', () => {
+    expect(DEFAULT_EVOLUTION.mode).toBe('auto');
     expect(DEFAULT_EVOLUTION.window.dedup_days).toBe(REGRESSION_WINDOW_DAYS);
     expect(DEFAULT_EVOLUTION.window.recall_days).toBe(RECALL_SUGGEST_WINDOW_DAYS);
     expect(DEFAULT_EVOLUTION.min_samples.dedup_total).toBe(MIN_SAMPLES);
@@ -230,9 +230,11 @@ describe('M0 evolution 配置（默认值必须等于改造前常量）', () => 
   });
 
   it('M0-5：mode 非法 → suggest，绝不回退 auto', () => {
-    for (const bad of ['AUTO', 'on', '', null, 1, undefined]) {
+    for (const bad of ['AUTO', 'on', '', null, 1]) {
       expect(normalizeEvolutionConfig({ ...DEFAULT_EVOLUTION, mode: bad }).mode).toBe('suggest');
     }
+    // 缺省（undefined）= 没配置过 → 默认档 auto；只有显式脏值才降级 suggest
+    expect(normalizeEvolutionConfig({ ...DEFAULT_EVOLUTION, mode: undefined }).mode).toBe('auto');
     expect(EVOLUTION_MODES).toEqual(['off', 'suggest', 'auto']);
   });
 

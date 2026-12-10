@@ -79,7 +79,7 @@ describe('REQ-014 T6 · buildNavStatus（真实状态 → 条目）', () => {
 
   it('写入兜底积压 → warn + 计数（pending ≠ 成功）', () => {
     expect(buildNavStatus({ pendingWrites: { count: 2 } })).toEqual([
-      { key: 'l0-pending', label: '写入兜底 2 条待解冻', tone: 'warn', count: 2 },
+      { key: 'l0-pending', label: '写入兜底 2 条待入库', tone: 'warn', count: 2 },
     ]);
     expect(buildNavStatus({ pendingWrites: { count: 0 } })).toEqual([]);  // 0 不出条目
   });

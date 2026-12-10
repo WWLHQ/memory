@@ -23,6 +23,16 @@ describe('ParamsPage (P5-T4 编排)', () => {
     expect(screen.queryByTestId('llm-engine-card')).toBeNull();
   });
 
+  it('反思独立页签：反思卡只挂在「反思」页签内', async () => {
+    render(<ParamsPage />);
+    expect(screen.getByTestId('params-tab-2')).toHaveTextContent('反思');
+    expect(screen.getByTestId('params-pane-2')).toHaveAttribute('hidden');
+    expect(screen.getByTestId('param-group-reflect').closest('[data-testid="params-pane-2"]')).not.toBeNull();
+
+    fireEvent.click(screen.getByTestId('params-tab-2'));
+    expect(screen.getByTestId('params-pane-2')).not.toHaveAttribute('hidden');
+  });
+
   it('改档位 → 待保存列表 + 保存 toast（G6 request_id，内核回执驱动）', async () => {
     render(<ParamsPage />);
     await waitFor(() => expect(screen.getByTestId('speed-mid')).toBeChecked());

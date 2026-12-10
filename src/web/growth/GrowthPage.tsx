@@ -8,6 +8,7 @@
 //   · Δ 曲线 = 真实 weight_tuned / growth_op 审计事件（无记录则空态）
 //   · 调度 / 权重 / 阈值 = 真实配置（非演示数据）
 import { useEffect, useMemo, useState } from 'react';
+import { uiLog } from '../shared/actionLog.ts';
 import type {
   DeltaMetric, DeltaPoint, DimKey, DimWeights, GrowthAuditEntry, GrowthMetrics, GrowthReceipt,
   Layer, LayerThresholds, ScheduleItem,
@@ -106,6 +107,9 @@ export function GrowthPage() {
   // M5-2：手动跑一轮进化的运行态与真实回执文案
   const [evoRunning, setEvoRunning] = useState(false);
   const [evoReceipt, setEvoReceipt] = useState<string | null>(null);
+  // 2026-12-10：手动触发的运行态与卡内常驻结果（不依赖 2.2s 的 toast）
+  const [manualRunning, setManualRunning] = useState(false);
+  const [manualNote, setManualNote] = useState<string | null>(null);
   const { node: toast, show } = useToast();
   const reportMirror = useGrowthMirror();
 
@@ -357,25 +361,38 @@ export function GrowthPage() {
   async function handleManualTrigger() {
     // 手动触发 = 跑**真实**回归（与主进程 cron 同一核心算法）；
     // 三种结果由 core 落审计，页面只转述真实结论，不再手写 weight_tuned。
+    // 2026-12-10：点击后立刻在卡内给「运行中」与结果（toast 只活 2.2 秒，长任务看着像没反应）。
+    if (manualRunning) return;
+    setManualRunning(true);
+    setManualNote('正在跑真实回归评估…（样本多时需要几秒，请稍等）');
     try {
       const { result: r, receipt: rc } = await coreRunGrowthRegression();
       setReceipt(rc);
-      if (r.status === 'insufficient_samples') {
-        const c = r.counts;
-        show(`样本不足（累计 ${c.total} 条 / 负例 ${c.negatives} 条）· 正在积累样本，非故障`);
-      } else if (r.status === 'not_adopted') {
-        show(`已评估未达门槛（${r.reason}）· 未改动权重/阈值`);
-      } else {
-        show(`已采纳：测试集 F1 ${r.before.test.f1} → ${r.after.test.f1}（F1 升 ≥0.02 且 precision 降 ≤0.05）`);
-      }
+      const msg = r.status === 'insufficient_samples'
+        ? `样本不足（累计 ${r.counts.total} 条 / 负例 ${r.counts.negatives} 条）· 正在积累样本，非故障`
+        : r.status === 'not_adopted'
+          ? `已评估未达门槛（${r.reason}）· 未改动权重/阈值`
+          : `已采纳：测试集 F1 ${r.before.test.f1} → ${r.after.test.f1}（F1 升 ≥0.02 且 precision 降 ≤0.05）`;
+      setManualNote(msg);
+      show(msg);
       // 真实重载：曲线/指标/权重/阈值全部来自账本，不手工拼点
       const [fresh, cfg] = await Promise.all([loadRealGrowthData(), coreLoadGrowthConfig()]);
       setReal(fresh);
       setWeights(cfg.weights);
       setThresholds(cfg.thresholds);
       setAudit(fresh.growthAudit.slice().reverse());
-    } catch {
-      show('触发失败：内核暂不可达');
+    } catch (e) {
+      // 2026-12-10：区分「权限被拒」与「真的连不上」，不再一律说成内核不可达
+      const raw = String((e as Error)?.message ?? e);
+      uiLog('growth', 'manual-trigger:error', { error: raw });
+      const denied = /E_AUTH|无权限|仅管理员|只有管理员|denied|forbidden/i.test(raw);
+      const msg = denied
+        ? '这次操作需要管理员权限：净化生长会写系统审计与配置，请换管理员账号再试'
+        : `触发失败：${raw.slice(0, 120)}`;
+      setManualNote(msg);
+      show(msg);
+    } finally {
+      setManualRunning(false);
     }
   }
 
@@ -471,8 +488,11 @@ export function GrowthPage() {
     }
   }
 
-  function fmtWhen(ts: number): string {
+  // 旧账本条目可能缺 at（只有 event）：无效时间一律说「时间未记录」，不许印 NaN
+  function fmtWhen(ts: number | null | undefined): string {
+    if (typeof ts !== 'number' || !Number.isFinite(ts)) return '时间未记录';
     const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return '时间未记录';
     const p = (n: number) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
   }
@@ -612,8 +632,8 @@ export function GrowthPage() {
                   </div>
                   <div className="status">
                     <span className="nm">进化模式</span><span className="vv">{modeText}</span>
-                    <span className="sub">建议不自动落地；自动需过门槛</span>
-                    <span className="act"><span className={`badge ${evolution.mode === 'auto' ? 'warn' : 'plain'}`}>{evolution.mode === 'suggest' ? '默认' : evolution.mode === 'off' ? '停用' : '自动'}</span></span>
+                    <span className="sub">默认自动采纳，过门槛与护栏才写；可切回只出建议</span>
+                    <span className="act"><span className={`badge ${evolution.mode === 'auto' ? 'warn' : 'plain'}`}>{evolution.mode === 'auto' ? '默认·自动' : evolution.mode === 'off' ? '停用' : '只出建议'}</span></span>
                   </div>
                   <div className="status">
                     <span className="nm">调度</span><span className="vv">{enabledSchedules} / {schedule.length}</span>
@@ -729,6 +749,7 @@ export function GrowthPage() {
                   series={series} delta={delta} deltaMetric={deltaMetric}
                   currentHitRate={metrics.recall_samples > 0 ? metrics.hit_rate : undefined}
                   audit={audit} onManualTrigger={handleManualTrigger} regression={real?.regression ?? { kind: 'never_run', ts: null }}
+                  manualRunning={manualRunning} manualNote={manualNote}
                   receipt={receipt}
                   baseline={lastEval?.before ? {
                     f1: lastEval.before.f1, at: lastEval.ts, reason: lastEval.reason,

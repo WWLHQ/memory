@@ -171,3 +171,19 @@ describe('GrowthPage 旧账本兼容', () => {
     expect(screen.getByTestId('growth-page')).toBeInTheDocument();
   });
 });
+
+describe('GrowthPage 缺失时间兼容', () => {
+  beforeEach(() => resetKernelForTests());
+
+  it('旧条目缺 at 时不显示 NaN，改为「时间未记录」', async () => {
+    await coreGrowthAudit(
+      { event: 'weight_tuned' } as unknown as Parameters<typeof coreGrowthAudit>[0],
+      'req_no_at',
+    );
+    render(<GrowthPage />);
+    await waitFor(() => expect(screen.getByTestId('gtab-2')).toBeInTheDocument());
+    const page = document.body.textContent ?? '';
+    expect(page).not.toContain('NaN');
+    expect(page).toContain('时间未记录');
+  });
+});

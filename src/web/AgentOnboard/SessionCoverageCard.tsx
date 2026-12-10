@@ -75,7 +75,7 @@ export function SessionCoverageCard() {
             <div className="agent-rule-strip" style={{ marginBottom: 10 }}>
               <div className="r"><b>会话总数</b>{total} 会话 / {turns} 轮次</div>
               <div className="r"><b>最近采集</b>{data?.collector?.last ? `${fmtTs(data.collector.last.ts)} · 写入 ${data.collector.last.written}` : '等待首轮'}</div>
-              <div className="r"><b>适配范围</b>接入页每张卡逐条核对（已适配 {adapted} · 不可读/无文件 {blocked}）</div>
+              <div className="r"><b>适配范围</b>接入页每张卡逐条核对（已适配 {adapted} · 暂不支持/未发现会话 {blocked}）</div>
               <div className="r"><b>共享默认</b>接入页「项目共享」开关决定新会话 visibility；已有会话不追溯</div>
             </div>
             {agents.length === 0 ? (
@@ -86,7 +86,9 @@ export function SessionCoverageCard() {
                   const state = stateOf(a);
                   const usable = state === 'collecting' || state === 'idle';
                   const badgeClass = state === 'collecting' ? 'ok' : state === 'idle' ? 'warn' : 'bad';
-                  const label = state === 'collecting' ? '采集中' : state === 'idle' ? '已适配·暂无会话' : state === 'unsupported' ? '不可读' : '无会话文件';
+                  const label = state === 'collecting' ? '采集中'
+                    : state === 'idle' ? '已适配·暂无会话'
+                      : state === 'unsupported' ? '暂不支持读取' : '未发现会话';
                   return (
                     <div key={a.agent} className="coverage-row" data-testid={`coverage-${a.agent}`}>
                       <span className="coverage-agent">{a.agent}</span>

@@ -52,7 +52,7 @@ const ACCEPTED_WAIT_MS = 180_000;
  */
 const LONG_ACCEPTED_WAIT_MS = 20 * 60_000;
 const LONG_TASK_METHODS = new Set<HostMethod>([
-  'webchatAuto:clearIssues', 'webchatAuto:run', 'webchatAuto:sweep',
+  'webchatAuto:clearIssues', 'webchatAuto:run', 'webchatAuto:sweep', 'trae:import',
 ]);
 const acceptedWaitFor = (method: HostMethod): number =>
   LONG_TASK_METHODS.has(method) ? LONG_ACCEPTED_WAIT_MS : ACCEPTED_WAIT_MS;
@@ -90,6 +90,8 @@ export type HostMethod =
   | 'mcp:clientEnable'
   | 'collector:triggerNow'
   | 'collector:status'
+  /** Trae CN 加密会话库显式采集（长任务：密钥扫描 + 解密 800MB+ 库） */
+  | 'trae:import'
   /** 跨 Agent 会话共享 Phase 1：只读会话列表/详情/健康度 */
   | 'session:list' | 'session:get' | 'session:status' | 'session:coverage'
   | 'session:backfill' | 'session:backfillStatus'
@@ -210,6 +212,7 @@ const CHANNEL_TO_NATIVE: Record<HostMethod, [string, string]> = {
   'mcp:clientEnable': ['mcpClients', 'enable'],
   'collector:triggerNow': ['collector', 'triggerNow'],
   'collector:status': ['collector', 'status'],
+  'trae:import': ['trae', 'import'],
   'session:list': ['sessions', 'list'],
   'session:get': ['sessions', 'get'],
   'session:status': ['sessions', 'status'],

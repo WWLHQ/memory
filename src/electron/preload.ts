@@ -232,6 +232,14 @@ const collector = {
   }>,
 };
 
+// Trae CN 加密会话库显式采集：只回统计，不回密钥/路径/正文；需登录会话。
+const trae = {
+  import: (sessionId?: string | null) => ipcRenderer.invoke(IPC.traeImport, sessionId ?? sidArg()) as Promise<{
+    ok: boolean; sessions?: number; turns?: number; samples?: string[];
+    keyMode?: string; elapsedMs?: number; scannedMb?: number; error?: string;
+  }>,
+};
+
 // 跨 Agent 会话共享 Phase 1：列表 / 详情 / 健康度。只读；详情里的轮次已是脱敏 L1，不含 L0。
 const sessions = {
   list: (filter?: Record<string, unknown>, sessionId?: string | null) =>
@@ -612,4 +620,4 @@ const share = {
     }>,
 };
 
-contextBridge.exposeInMainWorld('api', { storage, reflect, lifecycle, personal, share, hostScan, hostAgentDetect, tenant, ownerBindings, mcpClients, collector, sessions, chatExports, webchatExport, webchatAudit, webchatPurge, webchatExt, backup, dataRoot, log, recallWarmup, l0, setup, legacy, ledgerReset, rulesRejudge, ledgerFields, refineQueue, sync, llm, recallHard, appShell, webchatAuto, monitor, system, shell });
+contextBridge.exposeInMainWorld('api', { storage, reflect, lifecycle, personal, share, hostScan, hostAgentDetect, tenant, ownerBindings, mcpClients, collector, trae, sessions, chatExports, webchatExport, webchatAudit, webchatPurge, webchatExt, backup, dataRoot, log, recallWarmup, l0, setup, legacy, ledgerReset, rulesRejudge, ledgerFields, refineQueue, sync, llm, recallHard, appShell, webchatAuto, monitor, system, shell });

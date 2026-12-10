@@ -368,7 +368,8 @@ input.switch:focus-visible{outline:2px solid var(--accent-line);outline-offset:2
 .sched-edit{display:grid;grid-template-columns:150px 1fr 82px;gap:9px;align-items:center;min-height:34px;border-bottom:1px dashed var(--line);font-size:11px}
 .sched-edit:last-child{border-bottom:0}
 .sched-edit .k{color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sched-edit .field{width:100%}
+/* 2026-12-10 用户要求：调度表达式输入框缩短一半，不再整行拉满 */
+.sched-edit .field{width:50%;min-width:220px}
 .sched-edit .hint{font:9.5px var(--mono);color:var(--dim);text-align:right;white-space:nowrap}
 .field-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 10px;margin-top:5px}
 .fitem{display:grid;grid-template-columns:1fr 92px;gap:8px;align-items:center;font-size:10.5px;color:var(--muted);min-width:0}

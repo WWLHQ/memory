@@ -63,4 +63,14 @@ describe('WebOnboardPage（批次55：深色主题适配）', () => {
     await waitFor(() => expect(clear).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.queryByTestId('webonboard-clear-issues')).toBeNull());
   });
+
+  it('插件导出设置独立页签：自带插件导出卡只在该页签内', async () => {
+    render(<WebOnboardPage />);
+    expect(screen.getByTestId('webonboard-tab-4')).toHaveTextContent('插件导出设置');
+    expect(screen.getByTestId('webonboard-pane-plugin')).toHaveAttribute('hidden');
+    expect(screen.getByTestId('webchat-export-card-wrap').closest('[data-testid="webonboard-pane-plugin"]')).not.toBeNull();
+
+    await userEvent.click(screen.getByTestId('webonboard-tab-4'));
+    expect(screen.getByTestId('webonboard-pane-plugin')).not.toHaveAttribute('hidden');
+  });
 });

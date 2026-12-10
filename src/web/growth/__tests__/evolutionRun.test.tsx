@@ -47,7 +47,7 @@ describe('M5-2 手动跑一轮进化', () => {
     const before = (await storage.queryAudit({ action: 'growth_op' })).length;
     const r = await coreRunEvolution({ force: true });
     const after = (await storage.queryAudit({ action: 'growth_op' })).length;
-    expect(r.mode).toBe('suggest');
+    expect(r.mode).toBe('auto');
     expect(r.added).toBe(after - before);
     expect(r.added).toBeGreaterThan(0);
   });

@@ -104,7 +104,8 @@ export function buildNavStatus(src: NavStatusSource): NavStatusItem[] {
   // 1) 写入兜底队列：pending ≠ 成功，有积压就必须让用户看见
   const pendingCount = src.pendingWrites?.count;
   if (typeof pendingCount === 'number' && Number.isFinite(pendingCount) && pendingCount > 0) {
-    items.push({ key: 'l0-pending', label: `写入兜底 ${Math.floor(pendingCount)} 条待解冻`, tone: 'warn', count: Math.floor(pendingCount) });
+    // 「待解冻」语义不清：它不是时间问题，而是等 L0 写密钥解锁后自动重放入库
+    items.push({ key: 'l0-pending', label: `写入兜底 ${Math.floor(pendingCount)} 条待入库`, tone: 'warn', count: Math.floor(pendingCount) });
   }
 
   // 2) L2–L6 补炼队列

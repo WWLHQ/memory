@@ -39,6 +39,10 @@ module.exports = {
     // tools/ensure-native-runtime.cjs 校验存在与 SHA256，缺失时打包中止（守零出网红线：
     // 模型随包则不破，运行时首次下载即破——specs/检索召回方案-gpahal-bge-m3-int8-2026-12-03.md §五）。
     { from: 'models/bge-m3-int8', to: 'models/bge-m3-int8', filter: ['**/*'] },
+    // 2026-12-10：Trae CN 加密会话库密钥扫描器（Python ctypes 标准库，无三方依赖）。
+    // 必须与主进程 traeImport.ts 的定位 <resources>/trae-tools/trae-key-scan.py 一致；
+    // 不随包则「采集 Trae 会话」按钮明确报「扫描器脚本不存在」，绝不静默伪造会话。
+    { from: 'tools/trae-key-scan.py', to: 'trae-tools/trae-key-scan.py' },
   ],
   asarUnpack: ['dist-electron/**/*'],
   npmRebuild: false,

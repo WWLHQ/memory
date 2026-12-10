@@ -38,11 +38,13 @@ export function WebOnboardPage() {
     setTab(0);
     setTimeout(() => clickIn('wa-run-btn'), 80);
   };
-  const panes: Array<{ key: 'auto' | 'sites' | 'import' | 'export'; label: string; num?: number }> = [
+  // 2026-12-10 用户要求：插件导出设置独立成页签，自带插件导出卡不再挤在「导出与修复」里
+  const panes: Array<{ key: 'auto' | 'sites' | 'import' | 'export' | 'plugin'; label: string; num?: number }> = [
     { key: 'auto', label: '自动采集', num: live ? s?.sites : undefined },
     { key: 'sites', label: '站点', num: live ? s?.sites : undefined },
     { key: 'import', label: '导入记录', num: live ? s?.exported : undefined },
     { key: 'export', label: '导出与修复' },
+    { key: 'plugin', label: '插件导出设置' },
   ];
 
   return (
@@ -136,11 +138,6 @@ export function WebOnboardPage() {
                   <div className="diag-row"><span className="badge">3</span><span>扫描并生成导入包</span><button className="btn xs primary" type="button" onClick={() => clickIn('webchat-trigger-now')}>开始扫描</button></div>
                 </div>
               </section>
-              <div data-testid="webonboard-group-export">
-                <div className="card" data-testid="webchat-export-card-wrap">
-                  <WebChatExportCard />
-                </div>
-              </div>
               <section className="card" data-testid="webonboard-checks">
                 <div className="card-hd"><h2>完整性核对</h2><span className="badge">已取数 {checkCount} / 5</span><span className="right"><button className="btn xs" type="button" onClick={() => clickIn('webchat-audit-run')}>重新核对</button></span></div>
                 <div className="card-bd">
@@ -181,6 +178,14 @@ export function WebOnboardPage() {
                 </div>
               </section>
             </aside>
+          </div>
+        </div>
+        {/* 插件导出设置：自带插件导出卡独立页签（2026-12-10 用户要求） */}
+        <div hidden={tab !== 4} data-testid="webonboard-pane-plugin">
+          <div data-testid="webonboard-group-export">
+            <div className="card" data-testid="webchat-export-card-wrap">
+              <WebChatExportCard />
+            </div>
           </div>
         </div>
       </div>

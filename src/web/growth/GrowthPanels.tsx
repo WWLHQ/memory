@@ -281,6 +281,7 @@ export const GROWTH_EVENT_LABEL: Record<string, string> = {
 
 export function DeltaPanel({
   series, delta, deltaMetric, currentHitRate, audit, onManualTrigger, regression, receipt, baseline, evalCount,
+  manualRunning, manualNote,
 }: {
   series: DeltaPoint[];
   delta: number;
@@ -298,6 +299,10 @@ export function DeltaPanel({
   baseline?: { f1: number; at: number; reason?: string; afterF1?: number | null } | null;
   /** 账本里「已评估未采纳」的条数（只说真实跑过几次，不推断原因以外的东西） */
   evalCount?: number;
+  /** 手动触发是否正在运行（2026-12-10：点击后立刻有反馈，不再只靠 2.2s 的 toast） */
+  manualRunning?: boolean;
+  /** 手动触发的卡内常驻结果文案 */
+  manualNote?: string | null;
 }) {
   // M0-3：方向判定（带浮点噪声阈值，避免 -0.0001 误判为「变差」）。
   // 语义：ok/danger 表达「效果好/坏」，不套股市红涨绿跌。
@@ -328,7 +333,7 @@ export function DeltaPanel({
         : `上次评估 ${new Date(baseline.at).toLocaleDateString('zh-CN')} · ${baselineReason}`)
       : typeof currentHitRate === 'number' && Number.isFinite(currentHitRate)
         ? `当前命中率 ${(currentHitRate * 100).toFixed(1)}%`
-        : '')
+        : '完成一次回归评估后才有对比基线')
     : deltaMetric === 'f1_gain' ? '测试集 F1 提升' : '调参前后命中率差';
   const verdictLabel = noBaseline ? (baselineF1 !== null ? '未采纳' : '无基线')
     : deltaDir === 'good' ? '改善'
@@ -352,9 +357,16 @@ export function DeltaPanel({
       <div className="card-hd">
         <h2>自生长收益</h2><span className="badge plain">真实账本</span>
         <span className="right">
-          <button className="btn sm" data-testid="manual-trigger" onClick={onManualTrigger}>手动触发</button>
+          <button className="btn sm" data-testid="manual-trigger" onClick={onManualTrigger} disabled={manualRunning}>
+            {manualRunning ? '运行中…' : '手动触发'}
+          </button>
         </span>
       </div>
+      {manualNote && (
+        <div className="note" data-testid="manual-trigger-note" style={{ margin: '2px 0 6px', fontSize: 12, lineHeight: 1.6, opacity: .82 }}>
+          {manualNote}
+        </div>
+      )}
       <div className="row" style={{ alignItems: 'baseline', gap: 12, marginTop: 4 }}>
         <span
           data-testid="delta-value" data-dir={showDir}
@@ -587,9 +599,11 @@ function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
-/** 本地时间展示（与调度审计 next_due_at 同一时间基准，不做时区转换） */
-function fmtTime(ms: number): string {
+/** 本地时间展示（与调度审计 next_due_at 同一时间基准，不做时区转换）；缺时间时明确说未记录 */
+function fmtTime(ms: number | null | undefined): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms)) return '时间未记录';
   const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return '时间未记录';
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 

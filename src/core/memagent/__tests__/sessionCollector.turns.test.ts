@@ -310,11 +310,17 @@ describe('scanSessionLogs.turns', () => {
     const appData = join(home, 'Roaming');
     write(join(appData, 'Trae CN', 'ModularData', 'ai-agent', 'database.db'), 'not-sqlite');
     write(join(home, '.zcode', 'cli', 'db', 'db.sqlite'), 'SQLite format 3\0');
+    // 2026-12-10：只有 mcp.json 不算「有会话但读不了」，不得报 unsupported
     write(join(home, '.cursor', 'mcp.json'), '{}');
     const list = unsupportedAgentSessionSources({ home, appData });
-    expect(list.map((x) => x.agent)).toEqual(['Trae Code CN', 'Cursor']);
+    expect(list.map((x) => x.agent)).toEqual(['Trae Code CN']);
     expect(list[0].path).toBe(join(appData, 'Trae CN', 'ModularData', 'ai-agent', 'database.db'));
     expect(list[0].reason).toContain('加密');
+
+    // 真的存在 state.vscdb 时才归为「暂不支持读取」
+    write(join(appData, 'Cursor', 'User', 'globalStorage', 'state.vscdb'), 'SQLite format 3\0');
+    const withDb = unsupportedAgentSessionSources({ home, appData });
+    expect(withDb.map((x) => x.agent)).toEqual(['Trae Code CN', 'Cursor']);
 
     const empty = unsupportedAgentSessionSources({ home: join(home, 'empty'), appData: join(home, 'none') });
     expect(empty).toEqual([]);
@@ -355,7 +361,8 @@ describe('接入页 Agent 会话适配清单', () => {
     expect(by.get('Trae Code CN')?.reason).toContain('加密');
     expect(by.get('Zcode')?.state).toBe('source');
     expect(by.get('Zcode')?.sources).toEqual(['zcode']);
-    expect(by.get('Cursor')?.state).toBe('unsupported');
+    // 只有 ~/.cursor/mcp.json → 未发现会话，不再误报「不可读」
+    expect(by.get('Cursor')?.state).toBe('no_store');
     expect(by.get('Qwen Code')?.state).toBe('no_store');
     expect(by.get('SCNet 计算服务')?.state).toBe('no_store');
   });

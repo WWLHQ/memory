@@ -131,6 +131,10 @@ export function EvolutionSettingsCard({
 
       <div style={{ marginTop: 12 }}>
         <b>调度频率（可改）</b>
+        <div className="note" data-testid="expr-format-hint" style={{ marginTop: 2 }}>
+          输入是 5 段式 cron：<b>分 时 日 月 周</b>，<b>*</b> 表示「任意」。
+          例：<code>0 2 * * *</code> = 每天 02:00（分 0、时 2，日 / 月 / 周任意）。
+        </div>
         {SCHEDULE_TASKS.map((t) => {
           const check = exprChecks[t.key];
           const next = nextDue(resolveScheduleExpr(t.key, draftX), Date.now(), TZ_OFFSET_MIN);

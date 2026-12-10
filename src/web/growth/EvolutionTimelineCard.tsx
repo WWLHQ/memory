@@ -43,9 +43,11 @@ function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
-/** 本地时间（与调度的 next_due_at 同一基准，不做时区转换） */
-function fmtTime(ms: number): string {
+/** 本地时间（与调度的 next_due_at 同一基准，不做时区转换）；缺时间时明确说未记录 */
+function fmtTime(ms: number | null | undefined): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms)) return '时间未记录';
   const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return '时间未记录';
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
