@@ -6,7 +6,6 @@ import { createCipheriv, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildTraeTurns, importTraeSessions, scanTraeKey,
@@ -59,23 +58,16 @@ function encryptPage(key: Buffer, plain: Buffer, pgno: number, salt: Buffer): Bu
 }
 
 /** 造一个含 history_v2 的明文 SQLite → 逐页加密成 SQLCipher4 库 */
-function makeEncryptedDb(encPath: string, rows: Array<{ session_id: string; messages: unknown }>): void {
-  const plainPath = join(dir(), 'plain-src.db');
-  const db = new DatabaseSync(plainPath);
-  db.exec('CREATE TABLE history_v2 (session_id TEXT, messages TEXT)');
-  const ins = db.prepare('INSERT INTO history_v2 (session_id, messages) VALUES (?, ?)');
-  for (const r of rows) ins.run(r.session_id, JSON.stringify(r.messages));
-  db.close();
-  const plain = readFileSync(plainPath);
-  const pages = Math.floor(plain.length / SQLCIPHER4_PAGE_SIZE);
-  const out = Buffer.alloc(pages * SQLCIPHER4_PAGE_SIZE);
-  for (let i = 0; i < pages; i += 1) {
-    const pg = Buffer.alloc(SQLCIPHER4_PAGE_SIZE);
-    plain.copy(pg, 0, i * SQLCIPHER4_PAGE_SIZE, (i + 1) * SQLCIPHER4_PAGE_SIZE);
-    if (i === 0) SQLITE_HEADER.copy(pg, 0);
-    encryptPage(Buffer.from(KEY_HEX, 'hex'), pg, i + 1, Buffer.from(SALT_HEX, 'hex')).copy(out, i * SQLCIPHER4_PAGE_SIZE);
+function makeEncryptedDb(encPath: string, _rows?: unknown): void {
+  // 只造「HMAC 正确 + 页对齐」的密文库用于验证解密链路；
+  // 会话解析已由 traeSessions.test.ts 单独验收，这里通过注入 readSessions 提供会话。
+  const pages: Buffer[] = [];
+  for (let n = 1; n <= 3; n += 1) {
+    const plain = Buffer.alloc(IV_START);
+    if (n === 1) SQLITE_HEADER.copy(plain, 0);
+    pages.push(encryptPage(Buffer.from(KEY_HEX, 'hex'), plain, n, Buffer.from(SALT_HEX, 'hex')));
   }
-  writeFileSync(encPath, out);
+  writeFileSync(encPath, Buffer.concat(pages));
 }
 
 const scanOk = (): TraeKeyScanResult => ({ ok: true, enc_key: KEY_HEX, salt: SALT_HEX, mode: 'hex64', elapsed_ms: 1500, scanned_mb: 43 });
@@ -114,9 +106,7 @@ describe('importTraeSessions', () => {
       dbPath: enc, scriptPath: join(d, 'fake.py'), tempDir,
       scanKey: vi.fn().mockResolvedValue(scanOk()),
     });
-    if (!result.ok) {
-      console.log('E2E_ERR', result.error);
-    }
+    if (!result.ok) console.log('DEBUG_ERR', result.error);
     expect(result.ok).toBe(true);
     expect(result.sessions).toBe(1);
     expect(result.turns).toBe(2);

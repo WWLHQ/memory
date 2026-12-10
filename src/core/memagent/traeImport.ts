@@ -90,6 +90,8 @@ export interface TraeImportDeps {
   sourceAgent?: string;
   /** 注入扫描器（测试用） */
   scanKey?: (deps: ScanKeyDeps) => Promise<TraeKeyScanResult>;
+  /** 注入会话读取器（测试用；生产走 traeSessions.readTraeSessions） */
+  readSessions?: (dbPath: string) => Array<{ session_id: string; title?: string; messages: Array<{ role: string; content: string; ts?: number }> }>;
   /** 注入临时目录（测试用；缺省 os.tmpdir()/trae-import-<uuid>） */
   tempDir?: string;
 }
@@ -186,7 +188,7 @@ export async function importTraeSessions(deps: TraeImportDeps): Promise<TraeImpo
       return { ok: false, sessions: 0, turns: 0, error: '解密产物不是合法 SQLite（已拒绝采集）' };
     }
 
-    const sessions = readTraeSessions(plainDb);
+    const sessions = (deps.readSessions ?? readTraeSessions)(plainDb);
     const prepared = buildTraeTurns(sessions, sourceAgent, projectId);
     return {
       ok: true,
