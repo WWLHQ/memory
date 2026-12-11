@@ -7,6 +7,7 @@
 import type { AuditRecord, Memory, StorageBackend } from '../../core/memagent/types.ts';
 import { findGrowthMemory, growthConfigFromLedger, isInternalPrefRow } from '../../core/memagent/paramsSnapshot.ts';
 import { buildLifecycleProposals } from '../../core/memagent/lifecycleProposal.ts';
+import { detectConflicts } from '../../core/memagent/conflict.ts';
 import type { GrowthConfig } from '../../shared/growthConfig.ts';
 
 export type Quality = 'actual' | 'derived' | 'estimated' | 'unavailable';
@@ -275,10 +276,20 @@ export function buildFeedbackLoopSnapshot(input: {
       label: '冲突自动检测',
       target: '引擎自动配对',
       metric: {
-        value: null, unit: 'count', quality: 'unavailable', source: '冲突页 / 冲突检测',
-        reason: '自动冲突检测尚未接入：不伪造冲突分与冲突类型',
+        value: detectConflicts(activeMemories).length, unit: 'count', quality: 'derived',
+        source: '内核 detectConflicts（确定性启发式）',
+        reason: '同项目/同类别 + 否定极性相反 + 词面 Jaccard≥0.55；只报可解释对',
       },
-      note: '未接入自动检测；标为「有争议」的反馈仍会挂上冲突编号，配对规则为「同项目且内容相近」，需人工在冲突页裁决',
+      note: '分值即 Jaccard，类型固定 polarity_mismatch；不调用模型、不写库，需人工在冲突页裁决',
+    },
+    {
+      key: 'auto_feedback_coverage',
+      label: '自动回显覆盖率',
+      target: '≥ 30% 召回带弱标签',
+      metric: { ...pct(implicitSignals, recalls.length), source: '召回 + 隐式反馈审计' },
+      note: recalls.length === 0
+        ? '窗口内无召回，覆盖率不可核算'
+        : `${implicitSignals}/${recalls.length} 次召回有隐式弱标签；真实使用后按 30 天窗口自然累积`,
     },
     (() => {
       const hasPurification = [purification.scanned, purification.migrated, purification.summariesCreated,

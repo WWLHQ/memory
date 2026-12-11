@@ -19,13 +19,75 @@ import type {
 
 /** 诚实口径：没有检测引擎，就不输出分数与类型 */
 export const CONFLICT_NOTE =
-  '内核未实现 §9.7 的 detect_conflicts 伪码检测引擎：不输出 conflict_score、不猜测 conflict_type，二者如实为 null；'
-  + '配对只来自真实账本（共享 conflict_id 或 pending=true 的 conflict_resolve 审计），对手缺失/歧义/跨项目不入队；'
-  + '裁决只归档不删除（restore 可回温），不触碰 L0 密文。';
+  '冲突来源三种：共享 conflict_id、pending=true 的 conflict_resolve 审计、以及确定性启发式检测'
+  + '（同项目/同类别 + 否定极性相反 + 词面 Jaccard≥0.55，类型固定 polarity_mismatch，分数即 Jaccard）。'
+  + '启发式只报可解释对，不调用模型、不写库；裁决仍只归档不删除，且绝无自动裁决。';
 
 export const CONFLICT_VERDICTS: readonly ConflictVerdict[] = [
   'auto_override', 'user_confirm', 'merge', 'hold',
 ];
+
+/** 否定极性检测：只认显式否定词，不做语义推断 */
+const NEGATION = /(不|没|无|未|非|禁止|不能|不要|无需|缺省)/g;
+
+function polarity(text: string): 0 | 1 {
+  return ((text.match(NEGATION)?.length ?? 0) % 2) as 0 | 1;
+}
+
+function tokens(text: string): Set<string> {
+  const out = new Set<string>();
+  const s = text.toLowerCase().replace(/\s+/g, ' ');
+  for (const w of s.match(/[a-z0-9_]{2,}/g) ?? []) out.add(w);
+  const cjk = s.replace(/[^\u4e00-\u9fff]/g, '');
+  for (let i = 0; i + 1 < cjk.length; i += 1) out.add(cjk.slice(i, i + 2));
+  return out;
+}
+
+/**
+ * 确定性冲突检测（2026-12-10，替代「未实现」）：
+ * 只报可解释的一种冲突——**同项目、同类别、内容词面高度重叠但否定极性相反**。
+ * 不调用模型、不猜语义；分数是 Jaccard 相似度，类型固定 `polarity_mismatch`。
+ * 阈值/上限写死为常量，宁可漏报也不制造假冲突；不写记忆、不自行裁决。
+ */
+export const CONFLICT_DETECT_MIN_SCORE = 0.55;
+export function detectConflicts(
+  memories: Memory[],
+  opts: { projectId?: string; minScore?: number; limit?: number } = {},
+): ConflictPair[] {
+  const minScore = opts.minScore ?? CONFLICT_DETECT_MIN_SCORE;
+  const limit = opts.limit ?? 50;
+  const live = memories.filter((m) => isLive(m) && (!opts.projectId || m.project_id === opts.projectId)
+    && (m.content ?? '').trim().length >= 12);
+  const byKey = new Map<string, Memory[]>();
+  for (const m of live) {
+    const key = `${m.project_id}\u0000${m.category}`;
+    byKey.set(key, [...(byKey.get(key) ?? []), m]);
+  }
+  const out: ConflictPair[] = [];
+  for (const group of byKey.values()) {
+    if (group.length < 2) continue;
+    const vecs = group.map((m) => tokens(m.content));
+    for (let i = 0; i < group.length && out.length < limit; i += 1) {
+      for (let j = i + 1; j < group.length && out.length < limit; j += 1) {
+        const a = group[i]; const b = group[j];
+        if (polarity(a.content) === polarity(b.content)) continue;
+        const inter = [...vecs[i]].filter((t) => vecs[j].has(t)).length;
+        const union = new Set([...vecs[i], ...vecs[j]]).size;
+        const score = union === 0 ? 0 : inter / union;
+        if (score < minScore) continue;
+        const [oldM, newM] = a.created_at <= b.created_at ? [a, b] : [b, a];
+        const id = `auto_cf_${sha256hex(`${oldM.mem_id}|${newM.mem_id}`).slice(0, 16)}`;
+        out.push({
+          conflict_id: id, old_id: oldM.mem_id, new_id: newM.mem_id, project_id: oldM.project_id,
+          conflict_score: Math.round(score * 1000) / 1000, conflict_type: 'polarity_mismatch',
+          first_seen_at: Math.max(oldM.created_at, newM.created_at),
+          note: '确定性启发式：同项目/同类别且否定极性相反；仅在词面 Jaccard ≥ 阈值时报告，不调用模型',
+        });
+      }
+    }
+  }
+  return out;
+}
 
 const CLAMP_CONFIDENCE = { min: 0.05, max: 1 } as const;
 const clampConfidence = (v: number): number =>
@@ -57,6 +119,8 @@ export async function coreListConflicts(
   ]);
   const pairs: ConflictPair[] = [];
   const seen = new Set<string>();
+  const pairKeys = new Set<string>();
+  const pairKey = (a: string, b: string): string => [a, b].sort().join('|');
   const firstSeen = new Map<string, number>();
   const markSeen = (cid: string, ts: number): void => {
     if (!cid || !Number.isFinite(ts)) return;
@@ -83,6 +147,7 @@ export async function coreListConflicts(
     if (oldM.project_id !== newM.project_id) return;            // 跨项目拒绝
     if (opts.projectId && oldM.project_id !== opts.projectId) return; // 项目隔离 / 作用域
     seen.add(cid);
+    pairKeys.add(pairKey(oldM.mem_id, newM.mem_id));
     pairs.push({
       conflict_id: cid,
       old_id: oldM.mem_id,
@@ -120,6 +185,15 @@ export async function coreListConflicts(
       ? d.conflict_id
       : `audit_${a.request_id}`;
     push(cid, oldM, newM, a.ts);
+  }
+
+  // 路径 3：确定性检测（2026-12-10）。只追加不覆盖路径 1/2，且不写库；
+  // 同一对已有 conflict_id 时由 seen 去重，不会重复入队。
+  for (const pair of detectConflicts(mems, { projectId: opts.projectId })) {
+    if (seen.has(pair.conflict_id) || pairKeys.has(pairKey(pair.old_id, pair.new_id))) continue;
+    seen.add(pair.conflict_id);
+    pairKeys.add(pairKey(pair.old_id, pair.new_id));
+    pairs.push(pair);
   }
 
   return pairs;

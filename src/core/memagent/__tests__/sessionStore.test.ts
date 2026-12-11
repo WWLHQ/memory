@@ -125,6 +125,28 @@ describe('SessionStore', () => {
     expect(page.items[0].turn_count).toBe(2);
   });
 
+  it('首个用户消息是注入块时，标题取首个非注入用户消息', () => {
+    const { store } = makeStore();
+    store.appendTurns([
+      turn({ seq: 0, role: 'user', content: '<uploaded_files>\nFiles uploaded by user:\n<file name="a.txt"/>', ts: 1000 }),
+      turn({ seq: 1, role: 'assistant', content: '收到', ts: 1001 }),
+      turn({ seq: 2, role: 'user', content: '把 SolidWorks 图框批量替换做成一键脚本', ts: 1002 }),
+    ]);
+    const title = store.listSessions().items[0].title;
+    expect(title).toBe('把 SolidWorks 图框批量替换做成一键脚本');
+  });
+
+  it('旧标题是插件注入块（<system-reminder>）时，允许被真实用户标题覆盖', () => {
+    const { store } = makeStore();
+    // 首次只拿到注入块内容（Trae 首条消息就是 system-reminder）
+    store.appendTurns([turn({ seq: 0, role: 'user', content: '<system-reminder>\n你是助手\n</system-reminder>', ts: 1000 })]);
+    expect(store.listSessions().items[0].title).toContain('system-reminder');
+
+    // 后续拿到真实用户提问：标题必须换成真实提问，不能一直被系统噪音占着
+    store.appendTurns([turn({ seq: 1, role: 'user', content: '帮我读取这个文件夹并测试程序', ts: 1001 })]);
+    expect(store.listSessions().items[0].title).toBe('帮我读取这个文件夹并测试程序');
+  });
+
   it('落库前 sanitizeL1：令牌不落 session_turns，也不落标题', () => {
     const { store } = makeStore();
     store.appendTurns([
@@ -202,6 +224,54 @@ describe('SessionStore', () => {
     expect(store.getSession(privateRow.session_id, { account: { ...account } })).not.toBeNull();
     const otherRow = store.listSessions().items.find((s) => s.session_key === 'other-private')!;
     expect(store.getSession(otherRow.session_id, { account: { ...account } })).toBeNull();
+  });
+
+  // 归属自愈：历史导入（Trae 首批）没带账号 → private + owner=NULL → 成员视角判不可见，
+  // 库里明明有会话、覆盖卡却显示 0 会话。再次采集时必须补齐空归属。
+  it('归属自愈：owner/租户为空的旧行，后续采集补齐后成员视角可见', () => {
+    const { store } = makeStore();
+    const account: ScopeAccount = {
+      user_id: 'u1', team_id: 't1', enterprise_id: 'e1',
+      scope_project_ids: ['*'], kernel_user_id: 'u1',
+    };
+    store.appendTurns([turn({ session_key: 'k-heal', visibility: 'private' })]); // 旧导入：无 owner
+    expect(store.coverage(account).find((c) => c.agent === 'codex')).toBeUndefined();
+    store.appendTurns([turn({
+      session_key: 'k-heal', seq: 1, role: 'assistant', content: '后续轮次',
+      owner_user_id: 'u1', team_id: 't1', enterprise_id: 'e1',
+    })]);
+    expect(store.coverage(account).find((c) => c.agent === 'codex')).toMatchObject({ sessions: 1, turns: 2 });
+    expect(store.getSessionByKey('k-heal')!.owner_user_id).toBe('u1');
+  });
+
+  it('归属不被覆盖：已有 owner/租户的会话，本机采集不能改归属', () => {
+    const { store } = makeStore();
+    store.appendTurns([turn({
+      session_key: 'k-u9', visibility: 'private',
+      owner_user_id: 'u9', team_id: 't9', enterprise_id: 'e9',
+    })]);
+    store.appendTurns([turn({
+      session_key: 'k-u9', seq: 1, role: 'assistant', content: '另一个账号的后续',
+      owner_user_id: 'u1', team_id: 't1', enterprise_id: 'e1',
+    })]);
+    const row = store.getSessionByKey('k-u9')!;
+    expect(row.owner_user_id).toBe('u9');
+    expect(row.team_id).toBe('t9');
+    expect(row.enterprise_id).toBe('e9');
+  });
+
+  it('归属自愈（启动迁移）：private+无 owner 的死行补成本机账号；project 行与已有 owner 不动', () => {
+    const { store } = makeStore();
+    store.appendTurns([
+      turn({ session_key: 'dead', visibility: 'private' }),
+      turn({ session_key: 'proj-no-owner', visibility: 'project' }),
+      turn({ session_key: 'owned', visibility: 'private', owner_user_id: 'u2' }),
+    ]);
+    expect(store.healUnownedSessions('u1')).toBe(1);
+    expect(store.getSessionByKey('dead')!.owner_user_id).toBe('u1');
+    expect(store.getSessionByKey('proj-no-owner')!.owner_user_id).toBeUndefined();
+    expect(store.getSessionByKey('owned')!.owner_user_id).toBe('u2');
+    expect(store.healUnownedSessions('u1')).toBe(0); // 幂等：再跑不重复改
   });
 
   it('ensureSessions 先分配 canonical ID；后续 appendTurns 复用同一会话、不丢首轮', () => {

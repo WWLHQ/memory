@@ -36,26 +36,27 @@ describe('SessionCoverageCard', () => {
     expect(screen.queryByTestId('coverage-deepseek-harness')).toBeNull();
   });
 
-  it('接入页每张卡都出现在覆盖列表：已适配/暂不支持/未发现会话分别标注', async () => {
+  it('接入页每张卡都出现在覆盖列表：已适配/未发现会话分别标注', async () => {
     hostCall.mockResolvedValue({
       ok: true,
-      health: { sessions: 5, turns: 12 },
+      health: { sessions: 22, turns: 514 },
       agents: [
         { agent: 'Claude Code', sessions: 2, turns: 5, state: 'collecting', enabled: true },
         { agent: 'Codex', sessions: 0, turns: 0, state: 'idle', enabled: true },
         { agent: 'WorkBuddy', sessions: 3, turns: 7, state: 'collecting', enabled: true, sources: ['workbuddy', 'workbuddy-projects'] },
-        { agent: 'Trae Code CN', sessions: 0, turns: 0, state: 'unsupported', reason: '会话库为加密 SQLite', source_path: 'C:/Trae/database.db' },
+        // 2026-12-10：Trae CN 解密读取器落地后按库里真实读数显示，不再是「暂不支持读取」
+        { agent: 'Trae Code CN', sessions: 17, turns: 502, state: 'collecting', enabled: true, sources: ['trae-code-cn'] },
         { agent: 'Qwen Code', sessions: 0, turns: 0, state: 'no_store', reason: '本机未发现 ~/.qwen' },
       ],
       collector: { running: true },
     });
     render(<SessionCoverageCard />);
     await waitFor(() => expect(screen.getByTestId('coverage-Claude Code')).toBeTruthy());
-    expect(screen.getByText('已适配 3/5')).toBeTruthy();
+    expect(screen.getByText('已适配 4/5')).toBeTruthy();
     expect(screen.getByTestId('coverage-state-Claude Code').textContent).toBe('采集中');
     expect(screen.getByTestId('coverage-state-Codex').textContent).toBe('已适配·暂无会话');
-    expect(screen.getByTestId('coverage-state-Trae Code CN').textContent).toBe('暂不支持读取');
-    expect(screen.getByTestId('coverage-Trae Code CN').textContent).toContain('会话库为加密 SQLite');
+    expect(screen.getByTestId('coverage-state-Trae Code CN').textContent).toBe('采集中');
+    expect(screen.getByTestId('coverage-Trae Code CN').textContent).toContain('502');
     expect(screen.getByTestId('coverage-state-Qwen Code').textContent).toBe('未发现会话');
   });
 
@@ -64,5 +65,71 @@ describe('SessionCoverageCard', () => {
     render(<SessionCoverageCard />);
     expect(await screen.findByText(/桌面端未连接/)).toBeTruthy();
     expect(screen.queryByText(/^0 会话/)).toBeNull();
+  });
+
+  it('Trae 卡存在时显示采集按钮；点击触发 trae:import 并回显真实统计', async () => {
+    const { fireEvent } = await import('@testing-library/react');
+    hostCall.mockImplementation((method: string) => Promise.resolve(
+      method === 'session:coverage'
+        ? { ok: true, health: { sessions: 1, turns: 3 }, agents: [
+            { agent: 'Trae Code CN', sessions: 17, turns: 502, state: 'collecting', enabled: true, sources: ['trae-code-cn'] },
+          ], collector: { running: false } }
+        : { ok: true, sessions: 17, turns: 502, inserted: 485, samples: ['会话A'] },
+    ));
+    render(<SessionCoverageCard />);
+    const btn = await screen.findByTestId('trae-import-btn');
+    expect(btn.textContent).toContain('立即采集');
+    fireEvent.click(btn);
+    expect(await screen.findByTestId('trae-import-msg')).toBeTruthy();
+    expect(screen.getByTestId('trae-import-msg').textContent).toContain('17 会话');
+    expect(screen.getByTestId('trae-import-msg').textContent).toContain('新入库 485 轮');
+    expect(hostCall).toHaveBeenCalledWith('trae:import', []);
+  });
+
+  // 2026-12-10 用户实测：按钮回显「新入库 0 轮」被读成采集失败（其实幂等、库里已有）。
+  it('Trae 采集成功但库内已存在：文案说明「无新增」，不写成容易误读的 0', async () => {
+    const { fireEvent } = await import('@testing-library/react');
+    hostCall.mockImplementation((method: string) => Promise.resolve(
+      method === 'session:coverage'
+        ? { ok: true, health: { sessions: 17, turns: 502 }, agents: [
+            { agent: 'Trae Code CN', sessions: 17, turns: 502, state: 'collecting', enabled: true, sources: ['trae-code-cn'] },
+          ], collector: { running: true } }
+        : { ok: true, sessions: 17, turns: 502, inserted: 0 },
+    ));
+    render(<SessionCoverageCard />);
+    fireEvent.click(await screen.findByTestId('trae-import-btn'));
+    const msg = await screen.findByTestId('trae-import-msg');
+    expect(msg.textContent).toContain('17 会话 / 502 轮次');
+    expect(msg.textContent).toContain('无新增');
+    expect(msg.textContent).not.toContain('新入库 0 轮');
+  });
+
+  it('真正不可读的载体仍标「暂不支持读取」，不因 Trae 改动放宽口径', async () => {
+    hostCall.mockResolvedValue({
+      ok: true, health: { sessions: 0, turns: 0 },
+      agents: [
+        { agent: 'Cursor', sessions: 0, turns: 0, state: 'unsupported', reason: 'VS Code 全局状态库（state.vscdb），本版未适配读取', source_path: 'C:/Cursor/state.vscdb' },
+      ],
+      collector: { running: true },
+    });
+    render(<SessionCoverageCard />);
+    await waitFor(() => expect(screen.getByTestId('coverage-state-Cursor')).toBeTruthy());
+    expect(screen.getByTestId('coverage-state-Cursor').textContent).toBe('暂不支持读取');
+    expect(screen.getByTestId('coverage-Cursor').textContent).toContain('state.vscdb');
+  });
+
+  it('Trae 采集失败：如实显示失败原因，不冒充成功', async () => {
+    const { fireEvent } = await import('@testing-library/react');
+    hostCall.mockImplementation((method: string) => Promise.resolve(
+      method === 'session:coverage'
+        ? { ok: true, health: { sessions: 0, turns: 0 }, agents: [
+            { agent: 'Trae Code CN', sessions: 0, turns: 0, state: 'idle', enabled: true, sources: ['trae-code-cn'] },
+          ], collector: { running: false } }
+        : { ok: false, error: '未发现 Trae CN 进程（需先启动 Trae 并保持运行）' },
+    ));
+    render(<SessionCoverageCard />);
+    fireEvent.click(await screen.findByTestId('trae-import-btn'));
+    const msg = await screen.findByTestId('trae-import-msg');
+    expect(msg.textContent).toContain('未发现 Trae CN 进程');
   });
 });

@@ -77,6 +77,19 @@ export function scanTraeKey(deps: ScanKeyDeps): Promise<TraeKeyScanResult> {
   });
 }
 
+/**
+ * 归属账号（写进 sessions 行的租户/owner）：
+ * 缺省按「本机采集」写 owner=内核用户、租户=e1/t1，与常规采集器同口径。
+ * 若不写，行会落成 visibility='private' + owner=null —— 成员视角判定
+ * （sessionInAccountScope：private 必须有 owner）直接读不到，卡片就成 0 会话。
+ */
+export interface TraeImportAccount {
+  user_id?: string;
+  team_id?: string;
+  enterprise_id?: string;
+  visibility?: 'private' | 'project';
+}
+
 export interface TraeImportDeps {
   /** 加密库绝对路径 */
   dbPath: string;
@@ -88,6 +101,8 @@ export interface TraeImportDeps {
   projectId?: string;
   /** 源名（缺省 trae-code-cn，与 AGENT_SESSION_RULES 对齐） */
   sourceAgent?: string;
+  /** 归属账号；不传则按本机内核用户兜底（见 TraeImportAccount 注释） */
+  account?: TraeImportAccount;
   /** 注入扫描器（测试用） */
   scanKey?: (deps: ScanKeyDeps) => Promise<TraeKeyScanResult>;
   /** 注入会话读取器（测试用；生产走 traeSessions.readTraeSessions） */
@@ -125,12 +140,27 @@ export function buildTraeTurns(
   sessions: Array<{ session_id: string; title?: string; messages: Array<{ role: string; content: string; ts?: number }> }>,
   sourceAgent: string,
   projectId: string,
+  account?: TraeImportAccount,
 ): SessionTurnInput[] {
   const out: SessionTurnInput[] = [];
+  // 归属字段：有值才写，避免把 undefined 塞进 SQL（会落成 null）。
+  const owned = account
+    ? {
+        ...(account.user_id ? { owner_user_id: account.user_id } : {}),
+        ...(account.team_id ? { team_id: account.team_id } : {}),
+        ...(account.enterprise_id ? { enterprise_id: account.enterprise_id } : {}),
+        ...(account.visibility ? { visibility: account.visibility } : {}),
+      }
+    : {};
   for (const s of sessions) {
     const sid = String(s.session_id ?? '').trim();
     if (!sid) continue;
     const key = buildSessionKey(sourceAgent, sid, projectId);
+    // Trae 会话首页常是注入块（<system-reminder>/<uploaded_files>），不能当标题；
+    // 标题挂在首个「非注入」的用户消息上，store 会优先取它。
+    const injected = (text: unknown): boolean =>
+      /^\s*<(system-reminder|uploaded_files|environment)\b/i.test(String(text ?? ''));
+    const titleIdx = s.messages.findIndex((m) => m.role === 'user' && !injected(m.content));
     s.messages.forEach((m, idx) => {
       if (m.role !== 'user' && m.role !== 'assistant') return;
       const content = String(m.content ?? '');
@@ -141,7 +171,8 @@ export function buildTraeTurns(
         source_agent: sourceAgent,
         native_session_id: sid,
         source_locator: sid,
-        ...(idx === 0 && s.title ? { title: s.title } : {}),
+        ...owned,
+        ...(idx === titleIdx && s.title ? { title: s.title } : {}),
         seq: idx,
         role: m.role,
         content,
@@ -189,7 +220,7 @@ export async function importTraeSessions(deps: TraeImportDeps): Promise<TraeImpo
     }
 
     const sessions = (deps.readSessions ?? readTraeSessions)(plainDb);
-    const prepared = buildTraeTurns(sessions, sourceAgent, projectId);
+    const prepared = buildTraeTurns(sessions, sourceAgent, projectId, deps.account);
     return {
       ok: true,
       sessions: sessions.length,

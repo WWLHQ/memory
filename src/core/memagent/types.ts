@@ -385,8 +385,8 @@ export interface GcFullReport {
 export type ConflictVerdict = 'auto_override' | 'user_confirm' | 'merge' | 'hold';
 
 /**
- * 真实冲突配对。内核**没有** `detect_conflicts` 检测引擎（§9.7 是设计伪码），
- * 因此 `conflict_score` / `conflict_type` 如实为 `null`，不硬编码 0.8、不按正文猜类型。
+ * 真实冲突配对。来源含确定性检测（同项目/同类别 + 否定极性相反 + 词面 Jaccard≥阈值）；
+ * 检测不到时 `conflict_score` / `conflict_type` 仍为 `null`，不硬编码、不猜。
  */
 export interface ConflictPair {
   conflict_id: string;
@@ -394,8 +394,10 @@ export interface ConflictPair {
   new_id: string;
   /** 两条必须同项目，且落在调用方作用域内 */
   project_id: string;
-  conflict_score: null;
-  conflict_type: null;
+  /** 自动检测命中时为 Jaccard（0–1）；仅人工/账本配对且未检测时为 null */
+  conflict_score: number | null;
+  /** 自动检测固定 polarity_mismatch；未检测为 null */
+  conflict_type: string | null;
   /** 冲突首次被账本记录的时间；没有真实审计记录时为 null，不回退成记忆创建时间 */
   first_seen_at: number | null;
   /** 口径说明（不伪造分数/类型） */
@@ -748,7 +750,9 @@ export type AuditAction =
   | 'session_export' | 'session_import'
   | 'session_backfill'
   // 跨 Agent 共享投影（agent-memory-share，2026-12-07）：只记 id / rev / 计数 / 哈希，绝不记正文。
-  | 'share_read' | 'share_write' | 'share_export' | 'share_import' | 'share_conflict' | 'share_bootstrap';
+  | 'share_read' | 'share_write' | 'share_export' | 'share_import' | 'share_conflict' | 'share_bootstrap'
+  // 自动回显覆盖率每日真实快照（2026-12-10；只记计数，不含正文）
+  | 'auto_feedback_coverage';
 
 export interface AuditRef {
   request_id: string;

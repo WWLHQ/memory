@@ -1,4 +1,4 @@
-﻿// 反馈看板 · 按功能重构设计稿：总览 / 生命周期 / 指标明细。
+// 反馈看板 · 按功能重构设计稿：总览 / 生命周期 / 指标明细。
 // 所有读数来自本机账本快照；缺分母或账本未返回时显示「不可核算」，不补 0、不造演示值。
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getKernel, getKernelStorage } from '../kernel.ts';
@@ -6,7 +6,7 @@ import { useHostTheme } from '../shared/hostTheme.ts';
 import { uiLog } from '../shared/actionLog.ts';
 import { requestShellView } from '../shared/shellNavigate.ts';
 import { collectFeedbackLoopSnapshot, FEEDBACK_WINDOW_DAYS, type FeedbackLoopSnapshot, type MetricValue } from './metrics.ts';
-import { planLifecycle } from '../lifecycle/lifecycleOpApi.ts';
+import { planLifecycle, type LifecyclePlanRow } from '../lifecycle/lifecycleOpApi.ts';
 import '../shared/p7FeedbackBoard.css';
 
 type Tone = 'ok' | 'warn' | 'bad' | 'muted';
@@ -81,7 +81,7 @@ export function FeedbackLoopPage() {
   const [openKeys, setOpenKeys] = useState<Record<string, boolean>>({});
   const [rulesOpen, setRulesOpen] = useState(false);
   const [policyOpen, setPolicyOpen] = useState(false);
-
+  const [lifecycleProposals, setLifecycleProposals] = useState<LifecyclePlanRow[]>([]);
   const load = useCallback(async () => {
     setBusy(true);
     setError(null);
@@ -90,6 +90,7 @@ export function FeedbackLoopPage() {
       const ma = getKernel();
       // S3-5：看板与生命周期页共用同一次 plan 演算（含派生记录候选）；取不到时如实退回本地演算。
       const plan = await planLifecycle().catch(() => null);
+      setLifecycleProposals((plan?.candidates ?? []).slice(0, 200));
       const lifecyclePlan = plan ? {
         candidate: plan.candidates.filter((c) => c.stage === 'candidate').length,
         blocked: plan.candidates.filter((c) => c.stage === 'blocked').length,
@@ -295,6 +296,23 @@ export function FeedbackLoopPage() {
         <div className="hint" data-testid="fb-life-window-note">
           口径：候选/阻断来自同一次只读演算（全量候选，含派生记录，不受窗口裁剪）；
           批准/生效/回滚来自窗口内的生命周期审计。四列不混算，也不把累计值当窗口值。
+        </div>
+        <div className="card" data-testid="fb-life-candidates">
+          <div className="sec-head"><h3>候选明细</h3><span className="sub">{lifecycleProposals.length} 条</span></div>
+          {lifecycleProposals.length === 0 ? <div className="empty-block">当前 plan 无候选：三类派生规则均未成立，非「未加载」</div> : (
+            <table className="tbl">
+              <thead><tr><th>动作</th><th>阶段</th><th>风险</th><th>目标</th><th>证据</th><th>理由</th></tr></thead>
+              <tbody>
+                {lifecycleProposals.map((p) => (
+                  <tr key={p.proposal_id} data-testid="fb-life-row">
+                    <td>{p.action}</td><td>{p.stage}</td><td>{p.risk}</td>
+                    <td>{p.target_reflection_id ?? p.mem_id}</td>
+                    <td>{p.evidence_count}</td><td>{p.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
         <div className="life-grid">
           <section className="card">

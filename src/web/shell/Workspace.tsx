@@ -1,4 +1,4 @@
-﻿// 工作台壳层（批次48 S1 建；v5 重设计改造）：36px 标题栏 + 44px 上下文命令条 + 导航树 + 标签条
+// 工作台壳层（批次48 S1 建；v5 重设计改造）：36px 标题栏 + 44px 上下文命令条 + 导航树 + 标签条
 // + 属性检查器 + 任务窗 + 底部四标签 + 26px 状态栏；原菜单栏/Ribbon 全量命令收进 Ctrl+K 命令面板。
 //
 // 设计边界（与定稿 D1 一致，设计真源 design-mockups/记忆工作台-界面重设计-v5.html）：
@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { formatLogClock } from '../Home/programLog.ts';
-import { getStoredSessionId, hasActiveSession, SESSION_CHANGED_EVENT } from '../Home/crossTabAuth.ts';
+import { getStoredSessionId, hasActiveSession, storeSessionId, SESSION_CHANGED_EVENT } from '../Home/crossTabAuth.ts';
 import { fetchSessionContext } from '../shared/session.ts';
 import type { TenantContext } from '../../types/home.ts';
 import { Icon } from './Icons.tsx';
@@ -375,13 +375,26 @@ export function Workspace() {
   // 启动时用本机 sessionId 向 /api/me 核对真实身份：查不到就不写身份（状态栏只显示「已登录/未登录」）
   useEffect(() => {
     const sid = getStoredSessionId();
-    if (!sid) { setIdentity(null); setIdentityChecked(true); return; }
     let alive = true;
+    // 无本地 sid 也问一次 /api/me：cookie 仍在时恢复会话并写回本地，避免随机端口重启后假未登录。
     fetchSessionContext(sid)
-      .then((ctx) => { if (alive) { setIdentity(ctx); setIdentityChecked(true); } })
+      .then((ctx) => {
+        if (!alive) return;
+        if (ctx?.session_id && !sid) storeSessionId(ctx.session_id);
+        setIdentity(ctx); setSessionActive(hasActiveSession() || !!ctx); setIdentityChecked(true);
+      })
       .catch(() => { if (alive) { setIdentity(null); setIdentityChecked(true); } });
     return () => { alive = false; };
   }, []);
+
+  // 2026-12-11：只要 /api/me 给出了身份，就把它的 session_id 落回本地并视为已登录。
+  // 随机静态端口会让 sessionStorage 跨重启丢失，但 cookie 仍可能有效；不补这一步会出现
+  // 顶栏「member · 成员」、状态栏「未登录」、首页「请先登录」同屏自相矛盾。
+  useEffect(() => {
+    if (!identity?.session_id) return;
+    storeSessionId(identity.session_id);
+    setSessionActive(true);
+  }, [identity?.session_id]);
 
   // 登录态出现/消失时重新核对真实身份，并让首页 iframe 以当前会话重载。
   // 2026-12-09 事故：服务端会话失效后，壳层仍用挂载时缓存的 identity 显示「member」，
@@ -440,6 +453,12 @@ export function Workspace() {
   const onLoginSession = useCallback((ctx: TenantContext | null) => {
     setIdentity(ctx);
     setSessionActive(hasActiveSession());
+    if (ctx) {
+      // 2026-12-11：登录成功必须立刻关弹窗并重挂中心区 iframe。
+      // 否则子页仍拿着旧的未登录状态，用户看到「已登录」弹窗但首页一直提示先登录。
+      setLoginOpen(false);
+      setReloadNonce((n) => n + 1);
+    }
   }, []);
 
   const active = useMemo(() => openTabs.find((t) => t.id === activeId) ?? openTabs[0], [activeId, openTabs]);

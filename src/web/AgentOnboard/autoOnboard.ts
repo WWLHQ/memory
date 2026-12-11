@@ -277,7 +277,12 @@ export function runAutoOnboard(opts: RunAutoOnboardOptions = {}): Promise<AutoOn
 }
 
 /** 登录成功后调用：后台跑一次完整扫描与接入（不阻塞登录） */
-export function runAutoOnboardOnLogin(opts: RunAutoOnboardOptions = {}): Promise<AutoOnboardOutcome> {
+export function runAutoOnboardOnLogin(opts: RunAutoOnboardOptions = {}): Promise<AutoOnboardOutcome | null> {
+  // 2026-12-11：成员无 MCP 写权限，登录后真扫只会白跑数分钟并卡住首屏；管理员才自动扫。
+  if ((opts.role ?? null) !== 'admin') {
+    hostLog('onboarding', 'auto-onboard', { skipped: 'member-readonly', trigger: 'login' });
+    return Promise.resolve(null);
+  }
   return runAutoOnboard({ ...opts, trigger: opts.trigger ?? 'login' });
 }
 

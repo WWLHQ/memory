@@ -1,3 +1,4 @@
+import { readOnboardState } from './onboardState.ts';
 // 应用启动即自动发现并接入本机 Agent（2026-11-16 用户要求）。
 //
 // 为什么不能挂在接入页上：agentonboard.html 是中心区 iframe，只有用户主动点「Agent 接入」才挂载。
@@ -18,6 +19,8 @@ import {
 } from './autoOnboard.ts';
 
 export interface StartupAutoOnboardOptions {
+  /** 扫描结果最长复用时间；缺省 24h（0 = 每次都扫） */
+  maxAgeMs?: number;
   /** 登录会话角色（写 MCP 配置需管理员；缺省按无权限处理） */
   role?: 'admin' | 'member' | null;
   /** 登录会话 id；缺省读本机存储的 sessionId */
@@ -62,6 +65,22 @@ export function runStartupAutoOnboard(opts: StartupAutoOnboardOptions = {}): Pro
   if (!opts.force && hasAutoScannedSession(sid)) {
     hostLog('onboarding', 'startup-auto-onboard', { skipped: 'already-scanned' });
     return Promise.resolve(null);
+  }
+  // 2026-12-11：成员没有写 MCP 配置权限，启动真扫只会白跑数分钟并卡住首屏；直接跳过，等管理员登录/手动检测。
+  if ((opts.role ?? null) !== 'admin') {
+    hostLog('onboarding', 'startup-auto-onboard', { skipped: 'member-readonly' });
+    return Promise.resolve(null);
+  }
+  // 2026-12-11：启动重扫会阻塞渲染线程数分钟（9 个客户端真扫 + MCP 写配置），
+  // 用户看到的是「登录后一直转圈」。已成功接入过且无失败项时，24h 内直接复用持久化结果。
+  if (!opts.force) {
+    const state = readOnboardState();
+    const maxAgeMs = opts.maxAgeMs ?? 24 * 60 * 60 * 1000;
+    if (state && Date.now() - state.lastOnboardAt < maxAgeMs
+      && (state.mcp?.failed.length ?? 0) === 0) {
+      hostLog('onboarding', 'startup-auto-onboard', { skipped: 'fresh-state', ageMs: Date.now() - state.lastOnboardAt });
+      return Promise.resolve(null);
+    }
   }
   launched = true;
   const delayMs = opts.delayMs ?? 1200;

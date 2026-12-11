@@ -2,7 +2,7 @@
 // 配对真实性 / 四 verdict 落定 / 红线（显式 verdict、dry_run 零写入、只归档不删除、历史不回放）
 // / coreGcFull 接线
 import { describe, expect, it } from 'vitest';
-import { coreListConflicts, coreResolveConflict } from '../conflict.ts';
+import { coreListConflicts, coreResolveConflict, detectConflicts } from '../conflict.ts';
 import { coreGcFull } from '../memories.ts';
 import { InMemoryStorage } from '../storage.ts';
 import type { ConflictVerdict, Memory } from '../types.ts';
@@ -50,7 +50,7 @@ describe('46-3 A · 真实配对（不伪造对手 / 不猜分数与类型）', 
       conflict_id: CID, old_id: 'old', new_id: 'new', project_id: 'P1',
       conflict_score: null, conflict_type: null,
     });
-    expect(pairs[0].note).toContain('未实现');
+    expect(pairs[0].note).toContain('确定性');
   });
 
   it('对手缺失 / 已 archived / 墓碑 → 不入队、不伪造对', async () => {
@@ -357,5 +357,32 @@ describe('46-3 D · coreGcFull 接线（D3/D8：二者都给才落定）', () =>
       expect((await storage.getMemory('old'))?.decay_class).toBe('hot');
       expect((await storage.getMemory('old'))?.conflict_id).toBe(CID);
     }
+  });
+});
+
+describe('detectConflicts（确定性启发式，2026-12-10）', () => {
+  it('同项目/同类别 + 否定极性相反 + 词面重叠 → 报一对，分数是 Jaccard', () => {
+    const pairs = detectConflicts([
+      mem({ mem_id: 'a', content: '默认端口必须使用 8080 并开启访问日志' }),
+      mem({ mem_id: 'b', content: '默认端口不要使用 8080 并开启访问日志' }),
+    ]);
+    expect(pairs).toHaveLength(1);
+    expect(pairs[0]).toMatchObject({ old_id: 'a', new_id: 'b', conflict_type: 'polarity_mismatch' });
+    expect(pairs[0].conflict_score).toBeGreaterThanOrEqual(0.55);
+  });
+
+  it('同极性 / 跨项目 / 不同类别 一律不报，不制造假冲突', () => {
+    expect(detectConflicts([
+      mem({ mem_id: 'a', content: '默认端口必须使用 8080 并开启访问日志' }),
+      mem({ mem_id: 'b', content: '默认端口必须使用 8080 并保留访问日志' }),
+    ])).toHaveLength(0);
+    expect(detectConflicts([
+      mem({ mem_id: 'a', content: '默认端口必须使用 8080 并开启访问日志' }),
+      mem({ mem_id: 'b', project_id: 'P2', content: '默认端口不要使用 8080 并开启访问日志' }),
+    ])).toHaveLength(0);
+    expect(detectConflicts([
+      mem({ mem_id: 'a', content: '默认端口必须使用 8080 并开启访问日志' }),
+      mem({ mem_id: 'b', category: 'preference', content: '默认端口不要使用 8080 并开启访问日志' }),
+    ])).toHaveLength(0);
   });
 });

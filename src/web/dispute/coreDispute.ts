@@ -1,6 +1,6 @@
 // 冲突裁决页（REQ-006 / P7）接真内核：队列与裁决**全部下沉到内核原子 API**（批次46-3）。
-// - 配对：coreListConflicts() 只读真实账本（共享 conflict_id / pending=true 审计），
-//   对手缺失、歧义、跨项目一律不入队；内核无检测引擎 → score/type 如实为 null。
+// - 配对：coreListConflicts() 只读真实账本（共享 conflict_id / pending=true 审计 / detectConflicts 确定性启发式），
+//   对手缺失、歧义、跨项目一律不入队；未命中启发式时 score/type 仍如实为 null。
 // - 裁决：coreResolveConflict() 负责四 verdict + 成对审计 + 作用域 / locked 门禁。
 //   端壳不再自行 _memoryOp / write，也不再硬编码 project_id:'P1' 与 conflict_score:0.8。
 // 页面数据真相 = 内核账本；空账本 → 诚实空态，绝不注入演示/种子冲突。
@@ -43,7 +43,7 @@ export async function coreConflicts(ctx: DisputeCtx = getCtx()): Promise<Conflic
       old_confidence: oldM.confidence ?? null,
       new_confidence: newM.confidence ?? null,
       // 内核无 detect_conflicts 检测引擎：如实 null，不再硬编码 0.8 / 按正文猜类型
-      conflict_type: pair.conflict_type,
+      conflict_type: pair.conflict_type as ConflictRecord['conflict_type'],
       conflict_score: pair.conflict_score,
       dispute_flag: true,
       overdue_days: createdAt === null ? null : Math.max(0, Math.floor((Date.now() - createdAt) / DAY)),

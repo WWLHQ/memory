@@ -156,6 +156,15 @@ function needsClientId(row: ClientRow): boolean {
   return row.state === 'wired' && row.hasClientId === false;
 }
 
+/**
+ * 实测失败（tools/list 未通，典型 401）但静态配置完整（state=wired）。
+ * 2026-12-11 踩坑：旧实现只看静态 state，忽略 live → 这类行既没有修复按钮、一键适配也跳过，
+ * 用户看到「已接入」却「实测 ✗ 401」时无处可修。实测失败必须和缺令牌/缺身份头一样可修复。
+ */
+function liveFailed(row: ClientRow): boolean {
+  return row.live?.ok === false;
+}
+
 /** 能否切到 stdio（零维护形态）：可写、配置没坏、且还不是 stdio。
  *  2026-11-28：只对 JSON / TOML 生效——YAML 插件式配置（deepseek harness）的免令牌形态
  *  取决于该插件自己的字段，本服务不猜着改，UI 给等宽徽标说明，不留空槽。 */
@@ -301,6 +310,11 @@ function guideFor(row: ClientRow, endpoint: string): string {
       }
       if (row.transport === 'stdio') {
         return '已用 stdio 零维护形态接入：配置里只有启动命令（令牌不在其中），桥接脚本每次调用现读令牌——令牌轮换、数据根搬家都不用改这份配置，重启客户端即生效';
+      }
+      if (liveFailed(row)) {
+        return row.writable
+          ? `实测失败（HTTP ${row.live?.status ?? '?'}）：配置里的令牌已失效或端点不对。点本行「重写配置」自动备份后，按当前端点与现役令牌重写本服务条目（含身份头），重启客户端后再复测`
+          : `实测失败（HTTP ${row.live?.status ?? '?'}）：令牌已失效；该客户端无稳定配置路径，点「复制片段」把含现役令牌的条目粘进客户端后重启`;
       }
       if (!needsClientId(row)) {
         // 只在配置文件真读到该头时才声称「已写入」；无文件面的客户端（如审计证据升级来的 wired）无从判定，不谎报
@@ -601,7 +615,7 @@ export function McpClientsPanel({ onInstalledCount, onSummary, variant = 'embedd
     hostCall<WireReply>('mcp:clientWire', [row.id, session.sid])
       .then((r) => {
         if (!r.ok) { setMessage(`写入失败：${r.error ?? '未知原因'}`); return; }
-        const headerOnly = row.state === 'wired' && !row.repairable;
+        const headerOnly = row.state === 'wired' && !row.repairable && !liveFailed(row);
         setMessage(r.changed
           ? `${headerOnly ? `已为 ${row.name} 补写身份头 ${MCP_CLIENT_HEADER_NAME}` : `已${r.repaired ? '修复配置格式（BOM/注释/尾逗号）并' : ''}写入 ${row.name}`}`
             + `${r.backupPath ? `（原文件已备份：${r.backupPath}）` : ''}；请重启该客户端后验证提示行`
@@ -691,7 +705,7 @@ export function McpClientsPanel({ onInstalledCount, onSummary, variant = 'embedd
     row.writable
     && row.state !== 'conflict'
     && row.state !== 'invalid'
-    && (row.state !== 'wired' || needsClientId(row) || row.repairable === true);
+    && (row.state !== 'wired' || needsClientId(row) || row.repairable === true || liveFailed(row));
 
   /**
    * 批次23：一键适配全部 —— 所有已安装客户端一次处理：
@@ -934,8 +948,9 @@ export function McpClientsPanel({ onInstalledCount, onSummary, variant = 'embedd
     const primaryAction = (row: ClientRow) => {
       if (!row.writable || !canWire(row)) return null;
       const label = row.repairable ? '一键修复'
-        : row.state === 'wired' ? '补身份头'
-          : row.state === 'missing_auth' ? '补齐令牌' : '一键接入';
+        : liveFailed(row) ? '重写配置'
+          : row.state === 'wired' ? '补身份头'
+            : row.state === 'missing_auth' ? '补齐令牌' : '一键接入';
       return { label, run: () => wire(row) };
     };
 
@@ -1329,25 +1344,28 @@ export function McpClientsPanel({ onInstalledCount, onSummary, variant = 'embedd
                             )}
                             {row.writable && (
                               <button
-                                className={row.state === 'wired' && !needsClientId(row) && !row.repairable ? 'af-btn sm off' : 'af-btn sm pri'}
+                                className={row.state === 'wired' && !needsClientId(row) && !row.repairable && !liveFailed(row) ? 'af-btn sm off' : 'af-btn sm pri'}
                                 type="button" data-act="mcp-wire" data-testid={`wire-${row.id}`}
                                 disabled={!admin || busy !== '' || !canWire(row)}
                                 title={disabledReason
-                                  || (row.repairable
-                                    ? '配置含 UTF-8 BOM/JSONC 注释/尾逗号：自动备份原文件后写回干净 JSON 并合并本服务条目，无需手工改配置'
-                                    : row.state === 'wired'
-                                      ? needsClientId(row)
-                                        ? `已接入但缺显式身份头 ${MCP_CLIENT_HEADER_NAME}：备份原文件后补写该头（服务端据此识别调用方，避免多客户端串号）`
-                                        : '已接入，无需重复写入'
-                                      : row.state === 'conflict' || row.state === 'invalid'
-                                        ? '配置冲突/真语法错误：系统不自动覆盖，避免改坏配置'
-                                        : '备份原文件后合并写入本服务条目（含身份头）')}
+                                  || (liveFailed(row)
+                                    ? `实测失败（HTTP ${row.live?.status ?? '?'}）：配置里的令牌已失效。点此自动备份后，按当前端点与现役令牌重写本服务条目（含身份头），与「补齐令牌」同为修复入口`
+                                    : row.repairable
+                                      ? '配置含 UTF-8 BOM/JSONC 注释/尾逗号：自动备份原文件后写回干净 JSON 并合并本服务条目，无需手工改配置'
+                                      : row.state === 'wired'
+                                        ? needsClientId(row)
+                                          ? `已接入但缺显式身份头 ${MCP_CLIENT_HEADER_NAME}：备份原文件后补写该头（服务端据此识别调用方，避免多客户端串号）`
+                                          : '已接入，无需重复写入'
+                                        : row.state === 'conflict' || row.state === 'invalid'
+                                          ? '配置冲突/真语法错误：系统不自动覆盖，避免改坏配置'
+                                          : '备份原文件后合并写入本服务条目（含身份头）')}
                                 onClick={() => wire(row)}
                               >
                                 {row.repairable ? '一键修复并接入'
-                                  : row.state === 'wired'
-                                    ? needsClientId(row) ? '补身份头' : '已接入'
-                                    : row.state === 'missing_auth' ? '补齐令牌' : '一键接入'}
+                                  : liveFailed(row) ? '重写配置'
+                                    : row.state === 'wired'
+                                      ? needsClientId(row) ? '补身份头' : '已接入'
+                                      : row.state === 'missing_auth' ? '补齐令牌' : '一键接入'}
                               </button>
                             )}
                             {canStdio(row) && (

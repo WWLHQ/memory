@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { MCP_ENDPOINT, enableMcpClient, expandHome, resolveAppDataDir, scanMcpClients, snippetForClient, wireMcpClient } from '../mcpClients.ts';
+import { MCP_ENDPOINT, enableMcpClient, expandHome, readStoredToken, resolveAppDataDir, scanMcpClients, snippetForClient, wireMcpClient } from '../mcpClients.ts';
 
 const TOKEN = 'node-token-xyz789';
 const temps: string[] = [];
@@ -64,6 +64,32 @@ describe('scanMcpClients', () => {
     mkdirSync(join(home, '.pi'), { recursive: true });
     const c = statusOf(home, 'scnet');
     expect(c.installEvidence).toBe('marker');
+  });
+
+  test('deepseek harness YAML：只取 memagent-mcp 块内的令牌，不被前面 provider 的 Bearer 误取', () => {
+    const home = tempHome();
+    const WRONG = 'oc-ferry-api-key-0001';
+    const RIGHT = 'memagent-current-token-0002';
+    write(home, '.dsh/profiles/desktop/cordis.patch.yml', [
+      '- id: llm-pi-ai',
+      '  name: "@deepseek-ai/dsh-llm-pi-ai"',
+      '  config:',
+      '    providers:',
+      '      oc-ferry:',
+      '        headers:',
+      `          Authorization: Bearer ${WRONG}`,
+      '',
+      '- insert:',
+      '    - id: memagent-mcp',
+      "      name: '@deepseek-ai/dsh-mcp-client'",
+      '      config:',
+      '        url: http://127.0.0.1:8204/mcp',
+      '        headers:',
+      `          Authorization: Bearer ${RIGHT}`,
+      '          X-Memagent-Client: deepseek-harness',
+      '',
+    ].join('\n'));
+    expect(readStoredToken('deepseek-harness', { home, appData: home })).toBe(RIGHT);
   });
 
   test('无任何配置：所有客户端如实报告 no_config / manual，且不含令牌', () => {

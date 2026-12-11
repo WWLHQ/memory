@@ -227,9 +227,25 @@ function extractStoredBearer(format: McpClientSpec['format'], text: string | nul
     return /Authorization\s*=\s*"Bearer\s+([^"]+)"/i.exec(sec)?.[1]?.trim() ?? null;
   }
   if (format === 'yaml') {
-    // 插件式 YAML（deepseek harness）：令牌可能写成 `Authorization: Bearer <token>`，也可能是
-    // `Bearer` 换行 + 缩进令牌——两种都认，取到即返回（只用于与当前令牌比对，不外传）
-    const m = /Authorization:\s*Bearer\s+([^\s#]+)/.exec(text);
+    // 插件式 YAML（deepseek harness）：同一个文件里可能有多枚 Bearer（如 oc-ferry provider 的
+    // API key 在前、memagent-mcp 插件块的 MCP 令牌在后）。**只取本服务块内的令牌**，与
+    // agentOnboard/mcpClients.ts 的 probeYamlConfig 同口径——否则实测探测会拿 provider 的 key
+    // 去调 8204 → 误报 401（2026-12-11 实测：面板显示「已接入」却「实测 ✗ 401」）。
+    // 先定位 `- id: <serverKey>(-mcp)?` 行、块到下一个顶格 `- ` 之前；定位不到块才退回全文（兼容老写法）。
+    const lines = text.split(/\r?\n/);
+    const esc = serverKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const idRe = new RegExp(`^\\s*-\\s+id:\\s*${esc}(?:-mcp)?\\s*$`);
+    const start = lines.findIndex((l) => idRe.test(l));
+    let scoped = text;
+    if (start >= 0) {
+      let end = lines.length;
+      for (let i = start + 1; i < lines.length; i += 1) {
+        if (/^-(?:\s|$)/.test(lines[i])) { end = i; break; }
+      }
+      scoped = lines.slice(start, end).join('\n');
+    }
+    // 令牌可能写成 `Authorization: Bearer <token>`，也可能是 `Bearer` 换行 + 缩进令牌——两种都认
+    const m = /Authorization:\s*Bearer\s+([^\s#]+)/.exec(scoped);
     return m?.[1]?.trim() ?? null;
   }
   return null;

@@ -126,6 +126,19 @@ export async function autoFeedbackOnRecall(
 }
 
 /** 只读诊断：最近窗口内自动反馈与分流标签的真实计数（看板用；不写任何东西） */
+/** 每日真实覆盖率快照（幂等：同一天只写一条）。用于形成长期曲线，不用单测冒充运行数据。 */
+export async function recordCoverageSnapshot(storage: StorageBackend, now: number): Promise<boolean> {
+  const day = new Date(now).toISOString().slice(0, 10);
+  const existing = await storage.queryAudit({ action: 'auto_feedback_coverage' });
+  if (existing.some((a) => (a.detail as { day?: string }).day === day)) return false;
+  const s = await autoFeedbackStats(storage, now, 30);
+  await storage.appendAudit({
+    request_id: `cov_${day}`, action: 'auto_feedback_coverage', ts: now,
+    detail: { day, window_days: 30, ...s },
+  });
+  return true;
+}
+
 export async function autoFeedbackStats(
   storage: StorageBackend,
   now: number,

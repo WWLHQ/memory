@@ -357,8 +357,10 @@ describe('接入页 Agent 会话适配清单', () => {
     expect(by.get('Codex')?.state).toBe('source');
     expect(by.get('deepseek harness')?.state).toBe('source');
     expect(by.get('WorkBuddy')?.sources).toEqual(['workbuddy', 'workbuddy-projects']);
-    expect(by.get('Trae Code CN')?.state).toBe('unsupported');
-    expect(by.get('Trae Code CN')?.reason).toContain('加密');
+    // 2026-12-10：Trae CN 已有内置解密读取器（trae:import），载体在即「已适配」，不再是「暂不支持读取」
+    expect(by.get('Trae Code CN')?.state).toBe('source');
+    expect(by.get('Trae Code CN')?.sources).toEqual(['trae-code-cn']);
+    expect(by.get('Trae Code CN')?.paths[0]).toBe(join(appData, 'Trae CN', 'ModularData', 'ai-agent', 'database.db'));
     expect(by.get('Zcode')?.state).toBe('source');
     expect(by.get('Zcode')?.sources).toEqual(['zcode']);
     // 只有 ~/.cursor/mcp.json → 未发现会话，不再误报「不可读」
@@ -408,5 +410,29 @@ describe('接入页 Agent 会话适配清单', () => {
     const { home, appData } = fixture();
     const coverage = buildAgentCoverage(agentSessionInventory(['Claude Code'], { home, appData }), []);
     expect(coverage[0]).toMatchObject({ agent: 'Claude Code', sessions: 0, turns: 0, state: 'idle' });
+  });
+
+  // 2026-12-10 用户实测：采集成功读出 17 会话 / 502 轮次，卡片却仍显示「暂不支持读取 0 会话」。
+  // 根因是 Trae 规则 sources 为空 → 库里 trae-code-cn 的读数永远聚合不到这张卡上。
+  it('Trae CN 解密采集后覆盖卡按库里 trae-code-cn 读数聚合，不再报暂不支持', () => {
+    const { home, appData } = fixture();
+    const bindings = agentSessionInventory(['Trae Code CN'], { home, appData });
+    expect(bindings[0].state).toBe('source');
+    const coverage = buildAgentCoverage(bindings, [
+      { agent: 'trae-code-cn', sessions: 17, turns: 502, last_activity_at: 1_790_000_000_000 },
+      { agent: 'claude-code', sessions: 9, turns: 30, last_activity_at: 1_789_000_000_000 },
+    ]);
+    expect(coverage).toHaveLength(1);
+    expect(coverage[0]).toMatchObject({
+      agent: 'Trae Code CN', sessions: 17, turns: 502, state: 'collecting', sources: ['trae-code-cn'],
+    });
+    expect(coverage[0].reason).toBeUndefined();
+  });
+
+  it('Trae CN 载体不存在时如实回落未发现会话，不假装已适配', () => {
+    const home = root();
+    const bindings = agentSessionInventory(['Trae Code CN'], { home, appData: join(home, 'Roaming') });
+    expect(bindings[0]).toMatchObject({ agent: 'Trae Code CN', state: 'no_store', sources: [] });
+    expect(bindings[0].reason).toContain('未发现 Trae CN 会话库');
   });
 });

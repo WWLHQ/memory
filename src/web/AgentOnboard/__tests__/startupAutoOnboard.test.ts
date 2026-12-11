@@ -59,7 +59,7 @@ describe('启动自动接入（不等切页）', () => {
 
   it('该会话已扫过（登录链路扫过）→ 不重复扫', async () => {
     hasAutoScannedSession.mockReturnValue(true);
-    const out = await runStartupAutoOnboard({ sid: 'sid_x', delayMs: 0 });
+    const out = await runStartupAutoOnboard({ sid: 'sid_x', role: 'admin', delayMs: 0 });
 
     expect(out).toBeNull();
     expect(runAutoOnboard).not.toHaveBeenCalled();
@@ -72,10 +72,10 @@ describe('启动自动接入（不等切页）', () => {
     });
 
     await Promise.all([
-      runStartupAutoOnboard({ sid: 'sid_x', delayMs: 0 }),
-      runStartupAutoOnboard({ sid: 'sid_x', delayMs: 0 }),
+      runStartupAutoOnboard({ sid: 'sid_x', role: 'admin', delayMs: 0 }),
+      runStartupAutoOnboard({ sid: 'sid_x', role: 'admin', delayMs: 0 }),
     ]);
-    await runStartupAutoOnboard({ sid: 'sid_x', delayMs: 0 });
+    await runStartupAutoOnboard({ sid: 'sid_x', role: 'admin', delayMs: 0 });
 
     expect(runAutoOnboard).toHaveBeenCalledTimes(1);
   });
@@ -85,8 +85,8 @@ describe('启动自动接入（不等切页）', () => {
       ok: true, scan: {}, discovered: [], installed: [], installedProbes: {}, backendOk: true, ms: 1,
     });
 
-    await runStartupAutoOnboard({ sid: 'sid_x', delayMs: 0 });
-    await runStartupAutoOnboard({ sid: 'sid_x', delayMs: 0, force: true });
+    await runStartupAutoOnboard({ sid: 'sid_x', role: 'admin', delayMs: 0 });
+    await runStartupAutoOnboard({ sid: 'sid_x', role: 'admin', delayMs: 0, force: true });
 
     expect(runAutoOnboard).toHaveBeenCalledTimes(2);
   });
@@ -94,7 +94,7 @@ describe('启动自动接入（不等切页）', () => {
   it('扫描抛错：返回 null 且写 error 日志，绝不把异常抛给壳层', async () => {
     runAutoOnboard.mockRejectedValue(new Error('宿主扫描炸了'));
 
-    await expect(runStartupAutoOnboard({ sid: 'sid_x', delayMs: 0 })).resolves.toBeNull();
+    await expect(runStartupAutoOnboard({ sid: 'sid_x', role: 'admin', delayMs: 0 })).resolves.toBeNull();
 
     const err = hostLog.mock.calls.find((c) => c[1] === 'startup-auto-onboard:error');
     expect(err?.[2]).toMatchObject({ error: '宿主扫描炸了' });
@@ -107,7 +107,7 @@ describe('启动自动接入（不等切页）', () => {
       runAutoOnboard.mockResolvedValue({
         ok: true, scan: {}, discovered: [], installed: [], installedProbes: {}, backendOk: true, ms: 1,
       });
-      const p = runStartupAutoOnboard({ sid: 'sid_x', delayMs: 1200 });
+      const p = runStartupAutoOnboard({ sid: 'sid_x', role: 'admin', delayMs: 1200 });
       await vi.advanceTimersByTimeAsync(1100);
       expect(runAutoOnboard).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(200);

@@ -322,7 +322,14 @@ export class SessionStore {
         }
         const first = group[0];
         // 标题只认首条 user；只有 assistant 的会话用来源文件名兜底，不能拿“我先看一下”当标题。
-        const titleSource = group.find((t) => t.role === 'user');
+        // 标题来源：优先带显式 title 的轮次；否则取首个「非注入块」的用户消息；
+        // 都没有才退回首个用户消息。Trae 这类源的首页就是 <system-reminder>/<uploaded_files>，
+        // 拿它当标题会让整张会话列表变成系统噪音。
+        const isInjected = (text: unknown): boolean =>
+          /^\s*<(system-reminder|uploaded_files|environment)\b/i.test(String(text ?? ''));
+        const titleSource = group.find((t) => typeof t.title === 'string' && t.title.trim() !== '')
+          ?? group.find((t) => t.role === 'user' && !isInjected(t.content))
+          ?? group.find((t) => t.role === 'user');
         const incomingTitle = titleSource
           ? normalizeSessionTitle(sanitizeL1(stripPluginInjection(
             String(titleSource.title ?? '') || String(titleSource.content ?? ''),
@@ -359,8 +366,24 @@ export class SessionStore {
           result.sessionsCreated++;
         } else {
           sessionId = existing.session_id;
+          // 归属自愈：历史导入（如 Trae 首批）可能没带账号，行落成 visibility='private' +
+          // owner_user_id=NULL —— 成员视角判据（private 必须有 owner）会直接判不可见，
+          // 于是库里明明有会话、覆盖卡却显示 0。这里只在字段为空时补，绝不覆盖已有归属
+          // （团队/他人写入的行不能被本机采集改归属）。
+          const heal: Array<[string, string]> = [];
+          if (!existing.owner_user_id && first.owner_user_id) heal.push(['owner_user_id', first.owner_user_id]);
+          if (!existing.enterprise_id && first.enterprise_id) heal.push(['enterprise_id', first.enterprise_id]);
+          if (!existing.team_id && first.team_id) heal.push(['team_id', first.team_id]);
+          if (heal.length > 0) {
+            this.db.prepare(
+              `UPDATE sessions SET ${heal.map(([col]) => `${col} = ?`).join(', ')}, updated_at = ? WHERE session_id = ?`,
+            ).run(...heal.map(([, value]) => value), now, sessionId);
+          }
           // 不覆盖用户已改的标题/可见性；只在旧标题仍是“空/文件名兜底”时补首条用户标题。
-          const canImproveTitle = existing.title === '' || existing.title === FALLBACK_TITLE
+          // 另：旧版把插件注入块（<system-reminder> / <uploaded_files> / <environment>）当成了
+          // 标题，那是系统噪音不是会话名，允许用真实标题覆盖（否则这些会话永远显示乱码标题）。
+          const looksInjected = /^\s*<(system-reminder|uploaded_files|environment)\b/i.test(String(existing.title ?? ''));
+          const canImproveTitle = looksInjected || existing.title === '' || existing.title === FALLBACK_TITLE
             || existing.title === normalizeSessionTitle(String(existing.source_locator ?? '').split('/').filter(Boolean).pop() ?? '');
           if (incomingTitle && canImproveTitle) {
             this.db.prepare('UPDATE sessions SET title = ?, updated_at = ? WHERE session_id = ?')
@@ -762,6 +785,23 @@ export class SessionStore {
   }
 
   /** 按来源 Agent 聚合真实覆盖读数；只读计数，不返回正文/来源路径。 */
+  /**
+   * 归属自愈（启动期一次性迁移，幂等）：把「visibility=private 且 owner 为空」的未删会话
+   * 补成本机账号。这类行在成员视角下谁都读不到（sessionInAccountScope：private 必须有 owner），
+   * 库里明明有会话、覆盖卡却显示 0 会话——历史导入器（Trae 首批）漏写归属就是这个状态。
+   * 只补真正读不到的死行：project/team 行不碰、已有 owner 不碰。
+   * 返回补齐行数；0 表示无需修复。
+   */
+  healUnownedSessions(ownerUserId: string): number {
+    const owner = typeof ownerUserId === 'string' ? ownerUserId.trim() : '';
+    if (!owner) return 0;
+    const info = this.db.prepare(`
+      UPDATE sessions SET owner_user_id = ?, updated_at = ?
+      WHERE owner_user_id IS NULL AND visibility = 'private' AND deleted_at IS NULL
+    `).run(owner, this.now());
+    return Number(info.changes ?? 0);
+  }
+
   coverage(account?: ScopeAccount): SessionAgentCoverage[] {
     this.refreshStatuses();
     if (account && account.is_admin !== true) {

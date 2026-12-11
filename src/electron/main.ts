@@ -101,6 +101,7 @@ import {
   type CollectorCursor, type ScanResult,
 } from '../core/memagent/sessionCollector.ts';
 import { importTraeSessions } from '../core/memagent/traeImport.ts';
+import { planTraeAutoRun, type TraeAutoState } from '../core/memagent/traeAutoPlan.ts';
 import { DAEMON_DIR_NAME, drainCollectPending, PENDING_DIR_NAME } from '../core/memagent/collectDaemon.ts';
 import { SessionStore } from '../core/memagent/sessionStore.ts';
 import { storageForAccount } from '../core/memagent/mcpAccountStorage.ts';
@@ -199,6 +200,7 @@ async function refreshHybridFlags(): Promise<void> {
 }
 import { FakeLlmProvider } from '../core/memagent/llm.ts';
 import { runReflectTool } from '../core/memagent/mcpReflectTool.ts';
+import { recordCoverageSnapshot } from '../core/memagent/autoFeedback.ts';
 import { reflectMemory } from '../core/memagent/reflectionService.ts';
 import { purgeExpiredReflectRuns } from '../core/memagent/reflectionStore.ts';
 import { parseReflectInput } from '../core/memagent/reflectContract.ts';
@@ -214,7 +216,7 @@ import { join, extname, normalize, sep, basename, dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { existsSync, readFileSync, writeFileSync, renameSync, copyFileSync, mkdirSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, renameSync, copyFileSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 文件地图（改代码先看这里；按 § 标题搜索，不要依赖行号）：
@@ -3874,6 +3876,13 @@ async function bootstrap(): Promise<void> {
   // 建表失败不阻断记忆主链路，但必须显式留痕；会话 IPC 会返回“未初始化”，不伪造空会话。
   try {
     sessionStore = new SessionStore(storage.getSessionDb());
+    // 归属自愈：历史导入漏写 owner 的 private 会话，成员视角读不到（覆盖卡会显示 0）。
+    // 幂等迁移，只在启动时补一次，不覆盖已有归属。
+    const unownedHealed = sessionStore.healUnownedSessions(tenantTriple.user_id);
+    if (unownedHealed > 0) {
+      void mlog('session:heal-unowned', { healed: unownedHealed });
+      actionLog('session', 'heal-unowned', { healed: unownedHealed });
+    }
     void mlog('session:store-ready', sessionStore.health());
   } catch (e) {
     sessionStore = null;
@@ -4412,6 +4421,7 @@ async function bootstrap(): Promise<void> {
   // 受 reflect.auto_review / enabled / ring 控制，失败只放弃本轮，不影响生长主链。
   const runAutoReflectSweep = async (): Promise<Record<string, unknown>> => {
     const now = Date.now();
+    void recordCoverageSnapshot(storage, now).catch(() => {});
     const flags = resolveReflectFlags(findParamsSnapshot(await storage.listMemories({}))?.cfg);
     if (!flags.enabled || !flags.autoReview || flags.ring === 'off') return { skipped: 'flag_off' };
     if (!sessionStore) return { skipped: 'session_store_unavailable' };
@@ -4420,6 +4430,7 @@ async function bootstrap(): Promise<void> {
       .filter((a) => a.ts > now - 24 * 3600 * 1000)
       .map((a) => String((a.detail as { session_id?: unknown }).session_id ?? '')));
     const due = page.items.find((s) => !!s.owner_user_id && s.turn_count >= 8
+      && (s.status !== 'active' || now - s.last_activity_at >= 5 * 60_000)
       && !reflected.has(s.session_id));
     if (!due) return { ran: 0, reason: 'no_due_session' };
     const owner = due.owner_user_id!;
@@ -4433,7 +4444,7 @@ async function bootstrap(): Promise<void> {
     });
     const out = await runReflectTool(ma, storage, {
       query: '总结本次会话的决策、待办、错误与可复用结论',
-      budget: 'medium', max_tokens: 2000, include_based_on: true,
+      budget: 'medium', max_tokens: 1200, include_based_on: true,
       write_policy: 'persist_observation', session_id: due.session_id, include_derived: true,
     }, {
       provider: () => llmGateway, client: 'auto_reflect', session_id: due.session_id,
@@ -4442,6 +4453,12 @@ async function bootstrap(): Promise<void> {
     }, account);
     return { ran: 1, session_id: due.session_id, ok: (out.payload as { ok?: boolean }).ok ?? null };
   };
+  // 会话结束钩子（2026-12-10）：每 2 分钟扫一次「空闲 ≥5 分钟或已非 active」的会话，
+  // 满足轮次阈值就自动反思；24h 去重防重复，unref 不影响退出。
+  const autoReflectTimer = setInterval(() => {
+    void runAutoReflectSweep().catch((e) => mlog('reflect:auto-sweep-fail', String(e)));
+  }, 120_000);
+  autoReflectTimer.unref?.();
   // 2026-11-30：生命周期执行器页面入口（与 MCP lifecycle_op 同内核；outbox/密钥按 dataLayout 注入）
   const lifecycleOp = createLifecycleIpcHandler({
     storage,
@@ -5926,40 +5943,70 @@ async function bootstrap(): Promise<void> {
     };
   });
 
-  // ── Trae CN 加密会话库显式采集（2026-12-10）─────────────────────────────
-  // 密钥只在 Trae 运行时可读，解密 800MB+ 库耗时数十秒：不进自动采集循环，只由接入页显式触发。
+  // ── Trae CN 加密会话库采集（2026-12-10）─────────────────────────────────
+  // 密钥只在 Trae 运行时可读，解密 800MB+ 库耗时数十秒：
+  //   · 手动：接入页按钮显式触发（带登录+数据用途门禁）；
+  //   · 自动：按「库文件签名（大小+mtime）」变化低频轮询，库没变绝不重复扫，
+  //     失败后 1 小时内不再重试，避免空转占 CPU。
   // 主进程持有密钥与明文库（临时目录，用完即删）；IPC 只回统计，不回密钥/路径/正文。
-  let traeImportInFlight = false;
-  handleIpc(IPC.traeImport, async (_e, sessionId?: unknown) => {
-    const gate = requireDataUse(sessionId, IPC.traeImport);
-    if (!gate.ok) return { ok: false, error: gate.error, sessions: 0, turns: 0 };
-    if (!sessionStore) return { ok: false, error: '会话存储未初始化（见启动日志 session:store-init-failed）', sessions: 0, turns: 0 };
-    if (traeImportInFlight) return { ok: false, error: 'Trae 会话采集正在进行，请稍后查看覆盖表', sessions: 0, turns: 0 };
+  const TRAE_DB_PATH = join(
+    process.env.APPDATA
+      ?? (process.platform === 'win32' ? join(process.env.USERPROFILE ?? '', 'AppData', 'Roaming') : ''),
+    'Trae CN', 'ModularData', 'ai-agent', 'database.db',
+  );
+  // 开发态用仓库 tools/；打包态脚本随 extraResources 落在 <resources>/trae-tools/。
+  const TRAE_SCAN_SCRIPT = app.isPackaged
+    ? join(process.resourcesPath, 'trae-tools', 'trae-key-scan.py')
+    : join(process.cwd(), 'tools', 'trae-key-scan.py');
+  // 运维可调：TRAE_AUTO_FIRST_DELAY_MS / TRAE_AUTO_INTERVAL_MS 便于现场验证与降频，缺省 90s / 30min。
+  const envMs = (name: string, fallback: number): number => {
+    const v = Number(process.env[name]);
+    return Number.isFinite(v) && v >= 1000 ? v : fallback;
+  };
+  const TRAE_AUTO_INTERVAL_MS = envMs('TRAE_AUTO_INTERVAL_MS', 30 * 60_000);
+  const TRAE_AUTO_FIRST_DELAY_MS = envMs('TRAE_AUTO_FIRST_DELAY_MS', 90_000);
+  const TRAE_AUTO_RETRY_MS = 60 * 60_000;
+  const TRAE_STATE_FILE = () => classifiedPath(USER_DATA, 'trae-import-state.json');
 
-    const appData = process.env.APPDATA
-      ?? (process.platform === 'win32' ? join(process.env.USERPROFILE ?? '', 'AppData', 'Roaming') : '');
-    const dbPath = join(appData, 'Trae CN', 'ModularData', 'ai-agent', 'database.db');
-    // 开发态用仓库 tools/；打包态脚本随 extraResources 落在 <resources>/trae-tools/。
-    const scriptPath = app.isPackaged
-      ? join(process.resourcesPath, 'trae-tools', 'trae-key-scan.py')
-      : join(process.cwd(), 'tools', 'trae-key-scan.py');
+  interface TraeImportOutcome {
+    ok: boolean;
+    sessions: number;
+    turns: number;
+    inserted?: number;
+    skipped?: number;
+    created?: number;
+    error?: string;
+    keyMode?: string;
+    elapsedMs?: number;
+    scannedMb?: number;
+    samples?: string[];
+  }
 
-    traeImportInFlight = true;
+  /** 采集 + 落库（手动/自动共用，不含权限门禁）：只写会话轮次，不产 memories。 */
+  async function runTraeImport(origin: 'manual' | 'auto'): Promise<TraeImportOutcome> {
+    if (!sessionStore) return { ok: false, sessions: 0, turns: 0, error: '会话存储未初始化（见启动日志 session:store-init-failed）' };
     const started = Date.now();
     try {
-      const result = await importTraeSessions({ dbPath, scriptPath });
+      const result = await importTraeSessions({
+        dbPath: TRAE_DB_PATH,
+        scriptPath: TRAE_SCAN_SCRIPT,
+        // 归属与常规采集同口径（本机内核用户 + 默认可见性）：不写就会落成
+        // visibility='private' + owner=null，成员视角读不到 → 覆盖卡显示 0 会话。
+        account: {
+          user_id: tenantTriple.user_id,
+          team_id: tenantTriple.team_id,
+          enterprise_id: tenantTriple.enterprise_id,
+          visibility: defaultSessionVisibility(),
+        },
+      });
       if (!result.ok || !result.prepared) {
-        void mlog('trae:import-failed', { error: result.error, ms: Date.now() - started });
-        actionLog('trae', 'import-failed', { error: result.error, ms: Date.now() - started }, { level: 'warn' });
-        return {
-          ok: false, error: result.error, sessions: 0, turns: 0,
-          ...(result.keyMode ? { keyMode: result.keyMode } : {}),
-        };
+        void mlog('trae:import-failed', { origin, error: result.error, ms: Date.now() - started });
+        actionLog('trae', 'import-failed', { origin, error: result.error, ms: Date.now() - started }, { level: 'warn' });
+        return { ok: false, sessions: 0, turns: 0, error: result.error, ...(result.keyMode ? { keyMode: result.keyMode } : {}) };
       }
 
       // 会话层落库：与常规采集同口径（ensureSessions 建实体 + appendTurns 幂等 + 审计）。
       // 只写会话轮次，不产 memories——正文的记忆层由常规采集器按 L0 口径另走，这里不伪造记忆。
-      requireSessionContext(sessionId, IPC.traeImport);
       const prepared = result.prepared;
       const ids = sessionStore.ensureSessions(prepared);
       const sr = sessionStore.appendTurns(prepared);
@@ -5970,10 +6017,12 @@ async function bootstrap(): Promise<void> {
           action: 'session_ingest' as AuditAction,
           ts: Date.now(),
           project_id: 'P1',
+          // 采集是本机共享动作：补机器租户、不写登录用户，避免成员首页按 user_id 过滤后整批漏掉。
           enterprise_id: tenantTriple.enterprise_id,
           team_id: tenantTriple.team_id,
           detail: {
-            source: 'trae-import', sessions_created: sr.sessionsCreated, sessions_updated: sr.sessionsUpdated,
+            source: 'trae-import', origin,
+            sessions_created: sr.sessionsCreated, sessions_updated: sr.sessionsUpdated,
             turns_inserted: sr.turnsInserted, turns_skipped: sr.turnsSkipped,
             key_mode: result.keyMode ?? 'unknown', ms: Date.now() - started,
           },
@@ -5982,11 +6031,12 @@ async function bootstrap(): Promise<void> {
         void mlog('trae:audit-failed', { error: String((e as Error)?.message ?? e) });
       }
       void mlog('trae:import-done', {
-        sessions: result.sessions, turns: result.turns, inserted: sr.turnsInserted,
-        created: Object.keys(ids).length, ms: Date.now() - started,
+        origin, sessions: result.sessions, turns: result.turns, inserted: sr.turnsInserted,
+        created: ids.size, ms: Date.now() - started,
       });
       actionLog('trae', 'import-done', {
-        sessions: result.sessions, turns: result.turns, inserted: sr.turnsInserted, ms: Date.now() - started,
+        origin, sessions: result.sessions, turns: result.turns,
+        inserted: sr.turnsInserted, created: ids.size, ms: Date.now() - started,
       });
       return {
         ok: true,
@@ -5994,6 +6044,7 @@ async function bootstrap(): Promise<void> {
         turns: result.turns,
         inserted: sr.turnsInserted,
         skipped: sr.turnsSkipped,
+        created: ids.size,
         ...(result.samples ? { samples: result.samples } : {}),
         ...(result.keyMode ? { keyMode: result.keyMode } : {}),
         ...(result.elapsedMs !== undefined ? { elapsedMs: result.elapsedMs } : {}),
@@ -6001,12 +6052,82 @@ async function bootstrap(): Promise<void> {
       };
     } catch (e) {
       const msg = String((e as Error)?.message ?? e);
-      void mlog('trae:import-exception', { error: msg });
-      return { ok: false, error: `采集异常：${msg.slice(0, 200)}`, sessions: 0, turns: 0 };
+      void mlog('trae:import-exception', { origin, error: msg });
+      actionLog('trae', 'import-exception', { origin, error: msg }, { level: 'error' });
+      return { ok: false, sessions: 0, turns: 0, error: `采集异常：${msg.slice(0, 200)}` };
+    }
+  }
+
+  let traeImportInFlight = false;
+  handleIpc(IPC.traeImport, async (_e, sessionId?: unknown) => {
+    const gate = requireDataUse(sessionId, IPC.traeImport);
+    if (!gate.ok) return { ok: false, error: gate.error, sessions: 0, turns: 0 };
+    if (traeImportInFlight) return { ok: false, error: 'Trae 会话采集正在进行，请稍后查看覆盖表', sessions: 0, turns: 0 };
+    traeImportInFlight = true;
+    try {
+      // 会话上下文用于审计归属；未登录/会话失效时如实拒绝，不抛裸异常给 UI。
+      try {
+        requireSessionContext(sessionId, IPC.traeImport);
+      } catch (e) {
+        actionLog('ipc', IPC.traeImport, { denied: 'session_context' }, { level: 'warn' });
+        return { ok: false, error: `未登录或会话已失效，无法采集：${String((e as Error)?.message ?? e).slice(0, 80)}`, sessions: 0, turns: 0 };
+      }
+      const r = await runTraeImport('manual');
+      // 手动成功即视为「已消费当前库版本」，自动轮询不会紧接着再跑一遍。
+      if (r.ok) writeTraeAutoState({ ...readTraeAutoState(), last_sig: traeDbSignature(), last_ok_at: Date.now() });
+      return r;
     } finally {
       traeImportInFlight = false;
     }
   });
+
+  // ── Trae 自动采集（库变化才扫）──────────────────────────────────────────
+  function readTraeAutoState(): TraeAutoState {
+    try { return JSON.parse(readFileSync(TRAE_STATE_FILE(), 'utf8')) as TraeAutoState; } catch { return {}; }
+  }
+  function writeTraeAutoState(s: TraeAutoState): void {
+    try { writeFileSync(TRAE_STATE_FILE(), JSON.stringify(s, null, 2), 'utf8'); } catch { /* 状态文件写失败不影响采集 */ }
+  }
+  /** 库签名：主库 + WAL 的大小与 mtime；读不到返回空串（Trae 未安装/未运行）。 */
+  function traeDbSignature(): string {
+    try {
+      const main = statSync(TRAE_DB_PATH);
+      let wal = '';
+      try {
+        const w = statSync(`${TRAE_DB_PATH}-wal`);
+        wal = `${w.size}:${Math.round(w.mtimeMs)}`;
+      } catch { /* 没有 WAL 是正常态 */ }
+      return `${main.size}:${Math.round(main.mtimeMs)}:${wal}`;
+    } catch {
+      return '';
+    }
+  }
+  async function runTraeAutoTick(): Promise<void> {
+    if (!sessionStore) return;
+    const sig = traeDbSignature();
+    const st = readTraeAutoState();
+    const decision = planTraeAutoRun({ sig, state: st, now: Date.now(), inFlight: traeImportInFlight });
+    if (!decision.run) {
+      // 每轮记一条判据结论（30 分钟一条，不刷屏），便于排查「为什么没自动采集」。
+      void mlog('trae:auto-tick', { run: false, reason: decision.reason });
+      return;
+    }
+    traeImportInFlight = true;
+    try {
+      void mlog('trae:auto-import-start', { sig_len: sig.length });
+      actionLog('trae', 'auto-import-start', { origin: 'auto' });
+      const r = await runTraeImport('auto');
+      const next: TraeAutoState = { ...st, last_attempt_at: Date.now(), ...(r.ok ? { last_sig: sig, last_ok_at: Date.now() } : { next_retry_at: Date.now() + TRAE_AUTO_RETRY_MS }) };
+      writeTraeAutoState(next);
+    } finally {
+      traeImportInFlight = false;
+    }
+  }
+  setTimeout(() => {
+    void runTraeAutoTick();
+    const timer = setInterval(() => void runTraeAutoTick(), TRAE_AUTO_INTERVAL_MS);
+    timer.unref?.();
+  }, TRAE_AUTO_FIRST_DELAY_MS).unref?.();
 
   handleIpc(IPC.sessionHandoff, async (_e, payload?: unknown, sessionId?: unknown) => {
     const ctx = requireSessionContext(sessionId, IPC.sessionHandoff);

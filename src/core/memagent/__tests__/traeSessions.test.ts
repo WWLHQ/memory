@@ -58,4 +58,31 @@ describe('readTraeSessions', () => {
     const p = sqliteDb(['CREATE TABLE unrelated (x TEXT)']);
     expect(readTraeSessions(p)).toEqual([]);
   });
+
+  // 2026-12-10 实机回归：Trae 的 history_v2 是「消息版本表」——同一 message_id 随流式输出
+  // 被反复重写。旧实现把每行当独立会话，导致 17 个真实会话被拆成 729 条、且 seq 全为 0，
+  // 落库时被 INSERT OR IGNORE 吃掉只剩 7 条。这里钉住「按会话聚合 + 只取最后一版」。
+  it('history_v2 版本表：同一 message_id 只取最后一版，多行聚合到同一会话', () => {
+    const v = (msgs: unknown[]) => JSON.stringify({ raw_messages: msgs }).replace(/'/g, "''");
+    const p = sqliteDb([
+      `CREATE TABLE history_v2 (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, message_id TEXT, messages TEXT, created_at INTEGER, deleted_at INTEGER DEFAULT 0)`,
+      'CREATE TABLE chat_session (id TEXT, session_id TEXT, session_title TEXT)',
+      "INSERT INTO chat_session VALUES ('1', 's1', '读取文件夹并测试程序')",
+      // 同一条 assistant 消息的三个版本（流式重写），最后一版才是定稿
+      `INSERT INTO history_v2 (session_id, message_id, messages, created_at) VALUES ('s1', 'm1', '${v([{ role: 'user', content: [{ type: 'text', text: '第一条提问' }] }])}', 100)`,
+      `INSERT INTO history_v2 (session_id, message_id, messages, created_at) VALUES ('s1', 'm2', '${v([{ role: 'assistant', content: [{ type: 'text', text: '' }] }, { role: 'tool', content: [{ type: 'text', text: '工具输出' }] }])}', 101)`,
+      `INSERT INTO history_v2 (session_id, message_id, messages, created_at) VALUES ('s1', 'm2', '${v([{ role: 'assistant', content: [{ type: 'text', text: '最终答复' }] }, { role: 'tool', content: [{ type: 'text', text: '工具输出' }] }])}', 102)`,
+      `INSERT INTO history_v2 (session_id, message_id, messages, created_at) VALUES ('s2', 'm3', '${v([{ role: 'user', content: [{ type: 'text', text: '另一个会话' }] }])}', 200)`,
+      // 逻辑删除的行必须忽略
+      `INSERT INTO history_v2 (session_id, message_id, messages, created_at, deleted_at) VALUES ('s2', 'm4', '${v([{ role: 'assistant', content: [{ type: 'text', text: '已删除内容' }] }])}', 201, 1)`,
+    ]);
+    const out = readTraeSessions(p);
+    expect(out).toHaveLength(2);
+    const s1 = out.find((s) => s.session_id === 's1')!;
+    expect(s1.title).toBe('读取文件夹并测试程序');
+    expect(s1.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(s1.messages.map((m) => m.content)).toEqual(['第一条提问', '最终答复']);
+    const s2 = out.find((s) => s.session_id === 's2')!;
+    expect(s2.messages.map((m) => m.content)).toEqual(['另一个会话']);
+  });
 });

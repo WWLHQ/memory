@@ -20,10 +20,22 @@ function fmtTs(ts?: number): string {
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+interface TraeImportResp {
+  ok: boolean;
+  sessions?: number;
+  turns?: number;
+  inserted?: number;
+  skipped?: number;
+  samples?: string[];
+  error?: string;
+}
+
 export function SessionCoverageCard() {
   const [data, setData] = useState<CoverageResp | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [traeBusy, setTraeBusy] = useState(false);
+  const [traeMsg, setTraeMsg] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -41,6 +53,31 @@ export function SessionCoverageCard() {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+
+  /** 显式采集 Trae 加密会话库：密钥扫描 + 解密 + 读会话 + 落库，耗时数十秒。 */
+  const importTrae = useCallback(async () => {
+    setTraeBusy(true);
+    setTraeMsg('正在扫描密钥并解密 Trae 会话库，请保持 Trae 运行…');
+    try {
+      const r = await hostCall<TraeImportResp>('trae:import', []);
+      if (!r.ok) {
+        setTraeMsg(`采集失败：${r.error || '未知原因'}`);
+        return;
+      }
+      const sessions = r.sessions ?? 0;
+      const turns = r.turns ?? 0;
+      const inserted = r.inserted ?? 0;
+      // 「新入库 0 轮」只在功能真跑通但库内已存在时出现，不能读成失败——分开写清楚。
+      setTraeMsg(inserted > 0
+        ? `采集完成：读出 ${sessions} 会话 / ${turns} 轮次，新入库 ${inserted} 轮`
+        : `采集完成：读出 ${sessions} 会话 / ${turns} 轮次，与库内一致（无新增，无需重复写入）`);
+      await load();
+    } catch (e) {
+      setTraeMsg(`采集失败：${String((e as Error)?.message ?? e)}`);
+    } finally {
+      setTraeBusy(false);
+    }
+  }, [load]);
 
   const agents = data?.agents ?? [];
   const total = data?.health?.sessions ?? 0;
@@ -113,6 +150,26 @@ export function SessionCoverageCard() {
                 })}
               </div>
             )}
+            {agents.some((a) => /^Trae Code CN$/i.test(a.agent)) ? (
+              <div style={{ marginTop: 9, fontSize: 10 }}>
+                <button
+                  className="btn sm"
+                  type="button"
+                  data-testid="trae-import-btn"
+                  disabled={loading || traeBusy}
+                  onClick={() => void importTrae()}
+                >
+                  {traeBusy ? '采集中…' : '立即采集'}
+                </button>
+                {traeMsg ? (
+                  <span className="mini" data-testid="trae-import-msg" style={{ marginLeft: 8 }}>{traeMsg}</span>
+                ) : (
+                  <span className="mini" data-testid="trae-auto-hint" style={{ marginLeft: 8 }}>
+                    自动采集已开启：Trae 运行且有新会话时自动导入（库无变化不重复扫），按钮仅供立即触发
+                  </span>
+                )}
+              </div>
+            ) : null}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: 9 }}>
               <button className="btn sm" type="button" disabled={loading} onClick={() => void load()}>刷新覆盖</button>
               <button

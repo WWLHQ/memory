@@ -1492,7 +1492,7 @@ export function unsupportedAgentSessionSources(o: DefaultSourcesOpts = {}): Unsu
     out.push({ agent, path, reason });
   };
   add('Trae Code CN', join(appData, 'Trae CN', 'ModularData', 'ai-agent', 'database.db'),
-    '会话库是加密数据库（database.db 文件头非 SQLite），本版没有解密读取器，无法自动采集');
+    '会话库是 SQLCipher 加密数据库（database.db 文件头非 SQLite），需先取到 Trae 进程密钥再解密读取');
   // 2026-12-10 修正：~/.cursor 目录本身不等于「有会话但读不了」——它通常只有 mcp.json。
   // 只有真的存在 state.vscdb 时才归为「暂不支持读取」，否则统一走 no_store（未发现会话）。
   add('Cursor', join(appData, 'Cursor', 'User', 'globalStorage', 'state.vscdb'),
@@ -1522,6 +1522,12 @@ export interface AgentSessionBinding {
 interface AgentSessionRule {
   /** 聚合到该卡片的采集源名（必须是 defaultAgentSources 可能注册的名字） */
   sources: string[];
+  /**
+   * 非目录扫描型适配器：载体文件存在 = 主程序内置读取器可采集（解密/直读），
+   * 不依赖 defaultAgentSources 的目录注册。用于 Trae CN 这类 SQLCipher 加密库——
+   * 它由 trae:import（扫进程密钥 → 解密）读，不是可扫目录，但确实是「已适配」。
+   */
+  readerPath?: (env: { home: string; appData: string }) => string;
   /** 本机有真实载体但不可读时，用哪个 unsupported 条目的路径/原因 */
   unsupportedAgent?: string;
   /** 连真实载体都没发现时的原因 */
@@ -1539,7 +1545,15 @@ const AGENT_SESSION_RULES: Record<string, AgentSessionRule> = {
   'deepseek harness': { sources: ['deepseek-harness'] },
   'workbuddy': { sources: ['workbuddy', 'workbuddy-projects'] },
   'qwen code': { sources: [], unsupportedAgent: 'Qwen Code', noStoreReason: '本机未安装 ~/.qwen（Qwen Code 未安装，或没有可读会话文件）' },
-  'trae code cn': { sources: [], unsupportedAgent: 'Trae Code CN', noStoreReason: '本机未发现 Trae CN 会话库' },
+  // 2026-12-10：Trae CN 已有内置解密读取器（trae:import：扫 Trae 进程内存取 SQLCipher 密钥 →
+  // 解密 database.db → 读 chat_session/history_v2 → 落库为 source_agent=trae-code-cn）。
+  // 所以它不再是「暂不支持读取」：载体在就算已适配，读数从库里聚合。
+  'trae code cn': {
+    sources: ['trae-code-cn'],
+    readerPath: ({ appData }) => join(appData, 'Trae CN', 'ModularData', 'ai-agent', 'database.db'),
+    unsupportedAgent: 'Trae Code CN',
+    noStoreReason: '本机未发现 Trae CN 会话库',
+  },
   'zcode': { sources: ['zcode'], noStoreReason: '本机未发现 ~/.zcode/cli/db/db.sqlite' },
   'cursor': { sources: [], noStoreReason: '未发现 Cursor 会话库（~/.cursor 只有 mcp.json，state.vscdb 不存在）' },
   'scnet 计算服务': { sources: ['scnet'], noStoreReason: '本机未发现 SCNet 会话目录' },
@@ -1551,6 +1565,8 @@ const AGENT_SESSION_RULES: Record<string, AgentSessionRule> = {
  */
 export function agentSessionInventory(agents: readonly string[], o: DefaultSourcesOpts = {}): AgentSessionBinding[] {
   const home = o.home ?? process.env.USERPROFILE ?? process.env.HOME ?? '';
+  const appData = o.appData ?? process.env.APPDATA
+    ?? (process.platform === 'win32' ? join(home, 'AppData', 'Roaming') : '');
   const registered = new Map(
     defaultAgentSources({ ...o, agents: [...agents] }).map((s) => [s.name, s] as const),
   );
@@ -1579,6 +1595,16 @@ export function agentSessionInventory(agents: readonly string[], o: DefaultSourc
         state: 'source',
         sources: live,
         paths: live.map((name) => registered.get(name)!.dir),
+      };
+    }
+    // 读取器型适配器：载体文件在 = 有内置读取器（如 Trae 的 SQLCipher 解密），不是可扫目录。
+    const readerPath = rule.readerPath ? rule.readerPath({ home, appData }) : '';
+    if (readerPath && existsSync(readerPath)) {
+      return {
+        agent: raw,
+        state: 'source',
+        sources: [...rule.sources],
+        paths: [readerPath],
       };
     }
     const blocked = unsupported.get(normalizeAgentName(rule.unsupportedAgent ?? raw));

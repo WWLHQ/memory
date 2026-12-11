@@ -2,8 +2,8 @@
 // Trae 采集编排验收：注入 scanKey（不 spawn Python）→ 合成 SQLCipher4 库 → 解密 → 读会话 → 转轮次。
 //   B·效果验证：正确密钥产出 SessionTurnInput[]，字段/角色/会话键正确，临时库用完即删。
 //   C·变异验证：错误密钥 / 非 JSON 扫描结果 / 库不存在 → 必须失败且零产出。
-import { createCipheriv, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createCipheriv, createHmac, pbkdf2Sync } from 'node:crypto';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -89,6 +89,19 @@ describe('buildTraeTurns', () => {
     expect(turns.map((t) => t.seq)).toEqual([0, 1]);
     expect(turns.map((t) => t.role)).toEqual(['user', 'assistant']);
   });
+
+  it('归属账号：传 account 才写 owner/租户/可见性；不传不伪造（避免 private+无 owner）', () => {
+    const sessions = [{ session_id: 's1', messages: [{ role: 'user', content: '你好' }] }];
+    const owned = buildTraeTurns(sessions, 'trae-code-cn', 'P1', {
+      user_id: 'u1', team_id: 't1', enterprise_id: 'e1', visibility: 'private',
+    });
+    expect(owned[0]).toMatchObject({
+      owner_user_id: 'u1', team_id: 't1', enterprise_id: 'e1', visibility: 'private',
+    });
+    const bare = buildTraeTurns(sessions, 'trae-code-cn', 'P1');
+    expect(bare[0].owner_user_id).toBeUndefined();
+    expect(bare[0].enterprise_id).toBeUndefined();
+  });
 });
 
 describe('importTraeSessions', () => {
@@ -105,8 +118,10 @@ describe('importTraeSessions', () => {
     const result = await importTraeSessions({
       dbPath: enc, scriptPath: join(d, 'fake.py'), tempDir,
       scanKey: vi.fn().mockResolvedValue(scanOk()),
+      readSessions: () => [{ session_id: 's1', messages: [
+        { role: 'user', content: '问题一' }, { role: 'assistant', content: '回答一' },
+      ] }],
     });
-    if (!result.ok) console.log('DEBUG_ERR', result.error);
     expect(result.ok).toBe(true);
     expect(result.sessions).toBe(1);
     expect(result.turns).toBe(2);

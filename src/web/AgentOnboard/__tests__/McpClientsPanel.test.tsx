@@ -870,3 +870,75 @@ describe('McpClientsPanel · 已接入但需修格式（wired + repairable）', 
     expect(btn.title).toContain('BOM');
   });
 });
+
+// 2026-12-11：实测失败（配置看着齐全、state=wired，但 tools/list 返回 401）也必须有修复入口。
+// 旧实现只看静态 state，忽略 live → 无「重写配置」按钮、一键适配跳过（用户实测踩坑）。
+describe('McpClientsPanel · 实测失败（wired 但 tools/list 401）也要给修复入口', () => {
+  const failedLive = {
+    ok: false, status: 401, error: 'unauthorized: 缺少或无效的 MCP token',
+    at: Date.UTC(2026, 0, 1), via: 'config' as const,
+  };
+
+  test('wired + live.ok=false → 出现可点的「重写配置」按钮 + 令牌失效指引，点击走写入', async () => {
+    mockRole('admin');
+    const scan = {
+      ...SCAN,
+      clients: [baseRow({
+        id: 'qoder-cn', name: 'Qoder CN', badge: 'p3', displayPath: '~/.qoder-cn/settings.json',
+        state: 'wired', hasAuth: true, hasClientId: true, live: failedLive,
+      })],
+    };
+    const wire = vi.fn(() => Promise.resolve({ ok: true, changed: true, backupPath: 'C:/x/.qoder-cn.bak' }));
+    setHost({ list: () => Promise.resolve(scan), wire });
+    render(<McpClientsPanel />);
+    await waitFor(() => expect(screen.getByTestId('state-qoder-cn').textContent).toBe('已接入'));
+
+    const btn = screen.getByTestId('wire-qoder-cn') as HTMLButtonElement;
+    expect(btn.disabled).toBe(false);
+    expect(btn.textContent).toBe('重写配置');
+    expect(btn.className).toContain('pri');
+    expect(btn.className).not.toContain('off');
+    expect(btn.title).toContain('401');
+    expect(screen.getByTestId('guide-qoder-cn').textContent).toContain('令牌');
+    expect(screen.getByTestId('guide-qoder-cn').textContent).toContain('重写');
+
+    await userEvent.click(btn);
+    await waitFor(() => expect(wire).toHaveBeenCalledWith('qoder-cn', 'sid_test'));
+  });
+
+  test('一键适配全部把 wired 但实测 401 的行计入自动写入目标', async () => {
+    mockRole('admin');
+    const scan = {
+      ...SCAN,
+      clients: [
+        // 配置齐全、身份头正确，但实测 401 → 必须被一键适配重写
+        baseRow({
+          id: 'qoder-cn', name: 'Qoder CN', badge: 'p3', displayPath: '~/.qoder-cn/settings.json',
+          state: 'wired', hasAuth: true, hasClientId: true, live: failedLive,
+        }),
+        // 实测通过的 wired → 不动
+        baseRow({
+          id: 'codex', name: 'Codex', badge: 'p2', displayPath: '~/.codex/config.toml',
+          format: 'toml', writable: true, state: 'wired', hasAuth: true, hasClientId: true,
+          live: { ok: true, status: 200, tools: 26, at: Date.UTC(2026, 0, 1) },
+        }),
+        // 手工客户端 → 生成片段
+        baseRow({
+          id: 'trae-cn', name: 'Trae Code CN', badge: 'p3', displayPath: null, path: null,
+          format: 'unknown', writable: false, installEvidence: 'app', state: 'manual',
+        }),
+      ],
+    };
+    const wire = vi.fn(() => Promise.resolve({ ok: true, changed: true, backupPath: 'C:/x/bak' }));
+    const snippet = vi.fn(() => Promise.resolve({ ok: true, snippet: '{}' }));
+    setHost({ list: () => Promise.resolve(scan), wire, snippet });
+    render(<McpClientsPanel />);
+    await waitFor(() => expect(screen.getByTestId('state-qoder-cn').textContent).toBe('已接入'));
+
+    const all = screen.getByTestId('mcp-wire-all') as HTMLButtonElement;
+    expect(all.textContent).toContain('一键适配全部（自动 1 + 片段 1）');
+    await userEvent.click(all);
+    await waitFor(() => expect(wire).toHaveBeenCalledWith('qoder-cn', 'sid_test'));
+    expect(snippet).toHaveBeenCalledWith('trae-cn', 'sid_test');
+  });
+});
