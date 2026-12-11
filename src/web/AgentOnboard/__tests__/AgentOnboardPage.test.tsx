@@ -4,13 +4,14 @@
 // ⚠ 选择器与文案严格对齐 design/ui/Agent接入页_原型.html。
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { AgentOnboardPage } from '../AgentOnboardPage.tsx';
 import { ONBOARD_AUTOSCAN_KEY } from '../autoOnboard.ts';
 import { ONBOARD_STATE_KEY, writeOnboardState } from '../onboardState.ts';
 import { bindTenant, resetKernelForTests, setKernelStorageForTests } from '../../kernel.ts';
 import { InMemoryStorage } from '../../../core/memagent/storage.ts';
 import { clearStoredSessionId, setTestOverride } from '../../Home/crossTabAuth.ts';
+import { SEED_AGENTS } from './fixtures.ts';
 
 // 测试环境无 sessionStorage，强制 hasActiveSession()=true 绕过登录门控
 setTestOverride(true);
@@ -123,6 +124,15 @@ describe('AgentOnboardPage', () => {
     // 本机检测（CLI + 桌面端 App）已合并进一键接入卡（#localAgentDetect 独立卡已移除）
     expect(document.querySelector('#localAgentDetect')).toBeNull();
     expect(document.querySelector('[data-testid="manual-detect"]')).not.toBeNull();
+  });
+
+  it('凭据状态文案：未配逐卡密钥时显示统一令牌，不误读为未配置', async () => {
+    seedOnboard();
+    render(<AgentOnboardPage />);
+    await waitFor(() => expect(document.querySelectorAll('#agent-list .agent-row').length).toBeGreaterThan(0));
+    const rowText = document.querySelector('#agent-list .agent-row')?.textContent ?? '';
+    expect(rowText).toContain('统一令牌·无逐卡密钥');
+    expect(rowText).not.toContain('凭据未配置');
   });
 
   it('本机会话采集说明已从右栏移除（信息不重复占版面）', () => {
@@ -589,5 +599,62 @@ describe('AgentOnboardPage', () => {
     });
     expect((card.querySelector('[data-act="test"]') as HTMLButtonElement).disabled).toBe(true);
     expect(card.textContent).toContain('主通道 Webhook 熔断');
+  });
+
+  it('再次检测不到 → 提示删除卡片；确认后从名单与快照移除', async () => {
+    // 历史命中过安装痕迹的 Cursor 卡片快照 + 本轮已完成的扫描（installed 命中名单为空 → 检测不到）
+    const cursor = {
+      ...SEED_AGENTS[1], name: 'Cursor', installHit: true, state: 'onboard' as const,
+    };
+    localStorage.setItem('agentOnboardDetectedAgents', JSON.stringify([
+      { name: 'Cursor', card: cursor, addedAt: Date.now() },
+    ]));
+    writeOnboardState({
+      lastOnboardAt: Date.now(),
+      agentNames: ['Cursor'],
+      source: 'host',
+      installed: [],
+      discovered: [],
+    });
+    mockAgentBackend(() => ({ ok: true }), []);
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    try {
+      render(<AgentOnboardPage />);
+      const notice = await screen.findByTestId('undetected-notice');
+      expect(notice.textContent).toContain('Cursor');
+      expect(screen.getByTestId('undetected-badge-Cursor').textContent).toBe('检测不到');
+      await userEvent.click(screen.getByTestId('undetected-delete-Cursor'));
+      expect(confirmSpy).toHaveBeenCalled();
+      await waitFor(() => {
+        expect(document.querySelector('[data-agent-name="Cursor"]')).toBeNull();
+        expect(screen.queryByTestId('undetected-notice')).toBeNull();
+      });
+      // 持久化名单与本地快照均已移除
+      const st = JSON.parse(localStorage.getItem('agentOnboardState') ?? '{}');
+      expect(st.agentNames ?? []).not.toContain('Cursor');
+      const detected = JSON.parse(localStorage.getItem('agentOnboardDetectedAgents') ?? '[]');
+      expect(detected.map((s: { name: string }) => s.name)).not.toContain('Cursor');
+    } finally {
+      confirmSpy.mockRestore();
+    }
+  });
+
+  it('用户取消确认 → 卡片保留不删除', async () => {
+    const cursor = { ...SEED_AGENTS[1], name: 'Cursor', installHit: true, state: 'onboard' as const };
+    localStorage.setItem('agentOnboardDetectedAgents', JSON.stringify([
+      { name: 'Cursor', card: cursor, addedAt: Date.now() },
+    ]));
+    writeOnboardState({ lastOnboardAt: Date.now(), agentNames: ['Cursor'], source: 'host', installed: [], discovered: [] });
+    mockAgentBackend(() => ({ ok: true }), []);
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      render(<AgentOnboardPage />);
+      await screen.findByTestId('undetected-notice');
+      await userEvent.click(screen.getByTestId('undetected-delete-Cursor'));
+      expect(confirmSpy).toHaveBeenCalled();
+      expect(document.querySelector('[data-agent-name="Cursor"]')).not.toBeNull();
+    } finally {
+      confirmSpy.mockRestore();
+    }
   });
 });

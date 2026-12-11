@@ -50,10 +50,11 @@ test('tenantOverride 缺省：回退种子 tenant', () => {
   expect(screen.getByText(/ent_001 \/ team_001/)).toBeInTheDocument();
 });
 
-test('密钥恒脱敏不回显明文（R5）', () => {
+test('密钥恒脱敏不回显明文（R5）：无逐卡密钥显示统一令牌', () => {
   setup();
-  // 夹具里是旧占位串（无真实尾号）→ 如实显示「未配置」，不回显占位串/明文
-  expect(screen.getAllByText('未配置').length).toBeGreaterThanOrEqual(1);
+  // 夹具里是旧占位串（无真实尾号）→ 如实显示「统一令牌·无逐卡密钥」，不回显占位串/明文
+  expect(document.body.textContent).toContain('统一令牌');
+  expect(document.body.textContent).toContain('无逐卡密钥');
   expect(document.body.textContent).not.toContain('sk-');
   expect(document.body.textContent).not.toContain('[API_KEY:');
 });

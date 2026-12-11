@@ -86,7 +86,7 @@ export function AgentCard(props: AgentCardProps) {
   const lastOk = st?.lastTestOk ?? (props.failureReason ? false : undefined);
   const keyTail = a.key.tail || (a.key.mask?.match(/([0-9A-Za-z]{4})$/)?.[1] ?? '');
   const credential = !!keyTail || !!a.key.rotatedAt || (!!a.key.last && !['未记录', '未配置', '已吊销'].includes(a.key.last));
-  const keyMask = keyTail ? `•••• ${keyTail}` : '未配置';
+  const keyMask = keyTail ? `•••• ${keyTail}` : '统一令牌';
   const keyLast = st?.lastRotateAt != null
     ? formatAgo(st.lastRotateAt)
     : a.key.rotatedAt != null
@@ -128,7 +128,7 @@ export function AgentCard(props: AgentCardProps) {
           </div>
           <div className="m">
             <span>凭据</span>
-            <b data-mask>{keyMask}<em>{credential ? keyLast : '未配置'}</em></b>
+            <b data-mask>{keyMask}<em>{credential ? keyLast : '无逐卡密钥'}</em></b>
           </div>
         </div>
 

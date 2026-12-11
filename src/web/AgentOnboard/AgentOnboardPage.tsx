@@ -11,7 +11,8 @@ import { AgentCard, statusOf, toolRef } from './AgentCard.tsx';
 import { FormBadge } from './FormBadge.tsx';
 import type { TestEvidence } from './TestPanel.tsx';
 import { restoreCards, restoreDiscovered, makeCard, specOf } from './cards.ts';
-import { addAgentCard } from './store.ts';
+import { addAgentCard, removeAgentCard } from './store.ts';
+import { findUndetectedCards } from './undetectedCards.ts';
 import type { DiscoverSignals } from './autoDiscovery.ts';
 import {
   ONBOARD_STATE_KEY, readOnboardState, writeOnboardState,
@@ -647,6 +648,35 @@ export function AgentOnboardPage() {
     });
   };
 
+  /** 「再次检测不到 → 提示删除卡片」：用户确认后做四处清理（本地快照/持久化名单/后端卡片/内存态）。 */
+  const onDeleteUndetected = (name: string) => {
+    const ok = typeof window === 'undefined' || typeof window.confirm !== 'function'
+      ? true
+      : window.confirm(`本机已检测不到「${name}」的安装痕迹，确认删除这张接入卡片？`);
+    if (!ok) return;
+    removeAgentCard(name);
+    const st = readOnboardState();
+    if (st) {
+      writeOnboardState({
+        ...st,
+        agentNames: st.agentNames.filter((n) => n !== name),
+        discovered: (st.discovered ?? []).filter((d) => d.name !== name),
+        seq: Date.now(),
+      });
+    }
+    // UI 先落地，后端清理 best-effort（即便后端不可达，卡片也已从本地移除）
+    setAgents((prev) => prev.filter((a) => a.name !== name));
+    setDiscovered((prev) => prev.filter((d) => d.name !== name));
+    try { backend.unbind(name); } catch { /* 后端不可达：本地已删，重新扫描可能再发现该卡 */ }
+    // 直接写账本审计（不触发 syncLedger 的 merge，否则 bound=false 会把刚删的卡合并回来）。
+    // 账本里该卡 bound=false，刷新时 restoreCards 无快照 + merge 不补卡 → 不复活。
+    void recordAgentAction(getKernelStorage(), {
+      action: 'unbound', agent: name, op: 'undetected_delete', result: 'ok',
+      tenant: ledgerTenant, form,
+    }).catch(() => { /* 账本不可达：删除动作本身已完成 */ });
+    toast(`已删除「${name}」接入卡片；如重新安装可再次扫描接入`);
+  };
+
   // 登录门禁：未登录 → 提示并阻止
   if (!hasActiveSession()) {
     return (
@@ -696,6 +726,13 @@ export function AgentOnboardPage() {
   const installHitCount = agents.filter((a) => a.installHit).length;
   const degradedAgents = agents.filter((a) => a.state === 'degraded' || (a.mcp?.checked && !a.mcp.ok));
   const degradedCount = degradedAgents.length;
+  // 「再次检测不到」：仅在本轮扫描成功完成后判定，历史命中过安装痕迹但本轮真扫已找不到 → 提示确认删除。
+  const undetectedNames = findUndetectedCards({
+    cards: agents,
+    installed,
+    scanFinished: !failure && autoOnboarded && !!lastOnboardAt && !running,
+  });
+  const undetectedSet = new Set(undetectedNames.map((n) => n.toLowerCase()));
   const totalTests = Object.values(stats).reduce((n, s) => n + (s.todayTests ?? 0), 0);
   const totalPassed = Object.values(stats).reduce((n, s) => n + (s.todayPassed ?? 0), 0);
   const passRate = totalTests > 0 ? `${((totalPassed / totalTests) * 100).toFixed(1)}%` : '无样本';
@@ -772,6 +809,23 @@ export function AgentOnboardPage() {
 
         {failureNode}
 
+        {undetectedNames.length > 0 ? (
+          <div className="notice warn" data-testid="undetected-notice">
+            <span className="ni">!</span>
+            <div>
+              <b>以下 {undetectedNames.length} 张卡片本机已检测不到安装痕迹</b>（可能已卸载）。确认后删除卡片；若仍在使用请重新扫描。
+              <div className="undetected-rows">
+                {undetectedNames.map((n) => (
+                  <span className="undetected-chip" data-undetected={n} key={n}>
+                    {n}
+                    <button className="btn xs" type="button" data-testid={`undetected-delete-${n}`} onClick={() => onDeleteUndetected(n)}>删除卡片</button>
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : null}
+
         <div className="tabs" role="tablist">
           <button className={`tab${tab === 0 ? ' active' : ''}`} type="button" role="tab" aria-selected={tab === 0} data-testid="agent-tab-0" onClick={() => setTab(0)}>
             Agent <span className="num">{agents.length}</span>
@@ -820,19 +874,21 @@ export function AgentOnboardPage() {
                     const rtt = st?.avgRtt ?? st?.lastRtt;
                     const lat = rtt != null ? (rtt >= 1000 ? `${(rtt / 1000).toFixed(1)}s` : `${Math.round(rtt)}ms`) : '未取数';
                     const last = st?.lastTestAt ? fmtClock(st.lastTestAt) : '未检测';
-                    const keyMask = a.key.tail ? `•••• ${a.key.tail}` : '未配置';
+                    const keyMask = a.key.tail ? `•••• ${a.key.tail}` : '统一令牌';
                     const credential = !!a.key.tail || !!a.key.rotatedAt || (!!a.key.last && !['未记录', '未配置', '已吊销'].includes(a.key.last));
+                    const undetected = undetectedSet.has(a.name.toLowerCase());
                     return (
                       <button
                         key={a.name} type="button"
                         className={`agent-row${selectedAgent?.name === a.name ? ' sel' : ''}`}
                         data-agent-name={a.name} data-state={stt.cls === 'ok' ? 'ok' : stt.cls === 'warn' ? 'warn' : 'onboard'}
+                        data-undetected={undetected ? 'true' : undefined}
                         onClick={() => setSelectedName(a.name)}
                       >
                         <div className="agent-logo">{initials(a.name)}</div>
                         <div style={{ minWidth: 0 }}>
-                          <div className="agent-name"><b>{a.name}</b><span className={`badge ${stt.cls}`}>{stt.text}</span></div>
-                          <div className="agent-sub"><span>最近检测 {last}</span><span className="sep" /><span>{credential ? '凭据已配置' : '凭据未配置'}</span><span className="sep" /><span>探测 {st?.tests ?? 0} 次</span></div>
+                          <div className="agent-name"><b>{a.name}</b><span className={`badge ${stt.cls}`}>{stt.text}</span>{undetected ? <span className="badge warn" data-testid={`undetected-badge-${a.name}`}>检测不到</span> : null}</div>
+                          <div className="agent-sub"><span>最近检测 {last}</span><span className="sep" /><span>{credential ? '凭据已配置' : '统一令牌·无逐卡密钥'}</span><span className="sep" /><span>探测 {st?.tests ?? 0} 次</span>{undetected ? <><span className="sep" /><span>本机已检测不到安装痕迹</span></> : null}</div>
                           <div className="agent-metrics"><span>通过率<b>{conn}</b></span><span>平均耗时<b>{lat}</b></span><span>凭据<b>{keyMask}</b></span></div>
                         </div>
                         <div className="agent-state"><span className={`badge ${stt.cls}`}>{stt.cls === 'ok' ? '正常' : stt.cls === 'warn' ? '待处理' : '待验证'}</span><span className="t">{last}</span></div>
