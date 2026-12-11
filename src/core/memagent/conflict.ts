@@ -50,6 +50,14 @@ function tokens(text: string): Set<string> {
  * 阈值/上限写死为常量，宁可漏报也不制造假冲突；不写记忆、不自行裁决。
  */
 export const CONFLICT_DETECT_MIN_SCORE = 0.55;
+/**
+ * 词面比较的**全局工作量上限**（token 检查次数）。
+ * 为什么必须有：候选对是 O(n²) 的，本机账本 8k+ 条、单组 5k+ 条时会产生上千万对，
+ * 旧实现还在内层循环里逐对跑正则 + Set 展开，等于把渲染进程主线程钉死（实测 90%+ CPU、
+ * 界面不重绘、鼠标完全无响应）。这里给一个硬预算，超了就停：宁可漏报（本启发式本就
+ * 「宁可漏报也不制造假冲突」），也不能让页面卡死。
+ */
+export const CONFLICT_DETECT_TOKEN_BUDGET = 12_000_000;
 export function detectConflicts(
   memories: Memory[],
   opts: { projectId?: string; minScore?: number; limit?: number } = {},
@@ -61,18 +69,44 @@ export function detectConflicts(
   const byKey = new Map<string, Memory[]>();
   for (const m of live) {
     const key = `${m.project_id}\u0000${m.category}`;
-    byKey.set(key, [...(byKey.get(key) ?? []), m]);
+    const arr = byKey.get(key);
+    if (arr) arr.push(m); else byKey.set(key, [m]);
   }
   const out: ConflictPair[] = [];
+  let budget = CONFLICT_DETECT_TOKEN_BUDGET;
   for (const group of byKey.values()) {
     if (group.length < 2) continue;
+    // 极性与词面集合都**按条预计算**：原先在内层 O(n²) 里逐对重算，
+    // 单对正文最长可达几十 KB，几百万对正则足以让主线程几分钟不返回。
+    const pols = group.map((m) => polarity(m.content));
+    // 极性全同 → 一对都不可能成立，连分词都不用做（大账本上这是最省的一步）
+    if (!pols.includes(0) || !pols.includes(1)) continue;
     const vecs = group.map((m) => tokens(m.content));
+    const sizes = vecs.map((v) => v.size);
     for (let i = 0; i < group.length && out.length < limit; i += 1) {
       for (let j = i + 1; j < group.length && out.length < limit; j += 1) {
         const a = group[i]; const b = group[j];
-        if (polarity(a.content) === polarity(b.content)) continue;
-        const inter = [...vecs[i]].filter((t) => vecs[j].has(t)).length;
-        const union = new Set([...vecs[i], ...vecs[j]]).size;
+        if (pols[i] === pols[j]) continue;
+        // Jaccard = |A∩B| / |A∪B| ≤ min(|A|,|B|) / max(|A|,|B|)：
+        // 比值不够时数学上不可能达标，O(1) 剪枝，不改变任何结果。
+        const minSize = sizes[i] <= sizes[j] ? sizes[i] : sizes[j];
+        const maxSize = sizes[i] <= sizes[j] ? sizes[j] : sizes[i];
+        if (maxSize > 0 && minSize / maxSize < minScore) continue;
+        const smaller = sizes[i] <= sizes[j] ? vecs[i] : vecs[j];
+        const bigger = smaller === vecs[i] ? vecs[j] : vecs[i];
+        // 必要下界：|A∩B| ≥ minScore·|A∪B| ≥ minScore·maxSize
+        const need = minScore * maxSize;
+        let inter = 0; let checked = 0; let hopeless = false;
+        for (const tk of smaller) {
+          checked += 1;
+          if (bigger.has(tk)) inter += 1;
+          // 剩下的 token 全命中也不够 → 提前放弃（同样不改变结果）
+          if (inter + (minSize - checked) < need) { hopeless = true; break; }
+        }
+        budget -= checked;
+        if (budget <= 0) return out;
+        if (hopeless) continue;
+        const union = sizes[i] + sizes[j] - inter;
         const score = union === 0 ? 0 : inter / union;
         if (score < minScore) continue;
         const [oldM, newM] = a.created_at <= b.created_at ? [a, b] : [b, a];

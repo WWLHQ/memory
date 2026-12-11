@@ -385,4 +385,27 @@ describe('detectConflicts（确定性启发式，2026-12-10）', () => {
       mem({ mem_id: 'b', category: 'preference', content: '默认端口不要使用 8080 并开启访问日志' }),
     ])).toHaveLength(0);
   });
+
+  // 回归（2026-12-11）：旧实现把极性正则与 Set 展开放在 O(n²) 内层，真实账本 8k+ 条时
+  // 渲染进程主线程被钉死数分钟（界面不重绘、鼠标完全无响应）。这里用「同组 5000 条跨极性、
+  // 两侧词面完全不重叠（无命中 → 必须扫完全部 1250 万对）」的最坏形状锁住耗时。
+  it('大账本最坏形状（同组 5000 条跨极性、无命中）不阻塞主线程', () => {
+    const A = '天地玄黄宇宙洪荒日月盈昃辰宿列张寒来暑往';
+    const B = '金生丽水玉出昆冈剑号巨阙珠称夜光果珍李柰';
+    const make = (pool: string, i: number) => {
+      let s = '';
+      for (let k = 0; k < 30; k += 1) s += pool[(i * 5 + k * 7) % pool.length];
+      return s;
+    };
+    const big: Memory[] = [];
+    for (let i = 0; i < 2500; i += 1) {
+      big.push(mem({ mem_id: `pos_${i}`, created_at: i + 1, content: `必须使用 8080 端口 ${make(A, i)}` }));
+      big.push(mem({ mem_id: `neg_${i}`, created_at: i + 1, content: `不要使用 8081 端口 ${make(B, i)}` }));
+    }
+    const t0 = Date.now();
+    const pairs = detectConflicts(big, { limit: 50 });
+    const ms = Date.now() - t0;
+    expect(ms).toBeLessThan(4000);   // 旧实现同形状实测约 10s，且真实账本上会达到分钟级
+    expect(pairs).toHaveLength(0);   // 词面不重叠 → 一条都不许报（不制造假冲突）
+  });
 });

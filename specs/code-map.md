@@ -2763,3 +2763,13 @@ status: draft
 | 标题栏命令框 420px → 210px | `web/shell/theme.css` `.cmd-entry` | `ribbonLayout.test.ts`（C 闸变异：改回 420px → 1 例红） |
 | 日志页新增「采集器」端 | `web/logs/coreLogs.ts`（`sourceForm` 由 `detail.source` 兜底）、`types.ts`、`Home/programLogLabels.ts` | `coreLogs.test.ts`（真有 source 才归采集器，不猜） |
 
+### 批次75（2026-12-11）：登录后整页卡死 = O(n²) 冲突启发式算死主线程
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 冲突启发式按条预计算极性/词面 + Jaccard 上界剪枝 + 无分配交集 + 提前放弃 + 全局 token 预算（`CONFLICT_DETECT_TOKEN_BUDGET`） | `core/memagent/conflict.ts` `detectConflicts` | `conflict.test.ts`「大账本最坏形状（同组 5000 条跨极性、无命中）不阻塞主线程」（C 闸变异：还原旧内层 → 8704ms 见红） |
+| 首页监听跨 iframe 会话同步事件（同文档 `setItem` 不触发 `StorageEvent`） | `web/overview/OverviewPage.tsx` `reload` effect（`mam:session-changed`） | 由壳层登录后的真实重读覆盖 |
+
+复盘与排查手法（CDP `Debugger.pause` 抓卡死栈）见 `specs/reports/SESSION-REVIEW-2026-12-11-login-freeze.md`。
+
+

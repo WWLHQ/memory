@@ -837,12 +837,20 @@ export function OverviewPage() {
       if (e.key === null || /theme|session|realpage/.test(e.key) || e.key.startsWith('memdesk')) void reload();
     };
     window.addEventListener('storage', onStore);
+    // 跨 iframe 会话同步事件（批次75-C 2026-12-11）：
+    // crossTabAuth.ts 通过 BroadcastChannel / postMessage 把 sid 写进本 iframe 的 sessionStorage，
+    // 但同文档内 setItem 不会触发 StorageEvent；跨 Tab 同步后会 dispatch 'mam:session-changed'，
+    // 首页必须监听它才能在壳层登录成功后立刻重读快照，而不是等到切页/重挂。
+    const SESSION_CHANGED = 'mam:session-changed';
+    const onSessionChanged = () => { rebuildKernelForDataPlane(); void reload(); };
+    window.addEventListener(SESSION_CHANGED, onSessionChanged);
     // 切页/切窗口期间可能错过 storage 事件（后台 iframe 不保证收到）→ 回到前台补读一次
     const onWake = () => { if (document.visibilityState !== 'hidden') void reload(); };
     window.addEventListener('focus', onWake);
     document.addEventListener('visibilitychange', onWake);
     return () => {
       window.removeEventListener('storage', onStore);
+      window.removeEventListener(SESSION_CHANGED, onSessionChanged);
       window.removeEventListener('focus', onWake);
       document.removeEventListener('visibilitychange', onWake);
     };
