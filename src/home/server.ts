@@ -22,8 +22,7 @@ import type { MemberStorePort } from '../core/memagent/memberStore.ts';
 import { createOriginPolicy, rejectUntrustedOrigin, rejectUntrustedHost, applyCorsHeaders } from '../shared/localOrigin.ts';
 import { validateAuditRecord } from '../shared/auditShape.ts';
 import {
-  auditVisibleToSession, findExistingMemoryRow, memoryVisibleToSession, projectVisibleToSession,
-  sanitizeAuditForSession,
+  displayVisibleToSession, findExistingMemoryRow, memoryVisibleToSession, projectVisibleToSession,
 } from '../shared/memoryOwnership.ts';
 import { authorizeStorageMutation, type StorageMutation } from '../shared/storageMutationAuth.ts';
 import {
@@ -1053,14 +1052,16 @@ export function createServer(opts: ServerOptions): HomeServer {
               result = row;
             } else if (method === 'listMemories') {
               const rows = await opts.kernelStorage.listMemories((args[0] ?? {}) as never);
-              result = rows.filter((m) => memoryVisibleToSession(m, s.context));
+              // 批次85：展示层列表共享——成员/管理员同一份团队全量。
+              result = rows.filter((m) => displayVisibleToSession(m, s.context));
             } else if (method === 'queryAudit') {
               const raw = asRecord(args[0]) ?? {};
               const { limit: rawLimit, offset: rawOffset, ...base } = raw;
               const rows = await opts.kernelStorage.queryAudit(base as never);
-              const visible = rows.filter((a) => auditVisibleToSession(a, s.context));
+              // 批次85：展示层审计共享——换尺 + 去脱敏；原函数保留给非展示层。
+              const visible = rows.filter((a) => displayVisibleToSession(a, s.context));
               if (rawLimit === undefined && rawOffset === undefined) {
-                result = visible.map((a) => sanitizeAuditForSession(a, s.context));
+                result = visible;
               } else {
                 // 分页必须晚于可见性过滤：否则成员看到的页会被别人的行占位/截断。
                 visible.sort((a, b) => b.ts - a.ts);
@@ -1068,13 +1069,13 @@ export function createServer(opts: ServerOptions): HomeServer {
                   ? Math.min(MAX_AUDIT_PAGE_SIZE, Math.max(0, Math.floor(Number(rawLimit))))
                   : MAX_AUDIT_PAGE_SIZE;
                 const offset = Number.isFinite(Number(rawOffset)) ? Math.max(0, Math.floor(Number(rawOffset))) : 0;
-                result = visible.slice(offset, offset + limit).map((a) => sanitizeAuditForSession(a, s.context));
+                result = visible.slice(offset, offset + limit);
               }
             } else if (method === 'countAudit') {
               const raw = asRecord(args[0]) ?? {};
               const { limit: _limit, offset: _offset, ...base } = raw;
               const rows = await opts.kernelStorage.queryAudit(base as never);
-              result = rows.filter((a) => auditVisibleToSession(a, s.context)).length;
+              result = rows.filter((a) => displayVisibleToSession(a, s.context)).length;
             } else if (method === 'getProject') {
               const row = await opts.kernelStorage.getProject(args[0] as string);
               if (row && !projectVisibleToSession(row, s.context)) {

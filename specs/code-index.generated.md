@@ -3,7 +3,7 @@
 > 由 `npm run code:index` 生成，请勿手改；改代码/文档后重跑即可。
 > 用法：先在本表定位文件与导出符号，再只读该文件的局部区间（省 token、少误改）。
 
-共 576 个源码文件、214 个文档。
+共 576 个源码文件、217 个文档。
 
 ## e2e
 
@@ -150,7 +150,7 @@
 | [src/core/memagent/rejudge.ts](src/core/memagent/rejudge.ts) | 222 | 存量「按当前规则重判」（批次36-C）：规则收紧后，已落库的行不会自己变干净——本模块把 | scanRowsForRejudge(fn), rejudgeRows(fn), RejudgeDecision(type), RejudgePreview(type), RejudgeReport(type), RejudgeCtx(type) |
 | [src/core/memagent/sessionCollector.ts](src/core/memagent/sessionCollector.ts) | 1928 | 自有 Agent 会话自动采集器（§5.1 双链路补偿 · P0 自有形态，可调周期对账，预设 5min） | stripPluginInjection(fn), isPluginInjected(fn), parseClaudeJsonl(fn), parseCodexJsonl(fn), parseScnetJsonl(fn), readZcodeSessions(fn), parseWorkbuddyMd(fn), parseWorkbuddyJsonl(fn), parseDshProjcache(fn), parseWebchatMd(fn), buildSessionKey(fn), scanSessionLogs(fn), createReconciler(fn), normalizeAgentName(fn), unsupportedAgentSessionSources(fn), agentSessionInventory(fn), buildAgentCoverage(fn), defaultAgentSources(fn), webchatSiteOf(fn), agentFor(fn), webchatExportSource(fn), applyScanToStore(fn), ParsedMessage(type), ZcodeSession(type), SessionLogSource(type), FileCursor(type), CollectorCursor(type), CollectedItem(type), ScanResult(type), ScanOptions(type), ReconcileOptions(type), Reconciler(type), DefaultSourcesOpts(type), UnsupportedSessionSource(type), AgentSessionBinding(type), CollectorBridgeOpts(type), ApplyScanResult(type), LineParser(type), BlockParser(type), AgentSessionBindingState(type) |
 | [src/core/memagent/sessionHandoff.ts](src/core/memagent/sessionHandoff.ts) | 756 | 交接包（跨 Agent 会话共享 Phase 2） | buildProjectBackground(fn), buildHandoffPack(fn), HANDOFF_DEFAULT_BUDGET(const), HANDOFF_MAX_BUDGET(const), HANDOFF_BACKGROUND_MAX_ITEMS(const), HANDOFF_BACKGROUND_MAX_TOKENS(const), HandoffBackgroundItem(type), HandoffSessionRef(type), HandoffDecision(type), HandoffAction(type), HandoffKeyFile(type), HandoffEvidence(type), HandoffOmitted(type), HandoffWarning(type), HandoffPack(type), HandoffArgs(type), HandoffOptions(type) |
-| [src/core/memagent/sessionStore.ts](src/core/memagent/sessionStore.ts) | 1215 | SessionStore（跨 Agent 会话共享 Phase 1）：与 memories/audit 同库的 sessions + session_turns。 | sessionStatusOf(fn), SessionStore(class), SessionListOptions(type), SessionStoreOptions(type), SessionDb(type) |
+| [src/core/memagent/sessionStore.ts](src/core/memagent/sessionStore.ts) | 1218 | SessionStore（跨 Agent 会话共享 Phase 1）：与 memories/audit 同库的 sessions + session_turns。 | sessionStatusOf(fn), SessionStore(class), SessionListOptions(type), SessionStoreOptions(type), SessionDb(type) |
 | [src/core/memagent/sessionSummary.ts](src/core/memagent/sessionSummary.ts) | 413 | 会话摘要（跨 Agent 会话共享 Phase 2） | buildHeuristicSummary(fn), renderSummaryText(fn), parseStoredSummary(fn), summarizeSession(fn), summaryExcerpt(fn), summarizeStaleSessions(fn), SessionSummaryAuditEvent(type), SessionSummaryResult(type), SessionSummaryOptions(type) |
 | [src/core/memagent/sessionTransfer.ts](src/core/memagent/sessionTransfer.ts) | 347 | 跨设备会话包（P2）：只导出摘要 + 脱敏 L1 轮次，不导出 L0 密文。 | exportSessionPack(fn), importSessionPack(fn), SESSION_TRANSFER_LIMITS(const), TransferTurn(type), TransferSession(type), SessionTransferPlain(type), SessionExportResult(type), SessionImportResult(type) |
 | [src/core/memagent/sessionTypes.ts](src/core/memagent/sessionTypes.ts) | 469 | 会话层类型（跨 Agent 会话共享 Phase 1） | isSessionVisibility(fn), isSessionStatus(fn), isSessionSummarySource(fn), normalizeSessionTitle(fn), resolveDefaultSessionVisibility(fn), validateSessionSummary(fn), SESSION_SUMMARY_SCHEMA_VERSION(const), SESSION_VISIBILITIES(const), SESSION_STATUSES(const), SESSION_SUMMARY_SOURCES(const), SESSION_TURN_MAX_CHARS(const), SESSION_TITLE_MAX_CHARS(const), SESSION_RETENTION_DEFAULTS(const), SessionTurnInput(type), SessionRecord(type), SessionTurn(type), SessionListFilter(type), SessionSharePatch(type), SessionListPage(type), SessionRef(type), SessionLegacyBackfillResult(type), SessionTurnLinkResult(type), SessionAppendResult(type), SessionHealth(type), SessionSourceHealth(type), SessionSourceScanStat(type), SessionForgetResult(type), SessionRetentionResult(type), SessionAgentCoverage(type), SessionSummaryDecision(type), SessionSummaryAction(type), SessionSummaryKeyFile(type), SessionSummary(type), SessionVisibility(type), SessionStatus(type), SessionRole(type), SessionSummarySource(type), SessionAgentState(type), SessionSummaryValidation(type) |
@@ -235,7 +235,7 @@
 | [src/electron/recallGateway.ts](src/electron/recallGateway.ts) | 190 | 批次62 UI 开关 · B：应用内置 LLM 网关（OpenAI-compatible 反向代理）。 | isLoopback(fn), rewriteRequest(fn), fetchPrelude(fn), startRecallGateway(fn), RecallGatewayOptions(type), RecallGatewayHandle(type) |
 | [src/electron/recallHard.ts](src/electron/recallHard.ts) | 384 | 批次62 UI 开关 · 主进程控制器：A 宿主钩子 / B 内置网关 / C 严格门禁 三层统一编排。 | readHookRunState(fn), mergeHostHooks(fn), hostHookInstalled(fn), extractHookPathFromCommand(fn), findInstalledHookPath(fn), RECALL_HARD_HOOK_TAG(const), HOOK_STATUS_FILE(const), RecallHardController(class), RecallHardControllerOptions(type), RecallHardState(type) |
 | [src/electron/recallHookScript.ts](src/electron/recallHookScript.ts) | 92 | 批次62 · A 层钩子脚本「稳定化」：把 force_recall.mjs 复制到数据根固定位置，宿主配置只指向这一份。 | stableHookScriptPath(fn), ensureStableHookScript(fn), STABLE_HOOK_REL(const), StableHookScriptResult(type), StableHookScriptDeps(type) |
-| [src/electron/reflectIpc.ts](src/electron/reflectIpc.ts) | 572 | — | createReflectIpcHandlers(fn), canApproveReflectProject(fn), ReflectIpcDeps(type), ReflectHistory(type), ReflectApprovalView(type) |
+| [src/electron/reflectIpc.ts](src/electron/reflectIpc.ts) | 569 | — | createReflectIpcHandlers(fn), canApproveReflectProject(fn), ReflectIpcDeps(type), ReflectHistory(type), ReflectApprovalView(type) |
 | [src/electron/reflectNotify.ts](src/electron/reflectNotify.ts) | 179 | S5-H15（2026-12-08）：反思完成通知投递端 —— 本机 outbox + 可配 webhook。 | createReflectNotifier(fn), NotifyRow(type), ReflectNotifier(type), NotifyStatus(type) |
 | [src/electron/reflectShadowSweep.ts](src/electron/reflectShadowSweep.ts) | 26 | S4-4（2026-12-08）：shadow 反思的 60s 后台定时器。 | runReflectShadowSweepTick(fn), startReflectShadowSweep(fn), REFLECT_SHADOW_TICK_MS(const), ReflectShadowSweepDeps(type) |
 | [src/electron/reflectStaleSweep.ts](src/electron/reflectStaleSweep.ts) | 60 | S1-4（2026-12-07）：stale outbox 的 60s 后台消费。 | staleSweepEnabled(fn), runReflectStaleTick(fn), startReflectStaleSweep(fn), REFLECT_STALE_TICK_MS(const), ReflectStaleSweepDeps(type) |
@@ -261,7 +261,7 @@
 | [src/home/captchaProof.ts](src/home/captchaProof.ts) | 29 | 本机注册防脚本挑战：不再把一次性验证码回传给调用方。 | proofDigest(fn), verifyCaptchaProof(fn), solveCaptchaProof(fn), CAPTCHA_PROOF_DIFFICULTY(const) |
 | [src/home/dashboard.ts](src/home/dashboard.ts) | 59 | REQ-005 T4：首页 Dashboard 数据聚合（纯函数，§0.2） | buildDashboard(fn), RawHomeFeed(type) |
 | [src/home/mirrorLedger.ts](src/home/mirrorLedger.ts) | 188 | 批次48 A8：mirror 审计账本的链式签名（G6 证据账本，防静默改写）。 | canonicalJson(fn), loadOrCreateMirrorKey(fn), sealMirrorEntry(fn), verifyMirrorChain(fn), resealLegacyEntries(fn), chainAnchorAfter(fn), GENESIS_HASH(const), MIRROR_KEY_FILE(const), MIRROR_INTEGRITY_NOTE(const), MirrorAuditEntry(type), MirrorIntegrity(type) |
-| [src/home/server.ts](src/home/server.ts) | 1616 | REQ-005 T10：登录后端 HTTP 服务（零依赖，可选镜像，§4.1/§4.3） | createServer(fn), ServerOptions(type), HomeServer(type) |
+| [src/home/server.ts](src/home/server.ts) | 1617 | REQ-005 T10：登录后端 HTTP 服务（零依赖，可选镜像，§4.1/§4.3） | createServer(fn), ServerOptions(type), HomeServer(type) |
 
 ## src/shared
 
@@ -277,7 +277,7 @@
 | [src/shared/growthConfig.ts](src/shared/growthConfig.ts) | 589 | 生长配置单一真源（批次48 A23）：五维查重权重 / 逐层阈值 / 调度开关。 | validFeedbackPolicy(fn), validEvolutionConfig(fn), cloneDefaultEvolution(fn), normalizeEvolutionConfig(fn), minIntervalMinutes(fn), validateScheduleExpr(fn), normalizeScheduleExprs(fn), resolveScheduleExpr(fn), normalizeModeDispatch(fn), validWeights(fn), validRecallWeights(fn), validScoreShape(fn), validThresholds(fn), normalizeScheduleFlags(fn), normalizeGrowthConfig(fn), DIM_KEYS(const), RECALL_KEYS(const), LAYERS(const), SCHEDULE_KEYS(const), DEFAULT_WEIGHTS(const), DEFAULT_FEEDBACK_POLICY(const), DEFAULT_RECALL_WEIGHTS(const), DEFAULT_SCORE_SHAPE(const), LEGACY_SCORE_SHAPE(const), DEFAULT_THRESHOLDS(const), DEFAULT_SCHEDULE_FLAGS(const), SCHEDULE_TASKS(const), EVOLUTION_MODES(const), DEFAULT_EVOLUTION(const), DEFAULT_SCHEDULE_EXPRS(const), SCHEDULE_MIN_INTERVAL_MIN(const), MODE_DISPATCH_MODES(const), FeedbackPolicy(type), ScoreShape(type), ScheduleTaskSpec(type), EvolutionWindow(type), EvolutionMinSamples(type), EvolutionRollback(type), EvolutionGuard(type), EvolutionConfig(type), ScheduleExprCheck(type), ModeDispatchFeatureWords(type), ModeDispatchWeight(type), ModeDispatchSnapshot(type), GrowthConfig(type), DimKey(type), DimWeights(type), RecallKey(type), RecallWeights(type), Layer(type), LayerThresholds(type), ScheduleKey(type), ScheduleFlags(type), EvolutionMode(type), ScheduleExprs(type), ModeDispatchMode(type) |
 | [src/shared/growthSchedule.ts](src/shared/growthSchedule.ts) | 58 | 调度计划纯函数（M0）：把「当前配置的表达式」与「历史 schedule_run 审计」合并成确定的下次到期。 | isAuditPlanStale(fn), planNextDue(fn), advanceNextDue(fn), SCHEDULE_FALLBACK_MS(const), SchedulePlanInput(type) |
 | [src/shared/localOrigin.ts](src/shared/localOrigin.ts) | 93 | 本机 HTTP 服务的跨源闸门：只信任明确放行的页面来源。 | createOriginPolicy(fn), rejectUntrustedOrigin(fn), applyCorsHeaders(fn), rejectUntrustedHost(fn), DEV_ORIGINS(const), OriginPolicy(type), OriginPolicyOptions(type) |
-| [src/shared/memoryOwnership.ts](src/shared/memoryOwnership.ts) | 220 | 批次48 A7：putMemory 归属校验（浏览器 HTTP 数据面 + Electron IPC 数据面共用同一判据）。 | isSafeMemId(fn), memoryVisibleToSession(fn), projectVisibleToSession(fn), projectTenantMatches(fn), auditVisibleToSession(fn), sanitizeAuditForSession(fn), stampAuditTenant(fn), checkMemoryWriteOwnership(fn), findExistingMemoryRow(fn), SessionTenant(type), OwnershipVerdict(type) |
+| [src/shared/memoryOwnership.ts](src/shared/memoryOwnership.ts) | 261 | 批次48 A7：putMemory 归属校验（浏览器 HTTP 数据面 + Electron IPC 数据面共用同一判据）。 | isSafeMemId(fn), memoryVisibleToSession(fn), displayVisibleToSession(fn), projectVisibleToSession(fn), projectTenantMatches(fn), auditVisibleToSession(fn), sanitizeAuditForSession(fn), stampAuditTenant(fn), checkMemoryWriteOwnership(fn), findExistingMemoryRow(fn), SessionTenant(type), DisplaySession(type), OwnershipVerdict(type) |
 | [src/shared/normalParams.ts](src/shared/normalParams.ts) | 27 | 批次48 A17：参数页「普通配置」折算表 —— Web 展示与内核遗忘调度共用这一份真源。 | halfLifeDaysOf(fn), autoArchiveDaysOf(fn), FORGET_SPEED_HALF_LIFE_DAYS(const), RETENTION_ARCHIVE_DAYS(const), ForgetSpeed(type), Retention(type) |
 | [src/shared/passwordPolicy.ts](src/shared/passwordPolicy.ts) | 57 | 批次48 A10：密码策略（4.2）的共享真源 —— 首页后端持久化 + 注册/改密校验 + 安全页展示同一份定义。 | normalizePwdPolicy(fn), validatePasswordAgainstPolicy(fn), DEFAULT_PWD_POLICY(const), PwdPolicy(type) |
 | [src/shared/pendingWritesView.ts](src/shared/pendingWritesView.ts) | 64 | 待重放写入队列的「只读摘要」口径（D6 / S5） | summarizePendingWrites(fn), PENDING_SUMMARY_LIMIT(const), PendingWriteSummary(type), PendingWritesView(type) |
@@ -733,7 +733,7 @@
 | [specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md](specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md) | 102 | 批次 B 类 · 远端 PG 中枢（B4）+ 多机硬过滤（B1）+ 真实精炼（B3）方案 |
 | [specs/STRATUM-设计系统规格.md](specs/STRATUM-设计系统规格.md) | 100 | STRATUM 设计系统规格（方案A · 层析） |
 | [specs/acceptance.md](specs/acceptance.md) | 80 | title: 验收标准 |
-| [specs/code-map.md](specs/code-map.md) | 2776 | status: draft |
+| [specs/code-map.md](specs/code-map.md) | 2786 | status: draft |
 | [specs/demo-data-baseline.md](specs/demo-data-baseline.md) | 116 | 演示/种子数据基线清单（批次42 · 阶段0 冻结） |
 | [specs/memory-loop-enhancement-plan.md](specs/memory-loop-enhancement-plan.md) | 118 | 记忆闭环增强方案（回显 × 进化 × 生命周期 × 画像） |
 | [specs/project_id配置化_工程化落地方案.md](specs/project_id配置化_工程化落地方案.md) | 395 | project_id 配置化 · 工程化落地方案 |
@@ -742,6 +742,8 @@
 | [specs/reports/BATCH48-FIX-REPORT.md](specs/reports/BATCH48-FIX-REPORT.md) | 80 | 批次48 审计修复收尾报告 |
 | [specs/reports/RECALL-WEEK-1.md](specs/reports/RECALL-WEEK-1.md) | 154 | 召回 A 方案 · 一周真实数据结算报告 |
 | [specs/reports/RECALL-WEEK-PLAN.md](specs/reports/RECALL-WEEK-PLAN.md) | 120 | 召回 A 方案 · 一周真实数据观察计划（2026-11-12 ~ 2026-11-19） |
+| [specs/reports/SESSION-REVIEW-2026-12-11-display-layer-implementation.md](specs/reports/SESSION-REVIEW-2026-12-11-display-layer-implementation.md) | 27 | 会话复盘：展示层共享与功能权限分层（实现阶段） |
+| [specs/reports/SESSION-REVIEW-2026-12-11-display-layer-sharing.md](specs/reports/SESSION-REVIEW-2026-12-11-display-layer-sharing.md) | 40 | 会话复盘 2026-12-11：展示层共享与功能权限分层（规格稿） |
 | [specs/reports/SESSION-REVIEW-2026-12-11-login-freeze.md](specs/reports/SESSION-REVIEW-2026-12-11-login-freeze.md) | 137 | 复盘沉淀：登录后整页卡死（2026-12-11 · 批次75） |
 | [specs/reports/T4-存量明文盘点-2026-11-12.md](specs/reports/T4-存量明文盘点-2026-11-12.md) | 51 | title: T4 存量明文盘点与不变量守卫 |
 | [specs/reports/WEBCHAT-ID-RECONCILE-PLAN.md](specs/reports/WEBCHAT-ID-RECONCILE-PLAN.md) | 145 | 网页会话采集：无状态 ID 对账改造 · 详细执行方案 |
@@ -818,7 +820,7 @@
 | [specs/召回模式内核增量规格条款-草案.md](specs/召回模式内核增量规格条款-草案.md) | 102 | status: 已批准（2026-11-25 用户拍板三项：①显式冲突对 ②硬下限守卫 ③growth:v1 命名空间 + 整块回退） |
 | [specs/召回模式设计与实现方案.md](specs/召回模式设计与实现方案.md) | 156 | 召回模式设计与实现方案 |
 | [specs/多用户三池隔离设计_D1-D25.md](specs/多用户三池隔离设计_D1-D25.md) | 183 | 多用户三池隔离设计（D1–D25） |
-| [specs/已知边界台账.md](specs/已知边界台账.md) | 198 | title: 当前已知边界台账（AGENTS §9 迁出） |
+| [specs/已知边界台账.md](specs/已知边界台账.md) | 200 | title: 当前已知边界台账（AGENTS §9 迁出） |
 | [specs/开发纪律_三道闸门.md](specs/开发纪律_三道闸门.md) | 110 | 开发纪律：每个原子动作收尾必须过 3 道闸门 |
 | [specs/批次44-D5工具面落地子方案.md](specs/批次44-D5工具面落地子方案.md) | 163 | 批次44 · D5 工具面落地子方案（A2 补 12 工具 Agent 面） |
 | [specs/批次44-吸收项落地设计.md](specs/批次44-吸收项落地设计.md) | 90 | 批次44：吸收项落地设计（A1–A5 / M1 代码实现缺口） |
@@ -843,6 +845,7 @@
 | [specs/需求规格书_同步机制详细设计.md](specs/需求规格书_同步机制详细设计.md) | 147 | title: 需求规格书_同步机制详细设计 |
 | [specs/需求规格书_大模型与净化生长页字段级交互规格.md](specs/需求规格书_大模型与净化生长页字段级交互规格.md) | 170 | title: 需求规格书_大模型与净化生长页字段级交互规格 |
 | [specs/需求规格书_审查结果.md](specs/需求规格书_审查结果.md) | 326 | title: 需求规格书_审查结果 |
+| [specs/需求规格书_展示层共享与功能权限分层.md](specs/需求规格书_展示层共享与功能权限分层.md) | 127 | title: 需求规格书_展示层共享与功能权限分层 |
 | [specs/需求规格书_新增章节_十七_遗忘机制与用户体验设计.md](specs/需求规格书_新增章节_十七_遗忘机制与用户体验设计.md) | 289 | title: 需求规格书_新增章节_十七_遗忘机制与用户体验设计 |
 | [specs/需求规格书_新增章节_十八_ID字段整理.md](specs/需求规格书_新增章节_十八_ID字段整理.md) | 237 | title: 需求规格书_新增章节_十八_ID字段整理 |
 | [specs/需求规格书_无头浏览器自动采集详细设计.md](specs/需求规格书_无头浏览器自动采集详细设计.md) | 562 | title: 需求规格书_无头浏览器自动采集详细设计 |
@@ -980,7 +983,7 @@ src/core/memagent/regression.ts cf22d9ca49f6
 src/core/memagent/rejudge.ts fbbb37ee97b1
 src/core/memagent/sessionCollector.ts a41b34bf54bd
 src/core/memagent/sessionHandoff.ts f5f1bc6c3540
-src/core/memagent/sessionStore.ts 758995fda0ed
+src/core/memagent/sessionStore.ts 006be638d977
 src/core/memagent/sessionSummary.ts ff5070f4b7d6
 src/core/memagent/sessionTransfer.ts 7ea44236a127
 src/core/memagent/sessionTypes.ts 48f6a0776469
@@ -1055,13 +1058,13 @@ src/electron/preload.ts 0c982430d8ba
 src/electron/recallGateway.ts 56c56eae9616
 src/electron/recallHard.ts 64a9af74ce5e
 src/electron/recallHookScript.ts 45175ce0c9d1
-src/electron/reflectIpc.ts 0506727e60ec
+src/electron/reflectIpc.ts 804780a75dac
 src/electron/reflectNotify.ts c37a0200108f
 src/electron/reflectShadowSweep.ts 70b566142aa7
 src/electron/reflectStaleSweep.ts cdb1445a43a8
 src/electron/runHostHookAutoInject.ts ce3f4305cf54
 src/electron/shareIpc.ts 180bed117e49
-src/electron/storageIpc.ts bf9455390468
+src/electron/storageIpc.ts 5d6dcb814f86
 src/electron/systemUsage.ts d7b84916a076
 src/electron/tenantSource.ts 87de24ab1084
 src/electron/webchatAutoCollect.ts 0aa630aebf03
@@ -1076,7 +1079,7 @@ src/electron/webhookServer.ts 62157c0b1e21
 src/home/captchaProof.ts a3b1a5a76432
 src/home/dashboard.ts f973b667da77
 src/home/mirrorLedger.ts cd6192c41e26
-src/home/server.ts 1fedee352ef0
+src/home/server.ts 48be3efd35c2
 src/shared/actionLog.ts 4183f74a0f21
 src/shared/auditShape.ts 5d37cae8c5f0
 src/shared/billing.ts facfb1675b7a
@@ -1087,7 +1090,7 @@ src/shared/externalLink.ts 828e1404ed85
 src/shared/growthConfig.ts 581b4d8389a9
 src/shared/growthSchedule.ts 7e5a8f5bc20e
 src/shared/localOrigin.ts 26f99e4f1928
-src/shared/memoryOwnership.ts 2f0b0d3d4e70
+src/shared/memoryOwnership.ts f34230ec517c
 src/shared/normalParams.ts b76252aaf3e9
 src/shared/passwordPolicy.ts b1a87dd48d23
 src/shared/pendingWritesView.ts ae69b7effb0a
@@ -1164,7 +1167,7 @@ src/web/dispute/types.ts 40691f542f42
 src/web/dispute/useDisputeMirror.ts a2f4cf373f8e
 src/web/dispute/useToast.tsx c650d8662672
 src/web/feedback/FeedbackForm.tsx 5333749a4e87
-src/web/feedback/FeedbackPage.tsx 95dad9667e8e
+src/web/feedback/FeedbackPage.tsx db90fb3d6a49
 src/web/feedback/StatCards.tsx 62abd45eb5ce
 src/web/feedback/coreFeedback.ts 549db2eb4f17
 src/web/feedback/feedbackEntry.tsx 5e220be682d8
@@ -1528,7 +1531,7 @@ specs/ROADMAP-批次45-租户归一与成员密钥域模型-方案.md 633abaaaad
 specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md 0c7857454a7d
 specs/STRATUM-设计系统规格.md 375da8d11302
 specs/acceptance.md 22e711c8939c
-specs/code-map.md 769641a5d10e
+specs/code-map.md 8a8d63c92d2d
 specs/demo-data-baseline.md 1d9af215ac78
 specs/memory-loop-enhancement-plan.md f47ac02bca3d
 specs/project_id配置化_工程化落地方案.md aecc14b503c9
@@ -1537,6 +1540,8 @@ specs/recall-echo-contract.md 57ef3aaaab07
 specs/reports/BATCH48-FIX-REPORT.md 7d62836888ad
 specs/reports/RECALL-WEEK-1.md ad04e9d9f41a
 specs/reports/RECALL-WEEK-PLAN.md 9747f8a52112
+specs/reports/SESSION-REVIEW-2026-12-11-display-layer-implementation.md 7e47f85d2734
+specs/reports/SESSION-REVIEW-2026-12-11-display-layer-sharing.md d90288e1f641
 specs/reports/SESSION-REVIEW-2026-12-11-login-freeze.md aa1d75752892
 specs/reports/T4-存量明文盘点-2026-11-12.md eee0fc6d0727
 specs/reports/WEBCHAT-ID-RECONCILE-PLAN.md 64327356860c
@@ -1613,7 +1618,7 @@ specs/召回模式SystemPrompt模板.md f4a10a6f2d6c
 specs/召回模式内核增量规格条款-草案.md c819be244e2b
 specs/召回模式设计与实现方案.md 36beb430649c
 specs/多用户三池隔离设计_D1-D25.md d0fc00a9fade
-specs/已知边界台账.md 74176ce4ead0
+specs/已知边界台账.md a6c59d8d8729
 specs/开发纪律_三道闸门.md d9f5ee298a8a
 specs/批次44-D5工具面落地子方案.md 01cc6b6cc89d
 specs/批次44-吸收项落地设计.md 2ced9348f942
@@ -1638,6 +1643,7 @@ specs/需求规格书_内核API契约.md 9edbac7615e0
 specs/需求规格书_同步机制详细设计.md 0206037eb85a
 specs/需求规格书_大模型与净化生长页字段级交互规格.md fd3399d207f7
 specs/需求规格书_审查结果.md 97febfef3b50
+specs/需求规格书_展示层共享与功能权限分层.md bcf9d3db7506
 specs/需求规格书_新增章节_十七_遗忘机制与用户体验设计.md 44f236199e3b
 specs/需求规格书_新增章节_十八_ID字段整理.md ed6b1146166c
 specs/需求规格书_无头浏览器自动采集详细设计.md 5e3135ac60e7

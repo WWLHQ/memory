@@ -9,7 +9,7 @@
 import { IPC } from './ipcChannels.ts';
 import type { AuditRecord, Memory, StorageBackend } from '../core/memagent/types.ts';
 import {
-  auditVisibleToSession, findExistingMemoryRow, memoryVisibleToSession, sanitizeAuditForSession, type SessionTenant,
+  displayVisibleToSession, findExistingMemoryRow, memoryVisibleToSession, type SessionTenant,
 } from '../shared/memoryOwnership.ts';
 import { authorizeStorageMutation } from '../shared/storageMutationAuth.ts';
 import { digestAuditRows, projectAuditRows, projectMemoryRowsLean, type AuditDigest } from '../core/memagent/ledgerView.ts';
@@ -82,7 +82,8 @@ export function createStorageReadWriteHandlers(deps: StorageIpcDeps): StorageRea
       const session = deps.getSessionContext(sessionId);
       if (!session) throw new Error('需要登录后操作（会话已过期或未登录）');
       const rows = await storage.listMemories(f as Parameters<StorageBackend['listMemories']>[0]);
-      return rows.filter((m) => memoryVisibleToSession(m, session));
+      // 批次85：展示层列表共享——成员/管理员同一份团队全量；私人池（kind=user / P_SYSTEM 之外）不在此列。
+      return rows.filter((m) => displayVisibleToSession(m, session));
     },
     queryAudit: async (f, sessionId) => {
       deps.requireSession(sessionId, IPC.storageQueryAudit);
@@ -91,19 +92,18 @@ export function createStorageReadWriteHandlers(deps: StorageIpcDeps): StorageRea
       const filter = (f ?? {}) as Parameters<StorageBackend['queryAudit']>[0];
       const { limit, offset, ...base } = filter;
       const rows = await storage.queryAudit(base);
-      const visible = rows.filter((a) => auditVisibleToSession(a, session));
-      if (limit === undefined && offset === undefined) {
-        return visible.map((a) => sanitizeAuditForSession(a, session));
-      }
+      // 批次85：展示层审计共享——换尺 + 去脱敏；原 auditVisibleToSession/sanitize 保留给非展示层。
+      const visible = rows.filter((a) => displayVisibleToSession(a, session));
+      if (limit === undefined && offset === undefined) return visible;
       // 先在可见集合上倒序，再切片：分页不能先于租户过滤，否则成员会看到空洞页码。
       visible.sort((a, b) => b.ts - a.ts);
       const start = Math.max(0, Math.floor(offset ?? 0));
       const size = limit === undefined ? visible.length : Math.max(0, Math.floor(limit));
-      return visible.slice(start, start + size).map((a) => sanitizeAuditForSession(a, session));
+      return visible.slice(start, start + size);
     },
     /**
      * 批次81：列表页只读投影。
-     * 口径与 queryAudit 完全一致（同过滤、同租户可见性、同 sanitize），只是 detail 走白名单 + 截断，
+     * 批次85：口径与 queryAudit 完全一致（同过滤、同展示尺、不脱敏），只是 detail 走白名单 + 截断，
      * 明细抽屉必须按 request_id 走 queryAudit 重取全量——绝不拿投影冒充原文。
      */
     queryAuditLite: async (f, sessionId) => {
@@ -113,7 +113,7 @@ export function createStorageReadWriteHandlers(deps: StorageIpcDeps): StorageRea
       const filter = (f ?? {}) as Parameters<StorageBackend['queryAudit']>[0];
       const { limit, offset, ...base } = filter;
       const rows = await storage.queryAudit(base);
-      const visible = rows.filter((a) => auditVisibleToSession(a, session));
+      const visible = rows.filter((a) => displayVisibleToSession(a, session));
       const paged = limit !== undefined || offset !== undefined
         ? (() => {
             visible.sort((a, b) => b.ts - a.ts);
@@ -122,7 +122,7 @@ export function createStorageReadWriteHandlers(deps: StorageIpcDeps): StorageRea
             return visible.slice(start, start + size);
           })()
         : visible;
-      return projectAuditRows(paged.map((a) => sanitizeAuditForSession(a, session)));
+      return projectAuditRows(paged);
     },
     auditDigest: async (opts, sessionId) => {
       deps.requireSession(sessionId, IPC.storageAuditDigest);
@@ -132,7 +132,7 @@ export function createStorageReadWriteHandlers(deps: StorageIpcDeps): StorageRea
       const since = typeof o.since === 'number' && Number.isFinite(o.since) ? o.since : Date.now() - 3_600_000;
       const dayStart = typeof o.dayStart === 'number' && Number.isFinite(o.dayStart) ? o.dayStart : 0;
       const topN = typeof o.topN === 'number' && Number.isFinite(o.topN) ? o.topN : 3;
-      const rows = (await storage.queryAudit({})).filter((a) => auditVisibleToSession(a, session));
+      const rows = (await storage.queryAudit({})).filter((a) => displayVisibleToSession(a, session));
       return digestAuditRows(rows, { since, dayStart, topN });
     },
     listMemoriesLean: async (f, sessionId) => {
@@ -140,7 +140,7 @@ export function createStorageReadWriteHandlers(deps: StorageIpcDeps): StorageRea
       const session = deps.getSessionContext(sessionId);
       if (!session) throw new Error('需要登录后操作（会话已过期或未登录）');
       const rows = await storage.listMemories(f as Parameters<StorageBackend['listMemories']>[0]);
-      return projectMemoryRowsLean(rows.filter((m) => memoryVisibleToSession(m, session)));
+      return projectMemoryRowsLean(rows.filter((m) => displayVisibleToSession(m, session)));
     },
     countAudit: async (f, sessionId) => {
       deps.requireSession(sessionId, IPC.storageCountAudit);
@@ -149,7 +149,7 @@ export function createStorageReadWriteHandlers(deps: StorageIpcDeps): StorageRea
       const filter = (f ?? {}) as Parameters<StorageBackend['queryAudit']>[0];
       const { limit: _limit, offset: _offset, ...base } = filter;
       const rows = await storage.queryAudit(base);
-      return rows.filter((a) => auditVisibleToSession(a, session)).length;
+      return rows.filter((a) => displayVisibleToSession(a, session)).length;
     },
   };
 }

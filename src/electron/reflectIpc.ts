@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { auditInAccountScope, type McpAccount } from '../core/memagent/mcpAuth.ts';import { projectFeedbackEvents, recordFeedbackEvent, type ReflectionFeedbackEvent } from '../core/memagent/reflectionFeedback.ts';
+import { type McpAccount } from '../core/memagent/mcpAuth.ts';import { displayVisibleToSession } from '../shared/memoryOwnership.ts';import { projectFeedbackEvents, recordFeedbackEvent, type ReflectionFeedbackEvent } from '../core/memagent/reflectionFeedback.ts';
 import { auditReflectParseFailure } from '../core/memagent/reflectionService.ts';
 import {
   parsePersistDraftInput, parseSearchReflectionsInput, persistReflectionDraft, searchReflections,
@@ -112,14 +112,12 @@ export function createReflectIpcHandlers(deps: ReflectIpcDeps) {
       if (!Number.isInteger(limit) || (limit as number) < 1 || (limit as number) > 500) throw new Error('limit 须为 1–500 的整数');
       const since = input.since === undefined ? 0 : input.since;
       if (!Number.isFinite(since) || (since as number) < 0) throw new Error('since 必须为非负时间戳');
-      const account = accountFor(gate.ctx);
       const audits = await deps.storage.queryAudit({ action: 'reflect', since: since as number });
-      // 2026-12-06：页面读侧改用「租户/用户边界」而不是「项目池作用域」。
-      // 旧写法 projectInScope 让 member 看不到本地默认业务项目（P1 属 general 池、成员令牌 scope 为空
-      // → fail-closed），于是本机唯一一条真实反思审计被过滤掉，页面恒显示「暂无反思审计」；
-      // 而同一登录态的检索/反馈/记忆库页都直接读内核账本，口径不一致。
-      // 这里保留跨租户/跨用户隔离（auditInAccountScope），只去掉与页面不符的项目池限制。
-      const reflect = audits.filter((row) => auditInAccountScope(row, account, { requireUser: true }))
+      // 批次85（2026-12-11）：展示层读共享——成员与管理员看同一份团队/项目全量。
+      // 旧口径 auditInAccountScope(requireUser:true) 把归属 u1/admin 的反思审计挡成 0；
+      // 现换 displayVisibleToSession：仍守租户边界 + 私人池隔离，但不再按 user_id 过滤。
+      // 写侧（approve/writeback/persist）门禁完全不动。
+      const reflect = audits.filter((row) => displayVisibleToSession(row, gate.ctx))
         .sort((a, b) => b.ts - a.ts).slice(0, limit as number);
       const visibleIds = new Set(reflect.map((row) => row.request_id));
       const feedbackAudits = await deps.storage.queryAudit({ action: 'reflection_feedback', since: since as number });
@@ -128,12 +126,11 @@ export function createReflectIpcHandlers(deps: ReflectIpcDeps) {
         || (event.reflection_id !== null && visibleIds.has(event.reflection_id)));
 
       // S1-5：运行记录是「回放」的真源，审计只是流水。后端没有该端口时返回 null（页面如实降级），
-      // 不把审计行包装成运行记录。可见性与审计同口径：本人记录；管理员可看全部。
+      // 不把审计行包装成运行记录。批次85：可见性与审计同口径——展示层共享，只守租户边界 + 私人池。
       let runs: ReflectRunRecord[] | null = null;
       if (typeof deps.storage.listReflectRuns === 'function') {
         const rows = await deps.storage.listReflectRuns({ limit: limit as number });
-        const isAdmin = gate.ctx.role === 'admin';
-        runs = rows.filter((row) => isAdmin || row.user_id === gate.ctx.user_id);
+        runs = rows.filter((row) => displayVisibleToSession(row, gate.ctx));
       }
       return { reflect, feedback, runs };
     },
@@ -141,7 +138,7 @@ export function createReflectIpcHandlers(deps: ReflectIpcDeps) {
     /**
      * S6（规格 §12.3）：SLO 只读面板。数据全部真读，指标算不出就报不可用/样本不足，
      * 不拿 0 冒充达标；观察窗口不足 7 天时 verdict 恒为 observe。
-     * 可见性与「记录」页同口径：成员只看本人数据，管理员看全量。
+     * 可见性与「记录」页同口径：批次85 起展示层共享，成员/管理员同一份团队全量。
      */
     slo: async (raw: unknown, sessionId?: unknown) => {
       const gate = deps.requireSession(sessionId, IPC.reflectSlo);
@@ -153,15 +150,13 @@ export function createReflectIpcHandlers(deps: ReflectIpcDeps) {
       }
       const now = deps.now ? deps.now() : Date.now();
       const since = now - (windowDays as number) * 86_400_000;
-      const account = accountFor(gate.ctx);
       const audits = (await deps.storage.queryAudit({ action: 'reflect', since }))
-        .filter((row) => auditInAccountScope(row, account, { requireUser: true }));
-      const isAdmin = gate.ctx.role === 'admin';
+        .filter((row) => displayVisibleToSession(row, gate.ctx));
       let runs: ReflectRunRecord[] = [];
       const listRuns = deps.storage.listReflectRuns;
       if (listRuns) {
         runs = (await listRuns.call(deps.storage, { since, limit: 500 }))
-          .filter((row) => isAdmin || row.user_id === gate.ctx.user_id);
+          .filter((row) => displayVisibleToSession(row, gate.ctx));
       }
 
       let approvals: Array<{ issued_at: number; expires_at: number; consumed_at: number | null }> | null = null;
@@ -170,8 +165,9 @@ export function createReflectIpcHandlers(deps: ReflectIpcDeps) {
       if (store) {
         try {
           const rows = await store.listApprovals({ unconsumed: false, limit: 500 });
-          const mine = `user:${gate.ctx.user_id}`;
-          const visible = isAdmin ? rows : rows.filter((row) => row.subject === mine);
+          // 批次85：审批统计是展示层只读聚合，成员与管理员同集合；不再按 subject 过滤。
+          // 审批消费/签发权限（approve/writeback 的 canApproveReflectProject）不变。
+          const visible = rows;
           approvals = visible.map((row) => ({
             issued_at: row.issued_at, expires_at: row.expires_at, consumed_at: row.consumed_at,
           }));
@@ -320,7 +316,7 @@ export function createReflectIpcHandlers(deps: ReflectIpcDeps) {
       };
     },
 
-    /** S2-4：提案/审批只读列表。admin 看全部；成员只看自己签发的（subject = user:<me>）。 */
+    /** S2-4：提案/审批只读列表。批次85：展示层共享——成员与管理员看同一份全量提案。 */
     proposals: async (raw: unknown, sessionId?: unknown) => {
       const gate = deps.requireSession(sessionId, IPC.reflectProposals);
       if (!gate.ok) throw new Error(gate.error);
@@ -335,8 +331,9 @@ export function createReflectIpcHandlers(deps: ReflectIpcDeps) {
         unconsumed: input.all !== true,
         limit: limit as number,
       });
-      const mine = `user:${gate.ctx.user_id}`;
-      const visible = gate.ctx.role === 'admin' ? rows : rows.filter((row) => row.subject === mine);
+      // 批次85：展示层共享——不再按 subject 过滤，成员/管理员同集合。
+      // 审批消费/签发权限不变（approve/writeback 仍校验 subject + canApproveReflectProject）。
+      const visible = rows;
       // G15：审批页要能看「证据 / 风险」，故按源运行号重建提案补上；取不到就如实给 null，不猜
       const now = deps.now ? deps.now() : Date.now();
       return { ok: true, approvals: await Promise.all(visible.map((row) => describeApproval(deps.storage, row, now))) };

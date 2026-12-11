@@ -59,7 +59,7 @@ describe('存储读写通道会话闸门（P0-3）', () => {
     expect(await h.queryAudit({}, 's_ok')).toEqual([]);
   });
 
-  it('P0-5 读侧隔离：member 不能 get/list/query 他租户或他人数据，admin 不受限', async () => {
+  it('批次85 展示层共享：member 的 list/query 含同租户他人行；单条 get 与他租户仍隔离', async () => {
     const { storage, h } = make(MEMBER);
     await storage.putMemory({ ...MEM, mem_id: 'own', user_id: 'u1' });
     await storage.putMemory({ ...MEM, mem_id: 'shared', user_id: undefined });
@@ -67,9 +67,11 @@ describe('存储读写通道会话闸门（P0-3）', () => {
     await storage.putMemory({ ...MEM, mem_id: 'foreign', enterprise_id: 'e2', team_id: 't2', user_id: 'u1' });
     await storage.putMemory({ ...MEM, mem_id: 'sys', project_id: 'P_SYSTEM', user_id: 'system' });
 
+    // 展示层 list 共享：同租户他人行（other_user）可见；跨租户 foreign 仍挡
     const list = await h.listMemories({}, 's_ok');
-    expect(list.map((m) => m.mem_id).sort()).toEqual(['own', 'shared', 'sys']);
+    expect(list.map((m) => m.mem_id).sort()).toEqual(['other_user', 'own', 'shared', 'sys']);
     await expect(h.getMemory('foreign', 's_ok')).rejects.toThrow('禁止读取');
+    // 单条 get 是数据面（规格 §3.2 未列），仍保留 memoryVisibleToSession 归属尺
     await expect(h.getMemory('other_user', 's_ok')).rejects.toThrow('禁止读取');
 
     await storage.appendAudit({ request_id: 'r_own', action: 'memory_op', user_id: 'u1', enterprise_id: 'e1', team_id: 't1', ts: 1, detail: {} });
@@ -80,7 +82,9 @@ describe('存储读写通道会话闸门（P0-3）', () => {
     await storage.appendAudit({ request_id: 'r_foreign', action: 'write', enterprise_id: 'e2', team_id: 't2', ts: 5, detail: {} });
     // P1-3：无租户字段的历史行归属未知，成员不可见，管理员仍可见。
     await storage.appendAudit({ request_id: 'r_legacy', action: 'write', ts: 6, detail: {} });
-    expect((await h.queryAudit({}, 's_ok')).map((a) => a.request_id)).toEqual(['r_own', 'r_system', 'r_team']);
+    // 展示层 queryAudit 共享：含他人 r_other，且不再脱敏；跨租户/无租户历史行仍挡
+    expect((await h.queryAudit({}, 's_ok')).map((a) => a.request_id))
+      .toEqual(['r_own', 'r_other', 'r_system', 'r_team']);
 
     const admin = createStorageReadWriteHandlers({
       storage,
@@ -200,11 +204,11 @@ describe('putMemory 归属校验（A7）', () => {
     expect(digest.recall.sampledCount).toBe(1);
     expect(digest.recallTop.map((t) => t.mem_id).sort()).toEqual(['m1', 'm2']);
 
-    // 记忆精简投影：大字段不下发，归属过滤仍生效
+    // 记忆精简投影：大字段不下发；批次85 展示层共享——同租户他人行也进列表
     await storage.putMemory({ ...MEM, mem_id: 'm_lean', content: 'c'.repeat(500), embedding: [0.1], content_l2: 'x' } as Memory);
     await storage.putMemory({ ...MEM, mem_id: 'm_other_user', user_id: 'u2' });
     const lean = await h.listMemoriesLean({}, 's_ok');
-    expect(lean.map((m) => m.mem_id)).toEqual(['m_lean']);
+    expect(lean.map((m) => m.mem_id)).toEqual(['m_lean', 'm_other_user']);
     const row = lean[0] as unknown as Record<string, unknown>;
     expect(row).not.toHaveProperty('embedding');
     expect(row).not.toHaveProperty('content_l2');

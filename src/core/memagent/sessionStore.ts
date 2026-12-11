@@ -10,6 +10,7 @@
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { sanitizeL1 } from './layerRules.ts';
+import { displayVisibleToSession } from '../../shared/memoryOwnership.ts';
 import { sessionInAccountScope, type ScopeAccount } from './mcpAuth.ts';
 import { stripPluginInjection } from './sessionCollector.ts';
 import { ulid } from './ulid.ts';
@@ -810,7 +811,9 @@ export class SessionStore {
         WHERE deleted_at IS NULL AND archived_at IS NULL
       `).all() as unknown as SessionRow[];
       const byAgent = new Map<string, SessionAgentCoverage>();
-      for (const s of rows.map(rowToSession).filter((x) => sessionInAccountScope(x, account))) {
+      // 批次85：覆盖卡是展示层聚合，成员/管理员同集合；仍守租户边界 + 私人池隔离。
+      // 会话正文（turns / list）数据面继续走 sessionInAccountScope，不共享私人会话内容。
+      for (const s of rows.map(rowToSession).filter((x) => displayVisibleToSession(x, account))) {
         const cur = byAgent.get(s.source_agent) ?? { agent: s.source_agent, sessions: 0, turns: 0 };
         cur.sessions += 1;
         cur.turns += s.turn_count;
@@ -842,7 +845,7 @@ export class SessionStore {
       const rows = this.db.prepare('SELECT * FROM sessions WHERE deleted_at IS NULL AND archived_at IS NULL')
         .all() as unknown as SessionRow[];
       const byProject = new Map<string, number>();
-      for (const s of rows.map(rowToSession).filter((x) => sessionInAccountScope(x, account))) {
+      for (const s of rows.map(rowToSession).filter((x) => displayVisibleToSession(x, account))) {
         byProject.set(s.project_id, (byProject.get(s.project_id) ?? 0) + 1);
       }
       return [...byProject.entries()]
@@ -873,7 +876,7 @@ export class SessionStore {
     const isPending = (x: SessionRecord): boolean => x.summary_source === 'none' || !x.summary_json;
     if (account && account.is_admin !== true) {
       const rows = this.db.prepare('SELECT * FROM sessions WHERE deleted_at IS NULL').all() as unknown as SessionRow[];
-      const visible = rows.map(rowToSession).filter((x) => sessionInAccountScope(x, account));
+      const visible = rows.map(rowToSession).filter((x) => displayVisibleToSession(x, account));
       const active = visible.filter((x) => x.archived_at === undefined || x.archived_at === null);
       const sessions = visible.length;
       const turns = visible.reduce((n, x) => n + x.turn_count, 0);

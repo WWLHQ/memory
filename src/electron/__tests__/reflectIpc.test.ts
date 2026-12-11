@@ -161,7 +161,7 @@ describe('Reflect 工作台 IPC', () => {
       .rejects.toThrow('需要登录');
   });
 
-  it('历史按租户/用户边界过滤：成员能看到本机 P1 的反思记录，跨租户行仍不可见', async () => {
+  it('历史展示层共享：成员与管理员同集合（含他人反思），跨租户行仍不可见', async () => {
     const storage = await setup();
     await storage.appendAudit({
       request_id: 'req_mine', action: 'reflect', ts: 3, project_id: 'P-u1',
@@ -171,23 +171,25 @@ describe('Reflect 工作台 IPC', () => {
       request_id: 'req_other_tenant', action: 'reflect', ts: 4, project_id: 'P1',
       user_id: 'u2', enterprise_id: 'e2', team_id: 't9', detail: { ok: true },
     });
-    // S0-1：缺 user_id 的历史反思行不再按“共享”放行；admin 仍可运维查看。
+    // 缺 user_id 但有完整租户的行属于团队数据：展示层可见（不再按 requireUser 挡成 0）。
     await storage.appendAudit({
       request_id: 'req_legacy', action: 'reflect', ts: 5, project_id: 'P1',
       enterprise_id: 'e1', team_id: 't1', detail: { ok: true },
     });
     const adminApi = handlers(storage).api;
     expect((await adminApi.history({}, 'sid')).reflect.map((x) => x.request_id)).toEqual(['req_legacy', 'req_other_tenant', 'req_mine', 'req_reflect']);
-    // 成员：P1（general 池）不再是空白原因，但仍不能读其它企业/团队的行
+    // 批次85：展示层共享——成员看到同一份团队全量（含 req_legacy），但仍不读其它企业/团队
     const memberApi = handlers(storage, member).api;
-    expect((await memberApi.history({}, 'sid')).reflect.map((x) => x.request_id)).toEqual(['req_mine', 'req_reflect']);
+    expect((await memberApi.history({}, 'sid')).reflect.map((x) => x.request_id))
+      .toEqual(['req_legacy', 'req_mine', 'req_reflect']);
     await expect(memberApi.history({ limit: 0 }, 'sid')).rejects.toThrow('1–500');
   });
 
-  it('S1-5 运行记录随历史返回：本人可见、成员看不到他人；后端无端口时如实给 null', async () => {
+  it('S1-5 运行记录随历史返回：批次85 展示层共享，成员/管理员同集合；无端口时如实给 null', async () => {
     const storage = await setup();
     const run = (request_id: string, user_id: string): ReflectRunRecord => ({
       request_id, audit_id: request_id, project_id: 'P1', user_id,
+      enterprise_id: 'e1', team_id: 't1', // 真实 run 都带租户三元组；展示层尺要按租户判定
       query: '总结项目', answer: '本地优先。', conclusions: [], uncertainties: [], conflicts: [], based_on: [],
       usage: {
         recall_rounds: 1, rounds: [], candidates: 1, evidence_used: 1, llm_calls: 1,
@@ -209,9 +211,10 @@ describe('Reflect 工作台 IPC', () => {
     await storage.saveReflectRun(run('req_run_mine', 'u1'));
     await storage.saveReflectRun(run('req_run_other', 'u2'));
 
+    // 批次85：展示层回放共享——成员与管理员同集合（含 u2 的 run）
     const memberApi = handlers(storage, member).api;
-    expect((await memberApi.history({}, 'sid')).runs?.map((r) => r.request_id)).toEqual(['req_run_mine']);
-    // 管理员可运维查看全部
+    expect((await memberApi.history({}, 'sid')).runs?.map((r) => r.request_id).sort())
+      .toEqual(['req_run_mine', 'req_run_other']);
     expect((await handlers(storage).api.history({}, 'sid')).runs?.map((r) => r.request_id).sort())
       .toEqual(['req_run_mine', 'req_run_other']);
 
@@ -265,6 +268,7 @@ function runRecord(o: {
   return {
     request_id: o.request_id, audit_id: o.request_id, project_id: o.project_id ?? 'P1',
     user_id: o.user_id ?? 'u1',
+    enterprise_id: 'e1', team_id: 't1', // 真实 run 都带租户三元组；展示层尺要按租户判定
     query: '总结项目', answer: '本地优先存储是项目长期约定。',
     conclusions: [], uncertainties: [], conflicts: [],
     based_on: Array.from({ length: n }, (_, i) => ({
@@ -435,7 +439,7 @@ describe('Reflect 审批 / 写回 IPC（S2-4）', () => {
     expect(await storage.reflections.listReflections({ project_id: 'P1' })).toHaveLength(0);
   });
 
-  it('提案列表：管理员看全部，成员只看本人签发的', async () => {
+  it('提案列表：批次85 展示层共享，成员与管理员看同一份全量', async () => {
     const storage = await setup24();
     await storage.saveReflectRun(runRecord({ request_id: 'req_run_a' }));
     await storage.saveReflectRun(runRecord({ request_id: 'req_run_b', user_id: 'u2', project_id: 'P-u2' }));
@@ -454,8 +458,9 @@ describe('Reflect 审批 / 写回 IPC（S2-4）', () => {
     expect(enriched?.risk).toBe('low');
     expect(enriched?.inference_marked).toBe(false);
 
+    // 批次85：展示层只读聚合共享；写侧 approve/writeback 仍按 subject + project 门禁（见下方越权用例）
     const asMember = await handlers24(storage, member).api.proposals({}, 'sid');
-    expect(asMember.approvals.map((a) => a.approval_id)).toEqual([mine.approval_id]);
+    expect(asMember.approvals.map((a) => a.approval_id).sort()).toEqual([mine.approval_id, others.approval_id].sort());
     // 缺端口 → 如实说 store_missing，不冒充空列表
     const noStore = { ...storage, reflectApprovals: undefined } as unknown as InMemoryStorage;
     expect(await handlers24(noStore).api.proposals({}, 'sid')).toMatchObject({ ok: false, reason: 'store_missing', approvals: [] });

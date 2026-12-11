@@ -42,6 +42,47 @@ export function memoryVisibleToSession(row: unknown, session: SessionTenant): bo
   return isSharedOrOwnRow(m, session);
 }
 
+/**
+ * 展示层专用可见性尺（2026-12-11 批次85「展示层共享与功能权限分层」）：
+ * 团队/项目级的展示数据（反思记录、召回审计、反馈看板、会话覆盖、生命周期看板）
+ * 对成员与管理员是同一份全量——不因 user_id ≠ 当前用户而挡掉，也不因归属他人而脱敏。
+ *
+ * 三条判据（顺序即短路）：
+ *   1) 管理员恒可见；
+ *   2) 租户边界：必须有完整 enterprise_id/team_id 且与会话一致，缺字段历史行 fail-closed；
+ *   3) 私人池隔离：kind='user' 项目行、visibility='private' 会话行，owner ≠ 本人（含无 owner）一律不可见；
+ *   4) 其余（团队/项目/共享/无归属行）放行——这是与 memoryVisibleToSession 的核心差异。
+ *
+ * 与写权限解耦：本尺只用于展示层读口。`memoryVisibleToSession` / `auditVisibleToSession` /
+ * `sanitizeAuditForSession` 原函数与语义保留，供 MCP 数据面、写前归属校验等非展示层继续使用。
+ * 返回 true 不代表可写、可读私人会话正文（turns）——那是各自门禁的职责。
+ */
+export interface DisplaySession {
+  user_id: string;
+  enterprise_id?: string;
+  team_id?: string;
+  role?: string;
+  is_admin?: boolean;
+  kernel_user_id?: string;
+}
+
+export function displayVisibleToSession(row: unknown, session: DisplaySession): boolean {
+  const r = asRecord(row);
+  if (!r) return false;
+  if (session.role === 'admin' || session.is_admin === true) return true;
+  // 租户边界：与 auditVisibleToSession 同口径——缺一半字段或跨租户都 fail-closed
+  // （内联判定而不复用 auditTenantMatches，因为 DisplaySession 的租户字段是可选的）
+  if (!hasAuditTenant(r)) return false;
+  if (r.enterprise_id !== session.enterprise_id || r.team_id !== session.team_id) return false;
+  const owner = typeof r.owner_user_id === 'string' && r.owner_user_id
+    ? r.owner_user_id
+    : (typeof r.user_id === 'string' ? r.user_id : '');
+  // 私人池：项目注册表的 user 池、会话的 private 可见性——他人（含无归属）不可见
+  if (r.kind === 'user' && owner !== session.user_id) return false;
+  if (r.visibility === 'private' && owner !== session.user_id) return false;
+  return true;
+}
+
 /** 项目注册表可见性：成员只能看本租户项目；user 池再加 owner 限制。
  *  历史行没有任何租户字段时只兼容「全局共享池」（kind=shared），其余按未知归属 fail-closed。 */
 export function projectVisibleToSession(row: unknown, session: SessionTenant): boolean {

@@ -2773,3 +2773,13 @@ status: draft
 复盘与排查手法（CDP `Debugger.pause` 抓卡死栈）见 `specs/reports/SESSION-REVIEW-2026-12-11-login-freeze.md`。
 
 
+
+### 批次85（2026-12-11）：展示层共享与功能权限分层（规格稿）
+
+> 口径：数据展示层成员与管理员共享同一份全量，功能层写/管权限分角色，私人池与租户边界不破。仅规格，未实现。
+
+| 条目 | 位置 |
+|---|---|
+| 展示层读口径设计（含逐读口改法、AC、影响面） | `specs/需求规格书_展示层共享与功能权限分层.md` |
+| 待新增：展示层专用可见性尺 `displayVisibleToSession` | `src/shared/memoryOwnership.ts`（实现阶段） |
+| 现状归属过滤真源（本轮现查定位） | `src/shared/memoryOwnership.ts:71,81,152`；`src/core/memagent/mcpAuth.ts:100-108,122-146`；`src/electron/reflectIpc.ts:122,136,157-164,339`；`src/electron/storageIpc.ts:85,94,116,135,143,152`；`src/home/server.ts:1061-1071`；`src/core/memagent/sessionStore.ts:807-876` |

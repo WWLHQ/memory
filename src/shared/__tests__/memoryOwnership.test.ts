@@ -1,8 +1,9 @@
 // P2-8：putMemory 的 mem_id 形状与归属校验（浏览器数据面 + Electron IPC 共用同一判据）。
 import { describe, it, expect } from 'vitest';
 import {
-  auditVisibleToSession, checkMemoryWriteOwnership, isSafeMemId, memoryVisibleToSession,
-  projectVisibleToSession, sanitizeAuditForSession, stampAuditTenant, type SessionTenant,
+  auditVisibleToSession, checkMemoryWriteOwnership, displayVisibleToSession, isSafeMemId,
+  memoryVisibleToSession, projectVisibleToSession, sanitizeAuditForSession, stampAuditTenant,
+  type SessionTenant,
 } from '../memoryOwnership.ts';
 
 const SESSION = { enterprise_id: 'e1', team_id: 't1', user_id: 'u1', role: 'member' };
@@ -79,6 +80,45 @@ describe('成员/管理员可见性矩阵', () => {
     expect(memoryVisibleToSession(row({ user_id: 'member2' }), member)).toBe(false);
     expect(memoryVisibleToSession(row({ user_id: 'member2', enterprise_id: 'e2', team_id: 't2' }), member)).toBe(false);
     expect(memoryVisibleToSession(row({ user_id: 'member2' }), admin)).toBe(true);
+  });
+
+  describe('展示层专用尺 displayVisibleToSession（批次85：展示读共享，私人池仍隔离）', () => {
+    const row = (over: Record<string, unknown>) => ({
+      enterprise_id: 'e1', team_id: 't1', user_id: 'u1', project_id: 'P1', ...over,
+    });
+
+    it('他人非私人行（反思/召回/反馈/项目数据）成员可见，管理员与成员同集合', () => {
+      const rows = [
+        row({ request_id: 'kernel-audit', action: 'reflect' }),
+        row({ request_id: 'other-audit', user_id: 'member2', action: 'recall' }),
+        row({ mem_id: 'mem-other', user_id: 'member2' }),
+        row({ mem_id: 'mem-shared', user_id: 'system', project_id: 'P_SYSTEM' }),
+      ];
+      const shown = (session: SessionTenant) => rows.filter((r) => displayVisibleToSession(r, session));
+      expect(shown(member)).toHaveLength(rows.length);
+      expect(shown(admin)).toHaveLength(rows.length);
+    });
+
+    it('私人池仍隔离：kind=user 他人项目、visibility=private 他人会话、无 owner 的 private 全不可见', () => {
+      expect(displayVisibleToSession(row({ kind: 'user', owner_user_id: 'u1' }), member)).toBe(false);
+      expect(displayVisibleToSession(row({ kind: 'user', owner_user_id: 'member1' }), member)).toBe(true);
+      expect(displayVisibleToSession(row({ visibility: 'private', owner_user_id: 'u1' }), member)).toBe(false);
+      expect(displayVisibleToSession(row({ visibility: 'private' }), member)).toBe(false);
+      expect(displayVisibleToSession(row({ visibility: 'project', owner_user_id: 'u1' }), member)).toBe(true);
+    });
+
+    it('跨租户/缺字段 fail-closed；管理员仍全量', () => {
+      expect(displayVisibleToSession(row({ enterprise_id: 'e2', team_id: 't2' }), member)).toBe(false);
+      expect(displayVisibleToSession(row({ team_id: undefined }), member)).toBe(false);
+      expect(displayVisibleToSession(row({ enterprise_id: 'e2', team_id: 't2' }), admin)).toBe(true);
+    });
+
+    it('展示读不再触发脱敏：sanitizeAuditForSession 原语义仍保留给非展示层', () => {
+      const other = row({ user_id: 'u1', detail: { query: '机密问题' } });
+      expect(sanitizeAuditForSession(other, member)).toMatchObject({ detail: { query: '[已脱敏]' } });
+      // 展示层换尺后直接读原文，不再调用 sanitize
+      expect(displayVisibleToSession(other, member)).toBe(true);
+    });
   });
 
   it('stampAuditTenant：缺省补会话租户；已有值不覆盖', () => {
