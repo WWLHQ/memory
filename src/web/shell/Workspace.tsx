@@ -51,6 +51,13 @@ const IS_ELECTRON = typeof window !== 'undefined' && Boolean((window as unknown 
 
 /** 功能导航折叠后的窄图标栏宽度（px）：只显示图标，悬停出名称 */
 const NAV_COLLAPSED_W = 44;
+/**
+ * 页签 iframe 保活上限（2026-12-12 内存治理）。
+ * 旧实现把打开过的每个页签都常驻一个同源 iframe，只有 .active 控制显隐、切走不销毁，
+ * 实测一天开十几个页面后单个渲染进程涨到 2.3–2.6GB。改为只挂当前与最近使用的 N 个，
+ * 其余页签保留标签、卸载文档（切回时重新加载），内存随使用页数封顶。
+ */
+export const MAX_MOUNTED_TABS = 3;
 /** 窗口按钮覆盖层主题同步通道（浏览器模式无此桥） */
 export type ShellShortcutAction =
   | 'refresh' | 'search' | 'help' | 'security'
@@ -126,6 +133,8 @@ export function Workspace() {
   const [openTabs, setOpenTabs] = useState<OpenTab[]>([
     { id: 'home', label: '首页', page: 'home' },
   ]);
+  /** 当前真实挂载 iframe 的页签 id（按最近使用排序，末尾最新）；见 MAX_MOUNTED_TABS */
+  const [mountedIds, setMountedIds] = useState<string[]>(['home']);
   const [openParents, setOpenParents] = useState<Record<string, boolean>>({});
   /** Ctrl+K 命令面板（v5）：原菜单 + Ribbon 全量命令的常驻入口 */
   const [palOpen, setPalOpen] = useState(false);
@@ -611,6 +620,17 @@ export function Workspace() {
     });
   }, [activeId]);
 
+  // 页签懒挂载（2026-12-12 内存治理）：把 iframe 常驻数钳在 MAX_MOUNTED_TABS。
+  // 保活顺序按最近使用排列（末尾最新）；关闭的页签自动剔除；切回已卸载的页签时本 effect 重新挂载它。
+  useEffect(() => {
+    setMountedIds((prev) => {
+      const openIds = new Set(openTabs.map((t) => t.id));
+      const alive = prev.filter((id) => openIds.has(id));
+      const next = [...alive.filter((id) => id !== activeId), activeId].slice(-MAX_MOUNTED_TABS);
+      return next.length === prev.length && next.every((id, i) => id === prev[i]) ? prev : next;
+    });
+  }, [activeId, openTabs]);
+
   const runShellAction = useCallback((action: ShellAction, _label: string) => {
     switch (action) {
       case 'toggleTaskPane':
@@ -650,7 +670,7 @@ export function Workspace() {
         setStatus({}); setLayerPanel(null);
         refreshOverview();
         setRealNavCounts({}); setNavCountsSeq((n) => n + 1);
-        setMessage('已刷新全部打开的真实页面（整页重挂）、概览账本/层级刻度、底部面板/状态栏与导航角标读数。');
+        setMessage('已刷新已挂载的真实页面（未挂载的页签切换到时会重新加载）、概览账本/层级刻度、底部面板/状态栏与导航角标读数。');
         break;
       default:
         break;
@@ -1427,9 +1447,10 @@ export function Workspace() {
 
           <div className="center-body">
             {openTabs.map((t) => {
+              const mounted = mountedIds.includes(t.id);
               if (t.unavailable) {
                 return (
-                  <div key={t.id} className={`page-pane${t.id === activeId ? ' active' : ''}`}>
+                  <div key={t.id} data-tab-id={t.id} className={`page-pane${t.id === activeId ? ' active' : ''}`}>
                     <div className="shell-empty">
                       <Icon name="lock" size={26} />
                       <div className="se-title">{t.label} · 不可用</div>
@@ -1441,15 +1462,18 @@ export function Workspace() {
               }
               if (!t.page) return null;
               return (
-                <div key={t.id} className={`page-pane${t.id === activeId ? ' active' : ''}`}>
-                  <iframe
-                    key={t.id === 'home' ? `${t.id}-${reloadNonce}-${homeReloadNonce}` : `${t.id}-${reloadNonce}`}
-                    ref={(el) => { frameRefs.current[t.id] = el; }}
-                    className="page-frame"
-                    title={`${t.label} · ${PAGES[t.page].file}`}
-                    src={pageUrl(t.page, t.href)}
-                    onLoad={(e) => attachFrameContextMenu(e.currentTarget)}
-                  />
+                <div key={t.id} data-tab-id={t.id} className={`page-pane${t.id === activeId ? ' active' : ''}`}>
+                  {/* 只挂当前与最近使用的 MAX_MOUNTED_TABS 个 iframe；未挂载页签保留标签，切回时重新加载 */}
+                  {mounted && (
+                    <iframe
+                      key={t.id === 'home' ? `${t.id}-${reloadNonce}-${homeReloadNonce}` : `${t.id}-${reloadNonce}`}
+                      ref={(el) => { frameRefs.current[t.id] = el; }}
+                      className="page-frame"
+                      title={`${t.label} · ${PAGES[t.page].file}`}
+                      src={pageUrl(t.page, t.href)}
+                      onLoad={(e) => attachFrameContextMenu(e.currentTarget)}
+                    />
+                  )}
                 </div>
               );
             })}

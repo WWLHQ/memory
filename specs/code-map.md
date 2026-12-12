@@ -1,4 +1,4 @@
-﻿﻿---
+﻿---
 status: draft
 ---
 
@@ -2783,3 +2783,29 @@ status: draft
 | 展示层读口径设计（含逐读口改法、AC、影响面） | `specs/需求规格书_展示层共享与功能权限分层.md` |
 | 待新增：展示层专用可见性尺 `displayVisibleToSession` | `src/shared/memoryOwnership.ts`（实现阶段） |
 | 现状归属过滤真源（本轮现查定位） | `src/shared/memoryOwnership.ts:71,81,152`；`src/core/memagent/mcpAuth.ts:100-108,122-146`；`src/electron/reflectIpc.ts:122,136,157-164,339`；`src/electron/storageIpc.ts:85,94,116,135,143,152`；`src/home/server.ts:1061-1071`；`src/core/memagent/sessionStore.ts:807-876` |
+
+---
+
+### 批次86（2026-12-12）：MCP「实测 ✗ 401」双重误报修复（取值 + UI 门控）
+
+> 起因：deepseek harness 面板报「MCP 未连通 / 实测 ✗ 401」，管理员无「补齐令牌」按钮，一键适配提示「无需改动」。两个独立缺陷：探测取错令牌 + 门控忽略实测。
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| YAML 按块取令牌（修误报 401） | `src/electron/mcpClients.ts` `extractStoredBearer`：先定位 `- id: memagent(-mcp)?` 块、块内取 Bearer，找不到块才退回全文；与 `probeYamlConfig` 同口径 | `src/electron/__tests__/mcpClients.test.ts`（旧码红灯 `expected 'oc-ferry-api-key-0001' to be 'memagent-current-token-0002'`，改后 57 项全过；对照实测 401→200/26 工具） |
+| 实测失败纳入可修复判定 | `src/web/AgentOnboard/McpClientsPanel.tsx` 新增 `liveFailed(row)=row.live?.ok===false`，接入 `canWire`/`guideFor`/`primaryAction`/按钮文案样式标题/写入回执共 8 处 | `src/web/AgentOnboard/__tests__/McpClientsPanel.test.tsx`（2 项红灯：按钮 disabled、一键适配文案；改后 34 项全过） |
+
+> 门禁：`verify:fast` EXIT=0（455 文件 / 5674 用例；Lines 84.19%），typecheck/lint/索引重建通过。完整复盘（含误判路径、运行时证据、AI 侧未验证项）见 `specs/reports/SESSION-REVIEW-2026-12-12-mcp-401-false-alarm.md`。边界：YAML 插件式配置不改 stdio 免令牌形态（「免令牌不适用」徽标），令牌轮换仍需重写该块。
+
+---
+
+### 批次87（2026-12-12）：工作台页签懒挂载（渲染进程内存治理）
+
+> 起因：用户反馈「内存持续占用很高」。实测 6 个进程合计约 5.1GB 工作集：单个渲染进程 2.3–2.6GB、主进程 1.85–2.4GB。渲染侧真因是壳层把打开过的每个页签都常驻一个同源 iframe（只有 `.active` 控制显隐、切走不销毁），一天开十几个页面后不封顶。
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 页签 iframe 保活上限 `MAX_MOUNTED_TABS = 3`：`mountedIds` 按最近使用维护，只挂当前与最近 N 个；其余页签保留标签、卸载文档（切回重新加载） | `src/web/shell/Workspace.tsx`（常量 + `mountedIds` state + 同步 effect + 渲染 `mounted && <iframe>` + `data-tab-id`） | `src/web/shell/__tests__/workspace.test.tsx`「页签懒挂载：iframe 常驻数封顶…」（开 5 页签断言 iframe=3、首页/检索被卸载、切回检索重新挂载） |
+| 刷新文案与真实行为对齐（未挂载页签不在“整页重挂”范围） | `Workspace.tsx` `runShellAction('refresh')` 文案 | 同上文件「壳层全域右键」用例同步断言新文案 |
+
+> 门禁：`npm run verify:fast` EXIT=0；C 闸把 `MAX_MOUNTED_TABS` 由 3 改 99 → 新用例见红（`expected 5 to be 99`）→ 还原后 73 项全绿。边界：切回已卸载页签是**整页重新加载**（页内筛选/滚动/未提交输入会丢），页面内长任务在切走时被中断；常量暂未做成参数页开关；内存收益需按 §0.2 重启打包后实机量测。

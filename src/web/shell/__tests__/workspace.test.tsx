@@ -79,7 +79,7 @@ vi.mock('../navCounts.ts', () => ({
   loadNavCounts: vi.fn(),
 }));
 
-import { Workspace } from '../Workspace.tsx';
+import { MAX_MOUNTED_TABS, Workspace } from '../Workspace.tsx';
 import { loadOverview } from '../overview.ts';
 import { loadAuditForMemory, loadOutputLog, loadScheduleRuns } from '../dock.ts';
 import { loadStatusbar } from '../statusbar.ts';
@@ -153,6 +153,43 @@ describe('工作台壳层', () => {
     const frames = container.querySelectorAll('iframe.page-frame');
     expect(frames.length).toBe(1);
     expect((frames[0] as HTMLIFrameElement).getAttribute('src')).toContain('/index.html');
+  });
+
+  it('页签懒挂载：iframe 常驻数封顶，切走的历史页签卸载、切回时重新挂载（2026-12-12 内存治理）', async () => {
+    const { container } = await renderShell();
+    expect(container.querySelectorAll('iframe.page-frame').length).toBe(1);
+
+    // 依次打开 4 个新页面 → 共 5 个页签；iframe 只保留最近使用的 MAX_MOUNTED_TABS 个
+    const clickNav = async (name: RegExp) => {
+      await act(async () => { fireEvent.click(screen.getByRole('treeitem', { name })); });
+      await act(async () => { await Promise.resolve(); });
+    };
+    await clickNav(/^检索$/);
+    await clickNav(/^记忆库$/);
+    await clickNav(/^个人记忆$/);
+    await clickNav(/^层级管理$/);
+
+    expect(container.querySelectorAll('.page-pane').length).toBe(5);
+    expect(container.querySelectorAll('iframe.page-frame').length).toBe(MAX_MOUNTED_TABS);
+    // 首页与最早打开的检索已被卸载（是卸载，不是 display:none 隐藏）
+    expect(container.querySelector('[data-tab-id="home"] iframe')).toBeNull();
+    expect(container.querySelector('[data-tab-id="retrieval"] iframe')).toBeNull();
+    // 当前激活页仍指向真实页面
+    expect((container.querySelector('.page-pane.active iframe.page-frame') as HTMLIFrameElement).getAttribute('src'))
+      .toContain('/memory-layered.html');
+
+    // 切回已卸载的「检索」页签 → 重新挂载真实 iframe，且总数仍不超上限
+    const retrievalTab = Array.from(container.querySelectorAll('.vtab')).find(
+      (b) => (b.textContent ?? '').includes('检索'),
+    ) as HTMLElement | undefined;
+    expect(retrievalTab).toBeTruthy();
+    act(() => { fireEvent.click(retrievalTab as HTMLElement); });
+    await waitFor(() => {
+      expect(container.querySelector('[data-tab-id="retrieval"] iframe.page-frame')).toBeTruthy();
+    });
+    expect((container.querySelector('[data-tab-id="retrieval"] iframe.page-frame') as HTMLIFrameElement).getAttribute('src'))
+      .toContain('/retrieval.html');
+    expect(container.querySelectorAll('iframe.page-frame').length).toBe(MAX_MOUNTED_TABS);
   });
 
   it('写锁信号到达壳层 → 首页 iframe 被重挂（修复轮5：首页是后台 iframe，会错过 storage 事件，且 iframe 内 focus/visibilitychange 对「切换 shell 标签」无效，必须由壳层 native 顶层可靠驱动重挂）', async () => {
@@ -527,7 +564,7 @@ describe('工作台壳层', () => {
     expect(screen.queryByTestId('ctx-shellmenu-login')).toBeNull();
     // 真实动作：刷新中心区与底部读数
     fireEvent.click(screen.getByTestId('ctx-shellmenu-refresh'));
-    await waitFor(() => expect(screen.getByTestId('sb-msg')).toHaveTextContent('已刷新全部打开的真实页面'));
+    await waitFor(() => expect(screen.getByTestId('sb-msg')).toHaveTextContent('已刷新已挂载的真实页面'));
 
     expect(fireEvent.contextMenu(screen.getByTestId('shell-cmdbar'))).toBe(false);
     expect(screen.getByTestId('ctx-shellmenu')).toHaveTextContent('右键：命令条');
