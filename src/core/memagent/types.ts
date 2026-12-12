@@ -432,8 +432,10 @@ export interface ConflictResolveResult {
   merged_mem_id?: string;
   /** G4：locked 行仅 unlock 放行 */
   blocked_locked?: boolean;
-  /** merge 聚合内容未过 L0→L1 质量门 → 整组回滚、保持 pending */
+  /** merge 正文逐条未过 L0→L1 质量门 → 整组回滚、保持 pending */
   quality_gate_blocked?: boolean;
+  /** 被拦的逐条门码（如 old:identity / new:short_low_signal），供 UI 与审计对账 */
+  quality_gate_codes?: string[];
   reason?: string;
   note: string;
 }

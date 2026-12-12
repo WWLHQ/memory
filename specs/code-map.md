@@ -2830,3 +2830,15 @@ status: draft
 | 纯函数模块下沉内核（避免主进程引入浏览器依赖）：`layerGraph.ts`、`savedPct.ts`、`computeOnboardGains`/`emptyOnboardGains`/`RecallAggregate` | `core/memagent/{layerGraph,savedPct,onboardGains}.ts`；web 侧只留 import 更新 | 原有 `layerGraph.test.ts` / `coreReal.test.ts` / `components.test.tsx` 全绿 |
 
 > 门禁：`verify:fast` EXIT=0（455 文件 / 5,685 用例，Lines 84.32%）；C 闸两处变异各自见红（① `buildHomeDigest` 去掉内部配置行过滤 → 首页“内部配置不参与读数”用例红；② 快路径临时改走回退 → “只走一次聚合”“失败明示”用例红），还原后复绿。边界：纯浏览器 HTTP 后端没有 `queryHomeDigest`，仍走回退读全量；`AuditDigest.recent` 是列表投影（detail 长串带截断标注），异常下发上限 50 后由渲染层再收口 8 条；`recallPayloadSeries` 保持旧口径 `[...payloads].reverse().slice(-12)`，本轮不纠正历史顺序。
+
+---
+
+### 批次89（2026-12-12）：冲突裁决 merge 质量门误杀 + 拒绝路径无审计
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| merge 从「拼接后整段过门」改为「old/new 各自过门」，用 `gate.content` 拼 L1；拒绝 reason 带 side + 门码 | `src/core/memagent/conflict.ts` `coreResolveConflict` merge 分支；`QUALITY_GATE_VERSION` 5→6（准入语义变更） | `src/core/memagent/__tests__/conflict.test.ts`「逐条过门：两条合法需求正文各自可过、拼接会被误判 → 合并成功」 |
+| 质量门拒绝非 dry_run 写 `memory_op`（blocked=quality_gate + codes）；dry_run 仍零写入 | 同上 | 同文件「质量门拦截…且留可查审计」断言审计 request_id/fields；「dry_run=true + merge 质量门拦截 → 零审计」 |
+| `ConflictResolveResult` 增 `quality_gate_codes?: string[]` | `src/core/memagent/types.ts` | 类型全量 `npm run typecheck` 通过 |
+
+> 门禁：`npm test` 455 文件 / 5687 用例全绿；typecheck/lint/索引 check/validate/generate check 通过。C 闸：把逐条判定变异回拼接判定 → 2 用例红灯，cp 还原后 28/28 绿。完整复盘见 `specs/reports/SESSION-REVIEW-2026-12-12-conflict-merge-gate.md`。边界：质量门 v6 只影响新写入，存量 v5 不自动改写；UI 暂不展示门码明细。

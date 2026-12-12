@@ -177,7 +177,7 @@ describe('46-3 B · 四 verdict 真实落定', () => {
     expect(resolved[0].detail).toMatchObject({ old_id: 'old', new_id: 'new', pending: false });
   });
 
-  it('merge 质量门拦截（噪声内容）→ 整组回滚、保持 pending、resolved=0', async () => {
+  it('merge 质量门拦截（噪声内容）→ 整组回滚、保持 pending、resolved=0，且留可查审计', async () => {
     const storage = new InMemoryStorage();
     await seedPair(storage);
     await storage.putMemory({ ...(await storage.getMemory('old'))!, content: '你好，我是一个 AI 助手' });
@@ -190,8 +190,40 @@ describe('46-3 B · 四 verdict 真实落定', () => {
     expect(r.conflicts_resolved).toBe(0);
     expect(r.quality_gate_blocked).toBe(true);
     expect(r.reason).toContain('质量门');
+    expect(r.reason).toContain('旧值');
+    expect(r.reason).toContain('新值');
+    expect(r.quality_gate_codes).toEqual(['old:identity', 'new:short_low_signal']);
     expect((await storage.listMemories({})).map((m) => ({ ...m }))).toEqual(before);
-    expect(await storage.queryAudit({})).toHaveLength(0);
+    const audits = await storage.queryAudit({ action: 'memory_op' });
+    expect(audits).toHaveLength(1);
+    expect(audits[0].request_id).toBe(r.request_id);
+    expect(audits[0].detail).toMatchObject({
+      op: 'conflict_resolve', blocked: 'quality_gate',
+      old_id: 'old', new_id: 'new', verdict: 'merge',
+      quality_gate_codes: ['old:identity', 'new:short_low_signal'],
+    });
+    expect(await storage.queryAudit({ action: 'conflict_resolve' })).toHaveLength(0);
+  });
+
+  it('merge 逐条过门：两条合法需求正文各自可过、拼接会被误判 → 合并成功（不误杀）', async () => {
+    const storage = new InMemoryStorage();
+    await seedPair(storage);
+    const OLD_REQ = '需求文档，验收文档，页面原型页和一些示例程序等还有其他未想到的技术文件，需要提前怎么规划可以降低token算力消耗，主要做评审、总结，这中间可能会频繁修改或增减章节';
+    const NEW_REQ = '我需要一个项目管理插件，主要做需求文档，验收文档，页面原型页和一些示例程序等还有其他未想到的技术文件，需要提前怎么规划可以降低token算力消耗提升可维护性，主要做评审、总结，这中间可能会频繁修改或增减章节，另外需要保证项目的完整性和正确性，有没有插件可以推荐下';
+    await storage.putMemory({ ...(await storage.getMemory('old'))!, content: OLD_REQ });
+    await storage.putMemory({ ...(await storage.getMemory('new'))!, content: NEW_REQ });
+    const r = await coreResolveConflict(reqOf('merge'), { storage, now: NOW });
+
+    expect(r.ok).toBe(true);
+    expect(r.resolved).toBe(true);
+    expect(r.quality_gate_blocked).toBeUndefined();
+    expect(r.merged_mem_id).toBeDefined();
+    const merged = await storage.getMemory(r.merged_mem_id!);
+    expect(merged?.content).toContain('【合并】');
+    expect(merged?.content).toContain(OLD_REQ);
+    expect(merged?.content).toContain(NEW_REQ);
+    expect((await storage.getMemory('old'))?.merged_into).toBe(r.merged_mem_id);
+    expect((await storage.getMemory('new'))?.merged_into).toBe(r.merged_mem_id);
   });
 
   it('user_confirm / hold：库状态完全不变、保持 pending、resolved=0、成对审计', async () => {
@@ -238,6 +270,21 @@ describe('46-3 C · 红线', () => {
       expect((await storage.listMemories({})).map((m) => ({ ...m }))).toEqual(before);
       expect(await storage.queryAudit({})).toHaveLength(0);
     }
+  });
+
+  it('dry_run=true + merge 质量门拦截 → 拒绝同样零审计（不借审计留痕破红线）', async () => {
+    const storage = new InMemoryStorage();
+    await seedPair(storage);
+    await storage.putMemory({ ...(await storage.getMemory('old'))!, content: '你好，我是一个 AI 助手' });
+    await storage.putMemory({ ...(await storage.getMemory('new'))!, content: '你好，我是一个AI助手呀' });
+    const before = (await storage.listMemories({})).map((m) => ({ ...m }));
+    const r = await coreResolveConflict(reqOf('merge', { dry_run: true }), { storage, now: NOW });
+
+    expect(r.ok).toBe(false);
+    expect(r.quality_gate_blocked).toBe(true);
+    expect(r.audit).toBeNull();
+    expect((await storage.listMemories({})).map((m) => ({ ...m }))).toEqual(before);
+    expect(await storage.queryAudit({})).toHaveLength(0);
   });
 
   it('跨项目 / 越界 project_id → 明确拒绝且零写入', async () => {

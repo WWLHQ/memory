@@ -306,15 +306,32 @@ export async function coreResolveConflict(
     return { ...base, ok: true, resolved: false, conflicts_resolved: 0, audit };
   }
 
-  // merge：聚合内容必须先过 L0→L1 质量门，失败则整组回滚、保持 pending（零写入）
+  // merge：两条正文各自过 L0→L1 质量门，失败则整组回滚、保持 pending（零记忆写入）。
+  // 不用「拼接后再判」：两条各自合法的正文拼成一段后，顿号列举会被段级口径误判为
+  // 「助手能力清单段」（qualityGate.ts metaReplyReason），导致合法冲突永远合不掉。
+  // 任一不过：dry_run 仍零写入；非 dry_run 留一条可追溯审计，让 UI 的回执能查到账。
   let merged: Memory | undefined;
   if (verdict === 'merge') {
-    const composed = `【合并】${oldM.content ?? ''} ⟷ ${newM.content ?? ''}`;
-    const gate = checkL0ToL1Quality(composed);
-    if (!gate.ok) {
-      return refused(`合并内容未通过 L0→L1 质量门：${gate.reason}`, { quality_gate_blocked: true });
+    const oldGate = checkL0ToL1Quality(oldM.content ?? '');
+    const newGate = checkL0ToL1Quality(newM.content ?? '');
+    if (!oldGate.ok || !newGate.ok) {
+      const parts: string[] = [];
+      const codes: string[] = [];
+      if (!oldGate.ok) { parts.push(`旧值 ${oldGate.reason ?? '未通过'}`); codes.push(`old:${oldGate.code ?? 'unspecified'}`); }
+      if (!newGate.ok) { parts.push(`新值 ${newGate.reason ?? '未通过'}`); codes.push(`new:${newGate.code ?? 'unspecified'}`); }
+      const reason = `合并内容未通过 L0→L1 质量门（逐条校验）：${parts.join('；')}`;
+      if (!dryRun) {
+        await auditWrite(storage, request_id, 'memory_op', {
+          op: 'conflict_resolve', blocked: 'quality_gate',
+          ...pairDetail, reason, quality_gate_codes: codes,
+        }, now, projectId);
+      }
+      return refused(reason, {
+        quality_gate_blocked: true,
+        quality_gate_codes: codes,
+      });
     }
-    const contentL1 = gate.content!;
+    const contentL1 = `【合并】${oldGate.content} ⟷ ${newGate.content}`;
     merged = {
       mem_id: `merge_${ulid(now)}`,
       project_id: oldM.project_id,

@@ -213,7 +213,7 @@ describe('批次40 短且无信号门（short_low_signal）', () => {
   });
 
   it('质量门版本已升到 5（批次64 新增终端/附件门，改判定口径必须 +1）', () => {
-    expect(QUALITY_GATE_VERSION).toBe(5);
+    expect(QUALITY_GATE_VERSION).toBe(6);
   });
 });
 

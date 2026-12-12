@@ -25,7 +25,9 @@ import { sanitizeL1, meaningfulLength, MIN_MEANINGFUL_CHARS, MIN_MEANINGFUL_WITH
  * 「这行是被哪一版规则放进来的」。历史行没有这个字段 → 按 v1（批次35 以前的口径）处理，
  * 绝不猜它是最新版。
  */
-export const QUALITY_GATE_VERSION = 5;
+// v6（2026-12-12）：门规则未变，但冲突裁决 merge 路径的过门口径由「拼接后整段判」
+// 改为「两条正文逐条判」，属于 L0→L1 准入语义变更 → 按版本纪律 +1，供 rejudge 对账。
+export const QUALITY_GATE_VERSION = 6;
 
 /**
  * 拦截原因码（批次36-A）：跨版本**稳定**的英文码，专供回放器与重判统计用。
