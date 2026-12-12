@@ -141,7 +141,7 @@ describe('autoWireMcpForAgents（连通后自动写 MCP）', () => {
         endpoint: MCP_ENDPOINT,
         mcpClients: [
           { id: 'claude-code', name: 'Claude Code', state: 'conflict', writable: true, format: 'json', installed: true, foundUrl: 'http://other:1234/mcp' },
-          { id: 'cursor', name: 'Cursor', state: 'wired', writable: true, format: 'json', installed: true },
+          { id: 'cursor', name: 'Cursor', state: 'wired', writable: true, format: 'json', installed: true, hasStrictGate: true },
           { id: 'codex', name: 'Codex', state: 'missing_entry', writable: true, format: 'toml', installed: true },
           { id: 'zcode', name: 'Zcode', state: 'missing_auth', writable: true, format: 'json', installed: true },
         ],
@@ -156,6 +156,27 @@ describe('autoWireMcpForAgents（连通后自动写 MCP）', () => {
     expect(s.wired).toEqual(['Cursor', 'Codex', 'Zcode']);
     expect(s.changed).toEqual(['Codex', 'Zcode']);
     expect(s.manual).toEqual([]); // 当前配方里没有「无稳定配置文件」的客户端了
+  });
+
+  it('2026-12-12 方案 A：wired 但缺严格门禁头的老配置 → 仍调用 wire 补齐（不再直接跳过）', async () => {
+    const wire = vi.fn(() => Promise.resolve({ ok: true, changed: true }));
+    setApi({ mcpClients: { wire } });
+    const s = await autoWireMcpForAgents(
+      ['Cursor'],
+      {
+        capability: 'native',
+        endpoint: MCP_ENDPOINT,
+        mcpClients: [
+          { id: 'cursor', name: 'Cursor', state: 'wired', writable: true, format: 'json', installed: true, hasStrictGate: false },
+        ],
+      },
+      { sid: 'sid_admin', role: 'admin' },
+    );
+    expect(wire).toHaveBeenCalledTimes(1);
+    expect(wire).toHaveBeenCalledWith('cursor', 'sid_admin');
+    expect(s.wired).toEqual(['Cursor']);
+    expect(s.changed).toEqual(['Cursor']);
+    expect(s.failed).toEqual([]);
   });
 
   it('未收录 MCP 配方的 Agent（如 Zcode 之外的未知名）不计数，不伪造摘要', async () => {

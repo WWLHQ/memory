@@ -28,20 +28,26 @@ afterEach(async () => {
 
 /** 假 MCP 端点：记录每次请求的认证与身份头，按 handler 回包 */
 async function fakeEndpoint(
-  handler: (headers: Record<string, unknown>) => { status: number; body: string },
-): Promise<{ endpoint: string; seen: Array<{ auth?: string; client?: string }> }> {
-  const seen: Array<{ auth?: string; client?: string }> = [];
+  handler: (headers: Record<string, unknown>) => {
+    status: number; body: string; headers?: Record<string, string>;
+  },
+): Promise<{ endpoint: string; seen: Array<{ auth?: string; client?: string; gate?: string; session?: string }> }> {
+  const seen: Array<{ auth?: string; client?: string; gate?: string; session?: string }> = [];
   const server = createServer((req, res) => {
     seen.push({
       auth: typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined,
       client: typeof req.headers['x-memagent-client'] === 'string'
         ? String(req.headers['x-memagent-client']) : undefined,
+      gate: typeof req.headers['x-memagent-recall-gate'] === 'string'
+        ? String(req.headers['x-memagent-recall-gate']) : undefined,
+      session: typeof req.headers['mcp-session-id'] === 'string'
+        ? String(req.headers['mcp-session-id']) : undefined,
     });
     // 丢掉请求体，避免 socket 挂着
     req.on('data', () => { /* drain */ });
     req.on('end', () => {
       const r = handler(req.headers as Record<string, unknown>);
-      res.writeHead(r.status, { 'content-type': 'application/json' });
+      res.writeHead(r.status, { 'content-type': 'application/json', ...r.headers });
       res.end(r.body);
     });
   });
@@ -93,6 +99,45 @@ function runBridge(
   });
 }
 
+/** 同一个桥接进程里连续发多条 JSON-RPC（用于验证 initialize 会话头被后续调用复用） */
+function runBridgeSequence(
+  bridge: string, pointer: string, endpoint: string, client: string,
+  msgs: Record<string, unknown>[],
+): Promise<Array<Record<string, unknown>>> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [bridge, pointer, endpoint, client], { stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '';
+    let errText = '';
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.kill();
+      reject(new Error(`桥接脚本超时未回齐 ${msgs.length} 条；stderr=${errText}`));
+    }, 10_000);
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (s: string) => {
+      out += s;
+      const lines = out.split('\n').filter(Boolean);
+      if (settled || lines.length < msgs.length) return;
+      settled = true;
+      clearTimeout(timer);
+      child.stdin.end();
+      try { resolve(lines.slice(0, msgs.length).map((l) => JSON.parse(l) as Record<string, unknown>)); }
+      catch (e) { reject(new Error(`stdout 不是逐行 JSON：${out}；${String(e)}`)); }
+    });
+    child.stderr.on('data', (s: string) => { errText += s; });
+    child.on('error', (e) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(e);
+    });
+    for (const m of msgs) child.stdin.write(`${JSON.stringify(m)}\n`);
+  });
+}
+
 /** 搭一套临时「引导指针 + 数据根 + 桥接脚本」 */
 function scaffold(token = 'token-alpha') {
   const dir = tempDir();
@@ -138,12 +183,30 @@ describe('mcp-bridge.cjs 真跑（现读令牌 → 轮换零维护）', () => {
     expect((first.json.result as { tools: unknown[] }).tools).toHaveLength(2);
     expect(fake.seen[0].auth).toBe('Bearer token-alpha');
     expect(fake.seen[0].client).toBe('workbuddy');
+    expect(fake.seen[0].gate).toBe('strict'); // 方案 A：stdio 网关也声明严格召回门禁
 
     // 就地轮换：只改令牌文件，脚本与「客户端配置」一个字都不动
     writeFileSync(join(s.root, 'keys', 'mcp-token.txt'), 'token-beta\n', 'utf8');
     const second = await runBridge(s.bridge, s.pointer, fake.endpoint, 'workbuddy');
     expect((second.json.result as { tools: unknown[] }).tools).toHaveLength(2);
     expect(fake.seen[1].auth).toBe('Bearer token-beta');
+  });
+
+  test('严格门禁需要可靠会话：记住 initialize 的 Mcp-Session-Id 并在后续调用复用', async () => {
+    const fake = await fakeEndpoint(() => ({
+      status: 200,
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} }),
+      headers: { 'mcp-session-id': 'sid-from-server' },
+    }));
+    const s = scaffold();
+    const replies = await runBridgeSequence(s.bridge, s.pointer, fake.endpoint, 'cursor', [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 't', version: '1' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_projects', arguments: {} } },
+    ]);
+    expect(replies).toHaveLength(2);
+    expect(fake.seen[0].session).toBeUndefined();     // initialize 时服务端还没发
+    expect(fake.seen[1].session).toBe('sid-from-server'); // 后续调用必须带上，否则严格门禁按不可靠会话跳过
+    expect(fake.seen.every((x) => x.gate === 'strict')).toBe(true);
   });
 
   test('老平铺布局回落：<root>/mcp-token.txt 也能读到（迁库过渡期不至于全断）', async () => {

@@ -2,9 +2,11 @@
 // 覆盖正常、拒绝（冲突/无法解析/不支持）与边界（大小写头、TOML 子表、未变化不重写）。
 import { describe, expect, test } from 'vitest';
 import {
-  MCP_BRIDGE_FILE_NAME, MCP_CLIENT_SPECS, MCP_ENDPOINT, buildMcpEntry, buildStdioMcpEntry, impliedTransport, isStdioEntry,
-  mergeMcpJsonConfig, mergeMcpTomlConfig, mergeMcpYamlConfig, normalizeConfigText,
-  probeClientConfig, probeJsonConfig, probeTomlConfig, probeYamlConfig, renderMcpSnippet, specOfMcpClient,
+  MCP_BRIDGE_FILE_NAME, MCP_CLIENT_SPECS, MCP_ENDPOINT, MCP_RECALL_GATE_HEADER_NAME,
+  MCP_RECALL_GATE_HEADER_VALUE, buildMcpEntry, buildStdioMcpEntry, impliedTransport, isStdioEntry,
+  isStrictGateValue, mcpHeaderPairs, mergeMcpJsonConfig, mergeMcpTomlConfig, mergeMcpYamlConfig,
+  normalizeConfigText, probeClientConfig, probeJsonConfig, probeTomlConfig, probeYamlConfig,
+  renderMcpSnippet, specOfMcpClient,
 } from '../mcpClients.ts';
 
 const TOKEN = 'test-token-abc123';
@@ -54,16 +56,21 @@ describe('配方常量', () => {
 });
 
 describe('buildMcpEntry / renderMcpSnippet', () => {
-  test('三种条目风格字段正确（批次41-X：请求头带令牌 + 显式身份头，值为本配方 id）', () => {
+  test('三种条目风格字段正确（令牌 + 显式身份头 + 严格召回门禁头）', () => {
+    const headers = (client: string) => ({
+      Authorization: `Bearer ${TOKEN}`,
+      'X-Memagent-Client': client,
+      'x-memagent-recall-gate': 'strict',
+    });
     expect(buildMcpEntry(qoder, EP, TOKEN)).toEqual({
-      type: 'http', url: EP, headers: { Authorization: `Bearer ${TOKEN}`, 'X-Memagent-Client': 'qoder-cn' },
+      type: 'http', url: EP, headers: headers('qoder-cn'),
     });
     expect(buildMcpEntry(cursor, EP, TOKEN)).toEqual({
-      url: EP, headers: { Authorization: `Bearer ${TOKEN}`, 'X-Memagent-Client': 'cursor' },
+      url: EP, headers: headers('cursor'),
     });
     const gemini = specOfMcpClient('gemini-cli');
     expect(buildMcpEntry(gemini, EP, TOKEN)).toEqual({
-      httpUrl: EP, headers: { Authorization: `Bearer ${TOKEN}`, 'X-Memagent-Client': 'gemini-cli' },
+      httpUrl: EP, headers: headers('gemini-cli'),
     });
   });
 
@@ -88,7 +95,8 @@ describe('buildMcpEntry / renderMcpSnippet', () => {
     expect(() => JSON.parse(text) as unknown).not.toThrow();
     const parsed = JSON.parse(text) as { mcpServers: Record<string, Record<string, unknown>> };
     expect(parsed.mcpServers['multiagent-memory']).toEqual({
-      type: 'http', url: EP, headers: { Authorization: `Bearer ${TOKEN}`, 'X-Memagent-Client': 'zcode' },
+      type: 'http', url: EP,
+      headers: { Authorization: `Bearer ${TOKEN}`, 'X-Memagent-Client': 'zcode', 'x-memagent-recall-gate': 'strict' },
     });
     expect(zcode.writable).toBe(true);
     expect(zcode.configPath).toBe('~/.zcode/mcp.json');
@@ -99,6 +107,37 @@ describe('buildMcpEntry / renderMcpSnippet', () => {
     const traeText = renderMcpSnippet(trae, EP, TOKEN);
     expect(() => JSON.parse(traeText) as unknown).not.toThrow();
     expect(traeText).toContain(`Bearer ${TOKEN}`);
+  });
+});
+
+describe('方案 A：严格首步召回门禁头（一键写入 + 老配置识别）', () => {
+  test('常量与服务端同源：值为 strict，声明判定接受 strict/1/true，拒绝其它值', () => {
+    expect(MCP_RECALL_GATE_HEADER_NAME).toBe('x-memagent-recall-gate');
+    expect(MCP_RECALL_GATE_HEADER_VALUE).toBe('strict');
+    expect(['strict', 'STRICT', '1', 'true', 'strict,1'].every(isStrictGateValue)).toBe(true);
+    expect(['off', '0', 'false', ''].some(isStrictGateValue)).toBe(false);
+  });
+
+  test('mcpHeaderPairs 三头齐全；JSON/TOML/YAML 片段都带门禁头', () => {
+    expect(mcpHeaderPairs(qoder, TOKEN)).toEqual([
+      { key: 'Authorization', value: `Bearer ${TOKEN}` },
+      { key: 'X-Memagent-Client', value: 'qoder-cn' },
+      { key: MCP_RECALL_GATE_HEADER_NAME, value: 'strict' },
+    ]);
+    expect(renderMcpSnippet(qoder, EP, TOKEN)).toContain(`"${MCP_RECALL_GATE_HEADER_NAME}": "strict"`);
+    expect(renderMcpSnippet(codex, EP, TOKEN)).toContain(`${MCP_RECALL_GATE_HEADER_NAME} = "strict"`);
+    expect(renderMcpSnippet(specOfMcpClient('deepseek-harness'), EP, TOKEN)).toContain(`${MCP_RECALL_GATE_HEADER_NAME}: strict`);
+  });
+
+  test('老 HTTP 配置缺门禁头 → hasStrictGate=false；合并写入后变 true 且幂等', () => {
+    const old = JSON.stringify({ mcpServers: { 'MultiAgent Memory': {
+      type: 'http', url: EP, headers: { Authorization: `Bearer ${TOKEN}`, 'X-Memagent-Client': 'cursor' },
+    } } });
+    expect(probeJsonConfig(old, cursor, EP).hasStrictGate).toBe(false);
+    const out = mergeMcpJsonConfig(old, cursor, EP, TOKEN);
+    expect(out.changed).toBe(true);
+    expect(probeJsonConfig(out.text, cursor, EP).hasStrictGate).toBe(true);
+    expect(mergeMcpJsonConfig(out.text, cursor, EP, TOKEN).changed).toBe(false);
   });
 });
 
@@ -128,7 +167,7 @@ describe('probeJsonConfig', () => {
     const noAuth = { type: 'http', url: EP };
     // transport 是 2026-11-18 新增的**附加**字段（stdio 零维护形态要区分是哪种承载），七态契约不变
     expect(probeJsonConfig(JSON.stringify({ mcpServers: { 'MultiAgent Memory': noAuth } }), qoder, EP)).toEqual({
-      state: 'missing_auth', hasAuth: false, hasClientId: false, foundUrl: EP, transport: 'http',
+      state: 'missing_auth', hasAuth: false, hasClientId: false, hasStrictGate: false, foundUrl: EP, transport: 'http',
     });
     const empty = { url: EP, headers: { Authorization: '   ' } };
     expect(probeJsonConfig(JSON.stringify({ mcpServers: { 'MultiAgent Memory': empty } }), qoder, EP).state).toBe('missing_auth');
@@ -390,11 +429,13 @@ describe('stdio 零维护形态（条目 / 探测 / 合并）', () => {
     expect(j.state).toBe('wired');
     expect(j.transport).toBe('stdio');
     expect(j.hasAuth).toBe(true);
+    expect(j.hasStrictGate).toBe(true); // 门禁头由桥接脚本固定带，配置里读不到但一定生效
 
     const toml = `[mcp_servers.multiagent_memory]\ncommand = "node"\nargs = ["${target.bridgePath.replace(/\\/g, '\\\\')}", "${target.pointerPath.replace(/\\/g, '\\\\')}", "${EP}", "codex"]\n`;
     const t = probeTomlConfig(toml, codex, EP);
     expect(t.state).toBe('wired');
     expect(t.transport).toBe('stdio');
+    expect(t.hasStrictGate).toBe(true);
 
     // HTTP 形态照旧报 transport=http（改造不能顺手改掉老口径）
     const http = probeJsonConfig(JSON.stringify({
@@ -574,6 +615,7 @@ describe('YAML 插件式配置（deepseek harness 的 cordis.patch.yml）', () =
     expect(p.hasClientId).toBe(false);
     expect(p.foundClientId).toBe('zcode');
     expect(probeYamlConfig(SAMPLE, dsh, EP).hasClientId).toBe(true);
+    expect(probeYamlConfig(SAMPLE, dsh, EP).hasStrictGate).toBe(false); // 老配置没有门禁头
   });
 
   test('缺少 Authorization → missing_auth（调用会 401）', () => {
@@ -581,7 +623,7 @@ describe('YAML 插件式配置（deepseek harness 的 cordis.patch.yml）', () =
     expect(probeYamlConfig(noAuth, dsh, EP).state).toBe('missing_auth');
   });
 
-  test('合并：只改 url/令牌/身份头三处，其它插件与注释原样保留；二次执行幂等', () => {
+  test('合并：补 url/令牌/身份头/严格门禁头四处，其它插件与注释原样保留；二次执行幂等', () => {
     const NEW_TOKEN = 'f'.repeat(64);
     const wrong = SAMPLE.replace('X-Memagent-Client: deepseek-harness', 'X-Memagent-Client: zcode');
     const out = mergeMcpYamlConfig(wrong, dsh, EP, NEW_TOKEN);
@@ -593,6 +635,7 @@ describe('YAML 插件式配置（deepseek harness 的 cordis.patch.yml）', () =
     // 令牌换成单行；身份头改成本客户端 id；不再有「Bearer 换行 + 缩进令牌」的老写法
     expect(out.text).toContain(`Authorization: Bearer ${NEW_TOKEN}`);
     expect(out.text).toContain('X-Memagent-Client: deepseek-harness');
+    expect(out.text).toContain('x-memagent-recall-gate: strict');
     expect(out.text).not.toContain(`\n            ${TOKEN}`);
     const again = mergeMcpYamlConfig(out.text, dsh, EP, NEW_TOKEN);
     expect(again.changed).toBe(false);
@@ -601,6 +644,7 @@ describe('YAML 插件式配置（deepseek harness 的 cordis.patch.yml）', () =
     const p = probeYamlConfig(out.text, dsh, EP);
     expect(p.state).toBe('wired');
     expect(p.hasClientId).toBe(true);
+    expect(p.hasStrictGate).toBe(true);
   });
 
   test('合并：没有该插件条目 → 追加一条标准声明（name = 插件真名）', () => {
@@ -611,7 +655,8 @@ describe('YAML 插件式配置（deepseek harness 的 cordis.patch.yml）', () =
     expect(out.text).toContain('- id: memagent-mcp');
     expect(out.text).toContain("name: '@deepseek-ai/dsh-mcp-client'");
     expect(out.text).toContain(`url: ${EP}`);
-    expect(probeYamlConfig(out.text, dsh, EP).state).toBe('wired');
+    expect(out.text).toContain('x-memagent-recall-gate: strict');
+    expect(probeYamlConfig(out.text, dsh, EP)).toMatchObject({ state: 'wired', hasStrictGate: true });
   });
 });
 

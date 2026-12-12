@@ -1,11 +1,12 @@
 // MCP 客户端配置读写 · node 层（批次15，仅 Electron 主进程使用）。
 // 只做三件事：① 读已知客户端配置判断接入状态；② 生成含令牌的配置片段（仅返回给受信渲染层，绝不写日志）；
 // ③ 对已知结构的 JSON/TOML 客户端做「备份 + 合并 + 原子替换」；未知格式只读或只给片段。
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import {
-  MCP_CLIENT_HEADER_NAME, MCP_CLIENT_SPECS, MCP_ENDPOINT, mergeMcpJsonConfig, mergeMcpTomlConfig,
+  MCP_CLIENT_HEADER_NAME, MCP_CLIENT_SPECS, MCP_ENDPOINT, MCP_RECALL_GATE_HEADER_NAME,
+  MCP_RECALL_GATE_HEADER_VALUE, mergeMcpJsonConfig, mergeMcpTomlConfig,
   mergeMcpYamlConfig,
   normalizeConfigText, probeClientConfig, renderMcpSnippet, specOfMcpClient,
   type McpClientSpec, type McpStdioTarget, type McpTransport, type McpWireState,
@@ -45,7 +46,13 @@ function writeConfigAtomically(
   let backupPath: string | undefined;
   const tmp = `${path}.tmp-${process.pid}-${Date.now()}`;
   try {
-    mkdirSync(dirname(path), { recursive: true });
+    // 2026-12-12 二次事故：无条件 mkdir 会把配置写进「根本没装这个客户端」的目录
+    // （假阳性发现 → 自动接入 → 凭空造出 ~/.gemini、~/.qwen → 下次配置探测又自证已安装）。
+    // 规则：目录必须已存在（= 客户端真跑过）才写；不存在如实报「未安装」，绝不代劳创建。
+    const dir = dirname(path);
+    if (!existsSync(dir)) {
+      return { ok: false, error: `客户端目录不存在（${dir}）——判定为未安装，拒绝凭空创建配置` };
+    }
     if (existed) {
       const stamp = new Date(now).toISOString().replace(/[:.]/g, '-');
       backupPath = `${path}.bak-${stamp}`;
@@ -67,6 +74,8 @@ export interface McpClientStatus extends LiveProbeFields {
   badge: BadgeClass;
   format: McpClientSpec['format'];
   writable: boolean;
+  /** 2026-12-12 方案 A：配置是否已声明严格召回门禁头（false = 老配置，一键接入补齐） */
+  hasStrictGate?: boolean;
   /** 配置文件的展示路径（~ 开头）；null = 该客户端无稳定路径 */
   displayPath: string | null;
   /** 配置文件最后修改时间（epoch ms）；仅文件真实存在时有值。用于展示配置时间和发现静默改写。 */
@@ -347,6 +356,11 @@ export function scanMcpClients(options: {
         : `缺显式身份头 ${MCP_CLIENT_HEADER_NAME}`;
       note = `${spec.note ? `${spec.note}；` : ''}${wrong}——点「补身份头」按本客户端 id 重写`;
     }
+    // 2026-12-12 方案 A：已接入但没声明严格召回门禁头 —— 调用能通，只是「未召回就能调其它工具」。
+    // 状态仍是 wired（不骗未接入），补一条可一键补齐的说明。
+    if (state === 'wired' && probe.hasStrictGate === false && probe.transport !== 'stdio') {
+      note = `${note ? `${note}；` : ''}配置缺严格召回门禁头 ${MCP_RECALL_GATE_HEADER_NAME}: ${MCP_RECALL_GATE_HEADER_VALUE}——点「一键接入」补齐，未召回时内核会拦住其它工具`;
+    }
     // stdio 零维护形态：令牌不在配置里，轮换后无需重写（这类客户端没有「令牌过期」这一说）
     if (state === 'wired' && probe.transport === 'stdio') {
       note = `${spec.note ? `${spec.note}；` : ''}stdio 零维护形态：配置里只有启动命令，令牌由桥接脚本每次现读——令牌轮换不用重写配置`;
@@ -362,6 +376,7 @@ export function scanMcpClients(options: {
       ...(read.normalized ? { repairable: true } : {}),
       ...(probe.transport ? { transport: probe.transport } : {}),
       ...(probe.hasClientId !== undefined ? { hasClientId: probe.hasClientId } : {}),
+      ...(probe.hasStrictGate !== undefined ? { hasStrictGate: probe.hasStrictGate } : {}),
       ...(probe.foundClientId ? { foundClientId: probe.foundClientId } : {}),
       ...(probe.disabled === true ? { disabled: true } : {}),
       ...(note !== undefined ? { note } : {}),
@@ -511,12 +526,16 @@ function wireMcpRow(
   if (probe.state === 'invalid') {
     return { ok: false, state: probe.state, error: `配置文件无法解析：${probe.error ?? '格式错误'}` };
   }
-  if (probe.state === 'wired' && probe.hasClientId !== false && !read.normalized) {
+  // 2026-12-12 方案 A：配置已 wired 但缺严格召回门禁头 → 不短路，继续合并把门禁头补齐
+  const gateMissing = probe.hasStrictGate === false && probe.transport !== 'stdio';
+  if (probe.state === 'wired' && probe.hasClientId !== false && !read.normalized && !gateMissing) {
     if (wantStdio) {
       // 已经是零维护形态 → 无需重写
       if (probe.transport === 'stdio') return { ok: true, changed: false, path, state: probe.state };
       // 当前是 http（令牌抄在配置里）→ 继续往下合并，改写成 stdio
     } else {
+      // 已经接成 stdio（零维护形态）→ 不带 mode 的自动适配不得降级回 HTTP 抄令牌
+      if (probe.transport === 'stdio') return { ok: true, changed: false, path, state: probe.state };
       // 批次27：传了 currentToken 且配置内的令牌已过期 → 不短路，继续走合并把令牌补成当前值
       const stale = options.currentToken !== undefined
         && extractStoredBearer(spec.format, read.text, spec.serverKey) !== options.currentToken.trim();

@@ -3,7 +3,7 @@
 > 由 `npm run code:index` 生成，请勿手改；改代码/文档后重跑即可。
 > 用法：先在本表定位文件与导出符号，再只读该文件的局部区间（省 token、少误改）。
 
-共 580 个源码文件、221 个文档。
+共 580 个源码文件、225 个文档。
 
 ## e2e
 
@@ -22,7 +22,7 @@
 |---|---|---|---|
 | [src/agentOnboard/client.ts](src/agentOnboard/client.ts) | 134 | Agent 接入 HTTP 客户端（REQ-003 接真实后端 · T14） | AgentOnboardClient(class) |
 | [src/agentOnboard/formMatrix.ts](src/agentOnboard/formMatrix.ts) | 35 | 按端置灰矩阵 (REQ-003 §9 / 19.10 / T10) | signalSourcesForForm(fn), isSourceGrayed(fn), SIGNAL_SOURCES(const), SignalSource(type) |
-| [src/agentOnboard/mcpClients.ts](src/agentOnboard/mcpClients.ts) | 830 | MCP 客户端接入配方（批次15）：单一真源。 | specOfMcpClient(fn), impliedTransport(fn), mcpHeaderPairs(fn), buildMcpEntry(fn), buildStdioMcpEntry(fn), isStdioEntry(fn), renderMcpSnippet(fn), normalizeConfigText(fn), probeJsonConfig(fn), probeTomlConfig(fn), probeYamlConfig(fn), probeClientConfig(fn), mergeMcpYamlConfig(fn), mergeMcpJsonConfig(fn), mergeMcpTomlConfig(fn), MCP_ENDPOINT(const), MCP_BRIDGE_FILE_NAME(const), MCP_STDIO_COMMAND(const), MCP_CLIENT_SPECS(const), MCP_CLIENT_HEADER_NAME(const), McpStdioTarget(type), McpClientSpec(type), McpConfigProbe(type), McpTransport(type), McpClientId(type), McpConfigFormat(type), McpEntryStyle(type), McpWireState(type) |
+| [src/agentOnboard/mcpClients.ts](src/agentOnboard/mcpClients.ts) | 875 | MCP 客户端接入配方（批次15）：单一真源。 | specOfMcpClient(fn), impliedTransport(fn), isStrictGateValue(fn), mcpHeaderPairs(fn), buildMcpEntry(fn), buildStdioMcpEntry(fn), isStdioEntry(fn), renderMcpSnippet(fn), normalizeConfigText(fn), probeJsonConfig(fn), probeTomlConfig(fn), probeYamlConfig(fn), probeClientConfig(fn), mergeMcpYamlConfig(fn), mergeMcpJsonConfig(fn), mergeMcpTomlConfig(fn), MCP_ENDPOINT(const), MCP_BRIDGE_FILE_NAME(const), MCP_STDIO_COMMAND(const), MCP_CLIENT_SPECS(const), MCP_CLIENT_HEADER_NAME(const), MCP_RECALL_GATE_HEADER_NAME(const), MCP_RECALL_GATE_HEADER_VALUE(const), McpStdioTarget(type), McpClientSpec(type), McpConfigProbe(type), McpTransport(type), McpClientId(type), McpConfigFormat(type), McpEntryStyle(type), McpWireState(type) |
 | [src/agentOnboard/probe.ts](src/agentOnboard/probe.ts) | 38 | Agent 接入真实拨测（Phase C2）：以「本机安装痕迹」为唯一真相。 | createHostAgentProbe(fn), HostAgentProbeOptions(type) |
 | [src/agentOnboard/server.ts](src/agentOnboard/server.ts) | 406 | Agent 接入真实后端（REQ-003 接真实后端 · T13） | createServer(fn), RunningServer(type) |
 | [src/agentOnboard/service.ts](src/agentOnboard/service.ts) | 514 | Agent 接入服务层(REQ-003 T11 集成 / T12 E2E 链路) | ONBOARD_SYNC_SCOPE(const), ONBOARD_DECAY_EXEMPT(const), AgentOnboardService(class), OnboardBackend(type), ConfigureResult(type), TestResult(type), RotateResult(type), RevokeKeyResult(type), RevokeBindResult(type), ProbeResult(type), TenantStamp(type), AuditStore(type), OnboardServiceOptions(type), OneClickResult(type), AuditEntry(type), DiscoverInput(type), AgentProbe(type) |
@@ -195,7 +195,7 @@
 | 文件 | 行数 | 摘要 | 导出 |
 |---|---|---|---|
 | [src/desktop/hostBridge.ts](src/desktop/hostBridge.ts) | 594 | 宿主桥（iframe 场景）：把 preload 能力透传给概览页 iframe 内的子页面。 | hostLog(fn), handleBridgeMessage(fn), isEmbedded(fn), installHostBridge(fn), hostCall(fn), hostCapability(fn), HOST_ACCEPTED_ERROR_PREFIX(const), HostLogOptions(type), HostMethod(type) |
-| [src/desktop/hostScan.ts](src/desktop/hostScan.ts) | 195 | 宿主真扫（discover 真实化）· 纯类型 + 纯匹配层（零 node 依赖，可安全打进浏览器包）。 | matchAgentsFromProcesses(fn), matchAgentsFromMcp(fn), matchAgentsFromConfigFiles(fn), mergeHostAgents(fn), AGENT_FINGERPRINTS(const), AgentFingerprint(type), HostAgentFound(type), HostScanResult(type), HostScanApi(type) |
+| [src/desktop/hostScan.ts](src/desktop/hostScan.ts) | 407 | 宿主真扫（discover 真实化）· 纯类型 + 纯匹配层（零 node 依赖，可安全打进浏览器包）。 | matchAgentsFromProcesses(fn), matchAgentsFromMcp(fn), matchAgentsFromConfigFiles(fn), mergeHostAgents(fn), AGENT_FINGERPRINTS(const), AgentFingerprint(type), HostAgentFound(type), HostScanResult(type), HostScanApi(type) |
 | [src/desktop/ipcStorage.ts](src/desktop/ipcStorage.ts) | 214 | 桌面端存储桥接（Electron 渲染进程侧）：把内核 StorageBackend 接口经 preload 暴露的 | StorageReadCache(class), IpcStorageBackend(class), StorageIpc(type) |
 
 ## src/electron
@@ -203,7 +203,7 @@
 | 文件 | 行数 | 摘要 | 导出 |
 |---|---|---|---|
 | [src/electron/actionLog.ts](src/electron/actionLog.ts) | 190 | 主进程动作日志（批次7）：把 shared/actionLog 的条目追加到 <数据根>/actions.log。 | initActionLog(fn), actionLogPath(fn), actionLog(fn), actionLogError(fn), tailActionLog(fn), resetActionLog(fn), ActionLogInitOptions(type) |
-| [src/electron/agentDetect.ts](src/electron/agentDetect.ts) | 332 | 本机 Agent 检测 · 后续扩展（2026-10-24）· 主进程 node 层（仅 Electron 使用） | detectLocalAgents(fn), detectCliAgents(fn), hostAgentConfig(fn), LocalAgentFound(type), AgentConfigSuggestion(type) |
+| [src/electron/agentDetect.ts](src/electron/agentDetect.ts) | 597 | 本机 Agent 检测 · 后续扩展（2026-10-24）· 主进程 node 层（仅 Electron 使用） | uninstallKeywords(fn), uninstallHit(fn), matchUninstallRows(fn), parseUninstallOutput(fn), parseRegQueryOutput(fn), matchNamesToAgents(fn), installRoots(fn), dirHasExecutable(fn), mergeInstallEvidence(fn), detectLocalAgents(fn), detectCliAgents(fn), hostAgentConfig(fn), UNINSTALL_KEYS(const), LocalAgentFound(type), AgentConfigSuggestion(type) |
 | [src/electron/agentProbe.ts](src/electron/agentProbe.ts) | 226 | 主进程 Agent 健康定时拨测 + 真实熔断状态机 + 慢计算缓存（原子任务 B）。 | nextCircuitState(fn), classifyWriteRows(fn), getMonitorStats(fn), initAgentProbe(fn), MonitorStats(type), CircuitState(type) |
 | [src/electron/appShell.ts](src/electron/appShell.ts) | 133 | 壳层常驻设置（阶段 A）：托盘常驻 + 开机自启的**纯逻辑**与持久化。 | appShellPath(fn), normalizeShellSettings(fn), readShellSettings(fn), writeShellSettings(fn), resolveCloseAction(fn), isHiddenLaunch(fn), loginItemArgs(fn), parseShellPatch(fn), applyShellConstraints(fn), APP_SHELL_FILE(const), HIDDEN_LAUNCH_ARG(const), DEFAULT_SHELL_SETTINGS(const), ShellSettings(type), CloseAction(type), ShellPatch(type) |
 | [src/electron/auditArchiveBackup.ts](src/electron/auditArchiveBackup.ts) | 19 | 职责：审计归档备份清单。归档跟 ledgerDir 走，只复制普通文件，不递归/不跟随符号链接。 | listAuditArchiveSources(fn), AuditArchiveSource(type) |
@@ -232,8 +232,8 @@
 | [src/electron/llmBilling.ts](src/electron/llmBilling.ts) | 407 | 批次48 A31-b：厂商余额查询适配器（主进程唯一真源）。 | billingGetJson(fn), loadBillingCredentials(fn), saveBillingCredential(fn), BILLING_CREDS_FILE(const), BILLING_TTL_MS(const), NO_ENDPOINT_VENDORS(const), LOCAL_BILLING_VENDORS(const), deepseekBilling(const), kimiBilling(const), siliconflowBilling(const), openrouterBilling(const), BILLING_ADAPTERS(const), LlmBillingService(class), BillingBalance(type), BillingFetchOutcome(type), BillingAdapter(type), BillingServiceDeps(type), EngineBillingView(type) |
 | [src/electron/llmGateway.ts](src/electron/llmGateway.ts) | 727 | 批次32：LLM 精炼网关（主进程唯一真源）——通用 OpenAI 兼容**多引擎**，路由口径「哪个能用、哪个快用哪个」。 | normalizeBaseUrl(fn), defaultLlmConfig(fn), loadLlmConfig(fn), saveLlmConfig(fn), loadLlmKeys(fn), saveLlmKey(fn), keyExists(fn), buildLayerPrompt(fn), chatEndpoint(fn), normalizeLlmCallOptions(fn), applyProxyAccounting(fn), testEngine(fn), applyProbeResult(fn), loadLlmGateway(fn), llmEngineViews(fn), mergeLlmConfig(fn), LLM_CONFIG_FILE(const), LLM_KEYS_FILE(const), LEGACY_DEEPSEEK_KEY_FILE(const), LLM_PRESETS(const), LlmGatewayProvider(class), LlmEngineConfig(type), LlmGatewayConfig(type), LlmPreset(type), LlmCallOptions(type), EngineTestResult(type), LlmGatewayView(type), LlmEnginePatch(type), LlmAddEngine(type), LlmConfigPatch(type), LlmEngineView(type) |
 | [src/electron/main.ts](src/electron/main.ts) | 7546 | Electron 主进程入口： | — |
-| [src/electron/mcpBridgeScript.ts](src/electron/mcpBridgeScript.ts) | 139 | stdio 桥接脚本（2026-11-18，用户要求「客户端配置改成 stdio launcher 现读令牌，轮换零维护」）。 | ensureMcpBridgeScript(fn), MCP_BRIDGE_SCRIPT(const) |
-| [src/electron/mcpClients.ts](src/electron/mcpClients.ts) | 675 | MCP 客户端配置读写 · node 层（批次15，仅 Electron 主进程使用）。 | resolveAppDataDir(fn), expandHome(fn), applyRecallEvidence(fn), scanMcpClients(fn), snippetForClient(fn), inheritedHostOf(fn), readStoredToken(fn), ensureDshRecallCard(fn), wireMcpClient(fn), enableMcpClient(fn), McpClientStatus(type), McpClientsScan(type), McpWireResult(type), McpRecallEvidence(type) |
+| [src/electron/mcpBridgeScript.ts](src/electron/mcpBridgeScript.ts) | 153 | stdio 桥接脚本（2026-11-18，用户要求「客户端配置改成 stdio launcher 现读令牌，轮换零维护」）。 | ensureMcpBridgeScript(fn), MCP_BRIDGE_SCRIPT(const) |
+| [src/electron/mcpClients.ts](src/electron/mcpClients.ts) | 694 | MCP 客户端配置读写 · node 层（批次15，仅 Electron 主进程使用）。 | resolveAppDataDir(fn), expandHome(fn), applyRecallEvidence(fn), scanMcpClients(fn), snippetForClient(fn), inheritedHostOf(fn), readStoredToken(fn), ensureDshRecallCard(fn), wireMcpClient(fn), enableMcpClient(fn), McpClientStatus(type), McpClientsScan(type), McpWireResult(type), McpRecallEvidence(type) |
 | [src/electron/mcpProbe.ts](src/electron/mcpProbe.ts) | 190 | MCP 端点实测探活（2026-11-18，用户要求「实测连通」列 + 循环检测）。 | parseToolsCount(fn), probeMcpEndpoint(fn), attachLiveProbe(fn), McpLiveProbe(type), ProbeOptions(type), LiveProbeFields(type), LiveProbeTarget(type) |
 | [src/electron/ownerBindings.ts](src/electron/ownerBindings.ts) | 104 | 个人记忆账号绑定真源（OB-1）：数据根级 personal-owner-bindings.json（0600），与 tenant.json 同级同规格。 | loadOwnerBindings(fn), normalizeOwnerBindingsInput(fn), writeOwnerBindings(fn), OWNER_BINDINGS_FILE_NAME(const), OWNER_BINDINGS_SCHEMA(const), WriteOwnerBindingsResult(type) |
 | [src/electron/preload.ts](src/electron/preload.ts) | 626 | Electron preload：contextIsolation 开启下，经 contextBridge 向渲染进程暴露存储桥接面与运行标识。 | — |
@@ -317,11 +317,11 @@
 | [src/web/AgentOnboard/McpClientsPanel.tsx](src/web/AgentOnboard/McpClientsPanel.tsx) | 1532 | MCP 客户端接入面板（批次15 建 / 批次21 交互收敛 / 批次23 一键适配全部 + 逐客户端接通指引； | McpClientsPanel(fn), McpHistoryEvent(type), McpSummary(type), McpPanelApi(type) |
 | [src/web/AgentOnboard/McpToolConfig.tsx](src/web/AgentOnboard/McpToolConfig.tsx) | 57 | MCP 工具配置行（规格 T5 / 19.5 · 须带 project_id） | toolRef(fn), McpToolConfig(fn) |
 | [src/web/AgentOnboard/OneClickOnboard.tsx](src/web/AgentOnboard/OneClickOnboard.tsx) | 225 | 扫描明细卡（规格 T4 / AC-003.4 / 19.9 · 批次48 起 1:1 对齐设计真源 stratum-a-full.html 的 af-panel/af-det 版式） | OneClickOnboard(fn) |
-| [src/web/AgentOnboard/SessionCoverageCard.tsx](src/web/AgentOnboard/SessionCoverageCard.tsx) | 193 | 接入页的「采集覆盖」：只报真实会话库读数（来源 Agent / 会话数 / 轮次数 / 最近采集）。 | SessionCoverageCard(fn) |
+| [src/web/AgentOnboard/SessionCoverageCard.tsx](src/web/AgentOnboard/SessionCoverageCard.tsx) | 218 | 接入页的「采集覆盖」：只报真实会话库读数（来源 Agent / 会话数 / 轮次数 / 最近采集）。 | matchesCardName(fn), SessionCoverageCard(fn) |
 | [src/web/AgentOnboard/TestPanel.tsx](src/web/AgentOnboard/TestPanel.tsx) | 85 | 接入测试面板（规格 T8 / AC-003.8 · R7 必记 request_id · 注入预览） | TestPanel(fn), TestEvidence(type) |
 | [src/web/AgentOnboard/WebChatExportCard.tsx](src/web/AgentOnboard/WebChatExportCard.tsx) | 733 | 网页版对话接入引导卡（chat-exports）： | WebChatExportCard(fn) |
 | [src/web/AgentOnboard/agentOnboardEntry.tsx](src/web/AgentOnboard/agentOnboardEntry.tsx) | 33 | REQ-003 接入页入口（原 index.html 默认页，因 REQ-005 首页路由决策迁至独立入口，保留 REQ-003 验证） | — |
-| [src/web/AgentOnboard/autoDiscovery.ts](src/web/AgentOnboard/autoDiscovery.ts) | 280 | 登录自动发现链路（批次16）：三路真实信号合并 + 对可写 JSON 客户端自动写入 MCP。 | scanLocalAgents(fn), mcpSpecForAgent(fn), autoWireMcpForAgents(fn), McpClientRow(type), DiscoverSignals(type), HostInstallScan(type), LocalAgentScan(type) |
+| [src/web/AgentOnboard/autoDiscovery.ts](src/web/AgentOnboard/autoDiscovery.ts) | 284 | 登录自动发现链路（批次16）：三路真实信号合并 + 对可写 JSON 客户端自动写入 MCP。 | scanLocalAgents(fn), mcpSpecForAgent(fn), autoWireMcpForAgents(fn), McpClientRow(type), DiscoverSignals(type), HostInstallScan(type), LocalAgentScan(type) |
 | [src/web/AgentOnboard/autoOnboard.ts](src/web/AgentOnboard/autoOnboard.ts) | 297 | 登录/手动自动接入链路（批次16）： | mcpWireNames(fn), readOnboardFailure(fn), clearOnboardFailure(fn), hasAutoScannedSession(fn), markAutoScannedSession(fn), clearAutoScannedSession(fn), runAutoOnboard(fn), runAutoOnboardOnLogin(fn), resetAutoOnboardState(fn), ONBOARD_FAILURE_KEY(const), ONBOARD_AUTOSCAN_KEY(const), OnboardFailure(type), RunAutoOnboardOptions(type), AutoOnboardOutcome(type) |
 | [src/web/AgentOnboard/cards.ts](src/web/AgentOnboard/cards.ts) | 119 | 接入卡片构造与恢复：只由「真实接入过」的 agent 名单生成卡片，无任何演示卡片。 | specOf(fn), makeCard(fn), restoreCards(fn), restoreDiscovered(fn), AGENT_SPECS(const), AgentSpec(type) |
 | [src/web/AgentOnboard/coreOnboard.ts](src/web/AgentOnboard/coreOnboard.ts) | 111 | AgentOnboard 接入页接真内核：一键接入第 4 段「测通并写审计」走 ma.discover | coreDiscover(fn), coreHostDiscover(fn), getOnboardGains(fn), getOnboardInjectPreview(fn), DiscoveredAgentUi(type) |
@@ -737,7 +737,7 @@
 | [specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md](specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md) | 102 | 批次 B 类 · 远端 PG 中枢（B4）+ 多机硬过滤（B1）+ 真实精炼（B3）方案 |
 | [specs/STRATUM-设计系统规格.md](specs/STRATUM-设计系统规格.md) | 100 | STRATUM 设计系统规格（方案A · 层析） |
 | [specs/acceptance.md](specs/acceptance.md) | 80 | title: 验收标准 |
-| [specs/code-map.md](specs/code-map.md) | 2865 | status: draft |
+| [specs/code-map.md](specs/code-map.md) | 2917 | status: draft |
 | [specs/demo-data-baseline.md](specs/demo-data-baseline.md) | 116 | 演示/种子数据基线清单（批次42 · 阶段0 冻结） |
 | [specs/memory-loop-enhancement-plan.md](specs/memory-loop-enhancement-plan.md) | 118 | 记忆闭环增强方案（回显 × 进化 × 生命周期 × 画像） |
 | [specs/project_id配置化_工程化落地方案.md](specs/project_id配置化_工程化落地方案.md) | 395 | project_id 配置化 · 工程化落地方案 |
@@ -749,6 +749,10 @@
 | [specs/reports/SESSION-REVIEW-2026-12-11-display-layer-implementation.md](specs/reports/SESSION-REVIEW-2026-12-11-display-layer-implementation.md) | 27 | 会话复盘：展示层共享与功能权限分层（实现阶段） |
 | [specs/reports/SESSION-REVIEW-2026-12-11-display-layer-sharing.md](specs/reports/SESSION-REVIEW-2026-12-11-display-layer-sharing.md) | 40 | 会话复盘 2026-12-11：展示层共享与功能权限分层（规格稿） |
 | [specs/reports/SESSION-REVIEW-2026-12-11-login-freeze.md](specs/reports/SESSION-REVIEW-2026-12-11-login-freeze.md) | 137 | 复盘沉淀：登录后整页卡死（2026-12-11 · 批次75） |
+| [specs/reports/SESSION-REVIEW-2026-12-12-agent-brand-dualscan.md](specs/reports/SESSION-REVIEW-2026-12-12-agent-brand-dualscan.md) | 57 | 会话复盘：Agent 品牌表补全 + PowerShell/reg.exe 双扫 + 采集覆盖一一对应（2026-12-12 批次92） |
+| [specs/reports/SESSION-REVIEW-2026-12-12-agent-discovery-strict-gate.md](specs/reports/SESSION-REVIEW-2026-12-12-agent-discovery-strict-gate.md) | 68 | 会话复盘：新装 Agent 扫不到 + 方案 A（strict 门禁写入接入链路） |
+| [specs/reports/SESSION-REVIEW-2026-12-12-agent-evidence-strength.md](specs/reports/SESSION-REVIEW-2026-12-12-agent-evidence-strength.md) | 64 | 会话复盘 · Agent 安装证据强度（2026-12-12 批次93） |
+| [specs/reports/SESSION-REVIEW-2026-12-12-agent-false-positive.md](specs/reports/SESSION-REVIEW-2026-12-12-agent-false-positive.md) | 62 | 会话复盘：新装 Agent 假阳性（没装的 iFlow/Qwen/Gemini 冒出「已安装」） |
 | [specs/reports/SESSION-REVIEW-2026-12-12-conflict-merge-gate.md](specs/reports/SESSION-REVIEW-2026-12-12-conflict-merge-gate.md) | 43 | 会话复盘：冲突裁决合并被质量门误杀（2026-12-12） |
 | [specs/reports/SESSION-REVIEW-2026-12-12-mcp-401-false-alarm.md](specs/reports/SESSION-REVIEW-2026-12-12-mcp-401-false-alarm.md) | 69 | 复盘沉淀：MCP「实测 ✗ 401」双重误报（2026-12-12 · 批次86） |
 | [specs/reports/SESSION-REVIEW-2026-12-12-memory-usage.md](specs/reports/SESSION-REVIEW-2026-12-12-memory-usage.md) | 186 | 会话复盘：工作台内存持续占用高（2026-12-12） |
@@ -828,7 +832,7 @@
 | [specs/召回模式内核增量规格条款-草案.md](specs/召回模式内核增量规格条款-草案.md) | 102 | status: 已批准（2026-11-25 用户拍板三项：①显式冲突对 ②硬下限守卫 ③growth:v1 命名空间 + 整块回退） |
 | [specs/召回模式设计与实现方案.md](specs/召回模式设计与实现方案.md) | 156 | 召回模式设计与实现方案 |
 | [specs/多用户三池隔离设计_D1-D25.md](specs/多用户三池隔离设计_D1-D25.md) | 183 | 多用户三池隔离设计（D1–D25） |
-| [specs/已知边界台账.md](specs/已知边界台账.md) | 214 | title: 当前已知边界台账（AGENTS §9 迁出） |
+| [specs/已知边界台账.md](specs/已知边界台账.md) | 220 | title: 当前已知边界台账（AGENTS §9 迁出） |
 | [specs/开发纪律_三道闸门.md](specs/开发纪律_三道闸门.md) | 110 | 开发纪律：每个原子动作收尾必须过 3 道闸门 |
 | [specs/批次44-D5工具面落地子方案.md](specs/批次44-D5工具面落地子方案.md) | 163 | 批次44 · D5 工具面落地子方案（A2 补 12 工具 Agent 面） |
 | [specs/批次44-吸收项落地设计.md](specs/批次44-吸收项落地设计.md) | 90 | 批次44：吸收项落地设计（A1–A5 / M1 代码实现缺口） |
@@ -873,7 +877,7 @@ e2e/run.mjs 7ffd0b8efd94
 e2e/servers.ts 83cdbed7f3e9
 src/agentOnboard/client.ts 88721ad65301
 src/agentOnboard/formMatrix.ts e7dd02db5873
-src/agentOnboard/mcpClients.ts bae7ac57f752
+src/agentOnboard/mcpClients.ts a92b90a7e618
 src/agentOnboard/probe.ts b1d3392a8393
 src/agentOnboard/server.ts c87f70fb3198
 src/agentOnboard/service.ts 87dce0285642
@@ -1031,10 +1035,10 @@ src/core/memagent/webchatAuditStore.ts e3c4a0a6445e
 src/core/memagent/webchatPurge.ts c03228de79fa
 src/core/memagent/webhook.ts c68effcdd311
 src/desktop/hostBridge.ts f6209d5f79aa
-src/desktop/hostScan.ts 186d00e075c1
+src/desktop/hostScan.ts 91f14c509de8
 src/desktop/ipcStorage.ts 129eee6a0226
 src/electron/actionLog.ts 4f0d6d2ad7da
-src/electron/agentDetect.ts b5728f9aeddf
+src/electron/agentDetect.ts cda43e7644f1
 src/electron/agentProbe.ts 29ba90c38d72
 src/electron/appShell.ts 41ae53dc8011
 src/electron/auditArchiveBackup.ts c960557a92e2
@@ -1063,8 +1067,8 @@ src/electron/lifecycleIpc.ts 506932539056
 src/electron/llmBilling.ts d595849943b0
 src/electron/llmGateway.ts 7da9c5f748be
 src/electron/main.ts 1167f9ba5642
-src/electron/mcpBridgeScript.ts 506265c204e7
-src/electron/mcpClients.ts 7d2055dac1a4
+src/electron/mcpBridgeScript.ts b94ff7d86f01
+src/electron/mcpClients.ts 20f9cd45593e
 src/electron/mcpProbe.ts 3e135ad83259
 src/electron/ownerBindings.ts eedb9bf6c881
 src/electron/preload.ts 9a5bb032651b
@@ -1119,7 +1123,7 @@ src/shared/webchatSites.ts c3c69f88cd38
 src/types/agentOnboard.ts 9828e9ccff61
 src/types/home.ts 6448fb320827
 src/web/AgentOnboard/AgentCard.tsx 21c3e5856a5f
-src/web/AgentOnboard/AgentOnboardPage.tsx 782e9be289ab
+src/web/AgentOnboard/AgentOnboardPage.tsx d9fc0a9ce632
 src/web/AgentOnboard/ChannelConfig.tsx c3b26250933f
 src/web/AgentOnboard/FormBadge.tsx bbaff2d72c5a
 src/web/AgentOnboard/Gains.tsx 1e2687892922
@@ -1128,11 +1132,11 @@ src/web/AgentOnboard/KeyMgmt.tsx 4bd2ffc8fd90
 src/web/AgentOnboard/McpClientsPanel.tsx 8d545403c9c4
 src/web/AgentOnboard/McpToolConfig.tsx 9c9447c5f724
 src/web/AgentOnboard/OneClickOnboard.tsx 2a0928d6b71c
-src/web/AgentOnboard/SessionCoverageCard.tsx 563074bfe811
+src/web/AgentOnboard/SessionCoverageCard.tsx 2bbce12e871d
 src/web/AgentOnboard/TestPanel.tsx 757491181f7a
 src/web/AgentOnboard/WebChatExportCard.tsx 21a69e379f20
 src/web/AgentOnboard/agentOnboardEntry.tsx 84134b804309
-src/web/AgentOnboard/autoDiscovery.ts 8954a2bd09a4
+src/web/AgentOnboard/autoDiscovery.ts 99bf9e549be4
 src/web/AgentOnboard/autoOnboard.ts 240f970677f4
 src/web/AgentOnboard/cards.ts a085fc6e16e8
 src/web/AgentOnboard/coreOnboard.ts dfc345637d0d
@@ -1543,7 +1547,7 @@ specs/ROADMAP-批次45-租户归一与成员密钥域模型-方案.md 633abaaaad
 specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md 0c7857454a7d
 specs/STRATUM-设计系统规格.md 375da8d11302
 specs/acceptance.md 22e711c8939c
-specs/code-map.md 75f9bcc8bd83
+specs/code-map.md 70215c5758bf
 specs/demo-data-baseline.md 1d9af215ac78
 specs/memory-loop-enhancement-plan.md f47ac02bca3d
 specs/project_id配置化_工程化落地方案.md aecc14b503c9
@@ -1555,6 +1559,10 @@ specs/reports/RECALL-WEEK-PLAN.md 9747f8a52112
 specs/reports/SESSION-REVIEW-2026-12-11-display-layer-implementation.md 7e47f85d2734
 specs/reports/SESSION-REVIEW-2026-12-11-display-layer-sharing.md d90288e1f641
 specs/reports/SESSION-REVIEW-2026-12-11-login-freeze.md aa1d75752892
+specs/reports/SESSION-REVIEW-2026-12-12-agent-brand-dualscan.md c7cfe4859a63
+specs/reports/SESSION-REVIEW-2026-12-12-agent-discovery-strict-gate.md 59866a088552
+specs/reports/SESSION-REVIEW-2026-12-12-agent-evidence-strength.md a97f8754fd58
+specs/reports/SESSION-REVIEW-2026-12-12-agent-false-positive.md 3758320c4e69
 specs/reports/SESSION-REVIEW-2026-12-12-conflict-merge-gate.md c7d589633a54
 specs/reports/SESSION-REVIEW-2026-12-12-mcp-401-false-alarm.md 3f652239ba16
 specs/reports/SESSION-REVIEW-2026-12-12-memory-usage.md a0d68b671b33
@@ -1634,7 +1642,7 @@ specs/召回模式SystemPrompt模板.md f4a10a6f2d6c
 specs/召回模式内核增量规格条款-草案.md c819be244e2b
 specs/召回模式设计与实现方案.md 36beb430649c
 specs/多用户三池隔离设计_D1-D25.md d0fc00a9fade
-specs/已知边界台账.md dd7d85f24b3f
+specs/已知边界台账.md f5841e63c834
 specs/开发纪律_三道闸门.md d9f5ee298a8a
 specs/批次44-D5工具面落地子方案.md 01cc6b6cc89d
 specs/批次44-吸收项落地设计.md 2ced9348f942

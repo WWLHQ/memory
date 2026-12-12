@@ -3,12 +3,20 @@
 // B：严格开启后断言「读类工具真的被拦 + 召回后真的放行」，以及 initialize/tools/list 真的同步声明；
 // C：变异验证见任务收尾（把 strictGate 判定改坏 → 指定用例红灯 → 还原复绿）。
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { runMcpHttpServer, type McpHttpHandle } from '../mcpHttp.ts';
+import { MCP_STRICT_GATE_HEADER, runMcpHttpServer, type McpHttpHandle } from '../mcpHttp.ts';
+import { MCP_RECALL_GATE_HEADER_NAME, MCP_RECALL_GATE_HEADER_VALUE, isStrictGateValue } from '../../../agentOnboard/mcpClients.ts';
 import { InMemoryStorage } from '../storage.ts';
 import { createTestVault } from './l0Kit.ts';
 import { RECALL_GATE_STRICT_TOOL_NOTE } from '../mcpSchema.ts';
 
 const TOKEN = 'strict-gate-test-token-0123456789';
+
+describe('方案 A：一键接入写入的门禁头与服务端判据同源', () => {
+  it('写入端常量 == 服务端头部名，且写入值能通过服务端取值判定', () => {
+    expect(MCP_RECALL_GATE_HEADER_NAME.toLowerCase()).toBe(MCP_STRICT_GATE_HEADER);
+    expect(isStrictGateValue(MCP_RECALL_GATE_HEADER_VALUE)).toBe(true);
+  });
+});
 
 async function makeServer(strictRecallGate: boolean) {
   const storage = new InMemoryStorage();

@@ -2845,6 +2845,25 @@ status: draft
 
 ---
 
+### 批次90（2026-12-12）：新装 Agent 卸载项探测修复 + 方案 A（strict 召回门禁写入接入链路）
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 卸载项注册表 PSDrive 改为 `HKLM:/HKCU:` 带冒号；三段查询并成一个 PowerShell 数组一次 `ConvertTo-Json`，不再 `split('null')`（JSON 字段里的 null 会把整段切碎） | `src/electron/agentDetect.ts`（`UNINSTALL_KEYS` / `parseUninstallOutput` / `probeUninstall`） | `src/electron/__tests__/agentDetect.test.ts`（3 例） |
+| 一键接入三头统一真源：Authorization + `X-Memagent-Client` + `x-memagent-recall-gate: strict`；JSON/TOML/YAML/片段四条写入路径共用 | `src/agentOnboard/mcpClients.ts`（`mcpHeaderPairs` / `probe*Config.hasStrictGate` / `mergeMcpYamlConfig` / `upsertYamlHeader`） | `src/agentOnboard/__tests__/mcpClients.test.ts`（59 例） |
+| stdio 桥接脚本固定声明 strict 门禁头，并记住 initialize 回包的 `Mcp-Session-Id`，消息改串行处理（服务端只认可靠会话） | `src/electron/mcpBridgeScript.ts`（`MCP_BRIDGE_SCRIPT`） | `src/electron/__tests__/mcpBridgeScript.test.ts`（7 例，真跑子进程） |
+| 老 HTTP 配置虽 `wired` 但缺门禁头时不再跳过一键写入；已 stdio 配置不会被自动适配降级回 HTTP 抄令牌 | `src/web/AgentOnboard/autoDiscovery.ts`（`McpClientRow.hasStrictGate` / `autoWireMcpForAgents`）、`src/electron/mcpClients.ts`（`McpClientStatus.hasStrictGate` / `wireMcpRow`） | `autoDiscovery.test.ts`（新增迁移例）、`src/electron/__tests__/mcpClients.test.ts`（迁移 + stdio 不降级） |
+| 写入端门禁头常量与服务端判据同源 | `src/core/memagent/__tests__/recallGateStrict.test.ts` | 新增常量等值断言 |
+| **二次修复（用户实机截图：没装的 iFlow/Qwen/Gemini 冒出「已安装」）**：卸载项匹配只认「专属词」，agent 名里的通用词（code/cli/app/client…）进黑名单，短 ASCII 词要求词边界（防 ClickOnce/Client/ZCode 命中 cli/code） | `src/electron/agentDetect.ts`（`GENERIC_AGENT_WORDS` / `uninstallKeywords` / `uninstallHit` / `matchUninstallRows`） | `agentDetect.test.ts` 新增 3 例（词表不带通用词 / 词边界 / 实机 410 行样本只认装过的） |
+| **二次修复**：写配置不再代劳 `mkdir` —— 客户端目录不存在即判未安装并如实拒绝，杜绝「假阳性 → 自动写入 → 凭空造出 ~/.gemini、~/.qwen → 下次配置探测自证已安装」的自强化链 | `src/electron/mcpClients.ts`（`writeConfigAtomically` 目录前置校验） | `mcpClients.test.ts` 新增「目录不存在 → 拒绝且不建目录」 |
+| **二次修复**：注册表多键查询拆成「每键一条 PowerShell + `@(...) | ConvertTo-Json`」，避免多键合一时内层引号被再解析导致 `$rows` 恒空 | 同上 `probeUninstall` | `agentDetect.test.ts`（键前缀 + 解析 + 匹配三组） |
+
+> 门禁（二次修复后重跑）：`verify:fast` EXIT=0（456 文件全绿，Lines 84.38%），`validate_project.py`、`generate.py --check` 全过。实测：修复前 `detectLocalAgents()` 11 条命中（含 iFlow CLI / Qwen Code / Gemini CLI 三条假阳性，来源分别是 `vs_SQLClickOnceBootstrapper`、`Microsoft Visual Studio Code`、`Workflow Manager Client`）；修复后 8 条，正好是本机真装的 8 个（deepseek harness / Claude Code / Codex / WorkBuddy / Qoder CN / Trae Code CN / Zcode / SCNet 计算服务），`probes.uninstall=410 个（已扫描，命中 6 个）`。C 闸变异：去掉 `GENERIC_AGENT_WORDS` 过滤 → 反向用例 2 例红，`cp` 还原后 6/6 绿。完整复盘见 `specs/reports/SESSION-REVIEW-2026-12-12-agent-false-positive.md`。
+
+> 门禁：`verify:fast` EXIT=0（456 文件 / 5,698 用例，Lines 84.35%），`build:electron`、`validate_project.py`（0 失败 / 280 既有警告）、`generate.py --check` 全过。实测：修复前 `probes.uninstall=注册表卸载项 0 个（已扫描）` 且整路失败；修复后 `410 个（已扫描）`。**该批「410 个真命中」的验证只证了「扫得到」，没证「匹配准」——三条假阳性由二次修复兜住**。C 闸三处变异均见红并 cp 还原复绿：① `parseUninstallOutput` 恒返回 `[]` → 2 例红；② `mcpHeaderPairs` 去掉门禁头 → 4 例红；③ 桥接脚本不发会话头 → 1 例红。完整复盘见 `specs/reports/SESSION-REVIEW-2026-12-12-agent-discovery-strict-gate.md`。边界：门禁按“每客户端配置声明头”生效，老 HTTP 配置需一次管理员一键接入补齐；stdio 由桥接脚本固定带，无需改配置；未开启全局开关时老客户端（不带头）仍按旧行为。
+
+---
+
 ### 批次91（2026-12-12）：L0→L1 质量门新增模型判定 + 脱敏补缺口
 
 | 改动 | 代码落点 | 测试 |
@@ -2862,3 +2881,36 @@ status: draft
 > 脱敏审计（现库现查）：9,229 行 L1–L6 + 14,055 条 L0 信封，12 类敏感模式真实命中 0 条（5 处原始命中经逐条查证全为误报：VS Code state 键 `3805866975303481_…`、Python 装饰器 `@mcp.tool(`、脱敏测试样例订单号 `202610301234567890`）。
 > 2026-12-12 收口（用户拍板）：**不做 N 天观察期、不加观察期界面**，判无意义即拦；`review_days` 字段与 `model_blocked_count`、`l0-filtered-model-hint` 提示块已全部移除，原文仍密文留 L0 可随时「查看 / 重判」。
 > 完整复盘见 `specs/reports/SESSION-REVIEW-2026-12-12-quality-gate-model.md`。
+
+---
+
+### 批次92（2026-12-12）：Agent 品牌表补全 + 注册表 PowerShell/reg.exe 双扫 + 采集覆盖与接入卡片一一对应
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 品牌表从 13 条扩到 **46 条**市场主流品牌（新增 CodeBuddy CN / Hermes Agent CN Desktop / 千问 / 豆包 / MarsCode / 腾讯 ima / 通义灵码 / 文心快码 / Kimi / CodeGeeX / MiniMax / 元宝 / iFlyCode / Windsurf / Copilot / Cline / Roo / Kilo / Continue / Aider / OpenHands / OpenCode / Droid / Goose / Zed / Augment / Tabnine / Cody / Junie / Kiro / Warp / Replit / Devin） | `src/desktop/hostScan.ts` `AGENT_FINGERPRINTS` | `src/desktop/__tests__/hostScan.test.ts`（条数下限 + 必含品牌 + 不重名 + 每条都有专属词） |
+| **反证词** `denyPatterns`：文本命中即判「不是本品牌」（腾讯 ima 目录叫 `ima.copilot`，会命中 Copilot 的 `copilot`） | `hostScan.ts` `AgentFingerprint.denyPatterns` + `agentDetect.ts#deniedBy` | `agentDetect.test.ts`（千问/豆包样例 + VS Code 不认） |
+| 中文品牌词最短 2 字即有效（`千问`/`豆包`），ASCII 仍需 ≥3；厂商名（腾讯/讯飞/jetbrains/factory/github…）进黑名单 | `agentDetect.ts#minKeywordLen` / `GENERIC_AGENT_WORDS` | `agentDetect.test.ts`「厂商名不进关键词」4 例 |
+| **注册表双扫**：PowerShell（JSON）+ `reg.exe /s`（文本解析）各自独立采集、按「显示名+安装位置」去重合并；任一路被策略/杀软拦掉仍有一路；中文控制台先 `chcp 65001` 防乱码 | `agentDetect.ts#probeUninstall` / `parseRegQueryOutput` / `sameUninstallRow` | `agentDetect.test.ts`「reg.exe 输出解析」3 例 |
+| **全量安装痕迹两路新增**：⑥ 开始菜单全量 `.lnk` 名匹配、⑦ 各安装根一级目录匹配（C/D/E/F 盘 `Program Files`、`Programs`、`AppData\Local`…，不写死盘符） | `agentDetect.ts#probeStartMenuAll` / `probeInstallDirs` / `installRoots` / `matchNamesToAgents` | `agentDetect.test.ts`「开始菜单/安装目录名称匹配」2 例（含 Word/SOLIDWORKS/TortoiseSVN/腾讯会议/讯飞输入法 一律不命中） |
+| 去掉 `probeApps` 里按「exe 名前缀」匹配开始菜单的旧分支（把 `GitHub, Inc` 文件夹认成 Copilot） | `agentDetect.ts#probeApps` | 同上 |
+| 采集覆盖卡与接入卡片**一一对应**：只列本页有接入卡片的 Agent，名称归一后比对（`deepseek-harness` ↔ `deepseek harness`） | `src/web/AgentOnboard/SessionCoverageCard.tsx#matchesCardName` + `AgentOnboardPage.tsx` 传 `agentNames` | `SessionCoverageCard.test.tsx` 2 例（Qwen Code/iFlow CLI 不展示；别名算同一张卡） |
+
+> 门禁：`verify:fast` EXIT=0（**459 文件**全绿，Lines 84.34%）；`npm run typecheck` EXIT=0。
+> C 闸：① `minKeywordLen` 变异成恒返 3 → 中文品牌用例红灯；② 采集覆盖过滤条件变异成 `false` → 一一对应用例红灯；合计 4 例红，`cp` 还原后 32/32 绿。
+> 实机（本机现查）：品牌表 13→46 后，检测数 **11→14**，新增 **CodeBuddy CN / Hermes Agent CN Desktop / 千问 / 豆包 / 腾讯 ima / GitHub Copilot**（`~/.copilot` 真存在），`probes.uninstall` = `卸载项 410 个（PowerShell 410 + reg.exe 0，去重后合计；命中 10 个）`——本会话沙箱封 `reg.exe`，故 reg 路 0，桌面端不受此限。
+> 完整复盘见 `specs/reports/SESSION-REVIEW-2026-12-12-agent-brand-dualscan.md`。
+
+### 批次93（2026-12-12）：安装证据强度分级 —— 修「没装也显示已装」
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| **软证据不得单独成卡**：`config`（home 配置目录 / 会话日志存在）只代表「用过」，不再算已装；只有 cli / app / startmenu / uninstall 四类硬证据进清单，同一 agent 取最强 | `agentDetect.ts#HARD_EVIDENCE` / `mergeInstallEvidence` | `agentDetect.test.ts`「安装证据强度」2 例（`~/.copilot` 独证 → 空；软+硬 → 取硬；cli 强于 app） |
+| **目录名像 ≠ 装着**：安装目录里的程序必须真的存在（递归 3 层找 `.exe`，排除 uninstall/updater/setup/crashpad） | `agentDetect.ts#dirHasExecutable` / `probeInstallDirs` | 「空目录/只有 Cache → false」「只有 uninstall.exe/updater.exe → false」「Application/<版本>/app.exe → true」 |
+| **垃圾目录不进安装目录候选**：`*-updater`（Electron 自动更新缓存）、`*Extension`（IDE 扩展缓存）、`*Installer`、`*Cache` | `agentDetect.ts#JUNK_DIR` | 同上（`@deepseek-aidsh-desktop-updater`、`CodeBuddyExtension` 案例） |
+| **安装位置扩到各盘 `Programs/`**：`Program Files` 与 `Programs` 前缀按 C/D/E/F/G 展开；补 D:/Programs 下的 DeepSeek Harness / Qoder CN / Trae CN / Hermes / scnet-client | `agentDetect.ts#expandInstallDir` + `APP_PROBES` | 实机探针（证据指向真实 exe 而非 updater/缓存） |
+
+> 门禁：`verify:fast` EXIT=0（459 文件 / 5741 例全绿，Lines 84.33%）；`npm run typecheck` EXIT=0；`code:index:check` 通过（580 源/224 文档）。
+> C 闸：① `dirHasExecutable` 变异成恒 `true` → 2 例红；② `HARD_EVIDENCE` 变异成含 `config` → 1 例红；`cp` 还原后 16/16 绿。
+> 实机（本机现查）：检测 **14→12**，剔除 GitHub Copilot（仅 `~/.copilot` 日志）与 CodeBuddy CN（仅 `CodeBuddyExtension` 缓存）；`probes.installdirs` 记录「23 个同名目录无程序已排除」。
+> 完整复盘见 `specs/reports/SESSION-REVIEW-2026-12-12-agent-evidence-strength.md`。

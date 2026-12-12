@@ -9,6 +9,8 @@
 //    （档1 只搬数据根），因此这条绝对路径跨数据根迁移/重装都稳定 —— 客户端配置一次写好后不用再改。
 //  · 令牌与端点都不写死：脚本运行时读指针 `data-root.json` → `<root>/keys/mcp-token.txt`
 //    （回落老布局 `<root>/mcp-token.txt` 与指针目录本身）。数据根搬家、令牌轮换，配置零改动。
+//  · 严格召回门禁与会话头也由脚本代管：固定声明 `x-memagent-recall-gate: strict`，
+//    并记住 initialize 回包的 `Mcp-Session-Id` 供后续调用复用（服务端只认可靠会话）。
 //
 // 铁律：stdout 只出 JSON（客户端按行解析协议），诊断一律走 stderr。
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -57,21 +59,32 @@ function token() {
   return '';
 }
 
+// 服务端 8204 的严格门禁只认「可靠会话」：请求必须带 Mcp-Session-Id。
+// 桥接脚本因此记住 initialize 回包里的会话头，后续调用一律带上；否则声明了 strict 也会被
+// 服务端按「不可靠会话」跳过门禁（mcpHttp.ts#handleRpc 的 reliable 判定）。
+let sessionId = '';
 function post(payload) {
   return new Promise((resolve) => {
     const url = new URL(ENDPOINT);
     const body = JSON.stringify(payload);
+    const headers = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+      'Content-Length': Buffer.byteLength(body),
+      Authorization: 'Bearer ' + token(),
+      'X-Memagent-Client': CLIENT,
+      // 方案 A：stdio 形态配置里不写令牌也不写门禁头，由桥接脚本固定声明，零维护。
+      'x-memagent-recall-gate': 'strict',
+    };
+    if (sessionId) headers['Mcp-Session-Id'] = sessionId;
     const req = http.request({
       hostname: url.hostname, port: url.port, path: url.pathname + url.search, method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json, text/event-stream',
-        'Content-Length': Buffer.byteLength(body),
-        Authorization: 'Bearer ' + token(),
-        'X-Memagent-Client': CLIENT,
-      },
+      headers,
       timeout: 30000,
     }, (res) => {
+      const sid = res.headers['mcp-session-id'];
+      const next = Array.isArray(sid) ? sid[0] : sid;
+      if (typeof next === 'string' && next) sessionId = next;
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString('utf8') }));
@@ -109,6 +122,7 @@ async function handle(msg) {
 }
 
 let buf = '';
+let queue = Promise.resolve(); // 串行：initialize 的会话头必须先落定，后续调用才能带上
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => {
   buf += chunk;
@@ -119,7 +133,7 @@ process.stdin.on('data', (chunk) => {
     if (!line) continue;
     let msg;
     try { msg = JSON.parse(line); } catch (e) { log('非 JSON 输入，已忽略'); continue; }
-    void handle(msg);
+    queue = queue.then(() => handle(msg));
   }
 });
 process.stdin.on('end', () => process.exit(0));

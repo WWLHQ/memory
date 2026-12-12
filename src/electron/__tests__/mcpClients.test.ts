@@ -24,6 +24,12 @@ afterEach(() => {
   for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
+/** 模拟「客户端真装了」：配置目录已存在。
+ *  2026-12-12 起写配置不再代劳建目录（否则假阳性发现会把配置写进不存在的客户端目录）。 */
+function installed(home: string, rel: string): void {
+  mkdirSync(join(home, rel), { recursive: true });
+}
+
 function statusOf(home: string, id: string, opts: { currentToken?: string; recallEvidence?: readonly { ts: number; client?: unknown }[] } = {}) {
   // appData 也指到临时目录：隔离本机真实的 %APPDATA%/Trae CN/User/mcp.json
   return scanMcpClients({ home, appData: home, ...opts }).clients.find((c) => c.id === id)!;
@@ -174,8 +180,9 @@ describe('snippetForClient', () => {
 });
 
 describe('wireMcpClient', () => {
-  test('无配置 → 新建目录/文件并写入（无备份），扫描转为 wired', () => {
+  test('目录已存在但无配置 → 新建文件并写入（无备份），扫描转为 wired', () => {
     const home = tempHome();
+    installed(home, '.cursor');
     const r = wireMcpClient('cursor', TOKEN, { home, now: Date.UTC(2026, 9, 30, 16, 0, 0) });
     expect(r.ok).toBe(true);
     expect(r.changed).toBe(true);
@@ -188,6 +195,15 @@ describe('wireMcpClient', () => {
     expect(statusOf(home, 'cursor').state).toBe('wired');
     // 返回值不含令牌
     expect(JSON.stringify(r)).not.toContain(TOKEN);
+  });
+
+  test('客户端目录不存在 → 拒绝写入且不代劳建目录、不落文件（假阳性不得凭空造客户端）', () => {
+    const home = tempHome();
+    const r = wireMcpClient('gemini-cli', TOKEN, { home });
+    expect(r.ok).toBe(false);
+    expect(String(r.error)).toContain('客户端目录不存在');
+    expect(existsSync(join(home, '.gemini'))).toBe(false);
+    expect(statusOf(home, 'gemini-cli').state).toBe('no_config');
   });
 
   test('缺令牌 → 备份原文件后补齐 Authorization；再次执行幂等', () => {
@@ -227,8 +243,9 @@ describe('wireMcpClient', () => {
     expect(readFileSync(join(home, '.qoder-cn/settings.json'), 'utf8')).toBe('{bad');
   });
 
-  test('TOML 客户端（Codex）：无配置 → 新建并写入；缺令牌 → 备份后补齐；幂等', () => {
+  test('TOML 客户端（Codex）：目录已存在但无配置 → 新建并写入；缺令牌 → 备份后补齐；幂等', () => {
     const home = tempHome();
+    installed(home, '.codex');
     const first = wireMcpClient('codex', TOKEN, { home, now: Date.UTC(2026, 9, 30, 16, 0, 0) });
     expect(first.ok).toBe(true);
     expect(first.changed).toBe(true);
@@ -834,6 +851,7 @@ describe('wireMcpClient mode=stdio（零维护形态）', () => {
 
   test('WorkBuddy：HTTP 已接入 → 改写成 stdio，配置里不再有令牌；复扫 wired + transport=stdio；幂等', () => {
     const home = tempHome();
+    installed(home, '.workbuddy');
     // 先按老口径写入 HTTP 形态
     const http = wireMcpClient('workbuddy', TOKEN, { home, appData: home, now: Date.UTC(2026, 10, 18, 3, 0, 0) });
     expect(http.ok).toBe(true);
@@ -875,6 +893,7 @@ describe('wireMcpClient mode=stdio（零维护形态）', () => {
 
   test('TOML（Codex）：改写成 command + args，url/http_headers 一并不见；复扫 transport=stdio', () => {
     const home = tempHome();
+    installed(home, '.codex');
     wireMcpClient('codex', TOKEN, { home, appData: home });
     expect(readFileSync(join(home, '.codex', 'config.toml'), 'utf8')).toContain('http_headers');
     const r = wireMcpClient('codex', TOKEN, { home, appData: home, ...stdioOpts });
@@ -971,5 +990,52 @@ describe('一键修复 · UTF-8 BOM 配置', () => {
     const parsed = JSON.parse(readFileSync(r.path!, 'utf8'));
     expect(parsed.mcpServers['MultiAgent Memory']).toBeTruthy();
     expect(statusOf(home, 'qoder-cn').state).toBe('wired');
+  });
+});
+
+describe('2026-12-12 方案 A：严格召回门禁头的迁移与 stdio 不降级', () => {
+  test('wired 老配置缺门禁头 → hasStrictGate=false + 说明；一键接入补齐后幂等', () => {
+    const home = tempHome();
+    const path = write(home, '.qoder-cn/settings.json', JSON.stringify({
+      mcpServers: {
+        'MultiAgent Memory': {
+          type: 'http', url: MCP_ENDPOINT,
+          headers: { Authorization: `Bearer ${TOKEN}`, 'X-Memagent-Client': 'qoder-cn' },
+        },
+      },
+    }, null, 2));
+    const before = statusOf(home, 'qoder-cn', { currentToken: TOKEN });
+    expect(before.state).toBe('wired');
+    expect(before.hasStrictGate).toBe(false);
+    expect(before.note).toContain('x-memagent-recall-gate');
+
+    const r = wireMcpClient('qoder-cn', TOKEN, { home, appData: home, currentToken: TOKEN });
+    expect(r).toMatchObject({ ok: true, changed: true });
+    const parsed = JSON.parse(readFileSync(path, 'utf8')) as {
+      mcpServers: Record<string, { headers: Record<string, string> }>;
+    };
+    expect(parsed.mcpServers['MultiAgent Memory'].headers['x-memagent-recall-gate']).toBe('strict');
+    expect(statusOf(home, 'qoder-cn', { currentToken: TOKEN }).hasStrictGate).toBe(true);
+    expect(wireMcpClient('qoder-cn', TOKEN, { home, appData: home, currentToken: TOKEN })).toMatchObject({
+      ok: true, changed: false,
+    });
+  });
+
+  test('已接成 stdio 时，自动适配（不带 mode）不得降级回 HTTP 抄令牌', () => {
+    const home = tempHome();
+    installed(home, '.workbuddy');
+    const bridge = join(home, 'AppData', 'Roaming', 'MultiAgent Memory', 'mcp-bridge.cjs');
+    const pointer = join(home, 'AppData', 'Roaming', 'MultiAgent Memory', 'data-root.json');
+    const first = wireMcpClient('workbuddy', TOKEN, {
+      home, appData: home, mode: 'stdio', bridgePath: bridge, pointerPath: pointer,
+    });
+    expect(first.ok).toBe(true);
+    const again = wireMcpClient('workbuddy', TOKEN, { home, appData: home, currentToken: TOKEN });
+    expect(again).toMatchObject({ ok: true, changed: false });
+    const text = readFileSync(join(home, '.workbuddy', 'mcp.json'), 'utf8');
+    expect(text).not.toContain(TOKEN);
+    expect(text).not.toContain('http_headers');
+    expect(statusOf(home, 'workbuddy').transport).toBe('stdio');
+    expect(statusOf(home, 'workbuddy').hasStrictGate).toBe(true);
   });
 });

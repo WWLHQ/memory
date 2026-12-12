@@ -13,6 +13,9 @@ export interface AgentFingerprint {
   mcpPatterns?: string[];
   /** agent 配置文件特征片段（匹配探测到的配置路径；纯 fs，无需 spawn 子进程） */
   configPatterns?: string[];
+  /** 反证词：文本命中这些片段即判定**不是**本品牌（专治『共用词』误报）。
+   *  例：GitHub Copilot 的 'copilot' 会命中腾讯 ima 的目录 ima.copilot。 */
+  denyPatterns?: string[];
 }
 
 /** 已知 agent 指纹（按优先级 p0→p3 排列；匹配首个命中即归并，避免重复） */
@@ -100,6 +103,215 @@ export const AGENT_FINGERPRINTS: AgentFingerprint[] = [
     procPatterns: ['scnet', '计算服务'],
     mcpPatterns: ['scnet'],
     configPatterns: ['/.pi', 'scnet-client', 'scnet'],
+  },
+
+  // ---------- 2026-12-12：市场品牌补全（用户实测本机装了却扫不到：千问 / 豆包 / CodeBuddy / Hermes / ima） ----------
+  // 口径：品牌条目只负责「认出已安装」，认出不等于能一键接入；没有公开 MCP 配置路径的品牌照样列出，
+  // 接入侧如实显示未连通。匹配词一律取品牌专有词（≥3 字符），通用词由 agentDetect 的黑名单挡掉。
+  // 每条 procPatterns 供进程/卸载项匹配；mcpPatterns 供 MCP 注册表匹配；configPatterns 供 home 配置探测。
+  {
+    name: 'CodeBuddy CN', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['codebuddy'],
+    mcpPatterns: ['codebuddy'],
+    configPatterns: ['.codebuddy'],
+  },
+  {
+    name: 'Hermes Agent CN Desktop', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['hermes'],
+    mcpPatterns: ['hermes'],
+    configPatterns: ['.hermes', 'hermes-agent'],
+  },
+  {
+    name: '千问', badge: 'p3', label: '扩展·P3',
+    // 阿里「千问」桌面端：卸载项中文名「千问」+ C:\Program Files\QianwenApp\qianwen.exe
+    procPatterns: ['qianwen'],
+    mcpPatterns: ['qianwen', '千问'],
+    configPatterns: ['.qianwen', 'qianwenapp'],
+  },
+  {
+    name: '豆包', badge: 'p3', label: '扩展·P3',
+    // 字节「豆包」桌面端：卸载项中文名「豆包」+ %LOCALAPPDATA%\Doubao
+    procPatterns: ['doubao'],
+    mcpPatterns: ['doubao', '豆包'],
+    configPatterns: ['.doubao', 'doubao'],
+  },
+  {
+    // 名字不写「豆包」前缀：'豆包' 两字会成为关键词，与「豆包」桌面端撞车（同一台机器出两张卡）
+    name: 'MarsCode', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['marscode'],
+    mcpPatterns: ['marscode'],
+    configPatterns: ['.marscode'],
+  },
+  {
+    name: '腾讯 ima', badge: 'p3', label: '扩展·P3',
+    // 短名 ima 只走词边界匹配（agentDetect.uninstallHit），进程侧用 ima.exe 级别的专有形态
+    procPatterns: ['ima.exe', 'ima.copilot'],
+    mcpPatterns: ['ima'],
+    configPatterns: ['.ima', 'ima.copilot'],
+  },
+  {
+    name: '通义灵码', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['lingma'],
+    mcpPatterns: ['lingma', '通义灵码'],
+    configPatterns: ['.lingma'],
+  },
+  {
+    name: '文心快码 Comate', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['comate'],
+    mcpPatterns: ['comate', '文心快码'],
+    configPatterns: ['.comate'],
+  },
+  {
+    name: 'Kimi', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['kimi'],
+    mcpPatterns: ['kimi'],
+    configPatterns: ['.kimi'],
+  },
+  {
+    name: '智谱 CodeGeeX', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['codegeex'],
+    mcpPatterns: ['codegeex', 'chatglm', 'zhipu'],
+    configPatterns: ['.codegeex', '.zhipu'],
+  },
+  {
+    name: 'MiniMax', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['minimax'],
+    mcpPatterns: ['minimax'],
+    configPatterns: ['.minimax'],
+  },
+  {
+    name: '腾讯元宝', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['yuanbao'],
+    mcpPatterns: ['yuanbao', '元宝'],
+    configPatterns: ['.yuanbao'],
+  },
+  {
+    name: '讯飞 iFlyCode', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['iflycode'],
+    mcpPatterns: ['iflycode'],
+    configPatterns: ['.iflycode'],
+  },
+  {
+    name: 'Windsurf', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['windsurf'],
+    mcpPatterns: ['windsurf', 'codeium'],
+    configPatterns: ['.windsurf', '.codeium'],
+  },
+  {
+    name: 'GitHub Copilot', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['copilot'],
+    mcpPatterns: ['copilot', 'github-copilot'],
+    configPatterns: ['.copilot'],
+    // 腾讯 ima 的安装目录就叫 ima.copilot，'copilot' 单字会把它认成 GitHub Copilot
+    denyPatterns: ['ima.copilot', 'ima-copilot'],
+  },
+  {
+    name: 'Cline', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['cline'],
+    mcpPatterns: ['cline'],
+    configPatterns: ['.cline'],
+  },
+  {
+    name: 'Roo Code', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['roocode', 'roo-code'],
+    mcpPatterns: ['roocode', 'roo-code'],
+    configPatterns: ['.roo'],
+  },
+  {
+    name: 'Kilo Code', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['kilocode', 'kilo-code'],
+    mcpPatterns: ['kilocode', 'kilo-code'],
+    configPatterns: ['.kilocode'],
+  },
+  {
+    name: 'Continue', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['continue.dev', 'continuedev'],
+    mcpPatterns: ['continue'],
+    configPatterns: ['.continue'],
+  },
+  {
+    name: 'Aider', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['aider'],
+    mcpPatterns: ['aider'],
+    configPatterns: ['.aider'],
+  },
+  {
+    name: 'OpenHands', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['openhands'],
+    mcpPatterns: ['openhands'],
+    configPatterns: ['.openhands'],
+  },
+  {
+    name: 'OpenCode', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['opencode'],
+    mcpPatterns: ['opencode'],
+    configPatterns: ['.opencode'],
+  },
+  {
+    name: 'Factory Droid', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['factory-ai', 'droid'],
+    mcpPatterns: ['droid', 'factory'],
+    configPatterns: ['.factory'],
+  },
+  {
+    name: 'Goose', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['goose'],
+    mcpPatterns: ['goose'],
+    configPatterns: ['.goose'],
+  },
+  {
+    name: 'Zed', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['zed.exe', 'zed-editor'],
+    mcpPatterns: ['zed'],
+    configPatterns: ['.zed'],
+  },
+  {
+    name: 'Augment Code', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['augment'],
+    mcpPatterns: ['augment'],
+    configPatterns: ['.augment'],
+  },
+  {
+    name: 'Tabnine', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['tabnine'],
+    mcpPatterns: ['tabnine'],
+    configPatterns: ['.tabnine'],
+  },
+  {
+    name: 'Sourcegraph Cody', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['sourcegraph', 'cody'],
+    mcpPatterns: ['cody', 'sourcegraph'],
+    configPatterns: ['.cody', '.sourcegraph'],
+  },
+  {
+    name: 'JetBrains Junie', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['junie'],
+    mcpPatterns: ['junie'],
+    configPatterns: ['.junie'],
+  },
+  {
+    name: 'Kiro', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['kiro'],
+    mcpPatterns: ['kiro'],
+    configPatterns: ['.kiro'],
+  },
+  {
+    name: 'Warp', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['warp-terminal', 'warp.exe'],
+    mcpPatterns: ['warp'],
+    configPatterns: ['.warp'],
+  },
+  {
+    name: 'Replit', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['replit'],
+    mcpPatterns: ['replit'],
+    configPatterns: ['.replit'],
+  },
+  {
+    name: 'Devin', badge: 'p3', label: '扩展·P3',
+    procPatterns: ['devin'],
+    mcpPatterns: ['devin'],
+    configPatterns: ['.devin'],
   },
 ];
 

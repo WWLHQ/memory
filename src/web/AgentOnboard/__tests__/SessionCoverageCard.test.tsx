@@ -104,8 +104,36 @@ describe('SessionCoverageCard', () => {
     expect(msg.textContent).not.toContain('新入库 0 轮');
   });
 
-  it('真正不可读的载体仍标「暂不支持读取」，不因 Trae 改动放宽口径', async () => {
+  // 2026-12-12 用户要求：采集覆盖必须与接入卡片一一对应，接入页没卡的品牌不许出现在这张卡里。
+  it('与接入卡片一一对应：接入页没有卡的 Agent 不展示（历史假阳性行彻底消失）', async () => {
     hostCall.mockResolvedValue({
+      ok: true,
+      health: { sessions: 2, turns: 5 },
+      agents: [
+        { agent: 'Claude Code', sessions: 2, turns: 5, state: 'collecting', enabled: true },
+        { agent: 'Qwen Code', sessions: 0, turns: 0, state: 'no_store', reason: '本机未发现 ~/.qwen' },
+        { agent: 'iFlow CLI', sessions: 0, turns: 0, state: 'unsupported', reason: '该 Agent 尚未登记会话适配器' },
+      ],
+      collector: { running: true },
+    });
+    render(<SessionCoverageCard agentNames={['Claude Code']} />);
+    await waitFor(() => expect(screen.getByTestId('coverage-Claude Code')).toBeTruthy());
+    expect(screen.queryByTestId('coverage-Qwen Code')).toBeNull();
+    expect(screen.queryByTestId('coverage-iFlow CLI')).toBeNull();
+    expect(screen.getByText('已适配 1/1')).toBeTruthy();
+  });
+
+  it('名称写法不同也算同一张卡（接入卡片 deepseek harness ↔ 采集来源 deepseek-harness）', async () => {
+    hostCall.mockResolvedValue({
+      ok: true, health: { sessions: 1, turns: 2 },
+      agents: [{ agent: 'deepseek-harness', sessions: 1, turns: 2, state: 'collecting' }],
+      collector: { running: true },
+    });
+    render(<SessionCoverageCard agentNames={['deepseek harness']} />);
+    await waitFor(() => expect(screen.getByTestId('coverage-deepseek-harness')).toBeTruthy());
+  });
+
+  it('真正不可读的载体仍标「暂不支持读取」，不因 Trae 改动放宽口径', async () => {    hostCall.mockResolvedValue({
       ok: true, health: { sessions: 0, turns: 0 },
       agents: [
         { agent: 'Cursor', sessions: 0, turns: 0, state: 'unsupported', reason: 'VS Code 全局状态库（state.vscdb），本版未适配读取', source_path: 'C:/Cursor/state.vscdb' },

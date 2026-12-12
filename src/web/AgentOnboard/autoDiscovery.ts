@@ -26,6 +26,8 @@ export interface McpClientRow {
   foundUrl?: string;
   /** 客户端应用内的「已禁用」标记（显式 true 才有）；自动发现不据此伪造已接入 */
   disabled?: boolean;
+  /** 2026-12-12 方案 A：配置是否已声明严格召回门禁头。false = 老配置，一键接入会补齐 */
+  hasStrictGate?: boolean;
   /** 主进程拿该客户端配置里的令牌实测 tools/list 的结果；缺省=没读到令牌，不冒充连通 */
   live?: { ok: boolean; status: number; tools?: number; error?: string; at: number; via?: 'config' | 'host' | 'current' };
   tokenState?: 'live' | 'stale' | 'unknown';
@@ -237,7 +239,9 @@ export async function autoWireMcpForAgents(
       continue;
     }
     const row = scan.mcpClients.find((c) => c.id === spec.id);
-    if (row?.state === 'wired') {
+    // 2026-12-12 方案 A：老配置虽是 wired，但缺 x-memagent-recall-gate: strict 时也要走一次
+    // mcp:clientWire 补齐门禁头（wire 幂等，内容相同不写盘）。有门禁头才跳过，避免每次登录空写。
+    if (row?.state === 'wired' && row.hasStrictGate !== false) {
       summary.wired.push(spec.name);
       continue;
     }

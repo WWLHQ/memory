@@ -235,6 +235,9 @@ export interface McpConfigProbe {
    *  缺省 = 本次没读到禁用标记，不代表客户端一定已启用（无从判定时 UI 应显示「未知」）。
    *  不改 McpWireState 七态契约：开关是独立维度，配置是否接通过仍然是 state。 */
   disabled?: boolean;
+  /** 2026-12-12 方案 A：是否已声明 `x-memagent-recall-gate: strict`。
+   *  false = 老配置能连通但没开严格门禁，一键接入会补齐；undefined = 无从判定（无条目/仅审计证据）。 */
+  hasStrictGate?: boolean;
   error?: string;
 }
 
@@ -270,11 +273,28 @@ export function impliedTransport(spec: McpClientSpec): McpTransport | undefined 
  *  注意：这是**身份**不是**凭据**——令牌仍是唯一鉴权，缺这个头的老配置照常工作（落到原有归并链）。 */
 export const MCP_CLIENT_HEADER_NAME = 'X-Memagent-Client';
 
-/** 本服务需要的请求头（批次41-X：令牌 + 显式身份头），JSON/TOML 两条写入路径共用同一真源 */
+/**
+ * 2026-12-12 方案 A：一键接入把 C 层「严格首步召回门禁」声明头写进所有客户端配置。
+ * 值与 mcpHttp.ts 的 MCP_STRICT_GATE_HEADER / clientDeclaresStrictGate 对齐（strict/1/true）；
+ * 这里不 import 内核，保持本文件纯数据 + 浏览器可用。单一真源由单测断言两侧常量相等钉住。
+ */
+export const MCP_RECALL_GATE_HEADER_NAME = 'x-memagent-recall-gate';
+export const MCP_RECALL_GATE_HEADER_VALUE = 'strict';
+
+export function isStrictGateValue(value: unknown): boolean {
+  if (typeof value !== 'string') return value === 1 || value === true;
+  return value.split(',').some((part) => {
+    const s = part.trim().toLowerCase();
+    return s === 'strict' || s === '1' || s === 'true';
+  });
+}
+
+/** 本服务需要的请求头（令牌 + 显式身份头 + 严格召回门禁），JSON/TOML/YAML 写入路径共用同一真源 */
 export function mcpHeaderPairs(spec: McpClientSpec, token: string): Array<{ key: string; value: string }> {
   return [
     { key: 'Authorization', value: `Bearer ${token}` },
     { key: MCP_CLIENT_HEADER_NAME, value: spec.id },
+    { key: MCP_RECALL_GATE_HEADER_NAME, value: MCP_RECALL_GATE_HEADER_VALUE },
   ];
 }
 
@@ -291,7 +311,8 @@ export function buildMcpEntry(spec: McpClientSpec, endpoint: string, token: stri
  * stdio 条目（零维护形态）：配置里**没有任何凭据**，只有一句
  * `node <bridge> <指针> <端点> <客户端 id>`。
  *  · 令牌：桥接脚本每次调用现读 `指针 → 数据根/keys/mcp-token.txt`，轮换后不用改任何配置；
- *  · 身份：客户端 id 走 argv，由桥接脚本作为 `X-Memagent-Client` 头带给服务端（比 http 形态更准）。
+ *  · 身份：客户端 id 走 argv，由桥接脚本作为 `X-Memagent-Client` 头带给服务端（比 http 形态更准）；
+ *  · 严格召回门禁：桥接脚本固定带 `x-memagent-recall-gate: strict`，配置里不用写，轮换/迁移零维护。
  * 不写 env：多数客户端支持，但 env 是「值要跟着令牌走」的老路，这里一律不放凭据。
  */
 export function buildStdioMcpEntry(spec: McpClientSpec, target: McpStdioTarget): Record<string, unknown> {
@@ -427,7 +448,8 @@ export function probeJsonConfig(text: string | null, spec: McpClientSpec, endpoi
   // stdio 桥接形态（2026-11-18）：条目是 command+args，没有 url/headers——令牌由桥接脚本每次现读，
   // 配置里**不含凭据**。认不出它就会被误判成 missing_auth 并反复要求重写。
   if (isStdioEntry(e)) {
-    return markDisabled({ state: 'wired', hasAuth: true, hasClientId: true, transport: 'stdio' }, e);
+    // stdio 的门禁头由桥接脚本固定带，配置里读不到但一定生效（见 mcpBridgeScript.ts）
+    return markDisabled({ state: 'wired', hasAuth: true, hasClientId: true, hasStrictGate: true, transport: 'stdio' }, e);
   }
   const url = typeof e.url === 'string' ? e.url : typeof e.httpUrl === 'string' ? e.httpUrl : undefined;
   if (url !== endpoint) return markDisabled({ state: 'conflict', foundUrl: url, hasAuth: false, transport: 'http' }, e);
@@ -443,8 +465,9 @@ export function probeJsonConfig(text: string | null, spec: McpClientSpec, endpoi
   // 2026-11-28：不只看「有没有这个头」，还要看值是不是本客户端——Zcode 配置里就曾被写成
   // deepseek-harness，服务端会把 Zcode 的调用记到别的客户端名下（串号），必须能识别出来并提示补写。
   const hasClientId = found.length > 0 && found === spec.id;
+  const hasStrictGate = isStrictGateValue(readHeader(MCP_RECALL_GATE_HEADER_NAME));
   return markDisabled({
-    state: hasAuth ? 'wired' : 'missing_auth', foundUrl: url, hasAuth, hasClientId, transport: 'http',
+    state: hasAuth ? 'wired' : 'missing_auth', foundUrl: url, hasAuth, hasClientId, hasStrictGate, transport: 'http',
     ...(found && !hasClientId ? { foundClientId: found } : {}),
   }, e);
 }
@@ -471,7 +494,7 @@ export function probeTomlConfig(text: string | null, spec: McpClientSpec, endpoi
   const section = body.join('\n');
   // stdio 桥接形态（2026-11-18）：command + args 指向桥接脚本，配置里不含令牌
   if (/\bcommand\s*=\s*"/.test(section) && /mcp-bridge\.cjs/.test(section)) {
-    const wired: McpConfigProbe = { state: 'wired', hasAuth: true, hasClientId: true, transport: 'stdio' };
+    const wired: McpConfigProbe = { state: 'wired', hasAuth: true, hasClientId: true, hasStrictGate: true, transport: 'stdio' };
     return /\bdisabled\s*=\s*true\b/i.test(section) ? { ...wired, disabled: true } : wired;
   }
   const url = /\b(?:url|http_url)\s*=\s*"([^"]*)"/.exec(section)?.[1];
@@ -479,8 +502,9 @@ export function probeTomlConfig(text: string | null, spec: McpClientSpec, endpoi
   const auth = /\bAuthorization\s*=\s*"([^"]*)"/i.exec(section)?.[1];
   const hasAuth = typeof auth === 'string' && /^Bearer\s+\S+/i.test(auth.trim());
   const hasClientId = tomlHeaderRe(MCP_CLIENT_HEADER_NAME).test(section);
+  const hasStrictGate = isStrictGateValue(tomlHeaderValue(section, MCP_RECALL_GATE_HEADER_NAME));
   const probe: McpConfigProbe = {
-    state: hasAuth ? 'wired' : 'missing_auth', foundUrl: url, hasAuth, hasClientId, transport: 'http',
+    state: hasAuth ? 'wired' : 'missing_auth', foundUrl: url, hasAuth, hasClientId, hasStrictGate, transport: 'http',
   };
   return /\bdisabled\s*=\s*true\b/i.test(section) ? { ...probe, disabled: true } : probe;
 }
@@ -488,6 +512,12 @@ export function probeTomlConfig(text: string | null, spec: McpClientSpec, endpoi
 /** TOML 里某个请求头是否已写（裸键与带引号键两种写法都认） */
 function tomlHeaderRe(key: string): RegExp {
   return new RegExp(`(^|[,{\\s"])${escapeRe(key)}"?(?=\\s*=\\s*")`, 'i');
+}
+
+/** TOML 里某个请求头的值（同行内联表与子表行都认） */
+function tomlHeaderValue(section: string, key: string): string | null {
+  const re = new RegExp(`(^|[,{\\s"])${escapeRe(key)}"?\\s*=\\s*"([^"]*)"`, 'i');
+  return re.exec(section)?.[2] ?? null;
 }
 
 /**
@@ -527,8 +557,11 @@ export function probeYamlConfig(text: string | null, spec: McpClientSpec, endpoi
   const hasAuth = typeof auth === 'string' && auth.length > 0;
   const found = (/X-Memagent-Client:\s*(\S+)/.exec(block)?.[1] ?? '').replace(/^['"]|['"]$/g, '');
   const hasClientId = found.length > 0 && found === spec.id;
+  const gate = new RegExp(`^\\s*${escapeRe(MCP_RECALL_GATE_HEADER_NAME)}:\\s*(\\S+)\\s*$`, 'im')
+    .exec(block)?.[1]?.replace(/^['"]|['"]$/g, '');
   return {
-    state: hasAuth ? 'wired' : 'missing_auth', foundUrl: url, hasAuth, hasClientId, transport: 'http',
+    state: hasAuth ? 'wired' : 'missing_auth', foundUrl: url, hasAuth, hasClientId,
+    hasStrictGate: isStrictGateValue(gate), transport: 'http',
     ...(found && !hasClientId ? { foundClientId: found } : {}),
   };
 }
@@ -543,10 +576,25 @@ export function probeClientConfig(
   return probeJsonConfig(text, spec, endpoint);
 }
 
+/** YAML 插件条目内补/改一个请求头行；返回该行最终下标，便于按序插入下一个头。 */
+function upsertYamlHeader(block: string[], headerName: string, value: string, afterIdx: number): number {
+  const re = new RegExp(`^\\s*${escapeRe(headerName)}\\s*:`, 'i');
+  const at = block.findIndex((l) => re.test(l));
+  if (at >= 0) {
+    const indent = /^(\s*)/.exec(block[at])?.[1] ?? '';
+    block[at] = `${indent}${headerName}: ${value}`;
+    return at;
+  }
+  const indent = /^(\s*)/.exec(block[afterIdx] ?? '')?.[1] ?? '          ';
+  block.splice(afterIdx + 1, 0, `${indent}${headerName}: ${value}`);
+  return afterIdx + 1;
+}
+
 /**
- * 把本服务的 url / 令牌 / 身份头写进 YAML 插件条目（2026-11-28）。
- * 只做三处行级改动：url 行、Authorization 行（含「Bearer 换行 + 缩进令牌」的老写法）、
- * X-Memagent-Client 行（缺则补在 Authorization 之后）。**其它插件、注释、字段、缩进一律不动**。
+ * 把本服务的 url / 令牌 / 身份头 / 严格召回门禁头写进 YAML 插件条目（2026-11-28 + 2026-12-12 方案 A）。
+ * 只做四处行级改动：url 行、Authorization 行（含「Bearer 换行 + 缩进令牌」的老写法）、
+ * X-Memagent-Client 行与 x-memagent-recall-gate 行（缺则依次补在 Authorization 之后）。
+ * **其它插件、注释、字段、缩进一律不动**。
  * 条目不存在时追加一条标准插件声明；没有 url 字段的条目拒绝猜写（抛错→上层如实报错）。
  */
 export function mergeMcpYamlConfig(
@@ -570,6 +618,7 @@ export function mergeMcpYamlConfig(
       '        headers:',
       `          Authorization: Bearer ${token}`,
       `          ${MCP_CLIENT_HEADER_NAME}: ${spec.id}`,
+      `          ${MCP_RECALL_GATE_HEADER_NAME}: ${MCP_RECALL_GATE_HEADER_VALUE}`,
       '        failOnStartupError: false',
     ].join(eol);
     const base = source.replace(/\s+$/, '');
@@ -588,13 +637,8 @@ export function mergeMcpYamlConfig(
     const tokenOnNextLine = inlineValue === '' && /^\s+\S+\s*$/.test(nextLine) && !/^\s*[\w-]+:/.test(nextLine);
     block[authIdx] = `${indent}Authorization: Bearer ${token}`;
     if (tokenOnNextLine) block.splice(authIdx + 1, 1);
-    const cidIdx = block.findIndex((l) => /^\s*X-Memagent-Client:/.test(l));
-    if (cidIdx >= 0) {
-      const cidIndent = /^(\s*)/.exec(block[cidIdx])?.[1] ?? '';
-      block[cidIdx] = `${cidIndent}${MCP_CLIENT_HEADER_NAME}: ${spec.id}`;
-    } else {
-      block.splice(authIdx + 1, 0, `${indent}${MCP_CLIENT_HEADER_NAME}: ${spec.id}`);
-    }
+    const cidIdx = upsertYamlHeader(block, MCP_CLIENT_HEADER_NAME, spec.id, authIdx);
+    upsertYamlHeader(block, MCP_RECALL_GATE_HEADER_NAME, MCP_RECALL_GATE_HEADER_VALUE, cidIdx);
   } else {
     const indent = `${urlIndent}  `;
     block.splice(
@@ -602,6 +646,7 @@ export function mergeMcpYamlConfig(
       `${urlIndent}headers:`,
       `${indent}Authorization: Bearer ${token}`,
       `${indent}${MCP_CLIENT_HEADER_NAME}: ${spec.id}`,
+      `${indent}${MCP_RECALL_GATE_HEADER_NAME}: ${MCP_RECALL_GATE_HEADER_VALUE}`,
     );
   }
   const next = [...lines.slice(0, range.start), ...block, ...lines.slice(range.end)].join(eol);

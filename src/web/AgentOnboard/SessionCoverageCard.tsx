@@ -30,7 +30,23 @@ interface TraeImportResp {
   error?: string;
 }
 
-export function SessionCoverageCard() {
+/** 名称归一：去大小写与非字母数字/汉字（'deepseek-harness' 与 'deepseek harness' 视为同一个） */
+function normName(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]/g, '');
+}
+
+/** 采集覆盖行是否与接入卡片一一对应（2026-12-12 用户要求：
+ *  接入页没有对应卡片的 Agent 一律不在这张卡里出现，避免出现「没装却列着」的僵尸行）。 */
+export function matchesCardName(agent: string, cardNames: string[]): boolean {
+  const a = normName(agent);
+  if (!a) return false;
+  return cardNames.some((c) => {
+    const n = normName(c);
+    return n.length > 0 && (a === n || a.includes(n) || n.includes(a));
+  });
+}
+
+export function SessionCoverageCard({ agentNames }: { agentNames?: string[] } = {}) {
   const [data, setData] = useState<CoverageResp | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -79,7 +95,12 @@ export function SessionCoverageCard() {
     }
   }, [load]);
 
-  const agents = data?.agents ?? [];
+  // 2026-12-12：只展示「接入页有对应接入卡片」的 Agent —— 卡片与覆盖一一对应，
+  // 接入页没卡的品牌（历史假阳性 / 已删卡 / 本服务未适配）一律不列。
+  const rawAgents = data?.agents ?? [];
+  const agents = agentNames && agentNames.length > 0
+    ? rawAgents.filter((a) => matchesCardName(a.agent, agentNames))
+    : agentNames ? [] : rawAgents;
   const total = data?.health?.sessions ?? 0;
   const turns = data?.health?.turns ?? 0;
   // 旧宿主没有 state 时按“已采集”解释；新宿主会逐卡返回 collecting/idle/unsupported/no_store。
@@ -112,11 +133,15 @@ export function SessionCoverageCard() {
             <div className="agent-rule-strip" style={{ marginBottom: 10 }}>
               <div className="r"><b>会话总数</b>{total} 会话 / {turns} 轮次</div>
               <div className="r"><b>最近采集</b>{data?.collector?.last ? `${fmtTs(data.collector.last.ts)} · 写入 ${data.collector.last.written}` : '等待首轮'}</div>
-              <div className="r"><b>适配范围</b>接入页每张卡逐条核对（已适配 {adapted} · 暂不支持/未发现会话 {blocked}）</div>
+              <div className="r"><b>适配范围</b>只列本页有接入卡片的 Agent（已适配 {adapted} · 暂不支持/未发现会话 {blocked}）</div>
               <div className="r"><b>共享默认</b>接入页「项目共享」开关决定新会话 visibility；已有会话不追溯</div>
             </div>
             {agents.length === 0 ? (
-              <div className="note">未发现任何已采集会话。先确认本机 Agent 日志目录存在并完成扫描；没有来源就显示未发现，不伪造条数。</div>
+              <div className="note">
+                {rawAgents.length > 0
+                  ? '本机采集到的会话来源都没有对应的接入卡片（卡片删掉后这里同步不显示）；先在上面接入对应 Agent。'
+                  : '未发现任何已采集会话。先确认本机 Agent 日志目录存在并完成扫描；没有来源就显示未发现，不伪造条数。'}
+              </div>
             ) : (
               <div className="coverage-list">
                 {agents.map((a) => {

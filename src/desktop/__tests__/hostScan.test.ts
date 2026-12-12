@@ -47,13 +47,20 @@ describe('hostScan 纯匹配（宿主真扫 → agent 指纹）', () => {
     expect(merged[1].name).toBe('Codex');
   });
 
-  it('已知指纹 13 个（MVP 4 + 扩展 9），MVP 顺序 p0/p1/p2/p3 在前', () => {
-    expect(AGENT_FINGERPRINTS).toHaveLength(13);
+  it('已知指纹覆盖市场主流品牌：MVP 4 个顺序 p0/p1/p2/p3 在前，其余全为 P3 且不重名', () => {
+    // 2026-12-12 用户反馈「装了却扫不到」→ 品牌表从 13 条扩到市场主流全集（不再靠用户报名字）
+    expect(AGENT_FINGERPRINTS.length).toBeGreaterThanOrEqual(40);
     expect(AGENT_FINGERPRINTS.slice(0, 4).map((f) => f.badge)).toEqual(['p0', 'p1', 'p2', 'p3']);
-    // 扩展指纹全为 P3（WorkBuddy / Gemini CLI / Qwen Code / Amp / iFlow CLI / Qoder CN / Trae Code CN / Zcode / SCNet）
     expect(AGENT_FINGERPRINTS.slice(4).every((f) => f.badge === 'p3')).toBe(true);
-    expect(['WorkBuddy', 'Gemini CLI', 'Qwen Code', 'Amp', 'iFlow CLI', 'Qoder CN', 'Trae Code CN', 'Zcode', 'SCNet 计算服务'])
-      .toEqual(AGENT_FINGERPRINTS.slice(4).map((f) => f.name));
+    const names = AGENT_FINGERPRINTS.map((f) => f.name);
+    // 实机装过、旧表里没有的品牌必须在表里
+    for (const n of ['千问', '豆包', 'CodeBuddy CN', 'Hermes Agent CN Desktop', '腾讯 ima', '通义灵码', '文心快码 Comate', 'Kimi', 'Windsurf', 'GitHub Copilot']) {
+      expect(names).toContain(n);
+    }
+    // 一个品牌只能有一条指纹（重名会让同一台机器出两张卡）
+    expect(new Set(names).size).toBe(names.length);
+    // 每条都要有可匹配的专属词，否则等于没登记
+    for (const f of AGENT_FINGERPRINTS) expect(f.procPatterns.length).toBeGreaterThan(0);
   });
 
   it('SCNet 计算服务：进程名与 ~/.pi 配置两路都能认（装在 D 盘、CLI 不在 PATH 时仍能发现）', () => {

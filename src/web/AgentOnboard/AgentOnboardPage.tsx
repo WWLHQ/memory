@@ -898,7 +898,7 @@ export function AgentOnboardPage() {
                 </div>
               )}
 
-              <SessionCoverageCard />
+              <SessionCoverageCard agentNames={agents.map((a) => a.name)} />
 
               <section className="card">
                 <div className="card-hd"><h2>默认策略</h2><span className="right mini">自动绑定沿用，可逐卡修改</span></div>
