@@ -17,6 +17,8 @@ const FILTER_CODE_ZH: Record<string, string> = {
   disclaimer: '免责声明',
   capability_list: '能力清单自述',
   run_failure: '模型运行失败日志',
+  // 批次91：模型判定层（规则门放行后判「无实质信息」）
+  model_meaningless: '模型判定无实际意义',
   unspecified: '未分类拦截',
 };
 

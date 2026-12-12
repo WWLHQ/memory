@@ -79,7 +79,9 @@ class Session {
   ma: ReturnType<typeof createMemAgent>;
   readonly account: McpAccount;
   readonly storage: StorageBackend;
-  constructor(account: McpAccount, storage?: StorageBackend, l0?: L0Port, pending?: PendingStore, personal?: PersonalMemoryStore, l0Backup?: { put(mem_id: string, blob: import('./l0Store.ts').L0Blob): Promise<void> }, hybrid?: HybridRecallOptions, sessionStore?: SessionStore) {
+  constructor(account: McpAccount, storage?: StorageBackend, l0?: L0Port, pending?: PendingStore, personal?: PersonalMemoryStore, l0Backup?: { put(mem_id: string, blob: import('./l0Store.ts').L0Blob): Promise<void> }, hybrid?: HybridRecallOptions, sessionStore?: SessionStore,
+    gateJudge?: { llm?: import('./types.ts').LlmProvider; model?: string; maxChars?: number; timeoutMs?: number },
+    gateConfig?: Partial<{ mode: 'off' | 'observe' | 'block'; minConfidence: number; maxChars: number; timeoutMs: number; sensitiveScan: boolean }>) {
     this.account = account;
     const baseStorage = storage ?? new InMemoryStorage();
     this.storage = scopedStorageForAccount(baseStorage, account);
@@ -98,6 +100,9 @@ class Session {
       personal,
       // T4：hybrid 双路召回（缺省 undefined = 单路 hash 逐字不变）
       hybrid,
+      // 批次91：质量门模型判定（stdio 内核是 stub，判定器由宿主网关注入；缺省 = 如实 unavailable）
+      gateJudge,
+      gateConfig,
       sessionRefResolver: (ref) => sessionStore?.resolveSessionRef(ref) ?? null,
     });
   }
@@ -136,6 +141,9 @@ export interface McpOptions {
    * 主进程应显式传 join(USER_DATA, HOOK_STATUS_FILE)，保证与钩子写的是同一个文件。
    */
   hookStatusFile?: string;
+  /** 批次91：质量门模型判定注入点（stdio 内核是 stub，判定借宿主网关；缺省 = 规则门） */
+  gateJudge?: { llm?: import('./types.ts').LlmProvider; model?: string; maxChars?: number; timeoutMs?: number };
+  gateConfig?: Partial<{ mode: 'off' | 'observe' | 'block'; minConfidence: number; maxChars: number; timeoutMs: number; sensitiveScan: boolean }>;
   /** R3：Reflect 真实模型 accessor；配置热替换后每次调用现取，缺省 null = LLM_UNAVAILABLE */
   reflectionProvider?: () => LlmProvider | null | undefined;
   /** S5-H15：反思完成通知端口（主进程 outbox + webhook）；缺省不通知 */
@@ -184,7 +192,7 @@ export function runMcpServer(opts: McpOptions): McpServerHandle {
     const st = stateOf(socket);
     if (!st.session) {
       // D6-4：会话账户 = 鉴权时解析出的账户（st.account 已在鉴权点赋值，兜底引导账户防御）
-      st.session = new Session(st.account ?? account, opts.storage, opts.l0, sharedPending, opts.personal, opts.l0Backup, opts.hybrid, opts.sessionStore);
+      st.session = new Session(st.account ?? account, opts.storage, opts.l0, sharedPending, opts.personal, opts.l0Backup, opts.hybrid, opts.sessionStore, opts.gateJudge, opts.gateConfig);
     }
     return st.session;
   }

@@ -250,6 +250,13 @@ export interface McpHttpOptions {
   latestRoundAt?: () => Promise<number | null>;
   /** R3：Reflect 真实模型 accessor；每次调用现取以匹配配置热替换，缺省 null */
   reflectionProvider?: () => LlmProvider | null | undefined;
+  /**
+   * 批次91（2026-12-12）：质量门「模型判定」注入点。
+   * MCP 内核的 llm 是显式 stub（写入只落 L1），语义判定必须借宿主网关；
+   * 缺省不注入 = 判定层如实 unavailable（fail-open，规则门照旧生效）。
+   */
+  gateJudge?: { llm?: LlmProvider; model?: string; maxChars?: number; timeoutMs?: number };
+  gateConfig?: Partial<{ mode: 'off' | 'observe' | 'block'; minConfidence: number; maxChars: number; timeoutMs: number; sensitiveScan: boolean }>;
   /** S5-H15：反思完成通知端口（主进程 outbox + webhook）；缺省不通知 */
   reflectNotify?: import('./reflectionNotify.ts').ReflectNotifyPort;
   /** Phase 2：会话存储（跨 Agent 会话共享）；缺省未装配时四个会话工具明确报错 */
@@ -404,6 +411,9 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
       pending: sharedPending,
       personal: opts.personal,
       hybrid: opts.hybrid,
+      // 批次91：质量门模型判定器（本内核 llm 是 stub，判定借宿主网关注入的那一份）
+      gateJudge: opts.gateJudge,
+      gateConfig: opts.gateConfig,
       sessionRefResolver: (ref) => opts.sessionStore?.resolveSessionRef(ref) ?? null,
     });
     agentCache.set(key, agent);

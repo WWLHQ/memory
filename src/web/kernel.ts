@@ -229,6 +229,18 @@ export function rebuildKernelFromModelConfig(): void {
   agentSingleton = null;
 }
 
+/**
+ * 批次91（2026-12-12）：质量门模型判定的装配点。
+ * 渲染层所有「规则门之后还要判语义」的路径（手动编辑等）共用同一份 llm/模型选择口径：
+ * 宿主网关可用 → 取路由台账里的第一个模型；网关未配置/stub → 返回空判定器（内核如实标 unavailable，fail-open）。
+ */
+export function gateJudgeFor(): import('../core/memagent/modelGate.ts').ModelJudgeOptions {
+  const llm = createHostLlm();
+  if (!llm || llm.isStub === true) return {};
+  const first = llm.listModels()[0];
+  return { llm, model: first?.model };
+}
+
 /** 测试辅助：重置全局内核与账本（用例间隔离；生产代码不得调用） */
 export function resetKernelForTests(): void {
   inMemorySingleton?.clearForTests();

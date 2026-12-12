@@ -1300,6 +1300,16 @@ export interface MemAgentOptions {
   /** L0 授权管理端（桌面端由主进程 L0Vault 实现） */
   l0Admin?: L0AdminPort;
   /**
+   * 批次91：L0→L1 质量门的「模型判定」策略（用户 2026-12-12 拍板）。
+   * 缺省 = 内核默认档（block + 0.7 门槛）；宿主按 `<数据根>/quality-gate.json` 传真实配置。
+   */
+  gateConfig?: Partial<{ mode: 'off' | 'observe' | 'block'; minConfidence: number; maxChars: number; timeoutMs: number; sensitiveScan: boolean }>;
+  /**
+   * 批次91：显式注入的质量门判定器（MCP 服务端这类「内核 llm 是 stub、但宿主另有网关」的装配点用）。
+   * 缺省 = 用内核自己的 llm + 本次写入选中模型；两者都没有 → 判定层如实标 unavailable（fail-open）。
+   */
+  gateJudge?: { llm?: LlmProvider; model?: string; maxChars?: number; timeoutMs?: number };
+  /**
    * 批次37：L0 原数据库（独立文件）。缺省 = L0 密文仍留在记忆库行上（旧口径）。
    * 传入时 FileStorage 会把写入行的信封搬进此库、行只留 `has_l0`，browse 也从这里回读信封。
    */

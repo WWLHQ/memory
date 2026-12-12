@@ -18,7 +18,7 @@
 //   · 审计成对：每改/删一行一条 memory_op（op='l0_rebuild_row' / 'rebuild_purge'），
 //     整轮一条 security_change（op='layers_rebuild'）；单行失败不中断整轮并如实计数。
 import type { Filter, LlmProvider, Memory, StorageBackend, VectorBackend } from './types.ts';
-import { checkL0ToL1Quality, QUALITY_GATE_VERSION, type QualityBlockCode } from './qualityGate.ts';
+import { checkL0ToL1Quality, checkL0ToL1QualityWithModel, QUALITY_GATE_VERSION, type QualityBlockCode } from './qualityGate.ts';
 import {
   LAYER_ORDER, checkLayerSpecDetailed, headlineLayer, isFullyRefined, layerSpecOf, meaningfulLength,
   targetLayers, type RefineLayer,
@@ -308,7 +308,27 @@ export async function rebuildLayersFromL0(ctx: RebuildCtx): Promise<RebuildRepor
           });
           continue;
         }
-        const quality = checkL0ToL1Quality(src.text);
+        // 批次91：执行路径接模型判定（规则门在 decide() 已过；这里补语义判定）。
+        // 预览路径仍只跑规则（decide 是纯函数，不花模型钱）——预览与执行的口径差异只在「模型层」。
+        const quality = await checkL0ToL1QualityWithModel(src.text, {
+          judge: { llm: useLlm ? ctx.llm : undefined, model: useLlm ? ctx.llmModel : undefined },
+        });
+        if (!quality.ok) {
+          // 模型判无意义 → 与规则拦截同口径：删行 + 审计（原文仍在 L0 库，可随时再重建）
+          await storage.deleteMemory(m.mem_id);
+          if (ctx.vector) await ctx.vector.remove(m.mem_id);
+          report.purged++;
+          await storage.appendAudit({
+            request_id, action: 'memory_op', user_id: admin_user_id, ts: now, project_id: m.project_id,
+            detail: {
+              op: 'rebuild_purge', mem_id: m.mem_id, layer: m.layer, source: d.source,
+              filter_code: quality.code ?? 'unspecified', reason: quality.reason ?? '',
+              gate_version: QUALITY_GATE_VERSION,
+              ...(quality.model ? { model_gate: quality.model } : {}),
+            },
+          });
+          continue;
+        }
         const contentL1 = quality.content!;
         // 批次40-C：这一行重建后应当炼到哪几层，由新 L1 的有效字数决定
         const targets = targetLayers(meaningfulLength(contentL1));

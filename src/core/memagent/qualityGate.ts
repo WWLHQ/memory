@@ -18,6 +18,7 @@
 //   · 批次36-A：判定口径变更须同步 `QUALITY_GATE_VERSION` +1，并按稳定 `QualityBlockCode`
 //     发码（中文 reason 可改写，英文码不能随便换——存量重判/只读回放按码对账）。
 import { sanitizeL1, meaningfulLength, MIN_MEANINGFUL_CHARS, MIN_MEANINGFUL_WITHOUT_FACTS } from './layerRules.ts';
+import { judgeWithModel, type ModelJudgeOptions, type ModelGateVerdict } from './modelGate.ts';
 
 /**
  * 质量门规则版本（批次36-A）：**改动本文件的判定口径必须 +1**。
@@ -27,7 +28,10 @@ import { sanitizeL1, meaningfulLength, MIN_MEANINGFUL_CHARS, MIN_MEANINGFUL_WITH
  */
 // v6（2026-12-12）：门规则未变，但冲突裁决 merge 路径的过门口径由「拼接后整段判」
 // 改为「两条正文逐条判」，属于 L0→L1 准入语义变更 → 按版本纪律 +1，供 rejudge 对账。
-export const QUALITY_GATE_VERSION = 6;
+// v7（2026-12-12，批次91）：规则门之后新增**模型判定层**（modelGate.ts）——
+//   规则放行后由模型判「有没有可复用的实质信息」，命中且置信度过门槛则按 model_meaningless 拦截；
+//   这是准入语义变更（同一段文本在 v6 会入库、v7 可能被拦），故 +1。
+export const QUALITY_GATE_VERSION = 7;
 
 /**
  * 拦截原因码（批次36-A）：跨版本**稳定**的英文码，专供回放器与重判统计用。
@@ -45,7 +49,9 @@ export type QualityBlockCode =
   /** 批次64：只有截图/附件占位与简短确认语，无可用正文（用户 2026-11-22 账本取证） */
   | 'attachment_only'
   /** 批次64：终端命令会话 / 探针自检输出，剔除后无正常对话（用户 2026-11-22 账本取证） */
-  | 'tool_output';
+  | 'tool_output'
+  /** 批次91（2026-12-12）：规则门放行后，模型判定「无实质信息」且置信度过门槛（用户拍板加模型判定） */
+  | 'model_meaningless';
 
 export interface QualityCheckResult {
   /** 是否通过质量门（true = 可进 L1；false = 拦截） */
@@ -726,9 +732,106 @@ export function checkL0ToL1Quality(raw: string): QualityCheckResult {
   return { ok: true, content: sanitized };
 }
 
+/* ---------- 批次91：模型判定层（规则门之后的第二道，用户 2026-12-12 拍板） ---------- */
+
+/**
+ * 模型判定策略。
+ * · off     = 只跑规则门（旧行为，零调用）；
+ * · observe = 判但不拦，结果只进审计/结果体（用来跑一段时间观察误杀率）；
+ * · block   = 判无意义且 confidence ≥ minConfidence → 按 model_meaningless 拦截
+ *             （原文仍以密文落 L0 备份库，可在安全页「L0 拦截记录」里查看与人工放行）。
+ */
+export interface ModelGateConfig {
+  mode: 'off' | 'observe' | 'block';
+  /** 判「无意义」并且置信度不低于此值才拦；低于门槛一律放行 */
+  minConfidence: number;
+  /** 送判文本上限（判「有没有信息」不需要全文） */
+  maxChars: number;
+  timeoutMs: number;
+  /** 是否让模型兼判语义型敏感（结果写入结果体与审计，不单独改变入库） */
+  sensitiveScan: boolean;
+}
+
+export const DEFAULT_MODEL_GATE: ModelGateConfig = {
+  mode: 'block', minConfidence: 0.7, maxChars: 6000, timeoutMs: 9000, sensitiveScan: true,
+};
+
+/** 结果体里的模型判定痕迹（审计与界面共用；未判也要如实标 used=false + 原因） */
+export interface ModelGateInfo {
+  used: boolean;
+  mode: ModelGateConfig['mode'];
+  model?: string;
+  verdict?: ModelGateVerdict['verdict'];
+  confidence?: number;
+  reason_code?: string;
+  reason_zh?: string;
+  sensitive?: { found: boolean; kinds: string[] };
+  degraded_reason?: string;
+  cached?: boolean;
+  /** 判成 drop 但被门槛/observe 放行时，如实记「差在哪」 */
+  would_block?: boolean;
+}
+
+export interface QualityGateResult extends QualityCheckResult {
+  model?: ModelGateInfo;
+}
+
+/**
+ * L0→L1 质量门（规则 + 可选模型判定）。
+ *
+ * 顺序固定：规则门先跑（零成本，命中即返回，不花模型钱）→ 通过后再送模型判语义。
+ * 失败一律 fail-open（模型超时/报错/未接入 → 放行 + `degraded_reason` 写审计），
+ * 绝不因为「模型挂了」把真实记忆丢掉；也不把「没判」说成「判过」。
+ */
+export async function checkL0ToL1QualityWithModel(
+  raw: string,
+  ctx: { judge: ModelJudgeOptions; config?: Partial<ModelGateConfig> },
+): Promise<QualityGateResult> {
+  const rules = checkL0ToL1Quality(raw);
+  const cfg: ModelGateConfig = { ...DEFAULT_MODEL_GATE, ...ctx.config };
+  if (!rules.ok) {
+    // 规则已拦：不送模型（省钱），但如实说明「没走到模型层」
+    return { ...rules, model: { used: false, mode: cfg.mode, reason_zh: '规则门已拦截，未送模型判定' } };
+  }
+  if (cfg.mode === 'off') {
+    return { ...rules, model: { used: false, mode: cfg.mode, reason_zh: '模型判定已关闭（off）' } };
+  }
+
+  const v = await judgeWithModel(rules.content ?? raw, {
+    ...ctx.judge,
+    maxChars: ctx.judge.maxChars ?? cfg.maxChars,
+    timeoutMs: ctx.judge.timeoutMs ?? cfg.timeoutMs,
+  });
+
+  const info: ModelGateInfo = {
+    used: v.verdict !== 'unavailable',
+    mode: cfg.mode,
+    model: v.model,
+    verdict: v.verdict,
+    confidence: v.confidence,
+    reason_code: v.reason_code,
+    reason_zh: v.reason_zh,
+    sensitive: cfg.sensitiveScan ? v.sensitive : { found: false, kinds: [] },
+    cached: v.cached,
+    ...(v.degraded_reason ? { degraded_reason: v.degraded_reason } : {}),
+  };
+
+  if (v.verdict === 'drop') {
+    const passThreshold = v.confidence >= cfg.minConfidence;
+    if (cfg.mode === 'block' && passThreshold) {
+      return { ok: false, code: 'model_meaningless', reason: `模型判定无实际意义：${v.reason_zh}`, model: info };
+    }
+    // observe 模式 / 置信度不足 → 放行，但把「本该拦」如实记下，供调门槛
+    info.would_block = !passThreshold ? false : true;
+  }
+  return { ...rules, model: info };
+}
+
+
 /** 被拦截时写入审计的 detail（诚实标注；预览取脱敏后文本，绝不泄露 PII） */
-export function filteredAuditDetail(raw: string, result: QualityCheckResult): Record<string, unknown> {
+export function filteredAuditDetail(raw: string, result: QualityGateResult): Record<string, unknown> {
   const sanitized = sanitizeL1(raw ?? '');
+  const m = result.model;
   return {
     action: 'filtered_l0_to_l1',
     reason: result.reason ?? '未通过质量门',
@@ -737,5 +840,14 @@ export function filteredAuditDetail(raw: string, result: QualityCheckResult): Re
     content_preview: sanitized.slice(0, 60) + (sanitized.length > 60 ? '…' : ''),
     content_length: sanitized.length,
     masked: true,
+    // 批次91：模型判定痕迹（未判也如实写 used=false，别让人以为是模型拦的）
+    ...(m ? {
+      model_gate: {
+        used: m.used, mode: m.mode, model: m.model ?? null, verdict: m.verdict ?? null,
+        confidence: m.confidence ?? null, reason_code: m.reason_code ?? null,
+        ...(m.degraded_reason ? { degraded_reason: m.degraded_reason } : {}),
+        ...(m.sensitive?.found ? { sensitive_kinds: m.sensitive.kinds } : {}),
+      },
+    } : {}),
   };
 }

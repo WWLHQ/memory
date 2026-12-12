@@ -115,6 +115,33 @@ describe('L1 清洗脱敏（§2.1）', () => {
     expect(out).toContain('202610301234567890');
   });
 
+  it('批次91：私钥块 / 环境变量式密钥 / 中文口令 / 裸长密钥 → [密钥]', () => {
+    const pem = '-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA1234567890abcdef\n-----END RSA PRIVATE KEY-----';
+    const out = sanitizeL1(`部署前先用 ${pem}\n然后 export OPENAI_API_KEY=abcdef1234567890 再执行`);
+    expect(out).not.toContain('MIIEowIBAAKCAQEA1234567890abcdef');
+    expect(out).not.toContain('abcdef1234567890');
+    expect(out).toContain('[密钥]');
+    // 环境变量名保留（排查要用），值被脱敏
+    expect(out).toContain('OPENAI_API_KEY');
+
+    const cn = sanitizeL1('数据库密码是 Abc123!x，管理员口令：Zz99887766');
+    expect(cn).not.toContain('Abc123!x');
+    expect(cn).not.toContain('Zz99887766');
+    expect(cn).toContain('[密钥]');
+
+    const blob = 'a1b2c3d4e5'.repeat(5); // 50 位裸密钥
+    const out2 = sanitizeL1(`token 是 ${blob} 请妥善保存`);
+    expect(out2).not.toContain(blob);
+    expect(out2).toContain('[密钥]');
+  });
+
+  it('批次91：口令脱敏不误伤技术名词与短字段', () => {
+    // 不带 是/为/：/= 的“密码字段”不应被当成口令值
+    expect(sanitizeL1('密码字段名是 pwd_hash，长度 60')).toContain('pwd_hash');
+    // 太短（<4 字）不脱敏，避免把「密码是 a」这类纯占位吞掉后判成空内容
+    expect(sanitizeL1('token 是 ab 的占位')).toContain('ab');
+  });
+
   it('批次10：任意协议 URL 全脱敏（ftp/sftp/ssh/git/ldap…）', () => {
     const out = sanitizeL1('配置 ftp://user:pass@host/dir、ssh://git@host/repo、ldap://dc01:389');
     expect(out).not.toContain('ftp://');

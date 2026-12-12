@@ -5,10 +5,12 @@
 //   空账本 → 页面显示诚实空态并引导用户去写入页产生真实记忆。
 import type { Memory, MemOp as CoreOp, StorageBackend } from '../../core/memagent/types.ts';
 import type { MemAgent } from '../../core/memagent/types.ts';
-import { getKernel, getKernelStorage, newRequestId } from '../kernel.ts';
+import { getKernel, getKernelStorage, newRequestId, gateJudgeFor } from '../kernel.ts';
 import { currentSessionId } from '../shared/session.ts';
 import { homeBaseUrl } from '../backend.ts';
-import { checkL0ToL1Quality, filteredAuditDetail, QUALITY_GATE_VERSION } from '../../core/memagent/qualityGate.ts';
+import {
+  checkL0ToL1QualityWithModel, filteredAuditDetail, QUALITY_GATE_VERSION,
+} from '../../core/memagent/qualityGate.ts';
 import { layerSpecOf, LAYER_SPECS } from '../../core/memagent/layerRules.ts';
 import { forgettingPrefsFromSnapshot, isInternalPrefRow, isInternalPrefContent } from '../../core/memagent/paramsSnapshot.ts';
 import { embedSync } from '../../core/memagent/vector.ts';
@@ -323,7 +325,8 @@ export async function coreUpdateContent(memId: string, content: string): Promise
   const trimmed = content.trim();
   if (!trimmed) return { ok: false, error: '内容不能为空' };
 
-  const gate = checkL0ToL1Quality(trimmed);
+  // 批次91：手动编辑与写入共用同一道门 —— 规则门 + 模型判定（用户 2026-12-12 拍板）
+  const gate = await checkL0ToL1QualityWithModel(trimmed, { judge: gateJudgeFor() });
   const now = Date.now();
   if (!gate.ok) {
     await storage.appendAudit({

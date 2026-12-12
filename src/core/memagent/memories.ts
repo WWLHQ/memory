@@ -15,7 +15,9 @@ import type { FeedbackPolicy } from '../../shared/growthConfig.ts';
 import { MemAgentError } from './errors.ts';
 import type { L0Blob, L0BlobStore } from './l0Store.ts';
 import { embedSync, DEFAULT_VECTOR_DIM } from './vector.ts';
-import { checkL0ToL1Quality, filteredAuditDetail, QUALITY_GATE_VERSION } from './qualityGate.ts';
+import {
+  checkL0ToL1QualityWithModel, filteredAuditDetail, QUALITY_GATE_VERSION,
+} from './qualityGate.ts';
 import {
   LAYER_ORDER, checkLayerSpecDetailed, headlineLayer, layerMaxOutputTokens, layerSpecOf,
   isFullyRefined, meaningfulLength, targetLayers,
@@ -189,6 +191,13 @@ export interface WriteCtx {
    * 未接端口 → 保留旧行为（只写拦截审计，不落标记条目）。
    */
   l0Backup?: { put(mem_id: string, blob: L0Blob): Promise<void> };
+  /**
+   * 批次91（2026-12-12）：模型判定器（规则门通过后再判「有没有可复用的实质信息」）。
+   * 缺省 = 不注入 → 只跑规则门，结果里如实标 `model.used=false`，绝不假装判过。
+   */
+  gateJudge?: import('./modelGate.ts').ModelJudgeOptions;
+  /** 批次91：模型判定策略（缺省 DEFAULT_MODEL_GATE：block + 0.7 门槛） */
+  gateConfig?: Partial<import('./qualityGate.ts').ModelGateConfig>;
 }
 
 /**
@@ -258,7 +267,11 @@ export async function coreWrite(input: WriteInput, ctx: WriteCtx): Promise<Write
 
   // 2) 质量门前置（批次63，用户 2026-11-19 拍板）：先判定，再决定是否加密入 L0 主库。
   //    通过 → 封存密文入 L0 主库并建 L1 行；不通过 → 拒绝入 L0 主库，仅以密文落 L0 备份库供重判。
-  const quality = checkL0ToL1Quality(input.content);
+  //    批次91：规则门之后接模型判定（用户 2026-12-12 拍板）——规则先挡确定噪声，模型再判语义。
+  const quality = await checkL0ToL1QualityWithModel(input.content, {
+    judge: ctx.gateJudge ?? {},
+    config: ctx.gateConfig,
+  });
 
   // 原文先封存为密文：两条分支共用（通过者入主库、拦截者落备份库）；备份库只收 v2/v1 信封。
   let content_l0_enc: string;

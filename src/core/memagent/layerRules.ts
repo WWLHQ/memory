@@ -171,6 +171,12 @@ export function sanitizeL1(raw: string): string {
     /(^|[\s"'])(-u|--user)(\s+)[^\s"']+/g,
     (_m, pre: string, flag: string, sp: string) => `${pre}${flag}${sp}${MASK.key}`,
   );
+  // 3.5) 批次91：环境变量式密钥（OPENAI_API_KEY=xxx / export GITHUB_TOKEN=xxx）。
+  //      必须排在键值规则之前：否则 `API_KEY=` 会被键值规则先吃掉，把变量名切成「OPENAI_[API_KEY]」。
+  out = out.replace(
+    /\b(?:export\s+)?([A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)[A-Z0-9_]*)\s*=\s*["']?([^\s"']{6,})["']?/g,
+    (_m, name: string) => `${name}=${MASK.secret}`,
+  );
   // 4) 键值型密钥（api_key=… / client_secret: … / session_id=…；至少 6 位值）
   out = out.replace(
     /(?:api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|x-api-key|x-auth-token|x-access-token|token|secret|password|passwd|pwd|credential(?:s)?|session[_-]?id|sessionid)\s*[:=：]\s*["']?([^\s"'，。；;,]{6,})["']?/gi,
@@ -210,6 +216,23 @@ export function sanitizeL1(raw: string): string {
   out = out.replace(
     /((?:联系人|对接人|负责人|作者|开发者|测试人员|产品经理|申请人|审批人|用户)[:：\s]+)([\u4e00-\u9fa5]{2,4})(?=$|[\s，。；、,.;!?！？)\]])/g,
     (_m, role: string) => `${role}${MASK.name}`,
+  );
+  // 10) 批次91（2026-12-12）补缺口：以下四类此前规则覆盖不到 ——
+  //     ① PEM 私钥块（BEGIN … PRIVATE KEY … END）：整段（含 base64 主体）→ [密钥]；
+  //     ② 环境变量式密钥：OPENAI_API_KEY=xxx / export GITHUB_TOKEN=xxx（大写键名 + 关键词）；
+  //     ③ 中文口令：密码是 xxx / 口令：xxx / 密钥为 xxx（此前只认英文 key=value）；
+  //     ④ 长 base64/hex 串紧邻 key/token/secret 关键词（无 sk-/gh 前缀的裸密钥）。
+  out = out.replace(
+    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+    MASK.secret,
+  );
+  out = out.replace(
+    /((?:密码|口令|密钥|私钥|令牌)\s*(?:是|为|[:：=])\s*)["']?([^\s"'，。；;,]{4,40})["']?/g,
+    (_m, pre: string) => `${pre}${MASK.secret}`,
+  );
+  out = out.replace(
+    /\b(?:key|token|secret|credential|passwd|password)\b[^\n]{0,16}?(\b[A-Za-z0-9+/_-]{40,}={0,2}\b)/gi,
+    (m: string, blob: string) => m.replace(blob, MASK.secret),
   );
   return out;
 }

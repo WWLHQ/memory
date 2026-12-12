@@ -2842,3 +2842,23 @@ status: draft
 | `ConflictResolveResult` 增 `quality_gate_codes?: string[]` | `src/core/memagent/types.ts` | 类型全量 `npm run typecheck` 通过 |
 
 > 门禁：`npm test` 455 文件 / 5687 用例全绿；typecheck/lint/索引 check/validate/generate check 通过。C 闸：把逐条判定变异回拼接判定 → 2 用例红灯，cp 还原后 28/28 绿。完整复盘见 `specs/reports/SESSION-REVIEW-2026-12-12-conflict-merge-gate.md`。边界：质量门 v6 只影响新写入，存量 v5 不自动改写；UI 暂不展示门码明细。
+
+---
+
+### 批次91（2026-12-12）：L0→L1 质量门新增模型判定 + 脱敏补缺口
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 模型判定层：严格 JSON 提示词、宽容解析（围栏/半结构化）、30 分钟进程内缓存、超时即 fail-open、敏感类目随判 | `src/core/memagent/modelGate.ts` | `src/core/memagent/__tests__/modelGate.test.ts`（12 例） |
+| 质量门 async 封装：规则门先跑（命中不花钱）→ 模型判语义；`model_meaningless` 码；结果体带 `model{used,mode,verdict,confidence,would_block,degraded_reason}` | `src/core/memagent/qualityGate.ts`（`checkL0ToL1QualityWithModel` / `DEFAULT_MODEL_GATE` / `QUALITY_GATE_VERSION` 6→7） | `src/core/memagent/__tests__/qualityGateModel.test.ts`（8 例） |
+| 写入链路接入：内核写（`coreWrite`）/ 渲染层写（`agent.write`）/ MCP 8202+8204 / webhook / 采集守护 / 采集扫描 / 跨 Agent 共享 / 手动编辑 / 按 L0 重建执行 | `memories.ts`、`agent.ts`、`mcp.ts`、`mcpHttp.ts`、`coreMemoryOps.ts`、`rebuild.ts`、`main.ts` | 全量 `verify:fast` 458 文件 / 5,724 例 |
+| 脱敏补缺口：PEM 私钥块、环境变量式密钥（排在键值规则前，避免把变量名切碎）、中文口令（密码是/口令：）、裸长 base64 密钥 | `src/core/memagent/layerRules.ts` `sanitizeL1` | `src/core/memagent/__tests__/refine.test.ts`「批次91」2 例 |
+| 配置真源：`%APPDATA%/MultiAgent Memory/quality-gate.json`（off/observe/block + 门槛/超时/上限/敏感开关），缺失=默认 block+0.7 | `src/shared/qualityGateConfig.ts`、`src/electron/main.ts`（`readQualityGateConfig` / `gateRuntime`，mtime 缓存） | 类型门禁 + 主进程装配 |
+| 界面：安全页「拦截记录」新增「模型判定无实际意义」中文名（沿用既有表格，未新增任何卡片/字段） | `src/web/security/L0FilteredCard.tsx` `FILTER_CODE_ZH` | `npm run typecheck` |
+
+> 门禁：`verify:fast` EXIT=0（458 文件 / 5,724 用例，Lines 84.37%）；`validate_project.py` 0 失败 / 282 既有警告；`generate.py --check` 同步。
+> C 闸：把 `cfg.mode === 'block'` 变异成 `'observe'` → 2 例红灯（拦截用例、observe 用例），`cp` 还原后 8/8 绿。
+> 实机：Agnes `agnes-2.5-flash` 三例判定符合预期（状态汇报 drop 0.95 / 踩坑 keep 0.9 / 连接串口令 sensitive=true）；智谱 `glm-4.7-flash` 当轮 429，属上游限流不是代码问题。
+> 脱敏审计（现库现查）：9,229 行 L1–L6 + 14,055 条 L0 信封，12 类敏感模式真实命中 0 条（5 处原始命中经逐条查证全为误报：VS Code state 键 `3805866975303481_…`、Python 装饰器 `@mcp.tool(`、脱敏测试样例订单号 `202610301234567890`）。
+> 2026-12-12 收口（用户拍板）：**不做 N 天观察期、不加观察期界面**，判无意义即拦；`review_days` 字段与 `model_blocked_count`、`l0-filtered-model-hint` 提示块已全部移除，原文仍密文留 L0 可随时「查看 / 重判」。
+> 完整复盘见 `specs/reports/SESSION-REVIEW-2026-12-12-quality-gate-model.md`。

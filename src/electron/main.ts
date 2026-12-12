@@ -119,7 +119,12 @@ import { runShareIpc } from './shareIpc.ts';
 import { exportShare } from '../core/memagent/share/index.ts';
 import { loadShareConfig } from '../core/memagent/share/config.ts';
 import type { ShareSessionSource } from '../core/memagent/share/types.ts';
-import { checkL0ToL1Quality } from '../core/memagent/qualityGate.ts';
+import { checkL0ToL1Quality, type ModelGateConfig } from '../core/memagent/qualityGate.ts';
+import type { ModelJudgeOptions } from '../core/memagent/modelGate.ts';
+import {
+  QUALITY_GATE_CONFIG_FILE, DEFAULT_QUALITY_GATE_CONFIG, normalizeQualityGateConfig,
+  type QualityGateConfig,
+} from '../shared/qualityGateConfig.ts';
 import { L0Vault } from '../core/memagent/l0vault.ts';
 import { demoteStubLayers, scanStubLayers } from '../core/memagent/legacyLayers.ts';
 import { purgeLedger, scanLedgerForReset } from '../core/memagent/ledgerReset.ts';
@@ -2180,7 +2185,9 @@ function registerL0Ipc(vault: L0Vault, collectorVector: JsVectorBackend, pending
         return { ok: false, error: denied };
       }
       const plain = await vault.decryptWithKey(blob.envelope);
-      // 先本地预判：避免把「仍会拦截」的原文交给 coreWrite 再落一条重复的 bak 标记
+      // 先本地预判：避免把「仍会拦截」的原文交给 coreWrite 再落一条重复的 bak 标记。
+      // 这里**故意只跑规则门**：人工「放行」是人的决定，不应该再被模型判定挡回来；
+      // coreWrite 侧仍会走完整门（规则+模型），若模型坚持判无意义会再拦一次并如实记审计。
       const quality = checkL0ToL1Quality(plain);
       if (!quality.ok) {
         actionLog('kernel', 'l0:filtered-rejudge-still-blocked', { backup_id: id, code: quality.code ?? '', user: gate.ctx.user_id });
@@ -2468,6 +2475,54 @@ let refineTimer: ReturnType<typeof setInterval> | null = null;
 let kernelShutdownPromise: Promise<void> | null = null;
 /** bootstrap 注册的统一退出执行器；before-quit 不能只等一个可能尚未创建的 promise。 */
 let requestKernelShutdown: (() => Promise<void>) | null = null;
+
+/* ---------- 批次91：质量门·模型判定运行时（2026-12-12 用户拍板） ---------- */
+
+/**
+ * 质量门模型判定配置：<应用数据目录>/quality-gate.json（Windows = %APPDATA%/MultiAgent Memory/）。
+ * 文件缺失 / 坏 JSON → 用默认档（block + 0.7），**不是**关掉模型层——用户明确要模型介入；
+ * mtime 缓存避免每条写入都读盘。
+ */
+let gateCfgCache: { mtimeMs: number; cfg: QualityGateConfig } | null = null;
+function readQualityGateConfig(): QualityGateConfig {
+  try {
+    const file = classifiedPath(USER_DATA, QUALITY_GATE_CONFIG_FILE);
+    const st = statSync(file);
+    if (gateCfgCache && gateCfgCache.mtimeMs === st.mtimeMs) return gateCfgCache.cfg;
+    const cfg = normalizeQualityGateConfig(JSON.parse(readFileSync(file, 'utf8')));
+    gateCfgCache = { mtimeMs: st.mtimeMs, cfg };
+    return cfg;
+  } catch {
+    return DEFAULT_QUALITY_GATE_CONFIG;
+  }
+}
+
+/**
+ * 判定器装配：借 llmGateway 的引擎与路由台账第一个模型（配置里指定 model 时以配置为准）。
+ * 网关不可用 / 不在台账里 → 返回空判定器，内核如实标 unavailable 并按 fail-open 放行（写审计）。
+ */
+function gateRuntime(): {
+  gateJudge: ModelJudgeOptions;
+  gateConfig: Partial<ModelGateConfig>;
+} {
+  const cfg = readQualityGateConfig();
+  const models = llmGateway ? llmGateway.listModels() : [];
+  return {
+    gateJudge: {
+      llm: cfg.model_gate === 'off' ? undefined : (llmGateway as unknown as ModelJudgeOptions['llm']),
+      model: cfg.model ?? models[0]?.model,
+      maxChars: cfg.max_chars,
+      timeoutMs: cfg.timeout_ms,
+    },
+    gateConfig: {
+      mode: cfg.model_gate,
+      minConfidence: cfg.min_confidence,
+      maxChars: cfg.max_chars,
+      timeoutMs: cfg.timeout_ms,
+      sensitiveScan: cfg.sensitive_scan,
+    },
+  };
+}
 
 const refineQueuePath = (): string => join(refineQueueDir, REFINE_QUEUE_FILE);
 
@@ -4722,7 +4777,7 @@ async function bootstrap(): Promise<void> {
     warmupTimer.unref?.();
   }
 
-  const mcp = runMcpServer({ storage, port: MCP_PORT, token: mcpToken, l0: l0Vault, l0Backup: l0BackupStore, tokenStore, memberStore, account: mcpBootstrapAccount, pending: mcpPendingStore, personal: personalStoreRef ?? undefined, hookStatusFile: classifiedPath(USER_DATA, HOOK_STATUS_FILE), reflectionProvider: () => llmGateway, reflectNotify: reflectNotifier.enqueue, hybrid, sessionStore: sessionStore ?? undefined, shareRoot: USER_DATA });
+  const mcp = runMcpServer({ storage, port: MCP_PORT, token: mcpToken, l0: l0Vault, l0Backup: l0BackupStore, tokenStore, memberStore, account: mcpBootstrapAccount, pending: mcpPendingStore, personal: personalStoreRef ?? undefined, hookStatusFile: classifiedPath(USER_DATA, HOOK_STATUS_FILE), reflectionProvider: () => llmGateway, reflectNotify: reflectNotifier.enqueue, hybrid, sessionStore: sessionStore ?? undefined, shareRoot: USER_DATA, ...gateRuntime() });
   mcp.ready
     .then((p) => { void mlog('bootstrap:mcp-listening', { port: p }); })
     .catch((e) => { void mlog('bootstrap:mcp-listen-error', String((e as Error)?.message ?? e)); });
@@ -4738,6 +4793,8 @@ async function bootstrap(): Promise<void> {
   const mcpHttp = runMcpHttpServer({
     storage, port: MCP_HTTP_PORT, token: mcpToken, l0: l0Vault, l0Backup: l0BackupStore, tokenStore, memberStore, account: mcpBootstrapAccount,
     hybrid,
+    // 批次91：MCP 内核是 stub，质量门的语义判定借主进程网关（配置按 quality-gate.json）
+    ...gateRuntime(),
     pending: mcpPendingStore,
     personal: personalStoreRef ?? undefined,
     strictRecallGate,
@@ -4805,7 +4862,7 @@ async function bootstrap(): Promise<void> {
           project_id: input.project_id,
           source_agent: input.source_agent,
         },
-        { storage, vector: webhookVector, account: tenantTriple, request_id: `req_wh_${Date.now()}`, now: Date.now(), l0: l0Vault, l0Backup: l0BackupStore },
+        { storage, vector: webhookVector, account: tenantTriple, request_id: `req_wh_${Date.now()}`, now: Date.now(), l0: l0Vault, l0Backup: l0BackupStore, ...gateRuntime() },
       );
       const filtered = r.dedup.action === 'filtered';
       return {
@@ -4871,7 +4928,7 @@ async function bootstrap(): Promise<void> {
               source_agent: it.agent,
               session_id: undefined,
             },
-            { storage, vector: collectorVector, account: tenantTriple, request_id: `req_daemon_${Date.now()}`, now: Date.now(), l0: l0Vault, l0Backup: l0BackupStore },
+            { storage, vector: collectorVector, account: tenantTriple, request_id: `req_daemon_${Date.now()}`, now: Date.now(), l0: l0Vault, l0Backup: l0BackupStore, ...gateRuntime() },
           );
         },
       });
@@ -5163,7 +5220,7 @@ async function bootstrap(): Promise<void> {
                 source_agent: input.source_agent,
                 session_id: input.session_id,
               },
-              { storage, vector: collectorVector, account: tenantTriple, request_id: `req_col_${Date.now()}`, now: Date.now(), l0: l0Vault, l0Backup: l0BackupStore },
+              { storage, vector: collectorVector, account: tenantTriple, request_id: `req_col_${Date.now()}`, now: Date.now(), l0: l0Vault, l0Backup: l0BackupStore, ...gateRuntime() },
             );
             if (r.mem_id) writtenIds.push(r.mem_id);
             return { mem_id: r.mem_id, dedup: r.dedup };
@@ -7173,6 +7230,7 @@ async function bootstrap(): Promise<void> {
             now: Date.now(),
             l0: l0Vault,
             l0Backup: l0BackupStore,
+            ...gateRuntime(),
           },
         );
         return { mem_id: r.mem_id };

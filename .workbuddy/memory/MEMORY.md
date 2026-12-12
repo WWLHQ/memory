@@ -71,3 +71,10 @@
 - 仍缺：`refresh/supersede/revoke` 在 `lifecycleProposal.ts:163` 无条件返回 `reflection_store_not_available`（S3）。
 - 事故教训：**变异验证禁用 `git checkout -- <file>` 还原**（会回滚该文件本轮全部未提交改动）→ 一律 `cp` 备份 + `cp` 还原。
 - 门禁：`npx tsc -p tsconfig.json` 不够，必须 `npm run typecheck`（含 `tsconfig.electron.json`）。
+
+## 10. 质量门·模型判定层（批次91，2026-12-12）
+- 真源 `src/core/memagent/modelGate.ts`（`MODEL_GATE_VERSION=1`，三态 keep/drop/unavailable）+ `src/shared/qualityGateConfig.ts`（配置 `%APPDATA%/MultiAgent Memory/quality-gate.json`：block / 0.7 / 6000ms→9000 / sensitive_scan）。
+- 铁律：解析失败绝不当 drop；超时/429/未接入一律 `unavailable` → **fail-open**（否则上游限流会连坐整批写入）。规则门先跑，`!ok` 不送模型。
+- `QUALITY_GATE_VERSION` 6→7，阻断码 `model_meaningless`；人工重判路径**只跑规则门**，不让模型再挡人的决定。
+- **用户 2026-12-12 18:42 拍板：不做 N 天观察期、不加观察期界面**，判无意义即拦；`review_days`/`model_blocked_count`/`l0-filtered-model-hint` 已移除，原文仍密文留 L0 可随时查看/重判。`qualityGateConfig.test.ts` 钉住「配置不再含观察期字段」。
+- 脱敏顺序坑：`sanitizeL1` 里**环境变量式密钥规则必须排在 `api_key=` 键值规则之前**，否则 `OPENAI_API_KEY=x` 被切成 `OPENAI_[API_KEY]`。

@@ -961,6 +961,10 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
         storage, vector, account, request_id, now: Date.now(), llm, llmModel: pick.model ?? undefined,
         l0: opts.l0,
         l0Backup: opts.l0Backup,
+        // 批次91：质量门模型判定沿用本次写入选中的模型；宿主显式注入判定器时优先用它
+        // （MCP 服务端内核是 stub，判定要借主进程网关）；stub 且无注入 → 如实标 unavailable。
+        gateJudge: opts.gateJudge ?? { llm: llm.isStub === true ? undefined : llm, model: pick.model ?? undefined },
+        gateConfig: opts.gateConfig,
       });
     } catch (e) {
       // 被拒写入也要能对账：把内核本次真实 request_id 带在错误详情上，界面不得伪造回执号
