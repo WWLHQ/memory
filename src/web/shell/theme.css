@@ -706,7 +706,9 @@ html[data-theme='dark'] .app-mark {
   max-width: 120px;
   overflow: hidden;
   text-overflow: ellipsis;
+  cursor: pointer;
 }
+.tb-role:hover { color: var(--accent); }
 
 .sb-spring, .tp-spring, .bp-spring { flex: 1 1 auto; }
 
@@ -1156,6 +1158,8 @@ html[data-theme='dark'] .app-mark {
   white-space: nowrap;
 }
 .vtab:hover { background: var(--surface3); color: var(--ink2); }
+.vtab.pinned { color: var(--accent); }
+.vtab.pinned .ic { flex: none; }
 .vtab.active {
   background: var(--surface);
   color: var(--tx);

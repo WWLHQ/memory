@@ -69,6 +69,8 @@ export type HostMethod =
   | 'storage:deleteMemory' | 'storage:appendAudit' | 'storage:queryAudit' | 'storage:countAudit'
   /** 批次81：列表页只读投影 / 审计聚合 / 记忆精简投影 */
   | 'storage:queryAuditLite' | 'storage:auditDigest' | 'storage:listMemoriesLean'
+  /** 2026-12-12：首页整页聚合（主进程一次算好） */
+  | 'storage:homeDigest'
   | 'storage:createProject' | 'storage:getProject' | 'storage:listProjects'
   | 'storage:location'
   | 'storage:openMemoryFile'
@@ -190,6 +192,7 @@ const CHANNEL_TO_NATIVE: Record<HostMethod, [string, string]> = {
   'storage:queryAuditLite': ['storage', 'queryAuditLite'],
   'storage:auditDigest': ['storage', 'queryAuditDigest'],
   'storage:listMemoriesLean': ['storage', 'listMemoriesLean'],
+  'storage:homeDigest': ['storage', 'queryHomeDigest'],
   'storage:createProject': ['storage', 'createProject'],
   'storage:getProject': ['storage', 'getProject'],
   'storage:listProjects': ['storage', 'listProjects'],

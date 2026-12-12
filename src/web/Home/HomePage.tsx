@@ -1,4 +1,4 @@
-// REQ-005 T9：首页装配容器（HomePage，§0.1/§0.2/§0.3 集成）
+﻿// REQ-005 T9：首页装配容器（HomePage，§0.1/§0.2/§0.3 集成）
 // 串起 TopBar + Dashboard + LoginModal；初始进入即首页（未登录态，不阻塞登录，§0.2 红线⑤）。
 // 登录成功 → useLogin 注入上下文 → 整页刷新为已登录（TopBar 变 + Dashboard 出数据）；登出 → 回灰置。
 // 未登录不阻塞：功能区灰置占位，仅顶栏「▶ 登录」可点（红线⑤）。
@@ -11,7 +11,7 @@ import { LoginModal } from './LoginModal.tsx';
 import type { SyncState } from '../../types/home.ts';
 import type { Form } from '../../types/agentOnboard.ts';
 import type { RawHomeFeed } from '../../home/dashboard.ts';
-import type { LayerGraph } from './layerGraph.ts';
+import type { LayerGraph } from '../../core/memagent/layerGraph.ts';
 import type { Gain } from '../../types/agentOnboard.ts';
 
 export interface HomePageProps {

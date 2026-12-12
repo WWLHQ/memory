@@ -1,8 +1,8 @@
-// 批次8-B 验收：图谱面板交互（筛选/搜索/缩放/详情/G3 遮罩/刷新/键盘/空态）
+﻿// 批次8-B 验收：图谱面板交互（筛选/搜索/缩放/详情/G3 遮罩/刷新/键盘/空态）
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import type { Memory } from '../../../core/memagent/types.ts';
-import { deriveLayerGraph } from '../layerGraph.ts';
+import { deriveLayerGraph } from '../../../core/memagent/layerGraph.ts';
 import { LayerGraphPanel } from '../LayerGraphPanel.tsx';
 
 const BASE = 1_700_000_000_000;

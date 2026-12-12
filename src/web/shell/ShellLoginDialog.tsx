@@ -50,8 +50,8 @@ export async function logoutCurrentSession(): Promise<{ backendAccepted: boolean
 export interface ShellLoginDialogProps {
   open: boolean;
   onClose: () => void;
-  /** 会话变化回传（登录成功 / 登出 / 会话失效）；壳层据此更新登录状态处 */
-  onSession: (ctx: TenantContext | null) => void;
+  /** 会话变化回传：reason=check 仅打开弹窗时的 /api/me 复核；login/logout 才是用户真的切换了会话 */
+  onSession: (ctx: TenantContext | null, reason: 'check' | 'login' | 'logout') => void;
 }
 
 interface DialogError {
@@ -83,7 +83,7 @@ export function ShellLoginDialog({ open, onClose, onSession }: ShellLoginDialogP
     if (!current) {
       setContext(null);
       setCheck('none');
-      onSession(null);
+      onSession(null, 'check');
       return;
     }
     let alive = true;
@@ -92,7 +92,7 @@ export function ShellLoginDialog({ open, onClose, onSession }: ShellLoginDialogP
       if (!alive) return;
       setContext(ctx);
       setCheck(ctx ? 'valid' : 'invalid');
-      onSession(ctx);
+      onSession(ctx, 'check');
     });
     return () => { alive = false; };
   }, [open, onSession]);
@@ -125,7 +125,7 @@ export function ShellLoginDialog({ open, onClose, onSession }: ShellLoginDialogP
         setContext(res.context);
         setCheck('valid');
         setPassword('');
-        onSession(res.context);
+        onSession(res.context, 'login');
         setNotice(`登录成功：${res.context.user_id} · 团队 ${res.context.team_id} · 角色 ${res.context.role === 'admin' ? '管理员' : '成员'}。会话已保存在本机。`);
         return;
       }
@@ -162,7 +162,7 @@ export function ShellLoginDialog({ open, onClose, onSession }: ShellLoginDialogP
       setSid(getStoredSessionId());
       setContext(null);
       setCheck('none');
-      onSession(null);
+      onSession(null, 'check');
     } finally {
       setBusy(false);
     }
@@ -178,7 +178,7 @@ export function ShellLoginDialog({ open, onClose, onSession }: ShellLoginDialogP
       setSid(null);
       setContext(null);
       setCheck('none');
-      onSession(null);
+      onSession(null, 'logout');
       setNotice(backendAccepted
         ? '已登出：后端已受理，本机会话已清除（其它视图回到只读）。'
         : `已清除本机会话；后端未确认登出（${homeBaseUrl()} 不可达或未受理）。`);

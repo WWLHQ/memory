@@ -230,4 +230,25 @@ describe('putMemory 归属校验（A7）', () => {
     await h.putMemory({ ...MEM, mem_id: 'm_priv_mine', project_id: 'P_mine', user_id: undefined }, 's_ok');
     expect((await storage.getMemory('m_priv_mine'))?.user_id).toBe('u1');
   });
+
+  // 2026-12-12：首页整页聚合——主进程一次读全量，但只把会话可见行算进数字
+  it('homeDigest：只统计会话可见的记忆与审计，无会话一律拒绝', async () => {
+    const { storage, h } = make(MEMBER);
+    await storage.putMemory({ ...MEM, mem_id: 'own', user_id: 'u1' });
+    await storage.putMemory({ ...MEM, mem_id: 'foreign', enterprise_id: 'e2', team_id: 't2', user_id: 'u9' });
+    await storage.appendAudit({ request_id: 'r_own', action: 'write', user_id: 'u1', enterprise_id: 'e1', team_id: 't1', ts: Date.now(), detail: {} });
+    await storage.appendAudit({ request_id: 'r_foreign', action: 'write', user_id: 'u9', enterprise_id: 'e2', team_id: 't2', ts: Date.now(), detail: {} });
+
+    await expect(h.homeDigest({}, undefined)).rejects.toThrow('需要登录');
+    const d = await h.homeDigest({ now: Date.now() }, 's_ok');
+    // 记忆：他租户整行不可见；审计同理
+    expect(d.facts.memories).toBe(1);
+    expect(d.facts.audits).toBe(1);
+    expect(d.raw.gains.find((g) => g.title === '累计记忆')?.big).toBe('1');
+    expect(d.raw.gains.find((g) => g.title === '累计动作')?.big).toBe('1');
+    expect(d.graph.nodes.map((n) => n.memId)).toEqual(['own']);
+    expect(d.strata.find((s) => s.layer === 'L1')?.count).toBe(1);
+    expect(d.pendingSync).toBe(0);
+    expect(d.lastReconcileAt).toBe(0);
+  });
 });

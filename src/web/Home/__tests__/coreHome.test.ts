@@ -35,7 +35,8 @@ describe('coreTraceLookup（首页 .rid 溯源真查 home 账本）', () => {
 
 // ---------- getHomeFeed（真实可算：内核账本聚合） ----------
 import type { StorageBackend, AuditRecord, Memory } from '../../../core/memagent/types.ts';
-import { getHomeFeed, L0_LOCK_ANOMALY_WINDOW_MS, type MirrorItem } from '../coreHome.ts';
+import { getHomeFeed, type MirrorItem } from '../coreHome.ts';
+import { L0_LOCK_ANOMALY_WINDOW_MS } from '../../../core/memagent/homeDigest.ts';
 
 function fakeStorage(opts: {
   audits?: AuditRecord[];
@@ -446,5 +447,71 @@ describe('getHomeFeed · 批次41-W L0 写密钥未解锁异常', () => {
     expect(list[0].title).toContain('L0 写密钥未解锁');
     expect(list[0].detail).toContain('1 条没入库');
     expect(list[0].request_id).toBe('req_after');
+  });
+});
+
+// ---------- 2026-12-12：首页数据装载迁到主进程聚合 ----------
+import { buildHomeDigest } from '../../../core/memagent/homeDigest.ts';
+
+describe('getHomeFeed 主进程聚合快路径（queryHomeDigest）', () => {
+  const now = Date.now();
+  const audits: AuditRecord[] = [
+    { request_id: 'r1', action: 'recall', ts: now - 60_000, detail: { query: 'q1', hits: 2, mems: ['mem_a', 'mem_b'], payload_tokens: 900, injected_tokens: 600, saved_tokens: 300 } },
+    { request_id: 'r2', action: 'recall', ts: now - 30_000, detail: { query: 'q2', hits: 1, mems: ['mem_a'], payload_tokens: 500 } },
+    { request_id: 'r3', action: 'write', ts: now - 10_000, detail: {} },
+    { request_id: 'r4', action: 'write', ts: now - 5_000, detail: { action: 'filtered_l0_to_l1' } },
+  ];
+  const memB = { ...memA, mem_id: 'mem_b', content: '第二条真实记忆' } as unknown as Memory;
+
+  function fastStorage(base: StorageBackend, counters: Record<string, number>): StorageBackend {
+    return {
+      ...base,
+      queryAudit: async () => { counters.audit++; return audits; },
+      listMemories: async () => { counters.list++; return [memA, memB]; },
+      listMemoriesLean: async () => { counters.lean++; return [memA, memB]; },
+      queryHomeDigest: async (o) => {
+        counters.digest++;
+        return buildHomeDigest({ memories: [memA, memB], audits, now: o?.now, sinceMs: o?.sinceMs, topN: 3 });
+      },
+    };
+  }
+
+  it('有 queryHomeDigest 时只走一次聚合：不再拉全量记忆 / 全量审计', async () => {
+    const counters = { digest: 0, audit: 0, list: 0, lean: 0 };
+    const feed = await getHomeFeed(fastStorage(fakeStorage({ audits, memories: [memA, memB] }), counters));
+    expect(counters).toEqual({ digest: 1, audit: 0, list: 0, lean: 0 });
+    expect(feed.storageError).toBeNull();
+    expect(feed.facts?.memories).toBe(2);
+    expect(feed.facts?.writeToday).toBe(1);
+    expect(feed.facts?.recallToday).toBe(2);
+  });
+
+  it('快路径与回退路径数字逐项一致（同一份账本，口径不分叉）', async () => {
+    const fallback = await getHomeFeed(fakeStorage({ audits, memories: [memA, memB] }));
+    const fast = await getHomeFeed(fastStorage(fakeStorage({ audits, memories: [memA, memB] }), { digest: 0, audit: 0, list: 0, lean: 0 }));
+    expect(fast.raw.gains).toEqual(fallback.raw.gains);
+    expect(fast.facts).toEqual(fallback.facts);
+    expect(fast.strata).toEqual(fallback.strata);
+    expect(fast.graph.nodes.map((n) => n.memId)).toEqual(fallback.graph.nodes.map((n) => n.memId));
+    expect(fast.raw.activeMemories).toEqual(fallback.raw.activeMemories);
+    expect(fast.raw.anomalies).toEqual(fallback.raw.anomalies);
+    expect(fast.effectGains).toEqual(fallback.effectGains);
+    expect(fast.recentRecalls).toEqual(fallback.recentRecalls);
+    expect(fast.recentMemories).toEqual(fallback.recentMemories);
+    expect(fast.sync).toEqual(fallback.sync);
+  });
+
+  it('聚合失败 → storageError 明示真实原因，mirror 兜底仍生效（不冒充空账本）', async () => {
+    const base = fakeStorage({ audits: [], memories: [] });
+    const broken: StorageBackend = {
+      ...base,
+      queryHomeDigest: async () => { throw new Error('EPERM: 账本被占用'); },
+    };
+    const feed = await getHomeFeed(broken, {
+      mirrorItems: [{ request_id: 'm1', action: 'llm_fallback', payload: { source: 'x', reason: 'y' } }],
+    });
+    expect(feed.storageError).toContain('账本被占用');
+    expect(feed.facts).toBeNull();
+    expect(feed.raw.anomalies?.map((a) => a.request_id)).toEqual(['m1']);
   });
 });

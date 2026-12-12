@@ -17,7 +17,7 @@ import { ContextMenu, type ContextMenuItem, type ContextMenuState } from './Cont
 import { ShellLoginDialog } from './ShellLoginDialog.tsx';
 import { CommandPalette } from './CommandPalette.tsx';
 import { loadOverview, type OverviewSnapshot } from './overview.ts';
-import { emptyLayerGraph } from '../Home/layerGraph.ts';
+import { emptyLayerGraph } from '../../core/memagent/layerGraph.ts';
 import { loadPendingWrites, type PendingWritesResult } from './taskpane.ts';
 import {
   BOTTOM_TABS, CMDS, NAV, PAGES, QUICK_VIEWS, findNav, flattenNav,
@@ -81,6 +81,8 @@ interface OpenTab {
   /** D4 页面初值：`?status=archived` / `#l0bar` */
   href?: string;
   unavailable?: string;
+  /** 钉住的页签不参与懒挂载淘汰：切走也保留 iframe（右键页签可切换） */
+  pinned?: boolean;
 }
 
 /**
@@ -459,15 +461,15 @@ export function Workspace() {
   }, [identityChecked, identity?.role]);
 
   /** 登录弹窗回传会话变化：更新身份与只读门禁；概览/状态栏随 sessionActive 自动重读真实数据 */
-  const onLoginSession = useCallback((ctx: TenantContext | null) => {
+  const onLoginSession = useCallback((ctx: TenantContext | null, reason: 'check' | 'login' | 'logout') => {
     setIdentity(ctx);
     setSessionActive(hasActiveSession());
-    if (ctx) {
-      // 2026-12-11：登录成功必须立刻关弹窗并重挂中心区 iframe。
-      // 否则子页仍拿着旧的未登录状态，用户看到「已登录」弹窗但首页一直提示先登录。
-      setLoginOpen(false);
-      setReloadNonce((n) => n + 1);
-    }
+    // 只有「本次真的登录成功」才关弹窗并重挂中心区 iframe。
+    // 2026-12-12 实测：点顶栏「成员」时弹窗会先做 /api/me 复核（reason=check），
+    // 旧逻辑把它当成登录成功 → 弹窗一闪即关、所有已挂载 iframe key 变化整页重挂，用户看到“相当于刷新界面”。
+    if (reason !== 'login') return;
+    setLoginOpen(false);
+    setReloadNonce((n) => n + 1);
   }, []);
 
   const active = useMemo(() => openTabs.find((t) => t.id === activeId) ?? openTabs[0], [activeId, openTabs]);
@@ -620,13 +622,25 @@ export function Workspace() {
     });
   }, [activeId]);
 
-  // 页签懒挂载（2026-12-12 内存治理）：把 iframe 常驻数钳在 MAX_MOUNTED_TABS。
-  // 保活顺序按最近使用排列（末尾最新）；关闭的页签自动剔除；切回已卸载的页签时本 effect 重新挂载它。
+  /** 钉住 / 取消钉住某个页签：钉住的页面切走也不卸载（代价是这部分渲染内存不回收） */
+  const togglePin = useCallback((id: string) => {
+    setOpenTabs((tabs) => tabs.map((t) => (t.id === id ? { ...t, pinned: !t.pinned } : t)));
+  }, []);
+
+  // 页签懒挂载（2026-12-12 内存治理）：非钉住页签的 iframe 常驻数钳在 MAX_MOUNTED_TABS；
+  // 钉住页签永久保留（由用户右键显式指定），切回已卸载页签时本 effect 重新挂载它。
   useEffect(() => {
     setMountedIds((prev) => {
       const openIds = new Set(openTabs.map((t) => t.id));
-      const alive = prev.filter((id) => openIds.has(id));
-      const next = [...alive.filter((id) => id !== activeId), activeId].slice(-MAX_MOUNTED_TABS);
+      const pinnedIds = openTabs.filter((t) => t.pinned).map((t) => t.id);
+      const pinnedSet = new Set(pinnedIds);
+      const recent = prev
+        .filter((id) => openIds.has(id) && !pinnedSet.has(id))
+        .filter((id) => id !== activeId);
+      const keepRecent = [...recent, ...(openIds.has(activeId) ? [activeId] : [])]
+        .slice(-MAX_MOUNTED_TABS)
+        .filter((id) => !pinnedSet.has(id));
+      const next = [...pinnedIds, ...keepRecent];
       return next.length === prev.length && next.every((id, i) => id === prev[i]) ? prev : next;
     });
   }, [activeId, openTabs]);
@@ -733,6 +747,13 @@ export function Workspace() {
     const others = openTabs.filter((x) => x.id !== t.id);
     openCtxMenu(e.clientX, e.clientY, `标签：${t.label}`, 'tabmenu', [
       {
+        id: 'pin', icon: 'pin',
+        label: t.pinned ? '取消钉住（切走后允许卸载）' : '钉住此标签（切走也不卸载）',
+        disabled: !t.page, reason: '无页面的标签没有 iframe 可保活',
+        run: () => togglePin(t.id),
+      },
+      { id: 'sep0', sep: true },
+      {
         id: 'close', icon: 'x', label: '关闭此标签',
         disabled: openTabs.length <= 1, reason: '至少保留一个标签（概览）',
         run: () => closeTab(t.id),
@@ -750,7 +771,7 @@ export function Workspace() {
         run: () => { if (t.page) copyText(pageUrl(t.page, t.href), `已复制标签地址：${pageUrl(t.page, t.href)}`); },
       },
     ]);
-  }, [openTabs, closeTab, closeOthers, openCtxMenu, runShellAction, copyText]);
+  }, [openTabs, closeTab, closeOthers, openCtxMenu, runShellAction, copyText, togglePin]);
 
   const openInspContext = useCallback((e: ReactMouseEvent) => {
     e.preventDefault();
@@ -1282,7 +1303,16 @@ export function Workspace() {
           <span
             className="tb-role"
             data-testid="shell-role"
-            title={identity ? `账号 ${identity.user_id} · 团队 ${identity.team_id}` : '未确认身份'}
+            role="button"
+            tabIndex={0}
+            aria-label={identity ? '打开登录与会话弹窗（账号 / 团队 / 登出）' : '打开登录弹窗'}
+            onClick={() => setLoginOpen(true)}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setLoginOpen(true); } }}
+            title={identity
+              ? `账号 ${identity.user_id} · 团队 ${identity.team_id} · 角色 ${identity.role === 'admin' ? '管理员' : '成员'}（点击查看 / 登出）`
+              : sessionActive
+                ? '本机会话标记存在（localStorage），身份尚未经 /api/me 确认（点击打开登录 / 会话弹窗）'
+                : '未登录：点击打开登录弹窗（真实 POST /api/login）'}
           >{identity
             ? `${identity.role === 'admin' ? 'admin · 管理员' : 'member · 成员'}`
             : (sessionActive ? '已登录 · 待确认' : '只读会话')}</span>
@@ -1385,11 +1415,13 @@ export function Workspace() {
             {openTabs.map((t) => (
               <div
                 key={t.id}
-                className={`vtab${t.id === activeId ? ' active' : ''}`}
+                className={`vtab${t.id === activeId ? ' active' : ''}${t.pinned ? ' pinned' : ''}`}
                 onClick={() => setActiveId(t.id)}
                 onContextMenu={(e) => openTabContext(t, e)}
                 data-testid={`shell-tab-${t.id}`}
+                title={t.pinned ? `${t.label}（已钉住：切走不卸载）` : t.label}
               >
+                {t.pinned && <Icon name="pin" size={9} />}
                 {t.label}
                 <button
                   className="vtab-close"

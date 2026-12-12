@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import type { OverviewSnapshot } from '../../shell/overview.ts';
-import { emptyLayerGraph } from '../../Home/layerGraph.ts';
+import { emptyLayerGraph } from '../../../core/memagent/layerGraph.ts';
 
 const h = vi.hoisted(() => ({
   loadOverview: vi.fn(),

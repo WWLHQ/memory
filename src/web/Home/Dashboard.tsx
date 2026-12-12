@@ -1,4 +1,4 @@
-// REQ-005 T7：首页 Dashboard 区块组件（功劳 + 异常 + 活跃 + 待办，§0.2）
+﻿// REQ-005 T7：首页 Dashboard 区块组件（功劳 + 异常 + 活跃 + 待办，§0.2）
 // 结构对齐 design/ui/登录与首页_原型.html：.gains(#gains)/.gain/.dash-grid(#dashGrid)/.stat/.list/.rid/.off-placeholder
 // 未登录：整体灰置（.off-placeholder），不渲染数据；已登录：填数据 + 数字可点溯源 .rid → onTrace(request_id)。
 // 功劳 4 卡复用 REQ-003 Gains 组件（与效果证据区同构，避免重复实现）。
@@ -12,7 +12,7 @@ import { Gains } from '../AgentOnboard/Gains.tsx';
 import type { SyncState } from '../../types/home.ts';
 import type { Gain } from '../../types/agentOnboard.ts';
 import { LayerGraphPanel } from './LayerGraphPanel.tsx';
-import { emptyLayerGraph, type LayerGraph } from './layerGraph.ts';
+import { emptyLayerGraph, type LayerGraph } from '../../core/memagent/layerGraph.ts';
 import { humanErrorText } from '../shared/kernelLoad.tsx';
 
 export interface DashboardProps {

@@ -1,4 +1,4 @@
-// 壳层「概览」数据条（批次48 S2）：只从真实链路取值，逐项标明来源与失败原因。
+﻿// 壳层「概览」数据条（批次48 S2）：只从真实链路取值，逐项标明来源与失败原因。
 //
 // 数据源：
 //   · 内核账本 getHomeFeed(getKernelStorage()) —— 累计记忆 / 累计动作（审计条数）/ 近 1h 调用 / 冲突标记
@@ -10,21 +10,22 @@
 
 import { homeBaseUrl } from '../backend.ts';
 import { hasActiveSession } from '../Home/crossTabAuth.ts';
-import { getHomeFeed, emptySync, type HomeRecentMemory } from '../Home/coreHome.ts';
-import { emptyLayerGraph, type LayerGraph } from '../Home/layerGraph.ts';
+import { getHomeFeed, emptySync } from '../Home/coreHome.ts';
+import { emptyLayerGraph, type LayerGraph } from '../../core/memagent/layerGraph.ts';
 import type { RawHomeFeed } from '../../home/dashboard.ts';
 import { getKernelStorage } from '../kernel.ts';
 import { currentSessionId } from '../shared/session.ts';
 import { hostCall, hostCapability } from '../../desktop/hostBridge.ts';
 import { loadL0Write } from './statusbar.ts';
 import type { Gain } from '../../types/agentOnboard.ts';
-import type { HomeFacts, HomeRecallRow, HomeStrataCount } from '../Home/coreHome.ts';
+import type { HomeFacts, HomeRecallRow, HomeRecentMemory, HomeStrataCount } from '../../core/memagent/homeDigest.ts';
+import { digestAuditRows } from '../../core/memagent/ledgerView.ts';
 import type { AuditRecord } from '../../core/memagent/types.ts';
 import { refineQueueState, refineQueueAvailable, type RefineQueueView } from '../params/refineQueue.ts';
 import { hostLlmAvailable, type LlmEngineView } from '../hostLlm.ts';
 import { getDataRoot } from '../memory/dataRoot.ts';
 import { humanErrorText } from '../shared/kernelLoad.tsx';
-import { computeSavedPct } from '../shared/savedPct.ts';
+import { computeSavedPct } from '../../core/memagent/savedPct.ts';
 import type { McpWireState } from '../../agentOnboard/mcpClients.ts';
 import type { SystemUsageSnapshot } from '../../shared/systemUsage.ts';
 import { coreListConflicts } from '../../core/memagent/conflict.ts';
@@ -395,7 +396,12 @@ function todayStartUtc8(): number {
   return Date.UTC(nowUtc8.getUTCFullYear(), nowUtc8.getUTCMonth(), nowUtc8.getUTCDate()) - 8 * 3600_000;
 }
 
-/** 一次全量审计读取，同口径派生三块面板（最近审计 / 今日概览 / TOKEN 节省率），任一失败共用同一原因 */
+/**
+ * 一次审计聚合（主进程算好）派生三块面板（最近审计 / 今日概览 / TOKEN 节省率）。
+ * 2026-12-12：不再把整本审计（本机实测 88k 行）搬进渲染层只为 3 个数字 + 8 行明细，
+ * 改由 AuditDigest 一次带回：全量计数 + 今日分动作计数 + 采样省/注入 + payload 序列 + 最近 N 行。
+ * 后端未提供聚合时回退到本地 digestAuditRows（同一份纯函数，口径一致）。
+ */
 async function loadAuditPanels(recentLimit: number): Promise<{
   recent: OverviewRecentAudits;
   today: OverviewTodayPanel;
@@ -405,55 +411,39 @@ async function loadAuditPanels(recentLimit: number): Promise<{
   const emptyToday: OverviewTodayPanel = { ok: false, write: 0, recall: 0, graft: 0, filtered: 0, error: null };
   const emptyToken: OverviewTokenPanel = { ok: false, savedPct: null, recallCount: 0, savedTokens: 0, series: [], error: null };
   try {
-    const audits = await getKernelStorage().queryAudit({});
-    const dayStart = todayStartUtc8();
-    const isToday = (a: AuditRecord) => typeof a.ts === 'number' && a.ts >= dayStart;
-    const recallToday = audits.filter((a) => a.action === 'recall' && isToday(a));
-    const writeRec = audits.filter((a) => a.action === 'write' && isToday(a));
+    const storage = getKernelStorage();
+    const opts = { since: Date.now() - 3_600_000, dayStart: todayStartUtc8(), topN: 0, recentLimit };
+    const digest = storage.queryAuditDigest
+      ? await storage.queryAuditDigest(opts)
+      : digestAuditRows(await storage.queryAudit({}), opts);
     // 质量门拦下的写入 detail.action='filtered_l0_to_l1'（qualityGate.filteredAuditDetail）；其余 write = 入库成功
     const today: OverviewTodayPanel = {
       ok: true,
-      write: writeRec.filter((a) => asRecord(a.detail).action !== 'filtered_l0_to_l1').length,
-      recall: recallToday.length,
-      graft: audits.filter((a) => a.action === 'graft' && isToday(a)).length,
-      filtered: writeRec.filter((a) => asRecord(a.detail).action === 'filtered_l0_to_l1').length,
+      write: digest.today.write,
+      recall: digest.today.recall,
+      graft: digest.today.graft,
+      filtered: digest.today.filtered,
       error: null,
     };
     // TOKEN 节省率：今日召回真实省量 ÷（省量 + 注入），与成本节省同源；旧账无省量字段 → 未采样。
-    // sparkline 仍取今日召回倒序 payload_tokens（真实序列，用于看注入量走势）。
-    const payloads = recallToday
-      .map((a) => Number(asRecord(a.detail).payload_tokens))
-      .filter((n) => Number.isFinite(n) && n >= 0);
-    const series = [...payloads].reverse().slice(-12);
-    let sampledSaved = 0;
-    let sampledInjected = 0;
-    let samples = 0;
-    for (const a of recallToday) {
-      const d = asRecord(a.detail);
-      const saved = Number(d.saved_tokens);
-      const injected = Number(d.injected_tokens ?? d.payload_tokens);
-      if (Number.isFinite(saved) && saved >= 0 && Number.isFinite(injected) && injected >= 0) {
-        samples++;
-        sampledSaved += saved;
-        sampledInjected += injected;
-      }
-    }
-    const savedPct = samples > 0 ? computeSavedPct(sampledSaved, sampledInjected) : null;
-    const savedTokens = Math.round(sampledSaved);
+    // sparkline 取今日召回 payload_tokens 真实序列（口径见 AuditDigestToday.recallPayloadSeries）。
+    const savedPct = digest.today.sampledCount > 0
+      ? computeSavedPct(digest.today.sampledSaved, digest.today.sampledInjected)
+      : null;
     const token: OverviewTokenPanel = {
       ok: true,
       savedPct,
-      recallCount: recallToday.length,
-      savedTokens,
-      series,
+      recallCount: digest.today.recall,
+      savedTokens: Math.round(digest.today.sampledSaved),
+      series: digest.today.recallPayloadSeries,
       error: null,
     };
-    const rows = audits.slice(-recentLimit).reverse().map((a) => ({
+    const rows = digest.recent.map((a) => ({
       t: typeof a.ts === 'number' ? fmtClock(a.ts) : '无时间戳',
       action: a.action,
       memo: auditMemo(a),
     }));
-    const recent: OverviewRecentAudits = { ok: true, rows, total: audits.length, error: null };
+    const recent: OverviewRecentAudits = { ok: true, rows, total: digest.total, error: null };
     return { recent, today, token };
   } catch (e) {
     const reason = `账本读不到：${describeError(e)}`;

@@ -1,4 +1,4 @@
-// 首页 L1–L6 关系图谱交互面板（批次8-B）：
+﻿// 首页 L1–L6 关系图谱交互面板（批次8-B）：
 // 深色 SVG 画布（点阵底纹 + 六层轨道 + 记忆卫星），支持按层筛选、搜索、拖拽平移、Ctrl/⌘+滚轮缩放、
 // 悬停高亮与提示、点击详情抽屉、刷新真实聚合。全部数据来自 layerGraph 推导（真实账本，无演示节点）。
 // 交互动作写结构化日志（scope=home）；搜索只记长度与命中数，绝不落用户输入原文。
@@ -20,7 +20,7 @@ import {
   type GraphLayerId,
   type LayerGraph,
   type MemoryGraphNode,
-} from './layerGraph.ts';
+} from '../../core/memagent/layerGraph.ts';
 import { layoutLayerGraph } from './layerGraphLayout.ts';
 
 export interface LayerGraphPanelProps {

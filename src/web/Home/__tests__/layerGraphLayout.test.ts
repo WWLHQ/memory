@@ -1,7 +1,7 @@
-// 批次8-A 验收：L1–L6 图谱确定性布局（六层轨道/边界/连线端点/无随机抖动）
+﻿// 批次8-A 验收：L1–L6 图谱确定性布局（六层轨道/边界/连线端点/无随机抖动）
 import { describe, expect, it } from 'vitest';
 import type { Memory } from '../../../core/memagent/types.ts';
-import { deriveLayerGraph } from '../layerGraph.ts';
+import { deriveLayerGraph } from '../../../core/memagent/layerGraph.ts';
 import { layoutLayerGraph } from '../layerGraphLayout.ts';
 
 const BASE = 1_700_000_000_000;

@@ -1,7 +1,7 @@
 // 壳层渲染行为（批次48 S1）：导航、不可用态、状态栏诚实口径、底部标签。
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { setTestOverride } from '../../Home/crossTabAuth.ts';
+import { clearStoredSessionId, setTestOverride, storeSessionId } from '../../Home/crossTabAuth.ts';
 import { PAGES } from '../views.ts';
 import { SELECTION_MSG } from '../../shared/selectionChannel.ts';
 import { SHELL_GOTO_MSG } from '../../shared/shellNavigate.ts';
@@ -46,6 +46,16 @@ const m = vi.hoisted(() => ({
 vi.mock('../overview.ts', () => ({
   loadOverview: vi.fn(async () => m.defaultOverview),
 }));
+
+// 登录态复核对 /api/me 的真实请求在组件单测里不可达；默认返回 null（等价未登录），
+// 需要“已登录”场景的用例通过 sessionMock.ctx 注入。
+const sessionMock = vi.hoisted(() => ({
+  ctx: null as null | { session_id: string; user_id: string; team_id: string; role: 'admin' | 'member' },
+}));
+vi.mock('../../shared/session.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../shared/session.ts')>();
+  return { ...actual, fetchSessionContext: vi.fn(async () => sessionMock.ctx) };
+});
 
 vi.mock('../taskpane.ts', () => ({
   loadPendingWrites: vi.fn(),
@@ -190,6 +200,63 @@ describe('工作台壳层', () => {
     expect((container.querySelector('[data-tab-id="retrieval"] iframe.page-frame') as HTMLIFrameElement).getAttribute('src'))
       .toContain('/retrieval.html');
     expect(container.querySelectorAll('iframe.page-frame').length).toBe(MAX_MOUNTED_TABS);
+  });
+
+  it('钉住页签：钉住后切走也不卸载，取消钉住立即回到淘汰范围（2026-12-12）', async () => {
+    const { container } = await renderShell();
+    // 右键首页 → 钉住
+    fireEvent.contextMenu(screen.getByTestId('shell-tab-home'));
+    fireEvent.click(screen.getByTestId('ctx-tabmenu-pin'));
+    expect(screen.getByTestId('shell-tab-home').className).toContain('pinned');
+
+    const clickNav = async (name: RegExp) => {
+      await act(async () => { fireEvent.click(screen.getByRole('treeitem', { name })); });
+      await act(async () => { await Promise.resolve(); });
+    };
+    await clickNav(/^检索$/);
+    await clickNav(/^记忆库$/);
+    await clickNav(/^个人记忆$/);
+    await clickNav(/^层级管理$/);
+
+    // 钉住的首页不参与淘汰：保活上限之外仍保留 iframe
+    expect(container.querySelector('[data-tab-id="home"] iframe.page-frame')).toBeTruthy();
+    expect(container.querySelectorAll('iframe.page-frame').length).toBe(MAX_MOUNTED_TABS + 1);
+
+    // 取消钉住 → 立即按最近使用重新淘汰，首页 iframe 被卸载
+    fireEvent.contextMenu(screen.getByTestId('shell-tab-home'));
+    fireEvent.click(screen.getByTestId('ctx-tabmenu-pin'));
+    await waitFor(() => {
+      expect(container.querySelector('[data-tab-id="home"] iframe')).toBeNull();
+    });
+    expect(screen.getByTestId('shell-tab-home').className).not.toContain('pinned');
+  });
+
+  it('顶栏「member · 成员」文字本身也是登录入口（用户点文字时不再无反应）', async () => {
+    await renderShell();
+    expect(screen.queryByTestId('shell-login-modal')).toBeNull();
+    fireEvent.click(screen.getByTestId('shell-role'));
+    expect(screen.getByTestId('shell-login-modal')).toBeInTheDocument();
+    expect(screen.getByTestId('slm-account')).toBeInTheDocument();
+  });
+
+  it('已登录时点「成员」只展示会话弹窗，不再关弹窗+整页重挂（实测“相当于刷新界面”）', async () => {
+    storeSessionId('sid-open-check');
+    sessionMock.ctx = { session_id: 'sid-open-check', user_id: '13838528400', team_id: 't1', role: 'member' };
+    try {
+      const { container } = await renderShell();
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      const frameBefore = container.querySelector('[data-tab-id="home"] iframe');
+      expect(frameBefore).toBeTruthy();
+      fireEvent.click(screen.getByTestId('shell-avatar'));
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      expect(screen.getByTestId('shell-login-modal')).toBeInTheDocument();
+      expect(screen.getByTestId('slm-session-account')).toHaveTextContent('13838528400');
+      // 首页 iframe 没有被 reloadNonce 重挂（同一节点）
+      expect(container.querySelector('[data-tab-id="home"] iframe')).toBe(frameBefore);
+    } finally {
+      sessionMock.ctx = null;
+      clearStoredSessionId();
+    }
   });
 
   it('写锁信号到达壳层 → 首页 iframe 被重挂（修复轮5：首页是后台 iframe，会错过 storage 事件，且 iframe 内 focus/visibilitychange 对「切换 shell 标签」无效，必须由壳层 native 顶层可靠驱动重挂）', async () => {

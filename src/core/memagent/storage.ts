@@ -1,6 +1,8 @@
 // StorageBackend 接口实现（§5.3）：InMemoryStorage 用于测试/演示；
 // FileStorage（fileStorage.ts，桌面/CLI 本地库 = P0 主源）/ ServerStorage / SystemStorage 为各端实现（接口同构）。
-import type { AuditDigest, AuditQueryFilter, AuditRecord, CreateProjectInput, Filter, ListProjectsFilter, Memory, ProjectRecord, StorageBackend } from './types.ts';
+import type { AuditDigest, AuditDigestOpts, AuditQueryFilter, AuditRecord, CreateProjectInput, Filter, ListProjectsFilter, Memory, ProjectRecord, StorageBackend } from './types.ts';
+import type { HomeDigest } from './homeDigest.ts';
+import { buildHomeDigest } from './homeDigest.ts';
 import { IpcStorageBackend, StorageReadCache } from '../../desktop/ipcStorage.ts';
 import { hostCall, hostCapability } from '../../desktop/hostBridge.ts';
 import { auditAgentOf } from './auditLog.ts';
@@ -41,13 +43,17 @@ class HostBridgeStorage implements StorageBackend {
     return this.cache.read('queryAuditLite', JSON.stringify(filter ?? {}),
       () => hostCall<AuditRecord[]>('storage:queryAuditLite', [filter]), (v) => v.slice());
   }
-  queryAuditDigest(opts: { since: number; dayStart: number; topN?: number }): Promise<AuditDigest> {
+  queryAuditDigest(opts: AuditDigestOpts): Promise<AuditDigest> {
     // digest 体积只有几十个数字，不需要缓存合流（每次都是账本当前真值）
     return hostCall<AuditDigest>('storage:auditDigest', [opts]);
   }
   listMemoriesLean(filter: Filter): Promise<Memory[]> {
     return this.cache.read('listMemoriesLean', JSON.stringify(filter ?? {}),
       () => hostCall<Memory[]>('storage:listMemoriesLean', [filter]), (v) => v.slice());
+  }
+  queryHomeDigest(opts: { sinceMs?: number; now?: number; topN?: number }): Promise<HomeDigest> {
+    // 整页聚合：主进程一次算好，跨进程只下发数字与图谱节点（不缓存——账本当前真值才有意义）
+    return hostCall<HomeDigest>('storage:homeDigest', [opts]);
   }
   // ── 批次46-D6：项目注册表（渲染→主进程转发）──
   createProject(input: CreateProjectInput): Promise<ProjectRecord> { return hostCall<ProjectRecord>('storage:createProject', [input]); }
@@ -427,12 +433,23 @@ export class InMemoryStorage implements StorageBackend {
     return projectAuditRows(await this.queryAudit(filter));
   }
 
-  async queryAuditDigest(opts: { since: number; dayStart: number; topN?: number }): Promise<AuditDigest> {
+  async queryAuditDigest(opts: AuditDigestOpts): Promise<AuditDigest> {
     return digestAuditRows(this.audits, opts);
   }
 
   async listMemoriesLean(filter: Filter): Promise<Memory[]> {
     return projectMemoryRowsLean(await this.listMemories(filter));
+  }
+
+  /** 首页整页聚合：内存后端就地算，供测试与 CLI 走与桌面主进程同一条路径 */
+  async queryHomeDigest(opts: { sinceMs?: number; now?: number; topN?: number } = {}): Promise<HomeDigest> {
+    return buildHomeDigest({
+      memories: await this.listMemories({}),
+      audits: this.audits.slice(),
+      now: opts.now,
+      sinceMs: opts.sinceMs,
+      topN: opts.topN,
+    });
   }
 
   /** 测试辅助 */

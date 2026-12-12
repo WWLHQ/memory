@@ -3,8 +3,8 @@
 import type { L0BlobStore, L0BlobMeta } from './l0Store.ts';
 import type { PendingStore, WriteKnobs } from './pendingWrites.ts';
 import type { LayerViolationCode } from './layerRules.ts';
-import type { AuditDigest } from './ledgerView.ts';
-export type { AuditDigest } from './ledgerView.ts';
+import type { AuditDigest, AuditDigestOpts } from './ledgerView.ts';
+export type { AuditDigest, AuditDigestOpts } from './ledgerView.ts';
 
 /** 端形态（19.10 端谱） */
 export type Form = 'desktop' | 'web' | 'mobile' | 'mac' | 'linux' | 'cli';
@@ -1268,9 +1268,16 @@ export interface StorageBackend {
    */
   queryAuditLite?(filter: AuditQueryFilter): Promise<AuditRecord[]>;
   /** 可选：审计聚合摘要（主进程一次算好；未实现时调用方用 queryAudit 本地算同一口径） */
-  queryAuditDigest?(opts: { since: number; dayStart: number; topN?: number }): Promise<AuditDigest>;
+  queryAuditDigest?(opts: AuditDigestOpts): Promise<AuditDigest>;
   /** 可选：记忆列表精简投影（首页/图谱/统计用；正文只留一句摘要，分层与关系字段全保留） */
   listMemoriesLean?(filter: Filter): Promise<Memory[]>;
+  /**
+   * 可选（2026-12-12）：首页整页聚合（主进程一次算好）。
+   * 与 AuditDigest 同一思路：全量口径一个不少，但跨进程只下发数字与最多 120 个图谱节点，
+   * 渲染层不再为首页拉 listMemoriesLean 全量（本机实测 9,209 行）。
+   * 未实现的后端（纯浏览器直连 HTTP）回退旧的 queryAuditDigest + listMemoriesLean 组合。
+   */
+  queryHomeDigest?(opts: { sinceMs?: number; now?: number; topN?: number }): Promise<import('./homeDigest.ts').HomeDigest>;
   /** 可选：按同一过滤条件计数（分页页脚用）。未实现时调用方只可按 queryAudit 结果计数。 */
   countAudit?(filter: AuditQueryFilter): Promise<number>;
   /** 批量写入模式（会话采集等大批量入库）：begin 后写操作延迟落盘，commit 一次性持久化。

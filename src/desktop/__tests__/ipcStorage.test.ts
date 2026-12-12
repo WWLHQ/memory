@@ -118,4 +118,23 @@ describe('IpcStorageBackend 读合并与缓存', () => {
     await b.queryAudit({ action: 'recall' });
     expect(ipc.queryAudit).toHaveBeenCalledTimes(2);
   });
+
+  it('2026-12-12：TTL 到期后缓存条目必须被真正删除，不许把全量账本副本常驻在渲染进程', async () => {
+    vi.useFakeTimers();
+    try {
+      const ipc = fakeIpc();
+      const b = new IpcStorageBackend(ipc);
+      await b.listMemories({});
+      const recent = (b as unknown as { cache: { recent: Map<string, unknown> } }).cache.recent;
+      expect(recent.size).toBe(1);
+      // 即使之后没人再读同一 filter，定时清理也必须把条目释放掉
+      await vi.advanceTimersByTimeAsync(1300);
+      expect(recent.size).toBe(0);
+      // 再读必须重新走 IPC（不能命中已过期条目）
+      await b.listMemories({});
+      expect(ipc.listMemories).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

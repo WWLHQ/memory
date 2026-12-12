@@ -1,4 +1,4 @@
-// 批次8-A 验收：L1–L6 图谱数据推导（真实账本口径 + G3 隐私 + 合并/冲突关系 + 截断）
+﻿// 批次8-A 验收：L1–L6 图谱数据推导（真实账本口径 + G3 隐私 + 合并/冲突关系 + 截断）
 import { describe, expect, it } from 'vitest';
 import type { Memory } from '../../../core/memagent/types.ts';
 import {
@@ -6,7 +6,7 @@ import {
   emptyLayerGraph,
   memoryLayerText,
   GRAPH_LAYERS,
-} from '../layerGraph.ts';
+} from '../../../core/memagent/layerGraph.ts';
 
 const BASE = 1_700_000_000_000;
 

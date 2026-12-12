@@ -14,6 +14,8 @@ export const IPC = {
   storageQueryAuditLite: 'storage:queryAuditLite',
   storageAuditDigest: 'storage:auditDigest',
   storageListMemoriesLean: 'storage:listMemoriesLean',
+  /** 2026-12-12：首页整页聚合（记忆侧四卡/图谱/层级/最近入库 + 审计侧数字一次算好） */
+  storageHomeDigest: 'storage:homeDigest',
   storageCreateProject: 'storage:createProject',
   storageGetProject: 'storage:getProject',
   storageListProjects: 'storage:listProjects',

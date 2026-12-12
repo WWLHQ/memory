@@ -219,6 +219,42 @@ describe('审计聚合（digestAuditRows）', () => {
     expect(d.total).toBe(0);
     expect(d.recallTop).toEqual([]);
     expect(d.lastSyncTs).toBe(0);
-    expect(Number.isNaN(d.recall.hitsSum)).toBe(false);
+    expect(d.recent).toEqual([]);
+    expect(Number.isNaN(d.recall.hitsSum)).toBe(false);  });
+
+  // 2026-12-12：首页三面板（最近审计 / 今日概览 / TOKEN 走势）改用 digest 的当日明细
+  it('今日明细口径：write 去掉质量门拦下、recall 采样累计、payload 序列与旧实现同序', () => {
+    const dayStart = 1_000;
+    const rows = [
+      audit({ request_id: 'w1', action: 'write', ts: 1_100, detail: {} }),
+      audit({ request_id: 'w2', action: 'write', ts: 1_200, detail: { action: 'filtered_l0_to_l1' } }),
+      audit({ request_id: 'w3', action: 'write', ts: 200, detail: {} }), // 昨天：不计今日
+      audit({ request_id: 'g1', action: 'graft', ts: 1_150, detail: {} }),
+      audit({ request_id: 'c1', action: 'recall', ts: 1_300, detail: { payload_tokens: 100, injected_tokens: 80, saved_tokens: 20 } }),
+      audit({ request_id: 'c2', action: 'recall', ts: 1_400, detail: { payload_tokens: 200 } }),
+      audit({ request_id: 'c3', action: 'recall', ts: 1_500, detail: { payload_tokens: 300, injected_tokens: 250, saved_tokens: 50 } }),
+    ];
+    const d = digestAuditRows(rows, { since: 1_000, dayStart, topN: 0 });
+    expect(d.today).toMatchObject({ write: 1, filtered: 1, recall: 3, graft: 1 });
+    expect(d.today.sampledCount).toBe(2);
+    expect(d.today.sampledSaved).toBe(70);
+    expect(d.today.sampledInjected).toBe(330);
+    // 与旧实现逐字同序：[...payloads].reverse().slice(-12)
+    expect(d.today.recallPayloadSeries).toEqual([300, 200, 100]);
+    expect(d.recent).toEqual([]);
+  });
+
+  it('recentLimit>0 才下发最近 N 行（最新在前、按列表投影截断正文）', () => {
+    const rows = [
+      audit({ request_id: 'a1', action: 'write', ts: 1, detail: { query: 'q'.repeat(400) } }),
+      audit({ request_id: 'a2', action: 'recall', ts: 2, detail: { query: 'q2' } }),
+      audit({ request_id: 'a3', action: 'llm_fallback', ts: 3, detail: { reason: 'quota' } }),
+    ];
+    const d = digestAuditRows(rows, { since: 0, dayStart: 0, recentLimit: 2 });
+    expect(d.recent.map((a) => a.request_id)).toEqual(['a3', 'a2']);
+    expect(d.total).toBe(3);
+    // 投影后长字符串必须带截断标注（未取到的行不改变语义）
+    const full = digestAuditRows(rows, { since: 0, dayStart: 0, recentLimit: 3 });
+    expect(String((full.recent[2].detail as Record<string, unknown>).query).endsWith(TRUNCATED_MARK)).toBe(true);
   });
 });

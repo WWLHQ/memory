@@ -8,7 +8,7 @@ import {
   type LayerHubNode,
   type MemoryGraphNode,
   type GraphEdgeKind,
-} from './layerGraph.ts';
+} from '../../core/memagent/layerGraph.ts';
 
 export interface LayoutPoint {
   x: number;

@@ -3,6 +3,7 @@
 // 本文件只依赖类型，无任何 node 引入，可安全打进浏览器包（浏览器实际不会走到 IpcStorageBackend）。
 import type {
   AuditDigest,
+  AuditDigestOpts,
   AuditQueryFilter,
   AuditRecord,
   CreateProjectInput,
@@ -12,6 +13,7 @@ import type {
   ProjectRecord,
   StorageBackend,
 } from '../core/memagent/types.ts';
+import type { HomeDigest } from '../core/memagent/homeDigest.ts';
 import type { HostScanResult } from './hostScan.ts';
 
 /** 主进程经 contextBridge 暴露的存储 IPC 面（与 StorageBackend 同构，6 方法） */
@@ -25,8 +27,10 @@ export interface StorageIpc {
   countAudit?(filter: AuditQueryFilter): Promise<number>;
   /** 批次81：列表页只读投影 / 聚合摘要 / 记忆精简投影（明细页仍用 queryAudit 取全量） */
   queryAuditLite?(filter: AuditQueryFilter): Promise<AuditRecord[]>;
-  queryAuditDigest?(opts: { since: number; dayStart: number; topN?: number }): Promise<AuditDigest>;
+  queryAuditDigest?(opts: AuditDigestOpts): Promise<AuditDigest>;
   listMemoriesLean?(filter: Filter): Promise<Memory[]>;
+  /** 2026-12-12：首页整页聚合（主进程一次算好；渲染层不再拉全量记忆） */
+  queryHomeDigest?(opts: { sinceMs?: number; now?: number; topN?: number }): Promise<HomeDigest>;
   /** 批次46-D6：项目注册表（多用户三池基础） */
   createProject(input: CreateProjectInput): Promise<ProjectRecord>;
   getProject(project_id: string): Promise<ProjectRecord | null>;
@@ -69,10 +73,18 @@ export class StorageReadCache {
     const k = `${channel}|${key}`;
     const hit = this.recent.get(k);
     if (hit && Date.now() - hit.at < READ_CACHE_TTL_MS) return Promise.resolve(copy(hit.value as T));
+    // 2026-12-12 内存治理：过期条目原先只“读不到”却一直留在 Map 里，
+    // 全量 listMemories/queryAudit 的几十 MB 副本会永久挂在渲染进程（每个 iframe 一份）。
+    if (hit) this.recent.delete(k);
     const pending = this.inflight.get(k);
     if (pending) return pending.then((v) => copy(v as T));
     const p = run().then((v) => {
-      this.recent.set(k, { at: Date.now(), value: v });
+      const entry = { at: Date.now(), value: v };
+      this.recent.set(k, entry);
+      // TTL 一到就删：即使之后没人再读同一 filter，也不让全量账本副本常驻。
+      setTimeout(() => {
+        if (this.recent.get(k) === entry) this.recent.delete(k);
+      }, READ_CACHE_TTL_MS);
       this.inflight.delete(k);
       return v;
     }, (e) => {
@@ -135,9 +147,14 @@ export class IpcStorageBackend implements StorageBackend {
     return this.read('queryAuditLite', JSON.stringify(filter ?? {}), () => run(filter), (v) => v.slice());
   }
 
-  queryAuditDigest(opts: { since: number; dayStart: number; topN?: number }): Promise<AuditDigest> {
+  queryAuditDigest(opts: AuditDigestOpts): Promise<AuditDigest> {
     if (!this.ipc.queryAuditDigest) return Promise.reject(new Error('桌面存储桥未提供审计聚合'));
     return this.ipc.queryAuditDigest(opts);
+  }
+
+  queryHomeDigest(opts: { sinceMs?: number; now?: number; topN?: number }): Promise<HomeDigest> {
+    if (!this.ipc.queryHomeDigest) return Promise.reject(new Error('桌面存储桥未提供首页聚合'));
+    return this.ipc.queryHomeDigest(opts);
   }
 
   listMemoriesLean(filter: Filter): Promise<Memory[]> {

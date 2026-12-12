@@ -53,6 +53,7 @@ const PATHS: Record<IconName, JSX.Element> = {
   more: <><circle cx="5" cy="12" r="1.4" /><circle cx="12" cy="12" r="1.4" /><circle cx="19" cy="12" r="1.4" /></>,
   pen: <><path d="M4 20h4l10-10-4-4L4 16v4z" /><path d="M13.5 5.5l4 4" /></>,
   'eye-off': <><path d="M3 3l18 18" /><path d="M10.6 6.2A9.8 9.8 0 0 1 12 6c5 0 9 6 9 6a17 17 0 0 1-3 3.4" /><path d="M6.2 7.6C4.4 9 3 12 3 12s4 6 9 6a9.9 9.9 0 0 0 4-.9" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></>,
+  pin: <><path d="M9 3h6l-1 6 3 3v2h-5v7l-1 1-1-1v-7H5v-2l3-3-1-6Z" /></>,
 };
 
 export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {

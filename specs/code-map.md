@@ -2807,5 +2807,26 @@ status: draft
 |---|---|---|
 | 页签 iframe 保活上限 `MAX_MOUNTED_TABS = 3`：`mountedIds` 按最近使用维护，只挂当前与最近 N 个；其余页签保留标签、卸载文档（切回重新加载） | `src/web/shell/Workspace.tsx`（常量 + `mountedIds` state + 同步 effect + 渲染 `mounted && <iframe>` + `data-tab-id`） | `src/web/shell/__tests__/workspace.test.tsx`「页签懒挂载：iframe 常驻数封顶…」（开 5 页签断言 iframe=3、首页/检索被卸载、切回检索重新挂载） |
 | 刷新文案与真实行为对齐（未挂载页签不在“整页重挂”范围） | `Workspace.tsx` `runShellAction('refresh')` 文案 | 同上文件「壳层全域右键」用例同步断言新文案 |
+| 页签右键新增「钉住此标签 / 取消钉住」：`OpenTab.pinned` 的页面永久保留 iframe（不参与 3 个上限淘汰），取消钉住立即重新参与；页签上显示钉图标 | `Workspace.tsx`（`OpenTab.pinned` + `togglePin` + 挂载 effect 合并 pinned + `openTabContext` 菜单 + `.vtab.pinned`）、`Icons.tsx`/`views.ts`（`pin` 图标）、`theme.css` | `workspace.test.tsx`「钉住页签：钉住后切走也不卸载，取消钉住立即回到淘汰范围」 |
+| 顶栏「member · 成员」文字本身可点开登录/会话弹窗（此前只有左侧头像可点，文字有 title 却无 handler，用户点文字无反应） | `Workspace.tsx` 头像旁 `.tb-role`（role=button + Enter/Space + cursor）、`theme.css` | `workspace.test.tsx`「顶栏『member · 成员』文字本身也是登录入口」 |
+| 登录弹窗回传加 `reason`（check/login/logout）：只有真正登录成功才关弹窗+重挂 iframe；打开弹窗时的 /api/me 复核不再触发“弹窗一闪即关 + 整页刷新” | `ShellLoginDialog.tsx`、`Workspace.tsx` `onLoginSession` | `workspace.test.tsx`「已登录时点『成员』只展示会话弹窗，不再关弹窗+整页重挂」 |
+| 读缓存过期条目真正删除（TTL 1.2s 到点即从 Map 移除）：`listMemories`/`listMemoriesLean`/`queryAudit` 的几十 MB 全量副本不再永久挂在渲染进程（每个 iframe 一份），直接压登录态首页的常驻内存 | `desktop/ipcStorage.ts` `StorageReadCache.read` | `desktop/__tests__/ipcStorage.test.ts`「TTL 到期后缓存条目必须被真正删除」 |
 
 > 门禁：`npm run verify:fast` EXIT=0；C 闸把 `MAX_MOUNTED_TABS` 由 3 改 99 → 新用例见红（`expected 5 to be 99`）→ 还原后 73 项全绿。边界：切回已卸载页签是**整页重新加载**（页内筛选/滚动/未提交输入会丢），页面内长任务在切走时被中断；常量暂未做成参数页开关；内存收益需按 §0.2 重启打包后实机量测。
+
+---
+
+### 批次88（2026-12-12）：首页数据装载下沉主进程（记忆侧聚合 + 审计明细聚合）
+
+> 起因：批次87 之后登录态首页仍会 `listMemoriesLean({})` 拉全量 9,209 行到渲染层算四卡/图谱/层级/最近入库；`loadAuditPanels` 也仍 `queryAudit({})` 拉全本 88k 行只为 3 个数字 + 8 行明细。目标与批次81 的 AuditDigest 同一思路：全量口径一个不少，跨进程只下发数字与最多 120 个图谱节点。
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 新增内核纯函数 `buildHomeDigest`：一次算好四卡 / 异常 / 活跃记忆 Top3 / 待办 / 图谱 / L0–L6 刻度 / 效果四卡 / 最近召回与最近入库 / 待回传计数 / 最近同步时间 | `src/core/memagent/homeDigest.ts`（`buildHomeDigest` + `deriveKernelAnomalies` + `finalizeAnomalies` + `deriveTodos` + `deriveRecentMemories` + `deriveRecentRecalls` + `selectAuditDetailWindow` + `startOfToday` + `emptyHomeDigest`） | 新增 `src/web/Home/__tests__/coreHome.test.ts`「快路径与回退路径数字逐项一致」；`src/core/memagent/__tests__/ledgerView.test.ts` 今日明细 / recent 用例 |
+| 存储层新增可选 `queryHomeDigest`：主进程一次读全量账本、按会话可见性过滤后算聚合；渲染层只收结果 | `core/memagent/types.ts`、`storage.ts`（HostBridge + InMemory）、`desktop/ipcStorage.ts`、`electron/{ipcChannels,preload,storageIpc,main}.ts`、`desktop/hostBridge.ts`（`storage:homeDigest`） | `electron/__tests__/storageIpc.test.ts`「homeDigest：只统计会话可见的记忆与审计，无会话一律拒绝」 |
+| `getHomeFeed` 优先走 `queryHomeDigest`；后端无该能力（纯浏览器 HTTP / 老测试替身）回退「读账本 + 同一份内核纯函数」，口径不分叉。异常仍合并 mirror 兜底后 error 置顶去重取 8 条；`sync` 仍在渲染层组装（`wired:false` 诚实标注） | `src/web/Home/coreHome.ts` | `coreHome.test.ts`「有 queryHomeDigest 时只走一次聚合：不再拉全量记忆 / 全量审计」「聚合失败 → storageError 明示真实原因，mirror 兜底仍生效」 |
+| `AuditDigest` 扩展当日明细：`today.write/filtered/recall/graft/sampledSaved/sampledInjected/recallPayloadSeries` + `recent`（`recentLimit>0` 才下发，投影截断正文） | `core/memagent/ledgerView.ts`（`AuditDigestOpts` / `AuditDigestToday` / `digestAuditRows`） | `ledgerView.test.ts`「今日明细口径」「recentLimit>0 才下发最近 N 行」 |
+| 首页三面板改用 digest：最近审计 / 今日概览 / TOKEN 节省率不再读全本审计；后端未提供聚合时本地 `digestAuditRows` 兜底（同一份纯函数） | `src/web/shell/overview.ts` `loadAuditPanels` | `src/web/overview/__tests__/*`（10 + 2 + 10 + 11 项）+ `overviewAuditMemo.test.ts` |
+| 纯函数模块下沉内核（避免主进程引入浏览器依赖）：`layerGraph.ts`、`savedPct.ts`、`computeOnboardGains`/`emptyOnboardGains`/`RecallAggregate` | `core/memagent/{layerGraph,savedPct,onboardGains}.ts`；web 侧只留 import 更新 | 原有 `layerGraph.test.ts` / `coreReal.test.ts` / `components.test.tsx` 全绿 |
+
+> 门禁：`verify:fast` EXIT=0（455 文件 / 5,685 用例，Lines 84.32%）；C 闸两处变异各自见红（① `buildHomeDigest` 去掉内部配置行过滤 → 首页“内部配置不参与读数”用例红；② 快路径临时改走回退 → “只走一次聚合”“失败明示”用例红），还原后复绿。边界：纯浏览器 HTTP 后端没有 `queryHomeDigest`，仍走回退读全量；`AuditDigest.recent` 是列表投影（detail 长串带截断标注），异常下发上限 50 后由渲染层再收口 8 条；`recallPayloadSeries` 保持旧口径 `[...payloads].reverse().slice(-12)`，本轮不纠正历史顺序。

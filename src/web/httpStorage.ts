@@ -2,7 +2,7 @@
 // 纯浏览器模式（npm run dev，无 Electron 主进程）下，内核存储不再用进程内空账本，
 // 而是凭登录会话（x-session-id）经本机登录后端的 /api/kernel/invoke 直读真实账本。
 // 服务端只放行存储方法且会话鉴权；写入被只读镜像拒绝时原样抛 E_STORAGE_LOCKED 文案（批次46-D6 增补项目注册表三方法）。
-import { digestAuditRows, projectAuditRows, projectMemoryRowsLean, type AuditDigest } from '../core/memagent/ledgerView.ts';
+import { digestAuditRows, projectAuditRows, projectMemoryRowsLean, type AuditDigest, type AuditDigestOpts } from '../core/memagent/ledgerView.ts';
 import type { AuditQueryFilter, AuditRecord, CreateProjectInput, Filter, ListProjectsFilter, Memory, ProjectRecord, StorageBackend } from '../core/memagent/types.ts';
 import { currentSessionId } from './shared/session.ts';
 
@@ -92,7 +92,7 @@ export class HttpStorageBackend implements StorageBackend {
     return projectAuditRows(await this.queryAudit(filter));
   }
 
-  async queryAuditDigest(opts: { since: number; dayStart: number; topN?: number }): Promise<AuditDigest> {
+  async queryAuditDigest(opts: AuditDigestOpts): Promise<AuditDigest> {
     return digestAuditRows(await this.queryAudit({}), opts);
   }
 

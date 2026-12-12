@@ -3256,6 +3256,14 @@ async function registerStorageIpc(): Promise<void> {
     await recordAdminRead(ctx, 'listMemoriesLean', rows.length);
     return rows;
   });
+  // 2026-12-12：首页整页聚合 —— 主进程一次读全量账本并算好四卡/图谱/层级/最近入库，
+  // 渲染层只收数字与最多 120 个图谱节点（不再为首页搬 9,209 行精简记忆）。
+  handleIpc(IPC.storageHomeDigest, async (_e, o, sessionId?: unknown) => {
+    const d = await rw.homeDigest(o, sessionId);
+    const ctx = requireSessionContext(sessionId, IPC.storageHomeDigest);
+    await recordAdminRead(ctx, 'homeDigest', d.facts.memories);
+    return d;
+  });
   // ── 批次46-D6 / 批次49 P1-9：项目注册表（多用户三池基础）──
   // 创建是全局注册表变更（可决定他人可见性），仅管理员；读按会话可见性过滤，避免成员枚举 user 私池。
   handleIpc(IPC.storageCreateProject, (_e, input, sessionId?: unknown) => {

@@ -17,7 +17,7 @@ import {
   type OverviewSystemUsage,
 } from '../shell/overview.ts';
 import { useHostTheme } from '../shared/hostTheme.ts';
-import { formatSavedPct } from '../shared/savedPct.ts';
+import { formatSavedPct } from '../../core/memagent/savedPct.ts';
 import { loadL0Write } from '../shell/statusbar.ts';
 import { L0WriteUnlock } from '../shared/L0WriteUnlock.tsx';
 import { currentSessionId } from '../shared/session.ts';
@@ -30,7 +30,7 @@ import { McpSwitchAlert } from './McpSwitchAlert.tsx';
 import { listMcpPending, markMcpPending, subscribeMcpPending } from '../shared/mcpPending.ts';
 import { rebuildKernelForDataPlane } from '../kernel.ts';
 import type { Gain } from '../../types/agentOnboard.ts';
-import type { LayerGraph } from '../Home/layerGraph.ts';
+import type { LayerGraph } from '../../core/memagent/layerGraph.ts';
 import type { RawHomeFeed } from '../../home/dashboard.ts';
 import '../shared/p0.css';
 import './overviewPage.css';

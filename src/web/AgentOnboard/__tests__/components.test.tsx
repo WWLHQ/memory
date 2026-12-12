@@ -1,4 +1,4 @@
-// T4/T5/T6/T7/T8/T10 验收：一键接入、工具/通道/密钥/测试面板、按端置灰（AC-003.4/AC-003.10）
+﻿// T4/T5/T6/T7/T8/T10 验收：一键接入、工具/通道/密钥/测试面板、按端置灰（AC-003.4/AC-003.10）
 // ⚠ 断言点严格对齐 design/ui/Agent接入页_原型.html。
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -10,7 +10,7 @@ import { TestPanel } from '../TestPanel.tsx';
 import { FormBadge, GRAYED_BY_FORM } from '../FormBadge.tsx';
 import { Gains } from '../Gains.tsx';
 import { SEED_AGENTS, SEED_DISCOVERED } from './fixtures.ts';
-import { emptyOnboardGains } from '../coreOnboard.ts';
+import { emptyOnboardGains } from '../../../core/memagent/onboardGains.ts';
 
 /* ---------- T4 OneClickOnboard（AC-003.4） ---------- */
 test('一键接入：四段进度 + 3 发现项（Cursor 演示行已移除）+ 已绑定/未发现两种态', () => {

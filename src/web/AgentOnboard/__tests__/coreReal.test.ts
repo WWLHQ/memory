@@ -1,8 +1,9 @@
-// 效果证据四卡真实聚合 + 接入后端审计统计（真实化单元测试）
+﻿// 效果证据四卡真实聚合 + 接入后端审计统计（真实化单元测试）
 import { describe, expect, test } from 'vitest';
 import { InMemoryStorage } from '../../../core/memagent/storage.ts';
 import type { AuditRecord, Memory } from '../../../core/memagent/types.ts';
-import { emptyOnboardGains, getOnboardGains } from '../coreOnboard.ts';
+import { getOnboardGains } from '../coreOnboard.ts';
+import { emptyOnboardGains } from '../../../core/memagent/onboardGains.ts';
 import { computeAgentStats, normalizeAgentKey, statsForAgent } from '../useBackendMirror.ts';
 
 function mem(p: Partial<Memory> & Pick<Memory, 'mem_id' | 'project_id'>): Memory {

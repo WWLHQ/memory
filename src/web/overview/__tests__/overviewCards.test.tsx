@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import type { OverviewSnapshot, OverviewRefinePanel } from '../../shell/overview.ts';
-import { emptyLayerGraph } from '../../Home/layerGraph.ts';
+import { emptyLayerGraph } from '../../../core/memagent/layerGraph.ts';
 
 const css = [
   readFileSync(`${process.cwd()}/src/web/overview/overviewPage.css`, 'utf8'),

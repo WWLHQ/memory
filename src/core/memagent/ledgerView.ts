@@ -180,6 +180,34 @@ export function projectMemoryRowsLean(rows: readonly Memory[]): Memory[] {
 // 首页/看板要的是「几个数字 + 最近若干行」，不是整本 88,912 行。
 // 这里的 digest 在主进程（或内存后端）一次算好再回渲染层：全量口径一个不少，
 // 渲染层不再为了 4 个数字搬 35MB。
+/** 摘要选项：since/dayStart 由调用方算好；recentLimit>0 时额外下发最近 N 行（列表投影） */
+export interface AuditDigestOpts {
+  since: number;
+  dayStart: number;
+  topN?: number;
+  recentLimit?: number;
+}
+
+/** 首页三面板（最近审计 / 今日概览 / TOKEN 走势）所需的当日明细聚合，与全量计数同一次扫描得出 */export interface AuditDigestToday {
+  /** 今日 write 且 detail.action !== 'filtered_l0_to_l1'（真实入库） */
+  write: number;
+  /** 今日 write 且 detail.action === 'filtered_l0_to_l1'（质量门拦下） */
+  filtered: number;
+  /** 今日 recall 条数 */
+  recall: number;
+  /** 今日 graft 条数 */
+  graft: number;
+  /** 今日召回中带真实省量/注入的采样累计（TOKEN 节省率同源） */
+  sampledCount: number;
+  sampledSaved: number;
+  sampledInjected: number;
+  /**
+   * 今日召回 payload_tokens 序列（sparkline 用）。
+   * 与旧实现逐字同序：`[...payloads].reverse().slice(-12)`，不在这里纠正历史口径。
+   */
+  recallPayloadSeries: number[];
+}
+
 export interface AuditDigest {
   /** 账本总行数（= 累计动作） */
   total: number;
@@ -208,6 +236,13 @@ export interface AuditDigest {
   recallTop: Array<{ mem_id: string; count: number; request_id: string }>;
   /** 最近一条「真实同步类」审计的 ts（sync/sync_up/sync_down/sync_reconcile，排除 implemented:false 的占位行） */
   lastSyncTs: number;
+  /** 今日三面板聚合（时间口径与 todayByAction 相同） */
+  today: AuditDigestToday;
+  /**
+   * 最近 N 条审计（列表投影，最新在前）；N = opts.recentLimit，默认 0 = 不下发。
+   * 首页「最近审计」直接用它，不再为 6 行把整本账本搬进渲染层。
+   */
+  recent: AuditRecord[];
 }
 
 function num(v: unknown): number {
@@ -221,9 +256,10 @@ function num(v: unknown): number {
  */
 export function digestAuditRows(
   rows: readonly AuditRecord[],
-  opts: { since: number; dayStart: number; topN?: number },
+  opts: AuditDigestOpts,
 ): AuditDigest {
   const topN = Math.max(0, Math.floor(opts.topN ?? 3));
+  const recentLimit = Math.max(0, Math.floor(opts.recentLimit ?? 0));
   const SYNC_ACTIONS = new Set(['sync', 'sync_up', 'sync_down', 'sync_reconcile']);
   const out: AuditDigest = {
     total: rows.length,
@@ -236,17 +272,46 @@ export function digestAuditRows(
     recall: { count: 0, hitsSum: 0, savedTokens: 0, injectedTokens: 0, sampledCount: 0, sampledSaved: 0, sampledInjected: 0 },
     recallTop: [],
     lastSyncTs: 0,
+    today: {
+      write: 0, filtered: 0, recall: 0, graft: 0,
+      sampledCount: 0, sampledSaved: 0, sampledInjected: 0, recallPayloadSeries: [],
+    },
+    recent: [],
   };
   const freq = new Map<string, { count: number; request_id: string }>();
+  const todayPayloads: number[] = [];
   for (const a of rows) {
     const ts = typeof a.ts === 'number' ? a.ts : 0;
+    const isToday = ts >= opts.dayStart;
     out.byAction[a.action] = (out.byAction[a.action] ?? 0) + 1;
     if (ts > (out.lastByAction[a.action] ?? 0)) out.lastByAction[a.action] = ts;
     if (ts >= opts.since) {
       out.sinceTotal += 1;
       out.sinceByAction[a.action] = (out.sinceByAction[a.action] ?? 0) + 1;
     }
-    if (ts >= opts.dayStart) out.todayByAction[a.action] = (out.todayByAction[a.action] ?? 0) + 1;
+    if (isToday) {
+      out.todayByAction[a.action] = (out.todayByAction[a.action] ?? 0) + 1;
+      if (a.action === 'write') {
+        // 质量门拦下的写入 detail.action='filtered_l0_to_l1'（qualityGate.filteredAuditDetail）；
+        // 其余 write = 真实入库（与首页「今日概览」逐字同口径）
+        if ((a.detail as Record<string, unknown> | undefined)?.action === 'filtered_l0_to_l1') out.today.filtered += 1;
+        else out.today.write += 1;
+      } else if (a.action === 'graft') {
+        out.today.graft += 1;
+      } else if (a.action === 'recall') {
+        out.today.recall += 1;
+        const d = (a.detail ?? {}) as Record<string, unknown>;
+        const payload = Number(d.payload_tokens);
+        if (Number.isFinite(payload) && payload >= 0) todayPayloads.push(payload);
+        const saved = Number(d.saved_tokens);
+        const injected = Number(d.injected_tokens ?? d.payload_tokens);
+        if (Number.isFinite(saved) && saved >= 0 && Number.isFinite(injected) && injected >= 0) {
+          out.today.sampledCount += 1;
+          out.today.sampledSaved += saved;
+          out.today.sampledInjected += injected;
+        }
+      }
+    }
     // 同步态：只认真实同步动作；`sync` 且 detail.implemented=false 是「未实现」占位行，不算对账证据
     if (SYNC_ACTIONS.has(a.action) && !(a.action === 'sync' && (a.detail as Record<string, unknown> | undefined)?.implemented === false)) {
       if (ts > out.lastSyncTs) out.lastSyncTs = ts;
@@ -279,5 +344,8 @@ export function digestAuditRows(
     .sort((x, y) => y[1].count - x[1].count)
     .slice(0, topN)
     .map(([mem_id, v]) => ({ mem_id, count: v.count, request_id: v.request_id }));
+  // 与旧实现逐字同序：[...payloads].reverse().slice(-12)（sparkline 只用于看走势，不纠正历史口径）
+  out.today.recallPayloadSeries = [...todayPayloads].reverse().slice(-12);
+  if (recentLimit > 0) out.recent = projectAuditRows(rows.slice(-recentLimit).reverse());
   return out;
 }

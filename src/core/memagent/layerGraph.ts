@@ -3,7 +3,7 @@
 // 合并=merged_from/merged_into，冲突=conflict_id，分支嫁接=graft_to/graft_layer/grafted_from；
 // 绝不生成示例节点或伪造关系。
 // 隐私（G3）：cold/dormant/archived 记忆只保留遮罩标签，任何层原文都不进入图谱数据。
-import { isCategory, type Category, type DecayClass, type Layer, type Memory } from '../../core/memagent/types.ts';
+import { isCategory, type Category, type DecayClass, type Layer, type Memory } from './types.ts';
 
 export type GraphLayerId = 'L1' | 'L2' | 'L3' | 'L4' | 'L5' | 'L6';
 export type GraphCategoryId = Category | 'unknown';

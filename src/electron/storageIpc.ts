@@ -13,6 +13,7 @@ import {
 } from '../shared/memoryOwnership.ts';
 import { authorizeStorageMutation } from '../shared/storageMutationAuth.ts';
 import { digestAuditRows, projectAuditRows, projectMemoryRowsLean, type AuditDigest } from '../core/memagent/ledgerView.ts';
+import { buildHomeDigest, type HomeDigest } from '../core/memagent/homeDigest.ts';
 
 export interface StorageIpcDeps {
   storage: Pick<StorageBackend, 'putMemory' | 'getMemory' | 'listMemories' | 'queryAudit' | 'getProject'>;
@@ -40,6 +41,8 @@ export interface StorageReadWriteHandlers {
   auditDigest: (opts: unknown, sessionId?: unknown) => Promise<AuditDigest>;
   /** 批次81：记忆精简投影（正文只留一句摘要；内部配置行保留全文） */
   listMemoriesLean: (f: unknown, sessionId?: unknown) => Promise<Memory[]>;
+  /** 2026-12-12：首页整页聚合（主进程一次算好；渲染层不再拉全量记忆） */
+  homeDigest: (opts: unknown, sessionId?: unknown) => Promise<HomeDigest>;
 }
 
 export function createStorageReadWriteHandlers(deps: StorageIpcDeps): StorageReadWriteHandlers {
@@ -128,12 +131,34 @@ export function createStorageReadWriteHandlers(deps: StorageIpcDeps): StorageRea
       deps.requireSession(sessionId, IPC.storageAuditDigest);
       const session = deps.getSessionContext(sessionId);
       if (!session) throw new Error('需要登录后操作（会话已过期或未登录）');
-      const o = (opts ?? {}) as { since?: unknown; dayStart?: unknown; topN?: unknown };
+      const o = (opts ?? {}) as { since?: unknown; dayStart?: unknown; topN?: unknown; recentLimit?: unknown };
       const since = typeof o.since === 'number' && Number.isFinite(o.since) ? o.since : Date.now() - 3_600_000;
       const dayStart = typeof o.dayStart === 'number' && Number.isFinite(o.dayStart) ? o.dayStart : 0;
       const topN = typeof o.topN === 'number' && Number.isFinite(o.topN) ? o.topN : 3;
+      const recentLimit = typeof o.recentLimit === 'number' && Number.isFinite(o.recentLimit) ? o.recentLimit : 0;
       const rows = (await storage.queryAudit({})).filter((a) => displayVisibleToSession(a, session));
-      return digestAuditRows(rows, { since, dayStart, topN });
+      return digestAuditRows(rows, { since, dayStart, topN, recentLimit });
+    },
+    homeDigest: async (opts, sessionId) => {
+      deps.requireSession(sessionId, IPC.storageHomeDigest);
+      const session = deps.getSessionContext(sessionId);
+      if (!session) throw new Error('需要登录后操作（会话已过期或未登录）');
+      const o = (opts ?? {}) as { sinceMs?: unknown; now?: unknown; topN?: unknown };
+      const now = typeof o.now === 'number' && Number.isFinite(o.now) ? o.now : Date.now();
+      const sinceMs = typeof o.sinceMs === 'number' && Number.isFinite(o.sinceMs) ? o.sinceMs : 3_600_000;
+      const topN = typeof o.topN === 'number' && Number.isFinite(o.topN) ? o.topN : 3;
+      // 一次全量读、一次可见性过滤：记忆与审计共用同一会话口径，避免两侧数字互相矛盾。
+      const [memories, audits] = await Promise.all([
+        storage.listMemories({}),
+        storage.queryAudit({}),
+      ]);
+      return buildHomeDigest({
+        memories: memories.filter((m) => displayVisibleToSession(m, session)),
+        audits: audits.filter((a) => displayVisibleToSession(a, session)),
+        now,
+        sinceMs,
+        topN,
+      });
     },
     listMemoriesLean: async (f, sessionId) => {
       deps.requireSession(sessionId, IPC.storageListMemoriesLean);

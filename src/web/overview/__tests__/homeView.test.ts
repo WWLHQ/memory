@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import { deriveHomeView } from '../OverviewPage.tsx';
 import type { OverviewSnapshot } from '../../shell/overview.ts';
-import { emptyLayerGraph } from '../../Home/layerGraph.ts';
+import { emptyLayerGraph } from '../../../core/memagent/layerGraph.ts';
 
 function snap(over: Partial<OverviewSnapshot> = {}): OverviewSnapshot {
   return {
