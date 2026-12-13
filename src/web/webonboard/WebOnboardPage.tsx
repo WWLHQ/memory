@@ -1,4 +1,4 @@
-// 网页端接入页（2026-11-19 新增；2026-11-22 按真实使用场景重排）
+// AI 助手接入页（2026-11-19 新增时名「网页端接入」；2026-12-13 用户要求更名「AI 助手接入」；2026-11-22 按真实使用场景重排）
 //
 // 版式对齐概览页：顶部摘要读数条 + af-panel 三列网格（宽项跨列）。
 // 分组：导入入口 / 导入结果与去重 / 来源与最近导入时间 / 导出卡；
@@ -55,7 +55,7 @@ export function WebOnboardPage() {
       <div className="page">
         <div className="page-head" data-testid="webonboard-head">
           <div>
-            <h1>网页端接入</h1>
+            <h1>AI 助手接入</h1>
             <div className="page-sub">
               <span className={`live${s?.available ? '' : ' bad'}`} />
               <b>{live ? s?.sites : '未取数'}</b> 个站点已启用
@@ -66,7 +66,7 @@ export function WebOnboardPage() {
               <span className="sep" />
               本轮新导出 <b>{live ? s?.exported : '未取数'}</b> 个会话文件
             </div>
-            <div className="lead">网页对话 → 本地记忆；失败即停。</div>
+            <div className="lead">AI 助手对话 → 本地记忆；失败即停。</div>
           </div>
           <div className="ph-actions">
             <button className="btn" type="button" data-testid="webonboard-refresh" onClick={() => setReloadKey((k) => k + 1)}>刷新状态</button>

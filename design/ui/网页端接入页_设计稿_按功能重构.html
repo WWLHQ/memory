@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>网页端接入 · 按功能重构设计稿</title>
+<title>AI 助手接入 · 按功能重构设计稿</title>
 <style>
 :root{
   --bg:#f7f9fb;--panel:#fff;--panel2:#edf1f5;--line:#dce3ea;--txt:#0e1926;--muted:#4d5e72;--dim:#5f7085;
@@ -612,7 +612,7 @@ button{cursor:pointer}
 .diag-row b{margin-left:auto;font:10px var(--mono);color:var(--txt);font-weight:600}
 .diag-row b.bad{color:var(--err)}
 
-/* 网页端接入 */
+/* AI 助手接入 */
 .wa-grid{display:grid;grid-template-columns:minmax(0,1fr) 336px;gap:12px;align-items:start}
 .wa-site{display:flex;align-items:center;gap:9px;padding:8px 9px;border:1px solid #eef2f6;border-radius:6px;background:#fbfcfd;font-size:10px;min-width:0}
 .wa-site + .wa-site{margin-top:5px}
@@ -762,7 +762,7 @@ button{cursor:pointer}
   </div>
   <div class="cmdbar">
     <span class="cb-icon">‹</span><span class="cb-icon">›</span>
-    <div class="crumb"><span>工作台</span><span>/</span><span>连接</span><span>/</span><b>网页端接入</b></div>
+    <div class="crumb"><span>工作台</span><span>/</span><span>连接</span><span>/</span><b>AI 助手接入</b></div>
     <div class="cb-right"><button class="cb-btn" type="button">帮助</button><button class="cb-btn" type="button" data-toast="更多操作"><kbd>⋯</kbd></button></div>
   </div>
   <div class="body">
@@ -776,7 +776,7 @@ button{cursor:pointer}
   <a class="item" href="#"><span class="ic">▦</span>记忆库</a><a class="item" href="#"><span class="ic">◇</span>个人记忆</a><a class="item" href="#"><span class="ic">▥</span>层级管理</a><a class="item" href="#"><span class="ic">↻</span>生命周期</a><a class="item" href="#"><span class="ic">✧</span>净化生长</a><a class="item" href="#"><span class="ic">✓</span>反馈看板</a><a class="item" href="#"><span class="ic">⚖</span>冲突裁决<span class="count bad">3</span></a>
 
   <div class="grp">连接</div>
-  <a class="item" href="#"><span class="ic">◉</span>Agent 接入</a><a class="item" href="#"><span class="ic">▣</span>MCP 接入<span class="count bad">1</span></a><a class="item active" href="#" aria-current="page"><span class="ic">⇄</span>网页端接入</a><a class="item" href="#"><span class="ic">✦</span>大模型配置</a><a class="item" href="#"><span class="ic">↺</span>同步中枢<span class="count">2</span></a>
+  <a class="item" href="#"><span class="ic">◉</span>Agent 接入</a><a class="item" href="#"><span class="ic">▣</span>MCP 接入<span class="count bad">1</span></a><a class="item active" href="#" aria-current="page"><span class="ic">⇄</span>AI 助手接入</a><a class="item" href="#"><span class="ic">✦</span>大模型配置</a><a class="item" href="#"><span class="ic">↺</span>同步中枢<span class="count">2</span></a>
 
   <div class="grp">治理</div>
   <a class="item" href="#"><span class="ic">▤</span>管理台</a><a class="item" href="#"><span class="ic">⚙</span>全局参数</a><a class="item" href="#"><span class="ic">⛨</span>账号与安全</a>
@@ -790,9 +790,9 @@ button{cursor:pointer}
 <div data-testid="webonboard-page-wrap">
   <div class="page-head" data-testid="webonboard-head">
     <div>
-      <h1>网页端接入</h1>
+      <h1>AI 助手接入</h1>
       <div class="page-sub"><span class="live"></span><b>4</b> 个站点已启用<span class="sep"></span><b>3</b> 个正常<span class="sep"></span><b>1</b> 个需重新登录<span class="sep"></span>今日导入 96 条</div>
-      <div class="lead">从网页对话采集到本地记忆；采集走真实浏览器，失败会停下并说明原因。</div>
+      <div class="lead">从 AI 助手对话采集到本地记忆；采集走真实浏览器，失败会停下并说明原因。</div>
     </div>
     <div class="ph-actions">
       <button class="btn" type="button" data-toast="已刷新站点与登录状态">刷新状态</button>
@@ -1072,7 +1072,7 @@ button{cursor:pointer}
     <div class="modal" style="width:440px">
       <div class="modal-hd"><h2 id="purge-title">清理旧格式文件</h2><button class="x" type="button" data-modal-close aria-label="关闭">×</button></div>
       <div class="modal-bd">
-        <div class="note">将删除 3 个已成功导入的旧 JSON，不影响原始网页对话与记忆。此操作不可撤销。</div>
+        <div class="note">将删除 3 个已成功导入的旧 JSON，不影响原始 AI 助手对话与记忆。此操作不可撤销。</div>
         <div class="field" style="margin-top:8px"><label for="purge-word">输入「清理」确认</label><input class="input" id="purge-word" placeholder="清理" autocomplete="off" /></div>
       </div>
       <div class="modal-ft"><button class="btn" type="button" data-modal-close>取消</button><button class="btn danger" type="button" id="purge-go" disabled>确认清理</button></div>

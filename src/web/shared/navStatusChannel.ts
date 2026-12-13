@@ -94,7 +94,7 @@ export interface NavStatusSource {
   mcpSwitch?: { name?: string; pending?: boolean } | null;
   /** 2026-11-24：MCP 接入配置面异常（冲突 / 解析失败）。状态栏走 fast 扫描，实测探活没读 → 不带 failed，绝不虚构 0 */
   mcpIssue?: { conflict?: number; invalid?: number } | null;
-  /** 2026-11-24：网页接入异常（需重新登录 / 采集失败），只有真读到计数才带；0 不报 */
+  /** 2026-11-24：AI 助手接入异常（需重新登录 / 采集失败），只有真读到计数才带；0 不报 */
   webIssue?: { needRelogin?: number; failed?: number } | null;
 }
 
@@ -159,7 +159,7 @@ export function buildNavStatus(src: NavStatusSource): NavStatusItem[] {
     }
   }
 
-  // 7) 网页接入异常：需重新登录 / 采集失败，任一项 >0 才报
+  // 7) AI 助手接入异常：需重新登录 / 采集失败，任一项 >0 才报
   const wi = src.webIssue;
   if (wi) {
     const relogin = typeof wi.needRelogin === 'number' ? wi.needRelogin : 0;
@@ -168,7 +168,7 @@ export function buildNavStatus(src: NavStatusSource): NavStatusItem[] {
     if (total > 0) {
       items.push({
         key: 'web-issue',
-        label: `网页接入 ${total} 站需处理（重新登录 ${relogin} · 失败 ${failed}）`,
+        label: `AI 助手接入 ${total} 站需处理（重新登录 ${relogin} · 失败 ${failed}）`,
         tone: 'warn', count: total,
       });
     }

@@ -619,7 +619,7 @@ button{cursor:pointer}
 .diag-row b{margin-left:auto;font:10px var(--mono);color:var(--txt);font-weight:600}
 .diag-row b.bad{color:var(--err)}
 
-/* 网页端接入 */
+/* AI 助手接入 */
 .wa-grid{display:grid;grid-template-columns:minmax(0,1fr) 336px;gap:12px;align-items:start}
 .wa-site{display:flex;align-items:center;gap:9px;padding:8px 9px;border:1px solid #eef2f6;border-radius:6px;background:#fbfcfd;font-size:10px;min-width:0}
 .wa-site + .wa-site{margin-top:5px}

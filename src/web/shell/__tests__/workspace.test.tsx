@@ -296,12 +296,12 @@ describe('工作台壳层', () => {
     expect((container.querySelector('iframe.page-frame') as HTMLIFrameElement).getAttribute('src')).toContain('/index.html');
   });
 
-  it('DOM 为五组 24 项（新增「MCP 接入」「个人记忆」「反思」「反馈看板」；管理台未登录不渲染），角标只显示真实读数，不出现参考图示例数', async () => {
+  it('DOM 为四组 24 项（2026-12-13 取消「智能」组与「记忆助手」页；管理台未登录不渲染），角标只显示真实读数，不出现参考图示例数', async () => {
     vi.mocked(loadNavCounts).mockResolvedValue({ 'memory-bank': 7, dispute: 2, agent: 3 });
     const { container } = await renderShell();
     const groups = Array.from(container.querySelectorAll('.tree .tree-group')).map((e) => e.textContent);
-    expect(groups).toEqual(['工作台', '记忆管理', '连接', '治理', '智能']);
-    expect(container.querySelectorAll('.tree .tree-row')).toHaveLength(25);
+    expect(groups).toEqual(['工作台', '记忆管理', '连接', '治理']);
+    expect(container.querySelectorAll('.tree .tree-row')).toHaveLength(24);
 
     // 2026-11-28 用户要求：取消「记忆库」「Agent 接入」后面的数字角标（条数/卡片数不是待办信号）
     await act(async () => { await Promise.resolve(); });
@@ -1311,20 +1311,6 @@ describe('S7 分层 L1–L6 / L0 面板：只在层级管理页或记忆库分�
     expect((await screen.findByTestId('layer-strip-error')).textContent).toContain('账本暂时被占用，请稍后重试');
     expect((await screen.findByTestId('layer-strip-error')).textContent).not.toContain('E_LEDGER_LOCKED');
     expect(screen.queryByText(/账本 7 条/)).toBeNull();
-  });
-});
-
-describe('记忆助手：已从壳层浮窗改为独立整页', () => {
-  it('导航「记忆助手」打开整页（assistant.html），不再渲染壳层浮层面板', async () => {
-    const { container } = await renderShell();
-    // 壳层不再有浮层面板
-    expect(screen.queryByTestId('memory-assistant')).toBeNull();
-    // 导航项指向真实页面
-    fireEvent.click(screen.getByRole('treeitem', { name: /记忆助手/ }));
-    const frame = container.querySelector('.page-pane.active iframe.page-frame');
-    expect(frame?.getAttribute('src')).toContain('/assistant.html');
-    // 批次51：QAT「记忆助手」按钮已随工具簇取消，入口只剩导航树
-    expect(screen.queryByTestId('qa-assistant')).toBeNull();
   });
 });
 

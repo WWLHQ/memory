@@ -1,4 +1,4 @@
-// 网页端接入页入口（2026-11-19 新增）
+// AI 助手接入页入口（2026-11-19 新增，原名「网页端接入」；2026-12-13 更名）
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../shared/actionLog.ts';

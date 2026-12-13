@@ -109,7 +109,7 @@ export const AGENT_FINGERPRINTS: AgentFingerprint[] = [
   // 口径：品牌条目只负责「认出已安装」，认出不等于能一键接入；没有公开 MCP 配置路径的品牌照样列出，
   // 接入侧如实显示未连通。匹配词一律取品牌专有词（≥3 字符），通用词由 agentDetect 的黑名单挡掉。
   // **聊天类桌面端（腾讯 ima / 豆包 / 千问 / 腾讯元宝 / Kimi）不进本表**：它们没有 MCP 配置面、
-  // 不是 Agent，归「网页端接入 → APP」页签（src/shared/desktopAppClients.ts）。
+  // 不是 Agent，归「AI 助手接入 → APP」页签（src/shared/desktopAppClients.ts；页面 2026-12-13 由「网页端接入」更名）。
   // 每条 procPatterns 供进程/卸载项匹配；mcpPatterns 供 MCP 注册表匹配；configPatterns 供 home 配置探测。
   {
     name: 'CodeBuddy CN', badge: 'p3', label: '扩展·P3',

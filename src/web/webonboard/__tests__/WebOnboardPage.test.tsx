@@ -1,4 +1,4 @@
-// 网页端接入页单测（批次55 补）：页面只渲染 p0-page 外壳 + WebchatAutoCard。
+// AI 助手接入页单测（批次55 补；页面 2026-12-13 由「网页端接入」更名）：页面只渲染 p0-page 外壳 + WebchatAutoCard。
 // 浏览器模式（无 window.__ELECTRON__/window.api）下卡片如实降级为「不可用」，
 // 挂载路径无宿主 IPC 依赖，无需 mock（口径同 WebchatAutoCard.test.tsx 的「浏览器模式」用例）。
 import { render, screen, waitFor } from '@testing-library/react';

@@ -10,7 +10,7 @@ export type PageKey =
   | 'home' | 'login' | 'memory' | 'personal' | 'write' | 'retrieval'
   | 'lifecycle' | 'audit' | 'logs' | 'security' | 'growth' | 'models'
   | 'monitor' | 'sync' | 'params' | 'setup' | 'agent' | 'webonboard' | 'mcp'
-  | 'layered' | 'dispute' | 'feedback' | 'assistant' | 'reflect' | 'sessions' | 'feedback-loop';
+  | 'layered' | 'dispute' | 'feedback' | 'reflect' | 'sessions' | 'feedback-loop';
 
 /** 真实页面清单（文件名与 vite.config.ts 的 rollupOptions.input 对齐） */
 export const PAGES: Record<PageKey, { file: string; label: string; source: string }> = {
@@ -32,12 +32,12 @@ export const PAGES: Record<PageKey, { file: string; label: string; source: strin
   params: { file: 'params.html', label: '全局参数页', source: '参数快照 + 记忆库管理' },
   setup: { file: 'setup.html', label: '首启设置页', source: 'setup:state / finish' },
   agent: { file: 'agentonboard.html', label: 'Agent 接入页', source: 'agentOnboard 接口' },
-  webonboard: { file: 'webonboard.html', label: '网页端接入页', source: 'webchatAuto 状态/设置/采集/登录（宿主 IPC 真值）' },
+  // 2026-12-13 用户口径：页面名「网页端接入」→「AI 助手接入」（路由/文件名保持 webonboard，避免断链）
+  webonboard: { file: 'webonboard.html', label: 'AI 助手接入页', source: 'webchatAuto 状态/设置/采集/登录（宿主 IPC 真值）' },
   mcp: { file: 'mcp.html', label: 'MCP 接入页', source: 'mcp:clients 主进程真扫客户端配置与连通（宿主 IPC 真值）' },
   layered: { file: 'memory-layered.html', label: '记忆层级管理页', source: 'REQ-006 P8 · L0–L6 真实账本' },
   dispute: { file: 'dispute.html', label: '冲突裁决页', source: 'REQ-006 P7 · 内核真实 pending 冲突队列' },
   feedback: { file: 'feedback.html', label: '反馈页', source: 'REQ-006 P9 · 真实账本反馈' },
-  assistant: { file: 'assistant.html', label: '记忆助手页', source: 'loadOverview 同源快照 · 问答只转述真实账本' },
   reflect: { file: 'reflect.html', label: '记忆反思页', source: 'reflect:run 真实只读反思 · reflect:history 审计与反馈事件' },
   sessions: { file: 'sessions.html', label: '项目共享页', source: 'session:list/get/coverage · session:handoff/share/summarize（脱敏 L1）' },
   'feedback-loop': { file: 'feedback-loop.html', label: '反馈看板', source: 'audit.jsonl + memories + growth:v1 + gcFull(dry_run) 只读聚合' },
@@ -98,7 +98,7 @@ export const NAV: NavEntry[] = [
   { kind: 'group', label: '连接' },
   { kind: 'item', id: 'agent', label: 'Agent 接入', icon: 'agent', emoji: '🔌', page: 'agent' },
   { kind: 'item', id: 'mcp-clients', label: 'MCP 接入', icon: 'agent', emoji: '🧩', page: 'mcp' },
-  { kind: 'item', id: 'web-onboard', label: '网页端接入', icon: 'link', page: 'webonboard' },
+  { kind: 'item', id: 'web-onboard', label: 'AI 助手接入', icon: 'link', page: 'webonboard' },
   { kind: 'item', id: 'cost', label: '大模型配置', icon: 'chart', emoji: '🧠', page: 'models' },
   { kind: 'item', id: 'sync', label: '同步中枢', icon: 'sync', emoji: '🔄', page: 'sync' },
   { kind: 'group', label: '治理' },
@@ -107,8 +107,7 @@ export const NAV: NavEntry[] = [
   { kind: 'item', id: 'logs', label: '日志记录', icon: 'list', emoji: '📜', page: 'logs' },
   { kind: 'item', id: 'audit', label: '审计日志', icon: 'book', emoji: '🧾', page: 'audit' },
   { kind: 'item', id: 'setup', label: '首启向导', icon: 'gear', page: 'setup' },
-  { kind: 'group', label: '智能' },
-  { kind: 'item', id: 'assistant', label: '记忆助手', icon: 'spark', page: 'assistant' },
+  // 2026-12-13 用户要求：取消「智能」组与「记忆助手」页（组内仅此一项，故整组移除）
 ];
 
 /** 扁平化（父项 + 子项），供按 id 查找 */
@@ -197,7 +196,6 @@ export const CMDS: Partial<Record<PageKey, CmdItem[]>> = {
   mcp: [REREAD],
   webonboard: [REREAD],
   feedback: [REREAD],
-  assistant: [REREAD],
   reflect: [{ label: '记忆库', icon: 'db', go: 'memory', href: '?tab=all' }, REREAD],
   setup: [REREAD],
 };

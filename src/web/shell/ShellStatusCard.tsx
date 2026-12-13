@@ -21,7 +21,7 @@ const TONE_TITLE: Record<NavStatusItem['tone'], string> = {
 /** 状态条提示也要给下一步：只报「N 项异常 / N 站失败」用户不知道去哪里修 */
 const FIX_HINT: Partial<Record<NavStatusItem['key'], string>> = {
   'mcp-issue': '处理办法：到「MCP 接入」页，点异常行的「怎么处理」查看具体文件与修复步骤',
-  'web-issue': '处理办法：到「网页端接入」页，点「看失败原因与处理办法」逐站处理',
+  'web-issue': '处理办法：到「AI 助手接入」页，点「看失败原因与处理办法」逐站处理',
 };
 
 /** 端点区唯一数据源：壳层真实 loadOverview 的健康 + 会话，未知就如实 unknown（灰） */

@@ -102,13 +102,13 @@ describe('REQ-014 T7 · toNavStatusSource（读不到就不进状态源）', () 
     });
   });
 
-  it('2026-11-24：网页接入异常（需重新登录/失败）穿透到 web-issue 条目', () => {
+  it('2026-11-24：AI 助手接入异常（需重新登录/失败）穿透到 web-issue 条目', () => {
     const src = toNavStatusSource(snap({
       webIssue: { status: 'ok', view: { needRelogin: 2, failed: 3 } },
     }));
     expect(src.webIssue).toEqual({ needRelogin: 2, failed: 3 });
     expect(buildNavStatus(src)).toEqual([
-      { key: 'web-issue', label: '网页接入 5 站需处理（重新登录 2 · 失败 3）', tone: 'warn', count: 5 },
+      { key: 'web-issue', label: 'AI 助手接入 5 站需处理（重新登录 2 · 失败 3）', tone: 'warn', count: 5 },
     ]);
   });
 

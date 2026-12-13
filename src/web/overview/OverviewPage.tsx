@@ -2,7 +2,7 @@
 // af-head → L0/MCP 提示 → 效果四卡 → 双栏（左：图谱/近 1 小时召回/需要处理；右：运行状态/今日概览/TOKEN 节省率/补炼/MCP/引擎）→ 页脚端口行。
 // 所有读数来自 loadOverview 单次真实取数：内核账本 / 审计 / 主进程 IPC（refine:state · mcp:clients · llm:config · dataRoot:get）/ /api/health。
 // 读不到就显示「读不到 / 未取数 / —」并给原因，绝不用演示数或 0 冒充成功读数。
-// 问账本问答框已独立为整页（assistant.html · src/web/assistant/AssistantPage.tsx），本页不再渲染底部输入框。
+// 问账本问答框原为独立整页（assistant.html · src/web/assistant/AssistantPage.tsx）；2026-12-13 用户要求取消该页，本页也不渲染底部输入框。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   loadMcpPanel,

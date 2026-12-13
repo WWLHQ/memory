@@ -36,7 +36,6 @@ export default defineConfig({
         growth: 'growth.html',
         layered: 'memory-layered.html',
         setup: 'setup.html',
-        assistant: 'assistant.html',
         reflect: 'reflect.html',
         sessions: 'sessions.html',
         'feedback-loop': 'feedback-loop.html',

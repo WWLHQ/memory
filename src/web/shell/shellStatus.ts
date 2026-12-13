@@ -38,7 +38,7 @@ export interface McpSwitchBrief {
   invalid: number;
 }
 
-/** 2026-11-24：网页接入异常摘要（需重新登录 / 采集失败），来自 webchatAuto:state 真回执 */
+/** 2026-11-24：AI 助手接入异常摘要（需重新登录 / 采集失败），来自 webchatAuto:state 真回执 */
 export interface WebIssueBrief {
   needRelogin: number;
   failed: number;
@@ -130,7 +130,7 @@ export async function loadMcpSwitchBrief(): Promise<DockResult<McpSwitchBrief>> 
   }
 }
 
-/** 网页接入异常：复用 webchatAuto:state，按页面同源口径从 lastRound.results 派生（需会话；无会话如实 unavailable） */
+/** AI 助手接入异常：复用 webchatAuto:state，按页面同源口径从 lastRound.results 派生（需会话；无会话如实 unavailable） */
 export async function loadWebIssueBrief(): Promise<DockResult<WebIssueBrief>> {
   if (hostCapability() === 'none') {
     return { status: 'unavailable', detail: '浏览器模式：读不到本机网页采集状态。' };
@@ -145,7 +145,7 @@ export async function loadWebIssueBrief(): Promise<DockResult<WebIssueBrief>> {
     const results = r.lastRound?.results ?? [];
     const roundAt = r.lastRound?.at ?? 0;
     const relogins = r.relogins ?? {};
-    // 与网页端接入页同一口径：重新登录晚于该轮快照的 need_relogin 视为已处理，计数剔除
+    // 与 AI 助手接入页同一口径：重新登录晚于该轮快照的 need_relogin 视为已处理，计数剔除
     const needRelogin = results.filter(
       (x) => x.status === 'need_relogin' && !(x.site && relogins[x.site] && relogins[x.site] > roundAt),
     ).length;
@@ -195,7 +195,7 @@ export function toNavStatusSource(snap: ShellStatusSnapshot): NavStatusSource {
       : snap.mcpSwitch.status === 'ok' && snap.mcpSwitch.view.pending
         ? { name: snap.mcpSwitch.view.name, pending: true }
         : undefined,
-    // 2026-11-24：MCP 配置面异常（冲突/解析失败）与网页接入异常（重新登录/失败）
+    // 2026-11-24：MCP 配置面异常（冲突/解析失败）与 AI 助手接入异常（重新登录/失败）
     mcpIssue: snap.mcpSwitch.status === 'ok'
       ? { conflict: snap.mcpSwitch.view.conflict, invalid: snap.mcpSwitch.view.invalid }
       : undefined,

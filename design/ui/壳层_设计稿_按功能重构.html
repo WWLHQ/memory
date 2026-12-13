@@ -1239,7 +1239,7 @@ html[data-theme="dark"] .sh-toast { background: #e8f0f5; color: #071118; }
   'use strict';
 
   const AREAS = [
-    { id: 'work', label: '工作台', icon: 'work', pages: ['home', 'write', 'retrieval', 'reflect', 'feedback', 'monitor', 'assistant'] },
+    { id: 'work', label: '工作台', icon: 'work', pages: ['home', 'write', 'retrieval', 'reflect', 'feedback', 'monitor'] },
     { id: 'memory', label: '记忆', icon: 'memory', pages: ['memory', 'personal', 'layered', 'lifecycle', 'growth', 'dispute', 'feedback-loop'], dot: true },
     { id: 'connect', label: '连接', icon: 'connect', pages: ['agent', 'mcp', 'webonboard', 'models', 'sync'] },
     { id: 'govern', label: '治理', icon: 'govern', pages: ['admin', 'security', 'params', 'audit', 'logs', 'setup'] },
@@ -1252,7 +1252,6 @@ html[data-theme="dark"] .sh-toast { background: #e8f0f5; color: #071118; }
     reflect: { label: '反思', icon: 'spark', area: 'work' },
     feedback: { label: '反馈', icon: 'message', area: 'work' },
     monitor: { label: '监控', icon: 'activity', area: 'work' },
-    assistant: { label: '记忆助手', icon: 'spark', area: 'work' },
     memory: { label: '记忆库', icon: 'database', area: 'memory', kind: 'memory' },
     personal: { label: '个人记忆', icon: 'user', area: 'memory' },
     layered: { label: '层级管理', icon: 'layers', area: 'memory' },
@@ -1262,7 +1261,7 @@ html[data-theme="dark"] .sh-toast { background: #e8f0f5; color: #071118; }
     'feedback-loop': { label: '反馈看板', icon: 'check', area: 'memory' },
     agent: { label: 'Agent 接入', icon: 'cpu', area: 'connect' },
     mcp: { label: 'MCP 接入', icon: 'puzzle', area: 'connect', kind: 'mcp' },
-    webonboard: { label: '网页端接入', icon: 'globe', area: 'connect' },
+    webonboard: { label: 'AI 助手接入', icon: 'globe', area: 'connect' },
     models: { label: '大模型配置', icon: 'brain', area: 'connect' },
     sync: { label: '同步中枢', icon: 'sync', area: 'connect' },
     admin: { label: '管理台', icon: 'gauge', area: 'govern' },

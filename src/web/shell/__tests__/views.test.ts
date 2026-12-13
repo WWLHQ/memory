@@ -34,9 +34,9 @@ describe('壳层导航映射', () => {
     expect(pages.some((p) => PAGES[p].file === 'overview.html')).toBe(false);
   });
 
-  it('功能导航为五组 25 项，名称、顺序与真实页面一一对应（2026-12-07：「管理台」并入「账号与安全」，不再保留重复入口）', () => {
+  it('功能导航为四组 24 项，名称、顺序与真实页面一一对应（2026-12-13：取消「智能」组与「记忆助手」页）', () => {
     const groups = NAV.flatMap((e) => e.kind === 'group' ? [e.label] : []);
-    expect(groups).toEqual(['工作台', '记忆管理', '连接', '治理', '智能']);
+    expect(groups).toEqual(['工作台', '记忆管理', '连接', '治理']);
 
     const items = NAV.flatMap((e) => e.kind === 'item'
       ? [{ id: e.id, label: e.label, page: e.page }] : []);
@@ -62,7 +62,7 @@ describe('壳层导航映射', () => {
       { id: 'agent', label: 'Agent 接入', page: 'agent' },
       // 2026-11-21：MCP 客户端接入状态独立成页，进连接组
       { id: 'mcp-clients', label: 'MCP 接入', page: 'mcp' },
-      { id: 'web-onboard', label: '网页端接入', page: 'webonboard' },
+      { id: 'web-onboard', label: 'AI 助手接入', page: 'webonboard' },
       { id: 'cost', label: '大模型配置', page: 'models' },
       { id: 'sync', label: '同步中枢', page: 'sync' },
       { id: 'params', label: '全局参数', page: 'params' },
@@ -70,16 +70,14 @@ describe('壳层导航映射', () => {
       { id: 'logs', label: '日志记录', page: 'logs' },
       { id: 'audit', label: '审计日志', page: 'audit' },
       { id: 'setup', label: '首启向导', page: 'setup' },
-      { id: 'assistant', label: '记忆助手', page: 'assistant' },
     ]);
-    expect(items).toHaveLength(25);
+    expect(items).toHaveLength(24);
     expect(PAGES.reflect.label).toBe('记忆反思页');
     expect(PAGES.sessions.file).toBe('sessions.html');
     // 旧的可展开子树、演示通览不再出现；首启向导已纳入治理组。
-    // 记忆助手已由壳层浮窗改为独立整页 assistant.html（不再是 panel 触发项）。
     expect(flattenNav().some((n) => n.children?.length)).toBe(false);
     expect(navPages()).not.toContain('login');
-    // 记忆助手已由壳层浮窗改为独立整页 assistant.html：全站不再有 panel 型导航项
+    // 全站不再有 panel 型导航项（浮窗式入口一律走真实整页）
     expect(flattenNav().every((n) => !('panel' in n))).toBe(true);
   });
 
@@ -107,12 +105,14 @@ describe('壳层导航映射', () => {
     expect(emojiOf('web-onboard')).toBeUndefined();
   });
 
-  it('记忆助手是真实整页：assistant.html 已登记为 vite 构建入口且有独立页面组件', () => {
+  it('2026-12-13：取消「智能」组与「记忆助手」页——导航、页面登记、构建入口、页面资产一并移除（防回流）', () => {
+    expect(NAV.some((e) => e.kind === 'group' && e.label === '智能')).toBe(false);
+    expect(flattenNav().some((n) => n.id === 'assistant')).toBe(false);
+    expect(Object.keys(PAGES)).not.toContain('assistant');
+    expect(existsSync(`${ROOT}/assistant.html`)).toBe(false);
+    expect(existsSync(`${ROOT}/src/web/assistant/AssistantPage.tsx`)).toBe(false);
     const vite = readFileSync(`${ROOT}/vite.config.ts`, 'utf8');
-    expect(vite.includes("'assistant.html'")).toBe(true);
-    expect(existsSync(`${ROOT}/assistant.html`)).toBe(true);
-    expect(existsSync(`${ROOT}/src/web/assistant/AssistantPage.tsx`)).toBe(true);
-    expect(PAGES.assistant.file).toBe('assistant.html');
+    expect(vite.includes("'assistant.html'")).toBe(false);
   });
 
   it('2026-11-21：活跃/蛰伏休眠/已归档三子项不进主导航；个人记忆为独立页入口（personal.html），记忆页仍支持状态筛选', () => {
@@ -131,7 +131,7 @@ describe('壳层导航映射', () => {
     expect(filterSrc).toContain('parseStatusParam');
   });
 
-  it('「网页端接入」是真实整页：webonboard.html 已登记为构建入口，网页会话自动采集卡迁入该页且参数页不再持有', () => {
+  it('「AI 助手接入」是真实整页：webonboard.html 已登记为构建入口，会话自动采集卡迁入该页且参数页不再持有', () => {
     const vite = readFileSync(`${ROOT}/vite.config.ts`, 'utf8');
     expect(vite.includes("'webonboard.html'")).toBe(true);
     expect(existsSync(`${ROOT}/webonboard.html`)).toBe(true);
@@ -144,7 +144,7 @@ describe('壳层导航映射', () => {
     expect(paramsPage).not.toContain('WebchatAutoCard');
   });
 
-  it('2026-11-21：MCP 接入独立成页并将客户端状态整块迁出 Agent 页；自带插件导出卡迁至网页端接入页（2026-12-07 起连入口卡也取消）', () => {
+  it('2026-11-21：MCP 接入独立成页并将客户端状态整块迁出 Agent 页；自带插件导出卡迁至 AI 助手接入页（2026-12-07 起连入口卡也取消）', () => {
     const vite = readFileSync(`${ROOT}/vite.config.ts`, 'utf8');
     expect(vite.includes("'mcp.html'")).toBe(true);
     expect(existsSync(`${ROOT}/mcp.html`)).toBe(true);
@@ -156,7 +156,7 @@ describe('壳层导航映射', () => {
     expect(agent).not.toContain('WebChatExportCard');
     expect(agent).not.toContain('mcp-moved-entry');
     expect(agent).not.toContain("requestShellView('mcp-clients')");
-    // 网页端接入页持有迁入的导出卡，且采集卡仍在（两张互补卡同页）
+    // AI 助手接入页持有迁入的导出卡，且采集卡仍在（两张互补卡同页）
     const web = readFileSync(`${ROOT}/src/web/webonboard/WebOnboardPage.tsx`, 'utf8');
     expect(web).toContain('WebChatExportCard');
     expect(web).toContain('WebchatAutoCard');
