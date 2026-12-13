@@ -754,7 +754,11 @@ export type AuditAction =
   // 跨 Agent 共享投影（agent-memory-share，2026-12-07）：只记 id / rev / 计数 / 哈希，绝不记正文。
   | 'share_read' | 'share_write' | 'share_export' | 'share_import' | 'share_conflict' | 'share_bootstrap'
   // 自动回显覆盖率每日真实快照（2026-12-10；只记计数，不含正文）
-  | 'auto_feedback_coverage';
+  | 'auto_feedback_coverage'
+  // 自动回显反馈裁决（2026-12-13）：detail = 决策/分数/信号，不含正文；负向只作生命周期候选
+  | 'auto_feedback_decision'
+  // 自动回显反馈的独立信号（2026-12-13）：如明细页被打开（S5），只记 recall_id 与 mem_id 白名单
+  | 'auto_feedback_signal';
 
 export interface AuditRef {
   request_id: string;

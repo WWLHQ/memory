@@ -214,7 +214,7 @@ export interface McpHttpOptions {
    * 批次33-C：明细页访问回调（供主进程落一条动作日志，只给命中/未命中，不含 id 与正文）。
    * 缺省不记——内核/审计里没有明细正文，页面内容也绝不写进数据根。
    */
-  onViewDetail?: (outcome: 'ok' | 'miss') => void;
+  onViewDetail?: (outcome: 'ok' | 'miss', detail?: { recall_id: string; memIds: string[] }) => void;
   /** 批次44-D4：pending 队列存储端口；缺省内存实现，桌面建议注入 FilePendingStore */
   pending?: PendingStore;
   /** 批次44-D5-2：是否放行 manage_memory(action=delete)；缺省读环境变量 MCP_ALLOW_DELETE=1 */
@@ -1011,7 +1011,12 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
           `default-src 'none'; base-uri 'none'; object-src 'none'; style-src 'unsafe-inline'; ${scriptSrc}; img-src 'none'; connect-src 'self'; frame-src 'none'; worker-src 'none'; frame-ancestors 'none'; form-action 'none'`,
       });
       res.end(html ?? buildRecallDetailExpiredPage());
-      if (opts.onViewDetail) opts.onViewDetail(html ? 'ok' : 'miss');
+      if (opts.onViewDetail) {
+        opts.onViewDetail(
+          html ? 'ok' : 'miss',
+          ticket ? { recall_id: ticket.recall_id, memIds: [...ticket.memIds] } : undefined,
+        );
+      }
       return;
     }
 

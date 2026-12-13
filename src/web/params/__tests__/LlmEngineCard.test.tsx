@@ -9,7 +9,7 @@ const realFetch = globalThis.fetch;
 
 function engine(over: Record<string, unknown>) {
   return {
-    name: '引擎', enabled: true, baseURL: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b',
+    id: '', name: '引擎', enabled: true, baseURL: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b',
     needsKey: false, keySet: false, lastLatencyMs: null, lastProbeAt: null, lastProbeOk: null,
     ...over,
   };

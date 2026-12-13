@@ -12,7 +12,7 @@ import type { AuditRecord, Memory } from '../types.ts';
 
 const NOW = 1_800_000_000_000;
 const DAY = 24 * 3600_000;
-const POLICY = { enabled: true, window_days: 7, reject_downgrade_threshold: 2 };
+const POLICY = { enabled: true, window_days: 7, reject_downgrade_threshold: 2, auto_mode: 'active' as const };
 const OFF = { ...DEFAULT_FEEDBACK_POLICY };
 
 function mem(o: Partial<Memory> = {}): Memory {

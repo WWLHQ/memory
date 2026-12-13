@@ -25,13 +25,13 @@ describe('闸门A · 影响面：注册表与召回钩子口径', () => {
     expect(HOST_HOOK_REGISTRY.filter((s) => s.event === 'Stop')).toHaveLength(3);
   });
 
-  test('空配置合并 → 默认五条启用、auto_feedback 默认关（UserPromptSubmit 3 / Stop 2）', () => {
+  test('空配置合并 → 默认六条全启用（UserPromptSubmit 3 / Stop 3，含自动反馈采集）', () => {
     const r = mergeAllHostHooks({}, {}, pathFor);
     const hooks = r.config.hooks as Record<string, unknown[]>;
     expect(hooks.UserPromptSubmit).toHaveLength(3); // force_recall + session_review_patch + session_handoff
-    expect(hooks.Stop).toHaveLength(2);             // session_review + fold_card_check
+    expect(hooks.Stop).toHaveLength(3);             // session_review + fold_card_check + auto_feedback
     expect(r.changedTags).toContain('fold_card_check.mjs');
-    expect(r.changedTags).not.toContain('auto_feedback.mjs');
+    expect(r.changedTags).toContain('auto_feedback.mjs');
   });
 
   test('extractTagPath：路径含空格也完整取出', () => {

@@ -4847,9 +4847,18 @@ async function bootstrap(): Promise<void> {
     shareRoot: USER_DATA,
     // 批次41-R：同一条也落 actions.log（批次34 对 llm:* 的同一口径）——日志页读的是 actions.log，
     // 只写 main.log 等于「明细页有没有被点开过」对用户不可见。值只有 ok/miss，无 id、无正文。
-    onViewDetail: (outcome) => {
+    onViewDetail: (outcome, detail) => {
       void mlog('mcp:recall_detail_view', { outcome });
       actionLog('mcp', 'recall_detail_view', { outcome });
+      // 2026-12-13（P0）：明细页被真实打开 = 对本次召回的独立弱信号 S5（只记 id 白名单，不含正文）。
+      if (outcome === 'ok' && detail?.recall_id && detail.memIds.length) {
+        void storage.appendAudit({
+          request_id: detail.recall_id,
+          action: 'auto_feedback_signal',
+          ts: Date.now(),
+          detail: { signal: 'S5', recall_id: detail.recall_id, mem_ids: detail.memIds },
+        }).catch(() => undefined);
+      }
     },
   });
   mcpHttp.ready

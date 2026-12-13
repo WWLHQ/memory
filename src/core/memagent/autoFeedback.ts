@@ -9,6 +9,10 @@
 //  · 全部失败静默（调用方是召回主链路，自动反馈不能拖慢或阻断召回）。
 import type { AuditRecord, StorageBackend } from './types.ts';
 import { recordFeedbackEvent } from './reflectionFeedback.ts';
+import {
+  HALF_LIFE_DAYS, beijingDayKey, decideAutoFeedback, isRepeatQuery, isValidFeedbackAutoMode,
+  type AutoSignalSample, type FeedbackAutoMode,
+} from './autoFeedbackPolicy.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** 同一条记忆在 14 天内被再次召回，才算「复用」；更久远的不再当作连续行为 */
@@ -137,6 +141,220 @@ export async function recordCoverageSnapshot(storage: StorageBackend, now: numbe
     detail: { day, window_days: 30, ...s },
   });
   return true;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 自动裁决引擎（P0，2026-12-13）：把真实行为信号折算成弱标签 / 生命周期候选。
+// 与上面的「复用 → 隐式 confirm」老路径并存：老路径保持逐字不变，新引擎另有开关与审计。
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface AutoPolicyRunInput {
+  mode: FeedbackAutoMode | string;
+  actor: string;
+  now: number;
+  /** 只评估最近多少天内的召回（默认 3 天；更老的信号已过 14 天半衰，价值低且量大） */
+  lookbackDays?: number;
+  /** 单轮最多评估多少个 (recall, mem) 对（默认 240，防止一次补齐把审计刷爆） */
+  maxPairs?: number;
+  /** 测试/手工触发时跳过节流（生产调用保持 10 分钟一次） */
+  force?: boolean;
+}
+
+export interface AutoPolicyRunResult {
+  mode: FeedbackAutoMode;
+  evaluated: number;
+  confirm: number;
+  candidate: number;
+  written: number;
+  skipped: number;
+}
+
+/** 进程内节流：召回链路很热（单日可达数千次），裁决扫描最多 10 分钟一次 */
+const POLICY_MIN_GAP_MS = 10 * 60 * 1000;
+let policyLastRunAt = 0;
+
+interface RecallRow {
+  id: string;
+  ts: number;
+  mems: string[];
+  query: string;
+  project_id: string | undefined;
+}
+
+function readRecallRow(a: AuditRecord): RecallRow | null {
+  if (a.action !== 'recall' || typeof a.ts !== 'number') return null;
+  const mems = Array.isArray(a.detail?.mems) ? (a.detail.mems as unknown[]).filter((m): m is string => typeof m === 'string') : [];
+  if (mems.length === 0) return null;
+  return {
+    id: a.request_id, ts: a.ts, mems,
+    query: typeof a.detail?.query === 'string' ? a.detail.query : '',
+    project_id: typeof a.project_id === 'string' ? a.project_id : undefined,
+  };
+}
+
+/**
+ * 自动裁决主入口：读最近账本 → 逐 (recall, mem) 收集信号 → 纯函数裁决 → 写审计/弱标签。
+ * shadow 只写审计（不写反馈事件）；active 对 confirm 再写一条 implicit confirm（trust 不变）。
+ * 负向只写 `auto_feedback_decision`（decision=candidate），由生命周期页作为候选读取，绝不自动执行。
+ * 全程失败静默——调用方是召回旁路，不能影响召回本身。
+ */
+export async function runAutoFeedbackPolicy(
+  storage: StorageBackend, input: AutoPolicyRunInput,
+): Promise<AutoPolicyRunResult> {
+  const mode: FeedbackAutoMode = isValidFeedbackAutoMode(input.mode) ? input.mode : 'shadow';
+  const out: AutoPolicyRunResult = { mode, evaluated: 0, confirm: 0, candidate: 0, written: 0, skipped: 0 };
+  if (mode === 'off') return out;
+  if (!input.force && input.now - policyLastRunAt < POLICY_MIN_GAP_MS) return out;
+  policyLastRunAt = input.now;
+  try {
+    const lookbackMs = Math.max(1, input.lookbackDays ?? 3) * DAY_MS;
+    const since = input.now - Math.max(lookbackMs, HALF_LIFE_DAYS * DAY_MS);
+    const audits = (await storage.queryAudit({ since }))
+      .filter((a) => typeof a.ts === 'number' && a.ts <= input.now);
+
+    const recalls = audits.map(readRecallRow).filter((r): r is RecallRow => r !== null).sort((a, b) => a.ts - b.ts);
+    const recallsByMem = new Map<string, RecallRow[]>();
+    for (const r of recalls) {
+      for (const mem of r.mems) {
+        const list = recallsByMem.get(mem) ?? [];
+        list.push(r);
+        recallsByMem.set(mem, list);
+      }
+    }
+    // S3：召回后写入被去重嫁接回该记忆（graft_to 是写入审计里的真实目标）
+    const grafts: Array<{ mem_id: string; ts: number }> = [];
+    // S7：记忆被归档/遗忘/删除；S8：记忆被合并/取代
+    const hardOps = new Map<string, Array<{ op: string; ts: number }>>();
+    // S1：隐式确认事件；显式事件用于「显式优先」让位
+    const implicitByKey = new Map<string, number>();
+    const explicitKeys = new Set<string>();
+    // S5：明细页被打开（auto_feedback_signal, signal=S5）
+    const viewsByKey = new Map<string, number>();
+    // 已裁决过的 (recall, mem)：同一条不重复裁决
+    const decided = new Set<string>();
+    const key = (recallId: string, mem: string): string => `${recallId}|${mem}`;
+
+    for (const a of audits) {
+      if (a.action === 'write') {
+        const d = a.detail as { graft_to?: unknown };
+        if (typeof d.graft_to === 'string') grafts.push({ mem_id: d.graft_to, ts: a.ts });
+      } else if (a.action === 'memory_op') {
+        const d = a.detail as { op?: unknown; mem_id?: unknown };
+        if (typeof d.mem_id === 'string' && typeof d.op === 'string'
+          && ['archive', 'forget', 'delete'].includes(d.op)) {
+          const list = hardOps.get(d.mem_id) ?? [];
+          list.push({ op: d.op, ts: a.ts });
+          hardOps.set(d.mem_id, list);
+        }
+      } else if (a.action === 'merge') {
+        const d = a.detail as { old_id?: unknown; new_id?: unknown };
+        for (const id of [d.old_id, d.new_id]) {
+          if (typeof id !== 'string') continue;
+          const list = hardOps.get(id) ?? [];
+          list.push({ op: 'merge', ts: a.ts });
+          hardOps.set(id, list);
+        }
+      } else if (a.action === 'reflection_feedback') {
+        const e = a.detail?.event as { recall_id?: unknown; mem_id?: unknown; signal?: unknown; verdict?: unknown } | undefined;
+        if (e && typeof e.recall_id === 'string' && typeof e.mem_id === 'string') {
+          const k = key(e.recall_id, e.mem_id);
+          if (e.signal === 'explicit') explicitKeys.add(k);
+          if (e.signal === 'implicit' && e.verdict === 'confirm') implicitByKey.set(k, a.ts);
+        }
+      } else if (a.action === 'auto_feedback_signal') {
+        const d = a.detail as { signal?: unknown; recall_id?: unknown; mem_ids?: unknown };
+        if (d.signal === 'S5' && typeof d.recall_id === 'string' && Array.isArray(d.mem_ids)) {
+          for (const mem of d.mem_ids) if (typeof mem === 'string') viewsByKey.set(key(d.recall_id, mem), a.ts);
+        }
+      } else if (a.action === 'auto_feedback_decision') {
+        const d = a.detail as { mem_id?: unknown };
+        if (typeof d.mem_id === 'string') decided.add(key(a.request_id, d.mem_id));
+      }
+    }
+
+    const maxPairs = Math.max(1, input.maxPairs ?? 240);
+    const evalFrom = input.now - lookbackMs;
+    const targets = recalls.filter((r) => r.ts >= evalFrom);
+    outer: for (const recall of targets) {
+      for (const mem of recall.mems) {
+        if (out.evaluated >= maxPairs) break outer;
+        const k = key(recall.id, mem);
+        if (decided.has(k)) { out.skipped += 1; continue; }
+        const samples: AutoSignalSample[] = [];
+        // S1：本召回已被 Stop 钩子采到的隐式确认
+        const s1 = implicitByKey.get(k);
+        if (s1 !== undefined) samples.push({ code: 'S1', at: s1 });
+        // S2：14 天内既往召回复用（不算本次、不算 10 分钟内连续重试）
+        const prevRecalls = (recallsByMem.get(mem) ?? []).filter((r) => r.id !== recall.id
+          && r.ts <= recall.ts - REUSE_MIN_GAP_MS && r.ts >= recall.ts - REUSE_WINDOW_DAYS * DAY_MS);
+        for (const r of prevRecalls.slice(-REUSE_MAX_PER_RECALL)) samples.push({ code: 'S2', at: r.ts });
+        // S3：召回之后，写入被去重嫁接回该记忆
+        for (const g of grafts) {
+          if (g.mem_id === mem && g.ts >= recall.ts && g.ts <= recall.ts + REUSE_WINDOW_DAYS * DAY_MS) {
+            samples.push({ code: 'S3', at: g.ts });
+            break;
+          }
+        }
+        // S5：本召回的明细页被真实打开过
+        const s5 = viewsByKey.get(k);
+        if (s5 !== undefined) samples.push({ code: 'S5', at: s5 });
+        // S4：同会话 10 分钟内几乎相同的问题重问（只看本次召回之后的召回）
+        if (recall.query) {
+          for (const r2 of recalls) {
+            if (r2.ts <= recall.ts) continue;
+            if (r2.ts - recall.ts > 10 * 60 * 1000) break;
+            if (r2.query && isRepeatQuery(recall.query, r2.query, r2.ts - recall.ts)) {
+              samples.push({ code: 'S4', at: r2.ts });
+              break;
+            }
+          }
+        }
+        // S7/S8：召回之后该记忆被归档/删除/合并
+        for (const op of hardOps.get(mem) ?? []) {
+          if (op.ts < recall.ts) continue;
+          samples.push({ code: op.op === 'merge' ? 'S8' : 'S7', at: op.ts });
+        }
+        if (samples.length === 0) continue;
+        out.evaluated += 1;
+        const decision = decideAutoFeedback({ samples, now: input.now, hasExplicit: explicitKeys.has(k) });
+        if (decision.decision !== 'confirm' && decision.decision !== 'candidate') continue;
+        if (decision.decision === 'confirm') out.confirm += 1; else out.candidate += 1;
+        // 先写弱标签再写裁决审计：事件写失败时本轮不留裁决行，下轮仍会重试（事件本身幂等）。
+        if (decision.decision === 'confirm' && mode === 'active') {
+          await recordFeedbackEvent(storage, {
+            recall_id: recall.id,
+            mem_id: mem,
+            verdict: 'confirm',
+            signal: 'implicit',
+            actor: input.actor,
+            source: 'stop_hook',
+            note: 'auto:policy',
+          }, input.now);
+        }
+        await storage.appendAudit({
+          request_id: recall.id,
+          action: 'auto_feedback_decision',
+          ts: input.now,
+          project_id: recall.project_id,
+          user_id: input.actor,
+          detail: {
+            mem_id: mem,
+            decision: decision.decision,
+            score: decision.score,
+            signals: decision.signals,
+            reasons: decision.reasons,
+            mode,
+            day: beijingDayKey(input.now),
+            self_evidence_only: decision.self_evidence_only,
+          },
+        });
+        out.written += 1;
+      }
+    }
+  } catch {
+    policyLastRunAt = 0;
+  }
+  return out;
 }
 
 export async function autoFeedbackStats(

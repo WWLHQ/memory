@@ -876,7 +876,8 @@ export function FeedbackLoopCard({
 
   const dirty = draft.enabled !== policy.enabled
     || draft.window_days !== policy.window_days
-    || draft.reject_downgrade_threshold !== policy.reject_downgrade_threshold;
+    || draft.reject_downgrade_threshold !== policy.reject_downgrade_threshold
+    || draft.auto_mode !== policy.auto_mode;
   const pctText = typeof signal?.reject_ratio === 'number' ? `${Math.round(signal.reject_ratio * 100)}%` : '未记录';
   const evidenceText = typeof signal?.evidence_thin === 'number' ? `${signal.evidence_thin} 次` : '未记录';
   const rejectedText = typeof signal?.rejected_mem_ids === 'number' ? `${signal.rejected_mem_ids} 条` : '未记录';
@@ -908,9 +909,23 @@ export function FeedbackLoopCard({
         </label>
       </div>
       {!valid && <div className="note" data-testid="feedback-invalid">窗口 1–365 天 · 阈值 1–50 次</div>}
+      <label className="row" style={{ justifyContent: 'space-between', marginTop: 8 }}>
+        <span>自动回显反馈</span>
+        <span className="field">
+          <select
+            data-testid="feedback-auto-mode"
+            value={draft.auto_mode}
+            onChange={(e) => setDraft({ ...draft, auto_mode: e.target.value as FeedbackPolicy['auto_mode'] })}
+          >
+            <option value="active">active（自动采信，正向只写弱标签）</option>
+            <option value="shadow">shadow（只算不写，观察）</option>
+            <option value="off">off（不跑自动裁决）</option>
+          </select>
+        </span>
+      </label>
       <div className="form-foot">
         <span className="foot" data-testid="feedback-policy-state">
-          {policy.enabled ? '已启用' : '未启用（默认）'} · 窗口 {policy.window_days} 天 · 阈值 {policy.reject_downgrade_threshold} 次
+          {policy.enabled ? '已启用' : '未启用（默认）'} · 窗口 {policy.window_days} 天 · 阈值 {policy.reject_downgrade_threshold} 次 · 自动 {policy.auto_mode}
         </span>
         <span className="right"><button className="btn primary sm" data-testid="feedback-save" disabled={!dirty || !valid} onClick={() => onSave(draft)}>保存策略</button></span>
       </div>

@@ -1,5 +1,6 @@
 import { sha256hex } from './sync.ts';
 import { projectFeedbackEvents } from './reflectionFeedback.ts';
+import { negativeCandidatesFromAudits } from './autoFeedbackPolicy.ts';
 import type { AuditRecord, Memory, StorageBackend } from './types.ts';
 import type { ReflectionRecord } from './reflectionStore.ts';
 
@@ -288,6 +289,22 @@ export function buildLifecycleProposals(
       `与 ${keep.mem_id} 正文完全一致（去重分 1.0），合并指向后者并保留原文`, { merge_into: keep.mem_id }));
   }
   if (reflections) out.push(...buildReflectionCandidates(reflections, ctx, audits, now));
+  // 2026-12-13（P2）：自动回显反馈净负（score ≤ -3 且含强负信号）→ 生命周期候选。
+  // 只出候选、不改任何记忆；受保护记忆标 blocked，仍需人工审批才执行（与显式拒绝候选同一条流水线）。
+  const seenMem = new Set(out.map((p) => p.mem_id).filter((id) => id !== ''));
+  for (const neg of negativeCandidatesFromAudits(audits)) {
+    const c = ctx.get(neg.mem_id);
+    if (!c || seenMem.has(neg.mem_id)) continue;
+    const confidence = c.memory.confidence ?? 0.5;
+    if (c.memory.locked || c.memory.pinned) {
+      out.push(makeMemoryProposal(c, 'trust_adjustment', 'low',
+        `自动回显反馈净负（score ${neg.score}）：受保护记忆需先人工解除`, { confidence: clampConfidence(confidence - 0.05) }, 'blocked'));
+    } else {
+      out.push(makeMemoryProposal(c, 'trust_adjustment', 'low',
+        `自动回显反馈净负（score ${neg.score}，召回 ${neg.recall_id}）：仅候选，需人工审批`, { confidence: clampConfidence(confidence - 0.05) }));
+    }
+    seenMem.add(neg.mem_id);
+  }
   return out;
 }
 

@@ -13,6 +13,8 @@ export interface RecallDetailPayload {
   html: string;
   /** P2-17：本页内联脚本的 CSP nonce（随页面一起签发，不落 URL）。 */
   nonce: string;
+  /** 本次召回请求号：明细页被打开 = 对这次召回的独立弱信号（S5），只回写这个 id。 */
+  recall_id: string;
   /** 本次召回允许反馈的 mem_id 白名单——防止持票者给任意记忆写反馈 */
   memIds: string[];
   /** P1-3：签票时的真实调用账户；明细页匿名反馈必须以它执行，不能借用内置 admin。 */

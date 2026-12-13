@@ -3121,3 +3121,18 @@ status: draft
 > A 门禁：typecheck 双 tsconfig 0 错；oxlint 0 error / 10 既有 warning；`test:gate` 461 文件 5791 例 0 失败；`check:no-demo` / `check:test-noise` 过。
 > B 证据：审计 7 天 66 次 reflect = OK 32 / INVALID_ARGUMENT 11 / LLM_UNAVAILABLE 10 / CITATION_INVALID 10 / TIMEOUT 3；可用性分母 55（32+23），与页面 58.18% 一致。
 > C 变异：把 `block()` 的「保留最后一个可用引擎」判断去掉 → 单引擎用例红灯；把 `rejectedEngines` 去重去掉 → `blocked.map(id)` 变两条红灯；cp 还原后全绿。
+
+## 批次109（2026-12-13）· 自动回显反馈 P0–P3（无需人工点击）
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 裁决纯函数：S1–S8 权重、14 天半衰、正向阈值 3 + 独立信号护栏、负向 ≤-3 + 强负、显式优先、北京时间日键、重问相似度 | `src/core/memagent/autoFeedbackPolicy.ts`（`decideAutoFeedback` / `scoreSignals` / `querySimilarity` / `negativeCandidatesFromAudits`） | `autoFeedbackPolicy.test.ts` 14 例 |
+| 采集与执行：S1 引用 / S2 复用 / S3 召回后写入嫁接 / S4 同会话重问 / S5 明细页打开 / S7 归档删除 / S8 合并；shadow 只写审计，active 写 implicit confirm（trust 不变），10 分钟节流 | `src/core/memagent/autoFeedback.ts`（`runAutoFeedbackPolicy`） | `autoFeedbackPolicy.test.ts` 4 例（shadow/active/负向/off） |
+| 开关 `feedback_policy.auto_mode = off/shadow/active`（默认 active），旧账本补默认、非法值只回落该字段 | `src/shared/growthConfig.ts`（`normalizeFeedbackPolicy`）、`src/core/memagent/mcpGrowthTools.ts`、`mcpSchema.ts`、`src/web/growth/GrowthPanels.tsx` | `growthConfig.test.ts`、`mcpGrowthTools.test.ts`、`growthLoop.test.tsx` |
+| 召回旁路接线 + 明细页 S5 信号（票据带 recall_id，打开即落 `auto_feedback_signal`） | `src/core/memagent/mcpRecall.ts`、`mcpHttp.ts`、`recallDetailTickets.ts`、`src/electron/main.ts` | `mcpHttp.test.ts` 86 例、`autoFeedbackPolicy.test.ts` |
+| 负向只进生命周期候选（受保护记忆 blocked），不自动执行 | `src/core/memagent/lifecycleProposal.ts`（`negativeCandidatesFromAudits` 消费） | `lifecycleProposal.test.ts` 新增 P2 用例 |
+| 看板分栏：自动裁决确认/候选/独立信号/模式 | `src/web/feedbackLoop/metrics.ts`（`auto_feedback_decisions` 行 + `policy.autoMode`） | `metrics.test.ts` |
+| Stop 钩子默认启用（fail-open，只提交 [n] 引用弱信号） | `src/electron/hostHookInject.ts` | `hostHookInject.test.ts` |
+
+> A 门禁：typecheck 双 tsconfig 0 错；oxlint 0 error；受影响 27 套件 256 例 + `mcpHttp` 86 例全绿；`verify:fast` 中 `src/home/__tests__/server.test.ts` 一例 5s 超时，单跑通过（538ms），判定为全量并发下的既有抖动。
+> C 变异：把 `decideAutoFeedback` 的正向条件去掉 `hasIndependent` 护栏 → `自证护栏：只有 S1+S2 分够也不判正向` 红灯；还原后 14/14 绿。

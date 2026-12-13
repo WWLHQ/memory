@@ -43,9 +43,24 @@ export interface FeedbackPolicy {
   window_days: number;
   /** 窗口内累计 reject 达到该次数才降档 */
   reject_downgrade_threshold: number;
+  /**
+   * 自动回显反馈模式（2026-12-13）：
+   *  · off    = 不跑自动裁决引擎（老账本行为）；
+   *  · shadow = 只写 `auto_feedback_decision` 审计，不写任何反馈事件（观察档）；
+   *  · active = 正向裁决写 implicit confirm 弱标签（不改 trust/生命周期），负向仍只出候选。
+   *  缺省/非法 → DEFAULT_FEEDBACK_POLICY.auto_mode（见下方说明）。
+   */
+  auto_mode: FeedbackAutoMode;
 }
+/**
+ * 自动反馈模式（与 `autoFeedbackPolicy.FeedbackAutoMode` 同值；shared 不能反向引用 core，
+ * 故在此定义唯一真源，core 侧按结构兼容）。
+ */
+export type FeedbackAutoMode = 'off' | 'shadow' | 'active';
 export const DEFAULT_FEEDBACK_POLICY: FeedbackPolicy = {
-  enabled: false, window_days: 30, reject_downgrade_threshold: 3,
+  // auto_mode 缺省 active：用户 2026-12-13 明确「人不参与、自动生效」；
+  // active 只写弱隐式标签（trust 不变），负向只出生命周期候选，无破坏性副作用。
+  enabled: false, window_days: 30, reject_downgrade_threshold: 3, auto_mode: 'active',
 };
 
 const isIntIn = (v: unknown, lo: number, hi: number): v is number =>
@@ -57,7 +72,30 @@ export function validFeedbackPolicy(v: unknown): v is FeedbackPolicy {
   const r = v as Record<string, unknown>;
   return typeof r.enabled === 'boolean'
     && isIntIn(r.window_days, 1, 365)
-    && isIntIn(r.reject_downgrade_threshold, 1, 50);
+    && isIntIn(r.reject_downgrade_threshold, 1, 50)
+    && (r.auto_mode === undefined || isValidFeedbackAutoMode(r.auto_mode));
+}
+
+/** 自动反馈模式白名单（缺省/非法值一律回落默认，不让一个坏字段废掉用户已启用的降档策略） */
+export function isValidFeedbackAutoMode(v: unknown): v is FeedbackAutoMode {
+  return v === 'off' || v === 'shadow' || v === 'active';
+}
+
+/** 旧账本没有 auto_mode：补默认值，其余字段逐字保留（不因新增字段把整块打回默认） */
+export function normalizeFeedbackPolicy(raw: unknown): FeedbackPolicy {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  // 基线三字段非法 → 整块回退默认（与改造前逐字一致）；
+  // auto_mode 是后加字段，非法只回落它自己，不株连用户已启用的降档策略。
+  if (typeof r.enabled !== 'boolean' || !isIntIn(r.window_days, 1, 365)
+    || !isIntIn(r.reject_downgrade_threshold, 1, 50)) {
+    return { ...DEFAULT_FEEDBACK_POLICY };
+  }
+  return {
+    enabled: r.enabled,
+    window_days: r.window_days,
+    reject_downgrade_threshold: r.reject_downgrade_threshold,
+    auto_mode: isValidFeedbackAutoMode(r.auto_mode) ? r.auto_mode : DEFAULT_FEEDBACK_POLICY.auto_mode,
+  };
 }
 
 /**
@@ -580,7 +618,7 @@ export function normalizeGrowthConfig(raw: unknown): GrowthConfig {
     schedule: normalizeScheduleFlags(r.schedule),
     recall_weights: validRecallWeights(r.recall_weights) ? { ...r.recall_weights } : { ...DEFAULT_RECALL_WEIGHTS },
     score_shape: validScoreShape(r.score_shape) ? { ...r.score_shape } : { ...DEFAULT_SCORE_SHAPE },
-    feedback_policy: validFeedbackPolicy(r.feedback_policy) ? { ...r.feedback_policy } : { ...DEFAULT_FEEDBACK_POLICY },
+    feedback_policy: normalizeFeedbackPolicy(r.feedback_policy),
     evolution: normalizeEvolutionConfig(r.evolution),
     schedule_exprs: normalizeScheduleExprs(r.schedule_exprs),
     mode_dispatch: normalizeModeDispatch(r.mode_dispatch),

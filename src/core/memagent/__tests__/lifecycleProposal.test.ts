@@ -38,6 +38,22 @@ describe('R9/R10 净化生长与生命周期', () => {
     expect(buildLifecycleProposals([(await storage.getMemory('m1'))!], await storage.queryAudit({}), 10)).toHaveLength(0);
   });
 
+  it('自动回显反馈净负 → 只出生命周期候选，不自动执行（P2）', async () => {
+    const storage = new InMemoryStorage();
+    await storage.putMemory(reflectMemoryRow({ confidence: 0.5 }));
+    const before = await storage.getMemory('m1');
+    await storage.appendAudit({
+      request_id: 'r9', action: 'auto_feedback_decision', ts: 5, project_id: 'P1',
+      detail: { mem_id: 'm1', decision: 'candidate', score: -3, signals: { S7: { count: 1, weighted: -3 } } },
+    });
+    const proposals = buildLifecycleProposals([before!], await storage.queryAudit({}), 10);
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0]).toMatchObject({ stage: 'candidate', action: 'trust_adjustment', proposed_patch: { confidence: 0.45 } });
+    expect(proposals[0].reason).toContain('自动回显反馈净负');
+    // 只读演算：记忆一字未改
+    expect(await storage.getMemory('m1')).toEqual(before);
+  });
+
   it('locked/pinned 提案 blocked，执行拒绝且状态不变', async () => {
     const storage = new InMemoryStorage();
     await rejectedMemory(storage, { locked: true, pinned: true });

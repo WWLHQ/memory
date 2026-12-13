@@ -2,7 +2,7 @@
 // 两条传输（HTTP 8204、TCP 8202）共用；所有数字来自 storage 真实账本与 recall 审计。
 import { randomBytes } from 'node:crypto';
 import type { MemAgent, Memory, ProjectRecord, RecallMode, RecallResult, Scene, StorageBackend } from './types.ts';
-import { findParamsSnapshot } from './paramsSnapshot.ts';
+import { findParamsSnapshot, growthConfigFromLedger } from './paramsSnapshot.ts';
 import { projectInScope, DEFAULT_MCP_ACCOUNT, type McpAccount } from './mcpAuth.ts';
 import { RECALL_DETAIL_TTL_MS } from './recallDetailTickets.ts';
 import {
@@ -11,7 +11,7 @@ import {
   type RecallCardData, type RecallEchoSnapshot, type RecallMoney, type RecallRollup,
 } from './recallInsight.ts';
 import { growthCardSummary } from './mcpGrowthTools.ts';
-import { autoFeedbackOnRecall } from './autoFeedback.ts';
+import { autoFeedbackOnRecall, runAutoFeedbackPolicy } from './autoFeedback.ts';
 import { parseQueryTimestampValue } from './timeIndex.ts';
 
 /** 批次32-C：聊天窗口明细档位（HTML 折叠 / 纯 Markdown 四小节 / 短摘要 + 按需展开） */
@@ -304,6 +304,7 @@ export async function runRecallTool(
     const ticket = detail.tickets.issue({
       html: page,
       nonce,
+      recall_id: recall.request_id,
       memIds: recall.hits.map((h) => h.mem_id),
       account: {
         user_id: account.user_id,
@@ -350,6 +351,14 @@ export async function runRecallTool(
     recall_id: recall.request_id,
     project_id: project.project_id,
     mem_ids: recall.hits.map((h) => h.mem_id),
+    actor: account.user_id,
+    now: stamp,
+  });
+  // 2026-12-13（P0-P2）：自动裁决引擎——读最近账本，把真实行为信号折算成弱标签/生命周期候选。
+  // 开关读 growth:v1.feedback_policy.auto_mode（off/shadow/active，缺省 active）；内部 10 分钟节流，
+  // 全程失败静默，绝不阻断召回。shadow 只写审计，active 只写 implicit confirm（trust 不变）。
+  void runAutoFeedbackPolicy(storage, {
+    mode: growthConfigFromLedger(allMems).feedback_policy.auto_mode,
     actor: account.user_id,
     now: stamp,
   });

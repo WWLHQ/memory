@@ -58,6 +58,8 @@ export interface FeedbackLoopSnapshot {
     enabled: boolean;
     windowDays: number;
     rejectDowngradeThreshold: number;
+    /** 2026-12-13：自动回显反馈模式（off/shadow/active），看板据此解释自动裁决行为 */
+    autoMode: string;
     evolutionMode: string;
     weights: Record<string, number>;
     source: 'growth:v1' | 'default';
@@ -292,6 +294,22 @@ export function buildFeedbackLoopSnapshot(input: {
         : `${implicitSignals}/${recalls.length} 次召回有隐式弱标签；真实使用后按 30 天窗口自然累积`,
     },
     (() => {
+      // 2026-12-13：自动裁决（无需人工点击）——正向只写弱标签、负向只出生命周期候选。
+      const decisions = inWindow.filter((a) => a.action === 'auto_feedback_decision');
+      const confirm = decisions.filter((a) => String(detailOf(a).decision ?? '') === 'confirm').length;
+      const candidate = decisions.filter((a) => String(detailOf(a).decision ?? '') === 'candidate').length;
+      const signalRows = inWindow.filter((a) => a.action === 'auto_feedback_signal').length;
+      const mode = growth.feedback_policy?.auto_mode ?? 'active';
+      return {
+        key: 'auto_feedback_decisions',
+        label: '自动裁决（无需人工）',
+        target: '正向自动采信 ≥ 1 条/周期',
+        metric: count(confirm + candidate, '自动裁决审计（auto_feedback_decision）'),
+        note: `确认 ${confirm} · 生命周期候选 ${candidate} · 独立信号 ${signalRows} · 模式 ${mode}；`
+          + '仅自证信号（引用/复用）不判定正向，负向只出候选不自动执行',
+      };
+    })(),
+    (() => {
       const hasPurification = [purification.scanned, purification.migrated, purification.summariesCreated,
         purification.mergedOriginals, purification.compressed].some((v) => typeof v === 'number');
       const unavailable = purification.error ?? (hasPurification ? null : '净化演算未返回读数');
@@ -324,6 +342,7 @@ export function buildFeedbackLoopSnapshot(input: {
       enabled: growth.feedback_policy?.enabled === true,
       windowDays: growth.feedback_policy?.window_days ?? 0,
       rejectDowngradeThreshold: growth.feedback_policy?.reject_downgrade_threshold ?? 0,
+      autoMode: growth.feedback_policy?.auto_mode ?? 'active',
       evolutionMode: evolutionModeOf(growth),
       weights: weightsOf(growth),
       source: input.growthFromLedger ? 'growth:v1' : 'default',

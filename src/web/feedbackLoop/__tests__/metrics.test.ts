@@ -143,7 +143,7 @@ describe('反馈闭环看板 · 指标口径', () => {
       memories: [memory('a', 'hot'), memory('b', 'warm'), memory('c', 'warm'), memory('d', 'archived')],
       audits: [],
       growth: growth({
-        feedback_policy: { enabled: true, window_days: 14, reject_downgrade_threshold: 2 },
+        feedback_policy: { enabled: true, window_days: 14, reject_downgrade_threshold: 2, auto_mode: 'shadow' },
         evolution: { ...DEFAULT_EVOLUTION, mode: 'auto' },
       }),
       growthFromLedger: true, purification: EMPTY_PURIFY, now: NOW,

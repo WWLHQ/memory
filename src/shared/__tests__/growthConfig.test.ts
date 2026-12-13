@@ -57,7 +57,7 @@ describe('growthConfig 单一真源', () => {
       // 批次61 GAP-1：recall_weights 为必填项——合法值必须逐字保留，不被回退覆盖
       recall_weights: { w_f: 0.40, w_i: 0.25, w_c: 0.15, w_a: 0.20 },
       // 批次61 GAP-2：feedback_policy 同理，显式启用的策略不得被 normalize 关掉
-      feedback_policy: { enabled: true, window_days: 14, reject_downgrade_threshold: 4 },
+      feedback_policy: { enabled: true, window_days: 14, reject_downgrade_threshold: 4, auto_mode: 'shadow' as const },
     };
     // M0：新增 evolution / schedule_exprs 两块必填字段，未显式给出时取默认（默认即改造前行为）
     // P2-9-③：mode_dispatch 为可选命名空间，未给出 = null（旧账本口径，不伪造词表）
@@ -182,8 +182,10 @@ describe('打分形状 score_shape（2026-12-05 契约层）', () => {
 
 // 批次61 GAP-2（规格 B1 前提）：反馈回灌策略必须默认关闭——升级后老账本行为逐字不变。
 describe('反馈回灌策略 feedback_policy（GAP-2 契约层）', () => {
-  it('默认关闭：enabled=false / 窗口 30 天 / 阈值 3', () => {
-    expect(DEFAULT_FEEDBACK_POLICY).toEqual({ enabled: false, window_days: 30, reject_downgrade_threshold: 3 });
+  it('默认关闭：enabled=false / 窗口 30 天 / 阈值 3 / 自动模式 active', () => {
+    expect(DEFAULT_FEEDBACK_POLICY).toEqual({
+      enabled: false, window_days: 30, reject_downgrade_threshold: 3, auto_mode: 'active',
+    });
     expect(normalizeGrowthConfig(null).feedback_policy).toEqual(DEFAULT_FEEDBACK_POLICY);
     expect(validFeedbackPolicy(DEFAULT_FEEDBACK_POLICY)).toBe(true);
   });
@@ -204,8 +206,16 @@ describe('反馈回灌策略 feedback_policy（GAP-2 契约层）', () => {
   });
 
   it('合法显式启用原样保留（用户启用的策略不得被 normalize 关掉）', () => {
-    const p = { enabled: true, window_days: 14, reject_downgrade_threshold: 5 };
+    const p = { enabled: true, window_days: 14, reject_downgrade_threshold: 5, auto_mode: 'shadow' as const };
     expect(normalizeGrowthConfig({ feedback_policy: p }).feedback_policy).toEqual(p);
+  });
+
+  it('旧账本没有 auto_mode → 补默认值，其余字段逐字保留；非法 auto_mode 只回落该字段', () => {
+    const legacy = { enabled: true, window_days: 14, reject_downgrade_threshold: 5 };
+    expect(normalizeGrowthConfig({ feedback_policy: legacy }).feedback_policy)
+      .toEqual({ ...legacy, auto_mode: DEFAULT_FEEDBACK_POLICY.auto_mode });
+    expect(normalizeGrowthConfig({ feedback_policy: { ...legacy, auto_mode: 'loud' } }).feedback_policy)
+      .toEqual({ ...legacy, auto_mode: DEFAULT_FEEDBACK_POLICY.auto_mode });
   });
 });
 

@@ -293,7 +293,7 @@ describe('批次 B/C/D：runGrowthEvolveTool（MCP 编排）', () => {
     await seedConfig(storage, LOOSE);
     const on = await runGrowthEvolveTool(storage, { action: 'policy', enabled: true, window_days: 14, reject_downgrade_threshold: 2 }, { form: 'desktop', now: NOW });
     expect(on.applied).toBe(true);
-    expect(on.feedback_policy).toEqual({ enabled: true, window_days: 14, reject_downgrade_threshold: 2 });
+    expect(on.feedback_policy).toEqual({ enabled: true, window_days: 14, reject_downgrade_threshold: 2, auto_mode: 'active' });
     let cfg = growthConfigFromLedger(await storage.listMemories({}));
     expect(cfg.feedback_policy.enabled).toBe(true);
 

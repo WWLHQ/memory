@@ -16,8 +16,8 @@ import type { RecallWeights, FeedbackPolicy } from '../../../shared/growthConfig
 const NOW = 1_800_000_000_000;
 const FROM: RecallWeights = { w_f: 0.35, w_i: 0.30, w_c: 0.15, w_a: 0.20 };
 const TO: RecallWeights = { w_f: 0.30, w_i: 0.30, w_c: 0.20, w_a: 0.20 };
-const OFF: FeedbackPolicy = { enabled: false, window_days: 30, reject_downgrade_threshold: 3 };
-const ON: FeedbackPolicy = { enabled: true, window_days: 30, reject_downgrade_threshold: 3 };
+const OFF: FeedbackPolicy = { enabled: false, window_days: 30, reject_downgrade_threshold: 3, auto_mode: 'active' };
+const ON: FeedbackPolicy = { enabled: true, window_days: 30, reject_downgrade_threshold: 3, auto_mode: 'active' };
 
 function growthOp(entry: GrowthAuditEntry): AuditRecord {
   return {

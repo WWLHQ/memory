@@ -43,7 +43,9 @@ export const HOST_HOOK_REGISTRY: readonly HostHookSpec[] = [
   { tag: 'session_handoff.mjs', event: 'UserPromptSubmit', timeout: 6, role: '首轮交接包注入（WorkBuddy）', defaultOn: true },
   { tag: 'session_review_patch.mjs', event: 'UserPromptSubmit', timeout: 5, role: '复盘补漏（提问前）', defaultOn: true },
   { tag: 'session_review.mjs', event: 'Stop', timeout: 10, role: '复盘沉淀闸门（收尾）', defaultOn: true },
-  { tag: 'auto_feedback.mjs', event: 'Stop', timeout: 10, role: '自动反馈采集', defaultOn: false },
+  // 2026-12-13（P3）：默认启用——用户明确「人不参与、自动采集」；钩子本身 fail-open，
+  // 只提交 [n] 引用的隐式弱信号（implicit=true，不碰 trust），失败静默不阻断对话。
+  { tag: 'auto_feedback.mjs', event: 'Stop', timeout: 10, role: '自动反馈采集', defaultOn: true },
   { tag: 'fold_card_check.mjs', event: 'Stop', timeout: 10, role: '召回折叠卡合规', defaultOn: true },
 ] as const;
 

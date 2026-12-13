@@ -20,7 +20,7 @@ import { McpToolError } from './mcpRecall.ts';
 import { isAdmin, type McpAccount } from './mcpAuth.ts';
 import { auditInAccountScope, memoryInAccountScope } from './mcpAuth.ts';
 import type { AuditRecord, Form, Memory, StorageBackend } from './types.ts';
-import { validFeedbackPolicy, type FeedbackPolicy, type GrowthConfig, type ModeDispatchSnapshot, type RecallWeights } from '../../shared/growthConfig.ts';
+import { isValidFeedbackAutoMode, validFeedbackPolicy, type FeedbackPolicy, type GrowthConfig, type ModeDispatchSnapshot, type RecallWeights } from '../../shared/growthConfig.ts';
 
 const ACTIONS = ['status', 'adopt', 'profile', 'policy', 'rollback', 'preview'] as const;
 type GrowthAction = (typeof ACTIONS)[number];
@@ -350,7 +350,12 @@ export async function runGrowthEvolveTool(
     window_days: args.window_days !== undefined ? (args.window_days as number) : cur.window_days,
     reject_downgrade_threshold:
       args.reject_downgrade_threshold !== undefined ? (args.reject_downgrade_threshold as number) : cur.reject_downgrade_threshold,
+    // 2026-12-13：自动回显反馈模式（off/shadow/active）；缺省沿用现值，不静默改档
+    auto_mode: isValidFeedbackAutoMode(args.auto_mode) ? args.auto_mode : cur.auto_mode,
   };
+  if (args.auto_mode !== undefined && !isValidFeedbackAutoMode(args.auto_mode)) {
+    throw new McpToolError('growth_evolve.auto_mode 非法（允许：off/shadow/active）');
+  }
   if (!validFeedbackPolicy(next)) {
     throw new McpToolError('growth_evolve 反馈策略非法：window_days 须 1–365 整数、reject_downgrade_threshold 须 1–50 整数（整单拒绝，不静默钳制）');
   }
