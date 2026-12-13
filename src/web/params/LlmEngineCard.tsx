@@ -11,13 +11,19 @@ import { isLocalBase } from '../hostLlm.ts';
 import { useSessionContext } from '../shared/session.ts';
 import { useToast } from './useToast.tsx';
 
-/** 与主进程 callOrder 同口径：可调用引擎按最近拨测延时升序（未拨测排后，保持列表顺序） */
+/** 与主进程 callOrder 同口径：可调用引擎按最近拨测延时升序（未拨测排后，保持列表顺序）；被熔断的不排队 */
 function callOrder(engines: LlmEngineView[]): LlmEngineView[] {
   return engines
-    .filter((e) => e.enabled && e.model && (!e.needsKey || e.keySet))
+    .filter((e) => !e.blocked && e.enabled && e.model && (!e.needsKey || e.keySet))
     .map((e, i) => ({ e, i }))
     .sort((a, b) => (a.e.lastLatencyMs ?? Number.MAX_SAFE_INTEGER) - (b.e.lastLatencyMs ?? Number.MAX_SAFE_INTEGER) || a.i - b.i)
     .map(({ e }) => e);
+}
+
+/** 熔断文案：说清「谁判的、为什么、什么时候自愈」——不写成泛泛的「不可用」 */
+function blockedText(b: { model: string; reason: string; until: number }): string {
+  const until = new Date(b.until).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
+  return `⛔ 已熔断（模型 ${b.model || '未记录'} · ${b.reason} · ${until} 自动恢复）`;
 }
 
 function probeText(e: LlmEngineView): string {
@@ -40,6 +46,7 @@ function EngineRow(props: {
   testing: boolean;
   testResult: { ok: boolean; latencyMs?: number; error?: string; enabled?: boolean } | null;
   onRemove: () => void;
+  onUnblock: () => void;
   isAdmin: boolean;
   busy: boolean;
 }) {
@@ -47,6 +54,20 @@ function EngineRow(props: {
   const local = isLocalBase(engine.baseURL);
   return (
     <div style={{ marginTop: 12, borderTop: '1px solid var(--border, #e8e8ef)', paddingTop: 10 }} data-testid={`llm-engine-${engine.id}`}>
+      {engine.blocked && (
+        <div
+          className="note"
+          data-testid={`llm-engine-${engine.id}-blocked`}
+          style={{ color: 'var(--warn, #b8860b)', marginTop: 0 }}
+        >
+          {blockedText(engine.blocked)}
+          {' '}它已不参与排队（enabled 复选框仍保留你的原选择）。
+          <button type="button" className="btn" data-testid={`llm-engine-${engine.id}-unblock`}
+            disabled={!isAdmin || props.busy} style={{ marginLeft: 6 }}
+            title="手动恢复：允许它重新参与排队（熔断 24h 后本就会自动恢复）"
+            onClick={props.onUnblock}>恢复</button>
+        </div>
+      )}
       <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
           <input type="checkbox" data-testid={`llm-engine-${engine.id}-enabled`} checked={draft.enabled} disabled={!isAdmin}
@@ -286,6 +307,7 @@ export function LlmEngineCard() {
           testing={!!testing[e.id]}
           testResult={testResult[e.id] ?? null}
           onRemove={() => void apply({ remove: e.id }, `已移除 ${e.name}。`)}
+          onUnblock={() => void apply({ unblock: e.id }, `${e.name} 已恢复，可重新参与排队。`)}
         />
       ))}
 

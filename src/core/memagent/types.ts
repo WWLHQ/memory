@@ -959,6 +959,12 @@ export interface LlmCallResponse {
   fallback?: boolean;
   /** S0：供应商结束原因（length 表示被 max_tokens 截断） */
   finish_reason?: string;
+  /**
+   * 批次108：真正产出这段文本的引擎 id / 显示名（网关按延时排队，可以不是调用方点名的那个）。
+   * 审计与「模型输出质量问题 → 熔断该模型」都以它为归因依据；缺省 = 单引擎或未实现。
+   */
+  engine?: string;
+  engine_name?: string;
   usage?: {
     prompt_tokens?: number;
     completion_tokens?: number;
@@ -977,6 +983,12 @@ export interface LlmProvider {
   usable?(): boolean;
   /** 仅负责"这个 model 怎么调"；反代理路由由内核统一实现（19.8） */
   call(model: string, prompt: string, ctx: LlmCallCtx): Promise<LlmCallResponse>;
+  /**
+   * 批次108：熔断一个引擎（用户口径：CITATION_INVALID = 模型输出质量问题，发现即禁用该模型）。
+   * 返回 true = 已生效（内存 + 落盘）；false = 未熔断（引擎不存在 / 已在熔断中 / 它是最后一个可用引擎）。
+   * 缺省 undefined = 该 Provider 不支持熔断，调用方只记账不阻断（不假装已禁用）。
+   */
+  block?(engineId: string, reason: string): boolean;
   /**
    * 逐层精炼（首选，§2.2）：每层一次调用，input 只能是上一层（L6 为 L1–L5 + relevance）。
    * 返回该层文本；不合规由内核按 layerRules.checkLayerSpec 判定。

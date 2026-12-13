@@ -73,7 +73,7 @@ describe('LifecycleProposalPanel 治理队列分页', () => {
     expect(screen.getByTestId('lp-pagination')).toHaveTextContent('11–12 / 12');
   });
 
-  it('队列读取被权限拒绝：显示人话原因，不铺英文异常、不显示「未装配」', async () => {
+  it('队列读取被拒（未登录/会话失效）：显示人话原因，不铺英文异常、不显示「未装配」', async () => {
     outboxMock.mockRejectedValue(new Error(RAW_ADMIN_ERROR));
     render(<LifecycleProposalPanel />);
     await waitFor(() => expect(screen.getByTestId('lp-outbox-denied')).toBeInTheDocument());
@@ -82,8 +82,10 @@ describe('LifecycleProposalPanel 治理队列分页', () => {
     expect(page).not.toContain('Error invoking');
     expect(page).not.toContain('未装配');
     expect(page).not.toContain('操作失败');
-    expect(page).toContain('需管理员');
-    expect(page).toContain('只有管理员能查看');
+    // 2026-12-13 用户口径：治理统计对所有人可读，读不到只可能是没登录 —— 不再说「需管理员」
+    expect(page).toContain('需登录');
+    expect(page).not.toContain('只有管理员能查看');
+    expect(page).toContain('读取治理队列需要登录');
     expect(page).toContain('当前账号没有这项操作的权限');
   });
 

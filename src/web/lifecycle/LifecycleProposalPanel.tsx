@@ -63,7 +63,7 @@ function patchText(patch: { confidence?: number; decay_class?: string }): string
   return '无需改动';
 }
 
-/** 判定「读取/操作被权限挡住」——只有这种情况才能把不可用解释成「需管理员」。 */
+/** 判定「读取/操作被挡住」——未登录/会话失效时，把不可用如实解释成「需登录」。 */
 function isPermissionError(raw: string): boolean {
   return /仅管理员|非\s*admin|E_FORBIDDEN|forbidden|权限/i.test(String(raw ?? ''));
 }
@@ -200,7 +200,9 @@ export function LifecycleProposalPanel({ onStats }: { onStats?: (s: GovernanceSt
   }
 
   const summary = outbox?.summary;
-  const value = (n: number | undefined | null) => (typeof n === 'number' ? n : (outboxDenied ? '需管理员' : '不可用'));
+  // 2026-12-13 用户口径：治理统计对所有人可读，正常情况一定能拿到数字；
+  // 只有「未登录/会话失效」这种真的读不到时才降级，不再出现「需管理员」。
+  const value = (n: number | undefined | null) => (typeof n === 'number' ? n : (outboxDenied ? '需登录' : '不可用'));
   const pendingN = outbox?.pending?.length ?? (summary && typeof summary.pending === 'number' ? summary.pending : null);
   const columns = [
     { label: '候选', n: plan ? plan.count : null, hint: '本页', cls: '' },
@@ -230,7 +232,7 @@ export function LifecycleProposalPanel({ onStats }: { onStats?: (s: GovernanceSt
             <div className="pipe-cell" key={c.label}>
               <span className="step">0{i + 1}</span>
               <label>{c.label}</label>
-              <b>{c.n === null ? (outboxDenied ? '需管理员' : '不可用') : c.n}</b>
+              <b>{c.n === null ? (outboxDenied ? '需登录' : '不可用') : c.n}</b>
               <small>{c.hint}</small>
             </div>
           ))}
@@ -238,11 +240,11 @@ export function LifecycleProposalPanel({ onStats }: { onStats?: (s: GovernanceSt
         <div className="pipe-foot">
           <span className={`badge ${outbox?.available ? 'ok' : 'warn'}`}>{outbox?.available ? '队列正常' : '队列不可读'}</span>
           <span className="badge plain">审批与执行同一主体</span>
-          <div className="right"><span>{pendingN === null ? (outboxDenied ? '待重试需管理员' : '待重试不可用') : `${pendingN} 待重试`}</span></div>
+          <div className="right"><span>{pendingN === null ? (outboxDenied ? '待重试需登录' : '待重试不可用') : `${pendingN} 待重试`}</span></div>
         </div>
         {outboxDenied && (
           <p className="lp-muted" data-testid="lp-outbox-denied">
-            生效 / 回滚 / 待重试 的统计只有管理员能查看；当前账号不是管理员，所以这三项显示「需管理员」——这不是连接问题。候选查看与审批仍可用。
+            读取治理队列需要登录：当前会话已失效或被拒绝，所以这三项显示「需登录」。候选查看与演算不受影响，重新登录后自动恢复。
           </p>
         )}
       </section>
@@ -357,7 +359,7 @@ export function LifecycleProposalPanel({ onStats }: { onStats?: (s: GovernanceSt
           <div className="card-hd">
             <h2>执行队列</h2>
             <span className={`badge ${outbox?.available ? 'ok' : 'warn'}`}>{outbox?.available ? '正常' : '不可读'}</span>
-            <div className="right"><span>{pendingN === null ? (outboxDenied ? '待重试需管理员' : '待重试不可用') : `${pendingN} 待重试`}</span></div>
+            <div className="right"><span>{pendingN === null ? (outboxDenied ? '待重试需登录' : '待重试不可用') : `${pendingN} 待重试`}</span></div>
           </div>
           <div className="outbox-grid">
             <div className="oc"><label>已生效</label><b>{value(summary?.applied)}</b></div>

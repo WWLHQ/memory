@@ -21,6 +21,8 @@ export interface LlmConfigPatch {
   remove?: string;
   /** 写入/清除某引擎密钥：value 省略或空串 = 清除 */
   key?: { id: string; value?: string };
+  /** 批次108：手动恢复被熔断的引擎（CITATION_INVALID 熔断 24h 后自愈，也可在这里提前恢复） */
+  unblock?: string;
 }
 
 export interface LlmTestResult {

@@ -130,7 +130,63 @@ describe('R1/R2 只读 Reflect 服务', () => {
       provider: () => new FakeReflectionProvider([() => new Promise(() => {})]), timeoutMs: 5,
     });
     await expect(run()).rejects.toMatchObject({ code: 'TIMEOUT' });
-    expect((await storage.queryAudit({ action: 'reflect' }))[0].detail.code).toBe('TIMEOUT');
+    const detail = (await storage.queryAudit({ action: 'reflect' }))[0].detail as Record<string, unknown>;
+    expect(detail.code).toBe('TIMEOUT');
+    // 2026-12-13：超时也必须落原因与耗时，页面才不用显示「失败原因未记录」
+    expect(String(detail.error)).toContain('模型调用超过');
+    expect(String(detail.error)).toContain('已调用 0 次');
+    expect(typeof detail.latency_ms).toBe('number');
+  });
+
+  // 批次108（用户口径 2026-12-13）：60s 是「每引擎一次」的时限，超时换引擎由网关逐台轮换；
+  // 内核这一层必须把 timeoutSec 下发，且外层守卫不能和每引擎时限同值（否则会在换引擎前被掐死）。
+  it('每引擎 60s 下发给网关；外层守卫按引擎数放宽（不掐死换引擎）', async () => {
+    const ctxs: Array<{ timeoutSec?: number }> = [];
+    const provider = {
+      isStub: false,
+      listModels: () => [{ model: 'reflect-test', price: 0, tier: 'free' as const, quota: Number.POSITIVE_INFINITY, used: 0 }],
+      call: async (_m: string, _p: string, ctx: { timeoutSec?: number }) => {
+        ctxs.push(ctx);
+        return { text: JSON.stringify(validOutput), tokens: 0, engine: 'deepseek', engine_name: 'DeepSeek' };
+      },
+    };
+    const { run } = await setup({ provider: () => provider });
+    await run();
+    expect(ctxs[0].timeoutSec).toBe(60);
+  });
+
+  it('CITATION_INVALID 熔断产出该输出的引擎，审计记 model_blocked 与真实引擎', async () => {
+    const blocked: Array<{ id: string; reason: string }> = [];
+    const provider = {
+      isStub: false,
+      listModels: () => [{ model: 'reflect-test', price: 0, tier: 'free' as const, quota: Number.POSITIVE_INFINITY, used: 0 }],
+      call: async () => ({ text: '这不是 JSON', tokens: 0, engine: 'deepseek', engine_name: 'DeepSeek' }),
+      block: (id: string, reason: string) => { blocked.push({ id, reason }); return true; },
+    };
+    const { storage, run } = await setup({ provider: () => provider });
+    await expect(run()).rejects.toMatchObject({ code: 'CITATION_INVALID' });
+    // 同一个引擎被两次判废也只熔断一次（按引擎去重）
+    expect(blocked.map((b) => b.id)).toEqual(['deepseek']);
+    expect(blocked[0].reason).toContain('CITATION_INVALID');
+    const detail = (await storage.queryAudit({ action: 'reflect' }))[0].detail as Record<string, unknown>;
+    expect(detail).toMatchObject({
+      code: 'CITATION_INVALID', engine: 'deepseek', engine_name: 'DeepSeek', model_blocked: ['DeepSeek(deepseek)'],
+    });
+    expect(String(detail.error)).toContain('已熔断');
+  });
+
+  it('Provider 不支持熔断时只记「未能熔断」，不假装已禁用', async () => {
+    const provider = {
+      isStub: false,
+      listModels: () => [{ model: 'reflect-test', price: 0, tier: 'free' as const, quota: Number.POSITIVE_INFINITY, used: 0 }],
+      call: async () => ({ text: '这不是 JSON', tokens: 0, engine: 'kimi', engine_name: 'Kimi' }),
+    };
+    const { storage, run } = await setup({ provider: () => provider });
+    await expect(run()).rejects.toMatchObject({ code: 'CITATION_INVALID' });
+    const detail = (await storage.queryAudit({ action: 'reflect' }))[0].detail as Record<string, unknown>;
+    expect(detail.model_blocked).toBeUndefined();
+    expect(detail.model_block_skipped).toEqual(['Kimi(kimi)']);
+    expect(String(detail.error)).not.toContain('已熔断');
   });
 
   it('敏感信息在进入 prompt 前脱敏', async () => {

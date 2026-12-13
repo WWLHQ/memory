@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
 import {
-  LEGACY_DEEPSEEK_KEY_FILE, LLM_CONFIG_FILE, LLM_KEYS_FILE, LLM_PRESETS, LlmGatewayProvider, applyProbeResult, applyProxyAccounting,
+  LEGACY_DEEPSEEK_KEY_FILE, LLM_CONFIG_FILE, LLM_KEYS_FILE, LLM_PRESETS, LlmGatewayProvider, activeBlocks, applyProbeResult, applyProxyAccounting,
   buildLayerPrompt, chatEndpoint, defaultLlmConfig, keyExists, llmEngineViews, loadLlmConfig, loadLlmGateway,
   loadLlmKeys, mergeLlmConfig, normalizeBaseUrl, normalizeLlmCallOptions, saveLlmConfig, saveLlmKey, testEngine,
   type LlmEngineConfig, type LlmGatewayConfig,
@@ -547,6 +547,60 @@ describe('llmEngineViews', () => {
     expect(v.presets.filter((p) => !p.needsKey).map((p) => p.preset)).toEqual(['ollama', 'vllm', 'lmstudio']);
     expect(JSON.stringify(v)).not.toContain(KEY);
     expect(llmEngineViews(defaultLlmConfig(), {}).usable).toBe(false);
+  });
+});
+
+// ── 批次108：CITATION_INVALID 熔断（模型输出质量问题 → 禁用该引擎）────────────
+
+describe('引擎熔断（批次108 用户口径）', () => {
+  test('熔断后不再排到该引擎，且配置已落盘（重启仍生效）', async () => {
+    const d = tempDir();
+    let saved: LlmGatewayConfig | null = null;
+    const p = new LlmGatewayProvider(cfg(), KEYS, undefined, 3, (c) => { saved = c; saveLlmConfig(d, c); });
+    expect(p.block('deepseek', 'CITATION_INVALID：模型输出不是合法 JSON')).toBe(true);
+    expect(saved!.blocked?.[0]).toMatchObject({ engine_id: 'deepseek', model: 'deepseek-mock' });
+    expect(loadLlmConfig(d).blocked?.[0].reason).toContain('CITATION_INVALID');
+
+    captures.length = 0;
+    await p.call('', '文本', CTX);
+    expect(captures.map((x) => x.engine)).toEqual(['ollama']); // 队列里已没有 deepseek
+  });
+
+  test('拒绝熔断最后一个可用引擎（宁可继续用，也不把整机打死）', () => {
+    const p = new LlmGatewayProvider({ engines: [eng('ollama')] }, {});
+    expect(p.block('ollama', 'CITATION_INVALID')).toBe(false);
+    expect(p.usable()).toBe(true);
+  });
+
+  test('已在熔断中的引擎重复 block 返回 false（不刷新到期时间）', () => {
+    const c: LlmGatewayConfig = { ...cfg(), blocked: [{ engine_id: 'kimi', model: 'kimi-mock', reason: 'X', at: 1, until: Date.now() + 60_000 }] };
+    const p = new LlmGatewayProvider(c, KEYS);
+    expect(p.block('kimi', 'CITATION_INVALID')).toBe(false);
+    expect(c.blocked![0].reason).toBe('X');
+  });
+
+  test('过期熔断读取即忽略（24h 自愈）；视图标注 blocked 且 unblock 可恢复', () => {
+    const live = { ...cfg(), blocked: [{ engine_id: 'kimi', model: 'kimi-mock', reason: 'CITATION_INVALID', at: 1, until: Date.now() + 60_000 }] };
+    expect(activeBlocks(live).map((b) => b.engine_id)).toEqual(['kimi']);
+    expect(llmEngineViews(live, KEYS).engines.find((e) => e.id === 'kimi')!.blocked).toMatchObject({ reason: 'CITATION_INVALID' });
+
+    const expired = { ...cfg(), blocked: [{ engine_id: 'kimi', model: 'kimi-mock', reason: 'CITATION_INVALID', at: 1, until: Date.now() - 1 }] };
+    expect(activeBlocks(expired)).toEqual([]);
+    expect(llmEngineViews(expired, KEYS).engines.find((e) => e.id === 'kimi')!.blocked).toBeNull();
+
+    const { cfg: restored } = mergeLlmConfig(live, { unblock: 'kimi' });
+    expect(restored.blocked ?? []).toEqual([]);
+    // 移除引擎时同步清掉它的熔断记录（不留孤儿条目挡住同名新引擎）
+    const { cfg: removed } = mergeLlmConfig(live, { remove: 'kimi' });
+    expect(removed.blocked ?? []).toEqual([]);
+  });
+
+  test('call() 回报真正产出文本的引擎（归因不再取 listModels()[0]）', async () => {
+    const c = cfg();
+    c.engines[0].lastLatencyMs = 5; // Ollama 最快 → 由它答题
+    const r = await new LlmGatewayProvider(c, KEYS).call('deepseek-mock', '文本', CTX);
+    expect(r.engine).toBe('ollama');
+    expect(r.engine_name).toContain('Ollama');
   });
 });
 

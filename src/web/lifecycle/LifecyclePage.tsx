@@ -490,7 +490,7 @@ export function LifecyclePage() {
                 <div className="rule-grid" data-testid="decay-thresholds">
                   <div className="rule"><label>休眠阈值</label><b>{N_DAYS}<span>天</span></b><small>触发</small></div>
                   <div className="rule"><label>归档阈值</label><b>{M_DAYS}<span>天</span></b><small>触发</small></div>
-                  <div className="rule"><label>新鲜度</label><b className="word">指数下降</b><small>每过一个半衰期减半</small></div>
+                  <div className="rule"><label>新鲜度</label><b className="word">指数</b><small>0.5^(年龄/半衰期)</small></div>
                   <div className="rule"><label>下限</label><b>0.05</b><small>保底</small></div>
                 </div>
                 <p className="decay-note" data-testid="decay-freshness-note">

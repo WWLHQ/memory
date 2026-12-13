@@ -341,7 +341,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'lifecycle_op',
-    description: '生命周期执行器（R9/R10）。action=plan 只演算候选（零写入）；action=approve 对当前账本重新推导的提案签名并返回 approval（管理员专属，不落盘、不改记忆）；action=apply 必须原样回传 approve 的 approval（proposal_hash + signature），载荷被改/签名不符/非管理员一律 blocked，执行前后走 outbox（pending → 终态，可回溯）；action=outbox 只读汇总与未完成条目。显式 reject ≥2 次不同召回才会产生候选；locked/pinned 只登记为 blocked 候选。',
+    description: '生命周期执行器（R9/R10）。action=plan 只演算候选（零写入）；action=approve 对当前账本重新推导的提案签名并返回 approval（管理员专属，不落盘、不改记忆）；action=apply 必须原样回传 approve 的 approval（proposal_hash + signature），载荷被改/签名不符/非管理员一律 blocked，执行前后走 outbox（pending → 终态，可回溯）；action=outbox 只读汇总与未完成条目（所有登录账号可读；非管理员不返回跨项目记忆编号）。显式 reject ≥2 次不同召回才会产生候选；locked/pinned 只登记为 blocked 候选。',
     inputSchema: {
       type: 'object',
       properties: {

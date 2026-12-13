@@ -221,4 +221,31 @@ describe('LlmEngineCard 批次34（拨测与启用解耦）', () => {
     await waitFor(() => expect(screen.getByTestId('llm-engine-ollama-test-result').textContent).toContain('✅ 连通（512ms）'));
     expect(screen.getByTestId('llm-engine-ollama-test-result').textContent).not.toContain('尚未勾选');
   });
+
+  // 批次108：CITATION_INVALID 熔断要在页面上看得见（谁判的、为什么、何时自愈），并能手动恢复
+  test('被熔断的引擎：标注原因与自愈时间、不显示调用顺序，「恢复」发出 unblock 补丁', async () => {
+    mockRole('admin');
+    const patches: unknown[] = [];
+    const blockedSnapshot = {
+      ...SNAPSHOT,
+      engines: SNAPSHOT.engines.map((e) => (e.id === 'deepseek'
+        ? { ...e, keySet: true, blocked: { model: 'deepseek-chat', reason: 'CITATION_INVALID：模型输出不是合法 JSON', at: 1, until: Date.UTC(2026, 11, 14, 8, 0, 0) } }
+        : e)),
+    };
+    setHost({
+      config: async () => blockedSnapshot,
+      setConfig: async (patch) => { patches.push(patch); return { ...SNAPSHOT, ok: true }; },
+    });
+    render(<LlmEngineCard />);
+    await waitFor(() => expect(screen.getByTestId('llm-engine-deepseek-blocked')).toBeInTheDocument());
+    const text = screen.getByTestId('llm-engine-deepseek-blocked').textContent ?? '';
+    expect(text).toContain('已熔断');
+    expect(text).toContain('CITATION_INVALID');
+    expect(text).toContain('自动恢复');
+    // 熔断后不再排到它（调用顺序徽标只在可调用引擎上出现）
+    expect(screen.queryByTestId('llm-engine-deepseek-rank')).toBeNull();
+
+    await userEvent.click(screen.getByTestId('llm-engine-deepseek-unblock'));
+    await waitFor(() => expect(patches).toEqual([{ unblock: 'deepseek' }]));
+  });
 });

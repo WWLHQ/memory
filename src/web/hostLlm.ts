@@ -23,6 +23,11 @@ export interface LlmEngineView {
   lastLatencyMs: number | null;
   lastProbeAt: number | null;
   lastProbeOk: boolean | null;
+  /**
+   * 批次108：被熔断的引擎（CITATION_INVALID = 模型输出质量问题 → 禁用该模型）。
+   * null/缺省 = 未熔断；旧快照没有该字段，一律按未熔断处理。
+   */
+  blocked?: { model: string; reason: string; at: number; until: number } | null;
   /** 批次48 A31-c：计费手工兜底（余额/日配额/单价）；旧快照可能缺省 → 按「未填」处理 */
   billing?: ManualBilling;
 }

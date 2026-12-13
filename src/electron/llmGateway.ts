@@ -25,6 +25,23 @@ export const LLM_KEYS_FILE = 'llm-keys.json';
 export const LEGACY_DEEPSEEK_KEY_FILE = 'llm-deepseek-key.txt';
 const HTTP_TIMEOUT_MS = 60_000;
 
+/**
+ * 批次108（用户口径 2026-12-13）：CITATION_INVALID 属**模型输出质量问题**，不是本机故障——
+ * 发现一次即熔断该引擎，后续调用不再把同一份提示词重投给同一个模型。
+ * 24h 自动到期（自愈：厂商可能只是当天某次版本抖动），也允许在参数页手动恢复。
+ */
+export const LLM_BLOCK_TTL_MS = 24 * 60 * 60 * 1000;
+
+export interface LlmBlockedEngine {
+  engine_id: string;
+  /** 熔断时的模型名（引擎改了模型名也应能看到是哪个模型出的问题） */
+  model: string;
+  /** 触发原因（CITATION_INVALID / 具体校验失败摘要），截断 120 字 */
+  reason: string;
+  at: number;
+  until: number;
+}
+
 export interface LlmEngineConfig {
   /** 稳定标识（预设 id 或 custom_<ts>）；密钥表与拨测结果都按它关联 */
   id: string;
@@ -50,6 +67,8 @@ export interface LlmEngineConfig {
 
 export interface LlmGatewayConfig {
   engines: LlmEngineConfig[];
+  /** 批次108：被熔断的引擎（只挡住路由，不改 enabled——用户勾选状态是他自己的意志） */
+  blocked?: LlmBlockedEngine[];
 }
 
 export interface LlmPreset {
@@ -187,6 +206,33 @@ const str = (v: unknown, d = ''): string => (typeof v === 'string' ? v.trim() : 
 const numOrNull = (v: unknown): number | null =>
   typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
 
+/** 仍在生效的熔断（过期条目读取即忽略；读路径不写盘，避免页面刷新产生副作用） */
+export function activeBlocks(cfg: LlmGatewayConfig, now = Date.now()): LlmBlockedEngine[] {
+  const list = Array.isArray(cfg.blocked) ? cfg.blocked : [];
+  return list.filter((b) => b.until > now);
+}
+
+/** 落盘配置里的熔断清单：过期条目直接丢弃，reason 截断，非法项跳过（不拿脏数据挡路由） */
+function clampBlocked(raw: unknown, now = Date.now()): LlmBlockedEngine[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LlmBlockedEngine[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const b = item as Partial<LlmBlockedEngine>;
+    const id = str(b.engine_id);
+    const until = typeof b.until === 'number' && Number.isFinite(b.until) ? b.until : 0;
+    if (!id || until <= now) continue;
+    out.push({
+      engine_id: id,
+      model: str(b.model),
+      reason: str(b.reason).slice(0, 120),
+      at: typeof b.at === 'number' && Number.isFinite(b.at) ? b.at : now,
+      until,
+    });
+  }
+  return out;
+}
+
 function clampEngine(raw: unknown, fallback: LlmEngineConfig): LlmEngineConfig {
   const r = (raw ?? {}) as Partial<LlmEngineConfig>;
   const isPreset = !!presetOf(str(r.id) || fallback.id);
@@ -231,7 +277,10 @@ function clampConfig(raw: unknown): LlmGatewayConfig {
     const fallback = preset ? engine(preset) : { ...engine(presetOf('ollama')!), id, name: id, needsKey: true };
     engines.push(clampEngine(item, fallback));
   }
-  return engines.length ? { engines } : defaultLlmConfig();
+  const blocked = clampBlocked((r as { blocked?: unknown }).blocked);
+  return engines.length
+    ? { engines, ...(blocked.length ? { blocked } : {}) }
+    : defaultLlmConfig();
 }
 
 export function loadLlmConfig(dir: string): LlmGatewayConfig {
@@ -479,17 +528,28 @@ export class LlmGatewayProvider implements LlmProvider {
     private keys: Record<string, string> = {},
     private fetchImpl: FetchLike = fetch,
     maxEnginesPerCall = REFINE_MAX_ENGINES_PER_CALL,
+    /** 熔断落盘（缺省 = 只在内存生效；`loadLlmGateway` 会传 saveLlmConfig） */
+    private persist: ((cfg: LlmGatewayConfig) => void) | null = null,
+    private nowMs: () => number = Date.now,
   ) {
     this.maxEnginesPerCall = maxEnginesPerCall > 0 ? Math.floor(maxEnginesPerCall) : Number.POSITIVE_INFINITY;
   }
 
+  /** 当前生效的熔断引擎 id（路由三处共用同一口径） */
+  private blockedIds(): Set<string> {
+    return new Set(activeBlocks(this.cfg, this.nowMs()).map((b) => b.engine_id));
+  }
+
   usable(): boolean {
-    return this.cfg.engines.some((e) => runnable(e, this.keys[e.id] ?? ''));
+    const blocked = this.blockedIds();
+    return this.cfg.engines.some((e) => !blocked.has(e.id) && runnable(e, this.keys[e.id] ?? ''));
   }
 
   listModels(): ModelInfo[] {
     const out: ModelInfo[] = [];
+    const blocked = this.blockedIds();
     for (const e of this.cfg.engines) {
+      if (blocked.has(e.id)) continue;
       if (!runnable(e, this.keys[e.id] ?? '')) continue;
       const meta = modelInfoOf(e);
       if (meta) out.push({ model: e.model, ...meta });
@@ -497,9 +557,40 @@ export class LlmGatewayProvider implements LlmProvider {
     return out;
   }
 
+  /**
+   * 批次108（用户口径）：模型输出质量问题 → 熔断该引擎。
+   * 三条纪律：① 不熔断最后一个可用引擎（否则整机再没有模型可用）；
+   * ② 只挡路由，不改 `enabled`（用户的勾选是他的意志）；③ 24h 到期自愈，也可在参数页手动恢复。
+   * 返回 true = 本次确实熔断并已落盘。
+   */
+  block(engineId: string, reason: string): boolean {
+    const id = engineId.trim();
+    if (!id) return false;
+    const target = this.cfg.engines.find((e) => e.id === id);
+    if (!target) return false;
+    const now = this.nowMs();
+    const blocked = activeBlocks(this.cfg, now);
+    if (blocked.some((b) => b.engine_id === id)) return false; // 已在熔断中，不刷新时间
+    const remaining = this.cfg.engines.filter(
+      (e) => e.id !== id && !blocked.some((b) => b.engine_id === e.id) && runnable(e, this.keys[e.id] ?? ''),
+    );
+    if (remaining.length === 0) return false; // 唯一可用引擎：宁可继续用，也不把整机打死
+    const next: LlmGatewayConfig = {
+      ...this.cfg,
+      blocked: [
+        ...blocked,
+        { engine_id: id, model: target.model, reason: reason.slice(0, 120), at: now, until: now + LLM_BLOCK_TTL_MS },
+      ],
+    };
+    this.cfg = next;
+    try { this.persist?.(next); } catch { /* 落盘失败仍保留内存熔断：本次运行不再重投同一个模型 */ }
+    return true;
+  }
+
   /** 调用顺序 = 最近拨测延时升序（未拨测排后，保持列表顺序）；同一次调用内固定 */
   private callOrder(): LlmEngineConfig[] {
-    const ready = this.cfg.engines.filter((e) => runnable(e, this.keys[e.id] ?? ''));
+    const blocked = this.blockedIds();
+    const ready = this.cfg.engines.filter((e) => !blocked.has(e.id) && runnable(e, this.keys[e.id] ?? ''));
     return ready
       .map((e, i) => ({ e, i }))
       .sort((a, b) => (a.e.lastLatencyMs ?? Number.MAX_SAFE_INTEGER) - (b.e.lastLatencyMs ?? Number.MAX_SAFE_INTEGER) || a.i - b.i)
@@ -514,14 +605,16 @@ export class LlmGatewayProvider implements LlmProvider {
     return out;
   }
 
-  private async race(prompt: string, options: LlmCallOptions = {}): Promise<{ text: string; engine: string; usage: ChatUsage; finish_reason?: string }> {
+  private async race(prompt: string, options: LlmCallOptions = {}): Promise<{ text: string; engine: string; engineId: string; usage: ChatUsage; finish_reason?: string }> {
     const all = this.callOrder();
     const order = all.slice(0, this.maxEnginesPerCall);
     const failures: string[] = [];
     for (const eng of order) {
       try {
         const r = await chat(eng, this.keys[eng.id] ?? '', prompt, this.fetchImpl, options);
-        return { text: r.text, engine: eng.name, usage: r.usage, ...(r.finish_reason ? { finish_reason: r.finish_reason } : {}) };
+        // 批次108：把「到底是哪个引擎答的」交还调用方——审计此前只记 listModels()[0]，
+        // 与真实出答案的引擎可以不是同一个，导致「禁用该模型」无从归因。
+        return { text: r.text, engine: eng.name, engineId: eng.id, usage: r.usage, ...(r.finish_reason ? { finish_reason: r.finish_reason } : {}) };
       } catch (e) {
         failures.push(String((e as Error)?.message ?? e));
       }
@@ -562,6 +655,8 @@ export class LlmGatewayProvider implements LlmProvider {
       tokens: r.usage.tokens ?? 0,
       source: 'llm_gateway',
       fallback: false,
+      engine: r.engineId,
+      engine_name: r.engine,
       ...(r.finish_reason ? { finish_reason: r.finish_reason } : {}),
       ...(r.usage.tokens === null ? {} : {
         usage: {
@@ -624,13 +719,17 @@ export function applyProbeResult(cfg: LlmGatewayConfig, id: string, r: EngineTes
 
 /** 启动装配：读配置 + 密钥，可用则建网关；不可用返回 null（内核继续用 FakeLlmProvider 口径） */
 export function loadLlmGateway(dir: string): LlmGatewayProvider | null {
-  const p = new LlmGatewayProvider(loadLlmConfig(dir), loadLlmKeys(dir));
+  // 批次108：熔断由网关自己落盘（CITATION_INVALID 发生在调用链深处，不能指望每个调用方都记得保存）
+  const p = new LlmGatewayProvider(
+    loadLlmConfig(dir), loadLlmKeys(dir), fetch, REFINE_MAX_ENGINES_PER_CALL,
+    (cfg) => saveLlmConfig(dir, cfg),
+  );
   return p.usable() ? p : null;
 }
 
 // ── IPC 视图（新增/删除引擎、只回「密钥是否已设置」，绝不回显内容）──────────────
 
-export type LlmEngineView = LlmEngineConfig & { keySet: boolean };
+export type LlmEngineView = LlmEngineConfig & { keySet: boolean; blocked: LlmBlockedEngine | null };
 
 export interface LlmGatewayView {
   usable: boolean;
@@ -639,9 +738,16 @@ export interface LlmGatewayView {
 }
 
 export function llmEngineViews(cfg: LlmGatewayConfig, keys: Record<string, string>): LlmGatewayView {
+  const blocked = activeBlocks(cfg);
+  const isBlocked = (id: string) => blocked.some((b) => b.engine_id === id);
   return {
-    usable: cfg.engines.some((e) => runnable(e, keys[e.id] ?? '')),
-    engines: cfg.engines.map((e) => ({ ...e, keySet: !!keys[e.id] })),
+    // 与 provider 同口径：被熔断的引擎不算「可用」，否则页面显示可用、实际一次都调不出去
+    usable: cfg.engines.some((e) => !isBlocked(e.id) && runnable(e, keys[e.id] ?? '')),
+    engines: cfg.engines.map((e) => ({
+      ...e,
+      keySet: !!keys[e.id],
+      blocked: blocked.find((b) => b.engine_id === e.id) ?? null,
+    })),
     presets: [...LLM_PRESETS],
   };
 }
@@ -675,6 +781,8 @@ export interface LlmConfigPatch {
   remove?: string;
   /** 密钥写入/清除：{id, value}；value 省略或空串 = 清除 */
   key?: { id: string; value?: string };
+  /** 批次108：手动恢复被熔断的引擎（传引擎 id） */
+  unblock?: string;
 }
 
 let customSeq = 0;
@@ -722,5 +830,9 @@ export function mergeLlmConfig(cfg: LlmGatewayConfig, patch: LlmConfigPatch): { 
     }
   }
   const keyOp = patch.key ? { id: patch.key.id, value: patch.key.value ?? '' } : undefined;
-  return { cfg: clampConfig({ engines }), keyOp };
+  // 批次108：手动恢复熔断（与自动熔断走同一份持久化）；移除引擎时同步清掉它的熔断记录
+  const blocked = activeBlocks(cfg)
+    .filter((b) => b.engine_id !== patch.unblock && b.engine_id !== patch.remove)
+    .filter((b) => engines.some((e) => e.id === b.engine_id));
+  return { cfg: clampConfig({ engines, blocked }), keyOp };
 }

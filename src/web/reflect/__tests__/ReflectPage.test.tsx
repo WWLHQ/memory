@@ -291,6 +291,28 @@ describe('记忆反思工作台页面', () => {
     expect(modelCall).toHaveTextContent('最近成功');
   });
 
+  it('失败审计带原因与耗时时如实显示，不用「失败原因未记录」糊过去', async () => {
+    m.loadReflectHistory.mockResolvedValue({
+      reflect: [{
+        request_id: 'req_timeout', action: 'reflect', ts: recordedAt, project_id: 'P1',
+        detail: {
+          ok: false, code: 'TIMEOUT', latency_ms: 60_078,
+          error: '模型调用超过 60000ms（模型 deepseek-v4，已调用 0 次）',
+        },
+      }],
+      feedback: [],
+    });
+    render(<ReflectPage />);
+    await waitFor(() => expect(m.loadReflectHistory).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: '状态' }));
+    const view = screen.getByTestId('reflect-status-view');
+    expect(within(view).getByText('模型调用超时', { exact: true })).toBeTruthy();
+    // 毫秒译成人话；模型名与调用次数原样保留
+    expect(view).toHaveTextContent('模型调用超过 60 秒（模型 deepseek-v4，已调用 0 次）');
+    expect(view).toHaveTextContent('耗时 60.1 秒');
+    expect(view).not.toHaveTextContent('失败原因未记录');
+  });
+
   it('反馈审计加载中不把条数显示为零', async () => {
     let finish!: (value: ReflectHistory) => void;
     m.loadReflectHistory.mockReturnValueOnce(new Promise<ReflectHistory>((resolve) => { finish = resolve; }));

@@ -64,7 +64,9 @@ function humanError(value: unknown): string {
     .replace(/TIMEOUT/g, '模型调用超时')
     .replace(/WRITE_NOT_SUPPORTED/g, '不支持写回')
     .replace(/stub/g, '模板')
-    .replace(/read_only/g, '只读');
+    .replace(/read_only/g, '只读')
+    // 2026-12-13：上游超时原因里带毫秒（如 60000ms），译成人话「60 秒」，不删原始数值。
+    .replace(/(\d{4,})ms/g, (_m, n: string) => `${Math.round(Number(n) / 1000)} 秒`);
 }
 
 function shortId(value: string): string {
@@ -164,6 +166,10 @@ function StatusView({ history, historyError, actionError, result, role, slo, slo
   const latestFailed = Boolean(latest && latest.detail.ok !== true);
   const failCode = failed ? humanError(auditCode(failed.detail)) : '';
   const failText = failed ? humanError(auditError(failed.detail)) : '';
+  // 2026-12-13：耗时长是「模型慢」还是「程序卡」的第一手判据，有就显示，没有就不写。
+  const failLatency = failed && typeof failed.detail.latency_ms === 'number'
+    ? `${(Math.round(failed.detail.latency_ms / 100) / 10).toFixed(1)} 秒`
+    : '';
   const signedIn = role !== null;
   const isAdmin = role === 'admin';
   // S2-4：角色可见范围——只陈述服务端真实判定口径（越权一律服务端拒绝，页面禁用只是提示）。
@@ -197,11 +203,11 @@ function StatusView({ history, historyError, actionError, result, role, slo, slo
         <div className="reflect-card-body">
           {historyError && <Notice tone="warn" role="alert"><strong>真实账本不可读</strong><br />{historyError}</Notice>}
           {actionError && <Notice tone="warn" role="alert"><strong>本次反思失败</strong><br />{actionError}</Notice>}
-          {!historyError && failed && <Notice tone="warn"><strong>{failCode || '反思失败'}</strong><br />{failText || '失败原因未记录'} · {time(failed.ts)}</Notice>}
+          {!historyError && failed && <Notice tone="warn"><strong>{failCode || '反思失败'}</strong><br />{failText || '上游只回了失败码，没给原因'}{failLatency ? ` · 耗时 ${failLatency}` : ''} · {time(failed.ts)}</Notice>}
           <dl className="reflect-kv">
             <dt>记忆库</dt><dd><Tag tone={history ? 'ok' : historyError ? 'bad' : undefined}>{history ? '可读' : historyError ? '不可读' : '读取中'}</Tag></dd>
             <dt>模型调用</dt><dd><Tag tone={result ? 'ok' : latestFailed ? 'bad' : undefined}>{result ? '已返回' : latest ? (latest.detail.ok === true ? '最近成功' : '最近失败') : historyError ? '不可用' : history ? '无记录' : '读取中'}</Tag></dd>
-            <dt>最近失败</dt><dd>{history ? (failed ? `${time(failed.ts)} · ${failCode || '已记录'}` : '无记录') : historyError ? '不可用' : '读取中'}</dd>
+            <dt>最近失败</dt><dd>{history ? (failed ? `${time(failed.ts)} · ${failCode || '已记录'}${failLatency ? `（耗时 ${failLatency}）` : ''}` : '无记录') : historyError ? '不可用' : '读取中'}</dd>
             <dt>写策略</dt><dd>默认自动落库（仍过证据门槛；可选只读/建议）</dd>
             <dt>审计</dt><dd>{history ? `最近 ${history.reflect.length} 条` : historyError ? '不可用' : '读取中'}</dd>
           </dl>

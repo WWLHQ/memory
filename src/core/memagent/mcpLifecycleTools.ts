@@ -36,10 +36,6 @@ interface ApprovalInput {
   signature?: unknown;
 }
 
-function requireAdmin(acct: McpAccount, action: string): void {
-  if (!isAdmin(acct)) throw new Error(`lifecycle_op(action=${action}) 仅管理员可用（当前令牌非 admin）`);
-}
-
 /** S3-6 角色矩阵：member 可建议（plan），审批/执行 = admin 或私有项目 owner（G05.2 同口径）。
  *  单一判据，approve 与 apply 共用；项目未登记 fail-closed。 */
 async function requireApprover(storage: StorageBackend, acct: McpAccount, proposal: LifecycleProposal, action: string): Promise<void> {
@@ -125,16 +121,18 @@ export async function runLifecycleOpTool(
   const action = String(args.action ?? 'plan').trim();
 
   if (action === 'outbox') {
-    // outbox 含全局治理意图；只允许管理员读取完整队列，避免受限令牌枚举其他项目。
-    requireAdmin(acct, action);
+    // 2026-12-13 用户口径：「生效 / 回滚 / 待重试」是只读治理统计，所有人可读（不再限管理员）。
+    // 仍保留一条边界：跨项目记忆编号不外泄——非管理员只拿计数/动作/尝试次数，mem_id 置空，
+    // 避免用受限令牌按条枚举别的项目。
     if (!opts.outbox) {
       return { action, available: false, reason: '未装配 outbox（服务端未注入 lifecycleOutboxFile）' };
     }
+    const isAdmin = Boolean(acct.is_admin);
     return {
       action, available: true,
       summary: await opts.outbox.summary(),
       pending: (await opts.outbox.pending()).map((e) => ({
-        outbox_id: e.outbox_id, proposal_id: e.proposal_id, mem_id: e.mem_id,
+        outbox_id: e.outbox_id, proposal_id: e.proposal_id, mem_id: isAdmin ? e.mem_id : null,
         action: e.action, attempts: e.attempts, created_at: e.created_at, reason: e.reason ?? null,
       })),
     };

@@ -31,6 +31,18 @@ export interface ReflectIdentity {
   session_id?: string;
 }
 
+/**
+ * 批次108（用户口径 2026-12-13）：反思单次模型调用上限 60s，**超时换引擎**。
+ *
+ * 关键：这个 60s 是「每个引擎一次」的时限，不是「整次反思」的时限。网关内部按延时排队，
+ * 每个引擎各自 60s 超时后自动轮到下一个；外层守卫若也只给 60s，就会在第一台引擎超时的那一瞬
+ * 把整个轮换掐死——实测两条 TIMEOUT 恰好落在 60084ms / 60108ms，正是外层先到期、内层
+ * 「换引擎」从未真正发生的证据。
+ */
+export const REFLECT_ENGINE_TIMEOUT_MS = 60_000;
+/** 与网关 `REFINE_MAX_ENGINES_PER_CALL` 同口径：一次调用最多排 3 个引擎 */
+export const REFLECT_ENGINE_ATTEMPTS = 3;
+
 export interface ReflectionServiceOptions {
   recall(req: RecallReq): Promise<RecallResult>;
   storage: StorageBackend;
@@ -420,6 +432,8 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
     const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
       ok: false, code: 'BUDGET_EXCEEDED', query: auditQuery, prompt_chars: prompt.length,
       rounds, write_policy: input.write_policy,
+      // 2026-12-13：失败也必须自证原因，否则「运行状态」只能显示「失败原因未记录」。
+      error: `证据 prompt ${prompt.length} 字符，超出预算上限 ${budget.max_prompt_chars}`,
     });
     throw new ReflectError('BUDGET_EXCEEDED', '证据 prompt 超出预算档上限', { audit_id: audit, prompt_chars: prompt.length });
   }
@@ -443,6 +457,7 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
     const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
       ok: false, code: 'LLM_UNAVAILABLE', query: auditQuery, candidates,
       evidence: evidence.map((e) => e.ref), rounds, write_policy: input.write_policy,
+      error: provider?.isStub ? '当前只有模板/stub 模型，未接入真实模型' : '未配置可用真实模型',
     });
     throw new ReflectError('LLM_UNAVAILABLE', '未配置可用真实模型；Reflect 不会用模板或 stub 冒充综合', { audit_id: audit });
   }
@@ -451,13 +466,25 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
 
   const calls: LlmCallResponse[] = [];
   let lastError: unknown = null;
+  /** 批次108：把「哪台引擎产出了这份被判废的输出」记下来，供 CITATION_INVALID 熔断归因 */
+  const rejectedEngines = new Map<string, string>();
+  const perEngineMs = options.timeoutMs ?? REFLECT_ENGINE_TIMEOUT_MS;
+  // 外层守卫只是兜底：超时会立刻抛（不进重试），所以慢路径最多走完一轮引擎 = 每引擎时限 × 引擎数；
+  // 余量按同一量级缩放（小 timeoutMs 的用例不会被 15s 固定余量拖到测试超时）。
+  const guardMs = perEngineMs * REFLECT_ENGINE_ATTEMPTS + Math.min(15_000, perEngineMs);
   const callModel = async (promptText: string): Promise<ReflectionModelOutput | null> => {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const response = await withTimeout(activeProvider.call(
         activeModel.model,
         promptText + (attempt ? '\n\n上一次输出未通过严格校验，请修正 JSON 与引用。' : ''),
-        { request_id: requestId, usage: 'reflect', max_tokens: budget.max_tokens },
-      ), options.timeoutMs ?? 60_000);
+        {
+          request_id: requestId,
+          usage: 'reflect',
+          max_tokens: budget.max_tokens,
+          // 显式下发：让网关的「每引擎超时」与熔断口径一致，而不是依赖网关默认值
+          timeoutSec: Math.max(1, Math.round(perEngineMs / 1000)),
+        },
+      ), guardMs);
       calls.push(response);
       try {
         const parsed = parseModelOutput(response.text, evidence, derived);
@@ -465,6 +492,7 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
         return parsed;
       } catch (error) {
         lastError = error;
+        if (response.engine) rejectedEngines.set(response.engine, response.engine_name ?? response.engine);
       }
     }
     return null;
@@ -491,20 +519,42 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
     }
   } catch (error) {
     const code = error instanceof ReflectError ? error.code : 'LLM_UNAVAILABLE';
+    // 2026-12-13：把底层原因、模型名、已调用次数一并落审计——此前只落 code，
+    // 「运行状态」卡只能显示「失败原因未记录」，无法区分超时/上游报错/限流。
+    const rawReason = String((error as Error)?.message ?? error ?? '').slice(0, 160);
     const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
       ok: false, code, query: auditQuery, candidates, evidence: evidence.map((e) => e.ref),
       llm_calls: calls.length, rounds, write_policy: input.write_policy,
+      ...(calls.at(-1)?.engine ? { engine: calls.at(-1)?.engine, engine_name: calls.at(-1)?.engine_name } : {}),
+      error: `${rawReason || '模型调用失败'}（模型 ${activeModel.model}，已调用 ${calls.length} 次）`,
     });
     throw new ReflectError(code, code === 'TIMEOUT' ? 'Reflect 模型调用超时' : 'Reflect 模型调用失败', { audit_id: audit });
   }
   if (!output) {
+    const cause = String((lastError as Error)?.message ?? lastError ?? '未知原因').slice(0, 160);
+    // 批次108（用户口径 2026-12-13）：CITATION_INVALID 属**模型输出质量问题**，不是本机故障，
+    // 发现即熔断产出该输出的引擎——否则下一次仍会把同一份提示词重投给同一个模型。
+    // 网关会拒绝熔断「最后一个可用引擎」，这里如实区分「已熔断 / 未熔断」两栏，不假装已禁用。
+    const blockedEdges: string[] = [];
+    const blockSkipped: string[] = [];
+    for (const [id, name] of rejectedEngines) {
+      const done = activeProvider.block?.(id, `CITATION_INVALID：${cause}`) === true;
+      (done ? blockedEdges : blockSkipped).push(name && name !== id ? `${name}(${id})` : id);
+    }
+    const rejectedLabel = [...rejectedEngines.values()].join('、') || activeModel.model;
     const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
       ok: false, code: 'CITATION_INVALID', query: auditQuery, candidates,
       evidence: evidence.map((e) => e.ref), llm_calls: calls.length,
       rounds, write_policy: input.write_policy,
+      ...(calls.at(-1)?.engine ? { engine: calls.at(-1)?.engine, engine_name: calls.at(-1)?.engine_name } : {}),
+      ...(blockedEdges.length ? { model_blocked: blockedEdges } : {}),
+      ...(blockSkipped.length ? { model_block_skipped: blockSkipped } : {}),
+      error: `模型输出未通过严格校验：${cause}（模型 ${rejectedLabel}）`
+        + (blockedEdges.length ? `；已熔断 ${blockedEdges.join('、')}（24h 自愈，可在参数页恢复）` : '')
+        + (blockSkipped.length ? `；未能熔断 ${blockSkipped.join('、')}（保留最后一个可用引擎）` : ''),
     });
     throw new ReflectError('CITATION_INVALID', '模型输出未通过严格 JSON、Schema 或引用白名单校验', {
-      audit_id: audit, cause: String((lastError as Error)?.message ?? lastError),
+      audit_id: audit, cause,
     });
   }
 
@@ -588,6 +638,7 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
       ref, mem_id, version, content_hash, recall_request_id,
     })),
     evidence_hashes: evidence.map((e) => e.content_hash), llm_calls: calls.length,
+    ...(calls.at(-1)?.engine ? { engine: calls.at(-1)?.engine, engine_name: calls.at(-1)?.engine_name } : {}),
     recall_request_id: firstRecallId, recall_request_ids: [...new Set(evidence.map((e) => e.recall_request_id))],
     write_policy: input.write_policy, requested_max_tokens: budget.max_tokens,
     answer_truncated: usage.answer_truncated,

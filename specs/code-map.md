@@ -3092,3 +3092,32 @@ status: draft
 > A 门禁：`npm run test:e2e` **195 passed / 0 failed（1.8m）**；typecheck 双 tsconfig 0 错；oxlint 0 error/10 既有 warning；`test:gate` 数字见提交信息；索引 `--check` 过。
 > B 证据：17 例原本全红，修复后全绿且断言仍是「真实 DOM/真实文案/真实存储」——不含 `expect(true)`、不含放宽到空断言。
 > C 变异：把 `paramsTab` 的「系统」调用临时改回 3 → 该组红灯（落在成本与队列）；把 shell 登录后断言改回 `slm-session` 直读 → 红灯（弹窗已自动关）；cp 还原后复绿。
+
+## 批次107（2026-12-13）· 反思失败原因可见 + 治理统计放开 + 两处排版
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 四个失败分支都写 `detail.error`（底层消息 + 模型名 + 已调用次数） | `src/core/memagent/reflectionService.ts`（BUDGET_EXCEEDED / LLM_UNAVAILABLE / catch（含 TIMEOUT）/ CITATION_INVALID） | `reflectionService.test.ts` 41 例（超时用例新增 error 与 latency 断言） |
+| 「运行状态」显示失败原因与耗时，去掉「失败原因未记录」空壳 | `src/web/reflect/ReflectPage.tsx`（取 `detail.error` + `latency_ms` 人话化 + 毫秒→秒） | `ReflectPage.test.tsx` 34 例（新增超时展示用例） |
+| 治理队列统计所有人可读；非管理员不返回跨项目 `mem_id` | `src/core/memagent/mcpLifecycleTools.ts`（outbox 分支去 `requireAdmin`）+ `mcpSchema.ts` 描述 | `mcpAccountScope.test.ts`（原「仅管理员」反向用例改写为「成员可读 + mem_id 掩码」） |
+| 前端不再出现「需管理员」，读不到只可能是未登录 | `LifecycleProposalPanel.tsx`（改「需登录」+ 说明段改写）、`lifecycleOpApi.ts`（`mem_id: string \| null`） | `LifecycleProposalPanel.test.tsx` 5 例 |
+| 调度行提示列 82px→118px、`.field` 占满列 + 左内边距 | `src/web/shared/p7Growth.css`（`.sched-edit` / `.hint` / `.field`，含窄屏断点） | 真 dist 截图核对（临时 spec 已删） |
+| 衰减规则「新鲜度」回到设计稿写法：指数 + `0.5^(年龄/半衰期)` | `src/web/lifecycle/LifecyclePage.tsx` | 真 dist 截图核对 |
+
+> A 门禁：typecheck 双 tsconfig 0 错；oxlint 0 error / 10 既有 warning；受影响 28 套件 280 例全绿；`test:gate` 数字见提交信息。
+> B 证据：超时失败审计实测含「模型调用超过 60000ms（模型 …，已调用 0 次）」；页面显示「模型调用超过 60 秒（模型 deepseek-v4，已调用 0 次）· 耗时 60.1 秒」；成员读 outbox 拿到 `pending=1` 且 `mem_id=null`，管理员拿到真实 id。
+> C 变异：① 把 `mem_id: isAdmin ? e.mem_id : null` 改成 `e.mem_id` → `mcpAccountScope` 红灯（`expected 'm-secret' to be null`）；② 删掉 catch 分支的 `error` → `reflectionService` 超时用例红灯；cp 还原后 45/45 绿。
+
+## 批次108（2026-12-13）· 反思超时换引擎 + CITATION_INVALID 熔断该模型
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 「60s」改成**每引擎**时限：显式下发 `timeoutSec=60`，外层守卫放宽到 `每引擎 × 3 引擎 + 余量` | `src/core/memagent/reflectionService.ts`（`REFLECT_ENGINE_TIMEOUT_MS` / `REFLECT_ENGINE_ATTEMPTS` / `guardMs`） | `reflectionService.test.ts` 新增「每引擎 60s 下发给网关」用例 |
+| 归因：`call()` 回传真正答题的引擎（此前审计只记 `listModels()[0]`） | `src/core/memagent/types.ts`（`LlmCallResponse.engine/engine_name`、`LlmProvider.block?`）+ `src/electron/llmGateway.ts`（`race()` 回 engineId、`call()` 透出） | `llmGateway.test.ts` 新增归因用例 |
+| CITATION_INVALID → 熔断产出该输出的引擎（24h 自愈、保留最后一个可用引擎、只挡路由不改 enabled） | `src/electron/llmGateway.ts`（`LLM_BLOCK_TTL_MS` / `LlmBlockedEngine` / `activeBlocks()` / `block()` / `callOrder` 过滤 / 落盘） | `llmGateway.test.ts` 5 例（熔断后排不到、拒绝最后一个、重复不刷新、过期忽略、unblock 恢复） |
+| 审计记 `engine` / `engine_name` / `model_blocked` / `model_block_skipped`，失败原因写清「已熔断 / 未能熔断」 | `reflectionService.ts`（CITATION_INVALID 分支 + 成功与 catch 分支） | `reflectionService.test.ts` 2 例（支持/不支持熔断） |
+| 参数页引擎行显示「⛔ 已熔断（模型 · 原因 · 自愈时间）」+「恢复」按钮 | `src/web/params/LlmEngineCard.tsx`、`llmEngine.ts`（`unblock` 补丁）、`src/web/hostLlm.ts`（`blocked` 字段） | `LlmEngineCard.test.tsx` 新增熔断标注与 unblock 补丁用例 |
+
+> A 门禁：typecheck 双 tsconfig 0 错；oxlint 0 error / 10 既有 warning；`test:gate` 461 文件 5791 例 0 失败；`check:no-demo` / `check:test-noise` 过。
+> B 证据：审计 7 天 66 次 reflect = OK 32 / INVALID_ARGUMENT 11 / LLM_UNAVAILABLE 10 / CITATION_INVALID 10 / TIMEOUT 3；可用性分母 55（32+23），与页面 58.18% 一致。
+> C 变异：把 `block()` 的「保留最后一个可用引擎」判断去掉 → 单引擎用例红灯；把 `rejectedEngines` 去重去掉 → `blocked.map(id)` 变两条红灯；cp 还原后全绿。

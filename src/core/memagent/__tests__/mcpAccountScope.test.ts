@@ -1,10 +1,14 @@
 // 2026-12-05 审核修复：MCP 行级租户/用户边界与全局工具门禁反向用例。
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { memoryInAccountScope, DEFAULT_MCP_ACCOUNT, type McpAccount } from '../mcpAuth.ts';
 import { scopedStorageForAccount } from '../mcpAccountStorage.ts';
 import { runGetMemoryTool, runListMemoriesTool } from '../mcpReadTools.ts';
 import { runGrowthEvolveTool } from '../mcpGrowthTools.ts';
 import { runLifecycleOpTool } from '../mcpLifecycleTools.ts';
+import { LifecycleOutbox, createFileOutboxIo } from '../lifecycleOutbox.ts';
 import { InMemoryStorage } from '../storage.ts';
 import type { Memory } from '../types.ts';
 
@@ -12,7 +16,12 @@ const MEMBER: McpAccount = {
   user_id: 'bob', enterprise_id: 'e1', team_id: 't1', scope_project_ids: ['*'], is_admin: false,
   kernel_user_id: 'u1',
 };
+const ADMIN: McpAccount = { ...MEMBER, is_admin: true };
 const OTHER_TENANT: McpAccount = { ...MEMBER, enterprise_id: 'e2', team_id: 't2' };
+
+async function tempDir(): Promise<string> {
+  return mkdtemp(join(tmpdir(), 'mma-scope-'));
+}
 
 function row(patch: Partial<Memory> = {}): Memory {
   const now = 1_700_000_000_000;
@@ -64,13 +73,29 @@ describe('global MCP tools require admin or narrow data', () => {
     expect(status.action).toBe('status');
   });
 
-  it('lifecycle outbox is admin-only and plan filters projects/tenants', async () => {
+  it('lifecycle outbox 对成员可读（只给计数/动作，不返跨项目记忆编号），plan 仍按作用域过滤', async () => {
     const storage = new InMemoryStorage();
     await storage.putMemory(row({ mem_id: 'p1', project_id: 'P1', user_id: 'bob' }));
     await storage.putMemory(row({ mem_id: 'p2', project_id: 'P2', user_id: 'bob' }));
-    await expect(runLifecycleOpTool(storage, { action: 'outbox' }, MEMBER, {})).rejects.toThrow(/管理员/);
+    const dir = await tempDir();
+    const outbox = new LifecycleOutbox(createFileOutboxIo(join(dir, 'ob-member.jsonl')));
+    await outbox.enqueue({ proposal_id: 'p1', mem_id: 'm-secret', project_id: 'P2', action: 'archive', request_id: 'r1' });
+    const asMember = await runLifecycleOpTool(storage, { action: 'outbox' }, MEMBER, { outbox }) as {
+      available: boolean; summary: Record<string, number>; pending: Array<{ mem_id: string | null; action: string }>;
+    };
+    // 统计放开：成员能读到真实数字（不再抛「仅管理员」）
+    expect(asMember.available).toBe(true);
+    expect(asMember.summary.pending).toBe(1);
+    expect(asMember.pending[0].action).toBe('archive');
+    // 边界：非管理员看不到跨项目记忆编号
+    expect(asMember.pending[0].mem_id).toBeNull();
+    const asAdmin = await runLifecycleOpTool(storage, { action: 'outbox' }, ADMIN, { outbox }) as {
+      pending: Array<{ mem_id: string | null }>;
+    };
+    expect(asAdmin.pending[0].mem_id).toBe('m-secret');
     const plan = await runLifecycleOpTool(storage, { action: 'plan', project_id: 'P1' }, MEMBER, {}) as { writes: number };
     expect(plan.writes).toBe(0);
+    await rm(dir, { recursive: true, force: true });
     await expect(runLifecycleOpTool(storage, { action: 'plan', project_id: 'P2' }, { ...MEMBER, scope_project_ids: ['P1'] }, {}))
       .rejects.toThrow(/作用域不含/);
   });

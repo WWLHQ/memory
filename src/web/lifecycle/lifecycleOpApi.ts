@@ -62,7 +62,8 @@ export interface LifecycleApplyResult {
 export interface LifecycleOutboxPending {
   outbox_id: string;
   proposal_id: string;
-  mem_id: string;
+  /** 2026-12-13：非管理员读取时服务端置空（防跨项目按条枚举），页面本来就不展示它 */
+  mem_id: string | null;
   action: string;
   attempts: number;
   created_at: number;
