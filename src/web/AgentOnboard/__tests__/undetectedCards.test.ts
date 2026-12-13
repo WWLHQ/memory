@@ -1,6 +1,7 @@
 // 「再次检测不到 → 提示删除」判定纯函数：严格口径，宁可不提示也不误伤。
 import { describe, expect, it } from 'vitest';
-import { findUndetectedCards } from '../undetectedCards.ts';
+import { findAutoPruneCards, findUndetectedCards } from '../undetectedCards.ts';
+import { normalizeAgentKey } from '../useBackendMirror.ts';
 import type { InstalledAgent, UiAgentCard } from '../../../types/agentOnboard.ts';
 
 const card = (name: string, installHit: boolean): UiAgentCard => ({
@@ -48,5 +49,28 @@ describe('findUndetectedCards', () => {
       cards: [card('A', true), card('B', true)], installed: [hit('A'), hit('B')], scanFinished: true,
     });
     expect(out).toEqual([]);
+  });
+});
+
+describe('findAutoPruneCards（2026-12-12 直接自动删除）', () => {
+  const live = (hard: string[], soft: string[] = []) => ({
+    hard: new Set(hard.map(normalizeAgentKey)), soft: new Set(soft.map(normalizeAgentKey)),
+  });
+
+  it('声称已接入但硬/软证据都没有（如已卸载的 Cursor）→ 删', () => {
+    expect(findAutoPruneCards([card('Cursor', true)], live(['Trae Code CN']))).toEqual(['Cursor']);
+  });
+
+  it('聊天类桌面端无论装没装都不算 Agent → 删（腾讯 ima / 豆包 / 千问 / 腾讯元宝 / Kimi）', () => {
+    const cards = ['腾讯 ima', '豆包', '千问', '腾讯元宝', 'Kimi'].map((n) => card(n, true));
+    expect(findAutoPruneCards(cards, live(['腾讯 ima', '豆包', '千问', '腾讯元宝', 'Kimi']))).toHaveLength(5);
+  });
+
+  it('软证据（配置目录还在）保留卡片：只证明「用过」也不能误删已装客户端', () => {
+    expect(findAutoPruneCards([card('WorkBuddy', true)], live([], ['WorkBuddy']))).toEqual([]);
+  });
+
+  it('从未声称安装的手动卡片不删', () => {
+    expect(findAutoPruneCards([card('hand-added', false)], live([]))).toEqual([]);
   });
 });

@@ -66,6 +66,32 @@ describe('scanLocalAgents（三路真实扫描合并）', () => {
     expect(s.errors).toEqual([]);
   });
 
+  it('聊天类桌面端（腾讯 ima / 豆包 / 千问等）不算 Agent：不进已装清单与发现列表', async () => {
+    setApi({
+      hostScan: {
+        run: () => Promise.resolve({
+          found: [{ name: '腾讯 ima', badge: 'p3' as const, label: '扩展·P3', source: 'ima.copilot.exe', signal: 'proc' as const }],
+          evidence: {}, platform: 'win32', ok: true, scannedAt: Date.now(),
+        }),
+      },
+      hostAgentDetect: {
+        run: () => Promise.resolve({
+          found: [
+            installRow('腾讯 ima', 'app', 'D:\\Program Files\\ima\\ima.copilot\\ima.copilot.exe'),
+            installRow('豆包', 'app', 'C:\\Users\\me\\AppData\\Local\\Doubao\\Application\\Doubao.exe'),
+            installRow('Claude Code', 'app', 'C:\\Users\\me\\AppData\\Local\\Programs\\Claude\\Claude.exe'),
+          ],
+          probes: { app: 'ok' },
+          err: null,
+        }),
+      },
+      mcpClients: { list: () => Promise.resolve({ endpoint: MCP_ENDPOINT, clients: [] }) },
+    });
+    const s = await scanLocalAgents();
+    expect(s.installed.map((f) => f.agent)).toEqual(['Claude Code']);
+    expect(s.discovered.map((d) => d.name)).toEqual(['Claude Code']);
+  });
+
   it('一路失败不影响其它路：成功路照常合并，失败路错误如实保留', async () => {
     setApi({
       hostScan: {

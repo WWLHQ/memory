@@ -31,7 +31,9 @@ export interface OnboardFailure {
 
 export const ONBOARD_FAILURE_KEY = 'agentOnboardFailure';
 
-const BACKEND_TIMEOUT_MS = 30_000;
+// 2026-12-12：单家安装探测 2.6~7.1s，9 家串行实测 52.9s；30s 超时会把「后端仍在绑定」误判成失败，
+// 进而把全部卡片写成 DEGRADED（用户截图「全部已降级」）。放宽到 120s，超时分支也不再写降级。
+const BACKEND_TIMEOUT_MS = 120_000;
 
 function keyOf(name: string): string {
   return name.trim().toLowerCase();

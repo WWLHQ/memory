@@ -220,7 +220,7 @@ export interface UiAgentCard {
   /** 本机安装痕迹命中（不等于 MCP 连通；由宿主扫描/安装探测回填） */
   installHit?: boolean;
   /** MCP 真实连通（拿配置令牌实测 tools/list；unknown=未验证） */
-  mcp?: { checked: boolean; ok: boolean; reason?: string; tools?: number };
+  mcp?: { checked: boolean; ok: boolean; reason?: string; tools?: number; ms?: number; at?: number };
   /** A29：账本版本（并发校验用；缺省=本地缓存未同步过账本） */
   rev?: number;
 }
@@ -248,7 +248,7 @@ export interface DiscoveredAgent {
   /** 本机安装痕迹命中（不等于 MCP 连通） */
   installHit?: boolean;
   /** MCP 真实连通（配置令牌实测 tools/list；缺省=未验证） */
-  mcp?: { checked: boolean; ok: boolean; reason?: string; tools?: number };
+  mcp?: { checked: boolean; ok: boolean; reason?: string; tools?: number; ms?: number; at?: number };
 }
 
 /** 效果证据（对齐原型 GAINS） */

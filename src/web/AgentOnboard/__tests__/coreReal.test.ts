@@ -1,4 +1,4 @@
-﻿// 效果证据四卡真实聚合 + 接入后端审计统计（真实化单元测试）
+// 效果证据四卡真实聚合 + 接入后端审计统计（真实化单元测试）
 import { describe, expect, test } from 'vitest';
 import { InMemoryStorage } from '../../../core/memagent/storage.ts';
 import type { AuditRecord, Memory } from '../../../core/memagent/types.ts';
@@ -61,19 +61,19 @@ describe('getOnboardGains（效果证据四卡真实聚合）', () => {
     const g = await getOnboardGains(s);
     expect(g[0].big).toBe('未采样');
     expect(g[0].desc).toContain('旧账');
-    expect(g[1].big).toBe('3 次命中'); // 效率提升仍照常统计
+    expect(g[1].big).toBe('3 条命中'); // 记忆命中总量仍照常统计
   });
 
-  test('效率提升：跨会话召回次数与累计命中', async () => {
+  test('记忆命中总量：跨会话召回次数与累计命中', async () => {
     const s = new InMemoryStorage();
     await s.appendAudit(audit('recall', { query: 'q1', hits: 3, payload_tokens: 100, mems: ['m1', 'm2', 'm3'] }));
     await s.appendAudit(audit('recall', { query: 'q2', hits: 1, payload_tokens: 100, mems: ['m4'] }));
     const g = await getOnboardGains(s);
-    expect(g[1].big).toBe('4 次命中');
+    expect(g[1].big).toBe('4 条命中');
     expect(g[1].desc).toContain('2 次');
   });
 
-  test('跨 Agent 复用：记忆条数 + 共享 project_id 域数', async () => {
+  test('按项目共享：记忆条数 + 共享项目域数', async () => {
     const s = new InMemoryStorage();
     await s.putMemory(mem({ mem_id: 'm1', project_id: 'P1' }));
     await s.putMemory(mem({ mem_id: 'm2', project_id: 'P1' }));
@@ -144,6 +144,35 @@ describe('getOnboardGains（效果证据四卡真实聚合）', () => {
     }));
     const g = await getOnboardGains(s);
     expect(g[0].big).toBe('0%');
+  });
+
+  test('2026-12-13 口径修正：新卡名 + 虚拟基线明示（变异靶点）', async () => {
+    // 变异靶点：把 g2/g3 改回旧名「效率提升 / 跨 Agent 复用」，或删掉 g1/g4 的「假设/虚拟」明示，本用例必红。
+    const s = new InMemoryStorage();
+    await s.putMemory(mem({ mem_id: 'm1', project_id: 'P1' }));
+    await s.appendAudit(audit('recall', {
+      query: 'q', hits: 2, payload_tokens: 300, injected_tokens: 300, saved_tokens: 700, corpus_tokens: 1000,
+    }));
+    const g = await getOnboardGains(s);
+    // g2：累计计数，改名「记忆命中总量」，量词统一为「条」，不再是「效率提升」幅度
+    expect(g[1].title).toBe('记忆命中总量');
+    expect(g[1].big).toContain('条命中');
+    expect(g[1].title).not.toContain('效率提升');
+    // g3：共享单元是项目，跟 Agent 无关，改名「按项目共享」
+    expect(g[2].title).toBe('按项目共享');
+    expect(g[2].title).not.toContain('跨 Agent 复用');
+    // g1/g4：必须明示省量/金额是「假设整库交付」的虚拟值，避免接近 100% / 虚高金额被当成真实节省
+    expect(g[0].desc + g[0].src).toMatch(/假设|虚拟/);
+    expect(g[3].desc + g[3].src).toMatch(/假设|虚拟/);
+    // 空态占位也用新卡名
+    const empty = emptyOnboardGains();
+    expect(empty[1].title).toBe('记忆命中总量');
+    expect(empty[2].title).toBe('按项目共享');
+    // 全卡不得再出现误导性旧口径名称
+    for (const card of [...g, ...empty]) {
+      expect(`${card.title} ${card.desc} ${card.src}`).not.toContain('效率提升');
+      expect(`${card.title} ${card.desc} ${card.src}`).not.toContain('跨 Agent 复用');
+    }
   });
 });
 

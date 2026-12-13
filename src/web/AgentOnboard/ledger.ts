@@ -9,6 +9,7 @@ import type { AuditAction, AuditRecord, StorageBackend, Form } from '../../core/
 import { ulid } from '../../core/memagent/ulid.ts';
 import type { AgentCard, UiAgentCard } from '../../types/agentOnboard.ts';
 import { makeCard, specOf } from './cards.ts';
+import { isDesktopAppClient } from '../../shared/desktopAppClients.ts';
 
 /** 接入状态相关的内核审计动作（页面只从这些动作重建状态） */
 export const AGENT_LEDGER_ACTIONS: readonly AuditAction[] = [
@@ -258,8 +259,10 @@ function uiConfigPatch(cfg: AgentCard | undefined, recon: string): Partial<UiAge
 
 export function mergeLedgerIntoCards(cards: UiAgentCard[], ledger: AgentLedger): UiAgentCard[] {
   if (ledger.agents.length === 0) return cards;
-  const out = [...cards];
+  const out = [...cards].filter((c) => !isDesktopAppClient(c.name));
   for (const a of ledger.agents) {
+    // 聊天类桌面端不是 Agent：历史 auto_bind 记录也不能把卡片复活（2026-12-12）
+    if (isDesktopAppClient(a.name)) continue;
     const key = normName(a.name);
     const idx = out.findIndex((c) => normName(c.name) === key);
     if (idx >= 0) {

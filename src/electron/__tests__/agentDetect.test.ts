@@ -6,9 +6,25 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import {
-  UNINSTALL_KEYS, dirHasExecutable, matchNamesToAgents, matchUninstallRows, mergeInstallEvidence, parseRegQueryOutput, parseUninstallOutput,
+  UNINSTALL_KEYS, dirHasExecutable, firstExistingFile, matchNamesToAgents, matchUninstallRows, mergeInstallEvidence, parseRegQueryOutput, parseUninstallOutput,
   uninstallHit, uninstallKeywords,
 } from '../agentDetect.ts';
+
+// 2026-12-12：商店版 Hermes Agent 是 MSIX，exe 在 WindowsApps 里不可枚举 →
+// 用数据根的运行时文件（state.db）作硬证据；空目录绝不算（批次95 假阳性判据）。
+describe('Hermes Agent（商店 MSIX 版）安装证据', () => {
+  test('运行时文件存在才算装过；不存在返回 null（空目录不顶替）', () => {
+    const d = mkdtempSync(join(tmpdir(), 'hermes-hard-'));
+    try {
+      expect(firstExistingFile([join(d, 'state.db')])).toBeNull();
+      const f = join(d, 'state.db');
+      writeFileSync(f, '');
+      expect(firstExistingFile([join(d, 'missing.db'), f])).toBe(f);
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('注册表卸载项探测（新装 Agent 扫不到根因）', () => {
   test('PSDrive 必须带冒号（HKLM:/HKCU:），否则 Get-ItemProperty 找不到路径', () => {
@@ -123,18 +139,22 @@ describe('reg.exe 输出解析（第二条扫描路径）', () => {
     expect(parseRegQueryOutput('ERROR: 系统找不到指定的注册表项或值。')).toEqual([]);
   });
 
-  test('两路解析结果能直接喂同一套匹配：千问/豆包认得出，VS Code 不认', () => {
-    const hit = matchUninstallRows(parseRegQueryOutput(SAMPLE)).map((f) => f.agent).sort();
-    expect(hit).toEqual(['千问', '豆包'].sort());
+  test('聊天类桌面端（千问/豆包）不再从卸载项识别成 Agent（2026-12-12 用户口径）', () => {
+    const hit = matchUninstallRows(parseRegQueryOutput(SAMPLE)).map((f) => f.agent);
+    expect(hit).toEqual([]);
   });
 });
 
 describe('开始菜单 / 安装目录名称匹配（不靠注册表也能认出已装品牌）', () => {
-  test('实机开始菜单名：千问、豆包、CodeBuddy、Hermes、ima 都认得出', () => {
+  test('实机开始菜单名：真 Agent 认得出；聊天桌面端不当 Agent', () => {
     const hit = matchNamesToAgents(['千问', '豆包', 'CodeBuddy CN', 'Hermes Agent CN Desktop', 'ima', 'DeepSeek Harness'])
       .map((f) => f.agent);
-    for (const n of ['千问', '豆包', 'CodeBuddy CN', 'Hermes Agent CN Desktop', '腾讯 ima', 'deepseek harness']) {
+    for (const n of ['CodeBuddy CN', 'Hermes Agent CN Desktop', 'deepseek harness']) {
       expect(hit).toContain(n);
+    }
+    // 2026-12-12：腾讯 ima/千问/豆包等聊天桌面端无 MCP 配置面，归「网页端接入 → APP」，不再进 Agent
+    for (const n of ['腾讯 ima', '千问', '豆包']) {
+      expect(hit).not.toContain(n);
     }
   });
 

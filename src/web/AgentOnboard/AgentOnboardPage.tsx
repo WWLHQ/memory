@@ -12,23 +12,40 @@ import { FormBadge } from './FormBadge.tsx';
 import type { TestEvidence } from './TestPanel.tsx';
 import { restoreCards, restoreDiscovered, makeCard, specOf } from './cards.ts';
 import { addAgentCard, removeAgentCard } from './store.ts';
-import { findUndetectedCards } from './undetectedCards.ts';
+import { findAutoPruneCards, findUndetectedCards } from './undetectedCards.ts';
 import type { DiscoverSignals } from './autoDiscovery.ts';
 import {
   ONBOARD_STATE_KEY, readOnboardState, writeOnboardState,
   type OnboardState,
 } from './onboardState.ts';
 import { getOnboardInjectPreview } from './coreOnboard.ts';
+import { hasMcpConfigSurface } from '../../agentOnboard/mcpClients.ts';
 import { getKernelStorage, getTenant } from '../kernel.ts';
 import {
   loadAgentLedger, mergeLedgerIntoCards, recordAgentAction,
   type AgentActionInput, type OnboardTenant,
 } from './ledger.ts';
 import { normalizeAgentKey, statsForAgent, toServiceInput, useBackendMirror } from './useBackendMirror.ts';
+
+/**
+ * 2026-12-13：卡片行与右侧详情必须同口径。
+ * 后端审计没有 test/auto_bind 样本时，用本次扫描的 MCP 实测（ok/ms/at）补 1 个真实样本——
+ * 否则卡片有数字、详情却「未取数/无样本」，用户看到的就是两套口径。
+ */
+export function liveStatsOf(a: UiAgentCard): AgentRealStats | undefined {
+  if (!a.mcp?.checked) return undefined;
+  return {
+    tests: 1,
+    passed: a.mcp.ok ? 1 : 0,
+    ...(a.mcp.ms != null ? { avgRtt: a.mcp.ms, lastRtt: a.mcp.ms } : {}),
+    ...(a.mcp.at != null ? { lastTestAt: a.mcp.at } : {}),
+  } as AgentRealStats;
+}
 import {
   ONBOARD_FAILURE_KEY, hasAutoScannedSession, readOnboardFailure, resetAutoOnboardState, runAutoOnboard,
 } from './autoOnboard.ts';
-import { hostCapability } from '../../desktop/hostBridge.ts';
+import { hostCall, hostCapability } from '../../desktop/hostBridge.ts';
+import { isDesktopAppClient } from '../../shared/desktopAppClients.ts';
 import { useHostTheme } from '../shared/hostTheme.ts';
 import { useSessionContext } from '../shared/session.ts';
 import { requestShellView } from '../shared/shellNavigate.ts';
@@ -241,10 +258,13 @@ export function AgentOnboardPage() {
       const ledger = await loadAgentLedger(getKernelStorage(), ledgerTenant);
       if (ledger.agents.length === 0) return;
       setAgents((prev) => mergeLedgerIntoCards(prev, ledger));
+      // 账本记的是历史动作，后端 /agents 才是当前真值：合并后回刷一次，
+      // 避免一次超时写下的旧 DEGRADED 把后端已 CONNECTED 的卡片长期压成「已降级」。
+      void backend.refresh();
     } catch {
       /* 账本不可达：保留本地快照，不伪造状态 */
     }
-  }, [ledgerTenant]);
+  }, [ledgerTenant, backend]);
 
   /** A29：接入动作统一写内核审计（写后立即按账本重建状态） */
   const logAgent = useCallback((input: Omit<AgentActionInput, 'tenant' | 'form'>) => {
@@ -283,7 +303,8 @@ export function AgentOnboardPage() {
     setInstalledSource(st.source === 'host' ? 'host' : 'browser');
     setAutoOnboarded(true);
     setFailure('');
-    setStageIndex(3);
+    // 4 = 四步流水线全部完成（扫描/绑定/验证/审计）；3 只表示「审计进行中」
+    setStageIndex(4);
     setLastTrigger('login');
     setLastOnboardAt(st.lastOnboardAt);
     setScanState(`完成 · 发现并绑定 ${st.agentNames.length} 个 · 宿主真扫`);
@@ -524,23 +545,39 @@ export function AgentOnboardPage() {
             setFailure(reason);
             setScanState(`自动接入失败 · ${reason}`);
             toast(`自动接入失败：${reason}（可点「手动检测」重试）`);
+            // 后端可能仍在绑定（超过客户端超时）：稍后用真值刷新，避免整页停留在失败态
+            stageTimers.current.push(
+              setTimeout(() => { void refreshStats(); }, 10_000),
+              setTimeout(() => { void refreshStats(); }, 35_000),
+            );
             return;
           }
           if (out.state) applyStoredState(out.state);
           // A29：一键接入逐家写内核审计（状态/原因取后端回执，后端不可达则如实标失败）
           const byName = new Map((out.backendCards ?? []).map((c) => [normalizeAgentKey(c.agent_name), c]));
-          for (const d of out.discovered) {
-            const c = byName.get(normalizeAgentKey(d.name));
-            const connected = c?.status === 'CONNECTED';
-            logAgent({
-              action: 'auto_bind', agent: d.name, op: 'one_click',
-              result: connected ? 'pass' : 'fail',
-              status: c?.status ?? 'DEGRADED',
-              priority: c?.priority,
-              reason: c?.lastTest?.reason ?? out.backendError,
-              durationMs: c?.lastTest?.durationMs,
-              rev: c?.rev,
-            });
+          if (byName.size === 0) {
+            // 后端没给回执（多为超时/连接中断）→ 不能把「没拿到」写成 DEGRADED，否则账本回放会把全部卡片刷成已降级
+            toast('后端未返回接入回执：本轮不写降级状态；稍后自动刷新真值');
+            stageTimers.current.push(
+              setTimeout(() => { void refreshStats(); }, 10_000),
+              setTimeout(() => { void refreshStats(); }, 35_000),
+            );
+          } else {
+            for (const d of out.discovered) {
+              const c = byName.get(normalizeAgentKey(d.name));
+              // 名单里找不到回执的卡片同样不臆造状态（保持原值，等刷新）
+              if (!c) continue;
+              const connected = c.status === 'CONNECTED';
+              logAgent({
+                action: 'auto_bind', agent: d.name, op: 'one_click',
+                result: connected ? 'pass' : 'fail',
+                status: c.status,
+                priority: c.priority,
+                reason: c.lastTest?.reason,
+                durationMs: c.lastTest?.durationMs,
+                rev: c.rev,
+              });
+            }
           }
           const mcpNote = out.mcp?.changed.length ? `；MCP 已写入 ${out.mcp.changed.join('、')}` : '';
           const mcpFailed = out.mcp?.failed.length ? `；${out.mcp.failed.length} 个客户端写入失败（见下方说明）` : '';
@@ -600,6 +637,28 @@ export function AgentOnboardPage() {
     setStageIndex(-1);
     toast('已清除接入状态，重新扫描本机…');
     runPipeline('discover');
+  };
+
+  /** 吊销任意已建档卡片（2026-12-12：不再要求该卡必须在「本轮发现名单」里）。
+   *  纯文案型 Agent（如 Hermes）也可能来自历史账本，用户同样需要一个明确的移除入口。 */
+  const onRevokeCard = (name: string) => {
+    setAgents((prev) => prev.filter((a) => a.name !== name));
+    setDiscovered((prev) => prev.map((d) => (d.name === name ? { ...d, bound: false } : d)));
+    removeAgentCard(name);
+    try { backend.unbind(name); } catch { /* 后端不可达：本地已移除 */ }
+    logAgent({ action: 'unbound', agent: name, op: 'revoke_card', result: 'ok' });
+    const st = readOnboardState();
+    if (st) {
+      try {
+        writeOnboardState({
+          ...st,
+          agentNames: st.agentNames.filter((n) => n !== name),
+          discovered: (st.discovered ?? []).map((d) => (d.name === name ? { ...d, bound: false } : d)),
+          seq: Date.now(),
+        });
+      } catch { /* 存储不可用：本地已移除 */ }
+    }
+    toast(`已吊销「${name}」的自动绑定（审计 unbound）；可在「扫描与发现」重新接入`);
   };
 
   const onUnbind = (i: number) => {
@@ -677,6 +736,78 @@ export function AgentOnboardPage() {
     toast(`已删除「${name}」接入卡片；如重新安装可再次扫描接入`);
   };
 
+  /** 自动清理（2026-12-12 用户口径「直接自动删除」）：本机已无安装证据的卡片 / 聊天类桌面端卡片。
+   *  与 onDeleteUndetected 的区别只是不弹确认；清理范围一致（本地快照 + 持久化名单 + 后端卡片 + 账本 unbound）。 */
+  const onAutoPrune = useCallback((names: string[]) => {
+    if (names.length === 0) return;
+    const alive = new Set(names.map((n) => n.toLowerCase()));
+    for (const n of names) removeAgentCard(n);
+    const st = readOnboardState();
+    if (st) {
+      try {
+        writeOnboardState({
+          ...st,
+          agentNames: st.agentNames.filter((n) => !alive.has(n.toLowerCase())),
+          discovered: (st.discovered ?? []).filter((d) => !alive.has(d.name.toLowerCase())),
+          seq: Date.now(),
+        });
+      } catch { /* 存储不可用：本地已删 */ }
+    }
+    setAgents((prev) => prev.filter((a) => !alive.has(a.name.toLowerCase())));
+    setDiscovered((prev) => prev.filter((d) => !alive.has(d.name.toLowerCase())));
+    for (const n of names) {
+      try { backend.unbind(n); } catch { /* 后端不可达：本地已删 */ }
+      void recordAgentAction(getKernelStorage(), {
+        action: 'unbound', agent: n, op: 'auto_prune', result: 'ok',
+        tenant: ledgerTenant, form,
+      }).catch(() => { /* 账本不可达：删除动作本身已完成 */ });
+    }
+    toast(`已自动删除 ${names.length} 张无安装证据的接入卡片：${names.join('、')}`);
+  }, [backend, ledgerTenant, form, toast]);
+
+  /** 本机安装证据快照（硬证据 = 可建卡；软证据 = 仅证明「用过」，用来避免误删）。 */
+  const liveInstallRef = useRef<{ hard: Set<string>; soft: Set<string> } | null>(null);
+  // 2026-12-13：安装证据是异步回填的，必须有个状态位触发清理 effect——否则「挂载时 agents 没变」
+  // 会让 effect 永不二次执行，历史假卡（OpenCode）就永远删不掉。
+  const [installTick, setInstallTick] = useState(0);
+  const pruneScanRef = useRef(false);
+  const agentsRef = useRef(agents);
+  agentsRef.current = agents;
+
+  // 挂载后单跑一次安装证据扫描：不依赖「本会话已扫过」标记，保证卡片清理用当前真值。
+  // 2026-12-13 用户明确「没安装的直接删除」：不再等登录会话——安装探测是纯本机只读 IPC，
+  // 没有会话也能跑；否则未登录时历史假卡（如已卸载的 OpenCode）会一直挂着。
+  useEffect(() => {
+    if (pruneScanRef.current) return;
+    if (session.loading) return;
+    pruneScanRef.current = true;
+    if (hostCapability() === 'none') return;
+    void hostCall<{ found?: InstalledAgent[]; softFound?: InstalledAgent[]; probes?: Record<string, string> }>(
+      'hostAgentDetect:run',
+    ).then((r) => {
+      const found = Array.isArray(r?.found) ? r.found : null;
+      // 一路探测都没跑起来 → 视为扫描失败，不删任何卡片（宁可不删，也不误删）
+      if (!found || Object.keys(r?.probes ?? {}).length === 0) return;
+      const soft = Array.isArray(r?.softFound) ? r.softFound : [];
+      liveInstallRef.current = {
+        hard: new Set(found.map((f) => normalizeAgentKey(f.agent))),
+        soft: new Set(soft.map((f) => normalizeAgentKey(f.agent))),
+      };
+      setInstalled(found.filter((f) => !isDesktopAppClient(f.agent)));
+      setInstalledProbes(r?.probes ?? {});
+      setInstalledSource('host');
+      setInstallTick((n) => n + 1);
+    }).catch(() => { /* 宿主不可达：保留现状，等手动检测 */ });
+  }, [session.sid, session.loading]);
+
+  // 卡片清理：聊天类桌面端 + 声称已接入但硬/软证据都找不到的卡片，直接删除（含账本回放出来的历史卡）。
+  useEffect(() => {
+    const live = liveInstallRef.current;
+    if (!live) return;
+    const victims = findAutoPruneCards(agentsRef.current, live);
+    if (victims.length > 0) onAutoPrune(victims);
+  }, [agents, onAutoPrune, installTick]);
+
   // 登录门禁：未登录 → 提示并阻止
   if (!hasActiveSession()) {
     return (
@@ -713,16 +844,19 @@ export function AgentOnboardPage() {
     </div>
   ) : null;
 
-  // 三步流水线：①扫描 ②绑定 ③验安装；注记只写人话，不外泄内部字段。
+  // 四步流水线：①扫描 ②绑定 ③验证 ④审计；注记只写人话，不外泄内部字段。
   const boundCount = discovered.filter((d) => d.bound).length;
   const pipelineSteps = [
     { k: 1, title: '扫描', note: `读取安装痕迹与 MCP 配置，命中 ${discovered.length} 个 Agent` },
     { k: 2, title: '绑定', note: `按默认策略写入，${boundCount} 个绑定` },
     { k: 3, title: '验证', note: '逐个验证安装痕迹，失败自动降级' },
+    // 2026-12-12：第四步「审计」恢复显示（一直存在于 RUNNING_STAGES，之前版式压缩时只画了 3 张卡）
+    { k: 4, title: '审计', note: '逐家写内核账本（auto_bind），状态取后端回执，可按 request_id 回查' },
   ];
 
   const connectedCount = agents.filter((a) => a.mcp?.checked && a.mcp.ok).length;
-  const unverifiedCount = agents.filter((a) => a.installHit && !a.mcp?.checked).length;
+  // 「未验证」只统计真正有 MCP 配置面、还没实测的卡；纯文案 Agent 不算待办（2026-12-12）
+  const unverifiedCount = agents.filter((a) => a.installHit && !a.mcp?.checked && hasMcpConfigSurface(a.name)).length;
   const installHitCount = agents.filter((a) => a.installHit).length;
   const degradedAgents = agents.filter((a) => a.state === 'degraded' || (a.mcp?.checked && !a.mcp.ok));
   const degradedCount = degradedAgents.length;
@@ -868,8 +1002,8 @@ export function AgentOnboardPage() {
               ) : (
                 <div className="agent-list" id="agent-list">
                   {visibleAgents.map((a) => {
-                    const stt = statusOf(a);
-                    const st = statsForAgent(stats, a.name);
+                    const stt = statusOf(a, hasMcpConfigSurface(a.name));
+                    const st = statsForAgent(stats, a.name) ?? liveStatsOf(a);
                     const conn = st && st.tests > 0 ? `${Math.round((st.passed / st.tests) * 100)}%` : '未取数';
                     const rtt = st?.avgRtt ?? st?.lastRtt;
                     const lat = rtt != null ? (rtt >= 1000 ? `${(rtt / 1000).toFixed(1)}s` : `${Math.round(rtt)}ms`) : '未取数';
@@ -891,7 +1025,7 @@ export function AgentOnboardPage() {
                           <div className="agent-sub"><span>最近检测 {last}</span><span className="sep" /><span>{credential ? '凭据已配置' : '统一令牌·无逐卡密钥'}</span><span className="sep" /><span>探测 {st?.tests ?? 0} 次</span>{undetected ? <><span className="sep" /><span>本机已检测不到安装痕迹</span></> : null}</div>
                           <div className="agent-metrics"><span>通过率<b>{conn}</b></span><span>平均耗时<b>{lat}</b></span><span>凭据<b>{keyMask}</b></span></div>
                         </div>
-                        <div className="agent-state"><span className={`badge ${stt.cls}`}>{stt.cls === 'ok' ? '正常' : stt.cls === 'warn' ? '待处理' : '待验证'}</span><span className="t">{last}</span></div>
+                        <div className="agent-state"><span className={`badge ${stt.cls}`}>{stt.cls === 'ok' ? '正常' : stt.cls === 'warn' ? '待处理' : stt.cls === 'muted' ? '仅文案' : '待验证'}</span><span className="t">{last}</span></div>
                       </button>
                     );
                   })}
@@ -934,14 +1068,15 @@ export function AgentOnboardPage() {
                         injectVisible={!!injectShown[a.name]}
                         testEvidence={evidence[a.name]}
                         failureReason={failureReasons[normalizeAgentKey(a.name)]}
-                        stats={statsForAgent(stats, a.name)}
+                        stats={statsForAgent(stats, a.name) ?? liveStatsOf(a)}
                         tenantOverride={tenantLabel}
                         onToolChange={(t, c) => onToolChange(i, t, c)}
                         onIsoChange={(k, c) => onIsoChange(i, k, c)}
                         onChanChange={(ch, c) => onChanChange(i, ch, c)}
                         onAct={(act) => onAct(i, act)}
                         onRidClick={onRidClick}
-                        onRevoke={discovered.findIndex((d) => d.name === a.name) >= 0 ? () => onUnbind(discovered.findIndex((d) => d.name === a.name)) : undefined}
+                        mcpCapable={hasMcpConfigSurface(a.name)}
+                        onRevoke={() => onRevokeCard(a.name)}
                       />
                     ))}
                   </div>
@@ -1079,3 +1214,6 @@ export function AgentOnboardPage() {
     </div>
   );
 }
+
+
+

@@ -1,4 +1,4 @@
-﻿---
+---
 status: draft
 ---
 
@@ -2914,3 +2914,103 @@ status: draft
 > C 闸：① `dirHasExecutable` 变异成恒 `true` → 2 例红；② `HARD_EVIDENCE` 变异成含 `config` → 1 例红；`cp` 还原后 16/16 绿。
 > 实机（本机现查）：检测 **14→12**，剔除 GitHub Copilot（仅 `~/.copilot` 日志）与 CodeBuddy CN（仅 `CodeBuddyExtension` 缓存）；`probes.installdirs` 记录「23 个同名目录无程序已排除」。
 > 完整复盘见 `specs/reports/SESSION-REVIEW-2026-12-12-agent-evidence-strength.md`。
+
+### 批次94（2026-12-12）：聊天类桌面端移出 Agent 接入 + 无安装证据卡片自动删除
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| **腾讯 ima / 豆包 / 千问 / 腾讯元宝 / Kimi 不再算 Agent**：从 Agent 指纹表移除，改由「网页端接入 → APP」页签如实展示本机安装状态与对应网页版入口 | `src/shared/desktopAppClients.ts`（新，唯一真源）、`src/desktop/hostScan.ts` | `hostScan.test.ts`「聊天桌面端不得进指纹表」 |
+| Agent 发现/已装清单按名字过滤聊天类应用，扫描到也不建卡 | `src/web/AgentOnboard/autoDiscovery.ts` | `autoDiscovery.test.ts`「腾讯 ima / 豆包不算 Agent」 |
+| 历史卡片不再复活：本地恢复、账本回放都跳过聊天类应用 | `cards.ts#restoreCards`、`ledger.ts#mergeLedgerIntoCards` | `a29Ledger.test.ts`「历史 auto_bind 不能补卡」 |
+| **无安装证据卡片直接自动删除**（Cursor 类）：挂载后单跑一次安装证据扫描，硬/软证据都没有的「已接入」卡片连同后端卡、持久化名单、内存态一起删，并写 `unbound(auto_prune)` 审计 | `AgentOnboardPage.tsx#onAutoPrune` + `undetectedCards.ts#findAutoPruneCards` | `undetectedCards.test.ts` 4 例（Cursor 删 / 聊天端删 / 软证据保留 / 手动卡不删） |
+| 软证据不误伤：`detectLocalAgents` 增 `softFound`（配置目录 + 会话目录），只用于判定「不是卸载残留」，不进已装清单 | `src/electron/agentDetect.ts` | `agentDetect.test.ts`（硬证据口径原用例保持） |
+| 网页端接入页新增第 6 个页签 **APP** | `src/web/webonboard/DesktopAppsCard.tsx`（新）、`WebOnboardPage.tsx` | `WebOnboardPage.test.tsx`「APP 页签：浏览器模式如实显示未取数」 |
+
+> 门禁：`verify:fast` 首轮 EXIT=0（459 文件全绿、覆盖率阈值通过）；复跑遇 0xC0000409 原生崩溃后由 `npm run test:gate` 4 分片复核；`typecheck` EXIT=0；`code:index --write` 后 `--check` 通过。
+> C 闸：① `isDesktopAppClient` 变异成恒 `false` → 聊天端过滤/删卡 3 例红灯；② `findAutoPruneCards` 去掉软证据判断 → 「软证据保留」红灯；`cp` 还原后全绿。
+> 完整复盘见 `specs/reports/SESSION-REVIEW-2026-12-12-chat-app-not-agent.md`。
+
+
+### 批次95（2026-12-12）：「待验证」语义修正 + 详情栏吊销按钮恢复
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 纯文案 Agent（无可写 MCP 配置面，如 Hermes / CodeBuddy）不再显示「待验证」：卡片徽标改「已安装 · 仅文案（无 MCP）」，列表右侧显示「仅文案」，KPI「未验证」不再把它们算成待办 | `agentOnboard/mcpClients.ts#hasMcpConfigSurface`、`AgentCard.tsx#statusOf`、`AgentOnboardPage.tsx` | `mcpClients.test.ts` 2 例、`AgentCard.test.tsx`「仅文案」1 例 |
+| 详情栏第 4 个动作「吊销」恢复：不再要求该卡必须在本轮发现名单里（Hermes 这类只有软证据的历史卡也能手动吊销，写 `unbound(op=revoke_card)` 审计） | `AgentOnboardPage.tsx#onRevokeCard` + AgentCard 传参 | `AgentCard.test.tsx`「四动作恒可用」1 例 |
+
+> 口径：可写 MCP 配置的 Agent 真正变「已连通」的唯一路径仍是「MCP 接入」页写入/重写配置 → 实测 tools/list；本页「测试接入」只测安装痕迹，不负责 MCP 连通。
+> 门禁：`verify:fast` EXIT=0（459 文件全绿）；C 变异 `hasMcpConfigSurface` 恒真 → 纯文案用例红灯，还原后 75/75 绿；索引 write→check 通过（582 源 / 226 文档）。
+
+### 批次96（2026-12-12）：修复「全部已降级」+ 恢复四步流水线第 4 步「审计」
+
+| 改动 | 代码落点 | 证据 |
+|---|---|---|
+| 后端超时 30s → 120s（单家安装探测 2.6~7.1s，9 家实测 52.9s；日志 `POST /discover 52922ms`） | `autoOnboard.ts#BACKEND_TIMEOUT_MS` | actions.log 实测耗时 |
+| 后端没给接入回执时**不写 DEGRADED**（原先 `status: c?.status ?? 'DEGRADED'` 会把 9 张卡全写成已降级，账本回放再压过后端 CONNECTED） | `AgentOnboardPage.tsx` 一键接入分支 | 新增用例「后端没给接入回执」 |
+| 账本合并后回刷 `/agents`（后端才是当前真值），并在超时分支 10s / 35s 后自动刷新 | `AgentOnboardPage.tsx#syncLedger` / 超时分支 | 页面用例 24 例全绿 |
+| 扫描与发现恢复 4 步：扫描 → 绑定 → 验证 → **审计**（写内核账本 auto_bind，可按 request_id 回查）；完成态 stageIndex=4 | `AgentOnboardPage.tsx#pipelineSteps` | 页面用例断言 4 个 `data-step` done |
+
+> C 变异：把超时分支改回逐家写 `DEGRADED` → 新用例红灯；还原后 24/24 绿。
+> 门禁：typecheck EXIT=0；`vitest --shard=1..4` 片2/3/4 通过，片1 仅 SessionsPage 一例在满载下偶发失败、单独复跑 7/7 通过；索引 write→check 通过（582 源 / 227 文档）。
+
+### 批次97（2026-12-12）：Hermes 真接入（config.yaml 的 mcp_servers）+ 四步流水线锁一行
+
+| 改动 | 代码落点 | 证据 |
+|---|---|---|
+| 新增 MCP 配方 `hermes`：`format='yaml-map'`（顶层 `mcp_servers:` 映射），可一键写入；名字别名 `Hermes Agent` / `Hermes` 一并命中（此前 `hasMcpConfigSurface('Hermes…')` 恒 false，被判「仅文案」） | `agentOnboard/mcpClients.ts#MCP_CLIENT_SPECS(hermes)` / `findMcpSpecByName` / `probeYamlMapConfig` / `mergeMcpYamlMapConfig` | `agentOnboard/__tests__/mcpClients.test.ts` 6 例（探测/合并/冲突/片段/别名） |
+| 配置在**安装目录**里（CN 桌面端 HERMES_HOME = `<安装目录>/data/hermes-home/`）：新增 `configCandidates`，主进程按候选取第一个真实存在，`Programs/…`、`Program Files/…` 逐盘展开，不写死盘符 | `electron/mcpClients.ts#resolveSpecConfigPath` / `expandInstallCandidate` / `expandHome`（绝对路径透传） | `electron/__tests__/mcpClients.test.ts` 3 例（候选解析/一键写入/绝对路径） |
+| 令牌抽取按本服务条目限定，不被同文件 provider/model 密钥误取 | `electron/mcpClients.ts#extractStoredBearer(yaml-map)` | 「写后 readStoredToken = 本服务令牌」1 例 |
+| 四步流水线（扫描/绑定/验证/审计）锁成一行：`connPage.css` 的 `.pipeline` 是 3 列 grid 且后 import，会把第 4 张挤到第二行 | `web/AgentOnboard/theme.css#.pipeline.af-steps` | `AgentOnboardPage.test.tsx` 断言容器双类 + theme.css 锁 flex 规则 |
+
+> C 变异：① `findMcpSpecByName` 去掉别名 → 别名用例红灯；② `mergeMcpYamlMapConfig` 不写 headers → 一键接入用例红灯；③ 锁行规则改回 `display:grid` → 页面用例红灯；三处还原后全绿。
+> 门禁：typecheck EXIT=0；定向 vitest 132/132 绿。
+
+### 批次98（2026-12-12）：Hermes 拆成两个独立 agent
+
+用户明确：「Hermes Agent 和 Hermes Agent CN Desktop 是 2 个 agent」——批次97 把两者当别名合并是错的。
+
+| 改动 | 代码落点 | 证据 |
+|---|---|---|
+| 新增 `hermes-agent` 配方（商店 MSIX 版）：数据根 `%LOCALAPPDATA%\hermes\config.yaml`，`format='yaml-map'`；`hermes` 只保留 CN 桌面端（别名收窄为 `Hermes Agent CN`） | `agentOnboard/mcpClients.ts#MCP_CLIENT_SPECS` | 别名用例改为断言两个 id 各自命中 |
+| 合并器支持 `mcp_servers: {}`（Hermes 默认写法）：先展开成块写法再插子键，否则 YAML 非法 | `agentOnboard/mcpClients.ts#mergeMcpYamlMapConfig` | 「`mcp_servers: {}`」用例 + electron 真写盘用例 |
+| 安装探测新增「Hermes Agent」：MSIX 的 exe 在 WindowsApps 不可枚举，用数据根 `%LOCALAPPDATA%\hermes` 作硬证据（`sessions` 通道） | `electron/agentDetect.ts#APP_PROBES` | `agentDetect.test.ts` 全绿 |
+
+> C 变异：把 `mcp_servers: {}` 的展开那行改成空操作 → 两个用例同时红灯（agentOnboard 1 + electron 1），还原后全绿。
+> A 门禁：`verify:fast` 全绿（459 文件 / 5766 例；SessionsPage 一次空手失败属既有偶发，单跑 7/7 通过）。
+
+> **批次98 补充（2026-12-12 22:55）**：商店版 Hermes Agent 第一次改完仍「检测不到」——根因是 `probeApps` 把 `sessions` 通道判成 `via:'config'`，而 `mergeInstallEvidence` 只放行 `cli/app/startmenu/uninstall` 四种硬证据（`app.found.filter(via==='config')` 一律进 `softFound`，不建卡）。修法：`APP_PROBES` 增 `hardFiles`，用数据根里的**运行时文件**（`%LOCALAPPDATA%\hermes\state.db`）作硬证据 → `via:'app'`；空目录仍只算软痕迹（批次95 判据不变）。真机复测：`HARD=[Hermes Agent( app, state.db ), Hermes Agent CN Desktop( app, exe )]`、`SOFT=[]`。
+
+### 批次99（2026-12-13）：Hermes 运行态可测 + 采集覆盖说实话
+
+| 改动 | 代码落点 | 说明 |
+|---|---|---|
+| 两个 Hermes 纳入进程映射：`hermes-agent` ← `Hermes Agent`（商店 MSIX），`hermes` ← `hermes-agent-cn-desktop` / `Hermes Agent CN Desktop` | `electron/clientProcess.ts#CLIENT_PROCESS_NAMES` | 面板不再显示「不可测」，按真实进程判「已启动/未启动」；两者精确比对互不串 |
+| 采集覆盖：商店版有载体 `%LOCALAPPDATA%\hermes\state.db` → 归「暂不支持读取」并带原因；CN 版给明确原因（库在安装目录） | `core/memagent/sessionCollector.ts`（unsupported 列表 + AGENT_SESSION_RULES） | 不再用通用「尚未登记适配器」搪塞；本版仍未实现 state.db 读取器，绝不冒充已采集 |
+
+> C 变异：把 `'hermes-agent'` 的进程名改成 `hermes-agent` → Hermes 运行态用例红灯，还原后绿。
+> A 门禁：`npm run test:gate` 全绿（4 片 / 459 文件 / **5768 例 / 0 失败 / 0 重试**）；单进程 `verify:fast` 在 mcp.test 上触发既有原生崩溃 0xC0000409，属已知偶发。
+
+### 批次100（2026-12-13）：Hermes 会话采集上线 + 无安装证据卡片不再挂着
+
+| 改动 | 代码落点 | 说明 |
+|---|---|---|
+| 新增 `hermes-sqlite` 采集器：`sessions(id,title,...)` + `messages(session_id,role,content,timestamp,active,compacted)`，只取 user/assistant 正文，跳过隐藏会话、压缩副本、tool 消息；单库上限 50 会话 × 500 条 | `core/memagent/sessionCollector.ts#readHermesSessions` + `SESSION_SOURCES['Hermes Agent']` | 真机 `%LOCALAPPDATA%\hermes\state.db` 实测 2 会话 / 22 条消息，可读；CN 桌面端库在安装目录，仍如实「未发现会话」 |
+| 采集覆盖：商店版从「暂不支持读取」改为真正 `source` 状态 | 同上 `AGENT_SESSION_RULES['hermes agent']` | 不再用 unsupported 搪塞 |
+| 卡片清理不等登录：挂载后只判 `session.loading`，未登录也跑安装证据扫描并删除无证据卡片（OpenCode 等历史假卡） | `web/AgentOnboard/AgentOnboardPage.tsx` 挂载副作用 | 用户明确「没安装的直接删除」；扫描失败仍不删（`found` 为空即放弃） |
+
+> C 变异：去掉 `coalesce(compacted,0)=0` → Hermes 读取用例红灯；还原后绿。
+> B 证据：真机 state.db 读取成功；`sessionCollector.test.ts` 45 例全绿（含新用例）。
+
+### 批次101（2026-12-13）：首页效果证据四卡口径修正（名实相符 + 虚拟基线明示）
+
+| 改动 | 代码落点 | 说明 |
+|---|---|---|
+| g2「效率提升」→「记忆命中总量」、量词「次命中」→「条命中」 | `core/memagent/onboardGains.ts#computeOnboardGains` | 该卡值 Σrecall.detail.hits 是累计计数、无对比基线，不是「提升幅度」；改名后名实相符 |
+| g3「跨 Agent 复用」→「按项目共享」 | 同上 | 该卡只读 memories.length + project_id 域数，根本没读 agent 字段；共享单元是项目，注明「不代表真的发生过跨 Agent 调用」 |
+| g1/g4 明示虚拟基线 | 同上 desc/src | 省量/金额基线是 corpus−injected（假设每次都把整库交给模型），真实系统从不这么做，数值天然接近 100%、金额虚高；卡面改为「假设整库交付下的虚拟省量/省额」，不伪造真实基线 |
+| emptyOnboardGains 占位同步新卡名与新来源标注 | 同上 | 空态与新口径一致 |
+| 首页说明文案同步 | `web/Home/Dashboard.tsx`、`web/Home/coreHome.ts` 注释 | 补「虚拟基线估算」说明，删旧卡名 |
+| 变异靶点用例 | `web/AgentOnboard/__tests__/coreReal.test.ts` | 锁新卡名 + 虚拟基线明示；改回旧名必红 |
+
+> A 门禁：定向 3 套件 42/42 + typecheck 过。B 证据：四卡真实读数不变，仅文案口径修正。
+> C 变异：把 g2 卡名临时改回「效率提升」→ 靶点用例红灯（期望「记忆命中总量」实得「效率提升」），还原后 21/21 绿。

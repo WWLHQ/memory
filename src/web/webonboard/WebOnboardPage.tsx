@@ -9,6 +9,7 @@ import { useState } from 'react';
 import { useHostTheme } from '../shared/hostTheme.ts';
 import { WebchatAutoCard, type WebchatAutoSummary } from './WebchatAutoCard.tsx';
 import { WebChatExportCard } from '../AgentOnboard/WebChatExportCard.tsx';
+import { DesktopAppsCard } from './DesktopAppsCard.tsx';
 import '../shared/afPage.css';
 import '../shared/connPage.css';
 
@@ -39,12 +40,14 @@ export function WebOnboardPage() {
     setTimeout(() => clickIn('wa-run-btn'), 80);
   };
   // 2026-12-10 用户要求：插件导出设置独立成页签，自带插件导出卡不再挤在「导出与修复」里
-  const panes: Array<{ key: 'auto' | 'sites' | 'import' | 'export' | 'plugin'; label: string; num?: number }> = [
+  const panes: Array<{ key: 'auto' | 'sites' | 'import' | 'export' | 'plugin' | 'apps'; label: string; num?: number }> = [
     { key: 'auto', label: '自动采集', num: live ? s?.sites : undefined },
     { key: 'sites', label: '站点', num: live ? s?.sites : undefined },
     { key: 'import', label: '导入记录', num: live ? s?.exported : undefined },
     { key: 'export', label: '导出与修复' },
     { key: 'plugin', label: '插件导出设置' },
+    // 2026-12-12：聊天桌面端不属 Agent 接入，统一放这里如实展示（不建 Agent 卡）
+    { key: 'apps', label: 'APP' },
   ];
 
   return (
@@ -187,6 +190,10 @@ export function WebOnboardPage() {
               <WebChatExportCard />
             </div>
           </div>
+        </div>
+        {/* APP：聊天类桌面端（非 Agent）真实安装状态，2026-12-12 用户口径 */}
+        <div hidden={tab !== 5} data-testid="webonboard-pane-apps">
+          <DesktopAppsCard />
         </div>
       </div>
     </div>

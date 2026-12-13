@@ -73,4 +73,15 @@ describe('WebOnboardPage（批次55：深色主题适配）', () => {
     await userEvent.click(screen.getByTestId('webonboard-tab-4'));
     expect(screen.getByTestId('webonboard-pane-plugin')).not.toHaveAttribute('hidden');
   });
+
+  it('APP 页签：聊天类桌面端不属 Agent，浏览器模式如实显示未取数', async () => {
+    render(<WebOnboardPage />);
+    expect(screen.getByTestId('webonboard-tab-5')).toHaveTextContent('APP');
+    expect(screen.getByTestId('webonboard-pane-apps')).toHaveAttribute('hidden');
+    await userEvent.click(screen.getByTestId('webonboard-tab-5'));
+    expect(screen.getByTestId('webonboard-pane-apps')).not.toHaveAttribute('hidden');
+    await waitFor(() => expect(screen.getByTestId('desktop-apps-degraded')).toBeTruthy());
+    expect(screen.getByTestId('desktop-app-腾讯 ima').textContent).toContain('腾讯 ima');
+    expect(screen.getByTestId('desktop-apps-card').textContent).toContain('不属于 Agent 接入');
+  });
 });

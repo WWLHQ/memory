@@ -1,4 +1,4 @@
-// 客户端软件运行态探测（T6）：按真实进程可执行文件名判断客户端是否在运行。
+﻿// 客户端软件运行态探测（T6）：按真实进程可执行文件名判断客户端是否在运行。
 // 只收录能确认真实 exe 名的客户端（含桌面版 Claude Code / Codex）；Gemini CLI / Qwen 暂无可信桌面进程 → 不收录。
 import { execSync } from 'node:child_process';
 
@@ -19,6 +19,10 @@ export const CLIENT_PROCESS_NAMES: Record<string, readonly string[]> = {
   'workbuddy': ['workbuddy-app', 'workbuddy'],
   'zcode': ['zcode'],
   'deepseek-harness': ['qoder cn', 'qoder'],
+  // 2026-12-13 实机：商店版 Hermes Agent（MSIX）进程名是「Hermes Agent」；
+  // CN 桌面端是「hermes-agent-cn-desktop」（Electron 产品名变量一并收）。两者精确比对、互不串行。
+  'hermes-agent': ['hermes agent'],
+  'hermes': ['hermes-agent-cn-desktop', 'hermes agent cn desktop'],
 };
 
 /** 归一化进程名：去首尾空白、去 .exe 后缀、小写、压缩连续空格（"Qoder CN.exe" → "qoder cn"）。 */
@@ -109,3 +113,5 @@ export function probeRunningClients(opts: { now?: number; lister?: () => string[
 export function resetProcessCache(): void {
   processCache = null;
 }
+
+

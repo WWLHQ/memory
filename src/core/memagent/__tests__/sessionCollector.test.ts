@@ -16,12 +16,53 @@ import {
   type ReconcileOptions,
   stripPluginInjection,
   isPluginInjected,
+  readHermesSessions,
+  agentSessionInventory,
 } from '../sessionCollector.ts';
 import { MemAgentError } from '../errors.ts';
 
 function tmpDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
+
+// 2026-12-13：商店版 Hermes Agent 的 state.db（sessions + messages 两表）读取口径。
+describe('readHermesSessions（Hermes state.db）', () => {
+  it('有 state.db 时覆盖状态是 source（采集中），不是 no_store', () => {
+    const home = tmpDir('hermes-home-');
+    fs.mkdirSync(path.join(home, 'AppData', 'Local', 'hermes'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'AppData', 'Local', 'hermes', 'state.db'), '');
+    const rows = agentSessionInventory(['Hermes Agent', 'Hermes Agent CN Desktop'], {
+      home, appData: path.join(home, 'AppData', 'Roaming'),
+    });
+    expect(rows.find((r) => /hermes/i.test(r.agent))?.state).toBe('source');
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  it('只取 user/assistant 正文，跳过隐藏会话与压缩副本/tool 消息', async () => {
+    const dir = tmpDir('hermes-db-');
+    const p = path.join(dir, 'state.db');
+    const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+    const db = new DatabaseSync(p);
+    db.exec(`CREATE TABLE sessions (id TEXT, title TEXT, started_at REAL, last_activity_at REAL, hidden INTEGER);
+             CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT,
+                                    timestamp REAL, active INTEGER, compacted INTEGER);`);
+    const ins = db.prepare('INSERT INTO sessions VALUES (?,?,?,?,?)');
+    ins.run('s1', '调试', 1, 10, 0);
+    ins.run('s2', '隐藏', 2, 20, 1);
+    const m = db.prepare('INSERT INTO messages VALUES (?,?,?,?,?,?,?)');
+    m.run(1, 's1', 'user', '你好', 1, 1, 0);
+    m.run(2, 's1', 'assistant', '在', 2, 1, 0);
+    m.run(3, 's1', 'tool', '{"x":1}', 3, 1, 0);
+    m.run(4, 's1', 'user', '旧副本', 4, 1, 1);
+    m.run(5, 's1', 'user', '已删', 5, 0, 0);
+    m.run(6, 's2', 'user', '隐藏会话', 6, 1, 0);
+    db.close();
+    const out = await readHermesSessions(p);
+    expect(out.map((s) => s.session_id)).toEqual(['s1']);
+    expect(out[0].title).toBe('调试');
+    expect(out[0].messages.map((x) => [x.role, x.content])).toEqual([['user', '你好'], ['assistant', '在']]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
 
 // ── Claude JSONL 解析器 ───────────────────────────────────────────────────────
 

@@ -43,25 +43,37 @@ export type McpClientId =
   | 'workbuddy'
   | 'zcode'
   | 'deepseek-harness'
-  | 'scnet';
+  | 'scnet'
+  | 'hermes'
+  | 'hermes-agent';
 
 /** yaml = 插件式 YAML（deepseek harness 的 `~/.dsh/profiles/desktop/cordis.patch.yml`：
  *  不是一个 mcpServers 表，而是一条 `- insert: - id: memagent-mcp / name: @deepseek-ai/dsh-mcp-client /
- *  config: {serverName, transport, url, headers}` 的插件声明）。2026-11-28 实机确认该路径存在且可写。 */
-export type McpConfigFormat = 'json' | 'toml' | 'yaml' | 'unknown';
+ *  config: {serverName, transport, url, headers}` 的插件声明）。2026-11-28 实机确认该路径存在且可写。
+ *  yaml-map = 映射式 YAML（Hermes 的 `config.yaml`：顶层 `mcp_servers:` 下按服务名一条
+ *  `url + headers`），2026-12-12 实机确认 `HERMES_HOME/config.yaml` 结构与官方 mcp_tool.py 示例一致。 */
+export type McpConfigFormat = 'json' | 'toml' | 'yaml' | 'yaml-map' | 'unknown';
 /** 条目字段风格：type+url（Qoder/Claude）/ url（Cursor）/ httpUrl（Gemini 系） */
 export type McpEntryStyle = 'type+url' | 'url' | 'httpUrl';
 
 export interface McpClientSpec {
   id: McpClientId;
   name: string;
+  /** 别名（2026-12-12）：同一客户端在安装扫描/发现里可能自报不同名字
+   *  （Hermes 会被认成 `Hermes Agent`，配方里叫 `Hermes Agent CN Desktop`）。
+   *  按名字找配方时必须一并命中，否则「已安装」的卡会被判成「无 MCP 配置面」。 */
+  aliases?: string[];
   badge: BadgeClass;
-  /** JSON 的 mcpServers 键；TOML 的 [mcp_servers.<serverKey>] */
+  /** JSON 的 mcpServers 键；TOML 的 [mcp_servers.<serverKey>]；yaml-map 的 mcp_servers.<serverKey> */
   serverKey: string;
   format: McpConfigFormat;
   entryStyle: McpEntryStyle;
   /** 配置文件（相对 home；null = 无稳定可写路径，只给手工接入说明） */
   configPath: string | null;
+  /** 配置路径候选（2026-12-12）：客户端把配置放在**安装目录**里时（Hermes CN Desktop 的 HERMES_HOME），
+   *  不能写死盘符。按顺序取第一个真实存在的；都不存在时取第一个（用于新建时如实报「未安装」）。
+   *  `Programs/…`、`Program Files/…` 前缀由主进程展开到各盘（与 agentDetect 安装探测同口径）。 */
+  configCandidates?: string[];
   /** 安装痕迹（相对 home）；用于区分「已安装未配置」与「未安装」 */
   installMarkers: string[];
   /** 客户端程序自身建的数据/安装目录（相对 home 或 %APPDATA%）。
@@ -206,6 +218,50 @@ export const MCP_CLIENT_SPECS: McpClientSpec[] = [
     note: '2026-11-29 实机确认：配置文件 ~/.pi/agent/mcp.json（mcpServers JSON，条目只有 url + headers）；'
       + '写前备份、幂等合并、自动补 X-Memagent-Client 身份头；其它条目原样保留',
   },
+  {
+    id: 'hermes-agent', name: 'Hermes Agent', badge: 'p3',
+    // 2026-12-12 用户明确：Hermes Agent（微软商店 MSIX 版）与 Hermes Agent CN Desktop 是**两个** agent，
+    // 不能当别名合并。本机实测：MSIX 包 `NousResearchInc.HermesAgent_…`，数据根 `%LOCALAPPDATA%\hermes`
+    // （config.yaml 里默认写着 `mcp_servers: {}`），与 CN 桌面端的 `<安装目录>\data\hermes-home` 完全不同。
+    aliases: ['Hermes'],
+    serverKey: 'MultiAgent Memory', format: 'yaml-map', entryStyle: 'url',
+    configPath: '%LOCALAPPDATA%/hermes/config.yaml',
+    installMarkers: ['AppData/Local/hermes'],
+    // 数据根存在 = 装了、跑过、只是没配 MCP（比安装目录 exe 更硬，MSIX 的 exe 在 WindowsApps 里不可枚举）
+    appMarkers: ['AppData/Local/hermes', 'AppData/Roaming/Hermes'],
+    rulesHint: '工作区 AGENTS.md（若客户端支持）',
+    connectHint: 'Hermes Agent → 设置里的 MCP（或编辑 %LOCALAPPDATA%\\hermes\\config.yaml 的 mcp_servers）；保存后新建会话生效',
+    writable: true,
+    note: '2026-12-12 实机确认：数据根 %LOCALAPPDATA%\\hermes\\config.yaml，顶层 mcp_servers 默认是 `{}`，'
+      + '写前备份、幂等合并、自动补 X-Memagent-Client 身份头；model/providers/plugins 一个字不动',
+  },
+  {
+    id: 'hermes', name: 'Hermes Agent CN Desktop', badge: 'p3',
+    // 2026-12-12 实机确认（D:\Programs\Hermes Agent CN Desktop）：
+    // Hermes 的 MCP 配置读 `HERMES_HOME/config.yaml` 的顶层 `mcp_servers`（官方 `_internal/tools/mcp_tool.py`
+    // 文档写明「Configuration is read from ~/.hermes/config.yaml under the ``mcp_servers`` key」）；
+    // CN 桌面端把 HERMES_HOME 指到 `<安装目录>/data/hermes-home/`，所以真实文件在安装目录里，
+    // **不能写死盘符**（本机装在 D 盘，别人可能在 C/E），用 configCandidates 按安装根逐盘找。
+    aliases: ['Hermes Agent CN'],
+    serverKey: 'MultiAgent Memory', format: 'yaml-map', entryStyle: 'url',
+    configPath: '~/.hermes/config.yaml',
+    configCandidates: [
+      '~/.hermes/config.yaml',
+      'AppData/Local/Programs/Hermes Agent CN Desktop/data/hermes-home/config.yaml',
+      'Programs/Hermes Agent CN Desktop/data/hermes-home/config.yaml',
+      'Program Files/Hermes Agent CN Desktop/data/hermes-home/config.yaml',
+      'Program Files (x86)/Hermes Agent CN Desktop/data/hermes-home/config.yaml',
+    ],
+    installMarkers: ['~/.hermes'],
+    // 客户端真跑过才会建这些目录：有它说明「装了、在用、只是没配 MCP」，配置缺失不代表卸载
+    appMarkers: ['AppData/Local/cn.org.hermesagent.desktop'],
+    rulesHint: '工作区 AGENTS.md（若客户端支持）',
+    connectHint: 'Hermes CN → 设置里的 MCP（或编辑 config.yaml 的 mcp_servers）；一键接入会写 HERMES_HOME 下的 config.yaml，'
+      + '保存后新建会话生效',
+    writable: true,
+    note: '2026-12-12 实机确认：config.yaml 顶层 mcp_servers 映射（url + headers）；'
+      + '写前备份、幂等合并、自动补 X-Memagent-Client 身份头；文件里其它配置（模型/密钥）一个字都不动，也绝不回显',
+  },
 ];
 
 /** MCP 接入状态（按真实配置文件内容判定，不伪造「已接入」） */
@@ -248,6 +304,30 @@ export function specOfMcpClient(id: string): McpClientSpec {
 }
 
 /**
+ * 按客户端名找配方（2026-12-12：含别名；大小写/首尾空白不敏感）。
+ * Hermes 在安装扫描里可能自报 `Hermes Agent`，配方里叫 `Hermes Agent CN Desktop`——
+ * 只做精确匹配会让「已安装」的卡显示成「无 MCP 配置面」，从而既不进待办也接不上。
+ */
+export function findMcpSpecByName(name: string): McpClientSpec | undefined {
+  const k = name.trim().toLowerCase();
+  if (!k) return undefined;
+  return MCP_CLIENT_SPECS.find(
+    (s) => s.name.trim().toLowerCase() === k
+      || (s.aliases ?? []).some((a) => a.trim().toLowerCase() === k),
+  );
+}
+
+/**
+ * 该 Agent 名有没有「可写的 MCP 配置面」（2026-12-12）：
+ * 没有配置面 = 纯文案接入（如 CodeBuddy CN），
+ * 本页不能把它实测成「MCP 已连通」，也不该把它算进「未验证」待办。
+ */
+export function hasMcpConfigSurface(name: string): boolean {
+  const spec = findMcpSpecByName(name);
+  return !!spec && !!spec.configPath;
+}
+
+/**
  * 由规格推导「接入形态」（2026-11-28，用户要求「不能只显示形态未定」）。
  * 只在**读不到配置文件**时兜底：本服务写进任何 JSON 客户端的条目都是 `type/url/httpUrl + headers`
  * （见 buildMcpEntry），所以「可粘贴的片段就是 HTTP 直连」是确定的，不是猜测。
@@ -255,9 +335,9 @@ export function specOfMcpClient(id: string): McpClientSpec {
  * 无稳定形态（format=unknown 且不继承）才返回 undefined，UI 那时才允许说「形态未定」。
  */
 export function impliedTransport(spec: McpClientSpec): McpTransport | undefined {
-  // JSON / TOML / YAML 三条写入路径产出的条目都是 url + headers（见 buildMcpEntry / mergeMcpTomlConfig /
-  // mergeMcpYamlConfig），即「HTTP 直连」形态，与配置里读到的 transport 同义。
-  if (spec.format === 'json' || spec.format === 'toml' || spec.format === 'yaml') return 'http';
+  // JSON / TOML / YAML（插件式与映射式）四条写入路径产出的条目都是 url + headers
+  // （见 buildMcpEntry / mergeMcpTomlConfig / mergeMcpYamlConfig / mergeMcpYamlMapConfig），即「HTTP 直连」形态。
+  if (spec.format === 'json' || spec.format === 'toml' || spec.format === 'yaml' || spec.format === 'yaml-map') return 'http';
   if (spec.inheritsFrom) {
     try {
       return impliedTransport(specOfMcpClient(spec.inheritsFrom));
@@ -359,6 +439,17 @@ export function renderMcpSnippet(
       '        headers:',
       ...pairs.map((p) => `          ${p.key}: ${p.value}`),
       '        failOnStartupError: false',
+      '',
+    ].join('\n');
+  }
+  if (spec.format === 'yaml-map') {
+    // 映射式 YAML（Hermes）：给出可直接贴进 config.yaml 顶层 mcp_servers 的条目
+    return [
+      'mcp_servers:',
+      `  ${spec.serverKey}:`,
+      `    url: "${endpoint}"`,
+      '    headers:',
+      ...pairs.map((p) => `      ${p.key}: "${p.value}"`),
       '',
     ].join('\n');
   }
@@ -566,6 +657,85 @@ export function probeYamlConfig(text: string | null, spec: McpClientSpec, endpoi
   };
 }
 
+/**
+ * 映射式 YAML（2026-12-12，Hermes）：顶层 `mcp_servers:` 下按服务名分条目：
+ * ```
+ * mcp_servers:
+ *   MultiAgent Memory:
+ *     url: "http://127.0.0.1:8204/mcp"
+ *     headers:
+ *       Authorization: "Bearer …"
+ * ```
+ * 与 DSH 的插件式 YAML（`- id:` 列表）结构不同：这里是「缩进块」，不是列表项。
+ * 全部走行级定位，**不做 YAML 反序列化**——文件里还有用户的模型/密钥配置，绝不能整篇重排。
+ */
+function yamlIndentOf(line: string): number {
+  return (/^(\s*)/.exec(line)?.[1] ?? '').replace(/\t/g, '  ').length;
+}
+
+interface YamlLineRange { start: number; end: number; indent: number }
+
+/** 顶层键 `<key>:` 的块范围（start=键行；end=下一行顶层非空行；空行与注释不算块尾）。 */
+function yamlTopLevelBlock(lines: string[], key: string): YamlLineRange | null {
+  const keyRe = new RegExp(`^${escapeRe(key)}\\s*:`);
+  const start = lines.findIndex((l) => keyRe.test(l));
+  if (start < 0) return null;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i += 1) {
+    const t = lines[i].trim();
+    if (t === '' || t.startsWith('#')) continue;
+    if (yamlIndentOf(lines[i]) === 0) { end = i; break; }
+  }
+  return { start, end, indent: 0 };
+}
+
+/** `mcp_servers` 块内某个服务条目（`  <serverKey>:`) 的行范围；键可带引号。 */
+function yamlMapEntryRange(
+  lines: string[], block: YamlLineRange, serverKey: string,
+): YamlLineRange | null {
+  const keyRe = new RegExp(`^(\\s+)(?:"|')?${escapeRe(serverKey)}(?:"|')?\\s*:\\s*(?:#.*)?$`);
+  let start = -1;
+  let indent = 0;
+  for (let i = block.start + 1; i < block.end; i += 1) {
+    if (keyRe.test(lines[i])) { start = i; indent = yamlIndentOf(lines[i]); break; }
+  }
+  if (start < 0) return null;
+  let end = block.end;
+  for (let i = start + 1; i < block.end; i += 1) {
+    const t = lines[i].trim();
+    if (t === '' || t.startsWith('#')) continue;
+    if (yamlIndentOf(lines[i]) <= indent) { end = i; break; }
+  }
+  return { start, end, indent };
+}
+
+/** 判断映射式 YAML 里本服务的接入状态（只读；不返回令牌） */
+export function probeYamlMapConfig(text: string | null, spec: McpClientSpec, endpoint: string): McpConfigProbe {
+  if (text === null) return { state: 'no_config', hasAuth: false };
+  const lines = text.split(/\r?\n/);
+  const block = yamlTopLevelBlock(lines, 'mcp_servers');
+  if (!block) return { state: 'missing_entry', hasAuth: false };
+  const range = yamlMapEntryRange(lines, block, spec.serverKey);
+  if (!range) return { state: 'missing_entry', hasAuth: false };
+  const body = lines.slice(range.start, range.end).join('\n');
+  // stdio 桥接形态：command + args 指向桥接脚本，配置里不含令牌（门禁头由脚本固定带）
+  if (/^\s*command\s*:/m.test(body) && /mcp-bridge\.cjs/.test(body)) {
+    return { state: 'wired', hasAuth: true, hasClientId: true, hasStrictGate: true, transport: 'stdio' };
+  }
+  const url = /^\s*url\s*:\s*['"]?([^'"\s#]+)/m.exec(body)?.[1];
+  if (url !== endpoint) return { state: 'conflict', foundUrl: url, hasAuth: false, transport: 'http' };
+  const auth = /^\s*Authorization\s*:\s*['"]?Bearer\s+([^\s'"#]+)/im.exec(body)?.[1];
+  const hasAuth = typeof auth === 'string' && auth.length > 0;
+  const found = (/^\s*X-Memagent-Client\s*:\s*['"]?([^\s'"#]+)/im.exec(body)?.[1] ?? '');
+  const hasClientId = found.length > 0 && found === spec.id;
+  const gate = /^\s*x-memagent-recall-gate\s*:\s*['"]?([^\s'"#]+)/im.exec(body)?.[1] ?? '';
+  return {
+    state: hasAuth ? 'wired' : 'missing_auth', foundUrl: url, hasAuth, hasClientId,
+    hasStrictGate: isStrictGateValue(gate), transport: 'http',
+    ...(found && !hasClientId ? { foundClientId: found } : {}),
+  };
+}
+
 /** 按配置格式探测；manual = 该客户端没有任何可读配置面（批次28-B：动态配置面 configPath=null 但有 glob，按格式正常探测） */
 export function probeClientConfig(
   spec: McpClientSpec, text: string | null, endpoint: string,
@@ -573,6 +743,7 @@ export function probeClientConfig(
   if (spec.format === 'unknown') return { state: 'manual', hasAuth: false };
   if (spec.format === 'toml') return probeTomlConfig(text, spec, endpoint);
   if (spec.format === 'yaml') return probeYamlConfig(text, spec, endpoint);
+  if (spec.format === 'yaml-map') return probeYamlMapConfig(text, spec, endpoint);
   return probeJsonConfig(text, spec, endpoint);
 }
 
@@ -650,6 +821,83 @@ export function mergeMcpYamlConfig(
     );
   }
   const next = [...lines.slice(0, range.start), ...block, ...lines.slice(range.end)].join(eol);
+  return { text: next, changed: next !== source };
+}
+
+/** YAML 映射键：含特殊字符（冒号、井号、引号、起止空白）才加双引号；`MultiAgent Memory` 是合法裸键 */
+function yamlMapKey(key: string): string {
+  return /[:#{}[],&*?|<>=!%@`"']/.test(key) || /^\s|\s$/.test(key) ? `"${key}"` : key;
+}
+
+/**
+ * 把本服务条目并入映射式 YAML（2026-12-12，Hermes `config.yaml`）。
+ * 三种情况都只动自己的那一小块：
+ *  ① 文件没有 `mcp_servers:` → 整段追加到末尾；
+ *  ② 有 `mcp_servers:` 但没有本服务 → 插到该块末尾（缩进 2）；
+ *  ③ 已有本服务 → 只改 url 行 / 补齐 Authorization、身份头、严格召回门禁头。
+ * 文件里其它配置（模型、provider、密钥）与注释**一个字都不动**，也不做整篇反序列化。
+ * 同名条目指向其它端点 → 抛 E_CONFIG_CONFLICT（调用方先判 conflict，这里再兜一层）。
+ */
+export function mergeMcpYamlMapConfig(
+  text: string | null, spec: McpClientSpec, endpoint: string, token: string,
+): { text: string; changed: boolean } {
+  if (spec.format !== 'yaml-map' || !spec.writable) throw new Error(`E_UNSUPPORTED_CLIENT: ${spec.id}`);
+  const source = text ?? '';
+  const eol = source.includes('\r\n') ? '\r\n' : '\n';
+  const lines = source === '' ? [] : source.split(/\r?\n/);
+  const pairs = mcpHeaderPairs(spec, token);
+  const entryBlocks = (ind: string): string[] => [
+    `${ind}url: "${endpoint}"`,
+    `${ind}headers:`,
+    ...pairs.map((p) => `${ind}  ${p.key}: "${p.value}"`),
+  ];
+
+  const block = yamlTopLevelBlock(lines, 'mcp_servers');
+  if (!block) {
+    const base = source.replace(/\s+$/, '');
+    const body = ['mcp_servers:', `  ${yamlMapKey(spec.serverKey)}:`, ...entryBlocks('    ')];
+    const next = `${base.length > 0 ? `${base}${eol}${eol}` : ''}${body.join(eol)}${eol}`;
+    return { text: next, changed: next !== source };
+  }
+
+  const range = yamlMapEntryRange(lines, block, spec.serverKey);
+  // `mcp_servers: {}`（Hermes 默认写法）不能直接在下面缩进插子键，否则 YAML 非法；先展开成块写法
+  if (/^mcp_servers:\s*\{\s*\}\s*(?:#.*)?$/.test(lines[block.start])) lines[block.start] = 'mcp_servers:';
+  if (!range) {
+    let insertAt = block.end;
+    while (insertAt > block.start + 1 && lines[insertAt - 1].trim() === '') insertAt -= 1;
+    lines.splice(insertAt, 0, `  ${yamlMapKey(spec.serverKey)}:`, ...entryBlocks('    '));
+    const next = lines.join(eol);
+    return { text: next, changed: next !== source };
+  }
+
+  const body = lines.slice(range.start, range.end);
+  const urlIdx = body.findIndex((l) => /^\s*url\s*:/.test(l));
+  if (urlIdx < 0) throw new Error('E_CONFIG_INVALID: 该 MCP 条目没有 url 字段，拒绝猜测改写');
+  const indent = /^(\s*)/.exec(body[urlIdx])?.[1] ?? '    ';
+  const foundUrl = /^\s*url\s*:\s*['"]?([^'"\s#]+)/.exec(body[urlIdx])?.[1];
+  if (foundUrl !== undefined && foundUrl !== endpoint) throw new Error('E_CONFIG_CONFLICT: 同名条目指向其它端点');
+  body[urlIdx] = `${indent}url: "${endpoint}"`;
+
+  const headerIdx = body.findIndex((l) => /^\s*headers\s*:\s*$/.test(l));
+  if (headerIdx >= 0) {
+    let cursor = headerIdx;
+    for (const p of pairs) {
+      const re = new RegExp(`^\\s*${escapeRe(p.key)}\\s*:`, 'i');
+      const at = body.findIndex((l, i) => i > headerIdx && re.test(l));
+      if (at >= 0) {
+        const ind = /^(\s*)/.exec(body[at])?.[1] ?? `${indent}  `;
+        body[at] = `${ind}${p.key}: "${p.value}"`;
+        cursor = at;
+      } else {
+        body.splice(cursor + 1, 0, `${indent}  ${p.key}: "${p.value}"`);
+        cursor += 1;
+      }
+    }
+  } else {
+    body.splice(urlIdx + 1, 0, `${indent}headers:`, ...pairs.map((p) => `${indent}  ${p.key}: "${p.value}"`));
+  }
+  const next = [...lines.slice(0, range.start), ...body, ...lines.slice(range.end)].join(eol);
   return { text: next, changed: next !== source };
 }
 

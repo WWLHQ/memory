@@ -47,8 +47,10 @@ export interface AgentCardProps {
   onChanChange: (ch: 'webhook' | 'api', checked: boolean) => void;
   onAct: (act: 'test' | 'rotate' | 'save') => void;
   onRidClick: (agentName: string, rid?: string) => void;
-  /** 吊销（撤销自动绑定，写审计 unbound）；仅当该卡在发现名单里有对应行时由容器传入 */
+  /** 吊销（撤销自动绑定，写审计 unbound）；容器对任何已建档卡片都传入 */
   onRevoke?: () => void;
+  /** 是否有可写的 MCP 配置面；false = 纯文案接入（缺省 true，保持既有契约） */
+  mcpCapable?: boolean;
   /** 真实统计（接入后端审计 + 本机探测）；传入即启用真实口径，无数据显「未取数」。 */
   stats?: AgentRealStats;
   /** 本次测试的真实回执（真实 rid + 账本注入预览）；缺省 → 如实显示「尚未测试」。 */
@@ -61,21 +63,26 @@ export interface AgentCardProps {
   hidden?: boolean;
 }
 
-/** 状态徽标：安装命中与 MCP 连通分开；未验证就明说未验证。 */
-export function statusOf(a: UiAgentCard): { text: string; cls: string } {
+/** 状态徽标：安装命中与 MCP 连通分开；未验证就明说未验证。
+ *  mcpCapable=false（没有可写的 MCP 配置面）→ 如实写「仅文案」，不再误导成「待验证」。 */
+export function statusOf(a: UiAgentCard, mcpCapable = true): { text: string; cls: string } {
   if (a.circuit === 'OPEN') return { text: '熔断中', cls: 'bad' };
   if (a.circuit === 'HALF_OPEN') return { text: '半开探测中', cls: 'warn' };
   if (a.state === 'degraded') return { text: '已降级', cls: 'warn' };
   if (a.mcp?.checked) return a.mcp.ok
     ? { text: 'MCP 已连通', cls: 'ok' }
     : { text: 'MCP 未连通', cls: 'warn' };
-  if (a.installHit || a.state === 'connected') return { text: '已安装 · 连通未验证', cls: '' };
+  if (a.installHit || a.state === 'connected') {
+    return mcpCapable
+      ? { text: '已安装 · 连通未验证', cls: '' }
+      : { text: '已安装 · 仅文案（无 MCP）', cls: 'muted' };
+  }
   return { text: '未配置', cls: '' };
 }
 
 export function AgentCard(props: AgentCardProps) {
   const { agent: a, error, testDisabled, saveDisabled, injectVisible, stats: st, tenantOverride } = props;
-  const badge = statusOf(a);
+  const badge = statusOf(a, props.mcpCapable !== false);
   const tests = st?.tests ?? 0;
   const passed = st?.passed ?? 0;
   const successPct = tests > 0 ? (passed / tests) * 100 : null;
@@ -185,7 +192,9 @@ export function AgentCard(props: AgentCardProps) {
 
         {installed && !a.mcp?.checked && (
           <p className="af-note" data-mcp-unverified>
-            已命中安装痕迹；MCP 连通未验证（以「MCP 接入」页的实测 tools/list 为准）。
+            {props.mcpCapable === false
+              ? '该 Agent 没有可写的 MCP 配置（仅文案接入），无法实测 tools/list；本卡不会再显示「待验证」。'
+              : '已命中安装痕迹；MCP 连通未验证（以「MCP 接入」页的实测 tools/list 为准）。'}
           </p>
         )}
       </div>

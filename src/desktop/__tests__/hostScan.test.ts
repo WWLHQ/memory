@@ -53,9 +53,13 @@ describe('hostScan 纯匹配（宿主真扫 → agent 指纹）', () => {
     expect(AGENT_FINGERPRINTS.slice(0, 4).map((f) => f.badge)).toEqual(['p0', 'p1', 'p2', 'p3']);
     expect(AGENT_FINGERPRINTS.slice(4).every((f) => f.badge === 'p3')).toBe(true);
     const names = AGENT_FINGERPRINTS.map((f) => f.name);
-    // 实机装过、旧表里没有的品牌必须在表里
-    for (const n of ['千问', '豆包', 'CodeBuddy CN', 'Hermes Agent CN Desktop', '腾讯 ima', '通义灵码', '文心快码 Comate', 'Kimi', 'Windsurf', 'GitHub Copilot']) {
+    // 实机装过、旧表里没有的真 Agent 品牌必须在表里
+    for (const n of ['CodeBuddy CN', 'Hermes Agent CN Desktop', '通义灵码', '文心快码 Comate', 'Windsurf', 'GitHub Copilot']) {
       expect(names).toContain(n);
+    }
+    // 聊天类桌面端不是 Agent（2026-12-12 用户口径）：不得再进指纹表，否则会被 auto_bind 成「已接入」
+    for (const n of ['腾讯 ima', '豆包', '千问', '腾讯元宝', 'Kimi']) {
+      expect(names).not.toContain(n);
     }
     // 一个品牌只能有一条指纹（重名会让同一台机器出两张卡）
     expect(new Set(names).size).toBe(names.length);

@@ -1,4 +1,4 @@
-﻿// REQ-005 T7：首页 Dashboard 区块组件（功劳 + 异常 + 活跃 + 待办，§0.2）
+// REQ-005 T7：首页 Dashboard 区块组件（功劳 + 异常 + 活跃 + 待办，§0.2）
 // 结构对齐 design/ui/登录与首页_原型.html：.gains(#gains)/.gain/.dash-grid(#dashGrid)/.stat/.list/.rid/.off-placeholder
 // 未登录：整体灰置（.off-placeholder），不渲染数据；已登录：填数据 + 数字可点溯源 .rid → onTrace(request_id)。
 // 功劳 4 卡复用 REQ-003 Gains 组件（与效果证据区同构，避免重复实现）。
@@ -88,7 +88,8 @@ export function Dashboard({ raw, sync, graph, effectGains, storageError, onRefre
           <div className="section-title">效果证据（内核账本 · 真实聚合）</div>
           <Gains gains={effectGains} id="effectGains" />
           <div className="note">
-            Token 节省 / 效率提升 / 跨 Agent 复用 / 模型成本均来自真实召回审计与记忆主表；
+            Token 节省 / 记忆命中总量 / 按项目共享 / 模型成本均来自真实召回审计与记忆主表；
+            节省率与成本按「假设每次都把整库交给模型」的虚拟基线估算，不代表真实发生的节省；
             无样本显示「—」，未设置单价时模型成本不估算。
           </div>
         </section>

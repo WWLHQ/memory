@@ -42,7 +42,7 @@ const CLI_PROBES: { cmd: string; agent: string; bin: string[] }[] = [
 ];
 
 /** 桌面端 App 探测清单（agent → 真实可执行名候选 + 安装位置候选 + 会话日志目录；Windows 优先） */
-const APP_PROBES: { agent: string; exe: string[]; dirs: string[]; sessions?: string }[] = [
+const APP_PROBES: { agent: string; exe: string[]; dirs: string[]; sessions?: string; hardFiles?: string[] }[] = [
   { agent: 'Claude Code', exe: ['Claude.exe', 'claude.exe'], dirs: ['AppData/Local/Claude', 'AppData/Local/Programs/Claude', 'AppData/Local/Programs/Claude Code'] },
   { agent: 'Gemini CLI', exe: ['gemini.exe'], dirs: ['AppData/Local/Gemini', 'AppData/Local/Programs/Gemini', 'Program Files/Gemini'] },
   { agent: 'Codex', exe: ['codex.exe'], dirs: ['AppData/Local/OpenAI', 'AppData/Local/Programs/Codex', 'Program Files/OpenAI'] },
@@ -71,6 +71,14 @@ const APP_PROBES: { agent: string; exe: string[]; dirs: string[]; sessions?: str
   { agent: 'CodeBuddy CN', exe: ['codebuddy.exe'], dirs: ['Programs/CodeBuddy CN', 'AppData/Local/Programs/CodeBuddy CN', 'Program Files/CodeBuddy CN'] },
   { agent: 'Hermes Agent CN Desktop', exe: ['hermes-agent-cn-desktop.exe', 'hermes.exe'],
     dirs: ['Programs/Hermes Agent CN Desktop', 'AppData/Local/Programs/Hermes Agent CN Desktop', 'Program Files/Hermes Agent CN Desktop'] },
+  // 2026-12-12 用户明确：商店版 Hermes Agent 与 CN Desktop 是**两个** agent。
+  // 商店版是 MSIX（exe 在 WindowsApps 里不可枚举），所以：
+  //  · hardFiles 用数据根里的真实运行时文件作硬证据（state.db 是它跑起来才有的）；
+  //  · sessions 保留 %LOCALAPPDATA%\hermes 作软痕迹（空目录不单独成卡，沿用批次95 判据）。
+  { agent: 'Hermes Agent', exe: ['Hermes Agent.exe', 'hermes-agent.exe'],
+    dirs: ['AppData/Local/Programs/Hermes Agent', 'Program Files/Hermes Agent'],
+    hardFiles: [join(homedir(), 'AppData', 'Local', 'hermes', 'state.db')],
+    sessions: join(homedir(), 'AppData', 'Local', 'hermes') },
   { agent: '腾讯 ima', exe: ['ima.exe'], dirs: ['Programs/ima/ima.copilot', 'Program Files/ima', 'Program Files (x86)/ima', 'AppData/Local/Programs/ima'] },
   { agent: '通义灵码', exe: ['lingma.exe'], dirs: ['AppData/Local/Programs/Lingma', 'Program Files/Lingma'] },
   { agent: '文心快码 Comate', exe: ['comate.exe'], dirs: ['AppData/Local/Programs/Comate', 'Program Files/Comate'] },
@@ -171,6 +179,12 @@ function probeCli(): { found: LocalAgentFound[]; probes: Record<string, string> 
   return { found, probes };
 }
 
+/** 硬证据文件：存在即证明客户端装过并真跑过（MSIX 包 exe 在 WindowsApps 不可枚举时的替代证据）。
+ *  只用**运行时产物**（如 state.db），不接受空目录——那正是批次95 的假阳性来源。 */
+export function firstExistingFile(paths: string[]): string | null {
+  return paths.find((p) => existsSync(p)) ?? null;
+}
+
 /** ② 桌面端 App 安装探测（安装目录 exe + 开始菜单快捷方式；纯 fs，零 spawn） */
 function probeApps(): { found: LocalAgentFound[]; probes: Record<string, string> } {
   const found: LocalAgentFound[] = [];
@@ -185,15 +199,17 @@ function probeApps(): { found: LocalAgentFound[]; probes: Record<string, string>
         }
       }
     }
+    // 硬证据：数据根里的运行时文件（MSIX 客户端没有可枚举的安装目录）
+    const hardHit = firstExistingFile(spec.hardFiles ?? []);
     // 会话日志目录作为安装痕迹（如 ~/.dsh/sessions）
     const sessHits: string[] = [];
     if (spec.sessions && existsSync(spec.sessions)) sessHits.push(spec.sessions);
     // 开始菜单交给 ⑥ probeStartMenuAll 统一扫（按品牌专属词 + 词边界 + 反证词）。
     // 这里原来按「exe 名前缀」匹配，把 GitHub, Inc 这种厂商文件夹认成了 GitHub Copilot（2026-12-12 实机假阳性）。
-    const src = exeHits[0] ?? sessHits[0];
+    const src = exeHits[0] ?? hardHit ?? sessHits[0];
     if (src) {
       const fp = fpOf(spec.agent);
-      const via: LocalAgentFound['via'] = exeHits.length > 0 ? 'app' : 'config';
+      const via: LocalAgentFound['via'] = exeHits.length > 0 || hardHit ? 'app' : 'config';
       found.push({ agent: spec.agent, via, source: src, badge: fp?.badge ?? 'p3', label: fp?.label ?? '扩展·P3' });
       probes[spec.agent] = `${via === 'app' ? 'app' : 'sessions'}:${src}`;
     } else {
@@ -543,7 +559,13 @@ export function mergeInstallEvidence(lists: LocalAgentFound[][]): LocalAgentFoun
 }
 
 /** 合并七路安装证据；不再附加进程参考 */
-export function detectLocalAgents(): { found: LocalAgentFound[]; probes: Record<string, string>; err: string | null } {
+export function detectLocalAgents(): {
+  found: LocalAgentFound[];
+  /** 软证据（配置目录存在 = 「用过」）：不单独建卡，只用于判断「不是卸载残留」 */
+  softFound: LocalAgentFound[];
+  probes: Record<string, string>;
+  err: string | null;
+} {
   const cli = probeCli();
   const app = probeApps();
   const dirs = probeInstallDirs();
@@ -565,7 +587,10 @@ export function detectLocalAgents(): { found: LocalAgentFound[]; probes: Record<
   const probes: Record<string, string> = {
     ...cli.probes, ...app.probes, ...dirs.probes, ...menu.probes, ...cfg.probes, ...uninst.probes,
   };
-  return { found, probes, err: null };
+  // 软证据 = 配置目录/会话目录（「用过」而非「装着」）：不建卡，但页面清理卡片时据它避免误删
+  // （例如 deepseek harness 只有 ~/.dsh/sessions、WorkBuddy 只有 ~/.workbuddy）。
+  const softFound = [...app.found.filter((f) => f.via === 'config'), ...cfg.found];
+  return { found, softFound, probes, err: null };
 }
 
 /** 兼容旧调用面：CLI-only 探测（保留给仅关心 PATH 的场景） */

@@ -6,6 +6,7 @@ import type { BadgeClass, DiscoveredAgent, UiAgentCard } from '../../types/agent
 import { getTenant } from '../kernel.ts';
 import { listDetectedAgents } from './store.ts';
 import { readOnboardState } from './onboardState.ts';
+import { isDesktopAppClient } from '../../shared/desktopAppClients.ts';
 
 export interface AgentSpec {
   badge: BadgeClass;
@@ -87,6 +88,8 @@ export function restoreCards(): UiAgentCard[] {
     const name = raw.trim();
     const key = name.toLowerCase();
     if (!name || seen.has(key)) continue;
+    // 聊天类桌面端不是 Agent（2026-12-12）：即使历史名单里有也不恢复成接入卡片
+    if (isDesktopAppClient(name)) continue;
     seen.add(key);
     out.push(sanitizeCard(snapshots.get(name) ?? makeCard(name)));
   }

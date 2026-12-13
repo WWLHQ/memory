@@ -902,8 +902,21 @@ export function McpClientsPanel({ onInstalledCount, onSummary, variant = 'embedd
 
   const rewriteDrift = async () => {
     if (!session.sid) { setMessage('请先登录后再写入配置'); return; }
-    const targets = rows.filter((r) => driftIds.includes(r.id) && canWire(r));
-    if (targets.length === 0) { setMessage('漂移客户端均不可自动写入，请打开详情手工处理'); return; }
+    const drifted = rows.filter((r) => driftIds.includes(r.id));
+    const targets = drifted.filter((r) => canWire(r));
+    if (targets.length === 0) {
+      // 2026-12-13：老化记录可能是已卸载/已移除的客户端（不在当前列表）——清掉过期记录，
+      // 不能再统一糊一句「漂移客户端均不可自动写入」，那会让人以为列表里 10 家都不能写。
+      const names = drifted.map((r) => r.name).filter(Boolean);
+      if (names.length === 0) {
+        setDriftIds([]);
+        setMessage('已清理过期的配置老化记录（对应客户端已不在本机列表中）');
+        setBusy('');
+        return;
+      }
+      setMessage(`漂移客户端不可自动写入：${names.join('、')}（请打开详情手工处理）`);
+      return;
+    }
     setBusy('drift-rewrite');
     let changed = 0;
     for (const row of targets) {

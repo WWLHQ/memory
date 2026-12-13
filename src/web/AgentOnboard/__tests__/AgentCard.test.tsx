@@ -39,6 +39,20 @@ test('渲染徽标/指标（设计稿：状态徽标 + 四块真实指标）', (
   expect(screen.getByText(/ent_001 \/ team_001/)).toBeInTheDocument();
 });
 
+test('无 MCP 配置面：显示「仅文案（无 MCP）」，不再报待验证', () => {
+  setup({}, { mcpCapable: false });
+  expect(screen.getByText('已安装 · 仅文案（无 MCP）')).toBeInTheDocument();
+  expect(screen.queryByText('已安装 · 连通未验证')).not.toBeInTheDocument();
+  expect(document.body.textContent).toContain('仅文案接入');
+});
+
+test('详情栏四动作恒可用：测试接入 / 轮换密钥 / 保存 / 吊销', () => {
+  setup({}, { onRevoke: () => {} });
+  for (const n of ['测试接入', '轮换密钥', '保存', '吊销']) {
+    expect(screen.getByRole('button', { name: n })).toBeInTheDocument();
+  }
+});
+
 test('tenantOverride：真实租户覆盖种子 tenant 字段', () => {
   setup({}, { tenantOverride: 'ent_999 / team_42' });
   expect(screen.getByText(/ent_999 \/ team_42/)).toBeInTheDocument();

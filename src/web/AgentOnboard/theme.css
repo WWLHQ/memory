@@ -171,6 +171,10 @@ html[data-theme="dark"] body { background: #060B16; color: #E4EDF8; }
 /* ── 步骤条（af-steps flex 10px；af-step surface2 底 8px 圆角 9px 12px；
    .no 22px 圆 ok 底；.cur accent 边+soft 底；.pend 未到步灰圈数字） ── */
 .af-steps { display: flex; gap: 10px; }
+/* 四步流水线必须同一行（2026-12-12）：本页先 import theme.css 再 import ../shared/connPage.css，
+   后者同权重后到，它的 `.pipeline{display:grid;grid-template-columns:repeat(3,…)}` 会把
+   第 4 张卡挤到第二行。用 `.pipeline.af-steps` 提权锁成 flex，四张卡按 flex:1 平分一行。 */
+.pipeline.af-steps { display: flex; gap: 10px; }
 .af-step {
   flex: 1; display: flex; align-items: center; gap: 9px; border: 1px solid var(--line);
   border-radius: 8px; padding: 9px 12px; background: var(--surface2); font-size: 12px; min-width: 0;
@@ -269,3 +273,5 @@ html[data-theme="dark"] body { background: #060B16; color: #E4EDF8; }
 /* 再次检测不到：提示删除接入卡片（用户约定） */
 .undetected-rows { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .undetected-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 8px; border: 1px solid var(--line2, #e6ecf3); border-radius: 20px; background: var(--surface2, #edf1f6); font-size: 10px; }
+
+.badge.muted { color: var(--muted, #6b7280); border-color: var(--line); background: transparent; }

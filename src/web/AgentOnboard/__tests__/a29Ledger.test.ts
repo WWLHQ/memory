@@ -105,6 +105,16 @@ test('A29 空账本 → 不新增任何卡片（诚实空态）', () => {
   expect(merged[0].name).toBe('Codex');
 });
 
+test('聊天类桌面端不是 Agent：历史 auto_bind 记录不能补卡，已有卡片也一并移除', () => {
+  const base: UiAgentCard[] = [makeCard('Codex'), makeCard('腾讯 ima', undefined, 'connected')];
+  const ledger = rebuildAgentLedger([
+    { request_id: 'r1', action: 'auto_bind', agent: '豆包', ts: 1, detail: { enterprise_id: 'e1', team_id: 't1', status: 'CONNECTED', result: 'pass' } },
+    { request_id: 'r2', action: 'auto_bind', agent: '腾讯 ima', ts: 2, detail: { enterprise_id: 'e1', team_id: 't1', status: 'CONNECTED', result: 'pass' } },
+  ], e1);
+  const merged = mergeLedgerIntoCards(base, ledger);
+  expect(merged.map((c) => c.name)).toEqual(['Codex']);
+});
+
 test('A29 审计记录带 sync_scope/decay_exempt/resource_type=agent', async () => {
   const s = new InMemoryStorage();
   const rec = await recordAgentAction(s, { action: 'agent_test', agent: 'Codex', tenant: e1, result: 'fail', reason: 'not_probed' });

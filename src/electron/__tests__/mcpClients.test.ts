@@ -1039,3 +1039,61 @@ describe('2026-12-12 方案 A：严格召回门禁头的迁移与 stdio 不降�
     expect(statusOf(home, 'workbuddy').hasStrictGate).toBe(true);
   });
 });
+
+// ── 2026-12-12：Hermes（config.yaml 的 mcp_servers）配置在安装目录里，路径必须柔性解析 ──
+// 判据：候选按「第一个真实存在」取（不写死盘符）；写入只动本服务条目，模型/密钥/注释一个字不动；
+// 写后扫描从 missing_entry 真的变成 wired（状态真的变了，不是嘴上说）。
+describe('Hermes：安装目录内的 config.yaml（映射式 YAML）', () => {
+  const INSTALL_REL = 'AppData/Local/Programs/Hermes Agent CN Desktop/data/hermes-home/config.yaml';
+  const ORIGINAL = ['_config_version: 3', 'model:', '  name: deepseek-chat', 'providers:', '  deepseek:', '    api_key: "sk-do-not-touch"', ''].join('\n');
+
+  test('候选解析：~/.hermes 不存在时取安装目录里真实存在的那个；displayPath 指到真文件', () => {
+    const home = tempHome();
+    write(home, INSTALL_REL, ORIGINAL);
+    const row = statusOf(home, 'hermes');
+    expect(row.installed).toBe(true);
+    expect(row.installEvidence).toBe('config');
+    expect(row.path).toBe(join(home, INSTALL_REL));
+    expect(row.state).toBe('missing_entry');
+    expect(row.displayPath?.replace(/\//g, '\\')).toContain('hermes-home');
+  });
+
+  test('一键接入：写进安装目录的 config.yaml，原配置与注释保留；复扫 wired；二次幂等', () => {
+    const home = tempHome();
+    const path = write(home, INSTALL_REL, `${ORIGINAL}# 用户注释\n`);
+    const r = wireMcpClient('hermes', TOKEN, { home, appData: home, now: Date.UTC(2026, 11, 12, 3, 0, 0) });
+    expect(r).toMatchObject({ ok: true, changed: true, state: 'wired' });
+    expect(r.backupPath && existsSync(r.backupPath)).toBe(true);
+    const text = readFileSync(path, 'utf8');
+    expect(text).toContain('sk-do-not-touch');
+    expect(text).toContain('# 用户注释');
+    expect(text).toContain('mcp_servers:');
+    expect(text.match(new RegExp(TOKEN, 'g'))).toHaveLength(1);
+    const row = statusOf(home, 'hermes');
+    expect(row.state).toBe('wired');
+    expect(row.hasClientId).toBe(true);
+    expect(row.hasStrictGate).toBe(true);
+    expect(readStoredToken('hermes', { home, appData: home })).toBe(TOKEN);
+    expect(wireMcpClient('hermes', TOKEN, { home, appData: home, currentToken: TOKEN })).toMatchObject({ ok: true, changed: false });
+  });
+
+  test('商店版 Hermes Agent 写 %LOCALAPPDATA%/hermes/config.yaml（与 CN 桌面端两份配置）', () => {
+    const home = tempHome();
+    const rel = 'AppData/Local/hermes/config.yaml';
+    write(home, rel, 'model:\n  name: x\nmcp_servers: {}\n');
+    const row = statusOf(home, 'hermes-agent');
+    expect(row.path).toBe(join(home, 'AppData', 'Local', 'hermes', 'config.yaml'));
+    expect(row.state).toBe('missing_entry');
+    const r = wireMcpClient('hermes-agent', TOKEN, { home, appData: home });
+    expect(r).toMatchObject({ ok: true, changed: true, state: 'wired' });
+    const text = readFileSync(join(home, 'AppData', 'Local', 'hermes', 'config.yaml'), 'utf8');
+    expect(text).toContain('mcp_servers:\n  MultiAgent Memory:');
+    expect(text).toContain('name: x');
+  });
+
+  test('expandHome：绝对路径原样透传，不再被拼到 home 下', () => {
+    const home = tempHome();
+    expect(expandHome('D:/Programs/Hermes Agent CN Desktop/data/hermes-home/config.yaml', home, home))
+      .toBe('D:/Programs/Hermes Agent CN Desktop/data/hermes-home/config.yaml');
+  });
+});

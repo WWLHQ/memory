@@ -7,6 +7,7 @@
 // 只输出名字，删除动作由容器在用户确认后执行（本模块无副作用）。
 import type { InstalledAgent, UiAgentCard } from '../../types/agentOnboard.ts';
 import { normalizeAgentKey } from './useBackendMirror.ts';
+import { isDesktopAppClient } from '../../shared/desktopAppClients.ts';
 
 export interface UndetectedInput {
   cards: readonly UiAgentCard[];
@@ -28,6 +29,24 @@ export function findUndetectedCards(input: UndetectedInput): string[] {
     if (!c.installHit) continue; // 从未命中过 → 不是"再次检测不到"
     if (hitKeys.has(normalizeAgentKey(c.name))) continue; // 本轮仍命中
     out.push(c.name);
+  }
+  return out;
+}
+
+/** 自动删卡候选（2026-12-12 用户口径「直接自动删除」）：
+ *  ① 聊天类桌面端（腾讯 ima/豆包/千问/元宝/Kimi）不是 Agent，无论装没装都删；
+ *  ② 卡片声称已接入/已安装，但本机硬证据与软证据都找不到（如已卸载的 Cursor）。
+ *  hard/soft 都来自本轮真扫；扫描失败时调用方不得传送空集合（否则会误删）。 */
+export function findAutoPruneCards(
+  cards: readonly UiAgentCard[],
+  live: { hard: ReadonlySet<string>; soft: ReadonlySet<string> },
+): string[] {
+  const out: string[] = [];
+  for (const c of cards) {
+    if (isDesktopAppClient(c.name)) { out.push(c.name); continue; }
+    if (!(c.installHit || c.state === 'connected')) continue;
+    const key = normalizeAgentKey(c.name);
+    if (!live.hard.has(key) && !live.soft.has(key)) out.push(c.name);
   }
   return out;
 }

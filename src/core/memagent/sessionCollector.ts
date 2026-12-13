@@ -1,4 +1,4 @@
-// 自有 Agent 会话自动采集器（§5.1 双链路补偿 · P0 自有形态，可调周期对账，预设 5min）
+﻿// 自有 Agent 会话自动采集器（§5.1 双链路补偿 · P0 自有形态，可调周期对账，预设 5min）
 //
 // 设计原则（诚实、不造假）：
 //   · 只读"确实存在"的会话日志（目录/文件缺失 → 诚实 skip + 原因，绝不造假数据）
@@ -225,6 +225,63 @@ function zcodeTextOf(content: unknown): string {
       .join('\n');
   }
   return '';
+}
+
+// 2026-12-13：Hermes Agent（商店 MSIX 版）的会话库 `%LOCALAPPDATA%\hermes\state.db` 是普通 SQLite，
+// 结构比 Zcode 简单：`sessions(id, title, started_at, last_activity_at, hidden)` +
+// `messages(session_id, role, content, timestamp, active, compacted, tool_name)`，正文就在 content。
+// 只读、只取本机最近 50 个会话、跳过隐藏/压缩副本消息；没有行就如实 0 轮，不伪造。
+export async function readHermesSessions(dbPath: string): Promise<ZcodeSession[]> {
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const sessions = db.prepare(
+      'SELECT id, title FROM sessions WHERE COALESCE(hidden,0)=0 '
+      + 'ORDER BY COALESCE(last_activity_at, started_at, 0) DESC LIMIT 50',
+    ).all() as Array<{ id?: unknown; title?: unknown }>;
+    const msgStmt = db.prepare(
+      'SELECT role, content, timestamp FROM messages '
+      + 'WHERE session_id = ? AND COALESCE(active,1)=1 AND COALESCE(compacted,0)=0 '
+      + 'ORDER BY timestamp, id LIMIT 500',
+    );
+    const out: ZcodeSession[] = [];
+    for (const s of sessions) {
+      const sid = typeof s.id === 'string' ? s.id : String(s.id ?? '');
+      if (!sid) continue;
+      const rows = msgStmt.all(sid) as Array<{ role?: unknown; content?: unknown; timestamp?: unknown }>;
+      const messages: ParsedMessage[] = [];
+      for (const r of rows) {
+        const role = typeof r.role === 'string' ? r.role : '';
+        const content = zcodeTextOf(r.content);
+        if ((role !== 'user' && role !== 'assistant') || !content.trim()) continue;
+        messages.push({ role, content, seq: messages.length });
+      }
+      if (messages.length === 0) continue;
+      out.push({
+        session_id: sid,
+        ...(typeof s.title === 'string' && s.title ? { title: s.title } : {}),
+        messages,
+      });
+    }
+    return out;
+  } finally {
+    db.close();
+  }
+}
+
+/** CN 桌面端的 HERMES_HOME 在安装目录里（不写死盘符）：逐盘 + 常见安装根找一次，找不到返回 null。 */
+function findHermesCnDb(home: string): string | null {
+  const tail = 'Hermes Agent CN Desktop\\data\\hermes-home\\state.db';
+  const cands = [
+    join(home, 'AppData', 'Local', 'Programs', tail),
+    join(home, 'Programs', tail),
+    ...['C', 'D', 'E', 'F', 'G'].flatMap((d) => [
+      `${d}:\\Programs\\${tail}`,
+      `${d}:\\Program Files\\${tail}`,
+      `${d}:\\Program Files (x86)\\${tail}`,
+    ]),
+  ];
+  return cands.find((p) => existsSync(p)) ?? null;
 }
 
 export async function readZcodeSessions(dbPath: string): Promise<ZcodeSession[]> {
@@ -589,7 +646,7 @@ export interface SessionLogSource {
   /** 来源标识（source_agent，写进审计 + 记忆 created_by_agent） */
   name: string;
   /** 解析器类型 */
-  parser: 'claude-jsonl' | 'workbuddy-md' | 'workbuddy-jsonl' | 'codex-jsonl' | 'scnet-jsonl' | 'zcode-sqlite' | 'jsonl' | 'markdown' | 'dsh-zstd-jsonl' | 'dsh-projcache' | 'webchat-md';
+  parser: 'claude-jsonl' | 'workbuddy-md' | 'workbuddy-jsonl' | 'codex-jsonl' | 'scnet-jsonl' | 'zcode-sqlite' | 'hermes-sqlite' | 'jsonl' | 'markdown' | 'dsh-zstd-jsonl' | 'dsh-projcache' | 'webchat-md';
   /** 会话日志目录（缺失 → 诚实 skip）；parser='zcode-sqlite' 时是 SQLite 库文件 */
   dir: string;
   /** SQLite 库路径（仅 parser='zcode-sqlite'；缺省用 dir） */
@@ -922,10 +979,12 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
     }
     // Zcode 是 SQLite 库，不是文件目录：直接读 session/message/part，走与 JSONL 相同的
     // pushTurn / 角色白名单 / 幂等口径。没有行时如实 0 轮，不伪造。
-    if (src.parser === 'zcode-sqlite') {
+    if (src.parser === 'zcode-sqlite' || src.parser === 'hermes-sqlite') {
       let sessions: ZcodeSession[];
       try {
-        sessions = await readZcodeSessions(src.dbPath ?? src.dir);
+        sessions = src.parser === 'hermes-sqlite'
+          ? await readHermesSessions(src.dbPath ?? src.dir)
+          : await readZcodeSessions(src.dbPath ?? src.dir);
       } catch (e) {
         skipped.push(`${src.name}: SQLite 读取失败 ${String((e as Error)?.message ?? e)}`);
         continue;
@@ -937,7 +996,7 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
           skipped.push(`${src.name}: 本轮已达限流上限 ${maxItemsPerRun}，剩余下周期续采`);
           break;
         }
-        const rel = `zcode/${s.session_id}`;
+        const rel = `${src.parser === 'hermes-sqlite' ? 'hermes' : 'zcode'}/${s.session_id}`;
         const key = `${src.name}:${rel}`;
         let fileNew = 0;
         for (let i = 0; i < s.messages.length; i++) {
@@ -1557,6 +1616,13 @@ const AGENT_SESSION_RULES: Record<string, AgentSessionRule> = {
   'zcode': { sources: ['zcode'], noStoreReason: '本机未发现 ~/.zcode/cli/db/db.sqlite' },
   'cursor': { sources: [], noStoreReason: '未发现 Cursor 会话库（~/.cursor 只有 mcp.json，state.vscdb 不存在）' },
   'scnet 计算服务': { sources: ['scnet'], noStoreReason: '本机未发现 SCNet 会话目录' },
+  // 2026-12-13：商店版 Hermes 已适配（state.db 的 sessions/messages 两表）；CN 桌面端的库在安装目录里，
+  // 没有稳定可推导路径 → 如实「未发现会话」，不硬扫盘符。
+  'hermes agent': { sources: ['hermes-agent'], noStoreReason: '本机未发现 %LOCALAPPDATA%\\hermes\\state.db' },
+  'hermes agent cn desktop': {
+    sources: ['hermes-agent-cn'],
+    noStoreReason: 'Hermes CN 桌面端会话库在 <安装目录>\\data\\hermes-home\\state.db，本机未找到安装目录',
+  },
 };
 
 /**
@@ -1743,11 +1809,20 @@ export function defaultAgentSources(o: DefaultSourcesOpts = {}): SessionLogSourc
     'SCNet 计算服务': { parser: 'scnet-jsonl', name: 'scnet', dir: join(home, '.sclaw', 'agent', 'projects'), category: 'context', filePattern: /\.jsonl$/ },
     // Zcode：session/message/part 三表 SQLite；只读打开，正文在 part.data.text。
     'Zcode': { parser: 'zcode-sqlite', dir: join(home, '.zcode', 'cli', 'db', 'db.sqlite'), category: 'context' },
+    // 2026-12-13：商店版 Hermes Agent 的会话库（SQLite，sessions + messages 两表）
+    'Hermes Agent': { parser: 'hermes-sqlite', name: 'hermes-agent', dir: join(home, 'AppData', 'Local', 'hermes', 'state.db'), category: 'context' },
     // 2026-12-06 实测：Trae CN / Cursor / Gemini CLI / Qwen Code 都没有可读会话文件。
     // 原映射的 `~/.trae/sessions`、`~/.cursor/sessions`、`~/.gemini/sessions`、`~/.qwen/sessions`
     // 全部不存在；Trae 的真实会话库是加密 SQLite，Cursor 只有 mcp.json。Zcode 已改为 SQLite 直读，
     // SCNet 已改为 JSONL 直读；其余仍未登记为扫描源，由 unsupportedAgentSessionSources() 如实列出。
   };
+  // 2026-12-13：CN 桌面端库在安装目录里，逐盘找到才注册（找不到就保持「未发现会话」，不硬造路径）。
+  const cnHermesDb = process.platform === 'win32' ? findHermesCnDb(home) : null;
+  if (cnHermesDb) {
+    agentSourceMap['Hermes Agent CN Desktop'] = {
+      parser: 'hermes-sqlite', name: 'hermes-agent-cn', dir: cnHermesDb, category: 'context',
+    };
+  }
   // 按白名单扩展（缺省：全部映射都进；传入 agents 白名单则只进白名单 + 默认 claude/workbuddy）
   const wantAll = !o.agents || o.agents.length === 0;
   for (const [name, spec] of Object.entries(agentSourceMap)) {
@@ -1925,3 +2000,7 @@ export async function applyScanToStore(scan: ScanResult, opts: CollectorBridgeOp
   }
   return { written, filtered, duplicated, failed, failed_l0_locked: failedL0Locked };
 }
+
+
+
+

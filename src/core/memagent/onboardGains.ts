@@ -28,11 +28,15 @@ export interface RecallAggregate {
  * 效果证据四卡（纯函数）：首页与接入页共用同一口径，全部来自内核审计/记忆账本。
  *  · Token 节省：recall 审计真实省量 ÷（省量 + 注入），与模型成本节省同源；
  *    旧账（无 saved_tokens 字段）无法核算比例 → 如实「未采样」，不拿固定预算硬套。
- *  · 效率提升：跨会话召回次数与累计命中条数（recall.detail.hits）
- *  · 跨 Agent 复用：记忆主表条数 + 共享 project_id 域数（19.4）
+ *  · 记忆命中总量：累计命中条数（recall.detail.hits）+ 召回次数（本卡是计数，不是相对提升幅度）
+ *  · 按项目共享：记忆主表条数 + 共享 project_id 域数（共享单元是项目，不是 Agent）
  *  · 模型成本节省：召回审计持久化的 saved_tokens × 参数快照单价（与召回回显 money 同口径）。
  *    旧实现读 llm_proxy/llm_fallback 的 detail.cost，但真实账本里没有这类审计 → 永远「未取数」；
  *    真实花费/省量其实都由 recall 审计的 injected_tokens/saved_tokens 累加得出（rollupRecalls）。
+ * 【2026-12-13 口径修正】省量/金额的对照基线是「每次召回都把全量记忆塞给模型」（corpus−injected），
+ *    真实系统从不这么做，数值天然接近 100%、金额虚高；故 Token 节省与模型成本两卡必须在卡面
+ *    明示这是假设基线下的虚拟节省，不伪造一个真实基线。原名「效率提升 / 跨 Agent 复用」
+ *    名实不符（一个只是累计计数、一个跟 Agent 无关），改为「记忆命中总量 / 按项目共享」。
  * 账本为空 → 显「未取数 / 未采样」并说明原因，绝不回退示例数字。
  */
 export function computeOnboardGains(
@@ -110,32 +114,32 @@ export function computeOnboardGains(
     ? {
         // 0 省额时不再显示「-0%」（负零是计算痕迹，不是人话）；节省率本身是正数，不加负号
         icon: '🪙', title: 'Token 节省', big: savedPct && savedPct > 0 ? `${savedPctText}%` : '0%',
-        desc: `全部历史共 <b>${sampledCount} 次召回</b>，实注入 <b>${groupNum(sampledInjected)}t</b>、少注入 <b>${groupNum(sampledSaved)}t</b>；省量占「省量 + 注入」的比例（今日值见右栏）`,
-        src: '内核账本 · 全部历史 · 省量占省量加注入',
+        desc: `全部历史共 <b>${sampledCount} 次召回</b>，实注入 <b>${groupNum(sampledInjected)}t</b>、少注入 <b>${groupNum(sampledSaved)}t</b>；「少注入」是假设每次都把整库交给模型、实际只取少量记忆的差额，并非真实发生的节省（今日值见右栏）`,
+        src: '内核账本 · 假设整库交付下的虚拟省量',
       }
     : {
         icon: '🪙', title: 'Token 节省', big: '未采样',
         desc: recalls.length > 0
           ? '现有召回账本未记录省量与注入量（旧账）· 发起新一轮召回后自动采样'
           : '暂无召回账本 · 发起召回后自动累计',
-        src: '内核账本 · 省量占省量加注入',
+        src: '内核账本 · 假设整库交付下的虚拟省量',
       };
 
   const g2: Gain = recalls.length > 0
     ? {
-        icon: '⚡', title: '效率提升', big: `${hitsSum} 次命中`,
-        desc: `跨会话召回 <b>${recalls.length} 次</b>，累计命中 <b>${hitsSum} 条</b>记忆；踩过的坑、定过的决策不用重复交代`,
+        icon: '⚡', title: '记忆命中总量', big: `${hitsSum} 条命中`,
+        desc: `累计召回 <b>${recalls.length} 次</b>、命中 <b>${hitsSum} 条</b>记忆（这是累计计数，不是相对提升幅度）；踩过的坑、定过的决策不用重复交代`,
         src: '内核账本 · 每次命中实算',
       }
-    : { icon: '⚡', title: '效率提升', big: '未取数', desc: '暂无召回账本 · 发起召回后自动累计', src: '内核账本 · 每次命中实算' };
+    : { icon: '⚡', title: '记忆命中总量', big: '未取数', desc: '暂无召回账本 · 发起召回后自动累计', src: '内核账本 · 每次命中实算' };
 
   const g3: Gain = memories.length > 0
     ? {
-        icon: '🔁', title: '跨 Agent 复用', big: `${memories.length} 条 · ${projects} 域`,
-        desc: `一次写入，多个 Agent 都能命中；目前 <b>${projects} 个</b>项目共用这批记忆`,
+        icon: '🔁', title: '按项目共享', big: `${memories.length} 条 · ${projects} 域`,
+        desc: `一次写入，同项目内的 Agent 都能命中；目前这批记忆分布在 <b>${projects} 个</b>项目域（共享单元是项目，不代表真的发生过跨 Agent 调用）`,
         src: '内核账本 · 按项目统计',
       }
-    : { icon: '🔁', title: '跨 Agent 复用', big: '未取数', desc: '暂无记忆账本 · 写入记忆后自动累计', src: '内核账本 · 按项目统计' };
+    : { icon: '🔁', title: '按项目共享', big: '未取数', desc: '暂无记忆账本 · 写入记忆后自动累计', src: '内核账本 · 按项目统计' };
 
   const g4: Gain = rollup.all_calls > 0
     ? {
@@ -144,11 +148,11 @@ export function computeOnboardGains(
           ? `${groupNum(savedTokens)}t（未设单价）`
           : formatCny(savedCny),
         desc: savedCny === null
-          ? `累计共 <b>${rollup.all_calls} 次召回</b>，累计少注入 <b>${groupNum(savedTokens)}t</b>；还没设置单价，金额就先不估算——到「治理 → 全局参数 → 成本与配额」填一次「成本单价」，这张卡就按同一份单价折算`
-          : `累计共 <b>${rollup.all_calls} 次召回</b>，累计少注入 <b>${groupNum(savedTokens)}t</b>；金额按「全局参数」里的单价（¥${price}/百万词元）折算，属估算值`,
-        src: '内核账本 · 按「全局参数」单价折算',
+          ? `累计共 <b>${rollup.all_calls} 次召回</b>，累计少注入 <b>${groupNum(savedTokens)}t</b>；这是假设每次都把整库交给模型才产生的虚拟节省，实际并未发生。还没设置单价，金额先不估算——到「治理 → 全局参数 → 成本与配额」填一次「成本单价」，这张卡就按同一份单价折算`
+          : `累计共 <b>${rollup.all_calls} 次召回</b>，累计少注入 <b>${groupNum(savedTokens)}t</b>；这是假设每次都把整库交给模型才产生的虚拟节省，实际并未发生，别当成真省下的钱。金额按「全局参数」里的单价（¥${price}/百万词元）折算，属估算值`,
+        src: '内核账本 · 按单价折算的虚拟省额（假设整库交付）',
       }
-    : { icon: '💸', title: '模型成本节省', big: '未取数', desc: '暂无召回账本 · 发起召回后自动累计真实省量', src: '内核账本 · 按「全局参数」单价折算' };
+    : { icon: '💸', title: '模型成本节省', big: '未取数', desc: '暂无召回账本 · 发起召回后自动累计真实省量', src: '内核账本 · 按单价折算的虚拟省额（假设整库交付）' };
 
   return [g1, g2, g3, g4];
 }
@@ -156,9 +160,9 @@ export function computeOnboardGains(
 /** 未加载/账本不可达时的四卡占位（全「—」，真实语义：账本为空） */
 export function emptyOnboardGains(): Gain[] {
   return [
-    { icon: '🪙', title: 'Token 节省', big: '未采样', desc: '暂无召回账本 · 发起召回后自动累计', src: '内核账本 · 省量占省量加注入' },
-    { icon: '⚡', title: '效率提升', big: '未取数', desc: '暂无召回账本 · 发起召回后自动累计', src: '内核账本 · 每次命中实算' },
-    { icon: '🔁', title: '跨 Agent 复用', big: '未取数', desc: '暂无记忆账本 · 写入记忆后自动累计', src: '内核账本 · 按项目统计' },
-    { icon: '💸', title: '模型成本节省', big: '未取数', desc: '暂无召回账本 · 发起召回后自动累计真实省量', src: '内核账本 · 按单价折算' },
+    { icon: '🪙', title: 'Token 节省', big: '未采样', desc: '暂无召回账本 · 发起召回后自动累计', src: '内核账本 · 假设整库交付下的虚拟省量' },
+    { icon: '⚡', title: '记忆命中总量', big: '未取数', desc: '暂无召回账本 · 发起召回后自动累计', src: '内核账本 · 每次命中实算' },
+    { icon: '🔁', title: '按项目共享', big: '未取数', desc: '暂无记忆账本 · 写入记忆后自动累计', src: '内核账本 · 按项目统计' },
+    { icon: '💸', title: '模型成本节省', big: '未取数', desc: '暂无召回账本 · 发起召回后自动累计真实省量', src: '内核账本 · 按单价折算的虚拟省额（假设整库交付）' },
   ];
 }

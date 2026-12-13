@@ -7,7 +7,7 @@ import { basename, dirname, join } from 'node:path';
 import {
   MCP_CLIENT_HEADER_NAME, MCP_CLIENT_SPECS, MCP_ENDPOINT, MCP_RECALL_GATE_HEADER_NAME,
   MCP_RECALL_GATE_HEADER_VALUE, mergeMcpJsonConfig, mergeMcpTomlConfig,
-  mergeMcpYamlConfig,
+  mergeMcpYamlConfig, mergeMcpYamlMapConfig,
   normalizeConfigText, probeClientConfig, renderMcpSnippet, specOfMcpClient,
   type McpClientSpec, type McpStdioTarget, type McpTransport, type McpWireState,
 } from '../agentOnboard/mcpClients.ts';
@@ -172,7 +172,8 @@ export function resolveAppDataDir(home = homedir()): string {
   return standard;
 }
 
-/** ~ → home；%APPDATA%/ → Roaming；其它相对路径按 home 拼接 */
+/** ~ → home；%APPDATA%/ → Roaming；`%LOCALAPPDATA%/`、`%ProgramFiles%`、`%ProgramFiles(x86)%` 按系统布局推导；
+ *  已是绝对路径（含盘符或 UNC）原样透传——配置候选里可能出现安装目录绝对路径。 */
 export function expandHome(
   rel: string,
   home = homedir(),
@@ -181,7 +182,44 @@ export function expandHome(
   if (rel === '~') return home;
   if (rel.startsWith('~/')) return join(home, rel.slice(2));
   if (rel.startsWith('%APPDATA%/')) return join(appData, rel.slice('%APPDATA%/'.length));
+  if (rel.startsWith('%LOCALAPPDATA%/')) return join(home, 'AppData', 'Local', rel.slice('%LOCALAPPDATA%/'.length));
+  if (rel.startsWith('%ProgramFiles(x86)%/')) {
+    return join(process.env['ProgramFiles(x86)'] || 'C:/Program Files (x86)', rel.slice('%ProgramFiles(x86)%/'.length));
+  }
+  if (rel.startsWith('%ProgramFiles%/')) {
+    return join(process.env.ProgramFiles || 'C:/Program Files', rel.slice('%ProgramFiles%/'.length));
+  }
+  if (/^[A-Za-z]:[\\/]/.test(rel) || rel.startsWith('\\\\')) return rel;
   return join(home, rel);
+}
+
+/** 安装根前缀展开：`Programs/…`、`Program Files/…` 逐盘找（与 agentDetect 安装探测同口径，不写死盘符）。
+ *  只用于配置候选解析；非 Windows 或普通相对路径由 expandHome 处理。 */
+function expandInstallCandidate(rel: string, home: string, appData: string): string[] {
+  const m = /^(Programs|Program Files(?: \(x86\))?)\/(.+)$/i.exec(rel);
+  if (!m || process.platform !== 'win32') return [expandHome(rel, home, appData)];
+  const sub = `${m[1]}\\${m[2].replace(/\//g, '\\')}`;
+  const out: string[] = [];
+  for (const d of ['C', 'D', 'E', 'F', 'G']) out.push(`${d}:\\${sub}`);
+  return out;
+}
+
+/**
+ * 解析配方真实配置文件路径（2026-12-12）：
+ *  · configCandidates 按顺序取**第一个真实存在**的；都不存在时取第一个（新建时用，写盘会被
+ *    writeConfigAtomically 的「目录必须已存在」再拦一次，不会凭空造客户端目录）；
+ *  · 没有 candidates 时退回 configPath；configPath 为 null → null。
+ */
+export function resolveSpecConfigPath(
+  spec: McpClientSpec, home = homedir(), appData = resolveAppDataDir(home),
+): string | null {
+  const candidates = spec.configCandidates?.length
+    ? spec.configCandidates
+    : (spec.configPath ? [spec.configPath] : []);
+  if (candidates.length === 0) return null;
+  const expanded: string[] = [];
+  for (const c of candidates) expanded.push(...expandInstallCandidate(c, home, appData));
+  return expanded.find((p) => existsSync(p)) ?? expanded[0];
 }
 
 /**
@@ -257,6 +295,32 @@ function extractStoredBearer(format: McpClientSpec['format'], text: string | nul
     const m = /Authorization:\s*Bearer\s+([^\s#]+)/.exec(scoped);
     return m?.[1]?.trim() ?? null;
   }
+  if (format === 'yaml-map') {
+    // 映射式 YAML（Hermes config.yaml）：只取 mcp_servers.<本服务> 块内的令牌，
+    // 不碰同文件里的 provider / model 密钥（与 probeYamlMapConfig 同一定位口径）。
+    const lines = text.split(/\r?\n/);
+    const esc = serverKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const indentOf = (l: string): number => (/^(\s*)/.exec(l)?.[1] ?? '').length;
+    const top = lines.findIndex((l) => /^mcp_servers\s*:/.test(l));
+    if (top < 0) return null;
+    let topEnd = lines.length;
+    for (let i = top + 1; i < lines.length; i += 1) {
+      if (lines[i].trim() && indentOf(lines[i]) === 0) { topEnd = i; break; }
+    }
+    const entryRe = new RegExp(`^(\\s+)(?:"|')?${esc}(?:"|')?\\s*:`);
+    let start = -1;
+    let entryIndent = 0;
+    for (let i = top + 1; i < topEnd; i += 1) {
+      if (entryRe.test(lines[i])) { start = i; entryIndent = indentOf(lines[i]); break; }
+    }
+    if (start < 0) return null;
+    let end = topEnd;
+    for (let i = start + 1; i < topEnd; i += 1) {
+      if (lines[i].trim() && indentOf(lines[i]) <= entryIndent) { end = i; break; }
+    }
+    const scoped = lines.slice(start, end).join('\n');
+    return /^\s*Authorization\s*:\s*['"]?Bearer\s+([^\s'"#]+)/im.exec(scoped)?.[1]?.trim() ?? null;
+  }
   return null;
 }
 
@@ -307,7 +371,13 @@ export function scanMcpClients(options: {
   const appData = options.appData ?? resolveAppDataDir(home);
   const endpoint = options.endpoint ?? MCP_ENDPOINT;
   const clients: McpClientStatus[] = MCP_CLIENT_SPECS.map((spec) => {
-    const path = spec.configPath ? expandHome(spec.configPath, home, appData) : null;
+    const path = resolveSpecConfigPath(spec, home, appData);
+    // 展示路径：候选解析过的（配置在安装目录里，如 Hermes）显示真实落地位置，否则用配方里的 `~/…` 写法
+    const displayPath = spec.configPath
+      ? (spec.configCandidates && path
+        ? (path.startsWith(home) ? `~${path.slice(home.length).replace(/\\/g, '/')}` : path.replace(/\\/g, '/'))
+        : spec.configPath)
+      : null;
     const configExists = path !== null && existsSync(path);
     // 程序/数据目录证据：SCNet 这类客户端 MCP 配置文件要用户第一次用 MCP 才生成，
     // 只有 ~/.pi 目录时旧口径判成「仅痕迹、可能已卸载」→ 清单里看不到，用户以为没识别到。
@@ -329,7 +399,7 @@ export function scanMcpClients(options: {
     }
     const base = {
       id: spec.id, name: spec.name, badge: spec.badge, format: spec.format, writable: spec.writable,
-      displayPath: spec.configPath ?? null, path, installed, installEvidence, rulesHint: spec.rulesHint,
+      displayPath, path, installed, installEvidence, rulesHint: spec.rulesHint,
       ...(configMtime !== undefined ? { configMtime } : {}),
       ...(configSize !== undefined ? { configSize } : {}),
       ...(spec.note ? { note: spec.note } : {}),
@@ -466,7 +536,8 @@ export function readStoredToken(
   }
   const home = options.home ?? homedir();
   const appData = options.appData ?? resolveAppDataDir(home);
-  const path = expandHome(spec.configPath, home, appData);
+  const path = resolveSpecConfigPath(spec, home, appData);
+  if (!path) return null;
   const read = readConfig(path, spec.format);
   if (read.error) return null;
   const stored = extractStoredBearer(spec.format, read.text, spec.serverKey);
@@ -514,7 +585,8 @@ function wireMcpRow(
     }
     stdio = { bridgePath: options.bridgePath, pointerPath: options.pointerPath, endpoint };
   }
-  const path = expandHome(spec.configPath, home, appData);
+  const path = resolveSpecConfigPath(spec, home, appData);
+  if (!path) return { ok: false, error: '该客户端没有可解析的配置文件路径（未安装或仅手工接入）' };
   const read = readConfig(path, spec.format);
   if (read.error) return { ok: false, error: read.error };
   const probe = probeClientConfig(spec, read.text, endpoint);
@@ -549,7 +621,9 @@ function wireMcpRow(
       ? mergeMcpTomlConfig(read.text, spec, endpoint, token, stdio)
       : spec.format === 'yaml'
         ? mergeMcpYamlConfig(read.text, spec, endpoint, token)
-        : mergeMcpJsonConfig(read.text, spec, endpoint, token, stdio);
+        : spec.format === 'yaml-map'
+          ? mergeMcpYamlMapConfig(read.text, spec, endpoint, token)
+          : mergeMcpJsonConfig(read.text, spec, endpoint, token, stdio);
   } catch (e) {
     return { ok: false, error: String((e as Error)?.message ?? e) };
   }
@@ -645,7 +719,8 @@ export function enableMcpClient(
   const home = options.home ?? homedir();
   const appData = options.appData ?? resolveAppDataDir(home);
   const endpoint = options.endpoint ?? MCP_ENDPOINT;
-  const path = expandHome(spec.configPath, home, appData);
+  const path = resolveSpecConfigPath(spec, home, appData);
+  if (!path) return { ok: false, error: '该客户端没有可解析的配置文件路径（请先完成接入）' };
   const read = readConfig(path, spec.format);
   if (read.error) return { ok: false, path, error: read.error };
   if (read.text === null) return { ok: false, path, error: '配置文件不存在，请先完成接入' };

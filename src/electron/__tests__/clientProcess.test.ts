@@ -27,6 +27,18 @@ describe('T6 · matchRunningClients', () => {
     expect(r.codex).toBe(true);
   });
 
+  // 2026-12-13：Hermes 是两个 agent，进程名必须分开判，不能互相串。
+  it('Hermes：商店版（Hermes Agent）与 CN 桌面端（hermes-agent-cn-desktop）各判各的', () => {
+    const plain = matchRunningClients(['Hermes Agent.exe']);
+    expect(plain['hermes-agent']).toBe(true);
+    expect(plain.hermes).toBe(false);
+    const cn = matchRunningClients(['hermes-agent-cn-desktop.exe']);
+    expect(cn.hermes).toBe(true);
+    expect(cn['hermes-agent']).toBe(false);
+    expect(CLIENT_PROCESS_NAMES['hermes-agent']).toBeDefined();
+    expect(CLIENT_PROCESS_NAMES.hermes).toBeDefined();
+  });
+
   it('无可靠桌面进程的 Gemini CLI / Qwen 不给运行态（不在结果里，绝不误报未启动）', () => {
     const r = matchRunningClients(['node.exe']);
     expect('gemini-cli' in r).toBe(false);
@@ -54,9 +66,9 @@ describe('T6 · matchRunningClients', () => {
     expect(normalizeProcessName('codex-windows-sandbox-service')).toBe('codex-windows-sandbox-service');
   });
 
-  it('映射表包含所有已确认 exe 名的客户端（含 claude-code / codex / scnet）', () => {
+  it('映射表包含所有已确认 exe 名的客户端（含 claude-code / codex / scnet / 两个 Hermes）', () => {
     expect(Object.keys(CLIENT_PROCESS_NAMES).sort()).toEqual(
-      ['claude-code', 'codex', 'cursor', 'deepseek-harness', 'qoder-cn', 'scnet', 'trae-cn', 'workbuddy', 'zcode'],
+      ['claude-code', 'codex', 'cursor', 'deepseek-harness', 'hermes', 'hermes-agent', 'qoder-cn', 'scnet', 'trae-cn', 'workbuddy', 'zcode'],
     );
   });
 

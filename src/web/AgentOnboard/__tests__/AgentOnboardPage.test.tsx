@@ -5,6 +5,8 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { AgentOnboardPage } from '../AgentOnboardPage.tsx';
 import { ONBOARD_AUTOSCAN_KEY } from '../autoOnboard.ts';
 import { ONBOARD_STATE_KEY, writeOnboardState } from '../onboardState.ts';
@@ -75,14 +77,27 @@ type BackendReply = { ok: boolean; [k: string]: unknown };
 const realFetch = globalThis.fetch;
 
 function mockAgentBackend(route: (path: string) => BackendReply, cards: Array<Record<string, unknown>> = []) {
-  (globalThis as unknown as { fetch: typeof fetch }).fetch = ((input: RequestInfo | URL) => {
+  // 按真实契约维护内存卡片表：DELETE /agents/<name> 后 GET /agents 不再返回该卡
+  // （页面在账本合并后会回刷 /agents，静态名单会把「已撤销」的卡重新刷成已连接）
+  const live = [...cards];
+  (globalThis as unknown as { fetch: typeof fetch }).fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url;
     const path = url.replace(/^https?:\/\/[^/]+/, '').split('?')[0];
-    const body: BackendReply = path === '/agents'
-      ? { ok: true, cards }
-      : path === '/audit'
-        ? { ok: true, audit: [] }
-        : route(path);
+    const method = (init?.method ?? 'GET').toUpperCase();
+    const del = method === 'DELETE' ? path.match(/^\/agents\/([^/]+)$/) : null;
+    let body: BackendReply;
+    if (path === '/agents' && method === 'GET') {
+      body = { ok: true, cards: live };
+    } else if (del) {
+      const name = decodeURIComponent(del[1]);
+      const i = live.findIndex((c) => String(c.agent_name) === name);
+      if (i >= 0) live.splice(i, 1);
+      body = { ok: true };
+    } else if (path === '/audit') {
+      body = { ok: true, audit: [] };
+    } else {
+      body = route(path);
+    }
     return Promise.resolve({
       ok: body.ok, status: body.ok ? 200 : 422,
       json: () => Promise.resolve(body),
@@ -117,7 +132,15 @@ describe('AgentOnboardPage', () => {
     expect(document.querySelector('#gains')).toBeNull();
     expect(document.querySelectorAll('#found > .found')).toHaveLength(3);
     // 批次48：设计稿三步流水线（af-steps），不再有旧四段进度条
-    expect(document.querySelectorAll('[data-testid="pipeline-steps"] .af-step')).toHaveLength(3);
+    expect(document.querySelectorAll('[data-testid="pipeline-steps"] .af-step')).toHaveLength(4);
+    // 2026-12-12：四张卡必须排成一行——容器同时带 pipeline 与 af-steps，
+    // 而 connPage.css（后 import）的 .pipeline 是 3 列 grid；theme.css 必须用
+    // .pipeline.af-steps 提权锁成 flex，否则第 4 张会掉到第二行。
+    const pipeline = document.querySelector('[data-testid="pipeline-steps"]')!;
+    expect(pipeline.classList.contains('pipeline')).toBe(true);
+    expect(pipeline.classList.contains('af-steps')).toBe(true);
+    const css = readFileSync(join(process.cwd(), 'src', 'web', 'AgentOnboard', 'theme.css'), 'utf8');
+    expect(css).toMatch(/\.pipeline\.af-steps\s*\{[^}]*display:\s*flex/);
     expect(document.querySelector('#formBadge')?.textContent).toContain('当前端');
     expect(screen.getAllByText('deepseek harness').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Codex').length).toBeGreaterThan(0);
@@ -288,7 +311,7 @@ describe('AgentOnboardPage', () => {
     await userEvent.click(screen.getByRole('button', { name: /⚡ 自动发现并接入本机 Agent/ }));
 
     await waitFor(() => {
-      expect(document.querySelectorAll('[data-testid="pipeline-steps"] .af-step[data-state="done"]')).toHaveLength(3);
+      expect(document.querySelectorAll('[data-testid="pipeline-steps"] .af-step[data-state="done"]')).toHaveLength(4);
     }, { timeout: 4000 });
     await waitFor(() => {
       expect(screen.getByText(/完成 · 发现并绑定 3 个 · 宿主真扫/)).toBeInTheDocument();
@@ -300,6 +323,20 @@ describe('AgentOnboardPage', () => {
     expect(document.querySelectorAll('#found > .found')).toHaveLength(3);
     // 持久化生效：再次进入可直接恢复
     expect(localStorage.getItem('agentOnboardState')).toContain('deepseek harness');
+  });
+
+  it('后端没给接入回执：不把「没拿到」写成全部已降级，等真值刷新', async () => {
+    mockAgentBackend((path) => (path === '/discover' ? { ok: true, cards: [] } : { ok: false, reason: 'unexpected' }));
+    mockHostScan([
+      { name: 'deepseek harness', badge: 'p0', label: 'MVP·P0', source: 'deepseek.exe', signal: 'proc' },
+      { name: 'Codex', badge: 'p2', label: '兜底·P2', source: 'codex.exe', signal: 'proc' },
+    ]);
+    render(<AgentOnboardPage />);
+    await userEvent.click(screen.getByRole('button', { name: /⚡ 自动发现并接入本机 Agent/ }));
+    await waitFor(() => expect(screen.getByText(/一键接入完成/)).toBeInTheDocument(), { timeout: 4000 });
+    const cards = Array.from(document.querySelectorAll('#cards > .af-panel')) as HTMLElement[];
+    expect(cards.length).toBeGreaterThan(0);
+    for (const c of cards) expect(c.textContent ?? '').not.toContain('已降级');
   });
 
   it('撤销自动绑定 → 该卡片回到未配置（R9）', async () => {

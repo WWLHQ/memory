@@ -3,10 +3,11 @@
 import { describe, expect, test } from 'vitest';
 import {
   MCP_BRIDGE_FILE_NAME, MCP_CLIENT_SPECS, MCP_ENDPOINT, MCP_RECALL_GATE_HEADER_NAME,
-  MCP_RECALL_GATE_HEADER_VALUE, buildMcpEntry, buildStdioMcpEntry, impliedTransport, isStdioEntry,
-  isStrictGateValue, mcpHeaderPairs, mergeMcpJsonConfig, mergeMcpTomlConfig, mergeMcpYamlConfig,
+  MCP_RECALL_GATE_HEADER_VALUE, buildMcpEntry, buildStdioMcpEntry, findMcpSpecByName, impliedTransport,
+  isStdioEntry, isStrictGateValue, mcpHeaderPairs, mergeMcpJsonConfig, mergeMcpTomlConfig,
+  mergeMcpYamlConfig, mergeMcpYamlMapConfig,
   normalizeConfigText, probeClientConfig, probeJsonConfig, probeTomlConfig, probeYamlConfig,
-  renderMcpSnippet, specOfMcpClient,
+  probeYamlMapConfig, renderMcpSnippet, specOfMcpClient, hasMcpConfigSurface,
 } from '../mcpClients.ts';
 
 const TOKEN = 'test-token-abc123';
@@ -17,6 +18,27 @@ const claude = specOfMcpClient('claude-code');
 const codex = specOfMcpClient('codex');
 const trae = specOfMcpClient('trae-cn');
 
+describe('hasMcpConfigSurface（2026-12-12：纯文案 Agent 不算待验证）', () => {
+  test('有可写配置面的 Agent → true（大小写/空白不敏感）', () => {
+    expect(hasMcpConfigSurface('Codex')).toBe(true);
+    expect(hasMcpConfigSurface(' Trae Code CN ')).toBe(true);
+    expect(hasMcpConfigSurface('deepseek harness')).toBe(true);
+  });
+
+  test('两个 Hermes 是不同 agent：各自命中自己的配方，不互为别名', () => {
+    expect(hasMcpConfigSurface('Hermes Agent CN Desktop')).toBe(true);
+    expect(hasMcpConfigSurface('Hermes Agent')).toBe(true);
+    expect(hasMcpConfigSurface(' hermes ')).toBe(true);
+    expect(findMcpSpecByName('Hermes Agent')?.id).toBe('hermes-agent');
+    expect(findMcpSpecByName('Hermes Agent CN Desktop')?.id).toBe('hermes');
+    expect(findMcpSpecByName('Hermes Agent')?.configPath).toBe('%LOCALAPPDATA%/hermes/config.yaml');
+  });
+
+  test('确实没有 MCP 配置面的纯文案 Agent → false（CodeBuddy）', () => {
+    expect(hasMcpConfigSurface('CodeBuddy CN')).toBe(false);
+  });
+});
+
 describe('配方常量', () => {
   test('端点固定 127.0.0.1:8204/mcp；客户端 id 唯一', () => {
     expect(EP).toBe('http://127.0.0.1:8204/mcp');
@@ -26,8 +48,8 @@ describe('配方常量', () => {
     expect(MCP_CLIENT_SPECS.find((s) => s.id === 'codex')?.format).toBe('toml');
   });
 
-  test('批次27 + 2026-11-28：JSON/TOML/YAML 已知结构客户端均可一键写入（含 Zcode / deepseek harness / SCNet）', () => {
-    for (const id of ['qoder-cn', 'claude-code', 'cursor', 'gemini-cli', 'qwen-code', 'codex', 'trae-cn', 'workbuddy', 'zcode', 'deepseek-harness', 'scnet']) {
+  test('批次27 + 2026-11-28：JSON/TOML/YAML 已知结构客户端均可一键写入（含 Zcode / deepseek harness / SCNet / Hermes）', () => {
+    for (const id of ['qoder-cn', 'claude-code', 'cursor', 'gemini-cli', 'qwen-code', 'codex', 'trae-cn', 'workbuddy', 'zcode', 'deepseek-harness', 'scnet', 'hermes', 'hermes-agent']) {
       expect(specOfMcpClient(id).writable).toBe(true);
       expect(specOfMcpClient(id).connectHint.length).toBeGreaterThan(0);
     }
@@ -683,5 +705,104 @@ describe('impliedTransport（读不到配置时由规格推导形态，不留「
     expect(impliedTransport({
       ...codex, format: 'unknown', inheritsFrom: undefined,
     })).toBeUndefined();
+  });
+});
+
+describe('映射式 YAML（2026-12-12：Hermes config.yaml 的 mcp_servers）', () => {
+  const hermes = specOfMcpClient('hermes');
+  const BASE = [
+    '_config_version: 3',
+    'model:',
+    '  name: deepseek-chat',
+    'providers:',
+    '  deepseek:',
+    '    api_key: "sk-should-not-be-touched"',
+    '',
+  ].join('\n');
+
+  test('配方：Hermes 用 yaml-map、可写、配置在安装目录（候选不写死盘符）', () => {
+    expect(hermes.format).toBe('yaml-map');
+    expect(hermes.writable).toBe(true);
+    expect(hermes.serverKey).toBe('MultiAgent Memory');
+    expect(hermes.configCandidates?.some((c) => c.startsWith('Programs/'))).toBe(true);
+    expect(impliedTransport(hermes)).toBe('http');
+  });
+
+  test('探测：没有 mcp_servers / 没有本条目 → missing_entry；null → no_config', () => {
+    expect(probeYamlMapConfig(null, hermes, EP).state).toBe('no_config');
+    expect(probeYamlMapConfig(BASE, hermes, EP).state).toBe('missing_entry');
+    const other = `${BASE}mcp_servers:\n  filesystem:\n    url: "http://x/mcp"\n`;
+    expect(probeYamlMapConfig(other, hermes, EP).state).toBe('missing_entry');
+  });
+
+  test('合并：无 mcp_servers → 追加整段，原有模型/密钥/注释一个字都不动；复探 wired；二次幂等', () => {
+    const withComment = `${BASE}# 用户自己的注释\n`;
+    const out = mergeMcpYamlMapConfig(withComment, hermes, EP, TOKEN);
+    expect(out.changed).toBe(true);
+    expect(out.text.startsWith(withComment.trimEnd())).toBe(true);
+    expect(out.text).toContain('sk-should-not-be-touched');
+    expect(out.text).toContain('# 用户自己的注释');
+    expect(out.text).toContain('mcp_servers:');
+    expect(out.text).toContain(`  ${hermes.serverKey}:`);
+    expect(out.text.match(new RegExp(TOKEN, 'g'))).toHaveLength(1);
+    const p = probeYamlMapConfig(out.text, hermes, EP);
+    expect(p).toMatchObject({ state: 'wired', hasAuth: true, hasClientId: true, hasStrictGate: true, transport: 'http' });
+    const again = mergeMcpYamlMapConfig(out.text, hermes, EP, TOKEN);
+    expect(again.changed).toBe(false);
+  });
+
+  test('合并：已有 mcp_servers 与其它服务器 → 只插本条目，别的服务器原样保留', () => {
+    const original = `${BASE}mcp_servers:\n  filesystem:\n    command: "npx"\n    args: ["-y", "x"]\n`;
+    const out = mergeMcpYamlMapConfig(original, hermes, EP, TOKEN);
+    expect(out.changed).toBe(true);
+    expect(out.text).toContain('  filesystem:');
+    expect(out.text).toContain('command: "npx"');
+    expect(probeYamlMapConfig(out.text, hermes, EP).state).toBe('wired');
+  });
+
+  test('探测：老条目缺令牌 → missing_auth；补写后 wired 且保留其它头', () => {
+    const old = [
+      'mcp_servers:',
+      `  ${hermes.serverKey}:`,
+      `    url: "${EP}"`,
+      '    headers:',
+      '      X-Custom: "1"',
+      '',
+    ].join('\n');
+    expect(probeYamlMapConfig(old, hermes, EP).state).toBe('missing_auth');
+    const out = mergeMcpYamlMapConfig(old, hermes, EP, TOKEN);
+    expect(out.text).toContain('X-Custom: "1"');
+    expect(out.text).toContain('X-Memagent-Client: "hermes"');
+    expect(out.text).toContain('x-memagent-recall-gate: "strict"');
+    expect(probeYamlMapConfig(out.text, hermes, EP)).toMatchObject({ state: 'wired', hasClientId: true, hasStrictGate: true });
+  });
+
+  test('同名条目指向其它端点 → conflict；合并抛 E_CONFIG_CONFLICT（拒绝覆盖）', () => {
+    const other = `mcp_servers:\n  ${hermes.serverKey}:\n    url: "http://127.0.0.1:9999/mcp"\n`;
+    const p = probeYamlMapConfig(other, hermes, EP);
+    expect(p.state).toBe('conflict');
+    expect(p.foundUrl).toBe('http://127.0.0.1:9999/mcp');
+    expect(() => mergeMcpYamlMapConfig(other, hermes, EP, TOKEN)).toThrow('E_CONFIG_CONFLICT');
+  });
+
+  test('片段：输出可粘贴进 config.yaml 的 mcp_servers 段', () => {
+    const text = renderMcpSnippet(hermes, EP, TOKEN);
+    expect(text).toContain('mcp_servers:');
+    expect(text).toContain(`  ${hermes.serverKey}:`);
+    expect(text).toContain(`url: "${EP}"`);
+    expect(text).toContain(`Authorization: "Bearer ${TOKEN}"`);
+  });
+
+  test('Hermes 默认写法 `mcp_servers: {}`：先展开成块写法再插入（否则 YAML 非法）', () => {
+    const plain = specOfMcpClient('hermes-agent');
+    const src = ['model:', '  name: x', 'mcp_servers: {}', 'plugins:', '  enabled: []', ''].join('\n');
+    expect(probeYamlMapConfig(src, plain, EP).state).toBe('missing_entry');
+    const out = mergeMcpYamlMapConfig(src, plain, EP, TOKEN);
+    expect(out.changed).toBe(true);
+    expect(out.text).not.toContain('mcp_servers: {}');
+    expect(out.text).toContain('mcp_servers:\n  MultiAgent Memory:');
+    expect(out.text).toContain('plugins:');
+    expect(probeYamlMapConfig(out.text, plain, EP)).toMatchObject({ state: 'wired', hasClientId: true });
+    expect(mergeMcpYamlMapConfig(out.text, plain, EP, TOKEN).changed).toBe(false);
   });
 });

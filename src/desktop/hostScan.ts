@@ -105,9 +105,11 @@ export const AGENT_FINGERPRINTS: AgentFingerprint[] = [
     configPatterns: ['/.pi', 'scnet-client', 'scnet'],
   },
 
-  // ---------- 2026-12-12：市场品牌补全（用户实测本机装了却扫不到：千问 / 豆包 / CodeBuddy / Hermes / ima） ----------
+  // ---------- 2026-12-12：市场品牌补全（CodeBuddy / Hermes 等真 Agent） ----------
   // 口径：品牌条目只负责「认出已安装」，认出不等于能一键接入；没有公开 MCP 配置路径的品牌照样列出，
   // 接入侧如实显示未连通。匹配词一律取品牌专有词（≥3 字符），通用词由 agentDetect 的黑名单挡掉。
+  // **聊天类桌面端（腾讯 ima / 豆包 / 千问 / 腾讯元宝 / Kimi）不进本表**：它们没有 MCP 配置面、
+  // 不是 Agent，归「网页端接入 → APP」页签（src/shared/desktopAppClients.ts）。
   // 每条 procPatterns 供进程/卸载项匹配；mcpPatterns 供 MCP 注册表匹配；configPatterns 供 home 配置探测。
   {
     name: 'CodeBuddy CN', badge: 'p3', label: '扩展·P3',
@@ -122,32 +124,11 @@ export const AGENT_FINGERPRINTS: AgentFingerprint[] = [
     configPatterns: ['.hermes', 'hermes-agent'],
   },
   {
-    name: '千问', badge: 'p3', label: '扩展·P3',
-    // 阿里「千问」桌面端：卸载项中文名「千问」+ C:\Program Files\QianwenApp\qianwen.exe
-    procPatterns: ['qianwen'],
-    mcpPatterns: ['qianwen', '千问'],
-    configPatterns: ['.qianwen', 'qianwenapp'],
-  },
-  {
-    name: '豆包', badge: 'p3', label: '扩展·P3',
-    // 字节「豆包」桌面端：卸载项中文名「豆包」+ %LOCALAPPDATA%\Doubao
-    procPatterns: ['doubao'],
-    mcpPatterns: ['doubao', '豆包'],
-    configPatterns: ['.doubao', 'doubao'],
-  },
-  {
     // 名字不写「豆包」前缀：'豆包' 两字会成为关键词，与「豆包」桌面端撞车（同一台机器出两张卡）
     name: 'MarsCode', badge: 'p3', label: '扩展·P3',
     procPatterns: ['marscode'],
     mcpPatterns: ['marscode'],
     configPatterns: ['.marscode'],
-  },
-  {
-    name: '腾讯 ima', badge: 'p3', label: '扩展·P3',
-    // 短名 ima 只走词边界匹配（agentDetect.uninstallHit），进程侧用 ima.exe 级别的专有形态
-    procPatterns: ['ima.exe', 'ima.copilot'],
-    mcpPatterns: ['ima'],
-    configPatterns: ['.ima', 'ima.copilot'],
   },
   {
     name: '通义灵码', badge: 'p3', label: '扩展·P3',
@@ -162,12 +143,6 @@ export const AGENT_FINGERPRINTS: AgentFingerprint[] = [
     configPatterns: ['.comate'],
   },
   {
-    name: 'Kimi', badge: 'p3', label: '扩展·P3',
-    procPatterns: ['kimi'],
-    mcpPatterns: ['kimi'],
-    configPatterns: ['.kimi'],
-  },
-  {
     name: '智谱 CodeGeeX', badge: 'p3', label: '扩展·P3',
     procPatterns: ['codegeex'],
     mcpPatterns: ['codegeex', 'chatglm', 'zhipu'],
@@ -178,12 +153,6 @@ export const AGENT_FINGERPRINTS: AgentFingerprint[] = [
     procPatterns: ['minimax'],
     mcpPatterns: ['minimax'],
     configPatterns: ['.minimax'],
-  },
-  {
-    name: '腾讯元宝', badge: 'p3', label: '扩展·P3',
-    procPatterns: ['yuanbao'],
-    mcpPatterns: ['yuanbao', '元宝'],
-    configPatterns: ['.yuanbao'],
   },
   {
     name: '讯飞 iFlyCode', badge: 'p3', label: '扩展·P3',

@@ -1,4 +1,4 @@
-// 登录自动发现链路（批次16）：三路真实信号合并 + 对可写 JSON 客户端自动写入 MCP。
+﻿// 登录自动发现链路（批次16）：三路真实信号合并 + 对可写 JSON 客户端自动写入 MCP。
 //  ① hostScan:run        —— 本机进程 / MCP 注册表 / agent 配置文件（宿主真扫）
 //  ② hostAgentDetect:run —— 五路安装痕迹（CLI where/which / 安装目录 exe / 开始菜单 / 配置 / 注册表卸载项）
 //  ③ mcp:clients         —— 各 MCP 客户端配置文件真实内容（wired/missing_auth/…）
@@ -9,10 +9,11 @@ import type {
 import type { HostScanResult } from '../../desktop/hostScan.ts';
 import { hostCall, hostCapability } from '../../desktop/hostBridge.ts';
 import {
-  MCP_CLIENT_SPECS, MCP_ENDPOINT, type McpClientSpec, type McpWireState,
+  MCP_ENDPOINT, findMcpSpecByName, type McpClientSpec, type McpWireState,
 } from '../../agentOnboard/mcpClients.ts';
 import type { OnboardMcpSummary } from './onboardState.ts';
 import { currentSessionId } from '../shared/session.ts';
+import { isDesktopAppClient } from '../../shared/desktopAppClients.ts';
 
 export interface McpClientRow {
   id: string;
@@ -29,7 +30,7 @@ export interface McpClientRow {
   /** 2026-12-12 方案 A：配置是否已声明严格召回门禁头。false = 老配置，一键接入会补齐 */
   hasStrictGate?: boolean;
   /** 主进程拿该客户端配置里的令牌实测 tools/list 的结果；缺省=没读到令牌，不冒充连通 */
-  live?: { ok: boolean; status: number; tools?: number; error?: string; at: number; via?: 'config' | 'host' | 'current' };
+  live?: { ok: boolean; status: number; tools?: number; error?: string; at: number; ms?: number; via?: 'config' | 'host' | 'current' };
   tokenState?: 'live' | 'stale' | 'unknown';
 }
 
@@ -43,6 +44,8 @@ export interface DiscoverSignals {
 
 export interface HostInstallScan {
   found: InstalledAgent[];
+  /** 软证据（配置目录存在，仅证明「用过」）：不建卡，供页面区分「未安装」与「安装痕迹缺失」 */
+  softFound?: InstalledAgent[];
   probes: Record<string, string>;
   err: string | null;
 }
@@ -142,7 +145,8 @@ export async function scanLocalAgents(signals?: DiscoverSignals): Promise<LocalA
   let hostFound: HostScanResult['found'] = [];
   if (hostR.status === 'fulfilled' && hostR.value) {
     const allFound = Array.isArray(hostR.value.found) ? hostR.value.found : [];
-    hostFound = allFound.filter((f) => signalEnabled(signals, f.signal as keyof DiscoverSignals));
+    // 聊天类桌面端（ima/豆包/千问/元宝/Kimi）不是 Agent：不进 Agent 接入（2026-12-12 用户口径）
+    hostFound = allFound.filter((f) => signalEnabled(signals, f.signal as keyof DiscoverSignals) && !isDesktopAppClient(f.name));
     hostOk = hostR.value.ok === true || hostFound.length > 0;
     if (!hostR.value.ok) {
       const probes = hostR.value.probes
@@ -160,7 +164,7 @@ export async function scanLocalAgents(signals?: DiscoverSignals): Promise<LocalA
   if (installR.status === 'fulfilled' && installR.value) {
     installOk = true;
     const raw = Array.isArray(installR.value.found) ? installR.value.found : [];
-    installed = raw.filter((f) => f && typeof f.agent === 'string' && f.agent.trim());
+    installed = raw.filter((f) => f && typeof f.agent === 'string' && f.agent.trim() && !isDesktopAppClient(f.agent));
     installedProbes = installR.value.probes && typeof installR.value.probes === 'object'
       ? installR.value.probes
       : {};
@@ -191,6 +195,9 @@ export async function scanLocalAgents(signals?: DiscoverSignals): Promise<LocalA
         ok: row.live.ok === true,
         ...(row.live.error ? { reason: row.live.error } : {}),
         ...(typeof row.live.tools === 'number' ? { tools: row.live.tools } : {}),
+        // 2026-12-13：卡片统计要用真实样本（通过率/平均耗时/最近检测），这里把实测耗时与时间一并带出
+        ...(typeof row.live.ms === 'number' ? { ms: row.live.ms } : {}),
+        ...(typeof row.live.at === 'number' ? { at: row.live.at } : {}),
       };
     }
   }
@@ -207,10 +214,9 @@ export async function scanLocalAgents(signals?: DiscoverSignals): Promise<LocalA
   };
 }
 
-/** agent 名 → MCP 客户端配方（同名；未收录 → undefined） */
+/** agent 名 → MCP 客户端配方（含别名；未收录 → undefined） */
 export function mcpSpecForAgent(name: string): McpClientSpec | undefined {
-  const key = keyOf(name);
-  return MCP_CLIENT_SPECS.find((s) => keyOf(s.name) === key);
+  return findMcpSpecByName(name);
 }
 
 /**
@@ -281,3 +287,5 @@ export async function autoWireMcpForAgents(
   }
   return summary;
 }
+
+
