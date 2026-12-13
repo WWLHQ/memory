@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>MEMAGENT / LIFECYCLE OBSERVATORY — V1 横向主轴</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+ --bg:#04070e;--panel:rgba(13,20,33,.84);--panel2:rgba(16,24,39,.96);
+ --line:rgba(120,170,230,.14);--line2:rgba(120,170,230,.30);
+ --txt:#e7f0ff;--mut:#8495b3;--dim:#56647e;
+ --cy:#3ce0ff;--vi:#9b8cff;--ok:#2ff0b0;--run:#4d9bff;--warn:#ffb63d;--fail:#ff4f6d;
+ --mono:ui-monospace,"SF Mono","JetBrains Mono",Consolas,"PingFang SC","Microsoft YaHei",monospace;
+}
+body{background:radial-gradient(900px 480px at 8% -10%,rgba(60,224,255,.09),transparent 62%),radial-gradient(760px 460px at 96% 2%,rgba(155,140,255,.08),transparent 62%),linear-gradient(180deg,#050912,#04070e 70%);color:var(--txt);font-family:var(--mono);padding:22px 28px 18px;min-width:1500px;position:relative}
+body::before{content:'';position:fixed;inset:0;pointer-events:none;background-image:linear-gradient(rgba(120,170,230,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(120,170,230,.035) 1px,transparent 1px);background-size:44px 44px;mask-image:linear-gradient(180deg,#000,transparent 88%)}
+body::after{content:'';position:fixed;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(255,255,255,.012) 0 1px,transparent 1px 4px);opacity:.55}
+.frame{position:relative;z-index:1;max-width:1560px;margin:0 auto}
+.topbar{display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.brand{font-size:10px;letter-spacing:.24em;color:var(--mut)}
+.brand b{color:var(--cy);font-weight:600}
+.slash{color:var(--dim);margin:0 9px}
+.meta{font-size:10px;letter-spacing:.12em;color:var(--dim)}
+.live{color:var(--ok);margin-right:14px}
+.live i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 9px var(--ok);margin-right:6px;animation:blink 2.2s infinite}
+@keyframes blink{50%{opacity:.3}}
+.hero{display:flex;justify-content:space-between;align-items:flex-end;margin:16px 0 14px}
+h1{font-size:30px;font-weight:600;letter-spacing:.02em;line-height:1.1}
+h1 em{font-style:normal;color:var(--cy)}
+.hero .deck{font-size:12px;color:var(--mut);margin-top:7px;letter-spacing:.04em}
+.vtag{border:1px solid var(--line2);padding:6px 11px;font-size:10px;letter-spacing:.16em;color:var(--cy);background:rgba(60,224,255,.05);white-space:nowrap}
+.kpis{display:grid;grid-template-columns:repeat(5,1fr);border:1px solid var(--line);background:var(--panel)}
+.kpi{padding:11px 16px 12px;border-right:1px solid var(--line);position:relative}
+.kpi:last-child{border-right:0}
+.kpi .k{font-size:9px;letter-spacing:.18em;color:var(--dim)}
+.kpi b{display:block;font-size:25px;font-weight:600;margin-top:3px;color:#fff;line-height:1.2}
+.kpi .d{font-size:10px;color:var(--mut)}
+.kpi.alert b{color:var(--fail)}
+.kpi::after{content:'';position:absolute;left:0;bottom:0;width:0;height:1px;background:var(--cy)}
+.kpi:hover::after{width:100%}
+.stage{position:relative;margin-top:15px;border:1px solid var(--line);background:linear-gradient(180deg,rgba(10,16,28,.72),rgba(6,10,18,.72));padding:26px 22px;overflow:hidden}
+.stage .stamp{position:absolute;top:8px;left:12px;font-size:9px;letter-spacing:.2em;color:var(--dim)}
+.stage .stamp.r{left:auto;right:12px}
+.track{position:absolute;left:22px;right:22px;height:2px;background:linear-gradient(90deg,rgba(47,240,176,.2),rgba(60,224,255,.6) 22%,rgba(155,140,255,.6) 48%,rgba(255,182,61,.55) 72%,rgba(255,79,109,.5),rgba(47,240,176,.32));box-shadow:0 0 14px rgba(60,224,255,.22)}
+.track::after{content:'';position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 17px,rgba(220,245,255,.5) 17px 19px);animation:flow 1.4s linear infinite;opacity:.4}
+@keyframes flow{to{background-position:38px 0}}
+.t1{top:84px}.t2{top:256px}
+.vtrack{position:absolute;right:32px;top:84px;width:2px;height:172px;background:linear-gradient(180deg,var(--cy),var(--vi),var(--fail));box-shadow:0 0 12px rgba(60,224,255,.3)}
+.vtrack::after{content:'';position:absolute;bottom:-1px;left:-4px;border-top:8px solid var(--fail);border-left:5px solid transparent;border-right:5px solid transparent}
+.loop{position:absolute;left:32px;top:84px;width:2px;height:172px;border-left:1px dashed rgba(47,240,176,.45)}
+.loop::before{content:'';position:absolute;top:-1px;left:-4px;border-bottom:8px solid var(--ok);border-left:5px solid transparent;border-right:5px solid transparent}
+.rows{position:relative;z-index:2}
+.row{display:flex;align-items:stretch}
+.row+.row{margin-top:56px}
+.link{flex:0 0 52px;align-self:center;height:2px;position:relative;background:linear-gradient(90deg,rgba(60,224,255,.18),rgba(60,224,255,.8));box-shadow:0 0 8px rgba(60,224,255,.25)}
+.link::after{content:'';position:absolute;right:-1px;top:-4px;border-left:8px solid var(--cy);border-top:5px solid transparent;border-bottom:5px solid transparent;filter:drop-shadow(0 0 4px var(--cy))}
+.r2 .link{background:linear-gradient(270deg,rgba(60,224,255,.18),rgba(155,140,255,.8))}
+.r2 .link::after{right:auto;left:-1px;transform:rotate(180deg);border-left-color:var(--vi);filter:drop-shadow(0 0 4px var(--vi))}
+.node{flex:1;min-width:0;min-height:116px;background:linear-gradient(180deg,var(--panel2),rgba(11,17,29,.97));border:1px solid var(--line);padding:9px 11px 8px;position:relative;transition:border-color .2s,transform .2s}
+.node:hover{border-color:var(--line2);transform:translateY(-2px)}
+.node::before{content:'';position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--cy);opacity:.6}
+.node.stuck{border-color:rgba(255,79,109,.55);box-shadow:inset 0 0 24px rgba(255,79,109,.08),0 0 18px rgba(255,79,109,.16)}
+.node.stuck::before{background:var(--fail);opacity:1;box-shadow:0 0 10px var(--fail)}
+.node .flag{position:absolute;top:-1px;right:-1px;background:var(--fail);color:#160309;font-size:8px;letter-spacing:.14em;padding:2px 6px;font-weight:700}
+.nh{display:flex;align-items:baseline;gap:7px}
+.nh .idx{font-size:11px;color:var(--cy);letter-spacing:.08em}
+.nh .nm{font-size:14px;font-weight:600}
+.nh .en{margin-left:auto;font-size:8px;letter-spacing:.14em;color:var(--dim)}
+.fn{font-size:9px;color:var(--mut);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tri{display:flex;gap:12px;margin-top:9px;padding-top:7px;border-top:1px solid rgba(120,170,230,.12)}
+.tri div{display:flex;flex-direction:column;gap:1px}
+.tri span{font-size:8px;letter-spacing:.12em;color:var(--dim)}
+.tri b{font-size:15px;font-weight:600;line-height:1}
+.ok{color:var(--ok)}.run{color:var(--run)}.fail{color:var(--fail)}
+.rail{height:2px;background:rgba(120,170,230,.12);margin-top:7px;position:relative;overflow:hidden}
+.rail i{position:absolute;left:0;top:0;bottom:0;background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.rail i.r{background:var(--fail);box-shadow:0 0 8px var(--fail)}
+.meta{font-size:9px;color:var(--dim);margin-top:7px;letter-spacing:.02em}
+.meta em{font-style:normal;color:var(--line2);margin:0 4px}
+.meta b{color:#b9cbe6;font-weight:500}
+.meta .bad{color:var(--fail)}
+.foot{display:grid;grid-template-columns:1.1fr .8fr 1.3fr;gap:14px;margin-top:14px}
+.panel{position:relative;border:1px solid var(--line);background:var(--panel);padding:13px 16px 14px;min-height:150px}
+.panel::before,.panel::after{content:'';position:absolute;width:9px;height:9px;pointer-events:none}
+.panel::before{top:-1px;left:-1px;border-top:1px solid var(--cy);border-left:1px solid var(--cy);opacity:.7}
+.panel::after{bottom:-1px;right:-1px;border-bottom:1px solid var(--cy);border-right:1px solid var(--cy);opacity:.7}
+.pt{font-size:9px;letter-spacing:.2em;color:var(--dim);margin-bottom:10px}
+.dist{display:flex;align-items:center;gap:16px}
+.donut{width:98px;height:98px;border-radius:50%;flex:none;position:relative;background:conic-gradient(var(--ok) 0 18%,var(--run) 18% 60%,var(--vi) 60% 84%,var(--warn) 84% 95%,var(--fail) 95% 100%);box-shadow:0 0 20px rgba(60,224,255,.12)}
+.donut::after{content:'';position:absolute;inset:21px;border-radius:50%;background:#0a1120;border:1px solid var(--line)}
+.dlist{font-size:10px;line-height:1.9;color:var(--mut);flex:1}
+.dlist b{color:var(--txt);font-weight:500}
+.sw{display:inline-block;width:7px;height:7px;margin-right:7px}
+.leg{display:flex;flex-direction:column;gap:9px;font-size:10px;color:var(--mut)}
+.leg div{display:flex;align-items:center;gap:8px}
+.leg i{width:16px;height:2px;display:inline-block;box-shadow:0 0 7px currentColor}
+.leg b{color:var(--txt);font-weight:500}
+.alertbox{border-left:2px solid var(--fail);padding-left:12px}
+.alertbox .a{font-size:10px;color:#ffc2cb;line-height:1.8}
+.alertbox .a b{color:#fff}
+.note{margin-top:9px;padding-top:8px;border-top:1px solid var(--line);font-size:9px;color:var(--dim);line-height:1.7}
+.note b{color:var(--mut);font-weight:500}
+</style></head>
+<body>
+<div class="frame">
+ <div class="topbar">
+  <div class="brand"><b>◈ MEMAGENT</b><span class="slash">/</span>LIFECYCLE OBSERVATORY<span class="slash">/</span>P1</div>
+  <div class="meta"><span class="live"><i></i>LIVE</span>2026-12-10 10:54 CST · SNAPSHOT #2240</div>
+ </div>
+ <div class="hero">
+  <div><h1>一条记忆的<em>生命周期</em></h1><div class="deck">INGEST → REFINE → PURIFY → RECALL → ECHO → REFLECT → CONSOLIDATE → EVOLVE → SHARE → HANDOFF ↺</div></div>
+  <div class="vtag">V1 / HORIZONTAL SPINE</div>
+ </div>
+ <div class="kpis">
+  <div class="kpi"><div class="k">TOTAL MEMORIES</div><b>9,149</b><div class="d">条 · 本机真实账本</div></div>
+  <div class="kpi"><div class="k">RECALL CUMULATIVE</div><b>2,240</b><div class="d">次 · 真实累计</div></div>
+  <div class="kpi"><div class="k">RECALL TODAY</div><b>233</b><div class="d">次 · 今日</div></div>
+  <div class="kpi"><div class="k">SCAN → INJECT</div><b>8.63M<span style="font-size:12px;color:var(--mut)"> → </span>1.15K</b><div class="d">tokens · 单次估算</div></div>
+  <div class="kpi alert"><div class="k">ANOMALY NODES</div><b>02</b><div class="d">处理净化 / 沉淀 · 卡住</div></div>
+ </div>
+ <section class="stage">
+  <div class="stamp">FLOW / 01—05 →</div><div class="stamp r">← 06—10 / LOOP ↺</div>
+  <div class="track t1"></div><div class="track t2"></div>
+  <div class="vtrack"></div><div class="loop"></div>
+  <div class="rows">
+   <div class="row r1">
+    <article class="node"><div class="nh"><span class="idx">01</span><span class="nm">记忆入口</span><span class="en">INGEST</span></div><div class="fn">write_memory() · L0-AES-GCM</div><div class="tri"><div><span>DONE</span><b class="ok">8,412</b></div><div><span>ACTIVE</span><b class="run">521</b></div><div><span>FAIL</span><b class="fail">216</b></div></div><div class="rail"><i style="width:97.5%"></i></div><div class="meta">LAT <b>12ms</b><em>·</em>QUEUE <b>0</b><em>·</em>PASS <b>97.5%</b></div></article>
+    <div class="link"></div>
+    <article class="node"><div class="nh"><span class="idx">02</span><span class="nm">分层精炼</span><span class="en">REFINE</span></div><div class="fn">L1 → L6 · refine-queue</div><div class="tri"><div><span>DONE</span><b class="ok">7,980</b></div><div><span>ACTIVE</span><b class="run">389</b></div><div><span>FAIL</span><b class="fail">43</b></div></div><div class="rail"><i style="width:95.1%"></i></div><div class="meta">LAT <b>45ms</b><em>·</em>QUEUE <b>132</b><em>·</em>PASS <b>95.1%</b></div></article>
+    <div class="link"></div>
+    <article class="node stuck"><span class="flag">STALLED</span><div class="nh"><span class="idx">03</span><span class="nm">处理净化</span><span class="en">PURIFY</span></div><div class="fn">衰减 · 合并 · 冲突裁决</div><div class="tri"><div><span>DONE</span><b class="ok">7,610</b></div><div><span>ACTIVE</span><b class="run">204</b></div><div><span>FAIL</span><b class="fail">88</b></div></div><div class="rail"><i class="r" style="width:88.4%"></i></div><div class="meta">LAT <b>320ms</b><em>·</em>QUEUE <b class="bad">847</b><em>·</em>PASS <b class="bad">88.4%</b></div></article>
+    <div class="link"></div>
+    <article class="node"><div class="nh"><span class="idx">04</span><span class="nm">召回</span><span class="en">RECALL</span></div><div class="fn">recall_memory() · 语义检索</div><div class="tri"><div><span>DONE</span><b class="ok">2,240*</b></div><div><span>ACTIVE</span><b class="run">8</b></div><div><span>FAIL</span><b class="fail">12</b></div></div><div class="rail"><i style="width:99.2%"></i></div><div class="meta">LAT <b>38ms</b><em>·</em>QUEUE <b>0</b><em>·</em>PASS <b>99.2%</b></div></article>
+    <div class="link"></div>
+    <article class="node"><div class="nh"><span class="idx">05</span><span class="nm">回显</span><span class="en">ECHO</span></div><div class="fn">折叠卡 / markdown-compact</div><div class="tri"><div><span>DONE</span><b class="ok">2,231</b></div><div><span>ACTIVE</span><b class="run">6</b></div><div><span>FAIL</span><b class="fail">3</b></div></div><div class="rail"><i style="width:99.6%"></i></div><div class="meta">LAT <b>5ms</b><em>·</em>QUEUE <b>0</b><em>·</em>PASS <b>99.6%</b></div></article>
+   </div>
+   <div class="row r2">
+    <article class="node"><div class="nh"><span class="idx">10</span><span class="nm">对话共享</span><span class="en">HANDOFF</span></div><div class="fn">handoff_context() · 交接包</div><div class="tri"><div><span>DONE</span><b class="ok">264</b></div><div><span>ACTIVE</span><b class="run">9</b></div><div><span>FAIL</span><b class="fail">4</b></div></div><div class="rail"><i style="width:96.0%"></i></div><div class="meta">LAT <b>150ms</b><em>·</em>PASS <b>96.0%</b></div></article>
+    <div class="link"></div>
+    <article class="node"><div class="nh"><span class="idx">09</span><span class="nm">记忆共享</span><span class="en">SHARE</span></div><div class="fn">share_write / share_read</div><div class="tri"><div><span>DONE</span><b class="ok">287</b></div><div><span>ACTIVE</span><b class="run">14</b></div><div><span>FAIL</span><b class="fail">5</b></div></div><div class="rail"><i style="width:95.0%"></i></div><div class="meta">LAT <b>110ms</b><em>·</em>PASS <b>95.0%</b></div></article>
+    <div class="link"></div>
+    <article class="node"><div class="nh"><span class="idx">08</span><span class="nm">生长</span><span class="en">EVOLVE</span></div><div class="fn">growth_evolve() · 强化/降档</div><div class="tri"><div><span>DONE</span><b class="ok">356</b></div><div><span>ACTIVE</span><b class="run">18</b></div><div><span>FAIL</span><b class="fail">7</b></div></div><div class="rail"><i style="width:95.9%"></i></div><div class="meta">LAT <b>90ms</b><em>·</em>PASS <b>95.9%</b></div></article>
+    <div class="link"></div>
+    <article class="node stuck"><span class="flag">STALLED</span><div class="nh"><span class="idx">07</span><span class="nm">沉淀</span><span class="en">CONSOLIDATE</span></div><div class="fn">feedback() · 回写记忆</div><div class="tri"><div><span>DONE</span><b class="ok">392</b></div><div><span>ACTIVE</span><b class="run">61</b></div><div><span>FAIL</span><b class="fail">29</b></div></div><div class="rail"><i class="r" style="width:83.2%"></i></div><div class="meta">LAT <b>640ms</b><em>·</em>QUEUE <b class="bad">214</b><em>·</em>PASS <b class="bad">83.2%</b></div></article>
+    <div class="link"></div>
+    <article class="node"><div class="nh"><span class="idx">06</span><span class="nm">反思</span><span class="en">REFLECT</span></div><div class="fn">reflect_memory() · 只读综合</div><div class="tri"><div><span>DONE</span><b class="ok">418</b></div><div><span>ACTIVE</span><b class="run">23</b></div><div><span>FAIL</span><b class="fail">11</b></div></div><div class="rail"><i style="width:94.7%"></i></div><div class="meta">LAT <b>1.8s</b><em>·</em>QUEUE <b>37</b><em>·</em>PASS <b>94.7%</b></div></article>
+   </div>
+  </div>
+ </section>
+ <div class="foot">
+  <div class="panel"><div class="pt">GLOBAL OVERVIEW / 状态占比</div><div class="dist"><div class="donut"></div><div class="dlist"><div><i class="sw" style="background:var(--ok)"></i>热 HOT <b>18% · 1,647</b></div><div><i class="sw" style="background:var(--run)"></i>温 WARM <b>42% · 3,843</b></div><div><i class="sw" style="background:var(--vi)"></i>冷 COLD <b>24% · 2,196</b></div><div><i class="sw" style="background:var(--warn)"></i>归档 ARCHIVED <b>11% · 1,006</b></div><div><i class="sw" style="background:var(--fail)"></i>休眠 DORMANT <b>5% · 457</b></div></div></div></div>
+  <div class="panel"><div class="pt">LEGEND / 状态图例</div><div class="leg"><div><i style="background:var(--ok);color:var(--ok)"></i><b>DONE</b> 完成 / 正常</div><div><i style="background:var(--run);color:var(--run)"></i><b>ACTIVE</b> 进行中</div><div><i style="background:var(--warn);color:var(--warn)"></i><b>QUEUE</b> 积压 / 告警</div><div><i style="background:var(--fail);color:var(--fail)"></i><b>FAIL</b> 失败 / 卡住</div></div><div class="note"><b>口径</b>　完成/进行中/失败＝该环节条次；耗时＝单次均耗；积压＝待处理队列；通过率＝成功/(成功+失败)。</div></div>
+  <div class="panel"><div class="pt">ANOMALY TRACE / 异常定位</div><div class="alertbox"><div class="a"><b>#03 处理净化</b> — STALLED · 积压 <b>847</b> · 通过率 <b>88.4%</b> · 均耗 320ms</div><div class="a"><b>#07 沉　　淀</b> — STALLED · 积压 <b>214</b> · 通过率 <b>83.2%</b> · 均耗 640ms</div></div><div class="note"><b>来源</b>　总量 9,149、召回累计 2,240 / 今日 233、扫描 8,631,661t→注入 1,151t 为本机真实账本<span style="color:var(--warn)">*</span>；各节点明细为<b>示意数据</b>，仅用于口径演示与异常定位。<b>范围</b>　累计全量 + 今日（2026-12-10，北京时间）。</div></div>
+ </div>
+</div>
+</body></html>

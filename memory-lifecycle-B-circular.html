@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>MEMAGENT / LIFECYCLE ORBIT — V2 环形轨道</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+ --bg:#04070e;--panel:rgba(13,20,33,.84);--panel2:rgba(16,24,39,.96);
+ --line:rgba(120,170,230,.14);--line2:rgba(120,170,230,.30);
+ --txt:#e7f0ff;--mut:#8495b3;--dim:#56647e;
+ --cy:#3ce0ff;--vi:#9b8cff;--ok:#2ff0b0;--run:#4d9bff;--warn:#ffb63d;--fail:#ff4f6d;
+ --mono:ui-monospace,"SF Mono","JetBrains Mono",Consolas,"PingFang SC","Microsoft YaHei",monospace;
+}
+body{background:radial-gradient(760px 600px at 32% 46%,rgba(155,140,255,.10),transparent 62%),radial-gradient(700px 500px at 100% 0%,rgba(60,224,255,.07),transparent 60%),linear-gradient(180deg,#050912,#04070e 72%);color:var(--txt);font-family:var(--mono);padding:22px 28px 18px;min-width:1360px;position:relative}
+body::before{content:'';position:fixed;inset:0;pointer-events:none;background-image:linear-gradient(rgba(120,170,230,.03) 1px,transparent 1px),linear-gradient(90deg,rgba(120,170,230,.03) 1px,transparent 1px);background-size:40px 40px;mask-image:radial-gradient(circle at 32% 50%,#000,transparent 78%)}
+.frame{position:relative;z-index:1;max-width:1520px;margin:0 auto}
+.topbar{display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.brand{font-size:10px;letter-spacing:.24em;color:var(--mut)}
+.brand b{color:var(--vi);font-weight:600}
+.slash{color:var(--dim);margin:0 9px}
+.meta{font-size:10px;letter-spacing:.12em;color:var(--dim)}
+.live{color:var(--ok);margin-right:14px}
+.live i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 9px var(--ok);margin-right:6px;animation:blink 2.2s infinite}
+@keyframes blink{50%{opacity:.3}}
+.hero{display:flex;justify-content:space-between;align-items:flex-end;margin:15px 0 12px}
+h1{font-size:29px;font-weight:600;letter-spacing:.02em}
+h1 em{font-style:normal;color:var(--vi)}
+.hero .deck{font-size:12px;color:var(--mut);margin-top:7px}
+.vtag{border:1px solid rgba(155,140,255,.4);padding:6px 11px;font-size:10px;letter-spacing:.16em;color:var(--vi);background:rgba(155,140,255,.06);white-space:nowrap}
+.layout{display:flex;gap:20px;align-items:flex-start}
+.orbit{position:relative;width:760px;height:730px;flex:none;border:1px solid var(--line);background:radial-gradient(circle at 50% 50%,rgba(20,30,52,.45),rgba(6,10,18,.7) 70%);overflow:hidden}
+.orbit .stamp{position:absolute;top:9px;left:12px;font-size:9px;letter-spacing:.2em;color:var(--dim)}
+.sweep{position:absolute;left:120px;top:100px;width:520px;height:520px;border-radius:50%;background:conic-gradient(from 0deg,rgba(60,224,255,.20),transparent 52deg,transparent 360deg);animation:spin 7s linear infinite;opacity:.5;pointer-events:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.node{position:absolute;width:160px;padding:7px 8px 7px 10px;background:linear-gradient(180deg,var(--panel2),rgba(11,17,29,.97));border:1px solid var(--line);font-size:11px}
+.node::before{content:'';position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--cy);opacity:.7}
+.node.stuck{border-color:rgba(255,79,109,.6);box-shadow:inset 0 0 22px rgba(255,79,109,.1),0 0 18px rgba(255,79,109,.18)}
+.node.stuck::before{background:var(--fail);opacity:1;box-shadow:0 0 9px var(--fail)}
+.node .flag{position:absolute;top:-1px;right:-1px;background:var(--fail);color:#160309;font-size:8px;letter-spacing:.1em;padding:2px 5px;font-weight:700}
+.nh{display:flex;align-items:baseline;gap:5px}
+.nh i{font-style:normal;font-size:10px;color:var(--cy)}
+.nh b{font-size:12px;font-weight:600}
+.fn{font-size:8px;color:var(--mut);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tri{display:flex;justify-content:space-between;margin-top:5px;padding-top:4px;border-top:1px solid rgba(120,170,230,.12)}
+.tri b{font-size:12px;font-weight:600}
+.tri span{font-size:7px;color:var(--dim);margin-right:2px}
+.ex{font-size:8px;color:var(--dim);margin-top:4px;white-space:nowrap}
+.ok{color:var(--ok)}.run{color:var(--run)}.fail{color:var(--fail)}.bad{color:var(--fail)}
+.core{position:absolute;left:230px;top:230px;width:300px;height:300px;border-radius:50%;background:radial-gradient(circle,rgba(16,25,44,.98),rgba(8,13,24,.96));border:1px solid var(--line2);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;box-shadow:0 0 40px rgba(60,224,255,.08),inset 0 0 30px rgba(60,224,255,.05)}
+.core::before{content:'';position:absolute;inset:10px;border-radius:50%;border:1px dashed rgba(120,170,230,.18)}
+.core .lab{font-size:9px;letter-spacing:.24em;color:var(--dim)}
+.core .num{font-size:44px;font-weight:600;color:#fff;line-height:1.15;margin-top:4px}
+.core .unit{font-size:10px;color:var(--mut)}
+.core .sub{font-size:9px;color:var(--mut);margin-top:14px;line-height:1.8}
+.core .sub b{color:var(--cy);font-weight:500}
+.side{flex:1;display:flex;flex-direction:column;gap:12px;min-width:420px}
+.panel{position:relative;border:1px solid var(--line);background:var(--panel);padding:13px 16px 14px}
+.panel::before,.panel::after{content:'';position:absolute;width:9px;height:9px;pointer-events:none}
+.panel::before{top:-1px;left:-1px;border-top:1px solid var(--vi);border-left:1px solid var(--vi);opacity:.7}
+.panel::after{bottom:-1px;right:-1px;border-bottom:1px solid var(--vi);border-right:1px solid var(--vi);opacity:.7}
+.pt{font-size:9px;letter-spacing:.2em;color:var(--dim);margin-bottom:10px}
+.kpis{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line)}
+.kpi{background:#0b1220;padding:9px 12px}
+.kpi .k{font-size:8px;letter-spacing:.16em;color:var(--dim)}
+.kpi b{display:block;font-size:21px;font-weight:600;color:#fff;margin-top:2px}
+.kpi.danger b{color:var(--fail)}
+.bar{display:grid;grid-template-columns:74px 1fr 78px;gap:10px;align-items:center;font-size:10px;color:var(--mut);margin:7px 0}
+.bar .track{height:4px;background:rgba(120,170,230,.1);position:relative}
+.bar .track i{position:absolute;left:0;top:0;bottom:0;box-shadow:0 0 8px currentColor}
+.bar b{text-align:right;color:var(--txt);font-weight:500}
+.leg{display:flex;flex-wrap:wrap;gap:8px 16px;font-size:10px;color:var(--mut)}
+.leg i{display:inline-block;width:8px;height:8px;margin-right:6px}
+.alertbox{border-left:2px solid var(--fail);padding-left:12px;font-size:10px;color:#ffc2cb;line-height:1.85}
+.alertbox b{color:#fff}
+.note{margin-top:10px;padding-top:8px;border-top:1px solid var(--line);font-size:9px;color:var(--dim);line-height:1.75}
+.note b{color:var(--mut);font-weight:500}
+</style></head>
+<body>
+<div class="frame">
+ <div class="topbar">
+  <div class="brand"><b>◈ MEMAGENT</b><span class="slash">/</span>LIFECYCLE ORBIT<span class="slash">/</span>P1</div>
+  <div class="meta"><span class="live"><i></i>LIVE</span>2026-12-10 10:54 CST · SNAPSHOT #2240</div>
+ </div>
+ <div class="hero">
+  <div><h1>记忆生长的<em>闭环轨道</em></h1><div class="deck">入口 → 分层 → 净化 → 召回 → 回显 → 反思 → 沉淀 → 生长 → 记忆共享 → 对话共享 → ↺ 入口</div></div>
+  <div class="vtag">V2 / ORBITAL LOOP</div>
+ </div>
+ <div class="layout">
+  <div class="orbit">
+   <div class="stamp">ORBIT / 360° · CW ↻</div>
+   <div class="sweep"></div>
+   <svg viewBox="0 0 760 730" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2ff0b0"/><stop offset=".35" stop-color="#3ce0ff"/><stop offset=".62" stop-color="#9b8cff"/><stop offset=".82" stop-color="#ffb63d"/><stop offset="1" stop-color="#ff4f6d"/></linearGradient><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#3ce0ff"/></marker></defs>
+    <circle cx="380" cy="365" r="270" fill="none" stroke="rgba(120,170,230,.12)" stroke-width="1"/>
+    <circle cx="380" cy="365" r="300" fill="none" stroke="rgba(155,140,255,.18)" stroke-width="6" stroke-dasharray="1 9"/>
+    <circle cx="380" cy="365" r="215" fill="none" stroke="rgba(120,170,230,.10)" stroke-width="1" stroke-dasharray="3 7"/>
+    <g fill="none" stroke="url(#g)" stroke-width="2.2" marker-end="url(#ah)" opacity=".85">
+     <path d="M380 95 A270 270 0 0 1 538.7 146.6"/><path d="M538.7 146.6 A270 270 0 0 1 636.8 281.6"/><path d="M636.8 281.6 A270 270 0 0 1 636.8 448.4"/><path d="M636.8 448.4 A270 270 0 0 1 538.7 583.4"/><path d="M538.7 583.4 A270 270 0 0 1 380 635"/><path d="M380 635 A270 270 0 0 1 221.3 583.4"/><path d="M221.3 583.4 A270 270 0 0 1 123.2 448.4"/><path d="M123.2 448.4 A270 270 0 0 1 123.2 281.6"/><path d="M123.2 281.6 A270 270 0 0 1 221.3 146.6"/><path d="M221.3 146.6 A270 270 0 0 1 380 95"/>
+    </g>
+   </svg>
+   <article class="node" style="left:300px;top:51px"><div class="nh"><i>01</i><b>记忆入口</b></div><div class="fn">write_memory · L0-AES</div><div class="tri"><div><span>D</span><b class="ok">8412</b></div><div><span>A</span><b class="run">521</b></div><div><span>F</span><b class="fail">216</b></div></div><div class="ex">12ms · Q0 · 97.5%</div></article>
+   <article class="node" style="left:458px;top:102px"><div class="nh"><i>02</i><b>分层精炼</b></div><div class="fn">L1→L6 · refine-queue</div><div class="tri"><div><span>D</span><b class="ok">7980</b></div><div><span>A</span><b class="run">389</b></div><div><span>F</span><b class="fail">43</b></div></div><div class="ex">45ms · Q132 · 95.1%</div></article>
+   <article class="node stuck" style="left:556px;top:238px"><span class="flag">STALLED</span><div class="nh"><i>03</i><b>处理净化</b></div><div class="fn">衰减·合并·冲突裁决</div><div class="tri"><div><span>D</span><b class="ok">7610</b></div><div><span>A</span><b class="run">204</b></div><div><span>F</span><b class="fail">88</b></div></div><div class="ex">320ms · <span class="bad">Q847 · 88.4%</span></div></article>
+   <article class="node" style="left:556px;top:404px"><div class="nh"><i>04</i><b>召回</b></div><div class="fn">recall_memory()</div><div class="tri"><div><span>D</span><b class="ok">2240*</b></div><div><span>A</span><b class="run">8</b></div><div><span>F</span><b class="fail">12</b></div></div><div class="ex">38ms · Q0 · 99.2%</div></article>
+   <article class="node" style="left:458px;top:539px"><div class="nh"><i>05</i><b>回显</b></div><div class="fn">折叠卡 / markdown</div><div class="tri"><div><span>D</span><b class="ok">2231</b></div><div><span>A</span><b class="run">6</b></div><div><span>F</span><b class="fail">3</b></div></div><div class="ex">5ms · Q0 · 99.6%</div></article>
+   <article class="node" style="left:300px;top:591px"><div class="nh"><i>06</i><b>反思</b></div><div class="fn">reflect_memory()</div><div class="tri"><div><span>D</span><b class="ok">418</b></div><div><span>A</span><b class="run">23</b></div><div><span>F</span><b class="fail">11</b></div></div><div class="ex">1.8s · Q37 · 94.7%</div></article>
+   <article class="node stuck" style="left:141px;top:539px"><span class="flag">STALLED</span><div class="nh"><i>07</i><b>沉淀</b></div><div class="fn">feedback · 回写</div><div class="tri"><div><span>D</span><b class="ok">392</b></div><div><span>A</span><b class="run">61</b></div><div><span>F</span><b class="fail">29</b></div></div><div class="ex">640ms · <span class="bad">Q214 · 83.2%</span></div></article>
+   <article class="node" style="left:43px;top:404px"><div class="nh"><i>08</i><b>生长</b></div><div class="fn">growth_evolve()</div><div class="tri"><div><span>D</span><b class="ok">356</b></div><div><span>A</span><b class="run">18</b></div><div><span>F</span><b class="fail">7</b></div></div><div class="ex">90ms · 95.9%</div></article>
+   <article class="node" style="left:43px;top:238px"><div class="nh"><i>09</i><b>记忆共享</b></div><div class="fn">share_write / read</div><div class="tri"><div><span>D</span><b class="ok">287</b></div><div><span>A</span><b class="run">14</b></div><div><span>F</span><b class="fail">5</b></div></div><div class="ex">110ms · 95.0%</div></article>
+   <article class="node" style="left:141px;top:102px"><div class="nh"><i>10</i><b>对话共享</b></div><div class="fn">handoff_context()</div><div class="tri"><div><span>D</span><b class="ok">264</b></div><div><span>A</span><b class="run">9</b></div><div><span>F</span><b class="fail">4</b></div></div><div class="ex">150ms · 96.0%</div></article>
+   <div class="core"><div class="lab">MEMORIES IN LEDGER</div><div class="num">9,149</div><div class="unit">条 · 本机真实账本</div><div class="sub">召回累计 <b>2,240</b> 次 / 今日 <b>233</b> 次<br>扫描 <b>8.63M</b> → 注入 <b>1.15K</b> t</div></div>
+  </div>
+  <div class="side">
+   <div class="panel"><div class="pt">GLOBAL OVERVIEW / 关键指标</div><div class="kpis"><div class="kpi"><div class="k">TOTAL</div><b>9,149</b></div><div class="kpi"><div class="k">RECALL ALL</div><b>2,240</b></div><div class="kpi"><div class="k">RECALL TODAY</div><b>233</b></div><div class="kpi danger"><div class="k">ANOMALY</div><b>02</b></div></div></div>
+   <div class="panel"><div class="pt">STATUS MIX / 状态占比（示意）</div>
+    <div class="bar"><span>热 HOT</span><div class="track"><i style="width:18%;background:var(--ok);color:var(--ok)"></i></div><b>18% · 1,647</b></div>
+    <div class="bar"><span>温 WARM</span><div class="track"><i style="width:42%;background:var(--run);color:var(--run)"></i></div><b>42% · 3,843</b></div>
+    <div class="bar"><span>冷 COLD</span><div class="track"><i style="width:24%;background:var(--vi);color:var(--vi)"></i></div><b>24% · 2,196</b></div>
+    <div class="bar"><span>归档</span><div class="track"><i style="width:11%;background:var(--warn);color:var(--warn)"></i></div><b>11% · 1,006</b></div>
+    <div class="bar"><span>休眠</span><div class="track"><i style="width:5%;background:var(--fail);color:var(--fail)"></i></div><b>5% · 457</b></div>
+   </div>
+   <div class="panel"><div class="pt">LEGEND / 状态图例</div><div class="leg"><span><i style="background:var(--ok)"></i>完成/正常</span><span><i style="background:var(--run)"></i>进行中</span><span><i style="background:var(--warn)"></i>积压/告警</span><span><i style="background:var(--fail)"></i>失败/卡住</span></div><div class="note"><b>口径</b>　D/A/F＝完成/进行中/失败条次；耗时＝单次均耗；Q＝积压；通过率＝成功/(成功+失败)。</div></div>
+   <div class="panel"><div class="pt">ANOMALY / 异常定位</div><div class="alertbox"><b>#03 处理净化</b> Q847 · 88.4% · 320ms<br><b>#07 沉　　淀</b> Q214 · 83.2% · 640ms<br>两节点红圈＋STALLED 打标，环上一眼可见。</div><div class="note"><b>来源</b>　总量/召回为真实账本<span style="color:var(--warn)">*</span>，其余为<b>示意数据</b>。<b>范围</b>　累计全量 + 今日（2026-12-10 北京时间）。</div></div>
+  </div>
+ </div>
+</div>
+</body></html>

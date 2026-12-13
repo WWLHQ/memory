@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>记忆生命周期全景图 · 方案B 环形飞轮</title>
+<style>
+:root{
+  --s:1;--bg:#05080C;--panel:#0B1119;--line:#1C2836;--line2:#27394B;
+  --ink:#EAF1F8;--muted:#8496A9;--dim:#4F6173;
+  --ok:#2FE0C8;--doing:#F2B84B;--bad:#FF5566;--info:#5E9BFF;
+  --mono:"IBM Plex Mono","SFMono-Regular",Consolas,monospace;
+  --sans:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--bg);overflow:hidden}
+body{font-family:var(--sans);color:var(--ink)}
+.stage{width:1600px;height:900px;transform:scale(var(--s));transform-origin:top left;position:relative;overflow:hidden;
+ background:radial-gradient(760px 520px at 50% 50%,rgba(47,224,200,.07),transparent 72%),linear-gradient(180deg,#070B11,#04070B)}
+.stage:before{content:"";position:absolute;inset:0;pointer-events:none;
+ background-image:radial-gradient(circle at center,rgba(120,160,190,.10) 1px,transparent 1px);background-size:26px 26px;opacity:.35}
+
+header{position:absolute;left:44px;right:44px;top:26px;height:60px;display:flex;align-items:flex-end;justify-content:space-between;z-index:6}
+.brand{display:flex;align-items:center;gap:14px}
+.mark{width:30px;height:30px;border:2px solid var(--ok);border-radius:50%;position:relative}
+.mark:after{content:"";position:absolute;inset:6px;border-radius:50%;background:var(--ok)}
+.brand h1{font-size:23px;font-weight:650}.brand h1 span{color:var(--ok)}
+.brand p{font-family:var(--mono);font-size:10px;letter-spacing:2.2px;color:var(--dim);margin-top:5px}
+.vchip{display:inline-block;border:1px solid var(--line2);padding:5px 12px;letter-spacing:1.4px;font-family:var(--mono);font-size:10px;background:#0B1119}
+.vchip b{color:var(--ok)}
+.head-right{text-align:right;font-family:var(--mono);font-size:10.5px;color:var(--muted);line-height:1.8}
+
+/* overview strip */
+.ov{position:absolute;left:44px;right:44px;top:100px;height:70px;border:1px solid var(--line);background:#0A0F17;display:flex;align-items:center;z-index:6}
+.ov-cell{padding:0 22px;border-right:1px solid var(--line);min-width:0}
+.ov-cell .k{font-family:var(--mono);font-size:9px;letter-spacing:1.6px;color:var(--dim)}
+.ov-cell .v{font-family:var(--mono);font-size:19px;color:#fff;margin-top:4px;letter-spacing:-.3px}
+.ov-cell .v small{font-size:10px;color:var(--muted);margin-left:3px}
+.ov-cell.grow{flex:1;display:flex;align-items:center;gap:14px}
+.stack{height:13px;flex:1;display:flex;border:1px solid var(--line2);background:#070B11;overflow:hidden;min-width:200px}
+.stack i{display:block;height:100%}
+.stack-lab{display:flex;gap:12px;font-size:9.5px;color:var(--muted)}
+.stack-lab b{font-family:var(--mono);color:var(--ink)}
+.rpill{font-family:var(--mono);font-size:8.5px;color:var(--ok);border:1px solid rgba(47,224,200,.3);padding:2px 5px}
+
+/* orbit */
+.orbit-wrap{position:absolute;left:0;right:0;top:182px;height:628px}
+svg.orbit{position:absolute;inset:0;width:1600px;height:628px;overflow:visible}
+.orb-track{fill:none;stroke:#1D2C3A;stroke-width:2}
+.orb-glow{fill:none;stroke:url(#og);stroke-width:2;stroke-dasharray:5 9;opacity:.75}
+.hub{position:absolute;left:800px;top:300px;transform:translate(-50%,-50%);width:430px;height:250px;z-index:4;text-align:center;
+  border:1px solid var(--line2);background:radial-gradient(circle at 50% 30%,rgba(47,224,200,.08),rgba(8,13,20,.96) 70%);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;box-shadow:0 0 60px rgba(0,0,0,.6)}
+.hub .cap{font-family:var(--mono);font-size:9px;letter-spacing:2.4px;color:var(--ok)}
+.hub .tot{font-family:var(--mono);font-size:62px;line-height:1.05;letter-spacing:-3px;font-weight:600;margin-top:6px}
+.hub .tot small{font-family:var(--sans);font-size:13px;letter-spacing:1px;color:var(--muted);font-weight:400}
+.hub .sub{font-size:10.5px;color:var(--muted);margin-top:4px}
+.hub .donut{display:flex;align-items:center;gap:16px;margin-top:14px}
+.donut svg{width:70px;height:70px;transform:rotate(-90deg)}
+.donut-leg{text-align:left;font-size:9.5px;color:var(--muted);line-height:1.75}
+.donut-leg i{width:7px;height:7px;display:inline-block;margin-right:6px}
+.donut-leg b{font-family:var(--mono);color:var(--ink)}
+.hub .rp{margin-top:12px}
+
+.node{position:absolute;width:196px;height:96px;transform:translate(-50%,-50%);border:1px solid var(--line2);
+ background:linear-gradient(160deg,rgba(16,24,34,.98),rgba(8,13,20,.98));padding:9px 11px;z-index:5}
+.node.warn{border-color:rgba(242,184,75,.7);box-shadow:0 0 22px rgba(242,184,75,.12)}
+.node.bad{border-color:var(--bad);box-shadow:0 0 26px rgba(255,85,102,.22)}
+.node .nh{display:flex;align-items:center;gap:7px;border-bottom:1px solid var(--line);padding-bottom:6px;margin-bottom:6px}
+.node .nc{font-family:var(--mono);font-size:10px;color:var(--ok);border:1px solid rgba(47,224,200,.3);padding:1px 4px}
+.warn .nc{color:var(--doing);border-color:rgba(242,184,75,.35)}
+.bad .nc{color:var(--bad);border-color:rgba(255,85,102,.4)}
+.node .nn{font-size:12.5px;font-weight:600}
+.node .ne{font-family:var(--mono);font-size:8px;color:var(--dim);margin-left:auto;letter-spacing:.8px}
+.trio{display:flex;gap:5px}
+.trio div{flex:1;background:#070C13;border:1px solid #16212D;padding:4px 5px}
+.trio b{display:block;font-family:var(--mono);font-size:13px;line-height:1.05}
+.trio span{font-size:8px;color:var(--dim)}
+.trio .d b{color:var(--ok)}.trio .g b{color:var(--doing)}.trio .f b{color:var(--bad)}
+.micro{display:flex;justify-content:space-between;font-family:var(--mono);font-size:8px;color:var(--dim);margin-top:6px;padding-right:38px}
+.micro b{color:#AFC1D2;font-weight:500}
+.src{position:absolute;right:9px;bottom:7px;font-family:var(--mono);font-size:8px;color:var(--dim);border:1px solid var(--line2);padding:1px 4px}
+.src.real{color:var(--ok);border-color:rgba(47,224,200,.3)}
+.flag{position:absolute;left:-1px;top:-19px;font-family:var(--mono);font-size:8px;padding:2px 6px;background:var(--bad);color:#190307;letter-spacing:.6px}
+.flag.warn{background:var(--doing);color:#180F00}
+.orbit-tag{position:absolute;left:24px;top:10px;font-family:var(--mono);font-size:9px;letter-spacing:2px;color:var(--ok);opacity:.8}
+
+footer{position:absolute;left:44px;right:44px;bottom:22px;height:74px;border-top:1px solid var(--line);display:flex;align-items:center;gap:26px;z-index:6}
+.leg{display:flex;gap:15px}
+.leg div{display:flex;align-items:center;gap:7px;font-size:10px;color:var(--muted)}
+.leg i{width:15px;height:3px;display:inline-block}
+.scope{font-size:9.3px;color:var(--dim);line-height:1.7;max-width:930px}
+.scope b{color:var(--muted);font-weight:500}
+.scope .real{color:var(--ok)}
+</style>
+</head>
+<body>
+<div class="stage">
+ <header>
+  <div class="brand"><div class="mark"></div><div><h1>记忆生命周期<span>全景图</span></h1><p>MEMORY LIFECYCLE OPERATING MAP · 单条记忆从入库到再生长</p></div></div>
+  <div class="head-right"><span class="vchip">方案 <b>B</b> / ORBIT LOOP</span><br>数据快照 2026-12-10 10:40 · 北京时间 · 项目 P1</div>
+ </header>
+
+ <section class="ov">
+  <div class="ov-cell"><div class="k">TOTAL / 记忆总量</div><div class="v">9,150<small>条</small></div></div>
+  <div class="ov-cell"><div class="k">RECALL TODAY / 今日召回</div><div class="v">311<small>次</small></div></div>
+  <div class="ov-cell"><div class="k">RECALL ALL / 累计召回</div><div class="v">2,318<small>次</small></div></div>
+  <div class="ov-cell"><div class="k">DECAY MIGRATED / 衰减迁移</div><div class="v">4,571<small>条</small></div></div>
+  <div class="ov-cell grow"><div><div class="k">STATUS MIX / 状态占比</div><div class="stack-lab"><span>hot <b>284</b></span><span>warm <b>8754</b></span><span>cold <b>108</b></span><span>arch <b>4</b></span></div></div>
+   <div class="stack"><i style="width:3.1%;background:#2FE0C8"></i><i style="width:95.67%;background:#2C7A85"></i><i style="width:1.18%;background:#F2B84B"></i><i style="width:.05%;background:#FF5566"></i></div>
+   <span class="rpill">实测</span>
+  </div>
+ </section>
+
+ <div class="orbit-wrap">
+  <div class="orbit-tag">↻ 顺时针主线 / LIFECYCLE GOVERNANCE RING · 治理贯穿全程</div>
+  <svg class="orbit" viewBox="0 0 1600 628">
+   <defs><linearGradient id="og" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2FE0C8"/><stop offset=".6" stop-color="#5E9BFF"/><stop offset="1" stop-color="#2FE0C8"/></linearGradient>
+    <marker id="ah" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#2FE0C8"/></marker>
+   </defs>
+   <ellipse class="orb-track" cx="800" cy="300" rx="470" ry="228"/>
+   <ellipse class="orb-glow" cx="800" cy="300" rx="470" ry="228" marker-mid="url(#ah)"/>
+  </svg>
+  <div id="nodes"></div>
+  <div class="hub">
+   <div class="cap">MEMORY BASE / 记忆库</div>
+   <div class="tot">9,150<small>条</small></div>
+   <div class="sub">全量账本 · 项目 P1 · 实测</div>
+   <div class="donut">
+    <svg viewBox="0 0 36 36">
+      <circle cx="18" cy="18" r="15" fill="none" stroke="#16222E" stroke-width="4"/>
+      <circle cx="18" cy="18" r="15" fill="none" stroke="#2FE0C8" stroke-width="4" stroke-dasharray="1.86 98.14"/>
+      <circle cx="18" cy="18" r="15" fill="none" stroke="#2C7A85" stroke-width="4" stroke-dasharray="57.4 42.6" stroke-dashoffset="-1.86"/>
+      <circle cx="18" cy="18" r="15" fill="none" stroke="#F2B84B" stroke-width="4" stroke-dasharray="0.71 99.3" stroke-dashoffset="-59.26"/>
+      <circle cx="18" cy="18" r="15" fill="none" stroke="#FF5566" stroke-width="4" stroke-dasharray="0.03 99.97" stroke-dashoffset="-59.97"/>
+    </svg>
+    <div class="donut-leg">
+      <div><i style="background:#2FE0C8"></i>活跃 <b>284</b> · 3.1%</div>
+      <div><i style="background:#2C7A85"></i>温存 <b>8,754</b> · 95.7%</div>
+      <div><i style="background:#F2B84B"></i>冷却 <b>108</b> · 1.2%</div>
+      <div><i style="background:#FF5566"></i>归档 <b>4</b> · 0.04%</div>
+    </div>
+   </div>
+   <span class="rp">● 实测 · gc_report + list_memories</span>
+  </div>
+ </div>
+
+ <footer>
+  <div class="leg">
+   <div><i style="background:#2FE0C8"></i>正常 / 完成</div><div><i style="background:#F2B84B"></i>进行中 / 关注</div>
+   <div><i style="background:#FF5566"></i>失败 / 阻塞</div><div><i style="background:#5E9BFF"></i>流动方向</div>
+  </div>
+  <div class="scope"><b>数据口径</b>：总量/状态占比/衰减迁移来自本机 <span class="real">gc_report(dry_run) + list_memories 实测</span>（P1）；召回次数取自 recall 审计；7 日窗口 2026-12-04~12-10。节点级「完成/进行/失败、耗时、积压、通过率」除标注「实测」锚点外均为<b>示意数据</b>。反思节点 <span class="real">LLM_UNAVAILABLE / 14.4s 三引擎重试失败</span> 为真实故障。<b>统计范围</b>：累计全量 / 近 7 日 / 快照 2026-12-10 10:40（北京时间）。</div>
+ </footer>
+</div>
+<script>
+const nodes=[
+ {c:'01',n:'记忆入口',en:'INGEST',st:'ok',src:'real',d:'9,150',g:'0',f:'0',cost:'120ms',back:'0',rate:'100%'},
+ {c:'02',n:'分层归档',en:'LAYER',st:'ok',src:'real',d:'9,150',g:'0',f:'0',cost:'—',back:'0',rate:'100%'},
+ {c:'03',n:'处理净化',en:'PURIFY',st:'warn',src:'real',d:'4,571',g:'0',f:'0',cost:'1.8s',back:'2',rate:'49.9%',flag:'后半段 0 产出'},
+ {c:'04',n:'召回调度',en:'RECALL',st:'ok',src:'real',d:'2,318',g:'0',f:'0',cost:'86ms',back:'0',rate:'99.2%'},
+ {c:'05',n:'回显呈现',en:'RENDER',st:'ok',src:'real',d:'9',g:'0',f:'0',cost:'42ms',back:'0',rate:'100%'},
+ {c:'06',n:'反思审阅',en:'REFLECT',st:'bad',src:'real',d:'0',g:'0',f:'1',cost:'14.4s',back:'1',rate:'0%',flag:'阻塞'},
+ {c:'07',n:'沉淀写回',en:'CONSOLIDATE',st:'warn',src:'sim',d:'0',g:'0',f:'0',cost:'—',back:'0',rate:'—',flag:'空转'},
+ {c:'08',n:'记忆共享',en:'MEM SHARE',st:'ok',src:'sim',d:'412',g:'18',f:'3',cost:'63ms',back:'5',rate:'98.1%'},
+ {c:'09',n:'对话共享',en:'HANDOFF',st:'ok',src:'sim',d:'186',g:'7',f:'2',cost:'51ms',back:'2',rate:'97.4%'},
+ {c:'10',n:'生长回流',en:'GROW',st:'ok',src:'sim',d:'4,571',g:'284',f:'4',cost:'—',back:'108',rate:'96.8%'}
+];
+const box=document.getElementById('nodes');
+nodes.forEach((n,i)=>{
+  const ang=(-90+i*36)*Math.PI/180;
+  const x=800+470*Math.cos(ang), y=300+228*Math.sin(ang);
+  const el=document.createElement('div');
+  el.className='node'+(n.st==='warn'?' warn':'')+(n.st==='bad'?' bad':'');
+  el.style.left=x+'px';el.style.top=y+'px';
+  el.innerHTML=(n.flag?'<div class="flag'+(n.st==='warn'?' warn':'')+'">'+n.flag+'</div>':'')+
+   '<div class="nh"><span class="nc">'+n.c+'</span><span class="nn">'+n.n+'</span><span class="ne">'+n.en+'</span></div>'+
+   '<div class="trio"><div class="d"><b>'+n.d+'</b><span>完成</span></div><div class="g"><b>'+n.g+'</b><span>进行</span></div><div class="f"><b>'+n.f+'</b><span>失败</span></div></div>'+
+   '<div class="micro"><span>耗时 <b>'+n.cost+'</b></span><span>积压 <b>'+n.back+'</b></span><span>通过率 <b>'+n.rate+'</b></span></div>'+
+   '<span class="src '+(n.src==='real'?'real':'')+'">'+(n.src==='real'?'实测':'示意')+'</span>';
+  box.appendChild(el);
+});
+function fit(){document.documentElement.style.setProperty('--s',Math.min(innerWidth/1600,innerHeight/900));}
+addEventListener('resize',fit);fit();
+</script>
+</body>
+</html>

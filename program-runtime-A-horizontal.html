@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>MULTIAGENT MEMORY / RUNTIME TRACE — V1 HORIZONTAL BUS</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+ --bg:#04070d;--panel:rgba(11,18,30,.86);--panel2:#0b1220;
+ --ln:rgba(110,160,220,.16);--ln2:rgba(110,160,220,.34);
+ --tx:#e6effc;--mut:#8b9cb8;--dim:#5a6a84;
+ --cy:#38dcff;--vi:#9d8bff;--ok:#2ce8a8;--run:#4b93ff;--warn:#ffb43a;--fail:#ff466b;
+ --mono:ui-monospace,"JetBrains Mono","SF Mono",Consolas,"PingFang SC","Microsoft YaHei",monospace;
+}
+body{background:
+ radial-gradient(900px 420px at 6% -8%,rgba(56,220,255,.10),transparent 60%),
+ radial-gradient(700px 400px at 98% 0%,rgba(157,139,255,.08),transparent 60%),
+ linear-gradient(180deg,#050a12,#04070d 62%);
+ color:var(--tx);font-family:var(--mono);font-size:12px;padding:18px 24px 14px;min-width:1580px;position:relative}
+body::before{content:'';position:fixed;inset:0;pointer-events:none;z-index:0;
+ background-image:linear-gradient(rgba(120,170,230,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(120,170,230,.035) 1px,transparent 1px);
+ background-size:40px 40px;mask-image:linear-gradient(180deg,#000,transparent 92%)}
+body::after{content:'';position:fixed;inset:0;pointer-events:none;z-index:0;
+ background:repeating-linear-gradient(0deg,rgba(255,255,255,.012) 0 1px,transparent 1px 4px)}
+.frame{position:relative;z-index:1;max-width:1640px;margin:0 auto}
+.topbar{display:flex;justify-content:space-between;align-items:center;padding-bottom:8px;border-bottom:1px solid var(--ln);font-size:10px;letter-spacing:.16em;color:var(--dim)}
+.brand b{color:var(--cy);letter-spacing:.22em}.sep{color:#2b3a52;margin:0 8px}
+.live{color:var(--ok);margin-right:16px}.live i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok);margin-right:6px;animation:bl 2.4s infinite}
+@keyframes bl{50%{opacity:.25}}
+.hero{display:flex;justify-content:space-between;align-items:flex-end;margin:13px 0 12px}
+h1{font-size:27px;font-weight:600;letter-spacing:.01em;line-height:1.12}
+h1 em{font-style:normal;color:var(--cy)}
+.deck{font-size:11px;color:var(--mut);margin-top:6px;letter-spacing:.03em}
+.vtag{border:1px solid var(--ln2);padding:6px 11px;font-size:9px;letter-spacing:.2em;color:var(--cy);background:rgba(56,220,255,.05);white-space:nowrap}
+.kpis{display:grid;grid-template-columns:repeat(7,1fr);border:1px solid var(--ln);background:var(--panel)}
+.kpi{padding:9px 13px 10px;border-right:1px solid var(--ln);position:relative;overflow:hidden}
+.kpi:last-child{border-right:0}
+.kpi .k{font-size:8px;letter-spacing:.16em;color:var(--dim);white-space:nowrap}
+.kpi b{display:block;font-size:21px;font-weight:600;line-height:1.25;margin-top:2px;color:#fff;font-variant-numeric:tabular-nums}
+.kpi b small{font-size:10px;color:var(--mut);font-weight:400}
+.kpi .d{font-size:9px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kpi.bad b{color:var(--fail)}.kpi.warn b{color:var(--warn)}.kpi.good b{color:var(--ok)}
+.lane{position:relative;border:1px solid var(--ln);background:linear-gradient(180deg,rgba(9,15,25,.82),rgba(6,10,18,.7));margin-top:12px;padding:13px 14px 14px}
+.lane-h{display:flex;align-items:center;gap:10px;margin-bottom:11px}
+.lane-h .tag{font-size:9px;letter-spacing:.18em;color:var(--cy);border:1px solid rgba(56,220,255,.35);padding:2px 7px;background:rgba(56,220,255,.06)}
+.lane-h .ttl{font-size:12px;letter-spacing:.08em;color:#cfe1f6}
+.lane-h .sub{font-size:9px;color:var(--dim);letter-spacing:.05em}
+.lane-h .right{margin-left:auto;font-size:9px;color:var(--dim);letter-spacing:.08em}
+.flow{display:flex;align-items:stretch;gap:0}
+.node{flex:1 1 0;min-width:0;background:linear-gradient(180deg,#0c1524,#0a111d);border:1px solid var(--ln);border-left:2px solid var(--run);padding:7px 9px 8px;position:relative;transition:transform .15s,border-color .15s}
+.node:hover{transform:translateY(-2px);border-color:var(--ln2);z-index:3}
+.node.ok{border-left-color:var(--ok)}
+.node.run{border-left-color:var(--run)}
+.node.warn{border-left-color:var(--warn)}
+.node.fail{border-left-color:var(--fail);background:linear-gradient(180deg,#1a0d14,#100a10);box-shadow:inset 0 0 26px rgba(255,70,107,.07)}
+.node.vio{border-left-color:var(--vi)}
+.node .nh{display:flex;align-items:baseline;gap:6px}
+.node .i{font-size:9px;letter-spacing:.06em;color:var(--cy)}
+.node .nm{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.node .st{margin-left:auto;font-size:8px;letter-spacing:.08em;padding:1px 5px;border:1px solid var(--ln);color:var(--mut);white-space:nowrap}
+.node .st.ok{color:var(--ok);border-color:rgba(44,232,168,.4);background:rgba(44,232,168,.07)}
+.node .st.run{color:var(--run);border-color:rgba(75,147,255,.4);background:rgba(75,147,255,.07)}
+.node .st.warn{color:var(--warn);border-color:rgba(255,180,58,.4);background:rgba(255,180,58,.07)}
+.node .st.fail{color:var(--fail);border-color:rgba(255,70,107,.45);background:rgba(255,70,107,.08)}
+.node .fn{font-size:8.5px;color:var(--mut);margin-top:3px;line-height:1.45;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.node .kv{font-size:8.5px;color:var(--dim);margin-top:4px;line-height:1.4;height:24px;overflow:hidden}
+.node .kv b{color:#b9cbe6;font-weight:500}
+.node .nu{display:flex;gap:9px;margin-top:5px;padding-top:4px;border-top:1px solid rgba(110,160,220,.11)}
+.node .nu div{display:flex;flex-direction:column;gap:0}
+.node .nu span{font-size:7.5px;letter-spacing:.1em;color:var(--dim)}
+.node .nu b{font-size:12px;line-height:1.15;font-variant-numeric:tabular-nums}
+.node .nu b.g{color:var(--ok)}.node .nu b.r{color:var(--fail)}.node .nu b.y{color:var(--warn)}.node .nu b.c{color:var(--cy)}
+.arw{flex:0 0 22px;align-self:center;height:1px;background:linear-gradient(90deg,rgba(75,147,255,.25),rgba(56,220,255,.85));position:relative;box-shadow:0 0 6px rgba(56,220,255,.18)}
+.arw::after{content:'';position:absolute;right:-1px;top:-3px;border-left:6px solid var(--cy);border-top:3.5px solid transparent;border-bottom:3.5px solid transparent}
+.arw.r{background:linear-gradient(90deg,rgba(255,70,107,.25),rgba(255,70,107,.85))}
+.arw.r::after{border-left-color:var(--fail)}
+.arw.v{background:linear-gradient(90deg,rgba(157,139,255,.25),rgba(157,139,255,.85))}
+.arw.v::after{border-left-color:var(--vi)}
+.rail{margin-top:12px;display:grid;grid-template-columns:1.35fr 1fr;gap:12px}
+.panel{border:1px solid var(--ln);background:var(--panel);padding:10px 12px 11px;position:relative}
+.panel::before,.panel::after{content:'';position:absolute;width:8px;height:8px}
+.panel::before{top:-1px;left:-1px;border-top:1px solid var(--cy);border-left:1px solid var(--cy);opacity:.65}
+.panel::after{bottom:-1px;right:-1px;border-bottom:1px solid var(--cy);border-right:1px solid var(--cy);opacity:.65}
+.pt{font-size:9px;letter-spacing:.2em;color:var(--dim);margin-bottom:8px;display:flex;justify-content:space-between}
+.pt b{color:var(--fail);font-weight:500;letter-spacing:.1em}
+.ex-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.ex{border:1px solid rgba(255,70,107,.26);border-left:2px solid var(--fail);background:rgba(255,70,107,.045);padding:6px 8px 7px}
+.ex .t{font-size:10px;color:#ffbcc7;font-weight:600;display:flex;gap:5px;align-items:center}
+.ex .t i{font-style:normal;font-size:8px;background:rgba(255,70,107,.18);border:1px solid rgba(255,70,107,.4);padding:0 4px;color:#ffd4db}
+.ex .b{font-size:8px;color:var(--mut);line-height:1.5;margin-top:3px}
+.ex .b b{color:#ffd9df;font-weight:500}
+.ex .n{font-size:8px;color:var(--dim);margin-top:3px;letter-spacing:.02em}
+.fb{display:flex;align-items:center;gap:8px;margin-top:9px;border-top:1px dashed rgba(157,139,255,.25);padding-top:8px}
+.fb .lbl{font-size:8px;letter-spacing:.14em;color:var(--vi);white-space:nowrap}
+.fb .chain{display:flex;align-items:center;gap:6px;font-size:8.5px;color:var(--mut);flex-wrap:wrap}
+.fb .chip{border:1px solid rgba(157,139,255,.35);background:rgba(157,139,255,.07);color:#cfc6ff;padding:1px 6px}
+.fb .a{color:var(--vi)}
+.legend{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-top:11px;border:1px solid var(--ln);background:rgba(9,15,25,.6);padding:7px 12px;font-size:9px;color:var(--mut)}
+.legend .it{display:flex;align-items:center;gap:6px}
+.legend i{width:14px;height:2px;display:inline-block}
+.legend .g{background:var(--ok);box-shadow:0 0 6px var(--ok)}
+.legend .b{background:var(--run);box-shadow:0 0 6px var(--run)}
+.legend .y{background:var(--warn);box-shadow:0 0 6px var(--warn)}
+.legend .r{background:var(--fail);box-shadow:0 0 6px var(--fail)}
+.legend .v{background:var(--vi);box-shadow:0 0 6px var(--vi);border-top:1px dashed var(--vi)}
+.legend .sp{margin-left:auto;color:var(--dim);letter-spacing:.03em}
+.calib{margin-top:7px;font-size:8.5px;line-height:1.65;color:var(--dim)}
+.calib b{color:var(--mut);font-weight:500}
+</style></head>
+<body>
+<div class="frame">
+
+<div class="topbar">
+ <div class="brand"><b>MULTIAGENT MEMORY</b><span class="sep">/</span>RUNTIME TRACE<span class="sep">/</span>P1 · DESKTOP</div>
+ <div><span class="live"><i></i>PROCESS ALIVE</span>2026-12-10 12:24 CST · SNAPSHOT #2610</div>
+</div>
+
+<div class="hero">
+ <div>
+  <h1>从进程入口到<em>一次输出</em>：真实执行链路</h1>
+  <div class="deck">BOOT → GATEWAY → RESOLVE → RETRIEVE → SCORE → BUDGET → ECHO　│　并行：WRITE / COLLECT / REFINE / REFLECT / DECAY</div>
+ </div>
+ <div class="vtag">V1 / HORIZONTAL BUS · 3 LANES</div>
+</div>
+
+<div class="kpis">
+ <div class="kpi good"><div class="k">MEMORIES · SQLITE</div><b>9,163</b><div class="d">L1 6,690 · L2 1,012 · L6 900</div></div>
+ <div class="kpi"><div class="k">L0 ENVELOPES</div><b>13,764</b><div class="d">AES-256-GCM v2 · 写锁 false</div></div>
+ <div class="kpi"><div class="k">RECALL TODAY</div><b>619</b><div class="d">p50 55ms · p95 133ms · 零命中 0</div></div>
+ <div class="kpi"><div class="k">WRITE TODAY</div><b>255</b><div class="d">新建 16 · 去重 122 · 拦截 31</div></div>
+ <div class="kpi bad"><div class="k">WRITE FAILED</div><b>44</b><div class="d">E_L0_LOCKED · 17.3%</div></div>
+ <div class="kpi warn"><div class="k">REFINE QUEUE</div><b>9,158</b><div class="d">done 6,276 · failed 1,426</div></div>
+ <div class="kpi"><div class="k">BOOT TOTAL</div><b>646<small> ms</small></b><div class="d">04:11:44.394 → 45.040Z</div></div>
+</div>
+
+<!-- LANE 0 -->
+<div class="lane">
+ <div class="lane-h"><span class="tag">LANE 00</span><span class="ttl">启动装配 · 一次性</span><span class="sub">electron main → bootstrap() → 服务就绪</span><span class="right">实测 646ms · main.log 最近一次启动</span></div>
+ <div class="flow">
+  <div class="node ok"><div class="nh"><span class="i">B1</span><span class="nm">进程入口</span><span class="st ok">完成</span></div>
+   <div class="fn">dist-electron/main.cjs → whenReady → bootstrap()</div><div class="kv">单次锁 <b>bootStarted</b>；重复 activate 直接返回，防二次注册 IPC 抢端口</div>
+   <div class="nu"><div><span>T+</span><b>0ms</b></div><div><span>IPC</span><b>校验</b></div></div></div>
+  <div class="arw"></div>
+  <div class="node ok"><div class="nh"><span class="i">B2</span><span class="nm">数据根 / 指针</span><span class="st ok">完成</span></div>
+   <div class="fn">data-root.json → D:\MultiAgent Memory</div><div class="kv">ledgerDir=<b>data</b> · l0Dir=data · setupDone=true；老 <b>databases/</b> 先迁 data 再读指针</div>
+   <div class="nu"><div><span>库</span><b>2</b></div><div><span>迁移</span><b class="g">OK</b></div></div></div>
+  <div class="arw"></div>
+  <div class="node ok"><div class="nh"><span class="i">B3</span><span class="nm">账本打开</span><span class="st ok">完成</span></div>
+   <div class="fn">SqliteStorage → memories.sqlite.db</div><div class="kv">L0 13,764 封 · audit <b>104,998</b> 行 · sessions 3,337 · turns 54,882</div>
+   <div class="nu"><div><span>DB</span><b>310MB</b></div><div><span>锁</span><b class="c">WAL</b></div></div></div>
+  <div class="arw"></div>
+  <div class="node warn"><div class="nh"><span class="i">B4</span><span class="nm">能力装配</span><span class="st warn">降级</span></div>
+   <div class="fn">member store · L0 vault · token · hook · LLM</div><div class="kv">write_unlocked=<b>false</b> · 钩子注入 workbuddy · hybrid 索引 9,096 · LLM usable</div>
+   <div class="nu"><div><span>向量</span><b>9,096</b></div><div><span>T+</span><b>47ms</b></div></div></div>
+  <div class="arw"></div>
+  <div class="node ok"><div class="nh"><span class="i">B5</span><span class="nm">服务监听</span><span class="st ok">完成</span></div>
+   <div class="fn">8200 onboard · 8201 home · 8202 MCP/TCP</div><div class="kv">8203 webhook · 8204 MCP/HTTP · 静态页 <b>61834</b>（随机）· 8206 网页接入</div>
+   <div class="nu"><div><span>T+</span><b>526ms</b></div><div><span>端口</span><b>5+1</b></div></div></div>
+  <div class="arw"></div>
+  <div class="node ok"><div class="nh"><span class="i">B6</span><span class="nm">调度点火</span><span class="st ok">完成</span></div>
+   <div class="fn">tick 60s → 4 cron + 采集 + 同步</div><div class="kv">decay 02:00 · archive 每月 1 日 · sync 600s/24h · collector 300s · 首扫 +10s</div>
+   <div class="nu"><div><span>任务</span><b>4</b></div><div><span>tick</span><b>60s</b></div></div></div>
+  <div class="arw"></div>
+  <div class="node ok"><div class="nh"><span class="i">B7</span><span class="nm">窗口 / 托盘</span><span class="st ok">完成</span></div>
+   <div class="fn">workspace.html + tray + autostart --hidden</div><div class="kv">preload 只注入主 frame；bootstrap:done 后建托盘，关闭动作走 appShell</div>
+   <div class="nu"><div><span>完成</span><b class="g">646ms</b></div><div><span>入口</span><b>24</b></div></div></div>
+ </div>
+</div>
+
+<!-- LANE 1 -->
+<div class="lane">
+ <div class="lane-h"><span class="tag">LANE 01</span><span class="ttl">召回主线 · 客户端请求到输出</span><span class="sub">MCP 网关 → 打分 → 硬熔断 → 按客户端能力回显</span><span class="right">今日 619 次 · p50 55ms / p95 133ms / max 2,949ms</span></div>
+ <div class="flow">
+  <div class="node run"><div class="nh"><span class="i">R1</span><span class="nm">客户端请求</span><span class="st run">进行中</span></div>
+   <div class="fn">Qoder / WorkBuddy / CodeBuddy / Trae / DSH</div><div class="kv">stdio 桥接只写启动命令，令牌运行时现取；显式头 <b>X-Memagent-Client</b></div>
+   <div class="nu"><div><span>今日</span><b class="c">619</b></div><div><span>客户端</span><b>7类</b></div></div></div>
+  <div class="arw"></div>
+  <div class="node ok"><div class="nh"><span class="i">R2</span><span class="nm">网关鉴权</span><span class="st ok">通过</span></div>
+   <div class="fn">8204 /mcp · 8202 TCP · Bearer token</div><div class="kv">401 即拒；scope 限定 project/session；mcp_call 累计 <b>3,359</b></div>
+   <div class="nu"><div><span>工具</span><b>26</b></div><div><span>主调用</span><b>2,315</b></div></div></div>
+  <div class="arw"></div>
+  <div class="node warn"><div class="nh"><span class="i">R3</span><span class="nm">模式分流</span><span class="st warn">回退 1,329</span></div>
+   <div class="fn">resolveMode(scene × 关键词 × 手写 mode)</div><div class="kv">auto 1,641 · top_insight 773 · fact_first 157；配置块校验失败 → <b>基线口径</b></div>
+   <div class="nu"><div><span>scene</span><b>4</b></div><div><span>fallback</span><b class="y">1,329</b></div></div></div>
+  <div class="arw"></div>
+  <div class="node ok"><div class="nh"><span class="i">R4</span><span class="nm">向量化 / 取候选</span><span class="st ok">完成</span></div>
+   <div class="fn">bge-m3 query → 全库余弦粗排</div><div class="kv">覆盖 <b>9,045</b> / 9,047；hardFilter 只留 hot/warm；L1 6,690 为最大池</div>
+   <div class="nu"><div><span>dense</span><b>14ms</b></div><div><span>候选</span><b>9,045</b></div></div></div>
+  <div class="arw"></div>
+  <div class="node ok"><div class="nh"><span class="i">R5</span><span class="nm">混合打分</span><span class="st ok">完成</span></div>
+   <div class="fn">dense 24 + sparse 23 → RRF → score</div><div class="kv">relevance × 四分量；critical 才开 MMR；hybrid 段 <b>26ms</b>（单次样本 63ms）</div>
+   <div class="nu"><div><span>RRF</span><b>k=60</b></div><div><span>top</span><b>24</b></div></div></div>
+  <div class="arw"></div>
+  <div class="node ok"><div class="nh"><span class="i">R6</span><span class="nm">排序 / 补带</span><span class="st ok">完成</span></div>
+   <div class="fn">sort → 影子合并 → 图扩展 → 时间索引</div><div class="kv">merged 109 · entity links 54,361 · time_filter=as_of 时新旧并列</div>
+   <div class="nu"><div><span>links</span><b>54,361</b></div><div><span>merge</span><b>109</b></div></div></div>
+  <div class="arw"></div>
+  <div class="node warn"><div class="nh"><span class="i">R7</span><span class="nm">预算熔断</span><span class="st warn">软 1.5k / 硬 3k</span></div>
+   <div class="fn">applyHardCap → evidence_thin 回填 → 个人记忆强制</div><div class="kv">soft 1,500 / warn 2,000 / hard 3,000t；thin(&lt;0.3) 才补 cold ≤3 条（sim≥0.85）</div>
+   <div class="nu"><div><span>今日注入</span><b>327k t</b></div><div><span>基线</span><b>5.33B t</b></div></div></div>
+  <div class="arw"></div>
+  <div class="node ok"><div class="nh"><span class="i">R8</span><span class="nm">审计 / 回显</span><span class="st ok">输出</span></div>
+   <div class="fn">recall + mcp_timing 审计 → 四档渲染</div><div class="kv">bubble-details / markdown-compact / markdown-full / html-details；明细票 TTL 30min</div>
+   <div class="nu"><div><span>零命中</span><b class="g">0</b></div><div><span>p99</span><b>607ms</b></div></div></div>
+ </div>
+ <div class="fb">
+  <span class="lbl">FEEDBACK LOOP</span>
+  <div class="chain"><span class="chip">feedback 21</span><span class="a">→</span><span class="chip">verdict confirm 14 / reject 2</span><span class="a">→</span><span class="chip">feedbackSignal</span><span class="a">→</span><span class="chip">growth:v1 权重/阈值</span><span class="a">→</span><span class="chip">下一轮 R5 打分</span><span style="color:var(--dim)">（闭环，非一次性）</span></div>
+ </div>
+</div>
+
+<!-- LANE 2 -->
+<div class="lane">
+ <div class="lane-h"><span class="tag">LANE 02</span><span class="ttl">写入主线 · 单一咽喉 coreWrite</span><span class="sub">所有入口共用：密钥门 → 质量门 → 加密 → 去重 → 阶梯 → 落库</span><span class="right">今日 255 · 累计 61,048 · 平均 1,117ms / p95 830ms（历史样本）</span></div>
+ <div class="flow">
+  <div class="node run"><div class="nh"><span class="i">W1</span><span class="nm">写入入口</span><span class="st run">5 路</span></div>
+   <div class="fn">采集器 / MCP / 网页 / webhook / 导出</div><div class="kv">collector 5min · write_memory 375 次 · webchat 导出 1,785 文件 · webhook 8203</div>
+   <div class="nu"><div><span>今日</span><b>255</b></div><div><span>入口</span><b>5</b></div></div></div>
+  <div class="arw"></div>
+  <div class="node fail"><div class="nh"><span class="i">W2</span><span class="nm">写密钥门</span><span class="st fail">失败 44</span></div>
+   <div class="fn">if (!ctx.l0) throw E_L0_LOCKED</div><div class="kv">重启后默认 <b>write_unlocked=false</b>；累计 5,863 条写入被挡，需安全页解锁</div>
+   <div class="nu"><div><span>今日</span><b class="r">44</b></div><div><span>累计</span><b class="r">5,863</b></div></div></div>
+  <div class="arw"></div>
+  <div class="node warn"><div class="nh"><span class="i">W3</span><span class="nm">质量门 L0→L1</span><span class="st warn">拦截 31</span></div>
+   <div class="fn">checkL0ToL1Quality → 8 类原因码</div><div class="kv">thin 2,511 · short_low_signal 1,828 · capability_list 148 · narration 130</div>
+   <div class="nu"><div><span>拦截率</span><b class="y">7.4%</b></div><div><span>拦截</span><b>4,508</b></div></div></div>
+  <div class="arw"></div>
+  <div class="node ok"><div class="nh"><span class="i">W4</span><span class="nm">封存 / 精确去重</span><span class="st ok">完成</span></div>
+   <div class="fn">AES-256-GCM v2 → digest 比对</div><div class="kv">归一化逐字相同即只刷新访问时间；exact_duplicate <b>6,249</b>，不新建行</div>
+   <div class="nu"><div><span>命中</span><b>6,249</b></div><div><span>今日</span><b>61</b></div></div></div>
+  <div class="arw"></div>
+  <div class="node run"><div class="nh"><span class="i">W5</span><span class="nm">L1→L6 阶梯</span><span class="st run">异步</span></div>
+   <div class="fn">targetLayers(字数) → LLM 逐层 ×1</div><div class="kv">refined_by：llm 900 / llm_partial 5,373 / stub 2,886；违规跳 L6 再试一次</div>
+   <div class="nu"><div><span>L6</span><b>900</b></div><div><span>LLM</span><b>10.0%</b></div></div></div>
+  <div class="arw"></div>
+  <div class="node ok"><div class="nh"><span class="i">W6</span><span class="nm">查重 / 嫁接 / 落库</span><span class="st ok">完成</span></div>
+   <div class="fn">阈值 0.7 → graft / merged / insert</div><div class="kv">graft 13,392 · merged 4,846 · new 13,663；SQLite + vector 双写后审计</div>
+   <div class="nu"><div><span>graft</span><b>13,392</b></div><div><span>new</span><b>13,663</b></div></div></div>
+  <div class="arw"></div>
+  <div class="node warn"><div class="nh"><span class="i">W7</span><span class="nm">补炼队列</span><span class="st warn">积压</span></div>
+   <div class="fn">refine-queue.json → 后台 worker</div><div class="kv">9,158 条：done 6,276 / failed 1,426 / skipped 1,456；今日只跑 7 行，限额关闭</div>
+   <div class="nu"><div><span>完成率</span><b class="y">68.5%</b></div><div><span>失败率</span><b class="r">15.6%</b></div></div></div>
+ </div>
+</div>
+
+<!-- LANE 3 -->
+<div class="lane">
+ <div class="lane-h"><span class="tag">LANE 03</span><span class="ttl">后台并行 · 每个定时器都是独立回流</span><span class="sub">采集 / 会话 / 反思 / 衰减 / 同步</span><span class="right">首扫 +10s · 采集 300s · 调度 60s · 反思 ~180s · 同步 24h</span></div>
+ <div class="flow">
+  <div class="node run"><div class="nh"><span class="i">G1</span><span class="nm">会话采集</span><span class="st run">周期</span></div>
+   <div class="fn">scanSessionLogs → 角色白名单 → sha256</div><div class="kv">50 条/轮 · 9 源轮转；最近一轮 collected 1 / deduped 4,328 / roleSkipped 423</div>
+   <div class="nu"><div><span>源</span><b>9</b></div><div><span>轮</span><b>300s</b></div></div></div>
+  <div class="arw"></div>
+  <div class="node ok"><div class="nh"><span class="i">G2</span><span class="nm">会话入库</span><span class="st ok">完成</span></div>
+   <div class="fn">SessionStore → sessions / session_turns</div><div class="kv">最近：updated 8 · turns +65 · skipped 8；7/9 源 zero_new</div>
+   <div class="nu"><div><span>sessions</span><b>3,337</b></div><div><span>turns</span><b>54,882</b></div></div></div>
+  <div class="arw"></div>
+  <div class="node ok"><div class="nh"><span class="i">G3</span><span class="nm">会话对账 / 交接</span><span class="st ok">按需</span></div>
+   <div class="fn">session_source_health · handoff_context</div><div class="kv">9 源健康表；handoff 19 次；私密 1,262 / 项目共享 2,075</div>
+   <div class="nu"><div><span>handoff</span><b>19</b></div><div><span>共享</span><b>62.2%</b></div></div></div>
+  <div class="arw v"></div>
+  <div class="node fail"><div class="nh"><span class="i">G4</span><span class="nm">反思影子</span><span class="st fail">失败</span></div>
+   <div class="fn">reflect_shadow · 每 tick 抽样 3 条</div><div class="kv">599 次仅只读；近期 <b>CITATION_INVALID</b>（引用不在证据集）；不写回</div>
+   <div class="nu"><div><span>抽样</span><b>3</b></div><div><span>失败</span><b class="r">持续</b></div></div></div>
+  <div class="arw v"></div>
+  <div class="node ok"><div class="nh"><span class="i">G5</span><span class="nm">衰减 / 归档</span><span class="st ok">34 次 OK</span></div>
+   <div class="fn">decay 02:00 · archive 每月 1 日</div><div class="kv">最近 gc：freshness 9,149 · migrated 435 · 30d recall 1,895 · thin 62；评论 14 确认 / 2 否决</div>
+   <div class="nu"><div><span>hot</span><b>297</b></div><div><span>warm</span><b>8,754</b></div></div></div>
+  <div class="arw v"></div>
+  <div class="node ok"><div class="nh"><span class="i">G6</span><span class="nm">同步对账</span><span class="st ok">后台</span></div>
+   <div class="fn">PgSyncHub → reconcile 600s / 24h</div><div class="kv">backfilled 0 · integrity [] · hubReady true；中枢可重建，不入备份</div>
+   <div class="nu"><div><span>首次</span><b>600s</b></div><div><span>周期</span><b>24h</b></div></div></div>
+ </div>
+</div>
+
+<div class="rail">
+ <div class="panel">
+  <div class="pt">EXCEPTION RAILS · 失败 / 重试 / 回流<span><b>5 条异常路径全部有落点</b></span></div>
+  <div class="ex-grid">
+   <div class="ex"><div class="t"><i>E1</i>L0 锁 → 退避</div><div class="b">采集写被 <b>E_L0_LOCKED</b> 挡下 → <b>cursor-hold</b>（44 条不前进）→ 指数退避 <b>517s</b>（5→10→20→40→80→120m，封顶 2h）→ 611s 后 <b>recovered</b></div><div class="n">实测：collector:cursor-hold / backoff / backoff-recovered</div></div>
+   <div class="ex"><div class="t"><i>E2</i>模式配置回退</div><div class="b"><b>mode_dispatch 整块校验失败</b>（词表 / 阈值 / 权重和 / 类型）→ 不猜，回退基线配置；本轮仍出结果，但审计标 <b>fallback 1,329</b></div><div class="n">占 mode_dispatch 2,374 的 56.0%</div></div>
+   <div class="ex"><div class="t"><i>E3</i>质量门拦截</div><div class="b">不建 L1 行、不入主库；密文进 <b>L0 备份库</b> status=filtered（可 rejudge 重判），审计带 filter_code</div><div class="n">累计拦截 4,508 · 今日 31</div></div>
+   <div class="ex"><div class="t"><i>E4</i>反思引用失败</div><div class="b">模型输出引用不在证据白名单 → <b>CITATION_INVALID</b>；影子模式只记录，不写回、不传播生命周期</div><div class="n">599 次影子运行 · 近期连续失败</div></div>
+   <div class="ex"><div class="t"><i>E5</i>补炼失败 / 跳过</div><div class="b">too_long 3,803 · bad_json 1,446 · thin 1,456 · refine_error 1,065；单条 ≤3 引擎，失败不自动重试</div><div class="n">failed 1,426 / skipped 1,456</div></div>
+  </div>
+ </div>
+ <div class="panel">
+  <div class="pt">STATE SPLIT · 当前账本分层<span>SQLite 实时快照</span></div>
+  <div style="display:flex;gap:14px;align-items:center">
+   <div style="flex:none;width:104px;height:104px;border-radius:50%;position:relative;background:conic-gradient(var(--ok) 0 73.0%,var(--run) 73.0% 84.0%,var(--vi) 84.0% 90.1%,var(--warn) 90.1% 100%);box-shadow:0 0 18px rgba(56,220,255,.12)">
+    <div style="position:absolute;inset:22px;border-radius:50%;background:#0a1120;border:1px solid var(--ln);display:flex;flex-direction:column;align-items:center;justify-content:center">
+     <b style="font-size:15px">9,163</b><span style="font-size:7px;color:var(--dim);letter-spacing:.12em">MEMORIES</span></div>
+   </div>
+   <div style="font-size:9.5px;line-height:1.95;color:var(--mut);flex:1">
+    <div><span style="display:inline-block;width:7px;height:7px;background:var(--ok);margin-right:7px"></span>L1 <b style="color:#dce9f8;font-weight:500">6,690</b> · 73.0%</div>
+    <div><span style="display:inline-block;width:7px;height:7px;background:var(--run);margin-right:7px"></span>L2 <b style="color:#dce9f8;font-weight:500">1,012</b> · 11.0%</div>
+    <div><span style="display:inline-block;width:7px;height:7px;background:var(--vi);margin-right:7px"></span>L3–L5 <b style="color:#dce9f8;font-weight:500">561</b> · 6.1%</div>
+    <div><span style="display:inline-block;width:7px;height:7px;background:var(--warn);margin-right:7px"></span>L6 <b style="color:#dce9f8;font-weight:500">900</b> · 9.8%</div>
+    <div style="color:var(--dim);font-size:8.5px;margin-top:2px">merged 109 · deleted 0 · 缺失 4 行无 refined_by</div>
+   </div>
+  </div>
+  <div style="margin-top:8px;border-top:1px solid var(--ln);padding-top:7px;font-size:8.5px;color:var(--dim);line-height:1.6">decay：hot 297 / warm 8,754 / cold 108 / archived 4　│　类别：context 5,842 · fact 3,184 · pitfall 88 · decision 36</div>
+ </div>
+</div>
+
+<div class="legend">
+ <span class="it"><i class="g"></i>完成 / 通过</span>
+ <span class="it"><i class="b"></i>进行中 / 周期</span>
+ <span class="it"><i class="y"></i>降级 / 告警</span>
+ <span class="it"><i class="r"></i>失败 / 阻塞</span>
+ <span class="it"><i class="v"></i>回流 / 反馈</span>
+ <span class="it">箭头 = 实际调用方向，非示意顺序</span>
+ <span class="sp">SNAPSHOT 2026-12-10 12:24 CST</span>
+</div>
+<div class="calib">
+ <b>数据口径</b>：账本 / 会话 / 补炼队列来自 <b>memories.sqlite.db 实时快照</b>（9,163 条，2026-12-10 12:24 CST）；召回与写入计数来自 <b>audit 表</b>（今日 00:00–12:24 CST；累计 2026-10-29–12-10，104,998 行）；启动阶段来自 <b>main.log</b> 最近一次启动（2026-12-10 04:11:44.394Z–04:21:55Z，UTC）；后台任务来自 <b>schedule_run / gc / session_ingest</b> 审计。节点上的毫秒数为单次真实样本或区间中位数，非压测值；「L1→L6 阶梯」「W5 异步」等运行时长为按代码路径标注的<b>示意</b>，未逐条采样。图中路径以源码为准（main.ts / agent.ts / memories.ts / sessionCollector.ts / refineQueue.ts），未按文档描述补全。
+</div>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,211 @@
+﻿<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>记忆内核运行链路 · A</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:1680px;height:1120px;overflow:hidden;background:#eef2f7}
+  body{font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:#0b1524;-webkit-font-smoothing:antialiased}
+  .num{font-family:"Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+  .page{position:relative;width:1680px;height:1120px;
+    background:radial-gradient(900px 380px at 8% -8%,#e3ecfb 0%,rgba(227,236,251,0) 60%),
+               radial-gradient(800px 360px at 98% 2%,#e6f7f1 0%,rgba(230,247,241,0) 58%),
+               #eef2f7}
+  .grid{position:absolute;inset:0;background-image:linear-gradient(rgba(15,40,80,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(15,40,80,.045) 1px,transparent 1px);background-size:40px 40px;pointer-events:none}
+  .top{position:absolute;left:0;top:0;width:1680px;height:4px;background:linear-gradient(90deg,#2563eb,#22c55e 34%,#f59e0b 62%,#ef4444 84%,#8b5cf6)}
+
+  header{position:absolute;left:56px;top:30px;width:1568px;height:76px}
+  .h1{font-size:27px;font-weight:800;letter-spacing:.2px;display:flex;align-items:center;gap:11px}
+  .ver{font-size:11px;font-weight:700;color:#1d4ed8;background:#e4edff;border:1px solid #c7d8ff;padding:3px 9px;border-radius:999px}
+  .h2{margin-top:7px;font-size:12px;color:#5b6f8c}
+  .lg{position:absolute;right:0;top:2px;display:flex;gap:12px;align-items:center;font-size:10.5px;color:#5b6f8c}
+  .lgi{display:flex;align-items:center;gap:5px;white-space:nowrap}
+  .sw{width:10px;height:10px;border-radius:3px}
+
+  .kpi{position:absolute;left:56px;top:112px;width:1568px;height:116px;background:#fff;border:1px solid #e0e8f3;border-radius:14px;
+      box-shadow:0 18px 40px -34px rgba(10,30,60,.9);display:flex;align-items:center;padding:0 20px;gap:0}
+  .k{width:186px;padding-right:14px}
+  .k .l{font-size:10px;color:#7c8ba1;display:flex;align-items:center;gap:4px}
+  .k .v{font-size:26px;font-weight:800;line-height:1.1;margin-top:2px;letter-spacing:-.6px}
+  .k .s{font-size:9.5px;color:#96a3b6;margin-top:2px}
+  .real{font-size:8px;font-weight:800;color:#0f766e;background:#ccfbf1;border-radius:3px;padding:0 3px}
+  .demo{font-size:8px;font-weight:800;color:#92400e;background:#fef3c7;border-radius:3px;padding:0 3px}
+  .vd{width:1px;height:76px;background:#eef2f8;margin:0 16px 0 8px}
+  .dist{flex:1}
+  .dist .dh{display:flex;justify-content:space-between;font-size:9.5px;color:#7c8ba1;margin-bottom:7px}
+  .bar{display:flex;height:20px;border-radius:6px;overflow:hidden;background:#f1f5f9}
+  .bar i{display:block;height:100%}
+  .dist .dl{display:flex;gap:14px;margin-top:8px}
+  .dist .dl div{font-size:9px;color:#5b6f8c;display:flex;align-items:center;gap:4px}
+
+  .lane{position:absolute;left:56px;width:1568px}
+  .lh{height:18px;display:flex;align-items:center;gap:8px;font-size:10.5px;font-weight:800;letter-spacing:.4px;color:#3c4f6b}
+  .lh i{width:7px;height:7px;border-radius:2px;display:block}
+  .lh em{font-style:normal;font-weight:600;color:#8b9aae;letter-spacing:0}
+
+  .card{position:absolute;width:210px;height:170px;background:#fff;border:1px solid #e3eaf4;border-radius:12px;
+     padding:9px 11px 8px;box-shadow:0 12px 24px -22px rgba(10,30,60,.9)}
+  .card.warn{border-color:#fbbf24;box-shadow:0 0 0 3px rgba(245,158,11,.10),0 12px 24px -22px rgba(10,30,60,.9)}
+  .card.err{border:1.5px solid #ef4444;box-shadow:0 0 0 4px rgba(239,68,68,.10),0 12px 24px -18px rgba(239,68,68,.8)}
+  .ch{display:flex;align-items:center;gap:5px;height:16px}
+  .idx{font-size:9.5px;font-weight:800;color:#a9b6c8;letter-spacing:.4px}
+  .nm{font-size:12px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .dot{width:6px;height:6px;border-radius:50%;margin-left:auto;flex:none;background:#22c55e}
+  .dot.warn{background:#f59e0b}.dot.err{background:#ef4444}
+  .m3{display:flex;margin-top:6px}
+  .m3 div{flex:1}
+  .m3 b{display:block;font-size:16px;font-weight:800;line-height:1.05;letter-spacing:-.3px}
+  .m3 i{display:block;font-size:8.5px;color:#9aa7b9;font-style:normal;margin-top:1px}
+  .b-w{color:#b45309}.b-e{color:#dc2626}
+  .sb{display:flex;height:5px;border-radius:3px;overflow:hidden;background:#eef2f8;margin-top:6px}
+  .sb i{display:block;height:100%}
+  .meta{display:grid;grid-template-columns:1fr 1fr 1fr;gap:2px 6px;margin-top:7px;font-size:8.6px;color:#66788f;white-space:nowrap}
+  .meta b{color:#1c2b3f;font-weight:800;margin-left:2px}
+  .br{margin-top:6px;padding-top:5px;border-top:1px dashed #e9eef6;font-size:8.3px;line-height:1.35;color:#8b9aae;
+      height:26px;overflow:hidden}
+  .br b{color:#b45309;font-weight:800}
+  .br.r b{color:#dc2626}
+
+  footer{position:absolute;left:56px;top:914px;width:1568px}
+  .ft{font-size:10px;font-weight:800;color:#3c4f6b;letter-spacing:.6px;margin-bottom:7px}
+  .fx{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px 14px}
+  .fx div{font-size:9.2px;color:#5b6f8c;background:#fff;border:1px solid #e3eaf4;border-left:3px solid #cbd6e6;
+      border-radius:6px;padding:5px 8px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fx div.e{border-left-color:#ef4444}
+  .fx div.w{border-left-color:#f59e0b}
+  .fx div.p{border-left-color:#8b5cf6}
+  .fx b{color:#1c2b3f}
+  .note{margin-top:9px;font-size:9.2px;line-height:1.6;color:#8b9aae}
+  .note b{color:#5b6f8c}
+</style></head>
+<body><div class="page">
+  <div class="grid"></div><div class="top"></div>
+
+  <header>
+    <div class="h1">记忆内核 · 真实运行链路
+      <span class="ver">方案 A ／ 三段横向主线 · coreWrite → recall → 治理回流</span></div>
+    <div class="h2">17 个执行节点按代码实际顺序排列：写入咽喉 coreWrite → 检索链路 → 反馈 / 反思 / 审批 / 遗忘 / 共享 → 生长回流至入口；虚线为旁路与回流，非理想主流程</div>
+    <div class="lg">
+      <span class="lgi"><i class="sw" style="background:#22c55e"></i>正常</span>
+      <span class="lgi"><i class="sw" style="background:#3b82f6"></i>进行中</span>
+      <span class="lgi"><i class="sw" style="background:#f59e0b"></i>预警</span>
+      <span class="lgi"><i class="sw" style="background:#ef4444"></i>阻塞 / 失败</span>
+      <span class="lgi"><i class="sw" style="background:#8b5cf6"></i>回流</span>
+      <span class="lgi" style="color:#8b9aae">虚线=旁路分支</span>
+    </div>
+  </header>
+
+  <div class="kpi" id="kpi"></div>
+
+  <div class="lane" style="top:240px"><div class="lh"><i style="background:#2563eb"></i>① 写入段 · 7 节点<em>／ 唯一入口 coreWrite：MCP write_memory、采集器、网页导出、Web 写入页、webhook 全汇于此</em></div></div>
+  <div class="lane" style="top:470px"><div class="lh"><i style="background:#0ea5a4"></i>② 检索段 · 5 节点<em>／ recall_memory：模式分流 → 混合打分 → 预算裁剪 → 回显判档 → 隐式反馈</em></div></div>
+  <div class="lane" style="top:700px"><div class="lh"><i style="background:#8b5cf6"></i>③ 治理与回流段 · 5 节点<em>／ 反思 → 审批执行 → 遗忘周期 → 共享交接 → 生长重排，最后回到 ①</em></div></div>
+
+  <svg id="rails" width="1680" height="1120" style="position:absolute;left:0;top:0"></svg>
+  <div id="cards"></div>
+
+  <footer>
+    <div class="ft">异常 / 回退 / 回流路径（均来自代码分支，非补画）</div>
+    <div class="fx">
+      <div class="e"><b>02→p</b> E_L0_LOCKED：写密钥未解锁 → 暂存 pending，解锁后重放</div>
+      <div class="e"><b>03→旁</b> 质量门拦截 → 不入 L0 主库，仅密文落备份库 filtered</div>
+      <div class="w"><b>04→短</b> 精确去重命中 → 不建行，只刷 last_access（库内重复曾约 20%）</div>
+      <div class="w"><b>05→降</b> 无 LLM/调用失败 → 只落 L1 或标 llm_partial，规格违规跳 L6 独立通道</div>
+      <div class="w"><b>06→拒</b> containment 过低 → detach 拒绝嫁接，目标行一字不改</div>
+      <div class="p"><b>17→01</b> 生长按信任度/新鲜度重排 → 回流入口，进入下一轮</div>
+    </div>
+    <div class="note">
+      <b>数据口径：</b>实测项 —— 库内可检索记忆 9,152 条、今日召回 383 次、累计召回 2,390 次、预算软/警/硬 1,500/2,000/3,000t、本次注入 718t（命中 6 条 418t + 背景 5 条 300t）、单价 ¥0.2/百万 t、精确去重命中后 1–3ms（首建索引 395ms）；其余节点完成/进行中/失败、耗时、积压、通过率为<b>示意</b>（逐节点埋点未接入）。
+      <b>统计窗口：</b>2026-12-10 00:00 — 18:10（UTC+08:00）；「完成」为窗口内通过量，「进行中」为窗口末在途，「失败」为终态失败。
+    </div>
+  </footer>
+</div>
+
+<script>
+const KPI=[
+ {l:'库内可检索',v:'9,152',s:'条 · L1–L6 投影',r:1},
+ {l:'今日召回',v:'383',s:'次 · 计费口径 audit',r:1},
+ {l:'累计召回',v:'2,390',s:'次 · 含 20 条旧档',r:1},
+ {l:'本次注入',v:'718t',s:'预算 1,500 / 2,000 / 3,000t',r:1},
+ {l:'在途积压',v:'41',s:'条 · 集中于审批队列',r:0},
+];
+document.getElementById('kpi').innerHTML=KPI.map(k=>`
+ <div class="k"><div class="l">${k.l}<span class="${k.r?'real':'demo'}">${k.r?'实测':'示意'}</span></div>
+ <div class="v num">${k.v}</div><div class="s">${k.s}</div></div>`).join('')+
+ `<div class="vd"></div><div class="dist">
+   <div class="dh"><span>记忆状态分布（合计 9,152 条）</span><span>写入段 7 → 检索段 5 → 治理段 5，三段闭环</span></div>
+   <div class="bar">
+     <i style="width:61.2%;background:#22c55e"></i><i style="width:18.4%;background:#3b82f6"></i>
+     <i style="width:12.7%;background:#f59e0b"></i><i style="width:7.7%;background:#ef4444"></i></div>
+   <div class="dl">
+     <div><i class="sw" style="background:#22c55e;width:8px;height:8px"></i>已沉淀 5,598</div>
+     <div><i class="sw" style="background:#3b82f6;width:8px;height:8px"></i>活跃可召回 1,682</div>
+     <div><i class="sw" style="background:#f59e0b;width:8px;height:8px"></i>处理中 1,161</div>
+     <div><i class="sw" style="background:#ef4444;width:8px;height:8px"></i>异常 705</div>
+   </div></div>`;
+
+const N=[
+ {i:1,lane:0,n:'入口·coreWrite',s:'ok',d:1284,g:12,f:0,t:'0.4s',r:'100%',b:12,br:'5 路写入全汇于此，无旁路'},
+ {i:2,lane:0,n:'校验·租户/探锁',s:'ok',d:1272,g:9,f:3,t:'0.2s',r:'99.8%',b:9,br:'<b>E_L0_LOCKED</b> → 暂存 pending，解锁重放'},
+ {i:3,lane:0,n:'质量门 L0→L1',s:'warn',d:1246,g:8,f:18,t:'22ms',r:'98.0%',b:8,br:'<b>拦截</b> → 密文落备份库 filtered',r:1},
+ {i:4,lane:0,n:'精确去重 digest',s:'ok',d:1228,g:0,f:0,t:'1–3ms',r:'21.4%',b:0,br:'命中 <b>不建行</b>，只刷 last_access'},
+ {i:5,lane:0,n:'分层生成 L1–L6',s:'ok',d:1206,g:31,f:12,t:'6.8s',r:'97.0%',b:31,br:'无 LLM→仅 L1 ｜ 失败→llm_partial'},
+ {i:6,lane:0,n:'五维查重·嫁接',s:'ok',d:1182,g:14,f:6,t:'38ms',r:'18.6%',b:14,br:'containment 低 → <b>detach 拒嫁接</b>'},
+ {i:7,lane:0,n:'落库·向量·审计',s:'ok',d:1176,g:3,f:2,t:'12ms',r:'99.8%',b:3,br:'写库/upsert/audit 三段，审计失败不阻塞'},
+ {i:8,lane:1,n:'召回入口 recall',s:'ok',d:383,g:2,f:0,t:'0.3s',r:'100%',b:2,br:'scope=session → 会话视图，不走向量',r:1},
+ {i:9,lane:1,n:'扫描 + 混合打分',s:'ok',d:383,g:0,f:1,t:'P95 96ms',r:'92.4%',b:0,br:'全库扫描 <b>9,152</b> 条后排序'},
+ {i:10,lane:1,n:'预算裁剪',s:'ok',d:383,g:1,f:0,t:'12ms',r:'0t',b:0,br:'soft 1,500 → warn 2,000 → <b>hard 3,000 熔断</b>',r:1},
+ {i:11,lane:1,n:'回显判档',s:'warn',d:383,g:0,f:4,t:'18ms',r:'98.9%',b:0,br:'bubble / compact / 明细票据过期返 200'},
+ {i:12,lane:1,n:'隐式反馈 autoFB',s:'ok',d:361,g:5,f:2,t:'40ms',r:'91.2%',b:5,br:'近期复用 → 写 confirm 正标签'},
+ {i:13,lane:2,n:'反思 reflect',s:'ok',d:96,g:7,f:19,t:'8.4s',r:'72.0%',b:7,br:'无模型 → <b>LLM_UNAVAILABLE</b>，不伪造'},
+ {i:14,lane:2,n:'审批执行 lifecycle',s:'err',d:68,g:41,f:3,t:'1.6s',r:'91.0%',b:41,br:'approve 签名 → apply CAS → 失败回滚',r:1,tag:'阻塞 31h'},
+ {i:15,lane:2,n:'遗忘周期 gc',s:'ok',d:12,g:0,f:0,t:'14d',r:'86',b:0,br:'迁移→摘要合并→冷压缩；verdict=hold 排队'},
+ {i:16,lane:2,n:'共享投影·交接',s:'ok',d:74,g:6,f:1,t:'0.9s',r:'98.6%',b:6,br:'share_* 可见性投影 / handoff 交接包'},
+ {i:17,lane:2,n:'生长重排',s:'ok',d:9152,g:0,f:0,t:'4.2s',r:'312',b:0,br:'按信任度/新鲜度重排 → <b>回流 01</b>'},
+];
+
+const LANE_TOP=[272,502,732];
+const LANE_X=[[],[],[]];
+N.forEach(n=>{const k=LANE_X[n.lane].length;LANE_X[n.lane].push(0);n._k=k;});
+const X0=56,FULLW=1560,CWS=[210,262,262];
+LANE_X.forEach((arr,li)=>{
+  const CW=CWS[li], cnt=arr.length, gap=(FULLW-CW*cnt)/(cnt-1);
+  arr.forEach((_,k)=>{arr[k]=X0+k*(CW+gap)});
+});
+
+let rails='';
+// lane 间续行轨道
+[[446,480],[676,710]].forEach(([y0,y1],idx)=>{
+  rails+=`<path d="M 1600 ${y0-2} L 1600 ${y0} L 76 ${y0} L 76 ${y1}" fill="none" stroke="#9fb0c6" stroke-width="1.4" stroke-dasharray="6 5"/>`;
+  rails+=`<path d="M 69 ${y1-7} L 76 ${y1} L 83 ${y1-7}" fill="none" stroke="#9fb0c6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
+  rails+=`<text x="1600" y="${y0-8}" text-anchor="end" font-size="8.5" fill="#93a3b8">续 ↓</text>`;
+});
+// 段内主轴
+[[281,442],[511,672],[741,902]].forEach(([y0,y1])=>{
+  rails+=`<line x1="56" y1="${y0-6}" x2="1624" y2="${y0-6}" stroke="#dbe4f0" stroke-width="1"/>`;
+});
+document.getElementById('rails').innerHTML=rails;
+
+const host=document.getElementById('cards');
+N.forEach(n=>{
+  const x=LANE_X[n.lane][n._k], y=LANE_TOP[n.lane];
+  const tot=n.d+n.g+n.f||1;
+  const el=document.createElement('div');
+  el.className='card '+(n.s==='err'?'err':n.s==='warn'?'warn':'');
+  el.style.left=x+'px'; el.style.top=y+'px'; el.style.width=CWS[n.lane]+'px';
+  const st={ok:'#22c55e',warn:'#f59e0b',err:'#ef4444'}[n.s];
+  el.innerHTML=`
+   <div class="ch"><span class="idx num">${String(n.i).padStart(2,'0')}</span>
+     <span class="nm">${n.n}</span>${n.tag?`<span style="margin-left:auto;font-size:7.5px;font-weight:800;color:#b91c1c;background:#fee2e2;border-radius:3px;padding:1px 4px">${n.tag}</span>`:`<span class="dot ${n.s==='ok'?'':n.s}"></span>`}</div>
+   <div class="m3">
+     <div><b class="num">${n.d.toLocaleString()}</b><i>完成${n.r?'':' '}</i></div>
+     <div><b class="num ${n.g>=30?'b-w':''}">${n.g}</b><i>进行中</i></div>
+     <div><b class="num ${n.f>=10?'b-e':''}">${n.f}</b><i>失败</i></div>
+   </div>
+   <div class="sb"><i style="width:${(n.d/tot*100).toFixed(1)}%;background:#22c55e"></i>
+     <i style="width:${(n.g/tot*100).toFixed(1)}%;background:#93c5fd"></i>
+     <i style="width:${(n.f/tot*100).toFixed(1)}%;background:#fca5a5"></i></div>
+   <div class="meta"><span>耗时<b class="num">${n.t}</b></span><span>通过<b class="num">${n.r}</b></span><span>积压<b class="num">${n.b}</b></span></div>
+   <div class="br ${n.s==='err'?'r':''}">↳ ${n.br}</div>`;
+  host.appendChild(el);
+});
+</script>
+</body></html>

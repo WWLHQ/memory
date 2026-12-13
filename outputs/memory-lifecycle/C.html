@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>记忆内核运行链路 · C</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:1680px;height:1120px;overflow:hidden;background:#f2f6f5}
+  body{font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:#08231f;-webkit-font-smoothing:antialiased}
+  .num{font-family:"Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+  .page{position:relative;width:1680px;height:1120px;
+    background:radial-gradient(600px 600px at 50% 50%,#ffffff 0%,rgba(255,255,255,0) 66%),
+               radial-gradient(760px 520px at 2% 0%,#dff0ec 0%,rgba(223,240,236,0) 62%),
+               radial-gradient(700px 480px at 100% 100%,#e8e3f8 0%,rgba(232,227,248,0) 60%),#f2f6f5}
+  .grid{position:absolute;inset:0;background-image:radial-gradient(rgba(10,60,55,.10) 1px,transparent 1px);background-size:26px 26px;opacity:.5;pointer-events:none}
+  .top{position:absolute;left:0;top:0;width:1680px;height:4px;background:linear-gradient(90deg,#0d9488,#22c55e 32%,#f59e0b 60%,#ef4444 82%,#8b5cf6)}
+
+  header{position:absolute;left:52px;top:24px;width:780px}
+  .h1{font-size:25px;font-weight:800;letter-spacing:.3px;display:flex;align-items:center;gap:10px}
+  .ver{font-size:10px;font-weight:700;color:#0f766e;background:#ccfbf1;border:1px solid #99f6e4;padding:3px 9px;border-radius:999px}
+  .h2{margin-top:6px;font-size:10.4px;color:#5a7a74;line-height:1.55;width:748px}
+
+  .lg{position:absolute;right:52px;top:26px;width:620px;display:flex;gap:9px;align-items:center;justify-content:flex-end;flex-wrap:wrap;font-size:9.6px;color:#5a7a74}
+  .lgi{display:flex;align-items:center;gap:4px;white-space:nowrap}
+  .sw{width:9px;height:9px;border-radius:2px}
+  .bd{font-size:8.6px;font-weight:800;padding:2px 7px;border-radius:999px}
+  .bd.r{color:#065f46;background:#d1fae5;border:1px solid #a7f3d0}
+  .bd.d{color:#92400e;background:#fef3c7;border:1px solid #fde68a}
+
+  .halo{position:absolute;border-radius:50%;border:1px dashed #cfe3df;left:840px;top:565px;width:880px;height:880px;margin:-440px 0 0 -440px}
+  .halo2{position:absolute;border-radius:50%;border:1px dotted #dbe9e5;left:840px;top:565px;width:640px;height:640px;margin:-320px 0 0 -320px}
+
+  .chip{position:absolute;width:104px;height:46px;background:#fff;border:1px solid #dbe9e5;border-radius:9px;
+    padding:4px 6px;box-shadow:0 8px 16px -15px rgba(8,35,31,.9);z-index:3}
+  .chip.warn{border-color:#f59e0b;box-shadow:0 0 0 3px rgba(245,158,11,.13),0 8px 16px -15px rgba(8,35,31,.9)}
+  .chip .c1{display:flex;align-items:center;gap:4px;font-size:9.2px;font-weight:800;white-space:nowrap}
+  .chip .c1 em{font-style:normal;font-size:7.2px;color:#a9bcb6;font-weight:800}
+  .chip .c1 s{width:5px;height:5px;border-radius:50%;margin-left:auto;text-decoration:none;background:#22c55e}
+  .chip .c1 s.warn{background:#f59e0b}
+  .chip .c2{margin-top:3px;font-size:7.4px;color:#6d8a84;white-space:nowrap}
+  .chip .c2 b{font-weight:800;color:#0e2f2a;font-size:8.4px}
+
+  .card{position:absolute;width:200px;background:#fff;border:1px solid #dbe9e5;border-radius:11px;padding:7px 9px;
+    box-shadow:0 12px 24px -20px rgba(8,35,31,.95);z-index:4}
+  .card.err{border:1.5px solid #ef4444;box-shadow:0 0 0 4px rgba(239,68,68,.1),0 12px 24px -16px rgba(239,68,68,.85)}
+  .card.warn{border:1.2px solid #f59e0b}
+  .card .t1{display:flex;align-items:center;gap:5px;font-size:10.2px;font-weight:800;white-space:nowrap}
+  .card .t1 em{font-style:normal;font-size:7.6px;font-weight:800;color:#a9bcb6}
+  .card .t1 span{margin-left:auto;font-size:6.8px;font-weight:800;color:#b91c1c;background:#fee2e2;border-radius:3px;padding:1px 4px}
+  .card .m3{display:flex;margin-top:4px}
+  .card .m3 div{flex:1}
+  .card .m3 b{display:block;font-size:12.5px;font-weight:800;line-height:1.05}
+  .card .m3 i{display:block;font-size:7px;color:#93a8a3;font-style:normal}
+  .card .br{margin-top:4px;padding-top:4px;border-top:1px dashed #e5eeeb;font-size:7.2px;color:#7c968f;line-height:1.32;height:22px;overflow:hidden}
+
+  .core{position:absolute;left:660px;top:398px;width:360px;height:300px;text-align:center}
+  .core .k{font-size:8.8px;font-weight:800;letter-spacing:2px;color:#7c968f}
+  .core .bg{font-size:36px;font-weight:800;line-height:1;letter-spacing:-1.2px;margin-top:6px;color:#0c3b34}
+  .core .u{font-size:9px;color:#7c968f;margin-top:3px}
+  .dn{position:relative;width:96px;height:96px;border-radius:50%;margin:9px auto 0;
+    background:conic-gradient(#22c55e 0 61.2%,#3b82f6 61.2% 79.6%,#f59e0b 79.6% 92.3%,#ef4444 92.3% 100%);
+    box-shadow:0 12px 22px -16px rgba(8,35,31,.7)}
+  .dn:after{content:"";position:absolute;inset:14px;border-radius:50%;background:#fff}
+  .dn i{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:2;font-style:normal;font-size:12px;font-weight:800}
+  .dn i s{text-decoration:none;font-size:6.6px;color:#7c968f;font-weight:600}
+  .g2{display:grid;grid-template-columns:1fr 1fr;gap:2px 10px;margin:8px auto 0;width:286px;text-align:left}
+  .g2 div{display:flex;align-items:center;gap:4px;font-size:7.9px;color:#5a7a74}
+  .g2 i{width:6px;height:6px;border-radius:2px;flex:none}
+  .g2 b{margin-left:auto;font-size:8.8px;font-weight:800;color:#0e2f2a}
+  .win{margin-top:6px;font-size:7.2px;color:#8aa39d}
+
+  .blk{position:absolute;background:rgba(255,255,255,.9);border:1px solid #dbe9e5;border-radius:10px;padding:8px 10px;z-index:5}
+  .blk .h{font-size:8.2px;font-weight:800;letter-spacing:1.1px;color:#5a7a74;margin-bottom:4px}
+  .blk .l{font-size:7.8px;line-height:1.5;color:#6d8a84}
+  .blk .l b{color:#0e2f2a}
+  .blk .p{display:flex;gap:5px;align-items:flex-start;font-size:7.7px;line-height:1.35;color:#5a7a74;margin-bottom:2px}
+  .blk .p i{width:5px;height:5px;border-radius:50%;margin-top:3.5px;flex:none}
+</style></head>
+<body><div class="page">
+  <div class="grid"></div><div class="top"></div>
+  <div class="halo"></div><div class="halo2"></div>
+
+  <header>
+    <div class="h1">记忆内核 · 双环运行图 <span class="ver">方案 C ／ 内环执行 · 外环治理 · 闭环回流</span></div>
+    <div class="h2">内环 12 节点＝单条记忆的直达链路（写入七步＋召回五步）；外环 5 节点＝治理与反哺（反思→审批→遗忘→共享→生长）；外环走完经虚线回流内环 01。箭头＝真实方向，虚线＝旁路与回流。</div>
+  </header>
+
+  <div class="lg">
+    <span class="lgi"><i class="sw" style="background:#22c55e"></i>正常</span>
+    <span class="lgi"><i class="sw" style="background:#3b82f6"></i>进行中</span>
+    <span class="lgi"><i class="sw" style="background:#f59e0b"></i>预警</span>
+    <span class="lgi"><i class="sw" style="background:#ef4444"></i>阻塞/失败</span>
+    <span class="lgi"><i class="sw" style="background:#8b5cf6"></i>回流</span>
+    <span class="bd r">实测锚点</span><span class="bd d">示意指标</span>
+  </div>
+
+  <svg id="ring" width="1680" height="1120" style="position:absolute;left:0;top:0"></svg>
+  <div class="core" id="core"></div>
+  <div id="nodes"></div>
+
+  <div class="blk" style="left:52px;top:920px;width:396px">
+    <div class="h">数据口径</div>
+    <div class="l"><b>实测：</b>库内可检索 9,152 条 · 今日召回 383 次 · 累计 2,390 次 · 预算 1,500/2,000/3,000t · 本次注入 718t · 单价 ¥0.2/百万 t · 精确去重 1–3ms。<b>示意：</b>节点完成/进行中/失败、耗时、积压、通过率。<b>窗口：</b>2026-12-10 00:00 — 18:10（UTC+08:00）。</div>
+  </div>
+
+  <div class="blk" style="left:1268px;top:894px;width:360px">
+    <div class="h">旁路 / 回退 / 回流（代码分支）</div>
+    <div class="p"><i style="background:#ef4444"></i><span><b>02</b> E_L0_LOCKED → 暂存 pending，解锁重放</span></div>
+    <div class="p"><i style="background:#ef4444"></i><span><b>03</b> 拦截 → 密文备份库 filtered，可 rejudge</span></div>
+    <div class="p"><i style="background:#f59e0b"></i><span><b>04</b> 精确去重命中 → 不建行，只刷 last_access</span></div>
+    <div class="p"><i style="background:#f59e0b"></i><span><b>05/06</b> 无 LLM→仅 L1 ｜ 低 containment→detach</span></div>
+    <div class="p"><i style="background:#8b5cf6"></i><span><b>17→01</b> 生长重排后回流入口，进入下一轮</span></div>
+  </div>
+</div>
+
+<script>
+const CX=840, CY=565, RI=262, RX=500, RY=392;
+const NI=[
+ {i:1,n:'入口',s:'ok',d:1284,g:12,f2:0},
+ {i:2,n:'校验探锁',s:'ok',d:1272,g:9,f2:3},
+ {i:3,n:'质量门',s:'warn',d:1246,g:8,f2:18},
+ {i:4,n:'精确去重',s:'ok',d:1228,g:0,f2:0},
+ {i:5,n:'分层生成',s:'ok',d:1206,g:31,f2:12},
+ {i:6,n:'查重嫁接',s:'ok',d:1182,g:14,f2:6},
+ {i:7,n:'落库索引',s:'ok',d:1176,g:3,f2:2},
+ {i:8,n:'召回入口',s:'ok',d:383,g:2,f2:0},
+ {i:9,n:'扫描打分',s:'ok',d:383,g:0,f2:1},
+ {i:10,n:'预算裁剪',s:'ok',d:383,g:1,f2:0},
+ {i:11,n:'回显判档',s:'warn',d:383,g:0,f2:4},
+ {i:12,n:'隐式反馈',s:'ok',d:361,g:5,f2:2},
+];
+const NO=[
+ {i:13,n:'反思 reflect',s:'ok',d:96,g:7,f2:19,t:'8.4s',r:'72.0%',b:7,br:'无模型抛 LLM_UNAVAILABLE，不用模板冒充'},
+ {i:14,n:'审批执行 lifecycle',s:'err',d:68,g:41,f2:3,t:'1.6s',r:'91.0%',b:41,br:'plan→approve→apply，CAS 冲突回滚',tag:'阻塞 31h'},
+ {i:15,n:'遗忘周期 gc',s:'ok',d:12,g:0,f2:0,t:'14d',r:'86',b:0,br:'层迁移→摘要合并→冷压缩；hold 排队'},
+ {i:16,n:'共享投影·交接',s:'ok',d:74,g:6,f2:1,t:'0.9s',r:'98.6%',b:6,br:'share_* 可见性投影；handoff 2,500t'},
+ {i:17,n:'生长重排',s:'ok',d:9152,g:0,f2:0,t:'4.2s',r:'312',b:0,br:'信任度/新鲜度重排 → 回流 01 入口'},
+];
+const AO=[240,310,20,90,160];
+
+document.getElementById('core').innerHTML=`
+  <div class="k">全局概览 ／ 库内可检索</div>
+  <div class="bg num">9,152</div>
+  <div class="u">条 · L1–L6 投影 · 4 类状态</div>
+  <div class="dn"><i>100%<s>已归并</s></i></div>
+  <div class="g2">
+    <div><i style="background:#22c55e"></i>已沉淀<b class="num">5,598</b></div>
+    <div><i style="background:#3b82f6"></i>活跃可召回<b class="num">1,682</b></div>
+    <div><i style="background:#f59e0b"></i>处理中<b class="num">1,161</b></div>
+    <div><i style="background:#ef4444"></i>异常待修复<b class="num">705</b></div>
+  </div>
+  <div class="win">占比 61.2 / 18.4 / 12.7 / 7.7 ％</div>`;
+
+const D=Math.PI/180, pt=(a,r)=>[CX+r*Math.cos(a*D), CY+r*Math.sin(a*D)];
+const ep=a=>[CX+RX*Math.cos(a*D), CY+RY*Math.sin(a*D)];
+let s=`<defs><linearGradient id="rg" x1="0" y1="0" x2="1" y2="1">
+  <stop offset="0%" stop-color="#d5f0e9"/><stop offset="28%" stop-color="#dbe9fe"/>
+  <stop offset="58%" stop-color="#fdeecd"/><stop offset="84%" stop-color="#fadfe3"/>
+  <stop offset="100%" stop-color="#e8e2fa"/></linearGradient>
+  <filter id="gl" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="5" result="b"/>
+  <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>`;
+s+=`<circle cx="${CX}" cy="${CY}" r="${RI}" fill="none" stroke="url(#rg)" stroke-width="38"/>`;
+s+=`<circle cx="${CX}" cy="${CY}" r="${RI-19}" fill="none" stroke="#fff" stroke-width="1.1" opacity=".8"/>`;
+s+=`<circle cx="${CX}" cy="${CY}" r="${RI+19}" fill="none" stroke="#fff" stroke-width="1.1" opacity=".8"/>`;
+s+=`<ellipse cx="${CX}" cy="${CY}" rx="${RX}" ry="${RY}" fill="none" stroke="#d3e6e1" stroke-width="1.1" stroke-dasharray="2 8"/>`;
+
+function head(a, r, col){
+  const [x,y]=pt(a,r);
+  const tx=-Math.sin(a*D), ty=Math.cos(a*D), nx=-ty, ny=tx, k=4.2, L=5.6;
+  return `<path d="M ${x+tx*L} ${y+ty*L} L ${x-tx*2.4+nx*k} ${y-ty*2.4+ny*k} L ${x-tx*2.4-nx*k} ${y-ty*2.4-ny*k} Z" fill="${col}"/>`;
+}
+// 内环：段弧 + 箭头
+for(let k=0;k<12;k++){
+  const a0=-90+k*30+15, a1=-90+k*30+15+30;   // 段间留白由 chip 占据
+  const [x0,y0]=pt(-90+k*30+14,RI), [x1,y1]=pt(-90+k*30+16,RI);
+  s+=`<path d="M ${x0} ${y0} A ${RI} ${RI} 0 0 1 ${x1} ${y1}" fill="none" stroke="#7f948f" stroke-width="1.5" opacity=".5"/>`;
+  s+=head(-90+k*30+15, RI, '#7f948f');
+}
+// 12 → 13 跃迁
+{const a0=240; const [x0,y0]=pt(a0,RI+24); const [x1,y1]=ep(AO[0]);
+ s+=`<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1-38}" stroke="#8b5cf6" stroke-width="1.7" stroke-dasharray="5 4"/>`;
+ const ang=Math.atan2((y1-38)-y0,(x1)-x0)/D;
+ s+=`<path d="M ${x1} ${y1-38} l -8 -4.2 l 0 8.4 z" fill="#8b5cf6" transform="rotate(${ang+90} ${x1} ${y1-38})"/>`;}
+// 外环弧
+for(let k=0;k<4;k++){
+  const a0=AO[k]+9, a1=AO[k+1]-9;
+  const [x0,y0]=ep(a0), [x1,y1]=ep(a1);
+  s+=`<path d="M ${x0} ${y0} A ${RX} ${RY} 0 0 1 ${x1} ${y1}" fill="none" stroke="#7f948f" stroke-width="1.5" opacity=".5"/>`;
+  const am=(AO[k]+AO[k+1])/2, [ax,ay]=ep(am);
+  const dx=-RX*Math.sin(am*D), dy=RY*Math.cos(am*D), L=Math.hypot(dx,dy);
+  const tx=dx/L, ty=dy/L, nx=-ty, ny=tx;
+  s+=`<path d="M ${ax+tx*5.6} ${ay+ty*5.6} L ${ax-tx*2.4+nx*4.2} ${ay-ty*2.4+ny*4.2} L ${ax-tx*2.4-nx*4.2} ${ay-ty*2.4-ny*4.2} Z" fill="#7f948f"/>`;
+}
+// 17 → 01 回流（走左侧外圈外沿，不穿环）
+{const [x0,y0]=ep(160);
+ s+=`<path d="M ${x0+34} ${y0-28} C 150 560 210 316 776 292" fill="none"
+     stroke="#8b5cf6" stroke-width="2" stroke-dasharray="7 5" filter="url(#gl)"/>`;
+ s+=`<path d="M 786 291 l -11 -4.4 l 0 8.8 z" fill="#8b5cf6"/>`;}
+document.getElementById('ring').innerHTML=s;
+
+const host=document.getElementById('nodes');
+NI.forEach((n,k)=>{
+  const [x,y]=pt(-90+k*30,RI);
+  const el=document.createElement('div');
+  el.className='chip '+n.s;
+  el.style.left=(x-52)+'px'; el.style.top=(y-23)+'px';
+  el.innerHTML=`<div class="c1"><em class="num">${String(n.i).padStart(2,'0')}</em>${n.n}<s class="${n.s==='ok'?'':n.s}"></s></div>
+   <div class="c2"><b class="num">${n.d.toLocaleString()}</b> · <b class="num" style="color:${n.g?'#b45309':'#0e2f2a'}">${n.g}</b> · <b class="num" style="color:${n.f2>=10?'#dc2626':'#0e2f2a'}">${n.f2}</b></div>`;
+  host.appendChild(el);
+});
+NO.forEach((n,k)=>{
+  const [x,y]=ep(AO[k]);
+  const el=document.createElement('div');
+  el.className='card '+n.s;
+  el.style.left=(x-100)+'px'; el.style.top=(y-34)+'px';
+  el.innerHTML=`<div class="t1"><em class="num">${n.i}</em>${n.n}${n.tag?`<span>${n.tag}</span>`:''}</div>
+   <div class="m3">
+     <div><b class="num" style="color:#15803d">${n.d.toLocaleString()}</b><i>完成</i></div>
+     <div><b class="num" style="color:${n.g>30?'#b45309':'#2563eb'}">${n.g}</b><i>进行中</i></div>
+     <div><b class="num" style="color:${n.f2>=10?'#dc2626':'#0e2f2a'}">${n.f2}</b><i>失败</i></div>
+   </div>
+   <div class="br">耗时 ${n.t} · 通过 ${n.r} · 积压 ${n.b} ｜ ↳ ${n.br}</div>`;
+  host.appendChild(el);
+});
+</script>
+</body></html>

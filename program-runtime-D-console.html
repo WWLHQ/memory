@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<title>运行值班台 · 一眼扫完再决定</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --page:#101419;--card:#171c23;--card2:#1b212a;--line:#2a323d;--line2:#3a4553;
+  --ink:#e9eef5;--ink2:#b6c1cf;--muted:#8b97a7;--faint:#6b7684;
+  --ok:#48b98b;--warn:#dda63f;--bad:#e2665f;--info:#6ba8d8;
+  --sans:"Microsoft YaHei UI","PingFang SC","Hiragino Sans GB","Noto Sans SC",sans-serif;
+  --num:ui-monospace,"Cascadia Mono",Consolas,"SF Mono",monospace;
+}
+html{-webkit-text-size-adjust:100%}
+body{background:var(--page);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.7;padding:26px 32px 20px;min-width:1580px}
+.wrap{max-width:1640px;margin:0 auto}
+button{font-family:inherit;font-size:inherit;color:inherit;background:none;border:0;cursor:pointer}
+:focus-visible{outline:2px solid var(--info);outline-offset:2px;border-radius:2px}
+
+/* ---- 顶栏 ---- */
+.top{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+.top h1{font-size:25px;font-weight:600;letter-spacing:.01em;line-height:1.3}
+.top h1 span{color:var(--faint);font-weight:400;font-size:14px;margin-left:12px;letter-spacing:.02em}
+.top .sub{color:var(--muted);font-size:13px;margin-top:3px}
+.meta{text-align:right;font-size:12px;color:var(--muted);white-space:nowrap;line-height:1.9}
+.pill{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line2);padding:4px 11px;font-size:12px;color:var(--ink2)}
+.pill i{width:7px;height:7px;border-radius:50%;background:var(--ok)}
+.mono{font-family:var(--num);font-variant-numeric:tabular-nums}
+
+/* ---- 健康瓦片 ---- */
+.tiles{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-top:18px}
+.tile{background:var(--card);border:1px solid var(--line);border-top:3px solid var(--ok);padding:13px 15px 12px}
+.tile.warn{border-top-color:var(--warn)}
+.tile.bad{border-top-color:var(--bad)}
+.tile .hd{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.tile .nm{font-size:13px;color:var(--ink2);letter-spacing:.03em}
+.state{display:inline-flex;align-items:center;gap:6px;font-size:12px}
+.state .mk{width:8px;height:8px;flex:none}
+.state.ok{color:var(--ok)}.state.warn{color:var(--warn)}.state.bad{color:var(--bad)}
+.state.ok .mk{background:currentColor;border-radius:50%}
+.state.warn .mk{width:0;height:0;background:none;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:9px solid currentColor}
+.state.bad .mk{background:currentColor}
+.tile .val{font-family:var(--num);font-variant-numeric:tabular-nums;font-size:32px;font-weight:600;line-height:1.25;margin-top:6px;letter-spacing:-.01em}
+.tile .val small{font-size:14px;font-weight:400;color:var(--muted);margin-left:3px}
+.tile .val.warn{color:var(--warn)}.tile .val.bad{color:var(--bad)}
+.meter{height:5px;background:#232a33;margin:9px 0 7px;overflow:hidden}
+.meter i{display:block;height:100%;background:var(--ok)}
+.tile.warn .meter i{background:var(--warn)}
+.tile.bad .meter i{background:var(--bad)}
+.tile .note{font-size:12px;color:var(--muted);line-height:1.6}
+
+/* ---- 主链路 6 步 ---- */
+.sec-h{display:flex;align-items:baseline;gap:12px;margin:24px 0 10px}
+.sec-h h2{font-size:15px;font-weight:600;letter-spacing:.04em}
+.sec-h .hint{font-size:12px;color:var(--faint)}
+.sec-h .right{margin-left:auto;font-size:12px;color:var(--muted)}
+.strip{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;border:1px solid var(--line);background:var(--card);padding:10px}
+.step{display:flex;flex-direction:column;gap:3px;align-items:flex-start;min-height:96px;padding:10px 12px;background:var(--card2);border:1px solid transparent;border-left:3px solid var(--ok);text-align:left;transition:background .12s,border-color .12s}
+.step:hover{background:#222a34}
+.step[aria-expanded="true"]{border-color:var(--line2);border-left-color:var(--info);background:#212936}
+.step .no{font-family:var(--num);font-size:11px;color:var(--faint);letter-spacing:.1em}
+.step .nm{font-size:14px;font-weight:600}
+.step .sm{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin-top:auto}
+.step .sm b{color:var(--ink2);font-weight:500;font-family:var(--num)}
+.step.warn{border-left-color:var(--warn)}
+.step.bad{border-left-color:var(--bad)}
+.detail{margin-top:10px;border:1px solid var(--line2);background:#141920;padding:14px 18px;min-height:132px}
+.detail .dh{display:flex;align-items:baseline;gap:10px;font-size:13px;color:var(--muted)}
+.detail .dh b{color:var(--ink);font-size:15px;font-weight:600}
+.detail dl{display:grid;grid-template-columns:88px 1fr;gap:5px 14px;margin-top:10px;font-size:13px}
+.detail dt{color:var(--faint);letter-spacing:.04em}
+.detail dd{color:var(--ink2)}
+.detail dd b{color:var(--ink);font-weight:600;font-family:var(--num)}
+.detail dd em{font-style:normal;color:var(--warn)}
+
+/* ---- 下半区 ---- */
+.cols{display:grid;grid-template-columns:1.18fr 1fr;gap:16px;margin-top:22px;align-items:start}
+.panel{background:var(--card);border:1px solid var(--line);padding:14px 16px 16px}
+.panel > h2{font-size:15px;font-weight:600;letter-spacing:.03em;display:flex;align-items:baseline;gap:10px}
+.panel > h2 span{font-size:12px;color:var(--muted);font-weight:400}
+.panel > h2 b{margin-left:auto;font-family:var(--num);font-size:13px;color:var(--bad);font-weight:600}
+
+.act{border-bottom:1px solid var(--line);padding:12px 0 10px}
+.act:last-child{border-bottom:0;padding-bottom:0}
+.act .row{display:flex;align-items:flex-start;gap:12px}
+.rank{flex:none;width:26px;height:26px;border-radius:50%;border:1px solid var(--line2);display:grid;place-items:center;font-family:var(--num);font-size:12px;color:var(--ink2);margin-top:2px}
+.act.p1 .rank{border-color:var(--bad);color:var(--bad)}
+.act.p2 .rank{border-color:var(--warn);color:var(--warn)}
+.act-body-t{flex:1;min-width:0}
+.act-body-t .t{font-size:14px;font-weight:600}
+.act-body-t .w{font-size:12.5px;color:var(--muted);margin-top:2px}
+.act-btn{flex:none;min-height:40px;padding:0 16px;border:1px solid var(--line2);color:var(--ink2);font-size:13px;background:#1d242d;white-space:nowrap}
+.act-btn:hover{background:#252e39;border-color:#4a5768}
+.act-btn[aria-expanded="true"]{border-color:var(--info);color:#cfe6f9}
+.act-more{margin:9px 0 0 38px;border-left:2px solid var(--line2);padding:2px 0 2px 14px;font-size:13px;color:var(--ink2)}
+.act-more ol{margin:0;padding-left:18px}
+.act-more li{margin:3px 0}
+.act-more .ev{display:block;color:var(--faint);font-size:12px;margin-top:5px;font-family:var(--num)}
+
+.ex{display:flex;align-items:flex-start;gap:12px;padding:9px 0;border-bottom:1px dotted var(--line)}
+.ex:last-child{border-bottom:0;padding-bottom:0}
+.sev{flex:none;width:52px;text-align:center;font-size:11px;padding:2px 0;border:1px solid;letter-spacing:.06em}
+.sev.s1{color:var(--bad);border-color:rgba(226,102,95,.55);background:rgba(226,102,95,.1)}
+.sev.s2{color:var(--warn);border-color:rgba(221,166,63,.5);background:rgba(221,166,63,.09)}
+.sev.s3{color:var(--info);border-color:rgba(107,168,216,.5);background:rgba(107,168,216,.09)}
+.ex-t{flex:1;min-width:0}
+.ex-t .t{font-size:13.5px;font-weight:600}
+.ex-t .b{font-size:12.5px;color:var(--muted);margin-top:1px}
+.ex-n{flex:none;width:104px;text-align:right;font-family:var(--num);font-size:13px;color:var(--ink2);line-height:1.5}
+.ex-n small{display:block;font-size:11px;color:var(--faint);font-family:var(--sans)}
+.ex-n.hi{color:var(--bad)}
+
+/* ---- 图例与口径 ---- */
+.legend{display:flex;flex-wrap:wrap;align-items:center;gap:8px 26px;margin-top:18px;padding:11px 16px;border:1px solid var(--line);background:#141920;font-size:12.5px;color:var(--muted)}
+.legend .it{display:inline-flex;align-items:center;gap:7px}
+.legend .mk{width:9px;height:9px;flex:none}
+.legend .ok .mk{background:var(--ok);border-radius:50%}
+.legend .warn .mk{width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:9px solid var(--warn)}
+.legend .bad .mk{background:var(--bad)}
+.legend .cyc .mk{border:1.5px solid var(--info);border-radius:50%;background:none}
+.legend .sp{margin-left:auto;color:var(--faint);font-size:12px}
+.calib{margin-top:10px;font-size:12px;line-height:1.85;color:var(--faint)}
+.calib b{color:var(--muted);font-weight:600}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<div class="top">
+  <div>
+    <h1>运行值班台<span>桌面端 · 单进程 · 本机</span></h1>
+    <div class="sub">先看五个数，再看一条链，最后只看「需要你动手」的三件事。</div>
+  </div>
+  <div class="meta">
+    <span class="pill"><i></i>进程存活</span>
+    <div>快照 2026-12-10 12:24 CST　·　最近启动 646ms（04:11:44Z）</div>
+  </div>
+</div>
+
+<!-- 五块健康瓦片 -->
+<div class="tiles">
+  <div class="tile">
+    <div class="hd"><span class="nm">召回延迟 p95</span><span class="state ok"><i class="mk"></i>正常</span></div>
+    <div class="val">133<small>ms</small></div>
+    <div class="meter"><i style="width:22%"></i></div>
+    <div class="note">今日 619 次 · p50 55ms · 最慢 2,949ms · 零命中 0 次</div>
+  </div>
+  <div class="tile warn">
+    <div class="hd"><span class="nm">写入成功率</span><span class="state warn"><i class="mk"></i>注意</span></div>
+    <div class="val warn">82.7<small>%</small></div>
+    <div class="meter"><i style="width:82.7%"></i></div>
+    <div class="note">255 次里 44 次失败，全是 L0 写锁未解锁（E_L0_LOCKED）</div>
+  </div>
+  <div class="tile">
+    <div class="hd"><span class="nm">启动总耗时</span><span class="state ok"><i class="mk"></i>正常</span></div>
+    <div class="val">646<small>ms</small></div>
+    <div class="meter"><i style="width:65%"></i></div>
+    <div class="note">6 个端口全部就绪 · 最近一次 bootstrap:done 04:11:44Z</div>
+  </div>
+  <div class="tile warn">
+    <div class="hd"><span class="nm">补炼队列积压</span><span class="state warn"><i class="mk"></i>注意</span></div>
+    <div class="val warn">9,158</div>
+    <div class="meter"><i style="width:68.5%"></i></div>
+    <div class="note">done 6,276 · failed 1,426 · skipped 1,456 · 今日只跑 7 行</div>
+  </div>
+  <div class="tile bad">
+    <div class="hd"><span class="nm">反思影子</span><span class="state bad"><i class="mk"></i>失败</span></div>
+    <div class="val bad">599<small>次</small></div>
+    <div class="meter"><i style="width:100%"></i></div>
+    <div class="note">只读运行，近期连续 CITATION_INVALID；不写回、不传播</div>
+  </div>
+</div>
+
+<!-- 主链路 -->
+<div class="sec-h">
+  <h2>一次请求的六步</h2>
+  <span class="hint">点任一步看细节（键盘 Tab + Enter 同样可用）</span>
+  <span class="right" id="curStep">当前选中：④ 向量检索</span>
+</div>
+<div class="strip" id="strip">
+  <button class="step" data-k="boot" aria-expanded="false" aria-controls="sd"><span class="no">①</span><span class="nm">进程启动</span><span class="sm"><b>646ms</b> 完成</span></button>
+  <button class="step" data-k="auth" aria-expanded="false" aria-controls="sd"><span class="no">②</span><span class="nm">网关鉴权</span><span class="sm"><b>26</b> 工具 · 401 即拒</span></button>
+  <button class="step warn" data-k="dispatch" aria-expanded="false" aria-controls="sd"><span class="no">③</span><span class="nm">模式分流</span><span class="sm"><b>1,329</b> 回退 · 56%</span></button>
+  <button class="step" data-k="retrieve" aria-expanded="true" aria-controls="sd"><span class="no">④</span><span class="nm">向量检索</span><span class="sm"><b>9,045</b> 条粗排 · 14ms</span></button>
+  <button class="step" data-k="score" aria-expanded="false" aria-controls="sd"><span class="no">⑤</span><span class="nm">打分与熔断</span><span class="sm">RRF k=<b>60</b> · 上限 3,000t</span></button>
+  <button class="step" data-k="echo" aria-expanded="false" aria-controls="sd"><span class="no">⑥</span><span class="nm">审计与回显</span><span class="sm"><b>4</b> 档 · p99 607ms</span></button>
+</div>
+<section class="detail" id="sd" aria-live="polite">
+  <div class="dh">步骤 <b id="sdName">④ 向量检索</b><span id="sdWhere">src/core/memagent/agent.ts · 混合检索段</span></div>
+  <dl>
+    <dt>它做什么</dt><dd id="sdDo">把 query 用 bge-m3 编码，再对全库做一遍余弦粗排，只留 hot / warm 档。</dd>
+    <dt>关键参数</dt><dd id="sdKey">覆盖 9,045 / 9,047 条；L1 6,690 是最大池；dense 段 14ms。</dd>
+    <dt>卡住会看到</dt><dd id="sdFail">索引没就绪会退回纯关键词，仍出结果但命中明显变差，日志里没有报错。</dd>
+    <dt>你能做什么</dt><dd id="sdAct">启动横幅确认 hybrid 索引 9,096 已加载；差异超过 5 条再重启。</dd>
+  </dl>
+</section>
+
+<!-- 三件事 + 异常 -->
+<div class="cols">
+  <div class="panel">
+    <h2>需要你动手的三件事<span>按影响面排序，其余都在自愈</span><b>0 / 3 已处理</b></h2>
+
+    <div class="act p1">
+      <div class="row">
+        <div class="rank">1</div>
+        <div class="act-body-t">
+          <div class="t">L0 写锁关着，写入正在被挡</div>
+          <div class="w">今日 44 次写入失败（占 17.3%），累计 5,863 条。采集器已进入 cursor-hold 并指数退避，不会丢数据，但会一直不前进。</div>
+        </div>
+        <button class="act-btn" aria-expanded="false" aria-controls="a1">展开处置</button>
+      </div>
+      <div class="act-more" id="a1" hidden>
+        <ol>
+          <li>打开「账号与安全 → 本地加密」，用 L0 管理密码解锁写锁（重启后默认关闭，这是设计行为）。</li>
+          <li>回到「概览」确认状态从 <span class="mono">cursor-hold</span> 变为 <span class="mono">backoff-recovered</span>，实测约 611s 内恢复。</li>
+          <li>核对写失败率跌回 0，再决定是否重跑积压会话。</li>
+        </ol>
+        <span class="ev">证据：audit 表 write.error_code=E_L0_LOCKED 44 行 · collector:cursor-hold / backoff 517s / recovered 611s</span>
+      </div>
+    </div>
+
+    <div class="act p1">
+      <div class="row">
+        <div class="rank">2</div>
+        <div class="act-body-t">
+          <div class="t">反思影子连续引用校验失败</div>
+          <div class="w">599 次影子运行只读，最近报 CITATION_INVALID：模型给的引用不在证据白名单里。不会污染记忆，但这条质量守卫等于没生效。</div>
+        </div>
+        <button class="act-btn" aria-expanded="false" aria-controls="a2">展开处置</button>
+      </div>
+      <div class="act-more" id="a2" hidden>
+        <ol>
+          <li>在「记忆管理 → 反思」页跑一次单条会话，看是模型拒答还是引用越界。</li>
+          <li>若是引用越界，检查证据集是否被 hardFilter 过滤到只剩少数几条。</li>
+          <li>修好后观察影子通过率，再考虑是否开放写回（当前不开放）。</li>
+        </ol>
+        <span class="ev">证据：reflect_shadow 599 次 · 最近状态 CITATION_INVALID · 写回通道未开启</span>
+      </div>
+    </div>
+
+    <div class="act p2">
+      <div class="row">
+        <div class="rank">3</div>
+        <div class="act-body-t">
+          <div class="t">补炼队列 9,158 条，今天几乎没动</div>
+          <div class="w">done 68.5%，failed 1,426，skipped 1,456。今日只跑 7 行——限额被关，队列只进不出。</div>
+        </div>
+        <button class="act-btn" aria-expanded="false" aria-controls="a3">展开处置</button>
+      </div>
+      <div class="act-more" id="a3" hidden>
+        <ol>
+          <li>先看失败主因：too_long 3,803 · bad_json 1,446 · thin 1,456 · refine_error 1,065。</li>
+          <li>把限额打开并只放行 done 可重跑的部分，避免失败条目反复烧引擎额度。</li>
+          <li>bad_json 集中说明模型输出格式不稳，优先换更稳的引擎再跑。</li>
+        </ol>
+        <span class="ev">证据：refine-queue.json 9,158 行 · 今日新增 7 行 · 失败不自动重试（单条 ≤3 引擎）</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>异常路径<span>按严重度排，全部有落点</span></h2>
+    <div class="ex">
+      <div class="sev s1">严重</div>
+      <div class="ex-t"><div class="t">写锁阻塞 → 退避 → 自愈</div><div class="b">E_L0_LOCKED 挡下写入，采集器不前进，指数退避封顶 2h</div></div>
+      <div class="ex-n hi">44 条<small>今日 · 退避 517s</small></div>
+    </div>
+    <div class="ex">
+      <div class="sev s1">严重</div>
+      <div class="ex-t"><div class="t">反思引用越界</div><div class="b">CITATION_INVALID：只记审计，不写回、不传播生命周期</div></div>
+      <div class="ex-n hi">持续<small>599 次影子</small></div>
+    </div>
+    <div class="ex">
+      <div class="sev s2">中等</div>
+      <div class="ex-t"><div class="t">模式配置回退</div><div class="b">配置块校验失败即回退基线，结果照出但口径漂移</div></div>
+      <div class="ex-n">1,329<small>占 2,374 的 56%</small></div>
+    </div>
+    <div class="ex">
+      <div class="sev s2">中等</div>
+      <div class="ex-t"><div class="t">质量门拦截</div><div class="b">不建 L1 行，密文进 L0 备份 status=filtered，可重判</div></div>
+      <div class="ex-n">31 条<small>累计 4,508</small></div>
+    </div>
+    <div class="ex">
+      <div class="sev s3">轻微</div>
+      <div class="ex-t"><div class="t">补炼失败 / 跳过</div><div class="b">单条最多试 3 个引擎，失败不自动重试，进队列等人工</div></div>
+      <div class="ex-n">1,426<small>+ 跳过 1,456</small></div>
+    </div>
+  </div>
+</div>
+
+<div class="legend">
+  <span class="it ok"><i class="mk"></i>正常（圆点）</span>
+  <span class="it warn"><i class="mk"></i>注意（三角）</span>
+  <span class="it bad"><i class="mk"></i>失败（方块）</span>
+  <span class="it cyc"><i class="mk"></i>周期 / 异步</span>
+  <span class="it">状态同时用颜色、形状和文字三处编码，不靠颜色单独区分</span>
+  <span class="sp">快照 2026-12-10 12:24 CST</span>
+</div>
+<div class="calib">
+  <b>数据口径</b>：账本与会话来自 memories.sqlite.db 实时快照（9,163 条记忆 / 3,337 会话 / 54,882 轮；DB 310MB）；召回与写入来自 audit 表（今日 00:00–12:24 CST，累计 104,998 行）；启动时长来自 main.log 最近一次启动；补炼数字来自 refine-queue.json。<b>示意值</b>：步骤条上的毫秒数取单次真实样本或区间中位数，非压测结果；「退避 611s 恢复」为当次实测样本，不代表长期均值。交互行为与本机进程一致，但页面本身是静态快照，不会自动刷新。
+</div>
+
+</div>
+<script>
+(function(){
+  var D={
+    boot:{n:'① 进程启动',w:'dist-electron/main.cjs → whenReady → bootstrap()',
+      d:'做单次锁检查后装配数据根、账本、能力与端口，全部成功才建窗口，失败直接中止不留半启动状态。',
+      k:'启动总耗时 646ms；服务 8200–8206 全部就绪；L0 写锁默认 false。',
+      f:'端口被旧进程占用会 EADDRINUSE 启动失败；main.log 停在 bootstrap:start 且没有 bootstrap:done。',
+      a:'先确认托盘里没有残留进程，再启动；重复启动会被 bootStarted 锁挡住，不会注册两套 IPC。'},
+    auth:{n:'② 网关鉴权',w:'8204 /mcp · 8202 TCP · stdio 桥接',
+      d:'校验 Bearer 令牌并限定 scope，随后按 26 个工具分派；stdio 桥接里不写令牌，运行时从数据根现取。',
+      k:'主调用 2,315 次；显式身份头 X-Memagent-Client 优先于 UA 归并。',
+      f:'令牌轮换后老配置会 401；接入页显示「已接入」只代表配置里有条目，不代表能调通。',
+      a:'看接入页的「实测 ✓ N 工具」而不是状态文字；401 就点「补身份头」或重写配置。'},
+    dispatch:{n:'③ 模式分流',w:'resolveMode(scene × 关键词 × 手写 mode)',
+      d:'按会话场景与关键词选出五档检索口径，配置块校验通过才用，否则整块回退基线。',
+      k:'auto 1,641 · top_insight 773 · fact_first 157 · event_replay 52 · minimal 3；回退 1,329。',
+      f:'词表、阈值、权重和任一不合法都会静默回退——结果照常出，但口径和你以为的不一样。',
+      a:'参数页核对权重和是否为 1；回退占比长期高于 50% 说明配置块本身有问题。'},
+    retrieve:{n:'④ 向量检索',w:'src/core/memagent/agent.ts · 混合检索段',
+      d:'把 query 用 bge-m3 编码，再对全库做一遍余弦粗排，只留 hot / warm 档。',
+      k:'覆盖 9,045 / 9,047 条；L1 6,690 是最大池；dense 段 14ms。',
+      f:'索引没就绪会退回纯关键词，仍出结果但命中明显变差，日志里没有报错。',
+      a:'启动横幅确认 hybrid 索引 9,096 已加载；差异超过 5 条再重启。'},
+    score:{n:'⑤ 打分与熔断',w:'RRF 融合 → 四分量加权 → 硬熔断',
+      d:'稀疏与稠密两路结果用 RRF 合并，再乘相关度与四分量打分，最后按 token 预算截断。',
+      k:'dense 24 + sparse 23，k=60；soft 1,500 / warn 2,000 / hard 3,000t；今日注入 327k t（基线 5.33B t）。',
+      f:'触到硬帽会截断依据，回答可能只剩摘要；evidence_thin 时才回填 cold ≤3 条。',
+      a:'回答偏薄先调 top_k 或改用 minimal 口径，不要盲抬硬帽——上下文会被塞爆。'},
+    echo:{n:'⑥ 审计与回显',w:'四档渲染 + 30 分钟明细票据',
+      d:'先写 recall 审计（含 client 与耗时），再按客户端能力选折叠档、紧凑档、全文档或 HTML 档。',
+      k:'bubble-details / markdown-compact / markdown-full / html-details；票据 TTL 30min；p99 607ms。',
+      f:'票据过期返回 HTTP 200 的「已过期」页，不是 404；整条回显里不放链接，避免被客户端吞掉。',
+      a:'明细丢了就用同一 query 再召回一次并置 detail=true，不要手改链接。'}
+  };
+  var name=document.getElementById('sdName'),wh=document.getElementById('sdWhere'),
+      eDo=document.getElementById('sdDo'),eKey=document.getElementById('sdKey'),
+      eFail=document.getElementById('sdFail'),eAct=document.getElementById('sdAct'),
+      cur=document.getElementById('curStep');
+  var btns=[].slice.call(document.querySelectorAll('.step'));
+  function show(k){
+    var d=D[k];if(!d)return;
+    name.textContent=d.n;wh.textContent=d.w;eDo.textContent=d.d;
+    eKey.textContent=d.k;eFail.textContent=d.f;eAct.textContent=d.a;
+    cur.textContent='当前选中：'+d.n;
+    btns.forEach(function(b){b.setAttribute('aria-expanded',String(b.dataset.k===k));});
+  }
+  btns.forEach(function(b,i){
+    b.addEventListener('click',function(){show(b.dataset.k);});
+    b.addEventListener('keydown',function(e){
+      var j=null;
+      if(e.key==='ArrowRight')j=(i+1)%btns.length;
+      if(e.key==='ArrowLeft')j=(i-1+btns.length)%btns.length;
+      if(j!==null){e.preventDefault();btns[j].focus();show(btns[j].dataset.k);}
+    });
+  });
+  [].forEach.call(document.querySelectorAll('.act-btn'),function(b){
+    b.addEventListener('click',function(){
+      var p=document.getElementById(b.getAttribute('aria-controls'));
+      var open=b.getAttribute('aria-expanded')==='true';
+      b.setAttribute('aria-expanded',String(!open));
+      p.hidden=open;
+      b.textContent=open?'展开处置':'收起';
+    });
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>MULTIAGENT MEMORY / RUNTIME TRACE — V3 CLOSED LOOP</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+ --bg:#05070a;--panel:rgba(12,16,22,.9);
+ --ln:rgba(120,200,200,.15);--ln2:rgba(120,200,200,.34);
+ --tx:#e8f3f3;--mut:#8fa3a6;--dim:#5b6b70;
+ --cy:#32e0d0;--vi:#a78bfa;--ok:#37e39a;--run:#4aa8ff;--warn:#ffb340;--fail:#ff4d63;
+ --mono:ui-monospace,"JetBrains Mono","SF Mono",Consolas,"PingFang SC","Microsoft YaHei",monospace;
+}
+body{background:
+ radial-gradient(820px 420px at 50% 34%,rgba(50,224,208,.07),transparent 66%),
+ radial-gradient(520px 320px at 2% 0%,rgba(167,139,250,.07),transparent 62%),
+ linear-gradient(180deg,#06090d,#05070a 64%);
+ color:var(--tx);font-family:var(--mono);font-size:12px;padding:18px 24px 14px;min-width:1600px;position:relative;overflow-x:auto}
+body::before{content:'';position:fixed;inset:0;pointer-events:none;
+ background-image:radial-gradient(rgba(120,200,200,.13) 1px,transparent 1px);
+ background-size:26px 26px;opacity:.35;mask-image:radial-gradient(circle at 50% 44%,#000 10%,transparent 70%)}
+body::after{content:'';position:fixed;inset:0;pointer-events:none;
+ background:repeating-linear-gradient(0deg,rgba(255,255,255,.012) 0 1px,transparent 1px 4px)}
+.frame{position:relative;z-index:1;max-width:1660px;margin:0 auto}
+.topbar{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--ln);padding-bottom:8px;font-size:10px;letter-spacing:.16em;color:var(--dim)}
+.brand b{color:var(--cy);letter-spacing:.22em}.sep{color:#25383c;margin:0 8px}
+.live{color:var(--ok);margin-right:16px}.live i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok);margin-right:6px;animation:bl 2.1s infinite}
+@keyframes bl{50%{opacity:.28}}
+.hero{display:flex;justify-content:space-between;align-items:flex-end;margin:12px 0 11px}
+h1{font-size:27px;font-weight:600;line-height:1.1}
+h1 em{font-style:normal;color:var(--cy)}
+.deck{font-size:11px;color:var(--mut);margin-top:5px}
+.vtag{border:1px solid var(--ln2);padding:6px 11px;font-size:9px;letter-spacing:.2em;color:var(--cy);background:rgba(50,224,208,.05);white-space:nowrap}
+.kpis{display:grid;grid-template-columns:repeat(7,1fr);border:1px solid var(--ln);background:rgba(10,14,19,.78)}
+.kpi{padding:8px 12px 9px;border-right:1px solid var(--ln)}
+.kpi:last-child{border-right:0}
+.kpi .k{font-size:8px;letter-spacing:.15em;color:var(--dim);white-space:nowrap}
+.kpi b{display:block;font-size:20px;font-weight:600;margin-top:2px;color:#fff;font-variant-numeric:tabular-nums}
+.kpi .d{font-size:9px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kpi.bad b{color:var(--fail)}.kpi.warn b{color:var(--warn)}.kpi.good b{color:var(--ok)}
+.boot{display:flex;align-items:center;gap:0;margin-top:11px;border:1px solid var(--ln);background:linear-gradient(90deg,rgba(50,224,208,.045),rgba(10,14,19,.7));padding:7px 10px}
+.boot .lb{font-size:8px;letter-spacing:.18em;color:var(--cy);white-space:nowrap;margin-right:10px}
+.bstep{font-size:9px;color:var(--mut);white-space:nowrap}
+.bstep b{color:#dfeef0;font-weight:500}
+.bstep em{font-style:normal;color:var(--dim);font-size:8px;margin-left:4px}
+.bar{flex:0 0 16px;height:1px;background:rgba(50,224,208,.4);position:relative;margin:0 5px}
+.bar::after{content:'';position:absolute;right:-1px;top:-2.5px;border-left:4px solid var(--cy);border-top:2.5px solid transparent;border-bottom:2.5px solid transparent}
+.boot .rt{margin-left:auto;font-size:8.5px;color:var(--dim);white-space:nowrap}
+.boot .rt b{color:var(--ok);font-weight:500}
+.ring-wrap{position:relative;height:748px;margin-top:8px;border:1px solid var(--ln);background:
+ radial-gradient(520px 380px at 47% 50%,rgba(50,224,208,.05),transparent 70%),
+ linear-gradient(180deg,rgba(8,12,16,.5),rgba(5,7,10,.2));overflow:hidden}
+.ring-wrap .corner{position:absolute;font-size:8px;letter-spacing:.2em;color:var(--dim);z-index:4}
+.ring-wrap .c1{top:7px;left:10px}.ring-wrap .c2{top:7px;right:10px}.ring-wrap .c3{bottom:7px;left:10px}.ring-wrap .c4{bottom:7px;right:10px}
+svg.ring{position:absolute;inset:0;width:100%;height:100%;z-index:1}
+.card{position:absolute;width:206px;min-height:80px;background:linear-gradient(180deg,#0d151b,#0a1015);border:1px solid var(--ln);border-top:2px solid var(--run);padding:6px 8px 7px;z-index:3;box-shadow:0 0 0 1px rgba(0,0,0,.3)}
+.card .h{display:flex;align-items:baseline;gap:5px}
+.card .h .idx{font-size:8px;color:var(--cy);letter-spacing:.06em}
+.card .h .nm{font-size:12px;font-weight:600;white-space:nowrap}
+.card .h .st{margin-left:auto;font-size:7.5px;padding:0 4px;border:1px solid var(--ln);color:var(--mut);white-space:nowrap}
+.card .f{font-size:8px;color:var(--mut);margin-top:2px;line-height:1.4;height:22px;overflow:hidden}
+.card .m{display:flex;gap:8px;margin-top:3px;padding-top:3px;border-top:1px solid rgba(120,200,200,.1);font-size:7.5px;color:var(--dim)}
+.card .m b{color:#d7e6e8;font-weight:500;font-variant-numeric:tabular-nums}
+.card .m b.r{color:var(--fail)}.card .m b.g{color:var(--ok)}.card .m b.y{color:var(--warn)}
+.card.ok{border-top-color:var(--ok)}.card.run{border-top-color:var(--run)}
+.card.warn{border-top-color:var(--warn)}.card.fail{border-top-color:var(--fail)}
+.card.vio{border-top-color:var(--vi);background:linear-gradient(180deg,#12101c,#0a1015)}
+.card.vio .idx{color:var(--vi)}
+.center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:270px;height:270px;border-radius:50%;z-index:3;
+ background:radial-gradient(circle,rgba(50,224,208,.08),rgba(8,13,17,.96) 66%);border:1px solid rgba(50,224,208,.34);
+ box-shadow:0 0 44px rgba(50,224,208,.1),inset 0 0 40px rgba(50,224,208,.05);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.center .t{font-size:9px;letter-spacing:.24em;color:var(--cy)}
+.center .n{font-size:34px;font-weight:600;line-height:1.1;margin-top:4px;color:#fff;font-variant-numeric:tabular-nums}
+.center .s{font-size:8px;color:var(--mut);letter-spacing:.06em;margin-top:2px}
+.center .row{display:flex;gap:12px;margin-top:9px;border-top:1px solid rgba(50,224,208,.18);padding-top:7px}
+.center .row div{display:flex;flex-direction:column}
+.center .row span{font-size:7px;color:var(--dim);letter-spacing:.1em}
+.center .row b{font-size:12px;font-weight:600;color:#d9eef0;font-variant-numeric:tabular-nums}
+.excol{position:absolute;right:10px;top:40px;width:238px;z-index:4;display:flex;flex-direction:column;gap:8px}
+.ex{border:1px solid rgba(255,77,99,.3);border-left:2px solid var(--fail);background:rgba(255,77,99,.05);padding:5px 8px 6px}
+.ex .t{font-size:9.5px;font-weight:600;color:#ffb9c2;display:flex;gap:5px;align-items:center}
+.ex .t i{font-style:normal;font-size:7.5px;border:1px solid rgba(255,77,99,.4);padding:0 3px;color:#ffd4da}
+.ex .b{font-size:7.8px;color:var(--mut);line-height:1.45;margin-top:2px}
+.ex .b b{color:#ffd8de;font-weight:500}
+.ex .n{font-size:7px;color:var(--dim);margin-top:2px}
+.side-note{position:absolute;z-index:4;font-size:8px;color:var(--dim);letter-spacing:.05em;line-height:1.5}
+.bottom{display:grid;grid-template-columns:1.15fr 1.15fr 1fr;gap:10px;margin-top:10px}
+.panel{border:1px solid var(--ln);background:var(--panel);padding:8px 11px 9px;position:relative}
+.panel::before{content:'';position:absolute;top:-1px;left:-1px;width:8px;height:8px;border-top:1px solid var(--cy);border-left:1px solid var(--cy);opacity:.7}
+.pt{font-size:8px;letter-spacing:.2em;color:var(--dim);margin-bottom:6px;display:flex;justify-content:space-between}
+.pt b{font-weight:500;color:var(--mut);letter-spacing:.02em}
+.stack{display:flex;height:17px;border:1px solid rgba(120,200,200,.16);overflow:hidden;margin-top:3px}
+.stack i{display:block;height:100%}
+.sl{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:7px;font-size:8px;color:var(--mut)}
+.sl span{display:flex;align-items:center;gap:4px}
+.sl em{width:7px;height:7px;display:inline-block}
+.sl b{color:#d7e6e8;font-weight:500}
+.bignum{display:flex;align-items:baseline;gap:6px;margin-top:2px}
+.bignum span{font-size:9px;color:var(--dim)}
+.bignum b{font-size:22px;font-weight:600;color:#fff}
+.bignum b.r{color:var(--fail)}.bignum b.y{color:var(--warn)}.bignum b.g{color:var(--ok)}
+.exlist{font-size:8px;line-height:1.75;color:var(--mut)}
+.exlist div{display:flex;justify-content:space-between;border-bottom:1px dotted rgba(120,200,200,.1);padding:1px 0}
+.exlist b{color:#ffc8d0;font-weight:500;font-variant-numeric:tabular-nums}
+.legend{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-top:9px;border:1px solid var(--ln);background:rgba(9,13,17,.7);padding:7px 12px;font-size:9px;color:var(--mut)}
+.legend .it{display:flex;align-items:center;gap:6px}
+.legend i{width:14px;height:2px;display:inline-block}
+.legend .g{background:var(--ok);box-shadow:0 0 6px var(--ok)}
+.legend .b{background:var(--run);box-shadow:0 0 6px var(--run)}
+.legend .y{background:var(--warn);box-shadow:0 0 6px var(--warn)}
+.legend .r{background:var(--fail);box-shadow:0 0 6px var(--fail)}
+.legend .v{background:var(--vi);box-shadow:0 0 6px var(--vi)}
+.legend .sp{margin-left:auto;color:var(--dim)}
+.calib{margin-top:7px;font-size:8.5px;line-height:1.65;color:var(--dim)}
+.calib b{color:var(--mut);font-weight:500}
+</style></head>
+<body>
+<div class="frame">
+
+<div class="topbar">
+ <div class="brand"><b>MULTIAGENT MEMORY</b><span class="sep">/</span>RUNTIME TRACE<span class="sep">/</span>CLOSED LOOP</div>
+ <div><span class="live"><i></i>PROCESS ALIVE</span>2026-12-10 12:24 CST · SNAPSHOT #2610</div>
+</div>
+
+<div class="hero">
+ <div>
+  <h1>八个站点，一个<em>闭环</em>：程序实际在转什么</h1>
+  <div class="deck">采集 → 写入 → 精炼 → 落库 → 召回 → 回显 → 反馈 → 生长 → 权重回流；中心是唯一写者</div>
+ </div>
+ <div class="vtag">V3 / CLOSED LOOP · 8 STATIONS</div>
+</div>
+
+<div class="kpis">
+ <div class="kpi"><div class="k">LEDGER</div><b>9,163</b><div class="d">memories · merged 109</div></div>
+ <div class="kpi"><div class="k">L0 SEALED</div><b>13,764</b><div class="d">v2 信封 · AES-256-GCM</div></div>
+ <div class="kpi"><div class="k">RECALL TODAY</div><b>619</b><div class="d">p50 55ms · p95 133ms</div></div>
+ <div class="kpi good"><div class="k">RECALL SAVED</div><b>5.33B<span style="font-size:10px;color:var(--mut)"> t</span></b><div class="d">基线 5.33B vs 注入 327k</div></div>
+ <div class="kpi"><div class="k">WRITE TODAY</div><b>255</b><div class="d">new 16 · graft 10</div></div>
+ <div class="kpi bad"><div class="k">WRITE FAILED</div><b>44</b><div class="d">E_L0_LOCKED · 17.3%</div></div>
+ <div class="kpi warn"><div class="k">QUEUE</div><b>9,158</b><div class="d">done 6,276 · failed 1,426</div></div>
+</div>
+
+<div class="boot">
+ <span class="lb">BOOT GATE</span>
+ <span class="bstep"><b>进程入口</b><em>T+0</em></span><span class="bar"></span>
+ <span class="bstep"><b>指针/数据根</b><em>data</em></span><span class="bar"></span>
+ <span class="bstep"><b>账本/L0/审计</b><em>9,163 / 13,764</em></span><span class="bar"></span>
+ <span class="bstep"><b>服务 8200-8204</b><em>+526ms</em></span><span class="bar"></span>
+ <span class="bstep"><b>能力装配</b><em>锁 false</em></span><span class="bar"></span>
+ <span class="bstep"><b>调度/采集点火</b><em>60s / 300s</em></span><span class="bar"></span>
+ <span class="bstep"><b>窗口/托盘</b><em>+646ms</em></span>
+ <span class="rt">进入运行态 <b>646ms</b> · 退出：before-quit → PgSyncHub.close + servers close</span>
+</div>
+
+<div class="ring-wrap">
+ <span class="corner c1">STATION MAP / CLOCKWISE</span>
+ <span class="corner c2">DATA PLANE · P1 DESKTOP</span>
+ <span class="corner c3">SOLID = 写路径　DASHED = 读/反馈/重试</span>
+ <span class="corner c4">SNAPSHOT 12:24 CST</span>
+ <svg class="ring" id="ringSvg" viewBox="0 0 1660 748" preserveAspectRatio="none"></svg>
+
+ <div class="center">
+  <div class="t">SINGLE WRITER / SQLITE</div>
+  <div class="n">9,163</div>
+  <div class="s">memories · 310 MB · WAL</div>
+  <div class="row">
+   <div><span>L0</span><b>13,764</b></div>
+   <div><span>AUDIT</span><b>104,998</b></div>
+   <div><span>SESSIONS</span><b>3,337</b></div>
+  </div>
+  <div class="s" style="margin-top:6px">写者只有一个：桌面端持 L0 密钥</div>
+ </div>
+
+ <div class="card run" style="left:677px;top:90px"><div class="h"><span class="idx">S1</span><span class="nm">采集入口</span><span class="st">周期</span></div><div class="f">9 源增量扫描 · 角色白名单 · sha256</div><div class="m"><span>间隔 <b>300s</b></span><span>单轮 <b>50</b></span><span>去重 <b>4,328</b></span></div></div>
+ <div class="card run" style="left:902px;top:161px"><div class="h"><span class="idx">S2</span><span class="nm">写入 coreWrite</span><span class="st">5 入口</span></div><div class="f">密钥门 → 质量门 → 加密 → 去重</div><div class="m"><span>今日 <b>255</b></span><span>累计 <b>61,048</b></span><span>失败 <b class="r">44</b></span></div></div>
+ <div class="card run" style="left:995px;top:334px"><div class="h"><span class="idx">S3</span><span class="nm">L1→L6 阶梯</span><span class="st">异步</span></div><div class="f">按字数定目标层 · 每层一次 LLM</div><div class="m"><span>L6 <b>900</b></span><span>llm_partial <b>5,373</b></span></div></div>
+ <div class="card ok" style="left:902px;top:506px"><div class="h"><span class="idx">S4</span><span class="nm">落库 / 嫁接</span><span class="st">完成</span></div><div class="f">阈值 0.7 → graft / merged / insert</div><div class="m"><span>graft <b>13,392</b></span><span>merged <b>4,846</b></span></div></div>
+ <div class="card ok" style="left:677px;top:578px"><div class="h"><span class="idx">S5</span><span class="nm">召回</span><span class="st">在线</span></div><div class="f">向量粗排 → 混合打分 → 硬熔断 3k</div><div class="m"><span>今日 <b>619</b></span><span>p95 <b>133ms</b></span><span>零命中 <b class="g">0</b></span></div></div>
+ <div class="card ok" style="left:452px;top:506px"><div class="h"><span class="idx">S6</span><span class="nm">回显输出</span><span class="st">4 档</span></div><div class="f">按客户端能力选档 · 明细票 30min</div><div class="m"><span>客户端 <b>7 类</b></span><span>反馈 <b>21</b></span></div></div>
+ <div class="card vio" style="left:359px;top:334px"><div class="h"><span class="idx">S7</span><span class="nm">反馈信号</span><span class="st">回流</span></div><div class="f">feedback / verdict → 不可变事件</div><div class="m"><span>确认 <b>14</b></span><span>否决 <b class="r">2</b></span></div></div>
+ <div class="card vio" style="left:452px;top:161px"><div class="h"><span class="idx">S8</span><span class="nm">growth:v1 生长</span><span class="st">权重</span></div><div class="f">P_SYSTEM 快照：权重 / 阈值 / 形状</div><div class="m"><span>快照 <b>4</b></span><span>回写 <b>召回</b></span></div></div>
+ <div class="card vio" style="left:1150px;top:600px;width:206px"><div class="h"><span class="idx">R</span><span class="nm">反思影子</span><span class="st">只读</span></div><div class="f">抽样 3 条 → 证据白名单 → 不写回</div><div class="m"><span>运行 <b>599</b></span><span>失败 <b class="r">CITATION_INVALID</b></span></div></div>
+
+ <div class="excol">
+  <div class="ex"><div class="t"><i>E1</i>L0 锁 · 写被挡</div><div class="b">写密钥未解锁 → E_L0_LOCKED；采集本轮 <b>44 条</b>不推进游标，退避 <b>517s</b>（封顶 2h，6 轮停）。</div><div class="n">累计被挡 5,863 · 今日 44</div></div>
+  <div class="ex"><div class="t"><i>E2</i>模式配置回退</div><div class="b">mode_dispatch 块校验失败 → 弃用快照、回退基线；结果照出但审计标 fallback。</div><div class="n">1,329 / 2,374 次</div></div>
+  <div class="ex"><div class="t"><i>E3</i>质量门拦截</div><div class="b">不入主库；密文落 L0 备份库 status=filtered，可 rejudge；审计带原因码。</div><div class="n">4,508 累计 · thin 2,511</div></div>
+  <div class="ex"><div class="t"><i>E4</i>反思引用失败</div><div class="b">引用不在证据集 → CITATION_INVALID；影子只读，不写回、不传播。</div><div class="n">599 次影子 · 近期连败</div></div>
+  <div class="ex"><div class="t"><i>E5</i>补炼失败/跳过</div><div class="b">too_long 3,803 · bad_json 1,446 · thin 1,456；失败不自动重试。</div><div class="n">failed 1,426 · skipped 1,456</div></div>
+ </div>
+
+ <div class="side-note" style="left:16px;top:66px;width:250px;border-left:1px solid rgba(50,224,208,.3);padding-left:8px">
+  READ / WRITE SEPARATION<br><b style="color:#a9f0e8">单写者：桌面端持 L0 密钥</b><br>采集器与 daemon 只读扫描，写入统一收口 coreWrite
+ </div>
+ <div class="side-note" style="left:16px;top:620px;width:270px;border-left:1px solid rgba(50,224,208,.3);padding-left:8px">
+  FEEDBACK LOOP<br><b style="color:#a9f0e8">反馈 → 事件 → growth:v1 → 下一轮打分</b><br>不是一次性统计，是回到 S5 的参数
+ </div>
+</div>
+
+<div class="bottom">
+ <div class="panel">
+  <div class="pt">TODAY WRITE OUTCOME<span><b>255 条 · 2026-12-10 00:00–12:24</b></span></div>
+  <div class="stack">
+   <i style="width:6.3%;background:#37e39a"></i><i style="width:3.9%;background:#32e0d0"></i><i style="width:47.8%;background:#4aa8ff"></i><i style="width:12.2%;background:#ffb340"></i><i style="width:17.3%;background:#ff4d63"></i><i style="width:12.5%;background:#3a4650"></i>
+  </div>
+  <div class="sl">
+   <span><em style="background:#37e39a"></em>new <b>16</b></span>
+   <span><em style="background:#32e0d0"></em>graft <b>10</b></span>
+   <span><em style="background:#4aa8ff"></em>去重 <b>122</b></span>
+   <span><em style="background:#ffb340"></em>拦截 <b>31</b></span>
+   <span><em style="background:#ff4d63"></em>失败 <b>44</b></span>
+   <span><em style="background:#3a4650"></em>批内跳过 <b>32</b></span>
+  </div>
+ </div>
+ <div class="panel">
+  <div class="pt">REFINE QUEUE STATE<span><b>9,158 条 · 今日只跑 7 行</b></span></div>
+  <div class="stack">
+   <i style="width:68.5%;background:#37e39a"></i><i style="width:15.6%;background:#ff4d63"></i><i style="width:15.9%;background:#ffb340"></i>
+  </div>
+  <div class="sl">
+   <span><em style="background:#37e39a"></em>done <b>6,276</b></span>
+   <span><em style="background:#ff4d63"></em>failed <b>1,426</b></span>
+   <span><em style="background:#ffb340"></em>skipped <b>1,456</b></span>
+   <span style="color:var(--dim)">stop: too_long 3,803 / bad_json 1,446</span>
+  </div>
+ </div>
+ <div class="panel">
+  <div class="pt">EXCEPTION COUNTERS<span><b>累积 · 可回查 audit</b></span></div>
+  <div class="exlist">
+   <div><span>L0 锁挡下的写入</span><b>5,863</b></div>
+   <div><span>模式配置回退</span><b>1,329</b></div>
+   <div><span>客户端活体探测失败</span><b>88</b></div>
+   <div><span>反思影子引用失败</span><b>连续出现</b></div>
+   <div><span>补炼失败行</span><b>1,426</b></div>
+  </div>
+ </div>
+</div>
+
+<div class="legend">
+ <span class="it"><i class="g"></i>完成 / 通过</span>
+ <span class="it"><i class="b"></i>在线 / 进行中</span>
+ <span class="it"><i class="y"></i>降级 / 告警</span>
+ <span class="it"><i class="r"></i>失败 / 阻塞</span>
+ <span class="it"><i class="v"></i>反馈 / 权重回流</span>
+ <span class="it">实线环 = 写入与召回主链；虚线 = 读 / 重试 / 回流</span>
+ <span class="sp">SNAPSHOT 2026-12-10 12:24 CST</span>
+</div>
+<div class="calib">
+ <b>数据口径</b>：账本 / L0 / 审计 / 会话 / 补炼队列均为 <b>memories.sqlite.db + refine-queue.json</b> 的 2026-12-10 12:24 CST 快照；召回与写入计数取 <b>audit 表</b>（今日 00:00–12:24 CST；累计 2026-10-29–12-10）；启动 / 后台取 <b>main.log</b> 最近一次启动（04:11:44–04:21:55Z）。环上两处时长（S3 阶梯、S8 生长回写）为代码路径推演的<b>示意</b>，无逐条采样；其余数字为真实账本值。源码依据：main.ts / agent.ts / memories.ts / sessionCollector.ts / refineQueue.ts；未按文档描述补流程。
+</div>
+
+</div>
+<script>
+(function(){
+  const svg=document.getElementById('ringSvg');
+  if(!svg) return;
+  const NS='http://www.w3.org/2000/svg';
+  const cx=780, cy=374, rx=318, ry=244;
+  const ang=[-90,-45,0,45,90,135,180,225];
+  const pt=(a,r1,r2)=>[cx+r1*Math.cos(a*Math.PI/180), cy+r2*Math.sin(a*Math.PI/180)];
+  const mk=(n,attrs)=>{const e=document.createElementNS(NS,n);for(const k in attrs)e.setAttribute(k,attrs[k]);return e;};
+  const defs=mk('defs');
+  const m1=mk('marker',{id:'ar',markerWidth:7,markerHeight:7,refX:6,refY:3.5,orient:'auto'});
+  m1.appendChild(mk('path',{d:'M0,0 L7,3.5 L0,7 Z',fill:'#32e0d0'}));
+  const m2=mk('marker',{id:'arv',markerWidth:7,markerHeight:7,refX:6,refY:3.5,orient:'auto'});
+  m2.appendChild(mk('path',{d:'M0,0 L7,3.5 L0,7 Z',fill:'#a78bfa'}));
+  defs.appendChild(m1);defs.appendChild(m2);svg.appendChild(defs);
+
+  // faint full ring
+  const ring=mk('ellipse',{cx:cx,cy:cy,rx:rx,ry:ry,fill:'none',stroke:'rgba(120,200,200,.16)','stroke-width':1,'stroke-dasharray':'2 7'});
+  svg.appendChild(ring);
+
+  // direction arcs between cards (S8→S1 不画：生长不回采集，只回召回)
+  for(let i=0;i<7;i++){
+    const a0=ang[i]+9, a1=ang[i]+36;
+    const p0=pt(a0,rx,ry), p1=pt(a1,rx,ry);
+    const d=`M${p0[0].toFixed(1)},${p0[1].toFixed(1)} A${rx},${ry} 0 0 1 ${p1[0].toFixed(1)},${p1[1].toFixed(1)}`;
+    const p=mk('path',{d:d,fill:'none',stroke:'rgba(50,224,208,.55)','stroke-width':1.4,'marker-end':'url(#ar)'});
+    svg.appendChild(p);
+  }
+
+  // growth -> recall inner feedback arc
+  const g=pt(225,245,195), r=pt(90,150,150);
+  const fb=mk('path',{d:`M${g[0]},${g[1]} C 470,370 540,530 ${r[0]},${r[1]}`,fill:'none',stroke:'rgba(167,139,250,.62)','stroke-width':1.4,'stroke-dasharray':'5 5','marker-end':'url(#arv)'});
+  svg.appendChild(fb);
+  const lbl=mk('text',{x:448,y:436,fill:'#a78bfa','font-size':9,'letter-spacing':1});
+  lbl.textContent='权重回流';
+  svg.appendChild(lbl);
+
+  // reflect read-only arc from ledger to satellite
+  const rr=mk('path',{d:'M 1020,430 C 1085,470 1120,540 1158,606',fill:'none',stroke:'rgba(167,139,250,.35)','stroke-width':1,'stroke-dasharray':'3 6','marker-end':'url(#arv)'});
+  svg.appendChild(rr);
+
+  // tick marks
+  for(let i=0;i<72;i++){
+    const a=i*5;
+    const p1=pt(a,rx+8,ry+8), p2=pt(a,rx+(i%6===0?18:12),ry+(i%6===0?18:12));
+    const l=mk('line',{x1:p1[0],y1:p1[1],x2:p2[0],y2:p2[1],stroke:i%6===0?'rgba(50,224,208,.35)':'rgba(120,200,200,.14)','stroke-width':1});
+    svg.appendChild(l);
+  }
+})();
+</script>
+</body>
+</html>

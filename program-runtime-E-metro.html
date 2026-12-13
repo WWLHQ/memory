@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>运行线路图 · 三条线看懂这个程序</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --paper:#f7f4ea;--paper2:#fffdf6;--ink:#1c1f22;--ink2:#3d4348;--muted:#6b6f66;--faint:#8d9086;
+  --rule:#d9d4c4;--rule2:#c3bda9;
+  --l1:#1f6b52;--l2:#24557f;--l3:#94452c;
+  --ok:#2f7d4f;--warn:#b0741a;--bad:#b23b32;
+  --sans:"Microsoft YaHei UI","PingFang SC","Noto Sans SC",sans-serif;
+  --serif:"Songti SC","SimSun","Noto Serif SC","Source Han Serif SC",serif;
+  --num:ui-monospace,"Cascadia Mono",Consolas,monospace;
+}
+body{
+  background:
+    repeating-linear-gradient(0deg,rgba(160,150,125,.055) 0 1px,transparent 1px 28px),
+    radial-gradient(1200px 600px at 50% -10%,#fffdf4,transparent 70%),
+    var(--paper);
+  color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.75;
+  padding:34px 40px 26px;min-width:1560px
+}
+.wrap{max-width:1600px;margin:0 auto}
+:focus-visible{outline:2px solid var(--l2);outline-offset:3px}
+button{font-family:inherit;font-size:inherit;color:inherit;background:none;border:0;cursor:pointer}
+
+/* 抬头 */
+.masthead{display:flex;justify-content:space-between;align-items:flex-end;gap:30px;border-bottom:2px solid var(--ink);padding-bottom:14px}
+.masthead .kick{font-size:12px;letter-spacing:.22em;color:var(--muted);text-transform:uppercase}
+.masthead h1{font-family:var(--serif);font-size:36px;font-weight:700;line-height:1.25;letter-spacing:.01em;margin-top:4px}
+.masthead h1 em{font-style:normal;color:var(--l2)}
+.masthead .lead{font-size:13.5px;color:var(--ink2);margin-top:6px;max-width:820px}
+.stamp{text-align:right;font-size:12px;color:var(--muted);line-height:1.9;white-space:nowrap}
+.stamp b{display:block;font-family:var(--num);font-size:13px;color:var(--ink2);font-weight:600}
+
+/* 图例 */
+.keybar{display:flex;flex-wrap:wrap;gap:10px 26px;align-items:center;margin-top:14px;padding:10px 16px;background:var(--paper2);border:1px solid var(--rule);font-size:12.5px;color:var(--ink2)}
+.keybar .it{display:inline-flex;align-items:center;gap:8px}
+.keybar .sw{width:22px;height:4px;border-radius:2px}
+.keybar .sw.a{background:var(--l1)}.keybar .sw.b{background:var(--l2)}.keybar .sw.c{background:var(--l3)}
+.keybar .node{width:14px;height:14px;border-radius:50%;border:3.5px solid var(--ink);background:var(--paper2)}
+.keybar .dotted{width:22px;border-top:2px dotted var(--rule2)}
+.keybar .act{margin-left:auto;display:flex;gap:8px}
+.keybar .act button{min-height:32px;padding:0 12px;border:1px solid var(--rule2);color:var(--ink2);font-size:12.5px;background:#fffdf7}
+.keybar .act button:hover{background:#f1ecdd}
+
+/* 线路块 */
+.lineblk{margin-top:26px;border:1px solid var(--rule);background:rgba(255,253,246,.72);padding:16px 20px 20px;position:relative}
+.lineblk::before{content:'';position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--c)}
+.linehd{display:flex;align-items:baseline;gap:12px;padding-left:6px}
+.linehd .sym{font-family:var(--num);font-size:13px;font-weight:700;color:#fff;background:var(--c);padding:2px 8px;letter-spacing:.06em}
+.linehd h2{font-family:var(--serif);font-size:20px;font-weight:700;letter-spacing:.02em}
+.linehd .dir{font-size:13px;color:var(--muted)}
+.linehd .len{margin-left:auto;font-size:12px;color:var(--faint);font-family:var(--num)}
+
+.track{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));position:relative;margin-top:2px;padding:0 4px}
+.track::before{content:'';position:absolute;left:9px;right:calc(100% / var(--n) - 9px);top:52px;height:4px;background:var(--c);border-radius:2px}
+.stn{position:relative;padding-right:14px;min-width:0}
+.stn summary{display:block;list-style:none;cursor:pointer;padding-top:64px;position:relative;min-height:104px}
+.stn summary::-webkit-details-marker{display:none}
+.stn summary:hover .nm{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+.dot{position:absolute;left:0;top:44px;width:18px;height:18px;border-radius:50%;background:var(--paper2);border:4px solid var(--c);z-index:2}
+.stn.xfer .dot{width:24px;height:24px;left:-3px;top:41px;border-width:5px;box-shadow:0 0 0 3px var(--paper2),0 0 0 5px var(--c)}
+.stn.ok .dot{border-color:var(--ok)}
+.stn.warn .dot{border-color:var(--warn);background:#fdf3df}
+.stn.bad .dot{border-color:var(--bad);background:#fbe9e6}
+.stn .idx{position:absolute;left:26px;top:44px;font-family:var(--num);font-size:11px;color:var(--faint);z-index:2}
+.stn .nm{display:block;font-size:14px;font-weight:700;letter-spacing:.01em;margin-top:-2px}
+.stn .cap{display:block;font-size:12.5px;color:var(--muted);line-height:1.5;margin-top:1px}
+.stn .tag{display:inline-block;font-size:11px;color:var(--muted);border:1px solid var(--rule);padding:0 5px;margin-top:4px;font-family:var(--num)}
+.stn .bd{margin-top:9px;padding:9px 11px 10px;background:var(--paper2);border:1px solid var(--rule);border-top:2px solid var(--c);overflow-wrap:anywhere}
+.stn .bd dl{display:block;font-size:13px;line-height:1.7}
+.stn .bd dt{font-size:11px;letter-spacing:.07em;color:var(--faint);margin-top:7px}
+.stn .bd dt:first-child{margin-top:0}
+.stn .bd dd{color:var(--ink2)}
+.stn .bd dd b{color:var(--ink);font-family:var(--num)}
+.stn .bd dd em{font-style:normal;color:var(--warn);font-weight:600}
+.stn .bd .failrow dt{color:var(--bad)}
+.stn .bd .failrow dd{color:#7d3a33}
+
+/* 换乘通道 */
+.xfer-bar{display:flex;align-items:center;gap:14px;margin:10px 0 0;padding:8px 18px;border:1px dashed var(--rule2);background:rgba(255,253,246,.55);font-size:12.5px;color:var(--ink2)}
+.xfer-bar .lb{flex:none;font-family:var(--num);font-size:11px;letter-spacing:.1em;color:var(--muted);border-right:1px solid var(--rule);padding-right:14px}
+.xfer-bar b{font-weight:700}
+.xfer-bar .to{margin-left:auto;color:var(--faint);font-size:12px}
+
+/* 页脚 */
+.foot{display:grid;grid-template-columns:1.15fr 1fr;gap:24px;margin-top:24px;border-top:2px solid var(--ink);padding-top:16px}
+.foot h3{font-family:var(--serif);font-size:16px;margin-bottom:8px}
+.foot p,.foot li{font-size:12.8px;color:var(--ink2);line-height:1.85}
+.foot ul{padding-left:18px}
+.calib{font-size:12px;line-height:1.9;color:var(--faint)}
+.calib b{color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<div class="masthead">
+  <div>
+    <div class="kick">MultiAgent Memory · 运行线路图</div>
+    <h1>三条线，<em>换乘处</em>就是最容易出事的地方</h1>
+    <div class="lead">每条线从左到右就是真实先后；站点可展开看「它在做什么 / 关键数字 / 卡住会怎样」。换乘条表示跨线依赖，不是时序。</div>
+  </div>
+  <div class="stamp">
+    <b>2026-12-10 12:24 CST</b>
+    单进程 · 本机 · 快照 #2610<br>
+    账本 9,163 · 审计 104,998 行
+  </div>
+</div>
+
+<div class="keybar">
+  <span class="it"><i class="sw a"></i>L1 启动线</span>
+  <span class="it"><i class="sw b"></i>L2 请求线</span>
+  <span class="it"><i class="sw c"></i>L3 后台线</span>
+  <span class="it"><i class="node"></i>换乘站（双环）</span>
+  <span class="it">站环颜色 = 状态：绿正常 / 黄注意 / 红失败</span>
+  <span class="it"><i class="dotted"></i>换乘通道</span>
+  <span class="act"><button id="openAll">展开全部站点</button><button id="closeAll">收起全部</button></span>
+</div>
+
+<!-- ===== L1 ===== -->
+<section class="lineblk" style="--c:var(--l1)">
+  <div class="linehd">
+    <span class="sym">L1</span><h2>启动线</h2>
+    <span class="dir">进程入口 → 窗口出现，一次性，全部走完 646ms</span>
+    <span class="len">7 站 · 1 次/启动</span>
+  </div>
+  <div class="track" style="--n:7">
+
+    <div class="stn ok"><details><summary>
+      <i class="dot"></i><span class="idx">01</span>
+      <span class="nm">进程入口</span>
+      <span class="cap">双击图标后的第一件事</span>
+      <span class="tag">0ms</span>
+      </summary><div class="bd"><dl>
+        <dt>做什么</dt><dd>main.cjs 在 whenReady 里调 bootstrap()，先抢一把单次锁。</dd>
+        <dt>参数</dt><dd>bootStarted 锁 · 重复 activate 直接返回</dd>
+        <dt>卡住</dt><dd>窗口不出现，main.log 连 bootstrap:start 都没有。</dd>
+      </dl></div></details></div>
+
+    <div class="stn ok"><details><summary>
+      <i class="dot"></i><span class="idx">02</span>
+      <span class="nm">数据根指针</span>
+      <span class="cap">它把东西存在哪里</span>
+      <span class="tag">~20ms</span>
+      </summary><div class="bd"><dl>
+        <dt>做什么</dt><dd>读 data-root.json，拿到 ledgerDir / l0Dir / setupDone。</dd>
+        <dt>参数</dt><dd>D:\MultiAgent Memory · 老 databases/ 先搬 data 再读指针</dd>
+        <dt>卡住</dt><dd>指针缺失就进首启向导，不是报错。</dd>
+      </dl></div></details></div>
+
+    <div class="stn ok"><details><summary>
+      <i class="dot"></i><span class="idx">03</span>
+      <span class="nm">账本打开</span>
+      <span class="cap">把 9,163 条记忆读出来</span>
+      <span class="tag">310MB</span>
+      </summary><div class="bd"><dl>
+        <dt>做什么</dt><dd>SQLite（WAL）打开记忆库，同时接上 L0 原文库与审计账本。</dd>
+        <dt>参数</dt><dd>L0 13,764 封 · audit 104,998 行 · 会话 3,337 / 轮 54,882</dd>
+        <dt>卡住</dt><dd>出现 database is locked，多半是上一个进程没退干净。</dd>
+      </dl></div></details></div>
+
+    <div class="stn warn xfer"><details><summary>
+      <i class="dot"></i><span class="idx">04</span>
+      <span class="nm">能力装配</span>
+      <span class="cap">装上密钥、令牌、模型、索引</span>
+      <span class="tag">降级</span>
+      </summary><div class="bd"><dl>
+        <dt>做什么</dt><dd>装配 L0 保险库、MCP 令牌、采集钩子、LLM 引擎与向量索引。</dd>
+        <dt>参数</dt><dd>hybrid 索引 9,096 · <em>写锁 false</em>（重启默认关闭）</dd>
+        <dt>卡住</dt><dd>LLM 不可用不阻塞启动，写入退化成 stub 摘要。</dd>
+      </dl></div></details></div>
+
+    <div class="stn ok xfer"><details><summary>
+      <i class="dot"></i><span class="idx">05</span>
+      <span class="nm">服务监听</span>
+      <span class="cap">开门，让客户端能连进来</span>
+      <span class="tag">526ms</span>
+      </summary><div class="bd"><dl>
+        <dt>做什么</dt><dd>起 5 个固定端口 + 1 个随机静态端口，供页面与 MCP 使用。</dd>
+        <dt>参数</dt><dd>8200 接入 / 8201 登录 / 8202 MCP-TCP / 8203 webhook / 8204 MCP-HTTP</dd>
+        <dt>卡住</dt><dd>EADDRINUSE：旧进程还占着口，启动直接中止。</dd>
+      </dl></div></details></div>
+
+    <div class="stn ok"><details><summary>
+      <i class="dot"></i><span class="idx">06</span>
+      <span class="nm">调度点火</span>
+      <span class="cap">给后台任务上闹钟</span>
+      <span class="tag">60s</span>
+      </summary><div class="bd"><dl>
+        <dt>做什么</dt><dd>挂 60s tick，再派生采集、衰减、归档、同步四条定时线。</dd>
+        <dt>参数</dt><dd>采集 300s · 同步 600s/24h · 衰减 02:00 · 归档每月 1 日</dd>
+        <dt>卡住</dt><dd>完全没有 tick 日志，就是定时器没挂上，后台会静默停摆。</dd>
+      </dl></div></details></div>
+
+    <div class="stn ok"><details><summary>
+      <i class="dot"></i><span class="idx">07</span>
+      <span class="nm">窗口与托盘</span>
+      <span class="cap">人真正看到的那一层</span>
+      <span class="tag">646ms</span>
+      </summary><div class="bd"><dl>
+        <dt>做什么</dt><dd>bootstrap:done 之后才建窗口与托盘，关闭动作走 appShell 而不是直接退出。</dd>
+        <dt>参数</dt><dd>workspace.html · 24 个页面入口 · 支持 --hidden 自启</dd>
+        <dt>卡住</dt><dd>端口都通了但界面空白，先查静态页随机端口是否被拦。</dd>
+      </dl></div></details></div>
+
+  </div>
+</section>
+
+<div class="xfer-bar"><span class="lb">换乘 1</span><span><b>端口</b>：L1 ⑤ 服务监听开出的 8200–8204，就是 L2 ① 客户端请求打进来的门。</span><span class="to">依赖方向 L1 → L2</span></div>
+
+<!-- ===== L2 ===== -->
+<section class="lineblk" style="--c:var(--l2)">
+  <div class="linehd">
+    <span class="sym">L2</span><h2>请求线</h2>
+    <span class="dir">客户端提问 → 检索 → 打分 → 熔断 → 按客户端能力回显</span>
+    <span class="len">8 站 · 今日 619 次</span>
+  </div>
+  <div class="track" style="--n:8">
+
+    <div class="stn ok xfer"><details><summary>
+      <i class="dot"></i><span class="idx">01</span>
+      <span class="nm">客户端请求</span>
+      <span class="cap">谁在提问，怎么证明是它</span>
+      <span class="tag">7 类</span>
+      </summary><div class="bd"><dl>
+        <dt>做什么</dt><dd>7 类客户端通过 HTTP 或 stdio 桥接发起召回，桥接里不存令牌。</dd>
+        <dt>参数</dt><dd>WorkBuddy 815 / reflect 602 / CodeBuddy 392 / SCNet 133 / Qoder-CN 82</dd>
+        <dt>卡住</dt><dd>不带身份头的客户端会被 UA 归并，日志里分不清是谁。</dd>
+      </dl></div></details></div>
+
+    <div class="stn ok"><details><summary>
+      <i class="dot"></i><span class="idx">02</span>
+      <span class="nm">网关鉴权</span>
+      <span class="cap">查票，再决定给多少能力</span>
+      <span class="tag">26 工具</span>
+      </summary><div class="bd"><dl>
+        <dt>做什么</dt><dd>校验 Bearer 令牌，限定 scope，然后按工具名分派。</dd>
+        <dt>参数</dt><dd>主调用 2,315 次 · 令牌运行时现取，轮换不必改配置</dd>
+        <dt>卡住</dt><dd>401：令牌轮换后老配置失效；「已接入」不等于能调通。</dd>
+      </dl></div></details></div>
+
+    <div class="stn warn"><details><summary>
+      <i class="dot"></i><span class="idx">03</span>
+      <span class="nm">模式分流</span>
+      <span class="cap">这一问该用哪种答法</span>
+      <span class="tag">回退 56%</span>
+      </summary><div class="bd"><dl>
+        <dt>做什么</dt><dd>按场景、关键词与手写 mode 选五档口径之一。</dd>
+        <dt>参数</dt><dd>auto 1,641 · top_insight 773 · fact_first 157 · event_replay 52 · minimal 3</dd>
+        <dt>卡住</dt><dd><em>配置块校验失败会静默回退基线</em>，结果照出但口径变了。</dd>
+      </dl></div></details></div>
+
+    <div class="stn ok xfer"><details><summary>
+      <i class="dot"></i><span class="idx">04</span>
+      <span class="nm">向量粗排</span>
+      <span class="cap">先全库扫一遍，只留候选</span>
+      <span class="tag">9,045</span>
+      </summary><div class="bd"><dl>
+        <dt>做什么</dt><dd>query 编码后对全库做余弦粗排，只保留 hot / warm 档。</dd>
+        <dt>参数</dt><dd>覆盖 9,045 / 9,047 条 · L1 6,690 是最大池 · 14ms</dd>
+        <dt>卡住</dt><dd>索引没加载会退回纯关键词，仍出结果但命中变差且不报错。</dd>
+      </dl></div></details></div>
+
+    <div class="stn ok xfer"><details><summary>
+      <i class="dot"></i><span class="idx">05</span>
+      <span class="nm">混合打分</span>
+      <span class="cap">两路结果合成一个顺序</span>
+      <span class="tag">26ms</span>
+      </summary><div class="bd"><dl>
+        <dt>做什么</dt><dd>dense 与 sparse 两路用 RRF 融合，再乘相关度与四分量。</dd>
+        <dt>参数</dt><dd>dense 24 + sparse 23 · k=60 · 单次样本 63ms</dd>
+        <dt>卡住</dt><dd>两路都空就是零命中——今日 0 次，说明池子够厚。</dd>
+      </dl></div></details></div>
+
+    <div class="stn ok"><details><summary>
+      <i class="dot"></i><span class="idx">06</span>
+      <span class="nm">排序与补带</span>
+      <span class="cap">去重、连线、看时间新旧</span>
+      <span class="tag">links 54,361</span>
+      </summary><div class="bd"><dl>
+        <dt>做什么</dt><dd>排序后做影子合并、实体图扩展与时间索引。</dd>
+        <dt>参数</dt><dd>merged 109 · 图扩展默认关，请求可临时打开</dd>
+        <dt>卡住</dt><dd>图扩展打开后候选变多，延迟会上升但结果更全。</dd>
+      </dl></div></details></div>
+
+    <div class="stn ok"><details><summary>
+      <i class="dot"></i><span class="idx">07</span>
+      <span class="nm">预算熔断</span>
+      <span class="cap">别把上下文塞爆</span>
+      <span class="tag">3,000t 硬帽</span>
+      </summary><div class="bd"><dl>
+        <dt>做什么</dt><dd>按 token 预算截断依据，证据太薄时才回填少量冷数据。</dd>
+        <dt>参数</dt><dd>soft 1,500 / warn 2,000 / hard 3,000t · 今日注入 327k t 对 5.33B t</dd>
+        <dt>卡住</dt><dd>触硬帽后只剩摘要，回答会显得没细节。</dd>
+      </dl></div></details></div>
+
+    <div class="stn ok xfer"><details><summary>
+      <i class="dot"></i><span class="idx">08</span>
+      <span class="nm">审计与回显</span>
+      <span class="cap">按客户端能力给不同形态</span>
+      <span class="tag">p99 607ms</span>
+      </summary><div class="bd"><dl>
+        <dt>做什么</dt><dd>先写 recall 审计，再选折叠档、紧凑档、全文档或 HTML 档。</dd>
+        <dt>参数</dt><dd>四档由显式渲染头与白名单决定 · 明细票 30 分钟</dd>
+        <dt>卡住</dt><dd>票过期返回 HTTP 200 的「已过期」页，不是 404。</dd>
+      </dl></div></details></div>
+
+  </div>
+</section>
+
+<div class="xfer-bar"><span class="lb">换乘 2</span><span><b>反馈回流</b>：L2 ⑧ 的反馈事件 → growth:v1 改权重与阈值 → 回到 L2 ⑤ 打分；同一条事件也供 L3 ⑥ 反思抽样。闭环不是一次性的。</span><span class="to">依赖方向 L2 → L2 / L3</span></div>
+
+<!-- ===== L3 ===== -->
+<section class="lineblk" style="--c:var(--l3)">
+  <div class="linehd">
+    <span class="sym">L3</span><h2>后台线</h2>
+    <span class="dir">采集 → 写入咽喉 → 质量门 → 封存 → 补炼 / 反思 → 衰减与同步</span>
+    <span class="len">7 站 · 采集 300s</span>
+  </div>
+  <div class="track" style="--n:7">
+
+    <div class="stn ok"><details><summary>
+      <i class="dot"></i><span class="idx">01</span>
+      <span class="nm">会话采集</span>
+      <span class="cap">每 5 分钟扫一遍聊天记录</span>
+      <span class="tag">9 源</span>
+      </summary><div class="bd"><dl>
+        <dt>做什么</dt><dd>扫描 9 个来源的会话日志，按角色白名单过滤后算 sha256。</dd>
+        <dt>参数</dt><dd>50 条/轮 · 累计去重 4,328 · 角色跳过 423</dd>
+        <dt>卡住</dt><dd>源目录改名或换位置会导致静默 zero_new，采集看起来在跑其实没料。</dd>
+      </dl></div></details></div>
+
+    <div class="stn ok"><details><summary>
+      <i class="dot"></i><span class="idx">02</span>
+      <span class="nm">会话入库</span>
+      <span class="cap">存成能交接的会话</span>
+      <span class="tag">3,337</span>
+      </summary><div class="bd"><dl>
+        <dt>做什么</dt><dd>把新轮次写进会话表，维护来源健康表与交接包。</dd>
+        <dt>参数</dt><dd>54,882 轮 · 交接 19 次 · 项目共享 62.2%</dd>
+        <dt>卡住</dt><dd>健康表某源长期 zero_new，就是那条线的采集断了。</dd>
+      </dl></div></details></div>
+
+    <div class="stn bad xfer"><details><summary>
+      <i class="dot"></i><span class="idx">03</span>
+      <span class="nm">写入咽喉</span>
+      <span class="cap">所有入口只有这一条路</span>
+      <span class="tag">失败 44</span>
+      </summary><div class="bd"><dl>
+        <dt>做什么</dt><dd>五个入口共用 coreWrite：先过 L0 密钥门，再过质量门。</dd>
+        <dt>参数</dt><dd>今日 255 次 · 新建 16 · 去重 122</dd>
+        <dt>卡住</dt><dd class="failrow">E_L0_LOCKED：写锁关闭时直接抛错，采集进 cursor-hold 并退避。</dd>
+      </dl></div></details></div>
+
+    <div class="stn warn"><details><summary>
+      <i class="dot"></i><span class="idx">04</span>
+      <span class="nm">质量门</span>
+      <span class="cap">先过筛，再允许变成记忆</span>
+      <span class="tag">拦截 31</span>
+      </summary><div class="bd"><dl>
+        <dt>做什么</dt><dd>八类原因码判定低质内容，不建 L1 行，密文仍留在 L0 备份。</dd>
+        <dt>参数</dt><dd>thin 2,511 · short_low_signal 1,828 · capability_list 148 · narration 130</dd>
+        <dt>卡住</dt><dd>拦截率突升通常是采集源内容变了，不是门变严。</dd>
+      </dl></div></details></div>
+
+    <div class="stn ok"><details><summary>
+      <i class="dot"></i><span class="idx">05</span>
+      <span class="nm">封存去重</span>
+      <span class="cap">加密之后再判定是不是同一句</span>
+      <span class="tag">6,249 重复</span>
+      </summary><div class="bd"><dl>
+        <dt>做什么</dt><dd>AES-256-GCM v2 封存原文，再按归一化摘要判重。</dd>
+        <dt>参数</dt><dd>完全相同的只刷新访问时间，不新建行（今日 61 次）</dd>
+        <dt>卡住</dt><dd>密钥环丢失等于 L0 打不开，只能靠恢复卡，先备份。</dd>
+      </dl></div></details></div>
+
+    <div class="stn bad xfer"><details><summary>
+      <i class="dot"></i><span class="idx">06</span>
+      <span class="nm">补炼与反思</span>
+      <span class="cap">后台补细节，影子做校验</span>
+      <span class="tag">积压 9,158</span>
+      </summary><div class="bd"><dl>
+        <dt>做什么</dt><dd>补炼队列把 L1 压成 L2–L6；反思影子只读抽检引用是否站得住。</dd>
+        <dt>参数</dt><dd>done 6,276 / failed 1,426 / skipped 1,456 · 影子 599 次</dd>
+        <dt>卡住</dt><dd class="failrow">CITATION_INVALID：引用不在证据白名单，影子只记录不写回。</dd>
+      </dl></div></details></div>
+
+    <div class="stn ok"><details><summary>
+      <i class="dot"></i><span class="idx">07</span>
+      <span class="nm">衰减与同步</span>
+      <span class="cap">降温、归档、与中枢对账</span>
+      <span class="tag">24h</span>
+      </summary><div class="bd"><dl>
+        <dt>做什么</dt><dd>按新鲜度分 hot / warm / cold，月度归档，周期与同步中枢对账。</dd>
+        <dt>参数</dt><dd>hot 297 / warm 8,754 / cold 108 · freshness 9,149 · 迁移 435</dd>
+        <dt>卡住</dt><dd>中枢是衍生数据，丢了重建即可，但热复制会坏，别手动拷。</dd>
+      </dl></div></details></div>
+
+  </div>
+</section>
+
+<div class="xfer-bar"><span class="lb">换乘 3</span><span><b>同一本账</b>：L3 ③ 写入咽喉落库的行，就是 L2 ④ 粗排要扫的那批；读与写不是两套数据，只是两条路。</span><span class="to">依赖方向 L3 → L2</span></div>
+
+<div class="foot">
+  <div>
+    <h3>怎么读这张图</h3>
+    <ul>
+      <li>线内：从左到右是真实调用顺序，不是示意排版；箭头省略，用站序表示。</li>
+      <li>换乘：虚线框那条是跨线依赖，先看线内再看换乘，不会被时序误导。</li>
+      <li>站环：绿色正常、黄色注意、红色失败；红色站点同时是「需要人处理」的地方。</li>
+      <li>展开：点站名看三段——做什么 / 关键数字 / 卡住会怎样，卡住那段就是排障入口。</li>
+    </ul>
+  </div>
+  <div class="calib">
+    <b>数据口径</b>：账本、会话、补炼队列取自 memories.sqlite.db 与 refine-queue.json 的实时快照（2026-12-10 12:24 CST）；召回与写入计数取自 audit 表（今日 00:00–12:24，累计 2026-10-29 起 104,998 行）；启动各站毫秒取自 main.log 最近一次启动（04:11:44.394Z–04:21:55Z，UTC）。<br>
+    <b>示意部分</b>：站内标注的单段耗时是单次真实样本或区间中位数，不是压测值；「卡住会怎样」是按源码分支归纳的症状描述，不是逐条线上事故。页面为静态快照，不随进程变化自动刷新。
+  </div>
+</div>
+
+</div>
+<script>
+(function(){
+  var all=[].slice.call(document.querySelectorAll('.stn details'));
+  document.getElementById('openAll').addEventListener('click',function(){
+    all.forEach(function(d){d.open=true;});
+  });
+  document.getElementById('closeAll').addEventListener('click',function(){
+    all.forEach(function(d){d.open=false;});
+  });
+})();
+</script>
+</body>
+</html>

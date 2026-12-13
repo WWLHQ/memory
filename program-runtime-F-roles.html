@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>运行工作台 · 同一张链路，三种看法</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#eceae3;--card:#fdfcf8;--card2:#f5f3ec;
+  --ink:#20242a;--ink2:#40464e;--muted:#6d737b;--faint:#949aa1;
+  --rule:#d6d2c6;--rule2:#bcb7a8;
+  --ok:#009e73;--warn:#e69f00;--bad:#d55e00;--cyc:#0072b2;--sky:#56b4e9;--pur:#cc79a7;
+  --sans:"Microsoft YaHei UI","PingFang SC","Noto Sans SC",sans-serif;
+  --num:ui-monospace,"Cascadia Mono",Consolas,"SF Mono",monospace;
+}
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.7;padding:28px 34px 24px;min-width:1560px}
+.wrap{max-width:1660px;margin:0 auto}
+button{font-family:inherit;font-size:inherit;color:inherit;background:none;border:0;cursor:pointer}
+:focus-visible{outline:2px solid var(--cyc);outline-offset:2px}
+
+/* 抬头 */
+.top{display:flex;align-items:flex-end;justify-content:space-between;gap:30px;padding-bottom:15px;border-bottom:2px solid var(--ink)}
+.top .kick{font-family:var(--num);font-size:11.5px;letter-spacing:.2em;color:var(--muted)}
+.top h1{font-size:29px;font-weight:700;line-height:1.3;letter-spacing:-.01em;margin-top:5px}
+.top h1 em{font-style:normal;color:var(--cyc)}
+.top .lead{font-size:13.5px;color:var(--ink2);margin-top:4px}
+.top .stamp{text-align:right;font-size:12px;color:var(--muted);line-height:1.9;white-space:nowrap;font-family:var(--num)}
+
+/* 角色切换 */
+.tabs{display:flex;align-items:center;gap:10px;margin-top:16px}
+.tablist{display:flex;gap:0;border:1px solid var(--rule2);background:var(--card)}
+.tab{min-height:44px;padding:0 22px;font-size:14px;font-weight:600;color:var(--ink2);border-right:1px solid var(--rule);position:relative}
+.tab:last-child{border-right:0}
+.tab:hover{background:var(--card2)}
+.tab[aria-selected="true"]{background:var(--ink);color:#fbfaf5}
+.tab[aria-selected="true"]::after{content:'';position:absolute;left:0;right:0;bottom:-1px;height:3px;background:var(--cyc)}
+.tab .k{display:block;font-family:var(--num);font-size:10.5px;font-weight:400;letter-spacing:.08em;opacity:.75}
+.cbtoggle{margin-left:auto;display:flex;align-items:center;gap:9px;min-height:44px;padding:0 16px;border:1px solid var(--rule2);background:var(--card);font-size:13px;color:var(--ink2)}
+.cbtoggle:hover{background:var(--card2)}
+.cbtoggle .box{width:16px;height:16px;border:1.5px solid var(--rule2);background:#fff;display:grid;place-items:center;font-size:11px;line-height:1;color:transparent}
+.cbtoggle[aria-pressed="true"] .box{background:var(--ink);border-color:var(--ink);color:#fff}
+.cbtoggle small{color:var(--faint);font-size:12px}
+
+/* 角色摘要 */
+.rolehead{display:grid;grid-template-columns:1fr auto;gap:24px;align-items:center;margin-top:12px;padding:14px 18px;background:var(--card);border:1px solid var(--rule);border-left:4px solid var(--cyc)}
+.rolehead .say{font-size:14.5px;color:var(--ink2)}
+.rolehead .say b{color:var(--ink)}
+.rolehead .say .who{display:block;font-family:var(--num);font-size:11px;letter-spacing:.16em;color:var(--muted);margin-bottom:3px}
+.chips{display:flex;gap:0;border:1px solid var(--rule)}
+.chip{padding:6px 16px;border-right:1px solid var(--rule);text-align:center;min-width:112px}
+.chip:last-child{border-right:0}
+.chip .v{font-family:var(--num);font-size:19px;font-weight:700;line-height:1.3}
+.chip .l{font-size:11.5px;color:var(--muted)}
+
+/* 链路 */
+.chainhead{display:flex;align-items:baseline;gap:12px;margin:22px 0 8px}
+.chainhead h2{font-size:15px;font-weight:700;letter-spacing:.02em}
+.chainhead .hint{font-size:12.5px;color:var(--muted)}
+.chainhead .right{margin-left:auto;font-family:var(--num);font-size:12px;color:var(--faint)}
+.chain{display:grid;grid-template-columns:repeat(10,1fr);background:var(--card);border:1px solid var(--rule)}
+.node{border-right:1px solid var(--rule);padding:13px 13px 14px;position:relative;min-height:198px}
+.node:last-child{border-right:0}
+.node::after{content:'';position:absolute;right:-5px;top:23px;width:9px;height:9px;border-top:1.5px solid var(--rule2);border-right:1.5px solid var(--rule2);transform:rotate(45deg);background:var(--card);z-index:2}
+.node:last-child::after{display:none}
+.node .nh{display:flex;align-items:center;gap:7px}
+.node .no{font-family:var(--num);font-size:11px;color:var(--faint)}
+.node .st{font-size:11.5px;color:var(--muted);margin-left:auto}
+.node .nm{font-size:14.5px;font-weight:700;margin-top:7px;letter-spacing:.01em}
+.node .an{display:none;margin-top:6px;font-size:12.5px;line-height:1.75;color:var(--ink2)}
+.node .an b{font-family:var(--num);color:var(--ink)}
+.node .an em{font-style:normal;color:#8a4a00;font-weight:600}
+body[data-role="admin"] .node .an[data-r="admin"],
+body[data-role="dev"] .node .an[data-r="dev"],
+body[data-role="ops"] .node .an[data-r="ops"]{display:block}
+.node.par::before{content:'并行';position:absolute;left:13px;bottom:9px;font-family:var(--num);font-size:10px;letter-spacing:.1em;color:var(--faint);border:1px solid var(--rule);padding:0 4px}
+
+/* 状态形状 */
+.sh{width:13px;height:13px;flex:none;display:block}
+.sh.ok{background:var(--ok);border-radius:50%}
+.sh.warn{width:0;height:0;background:none;border-left:7px solid transparent;border-right:7px solid transparent;border-bottom:12px solid var(--warn)}
+.sh.bad{background:var(--bad)}
+.sh.cyc{background:var(--cyc);transform:rotate(45deg);width:10px;height:10px;margin:0 1.5px}
+.sh.ok,.sh.warn,.sh.bad,.sh.cyc{position:relative}
+body.cb .node.f2{background:repeating-linear-gradient(135deg,rgba(213,94,0,.14) 0 5px,transparent 5px 10px)}
+body.cb .node.f2{border-left:3px solid var(--bad)}
+body.cb .sh.bad{outline:1.5px solid #5a2600;outline-offset:1.5px}
+
+/* 下半区 */
+.grid2{display:grid;grid-template-columns:1.25fr 1fr;gap:18px;margin-top:18px;align-items:start}
+.panel{background:var(--card);border:1px solid var(--rule);padding:15px 18px 16px}
+.panel h2{font-size:15px;font-weight:700;display:flex;align-items:baseline;gap:10px;letter-spacing:.02em}
+.panel h2 span{font-size:12.5px;color:var(--muted);font-weight:400}
+.panel h2 b{margin-left:auto;font-family:var(--num);font-size:12px;color:var(--bad);font-weight:700}
+.blind{border-bottom:1px solid var(--rule);padding:11px 0 10px}
+.blind:last-child{border-bottom:0;padding-bottom:0}
+.blind .h{display:flex;align-items:baseline;gap:9px}
+.blind .n{font-family:var(--num);font-size:11px;color:var(--faint)}
+.blind .t{font-size:13.5px;font-weight:700}
+.blind .v{margin-left:auto;font-family:var(--num);font-size:12.5px;color:var(--ink2)}
+.blind .d{font-size:12.5px;color:var(--muted);margin-top:2px;line-height:1.7}
+.only{display:none}
+body[data-role="admin"] .only[data-r="admin"],
+body[data-role="dev"] .only[data-r="dev"],
+body[data-role="ops"] .only[data-r="ops"]{display:block}
+body[data-role="admin"] .chips.only[data-r="admin"],
+body[data-role="dev"] .chips.only[data-r="dev"],
+body[data-role="ops"] .chips.only[data-r="ops"]{display:flex}
+
+/* 交接带 */
+.handoff{display:grid;grid-template-columns:1fr 1fr 1fr;gap:0;border:1px solid var(--rule);background:var(--card);margin-top:8px}
+.ho{padding:13px 15px;border-right:1px solid var(--rule);position:relative}
+.ho:last-child{border-right:0}
+.ho .from{font-family:var(--num);font-size:11px;letter-spacing:.12em;color:var(--muted)}
+.ho .to{font-size:14.5px;font-weight:700;margin-top:3px}
+.ho .what{font-size:12.5px;color:var(--ink2);margin-top:4px;line-height:1.7}
+.ho .ev{display:block;margin-top:6px;font-size:12px;color:var(--muted);font-family:var(--num);border-top:1px dotted var(--rule);padding-top:5px}
+.ho::after{content:'';position:absolute;right:-8px;top:50%;width:14px;height:14px;border-top:2px solid var(--rule2);border-right:2px solid var(--rule2);transform:translateY(-50%) rotate(45deg);background:var(--card);z-index:2}
+.ho:last-child::after{display:none}
+
+/* 图例 */
+.legend{display:flex;flex-wrap:wrap;gap:9px 26px;align-items:center;margin-top:16px;padding:11px 16px;background:var(--card);border:1px solid var(--rule);font-size:12.5px;color:var(--ink2)}
+.legend .it{display:inline-flex;align-items:center;gap:7px}
+.legend .hatch{width:22px;height:13px;border:1px solid var(--bad);background:repeating-linear-gradient(135deg,rgba(213,94,0,.3) 0 4px,transparent 4px 8px)}
+.legend .sp{margin-left:auto;font-family:var(--num);font-size:12px;color:var(--faint)}
+.calib{margin-top:10px;font-size:12px;line-height:1.9;color:var(--faint)}
+.calib b{color:var(--muted)}
+</style>
+</head>
+<body data-role="admin">
+<div class="wrap">
+
+<div class="top">
+  <div>
+    <div class="kick">MULTIAGENT MEMORY / RUNTIME WORKBENCH</div>
+    <h1>同一条链路，<em>三种该看的地方</em></h1>
+    <div class="lead">链路不变，换角色只换注解——这样三个人讨论的是同一张图，而不是三份文档。</div>
+  </div>
+  <div class="stamp">
+    快照 2026-12-10 12:24 CST<br>
+    9,163 记忆 · 104,998 审计<br>
+    启动 646ms
+  </div>
+</div>
+
+<div class="tabs">
+  <div class="tablist" role="tablist" aria-label="按角色切换注解">
+    <button class="tab" role="tab" id="tab-admin" aria-selected="true" aria-controls="rolepanel" tabindex="0">管理员<span class="k">权限 · 证据</span></button>
+    <button class="tab" role="tab" id="tab-dev" aria-selected="false" aria-controls="rolepanel" tabindex="-1">研发<span class="k">路径 · 失败码</span></button>
+    <button class="tab" role="tab" id="tab-ops" aria-selected="false" aria-controls="rolepanel" tabindex="-1">运维<span class="k">可用性 · 积压</span></button>
+  </div>
+  <button class="cbtoggle" id="cbBtn" aria-pressed="false"><span class="box">✓</span>色觉辅助<small>失败节点加斜纹与描边</small></button>
+</div>
+
+<div class="rolehead" id="rolepanel" role="tabpanel" aria-labelledby="tab-admin">
+  <div class="say only" data-r="admin"><span class="who">ADMIN / 你决定谁能写、谁能读、出了事怎么举证</span>
+    你关心的不是延迟曲线，而是<b>边界有没有被绕过</b>：三层强制是否都生效、审计是否能逐条回查、密钥换了之后客户端还能不能连。</div>
+  <div class="say only" data-r="dev"><span class="who">DEV / 你决定改动落在哪个文件、失败时哪一行抛的</span>
+    你关心的是<b>路径与分支</b>：五个入口如何汇到同一个函数，失败码在哪一层生成，哪些降级是静默的。</div>
+  <div class="say only" data-r="ops"><span class="who">OPS / 你决定它今晚能不能自己跑完</span>
+    你关心的是<b>会不会静默停摆</b>：端口占没占、退避什么时候醒、队列只进不出、采集看起来在跑其实零新增。</div>
+  <div class="chips only" data-r="admin">
+    <div class="chip"><div class="v">104,998</div><div class="l">审计行</div></div>
+    <div class="chip"><div class="v">3</div><div class="l">强制层</div></div>
+    <div class="chip"><div class="v">0</div><div class="l">待轮换密钥</div></div>
+  </div>
+  <div class="chips only" data-r="dev">
+    <div class="chip"><div class="v">5</div><div class="l">关键路径文件</div></div>
+    <div class="chip"><div class="v">8</div><div class="l">质量失败码</div></div>
+    <div class="chip"><div class="v">4</div><div class="l">门禁分片</div></div>
+  </div>
+  <div class="chips only" data-r="ops">
+    <div class="chip"><div class="v">6</div><div class="l">监听端口</div></div>
+    <div class="chip"><div class="v">9</div><div class="l">周期任务</div></div>
+    <div class="chip"><div class="v">2h</div><div class="l">退避上限</div></div>
+  </div>
+</div>
+
+<div class="chainhead">
+  <h2>同一条运行链路 · 十个节点</h2>
+  <span class="hint">切换角色只换每格下方的注解，链路口径与数字始终一致</span>
+  <span class="right">● 正常　▲ 注意　■ 失败　◆ 周期</span>
+</div>
+
+<div class="chain">
+  <div class="node f0"><div class="nh"><i class="sh ok"></i><span class="no">01</span><span class="st">正常</span></div>
+    <div class="nm">进程启动</div>
+    <div class="an" data-r="admin">启动失败先看安装目录权限与数据根是否可写，别先怀疑数据库。</div>
+    <div class="an" data-r="dev">main.cjs 的 <b>bootStarted</b> 锁防二次注册 IPC，重复 activate 直接返回。</div>
+    <div class="an" data-r="ops">旧进程没退会抢 8200–8204，表现是启动即中止，不留半启动状态。</div>
+  </div>
+
+  <div class="node f0"><div class="nh"><i class="sh ok"></i><span class="no">02</span><span class="st">正常</span></div>
+    <div class="nm">数据根指针</div>
+    <div class="an" data-r="admin">换数据根只复制白名单文件，<b>不覆盖不删源</b>；指针本身永不搬。</div>
+    <div class="an" data-r="dev">指针固定 %APPDATA%，<b>ledgerDir / l0Dir</b> 属兼容读取，缺省回落根目录。</div>
+    <div class="an" data-r="ops">搬完先确认两个库与 audit.jsonl 同目录，审计跟库走是铁律。</div>
+  </div>
+
+  <div class="node f1"><div class="nh"><i class="sh warn"></i><span class="no">03</span><span class="st">注意</span></div>
+    <div class="nm">账本与密钥</div>
+    <div class="an" data-r="admin">重启后写锁默认关闭，必须到安全页解锁——<em>这是安全默认，不是故障</em>。</div>
+    <div class="an" data-r="dev">vault 未解锁时 coreWrite 直接抛 <b>E_L0_LOCKED</b>，不降级不重试。</div>
+    <div class="an" data-r="ops">解锁后采集自己恢复，当次 611s 醒；急用可手动触发一次。</div>
+  </div>
+
+  <div class="node f0"><div class="nh"><i class="sh ok"></i><span class="no">04</span><span class="st">正常</span></div>
+    <div class="nm">服务监听</div>
+    <div class="an" data-r="admin">端口异常先查防火墙与占用，别急着改端口常量。</div>
+    <div class="an" data-r="dev">静态页端口随机，其余固定；<b>8204</b> 是 MCP HTTP 的唯一入口。</div>
+    <div class="an" data-r="ops">8204 不通等于所有 Agent 客户端同时掉线，这是最该先看的一格。</div>
+  </div>
+
+  <div class="node f0"><div class="nh"><i class="sh ok"></i><span class="no">05</span><span class="st">正常</span></div>
+    <div class="nm">召回网关</div>
+    <div class="an" data-r="admin">鉴权失败只看 <b>401</b> 计数，别从回答质量反推权限问题。</div>
+    <div class="an" data-r="dev">四档回显由 <b>X-Memagent-Render</b> 与客户端白名单共同决定，服务端统一返回。</div>
+    <div class="an" data-r="ops">用户说「没反应」先查令牌是否刚轮换，桥接配置里不存令牌所以不用改。</div>
+  </div>
+
+  <div class="node f1"><div class="nh"><i class="sh warn"></i><span class="no">06</span><span class="st">注意</span></div>
+    <div class="nm">打分与熔断</div>
+    <div class="an" data-r="admin">回退占比 56% 说明配置块校验不过，属口径问题，不是安全事故。</div>
+    <div class="an" data-r="dev">resolveMode 校验词表、阈值、权重和与类型，任一不合法整块回退。</div>
+    <div class="an" data-r="ops">回退时仍出结果、延迟不升，所以监控上看不出来，只能看审计。</div>
+  </div>
+
+  <div class="node f2"><div class="nh"><i class="sh bad"></i><span class="no">07</span><span class="st">失败</span></div>
+    <div class="nm">写入咽喉</div>
+    <div class="an" data-r="admin">写锁与密钥策略都在安全页；<em>今日 44 条卡在这</em>，占写入 17.3%。</div>
+    <div class="an" data-r="dev">五入口共用 <b>coreWrite</b>，加日志只在这一个函数里加，别到处补点。</div>
+    <div class="an" data-r="ops">失败不丢数据：进 cursor-hold，指数退避封顶 2h，解锁后自动追平。</div>
+  </div>
+
+  <div class="node par f1"><div class="nh"><i class="sh warn"></i><span class="no">08</span><span class="st">注意</span></div>
+    <div class="nm">质量与去重</div>
+    <div class="an" data-r="admin">拦截不等于删除，密文仍在 L0 备份里，<b>status=filtered</b> 可重判。</div>
+    <div class="an" data-r="dev">八类原因码，thin 与 short_low_signal 占九成；拦截率 7.4%。</div>
+    <div class="an" data-r="ops">拦截率突然上升，多半是采集源内容变了，不是门变严。</div>
+  </div>
+
+  <div class="node par f2"><div class="nh"><i class="sh bad"></i><span class="no">09</span><span class="st">失败</span></div>
+    <div class="nm">补炼与反思</div>
+    <div class="an" data-r="admin">反思只读：不写回、不传播生命周期，所以引用失败不会污染记忆。</div>
+    <div class="an" data-r="dev"><b>CITATION_INVALID</b> = 模型引用不在证据白名单，属校验层拦截。</div>
+    <div class="an" data-r="ops">补炼完成率 68.5%，failed 1,426 可重跑；今日只跑 7 行因限额关闭。</div>
+  </div>
+
+  <div class="node par f0"><div class="nh"><i class="sh ok"></i><span class="no">10</span><span class="st">正常</span></div>
+    <div class="nm">衰减与同步</div>
+    <div class="an" data-r="admin">保留份数与周期在备份配置，四类文件各滚各的，互不挤占。</div>
+    <div class="an" data-r="dev">gc 迁移 435、freshness 9,149；同步中枢是衍生数据，可重建。</div>
+    <div class="an" data-r="ops">同步 24h 一次；中枢热复制会坏，别手动拷 sync-hub 目录。</div>
+  </div>
+</div>
+
+<div class="grid2">
+  <div class="panel">
+    <h2>这一角色最容易忽略的三处<span>不是故障清单，是沟通成本最高处</span></h2>
+
+    <div class="only" data-r="admin">
+      <div class="blind"><div class="h"><span class="n">01</span><span class="t">重启后写锁默认关闭</span><span class="v">今日 44 条</span></div>
+        <div class="d">这是安全默认。不提前说明，现场会把它当 bug 反复报修，实际一步解锁就恢复。</div></div>
+      <div class="blind"><div class="h"><span class="n">02</span><span class="t">审计是独立第三份文件</span><span class="v">104,998 行</span></div>
+        <div class="d">只备记忆库会让审计成为唯一没有退路的那份；四类备份文件按前缀各自滚动。</div></div>
+      <div class="blind"><div class="h"><span class="n">03</span><span class="t">「已接入」不等于能调通</span><span class="v">探测失败 88</span></div>
+        <div class="d">接入状态是历史记录加安装证据，只有实测探针打出工具数才算真能调。</div></div>
+    </div>
+
+    <div class="only" data-r="dev">
+      <div class="blind"><div class="h"><span class="n">01</span><span class="t">五个入口共用同一个写入函数</span><span class="v">5 入口</span></div>
+        <div class="d">采集、MCP、网页、webhook、导出最终都进 coreWrite；埋点只需一处，别在入口重复。</div></div>
+      <div class="blind"><div class="h"><span class="n">02</span><span class="t">回退是静默的</span><span class="v">56.0%</span></div>
+        <div class="d">配置块校验失败不抛错，结果照常返回；只能从审计里的 fallback 标记看出来。</div></div>
+      <div class="blind"><div class="h"><span class="n">03</span><span class="t">被拦截的数据没被删</span><span class="v">累计 4,508</span></div>
+        <div class="d">密文仍在 L0，status=filtered，可用只读回放按新口径重判，改门不会毁数据。</div></div>
+    </div>
+
+    <div class="only" data-r="ops">
+      <div class="blind"><div class="h"><span class="n">01</span><span class="t">采集零新增最像正常</span><span class="v">4,328 去重</span></div>
+        <div class="d">9 个源里常有 7 个本轮零新增，断线也不报错；要看来源健康表而不是看有没有日志。</div></div>
+      <div class="blind"><div class="h"><span class="n">02</span><span class="t">退避封顶两小时</span><span class="v">当次 517s</span></div>
+        <div class="d">修好写锁后仍可能要等到下一个退避点才自己醒，急用就手动触发一次采集。</div></div>
+      <div class="blind"><div class="h"><span class="n">03</span><span class="t">补炼限额关了会静默堆积</span><span class="v">9,158 积压</span></div>
+        <div class="d">队列只进不出，今日仅跑 7 行；积压不报警，只能靠定期看完成率。</div></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>交接带<span>换班时最少要交这三件事</span></h2>
+    <div class="handoff">
+      <div class="ho"><div class="from">管理员 → 研发</div><div class="to">策略与开关的变更</div>
+        <div class="what">哪个开关被关、谁改的、什么时候改的；先说清预期行为再谈代码。</div>
+        <span class="ev">证据：audit 表 + actions.log 同 request_id 可回查</span></div>
+      <div class="ho"><div class="from">研发 → 运维</div><div class="to">改了什么、怎么回滚</div>
+        <div class="what">改动落在哪个文件、影响哪个入口；回滚点与产物校验值一起交。</div>
+        <span class="ev">证据：提交记录 + 安装包 SHA256 + 索引一致性检查</span></div>
+      <div class="ho"><div class="from">运维 → 管理员</div><div class="to">哪里在报错、影响多大</div>
+        <div class="what">写失败率、401 计数、队列积压三个数先给，再给判断与建议动作。</div>
+        <span class="ev">证据：actions.log 错误行 + 补炼队列状态分布</span></div>
+    </div>
+    <div style="margin-top:12px;border-top:1px solid var(--rule);padding-top:10px;font-size:12.5px;color:var(--muted);line-height:1.85">
+      交接带的意义：三个人看同一张链路图，只在注解层换视角。任何一格的口径变更都要同步到这张图，否则下一个人会按旧口径判断。
+    </div>
+  </div>
+</div>
+
+<div class="legend">
+  <span class="it"><i class="sh ok"></i>正常（圆）</span>
+  <span class="it"><i class="sh warn"></i>注意（三角）</span>
+  <span class="it"><i class="sh bad"></i>失败（方块）</span>
+  <span class="it"><i class="sh cyc"></i>周期（菱形）</span>
+  <span class="it"><i class="hatch"></i>色觉辅助：失败节点加斜纹 + 描边，不依赖颜色区分</span>
+  <span class="it">配色取 Okabe-Ito 色盲安全盘，形状与文字双重编码</span>
+  <span class="sp">快照 2026-12-10 12:24 CST</span>
+</div>
+<div class="calib">
+  <b>数据口径</b>：记忆、会话、补炼队列取自 memories.sqlite.db 与 refine-queue.json 实时快照（2026-12-10 12:24 CST）；召回、写入、回退、401 等计数取自 audit 表（今日 00:00–12:24，累计 104,998 行）；启动 646ms 取自 main.log 最近一次启动。<b>示意内容</b>：每格注解是按源码分支与实测数据归纳的「该角色关心什么」，不是逐条工单；「探测失败 88」「今日只跑 7 行」为快照时点的真实观测值，会随时间变化。三份视图共用同一份数字，切换角色不改变口径。
+</div>
+
+</div>
+<script>
+(function(){
+  var tabs=[].slice.call(document.querySelectorAll('.tab'));
+  var panel=document.getElementById('rolepanel');
+  function activate(i,focus){
+    tabs.forEach(function(t,k){
+      var on=k===i;
+      t.setAttribute('aria-selected',String(on));
+      t.tabIndex=on?0:-1;
+    });
+    var role=tabs[i].id.replace('tab-','');
+    document.body.dataset.role=role;
+    panel.setAttribute('aria-labelledby',tabs[i].id);
+    if(focus)tabs[i].focus();
+  }
+  tabs.forEach(function(t,i){
+    t.addEventListener('click',function(){activate(i,false);});
+    t.addEventListener('keydown',function(e){
+      var j=null;
+      if(e.key==='ArrowRight')j=(i+1)%tabs.length;
+      if(e.key==='ArrowLeft')j=(i-1+tabs.length)%tabs.length;
+      if(e.key==='Home')j=0;
+      if(e.key==='End')j=tabs.length-1;
+      if(j!==null){e.preventDefault();activate(j,true);}
+    });
+  });
+  var cb=document.getElementById('cbBtn');
+  cb.addEventListener('click',function(){
+    var on=cb.getAttribute('aria-pressed')==='true';
+    cb.setAttribute('aria-pressed',String(!on));
+    document.body.classList.toggle('cb',!on);
+  });
+})();
+</script>
+</body>
+</html>

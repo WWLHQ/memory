@@ -1,0 +1,170 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>记忆系统 · 程序真实执行链路</title><style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#05080e;--panel:#0b1017;--panel2:#0e141d;--line:#1d2a38;--line2:#2a3c4d;
+--txt:#d8e4ee;--dim:#7f96a9;--dim2:#546a7c;
+--ok:#3ce0c8;--att:#ffb454;--bad:#ff5468;--flow:#4a9dff;--reflow:#b183ff;--bypass:#5f7585;
+--mono:'JetBrains Mono','SFMono-Regular',Consolas,monospace}
+body{width:1600px;background:var(--bg);color:var(--txt);font-family:'Segoe UI','Microsoft YaHei',sans-serif;overflow:hidden;position:relative}
+body:before{content:'';position:absolute;inset:0;background-image:linear-gradient(rgba(60,224,200,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(60,224,200,.035) 1px,transparent 1px);background-size:40px 40px;pointer-events:none}
+.hd{height:74px;display:flex;align-items:flex-end;justify-content:space-between;padding:0 30px 12px;border-bottom:1px solid var(--line);position:relative}
+.hd h1{font-size:23px;font-weight:650;letter-spacing:.5px}
+.hd h1 span{color:var(--ok)}
+.hd .sub{font-family:var(--mono);font-size:11px;color:var(--dim);margin-top:5px;letter-spacing:.4px}
+.hd .tag{font-family:var(--mono);font-size:10px;color:var(--ok);border:1px solid var(--ok);padding:3px 7px;border-radius:2px;letter-spacing:1px}
+.hd .tag.dim{color:var(--dim);border-color:var(--line2)}
+.ov{height:104px;display:flex;align-items:center;gap:22px;padding:0 30px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,rgba(60,224,200,.035),transparent)}
+.ov .tot{min-width:150px}
+.ov .tot .lb{font-size:11px;color:var(--dim);letter-spacing:1px}
+.ov .tot .vl{font-family:var(--mono);font-size:38px;font-weight:700;color:var(--ok);line-height:1.1;text-shadow:0 0 20px rgba(60,224,200,.35)}
+.ov .tot .nt{font-family:var(--mono);font-size:9px;color:var(--dim2)}
+.ov .bar{flex:1;min-width:380px}
+.ov .bar .row{display:flex;height:17px;width:100%;overflow:hidden;border:1px solid var(--line2)}
+.ov .bar .seg{height:100%;display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:9px;color:#05080e;font-weight:700;min-width:2px}
+.ov .bar .lg{display:flex;gap:14px;margin-top:8px;flex-wrap:wrap}
+.ov .bar .lg i{display:inline-block;width:7px;height:7px;border-radius:1px;margin-right:5px}
+.ov .bar .lg span{font-family:var(--mono);font-size:10px;color:var(--dim)}
+.ov .kpis{display:flex;gap:9px}
+.ov .kp{border:1px solid var(--line2);background:var(--panel);padding:8px 10px;min-width:82px}
+.ov .kp .k{font-size:10px;color:var(--dim);white-space:nowrap}
+.ov .kp .v{font-family:var(--mono);font-size:19px;font-weight:700;margin-top:3px}
+.ov .kp .s{font-family:var(--mono);font-size:9px;color:var(--dim2);white-space:nowrap}
+.node{position:absolute;border:1px solid var(--line2);background:linear-gradient(160deg,var(--panel2),var(--panel));padding:8px 10px;z-index:4}
+.node:before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--ok)}
+.node.att:before{background:var(--att)}.node.bad:before{background:var(--bad);box-shadow:0 0 12px var(--bad)}
+.node.bad{border-color:rgba(255,84,104,.6);box-shadow:0 0 0 1px rgba(255,84,104,.18),0 0 22px rgba(255,84,104,.10)}
+.node.att{border-color:rgba(255,180,84,.42)}
+.node .top{display:flex;align-items:center;gap:7px}
+.node .no{font-family:var(--mono);font-size:10px;color:var(--ok);border:1px solid var(--line2);padding:1px 4px}
+.node.bad .no{color:var(--bad)}.node.att .no{color:var(--att)}
+.node .nm{font-size:13px;font-weight:650;letter-spacing:.3px}
+.node .dot{margin-left:auto;width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.node.att .dot{background:var(--att);box-shadow:0 0 8px var(--att)}
+.node.bad .dot{background:var(--bad);box-shadow:0 0 10px var(--bad);animation:bl 1.4s infinite}
+@keyframes bl{50%{opacity:.25}}
+.node .fn{font-family:var(--mono);font-size:8.5px;color:var(--flow);margin-top:5px;line-height:1.3;word-break:break-all;opacity:.9}
+.node .ds{font-size:9.5px;color:var(--dim);line-height:1.35;margin-top:5px}
+.node .mt{display:flex;justify-content:space-between;gap:3px;border-top:1px solid var(--line);margin-top:6px;padding-top:5px}
+.node .mt span{font-family:var(--mono);font-size:8px;color:var(--dim2);white-space:nowrap}
+.node .mt b{font-weight:600}
+.node .mt .g{color:var(--ok)}.node .mt .y{color:var(--att)}.node .mt .r{color:var(--bad)}
+.node .src{position:absolute;right:6px;bottom:5px;font-family:var(--mono);font-size:7.5px;color:var(--dim2);border:1px solid var(--line);padding:0 3px}
+.node .src.R{color:var(--ok);border-color:rgba(60,224,200,.3)}
+.br{position:absolute;border:1px dashed var(--line2);background:rgba(11,16,23,.94);padding:5px 7px;z-index:3}
+.br:before{content:'';position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--bypass)}
+.br.fail{border-color:rgba(255,84,104,.4)}.br.fail:before{background:var(--bad)}
+.br.att{border-color:rgba(255,180,84,.4)}.br.att:before{background:var(--att)}
+.br.reflow{border-color:rgba(177,131,255,.45)}.br.reflow:before{background:var(--reflow)}
+.br .bh{display:flex;align-items:center;gap:5px}
+.br .bi{font-family:var(--mono);font-size:8px;color:var(--dim2);border:1px solid var(--line2);padding:0 3px}
+.br .bn{font-size:10.5px;font-weight:600}
+.br.fail .bn{color:var(--bad)}.br.att .bn{color:var(--att)}.br.reflow .bn{color:var(--reflow)}
+.br .bt{font-size:8.5px;color:var(--dim);margin-top:3px;line-height:1.3}
+.br .bs{font-family:var(--mono);font-size:7px;color:var(--dim2);float:right}
+.lgbar{position:absolute;display:flex;gap:16px;align-items:center;font-family:var(--mono);font-size:9px;color:var(--dim)}
+.lgbar i{display:inline-block;width:8px;height:8px;margin-right:5px;vertical-align:-1px}
+.ft{position:absolute;left:30px;right:30px;border-top:1px solid var(--line);font-family:var(--mono);font-size:9px;color:var(--dim2);line-height:1.5;padding-top:6px}
+.arrow{position:absolute;height:1px;background:var(--flow);z-index:2;transform-origin:left center;opacity:.75}
+.arrow:after{content:'';position:absolute;right:-1px;top:-3px;border-left:6px solid var(--flow);border-top:3.5px solid transparent;border-bottom:3.5px solid transparent}
+.arrow.re{background:var(--reflow)}.arrow.re:after{border-left-color:var(--reflow)}
+.arrow.dash{background:repeating-linear-gradient(90deg,var(--att) 0 5px,transparent 5px 10px)}
+.arrow.dash:after{border-left-color:var(--att)}
+.arrow.f{background:var(--bad)}.arrow.f:after{border-left-color:var(--bad)}
+.spine{position:absolute;z-index:1;background:linear-gradient(90deg,rgba(60,224,200,.08),rgba(74,157,255,.16) 50%,rgba(177,131,255,.10));border-top:1px solid rgba(60,224,200,.25);border-bottom:1px solid rgba(60,224,200,.12)}
+.zone{position:absolute;font-family:var(--mono);font-size:9px;letter-spacing:2px;color:var(--dim2);z-index:2}
+body{height:790px}</style></head><body><div class="hd"><div><h1>记忆系统 · <span>程序真实执行链路</span> ｜ 横向主线 · 双轨折返</h1>
+<div class="sub">SOURCE-READ · app.whenReady → bootstrap → coreWrite → recall → reflect → lifecycle → share → reflow</div></div>
+<div><span class="tag">V1 · SINGLE PAGE</span> <span class="tag dim">2026-12-10 11:05 CST</span></div></div><div class="ov"><div class="tot"><div class="lb">记忆总量</div><div class="vl">9,152</div><div class="nt">scanned · 现查</div></div>
+<div class="bar"><div class="row"><div class="seg" style="width:3.1%;background:var(--hot)">HOT</div><div class="seg" style="width:95.6%;background:var(--warm)">WARM</div><div class="seg" style="width:1.5%;background:var(--cold)"></div><div class="seg" style="width:1.5%;background:var(--arch)"></div></div><div class="lg"><span><i style="background:var(--hot)"></i>HOT 286 · 3.1%</span><span><i style="background:var(--warm)"></i>WARM 8,754 · 95.6%</span><span><i style="background:var(--cold)"></i>COLD 108 · 1.2%</span><span><i style="background:var(--arch)"></i>ARCHIVED 4 · 0.04%</span><span><i style="background:var(--dormant)"></i>DORMANT 0 · 0%</span></div></div>
+<div class="kpis"><div class="kp"><div class="k">召回·今日</div><div class="v">390</div><div class="s">次</div></div><div class="kp"><div class="k">召回·累计</div><div class="v">2,397</div><div class="s">次</div></div><div class="kp"><div class="k">衰减迁移</div><div class="v">4,568</div><div class="s">条 · dry_run</div></div><div class="kp"><div class="k">首调合规</div><div class="v">89.7</div><div class="s">% · 7日</div></div><div class="kp"><div class="k">写锁</div><div class="v">已解锁</div><div class="s">pending 0</div></div></div></div><div class="spine" style="left:26px;top:280px;width:1564px;height:18px"></div><div class="spine" style="left:26px;top:438px;width:1564px;height:18px"></div><div class="zone" style="left:26px;top:208px">FORWARD  →  入口 → 提纯 → 召回 → 回显</div><div class="zone" style="left:26px;top:366px">←  RETURN  反思 → 治理 → 共享 → 生长回流</div><div class="node ok" style="left:26px;top:228px;width:178px;height:124px">
+<div class="top"><span class="no">01</span><span class="nm">进程入口</span><span class="dot"></span></div>
+<div class="fn">app.whenReady → prepareDataRoot → bootstrap</div><div class="ds">首启向导门禁：两库目录 / L0 管理密码 / 恢复卡三者齐全才放行</div>
+<div class="mt"><span>完成 <b class="g">1</b></span><span>进行 <b class="y">0</b></span><span>失败 <b class="r">0</b></span></div>
+<div class="mt" style="border:0;margin-top:2px;padding-top:2px"><span>耗时 —</span><span>积压 0</span><span>通过 100%</span></div>
+<span class="src C">源码</span></div><div class="node att" style="left:224px;top:228px;width:178px;height:124px">
+<div class="top"><span class="no">02</span><span class="nm">存储装配</span><span class="dot"></span></div>
+<div class="fn">SqliteStorage + FileL0BlobStore + audit.jsonl</div><div class="ds">损坏库隔离为 *.corrupt 后空库继续；审计迁移须先备份，无备份不搬</div>
+<div class="mt"><span>完成 <b class="g">1</b></span><span>进行 <b class="y">0</b></span><span>失败 <b class="r">0</b></span></div>
+<div class="mt" style="border:0;margin-top:2px;padding-top:2px"><span>耗时 —</span><span>积压 0</span><span>通过 隔离降级</span></div>
+<span class="src C">源码</span></div><div class="node ok" style="left:422px;top:228px;width:178px;height:124px">
+<div class="top"><span class="no">03</span><span class="nm">服务绑定</span><span class="dot"></span></div>
+<div class="fn">8200 / 8201 / 8202 / 8203 / 8204 + IPC</div><div class="ds">Agent接入·镜像·MCP TCP·Webhook·MCP HTTP；IPC 死桥校验缺失即启动失败</div>
+<div class="mt"><span>完成 <b class="g">5</b></span><span>进行 <b class="y">0</b></span><span>失败 <b class="r">0</b></span></div>
+<div class="mt" style="border:0;margin-top:2px;padding-top:2px"><span>耗时 —</span><span>积压 0</span><span>通过 100%</span></div>
+<span class="src C">源码</span></div><div class="node ok" style="left:620px;top:228px;width:178px;height:124px">
+<div class="top"><span class="no">04</span><span class="nm">写入汇聚</span><span class="dot"></span></div>
+<div class="fn">MCP / webhook / collector / webchat / share → coreWrite</div><div class="ds">五路入口唯一咽喉；写密钥门 E_L0_LOCKED 先行 fail-closed</div>
+<div class="mt"><span>完成 <b class="g">5</b></span><span>进行 <b class="y">0</b></span><span>失败 <b class="r">0</b></span></div>
+<div class="mt" style="border:0;margin-top:2px;padding-top:2px"><span>耗时 —</span><span>积压 0</span><span>通过 unlocked</span></div>
+<span class="src R">真实</span></div><div class="node att" style="left:818px;top:228px;width:178px;height:124px">
+<div class="top"><span class="no">05</span><span class="nm">质量门·封存</span><span class="dot"></span></div>
+<div class="fn">checkL0ToL1Quality → l0.seal(v2)</div><div class="ds">通过→密文入 L0 主库建 L1；拦截→filtered 密文落备份库供重判</div>
+<div class="mt"><span>完成 <b class="g">1</b></span><span>进行 <b class="y">0</b></span><span>失败 <b class="r">0</b></span></div>
+<div class="mt" style="border:0;margin-top:2px;padding-top:2px"><span>耗时 示意 12ms</span><span>积压 0</span><span>通过 示意 96%</span></div>
+<span class="src C">源码</span></div><div class="node ok" style="left:1016px;top:228px;width:178px;height:124px">
+<div class="top"><span class="no">06</span><span class="nm">去重·嫁接</span><span class="dot"></span></div>
+<div class="fn">exactDigest → findDuplicate → graft / detach</div><div class="ds">精确重复刷新访问时间；逐层命中≥阈值嫁接目标，detach 拒绝</div>
+<div class="mt"><span>完成 <b class="g">示意 812</b></span><span>进行 <b class="y">示意 3</b></span><span>失败 <b class="r">示意 1</b></span></div>
+<div class="mt" style="border:0;margin-top:2px;padding-top:2px"><span>耗时 示意 41ms</span><span>积压 示意 2</span><span>通过 示意 99.5%</span></div>
+<span class="src D">示意</span></div><div class="node att" style="left:1214px;top:228px;width:178px;height:124px">
+<div class="top"><span class="no">07</span><span class="nm">分层精炼</span><span class="dot"></span></div>
+<div class="fn">L1 → L6 阶梯 · targetLayers 按字数</div><div class="ds">无真实 LLM 只落 L1(stub/partial)；调用失败即 break，不冒充全量</div>
+<div class="mt"><span>完成 <b class="g">示意 640</b></span><span>进行 <b class="y">示意 0</b></span><span>失败 <b class="r">示意 0</b></span></div>
+<div class="mt" style="border:0;margin-top:2px;padding-top:2px"><span>耗时 示意 8ms</span><span>积压 0</span><span>通过 stub/partial</span></div>
+<span class="src C">源码</span></div><div class="node ok" style="left:1412px;top:228px;width:178px;height:124px">
+<div class="top"><span class="no">08</span><span class="nm">落库·审计</span><span class="dot"></span></div>
+<div class="fn">putMemory + vector.upsert + appendAudit</div><div class="ds">embedding 取自 L1；审计记 layers / refined_by / cost_ms / dedup_eval</div>
+<div class="mt"><span>完成 <b class="g">示意 811</b></span><span>进行 <b class="y">示意 2</b></span><span>失败 <b class="r">示意 0</b></span></div>
+<div class="mt" style="border:0;margin-top:2px;padding-top:2px"><span>耗时 示意 9ms</span><span>积压 0</span><span>通过 示意 100%</span></div>
+<span class="src C">源码</span></div><div class="node ok" style="left:1412px;top:386px;width:178px;height:124px">
+<div class="top"><span class="no">09</span><span class="nm">召回入口</span><span class="dot"></span></div>
+<div class="fn">recall_memory → 参数校验 → 三池可见性 → scope</div><div class="ds">shared/user/archive/general 按令牌裁可见；session 走时间倒序不走向量</div>
+<div class="mt"><span>完成 <b class="g">390</b></span><span>进行 <b class="y">—</b></span><span>失败 <b class="r">示意 0</b></span></div>
+<div class="mt" style="border:0;margin-top:2px;padding-top:2px"><span>耗时 示意 38ms</span><span>积压 0</span><span>通过 89.7%</span></div>
+<span class="src R">真实</span></div><div class="node ok" style="left:1214px;top:386px;width:178px;height:124px">
+<div class="top"><span class="no">10</span><span class="nm">模式分流</span><span class="dot"></span></div>
+<div class="fn">resolveMode · scene × 关键词 → 5 模式</div><div class="ds">critical 禁极简；零命中短查询触发极简；手动指定为定论</div>
+<div class="mt"><span>完成 <b class="g">2,397</b></span><span>进行 <b class="y">—</b></span><span>失败 <b class="r">示意 0</b></span></div>
+<div class="mt" style="border:0;margin-top:2px;padding-top:2px"><span>耗时 示意 2ms</span><span>积压 0</span><span>通过 示意 100%</span></div>
+<span class="src R">真实</span></div><div class="node ok" style="left:1016px;top:386px;width:178px;height:124px">
+<div class="top"><span class="no">11</span><span class="nm">硬过滤·混合召回</span><span class="dot"></span></div>
+<div class="fn">hardFilter → hybrid(dense+sparse) → supersede → graph</div><div class="ds">剔除 deleted / merged_into；粗排 topK；影子 only 观测；graph 默认关</div>
+<div class="mt"><span>完成 <b class="g">示意 2,390</b></span><span>进行 <b class="y">—</b></span><span>失败 <b class="r">示意 4</b></span></div>
+<div class="mt" style="border:0;margin-top:2px;padding-top:2px"><span>耗时 示意 61ms</span><span>积压 0</span><span>通过 示意 99.8%</span></div>
+<span class="src C">源码</span></div><div class="node ok" style="left:818px;top:386px;width:178px;height:124px">
+<div class="top"><span class="no">12</span><span class="nm">打分·回显</span><span class="dot"></span></div>
+<div class="fn">scoreMemory(f/i/c/a) → 背景 → hint → 判档 → echo</div><div class="ds">bubble-details / markdown-full / compact / html 四档；echo 为唯一事实快照</div>
+<div class="mt"><span>完成 <b class="g">9命中</b></span><span>进行 <b class="y">5背景</b></span><span>失败 <b class="r">证据不足 4</b></span></div>
+<div class="mt" style="border:0;margin-top:2px;padding-top:2px"><span>耗时 示意 7ms</span><span>积压 0</span><span>通过 7日</span></div>
+<span class="src R">真实</span></div><div class="node bad" style="left:620px;top:386px;width:178px;height:124px">
+<div class="top"><span class="no">13</span><span class="nm">反思</span><span class="dot"></span></div>
+<div class="fn">reflectMemory → 证据白名单 → LLM → 提案 → writeback</div><div class="ds">结论须引 E*；提案门槛 ≥2 独立证据；persist 需 HMAC 审批；本机 LLM 不可用</div>
+<div class="mt"><span>完成 <b class="g">示意 0</b></span><span>进行 <b class="y">—</b></span><span>失败 <b class="r">LLM_UNAVAILABLE</b></span></div>
+<div class="mt" style="border:0;margin-top:2px;padding-top:2px"><span>耗时 14.4s</span><span>积压 3引擎重试</span><span>通过 0%</span></div>
+<span class="src R">真实</span></div><div class="node att" style="left:422px;top:386px;width:178px;height:124px">
+<div class="top"><span class="no">14</span><span class="nm">生命周期治理</span><span class="dot"></span></div>
+<div class="fn">lifecycle plan → approve → apply → outbox</div><div class="ds">outbox pending→applied/blocked/conflict/rolled_back，终态不可逆；重启对账</div>
+<div class="mt"><span>完成 <b class="g">示意 0</b></span><span>进行 <b class="y">pending 0</b></span><span>失败 <b class="r">示意 0</b></span></div>
+<div class="mt" style="border:0;margin-top:2px;padding-top:2px"><span>耗时 —</span><span>积压 示意 0</span><span>通过 示意 —</span></div>
+<span class="src C">源码</span></div><div class="node att" style="left:224px;top:386px;width:178px;height:124px">
+<div class="top"><span class="no">15</span><span class="nm">共享</span><span class="dot"></span></div>
+<div class="fn">share:invoke → share_write(coreWrite) / export 增量</div><div class="ds">权限主进程判定；启动 3s 增量导出；失败记 share:auto-export-failed</div>
+<div class="mt"><span>完成 <b class="g">示意 0</b></span><span>进行 <b class="y">—</b></span><span>失败 <b class="r">示意 0</b></span></div>
+<div class="mt" style="border:0;margin-top:2px;padding-top:2px"><span>耗时 3s 延迟</span><span>积压 示意 0</span><span>通过 warn 审计</span></div>
+<span class="src C">源码</span></div><div class="node ok" style="left:26px;top:386px;width:178px;height:124px">
+<div class="top"><span class="no">16</span><span class="nm">回流·生长</span><span class="dot"></span></div>
+<div class="fn">autoFeedback → growth 权重 → decay → 回写库</div><div class="ds">隐式 confirm 旁路不阻断召回；cron 02:00 衰减与 gc_report 双计需错峰</div>
+<div class="mt"><span>完成 <b class="g">4,568</b></span><span>进行 <b class="y">—</b></span><span>失败 <b class="r">示意 0</b></span></div>
+<div class="mt" style="border:0;margin-top:2px;padding-top:2px"><span>耗时 —</span><span>积压 示意 0</span><span>通过 摘要 0 / 冲突 0</span></div>
+<span class="src R">真实</span></div><div class="arrow " style="left:204px;top:288px;width:18px;transform:rotate(0deg)"></div><div class="arrow " style="left:402px;top:288px;width:18px;transform:rotate(0deg)"></div><div class="arrow " style="left:600px;top:288px;width:18px;transform:rotate(0deg)"></div><div class="arrow " style="left:798px;top:288px;width:18px;transform:rotate(0deg)"></div><div class="arrow " style="left:996px;top:288px;width:18px;transform:rotate(0deg)"></div><div class="arrow " style="left:1194px;top:288px;width:18px;transform:rotate(0deg)"></div><div class="arrow " style="left:1392px;top:288px;width:18px;transform:rotate(0deg)"></div><div class="arrow " style="left:1412px;top:446px;width:18px;transform:rotate(180deg)"></div><div class="arrow " style="left:1214px;top:446px;width:18px;transform:rotate(180deg)"></div><div class="arrow " style="left:1016px;top:446px;width:18px;transform:rotate(180deg)"></div><div class="arrow " style="left:818px;top:446px;width:18px;transform:rotate(180deg)"></div><div class="arrow " style="left:620px;top:446px;width:18px;transform:rotate(180deg)"></div><div class="arrow " style="left:422px;top:446px;width:18px;transform:rotate(180deg)"></div><div class="arrow " style="left:224px;top:446px;width:18px;transform:rotate(180deg)"></div><div class="arrow dash" style="left:1588px;top:290px;width:2px;height:158px;background:repeating-linear-gradient(180deg,var(--att) 0 5px,transparent 5px 10px)"></div><div class="arrow dash" style="left:1590px;top:446px;width:14px;transform:rotate(180deg)"></div><div class="zone" style="left:26px;top:550px">BRANCHES · 失败 / 回退 / 回流（真实存在，非理想流程）</div><div class="br fail" style="left:26px;top:566px;width:178px;height:58px">
+<div class="bh"><span class="bi">E1</span><span class="bn">写密钥未解锁</span><span class="bs">→N04 C</span></div><div class="bt">E_L0_LOCKED → pending 暂存 → 解锁后 get_write_status 重放</div></div><div class="arrow f" style="left:115px;top:566px;width:60.959002616512684px;transform:rotate(-48.990913098429786deg)"></div><div class="br att" style="left:224px;top:566px;width:178px;height:58px">
+<div class="bh"><span class="bi">E2</span><span class="bn">质量门拦截</span><span class="bs">→N05 C</span></div><div class="bt">status=filtered → L0 备份库(bak_*) → 可重判，绝不静默丢弃</div></div><div class="arrow dash" style="left:313px;top:566px;width:60.959002616512684px;transform:rotate(-48.990913098429786deg)"></div><div class="br " style="left:422px;top:566px;width:178px;height:58px">
+<div class="bh"><span class="bi">E3</span><span class="bn">精确重复</span><span class="bs">→N06 C</span></div><div class="bt">duplicated → 刷新 last_access_time → 短路，不新建行</div></div><div class="arrow dash" style="left:511px;top:566px;width:60.959002616512684px;transform:rotate(-48.990913098429786deg)"></div><div class="br fail" style="left:620px;top:566px;width:178px;height:58px">
+<div class="bh"><span class="bi">E4</span><span class="bn">LLM 失败 / 违规</span><span class="bs">→N07 C</span></div><div class="bt">invalid + break → stub / llm_partial，L6 独立通道再试一次</div></div><div class="arrow f" style="left:709px;top:566px;width:60.959002616512684px;transform:rotate(-48.990913098429786deg)"></div><div class="br fail" style="left:818px;top:566px;width:178px;height:58px">
+<div class="bh"><span class="bi">E5</span><span class="bn">hybrid 条数不符</span><span class="bs">→N11 C</span></div><div class="bt">E_VECTOR → 双路输出 ≠ 输入 → 整次召回报错终止</div></div><div class="arrow f" style="left:907px;top:566px;width:60.959002616512684px;transform:rotate(-48.990913098429786deg)"></div><div class="br fail" style="left:1016px;top:566px;width:178px;height:58px">
+<div class="bh"><span class="bi">E6</span><span class="bn">LLM 不可用</span><span class="bs">→N13 R</span></div><div class="bt">LLM_UNAVAILABLE → 14.4s 三引擎重试失败 → 不用 stub 冒充综合</div></div><div class="arrow f" style="left:1105px;top:566px;width:60.959002616512684px;transform:rotate(-48.990913098429786deg)"></div><div class="br att" style="left:26px;top:640px;width:178px;height:58px">
+<div class="bh"><span class="bi">E7</span><span class="bn">写回被挡</span><span class="bs">→N13 C</span></div><div class="bt">writeback=off / 提案门槛不足 → 零写入，仅审计</div></div><div class="arrow dash" style="left:115px;top:640px;width:60.959002616512684px;transform:rotate(-48.990913098429786deg)"></div><div class="br att" style="left:224px;top:640px;width:178px;height:58px">
+<div class="bh"><span class="bi">E8</span><span class="bn">outbox 崩溃窗口</span><span class="bs">→N14 C</span></div><div class="bt">pending 保持 + attempts → 重启对账 → manual_reapply</div></div><div class="arrow dash" style="left:313px;top:640px;width:60.959002616512684px;transform:rotate(-48.990913098429786deg)"></div><div class="br att" style="left:422px;top:640px;width:178px;height:58px">
+<div class="bh"><span class="bi">E9</span><span class="bn">共享导出失败</span><span class="bs">→N15 C</span></div><div class="bt">share:auto-export-failed → warn 审计，不伪造已导出</div></div><div class="arrow dash" style="left:511px;top:640px;width:60.959002616512684px;transform:rotate(-48.990913098429786deg)"></div><div class="br fail" style="left:620px;top:640px;width:178px;height:58px">
+<div class="bh"><span class="bi">E10</span><span class="bn">库损坏隔离</span><span class="bs">→N02 C</span></div><div class="bt">*.corrupt + 空库继续 → 动作/主日志双留痕</div></div><div class="arrow f" style="left:709px;top:640px;width:60.959002616512684px;transform:rotate(-48.990913098429786deg)"></div><div class="br reflow" style="left:818px;top:640px;width:178px;height:58px">
+<div class="bh"><span class="bi">R1</span><span class="bn">反馈回流</span><span class="bs">→N16 C</span></div><div class="bt">reuse → implicit confirm → 权重/信心调整 → 衰减迁移</div></div><div class="arrow re" style="left:907px;top:640px;width:60.959002616512684px;transform:rotate(-48.990913098429786deg)"></div><div class="br reflow" style="left:1016px;top:640px;width:178px;height:58px">
+<div class="bh"><span class="bi">R2</span><span class="bn">生长回写</span><span class="bs">→N04 C</span></div><div class="bt">反思派生 / 共享写入 → coreWrite → 重新进入写入汇聚</div></div><div class="arrow re" style="left:1105px;top:640px;width:60.959002616512684px;transform:rotate(-48.990913098429786deg)"></div><div class="lgbar" style="left:26px;top:722px"><span><i style="background:var(--ok)"></i>正常完成</span><span><i style="background:var(--att)"></i>关注 / 部分产出 / pending</span><span><i style="background:var(--fail)"></i>失败 / 阻塞</span><span><i style="background:var(--flow)"></i>主链流向</span><span><i style="background:var(--reflow)"></i>回流 / 生长</span><span><i style="background:var(--bypass)"></i>旁路 / 影子观测</span></div><div class="ft" style="top:756px">口径：真实 = 本轮现查本机 P1 账本 / 源码事实；示意 = 程序无聚合统计，仅表达形态。统计时点 2026-12-10 11:05 北京时间；agent 合规/证据不足取 7 日窗口，召回今日/累计为本机自然日/全量。gc 为 dry_run 演算，零写入。节点级完成/进行/失败/耗时/积压/通过率除标注真实外均为示意。</div></body></html>

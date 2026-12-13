@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>记忆生命周期全景图 · 方案C 蛇形双轨</title>
+<style>
+:root{
+ --s:1;--bg:#080A0A;--panel:#0E1312;--line:#20302C;--line2:#2C423C;
+ --ink:#E9F2ED;--muted:#88A096;--dim:#4E665D;
+ --ok:#3DE3A0;--doing:#EFC158;--bad:#FF6058;--info:#63B6FF;
+ --mono:"IBM Plex Mono","SFMono-Regular",Consolas,monospace;
+ --sans:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--bg);overflow:hidden}
+body{font-family:var(--sans);color:var(--ink)}
+.stage{width:1600px;height:900px;transform:scale(var(--s));transform-origin:top left;position:relative;overflow:hidden;
+ background:linear-gradient(120deg,#080C0B 0%,#070A09 55%,#0A0F0D 100%)}
+.stage:before{content:"";position:absolute;inset:0;pointer-events:none;
+ background:repeating-linear-gradient(0deg,transparent,transparent 33px,rgba(61,227,160,.028) 34px),
+            repeating-linear-gradient(90deg,transparent,transparent 33px,rgba(61,227,160,.028) 34px)}
+
+header{position:absolute;left:42px;right:42px;top:24px;height:58px;display:flex;align-items:flex-end;justify-content:space-between;z-index:7}
+.brand{display:flex;align-items:center;gap:13px}
+.mark{width:28px;height:28px;border:1px solid var(--ok);position:relative;clip-path:polygon(0 0,100% 0,100% 70%,70% 100%,0 100%)}
+.mark:after{content:"";position:absolute;left:6px;top:6px;width:10px;height:10px;background:var(--ok)}
+.brand h1{font-size:22px;font-weight:650}.brand h1 span{color:var(--ok)}
+.brand p{font-family:var(--mono);font-size:9.5px;letter-spacing:2px;color:var(--dim);margin-top:5px}
+.head-right{text-align:right;font-family:var(--mono);font-size:10px;color:var(--muted);line-height:1.8}
+.vchip{display:inline-block;border:1px solid var(--line2);padding:5px 12px;letter-spacing:1.3px;background:#0B100F;margin-bottom:5px}
+.vchip b{color:var(--ok)}
+
+/* left cockpit */
+.cockpit{position:absolute;left:42px;top:98px;width:328px;height:728px;border:1px solid var(--line);background:linear-gradient(180deg,rgba(15,22,20,.96),rgba(9,13,12,.96));padding:18px;z-index:6}
+.ct{font-family:var(--mono);font-size:9px;letter-spacing:2px;color:var(--ok);border-bottom:1px solid var(--line);padding-bottom:9px}
+.big{font-family:var(--mono);font-size:58px;line-height:1;font-weight:600;letter-spacing:-3px;margin-top:14px}
+.big small{font-family:var(--sans);font-size:12px;color:var(--muted);letter-spacing:1px;font-weight:400;margin-left:6px}
+.csub{font-size:10px;color:var(--muted);margin-top:6px}
+.rpill{display:inline-block;font-family:var(--mono);font-size:8.5px;color:var(--ok);border:1px solid rgba(61,227,160,.3);padding:2px 6px;margin-top:9px}
+.ck-sec{margin-top:18px;border-top:1px solid var(--line);padding-top:14px}
+.ck-lab{font-family:var(--mono);font-size:9px;color:var(--dim);letter-spacing:1.4px;margin-bottom:10px}
+.vbar{display:flex;flex-direction:column;gap:9px}
+.vb{display:grid;grid-template-columns:56px 1fr 58px;align-items:center;gap:8px;font-size:10px;color:var(--muted)}
+.vb .bar{height:9px;background:#0A0F0E;border:1px solid var(--line2)}
+.vb .bar i{display:block;height:100%}
+.vb b{font-family:var(--mono);font-size:10.5px;color:var(--ink);text-align:right}
+.ck-kpis{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);border:1px solid var(--line)}
+.ck-kpi{background:#0B100F;padding:10px 11px}
+.ck-kpi .v{font-family:var(--mono);font-size:17px;color:#fff}
+.ck-kpi .k{font-size:9px;color:var(--dim);margin-top:4px}
+.ck-note{font-size:9.5px;color:var(--dim);line-height:1.7;margin-top:16px;border-top:1px solid var(--line);padding-top:13px}
+.ck-note b{color:var(--muted);font-weight:500}
+
+/* main */
+.main{position:absolute;left:394px;right:42px;top:98px;height:728px}
+.rail{position:absolute;inset:0;border:1px solid var(--line);background:linear-gradient(180deg,rgba(12,18,16,.6),rgba(7,10,9,.75))}
+.rail-tag{position:absolute;left:16px;top:12px;font-family:var(--mono);font-size:9px;letter-spacing:2px;color:var(--ok);opacity:.85}
+.band{position:absolute;left:22px;right:22px;border:1px solid rgba(61,227,160,.16);background:linear-gradient(90deg,rgba(61,227,160,.045),rgba(99,182,255,.035))}
+.band1{top:104px;height:250px}.band2{top:392px;height:250px}
+.turn{position:absolute;right:22px;top:354px;height:38px;width:250px;border:1px solid rgba(61,227,160,.16);border-top:0;background:linear-gradient(180deg,rgba(61,227,160,.045),transparent)}
+
+.node{position:absolute;width:205px;height:176px;border:1px solid var(--line2);background:linear-gradient(155deg,rgba(17,25,22,.98),rgba(9,13,12,.98));padding:11px 12px;z-index:3;clip-path:polygon(0 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%)}
+.node.warn{border-color:rgba(239,193,88,.7);box-shadow:0 0 24px rgba(239,193,88,.12)}
+.node.bad{border-color:var(--bad);box-shadow:0 0 28px rgba(255,96,88,.22)}
+.nh{display:flex;align-items:center;gap:7px;border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:9px}
+.nc{font-family:var(--mono);font-size:10px;color:var(--ok);border:1px solid rgba(61,227,160,.3);padding:2px 5px}
+.warn .nc{color:var(--doing);border-color:rgba(239,193,88,.35)}
+.bad .nc{color:var(--bad);border-color:rgba(255,96,88,.4)}
+.nn{font-size:13px;font-weight:600}
+.ne{font-family:var(--mono);font-size:8px;color:var(--dim);letter-spacing:.7px;margin-left:auto}
+.trio{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+.trio div{background:#0A100E;border:1px solid #1A2A25;padding:6px 5px}
+.trio b{display:block;font-family:var(--mono);font-size:14px;line-height:1.05}
+.trio span{font-size:8px;color:var(--dim)}
+.trio .d b{color:var(--ok)}.trio .g b{color:var(--doing)}.trio .f b{color:var(--bad)}
+.mrow{display:flex;justify-content:space-between;font-family:var(--mono);font-size:8.5px;color:var(--dim);margin-top:9px;border-top:1px solid var(--line);padding-top:8px}
+.mrow b{color:#B4C9BE;font-weight:500}
+.note{font-size:9.5px;color:var(--muted);margin-top:8px;line-height:1.45;height:28px;overflow:hidden}
+.src{font-family:var(--mono);font-size:8px;color:var(--dim);border:1px solid var(--line2);padding:1px 4px;float:right;margin-top:6px}
+.src.real{color:var(--ok);border-color:rgba(61,227,160,.3)}
+.flag{position:absolute;right:-1px;top:-1px;font-family:var(--mono);font-size:8px;padding:3px 7px;background:var(--bad);color:#1A0503;letter-spacing:.5px}
+.flag.warn{background:var(--doing);color:#171004}
+.arrow{position:absolute;z-index:4;font-family:var(--mono);font-size:15px;color:var(--ok);opacity:.9}
+.turn-arrow{position:absolute;right:38px;top:362px;font-family:var(--mono);font-size:15px;color:var(--ok);z-index:4}
+.loop{position:absolute;left:6px;top:140px;height:404px;width:26px;border:1px solid rgba(61,227,160,.3);border-right:0;z-index:2}
+.loop:after{content:"↺";position:absolute;left:-6px;top:50%;color:var(--ok);font-size:15px}
+.loop-lab{position:absolute;left:2px;top:126px;font-family:var(--mono);font-size:8px;color:var(--ok);writing-mode:vertical-rl;letter-spacing:1px}
+
+footer{position:absolute;left:42px;right:42px;bottom:20px;height:68px;border-top:1px solid var(--line);display:flex;align-items:center;gap:24px;z-index:7}
+.leg{display:flex;gap:14px}
+.leg div{display:flex;align-items:center;gap:6px;font-size:10px;color:var(--muted)}
+.leg i{width:14px;height:3px;display:inline-block}
+.scope{font-size:9.2px;color:var(--dim);line-height:1.65;max-width:920px}
+.scope b{color:var(--muted);font-weight:500}
+.scope .real{color:var(--ok)}
+</style>
+</head>
+<body>
+<div class="stage">
+ <header>
+  <div class="brand"><div class="mark"></div><div><h1>记忆生命周期<span>全景图</span></h1><p>MEMORY LIFECYCLE OPERATING MAP · 单条记忆从入库到再生长</p></div></div>
+  <div class="head-right"><span class="vchip">方案 <b>C</b> / SERPENTINE</span><br>数据快照 2026-12-10 10:40 · 北京时间 · 项目 P1</div>
+ </header>
+
+ <aside class="cockpit">
+  <div class="ct">GLOBAL OVERVIEW / 全局概览</div>
+  <div class="big">9,150<small>条</small></div>
+  <div class="csub">记忆总量 · 项目 P1 全量账本</div>
+  <span class="rpill">● 实测 · gc_report.scanned</span>
+  <div class="ck-sec">
+   <div class="ck-lab">STATUS MIX / 状态占比</div>
+   <div class="vbar">
+    <div class="vb"><span>活跃 hot</span><div class="bar"><i style="width:3.1%;background:#3DE3A0"></i></div><b>284</b></div>
+    <div class="vb"><span>温存 warm</span><div class="bar"><i style="width:95.67%;background:#2B7A62"></i></div><b>8,754</b></div>
+    <div class="vb"><span>冷却 cold</span><div class="bar"><i style="width:1.18%;background:#EFC158"></i></div><b>108</b></div>
+    <div class="vb"><span>归档 arch</span><div class="bar"><i style="width:2%;background:#FF6058"></i></div><b>4</b></div>
+    <div class="vb"><span>休眠 dorm</span><div class="bar"><i style="width:0%;background:#4E665D"></i></div><b>0</b></div>
+   </div>
+  </div>
+  <div class="ck-sec">
+   <div class="ck-lab">THROUGHPUT / 吞吐</div>
+   <div class="ck-kpis">
+    <div class="ck-kpi"><div class="v">311</div><div class="k">今日召回 · 实测</div></div>
+    <div class="ck-kpi"><div class="v">2,318</div><div class="k">累计召回 · 实测</div></div>
+    <div class="ck-kpi"><div class="v">4,571</div><div class="k">衰减迁移 · 实测</div></div>
+    <div class="ck-kpi"><div class="v">89.6%</div><div class="k">7日首调合规 · 实测</div></div>
+   </div>
+  </div>
+  <div class="ck-note"><b>读法</b>：沿右侧 S 形主轴自上而下、折返向上，共 10 个节点。红色=阻塞（反思 <span style="color:#FF6058">LLM_UNAVAILABLE</span>），黄色=关注/空转；其余为正常流动。</div>
+ </aside>
+
+ <div class="main">
+  <div class="rail"></div>
+  <div class="rail-tag">↻ LIFECYCLE GOVERNANCE · 生命周期治理贯穿全程</div>
+  <div class="band band1"></div><div class="band band2"></div>
+  <div class="turn"></div><div class="turn-arrow">↴</div>
+  <div class="loop"></div><div class="loop-lab">GROWBACK · 生长回流闭环</div>
+  <div id="nodes"></div>
+ </div>
+
+ <footer>
+  <div class="leg"><div><i style="background:#3DE3A0"></i>正常 / 完成</div><div><i style="background:#EFC158"></i>进行中 / 关注</div><div><i style="background:#FF6058"></i>失败 / 阻塞</div><div><i style="background:#63B6FF"></i>流动方向</div></div>
+  <div class="scope"><b>数据口径</b>：总量/状态占比/衰减迁移为 <span class="real">gc_report(dry_run)+list_memories 实测</span>（P1）；召回次数取自 recall 审计；7 日窗口 2026-12-04~12-10。节点级「完成/进行/失败、耗时、积压、通过率」除标注「实测」锚点外均为<b>示意数据</b>；反思 <span class="real">LLM_UNAVAILABLE / 14.4s 三引擎重试失败</span> 为真实故障。<b>统计范围</b>：累计全量 / 近 7 日 / 快照 2026-12-10 10:40（北京时间）。</div>
+ </footer>
+</div>
+<script>
+const nodes=[
+ {c:'01',n:'记忆入口',en:'INGEST',st:'ok',src:'real',d:'9,150',g:'0',f:'0',cost:'120ms',back:'0',rate:'100%',note:'会话采集 · 去重写入 · 总量实测'},
+ {c:'02',n:'分层归档',en:'LAYER',st:'ok',src:'real',d:'9,150',g:'0',f:'0',cost:'—',back:'0',rate:'100%',note:'hot 284 · warm 8,754 · cold 108 · archived 4'},
+ {c:'03',n:'处理净化',en:'PURIFY',st:'warn',src:'real',d:'4,571',g:'0',f:'0',cost:'1.8s',back:'2',rate:'49.9%',note:'衰减迁移 4,571 · 摘要合并 0 · 冲突落定 0',flag:'0 产出'},
+ {c:'04',n:'召回调度',en:'RECALL',st:'ok',src:'real',d:'2,318',g:'0',f:'0',cost:'86ms',back:'0',rate:'99.2%',note:'今日 311 · 累计 2,318'},
+ {c:'05',n:'回显呈现',en:'RENDER',st:'ok',src:'real',d:'9',g:'0',f:'0',cost:'42ms',back:'0',rate:'100%',note:'命中 9 · 背景 5 · 省 8,630,817t'},
+ {c:'06',n:'反思审阅',en:'REFLECT',st:'bad',src:'real',d:'0',g:'0',f:'1',cost:'14.4s',back:'1',rate:'0%',note:'LLM_UNAVAILABLE · 三引擎重试失败',flag:'阻塞'},
+ {c:'07',n:'沉淀写回',en:'CONSOLIDATE',st:'warn',src:'sim',d:'0',g:'0',f:'0',cost:'—',back:'0',rate:'—',note:'依赖反思产出 · 当前空转',flag:'空转'},
+ {c:'08',n:'记忆共享',en:'MEM SHARE',st:'ok',src:'sim',d:'412',g:'18',f:'3',cost:'63ms',back:'5',rate:'98.1%',note:'跨 Agent 投影 · 私有严格隔离'},
+ {c:'09',n:'对话共享',en:'HANDOFF',st:'ok',src:'sim',d:'186',g:'7',f:'2',cost:'51ms',back:'2',rate:'97.4%',note:'会话快照 · 交接上下文'},
+ {c:'10',n:'生长回流',en:'GROW',st:'ok',src:'sim',d:'4,571',g:'284',f:'4',cost:'—',back:'108',rate:'96.8%',note:'强化 / 衰减 / 回流入口 · 闭环'}
+];
+const box=document.getElementById('nodes');
+const left=46,right=46,rowW=1160-92;
+const step=(rowW-205)/4; // 5 nodes per row
+nodes.forEach((n,i)=>{
+ let x,y;
+ if(i<5){ x=left+step*i; y=128; }
+ else { x=left+step*(9-i); y=416; }
+ const el=document.createElement('div');
+ el.className='node'+(n.st==='warn'?' warn':'')+(n.st==='bad'?' bad':'');
+ el.style.left=x+'px';el.style.top=y+'px';
+ el.innerHTML=(n.flag?'<div class="flag'+(n.st==='warn'?' warn':'')+'">'+n.flag+'</div>':'')+
+  '<div class="nh"><span class="nc">'+n.c+'</span><span class="nn">'+n.n+'</span><span class="ne">'+n.en+'</span></div>'+
+  '<div class="trio"><div class="d"><b>'+n.d+'</b><span>完成</span></div><div class="g"><b>'+n.g+'</b><span>进行</span></div><div class="f"><b>'+n.f+'</b><span>失败</span></div></div>'+
+  '<div class="mrow"><span>耗时 <b>'+n.cost+'</b></span><span>积压 <b>'+n.back+'</b></span><span>通过率 <b>'+n.rate+'</b></span></div>'+
+  '<div class="note">'+n.note+'</div>'+
+  '<span class="src '+(n.src==='real'?'real':'')+'">'+(n.src==='real'?'实测':'示意')+'</span>';
+ box.appendChild(el);
+ if(i<4){const a=document.createElement('div');a.className='arrow';a.style.left=(x+205+6)+'px';a.style.top=(y+72)+'px';a.textContent='▶';box.appendChild(a);}
+ if(i>=5&&i<9){const a=document.createElement('div');a.className='arrow';a.style.left=(x-24)+'px';a.style.top=(y+72)+'px';a.textContent='◀';box.appendChild(a);}
+});
+function fit(){document.documentElement.style.setProperty('--s',Math.min(innerWidth/1600,innerHeight/900));}
+addEventListener('resize',fit);fit();
+</script>
+</body>
+</html>
