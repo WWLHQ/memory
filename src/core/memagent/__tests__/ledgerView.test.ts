@@ -15,6 +15,7 @@ import {
   projectAuditRow,
   projectAuditRows,
   projectMemoryRow,
+  projectMemoryRowConflict,
   projectMemoryRowLean,
 } from '../ledgerView.ts';
 import type { AuditRecord, Memory } from '../types.ts';
@@ -168,6 +169,27 @@ describe('记忆列表/图谱投影', () => {
     // 精简投影对配置行是原样返回（引用相同），不许截断、不许丢字段
     expect(lean).toBe(m);
     expect((lean.content as string).endsWith('}')).toBe(true);
+  });
+
+  it('冲突投影：正文全文保留（检测要算极性/Jaccard），只丢向量与深层原文，关系字段一个不少', () => {
+    const m = {
+      ...baseMem,
+      content: '正文'.repeat(250), // 500 字，远超列表投影的 60 字上限
+      content_l1: 'l1', content_l2: 'l2', content_l6: '{"kw":1}',
+      embedding: Array(1024).fill(0.1),
+      source_excerpt: 'x', layer_specs: { a: 1 }, session_id: 'sess',
+      confidence: 0.8, conflict_id: 'c1',
+    } as unknown as Memory;
+    const out = projectMemoryRowConflict(m) as unknown as Record<string, unknown>;
+    // 截断会改判：detectConflicts 的极性与词面 Jaccard 都按 content 算，必须逐字保留
+    expect(out.content).toBe(m.content);
+    expect((out.content as string).length).toBe(500);
+    for (const k of ['embedding', 'content_l1', 'content_l2', 'content_l6', 'source_excerpt', 'layer_specs', 'session_id']) {
+      expect(out).not.toHaveProperty(k);
+    }
+    expect(out.confidence).toBe(0.8);
+    expect(out.conflict_id).toBe('c1');
+    expect(out.category).toBe('fact');
   });
 });
 

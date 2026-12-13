@@ -422,11 +422,14 @@ describe('SqliteStorage 进程内候选缓存（list 段降延迟）', () => {
     expect((await s.listMemories({ project_id: 'P2' })).map((m) => m.mem_id)).toEqual(['m1']);
   });
 
-  it('无 project_id 的读口不缓存（避免同一批对象再驻留一份）', async () => {
+  it('无 project_id 的读口与按项目读口共用同一份缓存（单副本，不再叠第二份）', async () => {
     await seed(1);
-    await s.listMemories({});
-    await s.listMemories({});
-    expect(s.listCacheStats()).toMatchObject({ entries: 0, hits: 0, misses: 0 });
+    const first = await s.listMemories({});
+    const before = s.listCacheStats();
+    expect(before).toMatchObject({ entries: 1, misses: 1, hits: 0 });
+    const second = await s.listMemories({ project_id: 'P1' });
+    expect(second).toEqual(first);
+    expect(s.listCacheStats()).toMatchObject({ hits: 1, misses: 1, entries: 1 });
   });
 
   it('预热后真实命中，条数从库里来不编数字', async () => {

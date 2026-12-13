@@ -1,4 +1,4 @@
-// 批次46-3：内核冲突裁决原子 API（方案 §3 / §9.7 + P7 hold）
+﻿// 批次46-3：内核冲突裁决原子 API（方案 §3 / §9.7 + P7 hold）
 //
 // 红线（不得突破）：
 // ① 用户显式给 verdict 才落定；绝不默认 auto_override；resolve_conflicts 只是「是否处理已排队裁决」开关。
@@ -145,7 +145,11 @@ export async function coreListConflicts(
   opts: { projectId?: string } = {},
 ): Promise<ConflictPair[]> {
   const [mems, audits, memoryOps] = await Promise.all([
-    storage.listMemories({}),
+    // 2026-12-13：冲突检测要读正文全文（极性与词面 Jaccard），但不需要 embedding/深层原文。
+    // 走 conflict 投影：detectConflicts 结果逐字不变，跨进程体积从 76MB 降到 ~17MB。
+    storage.listMemoriesLean
+      ? storage.listMemoriesLean({}, 'conflict')
+      : storage.listMemories({}),
     storage.queryAudit({ action: 'conflict_resolve' }),
     // 冲突首次落账时间只从真实审计推导：feedback disputed 的 memory_op.conflict_pair，
     // 或保持 pending 的 conflict_resolve。没有审计 → null，绝不用记忆 created_at 冒充。

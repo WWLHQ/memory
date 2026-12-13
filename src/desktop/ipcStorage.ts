@@ -10,6 +10,7 @@ import type {
   Filter,
   ListProjectsFilter,
   Memory,
+  MemoryLeanMode,
   ProjectRecord,
   StorageBackend,
 } from '../core/memagent/types.ts';
@@ -28,7 +29,7 @@ export interface StorageIpc {
   /** 批次81：列表页只读投影 / 聚合摘要 / 记忆精简投影（明细页仍用 queryAudit 取全量） */
   queryAuditLite?(filter: AuditQueryFilter): Promise<AuditRecord[]>;
   queryAuditDigest?(opts: AuditDigestOpts): Promise<AuditDigest>;
-  listMemoriesLean?(filter: Filter): Promise<Memory[]>;
+  listMemoriesLean?(filter: Filter, mode?: MemoryLeanMode): Promise<Memory[]>;
   /** 2026-12-12：首页整页聚合（主进程一次算好；渲染层不再拉全量记忆） */
   queryHomeDigest?(opts: { sinceMs?: number; now?: number; topN?: number }): Promise<HomeDigest>;
   /** 批次46-D6：项目注册表（多用户三池基础） */
@@ -157,10 +158,11 @@ export class IpcStorageBackend implements StorageBackend {
     return this.ipc.queryHomeDigest(opts);
   }
 
-  listMemoriesLean(filter: Filter): Promise<Memory[]> {
+  listMemoriesLean(filter: Filter, mode?: MemoryLeanMode): Promise<Memory[]> {
     if (!this.ipc.listMemoriesLean) return Promise.reject(new Error('桌面存储桥未提供记忆精简投影'));
     const run = this.ipc.listMemoriesLean.bind(this.ipc);
-    return this.read('listMemoriesLean', JSON.stringify(filter ?? {}), () => run(filter), (v) => v.slice());
+    return this.read('listMemoriesLean', `${JSON.stringify(filter ?? {})}|${mode ?? 'list'}`,
+      () => run(filter, mode), (v) => v.slice());
   }
 
   countAudit(filter: AuditQueryFilter): Promise<number> {

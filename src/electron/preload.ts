@@ -33,7 +33,7 @@ const storage = {
   // 批次81：列表页只读投影 / 聚合摘要 / 记忆精简投影（明细页仍走 queryAudit 取全量）
   queryAuditLite: (f: unknown) => ipcRenderer.invoke(IPC.storageQueryAuditLite, f, sidArg()),
   queryAuditDigest: (o: unknown) => ipcRenderer.invoke(IPC.storageAuditDigest, o, sidArg()),
-  listMemoriesLean: (f: unknown) => ipcRenderer.invoke(IPC.storageListMemoriesLean, f, sidArg()),
+  listMemoriesLean: (f: unknown, mode?: unknown) => ipcRenderer.invoke(IPC.storageListMemoriesLean, f, mode, sidArg()),
   // 2026-12-12：首页整页聚合（主进程一次算好；渲染层不再为首页拉全量记忆）
   queryHomeDigest: (o: unknown) => ipcRenderer.invoke(IPC.storageHomeDigest, o, sidArg()),
   // ── 批次46-D6：项目注册表（多用户三池基础）──

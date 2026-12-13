@@ -1,4 +1,4 @@
-// SqliteStorage（§5.3）：桌面/CLI 本地库 = P0 主源（需求规格书 §2 端壳注入、§5.3 存储端点表）。
+﻿// SqliteStorage（§5.3）：桌面/CLI 本地库 = P0 主源（需求规格书 §2 端壳注入、§5.3 存储端点表）。
 // 基于 node:sqlite（Node ≥22.13 内置，零依赖），与 InMemoryStorage 接口同构：
 // memories/audit 两表，领域列冗余建索引供 Filter 下推，完整对象以 JSON doc 保真存取。
 import { DatabaseSync } from 'node:sqlite';
@@ -62,13 +62,16 @@ export class SqliteStorage implements StorageBackend {
   /** A 方案：dense 索引映射钩子（装配层补注；null = 未接入，行为与改造前逐字一致） */
   private denseIndex: DenseIndexHook | null;
   /**
-   * 进程内召回候选缓存（2026-12-06）：listMemories 每次读 48MB doc + JSON.parse ≈500ms，
-   * 命中缓存 ≈0ms。按 project 维护 `mem_id → Memory` 有序表（插入顺序 = rowid 顺序），
-   * 写回 access_count 时只局部打补丁，绝不整批清空——否则每次召回后的 writeback 都会
-   * 让下一次召回重新付 500ms。无 project_id 的全库读口明确绕过，避免同一批对象再驻留一份。
+   * 进程内记忆缓存（2026-12-13 合并为单副本）：全库扫描（按 rowid 顺序）只驻留这一份 Memory[]，
+   * 按项目读口从同一份里过滤，不再另存一套克隆——此前 fullListCache + listCache['P1']
+   * 各存一份 9,231 条（含 1024 维 embedding），实测合计 408MB，合并后单份 281MB。
+   *
+   * 键 = PRAGMA data_version（任何写都失效，保守但正确）；本连接写走 patchListCache 局部打补丁，
+   * 写回 access_count 不再让下次召回重付 500ms。跨连接写由 data_version 检出后整批作废。
    */
-  private listCache = new Map<string, Map<string, Memory>>();
-  private listCacheVersion = -1;
+  private fullListCache: { key: number; rows: Memory[] } | null = null;
+  /** 并发预热合流：P1 与 P_SYSTEM 同时 warm 时只扫一次库 */
+  private fullListLoading: Promise<Memory[]> | null = null;
   private listCacheHits = 0;
   private listCacheMisses = 0;
   private listCacheEnabled = true;
@@ -84,7 +87,6 @@ export class SqliteStorage implements StorageBackend {
    * 返回时都做浅拷贝（调用方可能就地 sort），对象仍共享——与 InMemoryStorage 同语义。
    */
   private auditFullCache: { key: string; rows: AuditRecord[]; lastSeq: number } | null = null;
-  private fullListCache: { key: number; rows: Memory[] } | null = null;
 
   /**
    * S1-B：派生知识端口（reflections / 版本 / 证据 / 链接）。
@@ -422,8 +424,8 @@ export class SqliteStorage implements StorageBackend {
   }
 
   /**
-   * 只缓存「单 project、无墓碑/层/衰减额外过滤」的读口——这正是召回 P1/P_SYSTEM 的形状。
-   * 其它形状仍走库，避免为一个罕见 filter 再驻留一份 8500 条对象。
+   * 「单 project、无墓碑/层/衰减额外过滤」的读口可命中单份全库缓存（召回 P1/P_SYSTEM 的形状）。
+   * 带 layer/decay 的形状仍走库，避免为一个罕见 filter 再驻留第二份对象。
    */
   private listCacheProject(filter: Filter): string | null {
     if (!filter.project_id || filter.layer || filter.decay_class || filter.include_deleted) return null;
@@ -442,33 +444,44 @@ export class SqliteStorage implements StorageBackend {
 
   /** 外部连接写过 → 整批作废；本连接的写走下面的 patch，不调这里。 */
   private invalidateListCache(): void {
-    this.listCache.clear();
-    this.fullListCache = null; // 关闭/清空时一并释放全库快照（几十 MB 常驻）
+    this.fullListCache = null;
   }
 
   /** 本连接写：按 mem_id 局部打补丁，writeback 改 access_count 不再让下次召回重付 500ms。 */
   private patchListCache(row: Memory): void {
-    // 全库缓存同样局部打补丁：新行追加（rowid 递增）、旧行原位替换，排序与扫库结果一致
-    if (this.fullListCache) {
-      const idx = this.fullListCache.rows.findIndex((m) => m.mem_id === row.mem_id);
-      const clone = JSON.parse(JSON.stringify(row)) as Memory;
-      if (idx >= 0) this.fullListCache.rows[idx] = clone;
-      else this.fullListCache.rows.push(clone);
-    }
-    for (const [pid, map] of this.listCache) {
-      if (pid !== row.project_id && map.has(row.mem_id)) map.delete(row.mem_id); // project 迁移
-    }
-    const map = this.listCache.get(row.project_id);
-    if (!map) return; // 该 project 尚未缓存 → 按需从库装载，无需提前占内存
-    map.set(row.mem_id, JSON.parse(JSON.stringify(row)) as Memory); // 与落库 doc 同构（undefined 字段不残留）
+    if (!this.fullListCache) return; // 尚未装载 → 按需从库读，无需提前占内存
+    const clone = JSON.parse(JSON.stringify(row)) as Memory;
+    const idx = this.fullListCache.rows.findIndex((m) => m.mem_id === row.mem_id);
+    if (idx >= 0) this.fullListCache.rows[idx] = clone; // 原位替换（含 project 迁移）
+    else this.fullListCache.rows.push(clone); // 新行追加：rowid 递增，与扫库顺序一致
   }
 
   private dropFromListCache(mem_id: string): void {
-    if (this.fullListCache) {
-      const idx = this.fullListCache.rows.findIndex((m) => m.mem_id === mem_id);
-      if (idx >= 0) this.fullListCache.rows.splice(idx, 1);
+    if (!this.fullListCache) return;
+    const idx = this.fullListCache.rows.findIndex((m) => m.mem_id === mem_id);
+    if (idx >= 0) this.fullListCache.rows.splice(idx, 1);
+  }
+
+  /**
+   * 单副本缓存装载：命中 data_version 直接复用；冷启时只扫描一次库，
+   * 并发调用（P1 与 P_SYSTEM 同时预热）合流到同一个 promise，绝不各扫一遍。
+   */
+  private ensureFullList(): Promise<Memory[]> {
+    const dv = this.currentDataVersion();
+    if (this.fullListCache?.key === dv) return Promise.resolve(this.fullListCache.rows);
+    if (!this.fullListLoading) {
+      this.fullListLoading = Promise.resolve()
+        .then(() => {
+          const parsed = this.scanMemoriesAll();
+          if (this.listCacheEnabled && parsed.length <= 50_000) {
+            // 读期间的外部写也要计入版本；本连接写走 patchListCache
+            this.fullListCache = { key: this.currentDataVersion(), rows: parsed };
+          }
+          return parsed;
+        })
+        .finally(() => { this.fullListLoading = null; });
     }
-    for (const map of this.listCache.values()) map.delete(mem_id);
+    return this.fullListLoading;
   }
 
   /** 启动空闲预热：把指定 project 的候选集读一次进缓存；失败只影响命中率，不改账本。 */
@@ -485,9 +498,13 @@ export class SqliteStorage implements StorageBackend {
   clearListCache(): void { this.invalidateListCache(); }
 
   listCacheStats(): { enabled: boolean; entries: number; hits: number; misses: number } {
+    // entries 口径保持「缓存覆盖的项目数」：日志与旧版可比，同时一眼看出单份缓存装了几个项目
+    const projects = this.fullListCache
+      ? new Set(this.fullListCache.rows.map((m) => m.project_id)).size
+      : 0;
     return {
       enabled: this.listCacheEnabled,
-      entries: this.listCache.size,
+      entries: projects,
       hits: this.listCacheHits,
       misses: this.listCacheMisses,
     };
@@ -495,35 +512,21 @@ export class SqliteStorage implements StorageBackend {
 
   async listMemories(filter: Filter): Promise<Memory[]> {
     const projectId = this.listCacheProject(filter);
-    // 登录假死优化：**仅当 filter 为空（{} 或只带 include_deleted）**才走全库缓存——
-    // listCacheProject 对「带 project 但带 layer/decay」的读口也返回 null（不可按项目缓存），
-    // 那些必须照常走 SQL 过滤，绝不能被全库分支吞掉过滤条件。
+    // 登录假死优化：**仅当 filter 为空（{} 或只带 include_deleted）**或「单 project」形状才走缓存——
+    // 带 layer/decay 的读口必须照常走 SQL 过滤，绝不能被缓存分支吞掉过滤条件。
     const isUnfilteredScan = !filter.project_id && !filter.layer && !filter.decay_class;
-    if (!projectId && isUnfilteredScan) {
-      const includeDeleted = filter.include_deleted === true;
-      const dv = this.listCacheEnabled ? this.currentDataVersion() : -2;
-      if (this.fullListCache?.key === dv) {
-        const rows = this.fullListCache.rows;
-        return includeDeleted ? rows.slice() : rows.filter((m) => !m.deleted);
-      }
-      const parsed = this.scanMemoriesAll();
-      if (this.listCacheEnabled && parsed.length <= 50_000) {
-        // 读期间的外部写也要计入版本（与 per-project 缓存同口径）；本连接写走 patchListCache
-        this.fullListCache = { key: this.currentDataVersion(), rows: parsed };
-      }
-      return includeDeleted ? parsed.slice() : parsed.filter((m) => !m.deleted);
+    const cacheable = isUnfilteredScan || Boolean(projectId);
+    if (cacheable && this.listCacheEnabled) {
+      const hadCache = this.fullListCache?.key === this.currentDataVersion();
+      const rows = await this.ensureFullList();
+      if (hadCache) this.listCacheHits += 1;
+      else this.listCacheMisses += 1; // 冷启一次全扫；之后同版本都算命中
+      const scoped = projectId ? rows.filter((m) => m.project_id === projectId) : rows;
+      return filter.include_deleted ? scoped.slice() : scoped.filter((m) => !m.deleted);
     }
-    if (this.listCacheEnabled) {
-      const dv = this.currentDataVersion();
-      if (dv !== this.listCacheVersion) {
-        this.listCache.clear(); // 外部连接改过账本 → 整批缓存作废
-        this.listCacheVersion = dv;
-      }
-      const cached = this.listCache.get(projectId!);
-      if (cached) {
-        this.listCacheHits += 1;
-        return [...cached.values()].filter((m) => !m.deleted); // 墓碑默认隐藏（D2），缓存内保留供 patch 用
-      }
+    if (isUnfilteredScan) {
+      const parsed = this.scanMemoriesAll();
+      return filter.include_deleted ? parsed.slice() : parsed.filter((m) => !m.deleted);
     }
     this.listCacheMisses += 1;
     const conds: string[] = [];
@@ -545,13 +548,7 @@ export class SqliteStorage implements StorageBackend {
       .prepare(`SELECT doc FROM memories ${where} ORDER BY rowid`)
       .all(...params) as { doc: string }[];
     const parsed = rows.map((r) => JSON.parse(r.doc) as Memory);
-    const result = parsed.filter((m) => filter.include_deleted || !m.deleted); // 墓碑默认隐藏（D2）
-    if (projectId && this.listCacheEnabled) {
-      // parsed 含墓碑、按 rowid 顺序——正好是缓存要保的「项目全量快照」
-      this.listCache.set(projectId, new Map(parsed.map((m) => [m.mem_id, m] as const)));
-      this.listCacheVersion = this.currentDataVersion(); // 读期间的外部写也要计入版本
-    }
-    return result;
+    return parsed.filter((m) => filter.include_deleted || !m.deleted); // 墓碑默认隐藏（D2）
   }
 
   /** 全库扫描（无 project 过滤）：登录假死优化的回填路径，与 listMemories 主路径同一 rowid 顺序。 */

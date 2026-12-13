@@ -1013,6 +1013,14 @@ export interface Filter {
   include_deleted?: boolean;
 }
 
+/**
+ * 记忆精简投影模式（2026-12-13）：
+ * · 'list'（缺省）——列表/图谱/统计：正文截断成一句，体积最小；
+ * · 'conflict'——冲突检测/裁决：正文全文（检测按正文算极性与 Jaccard，截断会改判），
+ *   只丢 embedding / 深层原文，跨进程体积仍比全量小一个量级。
+ */
+export type MemoryLeanMode = 'list' | 'conflict';
+
 export interface Scored {
   mem_id: string;
   score: number;
@@ -1271,8 +1279,12 @@ export interface StorageBackend {
   queryAuditLite?(filter: AuditQueryFilter): Promise<AuditRecord[]>;
   /** 可选：审计聚合摘要（主进程一次算好；未实现时调用方用 queryAudit 本地算同一口径） */
   queryAuditDigest?(opts: AuditDigestOpts): Promise<AuditDigest>;
-  /** 可选：记忆列表精简投影（首页/图谱/统计用；正文只留一句摘要，分层与关系字段全保留） */
-  listMemoriesLean?(filter: Filter): Promise<Memory[]>;
+  /**
+   * 可选：记忆列表精简投影（首页/图谱/统计用；正文只留一句摘要，分层与关系字段全保留）。
+   * mode='conflict'（2026-12-13）：冲突检测/裁决专用——正文**全文保留**（detectConflicts 用正文
+   * 做极性与词面 Jaccard，截断会改判），只去掉 embedding 与深层原文，体积仍降一个量级。
+   */
+  listMemoriesLean?(filter: Filter, mode?: MemoryLeanMode): Promise<Memory[]>;
   /**
    * 可选（2026-12-12）：首页整页聚合（主进程一次算好）。
    * 与 AuditDigest 同一思路：全量口径一个不少，但跨进程只下发数字与最多 120 个图谱节点，

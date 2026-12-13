@@ -12,7 +12,7 @@ import {
   displayVisibleToSession, findExistingMemoryRow, memoryVisibleToSession, type SessionTenant,
 } from '../shared/memoryOwnership.ts';
 import { authorizeStorageMutation } from '../shared/storageMutationAuth.ts';
-import { digestAuditRows, projectAuditRows, projectMemoryRowsLean, type AuditDigest } from '../core/memagent/ledgerView.ts';
+import { digestAuditRows, projectAuditRows, projectMemoryRowsConflict, projectMemoryRowsLean, type AuditDigest } from '../core/memagent/ledgerView.ts';
 import { buildHomeDigest, type HomeDigest } from '../core/memagent/homeDigest.ts';
 
 export interface StorageIpcDeps {
@@ -39,8 +39,8 @@ export interface StorageReadWriteHandlers {
   queryAuditLite: (f: unknown, sessionId?: unknown) => Promise<AuditRecord[]>;
   /** 批次81：审计聚合摘要（主进程一次算好；会话可见性过滤后才计入） */
   auditDigest: (opts: unknown, sessionId?: unknown) => Promise<AuditDigest>;
-  /** 批次81：记忆精简投影（正文只留一句摘要；内部配置行保留全文） */
-  listMemoriesLean: (f: unknown, sessionId?: unknown) => Promise<Memory[]>;
+  /** 批次81：记忆精简投影（正文只留一句摘要；内部配置行保留全文）；mode='conflict' 时正文全文保留 */
+  listMemoriesLean: (f: unknown, mode?: unknown, sessionId?: unknown) => Promise<Memory[]>;
   /** 2026-12-12：首页整页聚合（主进程一次算好；渲染层不再拉全量记忆） */
   homeDigest: (opts: unknown, sessionId?: unknown) => Promise<HomeDigest>;
 }
@@ -160,12 +160,14 @@ export function createStorageReadWriteHandlers(deps: StorageIpcDeps): StorageRea
         topN,
       });
     },
-    listMemoriesLean: async (f, sessionId) => {
+    listMemoriesLean: async (f, mode, sessionId) => {
       deps.requireSession(sessionId, IPC.storageListMemoriesLean);
       const session = deps.getSessionContext(sessionId);
       if (!session) throw new Error('需要登录后操作（会话已过期或未登录）');
       const rows = await storage.listMemories(f as Parameters<StorageBackend['listMemories']>[0]);
-      return projectMemoryRowsLean(rows.filter((m) => displayVisibleToSession(m, session)));
+      const visible = rows.filter((m) => displayVisibleToSession(m, session));
+      // 冲突检测按正文算极性与 Jaccard，只能用「正文全文」投影（体积仍比全量小一个量级）
+      return mode === 'conflict' ? projectMemoryRowsConflict(visible) : projectMemoryRowsLean(visible);
     },
     countAudit: async (f, sessionId) => {
       deps.requireSession(sessionId, IPC.storageCountAudit);

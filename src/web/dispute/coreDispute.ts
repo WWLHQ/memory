@@ -25,7 +25,10 @@ export async function coreConflicts(ctx: DisputeCtx = getCtx()): Promise<Conflic
   const { storage } = ctx;
   const [pairs, mems] = await Promise.all([
     coreListConflicts(storage),
-    storage.listMemories({}),
+    // 2026-12-13：这里只需要正文与分类/置信度（展示 + 配对回溯），同样走冲突投影（正文全文、去向量）
+    storage.listMemoriesLean
+      ? storage.listMemoriesLean({}, 'conflict')
+      : storage.listMemories({}),
   ]);
   const out: ConflictRecord[] = [];
   for (const pair of pairs) {

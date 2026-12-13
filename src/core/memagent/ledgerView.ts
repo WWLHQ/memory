@@ -176,6 +176,34 @@ export function projectMemoryRowsLean(rows: readonly Memory[]): Memory[] {
   return rows.map(projectMemoryRowLean);
 }
 
+/**
+ * 冲突检测/裁决策略（2026-12-13）：**正文全文保留**，只丢向量与深层原文。
+ *
+ * 为什么不能复用 projectMemoryRowLean：`detectConflicts` 用 `m.content` 做极性判断和
+ * 词面 Jaccard（conflict.ts），正文截断到 60 字会改变检测结果；而 embedding（本机实测
+ * 30.2MB 文本 / 解析后约 75MB）把一次首页加载的 IPC 分配推到 ~120MB。
+ * 丢了 embedding / content_l1..l6 / source_excerpt / layer_specs / session_id 后，
+ * 跨进程体积从 76MB 降到 ~17MB，检测与裁决展示（正文、分类、conflict_id、置信度）逐字不变。
+ 
+ */
+const MEMORY_CONFLICT_DROP = new Set([
+  'embedding', 'content_l1', 'content_l2', 'content_l3', 'content_l4', 'content_l5', 'content_l6',
+  'content_l0_enc', 'content_orig', 'content_full', 'l0_blob', 'source_excerpt', 'layer_specs', 'session_id',
+]);
+
+export function projectMemoryRowConflict(m: Memory): Memory {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(m as unknown as Record<string, unknown>)) {
+    if (MEMORY_CONFLICT_DROP.has(k)) continue;
+    out[k] = v;
+  }
+  return out as unknown as Memory;
+}
+
+export function projectMemoryRowsConflict(rows: readonly Memory[]): Memory[] {
+  return rows.map(projectMemoryRowConflict);
+}
+
 // ── 主进程聚合（批次81）────────────────────────────────────────────
 // 首页/看板要的是「几个数字 + 最近若干行」，不是整本 88,912 行。
 // 这里的 digest 在主进程（或内存后端）一次算好再回渲染层：全量口径一个不少，

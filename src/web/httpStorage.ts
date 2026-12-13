@@ -2,8 +2,8 @@
 // 纯浏览器模式（npm run dev，无 Electron 主进程）下，内核存储不再用进程内空账本，
 // 而是凭登录会话（x-session-id）经本机登录后端的 /api/kernel/invoke 直读真实账本。
 // 服务端只放行存储方法且会话鉴权；写入被只读镜像拒绝时原样抛 E_STORAGE_LOCKED 文案（批次46-D6 增补项目注册表三方法）。
-import { digestAuditRows, projectAuditRows, projectMemoryRowsLean, type AuditDigest, type AuditDigestOpts } from '../core/memagent/ledgerView.ts';
-import type { AuditQueryFilter, AuditRecord, CreateProjectInput, Filter, ListProjectsFilter, Memory, ProjectRecord, StorageBackend } from '../core/memagent/types.ts';
+import { digestAuditRows, projectAuditRows, projectMemoryRowsConflict, projectMemoryRowsLean, type AuditDigest, type AuditDigestOpts } from '../core/memagent/ledgerView.ts';
+import type { AuditQueryFilter, AuditRecord, CreateProjectInput, Filter, ListProjectsFilter, Memory, MemoryLeanMode, ProjectRecord, StorageBackend } from '../core/memagent/types.ts';
 import { currentSessionId } from './shared/session.ts';
 
 const KERNEL_METHODS = [
@@ -96,8 +96,9 @@ export class HttpStorageBackend implements StorageBackend {
     return digestAuditRows(await this.queryAudit({}), opts);
   }
 
-  async listMemoriesLean(filter: Filter): Promise<Memory[]> {
-    return projectMemoryRowsLean(await this.listMemories(filter));
+  async listMemoriesLean(filter: Filter, mode?: MemoryLeanMode): Promise<Memory[]> {
+    const rows = await this.listMemories(filter);
+    return mode === 'conflict' ? projectMemoryRowsConflict(rows) : projectMemoryRowsLean(rows);
   }
 
   // ── 批次46-D6：项目注册表（经登录后端内核数据面转发）──

@@ -63,6 +63,22 @@ describe('46-3 A · 真实配对（不伪造对手 / 不猜分数与类型）', 
     expect(await coreListConflicts(storage)).toHaveLength(0);
   });
 
+  it('冲突读口走 conflict 投影且保留正文全文：否定词在 60 字之后仍能配对（截断会漏判）', async () => {
+    const storage = new InMemoryStorage();
+    // 110 字公共前缀（超过列表投影 60 字上限），只有尾句极性不同
+    const body = '记忆账本同步策略说明'.repeat(10);
+    await storage.putMemory(mem({ mem_id: 'ok', content: `${body}。该方案可行。`, created_at: NOW - 2 * DAY }));
+    await storage.putMemory(mem({ mem_id: 'no', content: `${body}。该方案不可行。`, created_at: NOW - 1 * DAY }));
+    let leanMode: unknown = null;
+    const origLean = storage.listMemoriesLean.bind(storage);
+    storage.listMemoriesLean = async (f, mode) => { leanMode = mode; return origLean(f, mode); };
+    const pairs = await coreListConflicts(storage);
+    expect(leanMode).toBe('conflict');
+    const heuristic = pairs.filter((p) => p.conflict_type === 'polarity_mismatch');
+    expect(heuristic).toHaveLength(1);
+    expect([heuristic[0]!.old_id, heuristic[0]!.new_id].sort()).toEqual(['no', 'ok']);
+  });
+
   it('同 conflict_id 三条（歧义）→ 不入队，不硬凑成一对', async () => {
     const storage = new InMemoryStorage();
     await seedPair(storage);

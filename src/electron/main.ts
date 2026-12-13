@@ -3305,8 +3305,8 @@ async function registerStorageIpc(): Promise<void> {
     await recordAdminRead(ctx, 'auditDigest', d.total);
     return d;
   });
-  handleIpc(IPC.storageListMemoriesLean, async (_e, f, sessionId?: unknown) => {
-    const rows = await rw.listMemoriesLean(f, sessionId);
+  handleIpc(IPC.storageListMemoriesLean, async (_e, f, mode?: unknown, sessionId?: unknown) => {
+    const rows = await rw.listMemoriesLean(f, mode, sessionId);
     const ctx = requireSessionContext(sessionId, IPC.storageListMemoriesLean);
     await recordAdminRead(ctx, 'listMemoriesLean', rows.length);
     return rows;

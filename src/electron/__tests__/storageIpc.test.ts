@@ -207,12 +207,19 @@ describe('putMemory 归属校验（A7）', () => {
     // 记忆精简投影：大字段不下发；批次85 展示层共享——同租户他人行也进列表
     await storage.putMemory({ ...MEM, mem_id: 'm_lean', content: 'c'.repeat(500), embedding: [0.1], content_l2: 'x' } as Memory);
     await storage.putMemory({ ...MEM, mem_id: 'm_other_user', user_id: 'u2' });
-    const lean = await h.listMemoriesLean({}, 's_ok');
+    const lean = await h.listMemoriesLean({}, undefined, 's_ok');
     expect(lean.map((m) => m.mem_id)).toEqual(['m_lean', 'm_other_user']);
     const row = lean[0] as unknown as Record<string, unknown>;
     expect(row).not.toHaveProperty('embedding');
     expect(row).not.toHaveProperty('content_l2');
     expect(String(row.content).endsWith('…（已截断）')).toBe(true);
+
+    // 冲突投影（2026-12-13）：正文全文保留（检测要算极性/Jaccard），仍丢向量与深层原文
+    const conflictRows = await h.listMemoriesLean({}, 'conflict', 's_ok');
+    const crow = conflictRows.find((m) => m.mem_id === 'm_lean') as unknown as Record<string, unknown>;
+    expect(String(crow.content)).toHaveLength(500);
+    expect(crow).not.toHaveProperty('embedding');
+    expect(crow).not.toHaveProperty('content_l2');
   });
 
   it('P0-4：member 不能写他人私有项目；自己私有项目缺 user_id 时自动补 owner', async () => {
