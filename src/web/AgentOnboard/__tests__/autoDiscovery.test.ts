@@ -232,3 +232,57 @@ describe('一键接入的 MCP 写入范围', () => {
     expect(mcpSpecForAgent('SCNet 计算服务')?.id).toBe('scnet');
   });
 });
+
+// 2026-12-13 通用接入（B 层）：未登记配方的新装 Agent —— 安装目录交给主进程嗅探；
+// 嗅探命中时按 `auto:<slug>` 行接进来，一键接入走同一条写配置路径。
+describe('通用接入（结构嗅探配方）', () => {
+  it('安装目录随 mcp:clients 下传；auto 行的实测结果并入卡片', async () => {
+    let seenOpts: unknown;
+    setApi({
+      hostScan: { run: () => Promise.resolve({ found: [], probes: {}, platform: 'win32', ok: true, scannedAt: Date.now() }) },
+      hostAgentDetect: {
+        run: () => Promise.resolve({
+          found: [{ ...installRow('Acme Agent', 'uninstall', 'uninstall:Acme Agent (D:/Acme)'), installDir: 'D:/Acme' }],
+          probes: {}, err: null,
+        }),
+      },
+      mcpClients: {
+        list: (_sid?: string, opts?: unknown) => {
+          seenOpts = opts;
+          return Promise.resolve({
+            endpoint: MCP_ENDPOINT,
+            clients: [{
+              id: 'auto:acme-agent', name: 'Acme Agent', state: 'wired', writable: true, format: 'json',
+              installed: true, auto: true,
+              live: { ok: true, status: 200, tools: 26, at: 1700000000000, ms: 12 },
+            }],
+            autoSniff: { sniffed: { 'Acme Agent': 'D:/Acme/mcp.json' }, candidates: {} },
+          });
+        },
+      },
+    });
+    const s = await scanLocalAgents();
+    expect((seenOpts as { genericAgents?: unknown[] })?.genericAgents).toEqual([
+      { name: 'Acme Agent', dirs: ['D:/Acme'] },
+    ]);
+    expect(s.autoSniff?.sniffed['Acme Agent']).toBe('D:/Acme/mcp.json');
+    const card = s.discovered.find((d) => d.name === 'Acme Agent')!;
+    expect(card.mcp).toMatchObject({ checked: true, ok: true, tools: 26 });
+  });
+
+  it('一键接入：auto 行按 auto id 写入（不被当成「未收录、直接跳过」）', async () => {
+    const wire = vi.fn(() => Promise.resolve({ ok: true, changed: true }));
+    setApi({ mcpClients: { wire } });
+    const scan = {
+      capability: 'native' as const,
+      endpoint: MCP_ENDPOINT,
+      mcpClients: [{
+        id: 'auto:acme-agent', name: 'Acme Agent', state: 'missing_entry' as const,
+        writable: true, format: 'json', installed: true, auto: true,
+      }],
+    };
+    const s = await autoWireMcpForAgents(['Acme Agent'], scan, { sid: 'sid_admin', role: 'admin' });
+    expect(wire).toHaveBeenCalledWith('auto:acme-agent', 'sid_admin');
+    expect(s).toMatchObject({ wired: ['Acme Agent'], changed: ['Acme Agent'] });
+  });
+});

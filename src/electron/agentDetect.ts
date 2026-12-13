@@ -11,6 +11,9 @@ import { existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir, platform } from 'node:os';
 import { join } from 'node:path';
 import { AGENT_FINGERPRINTS } from '../desktop/hostScan.ts';
+import { isDesktopAppClient } from '../shared/desktopAppClients.ts';
+import { sniffMcpConfig } from './mcpSniff.ts';
+import { genericSessionDirs, sniffSessionStore } from '../core/memagent/sessionSniff.ts';
 
 /** 本机已装 CLI 探测清单（命令名 → agent 指纹名；按 AGENT_FINGERPRINTS 扩展） */
 const CLI_PROBES: { cmd: string; agent: string; bin: string[] }[] = [
@@ -131,6 +134,9 @@ export interface LocalAgentFound {
   version?: string;
   badge: 'p0' | 'p1' | 'p2' | 'p3';
   label: string;
+  /** 安装目录（通用识别用）：后续 MCP 配置嗅探与会话库嗅探都从这里出发；
+   *  只有注册表卸载项那条路能稳定给出（InstallLocation / DisplayIcon / UninstallString 推导）。 */
+  installDir?: string;
 }
 
 export interface AgentConfigSuggestion {
@@ -283,17 +289,21 @@ function deniedBy(hay: string, deny?: string[]): boolean {
   return !!deny?.length && deny.some((d) => hay.includes(d.toLowerCase()));
 }
 
-/** 注册表卸载项行 → 命中的 agent（纯函数，供单测钉住假阳性回归） */
-export function matchUninstallRows(rows: Array<Record<string, unknown>>): LocalAgentFound[] {
+/** 注册表卸载项行 → 命中的 agent（纯函数，供单测钉住假阳性回归）。
+ *  matchedOut 传入时，被已登记指纹命中的行下标会被写进去 —— 通用识别据此跳过「已经认过」的行。 */
+export function matchUninstallRows(
+  rows: Array<Record<string, unknown>>, matchedOut?: Set<number>,
+): LocalAgentFound[] {
   const found: LocalAgentFound[] = [];
   const patSets = AGENT_FINGERPRINTS.map((fp) => ({ fp, pats: uninstallKeywords(fp) }));
-  for (const row of rows) {
+  for (const [index, row] of rows.entries()) {
     const hay = [row.DisplayName, row.DisplayIcon, row.InstallLocation, row.UninstallString]
       .map((v) => (typeof v === 'string' ? v.toLowerCase() : '')).join(' ');
     if (!hay.trim()) continue;
     for (const { fp, pats } of patSets) {
       if (deniedBy(hay, fp.denyPatterns)) continue;
       if (pats.some((s) => uninstallHit(hay, s))) {
+        matchedOut?.add(index);
         found.push({
           agent: fp.name, via: 'uninstall',
           source: `uninstall:${String(row.DisplayName)}${row.InstallLocation ? ` (${String(row.InstallLocation)})` : ''}`,
@@ -303,6 +313,112 @@ export function matchUninstallRows(rows: Array<Record<string, unknown>>): LocalA
     }
   }
   return found;
+}
+
+/**
+ * 通用 Agent 识别（2026-12-13）：只靠注册表卸载项，**不改代码**也能把新装的 Agent 建成卡片。
+ *
+ * 〔2026-12-13 用户驳回后的第二次修正 —— 这是关键判据〕
+ * 第一版只按名字线索（含 assistant / 助手）建卡，结果把 **Logi Download Assistant**（罗技外设下载器）
+ * 和 **MiPhoneAssistant 助手**（小米手机助手）建成了「已接入」卡 —— 用户原话「明明不是 agent 的你把他们
+ * 显示出来是什么意思」。结论：**名字线索只能当预筛，不能当证据**。
+ *
+ * 现行规则（能接入/能采集才建卡）：
+ *  ① 预筛：未登记指纹命中、非聊天类桌面端、不在 NON_AGENT_NAME_DENY 里、能推出真实安装目录；
+ *  ② 证据（二选一，必须真读到结构）：
+ *     · MCP 配置面：安装目录里真的存在 `mcpServers` / `mcp_servers` 服务表；
+ *     · 会话结构：名字带 Agent 语义时，安装目录或 `%APPDATA%/<名字>` 里真的有 JSONL 的 role+content
+ *       行 / Markdown 的 `## User`·`## Assistant` 小节。
+ *  ③ 两条证据都没有 → **不成卡**（无接入面也无采集面，建卡只会制造「已接入」假象）。
+ */
+export const GENERIC_AGENT_HINTS = [
+  'agent', 'copilot', 'coder', 'coding', 'mcp', 'llm', 'gpt',
+  '智能体', '智能助手',
+  // 已知品牌（换版本/换子产品名也能认到；不含通用词 code/cli/desktop）
+  'claude', 'codex', 'gemini', 'qwen', 'qoder', 'trae', 'zcode', 'kimi', 'hermes',
+  'aider', 'goose', 'droid', 'kiro', 'opencode', 'windsurf', 'codebuddy', 'comate',
+  'lingma', 'marscode', 'scnet', 'workbuddy', 'harness', 'cursor', 'amp', 'iflow',
+];
+
+/** 明确不是 Agent 的软件（名字里恰好带上面某个词时兜底排除，避免把宿主/运行时当 Agent） */
+export const NON_AGENT_NAME_DENY = [
+  'microsoft visual c++', 'redistributable', 'runtime', '.net', 'sdk', 'driver',
+  'nvidia', 'amd ', 'intel', 'realtek', 'update for', 'security update',
+  'office', 'word', 'excel', 'powerpoint', 'adobe', 'chrome', 'edge', 'firefox',
+  '7-zip', 'winrar', 'python', 'node.js', 'git for windows',
+  '微信', '企业微信', 'qq', '钉钉', '飞书', '腾讯会议', 'zoom', 'teams',
+];
+
+/** 名字是否带 Agent 语义（纯函数；大小写不敏感） */
+export function looksLikeAgentName(raw: string): boolean {
+  const s = String(raw ?? '').trim().toLowerCase();
+  if (!s) return false;
+  if (NON_AGENT_NAME_DENY.some((d) => s.includes(d))) return false;
+  return GENERIC_AGENT_HINTS.some((h) => s.includes(h));
+}
+
+/** 从卸载项推导真实存在的安装目录（InstallLocation 优先，其次 DisplayIcon / UninstallString 里的 exe 所在目录） */
+export function installDirOfUninstallRow(row: Record<string, unknown>): string | null {
+  const loc = typeof row.InstallLocation === 'string' ? row.InstallLocation.trim().replace(/^"|"$/g, '') : '';
+  if (loc && existsSync(loc)) return loc.replace(/\\/g, '/');
+  const candidates = [row.DisplayIcon, row.UninstallString]
+    .filter((v): v is string => typeof v === 'string' && v.trim() !== '');
+  for (const raw of candidates) {
+    // `C:\Program Files\X\app.exe,0` / `"C:\Program Files\X\uninst.exe" /S`
+    const exe = /"?([A-Za-z]:[\\/][^",]+?\.exe)"?/i.exec(raw)?.[1];
+    if (!exe) continue;
+    const dir = exe.replace(/\\/g, '/').replace(/\/[^/]+$/, '');
+    if (dir && existsSync(dir)) return dir;
+  }
+  return null;
+}
+
+/** 通用识别：未被已登记指纹命中的卸载项里，挑出「真的有接入面或采集面」的 Agent。
+ *  证据优先用结构（MCP 服务表 / 会话记录），名字只用于决定要不要去看会话文件。
+ *  source 里写明证据类型与路径，页面能直接看出这条卡凭什么建。 */
+export function genericAgentsFromUninstall(
+  rows: Array<Record<string, unknown>>, knownNames: readonly string[] = [], homeDir?: string,
+): LocalAgentFound[] {
+  const known = new Set(knownNames.map((n) => n.trim().toLowerCase()));
+  const seen = new Set<string>();
+  const out: LocalAgentFound[] = [];
+  const home = homeDir ?? homedir();
+  let scanned = 0;
+  for (const row of rows) {
+    if (scanned >= 80) break;
+    const display = typeof row.DisplayName === 'string' ? row.DisplayName.trim() : '';
+    if (!display) continue;
+    const key = display.toLowerCase();
+    if (known.has(key) || seen.has(key)) continue;
+    if (isDesktopAppClient(display)) continue;
+    // 预筛：明显不是 Agent 的软件不读目录（省 I/O，也避免它们的 md/json 被误读成证据）
+    if (NON_AGENT_NAME_DENY.some((d) => key.includes(d))) continue;
+    const dir = installDirOfUninstallRow(row);
+    if (!dir) continue;
+    seen.add(key);
+    scanned += 1;
+    // 证据①：安装目录里真有 MCP 服务表 → 可接入
+    const mcp = sniffMcpConfig([dir]);
+    if (mcp) {
+      out.push({
+        agent: display, via: 'uninstall',
+        source: `uninstall:${display} (${dir}) · 证据:MCP 配置面 ${mcp.path}`,
+        badge: 'p3', label: '自动识别·P3', installDir: dir,
+      });
+      continue;
+    }
+    // 证据②：名字带 Agent 语义 + 真的有会话记录 → 可采集（名字不带语义就不翻它的文件）
+    if (!looksLikeAgentName(display)) continue;
+    const dirs = [dir, ...genericSessionDirs(display, home)];
+    const session = dirs.map((d) => sniffSessionStore(d)).find((h) => h !== null) ?? null;
+    if (!session) continue;
+    out.push({
+      agent: display, via: 'uninstall',
+      source: `uninstall:${display} (${dir}) · 证据:会话结构 ${session.dir}（${session.parser}）`,
+      badge: 'p3', label: '自动识别·P3', installDir: dir,
+    });
+  }
+  return out;
 }
 
 /** PowerShell 一次性 JSON 输出解析：单对象/数组/null 都归一成行数组。
@@ -393,7 +509,15 @@ function probeUninstall(): { found: LocalAgentFound[]; probes: Record<string, st
 
   found.push(...matchUninstallRows(rows));
   for (const f of found) probes[f.agent] = f.source;
-  probes.uninstall = `卸载项 ${rows.length} 个（PowerShell ${psRows.length} + reg.exe ${regRows.length}，去重后合计；命中 ${found.length} 个）`
+  // 通用识别（2026-12-13）：已登记指纹没认到的卸载项里，再把「像 Agent 且能定位安装目录」的收成卡片。
+  // 先算已命中行，避免同一条目既出登记卡又出通用卡（重名会让页面出现两张一样的卡）。
+  const matchedRows = new Set<number>();
+  matchUninstallRows(rows, matchedRows);
+  const genericRows = rows.filter((_, i) => !matchedRows.has(i));
+  const generic = genericAgentsFromUninstall(genericRows, found.map((f) => f.agent));
+  found.push(...generic);
+  for (const f of generic) probes[`generic:${f.agent}`] = f.source;
+  probes.uninstall = `卸载项 ${rows.length} 个（PowerShell ${psRows.length} + reg.exe ${regRows.length}，去重后合计；命中 ${found.length} 个，其中自动识别 ${generic.length} 个）`
     + (failures.length ? `；${failures.length} 条查询失败` : '');
   return { found, probes };
 }

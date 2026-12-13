@@ -25,6 +25,8 @@ export interface McpClientRow {
   displayPath?: string | null;
   error?: string;
   foundUrl?: string;
+  /** true = 结构嗅探出来的运行时配方（`auto:<slug>`）：新装 Agent 没登记配方，但安装目录里读到了 MCP 服务表 */
+  auto?: boolean;
   /** 客户端应用内的「已禁用」标记（显式 true 才有）；自动发现不据此伪造已接入 */
   disabled?: boolean;
   /** 2026-12-12 方案 A：配置是否已声明严格召回门禁头。false = 老配置，一键接入会补齐 */
@@ -60,6 +62,8 @@ export interface LocalAgentScan {
   installedProbes: Record<string, string>;
   mcpClients: McpClientRow[];
   endpoint: string;
+  /** 通用嗅探报告（2026-12-13）：命中的配置文件 / 未命中时的候选文件清单（页面据此如实说「需手工」） */
+  autoSniff?: { sniffed: Record<string, string>; candidates: Record<string, string[]> };
   /** 各路扫描的真实失败原因 */
   errors: string[];
   scannedAt: number;
@@ -130,14 +134,13 @@ export async function scanLocalAgents(signals?: DiscoverSignals): Promise<LocalA
 
   const hostOn = signalEnabled(signals, 'mcp') || signalEnabled(signals, 'proc') || signalEnabled(signals, 'hb');
   const mcpOn = signalEnabled(signals, 'mcp');
-  const [hostR, installR, mcpR] = await Promise.allSettled([
+  // 2026-12-13 通用接入（B 层）：MCP 扫描必须等安装扫描出结果——未登记配方的新装 Agent
+  // 要把自己的安装目录交给主进程做结构嗅探，扫不到目录就没法自动接入。
+  const [hostR, installR] = await Promise.allSettled([
     hostOn
       ? hostCall<HostScanResult>('hostScan:run')
       : Promise.resolve({ found: [], probes: {}, platform: 'win32', ok: true, scannedAt: Date.now() }),
     hostCall<HostInstallScan>('hostAgentDetect:run'),
-    mcpOn
-      ? hostCall<{ endpoint?: string; clients?: McpClientRow[] }>('mcp:clients', [currentSessionId()])
-      : Promise.resolve({ endpoint: MCP_ENDPOINT, clients: [] }),
   ]);
 
   const errors: string[] = [];
@@ -173,11 +176,38 @@ export async function scanLocalAgents(signals?: DiscoverSignals): Promise<LocalA
     errors.push(`安装痕迹探测失败：${installR.status === 'rejected' ? errText(installR.reason) : '无返回'}`);
   }
 
+  // 未登记配方、但能定位安装目录的新装 Agent → 交给主进程做 MCP 配置结构嗅探（B 层）。
+  // 已登记配方的客户端仍走原路径，不重复嗅探（避免对同一目录反复读文件）。
+  const genericAgents = installed
+    .filter((f) => typeof f.installDir === 'string' && f.installDir !== '' && !mcpSpecForAgent(f.agent))
+    .map((f) => ({ name: f.agent, dirs: [f.installDir as string] }));
+  const mcpR = mcpOn
+    ? await (async (): Promise<{
+      status: 'fulfilled';
+      value: {
+        endpoint?: string; clients?: McpClientRow[];
+        autoSniff?: { sniffed: Record<string, string>; candidates: Record<string, string[]> };
+      };
+    } | { status: 'rejected'; reason: unknown }> => {
+      try {
+        const v = await hostCall<{
+          endpoint?: string; clients?: McpClientRow[];
+          autoSniff?: { sniffed: Record<string, string>; candidates: Record<string, string[]> };
+        }>('mcp:clients', [currentSessionId(), genericAgents.length > 0 ? { genericAgents } : undefined]);
+        return { status: 'fulfilled', value: v };
+      } catch (e) {
+        return { status: 'rejected', reason: e };
+      }
+    })()
+    : { status: 'fulfilled' as const, value: { endpoint: MCP_ENDPOINT, clients: [] as McpClientRow[], autoSniff: undefined } };
+
   let mcpClients: McpClientRow[] = [];
   let endpoint = MCP_ENDPOINT;
+  let autoSniff: LocalAgentScan['autoSniff'];
   if (mcpR.status === 'fulfilled' && mcpR.value) {
     mcpClients = Array.isArray(mcpR.value.clients) ? mcpR.value.clients : [];
     if (typeof mcpR.value.endpoint === 'string' && mcpR.value.endpoint) endpoint = mcpR.value.endpoint;
+    if (mcpR.value.autoSniff) autoSniff = mcpR.value.autoSniff;
   } else {
     errors.push(`MCP 客户端配置扫描失败：${mcpR.status === 'rejected' ? errText(mcpR.reason) : '无返回'}`);
   }
@@ -187,8 +217,10 @@ export async function scanLocalAgents(signals?: DiscoverSignals): Promise<LocalA
   // 没有 live 就是「未验证」，不能把配置存在（wired）当成已连通。
   for (const d of discovered) {
     const spec = mcpSpecForAgent(d.name);
-    if (!spec) continue;
-    const row = mcpClients.find((c) => c.id === spec.id);
+    // 未登记配方 → 认结构嗅探出的运行时配方行（同名、auto=true），实测口径一致
+    const row = spec
+      ? mcpClients.find((c) => c.id === spec.id)
+      : mcpClients.find((c) => c.auto === true && c.name === d.name);
     if (row?.live) {
       d.mcp = {
         checked: true,
@@ -209,6 +241,7 @@ export async function scanLocalAgents(signals?: DiscoverSignals): Promise<LocalA
     installedProbes,
     mcpClients,
     endpoint,
+    ...(autoSniff ? { autoSniff } : {}),
     errors,
     scannedAt: Date.now(),
   };
@@ -239,50 +272,57 @@ export async function autoWireMcpForAgents(
     if (!key || seen.has(key)) continue;
     seen.add(key);
     const spec = mcpSpecForAgent(name);
-    if (!spec) continue; // 不是 MCP 客户端（如 Amp/iFlow）：无配置可写，不计入
-    if (!spec.writable) {
+    // 2026-12-13 通用接入：没登记配方时，认结构嗅探出的运行时配方（同名 + auto）。
+    // 都不是 MCP 客户端（如 Amp/iFlow）：无配置可写，不计入（与既有口径一致，不污染「需手工」名单）。
+    const autoRow = spec ? undefined : scan.mcpClients.find((c) => c.auto === true && c.name === name);
+    if (!spec && !autoRow) continue;
+    const clientId = spec ? spec.id : autoRow!.id;
+    const clientName = spec ? spec.name : autoRow!.name;
+    if (spec && !spec.writable) {
       summary.manual.push(spec.name);
       continue;
     }
-    const row = scan.mcpClients.find((c) => c.id === spec.id);
+    const row = spec
+      ? scan.mcpClients.find((c) => c.id === spec.id)
+      : autoRow;
     // 2026-12-12 方案 A：老配置虽是 wired，但缺 x-memagent-recall-gate: strict 时也要走一次
     // mcp:clientWire 补齐门禁头（wire 幂等，内容相同不写盘）。有门禁头才跳过，避免每次登录空写。
     if (row?.state === 'wired' && row.hasStrictGate !== false) {
-      summary.wired.push(spec.name);
+      summary.wired.push(clientName);
       continue;
     }
     if (row?.state === 'conflict') {
-      summary.failed.push({ client: spec.name, reason: `同名条目指向其它端点（${row.foundUrl ?? '未填写'}），拒绝覆盖` });
+      summary.failed.push({ client: clientName, reason: `同名条目指向其它端点（${row.foundUrl ?? '未填写'}），拒绝覆盖` });
       continue;
     }
     if (row?.state === 'invalid') {
-      summary.failed.push({ client: spec.name, reason: `配置文件无法解析：${row.error ?? '格式错误'}` });
+      summary.failed.push({ client: clientName, reason: `配置文件无法解析：${row.error ?? '格式错误'}` });
       continue;
     }
     if (scan.capability === 'none') {
-      summary.failed.push({ client: spec.name, reason: '浏览器模式无法写本机配置' });
+      summary.failed.push({ client: clientName, reason: '浏览器模式无法写本机配置' });
       continue;
     }
     if (!session.sid) {
-      summary.failed.push({ client: spec.name, reason: '无登录会话，无法校验管理员权限' });
+      summary.failed.push({ client: clientName, reason: '无登录会话，无法校验管理员权限' });
       continue;
     }
     if (session.role !== 'admin') {
-      summary.failed.push({ client: spec.name, reason: '需管理员权限才能写入 MCP 配置' });
+      summary.failed.push({ client: clientName, reason: '需管理员权限才能写入 MCP 配置' });
       continue;
     }
     try {
       const r = await hostCall<{ ok: boolean; changed?: boolean; error?: string }>(
-        'mcp:clientWire', [spec.id, session.sid],
+        'mcp:clientWire', [clientId, session.sid],
       );
       if (r?.ok) {
-        summary.wired.push(spec.name);
-        if (r.changed) summary.changed.push(spec.name);
+        summary.wired.push(clientName);
+        if (r.changed) summary.changed.push(clientName);
       } else {
-        summary.failed.push({ client: spec.name, reason: r?.error ?? '写入失败（未知原因）' });
+        summary.failed.push({ client: clientName, reason: r?.error ?? '写入失败（未知原因）' });
       }
     } catch (e) {
-      summary.failed.push({ client: spec.name, reason: `写入失败：${errText(e)}` });
+      summary.failed.push({ client: clientName, reason: `写入失败：${errText(e)}` });
     }
   }
   return summary;

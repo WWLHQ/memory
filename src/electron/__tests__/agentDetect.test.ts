@@ -6,8 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import {
-  UNINSTALL_KEYS, dirHasExecutable, firstExistingFile, matchNamesToAgents, matchUninstallRows, mergeInstallEvidence, parseRegQueryOutput, parseUninstallOutput,
-  uninstallHit, uninstallKeywords,
+  UNINSTALL_KEYS, dirHasExecutable, firstExistingFile, genericAgentsFromUninstall, installDirOfUninstallRow,
+  looksLikeAgentName, matchNamesToAgents, matchUninstallRows, mergeInstallEvidence, parseRegQueryOutput,
+  parseUninstallOutput, uninstallHit, uninstallKeywords,
 } from '../agentDetect.ts';
 
 // 2026-12-12：商店版 Hermes Agent 是 MSIX，exe 在 WindowsApps 里不可枚举 →
@@ -232,5 +233,89 @@ describe('安装证据强度（防「没装也显示已装」）', () => {
       hit('Codex', 'cli', 'C:/npm/codex'),
     ]]);
     expect(rank[0].via).toBe('cli');
+  });
+});
+
+// 2026-12-13 通用接入（A 层）：新装 Agent 不必改代码也能成卡。
+// 两道门槛：名字带 Agent 语义 + 能推出真实存在的安装目录；聊天类桌面端一律排除。
+describe('通用卸载项识别（新装 Agent 自动成卡）', () => {
+  test('名字线索：Agent 语义命中，普通软件/聊天类不命中', () => {
+    expect(looksLikeAgentName('Acme Agent Studio')).toBe(true);
+    expect(looksLikeAgentName('某厂商 智能助手')).toBe(true);
+    expect(looksLikeAgentName('Microsoft Visual C++ Redistributable')).toBe(false);
+    expect(looksLikeAgentName('Google Chrome')).toBe(false);
+    expect(looksLikeAgentName('豆包')).toBe(false); // 聊天类，无 agent 语义
+    // 2026-12-13 用户驳回后的修正：assistant / 助手 是消费者软件的重灾区，不再算 Agent 线索
+    expect(looksLikeAgentName('Logi Download Assistant')).toBe(false);
+    expect(looksLikeAgentName('MiPhoneAssistant 助手')).toBe(false);
+  });
+
+  test('安装目录推导：InstallLocation 优先，缺失时从 DisplayIcon/UninstallString 的 exe 反推', () => {
+    const d = mkdtempSync(join(tmpdir(), 'generic-install-'));
+    try {
+      expect(installDirOfUninstallRow({ InstallLocation: d })).toBe(d.replace(/\\/g, '/'));
+      expect(installDirOfUninstallRow({
+        DisplayIcon: `${join(d, 'app.exe')},0`,
+      })).toBe(d.replace(/\\/g, '/'));
+      expect(installDirOfUninstallRow({ DisplayName: 'x' })).toBeNull();
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  test('未登记指纹的新 Agent 能成卡（须有 MCP 配置面证据）；已登记名字与聊天类被排除', () => {
+    const d = mkdtempSync(join(tmpdir(), 'generic-card-'));
+    try {
+      // 证据：安装目录里真有 MCP 服务表
+      writeFileSync(join(d, 'mcp.json'), JSON.stringify({ mcpServers: { svc: { url: 'http://x' } } }));
+      const rows = [
+        { DisplayName: 'Acme Agent Studio', InstallLocation: d },
+        { DisplayName: 'Claude Code', InstallLocation: d },
+        { DisplayName: '豆包', InstallLocation: d },
+        { DisplayName: 'Google Chrome', InstallLocation: d },
+      ];
+      const found = genericAgentsFromUninstall(rows, ['Claude Code']);
+      expect(found).toHaveLength(1);
+      expect(found[0]).toMatchObject({ agent: 'Acme Agent Studio', via: 'uninstall', installDir: d.replace(/\\/g, '/') });
+      expect(found[0].label).toContain('自动识别');
+      expect(found[0].source).toContain('证据:MCP');
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  test('只有会话结构证据（无 MCP 配置）也能成卡，source 写明是会话结构', () => {
+    const d = mkdtempSync(join(tmpdir(), 'generic-session-'));
+    try {
+      writeFileSync(join(d, 'chat.jsonl'), `${JSON.stringify({ role: 'user', content: 'hi' })}\n`);
+      const found = genericAgentsFromUninstall([{ DisplayName: 'Notes Agent', InstallLocation: d }]);
+      expect(found).toHaveLength(1);
+      expect(found[0].source).toContain('证据:会话结构');
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  test('回归：罗技下载器/小米手机助手这类「名字带 Assistant/助手」的软件不成卡（无接入面也无采集面）', () => {
+    const d = mkdtempSync(join(tmpdir(), 'generic-not-agent-'));
+    try {
+      // 普通软件的安装目录：只有自己的资源与日志，没有 MCP 服务表、没有会话记录
+      writeFileSync(join(d, 'settings.json'), JSON.stringify({ autoUpdate: true }));
+      writeFileSync(join(d, 'readme.md'), '# Download Assistant\n普通说明文档\n');
+      const found = genericAgentsFromUninstall([
+        { DisplayName: 'Logi Download Assistant', InstallLocation: d },
+        { DisplayName: 'MiPhoneAssistant 助手', InstallLocation: d },
+      ]);
+      expect(found).toEqual([]);
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  test('推不出真实安装目录的条目不成卡（无法嗅探=不能接入，不造假）', () => {
+    const found = genericAgentsFromUninstall([
+      { DisplayName: 'Ghost Agent', InstallLocation: 'Z:\\no\\such\\dir' },
+    ]);
+    expect(found).toEqual([]);
   });
 });

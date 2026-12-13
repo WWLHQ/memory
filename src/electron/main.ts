@@ -58,7 +58,8 @@ import {
 } from './browserLaunch.ts';
 import { AUDIT_FILE_NAME } from '../core/memagent/auditLog.ts';
 import { detectLocalAgents, hostAgentConfig } from './agentDetect.ts';
-import { applyRecallEvidence, enableMcpClient, inheritedHostOf, readStoredToken, scanMcpClients, snippetForClient, wireMcpClient } from './mcpClients.ts';
+import { applyRecallEvidence, enableMcpClient, inheritedHostOf, readStoredToken, scanMcpClients, setAutoMcpSpecs, snippetForClient, wireMcpClient } from './mcpClients.ts';
+import { buildAutoMcpSpecs, genericUserDirs } from './mcpSniff.ts';
 import { resolveRecallCardSource } from './dshProfile.ts';
 import { attachLiveProbe } from './mcpProbe.ts';
 import { probeRunningClients } from './clientProcess.ts';
@@ -1262,10 +1263,32 @@ function registerMcpClientsIpc(token: string): void {
       endpoint: MCP_ENDPOINT,
     };
   };
-  handleIpc(IPC.mcpClients, async (_e, sessionId?: string, opts?: { fast?: boolean }) => {
+  handleIpc(IPC.mcpClients, async (_e, sessionId?: string, opts?: { fast?: boolean; genericAgents?: Array<{ name: string; dirs: string[] }> }) => {
     // ②本地诊断：MCP 客户端配置扫描只读本机文件（配置路径/开关/运行态），不涉及账号或租户数据，
     // 因此不再要求登录——登录前也能看开关状态（此前重启后未登录会显示「未知」）。审计证据取不到则退回纯文件口径。
     void sessionId;
+    // 2026-12-13 通用接入（B 层）：未登记配方的新装 Agent，按安装目录/用户目录做结构嗅探——
+    // 只有真的读到 mcpServers/mcp_servers 服务表才生成 `auto:<slug>` 运行时配方；
+    // 读不到不造假，只回候选文件清单，由页面如实标「需手工」。
+    let autoSniff: { sniffed: Record<string, string>; candidates: Record<string, string[]> } =
+      { sniffed: {}, candidates: {} };
+    if (Array.isArray(opts?.genericAgents) && opts.genericAgents.length > 0) {
+      try {
+        const built = buildAutoMcpSpecs(opts.genericAgents.map((a) => ({
+          name: a.name, dirs: [...a.dirs, ...genericUserDirs(a.name)],
+        })));
+        setAutoMcpSpecs(built.specs);
+        autoSniff = { sniffed: built.sniffed, candidates: built.candidates };
+      } catch (e) {
+        // 嗅探失败不得影响既有客户端扫描：清空运行时配方并记录真实原因
+        setAutoMcpSpecs([]);
+        actionLog('mcp', 'client-sniff-failed', { error: String((e as Error)?.message ?? e) }, { level: 'warn' });
+      }
+    } else {
+      // 不带 genericAgents 的调用（MCP 面板自身刷新 / 首页快读）**不清空**上次嗅探结果：
+      // 否则自动识别的行刚出现又被下一次单路刷新抹掉，用户永远看不到、也点不到接入。
+      // 名单的更新只发生在接入流程带 genericAgents 的真实扫描里。
+    }
     // 2026-11-22 首页快读：首页「MCP 接入」卡只读配置面（路径/开关/证据），不展示运行态与实测连通。
     // fast=true 跳过 tasklist（同步子进程，实测 0.45–0.5s）与逐客户端 tools/list 探活（最坏数秒），
     // 避免首页首次读数被这两项拖住；「MCP 接入」页仍走完整扫描，数据不缩水。
@@ -1290,7 +1313,7 @@ function registerMcpClientsIpc(token: string): void {
     // 为什么必须实测：令牌轮换后 6 个客户端全 401，而 state 是读配置推的、页面照样全绿（当天真实事故）。
     // 同令牌只探一次（多数客户端共用一份），无文件面的客户端不探、如实留空。只读探活，令牌绝不进日志。
     try {
-      if (fast) return scan;
+      if (fast) return { ...scan, autoSniff };
       // stdio 客户端配置里没有令牌可读——但它用的就是**当前令牌**（桥接脚本现读同一份 keys/mcp-token.txt），
       // 所以对它们用现役令牌实测才等价于「它启动后能不能调通」；http 客户端仍只认它自己配置里的那份。
       const stdioIds = new Set(scan.clients.filter((c) => c.transport === 'stdio').map((c) => c.id));
@@ -1330,7 +1353,7 @@ function registerMcpClientsIpc(token: string): void {
         }, { level: 'warn' });
       }
     } catch { /* 探活是增强信息：失败不得影响扫描本身 */ }
-    return scan;
+    return { ...scan, autoSniff };
   });
   // 第 3 个参数 = 传输形态（'stdio' 输出**不含令牌**的启动命令片段；缺省/其它 = 原 HTTP 片段）
   handleIpc(IPC.mcpClientSnippet, (_e, id: unknown, sessionId?: string, mode?: unknown) => {

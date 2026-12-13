@@ -45,7 +45,10 @@ export type McpClientId =
   | 'deepseek-harness'
   | 'scnet'
   | 'hermes'
-  | 'hermes-agent';
+  | 'hermes-agent'
+  // 2026-12-13 通用接入：未登记配方的新装 Agent 由结构嗅探生成运行时配方，
+  // id 形如 `auto:<名字 slug>`（只在主进程内存里存在，不写进 MCP_CLIENT_SPECS）。
+  | `auto:${string}`;
 
 /** yaml = 插件式 YAML（deepseek harness 的 `~/.dsh/profiles/desktop/cordis.patch.yml`：
  *  不是一个 mcpServers 表，而是一条 `- insert: - id: memagent-mcp / name: @deepseek-ai/dsh-mcp-client /

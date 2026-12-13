@@ -1643,12 +1643,17 @@ export function agentSessionInventory(agents: readonly string[], o: DefaultSourc
     const key = normalizeAgentName(raw);
     const rule = AGENT_SESSION_RULES[key];
     if (!rule) {
+      // 2026-12-13 通用覆盖：未登记适配器的 Agent 若被结构嗅探命中，同样算「已可采集」。
+      const source = registered.get(genericSessionSourceName(raw));
+      if (source?.dir && existsSync(source.dir)) {
+        return { agent: raw, state: 'source', sources: [source.name], paths: [source.dir] };
+      }
       return {
         agent: raw,
         state: 'no_store',
         sources: [],
         paths: [],
-        reason: '该 Agent 尚未登记会话适配器（可在 sessionCollector 的 AGENT_SESSION_RULES 增加映射）',
+        reason: '该 Agent 尚未登记会话适配器，且本机未嗅探到结构可识别的会话文件（JSONL/Markdown）',
       };
     }
     const live = rule.sources.filter((name) => {
@@ -1734,6 +1739,12 @@ export function buildAgentCoverage(
     };
   });
 }
+
+import { genericSessionDirs, genericSessionSourceName, sniffSessionStore } from './sessionSniff.ts';
+
+// 通用会话库结构嗅探的具体判据住在 sessionSniff.ts（electron/agentDetect 建卡时用同一份，
+// 避免「建卡」与「能采集」两套口径）；这里只做转发，保持既有导出名不变。
+export { genericSessionDirs, genericSessionSourceName, sniffSessionStore };
 
 /**
  * 自动探测本机各 Agent 的真实会话日志位置（不造假：只返回确实存在的目录）。
@@ -1837,6 +1848,34 @@ export function defaultAgentSources(o: DefaultSourcesOpts = {}): SessionLogSourc
       category: spec.category,
       ...(spec.filePattern ? { filePattern: spec.filePattern } : {}),
     });
+  }
+  // 通用会话库嗅探（2026-12-13）：白名单里有、但没登记映射的 Agent，
+  // 按名字推导候选目录并做**结构**识别（JSONL/Markdown）。命中才注册采集源；
+  // 未命中不注册 —— 由 agentSessionInventory 如实报「未嗅探到会话文件」。
+  if (o.agents && o.agents.length > 0) {
+    const mapped = new Set(Object.keys(agentSourceMap).map((n) => n.trim().toLowerCase()));
+    const taken = new Set(out.map((s) => s.name));
+    for (const name of o.agents) {
+      const key = name.trim().toLowerCase();
+      if (!key || mapped.has(key)) continue;
+      const sourceName = genericSessionSourceName(name);
+      if (taken.has(sourceName)) continue;
+      for (const dir of genericSessionDirs(name, home)) {
+        const hit = sniffSessionStore(dir);
+        if (!hit) continue;
+        taken.add(sourceName);
+        out.push({
+          name: sourceName,
+          parser: hit.parser,
+          dir: hit.dir,
+          recursive: true,
+          maxDepth: 3,
+          category: 'context',
+          filePattern: hit.parser === 'jsonl' ? /\.jsonl$/ : /\.md$/,
+        });
+        break;
+      }
+    }
   }
   return out;
 }

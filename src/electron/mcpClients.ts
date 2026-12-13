@@ -8,7 +8,7 @@ import {
   MCP_CLIENT_HEADER_NAME, MCP_CLIENT_SPECS, MCP_ENDPOINT, MCP_RECALL_GATE_HEADER_NAME,
   MCP_RECALL_GATE_HEADER_VALUE, mergeMcpJsonConfig, mergeMcpTomlConfig,
   mergeMcpYamlConfig, mergeMcpYamlMapConfig,
-  normalizeConfigText, probeClientConfig, renderMcpSnippet, specOfMcpClient,
+  normalizeConfigText, probeClientConfig, renderMcpSnippet,
   type McpClientSpec, type McpStdioTarget, type McpTransport, type McpWireState,
 } from '../agentOnboard/mcpClients.ts';
 import type { BadgeClass } from '../types/agentOnboard.ts';
@@ -18,6 +18,31 @@ import { installRecallCard, planDshPackage, probeDshProfile, resolveDshProfile, 
 
 /** 单文件读取上限：超过视为异常配置（.claude.json 正常可达数 MB） */
 const MAX_CONFIG_BYTES = 8 * 1024 * 1024;
+
+/**
+ * 运行时配方注册表（2026-12-13 通用接入）：
+ * 新装 Agent 没有登记在 MCP_CLIENT_SPECS 里，但安装目录里确实读到了 MCP 服务表 →
+ * 由 mcpSniff 生成一条 `auto:<slug>` 配方，登记在这里供本次扫描与一键写入使用。
+ * 只在主进程内存里：重启后按同一名字重新嗅探即可复现同一个 id（不落盘、不引入新配置文件）。
+ */
+let AUTO_SPECS: McpClientSpec[] = [];
+
+/** 用最新嗅探结果替换运行时配方（每次 mcp:clients 扫描前调用） */
+export function setAutoMcpSpecs(specs: readonly McpClientSpec[]): void {
+  AUTO_SPECS = [...specs];
+}
+
+/** 本机当前生效的运行时配方（只读副本，供 UI/诊断查看，不含凭据） */
+export function listAutoMcpSpecs(): McpClientSpec[] {
+  return [...AUTO_SPECS];
+}
+
+/** id → 配方：先查登记表，再查运行时嗅探表；都没有才抛（与 specOfMcpClient 同口径） */
+export function resolveMcpSpec(id: string): McpClientSpec {
+  const spec = MCP_CLIENT_SPECS.find((s) => s.id === id) ?? AUTO_SPECS.find((s) => s.id === id);
+  if (!spec) throw new Error(`未知 MCP 客户端：${id}`);
+  return spec;
+}
 
 /** 批次26-B P2-15：每个配置文件最多保留的备份份数（备份含明文令牌，不能无限累积） */
 const MAX_BACKUPS_PER_CONFIG = 3;
@@ -74,6 +99,9 @@ export interface McpClientStatus extends LiveProbeFields {
   badge: BadgeClass;
   format: McpClientSpec['format'];
   writable: boolean;
+  /** true = 结构嗅探出来的运行时配方（`auto:<slug>`）：新装 Agent 没有登记配方，但在安装目录
+   *  里读到了 MCP 服务表。UI 据此标「自动识别」，写配置走同一条备份+原子替换路径。 */
+  auto?: boolean;
   /** 2026-12-12 方案 A：配置是否已声明严格召回门禁头（false = 老配置，一键接入补齐） */
   hasStrictGate?: boolean;
   /** 配置文件的展示路径（~ 开头）；null = 该客户端无稳定路径 */
@@ -370,7 +398,7 @@ export function scanMcpClients(options: {
   const home = options.home ?? homedir();
   const appData = options.appData ?? resolveAppDataDir(home);
   const endpoint = options.endpoint ?? MCP_ENDPOINT;
-  const clients: McpClientStatus[] = MCP_CLIENT_SPECS.map((spec) => {
+  const clients: McpClientStatus[] = [...MCP_CLIENT_SPECS, ...AUTO_SPECS].map((spec) => {
     const path = resolveSpecConfigPath(spec, home, appData);
     // 展示路径：候选解析过的（配置在安装目录里，如 Hermes）显示真实落地位置，否则用配方里的 `~/…` 写法
     const displayPath = spec.configPath
@@ -400,6 +428,8 @@ export function scanMcpClients(options: {
     const base = {
       id: spec.id, name: spec.name, badge: spec.badge, format: spec.format, writable: spec.writable,
       displayPath, path, installed, installEvidence, rulesHint: spec.rulesHint,
+      // 2026-12-13：结构嗅探出来的运行时配方（不是登记表里的客户端）——UI 据此标「自动识别」
+      ...(spec.id.startsWith('auto:') ? { auto: true as const } : {}),
       ...(configMtime !== undefined ? { configMtime } : {}),
       ...(configSize !== undefined ? { configSize } : {}),
       ...(spec.note ? { note: spec.note } : {}),
@@ -465,7 +495,7 @@ export function scanMcpClients(options: {
   // 批次28-B：宿主继承 —— 无独立 MCP 配置面的客户端随宿主 mcpServers 下发（如 deepseek harness 随 Qoder），
   // 接入状态如实取宿主扫描结果；宿主未接入时给出「一键适配宿主即自动接通」的指引，不伪造已接入。
   const byId = new Map(clients.map((c) => [c.id, c]));
-  for (const spec of MCP_CLIENT_SPECS) {
+  for (const spec of [...MCP_CLIENT_SPECS, ...AUTO_SPECS]) {
     if (!spec.inheritsFrom) continue;
     const host = byId.get(spec.inheritsFrom);
     const self = byId.get(spec.id);
@@ -499,7 +529,7 @@ export function scanMcpClients(options: {
 export function snippetForClient(
   id: string, token: string, endpoint = MCP_ENDPOINT, stdio?: McpStdioTarget,
 ): string {
-  const spec = specOfMcpClient(id);
+  const spec = resolveMcpSpec(id);
   return renderMcpSnippet(spec, endpoint, token, stdio);
 }
 
@@ -507,7 +537,7 @@ export function snippetForClient(
  *  main.ts 用它给「实测连通」标口径（宿主的令牌 ⇒ via='host'）。 */
 export function inheritedHostOf(id: string): string | undefined {
   try {
-    return specOfMcpClient(id).inheritsFrom;
+    return resolveMcpSpec(id).inheritsFrom;
   } catch {
     return undefined;
   }
@@ -525,7 +555,7 @@ export function readStoredToken(
 ): string | null {
   let spec: McpClientSpec;
   try {
-    spec = specOfMcpClient(id);
+    spec = resolveMcpSpec(id);
   } catch {
     return null;
   }
@@ -565,7 +595,7 @@ function wireMcpRow(
     pluginSourceDir?: string;
   } = {},
 ): McpWireResult {
-  const spec = specOfMcpClient(id);
+  const spec = resolveMcpSpec(id);
   // 批次28-B：宿主继承客户端（configPath=null + inheritsFrom）的一键接入 = 委托宿主真实写入，
   // 宿主配置文件接通后本客户端随宿主下发自动生效 —— 不让用户手工配置。
   if (!spec.configPath && spec.inheritsFrom) {
@@ -706,7 +736,7 @@ export function enableMcpClient(
 ): McpWireResult {
   let spec: McpClientSpec;
   try {
-    spec = specOfMcpClient(id);
+    spec = resolveMcpSpec(id);
   } catch (e) {
     return { ok: false, error: String((e as Error)?.message ?? e) };
   }

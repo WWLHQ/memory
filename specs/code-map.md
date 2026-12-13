@@ -3014,3 +3014,18 @@ status: draft
 
 > A 门禁：定向 3 套件 42/42 + typecheck 过。B 证据：四卡真实读数不变，仅文案口径修正。
 > C 变异：把 g2 卡名临时改回「效率提升」→ 靶点用例红灯（期望「记忆命中总量」实得「效率提升」），还原后 21/21 绿。
+
+### 批次102（2026-12-13）：未登记 Agent 的通用自动接入（三层）
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| A 通用成卡：注册表卸载项 → **必须有结构证据才建卡**（安装目录里真读到 `mcpServers`/`mcp_servers` 服务表 = 可接入；或名字带 Agent 语义且真有会话结构 = 可采集）；名字线索只作预筛（**assistant/助手/助理 已剔除**，它们是罗技/小米这类消费者软件的重灾区）；聊天类桌面端与已登记指纹命中的行排除 | `electron/agentDetect.ts`（`looksLikeAgentName` / `installDirOfUninstallRow` / `genericAgentsFromUninstall`；`probeUninstall` 合并） | `electron/__tests__/agentDetect.test.ts`「通用卸载项识别」6 例（含 Logi/MiPhone 回归） |
+| B 通用 MCP 嗅探：安装目录 + `%APPDATA%/<名字>` / `~/.<slug>` 里找候选配置文件，**只有真读到 `mcpServers`/`mcp_servers` 服务表**才生成运行时配方 `auto:<slug>`；未命中只回候选清单 | `electron/mcpSniff.ts`（`detectMcpSurface` / `sniffMcpConfig` / `genericUserDirs` / `buildAutoMcpSpecs`） | `electron/__tests__/mcpSniff.test.ts` 7 例 |
+| B 接线：运行时配方注册表 + 按 id 解析（含一键写配置），`mcp:clients` 接收 `genericAgents` 并回 `autoSniff` | `electron/mcpClients.ts`（`setAutoMcpSpecs` / `resolveMcpSpec` / `scanMcpClients`）、`electron/main.ts`（`IPC.mcpClients`） | `electron/__tests__/mcpClients.test.ts`、`web/shared/__tests__/mcpSwitchFlow.test.ts` |
+| B 渲染侧：先安装扫描再 MCP 扫描（把安装目录带下去）；`auto` 行按同名匹配进卡片实测；一键接入按 `auto:` id 写入（不再「未收录直接跳过」） | `web/AgentOnboard/autoDiscovery.ts` | `web/AgentOnboard/__tests__/autoDiscovery.test.ts`「通用接入（结构嗅探配方）」2 例 |
+| C 通用采集：未登记适配器的 Agent 按名字推导候选目录，**结构**命中 JSONL（role+content）或 Markdown（`## User/## Assistant`）才注册采集源；覆盖表如实返回 `source`/`no_store`（原因写「未嗅探到」） | `core/memagent/sessionCollector.ts`（`sniffSessionStore` / `genericSessionDirs` / `genericSessionSourceName`；`defaultAgentSources`、`agentSessionInventory`） | `core/memagent/__tests__/sessionSniff.test.ts` 6 例 |
+| 顺手修正历史红灯：`coreHome` 效果卡断言 `次命中` → `条命中`（批次101 已改生产文案，测试未同步） | `web/Home/__tests__/coreHome.test.ts` | 该套件 32/32 |
+
+> A 门禁：`npm run test:gate` 462 文件 / 5794 例全过（片4 原生崩溃 0xC0000409 按口径重试一次通过）；typecheck + oxlint 过；索引重建后 `--check` 过。
+> B 证据：A/B/C 三层各有「命中原样接入」与「不命中如实降级」的正反用例；`mcp:clients` 收到的 `genericAgents` 与 `autoSniff` 有断言。
+> C 变异：① `looksLikeAgentName` 临时改 `return true` → agentDetect 2 例红灯；② JSON 判定去掉服务表判据 → mcpSniff 3 例红灯；③ Markdown 判定改成「非空即会话」→ sessionSniff 1 例红灯；均原样还原后绿。

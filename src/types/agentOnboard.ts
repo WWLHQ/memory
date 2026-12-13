@@ -233,6 +233,8 @@ export interface InstalledAgent {
   version?: string;
   badge: BadgeClass;
   label: string;
+  /** 安装目录（2026-12-13 通用接入）：未登记配方的新装 Agent 用它做 MCP 配置嗅探 */
+  installDir?: string;
 }
 
 /** 一键接入发现结果（对齐原型 DISCOVERED） */
