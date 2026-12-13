@@ -606,31 +606,18 @@ describe('千问 workbench 改版：站点专用侧栏选择器', () => {
 
   // 2026-11-30 14:35 实测：Kimi 侧栏修好后 10 条全 nav-no-content:c2（地址跳了正文 0）。
   // 真根因：详情页消息行是 div.chat-content-item-user / -assistant，旧选择器一条都不匹配。
-  // 用真实快照（debug-kimi.html）做回归：修复前 0 条、修复后必须 ≥10 条且首条是 user。
-  it('Kimi：真实详情页快照必须抽到对话正文（chat-content-item-user/-assistant）', () => {
-    const snapshot = 'D:/MultiAgent Memory/webchat-auto-collect/debug-kimi.html';
-    let html = '';
-    try { html = readFileSync(snapshot, 'utf8'); } catch { /* 无快照时用例靠下面的构造兜底 */ }
-    if (!html) {
-      html = `<div class="chat-content-list">
-        <div class="chat-content-item chat-content-item-user"><span class="user-content__text">设计一台输送机</span></div>
-        <div class="chat-content-item chat-content-item-assistant"><div class="markdown"><p>收到，我来分析。</p></div></div>
-      </div>`;
-    }
-    // 只取真实快照里 chat-content-list 那一段：仍是真 DOM，但避免 90 万字符整页塞 jsdom 在全量并发下拖过 5s 超时。
-    const at = html.indexOf('class="chat-content-list"');
-    const start = at >= 0 ? html.lastIndexOf('<div', at) : -1;
-    const slice = start >= 0 ? html.slice(start, start + 60_000) : html.slice(0, 60_000);
-    document.body.innerHTML = slice;
+  // 2026-12-13：原用例读外部活文件 debug-kimi.html（采集器每次重写都可能换掉 DOM，已实测重写后
+  // 无 chat-content-list → 解析 0 条假红），改为仓库内固定 fixture，只验「真实结构能被解析」。
+  it('Kimi：真实详情页结构必须抽到对话正文（chat-content-item-user/-assistant）', () => {
+    const fixture = resolve(process.cwd(), 'src/electron/__tests__/fixtures/kimi-chat-content.html');
+    document.body.innerHTML = readFileSync(fixture, 'utf8');
     const msgs = core.extractMessages(document, 'kimi') as Array<{ role: string; text: string }>;
-    // 2026-11-30：快照是**活文件**（自动采集会重写 debug-kimi.html，虚拟列表起点也可能不在首条），
-    // 所以这里只钉「解析得出来、两种角色都在、正文非空」；「会话首条必须是 user」改为下面用构造 DOM 钉死，
-    // 否则真实快照一重抓就红（已实测两个版本一个 user 开头、一个 assistant 开头）。
-    expect(msgs.length).toBeGreaterThanOrEqual(2);
-    expect(msgs.some((m) => m.role === 'user')).toBe(true);
-    expect(msgs.some((m) => m.role === 'assistant')).toBe(true);
-    expect(msgs[0].text.length).toBeGreaterThan(0);
-  }, 20_000);
+    expect(msgs.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user', 'assistant']);
+    expect(msgs[0].text).toBe('设计一台输送机的传动方案');
+    expect(msgs[1].text).toContain('电机 + 减速机 + 链轮');
+    // 工具栏「复制」是按钮，cleanText 必须剥掉，不能混进正文
+    expect(msgs.every((m) => !m.text.includes('复制'))).toBe(true);
+  });
 
   it('Kimi：会话首条 user → 角色顺序稳定（构造 DOM，不依赖外部快照）', () => {
     document.body.innerHTML = `<div class="chat-content-list">

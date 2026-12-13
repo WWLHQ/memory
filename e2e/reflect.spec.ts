@@ -45,19 +45,25 @@ test.describe('记忆反思工作台', () => {
     await expect(kpiValues).toHaveCount(4);
     for (let i = 0; i < 4; i += 1) await expect(kpiValues.nth(i)).toHaveText('不可用');
     await page.getByLabel(/希望记忆反思回答什么/).fill('总结真实账本');
-    await page.getByRole('button', { name: '开始只读反思' }).click();
+    // 2026-12-13：主按钮文案已从「开始只读反思」改为「开始反思」（busy 时「正在综合…」），按 testid 定位
+    await page.getByTestId('reflect-run').click();
     await expect(page.getByRole('alert')).toContainText('宿主能力不可用');
     await expect(page.getByTestId('reflect-result')).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 
-  test('未开放的写回与审批明确标注，不提供假执行入口', async ({ page }) => {
+  test('写回与审批按身份如实标注，不提供假执行入口', async ({ page }) => {
     await page.goto(REFLECT);
     await expect(page.getByTestId('reflect-page')).toBeVisible();
+    // 2026-12-08 起自动写回默认免审批、审批与执行按身份开放（S2 已落地），页面不再标「未开放」；
+    // 现在要钉的是「能力标注与真实权限一致，不造假可用入口」
     await expect(page.getByText(/自动写回/)).toBeVisible();
+    await expect(page.getByText(/默认免审批/)).toBeVisible();
     await expect(page.getByText(/提案审批与执行/)).toBeVisible();
-    await expect(page.getByText('未开放', { exact: true })).toHaveCount(2);
-    await expect(page.getByRole('button', { name: /生成净化提案|审批并执行|回滚/ })).toHaveCount(0);
+    // 未登录：如实标「需登录」，审批/执行按钮即使渲染也必须禁用
+    await expect(page.getByText('需登录', { exact: true }).first()).toBeVisible();
+    const approve = page.getByTestId('reflect-approve');
+    if (await approve.count()) await expect(approve.first()).toBeDisabled();
   });
 
   test('状态页按确认稿呈现四张卡片且不伪造模型失败', async ({ page }) => {
@@ -67,7 +73,8 @@ test.describe('记忆反思工作台', () => {
     await page.getByRole('button', { name: '状态', exact: true }).click();
     const view = page.getByTestId('reflect-status-view');
     const cards = view.locator('.reflect-grid-equal > .reflect-card');
-    await expect(cards).toHaveCount(4);
+    // 2026-12-13：状态页新增「SLO 观察（7 天窗口）」第五张真读卡；四张核心卡仍在
+    await expect(cards).toHaveCount(5);
     const boxes = await cards.evaluateAll((els) => els.map((el) => {
       const rect = el.getBoundingClientRect();
       return { x: rect.x, y: rect.y };

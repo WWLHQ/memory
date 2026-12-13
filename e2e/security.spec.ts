@@ -126,10 +126,10 @@ test.describe('账号与安全页 · 未登录（只读门禁）', () => {
     // 审计页：未登录封存按钮禁用
     await secTab(page, 4);
     await expect(page.locator('[data-testid="security-chain-reseal"]')).toBeDisabled();
-    // 快捷入口真跳转
+    // 快捷入口真跳转：概览 L0 行「去处理」落到 L0 管理卡（概览页 security-jump-policy 入口已随重构移除）
     await secTab(page, 0);
-    await page.locator('[data-testid="security-jump-policy"]').click();
-    await expect(page.locator('[data-testid="pwd-upper"]')).toBeVisible();
+    await page.locator('[data-testid="sec-l0-action"]').click();
+    await expect(page.locator('[data-testid="l0-admin-card"]')).toBeVisible();
   });
 });
 

@@ -36,7 +36,9 @@ async function useSession(page: Page, sid: string): Promise<void> {
 }
 
 /** 切到指定页签（0 记忆策略 / 1 召回 / 2 成本与队列 / 3 系统 / 4 高级） */
-async function paramsTab(page: Page, i: 0 | 1 | 2 | 3 | 4): Promise<void> {
+// 2026-12-13：页签已从 4 个扩到 6 个（0 记忆策略 / 1 召回 / 2 反思 / 3 成本与队列 / 4 系统 / 5 高级），
+// 调用点的 index 已按语义整体校准；不要再用「第几个」记忆，一律对照 `ParamsPage.TABS`。
+async function paramsTab(page: Page, i: 0 | 1 | 2 | 3 | 4 | 5): Promise<void> {
   await page.locator(`[data-testid="params-tab-${i}"]`).click();
   await expect(page.locator(`[data-testid="params-tab-${i}"]`)).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator(`[data-testid="params-pane-${i}"]`)).toBeVisible();
@@ -65,7 +67,7 @@ test.describe('全局参数页', () => {
 
   test('系统页签可见独立的「跨 Agent 共享」卡片；纯浏览器如实报不可用，不伪造 rev', async ({ page }) => {
     await page.goto(APP);
-    await paramsTab(page, 3);
+    await paramsTab(page, 4);
     const share = page.locator('[data-testid="param-group-share"]');
     await expect(share.getByRole('heading', { name: '跨 Agent 共享' })).toBeVisible();
     await expect(page.locator('[data-testid="param-group-data"]')).not.toContainText('跨 Agent 共享');
@@ -86,7 +88,7 @@ test.describe('全局参数页', () => {
     await expect(page.locator('[data-testid="param-group-taxonomy"]')).toContainText('只读');
 
     // 成本与队列页签：单价全局一份，首页与召回共用
-    await paramsTab(page, 2);
+    await paramsTab(page, 3);
     const costNote = page.locator('[data-testid="cost-scope-note"]');
     await expect(costNote).toBeVisible();
     await expect(costNote).toContainText('首页与召回共用');
@@ -111,7 +113,7 @@ test.describe('全局参数页', () => {
     }
 
     // 顶部摘要：参数量 / 生效范围 / 未保存改动（跨页签常驻）
-    await expect(page.locator('[data-testid="sum-param-count"]')).toContainText('22');
+    await expect(page.locator('[data-testid="sum-param-count"]')).toContainText('26');
     await expect(page.locator('[data-testid="sum-scope"]')).toContainText('范围');
     await expect(page.locator('[data-testid="sum-dirty"]')).toContainText('与内核快照一致');
 
@@ -140,7 +142,7 @@ test.describe('全局参数页', () => {
 
   test('高级页签：开发者模式权重和/payload/NM 校验', async ({ page }) => {
     await page.goto(APP);
-    await paramsTab(page, 4);
+    await paramsTab(page, 5);
     await page.locator('[data-testid="dev-panel"] summary').click();
     await expect(page.locator('[data-testid="w-sum"]')).toContainText('和 1.00');
     await expect(page.locator('[data-testid="payload-check"]')).toContainText('递增 ✓');
@@ -159,7 +161,7 @@ test.describe('全局参数页', () => {
 
   test('权重破坏 → 保存拦截', async ({ page }) => {
     await page.goto(APP);
-    await paramsTab(page, 4);
+    await paramsTab(page, 5);
     await page.locator('[data-testid="w-w_f"]').fill('0.5');
     await page.locator('[data-testid="save-btn"]').click();
     await expect(page.locator('[data-testid="toast"]')).toContainText('拦截');
@@ -193,7 +195,7 @@ test.describe('全局参数页', () => {
     expect(Math.abs(growth!.w - taxonomy!.w)).toBeLessThanOrEqual(1);
 
     // 成本与队列：计价在左、补炼队列在右，同排等宽（顶部对齐，不强行拉高）
-    await paramsTab(page, 2);
+    await paramsTab(page, 3);
     await settle();
     const [cost, queue] = await boxes([
       '[data-testid="param-group-cost"]', '[data-testid="param-group-queue"]',
@@ -204,7 +206,7 @@ test.describe('全局参数页', () => {
     expect(Math.abs(cost!.y - queue!.y)).toBeLessThanOrEqual(1);
 
     // 系统：数据位置 / 自动备份 同排，后台常驻 / 审计与同步 同排
-    await paramsTab(page, 3);
+    await paramsTab(page, 4);
     await settle();
     const [data, backup, shell, audit, share] = await boxes([
       '[data-testid="param-group-data"]', '[data-testid="param-group-backup"]',
@@ -227,7 +229,7 @@ test.describe('全局参数页', () => {
     expect(Math.abs(share!.w - (backup!.x + backup!.w - data!.x))).toBeLessThanOrEqual(2);
 
     // 高级：底层参数独占整行，宽度 = 系统页一整行
-    await paramsTab(page, 4);
+    await paramsTab(page, 5);
     await settle();
     const [dev] = await boxes(['[data-testid="param-group-dev"]']);
     expect(dev).not.toBeNull();
@@ -243,11 +245,11 @@ test.describe('全局参数页', () => {
     }, [upper, lower]);
 
     // 系统页：数据位置与自动备份同排，后台常驻与审计同排；行间保持 12px
-    await paramsTab(page, 3);
+    await paramsTab(page, 4);
     expect(Math.abs((await gapOf('[data-testid="param-group-data"]', '[data-testid="param-group-shell"]')) - 12)).toBeLessThanOrEqual(1.5);
 
     // 成本页：两列同排，无行间空白
-    await paramsTab(page, 2);
+    await paramsTab(page, 3);
     const cost = await page.locator('[data-testid="param-group-cost"]').boundingBox();
     const queue = await page.locator('[data-testid="param-group-queue"]').boundingBox();
     expect(cost).not.toBeNull();

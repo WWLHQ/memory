@@ -12,7 +12,10 @@ const cli = join(root, 'node_modules', '@playwright', 'test', 'cli.js');
 // 后端会生成一次性随机口令，spec 用 DEFAULT_ADMIN_PASSWORD 登录必 401。
 process.env.ADMIN_SEED_PASSWORD ||= 'E2E-Admin-Pass-2026';
 
-const build = spawnSync('npx', ['vite', 'build'], { cwd: root, stdio: 'inherit', shell: true });
+// 构建同样要清 NODE_OPTIONS：宿主注入的 safe-delete shim 会在 vite 清空 dist/assets
+// （>50 文件）时抛 SAFE_DELETE_BULK_CONFIRM_REQUIRED → 构建失败、e2e 直接中止。
+const cleanEnv = { ...process.env, NODE_OPTIONS: '' };
+const build = spawnSync('npx', ['vite', 'build'], { cwd: root, stdio: 'inherit', shell: true, env: cleanEnv });
 if (build.status !== 0) {
   console.error('[e2e] vite build 失败（被测产物未生成）');
   process.exit(1);

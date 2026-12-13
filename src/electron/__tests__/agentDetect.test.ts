@@ -153,7 +153,7 @@ describe('开始菜单 / 安装目录名称匹配（不靠注册表也能认出�
     for (const n of ['CodeBuddy CN', 'Hermes Agent CN Desktop', 'deepseek harness']) {
       expect(hit).toContain(n);
     }
-    // 2026-12-12：腾讯 ima/千问/豆包等聊天桌面端无 MCP 配置面，归「网页端接入 → APP」，不再进 Agent
+    // 2026-12-12：腾讯 ima/千问/豆包等聊天桌面端无 MCP 配置面，归「AI 助手接入 → APP」（原「网页端接入」，2026-12-13 更名），不再进 Agent
     for (const n of ['腾讯 ima', '千问', '豆包']) {
       expect(hit).not.toContain(n);
     }
@@ -312,10 +312,13 @@ describe('通用卸载项识别（新装 Agent 自动成卡）', () => {
     }
   });
 
+  // 2026-12-13：原先用 `Z:\no\such\dir`——本机 Z: 是网络盘，stat 一次要 2.6s（实测 2682ms），
+  // 全量分片并发时触 5s 默认超时变成假红。换成明确不存在的本地路径，语义不变（推不出安装目录 → 不成卡），
+  // 仍保留独立超时兜底，避免磁盘异常时再假红。
   test('推不出真实安装目录的条目不成卡（无法嗅探=不能接入，不造假）', () => {
     const found = genericAgentsFromUninstall([
-      { DisplayName: 'Ghost Agent', InstallLocation: 'Z:\\no\\such\\dir' },
+      { DisplayName: 'Ghost Agent', InstallLocation: 'C:\\__mma_no_such_dir__' },
     ]);
     expect(found).toEqual([]);
-  });
+  }, 20_000);
 });

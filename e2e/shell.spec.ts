@@ -100,16 +100,18 @@ test.describe('壳层 · 登录弹窗与右键菜单（真实后端）', () => {
     // 成功：账号 / 团队 / 角色来自 /api/login 回执与 /api/me
     await page.locator('[data-testid="slm-password"]').fill(PWD);
     await page.locator('[data-testid="slm-submit"]').click();
+    // 2026-12-12 起「本次真的登录成功」会自动关闭弹窗并重挂中心区（Workspace.onLoginSession），
+    // 所以先验壳层回执，再重开弹窗核对账号/团队/角色（数据同源于 /api/login + /api/me）
+    await expect(page.locator('[data-testid="shell-login-modal"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="shell-avatar"]')).toBeVisible();
+    await expect(page.locator('[data-testid="sb-session"]')).toContainText(ACCOUNT);
+    await openLoginByAvatar(page);
     await expect(page.locator('[data-testid="slm-session"]')).toBeVisible();
     await expect(page.locator('[data-testid="slm-session-account"]')).toHaveText(ACCOUNT);
     await expect(page.locator('[data-testid="slm-session-team"]')).toHaveText(TEAM);
     await expect(page.locator('[data-testid="slm-session-role"]')).toHaveText(/管理员|成员/);
-    await expect(page.locator('[data-testid="slm-notice"]')).toContainText('登录成功');
-    // 状态区如实显示身份；会话存 sessionStorage（安全整改后不落 localStorage）
-    await expect(page.locator('[data-testid="shell-avatar"]')).toBeVisible();
-    await expect(page.locator('[data-testid="sb-session"]')).toContainText(ACCOUNT);
-    const sid = await page.evaluate(() => sessionStorage.getItem('session:realpage'));
-    expect(sid).toBeTruthy();
+    // 2026-12-09 起会话存 sessionStorage（localStorage 只作历史值迁移源，读到即删）
+    expect(await page.evaluate(() => sessionStorage.getItem('session:realpage'))).toBeTruthy();
 
     // 登出：真实 /api/logout + 清除本机会话
     await page.locator('[data-testid="slm-logout"]').click();
@@ -227,7 +229,7 @@ test.describe('壳层 · 登录弹窗与右键菜单（真实后端）', () => {
     await expect.poll(() => page.evaluate(() => (window as unknown as { __ctxPrevented?: boolean }).__ctxPrevented)).toBe(true);
     // 真实动作：刷新中心区与底部读数
     await page.locator('[data-testid="ctx-shellmenu-refresh"]').click();
-    await expect(page.locator('[data-testid="sb-msg"]')).toHaveText(/已刷新全部打开的真实页面/);
+    await expect(page.locator('[data-testid="sb-msg"]')).toHaveText(/已刷新已挂载的真实页面/);
 
     // 批次51：Ribbon/QAT 已移除——标题栏空白处右键走默认壳层菜单且不含登录项
     await page.locator('[data-testid="shell-titlebar"]').click({ button: 'right' });
@@ -235,6 +237,9 @@ test.describe('壳层 · 登录弹窗与右键菜单（真实后端）', () => {
     await expect(page.locator('[data-testid="ctx-shellmenu-login"]')).toHaveCount(0);
 
     // 真有登录入口的位置：标题栏头像 / 状态栏会话格
+    // 上一个右键菜单还开着时会拦截点击（实测 ctx-shellmenu intercepts pointer events）→ 先 Esc 关闭
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-testid="ctx-shellmenu"]')).toHaveCount(0);
     await page.locator('[data-testid="shell-avatar"]').click({ button: 'right' });
     await page.locator('[data-testid="ctx-shellmenu-login"]').click();
     await expect(page.locator('[data-testid="shell-login-modal"]')).toBeVisible();
@@ -342,8 +347,9 @@ test.describe('壳层 · 登录弹窗与右键菜单（真实后端）', () => {
     await page.locator('[data-testid="slm-account"]').fill(ACCOUNT);
     await page.locator('[data-testid="slm-password"]').fill(PWD);
     await page.locator('[data-testid="slm-submit"]').click();
-    await expect(page.locator('[data-testid="slm-session"]')).toBeVisible();
-    await page.locator('[data-testid="slm-close"]').click();
+    // 登录成功即自动关弹窗（2026-12-12 Workspace.onLoginSession），不再需要点关闭
+    await expect(page.locator('[data-testid="shell-login-modal"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="sb-session"]')).toContainText(ACCOUNT);
 
     await page.getByRole('treeitem', { name: '冲突裁决', exact: true }).click();
     const frame = page.frameLocator('iframe.page-frame[title*="dispute.html"]');
@@ -372,8 +378,9 @@ test.describe('壳层 · 登录弹窗与右键菜单（真实后端）', () => {
     await page.locator('[data-testid="slm-account"]').fill(ACCOUNT);
     await page.locator('[data-testid="slm-password"]').fill(PWD);
     await page.locator('[data-testid="slm-submit"]').click();
-    await expect(page.locator('[data-testid="slm-session"]')).toBeVisible();
-    await page.locator('[data-testid="slm-close"]').click();
+    // 登录成功即自动关弹窗（2026-12-12 Workspace.onLoginSession），不再需要点关闭
+    await expect(page.locator('[data-testid="shell-login-modal"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="sb-session"]')).toContainText(ACCOUNT);
 
     const bar = page.locator('[data-testid="shell-cmdbar"]');
     const status = page.locator('[data-testid="shell-status"]');

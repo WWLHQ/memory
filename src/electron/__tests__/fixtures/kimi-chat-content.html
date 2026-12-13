@@ -1,0 +1,58 @@
+<!--
+  Kimi 详情页消息区固定 fixture（2026-12-13 固定）。
+
+  来源：2026-11-30 新版 kimi.com 实测 DOM 结构（debug-kimi.html 的 chat-content-list 片段），
+  已脱敏改写全部对话文字，只保留结构与类名：会话行是
+  `div.chat-content-item.chat-content-item-{user|assistant}`，用户正文在
+  `span.user-content__text`，助手正文在 `.markdown`，每条尾部带「复制」工具栏（采集器须剥掉）。
+
+  为什么要固定：原用例直接读
+  `D:/MultiAgent Memory/webchat-auto-collect/debug-kimi.html` 这个**活文件**，
+  采集器每次重写快照都可能换掉 DOM（2026-12-13 12:22 重写后已无 chat-content-list），
+  用例随之变红，红的不是代码而是外部文件。改成仓库内固定 fixture 后，
+  该用例只验证「Kimi 选择器能解析真实结构」，与采集器运行状态无关。
+-->
+<div class="chat-content-list">
+  <div class="chat-content-item chat-content-item-user">
+    <div class="segment segment-user">
+      <div class="user-content"><span class="user-content__text">设计一台输送机的传动方案</span></div>
+    </div>
+  </div>
+  <div class="chat-content-item chat-content-item-assistant">
+    <div class="segment segment-assistant">
+      <div class="markdown">
+        <p>先确认三个输入：输送长度、输送量、物料特性。</p>
+        <p>常见方案是电机 + 减速机 + 链轮，长距离时改用皮带。</p>
+      </div>
+      <div class="message-toolbar"><button type="button">复制</button></div>
+    </div>
+  </div>
+  <div class="chat-content-item chat-content-item-user">
+    <div class="segment segment-user">
+      <div class="user-content"><span class="user-content__text">输送长度 12 米，输送量每小时 5 吨</span></div>
+    </div>
+  </div>
+  <div class="chat-content-item chat-content-item-assistant">
+    <div class="segment segment-assistant">
+      <div class="markdown">
+        <p>按 5 t/h、12 m 水平输送估算：带宽 500 mm、带速 1.0 m/s 足够。</p>
+        <p>电机功率按 2.2 kW 起算，实际以物料堆积角复核。</p>
+      </div>
+      <div class="message-toolbar"><button type="button">复制</button></div>
+    </div>
+  </div>
+  <div class="chat-content-item chat-content-item-user">
+    <div class="segment segment-user">
+      <div class="user-content"><span class="user-content__text">把上面的结论整理成选型表</span></div>
+    </div>
+  </div>
+  <div class="chat-content-item chat-content-item-assistant">
+    <div class="segment segment-assistant">
+      <div class="markdown">
+        <p>选型表三列：参数 / 取值 / 备注。</p>
+        <p>带宽 500 mm；带速 1.0 m/s；功率 2.2 kW；减速比按 1:30 预选。</p>
+      </div>
+      <div class="message-toolbar"><button type="button">复制</button></div>
+    </div>
+  </div>
+</div>

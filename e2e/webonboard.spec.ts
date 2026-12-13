@@ -22,12 +22,12 @@ test.describe('网页端接入页', () => {
     const errors = collectErrors(page);
     await page.goto(APP);
     await expect(page.locator('[data-testid="webonboard-page"]')).toBeVisible();
-    await expect(page.locator('[data-testid="webonboard-head"]')).toContainText('网页端接入');
+    await expect(page.locator('[data-testid="webonboard-head"]')).toContainText('AI 助手接入');
     await expect(page.locator('[data-testid="webonboard-page"]')).toContainText('自动采集');
     expect(errors).toEqual([]);
   });
 
-  test('设计稿骨架：四格摘要 + 自动采集/站点/导入/导出四页签（不可用如实降级）', async ({ page }) => {
+  test('设计稿骨架：四格摘要 + 六页签；导出卡落在「插件导出设置」页签（不可用如实降级）', async ({ page }) => {
     await page.goto(APP);
     const summary = page.locator('[data-testid="webonboard-summary"]');
     await expect(summary).toBeVisible();
@@ -41,11 +41,15 @@ test.describe('网页端接入页', () => {
     await expect(page.locator('[data-testid="webchat-auto-unavailable"]').first()).toContainText('浏览器模式');
     await expect(page.locator('[data-testid="webonboard-run-top"]')).toBeDisabled();
     await page.locator('[data-testid="webonboard-tab-3"]').click();
+    // 2026-12-13：插件导出设置已独立成第 6 个页签（tab-4），「导出与修复」（tab-3）只剩接入三步/核对/验收
+    await expect(page.locator('.wa-grid')).toBeVisible();
+    await page.locator('[data-testid="webonboard-tab-4"]').click();
+    await expect(page.locator('[data-testid="webonboard-pane-plugin"]')).toBeVisible();
     await expect(page.locator('[data-testid="webonboard-group-export"]')).toBeVisible();
     await expect(page.locator('[data-testid="webonboard-group-export"]')).toContainText('导出');
   });
 
-  test('几何：页宽 1180 居中；导出页左栏导出卡与核对卡同宽、右栏更窄，无横向溢出', async ({ page }) => {
+  test('几何：页宽 1180 居中；导出与修复两栏左宽右窄；插件导出卡不溢出，无横向滚动', async ({ page }) => {
     await page.goto(APP);
     await page.locator('[data-testid="webonboard-tab-3"]').click();
     const m = await page.evaluate(() => {
@@ -56,12 +60,9 @@ test.describe('网页端接入页', () => {
         return { x: b.x, y: b.y, w: b.width, h: b.height, right: b.right };
       };
       const grid = document.querySelector('.wa-grid') as HTMLElement | null;
-      const exportGroup = document.querySelector('[data-testid="webonboard-group-export"]') as HTMLElement | null;
-      const integrityEl = exportGroup?.nextElementSibling as HTMLElement | null;
       return {
         page: r('[data-testid="webonboard-page"] .page'),
-        exp: r('[data-testid="webonboard-group-export"]'),
-        integrity: integrityEl ? (() => { const b = integrityEl.getBoundingClientRect(); return { x: b.x, w: b.width }; })() : null,
+        stack: r('.wa-grid > .stack'),
         rail: r('.wa-grid > .rail'),
         grid: grid ? { cols: getComputedStyle(grid).gridTemplateColumns, gap: parseFloat(getComputedStyle(grid).columnGap || '0') } : null,
         docW: document.documentElement.scrollWidth,
@@ -70,15 +71,34 @@ test.describe('网页端接入页', () => {
     });
     expect(m.page).not.toBeNull();
     expect(m.page!.w).toBeLessThanOrEqual(1180.5);
-    expect(m.exp).not.toBeNull();
-    expect(m.integrity).not.toBeNull();
+    expect(m.stack).not.toBeNull();
     expect(m.rail).not.toBeNull();
     expect(m.grid).not.toBeNull();
     expect(m.grid!.cols.split(' ').length).toBe(2);
-    expect(Math.abs(m.exp!.x - m.integrity!.x)).toBeLessThanOrEqual(1);
-    expect(Math.abs(m.exp!.w - m.integrity!.w)).toBeLessThanOrEqual(1);
-    expect(m.rail!.w).toBeLessThan(m.exp!.w);
-    expect(m.rail!.x).toBeGreaterThan(m.exp!.x);
+    expect(m.rail!.w).toBeLessThan(m.stack!.w);
+    expect(m.rail!.x).toBeGreaterThan(m.stack!.x);
     expect(m.docW).toBeLessThanOrEqual(m.winW + 1);
+
+    // 插件导出设置页签：导出卡在自己的面板内，宽度不超出页面内容宽
+    await page.locator('[data-testid="webonboard-tab-4"]').click();
+    const e = await page.evaluate(() => {
+      const r = (sel: string) => {
+        const el = document.querySelector(sel);
+        if (!el) return null;
+        const b = el.getBoundingClientRect();
+        return { x: b.x, w: b.width };
+      };
+      return {
+        page: r('[data-testid="webonboard-page"] .page'),
+        exp: r('[data-testid="webonboard-group-export"]'),
+        docW: document.documentElement.scrollWidth,
+        winW: window.innerWidth,
+      };
+    });
+    expect(e.page).not.toBeNull();
+    expect(e.exp).not.toBeNull();
+    expect(e.exp!.w).toBeGreaterThan(0);
+    expect(e.exp!.w).toBeLessThanOrEqual(e.page!.w + 1);
+    expect(e.docW).toBeLessThanOrEqual(e.winW + 1);
   });
 });

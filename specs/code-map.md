@@ -3029,3 +3029,66 @@ status: draft
 > A 门禁：`npm run test:gate` 462 文件 / 5794 例全过（片4 原生崩溃 0xC0000409 按口径重试一次通过）；typecheck + oxlint 过；索引重建后 `--check` 过。
 > B 证据：A/B/C 三层各有「命中原样接入」与「不命中如实降级」的正反用例；`mcp:clients` 收到的 `genericAgents` 与 `autoSniff` 有断言。
 > C 变异：① `looksLikeAgentName` 临时改 `return true` → agentDetect 2 例红灯；② JSON 判定去掉服务表判据 → mcpSniff 3 例红灯；③ Markdown 判定改成「非空即会话」→ sessionSniff 1 例红灯；均原样还原后绿。
+
+## 批次103（2026-12-13）：页面更名「网页端接入」→「AI 助手接入」
+
+> 用户原话：「将网页端接入改为AI助手接入」。只改用户可见名称与文案，**路由/文件/IPC/测试 id 一律不动**（详见 `specs/已知边界台账.md` 同名条目）。
+> 命名口径：中英混排加空格，与「Agent 接入」「MCP 接入」一致。
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 导航项 + 页面登记名 | `src/web/shell/views.ts`（NAV `web-onboard` label、`PAGES.webonboard.label`） | `src/web/shell/__tests__/views.test.ts` 导航快照（label 断言） |
+| 页面标题/副标题/入口标题 | `src/web/webonboard/WebOnboardPage.tsx`（`<h1>`、`.lead`）、`webonboard.html`（`<title>`） | `src/web/webonboard/__tests__/WebOnboardPage.test.tsx`、`e2e/webonboard.spec.ts`（`webonboard-head` 含「AI 助手接入」） |
+| 状态条修复提示 | `src/web/shell/ShellStatusCard.tsx`（`FIX_HINT['web-issue']`） | `shellStatus.test.ts` / 壳层测试（文案随 label 同源） |
+| 异常计数条文案 | `src/web/shared/navStatusChannel.ts`（`AI 助手接入 N 站需处理…`） | `src/web/shared/__tests__/navStatusChannel.test.ts` |
+| 设计稿原型（唯一事实源） | `design/ui/*.html`（导航项 / 面包屑 / h1 / lead）、`design/ui/_pages6.css` | 人工目视（原型无自动化断言） |
+| 注释口径同步 | `src/web/webonboard/*.tsx|ts`、`src/web/shell/shellStatus.ts`、`src/shared/desktopAppClients.ts`、`src/desktop/hostScan.ts`、`src/web/shared/{af,conn,p5}Page.css` | 无（注释） |
+
+> A 门禁：typecheck（双 tsconfig）+ oxlint + 上述 4 套件与 `WebOnboardPage` 套件全绿；索引重建后 `--check` 过。
+> B 证据：导航快照 label、页面 h1、状态条文案、异常条文案四处均断言新文案；`web-onboard` id 与 `webonboard.html` 路径断言原样保留（未断链）。
+> C 变异：把 `views.ts` 导航 label 与 `navStatusChannel.ts` 文案临时改回「网页端接入」→ 对应快照与文案用例红灯，还原后绿。
+
+## 批次104（2026-12-13）：取消「智能」组与「记忆助手」页
+
+> 用户原话：「取消智能组及记忆助手页」。该组内只有「记忆助手」一项，故整组移除；页面资产一并删除，不留半死引用。
+> **边界**：这是**真删除**（不是隐藏），`assistant.html` / `src/web/assistant/**` / `e2e/assistant.spec.ts` / 仅被该页使用的 `overviewPageData.ts` 全部从仓库移除；需要恢复只能从 git 历史 `git checkout <sha> -- <path>`。
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 导航：删「智能」组与 `assistant` 项（25→24 项、5→4 组） | `src/web/shell/views.ts`（`PageKey` 去 `'assistant'`、`PAGES.assistant` 删除、`NAV` 组与项删除、`CMDS.assistant` 删除） | `src/web/shell/__tests__/views.test.ts`（组/项快照 + 新增防回流用例）、`workspace.test.tsx`（`.tree-group` 与 `.tree-row` 计数 24） |
+| 构建入口 | `vite.config.ts` 删 `assistant: 'assistant.html'` | 同上（`vite.config.ts` 断言不含 `'assistant.html'`） |
+| 页面资产删除 | `assistant.html`、`src/web/assistant/{AssistantPage.tsx,assistantEntry.tsx,assistantPage.css,__tests__/AssistantPage.test.tsx}`、`e2e/assistant.spec.ts`、`src/web/overview/overviewPageData.ts`（仅被该页与其单测引用） | `views.test.ts`「页面与构建入口一并移除」用例 |
+| 注释口径 | `src/web/overview/OverviewPage.tsx`（说明问答框已随页取消） | 无（注释） |
+| 设计稿原型 | `design/ui/壳层_设计稿_按功能重构.html`（`AREAS.work.pages` 去 `assistant`、`PAGES.assistant` 删除） | 人工目视 |
+
+> A 门禁：typecheck 双 tsconfig 0 错；oxlint 0 error；`test:gate` 全量回归（数字见提交信息）；索引重建后 `--check` 过；`check:no-demo` 过。
+> B 证据：导航组/项快照 `['工作台','记忆管理','连接','治理']` + 24 项；DOM `.tree-row` 24；`assistant.html` / `AssistantPage.tsx` / `vite` 入口三处断言为「不存在」。
+> C 变异：把 `views.ts` 的「智能」组与 `assistant` 项临时加回 → `views.test` 组/项快照与防回流用例红灯、`workspace.test` 计数红灯；还原后全绿。
+
+
+
+## 批次105（2026-12-13）· Kimi 活快照改固定 fixture + e2e 启动器清 NODE_OPTIONS
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| Kimi 用例不再读外部活文件 | 新增 `src/electron/__tests__/fixtures/kimi-chat-content.html`（真实结构 + 脱敏文案 + 复制工具栏）；`src/electron/__tests__/webchatExtensionCore.test.ts` 改读该 fixture | 同文件 52/52 |
+| e2e 构建子进程清 `NODE_OPTIONS` | `e2e/run.mjs`（`cleanEnv`，与 Playwright 子进程同口径） | `npm run test:e2e`：178 passed / 17 failed（全部页面结构漂移，见边界台账） |
+
+> A 门禁：typecheck 双 tsconfig 0 错；oxlint 0 error / 10 既有 warning；`test:gate` 461 文件 5781 例，失败 1 例（`agentDetect` 卸载项用例并发下 2.7s 触 5s 超时，单跑 23/23 绿）；索引 `--check` 过。
+> B 证据：Kimi 用例钉死角色序列 `user/assistant×3`、首条正文「设计一台输送机的传动方案」、正文不含工具栏「复制」。
+> C 变异：把 fixture 的 `chat-content-item-assistant` 改成 `-bot` → 该用例红灯（`expected ['user','user','user']`）；cp 还原后 52/52 绿。
+
+## 批次106（2026-12-13）· e2e 17 例结构漂移修复 + agentDetect 超时源
+
+| 失败组 | 根因 | 修法（断言改为跟随现状，不放宽诚信要求） |
+|---|---|---|
+| `webonboard.spec` 2 例 | 插件导出设置已独立成第 6 页签，`webonboard-group-export` 迁到 `webonboard-pane-plugin`（tab-4） | 骨架用例点 tab-4 断言 pane-plugin + 导出卡；几何用例改为 tab-3 量两栏（左宽右窄、2 列）+ tab-4 量导出卡不溢出，均保留「无横向滚动」 |
+| `params.spec` 7 例 | `ParamsPage.TABS` 4→6（新增召回、反思），`paramsTab(page,3)` 落到「成本与队列」 | 9 处调用按语义校准（成本→3、系统→4、高级→5），函数签名扩 `0..5`；`sum-param-count` 22→26（参数项 +4） |
+| `reflect.spec` 3 例 | 主按钮文案改为「开始反思」；写回/审批 S2 已落地不再「未开放」；状态页新增第 5 张 SLO 卡 | 按钮改按 `reflect-run` testid；第 2 例改钉「默认免审批 + 未登录标需登录 + 审批按钮禁用」；卡片数 4→5 |
+| `security.spec` 1 例 | 概览的 `security-jump-policy` 入口已移除 | 改点现存 `sec-l0-action`（跳 L0 管理卡） |
+| `shell.spec` 4 例 | 登录成功自动关弹窗（2026-12-12 `Workspace.onLoginSession`）；刷新文案改「已挂载」；会话存 sessionStorage（2026-12-09 迁移）；右键菜单未关拦截点击 | 登录后先验壳层回执再重开弹窗验会话卡；正则改「已刷新已挂载的真实页面」；sessionStorage 断言回归；下一处右键前按 Esc 关菜单 |
+| `agentDetect.test.ts` 1 例 | 用例用 `Z:/no/such/dir`（网络盘），stat 一次 2682ms，并发下触 5s 默认超时 | 换本地不存在路径 `C:/__mma_no_such_dir__` + 用例独立 20s 超时；套件 3.56s→1.23s |
+
+> A 门禁：`npm run test:e2e` **195 passed / 0 failed（1.8m）**；typecheck 双 tsconfig 0 错；oxlint 0 error/10 既有 warning；`test:gate` 数字见提交信息；索引 `--check` 过。
+> B 证据：17 例原本全红，修复后全绿且断言仍是「真实 DOM/真实文案/真实存储」——不含 `expect(true)`、不含放宽到空断言。
+> C 变异：把 `paramsTab` 的「系统」调用临时改回 3 → 该组红灯（落在成本与队列）；把 shell 登录后断言改回 `slm-session` 直读 → 红灯（弹窗已自动关）；cp 还原后复绿。
