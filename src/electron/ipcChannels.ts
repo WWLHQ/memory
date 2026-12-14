@@ -81,6 +81,8 @@ export const IPC = {
   dataRootOpen: 'dataRoot:open',
   dataRootChange: 'dataRoot:change',
   dataRootRestoreDefault: 'dataRoot:restoreDefault',
+  /** KB-MOUNT P1–P3：知识库接入页单一桥（op 白名单 status/pickDir/sourceCreate/sourcePolicy/scan/ingest） */
+  kbInvoke: 'kb:invoke',
   /** 批次7：渲染层任何动作的统一留痕通道（单向，fire-and-forget） */
   logWrite: 'log:write',
   /** 批次17：程序运行日志窗口尾读 actions.log（只读，轮询不写日志；批次19 起由日志记录页使用） */

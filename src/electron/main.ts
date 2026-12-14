@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, session, shell, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, safeStorage, session, shell, Tray } from 'electron';
 process.on('uncaughtException', (err) => {
   console.error('[uncaught]', err?.message, err?.stack);
 });
@@ -137,7 +137,7 @@ import { scanLedgerForSplit, splitLedger } from '../core/memagent/l0Split.ts';
 import { makeL0Reader, rebuildLayersFromL0, scanRowsForRebuild } from '../core/memagent/rebuild.ts';
 import { buildRecoveryCard, formatRecoveryCode } from '../core/memagent/l0Recovery.ts';
 import {
-  REFINE_QUEUE_FILE, enqueueRows, loadRefineQueue, nextPending,
+  REFINE_QUEUE_FILE, REFINE_MAX_ROWS_PER_DAY, enqueueRows, loadRefineQueue, nextPending,
   reconcileAndPersistRefineQueue, reconcileRefineQueue, removeRefineQueueRowAndPersist,
   refineRowLayers, refineRetryLeft, retryFailed, saveRefineQueue, setRefineCap, settleRowOutcome, summarizeRefineQueue,
   mergeRefineOutcomeAfterAwait,
@@ -217,6 +217,10 @@ import { startReflectShadowSweep } from './reflectShadowSweep.ts';
 import { loadOrCreateApprovalKey } from '../core/memagent/lifecycleApproval.ts';
 import { startReflectStaleSweep } from './reflectStaleSweep.ts';
 import { createLifecycleIpcHandler } from './lifecycleIpc.ts';
+import { knowledgeInvoke } from './knowledgeIpc.ts';
+import type { KbDenseProvider } from './knowledgeVector.ts';
+import { KB_VECTOR_DIM } from '../core/memagent/knowledge/chunkStore.ts';
+import { createSafeStorageCipher } from './notionCipher.ts';
 import { readFile, appendFile, mkdir, writeFile, copyFile, readdir, unlink, stat } from 'node:fs/promises';
 import { join, extname, normalize, sep, basename, dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -4230,6 +4234,92 @@ async function bootstrap(): Promise<void> {
   registerShellIpc();
   registerBackupIpc();
   registerDataRootIpc();
+  // 知识库接入页：单一 op 通道；读状态开放，写操作在 knowledgeInvoke 内逐 op 过会话闸门。
+  handleIpc(IPC.kbInvoke, (_e, op: unknown, payload: unknown, sessionId?: unknown) =>
+    knowledgeInvoke(op, {
+      ...(payload && typeof payload === 'object' ? payload : {}),
+      sessionId: sessionId ?? null,
+    }, {
+      dataRoot: USER_DATA,
+      storage,
+      channel: IPC.kbInvoke,
+      requireSession: (sid) => requireSession(sid, IPC.kbInvoke),
+      pickDirectory: async () => {
+        const pick = await dialog.showOpenDialog({
+          title: '选择 Obsidian vault 根目录',
+          properties: ['openDirectory'],
+        });
+        return pick.canceled ? null : pick.filePaths[0] ?? null;
+      },
+      // P4：safeStorage 不可用时返回拒绝型加密器，授权直接 fail-closed（不落明文）
+      cipher: createSafeStorageCipher(safeStorage),
+      openExternal: async (url: string) => {
+        await shell.openExternal(url);
+      },
+      // B（批次124）：知识库分块向量用同一份随包 bge-m3 编码器（hybrid.provider）。
+      // 已降级成 hash（denseEnabled=false）或维度不符时返回 null —— 宁可让块停在 pending 显示
+      // 「待向量化」，也不把 hash 向量写进 bge-m3 口径的向量表。
+      kbEmbedder: () => {
+        const provider = hybridRecall?.provider as unknown as KbDenseProvider | undefined;
+        if (!provider || provider.dim !== KB_VECTOR_DIM) return null;
+        if (provider.denseEnabled === false) return null;
+        return provider;
+      },
+      // C（批次124）：知识库新写入的条目并入 L2–L6 补炼队列。队列自身的闸门（引擎未就绪不起活、
+      // 不判死、不占额度；每日行数上限）照旧生效，这里只负责「别等到下次重启才入队」。
+      refineEnqueue: async (memIds: string[]) => {
+        const usable = Boolean(llmGateway?.usable());
+        if (!refineQueueDir || memIds.length === 0) return { queued: 0, engineUsable: usable };
+        const rows: Memory[] = [];
+        for (const id of memIds) {
+          const m = await storage.getMemory(id);
+          if (m) rows.push(m);
+        }
+        const { state: next, report } = enqueueRows(loadRefineQueue(refineQueueDir), rows);
+        saveRefineQueue(refineQueueDir, next);
+        actionLog('kernel', 'refine:kb-enqueue', {
+          rows: rows.length, added: report.added, already_queued: report.already_queued,
+          settled: report.settled, thin_skipped: report.thin_skipped, engine_usable: usable,
+        });
+        return { queued: report.added, engineUsable: usable };
+      },
+      refineStatus: () => {
+        const usable = Boolean(llmGateway?.usable());
+        if (!refineQueueDir) {
+          return {
+            engine_usable: usable, queue_pending: 0, queue_enabled: false,
+            cap_enabled: true, cap_rows: REFINE_MAX_ROWS_PER_DAY, day_rows: 0,
+          };
+        }
+        try {
+          const st = loadRefineQueue(refineQueueDir);
+          const items = Object.values(st.items);
+          const count = (s: string) => items.filter((i) => i.state === s).length;
+          // 最近一次失败的人话原因：队列里已截断、不含正文（settleRowOutcome 侧 clampReason）。
+          // 页面必须能说「引擎可用但补炼在失败」，否则「已接入」就是替上游限流背书。
+          const lastFailed = items
+            .filter((i) => i.state === 'failed' && i.reason)
+            .sort((a, b) => b.updated_at - a.updated_at)[0];
+          return {
+            engine_usable: usable,
+            queue_pending: count('pending'),
+            queue_enabled: st.enabled,
+            cap_enabled: st.cap_enabled,
+            cap_rows: st.cap_rows,
+            day_rows: st.dayRows,
+            queue_done: count('done'),
+            queue_failed: count('failed'),
+            queue_skipped: count('skipped'),
+            last_error: lastFailed ? { reason: String(lastFailed.reason).slice(0, 120), at: lastFailed.updated_at } : null,
+          };
+        } catch {
+          return {
+            engine_usable: usable, queue_pending: 0, queue_enabled: false,
+            cap_enabled: true, cap_rows: REFINE_MAX_ROWS_PER_DAY, day_rows: 0,
+          };
+        }
+      },
+    }));
   registerPersonalIpc({
     kernelUserId: tenantTriple.user_id,
     bindings: personalOwnerBindings,

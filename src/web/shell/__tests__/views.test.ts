@@ -34,7 +34,7 @@ describe('壳层导航映射', () => {
     expect(pages.some((p) => PAGES[p].file === 'overview.html')).toBe(false);
   });
 
-  it('功能导航为四组 24 项，名称、顺序与真实页面一一对应（2026-12-13：取消「智能」组与「记忆助手」页）', () => {
+  it('功能导航为四组 25 项，名称、顺序与真实页面一一对应（2026-12-14：新增知识库接入页）', () => {
     const groups = NAV.flatMap((e) => e.kind === 'group' ? [e.label] : []);
     expect(groups).toEqual(['工作台', '记忆管理', '连接', '治理']);
 
@@ -63,6 +63,8 @@ describe('壳层导航映射', () => {
       // 2026-11-21：MCP 客户端接入状态独立成页，进连接组
       { id: 'mcp-clients', label: 'MCP 接入', page: 'mcp' },
       { id: 'web-onboard', label: 'AI 助手接入', page: 'webonboard' },
+      // 2026-12-14：知识库接入移到「AI 助手接入」与「大模型配置」之间
+      { id: 'knowledge', label: '知识库接入', page: 'knowledge' },
       { id: 'cost', label: '大模型配置', page: 'models' },
       { id: 'sync', label: '同步中枢', page: 'sync' },
       { id: 'params', label: '全局参数', page: 'params' },
@@ -71,7 +73,7 @@ describe('壳层导航映射', () => {
       { id: 'audit', label: '审计日志', page: 'audit' },
       { id: 'setup', label: '首启向导', page: 'setup' },
     ]);
-    expect(items).toHaveLength(24);
+    expect(items).toHaveLength(25);
     expect(PAGES.reflect.label).toBe('记忆反思页');
     expect(PAGES.sessions.file).toBe('sessions.html');
     // 旧的可展开子树、演示通览不再出现；首启向导已纳入治理组。

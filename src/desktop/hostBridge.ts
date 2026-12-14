@@ -53,6 +53,8 @@ const ACCEPTED_WAIT_MS = 180_000;
 const LONG_ACCEPTED_WAIT_MS = 20 * 60_000;
 const LONG_TASK_METHODS = new Set<HostMethod>([
   'webchatAuto:clearIssues', 'webchatAuto:run', 'webchatAuto:sweep', 'trae:import',
+  // 知识库全量扫描：飞书 2000 节点 / IMA 分页 50 页会真跑数分钟，3 分钟窗口会误报「已受理但没返回」
+  'knowledge:invoke',
 ]);
 const acceptedWaitFor = (method: HostMethod): number =>
   LONG_TASK_METHODS.has(method) ? LONG_ACCEPTED_WAIT_MS : ACCEPTED_WAIT_MS;
@@ -86,6 +88,8 @@ export type HostMethod =
   | 'personal:invoke'
   /** 跨 Agent 共享投影（2026-12-07）：单一通道 + op */
   | 'share:invoke'
+  /** KB-MOUNT 知识库接入：单一通道 + op（壳层中心区是同源 iframe，preload 不注入子 frame） */
+  | 'knowledge:invoke'
   | 'mcp:clients'
   | 'mcp:clientSnippet'
   | 'mcp:clientWire'
@@ -209,6 +213,8 @@ const CHANNEL_TO_NATIVE: Record<HostMethod, [string, string]> = {
   'owner-bindings:set': ['ownerBindings', 'set'],
   'personal:invoke': ['personal', 'invoke'],
   'share:invoke': ['share', 'invoke'],
+  // iframe 内没有 preload，桥转发到父窗口后由顶层 api.knowledge 执行（sessionId 由 preload 自取）
+  'knowledge:invoke': ['knowledge', 'invoke'],
   'mcp:clients': ['mcpClients', 'list'],
   'mcp:clientSnippet': ['mcpClients', 'snippet'],
   'mcp:clientWire': ['mcpClients', 'wire'],

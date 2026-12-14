@@ -13,11 +13,13 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: 'index.html',
+        dashboard: 'dashboard.html',
         workspace: 'workspace.html',
         login: 'login.html',
         agentonboard: 'agentonboard.html',
         webonboard: 'webonboard.html',
         mcp: 'mcp.html',
+        knowledge: 'knowledge.html',
         overview: 'overview.html',
         memory: 'memory.html',
         personal: 'personal.html',

@@ -10,7 +10,8 @@ export type PageKey =
   | 'home' | 'login' | 'memory' | 'personal' | 'write' | 'retrieval'
   | 'lifecycle' | 'audit' | 'logs' | 'security' | 'growth' | 'models'
   | 'monitor' | 'sync' | 'params' | 'setup' | 'agent' | 'webonboard' | 'mcp'
-  | 'layered' | 'dispute' | 'feedback' | 'reflect' | 'sessions' | 'feedback-loop';
+  | 'layered' | 'dispute' | 'feedback' | 'reflect' | 'sessions' | 'feedback-loop'
+  | 'knowledge';
 
 /** 真实页面清单（文件名与 vite.config.ts 的 rollupOptions.input 对齐） */
 export const PAGES: Record<PageKey, { file: string; label: string; source: string }> = {
@@ -41,6 +42,7 @@ export const PAGES: Record<PageKey, { file: string; label: string; source: strin
   reflect: { file: 'reflect.html', label: '记忆反思页', source: 'reflect:run 真实只读反思 · reflect:history 审计与反馈事件' },
   sessions: { file: 'sessions.html', label: '项目共享页', source: 'session:list/get/coverage · session:handoff/share/summarize（脱敏 L1）' },
   'feedback-loop': { file: 'feedback-loop.html', label: '反馈看板', source: 'audit.jsonl + memories + growth:v1 + gcFull(dry_run) 只读聚合' },
+  knowledge: { file: 'knowledge.html', label: '知识库接入页', source: 'kb:invoke 真值（旁表 sources/catalog/items/chunks + 向量库统计），缺失写未取数' },
 };
 
 export interface NavGroup {
@@ -99,6 +101,8 @@ export const NAV: NavEntry[] = [
   { kind: 'item', id: 'agent', label: 'Agent 接入', icon: 'agent', emoji: '🔌', page: 'agent' },
   { kind: 'item', id: 'mcp-clients', label: 'MCP 接入', icon: 'agent', emoji: '🧩', page: 'mcp' },
   { kind: 'item', id: 'web-onboard', label: 'AI 助手接入', icon: 'link', page: 'webonboard' },
+  // 2026-12-14 用户口径：知识库接入移到「AI 助手接入」与「大模型配置」之间（原在连接组末尾）
+  { kind: 'item', id: 'knowledge', label: '知识库接入', icon: 'db', emoji: '🗂', page: 'knowledge' },
   { kind: 'item', id: 'cost', label: '大模型配置', icon: 'chart', emoji: '🧠', page: 'models' },
   { kind: 'item', id: 'sync', label: '同步中枢', icon: 'sync', emoji: '🔄', page: 'sync' },
   { kind: 'group', label: '治理' },
@@ -194,6 +198,7 @@ export const CMDS: Partial<Record<PageKey, CmdItem[]>> = {
   params: [REREAD],
   agent: [REREAD],
   mcp: [REREAD],
+  knowledge: [REREAD],
   webonboard: [REREAD],
   feedback: [REREAD],
   reflect: [{ label: '记忆库', icon: 'db', go: 'memory', href: '?tab=all' }, REREAD],

@@ -613,6 +613,14 @@ const shell = {
   },
 };
 
+// KB-MOUNT 知识库接入页（P1–P3）：单一通道 + op 白名单；不向渲染层暴露 fs 或 dataRoot 写权限。
+const knowledge = {
+  invoke: (op: string, payload?: unknown, sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.kbInvoke, op, payload ?? {}, sessionId ?? sidArg()) as Promise<{
+      ok: boolean; data?: unknown; error?: string; code?: string;
+    }>,
+};
+
 contextBridge.exposeInMainWorld('__ELECTRON__', true);
 // 跨 Agent 共享投影（2026-12-07）：单一通道 + op 白名单；权限由主进程按会话判定
 const share = {
@@ -622,4 +630,4 @@ const share = {
     }>,
 };
 
-contextBridge.exposeInMainWorld('api', { storage, reflect, lifecycle, personal, share, hostScan, hostAgentDetect, tenant, ownerBindings, mcpClients, collector, trae, sessions, chatExports, webchatExport, webchatAudit, webchatPurge, webchatExt, backup, dataRoot, log, recallWarmup, l0, setup, legacy, ledgerReset, rulesRejudge, ledgerFields, refineQueue, sync, llm, recallHard, appShell, webchatAuto, monitor, system, shell });
+contextBridge.exposeInMainWorld('api', { storage, reflect, lifecycle, personal, share, knowledge, hostScan, hostAgentDetect, tenant, ownerBindings, mcpClients, collector, trae, sessions, chatExports, webchatExport, webchatAudit, webchatPurge, webchatExt, backup, dataRoot, log, recallWarmup, l0, setup, legacy, ledgerReset, rulesRejudge, ledgerFields, refineQueue, sync, llm, recallHard, appShell, webchatAuto, monitor, system, shell });

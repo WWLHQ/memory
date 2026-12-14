@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>知识库接入 · 按功能重构设计稿</title>
+<style>
+:root{
+  --bg:#F3F5F8;--panel:#FFFFFF;--panel2:#EDF1F6;--line:#DCE4EE;--line2:#E6ECF3;
+  --txt:#0B1526;--muted:#3D4F66;--dim:#5A6B82;--faint:#7A8AA0;
+  --accent:#0088CC;--accent-soft:rgba(0,136,204,.10);--accent-line:rgba(0,136,204,.35);
+  --ok:#0E9F6E;--ok-soft:rgba(14,159,110,.10);--warn:#B45309;--warn-soft:rgba(180,83,9,.10);
+  --err:#DC2626;--err-soft:rgba(220,38,38,.10);--violet:#7C5CBF;--violet-soft:rgba(124,92,191,.10);
+  --mono:ui-monospace,"Cascadia Mono","JetBrains Mono",Consolas,monospace;
+  --sans:"PingFang SC","Microsoft YaHei","Segoe UI",system-ui,sans-serif;
+  --shadow:0 1px 2px rgba(4,12,28,.06);
+}
+html[data-theme="dark"]{
+  --bg:#060B16;--panel:#0C1424;--panel2:#101B30;--line:#1B2A45;--line2:#16233B;
+  --txt:#E4EDF8;--muted:#B6C6DB;--dim:#8296B0;--faint:#6E82A0;
+  --accent:#22D3EE;--accent-soft:rgba(34,211,238,.12);--accent-line:rgba(34,211,238,.35);
+  --ok:#2ED49A;--ok-soft:rgba(46,212,154,.12);--warn:#E5A23C;--warn-soft:rgba(229,162,60,.12);
+  --err:#F87171;--err-soft:rgba(248,113,113,.12);--violet:#B39AF0;--violet-soft:rgba(179,154,240,.12);
+  --shadow:0 1px 2px rgba(0,0,0,.4);
+}
+@media (prefers-color-scheme:dark){html[data-theme="auto"]{
+  --bg:#060B16;--panel:#0C1424;--panel2:#101B30;--line:#1B2A45;--line2:#16233B;
+  --txt:#E4EDF8;--muted:#B6C6DB;--dim:#8296B0;--faint:#6E82A0;
+  --accent:#22D3EE;--accent-soft:rgba(34,211,238,.12);--accent-line:rgba(34,211,238,.35);
+  --ok:#2ED49A;--ok-soft:rgba(46,212,154,.12);--warn:#E5A23C;--warn-soft:rgba(229,162,60,.12);
+  --err:#F87171;--err-soft:rgba(248,113,113,.12);--violet:#B39AF0;--violet-soft:rgba(179,154,240,.12);
+  --shadow:0 1px 2px rgba(0,0,0,.4);
+}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;overflow:hidden}
+body{margin:0;background:var(--bg);color:var(--txt);font:12.5px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent-line);outline-offset:1px}
+.app{height:100%;display:flex;flex-direction:column;background:var(--bg)}
+/* shell */
+.titlebar{height:36px;flex:none;display:flex;align-items:center;gap:9px;padding:0 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+.logo{width:21px;height:21px;border-radius:5px;background:var(--accent);color:var(--panel);display:grid;place-items:center;font:700 10px/1 var(--mono)}
+html[data-theme="dark"] .logo,html[data-theme="auto"] .logo{color:#04222B}
+.appname{font-size:12.5px;font-weight:650}
+.stratum{font-size:10px;color:var(--dim);border:1px solid var(--line);border-radius:9px;padding:0 6px;line-height:16px}
+.cmd-entry{margin-left:26px;width:250px;height:23px;display:flex;align-items:center;gap:6px;padding:0 8px;border:1px solid var(--line);border-radius:5px;background:var(--panel2);color:var(--dim);font-size:11px}
+.cmd-entry kbd{margin-left:auto;font:10px var(--mono);border:1px solid var(--line);border-radius:3px;padding:0 4px;background:var(--panel);color:var(--muted)}
+.tb-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.theme-pick{display:flex;border:1px solid var(--line);border-radius:5px;overflow:hidden}
+.theme-pick span{width:25px;height:21px;display:grid;place-items:center;font-size:10px;color:var(--muted);cursor:pointer;user-select:none}
+.theme-pick span.on{background:var(--accent-soft);color:var(--accent)}
+.avatar{width:22px;height:22px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;font:700 10px var(--sans)}
+.role{font-size:11px;color:var(--muted)}
+.cmdbar{height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px;background:var(--panel2);border-bottom:1px solid var(--line)}
+.cb-icon{width:20px;height:20px;display:grid;place-items:center;border-radius:4px;color:var(--muted);font-size:12px}
+.crumb{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}
+.crumb b{color:var(--txt);font-weight:600}
+.cb-right{margin-left:auto;display:flex;align-items:center;gap:6px}
+.cb-btn{height:22px;padding:0 8px;border:1px solid transparent;border-radius:4px;background:transparent;color:var(--muted);font-size:11px}
+.cb-btn:hover{background:var(--panel);color:var(--txt)}
+.body{flex:1;display:flex;min-height:0}
+.nav{width:206px;flex:none;background:var(--panel2);border-right:1px solid var(--line);padding:10px 8px 12px;overflow:auto}
+.nav-head{height:30px;display:flex;align-items:center;gap:6px;padding:0 7px 8px;color:var(--txt);font-size:11px;font-weight:600}
+.nav-head .dot{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.nav-head .tools{margin-left:auto;color:var(--dim);font-size:12px}
+.grp{margin:9px 8px 4px;color:var(--dim);font-size:9.5px;letter-spacing:.08em;font-weight:600}
+.item{height:25px;display:flex;align-items:center;gap:7px;padding:0 8px;border-left:2px solid transparent;border-radius:0 4px 4px 0;color:var(--muted);font-size:11.5px;white-space:nowrap;text-decoration:none}
+.item .ic{width:15px;text-align:center;font-size:12px;flex:none}
+.item:hover{background:var(--panel);color:var(--txt)}
+.item.active{background:var(--panel);border-left-color:var(--accent);color:var(--txt);font-weight:600}
+.item .count{margin-left:auto;font:9.5px var(--mono);color:var(--dim)}
+.item .count.bad{color:var(--err)}
+.stage{flex:1;min-width:0;overflow:auto;background:var(--bg)}
+/* page */
+.page{max-width:1180px;margin:0 auto;padding:18px 18px 30px}
+.page-head{display:flex;align-items:flex-start;gap:18px;padding:2px 0 12px;flex-wrap:wrap}
+.page-head h1{margin:0;font-size:19px;line-height:1.35;font-weight:700;letter-spacing:-.01em}
+.page-sub{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:5px;color:var(--muted);font-size:11px;min-height:18px}
+.page-sub .sep{width:1px;height:10px;background:var(--line);margin:0 2px}
+.page-sub b{color:var(--txt);font-weight:600}
+.page-sub .live{width:5px;height:5px;border-radius:50%;background:var(--ok);flex:none}
+.page-sub .live.wait{background:var(--warn)}
+.page-sub .live.bad{background:var(--err)}
+.lead{color:var(--dim);font-size:11.5px;margin-top:2px}
+.ph-actions{margin-left:auto;display:flex;align-items:center;gap:7px;padding-top:2px;flex:none}
+.btn{height:30px;padding:0 12px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);background:var(--panel2);color:var(--txt);font-size:12px;white-space:nowrap}
+.btn:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--panel)}
+html[data-theme="dark"] .btn.primary,html[data-theme="auto"] .btn.primary{color:#04222B}
+.btn.sm{height:27px;padding:0 10px;font-size:11.5px;border-radius:6px}
+.btn.xs{height:23px;padding:0 8px;font-size:10.5px;border-radius:5px}
+.btn:disabled{opacity:.46;cursor:not-allowed}
+.badge{display:inline-flex;align-items:center;gap:4px;height:18px;padding:0 6px;border-radius:4px;font-size:10px;white-space:nowrap;background:var(--panel2);border:1px solid var(--line);color:var(--muted)}
+.badge.ok{background:var(--ok-soft);border-color:rgba(14,159,110,.2);color:var(--ok)}
+.badge.warn{background:var(--warn-soft);border-color:rgba(180,83,9,.2);color:var(--warn)}
+.badge.bad{background:var(--err-soft);border-color:rgba(220,38,38,.2);color:var(--err)}
+.badge.info{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent)}
+.badge.violet{background:var(--violet-soft);border-color:rgba(124,92,191,.2);color:var(--violet)}
+.badge .dot{width:5px;height:5px;border-radius:50%;background:currentColor}
+.note{font-size:10.5px;line-height:1.6;color:var(--dim)}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.mt8{margin-top:8px}.mt12{margin-top:12px}.mt14{margin-top:14px}
+/* tabs */
+.tabs{display:flex;align-items:stretch;gap:2px;border-bottom:1px solid var(--line);margin-bottom:14px;overflow-x:auto}
+.tab{position:relative;height:38px;padding:0 13px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:transparent;color:var(--muted);font-size:12.5px;white-space:nowrap}
+.tab:hover{color:var(--txt)}
+.tab.active{color:var(--txt);border-bottom-color:var(--accent);font-weight:600}
+.tab .num{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;margin-left:5px;padding:0 5px;font:10px/1 var(--mono);color:var(--dim);background:var(--panel2);border-radius:8px;vertical-align:1px}
+.tab.active .num{color:var(--accent);background:var(--accent-soft)}
+/* cards */
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden;min-width:0;box-shadow:var(--shadow)}
+.card-hd{min-height:36px;display:flex;align-items:center;gap:8px;padding:7px 12px;border-bottom:1px solid var(--line);background:var(--panel2);flex-wrap:wrap}
+.card-hd h2,.card-hd h3{margin:0;font-size:12px;font-weight:650;line-height:1.4}
+.card-hd .right{margin-left:auto;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.card-bd{padding:12px}
+.card-ft{border-top:1px solid var(--line2);background:var(--panel2);padding:7px 12px;font-size:10px;color:var(--dim);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.grid{display:grid;gap:12px}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(max-width:900px){.g2,.g3,.g4{grid-template-columns:1fr}}
+/* stat */
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;box-shadow:var(--shadow)}
+.stat .k{font-size:10.5px;color:var(--dim)}
+.stat .v{font:700 22px/1.3 var(--mono);margin-top:3px;letter-spacing:-.02em}
+.stat .v small{font:10px var(--sans);color:var(--dim);margin-left:3px}
+.stat .s{font-size:10px;color:var(--faint);margin-top:3px}
+.stat.ok .v{color:var(--ok)}.stat.warn .v{color:var(--warn)}.stat.bad .v{color:var(--err)}.stat.info .v{color:var(--accent)}
+/* table */
+.ltable{width:100%;border-collapse:collapse;font-size:11.5px}
+.ltable th{text-align:left;padding:7px 9px;color:var(--dim);font-size:10px;font-weight:600;border-bottom:1px solid var(--line);white-space:nowrap}
+.ltable td{padding:8px 9px;border-bottom:1px solid var(--line2);vertical-align:top}
+.ltable tr:last-child td{border-bottom:0}
+.ltable tbody tr:hover{background:var(--panel2)}
+.t-wrap{overflow:auto}
+/* kv / form */
+.kv{display:grid;grid-template-columns:110px 1fr;gap:7px 10px;font-size:11.5px;align-items:center}
+.kv .k{color:var(--dim)}
+.kv .v{color:var(--txt)}
+.field{height:28px;border:1px solid var(--line);border-radius:6px;background:var(--panel2);padding:0 9px;font:11.5px var(--mono);width:100%}
+.field:focus{border-color:var(--accent)}
+.path{display:flex;align-items:center;gap:6px}
+.path .field{flex:1}
+.sw{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);cursor:pointer;user-select:none}
+.sw i{width:26px;height:15px;border-radius:9px;background:var(--line);position:relative;transition:.15s;flex:none}
+.sw i::after{content:"";position:absolute;top:2px;left:2px;width:11px;height:11px;border-radius:50%;background:var(--panel);transition:.15s}
+.sw.on i{background:var(--accent)}
+.sw.on i::after{left:13px}
+.sw.locked{cursor:not-allowed;opacity:.85}
+/* flow / layers */
+.flow{display:flex;align-items:stretch;gap:5px;flex-wrap:wrap}
+.flow .step{flex:1;min-width:120px;border:1px solid var(--line);border-radius:7px;padding:9px 10px;background:var(--panel2);position:relative}
+.flow .step .n{font:700 9px var(--mono);color:var(--accent)}
+.flow .step .t{font-size:11.5px;font-weight:600;margin-top:2px}
+.flow .step .d{font-size:10px;color:var(--dim);margin-top:3px;line-height:1.5}
+.flow .step.ghost{border-style:dashed;opacity:.75}
+.flow .step.ghost .n{color:var(--faint)}
+.layers{display:flex;gap:5px;flex-wrap:wrap}
+.layer{flex:1;min-width:78px;border:1px solid var(--line);border-radius:6px;padding:7px 9px;background:var(--panel2)}
+.layer .id{font:700 10px var(--mono);color:var(--accent)}
+.layer .nm{font-size:10.5px;margin-top:2px}
+.layer .st{font-size:9.5px;color:var(--faint);margin-top:3px}
+.layer.off{opacity:.55}
+.layer.off .id{color:var(--faint)}
+/* banner */
+.banner{display:flex;align-items:flex-start;gap:9px;padding:10px 12px;border-radius:7px;border:1px solid var(--line);background:var(--panel2);font-size:11.5px;line-height:1.6}
+.banner.warn{border-color:rgba(180,83,9,.28);background:var(--warn-soft);color:var(--warn)}
+.banner.info{border-color:var(--accent-line);background:var(--accent-soft);color:var(--accent)}
+.banner .bi{font-size:13px;line-height:1.3}
+.banner b{font-weight:650}
+.list{margin:0;padding-left:18px;font-size:11.5px;line-height:1.85;color:var(--muted)}
+.list li::marker{color:var(--accent)}
+.toast{position:fixed;right:20px;bottom:20px;background:var(--panel);border:1px solid var(--accent-line);border-radius:7px;padding:9px 13px;font-size:11.5px;box-shadow:0 8px 28px rgba(0,0,0,.18);z-index:99}
+code{font:11px var(--mono);background:var(--panel2);border:1px solid var(--line);border-radius:3px;padding:0 4px;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="titlebar">
+    <span class="logo">MA</span><span class="appname">MemAgent</span><span class="stratum">本地</span>
+    <span class="cmd-entry">搜索记忆、页面或操作 <kbd>Ctrl K</kbd></span>
+    <div class="tb-right">
+      <div class="theme-pick" id="themePick" aria-label="主题"><span data-t="light" class="on" title="浅色">☀</span><span data-t="auto" title="随系统">◐</span><span data-t="dark" title="深色">☾</span></div>
+      <span class="role">管理员</span><span class="avatar">管</span>
+    </div>
+  </div>
+  <div class="cmdbar">
+    <span class="cb-icon">‹</span><span class="cb-icon">›</span>
+    <div class="crumb"><span>工作台</span><span>/</span><span>连接</span><span>/</span><b>知识库接入</b></div>
+    <div class="cb-right"><button class="cb-btn" type="button" data-toast="帮助：知识库全程只读，只提炼结论入库">帮助</button><button class="cb-btn" type="button" data-toast="更多操作">⋯</button></div>
+  </div>
+  <div class="body">
+    <aside class="nav" aria-label="主导航">
+      <div class="nav-head"><span class="dot"></span>我的记忆库<span class="tools">⌕</span></div>
+      <div class="grp">工作台</div>
+      <a class="item" href="#"><span class="ic">⌂</span>首页</a><a class="item" href="#"><span class="ic">＋</span>写入</a><a class="item" href="#"><span class="ic">⌕</span>检索</a><a class="item" href="#"><span class="ic">◈</span>反思</a><a class="item" href="#"><span class="ic">◎</span>反馈</a><a class="item" href="#"><span class="ic">▤</span>监控<span class="count">3</span></a>
+      <div class="grp">记忆管理</div>
+      <a class="item" href="#"><span class="ic">▦</span>记忆库</a><a class="item" href="#"><span class="ic">◇</span>个人记忆</a><a class="item" href="#"><span class="ic">▥</span>层级管理</a><a class="item" href="#"><span class="ic">↻</span>生命周期</a><a class="item" href="#"><span class="ic">✧</span>净化生长</a><a class="item" href="#"><span class="ic">⚖</span>冲突裁决<span class="count bad">2</span></a>
+      <div class="grp">连接</div>
+      <a class="item" href="#"><span class="ic">◉</span>Agent 接入</a><a class="item" href="#"><span class="ic">▣</span>MCP 接入</a><a class="item" href="#"><span class="ic">⇄</span>AI 助手接入</a><a class="item" href="#"><span class="ic">✦</span>大模型配置</a><a class="item" href="#"><span class="ic">↺</span>同步中枢</a><a class="item active" href="#" aria-current="page"><span class="ic">▧</span>知识库接入<span class="count info">新</span></a>
+      <div class="grp">治理</div>
+      <a class="item" href="#"><span class="ic">▤</span>管理台</a><a class="item" href="#"><span class="ic">⚙</span>全局参数</a><a class="item" href="#"><span class="ic">⛨</span>账号与安全</a>
+      <div class="grp">系统</div>
+      <a class="item" href="#"><span class="ic">≡</span>日志记录</a><a class="item" href="#"><span class="ic">☰</span>审计日志</a>
+    </aside>
+    <main class="stage">
+      <div class="page">
+        <div class="page-head">
+          <div>
+            <h1>知识库接入</h1>
+            <div class="page-sub"><span class="live wait" id="liveDot"></span><span id="liveText">未配置挂载目录</span><span class="sep"></span>上次扫描 未运行<span class="sep"></span><b id="docTotal">0</b> 份文档<span class="sep"></span>删除宽限 <b>7 天</b><span class="sep"></span>彻底清除 <b>30 天</b></div>
+            <div class="lead">知识库全程只读。只把可复用结论、事故复盘、模式与边界沉淀进记忆库；原文与分块向量存旁表，可重建，不写回源文件。</div>
+          </div>
+          <div class="ph-actions">
+            <button class="btn" type="button" data-toast="已保存配置">保存配置</button>
+            <button class="btn" type="button" id="btnScan" data-toast="试扫完成：显示文档数、预计条数、排除原因分布（设计稿演示）">试扫</button>
+            <button class="btn primary" type="button" id="btnRun" data-toast="确认后入库；旁表记录 source/document/chunk/item（设计稿演示）">确认入库</button>
+          </div>
+        </div>
+
+        <div class="banner warn"><span class="bi">⚠</span><div><b>前置条件未满足：</b>未接入真实大模型引擎。当前只落 L1 结论型记忆，L2–L6 不会生成，界面标「引擎未接入 · 仅第一层」。<a href="#" data-toast="跳转大模型配置（设计稿演示）" style="color:inherit">去配置 →</a></div></div>
+
+        <div class="banner info mt8"><span class="bi">i</span><div>分块向量用本地 <b>bge-m3-int8（1024 维，256/64）</b>。hybrid 已预热成功；模型未就绪时降级 hash 并提示导入，<b>不自动下载</b>。私有内容不入 chunk、不入向量、不出站。</div></div>
+
+        <div class="tabs" id="tabs">
+          <button class="tab active" data-t="0">知识库清单<span class="num">4</span></button>
+          <button class="tab" data-t="1">接入概览</button>
+          <button class="tab" data-t="2">提炼规则</button>
+          <button class="tab" data-t="3">补炼与聚合<span class="num">4</span></button>
+          <button class="tab" data-t="4">巡检与裁决<span class="num">2</span></button>
+        </div>
+
+        <!-- Tab 0 知识库清单 -->
+        <section data-panel="0">
+          <div class="grid g4">
+            <div class="stat info"><div class="k">知识库软件</div><div class="v">4<small>个</small></div><div class="s">Obsidian · Notion · 飞书 · IMA</div></div>
+            <div class="stat"><div class="k">规划接入</div><div class="v">3<small>个</small></div><div class="s">P1 Obsidian · P4 Notion · P5 飞书</div></div>
+            <div class="stat"><div class="k">本期可接入</div><div class="v">1<small>个</small></div><div class="s">Obsidian 本地只读，无需云凭证</div></div>
+            <div class="stat warn"><div class="k">待复核</div><div class="v">1<small>个</small></div><div class="s">IMA 单列 P7，接口与配额未验证</div></div>
+          </div>
+
+          <div class="card mt14">
+            <div class="card-hd"><h2>知识库软件清单</h2><div class="right"><span class="note">按 P1–P7 阶段实施；点「配置」看怎么接</span></div></div>
+            <div class="card-bd t-wrap">
+              <table class="ltable">
+                <thead><tr><th>知识库</th><th>怎么接入</th><th>方向</th><th>阶段</th><th>状态</th><th></th></tr></thead>
+                <tbody>
+                  <tr><td><b>Obsidian</b><div class="note">本地 Markdown vault</div></td><td>文件系统只读扫描；不依赖插件、不启 MCP、不改 .obsidian/</td><td>单向入</td><td><span class="badge ok">P1 首版</span></td><td><span class="badge ok">可接入</span></td><td><button class="btn xs" data-toast="Obsidian：选 vault → 分类白名单 → 只读锁 → 试扫确认">配置</button></td></tr>
+                  <tr><td><b>Notion</b><div class="note">在线知识库</div></td><td>官方 Remote MCP + OAuth；只开只读工具，不走导出中转</td><td>单向入</td><td><span class="badge info">P4</span></td><td><span class="badge warn">待授权</span></td><td><button class="btn xs" data-toast="Notion：官方 mcp.notion.com/mcp + OAuth；P4 实施，本版未接">配置</button></td></tr>
+                  <tr><td><b>飞书</b><div class="note">在线知识库</div></td><td>user OAuth 只读；拉知识库空间/节点树，不做租户全量</td><td>单向入</td><td><span class="badge info">P5</span></td><td><span class="badge warn">待授权</span></td><td><button class="btn xs" data-toast="飞书：user OAuth + 知识库树；放 Notion 之后，本版未接">配置</button></td></tr>
+                  <tr><td><b>IMA</b><div class="note">腾讯 ima 桌面端</div></td><td>先验证官方接口/配额；未验证前不做接入承诺</td><td>未定</td><td><span class="badge violet">P7 单列</span></td><td><span class="badge">待复核</span></td><td><button class="btn xs" data-toast="IMA：公开接口与配额未验证，单列 P7；不写死不可接">查看</button></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="card-ft">依 KB-MOUNT v1：Obsidian 本地只读扫描；Notion/飞书为云端只读；IMA 接口未验证。本版只交付 P1+P2，不宣称实时同步或原生连接器。</div>
+          </div>
+
+          <div class="grid g4 mt14">
+            <div class="card">
+              <div class="card-hd"><h2>Obsidian 配置</h2><div class="right"><span class="badge ok">P1 首版</span></div></div>
+              <div class="card-bd">
+                <div class="kv">
+                  <span class="k">第一步</span><span class="v">选 vault 根（须含 .obsidian/）</span>
+                  <span class="k">第二步</span><span class="v">分类白名单：规范/复盘全链，手册只索引</span>
+                  <span class="k">第三步</span><span class="v">排除草稿/附件；private 不入库</span>
+                  <span class="k">第四步</span><span class="v">只读锁常驻，不写 vault、不改 .obsidian/</span>
+                  <span class="k">第五步</span><span class="v">试扫 → 看 N 份 / M 条 / 排除分布 → 确认</span>
+                </div>
+                <div class="note mt12">无需 Obsidian 运行、无需插件、不启 MCP；MCP 挂载留到写回阶段。</div>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-hd"><h2>Notion 配置</h2><div class="right"><span class="badge info">P4</span></div></div>
+              <div class="card-bd">
+                <div class="kv">
+                  <span class="k">传输</span><span class="v">官方 Remote MCP</span>
+                  <span class="k">端点</span><span class="v mono">https://mcp.notion.com/mcp</span>
+                  <span class="k">鉴权</span><span class="v">OAuth 2.0，用户级授权</span>
+                  <span class="k">工具</span><span class="v">只开 search/fetch/list，禁写</span>
+                  <span class="k">存储</span><span class="v">token 加密落数据根，不写日志</span>
+                  <span class="k">状态</span><span class="v">P4 实施；本版未接</span>
+                </div>
+                <div class="note mt12">不导出 Markdown 中转；日全量对账兜底，授权过期暂停不删数据。</div>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-hd"><h2>飞书配置</h2><div class="right"><span class="badge info">P5</span></div></div>
+              <div class="card-bd">
+                <div class="kv">
+                  <span class="k">鉴权</span><span class="v">user OAuth，自建应用</span>
+                  <span class="k">范围</span><span class="v">用户可见知识库空间</span>
+                  <span class="k">抓取</span><span class="v">空间/节点树 + 正文，限深度防环</span>
+                  <span class="k">不做</span><span class="v">租户全量、写回、实时事件</span>
+                  <span class="k">状态</span><span class="v">放在 Notion 之后，本版未接</span>
+                </div>
+                <div class="note mt12">权限模型比 Notion 复杂，P4 验证通用管线后再接。</div>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-hd"><h2>IMA 说明</h2><div class="right"><span class="badge">P7 待复核</span></div></div>
+              <div class="card-bd">
+                <div class="kv">
+                  <span class="k">形态</span><span class="v">腾讯 ima 桌面端</span>
+                  <span class="k">接口</span><span class="v">官方 Agent 接口/配额未验证</span>
+                  <span class="k">社区</span><span class="v">有 MCP 实现，稳定性未验证</span>
+                  <span class="k">策略</span><span class="v">先验证再排期，不写死不可接</span>
+                  <span class="k">位置</span><span class="v">「AI 助手接入 → APP」页看安装状态</span>
+                </div>
+                <div class="note mt12">本页不提供 IMA 接入配置；不承诺接口可用。</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Tab 1 接入概览 -->
+        <section data-panel="1" hidden>
+          <div class="grid g4">
+            <div class="stat"><div class="k">已扫描文档</div><div class="v" id="sDoc">0<small>份</small></div><div class="s">仅统计纳入白名单的文件</div></div>
+            <div class="stat info"><div class="k">已提炼结论</div><div class="v">0<small>条</small></div><div class="s">写入记忆主账本的可复用条目</div></div>
+            <div class="stat warn"><div class="k">待提炼</div><div class="v">0<small>份</small></div><div class="s">内容指纹变更或新增</div></div>
+            <div class="stat"><div class="k">分块就绪</div><div class="v">0<small>块</small></div><div class="s">bge-m3-int8 · 1024 维</div></div>
+          </div>
+
+          <div class="card mt14">
+            <div class="card-hd"><h2>三层数据（旁表可重建，主表是唯一账本）</h2><div class="right"><span class="badge violet">Memory 主表不加字段</span></div></div>
+            <div class="card-bd t-wrap">
+              <table class="ltable">
+                <thead><tr><th>层</th><th>内容</th><th>真源</th><th>可重建</th><th>落点</th></tr></thead>
+                <tbody>
+                  <tr><td><b>原文快照</b></td><td>规范化 Markdown、frontmatter、附件引用</td><td>否（源在 vault/云）</td><td>是</td><td class="mono">catalog.json</td></tr>
+                  <tr><td><b>分块与向量</b></td><td>chunk 文本、token 数、1024 维向量</td><td>否</td><td>是</td><td class="mono">chunks.sqlite.db</td></tr>
+                  <tr><td><b>记忆条目</b></td><td>结论句、分类、置信度、出处</td><td><b>是（主账本）</b></td><td>否（需重提炼）</td><td class="mono">memories.db.json</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="card-ft">源文件删除只影响前两层；记忆条目只降权、不连带删除。旁表丢弃最多丢索引与出处，不丢已写入的记忆。</div>
+          </div>
+
+          <div class="grid g2 mt14">
+            <div class="card">
+              <div class="card-hd"><h2>挂载目录</h2><div class="right"><span class="badge ok"><span class="dot"></span>只读已锁定</span></div></div>
+              <div class="card-bd">
+                <div class="kv">
+                  <span class="k">vault 根目录</span><span class="v path"><input class="field" value="D:\知识库\项目笔记" readonly /><button class="btn xs" data-toast="选择 vault 根；须含 .obsidian/，否则二次确认（设计稿演示）">选择</button></span>
+                  <span class="k">识别格式</span><span class="v">.md / .markdown；.txt 默认关</span>
+                  <span class="k">默认排除</span><span class="v">.obsidian/ · .trash/ · Templates/ · *.canvas · 附件</span>
+                  <span class="k">跳过记状态</span><span class="v">&gt;2MiB · 非 UTF-8 · 离线占位 · 符号链接 · 空文件</span>
+                  <span class="k">写入权限</span><span class="v"><span class="badge ok">禁止写入知识库</span> <span class="note">P1 不写 vault</span></span>
+                  <span class="k">内容指纹</span><span class="v mono">sha256（规范化正文）</span>
+                </div>
+                <div class="mt12"><label class="sw locked on"><i></i>原文只读（不可关闭）</label></div>
+              </div>
+              <div class="card-ft">旁表目录 <span class="mono">&lt;dataRoot&gt;/knowledge/</span>：sources / catalog / chunks / items / tombstones / conflicts / state / vectors。</div>
+            </div>
+
+            <div class="card">
+              <div class="card-hd"><h2>接入链路</h2><div class="right"><span class="badge violet">五段式</span></div></div>
+              <div class="card-bd">
+                <div class="flow">
+                  <div class="step"><div class="n">01</div><div class="t">扫描解析</div><div class="d">只读 · 分类 · 快路径</div></div>
+                  <div class="step"><div class="n">02</div><div class="t">分块向量</div><div class="d">256/64 · bge-m3</div></div>
+                  <div class="step ghost"><div class="n">03</div><div class="t">拆条提炼</div><div class="d">引文硬门 · 12 条上限</div></div>
+                  <div class="step ghost"><div class="n">04 / 05</div><div class="t">补炼 · 巡检</div><div class="d">逐层 · stale · 聚合</div></div>
+                </div>
+                <div class="note mt12">只读源 → 旁表 → 记忆主表；方向单一，P1–P2 不回流。</div>
+              </div>
+              <div class="card-ft">增量：启动 + 每 10 分钟 + 手动试扫；文件监听仅加速。每批 200 份 / 5 分钟一事务。</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Tab 2 提炼规则 -->
+        <section data-panel="2" hidden>
+          <div class="card">
+            <div class="card-hd"><h2>文档分类白名单</h2><div class="right"><span class="note">路径/标题优先，frontmatter.kb_class 可覆盖</span></div></div>
+            <div class="card-bd t-wrap">
+              <table class="ltable">
+                <thead><tr><th>分类</th><th>识别方式</th><th>处理方式</th><th>产出</th><th>启用</th></tr></thead>
+                <tbody>
+                  <tr><td><span class="badge info">规范决策</span></td><td>specs/ · 决策 · ADR · 方案 · architecture</td><td>全链提炼</td><td>结论、模式、边界</td><td><label class="sw on"><i></i></label></td></tr>
+                  <tr><td><span class="badge warn">事故复盘</span></td><td>复盘 · 事故 · incident · postmortem</td><td>全链 · 六项模板</td><td>根因与防复发判据</td><td><label class="sw on"><i></i></label></td></tr>
+                  <tr><td><span class="badge">手册参考</span></td><td>手册 · 指南 · manual · reference · README</td><td>登记 + 分块向量</td><td><b>不产记忆条目</b></td><td><label class="sw on"><i></i></label></td></tr>
+                  <tr><td><span class="badge">过程记录</span></td><td>日志 · 日报 · 周报 · meeting · 纪要</td><td>每篇最多 1 条摘要</td><td>context 一条</td><td><label class="sw"><i></i></label></td></tr>
+                  <tr><td><span class="badge">草稿</span></td><td>草稿 · 待定 · draft:true · kb:false</td><td>跳过</td><td>不入库</td><td><label class="sw locked"><i></i></label></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="card-ft">手册类仍可检索（分块向量），但不产记忆条目——提炼出来大多是重复说明。私有内容 0 chunk / 0 向量 / 0 出站。</div>
+          </div>
+
+          <div class="grid g2 mt14">
+            <div class="card">
+              <div class="card-hd"><h2>拆条字段要求</h2><div class="right"><span class="badge bad">引文硬门 quote_miss</span></div></div>
+              <div class="card-bd">
+                <table class="ltable">
+                  <thead><tr><th>字段</th><th>约束</th></tr></thead>
+                  <tbody>
+                    <tr><td>结论</td><td>一句可执行，≤120 字</td></tr>
+                    <tr><td>缘由</td><td>≤200 字</td></tr>
+                    <tr><td>适用/不适用</td><td>各 ≤120 字</td></tr>
+                    <tr><td>原文引句</td><td><b>规范化后逐字命中</b>，≤200 字；不命中即 rejected:quote_miss</td></tr>
+                    <tr><td>来源位置</td><td>obsidian://&lt;vault_id&gt;/&lt;path&gt;#&lt;heading_path&gt;</td></tr>
+                    <tr><td>分块</td><td>256 tokens / 重叠 64；bge-m3-int8 1024 维</td></tr>
+                    <tr><td>上限</td><td>12 条/文档（只限 item，不限 chunk）</td></tr>
+                  </tbody>
+                </table>
+                <div class="note mt12">引文逐字比对是防幻觉的唯一硬判据；无 LLM 时只落 L1 结论 + 分块索引，界面标降级。</div>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-hd"><h2>事故复盘六项模板</h2><div class="right"><span class="badge warn">不足 4 项降为摘要</span></div></div>
+              <div class="card-bd">
+                <table class="ltable">
+                  <thead><tr><th>#</th><th>项目</th><th>填写要求</th></tr></thead>
+                  <tbody>
+                    <tr><td>1</td><td>现象</td><td>观察与告警</td></tr>
+                    <tr><td>2</td><td>影响</td><td>范围与损失</td></tr>
+                    <tr><td>3</td><td>根因</td><td>与表象区分开</td></tr>
+                    <tr><td>4</td><td>处置</td><td>止血与恢复</td></tr>
+                    <tr><td>5</td><td>预防</td><td>根治与防复发</td></tr>
+                    <tr><td>6</td><td>证据</td><td>日志/调用栈/采样</td></tr>
+                  </tbody>
+                </table>
+                <div class="note mt12">不足 4 项标 template_incomplete，只产 1 条摘要。禁止跨文档聚合：L4 只能来自同一条 L3。</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Tab 3 补炼与聚合 -->
+        <section data-panel="3" hidden>
+          <div class="card">
+            <div class="card-hd"><h2>逐层精炼状态</h2><div class="right"><span class="badge warn">引擎未接入 · 仅落第一层</span></div></div>
+            <div class="card-bd">
+              <div class="layers">
+                <div class="layer"><div class="id">L1</div><div class="nm">结论型记忆</div><div class="st">写入即生成</div></div>
+                <div class="layer off"><div class="id">L2</div><div class="nm">条目摘要</div><div class="st">待引擎</div></div>
+                <div class="layer off"><div class="id">L3</div><div class="nm">事实与得失</div><div class="st">待引擎</div></div>
+                <div class="layer off"><div class="id">L4</div><div class="nm">模式归纳</div><div class="st">待引擎</div></div>
+                <div class="layer off"><div class="id">L5</div><div class="nm">洞察认知</div><div class="st">待引擎</div></div>
+                <div class="layer off"><div class="id">L6</div><div class="nm">索引视图</div><div class="st">待引擎</div></div>
+              </div>
+              <div class="banner info mt12"><span class="bi">i</span><div>第四层「模式归纳」只从同一条结论往上长，不做跨文档聚合。跨文档的可用模式与洞察边界由下方聚合流程产出，并需人工确认。</div></div>
+            </div>
+          </div>
+
+          <div class="grid g2 mt14">
+            <div class="card">
+              <div class="card-hd"><h2>后台补炼额度</h2></div>
+              <div class="card-bd">
+                <div class="kv">
+                  <span class="k">每日上限</span><span class="v">500 行 <span class="note">（管理员可放开）</span></span>
+                  <span class="k">今日已用</span><span class="v mono">0 / 500</span>
+                  <span class="k">单条尝试</span><span class="v">最多 3 个引擎</span>
+                  <span class="k">部分完成</span><span class="v">llm_partial 不自动重试，人工点选</span>
+                </div>
+                <div class="note mt12">批量按「文档优先级 × 变更量」排队；大库首轮排队，不绕额度。</div>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-hd"><h2>跨条目聚合</h2><div class="right"><span class="badge violet">人工确认</span></div></div>
+              <div class="card-bd">
+                <div class="list">
+                  <li>至少 <b>2 条独立证据</b>才生成模式候选</li>
+                  <li>证据互相冲突时不生成，先进入裁决</li>
+                  <li>候选需人工审批，审批通过后写回</li>
+                  <li>写回使用独立入口，不重跑整轮反思</li>
+                </div>
+              </div>
+              <div class="card-ft">跨文档模式与洞察边界走这里，不靠逐层补炼；不宣称全自动。</div>
+            </div>
+          </div>
+
+          <div class="card mt14">
+            <div class="card-hd"><h2>全自动边界 · 5 个人工闸门</h2><div class="right"><span class="badge ok">读方向可无人值守</span><span class="badge warn">写方向异常驱动</span></div></div>
+            <div class="card-bd t-wrap">
+              <table class="ltable">
+                <thead><tr><th>#</th><th>闸门</th><th>为什么必须人工</th><th>自动化程度</th></tr></thead>
+                <tbody>
+                  <tr><td>1</td><td>首次选源与 include/exclude</td><td>决定扫描范围与隐私边界</td><td><span class="badge ok">一次配置后无人值守</span></td></tr>
+                  <tr><td>2</td><td>OAuth / 租户或页面授权</td><td>需账号持有人同意；token 过期要重授权</td><td><span class="badge warn">每次授权人工</span></td></tr>
+                  <tr><td>3</td><td>private / 出站白名单</td><td>决定什么能出口，误开即泄露</td><td><span class="badge warn">策略人工</span></td></tr>
+                  <tr><td>4</td><td>删除、前 10 次写回、冲突裁决</td><td>破坏性动作，不静默择一</td><td><span class="badge warn">人工确认</span></td></tr>
+                  <tr><td>5</td><td>模型 / LLM 就绪与降级确认</td><td>换机需导入模型，不自动下载</td><td><span class="badge warn">人工确认</span></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="card-ft">读方向：首次选源后 10 分钟增量 + 每日对账，无人逐篇操作。其余进异常队列（引句未命中/权限不足/超限/离线/写回校验失败），按周处理。</div>
+          </div>
+        </section>
+
+        <!-- Tab 4 巡检与裁决 -->
+        <section data-panel="4" hidden>
+          <div class="grid g4">
+            <div class="stat"><div class="k">纳入巡检文档</div><div class="v">0<small>份</small></div><div class="s">指纹表已登记</div></div>
+            <div class="stat bad"><div class="k">原文已改</div><div class="v">0<small>条</small></div><div class="s">结论标记过期并降权</div></div>
+            <div class="stat warn"><div class="k">原文已移除</div><div class="v">0<small>条</small></div><div class="s">退出召回，不删条目</div></div>
+            <div class="stat warn"><div class="k">待裁决冲突</div><div class="v">2<small>条</small></div><div class="s">不静默择一</div></div>
+          </div>
+
+          <div class="card mt14">
+            <div class="card-hd"><h2>待裁决冲突</h2><div class="right"><button class="btn xs" data-toast="已打开冲突裁决页（设计稿演示）">前往裁决</button></div></div>
+            <div class="card-bd t-wrap">
+              <table class="ltable">
+                <thead><tr><th>主题</th><th>结论 A</th><th>结论 B</th><th>来源</th><th>状态</th></tr></thead>
+                <tbody>
+                  <tr><td>投影导出时机</td><td>写入后增量导出</td><td>每日定时全量导出</td><td>二篇规范文档</td><td><span class="badge warn">待裁决</span></td></tr>
+                  <tr><td>知识库索引粒度</td><td>按文档建索引</td><td>按结论建索引</td><td>规范与手册各一</td><td><span class="badge warn">待裁决</span></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="card-ft">冲突不自动合并；裁决结果写回后，双方来源都保留可追溯。</div>
+          </div>
+
+          <div class="card mt14">
+            <div class="card-hd"><h2>巡检与删除生命周期</h2><div class="right"><span class="badge violet">状态机 active → missing → deleted → purged</span></div></div>
+            <div class="card-bd">
+              <div class="kv">
+                <span class="k">巡检频率</span><span class="v">10 分钟增量 · 每日全量对账</span>
+                <span class="k">变更判定</span><span class="v mono">mtime+size 快路径 → content_hash</span>
+                <span class="k">重命名/移动</span><span class="v">同 hash 保留 doc_id，只更新 path 与出处</span>
+                <span class="k">删除宽限</span><span class="v"><b>7 天</b>：连续 2 次全量缺失 → deleted，Memory 标 stale 降权，<b>不删条目</b></span>
+                <span class="k">彻底清除</span><span class="v">deleted + <b>30 天</b> 删 chunk/向量/快照；tombstone 再留 <b>90 天</b></span>
+                <span class="k">恢复</span><span class="v">同 hash 再出现 → 同 doc_id 复活，清 stale</span>
+                <span class="k">异常队列</span><span class="v">引句未命中 · 超限 · 编码错 · 离线 · 权限不足 · 写回校验失败（按周处理）</span>
+                <span class="k">状态存放</span><span class="v">旁表 items.jsonl + kb:stale 标签，Memory 主表不加字段</span>
+              </div>
+            </div>
+            <div class="card-ft">私有内容 0 chunk / 0 向量 / 0 出站；源文件删除只影响旁表，记忆主账本保留出处。</div>
+          </div>
+
+          <div class="card mt14">
+            <div class="card-hd"><h2>出站（egress）默认关闭</h2><div class="right"><span class="badge bad">默认 deny · 逐目标开启</span></div></div>
+            <div class="card-bd">
+              <div class="kv">
+                <span class="k">三档模式</span><span class="v">预览 preview → 确认 confirm → 自动 auto（白名单内显式开启）</span>
+                <span class="k">永不出口</span><span class="v">私有 · L0 密文 · 令牌/密钥 · 绝对路径 · 未确认个人记忆</span>
+                <span class="k">确认令牌</span><span class="v">一次性，10 分钟过期</span>
+                <span class="k">可撤销</span><span class="v">写回前存快照，最多 5 版，undo 同审计链</span>
+                <span class="k">本版范围</span><span class="v">P3 只做预览+确认；自动写回留到双向阶段</span>
+              </div>
+            </div>
+            <div class="card-ft">写入前先出 diff，用户确认后才 apply；冲突期间暂停该文档写回，避免抖动。</div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+<script>
+(function(){
+  var tabs=document.getElementById('tabs');
+  tabs.addEventListener('click',function(e){
+    var b=e.target.closest('.tab'); if(!b) return;
+    var t=b.dataset.t;
+    tabs.querySelectorAll('.tab').forEach(function(x){x.classList.toggle('active',x===b)});
+    document.querySelectorAll('[data-panel]').forEach(function(p){p.hidden=p.dataset.panel!==t});
+  });
+  var pick=document.getElementById('themePick');
+  pick.addEventListener('click',function(e){
+    var s=e.target.closest('span[data-t]'); if(!s) return;
+    document.documentElement.dataset.theme=s.dataset.t;
+    pick.querySelectorAll('span').forEach(function(x){x.classList.toggle('on',x===s)});
+  });
+  document.querySelectorAll('.sw:not(.locked)').forEach(function(sw){
+    sw.addEventListener('click',function(){sw.classList.toggle('on')});
+  });
+  var toast=document.getElementById('toast'),timer;
+  function showToast(msg){
+    toast.textContent=msg;toast.hidden=false;clearTimeout(timer);
+    timer=setTimeout(function(){toast.hidden=true},2200);
+  }
+  document.addEventListener('click',function(e){
+    var b=e.target.closest('[data-toast]'); if(b){e.preventDefault();showToast(b.dataset.toast)}
+  });
+  document.getElementById('btnScan').addEventListener('click',function(){
+    document.getElementById('sDoc').innerHTML='3<small>份</small>';
+    document.getElementById('docTotal').textContent='3';
+    document.getElementById('liveDot').className='live';
+    document.getElementById('liveText').textContent='已扫描 3 份文档，等待提炼';
+  });
+})();
+</script>
+</body>
+</html>

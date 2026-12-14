@@ -758,7 +758,11 @@ export type AuditAction =
   // 自动回显反馈裁决（2026-12-13）：detail = 决策/分数/信号，不含正文；负向只作生命周期候选
   | 'auto_feedback_decision'
   // 自动回显反馈的独立信号（2026-12-13）：如明细页被打开（S5），只记 recall_id 与 mem_id 白名单
-  | 'auto_feedback_signal';
+  | 'auto_feedback_signal'
+  // KB-MOUNT P3（出站预留，§5.4）：plan/apply/undo 各写一条，blocked 记被策略拦截的条数；detail 只含 id/哈希/计数，不含正文
+  | 'kb.egress.plan' | 'kb.egress.apply' | 'kb.egress.undo' | 'kb.egress.blocked'
+  // KB-MOUNT P6（双向同步，§7.6）：writeback/conflict/delete/undo 各一条；detail 只含 id/哈希/计数/快照，不含正文
+  | 'kb.sync.writeback' | 'kb.sync.conflict' | 'kb.sync.delete' | 'kb.sync.undo';
 
 export interface AuditRef {
   request_id: string;
