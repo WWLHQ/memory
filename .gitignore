@@ -13,6 +13,8 @@ dist-package/
 dist-pkg-v2/
 
 # 一次性打包/调试目录（用完即删，勿入库）
+# .local/ = 本机旧产物暂存与变异备份（3.7GB 级，绝不入库）
+/.local/
 asar-run/
 asar-unpack/
 tmp-asar/

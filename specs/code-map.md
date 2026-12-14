@@ -3136,3 +3136,233 @@ status: draft
 
 > A 门禁：typecheck 双 tsconfig 0 错；oxlint 0 error；受影响 27 套件 256 例 + `mcpHttp` 86 例全绿；`verify:fast` 中 `src/home/__tests__/server.test.ts` 一例 5s 超时，单跑通过（538ms），判定为全量并发下的既有抖动。
 > C 变异：把 `decideAutoFeedback` 的正向条件去掉 `hasIndependent` 护栏 → `自证护栏：只有 S1+S2 分够也不判正向` 红灯；还原后 14/14 绿。
+
+## 批次110（2026-12-13）· 首页运行仪表盘（新增页，可替换 index 首页）
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 单屏仪表盘：4 KPI（记忆总量/今日召回/审计流水/TOKEN 节省率）+ 告警条 + 最近召回 + 最新动态 + 层级分布 + 运行状态 + 需要处理 + 页脚 | `src/web/dashboard/DashboardPage.tsx`、`dashboard.css` | 依赖既有 `loadOverview`，页面本身无副作用；派生层单测 7 例 |
+| 纯派生层：读不到给 `—`/`未采样`，真实 0 给 0；告警只由真实 ok/available 状态生成；层级条宽按最大层归一 | `src/web/dashboard/dashboardModel.ts`（`buildDashboardModel` / `fmtCount` / `sparkPoints` / `barWidth`） | `src/web/dashboard/__tests__/dashboardModel.test.ts`（格式化边界 / 全字段映射 / 不可用态 / 确定性） |
+| 独立入口与路由：`dashboard.html` + `dashboardEntry.tsx`；Vite 多入口新增 `dashboard` | `dashboard.html`、`src/web/dashboard/dashboardEntry.tsx`、`vite.config.ts` | `npm run build` 通过（392ms） |
+
+> A 影响面：typecheck 双 tsconfig 0 错；oxlint 4 文件 0/0；`vite build` 通过并产出 `dist/dashboard.html`；不新增依赖、不新增 IPC/接口。
+> B 证据：模型单测 7/7（真实值映射、`facts=null`/`today.ok=false`/`token 未采样` 三类不可用态均不补 0）。
+> 接入方式：① 把 `index.html` 的 script 换成 `/src/web/dashboard/dashboardEntry.tsx`（整页替换首页）；或 ② 把 `src/web/main.tsx` 的 `<OverviewPage />` 换成 `<DashboardPage />`（保留 index 路由）；或 ③ 直达 `dashboard.html` 与旧首页并存。
+
+## 批次111（2026-12-14）· KB-MOUNT 自动化可行性（纯文档）
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| KB-MOUNT-v1 §13 全自动边界、5 个人工闸门、P1–P6 工期；第二数据源 P4 Notion → P5 飞书 → P6 双向；D.8/D.9 权重与 224 条真实 query 形状复测 | 无生产代码；仅 `specs/tasks/KB-MOUNT-v1.md`、`specs/reports/SESSION-REVIEW-2026-12-14-KB-MOUNT-自动化可行性.md` | 文档数字复核；`npm run code:index -- --check` |
+
+> A 影响面：无生产代码改动；不触发打包。
+> B 证据：D.8/D.9 与离线脚本输出一致；§13 工期与 §10.1 一致。
+> C 变异：无代码靶点；以三组 224 抽样复现替代，不冒充代码变异。
+
+## 批次112（2026-12-14）· 第二数据源改为 Notion 先行（纯文档）
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| KB-MOUNT-v1 §10.1/§13.3：P4 Notion 5–7、P5 飞书 7–10、P6 双向 10–15；§5A Notion 只读方向 | 无生产代码；`specs/tasks/KB-MOUNT-v1.md` | 文档一致性：无 `P4 飞书` / `P5 双向` 旧引用；`code:index --check` |
+| 新增 Notion 专项七节复盘 | `specs/reports/SESSION-REVIEW-2026-12-14-KB-MOUNT-Notion先行.md` | 七节齐全；与旧复盘分主题 |
+
+> A 影响面：纯文档，不触发打包。
+> B 证据：§10.1 合计 38–53 人日；§13.3 与阶段表一致。
+> C 变异：无代码靶点；用旧阶段引用扫描替代，不冒充代码变异。
+
+## 批次113（2026-12-14）· 复盘格式统一四段式 + 沉淀三选一（纯文档）
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| AGENTS §0.3 从七节改为四段式（现象与真正根因 / 排查弯路 / 修复与防复发 / 遗留与下一步），末尾加 `沉淀：…` 三选一 | `AGENTS.md`；记忆 `mem_01M9SQF3YMA5SHR8F92GJS7N0B` | 旧七节关键词召回排序；`code:index --check` |
+| 新四段式复盘 + 沉淀行 | `specs/reports/SESSION-REVIEW-2026-12-14-复盘格式四段式.md` | 四段齐全；沉淀行存在 |
+
+> A 影响面：纯文档，不触发打包。
+> B 证据：新记忆召回 0.98 排第一；旧七节条目未进前 7。
+> C 变异：无代码靶点；用旧口径检索作一致性检查，不冒充代码变异。
+
+## 批次114（2026-12-14）· 收尾固定“复盘沉淀 → 折叠卡”（纯文档）
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 记忆固定收尾顺序：四段复盘 + 沉淀行 → 当轮 recall 的 `<details>` 折叠卡 | `mem_01M9SQSY22TRY552XTFX02Z20D`；`specs/reports/SESSION-REVIEW-2026-12-14-复盘后折叠卡.md` | 检查最终答复同时有复盘段与 `<details>` 卡 |
+
+> A 影响面：纯文档 + 记忆写入，不触发打包。
+> B 证据：记忆写入成功；复盘四段齐全；卡片取当轮 `display.markdown`。
+> C 变异：无代码靶点；用行为一致性检查替代，不冒充代码变异。
+
+## 批次115（2026-12-14）· KB-MOUNT P1 落地：Obsidian 只读接入内核
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 实体与状态机（source/document/chunk/item，四套状态） | `src/core/memagent/knowledge/types.ts` | `chunker.test.ts`（分类/枚举）、`scanner.test.ts`（状态流转） |
+| 旁表目录布局 `<dataRoot>/knowledge/` | `knowledge/paths.ts` | `scanner.test.ts`（旁表落盘路径） |
+| 解析：BOM/CRLF/hash 规范化、frontmatter、标题树、双链与标签 | `knowledge/obsidianParse.ts` | `parse.test.ts`（18 例） |
+| 只读扫描：排除规则、六类跳过、读时变更丢弃 | `knowledge/obsidianScan.ts` | `scanner.test.ts`（A3 只读、oversize、A6 私有） |
+| 分类白名单与类别映射（五类 + frontmatter 覆盖） | `knowledge/classify.ts` | `chunker.test.ts`（分类断言） |
+| 标题感知分块 256/64、代码块不切、token 估算 | `knowledge/chunker.ts` | `chunker.test.ts`（19 例） |
+| 拆条：12 条上限、权重排序、引句硬门、事故六项 | `knowledge/split.ts` | `split.test.ts`（A7 20 条假引句） |
+| 旁表存储：原子写 JSON、JSONL 折叠、30 分钟扫描锁 | `knowledge/store.ts` | `scanner.test.ts`（并发锁、过期锁） |
+| 增量编排：快路径、重命名保 doc_id、删除宽限 7 天、恢复 | `knowledge/scanner.ts` | `scanner.test.ts`（A4/A5）、性能实测 A1/A2 |
+| 主表写入：结论型 L1、evidence_ref、item_hash 幂等 | `knowledge/ingest.ts` | `ingest.test.ts`（A8 重放 3 次） |
+| 五步配置建档：vault 校验、默认策略、只读恒真 | `knowledge/sourceConfig.ts` | `scanner.test.ts`（建源前置） |
+
+> A 影响面：全部为 `src/core/memagent/knowledge/**` 新增文件，零既有文件改动；双 tsconfig 类型检查 0 错误；全量 `npm test` 中 knowledge 73 例全绿，11 个失败全部落在 `src/web/Home`、`src/web/overview`、`src/web/AgentOnboard` 的在途改动模块（与本批无关，未触碰）。
+> B 证据：A1 首扫 10000 文件 = **6486 ms**（要求 ≤5 分钟）；A2 100 文件变更 = **4094 ms**（要求 ≤30 秒）；A3 扫描前后 vault 文件 mtime+hash 完全一致；A4 重命名后 doc_id 不变、文档不重复；A5 首轮缺失仅 `missing`、连续两次才 `deleted`、Memory 一条不删；A6 `private` 0 chunk；A7 20 条假引句全部 `quote_miss`；A8 同批重放 3 次 Memory 条数不变。
+> C 变异：三处均实测「变异红灯 → 还原绿灯」——① `quoteHitsSection` 恒 `true` → A7 红灯；② `shouldDelete` 恒 `true`（宽限改 0）→ A5 红灯；③ 移除 `item_hash` 去重 → A8 红灯。三个文件 byte 级还原一致（diff 为空）。
+> 未做：P1 不产向量（chunk 一律 `pending`，P2 才写 `ready`）；IPC 与页面接入未动（M1 交付物不含 UI）。
+
+## 批次116（2026-12-14）· KB-MOUNT P2 落地：chunk 向量化与混合检索
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 独立向量库四表（`kb_chunk`/`kb_chunk_vec`/`kb_meta`/`kb_chunk_map`）+ 指纹清库 | `knowledge/chunkStore.ts` | `chunkStore.test.ts`（14 例） |
+| JSONL → SQLite 幂等桥（P1 数据升级入口） | `knowledge/chunkBridge.ts` | `chunkBridge.test.ts`（4 例） |
+| 批 16 / 重试 3 次 / 断点续跑 / 维度硬校验 | `knowledge/embedQueue.ts` | `embedQueue.test.ts`（11 例） |
+| 内存 BM25 倒排（CJK bigram，k1=1.2 / b=0.75） | `knowledge/bm25.ts` | `bm25.test.ts`（10 例） |
+| 余弦索引 + RRF 融合（复用 hybrid 口径 24/60/14）+ docIds 白名单 + 可卸载索引 | `knowledge/kbSearch.ts` | `kbSearch.test.ts`（13 例） |
+| 一条跑通：扫描 → 桥接 → 嵌入 → 建索引 | `knowledge/pipeline.ts` | 类型检查 + 编译期契约 |
+| 内核出口补 P2 导出 | `knowledge/index.ts` | 双 tsconfig 0 错误 |
+
+> A 影响面：新增 6 个源文件 + 4 个测试文件，全部在 `src/core/memagent/knowledge/**`；既有文件仅 `index.ts` 追加导出行；不动 Memory 主表、不动 `dense-vectors.sqlite.db`、不写 `Memory.embedding`/`embedding_dense`/`embedding_sparse`。双 tsconfig 类型检查 0 错误；知识库 10 个测试文件 125 例全绿（P1 73 + P2 52）。
+> B 证据：B5 性能实测 12 万块 × 1024 维——建索引 345 ms，**余弦单查询 p50=93 ms / p95=128 ms**（要求 ≤500 ms），BM25 建索引 1154 ms / 查询 138 ms；B1/B2/B3 存储与队列侧逐条断言（ready 100%、只消费 pending、指纹换版清向量保留正文、重启续跑）；B6 private 由 catalog 白名单挡在检索层，0 向量由「private 不建块」保证（P1 A6 已断言）。临时性能用例验完即删，不入库。
+> C 变异：三处均「变异红灯 → 还原绿灯」且 diff 为空——① `upsert` 状态恒 `pending` → 「同文重复 upsert 不丢 ready」红灯；② 去掉维度校验 → 「64/1024 混维必须 failed」红灯；③ 取消 docIds 白名单 → private 过滤两例红灯。
+> 未做：B4 的 20 条人工查询相关率尚无人工标注集（本次只做算法侧与性能指标）；B7 的 RSS 回落只提供 `KbSearchEngine.dispose()` 路径，未在长驻进程实测；真 bge-m3-int8 编码器未接（当前注入 `KbEmbedder` 接口，模型口径由 `bge-m3-int8@1024@256@kb-chunk-v1` 指纹锁定）；IPC 与页面未接。
+
+## 批次117（2026-12-14）· KB-MOUNT P3 落地：出站预留（默认 deny / preview-confirm / 快照撤销）
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 出站策略：默认全关、三道闸复用、白名单、max_items、能力矩阵 | `knowledge/egressPolicy.ts` | `egressPolicy.test.ts`（12 例，C1/C2） |
+| 预览计划：纯函数 diff、标记块、origin/job_id 注入、零 IO | `knowledge/egressPlan.ts` | `egress.test.ts`（C3 只读断言） |
+| 任务/令牌/快照：planned→confirmed→applied、token 一次性+TTL、revisions 5 版 | `knowledge/egressJob.ts` | `egress.test.ts`（C4/C5，12 例） |
+| 主编排：preview/confirm/apply/undo + 四类审计（正文不进审计） | `knowledge/egress.ts` | `egress.test.ts`（C3–C6，12 例） |
+| 既有文件仅追加：4 个审计动作枚举 + 1 个旁表文件名 + P3 导出 | `types.ts` / `knowledge/paths.ts` / `knowledge/index.ts` | 双 tsconfig 0 错误 |
+
+> A 影响面：新增 4 个源文件 + 2 个测试文件（知识库累计 12 文件 149 例：P1 73 + P2 52 + P3 24）；既有文件三处纯追加（AuditAction 加 4 个 `kb.egress.*`、KB_FILES 加 `egress`、`index.ts` 加 4 行导出），不动 Memory 主表与既有旁表。双 tsconfig 0 错误。
+> B 证据：C1 新装四目标全关、归一化把 auto 降级 preview / require_confirm 恒 true；C2 private/L0 信封/令牌/私钥/绝对路径 100% 拦且 hits 不含原文；C3 preview 全程零 readNote/writeNote、目标 mtime 不变；C4 无 token/错 token/过期/一次性全部拒绝；C5 apply 只追加标记块不覆盖原文、undo 从快照恢复原文与 frontmatter、快照恒 ≤5 版；C6 plan/apply/undo/blocked 四类进 audit 且 detail 不含正文；能力矩阵挡住飞书/Notion/IMA 的 apply。
+> C 变异：三处均「变异红灯 → 还原绿灯」且 diff 为空——① 默认 enabled=true → C1 三例红灯；② 去掉 token 过期校验 → C4 过期例红灯；③ undo 不写回原文 → C5 恢复例红灯。
+> 未做：P3 只实现 Obsidian 的标记块 POC 写回；飞书/Notion/IMA 仅 preview；`auto` 模式按规格留 P6；真 Obsidian 文件写回需主进程装配 `readNote/writeNote`（内核只留接口）；IPC 与知识库页面仍未接。
+
+## 批次118（2026-12-14）· 知识库接入页落地：按设计稿五页签接真值
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 五页签真实整页：知识库清单/接入概览/提炼规则/补炼与聚合/巡检与裁决 | `src/web/knowledge/KnowledgePage.tsx` + `knowledgePage.css` + `knowledge.html` + `knowledgeEntry.tsx` | `KnowledgePage.test.tsx`（5 例，五页签/四软件/零演示值/真桥调用） |
+| 宿主桥类型与浏览器降级：取不到读数写「未取数」，不编造扫描/冲突值 | `knowledge/knowledgeApi.ts` | 同上（浏览器模式用例） |
+| 单一 IPC 通道：status/pickDir/sourceCreate/sourcePolicy/scan/ingest，写操作过会话闸门 | `src/electron/knowledgeIpc.ts` + `ipcChannels.ts` + `preload.ts` + `main.ts` | `knowledgeIpc.test.ts`（5 例，status 零副作用/dryRun 不落旁表/缓存消费） |
+| 接入壳层连接组导航 + vite 构建入口 | `src/web/shell/views.ts` + `vite.config.ts` + `views.test.ts` + `workspace.test.tsx` | 壳层 83 例全绿（25 项导航契约） |
+
+> A 影响面：新增 3 个源文件 + 2 个测试文件 + 1 个 HTML 入口；既有文件仅 registration 纯追加（IPC 常量、main 注册、preload 暴露、NAV/PAGES/CMDS、vite input、两处 24→25 导航断言）。Memory 主表与 P1–P3 内核零改动。双 tsconfig 0 error。
+> B 证据：五页签逐条切换并隐藏面板；清单只列 Obsidian/Notion/飞书/IMA 四家软件，IMA 恒「待复核」；无宿主时源数/文档数/向量均「未取数」，冲突区不显示设计稿示例两条；宿主模式真读 sources/catalog/items/向量统计，试扫→scan(dryRun:true) 且提示未写旁表，确认提炼→ingest 真写主表，分类开关→sourcePolicy 真改策略。
+> C 变异：三处均「变异红灯 → 还原绿灯」且 diff 为空——① IMA 状态改「可接入」→ 浏览器降级用例红灯；② 去掉真扫待写缓存 → ingest 用例红灯；③ 删除 NAV 知识库接入项 → views 两例红灯。
+> 未做：P4 Notion / P5 飞书仍待 OAuth 人工授权，P7 IMA 接口未验证；跨条目冲突与写回仍属 P6；出站 UI 只展示 P3 规则，未提供 preview/confirm 操作面板；真模型编码器/LLM 未接，L2–L6 不自动补炼。
+
+## 批次119（2026-12-14）· P4 Notion 只读内核 + 知识库接入页导航移位
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| Notion 契约：官方 Remote MCP 端点、只读工具白名单、权限拒绝/统计口径 | `knowledge/notionTypes.ts` | `notion.test.ts`（P4-A 4 例） |
+| OAuth 令牌信封：注入式加密、fail-closed、密文落 keys/、脱敏、只读 scope | `knowledge/notionAuth.ts` | `notion.test.ts`（P4-B 4 例） |
+| MCP 传输抽象 + 只读硬闸 + 并发 2 + 429/5xx 退避重试 + 403 停 | `knowledge/notionMcp.ts` | `notion.test.ts`（P4-A 闸门/限流） |
+| 页面映射：external_id=page_id、rev=last_edited_time、层级路径、复用 P1 splitter | `knowledge/notionMap.ts` | `notion.test.ts`（P4-C 5 例） |
+| 扫描编排：增量 rev+hash、7/30 删除生命周期、dryRun 零写、游标增量 | `knowledge/notionScan.ts` | `notion.test.ts`（P4-D 6 例，1000页改5页实测） |
+| 导航移位：知识库接入从连接组末尾移到「AI 助手接入」与「大模型配置」之间 | `src/web/shell/views.ts` | `views.test.ts` + `workspace.test.tsx`（88 例） |
+| 既有文件纯追加：keys 路径 + P4 导出 | `knowledge/paths.ts` / `knowledge/index.ts` | 双 tsconfig 0 错误 |
+
+> A 影响面：新增 5 个源文件 + 1 个测试文件；既有文件仅纯追加（paths 加 keys/keyFile、index 加 5 行导出、views 导航项移位 + test 同步）。Memory 主表与 P1–P3 内核零改动。双 tsconfig 0 error。知识库 13 文件 168 例全绿（P1 73 + P2 52 + P3 24 + P4 19）。
+> B 证据：§5A 逐条——只读工具白名单（create/update/delete 在传输层前拒、transport 零调用）、并发 2 + 指数退避封顶、5xx 重试 3 / 403 立即停 / 429 退避成功；token 未装配加密器 fail-closed、密文落盘搜不到明文、过期/无 scope/missing 暂停；external_id=page_id、rev=last_edited_time、层级路径、Markdown 复用 P1 splitter；1000 页首扫后改 5 页 → updated=5/unchanged=995；归档页标 stale 不产 changed；403 不删已有条目；首缺 7 天转 deleted + 墓碑、dryRun 零写。
+> C 变异：三处均「变异红灯 → 还原绿灯」且 diff 为空——① guardTool 放行所有工具 → 只读闸门 2 例红灯；② saveToken 明文落盘 → 加密 2 例红灯；③ pageUnchanged 退化为只判 hash → 改5页增量例红灯（正是本次实现期发现并修复的真实缺陷）。
+> 未做：OAuth 同意是人工闸门（§13.5），本轮只做信封/传输抽象，`mcp.notion.com/mcp` 真实握手与 safeStorage 装配留宿主层，不伪造已授权；Notion 页面拉取（search/fetch 实调）、P5 飞书、P6 双向、P7 IMA 均未做。
+
+## 批次120（2026-12-14）· P4 宿主层接通（Notion 真能连）+ P5 飞书只读内核
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| safeStorage 加密器适配：不可用即 fail-closed，探活给可读原因 | `src/electron/notionCipher.ts` | `notionHost.test.ts`（4 例） |
+| 最小 MCP Streamable HTTP 客户端：JSON-RPC + SSE + Mcp-Session-Id + 超时 | `src/electron/notionMcpClient.ts` | `notionHost.test.ts`（7 例） |
+| OAuth 全链路：PKCE/state/回环 127.0.0.1/换 token/密文落盘 | `src/electron/notionOAuth.ts` | `notionHost.test.ts`（10 例，含真回环请求） |
+| 页面拉取投影：search 列页 → fetch 取正文，容错解析、单页失败隔离 | `src/electron/notionCollect.ts` | 经 IPC 用例覆盖 |
+| `kb:invoke` 新增 notionStatus/notionAuthBegin/notionAuthComplete/notionScan | `src/electron/knowledgeIpc.ts` + `main.ts`（safeStorage + shell.openExternal） | `knowledgeNotion.test.ts`（9 例） |
+| 飞书契约与令牌：只读 scope、双 token 信封、到期前 5 分钟刷新决策 | `knowledge/feishuTypes.ts` / `feishuAuth.ts` | `feishu.test.ts`（D1 5 例） |
+| 飞书调用层：并发 2、429 尊重 Retry-After、5xx 退避 3、401/403 立即停、分页续取 | `knowledge/feishuApi.ts` | `feishu.test.ts`（D5/D7 9 例） |
+| 飞书映射：blocks→Markdown（含表格）、external_id=space:node、rev 双取、树深度 20 防环 | `knowledge/feishuMap.ts` | `feishu.test.ts`（D2/D6 7 例） |
+| 飞书扫描：增量 rev+hash、403 不算缺失、回收站直删、7/30 删除生命周期 | `knowledge/feishuScan.ts` | `feishu.test.ts`（D3/D4 5 例） |
+| 既有文件纯追加：P5 导出 5 行、main 两处装配 | `knowledge/index.ts` / `main.ts` | 双 tsconfig 0 错误 |
+
+> A 影响面：新增 4 个 electron 模块 + 5 个 knowledge 内核模块 + 3 个测试文件；既有文件仅纯追加（index 5 行导出、main 加 safeStorage 导入与两行 deps、ipcChannels 未动）。Memory 主表与 P1–P3 内核零改动。双 tsconfig 0 error。知识库 + 宿主 17 文件 **231 例全绿**（P1 73 + P2 52 + P3 24 + P4 19 + P5 28 + 宿主 21 + Notion IPC 9 + 既有 IPC 5）。
+> B 证据：P4 宿主——encrypt/decrypt 往返、密文无明文、不可用即 REFUSING、SSE 只取 data 行、initialize→initialized→tools/call 三次且回传 Mcp-Session-Id、403 保留权限码而真断网才是 network_error、PKCE challenge=sha256(verifier)、授权 URL 不含 secret 与 verifier、state 不符/过期/拒绝/缺 code 全拒且不发网络、回环只监听 127.0.0.1 且非约定路径 404、换 token 失败不产生信封。P5——§6.8 D1–D7 逐条：令牌加密往返且文件无明文、未装配加密器拒存、到期前 5 分钟刷新、refresh 过期必须重授权、1000 节点遍历 10 分钟内且深度闸按子树计数、改 5 篇 updated=5/unchanged=995、只拿元数据保留旧 hash、7 天转 deleted、回收站直删、dryRun 不落盘但回报 stale、403 不计缺失不计 stale 且兄弟节点正常、blocks 八类结构正确、表格按 column_size 切行、2 MiB 截断、429 按 Retry-After 退避、5xx 重试 3 次共 4 调、分页三页取全且上限硬封顶。
+> C 变异：三处均「变异红灯 → 还原绿灯」且 diff 为空——① `feishuRevOf` 丢掉 `revision_id` → D6 rev 双取例红灯；② `callFeishu` 5xx 不重试 → D7 重试例红灯；③ `verifyCallback` 去掉 state 校验 → 宿主 2 例红灯。
+> 未做：Notion 真实工作区端到端未跑（需用户点一次授权）；Notion MCP search/fetch 返回结构按容错解析，未与官方文档逐字对齐；飞书 OAuth 与 open-apis 实调未接（P5 仍为内核 + 注入式传输）；P6 双向、P7 IMA 未做。
+
+## 批次121（2026-12-14）· P6 双向同步内核 + P7 IMA（证据化接入）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 同步契约：字段归属表、写回闸门常量（前 10 次确认/10s 节流/20 批）、同步基线与任务结构 | `knowledge/syncTypes.ts` | `sync.test.ts`（§7.1 5 例） |
+| 三方合并：frontmatter 逐键归属、tags 共享加 `local:` 前缀、标记块合并、行级 hunk 合并 | `knowledge/syncMerge.ts` | `sync.test.ts`（§7.2 6 例） |
+| 写回闸门与防环：白名单→暂停→自写环→节流→前 10 次确认→批量上限；`last_write_hash` 命中即跳 | `knowledge/syncGate.ts` | `sync.test.ts`（§7.3 7 例） |
+| 旁表 IO：sync.json（基线/任务/补偿）、conflicts.json、4 类 `kb.sync.*` 审计（不含正文） | `knowledge/syncLedger.ts` | 经写回/冲突用例覆盖 |
+| 写回编排：plan→confirm（记 plan_hash）→apply（并发保护+快照+回读校验）→undo | `knowledge/syncWriteback.ts` | `sync.test.ts`（7 例，含 E_TARGET_CHANGED / E_PLAN_TAMPERED / verify_failed） |
+| 冲突登记与裁决：conflicts.json + 旁车 base/local/external + 暂停/恢复写回 | `knowledge/syncConflict.ts` | `sync.test.ts`（3 例） |
+| 删除传播四规则：条目不删源、文档进回收站、外部删标 stale、硬删只记墓碑（cascade 恒 false） | `knowledge/syncDelete.ts` | `sync.test.ts`（5 例） |
+| IMA 能力矩阵（证据化）：wiki 正文 220030 denied、note_body unverified、错误码映射 | `knowledge/imaTypes.ts` | `ima.test.ts`（4 例） |
+| IMA OpenAPI 调用层：双认证头、200002/220030 不重试、429 退避、5xx 重试 3、分页封顶 | `knowledge/imaApi.ts` | `ima.test.ts`（11 例） |
+| IMA 扫描：笔记正文入库、正文不可读计 skipped_no_body 且登记 seen、wiki 只计数不入库 | `knowledge/imaScan.ts` | `ima.test.ts`（8 例） |
+| 既有文件纯追加：4 审计动作、sync 旁表名、P6/P7 导出 10 行 | `types.ts` / `paths.ts` / `knowledge/index.ts` | 双 tsconfig 0 错误 |
+| 缺陷修复：`revisionsDir` 对含 `:` 的 doc_id 做安全化（Windows 建目录失败） | `knowledge/paths.ts` | `sync.test.ts` 快照落盘例 |
+
+> A 影响面：新增 10 个源码文件 + 2 个测试文件；既有文件仅纯追加（types 4 枚举、paths 加 sync 文件名 + revisionsDir 安全化、index 10 行导出）。Memory 主表与 P1–P5 内核零改动。双 tsconfig 0 error。知识库内核 **255 例全绿**（P1 73 + P2 52 + P3 24 + P4 19 + P5 28 + P6 36 + P7 23），连宿主 35 例共 **290 例**。全量 `npm test` 11 failed / 6101 passed，失败全在既有在途 `AgentOnboard` / `Home` / `overview`（批次前即 `M`，本批零触碰）。
+> B 证据：§7 逐条——字段归属（标题/正文/frontmatter 外部、tags 共享、memory 本地）；本地改标题与外部键只进 suggestions、写回文本仍为外部值；tags 本地新增带 `local:` 前缀且外部标签原样保留；标记块双改才冲突、块外正文改动照常保留；`conflicts.json` + 旁车三份原文 + 暂停写回；resolve 后无 open 冲突才恢复；前 10 次无人确认一律 `E_CONFIRM_REQUIRED`（plan 与 apply 两次门都拒）；10 秒节流；批量 21 整批拒；confirm 后目标被改 `E_TARGET_CHANGED` 不覆盖、计划文本被换 `E_PLAN_TAMPERED`；写入后回读不一致记 `verify_failed` + 进补偿且不回滚；undo 按 job_id 恢复原文；删除四规则与 30 天可恢复；100 轮组合「不冲突则两侧改动都在、冲突则 text=null」。P7——知识库正文 `denied/220030`、note_body `unverified`（不冒充可用）、220030/200002 各只调 1 次、5xx 4 次尝试、429 按 Retry-After 成功、缺凭据零网络、分页封顶 truncated、无正文笔记连续两轮读不到也不标 deleted、wiki 元数据只计数不入 catalog、dryRun 零写。
+> C 变异：三处均「变异红灯 → 还原绿灯」且 diff 为空——① 取消前 10 次强制确认 → 2 例红灯；② 标记块双改不判冲突 → 冲突例红灯；③ 正文不可读不登记 seen → 「不得当缺失删除」例红灯。
+> 未做：P6 端到端未跑（需真 vault + 真云端双端）；E3 的 60 秒无反向写回只做「hash 命中即跳」的单测，未做真实定时观测；E6 的 100 文档批量真实限流未跑；IMA 真凭据调用未跑（Client ID/API Key 需用户生成），`scanImaNotes` 目前吃宿主投影、传输层已备但未接 IPC。
+
+## 批次122（2026-12-14）· 知识库接入全部接真（P4/P5/P6/P7 接线）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 飞书 OAuth 宿主层：state 一次性 + 10 分钟过期 + 只监听 127.0.0.1；v2 token/refresh 解析（顶层与 data 两种） | `electron/feishuOAuth.ts` | `knowledgeCloud.test.ts`（4 例） |
+| 飞书 HTTP 与空间采集：wiki spaces → nodes（BFS + 深度 20 + 去重）→ docx 元信息 + blocks → Markdown；403 只标 permission_denied | `electron/feishuClient.ts` | `knowledgeCloud.test.ts`（4 例，假 API） |
+| 飞书 op：`feishuStatus`（只读）/`feishuAuthBegin`/`feishuAuthComplete`/`feishuScan`（自动刷新、按空间建档、聚合统计） | `electron/knowledgeIpc.ts` | 同上 |
+| 应用级密钥密文存储：`keys/feishu-app.json`（refresh 必须带 app_secret，否则重启后 token 必失效） | `electron/appSecretStore.ts` | `knowledgeCloud.test.ts` 明文断言 |
+| IMA 凭据：`keys/ima-default.json` 只存密文、回执只给指纹；缺加密器 fail-closed | `electron/imaCredentials.ts` | `knowledgeCloud.test.ts`（3 例） |
+| IMA op：`imaStatus`（含证据化能力矩阵）/`imaKeySave`/`imaScan`（笔记入库、wiki 只计数、200002 只调一次） | `electron/knowledgeIpc.ts` | `knowledgeCloud.test.ts`（5 例） |
+| P6 写回接线：计划缓存（正文只在主进程内存）+ doc_id→vault 文件解析 + 标记块写入 + 畸形即登记冲突 | `electron/knowledgeSyncIpc.ts` | `knowledgeSync.test.ts`（9 例） |
+| P6 op：`syncStatus`/`syncPlan`/`syncConfirm`/`syncApply`/`syncUndo`/`conflictResolve`；只读 `docs` 供面板列候选 | `electron/knowledgeIpc.ts` / `knowledgeSyncIpc.ts` | 同上 |
+| 出站白名单真正可操作：`sourcePolicy` 接受 `egress`（deny/preview/confirm/auto 白名单校验） | `core/knowledge/sourceConfig.ts` / `knowledgeIpc.ts` | `knowledgeSync.test.ts` 白名单例 |
+| 云面板（Notion/飞书/IMA）：凭据表单、开始授权/我已完成、扫描、能力矩阵与真实回执 | `web/knowledge/CloudPanels.tsx` | `KnowledgePage.test.tsx`（3 例） |
+| 写回与裁决面板：选文档→计划→确认→执行→撤销，冲突四选一裁决，任务/补偿列表 | `web/knowledge/SyncPanel.tsx` | `KnowledgePage.test.tsx`（1 例全链路） |
+| 页面接线：四卡改为真面板、Tab4 换成写回面板、出站卡片加按源开关、文案去掉「本版未接」 | `web/knowledge/KnowledgePage.tsx` / `knowledgePage.css` | 页面 9 例 |
+
+> A 影响面：新增 5 个宿主文件 + 2 个页组件 + 2 个测试文件；既有文件为「纯追加或等价改写」——`knowledgeIpc.ts` 新增 12 个 op 与统一时钟、`sourceConfig.ts` patch 加 `egress`、`knowledgePage.css` 追加样式。内核文件（sync*/feishu*/ima*/notion*）零改动。双 tsconfig 0 error；知识库+宿主+页面 **1168 例全绿**（73 文件）。
+> B 证据：飞书——授权 URL 不含 secret、app_secret 落盘为密文、state 不符/过期/拒绝全拒、401 → `reauth_required`、access 过期但 refresh 有效时自动换新并标 `refreshed`、节点 403 → `permission_denied` 且 catalog 为空、扫描必须过会话闸门。IMA——无凭据零网络、200002 只调 1 次、请求头真带 clientid/apikey、正文不可读计 `skipped_no_body` 且不入 catalog、知识库正文 220030 在能力矩阵里标 denied。P6——未开写回时 plan 出但 gate 拒（`E_NOT_WHITELISTED`）、开 egress 后 plan→confirm→apply 真写文件且回读 ok、undo 恢复原文且计数回退、目标被别人改过 `E_TARGET_CHANGED` 不乱写、计划失效 `E_PLAN_NOT_FOUND` 不猜文本、标记块不配对登记冲突并暂停该文档、裁决后自动恢复、无条目又不给正文 `no_items`、写操作过闸门。
+> C 变异：三处均「变异红灯 → 还原绿灯」且 `diff` 为空——① 白名单恒真 → 白名单用例红灯；② 回调不校验 state → 飞书授权用例红灯；③ IMA api_key 明文落盘 → 4 例红灯。
+> 未做：P4/P5/P7 真账号端到端（需用户各授权一次）；IMA 真 Key（需在 agent-interface 生成）；P6 只开 Obsidian 标记块写回，Notion/飞书/IMA 写回仍未开（`not_writable_target` 明确拒绝）；`auto` 档未提供无人值守调度。
+
+### 批次122 补充（2026-12-14 22:0x）· 显示层纠偏
+| 改动 | 代码落点 | 验证 |
+|---|---|---|
+| Tab0 KPI 去掉硬编码 `v={1}`「待复核 · IMA 未验证」，改事实四格：软件 4 / 已接通 4（说明写「代码通路已接通，真账号端到端待授权」）/ 需授权一次 3 / 云端写回「未开」 | `web/knowledge/KnowledgePage.tsx` | 页面 9 例 + check:no-demo |
+| 过期否定断言清除：表格 foot「本版只交付 P1–P3」、banner「本版未接」、IMA `how`「未验证前不做承诺」、飞书 foot「之后再接」 | 同上 | 同上 |
+| 写回口径纠正：挂载目录「禁止写入 / P1–P3 均不写 vault」→「仅标记块可写，须出站显式开启」；「不自动回流」→「只改标记块，不整篇覆写」 | 同上 | 同上 |
+
+> 结论：接线完成后仍有「否定式断言」留在显示层，`check:no-demo` 只拦假数值与 dash 占位、不拦此类过期文案——门禁绿不等于页面说真话。本轮清零后，页面四家均指向真 op，云端写回与 auto 调度仍明确标「未开」。
+
+## 批次123（2026-12-14）· 知识库页宿主桥修复（iframe 三态）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| `kbInvoke` 补齐第三态：native 直连 / **bridge 走消息桥** / none 如实降级；旧实现只看 `__ELECTRON__`，而壳层中心区是同源 iframe（preload 只在主 frame 执行）→ 页面嵌在桌面壳里仍回「未连接桌面宿主」 | `web/knowledge/knowledgeApi.ts` | `knowledgeApi.test.ts`（4 例） |
+| 宿主桥新增 `knowledge:invoke` 方法：加进 `HostMethod` 与 `CHANNEL_TO_NATIVE`（→ `['knowledge','invoke']`），并列入 `LONG_TASK_METHODS`（全量扫描数分钟，3 分钟窗口会误报「已受理但没返回」） | `desktop/hostBridge.ts`（纯追加 3 处） | `hostBridge.test.ts` 27 例仍绿 |
+
+> A 影响面：新增 1 个测试文件；`hostBridge.ts` 仅纯追加枚举项、映射项、长任务表项，既有 27 例全绿；`knowledgeApi.ts` 改写 `bridge()` → `nativeBridge()` + 三态分支，导出签名不变。双 tsconfig 0 error；知识库 13 例 + 桥 27 例全绿。
+> B 证据：native 直连不走桥；iframe 内 `hostCapability()==='bridge'` 时 `hostCall('knowledge:invoke', [op, payload])` 且 op 在前；桥抛错回 `bridge_error` 并保留原人话；纯浏览器回 `host_unavailable` 且零调用。
+> C 变异：① 删 bridge 分支 → 2 例红灯；② 参数顺序反转 → 1 例红灯；③ 映射指向不存在方法（`invokeTypo`）→ **27 例不红，如实记为单测不可观测**（`callNative` 需真实 `window.api`；运行时会抛「宿主能力缺失: window.api.knowledge.invokeTypo」，非静默）。全部还原后 `diff` 空。
+> 未验证：打包版运行态（需重打包 + 桌面会话）；iframe 内真实点击仍未在本次复现环境里跑过。
+
+## 批次124（2026-12-14）· 知识库 A/B/C 三处接线（未运行显示 / 向量编码 / L2–L6 补炼）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| A：真扫成功回写**每源** `cursor.scanned_at`（新增 `touchSourceScan`），页面「最近扫描」列不再恒显「未运行」；旧库无该字段时只有单源才回退全局 `last_scan_at`，多源不猜 | `core/memagent/knowledge/sourceConfig.ts`、`scanner.ts`（收尾提交后一次）、`web/knowledge/KnowledgePage.tsx` | `knowledgeIpc.test`（A 例：试扫不回写 / 真扫回写） |
+| B：宿主真接向量编码——`syncKbVectors` 桥接 `chunks.jsonl`→`chunks.sqlite.db` + `drainPendingChunks` + 统计回执；scan（真扫）与 ingest 后各调一次；没有 dense 后端只桥接不写向量 | 新增 `electron/knowledgeVector.ts`、`knowledgeIpc.ts`（scan/ingest 回执新增 `vectors`）、`main.ts`（注入 `kbEmbedder`） | `knowledgeVector.test.ts`（5 例）、`knowledgeIpc.test`（B 例） |
+| 严格 embedder：内核 provider 静默降级成 hash 时**抛错**，该批记 failed，绝不让降级向量写进 `bge-m3-int8` 口径 | `electron/knowledgeVector.ts` | `knowledgeVector.test`「降级」例 |
+| C：提炼后把新条目并入既有 L2–L6 补炼队列（不再等下次重启的存量入队）；`status` 出 `refine{engine_usable,queue_pending,queue_enabled,cap_enabled,cap_rows,day_rows}`，页面 banner / Tab3 / 额度卡按真值渲染 | `knowledgeIpc.ts`（`refineEnqueue`/`refineStatus` 依赖）、`main.ts`（接 `enqueueRows`/`loadRefineQueue`/`llmGateway.usable()`）、`KnowledgePage.tsx`、`knowledgeApi.ts` | `knowledgeIpc.test`（C 例）、`KnowledgePage.test.tsx`（2 例） |
+
+> A 影响面：新增 1 宿主模块 + 2 测试文件；内核只在 `scanner` 加一处回写、`sourceConfig` 纯追加一个导出函数；双 tsconfig 0 error；`check:no-demo` 637 文件 / 26 判据 / 白名单 0；本轮改动文件 oxlint 0 error。
+> B 证据：无后端 → `reason=no_embedder`、`ready=0`、`pending>0`；有后端 → `stats.vectors>0`、`listReady` 与 `ready` 同数、`vec.length=1024`、二次同步不重嵌（`embedded=0`）；降级/维度不符 → `failed>0` 且 `vectors=0`。
+> C 变异：① 去掉 `touchSourceScan` → A 例红；② 去掉降级拦截 → 降级例红；③ 去掉 `enqueueRefined` → C 例红；④ 不跑 `drainPendingChunks` → 4 例红。全部还原后三个文件 `sha256` 与变异前逐字节一致、28 例回绿。
+> 未做：检索侧接线（`KbSearchEngine` 常驻 + 召回真走分块）是下一步；全量 11 例红是**既有未提交的「首页四卡→五卡」改动**（`coreHome` 注释已写五卡、`coreHome.test`/`onboardGains` 断言仍写四卡），与本批次无关，已归因未修。
