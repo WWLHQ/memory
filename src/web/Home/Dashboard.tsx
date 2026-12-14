@@ -88,7 +88,7 @@ export function Dashboard({ raw, sync, graph, effectGains, storageError, onRefre
           <div className="section-title">效果证据（内核账本 · 真实聚合）</div>
           <Gains gains={effectGains} id="effectGains" />
           <div className="note">
-            Token 节省 / 记忆命中总量 / 按项目共享 / 模型成本均来自真实召回审计与记忆主表；
+            Token 节省 / 记忆命中总量 / 按项目共享 / 跨 Agent 复用 / 模型成本均来自真实召回审计与记忆主表；
             节省率与成本按「假设每次都把整库交给模型」的虚拟基线估算，不代表真实发生的节省；
             无样本显示「—」，未设置单价时模型成本不估算。
           </div>

@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>方案 E · 状态矩阵（加载 / 命中 / 零命中 / 低置信 / 降级 / 失败）</title>
+<style>
+  :root{
+    --ink:#15171C; --ink2:#474C59; --ink3:#878D9B;
+    --line:#E6E8EC; --line2:#F0F2F5;
+    --accent:#55648F; --accent2:#EDF0F8; --accent3:#DCE2F0;
+    --ok:#2F6B4F; --warn:#8C6428; --err:#9E4038;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;min-height:100%}
+  body{font-family:"Inter","Segoe UI","Microsoft YaHei",system-ui,sans-serif;color:var(--ink);background:#EDEFF3;font-size:14px;line-height:1.7;-webkit-font-smoothing:antialiased}
+  .page{max-width:1320px;margin:0 auto;padding:26px 28px 40px}
+  .ph{display:flex;align-items:flex-end;gap:12px;margin-bottom:18px}
+  .ph h1{font-size:17px;margin:0;font-weight:600;letter-spacing:.2px}
+  .ph p{margin:0;font-size:12px;color:var(--ink3)}
+  .ph .sp{flex:1}
+  .legend{display:flex;gap:10px;font-size:10.5px;color:#8A90A0}
+  .legend i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px}
+
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  .cell{background:#fff;border:1px solid var(--line);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 1px 2px rgba(20,24,40,.03)}
+  .ch{display:flex;align-items:center;gap:7px;padding:9px 12px;border-bottom:1px solid var(--line2);background:#FAFBFD}
+  .ch .idx{font-size:9.5px;color:#fff;background:#55648F;border-radius:3px;padding:0 5px;line-height:15px;font-variant-numeric:tabular-nums}
+  .ch .nm{font-size:11.5px;font-weight:600;color:#3F4658}
+  .ch .st{margin-left:auto;font-size:9.5px;color:#8A90A0;letter-spacing:.3px}
+  .cb{padding:13px 13px 12px;flex:1;display:flex;flex-direction:column;gap:9px}
+  .q{font-size:10.5px;color:#A0A5B2;border-left:2px solid #E9EBF1;padding-left:8px;line-height:1.6}
+
+  /* 回显组件通用 */
+  .echo{border:1px solid var(--line);border-radius:8px;padding:9px 10px;background:#fff;font-size:11.5px}
+  .echo.line{display:flex;align-items:center;gap:8px;padding:8px 10px}
+  .echo .k{font-size:10px;letter-spacing:.3px;color:#6E7691;font-weight:600}
+  .echo .pill{font-size:10px;color:#4A5780;background:var(--accent2);border:1px solid var(--accent3);border-radius:4px;padding:0 5px;line-height:16px;font-variant-numeric:tabular-nums}
+  .echo .m{margin-left:auto;font-size:10px;color:#A0A5B2;font-variant-numeric:tabular-nums}
+  .echo .txt{color:#2E323C;line-height:1.6}
+  .acts{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+  .b{font-size:10px;border:1px solid var(--line);border-radius:5px;padding:1px 7px;color:#6E7691;background:#fff;cursor:pointer;display:inline-flex;align-items:center;gap:4px}
+  .b.p{color:#41507A;border-color:#C9D2E8;background:#F7F9FF}
+  .b.ok{color:var(--ok);border-color:#CFE3D8;background:#F5FAF7}
+  .b.w{color:var(--warn);border-color:#E7DCC6;background:#FDFAF3}
+  .b.e{color:var(--err);border-color:#EDD6D3;background:#FDF6F5}
+
+  .sk{height:7px;border-radius:4px;background:linear-gradient(90deg,#EEF0F4 25%,#F7F8FA 37%,#EEF0F4 63%);background-size:400% 100%;animation:sh 1.4s ease infinite}
+  @keyframes sh{0%{background-position:100% 0}100%{background-position:0 0}}
+  .skw{display:flex;flex-direction:column;gap:6px}
+
+  .note{font-size:10.5px;color:#8A90A0;line-height:1.6}
+  .note b{color:#6E7691;font-weight:500}
+  .badge{display:inline-flex;align-items:center;gap:4px;font-size:9.5px;border-radius:3px;padding:0 5px;line-height:16px}
+  .badge.gray{background:#F1F3F7;color:#7A8195}
+  .badge.blue{background:#EAF0FB;color:#4E5C86}
+  .badge.amber{background:#FCF4E4;color:#8C6428}
+  .badge.red{background:#FBEDEC;color:#9E4038}
+  .badge.green{background:#EEF7F1;color:#2F6B4F}
+
+  .mark{margin-top:18px;font-size:11px;color:#9AA0AE;letter-spacing:.4px}
+  .bar-warn{height:24px;border-radius:5px;background:#FCF4E4;border:1px solid #F0E2C8;color:#8C6428;font-size:10.5px;display:flex;align-items:center;padding:0 8px;gap:6px}
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="ph">
+    <div>
+      <h1>同一个回显组件的六种状态</h1>
+      <p style="margin-top:4px">位置固定、宽度固定、留白固定 —— 状态切换只换文字与动作，不重排页面</p>
+    </div>
+    <span class="sp"></span>
+    <div class="legend">
+      <span><i style="background:#8C97B6"></i>进行中</span>
+      <span><i style="background:#2F6B4F"></i>成功</span>
+      <span><i style="background:#8C6428"></i>降级</span>
+      <span><i style="background:#9E4038"></i>失败</span>
+    </div>
+  </div>
+
+  <div class="grid">
+
+    <!-- 01 回忆中 -->
+    <div class="cell">
+      <div class="ch"><span class="idx">01</span><span class="nm">回忆中</span><span class="st">300ms 后出现</span></div>
+      <div class="cb">
+        <div class="q">「打包后为什么还是老行为？」</div>
+        <div class="echo">
+          <div style="display:flex;align-items:center;gap:8px;color:#6E7691">
+            <span class="k">记忆</span>
+            <span style="font-size:11px">正在回忆… 已扫 4,120 / 9,363</span>
+            <span class="m">可跳过</span>
+          </div>
+          <div class="skw" style="margin-top:8px"><div class="sk" style="width:78%"></div><div class="sk" style="width:52%"></div></div>
+        </div>
+        <div class="note">300ms 内不显示任何东西（避免闪烁）；超过 2s 追加 <b>「仍在检索 · 跳过并直接回答」</b>。正文照常开始输出，不阻塞。</div>
+      </div>
+    </div>
+
+    <!-- 02 命中 -->
+    <div class="cell">
+      <div class="ch"><span class="idx">02</span><span class="nm">命中（默认态）</span><span class="st">常态</span></div>
+      <div class="cb">
+        <div class="q">「按之前的规矩该怎么核对？」</div>
+        <div class="echo line">
+          <span class="k">记忆</span>
+          <span class="pill">1</span><span style="color:#2E323C">交付闭环四段</span>
+          <span class="pill">2</span><span style="color:#2E323C">旧口径未重启</span>
+          <span class="m">用 3 · 参考 6 · 省 8.6M t</span>
+        </div>
+        <div class="acts">
+          <span class="b ok">♥ 有用</span><span class="b">✕ 没用</span><span class="b p">看依据全文</span>
+        </div>
+        <div class="note">编号与正文 <b>[1][2]</b> 一一对应；点编号就地浮层，不跳页。</div>
+      </div>
+    </div>
+
+    <!-- 03 零命中 -->
+    <div class="cell">
+      <div class="ch"><span class="idx">03</span><span class="nm">零命中（显式召回）</span><span class="st">仅手动触发时</span></div>
+      <div class="cb">
+        <div class="q">/recall 显卡驱动日志清理</div>
+        <div class="echo">
+          <span class="k">记忆</span>
+          <div style="margin-top:5px;color:#2E323C">没有找到相关内容（扫了 9,363 条，最近 14 天才扫过 312 条）。</div>
+          <div class="acts">
+            <span class="b p">换个说法再找</span><span class="b">放宽到全部时间</span><span class="b w">记下这个</span>
+          </div>
+        </div>
+        <div class="note">自动召回零命中时<b>不出任何元素</b>；只有用户主动找，才明说"没有"，并给两条出路。</div>
+      </div>
+    </div>
+
+    <!-- 04 低置信 -->
+    <div class="cell">
+      <div class="ch"><span class="idx">04</span><span class="nm">低置信</span><span class="st">分数低于阈值</span></div>
+      <div class="cb">
+        <div class="q">「那个日志轮转是怎么配的？」</div>
+        <div class="echo">
+          <div style="display:flex;align-items:center;gap:7px">
+            <span class="k">记忆</span><span class="badge gray">弱相关 2 条</span>
+            <span class="m">最高 0.31</span>
+          </div>
+          <div style="margin-top:6px;color:#6E7691;line-height:1.6">· actions.log 超 5MiB 轮转，keep=3<br>· 旧档进 audit-archive/</div>
+          <div class="acts"><span class="b">当作参考</span><span class="b">不是这个</span></div>
+        </div>
+        <div class="note">弱相关<b>永不给编号</b>，也永不进正文锚点 —— 避免"看起来很权威"。</div>
+      </div>
+    </div>
+
+    <!-- 05 降级 -->
+    <div class="cell">
+      <div class="ch"><span class="idx">05</span><span class="nm">降级（部分能力失效）</span><span class="st">仍可用</span></div>
+      <div class="cb">
+        <div class="q">「上次那个方案叫什么来着？」</div>
+        <div class="echo">
+          <div class="bar-warn">语义检索不可用，已退回关键词匹配 · 本次可能漏召</div>
+          <div style="display:flex;align-items:center;gap:6px;margin-top:7px">
+            <span class="k">记忆</span><span class="pill">1</span><span style="color:#2E323C">打包闭环口径</span><span class="m">命中 1 · 降级</span>
+          </div>
+          <div class="acts"><span class="b">还是不对</span><span class="b p">重试语义检索</span></div>
+        </div>
+        <div class="note">降级要<b>写在脸上</b>并影响引用：降级期间只作"提示"，不声称完整依据。</div>
+      </div>
+    </div>
+
+    <!-- 06 失败 -->
+    <div class="cell">
+      <div class="ch"><span class="idx">06</span><span class="nm">失败（分型）</span><span class="st">必须显形</span></div>
+      <div class="cb">
+        <div class="q">「按记忆里的约定回答」</div>
+        <div class="echo" style="border-color:#EDD6D3;background:#FFFCFC">
+          <div style="display:flex;align-items:center;gap:7px">
+            <span class="badge red">记忆未使用</span>
+            <span style="font-size:11px;color:#9E4038">检索超时（&gt;5s），按无记忆回答</span>
+          </div>
+          <div style="margin-top:6px;font-size:10.5px;color:#A0A5B2" class="note">同类文案另有三条：服务未启动 / 查询不合法（带诊断码）/ 库损坏（引导去诊断）</div>
+          <div class="acts"><span class="b p">重试</span><span class="b">复制诊断</span><span class="b">本次忽略记忆</span></div>
+        </div>
+        <div class="note">失败<b>不得伪装成零命中</b>：正文末尾要诚实写"本次未使用记忆"。</div>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="mark">方案 E ｜ 六态矩阵：加载 / 命中 / 零命中 / 低置信 / 降级 / 失败</div>
+</div>
+</body>
+</html>

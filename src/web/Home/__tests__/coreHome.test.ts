@@ -323,19 +323,21 @@ describe('getHomeFeed（首页真实可算，内核账本聚合）', () => {
     expect(feed.raw.anomalies![0].request_id).toBe('m1');
   });
 
-  it('效果证据四卡：与接入页同口径来自真实账本（首页关系图谱上方数据源）', async () => {
+  it('效果证据五卡：与接入页同口径来自真实账本（首页关系图谱上方数据源）', async () => {
     const audits: AuditRecord[] = [
       { request_id: 'r1', action: 'recall', ts: Date.now(), detail: { query: 'q', hits: 3, mems: ['mem_a'], payload_tokens: 300, injected_tokens: 300, saved_tokens: 600, corpus_tokens: 900 } },
     ];
     const feed = await getHomeFeed(fakeStorage({ audits, memories: [memA] }));
-    expect(feed.effectGains).toHaveLength(4);
+    expect(feed.effectGains).toHaveLength(5);
     // 新口径：省量 600 ÷（省量 600 + 注入 300）= 66.67%（P2-2 保留真实小数，旧口径按固定预算 1500 会得到 80%）
     expect(feed.effectGains[0].big).toBe('66.67%');
     expect(feed.effectGains[1].big).toBe('3 条命中');
     expect(feed.effectGains[2].big).toContain('1 条');
+    // 跨 Agent 复用卡（2026-12-13 新增）：这条记忆没写来源 Agent、召回也没写调用方 → 如实「未取数」，不拿项目数冒充
+    expect(feed.effectGains[3].big).toBe('未取数');
     // 模型成本卡：真实 recall 省量 600t（未设单价 → 不估算金额，绝不再拿不存在的 llm_proxy 冒充）
-    expect(feed.effectGains[3].big).toContain('600t（未设单价）');
-    expect(feed.effectGains[3].big).not.toContain('未取数');
+    expect(feed.effectGains[4].big).toContain('600t（未设单价）');
+    expect(feed.effectGains[4].big).not.toContain('未取数');
   });
 
   it('2026-11-22 单价同源：参数快照行被过滤后，模型成本卡仍按「全局参数」单价折算', async () => {
@@ -351,23 +353,23 @@ describe('getHomeFeed（首页真实可算，内核账本聚合）', () => {
     expect(feed.raw.gains?.find((g) => g.title === '累计记忆')?.big).toBe('1');
     expect(feed.graph.stats.total).toBe(1);
     // 单价 3 元/百万词元 × 600t = ¥0.0018；desc 指向同一份「全局参数」单价
-    expect(feed.effectGains[3].big).toBe('¥0.0018');
-    expect(feed.effectGains[3].big).not.toContain('未设单价');
-    expect(feed.effectGains[3].desc).toContain('¥3/百万词元');
+    expect(feed.effectGains[4].big).toBe('¥0.0018');
+    expect(feed.effectGains[4].big).not.toContain('未设单价');
+    expect(feed.effectGains[4].desc).toContain('¥3/百万词元');
     // 未设单价时同一批省量只报 token，不猜金额（对照）
     const noPrice = await getHomeFeed(fakeStorage({ audits, memories: [memA] }));
-    expect(noPrice.effectGains[3].big).toBe('600t（未设单价）');
+    expect(noPrice.effectGains[4].big).toBe('600t（未设单价）');
   });
 
-  it('效果证据四卡：空账本全「未取数」，绝不伪造示例数字', async () => {
+  it('效果证据五卡：空账本全「未取数」，绝不伪造示例数字', async () => {
     const feed = await getHomeFeed(fakeStorage({}));
-    expect(feed.effectGains).toHaveLength(4);
-    // Token 节省卡无采样 → 如实写「未采样」（不再用旧口径估一个百分比）；其余三卡「未取数」
+    expect(feed.effectGains).toHaveLength(5);
+    // Token 节省卡无采样 → 如实写「未采样」（不再用旧口径估一个百分比）；其余四卡「未取数」
     expect(feed.effectGains[0].big).toBe('未采样');
     expect(feed.effectGains.slice(1).every((g) => g.big === '未取数')).toBe(true);
   });
 
-  it('storage 不可达 → 效果证据四卡安全降级为「未取数」', async () => {
+  it('storage 不可达 → 效果证据五卡安全降级为「未取数」', async () => {
     const broken: StorageBackend = {
       putMemory: async () => {}, getMemory: async () => null, listMemories: async () => { throw new Error('x'); },
       deleteMemory: async () => {}, appendAudit: async () => {}, queryAudit: async () => { throw new Error('x'); },
@@ -377,7 +379,7 @@ describe('getHomeFeed（首页真实可算，内核账本聚合）', () => {
       listProjects: async () => [],
     };
     const feed = await getHomeFeed(broken);
-    expect(feed.effectGains).toHaveLength(4);
+    expect(feed.effectGains).toHaveLength(5);
     expect(feed.effectGains[0].big).toBe('未采样');
     expect(feed.effectGains.slice(1).every((g) => g.big === '未取数')).toBe(true);
   });

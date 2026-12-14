@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SCNet · 记忆召回侧栏原型</title>
+  <style>
+    :root {
+      --bg: #070b12;
+      --panel: #0e1623;
+      --panel-2: #121d2d;
+      --line: rgba(148, 163, 184, .16);
+      --line-strong: rgba(34, 211, 238, .38);
+      --text: #e5edf6;
+      --muted: #8fa1b7;
+      --faint: #64748b;
+      --cyan: #22d3ee;
+      --cyan-soft: rgba(34, 211, 238, .12);
+      --green: #34d399;
+      --amber: #fbbf24;
+      --danger: #fb7185;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      overflow: hidden;
+      color: var(--text);
+      background:
+        radial-gradient(1000px 600px at 12% -10%, rgba(34, 211, 238, .09), transparent 60%),
+        radial-gradient(800px 500px at 100% 100%, rgba(59, 130, 246, .08), transparent 60%),
+        var(--bg);
+      font: 14px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+    button, input { font: inherit; }
+    button { cursor: pointer; }
+    .app { display: grid; grid-template-columns: minmax(0, 1fr) 470px; height: 100vh; }
+
+    /* Left: dimmed chat context, only for comparison */
+    .chat { position: relative; min-width: 0; padding: 28px 32px; overflow: hidden; }
+    .chat::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 55%, rgba(7, 11, 18, .72)); pointer-events: none; }
+    .chat-head { display: flex; align-items: center; gap: 12px; color: var(--muted); }
+    .brand-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 18px var(--cyan); }
+    .chat-title { font-weight: 650; color: #cbd5e1; letter-spacing: .01em; }
+    .chat-sub { font-size: 12px; color: var(--faint); }
+    .thread { max-width: 760px; margin: 46px auto 0; opacity: .58; filter: blur(.15px); }
+    .bubble { max-width: 620px; padding: 13px 16px; border: 1px solid var(--line); border-radius: 14px; background: rgba(18, 29, 45, .72); margin: 0 0 14px; }
+    .bubble.user { margin-left: auto; background: rgba(34, 211, 238, .09); border-color: rgba(34, 211, 238, .16); }
+    .bubble.ai { border-top-left-radius: 5px; }
+    .bubble.user { border-top-right-radius: 5px; }
+    .bubble p { margin: 0; color: #cbd5e1; }
+    .tool-trace { display: inline-flex; align-items: center; gap: 9px; padding: 8px 12px; margin: 2px 0 18px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); background: rgba(15, 23, 42, .72); font-size: 12px; }
+    .tool-trace .pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--green); box-shadow: 0 0 12px var(--green); }
+    .tool-trace b { color: #dbeafe; font-weight: 600; }
+    .composer { position: absolute; left: 32px; right: 32px; bottom: 26px; max-width: 760px; margin: 0 auto; padding: 13px 15px; border: 1px solid var(--line); border-radius: 14px; color: var(--faint); background: rgba(15, 23, 42, .64); }
+    .composer span { color: var(--faint); }
+
+    /* Right: the actual prototype panel */
+    .panel { position: relative; z-index: 2; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid rgba(34, 211, 238, .22); background: linear-gradient(180deg, rgba(14, 22, 35, .98), rgba(9, 14, 24, .99)); box-shadow: -24px 0 60px rgba(0, 0, 0, .38); }
+    .panel::before { content: ""; position: absolute; inset: 0 0 auto; height: 1px; background: linear-gradient(90deg, transparent, var(--cyan), transparent); opacity: .75; }
+    .panel-head { padding: 22px 22px 14px; border-bottom: 1px solid var(--line); }
+    .eyebrow { display: flex; align-items: center; gap: 8px; color: var(--cyan); font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+    .brain { display: inline-grid; place-items: center; width: 22px; height: 22px; border: 1px solid rgba(34, 211, 238, .35); border-radius: 7px; background: var(--cyan-soft); font-size: 13px; }
+    h1 { margin: 10px 0 4px; font-size: 22px; line-height: 1.2; letter-spacing: -.02em; }
+    .subtitle { margin: 0; color: var(--muted); font-size: 12px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 14px; }
+    .chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); background: rgba(15, 23, 42, .55); font-size: 11px; }
+    .chip.live { color: var(--cyan); border-color: rgba(34, 211, 238, .28); background: var(--cyan-soft); }
+    .chip .dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+    .toolbar { display: flex; gap: 8px; padding: 13px 22px; border-bottom: 1px solid var(--line); }
+    .toolbar input { min-width: 0; flex: 1; height: 34px; padding: 0 11px; border: 1px solid var(--line); border-radius: 9px; color: var(--text); outline: none; background: rgba(2, 6, 23, .36); }
+    .toolbar input:focus { border-color: var(--line-strong); box-shadow: 0 0 0 3px rgba(34, 211, 238, .08); }
+    .btn { height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 9px; color: #cbd5e1; background: rgba(15, 23, 42, .7); white-space: nowrap; }
+    .btn:hover { border-color: rgba(148, 163, 184, .35); color: #fff; }
+    .btn.primary { color: #041018; border-color: transparent; background: var(--cyan); font-weight: 650; }
+    .btn.primary:hover { background: #67e8f9; }
+    .btn:disabled { opacity: .5; cursor: wait; }
+    .content-wrap { min-height: 0; flex: 1; overflow: auto; padding: 16px 18px 24px; scrollbar-width: thin; scrollbar-color: rgba(148,163,184,.25) transparent; }
+    .meta-row { display: flex; justify-content: space-between; gap: 12px; margin: 0 4px 12px; color: var(--faint); font-size: 11px; }
+    .meta-row code { color: #a5f3fc; font: 11px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .recall-content { color: #cbd5e1; }
+    .recall-content > *:first-child { margin-top: 0; }
+    .recall-content details { margin: 10px 0; border: 1px solid var(--line); border-radius: 13px; background: rgba(15, 23, 42, .52); overflow: hidden; }
+    .recall-content details details { margin: 8px 0; background: rgba(2, 6, 23, .22); border-color: rgba(148, 163, 184, .11); }
+    .recall-content summary { position: relative; display: flex; gap: 8px; align-items: flex-start; padding: 12px 14px 12px 32px; color: #e2e8f0; cursor: pointer; list-style: none; font-weight: 560; }
+    .recall-content summary::-webkit-details-marker { display: none; }
+    .recall-content summary::before { content: "▸"; position: absolute; left: 14px; top: 12px; color: var(--cyan); transition: transform .16s ease; }
+    .recall-content details[open] > summary::before { transform: rotate(90deg); }
+    .recall-content summary:hover { background: rgba(34, 211, 238, .05); }
+    .recall-content details > :not(summary) { padding: 0 14px 12px; }
+    .recall-content p { margin: 8px 0; }
+    .recall-content ul { margin: 6px 0; padding-left: 20px; }
+    .recall-content li { margin: 5px 0; }
+    .recall-content strong { color: #f1f5f9; }
+    .recall-content code { padding: 1px 5px; border-radius: 5px; color: #a5f3fc; background: rgba(34, 211, 238, .09); font: 12px/1.5 ui-monospace, Consolas, monospace; }
+    .recall-content a { color: var(--cyan); text-decoration: none; }
+    .evidence-row { list-style: none; margin: 8px 0; padding: 8px 9px; border: 1px solid rgba(148, 163, 184, .1); border-radius: 9px; background: rgba(2, 6, 23, .2); }
+    .evidence-row .feedback-actions { display: inline-flex; gap: 4px; margin-left: 7px; vertical-align: 1px; }
+    .feedback-actions button { padding: 2px 7px; border: 1px solid rgba(148, 163, 184, .2); border-radius: 999px; color: var(--muted); background: rgba(15, 23, 42, .55); font-size: 11px; line-height: 1.6; }
+    .feedback-actions button:hover { color: #fff; border-color: rgba(34, 211, 238, .42); background: rgba(34, 211, 238, .1); }
+    .feedback-actions button:disabled { cursor: default; opacity: .55; }
+    .feedback-actions button[data-verdict="useful"]:hover { color: #a7f3d0; border-color: rgba(52, 211, 153, .4); }
+    .feedback-actions button[data-verdict="useless"]:hover { color: #fecdd3; border-color: rgba(251, 113, 133, .4); }
+    .evidence-row.is-done { border-color: rgba(34, 211, 238, .2); background: rgba(34, 211, 238, .045); }
+    .feedback-state { margin-left: 7px; color: var(--cyan); font-size: 11px; }
+    .empty, .error { margin: 18px 4px; padding: 18px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); background: rgba(15, 23, 42, .35); }
+    .error { color: #fecdd3; border-color: rgba(251, 113, 133, .3); background: rgba(251, 113, 133, .06); }
+    .error code { color: #fda4af; }
+    .panel-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 22px; border-top: 1px solid var(--line); background: rgba(2, 6, 23, .25); }
+    .foot-note { color: var(--faint); font-size: 11px; }
+    .foot-actions { display: flex; gap: 7px; }
+    .foot-actions .btn { height: 30px; font-size: 12px; }
+    .status { color: var(--muted); font-size: 12px; }
+    .status.busy { color: var(--cyan); }
+    .status.bad { color: var(--danger); }
+    .spinner { display: inline-block; width: 11px; height: 11px; margin-right: 6px; border: 1.5px solid rgba(34, 211, 238, .25); border-top-color: var(--cyan); border-radius: 50%; animation: spin .7s linear infinite; vertical-align: -1px; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (max-width: 1020px) {
+      .app { grid-template-columns: 1fr; }
+      .chat { display: none; }
+      .panel { border-left: 0; }
+    }
+    @media (max-width: 520px) {
+      .panel-head, .toolbar, .content-wrap, .panel-foot { padding-left: 14px; padding-right: 14px; }
+      h1 { font-size: 20px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <main class="chat" aria-hidden="true">
+      <div class="chat-head">
+        <span class="brand-dot"></span>
+        <span class="chat-title">SCNet</span>
+        <span class="chat-sub">/ 当前会话</span>
+      </div>
+      <div class="thread">
+        <div class="bubble user"><p>把这次召回做成侧栏折叠面板，先看真实 display.markdown。</p></div>
+        <div class="bubble ai"><p>可以。面板会直接消费服务端返回的 display.markdown，不依赖客户端槽位，也不把 HTML 写进聊天正文。</p></div>
+        <div class="tool-trace"><span class="pulse"></span><b>查了 1 项</b><span>·</span><span>2 段思考</span><span>·</span><span>处理了 1 分 3 秒</span></div>
+        <div class="bubble ai"><p>右侧是独立原型页：默认收起，点开查看汇总、依据与四段明细。</p></div>
+      </div>
+      <div class="composer"><span>继续对话…</span></div>
+    </main>
+
+    <aside class="panel" aria-label="记忆召回侧栏面板">
+      <header class="panel-head">
+        <div class="eyebrow"><span class="brain">🧠</span><span>Memory Recall</span></div>
+        <h1>记忆召回</h1>
+        <p class="subtitle">本轮对话 · 自动检索 · 独立本地原型</p>
+        <div class="chips">
+          <span class="chip live"><span class="dot"></span>自动</span>
+          <span class="chip" id="mode-chip">mode: —</span>
+          <span class="chip" id="source-chip">display.markdown</span>
+        </div>
+      </header>
+
+      <div class="toolbar">
+        <input id="query" type="search" value="SCNet 聊天内折叠卡 复盘 记忆召回" aria-label="召回查询" />
+        <button class="btn primary" id="recall">重新召回</button>
+      </div>
+
+      <div class="content-wrap">
+        <div class="meta-row"><span id="status" class="status">准备加载…</span><span><code>display.markdown</code></span></div>
+        <div class="meta-row"><span>点击依据行尾的“有用 / 没用”写回本机账本</span><span id="feedback-summary">反馈 0 有用 · 0 没用</span></div>
+        <div id="recall-content" class="recall-content">
+          <div class="empty">正在读取本机记忆召回结果…</div>
+        </div>
+      </div>
+
+      <footer class="panel-foot">
+        <span class="foot-note">召回只读 · 反馈写回本机</span>
+        <div class="foot-actions">
+          <button class="btn" id="collapse">全部收起</button>
+          <button class="btn" id="expand">全部展开</button>
+        </div>
+      </footer>
+    </aside>
+  </div>
+
+  <script>
+    const content = document.getElementById('recall-content');
+    const statusEl = document.getElementById('status');
+    const modeChip = document.getElementById('mode-chip');
+    const queryEl = document.getElementById('query');
+    const recallBtn = document.getElementById('recall');
+    const openAllOnLoad = new URLSearchParams(location.search).has('open');
+    const feedbackSummary = document.getElementById('feedback-summary');
+    let currentRecall = null;
+    const feedbackCounts = { useful: 0, useless: 0 };
+
+    function setStatus(text, kind = '') {
+      statusEl.className = 'status ' + kind;
+      statusEl.innerHTML = kind === 'busy' ? '<span class="spinner"></span>' + text : text;
+    }
+
+    function sanitize(html) {
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      doc.querySelectorAll('script,iframe,object,embed,link,style,form,input,button,textarea,select').forEach((n) => n.remove());
+      doc.querySelectorAll('*').forEach((el) => {
+        for (const attr of Array.from(el.attributes)) {
+          const name = attr.name.toLowerCase();
+          if (name.startsWith('on') || name === 'href' || name === 'src' || name === 'srcdoc') el.removeAttribute(attr.name);
+        }
+      });
+      return doc;
+    }
+
+    function normalize() {
+      content.querySelectorAll('details').forEach((d) => { d.open = false; });
+      content.querySelectorAll('summary').forEach((s) => {
+        if (!s.querySelector('.chev')) {
+          const chev = document.createElement('span');
+          chev.className = 'chev';
+          chev.setAttribute('aria-hidden', 'true');
+          s.prepend(chev);
+        }
+      });
+    }
+
+    function updateFeedbackSummary() {
+      feedbackSummary.textContent = '反馈 ' + feedbackCounts.useful + ' 有用 · ' + feedbackCounts.useless + ' 没用';
+    }
+
+    function decorateFeedback(data) {
+      const hits = Array.isArray(data.hits) ? data.hits : [];
+      if (!hits.length || !data.request_id) return;
+      const byOrder = new Map(hits.map((hit) => [Number(hit.order), hit]));
+      for (const li of content.querySelectorAll('li')) {
+        const match = (li.textContent || '').match(/^\s*\[(\d+)\]/);
+        if (!match) continue;
+        const order = Number(match[1]);
+        const hit = byOrder.get(order);
+        if (!hit || li.querySelector('.feedback-actions')) continue;
+        li.classList.add('evidence-row');
+        const actions = document.createElement('span');
+        actions.className = 'feedback-actions';
+        for (const item of [{ verdict: 'useful', label: '有用' }, { verdict: 'useless', label: '没用' }]) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.dataset.feedback = '1';
+          button.dataset.verdict = item.verdict;
+          button.dataset.memId = hit.mem_id;
+          button.dataset.order = String(order);
+          button.setAttribute('aria-label', '第 ' + order + ' 条' + item.label);
+          button.textContent = item.label;
+          actions.append(button);
+        }
+        li.append(actions);
+      }
+    }
+
+    async function submitFeedback(button) {
+      const row = button.closest('li');
+      if (!row || row.classList.contains('is-done')) return;
+      const verdict = button.dataset.verdict;
+      const memId = button.dataset.memId;
+      const order = Number(button.dataset.order);
+      const requestId = currentRecall?.request_id;
+      if (!requestId || !memId) return;
+      const buttons = Array.from(row.querySelectorAll('button[data-feedback]'));
+      buttons.forEach((item) => { item.disabled = true; });
+      const state = document.createElement('span');
+      state.className = 'feedback-state';
+      state.textContent = '记录中…';
+      row.append(state);
+      try {
+        const response = await fetch('/api/feedback', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ mem_id: memId, verdict, order, request_id: requestId }),
+        });
+        const data = await response.json();
+        if (!data.ok) throw new Error(data.error || '反馈失败');
+        row.classList.add('is-done');
+        state.textContent = '已记录 · ' + (verdict === 'useful' ? '有用' : '没用');
+        feedbackCounts[verdict] += 1;
+        updateFeedbackSummary();
+      } catch (error) {
+        state.textContent = '失败：' + String(error.message || error);
+        state.style.color = 'var(--danger)';
+        buttons.forEach((item) => { item.disabled = false; });
+      }
+    }
+
+    async function load() {
+      const query = queryEl.value.trim() || 'SCNet 聊天内折叠卡 复盘 记忆召回';
+      recallBtn.disabled = true;
+      setStatus('正在召回…', 'busy');
+      try {
+        const res = await fetch('/api/recall?q=' + encodeURIComponent(query), { cache: 'no-store' });
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error || '召回失败');
+        const doc = sanitize(data.markdown || '');
+        content.replaceChildren(...Array.from(doc.body.childNodes).map((n) => document.importNode(n, true)));
+        currentRecall = data;
+        feedbackCounts.useful = 0;
+        feedbackCounts.useless = 0;
+        updateFeedbackSummary();
+        normalize();
+        decorateFeedback(data);
+        if (openAllOnLoad) content.querySelectorAll('details').forEach((d) => { d.open = true; });
+        modeChip.textContent = 'mode: ' + (data.mode || 'unknown');
+        const details = content.querySelectorAll('details').length;
+        setStatus('已加载 · ' + details + ' 个折叠块', '');
+      } catch (error) {
+        content.innerHTML = '<div class="error"><strong>召回失败</strong><br><code></code></div>';
+        content.querySelector('code').textContent = String(error.message || error);
+        modeChip.textContent = 'mode: —';
+        setStatus('召回失败', 'bad');
+      } finally {
+        recallBtn.disabled = false;
+      }
+    }
+
+    content.addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-feedback]');
+      if (button) submitFeedback(button);
+    });
+    document.getElementById('collapse').addEventListener('click', () => {
+      content.querySelectorAll('details').forEach((d) => { d.open = false; });
+    });
+    document.getElementById('expand').addEventListener('click', () => {
+      content.querySelectorAll('details').forEach((d) => { d.open = true; });
+    });
+    recallBtn.addEventListener('click', load);
+    queryEl.addEventListener('keydown', (event) => { if (event.key === 'Enter') load(); });
+    load();
+  </script>
+</body>
+</html>

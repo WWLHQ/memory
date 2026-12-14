@@ -1,4 +1,4 @@
-// 效果证据四卡真实聚合 + 接入后端审计统计（真实化单元测试）
+// 效果证据五卡真实聚合 + 接入后端审计统计（真实化单元测试）
 import { describe, expect, test } from 'vitest';
 import { InMemoryStorage } from '../../../core/memagent/storage.ts';
 import type { AuditRecord, Memory } from '../../../core/memagent/types.ts';
@@ -18,10 +18,10 @@ function audit(action: AuditRecord['action'], detail: Record<string, unknown>, t
   return { request_id: `req_${Math.random().toString(36).slice(2, 8)}`, action, ts, detail };
 }
 
-describe('getOnboardGains（效果证据四卡真实聚合）', () => {
+describe('getOnboardGains（效果证据五卡真实聚合）', () => {
   test('空账本 → Token 未采样、其余未取数 + 诚实说明，绝不示例数字', async () => {
     const g = await getOnboardGains(new InMemoryStorage());
-    expect(g).toHaveLength(4);
+    expect(g).toHaveLength(5);
     expect(g[0].big).toBe('未采样');
     expect(g[0].desc).toContain('暂无');
     for (const card of g.slice(1)) {
@@ -32,7 +32,7 @@ describe('getOnboardGains（效果证据四卡真实聚合）', () => {
 
   test('emptyOnboardGains 占位与空账本口径一致（Token 未采样，其余未取数）', () => {
     const g = emptyOnboardGains();
-    expect(g).toHaveLength(4);
+    expect(g).toHaveLength(5);
     expect(g[0].big).toBe('未采样');
     expect(g.slice(1).every((x) => x.big === '未取数')).toBe(true);
   });
@@ -93,31 +93,31 @@ describe('getOnboardGains（效果证据四卡真实聚合）', () => {
     await s.appendAudit(audit('recall', { query: 'q2', hits: 1, payload_tokens: 300, injected_tokens: 300, saved_tokens: 300, corpus_tokens: 1000 }));
     const g = await getOnboardGains(s);
     // 省量 1000t × ¥2/百万t = ¥0.002（formatCny 小额留 6 位、去尾 0）
-    expect(g[3].big).toBe('¥0.002');
-    expect(g[3].desc).toContain('2 次召回');
-    expect(g[3].desc).toContain('1,000t');
+    expect(g[4].big).toBe('¥0.002');
+    expect(g[4].desc).toContain('2 次召回');
+    expect(g[4].desc).toContain('1,000t');
     // 来源标注改成「内核账本 · 按单价折算」这类人话，不再写「recall 省量 × 参数单价」算式
-    expect(g[3].src).toContain('内核账本');
-    expect(g[3].src).toContain('单价');
+    expect(g[4].src).toContain('内核账本');
+    expect(g[4].src).toContain('单价');
   });
 
   test('模型成本节省：未设单价 → 显示真实省量 t，不编造金额', async () => {
     const s = new InMemoryStorage();
     await s.appendAudit(audit('recall', { query: 'q', hits: 1, payload_tokens: 300, injected_tokens: 300, saved_tokens: 700, corpus_tokens: 1000 }));
     const g = await getOnboardGains(s);
-    expect(g[3].big).toBe('700t（未设单价）');
-    expect(g[3].big).not.toContain('¥');
-    expect(g[3].desc).toContain('不估算');
+    expect(g[4].big).toBe('700t（未设单价）');
+    expect(g[4].big).not.toContain('¥');
+    expect(g[4].desc).toContain('不估算');
   });
 
   test('模型成本节省：账本无 recall → 未取数（不再拿不存在的 llm_proxy 冒充）', async () => {
     const s = new InMemoryStorage();
     await s.appendAudit(audit('llm_proxy', { cost: 0.02 }));
     const g = await getOnboardGains(s);
-    expect(g[3].big).toBe('未取数');
+    expect(g[4].big).toBe('未取数');
   });
 
-  test('四卡解释区一律人话：不出现版本号/口径编号/字段名/单价算式（2026-11-16）', async () => {
+  test('五卡解释区一律人话：不出现版本号/口径编号/字段名/单价算式（2026-11-16）', async () => {
     // 用户原话：解释部分禁止出现参数渲染，用大白话和人话。
     // 变异靶点：把任意一条 src 改回「内核账本·实时（19.4）」或 desc 写回 payload/参数单价，本用例必红。
     const PARAM_RENDER = /2\.4\.1|9\.[134]|19\.[48]|payload|project_id|参数单价|反代理|proxy_select_mode|口径/;
@@ -163,15 +163,21 @@ describe('getOnboardGains（效果证据四卡真实聚合）', () => {
     expect(g[2].title).not.toContain('跨 Agent 复用');
     // g1/g4：必须明示省量/金额是「假设整库交付」的虚拟值，避免接近 100% / 虚高金额被当成真实节省
     expect(g[0].desc + g[0].src).toMatch(/假设|虚拟/);
-    expect(g[3].desc + g[3].src).toMatch(/假设|虚拟/);
+    expect(g[4].desc + g[4].src).toMatch(/假设|虚拟/);
+    // 新增的跨 Agent 复用卡：没写来源/调用方时如实「未取数」，绝不拿项目数或记忆数冒充
+    expect(g[3].title).toBe('跨 Agent 复用');
+    expect(g[3].big).toBe('未取数');
     // 空态占位也用新卡名
     const empty = emptyOnboardGains();
     expect(empty[1].title).toBe('记忆命中总量');
     expect(empty[2].title).toBe('按项目共享');
-    // 全卡不得再出现误导性旧口径名称
+    // 全卡不得再出现误导性旧口径名称：「跨 Agent 复用」现在是一张真卡（按 Agent 归属实算），
+    // 所以只禁「把项目共享说成跨 Agent 复用」——即除这张真卡外，别的卡不许提这个说法
     for (const card of [...g, ...empty]) {
       expect(`${card.title} ${card.desc} ${card.src}`).not.toContain('效率提升');
-      expect(`${card.title} ${card.desc} ${card.src}`).not.toContain('跨 Agent 复用');
+      if (card.title !== '跨 Agent 复用') {
+        expect(`${card.title} ${card.desc} ${card.src}`).not.toContain('跨 Agent 复用');
+      }
     }
   });
 });

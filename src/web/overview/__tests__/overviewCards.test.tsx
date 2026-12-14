@@ -1,5 +1,5 @@
 // 2026-12-02 首页按 design/ui/首页_插入总览模块_设计稿.html 全页改造：
-// ① KPI = .home-kpi 四卡（8px 圆角、25px mono 主值、来源行 + 审计入口）；
+// ① KPI = .home-kpi 五卡（8px 圆角、25px mono 主值、来源行 + 审计入口）；
 // ② 总览模块 = .ov-module（左图谱/异常/审计，右今日/TOKEN/补炼/MCP/引擎）；
 // ③ 下方 = 需要处理 / 近 1 小时召回 / 运行状态 / 快捷入口 / 记忆层级，全部真实数据；
 // ④ 页头 = 首页 + 本机主源/同步/L0 + 刷新/写入记忆（不再有登出/立即备份）。
@@ -32,10 +32,11 @@ vi.mock('../../shared/shellNavigate.ts', () => ({ requestShellView: vi.fn() }));
 
 import { OverviewPage } from '../OverviewPage.tsx';
 
-const FOUR_GAINS = [
+const FIVE_GAINS = [
   { icon: '🪙', title: 'Token 节省', big: '0%', desc: '本周期共 <b>2 次召回</b>，每次平均带 <b>750t</b> 上下文；带得越少，Agent 越省', src: '内核账本 · 每次召回实算' },
-  { icon: '⚡', title: '效率提升', big: '4 次命中', desc: '跨会话召回 <b>2 次</b>，累计命中 <b>4 条</b>记忆', src: '内核账本 · 每次命中实算' },
-  { icon: '🔁', title: '跨 Agent 复用', big: '3 条 · 2 域', desc: '一次写入，多个 Agent 都能命中；目前 <b>2 个</b>项目共用这批记忆', src: '内核账本 · 按项目统计' },
+  { icon: '⚡', title: '记忆命中总量', big: '4 条命中', desc: '跨会话召回 <b>2 次</b>，累计命中 <b>4 条</b>记忆', src: '内核账本 · 每次命中实算' },
+  { icon: '🔁', title: '按项目共享', big: '3 条 · 2 域', desc: '一次写入，同项目内的 Agent 都能命中；目前这批记忆分布在 <b>2 个</b>项目域', src: '内核账本 · 按项目统计' },
+  { icon: '🔀', title: '跨 Agent 复用', big: '5 次', desc: '其他 Agent 命中本 Agent 写入的记忆共 <b>5 次</b>；涉及 1 个来源 Agent、2 个使用 Agent', src: '内核账本 · 按 Agent 归属实算' },
   { icon: '💸', title: '模型成本节省', big: '¥0.002', desc: '本周期共 <b>2 次召回</b>，累计少注入 <b>1,000t</b>；金额按你设的单价折算，属估算值', src: '内核账本 · 按单价折算' },
 ];
 
@@ -72,7 +73,7 @@ function snap(over: Partial<OverviewSnapshot> = {}): OverviewSnapshot {
     billing: { status: 'ok', detail: '1 个引擎厂商实时可查', live: 1, total: 1 },
     facts: { memories: 7, audits: 12, writeToday: 1, recallToday: 2, conflicts: 1 },
     strata: [{ layer: 'L1', count: 7 }],
-    effectGains: FOUR_GAINS,
+    effectGains: FIVE_GAINS,
     graph: emptyLayerGraph(),
     recentAudits: { ok: true, rows: [], total: 12, error: null },
     today: TODAY_OK,
@@ -87,9 +88,9 @@ function snap(over: Partial<OverviewSnapshot> = {}): OverviewSnapshot {
   };
 }
 
-describe('首页 KPI 四卡：设计稿版式契约', () => {
-  it('四卡网格 4 等份轨道，卡 = 8px 圆角 + 左侧 2px 色条', () => {
-    expect(css).toMatch(/\.hm-page \.home-kpis\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
+describe('首页 KPI 五卡：设计稿版式契约', () => {
+  it('五卡网格 5 等份轨道，卡 = 8px 圆角 + 左侧 2px 色条', () => {
+    expect(css).toMatch(/\.hm-page \.home-kpis\s*\{[^}]*grid-template-columns:\s*repeat\(5,\s*minmax\(0,\s*1fr\)\)/);
     expect(css).toMatch(/\.hm-page \.home-kpi\s*\{[^}]*border-radius:\s*8px/);
     expect(css).toMatch(/\.hm-page \.home-kpi::before\s*\{[^}]*width:\s*2px/);
   });
@@ -100,7 +101,7 @@ describe('首页 KPI 四卡：设计稿版式契约', () => {
   });
 });
 
-describe('效果证据四卡：结构与顺序（真实渲染）', () => {
+describe('效果证据五卡：结构与顺序（真实渲染）', () => {
   beforeEach(() => {
     h.loadOverview.mockReset();
     h.loadMcpPanel.mockReset();
@@ -109,12 +110,12 @@ describe('效果证据四卡：结构与顺序（真实渲染）', () => {
     h.loadSystemUsage.mockResolvedValue({ ok: true, checkedAt: 2, cpuPct: 13.4, memUsedBytes: 9 * 1024 ** 3, memTotalBytes: 16 * 1024 ** 3, memPct: 56.3, error: null });
   });
 
-  it('四卡同容器、同 class，hk-top/hk-value/hk-foot 齐全；图标 emoji 不渲染', async () => {
+  it('五卡同容器、同 class，hk-top/hk-value/hk-foot 齐全；图标 emoji 不渲染', async () => {
     h.loadOverview.mockResolvedValue(snap());
     render(<OverviewPage />);
     const wrap = await screen.findByTestId('home-gains');
     const cards = screen.getAllByTestId('home-gain-card');
-    expect(cards).toHaveLength(4);
+    expect(cards).toHaveLength(5);
     for (const card of cards) {
       expect(card.parentElement).toBe(wrap);
       expect(card.className).toContain('home-kpi');

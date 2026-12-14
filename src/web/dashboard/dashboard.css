@@ -1,0 +1,47 @@
+/* 运行仪表盘：只补布局，颜色/字号/圆角全部沿用 overviewPage.css 的 STRATUM 令牌。
+   新类统一 db- 前缀，避免与既有 .af-* 语义冲突。 */
+
+.db-page .hmx { gap: 12px; }
+
+/* 四张 KPI 卡：等高、数值不被长文案挤掉 */
+.db-kpi { align-items: stretch; }
+.db-kpi .af-stat { display: flex; flex-direction: column; min-height: 118px; }
+.db-kpi .af-stat .v { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.db-kpi .af-stat .d { margin-top: auto; padding-top: 4px; }
+
+/* 主区：左 1fr（动态）右 336px（分布/运行态），窄屏落成单列 */
+.db-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 336px;
+  gap: 14px;
+  align-items: start;
+}
+.db-split > * { min-width: 0; }
+
+/* 召回行：查询最多占一半，层与时间不换行 */
+.db-recall-list .af-li { gap: 8px; }
+.db-ellipsis { max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 层级分布：层名 / 条 / 计数三列，计数右对齐等宽 */
+.db-layers { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; }
+.db-layer { display: grid; grid-template-columns: 28px minmax(0, 1fr) 64px; gap: 10px; align-items: center; }
+.db-layer-lb { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.db-layer-bar { height: 6px; border-radius: 3px; background: var(--surface2); overflow: hidden; }
+.db-layer-bar i { display: block; height: 100%; border-radius: 3px; min-width: 0; }
+.db-layer-v {
+  font-family: var(--mono); font-size: 12px; color: var(--ink); text-align: right;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+
+/* 运行状态行：detail 允许压缩，value 固定右端 */
+.db-split .af-li .ds { max-width: 150px; }
+.db-split .af-li .rt { color: var(--ink); }
+
+@media (max-width: 1080px) {
+  .db-split { grid-template-columns: 1fr; }
+  .db-ellipsis { max-width: 60%; }
+}
+@media (max-width: 720px) {
+  .db-kpi { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .db-recall-list .af-li .ds { display: none; }
+}

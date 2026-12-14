@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>方案 C · 右侧常驻记忆栏</title>
+<style>
+  :root{
+    --ink:#15171C; --ink2:#474C59; --ink3:#878D9B;
+    --line:#E6E8EC; --line2:#F0F2F5;
+    --accent:#55648F; --accent2:#EDF0F8; --accent3:#DCE2F0;
+    --ok:#2F6B4F; --amber:#8C6428;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{font-family:"Inter","Segoe UI","Microsoft YaHei",system-ui,sans-serif;color:var(--ink);background:#EDEFF3;font-size:14px;line-height:1.75;-webkit-font-smoothing:antialiased}
+  .app{display:grid;grid-template-columns:1fr 344px;height:100vh;background:#fff}
+
+  .chat{display:flex;flex-direction:column;min-width:0;border-right:1px solid var(--line)}
+  .top{height:54px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;padding:0 26px}
+  .top h1{font-size:13px;font-weight:600;margin:0}
+  .top .sub{font-size:11.5px;color:var(--ink3)}
+  .top .sp{flex:1}
+  .pill{font-size:11px;color:#4A5780;background:var(--accent2);border:1px solid var(--accent3);border-radius:11px;padding:2px 9px}
+
+  .thread{flex:1;overflow:auto;padding:30px 40px 10px}
+  .inner{max-width:720px;margin:0 auto}
+  .msg.user{display:flex;justify-content:flex-end;margin-bottom:22px}
+  .bubble{background:#F3F4F8;border:1px solid #E9EBF1;border-radius:12px 12px 4px 12px;padding:10px 14px;max-width:470px;font-size:14px;color:#2A2E38}
+  .who{font-size:11.5px;color:var(--ink3);margin-bottom:7px;display:flex;gap:8px}
+  .who b{color:var(--ink2);font-weight:600;font-size:12px}
+  .answer{font-size:15px;line-height:1.95;color:#22252C}
+  .answer p{margin:0 0 12px}
+  .cite{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:15px;padding:0 4px;margin:0 2px;font-size:10px;line-height:1;color:#4A5780;background:var(--accent2);border:1px solid var(--accent3);border-radius:4px;vertical-align:2px;font-variant-numeric:tabular-nums}
+  .para-mark{display:inline-block;font-size:10px;color:#AEB4C1;letter-spacing:.2px;margin-right:7px;transform:translateY(-1px);font-variant-numeric:tabular-nums}
+
+  .composer{padding:8px 40px 22px}
+  .box{border:1px solid var(--line);border-radius:11px;background:#fff;padding:11px 12px;color:#A8ADB9;font-size:13px;display:flex;align-items:center;max-width:720px;margin:0 auto}
+  .box .sp{flex:1}
+  .send{width:28px;height:28px;border-radius:7px;background:#3C455C;color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px}
+
+  /* ---------- rail ---------- */
+  .rail{background:#FBFBFD;display:flex;flex-direction:column;min-height:0}
+  .rhead{padding:15px 16px 11px;border-bottom:1px solid var(--line)}
+  .rhead .r1{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:600;color:#3F4658}
+  .rhead .r1 .g{width:15px;height:15px;border-radius:5px;background:linear-gradient(140deg,#7C8CBB,#55648F)}
+  .rhead .r1 .sp{flex:1}
+  .rhead .r1 .toggle{font-size:10px;color:#9AA0AE;border:1px solid var(--line);border-radius:10px;padding:1px 6px}
+  .rhead .r2{margin-top:7px;font-size:10.5px;color:var(--ink3);font-variant-numeric:tabular-nums;display:flex;gap:10px}
+  .rhead .r2 b{color:#6E7691;font-weight:500}
+
+  .rbody{flex:1;overflow:auto;padding:12px 14px 8px}
+  .sec{font-size:10px;letter-spacing:.6px;color:#9AA0AE;margin:4px 0 7px;display:flex;align-items:center;gap:6px}
+  .sec::after{content:"";flex:1;height:1px;background:var(--line2)}
+
+  .item{border:1px solid var(--line);border-radius:8px;background:#fff;padding:9px 10px;margin-bottom:8px;position:relative}
+  .item.used{border-color:#CFD7EA;box-shadow:0 1px 3px rgba(60,80,140,.07)}
+  .item .ih{display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--ink3);font-variant-numeric:tabular-nums;margin-bottom:5px}
+  .item .ih .n{color:#fff;background:#55648F;border-radius:3px;padding:0 4px;line-height:14px;font-size:10px}
+  .item.ref .ih .n{background:#B4BACB}
+  .item .ih .use{margin-left:auto;font-size:9.5px;color:#4E5C86;background:#EAF0FB;border-radius:3px;padding:0 5px}
+  .item .ib{font-size:12px;line-height:1.66;color:#2E323C;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .item .ia{display:flex;gap:6px;margin-top:7px;opacity:.9}
+  .ibtn{font-size:10px;color:#8A90A0;border:1px solid var(--line);background:#fff;border-radius:5px;padding:1px 6px;cursor:pointer}
+  .ibtn.on{color:#2F6B4F;border-color:#CFE3D8;background:#F4FAF6}
+  .ibtn.no{color:#9E4038;border-color:#EDD6D3;background:#FDF6F5}
+
+  .bgchips{display:flex;flex-wrap:wrap;gap:5px}
+  .bgchip{font-size:10px;color:#7A8195;background:#F1F3F7;border-radius:4px;padding:1px 6px}
+
+  .rfoot{border-top:1px solid var(--line);padding:9px 14px;font-size:10.5px;color:var(--ink3);display:flex;align-items:center;gap:8px;font-variant-numeric:tabular-nums}
+  .rfoot .sp{flex:1}
+  .rfoot b{color:#6E7691;font-weight:500}
+  .mark{position:fixed;left:14px;bottom:10px;font-size:10.5px;color:#A6ABB8;letter-spacing:.4px}
+</style>
+</head>
+<body>
+<div class="app">
+  <section class="chat">
+    <header class="top">
+      <h1>召回—回显交互重设计</h1>
+      <span class="sub">project · 2026-10-06</span>
+      <span class="sp"></span>
+      <span class="pill">记忆 · 开</span>
+    </header>
+
+    <div class="thread">
+      <div class="inner">
+        <div class="msg user"><div class="bubble">打包后为什么还是老行为？按我们之前的规矩该怎么核对？</div></div>
+        <div class="who"><b>SCNet-Max</b><span>·</span><span>16:22</span></div>
+        <div class="answer">
+          <p><span class="para-mark">¶1</span>因为你只提交了代码，<strong>没走完整闭环</strong>。按之前定下的顺序，改到运行时的改动必须四段走完：关端 → 重打包 → 验产物 → 启端，缺一段都算没完成<span class="cite">1</span>。旧进程还在跑旧口径，所以你看到的行为和仓库对不上<span class="cite">2</span>。</p>
+          <p><span class="para-mark">¶2</span>核对时先看主进程代码是否在 app.asar.unpacked 里逐字节一致，再确认 8202/8203/8204 都在 LISTENING，最后看 main.log 有没有 bootstrap:done<span class="cite">3</span>。</p>
+          <p><span class="para-mark">¶3</span>如果这三处都对上了却还是老行为，那就是重启时没清 ELECTRON_RUN_AS_NODE，进程其实以纯 Node 模式起来了<span class="cite">4</span>。</p>
+        </div>
+
+        <div class="msg user" style="margin-top:30px"><div class="bubble">那我直接重启一下行不行？</div></div>
+        <div class="who"><b>SCNet-Max</b><span>·</span><span>16:23</span></div>
+        <div class="answer"><p>不行。重启只换进程，代码没进产物就还是旧的<span class="cite">2</span>。顺序不能倒：先重打包、验产物，再启端核运行态。</p></div>
+      </div>
+    </div>
+
+    <div class="composer">
+      <div class="box">继续追问，或输入 /recall 关键词…<span class="sp"></span><span class="send">↑</span></div>
+    </div>
+  </section>
+
+  <aside class="rail">
+    <div class="rhead">
+      <div class="r1"><span class="g"></span>本次召回<span class="sp"></span><span class="toggle">记忆栏</span></div>
+      <div class="r2"><span>轮首自动</span><span>扫 <b>9,363</b></span><span><b>62</b> ms</span><span>命中 <b>9</b></span></div>
+    </div>
+
+    <div class="rbody">
+      <div class="sec">用上的 · 4 条</div>
+
+      <div class="item used">
+        <div class="ih"><span class="n">1</span><span>L1 · 11-19</span><span class="use">¶1</span></div>
+        <div class="ib">程序有优化后必须走完整闭环：关端 → 重打包 → 验产物 → 启新端 → 核运行态。</div>
+        <div class="ia"><span class="ibtn on">♥ 有用</span><span class="ibtn">✕</span><span class="ibtn">纠正</span></div>
+      </div>
+
+      <div class="item used">
+        <div class="ih"><span class="n">2</span><span>L2 · 11-26 · 冲突已裁决</span><span class="use">¶1</span></div>
+        <div class="ib">常驻进程仍跑旧口径：只重启不重打包，行为与仓库不一致。</div>
+        <div class="ia"><span class="ibtn on">♥ 有用</span><span class="ibtn">✕</span><span class="ibtn">纠正</span></div>
+      </div>
+
+      <div class="item used">
+        <div class="ih"><span class="n">3</span><span>L1 · 11-19</span><span class="use">¶2</span></div>
+        <div class="ib">验产物：主进程代码在 app.asar.unpacked/dist-electron/main.cjs，须逐字节一致。</div>
+        <div class="ia"><span class="ibtn on">♥ 有用</span><span class="ibtn">✕</span><span class="ibtn">纠正</span></div>
+      </div>
+
+      <div class="item used" style="border-color:#D8DFF0">
+        <div class="ih"><span class="n">4</span><span>L4 · 11-19</span><span class="use">¶3</span></div>
+        <div class="ib">清 ELECTRON_RUN_AS_NODE，否则以纯 Node 模式启动、不起 Chromium。</div>
+        <div class="ia"><span class="ibtn on">♥ 有用</span><span class="ibtn">✕</span><span class="ibtn">纠正</span></div>
+      </div>
+
+      <div class="sec">参考未引用 · 5 条</div>
+      <div class="item ref">
+        <div class="ih"><span class="n">5</span><span>L1 · 11-19</span></div>
+        <div class="ib">重启后 L0 写密钥默认未解锁，属预期安全行为。</div>
+      </div>
+      <div class="item ref">
+        <div class="ih"><span class="n">6</span><span>L6 · 11-02</span></div>
+        <div class="ib">electron-builder 会清空 scripts/devDependencies，打完要 checkout。</div>
+      </div>
+
+      <div class="sec">常驻背景 · 5 条（不计编号）</div>
+      <div class="bgchips">
+        <span class="bgchip">中文回答</span>
+        <span class="bgchip">三道闸门</span>
+        <span class="bgchip">不伪造数据</span>
+        <span class="bgchip">提交前人工确认</span>
+        <span class="bgchip">收尾必复盘</span>
+      </div>
+    </div>
+
+    <div class="rfoot"><span>省 <b>8.6M</b> t</span><span>¥<b>0.0002</b></span><span class="sp"></span><span>今日 867 次</span></div>
+  </aside>
+</div>
+<div class="mark">方案 C ｜ 右侧常驻记忆栏 · 对话区零打扰</div>
+</body>
+</html>

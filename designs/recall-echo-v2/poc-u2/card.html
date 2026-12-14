@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>memagent · recall card</title>
+<style>
+  :root{
+    --bg:#fff; --ink:#1b1f24; --mute:#6b7280; --line:#e6e8eb;
+    --accent:#2f6fed; --ok:#0f8a4a; --chip:#f4f6f8;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:transparent;font:13px/1.55 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--ink)}
+  .card{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px 14px;max-width:720px}
+  .t1{font-weight:600;font-size:13px;letter-spacing:.1px}
+  .t2{color:var(--mute);font-size:12px;margin-top:3px}
+  .sec{margin-top:10px;padding-top:9px;border-top:1px dashed var(--line)}
+  .sec:first-of-type{margin-top:9px}
+  .sec h4{margin:0 0 6px;font-size:12px;color:var(--mute);font-weight:600}
+  ul{margin:0;padding-left:16px}
+  li{margin:3px 0}
+  .meta{color:var(--mute);font-size:11.5px}
+  .n{color:var(--accent);font-weight:600}
+  .hitrow{display:flex;gap:8px;align-items:flex-start}
+  .hitrow .txt{flex:1}
+  .btn{border:1px solid var(--line);background:#fff;border-radius:6px;padding:2px 8px;font-size:12px;color:var(--ink);cursor:pointer;min-width:72px;text-align:center;white-space:nowrap}
+  .btn:hover{border-color:var(--accent);color:var(--accent)}
+  .btn[disabled]{opacity:.5;cursor:default}
+  .foot{margin-top:10px;padding-top:8px;border-top:1px solid var(--line);color:var(--mute);font-size:11.5px}
+  .ok{color:var(--ok)}
+  .err{color:#b42318}
+  .skeleton{color:var(--mute)}
+</style>
+</head>
+<body>
+<div class="card" id="card">
+  <div class="skeleton" id="skeleton">等待宿主注入 echo…</div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var EXPECTED_SCHEMA = "memagent.recall.echo.v1";
+  var eventSeq = 0;
+
+  function fmt(n) {
+    if (n === null || n === undefined) return "不可核算";
+    var s = String(Math.trunc(n));
+    return s.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+  function money(n, d) {
+    if (n === null || n === undefined) return "不可核算";
+    return "¥" + Number(n).toFixed(d);
+  }
+  function metric(m) {
+    if (!m || m.value === null || m.value === undefined) return null;
+    return m.value;
+  }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+
+  // 唯一允许的出口：postMessage 到宿主（sandbox 内不能联网、不能同源）
+  function call(method, params) {
+    var id = "c" + (++eventSeq) + "-" + Date.now().toString(36);
+    host.postMessage({ jsonrpc: "2.0", id: id, method: method, params: params }, "*");
+    return id;
+  }
+  var host = window.parent;
+
+  function render(echo) {
+    var card = document.getElementById("card");
+    card.textContent = "";
+
+    var mode = echo.mode_label || (echo.dispatch && echo.dispatch.applied) || null;
+    var t1 = el("div", "t1");
+    if (echo.lineMain) {
+      // 片段也必须是服务端预格式化的：客户端不重算千分位、不重拼数字
+      t1.textContent = echo.lineMain;
+      t1.setAttribute("data-source", "echo.lineMain");
+    } else if (echo.line) {
+      // 唯一正确姿势：直接复用服务端 T0 原文，不在客户端重新拼装数字
+      t1.textContent = echo.line;
+      t1.setAttribute("data-source", "echo.line");
+    } else {
+      var parts = [];
+      if (mode) parts.push("⚙ " + mode);
+      parts.push("🎯 命中 " + metric(echo.hit_count) + " 条 (" + metric(echo.payload_tokens) + "t)");
+      parts.push("📎 背景 " + metric(echo.background_count) + " 条 (" + metric(echo.background_tokens) + "t)");
+      parts.push("⚡ 省 " + fmt(metric(echo.saved_tokens)) + "t");
+      t1.textContent = parts.join(" ｜ ");
+      t1.setAttribute("data-source", "client-format");
+    }
+    card.appendChild(t1);
+
+    var t2 = el("div", "t2");
+    var cost = echo.cost || {};
+    if (echo.lineMoney || echo.lineRollup) {
+      t2.textContent = [echo.lineMoney, echo.lineRollup].filter(Boolean).join(" ｜ ");
+      t2.setAttribute("data-source", "echo.lineMoney+lineRollup");
+    } else if (echo.line2) {
+      t2.textContent = echo.line2;
+      t2.setAttribute("data-source", "echo.line2");
+    } else {
+      t2.textContent = "本次 " + money(cost.this_call_cny, 6) + "（省 " + money(cost.saved_cny, 2) + "） ｜ 今日 "
+        + fmt(metric(echo.today_calls)) + " 次 ｜ 全部 " + fmt(metric(echo.all_calls)) + " 次";
+      t2.setAttribute("data-source", "client-format");
+    }
+    card.appendChild(t2);
+
+    var hits = echo.hits || [];
+    if (hits.length) {
+      var s = el("div", "sec");
+      s.appendChild(el("h4", null, "🎯 本次用上的依据"));
+      var ul = el("ul");
+      hits.forEach(function (h) {
+        var li = el("li");
+        var row = el("div", "hitrow");
+        var txt = el("div", "txt");
+        var n = el("span", "n", "[" + h.index + "] ");
+        txt.appendChild(n);
+        txt.appendChild(document.createTextNode(h.text || "（正文不可用）"));
+        var meta = el("span", "meta", "  " + h.layer + " · " + h.decay_class + " · " + Number(h.score).toFixed(2));
+        txt.appendChild(meta);
+        row.appendChild(txt);
+
+        var b = el("button", "btn", "有用");
+        b.setAttribute("data-hit", String(h.index));
+        b.addEventListener("click", function () {
+          b.disabled = true;
+          b.textContent = "提交中…";
+          call("ui/call", {
+            tool: "feedback_confirm",
+            arguments: {
+              request_id: echo.request_id,
+              mem_id: h.mem_id,
+              hit: h.index,
+              action: "confirm",
+              client: "poc-u2-host"
+            }
+          });
+        });
+        row.appendChild(b);
+        li.appendChild(row);
+        ul.appendChild(li);
+      });
+      s.appendChild(ul);
+      card.appendChild(s);
+    }
+
+    var foot = el("div", "foot");
+    foot.id = "foot";
+    foot.textContent = "卡内零链接 · 数据由宿主注入 · 反馈经 postMessage 回传";
+    card.appendChild(foot);
+
+    call("ui/ready", { request_id: echo.request_id, snapshot_hash: echo.snapshot_hash });
+  }
+
+  window.addEventListener("message", function (ev) {
+    var m = ev.data;
+    if (!m || m.jsonrpc !== "2.0") return;
+    if (m.method === "ui/init") {
+      var echo = m.params && m.params.echo;
+      if (!echo || echo.schema !== EXPECTED_SCHEMA) {
+        var c = document.getElementById("card");
+        c.textContent = "";
+        c.appendChild(el("div", "err", "echo schema 不匹配，拒绝渲染"));
+        return;
+      }
+      render(echo);
+      return;
+    }
+    if (m.method === "ui/result" && m.id) {
+      var btn = document.querySelector('button[data-hit]');
+      var foot = document.getElementById("foot");
+      var r = (m.params && m.params.result) || {};
+      if (foot) {
+        foot.textContent = r.ok
+          ? (r.duplicate ? "已记录（重复提交已忽略）" : "已记录：该条 +0.1 / 强化 +1")
+          : "提交失败：" + (r.error || "unknown");
+        foot.className = r.ok ? "foot ok" : "foot err";
+      }
+      return;
+    }
+  });
+
+  // 告诉宿主：卡片已就绪，可以注入数据了
+  call("ui/hello", { app: "memagent.recall-card", version: "poc-1" });
+})();
+</script>
+</body>
+</html>

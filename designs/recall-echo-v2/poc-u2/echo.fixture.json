@@ -1,0 +1,25 @@
+{
+  "schema": "memagent.recall.echo.v1",
+  "request_id": "req_01M9T7MH6Z1Z9RF5FCFMQ5REP9",
+  "observed_at": 1797250500060,
+  "dispatch": { "source": "auto", "suggested": "pattern_reasoning", "applied": "pattern_reasoning" },
+  "mode_label": "模式推理",
+  "lineMain": "▶ ⚙ 模式推理 ｜ 🎯 命中 3 条 (458t) ｜ 📎 背景 5 条 (300t) ｜ ⚡ 省 8,644,739t",
+  "lineMoney": "💰 ¥0.000152（省 ¥1.73）",
+  "lineRollup": "今日 982 次 ｜ 全部 11284 次",
+  "line": "▶ ⚙ 模式推理 ｜ 🎯 命中 3 条 (458t) ｜ 📎 背景 5 条 (300t) ｜ ⚡ 省 8,644,739t ｜ 💰 ¥0.000152（省 ¥1.73） ｜ 今日 982 次 ｜ 全部 11284 次",
+  "hit_count": { "value": 3, "quality": "actual" },
+  "background_count": { "value": 5, "quality": "actual" },
+  "payload_tokens": { "value": 458, "quality": "estimated", "method": "chars_div_2_v1" },
+  "background_tokens": { "value": 300, "quality": "estimated", "method": "chars_div_2_v1" },
+  "saved_tokens": { "value": 8644739, "quality": "derived" },
+  "cost": { "this_call_cny": 0.000152, "saved_cny": 1.73, "currency": "CNY" },
+  "today_calls": { "value": 982, "quality": "actual" },
+  "all_calls": { "value": 11284, "quality": "actual" },
+  "hits": [
+    { "index": 1, "mem_id": "mem_01M9T56MTHZHR9H39EVFSAVYFG", "layer": "L1", "decay_class": "hot", "score": 0.954, "text": "有没有通用的召回回显，就是能适用于所有agent的回显" },
+    { "index": 2, "mem_id": "mem_01M847H0E5Q0AY8XK1E2ARJ0AJ", "layer": "L2", "decay_class": "warm", "score": 0.956, "text": "强化召回机制，闭环记忆，双向优化提升用户体验" },
+    { "index": 3, "mem_id": "mem_01M86NV3B6JH5D28WPVMNMGZ7C", "layer": "L2", "decay_class": "warm", "score": 0.91, "text": "简易版对接各 agent、映射模型" }
+  ],
+  "snapshot_hash": "e7c4fad6fbdb6686e89377d8ce43452793f4beb22a9b568d2fb6bc1d228db2b1"
+}

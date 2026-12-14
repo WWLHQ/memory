@@ -1,4 +1,4 @@
-﻿// 首页总览工作台（STRATUM 1:1 复刻 · 设计真源 stratum-a-full.html pg-home）：
+// 首页总览工作台（STRATUM 1:1 复刻 · 设计真源 stratum-a-full.html pg-home）：
 // af-head → L0/MCP 提示 → 效果四卡 → 双栏（左：图谱/近 1 小时召回/需要处理；右：运行状态/今日概览/TOKEN 节省率/补炼/MCP/引擎）→ 页脚端口行。
 // 所有读数来自 loadOverview 单次真实取数：内核账本 / 审计 / 主进程 IPC（refine:state · mcp:clients · llm:config · dataRoot:get）/ /api/health。
 // 读不到就显示「读不到 / 未取数 / —」并给原因，绝不用演示数或 0 冒充成功读数。
@@ -168,11 +168,12 @@ export function deriveHomeView(s: OverviewSnapshot): HomeDerived {
   };
 }
 
-/** 效果证据四卡（真实账本聚合；空账本 = 未取数，不伪造演示数字）。
+/** 效果证据五卡（真实账本聚合；空账本 = 未取数，不伪造演示数字）。
  *  版式对齐 design/ui/首页_插入总览模块_设计稿.html 的 .home-kpi；
- *  徽标只写可验证口径（累计/本机账本/估算/未取数），不写「近 30 天」等账本没有的窗口。 */
-const KPI_TONE = ['', 'green', 'violet', 'amber'] as const;
-const KPI_BADGE = ['全部', '累计', '本机账本', '估算'] as const;
+ *  徽标只写可验证口径（累计/本机账本/估算/未取数），不写「近 30 天」等账本没有的窗口。
+ *  第 5 卡「跨 Agent 复用」插在「按项目共享」与「模型成本节省」之间。 */
+const KPI_TONE = ['', 'green', 'violet', '', 'amber'] as const;
+const KPI_BADGE = ['全部', '累计', '本机账本', '本机账本', '估算'] as const;
 
 function splitBig(big: string): { head: string; tail: string } {
   const m = big.match(/^([^\s]+)\s+(.+)$/);
@@ -184,7 +185,7 @@ function KpiCard({ g, i }: { g: Gain; i: number }) {
   const { head, tail } = splitBig(g.big);
   const tone = KPI_TONE[i] ?? '';
   const badge = unavailable ? '未取数' : (KPI_BADGE[i] ?? '本机账本');
-  const badgeTone = unavailable ? '' : i === 3 ? 'warn' : i < 2 ? 'ok' : '';
+  const badgeTone = unavailable ? '' : i === 4 ? 'warn' : i < 2 ? 'ok' : '';
   return (
     <article className={`home-kpi ${tone}`.trim()} data-testid="home-gain-card">
       <div className="hk-top">

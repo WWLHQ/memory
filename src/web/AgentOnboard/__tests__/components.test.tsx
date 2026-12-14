@@ -261,12 +261,12 @@ test('TestPanel：未测试/未验证不伪造 request_id，真实回执才可�
 });
 
 /* ---------- 效果证据 ---------- */
-test('Gains：四张证据卡 + 大字指标（真实聚合口径）', () => {
+test('Gains：五张证据卡 + 大字指标（真实聚合口径）', () => {
   // 真实化后页面用 getOnboardGains/emptyOnboardGains；此处验证 Gains 组件渲染契约
   render(<Gains gains={emptyOnboardGains()} />);
-  expect(document.querySelectorAll('.gain')).toHaveLength(4);
-  // Token 节省卡走真实采样口径：无召回 → 「未采样」；其余三卡「未取数」
-  expect(screen.getAllByText('未取数').length).toBe(3);
+  expect(document.querySelectorAll('.gain')).toHaveLength(5);
+  // Token 节省卡走真实采样口径：无召回 → 「未采样」；其余四卡（含跨 Agent 复用）「未取数」
+  expect(screen.getAllByText('未取数').length).toBe(4);
   expect(screen.getAllByText('未采样').length).toBe(1);
   // 标题含 emoji，文本被拆分 -> 用 matcher
   expect(screen.getByText(/Token 节省/)).toBeInTheDocument();

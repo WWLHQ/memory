@@ -119,7 +119,7 @@ async function loadHomeDigestInRenderer(storage: StorageBackend, now: number, si
  *  · activeMemories：recall 审计 mem_id 计频 Top3（真实）
  *  · todos：冲突记忆（真实）
  *  · graph：L1–L6 关系图谱（真实层内容/合并/冲突推导，冷记忆 G3 遮罩）
- *  · effectGains：效果证据四卡（Token 节省/记忆命中总量/按项目共享/模型成本，内核账本真实聚合）
+ *  · effectGains：效果证据五卡（Token 节省/记忆命中总量/按项目共享/跨 Agent 复用/模型成本，内核账本真实聚合）
  *  · sync：顶栏同步态真实计算（lastReconcileAt = 最近一条真实同步审计 ts；同步引擎已实现但未接入内核 API → wired=false）
  * storage 不可达时（如纯浏览器无内核）安全降级为空，并把真实原因放进 storageError 由 UI 明示
  * （批次25 P0-7：绝不把「内核读不到」渲染成「账本为空」）。

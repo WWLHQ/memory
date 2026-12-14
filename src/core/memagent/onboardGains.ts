@@ -13,6 +13,57 @@ function asRecord(detail: unknown): Record<string, unknown> {
   return (detail && typeof detail === 'object' ? detail : {}) as Record<string, unknown>;
 }
 
+/**
+ * 跨 Agent 复用（纯函数，真实可算）：
+ * 每条 recall 审计取 detail.mems 里每个命中 mem_id，查它的 created_by_agent（产生者），
+ * 与这条召回的调用方 detail.client（使用者）比较，不同即记一次「被其他 Agent 使用」。
+ * 两端缺任一端即跳过——历史缺字段不当成 0，也绝不编造。
+ * 名字按 trim + 小写归一，避免同一 Agent 大小写不同被误判成「跨」。
+ */
+export interface CrossAgentReuseResult {
+  /** 产生者 ≠ 使用者的命中次数（本卡 big） */
+  count: number;
+  /** 两端都有值的命中次数；0 时本卡显「未取数」 */
+  sampled: number;
+  /** 涉及的产生者 / 使用者 Agent 数（desc 用） */
+  producers: number;
+  consumers: number;
+}
+
+export function computeCrossAgentReuse(
+  audits: readonly AuditRecord[],
+  memories: readonly Memory[],
+): CrossAgentReuseResult {
+  const producerOf = new Map<string, string>();
+  for (const m of memories) {
+    const producer = typeof m.created_by_agent === 'string' ? m.created_by_agent.trim().toLowerCase() : '';
+    if (producer && m.mem_id) producerOf.set(m.mem_id, producer);
+  }
+  let count = 0;
+  let sampled = 0;
+  const producers = new Set<string>();
+  const consumers = new Set<string>();
+  for (const a of audits) {
+    if (a.action !== 'recall') continue;
+    const d = (a.detail ?? {}) as Record<string, unknown>;
+    // 使用者：recall 审计的调用方身份（agent.ts 写 detail.client）；兼容顶层 agent / detail.agent
+    const rawConsumer = d.client ?? a.agent ?? d.agent;
+    const consumer = typeof rawConsumer === 'string' ? rawConsumer.trim().toLowerCase() : '';
+    if (!consumer) continue;
+    const mems = Array.isArray(d.mems) ? d.mems : [];
+    for (const id of mems) {
+      if (typeof id !== 'string') continue;
+      const producer = producerOf.get(id);
+      if (!producer) continue;
+      sampled += 1;
+      producers.add(producer);
+      consumers.add(consumer);
+      if (producer !== consumer) count += 1;
+    }
+  }
+  return { count, sampled, producers: producers.size, consumers: consumers.size };
+}
+
 /** 召回全量聚合（来自主进程 digest；也是「全部历史」口径的唯一来源） */
 export interface RecallAggregate {
   calls: number;
@@ -22,21 +73,25 @@ export interface RecallAggregate {
   sampledCount: number;
   sampledSaved: number;
   sampledInjected: number;
+  /** 跨 Agent 复用（主进程全量口径算好；缺省时从传入 audits 现算） */
+  crossAgentReuse?: CrossAgentReuseResult | null;
 }
 
 /**
  * 效果证据四卡（纯函数）：首页与接入页共用同一口径，全部来自内核审计/记忆账本。
  *  · Token 节省：recall 审计真实省量 ÷（省量 + 注入），与模型成本节省同源；
  *    旧账（无 saved_tokens 字段）无法核算比例 → 如实「未采样」，不拿固定预算硬套。
- *  · 记忆命中总量：累计命中条数（recall.detail.hits）+ 召回次数（本卡是计数，不是相对提升幅度）
- *  · 按项目共享：记忆主表条数 + 共享 project_id 域数（共享单元是项目，不是 Agent）
- *  · 模型成本节省：召回审计持久化的 saved_tokens × 参数快照单价（与召回回显 money 同口径）。
+  *  · 记忆命中总量：累计命中条数（recall.detail.hits）+ 召回次数（本卡是计数，不是相对提升幅度）
+  *  · 按项目共享：记忆主表条数 + 共享 project_id 域数（共享单元是项目，不是 Agent）
+  *  · 跨 Agent 复用：命中记忆的 created_by_agent（产生者）≠ 本次召回 detail.client（使用者）的次数；缺任一跳过
+  *  · 模型成本节省：召回审计持久化的 saved_tokens × 参数快照单价（与召回回显 money 同口径）。
  *    旧实现读 llm_proxy/llm_fallback 的 detail.cost，但真实账本里没有这类审计 → 永远「未取数」；
  *    真实花费/省量其实都由 recall 审计的 injected_tokens/saved_tokens 累加得出（rollupRecalls）。
  * 【2026-12-13 口径修正】省量/金额的对照基线是「每次召回都把全量记忆塞给模型」（corpus−injected），
  *    真实系统从不这么做，数值天然接近 100%、金额虚高；故 Token 节省与模型成本两卡必须在卡面
  *    明示这是假设基线下的虚拟节省，不伪造一个真实基线。原名「效率提升 / 跨 Agent 复用」
- *    名实不符（一个只是累计计数、一个跟 Agent 无关），改为「记忆命中总量 / 按项目共享」。
+  *    名实不符（一个只是累计计数、一个跟 Agent 无关），改为「记忆命中总量 / 按项目共享」。
+ * 【2026-12-14 新增第五卡】跨 Agent 复用（真实口径，见 computeCrossAgentReuse）；模型成本来源标注简化为「按单价折算的虚拟省额」。
  * 账本为空 → 显「未取数 / 未采样」并说明原因，绝不回退示例数字。
  */
 export function computeOnboardGains(
@@ -79,6 +134,8 @@ export function computeOnboardGains(
   const savedTokens = Math.round(rollup.all_saved_tokens);
   const savedCny = price === null ? null : (rollup.all_saved_tokens / 1_000_000) * price;
   const groupNum = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  // 跨 Agent 复用：全量口径由主进程算好传进来；接入页/直调则从传入 audits 现算
+  const reuse = recallAgg?.crossAgentReuse ?? computeCrossAgentReuse(audits, memories);
 
   // Token 节省真实口径（2026-11-21 用户拍板）：省量 ÷（省量 + 注入），与成本节省同一批 recall 审计字段。
   // 只统计同时带 saved_tokens 与 injected_tokens（旧账无 injected 时按 payload 兜底）的采样记录；
@@ -141,6 +198,18 @@ export function computeOnboardGains(
       }
     : { icon: '🔁', title: '按项目共享', big: '未取数', desc: '暂无记忆账本 · 写入记忆后自动累计', src: '内核账本 · 按项目统计' };
 
+  const gCross: Gain = reuse.sampled > 0
+    ? {
+        icon: '🔀', title: '跨 Agent 复用', big: `${reuse.count} 次`,
+        desc: `其他 Agent 命中本 Agent 写入的记忆共 <b>${reuse.count} 次</b>；涉及 ${reuse.producers} 个来源 Agent、${reuse.consumers} 个使用 Agent；缺来源或使用方记录的命中不计入`,
+        src: '内核账本 · 按 Agent 归属实算',
+      }
+    : {
+        icon: '🔀', title: '跨 Agent 复用', big: '未取数',
+        desc: '暂无可归属的跨 Agent 命中 · 写入记忆标记来源、召回标记调用方后自动累计',
+        src: '内核账本 · 按 Agent 归属实算',
+      };
+
   const g4: Gain = rollup.all_calls > 0
     ? {
         icon: '💸', title: '模型成本节省',
@@ -150,11 +219,11 @@ export function computeOnboardGains(
         desc: savedCny === null
           ? `累计共 <b>${rollup.all_calls} 次召回</b>，累计少注入 <b>${groupNum(savedTokens)}t</b>；这是假设每次都把整库交给模型才产生的虚拟节省，实际并未发生。还没设置单价，金额先不估算——到「治理 → 全局参数 → 成本与配额」填一次「成本单价」，这张卡就按同一份单价折算`
           : `累计共 <b>${rollup.all_calls} 次召回</b>，累计少注入 <b>${groupNum(savedTokens)}t</b>；这是假设每次都把整库交给模型才产生的虚拟节省，实际并未发生，别当成真省下的钱。金额按「全局参数」里的单价（¥${price}/百万词元）折算，属估算值`,
-        src: '内核账本 · 按单价折算的虚拟省额（假设整库交付）',
+        src: '内核账本 · 按单价折算的虚拟省额',
       }
-    : { icon: '💸', title: '模型成本节省', big: '未取数', desc: '暂无召回账本 · 发起召回后自动累计真实省量', src: '内核账本 · 按单价折算的虚拟省额（假设整库交付）' };
+    : { icon: '💸', title: '模型成本节省', big: '未取数', desc: '暂无召回账本 · 发起召回后自动累计真实省量', src: '内核账本 · 按单价折算的虚拟省额' };
 
-  return [g1, g2, g3, g4];
+  return [g1, g2, g3, gCross, g4];
 }
 
 /** 未加载/账本不可达时的四卡占位（全「—」，真实语义：账本为空） */
@@ -163,6 +232,7 @@ export function emptyOnboardGains(): Gain[] {
     { icon: '🪙', title: 'Token 节省', big: '未采样', desc: '暂无召回账本 · 发起召回后自动累计', src: '内核账本 · 假设整库交付下的虚拟省量' },
     { icon: '⚡', title: '记忆命中总量', big: '未取数', desc: '暂无召回账本 · 发起召回后自动累计', src: '内核账本 · 每次命中实算' },
     { icon: '🔁', title: '按项目共享', big: '未取数', desc: '暂无记忆账本 · 写入记忆后自动累计', src: '内核账本 · 按项目统计' },
-    { icon: '💸', title: '模型成本节省', big: '未取数', desc: '暂无召回账本 · 发起召回后自动累计真实省量', src: '内核账本 · 按单价折算的虚拟省额（假设整库交付）' },
+    { icon: '🔀', title: '跨 Agent 复用', big: '未取数', desc: '暂无可归属的跨 Agent 命中 · 写入记忆标记来源、召回标记调用方后自动累计', src: '内核账本 · 按 Agent 归属实算' },
+    { icon: '💸', title: '模型成本节省', big: '未取数', desc: '暂无召回账本 · 发起召回后自动累计真实省量', src: '内核账本 · 按单价折算的虚拟省额' },
   ];
 }

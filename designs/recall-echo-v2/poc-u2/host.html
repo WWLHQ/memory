@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>host-sim</title>
+<style>
+  body{margin:0;padding:16px;background:#f5f6f7;font:13px/1.5 system-ui,"Microsoft YaHei",sans-serif}
+  #app{width:760px;height:340px;border:1px solid #d7dbe0;border-radius:10px;background:#fff}
+</style>
+</head>
+<body>
+<!-- 模拟"宿主"：把卡片放进 sandbox iframe，只允许脚本，不允许同源 -->
+<iframe id="app" sandbox="allow-scripts" src="/card.html"></iframe>
+<script>
+  "use strict";
+  window.__msgs = [];
+  var frame = document.getElementById("app");
+
+  window.addEventListener("message", function (e) {
+    var d = e.data;
+    if (!d || d.jsonrpc !== "2.0") return;
+    window.__msgs.push(d);
+  });
+
+  // 测试驱动调用：注入 echo
+  window.__init = function (echo) {
+    frame.contentWindow.postMessage({ jsonrpc: "2.0", method: "ui/init", params: { echo: echo } }, "*");
+  };
+  // 测试驱动调用：回传工具结果
+  window.__reply = function (id, params) {
+    frame.contentWindow.postMessage({ jsonrpc: "2.0", id: id, method: "ui/result", params: params }, "*");
+  };
+</script>
+</body>
+</html>

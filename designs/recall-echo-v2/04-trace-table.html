@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>方案 D · 召回轨迹条 + 密度依据表</title>
+<style>
+  :root{
+    --ink:#15171C; --ink2:#474C59; --ink3:#878D9B;
+    --line:#E6E8EC; --line2:#F0F2F5;
+    --accent:#55648F; --accent2:#EDF0F8; --accent3:#DCE2F0;
+    --ok:#2F6B4F; --warn:#8C6428; --err:#9E4038;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{font-family:"Inter","Segoe UI","Microsoft YaHei",system-ui,sans-serif;color:var(--ink);background:#fff;font-size:14px;line-height:1.7;-webkit-font-smoothing:antialiased}
+  .app{min-height:620px;background:#fff;display:flex;flex-direction:column}
+
+  .top{height:52px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;padding:0 26px;flex:0 0 auto}
+  .top h1{font-size:13px;font-weight:600;margin:0}
+  .top .sub{font-size:11px;color:var(--ink3)}
+  .top .sp{flex:1}
+  .mono{font-variant-numeric:tabular-nums;font-feature-settings:"tnum"}
+
+  /* 召回轨迹条 */
+  .trace{margin:0;padding:9px 26px;background:#FAFBFD;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:0;font-size:11px;color:var(--ink3)}
+  .trace .node{display:flex;align-items:center;gap:6px;padding:0 10px 0 0}
+  .trace .node .b{width:16px;height:16px;border-radius:50%;background:#EEF1F8;color:#55648F;display:flex;align-items:center;justify-content:center;font-size:9px;border:1px solid #DCE2F0}
+  .trace .node.done .b{background:#55648F;color:#fff;border-color:#55648F}
+  .trace .node b{color:#5A6072;font-weight:500}
+  .trace .node .t{color:#A0A5B2}
+  .trace .arrow{width:22px;height:1px;background:#DDE1EA;margin-right:10px;position:relative}
+  .trace .arrow::after{content:"";position:absolute;right:0;top:-2px;border-left:4px solid #DDE1EA;border-top:3px solid transparent;border-bottom:3px solid transparent}
+  .trace .sp{flex:1}
+  .trace .esc{font-size:10.5px;color:#8A90A0;border:1px solid var(--line);border-radius:10px;padding:1px 7px;background:#fff}
+
+  .body{display:grid;grid-template-columns:1fr 520px;gap:0;flex:1;min-height:0}
+  .chat{padding:26px 28px 10px;border-right:1px solid var(--line);min-width:0}
+  .who{font-size:11px;color:var(--ink3);margin-bottom:6px;display:flex;gap:8px}
+  .who b{color:var(--ink2);font-weight:600}
+  .answer{font-size:14.5px;line-height:1.9;color:#22252C;max-width:560px}
+  .answer p{margin:0 0 11px}
+  .cite{display:inline-flex;align-items:center;justify-content:center;min-width:15px;height:14px;padding:0 3px;margin:0 2px;font-size:9.5px;line-height:1;color:#4A5780;background:var(--accent2);border:1px solid var(--accent3);border-radius:3px;vertical-align:2px}
+  .composer{margin-top:22px;border:1px solid var(--line);border-radius:10px;padding:10px 11px;color:#A8ADB9;font-size:13px;display:flex;align-items:center;max-width:560px}
+  .composer .sp{flex:1}
+  .send{width:26px;height:26px;border-radius:7px;background:#3C455C;color:#fff;display:flex;align-items:center;justify-content:center;font-size:11px}
+
+  /* 冲突未裁决 */
+  .conflict{margin-top:18px;max-width:560px;border:1px solid #EEDFC4;background:#FDFAF3;border-radius:9px;padding:11px 13px}
+  .conflict .ct{font-size:11.5px;color:#8C6428;display:flex;align-items:center;gap:6px;margin-bottom:6px;font-weight:500}
+  .conflict .cb{font-size:12px;color:#4A4238;line-height:1.75}
+  .conflict .cb s{color:#A08B6E}
+  .conflict .ca{display:flex;gap:6px;margin-top:9px;flex-wrap:wrap}
+  .conflict .cb2{display:inline-flex;align-items:center;font-size:10.5px;border:1px solid #E7DCC6;background:#fff;color:#8C6428;border-radius:5px;padding:1px 8px;cursor:pointer}
+
+  /* 密度表 */
+  .panel{background:#FCFCFE;display:flex;flex-direction:column;min-height:0}
+  .phead{padding:12px 16px 8px;display:flex;align-items:center;gap:8px;font-size:11.5px;color:#5A6072}
+  .phead b{font-weight:600;color:#3F4658}
+  .phead .sp{flex:1}
+  .phead .num{font-size:10.5px;color:#8A90A0}
+  table{width:100%;border-collapse:collapse;font-size:11.5px}
+  thead th{font-weight:500;color:#9AA0AE;text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);font-size:10.5px;letter-spacing:.2px;background:#F8F9FC}
+  tbody td{padding:7px 8px;border-bottom:1px solid var(--line2);vertical-align:top;color:#2E323C}
+  tbody tr.used td{background:#FBFCFF}
+  td.n{width:26px}
+  td.n span{display:inline-block;min-width:15px;text-align:center;font-size:9.5px;color:#4A5780;background:var(--accent2);border:1px solid var(--accent3);border-radius:3px;line-height:14px}
+  tr.ref td.n span{color:#8A90A0;background:#F2F3F7;border-color:#E6E8EE}
+  td.txt{max-width:250px}
+  td.txt .tx{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.55}
+  td.meta{white-space:nowrap;color:#8A90A0;font-size:10.5px}
+  td.score{white-space:nowrap}
+  .sbar{display:inline-block;width:40px;height:3px;background:#EDEFF3;border-radius:2px;vertical-align:2px;overflow:hidden;margin-right:5px}
+  .sbar i{display:block;height:100%;background:#8C97B6}
+  .acts{display:flex;gap:5px}
+  .ab{font-size:9.5px;color:#8A90A0;border:1px solid var(--line);background:#fff;border-radius:4px;padding:0 5px;line-height:16px;cursor:pointer}
+  .ab:hover{color:#2F6B4F;border-color:#CFE3D8}
+  .tfoot{padding:8px 14px;border-top:1px solid var(--line);font-size:10px;color:#9AA0AE;display:flex;gap:12px;background:#F8F9FC;margin-top:auto}
+  .tfoot b{color:#6E7691;font-weight:500}
+  .mark{position:fixed;left:14px;bottom:10px;font-size:10.5px;color:#A6ABB8;letter-spacing:.4px}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <h1>召回—回显交互重设计</h1>
+    <span class="sub">审计视图 · 记忆 开</span>
+    <span class="sp"></span>
+    <span class="sub mono">req_7f3a2c · 2026-12-14 16:22:07</span>
+  </header>
+
+  <!-- 触发→检索→排序→注入，全过程可见，加载态就长在这里 -->
+  <div class="trace">
+    <div class="node done"><span class="b">1</span><b>意图</b><span class="t mono">4ms</span></div>
+    <div class="arrow"></div>
+    <div class="node done"><span class="b">2</span><b>检索 9,363</b><span class="t mono">41ms</span></div>
+    <div class="arrow"></div>
+    <div class="node done"><span class="b">3</span><b>重排 top9</b><span class="t mono">13ms</span></div>
+    <div class="arrow"></div>
+    <div class="node done"><span class="b">4</span><b>注入 950 t</b><span class="t mono">21ms</span></div>
+    <div class="arrow"></div>
+    <div class="node done"><span class="b">5</span><b>作答</b><span class="t mono">进行中</span></div>
+    <div class="sp"></div>
+    <span class="esc">跳过本次召回</span>
+  </div>
+
+  <div class="body">
+    <section class="chat">
+      <div class="who"><b>SCNet-Max</b><span>·</span><span>16:22</span><span>·</span><span>自动召回 1 次</span></div>
+      <div class="answer">
+        <p>因为你只提交了代码，<strong>没走完整闭环</strong>。改到运行时的改动必须四段走完：关端 → 重打包 → 验产物 → 启端<span class="cite">1</span>。旧进程仍跑旧口径，行为自然和仓库对不上<span class="cite">2</span>。</p>
+        <p>核对三步：app.asar.unpacked 逐字节一致、8202/8203/8204 都 LISTENING、main.log 有 bootstrap:done<span class="cite">3</span>。</p>
+      </div>
+      <div class="conflict">
+        <div class="ct">⚠ 与 2026-11-12 的决定冲突 · 未裁决前两条都不作依据</div>
+        <div class="cb">现在这条说：允许跳过重打包，只要重启即可<br><s>旧记说：必须重打包后再启端</s></div>
+        <div class="ca"><span class="cb2">以新的为准</span><span class="cb2">保留旧的</span><span class="cb2">两条都留，标注条件</span></div>
+      </div>
+
+      <div class="composer">继续追问，或输入 /recall 关键词…<span class="sp"></span><span class="send">↑</span></div>
+    </section>
+
+    <section class="panel">
+      <div class="phead"><b>依据</b><span class="num">命中 9 · 用 3 · 参考 6</span><span class="sp"></span><span class="num">层 / 新鲜度 / 命中词 / 相关度</span></div>
+      <table>
+        <thead>
+          <tr><th class="n">#</th><th>内容</th><th>层·日期</th><th>相关</th><th>用</th><th></th></tr>
+        </thead>
+        <tbody>
+          <tr class="used">
+            <td class="n"><span>1</span></td>
+            <td class="txt"><div class="tx">交付闭环：关端→重打包→验产物→启新端→核运行态</div></td>
+            <td class="meta">L1 · 11-19</td>
+            <td class="score"><span class="sbar"><i style="width:96%"></i></span>0.96</td>
+            <td class="meta">¶1</td>
+            <td><div class="acts"><span class="ab">♥</span><span class="ab">✕</span></div></td>
+          </tr>
+          <tr class="used">
+            <td class="n"><span>2</span></td>
+            <td class="txt"><div class="tx">常驻进程仍跑旧口径，必须重启桌面端</div></td>
+            <td class="meta">L2 · 11-26</td>
+            <td class="score"><span class="sbar"><i style="width:88%"></i></span>0.88</td>
+            <td class="meta">¶1</td>
+            <td><div class="acts"><span class="ab">♥</span><span class="ab">✕</span></div></td>
+          </tr>
+          <tr class="used">
+            <td class="n"><span>3</span></td>
+            <td class="txt"><div class="tx">验产物看 app.asar.unpacked 逐字节一致</div></td>
+            <td class="meta">L1 · 11-19</td>
+            <td class="score"><span class="sbar"><i style="width:81%"></i></span>0.81</td>
+            <td class="meta">¶2</td>
+            <td><div class="acts"><span class="ab">♥</span><span class="ab">✕</span></div></td>
+          </tr>
+          <tr>
+            <td class="n"><span>4</span></td>
+            <td class="txt"><div class="tx">清 ELECTRON_RUN_AS_NODE，否则纯 Node 模式启动</div></td>
+            <td class="meta">L4 · 11-19</td>
+            <td class="score"><span class="sbar"><i style="width:74%"></i></span>0.74</td>
+            <td class="meta">—</td>
+            <td><div class="acts"><span class="ab">♥</span><span class="ab">✕</span></div></td>
+          </tr>
+          <tr>
+            <td class="n"><span>5</span></td>
+            <td class="txt"><div class="tx">重启后 L0 写密钥默认未解锁，属预期安全行为</div></td>
+            <td class="meta">L1 · 11-19</td>
+            <td class="score"><span class="sbar"><i style="width:66%"></i></span>0.66</td>
+            <td class="meta">—</td>
+            <td><div class="acts"><span class="ab">♥</span><span class="ab">✕</span></div></td>
+          </tr>
+          <tr>
+            <td class="n"><span>6</span></td>
+            <td class="txt"><div class="tx">electron-builder 会清空 scripts/devDependencies</div></td>
+            <td class="meta">L6 · 11-02</td>
+            <td class="score"><span class="sbar"><i style="width:58%"></i></span>0.58</td>
+            <td class="meta">—</td>
+            <td><div class="acts"><span class="ab">♥</span><span class="ab">✕</span></div></td>
+          </tr>
+          <tr class="ref">
+            <td class="n"><span>7</span></td>
+            <td class="txt"><div class="tx">L0 密钥环与 L0 库同目录</div></td>
+            <td class="meta">L2 · 10-30</td>
+            <td class="score"><span class="sbar"><i style="width:41%"></i></span>0.41</td>
+            <td class="meta">—</td>
+            <td><div class="acts"><span class="ab">♥</span><span class="ab">✕</span></div></td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="tfoot"><span>扫描 <b>9,363</b></span><span>命中 <b>9</b></span><span>注入 <b>950 t</b></span><span>省 <b>8.6M t</b></span><span>估算 <b>¥0.0002</b></span><span>背景 <b>5</b></span></div>
+    </section>
+  </div>
+</div>
+<div class="mark">方案 D ｜ 召回轨迹条 + 密度依据表（审计 / 专业向）</div>
+</body>
+</html>

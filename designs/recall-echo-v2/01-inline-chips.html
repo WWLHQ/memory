@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>方案 A · 行内编号 + 常显证物条 + 就地浮层</title>
+<style>
+  :root{
+    --ink:#15171C; --ink2:#474C59; --ink3:#878D9B;
+    --line:#E6E8EC; --line2:#F0F2F5;
+    --bg:#FFFFFF; --panel:#FBFBFD;
+    --accent:#55648F; --accent2:#EDF0F8; --accent3:#DCE2F0;
+    --amber:#8C6428; --ok:#2F6B4F; --err:#9E4038;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    font-family:"Inter","Segoe UI","Microsoft YaHei",system-ui,sans-serif;
+    color:var(--ink); background:#fff; font-size:14px; line-height:1.75;
+    -webkit-font-smoothing:antialiased;
+  }
+  .app{display:grid;grid-template-columns:236px 1fr;min-height:760px;background:var(--bg)}
+
+  /* ---------- sidebar ---------- */
+  .side{background:#F7F8FA;border-right:1px solid var(--line);padding:14px 12px;display:flex;flex-direction:column;gap:6px}
+  .brand{display:flex;align-items:center;gap:8px;padding:6px 8px 14px;font-weight:600;font-size:13px;letter-spacing:.2px}
+  .dot{width:18px;height:18px;border-radius:6px;background:linear-gradient(140deg,#6E7FAE,#4B5780)}
+  .sess{padding:8px 10px;border-radius:7px;font-size:12.5px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sess.on{background:#fff;border:1px solid var(--line);color:var(--ink);font-weight:500;box-shadow:0 1px 2px rgba(20,24,40,.04)}
+  .sess .t{display:block;font-size:11px;color:var(--ink3);font-weight:400;margin-top:2px}
+  .side .foot{margin-top:auto;padding:10px 4px 2px;border-top:1px solid var(--line);font-size:11.5px;color:var(--ink3);display:flex;justify-content:space-between}
+
+  /* ---------- main ---------- */
+  .main{display:flex;flex-direction:column;min-width:0}
+  .top{height:56px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:0 30px;flex:0 0 auto}
+  .top h1{font-size:13.5px;font-weight:600;margin:0}
+  .top .sub{font-size:11.5px;color:var(--ink3)}
+  .top .spacer{flex:1}
+  .chip-toggle{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border:1px solid var(--accent3);background:var(--accent2);color:#4A5780;border-radius:13px;font-size:11.5px}
+  .chip-toggle i{width:6px;height:6px;border-radius:50%;background:var(--ok);display:block}
+
+  .thread{padding:26px 0 6px;max-width:1010px;width:100%;margin:0 auto}
+  .msg{margin-bottom:22px;position:relative}
+  .msg.user{display:flex;justify-content:flex-end}
+  .bubble{background:#F3F4F8;border:1px solid #E9EBF1;border-radius:12px 12px 4px 12px;padding:10px 14px;max-width:520px;font-size:14px;color:#2A2E38}
+  .who{font-size:11.5px;color:var(--ink3);margin-bottom:6px;display:flex;align-items:center;gap:8px}
+  .who b{color:var(--ink2);font-weight:600;font-size:12px}
+  .answer{font-size:15px;line-height:1.95;color:#22252C;letter-spacing:.1px;max-width:620px}
+  .answer p{margin:0 0 12px}
+  .answer strong{font-weight:600}
+  .hl{background:#FFF6DF;border-radius:3px;padding:0 2px}
+
+  /* citation chip */
+  .cite{
+    display:inline-flex;align-items:center;justify-content:center;
+    min-width:16px;height:15px;padding:0 4px;margin:0 2px;
+    font-size:10px;font-variant-numeric:tabular-nums;line-height:1;
+    color:#4A5780;background:var(--accent2);border:1px solid var(--accent3);
+    border-radius:4px;vertical-align:2px;cursor:pointer;font-weight:500;
+  }
+  .cite:hover{background:#E4E9F6}
+  .cite.on{background:#55648F;border-color:#55648F;color:#fff}
+
+  /* ---------- evidence strip (常显，不折叠) ---------- */
+  .strip{margin-top:16px;border-top:1px dashed #DDE1EA;padding-top:11px;max-width:660px}
+  .srow1{display:flex;align-items:baseline;gap:10px;margin-bottom:8px}
+  .lab{font-size:11px;color:var(--ink3);letter-spacing:.3px}
+  .lab b{font-weight:600;color:#6E7691}
+  .meta{margin-left:auto;font-size:11px;color:var(--ink3);display:flex;gap:11px;font-variant-numeric:tabular-nums}
+  .meta b{color:#6E7691;font-weight:500}
+  .srow2{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .ev{
+    display:inline-flex;align-items:center;gap:7px;max-width:330px;
+    height:27px;padding:0 9px 0 6px;border:1px solid var(--line);
+    background:#fff;border-radius:6px;font-size:12px;color:var(--ink2);
+    white-space:nowrap;overflow:hidden;cursor:pointer;
+    box-shadow:0 1px 1px rgba(20,24,40,.03);
+  }
+  .ev .n{font-size:10px;font-variant-numeric:tabular-nums;color:#4A5780;background:var(--accent2);border:1px solid var(--accent3);border-radius:3px;padding:0 3px;line-height:14px}
+  .ev .tx{overflow:hidden;text-overflow:ellipsis}
+  .ev.on{border-color:#C9D2E8;background:#FBFCFF;box-shadow:0 1px 4px rgba(60,80,140,.08)}
+  .ev.more{color:#6E7691;border-style:dashed;background:transparent}
+
+  /* ---------- popover (右侧检视面板，不遮挡证物条) ---------- */
+  .pop{
+    position:absolute;left:648px;top:2px;z-index:20;width:356px;background:#fff;border:1px solid var(--line);
+    border-radius:10px;box-shadow:0 18px 44px rgba(18,22,38,.14),0 2px 6px rgba(18,22,38,.06);
+    padding:13px 14px 11px;
+  }
+  .pop::before{content:"";position:absolute;top:22px;left:-7px;width:12px;height:12px;background:#fff;border-left:1px solid var(--line);border-top:1px solid var(--line);transform:rotate(-45deg)}
+  .pop .ph{display:flex;align-items:center;gap:8px;margin-bottom:9px}
+  .pop .ph .n{font-size:10.5px;color:#fff;background:#55648F;border-radius:3px;padding:1px 5px;font-variant-numeric:tabular-nums}
+  .pop .ph .src{font-size:11px;color:var(--ink3);font-variant-numeric:tabular-nums}
+  .pop .ph .x{margin-left:auto;color:#B9BECB;font-size:14px;line-height:1}
+  .pop .body{font-size:13px;line-height:1.8;color:#2B2F38;margin-bottom:10px}
+  .pop .facts{display:flex;gap:14px;font-size:11px;color:var(--ink3);border-top:1px solid var(--line2);padding-top:9px;font-variant-numeric:tabular-nums}
+  .pop .facts b{color:#5E6478;font-weight:500}
+  .bar{display:inline-block;width:52px;height:4px;border-radius:2px;background:#EDEFF3;vertical-align:1px;margin-left:4px;overflow:hidden}
+  .bar i{display:block;height:100%;width:70%;background:#8C97B6}
+  .pop .acts{display:flex;gap:6px;margin-top:10px}
+  .btn{height:26px;padding:0 10px;border:1px solid var(--line);background:#fff;border-radius:6px;font-size:11.5px;color:var(--ink2);display:inline-flex;align-items:center;gap:5px;cursor:pointer}
+  .btn.primary{border-color:#C9D2E8;background:#F7F9FF;color:#41507A}
+  .btn:hover{background:#F7F8FB}
+  .btn.warn{color:#8C6428;border-color:#E7DCC6;background:#FDFAF3}
+  .btn.ghost{margin-left:auto;color:#A0A5B2;border-color:transparent;background:transparent}
+
+  /* ---------- composer ---------- */
+  .composer{padding:6px 0 26px;max-width:1010px;width:100%;margin:0 auto}
+  .box{border:1px solid var(--line);border-radius:12px;background:#fff;box-shadow:0 1px 2px rgba(20,24,40,.04);padding:11px 12px 9px}
+  .box .ph{color:#A8ADB9;font-size:13.5px}
+  .box .row{display:flex;align-items:center;gap:8px;margin-top:9px}
+  .box .row .spacer{flex:1}
+  .send{width:30px;height:30px;border-radius:8px;background:#3C455C;color:#fff;display:flex;align-items:center;justify-content:center;font-size:13px}
+
+  .mark{position:fixed;left:252px;bottom:8px;font-size:11px;color:#9AA0AE;letter-spacing:.4px}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><span class="dot"></span> MultiAgent Memory</div>
+    <div class="sess on">召回—回显交互重设计<span class="t">今天 16:15 · 12 条</span></div>
+    <div class="sess">打包闭环与运行时核对<span class="t">昨天 · 34 条</span></div>
+    <div class="sess">三道闸门验收记录<span class="t">12-11 · 18 条</span></div>
+    <div class="sess">L0 密钥与隐私闸门<span class="t">12-09 · 7 条</span></div>
+    <div class="foot"><span>记忆 11,167 次</span><span>¥1.60</span></div>
+  </aside>
+
+  <main class="main">
+    <header class="top">
+      <h1>召回—回显交互重设计</h1>
+      <span class="sub">project · 2026-10-06</span>
+      <span class="spacer"></span>
+      <span class="chip-toggle"><i></i>记忆 · 开</span>
+    </header>
+
+    <div class="thread">
+      <div class="msg user"><div class="bubble">打包后为什么还是老行为？按我们之前的规矩该怎么核对？</div></div>
+
+      <div class="msg assistant">
+        <div class="who"><b>SCNet-Max</b><span>·</span><span>16:22</span></div>
+        <div class="answer">
+          <p>因为你只提交了代码，<strong>没走完整闭环</strong>。按之前定下的顺序，改到运行时的改动必须四段走完：关端 → 重打包 → 验产物 → 启端，缺一段都算没完成<span class="cite on">1</span>。旧进程还在跑旧口径，所以你看到的行为和仓库对不上<span class="cite">2</span>。</p>
+          <p>核对时先看 <span class="hl">主进程代码是否在 app.asar.unpacked</span> 里逐字节一致，再确认 8202/8203/8204 都在 LISTENING，最后看 main.log 有没有 bootstrap:done<span class="cite">3</span>。</p>
+        </div>
+
+        <!-- 常显证物条：不折叠，一眼看到用了哪几条 -->
+        <div class="strip">
+          <div class="srow1">
+            <span class="lab">记忆 · <b>用了 3 条</b></span>
+            <span class="meta"><b>扫 9,363</b><span>62ms</span><span>省 8.6M t</span><span>≈¥0.0002</span></span>
+          </div>
+          <div class="srow2">
+            <span class="ev on"><span class="n">1</span><span class="tx">交付闭环：关端→重打包→验产物→启端</span></span>
+            <span class="ev"><span class="n">2</span><span class="tx">常驻进程仍跑旧口径，必须重启</span></span>
+            <span class="ev"><span class="n">3</span><span class="tx">验产物看 app.asar.unpacked</span></span>
+            <span class="ev more">参考 6 条 →</span>
+          </div>
+        </div>
+
+        <div class="pop">
+          <div class="ph">
+            <span class="n">1</span>
+            <span class="src">L1 · 2026-11-19 · 被用 23 次 · 已固定</span>
+            <span class="x">✕</span>
+          </div>
+          <div class="body">程序有优化后必须走完整闭环：关闭旧桌面端 → 重新打包 → 验证产物 → 启动新桌面端 → 核对运行态。只提交代码、只打包不重启都算未完成——旧进程仍跑旧口径。</div>
+          <div class="facts">
+            <span>有用 <b>21</b></span>
+            <span>没用 <b>1</b></span>
+            <span>热度 <span class="bar"><i></i></span></span>
+            <span>最近用 16:22</span>
+          </div>
+          <div class="acts">
+            <span class="btn primary">♥ 有用</span>
+            <span class="btn">✕ 没用</span>
+            <span class="btn warn">这条不对</span>
+            <span class="btn ghost">忘掉</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="msg assistant" style="margin-bottom:0">
+        <div class="who"><b>SCNet-Max</b><span>·</span><span>16:22</span><span>·</span><span>本次召回 62ms，未打断作答</span></div>
+        <div class="answer" style="color:#6E7691;font-size:13px">点回复末尾的证物条任意一条，就在右侧就地展开原文与反馈；不想看就忽略它——它不会挡住正文。</div>
+      </div>
+    </div>
+
+    <div class="composer">
+      <div class="box">
+        <div class="ph">继续追问，或输入 /recall 关键词…</div>
+        <div class="row">
+          <span class="btn">@记忆</span>
+          <span class="btn">附上依据</span>
+          <span class="spacer"></span>
+          <span class="send">↑</span>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<div class="mark">方案 A ｜ 行内编号 + 常显证物条 + 就地检视</div>
+</body>
+</html>

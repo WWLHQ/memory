@@ -7,7 +7,7 @@ import type { AnomalyItem, ActiveMemory, TodoItem } from '../../types/home.ts';
 import type { Gain } from '../../types/agentOnboard.ts';
 import { findParamsSnapshot, isInternalPrefRow } from './paramsSnapshot.ts';
 import { normalizeUnitPrice } from './recallInsight.ts';
-import { computeOnboardGains, emptyOnboardGains } from './onboardGains.ts';
+import { computeCrossAgentReuse, computeOnboardGains, emptyOnboardGains } from './onboardGains.ts';
 import { deriveLayerGraph, emptyLayerGraph, type LayerGraph } from './layerGraph.ts';
 import { isL0LockedText } from './errors.ts';
 import { digestAuditRows, type AuditDigest } from './ledgerView.ts';
@@ -358,7 +358,7 @@ export interface BuildHomeDigestInput {
  * 主进程侧一次算好首页全部数字（口径与旧 getHomeFeed 渲染层实现逐字一致）：
  *  · digest：审计全量计数 / 累计命中 / Top3 / 同步时间（digestAuditRows）
  *  · 明细：24h 窗口派生异常 / 近 1h 召回行 / 冲突待办
- *  · 记忆：四卡 / 图谱 / 层级刻度 / 最近入库 / 效果四卡（单价取过滤前的参数快照）
+ *  · 记忆：四卡 / 图谱 / 层级刻度 / 最近入库 / 效果五卡（单价取过滤前的参数快照）
  */
 export function buildHomeDigest(input: BuildHomeDigestInput): HomeDigest {
   const now = input.now ?? Date.now();
@@ -396,6 +396,8 @@ export function buildHomeDigest(input: BuildHomeDigestInput): HomeDigest {
     ...graph.hubs.map((h) => ({ layer: h.layer as HomeStrataLayer, count: h.count })),
   ];
 
+  // 跨 Agent 复用按「全部历史」审计算（与其余累计口径一致），不能用 24h 明细窗口冒充
+  const crossAgentReuse = computeCrossAgentReuse(audits, memories as Memory[]);
   const effectGains = computeOnboardGains(windowRows, memories as Memory[], now, unitPrice, {
     calls: digest.recall.count,
     hitsSum: digest.recall.hitsSum,
@@ -404,6 +406,7 @@ export function buildHomeDigest(input: BuildHomeDigestInput): HomeDigest {
     sampledCount: digest.recall.sampledCount,
     sampledSaved: digest.recall.sampledSaved,
     sampledInjected: digest.recall.sampledInjected,
+    crossAgentReuse,
   });
 
   return {
