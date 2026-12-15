@@ -250,7 +250,9 @@ export interface LastRecallSnapshot {
  */
 export async function coreLastRecall(): Promise<LastRecallSnapshot | null> {
   const rows = await getStorage().queryAudit({ action: 'recall' });
-  const latest = rows.slice().sort((a, b) => b.ts - a.ts)[0];
+  // 抽样 shadow 与损坏查询不是用户召回：右栏「最近一次」不能拿它们冒充本次读数
+  const latest = rows.filter((a) => !isNoiseRecallDetail(a.detail as Record<string, unknown>))
+    .sort((a, b) => b.ts - a.ts)[0];
   if (!latest) return null;
   const d = latest.detail as Record<string, unknown>;
   const num = (k: string) => (typeof d[k] === 'number' ? (d[k] as number) : undefined);
@@ -291,12 +293,24 @@ export async function coreLastRecall(): Promise<LastRecallSnapshot | null> {
 }
 
 /**
+ * 内部 shadow 抽样召回、以及编码损坏（连续 `?` / 替换字符 / 无有效字符）的查询，
+ * 都不是用户召回：既不能进右栏列表、也不能进今日次数或「最近一次召回」面板。
+ * 与内核 `isInternalRecallAudit` 同口径（渲染层不能依赖内核模块入口时就在本层判一次）。
+ */
+function isNoiseRecallDetail(d: Record<string, unknown>): boolean {
+  if (d.client === 'reflect_shadow') return true;
+  const q = typeof d.query === 'string' ? d.query : '';
+  return /[?？]{2,}/.test(q) || /\uFFFD/.test(q) || !q.replace(/[\s?？\uFFFD]+/g, '');
+}
+
+/**
  * 最近召回时间线（右侧栏）：只取账本 recall 审计行，按时间倒序。
  * 「今日 N 次」按**北京时间自然日**归属（跨项目长期约定），不按 UTC 也不按本机时区。
  * 注入量取审计里的 injected_tokens（payload + 背景的真实值）；旧行缺该字段时如实回落到 payload_tokens。
  */
 export async function coreRecentRecalls(limit = 5): Promise<{ rows: RecentRecallRow[]; today: number }> {
-  const rows = await getStorage().queryAudit({ action: 'recall' });
+  const all = await getStorage().queryAudit({ action: 'recall' });
+  const rows = all.filter((a) => !isNoiseRecallDetail(a.detail as Record<string, unknown>));
   const start = beijingDayStart(Date.now());
   const now = Date.now();
   const today = rows.filter((a) => a.ts >= start && a.ts <= now).length;
@@ -332,7 +346,8 @@ export function beijingDayStart(now: number): number {
  * 缺字段（旧行没写 latency_ms 等）如实留空，不用演示值补齐。
  */
 export async function coreRecallHistory(limit = 10): Promise<RecallHistoryRow[]> {
-  const rows = await getStorage().queryAudit({ action: 'recall' });
+  const all = await getStorage().queryAudit({ action: 'recall' });
+  const rows = all.filter((a) => !isNoiseRecallDetail(a.detail as Record<string, unknown>));
   return rows
     .slice()
     .sort((a, b) => b.ts - a.ts)

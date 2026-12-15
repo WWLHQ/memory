@@ -3,7 +3,7 @@
 > 由 `npm run code:index` 生成，请勿手改；改代码/文档后重跑即可。
 > 用法：先在本表定位文件与导出符号，再只读该文件的局部区间（省 token、少误改）。
 
-共 643 个源码文件、242 个文档。
+共 644 个源码文件、242 个文档。
 
 ## e2e
 
@@ -73,7 +73,7 @@
 | [src/core/memagent/forgetting.ts](src/core/memagent/forgetting.ts) | 614 | REQ-010 遗忘机制后台任务（17.4–17.11）：新鲜度/打分/层迁移/合并摘要/周期任务 | policyFor(fn), freshnessOf(fn), scoreParts(fn), scoreFromParts(fn), scoreMemory(fn), buildMemsDetail(fn), tokenCoverage(fn), tokenCoverageWeighted(fn), fuseRelevance(fn), fusedRelevanceOf(fn), hardFilter(fn), classifyLayer(fn), forgetOne(fn), restoreOne(fn), reinforceOne(fn), buildSummary(fn), clusterSimilar(fn), archiveAgedMemories(fn), runForgettingCycle(fn), SCORE_WEIGHTS(const), RELEVANCE_FUSION_LAMBDA(const), MERGE_SIM_THRESHOLD(const), ForgettingPolicy(type), ScoreParts(type), ForgettingCycleReport(type), ForgettingOptions(type), ArchivePassOptions(type), MemDetailRow(type), SummaryBuildResult(type) |
 | [src/core/memagent/graftDelta.ts](src/core/memagent/graftDelta.ts) | 151 | OPT-1：嫁接差异校验（影子模式）——回答「这条命中的目标，真的装得下新内容吗」。 | graftTargetCorpus(fn), graftVerdict(fn), computeGraftDelta(fn), graftActionFor(fn), graftConfidenceStep(fn), GRAFT_DELTA_SCHEMA_V(const), GRAFT_DELTA_MODE(const), GRAFT_DETACH_BELOW(const), GRAFT_WEAK_BELOW(const), GRAFT_TARGET_MAX_CHARS(const), GraftDelta(type), GraftDeltaMode(type), GraftVerdict(type), GraftAction(type) |
 | [src/core/memagent/hitHighlight.ts](src/core/memagent/hitHighlight.ts) | 127 | 批次59：召回回显的「命中片段」计算（方案 C —— 后端定相关性、渲染层定偏移）。 | matchedTerms(fn), pickHitSpans(fn), displayTerms(fn), HitSpan(type) |
-| [src/core/memagent/homeDigest.ts](src/core/memagent/homeDigest.ts) | 450 | 首页数据聚合（内核侧，2026-12-12）： | deriveKernelAnomalies(fn), finalizeAnomalies(fn), deriveTodos(fn), deriveRecentMemories(fn), deriveRecentRecalls(fn), selectAuditDetailWindow(fn), buildHomeDigest(fn), startOfToday(fn), emptyHomeDigest(fn), HOME_AUDIT_DETAIL_WINDOW_MS(const), L0_LOCK_ANOMALY_WINDOW_MS(const), HOME_ANOMALY_CAP(const), HomeStrataCount(type), HomeFacts(type), HomeRecallRow(type), HomeRecentMemory(type), HomeDigest(type), BuildHomeDigestInput(type), HomeStrataLayer(type) |
+| [src/core/memagent/homeDigest.ts](src/core/memagent/homeDigest.ts) | 454 | 首页数据聚合（内核侧，2026-12-12）： | deriveKernelAnomalies(fn), finalizeAnomalies(fn), deriveTodos(fn), deriveRecentMemories(fn), deriveRecentRecalls(fn), selectAuditDetailWindow(fn), buildHomeDigest(fn), startOfToday(fn), emptyHomeDigest(fn), HOME_AUDIT_DETAIL_WINDOW_MS(const), L0_LOCK_ANOMALY_WINDOW_MS(const), HOME_ANOMALY_CAP(const), HomeStrataCount(type), HomeFacts(type), HomeRecallRow(type), HomeRecentMemory(type), HomeDigest(type), BuildHomeDigestInput(type), HomeStrataLayer(type) |
 | [src/core/memagent/hybridProvider.ts](src/core/memagent/hybridProvider.ts) | 185 | 阶段B（2026-12-03）：双路输出 embedding provider —— dense（可注入 ONNX）+ sparse（词法降级）。 | lexicalSparse(fn), BgeM3Int8Provider(class), BgeM3Int8Options(type) |
 | [src/core/memagent/hybridRank.ts](src/core/memagent/hybridRank.ts) | 247 | 阶段A（2026-12-03）：混合检索纯算法层 —— RRF 融合 / 归一化 / MMR 重排。 | fuseRRF(fn), sparseDot(fn), normalizeScores(fn), blendUnrankedRel(fn), mmrRerank(fn), hybridRank(fn), hybridRelevance(fn), DEFAULT_HYBRID_RANK_CONFIG(const), DEFAULT_HYBRID_COARSE_TOP_K(const), HybridRankArgs(type), HybridRelevanceInput(type), HybridRelevanceResult(type), Similarity(type) |
 | [src/core/memagent/implicitCitation.ts](src/core/memagent/implicitCitation.ts) | 87 | T3（2026-11-29）：隐式采信自动提交 —— 把「回答引用了 [n]」变成不可变弱信号事件。 | extractCitedIndices(fn), citedHits(fn), submitCitedImplicitFeedback(fn), CitedHit(type), ImplicitSubmitResult(type) |
@@ -167,7 +167,7 @@
 | [src/core/memagent/recallDetailTickets.ts](src/core/memagent/recallDetailTickets.ts) | 125 | 批次33-C：召回明细页的一次性访问票据（id → 已渲染的明细 HTML）。 | RECALL_DETAIL_TTL_MS(const), RECALL_DETAIL_MAX_TICKETS(const), RecallDetailTickets(class), RecallDetailPayload(type), RecallDetailTicket(type) |
 | [src/core/memagent/recallHook.ts](src/core/memagent/recallHook.ts) | 329 | 硬前置召回 A 方案 · 钩子主体逻辑（单一真源）。 | hookStatusFilePath(fn), hookLogFilePath(fn), readLatestHookRoundAt(fn), readHookRunLog(fn), hookIsLoopback(fn), runHook(fn), hookSelfTest(fn), DEFAULT_MCP_URL(const), HOOK_TIMEOUT_MS(const), HOOK_SELFTEST_PREFIX(const), HOOK_STATUS_FILE(const), HOOK_LOG_FILE(const), HOOK_LOG_MAX_BYTES(const), HOOK_LOG_KEEP_LINES(const) |
 | [src/core/memagent/recallHookCli.ts](src/core/memagent/recallHookCli.ts) | 21 | 硬前置召回 A 方案 · CLI 壳（打包态入口）。 | — |
-| [src/core/memagent/recallInsight.ts](src/core/memagent/recallInsight.ts) | 1407 | 召回洞察（批次11/13）：项目背景筛选 / 省量核算 / 聊天窗口提示行与累计金额的唯一纯函数真源。 | selectRecallBackground(fn), corpusTokens(fn), computeRecallSavings(fn), localDayStart(fn), rollupRecalls(fn), formatCny(fn), normalizeUnitPrice(fn), buildRecallEchoSnapshot(fn), buildRecallHint(fn), recallSavingRatio(fn), recallHitTerms(fn), recallWarnings(fn), buildRecallModeGlance(fn), buildRecallModeLine(fn), buildRecallEchoSummary(fn), buildRecallStatLines(fn), buildRecallCitationLines(fn), markHitFragments(fn), buildRecallSections(fn), buildRecallMarkdown(fn), buildRecallBubbleSummary(fn), buildRecallBubbleMarkdown(fn), buildRecallCompactMarkdown(fn), secondaryDisplayLine(fn), buildRecallWidgetCode(fn), buildRecallCardData(fn), htmlEscape(fn), buildRecallDetailPage(fn), buildRecallDetailExpiredPage(fn), CHARS_PER_BUDGET_UNIT(const), estTokens(const), BACKGROUND_MAX_ITEMS(const), BACKGROUND_ITEM_CHARS(const), BACKGROUND_MAX_TOKENS(const), RECALL_CARD_HINT(const), RECALL_FEEDBACK_HINT(const), RECALL_CARD_TEMPLATE_MARK(const), RecallRollup(type), RecallEchoSnapshot(type), RecallMoneyBlock(type), RecallMoney(type), RecallEchoSummary(type), RecallHint(type), RecallMarkdownOpts(type), RecallHitStyle(type), RecallSection(type), RecallBubbleRenderOpts(type), RecallCardHit(type), RecallCardData(type), RecallDetailPageMeta(type), HitMarkup(type) |
+| [src/core/memagent/recallInsight.ts](src/core/memagent/recallInsight.ts) | 1427 | 召回洞察（批次11/13）：项目背景筛选 / 省量核算 / 聊天窗口提示行与累计金额的唯一纯函数真源。 | selectRecallBackground(fn), corpusTokens(fn), computeRecallSavings(fn), localDayStart(fn), isInternalRecallAudit(fn), rollupRecalls(fn), formatCny(fn), normalizeUnitPrice(fn), buildRecallEchoSnapshot(fn), buildRecallHint(fn), recallSavingRatio(fn), recallHitTerms(fn), recallWarnings(fn), buildRecallModeGlance(fn), buildRecallModeLine(fn), buildRecallEchoSummary(fn), buildRecallStatLines(fn), buildRecallCitationLines(fn), markHitFragments(fn), buildRecallSections(fn), buildRecallMarkdown(fn), buildRecallBubbleSummary(fn), buildRecallBubbleMarkdown(fn), buildRecallCompactMarkdown(fn), secondaryDisplayLine(fn), buildRecallWidgetCode(fn), buildRecallCardData(fn), htmlEscape(fn), buildRecallDetailPage(fn), buildRecallDetailExpiredPage(fn), CHARS_PER_BUDGET_UNIT(const), estTokens(const), BACKGROUND_MAX_ITEMS(const), BACKGROUND_ITEM_CHARS(const), BACKGROUND_MAX_TOKENS(const), RECALL_CARD_HINT(const), RECALL_FEEDBACK_HINT(const), RECALL_CARD_TEMPLATE_MARK(const), RecallRollup(type), RecallEchoSnapshot(type), RecallMoneyBlock(type), RecallMoney(type), RecallEchoSummary(type), RecallHint(type), RecallMarkdownOpts(type), RecallHitStyle(type), RecallSection(type), RecallBubbleRenderOpts(type), RecallCardHit(type), RecallCardData(type), RecallDetailPageMeta(type), HitMarkup(type) |
 | [src/core/memagent/recallModeKernel.ts](src/core/memagent/recallModeKernel.ts) | 131 | P2-9 内核增量纯函数（已批准口径 2026-11-25）： | buildConflictNotes(fn), applyDepthGuard(fn), ConflictNote(type), DepthGuardInfo(type) |
 | [src/core/memagent/recallModes.ts](src/core/memagent/recallModes.ts) | 322 | recallModes.ts — 召回模式调度层（§2.4.3 模式定义 + §2.4.4 自动分流，直译单一真源） | normalizeScene(fn), isManualMode(fn), isConcreteMode(fn), resolveMode(fn), modeWeights(fn), modeSpec(fn), RECALL_MODE_SPECS(const), COMMON_INVARIANTS(const), DEFAULT_DISPATCH_CONFIG(const), MODE_FEATURE_WORDS(const), ModeWeights(type), RecallModeSpec(type), ModeDispatchConfig(type), ResolveModeInput(type), ResolvedMode(type), LayerKey(type), ConcreteMode(type) |
 | [src/core/memagent/recallPrelude.ts](src/core/memagent/recallPrelude.ts) | 284 | 硬前置召回的「拼装规则」单一真源（A 宿主钩子 / B LLM Gateway / C 内核门禁 共用）。 | parseMcpRpcBody(fn), extractRecallHits(fn), appendSharePrelude(fn), lastUserQuery(fn), stripRecallPrelude(fn), injectSystemPrelude(fn), buildHookOutput(fn), buildHookRunState(fn), parseHookRunState(fn), serializeHookRunState(fn), RECALL_PRELUDE_MARKER(const), RECALL_PRELUDE_OPEN(const), RECALL_PRELUDE_CLOSE(const), PLUGIN_INJECTION_MARKER(const), MAX_HIT_CHARS(const), MAX_PRELUDE_CHARS(const), MAX_EXCERPT_CHARS(const), MAX_QUERY_CHARS(const), RECALL_EMPTY_HINT(const), RecallHit(type), ChatMessage(type), HookRunState(type), HookRunStatus(type), HookFailReason(type) |
@@ -189,7 +189,7 @@
 | [src/core/memagent/reflectionProposal.ts](src/core/memagent/reflectionProposal.ts) | 182 | S2-1（2026-12-08）：Reflect 写回提案生成（规格 G04 / §11 S2-1）。 | reflectionProposalHash(fn), buildReflectionProposal(fn), REFLECT_PROPOSAL_POLICY_VERSION(const), MIN_PROPOSAL_EVIDENCE(const), ReflectionProposal(type), ReflectionProposalInput(type), ReflectionProposalCode(type), ReflectionProposalResult(type) |
 | [src/core/memagent/reflectionRetrieval.ts](src/core/memagent/reflectionRetrieval.ts) | 348 | S1-B（2026-12-07）：派生知识的读路径校验（规格 REFLECT-HINDSIGHT-ALIGN §6.5 / G06 / §7.3）。 | verifyReflectionEvidence(fn), sweepStaleReflections(fn), derivedItemCap(fn), queryTerms(fn), relevanceOf(fn), loadDerivedEvidence(fn), MISSING_SOURCE_HASH(const), STALE_SWEEP_MAX_ROWS(const), DERIVED_MAX_ITEMS(const), DERIVED_EXCERPT_MAX(const), DERIVED_CANDIDATE_MAX(const), EvidenceVerifyResult(type), StaleSweepResult(type), DerivedEvidence(type), DerivedSkip(type), DerivedLoadResult(type), EvidenceSourceLookup(type), DerivedSkipReason(type) |
 | [src/core/memagent/reflectionService.ts](src/core/memagent/reflectionService.ts) | 915 | R1/R2：单轮 Recall → 证据白名单 → 只读综合 → 严格引用校验 → 真实审计。 | reflectMemory(fn), fitPromptBudget(fn), auditReflectParseFailure(fn), auditReflectRejection(fn), REFLECT_ENGINE_TIMEOUT_MS(const), REFLECT_ENGINE_ATTEMPTS(const), ReflectIdentity(type), ReflectionServiceOptions(type) |
-| [src/core/memagent/reflectionShadow.ts](src/core/memagent/reflectionShadow.ts) | 150 | S4-4（2026-12-08）：Reflect 后台 shadow 抽样。 | shadowSampled(fn), runReflectShadowTick(fn), ShadowIdentity(type), ShadowRunInput(type), ReflectShadowDeps(type), ReflectShadowTickResult(type) |
+| [src/core/memagent/reflectionShadow.ts](src/core/memagent/reflectionShadow.ts) | 155 | S4-4（2026-12-08）：Reflect 后台 shadow 抽样。 | shadowSampled(fn), runReflectShadowTick(fn), ShadowIdentity(type), ShadowRunInput(type), ReflectShadowDeps(type), ReflectShadowTickResult(type) |
 | [src/core/memagent/reflectionSlo.ts](src/core/memagent/reflectionSlo.ts) | 307 | S6（2026-12-08）：Reflect SLO 面板与告警判定（规格 §10.3 / §12.3）。 | computeReflectSlo(fn), REFLECT_SLO_REQUIRED_DAYS(const), REFLECT_SLO_DEFAULT_WINDOW_DAYS(const), ReflectSloApprovalRow(type), ReflectSloSignals(type), ReflectSloInput(type), ReflectSloIndicator(type), ReflectSloObservation(type), ReflectSloReport(type), ReflectSloStatus(type), ReflectSloUnit(type) |
 | [src/core/memagent/reflectionStore.ts](src/core/memagent/reflectionStore.ts) | 363 | S1-A（2026-12-07）：Reflect 运行记录（reflect_runs）持久化。 | buildReflectRunRecord(fn), persistReflectRun(fn), purgeExpiredReflectRuns(fn), filterReflectRuns(fn), reflectionContentHash(fn), filterReflections(fn), REFLECT_RUN_PROMPT_VERSION(const), REFLECT_RUN_PROMPT_VERSION_DERIVED(const), REFLECT_RUN_POLICY_VERSION(const), REFLECT_RUN_RETENTION_DAYS(const), REFLECT_RUN_QUERY_MAX(const), ReflectRunRecord(type), ReflectRunFilter(type), ReflectRunIdentity(type), ReflectRunBuildInput(type), ReflectPersistOutcome(type), ReflectionRecord(type), ReflectionVersionRecord(type), ReflectionEvidenceRecord(type), ReflectionLinkRecord(type), ReflectionBundle(type), ReflectionQueryFilter(type), ReflectionDerivedStore(type), ReflectRunStatus(type), ReflectPersistReason(type), ReflectionKind(type), ReflectionStatus(type), ReflectionLinkRelation(type), ReflectionScope(type) |
 | [src/core/memagent/reflectionWriteback.ts](src/core/memagent/reflectionWriteback.ts) | 300 | S2-3（2026-12-08）：Reflect 写回协调器（规格 G04.2 / §11 S2-3）。 | writebackIdemKey(fn), deriveReflectionId(fn), buildWritebackBundle(fn), persistReflection(fn), proposalFromRun(fn), loadDuplicateGuard(fn), issueReflectApproval(fn), REFLECTION_TTL_DAYS(const), PersistReflectionOptions(type), IssueReflectApprovalOptions(type), ReflectWritebackCode(type), ReflectWritebackVerdict(type), ReflectApprovalIssueVerdict(type) |
@@ -219,6 +219,7 @@
 | [src/core/memagent/sqliteStorage.ts](src/core/memagent/sqliteStorage.ts) | 973 | SqliteStorage（§5.3）：桌面/CLI 本地库 = P0 主源（需求规格书 §2 端壳注入、§5.3 存储端点表）。 | SqliteStorage(class), SqliteAuditStats(type), DenseIndexHook(type), SqliteStorageOptions(type) |
 | [src/core/memagent/storage.ts](src/core/memagent/storage.ts) | 468 | StorageBackend 接口实现（§5.3）：InMemoryStorage 用于测试/演示； | InMemoryReflectApprovalStore(class), InMemoryStorage(class) |
 | [src/core/memagent/sync.ts](src/core/memagent/sync.ts) | 454 | REQ-008 云同步（同步机制详细设计 §1–§8）：sha256 幂等 + 向量时钟 LWW + SyncHub 中枢 + 三端引擎 | sha256hex(fn), vcCompare(fn), vcTick(fn), stampForSync(fn), syncUp(fn), syncDown(fn), reconcile(fn), filterSyncAudits(fn), SyncHub(class), SyncConflict(type), ResolveResult(type), SyncAudit(type), SyncUpReport(type), SyncHubLike(type), VClock(type), ResolveWinner(type), PushOutcome(type), AnySyncHub(type) |
+| [src/core/memagent/takeoverCommand.ts](src/core/memagent/takeoverCommand.ts) | 107 | 跨 Agent 接手口令 V1.1：系统生成接手串 + 正则解析 + fail-closed 校验。 | takeoverFingerprint(fn), buildTakeoverCommand(fn), parseTakeoverCommand(fn), TAKEOVER_FINGERPRINT_LEN(const), TAKEOVER_TRIGGER(const), TakeoverCommand(type), TakeoverParseResult(type), TakeoverParseCode(type) |
 | [src/core/memagent/tenantNormalize.ts](src/core/memagent/tenantNormalize.ts) | 182 | 批次45-A2 存量账本租户归一：把历史行的 team_id/enterprise_id 重盖成 tenant.json 规范值（user_id 保留原值）。 | scanRowsForTenantNormalize(fn), normalizeTenantFields(fn), TenantNormalizeTarget(type), TenantNormalizeDecision(type), TenantNormalizePreview(type), TenantNormalizeReport(type), TenantNormalizeCtx(type) |
 | [src/core/memagent/timeIndex.ts](src/core/memagent/timeIndex.ts) | 127 | S5-H11（2026-12-08）：时间索引 —— 记忆有效期与「按时间点检索」的纯函数。 | parseTimeFilterMode(fn), parseQueryTimestampValue(fn), memoryValidity(fn), isValidAt(fn), filterAsOf(fn), timeCounterparts(fn), TimeFilterInfo(type), TimeCounterpart(type), TimeFilterMode(type) |
 | [src/core/memagent/tokenStore.ts](src/core/memagent/tokenStore.ts) | 307 | 令牌代理（D6-4，方案 A1 / 子方案 §3.2）：文件化令牌库 mcp-tokens.json（0600） | resolveAccountFor(fn), InMemoryTokenStore(class), FileTokenStore(class), TokenRecord(type), MintTokenInput(type), MintedToken(type), TokenStorePort(type) |
@@ -541,7 +542,7 @@
 | [src/web/monitor/useToast.tsx](src/web/monitor/useToast.tsx) | 13 | — | useToast(fn) |
 | [src/web/overview/McpSwitchAlert.tsx](src/web/overview/McpSwitchAlert.tsx) | 72 | 首页「客户端 MCP 开关」提示条（T3 展示层 · 落点①）。 | McpSwitchAlert(fn), McpSwitchAlertProps(type) |
 | [src/web/overview/Overview.tsx](src/web/overview/Overview.tsx) | 136 | REQ-003 + REQ-005 配合展示（通览演示页） | Overview(fn) |
-| [src/web/overview/OverviewPage.tsx](src/web/overview/OverviewPage.tsx) | 1156 | 首页总览工作台（STRATUM 1:1 复刻 · 设计真源 stratum-a-full.html pg-home）： | deriveHomeView(fn), OverviewPage(fn), HomeDerived(type) |
+| [src/web/overview/OverviewPage.tsx](src/web/overview/OverviewPage.tsx) | 1157 | 首页总览工作台（STRATUM 1:1 复刻 · 设计真源 stratum-a-full.html pg-home）： | deriveHomeView(fn), OverviewPage(fn), HomeDerived(type) |
 | [src/web/overview/overviewEntry.tsx](src/web/overview/overviewEntry.tsx) | 20 | REQ-003 + REQ-005 通览演示页入口 | — |
 | [src/web/params/AppShellCard.tsx](src/web/params/AppShellCard.tsx) | 154 | 阶段 A · 参数页「后台常驻」卡片：托盘常驻 + 开机自启两个二选一开关。 | AppShellCard(fn) |
 | [src/web/params/AuditSyncCard.tsx](src/web/params/AuditSyncCard.tsx) | 82 | 参数页「审计与同步」只读卡：签名封存读真实服务端 integrity，租户来自内核， | AuditSyncCard(fn) |
@@ -584,7 +585,7 @@
 | [src/web/retrieval/ResultList.tsx](src/web/retrieval/ResultList.tsx) | 61 | REQ-012 T4 结果列表（定稿结果行）：分数 + 正文/元信息 + 行内操作；Top 5 默认，加载更多至 10。 | ResultList(fn) |
 | [src/web/retrieval/ResultRow.tsx](src/web/retrieval/ResultRow.tsx) | 81 | REQ-012 T4 结果行（定稿·紧凑版）：分数徽标 + 命中正文（默认一行）+ 元信息（id · 温度 · 新鲜/重要/置信） | ResultRow(fn) |
 | [src/web/retrieval/RetrievalPage.tsx](src/web/retrieval/RetrievalPage.tsx) | 562 | 检索页（REQ-012）· 三标签：检索工作台 / 最近查询 / 规则 | RetrievalPage(fn) |
-| [src/web/retrieval/coreEngine.ts](src/web/retrieval/coreEngine.ts) | 359 | REQ-012 接真内核引擎（T7）：与 fakeEngine 同签名（async），内部走 memagent-core ma.recall | coreReorderMemory(fn), coreEngine(fn), coreLastRecall(fn), coreRecentRecalls(fn), beijingDayStart(fn), coreRecallHistory(fn), ALL_PROJECTS_SCOPE(const), EngineResult(type), EngineOptions(type), LastRecallSnapshot(type) |
+| [src/web/retrieval/coreEngine.ts](src/web/retrieval/coreEngine.ts) | 374 | REQ-012 接真内核引擎（T7）：与 fakeEngine 同签名（async），内部走 memagent-core ma.recall | coreReorderMemory(fn), coreEngine(fn), coreLastRecall(fn), coreRecentRecalls(fn), beijingDayStart(fn), coreRecallHistory(fn), ALL_PROJECTS_SCOPE(const), EngineResult(type), EngineOptions(type), LastRecallSnapshot(type) |
 | [src/web/retrieval/coreModeFeedback.ts](src/web/retrieval/coreModeFeedback.ts) | 74 | P2-8 §3.4 模式反馈真实落盘：写内核审计 action=mode_feedback。 | normalizeExpectedMode(fn), coreSubmitModeFeedback(fn), MODE_FEEDBACK_REASONS(const), EXPECTED_MODES(const), ModeFeedbackInput(type), ModeFeedbackVerdict(type), ModeFeedbackReason(type), ModeFeedbackOutcome(type) |
 | [src/web/retrieval/coreRankFeedback.ts](src/web/retrieval/coreRankFeedback.ts) | 33 | 排序反馈（2026-11-26，方案 MODE-FEEDBACK-TARGET-FIELD.md §2.2）： | coreSubmitRankFeedback(fn), RankFeedbackInput(type), RankFeedbackOutcome(type) |
 | [src/web/retrieval/logic.ts](src/web/retrieval/logic.ts) | 154 | 检索页（REQ-012）纯逻辑层 | modeName(fn), sceneName(fn), sceneLabel(fn), modeLabel(fn), normalizeScene(fn), normalizeMode(fn), resolveSceneBudget(fn), resolveModeLinkage(fn), isMinimalCandidate(fn), sortHits(fn), freshness(fn), decayClass(fn), budgetUsageLevel(fn), budgetLevel(fn), approxTokens(fn), validateQuery(fn), BUDGET_SOFT(const), BUDGET_WARN(const), BUDGET_HARD(const) |
@@ -800,7 +801,7 @@
 | [specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md](specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md) | 102 | 批次 B 类 · 远端 PG 中枢（B4）+ 多机硬过滤（B1）+ 真实精炼（B3）方案 |
 | [specs/STRATUM-设计系统规格.md](specs/STRATUM-设计系统规格.md) | 100 | STRATUM 设计系统规格（方案A · 层析） |
 | [specs/acceptance.md](specs/acceptance.md) | 80 | title: 验收标准 |
-| [specs/code-map.md](specs/code-map.md) | 3369 | status: draft |
+| [specs/code-map.md](specs/code-map.md) | 3382 | status: draft |
 | [specs/demo-data-baseline.md](specs/demo-data-baseline.md) | 116 | 演示/种子数据基线清单（批次42 · 阶段0 冻结） |
 | [specs/memory-loop-enhancement-plan.md](specs/memory-loop-enhancement-plan.md) | 118 | 记忆闭环增强方案（回显 × 进化 × 生命周期 × 画像） |
 | [specs/project_id配置化_工程化落地方案.md](specs/project_id配置化_工程化落地方案.md) | 395 | project_id 配置化 · 工程化落地方案 |
@@ -859,7 +860,7 @@
 | [specs/tasks/CODE-INDEX-EOL-FIX.md](specs/tasks/CODE-INDEX-EOL-FIX.md) | 137 | title: code:index:check 在 core.autocrlf 下永久过期 —— EOL 归一化修复（立项） |
 | [specs/tasks/CONFLICT.md](specs/tasks/CONFLICT.md) | 61 | REQ-006 / P7 冲突裁决页 — 任务拆分（原子任务 · 供 Agent 执行） |
 | [specs/tasks/CORE-AGENT.md](specs/tasks/CORE-AGENT.md) | 30 | REQ-007 memagent-core 内核 任务拆分（内核API契约 19.10/19.11） |
-| [specs/tasks/ECHO-LOOP-V2.md](specs/tasks/ECHO-LOOP-V2.md) | 601 | title: 召回回显 v2 · 自动回执驱动的记忆闭环（ECHO-LOOP v2） |
+| [specs/tasks/ECHO-LOOP-V2.md](specs/tasks/ECHO-LOOP-V2.md) | 645 | title: 召回回显 v2 · 自动回执驱动的记忆闭环（ECHO-LOOP v2） |
 | [specs/tasks/EVIDENCE-THIN-RULE-AND-TEST-NOISE.md](specs/tasks/EVIDENCE-THIN-RULE-AND-TEST-NOISE.md) | 59 | title: #46 统计口径迁移 + #47 测试噪音防复发 —— 实施记录 |
 | [specs/tasks/FEEDBACK-LOOP.md](specs/tasks/FEEDBACK-LOOP.md) | 74 | FEEDBACK-LOOP · 回显反馈 → 净化 / 生长 / 生命周期闭环 |
 | [specs/tasks/FEEDBACK.md](specs/tasks/FEEDBACK.md) | 28 | P9 用户反馈页 任务拆分（REQ-006 / 13.7 / 7.1 / 7.2） |
@@ -912,7 +913,7 @@
 | [specs/召回模式内核增量规格条款-草案.md](specs/召回模式内核增量规格条款-草案.md) | 102 | status: 已批准（2026-11-25 用户拍板三项：①显式冲突对 ②硬下限守卫 ③growth:v1 命名空间 + 整块回退） |
 | [specs/召回模式设计与实现方案.md](specs/召回模式设计与实现方案.md) | 156 | 召回模式设计与实现方案 |
 | [specs/多用户三池隔离设计_D1-D25.md](specs/多用户三池隔离设计_D1-D25.md) | 183 | 多用户三池隔离设计（D1–D25） |
-| [specs/已知边界台账.md](specs/已知边界台账.md) | 297 | title: 当前已知边界台账（AGENTS §9 迁出） |
+| [specs/已知边界台账.md](specs/已知边界台账.md) | 300 | title: 当前已知边界台账（AGENTS §9 迁出） |
 | [specs/开发纪律_三道闸门.md](specs/开发纪律_三道闸门.md) | 110 | 开发纪律：每个原子动作收尾必须过 3 道闸门 |
 | [specs/批次44-D5工具面落地子方案.md](specs/批次44-D5工具面落地子方案.md) | 163 | 批次44 · D5 工具面落地子方案（A2 补 12 工具 Agent 面） |
 | [specs/批次44-吸收项落地设计.md](specs/批次44-吸收项落地设计.md) | 90 | 批次44：吸收项落地设计（A1–A5 / M1 代码实现缺口） |
@@ -923,7 +924,7 @@
 | [specs/文档对齐确认需求稿.md](specs/文档对齐确认需求稿.md) | 124 | 文档对齐确认需求稿（批次43） |
 | [specs/方案-召回门禁归因改造-2026-12-06.md](specs/方案-召回门禁归因改造-2026-12-06.md) | 160 | 方案：召回门禁归因改造（sid 隔离 → client + user + 时间窗，保持硬拦） |
 | [specs/方案-根治采集utility进程常驻-2026-12-06.md](specs/方案-根治采集utility进程常驻-2026-12-06.md) | 152 | 方案：根治采集残留 utility 进程常驻（方案 C · 单实例前提） |
-| [specs/方案-跨Agent会话共享与交接-2026-12-06.md](specs/方案-跨Agent会话共享与交接-2026-12-06.md) | 758 | 方案：跨 Agent 会话共享与交接（会话一等公民 + `handoff_context`） |
+| [specs/方案-跨Agent会话共享与交接-2026-12-06.md](specs/方案-跨Agent会话共享与交接-2026-12-06.md) | 796 | 方案：跨 Agent 会话共享与交接（会话一等公民 + `handoff_context`） |
 | [specs/检索召回方案-gpahal-bge-m3-int8-2026-12-03.md](specs/检索召回方案-gpahal-bge-m3-int8-2026-12-03.md) | 568 | 检索召回方案 · gpahal/bge-m3-onnx-int8（2026-12-03 · 优化版） |
 | [specs/检索召回链路改造-设计方案-2026-12-02.md](specs/检索召回链路改造-设计方案-2026-12-02.md) | 191 | 检索召回链路改造 · 设计方案（2026-12-02） |
 | [specs/记忆库写入分类与溯源规范.md](specs/记忆库写入分类与溯源规范.md) | 98 | 记忆库写入分类与溯源规范（草案） |
@@ -998,7 +999,7 @@ src/core/memagent/fileStorage.ts 388e3ad28e06
 src/core/memagent/forgetting.ts 0e408a6b12d0
 src/core/memagent/graftDelta.ts b585bf891e13
 src/core/memagent/hitHighlight.ts cb393dd329f3
-src/core/memagent/homeDigest.ts 804acfd3dab7
+src/core/memagent/homeDigest.ts abf7a81f78b2
 src/core/memagent/hybridProvider.ts d8abf1c3bfed
 src/core/memagent/hybridRank.ts 750a5c7c2c1f
 src/core/memagent/implicitCitation.ts 66ec6c88fb26
@@ -1063,14 +1064,14 @@ src/core/memagent/mcpAuth.ts 7fe1ac2877c8
 src/core/memagent/mcpGcTools.ts a0088bc168b4
 src/core/memagent/mcpGrowthTools.ts ccbe44981e12
 src/core/memagent/mcpHookTools.ts bb77f7d25e75
-src/core/memagent/mcpHttp.ts e28cd9685128
+src/core/memagent/mcpHttp.ts 068310221582
 src/core/memagent/mcpLifecycleTools.ts 5eccaf62a8cd
 src/core/memagent/mcpManageTools.ts 57cde00428ab
 src/core/memagent/mcpProjectTools.ts 0a8a5e4f45df
 src/core/memagent/mcpReadTools.ts 43f033b6dacc
 src/core/memagent/mcpRecall.ts d2bd0cda9ea7
 src/core/memagent/mcpReflectTool.ts e400624c018f
-src/core/memagent/mcpSchema.ts e8f7cfc3523e
+src/core/memagent/mcpSchema.ts 8383c0f5782c
 src/core/memagent/mcpSessionTools.ts 33fe57376243
 src/core/memagent/memberStore.ts 7e32317d359b
 src/core/memagent/memories.ts de1a34bfa9b2
@@ -1092,7 +1093,7 @@ src/core/memagent/rebuild.ts d03b72b732a8
 src/core/memagent/recallDetailTickets.ts ce478a4b66a1
 src/core/memagent/recallHook.ts b156da3dcf7a
 src/core/memagent/recallHookCli.ts b81496ec718c
-src/core/memagent/recallInsight.ts 14f98573bb2c
+src/core/memagent/recallInsight.ts b91cbb3c6995
 src/core/memagent/recallModeKernel.ts 63b1b36b2fa4
 src/core/memagent/recallModes.ts 21b7834418bb
 src/core/memagent/recallPrelude.ts c276edd9f188
@@ -1114,7 +1115,7 @@ src/core/memagent/reflectionPersist.ts 27e5ecd7648f
 src/core/memagent/reflectionProposal.ts d9ef9edf497e
 src/core/memagent/reflectionRetrieval.ts 3f9a204b85ad
 src/core/memagent/reflectionService.ts 0b5fa1d4bce0
-src/core/memagent/reflectionShadow.ts 0a686640a859
+src/core/memagent/reflectionShadow.ts c9e6e7e34798
 src/core/memagent/reflectionSlo.ts 776c51e38cb3
 src/core/memagent/reflectionStore.ts 55336e860d4a
 src/core/memagent/reflectionWriteback.ts 967276caec79
@@ -1144,6 +1145,7 @@ src/core/memagent/share/types.ts fe0aca89ca66
 src/core/memagent/sqliteStorage.ts 1dde15d581eb
 src/core/memagent/storage.ts cd591ed292f8
 src/core/memagent/sync.ts 9a91ba87831a
+src/core/memagent/takeoverCommand.ts dcd013b73a71
 src/core/memagent/tenantNormalize.ts 3cbf77699400
 src/core/memagent/timeIndex.ts 7f5a01cfe309
 src/core/memagent/tokenStore.ts 9db1fd3b34f4
@@ -1436,7 +1438,7 @@ src/web/monitor/useMonitorReal.ts 9dfcbe1eacd8
 src/web/monitor/useToast.tsx 85cd09d2e1f5
 src/web/overview/McpSwitchAlert.tsx 01f5b284ed95
 src/web/overview/Overview.tsx af714c83cbf8
-src/web/overview/OverviewPage.tsx b9c420f9600f
+src/web/overview/OverviewPage.tsx 89769775f101
 src/web/overview/overviewEntry.tsx 5f4488678cc7
 src/web/params/AppShellCard.tsx 5665b8dc7275
 src/web/params/AuditSyncCard.tsx ac7c03e7c963
@@ -1479,7 +1481,7 @@ src/web/retrieval/RecentRecallsCard.tsx 26f215cc2f63
 src/web/retrieval/ResultList.tsx 2dfe13104117
 src/web/retrieval/ResultRow.tsx 378c437e65b0
 src/web/retrieval/RetrievalPage.tsx ebabf32920b9
-src/web/retrieval/coreEngine.ts 656b380d4c5e
+src/web/retrieval/coreEngine.ts bbaa6ed92235
 src/web/retrieval/coreModeFeedback.ts 170075b06e40
 src/web/retrieval/coreRankFeedback.ts f0c55c7874b0
 src/web/retrieval/logic.ts b88902e3ccd8
@@ -1690,12 +1692,12 @@ specs/ROADMAP-批次45-租户归一与成员密钥域模型-方案.md 633abaaaad
 specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md 0c7857454a7d
 specs/STRATUM-设计系统规格.md 375da8d11302
 specs/acceptance.md 22e711c8939c
-specs/code-map.md a2c6a01d1f7c
+specs/code-map.md 4b8a8dd3cdcf
 specs/demo-data-baseline.md 1d9af215ac78
 specs/memory-loop-enhancement-plan.md f47ac02bca3d
 specs/project_id配置化_工程化落地方案.md aecc14b503c9
 specs/project_id零配置_详细实施方案.md 688c791a22bb
-specs/recall-echo-contract.md c2b3fe0daff7
+specs/recall-echo-contract.md 6e9fc448108e
 specs/reports/BATCH48-FIX-REPORT.md 7d62836888ad
 specs/reports/RECALL-WEEK-1.md ad04e9d9f41a
 specs/reports/RECALL-WEEK-PLAN.md 9747f8a52112
@@ -1749,7 +1751,7 @@ specs/tasks/AUDIT-LOG.md b778c455d43d
 specs/tasks/CODE-INDEX-EOL-FIX.md af6282f70e43
 specs/tasks/CONFLICT.md c894269434e1
 specs/tasks/CORE-AGENT.md 7987b75fbe3a
-specs/tasks/ECHO-LOOP-V2.md d2404134adc4
+specs/tasks/ECHO-LOOP-V2.md 6c2cd6137340
 specs/tasks/EVIDENCE-THIN-RULE-AND-TEST-NOISE.md 49fe26dd8889
 specs/tasks/FEEDBACK-LOOP.md 7d56f31cf822
 specs/tasks/FEEDBACK.md 31eb401168c3
@@ -1802,7 +1804,7 @@ specs/召回模式SystemPrompt模板.md f4a10a6f2d6c
 specs/召回模式内核增量规格条款-草案.md c819be244e2b
 specs/召回模式设计与实现方案.md 36beb430649c
 specs/多用户三池隔离设计_D1-D25.md d0fc00a9fade
-specs/已知边界台账.md 67fd55984d03
+specs/已知边界台账.md d7068b312dcb
 specs/开发纪律_三道闸门.md d9f5ee298a8a
 specs/批次44-D5工具面落地子方案.md 01cc6b6cc89d
 specs/批次44-吸收项落地设计.md 2ced9348f942
@@ -1813,7 +1815,7 @@ specs/改哪里-任务到文件速查.md 86efe439fccd
 specs/文档对齐确认需求稿.md 5da42259c355
 specs/方案-召回门禁归因改造-2026-12-06.md 4c8b16988176
 specs/方案-根治采集utility进程常驻-2026-12-06.md ee9160a9a0fd
-specs/方案-跨Agent会话共享与交接-2026-12-06.md 111a072b2f10
+specs/方案-跨Agent会话共享与交接-2026-12-06.md 2cfeb58f895b
 specs/检索召回方案-gpahal-bge-m3-int8-2026-12-03.md 11ed5b5432ee
 specs/检索召回链路改造-设计方案-2026-12-02.md 125ee1483d13
 specs/记忆库写入分类与溯源规范.md 2fb0f14ebadc

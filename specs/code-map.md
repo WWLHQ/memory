@@ -105,7 +105,8 @@ status: draft
 |---|---|---|
 | 项目背景摘要 + 省量账 | `src/core/memagent/recallInsight.ts`：`selectRecallBackground`（pinned→类别→updated_at，≤5 条/160 字/300t）、`corpusTokens`、`computeRecallSavings`、`estTokens`（ceil(chars/2)） | `src/core/memagent/__tests__/recallInsight.test.ts` |
 | 召回结果扩展 | `src/core/memagent/agent.ts`：`consideredIds` 防命中/背景重复；`preCapTokens` 硬熔断前快照；`RecallResult` 增 `scanned_memories/background/savings`；recall 审计记 `injected_tokens/saved_tokens/budget_trimmed_tokens` | 契约测试 + `recallInsight.test.ts`（含 budget-trim、空账本） |
-| 累计与金额 | `recallInsight.ts`：`rollupRecalls`（本地零点今日 + 全部；旧审计只计次数并告警）、`formatCny`、`normalizeUnitPrice`、`buildRecallHint`（单行提示） | `recallInsight.test.ts` |
+| 累计与金额 | `recallInsight.ts`：`rollupRecalls`（本地零点今日 + 全部；旧审计只计次数并告警；**排除 `client=reflect_shadow` 内部召回与连续问号/编码损坏查询**）、`formatCny`、`normalizeUnitPrice`、`buildRecallHint`（七段：本次注入 + 今日累计消费 + 今日/全部次数；今日消费 = 今日真实注入合计，与本次同口径） | `recallInsight.test.ts`（今日消费单调、次数回归、内部召回排除）、`phase5FHonesty.test.tsx`、`coreEngine.realdata.test.ts`（三读取口过滤 shadow/损坏查询） |
+| 反思抽样防自放大 | `reflectionShadow.ts`：候选排除 `client=reflect_shadow` 与只剩 `?` 的编码损坏查询；`homeDigest.ts`：内部召回不进首页次数/最近召回，脏查询隐藏 | `reflectionShadow.test.ts`（只抽样真实查询）、`web/Home/__tests__/coreHome.test.ts` |
 | MCP 指令下发 + 工具 | `src/core/memagent/mcpSchema.ts`：`MCP_INSTRUCTIONS` + 4 工具（recall/write/list_projects/get_preferences）；`mcpRecall.ts`：`resolveProjectId`（显式→唯一项目自动→0/多项目报错）、`runRecallTool`、`runListProjectsTool`（排除 P_SYSTEM/墓碑/合并影子） | `mcpHttp.test.ts`、`mcp.test.ts`（含空账本/多项目/非字符串 project_id/单价/累计） |
 | 两条传输接线 | `mcpHttp.ts`：`initialize.instructions`、`tools/call` 返回 `content[0]=display.line` + `structuredContent`（数组工具包 `items`）；`mcp.ts`：TCP 结果同 payload | 同上 |
 | 参数页成本单价 | `src/web/params/types.ts`（`cost_cny_per_mtok: number \| null`）、`defaults.ts`、`NormalConfigCard.tsx`（`cost-price`）、`logic.ts`（`validateUnitPrice`）、`coreParams.ts`（旧快照归一 null）、`src/core/memagent/paramsSnapshot.ts`（类型扩展） | `src/web/params/__tests__/*`（设置/清空/负数拦截/旧快照） |
@@ -3366,3 +3367,15 @@ status: draft
 > B 证据：无后端 → `reason=no_embedder`、`ready=0`、`pending>0`；有后端 → `stats.vectors>0`、`listReady` 与 `ready` 同数、`vec.length=1024`、二次同步不重嵌（`embedded=0`）；降级/维度不符 → `failed>0` 且 `vectors=0`。
 > C 变异：① 去掉 `touchSourceScan` → A 例红；② 去掉降级拦截 → 降级例红；③ 去掉 `enqueueRefined` → C 例红；④ 不跑 `drainPendingChunks` → 4 例红。全部还原后三个文件 `sha256` 与变异前逐字节一致、28 例回绿。
 > 未做：检索侧接线（`KbSearchEngine` 常驻 + 召回真走分块）是下一步；全量 11 例红是**既有未提交的「首页四卡→五卡」改动**（`coreHome` 注释已写五卡、`coreHome.test`/`onboardGains` 断言仍写四卡），与本批次无关，已归因未修。
+
+## 批次125（2026-12-15）· 回显今日段改累计消费 + 「最近召回」清除问号脏行
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 回显摘要今日段由「今日净省(虚拟)」改为「📅 今日消费」（今日真实注入合计，与「本次注入」同口径，天然单调）；未设单价时 token 仍报真值（回落 `rollup.today_injected_tokens`），不再补 0 | `core/memagent/recallInsight.ts`（`RecallMoneyBlock.injected_tokens` + `buildRecallHint.todaySavePart`） | `recallInsight.test.ts`、`phase5FHonesty.test.tsx`、`mcpHttp.test.ts` |
+| 「最近召回」三处读取口（最近一次 / 时间线 / 历史）统一排除 `client=reflect_shadow` 内部抽样与连续问号/编码损坏查询，抽成本层 `isNoiseRecallDetail` | `web/retrieval/coreEngine.ts`；`web/overview/OverviewPage.tsx`（双保险过滤） | `coreEngine.realdata.test.ts`（新增 1 例） |
+| 从源头断开自放大：反射抽样候选剔除 shadow 自己发的召回与只剩问号的损坏查询；首页摘要同样排除 | `core/memagent/reflectionShadow.ts`、`core/memagent/homeDigest.ts` | `reflectionShadow.test.ts`、`web/Home/__tests__/coreHome.test.ts` |
+| 回显契约/MCP 指令/效果图同步新口径 | `AGENTS.md`、`specs/recall-echo-contract.md`、`specs/tasks/ECHO-LOOP-V2.md`、`specs/已知边界台账.md`、`core/memagent/mcpSchema.ts`、`designs/echo-loop-v2-agents/*` | `code:index --check` |
+
+> A 影响面：内核 3 文件 + 渲染 2 文件 + 4 个测试文件；回显数字口径只改「今日段」取值来源，`display.echo`/卡片汇总/明细页字段一个未删；`isInternalRecallAudit` 为纯函数扩展，既有调用方语义不变（旧账只计次数并告警）。
+> B 证据：默认 rollup 今日注入 900t → `📅 今日消费 900t（¥0.009）`；无 rollup → `0t`；单价缺失 → `30t（不可核算）`（token 仍真值）；今日消费恒 ≥ 本次注入；脏行（`client=reflect_shadow` / `??? B ?? ??`）在最近一次/时间线/历史三处均取不到，真实中文查询照常返回；真实账本今日 24 次 / 29,641t 与文档示例一致。
+> C 变异：① 把 `todaySavePart` 改回 `?? 0` → `recallInsight.test` 断言 30t 该例红灯；② `isNoiseRecallDetail` 直接 `return false` → 新增「shadow/问号不进三处」例红灯；③ `reflectionShadow` 候选过滤去掉 `client !== 'reflect_shadow'` → 抽样自放大用例红灯；全部还原后测试回绿、`git diff` 仅含预期改动。

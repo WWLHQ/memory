@@ -534,10 +534,10 @@ describe('MCP HTTP（批次2 信任边界）', () => {
     expect(money!.all.calls).toBeGreaterThanOrEqual(2);
     expect(body.result.structuredContent.display.line).toContain('¥');
     expect(body.result.structuredContent.display.line).toContain('今日');
-    expect(body.result.structuredContent.display.line).toContain('今日省');
-    // 批次32-C → 2026-12-15：摘要行只保留「本次省 / 今日省」两段金额；更细的今日/全部次数在 detail 档
-    expect(body.result.structuredContent.display.markdown).toContain('今日省');
-    expect(body.result.structuredContent.display.markdown).toContain('本次省');
+    expect(body.result.structuredContent.display.line).toContain('今日消费');
+    // 摘要行：本次与今日都报真实注入；次数固定在行尾
+    expect(body.result.structuredContent.display.markdown).toContain('今日消费');
+    expect(body.result.structuredContent.display.markdown).toContain('本次注入');
     const full = await call(
       { jsonrpc: '2.0', id: 931, method: 'tools/call', params: { name: 'recall_memory', arguments: { query: 'MCP HTTP 写入测试', detail: true } } },
       { Authorization: `Bearer ${TOKEN}` },
@@ -2097,8 +2097,8 @@ describe('批次 RAG · C 组：展示要求三处与实际 display.markdown 逐
     expect(compact).toContain('放在回答末尾的召回回显区');
     // 2026-11-21 追加：箭头放大清晰 + 标题后小字提示 + 卡片后零文字（用户红框括注禁令）
     expect(compact).toContain('箭头要放大到清晰可见');
-    // 2026-12-15 五段格式：本次省/今日省各带 token 与金额，小字提示跟在第一行末尾
-    expect(compact).toContain('⚡ 本次省 …t（¥…）');
+    // 2026-12-15 七段格式：本次注入 / 今日消费 各带 token 与金额，小字提示跟在第一行末尾
+    expect(compact).toContain('⚡ 本次注入 …t（¥…）');
     expect(compact).toContain('点击查阅详细内容');
     expect(compact).not.toContain('点开查阅详细内容');
     expect(compact).toContain('行尾紧跟');
@@ -2108,7 +2108,7 @@ describe('批次 RAG · C 组：展示要求三处与实际 display.markdown 逐
     expect(compact).toContain('不要自己从 display.line 拆字符串');
     expect(MCP_INSTRUCTIONS).toContain('display.card');
     expect(MCP_INSTRUCTIONS).toContain('点击查阅详细内容');
-    expect(MCP_INSTRUCTIONS).toContain('本次省');
+    expect(MCP_INSTRUCTIONS).toContain('本次注入');
     expect(MCP_INSTRUCTIONS).toContain('卡片之后不要再输出任何文字');
     // 2026-11-21 反馈交互按钮：支持会话按钮的宿主把 feedback_hint 升级为 sendPrompt 按钮；无按钮宿主保留文字不伪造
     expect(compact).toContain('「N 有用 ↗」「N 没用 ↗」');

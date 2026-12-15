@@ -155,6 +155,8 @@ export interface RecallEchoSnapshot {
 
 export interface RecallMoneyBlock {
   calls: number;
+  /** 该时间窗内真实累计注入 token（今日消费的唯一真源） */
+  injected_tokens: number;
   cost_cny: number | null;
   saved_cny: number | null;
   legacy_calls: number;
@@ -222,6 +224,16 @@ function num(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;
 }
 
+/** 内部反思抽样自己发的召回，或只剩问号/连续问号的编码损坏探针：不算用户召回，不进回显次数/首页列表。 */
+export function isInternalRecallAudit(a: AuditRecord): boolean {
+  if (a.action !== 'recall') return false;
+  const d = a.detail as Record<string, unknown> | undefined;
+  if (d?.client === 'reflect_shadow') return true;
+  const q = d?.query;
+  if (typeof q !== 'string' || !q.trim()) return false;
+  return /[?？]{2,}/.test(q) || /\uFFFD/.test(q) || !q.replace(/[\s?？\uFFFD]+/g, '');
+}
+
 /** 从 recall 审计累计今日/全部用量；缺省字段按旧账处理（用量按 payload 保守计，省量不计） */
 export function rollupRecalls(audits: AuditRecord[], now: number): RecallRollup {
   const dayStart = localDayStart(now);
@@ -230,7 +242,7 @@ export function rollupRecalls(audits: AuditRecord[], now: number): RecallRollup 
     all_calls: 0, all_injected_tokens: 0, all_saved_tokens: 0, all_legacy_calls: 0, all_unknown_usage_calls: 0,
   };
   for (const a of audits) {
-    if (a.action !== 'recall' || a.ts > now) continue;
+    if (a.action !== 'recall' || a.ts > now || isInternalRecallAudit(a)) continue;
     const payload = num(a.detail.payload_tokens);
     const injected = num(a.detail.injected_tokens) ?? payload;
     const saved = num(a.detail.saved_tokens);
@@ -302,6 +314,9 @@ export function buildRecallEchoSnapshot(
     : estimatedFact(costOf(tokens, price), 'local_pricing', 'estimated_tokens_x_unit_price', observedAt);
   const todayUnknown = rollup.today_unknown_usage_calls ?? 0;
   const allUnknown = rollup.all_unknown_usage_calls ?? 0;
+  // 2026-12-15 用户选 B：今日省 = 当前整库（只算一次）− 今日累计注入。
+  // 不再把同一个 corpus 按调用次数重复累加；今日注入含本次，旧账按载荷下限计入。
+  const todaySavedTokens = Math.max(0, t.corpus_tokens - rollup.today_injected_tokens);
   const body: Omit<RecallEchoSnapshot, 'snapshot_hash'> = {
     schema: 'memagent.recall.echo.v1',
     request_id: result.request_id,
@@ -317,9 +332,8 @@ export function buildRecallEchoSnapshot(
     budget_trimmed_tokens: derivedFact(t.budget_trimmed_tokens, tokenSource, 'max_zero_pre_cap_minus_payload', observedAt),
     today_calls: actualFact(rollup.today_calls, 'recall_audit', observedAt),
     all_calls: actualFact(rollup.all_calls, 'recall_audit', observedAt),
-    // 2026-12-15 用户口径：今日 = 截止到本次的累计节省。旧审计缺省量按 0 计入下限，
-    // 不再整段判「不可核算」——否则当天只要有一条旧记录，用户就永远看不到今日累计。
-    today_saved_tokens: estimatedFact(rollup.today_saved_tokens, 'recall_audit', tokenMethod, observedAt),
+    // 今日省：整库每日只算一次（B 口径），旧账缺省量不再导致整段不可核算。
+    today_saved_tokens: estimatedFact(todaySavedTokens, 'recall_audit', 'max_zero_corpus_once_minus_today_injected', observedAt),
     all_saved_tokens: rollup.all_legacy_calls > 0
       ? unavailableFact<number>('recall_audit', 'legacy_audit_missing_savings', observedAt)
       : estimatedFact(rollup.all_saved_tokens, 'recall_audit', tokenMethod, observedAt),
@@ -375,6 +389,7 @@ export function buildRecallHint(
       },
       today: {
         calls: factNum(echoSnapshot.today_calls),
+        injected_tokens: rollup.today_injected_tokens,
         cost_cny: echoSnapshot.cost.today_cny.value,
         saved_cny: echoSnapshot.today_saved_tokens.value === null
           ? null : costOf(echoSnapshot.today_saved_tokens.value, price),
@@ -382,6 +397,7 @@ export function buildRecallHint(
       },
       all: {
         calls: factNum(echoSnapshot.all_calls),
+        injected_tokens: rollup.all_injected_tokens,
         cost_cny: echoSnapshot.cost.all_cny.value,
         saved_cny: echoSnapshot.all_saved_tokens.value === null
           ? null : costOf(echoSnapshot.all_saved_tokens.value, price),
@@ -392,8 +408,10 @@ export function buildRecallHint(
 
   const savedTokensText = (n: number | null): string => (n === null ? '不可核算' : `${fmtInt(n)}t`);
   const cnyText = (n: number | null | undefined): string => formatCny(n ?? null);
-  const thisSavePart = `⚡ 本次省 ${savedTokensText(echoSnapshot.saved_tokens.value)}（${cnyText(money?.this_call.saved_cny)}）`;
-  const todaySavePart = `📅 今日省 ${savedTokensText(echoSnapshot.today_saved_tokens.value)}（${cnyText(money?.today.saved_cny)}）`;
+  // 本次与今日都报真实消耗，天然单调（今日 ≥ 本次）；虚拟省量只留在明细/卡片汇总。
+  const thisSavePart = `⚡ 本次注入 ${savedTokensText(money?.this_call.injected_tokens ?? echoSnapshot.injected_tokens.value)}（${cnyText(money?.this_call.cost_cny)}）`;
+  // 未设单价时 money 为 null，但**累计消费 token 与单价无关**，必须回落到 rollup 真实累计值，不能补 0。
+  const todaySavePart = `📅 今日消费 ${savedTokensText(money?.today.injected_tokens ?? rollup.today_injected_tokens)}（${cnyText(money?.today.cost_cny)}）`;
 
   // 模式段是「本次实际生效的五种模式之一」的唯一口径：自动（事实优先）/ 手动（事实优先）/ 会话。
   // 行首 ▶ 是 compact 档的展开标记；气泡与卡片会去掉它（纯文本，不参与数字）。
@@ -403,6 +421,8 @@ export function buildRecallHint(
     bgPart,
     thisSavePart,
     todaySavePart,
+    `今日 ${rollup.today_calls} 次`,
+    `全部 ${rollup.all_calls} 次`,
     ...shortWarnings,
   ].join(' ｜ ')}`;
   // 摘要统一为单行（折叠气泡标题与 compact 档共用）；shortLine 保留字段以兼容旧调用方，值即同一行。

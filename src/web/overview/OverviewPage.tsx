@@ -299,7 +299,8 @@ function WorkList({ snap, view }: { snap: OverviewSnapshot; view: HomeDerived })
 
 /** 近 1 小时召回表：query/hits/质量/层级/时间/溯源全部来自 recall 审计。 */
 function RecallTable({ snap }: { snap: OverviewSnapshot }) {
-  const rows = snap.recentRecalls ?? [];
+  // 双保险：即使旧缓存/旧后端仍带内部 shadow 或编码损坏查询，渲染层也不显示一串问号。
+  const rows = (snap.recentRecalls ?? []).filter((r) => !/[?？]{2,}/.test(r.query));
   const hour = snap.facts?.recallHour ?? rows.length;
   const avg = rows.length > 0 ? (rows.reduce((s, r) => s + r.hits, 0) / rows.length).toFixed(1) : null;
   return (

@@ -6,7 +6,7 @@ import type { AuditRecord, Memory } from './types.ts';
 import type { AnomalyItem, ActiveMemory, TodoItem } from '../../types/home.ts';
 import type { Gain } from '../../types/agentOnboard.ts';
 import { findParamsSnapshot, isInternalPrefRow } from './paramsSnapshot.ts';
-import { normalizeUnitPrice } from './recallInsight.ts';
+import { isInternalRecallAudit, normalizeUnitPrice } from './recallInsight.ts';
 import { computeCrossAgentReuse, computeOnboardGains, emptyOnboardGains } from './onboardGains.ts';
 import { deriveLayerGraph, emptyLayerGraph, type LayerGraph } from './layerGraph.ts';
 import { isL0LockedText } from './errors.ts';
@@ -256,6 +256,9 @@ export function deriveRecentRecalls(
     const a = audits[i];
     if (a.action !== 'recall' || typeof a.ts !== 'number' || a.ts < now - sinceMs) continue;
     const d = asRecord(a.detail);
+    // 编码损坏的探针查询（连续 ? 或只剩替换符）不是真实召回：列表如实隐藏，不展示一串问号。
+    const rawQuery = typeof d.query === 'string' ? d.query : '';
+    if (/[?？]{2,}/.test(rawQuery) || /\uFFFD/.test(rawQuery) || !rawQuery.replace(/[\s?？\uFFFD]+/g, '')) continue;
     const mems = Array.isArray(d.mems) ? d.mems.filter((x): x is string => typeof x === 'string') : [];
     const layers: HomeStrataLayer[] = [];
     for (const id of mems) {
@@ -271,7 +274,7 @@ export function deriveRecentRecalls(
       : null;
     const hits = Number.isFinite(Number(d.hits)) ? Math.max(0, Number(d.hits)) : mems.length;
     out.push({
-      query: typeof d.query === 'string' ? d.query : '',
+      query: rawQuery,
       hits,
       qualityPct,
       layers,
@@ -364,7 +367,8 @@ export function buildHomeDigest(input: BuildHomeDigestInput): HomeDigest {
   const now = input.now ?? Date.now();
   const sinceMs = input.sinceMs ?? 3_600_000;
   const rawMemories = input.memories;
-  const audits = input.audits;
+  // 内部反思抽样自己发的 recall 不是用户召回：不计次数/省量，也不进首页「最近召回」。
+  const audits = input.audits.filter((a) => !isInternalRecallAudit(a));
   const digest = digestAuditRows(audits, { since: now - sinceMs, dayStart: startOfToday(now), topN: input.topN ?? 3 });
   const windowRows = selectAuditDetailWindow(audits, now);
 

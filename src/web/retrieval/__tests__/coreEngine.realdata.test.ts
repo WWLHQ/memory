@@ -114,4 +114,29 @@ describe('coreEngine 真实数据不变量（Gate C 变异验证）', () => {
     const recent = await coreRecentRecalls(2);
     expect(recent.rows[0].client).toBe('workbuddy/1.4.2');
   });
+
+  // 2026-12-15：反射抽样（client=reflect_shadow）与编码损坏（连续问号）的审计行不是用户召回，
+  // 三处读取口（最近一次 / 时间线 / 历史）都不得把它们显示成「？？？」。
+  it('shadow 自采样与连续问号的损坏查询不进最近一次 / 时间线 / 历史', async () => {
+    resetKernelForTests();
+    const storage = getKernelStorage();
+    await storage.appendAudit({
+      request_id: 'req_noise_shadow', action: 'recall', ts: 3_000, project_id: 'P-noise',
+      detail: { query: '一键交接 用户零操作', hits: 3, client: 'reflect_shadow' },
+    });
+    await storage.appendAudit({
+      request_id: 'req_noise_marks', action: 'recall', ts: 4_000, project_id: 'P-noise',
+      detail: { query: '??? B ?? ??', hits: 2, client: 'unknown' },
+    });
+    await storage.appendAudit({
+      request_id: 'req_real', action: 'recall', ts: 5_000, project_id: 'P-noise',
+      detail: { query: '真实中文查询', hits: 1, client: 'trae-cn' },
+    });
+    const recent = await coreRecentRecalls(5);
+    expect(recent.rows.map((r) => r.request_id)).toEqual(['req_real']);
+    const history = await coreRecallHistory(5);
+    expect(history.map((r) => r.request_id)).toEqual(['req_real']);
+    const last = await coreLastRecall();
+    expect(last?.request_id).toBe('req_real');
+  });
 });

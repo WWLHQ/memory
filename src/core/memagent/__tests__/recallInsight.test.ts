@@ -170,25 +170,39 @@ describe('rollupRecalls / 金额（批次11）', () => {
     expect(hint.line).toContain('🎯 命中 2 条');
     expect(hint.line).toContain('📎 背景 2 条');
     // 2026-12-15 五段：命中/背景只报条数，省量同时给 token 与本地单价换算的金额；次数不再进摘要行
-    expect(hint.line).toContain('⚡ 本次省 9,898t（¥0.099）');
-    expect(hint.line).toContain('📅 今日省 5,000t（¥0.05）');
+    expect(hint.line).toContain('⚡ 本次注入 102t（¥0.00102）');
+    expect(hint.line).toContain('📅 今日消费 900t（¥0.009）');
     expect(hint.line).not.toContain('全量约');
-    expect(hint.line).not.toMatch(/今日 \d+ 次/);
+    // 2026-12-15 用户要求：今日次数 / 全部次数重新进摘要行
+    expect(hint.line).toContain('今日 2 次');
+    expect(hint.line).toContain('全部 2 次');
     expect(hint.line).not.toContain('\n');
     expect(hint.money).not.toBeNull();
     // 10 元/百万预算单位 t：本次注入 102t → 0.00102 → ¥0.00102（6 位，估算值）
     expect(hint.money!.this_call.cost_cny).toBeCloseTo(0.00102, 10);
     expect(hint.money!.today.cost_cny).toBeCloseTo(0.009, 10); // 900t
-    expect(hint.money!.today.saved_cny).toBeCloseTo(0.05, 10); // 5000t
-    // 摘要行带的金额是「本次省的金额」，不是本次花费金额
-    expect(hint.line).toContain(formatCny(hint.money!.this_call.saved_cny));
+    expect(hint.money!.today.saved_cny).toBeCloseTo(0.091, 10); // 整库 10,000t − 今日注入 900t
+    // 摘要行「本次注入」带的是本次真实花费金额，不再是「本次省」的虚拟金额
+    expect(hint.line).toContain(formatCny(hint.money!.this_call.cost_cny));
+  });
+
+  it('内部 reflect_shadow 召回与编码损坏探针都不计入今日/全部次数（回显不被自放大）', () => {
+    const now = Date.now();
+    const rows = [
+      audit({ ts: now, detail: { payload_tokens: 100, injected_tokens: 120, saved_tokens: 5000 } }),
+      audit({ ts: now, detail: { payload_tokens: 100, injected_tokens: 120, saved_tokens: 5000, client: 'reflect_shadow' } }),
+      audit({ ts: now, detail: { payload_tokens: 100, injected_tokens: 120, saved_tokens: 5000, query: '??? ???? ??????' } }),
+    ];
+    const r = rollupRecalls(rows, now);
+    expect(r.today_calls).toBe(1);
+    expect(r.all_calls).toBe(1);
   });
 
   it('未配置单价 → 两处金额都写「（不可核算）」，不编造 ¥', () => {
     const hint = buildRecallHint(recallResult(), rollupRecalls([], now), null);
     expect(hint.money).toBeNull();
-    expect(hint.line).toContain('⚡ 本次省 9,898t（不可核算）');
-    expect(hint.line).toContain('📅 今日省 0t（不可核算）');
+    expect(hint.line).toContain('⚡ 本次注入 102t（不可核算）');
+    expect(hint.line).toContain('📅 今日消费 0t（不可核算）');
     expect(hint.line).not.toContain('本次 ¥');
     expect(hint.line).not.toContain('¥');
   });
@@ -337,7 +351,7 @@ describe('buildRecallMarkdown（批次13）', () => {
     const hint = buildRecallHint(r, none(), 10);
     const md = buildRecallMarkdown(r, hint, 10);
     expect(md).toContain('本次：估算花费 ¥0.00102（省 ¥0.099；省 9,898t）');
-    expect(md).toContain('今日：0 次，估算花费 ¥0（省 ¥0）');
+    expect(md).toContain('今日：0 次，估算花费 ¥0（省 ¥0.1）');
     expect(md).toContain('全部：0 次，估算花费 ¥0（省 ¥0）');
     expect(md).toContain('单价：¥10/百万预算单位 t');
     expect(md).toContain('金额口径：本地预算单位 t');
@@ -426,18 +440,17 @@ describe('buildRecallCompactMarkdown + recallDisplayMode（批次32-C/33-C 默�
     expect(hint.line).not.toContain('\n');
   });
 
-  it('设了单价 → 本次·今日两段省量都带金额，次数只在卡片 summary（2026-12-15 五段）', () => {
+  it('设了单价 → 本次·今日两段省量都带金额，今日/全部次数也在摘要行（2026-12-15）', () => {
     const now = Date.now();
     const rollup = rollupRecalls(
       [audit({ ts: now, detail: { saved_tokens: 4000, payload_tokens: 100, injected_tokens: 102 } })],
       now,
     );
     const hint = buildRecallHint(recallResult(), rollup, 10);
-    expect(hint.line).toContain('⚡ 本次省 9,898t（¥0.099）');
-    expect(hint.line).toContain('📅 今日省 4,000t（¥0.04）');
-    // 次数已移出摘要行，只在 detail 档「💰 省钱与费用」段保留（同源）
-    expect(hint.line).not.toMatch(/今日 \d+ 次/);
-    expect(hint.line).not.toContain('全部 ');
+    expect(hint.line).toContain('⚡ 本次注入 102t（¥0.00102）');
+    expect(hint.line).toContain('📅 今日消费 102t（¥0.00102）');
+    expect(hint.line).toContain('今日 1 次');
+    expect(hint.line).toContain('全部 1 次');
     expect(hint.money!.today.cost_cny).toBeCloseTo(rollup.today_injected_tokens * 10 / 1e6, 8);
   });
 
@@ -737,7 +750,7 @@ describe('批次 RAG T2：A 引用锚点 / B 折叠统计汇总 / D 不变项', 
     expect(summary).not.toContain('💠 Memory');
     expect(summary).toContain('命中 3 条');
     expect(summary).toContain('📎 背景');
-    expect(summary).toContain('省 ');
+    expect(summary).toContain('本次注入 ');
     expect(summary).not.toContain('展开本次召回汇总');
   });
 
@@ -757,9 +770,10 @@ describe('批次 RAG T2：A 引用锚点 / B 折叠统计汇总 / D 不变项', 
     expect(lines[3]).toContain('今日 0 次');
     expect(lines[3]).toContain('全部 0 次');
     // 2026-12-15 五段：摘要行只报条数（不带命中 token 括号），基线 10,000t 只在统计汇总（lines[1]）与 detail 档保留
-    expect(hint.line).toContain('9,898t');
+    expect(hint.line).toContain('本次注入 102t');
     expect(hint.line).not.toContain('100t');
-    expect(hint.line).not.toContain('10,000t');
+    // 今日消费 = 今日累计注入，与本次同口径，天然单调
+    expect(hint.line).toContain('📅 今日消费 0t');
   });
 
   it('B4 依据段展开即见 **「」** 高亮与 🎯（零 HTML，无 <mark>）', () => {
@@ -1167,12 +1181,12 @@ describe('Qoder 气泡摘要（2026-11-28：无黑三角 + 真实数据直连）
     const summary = buildRecallBubbleSummary(r, hint, 0.2);
     expect(summary).not.toContain('▶');
     expect(summary).toContain('⚙ 会话 ｜ 🎯 命中 2 条 ｜ 📎 背景 2 条');
-    expect(summary).toContain('⚡ 本次省 9,898t');
-    expect(summary).toContain(`（${formatCny(hint.money!.this_call.saved_cny)}）`);
-    expect(summary).toContain('📅 今日省 0t（¥0）');
-    // 次数已移出摘要行，只保留在 detail 档与卡片 summary 行
-    expect(summary).not.toContain('今日 0 次');
-    expect(summary).not.toContain('全部 0 次');
+    expect(summary).toContain('⚡ 本次注入 102t');
+    expect(summary).toContain(`（${formatCny(hint.money!.this_call.cost_cny)}）`);
+    expect(summary).toContain('📅 今日消费 0t（¥0）');
+    // 次数已回到摘要行
+    expect(summary).toContain('今日 0 次');
+    expect(summary).toContain('全部 0 次');
   });
 
   it('输入状态变异后摘要随真实值变化，不复用固定文案', () => {
@@ -1190,8 +1204,8 @@ describe('Qoder 气泡摘要（2026-11-28：无黑三角 + 真实数据直连）
     const summary = buildRecallBubbleSummary(r, hint, null);
     expect(summary).toContain('🎯 命中 1 条');
     expect(summary).toContain('📎 背景 0 条');
-    expect(summary).toContain('⚡ 本次省 9,992t（不可核算）');
-    expect(summary).toContain('📅 今日省 300t（不可核算）');
+    expect(summary).toContain('⚡ 本次注入 7t（不可核算）');
+    expect(summary).toContain('📅 今日消费 30t（不可核算）');
     expect((summary.match(/（不可核算）/g) ?? [])).toHaveLength(2); // 未设单价：两处金额都不编造
     expect(summary).not.toContain('命中 2 条');
     expect(summary).not.toContain('9,898t');
@@ -1324,8 +1338,8 @@ describe('buildRecallCardData（2026-11-21 富媒体宿主专用卡片数据结�
     expect(card.titleLine1.startsWith('▶')).toBe(false);
     expect(card.titleLine1).toContain('🎯 命中');
     expect(card.titleLine1).toContain('📎 背景');
-    expect(card.titleLine1).toContain('⚡ 本次省');
-    expect(card.titleLine1).toContain('📅 今日省');
+    expect(card.titleLine1).toContain('⚡ 本次注入');
+    expect(card.titleLine1).toContain('📅 今日消费');
     // 未设单价：两处金额都诚实标「不可核算」，不编造 ¥
     expect(card.titleLine1).toContain('（不可核算）');
     expect(card.titleLine1).not.toContain('¥');
@@ -1384,9 +1398,9 @@ describe('buildRecallCardData（2026-11-21 富媒体宿主专用卡片数据结�
     const hint = buildRecallHint(r, rollupRecalls([], issuedAt), 0.2);
     const card = buildRecallCardData(r, hint, 0.2);
     // 五段格式：token 与金额都在标题第一行（与 hint.line 同源），第二行只放告警段
-    expect(card.titleLine1).toContain('⚡ 本次省 9,898t');
-    expect(card.titleLine1).toContain(formatCny(hint.money!.this_call.saved_cny));
-    expect(card.titleLine1).toContain('📅 今日省 0t（¥0）');
+    expect(card.titleLine1).toContain('⚡ 本次注入 102t');
+    expect(card.titleLine1).toContain(formatCny(hint.money!.this_call.cost_cny));
+    expect(card.titleLine1).toContain('📅 今日消费 0t（¥0）');
     expect(card.titleLine2).toBe('');
     expect(card.summary[1].value).toContain('本次');
     expect(card.summary[2].value).toContain('次');

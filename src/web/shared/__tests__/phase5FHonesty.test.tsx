@@ -44,14 +44,13 @@ const metrics = (o: Partial<GrowthMetrics> = {}): GrowthMetrics => ({
 });
 
 describe('5-F / ① 金额与预算单位口径（阶段4-D 遗留）', () => {
-  it('配单价 → 摘要行本次与今日都带可核算金额，次数只留在卡片 summary（2026-12-15 五段）', () => {
+  it('配单价 → 摘要行本次注入与今日消费都带可核算金额（2026-12-15 七段）', () => {
     const hint = buildRecallHint(recallResult(), rollupRecalls([], Date.now()), 10);
-    // 2026-12-15 用户口径：摘要固定五段「模式 ｜ 命中 ｜ 背景 ｜ 本次省 t（¥） ｜ 今日省 t（¥）」；
-    // 今日/全部的**次数**只在 detail 档与卡片 summary 保留，摘要行不再报次数。
-    expect(hint.line).toContain('⚡ 本次省 9,898t（¥0.099）');
-    expect(hint.line).toContain('📅 今日省 0t（¥0）');
-    expect(hint.line).not.toMatch(/今日 \d+ 次/);
-    expect(hint.line).not.toContain('全部 ');
+    // 摘要固定七段：模式 ｜ 命中 ｜ 背景 ｜ 本次注入 ｜ 今日消费 ｜ 今日次数 ｜ 全部次数
+    expect(hint.line).toContain('⚡ 本次注入 102t（¥0.00102）');
+    expect(hint.line).toContain('📅 今日消费 0t（¥0）');
+    expect(hint.line).toContain('今日 0 次');
+    expect(hint.line).toContain('全部 0 次');
     expect(hint.line).not.toContain('账单');
     expect(hint.line).not.toContain('/百万 token');
     expect(hint.money).not.toBeNull();
@@ -61,7 +60,7 @@ describe('5-F / ① 金额与预算单位口径（阶段4-D 遗留）', () => {
     const hint = buildRecallHint(recallResult(), rollupRecalls([], Date.now()), 10);
     expect(hint.shortLine).toBe(hint.line);
     expect(hint.shortLine).not.toContain('\n');
-    expect(hint.line).toContain('⚡ 本次省');
+    expect(hint.line).toContain('⚡ 本次注入');
     expect(hint.line).toContain('（¥');
     // 五段格式不再有「💰 本次 ¥x（省 ¥y）」这种账单式金额段
     expect(hint.line).not.toContain('💰');
@@ -71,8 +70,8 @@ describe('5-F / ① 金额与预算单位口径（阶段4-D 遗留）', () => {
   it('未配单价 → 两处金额都写「（不可核算）」，且不出现任何金额符号', () => {
     const hint = buildRecallHint(recallResult(), rollupRecalls([], Date.now()), null);
     expect(hint.money).toBeNull();
-    expect(hint.line).toContain('⚡ 本次省 9,898t（不可核算）');
-    expect(hint.line).toContain('📅 今日省 0t（不可核算）');
+    expect(hint.line).toContain('⚡ 本次注入 102t（不可核算）');
+    expect(hint.line).toContain('📅 今日消费 0t（不可核算）');
     expect((hint.line.match(/（不可核算）/g) ?? [])).toHaveLength(2);
     expect(hint.line).not.toContain('/百万 token');
     // 未设单价时摘要行不出现任何 ¥（估算口径由「💰 省钱与费用」段与参数页说明）
@@ -85,9 +84,9 @@ describe('5-F / ① 金额与预算单位口径（阶段4-D 遗留）', () => {
     expect(s).toContain('金额口径：本地预算单位 t');
     expect(s).toContain('不是网关真实 usage 账单');
     expect(s).not.toContain('/百万 token');
-    // 2026-12-15 五段摘要：本次与今日两段省量都带 token 与金额；次数只留在 detail 档与卡片 summary
-    expect(s).toContain('⚡ 本次省 ');
-    expect(s).toContain('📅 今日省 ');
+    // 摘要：本次与今日都报真实注入（今日 ≥ 本次，天然单调）
+    expect(s).toContain('⚡ 本次注入 ');
+    expect(s).toContain('📅 今日消费 ');
   });
 
   it('参数页成本单价标「预算单位 t」并说明非厂商账单', () => {

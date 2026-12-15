@@ -7,11 +7,11 @@ import type { AuditRecord } from '../types.ts';
 
 const NOW = 1_700_000_000_000;
 
-function recallAudit(id: string, query: string, ts = NOW - 1_000): AuditRecord {
+function recallAudit(id: string, query: string, ts = NOW - 1_000, client?: string): AuditRecord {
   return {
     request_id: id, action: 'recall', form: 'desktop', project_id: 'P1', ts,
     user_id: 'u1', team_id: 't1', enterprise_id: 'e1',
-    detail: { query, hits: 1 },
+    detail: { query, hits: 1, ...(client ? { client } : {}) },
   };
 }
 
@@ -31,6 +31,22 @@ describe('S4-4 shadow 抽样', () => {
     // 50% 抽样在 200 条上应落在 70–130；偏离说明分桶坏了
     expect(hits).toBeGreaterThan(70);
     expect(hits).toBeLessThan(130);
+  });
+
+  it('不抽样 shadow 自己发的召回与只剩问号的损坏查询（防 40s 自放大循环）', async () => {
+    const storage = new InMemoryStorage();
+    await storage.appendAudit(recallAudit('real', '真实用户查询'));
+    await storage.appendAudit(recallAudit('shadow', '内部影子查询', NOW - 1_000, 'reflect_shadow'));
+    await storage.appendAudit(recallAudit('broken', '??? ???? ??????'));
+    const seen: string[] = [];
+    const result = await runReflectShadowTick({
+      storage,
+      flags: () => ({ ...DEFAULT_REFLECT_FLAGS, shadowSample: 100 }),
+      run: async (input) => { seen.push(input.query); return { ok: true }; },
+      now: () => NOW,
+    });
+    expect(seen).toEqual(['真实用户查询']);
+    expect(result.candidates).toBe(1);
   });
 
   it('抽样关闭时零读取、零调用（默认 0 不产生后台成本）', async () => {

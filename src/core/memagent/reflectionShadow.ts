@@ -82,7 +82,12 @@ export async function runReflectShadowTick(deps: ReflectShadowDeps): Promise<Ref
     const rows = await deps.storage.queryAudit({ action: 'recall' });
     recalls = rows.filter((row) => {
       const query = row.detail?.query;
-      return row.ts >= now - lookbackMs && typeof query === 'string' && query.trim().length > 0
+      const client = row.detail?.client;
+      // 只抽样真实用户召回：排除 shadow 自己发的召回（否则每轮都会把上一轮 shadow 再抽一次，
+      // 形成 40s 一次的自放大循环）；只剩问号的编码损坏探针也不抽样。
+      const ink = typeof query === 'string' ? query.replace(/[\s?？\uFFFD]+/g, '') : '';
+      return row.ts >= now - lookbackMs && ink.length > 0 && client !== 'reflect_shadow'
+        && !/[?？]{2,}/.test(typeof query === 'string' ? query : '')
         && typeof row.project_id === 'string' && row.project_id.length > 0;
     });
     const shadowRows = await deps.storage.queryAudit({ action: 'reflect_shadow' });
