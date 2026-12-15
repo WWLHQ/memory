@@ -82,6 +82,12 @@ export const ACTION_LABEL: Record<AuditAction, string> = {
   share_import: '共享导入',
   share_conflict: '共享冲突',
   share_bootstrap: '共享引导',
+  // ECHO-LOOP v2（2026-12-15）
+  echo_receipt: '召回回执',
+  echo_profile_decision: '能力档案判档',
+  coverage_gap: '回执缺口',
+  echo_utility_snapshot: '效用快照',
+  echo_action: '自动动作',
 };
 
 const ACTION_CATEGORY: Partial<Record<AuditAction, string>> = {
@@ -93,6 +99,8 @@ const ACTION_CATEGORY: Partial<Record<AuditAction, string>> = {
   admin_read: 'security', login: 'security', login_fail: 'security', logout: 'security',
   share_read: 'mcp', share_write: 'mcp', share_export: 'mcp', share_import: 'mcp', share_conflict: 'mcp',
   share_bootstrap: 'security',
+  echo_receipt: 'recall', echo_profile_decision: 'recall', coverage_gap: 'recall',
+  echo_utility_snapshot: 'memory', echo_action: 'memory',
 };
 
 /** 未知动作不显示英文原文；原文只放进 title，供排查 */

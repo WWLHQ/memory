@@ -50,7 +50,7 @@ describe('scheduleRunsFromLedger', () => {
 
   it('页面调度项本身不带任何伪造运行信息', () => {
     const items = scheduleReal();
-    expect(items.map((s) => s.key)).toEqual(['decay', 'verdict_reminder', 'self_growth', 'archive']);
+    expect(items.map((s) => s.key)).toEqual(['decay', 'verdict_reminder', 'self_growth', 'archive', 'sleep']);
     for (const s of items) expect(s.run).toBeUndefined();
   });
 });

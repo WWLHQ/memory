@@ -18,6 +18,7 @@ import {
   type LifecycleProposal,
 } from './lifecycleProposal.ts';
 import { loadOrCreateApprovalKey, signApproval, verifyApprovalSignature } from './lifecycleApproval.ts';
+import { undoAutoAction } from './lifecycleAuto.ts';
 import type { LifecycleOutbox } from './lifecycleOutbox.ts';
 import { sha256hex } from './sync.ts';
 
@@ -138,6 +139,18 @@ export async function runLifecycleOpTool(
     };
   }
 
+  if (action === 'undo') {
+    // ECHO-LOOP v2（E4）§6.1 出口：撤销一次自动动作。仅管理员——自动层不是用户，
+    // 撤销等于「替用户否决 system:auto」，权限必须高于自动层本身。
+    if (!isAdmin(acct)) {
+      throw new Error('lifecycle_op(action=undo)：仅管理员可撤销自动动作（system:auto 的变更）');
+    }
+    const proposalId = typeof args.proposal_id === 'string' ? args.proposal_id.trim() : '';
+    if (!proposalId) throw new Error('lifecycle_op(action=undo).proposal_id 必填（来自 echo_action 审计的 proposal_id）');
+    const result = await undoAutoAction(storage, proposalId, now(), { actor: acct.user_id });
+    return { action, ...result };
+  }
+
   if (action === 'plan') {
     const projectId = typeof args.project_id === 'string' ? args.project_id.trim() : '';
     if (projectId && !projectInScope(acct, projectId)) {
@@ -191,7 +204,7 @@ export async function runLifecycleOpTool(
   }
 
   if (action !== 'approve' && action !== 'apply') {
-    throw new Error(`lifecycle_op.action 非法：${action}（允许 plan / approve / apply / outbox）`);
+    throw new Error(`lifecycle_op.action 非法：${action}（允许 plan / approve / apply / undo / outbox）`);
   }
   const proposalId = typeof args.proposal_id === 'string' ? args.proposal_id.trim() : '';
   if (!proposalId) throw new Error('lifecycle_op.proposal_id 必填（来自 action=plan）');

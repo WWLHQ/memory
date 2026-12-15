@@ -48,6 +48,8 @@ const MEMBER_AUDIT_ACTIONS = new Set<string>([
   // 2026-12-10：判重回归的三个审计动作属普通内核维护动作（不是管理/安全动作）。
   // 缺失时成员点「手动触发」会被 appendAudit 拒绝，页面只能显示「内核暂不可达」。
   'insufficient_samples', 'weight_regression', 'weight_tuned',
+  // 2026-12-15：ECHO-LOOP v2 的回执/判档/缺口/效用快照/自动动作——内核维护动作，不含正文。
+  'echo_receipt', 'echo_profile_decision', 'coverage_gap', 'echo_utility_snapshot', 'echo_action',
 ]);
 
 function fail(reason: string): StorageMutationVerdict {

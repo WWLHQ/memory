@@ -159,6 +159,30 @@ export interface SessionListPage {
   hasMore: boolean;
 }
 
+/** 零粘贴交接：A 登记、B 原子领取的待接手项（只含定位字段+指纹，不含正文）。 */
+export interface HandoffOffer {
+  offer_id: string;
+  project_id: string;
+  session_ids: string[];
+  fingerprint: string;
+  objective: string;
+  target_agent: string | null;
+  source_agent: string | null;
+  status: 'pending' | 'taken';
+  created_at: number;
+  taken_at: number | null;
+  taken_by: string | null;
+}
+
+export interface HandoffOfferInput {
+  project_id: string;
+  session_ids: string[];
+  fingerprint: string;
+  objective: string;
+  target_agent?: string;
+  source_agent?: string;
+}
+
 /** 统一会话引用：接受 canonical `ses_...` 或旧版 `agent:file`。 */
 export interface SessionRef {
   session_id: string;

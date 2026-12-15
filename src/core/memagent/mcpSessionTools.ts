@@ -27,6 +27,7 @@ import type { SessionStore } from './sessionStore.ts';
 import type { SessionSummaryAuditEvent } from './sessionSummary.ts';
 import { parseStoredSummary, summarizeSession, summaryExcerpt } from './sessionSummary.ts';
 import { buildHandoffPack, type HandoffPack } from './sessionHandoff.ts';
+import { takeoverFingerprint } from './takeoverCommand.ts';
 import type { StorageBackend } from './types.ts';
 
 export interface SessionToolDeps {
@@ -266,6 +267,34 @@ export async function runHandoffContextTool(
   if (args.include_evidence !== undefined && typeof args.include_evidence !== 'boolean') {
     throw new McpToolError('handoff_context.include_evidence 须为布尔值');
   }
+  if (args.expected_fingerprint !== undefined && typeof args.expected_fingerprint !== 'string') {
+    throw new McpToolError('handoff_context.expected_fingerprint 须为字符串（口令里的 12 位指纹）');
+  }
+  const expectedFingerprint = typeof args.expected_fingerprint === 'string'
+    ? args.expected_fingerprint.trim().toLowerCase()
+    : undefined;
+  // 第①关（定位唯一）：带指纹 = 精确接手，project_id 与 session_ids 必须显式提供。
+  // 禁止 sessionHandoff.ts:514-515「默认取第一个项目」与 :617-632「query 打分兜底」接错任务。
+  if (expectedFingerprint !== undefined && !requestedProject) {
+    throw new McpToolError('精确接手须显式传 project_id（不会默认取第一个项目）');
+  }
+  const requestedSessionIds = Array.isArray(args.session_ids) ? (args.session_ids as string[]) : [];
+  if (expectedFingerprint !== undefined && requestedSessionIds.length === 0) {
+    throw new McpToolError('精确接手须显式传 session_ids（不会用 query 打分兜底）');
+  }
+  // 第③关（定位一致）：回包的定位指纹必须与口令一致。指纹取 project+session 而非 pack_id，
+  // 因为 pack_id 每次 buildHandoffPack 重新生成，用它会拒收所有合法接手。
+  if (expectedFingerprint !== undefined) {
+    let actual: string;
+    try {
+      actual = takeoverFingerprint(requestedProject!, requestedSessionIds);
+    } catch (e) {
+      throw new McpToolError(`指纹校验失败：${(e as Error).message}`);
+    }
+    if (actual !== expectedFingerprint) {
+      throw new McpToolError('交接指纹不符：口令里的项目/会话与本次请求不一致，已拒绝接手；请重新生成接手串');
+    }
+  }
   const now = deps.now ?? Date.now();
   const pack = await buildHandoffPack(s, storage, account, {
     ...(requestedProject ? { project_id: requestedProject } : {}),
@@ -329,6 +358,99 @@ export async function runHandoffContextTool(
   } catch { /* 审计失败不阻断交接包 */ }
 
   return { pack, text: pack.markdown };
+}
+
+/**
+ * handoff_offer（零粘贴·A 端一句话登记）：把「待接手任务」登记到与 sessions 同库的队列。
+ * 只登记定位字段 + 12 位定位指纹，不写正文、不生成口令——B 端不需要复制任何东西。
+ * 权限：project 须在令牌 scope；session_ids 必须可见，否则拒绝（不静默入队）。
+ */
+export async function runHandoffOfferTool(
+  store: SessionStore | null | undefined,
+  args: Record<string, unknown>,
+  account: ScopeAccount,
+  deps: SessionToolDeps & { client?: string; now?: number } = {},
+): Promise<{ ok: true; offer: Record<string, unknown> }> {
+  const s = requireStore(store);
+  const projectId = typeof args.project_id === 'string' && args.project_id.trim()
+    ? args.project_id.trim()
+    : (account.scope_project_ids?.[0] ?? 'P1');
+  if (!projectInScope(account, projectId)) {
+    throw new McpToolError(`当前 MCP 令牌作用域不含项目 ${projectId}（交接登记权限校验）`);
+  }
+  const objective = typeof args.objective === 'string' ? args.objective.trim() : '';
+  if (!objective) throw new McpToolError('handoff_offer.objective 不能为空（一句话说清要接手什么）');
+
+  let sessionIds: string[] = Array.isArray(args.session_ids)
+    ? (args.session_ids as unknown[]).filter((x): x is string => typeof x === 'string')
+    : [];
+  if (!sessionIds.length) {
+    // 未指定会话：取该项目下最近 1 个可见会话（FIFO 对齐队列，不打分猜主题）。
+    const recent = s.listSessions({ project_id: projectId, limit: 20, account });
+    const visible = recent.items.filter((x) => sessionInAccountScope(x, account));
+    sessionIds = visible.slice(0, 1).map((x) => x.session_id);
+  } else {
+    const known = s.listSessions({ project_id: projectId, limit: 100, account });
+    const byId = new Map(known.items.map((x) => [x.session_id, x]));
+    for (const id of sessionIds) {
+      const row = byId.get(id);
+      if (!row || !sessionInAccountScope(row, account)) {
+        throw new McpToolError(`会话 ${id} 不存在或当前身份不可见，拒绝登记（不静默入队）`);
+      }
+    }
+  }
+  if (!sessionIds.length) throw new McpToolError('该项目下没有可见会话可交接，请先落盘会话');
+
+  const fingerprint = takeoverFingerprint(projectId, sessionIds);
+  const targetAgent = typeof args.target_agent === 'string' ? args.target_agent.trim() : undefined;
+  const sourceAgent = typeof args.source_agent === 'string' ? args.source_agent.trim() : (deps.client ?? undefined);
+  const offer = s.createHandoffOffer({
+    project_id: projectId,
+    session_ids: sessionIds,
+    fingerprint,
+    objective,
+    ...(targetAgent ? { target_agent: targetAgent } : {}),
+    ...(sourceAgent ? { source_agent: sourceAgent } : {}),
+  }, { now: deps.now });
+  return { ok: true, offer: { ...offer, next: '让另一个 Agent 说「接手」即可，无需复制任何口令' } };
+}
+
+/**
+ * handoff_take（零粘贴·B 端一句话领取）：原子领取一条 pending，再用其定位字段+指纹
+ * 走 runHandoffContextTool 的精确接手路径（同一套三道校验与审计，不复制逻辑）。
+ * 领取失败/无待接手 → 明确报错或 ok:false，绝不降级成"默认项目/打分兜底"。
+ */
+export async function runHandoffTakeTool(
+  store: SessionStore | null | undefined,
+  storage: StorageBackend,
+  args: Record<string, unknown>,
+  account: ScopeAccount,
+  deps: SessionToolDeps & { client?: string; now?: number } = {},
+): Promise<{ ok: true; pack: HandoffPack; text: string }> {
+  const s = requireStore(store);
+  const projectId = typeof args.project_id === 'string' && args.project_id.trim()
+    ? args.project_id.trim()
+    : (account.scope_project_ids?.[0] ?? 'P1');
+  if (!projectInScope(account, projectId)) {
+    throw new McpToolError(`当前 MCP 令牌作用域不含项目 ${projectId}（接手领取权限校验）`);
+  }
+  const selfAgent = typeof args.agent === 'string' ? args.agent.trim() : (deps.client ?? undefined);
+  const offer = s.takeHandoffOffer({
+    project_id: projectId,
+    ...(selfAgent ? { target_agent: selfAgent } : {}),
+    now: deps.now,
+  });
+  if (!offer) {
+    throw new McpToolError('当前项目没有可领取的待接手任务（或目标 Agent 不匹配）；请让交出方先说「交接」');
+  }
+  const out = await runHandoffContextTool(s, storage, {
+    project_id: offer.project_id,
+    session_ids: offer.session_ids,
+    expected_fingerprint: offer.fingerprint,
+    ...(offer.objective ? { query: offer.objective } : {}),
+    ...(selfAgent ? { target_agent: selfAgent } : {}),
+  }, account, deps);
+  return { ok: true, pack: out.pack, text: out.text };
 }
 
 /** share_session：改可见性/置顶/归档；仅 owner 或 admin。 */

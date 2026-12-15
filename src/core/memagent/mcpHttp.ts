@@ -26,6 +26,11 @@ import {
 import { readLatestHookRoundAt } from './recallHook.ts';
 import { runListProjectsTool, runRecallTool, type RecallDisplayMode } from './mcpRecall.ts';
 import { RecallDetailTickets, type RecallDetailPayload } from './recallDetailTickets.ts';
+import { consumeEchoReceipt, recordCoverageGap } from './echoReceipt.ts';
+import {
+  MCP_CAPABILITIES_HEADER, MCP_RECEIPT_HEADER, MCP_RECALL_HEADER, MCP_SESSION_HEADER, MCP_TURN_HEADER,
+  parseCapabilityHeader, type DeclaredCapabilities,
+} from './echoProfile.ts';
 import { buildRecallDetailExpiredPage } from './recallInsight.ts';
 import { rejectUntrustedHost } from '../../shared/localOrigin.ts';
 import type { StorageBackend, Pref, L0Port, LlmProvider, MemReq, WriteResult, AuditRecord, HybridRecallOptions } from './types.ts';
@@ -46,7 +51,7 @@ import { runReflectTool } from './mcpReflectTool.ts';
 import type { SessionStore } from './sessionStore.ts';
 import type { SessionSummaryAuditEvent } from './sessionSummary.ts';
 import {
-  runForgetSessionTool, runGetSessionTool, runHandoffContextTool, runListSessionsTool, runShareSessionTool,
+  runForgetSessionTool, runGetSessionTool, runHandoffContextTool, runHandoffOfferTool, runHandoffTakeTool, runListSessionsTool, runShareSessionTool,
 } from './mcpSessionTools.ts';
 import { dispatchShareTool } from './share/mcp.ts';
 
@@ -263,6 +268,11 @@ export interface McpHttpOptions {
   sessionStore?: SessionStore;
   /** 跨 Agent 共享投影：数据根绝对路径；缺省 = 五个 share_* 工具如实报未配置 */
   shareRoot?: string;
+  /**
+   * ECHO-LOOP v2（E0）：数据根绝对路径——读写 `config/agent-profiles/` 能力档案。
+   * 缺省 = 不读档案，判档只用能力声明与种子（单测 / 纯内核场景行为与改造前一致）。
+   */
+  dataRoot?: string;
   /**
    * 生命周期执行器落盘（2026-11-30）：outbox JSONL 绝对路径。
    * 缺省 = 不装配 → lifecycle_op(action=outbox) 如实回 available:false，apply 照常执行但不入队。
@@ -551,13 +561,22 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
       });
     } catch { /* 审计失败不阻断 */ }
   };
-  async function callTool(name: string, args: Record<string, unknown>, client: string, acct: McpAccount, renderFold = false, renderFoldFlat = false): Promise<{ result: unknown; text?: string }> {
+  async function callTool(
+    name: string, args: Record<string, unknown>, client: string, acct: McpAccount,
+    renderFold = false, renderFoldFlat = false,
+    /** ECHO-LOOP v2（E0）：能力声明 / 桥接会话轮次（来自请求头，非工具参数） */
+    echoCtx?: { declaredCapabilities?: DeclaredCapabilities | null; sessionId?: string | null; turnId?: number | null },
+  ): Promise<{ result: unknown; text?: string }> {
     const currentMa = agentFor(acct);
     const scopedStorage = storageForAccount(storage, acct);
     switch (name) {
       case 'recall_memory': {
         const out = await runRecallTool(currentMa, scopedStorage, args, undefined, client, acct, {
           tickets: detailTickets, base: detailBase(), renderFold, renderFoldFlat,
+          declaredCapabilities: echoCtx?.declaredCapabilities ?? null,
+          dataRoot: opts.dataRoot,
+          sessionId: echoCtx?.sessionId ?? null,
+          turnId: echoCtx?.turnId ?? null,
         });
         return { result: out.payload, text: out.text };
       }
@@ -706,6 +725,20 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
         });
         return { result: out.pack, text: out.text };
       }
+      case 'handoff_offer':
+        return {
+          result: await runHandoffOfferTool(opts.sessionStore, args, acct, {
+            client,
+            onSummaryAudit: (e) => appendSessionSummaryAudit(acct, e),
+          }),
+        };
+      case 'handoff_take': {
+        const out = await runHandoffTakeTool(opts.sessionStore, scopedStorage, args, acct, {
+          client,
+          onSummaryAudit: (e) => appendSessionSummaryAudit(acct, e),
+        });
+        return { result: out.pack, text: out.text };
+      }
       case 'share_session':
         return { result: await runShareSessionTool(opts.sessionStore, scopedStorage, args, acct) };
       case 'forget_session':
@@ -812,7 +845,15 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
    *  @param renderFold 本请求是否声明了折叠渲染能力（`X-Memagent-Render: fold`，T8）；只影响 recall 档位
    *  @param renderFoldFlat 本请求是否声明「只能折叠一层」（`X-Memagent-Render: fold-flat`，2026-11-29）；
    *         仍走气泡档，但四段不嵌套（SCNet 实测会把嵌套 `<details>` 提升为同级行） */
-  async function handleRpc(req: Record<string, unknown>, client: string, acct: McpAccount, incomingSid: string, renderFold = false, strictGate = false, renderFoldFlat = false, attributionClient?: string): Promise<Record<string, unknown>> {
+  async function handleRpc(
+    req: Record<string, unknown>, client: string, acct: McpAccount, incomingSid: string,
+    renderFold = false, strictGate = false, renderFoldFlat = false, attributionClient?: string,
+    /** ECHO-LOOP v2（E0）：能力声明 + 桥接回执/会话/轮次（全部来自请求头） */
+    echoCtx?: {
+      declaredCapabilities?: DeclaredCapabilities | null; sessionId?: string | null;
+      turnId?: number | null; receiptId?: string | null; recallId?: string | null;
+    },
+  ): Promise<Record<string, unknown>> {
     const method = String(req.method ?? '');
     const id = ('id' in req ? (req.id as number | string | null | undefined) : null) ?? null;
     const params = (req.params && typeof req.params === 'object' ? req.params : {}) as Record<string, unknown>;
@@ -844,6 +885,19 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
         const tCallStart = Date.now();
         const name = String(params.name ?? '');
         const args = (params.arguments && typeof params.arguments === 'object' ? params.arguments : {}) as Record<string, unknown>;
+        // ECHO-LOOP v2（E0）S9 前半：桥接在召回后的后续 tools/call 里带上回执头 → 记一次 turn_continued。
+        // 幂等键 (receipt_id, kind, payload) 固定 → 同一回执不管后续调用多少次都只计一次；失败静默。
+        if (echoCtx?.receiptId && echoCtx.receiptId.startsWith('rcp_')) {
+          void consumeEchoReceipt(storageForAccount(storage, acct), {
+            receipt_id: echoCtx.receiptId,
+            // 回执 id 是 recall_id 的哈希、不可反推 → 桥接同时带 X-Memagent-Recall；
+            // 缺它时服务端只会判 unknown_receipt（不猜、不扫全量账本）。
+            ...(echoCtx.recallId ? { recall_id: echoCtx.recallId } : {}),
+            kind: 'turn_continued',
+            ...(echoCtx.sessionId ? { session_id: echoCtx.sessionId } : {}),
+            ...(echoCtx.turnId !== null && echoCtx.turnId !== undefined ? { turn_id: echoCtx.turnId } : {}),
+          }).catch(() => { /* 回执是旁路，绝不阻断工具调用 */ });
+        }
         // 批次47（L2）：会话门禁。可靠会话（带 Mcp-Session-Id，服务端 initialize 签发并关联）尚未召回即调用
         // 写入/治理类工具 → 硬拦返回 MCP 错误；读类工具未召回只软提醒（追加提示、不拦截，保体验）；
         // 不带会话头的 UA 兜底请求一律按「不可靠」处理——只软提醒、不硬拦，防 §9 跨客户端串号误杀。
@@ -899,7 +953,7 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
           rememberSession(recallAtByActor, actor, Date.now());
         }
         try {
-          const out = await callTool(name, args, client, acct, renderFold, renderFoldFlat);
+          const out = await callTool(name, args, client, acct, renderFold, renderFoldFlat, echoCtx);
           // Phase 2：handoff_context 是召回等价入口；成功后才解锁，失败不冒充已召回。
           if (name === 'handoff_context' && reliable) {
             rememberSession(recallAtByActor, actor, Date.now());
@@ -1086,6 +1140,82 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
       return;
     }
 
+    // ECHO-LOOP v2（E0）ERP-1：宿主钩子 / 桥接把回执 POST 回 /recall/<recall_id>/receipt。
+    // 机器对机器（无 Origin；浏览器来的会被上面的 origin 闸门拒掉），仍需 Bearer 令牌。
+    if (req.method === 'POST' && /^\/recall\/[A-Za-z0-9_-]{16,40}\/receipt$/.test(path)) {
+      if (rejectUntrustedHost(req, res, [servedPort])) return;
+      const rcptToken = tokenFromHeaders(req.headers);
+      const rcptAccount = resolveAccountFor(rcptToken, {
+        serverToken: token, store: opts.tokenStore, bootstrap: account, memberStore: opts.memberStore,
+      });
+      if (!rcptAccount) {
+        res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8', 'WWW-Authenticate': 'Bearer' });
+        res.end(JSON.stringify({ ok: false, status: 'unauthorized', error: 'invalid_token' }));
+        return;
+      }
+      const pathRecallId = path.slice('/recall/'.length, -'/receipt'.length);
+      let rcptRaw = '';
+      let rcptSize = 0;
+      let rcptBad = false;
+      req.on('data', (c: Buffer) => {
+        if (rcptBad) return;
+        rcptSize += c.length;
+        if (rcptSize > 8192) {
+          rcptBad = true;
+          res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, status: 'invalid', error: 'payload_too_large' }));
+          return;
+        }
+        rcptRaw += c.toString('utf8');
+      });
+      req.on('end', () => {
+        if (rcptBad) return;
+        void (async () => {
+          let body: Record<string, unknown> = {};
+          try {
+            body = rcptRaw ? JSON.parse(rcptRaw) as Record<string, unknown> : {};
+          } catch {
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, status: 'invalid', error: 'bad_json' }));
+            return;
+          }
+          const rcptStorage = storageForAccount(storage, rcptAccount);
+          const result = await consumeEchoReceipt(rcptStorage, {
+            receipt_id: body.receipt_id,
+            recall_id: typeof body.recall_id === 'string' && body.recall_id ? body.recall_id : pathRecallId,
+            kind: body.kind,
+            project_id: body.project_id,
+            cited: body.cited,
+            session_id: body.session_id,
+            turn_id: body.turn_id,
+            payload: body.payload,
+          });
+          const okStatus = result.status === 'accepted' || result.status === 'duplicate';
+          const softStatus = result.status === 'expired' || result.status === 'cross_project';
+          if (!okStatus) {
+            const clientId = (clientFromExplicitHeader(req.headers[MCP_CLIENT_HEADER]) ?? 'unknown');
+            void recordCoverageGap(rcptStorage, {
+              client_id: clientId,
+              reason: result.status === 'unknown_receipt' ? 'unknown_receipt'
+                : result.status === 'expired' ? 'expired'
+                : result.status === 'cross_project' ? 'cross_project' : 'invalid',
+              recall_id: result.receipt?.recall_id,
+            });
+          }
+          res.writeHead(softStatus || okStatus ? 200 : 400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({
+            ok: okStatus,
+            status: result.status,
+            receipt_id: result.receipt?.receipt_id ?? null,
+            cited: result.cited,
+            ...(result.status === 'duplicate' ? { duplicate: true } : {}),
+            ...(okStatus ? {} : { reason: result.reason }),
+          }));
+        })();
+      });
+      return;
+    }
+
     if (req.method !== 'POST' || path !== '/mcp') {
       res.writeHead(404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'not found' }));
@@ -1178,7 +1308,22 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
             ?? (ua && (isIdentifiableUserAgent(ua) || isTrustedClientSelfName(uaCached)) ? uaCached : undefined)
             ?? clientFromUserAgent(ua);
 
-          const rpcResp = await handleRpc(payload, client, reqAccount, incomingSid, renderFold, strictGate, renderFoldFlat, declaredClient);
+          // ECHO-LOOP v2（E0）：能力声明头 + 桥接回执/会话/轮次（缺省全部 null，行为与改造前一致）。
+          const declaredCapabilities = parseCapabilityHeader(req.headers[MCP_CAPABILITIES_HEADER] as string | undefined);
+          const receiptHeader = req.headers[MCP_RECEIPT_HEADER];
+          const sessionHeader = req.headers[MCP_SESSION_HEADER];
+          const turnHeader = req.headers[MCP_TURN_HEADER];
+          const turnRaw = Array.isArray(turnHeader) ? turnHeader[0] : turnHeader;
+          const turnId = typeof turnRaw === 'string' && /^\d+$/.test(turnRaw.trim()) ? Number(turnRaw.trim()) : null;
+          const recallHeader = req.headers[MCP_RECALL_HEADER];
+          const echoCtx = {
+            declaredCapabilities,
+            receiptId: typeof receiptHeader === 'string' ? receiptHeader.trim() : null,
+            recallId: typeof recallHeader === 'string' ? recallHeader.trim() : null,
+            sessionId: typeof sessionHeader === 'string' ? sessionHeader.trim() : null,
+            turnId,
+          };
+          const rpcResp = await handleRpc(payload, client, reqAccount, incomingSid, renderFold, strictGate, renderFoldFlat, declaredClient, echoCtx);
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify(rpcResp));
         } catch (e) {

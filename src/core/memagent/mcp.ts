@@ -31,7 +31,7 @@ import { runCreateProjectTool, runMintTokenTool } from './mcpProjectTools.ts';
 import { runReflectTool } from './mcpReflectTool.ts';
 import type { SessionStore } from './sessionStore.ts';
 import {
-  runForgetSessionTool, runGetSessionTool, runHandoffContextTool, runListSessionsTool, runShareSessionTool,
+  runForgetSessionTool, runGetSessionTool, runHandoffContextTool, runHandoffOfferTool, runHandoffTakeTool, runListSessionsTool, runShareSessionTool,
 } from './mcpSessionTools.ts';
 import type { SessionSummaryAuditEvent } from './sessionSummary.ts';
 import { runLifecycleOpTool } from './mcpLifecycleTools.ts';
@@ -423,6 +423,19 @@ export function runMcpServer(opts: McpOptions): McpServerHandle {
         }
         case 'handoff_context': {
           const out = await runHandoffContextTool(opts.sessionStore, sessionStorage, p, acct, {
+            onSummaryAudit,
+          });
+          send(socket, ok(req.id, out.pack));
+          return;
+        }
+        case 'handoff_offer': {
+          send(socket, ok(req.id, await runHandoffOfferTool(opts.sessionStore, p, acct, {
+            onSummaryAudit,
+          })));
+          return;
+        }
+        case 'handoff_take': {
+          const out = await runHandoffTakeTool(opts.sessionStore, sessionStorage, p, acct, {
             onSummaryAudit,
           });
           send(socket, ok(req.id, out.pack));

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { AuditRecord } from '../types.ts';
 import {
   DEFAULT_FEEDBACK_POLICY, DEFAULT_RECALL_WEIGHTS, DEFAULT_SCHEDULE_FLAGS,
-  DEFAULT_EVOLUTION, DEFAULT_SCHEDULE_EXPRS, DEFAULT_SCORE_SHAPE, type GrowthConfig,
+  DEFAULT_EVOLUTION, DEFAULT_SCHEDULE_EXPRS, DEFAULT_SCORE_SHAPE, DEFAULT_ECHO_LOOP, type GrowthConfig,
 } from '../../../shared/growthConfig.ts';
 import { InMemoryStorage } from '../storage.ts';
 import {
@@ -46,6 +46,7 @@ const currentConfig = (l1: number): GrowthConfig => ({
   evolution: { ...DEFAULT_EVOLUTION },
   schedule_exprs: { ...DEFAULT_SCHEDULE_EXPRS },
   score_shape: { ...DEFAULT_SCORE_SHAPE },
+  echo: { ...DEFAULT_ECHO_LOOP, lifecycle_auto: { ...DEFAULT_ECHO_LOOP.lifecycle_auto } },
 });
 
 /** 50 条（25 正 / 25 负）；分数 0.55 / 0.45，阈值 0.5 可分 */

@@ -10,8 +10,8 @@
 import type { AuditRecord, StorageBackend } from './types.ts';
 import { recordFeedbackEvent } from './reflectionFeedback.ts';
 import {
-  HALF_LIFE_DAYS, beijingDayKey, decideAutoFeedback, isRepeatQuery, isValidFeedbackAutoMode,
-  type AutoSignalSample, type FeedbackAutoMode,
+  CROSS_AGENT_REUSE_WINDOW_MS, HALF_LIFE_DAYS, beijingDayKey, decideAutoFeedback, isRepeatQuery,
+  isValidFeedbackAutoMode, type AutoSignalCode, type AutoSignalSample, type FeedbackAutoMode,
 } from './autoFeedbackPolicy.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -179,6 +179,8 @@ interface RecallRow {
   mems: string[];
   query: string;
   project_id: string | undefined;
+  /** E1（S12）：调用方身份，跨 Agent 复用按「不同 client」判定；缺省 = 不可判，不猜 */
+  client: string | undefined;
 }
 
 function readRecallRow(a: AuditRecord): RecallRow | null {
@@ -189,6 +191,7 @@ function readRecallRow(a: AuditRecord): RecallRow | null {
     id: a.request_id, ts: a.ts, mems,
     query: typeof a.detail?.query === 'string' ? a.detail.query : '',
     project_id: typeof a.project_id === 'string' ? a.project_id : undefined,
+    client: typeof a.detail?.client === 'string' && a.detail.client ? a.detail.client : undefined,
   };
 }
 
@@ -233,6 +236,16 @@ export async function runAutoFeedbackPolicy(
     // 已裁决过的 (recall, mem)：同一条不重复裁决
     const decided = new Set<string>();
     const key = (recallId: string, mem: string): string => `${recallId}|${mem}`;
+    const recallById = new Map(recalls.map((r) => [r.id, r]));
+    // E1：ERP-1 回执（echo_receipt）→ 信号。同一 (recall, mem) 每种信号只计一次（幂等去重后仍可能
+    // 与旧路径并存，如 Stop 钩子的 implicit S1 与回执 cited S1，不能重复加分）。
+    const receiptSignals = new Map<string, Map<AutoSignalCode, number>>();
+    const addReceiptSignal = (recallId: string, mem: string, code: AutoSignalCode, at: number): void => {
+      const k = key(recallId, mem);
+      const m = receiptSignals.get(k) ?? new Map<AutoSignalCode, number>();
+      if (!m.has(code)) m.set(code, at);
+      receiptSignals.set(k, m);
+    };
 
     for (const a of audits) {
       if (a.action === 'write') {
@@ -266,6 +279,30 @@ export async function runAutoFeedbackPolicy(
         if (d.signal === 'S5' && typeof d.recall_id === 'string' && Array.isArray(d.mem_ids)) {
           for (const mem of d.mem_ids) if (typeof mem === 'string') viewsByKey.set(key(d.recall_id, mem), a.ts);
         }
+      } else if (a.action === 'echo_receipt') {
+        // E1：消费 ERP-1 回执。kind → 信号；cited 指明具体命中时只给那几条，
+        // 未指明时只对「整次召回级」信号（明细页/会话继续/会话收尾）扇出到全部命中；
+        // cited（S1）与 downstream_overlap/correction 不扇出、不猜（规格 §8.5）。
+        const d = a.detail as { kind?: unknown; cited?: unknown };
+        const kind = typeof d.kind === 'string' ? d.kind : '';
+        const code: AutoSignalCode | null =
+          kind === 'cited' ? 'S1'
+            : kind === 'detail_view' ? 'S5'
+              : kind === 'turn_continued' ? 'S9'
+                : kind === 'session_end' ? 'S11'
+                  : kind === 'downstream_overlap' ? 'S13'
+                    : kind === 'correction' ? 'S10'
+                      : null;
+        const recall = recallById.get(a.request_id);
+        if (code && recall) {
+          const cited = Array.isArray(d.cited)
+            ? (d.cited as unknown[]).filter((x): x is string => typeof x === 'string')
+            : [];
+          const fanout = kind === 'detail_view' || kind === 'turn_continued' || kind === 'session_end';
+          const scoped = cited.filter((m) => recall.mems.includes(m));
+          const mems = scoped.length ? scoped : (fanout ? recall.mems : []);
+          for (const mem of mems) addReceiptSignal(recall.id, mem, code, a.ts);
+        }
       } else if (a.action === 'auto_feedback_decision') {
         const d = a.detail as { mem_id?: unknown };
         if (typeof d.mem_id === 'string') decided.add(key(a.request_id, d.mem_id));
@@ -298,6 +335,22 @@ export async function runAutoFeedbackPolicy(
         // S5：本召回的明细页被真实打开过
         const s5 = viewsByKey.get(k);
         if (s5 !== undefined) samples.push({ code: 'S5', at: s5 });
+        // E1：回执信号（S1/S5/S9/S10/S11/S13）——与旧路径同码时不重复计分
+        const receiptForPair = receiptSignals.get(k);
+        if (receiptForPair) {
+          for (const [code, at] of receiptForPair) {
+            if (code === 'S1' && s1 !== undefined) continue;
+            if (code === 'S5' && s5 !== undefined) continue;
+            samples.push({ code, at });
+          }
+        }
+        // S12：24h 内另一 Agent（不同 client 标识）也召回了同一条记忆 = 跨 Agent 复用
+        if (recall.client) {
+          const cross = (recallsByMem.get(mem) ?? []).find((r) => r.id !== recall.id
+            && r.client !== undefined && r.client !== recall.client
+            && r.ts > recall.ts && r.ts - recall.ts <= CROSS_AGENT_REUSE_WINDOW_MS);
+          if (cross) samples.push({ code: 'S12', at: cross.ts });
+        }
         // S4：同会话 10 分钟内几乎相同的问题重问（只看本次召回之后的召回）
         if (recall.query) {
           for (const r2 of recalls) {
@@ -376,4 +429,65 @@ export async function autoFeedbackStats(
     recall_total: recalls,
     coverage: recalls > 0 ? Math.round((implicit / recalls) * 1000) / 1000 : null,
   };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 影子对账（E1，只读）：自动裁决 vs 显式反馈，逐 (recall, mem) 对照。
+// 没有可对照的显式标签时 agreement=null（不可核算，不补 0）；不写任何审计。
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface AutoReconcileResult {
+  window_days: number;
+  auto_confirm: number;
+  auto_candidate: number;
+  /** 既有自动裁决又有显式 confirm/reject 的对数（disputed/withdraw 不参与对照） */
+  pairs: number;
+  agree: number;
+  disagree: number;
+  agreement: number | null;
+}
+
+export async function reconcileAutoFeedback(
+  storage: StorageBackend,
+  now: number,
+  windowDays = 14,
+): Promise<AutoReconcileResult> {
+  const out: AutoReconcileResult = {
+    window_days: windowDays, auto_confirm: 0, auto_candidate: 0, pairs: 0, agree: 0, disagree: 0, agreement: null,
+  };
+  try {
+    const from = now - Math.max(1, windowDays) * DAY_MS;
+    const audits = (await storage.queryAudit({ since: from }))
+      .filter((a) => typeof a.ts === 'number' && a.ts <= now);
+    const auto = new Map<string, 'confirm' | 'candidate'>();
+    const explicit = new Map<string, 'confirm' | 'reject'>();
+    for (const a of audits) {
+      const k = (recallId: unknown, mem: unknown): string | null =>
+        (typeof recallId === 'string' && typeof mem === 'string' ? `${recallId}|${mem}` : null);
+      if (a.action === 'auto_feedback_decision') {
+        const d = a.detail as { mem_id?: unknown; decision?: unknown };
+        const key = k(a.request_id, d.mem_id);
+        if (!key) continue;
+        if (d.decision === 'confirm') { auto.set(key, 'confirm'); out.auto_confirm += 1; }
+        else if (d.decision === 'candidate') { auto.set(key, 'candidate'); out.auto_candidate += 1; }
+      } else if (a.action === 'reflection_feedback') {
+        const e = a.detail?.event as { recall_id?: unknown; mem_id?: unknown; signal?: unknown; verdict?: unknown } | undefined;
+        if (!e || e.signal !== 'explicit') continue;
+        const key = k(e.recall_id, e.mem_id);
+        if (!key) continue;
+        if (e.verdict === 'confirm' || e.verdict === 'reject') explicit.set(key, e.verdict);
+      }
+    }
+    for (const [key, decision] of auto) {
+      const ev = explicit.get(key);
+      if (!ev) continue;
+      out.pairs += 1;
+      const agreed = (decision === 'confirm' && ev === 'confirm') || (decision === 'candidate' && ev === 'reject');
+      if (agreed) out.agree += 1; else out.disagree += 1;
+    }
+    if (out.pairs > 0) out.agreement = Math.round((out.agree / out.pairs) * 1000) / 1000;
+  } catch {
+    // 只读对账：任何异常保持不可核算，不抛给调用方
+  }
+  return out;
 }

@@ -85,7 +85,7 @@ describe('MCP HTTP（批次2 信任边界）', () => {
       'recall_hook_status', 'list_memories', 'growth_evolve', 'get_memory', 'feedback', 'manage_memory',
       'gc_report', 'create_project', 'mint_token', 'lifecycle_op',
       'list_sessions', 'get_session', 'handoff_context', 'share_session', 'forget_session',
-      'share_status', 'share_read', 'share_write', 'share_export', 'share_import',
+      'share_status', 'share_read', 'share_write', 'share_export', 'share_import', 'handoff_offer', 'handoff_take',
     ]);
     // 批次14：措辞为「优先使用本工具 + 未命中/不可用再回退」，不是硬禁用
     const recallDesc = body.result.tools.find((t) => t.name === 'recall_memory')?.description ?? '';
@@ -1457,7 +1457,7 @@ describe('批次44-D5-4：recall_memory(scope=session)（HTTP 8204 端到端）'
   it('tools/list 已是 21 个工具（新增 4 个会话共享 + forget）；recall/write schema 含 session_id；instructions 点名会话视图', async () => {
     const list = await rpc('tools/list');
     const tools = list.tools as Array<{ name: string; inputSchema: { properties: Record<string, unknown> } }>;
-    expect(tools.map((t) => t.name)).toHaveLength(26); // R3 + Phase 2 + forget_session + share_* ×5
+    expect(tools.map((t) => t.name)).toHaveLength(28); // R3 + Phase 2 + forget_session + share_* ×5
     const props = tools.find((t) => t.name === 'recall_memory')!.inputSchema.properties;
     expect(props).toHaveProperty('scope');
     expect(props).toHaveProperty('session_id');
@@ -1504,9 +1504,10 @@ describe('批次44-D5-4：recall_memory(scope=session)（HTTP 8204 端到端）'
     expect(sc.background.candidates).toBe(0);
     const audits = await storage.queryAudit({ request_id: (out.result.structuredContent as { request_id: string }).request_id });
     // P1-9：同一 request_id 现在有两条——会话召回审计 + MCP 侧分段耗时埋点。
-    // 后者只带 gate/tool/render/total 四个数字，不参与业务语义；断言按 action 区分而不是只数条数。
-    expect(audits.map((a) => a.action).sort()).toEqual(['mcp_timing', 'recall']);
-    const sessionAudit = audits.find((a) => a.action !== 'mcp_timing');
+    // ECHO-LOOP v2（E0）：另加一条 echo_profile_decision（判档决策，只记客户端/档位/通道，不含正文）。
+    // 断言按 action 区分而不是只数条数。
+    expect(audits.map((a) => a.action).sort()).toEqual(['echo_profile_decision', 'mcp_timing', 'recall']);
+    const sessionAudit = audits.find((a) => a.action === 'recall');
     expect(sessionAudit?.detail).toMatchObject({ scope: 'session', session_id: 'S-HTTP', hits: 2 });
     expect((await storage.queryAudit({ action: 'recall' })).length).toBe(before + 1);
   });
@@ -1768,7 +1769,7 @@ describe('批次47：L1 工具描述首步召回 + L2 会话门禁（HTTP 8204�
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     });
     const tools = ((await res.json()) as { result: { tools: Array<{ name: string; description: string }> } }).result.tools;
-    expect(tools).toHaveLength(26);
+    expect(tools).toHaveLength(28);
     const recall = tools.find((t) => t.name === 'recall_memory')!;
     expect(recall.description).toContain('🔴【本会话第一步】');
     expect(recall.description).toContain('优先使用本工具'); // 原描述保留

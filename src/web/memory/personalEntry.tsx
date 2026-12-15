@@ -11,6 +11,7 @@ import { loadPersonalSnapshot } from '../shared/personalPort.ts';
 import { useHostTheme } from '../shared/hostTheme.ts';
 import type { PersonalSnapshot } from '../../core/memagent/personal.ts';
 import { PersonalMemoryPane } from './PersonalMemoryPane.tsx';
+import { DerivedProfileStrip } from './DerivedProfileStrip.tsx';
 import './memoryManagement.css'; // 仅取 .mm-app 全页容器样式（pane 需要一个 flex 列宿主）
 
 export function PersonalMemoryStandalonePage() {
@@ -18,6 +19,7 @@ export function PersonalMemoryStandalonePage() {
   const pm = useKernelLoad<PersonalSnapshot>('personal-standalone', loadPersonalSnapshot);
   return (
     <div className="mm-app mm-personal-app" data-testid="pm-page">
+      <DerivedProfileStrip />
       <PersonalMemoryPane
         phase={pm.phase}
         data={pm.data}

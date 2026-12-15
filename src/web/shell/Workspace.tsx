@@ -34,6 +34,7 @@ import { loadLayerPanel, type LayerPanelView } from './layers.ts';
 import { strataViewFromOverview, type StrataScaleView } from './strataScale.ts';
 import { StrataScale } from './StrataScale.tsx';
 import { ShellStatusCard } from './ShellStatusCard.tsx';
+import { EchoInboxPanel } from './EchoInboxPanel.tsx';
 import { loadNavCounts, type NavCounts } from './navCounts.ts';
 import { SELECTION_MSG, parseSelection, type SelectionPayload } from '../shared/selectionChannel.ts';
 import { NAV_COUNT_MSG, parseNavCount } from '../shared/navCountChannel.ts';
@@ -143,6 +144,8 @@ export function Workspace() {
   /** 快捷键帮助浮层（F1 / ?） */
   const [keysOpen, setKeysOpen] = useState(false);
   const [navCollapsed, setNavCollapsed] = useState(false);
+  /** E6：回执收件箱侧栏（系统级只读，默认收起；Ctrl 快捷键不占用） */
+  const [inboxOpen, setInboxOpen] = useState(false);
   // 用户 2026-11-16 要求：属性检查器默认收起，需要时由 QAT / 右侧竖条 / 右键菜单显式展开
   const [inspCollapsed, setInspCollapsed] = useState(true);
   const [taskOpen, setTaskOpen] = useState(false);
@@ -1351,6 +1354,15 @@ export function Workspace() {
             {c.kbd && <span className="cb-kbd">{c.kbd}</span>}
           </button>
         ))}
+        {/* E6：回执收件箱（系统级只读侧栏；与 Agent 无关，所有客户端共用 8204 审计） */}
+        <button
+          type="button"
+          className={`cb-icon${inboxOpen ? ' active' : ''}`}
+          data-testid="cmdbar-echo-inbox"
+          title="回执收件箱（回执覆盖率 / 回执流 / 自动动作撤销）"
+          aria-label="回执收件箱"
+          onClick={() => setInboxOpen((v) => !v)}
+        >🧾</button>
         {/* 批次53：命令条右侧「命令 Ctrl K」按钮已取消（用户 2026-11-21）；命令面板仍由 Ctrl+K 与标题栏搜索框打开 */}
         {/* 批次58：系统状态常驻命令条右端（用户 2026-11-21：原「系统在线」位置直接显示完整端点串） */}
         <ShellStatusCard endpoint={{ tone: healthTone, detail: healthDetail, session: sessionWord }} />
@@ -1731,6 +1743,7 @@ export function Workspace() {
       {/* 登录改弹窗：标题栏工具簇 / 登录状态处两处入口共用这一个实例 */}
       <ShellLoginDialog open={loginOpen} onClose={() => setLoginOpen(false)} onSession={onLoginSession} />
       {/* v5：Ctrl+K 命令面板 —— 原菜单栏 + Ribbon 全量命令的常驻入口 */}
+      <EchoInboxPanel open={inboxOpen} onClose={() => setInboxOpen(false)} />
       <CommandPalette open={palOpen} items={paletteItems} onClose={() => setPalOpen(false)} />
       {/* v5：快捷键帮助浮层（F1 / ?） */}
       {keysOpen && (

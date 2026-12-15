@@ -86,7 +86,12 @@ function parseRecallResult(obj) {
     const j = JSON.parse(outText.substring(jsonStart, jsonEnd));
     if (!j.request_id || !Array.isArray(j.hits)) return null;
     const hits = j.hits.map(h => ({ mem_id: h.mem_id }));
-    return { request_id: j.request_id, hits };
+    // E1：回执（ERP-1）由服务端签发在 display.receipt；缺它就是没有可上报的回执通道，不自行编 id。
+    const rc = j?.display?.receipt;
+    const receipt = rc && typeof rc.receipt_id === 'string' && /^rcp_[0-9a-f]{32}$/.test(rc.receipt_id)
+      ? { receipt_id: rc.receipt_id, recall_id: typeof rc.recall_id === 'string' ? rc.recall_id : j.request_id }
+      : null;
+    return { request_id: j.request_id, hits, receipt };
   } catch {
     return null;
   }
@@ -183,6 +188,57 @@ function collectExplicitMemIds(lines) {
   return explicit;
 }
 
+// ── S10 纠正检测（E1） ────────────────────────────────────────────────────
+// 规则与内核 autoFeedbackPolicy.detectTextCorrection 同口径：只认短句纠正词，长段落不判。
+// 归因：取纠正前最近一条 assistant 正文里的 [n]；没有 [n] 且本次命中唯一时才归到那一条，
+// 否则**不猜**（cited 留空，服务端按「定位不到」处理）。
+const CORRECTION_MAX_TURNS = 3;
+const CORRECTION_RE = /不对|不是这个|不是这条|不是这样|已经改(过|了)|改过了|说错|记错/;
+
+function isCorrectionText(text) {
+  const t = typeof text === 'string' ? text.trim() : '';
+  if (!t || t.length > 80) return false;
+  if (CORRECTION_RE.test(t)) return true;
+  return /^不是[吧啊呀。！!，,\s]*$/.test(t);
+}
+
+function userMessageText(obj) {
+  if (obj?.type !== 'message' || obj.role !== 'user' || !Array.isArray(obj.content)) return '';
+  return obj.content.filter(c => c?.type === 'input_text').map(c => c.text || '').join('\n');
+}
+
+/** 返回 { corrected, cited: [mem_id] } —— cited 为空表示不猜 */
+function collectCorrection(lines, hits) {
+  let userTurns = 0;
+  let correctedAt = -1;
+  for (let i = lines.length - 1; i >= 0 && userTurns < CORRECTION_MAX_TURNS; i -= 1) {
+    let obj;
+    try { obj = JSON.parse(lines[i]); } catch { continue; }
+    const text = userMessageText(obj);
+    if (!text) continue;
+    userTurns += 1;
+    if (isCorrectionText(text)) { correctedAt = i; break; }
+  }
+  if (correctedAt < 0) return { corrected: false, cited: [] };
+  // 纠正前最近一条 assistant 正文（即被纠正的那次回答）
+  let refs = [];
+  for (let i = correctedAt - 1; i >= 0; i -= 1) {
+    let obj;
+    try { obj = JSON.parse(lines[i]); } catch { continue; }
+    if (obj?.type === 'message' && obj.role === 'assistant' && Array.isArray(obj.content)) {
+      const text = obj.content.filter(c => c?.type === 'output_text').map(c => c.text || '').join('\n');
+      if (text) { refs = extractNRefs(text); break; }
+    }
+  }
+  const cited = [];
+  for (const n of refs) {
+    const hit = hits[n - 1];
+    if (hit && hit.mem_id && !cited.includes(hit.mem_id)) cited.push(hit.mem_id);
+  }
+  if (cited.length === 0 && hits.length === 1 && hits[0]?.mem_id) cited.push(hits[0].mem_id);
+  return { corrected: true, cited };
+}
+
 // ── MCP 调用 ─────────────────────────────────────────────────────────────
 function tokenFile() {
   if (process.env.MEMAGENT_MCP_TOKEN_FILE) return process.env.MEMAGENT_MCP_TOKEN_FILE;
@@ -234,6 +290,22 @@ async function submitOneFeedback(token, sid, memId, requestId, rpcId) {
   return fb.raw;
 }
 
+/** ERP-1 回执上报（S10 correction / S1 cited；服务端幂等，重复不重复计分） */
+async function postReceipt(token, receipt, cited, kind) {
+  const base = MCP_URL.replace(/\/mcp\/?$/, '');
+  const url = `${base}/recall/${encodeURIComponent(receipt.recall_id)}/receipt`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+    body: JSON.stringify({
+      receipt_id: receipt.receipt_id, recall_id: receipt.recall_id, kind, cited,
+    }),
+    signal: AbortSignal.timeout(HOOK_TIMEOUT_MS),
+  });
+  const text = await res.text().catch(() => '');
+  return { ok: res.ok, status: res.status, body: String(text).slice(0, 160) };
+}
+
 // ── 主流程 ──────────────────────────────────────────────────────────────
 async function main() {
   audit(JSON.stringify({ at: new Date().toISOString(), decision: 'invoked' }));
@@ -268,7 +340,9 @@ async function main() {
 
   // ③ 提取 [n] 引用
   const nRefs = extractNRefs(assistantText);
-  if (nRefs.length === 0) { pass('pass:no-refs'); return; }
+  // ③b S10：纠正检测（没有 [n] 也要回执；规格 §8.5）
+  const correction = collectCorrection(lines, recallData.hits);
+  if (nRefs.length === 0 && !correction.corrected) { pass('pass:no-refs'); return; }
 
   // ④ 排除显式表态条目
   const explicitSet = collectExplicitMemIds(lines);
@@ -281,23 +355,42 @@ async function main() {
     if (explicitSet.has(hit.mem_id) || explicitSet.has('idx:' + n)) continue;
     candidates.push({ mem_id: hit.mem_id, n });
   }
-  if (candidates.length === 0) { pass('pass:all-explicit'); return; }
   // 防刷护栏
   const toSubmit = candidates.slice(0, MAX_FB_PER_ROUND);
   if (candidates.length > MAX_FB_PER_ROUND) {
     log(`warn: ${candidates.length} candidates truncated to ${MAX_FB_PER_ROUND}`);
   }
 
-  // ⑤ 批量提交 implicit feedback（fail-open，单条失败不影响后续）
-  // 前置检查：token 与 loopback（只检查一次）
+  // ⑤ 前置检查：token 与 loopback（回执与反馈共用，只检查一次）
   let tokenText = '';
   try {
     tokenText = readFileSync(tokenFile(), 'utf8').trim();
   } catch { /* token 缺失 → 全部 fail-open */ }
   if (!tokenText || !isLoopback(MCP_URL)) {
     const tag = !tokenText ? 'skip:token-missing' : 'skip:non-loopback';
-    audit(JSON.stringify({ at: new Date().toISOString(), decision: tag, candidates: candidates.length }));
+    audit(JSON.stringify({ at: new Date().toISOString(), decision: tag, candidates: candidates.length, corrected: correction.corrected }));
     pass(tag);
+    return;
+  }
+
+  // ⑤a S10：纠正回执（ERP-1，fail-open；没有签发回执就不上报，不自己编 id）
+  let correctionStatus = correction.corrected ? 'skip:no-receipt' : 'none';
+  if (correction.corrected && recallData.receipt) {
+    try {
+      const r = await postReceipt(tokenText, recallData.receipt, correction.cited, 'correction');
+      correctionStatus = r.ok ? 'accepted' : `http:${r.status}`;
+    } catch (e) {
+      correctionStatus = 'error';
+      log(`correction-error: ${String(e?.message || e).slice(0, 80)}`);
+    }
+    audit(JSON.stringify({
+      at: new Date().toISOString(), decision: 'correction',
+      status: correctionStatus, cited: correction.cited.length,
+    }));
+  }
+
+  if (candidates.length === 0) {
+    pass(correction.corrected ? `correction:${correctionStatus}` : 'pass:all-explicit');
     return;
   }
 
@@ -335,6 +428,18 @@ async function main() {
     }
   }
 
+  // ⑤c S1：cited 回执（与上面 feedback 工具双写；服务端幂等去重，策略侧同码不重复计分）
+  let citedStatus = 'none';
+  if (recallData.receipt && toSubmit.length > 0) {
+    try {
+      const r = await postReceipt(tokenText, recallData.receipt, toSubmit.map(c => c.mem_id), 'cited');
+      citedStatus = r.ok ? 'accepted' : `http:${r.status}`;
+    } catch (e) {
+      citedStatus = 'error';
+      log(`cited-error: ${String(e?.message || e).slice(0, 80)}`);
+    }
+  }
+
   const tag = submitted > 0 ? `submitted:${submitted}` : (dupCount > 0 ? `duplicate:${dupCount}` : 'all-failed');
   audit(JSON.stringify({
     at: new Date().toISOString(),
@@ -342,6 +447,8 @@ async function main() {
     submitted, dupCount, errCount,
     totalCandidates: candidates.length,
     submittedMemIds: toSubmit.map(c => c.mem_id),
+    correction: correctionStatus,
+    cited_receipt: citedStatus,
   }));
   pass(tag);
 }

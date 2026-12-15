@@ -196,7 +196,9 @@ Agent 标准写入动作改为四步，粒度是「一条记忆」：
 
 ### 12.1 何时调用
 
-- 用户说「继续上次 / 接着之前 / 从另一个 Agent 接手 / 不要重新介绍背景」→ 优先 `handoff_context`；它是召回等价入口，调用后无需再补 `recall_memory`。
+- **零粘贴交接 V2（本机多 Agent 首选）**：用户说「交接 / 交班 / 交给另一个 Agent / 落盘后交接」→ 调 `handoff_offer(objective=<一句话目标>)`，系统把当前会话登记为待接手项（不返回口令、不写正文）。另一 Agent 说「接手 / 接手 P1 / 继续上次交接的任务」→ 调 `handoff_take(project_id?)` 原子领取并一次拿到交接包。**全程不让用户复制粘贴、不去网页、不选会话/预算**。对方连不上本机 MCP（跨设备/跨记忆库）才退回下方 V1.1 口令串。
+- 用户说「继续上次 / 接着之前 / 从另一个 Agent 接手 / 不要重新介绍背景」（无「交接/接手」登记语义）→ 优先 `handoff_context`；它是召回等价入口，调用后无需再补 `recall_memory`。`handoff_take` 报「无可领取任务」时如实转告，不得改调 `handoff_context` 打分兜底。
+- **接手口令 V1.1（精确接手）**：收到「接手 `<project_id>` / `<session_id>` / 指纹:`<12位hex>` / 目标:`<一句话>`」时，解析四字段后调 `handoff_context(project_id, session_ids=[...], expected_fingerprint=<指纹>, query=<目标>)`。服务端复算定位指纹（SHA-256(project + 排序 session) 前 12 位），不符或无项目/无会话直接拒绝。**不得**默认取第一个项目、不得按目标文字打分兜底、不得去掉 `expected_fingerprint` 绕过校验；被拒时如实请对方重新生成接手串。普通「继续上次」没有口令时才走宽松路径。
 - 普通项目问答仍先 `recall_memory`；已知 `session_id` 的精确回溯用 `recall_memory(scope='session')`，不要拿项目召回冒充会话历史。
 - `list_sessions` / `get_session` 用于发现与查看；`get_session(include_turns=true)` 对 team 非 owner 只返回摘要，`turns=[]` 并带 `team_summary_only`，不要自行补编轮次。
 

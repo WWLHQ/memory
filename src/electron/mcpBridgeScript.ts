@@ -63,7 +63,12 @@ function token() {
 // 桥接脚本因此记住 initialize 回包里的会话头，后续调用一律带上；否则声明了 strict 也会被
 // 服务端按「不可靠会话」跳过门禁（mcpHttp.ts#handleRpc 的 reliable 判定）。
 let sessionId = '';
-function post(payload) {
+// ECHO-LOOP v2（E0）ERP-1：召回回执 + 轮次递增，随后续 tools/call 注入。
+// 服务端据此把「召回后同会话继续干活」记成 S9 弱正信号；没有回执时一律不带（不猜）。
+let lastReceipt = '';
+let lastRecall = '';
+let turn = 0;
+function post(payload, extraHeaders) {
   return new Promise((resolve) => {
     const url = new URL(ENDPOINT);
     const body = JSON.stringify(payload);
@@ -77,6 +82,7 @@ function post(payload) {
       'x-memagent-recall-gate': 'strict',
     };
     if (sessionId) headers['Mcp-Session-Id'] = sessionId;
+    if (extraHeaders) for (const k of Object.keys(extraHeaders)) headers[k] = extraHeaders[k];
     const req = http.request({
       hostname: url.hostname, port: url.port, path: url.pathname + url.search, method: 'POST',
       headers,
@@ -105,12 +111,39 @@ function sseToJson(text) {
   return out;
 }
 
+// 从 tools/call 回包里取本次召回签发的回执 id（只认 structuredContent.display.receipt）。
+function captureReceipt(list) {
+  for (const one of list) {
+    const r = one && one.result;
+    const d = r && r.structuredContent && r.structuredContent.display;
+    const rid = d && d.receipt && d.receipt.receipt_id;
+    if (typeof rid === 'string' && /^rcp_[0-9a-f]{32}$/.test(rid)) {
+      lastReceipt = rid;
+      // 回执 id = sha256(recall_id) 截断，不可反推 → 一并记住 recall_id 供服务端定位审计。
+      const recallId = d.echo && d.echo.request_id;
+      if (typeof recallId === 'string' && recallId) lastRecall = recallId;
+    }
+  }
+}
+
 async function handle(msg) {
-  const r = await post(msg);
+  const extra = {};
+  const isCall = msg && msg.method === 'tools/call';
+  if (isCall) {
+    turn += 1;
+    extra['X-Memagent-Turn'] = String(turn);
+    if (sessionId) extra['X-Memagent-Session'] = sessionId;
+    if (lastReceipt) extra['X-Memagent-Receipt'] = lastReceipt;
+    if (lastRecall) extra['X-Memagent-Recall'] = lastRecall;
+  }
+  const r = await post(msg, isCall ? extra : null);
   if (r.status === 200) {
     const direct = (() => { try { return [JSON.parse(r.text.trim())]; } catch (e) { return null; } })();
     const list = direct || sseToJson(r.text);
     if (list.length === 0) { emitJson({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: '空响应（端点未返回 JSON）' } }); return; }
+    // X-Memagent-Session 直接沿用服务端签发的 Mcp-Session-Id（同一桥接进程稳定，客户端重启即换新），
+    // 不额外发明一套会话 id，避免与服务端口径分叉。
+    if (isCall) captureReceipt(list);
     for (const one of list) emitJson(one);
     return;
   }

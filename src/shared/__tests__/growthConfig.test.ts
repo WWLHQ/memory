@@ -10,6 +10,7 @@ import {
   resolveScheduleExpr, validEvolutionConfig, validFeedbackPolicy, validRecallWeights, validThresholds,
   validateScheduleExpr, validWeights, minIntervalMinutes, EVOLUTION_MODES,
   DEFAULT_SCORE_SHAPE, LEGACY_SCORE_SHAPE, validScoreShape,
+  DEFAULT_ECHO_LOOP, normalizeEchoLoop,
 } from '../growthConfig.ts';
 import {
   MIN_NEGATIVES, MIN_SAMPLES, RECALL_SUGGEST_MIN_RECALLS, RECALL_SUGGEST_WINDOW_DAYS,
@@ -46,14 +47,14 @@ describe('growthConfig 单一真源', () => {
 
   it('衰减不可停：schedule.decay=false 被忽略（R5）', () => {
     expect(normalizeGrowthConfig({ schedule: { decay: false, archive: false } }).schedule)
-      .toEqual({ decay: true, verdict_reminder: true, self_growth: true, archive: false });
+      .toEqual({ decay: true, verdict_reminder: true, self_growth: true, archive: false, sleep: true });
   });
 
   it('合法自定义配置原样保留', () => {
     const custom = {
       weights: { semantic: 0.40, keyword: 0.20, entity: 0.15, structure: 0.05, llm_judge: 0.20 },
       thresholds: { L1: 0.60, L2: 0.65, L3: 0.70, L4: 0.75, L5: 0.80, L6: 0.80 },
-      schedule: { decay: true, verdict_reminder: false, self_growth: true, archive: false },
+      schedule: { decay: true, verdict_reminder: false, self_growth: true, archive: false, sleep: true },
       // 批次61 GAP-1：recall_weights 为必填项——合法值必须逐字保留，不被回退覆盖
       recall_weights: { w_f: 0.40, w_i: 0.25, w_c: 0.15, w_a: 0.20 },
       // 批次61 GAP-2：feedback_policy 同理，显式启用的策略不得被 normalize 关掉
@@ -65,11 +66,14 @@ describe('growthConfig 单一真源', () => {
       ...custom, evolution: DEFAULT_EVOLUTION, schedule_exprs: DEFAULT_SCHEDULE_EXPRS, mode_dispatch: null,
       // 2026-12-05：score_shape 为必填项，未给出时取默认（δ=0.10 / κ=0）
       score_shape: DEFAULT_SCORE_SHAPE,
+      // ECHO-LOOP v2：echo 为必填块，未给出时取默认（回执/档案 shadow，回显 classic）
+      echo: DEFAULT_ECHO_LOOP,
     });
   });
 
-  it('调度任务真源（A23.2）：四项齐全、cron 全部可解析、衰减不可停', () => {
-    expect(SCHEDULE_TASKS.map((t) => t.key)).toEqual(['decay', 'verdict_reminder', 'self_growth', 'archive']);
+  it('调度任务真源（A23.2）：五项齐全、cron 全部可解析、衰减不可停', () => {
+    // ECHO-LOOP v2（E5）：新增 sleep（每日 03:00 睡眠闭环）；其余四项顺序与语义不变。
+    expect(SCHEDULE_TASKS.map((t) => t.key)).toEqual(['decay', 'verdict_reminder', 'self_growth', 'archive', 'sleep']);
     for (const t of SCHEDULE_TASKS) {
       expect(parseCron(t.expr), `${t.key} 的 cron 必须可解析`).not.toBeNull();
       expect(t.when.length).toBeGreaterThan(0);
@@ -368,5 +372,41 @@ describe('M0 schedule_exprs 调度表达式', () => {
     expect(minIntervalMinutes('0 3 * * 0')).toBe(10080);
     expect(minIntervalMinutes('0 2 * * *')).toBe(1440);
     expect(minIntervalMinutes('0 2 1 * *')).toBeGreaterThanOrEqual(28 * 1440);
+  });
+});
+
+describe('ECHO-LOOP v2 配置（E0）：默认值 = 方案 §6.3，逐字段回落', () => {
+  it('缺省整块 → 方案默认（回执 shadow / 能力档案 shadow / classic / 投影 shadow / 探索 5%）', () => {
+    const cfg = normalizeGrowthConfig(null);
+    expect(cfg.echo.receipt_mode).toBe('shadow');
+    expect(cfg.echo.agent_profile).toBe('shadow');
+    expect(cfg.echo.echo_style).toBe('classic');
+    expect(cfg.echo.projection).toBe('shadow');
+    expect(cfg.echo.explore_ratio).toBe(0.05);
+    expect(cfg.echo.lifecycle_auto).toEqual(DEFAULT_ECHO_LOOP.lifecycle_auto);
+    expect(cfg.echo.lifecycle_auto.t2).toBe('manual');
+    expect(cfg.echo.profile_derive).toBe(false);
+  });
+
+  it('用户调好的字段保留，只把非法字段回落默认', () => {
+    const got = normalizeEchoLoop({
+      receipt_mode: 'active', echo_style: 'glance-v2', projection: 'bogus',
+      lifecycle_auto: { mode: 'active', t1: 'active', daily_quota_per_project: 0 },
+    });
+    expect(got.receipt_mode).toBe('active');
+    expect(got.echo_style).toBe('glance-v2');
+    expect(got.projection).toBe('shadow');
+    expect(got.lifecycle_auto.mode).toBe('active');
+    expect(got.lifecycle_auto.t1).toBe('active');
+    expect(got.lifecycle_auto.daily_quota_per_project).toBe(20);
+    // T2 永远手动：账本里写什么都不会变成自动
+    expect(got.lifecycle_auto.t2).toBe('manual');
+    expect(got.agent_profile).toBe('shadow');
+  });
+
+  it('账本读取：无 echo 字段的旧记录 → 默认块（行为与改造前一致）', () => {
+    const legacy = { weights: DEFAULT_WEIGHTS, thresholds: DEFAULT_THRESHOLDS };
+    const cfg = normalizeGrowthConfig(legacy);
+    expect(cfg.echo.receipt_mode).toBe('shadow');
   });
 });

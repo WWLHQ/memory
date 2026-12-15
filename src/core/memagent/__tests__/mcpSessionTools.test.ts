@@ -15,10 +15,13 @@ import { SqliteStorage } from '../sqliteStorage.ts';
 import { SessionStore } from '../sessionStore.ts';
 import type { SessionTurnInput } from '../sessionTypes.ts';
 import { DEFAULT_MCP_ACCOUNT, type ScopeAccount } from '../mcpAuth.ts';
+import { takeoverFingerprint } from '../takeoverCommand.ts';
 import {
   runForgetSessionTool,
   runGetSessionTool,
   runHandoffContextTool,
+  runHandoffOfferTool,
+  runHandoffTakeTool,
   runListSessionsTool,
   runShareSessionTool,
 } from '../mcpSessionTools.ts';
@@ -235,6 +238,97 @@ describe('会话共享 MCP 工具（Phase 2）', () => {
     expect(small.pack.warnings.some((w) =>
       w.code === 'budget_trimmed' || w.code === 'budget_hard_truncated')).toBe(true);
     expect(small.pack.omitted.length).toBeGreaterThan(0);
+  });
+
+  it('handoff_context 精确接手：指纹匹配放行；错指纹/缺项目/缺会话一律拒绝（不打分兜底）', async () => {
+    const { store, storage } = makeStore();
+    const a = seedSession(store, { key: 'a', owner: 'u1', visibility: 'private' });
+    const b = seedSession(store, { key: 'b', owner: 'u1', visibility: 'private' });
+    const fp = takeoverFingerprint('P1', [a]);
+
+    // 正向：口令四字段里的定位指纹与请求一致 → 放行，且审计双写照常。
+    const ok = await runHandoffContextTool(store, storage, {
+      project_id: 'P1', session_ids: [a], expected_fingerprint: fp, query: '继续',
+    }, U1, { now: NOW });
+    expect(ok.pack.ok).toBe(true);
+    expect(ok.pack.sessions.map((s) => s.session_id)).toEqual([a]);
+    expect(ok.text).toContain('[SESSION_PACK_V1]');
+
+    // 错指纹：目标文字/会话换了但指纹没重算 → 拒绝，不生成包。
+    await expect(runHandoffContextTool(store, storage, {
+      project_id: 'P1', session_ids: [b], expected_fingerprint: fp,
+    }, U1, { now: NOW })).rejects.toThrow(/指纹不符/);
+
+    // 大小写/全角归一：大写指纹应视为同一串。
+    const upper = await runHandoffContextTool(store, storage, {
+      project_id: 'P1', session_ids: [a], expected_fingerprint: fp.toUpperCase(),
+    }, U1, { now: NOW });
+    expect(upper.pack.ok).toBe(true);
+
+    // 第①关：带指纹但缺 project / 缺 session → 明确拒绝，不默认第一个项目、不打分兜底。
+    await expect(runHandoffContextTool(store, storage, {
+      session_ids: [a], expected_fingerprint: fp,
+    }, U1, { now: NOW })).rejects.toThrow(/须显式传 project_id/);
+    await expect(runHandoffContextTool(store, storage, {
+      project_id: 'P1', query: 'a', expected_fingerprint: fp,
+    }, U1, { now: NOW })).rejects.toThrow(/须显式传 session_ids/);
+
+    // 失败调用不写交接审计（只有正向那次 + 大写那次成功）。
+    const audits = await storage.queryAudit({ action: 'session_handoff', limit: 10 });
+    expect(audits).toHaveLength(2);
+  });
+
+  describe('零粘贴交接（offer / take）', () => {
+    it('A 一句话登记 → B 一句话领取 → 一次拿到精确交接包（无口令）', async () => {
+      const { store, storage } = makeStore();
+      const sid = seedSession(store, { key: 'offer-a', owner: 'u1', visibility: 'private' });
+
+      const offered = await runHandoffOfferTool(store, {
+        project_id: 'P1', session_ids: [sid], objective: '接手零粘贴交接', target_agent: 'claude-code',
+      }, U1, { now: NOW, client: 'codex' });
+      expect(offered.ok).toBe(true);
+      expect(offered.offer.fingerprint).toBe(takeoverFingerprint('P1', [sid]));
+      expect(offered.offer.status).toBe('pending');
+      expect(JSON.stringify(offered)).not.toMatch(/SESSION_PACK_V1/); // 登记不返回正文
+
+      const taken = await runHandoffTakeTool(store, storage, { project_id: 'P1', agent: 'claude-code' }, U1, { now: NOW });
+      expect(taken.ok).toBe(true);
+      expect(taken.pack.sessions.map((s) => s.session_id)).toEqual([sid]);
+      expect(taken.text).toContain('[SESSION_PACK_V1]');
+      expect(store.listHandoffOffers({ project_id: 'P1', status: 'pending' })).toHaveLength(0);
+    });
+
+    it('无可领任务 → 明确拒绝，不打分兜底；target_agent 不匹配不领走', async () => {
+      const { store, storage } = makeStore();
+      await expect(runHandoffTakeTool(store, storage, { project_id: 'P1' }, U1, { now: NOW }))
+        .rejects.toThrow(/没有可领取的待接手任务/);
+      const sid = seedSession(store, { key: 'offer-b', owner: 'u1', visibility: 'private' });
+      await runHandoffOfferTool(store, { project_id: 'P1', session_ids: [sid], objective: 'x', target_agent: 'codex' }, U1, { now: NOW });
+      await expect(runHandoffTakeTool(store, storage, { project_id: 'P1', agent: 'other' }, U1, { now: NOW }))
+        .rejects.toThrow(/没有可领取的待接手任务/);
+      expect(store.listHandoffOffers({ status: 'pending' })).toHaveLength(1);
+    });
+
+    it('登记时越权项目/不可见会话直接拒绝，不静默入队', async () => {
+      const { store } = makeStore();
+      const foreign = { ...U1, scope_project_ids: ['P2'] };
+      await expect(runHandoffOfferTool(store, { project_id: 'P1', objective: 'x' }, foreign, { now: NOW }))
+        .rejects.toThrow(/作用域不含项目/);
+      seedSession(store, { key: 'other', owner: 'u2', visibility: 'private' });
+      const outsider = { ...U1, is_admin: false };
+      await expect(runHandoffOfferTool(store, {
+        project_id: 'P1', session_ids: ['SES0000000000000000000001'], objective: 'x',
+      }, outsider, { now: NOW })).rejects.toThrow(/不可见/);
+      expect(store.listHandoffOffers()).toHaveLength(0);
+    });
+
+    it('遗漏 session_ids 时取最近一个可见会话，仍生成正确指纹', async () => {
+      const { store } = makeStore();
+      const sid = seedSession(store, { key: 'offer-c', owner: 'u1', visibility: 'private' });
+      const out = await runHandoffOfferTool(store, { project_id: 'P1', objective: '继续' }, U1, { now: NOW });
+      expect((out.offer.session_ids as string[])).toEqual([sid]);
+      expect(out.offer.fingerprint).toBe(takeoverFingerprint('P1', [sid]));
+    });
   });
 
   it('share_session：owner 可改可见性/置顶；非 owner 拒绝；审计只记 from/to', async () => {

@@ -74,6 +74,8 @@ export interface SessionBackfillResp {
 export interface SessionHandoffResp {
   ok: boolean;
   pack?: HandoffPack;
+  /** 服务端用定位字段算好的接手串（含 12 位指纹）；浏览器不重复实现 SHA-256。 */
+  takeover_command?: string;
   error?: string;
 }
 

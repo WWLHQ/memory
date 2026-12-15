@@ -21,7 +21,7 @@ export const LAYERS = ['L1', 'L2', 'L3', 'L4', 'L5', 'L6'] as const;
 export type Layer = (typeof LAYERS)[number];
 export type LayerThresholds = Record<Layer, number>;
 
-export const SCHEDULE_KEYS = ['decay', 'verdict_reminder', 'self_growth', 'archive'] as const;
+export const SCHEDULE_KEYS = ['decay', 'verdict_reminder', 'self_growth', 'archive', 'sleep'] as const;
 export type ScheduleKey = (typeof SCHEDULE_KEYS)[number];
 export type ScheduleFlags = Record<ScheduleKey, boolean>;
 
@@ -149,7 +149,7 @@ export const DEFAULT_THRESHOLDS: LayerThresholds = {
 };
 
 export const DEFAULT_SCHEDULE_FLAGS: ScheduleFlags = {
-  decay: true, verdict_reminder: true, self_growth: true, archive: true,
+  decay: true, verdict_reminder: true, self_growth: true, archive: true, sleep: true,
 };
 
 /**
@@ -172,6 +172,9 @@ export const SCHEDULE_TASKS: readonly ScheduleTaskSpec[] = [
   { key: 'verdict_reminder', label: '冲突裁决提醒', when: '每日 08:00', expr: '0 8 * * *', required: false },
   { key: 'self_growth', label: '自生长（权重回归）', when: '每周日 03:00', expr: '0 3 * * 0', required: false },
   { key: 'archive', label: '冷记忆归档', when: '每月 1 日 04:00', expr: '0 4 1 * *', required: false },
+  // ECHO-LOOP v2（E5）：睡眠闭环——回执补偿 / 效用重算 / T1 合并归档 / 冲突候选 / 复活 / GC 演算。
+  // 与 decay（02:00）错开一小时：decay 先完成年龄口径的冷热迁移，睡眠轮再按新状态收敛。
+  { key: 'sleep', label: '记忆睡眠闭环（回执补偿/效用重算/自动归档/复活）', when: '每日 03:00', expr: '0 3 * * *', required: false },
 ];
 
 // ==================== M0：自我进化配置（可配项 + 护栏） ====================
@@ -375,7 +378,7 @@ export const DEFAULT_SCHEDULE_EXPRS: ScheduleExprs = SCHEDULE_TASKS.reduce<Sched
  * 自生长/归档 给 1 天：进化轮要读全量审计并做离线评估，过密无意义且会污染审计。
  */
 export const SCHEDULE_MIN_INTERVAL_MIN: Record<ScheduleKey, number> = {
-  decay: 15, verdict_reminder: 15, self_growth: 1440, archive: 1440,
+  decay: 15, verdict_reminder: 15, self_growth: 1440, archive: 1440, sleep: 1440,
 };
 
 /** 连续取 4 次到期，返回最小相邻间隔（分钟）；非法/不可达 → null */
@@ -520,6 +523,90 @@ export function normalizeModeDispatch(v: unknown): ModeDispatchSnapshot | null {
   };
 }
 
+/* ==================== ECHO-LOOP v2（2026-12-15，specs/tasks/ECHO-LOOP-V2.md §6.3） ==================== */
+
+/** 布尔型档位：off = 不跑；shadow = 只写审计不生效；active = 生效 */
+export type EchoSwitchMode = 'off' | 'shadow' | 'active';
+
+export interface EchoLifecycleAuto {
+  /** 总闸：off/shadow/active；off 时自动层零写入且行为与改造前逐字一致（V2-10） */
+  mode: EchoSwitchMode;
+  /** T0 低风险即时动作（utility 投影 / 冷热降档 / 候选抑制） */
+  t0: 'off' | 'active';
+  /** T1 中风险动作（精确合并 / 冷归档 / 过时隔离）：shadow 24h 后自动 */
+  t1: 'shadow' | 'active';
+  /** T2 高风险动作：永不由自动层执行 */
+  t2: 'manual';
+  daily_quota_per_project: number;
+  daily_impact_ratio: number;
+  per_memory_cooldown_h: number;
+  verify_days: number;
+}
+
+export interface EchoLoopConfig {
+  /** 回执协议 ERP-1（E0）：off 不签票；shadow 签票+审计但不计分；active 正常消费 */
+  receipt_mode: EchoSwitchMode;
+  /** 能力档案 ACP-1（E0）：shadow 只审计协商结果，active 才让档案影响判档 */
+  agent_profile: EchoSwitchMode;
+  /** 回显文风（E3）：classic = 改造前七段；glance-v2 = 六态优先（默认 classic，验收后再切） */
+  echo_style: 'classic' | 'glance-v2';
+  /** 效用分投影（E2）：off/shadow/active；默认 shadow（只写快照不改排序） */
+  projection: EchoSwitchMode;
+  /** 探索流量比例（D3 建议 5%） */
+  explore_ratio: number;
+  lifecycle_auto: EchoLifecycleAuto;
+  /** 用户/项目画像卡（D4 默认关） */
+  profile_derive: boolean;
+  /** 画像注入召回（E6 收尾，默认关）：只作背景、不参与排序与 [n]，硬上限 200t */
+  profile_inject: boolean;
+}
+
+export const DEFAULT_ECHO_LOOP: EchoLoopConfig = {
+  receipt_mode: 'shadow',
+  agent_profile: 'shadow',
+  echo_style: 'classic',
+  projection: 'shadow',
+  explore_ratio: 0.05,
+  lifecycle_auto: {
+    mode: 'shadow', t0: 'active', t1: 'shadow', t2: 'manual',
+    daily_quota_per_project: 20, daily_impact_ratio: 0.02,
+    per_memory_cooldown_h: 24, verify_days: 7,
+  },
+  profile_derive: false,
+  profile_inject: false,
+};
+
+const isEchoMode = (v: unknown): v is EchoSwitchMode => v === 'off' || v === 'shadow' || v === 'active';
+
+/** 逐字段归一化：新键缺失/非法只回落该键默认，不把用户已调好的其它开关打回默认 */
+export function normalizeEchoLoop(raw: unknown): EchoLoopConfig {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const la = (r.lifecycle_auto && typeof r.lifecycle_auto === 'object' ? r.lifecycle_auto : {}) as Record<string, unknown>;
+  const d = DEFAULT_ECHO_LOOP;
+  return {
+    receipt_mode: isEchoMode(r.receipt_mode) ? r.receipt_mode : d.receipt_mode,
+    agent_profile: isEchoMode(r.agent_profile) ? r.agent_profile : d.agent_profile,
+    echo_style: r.echo_style === 'glance-v2' || r.echo_style === 'classic' ? r.echo_style : d.echo_style,
+    projection: isEchoMode(r.projection) ? r.projection : d.projection,
+    explore_ratio: isNumIn(r.explore_ratio, 0, 1) ? r.explore_ratio : d.explore_ratio,
+    lifecycle_auto: {
+      mode: isEchoMode(la.mode) ? la.mode : d.lifecycle_auto.mode,
+      t0: la.t0 === 'off' || la.t0 === 'active' ? la.t0 : d.lifecycle_auto.t0,
+      t1: la.t1 === 'shadow' || la.t1 === 'active' ? la.t1 : d.lifecycle_auto.t1,
+      t2: 'manual',
+      daily_quota_per_project: isIntIn(la.daily_quota_per_project, 1, 200)
+        ? la.daily_quota_per_project : d.lifecycle_auto.daily_quota_per_project,
+      daily_impact_ratio: isNumIn(la.daily_impact_ratio, 0, 0.2)
+        ? la.daily_impact_ratio : d.lifecycle_auto.daily_impact_ratio,
+      per_memory_cooldown_h: isIntIn(la.per_memory_cooldown_h, 1, 168)
+        ? la.per_memory_cooldown_h : d.lifecycle_auto.per_memory_cooldown_h,
+      verify_days: isIntIn(la.verify_days, 1, 90) ? la.verify_days : d.lifecycle_auto.verify_days,
+    },
+    profile_derive: typeof r.profile_derive === 'boolean' ? r.profile_derive : d.profile_derive,
+    profile_inject: typeof r.profile_inject === 'boolean' ? r.profile_inject : d.profile_inject,
+  };
+}
+
 export interface GrowthConfig {
   weights: DimWeights;
   thresholds: LayerThresholds;
@@ -552,6 +639,8 @@ export interface GrowthConfig {
   schedule_exprs: ScheduleExprs;
   /** P2-9-③：模式分流热更块；缺省/非法 → null（回退内核基线），不新立独立快照。 */
   mode_dispatch?: ModeDispatchSnapshot | null;
+  /** ECHO-LOOP v2（E0–E6）：回执 / 能力档案 / 回显文风 / 效用投影 / 自动执行层。缺省按 §6.3 默认值。 */
+  echo: EchoLoopConfig;
 }
 
 const isUnit = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1;
@@ -622,5 +711,6 @@ export function normalizeGrowthConfig(raw: unknown): GrowthConfig {
     evolution: normalizeEvolutionConfig(r.evolution),
     schedule_exprs: normalizeScheduleExprs(r.schedule_exprs),
     mode_dispatch: normalizeModeDispatch(r.mode_dispatch),
+    echo: normalizeEchoLoop(r.echo),
   };
 }

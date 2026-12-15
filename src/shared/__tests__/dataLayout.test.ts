@@ -73,6 +73,8 @@ describe('档2 · 数据根子目录归类布局', () => {
   it('导出类目录归 exports；Electron 自管目录不留映射', () => {
     expect(classifiedDir(ROOT, 'memories-export')).toBe(join(ROOT, 'exports', 'memories-export'));
     expect(classifiedDir(ROOT, 'webchat-verify')).toBe(join(ROOT, 'exports', 'webchat-verify'));
+    // E0（ACP-6）：能力档案目录归 config/，不是导出物
+    expect(classifiedDir(ROOT, 'agent-profiles')).toBe(join(ROOT, 'config', 'agent-profiles'));
     for (const d of ['Cache', 'Code Cache', 'Local Storage', 'GPUCache', 'sync-hub', 'recall-hard', 'webchat-extension']) {
       expect(subdirForDir(d)).toBeNull();
       expect(classifiedDir(ROOT, d)).toBe(join(ROOT, d));
@@ -83,7 +85,7 @@ describe('档2 · 数据根子目录归类布局', () => {
     expect(Object.isFrozen(FILE_PLACEMENT)).toBe(true);
     expect(Object.isFrozen(DIR_PLACEMENT)).toBe(true);
     expect(Object.keys(FILE_PLACEMENT).length).toBeGreaterThanOrEqual(30);
-    expect(Object.keys(DIR_PLACEMENT).sort()).toEqual(['memories-export', 'webchat-verify']);
+    expect(Object.keys(DIR_PLACEMENT).sort()).toEqual(['agent-profiles', 'memories-export', 'webchat-verify']);
     expect(DIR_PLACEMENT['sync-hub']).toBeUndefined();
   });
 

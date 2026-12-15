@@ -10,6 +10,8 @@ import type {
 } from './types.ts';
 import { DEFAULT_RECALL_WEIGHTS, DEFAULT_SCORE_SHAPE, type RecallWeights, type ScoreShape } from '../../shared/growthConfig.ts';
 import { readFeedbackSignals, type FeedbackSignalRead } from './feedbackSignal.ts';
+// E2：utility 冷热裁决（纯函数）。forgetting 只依赖它的判定，不反向被 echoUtility 引用。
+import { UTILITY_UPGRADE_GUARD_MS, utilityTargetClass } from './echoUtility.ts';
 
 const DAY = 24 * 3600 * 1000;
 
@@ -406,6 +408,12 @@ export interface ForgettingOptions {
    * 真实执行以落库后状态为准，二者可能不同，`coreGcFull` 的 note 如实说明。
    */
   dryRun?: boolean;
+  /**
+   * ECHO-LOOP v2（E2）：utility 冷热提示。只有 `growth:v1.echo.projection='active'` 时由调用方传入；
+   * 缺省 undefined → 层迁移逐字走年龄口径（与改造前完全一致）。
+   * 给了提示时：utility 裁决优先；14 天内被 utility 升温过的条目不允许年龄口径再降回 cold（防抖）。
+   */
+  utility?: Map<string, { ewma: number; independent: number; upgraded_at: number | null }>;
 }
 
 /**
@@ -514,8 +522,22 @@ export async function runForgettingCycle(
   report.freshness_updated = mems.length;
 
   // 1) 层迁移（locked/pinned 豁免在 classifyLayer 内）
+  // E2：`utility` 提示存在时，utility 裁决优先（hot→warm→cold / cold→warm），
+  // 且 14 天内被 utility 升温过的条目不再被年龄口径降回 cold——否则 02:00 的衰减会把白天的升温抵消。
   for (const m of mems) {
-    const next = classifyLayer(m, now, opts.halfLifeDays);
+    const hint = opts.utility?.get(m.mem_id);
+    let next: DecayClass | null = hint
+      ? utilityTargetClass({
+        decay_class: m.decay_class, ewma: hint.ewma, independent: hint.independent,
+        locked: m.locked, pinned: m.pinned,
+      })
+      : null;
+    if (next === null) {
+      const aged = classifyLayer(m, now, opts.halfLifeDays);
+      const upgradedRecently = hint?.upgraded_at != null
+        && now - hint.upgraded_at < UTILITY_UPGRADE_GUARD_MS;
+      next = upgradedRecently && aged === 'cold' ? null : aged;
+    }
     if (next && next !== m.decay_class) {
       // 批次46-2：dryRun 只演算计数，不落库（计数仍诚实反映「会迁移几条」）
       if (!dryRun) await storage.putMemory({ ...m, decay_class: next, version: m.version + 1 });

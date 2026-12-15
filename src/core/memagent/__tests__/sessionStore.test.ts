@@ -455,4 +455,66 @@ describe('SessionStore', () => {
     expect(h.zero_streak_days).toBe(2);
     expect(store.sourceHealth().find((x) => x.agent === 'claude-code')).toBeUndefined();
   });
+
+  describe('零粘贴交接队列', () => {
+    const offer = (over: Record<string, unknown> = {}) => ({
+      project_id: 'P1',
+      session_ids: ['ses_b', 'ses_a'],
+      fingerprint: '77f5514493df',
+      objective: '接手跨 Agent 方案',
+      source_agent: 'codex',
+      ...over,
+    });
+
+    it('登记 → 取列表 → 原子领取；领取后不再 pending', () => {
+      const { store } = makeStore();
+      const created = store.createHandoffOffer(offer());
+      expect(created.status).toBe('pending');
+      expect(created.session_ids).toEqual(['ses_a', 'ses_b']); // 排序稳定
+      expect(store.listHandoffOffers({ project_id: 'P1', status: 'pending' })).toHaveLength(1);
+
+      const taken = store.takeHandoffOffer({ project_id: 'P1', target_agent: 'claude-code' });
+      expect(taken?.offer_id).toBe(created.offer_id);
+      expect(taken?.status).toBe('taken');
+      expect(taken?.taken_by).toBe('claude-code');
+      expect(store.takeHandoffOffer({ project_id: 'P1' })).toBeNull(); // 已领走
+      expect(store.listHandoffOffers({ status: 'pending' })).toHaveLength(0);
+    });
+
+    it('重复登记同一任务幂等（同一 offer_id），objective 变更只改标题', () => {
+      const { store } = makeStore();
+      const a = store.createHandoffOffer(offer());
+      const b = store.createHandoffOffer(offer({ objective: '新目标' }));
+      expect(b.offer_id).toBe(a.offer_id);
+      expect(b.objective).toBe('新目标');
+      expect(store.listHandoffOffers()).toHaveLength(1);
+    });
+
+    it('不同指纹 = 不同任务；按项目隔离', () => {
+      const { store } = makeStore();
+      store.createHandoffOffer(offer());
+      store.createHandoffOffer(offer({ fingerprint: 'aaaaaaaaaaaa' }));
+      store.createHandoffOffer(offer({ project_id: 'P2' }));
+      expect(store.listHandoffOffers({ project_id: 'P1' })).toHaveLength(2);
+      expect(store.listHandoffOffers({ project_id: 'P2' })).toHaveLength(1);
+      expect(store.takeHandoffOffer({ project_id: 'P2' })?.project_id).toBe('P2');
+      expect(store.listHandoffOffers({ project_id: 'P1', status: 'pending' })).toHaveLength(2);
+    });
+
+    it('target_agent 不匹配不领取；广播（无 target）谁都可领', () => {
+      const { store } = makeStore();
+      store.createHandoffOffer(offer({ target_agent: 'codex' }));
+      expect(store.takeHandoffOffer({ project_id: 'P1', target_agent: 'claude-code' })).toBeNull();
+      expect(store.takeHandoffOffer({ project_id: 'P1', target_agent: 'codex' })?.status).toBe('taken');
+
+      store.createHandoffOffer(offer({ fingerprint: 'bbbbbbbbbbbb', target_agent: undefined }));
+      expect(store.takeHandoffOffer({ project_id: 'P1', target_agent: 'any-agent' })?.status).toBe('taken');
+    });
+
+    it('缺字段直接抛错，不写库', () => {
+      const { store } = makeStore();
+      expect(() => store.createHandoffOffer(offer({ session_ids: [] }))).toThrow();
+      expect(store.listHandoffOffers()).toHaveLength(0);
+    });
+  });
 });

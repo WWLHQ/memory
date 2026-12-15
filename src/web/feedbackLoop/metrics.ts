@@ -47,6 +47,42 @@ export interface LifecycleBoard {
   signature: { signed: number; unsigned: number };
 }
 
+/** E6：自动动作流水一行（只含 id/动作/状态/时间与回滚窗口，不含正文） */
+export interface EchoActionItem {
+  proposal_id: string;
+  mem_id: string;
+  project_id: string;
+  action: string;
+  tier: string;
+  status: string;
+  reason: string | null;
+  ts: number;
+  undo_until: number | null;
+  conflict_id?: string;
+  auto_supersede_eligible?: boolean;
+}
+
+/** E6：回显闭环看板（ERP-1 的 KPI 全部来自真实审计；分母为 0 一律 unavailable） */
+export interface EchoLoopBoard {
+  /** 回执覆盖率窗口（小时）：ERP-1 定义为 24h */
+  receiptWindowHours: number;
+  receiptCoverage: MetricValue;
+  zeroClickShare: MetricValue;
+  independentShare: MetricValue;
+  reaskRate: MetricValue;
+  correctionRate: MetricValue;
+  purificationThroughput: MetricValue;
+  autoRollbackRate: MetricValue;
+  mistouch: MetricValue;
+  revivalSuccessRate: MetricValue;
+  auditDailyBytes: MetricValue;
+  /** 六态分布（glance-v2 已判态才有行；classic 恒空） */
+  states: Array<{ state: string; count: number }>;
+  stateTotal: number;
+  /** T0/T1/T2 动作流水（最新在前，最多 50 条） */
+  actions: EchoActionItem[];
+}
+
 export interface FeedbackLoopSnapshot {
   windowDays: number;
   generatedAt: number;
@@ -54,6 +90,8 @@ export interface FeedbackLoopSnapshot {
   lifecycle: { cls: string; count: number }[];
   /** T5：生命周期四列 + 审批签名覆盖 */
   lifecycleBoard: LifecycleBoard;
+  /** E6：回显闭环看板（六态分布 / ERP-1 KPI / 自动动作流水 + 撤销入口） */
+  echoLoop: EchoLoopBoard;
   policy: {
     enabled: boolean;
     windowDays: number;
@@ -105,6 +143,140 @@ function count(value: number, source = 'audit'): MetricValue {
 
 function detailOf(a: AuditRecord): Record<string, unknown> {
   return (a.detail ?? {}) as Record<string, unknown>;
+}
+
+/** 自证信号（引用/复用）：不计入「独立信号占比」的分子（与 autoFeedbackPolicy 同源） */
+const SELF_EVIDENCE_CODES = new Set(['S1', 'S2', 'S9', 'S11']);
+const RECEIPT_WINDOW_HOURS = 24;
+const PURIFICATION_WINDOW_MS = 7 * DAY;
+const REVIVAL_EVAL_MS = 30 * DAY;
+
+function unavailable(source: string, reason: string): MetricValue {
+  return { value: null, unit: 'count', quality: 'unavailable', source, reason };
+}
+
+/**
+ * E6：回显闭环看板（纯函数、只读）。所有口径直接对应 specs/tasks/ECHO-LOOP-V2.md §9.1：
+ *  · 回执覆盖率 = 24h 内被消费回执的召回 / 24h 内总召回；
+ *  · 零点击标签占比 = 自动裁决 confirm /（自动 confirm + 人工显式反馈）；
+ *  · 独立信号占比 = 含非自证信号的 confirm / 全部自动 confirm；
+ *  · 重问率 = 含 S4 的自动裁决 / 窗口内召回；纠错率 = correction 回执 / 窗口内召回；
+ *  · 净化吞吐 = 近 7 天 T1 applied 动作；自动回滚率 = rolled_back / applied；
+ *  · 误伤 = applied 动作里动作前 locked/pinned 的条数（目标 0；无 applied 时不可核算）；
+ *  · 复活成功率 = 满 30 天的 resurrect 中当前仍 warm 的比例（不足 30 天不可核算）；
+ *  · 审计体积：渲染层读不到账本文件大小，如实 unavailable。
+ */
+export function buildEchoLoopBoard(input: {
+  audits: AuditRecord[];
+  memories: Memory[];
+  now: number;
+  windowDays?: number;
+}): EchoLoopBoard {
+  const windowDays = input.windowDays ?? FEEDBACK_WINDOW_DAYS;
+  const since = input.now - windowDays * DAY;
+  const now = input.now;
+  const rows = input.audits.filter((a) => typeof a.ts === 'number');
+  const inWindow = rows.filter((a) => (a.ts as number) >= since && (a.ts as number) <= now);
+  const recalls = inWindow.filter((a) => a.action === 'recall');
+  const recalls24 = rows.filter((a) => a.action === 'recall'
+    && (a.ts as number) >= now - RECEIPT_WINDOW_HOURS * 3600_000 && (a.ts as number) <= now);
+  const receipts = inWindow.filter((a) => a.action === 'echo_receipt');
+  const receipts24 = receipts.filter((a) => (a.ts as number) >= now - RECEIPT_WINDOW_HOURS * 3600_000);
+  const consumed24 = new Set(receipts24.map((a) => a.request_id));
+  const receiptCoverage = pct(consumed24.size, recalls24.length);
+  if (recalls24.length === 0) receiptCoverage.reason = '24 小时内无召回，分母为 0';
+
+  const autoDecisions = inWindow.filter((a) => a.action === 'auto_feedback_decision');
+  const confirms = autoDecisions.filter((a) => detailOf(a).decision === 'confirm');
+  const withIndependent = confirms.filter((a) => {
+    const signals = Array.isArray(detailOf(a).signals) ? (detailOf(a).signals as unknown[]) : [];
+    return signals.some((c) => typeof c === 'string' && !SELF_EVIDENCE_CODES.has(c));
+  });
+  const explicitEvents = inWindow.filter((a) => a.action === 'reflection_feedback'
+    && (detailOf(a).event as { signal?: unknown } | undefined)?.signal === 'explicit');
+  const zeroClickShare = pct(confirms.length, confirms.length + explicitEvents.length);
+  if (confirms.length + explicitEvents.length === 0) zeroClickShare.reason = '窗口内没有任何标签（自动或人工），分母为 0';
+  const independentShare = pct(withIndependent.length, confirms.length);
+  if (confirms.length === 0) independentShare.reason = '窗口内没有自动 confirm，分母为 0';
+
+  const reask = autoDecisions.filter((a) => Array.isArray(detailOf(a).signals)
+    && (detailOf(a).signals as unknown[]).includes('S4'));
+  const reaskRate = pct(reask.length, recalls.length);
+  if (recalls.length === 0) reaskRate.reason = '窗口内无召回，分母为 0';
+  const corrections = receipts.filter((a) => detailOf(a).kind === 'correction');
+  const correctionRate = pct(corrections.length, recalls.length);
+  if (recalls.length === 0) correctionRate.reason = '窗口内无召回，分母为 0';
+
+  const actions = inWindow.filter((a) => a.action === 'echo_action');
+  const applied = actions.filter((a) => detailOf(a).status === 'applied');
+  const rolledBack = actions.filter((a) => detailOf(a).status === 'rolled_back');
+  const t1applied7d = applied.filter((a) => detailOf(a).tier === 'T1'
+    && (a.ts as number) >= now - PURIFICATION_WINDOW_MS);
+  const purificationThroughput: MetricValue = count(t1applied7d.length, 'echo_action（tier=T1, status=applied, 近 7 天）');
+  const autoRollbackRate = pct(rolledBack.length, applied.length);
+  if (applied.length === 0) autoRollbackRate.reason = '窗口内没有自动执行动作，分母为 0';
+
+  const protectedTouched = applied.filter((a) => {
+    const plan = detailOf(a).rollback_plan as { baseline?: { locked?: unknown; pinned?: unknown } } | undefined;
+    return plan?.baseline?.locked === true || plan?.baseline?.pinned === true;
+  });
+  const mistouch: MetricValue = applied.length === 0
+    ? unavailable('echo_action（rollback_plan.baseline）', '窗口内没有自动执行动作，无法核算误伤')
+    : count(protectedTouched.length, 'echo_action（rollback_plan.baseline.locked/pinned）');
+
+  const byId = new Map(input.memories.map((m) => [m.mem_id, m] as const));
+  // 复活成功率独立于 30 天统计窗口：只看「满 30 天、90 天内」的 resurrect 行（分母不足 = 不可核算）
+  const dueRevivals = rows.filter((a) => a.action === 'echo_action'
+    && detailOf(a).status === 'resurrect' && detailOf(a).action === 'resurrect'
+    && (a.ts as number) <= now - REVIVAL_EVAL_MS && (a.ts as number) >= now - 90 * DAY);
+  const stillWarm = dueRevivals.filter((a) => {
+    const mem = byId.get(String(detailOf(a).mem_id ?? ''));
+    return mem?.decay_class === 'warm' && !mem.deleted;
+  });
+  const revivalSuccessRate = pct(stillWarm.length, dueRevivals.length);
+  if (dueRevivals.length === 0) revivalSuccessRate.reason = '窗口内没有满 30 天的复活，分母为 0';
+
+  const stateRows = inWindow.filter((a) => a.action === 'echo_state');
+  const stateCount = new Map<string, number>();
+  for (const a of stateRows) {
+    const s = detailOf(a).state;
+    if (typeof s !== 'string' || !s) continue;
+    stateCount.set(s, (stateCount.get(s) ?? 0) + 1);
+  }
+  const states = [...stateCount.entries()]
+    .map(([state, n]) => ({ state, count: n }))
+    .sort((a, b) => b.count - a.count);
+
+  const items: EchoActionItem[] = actions
+    .slice()
+    .sort((a, b) => (b.ts as number) - (a.ts as number))
+    .slice(0, 50)
+    .map((a) => {
+      const d = detailOf(a);
+      const plan = d.rollback_plan as { undo_until?: unknown } | undefined;
+      return {
+        proposal_id: String(d.proposal_id ?? ''),
+        mem_id: String(d.mem_id ?? ''),
+        project_id: typeof a.project_id === 'string' ? a.project_id : (typeof d.project_id === 'string' ? d.project_id : ''),
+        action: String(d.action ?? ''),
+        tier: String(d.tier ?? ''),
+        status: String(d.status ?? ''),
+        reason: typeof d.reason === 'string' ? d.reason : null,
+        ts: a.ts as number,
+        undo_until: typeof plan?.undo_until === 'number' ? plan.undo_until : null,
+        ...(typeof d.conflict_id === 'string' ? { conflict_id: d.conflict_id } : {}),
+        ...(typeof d.auto_supersede_eligible === 'boolean'
+          ? { auto_supersede_eligible: d.auto_supersede_eligible } : {}),
+      };
+    });
+
+  return {
+    receiptWindowHours: RECEIPT_WINDOW_HOURS,
+    receiptCoverage, zeroClickShare, independentShare, reaskRate, correctionRate,
+    purificationThroughput, autoRollbackRate, mistouch, revivalSuccessRate,
+    auditDailyBytes: unavailable('账本文件大小', '渲染层不读取账本文件，无法核算日增体积'),
+    states, stateTotal: states.reduce((a, s) => a + s.count, 0), actions: items,
+  };
 }
 
 function evolutionModeOf(cfg: GrowthConfig): string {
@@ -338,6 +510,7 @@ export function buildFeedbackLoopSnapshot(input: {
     metrics,
     lifecycle,
     lifecycleBoard,
+    echoLoop: buildEchoLoopBoard({ audits, memories, now, windowDays }),
     policy: {
       enabled: growth.feedback_policy?.enabled === true,
       windowDays: growth.feedback_policy?.window_days ?? 0,

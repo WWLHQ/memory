@@ -270,7 +270,7 @@ const sessions = {
     }>,
   handoff: (payload?: Record<string, unknown>, sessionId?: string | null) =>
     ipcRenderer.invoke(IPC.sessionHandoff, payload ?? {}, sessionId ?? sidArg()) as Promise<{
-      ok: boolean; pack?: unknown; error?: string;
+      ok: boolean; pack?: unknown; takeover_command?: string; error?: string;
     }>,
   share: (payload: Record<string, unknown>, sessionId?: string | null) =>
     ipcRenderer.invoke(IPC.sessionShare, payload, sessionId ?? sidArg()) as Promise<{
@@ -621,6 +621,23 @@ const knowledge = {
     }>,
 };
 
+/** E6 收尾：回执收件箱的审计追加订阅（主进程单向广播，只带 action/request_id/ts） */
+const echo = {
+  onAuditTick: (cb: (e: { action: string; request_id: string; ts: number }) => void) => {
+    const handler = (_evt: unknown, payload: unknown) => {
+      const p = payload as { action?: unknown; request_id?: unknown; ts?: unknown };
+      if (!p || typeof p.action !== 'string') return;
+      cb({
+        action: p.action,
+        request_id: typeof p.request_id === 'string' ? p.request_id : '',
+        ts: typeof p.ts === 'number' ? p.ts : Date.now(),
+      });
+    };
+    ipcRenderer.on(IPC.storageAuditTick, handler);
+    return () => { ipcRenderer.removeListener(IPC.storageAuditTick, handler); };
+  },
+};
+
 contextBridge.exposeInMainWorld('__ELECTRON__', true);
 // 跨 Agent 共享投影（2026-12-07）：单一通道 + op 白名单；权限由主进程按会话判定
 const share = {
@@ -630,4 +647,4 @@ const share = {
     }>,
 };
 
-contextBridge.exposeInMainWorld('api', { storage, reflect, lifecycle, personal, share, knowledge, hostScan, hostAgentDetect, tenant, ownerBindings, mcpClients, collector, trae, sessions, chatExports, webchatExport, webchatAudit, webchatPurge, webchatExt, backup, dataRoot, log, recallWarmup, l0, setup, legacy, ledgerReset, rulesRejudge, ledgerFields, refineQueue, sync, llm, recallHard, appShell, webchatAuto, monitor, system, shell });
+contextBridge.exposeInMainWorld('api', { storage, echo, reflect, lifecycle, personal, share, knowledge, hostScan, hostAgentDetect, tenant, ownerBindings, mcpClients, collector, trae, sessions, chatExports, webchatExport, webchatAudit, webchatPurge, webchatExt, backup, dataRoot, log, recallWarmup, l0, setup, legacy, ledgerReset, rulesRejudge, ledgerFields, refineQueue, sync, llm, recallHard, appShell, webchatAuto, monitor, system, shell });

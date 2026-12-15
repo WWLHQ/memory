@@ -115,8 +115,8 @@ function blobToVec(blob: Uint8Array, dim: number): number[] | null {
   const buf = Buffer.from(blob);
   // 长度与维度必须自洽，否则视为脏数据（不猜、不截断、不补零）
   if (buf.byteLength !== dim * 4) return null;
-  const out = new Array<number>(dim);
-  for (let i = 0; i < dim; i += 1) out[i] = buf.readFloatLE(i * 4);
+  const out: number[] = [];
+  for (let i = 0; i < dim; i += 1) out.push(buf.readFloatLE(i * 4));
   return out;
 }
 
@@ -468,7 +468,7 @@ function fromRow(r: Record<string, unknown>): KbChunkRow {
     token_count: Number(r.token_count),
     token_count_src: r.token_count_src === 'tokenizer' ? 'tokenizer' : 'estimate',
     chunker_v: String(r.chunker_v),
-    vector_status: (String(r.status) as VectorStatus) ?? 'pending',
+    vector_status: String(r.status) as VectorStatus,
     vector_model: null,
     vector_dim: null,
     vec_offset: null,

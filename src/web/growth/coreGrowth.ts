@@ -59,8 +59,8 @@ export async function coreLoadGrowthConfig(): Promise<GrowthConfig> {
  * 写 growth:v1: preference 记录（旧记录 delete + 新记录 put，pinned 豁免 gc）+ param_save 审计。
  */
 export async function coreSaveGrowthConfig(
-  cfg: Omit<GrowthConfig, 'recall_weights' | 'feedback_policy' | 'evolution' | 'schedule_exprs' | 'score_shape'>
-    & Partial<Pick<GrowthConfig, 'recall_weights' | 'feedback_policy' | 'evolution' | 'schedule_exprs' | 'score_shape'>>,
+  cfg: Omit<GrowthConfig, 'recall_weights' | 'feedback_policy' | 'evolution' | 'schedule_exprs' | 'score_shape' | 'echo'>
+    & Partial<Pick<GrowthConfig, 'recall_weights' | 'feedback_policy' | 'evolution' | 'schedule_exprs' | 'score_shape' | 'echo'>>,
   requestId: string,
 ): Promise<{ request_id: string; mem_id: string; version: number }> {
   const { storage } = await getCtx();
@@ -81,6 +81,9 @@ export async function coreSaveGrowthConfig(
     evolution: cfg.evolution ?? ledger.evolution,
     schedule_exprs: cfg.schedule_exprs ?? ledger.schedule_exprs,
     mode_dispatch: cfg.mode_dispatch ?? ledger.mode_dispatch,
+    // ECHO-LOOP v2：页面没有回执/能力档案/自动执行层的输入口 → 一律继承账本现值，
+    // 避免「保存判重参数」把用户调好的开关（或刚验收的 glance-v2）静默打回默认。
+    echo: cfg.echo ?? ledger.echo,
   };
   const saved = await saveGrowthConfigToLedger(storage, merged, {
     requestId, form: 'web', enterpriseId: tenant.enterprise_id, teamId: tenant.team_id,

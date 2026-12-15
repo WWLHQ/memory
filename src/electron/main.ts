@@ -26,7 +26,7 @@ import { memoryVisibleToSession, projectVisibleToSession } from '../shared/memor
 import { authorizeStorageMutation } from '../shared/storageMutationAuth.ts';
 import { classifyExternalLink } from '../shared/externalLink.ts';
 import { scanHost } from './hostScan.ts';
-import { IPC, missingChannels, handleBootFailure, SHELL_SHORTCUT_CHANNEL, type ShellShortcut } from './ipcChannels.ts';
+import { IPC, BROADCAST_CHANNELS, missingChannels, handleBootFailure, SHELL_SHORTCUT_CHANNEL, type ShellShortcut } from './ipcChannels.ts';
 import { initAgentProbe, getMonitorStats } from './agentProbe.ts';
 import { sampleSystemUsage } from './systemUsage.ts';
 import { createStorageReadWriteHandlers } from './storageIpc.ts';
@@ -108,6 +108,7 @@ import { SessionStore } from '../core/memagent/sessionStore.ts';
 import { storageForAccount } from '../core/memagent/mcpAccountStorage.ts';
 import { summarizeSession, summarizeStaleSessions } from '../core/memagent/sessionSummary.ts';
 import { buildHandoffPack } from '../core/memagent/sessionHandoff.ts';
+import { buildTakeoverCommand } from '../core/memagent/takeoverCommand.ts';
 import { exportSessionPack, importSessionPack } from '../core/memagent/sessionTransfer.ts';
 import { sessionInAccountScope, sessionTurnsReadable, type ScopeAccount } from '../core/memagent/mcpAuth.ts';
 import {
@@ -148,6 +149,10 @@ import { decryptLedgerEnvelope, visibleL0Envelopes } from './l0LedgerAccess.ts';
 import { listAuditArchiveSources } from './auditArchiveBackup.ts';
 import type { L0GrantReq, L0UnlockReq } from '../core/memagent/types.ts';
 import { runForgettingCycle, archiveAgedMemories } from '../core/memagent/forgetting.ts';
+// ECHO-LOOP v2（E2）：decay 任务先跑一轮 utility 投影（active 才把提示交给层迁移）
+import { refreshUtilityProjection } from '../core/memagent/echoUtility.ts';
+// ECHO-LOOP v2（E5）：睡眠闭环（回执补偿 / 效用重算 / T1 合并归档 / 冲突候选 / 复活 / GC 演算）
+import { runSleepCycle } from '../core/memagent/sleepCycle.ts';
 import {
   forgettingPrefsFromSnapshot, growthConfigFromLedger, PARAMS_PREF_PREFIX, proxyAccountingFromSnapshot,
   proxyCapsFromSnapshot,
@@ -3962,6 +3967,22 @@ async function bootstrap(): Promise<void> {
   // 直接落主 L0 库（key = bak_*，blob.status='filtered' + 归属），统计/展示/重判都从主库过滤。
   l0BackupStore = l0Store;
   storage = new SqliteStorage(DB_PATH, { l0: l0Store, auditPath: AUDIT_PATH, journal: true });
+  // E6 收尾：审计追加广播（回执收件箱准实时刷新）。
+  // 只广播侧栏关注的动作，payload 仅 {action, request_id, ts}（不含 detail/正文）；
+  // 无窗口时静默跳过，广播失败绝不影响审计落盘与业务。
+  const AUDIT_TICK_ACTIONS = new Set([
+    'recall', 'echo_receipt', 'coverage_gap', 'echo_state', 'echo_action',
+    'auto_feedback_decision', 'reflection_feedback', 'echo_profile_card', 'sleep_cycle',
+  ]);
+  const rawAppendAudit = storage.appendAudit.bind(storage);
+  storage.appendAudit = async (record) => {
+    await rawAppendAudit(record);
+    if (!AUDIT_TICK_ACTIONS.has(record.action)) return;
+    const payload = { action: record.action, request_id: record.request_id, ts: record.ts ?? Date.now() };
+    for (const win of BrowserWindow.getAllWindows()) {
+      try { win.webContents.send(IPC.storageAuditTick, payload); } catch { /* 窗口已销毁 */ }
+    }
+  };
   // Phase 1 会话层：同一 SQLite 连接建 sessions/session_turns，不另开第二个库。
   // 建表失败不阻断记忆主链路，但必须显式留痕；会话 IPC 会返回“未初始化”，不伪造空会话。
   try {
@@ -4920,6 +4941,8 @@ async function bootstrap(): Promise<void> {
     roundScopedRecall: process.env.MAM_ROUND_SCOPED_GATE !== '0',
     // 钩子健康度自检：读钩子写的同一份状态文件（recall_hook_status）
     hookStatusFile: classifiedPath(USER_DATA, HOOK_STATUS_FILE),
+    // ECHO-LOOP v2（E0）：能力档案 ACP-1 落 <数据根>/config/agent-profiles/（dataLayout 归类）
+    dataRoot: USER_DATA,
     // 2026-11-30：生命周期执行器落盘（outbox 意向队列 + 审批 HMAC 密钥，各自按 dataLayout 归类）
     lifecycleOutboxFile: classifiedPath(USER_DATA, 'lifecycle-outbox.jsonl'),
     lifecycleApprovalKeyFile: classifiedPath(USER_DATA, 'lifecycle-approval.key'),
@@ -6337,7 +6360,22 @@ async function bootstrap(): Promise<void> {
         tokens: pack.token_estimate,
         warnings_count: pack.warnings.length,
       });
-      return { ok: true, pack };
+      // 一键交接：指纹在服务端用定位字段算（node:crypto 不进浏览器），随包返回接手串。
+      // objective 来自 payload.query（默认「继续上次工作」），不参与指纹，只给人看。
+      const takeoverSessionId = Array.isArray(p.session_ids) && typeof p.session_ids[0] === 'string'
+        ? p.session_ids[0]
+        : pack.sessions[0]?.session_id;
+      let takeover_command: string | undefined;
+      if (takeoverSessionId) {
+        try {
+          takeover_command = buildTakeoverCommand({
+            projectId: pack.project_id,
+            sessionId: takeoverSessionId,
+            objective: typeof p.query === 'string' && p.query.trim() ? p.query.trim() : '继续上次工作',
+          });
+        } catch { /* 定位字段不合法时不给接手串，不阻断交接包 */ }
+      }
+      return { ok: true, pack, takeover_command };
     } catch (e) {
       return { ok: false, error: String((e as Error)?.message ?? e) };
     }
@@ -6898,6 +6936,12 @@ async function bootstrap(): Promise<void> {
   const runDecayTask = async (): Promise<TaskOutcome> => {
     const now = Date.now();
     const prefs = forgettingPrefsFromSnapshot(await storage.listMemories({}));
+    // E2：utility 投影。shadow 只补快照（不改冷热），active 才把提示交给层迁移；
+    // off 时整段不执行，冷却/迁移与改造前逐字一致。
+    const echoProjection = growthConfigFromLedger(await storage.listMemories({})).echo.projection;
+    const utility = echoProjection === 'active'
+      ? (await refreshUtilityProjection(storage, { mode: 'active', now, force: true })).hints
+      : undefined;
     const gcAudits = await storage.queryAudit({ action: 'gc' });
     const lastCompress = Math.max(
       0, ...gcAudits.filter((a) => a.detail?.weeklyCompress === true).map((a) => a.ts),
@@ -6909,6 +6953,7 @@ async function bootstrap(): Promise<void> {
         enabled: prefs.enabled, weeklyCompress, vector: collectorVector,
         halfLifeDays: prefs.halfLifeDays,
         exemptAll: prefs.exemptAll,
+        ...(utility ? { utility } : {}),
       });
       void mlog('forgetting:cycle:done', { why: 'cron', prefs, weeklyCompress, ...report });
       actionLog('kernel', 'forgetting:cycle:done', { why: 'cron', prefs, weeklyCompress, ...report });
@@ -6941,6 +6986,39 @@ async function bootstrap(): Promise<void> {
         });
       }
       return { status: 'ok', result: { archived, threshold_days: prefs.autoArchiveDays } };
+    } finally {
+      storage.commitBatch();
+    }
+  };
+
+  /**
+   * sleep：每日 03:00 睡眠闭环（ECHO-LOOP v2 · E5，specs/tasks/ECHO-LOOP-V2.md §7.1）。
+   * 八步全部复用既有内核函数（不新增判定）：回执补偿 → utility 重算 → T1 合并/归档 →
+   * 冲突候选 → 复活 → GC 演算 → 到期验证/回滚。三个总闸全 off 时整轮零写入、零审计。
+   * 与 decay（02:00）错开：decay 先按年龄口径推进冷热，睡眠轮再按新状态收敛。
+   */
+  const runSleepTask = async (): Promise<TaskOutcome> => {
+    const now = Date.now();
+    const echo = growthConfigFromLedger(await storage.listMemories({})).echo;
+    storage.beginBatch?.();
+    try {
+      const report = await runSleepCycle(storage, {
+        now,
+        receiptMode: echo.receipt_mode,
+        projection: echo.projection,
+        lifecycle: echo.lifecycle_auto,
+        approvalKeyFile: classifiedPath(USER_DATA, 'lifecycle-approval.key'),
+        profileDerive: echo.profile_derive,
+        force: true,
+      });
+      const failed = typeof report.error === 'string' && report.error.length > 0;
+      void mlog('echo:sleep-cycle:done', { ...report });
+      actionLog('kernel', 'echo:sleep-cycle:done', { ...report }, failed ? { level: 'error' } : undefined);
+      return {
+        status: failed ? 'error' : 'ok',
+        result: { ...report } as unknown as Record<string, unknown>,
+        ...(failed ? { error: report.error } : {}),
+      };
     } finally {
       storage.commitBatch();
     }
@@ -7024,6 +7102,7 @@ async function bootstrap(): Promise<void> {
     verdict_reminder: runVerdictReminderTask,
     self_growth: runSelfGrowthTask,
     archive: runArchiveTask,
+    sleep: runSleepTask,
   };
 
   // 调度态只放内存：启动时从真实 schedule_run 审计恢复，运行后更新并落审计。
@@ -7122,8 +7201,8 @@ async function bootstrap(): Promise<void> {
       for (const task of due) {
         // M0：每个任务的实际表达式只在这里解析一次（配置 → 脏值/缺字段回退该任务默认）
         const expr = resolveScheduleExpr(task.key, cfg.schedule_exprs);
-        // 旧环境变量语义：只停遗忘相关两项；其余任务照常
-        if (FORGETTING_DISABLED && (task.key === 'decay' || task.key === 'archive')) {
+        // 旧环境变量语义：只停遗忘相关三项（decay/archive/sleep）；其余任务照常
+        if (FORGETTING_DISABLED && (task.key === 'decay' || task.key === 'archive' || task.key === 'sleep')) {
           nextDueByTask.set(task.key, advanceNextDue(expr, now, SCHEDULE_TZ_OFFSET_MIN));
           continue;
         }
@@ -7411,8 +7490,10 @@ async function bootstrap(): Promise<void> {
       .catch((e) => actionLog('kernel', 'share:auto-export-failed', { error: String((e as Error)?.message ?? e) }, { level: 'warn' }));
   }, 3000).unref?.();
 
-  // 所有 IPC 注册完毕（含 share:invoke）：preload 声明了但没注册的 channel = 渲染层死桥；宁可启动失败也不静默
-  const missing = missingChannels(registeredIpcChannels);
+  // 所有 IPC 注册完毕（含 share:invoke）：preload 声明了但没注册的 channel = 渲染层死桥；宁可启动失败也不静默。
+  // 单向广播通道（BROADCAST_CHANNELS，如 storage:audit-tick）只 send 不 handle，按单一真源豁免。
+  const missing = missingChannels(registeredIpcChannels)
+    .filter((c) => !BROADCAST_CHANNELS.includes(c));
   if (missing.length > 0) throw new Error(`IPC 注册缺失: ${missing.join(', ')}`);
 
   // 首扫自带 10s 延迟（startFirstScan 内部 setTimeout），不依赖窗口事件，避免事件名写错导致永不触发

@@ -409,6 +409,11 @@ export function evaluateRegression(
     schedule_exprs: { ...current.schedule_exprs },
     // 2026-12-05：打分形状原样继承——判重回归不碰读出排序口径。
     score_shape: { ...current.score_shape },
+    // ECHO-LOOP v2：回执/能力档案/自动执行层原样继承——判重回归与回显闭环互不覆盖。
+    echo: {
+      ...current.echo,
+      lifecycle_auto: { ...current.echo.lifecycle_auto },
+    },
   };
   const after = {
     train: classify(train, bestWeights, bestThresholds),

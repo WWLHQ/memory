@@ -1,0 +1,16 @@
+/* 派生画像条（E6）：个人记忆页顶部只读卡片；默认关闭时只显示一行说明。
+   命名 dp- 前缀，作用域限制在本组件，不覆盖个人记忆面板样式。 */
+.dp-strip { margin: 8px 12px 0; padding: 8px 10px; border: 1px solid var(--line, #e3e6ea); border-radius: 8px; background: var(--panel-bg, #fff); }
+.dp-muted { color: var(--muted, #6b7280); font-size: 12px; }
+.dp-head { display: flex; align-items: baseline; gap: 8px; }
+.dp-head b { font-size: 13px; }
+.dp-sub { font-size: 11px; color: var(--muted, #6b7280); }
+.dp-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; margin-top: 6px; }
+.dp-card { border: 1px solid var(--line, #eef0f3); border-radius: 8px; padding: 6px 8px; }
+.dp-title { font-weight: 600; font-size: 12px; margin-bottom: 4px; }
+.dp-list { margin: 0; padding-left: 16px; }
+.dp-list li { margin: 3px 0; font-size: 12px; }
+.dp-text { display: block; }
+.dp-ev { display: block; font-size: 10px; color: var(--muted, #6b7280); }
+html[data-theme='dark'] .dp-strip,
+html[data-theme='dark'] .dp-card { border-color: #2a3038; background: #14181d; }

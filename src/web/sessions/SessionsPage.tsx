@@ -83,6 +83,8 @@ export function SessionsPage() {
   const [selectedId, setSelectedId] = useState('');
   const [detail, setDetail] = useState<SessionDetailResp | null>(null);
   const [pack, setPack] = useState<HandoffPack | null>(null);
+  /** 服务端算好的接手串（含 12 位定位指纹）；浏览器不重复实现 SHA-256。 */
+  const [takeoverCommand, setTakeoverCommand] = useState('');
   const [tab, setTab] = useState<Tab>('summary');
   const [query, setQuery] = useState('');
   const [agent, setAgent] = useState('');
@@ -90,7 +92,8 @@ export function SessionsPage() {
   const [status, setStatus] = useState('');
   const [visibility, setVisibility] = useState('');
   const [sinceDays, setSinceDays] = useState('');
-  const [budget, setBudget] = useState(2500);
+  // 一键交接固定默认预算 2500：不让用户选，系统取最优默认。
+  const budget = 2500;
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -177,6 +180,7 @@ export function SessionsPage() {
         budget_tokens: budget,
       });
       setPack(p.ok ? (p.pack ?? null) : null);
+      setTakeoverCommand(p.ok ? (p.takeover_command ?? '') : '');
       if (!p.ok && p.error) setNotice(`交接包暂不可用：${p.error}`);
     } catch (e) {
       setError(hostErrorMessage(e));
@@ -398,16 +402,8 @@ export function SessionsPage() {
     requestShellView('memory');
   };
 
-  const promptText = useMemo(() => {
-    if (!selected) return '';
-    const target = pack?.target_agent || '新 Agent';
-    return [
-      `你在${target}里接手项目 ${selected.project_id} 的后续工作。`,
-      `先调用 recall_memory（query 写当前任务关键词）读取项目记忆；需要上一会话细节时调用 handoff_context（session_ids=["${selected.session_id}"]，budget_tokens=${budget}）。`,
-      `交接包里的 [S1] 等编号只作证据引用，不要编造未出现的会话或文件。`,
-      '若模型不可用或交接包缺字段，按返回的 warnings 如实说明，不要补编。',
-    ].join('\n');
-  }, [selected, pack?.target_agent, budget]);
+  // 接手串由服务端用定位字段算好（含 12 位指纹）；用户只点一个按钮，不选会话/预算/字段。
+  const promptText = takeoverCommand;
 
   const summary = useMemo(() => (selected ? parseStoredSummary(selected.summary_json) : null), [selected]);
 
@@ -639,20 +635,10 @@ export function SessionsPage() {
               </div>
 
               <div className="sp-copybar">
-                <label>
-                  预算
-                  <select value={budget} onChange={(e) => setBudget(Number(e.target.value))} aria-label="交接包 token 预算">
-                    <option value={1200}>1200</option>
-                    <option value={2500}>2500</option>
-                    <option value={4000}>4000</option>
-                    <option value={6000}>6000</option>
-                  </select>
-                </label>
                 <span className="sp-token">
                   {pack ? `约 ${pack.token_estimate.toLocaleString('zh-CN')} tokens · 证据 ${pack.evidence.length} · 省略 ${pack.omitted.length}` : '交接包未取到'}
                 </span>
-                <button className="sp-btn primary" type="button" disabled={!pack} onClick={() => void copyText(pack?.markdown ?? '', '交接包')}>复制交接包</button>
-                <button className="sp-btn" type="button" disabled={!promptText} onClick={() => void copyText(promptText, '开场提示词')}>复制开场提示词</button>
+                <button className="sp-btn primary" type="button" data-testid="one-click-handoff" disabled={!promptText} onClick={() => void copyText(promptText, '接手串')}>一键交接</button>
               </div>
 
               {pack?.warnings?.length ? (

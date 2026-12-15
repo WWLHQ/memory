@@ -23,6 +23,10 @@ import {
   selectRecallBackground,
 } from './recallInsight.ts';
 import { cosine, embedSync, tokenize, DEFAULT_VECTOR_DIM } from './vector.ts';
+// E6 收尾：画像注入召回（默认关；只作背景、不参与排序/[n]，硬上限 200t）
+import {
+  PROFILE_INJECT_MAX_STATEMENTS, PROFILE_INJECT_MAX_TOKENS, readLatestUserProfile,
+} from './echoProfileCard.ts';
 // P1-8′：正文 tokenSet 缓存——把 5686 条候选的 tokenize+Set 从每次召回的热路径移走。
 // 失效绑正文原文相等（不是有损哈希），命中与分数逐条不变；详见 docTokenSet.ts。
 import { docTokenSet } from './docTokenSet.ts';
@@ -34,6 +38,8 @@ import { buildSupersedeHit, mergeSupersededHits, probeSupersededTargets } from '
 import { isConcreteMode, modeSpec, modeWeights, normalizeScene, resolveMode, type LayerKey, type ModeDispatchConfig } from './recallModes.ts';
 import type { RecallWeights } from '../../shared/growthConfig.ts';
 import { LEGACY_SCORE_SHAPE } from '../../shared/growthConfig.ts';
+// ECHO-LOOP v2（E2）：效用分只做 ±0.03 有界加分 + 5% 探索流量；projection!=active 时一行不执行。
+import { isExploreRecall, utilityBonus, utilityHintsForRecall } from './echoUtility.ts';
 import type { L0BlobStore } from './l0Store.ts';
 import { ulid } from './ulid.ts';
 import { createPersonalApi, selectPersonalRecall } from './personal.ts';
@@ -457,7 +463,7 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
       mark('hybrid');
     }
 
-    const scored = candidates
+    const scoredBase = candidates
       .map((m) => {
         const cos = m.embedding ? cosine(qvec, m.embedding) : 0;
         // REQ-013 / C3：覆盖率用加权版（标识符权重 3、普通词 1）；无标识符时与 tokenCoverage 逐字一致。
@@ -471,7 +477,36 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
         // REQ-013 / C1：仅当 query 检测到时间意图且记忆命中时间窗时温和加权（乘性，不破坏排序单调性）。
         if (timeDetected && hitTimeWindow(queryTs, m.created_at, TIME_WINDOW_MARGIN_MS)) score *= TIME_WINDOW_BONUS;
         return { m, relevance, score };
-      })
+      });
+    // ECHO-LOOP v2（E2）：utility 投影=active 时给排序加 ±0.03（`score + 0.03 × ewma`）。
+    // 5% 探索流量（sha256(recall_id) 取模）不加投影，只写 explore:true 审计，用于估计无偏效果。
+    // shadow/off 一个字段不读、一分不改——与改造前逐字一致（V2-5 反向断言）。
+    let utilityStat: {
+      mode: 'active'; explore: boolean; scored: number; applied: number; max_bonus: number;
+    } | null = null;
+    if (growthCfg.echo.projection === 'active' && scoredBase.length > 0) {
+      const explore = isExploreRecall(request_id, growthCfg.echo.explore_ratio);
+      let applied = 0;
+      let maxBonus = 0;
+      if (!explore) {
+        const hints = await utilityHintsForRecall(storage, now);
+        for (const item of scoredBase) {
+          const ewma = hints.get(item.m.mem_id)?.ewma;
+          if (typeof ewma !== 'number') continue;
+          const bonus = utilityBonus(ewma);
+          if (bonus === 0) continue;
+          item.score += bonus;
+          applied += 1;
+          if (Math.abs(bonus) > maxBonus) maxBonus = Math.abs(bonus);
+        }
+      }
+      utilityStat = {
+        mode: 'active', explore, scored: scoredBase.length, applied,
+        max_bonus: Math.round(maxBonus * 10000) / 10000,
+      };
+      mark('utility');
+    }
+    const scored = scoredBase
       .sort((a, b) => b.score - a.score)
       .slice(0, topK);
     mark('score');
@@ -661,6 +696,8 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
     let capped = applyHardCap(hits);
     hits = capped.hits;
     let payload_tokens = capped.payload;
+    /** E5：冷层补查命中事实（mem_id + 相似度），供睡眠轮做「复活」判定；不改召回行为 */
+    const coldBackfill: Array<{ mem_id: string; sim: number }> = [];
 
     // 2.4.3 逃生阀：零命中/全低相关 → 补查 cold（15.3：sim≥0.85 强信号放行）
     // 档位B（2026-11-22）：判定口径由 hits.score<0.3 改为 scored.relevance<0.3。
@@ -677,6 +714,7 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
         .slice(0, 3);
       if (backfill.length > 0) {
         for (const { m, sim } of backfill) {
+          coldBackfill.push({ mem_id: m.mem_id, sim: Math.round(sim * 1000) / 1000 });
           hits.push({
             mem_id: m.mem_id, content: m.content, layer: m.layer, decay_class: m.decay_class,
             pinned: m.pinned, locked: m.locked, score: Math.round(scoreMemory(m, sim, now, recallWeights, scoreShape) * 1000) / 1000,
@@ -795,6 +833,48 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
       minimal,
       maxTokens: Math.min(BACKGROUND_MAX_TOKENS, Math.max(0, BUDGET.hard - payload_tokens)),
     });
+    // E6 收尾：派生画像注入（profile_inject=true 才执行）。
+    // 只追加为「背景」条目：不参与打分/排序、不占 [n] 引用、不写回记忆；
+    // Token 计入 background.tokens，因此注入量与省钱口径同源，不虚报。
+    let profileInjected: { project_id: string; tokens: number; statements: number } | null = null;
+    if (growthCfg.echo.profile_inject && req.project_id) {
+      try {
+        const card = await readLatestUserProfile(storage);
+        const mine = card?.cards.find((c) => c.project_id === req.project_id);
+        if (card && mine && mine.statements.length > 0) {
+          const room = Math.min(
+            PROFILE_INJECT_MAX_TOKENS,
+            Math.max(0, BUDGET.hard - payload_tokens - background.tokens),
+          );
+          let body = '';
+          let picked = 0;
+          for (const st of mine.statements.slice(0, PROFILE_INJECT_MAX_STATEMENTS)) {
+            const line = `${st.category === 'preference' ? '偏好' : '决策'}：${st.text}`;
+            const next = body ? `${body}；${line}` : line;
+            if (estTokens(`派生画像（只读、非证据）：${next}`) > room) break;
+            body = next;
+            picked += 1;
+          }
+          if (body) {
+            const content = `派生画像（只读、非证据）：${body}`;
+            const tokens = estTokens(content);
+            background.items.push({
+              mem_id: `profile:${req.project_id}`,
+              category: 'context',
+              content,
+              tokens,
+              pinned: false,
+              created_at: card.generated_at,
+              truncated: false,
+            });
+            background.tokens += tokens;
+            profileInjected = { project_id: req.project_id, tokens, statements: picked };
+          }
+        }
+      } catch {
+        // 画像读取失败不影响召回（旁路增强，失败即回到未注入形态）
+      }
+    }
     const savings = computeRecallSavings({ memories: all, hits, background, preCapTokens });
     mark('bg');
 
@@ -931,6 +1011,12 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
       ...(timeInfo ? { time_index: timeInfo } : {}),
       ...(timeSkip ? { time_index_skip: timeSkip } : {}),
       ...(graphInfo ? { graph_expand: graphInfo } : {}),
+      // E2：utility 投影事实（只在本轮 active 时写；explore=true 表示本轮是 5% 探索流量、未加投影）
+      ...(utilityStat ? { utility_projection: utilityStat } : {}),
+      // E5：冷层补查命中（只记 mem_id 与相似度；供睡眠轮复活判定，不参与回显与预算口径）
+      ...(coldBackfill.length ? { cold_backfill: coldBackfill } : {}),
+      // E6 收尾：画像注入事实（只记 project/tokens/陈述数；注入量已计入 background_tokens）
+      ...(profileInjected ? { profile_inject: profileInjected } : {}),
       // REQ-013 / C1：时间窗解析结果——让监控/审计页能实算「时间词query占比」「时间窗命中率」
       ...(timeDetected ? {
         query_timestamp: queryTs,

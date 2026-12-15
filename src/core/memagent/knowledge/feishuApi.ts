@@ -171,7 +171,7 @@ export async function paginateFeishu<T>(
       try {
         return await callFeishu<unknown>(
           api,
-          { ...req, query: { ...(req.query ?? {}), page_size: FEISHU_PAGE_SIZE, ...(token ? { page_token: token } : {}) } },
+          { ...req, query: { ...req.query, page_size: FEISHU_PAGE_SIZE, ...(token ? { page_token: token } : {}) } },
           opts,
         );
       } finally {

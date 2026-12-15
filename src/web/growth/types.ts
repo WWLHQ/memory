@@ -55,7 +55,7 @@ export interface OptimizationItem {
 
 /** 调度项（13.3） */
 export interface ScheduleItem {
-  key: 'decay' | 'verdict_reminder' | 'self_growth' | 'archive';
+  key: 'decay' | 'verdict_reminder' | 'self_growth' | 'archive' | 'sleep';
   label: string;
   cron: string;
   /** 是否允许停用（衰减不可停，R5） */
@@ -70,7 +70,7 @@ export interface ScheduleItem {
 
 /** 一次真实调度执行记录（action='schedule_run' 的 detail 投影） */
 export interface ScheduleRunInfo {
-  task: 'decay' | 'verdict_reminder' | 'self_growth' | 'archive';
+  task: 'decay' | 'verdict_reminder' | 'self_growth' | 'archive' | 'sleep';
   /** 执行宿主（如 electron-main）；未知记录不冒充 */
   host: string;
   status: 'ok' | 'skipped' | 'error';

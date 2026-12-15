@@ -104,6 +104,9 @@ export function isChromiumReservedSubdir(name: string): boolean {
 export const DIR_PLACEMENT: Readonly<Record<string, DataSubdir>> = Object.freeze({
   'memories-export': 'exports',
   'webchat-verify': 'exports',
+  // ECHO-LOOP v2（E0）：Agent 能力档案 <数据根>/config/agent-profiles/<client_id>.json。
+  // 可从声明与审计重建，**不进迁移白名单**（丢了一份，下次声明即恢复）。
+  'agent-profiles': 'config',
 });
 
 export function subdirForFile(fileName: string): DataSubdir | null {

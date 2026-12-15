@@ -10,12 +10,22 @@ import {
   normalizeUnitPrice, rollupRecalls,
   type RecallCardData, type RecallEchoSnapshot, type RecallMoney, type RecallRollup,
 } from './recallInsight.ts';
+import type { EchoState } from './recallEchoState.ts';
 import { growthCardSummary } from './mcpGrowthTools.ts';
 import { autoFeedbackOnRecall, runAutoFeedbackPolicy } from './autoFeedback.ts';
+import { refreshUtilityProjection } from './echoUtility.ts';
+import { classifiedPath } from '../../shared/dataLayout.ts';
 import { parseQueryTimestampValue } from './timeIndex.ts';
 
-/** 批次32-C：聊天窗口明细档位（HTML 折叠 / 纯 Markdown 四小节 / 短摘要 + 按需展开） */
-export type RecallDisplayMode = 'bubble-details' | 'html-details' | 'markdown-full' | 'markdown-compact';
+import { issueEchoReceipt, type EchoReceipt } from './echoReceipt.ts';
+import {
+  normalizeClientId, readAgentProfile, resolveEchoProfile, type AgentCapabilityProfile,
+  type DeclaredCapabilities, type EchoDisplayMode, type EchoProfileSeed,
+} from './echoProfile.ts';
+
+/** 批次32-C：聊天窗口明细档位（HTML 折叠 / 纯 Markdown 四小节 / 短摘要 + 按需展开）。
+ *  ECHO-LOOP v2（E0）起由 echoProfile.EchoDisplayMode 统一定义，这里保持同名导出兼容旧调用方。 */
+export type RecallDisplayMode = EchoDisplayMode;
 
 /**
  * 2026-11-21：富媒体宿主判定——只有这些能渲染组件卡片的宿主才下发 display.card 结构化数据。
@@ -164,6 +174,17 @@ export interface RecallToolPayload extends RecallResult {
     card: RecallCardData | null;
     /** R0-T：本次回显唯一事实快照；文本、明细页与卡片均从它取值。 */
     echo: RecallEchoSnapshot;
+    /**
+     * E3（ECHO-LOOP v2）：六态回显。`growth:v1.echo.echo_style='glance-v2'` 时下发；
+     * classic 档恒 null（该档输出与改造前逐字一致，不看这个字段也不受影响）。
+     */
+    state: EchoState | null;
+    /**
+     * ECHO-LOOP v2（E0）ERP-1 回执：每次召回一个（与 recall_id 一对一，确定性可复算）。
+     * 宿主钩子 / stdio 桥接 / 明细页把它回传，即可把后续行为归因回本次召回。
+     * `receipt_mode='off'` 时为 null（不签票）。
+     */
+    receipt: EchoReceipt | null;
   };
 }
 
@@ -187,6 +208,19 @@ export interface RecallToolDetailOpts {
   /** 2026-11-29：`X-Memagent-Render: fold-flat` 声明的「只能折叠一层」客户端（SCNet 实测会把嵌套
    *  `<details>` 提为同级行）——仍发气泡档，但四段改为卡内小节、不嵌套。未声明时逐字不变。 */
   renderFoldFlat?: boolean;
+  /**
+   * ECHO-LOOP v2（E0）ACP-1：能力声明（`X-Memagent-Capabilities` 解析结果）。
+   * 优先级最高；缺省 null = 未声明，判档由种子（旧判据）决定，输出与改造前逐字一致。
+   */
+  declaredCapabilities?: DeclaredCapabilities | null;
+  /**
+   * ECHO-LOOP v2（E0）：数据根绝对路径——读 `config/agent-profiles/` 能力档案。
+   * TCP 8202 没有数据根（且是进程内直连）→ 不传，判档只走种子。
+   */
+  dataRoot?: string;
+  /** ECHO-LOOP v2（E0）ERP-1：桥接注入的会话/轮次，绑定到本次回执 */
+  sessionId?: string | null;
+  turnId?: number | null;
 }
 
 export interface RecallToolOutput {
@@ -282,9 +316,91 @@ export async function runRecallTool(
   // 累计口径必须包含本次召回：时钟取召回完成之后（召回审计的 ts 不晚于此刻）
   const stamp = now ?? Date.now();
   const { price, rollup } = await readPricingAndRollup(storage, stamp);
-  const hint = buildRecallHint(recall, rollup, price, stamp);
+  // E3：回显文风来自 growth:v1.echo.echo_style（缺省 classic）。提前读配置，判档与回显共用同一份。
+  const echoCfg = growthConfigFromLedger(allMems).echo;
+  const hint = buildRecallHint(recall, rollup, price, stamp, {
+    echoStyle: echoCfg.echo_style,
+    memories: allMems,
+  });
   const echo = hint.echoSnapshot!;
-  const mode = recallDisplayMode(client, detailRequested(args), detail?.renderFold === true);
+  const echoState = hint.state ?? null;
+  // E6：六态分布的真实账本来源（只做 glance-v2 已判态时记一行，classic 不计、不补零）。
+  // 与 recall 审计同 request_id、不同 action；写失败不影响召回（看板如实显示不可核算）。
+  if (echoState) {
+    void storage.appendAudit({
+      request_id: recall.request_id,
+      action: 'echo_state',
+      ts: stamp,
+      project_id: project.project_id,
+      detail: {
+        state: echoState.state,
+        hits: recall.hits.length,
+        verify: echoState.verify_count,
+        conflict: echoState.conflict_count,
+        stale: echoState.stale_count,
+      },
+    }).catch(() => { /* 旁路 */ });
+  }
+  const detailWanted = detailRequested(args);
+  // ECHO-LOOP v2（E0）ACP-1：能力档案协商。档位默认仍由旧判据的种子复现（ACP-2 逐字一致），
+  // 只有显式能力声明或（agent_profile=active 时的）已存档案才会改变输出。
+  let agentProfile: AgentCapabilityProfile | null = null;
+  const profileWarnings: string[] = [];
+  if (detail?.dataRoot && echoCfg.agent_profile !== 'off') {
+    const read = readAgentProfile(detail.dataRoot, client ?? 'unknown');
+    agentProfile = read.profile;
+    if (read.corrupt) profileWarnings.push('profile_corrupt');
+    if (read.forbidden.length) profileWarnings.push(`forbidden_capability:${read.forbidden.join(',')}`);
+  }
+  const seed: EchoProfileSeed = {
+    // 旧判据原样作为种子：白名单 fold + 请求头 fold/fold-flat + 富媒体卡片名单
+    fold: clientSupportsHtmlDetails(client) || detail?.renderFold === true,
+    fold_flat: detail?.renderFoldFlat === true,
+    card: clientIsRichCardHost(client),
+    detail_link: Boolean(detail),
+  };
+  const resolved = resolveEchoProfile({
+    clientId: normalizeClientId(client),
+    declared: detail?.declaredCapabilities ?? null,
+    seed,
+    profile: agentProfile,
+    detail: detailWanted,
+    now: stamp,
+    mode: echoCfg.agent_profile,
+  });
+  const mode = resolved.display_mode;
+  if (echoCfg.agent_profile !== 'off') {
+    // 判档决策审计（§3.5.6）：只记客户端/来源/档位/通道，不含任何正文。
+    void storage.appendAudit({
+      request_id: recall.request_id,
+      action: 'echo_profile_decision',
+      project_id: project.project_id,
+      agent: client,
+      ts: stamp,
+      detail: {
+        client_id: resolved.client_id,
+        source: resolved.source,
+        confidence: resolved.confidence,
+        display_mode: mode,
+        card: resolved.card,
+        receipt_channels: resolved.receipt_channels,
+        warnings: [...resolved.warnings, ...profileWarnings],
+      },
+    }).catch(() => { /* 观测旁路，失败不影响召回 */ });
+  }
+  // ERP-1：回执与 recall_id 一对一；receipt_mode='off' 不签票（老账本行为逐字不变）。
+  const receipt: EchoReceipt | null = echoCfg.receipt_mode === 'off' ? null : issueEchoReceipt({
+    recallId: recall.request_id,
+    projectId: project.project_id,
+    hits: recall.hits.map((h) => ({
+      mem_id: h.mem_id,
+      version: allMems.find((m) => m.mem_id === h.mem_id)?.version,
+    })),
+    sessionId: detail?.sessionId ?? null,
+    turnId: detail?.turnId ?? null,
+    evidenceThin: recall.evidence_thin === true,
+    now: stamp,
+  });
   let detailUrl: string | null = null;
   /** 批次33-C 起 compact 档签发票据；2026-11-30（A 方案）起气泡档也签——文本通道做不出按钮，
    *  就把按钮放进本机明细页，卡内挂可点链接。未提供 detail（TCP 8202）时返回 null，行为不变。 */
@@ -326,7 +442,8 @@ export async function runRecallTool(
     // 零命中不签票（没有可反馈的条目，不发一个用不上的链接）。
     detailUrl = recall.hits.length ? issueDetailPage() : null;
     markdown = buildRecallBubbleMarkdown(recall, hint, price, {
-      flatSections: detail?.renderFoldFlat === true,
+      // fold-flat 可由请求头声明，也可由能力档案（种子/声明）给出；两者同一出口。
+      flatSections: resolved.fold_flat,
       detailUrl,
     });
   } else if (mode === 'markdown-full') {
@@ -340,7 +457,8 @@ export async function runRecallTool(
     markdown = buildRecallCompactMarkdown(hint);
   }
   // 批次 B：进化状态行只在富媒体宿主算（非富媒体不下发卡片，不白扫审计）
-  const richHost = clientIsRichCardHost(client);
+  // E0：卡片能力改由能力档案协商结果决定（种子 = 旧 clientIsRichCardHost，ACP-2 不变）。
+  const richHost = resolved.card;
   const growthRow = richHost
     ? growthCardSummary(allMems, await storage.queryAudit({ action: 'growth_op' }), stamp)
     : null;
@@ -362,12 +480,33 @@ export async function runRecallTool(
     actor: account.user_id,
     now: stamp,
   });
+  // ECHO-LOOP v2（E2）：效用投影——shadow 只写快照、active 才进排序/冷热；内部 10 分钟节流，
+  // off 直接返回；全程失败静默，绝不阻断召回（排序侧读的是上一轮快照）。
+  if (echoCfg.projection !== 'off') {
+    void refreshUtilityProjection(storage, { mode: echoCfg.projection, now: stamp });
+  }
+  // ECHO-LOOP v2（E4）：T0/T1 自动执行层旁路触发。仅 mode='active' 时进入（默认 shadow 由
+  // cron/睡眠轮观察，绝不在召回热路径上产生写入）；动态 import 避免 mcpRecall ↔ lifecycleProposal
+  // 的静态循环依赖。失败静默：自动层永远不能阻断召回。
+  if (echoCfg.lifecycle_auto.mode === 'active' && detail?.dataRoot) {
+    const autoCfg = echoCfg.lifecycle_auto;
+    void import('./lifecycleAuto.ts')
+      .then(({ runLifecycleAuto }) => runLifecycleAuto(storage, {
+        mode: autoCfg.mode, t0: autoCfg.t0, t1: autoCfg.t1, now: stamp,
+        dailyQuotaPerProject: autoCfg.daily_quota_per_project,
+        dailyImpactRatio: autoCfg.daily_impact_ratio,
+        perMemoryCooldownH: autoCfg.per_memory_cooldown_h,
+        verifyDays: autoCfg.verify_days,
+        approvalKeyFile: classifiedPath(detail!.dataRoot!, 'lifecycle-approval.key'),
+      }))
+      .catch(() => { /* 自动层失败不影响召回 */ });
+  }
   return {
     payload: {
       ...recall,
       project_id: project.project_id,
       resolved_from: project.resolved_from,
-      display: { line: hint.line, money: hint.money, rollup: hint.rollup, markdown, mode, detail_url: detailUrl, card, echo },
+      display: { line: hint.line, money: hint.money, rollup: hint.rollup, markdown, mode, detail_url: detailUrl, card, echo, state: echoState, receipt },
     },
     text: hint.line,
   };
@@ -392,8 +531,14 @@ function detailRequested(args: Record<string, unknown>): boolean {
  * 只有 bubble-details 含 HTML 折叠标签；其余三档一律零 HTML（见 recallInsight.test.ts 的反向断言）。
  */
 export function recallDisplayMode(client: string | undefined, detail: boolean, renderFold = false): RecallDisplayMode {
-  if (renderFold || clientSupportsHtmlDetails(client)) return 'bubble-details';
-  return detail ? 'markdown-full' : 'markdown-compact';
+  // E0：改为 resolveEchoProfile 的薄封装（mode='off' = 只用种子，行为与改造前逐字一致）。
+  return resolveEchoProfile({
+    clientId: normalizeClientId(client),
+    seed: { fold: renderFold || clientSupportsHtmlDetails(client), card: clientIsRichCardHost(client) },
+    detail,
+    now: 0,
+    mode: 'off',
+  }).display_mode;
 }
 
 /** 执行 list_projects（D6-2 三池）：合并「注册表项目 + 记忆反推的隐式项目」，统一应用三池可见性。

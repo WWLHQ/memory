@@ -23,6 +23,8 @@ import {
   normalizeSessionTitle,
   type SessionAppendResult,
   type SessionForgetResult,
+  type HandoffOffer,
+  type HandoffOfferInput,
   type SessionHealth,
   type SessionLegacyBackfillResult,
   type SessionListFilter,
@@ -263,6 +265,23 @@ export class SessionStore {
         reason          TEXT,
         updated_at      INTEGER NOT NULL
       );
+      -- 零粘贴交接队列（2026-12-15）：A 一句话登记、B 一句话原子领取。
+      -- 与 sessions 同库（单一真源），只存定位字段+指纹，不存正文/凭据。
+      CREATE TABLE IF NOT EXISTS handoff_offers (
+        offer_id       TEXT PRIMARY KEY,
+        project_id     TEXT NOT NULL,
+        session_ids    TEXT NOT NULL,
+        fingerprint    TEXT NOT NULL,
+        objective      TEXT NOT NULL,
+        target_agent   TEXT,
+        source_agent   TEXT,
+        status         TEXT NOT NULL DEFAULT 'pending',
+        created_at     INTEGER NOT NULL,
+        taken_at       INTEGER,
+        taken_by       TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_handoff_offers_pending
+        ON handoff_offers(project_id, status, created_at DESC);
     `);
     // Phase 2 迁移：旧库没有 pinned/archived_at，就地补列（只加元数据，不动正文）。
     const cols = this.db.prepare('PRAGMA table_info(sessions)').all() as unknown as Array<{ name: string }>;
@@ -1208,6 +1227,117 @@ export class SessionStore {
     const row = this.db.prepare('SELECT * FROM sessions WHERE session_id = ?').get(canonicalId) as SessionRow | undefined;
     return row ? rowToSession(row) : null;
   }
+
+  // ── 零粘贴交接队列（2026-12-15）────────────────────────────
+  // 单一真源：与 sessions 同库；只存定位字段+指纹，不存正文/凭据/L0。
+  // 幂等：同一 (project_id, session_ids, fingerprint, objective, pending) 只登记一次。
+
+  /** A 端登记待接手项；重复登记同一任务返回既有 pending 行（幂等）。 */
+  createHandoffOffer(input: HandoffOfferInput, opts: { now?: number } = {}): HandoffOffer {
+    const now = opts.now ?? this.now();
+    const projectId = String(input.project_id ?? '').trim();
+    const sessionIds = Array.isArray(input.session_ids) ? [...input.session_ids].sort() : [];
+    const fingerprint = String(input.fingerprint ?? '').trim();
+    const objective = String(input.objective ?? '').trim();
+    if (!projectId || !sessionIds.length || !fingerprint || !objective) {
+      throw new Error('createHandoffOffer 需要 project_id / session_ids / fingerprint / objective');
+    }
+    const key = JSON.stringify(sessionIds);
+    const dup = this.db.prepare(`
+      SELECT * FROM handoff_offers
+      WHERE project_id = ? AND session_ids = ? AND fingerprint = ? AND status = 'pending'
+      ORDER BY created_at DESC LIMIT 1
+    `).get(projectId, key, fingerprint) as unknown as HandoffOfferRow | undefined;
+    if (dup) {
+      // objective 变了就更新人读的标题；定位键与指纹不变，offer_id 不变（幂等）。
+      if (dup.objective !== objective) {
+        this.db.prepare('UPDATE handoff_offers SET objective = ? WHERE offer_id = ?').run(objective, dup.offer_id);
+        dup.objective = objective;
+      }
+      return rowToHandoffOffer(dup);
+    }
+    const offerId = this.idFactory(now);
+    this.db.prepare(`
+      INSERT INTO handoff_offers
+        (offer_id, project_id, session_ids, fingerprint, objective, target_agent, source_agent, status, created_at, taken_at, taken_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL, NULL)
+    `).run(
+      offerId, projectId, key, fingerprint, objective,
+      input.target_agent?.trim() || null, input.source_agent?.trim() || null, now,
+    );
+    const row = this.db.prepare('SELECT * FROM handoff_offers WHERE offer_id = ?').get(offerId) as unknown as HandoffOfferRow;
+    return rowToHandoffOffer(row);
+  }
+
+  /**
+   * B 端原子领取：按项目取最早一条 pending，UPDATE ... WHERE status='pending' 判 changes。
+   * 并发两个 B 只有一个拿到（单写者 + 条件更新）。未领到返回 null，不生成假包。
+   */
+  takeHandoffOffer(opts: { project_id: string; target_agent?: string; now?: number }): HandoffOffer | null {
+    const now = opts.now ?? this.now();
+    const projectId = String(opts.project_id ?? '').trim();
+    if (!projectId) return null;
+    const candidate = this.db.prepare(`
+      SELECT * FROM handoff_offers
+      WHERE project_id = ? AND status = 'pending'
+      ORDER BY created_at ASC, offer_id ASC LIMIT 1
+    `).get(projectId) as unknown as HandoffOfferRow | undefined;
+    if (!candidate) return null;
+    // 指定 target_agent 时只领给自己的（空 target_agent 视为广播，谁都可领）。
+    if (candidate.target_agent && opts.target_agent && candidate.target_agent !== opts.target_agent) return null;
+    const changed = this.db.prepare(`
+      UPDATE handoff_offers SET status = 'taken', taken_at = ?, taken_by = ?
+      WHERE offer_id = ? AND status = 'pending'
+    `).run(now, opts.target_agent?.trim() || null, candidate.offer_id);
+    if (Number(changed.changes) !== 1) return null;
+    const row = this.db.prepare('SELECT * FROM handoff_offers WHERE offer_id = ?').get(candidate.offer_id) as unknown as HandoffOfferRow;
+    return rowToHandoffOffer(row);
+  }
+
+  /** 查看待接手队列（只读；MCP 侧按令牌 scope 过滤项目）。 */
+  listHandoffOffers(opts: { project_id?: string; status?: 'pending' | 'taken'; limit?: number } = {}): HandoffOffer[] {
+    const where: string[] = [];
+    const params: Array<string | number> = [];
+    if (opts.project_id) { where.push('project_id = ?'); params.push(opts.project_id); }
+    if (opts.status) { where.push('status = ?'); params.push(opts.status); }
+    const limit = Math.min(Math.max(Number(opts.limit) || 20, 1), 100);
+    const sql = `SELECT * FROM handoff_offers${where.length ? ` WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY created_at DESC LIMIT ?`;
+    const rows = this.db.prepare(sql).all(...params, limit) as unknown as HandoffOfferRow[];
+    return rows.map(rowToHandoffOffer);
+  }
+}
+
+interface HandoffOfferRow {
+  offer_id: string;
+  project_id: string;
+  session_ids: string;
+  fingerprint: string;
+  objective: string;
+  target_agent: string | null;
+  source_agent: string | null;
+  status: string;
+  created_at: number;
+  taken_at: number | null;
+  taken_by: string | null;
+}
+
+function rowToHandoffOffer(r: HandoffOfferRow): HandoffOffer {
+  let ids: string[] = [];
+  try { const v: unknown = JSON.parse(r.session_ids); if (Array.isArray(v)) ids = v.filter((x): x is string => typeof x === 'string'); } catch { /* 脏行不抛，空数组 */ }
+  return {
+    offer_id: r.offer_id,
+    project_id: r.project_id,
+    session_ids: ids,
+    fingerprint: r.fingerprint,
+    objective: r.objective,
+    target_agent: r.target_agent,
+    source_agent: r.source_agent,
+    status: r.status === 'taken' ? 'taken' : 'pending',
+    created_at: r.created_at,
+    taken_at: r.taken_at,
+    taken_by: r.taken_by,
+  };
 }
 
 /** 状态归一：采集器新建默认 active；Phase 2 可按空闲时间改 idle。 */

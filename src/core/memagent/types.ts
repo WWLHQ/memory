@@ -759,6 +759,19 @@ export type AuditAction =
   | 'auto_feedback_decision'
   // 自动回显反馈的独立信号（2026-12-13）：如明细页被打开（S5），只记 recall_id 与 mem_id 白名单
   | 'auto_feedback_signal'
+  // ECHO-LOOP v2（2026-12-15）：
+  //  · echo_receipt = ERP-1 回执被消费（detail 只含 receipt_id/kind/cited(mem_id)/idem_key/哈希，绝不含回答原文）
+  //  · echo_profile_decision = 能力档案协商结果（client_id/source/confidence/display_mode/card/receipt_channels）
+  //  · coverage_gap = 回执缺口（client_id + 原因），覆盖率分母用
+  //  · echo_utility_snapshot = 效用分投影前后快照（before/after，可回滚）
+  //  · echo_action = T0/T1 自动动作流水（含 rollback_plan 与绑定哈希）
+  | 'echo_receipt' | 'echo_profile_decision' | 'coverage_gap' | 'echo_utility_snapshot' | 'echo_action'
+  // E5 睡眠闭环：一晚一条汇总（八步计数 + 错误；不含正文），供看板与 schedule_run 对齐
+  | 'sleep_cycle'
+  // E6 看板：glance-v2 回显的六态快照（detail = { state, hits, verify, conflict, stale }；不含正文）
+  | 'echo_state'
+  // E6 画像：每周派生画像卡（detail = UserProfileSnapshot；只在 profile_derive=true 时追加）
+  | 'echo_profile_card'
   // KB-MOUNT P3（出站预留，§5.4）：plan/apply/undo 各写一条，blocked 记被策略拦截的条数；detail 只含 id/哈希/计数，不含正文
   | 'kb.egress.plan' | 'kb.egress.apply' | 'kb.egress.undo' | 'kb.egress.blocked'
   // KB-MOUNT P6（双向同步，§7.6）：writeback/conflict/delete/undo 各一条；detail 只含 id/哈希/计数/快照，不含正文

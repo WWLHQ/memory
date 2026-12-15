@@ -78,6 +78,15 @@ export interface LifecycleOutboxState {
   pending?: LifecycleOutboxPending[];
 }
 
+export interface LifecycleUndoResult {
+  action: 'undo';
+  status: 'rolled_back' | 'already' | 'not_found' | 'expired' | 'blocked' | 'conflict';
+  proposal_id: string;
+  mem_id: string | null;
+  reason?: string;
+  version?: { before: number; after: number } | null;
+}
+
 export function planLifecycle(projectId?: string): Promise<LifecyclePlan> {
   return hostCall<LifecyclePlan>('lifecycle:op', [{ action: 'plan', ...(projectId ? { project_id: projectId } : {}) }]);
 }
@@ -96,4 +105,9 @@ export function applyLifecycle(proposalId: string, approval: LifecycleApproval, 
 
 export function loadLifecycleOutbox(): Promise<LifecycleOutboxState> {
   return hostCall<LifecycleOutboxState>('lifecycle:op', [{ action: 'outbox' }]);
+}
+
+/** E6：撤销一次自动动作（仅管理员；服务端按审计 rollback_plan 做 version+1 恢复） */
+export function undoLifecycleAction(proposalId: string): Promise<LifecycleUndoResult> {
+  return hostCall<LifecycleUndoResult>('lifecycle:op', [{ action: 'undo', proposal_id: proposalId }]);
 }

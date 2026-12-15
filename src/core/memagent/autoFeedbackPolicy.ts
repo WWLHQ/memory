@@ -6,32 +6,48 @@
 // 硬边界：
 //  · 正向只产 `implicit confirm`（弱标签）：永不改 trust / 温度 / 生命周期 / 强化计数；
 //  · 负向只产「生命周期候选」：绝不自动执行删除 / 归档 / 合并 / 隔离；
-//  · 自证护栏：仅 S1（回答引用 [n]）/ S2（14 天内复用）这类同源自证信号时**不得**判正向，
-//    必须叠加至少一条独立信号（S3 召回后写入嫁接 / S5 明细页被真实打开）；
+//  · 自证护栏（V2-6）：仅 S1（回答引用 [n]）/ S2（14 天内复用）/ S9（同会话继续）/ S11（会话收尾）
+//    这类同源自证信号时**不得**判正向，必须叠加至少一条独立信号（S3 召回后写入嫁接 / S5 明细页真实
+//    打开 / S12 跨 Agent 复用）；独立负向 S10（3 轮内纠正）与 S7/S8 才允许出生命周期候选；
 //  · 14 天半衰期；「每条记忆每天最多一条裁决」由调用方按 beijingDayKey 做幂等；
 //  · 显式反馈永远优先：同一 (recall, mem) 已有显式事件时自动裁决让位。
 import type { AuditRecord } from './types.ts';
 
-/** 自动信号编码（与规格 S1–S8 对应；S6「用户口头否定」走显式 reject，不在此处伪造） */
-export type AutoSignalCode = 'S1' | 'S2' | 'S3' | 'S4' | 'S5' | 'S7' | 'S8';
+/** 自动信号编码（与规格 S1–S13 对应；S6「用户口头否定」走显式 reject，不在此处伪造） */
+export type AutoSignalCode =
+  | 'S1' | 'S2' | 'S3' | 'S4' | 'S5' | 'S7' | 'S8'
+  | 'S9' | 'S10' | 'S11' | 'S12' | 'S13';
 
 /** 权重：正向合计 ≥ POSITIVE_MIN_SCORE 且含独立信号才确认；负向 ≤ NEGATIVE_MAX_SCORE 且含强负才出候选 */
 export const AUTO_SIGNAL_WEIGHTS: Record<AutoSignalCode, number> = {
-  S1: 2,    // 回答正文真引用了 [n]（Stop 钩子采集，implicit confirm 事件）
+  S1: 2,    // 回答正文真引用了 [n]（Stop 钩子采集，implicit confirm 事件 / 回执 kind=cited）
   S2: 1,    // 14 天内被再次召回（复用），单条记忆封顶 +2
   S3: 3,    // 召回后写入的新内容被去重嫁接回该记忆（说明真被采纳）
   S4: -1,   // 同一会话 10 分钟内几乎相同的问题重问（上次答案没解决问题）
   S5: 0.5,  // 本机召回明细页被真实打开（说明用户想进一步看依据）
   S7: -3,   // 记忆被 archive / forget / delete
   S8: -2,   // 记忆被合并 / 取代
+  // ── E1 新增（规格 §5.1 S9–S13）──
+  S9: 1,    // 召回后同会话继续推进（桥接回执 kind=turn_continued），自证
+  S10: -3,  // 用户在 3 轮内说「不对/不是/已经改了」（宿主钩子回执 kind=correction），强负
+  S11: 0.5, // 会话结束 30 分钟内无重问（回执 kind=session_end），自证
+  S12: 2,   // 跨 Agent：24h 内另一 client 召回同一条记忆（复用即建链），独立
+  S13: -1,  // 同一实体被更新写入且未嫁接（回执 kind=downstream_overlap），独立负向
 };
 
-/** 自证信号：只证明「系统自己又用了它」，不能单独证明对用户有用 */
-export const SELF_EVIDENCE_SIGNALS: readonly AutoSignalCode[] = ['S1', 'S2'];
+/** 自证信号：只证明「系统自己又用了它」，不能单独证明对用户有用（V2-6：永不能单独转正） */
+export const SELF_EVIDENCE_SIGNALS: readonly AutoSignalCode[] = ['S1', 'S2', 'S9', 'S11'];
 /** 独立正向信号：来自召回之后的外部行为，必须至少有一条才允许判 confirm */
-export const INDEPENDENT_POSITIVE_SIGNALS: readonly AutoSignalCode[] = ['S3', 'S5'];
+export const INDEPENDENT_POSITIVE_SIGNALS: readonly AutoSignalCode[] = ['S3', 'S5', 'S12'];
 /** 强负信号：只有它们出现才允许出生命周期候选（S4 单独累积不够） */
-export const STRONG_NEGATIVE_SIGNALS: readonly AutoSignalCode[] = ['S7', 'S8'];
+export const STRONG_NEGATIVE_SIGNALS: readonly AutoSignalCode[] = ['S7', 'S8', 'S10'];
+
+/** S12 口径：另一 Agent（不同 client 标识）在 24h 内召回同一条记忆 = 跨 Agent 复用 */
+export const CROSS_AGENT_REUSE_WINDOW_MS = 24 * 60 * 60 * 1000;
+/** S11 口径：会话结束 30 分钟内无重问；服务端只在收到 session_end 回执时计分，不推断会话结束 */
+export const SESSION_END_IDLE_MS = 30 * 60 * 1000;
+/** S10 口径：纠正窗口按用户轮次计（最近 3 轮内） */
+export const CORRECTION_MAX_TURNS = 3;
 
 export const REUSE_CAP = 2;
 export const POSITIVE_MIN_SCORE = 3;
@@ -179,6 +195,24 @@ export function querySimilarity(a: string, b: string): number {
 export function isRepeatQuery(prev: string, next: string, gapMs: number): boolean {
   if (gapMs < 0 || gapMs > REPEAT_QUERY_WINDOW_MS) return false;
   return querySimilarity(prev, next) >= REPEAT_QUERY_SIMILARITY;
+}
+
+/**
+ * S10 的文本规则词表（规格 §8.5「不对/不是这个/已经改了」）。
+ * 只在**短句**里判定：长段落里出现「不对」多半是在引用或讨论，不做推断；
+ * 命中后仍由调用方要求「有回执 + 能定位到具体命中」才计分，定位不到不猜。
+ */
+export const CORRECTION_PATTERNS: readonly RegExp[] = [
+  /不对/, /不是这个/, /不是这条/, /不是这样/, /已经改(过|了)/, /改过了/, /说错/, /记错/,
+  /^不是[吧啊呀。！!，,\s]*$/,
+];
+
+/** S10 检测：true = 用户在纠正（调用方据此回执 kind=correction），不返回具体条目 */
+export function detectTextCorrection(text: unknown): boolean {
+  if (typeof text !== 'string') return false;
+  const t = text.trim();
+  if (!t || t.length > 80) return false;
+  return CORRECTION_PATTERNS.some((re) => re.test(t));
 }
 
 export interface AutoNegativeCandidate {

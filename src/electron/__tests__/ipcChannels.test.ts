@@ -5,7 +5,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { IPC, PRELOAD_CHANNELS, missingChannels, formatBootFailure, handleBootFailure } from '../ipcChannels.ts';
+import { IPC, PRELOAD_CHANNELS, BROADCAST_CHANNELS, missingChannels, formatBootFailure, handleBootFailure } from '../ipcChannels.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const MAIN_SRC = readFileSync(join(here, '..', 'main.ts'), 'utf8');
@@ -23,7 +23,8 @@ describe('A2 IPC 清单单一真源', () => {
     const registered = new Set(
       [...MAIN_SRC.matchAll(/handleIpc(?:Event)?\(IPC\.(\w+)/g)].map((m) => m[1]),
     );
-    const missing = KEYS.filter((k) => !registered.has(k));
+    // BROADCAST_CHANNELS 是主进程→渲染层单向广播（无 ipcMain.handle），按单一真源显式豁免
+    const missing = KEYS.filter((k) => !registered.has(k) && !BROADCAST_CHANNELS.includes(IPC[k]));
     expect(missing, `main.ts 未注册: ${missing.join(', ')}`).toEqual([]);
   });
 

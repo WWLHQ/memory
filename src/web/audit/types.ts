@@ -26,7 +26,9 @@ export type AuditAction =
   | 'audit_delete' | 'weight_regression' | 'weight_tuned'
   // 跨 Agent 共享投影（2026-12-07）：只记 id / rev / 计数 / 哈希
   | 'share_read' | 'share_write' | 'share_export' | 'share_import'
-  | 'share_conflict' | 'share_bootstrap';
+  | 'share_conflict' | 'share_bootstrap'
+  // ECHO-LOOP v2（E0–E6）：回执消费 / 能力档案决策 / 覆盖率缺口 / 效用快照 / 自动动作流水
+  | 'echo_receipt' | 'echo_profile_decision' | 'coverage_gap' | 'echo_utility_snapshot' | 'echo_action';
 
 export interface AuditEntry {
   enterprise_id: string;

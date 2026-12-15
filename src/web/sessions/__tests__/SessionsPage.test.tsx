@@ -41,6 +41,8 @@ const SESSION = {
   updated_at: 1_790_000_000_000,
 };
 
+const TAKEOVER_COMMAND = '接手 P1 / ses_demo_1 / 指纹:a3f9c2e14b7d / 目标:继续上次工作';
+
 const PACK = {
   ok: true,
   pack_id: 'pack_demo',
@@ -90,7 +92,7 @@ function route(method: string) {
       can_edit: true,
     });
   }
-  if (method === 'session:handoff') return Promise.resolve({ ok: true, pack: PACK });
+  if (method === 'session:handoff') return Promise.resolve({ ok: true, pack: PACK, takeover_command: TAKEOVER_COMMAND });
   if (method === 'session:share') return Promise.resolve({ ok: true, session: { ...SESSION, visibility: 'team' } });
   if (method === 'session:summarize') return Promise.resolve({ ok: true, result: { source: 'heuristic' } });
   if (method === 'session:forget') return Promise.resolve({ ok: true, turns_deleted: 2, already_forgotten: false });
@@ -136,6 +138,21 @@ describe('SessionsPage', () => {
     await waitFor(() => {
       expect(hostCall).toHaveBeenCalledWith('session:share', [{ session_id: SESSION.session_id, visibility: 'team' }]);
     });
+  });
+
+  it('一键交接：单一按钮复制服务端算好的接手串（含 12 位指纹），用户零选择', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    render(<SessionsPage />);
+    const btn = await screen.findByTestId('one-click-handoff');
+    await waitFor(() => expect((btn as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.queryByRole('button', { name: '复制交接包' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '复制开场提示词' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: '交接包 token 预算' })).toBeNull();
+
+    await act(async () => { fireEvent.click(btn); });
+    expect(writeText).toHaveBeenCalledWith(TAKEOVER_COMMAND);
+    expect(screen.getByRole('status').textContent).toContain('已复制');
   });
 
   it('采集覆盖抽屉：真实列出已安装但无稳定会话文件的 Agent 与路径', async () => {

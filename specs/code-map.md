@@ -3379,3 +3379,162 @@ status: draft
 > A 影响面：内核 3 文件 + 渲染 2 文件 + 4 个测试文件；回显数字口径只改「今日段」取值来源，`display.echo`/卡片汇总/明细页字段一个未删；`isInternalRecallAudit` 为纯函数扩展，既有调用方语义不变（旧账只计次数并告警）。
 > B 证据：默认 rollup 今日注入 900t → `📅 今日消费 900t（¥0.009）`；无 rollup → `0t`；单价缺失 → `30t（不可核算）`（token 仍真值）；今日消费恒 ≥ 本次注入；脏行（`client=reflect_shadow` / `??? B ?? ??`）在最近一次/时间线/历史三处均取不到，真实中文查询照常返回；真实账本今日 24 次 / 29,641t 与文档示例一致。
 > C 变异：① 把 `todaySavePart` 改回 `?? 0` → `recallInsight.test` 断言 30t 该例红灯；② `isNoiseRecallDetail` 直接 `return false` → 新增「shadow/问号不进三处」例红灯；③ `reflectionShadow` 候选过滤去掉 `client !== 'reflect_shadow'` → 抽样自放大用例红灯；全部还原后测试回绿、`git diff` 仅含预期改动。
+
+## 批次126（2026-12-15）· ECHO-LOOP v2 / E0：回执协议 ERP-1 + 能力档案 ACP-1
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| ERP-1 签发：回执 = recall 审计的函数（`receipt_id=rcp_<sha256(recall_id)[:32]>`、`hits_digest` 由 `mem_id@version` 排序哈希），服务端不建「已签发表」，重启后可复算、不可伪造；2h TTL | 新增 `core/memagent/echoReceipt.ts`；`mcpRecall.ts`（`display.receipt`） | `echoReceipt.test.ts`（10 例） |
+| ERP-1 消费：幂等键 `(receipt_id,kind,payload_hash)`；过期 / 跨项目 / 未知一律零写入；载荷白名单只认 `answer_hash`/`overlap_bits`/`score`，回答原文永不落审计 | `echoReceipt.ts`、`mcpHttp.ts`（`POST /recall/:id/receipt`，Bearer 鉴权 + Origin 闸门） | `echoReceipt.test.ts`、`echoReceiptHttp.test.ts`（5 例） |
+| 回执通道：stdio 桥接在召回后记住回执 id + recall_id，后续 `tools/call` 注入 `X-Memagent-Receipt/-Recall/-Session/-Turn`，服务端记一次 `turn_continued`（S9 前半，幂等） | `electron/mcpBridgeScript.ts`、`mcpHttp.ts` | `echoReceiptHttp.test.ts`、`mcpBridgeScript.test.ts` |
+| ACP-1 能力档案：声明头 `X-Memagent-Capabilities`（逗号能力串或 JSON）> 档案（active）> 实测 > 种子 > 保守默认；判档改由 `resolveEchoProfile` 薄封装旧 `recallDisplayMode`（ACP-2 逐字一致）；越权字段（`can_delete` 等）一律剥离并告警 | 新增 `core/memagent/echoProfile.ts`、`mcpRecall.ts`、`mcpHttp.ts`、`main.ts`（传 `dataRoot`） | `echoProfile.test.ts`（12 例） |
+| 档案持久化：`<数据根>/config/agent-profiles/<client_id>.json`（原子写 0600，变更留 `.prev.json`），`dataLayout` 登记目录归类、不进迁移白名单 | `echoProfile.ts`、`shared/dataLayout.ts` | `echoProfile.test.ts`（ACP-6） |
+| 配置：`growth:v1.echo`（`receipt_mode`/`agent_profile`/`echo_style`/`projection`/`explore_ratio`/`lifecycle_auto`/`profile_derive`），默认按方案 §6.3；逐字段回落 | `shared/growthConfig.ts`、`web/growth/coreGrowth.ts`、`core/memagent/regression.ts` | `growthConfig.test.ts`（3 例） |
+| 审计与标签：新增 `echo_receipt` / `echo_profile_decision` / `coverage_gap` / `echo_utility_snapshot` / `echo_action` 五动作；审计页与日志页补中文标签；成员写入白名单同步 | `core/memagent/types.ts`、`web/audit/{types,logic}.ts`、`web/logs/labels.ts`、`shared/storageMutationAuth.ts` | 既有审计页测试 + 源码锁 |
+
+> A 影响面：新增 2 个内核模块 + 3 个测试文件；`recallDisplayMode` 改为纯函数薄封装（签名/输出不变，`mcpHttp` 86 例全绿）；`display` 仅新增 `receipt` 字段，既有字段一个未删；双 tsconfig 0 error；本轮改动 16 文件 oxlint 0 error；索引 `--write` 后 `--check` 通过。
+> B 证据：真实 HTTP 起服 → 声明 `fold` 的未知客户端拿到 `bubble-details` 与 `rcp_…` 回执；`POST /recall/<recall_id>/receipt` 首次 `accepted`、重复 `duplicate` 且审计只有 1 条；`answer` 原文不出现在审计；错误令牌 401 且零写入；桥接头连续两次调用只记 1 条 `turn_continued`。
+> C 变异：① 去掉幂等键比较 → 3 例红灯；② 去掉过期判断 → V2-2 红灯；③ 去掉声明优先级 → ACP-1 两例红灯；全部还原后 4 文件 61 例回绿、`git diff` 无变异残留。
+> 未做（有意）：方案 §4.7 的「只读回执收件箱」侧栏顺延到 E6（与看板一起做，避免两次改页面）；`agent_profile` 的实测采样（observed→verified）只留结构位，样本积累在 E1/E2 接入。
+
+## 批次127（2026-12-15）· ECHO-LOOP v2 / E1：信号 v2（S9–S13）+ 回执消费 + 影子对账
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 信号表扩到 S9–S13：S9 同会话继续 +1（自证）、S10 3 轮内纠正 −3（强负）、S11 会话收尾 +0.5（自证）、S12 跨 Agent 24h 复用 +2（独立）、S13 未嫁接覆盖 −1；自证护栏扩为 S1/S2/S9/S11，独立正向 S3/S5/S12 | `core/memagent/autoFeedbackPolicy.ts` | `autoFeedbackPolicy.test.ts`（权重/护栏/S10 文本规则） |
+| 回执消费：`echo_receipt` 审计按 kind 折算信号（cited→S1、detail_view→S5、turn_continued→S9、session_end→S11、downstream_overlap→S13、correction→S10）；整次召回级信号（明细页/继续/收尾）未指明 cited 时扇出全部命中，S1/S10/S13 不扇出不猜；同码与旧路径（implicit 事件 / auto_feedback_signal）去重不重复计分 | `core/memagent/autoFeedback.ts` | `autoFeedbackPolicy.test.ts`（5 例端到端）、`echoSignalE2E.test.ts`（真 HTTP） |
+| S12 跨 Agent：同一 (recall, mem) 在 24h 内被**不同 client 标识**的后续召回命中即计分（`detail.client` 来自 8204 请求头/会计合并） | `autoFeedback.ts` | `autoFeedbackPolicy.test.ts`（S12 例） |
+| S10 采集：Stop 钩子按最近 3 条用户消息检测纠正短句，归因到被纠正回答的 `[n]`（无 [n] 且仅一条命中才归它，否则不猜），POST `kind=correction`；同时把引用写成 `kind=cited` 回执（与 feedback 工具双写、服务端幂等） | `electron/host-hooks/auto_feedback.mjs`、`core/memagent/echoReceipt.ts`（新增 kind） | `echoSignalE2E.test.ts`（correction 幂等） |
+| 影子对账：`reconcileAutoFeedback` 逐 (recall, mem) 对照自动裁决与显式 confirm/reject，无对照时 `agreement=null`（不可核算，不补 0），只读 | `autoFeedback.ts` | `autoFeedbackPolicy.test.ts`（对账 3 对 2 一致 / 空账不可核算） |
+
+> A 影响面：内核 3 文件 + 1 宿主钩子 + 2 测试文件；`AutoSignalCode` 扩枚举、权重表与三个护栏数组同步；旧判档/回执输出未改；双 tsconfig 0 error；本轮改动文件 oxlint 0 error；全量 vitest 回归。
+> B 证据：真实 HTTP 起服 → 召回拿 `display.receipt` → POST `correction{Receipt,cited:[1]}` → `runAutoFeedbackPolicy(force)` 落 `auto_feedback_decision(decision=candidate, signals.S10.count=1)`；重复 POST 回 `duplicate`、审计仍 1 条、再跑候选 0；S12 例：qoder 召回 + 24h 内 workbuddy 召回同一条 → 前一次判 confirm。
+> C 变异：① 从 `STRONG_NEGATIVE_SIGNALS` 删 S10 → 3 例红灯（含真 HTTP 例）；② 从 `INDEPENDENT_POSITIVE_SIGNALS` 删 S12 → 2 例红灯；全部还原后绿。
+> 未做（有意）：S11/S13 的**签发端**（session_end / downstream_overlap）留到 E4/E5 写入与会话收尾接线；E1 只保证「有回执就计分」，无回执时沿用旧路径；`detail_view` 签发端仍走明细页原 `auto_feedback_signal` 通道。
+
+## 批次128（2026-12-15）· ECHO-LOOP v2 / E2：效用分 + 有界重排 + 探索流量
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 效用分纯函数：`tanh(Σ w_i·0.5^(age/14)/6)`，独立信号 <3 条恒 0；EWMA `0.9×prev+0.1×now` 单次 ≤0.1；排序加分 `0.03×ewma` 封顶 ±0.03；降档仅 `≤−0.6` 且独立样本 ≥5、升温仅 `≥+0.5` 且 ≥5；locked/pinned 只升不降；archived/dormant 永不动 | `core/memagent/echoUtility.ts`（新增） | `echoUtility.test.ts`（17 例：门槛/半衰/保险丝/裁决矩阵） |
+| 信号采集：从审计按记忆累计 S1/S2/S3/S5/S7/S8/S9/S10/S11/S12/S13（回执扇出规则与 E1 同口径；未指明 cited 的 correction 不猜） | `echoUtility.ts` | `echoUtility.test.ts`（采集归属/S2/S12） |
+| 投影执行：shadow 只写 `echo_utility_snapshot`（projected=false）；active 才迁移冷热；7 天累计变化 ≤0.3，超限记 guarded 且本轮不移动（同窗口只写一条）；同一记忆快照 ≥24h 一条（召回链路 10 分钟一轮不刷行）；5% 探索按 `sha256(recall_id)` 取模 | `echoUtility.ts`、`core/memagent/mcpRecall.ts`（召回后旁路） | `echoUtility.test.ts`（off/shadow/active、guarded、同日不重复、长期升温） |
+| 召回排序接线：`echo.projection='active'` 时 `score + 0.03×ewma`，探索轮不加并写 `utility_projection{explore:true}`；shadow/off 不读快照、一分不改 | `core/memagent/agent.ts` | `echoUtility.test.ts`、`regression.test.ts` |
+| 冷热接线：`runForgettingCycle` 新增可选 `utility` 提示（utility 裁决优先；14 天内 utility 升温过的条目不被年龄口径降回 cold）；decay cron 只在 active 时传入 | `core/memagent/forgetting.ts`、`electron/main.ts` | `echoUtility.test.ts`（升温 + 防抖 + 无提示逐字不变） |
+
+> A 影响面：内核 4 文件 + 主进程 1 文件 + 2 个测试文件（新增 1）；`ForgettingOptions` 新增可选字段，旧调用方不传即与改造前逐字一致；`growth:v1.echo.projection` 默认 shadow（只写快照不改排序）；双 tsconfig 0 error；改动文件 oxlint 0 error；索引已刷新。
+> B 证据：shadow 真账本投影 → 快照 1 条 `projected:false`、记忆 decay_class 不变；active 同 7 天窗口连续投影到第 4 次转 `guarded:true/projected:false`，累计变化 ≤0.3；同日 10 分钟重复投影 `written=0`；跨 8 天窗口反复补正信号 → cold 记忆升 warm 且 `moved:'up'`；不给 utility 提示的遗忘环仍按年龄把 hot 降 warm（逐字不变）。运行时：新包启动后 HTTP 召回 200，`echo_utility_snapshot` 行数 720 → 720（24h 节奏生效，未再刷行）。
+> C 变异：① 去掉「独立信号 <3 恒 0」→ 自证-only 用例红灯；② 去掉 EWMA 单次钳制 → 保险丝用例红灯；③ 让 locked 参与降档 → 受保护用例红灯；④ 去掉 7 天变化上限（guarded 恒 false）→ guarded 用例红灯；全部还原后绿。
+> 未做（有意）：`echo_utility_snapshot` 的回滚执行器（按 request_id 反写）留到 E4 `lifecycle_op(action='undo')`；utility 曲线看板留 E6；投影读取窗口 30 天，更老信号权重 <6% 不再参与（按 §5.2 半衰口径）。
+
+## 批次129（2026-12-15）· ECHO-LOOP v2 / E3：六态回显 + glance-v2 文案
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 六态判定纯函数 `classifyEchoState(result, now, {memories, degradedReasons})`：优先级 `degraded > conflict > stale > verify > ok > empty`；stale = 年龄 ≥2×半衰期且最后一次引用 ≥30 天（无 `last_access_time` 按创建时间）；verify = top1 <0.72 / evidence_thin / top1 confidence <0.4；拿不到记忆元数据时 stale 与置信度判据不参与 | `core/memagent/recallEchoState.ts`（新增） | `recallEchoState.test.ts`（六态 + 优先级 + 缺数据不猜） |
+| 状态后缀与降级注记单一真源：`echoStateSuffix` 只给 verify/conflict/stale 出（待核 N）/（冲突 N）/（过时 N）；`withEchoDegradedNote` 把「降级：原因」并进模式段括号 | `recallEchoState.ts` | `recallEchoState.test.ts` |
+| 回显开关 `growth:v1.echo.echo_style`（classic 缺省 / glance-v2）：glance-v2 七段同源同序、去掉行首 ▶、命中段带状态后缀、快照写 `state`；classic 不判六态、不写 state，行与快照哈希逐字不变 | `core/memagent/recallInsight.ts`（`buildRecallHint` 第 5 参、`buildRecallEchoSnapshot` 第 5 参、`RecallEchoSnapshot.state`、`RecallHint.state`） | `recallEchoState.test.ts`（V2-4 七段顺序 / V2-12 classic 同哈希） |
+| 明细页状态条：只有 glance-v2（`hint.state` 存在）追加「· 状态 可信/待核/…」；classic 状态条逐字不变 | `recallInsight.ts` | `recallEchoState.test.ts`（明细页双向断言） |
+| 接线：召回时先读 echo 配置 → 传 `echoStyle` + 全部记忆元数据 → `display.state`（classic 恒 null）；工具描述补六态字段说明 | `core/memagent/mcpRecall.ts`、`core/memagent/mcpSchema.ts` | `recallEchoState.test.ts`（runRecallTool：默认 null + glance-v2 非 null 且与 echo 同源） |
+
+> A 影响面：内核 4 文件（新增 1）+ 1 个测试文件（新增）；`buildRecallHint` / `buildRecallEchoSnapshot` 只加可选末参，旧调用方（含全部既有测试）不传即与改造前逐字一致；`display` 只新增 `state` 字段，不改既有字段；双 tsconfig 0 error；改动文件 oxlint 0 error。
+> B 证据：真账本 HTTP 召回（classic 默认）`display.state=null`、行首仍 ▶、快照无 state 键；glance-v2 同 query 下 `display.state` 与 `display.echo.state` 同源、行首 ⚙、命中段出现（待核 N）；明细页状态条只在 glance-v2 出现。
+> C 变异：① 把 empty 判到 stale 之前 → 优先级用例红灯；② 去掉快照 `state` 写入 → glance-v2 快照用例红灯；③ 让 evidence_thin 不进 verify → 证据不足用例红灯；全部还原后绿。
+> 未做（有意）：参数页暂无 `echo_style` 开关（E6 看板/参数页再暴露，现有配置读写已就绪，默认 classic 不改变用户可见输出）；`degraded` 只认本次结果里可证的预算熔断/深度守卫 + 调用方显式原因——recall 不读 L0，故「L0 未解锁」不会凭空出现在回显里。
+
+## 批次130（2026-12-15）· ECHO-LOOP v2 / E4：T0/T1 自动执行 + system:auto + undo
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 风险分档 `autoTier(action)`：`trust_adjustment`=T0（只改 confidence，可逆）；`archive/merge/quarantine`=T1（可恢复）；其余（delete/L0/解除 locked·pinned/跨项目/派生记录 revoke…）=T2 永不自动；`isAutoExecutable` 是唯一判据 | `core/memagent/lifecycleAuto.ts`（新增） | `lifecycleAuto.test.ts`（V2-8 分档矩阵） |
+| T0 即时 / T1 影子后自动：总闸 `mode` 为 off 时零 I/O；shadow 只写影子决策；active 时 T1 **首次只落影子**（`shadow_until = now+24h` + rollback_plan），满 24h 才执行，缺影子永不执行 | `lifecycleAuto.ts`、`mcpRecall.ts`（`mode='active'` 时旁路触发，动态 import 避开循环依赖） | `lifecycleAuto.test.ts`（V2-7 首轮不执行 / 12h 等待 / 25h 执行；t1=shadow 永不动） |
+| `system:auto` 签名身份：复用 `lifecycleApproval` HMAC（subject=`system:auto`），无密钥 → `approval_key_unavailable` blocked，绝不无签名执行 | `lifecycleAuto.ts` | `lifecycleAuto.test.ts`（审计带 approval_subject/signature_status；无密钥 blocked） |
+| 限额：单项目 24h ≤20 个动作、影响面 ≤ `floor(项目记忆数×2%)`、同一记忆 24h 一次、同类动作 7 天一次；locked/pinned/墓碑/L0 待迁移一律 blocked；同一提案同一原因 24h 只写一条 blocked 审计 | `lifecycleAuto.ts` | `lifecycleAuto.test.ts`（quota / impact=0 / memory_cooldown / protected） |
+| 每个动作带 `rollback_plan {due_at, undo_until, baseline, restore_patch}`，只回滚本层改过的元数据字段 | `lifecycleAuto.ts` | `lifecycleAuto.test.ts`（due/undo_until/restore_patch 逐项断言） |
+| 撤销：`lifecycle_op(action='undo')` 管理员专属 → 按审计 rollback_plan 做 version+1 逐字节恢复；重复撤销 `already`、超窗口 `expired`、缺计划/受保护/CAS 失败如实 blocked | `mcpLifecycleTools.ts`、`lifecycleAuto.ts`（`undoAutoAction`）、`mcpSchema.ts` | `lifecycleAuto.test.ts`（恢复 confidence/版本、already/not_found、非管理员拒绝） |
+| 到期验证：`due_at` 到期且期间无 S10/无再次 reject/无撤销 → 写 `verified`；有负向信号 → 自动回滚（`rolled_back`） | `lifecycleAuto.ts`（`verifyDueAutoActions`） | `lifecycleAuto.test.ts`（verified / correction 回滚两条） |
+
+> A 影响面：内核新增 1 文件 + 3 文件接线（mcpLifecycleTools / mcpRecall / mcpSchema）+ 1 个测试文件（14 例，新增）；`lifecycle_op` 只扩 `undo` 分支，既有 plan/approve/apply/outbox 语义一行未改；`mcpRecall` 只在 `echo.lifecycle_auto.mode='active'` 且有数据根时旁路触发（默认 shadow 不产生任何写入），动态 import 避开 `mcpRecall ↔ lifecycleProposal` 静态循环；双 tsconfig 0 error、改动文件 oxlint 0 error；全量 `vitest run --coverage` 497 文件 / 6281 例全绿。
+> B 证据：`runLifecycleAuto` 真账本路径——off 时记忆与审计条数逐字节不变；T0 两次显式 reject 的记忆 confidence 0.50→0.45、version 1→2，`echo_action` 审计 `approval_subject=system:auto / signature_status=signed / rollback_plan.due_at=now+7d`；T1 冷记忆首轮只落 `shadow`（`shadow_until=now+24h`）且 decay_class 仍 cold，25h 后 `archive` 生效 version+1、正文不变；undo 后 confidence 回到 0.50、version+1；到期无负向写 `verified`，插入 correction 回执后自动回滚并恢复原值。
+> C 变异：① 去掉 `mode='off'` 短路 → off 零写入用例红灯；② 跳过 T1 影子判断（首次即执行）→ 影子用例红灯；③ 去掉同一记忆 24h 冷却 → 冷却用例红灯；全部原样还原后 29 例绿。
+> 未做（有意）：派生记录类动作（refresh/supersede/revoke）仍只走人工 approve/apply（自动层 T2）；自动动作暂不进 outbox（即时执行 + 审计流水即可回溯，outbox 仍服务人工 apply）；`mode` 默认 shadow、t1 默认 shadow，需显式改 active 才生效；看板与回执收件箱留 E6。
+
+## 批次131（2026-12-15）· ECHO-LOOP v2 / E5：睡眠闭环 + 复活 + 冲突候选
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 睡眠闭环 `runSleepCycle(storage, input)`：八步顺序固定——① 回执补偿（过期未回执 → `coverage_gap`，同日幂等，单轮上限 200）② utility 重算（复用 `refreshUtilityProjection`，off 跳过）③ T1 合并/归档 + ⑧ 到期验证/回滚（复用 `runLifecycleAuto`，同源判定）④ 冲突只出候选（`echo_action status=candidate, tier=T2`，按 conflict_id 7 天去重）⑥ 复活 ⑦ GC 演算（`coreGc dry_run=true`） | `core/memagent/sleepCycle.ts`（新增） | `sleepCycle.test.ts` |
+| 三个总闸（回执/投影/自动层）全 off → 整轮零 I/O、零审计；单步失败不阻断后续步骤，错误汇总进 `report.error`；每轮写一条 `sleep_cycle` 汇总审计 | `sleepCycle.ts`、`types.ts`（新增审计动作 `sleep_cycle`） | `sleepCycle.test.ts`（off 零写入 + 汇总审计字段） |
+| 复活（§7.3）：archived/dormant 被冷层补查命中（`sim ≥0.8`）且词面重合 ≥2 → `warm`（version+1，只改 decay_class/last_access_time）；locked/pinned/墓碑不复活；shadow 只写 `resurrect_shadow`；30 天内复活 2 次且独立信号 <3 → `resurrect_rearchived` 并冷却 30 天 | `sleepCycle.ts`（`detectResurrectionCandidates` / `decideResurrection` / `runRevival`）、`agent.ts`（recall 审计新增 `cold_backfill:[{mem_id,sim}]`） | `sleepCycle.test.ts`（active 真回温 / shadow 不动 / 抖动冷却 / 三门槛纯函数） |
+| 冲突候选：复用 `detectConflicts`，只写候选不写 `superseded_by`；`auto_supersede_eligible` 仅作标注（新者 confidence ≥0.85 且旧者 30 天未引用），真正落定仍属 T2 人工裁决 | `sleepCycle.ts`（`recordConflictCandidates`） | `sleepCycle.test.ts`（候选写入 + 记忆不变 + 7 天去重） |
+| 调度接线：`SCHEDULE_TASKS` 新增 `sleep`（每日 03:00，与 decay 02:00 错开）；`main.ts` 新增 `runSleepTask`，真实执行写 `schedule_run`；`MAM_FORGETTING_DISABLED=1` 同停 decay/archive/sleep | `shared/growthConfig.ts`、`electron/main.ts`、`web/growth/types.ts` | `growthConfig.test.ts`（五项真源）、`scheduleRuns.test.ts`（页面调度项） |
+
+> A 影响面：内核新增 1 文件 + 既有接线 3 文件（types / agent / main）+ shared 1 文件 + web 类型 2 文件 + 测试 4 文件；`agent.ts` 只新增 `cold_backfill` 审计字段（不改召回、不参与预算）；`runLifecycleAuto` / `refreshUtilityProjection` 一行未改；双 tsconfig 0 error；改动文件 oxlint 0 error；全量 `vitest run` 498 文件 / 6292 例绿。
+> B 证据：InMemoryStorage 真账本路径——三总闸 off 时记忆与审计条数逐字节不变；过期未回执召回写入 `coverage_gap{reason:expired, recall_id}` 且第二次运行不重复补；冷记忆首轮只落 `echo_action shadow`（`shadow_until=now+24h`），25h 后 `archive` 生效 version+1、正文不变；archived 记忆被 `cold_backfill sim=0.91` 命中后变 `warm`（version+1、正文不变、审计 `observe_until=now+7d`）；shadow 档只写 `resurrect_shadow` 不改记忆；两条极性相反记忆只写 `candidate` 审计、version 不变。
+> C 变异：① 把 `RESURRECT_MIN_SIM` 除以 2 → sim 门槛用例红灯；② 去掉词面重合门槛 → 重合用例红灯；③ 去掉三总闸全 off 短路 → off 零写入用例红灯；全部原样还原后 11 例绿。
+> 未做（有意）：冲突自动裁决（`superseded_by` 落库）仍属 T2 人工；周日夜进化轮/反事实评估沿用既有 `self_growth` 调度，未在睡眠轮重复；看板/KPI 与回执收件箱留 E6。
+
+## 批次132（2026-12-15）· ECHO-LOOP v2 / E6：回显闭环看板
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 看板新增 `echoLoop` 区块：ERP-1 十项 KPI（回执覆盖率 24h / 零点击标签占比 / 独立信号占比 / 重问率 / 纠错率 / 净化吞吐 7 天 T1 / 自动回滚率 / 误伤 / 复活成功率 / 审计日增体积），全部从真实审计现算，分母 0 一律 `unavailable` + 原因 | `web/feedbackLoop/metrics.ts`（`buildEchoLoopBoard`） | `echoLoopBoard.test.ts` |
+| 六态分布：只认 `echo_state` 行（glance-v2 判态时由 `mcpRecall` 记一行；classic 不写、不补零），按 state 聚合 | `mcpRecall.ts`、`types.ts`（新增审计动作 `echo_state`）、`metrics.ts` | `echoLoopBoard.test.ts` |
+| 动作流水：`echo_action` 最近 50 条（T0/T1/T2 的 applied/shadow/blocked/candidate），带 `undo_until`；页面「回显闭环」页签对 applied 且未过期行给「撤销」按钮，调 `lifecycle:op action=undo` | `metrics.ts`、`FeedbackLoopPage.tsx`、`lifecycleOpApi.ts`（`undoLifecycleAction`） | `echoLoopBoard.test.ts`（流水/撤销窗口） |
+| 误伤口径落地：`rollback_plan.baseline` 增记动作前 `locked/pinned`，看板据此实测「受保护记忆被自动改动」条数（目标 0，无 applied 时不可核算） | `lifecycleAuto.ts`（`buildRollbackPlan`） | `echoLoopBoard.test.ts` |
+
+> A 影响面：内核 2 文件（mcpRecall 只加一条旁路审计；lifecycleAuto 基线只加两个布尔字段）+ 看板 4 文件；`buildFeedbackLoopSnapshot` 新增字段（既有字段一行未改）；双 tsconfig 0 error；改动文件 oxlint 0 error + 全仓既有 4 error（chunkStore/feishuApi/designs test）不属本批；`test:gate` 4 分片全绿，`test:coverage` 499 文件 / 6299 例绿；索引 650 源码文件 `--check` 通过。
+> B 证据（InMemoryStorage 真审计）：30 天窗口 2 召回 + 1 消费 → 回执覆盖率 50%；自动 confirm 2（含 1 条 S5）+ 人工显式 1 → 零点击 66.7% / 独立 50%；applied 3（含 1 条 T1、1 条 baseline.locked）+ rolled_back 1 → 回滚 33.3% / 误伤 1 / T1 吞吐 1；40 天前 resurrect 且仍 warm → 复活成功率 100%，不足 30 天 → unavailable；空账本十项全部 `value=null quality=unavailable`（含原因）。
+> C 变异：① 分母 0 改返回 0/actual → 空账本用例红灯；② 误伤判据改成恒 false → 误伤用例红灯；③ 流水 `undo_until` 恒 null → 撤销窗口用例红灯；全部还原后 9 例绿。
+> 未做（有意）：回执收件箱侧栏与「用户/项目画像」落表仍留后续；画像开关默认关（`profile_derive=false`），不做隐式生成。
+
+## 批次133（2026-12-16）· ECHO-LOOP v2 / E6 收尾：回执收件箱侧栏 + 用户画像落表
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 系统级回执收件箱（只读侧栏）：顶部回执覆盖率/零点击/待撤销/自动成功率；中部按 Agent 分组的回执流（七段可核对数字 + 六态 + 回执通道/缺口原因）；底部近 30 天自动动作流水，T0/T1 未过期可撤销（T2 零按钮） | `core/memagent/echoInbox.ts`（新增 `buildReceiptInbox` 纯函数）、`web/shell/EchoInboxPanel.tsx`（新增）、`web/shell/Workspace.tsx`（命令条 🧾 开关 + 抽屉挂载）、`echoInboxPanel.css` | `echoInbox.test.ts` |
+| 用户/项目画像落表：`buildUserProfile` 只收「category=preference\|decision + utility≥0.6 + 独立信号≥3 + 有 S3 采用/S10 纠错证据」的记忆；每周一条 `echo_profile_card` 审计（append-only，读侧取最新）；睡眠轮第 ⑨ 步接入，`profile_derive=false` 时整步零 I/O | `core/memagent/echoProfileCard.ts`（新增）、`sleepCycle.ts`、`types.ts`（新增审计动作 `echo_profile_card`）、`electron/main.ts`（传 `echo.profile_derive`） | `echoProfileCard.test.ts`、`sleepCycle.test.ts` |
+| 个人记忆页顶部「派生画像」只读卡片（多项目卡 + 每条陈述带类别/采用/纠正/mem_id 证据）；默认关闭显示原因说明，读取面不可用如实报错，不伪装空画像 | `web/memory/DerivedProfileStrip.tsx`（新增）、`derivedProfile.css`、`personalEntry.tsx` | 由 `echoProfileCard.test.ts` 覆盖数据口径；UI 走实机验证 |
+
+> A 影响面：内核新增 2 文件 + 既有接线 4 文件（sleepCycle/types/main/personalEntry）；壳层新增 2 文件 + Workspace 只加一个开关按钮与挂载点；`recall`/`echo_receipt`/`echo_action` 既有写入一行未改；双 tsconfig 0 error；改动文件 oxlint 0 warning/0 error（全仓既有 4 error 不属本批）；全量 `vitest run` 501 文件 / 6310 例绿。
+> B 证据（InMemoryStorage 真审计）：4 次召回中 1 次有钩子回执 → 覆盖率 25%，过期缺口显示「过期未回执」、无回执显示「未上报」、零命中显示「静默（零命中）」；applied 3（1 过期、1 条 T2）+ rolled_back 1 → 待撤销 1、成功率 66.7%；profile_derive=false 零审计；3 次 S3 采用 → 首次写入画像、1 天后 skipped（weekly_not_due）、8 天后追加第二版且读侧取最新；只有 S5 高效用但无 S3/S10 → 不进画像。
+> C 变异：① 忽略 coverage_gap 原因 → 缺口归因用例红灯；② 去掉 S3/S10 证据门槛 → 高效用无采用用例红灯；③ 去掉 7 天闸门 → skipped 用例红灯；④ allOff 忽略 `profileDerive` → 仅开画像时报告为 off 的用例红灯；全部还原后 22 例绿。
+> 未做（有意）：画像不自动注入召回（只读展示）；冲突 `superseded_by` 仍属 T2 人工；侧栏不做跨会话事件订阅（打开时读一次 + 手动刷新）。
+
+## 批次134（2026-12-16）· ECHO-LOOP v2 / E6 收尾：画像注入召回 + 侧栏实时订阅
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 画像注入召回：新增开关 `echo.profile_inject`（默认 false）；开启后把最新画像卡作为**背景条目**（`mem_id=profile:<项目>`、`category=context`）注入，硬上限 200t / 最多 5 条陈述；不参与打分与排序、不占 `[n]`、不写回记忆；Token 计入 `background.tokens`，省钱口径同源；审计新增 `profile_inject:{project_id,tokens,statements}` | `shared/growthConfig.ts`、`core/memagent/agent.ts`、`core/memagent/echoProfileCard.ts`（`PROFILE_INJECT_MAX_TOKENS`） | `profileInject.test.ts` |
+| 注入边界：开关关、项目无画像卡、项目不匹配 → 一律不注入，行为与改造前逐字一致；画像读取失败静默跳过，不影响召回 | `agent.ts` | `profileInject.test.ts` |
+| 回执收件箱实时订阅：主进程包装 `storage.appendAudit`，对 9 类动作向所有窗口单向广播 `storage:audit-tick`（只带 action/request_id/ts）；preload 暴露 `window.api.echo.onAuditTick` 并返回取消函数；侧栏收到后 600ms 去抖重读，头部显示「实时/手动」 | `electron/main.ts`、`electron/ipcChannels.ts`（`BROADCAST_CHANNELS`）、`electron/preload.ts`、`web/shell/EchoInboxPanel.tsx` | `auditTickWiring.test.ts`、`ipcChannels.test.ts` |
+| 单向广播通道纳入 IPC 单一真源：`BROADCAST_CHANNELS` 显式豁免 `handleIpc`，门禁测试按此校验，避免「死桥」与漏注册 | `electron/ipcChannels.ts`、`electron/__tests__/ipcChannels.test.ts` | `ipcChannels.test.ts` |
+
+> A 影响面：内核 2 文件（agent 注入 + 画像常量）、配置 1 文件、主进程 3 文件（包装/通道/preload）、侧栏 1 文件；召回默认路径零变化（开关默认关）；双 tsconfig 0 error；改动文件 oxlint 0 warning/0 error；`test:gate` 4 分片全绿 —— 503 文件 / 6316 例（重试 1 次，原生崩溃 0xC0000409 属已知环境问题）。
+> B 证据：真实 agent 召回——开关开时 `background.items` 出现 `profile:P1`（`category=context`、≤200t、正文带「派生画像（只读、非证据）」），`hits` 不含伪命中，recall 审计带 `profile_inject:{project_id,statements:2}`；关闭后同查询不出现且审计无字段；无画像卡/项目不匹配均不注入。
+> C 变异：① 去掉 `profile_inject` 开关判断 → 关闭用例红灯；② 画像卡不按项目匹配（取 cards[0]）→ 项目不匹配用例红灯；全部还原后 2 例绿。静态接线由 `auditTickWiring.test.ts` 锁死 main/preload/侧栏三端。
+> 未做（有意）：画像注入不做语义裁剪（整卡陈述按效用排序截断）；侧栏广播只在面板打开时消费（关闭期事件丢弃，下次打开重读即可）；注入量随画像周更变化，不设「命中率」承诺。
+
+## 批次135（2026-12-15）· 跨 Agent 接手口令 V1.1.1：12 位定位指纹 + 三道校验 + 服务端生成接手串
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 接手口令 V1.1.1：`接手 <project_id> / <session_id> / 指纹:<12位hex> / 目标:<一句话>`；指纹 = SHA-256(project_id + '\n' + 字典序 session_ids) 前 12 hex（48bit），两端可稳定复算（不用每次重生成的 pack_id）；解析器 fail-closed、目标可含斜杠、全角冒号/指纹大小写归一 | 新增 `core/memagent/takeoverCommand.ts`（`takeoverFingerprint` / `buildTakeoverCommand` / `parseTakeoverCommand`，9 类失败码） | `takeoverCommand.test.ts`（18 例：往返 / 全角冒号 / 大小写 / 12·8·13 位指纹 / 非 hex / 缺字段） |
+| 运行时第③关：`handoff_context` 新增 `expected_fingerprint`；带指纹时必须显式传 `project_id` 与 `session_ids`（堵默认取第一个项目与 query 打分兜底），复算不符抛 `McpToolError`；不带指纹保持原宽松路径 | `core/memagent/mcpSessionTools.ts`、`mcpSchema.ts`（参数 + MCP_INSTRUCTIONS §14）、`specs/接入Agent行为规范.md` §12.1 | `mcpSessionTools.test.ts`（+5 例：放行 / 错指纹 / 缺项目 / 缺会话 / 不写失败审计） |
+| 一键交接（V1.1 网页入口，V2 后降级为可选）：`session:handoff` 服务端用 node:crypto 生成 `takeover_command` 随包返回；preload/sessionsApi 透传；项目共享页预算下拉与两按钮收敛为单一「一键交接」复制口令 | `electron/main.ts`、`electron/preload.ts`、`web/sessions/sessionsApi.ts`、`web/sessions/SessionsPage.tsx` | `SessionsPage.test.tsx`（一键复制 / 零选择） |
+
+> A 影响面：内核新增 1 文件 + 1 测试文件，改动 `mcpSessionTools` / `mcpSchema` / `main` / `preload` / 共享页 4 文件 + 3 个测试；`handoff_context` 不带指纹时的旧路径逐字不变；双 tsconfig 0 error；门禁 490 文件 6183 例失败 0。
+> B 证据：解析 18/18 绿；运行时 35/35 绿（含指纹匹配放行/错指纹/缺项目/缺会话/不复写失败审计）；UI 8/8 绿（一键复制、零选择）。
+> C 变异：指纹判定恒假 → 1 红、还原 11/11 绿；接手串置空 → 2 红、还原 8/8 绿。
+> 未做（有意）：口令串仅留作跨设备兜底，本机多 Agent 走 V2 零粘贴队列；指纹不是签名（不防伪造，权限仍靠 scope + visibility）。
+
+## 批次136（2026-12-15）· 零粘贴交接 V2：待接手队列 `handoff_offer` / `handoff_take`
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 待接手队列（与 sessions 同库）：`handoff_offers` 表 + `createHandoffOffer`（pending 幂等，同一会话集合返回同一 offer_id，objective 变更只改标题）/ `takeHandoffOffer`（`UPDATE ... WHERE offer_id=? AND status='pending'` 按 changes 原子领取，`target_agent` 不匹配不领走）/ `listHandoffOffers`；只存定位字段，不存正文/口号 | `core/memagent/sessionStore.ts`、`sessionTypes.ts`（`HandoffOffer` / `HandoffOfferInput`） | `sessionStore.test.ts`（登记→列表→原子领取 / 幂等 / 项目隔离 / target_agent 广播） |
+| MCP 双工具：`handoff_offer(objective)` 交出方一句话登记（project 须 scope、会话须可见否则拒；省略 session_ids 取最近可见会话）；`handoff_take(project_id?)` 原子领取后复用 `runHandoffContextTool` 精确接手（同一套三道校验 + 双审计），空队列明确报错不降级 | `core/memagent/mcpSessionTools.ts`（`runHandoffOfferTool` / `runHandoffTakeTool`）、`mcpSchema.ts`（两工具 + MCP_INSTRUCTIONS §15）、`mcp.ts` / `mcpHttp.ts` 双通道 dispatch | `mcpSessionTools.test.ts`（登记→领取一次拿包 / 空队列 / target 隔离 / 越权拒绝 / 省略 session 取最近） |
+| 工具数 26→28；接入规范同步 V2 两句话主路径与 V1.1 兜底口径 | `mcpSchema.ts`、`specs/接入Agent行为规范.md` §12.1、`specs/方案-跨Agent会话共享与交接-2026-12-06.md` | `mcp.test.ts` / `mcpHttp.test.ts`（工具数 28 与 dispatch 断言） |
+
+> A 影响面：内核 4 文件 + 1 测试文件，双通道 dispatch 2 文件，工具数 4 处钉死测试同步；`handoff_context` 原路径复用未改一行；双 tsconfig 0 error；门禁 496 文件 6267 例失败 0。
+> B 证据：A 登记→B 领取同包（真服务端 28 工具含两新工具，offer→take 拿 23,440 字符交接包含边界声明）；二次领取拒绝；错 agent 不领；空队列拒绝；越权项目/不可见会话拒绝；队列 26 例 + 运行时 15 例 + 双通道 141 例绿。
+> C 变异：领取条件恒真 → 2 红、还原 26 绿；空队列不拒绝 → 1 红、还原 15 绿。
+> 未做（有意）：V1.1 口令串降级跨设备兜底；网页一键交接按钮保留但非主路径。

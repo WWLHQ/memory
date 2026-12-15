@@ -6,11 +6,11 @@ import { useHostTheme } from '../shared/hostTheme.ts';
 import { uiLog } from '../shared/actionLog.ts';
 import { requestShellView } from '../shared/shellNavigate.ts';
 import { collectFeedbackLoopSnapshot, FEEDBACK_WINDOW_DAYS, type FeedbackLoopSnapshot, type MetricValue } from './metrics.ts';
-import { planLifecycle, type LifecyclePlanRow } from '../lifecycle/lifecycleOpApi.ts';
+import { planLifecycle, undoLifecycleAction, type LifecyclePlanRow } from '../lifecycle/lifecycleOpApi.ts';
 import '../shared/p7FeedbackBoard.css';
 
 type Tone = 'ok' | 'warn' | 'bad' | 'muted';
-type Tab = 'overview' | 'lifecycle' | 'metrics';
+type Tab = 'overview' | 'lifecycle' | 'echo' | 'metrics';
 type MetricFilter = 'all' | 'ok' | 'attention' | 'unavailable';
 
 const QUALITY_LABEL: Record<MetricValue['quality'], string> = {
@@ -367,6 +367,92 @@ export function FeedbackLoopPage() {
     );
   }
 
+  function echoLoop() {
+    const loop = snap?.echoLoop;
+    if (!loop) return <div className="empty-block">回显闭环读数不可用：账本未返回。</div>;
+    const items: Array<{ key: string; label: string; m: MetricValue; target: string }> = [
+      { key: 'receipt_coverage', label: '回执覆盖率', m: loop.receiptCoverage, target: '≥90%' },
+      { key: 'zero_click', label: '零点击标签占比', m: loop.zeroClickShare, target: '≥80%' },
+      { key: 'independent', label: '独立信号占比', m: loop.independentShare, target: '≥30%' },
+      { key: 'reask', label: '重问率', m: loop.reaskRate, target: '≤5%' },
+      { key: 'correction', label: '纠错率', m: loop.correctionRate, target: '≤3%' },
+      { key: 'purify_t1', label: '净化吞吐（7 天 T1）', m: loop.purificationThroughput, target: '≥1 次' },
+      { key: 'auto_rollback', label: '自动回滚率', m: loop.autoRollbackRate, target: '≤5%' },
+      { key: 'mistouch', label: '误伤（受保护被自动改动）', m: loop.mistouch, target: '= 0' },
+      { key: 'revival', label: '复活成功率（满 30 天）', m: loop.revivalSuccessRate, target: '≥50%' },
+      { key: 'audit_bytes', label: '审计日增体积', m: loop.auditDailyBytes, target: '≤2MB/日' },
+    ];
+    const fmtMetric = (m: MetricValue) => (m.value === null ? '不可核算' : m.unit === 'percent' ? `${m.value}%` : m.value.toLocaleString('zh-CN'));
+    const stateLabel: Record<string, string> = {
+      ok: '可信', verify: '待核', conflict: '冲突', empty: '未命中', degraded: '降级', stale: '疑似过时',
+    };
+    return (
+      <section className="section" data-testid="fb-echo">
+        <div className="sec-head"><h2>回显闭环</h2><span className="sub">ERP-1 · 近 {loop.receiptWindowHours}h 回执 / 近 {snap?.windowDays ?? FEEDBACK_WINDOW_DAYS} 天标签与动作</span></div>
+        <div className="kpis" data-testid="fb-echo-kpis">
+          {items.map((x) => (
+            <article className="kpi" key={x.key} data-status={x.m.quality === 'unavailable' ? 'muted' : 'ok'} data-testid={`fb-echo-${x.key}`}>
+              <div className="kpi-top"><span className="kpi-label">{x.label}</span>{qualityTag(x.m.quality)}</div>
+              <div className="kpi-value">{fmtMetric(x.m)}</div>
+              <div className="kpi-foot"><span className="kpi-target">目标 {x.target}</span><span className="mini">{x.m.source}</span></div>
+              {x.m.reason ? <div className="kpi-detail">原因：{x.m.reason}</div> : null}
+            </article>
+          ))}
+        </div>
+        <div className="card" style={{ marginTop: 12 }} data-testid="fb-echo-states">
+          <div className="card-hd"><b>六态分布</b><span className="mini">{loop.stateTotal > 0 ? `${loop.stateTotal} 次已判态召回` : 'classic 文风不产生六态'}</span></div>
+          {loop.stateTotal === 0
+            ? <div className="metrics-empty">窗口内没有六态记录：回显文风为 classic 时只出七段、不判六态；切到 glance-v2 后这里会按召回累计。</div>
+            : (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, padding: 12 }}>
+                {loop.states.map((s) => (
+                  <div key={s.state} className="pp-row" style={{ minWidth: 120 }}>
+                    <span className="k">{stateLabel[s.state] ?? s.state}</span>
+                    <span className="v">{s.count} 次</span>
+                  </div>
+                ))}
+              </div>
+            )}
+        </div>
+        <div className="card" style={{ marginTop: 12 }} data-testid="fb-echo-actions">
+          <div className="card-hd"><b>自动动作流水</b><span className="mini">T0/T1 已执行、影子与候选；撤销按审计 rollback_plan 恢复</span></div>
+          {loop.actions.length === 0
+            ? <div className="metrics-empty">近 {snap?.windowDays ?? FEEDBACK_WINDOW_DAYS} 天没有自动动作或冲突候选。</div>
+            : (
+              <div className="metrics" style={{ padding: 12 }}>
+                {loop.actions.map((a) => {
+                  const canUndo = a.status === 'applied' && a.undo_until !== null && a.undo_until > Date.now();
+                  return (
+                    <div className="pp-row" key={`${a.proposal_id}-${a.ts}`} data-testid={`fb-action-${a.proposal_id}`}>
+                      <span className="k">{stamp(a.ts)} · {a.action || '未记录'} <span className="mini">{a.tier}</span></span>
+                      <span className="v">
+                        {a.status}{a.reason ? ` · ${a.reason}` : ''}{a.mem_id ? ` · ${a.mem_id}` : ''}
+                        {canUndo ? (
+                          <button
+                            className="btn ghost sm" type="button" style={{ marginLeft: 8 }}
+                            data-testid={`fb-undo-${a.proposal_id}`}
+                            onClick={async () => {
+                              try {
+                                const r = await undoLifecycleAction(a.proposal_id);
+                                uiLog('ui', 'feedback-loop:undo', { proposal_id: a.proposal_id, status: r.status });
+                                await load();
+                              } catch (err) {
+                                setError(err instanceof Error ? err.message : String(err));
+                              }
+                            }}
+                          >撤销</button>
+                        ) : null}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+        </div>
+      </section>
+    );
+  }
+
   function metrics() {
     return (
       <section className="section" data-testid="fb-metrics">
@@ -463,7 +549,7 @@ export function FeedbackLoopPage() {
           </div>
         )}
         <div className="tabs" role="tablist" aria-label="反馈看板视图" data-testid="fb-tabs">
-          {([['overview', '总览', ''], ['lifecycle', '生命周期', boardVal('applied')], ['metrics', '指标明细', counts.total]] as const).map(([id, label, badge]) => (
+          {([['overview', '总览', ''], ['lifecycle', '生命周期', boardVal('applied')], ['echo', '回显闭环', snap?.echoLoop?.stateTotal ?? null], ['metrics', '指标明细', counts.total]] as const).map(([id, label, badge]) => (
             <button key={id} type="button" role="tab" className={`tab${tab === id ? ' active' : ''}`} aria-selected={tab === id}
               data-testid={`fb-tab-${id}`} onClick={() => setTab(id as Tab)} disabled={busy || !!error}>
               {label}{badge !== '' ? <span className="num" data-testid={id === 'lifecycle' ? 'fb-tab-life-count' : undefined}>{badge === null ? '未计' : badge}</span> : null}
@@ -475,6 +561,7 @@ export function FeedbackLoopPage() {
         {!error && busy && <div className="skel-card" data-testid="fb-loading"><div className="skel"><i /><i /><i /><i /><i /><i /></div><div className="skel-kpis"><i /><i /><i /><i /></div></div>}
         {!error && !busy && snap && tab === 'overview' && overview()}
         {!error && !busy && snap && tab === 'lifecycle' && lifecycle()}
+        {!error && !busy && snap && tab === 'echo' && echoLoop()}
         {!error && !busy && snap && tab === 'metrics' && metrics()}
       </div>
     </div>

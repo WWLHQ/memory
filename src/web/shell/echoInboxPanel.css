@@ -1,0 +1,73 @@
+/* 回执收件箱侧栏（E6）：右侧抽屉，跟随主题令牌；宽度收敛，不遮挡中心工作区。
+   只服务本面板，不改壳层其它区域样式。 */
+.ei-panel {
+  position: fixed;
+  top: 44px;
+  right: 0;
+  bottom: 0;
+  width: 380px;
+  max-width: 92vw;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 16px;
+  overflow-y: auto;
+  background: var(--panel-bg, #fff);
+  border-left: 1px solid var(--line, #e3e6ea);
+  box-shadow: -8px 0 24px rgba(15, 23, 42, 0.10);
+  z-index: 60;
+  font-size: 12px;
+  color: var(--text, #1f2937);
+}
+
+.ei-head { display: flex; align-items: center; gap: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line, #e3e6ea); }
+.ei-head b { font-size: 13px; }
+.ei-sub { font-size: 11px; color: var(--muted, #6b7280); }
+.ei-live { font-size: 10px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--line, #e3e6ea); color: var(--muted, #6b7280); }
+.ei-live.on { color: #067647; border-color: rgba(6, 118, 71, 0.35); background: rgba(6, 118, 71, 0.08); }
+.ei-spacer { flex: 1; }
+.ei-icon { width: 24px; height: 24px; border: 1px solid var(--line, #e3e6ea); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; line-height: 1; }
+.ei-icon:hover { background: var(--hover, rgba(15, 23, 42, 0.06)); }
+
+.ei-note { padding: 8px; border-radius: 6px; background: var(--hover, rgba(15, 23, 42, 0.04)); color: var(--muted, #6b7280); }
+.ei-err { color: #b42318; background: rgba(180, 35, 24, 0.08); }
+
+.ei-kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.ei-kpi { display: flex; flex-direction: column; gap: 2px; padding: 8px; border: 1px solid var(--line, #e3e6ea); border-radius: 8px; }
+.ei-kpi span { font-size: 11px; color: var(--muted, #6b7280); }
+.ei-kpi b { font-size: 16px; }
+.ei-kpi em { font-size: 10px; color: var(--muted, #6b7280); font-style: normal; }
+
+.ei-sec-title { margin-top: 8px; font-weight: 600; color: var(--muted, #374151); }
+.ei-group { border: 1px solid var(--line, #e3e6ea); border-radius: 8px; overflow: hidden; }
+.ei-group-hd { display: flex; justify-content: space-between; padding: 6px 8px; background: var(--hover, rgba(15, 23, 42, 0.04)); }
+.ei-agent { font-weight: 600; }
+.ei-count { color: var(--muted, #6b7280); }
+.ei-row, .ei-action { padding: 6px 8px; border-top: 1px solid var(--line, #eef0f3); }
+.ei-group .ei-row:first-of-type { border-top: none; }
+.ei-row-top { display: flex; align-items: center; gap: 6px; }
+.ei-time { color: var(--muted, #6b7280); font-variant-numeric: tabular-nums; }
+.ei-channel { padding: 0 5px; border-radius: 4px; font-size: 10px; border: 1px solid transparent; }
+.ei-channel.ok { color: #067647; background: rgba(6, 118, 71, 0.10); }
+.ei-channel.gap { color: #b42318; background: rgba(180, 35, 24, 0.10); }
+.ei-state { padding: 0 5px; border-radius: 4px; font-size: 10px; background: rgba(37, 99, 235, 0.10); color: #1d4ed8; }
+.ei-row-body { margin-top: 3px; }
+.ei-row-foot { margin-top: 2px; font-size: 10px; color: var(--muted, #6b7280); }
+.ei-action { border: 1px solid var(--line, #e3e6ea); border-radius: 8px; margin-top: 6px; }
+.ei-tier { font-size: 10px; padding: 0 4px; border-radius: 4px; background: var(--hover, rgba(15, 23, 42, 0.06)); }
+.ei-tier.t-T1 { background: rgba(180, 83, 9, 0.12); color: #b45309; }
+.ei-tier.t-T2 { background: rgba(107, 114, 128, 0.14); color: #4b5563; }
+.ei-action-name { font-weight: 600; }
+.ei-status { color: var(--muted, #6b7280); }
+.ei-undo { margin-left: auto; padding: 1px 8px; border-radius: 5px; border: 1px solid var(--line, #e3e6ea); background: transparent; color: inherit; cursor: pointer; font-size: 11px; }
+.ei-undo:hover:not(:disabled) { border-color: #1d4ed8; color: #1d4ed8; }
+.ei-undo:disabled { opacity: 0.55; cursor: default; }
+.ei-foot { margin-top: auto; padding-top: 8px; font-size: 10px; color: var(--muted, #6b7280); }
+
+html[data-theme='dark'] .ei-panel { background: #14181d; border-left-color: #2a3038; color: #d5dae1; box-shadow: -8px 0 24px rgba(0, 0, 0, 0.45); }
+html[data-theme='dark'] .ei-kpi,
+html[data-theme='dark'] .ei-group,
+html[data-theme='dark'] .ei-action,
+html[data-theme='dark'] .ei-icon { border-color: #2a3038; }
+html[data-theme='dark'] .ei-row,
+html[data-theme='dark'] .ei-action { border-top-color: #232930; }

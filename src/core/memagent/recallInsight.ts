@@ -13,6 +13,12 @@ import {
   actualFact, derivedFact, estimatedFact, hashEchoSnapshot, unavailableFact,
   type EchoFact,
 } from './echoFacts.ts';
+// ECHO-LOOP v2（E3）：六态回显的唯一判定真源（纯函数，零 I/O）
+import {
+  classifyEchoState, echoStateSuffix, withEchoDegradedNote,
+  ECHO_STATE_LABELS,
+  type EchoState,
+} from './recallEchoState.ts';
 
 /**
  * 本地预算单位 t 的确定性换算：全链路同源 —— 召回硬熔断裁剪（agent.ts）、背景选入、
@@ -143,6 +149,11 @@ export interface RecallEchoSnapshot {
   all_calls: EchoFact<number>;
   today_saved_tokens: EchoFact<number>;
   all_saved_tokens: EchoFact<number>;
+  /**
+   * E3（ECHO-LOOP v2）：六态回显。仅 `echo_style='glance-v2'` 时写入；
+   * classic 档不含该字段——快照哈希与改造前逐字一致，老账本/老断言不受影响。
+   */
+  state?: EchoState;
   cost: {
     currency: 'CNY';
     unit_price_cny_per_mtok: EchoFact<number>;
@@ -212,6 +223,11 @@ export interface RecallHint {
   echo?: RecallEchoSummary;
   /** R0-T：本次回显唯一事实快照；所有档位与卡片只消费这份值。 */
   echoSnapshot?: RecallEchoSnapshot;
+  /**
+   * E3（ECHO-LOOP v2）：六态回显。仅 `echo_style='glance-v2'` 时存在；
+   * classic 档缺省 —— 下游（卡片标题/明细页状态条）据此判断是否追加状态信息，保证 classic 逐字不变。
+   */
+  state?: EchoState;
 }
 
 /** 本地时区当日零点 */
@@ -300,6 +316,8 @@ export function buildRecallEchoSnapshot(
   rollup: RecallRollup,
   unitPriceCnyPerMTok: number | null,
   observedAt = Date.now(),
+  /** E3：六态回显（仅 glance-v2 传；缺省不写该字段，classic 快照哈希逐字不变） */
+  state?: EchoState,
 ): RecallEchoSnapshot {
   const price = normalizeUnitPrice(unitPriceCnyPerMTok);
   const t = result.savings;
@@ -337,6 +355,7 @@ export function buildRecallEchoSnapshot(
     all_saved_tokens: rollup.all_legacy_calls > 0
       ? unavailableFact<number>('recall_audit', 'legacy_audit_missing_savings', observedAt)
       : estimatedFact(rollup.all_saved_tokens, 'recall_audit', tokenMethod, observedAt),
+    ...(state ? { state } : {}),
     cost: {
       currency: 'CNY',
       unit_price_cny_per_mtok: unitPriceFact,
@@ -356,22 +375,44 @@ export function buildRecallEchoSnapshot(
 /**
  * 组装聊天窗口提示：命中 / 项目背景 / 省量 / 本次+今日+全部金额。
  * 提示行只含真实可核算字段；未配置单价时输出「未设置单价」，金额字段为 null。
+ * E3（ECHO-LOOP v2）：`opts.echoStyle='glance-v2'` 时改出六态一行（无 ▶、命中段带状态后缀）；
+ * 缺省 classic 逐字不变（V2-12 反向断言）。
  */
+export interface BuildRecallHintOpts {
+  echoStyle?: 'classic' | 'glance-v2';
+  /** 记忆元数据：六态判定 stale / 置信度用；缺省时这两条判据不参与（不猜） */
+  memories?: ReadonlyArray<Memory>;
+  /** 调用方已知的降级原因（如 L0 未解锁）；不传则不编造 */
+  degradedReasons?: string[];
+}
+
 export function buildRecallHint(
   result: RecallResult,
   rollup: RecallRollup,
   unitPriceCnyPerMTok: number | null,
   observedAt = Date.now(),
+  opts: BuildRecallHintOpts = {},
 ): RecallHint {
   const price = normalizeUnitPrice(unitPriceCnyPerMTok);
-  const echoSnapshot = buildRecallEchoSnapshot(result, rollup, price, observedAt);
+  // E3：只有 glance-v2 才判六态并写进快照；classic 不判、不写，输出与改造前逐字一致（V2-12 反向断言）。
+  const glance = opts.echoStyle === 'glance-v2';
+  const state = glance
+    ? classifyEchoState(result, observedAt, { memories: opts.memories, degradedReasons: opts.degradedReasons })
+    : undefined;
+  const echoSnapshot = buildRecallEchoSnapshot(result, rollup, price, observedAt, state);
   const factNum = (f: EchoFact<number>, fallback = 0): number => f.value ?? fallback;
   const hitCount = factNum(echoSnapshot.hit_count);
   // 2026-12-15 用户口径：摘要固定五段，顺序不可变：
   // 召回模式 ｜ 命中 ｜ 背景 ｜ 本次省t（钱） ｜ 今日省t（钱）
   // 命中/背景只报条数；省量同时给 token 与本地单价换算的金额，缺失一律「不可核算」，不补 0。
-  const hitPart = `🎯 命中 ${hitCount} 条`;
+  // E3：glance-v2 在「命中」段括号里补状态后缀（待核/冲突/过时），其它状态不加。
+  const hitPart = `🎯 命中 ${hitCount} 条${state ? echoStateSuffix(state) : ''}`;
   const bgPart = `📎 背景 ${factNum(echoSnapshot.background_count)} 条`;
+  // 模式段：降级时把「降级：原因」并进同一括号（降级属于「系统替你做了什么裁决」的同类事实）
+  const modeGlance = buildRecallModeGlance(result);
+  const modePart = state && state.state === 'degraded'
+    ? withEchoDegradedNote(modeGlance, state.degraded_reasons)
+    : modeGlance;
 
   // 批次 RAG：告警抽成唯一函数，提示行与三档模板共用同一份（正常轮次不产出常驻噪声）
   const warnings = recallWarnings(result, rollup, unitPriceCnyPerMTok);
@@ -415,8 +456,9 @@ export function buildRecallHint(
 
   // 模式段是「本次实际生效的五种模式之一」的唯一口径：自动（事实优先）/ 手动（事实优先）/ 会话。
   // 行首 ▶ 是 compact 档的展开标记；气泡与卡片会去掉它（纯文本，不参与数字）。
-  const line = `▶ ${[
-    `⚙ ${buildRecallModeGlance(result)}`,
+  // glance-v2 的七段与 classic 完全同源同序，只是不带 ▶ 并多一个「命中」状态后缀。
+  const line = `${glance ? '' : '▶ '}${[
+    `⚙ ${modePart}`,
     hitPart,
     bgPart,
     thisSavePart,
@@ -427,7 +469,7 @@ export function buildRecallHint(
   ].join(' ｜ ')}`;
   // 摘要统一为单行（折叠气泡标题与 compact 档共用）；shortLine 保留字段以兼容旧调用方，值即同一行。
   const shortLine = line;
-  const hint: RecallHint = { line, shortLine, money, rollup, echoSnapshot };
+  const hint: RecallHint = { line, shortLine, money, rollup, echoSnapshot, ...(state ? { state } : {}) };
   hint.echo = buildRecallEchoSummary(result, hint, unitPriceCnyPerMTok);
   return hint;
 }
@@ -1199,8 +1241,10 @@ export function buildRecallDetailPage(
     : '';
   const ttlMin = Math.max(1, Math.round((meta.expiresAt - meta.issuedAt) / 60_000));
   // 顶部状态条：命中数 / 省量% / 预算 / 生成时间 / 有效期，一行可扫读（明细页的「我在看什么」）
+  // E3：只有 glance-v2（hint.state 存在）才追加六态；classic 状态条逐字不变。
+  const stateNote = hint.state ? ` · 状态 ${ECHO_STATE_LABELS[hint.state.state]}` : '';
   const statusBar = `命中 ${factNumber(facts.hit_count)} 条 · 省 ${recallSavingRatio(result)}（${fmtInt(factNumber(facts.saved_tokens))}t）`
-    + ` · 预算 ${result.budget.status} · 生成 ${localTimeLabel(meta.issuedAt)} · 有效期 ${ttlMin} 分钟`;
+    + ` · 预算 ${result.budget.status} · 生成 ${localTimeLabel(meta.issuedAt)} · 有效期 ${ttlMin} 分钟${stateNote}`;
   // 统计汇总卡：与聊天侧 buildRecallStatLines 同一口径，按「键：值」拆成两列，不重算任何数字
   const statRows = buildRecallStatLines(result, hint).map((line) => {
     const at = line.indexOf('：');
