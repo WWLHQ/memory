@@ -183,16 +183,17 @@ describe('T7 首页 Dashboard 区块组件', () => {
     expect(container.querySelector('#lgEmpty')?.textContent).toContain('暂无记忆');
   });
 
-  it('效果证据四卡渲染在关系图谱上方，且与累计四卡各自独立 id', () => {
+  it('效果证据五卡渲染在关系图谱上方，且与累计四卡各自独立 id', () => {
     const effectGains: Gain[] = [
       { icon: '🪙', title: 'Token 节省', big: '-80%', desc: 'payload 300/1500', src: '内核账本·实时' },
-      { icon: '⚡', title: '效率提升', big: '3 次命中', desc: '真实召回', src: '内核账本·实时' },
-      { icon: '🔁', title: '跨 Agent 复用', big: '2 条 · 1 域', desc: '共享', src: '内核账本·实时' },
+      { icon: '⚡', title: '记忆命中总量', big: '3 条命中', desc: '真实召回', src: '内核账本·实时' },
+      { icon: '🔁', title: '按项目共享', big: '2 条 · 1 域', desc: '共享', src: '内核账本·实时' },
+      { icon: '🔀', title: '跨 Agent 复用', big: '2 次', desc: '其他 Agent 命中', src: '内核账本·实时' },
       { icon: '💸', title: '模型成本节省（反代理 19.8）', big: '1 次 · ¥0.02', desc: '反代理', src: '内核账本·实时' },
     ];
     const { container } = renderAuth({ onTrace: () => {}, effectGains });
     expect(container.querySelector('#gains')).not.toBeNull();
-    expect(container.querySelectorAll('#effectGains > .gain')).toHaveLength(4);
+    expect(container.querySelectorAll('#effectGains > .gain')).toHaveLength(5);
     const section = container.querySelector('#effectEvidence')!;
     expect(section).not.toBeNull();
     expect(section.textContent).toContain('-80%');

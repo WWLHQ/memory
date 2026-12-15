@@ -1,4 +1,4 @@
-// 效果证据四卡（纯函数，内核侧）：
+// 效果证据五卡（纯函数，内核侧）：
 // 首页与接入页共用同一口径，全部来自内核审计/记忆账本的真实累计。
 // 2026-12-12 从 src/web/AgentOnboard/coreOnboard.ts 抽到内核：
 // 首页聚合要迁进主进程（buildHomeDigest），而 coreOnboard 顶部还带着 getKernel / hostBridge 等浏览器依赖，
@@ -78,7 +78,7 @@ export interface RecallAggregate {
 }
 
 /**
- * 效果证据四卡（纯函数）：首页与接入页共用同一口径，全部来自内核审计/记忆账本。
+ * 效果证据五卡（纯函数）：首页与接入页共用同一口径，全部来自内核审计/记忆账本。
  *  · Token 节省：recall 审计真实省量 ÷（省量 + 注入），与模型成本节省同源；
  *    旧账（无 saved_tokens 字段）无法核算比例 → 如实「未采样」，不拿固定预算硬套。
   *  · 记忆命中总量：累计命中条数（recall.detail.hits）+ 召回次数（本卡是计数，不是相对提升幅度）
@@ -193,7 +193,7 @@ export function computeOnboardGains(
   const g3: Gain = memories.length > 0
     ? {
         icon: '🔁', title: '按项目共享', big: `${memories.length} 条 · ${projects} 域`,
-        desc: `一次写入，同项目内的 Agent 都能命中；目前这批记忆分布在 <b>${projects} 个</b>项目域（共享单元是项目，不代表真的发生过跨 Agent 调用）`,
+        desc: `一次写入，同项目内的 Agent 都能命中；目前这批记忆分布在 <b>${projects} 个</b>项目域（共享单元是项目，按项目域归属统计，不代表实际调用分布）`,
         src: '内核账本 · 按项目统计',
       }
     : { icon: '🔁', title: '按项目共享', big: '未取数', desc: '暂无记忆账本 · 写入记忆后自动累计', src: '内核账本 · 按项目统计' };
@@ -226,7 +226,7 @@ export function computeOnboardGains(
   return [g1, g2, g3, gCross, g4];
 }
 
-/** 未加载/账本不可达时的四卡占位（全「—」，真实语义：账本为空） */
+/** 未加载/账本不可达时的五卡占位（全「—」，真实语义：账本为空） */
 export function emptyOnboardGains(): Gain[] {
   return [
     { icon: '🪙', title: 'Token 节省', big: '未采样', desc: '暂无召回账本 · 发起召回后自动累计', src: '内核账本 · 假设整库交付下的虚拟省量' },

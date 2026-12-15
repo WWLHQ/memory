@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>方向 A · 无感回执条（纯文本 Agent）</title>
+<style>
+  :root{
+    --bg:#0E1116; --panel:#151A21; --panel2:#1B222B; --line:#26303B;
+    --ink:#E8EDF3; --ink2:#A7B2C0; --ink3:#6C7887;
+    --ok:#5FB98A; --amber:#D8A657; --accent:#8AA4D6; --err:#D97B72;
+    --mono:"JetBrains Mono","Cascadia Code","SFMono-Regular",Consolas,"Microsoft YaHei",monospace;
+    --sans:"Inter","Segoe UI","Microsoft YaHei",system-ui,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:#F3F5F8;font-family:var(--sans);color:#15171C}
+  .anno{
+    height:52px;display:flex;align-items:center;gap:14px;padding:0 26px;
+    background:#fff;border-bottom:1px solid #E6E8EC;font-size:12.5px;color:#6B7280;
+  }
+  .anno b{color:#15171C;font-size:13px;font-weight:600}
+  .tag{display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:11px;background:#EEF2FA;color:#4C5C86;font-size:11.5px;border:1px solid #DDE4F2}
+  .tag.ok{background:#EAF6EF;color:#2F6B4F;border-color:#D4EBDD}
+  .spacer{flex:1}
+  .counter{font-variant-numeric:tabular-nums;color:#2F6B4F;font-weight:600}
+
+  .stage{padding:26px 26px 34px}
+  .term{
+    max-width:1120px;margin:0 auto;background:var(--bg);border-radius:12px;overflow:hidden;
+    border:1px solid #0A0D11;box-shadow:0 24px 60px rgba(18,24,34,.28);
+  }
+  .bar{height:38px;display:flex;align-items:center;gap:8px;padding:0 14px;background:#12171D;border-bottom:1px solid #222A34}
+  .dot{width:10px;height:10px;border-radius:50%}
+  .d1{background:#E0655B}.d2{background:#D8A657}.d3{background:#5FB98A}
+  .bar .t{margin-left:8px;font-family:var(--mono);font-size:11.5px;color:#7C899A;letter-spacing:.3px}
+  .bar .run{margin-left:auto;font-family:var(--mono);font-size:11px;color:#5FB98A;display:flex;align-items:center;gap:6px}
+  .bar .run i{width:6px;height:6px;border-radius:50%;background:#5FB98A;display:block;box-shadow:0 0 8px #5FB98A}
+  .term-body{padding:22px 26px 18px;font-family:var(--mono);font-size:13.2px;line-height:1.85;color:var(--ink)}
+  .prompt{display:flex;gap:10px;color:var(--ink3)}
+  .prompt .u{color:var(--accent)}
+  .q{color:var(--ink);background:#1A212A;border-left:2px solid #3E4E66;padding:8px 12px;margin:8px 0 16px;border-radius:0 6px 6px 0}
+  .agent{display:flex;gap:10px;color:var(--ink2)}
+  .agent .name{color:#9BB0D4;flex:0 0 auto}
+  .answer{color:#D5DDE7;white-space:pre-wrap;margin:2px 0 18px;padding-left:82px}
+  .answer .c{color:#9BB0D4}
+  .answer .k{color:#E8EDF3;background:#242D38;border-radius:3px;padding:0 3px}
+  .echo{border-top:1px dashed #2A3542;padding-top:14px;margin-top:6px;color:var(--ink2)}
+  .echo .l1{color:#DCE5F0;font-size:13.5px}
+  .echo .l1 .dotok{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ok);margin-right:7px;vertical-align:1px;box-shadow:0 0 8px rgba(95,185,138,.7)}
+  .echo .l2,.echo .l3{color:#7D8A99;font-size:12.3px;padding-left:18px}
+  .echo .l2 b{color:#A9C7B7;font-weight:500}
+  .echo .l3 b{color:#B9C6D8;font-weight:500}
+  .echo .cursor{display:inline-block;width:7px;height:14px;background:#5FB98A;vertical-align:-2px;margin-left:2px;animation:bl 1.1s steps(1) infinite}
+  @keyframes bl{50%{opacity:0}}
+
+  .foot{max-width:1120px;margin:16px auto 0;display:grid;grid-template-columns:1.1fr .9fr;gap:14px}
+  .pane{background:#fff;border:1px solid #E6E8EC;border-radius:10px;padding:16px 18px}
+  .pane h4{margin:0 0 10px;font-size:12.5px;color:#374151;font-weight:600;letter-spacing:.2px}
+  .rows{display:grid;gap:7px;font-size:12.3px;color:#5B6472}
+  .row{display:flex;justify-content:space-between;gap:10px}
+  .row b{color:#15171C;font-weight:600;font-variant-numeric:tabular-nums}
+  .mini{display:flex;gap:6px;margin-top:12px;flex-wrap:wrap}
+  .pill{font-size:11.3px;padding:3px 8px;border-radius:10px;background:#F3F5F9;border:1px solid #E6E9F0;color:#55607A}
+  .pill.g{background:#EAF6EF;border-color:#D4EBDD;color:#2F6B4F}
+  .pill.a{background:#FBF3E4;border-color:#F0E1C4;color:#8C6428}
+  .note{font-size:11.5px;color:#8A93A3;margin-top:10px;line-height:1.7}
+</style>
+</head>
+<body>
+<div class="anno">
+  <b>方向 A · 无感回执条</b>
+  <span class="tag">适用：Codex / Cursor / Trae 等纯文本 Agent</span>
+  <span class="tag ok">人工动作 0 次 / 轮</span>
+  <span class="spacer"></span>
+  <span>回执自动率 <span class="counter">96.4%</span> · 打扰预算 <span class="counter">0/1</span></span>
+</div>
+
+<div class="stage">
+  <div class="term">
+    <div class="bar">
+      <span class="dot d1"></span><span class="dot d2"></span><span class="dot d3"></span>
+      <span class="t">codex — ~/work/memory — zsh</span>
+      <span class="run"><i></i> mcp: multiagent_memory · 已连接</span>
+    </div>
+    <div class="term-body">
+      <div class="prompt"><span>14:02</span><span class="u">you ›</span><span>召回回显怎么做到零点击，还能反馈驱动记忆闭环？</span></div>
+
+      <div class="agent"><span class="name">agent ›</span><span>三条：回执随召回签发、后续调用自动携带、钩子只回报引用编号。</span></div>
+      <div class="answer">1. 每次 <span class="k">recall</span> 签发一张回执，绑定会话与轮次，2 小时有效。
+2. 之后任何 MCP 调用自动带上回执头，服务端据此把「继续干活」记成独立信号。
+3. 宿主钩子只回报 <span class="c">[1][2]</span> 与回答哈希，不上报正文；没有钩子就降级为桥接信号。
+反馈不再依赖点击：弱信号进效用分，强信号才进生命周期候选。</div>
+
+      <div class="echo">
+        <div class="l1"><span class="dotok"></span>🧠 记忆 · 命中 3 条（可信 2 / 待核 1）</div>
+        <div class="l2">↳ 回执已自动采集：引用 <b>2</b> · 会话续推 <b>1</b> · 跨 Agent 复用 <b>1</b> · 账本已写</div>
+        <div class="l3">↳ 今晚 03:00 自动整理：合并 <b>1</b> · 冷归档 <b>2</b> · 复活 <b>1</b>（全部可撤销）<span class="cursor"></span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="foot">
+    <div class="pane">
+      <h4>这一行背后发生了什么（全自动）</h4>
+      <div class="rows">
+        <div class="row"><span>S1 回答引用</span><b>2 条 · 弱正</b></div>
+        <div class="row"><span>S9 同会话继续推进（无重问）</span><b>+1 · 弱正</b></div>
+        <div class="row"><span>S12 另一 Agent 24h 内复用同一记忆</span><b>+2 · 独立</b></div>
+        <div class="row"><span>utility 投影（单次上限 ±0.1）</span><b>+0.02 / 条</b></div>
+        <div class="row"><span>需要人做的事</span><b style="color:#2F6B4F">无</b></div>
+      </div>
+      <div class="mini">
+        <span class="pill g">自证信号不单独转正</span>
+        <span class="pill">5% 探索流量</span>
+        <span class="pill">7 天可回滚</span>
+      </div>
+      <div class="note">纯文本宿主没有折叠、没有按钮：回显只保留状态与命中数，Token/金额留在 <code>display.echo</code> 与明细页，不再占用聊天正文。</div>
+    </div>
+
+    <div class="pane">
+      <h4>闭环状态（终端侧边摘要）</h4>
+      <div class="rows">
+        <div class="row"><span>本次召回</span><b>req_01M9W5S7</b></div>
+        <div class="row"><span>回执</span><b>rcp_a91c… · 已消费</b></div>
+        <div class="row"><span>生命周期</span><b>hot 2 / warm 1</b></div>
+        <div class="row"><span>下次自动动作</span><b>03:00 · T1 影子</b></div>
+        <div class="row"><span>撤销窗口</span><b>7 天</b></div>
+      </div>
+      <div class="mini">
+        <span class="pill a">待核 1 条：7 天内最多问一次</span>
+        <span class="pill">不回复 = 只计弱信号</span>
+      </div>
+      <div class="note">「不回复」不会卡住任何流程：系统按弱信号继续，7 天后未纠正自动进入 <code>verified</code>。</div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Cursor / Claude Code · IDE 对话内回显</title>
+<link rel="stylesheet" href="theme.css">
+<style>
+  .ide{max-width:1180px;margin:22px auto 34px;background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:0 18px 48px rgba(25,32,48,.08);display:grid;grid-template-columns:200px 1fr 430px;min-height:660px}
+  .explore{background:#F8F9FC;border-right:1px solid var(--line);padding:14px 10px;font-size:11.6px;color:#5B6472}
+  .explore .t{font-size:10.5px;color:#9AA2B1;letter-spacing:.6px;margin:8px 8px 5px}
+  .fi{padding:5px 8px;border-radius:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fi.on{background:#fff;border:1px solid var(--line);color:#1D2330}
+  .fi i{display:inline-block;width:12px;color:#9AA2B1;font-style:normal}
+  .editor{background:#fff;border-right:1px solid var(--line);padding:0;display:flex;flex-direction:column;min-width:0}
+  .tabs{height:38px;display:flex;align-items:center;gap:0;border-bottom:1px solid var(--line);background:#FAFBFD}
+  .tab{height:38px;padding:0 13px;font-size:11.5px;color:#7C8494;display:flex;align-items:center;gap:6px;border-right:1px solid var(--line)}
+  .tab.on{background:#fff;color:#2B3140}
+  .code{flex:1;padding:16px 18px;font-family:"JetBrains Mono",Consolas,monospace;font-size:11.8px;line-height:1.9;color:#4B5263;background:#fff}
+  .code .ln{color:#C4CAD4;display:inline-block;width:26px;user-select:none}
+  .code .k{color:#7A5AA6}.code .s{color:#2F6B4F}.code .c{color:#9AA2B1}
+  .chatpanel{display:flex;flex-direction:column;min-width:0;background:#FBFCFE}
+  .cp-head{height:38px;display:flex;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid var(--line);font-size:11.5px;color:#5B6472;background:#fff}
+  .cp-head .dot{width:6px;height:6px;border-radius:50%;background:#2F6B4F;display:block}
+  .cp-body{padding:16px 16px 18px;flex:1}
+  .msg{margin-bottom:16px}
+  .msg .who{font-size:10.8px;color:#8A91A0;margin-bottom:5px;display:flex;gap:6px;align-items:center}
+  .msg .who b{color:#4B5263;font-size:11.2px}
+  .bubble{background:#F2F4F8;border:1px solid #E9EBF1;border-radius:10px 10px 3px 10px;padding:8px 11px;font-size:12.8px;color:#2A2E38;line-height:1.7}
+  .answer{font-size:12.9px;line-height:1.85;color:#22252C}
+  .answer p{margin:0 0 7px}
+  .echo-line{margin-top:10px;font-size:11.4px;padding:7px 10px;gap:6px}
+  .echo-line b{font-size:11.8px}
+  .detail{display:inline-flex;align-items:center;gap:4px;font-size:10.8px;color:#4F5D8C;border-bottom:1px dashed #B9C4DC;cursor:pointer;margin-left:2px}
+  .detail:after{content:"↗";font-size:9px}
+  .promptbox{margin-top:auto;border-top:1px solid var(--line);padding:10px 12px;background:#fff}
+  .promptbox .box{border:1px solid var(--line);border-radius:9px;padding:8px 10px;font-size:11.4px;color:#9AA2B1;display:flex;justify-content:space-between;align-items:center}
+  .promptbox .box span:last-child{font-size:10px;color:#C4CAD4}
+  .note{margin-top:8px;font-size:10.4px;color:#9AA2B1}
+</style>
+</head>
+<body>
+<div class="anno">
+  <b>② Cursor / Claude Code · IDE 对话框</b>
+  <span class="tag">能力档：markdown-compact + detail_url</span>
+  <span class="tag">回执：HTTP 头 + 桥接</span>
+  <span class="tag ok">默认人工操作 0 次</span>
+  <span class="spacer"></span>
+  <span>Markdown 渲染 · 不注入 HTML</span>
+</div>
+
+<div class="ide">
+  <div class="explore">
+    <div class="t">EXPLORER</div>
+    <div class="fi">▾ memory</div>
+    <div class="fi"><i>▾</i>src</div>
+    <div class="fi"><i> </i>core</div>
+    <div class="fi on"><i> </i>echoProfile.ts</div>
+    <div class="fi"><i> </i>echoReceipt.ts</div>
+    <div class="fi"><i> </i>mcpRecall.ts</div>
+    <div class="fi"><i>▸</i>web</div>
+    <div class="fi"><i>▸</i>electron</div>
+    <div class="t">MEMORY</div>
+    <div class="fi">回显闭环 v2</div>
+    <div class="fi">会话回执</div>
+  </div>
+
+  <div class="editor">
+    <div class="tabs"><div class="tab on">● echoProfile.ts</div><div class="tab">mcpRecall.ts</div></div>
+    <div class="code">
+      <div><span class="ln">1</span><span class="c">// ACP-1：能力档案，声明优先，缺失保守</span></div>
+      <div><span class="ln">2</span><span class="k">export function</span> resolveEchoProfile(input) {</div>
+      <div><span class="ln">3</span>  <span class="k">const</span> declared = input.declared;</div>
+      <div><span class="ln">4</span>  <span class="k">if</span> (declared?.fold) <span class="k">return</span> <span class="s">'bubble-details'</span>;</div>
+      <div><span class="ln">5</span>  <span class="k">if</span> (declared?.card) <span class="k">return</span> <span class="s">'card'</span>;</div>
+      <div><span class="ln">6</span>  <span class="k">return</span> <span class="s">'markdown-compact'</span>;</div>
+      <div><span class="ln">7</span>}</div>
+      <div><span class="ln">8</span><span class="c">// 连续 3 次渲染失败 → 7 天降级</span></div>
+      <div><span class="ln">9</span><span class="k">if</span> (failures.render &gt;= 3) profile.fold = <span class="k">false</span>;</div>
+      <div><span class="ln">10</span></div>
+      <div><span class="ln">11</span><span class="c">// 回执通道：hook &gt; bridge &gt; text</span></div>
+      <div><span class="ln">12</span><span class="k">const</span> channels = pickReceiptChannels(profile);</div>
+      <div><span class="ln">13</span>audit(<span class="s">'echo_profile_decision'</span>, { channels });</div>
+      <div><span class="ln">14</span></div>
+      <div><span class="ln">15</span><span class="c">// 内容始终同一份 EchoSnapshot</span></div>
+      <div><span class="ln">16</span><span class="k">return</span> buildEcho(snapshot, mode);</div>
+    </div>
+  </div>
+
+  <div class="chatpanel">
+    <div class="cp-head"><span class="dot"></span>Cursor Chat · memory 项目</div>
+    <div class="cp-body">
+      <div class="msg user">
+        <div class="who" style="justify-content:flex-end"><span>你 · 14:02</span></div>
+        <div class="bubble">回显怎么自动适配不同 Agent？</div>
+      </div>
+
+      <div class="msg">
+        <div class="who"><b>Cursor</b><span>14:02 · 已检索记忆库</span></div>
+        <div class="answer">
+          <p>客户端声明能力，服务端选承载：fold → 气泡；card → 组件卡；都没有 → 单行。</p>
+          <p>内容始终同一份快照，适配只换壳。</p>
+        </div>
+        <div class="echo-line">
+          <span class="dot"></span>
+          <span><b>⚙ 自动（事实优先） ｜ 🎯 命中 3 条 ｜ 📎 背景 2 条 ｜ ⚡ 本次省 8,646,174t（¥1.73） ｜ 📅 今日省 43,230,870t（¥8.65）</b></span>
+        </div>
+        <div class="note">回执已自动采集 · 0 操作 · <span class="detail">记忆明细</span>（在 <code>display.detail_url</code>，点开才加载）</div>
+      </div>
+
+      <div class="msg user">
+        <div class="who" style="justify-content:flex-end"><span>你 · 14:06</span></div>
+        <div class="bubble">2 不是这个</div>
+      </div>
+      <div class="msg">
+        <div class="who"><b>Cursor</b><span>14:06</span></div>
+        <div class="answer"><p>已记录：第 2 条不是本次想要的。下次同类问题会优先其他条目。</p></div>
+      </div>
+    </div>
+    <div class="promptbox">
+      <div class="box"><span>继续对话…</span><span>⌘L</span></div>
+      <div class="note">反馈是可选动作；不说话时按弱信号继续。</div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

@@ -5,7 +5,7 @@ import type { Gain } from '../../types/agentOnboard.ts';
 
 interface Props {
   gains: Gain[];
-  /** 容器 id（首页同时存在累计四卡与效果证据四卡，避免重复 id） */
+  /** 容器 id（首页同时存在累计四卡与效果证据五卡，避免重复 id） */
   id?: string;
 }
 

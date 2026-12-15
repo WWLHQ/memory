@@ -412,7 +412,7 @@ test.describe('REQ-005 首页与登录 · 点击级 E2E', () => {
     expect(errors).toEqual([]);
   });
 
-  test('⑪ 宽屏两栏对齐：图谱/需要处理/近 1 小时召回/记忆层级同宽，运行状态/引擎同宽', async ({ page }) => {
+  test('⑪ 宽屏两栏对齐：图谱/需要处理/近 1 小时召回同宽，运行状态/引擎同宽', async ({ page }) => {
     const errors = collectErrors(page);
     // 用户桌面内容区 ≈1050px：两栏仍是 1fr + 300px，最易暴露两套栅格宽度漂移
     await page.setViewportSize({ width: 1050, height: 900 });
@@ -427,21 +427,18 @@ test.describe('REQ-005 首页与登录 · 点击级 E2E', () => {
     const a = await box(graph);
     const recall = await box('[data-testid="home-recall-table"]');
     const work = await box('[data-testid="home-worklist"]');
-    const layer = await box('[data-testid="home-layer-card"]');
     expect(work.x).toBe(a.x);
     expect(work.w).toBe(a.w);
     expect(recall.x).toBe(a.x);
     expect(recall.w).toBe(a.w);
-    expect(layer.x).toBe(a.x);
-    expect(layer.w).toBe(a.w);
     // 「需要处理」必须在「近 1 小时召回」上方；最近审计固定在整页最下面
     expect(work.y).toBeLessThan(recall.y);
     await expect(page.locator('[data-testid="home-recent-audit"]')).toBeVisible();
     const audit = await box('[data-testid="home-recent-audit"]');
-    // 2026-12-06：最近审计仍在页底，但宽度收窄到与「记忆层级」左栏卡一致
+    // 2026-12-15：记忆层级卡已从首页删除，最近审计直接接在召回表之后
     expect(audit.x).toBe(a.x);
     expect(audit.w).toBe(a.w);
-    expect(audit.y).toBeGreaterThan(layer.y);
+    expect(audit.y).toBeGreaterThan(recall.y);
     const engine = await box('[data-testid="home-engine"]');
     const status = await box('[data-testid="home-status"]');
     expect(status.x).toBe(engine.x);

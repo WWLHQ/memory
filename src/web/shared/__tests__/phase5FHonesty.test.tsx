@@ -44,35 +44,38 @@ const metrics = (o: Partial<GrowthMetrics> = {}): GrowthMetrics => ({
 });
 
 describe('5-F / ① 金额与预算单位口径（阶段4-D 遗留）', () => {
-  it('配单价 → 摘要行只留本次金额，今日/全部只留次数（2026-11-21 压 2 行）', () => {
+  it('配单价 → 摘要行本次与今日都带可核算金额，次数只留在卡片 summary（2026-12-15 五段）', () => {
     const hint = buildRecallHint(recallResult(), rollupRecalls([], Date.now()), 10);
-    // 2026-11-21 二次拍板：摘要压 2 行 —— 只留「💰 ¥x（省 ¥y） ｜ 今日 N 次 ｜ 全部 N 次」；
-    // 今日/全部金额明细移到 detail 档「💰 省钱与费用」段，估算口径由参数页承担。
-    expect(hint.line).toContain('💰 ¥0.00102');
-    expect(hint.line).toContain('（省 ¥');
-    expect(hint.line).toContain('｜ 今日 ');
-    expect(hint.line).toContain('｜ 全部 ');
-    expect(hint.line).not.toMatch(/今日 \d+ 次 ¥/); // 今日只留次数，不列金额
+    // 2026-12-15 用户口径：摘要固定五段「模式 ｜ 命中 ｜ 背景 ｜ 本次省 t（¥） ｜ 今日省 t（¥）」；
+    // 今日/全部的**次数**只在 detail 档与卡片 summary 保留，摘要行不再报次数。
+    expect(hint.line).toContain('⚡ 本次省 9,898t（¥0.099）');
+    expect(hint.line).toContain('📅 今日省 0t（¥0）');
+    expect(hint.line).not.toMatch(/今日 \d+ 次/);
+    expect(hint.line).not.toContain('全部 ');
     expect(hint.line).not.toContain('账单');
     expect(hint.line).not.toContain('/百万 token');
     expect(hint.money).not.toBeNull();
   });
 
-  it('短摘要已压成一行（shortLine === line），金额只留本次而不像真实账单', () => {
+  it('短摘要已压成一行（shortLine === line），金额是本地单价估算而不像真实账单', () => {
     const hint = buildRecallHint(recallResult(), rollupRecalls([], Date.now()), 10);
     expect(hint.shortLine).toBe(hint.line);
     expect(hint.shortLine).not.toContain('\n');
-    expect(hint.line).toContain('💰 ¥');
-    expect(hint.line).not.toContain('💰 本次 ¥');
+    expect(hint.line).toContain('⚡ 本次省');
+    expect(hint.line).toContain('（¥');
+    // 五段格式不再有「💰 本次 ¥x（省 ¥y）」这种账单式金额段
+    expect(hint.line).not.toContain('💰');
+    expect(hint.line).not.toContain('账单');
   });
 
-  it('未配单价 → 明示未设置单价，且不出现任何金额符号', () => {
+  it('未配单价 → 两处金额都写「（不可核算）」，且不出现任何金额符号', () => {
     const hint = buildRecallHint(recallResult(), rollupRecalls([], Date.now()), null);
     expect(hint.money).toBeNull();
-    expect(hint.line).toContain('未设置单价');
-    expect(hint.line).not.toContain('本次 ¥');
+    expect(hint.line).toContain('⚡ 本次省 9,898t（不可核算）');
+    expect(hint.line).toContain('📅 今日省 0t（不可核算）');
+    expect((hint.line.match(/（不可核算）/g) ?? [])).toHaveLength(2);
     expect(hint.line).not.toContain('/百万 token');
-    // 2026-11-21：未设单价时摘要行不出现 ¥（估算口径改由「💰 省钱与费用」段说明）
+    // 未设单价时摘要行不出现任何 ¥（估算口径由「💰 省钱与费用」段与参数页说明）
     expect(hint.line).not.toContain('¥');
   });
 
@@ -82,9 +85,9 @@ describe('5-F / ① 金额与预算单位口径（阶段4-D 遗留）', () => {
     expect(s).toContain('金额口径：本地预算单位 t');
     expect(s).toContain('不是网关真实 usage 账单');
     expect(s).not.toContain('/百万 token');
-    // 2026-11-21：摘要行按用户口径改为「本次 / 今日 / 全部」三段，估算说明仍只在省钱与费用段
-    expect(s).toContain('｜ 今日 ');
-    expect(s).toContain('｜ 全部 ');
+    // 2026-12-15 五段摘要：本次与今日两段省量都带 token 与金额；次数只留在 detail 档与卡片 summary
+    expect(s).toContain('⚡ 本次省 ');
+    expect(s).toContain('📅 今日省 ');
   });
 
   it('参数页成本单价标「预算单位 t」并说明非厂商账单', () => {

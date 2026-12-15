@@ -22,7 +22,7 @@ export interface DashboardProps {
   sync?: SyncState;
   /** L1–L6 关系图谱（真实账本推导；缺省为空图谱，显示六层结构与诚实空态） */
   graph?: LayerGraph;
-  /** 效果证据四卡（接入页迁至首页，内核账本真实聚合）；缺省不渲染 */
+  /** 效果证据五卡（接入页迁至首页，内核账本真实聚合）；缺省不渲染 */
   effectGains?: Gain[];
   /** 内核账本读取失败的真实原因；有值 → 明示「不是空账本」+ 刷新重试（批次25 P0-7） */
   storageError?: string | null;

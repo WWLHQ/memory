@@ -1,4 +1,4 @@
-﻿// AgentOnboard 接入页接真内核：一键接入第 4 段「测通并写审计」走 ma.discover
+// AgentOnboard 接入页接真内核：一键接入第 4 段「测通并写审计」走 ma.discover
 // （desktop 口径：宿主本机扫描 mcp/proc/hb 全信号，auto_bind 审计内核真写）。
 // 宿主真扫（discover 真实化）：Electron 下经 window.api.hostScan.run() 读主进程真实进程表/MCP；
 // 纯浏览器无此能力 → 降级内核 discover 并标注「数据来源：内核模拟」（非真实，UI 据此打徽标）。
@@ -88,7 +88,7 @@ export async function coreHostDiscover(): Promise<{
   };
 }
 
-// ---------- 效果证据四卡（真实可算，来自内核账本） ----------
+// ---------- 效果证据五卡（真实可算，来自内核账本） ----------
 
 export async function getOnboardGains(storage: StorageBackend): Promise<Gain[]> {
   // 批次81：四卡只用召回/记忆口径，审计走只读投影（不再搬整本账本）；记忆仍全量（要算注入预览/参数快照）

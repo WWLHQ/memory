@@ -274,6 +274,7 @@ html[data-theme="dark"] .hm-page .status-row .dot.none { background: var(--muted
   .hm-page .layer-legend { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 900px) {
+  .hm-page .home-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .hm-page .ov-module { grid-template-columns: 1fr; }
   .hm-page .home-rail { display: flex; }
   .hm-page .home-recent-audit { width: 100%; }

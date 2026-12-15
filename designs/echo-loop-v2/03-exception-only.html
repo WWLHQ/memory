@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>方向 C · 例外才出现（默认静默）</title>
+<style>
+  :root{
+    --ink:#15171C;--ink2:#4B5263;--ink3:#8A91A0;
+    --line:#E6E8EC;--line2:#F0F2F6;--bg:#F6F7FA;--card:#fff;
+    --accent:#4F5D8C;--accent2:#EDF0F8;--accent3:#DCE2F0;
+    --ok:#2F6B4F;--okbg:#EAF6EF;--amber:#8C6428;--amberbg:#FBF3E4;--red:#9E4038;--redbg:#FBEDEB;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:#F3F5F8;font-family:"Inter","Segoe UI","Microsoft YaHei",system-ui,sans-serif;color:var(--ink)}
+  .anno{height:52px;display:flex;align-items:center;gap:14px;padding:0 26px;background:#fff;border-bottom:1px solid var(--line);font-size:12.5px;color:#6B7280}
+  .anno b{color:var(--ink);font-size:13px}
+  .tag{display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:11px;background:var(--accent2);color:#4C5C86;font-size:11.5px;border:1px solid var(--accent3)}
+  .tag.ok{background:var(--okbg);color:var(--ok);border-color:#D4EBDD}
+  .spacer{flex:1}.counter{font-variant-numeric:tabular-nums;color:var(--ok);font-weight:600}
+
+  .shell{max-width:1120px;margin:24px auto 34px;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:0 18px 48px rgba(25,32,48,.08);display:grid;grid-template-columns:1fr 286px}
+  .chat{padding:28px 34px 30px;min-width:0}
+  .msg{max-width:720px;margin:0 auto 20px}
+  .user{display:flex;justify-content:flex-end}
+  .bubble{background:#F2F4F8;border:1px solid #E9EBF1;border-radius:12px 12px 4px 12px;padding:9px 14px;max-width:480px;font-size:13.8px;color:#2A2E38}
+  .who{font-size:11.5px;color:var(--ink3);margin:0 auto 7px;max-width:720px;display:flex;align-items:center;gap:7px}
+  .who b{color:var(--ink2);font-weight:600;font-size:12px}
+  .answer{font-size:14.2px;line-height:1.9;color:#22252C}
+  .answer p{margin:0 0 8px}
+  .silent{max-width:720px;margin:0 auto 22px;display:flex;align-items:center;gap:7px;font-size:11.5px;color:#A0A7B4;padding-left:2px}
+  .silent i{width:6px;height:6px;border-radius:50%;background:#B9C7B8;display:block}
+
+  .alert{max-width:720px;margin:4px auto 18px;border:1px solid #EAD9B6;background:#FFFCF6;border-radius:12px;padding:14px 16px;box-shadow:0 6px 18px rgba(120,90,30,.06)}
+  .alert .hd{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:#6E4E17}
+  .alert .hd .w{width:18px;height:18px;border-radius:5px;background:var(--amberbg);border:1px solid #EAD9B6;display:flex;align-items:center;justify-content:center;font-size:11px}
+  .alert .why{font-size:11.8px;color:#8A7447;margin-top:4px}
+  .pair{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:11px}
+  .m{background:#fff;border:1px solid #ECE4D4;border-radius:9px;padding:10px 11px}
+  .m .t{font-size:12.3px;color:#333A48;line-height:1.65}
+  .m .meta{font-size:10.5px;color:#98A0AE;margin-top:5px;display:flex;gap:7px;flex-wrap:wrap}
+  .m .meta b{color:#5A6478;font-weight:600}
+  .acts{display:flex;gap:7px;margin-top:11px;flex-wrap:wrap;align-items:center}
+  .act{font-size:11.8px;padding:5px 11px;border-radius:14px;border:1px solid #DDE2EC;background:#fff;color:#45527C;cursor:pointer;font-weight:500}
+  .act.primary{background:var(--accent2);border-color:var(--accent3);color:#3F4D77}
+  .act.ghost{border-style:dashed;color:#8A7447;border-color:#E7D8B8}
+  .hint{font-size:11px;color:#A08A5C;margin-top:9px}
+
+  .aside{background:#FAFBFD;border-left:1px solid var(--line);padding:20px 18px;display:flex;flex-direction:column;gap:16px}
+  .aside h4{margin:0 0 9px;font-size:12px;color:#5B6478;font-weight:600;letter-spacing:.2px}
+  .kv{display:grid;gap:7px;font-size:11.8px;color:#5B6472}
+  .kv .r{display:flex;justify-content:space-between;gap:8px}
+  .kv b{color:#15171C;font-weight:600;font-variant-numeric:tabular-nums}
+  .bar{height:6px;background:#EDF0F5;border-radius:4px;overflow:hidden;margin-top:4px}
+  .bar i{display:block;height:100%;background:#7E93C4;border-radius:4px}
+  .note{font-size:11.3px;color:#8A93A3;line-height:1.7}
+  .rule{background:#fff;border:1px solid var(--line2);border-radius:9px;padding:11px 12px;font-size:11.6px;color:#5B6472;line-height:1.75}
+  .rule b{color:#2F6B4F}
+  .tagline{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+  .p{font-size:10.8px;padding:2px 7px;border-radius:8px;background:#F2F4F8;border:1px solid #E6E9F0;color:#5B6472}
+  .p.g{background:var(--okbg);border-color:#D4EBDD;color:var(--ok)}
+  @media (max-width:960px){.shell{grid-template-columns:1fr}.aside{border-left:0;border-top:1px solid var(--line)}.pair{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="anno">
+  <b>方向 C · 例外才出现</b>
+  <span class="tag">适用：Qoder / DSH / SCNet 等聊天宿主</span>
+  <span class="tag ok">默认轮次人工动作 0 次</span>
+  <span class="spacer"></span>
+  <span>今日打扰 <span class="counter">1/1</span> · 不回复也不卡流程</span>
+</div>
+
+<div class="shell">
+  <div class="chat">
+    <div class="msg user"><div class="bubble">上次那个回执方案，后来定了吗？</div></div>
+    <div class="who"><b>Qoder</b><span>13:41</span></div>
+    <div class="msg"><div class="answer"><p>定了：回执随召回签发，弱信号进效用分，破坏性动作永远人工。</p></div></div>
+    <div class="silent"><i></i>记忆已自动回执 · 引用 2 · 无需操作</div>
+
+    <div class="msg user"><div class="bubble">现在项目默认分支是哪个？</div></div>
+    <div class="who"><b>Qoder</b><span>13:58</span></div>
+    <div class="msg"><div class="answer"><p>main。12 月 14 日之后没有改过默认分支。</p></div></div>
+    <div class="silent"><i></i>记忆已自动回执 · 引用 1 · 无需操作</div>
+
+    <div class="alert">
+      <div class="hd"><span class="w">⚠</span>2 条记忆冲突，系统已自动降权，等你一句话</div>
+      <div class="why">同一事实出现两个版本；不回复则 7 天后按「时间新 + 引用多」自动生效，可撤销。</div>
+      <div class="pair">
+        <div class="m">
+          <div class="t">默认分支是 <b>master</b>，2026-10-18 的记录。</div>
+          <div class="meta"><span>L2 · warm</span><span>引用 <b>3</b> 次</span><span>38 天前</span></div>
+        </div>
+        <div class="m">
+          <div class="t">默认分支是 <b>main</b>，2026-12-14 的记录。</div>
+          <div class="meta"><span>L1 · hot</span><span>引用 <b>1</b> 次</span><span>1 天前</span></div>
+        </div>
+      </div>
+      <div class="acts">
+        <span class="act primary">用第 2 条</span>
+        <span class="act">都留，换说法</span>
+        <span class="act ghost">第 1 条过时了</span>
+        <span class="act ghost">7 天后再问我</span>
+      </div>
+      <div class="hint">一次点击即可；不点也不会阻塞回答，系统按默认规则继续。</div>
+    </div>
+
+    <div class="msg user"><div class="bubble">那发布流程按新的来。</div></div>
+    <div class="who"><b>Qoder</b><span>14:03</span></div>
+    <div class="msg"><div class="answer"><p>好，已按 main 分支的发布流程继续。</p></div></div>
+    <div class="silent"><i></i>记忆已自动回执 · 冲突已按新者生效 · 可撤销</div>
+  </div>
+
+  <div class="aside">
+    <div>
+      <h4>打扰预算</h4>
+      <div class="kv">
+        <div class="r"><span>今日打断</span><b>1 / 1</b></div>
+        <div class="r"><span>本周打断</span><b>3 / 5</b></div>
+        <div class="r"><span>默认轮次人工动作</span><b style="color:#2F6B4F">0</b></div>
+      </div>
+      <div class="bar"><i style="width:62%"></i></div>
+      <div class="note" style="margin-top:6px">超出预算自动降一档，不询问用户——询问本身就是打扰。</div>
+    </div>
+
+    <div class="rule">
+      <b>只在这三种情况出现：</b><br>
+      1. 两条互斥高置信记忆同时命中；<br>
+      2. top1 相关度 0.45–0.72（待核）；<br>
+      3. 记忆超半衰期 2 倍且 30 天未引用（疑似过时）。
+      <div class="tagline"><span class="p g">其余 100% 静默</span><span class="p">同条 7 天最多问一次</span></div>
+    </div>
+
+    <div>
+      <h4>这一句会喂给谁</h4>
+      <div class="kv">
+        <div class="r"><span>选择结果</span><b>冲突裁决事件</b></div>
+        <div class="r"><span>败者处理</span><b>superseded_by · 保留原文</b></div>
+        <div class="r"><span>排序影响</span><b>胜者 utility +0.1</b></div>
+        <div class="r"><span>撤销</span><b>7 天</b></div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

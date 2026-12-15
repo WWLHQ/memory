@@ -122,8 +122,11 @@ describe('效果证据五卡：结构与顺序（真实渲染）', () => {
       expect(card.querySelector('.hk-top')).not.toBeNull();
       expect(card.querySelector('.hk-value')).not.toBeNull();
       expect(card.querySelector('.hk-foot')).not.toBeNull();
-      expect(card.querySelector('.hk-label')!.textContent).not.toMatch(/[🪙⚡🔁💸]/u);
+      expect(card.querySelector('.hk-label')!.textContent).not.toMatch(/[🪙⚡🔁🔀💸]/u);
     }
+    // 顺序即契约：跨 Agent 复用插在「按项目共享」与「模型成本节省」之间（用户指定）
+    const titles = cards.map((c) => c.querySelector('.hk-label')!.textContent);
+    expect(titles).toEqual(['Token 节省', '记忆命中总量', '按项目共享', '跨 Agent 复用', '模型成本节省']);
     // 真实徽标不冒充窗口：Token 卡写「全部」、效率卡写「累计」；账本没有「近 30 天」聚合
     expect(wrap.textContent).toContain('累计');
     expect(wrap.textContent).toContain('全部');
@@ -175,14 +178,15 @@ describe('效果证据五卡：结构与顺序（真实渲染）', () => {
     expect(screen.queryByTestId('home-quick')).toBeNull();
     expect(screen.queryByTestId('home-anomalies')).toBeNull();
     expect(screen.getByTestId('home-recent-audit')).toBeInTheDocument();
-    expect(screen.getByTestId('home-layer-card')).toBeInTheDocument();
+    // 2026-12-15 用户要求：首页删除「记忆层级」卡片，保留 L1–L6 图谱
+    expect(screen.queryByTestId('home-layer-card')).toBeNull();
     expect(screen.getByTestId('home-overview-embed')).toBeInTheDocument();
-    // 左栏顺序：需要处理 → 近 1 小时召回 → 记忆层级（宽度同左栏）
+    // 左栏顺序：需要处理 → 近 1 小时召回 → 最近审计（记忆层级卡已删除）
     const workEl = screen.getByTestId('home-worklist');
     const recallEl = screen.getByTestId('home-recall-table');
-    const layerEl = screen.getByTestId('home-layer-card');
+    const auditEl = screen.getByTestId('home-recent-audit');
     expect(workEl.compareDocumentPosition(recallEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(recallEl.compareDocumentPosition(layerEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(recallEl.compareDocumentPosition(auditEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // 召回表：真实 query、命中、质量缺失显示未记录、无 request_id 显示账本无链路
     expect(screen.getByText('首页信息架构')).toBeInTheDocument();
     expect(screen.getAllByText('未记录').length).toBeGreaterThan(0);

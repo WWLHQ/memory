@@ -162,33 +162,35 @@ describe('rollupRecalls / 金额（批次11）', () => {
     expect(r.all_legacy_calls).toBe(1);
   });
 
-  it('buildRecallHint：配置单价 → 本次/今日/全部金额齐全且可核算', () => {
+  it('buildRecallHint：配置单价 → 五段顺序固定，本次/今日金额齐全且可核算', () => {
     const hint = buildRecallHint(recallResult(), rollupRecalls([
       audit({ ts: now, detail: { payload_tokens: 100, injected_tokens: 300, saved_tokens: 2000 } }),
       audit({ ts: now - 500, detail: { payload_tokens: 100, injected_tokens: 600, saved_tokens: 3000 } }),
     ], now), 10);
-    expect(hint.line).toContain('命中 2 条');
+    expect(hint.line).toContain('🎯 命中 2 条');
     expect(hint.line).toContain('📎 背景 2 条');
-    // 2026-11-21 压 2 行：省量简写「⚡ 省 Xt」，金额只留本次，今日/全部只留次数
-    expect(hint.line).toContain('⚡ 省 9,898t');
-    expect(hint.line).toContain('今日 2 次');
-    expect(hint.line).toContain('全部 2 次');
+    // 2026-12-15 五段：命中/背景只报条数，省量同时给 token 与本地单价换算的金额；次数不再进摘要行
+    expect(hint.line).toContain('⚡ 本次省 9,898t（¥0.099）');
+    expect(hint.line).toContain('📅 今日省 5,000t（¥0.05）');
     expect(hint.line).not.toContain('全量约');
-    expect(hint.line).not.toMatch(/今日 \d+ 次 ¥/);
+    expect(hint.line).not.toMatch(/今日 \d+ 次/);
     expect(hint.line).not.toContain('\n');
     expect(hint.money).not.toBeNull();
     // 10 元/百万预算单位 t：本次注入 102t → 0.00102 → ¥0.00102（6 位，估算值）
     expect(hint.money!.this_call.cost_cny).toBeCloseTo(0.00102, 10);
     expect(hint.money!.today.cost_cny).toBeCloseTo(0.009, 10); // 900t
     expect(hint.money!.today.saved_cny).toBeCloseTo(0.05, 10); // 5000t
-    expect(hint.line).toContain('¥0.00102');
+    // 摘要行带的金额是「本次省的金额」，不是本次花费金额
+    expect(hint.line).toContain(formatCny(hint.money!.this_call.saved_cny));
   });
 
-  it('未配置单价 → 行内明示、金额为 null（不编造）', () => {
+  it('未配置单价 → 两处金额都写「（不可核算）」，不编造 ¥', () => {
     const hint = buildRecallHint(recallResult(), rollupRecalls([], now), null);
     expect(hint.money).toBeNull();
-    expect(hint.line).toContain('未设置单价');
+    expect(hint.line).toContain('⚡ 本次省 9,898t（不可核算）');
+    expect(hint.line).toContain('📅 今日省 0t（不可核算）');
     expect(hint.line).not.toContain('本次 ¥');
+    expect(hint.line).not.toContain('¥');
   });
 
   it('零命中 + 证据不足 + 熔断 + 旧账 → 提示行带真实告警', () => {
@@ -206,7 +208,8 @@ describe('rollupRecalls / 金额（批次11）', () => {
       today_calls: 3, today_injected_tokens: 100, today_saved_tokens: 10, today_legacy_calls: 2,
       all_calls: 3, all_injected_tokens: 100, all_saved_tokens: 10, all_legacy_calls: 2,
     }, 1);
-    expect(hint.line).toContain('未命中');
+    expect(hint.line).toContain('🎯 命中 0 条');
+    expect(hint.line).not.toContain('未命中');
     expect(hint.line).toContain('证据不足');
     expect(hint.line).toContain('预算熔断');
     expect(hint.line).toContain('2 次旧记录');
@@ -293,8 +296,10 @@ describe('内核 recall 接线（批次11）', () => {
     expect(r.scanned_memories).toBe(0);
     expect(r.savings).toMatchObject({ corpus_tokens: 0, injected_tokens: 0, saved_tokens: 0 });
     const hint = buildRecallHint(r, rollupRecalls([], Date.now()), null);
-    expect(hint.line).toContain('未命中');
-    expect(hint.line).toContain('未设置单价');
+    expect(hint.line).toContain('🎯 命中 0 条');
+    expect(hint.line).toContain('📎 背景 0 条');
+    expect(hint.money).toBeNull();
+    expect(hint.line).toContain('（不可核算）');
   });
 });
 
@@ -413,24 +418,26 @@ describe('buildRecallCompactMarkdown + recallDisplayMode（批次32-C/33-C 默�
     const hint = buildRecallHint(r, none(), null);
     expect(hint.shortLine.split('\n')).toHaveLength(1); // 摘要统一为单行
     expect(hint.line.startsWith('▶ ')).toBe(true);
-    expect(hint.line).toContain('命中 2 条 (100t)');
-    expect(hint.line).toContain('💰 金额未开');
+    expect(hint.line).toContain('🎯 命中 2 条');
+    expect(hint.line).not.toContain('(100t)'); // 五段格式：命中只报条数，不带 token 括号
+    expect(hint.line).toContain('📎 背景 2 条');
+    expect(hint.line).toContain('（不可核算）'); // 未设单价 → 金额诚实标注
     // 完整提示行仍是单行（HTML 折叠档 / detail=true 档用）
     expect(hint.line).not.toContain('\n');
   });
 
-  it('设了单价 → 摘要只留本次金额，今日·全部只留次数（2026-11-21 压 2 行）', () => {
+  it('设了单价 → 本次·今日两段省量都带金额，次数只在卡片 summary（2026-12-15 五段）', () => {
     const now = Date.now();
     const rollup = rollupRecalls(
       [audit({ ts: now, detail: { saved_tokens: 4000, payload_tokens: 100, injected_tokens: 102 } })],
       now,
     );
     const hint = buildRecallHint(recallResult(), rollup, 10);
-    expect(hint.line).toContain('💰 ¥0.00102（省 ¥0.099）');
-    expect(hint.line).toContain('今日 1 次');
-    expect(hint.line).toContain('全部 1 次');
-    // 今日/全部的金额明细已挪出摘要行，只在 detail 档「💰 省钱与费用」段保留（同源）
-    expect(hint.line).not.toMatch(/今日 1 次 \d/);
+    expect(hint.line).toContain('⚡ 本次省 9,898t（¥0.099）');
+    expect(hint.line).toContain('📅 今日省 4,000t（¥0.04）');
+    // 次数已移出摘要行，只在 detail 档「💰 省钱与费用」段保留（同源）
+    expect(hint.line).not.toMatch(/今日 \d+ 次/);
+    expect(hint.line).not.toContain('全部 ');
     expect(hint.money!.today.cost_cny).toBeCloseTo(rollup.today_injected_tokens * 10 / 1e6, 8);
   });
 
@@ -749,9 +756,9 @@ describe('批次 RAG T2：A 引用锚点 / B 折叠统计汇总 / D 不变项', 
     expect(lines[2]).toContain(formatCny(hint.money!.this_call.cost_cny));
     expect(lines[3]).toContain('今日 0 次');
     expect(lines[3]).toContain('全部 0 次');
-    // 2026-11-21 压 2 行：全量基线 10,000t 移出摘要行，只在统计汇总（lines[1]）与 detail 档保留
+    // 2026-12-15 五段：摘要行只报条数（不带命中 token 括号），基线 10,000t 只在统计汇总（lines[1]）与 detail 档保留
     expect(hint.line).toContain('9,898t');
-    expect(hint.line).toContain('100t');
+    expect(hint.line).not.toContain('100t');
     expect(hint.line).not.toContain('10,000t');
   });
 
@@ -816,10 +823,10 @@ describe('批次 RAG T2：A 引用锚点 / B 折叠统计汇总 / D 不变项', 
       },
     });
     const hint = buildRecallHint(r, none(), null);
-    expect(hint.line).toContain('⚙ 事实优先'); // 2026-11-21 压 2 行：摘要用模式简称
+    expect(hint.line).toContain('⚙ 手动（事实优先）'); // 五段首段：模式 + 中文名
     expect(hint.line).not.toContain('\n'); // 单行兜底不能被改成多行
-    expect(hint.shortLine).toContain('⚙ 事实优先');
-    expect(hint.line.startsWith('▶ ⚙ 事实优先 ｜ 🎯 命中')).toBe(true); // ▶ 在最前，模式简称在摘要行首；命中项带 🎯
+    expect(hint.shortLine).toContain('⚙ 手动（事实优先）');
+    expect(hint.line.startsWith('▶ ⚙ 手动（事实优先） ｜ 🎯 命中')).toBe(true); // ▶ 在最前，模式在摘要行首；命中项带 🎯
     expect(hint.line).not.toContain('（用户指定）'); // 括号解释只在完整模式行/detail 档
     const md = buildRecallCompactMarkdown(hint, URL);
     expect(md).toBe(`**${hint.line}**`);
@@ -828,12 +835,12 @@ describe('批次 RAG T2：A 引用锚点 / B 折叠统计汇总 / D 不变项', 
     expect(md).not.toContain('看明细');
   });
 
-  it('B7 未设单价时 compact 全档输出「金额未开」且无 ¥', () => {
+  it('B7 未设单价时 compact 全档两处金额都写「不可核算」且无 ¥', () => {
     const r = recallResult();
     const hint = buildRecallHint(r, none(), null);
     expect(hint.money).toBeNull();
     const md = buildRecallCompactMarkdown(hint, URL);
-    expect(md).toContain('金额未开');
+    expect(md).toContain('（不可核算）');
     expect(md).not.toContain('¥');
   });
 
@@ -1154,16 +1161,18 @@ describe('REQ-014 T4 · 明细页 footer 保真声明', () => {
 describe('Qoder 气泡摘要（2026-11-28：无黑三角 + 真实数据直连）', () => {
   const none = () => rollupRecalls([], Date.now());
 
-  it('summary 不含 ▶，命中/背景/省量/金额/次数逐项取本次结果', () => {
+  it('summary 不含 ▶，命中/背景/本次+今日省量逐项取本次结果', () => {
     const r = recallResult();
     const hint = buildRecallHint(r, none(), 0.2);
     const summary = buildRecallBubbleSummary(r, hint, 0.2);
     expect(summary).not.toContain('▶');
-    expect(summary).toContain('🧠 Memory ｜ 命中 2 条 (100t)');
-    expect(summary).toContain('📎 背景 2 条 (2t)');
-    expect(summary).toContain('⚡ 本次省 9,898t（全量约 10,000t）');
-    expect(summary).toContain(`💰 本次 ${formatCny(hint.money!.this_call.cost_cny)}（省 ${formatCny(hint.money!.this_call.saved_cny)}）`);
-    expect(summary).toContain('今日 0 次 ｜ 全部 0 次');
+    expect(summary).toContain('⚙ 会话 ｜ 🎯 命中 2 条 ｜ 📎 背景 2 条');
+    expect(summary).toContain('⚡ 本次省 9,898t');
+    expect(summary).toContain(`（${formatCny(hint.money!.this_call.saved_cny)}）`);
+    expect(summary).toContain('📅 今日省 0t（¥0）');
+    // 次数已移出摘要行，只保留在 detail 档与卡片 summary 行
+    expect(summary).not.toContain('今日 0 次');
+    expect(summary).not.toContain('全部 0 次');
   });
 
   it('输入状态变异后摘要随真实值变化，不复用固定文案', () => {
@@ -1179,11 +1188,11 @@ describe('Qoder 气泡摘要（2026-11-28：无黑三角 + 真实数据直连）
       today_saved_tokens: 300, all_saved_tokens: 900, today_legacy_calls: 0, all_legacy_calls: 0 };
     const hint = buildRecallHint(r, rollup, null);
     const summary = buildRecallBubbleSummary(r, hint, null);
-    expect(summary).toContain('命中 1 条 (7t)');
-    expect(summary).toContain('背景 0 条 (0t)');
-    expect(summary).toContain('本次省 9,992t（全量约 9,999t）');
-    expect(summary).toContain('金额未开');
-    expect(summary).toContain('今日 3 次 ｜ 全部 9 次');
+    expect(summary).toContain('🎯 命中 1 条');
+    expect(summary).toContain('📎 背景 0 条');
+    expect(summary).toContain('⚡ 本次省 9,992t（不可核算）');
+    expect(summary).toContain('📅 今日省 300t（不可核算）');
+    expect((summary.match(/（不可核算）/g) ?? [])).toHaveLength(2); // 未设单价：两处金额都不编造
     expect(summary).not.toContain('命中 2 条');
     expect(summary).not.toContain('9,898t');
   });
@@ -1195,7 +1204,7 @@ describe('Qoder 气泡摘要（2026-11-28：无黑三角 + 真实数据直连）
     const summary = md.match(/<summary>([\s\S]*?)<\/summary>/)![1];
     expect(summary).toBe(buildRecallBubbleSummary(r, hint, 0.2));
     expect(summary).not.toContain('▶');
-    expect(md.startsWith('<details>\n<summary>🧠 Memory')).toBe(true);
+    expect(md.startsWith(`<details>\n<summary>${summary}`)).toBe(true);
     expect(md).toContain('📊 本次召回统计汇总');
   });
 
@@ -1210,8 +1219,9 @@ describe('Qoder 气泡摘要（2026-11-28：无黑三角 + 真实数据直连）
       },
     });
     const autoHint = buildRecallHint(auto, noneNow, 0.2);
+    // 五段首段报模式：applied='auto' 时按分流建议给具体模式名，不写死「自动」
     expect(buildRecallBubbleSummary(auto, autoHint, 0.2))
-      .toContain('🧠 Memory ｜ ⚙ 模式：自动 ｜ 命中 2 条');
+      .toContain('⚙ 自动（极简轻量） ｜ 🎯 命中 2 条');
     const autoMd = buildRecallBubbleMarkdown(auto, autoHint, 0.2, { flatSections: true });
     // 展开区第一行就是模式全称，之后才是统计汇总
     const autoBody = autoMd.split('</summary>\n')[1].split('\n');
@@ -1228,15 +1238,16 @@ describe('Qoder 气泡摘要（2026-11-28：无黑三角 + 真实数据直连）
     });
     const manualHint = buildRecallHint(manual, noneNow, 0.2);
     expect(buildRecallBubbleSummary(manual, manualHint, 0.2))
-      .toContain('🧠 Memory ｜ ⚙ 模式：事实优先 ｜ 命中 2 条');
-    expect(buildRecallBubbleSummary(manual, manualHint, 0.2)).not.toContain('⚙ 模式：自动');
+      .toContain('⚙ 手动（事实优先） ｜ 🎯 命中 2 条');
+    expect(buildRecallBubbleSummary(manual, manualHint, 0.2)).not.toContain('⚙ 自动');
     expect(buildRecallBubbleMarkdown(manual, manualHint, 0.2, { flatSections: true }))
       .toContain('<p>⚙ 模式：事实优先（用户指定）</p>');
 
-    // ③ 会话视图（dispatch=null）：不显示模式，不拿 auto 冒充
+    // ③ 会话视图（dispatch=null）：模式段只写「会话」，不拿 auto 冒充
     const session = recallResult();
     const sessionHint = buildRecallHint(session, noneNow, 0.2);
-    expect(buildRecallBubbleSummary(session, sessionHint, 0.2)).not.toContain('⚙ 模式');
+    expect(buildRecallBubbleSummary(session, sessionHint, 0.2)).toContain('⚙ 会话');
+    expect(buildRecallBubbleSummary(session, sessionHint, 0.2)).not.toContain('自动');
     expect(buildRecallBubbleMarkdown(session, sessionHint, 0.2)).not.toContain('⚙ 模式');
   });
 
@@ -1244,7 +1255,7 @@ describe('Qoder 气泡摘要（2026-11-28：无黑三角 + 真实数据直连）
     const r = recallResult();
     const hint = buildRecallHint(r, none(), 0.2);
     const flat = buildRecallBubbleMarkdown(r, hint, 0.2, { flatSections: true });
-    expect(flat.startsWith('<details>\n<summary>🧠 Memory')).toBe(true);
+    expect(flat.startsWith(`<details>\n<summary>${buildRecallBubbleSummary(r, hint, 0.2)}`)).toBe(true);
     expect(flat.match(/<details>/g)).toHaveLength(1);
     expect(flat.match(/<\/details>/g)).toHaveLength(1);
     expect(flat).not.toContain('<summary>📎 项目背景');
@@ -1258,7 +1269,9 @@ describe('Qoder 气泡摘要（2026-11-28：无黑三角 + 真实数据直连）
     const r = recallResult({ hits: [], evidence_thin: true });
     const hint = buildRecallHint(r, none(), null);
     const summary = buildRecallBubbleSummary(r, hint, null);
-    expect(summary).toContain('未命中（扫描 20 条，未注入命中内容）');
+    expect(summary).toContain('🎯 命中 0 条'); // 零命中只报 0 条，不再写「未命中（扫描…）」
+    expect(summary).not.toContain('未命中');
+    expect(summary).not.toContain('扫描');
     expect(summary).toContain('⚠ 证据不足');
     expect(summary).not.toContain('▶');
   });
@@ -1301,7 +1314,7 @@ describe('Qoder 气泡摘要（2026-11-28：无黑三角 + 真实数据直连）
 
 describe('buildRecallCardData（2026-11-21 富媒体宿主专用卡片数据结构）', () => {
   const issuedAt = 1_800_000_000_000;
-  it('标题两行从 display.line 派生：第一行去 ▶ 不含金额，第二行只含金额段，逐字同源', () => {
+  it('标题两行从 display.line 派生：第一行 = 五段（去 ▶），第二行只放告警段，逐字同源', () => {
     const r = recallResult();
     const hint = buildRecallHint(r, rollupRecalls([], issuedAt), null);
     const card = buildRecallCardData(r, hint, null);
@@ -1311,9 +1324,13 @@ describe('buildRecallCardData（2026-11-21 富媒体宿主专用卡片数据结�
     expect(card.titleLine1.startsWith('▶')).toBe(false);
     expect(card.titleLine1).toContain('🎯 命中');
     expect(card.titleLine1).toContain('📎 背景');
-    expect(card.titleLine1).toContain('⚡ 省');
-    expect(card.titleLine1).not.toContain('💰');
-    expect(card.titleLine2).toContain('金额未开');
+    expect(card.titleLine1).toContain('⚡ 本次省');
+    expect(card.titleLine1).toContain('📅 今日省');
+    // 未设单价：两处金额都诚实标「不可核算」，不编造 ¥
+    expect(card.titleLine1).toContain('（不可核算）');
+    expect(card.titleLine1).not.toContain('¥');
+    // 正常轮次无告警 → 标题第二行为空字符串
+    expect(card.titleLine2).toBe('');
   });
 
   it('hint 固定为「点击查阅详细内容」，summary 恒四行 label/value', () => {
@@ -1362,12 +1379,15 @@ describe('buildRecallCardData（2026-11-21 富媒体宿主专用卡片数据结�
     expect(card.titleLine1).toContain(`${r.hits.length} 条`);
   });
 
-  it('配置单价后 titleLine2 含金额，summary 费用/今日/全部带金额（与 hint.money 同源）', () => {
+  it('配置单价后标题第一行带本次/今日金额，第二行仍只放告警；summary 费用/今日/全部带金额', () => {
     const r = recallResult();
     const hint = buildRecallHint(r, rollupRecalls([], issuedAt), 0.2);
     const card = buildRecallCardData(r, hint, 0.2);
-    // titleLine2 = hint.line 从金额段起的剩余部分（实现按「 ｜ 」切段拼接）；今日/全部金额在 summary 行，不在标题行
-    expect(card.titleLine2).toContain('💰 ¥');
+    // 五段格式：token 与金额都在标题第一行（与 hint.line 同源），第二行只放告警段
+    expect(card.titleLine1).toContain('⚡ 本次省 9,898t');
+    expect(card.titleLine1).toContain(formatCny(hint.money!.this_call.saved_cny));
+    expect(card.titleLine1).toContain('📅 今日省 0t（¥0）');
+    expect(card.titleLine2).toBe('');
     expect(card.summary[1].value).toContain('本次');
     expect(card.summary[2].value).toContain('次');
     expect(card.summary[2].value).toContain('¥');
@@ -1375,12 +1395,13 @@ describe('buildRecallCardData（2026-11-21 富媒体宿主专用卡片数据结�
     expect(card.summary[3].value).toContain('¥');
   });
 
-  it('零命中：titleLine1 写「未命中」而非编造 🎯，hits/basis 为空', () => {
+  it('零命中：titleLine1 报「🎯 命中 0 条」而非编造命中，hits/basis 为空', () => {
     const r = recallResult({ hits: [] });
     const hint = buildRecallHint(r, rollupRecalls([], issuedAt), null);
     const card = buildRecallCardData(r, hint, null);
-    expect(card.titleLine1).toContain('未命中');
-    expect(card.titleLine1).not.toContain('🎯');
+    expect(card.titleLine1).toContain('🎯 命中 0 条');
+    expect(card.titleLine1).not.toContain('未命中');
+    expect(card.titleLine1).not.toContain('命中 1 条');
     expect(card.hits).toEqual([]);
     expect(card.basis).toEqual([]);
   });
@@ -1509,7 +1530,7 @@ describe('R0-T 全真回显快照', () => {
     const r = recallResult({ hits: [], scanned_memories: 7, payload_tokens: 0 });
     const hint = buildRecallHint(r, rollupRecalls([], issuedAt), null, issuedAt);
     const card = buildRecallCardData(r, hint, null);
-    expect(card.titleLine1).toContain('未命中');
+    expect(card.titleLine1).toContain('🎯 命中 0 条');
     expect(card.hits).toEqual([]);
     expect(card.basis).toEqual([]);
     expect(card.summary).toHaveLength(4);
@@ -1578,6 +1599,7 @@ describe('buildRecallWidgetCode（2026-11-30 固定卡模板：根治卡片每�
     const hint = buildRecallHint(zero, rollupRecalls([], issuedAt), 3, issuedAt);
     const w = buildRecallCardData(zero, hint, 3).widget_code;
     expect(w).toContain('data-recall-card-v1');
-    expect(w).toContain('未命中');
+    expect(w).toContain('🎯 命中 0 条');
+    expect(w).not.toContain('未命中');
   });
 });

@@ -317,9 +317,9 @@ export function buildRecallEchoSnapshot(
     budget_trimmed_tokens: derivedFact(t.budget_trimmed_tokens, tokenSource, 'max_zero_pre_cap_minus_payload', observedAt),
     today_calls: actualFact(rollup.today_calls, 'recall_audit', observedAt),
     all_calls: actualFact(rollup.all_calls, 'recall_audit', observedAt),
-    today_saved_tokens: rollup.today_legacy_calls > 0
-      ? unavailableFact<number>('recall_audit', 'legacy_audit_missing_savings', observedAt)
-      : estimatedFact(rollup.today_saved_tokens, 'recall_audit', tokenMethod, observedAt),
+    // 2026-12-15 用户口径：今日 = 截止到本次的累计节省。旧审计缺省量按 0 计入下限，
+    // 不再整段判「不可核算」——否则当天只要有一条旧记录，用户就永远看不到今日累计。
+    today_saved_tokens: estimatedFact(rollup.today_saved_tokens, 'recall_audit', tokenMethod, observedAt),
     all_saved_tokens: rollup.all_legacy_calls > 0
       ? unavailableFact<number>('recall_audit', 'legacy_audit_missing_savings', observedAt)
       : estimatedFact(rollup.all_saved_tokens, 'recall_audit', tokenMethod, observedAt),
@@ -353,18 +353,11 @@ export function buildRecallHint(
   const echoSnapshot = buildRecallEchoSnapshot(result, rollup, price, observedAt);
   const factNum = (f: EchoFact<number>, fallback = 0): number => f.value ?? fallback;
   const hitCount = factNum(echoSnapshot.hit_count);
-  const payloadTokens = factNum(echoSnapshot.payload_tokens);
-  const scanned = factNum(echoSnapshot.scanned_memories);
-  const savedTokens = factNum(echoSnapshot.saved_tokens);
-  // 2026-11-21 用户拍板：命中项前加 🎯、背景项用 📎（两图标一一对应，卡片标题与三档共用本行）。
-  // 零命中时不加 🎯（没有命中就不标命中图标，保持诚实），仍写「未命中」。
-  const hitPart = hitCount > 0
-    ? `🎯 命中 ${hitCount} 条 (${fmtInt(payloadTokens)}t)`
-    : `未命中（扫描 ${fmtInt(scanned)} 条，未注入命中内容）`;
-  const bgPart = `📎 背景 ${factNum(echoSnapshot.background_count)} 条 (${fmtInt(factNum(echoSnapshot.background_tokens))}t)`;
-  // 2026-11-21 用户二次拍板：摘要压到 2 行（客户端气泡宽度有限，原格式折成 4 行）。
-  // 省量去掉「全量约 Xt」——全量基线仍在 detail 档「⚡ Token 用量」段完整保留，不丢信息。
-  const savePart = `⚡ 省 ${fmtInt(savedTokens)}t`;
+  // 2026-12-15 用户口径：摘要固定五段，顺序不可变：
+  // 召回模式 ｜ 命中 ｜ 背景 ｜ 本次省t（钱） ｜ 今日省t（钱）
+  // 命中/背景只报条数；省量同时给 token 与本地单价换算的金额，缺失一律「不可核算」，不补 0。
+  const hitPart = `🎯 命中 ${hitCount} 条`;
+  const bgPart = `📎 背景 ${factNum(echoSnapshot.background_count)} 条`;
 
   // 批次 RAG：告警抽成唯一函数，提示行与三档模板共用同一份（正常轮次不产出常驻噪声）
   const warnings = recallWarnings(result, rollup, unitPriceCnyPerMTok);
@@ -372,10 +365,7 @@ export function buildRecallHint(
   const shortWarnings = warnings.map((w) => w.split(/[:：]/)[0]);
 
   let money: RecallMoney | null = null;
-  let moneyPart: string;
-  if (price === null) {
-    moneyPart = '💰 金额未开：未设置单价（可在全局参数页设置）';
-  } else {
+  if (price !== null) {
     money = {
       unit_price_cny_per_mtok: price,
       this_call: {
@@ -398,21 +388,21 @@ export function buildRecallHint(
         legacy_calls: rollup.all_legacy_calls,
       },
     };
-    // 2026-11-21 用户二次拍板（摘要压 2 行）：金额只留本次「💰 ¥x（省 ¥y）」，
-    // 今日/全部只留次数「今日 N 次 ｜ 全部 N 次」——金额明细在 detail 档「💰 省钱与费用」段完整保留。
-    moneyPart = `💰 ¥${formatCny(money.this_call.cost_cny).replace(/^¥/, '')}（省 ¥${formatCny(money.this_call.saved_cny).replace(/^¥/, '')}）`
-      + ` ｜ 今日 ${rollup.today_calls} 次 ｜ 全部 ${rollup.all_calls} 次`;
   }
 
-  // A6/A8：模式行是「本次生效模式」的唯一口径。2026-11-21 用户口径：⚙ 模式行放在**摘要行首**。
-  // 2026-11-21 二次拍板（压 2 行）：摘要行用**模式简称**（如「⚙ 事实优先」），丢掉括号里的
-  // 分流解释；完整模式行（含 source/reason/hit_keywords）仍在 detail 档与审计里，不丢可核对信息。
-  // 行首 ▶ 是气泡标题的展开标记（纯文本，客户端是否可折叠由渲染器决定，见 note）。
-  const modeLine = buildRecallModeLine(result);
-  const shortMode = modeLine ? modeLine.replace(/（[^）]*）/g, '').replace('⚙ 模式：', '⚙ ') : null;
+  const savedTokensText = (n: number | null): string => (n === null ? '不可核算' : `${fmtInt(n)}t`);
+  const cnyText = (n: number | null | undefined): string => formatCny(n ?? null);
+  const thisSavePart = `⚡ 本次省 ${savedTokensText(echoSnapshot.saved_tokens.value)}（${cnyText(money?.this_call.saved_cny)}）`;
+  const todaySavePart = `📅 今日省 ${savedTokensText(echoSnapshot.today_saved_tokens.value)}（${cnyText(money?.today.saved_cny)}）`;
+
+  // 模式段是「本次实际生效的五种模式之一」的唯一口径：自动（事实优先）/ 手动（事实优先）/ 会话。
+  // 行首 ▶ 是 compact 档的展开标记；气泡与卡片会去掉它（纯文本，不参与数字）。
   const line = `▶ ${[
-    ...(shortMode ? [shortMode] : []),
-    `${hitPart} ｜ ${bgPart} ｜ ${savePart} ｜ ${moneyPart}`,
+    `⚙ ${buildRecallModeGlance(result)}`,
+    hitPart,
+    bgPart,
+    thisSavePart,
+    todaySavePart,
     ...shortWarnings,
   ].join(' ｜ ')}`;
   // 摘要统一为单行（折叠气泡标题与 compact 档共用）；shortLine 保留字段以兼容旧调用方，值即同一行。
@@ -468,6 +458,19 @@ export function recallWarnings(
     warnings.push(`⚠ 今日含 ${rollup.today_legacy_calls} 次旧记录（无省量字段，金额按载荷下限计）`);
   }
   return warnings;
+}
+
+/**
+ * 2026-12-15 用户口径：摘要行必须显示「自动（具体模式）」，不能只写「自动」。
+ * 只读 dispatch（与 mode_dispatch 审计同一对象），不在这里重新判模式：
+ *   manual → 手动（X）；auto → 自动（本轮实际生效的五种模式之一）；会话视图 → 会话。
+ */
+export function buildRecallModeGlance(result: RecallResult): string {
+  const d = result.dispatch;
+  if (!d) return '会话';
+  const effective = d.applied === 'auto' ? d.suggested : d.applied;
+  const name = RECALL_MODE_SPECS[effective].name;
+  return d.source === 'manual' ? `手动（${name}）` : `自动（${name}）`;
 }
 
 /**
@@ -753,31 +756,13 @@ export function buildRecallMarkdown(
   return `**${hint.line}**\n\n${echoBody}${secondaryBlock}\n\n${sectionBlock}`;
 }
 
-/** 气泡摘要：沿用用户截图里的 Memory 口径，但不带黑三角；所有数字直接取本次 RecallResult / RecallHint。 */
+/** 气泡摘要：与 compact 档共用 hint.line（五段 + 告警），只去掉行首 ▶（气泡不画黑三角）。 */
 export function buildRecallBubbleSummary(
-  result: RecallResult,
+  _result: RecallResult,
   hint: RecallHint,
-  unitPriceCnyPerMTok: number | null,
+  _unitPriceCnyPerMTok: number | null,
 ): string {
-  const s = echoSnapshotOf(result, hint, unitPriceCnyPerMTok);
-  // 2026-11-30（用户要求）：摘要行在「命中」**前面**先报本次召回模式简称；
-  // 完整分流依据（如「自动（分流建议极简轻量 · 本轮按默认口径执行）」）在展开区顶部。
-  // 会话视图（dispatch=null）不显示，不猜模式。
-  const modeName = result.dispatch
-    ? (result.dispatch.applied === 'auto' ? '自动' : RECALL_MODE_SPECS[result.dispatch.applied].name)
-    : null;
-  const modeHead = modeName ? `⚙ 模式：${modeName} ｜ ` : '';
-  const hitPart = factNumber(s.hit_count) > 0
-    ? `${modeHead}命中 ${factNumber(s.hit_count)} 条 (${fmtInt(factNumber(s.payload_tokens))}t)`
-    : `${modeHead}未命中（扫描 ${fmtInt(factNumber(s.scanned_memories))} 条，未注入命中内容）`;
-  const bgPart = `📎 背景 ${factNumber(s.background_count)} 条 (${fmtInt(factNumber(s.background_tokens))}t)`;
-  const savePart = `⚡ 本次省 ${fmtInt(factNumber(s.saved_tokens))}t（全量约 ${fmtInt(factNumber(s.corpus_tokens))}t）`;
-  const moneyPart = s.cost.this_call_cny.value === null
-    ? `💰 金额未开：未设置单价 ｜ 今日 ${factNumber(s.today_calls)} 次 ｜ 全部 ${factNumber(s.all_calls)} 次`
-    : `💰 本次 ${formatCny(s.cost.this_call_cny.value)}（省 ${formatCny(s.cost.saved_cny.value)}）`
-      + ` ｜ 今日 ${factNumber(s.today_calls)} 次 ｜ 全部 ${factNumber(s.all_calls)} 次`;
-  const warnings = recallWarnings(result, hint.rollup, unitPriceCnyPerMTok).map((w) => w.split(/[:：]/)[0]);
-  return [`🧠 Memory ｜ ${hitPart}`, bgPart, savePart, moneyPart, ...warnings].join(' ｜ ');
+  return hint.line.replace(/^▶\s*/, '');
 }
 
 /**
@@ -1024,13 +1009,11 @@ export function buildRecallCardData(
     all_saved_tokens: s.all_saved_tokens.value,
   };
 
-  // 标题两行：去掉行首 ▶，按「 ｜ 」切分。金额段**本身含**「 ｜ 今日 … ｜ 全部 …」，
-  // 所以不能只挑「含 💰」的那一段——要从第一个金额段起，其后的今日/全部一并归第二行。
-  // 这样重建（titleLine1 + titleLine2）能逐字还原 hint.line，顺序不被打乱。
+  // 2026-12-15 五段格式：标题第一行 = 五段（模式/命中/背景/本次省/今日省），
+  // 告警另起第二行，不挤进标题；仍从 hint.line 派生，保证卡片与文本摘要逐字一致。
   const parts = hint.line.replace(/^▶\s*/, '').split(' ｜ ').map((s) => s.trim()).filter(Boolean);
-  const moneyAt = parts.findIndex((p) => p.startsWith('💰') || p.startsWith('金额未开'));
-  const titleLine1 = (moneyAt >= 0 ? parts.slice(0, moneyAt) : parts).join(' ｜ ');
-  const titleLine2 = moneyAt >= 0 ? parts.slice(moneyAt).join(' ｜ ') : '';
+  const titleLine1 = parts.filter((p) => !p.startsWith('⚠')).join(' ｜ ');
+  const titleLine2 = parts.filter((p) => p.startsWith('⚠')).join(' ｜ ');
 
   const summary: Array<{ label: string; value: string }> = [
     {

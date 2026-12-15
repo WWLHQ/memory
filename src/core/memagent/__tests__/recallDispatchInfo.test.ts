@@ -6,7 +6,7 @@ import { FakeLlmProvider } from '../llm.ts';
 import { InMemoryStorage } from '../storage.ts';
 import { JsVectorBackend } from '../vector.ts';
 import {
-  buildRecallHint, buildRecallModeLine, buildRecallCompactMarkdown, buildRecallMarkdown, buildRecallDetailPage,
+  buildRecallHint, buildRecallModeLine, buildRecallModeGlance, buildRecallCompactMarkdown, buildRecallMarkdown, buildRecallDetailPage,
 } from '../recallInsight.ts';
 
 const ACCOUNT = { user_id: 'u1', team_id: 't1', enterprise_id: 'e1' };
@@ -146,13 +146,14 @@ describe('A8 · 模式行四档贯通 + 单行兜底同口径', () => {
     return { ma, r, hint: buildRecallHint(r, rollup, null) };
   }
 
-  it('display.line 仍是单行，携带模式简称；完整模式行留在 echo.mode_line', async () => {
+  it('display.line 仍是单行，携带「自动（具体模式）」；完整模式行留在 echo.mode_line', async () => {
     const { r, hint } = await realRecall();
     const modeLine = buildRecallModeLine(r)!;
-    const shortMode = modeLine.replace(/（[^）]*）/g, '').replace('⚙ 模式：', '⚙ ');
-    expect(hint.line).toContain(shortMode);
+    const glance = `⚙ ${buildRecallModeGlance(r)}`;
+    expect(glance).toMatch(/^⚙ (自动|手动)（.+）$/);
+    expect(hint.line).toContain(glance);
     expect(hint.line).not.toContain('\n');
-    expect(hint.shortLine).toContain(shortMode);
+    expect(hint.shortLine).toContain(glance);
     expect(hint.echo?.mode_line).toBe(modeLine); // 完整分流说明仍在 echo / 明细页
   });
 
@@ -168,19 +169,19 @@ describe('A8 · 模式行四档贯通 + 单行兜底同口径', () => {
     expect(hint.shortLine).not.toContain('⚙ 模式');
   });
 
-  it('模式信息四载体贯通：markdown 三档用简称，detail-page 保留完整模式行', async () => {
+  it('模式信息四载体贯通：markdown 三档用「自动（具体模式）」，detail-page 保留完整模式行', async () => {
     const { r, hint } = await realRecall();
     const modeLine = buildRecallModeLine(r)!;
-    const shortMode = modeLine.replace(/（[^）]*）/g, '').replace('⚙ 模式：', '⚙ ');
+    const glance = `⚙ ${buildRecallModeGlance(r)}`;
     const carriers = {
       'markdown-compact': buildRecallCompactMarkdown(hint, 'http://127.0.0.1:8204/recall/abcdefghij0123456789AB'),
       'markdown-full': buildRecallMarkdown(r, hint, null, { htmlDetails: false }),
       'html-details': buildRecallMarkdown(r, hint, null, { htmlDetails: true }),
       'detail-page': buildRecallDetailPage(r, hint, null, meta),
     };
-    // 2026-11-21 压 2 行：三档 markdown 摘要行首用「⚙ 模式简称」，完整分流说明不进聊天回显
+    // 2026-12-15：摘要行首固定「⚙ 自动（具体模式）」，不能只写「自动」
     for (const name of ['markdown-compact', 'markdown-full', 'html-details'] as const) {
-      expect(carriers[name].startsWith(`**▶ ${shortMode}`), `${name} 缺模式简称`).toBe(true);
+      expect(carriers[name].startsWith(`**▶ ${glance}`), `${name} 缺具体模式`).toBe(true);
       expect(carriers[name]).not.toContain('（自动分流 · ');
     }
     // 完整模式行（含 source/reason/命中词）仍在 detail-page，供核对

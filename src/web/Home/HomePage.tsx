@@ -1,4 +1,4 @@
-﻿// REQ-005 T9：首页装配容器（HomePage，§0.1/§0.2/§0.3 集成）
+// REQ-005 T9：首页装配容器（HomePage，§0.1/§0.2/§0.3 集成）
 // 串起 TopBar + Dashboard + LoginModal；初始进入即首页（未登录态，不阻塞登录，§0.2 红线⑤）。
 // 登录成功 → useLogin 注入上下文 → 整页刷新为已登录（TopBar 变 + Dashboard 出数据）；登出 → 回灰置。
 // 未登录不阻塞：功能区灰置占位，仅顶栏「▶ 登录」可点（红线⑤）。
@@ -21,7 +21,7 @@ export interface HomePageProps {
   sync?: SyncState;
   /** L1–L6 关系图谱（真实账本推导；缺省为空图谱） */
   graph?: LayerGraph;
-  /** 效果证据四卡（内核账本真实聚合；缺省不渲染该区块） */
+  /** 效果证据五卡（内核账本真实聚合；缺省不渲染该区块） */
   effectGains?: Gain[];
   /** 内核账本读取失败的真实原因；有值 → Dashboard 明示「不是空账本」（批次25 P0-7） */
   storageError?: string | null;

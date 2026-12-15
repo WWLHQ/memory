@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Qoder · 气泡折叠回显</title>
+<link rel="stylesheet" href="theme.css">
+<style>
+  .qapp{max-width:1180px;margin:22px auto 34px;background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:0 18px 48px rgba(25,32,48,.08);display:grid;grid-template-columns:230px 1fr;min-height:700px}
+  .qside{background:#F8F9FC;border-right:1px solid var(--line);padding:14px 12px}
+  .qbrand{display:flex;align-items:center;gap:8px;padding:4px 6px 14px;font-size:12.5px;font-weight:600;color:#2A3040}
+  .qbrand i{width:20px;height:20px;border-radius:6px;background:linear-gradient(140deg,#7C8DB8,#4B5780);display:block}
+  .qside .t{font-size:10.4px;color:#9AA2B1;letter-spacing:.6px;margin:12px 8px 6px}
+  .qs{padding:8px 9px;border-radius:7px;font-size:11.8px;color:#5A6272;display:flex;justify-content:space-between;gap:6px;margin-bottom:2px}
+  .qs.on{background:#fff;border:1px solid var(--line);color:#1D2330;font-weight:500;box-shadow:0 1px 2px rgba(20,24,40,.04)}
+  .qs span{color:#A3AAB8;font-size:10.2px}
+  .qmain{padding:22px 30px 26px;min-width:0}
+  .qhead{font-size:12px;color:#8A91A0;display:flex;align-items:center;gap:7px;margin-bottom:16px}
+  .qhead b{color:#2B3140;font-size:12.6px}
+  .msg{max-width:740px;margin:0 auto 18px}
+  .user{display:flex;justify-content:flex-end}
+  .bubble{background:#F2F4F8;border:1px solid #E9EBF1;border-radius:12px 12px 4px 12px;padding:9px 14px;max-width:500px;font-size:13.6px;line-height:1.7}
+  .who{font-size:11.4px;color:var(--ink3);margin:0 auto 6px;max-width:740px;display:flex;align-items:center;gap:7px}
+  .who b{color:var(--ink2);font-weight:600;font-size:11.8px}
+  .answer{font-size:14px;line-height:1.9;color:#22252C}
+  .answer p{margin:0 0 8px}
+  .ecard{max-width:740px;margin-top:8px}
+  .ecard summary{background:#FCFDFF}
+  .ecard .body{background:#FCFDFF}
+  .ecard.closed{background:#FCFDFF}
+  .small{font-size:11.4px;color:#8A93A3;margin:6px auto 0;max-width:740px}
+</style>
+</head>
+<body>
+<div class="anno">
+  <b>③ Qoder · 对话气泡折叠</b>
+  <span class="tag">能力档：bubble-details（真 &lt;details&gt;）</span>
+  <span class="tag">回执：钩子 + 桥接</span>
+  <span class="tag ok">默认人工操作 0 次</span>
+  <span class="spacer"></span>
+  <span>summary 不含 ▶ · 数字直连本次召回</span>
+</div>
+
+<div class="qapp">
+  <div class="qside">
+    <div class="qbrand"><i></i>Qoder</div>
+    <div class="t">今天</div>
+    <div class="qs on">回显自动适配 <span>14:02</span></div>
+    <div class="qs">回执协议细节 <span>11:20</span></div>
+    <div class="qs">生命周期候选 <span>09:41</span></div>
+    <div class="t">昨天</div>
+    <div class="qs">插件槽位调试 <span>17:08</span></div>
+    <div class="qs">跨 Agent 复用 <span>15:32</span></div>
+  </div>
+
+  <div class="qmain">
+    <div class="qhead"><b>回显自动适配</b><span>· memory 项目</span><span>· 已接入 multiagent_memory</span></div>
+
+    <div class="msg user"><div class="bubble">回显怎么自动适配不同 Agent？</div></div>
+    <div class="who"><b>Qoder</b><span>14:02</span><span>· 已检索记忆库</span></div>
+    <div class="msg">
+      <div class="answer"><p>按能力声明判档：能折叠给气泡，能出卡给组件卡，都没有给单行；内容始终同一份快照。</p></div>
+
+      <details class="ecard" open>
+        <summary>
+          <span class="arrow">▾</span>
+          <span><b>⚙ 自动（事实优先） ｜ 🎯 命中 3 条（待核 1） ｜ 📎 背景 2 条 ｜ ⚡ 本次省 8,646,174t（¥1.73） ｜ 📅 今日省 43,230,870t（¥8.65）</b></span>
+        </summary>
+        <div class="body">
+          <div class="mode">⚙ 模式：自动（分流建议极简 · 本轮按默认口径执行）</div>
+          <div class="sec">
+            <div class="stats">
+              <div class="stat"><div class="k">命中 / 背景</div><div class="v">3 / 2</div></div>
+              <div class="stat"><div class="k">注入 Token</div><div class="v">757t</div></div>
+              <div class="stat"><div class="k">本次费用</div><div class="v">¥0.00015</div></div>
+              <div class="stat"><div class="k">累计召回</div><div class="v">11,582</div></div>
+            </div>
+          </div>
+          <div class="sec">
+            <h5>命中记忆</h5>
+            <div class="hit"><div class="idx">1</div><div><div class="txt">能力档案：声明优先、种子兜底、缺失保守，不按 UA 猜 GUI。</div><div class="meta"><span class="badge ok">可信</span><span>L1 · 0.91</span><span>DSH 2 天前用过</span></div></div></div>
+            <div class="hit"><div class="idx">2</div><div><div class="txt">回执协议：召回即签发，后续调用自动携带，2 小时过期。</div><div class="meta"><span class="badge ok">可信</span><span>L1 · 0.87</span><span>Codex 昨日复用</span></div></div></div>
+            <div class="hit"><div class="idx">3</div><div><div class="txt">自愈：连续 3 次渲染失败自动降级 7 天，探针通过后恢复。</div><div class="meta"><span class="badge warn">待核</span><span>L2 · 0.66</span><span>7 天内最多问一次</span></div></div></div>
+          </div>
+          <div class="foot"><b>无需操作。</b>要纠正就回复「2 不是这个」；不回也按弱信号继续。</div>
+        </div>
+      </details>
+      <div class="small">图中为展开态；实际默认收起，点开才看到四段，气泡本身不占聊天主视野。</div>
+    </div>
+
+    <div class="msg user"><div class="bubble">第 2 条不是这个，它讲的是回执不是档案。</div></div>
+    <div class="who"><b>Qoder</b><span>14:06</span></div>
+    <div class="msg"><div class="answer"><p>已记录：第 2 条不是你想找的。下次同类问题会优先其他条目，并在夜间进入纠错候选。</p></div></div>
+    <div class="small">一次自然语言纠正 = 1 次操作，且是唯一需要人说话的地方。</div>
+  </div>
+</div>
+</body>
+</html>

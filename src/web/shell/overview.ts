@@ -1,4 +1,4 @@
-﻿// 壳层「概览」数据条（批次48 S2）：只从真实链路取值，逐项标明来源与失败原因。
+// 壳层「概览」数据条（批次48 S2）：只从真实链路取值，逐项标明来源与失败原因。
 //
 // 数据源：
 //   · 内核账本 getHomeFeed(getKernelStorage()) —— 累计记忆 / 累计动作（审计条数）/ 近 1h 调用 / 冲突标记
@@ -189,7 +189,7 @@ export interface OverviewSnapshot {
   recentMemories?: HomeRecentMemory[];
   /** 冲突裁决页同源队列；读不到时 ok=false，不拿 raw conflict_id 冒充 */
   conflictQueue?: OverviewConflictQueue;
-  /** 批次57-B：层级图谱 / 效果证据四卡（来自 getHomeFeed，同一次账本读取） */
+  /** 批次57-B：层级图谱 / 效果证据五卡（来自 getHomeFeed，同一次账本读取） */
   effectGains: Gain[];
   graph: LayerGraph;
   /** 批次57-B：以下面板各自独立取数，任一失败只影响自身面板 */

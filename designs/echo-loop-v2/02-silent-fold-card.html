@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>方向 B · 静默折叠卡（富媒体宿主）</title>
+<style>
+  :root{
+    --ink:#15171C;--ink2:#4B5263;--ink3:#878D9B;
+    --line:#E6E8EC;--line2:#EEF0F4;--bg:#F6F7FA;--card:#FFFFFF;
+    --accent:#4F5D8C;--accent2:#EDF0F8;--accent3:#DCE2F0;
+    --ok:#2F6B4F;--okbg:#EAF6EF;--amber:#8C6428;--amberbg:#FBF3E4;--red:#9E4038;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:#F3F5F8;font-family:"Inter","Segoe UI","Microsoft YaHei",system-ui,sans-serif;color:var(--ink)}
+  .anno{height:52px;display:flex;align-items:center;gap:14px;padding:0 26px;background:#fff;border-bottom:1px solid var(--line);font-size:12.5px;color:#6B7280}
+  .anno b{color:var(--ink);font-size:13px}
+  .tag{display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:11px;background:var(--accent2);color:#4C5C86;font-size:11.5px;border:1px solid var(--accent3)}
+  .tag.ok{background:var(--okbg);color:var(--ok);border-color:#D4EBDD}
+  .spacer{flex:1}.counter{font-variant-numeric:tabular-nums;color:var(--ok);font-weight:600}
+
+  .shell{max-width:1160px;margin:24px auto 34px;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:0 18px 48px rgba(25,32,48,.08)}
+  .top{height:56px;display:flex;align-items:center;gap:12px;padding:0 22px;border-bottom:1px solid var(--line);background:#FBFCFE}
+  .brand{width:26px;height:26px;border-radius:8px;background:linear-gradient(140deg,#6E7FAE,#4B5780)}
+  .top .tit{font-size:13.5px;font-weight:600}
+  .top .sub{font-size:11.5px;color:var(--ink3)}
+  .top .right{margin-left:auto;display:flex;gap:8px;align-items:center}
+  .chip{font-size:11.5px;padding:4px 9px;border:1px solid var(--line);border-radius:12px;color:var(--ink2);background:#fff}
+
+  .thread{padding:30px 34px 26px;min-height:520px}
+  .msg{max-width:780px;margin:0 auto 22px}
+  .user{display:flex;justify-content:flex-end}
+  .bubble{background:#F2F4F8;border:1px solid #E9EBF1;border-radius:12px 12px 4px 12px;padding:10px 15px;max-width:520px;font-size:14px;color:#2A2E38}
+  .who{font-size:11.5px;color:var(--ink3);margin:0 auto 8px;max-width:780px;display:flex;align-items:center;gap:8px}
+  .who b{color:var(--ink2);font-weight:600;font-size:12px}
+  .answer{font-size:14.5px;line-height:1.95;color:#22252C}
+  .answer p{margin:0 0 10px}
+  .cite{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:15px;padding:0 4px;margin:0 2px;font-size:10px;color:#4A5780;background:var(--accent2);border:1px solid var(--accent3);border-radius:4px;vertical-align:2px;font-weight:500}
+
+  .card{max-width:780px;margin:8px auto 0;border:1px solid #DCE2EC;border-radius:12px;background:#FCFDFF;box-shadow:0 4px 14px rgba(35,45,70,.05)}
+  .card summary{list-style:none;cursor:pointer;padding:13px 16px;display:flex;align-items:center;gap:10px;font-size:13.2px;color:#2B3242}
+  .card summary::-webkit-details-marker{display:none}
+  .arrow{font-size:15px;color:#6C7890;line-height:1}
+  .sumline{font-weight:600;letter-spacing:.1px}
+  .sumline em{font-style:normal;color:var(--ok);font-weight:600}
+  .sumline .d{color:var(--ink3);font-weight:400}
+  .card .body{border-top:1px solid #E8ECF3;padding:16px 18px 18px}
+  .sec{margin-bottom:16px}
+  .sec:last-child{margin-bottom:0}
+  .sec h5{margin:0 0 8px;font-size:12px;letter-spacing:.3px;color:#5B6478;font-weight:600}
+  .mode{font-size:12.3px;color:#6B7385;background:#F4F6FA;border:1px solid #E7EBF2;border-radius:7px;padding:7px 10px;margin-bottom:14px}
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+  .stat{background:#fff;border:1px solid var(--line2);border-radius:8px;padding:9px 10px}
+  .stat .k{font-size:11px;color:var(--ink3)}
+  .stat .v{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:2px}
+  .hit{display:flex;gap:10px;padding:10px 0;border-bottom:1px dashed #E8ECF3}
+  .hit:last-child{border-bottom:0}
+  .idx{flex:0 0 auto;width:20px;height:20px;border-radius:5px;background:var(--accent2);border:1px solid var(--accent3);color:#45527C;font-size:10.5px;display:flex;align-items:center;justify-content:center;font-weight:600}
+  .hit .txt{font-size:12.8px;line-height:1.7;color:#303645}
+  .hit .meta{font-size:11px;color:var(--ink3);margin-top:3px;display:flex;gap:8px;flex-wrap:wrap}
+  .badge{font-size:10.5px;padding:1px 6px;border-radius:8px;background:#F2F4F8;color:#5D6578;border:1px solid #E6E9F0}
+  .badge.ok{background:var(--okbg);color:var(--ok);border-color:#D4EBDD}
+  .badge.warn{background:var(--amberbg);color:var(--amber);border-color:#F0E1C4}
+  .auto{background:#F7FAFD;border:1px solid #E3EAF4;border-radius:8px;padding:10px 12px}
+  .arow{display:flex;justify-content:space-between;gap:12px;font-size:12.3px;color:#4E5768;padding:3px 0}
+  .arow b{color:#1F2937;font-weight:600}
+  .pills{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+  .p{font-size:11px;padding:3px 8px;border-radius:9px;background:#fff;border:1px solid #E1E7F0;color:#55607A}
+  .p.g{background:var(--okbg);border-color:#D4EBDD;color:var(--ok)}
+  .p.a{background:var(--amberbg);border-color:#F0E1C4;color:var(--amber)}
+  .foot{font-size:11.5px;color:#8A93A3;line-height:1.7;border-top:1px solid #E8ECF3;padding-top:12px;margin-top:14px}
+  .foot b{color:#5B6478;font-weight:600}
+  @media (max-width:900px){.stats{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<div class="anno">
+  <b>方向 B · 静默折叠卡</b>
+  <span class="tag">适用：WorkBuddy / CodeBuddy / Qoder 等富媒体宿主</span>
+  <span class="tag ok">人工动作 0 次 / 轮</span>
+  <span class="spacer"></span>
+  <span>卡片即回执 · 默认收起 · 卡后零文字</span>
+</div>
+
+<div class="shell">
+  <div class="top">
+    <div class="brand"></div>
+    <div><div class="tit">MultiAgent Memory · 项目会话</div><div class="sub">WorkBuddy 桌面端 · 已接入 26 个 MCP 工具</div></div>
+    <div class="right"><span class="chip">回执自动率 96.4%</span><span class="chip">今日打扰 0/1</span></div>
+  </div>
+
+  <div class="thread">
+    <div class="msg user"><div class="bubble">把召回回显的人工操作再压缩，怎么做到零点击还能驱动记忆闭环？</div></div>
+
+    <div class="who"><b>WorkBuddy</b><span>14:02</span><span>·</span><span>已检索记忆库</span></div>
+    <div class="msg">
+      <div class="answer">
+        <p>把「回显」从给人看的统计面板，改成给系统读的回执：每次召回签发回执，后续工具调用自动携带，钩子只回报引用编号 <span class="cite">1</span><span class="cite">2</span>。</p>
+        <p>弱信号只进效用分（排序最多 ±0.03），冲突与低置信才轻问一次；归档、合并、复活全部走可撤销的自动批次。</p>
+      </div>
+    </div>
+
+    <details class="card" open>
+      <summary>
+        <span class="arrow">▾</span>
+        <span class="sumline">🧠 记忆 · 命中 3 条（可信 2）<span class="d"> · 0 操作</span> <em>回执已采集</em></span>
+      </summary>
+      <div class="body">
+        <div class="mode">⚙ 模式：自动（分流建议极简 · 本轮按默认口径执行）</div>
+
+        <div class="sec">
+          <div class="stats">
+            <div class="stat"><div class="k">命中 / 背景</div><div class="v">3 / 2</div></div>
+            <div class="stat"><div class="k">注入 Token</div><div class="v">757t</div></div>
+            <div class="stat"><div class="k">本次费用</div><div class="v">¥0.00015</div></div>
+            <div class="stat"><div class="k">累计召回</div><div class="v">11,580</div></div>
+          </div>
+        </div>
+
+        <div class="sec">
+          <h5>命中记忆</h5>
+          <div class="hit">
+            <div class="idx">1</div>
+            <div><div class="txt">回执协议：召回后签发 receipt，绑定 session/turn，后续调用自动携带，2 小时过期。</div><div class="meta"><span class="badge ok">可信</span><span>L1 · 相关 0.91</span><span>DSH 2 天前用过</span></div></div>
+          </div>
+          <div class="hit">
+            <div class="idx">2</div>
+            <div><div class="txt">弱标签只影响 utility，不改 trust；自证信号（引用/复用）必须叠加独立信号才转正。</div><div class="meta"><span class="badge ok">可信</span><span>L1 · 相关 0.87</span><span>Codex 昨日复用</span></div></div>
+          </div>
+          <div class="hit">
+            <div class="idx">3</div>
+            <div><div class="txt">T1 自动动作：24h 影子、7 天撤销窗、复活路径；删除与 L0 永不自动。</div><div class="meta"><span class="badge warn">待核</span><span>L2 · 相关 0.63</span><span>7 天内最多问一次</span></div></div>
+          </div>
+        </div>
+
+        <div class="sec">
+          <h5>✅ 本轮自动回执（无需点击）</h5>
+          <div class="auto">
+            <div class="arow"><span>S1 回答引用</span><b>2 条 · 弱正</b></div>
+            <div class="arow"><span>S9 同会话继续推进</span><b>+1 · 弱正</b></div>
+            <div class="arow"><span>S12 跨 Agent 复用</span><b>+2 · 独立信号</b></div>
+            <div class="arow"><span>回执消费</span><b>rcp_a91c… · 幂等</b></div>
+          </div>
+          <div class="pills"><span class="p g">自证不单独转正</span><span class="p">5% 探索流量</span><span class="p">不含回答正文</span></div>
+        </div>
+
+        <div class="sec">
+          <h5>🤖 系统接下来自己做的</h5>
+          <div class="auto">
+            <div class="arow"><span>utility 投影（单次 ≤ ±0.1）</span><b>+0.02 × 2</b></div>
+            <div class="arow"><span>今晚 03:00 合并候选</span><b>1 条 · 影子 24h</b></div>
+            <div class="arow"><span>7 天后未纠正</span><b>自动 verified</b></div>
+          </div>
+          <div class="pills"><span class="p a">T1 自动归档 2 条 · 可撤销</span><span class="p">误伤目标 0</span></div>
+        </div>
+
+        <div class="foot">
+          <b>不需要操作。</b>要纠正只需回复「3 不是这个」或「2 过时了」；不回复也会按弱信号继续，不会卡住任何流程。
+        </div>
+      </div>
+    </details>
+  </div>
+</div>
+</body>
+</html>

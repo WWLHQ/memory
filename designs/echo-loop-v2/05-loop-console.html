@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>方向 E · 全自动闭环看板（跨 Agent）</title>
+<style>
+  :root{
+    --ink:#15171C;--ink2:#4B5263;--ink3:#8A91A0;
+    --line:#E6E8EC;--line2:#F0F2F6;--bg:#F5F6F9;--card:#fff;
+    --accent:#4F5D8C;--accent2:#EDF0F8;--accent3:#DCE2F0;
+    --ok:#2F6B4F;--okbg:#EAF6EF;--amber:#8C6428;--amberbg:#FBF3E4;--red:#9E4038;--redbg:#FBEDEB;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:#F3F5F8;font-family:"Inter","Segoe UI","Microsoft YaHei",system-ui,sans-serif;color:var(--ink)}
+  .anno{height:52px;display:flex;align-items:center;gap:14px;padding:0 26px;background:#fff;border-bottom:1px solid var(--line);font-size:12.5px;color:#6B7280}
+  .anno b{color:var(--ink);font-size:13px}
+  .tag{display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:11px;background:var(--accent2);color:#4C5C86;font-size:11.5px;border:1px solid var(--accent3)}
+  .tag.ok{background:var(--okbg);color:var(--ok);border-color:#D4EBDD}
+  .spacer{flex:1}
+
+  .app{max-width:1260px;margin:22px auto 34px;display:grid;grid-template-columns:206px 1fr;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:0 18px 48px rgba(25,32,48,.08);min-height:720px}
+  .side{background:#F8F9FC;border-right:1px solid var(--line);padding:16px 12px}
+  .brand{display:flex;align-items:center;gap:9px;padding:4px 8px 16px;font-size:12.5px;font-weight:600;color:#2A3040}
+  .brand i{width:20px;height:20px;border-radius:6px;background:linear-gradient(140deg,#6E7FAE,#4B5780);display:block}
+  .nav{display:flex;flex-direction:column;gap:2px}
+  .n{padding:7px 9px;border-radius:7px;font-size:12px;color:#5A6272}
+  .n.on{background:#fff;border:1px solid var(--line);color:#1D2330;font-weight:500;box-shadow:0 1px 2px rgba(20,24,40,.04)}
+  .side .foot{margin-top:24px;border-top:1px solid var(--line);padding-top:12px;font-size:10.8px;color:#98A0AE;line-height:1.7}
+
+  .main{padding:20px 26px 26px;min-width:0}
+  .head{display:flex;align-items:center;gap:12px;margin-bottom:16px}
+  .head h2{margin:0;font-size:16px;letter-spacing:.2px}
+  .head .sub{font-size:11.5px;color:var(--ink3)}
+  .switch{margin-left:auto;display:flex;gap:6px;align-items:center;font-size:11px;color:#5B6478;background:#F7F9FC;border:1px solid var(--line);border-radius:12px;padding:4px 9px}
+  .switch i{width:26px;height:14px;border-radius:8px;background:#7EA98F;position:relative;display:block}
+  .switch i:after{content:"";position:absolute;right:2px;top:2px;width:10px;height:10px;border-radius:50%;background:#fff}
+
+  .kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:9px;margin-bottom:16px}
+  .kpi{background:#FAFBFD;border:1px solid var(--line2);border-radius:9px;padding:10px 11px}
+  .kpi .k{font-size:10.5px;color:#8A93A3;white-space:nowrap}
+  .kpi .v{font-size:18px;font-weight:600;margin-top:3px;font-variant-numeric:tabular-nums}
+  .kpi .v em{font-style:normal;font-size:10.5px;color:#8A93A3;font-weight:400;margin-left:2px}
+  .kpi .d{font-size:10.2px;margin-top:2px;color:#2F6B4F}
+  .kpi .d.warn{color:#8C6428}
+  .spark{height:18px;margin-top:5px}
+
+  .grid{display:grid;grid-template-columns:1.35fr 1fr;gap:12px}
+  .panel{background:#fff;border:1px solid var(--line2);border-radius:10px;padding:13px 14px;min-width:0}
+  .panel h4{margin:0 0 10px;font-size:11.8px;color:#5B6478;font-weight:600;display:flex;align-items:center;gap:7px}
+  .panel h4 span{margin-left:auto;font-size:10.5px;color:#98A0AE;font-weight:400}
+  table{width:100%;border-collapse:collapse;font-size:11.6px}
+  th{text-align:left;font-weight:500;color:#98A0AE;font-size:10.5px;padding:0 0 7px;border-bottom:1px solid var(--line2)}
+  td{padding:8px 0;border-bottom:1px solid #F4F6FA;color:#3B4252;vertical-align:middle}
+  tr:last-child td{border-bottom:0}
+  .agent{display:flex;align-items:center;gap:7px;font-weight:500;color:#252B38}
+  .avatar{width:16px;height:16px;border-radius:5px;background:#EDF0F8;border:1px solid #DCE2F0;color:#55648F;font-size:9px;display:flex;align-items:center;justify-content:center;font-weight:600}
+  .pct{font-variant-numeric:tabular-nums;font-weight:600}
+  .pct.good{color:#2F6B4F}.pct.mid{color:#8C6428}.pct.bad{color:#9E4038}
+  .bar{height:5px;background:#EEF1F6;border-radius:3px;overflow:hidden;width:76px;display:inline-block;vertical-align:middle;margin-right:6px}
+  .bar i{display:block;height:100%;background:#7E93C4;border-radius:3px}
+  .pill{font-size:10px;padding:1px 6px;border-radius:7px;background:#F2F4F8;border:1px solid #E6E9F0;color:#5B6472;white-space:nowrap}
+  .pill.g{background:var(--okbg);border-color:#D4EBDD;color:#2F6B4F}
+  .pill.a{background:var(--amberbg);border-color:#F0E1C4;color:#8C6428}
+
+  .flow{display:flex;flex-direction:column;gap:9px}
+  .f{display:flex;gap:9px;align-items:flex-start}
+  .ficon{flex:0 0 auto;width:20px;height:20px;border-radius:6px;background:#F2F5FA;border:1px solid #E4E9F2;display:flex;align-items:center;justify-content:center;font-size:10px}
+  .f .b{flex:1;min-width:0}
+  .f .t{font-size:11.8px;color:#2B3140;font-weight:500}
+  .f .s{font-size:10.7px;color:#8A93A3;margin-top:2px}
+  .f .undo{font-size:10.2px;color:#59627A;border:1px dashed #D8DEE9;border-radius:7px;padding:1px 6px;background:#fff}
+
+  .life{margin-top:4px}
+  .stack{display:flex;height:10px;border-radius:5px;overflow:hidden;background:#F1F4F8}
+  .stack i{display:block;height:100%}
+  .legend{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;font-size:10.4px;color:#6B7385}
+  .legend b{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:4px}
+
+  .alertbox{margin-top:12px;background:#FFFCF6;border:1px solid #EAD9B6;border-radius:9px;padding:10px 12px;font-size:11.4px;color:#7A6334;line-height:1.7}
+  .alertbox b{color:#6E4E17}
+  @media (max-width:1080px){.app{grid-template-columns:1fr}.side{display:none}.kpis{grid-template-columns:repeat(3,1fr)}.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="anno">
+  <b>方向 E · 全自动闭环看板</b>
+  <span class="tag">适用：桌面端 / 团队维护者 / 跨 Agent 运维</span>
+  <span class="tag ok">人只看，不需要操作</span>
+  <span class="spacer"></span>
+  <span>证明闭环在跑：回执 → 信号 → 效用 → 动作 → 验证</span>
+</div>
+
+<div class="app">
+  <div class="side">
+    <div class="brand"><i></i>Memory 控制台</div>
+    <div class="nav">
+      <div class="n">概览</div>
+      <div class="n on">回显闭环</div>
+      <div class="n">反馈与生长</div>
+      <div class="n">生命周期</div>
+      <div class="n">审计</div>
+      <div class="n">Agent 接入</div>
+    </div>
+    <div class="foot">数据源：audit.jsonl<br>刷新：12 秒<br>只读投影，不改库</div>
+  </div>
+
+  <div class="main">
+    <div class="head">
+      <div><h2>回显闭环 · 今日</h2><div class="sub">2026-12-15 · 自动模式 active · 打扰预算 1/1</div></div>
+      <span class="switch">自动执行 <b style="color:#2F6B4F;font-weight:600">标准档</b> <i></i></span>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi"><div class="k">回执覆盖率</div><div class="v">96.4<em>%</em></div><div class="d">↑ 2.1% 环比</div>
+        <svg class="spark" viewBox="0 0 100 18" preserveAspectRatio="none"><polyline fill="none" stroke="#7EA98F" stroke-width="1.5" points="0,12 15,11 30,13 45,9 60,8 75,6 90,5 100,4"/></svg>
+      </div>
+      <div class="kpi"><div class="k">零点击标签占比</div><div class="v">92.1<em>%</em></div><div class="d">自动 / 全部标签</div>
+        <svg class="spark" viewBox="0 0 100 18" preserveAspectRatio="none"><polyline fill="none" stroke="#7EA98F" stroke-width="1.5" points="0,14 15,13 30,12 45,11 60,9 75,8 90,7 100,6"/></svg>
+      </div>
+      <div class="kpi"><div class="k">重问率</div><div class="v">3.1<em>%</em></div><div class="d">↓ 21% / 4 周</div>
+        <svg class="spark" viewBox="0 0 100 18" preserveAspectRatio="none"><polyline fill="none" stroke="#8AA4D6" stroke-width="1.5" points="0,4 15,6 30,5 45,8 60,9 75,11 90,13 100,14"/></svg>
+      </div>
+      <div class="kpi"><div class="k">自动回滚率</div><div class="v">1.2<em>%</em></div><div class="d">≤ 5% 目标内</div>
+        <svg class="spark" viewBox="0 0 100 18" preserveAspectRatio="none"><polyline fill="none" stroke="#8AA4D6" stroke-width="1.5" points="0,10 15,8 30,11 45,7 60,9 75,6 90,8 100,7"/></svg>
+      </div>
+      <div class="kpi"><div class="k">误伤（受保护记忆）</div><div class="v" style="color:#2F6B4F">0</div><div class="d">硬红线</div>
+        <svg class="spark" viewBox="0 0 100 18"><line x1="0" y1="9" x2="100" y2="9" stroke="#7EA98F" stroke-width="1.5"/></svg>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="panel">
+        <h4>各 Agent 回执通道 <span>点开单行看缺口原因，不用改配置</span></h4>
+        <table>
+          <thead><tr><th>Agent</th><th>回执通道</th><th>覆盖率</th><th>最近回执</th><th>状态</th></tr></thead>
+          <tbody>
+            <tr><td><div class="agent"><span class="avatar">Q</span>Qoder CN</div></td><td>钩子 + 桥接</td><td><span class="bar"><i style="width:99%"></i></span><span class="pct good">99%</span></td><td>14:02</td><td><span class="pill g">自动</span></td></tr>
+            <tr><td><div class="agent"><span class="avatar">D</span>DSH 桌面端</div></td><td>宿主插件</td><td><span class="bar"><i style="width:98%"></i></span><span class="pct good">98%</span></td><td>14:03</td><td><span class="pill g">自动</span></td></tr>
+            <tr><td><div class="agent"><span class="avatar">W</span>WorkBuddy</div></td><td>组件卡 + 桥接</td><td><span class="bar"><i style="width:96%"></i></span><span class="pct good">96%</span></td><td>13:58</td><td><span class="pill g">自动</span></td></tr>
+            <tr><td><div class="agent"><span class="avatar">C</span>Codex CLI</div></td><td>stdio 桥接</td><td><span class="bar"><i style="width:91%"></i></span><span class="pct good">91%</span></td><td>14:11</td><td><span class="pill g">自动</span></td></tr>
+            <tr><td><div class="agent"><span class="avatar">S</span>SCNet</div></td><td>纯文本降级</td><td><span class="bar"><i style="width:64%"></i></span><span class="pct mid">64%</span></td><td>12:20</td><td><span class="pill a">缺会话头</span></td></tr>
+            <tr><td><div class="agent"><span class="avatar">U</span>未知客户端</div></td><td>仅明细页</td><td><span class="bar"><i style="width:22%"></i></span><span class="pct bad">22%</span></td><td>11:07</td><td><span class="pill a">建议装桥接</span></td></tr>
+          </tbody>
+        </table>
+        <div class="alertbox"><b>缺口不是靠人补：</b>覆盖率低于 70% 的行只给「一键装桥接」建议，不自动改任何客户端配置；该行数据仍按弱信号处理，不伪造标签。</div>
+      </div>
+
+      <div class="panel">
+        <h4>自动动作流水 <span>今日 7 件 · 全部可撤销</span></h4>
+        <div class="flow">
+          <div class="f"><div class="ficon">↕</div><div class="b"><div class="t">utility 投影 +0.02 × 34 条</div><div class="s">单次 ≤ ±0.1 · 快照已存 · 14:02</div></div><span class="undo">撤销</span></div>
+          <div class="f"><div class="ficon">⧉</div><div class="b"><div class="t">合并精确重复 1 条</div><div class="s">hash 相同 · 保留较早 created_at · 03:00</div></div><span class="undo">撤销</span></div>
+          <div class="f"><div class="ficon">▣</div><div class="b"><div class="t">冷归档 2 条（cold + 90 天无引用）</div><div class="s">不进删除 · 命中即复活 · 03:00</div></div><span class="undo">撤销</span></div>
+          <div class="f"><div class="ficon">↺</div><div class="b"><div class="t">复活 1 条（相关度 0.86）</div><div class="s">cold → warm · 30 天两次无效则退回 · 03:00</div></div><span class="undo">撤销</span></div>
+          <div class="f"><div class="ficon">✓</div><div class="b"><div class="t">批次 b7f2 转 verified</div><div class="s">7 天无撤销、无纠错 · 12-15 03:00</div></div><span class="pill g">已验</span></div>
+          <div class="f"><div class="ficon">✕</div><div class="b"><div class="t">冲突自动裁决 1 条（保留原文）</div><div class="s">新者优先 · 7 天可撤销 · 13:58</div></div><span class="undo">撤销</span></div>
+          <div class="f"><div class="ficon">⇢</div><div class="b"><div class="t">优先级：T1 动作等待影子窗口</div><div class="s">24h 后执行 · 预算 20/日 已用 6</div></div><span class="pill">待执行</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid" style="margin-top:12px">
+      <div class="panel">
+        <h4>生命周期分布 <span>heat/utility 驱动，非时间一刀切</span></h4>
+        <div class="life">
+          <div class="stack">
+            <i style="width:26%;background:#5C7FB8"></i>
+            <i style="width:34%;background:#7EA4C9"></i>
+            <i style="width:24%;background:#A9BED6"></i>
+            <i style="width:11%;background:#C9B58E"></i>
+            <i style="width:5%;background:#C9CDD6"></i>
+          </div>
+          <div class="legend">
+            <span><b style="background:#5C7FB8"></b>hot 26%</span>
+            <span><b style="background:#7EA4C9"></b>warm 34%</span>
+            <span><b style="background:#A9BED6"></b>cold 24%</span>
+            <span><b style="background:#C9B58E"></b>archived 11%</span>
+            <span><b style="background:#C9CDD6"></b>dormant 5%</span>
+          </div>
+        </div>
+        <div class="alertbox" style="background:#F7FAFD;border-color:#E3EAF4;color:#5B6472">
+          <b>闭环证据：</b>本周 3 条归档记忆被重新命中后 1 次召回即恢复；复活成功率 67%，低于 50% 才视为异常。
+        </div>
+      </div>
+
+      <div class="panel">
+        <h4>下一步自动执行 <span>不需要审批，只需不阻止</span></h4>
+        <div class="flow">
+          <div class="f"><div class="ficon">◷</div><div class="b"><div class="t">今晚 03:00 · 睡眠整理</div><div class="s">合并 2 · 归档 4 · 冲突检测 · GC 演算</div></div></div>
+          <div class="f"><div class="ficon">↗</div><div class="b"><div class="t">下周日 · 进化轮</div><div class="s">NDCG 配对评估 · 护栏不通过则不采纳</div></div></div>
+          <div class="f"><div class="ficon">◎</div><div class="b"><div class="t">7 天后 · 自动验证</div><div class="s">批次 b7f2 若被撤销或出现纠错 → 自动回滚</div></div></div>
+        </div>
+        <div class="alertbox"><b>唯一会主动打扰你的情况：</b>熔断（回滚率 &gt; 10% 或命中率骤降 15%）。此时暂停自动执行 24h 并给一份复盘卡。</div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

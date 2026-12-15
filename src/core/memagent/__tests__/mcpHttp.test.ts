@@ -285,7 +285,7 @@ describe('MCP HTTP（批次2 信任边界）', () => {
     expect(body.result.structuredContent.hits.length).toBeGreaterThan(0);
     expect(body.result.structuredContent.display.money).toBeNull();
     expect(body.result.structuredContent.display.line.startsWith('▶ ')).toBe(true);
-    expect(body.result.structuredContent.display.line).toContain('未设置单价');
+    expect(body.result.structuredContent.display.line).toContain('不可核算');
     expect(body.result.content).toHaveLength(4); // 提示行 + 完整 JSON + 明细 + 展示要求
     expect(body.result.content[0].text).toBe(body.result.structuredContent.display.line);
     // A8：单行兜底 / 明细 / 展示要求四块都必须认识本次 ⚙ 模式行，不能只有 display.markdown 带
@@ -534,10 +534,10 @@ describe('MCP HTTP（批次2 信任边界）', () => {
     expect(money!.all.calls).toBeGreaterThanOrEqual(2);
     expect(body.result.structuredContent.display.line).toContain('¥');
     expect(body.result.structuredContent.display.line).toContain('今日');
-    expect(body.result.structuredContent.display.line).toContain('全部');
-    // 批次32-C：默认档只铺摘要行 → 金额核算（本次/今日/全部）仍在，明细里的「单价」需 detail=true
-    expect(body.result.structuredContent.display.markdown).toContain('今日');
-    expect(body.result.structuredContent.display.markdown).toContain('全部');
+    expect(body.result.structuredContent.display.line).toContain('今日省');
+    // 批次32-C → 2026-12-15：摘要行只保留「本次省 / 今日省」两段金额；更细的今日/全部次数在 detail 档
+    expect(body.result.structuredContent.display.markdown).toContain('今日省');
+    expect(body.result.structuredContent.display.markdown).toContain('本次省');
     const full = await call(
       { jsonrpc: '2.0', id: 931, method: 'tools/call', params: { name: 'recall_memory', arguments: { query: 'MCP HTTP 写入测试', detail: true } } },
       { Authorization: `Bearer ${TOKEN}` },
@@ -592,7 +592,7 @@ describe('MCP HTTP（批次2 信任边界）', () => {
     };
     // 2026-11-28：Qoder 真气泡档，summary 由服务端生成且不含黑三角
     expect(recallBody.result.structuredContent.display.markdown).toContain('<details>');
-    expect(recallBody.result.structuredContent.display.markdown).toContain('<summary>🧠 Memory');
+    expect(recallBody.result.structuredContent.display.markdown).toContain('<summary>⚙ ');
     expect(recallBody.result.structuredContent.display.markdown.match(/<summary>([\s\S]*?)<\/summary>/)![1]).not.toContain('▶');
     // 批次 RAG / C 组：气泡内仍是统计汇总 + 编号依据 + 四段二级折叠
     expect(recallBody.result.content[3].text).toContain('📊 本次召回统计汇总');
@@ -780,7 +780,7 @@ describe('MCP HTTP（批次2 信任边界）', () => {
     expect(qdBody.result.structuredContent.display.card).toBeNull();
     expect(qdBody.result.structuredContent.display.mode).toBe('bubble-details');
     const qoderSummary = qdBody.result.structuredContent.display.markdown.match(/<summary>([\s\S]*?)<\/summary>/)![1];
-    expect(qoderSummary).toContain('🧠 Memory');
+    expect(qoderSummary).toContain('⚙ 自动');
     expect(qoderSummary).not.toContain('▶');
 
     // 2026-12-04 用户终裁：WorkBuddy 回归富媒体宿主，卡非 null、必出卡；档位仍 markdown-compact、文本零 HTML。
@@ -1951,7 +1951,7 @@ describe('批次 RAG · C 组：展示要求三处与实际 display.markdown 逐
     expect(note).not.toContain('四段明细');
     // A8：html 档展示要求也必须认识 ⚙ 模式行，且真实 markdown 里有
     expect(note).toContain('⚙ 模式'); // note 文案用「⚙ 模式简称」
-    expect(html).toContain('⚙ 事实优先'); // 真实 markdown 用模式简称
+    expect(html).toContain('事实优先'); // 真实 markdown 用「自动（事实优先）」/「手动（事实优先）」
   });
 
   it('C1-b markdown-full：段名与纯 Markdown 正文逐字一致、零 HTML 标签', () => {
@@ -1970,14 +1970,14 @@ describe('批次 RAG · C 组：展示要求三处与实际 display.markdown 逐
     expect(note).not.toContain('四段明细');
     // A8：full 档展示要求也必须认识 ⚙ 模式行
     expect(note).toContain('⚙ 模式');
-    expect(full).toContain('⚙ 事实优先');
+    expect(full).toContain('事实优先');
   });
 
   it('C1-c markdown-compact：只有一行摘要，无链接行/提示行，note 也明说「没有第二行」', () => {
     const { compact } = fixtures();
     const note = recallEchoNote('markdown-compact');
     expect(note).toContain('默认收起 + 点击展开');
-    expect(note).toContain('模式简称');
+    expect(note).toContain('⚙ 模式');
     expect(note).toContain('📎 背景');
     expect(note).toContain('没有第二行、没有明细页链接');
     expect(note).not.toContain('URL 必须逐字保留');
@@ -1994,7 +1994,7 @@ describe('批次 RAG · C 组：展示要求三处与实际 display.markdown 逐
     expect(note).not.toContain('四段明细');
     // A8：compact 档展示要求与真实 markdown 都带行首 ⚙ 模式段（夹具 dispatch 已是真值）
     expect(note).toContain('⚙ 模式');
-    expect(compact).toContain('⚙ 事实优先');
+    expect(compact).toContain('事实优先');
   });
 
   it('C1-d A8 展示要求四处同口径：一行摘要（行首 ⚙ 模式），且必须原样输出 display.markdown', () => {
@@ -2097,18 +2097,18 @@ describe('批次 RAG · C 组：展示要求三处与实际 display.markdown 逐
     expect(compact).toContain('放在回答末尾的召回回显区');
     // 2026-11-21 追加：箭头放大清晰 + 标题后小字提示 + 卡片后零文字（用户红框括注禁令）
     expect(compact).toContain('箭头要放大到清晰可见');
-    // 2026-11-21 排版微调：省量放第一行末尾、小字「点击查阅详细内容」跟在「全部 N 次」后
-    expect(compact).toContain('⚡ 省 …t（省量/token 节省放第一行末尾）');
+    // 2026-12-15 五段格式：本次省/今日省各带 token 与金额，小字提示跟在第一行末尾
+    expect(compact).toContain('⚡ 本次省 …t（¥…）');
     expect(compact).toContain('点击查阅详细内容');
     expect(compact).not.toContain('点开查阅详细内容');
-    expect(compact).toContain('全部 N 次」后面紧跟');
+    expect(compact).toContain('行尾紧跟');
     expect(compact).toContain('卡片之后不要再输出任何文字');
     // 2026-11-21 新增：富媒体宿主下发结构化 display.card，宿主按字段渲染、不拆字符串
     expect(compact).toContain('display.card');
     expect(compact).toContain('不要自己从 display.line 拆字符串');
     expect(MCP_INSTRUCTIONS).toContain('display.card');
     expect(MCP_INSTRUCTIONS).toContain('点击查阅详细内容');
-    expect(MCP_INSTRUCTIONS).toContain('省量放第一行末尾');
+    expect(MCP_INSTRUCTIONS).toContain('本次省');
     expect(MCP_INSTRUCTIONS).toContain('卡片之后不要再输出任何文字');
     // 2026-11-21 反馈交互按钮：支持会话按钮的宿主把 feedback_hint 升级为 sendPrompt 按钮；无按钮宿主保留文字不伪造
     expect(compact).toContain('「N 有用 ↗」「N 没用 ↗」');

@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>方向 D · 会话回执时间线（宿主插件）</title>
+<style>
+  :root{
+    --ink:#15171C;--ink2:#4B5263;--ink3:#8A91A0;
+    --line:#E6E8EC;--line2:#F0F2F6;--bg:#F5F6F9;--card:#fff;
+    --accent:#4F5D8C;--accent2:#EDF0F8;--accent3:#DCE2F0;
+    --ok:#2F6B4F;--okbg:#EAF6EF;--amber:#8C6428;--amberbg:#FBF3E4;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:#F3F5F8;font-family:"Inter","Segoe UI","Microsoft YaHei",system-ui,sans-serif;color:var(--ink)}
+  .anno{height:52px;display:flex;align-items:center;gap:14px;padding:0 26px;background:#fff;border-bottom:1px solid var(--line);font-size:12.5px;color:#6B7280}
+  .anno b{color:var(--ink);font-size:13px}
+  .tag{display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:11px;background:var(--accent2);color:#4C5C86;font-size:11.5px;border:1px solid var(--accent3)}
+  .tag.ok{background:var(--okbg);color:var(--ok);border-color:#D4EBDD}
+  .spacer{flex:1}.counter{font-variant-numeric:tabular-nums;color:#2F6B4F;font-weight:600}
+
+  .app{max-width:1200px;margin:22px auto 34px;display:grid;grid-template-columns:240px 1fr;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:0 18px 48px rgba(25,32,48,.08);min-height:660px}
+  .side{background:#F8F9FC;border-right:1px solid var(--line);padding:16px 14px}
+  .brand{display:flex;align-items:center;gap:9px;padding:4px 6px 14px;font-size:12.5px;font-weight:600;color:#2A3040}
+  .brand i{width:20px;height:20px;border-radius:6px;background:linear-gradient(140deg,#6E7FAE,#4B5780);display:block}
+  .side h6{margin:14px 8px 6px;font-size:10.5px;color:#9AA2B1;letter-spacing:.8px;font-weight:600}
+  .s{padding:8px 9px;border-radius:7px;font-size:12px;color:#5A6272;margin-bottom:2px;display:flex;justify-content:space-between;gap:6px}
+  .s.on{background:#fff;border:1px solid var(--line);color:#1D2330;font-weight:500;box-shadow:0 1px 2px rgba(20,24,40,.04)}
+  .s span{color:#A3AAB8;font-size:10.5px}
+
+  .main{padding:22px 28px 26px;min-width:0}
+  .head{display:flex;align-items:flex-start;gap:12px;margin-bottom:4px}
+  .head h2{margin:0;font-size:16px;letter-spacing:.2px}
+  .head .sub{font-size:11.6px;color:var(--ink3);margin-top:4px}
+  .live{margin-left:auto;font-size:11px;color:#2F6B4F;background:var(--okbg);border:1px solid #D4EBDD;border-radius:10px;padding:3px 8px;display:flex;align-items:center;gap:5px}
+  .live i{width:5px;height:5px;border-radius:50%;background:#2F6B4F;display:block}
+
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:18px 0 22px}
+  .kpi{background:#FAFBFD;border:1px solid var(--line2);border-radius:9px;padding:11px 12px}
+  .kpi .k{font-size:10.8px;color:#8A93A3}
+  .kpi .v{font-size:19px;font-weight:600;margin-top:2px;font-variant-numeric:tabular-nums;letter-spacing:.2px}
+  .kpi .v em{font-style:normal;font-size:11px;color:#8A93A3;font-weight:400;margin-left:3px}
+  .kpi .s{font-size:10.5px;color:#2F6B4F;margin-top:3px}
+
+  .tl{position:relative;padding-left:26px}
+  .tl:before{content:"";position:absolute;left:7px;top:6px;bottom:10px;width:1px;background:#E3E7EF}
+  .ev{position:relative;margin-bottom:16px}
+  .ev:before{content:"";position:absolute;left:-24px;top:4px;width:11px;height:11px;border-radius:50%;background:#fff;border:2px solid #B9C3D8}
+  .ev.auto:before{border-color:#7EA98F;background:#EAF6EF}
+  .ev.human:before{border-color:#D8A657;background:#FBF3E4}
+  .ev .top{display:flex;align-items:baseline;gap:9px}
+  .ev .t{font-size:11px;color:#98A0AE;font-variant-numeric:tabular-nums;flex:0 0 42px}
+  .ev .title{font-size:12.8px;color:#252B38;font-weight:600}
+  .ev .badge{font-size:10px;padding:1px 6px;border-radius:8px;background:#EAF6EF;color:#2F6B4F;border:1px solid #D4EBDD}
+  .ev .badge.gray{background:#F2F4F8;color:#6B7385;border-color:#E6E9F0}
+  .ev .badge.amber{background:#FBF3E4;color:#8C6428;border-color:#F0E1C4}
+  .ev .desc{font-size:11.8px;color:#6B7385;margin:4px 0 0 51px;line-height:1.7}
+  .ev .chips{margin:6px 0 0 51px;display:flex;gap:6px;flex-wrap:wrap}
+  .p{font-size:10.6px;padding:2px 7px;border-radius:8px;background:#F5F7FB;border:1px solid #E6EAF2;color:#5B6472}
+  .p.g{background:var(--okbg);border-color:#D4EBDD;color:#2F6B4F}
+  .undo{font-size:10.6px;padding:2px 7px;border-radius:8px;background:#fff;border:1px dashed #D8DEE9;color:#59627A;cursor:pointer}
+
+  .bottom{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:6px}
+  .box{background:#FAFBFD;border:1px solid var(--line2);border-radius:10px;padding:13px 14px}
+  .box h4{margin:0 0 8px;font-size:11.8px;color:#5B6478;font-weight:600}
+  .box .r{display:flex;justify-content:space-between;gap:8px;font-size:11.6px;color:#5B6472;padding:3px 0}
+  .box .r b{color:#1F2937;font-weight:600}
+  .box .hint{font-size:10.8px;color:#98A0AE;margin-top:7px;line-height:1.6}
+  @media (max-width:980px){.app{grid-template-columns:1fr}.side{display:none}.bottom{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="anno">
+  <b>方向 D · 会话回执时间线</b>
+  <span class="tag">适用：DSH 插件 / 宿主侧边栏 / 任意 Agent 的 turnTail</span>
+  <span class="tag ok">会话级人工动作 0 次</span>
+  <span class="spacer"></span>
+  <span>会话结束后自动结算 · 证据可逐条回查</span>
+</div>
+
+<div class="app">
+  <div class="side">
+    <div class="brand"><i></i>Memory 会话</div>
+    <h6>今天</h6>
+    <div class="s on">回显零点击方案 <span>14:20</span></div>
+    <div class="s">KB-MOUNT 接入 <span>11:04</span></div>
+    <div class="s">发布流程确认 <span>09:47</span></div>
+    <h6>昨天</h6>
+    <div class="s">自生长回诊 <span>18:31</span></div>
+    <div class="s">插件槽位调试 <span>15:12</span></div>
+  </div>
+
+  <div class="main">
+    <div class="head">
+      <div>
+        <h2>本次会话回执</h2>
+        <div class="sub">2026-12-15 14:02–14:20 · 4 轮问答 · 3 个 Agent 接入</div>
+      </div>
+      <span class="live"><i></i>已自动结算</span>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi"><div class="k">回执</div><div class="v">5 / 5<em>条</em></div><div class="s">覆盖率 100%</div></div>
+      <div class="kpi"><div class="k">人工动作</div><div class="v">0<em>次</em></div><div class="s">零点击</div></div>
+      <div class="kpi"><div class="k">自动动作</div><div class="v">3<em>件</em></div><div class="s">全部可撤销</div></div>
+      <div class="kpi"><div class="k">下次自动整理</div><div class="v">03:00</div><div class="s">影子 24h</div></div>
+    </div>
+
+    <div class="tl">
+      <div class="ev"><div class="top"><span class="t">14:02</span><span class="title">第 1 轮召回</span><span class="badge gray">自动</span></div><div class="desc">命中 3 条（可信 2 / 待核 1），签发回执 <code>rcp_a91c</code>，注入 757t。</div></div>
+
+      <div class="ev auto"><div class="top"><span class="t">14:02</span><span class="title">回答引用 2 条</span><span class="badge">S1 弱正</span></div><div class="desc">钩子只回报引用编号与回答哈希，不上报正文；同轮只计一次。</div><div class="chips"><span class="p g">[1] [2]</span><span class="p">回答哈希 9f2c…</span></div></div>
+
+      <div class="ev auto"><div class="top"><span class="t">14:03</span><span class="title">会话继续推进</span><span class="badge">S9 弱正</span></div><div class="desc">桥接看到后续工具调用，判定「本次召回被继续使用」，无需任何点击。</div></div>
+
+      <div class="ev auto"><div class="top"><span class="t">14:11</span><span class="title">跨 Agent 复用</span><span class="badge">S12 独立</span></div><div class="desc">Codex 在同一项目复用第 2 条记忆；独立信号到齐，允许转正。</div><div class="chips"><span class="p g">独立信号 ≥1</span><span class="p">24h 窗口</span></div></div>
+
+      <div class="ev human"><div class="top"><span class="t">14:20</span><span class="title">会话结束结算</span><span class="badge amber">无重问</span></div><div class="desc">30 分钟内无重问，记 S11 弱正；本会话人工动作 0 次。</div></div>
+
+      <div class="ev auto"><div class="top"><span class="t">03:00</span><span class="title">夜间自动整理</span><span class="badge">T1 影子</span></div><div class="desc">合并 1 条重复、冷归档 2 条、复活 1 条；写入批次 <code>batch_b7f2</code>，7 天内可整批撤销。</div><div class="chips"><span class="p">合并 1</span><span class="p">归档 2</span><span class="p g">复活 1</span><span class="undo">撤销本批</span></div></div>
+
+      <div class="ev auto"><div class="top"><span class="t">+7d</span><span class="title">自动验证</span><span class="badge">verified</span></div><div class="desc">期间无撤销、无纠错，动作转 verified；若有异议则自动回滚。</div></div>
+    </div>
+
+    <div class="bottom">
+      <div class="box">
+        <h4>本次会话学到了什么</h4>
+        <div class="r"><span>「回显零点击」偏好</span><b>+0.18 utility</b></div>
+        <div class="r"><span>「破坏性动作人工」约束</span><b>+0.12 utility</b></div>
+        <div class="r"><span>待核条目</span><b>1 条 · 7 天内问一次</b></div>
+        <div class="hint">只影响排序与冷热档，不改正文、不改信任度、不碰 L0。</div>
+      </div>
+      <div class="box">
+        <h4>下一次会自动怎样</h4>
+        <div class="r"><span>同类问题排序</span><b>这两条前置</b></div>
+        <div class="r"><span>归档记忆再被提到</span><b>1 次召回即恢复</b></div>
+        <div class="r"><span>回滚入口</span><b>本页可见 · 7 天</b></div>
+        <div class="hint">所有自动动作都能在本时间线逐条回查 <code>request_id</code>，不靠记忆或猜测。</div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

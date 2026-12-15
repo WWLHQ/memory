@@ -22,6 +22,7 @@
 - 融合决策（按层收敛，取代 POSTMORTEM §7.2/§8/§9）：[specs/DECISION-2026-11-12-方案对比与融合自发现架构.md](specs/DECISION-2026-11-12-方案对比与融合自发现架构.md)
 - 回显逻辑与格式统计（三档判档 / 四段模板 / 档位矩阵）：[specs/recall-echo-contract.md](specs/recall-echo-contract.md)
 - 回显重设计规格（RAG 引用锚点 + 气泡内折叠统计汇总，T1–T6）：[specs/tasks/RECALL-ECHO-RAG.md](specs/tasks/RECALL-ECHO-RAG.md)
+- 召回回显 v2 · 自动回执驱动的记忆闭环（六态回显 / ERP-1 回执 / 效用分 / 三档执行层 / 睡眠闭环，设计稿）：[specs/tasks/ECHO-LOOP-V2.md](specs/tasks/ECHO-LOOP-V2.md)
 - 任务拆分（REQ-013 召回质量增强 · 借鉴 Hindsight 客户端整形）：[specs/tasks/RECALL-SHAPING.md](specs/tasks/RECALL-SHAPING.md)
 - 任务拆分（REQ-014 P1 客户端整形改造 · 借鉴 Hindsight 第 6/7/8 项）：[specs/tasks/RECALL-SHAPING-P1.md](specs/tasks/RECALL-SHAPING-P1.md)
 - 硬前置召回（A 宿主钩子 / B LLM Gateway / C 内核门禁 + 能力边界 + 三层开关）：[specs/RECALL-HARD-PREFIX.md](specs/RECALL-HARD-PREFIX.md)

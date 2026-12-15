@@ -351,74 +351,6 @@ function RecallTable({ snap }: { snap: OverviewSnapshot }) {
   );
 }
 
-const LAYER_LABEL: Record<string, string> = {
-  L1: 'L1 清洗', L2: 'L2 摘要', L3: 'L3 得失', L4: 'L4 模式', L5: 'L5 洞察', L6: 'L6 索引',
-};
-
-/** 记忆层级分布：计数来自同一次账本读取的 strata；百分比按账本总条数实算。 */
-function LayerCard({ snap }: { snap: OverviewSnapshot }) {
-  const [active, setActive] = useState<'L1' | 'L2' | 'L3' | 'L4' | 'L5' | 'L6'>('L1');
-  const counts = new Map((snap.strata ?? []).map((s) => [s.layer, s.count]));
-  const total = snap.facts?.memories ?? snap.graph.stats.total;
-  const layers = ['L1', 'L2', 'L3', 'L4', 'L5', 'L6'] as const;
-  const sum = layers.reduce((n, l) => n + (counts.get(l) ?? 0), 0);
-  const current = counts.get(active) ?? 0;
-  const allZero = sum === 0;
-  return (
-    <section className="card layer-card" data-testid="home-layer-card">
-      <div className="card-hd">
-        <h2>记忆层级</h2>
-        <span className="badge">{snap.strata ? `${total} 条` : '未取数'}</span>
-        <span className="right">
-          <button className="btn xs" type="button" onClick={() => requestShellView('layered')}>查看层级管理 →</button>
-        </span>
-      </div>
-      <div className="card-bd">
-        <div className="layer-sum">
-          <span>L1–L6 分布</span><span className="sep" />
-          <span>精炼 <b>{snap.graph.stats.refined}</b></span><span className="sep" />
-          <span>冲突标记 <b>{snap.facts?.conflicts ?? snap.graph.stats.conflicts}</b> 条</span><span className="sep" />
-          <span>冷 / 归档 <b>{snap.facts?.coldOrArchived ?? '未取数'}</b></span>
-        </div>
-        <div className="layer-bar" data-testid="home-layer-bar" aria-label="记忆层级分布">
-          {allZero
-            ? <span className="layer-seg empty" title="账本里还没有 L1–L6 分层内容">无分层数据</span>
-            : layers.map((l) => {
-              const n = counts.get(l) ?? 0;
-              const pct = total > 0 ? Math.round((n / total) * 100) : 0;
-              return (
-                <span
-                  key={l}
-                  className={`layer-seg${active === l ? ' on' : ''}${n < 3 ? ' tiny' : ''}`}
-                  style={{ flex: `${Math.max(n, 1)} 1 0`, background: LAYER_COLOR[l] }}
-                  title={`${LAYER_LABEL[l]} · ${n} 条 · 占账本 ${pct}%`}
-                  onClick={() => setActive(l)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setActive(l); }}
-                >{n >= 3 ? `${l} ${n}` : ''}</span>
-              );
-            })}
-        </div>
-        <div className="layer-legend">
-          {layers.map((l) => (
-            <button key={l} className={`layer-item${active === l ? ' on' : ''}`} type="button" onClick={() => setActive(l)}>
-              <span className="ld" style={{ background: LAYER_COLOR[l] }} />
-              <span className="ln">{LAYER_LABEL[l]}</span>
-              <span className="lc">{counts.get(l) ?? 0}</span>
-            </button>
-          ))}
-        </div>
-        <div className="layer-focus">
-          <span>{LAYER_LABEL[active]}</span><span>·</span><b>{current} 条</b><span>·</span>
-          <span>占账本 {total > 0 ? Math.round((current / total) * 100) : 0}%</span>
-          <button className="right btn xs" type="button" onClick={() => requestShellView('layered')}>查看该层 →</button>
-        </div>
-      </div>
-    </section>
-  );
-}
-
 /** 关系图谱：L6 居中（汇聚点，尺寸/金辉/光晕与外围区分），L1–L5 环绕一圈并各带指向 L6 的箭头。
     计数全部来自真实层枢纽，账本核总数取自 stats.total；筛选只改变「聚焦/变暗」，不增删数据。 */
 function LayerGraphSvg({ graph, focus }: { graph: LayerGraph; focus: Focus }) {
@@ -1098,9 +1030,8 @@ export function OverviewPage() {
                       不再靠拉高图谱卡去凑两栏底边（图谱卡回原尺寸）。 */}
                   <WorkList snap={snap} view={view} />
 
+                  {/* 2026-12-15 用户要求：首页删除「记忆层级」卡片（L1–L6 图谱卡保留）。 */}
                   <RecallTable snap={snap} />
-
-                  <LayerCard snap={snap} />
 
                   <section className="af-panel home-recent-audit" data-testid="home-recent-audit">
                     <div className="af-ph">
