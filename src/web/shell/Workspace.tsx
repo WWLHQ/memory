@@ -14,7 +14,10 @@ import { fetchSessionContext } from '../shared/session.ts';
 import type { TenantContext } from '../../types/home.ts';
 import { Icon } from './Icons.tsx';
 import { ContextMenu, type ContextMenuItem, type ContextMenuState } from './ContextMenu.tsx';
-import { ShellLoginDialog } from './ShellLoginDialog.tsx';
+import { ShellLoginDialog, logoutCurrentSession } from './ShellLoginDialog.tsx';
+import { AccountMenu } from './AccountMenu.tsx';
+import { accountMenuApi } from './accountMenuApi.ts';
+import { bindTenant, rebuildKernelForDataPlane } from '../kernel.ts';
 import { CommandPalette } from './CommandPalette.tsx';
 import { loadOverview, type OverviewSnapshot } from './overview.ts';
 import { emptyLayerGraph } from '../../core/memagent/layerGraph.ts';
@@ -186,6 +189,10 @@ export function Workspace() {
   const [identityChecked, setIdentityChecked] = useState(false);
   /** 壳层登录弹窗（菜单栏 / 登录状态处两处入口共用同一实例） */
   const [loginOpen, setLoginOpen] = useState(false);
+  /** 登录弹窗打开意图：switch = 账号菜单「登录其他账号」（已登录也直接给登录表单），否则看会话 / 未登录登录 */
+  const [loginIntent, setLoginIntent] = useState<'session' | 'switch'>('session');
+  /** 成员登录后的头像账号菜单（图1/图2）；未登录时头像仍走登录弹窗 */
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   /** 右键菜单（导航树 / 标签条 / 检查器 / 中心页表格行共用同一渲染器） */
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
   const [overview, setOverview] = useState<OverviewSnapshot | null>(null);
@@ -386,18 +393,31 @@ export function Workspace() {
     if (activeId === 'home') setHomeReloadNonce((n) => n + 1);
   }, [activeId, setHomeReloadNonce]);
 
-  // 启动时用本机 sessionId 向 /api/me 核对真实身份：查不到就不写身份（状态栏只显示「已登录/未登录」）
+  // 启动时用本机 sessionId 向 /api/me 核对真实身份：查不到就不写身份（状态栏只显示「已登录/未登录」）。
+  // 自动登录：本地 sessionStorage 无 sid 时，先向凭据库取「保持自动登录」时持久化的令牌，
+  // 写回本标签会话后再核对 /api/me；令牌失效（后端不认）就如实保持未登录，绝不冒充身份。
   useEffect(() => {
-    const sid = getStoredSessionId();
     let alive = true;
-    // 无本地 sid 也问一次 /api/me：cookie 仍在时恢复会话并写回本地，避免随机端口重启后假未登录。
-    fetchSessionContext(sid)
-      .then((ctx) => {
+    const verify = (sid: string | null) => {
+      // 无本地 sid 也问一次 /api/me：cookie 仍在时恢复会话并写回本地，避免随机端口重启后假未登录。
+      fetchSessionContext(sid)
+        .then((ctx) => {
+          if (!alive) return;
+          if (ctx?.session_id && !sid) storeSessionId(ctx.session_id);
+          setIdentity(ctx); setSessionActive(hasActiveSession() || !!ctx); setIdentityChecked(true);
+        })
+        .catch(() => { if (alive) { setIdentity(null); setIdentityChecked(true); } });
+    };
+    const local = getStoredSessionId();
+    if (local) {
+      verify(local);
+    } else {
+      void accountMenuApi.restore().then((r) => {
         if (!alive) return;
-        if (ctx?.session_id && !sid) storeSessionId(ctx.session_id);
-        setIdentity(ctx); setSessionActive(hasActiveSession() || !!ctx); setIdentityChecked(true);
-      })
-      .catch(() => { if (alive) { setIdentity(null); setIdentityChecked(true); } });
+        if (r.ok && r.sessionId) storeSessionId(r.sessionId);
+        verify(getStoredSessionId());
+      }).catch(() => { if (alive) verify(null); });
+    }
     return () => { alive = false; };
   }, []);
 
@@ -473,6 +493,48 @@ export function Workspace() {
     if (reason !== 'login') return;
     setLoginOpen(false);
     setReloadNonce((n) => n + 1);
+  }, []);
+
+  /** 打开登录弹窗（统一入口）：intent=switch 用于「登录其他账号」，其它入口一律 session 以免沿用上次意图 */
+  const openLoginDialog = useCallback((intent: 'session' | 'switch' = 'session') => {
+    setLoginIntent(intent);
+    setLoginOpen(true);
+  }, []);
+
+  /** 头像点击：已登录出账号菜单（图1/图2），未登录仍开登录弹窗（保留既有行为与只读提示） */
+  const openAccountEntry = useCallback(() => {
+    if (identity) setAccountMenuOpen(true);
+    else openLoginDialog('session');
+  }, [identity, openLoginDialog]);
+
+  /** 免密切换成功：落会话 + 绑租户身份 + 重挂中心区（与正常登录成功同口径） */
+  const onAccountSwitched = useCallback((ctx: TenantContext, sid: string) => {
+    storeSessionId(sid);
+    bindTenant({
+      user_id: ctx.user_id,
+      team_id: ctx.team_id,
+      enterprise_id: ctx.enterprise_id,
+    });
+    rebuildKernelForDataPlane();
+    setIdentity(ctx);
+    setSessionActive(true);
+    setAccountMenuOpen(false);
+    setMessage(`已切换账号：${ctx.user_id} · 团队 ${ctx.team_id}。`);
+    setReloadNonce((n) => n + 1);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** 账号菜单「退出登录」：真实后端登出 + 清会话，回写壳层各状态 */
+  const onAccountLogout = useCallback(() => {
+    void logoutCurrentSession().then(({ backendAccepted }) => {
+      setIdentity(null);
+      setSessionActive(false);
+      setAccountMenuOpen(false);
+      setMessage(backendAccepted
+        ? '已退出登录：本机会话已清除，其它视图回到只读。'
+        : '已清除本机会话；后端未确认登出。');
+      setReloadNonce((n) => n + 1);
+    });
   }, []);
 
   const active = useMemo(() => openTabs.find((t) => t.id === activeId) ?? openTabs[0], [activeId, openTabs]);
@@ -606,7 +668,7 @@ export function Workspace() {
         .some((f) => f?.contentWindow === (e.source as unknown as Window | null));
       if (!fromOurs) return;
       // login 不占主导航（views.ts），页面发来的登录请求打开壳层登录弹窗
-      if (id === 'login') { setLoginOpen(true); return; }
+      if (id === 'login') { openLoginDialog('session'); return; }
       const target = findNav(id);
       if (target) openView(target);
     };
@@ -856,7 +918,7 @@ export function Workspace() {
         run: () => setTheme((t) => (t === 'system' ? 'light' : t === 'light' ? 'dark' : 'system')),
       },
     ];
-    if (hasLoginEntry) items.push({ id: 'login', icon: 'user', label: '登录 / 会话…', run: () => setLoginOpen(true) });
+    if (hasLoginEntry) items.push({ id: 'login', icon: 'user', label: '登录 / 会话…', run: () => openLoginDialog('session') });
     openCtxMenu(x, y, `右键：${zone}`, 'shellmenu', items);
   }, [openCtxMenu, active?.page, copyText, runShellAction, openView]);
 
@@ -1166,7 +1228,7 @@ export function Workspace() {
       // 原「文件」菜单
       { id: 'new-memory', group: '执行', label: '新建记忆', icon: 'plus', kbd: 'Ctrl+1 后选写入', run: () => openNav('write') },
       { id: 'open-library', group: '执行', label: '打开记忆库…', icon: 'folder', disabled: true, reason: '程序未提供库切换指令；数据根位置在「全局参数」页查看' },
-      { id: 'login-session', group: '执行', label: '登录 / 会话…', icon: 'user', run: () => setLoginOpen(true) },
+      { id: 'login-session', group: '执行', label: '登录 / 会话…', icon: 'user', run: () => openLoginDialog('session') },
       { id: 'close-view', group: '执行', label: '关闭当前视图', icon: 'x', disabled: openTabs.length <= 1, reason: openTabs.length <= 1 ? '至少保留一个标签（概览）' : undefined, run: () => closeTab(activeId) },
       { id: 'quit', group: '执行', label: '退出', icon: 'x', disabled: true, reason: '请使用窗口右上角关闭按钮（系统覆盖层）' },
       // 原「编辑」菜单
@@ -1301,7 +1363,7 @@ export function Workspace() {
               : sessionActive
                 ? '本机会话标记存在（localStorage），身份尚未经 /api/me 确认（点击打开登录 / 会话弹窗）'
                 : '未登录：点击打开登录弹窗（真实 POST /api/login）'}
-            onClick={() => setLoginOpen(true)}
+            onClick={openAccountEntry}
           >{(identity?.user_id || (sessionActive ? 'U' : '?')).slice(0, 1).toUpperCase()}</button>
           <span
             className="tb-role"
@@ -1309,8 +1371,8 @@ export function Workspace() {
             role="button"
             tabIndex={0}
             aria-label={identity ? '打开登录与会话弹窗（账号 / 团队 / 登出）' : '打开登录弹窗'}
-            onClick={() => setLoginOpen(true)}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setLoginOpen(true); } }}
+            onClick={() => openLoginDialog('session')}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openLoginDialog('session'); } }}
             title={identity
               ? `账号 ${identity.user_id} · 团队 ${identity.team_id} · 角色 ${identity.role === 'admin' ? '管理员' : '成员'}（点击查看 / 登出）`
               : sessionActive
@@ -1704,7 +1766,7 @@ export function Workspace() {
           <span
             className="sb-cell sb-accent click"
             data-testid="sb-session"
-            onClick={() => setLoginOpen(true)}
+            onClick={() => openLoginDialog('session')}
             title={identity
               ? `账号 ${identity.user_id} · 团队 ${identity.team_id} · 角色 ${identity.role === 'admin' ? '管理员' : '成员'}（点击查看 / 登出）`
               : sessionActive
@@ -1741,7 +1803,20 @@ export function Workspace() {
       )}
 
       {/* 登录改弹窗：标题栏工具簇 / 登录状态处两处入口共用这一个实例 */}
-      <ShellLoginDialog open={loginOpen} onClose={() => setLoginOpen(false)} onSession={onLoginSession} />
+      <ShellLoginDialog open={loginOpen} intent={loginIntent} onClose={() => setLoginOpen(false)} onSession={onLoginSession} />
+      {/* 成员登录后头像账号菜单（图1 切换账号/我的账号/退出登录 + 图2 登录其他账号） */}
+      {accountMenuOpen && identity && (
+        <div className="am-anchor">
+          <AccountMenu
+            identity={identity}
+            onClose={() => setAccountMenuOpen(false)}
+            onMyAccount={() => { setAccountMenuOpen(false); const sec = findNav('security'); if (sec) openView(sec); }}
+            onLogout={onAccountLogout}
+            onSwitched={onAccountSwitched}
+            onLoginNew={() => { setAccountMenuOpen(false); openLoginDialog('switch'); }}
+          />
+        </div>
+      )}
       {/* v5：Ctrl+K 命令面板 —— 原菜单栏 + Ribbon 全量命令的常驻入口 */}
       <EchoInboxPanel open={inboxOpen} onClose={() => setInboxOpen(false)} />
       <CommandPalette open={palOpen} items={paletteItems} onClose={() => setPalOpen(false)} />

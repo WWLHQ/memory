@@ -10,6 +10,7 @@ import { useLoginMirror } from '../Home/useLoginMirror.ts';
 import { clearStoredSessionId, getStoredSessionId } from '../Home/crossTabAuth.ts';
 import { fetchSessionContext } from '../shared/session.ts';
 import { homeBaseUrl } from '../backend.ts';
+import { accountMenuApi, detectForm as detectVaultForm, type QuickAccount } from './accountMenuApi.ts';
 import { Icon } from './Icons.tsx';
 import type { Form } from '../../types/agentOnboard.ts';
 import type { TenantContext } from '../../types/home.ts';
@@ -50,6 +51,8 @@ export async function logoutCurrentSession(): Promise<{ backendAccepted: boolean
 export interface ShellLoginDialogProps {
   open: boolean;
   onClose: () => void;
+  /** 打开意图：switch = 账号菜单「登录其他账号」进来，已登录也直接给登录表单；缺省 session = 看会话 / 未登录登录 */
+  intent?: 'session' | 'switch';
   /** 会话变化回传：reason=check 仅打开弹窗时的 /api/me 复核；login/logout 才是用户真的切换了会话 */
   onSession: (ctx: TenantContext | null, reason: 'check' | 'login' | 'logout') => void;
 }
@@ -59,7 +62,7 @@ interface DialogError {
   text: string;
 }
 
-export function ShellLoginDialog({ open, onClose, onSession }: ShellLoginDialogProps) {
+export function ShellLoginDialog({ open, onClose, onSession, intent = 'session' }: ShellLoginDialogProps) {
   const { login } = useLoginMirror();
   const [account, setAccount] = useState('');
   const [password, setPassword] = useState('');
@@ -71,11 +74,37 @@ export function ShellLoginDialog({ open, onClose, onSession }: ShellLoginDialogP
   const [check, setCheck] = useState<'none' | 'loading' | 'valid' | 'invalid'>('none');
   /** 密码显示切换：默认隐藏；切换只改 type，不改值也不抢焦点 */
   const [showPw, setShowPw] = useState(false);
+  /** 登录选项：保持自动登录（持久化会话令牌）/ 添加到快速登录（加密保存凭据） */
+  const [keepAutoLogin, setKeepAutoLogin] = useState(false);
+  const [addQuickLogin, setAddQuickLogin] = useState(false);
+  /** 本机已加密保存的快速账号：用于回显勾选状态 + 提供免密登录入口（只读视图，不含密码） */
+  const [savedAccounts, setSavedAccounts] = useState<QuickAccount[]>([]);
+  const [savedAutoAccount, setSavedAutoAccount] = useState<string | null>(null);
+  const [quickBusy, setQuickBusy] = useState(false);
+  /** 已登录时是否显示登录表单（登录其他账号）：switch 意图打开即 true，会话卡里点「登录其他账号」也置 true */
+  const [formMode, setFormMode] = useState(false);
 
   // 每次打开都核对本机会话：有 sessionId 就向 /api/me 查真实身份，查不到即如实标为失效
   useEffect(() => {
     if (!open) return;
+    let alive = true;
     setShowPw(false);
+    setKeepAutoLogin(false);
+    setAddQuickLogin(false);
+    setQuickBusy(false);
+    setFormMode(intent === 'switch');
+    // 回显本机已保存的凭据状态：让用户看见「添加到快速登录 / 保持自动登录」是否已启用，
+    // 并在账号框预填最近保存的账号（list/restore 是本机恢复路径，无需会话）。
+    void accountMenuApi.list().then((r) => {
+      if (!alive || !r.ok) return;
+      const accts = r.accounts ?? [];
+      setSavedAccounts(accts);
+      if (accts.length && !getStoredSessionId()) setAccount(accts[0].account);
+    });
+    void accountMenuApi.restore().then((r) => {
+      if (!alive || !r.ok || !r.account) return;
+      setSavedAutoAccount(r.account);
+    });
     const current = getStoredSessionId();
     setSid(current);
     setErr(null);
@@ -84,9 +113,8 @@ export function ShellLoginDialog({ open, onClose, onSession }: ShellLoginDialogP
       setContext(null);
       setCheck('none');
       onSession(null, 'check');
-      return;
+      return () => { alive = false; };
     }
-    let alive = true;
     setCheck('loading');
     fetchSessionContext(current).then((ctx) => {
       if (!alive) return;
@@ -95,7 +123,7 @@ export function ShellLoginDialog({ open, onClose, onSession }: ShellLoginDialogP
       onSession(ctx, 'check');
     });
     return () => { alive = false; };
-  }, [open, onSession]);
+  }, [open, onSession, intent]);
 
   // Esc 关闭（点击遮罩由 onMouseDown 处理）
   useEffect(() => {
@@ -104,6 +132,39 @@ export function ShellLoginDialog({ open, onClose, onSession }: ShellLoginDialogP
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
+
+  /** 本机免密登录：账号必须已在凭据库加密保存，主进程持密请求 /api/login，密码不回渲染层 */
+  async function quickLogin(saved: QuickAccount) {
+    if (busy || quickBusy) return;
+    setQuickBusy(true);
+    setErr(null);
+    setNotice(null);
+    try {
+      const r = await accountMenuApi.localLogin({
+        account: saved.account,
+        form: detectVaultForm(),
+        keepAutoLogin: saved.isAutoLogin,
+      });
+      if (r.ok) {
+        setSid(r.sessionId || getStoredSessionId());
+        setContext(r.context);
+        setCheck('valid');
+        setFormMode(false);
+        setPassword('');
+        onSession(r.context, 'login');
+        setNotice(`已用本机保存的凭据免密登录：${r.context.user_id} · 团队 ${r.context.team_id}。`);
+        return;
+      }
+      setErr({
+        code: r.code ?? '免密失败',
+        text: r.reason === 'wrong'
+          ? '本机保存的密码已失效或账号异常，请删除该快速账号后用密码重新登录。'
+          : r.error,
+      });
+    } finally {
+      setQuickBusy(false);
+    }
+  }
 
   async function submit() {
     if (busy) return;
@@ -124,9 +185,25 @@ export function ShellLoginDialog({ open, onClose, onSession }: ShellLoginDialogP
         setSid(res.context.session_id || getStoredSessionId());
         setContext(res.context);
         setCheck('valid');
+        setFormMode(false);
         setPassword('');
         onSession(res.context, 'login');
-        setNotice(`登录成功：${res.context.user_id} · 团队 ${res.context.team_id} · 角色 ${res.context.role === 'admin' ? '管理员' : '成员'}。会话已保存在本机。`);
+        // 登录选项：按勾选把凭据/令牌交主进程加密落盘。失败如实提示，但不回滚已成功的登录。
+        if (addQuickLogin || keepAutoLogin) {
+          const sidForVault = res.context.session_id || getStoredSessionId() || '';
+          const saved = await accountMenuApi.save({
+            account: account.trim(),
+            label: res.context.team_id || account.trim(),
+            password,
+            autoLogin: keepAutoLogin,
+            sessionId: sidForVault,
+          });
+          setNotice(saved.ok
+            ? `登录成功：${res.context.user_id} · 团队 ${res.context.team_id}。凭据已加密保存到本机，可免密切换/自动登录。`
+            : `登录成功，但保存到本机失败：${saved.error}（不影响本次会话）。`);
+        } else {
+          setNotice(`登录成功：${res.context.user_id} · 团队 ${res.context.team_id} · 角色 ${res.context.role === 'admin' ? '管理员' : '成员'}。会话已保存在本机。`);
+        }
         return;
       }
       if (res.reason === 'wrong') {
@@ -189,6 +266,10 @@ export function ShellLoginDialog({ open, onClose, onSession }: ShellLoginDialogP
 
   if (!open) return null;
   const role = context ? (context.role === 'admin' ? '管理员' : '成员') : '未登录（无角色）';
+  const typedAccount = account.trim().toLowerCase();
+  const matchedSaved = typedAccount
+    ? savedAccounts.find((a) => a.account.toLowerCase() === typedAccount) ?? null
+    : null;
 
   return (
     <div className="slm-mask" data-testid="shell-login-modal" role="presentation"
@@ -196,12 +277,12 @@ export function ShellLoginDialog({ open, onClose, onSession }: ShellLoginDialogP
       <div className="slm-box" role="dialog" aria-modal="true" aria-label="登录与会话">
         <div className="slm-head">
           <span className="slm-mark"><span className="dot ok" /></span>
-          <b>登录与会话</b>
+          <b>{intent === 'switch' ? '登录其他账号' : '登录与会话'}</b>
           <span className="slm-spring" />
           <button className="slm-x" type="button" aria-label="关闭登录弹窗" data-testid="slm-close" onClick={onClose}>✕</button>
         </div>
 
-        {check === 'valid' && context ? (
+        {check === 'valid' && context && !formMode ? (
           <div className="slm-session" data-testid="slm-session">
             <div className="slm-ok-title">已登录（/api/me 已确认）</div>
             <div className="slm-grid">
@@ -212,13 +293,22 @@ export function ShellLoginDialog({ open, onClose, onSession }: ShellLoginDialogP
               <span>会话</span><b className="slm-mono">{sid ? `${sid.slice(0, 10)}…` : '本机已保存'}</b>
             </div>
             <div className="slm-note">会话保存在本机 localStorage（session:realpage），关闭应用后仍有效；后端重启后旧会话可能失效，此处会如实提示。</div>
+            <button className="slm-btn" type="button" data-testid="slm-switch-account" onClick={() => setFormMode(true)} disabled={busy}>
+              登录其他账号（切换账号）
+            </button>
             <button className="slm-btn ghost" type="button" data-testid="slm-logout" onClick={() => void doLogout()} disabled={busy}>
               {busy ? '处理中…' : '登出（清除本机会话）'}
             </button>
           </div>
         ) : (
           <>
-            {check !== 'none' && (
+            {check === 'valid' && context && (
+              <div className="slm-switch-note" data-testid="slm-switch-note">
+                <span>当前已登录 <b>{context.user_id}</b>（团队 {context.team_id}）。用下方账号登录后将切换本机会话。</span>
+                <button className="slm-link" type="button" data-testid="slm-back-session" onClick={() => setFormMode(false)}>返回当前账号</button>
+              </div>
+            )}
+            {!(check === 'valid' && context) && check !== 'none' && (
               <div className="slm-stale" data-testid="slm-session-invalid">
                 {check === 'loading'
                   ? '正在核对本机会话（/api/me）…'
@@ -237,6 +327,23 @@ export function ShellLoginDialog({ open, onClose, onSession }: ShellLoginDialogP
                 onKeyDown={(e) => { if (e.key === 'Enter') void submit(); }}
               />
             </label>
+            {matchedSaved && (
+              <div className="slm-quick" data-testid="slm-quick-entry">
+                <div className="slm-quick-hint">
+                  本机已为 <b>{matchedSaved.account}</b> 加密保存凭据
+                  {savedAutoAccount === matchedSaved.account ? '，并已开启保持自动登录' : ''}。无需重新输入密码。
+                </div>
+                <button
+                  className="slm-btn ghost"
+                  type="button"
+                  data-testid="slm-quick-login"
+                  onClick={() => void quickLogin(matchedSaved)}
+                  disabled={busy || quickBusy}
+                >
+                  {quickBusy ? '免密登录中…' : '用本机凭据免密登录'}
+                </button>
+              </div>
+            )}
             <label className="slm-field">
               <span>密码</span>
               <span className="slm-pw">
@@ -264,8 +371,29 @@ export function ShellLoginDialog({ open, onClose, onSession }: ShellLoginDialogP
                 </button>
               </span>
             </label>
+            <div className="slm-options">
+              <label className="slm-opt">
+                <input
+                  type="checkbox"
+                  data-testid="slm-keep-auto"
+                  checked={keepAutoLogin}
+                  onChange={(e) => setKeepAutoLogin(e.target.checked)}
+                />
+                <span>保持自动登录</span>
+              </label>
+              <label className="slm-opt">
+                <input
+                  type="checkbox"
+                  data-testid="slm-add-quick"
+                  checked={addQuickLogin}
+                  onChange={(e) => setAddQuickLogin(e.target.checked)}
+                />
+                <span>添加到快速登录</span>
+              </label>
+            </div>
+            <div className="slm-opt-note">勾选项决定「本次登录是否重新保存凭据」：勾选后经系统密钥环加密落本机，下次可免密登录、在账号菜单里免密切换。上方若提示本机已保存该账号，直接点免密登录即可，不必再输密码；勾选框不自动改动，以免覆盖你本次的选择。</div>
             <button className="slm-btn" type="button" data-testid="slm-submit" onClick={() => void submit()} disabled={busy}>
-              {busy ? '登录中…' : '登录'}
+              {busy ? '登录中…' : check === 'valid' && context ? '登录并切换账号' : '登录'}
             </button>
           </>
         )}

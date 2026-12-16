@@ -239,7 +239,7 @@ describe('工作台壳层', () => {
     expect(screen.getByTestId('slm-account')).toBeInTheDocument();
   });
 
-  it('已登录时点「成员」只展示会话弹窗，不再关弹窗+整页重挂（实测“相当于刷新界面”）', async () => {
+  it('已登录时点头像展示账号菜单（切换账号/我的账号/退出登录），且不整页重挂（实测“相当于刷新界面”）', async () => {
     storeSessionId('sid-open-check');
     sessionMock.ctx = { session_id: 'sid-open-check', user_id: '13838528400', team_id: 't1', role: 'member' };
     try {
@@ -249,10 +249,23 @@ describe('工作台壳层', () => {
       expect(frameBefore).toBeTruthy();
       fireEvent.click(screen.getByTestId('shell-avatar'));
       await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-      expect(screen.getByTestId('shell-login-modal')).toBeInTheDocument();
-      expect(screen.getByTestId('slm-session-account')).toHaveTextContent('13838528400');
+      expect(screen.getByTestId('am-mine')).toBeInTheDocument();
+      expect(screen.getByTestId('am-logout')).toBeInTheDocument();
+      expect(screen.getByTestId('shell-account-menu')).toHaveTextContent('13838528400');
+      // 账号菜单必须挂在 .am-anchor 固定定位锚点下（曾漏包裹→按文档流落到页面底部左下角看不见）
+      const menuEl = screen.getByTestId('shell-account-menu');
+      expect(menuEl.closest('.am-anchor')).toBeTruthy();
       // 首页 iframe 没有被 reloadNonce 重挂（同一节点）
       expect(container.querySelector('[data-tab-id="home"] iframe')).toBe(frameBefore);
+      // 切换账号 → 登录其他账号：已登录也直接给登录表单（不能只弹「已登录」会话卡让用户无处输新账号）
+      fireEvent.click(screen.getByTestId('am-switch'));
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      fireEvent.click(screen.getByTestId('am-login-new'));
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      expect(screen.getByTestId('shell-login-modal')).toBeInTheDocument();
+      expect(screen.getByTestId('slm-password')).toBeInTheDocument();
+      expect(screen.getByTestId('slm-switch-note')).toHaveTextContent('13838528400');
+      expect(screen.queryByTestId('slm-session')).not.toBeInTheDocument();
     } finally {
       sessionMock.ctx = null;
       clearStoredSessionId();
@@ -647,6 +660,21 @@ describe('工作台壳层', () => {
     expect(screen.getByTestId('ctx-shellmenu-login')).toBeInTheDocument();
     expect(fireEvent.contextMenu(screen.getByTestId('sb-session'))).toBe(false);
     expect(screen.getByTestId('ctx-shellmenu-login')).toBeInTheDocument();
+  });
+
+  it('登录弹窗提供「保持自动登录」「添加到快速登录」两个选项，默认不勾选', async () => {
+    await renderShell();
+    fireEvent.click(screen.getByTestId('shell-avatar'));
+    const auto = screen.getByTestId('slm-keep-auto') as HTMLInputElement;
+    const quick = screen.getByTestId('slm-add-quick') as HTMLInputElement;
+    expect(auto.type).toBe('checkbox');
+    expect(quick.type).toBe('checkbox');
+    expect(auto.checked).toBe(false);
+    expect(quick.checked).toBe(false);
+    fireEvent.click(auto);
+    fireEvent.click(quick);
+    expect(auto.checked).toBe(true);
+    expect(quick.checked).toBe(true);
   });
 
   it('登录弹窗密码默认为密文，显示/隐藏切换保留内容与焦点', async () => {

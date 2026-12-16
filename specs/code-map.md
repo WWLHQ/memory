@@ -3602,3 +3602,47 @@ status: draft
 > A 影响面：15 个渲染文件（文案与错误出口）+ 1 个共享错误工具 + 8 个桥接文件；无签名变更、无行为逻辑改动（除 `humanErrorText` 新增一条权限映射）。
 > B 证据：`npx vitest run src/web/params` 10 文件 106 例全绿；`src/web/memory` 14 文件 134 例全绿；typecheck 双配置 0 error、oxlint 0 error；真实页面卡由 CDP 回读确认。
 > C 变异：ParamsPage 文案禁词断言在回写 `growth:v1` 文案时会红灯（旧文案已证明会命中该断言）。
+
+## 批次140（2026-12-16）· 成员登录后账号菜单 + 免密快速切换 + 自动登录
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 本机加密凭据库：快速登录账号（账号/设备名/密文密码）+ 自动登录会话令牌，safeStorage 加密、0600、原子写、换密钥环 fail-closed；任何视图不回密文/明文 | `electron/loginVault.ts` | `electron/__tests__/loginVault.test.ts`（7 例：无明文落盘/去重/移除联动/解密降级/无加密器拒绝/清空） |
+| IPC 单一通道 `loginVault:invoke`（op 白名单 list/save/remove/clear/autoSave/autoClear/restore/switch）：写操作与切换需会话，list/restore 放开供启动恢复；免密切换由主进程解密密码直接 POST 本机 /api/login，密码与令牌不出主进程 | `electron/loginVaultIpc.ts`、`electron/ipcChannels.ts`、`electron/preload.ts`、`electron/main.ts` | `electron/__tests__/loginVaultIpc.test.ts`（7 例：op 白名单/会话闸门/主进程持密/失败降级） |
+| 端到端：真起 home server + 真注册账号 + 真加密落盘 → 主进程持密登录 → /api/me 复核 200 | 同上 | `electron/__tests__/loginVault.integration.test.ts`（1 例） |
+| 图1/图2 头像账号菜单：账号卡片 + 切换账号/我的账号/退出登录；登录其他账号列表当前打勾，点选免密切换；失败如实提示。已登录点头像出菜单，未登录仍走登录弹窗 | `web/shell/AccountMenu.tsx`、`accountMenu.css`、`accountMenuApi.ts`、`Workspace.tsx`、`theme.css` | `web/shell/__tests__/AccountMenu.test.tsx`（6 例）、`workspace.test.tsx`（更新 1 例 + 新增选项用例） |
+| 登录弹窗两个勾选项「保持自动登录」「添加到快速登录」：仅勾选时按选项加密保存凭据/令牌；启动无本地会话时从凭据库恢复令牌并经 /api/me 核对，失效保持未登录 | `web/shell/ShellLoginDialog.tsx`、`Workspace.tsx` | `workspace.test.tsx`（勾选项默认态与可勾选） |
+
+> A 影响面：新增 1 条 IPC 通道（preload + 主进程注册 + 自检清单）、2 个主进程模块、3 个渲染模块；原有登录弹窗语义不变（仅增勾选），未登录头像行为不变。`typecheck` 双配置 0 error；`npm test` 6353 例；`code:index` 660 源/242 文档重建通过。
+> B 证据：端到端测试真起后端验证「保存→解密→登录→/api/me 200」整链；组件测试覆盖图1/图2交互、当前账号打勾、切换回执上抛、空列表/失败人话提示；`check-no-demo` hits=0。
+> C 变异：①去掉账号去重 → loginVault 红灯；②禁用 IPC 会话闸门 → loginVaultIpc 红灯；均 cp 备份还原后绿。
+
+## 批次141（2026-12-16）· 账号菜单定位回归修复
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 账号菜单漏 `.am-anchor` 包裹 → 按文档流落到页面底部左下角看不见；补 fixed 定位锚点（top:34px） | `web/shell/Workspace.tsx`（`<div className="am-anchor">` 包 `<AccountMenu>`） | `web/shell/__tests__/workspace.test.tsx` 增 `menuEl.closest('.am-anchor')` 断言 |
+
+> A 影响面：仅 Workspace 渲染结构 + 1 条测试断言；typecheck 0 error、全量 6353/6353、`check-no-demo` hits=0。
+> B 效果：测试钉住菜单在固定锚点内，不再落文档流底部。
+> C 变异：临时去掉 `.am-anchor` 包裹 → 定位断言红灯；cp 还原后绿灯。
+
+## 批次142（2026-12-16）· 快速登录回显与免密登录修复
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 「登录其他账号」标题与底部入口可点击 → 关菜单开登录弹窗（输入新账号） | `web/shell/AccountMenu.tsx`（`onLoginNew` prop + `am-login-new`/`am-login-new-btn`）、`accountMenu.css`、`Workspace.tsx` | `web/shell/__tests__/AccountMenu.test.tsx`（新增 1 例） |
+| 新增 `localLogin` op：未登录态用本机已加密保存凭据登录，主进程持密 POST /api/login，密码不出主进程；只对凭据库已存在账号生效 | `electron/loginVaultIpc.ts`（op 白名单 + `loginWithSavedCredential` 共用编排 + 会话闸门豁免）、`web/shell/accountMenuApi.ts` | `electron/__tests__/loginVaultIpc.test.ts`（新增 2 例） |
+| 登录弹窗打开即读凭据库 list/restore：账号框预填最近保存账号、提示本机已保存凭据/自动登录、提供「用本机凭据免密登录」按钮；勾选框不被自动改写以免覆盖用户本次选择 | `web/shell/ShellLoginDialog.tsx`、`theme.css`（slm-quick） | `web/shell/__tests__/ShellLoginDialog.quick.test.tsx`（4 例） |
+
+> A 影响面：新增 1 个 IPC op、ShellLoginDialog 增只读回显与免密入口、账号菜单增 2 个入口；typecheck 0 error、全量 6360/6360、check-no-demo hits=0。
+> B 效果：现查凭据库确认密文密码+令牌已写盘（用户误判「按钮没启用」）；新测试钉住账号预填、免密回执落会话、失败如实提示。
+> C 变异：①给 localLogin 加会话闸门 → IPC 2 例红灯；②隐藏免密入口 → UI 3 例红灯；均 cp 还原后绿。
+
+## 批次143（2026-12-16）· 「登录其他账号」已登录态给登录表单（切换账号不再只弹会话卡）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| ShellLoginDialog 增 `intent?: 'session' \| 'switch'`：switch 打开即登录表单（已登录也显示），标题「登录其他账号」，顶部提示当前账号 + 「返回当前账号」；session 意图的已登录会话卡新增「登录其他账号（切换账号）」按钮切到表单；提交按钮在已登录时文案「登录并切换账号」 | `web/shell/ShellLoginDialog.tsx`、`theme.css`（slm-switch-note / slm-link） | `web/shell/__tests__/ShellLoginDialog.quick.test.tsx`（+2 例：switch 直出表单、会话卡↔表单互切） |
+| Workspace 增 `loginIntent` 状态 + 统一入口 `openLoginDialog(intent)`；账号菜单 `onLoginNew` 以 switch 意图打开，其余入口（头像未登录 / 菜单栏 / 右键 / 状态栏 / iframe 消息）一律 session 意图防止沿用上次意图 | `web/shell/Workspace.tsx`（ShellLoginDialog `intent={loginIntent}`） | `web/shell/__tests__/workspace.test.tsx`（账号菜单用例追加：切换账号→登录其他账号直出密码框 + 提示条） |
+
+> A 影响面：仅壳层登录弹窗渲染分支 + Workspace 打开入口收敛；`ShellLoginDialog` 默认 intent=session，未传参调用方行为不变；typecheck 0 error、全量 6362/6362、`check-no-demo` hits=0、code:index 660/242。
+> B 效果：测试钉住「已登录 + switch 意图 → slm-password 存在、slm-session 不存在、slm-switch-note 含当前账号」；会话卡按钮→表单→返回会话卡互切。
+> C 变异：临时去掉 `!formMode` 判定（回到只给会话卡的旧行为）→ quick 2 例 + workspace 1 例红灯；cp 还原后绿灯。

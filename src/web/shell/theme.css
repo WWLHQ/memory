@@ -1806,6 +1806,23 @@ button.tb-tag { cursor: pointer; font-family: inherit; }
 }
 .slm-btn:disabled { opacity: 0.6; cursor: default; }
 .slm-btn.ghost { background: transparent; color: var(--accent); }
+/* 登录选项：保持自动登录 / 添加到快速登录 */
+.slm-options { display: flex; gap: 16px; margin: 2px 0 0; }
+.slm-opt { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--tx2); cursor: pointer; }
+.slm-opt input { accent-color: var(--accent); cursor: pointer; }
+.slm-opt-note { font-size: 10.5px; color: var(--tx3); line-height: 1.5; margin: 3px 0 0; }
+.slm-quick {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.slm-quick-hint { font-size: 11px; color: var(--tx2); line-height: 1.5; }
+.slm-quick-hint b { color: var(--accent); font-weight: 600; }
+.slm-quick .slm-btn { width: 100%; }
 .slm-err {
   display: flex;
   gap: 8px;
@@ -1836,6 +1853,32 @@ button.tb-tag { cursor: pointer; font-family: inherit; }
   line-height: 1.5;
 }
 .slm-session { display: flex; flex-direction: column; gap: 8px; }
+/* 已登录态「登录其他账号（切换账号）」提示条 */
+.slm-switch-note {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 9px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  font-size: 11.5px;
+  color: var(--tx2);
+  line-height: 1.5;
+}
+.slm-switch-note b { color: var(--accent); font-weight: 600; }
+.slm-link {
+  align-self: flex-start;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--accent);
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.slm-link:hover { color: var(--tx); }
 .slm-ok-title { font-size: 11.5px; color: var(--green); font-weight: 600; }
 .slm-grid {
   display: grid;
