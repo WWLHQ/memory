@@ -87,9 +87,10 @@ describe('5-E / B9 知识库策略表接真到内核单一真源', () => {
   it('表格诚实说明：policyFor 单一真源 / 归档阈值内核未使用 / 只读', () => {
     render(<KbPolicyTable />);
     const note = screen.getByTestId('kb-honesty-note');
-    expect(note).toHaveTextContent('内核未使用该值');
-    expect(note).toHaveTextContent('偏好');
-    expect(screen.getByTestId('kb-table')).toHaveTextContent('policyFor(category)');
+    // 2026-12-16 用户要求界面只说人话：诚实说明改成人话，但必须仍说清「归档天数未生效、只作记录、只读」
+    expect(note).toHaveTextContent('暂未真正生效');
+    expect(note).toHaveTextContent('仅作记录');
+    expect(screen.getByTestId('kb-table')).toHaveTextContent('系统当前生效');
     expect(screen.getByTestId('kb-table')).toHaveTextContent('只读');
   });
 

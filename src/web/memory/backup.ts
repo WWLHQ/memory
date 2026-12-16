@@ -2,6 +2,7 @@
 // 浏览器/宿主桥不可达时诚实降级（返回 ok:false + 原因），UI 据此显示。
 import { hostCapability, hostCall } from '../../desktop/hostBridge.ts';
 import { getStoredSessionId } from '../Home/crossTabAuth.ts';
+import { humanErrorText } from '../shared/kernelLoad.tsx';
 
 export interface BackupConfigView {
   enabled: boolean;
@@ -23,10 +24,10 @@ export interface BackupConfigView {
 export type BackupKind = 'ledger' | 'l0' | 'keyring' | 'audit';
 
 export const BACKUP_KIND_LABEL: Record<BackupKind, string> = {
-  ledger: '记忆库（L1–L6）',
-  l0: 'L0 原数据库（密文）',
-  keyring: 'L0 密钥环',
-  audit: '审计账本',
+  ledger: '记忆库',
+  l0: '原文库（密文）',
+  keyring: '原文库密钥',
+  audit: '操作记录',
 };
 
 export interface BackupItem {
@@ -58,7 +59,7 @@ export async function backupGetConfig(): Promise<BackupOpResult<{ cfg?: BackupCo
     const cfg = await hostCall<BackupConfigView>('backup:getConfig');
     return { ok: true, cfg };
   } catch (e) {
-    return { ok: false, error: String((e as Error)?.message ?? e) };
+    return { ok: false, error: humanErrorText(e) };
   }
 }
 
@@ -68,10 +69,10 @@ export async function backupSaveConfig(patch: Partial<BackupConfigView>): Promis
     const res = await hostCall<{ ok: boolean; cfg?: BackupConfigView; error?: string }>(
       'backup:saveConfig', [patch, getStoredSessionId()],
     );
-    if (!res.ok) return { ok: false, error: res.error ?? '保存失败（需要管理员权限）' };
+    if (!res.ok) return { ok: false, error: humanErrorText(res.error ?? '保存失败（需要管理员权限）') };
     return { ok: true, cfg: res.cfg };
   } catch (e) {
-    return { ok: false, error: String((e as Error)?.message ?? e) };
+    return { ok: false, error: humanErrorText(e) };
   }
 }
 
@@ -81,9 +82,9 @@ export async function backupChooseDir(): Promise<BackupOpResult<{ dir?: string }
     const res = await hostCall<{ ok: boolean; dir: string; error?: string }>(
       'backup:chooseDir', [getStoredSessionId()],
     );
-    return res.ok ? { ok: true, dir: res.dir } : { ok: false, error: res.error ?? '已取消选择' };
+    return res.ok ? { ok: true, dir: res.dir } : { ok: false, error: res.error === '已取消选择' ? '已取消选择' : humanErrorText(res.error ?? '选择目录失败') };
   } catch (e) {
-    return { ok: false, error: String((e as Error)?.message ?? e) };
+    return { ok: false, error: humanErrorText(e) };
   }
 }
 
@@ -97,9 +98,9 @@ export async function backupRunNow(): Promise<BackupOpResult<{ file?: string; re
     if (res.ok) {
       return { ok: true, file: res.file, receipt: { files: res.files ?? [], missing: res.missing ?? [] } };
     }
-    return { ok: false, error: res.error ?? '备份失败' };
+    return { ok: false, error: humanErrorText(res.error ?? '备份失败') };
   } catch (e) {
-    return { ok: false, error: String((e as Error)?.message ?? e) };
+    return { ok: false, error: humanErrorText(e) };
   }
 }
 
@@ -108,6 +109,6 @@ export async function backupList(): Promise<BackupOpResult<{ dir?: string; items
     const res = await hostCall<{ dir: string; items: BackupItem[] }>('backup:list');
     return { ok: true, dir: res.dir, items: res.items };
   } catch (e) {
-    return { ok: false, error: String((e as Error)?.message ?? e) };
+    return { ok: false, error: humanErrorText(e) };
   }
 }

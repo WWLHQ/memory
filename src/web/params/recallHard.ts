@@ -3,6 +3,7 @@
 // 浏览器模式没有主进程 → available()=false，卡片如实显示不可用（不拿本地内存冒充）。
 import { hostCall, hostCapability } from '../../desktop/hostBridge.ts';
 import { getStoredSessionId } from '../Home/crossTabAuth.ts';
+import { humanErrorText } from '../shared/kernelLoad.tsx';
 import type { RecallHardConfig } from '../../shared/recallHardConfig.ts';
 import type { HookRunState } from '../../core/memagent/recallPrelude.ts';
 
@@ -56,11 +57,11 @@ export function recallHardAvailable(): boolean {
   return cap === 'native' || cap === 'bridge';
 }
 
-const noHost = '当前不是桌面宿主环境：A/B/C 三层开关由主进程执行，浏览器模式没有它';
+const noHost = '请在桌面端里打开本页：浏览器里改不了这三层开关';
 
 function toResult(r: RecallHardStateView | null | undefined, action: string): RecallHardResult {
-  if (!r) return { ok: false, state: null, error: `${action}：主进程没有回执（宿主桥可能不可用）` };
-  if (r.ok !== true) return { ok: false, state: r, error: r.error ?? `${action}失败（需要管理员权限？）` };
+  if (!r) return { ok: false, state: null, error: '读取失败，请重试' };
+  if (r.ok !== true) return { ok: false, state: r, error: humanErrorText(r.error ?? `${action}失败（需要管理员权限）`) };
   return { ok: true, state: r, error: null };
 }
 
@@ -69,7 +70,7 @@ async function call(method: 'recallHard:state' | 'recallHard:set', args: unknown
   try {
     return toResult(await hostCall<RecallHardStateView>(method, [...args, getStoredSessionId()]), action);
   } catch (e) {
-    return { ok: false, state: null, error: String((e as Error)?.message ?? e) };
+    return { ok: false, state: null, error: humanErrorText(e) };
   }
 }
 

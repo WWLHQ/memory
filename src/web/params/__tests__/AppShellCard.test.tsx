@@ -121,7 +121,7 @@ describe('AppShellCard', () => {
     render(<AppShellCard />);
     await waitFor(() => expect(screen.getByTestId('as-auto-pick')).toBeTruthy());
     await userEvent.click(screen.getByTestId('as-auto-pick').querySelector('[data-value="off"]') as HTMLElement);
-    await waitFor(() => expect(screen.getByTestId('app-shell-err').textContent).toContain('EACCES'));
+    await waitFor(() => expect(screen.getByTestId('app-shell-err').textContent).toContain('没有权限执行此操作'));
     // 真值没变：仍显示「开机自启已开」
     expect(screen.getByTestId('as-auto-state').textContent).toContain('开机自启已开');
   });

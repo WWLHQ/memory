@@ -74,7 +74,7 @@ describe('LlmEngineCard 批次33-B（自定义厂商 + 读配置失败可见化�
   test('浏览器模式：如实说明网关不可用，不渲染配置入口', () => {
     render(<LlmEngineCard />);
     expect(screen.getByTestId('llm-engine-card')).toBeInTheDocument();
-    expect(screen.getByText(/LLM 网关仅在桌面壳/)).toBeInTheDocument();
+    expect(screen.getByText(/模型调用仅在桌面版可用/)).toBeInTheDocument();
     expect(screen.queryByTestId('llm-add-custom')).toBeNull();
   });
 
@@ -145,11 +145,11 @@ describe('LlmEngineCard 批次33-B（自定义厂商 + 读配置失败可见化�
     await waitFor(() => expect((screen.getByTestId('llm-add-preset') as HTMLSelectElement).value).toBe(''));
   });
 
-  test('空引擎列表：诚实空态文案指向「添加其他厂商 API」入口', async () => {
+  test('空引擎列表：诚实空态文案指向「添加其他模型服务」入口', async () => {
     mockRole('admin');
     setHost({ config: async () => ({ ...SNAPSHOT, usable: false, engines: [] }) });
     render(<LlmEngineCard />);
-    await waitFor(() => expect(screen.getByTestId('llm-no-engine').textContent).toContain('添加其他厂商 API'));
+    await waitFor(() => expect(screen.getByTestId('llm-no-engine').textContent).toContain('添加其他模型服务'));
     expect(screen.getByTestId('llm-add-section')).toBeInTheDocument();
   });
 

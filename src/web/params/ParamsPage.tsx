@@ -10,7 +10,7 @@ import { validateAll, validateWarnings } from './logic.ts';
 import { useParamsMirror } from './useParamsMirror.ts';
 import { coreLoadParams, coreSaveParams } from './coreParams.ts';
 import {
-  KernelLoadError, kernelErrorRaw, kernelErrorText, useKernelLoad,
+  KernelLoadError, kernelErrorText, useKernelLoad,
 } from '../shared/kernelLoad.tsx';
 import { getTenant, newRequestId } from '../kernel.ts';
 import { NormalConfigCard } from './NormalConfigCard.tsx';
@@ -21,6 +21,7 @@ import { ShareCard } from './ShareCard.tsx';
 import { RefineQueueCard } from './RefineQueueCard.tsx';
 import { RecallHardCard } from './RecallHardCard.tsx';
 import { ReflectFlagsCard } from './ReflectFlagsCard.tsx';
+import { EchoLoopCard } from './EchoLoopCard.tsx';
 import { RecallEnhanceCard } from './RecallEnhanceCard.tsx';
 import { AppShellCard } from './AppShellCard.tsx';
 import { AuditSyncCard } from './AuditSyncCard.tsx';
@@ -50,14 +51,6 @@ function fmtShort(ts: number | undefined): string {
   if (!Number.isFinite(d.getTime())) return '时间戳无效（内核未给可解析时间）';
   const p = (n: number) => String(n).padStart(2, '0');
   return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
-/** 真实错误码：优先异常 code，其次从原始文本里抽 E_XXX；抽不到就如实写「无错误码」 */
-function errorCode(e: unknown): string {
-  const code = (e as { code?: string } | null)?.code;
-  if (code) return code;
-  const m = kernelErrorRaw(e).match(/E_[A-Z0-9_]+/);
-  return m?.[0] ?? '无错误码';
 }
 
 export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<ParamsSnapshot> } = {}) {
@@ -108,12 +101,13 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
       mirror.save(target, kbs, dev, r.request_id);
       setReceipt({ request_id: r.request_id, version: r.version, savedAt: r.savedAt });
       setSaveErr(null);
-      show(`已保存全局参数（${r.request_id}）`);
+      show('已保存全局参数');
       setChanged([]);
     } catch (e) {
-      const code = errorCode(e);
-      setSaveErr(`[${code}] ${kernelErrorText(e)}`);
-      show(`保存失败：${code}`); // 真实错误码，不写成「暂不可达」猜测
+      // 页面只说人话；真实错误码与原始异常留在动作日志里（humanErrorText 已剥离 IPC 包装与 E_XXX）
+      const text = kernelErrorText(e);
+      setSaveErr(text);
+      show(`保存失败：${text}`);
     }
   };
 
@@ -156,10 +150,10 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
     ? `${changed.length} 项未保存`
     : phase === 'loading' ? '读取中'
       : phase === 'error' ? '读取失败'
-        : saved ? `已保存${lastVersion ? ` · v${lastVersion}` : ''}${lastSavedAt ? ` · ${savedAtText}` : ''}` : '默认值';
+        : saved ? `已保存${lastVersion ? ` · 第 ${lastVersion} 版` : ''}${lastSavedAt ? ` · ${savedAtText}` : ''}` : '默认值';
   const statusClass = changed.length ? 'warn' : phase === 'error' ? 'err' : (phase === 'ok' && saved ? 'ok' : '');
-  const savedLabel = phase === 'loading' ? '读取中' : phase === 'error' ? '不可用' : saved ? `${lastVersion ? `v${lastVersion} · ` : ''}${savedAtText}` : '尚无保存记录';
-  const dirtyLabel = phase === 'loading' ? '读取中' : phase === 'error' ? '不可用（读取失败）' : changed.length ? `${changed.length} 项已修改未保存` : '与内核快照一致';
+  const savedLabel = phase === 'loading' ? '读取中' : phase === 'error' ? '不可用' : saved ? `${lastVersion ? `第 ${lastVersion} 版 · ` : ''}${savedAtText}` : '尚无保存记录';
+  const dirtyLabel = phase === 'loading' ? '读取中' : phase === 'error' ? '不可用（读取失败）' : changed.length ? `${changed.length} 项已修改未保存` : '与已保存设置一致';
 
   return (
     <div className="p0-page params-page" data-testid="params-page">
@@ -167,13 +161,13 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
         <header className="cx-head">
           <div className="cx-head-main">
             <div className="cx-title"><h1>全局参数</h1></div>
-            <div className="cx-sub">本机内核读取 {CFG_FIELD_COUNT} 项 · 开发者 {DEV_FIELD_COUNT} 项仅记录</div>
+            <div className="cx-sub">{CFG_FIELD_COUNT} 项常用设置会真正生效 · 开发者 {DEV_FIELD_COUNT} 项仅作记录</div>
             <div className="cx-meta" data-testid="params-summary">
               <span data-testid="sum-param-count"><b>{EDITABLE_PARAM_COUNT}</b> 项可编辑</span>
               <span className="sep" />
               <span data-testid="sum-saved-at">最近保存 <b>{savedLabel}</b></span>
               <span className="sep" />
-              <span data-testid="sum-scope">范围 <b>{tenant.enterprise_id}/{tenant.team_id}</b></span>
+              <span data-testid="sum-scope">企业 / 团队 <b>{tenant.enterprise_id || '未登录'} / {tenant.team_id || '未登录'}</b></span>
               <span className="sep" />
               <span className={changed.length ? 'warn' : undefined} data-testid="sum-dirty">{dirtyLabel}</span>
             </div>
@@ -190,13 +184,13 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
           </div>
         </header>
 
-        {phase === 'loading' && <div className="cx-note" data-testid="params-loading">正在从内核读取已保存参数…</div>}
-        {phase === 'error' && <KernelLoadError what="读取内核已保存参数" error={loadError} onRetry={retry} />}
+        {phase === 'loading' && <div className="cx-note" data-testid="params-loading">正在读取已保存的设置…</div>}
+        {phase === 'error' && <KernelLoadError what="读取已保存的设置" error={loadError} onRetry={retry} />}
         {(receipt || saveErr) && (
           <div className="cx-note small" data-testid="params-receipt">
             {receipt
-              ? `已保存 ${receipt.request_id} · v${receipt.version} · ${fmtShort(receipt.savedAt)}`
-              : '保存失败 · 无回执'}
+              ? `已保存 · 第 ${receipt.version} 版 · ${fmtShort(receipt.savedAt)}`
+              : '保存失败'}
           </div>
         )}
         {saveErr && <div className="cx-note err" data-testid="params-save-error">保存失败：{saveErr}</div>}
@@ -215,7 +209,7 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
           {/* 记忆策略：生命周期 + 分类策略（内核只读真值） */}
           <div className="cx-grid2" hidden={tab !== 0} data-testid="params-pane-0" style={{ alignItems: 'start' }}>
             <section className="af-panel" data-testid="param-group-growth">
-              <div className="af-ph"><h3>生命周期</h3><span className="hint">growth:v1 · 6h 调度</span></div>
+              <div className="af-ph"><h3>生命周期</h3><span className="hint">每 6 小时自动整理</span></div>
               <div className="af-pb">
                 <NormalConfigCard cfg={cfg} section="growth" onChange={(next, label) => { setCfg(next); track(label); }} />
                 {/* P2.5：语义向量全量预热的进度（只在真跑/排期/异常停止时出现） */}
@@ -223,10 +217,16 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
               </div>
             </section>
             <section className="af-panel" data-testid="param-group-taxonomy">
-              <div className="af-ph"><h3>分类策略</h3><span className="hint">只读 · 内核真值</span></div>
+              <div className="af-ph"><h3>分类策略</h3><span className="hint">只读 · 系统当前生效</span></div>
               <div className="af-pb"><KbPolicyTable /></div>
             </section>
           </div>
+
+          {/* ECHO-LOOP v2 上线开关（E6 收尾）：此前只在 growth:v1 账本里的 echo 段，现在可见可审计 */}
+          <section className="af-panel" hidden={tab !== 0} data-testid="param-group-echo-loop" style={{ marginTop: 14 }}>
+            <div className="af-ph"><h3>回显与闭环</h3><span className="hint">保存后立即生效 · 自动留痕</span></div>
+            <div className="af-pb"><EchoLoopCard /></div>
+          </section>
 
           {/* 召回：强制召回 + 底层权重 + 反思开关 */}
           <div hidden={tab !== 1} data-testid="params-pane-1">
@@ -235,7 +235,7 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
               <div className="af-pb"><RecallHardCard /></div>
             </section>
             <section className="af-panel" data-testid="param-group-recall-enhance" style={{ marginTop: 14 }}>
-              <div className="af-ph"><h3>召回增强</h3><span className="hint">params:v1 · 保存后生效</span></div>
+              <div className="af-ph"><h3>召回增强</h3><span className="hint">保存后生效</span></div>
               <div className="af-pb">
                 <RecallEnhanceCard cfg={cfg} onChange={(next, label) => { setCfg(next); track(label); }} />
               </div>
@@ -245,7 +245,7 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
           {/* 反思：反思参数卡单独成页签（2026-12-10 用户要求） */}
           <div hidden={tab !== 2} data-testid="params-pane-2">
             <section className="af-panel" data-testid="param-group-reflect">
-              <div className="af-ph"><h3>反思（Reflect）</h3><span className="hint">params:v1 · 保存后生效</span></div>
+              <div className="af-ph"><h3>记忆反思</h3><span className="hint">保存后下一次反思生效</span></div>
               <div className="af-pb">
                 <ReflectFlagsCard
                   cfg={cfg}
@@ -259,7 +259,7 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
           {/* 成本与队列：计价 + 补炼队列 */}
           <div className="cx-grid2" hidden={tab !== 3} data-testid="params-pane-3">
             <section className="af-panel" data-testid="param-group-cost">
-              <div className="af-ph"><h3>计价与配额</h3><span className="hint">params:v1 · 成本页同源</span></div>
+              <div className="af-ph"><h3>计价与配额</h3><span className="hint">与成本页共用同一份设置</span></div>
               <div className="af-pb">
                 <NormalConfigCard cfg={cfg} section="cost" onChange={(next, label) => { setCfg(next); track(label); }} />
               </div>
@@ -290,7 +290,7 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
                 <div className="af-pb"><AuditSyncCard /></div>
               </section>
               <section className="af-panel" data-testid="param-group-share" style={{ gridColumn: '1 / -1' }}>
-                <div className="af-ph"><h3>跨 Agent 共享</h3><span className="hint">只读投影 · 写回走 share_write</span></div>
+                <div className="af-ph"><h3>跨 Agent 共享</h3><span className="hint">只读共享 · 写回在共享页处理</span></div>
                 <div className="af-pb"><ShareCard /></div>
               </section>
             </div>
@@ -314,7 +314,7 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
             {errors.length === 0 && changed.length > 0 && <span data-testid="changed-list">已修改未保存（{changed.length} 项）：{changed.join('、')}</span>}
             {warnings.length > 0 && <span data-testid="save-warnings" className="cx-note warn">{warnings.join(' · ')}</span>}
           </span>
-          <span className="cx-note small">param_save · 追加审计</span>
+          <span className="cx-note small">保存后自动记入操作记录</span>
         </div>
         )}
         {toast}

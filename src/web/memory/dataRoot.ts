@@ -2,6 +2,7 @@
 // 渲染层经 hostCall 走 preload IPC（或 iframe 宿主桥）；浏览器模式诚实禁用。
 import { hostCapability, hostCall } from '../../desktop/hostBridge.ts';
 import { getStoredSessionId } from '../Home/crossTabAuth.ts';
+import { humanErrorText } from '../shared/kernelLoad.tsx';
 
 export interface AuditLogInfo {
   path: string;
@@ -57,7 +58,7 @@ export async function getDataRoot(): Promise<{ ok: true; info: DataRootInfo } | 
   try {
     return { ok: true, info: await hostCall<DataRootInfo>('dataRoot:get') };
   } catch (e) {
-    return { ok: false, error: String((e as Error)?.message ?? e) };
+    return { ok: false, error: humanErrorText(e) };
   }
 }
 
@@ -65,7 +66,7 @@ export async function openDataRoot(): Promise<DataRootChangeResult> {
   try {
     return await hostCall<DataRootChangeResult>('dataRoot:open');
   } catch (e) {
-    return { ok: false, error: String((e as Error)?.message ?? e) };
+    return { ok: false, error: humanErrorText(e) };
   }
 }
 
@@ -74,7 +75,7 @@ export async function changeDataRoot(): Promise<DataRootChangeResult> {
   try {
     return await hostCall<DataRootChangeResult>('dataRoot:change', [getStoredSessionId()]);
   } catch (e) {
-    return { ok: false, error: String((e as Error)?.message ?? e) };
+    return { ok: false, error: humanErrorText(e) };
   }
 }
 
@@ -83,6 +84,6 @@ export async function restoreDefaultDataRoot(): Promise<DataRootChangeResult> {
   try {
     return await hostCall<DataRootChangeResult>('dataRoot:restoreDefault', [getStoredSessionId()]);
   } catch (e) {
-    return { ok: false, error: String((e as Error)?.message ?? e) };
+    return { ok: false, error: humanErrorText(e) };
   }
 }

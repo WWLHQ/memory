@@ -6,6 +6,7 @@
 // 绝不让「点了启用」看起来等于「已经启用」。
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSessionContext } from '../shared/session.ts';
+import { humanErrorText } from '../shared/kernelLoad.tsx';
 import type { RecallHardConfig } from '../../shared/recallHardConfig.ts';
 import {
   recallHardAvailable, recallHardSet, recallHardState, type RecallHardStateView,
@@ -120,7 +121,9 @@ export function RecallHardCard() {
   const refresh = useCallback(async () => {
     if (!available) return;
     const r = await recallHardState();
-    if (!r.state) { setErr(r.error ?? '读不到硬前置召回状态'); return; }
+    // 未登录/主进程未就绪时主进程只回 {ok:false,error}，没有 config。
+    // 2026-12-16 生产实测：把这种残形当成完整 state 会让整页渲染抛 TypeError（参数页直接空白）。
+    if (!r.state || !r.state.config) { setErr(r.error ?? '读不到硬前置召回状态'); return; }
     setState(r.state);
     setErr(r.ok ? null : (r.error ?? null));
     if (!touched.current) setDraft(toDraft(r.state.config));
@@ -141,7 +144,7 @@ export function RecallHardCard() {
     return () => { alive = false; if (timer) clearTimeout(timer); ctl?.abort(); };
   }, [available]);
 
-  const saved = state ? toDraft(state.config) : null;
+  const saved = state?.config ? toDraft(state.config) : null;
   const dirty = Boolean(draft && saved && !sameDraft(draft, saved));
 
   const pick = (key: keyof Draft, on: boolean) => {
@@ -177,10 +180,10 @@ export function RecallHardCard() {
     setMsg(null);
     try {
       const r = await recallHardSet(patch);
-      if (r.state) setState(r.state);
+      if (r.state?.config) setState(r.state);
       if (!r.ok) { setErr(r.error ?? '保存失败'); return; }
       touched.current = false;
-      if (r.state) setDraft(toDraft(r.state.config));
+      if (r.state?.config) setDraft(toDraft(r.state.config));
       setMsg(`已保存并生效：A=${r.state?.a.installed ? '启用' : '不启用'} · B=${r.state?.b.running ? '启用' : '不启用'} · C=${r.state?.c.effective ? '启用' : '不启用'}`);
     } finally {
       setBusy(false);
@@ -200,13 +203,13 @@ export function RecallHardCard() {
 
   if (!available) {
     const layers = [
-      ['A 宿主钩子', '写宿主前提钩子；需桌面端'],
-      ['B LLM 网关', '起本机回环网关并转发上游；需管理员凭据'],
-      ['C MCP 内核门禁', '按项目强制召回；改内核门禁'],
+      ['A 宿主钩子', '在宿主里装召回钩子，每轮自动查记忆；需桌面端'],
+      ['B 本机模型中转', '起一个本机中转并转发给模型服务；需管理员填密钥'],
+      ['C 强制先召回', '按项目要求先查记忆，再允许做其它事'],
     ];
     return (
       <div className="card rh-card" data-testid="recall-hard-card">
-        <div className="rh-h">硬前置召回<span className="rh-ref">A 宿主钩子 / B LLM 网关 / C MCP 内核门禁</span></div>
+        <div className="rh-h">强制先召回<span className="rh-ref">A 宿主钩子 / B 本机模型中转 / C 强制先召回</span></div>
         {layers.map(([name, desc]) => (
           <div className="rh-layer" key={name}>
             <div className="rh-head"><span className="rh-name">{name}</span><span className="rh-st idle">未接入</span></div>
@@ -214,7 +217,7 @@ export function RecallHardCard() {
           </div>
         ))}
         <div className="rh-line" data-testid="recall-hard-unavailable">
-          浏览器模式无桌面主进程，A/B/C 不可改。
+          浏览器里改不了这三层，请在桌面端操作。
         </div>
       </div>
     );
@@ -226,17 +229,20 @@ export function RecallHardCard() {
   return (
     <div className="card rh-card" data-testid="recall-hard-card">
       <div className="rh-h rh-statusline">
-        <span className="rh-ref">A / B / C · 独立保存</span>
-        <span className={`rh-svc ${service}`}>{service === 'checking' ? '8204 检测中' : service === 'online' ? '8204 在线' : '8204 离线'}</span>
+        <span className="rh-ref">三层设置 · 各自保存</span>
+        <span className={`rh-svc ${service}`}>{service === 'checking' ? '本机服务检测中' : service === 'online' ? '本机服务在线' : '本机服务离线'}</span>
       </div>
-      {!state && <div className="note" data-testid="recall-hard-loading">正在读取本机真实状态…</div>}
+      {/* 读失败必须说出来：只显示「正在读取」会让用户以为一直在加载（2026-12-16 实测未登录即如此） */}
+      {!state && (err
+        ? <div className="rh-err" data-testid="rh-error">{err}</div>
+        : <div className="note" data-testid="recall-hard-loading">正在读取本机真实状态…</div>)}
 
       {state && d && (
         <>
           {/* A · 宿主钩子 */}
           <div className="rh-layer" data-testid="rh-a">
             <div className="rh-head">
-              <span className="rh-name">A · 宿主钩子</span>
+              <span className="rh-name">A · 宿主钩子（每轮自动查记忆）</span>
               <span className={stCls(state.a.installed)} data-testid="rh-a-st">{stTxt(state.a.installed)}</span>
               {(() => {
                 const badge = lastRunBadge(state.a.lastRun);
@@ -251,7 +257,7 @@ export function RecallHardCard() {
                 ) : null;
               })()}
             </div>
-            <div className="rh-desc">每轮注入 · 需重启宿主</div>
+            <div className="rh-desc">在宿主里生效 · 改完需重启宿主</div>
             <div className="rh-foot">
               <LayerPick label="A 宿主钩子" testId="rh-a-pick" on={d.a_hook} disabled={!canEditAC || busy} onPick={(on) => pick('a_hook', on)} />
               <span className="rh-state" data-testid="rh-a-state" title={state.a.note}>
@@ -260,7 +266,7 @@ export function RecallHardCard() {
             </div>
             {!state.a.scriptExists && (
               <div className="rh-warn" data-testid="rh-a-script-missing">
-                钩子脚本不存在，启用会被拒绝：<code>{state.a.hookScript}</code>
+                找不到钩子文件，开了也会被拒绝：<code>{state.a.hookScript}</code>
               </div>
             )}
             {state.a.overwritten ? (
@@ -275,7 +281,7 @@ export function RecallHardCard() {
             ))}
             {state.a.needsRestart && (
               <div className="rh-warn" data-testid="rh-a-restart">
-                已写入 · hooks 不热加载 · 需重启宿主
+                已写入 · 改完要重启宿主才生效
               </div>
             )}
           </div>
@@ -283,24 +289,24 @@ export function RecallHardCard() {
           {/* B · LLM 网关 */}
           <div className="rh-layer" data-testid="rh-b">
             <div className="rh-head">
-              <span className="rh-name">B · LLM 网关</span>
+              <span className="rh-name">B · 本机模型中转</span>
               <span className={stCls(state.b.running)} data-testid="rh-b-st">{stTxt(state.b.running)}</span>
             </div>
-            <div className="rh-desc">本机反代 · 客户端指向下方</div>
+            <div className="rh-desc">本机中转 · 把请求转给模型服务</div>
             {!isAdmin && (
               <div className="note" data-testid="rh-b-need-admin">
-                B 需管理员 · 端口转发上游
+                B 需管理员 · 只做转发，要填上游地址与密钥
               </div>
             )}
             <div className="rh-foot">
-              <LayerPick label="B LLM 网关" testId="rh-b-pick" on={d.b_gateway} disabled={!isAdmin || busy} onPick={(on) => pick('b_gateway', on)} />
+              <LayerPick label="B 本机模型中转" testId="rh-b-pick" on={d.b_gateway} disabled={!isAdmin || busy} onPick={(on) => pick('b_gateway', on)} />
               <span className="rh-state" data-testid="rh-b-state">
                 {state.b.running ? `网关运行中 · 监听端口 ${state.b.port}` : `网关未运行 · 监听端口 ${state.b.port}`}
               </span>
             </div>
             <div className={`rh-extra${d.b_gateway ? '' : ' off'}`} data-testid="rh-b-extra">
               <div className="row">
-                <label htmlFor="rh-upstream">上游地址</label>
+                <label htmlFor="rh-upstream">模型服务地址</label>
                 <input
                   id="rh-upstream"
                   type="text"
@@ -311,34 +317,34 @@ export function RecallHardCard() {
                   onChange={(e) => onUpstream(e.target.value)}
                   data-testid="rh-upstream"
                 />
-                <span className="dim">必填 · 密钥不落盘</span>
+                <span className="dim">必填 · 密钥不保存到磁盘</span>
               </div>
               <div className="row">
                 <label>接入地址</label>
                 <code className="rh-epi" data-testid="rh-baseurl">{state.b.baseUrl}</code>
                 <button type="button" className="btn" onClick={() => void copyBaseUrl()} data-testid="rh-copy">复制</button>
-                <span className="dim">客户端 base_url 指向这里</span>
+                <span className="dim">把客户端的接口地址填成这个</span>
               </div>
             </div>
-            {state.b.error && <div className="rh-err" data-testid="rh-b-error">{state.b.error}</div>}
+            {state.b.error && <div className="rh-err" data-testid="rh-b-error">{humanErrorText(state.b.error)}</div>}
           </div>
 
-          {/* C · MCP 内核门禁 */}
+          {/* C · 强制先召回 */}
           <div className="rh-layer" data-testid="rh-c">
             <div className="rh-head">
-              <span className="rh-name">C · MCP 内核门禁</span>
+              <span className="rh-name">C · 强制先召回</span>
               <span className={stCls(state.c.effective)} data-testid="rh-c-st">{stTxt(state.c.effective)}</span>
             </div>
-            <div className="rh-desc">未召回即拦其它工具</div>
+            <div className="rh-desc">没先查记忆，就拦住其它操作</div>
             <div className="rh-foot">
-              <LayerPick label="C MCP 内核门禁" testId="rh-c-pick" on={d.c_strict_gate} disabled={!canEditAC || busy} onPick={(on) => pick('c_strict_gate', on)} />
+              <LayerPick label="C 强制先召回" testId="rh-c-pick" on={d.c_strict_gate} disabled={!canEditAC || busy} onPick={(on) => pick('c_strict_gate', on)} />
               <span className="rh-state" data-testid="rh-c-state">
-                {state.c.effective ? '严格门禁 · 未召回即拦全部工具' : '旧行为 · 仅拦写入/治理工具'}
+                {state.c.effective ? '严格模式 · 没召回就拦住全部工具' : '宽松模式 · 只拦写入与整理类工具'}
               </span>
             </div>
             {state.c.effective !== state.c.enabled && (
               <div className="rh-warn" data-testid="rh-c-lag">
-                意图≠生效（当前{d.c_strict_gate ? '关闭' : '开启'}）· 请保存
+                已选择和当前生效不一致（当前{d.c_strict_gate ? '关闭' : '开启'}）· 请保存
               </div>
             )}
           </div>

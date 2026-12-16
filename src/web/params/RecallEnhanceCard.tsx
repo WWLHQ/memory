@@ -23,7 +23,7 @@ export function RecallEnhanceCard({ cfg, onChange }: Props) {
           type="checkbox" checked={cfg.time_index} data-testid="recall-time-index"
           onChange={(e) => set({ time_index: e.target.checked }, `时间索引=${e.target.checked ? '开' : '关'}`)}
         />
-        <span className="dim">调用方按时间点查询（as_of）时过滤已失效版本，并并列新旧版本；关闭后该请求被忽略且审计注明</span>
+        <span className="dim">按指定时间点查询时，只保留当时有效的版本，并同时列出新旧版本；关闭后按当前版本查询</span>
       </div>
 
       <div className="row">
@@ -32,7 +32,7 @@ export function RecallEnhanceCard({ cfg, onChange }: Props) {
           type="checkbox" checked={cfg.graph_expand} data-testid="recall-graph-expand"
           onChange={(e) => set({ graph_expand: e.target.checked }, `实体图扩展=${e.target.checked ? '开' : '关'}`)}
         />
-        <span className="dim">从命中出发补 1 跳共享实体邻居（≤2 条，分数按 0.6 折算）；默认关，开启会改变召回结果</span>
+        <span className="dim">顺带找出与命中内容相关的关联记忆（最多 2 条，权重按 60% 折算）；默认关，开启会改变召回结果</span>
       </div>
 
       <div className="note" data-testid="recall-enhance-note">

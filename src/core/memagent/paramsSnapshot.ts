@@ -220,12 +220,18 @@ export async function saveProxyCapsToLedger(
   return { mem_id: mem.mem_id, version: mem.version };
 }
 
-/** 生长页只认自己的 preference 记录（preference / system / growth:v1: 前缀） */export function findGrowthMemory(mems: Memory[]): Memory | null {
-  return mems.find(
+/** 生长页只认自己的 preference 记录（preference / system / growth:v1: 前缀）。
+ *  历史版本不是现行配置；同前缀出现多行（并发保存/旧数据残留）时**取最新**（updated_at，其次 version），
+ *  绝不按 listMemories 的返回顺序取第一行——那会让旧配置复活（2026-12-16 实测：3 行残留导致 glance-v2 不生效）。 */
+export function findGrowthMemory(mems: Memory[]): Memory | null {
+  const primaries = mems.filter(
     (m) => m.category === 'preference' && m.user_id === 'system'
       && m.content.startsWith(GROWTH_PREF_PREFIX)
-      && !m.content.startsWith(GROWTH_HISTORY_PREFIX), // 历史版本不是现行配置
-  ) ?? null;
+      && !m.content.startsWith(GROWTH_HISTORY_PREFIX),
+  );
+  primaries.sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0)
+    || (b.version ?? 0) - (a.version ?? 0));
+  return primaries[0] ?? null;
 }
 
 /** 账本记录 → 合法生长配置；无记录/坏记录一律回退默认（旧账本兼容，不做猜测性迁移） */
@@ -260,7 +266,12 @@ export function modeDispatchFromLedger(mems: Memory[]): ModeDispatchLedgerState 
   } catch {
     return { status: 'fallback', snapshot: null, reason: 'growth:v1 快照解析失败' };
   }
-  if (!Object.prototype.hasOwnProperty.call(raw, 'mode_dispatch')) return { status: 'absent', snapshot: null };
+  // 显式 null = 「没有自定义」：生长页整份保存会把默认值原样写成 mode_dispatch:null，
+  // 若按 key 存在就判 fallback，每次召回都会报「整块校验失败」（2026-12-16 生产实测）。
+  // 两者行为完全一致（都回退内核基线），故只修正审计口径，不算 applied。
+  if (!Object.prototype.hasOwnProperty.call(raw, 'mode_dispatch') || raw.mode_dispatch == null) {
+    return { status: 'absent', snapshot: null };
+  }
   const snapshot = normalizeModeDispatch(raw.mode_dispatch);
   return snapshot
     ? { status: 'applied', snapshot }
@@ -283,8 +294,16 @@ export interface GrowthConfigSaveOptions {
 export async function saveGrowthConfigToLedger(
   storage: StorageBackend, cfg: GrowthConfig, opts: GrowthConfigSaveOptions,
 ): Promise<{ mem_id: string; version: number }> {
-  const old = findGrowthMemory(await storage.listMemories({}));
-  if (old) await storage.deleteMemory(old.mem_id);
+  const all = await storage.listMemories({});
+  const old = findGrowthMemory(all);
+  // 并发保存/旧数据可能留下多行现行配置：一次清干净，避免「删一行、旧行复活」。
+  // 只删现行（growth:v1:）行，不动 growth:v1:history:*。
+  const primaries = all.filter(
+    (m) => m.category === 'preference' && m.user_id === 'system'
+      && m.content.startsWith(GROWTH_PREF_PREFIX)
+      && !m.content.startsWith(GROWTH_HISTORY_PREFIX),
+  );
+  for (const row of primaries) await storage.deleteMemory(row.mem_id);
   const now = Date.now();
   const mem: Memory = {
     mem_id: `growth_${ulid(now)}`,

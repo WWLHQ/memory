@@ -55,7 +55,7 @@ describe('ShareCard', () => {
     expect((screen.getByRole('button', { name: '立即导出' }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: '打开目录' }) as HTMLButtonElement).disabled).toBe(true);
     expect(mocks.configSet).not.toHaveBeenCalled();
-    expect(screen.getByText(/L0 密文 2/)).toBeTruthy();
+    expect(screen.getByText(/原文库内容 2/)).toBeTruthy();
   });
 
   it('勾选启用 → 调 configSet 并重新拉状态', async () => {

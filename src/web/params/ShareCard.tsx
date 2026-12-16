@@ -4,18 +4,19 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ShareConfig, ShareExportResult, ShareImportResult, ShareStatus } from '../../core/memagent/share/types.ts';
 import { ShareDrawer } from './ShareDrawer.tsx';
 import { ShareUnavailableError, sharePort, type RulePreview, type ShareConfigEnvelope } from './sharePort.ts';
+import { humanErrorText } from '../shared/kernelLoad.tsx';
 
 const fmtTime = (ms: number | null): string => (ms ? new Date(ms).toLocaleString('zh-CN', { hour12: false }) : '未记录');
 
 const REASON_LABEL: Record<string, string> = {
-  l0: 'L0 密文', private: '私密会话', unconfirmed: '未确认', low_stability: '稳定度不足',
+  l0: '原文库内容', private: '私密会话', unconfirmed: '未确认', low_stability: '稳定度不足',
   sensitivity_private: '敏感私密', expired: '已过期', disabled: '停用/越权',
 };
 
 function fmtExcluded(x: Record<string, number> | undefined): string {
   const rows = Object.entries(x ?? {}).filter(([, n]) => n > 0);
   if (rows.length === 0) return '无';
-  return rows.map(([k, n]) => `${REASON_LABEL[k] ?? k} ${n}`).join(' · ');
+  return rows.map(([k, n]) => `${REASON_LABEL[k] ?? '其他'} ${n}`).join(' · ');
 }
 
 export function ShareCard() {
@@ -35,7 +36,7 @@ export function ShareCard() {
       setCfg(c);
       setErr(null);
     } catch (e) {
-      setErr(e instanceof ShareUnavailableError ? e.message : String((e as Error)?.message ?? e));
+      setErr(e instanceof ShareUnavailableError ? e.message : humanErrorText(e));
     }
   }, []);
 
@@ -47,7 +48,7 @@ export function ShareCard() {
       await fn();
       setErr(null);
     } catch (e) {
-      setErr(String((e as Error)?.message ?? e));
+      setErr(humanErrorText(e));
     } finally {
       setBusy(false);
     }
@@ -75,23 +76,23 @@ export function ShareCard() {
         <span style={{ fontSize: 12, color: enabled ? '#0a7' : '#888' }}>{enabled ? '● 已启用' : '○ 未启用'}</span>
       </div>
       <p style={{ fontSize: 13, color: '#555', margin: '8px 0' }}>
-        把已准入的记忆投影成只读文件，供其它 Agent 开工时读取；写回统一走 <code>share_write</code>。
-        <strong>投影不是真源，手改会被下次导出覆盖。</strong>
+        把允许共享的记忆整理成只读文件，供其它 Agent 开工时读取；写回统一由共享写入入口处理。
+        <strong>这些文件只是副本，手改会在下次导出时被覆盖。</strong>
       </p>
 
       {err && <p role="alert" style={{ color: '#b00', fontSize: 13 }}>{err}</p>}
 
       <table style={{ fontSize: 13, marginBottom: 12 }}>
         <tbody>
-          <tr><td style={{ color: '#666', paddingRight: 12 }}>投影根</td><td style={{ fontFamily: 'monospace' }}>{status?.root ?? '未加载'}</td></tr>
-          <tr><td style={{ color: '#666' }}>rev</td><td>{status?.rev ?? '未导出'}</td></tr>
+          <tr><td style={{ color: '#666', paddingRight: 12 }}>共享目录</td><td style={{ fontFamily: 'monospace' }}>{status?.root ?? '未加载'}</td></tr>
+          <tr><td style={{ color: '#666' }}>版本号</td><td>{status?.rev ?? '未导出'}</td></tr>
           <tr><td style={{ color: '#666' }}>上次导出</td><td>{fmtTime(status?.last_export_at ?? null)}（{status?.last_mode ?? '未记录'}）</td></tr>
           <tr>
             <td style={{ color: '#666' }}>状态</td>
             <td>
               {status?.drifted ? '⚠ 检测到外部修改' : '一致'}
-              {status?.degraded?.length ? ` · 降级：${status.degraded.join('、')}` : ''}
-              {status?.last_error ? ` · 上次错误：${status.last_error}` : ''}
+              {status?.degraded?.length ? ' · 部分内容已降级' : ''}
+              {status?.last_error ? ` · 上次出错：${humanErrorText(status.last_error)}` : ''}
             </td>
           </tr>
           <tr>
@@ -119,7 +120,7 @@ export function ShareCard() {
             onChange={(e) => void saveCfg({ auto_export: e.target.value as ShareConfig['auto_export'] })}
           >
             <option value="off">关闭</option>
-            <option value="share_only">仅 share_write 后</option>
+            <option value="share_only">仅在共享写入后</option>
             <option value="all">全部写入后</option>
           </select>
         </label>
@@ -150,8 +151,8 @@ export function ShareCard() {
       {cfg?.errors?.length ? <p style={{ color: '#b00', fontSize: 12 }}>配置告警：{cfg.errors.join('；')}</p> : null}
       {exportReceipt && (
         <p style={{ fontSize: 12, color: '#555' }}>
-          rev {exportReceipt.rev} · 变更 {exportReceipt.changed.length} 个文件 · {exportReceipt.bytes} 字节
-          {exportReceipt.error ? ` · 失败：${exportReceipt.error.message}` : ''}
+          版本 {exportReceipt.rev} · 更新 {exportReceipt.changed.length} 个文件 · {exportReceipt.bytes} 字节
+          {exportReceipt.error ? ` · 失败：${humanErrorText(exportReceipt.error.message)}` : ''}
         </p>
       )}
 

@@ -17,13 +17,14 @@ describe('E6 · 审计广播接线', () => {
     expect(IPC.storageAuditTick).toBe('storage:audit-tick');
   });
 
-  it('main.ts：包装 appendAudit 后按 IPC 常量广播，且只广播白名单动作', () => {
+  it('main.ts：包装 appendAudit 后按 IPC 常量广播，白名单由 auditTick.ts 裁定', () => {
     const main = src('electron/main.ts');
     expect(main).toContain('storage.appendAudit = async');
-    expect(main).toContain('webContents.send(IPC.storageAuditTick');
-    expect(main).toContain("'echo_receipt'");
-    expect(main).toContain("'coverage_gap'");
-    expect(main).toContain("'echo_action'");
+    expect(main).toContain('broadcastAuditTick(record, wins, IPC.storageAuditTick)');
+    const whitelist = src('electron/auditTick.ts');
+    for (const action of ['echo_receipt', 'coverage_gap', 'echo_action']) {
+      expect(whitelist).toContain(`'${action}'`);
+    }
     // 启动自检必须豁免单向广播，否则会在 bootstrap 直接失败（2026-12-16 实机踩到）
     expect(main).toMatch(/missingChannels\(registeredIpcChannels\)\s*\.filter\(\(c\) => !BROADCAST_CHANNELS\.includes\(c\)\)/);
   });

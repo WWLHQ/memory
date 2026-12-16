@@ -144,7 +144,7 @@ describe('RecallHardCard（批次62）', () => {
     mockRole('admin');
     setHost({ state: async () => state({ c: { enabled: true, effective: false } }) });
     render(<RecallHardCard />);
-    await waitFor(() => expect(screen.getByTestId('rh-c-lag')).toHaveTextContent('意图≠生效'));
+    await waitFor(() => expect(screen.getByTestId('rh-c-lag')).toHaveTextContent('已选择和当前生效不一致'));
     expect(screen.getByTestId('rh-c-st')).toHaveTextContent('未启用');
   });
 
@@ -156,11 +156,11 @@ describe('RecallHardCard（批次62）', () => {
     expect(screen.getByTestId('rh-a-st')).toHaveTextContent('未启用');
   });
 
-  test('A 改动后需要重启宿主：横幅明说 hooks 不热加载', async () => {
+  test('A 改动后需要重启宿主：横幅明说「改完要重启宿主才生效」', async () => {
     mockRole('admin');
     setHost({ state: async () => state({ a: { ...BASE_STATE.a, needsRestart: true } }) });
     render(<RecallHardCard />);
-    await waitFor(() => expect(screen.getByTestId('rh-a-restart')).toHaveTextContent('hooks 不热加载'));
+    await waitFor(() => expect(screen.getByTestId('rh-a-restart')).toHaveTextContent('改完要重启宿主才生效'));
   });
 
   test('A 写入后被宿主回写覆盖：明说「再点保存也没用，先退出宿主」，不再骗用户点保存', async () => {
@@ -286,5 +286,14 @@ describe('RecallHardCard（批次62）', () => {
     await userEvent.click(screen.getByTestId('rh-save'));
     await waitFor(() => expect(screen.getByTestId('rh-error')).toHaveTextContent('需要管理员权限'));
     expect(screen.queryByTestId('rh-msg')).toBeNull();
+  });
+
+  test('未登录时主进程只回 {ok:false,error} 没有 config：卡片必须如实报错，不得整页崩', async () => {
+    mockRole(null);
+    // 2026-12-16 生产实测形态：requireSession 失败 → 无 config
+    setHost({ state: async () => ({ ok: false, error: '未登录或会话已过期' }) });
+    render(<RecallHardCard />);
+    await waitFor(() => expect(screen.getByTestId('rh-error')).toHaveTextContent('请先登录'));
+    expect(screen.getByTestId('recall-hard-card')).toBeInTheDocument();
   });
 });

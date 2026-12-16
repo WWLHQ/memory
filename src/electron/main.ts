@@ -27,6 +27,7 @@ import { authorizeStorageMutation } from '../shared/storageMutationAuth.ts';
 import { classifyExternalLink } from '../shared/externalLink.ts';
 import { scanHost } from './hostScan.ts';
 import { IPC, BROADCAST_CHANNELS, missingChannels, handleBootFailure, SHELL_SHORTCUT_CHANNEL, type ShellShortcut } from './ipcChannels.ts';
+import { broadcastAuditTick } from './auditTick.ts';
 import { initAgentProbe, getMonitorStats } from './agentProbe.ts';
 import { sampleSystemUsage } from './systemUsage.ts';
 import { createStorageReadWriteHandlers } from './storageIpc.ts';
@@ -226,6 +227,7 @@ import { knowledgeInvoke } from './knowledgeIpc.ts';
 import type { KbDenseProvider } from './knowledgeVector.ts';
 import { KB_VECTOR_DIM } from '../core/memagent/knowledge/chunkStore.ts';
 import { createSafeStorageCipher } from './notionCipher.ts';
+import { loginVaultInvoke } from './loginVaultIpc.ts';
 import { readFile, appendFile, mkdir, writeFile, copyFile, readdir, unlink, stat } from 'node:fs/promises';
 import { join, extname, normalize, sep, basename, dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -3968,20 +3970,15 @@ async function bootstrap(): Promise<void> {
   l0BackupStore = l0Store;
   storage = new SqliteStorage(DB_PATH, { l0: l0Store, auditPath: AUDIT_PATH, journal: true });
   // E6 收尾：审计追加广播（回执收件箱准实时刷新）。
-  // 只广播侧栏关注的动作，payload 仅 {action, request_id, ts}（不含 detail/正文）；
+  // 白名单与载荷由 auditTick.ts 纯函数统一裁定，payload 仅 {action, request_id, ts}（不含 detail/正文）；
   // 无窗口时静默跳过，广播失败绝不影响审计落盘与业务。
-  const AUDIT_TICK_ACTIONS = new Set([
-    'recall', 'echo_receipt', 'coverage_gap', 'echo_state', 'echo_action',
-    'auto_feedback_decision', 'reflection_feedback', 'echo_profile_card', 'sleep_cycle',
-  ]);
   const rawAppendAudit = storage.appendAudit.bind(storage);
   storage.appendAudit = async (record) => {
     await rawAppendAudit(record);
-    if (!AUDIT_TICK_ACTIONS.has(record.action)) return;
-    const payload = { action: record.action, request_id: record.request_id, ts: record.ts ?? Date.now() };
-    for (const win of BrowserWindow.getAllWindows()) {
-      try { win.webContents.send(IPC.storageAuditTick, payload); } catch { /* 窗口已销毁 */ }
-    }
+    const wins = BrowserWindow.getAllWindows().map((w) => ({
+      send: (channel: string, payload: unknown) => w.webContents.send(channel, payload),
+    }));
+    broadcastAuditTick(record, wins, IPC.storageAuditTick);
   };
   // Phase 1 会话层：同一 SQLite 连接建 sessions/session_turns，不另开第二个库。
   // 建表失败不阻断记忆主链路，但必须显式留痕；会话 IPC 会返回“未初始化”，不伪造空会话。
@@ -4255,6 +4252,37 @@ async function bootstrap(): Promise<void> {
   registerShellIpc();
   registerBackupIpc();
   registerDataRootIpc();
+  // 快速登录凭据库：单一通道；密码/令牌经 safeStorage 加密落盘，明文不出主进程。
+  // performLogin 用解密密码请求本机 /api/login（无 Origin → 本机服务放行），回执不含密码。
+  {
+    const vaultCipher = createSafeStorageCipher(safeStorage);
+    handleIpc(IPC.loginVaultInvoke, (_e, op: unknown, payload: unknown, sessionId?: unknown) =>
+      loginVaultInvoke(op, payload, sessionId, {
+        dataRoot: USER_DATA,
+        cipher: vaultCipher,
+        now: () => Date.now(),
+        requireSession: (sid) => {
+          const gate = requireSession(sid, IPC.loginVaultInvoke);
+          return gate.ok ? { ok: true, ctx: gate.ctx } : { ok: false, code: gate.code, error: gate.error };
+        },
+        performLogin: async (account, password, form) => {
+          try {
+            const res = await fetch(`http://127.0.0.1:${MIRROR_PORT}/api/login`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ account, password, form }),
+            });
+            const body = await res.json().catch(() => ({})) as {
+              context?: TenantContext; sessionId?: string; reason?: string; remaining?: number; lockedUntil?: number;
+            };
+            if (res.ok && body.context) return { ok: true, context: body.context, sessionId: body.sessionId };
+            return { ok: false, reason: body.reason ?? `http_${res.status}`, remaining: body.remaining, lockedUntil: body.lockedUntil };
+          } catch (e) {
+            return { ok: false, reason: `backend_unreachable: ${String((e as Error)?.message ?? e)}` };
+          }
+        },
+      }));
+  }
   // 知识库接入页：单一 op 通道；读状态开放，写操作在 knowledgeInvoke 内逐 op 过会话闸门。
   handleIpc(IPC.kbInvoke, (_e, op: unknown, payload: unknown, sessionId?: unknown) =>
     knowledgeInvoke(op, {

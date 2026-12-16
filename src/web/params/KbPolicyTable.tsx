@@ -9,9 +9,9 @@ export function KbPolicyTable() {
   const rows = kernelKbPolicies();
   return (
     <div className="card" data-testid="kb-table">
-      <div className="note">只读 · 内核 <code>policyFor(category)</code></div>
+      <div className="note">只读 · 系统当前生效的分类策略（改不了）</div>
       <div className="note dim" data-testid="kb-honesty-note">
-        † 未启用 · 合并取 <code>auto_merge</code>；归档阈值内核未使用该值（仅偏好）
+        † 尚未启用 · 是否合并看「自动整理」开关；归档天数暂未真正生效（仅作记录）
       </div>
       <table className="ltable">
         <thead>

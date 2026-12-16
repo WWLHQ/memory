@@ -613,6 +613,14 @@ const shell = {
   },
 };
 
+// 快速登录凭据库：单一通道 + op 白名单；密码/令牌不出主进程，渲染层只拿账号视图与登录回执。
+const loginVault = {
+  invoke: (op: string, payload?: unknown, sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.loginVaultInvoke, op, payload ?? {}, sessionId ?? sidArg()) as Promise<{
+      ok: boolean; data?: unknown; error?: string; code?: string;
+    }>,
+};
+
 // KB-MOUNT 知识库接入页（P1–P3）：单一通道 + op 白名单；不向渲染层暴露 fs 或 dataRoot 写权限。
 const knowledge = {
   invoke: (op: string, payload?: unknown, sessionId?: string | null) =>
@@ -647,4 +655,4 @@ const share = {
     }>,
 };
 
-contextBridge.exposeInMainWorld('api', { storage, echo, reflect, lifecycle, personal, share, knowledge, hostScan, hostAgentDetect, tenant, ownerBindings, mcpClients, collector, trae, sessions, chatExports, webchatExport, webchatAudit, webchatPurge, webchatExt, backup, dataRoot, log, recallWarmup, l0, setup, legacy, ledgerReset, rulesRejudge, ledgerFields, refineQueue, sync, llm, recallHard, appShell, webchatAuto, monitor, system, shell });
+contextBridge.exposeInMainWorld('api', { storage, echo, reflect, lifecycle, personal, share, loginVault, knowledge, hostScan, hostAgentDetect, tenant, ownerBindings, mcpClients, collector, trae, sessions, chatExports, webchatExport, webchatAudit, webchatPurge, webchatExt, backup, dataRoot, log, recallWarmup, l0, setup, legacy, ledgerReset, rulesRejudge, ledgerFields, refineQueue, sync, llm, recallHard, appShell, webchatAuto, monitor, system, shell });

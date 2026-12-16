@@ -66,7 +66,7 @@ export function RefineQueueCard() {
         : action === 'retry'
           ? await refineQueueRetryFailed()
           : await refineQueueSetEnabled(next === true);
-      if (!r.ok || !r.view) { setErr(r.error ?? '操作没有回执'); return; }
+      if (!r.ok || !r.view) { setErr(r.error ?? '操作未生效，请重试'); return; }
       setSummary(r.view.summary);
       setEngine(r.view.engine);
       if (action === 'backfill') {
@@ -89,14 +89,14 @@ export function RefineQueueCard() {
     setMsg(null);
     try {
       const r = await refineQueueSetCap(enabled, rows);
-      if (!r.ok || !r.view) { setErr(r.error ?? '设置额度没有回执'); return; }
+      if (!r.ok || !r.view) { setErr(r.error ?? '额度设置未生效，请重试'); return; }
       setSummary(r.view.summary);
       setEngine(r.view.engine);
       // 落盘成功：草稿已等于持久值，解除「手打中」闸门，后续轮询可正常回填框值
       capDirty.current = false;
       setMsg(r.view.summary.cap_enabled
-        ? `已设为限额：每自然日最多补炼 ${r.view.summary.cap_rows} 行`
-        : '已设为不限额：今日不按行数截断，pending 会一直排空（唯一约束仍是单条 ≤3 引擎与模型吞吐）');
+        ? `已设为限额：每天最多精炼 ${r.view.summary.cap_rows} 行`
+        : '已设为不限额：今天不按行数截断，待精炼的会一直排到完（仍受单条 ≤3 引擎与模型速度限制）');
     } finally {
       setBusy(false);
     }
@@ -104,7 +104,7 @@ export function RefineQueueCard() {
 
   return (
     <div className="card" data-testid="refine-card">
-      <div className="section-title">L2–L6 后台补炼队列（写入只落 L0+L1，深层在后台炼）</div>
+      <div className="section-title">后台精炼队列（先存原文和摘要，深层整理在后台慢慢做）</div>
       {!available ? (
         <div className="note" data-testid="refine-unavailable">{err ?? '补炼队列不可用'}</div>
       ) : (
@@ -115,13 +115,13 @@ export function RefineQueueCard() {
           {engine && !engine.usable && (
             <div className="note" data-testid="refine-engine-warn" style={{ color: 'var(--warn)' }}>
               {engine.loaded
-                ? '引擎不可用 · 只排不炼、不扣额度'
-                : '网关未加载 · 不判失败'}
+                ? '模型服务暂不可用 · 只排队不精炼、不扣额度'
+                : '模型服务未就绪 · 暂停处理，不算失败'}
             </div>
           )}
           {summary ? (
             <div className="note" data-testid="refine-summary">
-              待补炼 <b>{summary.pending}</b> · 已炼成 {summary.done} · 失败 <b>{summary.failed}</b> · 跳过 {summary.skipped}
+              待精炼 <b>{summary.pending}</b> · 已精炼 {summary.done} · 失败 <b>{summary.failed}</b> · 跳过 {summary.skipped}
               <br />
               今日已用 {summary.day_rows} 行
               {summary.cap_enabled
@@ -146,10 +146,10 @@ export function RefineQueueCard() {
                 disabled={!isAdmin || busy || !summary}
                 onChange={(e) => void run('toggle', e.target.checked)}
               />{' '}
-              开启后台补炼
+              开启后台精炼
             </label>
             <button type="button" className="btn" data-testid="refine-backfill" disabled={!isAdmin || busy} onClick={() => void run('backfill')}>
-              把存量入队补炼
+              把已有记忆加入精炼
             </button>
             <button
               type="button"
@@ -189,7 +189,7 @@ export function RefineQueueCard() {
               value={capDraft}
               disabled={!isAdmin || busy || !(summary?.cap_enabled ?? false)}
               onChange={(e) => { capDirty.current = true; setCapDraft(e.target.value); }}
-              aria-label="每自然日最多补炼行数"
+              aria-label="每天最多精炼行数"
             />{' '}
             行 / 日
             <button

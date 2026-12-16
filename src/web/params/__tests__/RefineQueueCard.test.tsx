@@ -81,7 +81,7 @@ describe('RefineQueueCard（批次39）', () => {
     render(<RefineQueueCard />);
     await waitFor(() => expect(screen.getByTestId('refine-summary').textContent).toContain('1585'));
     const text = screen.getByTestId('refine-summary').textContent!;
-    expect(text).toContain('已炼成 3');
+    expect(text).toContain('已精炼 3');
     expect(text).toContain('限额 500');
     expect(text).toContain('剩余 495');
     expect(text).toContain('21:30:00'); // updated_at 按 UTC+08:00 显示
@@ -224,14 +224,14 @@ describe('RefineQueueCard（批次39）', () => {
     mockRole('admin');
     setHost({ state: async () => view({ engine: { loaded: true, usable: false } }) });
     render(<RefineQueueCard />);
-    await waitFor(() => expect(screen.getByTestId('refine-engine-warn').textContent).toContain('只排不炼'));
+    await waitFor(() => expect(screen.getByTestId('refine-engine-warn').textContent).toContain('只排队不精炼'));
   });
 
   test('主进程拒绝：显示真实原因（需要管理员/会话失效），不假装 0 待炼', async () => {
     mockRole('member');
     setHost({ state: async () => ({ ok: false, error: '需要登录会话' }) });
     render(<RefineQueueCard />);
-    await waitFor(() => expect(screen.getByTestId('refine-error').textContent).toContain('需要登录会话'));
+    await waitFor(() => expect(screen.getByTestId('refine-error').textContent).toContain('请先登录'));
     expect(screen.queryByTestId('refine-summary')).toBeNull();
   });
 });

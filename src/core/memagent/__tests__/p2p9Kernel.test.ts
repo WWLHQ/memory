@@ -92,6 +92,8 @@ describe('P2-9-③ growth:v1 命名空间与整块回退', () => {
       category: 'preference' as const, layer: 'L1' as const, content: '', decay_class: 'hot' as const,
       pinned: true, locked: false, version: 1, created_at: 1, updated_at: 1 };
     expect(modeDispatchFromLedger([{ ...base, content: 'growth:v1:{"weights":{}}' }]).status).toBe('absent');
+    // 生长页整份保存会把默认值写成 mode_dispatch:null：等价「没有自定义」，不得误报 fallback
+    expect(modeDispatchFromLedger([{ ...base, content: `growth:v1:${JSON.stringify({ mode_dispatch: null, weights: {} })}` }]).status).toBe('absent');
     expect(modeDispatchFromLedger([{ ...base, content: `growth:v1:${JSON.stringify({ mode_dispatch: { hit_threshold: 99 } })}` }]).status).toBe('fallback');
     expect(modeDispatchFromLedger([{ ...base, content: `growth:v1:${JSON.stringify({ mode_dispatch: snapshot() })}` }]).status).toBe('applied');
   });

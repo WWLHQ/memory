@@ -15,7 +15,7 @@ import {
   runEvolutionRound, runRollbackCheck,
   type LoopResult, type RollbackCheckResult,
 } from '../../core/memagent/evolution/loop.ts';
-import type { EvolutionMode, GrowthConfig } from '../../shared/growthConfig.ts';
+import type { EvolutionMode, EchoLoopConfig, GrowthConfig } from '../../shared/growthConfig.ts';
 import type { GrowthAuditEntry } from './types.ts';
 interface GrowthCtx {
   ma: MemAgent;
@@ -52,6 +52,31 @@ export async function coreLoadGrowthAudit(): Promise<GrowthAuditEntry[]> {
 export async function coreLoadGrowthConfig(): Promise<GrowthConfig> {
   const { storage } = await getCtx();
   return growthConfigFromLedger(await storage.listMemories({}));
+}
+
+/**
+ * ECHO-LOOP v2 上线开关（E4 收尾）：读账本现值。
+ * 读的是 growth:v1 归一后的 echo（旧账本无该段 → 默认值），不额外造默认表。
+ */
+export async function coreLoadEchoConfig(): Promise<EchoLoopConfig> {
+  const { storage } = getCtx();
+  return growthConfigFromLedger(await storage.listMemories({})).echo;
+}
+
+/**
+ * 保存回显闭环开关：走唯一写入口 saveGrowthConfigToLedger（param_save 审计 + version+1），
+ * 其余配置块整份继承账本现值，改开关不会顺带重置权重/调度/分流。
+ */
+export async function coreSaveEchoConfig(
+  echo: EchoLoopConfig, requestId: string,
+): Promise<{ request_id: string; version: number }> {
+  const { storage } = getCtx();
+  const tenant = getTenant();
+  const ledger = growthConfigFromLedger(await storage.listMemories({}));
+  const saved = await saveGrowthConfigToLedger(storage, { ...ledger, echo }, {
+    requestId, form: 'web', enterpriseId: tenant.enterprise_id, teamId: tenant.team_id,
+  });
+  return { request_id: requestId, version: saved.version };
 }
 
 /**

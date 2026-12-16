@@ -3,6 +3,7 @@
 // 浏览器模式无主进程 → available()=false，页面如实显示「不可用」，绝不用页面内存对象冒充真队列。
 import { hostCall, hostCapability } from '../../desktop/hostBridge.ts';
 import { getStoredSessionId } from '../Home/crossTabAuth.ts';
+import { humanErrorText } from '../shared/kernelLoad.tsx';
 
 export interface RefineQueueSummary {
   enabled: boolean;
@@ -98,12 +99,12 @@ export interface RefineResult {
   retried?: number;
 }
 
-const noHost = '当前不是桌面宿主环境：补炼队列由主进程维护，浏览器模式没有它';
+const noHost = '请在桌面端里打开本页：浏览器里看不到后台精炼队列';
 
 function toResult(r: RefineReply | null | undefined, action: string): RefineResult {
-  if (!r) return { ok: false, view: null, error: `${action}：主进程没有回执（宿主桥可能不可用）` };
+  if (!r) return { ok: false, view: null, error: '操作没有生效，请重试' };
   if (r.ok !== true || !r.summary || !r.engine) {
-    return { ok: false, view: null, error: r.error ?? `${action}失败（需要管理员权限？）` };
+    return { ok: false, view: null, error: humanErrorText(r.error ?? `${action}失败（需要管理员权限）`) };
   }
   return {
     ok: true,
@@ -121,7 +122,7 @@ async function call(method: RefineMethod, args: unknown[], action: string): Prom
   try {
     return toResult(await hostCall<RefineReply>(method, [...args, getStoredSessionId()]), action);
   } catch (e) {
-    return { ok: false, view: null, error: String((e as Error)?.message ?? e) };
+    return { ok: false, view: null, error: humanErrorText(e) };
   }
 }
 

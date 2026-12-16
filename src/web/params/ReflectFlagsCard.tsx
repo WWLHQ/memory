@@ -75,8 +75,8 @@ export function ReflectFlagsCard({ cfg, onChange, onRollback }: Props) {
         onToggle={(on) => set({ include_derived: on }, `反思允许携带观点层=${onOff(on)}`)}
       />
 
-      <div className="row" role="radiogroup" aria-label="反思灰度档位">
-        <label>灰度档位</label>
+      <div className="row" role="radiogroup" aria-label="反思开放范围">
+        <label>开放范围</label>
         {(Object.keys(RING_LABEL) as ReflectRing[]).map((ring) => (
           <label key={ring} style={{ marginRight: 10 }}>
             <input
@@ -95,7 +95,7 @@ export function ReflectFlagsCard({ cfg, onChange, onRollback }: Props) {
       {/* 2026-12-09（用户要求）：是否开启后台自动反思由用户在这里决定，不再只能改配置文件 */}
       <ToggleRow
         label="后台自动反思" testId="reflect-auto-shadow" checked={r.shadow_sample > 0}
-        hint="每 60 秒扫最近 10 分钟的召回，按下方比例自动发起反思（会消耗模型 token）；关闭 = 只保留手动与 Agent 调用"
+        hint="每 60 秒扫最近 10 分钟的召回，按下方比例自动发起反思（会消耗模型用量并计入费用）；关闭 = 只保留手动与 Agent 调用"
         onToggle={(on) => {
           const next = on ? (r.shadow_sample > 0 ? r.shadow_sample : 20) : 0;
           set({ shadow_sample: next }, `反思后台自动反思=${on ? `开（${next}%）` : '关'}`);
@@ -112,7 +112,7 @@ export function ReflectFlagsCard({ cfg, onChange, onRollback }: Props) {
             set({ shadow_sample: value }, `反思后台抽样=${value}%`);
           }}
         />
-        <span className="dim">%（0 = 不抽样；只写 shadow 审计，不影响前台请求）</span>
+        <span className="dim">%（0 = 不抽样；只写观察记录，不影响前台请求）</span>
       </div>
 
       <div className="row">
@@ -143,7 +143,7 @@ export function ReflectFlagsCard({ cfg, onChange, onRollback }: Props) {
         />
       </div>
       <div className="note" data-testid="reflect-webhook-note">
-        反思成功后在本地 outbox 留一条事件（只含计数与项目，不含回答正文），配了地址才投递；失败自动退避重试，最多 5 次。
+        反思成功后先在本地留一条通知记录（只含次数与项目，不含回答正文），配了地址才推送；推送失败会自动重试，最多 5 次。
       </div>
 
       {canRollback && (
@@ -152,7 +152,7 @@ export function ReflectFlagsCard({ cfg, onChange, onRollback }: Props) {
           <button type="button" data-testid="reflect-ring-rollback" onClick={onRollback}>
             回退到上一档（{RING_LABEL[r.ring_prev as ReflectRing]}）
           </button>
-          <span className="dim">点击立即保存并回到上一档，便于灰度出问题时一键收口</span>
+          <span className="dim">点击立即保存并回到上一档，出问题时可一键恢复</span>
         </div>
       )}
 

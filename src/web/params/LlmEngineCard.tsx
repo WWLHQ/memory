@@ -27,10 +27,10 @@ function blockedText(b: { model: string; reason: string; until: number }): strin
 }
 
 function probeText(e: LlmEngineView): string {
-  if (e.lastProbeAt === null) return '尚未拨测';
+  if (e.lastProbeAt === null) return '尚未测速';
   const at = new Date(e.lastProbeAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
-  if (e.lastProbeOk === true) return `上次拨测 ${at} ✅ ${e.lastLatencyMs ?? '?'}ms`;
-  return `上次拨测 ${at} ❌ 失败`;
+  if (e.lastProbeOk === true) return `上次测速 ${at} ✅ ${e.lastLatencyMs ?? '?'} 毫秒`;
+  return `上次测速 ${at} ❌ 失败`;
 }
 
 function EngineRow(props: {
@@ -75,7 +75,7 @@ function EngineRow(props: {
           <b>{draft.name || engine.name}</b>
         </label>
         {props.rank !== null && <span className="badge p2" data-testid={`llm-engine-${engine.id}-rank`}>调用顺序 {props.rank}</span>}
-        <span className="dim" style={{ fontSize: 11 }}>{local ? '本地端点 · 无需密钥' : '云端端点 · 需 API Key'}</span>
+        <span className="dim" style={{ fontSize: 11 }}>{local ? '本机地址 · 无需密钥' : '云端服务 · 需要密钥'}</span>
         <span className="dim" style={{ fontSize: 11 }} data-testid={`llm-engine-${engine.id}-probe`}>{probeText(engine)}</span>
         <button type="button" className="btn" data-testid={`llm-engine-${engine.id}-remove`} disabled={!isAdmin || props.busy}
           title="从列表移除该引擎（不清除已保存的密钥文件）" onClick={props.onRemove}>移除</button>
@@ -92,10 +92,10 @@ function EngineRow(props: {
             placeholder="如 qwen2.5:7b / deepseek-chat" onChange={(e) => onDraft({ model: e.target.value })} />
         </div>
         <div>
-          <div style={{ fontSize: 11, color: 'var(--muted)' }}>连通拨测（真实 HTTP，延时参与排序）</div>
+          <div style={{ fontSize: 11, color: 'var(--muted)' }}>真实测速（响应越快，调用越靠前）</div>
           <div className="row" style={{ gap: 6, alignItems: 'center' }}>
             <button type="button" className="btn" data-testid={`llm-engine-${engine.id}-test`} disabled={!isAdmin || props.testing}
-              onClick={props.onTest}>{props.testing ? '拨测中…' : '测试连通'}</button>
+              onClick={props.onTest}>{props.testing ? '测速中…' : '测试连通'}</button>
             {props.testResult && (
               <span className="dim" style={{ fontSize: 11 }} data-testid={`llm-engine-${engine.id}-test-result`}>
                 {props.testResult.ok
@@ -184,7 +184,7 @@ export function LlmEngineCard() {
     ]);
     setDrafts((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !touched.has(id))));
     setKeys({});
-    show(okMsg ?? (r.view?.usable ? '已保存：写入记忆将逐层生成 L2–L6（按拨测延时排队调用）。' : '已保存（当前无可启用引擎，写入仍只落 L1）。'));
+    show(okMsg ?? (r.view?.usable ? '已保存：写记忆时会自动整理成更深层摘要（按测速结果排队调用）。' : '已保存（当前没有可用模型，只保存原文和摘要）。'));
     return true;
   }
 
@@ -204,7 +204,7 @@ export function LlmEngineCard() {
       <div className="card" data-testid="llm-engine-card" style={{ opacity: 0.6 }}>
         <b>🧠 LLM 精炼引擎</b>
         <div className="note">
-          LLM 网关仅在桌面壳（Electron）可用；当前浏览器模式只落 L1。
+          模型调用仅在桌面版可用；当前浏览器模式只保存原文和摘要。
         </div>
       </div>
     );
@@ -237,8 +237,8 @@ export function LlmEngineCard() {
     <div className="card" data-testid="llm-engine-card">
       <b>🧠 LLM 精炼引擎</b>
       <div className="note">
-        写记忆逐层生成 L2–L6；按最近拨测延时排队，失败回退。网关：{view.usable ? '已启用' : '未启用（只落 L1）'}。
-        「测试连通」不要求先勾选「启用」，启用并保存后才参与排队。
+        写记忆时自动逐层整理；按最近测速结果排队，失败会回退。状态：{view.usable ? '已启用' : '未启用（只保存原文和摘要）'}。
+        「测试连通」不要求先勾选「启用」，启用并保存后才会参与排队。
       </div>
       {!isAdmin && (
         <div className="note" data-testid="llm-admin-required" style={{ color: 'var(--warn, #b8860b)' }}>
@@ -248,7 +248,7 @@ export function LlmEngineCard() {
       )}
 
       {view.engines.length === 0 && (
-        <div className="note" data-testid="llm-no-engine">还没有引擎：用下方「添加其他厂商 API」或预设快选添加。</div>
+        <div className="note" data-testid="llm-no-engine">还没有模型服务：用下方「添加其他模型服务」或预设快选添加。</div>
       )}
 
       <div
@@ -260,7 +260,7 @@ export function LlmEngineCard() {
         }}
       >
         <div>
-          <div style={{ fontSize: 12, fontWeight: 600 }}>➕ 添加其他厂商 API（任意 OpenAI 兼容服务）</div>
+          <div style={{ fontSize: 12, fontWeight: 600 }}>➕ 添加其他模型服务（兼容常见对话接口）</div>
           <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
             <input data-testid="llm-add-custom-name" style={{ width: 130 }} placeholder="名称，如 内部网关" value={custom.name}
               disabled={!isAdmin || busy} onChange={(e) => setCustom({ ...custom, name: e.target.value })} />
@@ -269,7 +269,7 @@ export function LlmEngineCard() {
             <input data-testid="llm-add-custom-model" style={{ width: 150 }} placeholder="模型名（可留空后补）" value={custom.model}
               disabled={!isAdmin || busy} onChange={(e) => setCustom({ ...custom, model: e.target.value })} />
             <button type="button" className="btn primary" data-testid="llm-add-custom" disabled={!isAdmin || busy || !custom.name.trim() || !custom.baseURL.trim()}
-              onClick={() => { void apply({ add: { ...custom } }, '已添加自定义引擎，可点「测试连通」真实拨测。'); setCustom({ name: '', baseURL: '', model: '' }); }}>
+              onClick={() => { void apply({ add: { ...custom } }, '已添加，可点「测试连通」实际测一下。'); setCustom({ name: '', baseURL: '', model: '' }); }}>
               ＋ 添加引擎
             </button>
           </div>
@@ -317,7 +317,7 @@ export function LlmEngineCard() {
           {busy ? '保存中…' : '保存 LLM 配置'}
         </button>
         <span className="dim" style={{ fontSize: 11 }}>
-          配置存 <code>llm-config.json</code>（不含密钥）；各引擎 Key 统一存 <code>llm-keys.json</code>（0600，仅主进程可读）。
+          设置保存在本机（不含密钥）；各服务的密钥单独保存，只有本程序能读取，不会写进日志。
         </span>
       </div>
     </div>

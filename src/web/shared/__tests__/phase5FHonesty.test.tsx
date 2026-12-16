@@ -89,13 +89,13 @@ describe('5-F / ① 金额与预算单位口径（阶段4-D 遗留）', () => {
     expect(s).toContain('📅 今日消费 ');
   });
 
-  it('参数页成本单价标「预算单位 t」并说明非厂商账单', () => {
+  it('参数页成本单价标明按用量计费并说明不是厂商账单', () => {
     render(<NormalConfigCard cfg={DEFAULT_CONFIG} onChange={() => {}} />);
-    expect(screen.getByTestId('normal-config')).toHaveTextContent('预算单位 t');
-    expect(screen.getByTestId('normal-config')).toHaveTextContent('非厂商账单');
+    expect(screen.getByTestId('normal-config')).toHaveTextContent('每百万用量单价（元）');
+    expect(screen.getByTestId('normal-config')).toHaveTextContent('不是厂商账单');
     const s = src('src/web/params/NormalConfigCard.tsx');
     expect(s).not.toContain('百万 token');
-    expect(s).toContain('百万预算单位 t');
+    expect(s).toContain('百万用量');
   });
 
   it('源码声明杀手：RecallMoney 注释 + estTokens 口径 + 精确断言同步不回流', () => {

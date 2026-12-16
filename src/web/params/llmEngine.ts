@@ -3,6 +3,7 @@
 // 密钥只在 patch.key.value 里出现一次（主进程写 0600 文件），任何返回值只带 keySet 布尔，不带密钥本体。
 import { hostCall } from '../../desktop/hostBridge.ts';
 import { hostLlmAvailable, applyHostLlmSnapshot, type LlmGatewaySnapshot } from '../hostLlm.ts';
+import { humanErrorText } from '../shared/kernelLoad.tsx';
 import { getStoredSessionId } from '../Home/crossTabAuth.ts';
 
 /** 与主进程 llmGateway.LlmConfigPatch 同形 */
@@ -57,7 +58,7 @@ export async function llmGetConfig(): Promise<{ view: LlmGatewaySnapshot | null;
       ? { view, error: null }
       : { view: null, error: '主进程未返回引擎列表（登录会话可能已失效，请重新登录后重试）' };
   } catch (e) {
-    return { view: null, error: String((e as Error)?.message ?? e) };
+    return { view: null, error: humanErrorText(e) };
   }
 }
 
@@ -67,10 +68,10 @@ export async function llmSaveConfig(
 ): Promise<{ ok: boolean; view?: LlmGatewaySnapshot; error?: string }> {
   try {
     const r = await hostCall<LlmGatewaySnapshot & { ok: boolean; error?: string }>('llm:configSet', [patch, getStoredSessionId()]);
-    if (!r.ok) return { ok: false, error: r.error ?? '保存失败（需要管理员权限）' };
+    if (!r.ok) return { ok: false, error: humanErrorText(r.error ?? '保存失败（需要管理员权限）') };
     return { ok: true, view: toView(r) ?? undefined };
   } catch (e) {
-    return { ok: false, error: String((e as Error)?.message ?? e) };
+    return { ok: false, error: humanErrorText(e) };
   }
 }
 
@@ -79,6 +80,6 @@ export async function llmTestEngine(engineId: string): Promise<LlmTestResult> {
   try {
     return await hostCall<LlmTestResult>('llm:test', [engineId, getStoredSessionId()]);
   } catch (e) {
-    return { ok: false, error: String((e as Error)?.message ?? e) };
+    return { ok: false, error: humanErrorText(e) };
   }
 }

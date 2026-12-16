@@ -5,6 +5,7 @@ import { fetchMirrorIntegrity, type MirrorIntegrityView } from '../security/acco
 import { getTenant } from '../kernel.ts';
 import { syncChannels, type SyncChannelsView } from '../sync/coreSyncPage.ts';
 import { requestShellView } from '../shared/shellNavigate.ts';
+import { humanErrorText } from '../shared/kernelLoad.tsx';
 
 function syncErrorText(view: SyncChannelsView): string {
   if (/宿主能力不可用|非桌面壳环境/.test(view.error ?? '') || view.code === 'E_SYNC_HUB_UNREACHABLE') {
@@ -25,14 +26,14 @@ export function AuditSyncCard() {
     return () => { alive = false; };
   }, []);
 
-  const sealError = seal?.error;
+  const sealError = seal?.error ? humanErrorText(seal.error) : null;
   const needSeal = Boolean(sealError || (seal && seal.legacy_unsealed > 0));
   const syncErr = sync ? syncErrorText(sync) : '';
 
   return (
     <div className="card" data-testid="audit-sync-card">
       <div className="params-kv" data-testid="params-audit-seal">
-        <span className="k">签名封存</span>
+        <span className="k">记录防篡改校验</span>
         <span className="v">
           {seal === null ? (
             <span className="params-muted">读取中</span>
@@ -40,8 +41,8 @@ export function AuditSyncCard() {
             <span className="params-bad" data-testid="params-audit-seal-state" title={sealError}>读取失败：{sealError}</span>
           ) : (
             <span data-testid="params-audit-seal-state">
-              <span className="params-badge ok">已封存 {seal.sealed}</span>
-              {seal.legacy_unsealed > 0 && <span className="params-badge warn">未签名 {seal.legacy_unsealed}</span>}
+              <span className="params-badge ok">已校验 {seal.sealed}</span>
+              {seal.legacy_unsealed > 0 && <span className="params-badge warn">待校验 {seal.legacy_unsealed}</span>}
             </span>
           )}
         </span>
@@ -51,17 +52,17 @@ export function AuditSyncCard() {
       </div>
 
       <div className="params-kv" data-testid="sync-tenant">
-        <span className="k">当前租户</span>
+        <span className="k">当前身份</span>
         <span className="v params-chips">
           <span className="params-chip">{tenant.enterprise_id}</span>
           <span className="params-chip">{tenant.team_id}</span>
           <span className="params-chip">{tenant.user_id}</span>
         </span>
-        <span className="params-muted">内核下发</span>
+        <span className="params-muted">登录后自动带出</span>
       </div>
 
       <div className="params-kv" data-testid="param-group-sync">
-        <span className="k">同步中枢</span>
+        <span className="k">云端同步</span>
         <span className="v" data-testid="sync-hub-state">
           {sync === null ? (
             <span className="params-muted">读取中</span>
@@ -74,7 +75,7 @@ export function AuditSyncCard() {
             </>
           )}
         </span>
-        <span className="params-muted">L0 不同步</span>
+        <span className="params-muted">原文库不同步</span>
       </div>
     </div>
   );

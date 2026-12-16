@@ -34,6 +34,7 @@ export function humanErrorText(e: unknown): string {
   const s = raw.toLowerCase();
 
   if (/需要登录|未登录|会话.{0,8}(过期|失效)|e_auth_session|\b401\b/.test(s)) return '请先登录，登录后即可查看';
+  if (/eacces|permission denied|拒绝访问|无权限|没有权限/.test(s)) return '没有权限执行此操作，请确认当前账号有管理员权限';
   if (/timeout|超时|未回话|aborted?|e_ipc_timeout/.test(s)) return '本机服务响应超时，请重试';
   if (/e_ledger_locked|e_storage_locked|账本.{0,8}锁定|库被.{0,12}锁定|\blocked\b/.test(s)) return '账本暂时被占用，请稍后重试';
   if (/e_l0_locked|写密钥.{0,8}(锁|未解锁)/.test(s)) return '写密钥未解锁，请先解锁';
@@ -48,6 +49,8 @@ export function humanErrorText(e: unknown): string {
     .replace(/^(?:error|typeerror|referenceerror)\s*:\s*/i, '')
     .trim();
   text = text.replace(/^(?:error|typeerror)\s*:\s*/i, '').trim();
+  // 去掉 `EPERM:` / `ENOENT:` 这类系统错误前缀，只留后面那句原因
+  text = text.replace(/^[A-Z]{2,}:\s*/, '').trim();
   // 内核常抛 `[E_XXX] 中文原因`：错误码丢掉，后面那句人话留着
   text = text.replace(/^\[?E_[A-Z0-9_]+\]?\s*[:：-]?\s*/i, '').trim();
 

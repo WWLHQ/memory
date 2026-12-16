@@ -2,6 +2,7 @@
 // 纯浏览器没有桌面壳 → 如实报不可用，不在页面里伪造本地投影。
 import { hostCall, hostCapability } from '../../desktop/hostBridge.ts';
 import { currentSessionId } from '../shared/session.ts';
+import { humanErrorText } from '../shared/kernelLoad.tsx';
 import type { ShareConfig, ShareExportResult, ShareImportResult, ShareStatus } from '../../core/memagent/share/types.ts';
 
 interface Envelope<T> {
@@ -20,7 +21,7 @@ async function invoke<T>(op: string, payload: Record<string, unknown> = {}): Pro
   const body = await hostCall<Envelope<T>>('share:invoke', [op, payload, currentSessionId()]);
   if (!body) throw new ShareUnavailableError('主进程无响应');
   if (body.ok) return body.data as T;
-  throw new Error(body.code ? `${body.error ?? '共享操作失败'}（${body.code}）` : (body.error ?? '共享操作失败'));
+  throw new Error(humanErrorText(body.error ?? '共享操作失败'));
 }
 
 export interface ShareConfigEnvelope {

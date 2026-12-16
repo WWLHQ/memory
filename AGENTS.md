@@ -178,6 +178,7 @@ npm run test:gate       # 全量测试门禁：4 分片串行，仅原生崩溃 
 5. **审计成对**：成功的写操作要能在内核账本或 home 审计中查到（`request_id` 可回查）。
 6. **测试同步**：修 bug 先写失败用例；新能力至少覆盖正常/拒绝/边界三条路径；E2E 断言打到真实后端。
 7. **外科手术式修改**：只改必要文件，不动无关代码；不引入无需求的抽象/兼容层。
+8. **界面只说人话（2026-12-16 用户约定）**：UI 可见文案禁止出现内部参数名/命名空间/工具名/文件路径式标识（如 `param_save`、`growth:v1.echo`、`params:v1`、`share_write`、`policyFor`、`E_XXX`）与原始报错包装（如 `Error invoking remote method 'backup:getConfig': Error`）；报错一律经 `humanErrorText` 剥离包装、用大白话给出下一步，原始细节只写日志。
 
 ## 8. 门禁与交付
 

@@ -39,7 +39,7 @@ describe('ParamsPage (P5-T4 编排)', () => {
     fireEvent.click(screen.getByTestId('speed-fast'));
     expect(screen.getByTestId('changed-list')).toHaveTextContent(/遗忘速度=快/);
     fireEvent.click(screen.getByTestId('save-btn'));
-    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent(/req_/));
+    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('已保存全局参数'));
   });
 
   it('权重和≠1 时保存被拦截', async () => {
@@ -93,7 +93,7 @@ describe('ParamsPage × 内核持久化（preference 快照）', () => {
     await waitFor(() => expect(screen.getByTestId('speed-mid')).toBeChecked());
     fireEvent.click(screen.getByTestId('speed-fast'));
     fireEvent.click(screen.getByTestId('save-btn'));
-    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent(/req_/));
+    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('已保存全局参数'));
     first.unmount();
 
     // 快照真写内核（getPrefs 口径：preference + user_id=system）
@@ -120,10 +120,10 @@ describe('ParamsPage × 反代理单价/配额（批次48 A16）', () => {
 
     fireEvent.change(screen.getByTestId('proxy-price'), { target: { value: '0.02' } });
     fireEvent.change(screen.getByTestId('proxy-quota'), { target: { value: '5000' } });
-    expect(screen.getByTestId('changed-list')).toHaveTextContent(/反代理单价/);
-    expect(screen.getByTestId('changed-list')).toHaveTextContent(/反代理日配额/);
+    expect(screen.getByTestId('changed-list')).toHaveTextContent(/中转单价/);
+    expect(screen.getByTestId('changed-list')).toHaveTextContent(/中转每日上限/);
     fireEvent.click(screen.getByTestId('save-btn'));
-    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent(/req_/));
+    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('已保存全局参数'));
     // 保存即刻把新值交给内核 provider（不依赖后续 reload；写路径 routeProxy 同口径）
     expect(getHostProxyAccounting()).toEqual({ price_cny_per_kcall: 0.02, daily_quota: 5000 });
     first.unmount();
@@ -151,7 +151,7 @@ describe('ParamsPage × 成本单价（批次11）', () => {
     fireEvent.change(screen.getByTestId('cost-price'), { target: { value: '10' } });
     expect(screen.getByTestId('changed-list')).toHaveTextContent(/成本单价/);
     fireEvent.click(screen.getByTestId('save-btn'));
-    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent(/req_/));
+    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('已保存全局参数'));
     first.unmount();
 
     expect((await coreLoadParams())!.cfg.cost_cny_per_mtok).toBe(10);
@@ -160,7 +160,7 @@ describe('ParamsPage × 成本单价（批次11）', () => {
     await waitFor(() => expect(screen.getByTestId('cost-price')).toHaveValue(10));
     fireEvent.change(screen.getByTestId('cost-price'), { target: { value: '' } });
     fireEvent.click(screen.getByTestId('save-btn'));
-    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent(/req_/));
+    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('已保存全局参数'));
     expect((await coreLoadParams())!.cfg.cost_cny_per_mtok).toBeNull();
   });
 
@@ -237,10 +237,16 @@ describe('ParamsPage × 场景分组与摘要（批次63）', () => {
     }
     // 分组写明来源/默认值，不是平铺字段
     expect(screen.getByTestId('param-group-recall').textContent).toContain('宿主配置');
-    expect(screen.getByTestId('param-group-growth').textContent).toContain('growth:v1');
-    expect(screen.getByTestId('param-group-sync').textContent).toContain('L0 不同步');
-    expect(screen.getByTestId('param-group-cost').textContent).toContain('成本页同源');
-    expect(screen.getByTestId('sum-dirty')).toHaveTextContent('与内核快照一致');
+    // 2026-12-16 用户要求：界面只用人话，不得出现 growth:v1 / param_save / L0 这类内部名
+    expect(screen.getByTestId('param-group-growth').textContent).toContain('每 6 小时自动整理');
+    expect(screen.getByTestId('param-group-sync').textContent).toContain('原文库不同步');
+    expect(screen.getByTestId('param-group-cost').textContent).toContain('与成本页共用同一份设置');
+    expect(screen.getByTestId('sum-dirty')).toHaveTextContent('与已保存设置一致');
+    // 整页可见文本不得含内部参数名 / 命名空间 / IPC 包装
+    const txt = document.body.textContent ?? '';
+    for (const bad of ['growth:v1', 'params:v1', 'param_save', 'share_write', 'policyFor', 'Error invoking remote method']) {
+      expect(txt).not.toContain(bad);
+    }
 
     fireEvent.click(screen.getByTestId('speed-fast'));
     expect(screen.getByTestId('sum-dirty')).toHaveTextContent('已修改未保存');
@@ -249,35 +255,36 @@ describe('ParamsPage × 场景分组与摘要（批次63）', () => {
     expect(screen.queryByTestId('llm-engine-card')).toBeNull();
   });
 
-  it('保存成功 → 摘要持久显示 param_save 回执（request_id/version），未保存归零', async () => {
+  it('保存成功 → 摘要持久显示已保存版本与时间，未保存归零', async () => {
     resetKernelForTests();
     render(<ParamsPage />);
     await waitFor(() => expect(screen.getByTestId('speed-mid')).toBeChecked());
     fireEvent.click(screen.getByTestId('speed-fast'));
     fireEvent.click(screen.getByTestId('save-btn'));
-    await waitFor(() => expect(screen.getByTestId('params-receipt')).toHaveTextContent(/req_/));
+    await waitFor(() => expect(screen.getByTestId('params-receipt')).toHaveTextContent(/已保存 · 第 \d+ 版/));
     const receipt = screen.getByTestId('params-receipt').textContent ?? '';
-    expect(receipt).toMatch(/v\d+/);
-    expect(screen.getByTestId('sum-dirty')).toHaveTextContent('与内核快照一致');
+    expect(receipt).not.toMatch(/req_/);
+    expect(screen.getByTestId('sum-dirty')).toHaveTextContent('与已保存设置一致');
   });
 
-  it('保存失败 → 显示真实错误码，不伪造成已保存', async () => {
+  it('保存失败 → 只说人话原因（不带 E_XXX 错误码），不伪造成已保存', async () => {
     resetKernelForTests();
     render(<ParamsPage />);
     await waitFor(() => expect(screen.getByTestId('speed-mid')).toBeChecked());
     vi.spyOn(await import('../coreParams.ts'), 'coreSaveParams')
       .mockRejectedValue(Object.assign(new Error('账本已锁'), { code: 'E_LEDGER_LOCKED' }));
     fireEvent.click(screen.getByTestId('save-btn'));
-    await waitFor(() => expect(screen.getByTestId('params-save-error')).toHaveTextContent('[E_LEDGER_LOCKED]'));
-    expect(screen.getByTestId('params-receipt').textContent).not.toContain('req_');
+    await waitFor(() => expect(screen.getByTestId('params-save-error')).toHaveTextContent('账本暂时被占用，请稍后重试'));
+    expect(screen.getByTestId('params-save-error').textContent).not.toContain('E_LEDGER_LOCKED');
+    expect(screen.getByTestId('params-receipt').textContent).toContain('保存失败');
   });
 });
 
 describe('DevPanel (T3)', () => {
-  it('默认展开，直接可见底层参数', () => {
+  it('默认展开，直接可见高级选项', () => {
     render(<DevPanel dev={DEFAULT_DEV} onChange={() => {}} />);
     expect(screen.getByTestId('dev-panel')).toHaveAttribute('open');
-    expect(screen.getByText(/底层参数/)).toBeInTheDocument();
+    expect(screen.getByText(/高级选项/)).toBeInTheDocument();
     expect(screen.getByTestId('w-w_f')).toHaveValue(0.35);
     expect(screen.getByTestId('payload-soft')).toHaveValue(1500);
     expect(screen.getByTestId('n-days')).toHaveValue(90);

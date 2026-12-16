@@ -5,6 +5,7 @@
 // 浏览器模式没有主进程 → available()=false，卡片如实说不可用，不拿 localStorage 冒充。
 import { hostCall, hostCapability } from '../../desktop/hostBridge.ts';
 import { getStoredSessionId } from '../Home/crossTabAuth.ts';
+import { humanErrorText } from '../shared/kernelLoad.tsx';
 
 export interface AppShellStateView {
   ok: boolean;
@@ -38,11 +39,11 @@ export function appShellAvailable(): boolean {
   return cap === 'native' || cap === 'bridge';
 }
 
-const NO_HOST = '当前不是桌面宿主环境：托盘常驻与开机自启由主进程执行（改窗口生命周期 / 写系统登录项），浏览器模式没有它';
+const NO_HOST = '请在桌面端里打开本页：浏览器里改不了这两项设置';
 
 function toResult(r: AppShellStateView | null | undefined, action: string): AppShellResult {
-  if (!r) return { ok: false, state: null, error: `${action}：主进程没有回执（宿主桥可能不可用）` };
-  if (r.ok !== true) return { ok: false, state: r, error: r.error ?? `${action}失败（需要登录会话）` };
+  if (!r) return { ok: false, state: null, error: '设置没有生效，请重试' };
+  if (r.ok !== true) return { ok: false, state: r, error: humanErrorText(r.error ?? `${action}失败（需要登录会话）`) };
   return { ok: true, state: r, error: null };
 }
 
@@ -51,7 +52,7 @@ async function call(method: 'appShell:state' | 'appShell:set', args: unknown[], 
   try {
     return toResult(await hostCall<AppShellStateView>(method, [...args, getStoredSessionId()]), action);
   } catch (e) {
-    return { ok: false, state: null, error: String((e as Error)?.message ?? e) };
+    return { ok: false, state: null, error: humanErrorText(e) };
   }
 }
 

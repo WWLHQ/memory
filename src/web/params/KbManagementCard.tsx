@@ -59,7 +59,7 @@ export function KbManagementCard({ section = 'all' }: { section?: Section } = {}
     const r = await backupSaveConfig(patch);
     setBusy(false);
     if (!r.ok) { show(`保存失败：${r.error ?? '未知错误'}`); return; }
-    if (!r.cfg) { show('保存失败：宿主未返回配置'); return; }
+    if (!r.cfg) { show('保存失败：设置没有生效，请重试'); return; }
     setCfg(r.cfg);
     show('备份设置已保存。');
   }
@@ -140,7 +140,7 @@ export function KbManagementCard({ section = 'all' }: { section?: Section } = {}
   const timeLabel = `${pad2(cfg?.hour ?? 4)}:${pad2(cfg?.minute ?? 30)}`;
   const backupDirLabel = cfg?.dir || `默认（${rootInfo.root}/backups）`;
   const groupedHint = cfg && (cfg.ledgerDir || cfg.l0Dir)
-    ? `库 → ${cfg.ledgerDir || backupDirLabel} · L0 → ${cfg.l0Dir || backupDirLabel}`
+    ? `记忆库 → ${cfg.ledgerDir || backupDirLabel} · 原文库 → ${cfg.l0Dir || backupDirLabel}`
     : '';
   const adminNote = !isAdmin ? (
     <div className="note warn" data-testid="kb-admin-required">
@@ -169,18 +169,18 @@ export function KbManagementCard({ section = 'all' }: { section?: Section } = {}
           </div>
 
           <details className="params-details">
-            <summary><b>路径详情</b><span>记忆库 · L0 · 审计 · 日志</span></summary>
+            <summary><b>路径详情</b><span>记忆库 · 原文库 · 操作记录 · 日志</span></summary>
             <div className="params-detail-body">
               <div className="params-mini"><span>记忆库</span><code>{rootInfo.activeDbPath}</code></div>
               {rootInfo.activeL0Path && (
                 <div className="params-mini" data-testid="kb-l0-path">
-                  <span>L0</span><code>{rootInfo.activeL0Path}</code>
+                  <span>原文库</span><code>{rootInfo.activeL0Path}</code>
                   {rootInfo.l0ReadOnly && <em>只读</em>}
                 </div>
               )}
               {rootInfo.activeAuditPath && (
                 <div className="params-mini" data-testid="kb-audit-path">
-                  <span>审计</span><code>{rootInfo.activeAuditPath}</code>
+                  <span>操作记录</span><code>{rootInfo.activeAuditPath}</code>
                   {rootInfo.audit && <em>{rootInfo.audit.rows} 行 · 归档 {rootInfo.audit.archived_rows} 行</em>}
                 </div>
               )}
@@ -262,7 +262,7 @@ export function KbManagementCard({ section = 'all' }: { section?: Section } = {}
             </details>
           )}
 
-          <div className="note">含两库与密钥环 · 密钥另存</div>
+          <div className="note">包含记忆库、原文库、密钥与操作记录</div>
         </div>
       )}
     </div>

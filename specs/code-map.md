@@ -3538,3 +3538,67 @@ status: draft
 > B 证据：A 登记→B 领取同包（真服务端 28 工具含两新工具，offer→take 拿 23,440 字符交接包含边界声明）；二次领取拒绝；错 agent 不领；空队列拒绝；越权项目/不可见会话拒绝；队列 26 例 + 运行时 15 例 + 双通道 141 例绿。
 > C 变异：领取条件恒真 → 2 红、还原 26 绿；空队列不拒绝 → 1 红、还原 15 绿。
 > 未做（有意）：V1.1 口令串降级跨设备兜底；网页一键交接按钮保留但非主路径。
+
+## 批次135（2026-12-16）· E6 收尾：徽标翻转可验证化
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 广播载荷抽出纯函数真源：`AUDIT_TICK_ACTIONS`（9 类）+ `buildAuditTickPayload`（只产出 `{action,request_id,ts}`，非关注动作返回 null）+ `broadcastAuditTick`（逐窗发送、单窗抛错隔离、返回是否真的广播）；main 包装 `appendAudit` 改用它，白名单/载荷/广播三处可单测 | `electron/auditTick.ts`（新增）、`electron/main.ts` | `auditTick.test.ts`、`auditTickWiring.test.ts` |
+| 侧栏徽标翻转有了组件级证据：jsdom 真渲染 `EchoInboxPanel`，模拟 `window.api.echo.onAuditTick` 回调 → 600ms 去抖内「手动」变「实时」，卸载时取消订阅；非白名单动作不翻转；无桥保持「手动」 | `web/shell/__tests__/EchoInboxPanel.test.tsx`（新增） | 该文件 3 例 |
+| 接线静态门禁随重构更新：main 只断言包装/发送/纯函数调用，具体动作名到 `auditTick.ts` 校验，避免两处白名单漂移 | `electron/__tests__/auditTickWiring.test.ts` | 同文件 |
+
+> A 影响面：主进程新增 1 文件 + main 包装处改用纯函数；侧栏逻辑一行未改（仅新增测试）；双 tsconfig 0 error；改动文件 oxlint 0 warning/0 error。
+> B 证据：组件测试真实走订阅 → 回调 → 状态翻转 → 卸载取消订阅；纯函数测试证明 9 类动作载荷恰好三键、非关注动作 null、缺字段给安全缺省。
+> C 变异：① 移除 `setLive(true)` → 徽标用例红灯；② 白名单判断恒放行 → 非关注动作用例红灯；均原样还原。
+
+## 批次137（2026-12-16）· 首页效果证据卡 4 → 5：新增「跨 Agent 复用」
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 新增第 5 张卡「跨 Agent 复用」= 本 Agent 写入、被其它 Agent 命中的次数。纯函数 `computeCrossAgentReuse(audits, memories)` 建 `mem_id → created_by_agent` 表，遍历 `action==='recall'` 取使用者 `detail.client`，再逐条比对 `detail.mems`；两端缺任一即跳过（不当 0 处理），trim + 小写归一后比较 | `core/memagent/onboardGains.ts`（`CrossAgentReuseResult` / `computeCrossAgentReuse` / `RecallAggregate.crossAgentReuse` / `gCross`） | 新增 `core/memagent/__tests__/crossAgentReuse.test.ts`（6 例） |
+| 卡序改为 g0 Token 节省 → g1 记忆命中总量 → g2 按项目共享 → g3 跨 Agent 复用 → g4 模型成本节省；`homeDigest` 用**全部历史**审计算跨 Agent 复用（不拿 24h 窗口冒充累计） | `core/memagent/homeDigest.ts` | `coreHome.test.ts`（32 例）、`coreReal.test.ts`（21 例） |
+| g4 来源行精简为「内核账本 · 按单价折算的虚拟省额」（删掉「假设整库交付」类括注），desc 里「虚拟 / 假设基线」解释保留 | `core/memagent/onboardGains.ts` | `coreReal.test.ts:99-101`（`toContain('内核账本')` + `toContain('单价')`） |
+| KPI 五卡版式：`KPI_TONE` / `KPI_BADGE` / `badgeTone` 扩到 5 项；CSS `repeat(5, minmax(0, 1fr))` + 响应式梯子（宽 5 / ≤1100 3 / ≤800 2 / ≤560 1） | `web/overview/OverviewPage.tsx`、`web/overview/homePage.css` | `overviewCards.test.tsx`（10 例，含卡序契约断言） |
+| 旧 mock 卡名对齐真口径（「效率提升」→「记忆命中总量」、旧 g2 含义的「跨 Agent 复用」→「按项目共享」），并补第 5 条 mock | `web/Home/__tests__/Dashboard.test.tsx` | 同文件 11 例 |
+
+> A 影响面：内核 2 文件（1 个新导出 + 1 处聚合接线）、渲染 2 文件（版式与注释）、类型透传 3 文件（`web/shell/overview.ts` / `web/AgentOnboard/coreOnboard.ts` / `web/AgentOnboard/Gains.tsx` 仅注释或类型）、测试 3 文件。`Gains.tsx` 渲染逻辑一行未改（仍按 map 渲染 title/big/desc/src，`renderGainDesc` 只放行 `<b>`）。`npm run typecheck` 双配置 0 error；`npm run verify:fast` 全绿（505 文件 / 6324 例，statements 80.85% / branches 72.43% / functions 78.1% / lines 84.71%）；`code:index:check` 最新。
+> B 证据：6 例纯函数用例覆盖 A 写 B 用计入且两端 Agent 数正确、同 Agent 自用不计、大小写/空格归一、缺 `client` 跳过、`mem_id` 不在表或无来源跳过、空账本全 0；`overviewCards.test.tsx` 断言五卡顺序恰为 `['Token 节省','记忆命中总量','按项目共享','跨 Agent 复用','模型成本节省']`、标签不含 emoji（含 🔀）；`coreReal.test.ts` 断言样本 0 时 big='未取数'，且「跨 Agent 复用」只允许真卡出现。
+> C 变异：把 g4 `src` 临时改回「内核账本 · 假设整库交付下的虚拟省额」→ `coreReal.test.ts:101` 按预期红灯（`expected '内核账本 · 假设整库交付下的虚拟省额' to contain '单价'`）→ 原样还原后 21/21 绿、定向 6 套件 86/86 绿。
+> 未做（有意）：g1 / g4 计算公式一行不改（改了会与批次42 省量口径断裂），本轮只做诚实标注；跨 Agent 复用的真值取决于历史审计是否带 `detail.client`，初值可能为 0 或偏小，属诚实结果不补数。
+
+## 批次136（2026-12-16）· ECHO-LOOP v2 上线开关可视 + 生产启用
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 新增「回显与闭环」开关卡（参数页第 1 页签）：回显文风 / 效用投影 / 回执协议 / 自动执行层 / T0 / T1 / 每周画像 / 画像注入八项；读 `growth:v1.echo` 现值，保存走 `saveGrowthConfigToLedger`（param_save 审计 + version+1），其余配置块整份继承 | `web/params/EchoLoopCard.tsx`（新增）、`web/params/ParamsPage.tsx` | `EchoLoopCard.test.tsx` |
+| 一键按方案开启（glance-v2 + projection active + 生命周期 active + 画像开启；T1 保持影子、回执保持影子）；「立即生成画像」跑到期前强制派生并如实显示 written/empty/skipped | 同文件 | 同文件 |
+| 新增 `coreLoadEchoConfig` / `coreSaveEchoConfig`：开关的读写单一入口，禁止页面另拼默认表 | `web/growth/coreGrowth.ts` | 同文件（mock 校验保存载荷） |
+| 生产启用（运维动作，非代码）：`echo_style=glance-v2`、`projection=active`、`lifecycle_auto.mode=active`（T0 保持 active、T1 保持 shadow）、`profile_derive=true`；并强制派生一次画像落 `echo_profile_card` | `growth:v1` 账本 + `param_save` 审计 | 实测见批次报告 |
+
+> A 影响面：新增参数卡片 + 2 个 core 读写函数；不改召回/生命周期内核判定；双 tsconfig 0 error；改动文件 oxlint 0；`test:gate` 506 文件 / 6327 例全绿。
+> B 证据：组件测试证明「一键推荐值」只改四项、T1 保持 shadow、保存载荷与控件一致、立即生成显示真实卡数；生产启用后由账本与审计实测复核（见下一步实测）。
+> C 变异：①推荐值把 T1 也改 active → 用例红灯；②保存时丢掉当前控件值（写默认）→ 用例红灯；均还原。
+
+## 批次138（2026-12-16）· 生产实测三处异常一次性收口
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| `growth:v1` 现行配置多行残留（生产实查 3 行：v5 / v2 / v6）：读取改为「取全部现行行 → 按 `updated_at` 再 `version` 降序取第一」，保存改为「遍历删除所有现行行（不含 `growth:v1:history:*`）」。此前按 `listMemories` 顺序取第一行 → 应用读到旧 classic 配置，开 glance-v2 也无 `echo_state` | `core/memagent/paramsSnapshot.ts`（`findGrowthMemory` / `saveGrowthConfigToLedger`） | 新增 `core/memagent/__tests__/growthLedgerDedup.test.ts`（2 例） |
+| `mode_dispatch` 显式 `null` 被误判 fallback：生长页整份保存会把默认值写成 `mode_dispatch: null`，按「key 存在」判定导致每次召回都写 `dispatch_config_fallback`（生产实测 12 次/30 分钟）。改为 `null`/`undefined` 一律按 `absent`（行为完全等价，只修审计口径） | 同文件（`modeDispatchFromLedger`） | `core/memagent/__tests__/p2p9Kernel.test.ts`（新增 1 条断言） |
+| 参数页整体空白：未登录时 `recallHard:state` 只回 `{ok:false,error}`（无 `config`），`RecallHardCard` 把它当完整 state 调 `toDraft(state.config)` → React 渲染抛 `TypeError: reading 'a_hook'`，整页白屏且永远停在「正在读取」。改为「无 config 即按读取失败处理」并在无 state 时把错误显示出来 | `web/params/RecallHardCard.tsx` | `web/params/__tests__/RecallHardCard.test.tsx`（新增 1 例） |
+
+> A 影响面：内核 1 文件（读/写/判态三处判定）、渲染 1 文件（失败态分支）；不新增依赖、不改任何公开签名与审计字段名。`npm run typecheck` 双配置 0 error；`npm run lint` 0 error（10 条既有 warning 与本次无关）。
+> B 证据（生产真值，非模拟）：重打包重启后真实召回 → `echo_state` 4 行（`verify` / 4 命中 / 1 待核）；`echo_utility_snapshot` 4 行且 `mode:"active"`（utility 0 → 0.0801，`projected:true`）；`echo_action` 出现 `status:"applied" / reason:"auto_applied"`，T1 仍 `status:"shadow" / tier_shadow`；`echo_profile_card` 1 张卡（P1）。`mode_dispatch` 修复后同样调用不再产生 `dispatch_config_fallback`。
+> C 变异：① `findGrowthMemory` 排序反向 → `growthLedgerDedup` 红灯；② 保存只删一行 → 同类红灯；③ 去掉 `raw.mode_dispatch == null` 分支 → `p2p9Kernel` 红灯；均原样还原后目标套件 12/12 绿。
+
+## 批次139（2026-12-16）· 参数页界面文案人话化与报错去包装
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 参数页全量界面文案去除内部名：`growth:v1.echo` / `param_save` / `params:v1` / `share_write` / `policyFor` / `classic` / `glance-v2` / `L0` / `L1` / `payload` / `hooks 不热加载` 等一律换成人话；改动列表与 `DevPanel` 标签同步改为中文名（事实权重 / 载荷软上限 / 初次老化等） | `web/params/ParamsPage.tsx`、`EchoLoopCard.tsx`、`KbPolicyTable.tsx`、`ReflectFlagsCard.tsx`、`RecallEnhanceCard.tsx`、`KbManagementCard.tsx`、`AuditSyncCard.tsx`、`ShareCard.tsx`、`ShareDrawer.tsx`、`RefineQueueCard.tsx`、`SyncTeamCard.tsx`、`RecallHardCard.tsx`、`DevPanel.tsx`、`NormalConfigCard.tsx`、`LlmEngineCard.tsx` | `web/params/__tests__/ParamsPage.test.tsx` 断言新增「整页可见文本不得含内部参数名 / IPC 包装」；各卡断言同步为新文案 |
+| 报错统一经 `humanErrorText` 去包装：`backup.ts` / `dataRoot.ts` / `appShell.ts` / `refineQueue.ts` / `recallHard.ts` / `sharePort.ts` / `llmEngine.ts` 的 `String(e.message)` 与主进程 `r.error` 全部改走人话出口；`humanErrorText` 新增权限拒绝映射（EACCES/EPERM → 没有权限执行此操作）；保存失败不再在界面显示 `[E_XXX]` 错误码 | 同上 bridge 文件 + `web/shared/kernelLoad.tsx` | 受影响卡单测（AppShellCard / RefineQueueCard / RecallHardCard / ShareCard / LlmEngineCard / ParamsPage）全部更新并通过 |
+| 参数页保存提示与回执去 request_id/版本号裸值：「已保存全局参数」「已保存 · 第 N 版 · 时间」；`EchoLoopCard` 读失败时锁定控件并明示「显示的是默认值」 | `ParamsPage.tsx`、`EchoLoopCard.tsx` | `ParamsPage.test.tsx`、`EchoLoopCard.test.tsx` |
+
+> A 影响面：15 个渲染文件（文案与错误出口）+ 1 个共享错误工具 + 8 个桥接文件；无签名变更、无行为逻辑改动（除 `humanErrorText` 新增一条权限映射）。
+> B 证据：`npx vitest run src/web/params` 10 文件 106 例全绿；`src/web/memory` 14 文件 134 例全绿；typecheck 双配置 0 error、oxlint 0 error；真实页面卡由 CDP 回读确认。
+> C 变异：ParamsPage 文案禁词断言在回写 `growth:v1` 文案时会红灯（旧文案已证明会命中该断言）。
