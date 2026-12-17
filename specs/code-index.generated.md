@@ -670,7 +670,7 @@
 | [src/web/shared/syncHub.ts](src/web/shared/syncHub.ts) | 103 | 渲染层同步中枢代理（批次42-B）：把内核 AnySyncHub 接口转发到主进程 PgSyncHub。 | HostSyncHub(class) |
 | [src/web/shared/useColWidths.tsx](src/web/shared/useColWidths.tsx) | 97 | 表头列宽拖拽与固化（批次24）：记忆库 / 日志记录 / 审计日志三张表共用同一实现。 | loadColWidths(fn), saveColWidths(fn), useColWidths(fn), ColResizeHandle(fn), MIN_COL_WIDTH(const), ColWidths(type) |
 | [src/web/shared/useL0Session.ts](src/web/shared/useL0Session.ts) | 155 | 渲染层 L0 连续查阅会话（§4.4.3，日志页 / 记忆层级页共用）： | useL0Session(fn), formatRemaining(fn), L0_HEARTBEAT_MS(const), L0SessionView(type), L0SessionApi(type), L0UnlockOutcome(type), L0RequestOutcome(type) |
-| [src/web/shell/AccountMenu.tsx](src/web/shell/AccountMenu.tsx) | 170 | 成员登录后的头像账号菜单（图1 / 图2）： | AccountMenu(fn), AccountMenuProps(type) |
+| [src/web/shell/AccountMenu.tsx](src/web/shell/AccountMenu.tsx) | 182 | 成员登录后的头像账号菜单（图1 / 图2）： | AccountMenu(fn), AccountMenuProps(type) |
 | [src/web/shell/CommandPalette.tsx](src/web/shell/CommandPalette.tsx) | 138 | 命令面板（v5 重设计）：Ctrl+K 打开，是原菜单栏 + Ribbon 全量命令的唯一常驻入口。 | CommandPalette(fn) |
 | [src/web/shell/ContextMenu.tsx](src/web/shell/ContextMenu.tsx) | 117 | 壳层右键菜单（批次49）：表格行 / 导航树 / 标签条 / 检查器共用同一个渲染器。 | ContextMenu(fn), ContextMenuItem(type), ContextMenuState(type) |
 | [src/web/shell/EchoInboxPanel.tsx](src/web/shell/EchoInboxPanel.tsx) | 190 | 回执收件箱侧栏（ECHO-LOOP v2 · E6，specs/tasks/ECHO-LOOP-V2.md §4.7）： | EchoInboxPanel(fn) |
@@ -817,7 +817,7 @@
 | [specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md](specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md) | 102 | 批次 B 类 · 远端 PG 中枢（B4）+ 多机硬过滤（B1）+ 真实精炼（B3）方案 |
 | [specs/STRATUM-设计系统规格.md](specs/STRATUM-设计系统规格.md) | 100 | STRATUM 设计系统规格（方案A · 层析） |
 | [specs/acceptance.md](specs/acceptance.md) | 80 | title: 验收标准 |
-| [specs/code-map.md](specs/code-map.md) | 3649 | status: draft |
+| [specs/code-map.md](specs/code-map.md) | 3659 | status: draft |
 | [specs/demo-data-baseline.md](specs/demo-data-baseline.md) | 116 | 演示/种子数据基线清单（批次42 · 阶段0 冻结） |
 | [specs/memory-loop-enhancement-plan.md](specs/memory-loop-enhancement-plan.md) | 118 | 记忆闭环增强方案（回显 × 进化 × 生命周期 × 画像） |
 | [specs/project_id配置化_工程化落地方案.md](specs/project_id配置化_工程化落地方案.md) | 395 | project_id 配置化 · 工程化落地方案 |
@@ -929,7 +929,7 @@
 | [specs/召回模式内核增量规格条款-草案.md](specs/召回模式内核增量规格条款-草案.md) | 102 | status: 已批准（2026-11-25 用户拍板三项：①显式冲突对 ②硬下限守卫 ③growth:v1 命名空间 + 整块回退） |
 | [specs/召回模式设计与实现方案.md](specs/召回模式设计与实现方案.md) | 156 | 召回模式设计与实现方案 |
 | [specs/多用户三池隔离设计_D1-D25.md](specs/多用户三池隔离设计_D1-D25.md) | 183 | 多用户三池隔离设计（D1–D25） |
-| [specs/已知边界台账.md](specs/已知边界台账.md) | 468 | title: 当前已知边界台账（AGENTS §9 迁出） |
+| [specs/已知边界台账.md](specs/已知边界台账.md) | 472 | title: 当前已知边界台账（AGENTS §9 迁出） |
 | [specs/开发纪律_三道闸门.md](specs/开发纪律_三道闸门.md) | 110 | 开发纪律：每个原子动作收尾必须过 3 道闸门 |
 | [specs/批次44-D5工具面落地子方案.md](specs/批次44-D5工具面落地子方案.md) | 163 | 批次44 · D5 工具面落地子方案（A2 补 12 工具 Agent 面） |
 | [specs/批次44-吸收项落地设计.md](specs/批次44-吸收项落地设计.md) | 90 | 批次44：吸收项落地设计（A1–A5 / M1 代码实现缺口） |
@@ -1582,7 +1582,7 @@ src/web/shared/shellNavigate.ts b8b75188302d
 src/web/shared/syncHub.ts 743347fff9db
 src/web/shared/useColWidths.tsx a6e14931a82b
 src/web/shared/useL0Session.ts c917a61c99d9
-src/web/shell/AccountMenu.tsx fca816ac0af7
+src/web/shell/AccountMenu.tsx e9447e53a7c8
 src/web/shell/CommandPalette.tsx 2c96d2eb4d53
 src/web/shell/ContextMenu.tsx e2dcb1ea4ce9
 src/web/shell/EchoInboxPanel.tsx ebae3db5fdfc
@@ -1591,7 +1591,7 @@ src/web/shell/PersonalMemoryPanel.tsx cc61ed8a26d6
 src/web/shell/ShellLoginDialog.tsx fe33ccad0eef
 src/web/shell/ShellStatusCard.tsx e2fd6d445d05
 src/web/shell/StrataScale.tsx bdbf17e3ce0e
-src/web/shell/Workspace.tsx ed18f4c0e66e
+src/web/shell/Workspace.tsx 616b0f2f9cd5
 src/web/shell/accountMenuApi.ts df5e3eba0e87
 src/web/shell/dock.ts ef9dface9fb6
 src/web/shell/humanLog.ts 961e90e0e45a
@@ -1724,7 +1724,7 @@ specs/ROADMAP-批次45-租户归一与成员密钥域模型-方案.md 633abaaaad
 specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md 0c7857454a7d
 specs/STRATUM-设计系统规格.md 375da8d11302
 specs/acceptance.md 22e711c8939c
-specs/code-map.md 12331fb9b65f
+specs/code-map.md 8e9455d572bc
 specs/demo-data-baseline.md 1d9af215ac78
 specs/memory-loop-enhancement-plan.md f47ac02bca3d
 specs/project_id配置化_工程化落地方案.md aecc14b503c9
@@ -1836,7 +1836,7 @@ specs/召回模式SystemPrompt模板.md f4a10a6f2d6c
 specs/召回模式内核增量规格条款-草案.md c819be244e2b
 specs/召回模式设计与实现方案.md 36beb430649c
 specs/多用户三池隔离设计_D1-D25.md d0fc00a9fade
-specs/已知边界台账.md a0f95836eba7
+specs/已知边界台账.md 9587fc79c3dc
 specs/开发纪律_三道闸门.md d9f5ee298a8a
 specs/批次44-D5工具面落地子方案.md 01cc6b6cc89d
 specs/批次44-吸收项落地设计.md 2ced9348f942

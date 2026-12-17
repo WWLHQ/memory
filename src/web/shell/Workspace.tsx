@@ -503,7 +503,7 @@ export function Workspace() {
 
   /** 头像点击：已登录出账号菜单（图1/图2），未登录仍开登录弹窗（保留既有行为与只读提示） */
   const openAccountEntry = useCallback(() => {
-    if (identity) setAccountMenuOpen(true);
+    if (identity) setAccountMenuOpen((v) => !v);
     else openLoginDialog('session');
   }, [identity, openLoginDialog]);
 

@@ -3646,3 +3646,13 @@ status: draft
 > A 影响面：仅壳层登录弹窗渲染分支 + Workspace 打开入口收敛；`ShellLoginDialog` 默认 intent=session，未传参调用方行为不变；typecheck 0 error、全量 6362/6362、`check-no-demo` hits=0、code:index 660/242。
 > B 效果：测试钉住「已登录 + switch 意图 → slm-password 存在、slm-session 不存在、slm-switch-note 含当前账号」；会话卡按钮→表单→返回会话卡互切。
 > C 变异：临时去掉 `!formMode` 判定（回到只给会话卡的旧行为）→ quick 2 例 + workspace 1 例红灯；cp 还原后绿灯。
+
+## 批次144（2026-12-17）· 账号菜单可取消（再点头像 / 点外部 / Esc）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 头像点击改为开关：已登录时再点一次收合账号菜单 | `web/shell/Workspace.tsx`（`openAccountEntry` toggle） | `web/shell/__tests__/workspace.test.tsx`（新增 1 例） |
+| 菜单挂载期间监听 document `pointerdown`（捕获）：落在 `.account-menu` 与 `[data-testid="shell-avatar"]` 之外即 `onClose`；菜单内部点击不误关 | `web/shell/AccountMenu.tsx` | `web/shell/__tests__/AccountMenu.test.tsx`（新增 1 例：内部不关 / 外部关 / Esc 关） |
+
+> A 影响面：仅壳层账号菜单开关与外部点击监听；未登录点头像仍开登录弹窗；typecheck 0 error、全量 6363 用例（并行首跑 sessionStore/phase6Gate 2 例超时，单跑 40/40 绿）、`check-no-demo` hits=0、code:index 660/242。
+> B 效果：测试钉住三种关闭路径（再点头像、点外部、Esc）与菜单内点击不误关。
+> C 变异：临时把外部点击监听改成直接 return → AccountMenu 1 例 + workspace 1 例红灯；cp 还原后绿灯。

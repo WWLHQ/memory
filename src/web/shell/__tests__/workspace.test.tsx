@@ -272,6 +272,33 @@ describe('工作台壳层', () => {
     }
   });
 
+  it('账号菜单可取消：再点头像收合、点菜单外部关闭、按 Esc 关闭', async () => {
+    storeSessionId('sid-open-check');
+    sessionMock.ctx = { session_id: 'sid-open-check', user_id: '13838528400', team_id: 't1', role: 'member' };
+    try {
+      await renderShell();
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      fireEvent.click(screen.getByTestId('shell-avatar'));
+      expect(screen.getByTestId('shell-account-menu')).toBeInTheDocument();
+      // ① 再点头像 → 收合（toggle）
+      fireEvent.click(screen.getByTestId('shell-avatar'));
+      expect(screen.queryByTestId('shell-account-menu')).toBeNull();
+      // ② 重新打开 → 点菜单外部 → 关闭
+      fireEvent.click(screen.getByTestId('shell-avatar'));
+      expect(screen.getByTestId('shell-account-menu')).toBeInTheDocument();
+      fireEvent.pointerDown(screen.getByTestId('shell-cmdbar'));
+      expect(screen.queryByTestId('shell-account-menu')).toBeNull();
+      // ③ 重新打开 → 按 Esc → 关闭
+      fireEvent.click(screen.getByTestId('shell-avatar'));
+      expect(screen.getByTestId('shell-account-menu')).toBeInTheDocument();
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(screen.queryByTestId('shell-account-menu')).toBeNull();
+    } finally {
+      sessionMock.ctx = null;
+      clearStoredSessionId();
+    }
+  });
+
   it('写锁信号到达壳层 → 首页 iframe 被重挂（修复轮5：首页是后台 iframe，会错过 storage 事件，且 iframe 内 focus/visibilitychange 对「切换 shell 标签」无效，必须由壳层 native 顶层可靠驱动重挂）', async () => {
     const { container } = await renderShell();
     const before = container.querySelector('iframe.page-frame') as HTMLIFrameElement | null;

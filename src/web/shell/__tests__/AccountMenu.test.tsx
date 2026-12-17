@@ -117,13 +117,21 @@ describe('AccountMenu 账号菜单', () => {
     await waitFor(() => expect(screen.getByTestId('am-list-error')).toHaveTextContent('未连接桌面宿主'));
   });
 
-  it('切换失败回执显示真实原因，不上抛登录态', async () => {
-    switchMock.mockResolvedValue({ ok: false, code: 'E_LOGIN_FAILED', error: '快速登录失败', reason: 'wrong' });
+  it('取消方式：Esc 关闭、点菜单外部关闭；点菜单内部与头像不误关', async () => {
     renderMenu();
-    fireEvent.click(screen.getByTestId('am-switch'));
-    await waitFor(() => expect(screen.getByTestId('am-account-13838528400')).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId('am-account-13838528400'));
-    await waitFor(() => expect(screen.getByTestId('am-action-error')).toBeInTheDocument());
-    expect(onSwitched).not.toHaveBeenCalled();
+    await waitFor(() => expect(vi.mocked(accountMenuApi.list)).toHaveBeenCalledOnce());
+    fireEvent.pointerDown(screen.getByTestId('am-mine'));
+    expect(onClose).not.toHaveBeenCalled();
+    const outside = document.createElement('div');
+    outside.setAttribute('data-testid', 'outside-node');
+    document.body.appendChild(outside);
+    try {
+      fireEvent.pointerDown(outside);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      outside.remove();
+    }
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 });

@@ -56,6 +56,18 @@ export function AccountMenu({ identity, onClose, onMyAccount, onLogout, onSwitch
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  // 点菜单外部关闭（点空白 / 切页 / 点别的按钮）；头像自身由 Workspace 切换开关处理，不在这里关
+  useEffect(() => {
+    const onDown = (e: Event) => {
+      const t = e.target as Element | null;
+      if (!t || typeof t.closest !== 'function') return;
+      if (t.closest('.account-menu') || t.closest('[data-testid="shell-avatar"]')) return;
+      onClose();
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, [onClose]);
+
   async function switchTo(account: string) {
     if (busyAccount) return;
     if (account === identity.user_id) return;
