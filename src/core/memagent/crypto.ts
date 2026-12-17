@@ -85,6 +85,18 @@ function rand(n: number): Uint8Array {
 const enc = (s: string) => new TextEncoder().encode(s);
 const dec = (b: Uint8Array) => new TextDecoder().decode(b);
 
+/**
+ * RISK-05（2026-12-17）：把 WebCrypto 返回的「密文||tag」切分为 { ct, tag }。
+ * 提取为纯函数以便确定性地单测长度校验——直接在加密函数里 stub WebCrypto 在 jsdom 下不可行。
+ * out.length < TAG_BYTES 时 slice(负索引) 语义错乱，会产出非法 tag/ct，这里一律拒绝。
+ */
+export function splitCipherTag(out: Uint8Array, tagBytes = TAG_BYTES): { ct: Uint8Array; tag: Uint8Array } {
+  if (out.length < tagBytes) {
+    throw new MemAgentError('E_AUTH_L0', `L0 加密返回异常（密文 ${out.length} 字节，短于认证标签 ${tagBytes} 字节）`);
+  }
+  return { ct: out.slice(0, out.length - tagBytes), tag: out.slice(out.length - tagBytes) };
+}
+
 /** PBKDF2-SHA256 派生 AES-256 原始密钥（node:crypto 路径，不落地，每次现算） */
 async function deriveKeyNode(password: string, salt: Uint8Array, iter: number): Promise<Uint8Array> {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -150,8 +162,8 @@ export async function encryptL0(plain: string, password: string): Promise<string
       key,
       enc(plain),
     ));
-    ct = out.slice(0, out.length - TAG_BYTES);
-    tag = out.slice(out.length - TAG_BYTES);
+    // RISK-05（2026-12-17）：防御性长度校验（统一走 splitCipherTag，见该函数注释）
+    ({ ct, tag } = splitCipherTag(out));
   }
 
   const env: L0Envelope = {
@@ -256,7 +268,9 @@ async function encryptRaw(data: Uint8Array, key: Uint8Array): Promise<{ iv: stri
     const out = new Uint8Array(await globalThis.crypto.subtle.encrypt(
       { name: 'AES-GCM', iv: iv as unknown as BufferSource }, k, data as unknown as BufferSource,
     ));
-    return { iv: b64(iv), tag: b64(out.slice(out.length - TAG_BYTES)), ct: b64(out.slice(0, out.length - TAG_BYTES)) };
+    // RISK-05（2026-12-17）：同 encryptL0，WebCrypto 返回值短于 tag 长度即拒绝，绝不切出非法 tag。
+    const split = splitCipherTag(out);
+    return { iv: b64(iv), tag: b64(split.tag), ct: b64(split.ct) };
   }
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const nodeCrypto = require('node:crypto') as typeof import('node:crypto');

@@ -2,10 +2,10 @@
 // 变异锚点：把 rename 改成直接 writeFileSync / 把 fsync 去掉 → 下列用例中
 // 「覆盖已有文件」「失败不破坏旧文件」必须红灯。
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { atomicWriteFileSync } from '../atomicFile.ts';
+import { atomicWriteFileSync, defaultTmpSuffix } from '../atomicFile.ts';
 
 let dir = '';
 
@@ -60,5 +60,28 @@ describe('atomicWriteFileSync', () => {
     const path = join(dir, 'missing', 'f.txt');
     expect(() => atomicWriteFileSync(path, 'x')).toThrow();
     expect(existsSync(path)).toBe(false);
+  });
+});
+
+describe('RISK-04 唯一临时名（2026-12-17）', () => {
+  it('默认 tmp 后缀每次都不同，且含 pid', () => {
+    const a = defaultTmpSuffix('/x/a.json');
+    const b = defaultTmpSuffix('/x/a.json');
+    expect(a).not.toBe(b); // 同路径连续两次也拿到不同后缀
+    expect(a).toContain(`.tmp-${process.pid}-`);
+    expect(a).toMatch(/^\.tmp-\d+-[0-9a-f-]+-(\d+)-\d+$/);
+  });
+
+  it('默认写不残留任何 tmp 文件，显式 tmpSuffix 完全覆盖（向后兼容）', () => {
+    const path = join(dir, 'uniq.txt');
+    atomicWriteFileSync(path, 'one');
+    atomicWriteFileSync(path, 'two');
+    expect(readFileSync(path, 'utf8')).toBe('two');
+    expect(readdirSync(dir).filter((n) => n.includes('.tmp-'))).toHaveLength(0); // rename 后无残留
+
+    const custom = join(dir, 'custom.txt');
+    atomicWriteFileSync(custom, 'x', { tmpSuffix: '.mytmp' });
+    expect(readFileSync(custom, 'utf8')).toBe('x');
+    expect(existsSync(`${custom}.mytmp`)).toBe(false); // 显式后缀也被 rename 走
   });
 });

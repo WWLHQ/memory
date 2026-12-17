@@ -67,6 +67,33 @@ describe('buildRecallPrelude：只注入命中正文，不注入回显话术', (
     expect(p.length).toBeLessThanOrEqual(6000);
     expect(p).toContain(RECALL_PRELUDE_CLOSE);
   });
+
+  // BUG-01 回归（2026-12-17）：多命中累积超预算时，截断不得吃掉尾部闭合标签，
+  // 否则 stripRecallPrelude 因找不到 CLOSE 而失效 → 每轮叠加 prelude 无限膨胀。
+  it('多命中累积超 6000：截断后仍保留闭合标签，且可幂等剥离', () => {
+    // 5 条 × 1200（MAX_HIT_CHARS 上限）→ 拼装约 6110，触发整块截断
+    const many = Array.from({ length: 5 }, (_, i) => ({ content: `记忆${i}：` + 'x'.repeat(1200) }));
+    const p = buildRecallPrelude(many)!;
+    expect(p.length).toBeLessThanOrEqual(6000);
+    expect(p.startsWith(RECALL_PRELUDE_OPEN)).toBe(true);
+    expect(p).toContain(RECALL_PRELUDE_CLOSE);
+    // 剥离真的生效：注入后 strip 能完全去掉本方案块，不留 OPEN/MARK
+    const stripped = stripRecallPrelude(`${p}\n\n用户原有 system`);
+    expect(stripped).not.toContain(RECALL_PRELUDE_OPEN);
+    expect(stripped).not.toContain(RECALL_PRELUDE_MARKER);
+    expect(stripped).toContain('用户原有 system');
+  });
+
+  it('多命中超预算场景：连续两轮注入仍幂等（system 里只有一块 prelude）', () => {
+    const many = Array.from({ length: 5 }, (_, i) => ({ content: `记忆${i}：` + 'y'.repeat(1200) }));
+    const first = injectSystemPrelude(
+      [{ role: 'system', content: '原有规则' }], buildRecallPrelude(many),
+    );
+    const second = injectSystemPrelude(first, buildRecallPrelude([{ content: '新记忆' }]));
+    const content = String(second[0].content);
+    expect((content.match(/\[RECALL_PRELUDE_V1\]/g) ?? []).length).toBe(1);
+    expect(content).toContain('原有规则');
+  });
 });
 
 describe('A 方案：UserPromptSubmit stdout 契约', () => {

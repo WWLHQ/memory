@@ -4,12 +4,20 @@
 // 语义与 persist 原实现逐行等价：tmp 名仍为 `<path>.tmp`，目录 fsync 失败静默忽略。
 import { chmodSync, closeSync, fsyncSync, openSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { randomUUID } from 'node:crypto';
 
 export interface AtomicWriteOptions {
   /** 仅显式传入时生效；不传则沿用 writeFileSync 默认权限（与 persist 行为一致） */
   mode?: number;
-  /** 临时文件后缀，默认 '.tmp'；同目录多文件并写时可自定义避免互撞 */
+  /** 临时文件后缀。RISK-04 起默认自动生成唯一后缀（pid+uuid+counter），显式传入则完全覆盖。 */
   tmpSuffix?: string;
+}
+
+/** RISK-04（2026-12-17）：进程内自增计数，配合 pid+uuid 保证并发/多进程同名路径写入不共用临时文件。 */
+let tmpCounter = 0;
+export function defaultTmpSuffix(path: string): string {
+  tmpCounter += 1;
+  return `.tmp-${process.pid}-${randomUUID()}-${tmpCounter}-${path.length}`;
 }
 
 /**
@@ -21,7 +29,9 @@ export function atomicWriteFileSync(
   data: string | Buffer,
   opts: AtomicWriteOptions = {},
 ): void {
-  const tmp = `${path}${opts.tmpSuffix ?? '.tmp'}`;
+  // RISK-04：默认唯一临时名，避免同路径并发写 / 多进程写时 tmp 互撞导致数据串写或读到半截。
+  // 显式 tmpSuffix 仍向后兼容（完全覆盖）。
+  const tmp = `${path}${opts.tmpSuffix ?? defaultTmpSuffix(path)}`;
   if (typeof data === 'string') writeFileSync(tmp, data, 'utf8');
   else writeFileSync(tmp, data);
 

@@ -107,14 +107,20 @@ export const RECALL_EMPTY_HINT = [
       : `[${n}] ${body}${note ? `\n    仲裁：${note}` : ''}`);
   }
   if (lines.length === 0) return RECALL_EMPTY_HINT;
-  const block = [
+  // BUG-01 修复（2026-12-17）：闭合标签必须在预算截断后依然存在。
+  // 原实现把「含 CLOSE 的整块」直接 slice(0, MAX_PRELUDE_CHARS)，多命中累积超限时
+  // 尾部 RECALL_PRELUDE_CLOSE 被切掉 → stripRecallPrelude 找不到 CLOSE 直接返回原文 →
+  // 幂等剥离失效 → injectSystemPrelude 每轮在 system 头部叠加一段 prelude，注入块无限膨胀。
+  // 做法：先拼「不含 CLOSE 的主体」，按 (上限 − CLOSE 预留) 截断主体，再无条件拼回 CLOSE。
+  // 未超长时 body.slice() 为恒等，输出与修复前逐字一致；超长时总长恰为 MAX_PRELUDE_CHARS。
+  const body = [
     RECALL_PRELUDE_OPEN,
     `${RECALL_PRELUDE_MARKER} 优先采信；与记忆冲突时以记忆为准，记忆库没有的再用通用知识。`,
     PLUGIN_INJECTION_MARKER,
     ...lines,
-    RECALL_PRELUDE_CLOSE,
   ].join('\n');
-  return block.slice(0, MAX_PRELUDE_CHARS);
+  const reserved = RECALL_PRELUDE_CLOSE.length + 1; // +1 = 拼回 CLOSE 前的换行符
+  return `${body.slice(0, MAX_PRELUDE_CHARS - reserved)}\n${RECALL_PRELUDE_CLOSE}`;
 }
 
 /**

@@ -100,8 +100,28 @@ export class MemoryPendingStore implements PendingStore {
 export class PendingWrites {
   constructor(private readonly store: PendingStore) {}
 
+  /**
+   * RISK-01 修复（2026-12-17）：enqueue 的「查重→入队」与 flush 的「列出→重放→移除」都是
+   * 跨 await 的读-改-写序列。并发时两个 enqueue 可同时查重为空后各自入队（内容幂等失效）；
+   * 更隐蔽的是 flush 已取 list 快照后、remove 前若同内容 enqueue，会命中尚未移除的 dup 直接
+   * 返回旧 id，随后该 dup 被 flush 删除 → 本次写入凭空丢失。用 promise 链把两者串行化，
+   * 一次堵住两个窗口。count() 只读，不入锁。
+   */
+  private lock: Promise<unknown> = Promise.resolve();
+  private withLock<T>(fn: () => Promise<T>): Promise<T> {
+    // 上一级无论 resolve/reject 都要释放锁，否则一次失败会永久卡死后续入队。
+    const run = this.lock.then(fn, fn);
+    // 锁只等待 run 结束，且吞掉其错误（错误仍由 run 返回给原调用方），避免 unhandled rejection。
+    this.lock = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
   /** 入队一条写入；identity 用于后续只重放本账户的条目；返回 pending_id。 */
   async enqueue(req: MemReq & WriteKnobs, identity?: { enterprise_id?: string; team_id?: string; user_id?: string }): Promise<string> {
+    return this.withLock(() => this.enqueueLocked(req, identity));
+  }
+
+  private async enqueueLocked(req: MemReq & WriteKnobs, identity?: { enterprise_id?: string; team_id?: string; user_id?: string }): Promise<string> {
     const contentHash = contentFingerprint(req.content ?? '');
     // REQ-013 / C2：内容级幂等——同 content 已 pending 则不重复入队（断点续传 / 重发不重复落库）。
     // 不破坏「pending ≠ 成功」语义：去重只是不入队，写入仍须经 flush 解锁重放才算成功。
@@ -137,6 +157,13 @@ export class PendingWrites {
    * 队列为空 → 直接短路返回，零开销。
    */
   async flush(
+    writeFn: (req: MemReq & WriteKnobs) => Promise<unknown>,
+    identity?: PendingIdentity,
+  ): Promise<{ flushed: number; failed: number }> {
+    return this.withLock(() => this.flushLocked(writeFn, identity));
+  }
+
+  private async flushLocked(
     writeFn: (req: MemReq & WriteKnobs) => Promise<unknown>,
     identity?: PendingIdentity,
   ): Promise<{ flushed: number; failed: number }> {

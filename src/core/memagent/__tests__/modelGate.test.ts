@@ -114,4 +114,39 @@ describe('judgeWithModel', () => {
     expect(v.verdict).toBe('unavailable');
     expect(v.reason_code).toBe('timeout');
   });
+
+  it('RISK-02：超时时向 provider 传递 signal 并 abort（真正取消在途请求）', async () => {
+    let seen: AbortSignal | undefined;
+    const llm = {
+      listModels: () => [],
+      call: (_m: string, _p: string, ctx: { signal?: AbortSignal }) => {
+        seen = ctx.signal;
+        return new Promise<LlmCallResponse>(() => { /* 永不返回 */ });
+      },
+    } as unknown as LlmProvider;
+    const v = await judgeWithModel('要被取消的一段', { llm, model: 'fake-judge', timeoutMs: 20 });
+    expect(v.reason_code).toBe('timeout');
+    expect(seen).toBeInstanceOf(AbortSignal);
+    expect(seen!.aborted).toBe(true); // 超时后 signal 必须已中止
+  });
+
+  it('RISK-02：超时后 call 迟到的 reject 不产生 unhandled rejection（进程级监听兜底）', async () => {
+    let rejectLater!: (e: Error) => void;
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown) => { unhandled.push(e); };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const llm = {
+        listModels: () => [],
+        call: () => new Promise<LlmCallResponse>((_, reject) => { rejectLater = reject; }),
+      } as unknown as LlmProvider;
+      const v = await judgeWithModel('迟到失败的一段', { llm, model: 'fake-judge', timeoutMs: 20 });
+      expect(v.reason_code).toBe('timeout');
+      rejectLater(new Error('late boom'));
+      await new Promise((r) => setTimeout(r, 30)); // 给微任务/事件循环一个轮次让 unhandled 触发
+      expect(unhandled).toHaveLength(0);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
 });

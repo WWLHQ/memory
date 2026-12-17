@@ -223,3 +223,85 @@ describe('REQ-013 / C2 内容级幂等去重', () => {
     expect(await q.count()).toBe(1); // 保留，绝不丢
   });
 });
+
+describe('RISK-03 count 只读无副作用（2026-12-17）', () => {
+  it('count() 遇到损坏条目只跳过，不 rename 隔离、不产生 issue', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'memagent-count-ro-'));
+    try {
+      const store = fileStore(dir);
+      await writeFile(join(dir, 'pending-corrupt.json'), '{bad-json', 'utf8');
+      await store.enqueue({
+        id: 'good', status: 'pending', created_at: 1,
+        content: 'ok', category: 'fact', project_id: 'P1', source_agent: 'test',
+      });
+      const namesBefore = (await readdir(dir)).sort();
+      expect(await store.count()).toBe(1); // 跳过损坏条目，只数完好的一条
+      const namesAfter = (await readdir(dir)).sort();
+      expect(namesAfter).toEqual(namesBefore); // 文件系统未被改动：没有 .corrupt-* 生成
+      expect(store.issues()).toEqual([]); // 也没有 issue 残留
+      // 显式 list() 仍保留隔离行为（原契约不变）
+      expect(await store.list()).toHaveLength(1);
+      expect(store.issues().map((i) => i.file)).toEqual(['pending-corrupt.json']);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('RISK-01 并发串行化（2026-12-17）', () => {
+  it('并发 enqueue 同内容 → 只有一条入队（check-then-act 原子化）', async () => {
+    const store = new MemoryPendingStore();
+    const q = new PendingWrites(store);
+    const ids = await Promise.all(Array.from({ length: 12 }, () => q.enqueue(req('并发同内容'))));
+    expect(new Set(ids).size).toBe(1); // 全部返回同一 pending_id
+    expect(await q.count()).toBe(1); // 队列里也只有一条
+  });
+
+  it('flush 重放期间并发 enqueue 同内容 → 不被误判 dup，重放后仍留在队列（不丢数据）', async () => {
+    const store = new MemoryPendingStore();
+    const q = new PendingWrites(store);
+    const oldId = await q.enqueue(req('先入队'));
+
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let entered!: () => void;
+    const inFlush = new Promise<void>((r) => { entered = r; });
+
+    const flushing = q.flush(async () => {
+      entered();
+      await gate; // 卡在 writeFn 内部，模拟 flush 已 list 但尚未 remove 的窗口
+      return {};
+    });
+    await inFlush; // 确认已进入 writeFn
+
+    // flush 进行中并发入队同内容。注意：修复后 enqueue 会排队等锁，不能同步等它返回再 release，
+    // 否则 writeFn 等 gate、enqueue 等锁 → 死锁。先发起（拿到 promise），release 后再统一 await。
+    // 旧实现无锁：enqueue 会在此刻命中尚未移除的 dup 返回旧 id，随后被 flush 删掉 → 丢。
+    const enqueuing = q.enqueue(req('先入队'));
+    release();
+    const [out, newId] = await Promise.all([flushing, enqueuing]);
+
+    expect(out).toEqual({ flushed: 1, failed: 0 });
+    expect(await q.count()).toBe(1); // 新写入没丢，等下次 flush 重放
+    const items = await store.list();
+    expect(items[0].id).toBe(newId); // 留在队列的是刚入队的新条目
+    expect(items[0].id).not.toBe(oldId); // 且不是已被重放移除的旧条目
+    expect(items[0].content).toBe('先入队');
+  });
+
+  it('enqueue 内部错误后锁仍释放，后续 enqueue 不卡死', async () => {
+    const store = new MemoryPendingStore();
+    const q = new PendingWrites(store);
+    const original = store.enqueue.bind(store);
+    let first = true;
+    store.enqueue = async (item) => {
+      if (first) { first = false; throw new Error('模拟入队失败'); }
+      return original(item);
+    };
+    await expect(q.enqueue(req('会失败'))).rejects.toThrow('模拟入队失败');
+    // 若锁未释放，下一句会永远挂起（测试超时）
+    const id = await q.enqueue(req('恢复后'));
+    expect(id).toMatch(/^pend_/);
+    expect(await q.count()).toBe(1);
+  });
+});

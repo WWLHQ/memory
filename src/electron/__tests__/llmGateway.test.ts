@@ -256,6 +256,29 @@ describe('LlmGatewayProvider usable/listModels/call', () => {
     expect(r.finish_reason).toBe('stop');
   });
 
+  test('RISK-02：call 的外部 signal 桥接到 fetch，中止后 fetch.signal.aborted=true', async () => {
+    let capturedSignal: AbortSignal | undefined;
+    const fetchImpl = async (_url: string, init: RequestInit): Promise<Response> => {
+      capturedSignal = init.signal ?? undefined;
+      // 让请求挂起直到 signal 中止，模拟真实在途被取消
+      await new Promise<void>((resolve) => {
+        capturedSignal!.addEventListener('abort', () => resolve(), { once: true });
+        setTimeout(resolve, 1000);
+      });
+      throw new Error('aborted');
+    };
+    const p = new LlmGatewayProvider({ engines: [eng('ollama')] }, {}, fetchImpl as never);
+    const controller = new AbortController();
+    const pending = p.call('', '提示词', { request_id: 'r-risk02', usage: 'judge', signal: controller.signal });
+    // 等 fetchImpl 捕获到 signal 后再中止
+    for (let i = 0; i < 50 && !capturedSignal; i++) await new Promise((r) => setTimeout(r, 5));
+    expect(capturedSignal).toBeInstanceOf(AbortSignal);
+    expect(capturedSignal!.aborted).toBe(false);
+    controller.abort();
+    await expect(pending).rejects.toThrow(); // 中止后 fetch 抛错，call 如实向上抛
+    expect(capturedSignal!.aborted).toBe(true);
+  });
+
   test('OPT-2：refineLayer 把 max_tokens 写进请求体，并在提示词声明硬上限', async () => {
     captures.length = 0;
     const p = new LlmGatewayProvider({ engines: [eng('ollama')] }, {});

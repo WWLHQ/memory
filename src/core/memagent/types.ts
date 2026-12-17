@@ -962,6 +962,9 @@ export interface LlmCallCtx {
   max_tokens?: number;
   temperature?: number;
   timeoutSec?: number;
+  /** RISK-02（2026-12-17）：调用方取消信号。超时/中断时中止在途 HTTP，避免 loser 调用继续占用额度。
+   *  provider 缺省忽略即可（向后兼容）：只是「尽力取消」，不作为判定语义。 */
+  signal?: AbortSignal;
 }
 
 export interface LlmResp {

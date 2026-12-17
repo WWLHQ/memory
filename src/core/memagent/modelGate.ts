@@ -207,11 +207,22 @@ export async function judgeWithModel(text: string, opts: ModelJudgeOptions): Pro
   const maxChars = opts.maxChars ?? DEFAULT_MAX_CHARS;
   const prompt = buildModelGatePrompt(src, maxChars);
 
+  // RISK-02 修复（2026-12-17）：Promise.race 的超时只是让本函数返回，不会取消在途 llm.call。
+  // 超时/异常后底层 fetch 仍继续占用额度、堆积在途请求。用 AbortController 把取消信号透传给
+  // provider（网关 chat 已桥接到 fetch）；provider 忽略 signal 时也仅退化为旧的「不取消」，语义不变。
+  // 另外给 call 挂一个 catch 兜底：race 判超时后，若 call 晚到的 reject 无人接管会变成 unhandled rejection。
+  const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const call = opts.llm.call(model, prompt, { request_id: `req_gate_${Date.now()}`, usage: 'judge' });
+    const call = opts.llm.call(model, prompt, {
+      request_id: `req_gate_${Date.now()}`, usage: 'judge', signal: controller.signal,
+    });
+    void call.catch(() => undefined); // 防 timeout 后迟到的 reject 变成 unhandled rejection
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`timeout ${timeoutMs}ms`)), timeoutMs);
+      timer = setTimeout(() => {
+        controller.abort(); // 先取消在途 HTTP，再让 race 判超时
+        reject(new Error(`timeout ${timeoutMs}ms`));
+      }, timeoutMs);
     });
     const resp = await Promise.race([call, timeout]);
     const parsed = parseModelGateVerdict(String(resp?.text ?? ''));
@@ -243,6 +254,9 @@ export async function judgeWithModel(text: string, opts: ModelJudgeOptions): Pro
     };
   } finally {
     if (timer) clearTimeout(timer);
+    // 正常返回/上游报错路径也发一次取消：此时在途调用要么已完成（abort 幂等无副作用），
+    // 要么被 race 判负（已被上面的 timer abort）。两处都调用只为兜底，不依赖调用顺序。
+    controller.abort();
   }
 }
 

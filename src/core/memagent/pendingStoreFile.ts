@@ -42,7 +42,13 @@ export class FilePendingStore implements PendingStore {
     });
   }
 
-  async list(): Promise<PendingWrite[]> {
+  /**
+   * 扫描队列。quarantine=true（list 路径）会把损坏条目改名隔离并留 issue；
+   * quarantine=false（count 路径）纯只读——绝不写文件系统、不覆盖 lastIssues。
+   * RISK-03 修复（2026-12-17）：原 count() 直接调 list()，导致「看似只读的统计」会静默
+   * rename 损坏文件；多实例并发调用时 rename 还可能竞争。读写职责在此分离。
+   */
+  private async scan(quarantine: boolean): Promise<PendingWrite[]> {
     let names: string[];
     try {
       names = await readdir(this.dir);
@@ -68,6 +74,7 @@ export class FilePendingStore implements PendingStore {
         }
         if (item && item.status === 'pending') items.push(item);
       } catch (e) {
+        if (!quarantine) continue; // 只读扫描：跳过损坏条目，不改名、不留 issue
         // 损坏 / 半写 / 解密失败：不阻断其它条目，但必须留痕。
         // 改名隔离（原件字节不动）→ issues() 可查；下次 list 不再重复报同一条。
         const src = join(this.dir, name);
@@ -80,12 +87,18 @@ export class FilePendingStore implements PendingStore {
         }
       }
     }
-    this.lastIssues = issues;
-    if (issues.length > 0) {
-      console.warn('[pending] 发现损坏的待重放条目，已隔离/保留原件', issues);
+    if (quarantine) {
+      this.lastIssues = issues;
+      if (issues.length > 0) {
+        console.warn('[pending] 发现损坏的待重放条目，已隔离/保留原件', issues);
+      }
     }
     items.sort((a, b) => a.created_at - b.created_at);
     return items;
+  }
+
+  async list(): Promise<PendingWrite[]> {
+    return this.scan(true);
   }
 
   async remove(id: string): Promise<void> {
@@ -97,7 +110,8 @@ export class FilePendingStore implements PendingStore {
   }
 
   async count(): Promise<number> {
-    return (await this.list()).length;
+    // RISK-03：只读扫描，不触发损坏条目隔离（副作用收敛到显式 list()）。
+    return (await this.scan(false)).length;
   }
 
   issues(): PendingStoreIssue[] {

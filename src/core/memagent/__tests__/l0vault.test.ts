@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { encryptL0, parseL0EnvelopeV2, deriveKek, kekIterOf, L0_KEK_ITER, MAX_KDF_ITER } from '../crypto.ts';
+import { encryptL0, parseL0EnvelopeV2, deriveKek, kekIterOf, splitCipherTag, L0_KEK_ITER, MAX_KDF_ITER } from '../crypto.ts';
 import { FileStorage } from '../fileStorage.ts';
 import { InMemoryStorage } from '../storage.ts';
 import type { Memory } from '../types.ts';
@@ -639,5 +639,21 @@ describe('P2-15/16：KEK 迭代数记录与防篡改边界', () => {
   it('deriveKek 拒绝越界迭代数（不把不可信文件的 iter 直接送进 PBKDF2）', async () => {
     await expect(deriveKek('pw', 'AAAAAAAAAAAAAAAAAAAAAA==', MAX_KDF_ITER + 1)).rejects.toMatchObject({ code: 'E_AUTH_L0' });
     await expect(deriveKek('pw', 'AAAAAAAAAAAAAAAAAAAAAA==', 1)).rejects.toMatchObject({ code: 'E_AUTH_L0' });
+  });
+});
+
+describe('RISK-05 WebCrypto 密文切分长度校验（2026-12-17）', () => {
+  it('正常切分：尾部 TAG_BYTES 为 tag，其余为 ct', () => {
+    const out = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+    const { ct, tag } = splitCipherTag(out);
+    expect(Array.from(ct)).toEqual([1, 2]);
+    expect(Array.from(tag)).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+  });
+
+  it('密文短于 tag 长度 → 抛 E_AUTH_L0，绝不 slice 出非法 tag', () => {
+    expect(() => splitCipherTag(new Uint8Array(15))).toThrow(/短于认证标签/);
+    expect(() => splitCipherTag(new Uint8Array(0))).toThrow(/E_AUTH_L0|短于认证标签/);
+    // 恰等于 tag 长度合法（ct 为空明文）
+    expect(() => splitCipherTag(new Uint8Array(16))).not.toThrow();
   });
 });

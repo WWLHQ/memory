@@ -3656,3 +3656,17 @@ status: draft
 > A 影响面：仅壳层账号菜单开关与外部点击监听；未登录点头像仍开登录弹窗；typecheck 0 error、全量 6363 用例（并行首跑 sessionStore/phase6Gate 2 例超时，单跑 40/40 绿）、`check-no-demo` hits=0、code:index 660/242。
 > B 效果：测试钉住三种关闭路径（再点头像、点外部、Esc）与菜单内点击不误关。
 > C 变异：临时把外部点击监听改成直接 return → AccountMenu 1 例 + workspace 1 例红灯；cp 还原后绿灯。
+
+## 批次145（2026-12-17）· 代码审查 BUG-01 + RISK-01~05 修复（基础设施层）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| buildRecallPrelude 预算截断保留闭合标签（BUG-01）：先拼不含 CLOSE 的 body，按 `MAX_PRELUDE_CHARS-(CLOSE.length+1)` 截断再拼回 CLOSE | `core/memagent/recallPrelude.ts` | `__tests__/recallPrelude.test.ts`（+2：多命中累积超预算含 CLOSE 且可幂等剥离） |
+| enqueue/flush 用 promise 链互斥锁串行化，堵住并发重复入队 + flush 中同内容 enqueue 命中 dup 后丢失（RISK-01） | `core/memagent/pendingWrites.ts`（withLock/enqueueLocked/flushLocked） | `__tests__/pendingWrites.test.ts`（+3：12 并发只入 1 条 / flush 中入队不丢 / 失败后锁释放） |
+| LlmCallCtx 加 signal；judgeWithModel 超时 abort + 迟到 reject catch；网关 chat 桥接 signal 到 fetch（RISK-02） | `core/memagent/types.ts`、`modelGate.ts`、`electron/llmGateway.ts` | `__tests__/modelGate.test.ts`（+2）、`electron/__tests__/llmGateway.test.ts`（+1） |
+| pendingStoreFile 抽 scan(quarantine)，count 只读不隔离损坏文件（RISK-03） | `core/memagent/pendingStoreFile.ts` | `__tests__/pendingWrites.test.ts`（+1：count 后无 rename/issue） |
+| atomicFile 默认唯一 tmp 名（pid+uuid+counter），显式 tmpSuffix 仍覆盖（RISK-04） | `core/memagent/atomicFile.ts`（defaultTmpSuffix 导出） | `__tests__/atomicFile.test.ts`（+2：后缀唯一含 pid / 写后无残留） |
+| crypto 提取 splitCipherTag 做长度校验，两处 WebCrypto 加密共用（RISK-05） | `core/memagent/crypto.ts` | `__tests__/l0vault.test.ts`（+2：正常切分 / 短输入抛 E_AUTH_L0） |
+
+> A 影响面：仅上述基础设施模块及其调用方；LlmCallCtx.signal 可选、defaultTmpSuffix 新增导出、PendingStore 接口不变，均向后兼容；typecheck 0 error、相关 6 文件 124 用例全绿、code:index 660/242。
+> B 效果：各新用例分别钉住截断闭合、并发幂等、signal 取消、count 只读、tmp 唯一、密文长度校验。
+> C 变异：6 项逐项改回旧逻辑，对应用例精确红灯（BUG-01 两条 + RISK-01 两条 + 02/03/04/05 各一条），cp 还原后全绿；全程未用 git checkout --。

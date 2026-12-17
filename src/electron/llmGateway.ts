@@ -417,6 +417,8 @@ export interface LlmCallOptions {
   timeoutSec?: number;
   /** S0：输出 token 上限；缺省保持历史 2048 */
   max_tokens?: number;
+  /** RISK-02（2026-12-17）：调用方取消信号，桥接到 fetch 的 signal 以中止在途请求。 */
+  signal?: AbortSignal;
 }
 
 /** IPC 用途参数二次钳制；只接受数值，不接受端点或密钥。 */
@@ -436,6 +438,26 @@ export function normalizeLlmCallOptions(
     options.max_tokens = Math.min(4_096, Math.max(32, Math.round(maxTokens)));
   }
   return options;
+}
+
+/**
+ * RISK-02（2026-12-17）：合并「调用方取消」与「本次请求超时」两个信号。
+ * 两者任一中止 → 返回的 signal 中止，从而真正取消在途 fetch（而非只让 Promise.race 判负）。
+ * 降级：旧运行时没有 AbortSignal.any 时退回纯超时信号（与修复前逐字等价）。
+ */
+function combineAbortSignals(external: AbortSignal | undefined, timeoutMs: number): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  if (!external) return timeout;
+  const any = (AbortSignal as unknown as { any?: (s: AbortSignal[]) => AbortSignal }).any;
+  if (typeof any === 'function') return any.call(AbortSignal, [external, timeout]);
+  // 降级路径：手动把外部 signal 的 abort 转发到 timeout signal 上不可行（timeout signal 只读），
+  // 这里返回一个 controller，把两个来源都桥接过去。
+  const ctrl = new AbortController();
+  const abort = () => ctrl.abort();
+  external.addEventListener('abort', abort, { once: true });
+  timeout.addEventListener('abort', abort, { once: true });
+  if (external.aborted || timeout.aborted) ctrl.abort();
+  return ctrl.signal;
 }
 
 async function chat(
@@ -463,7 +485,9 @@ async function chat(
         ? Math.min(8_192, Math.max(1, Math.round(options.max_tokens)))
         : 2_048,
     }),
-    signal: AbortSignal.timeout((options.timeoutSec ?? HTTP_TIMEOUT_MS / 1000) * 1000),
+    // RISK-02：把调用方取消信号与本引擎自身的超时信号合并——超时或上游取消任一触发即中止 fetch。
+    // AbortSignal.any 在旧运行时缺失时降级为仅超时信号（与修复前行为一致，不破坏调用方）。
+    signal: combineAbortSignals(options.signal, (options.timeoutSec ?? HTTP_TIMEOUT_MS / 1000) * 1000),
   });
   if (!res.ok) throw new Error(safeErrorText(eng.name, res.status, await res.text().catch(() => '')));
   const data = (await res.json()) as {
@@ -647,7 +671,7 @@ export class LlmGatewayProvider implements LlmProvider {
   }
 
   /** 通用调用（judge/rerank 等用途）：同一套延时优先 + 逐个回退 */
-  async call(model: string, prompt: string, ctx: { request_id: string; usage: string; temperature?: number; timeoutSec?: number; max_tokens?: number }): Promise<LlmCallResponse> {
+  async call(model: string, prompt: string, ctx: { request_id: string; usage: string; temperature?: number; timeoutSec?: number; max_tokens?: number; signal?: AbortSignal }): Promise<LlmCallResponse> {
     void model;
     const r = await this.race(prompt, ctx);
     return {
