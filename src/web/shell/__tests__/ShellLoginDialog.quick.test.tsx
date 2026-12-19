@@ -6,7 +6,7 @@ import type { TenantContext } from '../../../types/home.ts';
 import { ShellLoginDialog } from '../ShellLoginDialog.tsx';
 import { accountMenuApi } from '../accountMenuApi.ts';
 import { fetchSessionContext } from '../../shared/session.ts';
-import { clearStoredSessionId, storeSessionId } from '../../Home/crossTabAuth.ts';
+import { clearStoredSessionId, getStoredSessionId, storeSessionId } from '../../Home/crossTabAuth.ts';
 
 vi.mock('../accountMenuApi.ts', () => ({
   detectForm: () => 'desktop',
@@ -39,6 +39,8 @@ describe('登录弹窗快速登录回显', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // 免密成功会 storeSessionId（真修复），每个用例必须从无会话态起，否则相互串味
+    clearStoredSessionId();
     listMock.mockResolvedValue({
       ok: true,
       accounts: [{ account: '13838528400', label: '工作站-8400', savedAt: 1000, isAutoLogin: true }],
@@ -70,6 +72,50 @@ describe('登录弹窗快速登录回显', () => {
       expect.objectContaining({ account: '13838528400' }),
     );
     expect(screen.getByTestId('slm-notice')).toHaveTextContent('免密登录');
+  });
+
+  it('免密登录成功必须把会话落 localStorage（否则重挂后各页 /api/me 401）', async () => {
+    clearStoredSessionId();
+    renderDialog();
+    await waitFor(() => expect(screen.getByTestId('slm-quick-login')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('slm-quick-login'));
+    await waitFor(() => expect(getStoredSessionId()).toBe('sid-quick'));
+    expect(onSession).toHaveBeenCalledWith(expect.anything(), 'login');
+    clearStoredSessionId();
+  });
+
+  it('多账号时不预填 accts[0]，改为列出全部已保存账号供点选', async () => {
+    listMock.mockResolvedValue({ ok: true, accounts: [
+      { account: 'admin', label: '管理员', savedAt: 2000, isAutoLogin: false },
+      { account: '13838528400', label: '工作站', savedAt: 1000, isAutoLogin: false },
+    ] });
+    renderDialog();
+    await waitFor(() => expect(screen.getByTestId('slm-saved-list')).toBeInTheDocument());
+    expect(screen.getByTestId('slm-account')).toHaveValue('');
+    expect(screen.getByTestId('slm-saved-admin')).toHaveTextContent('admin');
+    expect(screen.getByTestId('slm-saved-13838528400')).toHaveTextContent('13838528400');
+  });
+
+  it('点选第二个已保存账号即用该账号免密登录，不再默认 admin', async () => {
+    listMock.mockResolvedValue({ ok: true, accounts: [
+      { account: 'admin', label: '管理员', savedAt: 2000, isAutoLogin: false },
+      { account: '13838528400', label: '工作站', savedAt: 1000, isAutoLogin: false },
+    ] });
+    localLoginMock.mockResolvedValue({
+      ok: true,
+      context: { ...ctx, user_id: '13838528400' },
+      sessionId: 'sid-member',
+    });
+    clearStoredSessionId();
+    renderDialog();
+    await waitFor(() => expect(screen.getByTestId('slm-saved-13838528400')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('slm-saved-13838528400'));
+    await waitFor(() => expect(localLoginMock).toHaveBeenCalledWith(
+      expect.objectContaining({ account: '13838528400' }),
+    ));
+    expect(localLoginMock).not.toHaveBeenCalledWith(expect.objectContaining({ account: 'admin' }));
+    await waitFor(() => expect(getStoredSessionId()).toBe('sid-member'));
+    clearStoredSessionId();
   });
 
   it('免密失败如实提示原因，不冒充登录成功', async () => {

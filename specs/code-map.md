@@ -3744,3 +3744,14 @@ status: draft
 > 说明：首轮 M2 只改 `errors.ts` 的 code 分支未触发红灯——查明那条 `if (code === 'E_L0_SEAL_FAILED') return false` 是**死分支**（该 code 本就不等于 `E_L0_LOCKED`），真正的修正在 `memories.ts` 的重包与文本分支对历史残档的排除；据此改写测试补上真实覆盖后才过闸门，未靠调测试蒙混。
 > 收尾补记（2026-12-19）：`web/sessions/__tests__/SessionsPage.test.tsx` 首例的 `session:get` 参数断言原为**同步读 `hostCall.mock.calls`**，而详情由 `useEffect` 异步触发——并发 coverage 下列表文本先于 `session:get` 到达，断言读到 `undefined`（`expected undefined to deeply equal [...]`，见 `/tmp/verify149.log`）。改为 `await waitFor(() => expect(...some('session:get')).toBe(true))` 后再取 call 断言参数。A：全量 coverage 515/515 全绿、0 FAIL；B：此前稳定复现的 flaky 消失；C：把 waitFor 判据的通道名改错 → 1 例红（`expected false to be true`），`cp` 还原后 sha256 一致、8/8 绿。**纯测试改动，不进运行时产物，不触发重打包。**
 
+
+## 批次151（2026-12-19）· 免密登录会话落盘 + 多账号点选
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 免密登录成功后先 `storeSessionId(r.sessionId)` 再 `onSession`（与密码登录/账号菜单切换同口径），避免重挂 iframe 后各页 /api/me 401 连锁重试 | `web/shell/ShellLoginDialog.tsx`（`quickLogin`） | `web/shell/__tests__/ShellLoginDialog.quick.test.tsx`（新增会话落盘用例） |
+| 多账号时不再默认预填 `accts[0]`（admin），改为列出全部已保存账号供点选，点哪个用哪个免密登录 | `web/shell/ShellLoginDialog.tsx`（账号框预填条件 + `slm-saved-list`） | 同上（新增多账号列表 + 点选第二账号用例） |
+| 账号点选列表样式（复用已有 CSS 令牌） | `web/shell/theme.css`（`.slm-saved-*`） | 视觉由用户实测 |
+
+> A 影响面：typecheck 0 error；check-no-demo 655 文件零命中；code:index 661 源/242 文档一致；全量 515 文件 / 6436 用例全绿。
+> B 效果：目标 2 文件 / 82 例绿，钉住会话落盘、多账号不预填 admin、点选指定账号免密。
+> C 变异：去掉 `storeSessionId` 且把预填条件改回 `accts.length` → 3 例红灯；cp 还原后 9/9 绿。

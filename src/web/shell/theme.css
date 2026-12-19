@@ -1825,6 +1825,21 @@ button.tb-tag { cursor: pointer; font-family: inherit; }
 .slm-quick-hint { font-size: 11px; color: var(--tx2); line-height: 1.5; }
 .slm-quick-hint b { color: var(--accent); font-weight: 600; }
 .slm-quick .slm-btn { width: 100%; }
+/* 本机已保存账号列表：点选即免密登录，避免多账号时默认登 admin */
+.slm-saved-list { display: flex; flex-direction: column; gap: 5px; }
+.slm-saved-hint { font-size: 11px; color: var(--tx2); line-height: 1.5; }
+.slm-saved-item {
+  display: flex; align-items: center; gap: 8px;
+  width: 100%; padding: 7px 9px; text-align: left;
+  border: 1px solid var(--line); border-radius: 5px;
+  background: transparent; color: var(--tx); cursor: pointer;
+}
+.slm-saved-item:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.slm-saved-item.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.slm-saved-item:disabled { opacity: 0.6; cursor: default; }
+.slm-saved-name { font-size: 12px; font-weight: 600; color: var(--accent); }
+.slm-saved-acct { font-size: 11px; color: var(--tx2); }
+.slm-saved-auto { margin-left: auto; font-size: 10px; color: var(--mu); }
 .slm-err {
   display: flex;
   gap: 8px;

@@ -7,7 +7,7 @@
 
 import { useEffect, useState } from 'react';
 import { useLoginMirror } from '../Home/useLoginMirror.ts';
-import { clearStoredSessionId, getStoredSessionId } from '../Home/crossTabAuth.ts';
+import { clearStoredSessionId, getStoredSessionId, storeSessionId } from '../Home/crossTabAuth.ts';
 import { fetchSessionContext } from '../shared/session.ts';
 import { homeBaseUrl } from '../backend.ts';
 import { accountMenuApi, detectForm as detectVaultForm, type QuickAccount } from './accountMenuApi.ts';
@@ -99,7 +99,9 @@ export function ShellLoginDialog({ open, onClose, onSession, intent = 'session' 
       if (!alive || !r.ok) return;
       const accts = r.accounts ?? [];
       setSavedAccounts(accts);
-      if (accts.length && !getStoredSessionId()) setAccount(accts[0].account);
+      // 不再默认预填 accts[0]（凭据库顺序里 admin 常排第一，导致每次都登 admin）。
+      // 改为列出全部已保存账号让用户点选；仅在仅有一个账号时预填，避免多账号下误登。
+      if (accts.length === 1 && !getStoredSessionId()) setAccount(accts[0].account);
     });
     void accountMenuApi.restore().then((r) => {
       if (!alive || !r.ok || !r.account) return;
@@ -146,7 +148,12 @@ export function ShellLoginDialog({ open, onClose, onSession, intent = 'session' 
         keepAutoLogin: saved.isAutoLogin,
       });
       if (r.ok) {
-        setSid(r.sessionId || getStoredSessionId());
+        // 免密登录必须与密码登录、账号菜单切换同口径：会话先落 localStorage，
+        // 否则 onSession 里的 hasActiveSession() 读不到 sid，界面呈「已登录但无会话」，
+        // 重挂 iframe 后各页 /api/me 拿到 401 触发连锁重试（用户感知为「卡 5-10 秒」）。
+        const sid = r.sessionId || getStoredSessionId();
+        if (sid) storeSessionId(sid);
+        setSid(sid);
         setContext(r.context);
         setCheck('valid');
         setFormMode(false);
@@ -313,6 +320,25 @@ export function ShellLoginDialog({ open, onClose, onSession, intent = 'session' 
                 {check === 'loading'
                   ? '正在核对本机会话（/api/me）…'
                   : '本机会话已失效：后端 /api/me 未授权（会话 401），请重新登录。'}
+              </div>
+            )}
+            {savedAccounts.length > 0 && !formMode && (
+              <div className="slm-saved-list" data-testid="slm-saved-list">
+                <div className="slm-saved-hint">本机已保存 {savedAccounts.length} 个账号，点选即免密登录：</div>
+                {savedAccounts.map((a) => (
+                  <button
+                    key={a.account}
+                    type="button"
+                    className={`slm-saved-item${a.account.toLowerCase() === typedAccount ? ' active' : ''}`}
+                    data-testid={`slm-saved-${a.account}`}
+                    onClick={() => { setAccount(a.account); void quickLogin(a); }}
+                    disabled={busy || quickBusy}
+                  >
+                    <span className="slm-saved-name">{a.label || a.account}</span>
+                    <span className="slm-saved-acct">{a.account}</span>
+                    {a.isAutoLogin && <span className="slm-saved-auto">自动登录</span>}
+                  </button>
+                ))}
               </div>
             )}
             <label className="slm-field">
