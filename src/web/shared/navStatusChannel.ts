@@ -101,11 +101,13 @@ export interface NavStatusSource {
 export function buildNavStatus(src: NavStatusSource): NavStatusItem[] {
   const items: NavStatusItem[] = [];
 
-  // 1) 写入兜底队列：pending ≠ 成功，有积压就必须让用户看见
+  // 1) 写入兜底队列：pending ≠ 成功，有积压就必须让用户看见。
+  //    批次147（QUAL-P1）：状态条此前只报「待入库」，不带任何修复指引——用户不知道下一步做什么，
+  //    也不知道这不算已入库。label 直接带上动作指引（解锁写密钥 → 主进程自动重放）。
   const pendingCount = src.pendingWrites?.count;
   if (typeof pendingCount === 'number' && Number.isFinite(pendingCount) && pendingCount > 0) {
     // 「待解冻」语义不清：它不是时间问题，而是等 L0 写密钥解锁后自动重放入库
-    items.push({ key: 'l0-pending', label: `写入兜底 ${Math.floor(pendingCount)} 条待入库`, tone: 'warn', count: Math.floor(pendingCount) });
+    items.push({ key: 'l0-pending', label: `写入兜底 ${Math.floor(pendingCount)} 条待入库（到安全页解锁写密钥即自动入库）`, tone: 'warn', count: Math.floor(pendingCount) });
   }
 
   // 2) L2–L6 补炼队列

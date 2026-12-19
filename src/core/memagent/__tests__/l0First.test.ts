@@ -99,6 +99,30 @@ describe('L0-first：质量门拦截路径', () => {
     )).rejects.toMatchObject({ code: 'E_L0_LOCKED' });
     expect(await l0.ids()).toHaveLength(0);
   });
+
+  // 批次149（BUG-05）：写密钥**在内存**、加密本身失败（磁盘满 / DEK 损坏 / crypto 内部错误）
+  // 与「未解锁」是两件事。旧实现统一重包成 E_L0_LOCKED，pending 重放据此当「仍锁定」：
+  // 不计 attempts、不留 last_error → 条目既不暴露病因也永不进死信，每次 flush 静默重试一次。
+  it('BUG-05：加密失败抛 E_L0_SEAL_FAILED，且不被判成「未解锁」', async () => {
+    const { isL0LockedError } = await import('../errors.ts');
+    const brokenSeal = {
+      seal: async () => { throw new Error('ENOSPC: no space left on device'); },
+    } as unknown as Parameters<typeof coreWrite>[1]['l0'];
+    let caught: unknown;
+    try {
+      await coreWrite(
+        { content: 'PostgreSQL 16 的逻辑复制支持并行大事务apply', category: 'fact', project_id: 'P1' },
+        { storage: new InMemoryStorage(), vector: VEC(), account: ACCOUNT, request_id: 'req_seal_1', now: 6, l0: brokenSeal },
+      );
+    } catch (e) {
+      caught = e;
+    }
+    expect((caught as { code?: string } | undefined)?.code).toBe('E_L0_SEAL_FAILED');
+    // 真因必须原样带出来（不许吞成「请解锁」）
+    expect(String((caught as Error).message)).toContain('ENOSPC');
+    // 关键判定：重放层据此决定「计次 + 留原因 + 进死信」，不能被当仍锁定
+    expect(isL0LockedError(caught)).toBe(false);
+  });
 });
 
 describe('L0-first：完整性核对与租户隔离', () => {

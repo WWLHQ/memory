@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { beforeEach, afterEach, describe, expect, it } from 'vitest';
 import {
   FileL0BlobStore, InMemoryL0BlobStore, L0NotSealedError, L0StoreCorruptError, L0StoreLockedError, isSealedL0,
+  shouldRetryL0AfterCorrupt,
 } from '../l0Store.ts';
 import { FileStorage } from '../fileStorage.ts';
 import type { Memory } from '../types.ts';
@@ -108,6 +109,34 @@ describe('FileL0BlobStore（批次37-A：L0 原数据库独立文件）', () => 
   it('结构非法（items 非对象）同样隔离，不落空库', () => {
     writeFileSync(l0Path, JSON.stringify({ version: 1, items: [] }), 'utf8');
     expect(() => new FileL0BlobStore(l0Path)).toThrow(L0StoreCorruptError);
+  });
+
+  // 批次149（RISK-05）：单个条目形状不对**不能**把整库改名隔离。
+  // 旧实现遇到一个坏 envelope 就 throw → memories.l0.json 被改名 .corrupt → 换空库启动，
+  // 所有历史 L0 原文「看不见了」（文件还在 .corrupt 里，但 L1 行的 has_l0 全指向空库）。
+  it('RISK-05：单条 envelope 损坏只跳过该条，其余条目照常可读，整库不被隔离', async () => {
+    writeFileSync(l0Path, JSON.stringify({
+      version: 1,
+      items: {
+        good_1: { envelope: ENV_A, sealed_at: 1 },
+        broken: { sealed_at: 2 }, // 缺 envelope
+        good_2: { envelope: ENV_B, sealed_at: 3 },
+      },
+    }), 'utf8');
+    const s = new FileL0BlobStore(l0Path);
+    expect(s.lastSkippedBlobs).toEqual(['broken']);
+    expect((await s.get('good_1'))?.envelope).toBe(ENV_A);
+    expect((await s.get('good_2'))?.envelope).toBe(ENV_B);
+    expect(await s.get('broken')).toBeNull();
+    expect(existsSync(`${l0Path}.corrupt`)).toBe(false); // 整库没被隔离
+    s.close();
+  });
+
+  it('RISK-05：全部条目都正常时 lastSkippedBlobs 为空', async () => {
+    writeFileSync(l0Path, JSON.stringify({ version: 1, items: { m1: { envelope: ENV_A, sealed_at: 1 } } }), 'utf8');
+    const s = new FileL0BlobStore(l0Path);
+    expect(s.lastSkippedBlobs).toEqual([]);
+    s.close();
   });
 
   it('显式只读：写入抛 E_L0_STORE_LOCKED，读取可用', async () => {
@@ -394,5 +423,21 @@ describe('coreBrowse 双源 L0 信封（批次37-A：行上 / L0 库都要能查
     expect(r.l0_masked).toBe(true);
     expect(r.rows[0].content).toBe('[L0 已加密 · 需授权]');
     storage.close();
+  });
+});
+
+describe('P2-02：L0 损坏恢复的二次构造判据（2026-12-18）', () => {
+  it('仅「结构损坏且原件已改名隔离」才可安全重试', () => {
+    expect(shouldRetryL0AfterCorrupt(new L0StoreCorruptError('/x.l0.json', '/x.l0.json.corrupt'))).toBe(true);
+  });
+
+  it('backupPath=null（隔离失败/只读）不可重试——否则会以相同原因再抛', () => {
+    expect(shouldRetryL0AfterCorrupt(new L0StoreCorruptError('/x.l0.json', null))).toBe(false);
+  });
+
+  it('权限/磁盘/锁类原始错误不可重试', () => {
+    const eacces = Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    expect(shouldRetryL0AfterCorrupt(eacces)).toBe(false);
+    expect(shouldRetryL0AfterCorrupt(new Error('unknown'))).toBe(false);
   });
 });

@@ -1312,6 +1312,8 @@ html[data-theme='dark'] .app-mark {
 }
 .tp-item-id { font-family: var(--mono); font-size: 11px; color: var(--tx); }
 .tp-item-meta { font-size: 10.5px; line-height: 1.55; color: var(--mu); }
+/* 批次148（BUG-03/BUG-04）：重放失败与「已达重试上限」要在条目上直接可见，不能只藏在日志里 */
+.tp-item-meta.red { color: var(--red); }
 
 .inspector-pane {
   flex: 1 1 auto;

@@ -16,7 +16,7 @@ import { SqliteStorage } from '../core/memagent/sqliteStorage.ts';
 import { FilePersonalStore } from '../core/memagent/personalStoreFile.ts';
 import { parsePersonalOwnerBindings, type PersonalOwnerBinding } from '../core/memagent/personalStore.ts';
 import { createPersonalApi, type PersonalSyncPort } from '../core/memagent/personal.ts';
-import { FileL0BlobStore, type L0Blob } from '../core/memagent/l0Store.ts';
+import { FileL0BlobStore, shouldRetryL0AfterCorrupt, type L0Blob } from '../core/memagent/l0Store.ts';
 import {
   BACKUP_PREFIX, backupTargetDir, backupTargetDirs, kindOfBackupName, planBackupFiles, selectBackupsToDelete, sortBackupsNewestFirst,
   type BackupKind,
@@ -26,6 +26,7 @@ import { memoryVisibleToSession, projectVisibleToSession } from '../shared/memor
 import { authorizeStorageMutation } from '../shared/storageMutationAuth.ts';
 import { classifyExternalLink } from '../shared/externalLink.ts';
 import { scanHost } from './hostScan.ts';
+import { type BootPhase, shouldRunBootstrap, onReentry, nextPhase } from './bootState.ts';
 import { IPC, BROADCAST_CHANNELS, missingChannels, handleBootFailure, SHELL_SHORTCUT_CHANNEL, type ShellShortcut } from './ipcChannels.ts';
 import { broadcastAuditTick } from './auditTick.ts';
 import { initAgentProbe, getMonitorStats } from './agentProbe.ts';
@@ -60,7 +61,7 @@ import {
 import { AUDIT_FILE_NAME } from '../core/memagent/auditLog.ts';
 import { detectLocalAgents, hostAgentConfig } from './agentDetect.ts';
 import { applyRecallEvidence, enableMcpClient, inheritedHostOf, readStoredToken, scanMcpClients, setAutoMcpSpecs, snippetForClient, wireMcpClient } from './mcpClients.ts';
-import { buildAutoMcpSpecs, genericUserDirs } from './mcpSniff.ts';
+import { buildAutoMcpSpecs, genericUserDirs, sanitizeGenericAgents } from './mcpSniff.ts';
 import { resolveRecallCardSource } from './dshProfile.ts';
 import { attachLiveProbe } from './mcpProbe.ts';
 import { probeRunningClients } from './clientProcess.ts';
@@ -84,7 +85,7 @@ import { ensureMcpBridgeScript } from './mcpBridgeScript.ts';
 // 端点常量与客户端配方同一真源（stdio 启动命令里的端点不许另写字面量）
 import { MCP_ENDPOINT } from '../agentOnboard/mcpClients.ts';
 import { memberForbiddenFields, parseRecallHardPatch } from '../shared/recallHardConfig.ts';
-import { MemoryPendingStore, type PendingStore } from '../core/memagent/pendingWrites.ts';
+import { MemoryPendingStore, PendingWrites, type PendingFlushResult, type PendingIdentity, type PendingStore } from '../core/memagent/pendingWrites.ts';
 import { summarizePendingWrites } from '../shared/pendingWritesView.ts';
 import { ensureSharedProject } from '../core/memagent/mcpRecall.ts';
 import { FileTokenStore, type TokenStorePort } from '../core/memagent/tokenStore.ts';
@@ -117,6 +118,7 @@ import {
   SESSION_RETENTION_DEFAULTS, type SessionRecord,
 } from '../core/memagent/sessionTypes.ts';
 import { createFilePendingCodec } from '../core/memagent/pendingCrypto.ts';
+import { FilePendingStore } from '../core/memagent/pendingStoreFile.ts';
 import { coreWrite } from '../core/memagent/memories.ts';
 import { runShareIpc } from './shareIpc.ts';
 import { exportShare } from '../core/memagent/share/index.ts';
@@ -1285,7 +1287,10 @@ function registerMcpClientsIpc(token: string): void {
       { sniffed: {}, candidates: {} };
     if (Array.isArray(opts?.genericAgents) && opts.genericAgents.length > 0) {
       try {
-        const built = buildAutoMcpSpecs(opts.genericAgents.map((a) => ({
+        // P3-05（2026-12-18）：先净化渲染层回传的目录（数量/长度/系统根），再叠加主进程推导的用户目录。
+        // 合法安装目录可在任意盘符，故不按固定白名单限制，只挡明显不该被嗅探的输入。
+        const safeAgents = sanitizeGenericAgents(opts.genericAgents);
+        const built = buildAutoMcpSpecs(safeAgents.map((a) => ({
           name: a.name, dirs: [...a.dirs, ...genericUserDirs(a.name)],
         })));
         setAutoMcpSpecs(built.specs);
@@ -1720,7 +1725,16 @@ function issueRecoveryCard(i: { recovery_code: string; fingerprint: string; crea
   };
 }
 
-function registerL0Ipc(vault: L0Vault, collectorVector: JsVectorBackend, pendingStore: PendingStore): void {
+/**
+ * @param pendingStoreKind 批次149（RISK-09）：队列真实形态。降级为内存实现时，只读摘要必须
+ * 如实说「临时队列，重启会丢」——不能让界面继续宣称「加密落盘持久化 · 重启不丢失」。
+ */
+function registerL0Ipc(
+  vault: L0Vault,
+  collectorVector: JsVectorBackend,
+  pendingStore: PendingStore,
+  pendingStoreKind: () => 'file' | 'memory' = () => 'file',
+): void {
   /** 查阅会话必须属于当前登录账号（管理员也不能借用他人会话；直接查阅请用管理密码） */
   const assertOwner = async (l0SessionId: unknown, ctx: TenantContext, channel: string): Promise<string> => {
     const id = typeof l0SessionId === 'string' ? l0SessionId.trim() : '';
@@ -1732,6 +1746,79 @@ function registerL0Ipc(vault: L0Vault, collectorVector: JsVectorBackend, pending
     }
     return id;
   };
+
+  /**
+   * 批次147（BUG-P1 根因修复）：解锁后的主动重放器。
+   *
+   * 此前「解锁后自动重放」只在两处成立，且都不是解锁本身：
+   *   ① MCP 客户端再次调 write_memory 成功后顺带 flush（agent.write 内，且只重放本账户条目）；
+   *   ② 壳层状态卡 loadPendingCount 主动触发 getWriteStatus——但那是渲染层内核的**另一个空队列**，
+   *      清的是空气（P1 根因）；主进程这条真队列无人重放。
+   * 结果：解锁后「写入兜底 N 条待入库」一直挂着，实际一条都没入库，重启（内存队列）即丢。
+   *
+   * 现在重放在主进程这条真队列上执行：writeFn = coreWrite（与采集守护 drain 同一条主进程写路），
+   * 账户三元组取条目自身携带的身份（旧条目缺省回退本机 tenant），每条成功都写 pending_replay
+   * 审计（带 mem_id）——「到底入库没有」从此以审计为准，不再靠界面猜。
+   * 触发点：l0:writeUnlock 成功（管理员/成员）+ l0:pendingWrites 状态轮询发现已解锁（兜底，
+   * 覆盖「解锁发生在本进程重启前、条目是重启前遗留」的场景）。
+   */
+  const pendingReplayer = new PendingWrites(pendingStore);
+  /**
+   * 重放队列。identity 传了就只重放该账户的条目（批次148 BUG-06）——
+   * 旧实现由「任一登录成员的 12s 状态轮询」触发时也跑全账号队列，
+   * 等于任何一个成员可以替别的账号把他的待写入库。
+   */
+  const replayPending = async (why: string, identity?: PendingIdentity): Promise<PendingFlushResult> => {
+    try {
+      const r = await pendingReplayer.flush(async (it) => {
+        const reqId = `req_preplay_${ulid()}`;
+        const account = {
+          user_id: it.created_by ?? tenantTriple.user_id,
+          enterprise_id: it.enterprise_id ?? tenantTriple.enterprise_id,
+          team_id: it.team_id ?? tenantTriple.team_id,
+        };
+        const wr = await coreWrite(it, {
+          storage, vector: collectorVector, account, request_id: reqId, now: Date.now(),
+          l0: vault, l0Backup: l0BackupStore, ...gateRuntime(),
+        });
+        // 入库凭据审计：detail 不含正文；被质量门拦下的条目 dedup=filtered 可区分（条目已按写入成功移除，
+        // 原文密文仍在 L0 备份库可重判——与 MCP 直写被拦的口径一致）。
+        try {
+          await storage.appendAudit({
+            request_id: reqId, action: 'pending_replay',
+            project_id: it.project_id,
+            enterprise_id: account.enterprise_id, team_id: account.team_id,
+            user_id: it.created_by ?? account.user_id, ts: Date.now(),
+            detail: {
+              pending_id: it.id, mem_id: wr.mem_id,
+              dedup: wr.dedup?.action ?? null, attempts: it.attempts ?? 0,
+              enqueued_at: it.created_at, why,
+            },
+          });
+        } catch { /* 审计失败不阻断重放本身 */ }
+        actionLog('l0', 'pending-replay', { pending_id: it.id, mem_id: wr.mem_id, why });
+        return wr;
+      }, identity);
+      if (r.flushed > 0 || r.failed > 0 || r.skipped > 0 || r.deferred > 0) {
+        actionLog('l0', 'pending-replay-summary', { why, ...r });
+      }
+      return r;
+    } catch (e) {
+      actionLog('l0', 'pending-replay-error', { why, error: String((e as Error)?.message ?? e) }, { level: 'warn' });
+      return { flushed: 0, failed: 0, skipped: 0, deferred: 0 };
+    }
+  };
+  const replayIfUnlocked = (why: string): void => {
+    if (!vault.isWriteUnlocked()) return;
+    // 解锁是进程级动作（写密钥是全进程共享的），这里重放全部账户是预期行为，不传 identity。
+    void replayPending(why);
+  };
+  /**
+   * 批次148（RISK-03）：由状态轮询触发的重放要做节流。
+   * 12s 一轮、每轮可能被 2~3 条 UI 路径触发，等于每 12s 就给失败条目烧一次重试额度。
+   */
+  const POLL_REPLAY_MIN_INTERVAL_MS = 60_000;
+  let lastPollReplayAt = 0;
 
   // ── 管理端（仅管理员） ──
   handleIpc(IPC.l0Status, async (_e, sessionId?: string) => {
@@ -1798,6 +1885,8 @@ function registerL0Ipc(vault: L0Vault, collectorVector: JsVectorBackend, pending
       if (ctx.user_id !== memberId) return { ok: false, code: 'E_AUTH_FORBIDDEN', error: '只能解锁自己的写密钥' };
       try {
         await vault.unlockWrite({ password, admin_user_id: memberId, member_id: memberId });
+        // 批次147（BUG-P1）：解锁成功即刻重放兜底队列，不再等下一次 MCP 写入
+        replayIfUnlocked('member_write_unlock');
         return { ok: true };
       } catch (e) { return l0Fail(e); }
     }
@@ -1805,6 +1894,8 @@ function registerL0Ipc(vault: L0Vault, collectorVector: JsVectorBackend, pending
     if (!gate.ok) return { ok: false, error: gate.error };
     try {
       await vault.unlockWrite({ password, admin_user_id: gate.ctx.user_id });
+      // 批次147（BUG-P1）：解锁成功即刻重放兜底队列，不再等下一次 MCP 写入
+      replayIfUnlocked('write_unlock');
       return { ok: true };
     } catch (e) { return l0Fail(e); }
   });
@@ -1973,25 +2064,118 @@ function registerL0Ipc(vault: L0Vault, collectorVector: JsVectorBackend, pending
 
   /**
    * S5 / D6：MCP 写入兜底队列只读摘要。
-   * L0 写密钥锁定期间 write_memory 会进 pending 队列（解锁后由下一次写入自动重放）。
-   * 只回计数与可排查字段（id/时间/项目/来源/字数/评分），正文与密钥材料绝不出主进程；
+   * L0 写密钥锁定期间 write_memory 会进 pending 队列；解锁后由主进程主动重放
+   * （l0:writeUnlock 成功即触发；本只读摘要接口在已解锁时也顺带重放一次再返回真实计数，
+   * 兜底覆盖「解锁动作没经过本 IPC / 条目是重启前遗留」的场景）。
+   * 只回计数与可排查字段（id/时间/项目/来源/字数/评分/失败原因与次数），正文与密钥材料绝不出主进程；
    * 日志只记条数。队列实现由 bootstrap 注入且与两个 MCP server 共用一个实例。
    */
   handleIpc(IPC.l0PendingWrites, async (_e, sessionId?: string) => {
-    const gate = requireSession(sessionId, IPC.l0PendingWrites);
+    const gate = requireSession(sessionId, IPC.l0PendingWrites, 'info');
     if (!gate.ok) return { ok: false, error: gate.error };
-    const all = await pendingStore.list();
+    // 批次148（BUG-06）：只回当前登录账号自己的条目与计数。
+    // 旧实现把全部账号的摘要（user_id / project_id / session_id / 来源 / 字数）返回给任一成员，
+    // 且顺带触发全账号队列重放——成员可以替他人入库。
+    // 管理员是唯一例外（排障需要看全机队列），但仍按账户分别标注，不合并成"别人的条目"。
+    const isAdmin = gate.ctx.role === 'admin';
+    const identity: PendingIdentity = {
+      user_id: gate.ctx.user_id,
+      enterprise_id: gate.ctx.enterprise_id,
+      team_id: gate.ctx.team_id,
+      // 本机内核账户（tenant.json）：MCP 用桌面默认令牌写入时 created_by 就是它。
+      // 它属于「本机自己的入口」，不是别的登录账号——不带上它，成员登录后状态栏会对
+      // 真实积压显示 0（与 BUG-07 同类的谎报）。会话上下文给了 kernel_user_id 时以它为准。
+      kernel_user_id: gate.ctx.kernel_user_id ?? tenantTriple.user_id,
+      is_admin: isAdmin,
+    };
+    // 批次148（RISK-03）：轮询触发的重放节流到 60s 一次，并且只重放本账号的条目。
+    // 旧实现每 12s 就整队重放一次，几十秒的临时故障即可把条目的重试额度（5 次）烧光。
+    if (vault.isWriteUnlocked() && Date.now() - lastPollReplayAt >= POLL_REPLAY_MIN_INTERVAL_MS) {
+      lastPollReplayAt = Date.now();
+      await replayPending('status_poll', isAdmin ? undefined : identity);
+    }
+    // 批次148（BUG-01）：经 pendingReplayer 的带锁快照读，不再直连 store.list()——
+    // 读与 enqueue/flush 交错会把正在写入的条目当损坏隔离。
+    const all = await pendingReplayer.snapshot(isAdmin ? undefined : identity);
     const { items, truncated } = summarizePendingWrites(all);
-    actionLog('ipc', 'l0:pendingWrites', { count: all.length, shown: items.length });
+    actionLog('ipc', 'l0:pendingWrites', { count: all.length, shown: items.length, scope: isAdmin ? 'all' : 'self' }, { level: 'info' });
     return {
       ok: true,
       count: all.length,
       items,
       truncated,
-      source: 'MCP 写入兜底队列（主进程内存 · 与 8202/8204 MCP 共用）',
-      note: 'L0 写密钥锁定期间的 write_memory 暂存于此，解锁后由下一次写入自动重放；进程重启即清空。只读摘要，不含正文与密钥材料。',
+      // 批次147（QUAL-P1/P2）：source/note 与实现严格对齐——队列已加密落盘持久化、
+      // 解锁后主进程主动重放、入库以 pending_replay 审计为准；彻底删掉旧的「内存队列 / 等下一次写入」口径。
+      // 批次149（RISK-09）：但降级成内存队列时**不能**这么说——那种实现重启即丢。
+      source: pendingStoreKind() === 'file'
+        ? (isAdmin
+          ? '写入兜底队列（主进程 · AES 加密落盘持久化 · 与 8202/8204 MCP 共用 · 管理员视角：全部账户）'
+          : '写入兜底队列（主进程 · AES 加密落盘持久化 · 与 8202/8204 MCP 共用 · 仅本账户）')
+        : (isAdmin
+          ? '写入兜底队列（主进程 · 临时队列：加密存储不可用，重启会丢 · 与 8202/8204 MCP 共用 · 管理员视角：全部账户）'
+          : '写入兜底队列（主进程 · 临时队列：加密存储不可用，重启会丢 · 与 8202/8204 MCP 共用 · 仅本账户）'),
+      // 批次148（BUG-04）：文案只承诺真能查到的东西。attempts / last_error / retry_exhausted
+      // 已进摘要结构并在任务窗逐条展示，因此这里可以据实承诺「记录失败次数与原因」。
+      note: pendingStoreKind() === 'file'
+        ? 'L0 写密钥锁定期间的 write_memory 暂存于此（加密落盘，重启不丢失）。解锁写密钥后主进程立即重放入库，每条成功都记 pending_replay 审计（含 mem_id，可据此确认已入库）；重放失败的条目会保留并记录失败次数与原因，连续失败 5 次后不再自动重试——这类条目可在这里「再试一次」重置额度，或确认不再需要后「丢弃这条写入」。条目只是暂存，不代表已入库。'
+        : '加密存储当前不可用，队列已降级为进程内临时队列：重启后未重放的暂存写入会丢失。请先排查数据目录可写性与密钥文件后重启应用。条目只是暂存，不代表已入库。',
       captured_at: new Date().toISOString(),
     };
+  });
+
+  /**
+   * 批次149（BUG-03）：死信条目的两个人工出口。
+   * 达重试上限后 flush 永久跳过该条，条目仍被 count() 统计——旧实现没有任何 IPC/UI 能重置或丢弃，
+   * 于是状态栏永远显示 N 条待入库、提示「解锁即自动入库」，而解锁根本不会再尝试它。
+   *
+   * 两者都只动**队列里的暂存条目**：reset 清 attempts/失败原因/退避窗口（下轮 flush 会再试），
+   * drop 直接把这条暂存删掉（该次写入确认放弃）。已入库的记忆与 L0 密文一律不碰。
+   * 非管理员仅能操作本账户条目（pendingBelongsTo 同一判据）。
+   */
+  const pendingActionGate = (sessionId: string | undefined, channel: string) => {
+    const gate = requireSession(sessionId, channel, 'info');
+    if (!gate.ok) return { ok: false as const, error: gate.error };
+    const isAdmin = gate.ctx.role === 'admin';
+    const identity: PendingIdentity = {
+      user_id: gate.ctx.user_id,
+      enterprise_id: gate.ctx.enterprise_id,
+      team_id: gate.ctx.team_id,
+      kernel_user_id: gate.ctx.kernel_user_id ?? tenantTriple.user_id,
+      is_admin: isAdmin,
+    };
+    return { ok: true as const, isAdmin, identity };
+  };
+
+  handleIpc(IPC.l0PendingRetry, async (_e, sessionId?: string, pendingId?: unknown) => {
+    const g = pendingActionGate(sessionId, IPC.l0PendingRetry);
+    if (!g.ok) return { ok: false, error: g.error };
+    const id = typeof pendingId === 'string' ? pendingId.trim() : '';
+    if (!id) return { ok: false, error: '缺少要重试的条目编号' };
+    try {
+      const done = await pendingReplayer.resetForRetry(id, g.isAdmin ? undefined : g.identity);
+      actionLog('l0', 'pending-reset-retry', { pending_id: id, ok: done, scope: g.isAdmin ? 'all' : 'self' });
+      return done
+        ? { ok: true, message: '已重置这条的重试次数，解锁状态下下一轮会自动再试一次。' }
+        : { ok: false, error: '没找到这条待重放条目（可能已被重放成功，或不属于当前账户）。' };
+    } catch (e) {
+      return { ok: false, error: String((e as Error)?.message ?? e) };
+    }
+  });
+
+  handleIpc(IPC.l0PendingDrop, async (_e, sessionId?: string, pendingId?: unknown) => {
+    const g = pendingActionGate(sessionId, IPC.l0PendingDrop);
+    if (!g.ok) return { ok: false, error: g.error };
+    const id = typeof pendingId === 'string' ? pendingId.trim() : '';
+    if (!id) return { ok: false, error: '缺少要丢弃的条目编号' };
+    try {
+      const done = await pendingReplayer.dropOne(id, g.isAdmin ? undefined : g.identity);
+      actionLog('l0', 'pending-drop', { pending_id: id, ok: done, scope: g.isAdmin ? 'all' : 'self' });
+      return done
+        ? { ok: true, message: '已丢弃这条暂存写入。它不会再入库；已入库的记忆与 L0 密文未做任何改动。' }
+        : { ok: false, error: '没找到这条待重放条目（可能已被重放成功，或不属于当前账户）。' };
+    } catch (e) {
+      return { ok: false, error: String((e as Error)?.message ?? e) };
+    }
   });
 
   /**
@@ -3672,6 +3856,12 @@ function registerSetupIpc(vault: L0Vault, staticPort: number): void {
    * 只改位置，不动文件（下一轮启动的 `adoptLibraryFilesIntoPlace` 负责把库补送到新目录，不删源）。
    */
   handleIpc(IPC.setupReselectDirs, async () => {
+    // P2-03（2026-12-18）：与其它 setup 写通道一致，首启向导完成后一律拒绝重选两库位置。
+    // 旧实现无此门禁——已登录页面仍可写指针 → app.relaunch() → app.exit(0)，非预期重启并改库位置。
+    if (!wizardOpen()) {
+      actionLog('dataRoot', 'setup:dirs-reselect-denied', { reason: 'wizard_closed' }, { level: 'warn' });
+      return { ok: false, error: '首启设置已完成，改选数据位置请走物理迁移' };
+    }
     const pointer = readSetupPointer();
     const dirs = await chooseLibraryDirs(pointer?.root ?? USER_DATA);
     if (!dirs) return { ok: false, canceled: true, error: '未选择目录：保持原位置不变' };
@@ -3899,12 +4089,26 @@ function registerSetupIpc(vault: L0Vault, staticPort: number): void {
 }
 
 // ── §10 bootstrap ───────────────────────────────────────────────────────────
-let bootStarted = false;
+// P2-01（2026-12-18）：三态启动锁。旧版布尔锁 bootStarted 一旦置 true 永不回滚，
+// 首次 bootstrap 失败后 activate 再触发只会 quietly return——窗口起不来且无提示。
+// 新口径：idle→starting→done/failed；进行中/已完成不重入，失败态把首次错误抛给调用方
+// 走统一 handleBootFailure（日志+弹窗+exit）。不原地重试，避免二次注册 IPC/抢端口。
+let bootPhase: BootPhase = 'idle';
+let bootError: unknown;
+/**
+ * 批次149（BUG-12）：窗口重建入口。bootstrap 完整跑完后注册；窗口被真正销毁（`closed`）时清空。
+ * activate 靠它区分两种处境——「内核服务还在跑，只是没窗口」→ 重建窗口；
+ * 「服务已随之关停」→ 退回 bootstrap（不能只建窗口，否则界面全是死桥）。
+ */
+let recreateMainWindow: (() => void) | null = null;
 
 async function bootstrap(): Promise<void> {
-  // activate 事件可能重复触发；重复执行会二次注册 IPC（ipcMain.handle 抛 duplicate）并抢端口
-  if (bootStarted) return;
-  bootStarted = true;
+  if (!shouldRunBootstrap(bootPhase)) {
+    // 进行中/已完成：正常跳过；失败：把首次错误抛给调用方显式报错（不再静默）
+    if (onReentry(bootPhase, bootError) === 'throw') throw bootError;
+    return;
+  }
+  bootPhase = 'starting';
   // 延迟初始化 USER_DATA / DB_PATH（在 Electron 主进程上下文中，require('electron') 才返回真实 API）
   // 赋值给顶层 let，供 flog/mlog 等顶层函数闭包使用（避免模块加载期 ReferenceError）
   USER_DATA = app.getPath('userData');
@@ -3958,12 +4162,29 @@ async function bootstrap(): Promise<void> {
     l0Store = new FileL0BlobStore(L0_DB_PATH);
   } catch (e) {
     const msg = String((e as Error)?.message ?? e);
+    // P2-02（2026-12-18）：旧实现无条件用相同路径二次 new，注释假设「原件已改名隔离」。
+    // 但该假设只在结构损坏且 backupPath 非空时成立；权限/磁盘/锁失败会原样再抛，
+    // 且此刻在 catch 内没有再包 try → 冒泡成 boot 失败无明确原因。仅可重试类重试，其余带因重抛。
+    if (!shouldRetryL0AfterCorrupt(e)) {
+      void mlog('storage:l0-store-fatal', { path: L0_DB_PATH, error: msg, retryable: false });
+      throw e;
+    }
     void mlog('storage:l0-corrupt-notice', { path: L0_DB_PATH, error: msg });
     actionLog('kernel', 'l0:store-corrupt', { path: L0_DB_PATH, error: msg }, { level: 'error' });
-    l0Store = new FileL0BlobStore(L0_DB_PATH); // 原件已改名隔离，重试即得到空库（不再抛）
+    l0Store = new FileL0BlobStore(L0_DB_PATH); // 原件已隔离，重试即得到空库（不再抛）
   }
   if (l0Store.readOnly) {
     void mlog('storage:l0-readonly', { path: L0_DB_PATH, lockedBy: l0Store.lockedBy ?? null });
+  }
+  // 批次149（RISK-05）：单条 blob 损坏只跳过该条，但必须如实留痕——这些 id 对应的 L1 行
+  // 之后读原文会得到 E_L0_MISSING_BLOB（断链）。旧实现会把整库改名隔离，代价是所有历史原文不可见。
+  const skippedL0 = l0Store.lastSkippedBlobs;
+  if (skippedL0.length > 0) {
+    void mlog('storage:l0-blobs-skipped', { path: L0_DB_PATH, count: skippedL0.length, ids: skippedL0.slice(0, 20) });
+    actionLog('kernel', 'l0:blobs-skipped', {
+      path: L0_DB_PATH, count: skippedL0.length, ids: skippedL0.slice(0, 20),
+      note: '这些条目的密文形状不合法，已跳过；其余条目照常可用（不再整库隔离）',
+    }, { level: 'warn' });
   }
   // L0-first 拦截标记（2026-11-17 用户拍板）：不建独立备份文件——质量门拦截条目的原文密文
   // 直接落主 L0 库（key = bak_*，blob.status='filtered' + 归属），统计/展示/重判都从主库过滤。
@@ -4284,7 +4505,7 @@ async function bootstrap(): Promise<void> {
       }));
   }
   // 知识库接入页：单一 op 通道；读状态开放，写操作在 knowledgeInvoke 内逐 op 过会话闸门。
-  handleIpc(IPC.kbInvoke, (_e, op: unknown, payload: unknown, sessionId?: unknown) =>
+  handleIpc(IPC.kbInvoke, (e, op: unknown, payload: unknown, sessionId?: unknown) =>
     knowledgeInvoke(op, {
       ...(payload && typeof payload === 'object' ? payload : {}),
       sessionId: sessionId ?? null,
@@ -4302,8 +4523,10 @@ async function bootstrap(): Promise<void> {
       },
       // P4：safeStorage 不可用时返回拒绝型加密器，授权直接 fail-closed（不落明文）
       cipher: createSafeStorageCipher(safeStorage),
+      // P3-04（2026-12-18）：OAuth 回调 URL 也走统一外链闸门——协议/file:/javascript: 过滤 +
+      // 非白名单域名弹确认。旧实现裸 shell.openExternal(url)，若 appId/endpoint 配置被篡改可打开任意协议。
       openExternal: async (url: string) => {
-        await shell.openExternal(url);
+        await openExternalGuarded(url, BrowserWindow.fromWebContents(e.sender));
       },
       // B（批次124）：知识库分块向量用同一份随包 bge-m3 编码器（hybrid.provider）。
       // 已降级成 hash（denseEnabled=false）或维度不符时返回 null —— 宁可让块停在 pending 显示
@@ -4496,9 +4719,45 @@ async function bootstrap(): Promise<void> {
   // 而它们注册在下面的 IPC 段里（采集器共用这一个索引，声明原先在采集区，随批次37-E 上移）。
   const collectorVector = new JsVectorBackend();
   // S5 / D6：MCP 写入兜底队列（L0 写密钥锁定期间暂存）。两个 MCP 端口共用同一实例，
-  // 任务窗只读摘要；未注入文件实现 → 进程内队列，重启即清空（如实标注）。
-  const mcpPendingStore: PendingStore = new MemoryPendingStore();
-  registerL0Ipc(l0Vault, collectorVector, mcpPendingStore);
+  // 任务窗只读摘要。
+  // 批次147（BUG-P2）：队列从内存实现换成**加密落盘持久化**（AES-256-GCM，密钥与本目录同存）——
+  // 原内存实现重启即清空，已暂存的写入在重放前就被静默丢掉（12-17 22:45 count=2 → 重启 → count=0 实证）。
+  // 密钥不可用（损坏/IO 失败）→ 降级回内存队列并留 warn 日志：宁可进程内可用，也不因存储故障让写入路径崩溃。
+  // 批次149（BUG-09）：目录落点改走单一真源 classifiedDir（与 backups/exports 同一口径）。
+  // 旧实现写死 `join(USER_DATA,'pending')`，没进 dataLayout 也没进迁移白名单，
+  // 换数据根时队列与 pending.key 全留在旧根 → 未重放的写入在新根凭空消失。
+  const pendingDir = classifiedDir(USER_DATA, 'pending');
+  let mcpPendingStore: PendingStore;
+  /**
+   * 批次149（RISK-09）：队列的真实形态。降级到内存时必须让界面如实说「重启会丢」——
+   * 旧实现密钥不可用就静默换成 MemoryPendingStore（只 warn 一行），而 source 文案仍写死
+   * 「AES 加密落盘持久化 · 重启不丢失」：用户看到「已加密落盘」，实际重启即丢，
+   * 正是批次147 要修的那个 bug 以另一种方式回来了。
+   */
+  let pendingStoreKind: 'file' | 'memory' = 'file';
+  try {
+    const pendingCodec = await createFilePendingCodec(join(pendingDir, 'pending.key'), { create: true });
+    // 批次149（BUG-10）：隔离/读不到必须留痕——这是改文件系统的写动作，不能只 console.warn。
+    mcpPendingStore = new FilePendingStore(pendingDir, pendingCodec, (issue) => {
+      actionLog('l0', 'pending-quarantine', {
+        file: issue.file, action: issue.action, error: issue.error,
+        note: issue.action === 'quarantine'
+          ? '该条目已改名隔离（原件保留），不会再被重放'
+          : '该条目读不到且无法隔离，下一轮会再试',
+      }, { level: 'warn' });
+    });
+  } catch (e) {
+    const err = String((e as Error)?.message ?? e);
+    actionLog('kernel', 'pending-store-file-unavailable', { error: err, fallback: 'memory' }, { level: 'warn' });
+    mcpPendingStore = new MemoryPendingStore();
+    // 降级用 error 级：这不是「小问题」——它直接改变持久化承诺
+    actionLog('kernel', 'pending-store-degraded', {
+      error: err,
+      impact: '写入兜底队列降级为进程内内存队列：重启后未重放的暂存写入会丢失',
+    }, { level: 'error' });
+    pendingStoreKind = 'memory';
+  }
+  registerL0Ipc(l0Vault, collectorVector, mcpPendingStore, () => pendingStoreKind);
   // 批次37-B：首启向导通道（登录之前用，不带会话）
   registerSetupIpc(l0Vault, staticPort);
   registerLegacyIpc();
@@ -7314,133 +7573,149 @@ async function bootstrap(): Promise<void> {
       height: TITLEBAR_HEIGHT,
     },
   };
-  let win: BrowserWindow | null = null;
-  try {
-    win = new BrowserWindow({
-      width: 1280,
-      height: 860,
-      title: '多Agent记忆助手',
-      // 阶段 A：开机自启带 --hidden 时不弹窗（只在托盘）；
-      // 首启向导例外——该走完的向导必须可见，不能藏在托盘里让人以为没启动。
-      show: wizardFirst ? true : !hiddenLaunch,
-      ...(wizardFirst ? {} : shellChrome),
-      webPreferences: {
-        preload: join(__dirname, 'preload.cjs'),
-        contextIsolation: true,
-        nodeIntegration: false,
-        // 批次49 P1-8：渲染层不需要 Node 全局；preload 已打包为 CJS，仅用 contextBridge/ipcRenderer。
-        // 开启 Chromium 沙箱后，即使渲染进程被 XSS 攻破也无法直接触达 Node/系统 API。
-        sandbox: true,
-      },
-    });
-  } catch (e) {
-    // 批次41-E（P1-6）：主窗口创建失败不能再静默 return——否则进程存活并持有单实例锁，
-    // 用户表现为「双击没反应」，只能杀进程恢复。这里显式报错并退出。
-    const winFailMsg = String((e as Error)?.message ?? e);
-    void mlog('bootstrap:window-failed', winFailMsg);
-    // 补一条动作日志（此前只进 main.log，动作日志查不到）——只带原因与日志路径，不带窗口内容
-    actionLog('app', 'bootstrap:window-failed', { error: winFailMsg, logPath: MAIN_LOG }, { level: 'error' });
-    dialog.showErrorBox(
-      '主窗口创建失败',
-      `应用启动失败，无法创建主窗口，正在退出。\n原因：${winFailMsg}\n日志：${MAIN_LOG}`,
-    );
-    app.quit();
-    return;
-  }
-
-  // 阶段 A：关窗=收进托盘（除非正在退出）。
-  // 关键：win 的 'closed' 回调会关停内核（storage.close / home / mcp / webhook / reconciler），
-  // 所以「隐藏」必须走 preventDefault 让窗口对象继续活着——否则后台服务随窗口一起停，
-  // 托盘常驻就是个空壳（这正是本阶段最容易写错的一处）。
-  win.on('close', (event) => {
-    const action = resolveCloseAction({ quitting, keepInTray: currentShellSettings().keepInTray });
-    if (action === 'close') return;
-    event.preventDefault();
-    win?.hide();
-    void mlog('app:window-hidden', {});
-    notifyHiddenOnce();
-  });
-  // 托盘与自启：联动口径见 updateShellSettings（无托盘就不写自启，避免开机后打不开）
-  if (currentShellSettings().keepInTray) ensureTray();
-  applyAutoStart(currentShellSettings().autoStart);
-
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    // 仅本机页面允许开新窗口并注入 preload；来源必须是精确受信 origin，外部 URL 交给系统浏览器
-    if (isTrustedUrl(url)) {
-      const child = new BrowserWindow({
+  // 批次149（BUG-12）：把「建窗口」抽成可重复调用的函数。旧实现把建窗口写死在 bootstrap 里，
+  // 而 bootstrap 在 done 态直接 return —— macOS 点 Dock / 关窗后从任务栏唤起时进程活着却永远不再出窗口。
+  // 建窗口与「启动内核服务」本来就是两件事：activate 需要的只是前者。
+  let noticeShown = false;
+  const createMainWindow = (): BrowserWindow => {
+    let created: BrowserWindow;
+    try {
+      created = new BrowserWindow({
         width: 1280,
         height: 860,
-        title: '记忆助手',
+        title: '多Agent记忆助手',
+        // 阶段 A：开机自启带 --hidden 时不弹窗（只在托盘）；
+        // 首启向导例外——该走完的向导必须可见，不能藏在托盘里让人以为没启动。
+        show: wizardFirst ? true : !hiddenLaunch,
+        ...(wizardFirst ? {} : shellChrome),
         webPreferences: {
           preload: join(__dirname, 'preload.cjs'),
           contextIsolation: true,
           nodeIntegration: false,
+          // 批次49 P1-8：渲染层不需要 Node 全局；preload 已打包为 CJS，仅用 contextBridge/ipcRenderer。
+          // 开启 Chromium 沙箱后，即使渲染进程被 XSS 攻破也无法直接触达 Node/系统 API。
           sandbox: true,
         },
       });
-      void child.loadURL(url);
-      return { action: 'deny' };
+    } catch (e) {
+      // 批次41-E（P1-6）：主窗口创建失败不能再静默 return——否则进程存活并持有单实例锁，
+      // 用户表现为「双击没反应」，只能杀进程恢复。这里显式报错并退出。
+      const winFailMsg = String((e as Error)?.message ?? e);
+      void mlog('bootstrap:window-failed', winFailMsg);
+      // 补一条动作日志（此前只进 main.log，动作日志查不到）——只带原因与日志路径，不带窗口内容
+      actionLog('app', 'bootstrap:window-failed', { error: winFailMsg, logPath: MAIN_LOG }, { level: 'error' });
+      dialog.showErrorBox(
+        '主窗口创建失败',
+        `应用启动失败，无法创建主窗口，正在退出。\n原因：${winFailMsg}\n日志：${MAIN_LOG}`,
+      );
+      // 批次149（BUG-11）：这里绝不能再 `app.quit(); return;`——那会让 bootPhase 停在 'starting'：
+      // shouldRunBootstrap('starting')=false → onReentry 返回 'return' → 之后任何 activate 都静默什么都不做，
+      // P2-01「绝不静默」的失败出口在这条提前返回上失效（若 app.quit 又被 before-quit 的 drain 拦住，
+      // 进程就成了无窗口僵尸）。改为 throw，交给唯一的失败出口 reportBootFailure（置 failed + 落日志 + exit）。
+      throw new Error(`主窗口创建失败：${winFailMsg}`);
     }
-    void openExternalGuarded(url, win);
-    return { action: 'deny' };
-  });
+    const win = created;
 
-  // 顶部默认菜单删除后：应用内快捷键由主进程统一捕获，再交给壳层渲染层执行动作。
-  // 这样焦点落在中心区 iframe 页面里时，F5/F9/F1/Ctrl+F/K/B/`/1..8 也不会因壳层收不到 keydown 而失效。
-  // 复制/粘贴/全选不在此拦截，仍由 Chromium 原生编辑命令处理。
-  win.webContents.on('before-input-event', (event, input) => {
-    if (input.type !== 'keyDown' || input.alt) return;
-    const key = input.key.toLowerCase();
-    let action: ShellShortcut | null = null;
-    // v5-BC：Ctrl+Shift+I 折叠/展开属性检查器（唯一放行的 Shift 组合；其余带 Shift 的按键不拦截）
-    if ((input.control || input.meta) && input.shift && key === 'i') action = 'inspector';
-    else if (input.shift) return;
-    else if (key === 'f5') action = 'refresh';
-    else if (key === 'f9') action = 'security';
-    else if (key === 'f1') action = 'help';
-    else if ((input.control || input.meta) && (key === 'f' || key === 'k')) action = 'search';
-    // v5 快捷键表：Ctrl+` 底部面板 / Ctrl+B 功能导航 / Ctrl+1..8 快速切换视图
-    else if ((input.control || input.meta) && (key === '`' || key === '~')) action = 'dock';
-    else if ((input.control || input.meta) && key === 'b') action = 'nav';
-    else if ((input.control || input.meta) && key >= '1' && key <= '8') action = `quick${key}` as ShellShortcut;
-    if (!action) return;
-    event.preventDefault();
-    win?.webContents.send(SHELL_SHORTCUT_CHANNEL, action);
-  });
-
-  // 显式传端口：?backend= 供 mirrorClient 走 home server，?agentBackend= 供 useBackendMirror 走 agentOnboard server
-  // 批次37-B：首启向导没走完（两库位置 / L0 管理密码 / 恢复卡导出）就先进 setup.html。
-  // 门禁判据在主进程（指针里的 setupDone），页面只是载体——绕过页面也进不了数据面，各条 IPC 各有闸门。
-  // （wizardFirst 在创建窗口前已算好：决定是否启用自绘标题栏。）
-  actionLog('dataRoot', wizardFirst ? 'setup:wizard-open' : 'setup:wizard-skipped', {
-    ledgerDir: LIB_PATHS.ledgerDir, l0Dir: LIB_PATHS.l0Dir,
-  });
-  void win.loadURL(mainWindowUrl(staticPort, wizardFirst));
-  // 首屏事件循环空出来后再跑非关键后台任务（补炼回填等），避免和状态栏/首页首次读数抢主线程。
-  win.webContents.once('did-finish-load', () => {
-    setTimeout(() => {
-      const tasks = afterFirstPaint.splice(0);
-      for (const run of tasks) run();
-    }, 400);
-  });
-
-  if (corruptNotice) {
-    const detail = [
-      `损坏文件：${corruptNotice.db_path}`,
-      `备份位置：${corruptNotice.backup_path ?? '备份失败（请保留原文件排查）'}`,
-      `检测时间：${corruptNotice.ts}`,
-      `错误：${corruptNotice.error}`,
-    ].join('\n');
-    win.webContents.once('did-finish-load', () => {
-      void dialog.showMessageBox(win, {
-        type: 'warning',
-        title: '本地记忆库曾被隔离',
-        message: '上次启动检测到本地记忆库损坏，已隔离损坏文件并新建空库。',
-        detail,
-        buttons: ['知道了'],
-      });
+    // 阶段 A：关窗=收进托盘（除非正在退出）。
+    // 关键：「隐藏」必须走 preventDefault 让窗口对象继续活着——否则后台服务随窗口一起停，
+    // 托盘常驻就是个空壳（这正是本阶段最容易写错的一处）。
+    win.on('close', (event) => {
+      const action = resolveCloseAction({ quitting, keepInTray: currentShellSettings().keepInTray });
+      if (action === 'close') return;
+      event.preventDefault();
+      win.hide();
+      void mlog('app:window-hidden', {});
+      notifyHiddenOnce();
     });
-  }
+    // 托盘与自启：联动口径见 updateShellSettings（无托盘就不写自启，避免开机后打不开）
+    if (currentShellSettings().keepInTray) ensureTray();
+    applyAutoStart(currentShellSettings().autoStart);
+
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      // 仅本机页面允许开新窗口并注入 preload；来源必须是精确受信 origin，外部 URL 交给系统浏览器
+      if (isTrustedUrl(url)) {
+        const child = new BrowserWindow({
+          width: 1280,
+          height: 860,
+          title: '记忆助手',
+          webPreferences: {
+            preload: join(__dirname, 'preload.cjs'),
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+          },
+        });
+        void child.loadURL(url);
+        return { action: 'deny' };
+      }
+      void openExternalGuarded(url, win);
+      return { action: 'deny' };
+    });
+
+    // 顶部默认菜单删除后：应用内快捷键由主进程统一捕获，再交给壳层渲染层执行动作。
+    // 这样焦点落在中心区 iframe 页面里时，F5/F9/F1/Ctrl+F/K/B/`/1..8 也不会因壳层收不到 keydown 而失效。
+    // 复制/粘贴/全选不在此拦截，仍由 Chromium 原生编辑命令处理。
+    win.webContents.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown' || input.alt) return;
+      const key = input.key.toLowerCase();
+      let action: ShellShortcut | null = null;
+      // v5-BC：Ctrl+Shift+I 折叠/展开属性检查器（唯一放行的 Shift 组合；其余带 Shift 的按键不拦截）
+      if ((input.control || input.meta) && input.shift && key === 'i') action = 'inspector';
+      else if (input.shift) return;
+      else if (key === 'f5') action = 'refresh';
+      else if (key === 'f9') action = 'security';
+      else if (key === 'f1') action = 'help';
+      else if ((input.control || input.meta) && (key === 'f' || key === 'k')) action = 'search';
+      // v5 快捷键表：Ctrl+` 底部面板 / Ctrl+B 功能导航 / Ctrl+1..8 快速切换视图
+      else if ((input.control || input.meta) && (key === '`' || key === '~')) action = 'dock';
+      else if ((input.control || input.meta) && key === 'b') action = 'nav';
+      else if ((input.control || input.meta) && key >= '1' && key <= '8') action = `quick${key}` as ShellShortcut;
+      if (!action) return;
+      event.preventDefault();
+      win.webContents.send(SHELL_SHORTCUT_CHANNEL, action);
+    });
+
+    // 显式传端口：?backend= 供 mirrorClient 走 home server，?agentBackend= 供 useBackendMirror 走 agentOnboard server
+    // 批次37-B：首启向导没走完（两库位置 / L0 管理密码 / 恢复卡导出）就先进 setup.html。
+    // 门禁判据在主进程（指针里的 setupDone），页面只是载体——绕过页面也进不了数据面，各条 IPC 各有闸门。
+    // （wizardFirst 在创建窗口前已算好：决定是否启用自绘标题栏。）
+    // 仅在首次建窗时记一条：重建窗口（BUG-12 activate 路径）不该重复刷这条启动日志。
+    if (!noticeShown) {
+      actionLog('dataRoot', wizardFirst ? 'setup:wizard-open' : 'setup:wizard-skipped', {
+        ledgerDir: LIB_PATHS.ledgerDir, l0Dir: LIB_PATHS.l0Dir,
+      });
+    }
+    void win.loadURL(mainWindowUrl(staticPort, wizardFirst));
+    // 首屏事件循环空出来后再跑非关键后台任务（补炼回填等），避免和状态栏/首页首次读数抢主线程。
+    win.webContents.once('did-finish-load', () => {
+      setTimeout(() => {
+        const tasks = afterFirstPaint.splice(0);
+        for (const run of tasks) run();
+      }, 400);
+    });
+
+    // 隔离提示只弹一次：重建窗口时不该再打扰用户一遍。
+    if (corruptNotice && !noticeShown) {
+      noticeShown = true;
+      const detail = [
+        `损坏文件：${corruptNotice.db_path}`,
+        `备份位置：${corruptNotice.backup_path ?? '备份失败（请保留原文件排查）'}`,
+        `检测时间：${corruptNotice.ts}`,
+        `错误：${corruptNotice.error}`,
+      ].join('\n');
+      win.webContents.once('did-finish-load', () => {
+        void dialog.showMessageBox(win, {
+          type: 'warning',
+          title: '本地记忆库曾被隔离',
+          message: '上次启动检测到本地记忆库损坏，已隔离损坏文件并新建空库。',
+          detail,
+          buttons: ['知道了'],
+        });
+      });
+    }
+    return win;
+  };
+  const win: BrowserWindow = createMainWindow();
 
   // 跨 Agent 共享：IPC（权限由主进程会话判定）+ 启动增量对齐（延迟 3s，避开启动峰值）
   handleIpc(IPC.shareInvoke, async (_e, op: unknown, payload?: unknown, sid?: string) =>
@@ -7526,12 +7801,26 @@ async function bootstrap(): Promise<void> {
 
   // 首扫自带 10s 延迟（startFirstScan 内部 setTimeout），不依赖窗口事件，避免事件名写错导致永不触发
   startFirstScan();
+  bootPhase = nextPhase(bootPhase, 'ok'); // P2-01：只有完整跑完才进入 done，失败态可被 activate 检出
   void mlog('bootstrap:done');
 
 
   const shutdown = () => shutdownKernelServices({ storage, home, agentOnboard, recallHard, mcp, mcpHttp, webhookSrv, reconciler });
   requestKernelShutdown = shutdown;
-  win.on('closed', () => { void shutdown(); });
+  // 批次149（BUG-12）：`closed` 只在**窗口真的被销毁**时触发（收进托盘走 preventDefault + hide，不触发）。
+  // 真销毁意味着用户/系统确实要收尾：关服务，并清掉重建入口——此后 activate 必须重新 bootstrap
+  // （内核服务已停，光重建窗口会得到一个全是死桥的界面）。
+  win.on('closed', () => {
+    recreateMainWindow = null;
+    void shutdown();
+  });
+  // 重建入口（BUG-12）：activate 在「进程还活着、内核服务仍在跑、但窗口已被销毁」时调它，
+  // 只重建窗口、不重启内核。旧实现没有这条路径，activate 只能走 bootstrap，
+  // 而 bootstrap 在 done 态直接 return → macOS 点 Dock / 关闭后再唤起时永远不出窗口。
+  recreateMainWindow = () => {
+    createMainWindow();
+    actionLog('app', 'window-recreated', { why: 'activate' });
+  };
 }
 
 
@@ -7574,6 +7863,22 @@ function applyAutoStart(on: boolean): void {
 }
 
 function showMainWindow(): void {
+  // 批次149（BUG-12）：没有窗口时优先走「只重建窗口」，别退化成 bootstrap（done 态会直接 return）。
+  if (recreateMainWindow) {
+    const existing = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
+    if (existing) {
+      if (existing.isMinimized()) existing.restore();
+      existing.show();
+      existing.focus();
+      return;
+    }
+    try {
+      recreateMainWindow();
+    } catch (e) {
+      reportBootFailure(e);
+    }
+    return;
+  }
   const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
   if (!win) { void bootstrap(); return; }
   if (win.isMinimized()) win.restore();
@@ -7738,6 +8043,21 @@ if (app && gotSingleInstanceLock) {
 } else if (!app) {
   console.error('[main] require("electron") 返回的对象没有 app（shim 环境）— 请在 Electron 主进程中运行 main.cjs');
 }
+// P2-01：启动失败统一出口。记录 bootError/bootPhase（供 activate 重入时检出并显式报错），
+// 再走 handleBootFailure（日志+弹窗+exit）。whenReady 与 activate 共用同一条。
+function reportBootFailure(err: unknown): void {
+  bootError = err;
+  bootPhase = nextPhase(bootPhase, 'error');
+  handleBootFailure(err, {
+    log: (e) => {
+      console.error('[electron] bootstrap failed', e);
+      void mlog('bootstrap:fatal', String(e));
+    },
+    showError: (title, message) => dialog.showErrorBox(title, message),
+    exit: (code) => app.exit(code),
+  });
+}
+
 if (app?.whenReady && gotSingleInstanceLock) {
   // 单点失败出口：日志 + 弹窗 + 退出（旧实现双 catch 串联，第二层永远不可达 → 无窗口僵尸进程）
   app.whenReady().then(async () => {
@@ -7750,16 +8070,7 @@ if (app?.whenReady && gotSingleInstanceLock) {
     powerMonitor.on('suspend', () => { void l0VaultRef?.onSecurityLock('suspend').catch(() => undefined); });
     if (!(await prepareDataRoot())) return;
     await bootstrap();
-  }).catch((err: unknown) => {
-    handleBootFailure(err, {
-      log: (e) => {
-        console.error('[electron] bootstrap failed', e);
-        void mlog('bootstrap:fatal', String(e));
-      },
-      showError: (title, message) => dialog.showErrorBox(title, message),
-      exit: (code) => app.exit(code),
-    });
-  });
+  }).catch(reportBootFailure);
 }
 
 app?.on?.('window-all-closed', () => {
@@ -7772,5 +8083,21 @@ app?.on?.('window-all-closed', () => {
 
 app?.on?.('activate', () => {
   if (!gotSingleInstanceLock) return;
-  if (BrowserWindow.getAllWindows().length === 0) void bootstrap();
+  if (BrowserWindow.getAllWindows().length > 0) return;
+  // 批次149（BUG-12）：有重建入口就只重建窗口（内核服务仍在跑）。
+  // 旧实现无条件调 bootstrap()，而它在 done 态直接 return → 进程活着但窗口永远不再出现，
+  // 即使起来也因内核已关停而全是死桥（macOS 点 Dock / 关闭后再唤起即复现）。
+  if (recreateMainWindow) {
+    try {
+      recreateMainWindow();
+      return;
+    } catch (e) {
+      // 重建失败（含建窗失败）走统一失败出口，绝不静默
+      reportBootFailure(e);
+      return;
+    }
+  }
+  // P2-01：旧版 void bootstrap() 既无 catch，失败态重入又被 bootStarted 静默吞掉。
+  // bootstrap() 在 failed 态会把首次错误抛出 → 这里接住并走统一失败出口，绝不静默。
+  void bootstrap().catch(reportBootFailure);
 });

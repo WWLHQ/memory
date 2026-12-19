@@ -4,12 +4,34 @@
 // 安全约束（P0-2）：文件里**只允许密文**。没有注入 PendingCodec 时构造即抛错，
 // 绝不提供“默认明文”回退；旧版本遗留的明文 pending 文件仍可读取（迁移兼容），
 // 但下一次写入一律是密文。
-import { mkdir, writeFile, readdir, readFile, unlink, rename } from 'node:fs/promises';
+import { mkdir, open, writeFile, readdir, readFile, unlink, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { MemAgentError } from './errors.ts';
 import type { PendingCodec, PendingStore, PendingStoreIssue, PendingWrite } from './pendingWrites.ts';
 
 const SEALED_SCHEMA = 'memagent.pending.v1';
+
+/**
+ * 批次148（BUG-08）：条目最小形状校验。
+ * 旧明文条目只按 `status === 'pending'` 收下，缺 content 的残档会让下游
+ * `summarizePendingWrites` 的 `it.content.length` 抛 TypeError，进而让整条只读 IPC 失败、
+ * 一条坏数据锁死整个待重放视图。形状不合法一律按「损坏」隔离（原件改名保留）。
+ */
+function isPendingShapeValid(item: PendingWrite): boolean {
+  return typeof item.id === 'string' && item.id !== ''
+    && typeof item.content === 'string'
+    && typeof item.category === 'string'
+    && typeof item.project_id === 'string'
+    && typeof item.created_at === 'number';
+}
+
+/**
+ * 批次149（BUG-10）：给隔离/隔离失败补一条日志出口。
+ * 旧实现 `issues()` 全仓只有测试在用，主进程既不 actionLog 也不进审计——
+ * 而「把一条合法写入改名移出队列」是改文件系统的写动作，零日志等于静默丢数据。
+ * FilePendingStore 属 node-only 层，不直接依赖 main 的 actionLog，改用注入回调（默认不记）。
+ */
+export type PendingIssueLogger = (issue: PendingStoreIssue) => void;
 
 /**
  * 落盘 pending 队列。
@@ -22,6 +44,8 @@ export class FilePendingStore implements PendingStore {
   constructor(
     private readonly dir: string,
     private readonly codec: PendingCodec,
+    /** 批次149（BUG-10）：issue 回调（主进程注入 actionLog，测试可不传） */
+    private readonly onIssue: PendingIssueLogger = () => undefined,
   ) {
     if (!codec || typeof codec.seal !== 'function' || typeof codec.open !== 'function') {
       throw new MemAgentError('E_PENDING_NO_CODEC', 'FilePendingStore 必须注入加密器：拒绝把 L0 原文明文落盘');
@@ -35,11 +59,28 @@ export class FilePendingStore implements PendingStore {
   async enqueue(item: PendingWrite): Promise<void> {
     await mkdir(this.dir, { recursive: true });
     const payload = await this.codec.seal(JSON.stringify(item));
-    // 外层仍是合法 JSON（文件名/扫描逻辑不变），内容只有密文与 schema 标记。
-    await writeFile(this.pathOf(item.id), `${JSON.stringify({ schema: SEALED_SCHEMA, payload })}\n`, {
+    // 批次148（BUG-01）：入队必须与 patch() 走同一条原子路径（临时文件 + fsync + rename）。
+    // 旧实现直接 writeFile 到最终路径 —— 12s 的 l0:pendingWrites 状态轮询可能正好读到半截 JSON，
+    // 被 scan(true) 当「损坏」改名隔离，这条写入从此永不重放（静默丢数据）。
+    const path = this.pathOf(item.id);
+    const tmp = `${path}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    await writeFile(tmp, `${JSON.stringify({ schema: SEALED_SCHEMA, payload })}\n`, {
       encoding: 'utf8',
       mode: 0o600,
     });
+    try {
+      const fh = await open(tmp, 'r+');
+      try {
+        await fh.sync();
+      } finally {
+        await fh.close();
+      }
+      await rename(tmp, path);
+    } catch (e) {
+      // 半成品临时文件绝不能留在队列目录里冒充条目。
+      await unlink(tmp).catch(() => undefined);
+      throw e;
+    }
   }
 
   /**
@@ -59,8 +100,21 @@ export class FilePendingStore implements PendingStore {
     const issues: PendingStoreIssue[] = [];
     for (const name of names) {
       if (!name.startsWith('pending-') || !name.endsWith('.json')) continue;
+      const src = join(this.dir, name);
+      let raw: string;
       try {
-        const raw = await readFile(join(this.dir, name), 'utf8');
+        raw = await readFile(src, 'utf8');
+      } catch (e) {
+        // 批次148（BUG-01/BUG-10）：读失败 ≠ 文件损坏。杀软/索引服务瞬时占用（EBUSY/EPERM）、
+        // 并发 rename 的窗口（ENOENT）都曾把一条**合法**条目改名隔离 → 写入永久丢失。
+        // 读不到一律跳过、下一轮再读，绝不因此改名。
+        if (!quarantine) continue;
+        const code = (e as NodeJS.ErrnoException)?.code ?? '';
+        if (code === 'ENOENT') continue; // 已被 remove()/rename 处理，属正常并发
+        issues.push({ file: name, action: 'unreadable', error: String((e as Error)?.message ?? e) });
+        continue;
+      }
+      try {
         const obj = JSON.parse(raw) as { schema?: unknown; payload?: unknown } & Partial<PendingWrite>;
         let item: PendingWrite;
         if (obj.schema === SEALED_SCHEMA) {
@@ -72,18 +126,25 @@ export class FilePendingStore implements PendingStore {
         } else {
           continue;
         }
+        if (item && item.status === 'pending' && !isPendingShapeValid(item)) {
+          throw new Error('条目形状不合法（缺 id/content/category/project_id）');
+        }
         if (item && item.status === 'pending') items.push(item);
       } catch (e) {
         if (!quarantine) continue; // 只读扫描：跳过损坏条目，不改名、不留 issue
         // 损坏 / 半写 / 解密失败：不阻断其它条目，但必须留痕。
         // 改名隔离（原件字节不动）→ issues() 可查；下次 list 不再重复报同一条。
-        const src = join(this.dir, name);
         const dst = `${src}.corrupt-${Date.now()}`;
         try {
           await rename(src, dst);
-          issues.push({ file: name, action: 'quarantine', error: String((e as Error)?.message ?? e) });
+          const issue: PendingStoreIssue = { file: name, action: 'quarantine', error: String((e as Error)?.message ?? e) };
+          issues.push(issue);
+          // 批次149（BUG-10）：隔离是写动作，必须留日志（旧实现零日志 = 静默丢数据）
+          this.onIssue(issue);
         } catch (renameErr) {
-          issues.push({ file: name, action: 'unreadable', error: `${String((e as Error)?.message ?? e)}；隔离失败：${String((renameErr as Error)?.message ?? renameErr)}` });
+          const issue: PendingStoreIssue = { file: name, action: 'unreadable', error: `${String((e as Error)?.message ?? e)}；隔离失败：${String((renameErr as Error)?.message ?? renameErr)}` };
+          issues.push(issue);
+          this.onIssue(issue);
         }
       }
     }
@@ -104,8 +165,52 @@ export class FilePendingStore implements PendingStore {
   async remove(id: string): Promise<void> {
     try {
       await unlink(this.pathOf(id));
+    } catch (e) {
+      // 批次148（RISK-07）：只吞「本来就没有」，其余（EPERM/EBUSY）必须如实上抛——
+      // 旧实现吞掉一切错误，flush 会把「删不掉」当成功，条目下一轮被重复重放。
+      if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return;
+      throw e;
+    }
+  }
+
+  /**
+   * 批次147（BUG-P3/RISK-P2）：原地更新一条 pending 的可排查字段（attempts/last_error）。
+   * 读 → 解密 → 合并 → 再封存 → 同路径原子写回。旧明文条目借此迁移成密文（纪律：绝不写回明文）。
+   * 目标不存在时静默返回（与 remove 的幂等口径一致：重放刚成功移除后到达的 patch 不报错）。
+   */
+  async patch(id: string, patch: Partial<PendingWrite>): Promise<void> {
+    const path = this.pathOf(id);
+    let raw: string;
+    try {
+      raw = await readFile(path, 'utf8');
     } catch {
-      // 已删除：幂等
+      return; // 已被移除（重放成功）→ 幂等
+    }
+    let obj: { schema?: unknown; payload?: unknown } & Partial<PendingWrite>;
+    try {
+      obj = JSON.parse(raw) as { schema?: unknown; payload?: unknown } & Partial<PendingWrite>;
+    } catch {
+      return; // 损坏条目由 scan(quarantine) 负责隔离，patch 不掺和
+    }
+    let item: PendingWrite;
+    if (obj.schema === SEALED_SCHEMA) {
+      if (typeof obj.payload !== 'string') return;
+      item = JSON.parse(await this.codec.open(obj.payload)) as PendingWrite;
+    } else if (obj && obj.status === 'pending') {
+      item = obj as PendingWrite; // 旧明文迁移：本次写回即封存
+    } else {
+      return;
+    }
+    const merged = { ...item, ...patch };
+    const payload = await this.codec.seal(JSON.stringify(merged));
+    const tmp = `${path}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    try {
+      await writeFile(tmp, `${JSON.stringify({ schema: SEALED_SCHEMA, payload })}\n`, { encoding: 'utf8', mode: 0o600 });
+      await rename(tmp, path);
+    } catch (e) {
+      // 批次148（QUAL-06）：写回失败时清掉半成品，别在队列目录里留不认识的文件。
+      await unlink(tmp).catch(() => undefined);
+      throw e;
     }
   }
 

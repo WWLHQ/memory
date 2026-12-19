@@ -63,6 +63,8 @@ export type ErrorCode =
   | 'E_PENDING_SEALED_INVALID' // pending 密文格式不合法
   | 'E_PENDING_DECRYPT_FAILED' // pending 密文校验失败
   | 'E_L0_LOCKED'      // L0 写密钥未解锁（§4.4.4）
+  | 'E_L0_SEAL_FAILED' // 批次149（BUG-05）：写密钥在内存但加密本身失败（磁盘满/DEK 损坏/crypto 内部错误）
+                       // 必须与 E_L0_LOCKED 分开：混用会让重放把它当「仍锁定」→ 不计次、不留原因、永不进死信
   | 'E_L0_NO_GRANT'    // 非管理员未申请/未获授权（§4.4）
   | 'E_L0_EXPIRED'     // 授权/连续会话已过期（5min 无操作、重启、锁屏、撤销）
   | 'E_L0_MISSING_BLOB'// 批次37：行说有自己的 L0（has_l0），L0 原数据库里却取不到信封（断链，绝不当空正文）
@@ -775,7 +777,11 @@ export type AuditAction =
   // KB-MOUNT P3（出站预留，§5.4）：plan/apply/undo 各写一条，blocked 记被策略拦截的条数；detail 只含 id/哈希/计数，不含正文
   | 'kb.egress.plan' | 'kb.egress.apply' | 'kb.egress.undo' | 'kb.egress.blocked'
   // KB-MOUNT P6（双向同步，§7.6）：writeback/conflict/delete/undo 各一条；detail 只含 id/哈希/计数/快照，不含正文
-  | 'kb.sync.writeback' | 'kb.sync.conflict' | 'kb.sync.delete' | 'kb.sync.undo';
+  | 'kb.sync.writeback' | 'kb.sync.conflict' | 'kb.sync.delete' | 'kb.sync.undo'
+  // 批次147（2026-12-18）写入兜底队列全链留痕：入队（未入库的凭据）/ 重放落库（入库的凭据）。
+  // detail 只含 pending_id / mem_id / 计数 / 字数 / 原因，绝不含正文；「到底入库没有」以
+  // pending_replay（成功，带 mem_id）为准，pending_enqueue 只代表暂存。
+  | 'pending_enqueue' | 'pending_replay';
 
 export interface AuditRef {
   request_id: string;
@@ -1370,7 +1376,9 @@ export interface MemAgentOptions {
   l0Backup?: { put(mem_id: string, blob: import('./l0Store.ts').L0Blob): Promise<void> };
   /**
    * 批次44-D4：写入落盘兜底队列存储端口。L0 锁定时 write_memory 暂存于此，解锁后重放。
-   * 缺省 = 内存实现（进程内不丢，重启清空）；桌面应传入 FilePendingStore 以持久化。
+   * 缺省 = 内存实现（仅进程内有效，重启即清空）。批次147（2026-12-18）起桌面主进程已注入
+   * FilePendingStore（AES 加密落盘持久化）并在解锁时主动重放；渲染层内核不传——页面写入
+   * 被锁时直接报错，真队列只在主进程一条。
    */
   pending?: PendingStore;
   /**
@@ -1442,8 +1450,8 @@ export interface MemAgent {
   // ---- 批次44-D4：写入落盘兜底（L0 锁定期间不丢，解锁后自动重放） ----
   /** 锁定时暂存一条写入，返回 pending_id */
   enqueuePending(req: MemReq & WriteKnobs): Promise<string>;
-  /** 解锁后重放所有 pending（writeFn = 内核 write）；返回已重放 / 失败条数 */
-  flushPending(): Promise<{ flushed: number; failed: number }>;
+  /** 解锁后重放所有 pending（writeFn = 内核 write）；返回已重放 / 失败 / 已达上限跳过 / 退避中未试 的条数 */
+  flushPending(): Promise<{ flushed: number; failed: number; skipped: number; deferred: number }>;
   /** 当前 pending 条数 */
   countPending(): Promise<number>;
   /**

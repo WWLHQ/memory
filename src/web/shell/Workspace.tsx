@@ -21,7 +21,7 @@ import { bindTenant, rebuildKernelForDataPlane } from '../kernel.ts';
 import { CommandPalette } from './CommandPalette.tsx';
 import { loadOverview, type OverviewSnapshot } from './overview.ts';
 import { emptyLayerGraph } from '../../core/memagent/layerGraph.ts';
-import { loadPendingWrites, type PendingWritesResult } from './taskpane.ts';
+import { loadPendingWrites, actOnPendingWrite, type PendingWritesResult } from './taskpane.ts';
 import {
   BOTTOM_TABS, CMDS, NAV, PAGES, QUICK_VIEWS, findNav, flattenNav,
   type BottomTabId, type CmdItem, type IconName, type NavItem, type PageKey,
@@ -264,6 +264,21 @@ export function Workspace() {
       setPendingBusy(false);
     }
   }, []);
+
+  // 批次149（BUG-03）：死信条目的出口——重置重试次数 / 丢弃这条暂存写入。
+  // 结果如实回显（成功才刷新列表），绝不假装成功。
+  const [pendingActionMsg, setPendingActionMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const runPendingAction = useCallback(async (kind: 'retry' | 'drop', id: string) => {
+    // eslint-disable-next-line no-alert
+    if (kind === 'drop' && !window.confirm('丢弃后这条暂存写入不会再入库；已入库的记忆与 L0 密文不受影响。确定丢弃？')) return;
+    const r = await actOnPendingWrite(kind, id);
+    if (r.status === 'ok') {
+      setPendingActionMsg({ ok: true, text: r.message });
+      await refreshPending();
+    } else {
+      setPendingActionMsg({ ok: false, text: r.detail });
+    }
+  }, [refreshPending]);
 
   useEffect(() => { if (taskOpen) void refreshPending(); }, [taskOpen, refreshPending, sessionActive]);
 
@@ -1648,8 +1663,36 @@ export function Workspace() {
                                 {it.importance != null ? ` · 重要度 ${it.importance}` : ''}
                                 {it.confidence != null ? ` · 置信度 ${it.confidence}` : ''}
                               </div>
+                              {it.attempts > 0 && (
+                                <div className={`tp-item-meta${it.retry_exhausted ? ' red' : ''}`} data-testid="pending-item-error">
+                                  已重放失败 {it.attempts} 次
+                                  {it.retry_exhausted ? '：已达自动重试上限，解锁写密钥也不会再自动入库，需要人工处理' : ''}
+                                  {it.last_error ? ` · 最近原因：${it.last_error}` : ''}
+                                </div>
+                              )}
+                              {(it.retry_exhausted || it.attempts > 0) && (
+                                <div className="tp-item-meta">
+                                  <button
+                                    className="tp-mini"
+                                    data-testid="pending-retry"
+                                    onClick={() => { void runPendingAction('retry', it.id); }}
+                                    type="button"
+                                  >再试一次</button>
+                                  <button
+                                    className="tp-mini"
+                                    data-testid="pending-drop"
+                                    onClick={() => { void runPendingAction('drop', it.id); }}
+                                    type="button"
+                                  >丢弃这条写入</button>
+                                </div>
+                              )}
                             </div>
                           ))}
+                        </div>
+                      )}
+                      {pendingActionMsg && (
+                        <div className={`tp-note${pendingActionMsg.ok ? '' : ' red'}`} data-testid="pending-action-msg">
+                          {pendingActionMsg.text}
                         </div>
                       )}
                       <div className="tp-note">

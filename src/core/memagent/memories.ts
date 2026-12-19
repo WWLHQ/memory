@@ -279,7 +279,11 @@ export async function coreWrite(input: WriteInput, ctx: WriteCtx): Promise<Write
     content_l0_enc = await ctx.l0.seal(input.content);
   } catch (e) {
     if (e instanceof MemAgentError) throw e;
-    throw new MemAgentError('E_L0_LOCKED', `L0 加密失败：${String((e as Error)?.message ?? e)}`);
+    // 批次149（BUG-05）：加密**失败**不等于「密钥未解锁」，绝不能复用 E_L0_LOCKED。
+    // 旧实现重包成 E_L0_LOCKED + `isL0LockedError` 按文本匹配 → pending 重放把磁盘满/DEK 损坏
+    // 一律当「仍锁定」（不计 attempts、不留 last_error），条目既不暴露原因也永不进死信，
+    // 每次 flush 都静默重试一次，用户永远看不到真正的病因。
+    throw new MemAgentError('E_L0_SEAL_FAILED', `L0 加密失败：${String((e as Error)?.message ?? e)}`);
   }
 
   // 2b) 质量门未通过：不建 L1 行、不入 L0 主库，原文密文落备份库（可重判），审计留痕，绝不静默丢弃。

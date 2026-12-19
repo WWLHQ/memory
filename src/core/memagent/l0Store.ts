@@ -100,6 +100,17 @@ export class L0StoreCorruptError extends Error {
   }
 }
 
+/**
+ * P2-02（2026-12-18）：判断构造 FileL0BlobStore 失败后能否安全重试。
+ * 只有「结构损坏且原件确已改名隔离（backupPath 非空）」这一类才可重试——此时重试会得到干净空库。
+ * load() 还会把 readFileSync 的 EACCES/ENOSPC 等非 ENOENT 错误也包成 L0StoreCorruptError，
+ * 但那种情况下 backupCorrupt() 的 rename 多半同样失败 → backupPath=null；重试只会以相同原因再抛。
+ * mkdirSync / acquireLock 抛的原始 NodeJS.ErrnoException 更不是损坏类，绝不能重试。
+ */
+export function shouldRetryL0AfterCorrupt(e: unknown): e is L0StoreCorruptError {
+  return e instanceof L0StoreCorruptError && e.backupPath !== null;
+}
+
 interface L0Doc {
   version: number;
   items: Record<string, L0Blob>;
@@ -138,6 +149,12 @@ export class FileL0BlobStore implements L0BlobStore {
   private readonly lockToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   private lockHolder: { pid: number; at: number; token?: string } | null = null;
   private readonly fileMode: number;
+  /**
+   * 批次149（RISK-05）：最近一次 load() 跳过的坏条目 id（空数组 = 全部正常）。
+   * 供主进程在启动后如实告知「哪些 L0 条目读不出来」——它们是断链（E_L0_MISSING_BLOB 的来源），
+   * 但不再连累其它条目。读取后不清空：它是本实例的加载事实，不是一次性事件。
+   */
+  lastSkippedBlobs: string[] = [];
 
   constructor(private readonly filePath: string, opts: FileL0BlobStoreOptions = {}) {
     mkdirSync(dirname(filePath), { recursive: true });
@@ -251,23 +268,38 @@ export class FileL0BlobStore implements L0BlobStore {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return emptyDoc();
       throw new L0StoreCorruptError(this.filePath, null, e);
     }
+    // 整文件解析失败才整体隔离（下面 try 内只做 JSON.parse 与根形状校验）
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(raw) as unknown;
+      parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('shape: root 非对象');
-      const doc = parsed as Partial<L0Doc>;
-      if (doc.items !== undefined && (typeof doc.items !== 'object' || doc.items === null || Array.isArray(doc.items))) {
-        throw new Error('shape: items 非对象');
-      }
-      const items: Record<string, L0Blob> = {};
-      for (const [id, blob] of Object.entries(doc.items ?? {})) {
-        const b = normalizeL0Blob(blob);
-        if (!b) throw new Error(`shape: ${id} 缺 envelope`);
-        items[id] = b;
-      }
-      return { version: typeof doc.version === 'number' ? doc.version : L0_DOC_VERSION, items };
     } catch (e) {
       throw new L0StoreCorruptError(this.filePath, this.backupCorrupt(), e);
     }
+    const doc = parsed as Partial<L0Doc>;
+    if (doc.items !== undefined && (typeof doc.items !== 'object' || doc.items === null || Array.isArray(doc.items))) {
+      throw new L0StoreCorruptError(this.filePath, this.backupCorrupt(), new Error('shape: items 非对象'));
+    }
+    // 批次149（RISK-05）：逐条目容错，单条坏 blob 不再把**整库**改名隔离。
+    // 旧实现遇到一个形状不对的 envelope 就 throw → 整份 memories.l0.json 被改名 .corrupt
+    // → shouldRetryL0AfterCorrupt 为真 → 换空库启动 → 所有历史 L0 原文「看不见了」
+    // （文件还在 .corrupt 里，但 L1 行的 has_l0 全指向空库）。这与「单条坏了不该拖垮全库」相悖。
+    // 现在：坏条目跳过并计数留痕，好条目照常可用；只有整文件不可解析/根形状非法才整体隔离。
+    const items: Record<string, L0Blob> = {};
+    const skipped: string[] = [];
+    for (const [id, blob] of Object.entries(doc.items ?? {})) {
+      const b = normalizeL0Blob(blob);
+      if (!b) {
+        skipped.push(id);
+        continue;
+      }
+      items[id] = b;
+    }
+    if (skipped.length > 0) {
+      // 不静默：坏条目 id 与数量进 lastSkippedBlobs，由主进程写进 main.log / 动作日志。
+      this.lastSkippedBlobs = skipped;
+    }
+    return { version: typeof doc.version === 'number' ? doc.version : L0_DOC_VERSION, items };
   }
 
   /** 损坏原件改名保留（人工仍可取回），返回备份路径；只读/未取得锁时绝不动他人文件 */

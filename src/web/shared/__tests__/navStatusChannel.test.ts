@@ -77,9 +77,9 @@ describe('REQ-014 T6 · buildNavStatus（真实状态 → 条目）', () => {
     expect(buildNavStatus({ collector: {}, pendingWrites: {}, refine: {}, sync: {} })).toEqual([]);
   });
 
-  it('写入兜底积压 → warn + 计数（pending ≠ 成功）', () => {
+  it('写入兜底积压 → warn + 计数 + 修复指引（pending ≠ 成功；批次147 QUAL-P1）', () => {
     expect(buildNavStatus({ pendingWrites: { count: 2 } })).toEqual([
-      { key: 'l0-pending', label: '写入兜底 2 条待入库', tone: 'warn', count: 2 },
+      { key: 'l0-pending', label: '写入兜底 2 条待入库（到安全页解锁写密钥即自动入库）', tone: 'warn', count: 2 },
     ]);
     expect(buildNavStatus({ pendingWrites: { count: 0 } })).toEqual([]);  // 0 不出条目
   });

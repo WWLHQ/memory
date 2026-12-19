@@ -2,7 +2,7 @@
 // 来源：把 FileStorage.persist 里「写 tmp → fsync → rename → 目录 fsync」抽成可复用函数，
 // 供记忆库与跨 Agent 共享投影（share/store.ts）共用，避免两套手写时序各自漂移。
 // 语义与 persist 原实现逐行等价：tmp 名仍为 `<path>.tmp`，目录 fsync 失败静默忽略。
-import { chmodSync, closeSync, fsyncSync, openSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, fsyncSync, openSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
@@ -32,21 +32,33 @@ export function atomicWriteFileSync(
   // RISK-04：默认唯一临时名，避免同路径并发写 / 多进程写时 tmp 互撞导致数据串写或读到半截。
   // 显式 tmpSuffix 仍向后兼容（完全覆盖）。
   const tmp = `${path}${opts.tmpSuffix ?? defaultTmpSuffix(path)}`;
-  if (typeof data === 'string') writeFileSync(tmp, data, 'utf8');
-  else writeFileSync(tmp, data);
-
-  // fsync 数据文件：避免 rename 已返回但页缓存未落盘，断电后得到 0 字节/截断文件
-  const fd = openSync(tmp, 'r+');
+  // 批次148（BUG-17）：唯一后缀让失败残留再也不会被下次写入覆盖 → 失败路径必须自己清掉 tmp。
+  // 旧实现（固定 `<path>.tmp`）靠下次写同名文件顺带覆盖，改成唯一后缀后不清理就是永久垃圾文件。
   try {
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
+    if (typeof data === 'string') writeFileSync(tmp, data, 'utf8');
+    else writeFileSync(tmp, data);
+
+    // fsync 数据文件：避免 rename 已返回但页缓存未落盘，断电后得到 0 字节/截断文件
+    const fd = openSync(tmp, 'r+');
+    try {
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+
+    // 权限在 rename 前设定，避免「文件已可见但权限尚未收紧」的窗口
+    if (opts.mode !== undefined) chmodSync(tmp, opts.mode);
+
+    renameSync(tmp, path);
+  } catch (e) {
+    // 清理失败不能盖住原始错误：原始错误才是调用方需要看到的（写盘失败的诊断依据）。
+    try {
+      unlinkSync(tmp);
+    } catch {
+      /* tmp 可能没写成功，或已被 rename 走 —— 都不影响抛出原始错误 */
+    }
+    throw e;
   }
-
-  // 权限在 rename 前设定，避免「文件已可见但权限尚未收紧」的窗口
-  if (opts.mode !== undefined) chmodSync(tmp, opts.mode);
-
-  renameSync(tmp, path);
 
   // 目录 fsync 保证 rename 本身持久化（Windows 不支持打开目录 → 尽力而为）
   try {

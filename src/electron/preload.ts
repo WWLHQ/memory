@@ -391,6 +391,18 @@ const l0 = {
   /** S5 / D6：MCP 写入兜底队列只读摘要（仅计数与摘要，不含正文与密钥材料；需登录会话） */
   pendingWrites: (sessionId?: string | null) =>
     ipcRenderer.invoke(IPC.l0PendingWrites, sessionId),
+  /**
+   * 批次149（BUG-03）：死信条目的两个出口——「再试一次」重置重试次数、「丢弃这条写入」。
+   * 只动队列里的暂存条目，不碰已入库记忆与 L0 密文；非管理员仅能操作本账户条目。
+   */
+  pendingRetry: (pendingId: string, sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.l0PendingRetry, sessionId, pendingId) as Promise<
+      { ok: true; message: string } | { ok: false; error: string }
+    >,
+  pendingDrop: (pendingId: string, sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.l0PendingDrop, sessionId, pendingId) as Promise<
+      { ok: true; message: string } | { ok: false; error: string }
+    >,
   /** 批次37-C：存量拆分迁移（历史行的明文/遗留信封搬进 L0 原数据库）——预览只读、执行需管理员 + 逐字口令 */
   splitPreview: (sessionId?: string | null) => ipcRenderer.invoke(IPC.l0SplitPreview, sessionId),
   splitRun: (confirmText?: string, sessionId?: string | null) =>

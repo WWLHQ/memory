@@ -87,11 +87,12 @@ export async function coreListExisting(project_id?: string): Promise<ExistingMem
  * 与首页红条、壳层状态栏、层级面板同一个真源，避免同一事实在不同界面给出不同答案。
  * pending 条数只用于内部判断，不在界面展示。
  */
-export async function coreWriteStatus(): Promise<{ l0_unlocked: boolean; pending_count: number }> {
+export async function coreWriteStatus(): Promise<{ l0_unlocked: boolean; pending_count: number | null }> {
   const st = await readL0WriteState();
   // 读不到就如实抛错（写入页会显示「状态不可读」），绝不把「不知道」冒充成「未解锁」
   if (st.source === 'unavailable' || st.unlocked === null) throw new Error(st.detail ?? '写锁状态读不到');
-  return { l0_unlocked: st.unlocked, pending_count: st.pending ?? 0 };
+  // 批次148（BUG-07）：pending 读不到时保持 null，不补 0——补 0 就是「读不到冒充队列为空」。
+  return { l0_unlocked: st.unlocked, pending_count: st.pending };
 }
 
 /** 从内核错误里取本次真实 request_id（未签发返回 null，界面不得补造） */

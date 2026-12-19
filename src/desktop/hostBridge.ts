@@ -137,6 +137,8 @@ export type HostMethod =
   | 'l0:seal' | 'l0:decrypt' | 'l0:sessionInfo' | 'l0:migrate' | 'l0:blobs'
   /** S5 / D6：MCP 写入兜底队列只读摘要（不含正文与密钥材料） */
   | 'l0:pendingWrites'
+  /** 批次149（BUG-03）：死信条目的两个出口——重置重试次数 / 丢弃这条暂存写入 */
+  | 'l0:pendingWrites:retry' | 'l0:pendingWrites:drop'
   | 'l0:splitPreview' | 'l0:splitRun'
   | 'l0:rebuildPreview' | 'l0:rebuildRun'
   | 'l0:filteredList' | 'l0:filteredView' | 'l0:filteredRejudge'
@@ -284,6 +286,8 @@ const CHANNEL_TO_NATIVE: Record<HostMethod, [string, string]> = {
   'l0:migrate': ['l0', 'migrate'],
   'l0:blobs': ['l0', 'blobs'],
   'l0:pendingWrites': ['l0', 'pendingWrites'],
+  'l0:pendingWrites:retry': ['l0', 'pendingRetry'],
+  'l0:pendingWrites:drop': ['l0', 'pendingDrop'],
   'l0:splitPreview': ['l0', 'splitPreview'],
   'l0:splitRun': ['l0', 'splitRun'],
   'l0:rebuildPreview': ['l0', 'rebuildPreview'],

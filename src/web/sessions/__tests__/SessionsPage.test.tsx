@@ -114,6 +114,10 @@ describe('SessionsPage', () => {
     expect(screen.getByTestId('sessions-coverage').textContent).toContain('1 / 4');
     expect(screen.getByTestId('sessions-coverage').textContent).toContain('待总结');
     expect(screen.getAllByText('主路径走 handoff_context').length).toBeGreaterThan(0);
+    // session:get 由 useEffect 异步触发，先等调用到达再断言参数，避免并发 coverage 下同步读 mock 的竞态。
+    await waitFor(() => {
+      expect(hostCall.mock.calls.some((c) => c[0] === 'session:get')).toBe(true);
+    });
     const getCall = hostCall.mock.calls.find((c) => c[0] === 'session:get');
     expect(getCall?.[1]).toEqual([SESSION.session_id, { include_turns: true, turn_limit: 200 }]);
     await waitFor(() => {

@@ -52,9 +52,17 @@ export const DATA_ROOT_MIGRATE_FILES: readonly string[] = Object.freeze([
   ...new Set<string>([...ROOT_ONLY_MIGRATE_FILES, ...Object.keys(FILE_PLACEMENT)]),
 ]);
 
-/** 迁移逻辑目录名：backups/audit-archive 仍在根；其余由 DIR_PLACEMENT 派生（如 exports/memories-export）。 */
+/**
+ * 迁移逻辑目录名：backups/audit-archive 仍在根；其余由 DIR_PLACEMENT 派生（如 exports/memories-export）。
+ *
+ * 批次149（BUG-09）：`pending` 必须显式列在这里。它是**写入兜底队列**（pending-*.json + pending.key），
+ * 属不可重建的用户数据；批次147 建目录时直接写死 `join(USER_DATA,'pending')` 且没进任何白名单，
+ * 换数据根后队列原样留在旧根 → 未重放的写入在新根「凭空消失」（旧根还留着但没人再读）。
+ * 它不在 DIR_PLACEMENT 里（落点就是 <根>/pending，不需要再套一层子目录），
+ * 而 dataDirLocations 同时探测 `classifiedDir(root,dir)` 与 `join(root,dir)`，所以这一条即可覆盖老布局与目标布局。
+ */
 export const DATA_ROOT_MIGRATE_DIRS: readonly string[] = Object.freeze([
-  ...new Set<string>(['backups', 'audit-archive', ...Object.keys(DIR_PLACEMENT)]),
+  ...new Set<string>(['backups', 'audit-archive', 'pending', ...Object.keys(DIR_PLACEMENT)]),
 ]);
 
 /** 这些文件不参与 FILE_PLACEMENT 归类，但旧布局/默认布局可能位于 root/data。 */

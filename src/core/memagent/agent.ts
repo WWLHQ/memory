@@ -1131,7 +1131,7 @@ export function createMemAgent(opts: MemAgentOptions): MemAgent & MemAgentSeedHo
   }
 
   /** 解锁后重放全部 pending：队列空 → 零开销短路；仍锁定/出错 → 保留待下次，绝不丢 */
-  async function flushPending(): Promise<{ flushed: number; failed: number }> {
+  async function flushPending(): Promise<{ flushed: number; failed: number; skipped: number; deferred: number }> {
     return pending.flush(write, account);
   }
 

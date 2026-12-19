@@ -131,6 +131,14 @@ export const IPC = {
    * 只回计数与可排查字段（id/时间/项目/来源/字数/评分），绝不含正文、密钥材料或整条请求；需登录会话。
    */
   l0PendingWrites: 'l0:pendingWrites',
+  /**
+   * 批次149（BUG-03）：死信条目的两个出口——「重置重试」与「丢弃这条写入」。
+   * 旧实现只做到「不无限重试」：达重试上限的条目永久跳过，却没有任何 IPC/UI 能重置或丢弃，
+   * 状态栏永远显示 N 条待入库且解锁也不会再试（把「不丢」换成了「永远显示不动」）。
+   * 需登录会话；重置只清 attempts/原因/退避窗口，丢弃只删队列暂存条目，两者都不碰已入库的记忆与 L0 密文。
+   */
+  l0PendingRetry: 'l0:pendingWrites:retry',
+  l0PendingDrop: 'l0:pendingWrites:drop',
   /** 批次37-C：存量拆分迁移（历史行的明文 content_orig / 遗留信封搬进 L0 原数据库）——只读预览 / 管理员执行（强制先双库备份 + 逐字口令 + 需 L0 写密钥） */
   l0SplitPreview: 'l0:splitPreview',
   l0SplitRun: 'l0:splitRun',

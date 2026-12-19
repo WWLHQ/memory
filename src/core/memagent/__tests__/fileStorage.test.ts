@@ -1,10 +1,11 @@
 // FileStorage 验收（§5.3）：零依赖纯文件实现，与 SqliteStorage 同接口 + 同契约。
 // 覆盖 6 方法 + 原子写 + 损坏降级 + close 幂等 + size + 写盘失败不静默丢批（批次25 P0-6）。
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import { FileStorage, StorageCorruptError, StorageLockedError } from '../fileStorage.ts';
+import { atomicWriteFileSync } from '../atomicFile.ts';
 import { InMemoryL0BlobStore } from '../l0Store.ts';
 import type { Memory, AuditRecord } from '../types.ts';
 
@@ -283,8 +284,12 @@ describe('FileStorage（桌面 P0 主源 · 零依赖纯文件）', () => {
 });
 
 // 批次25 P0-6：写盘失败必须显式可见，且不能静默丢批 / 留半态。
-// 障碍注入不用 mock：原子写的临时文件是 `${db}.tmp`，把它预先占为目录
-// → writeFileSync 稳定抛 EISDIR（真实磁盘错误同路径），删掉即恢复正常。
+// 障碍注入不用 mock：把**账本目标路径本身**先挪开、原路径占成目录 → 原子写的最后一步
+// `rename(tmp, db)` 稳定抛 EPERM（本机 Windows 实测；POSIX 上同形注入为 EISDIR/ENOTDIR）。
+// 注：批次145 RISK-04 把原子写的临时名改成唯一后缀（`<db>.tmp-<pid>-<uuid>-<n>`）后，
+// 原先「占住 `<db>.tmp`」的注入点**已经失效**（唯一后缀的 tmp 照写成功 → 这些用例曾经
+// 静默变成「写盘成功」），故此处改为占住目标路径本身，与临时名策略解耦。
+// 断言一律用 /E(PERM|ISDIR)/，不写死平台错误码。
 // 批次41-A 之后审计走独立追加文件，它的障碍同样用目录占位（见 auditFile）。
 describe('FileStorage · 写盘失败不静默丢批（批次25 P0-6）', () => {
   let dir: string;
@@ -295,8 +300,26 @@ describe('FileStorage · 写盘失败不静默丢批（批次25 P0-6）', () => 
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  const block = () => mkdirSync(`${db}.tmp`);
-  const unblock = () => rmSync(`${db}.tmp`, { recursive: true, force: true });
+  // 把 db 挪到 <db>.held，再用目录占住 db 本身 → rename 必失败。
+  const block = (): void => {
+    if (existsSync(db)) renameSync(db, `${db}.held`);
+    mkdirSync(db);
+  };
+  const unblock = (): void => {
+    rmSync(db, { recursive: true, force: true });
+    if (existsSync(`${db}.held`)) renameSync(`${db}.held`, db);
+  };
+  // 批次148（BUG-17）：失败路径必须清掉自己的唯一后缀临时文件，否则数据目录里越攒越多。
+  const tmpLeftovers = (): string[] =>
+    readdirSync(dir).filter((f) => f.startsWith('memories.db.json.tmp-'));
+  // 「账本文件真的落盘了吗」——block() 会用目录占住 db，所以不能直接 existsSync(db)。
+  const ledgerWritten = (): boolean => {
+    try {
+      return statSync(db).isFile();
+    } catch {
+      return false;
+    }
+  };
   // 批次41-A：审计不再走「整库原子写」，所以它的写障碍必须打在审计文件本身：
   // 先把已写的账本临时挪开、原路径占成目录 → openSync(path,'a') 稳定抛 EISDIR；
   // 解除障碍时把账本原样放回（append-only —— 连测试都不许悄悄丢行）。
@@ -315,22 +338,39 @@ describe('FileStorage · 写盘失败不静默丢批（批次25 P0-6）', () => 
     const s = new FileStorage(db);
     await s.putMemory(mem('m0', { content: 'base' }));
     block();
-    await expect(s.putMemory(mem('m1'))).rejects.toThrow(/EISDIR/);
+    await expect(s.putMemory(mem('m1'))).rejects.toThrow(/E(PERM|ISDIR)/);
     expect(s.size).toBe(1);                                 // 失败的那条不进内存
     expect(await s.getMemory('m1')).toBeNull();
+    // 批次148（BUG-17）：唯一后缀的临时文件必须被失败路径清掉，不留永久垃圾
+    expect(tmpLeftovers()).toEqual([]);
     unblock();
     await s.putMemory(mem('m2'));
     const s2 = new FileStorage(db);
     expect((await s2.getMemory('m0'))?.content).toBe('base');
     expect((await s2.getMemory('m2'))?.content).toBe('content-m2');
     expect(await s2.getMemory('m1')).toBeNull();            // 不被下次成功写入「顺带」落盘
+    expect(tmpLeftovers()).toEqual([]);                    // 成功路径同样不留 tmp
+  });
+
+  it('批次148（BUG-17）：原子写失败后 tmp 不残留——唯一后缀不会被下次写入覆盖，必须自清', () => {
+    const target = join(dir, 'atomic-probe.json');
+    writeFileSync(target, 'v1', 'utf8');
+    renameSync(target, `${target}.held`);
+    mkdirSync(target);                                      // 目标被目录占住 → rename 必失败
+    expect(() => atomicWriteFileSync(target, 'v2')).toThrow(/E(PERM|ISDIR)/);
+    expect(readdirSync(dir).filter((f) => f.startsWith('atomic-probe.json.tmp-')))
+      .toEqual([]);                                         // 失败也不留 tmp
+    expect(statSync(`${target}.held`).isFile()).toBe(true);  // 旧文件原封不动
+    rmSync(target, { recursive: true, force: true });
+    renameSync(`${target}.held`, target);
+    expect(readFileSync(target, 'utf8')).toBe('v1');
   });
 
   it('putMemory 覆盖写失败 → 恢复旧对象（不丢既有内容）', async () => {
     const s = new FileStorage(db);
     await s.putMemory(mem('m1', { content: 'v1' }));
     block();
-    await expect(s.putMemory(mem('m1', { content: 'v2' }))).rejects.toThrow(/EISDIR/);
+    await expect(s.putMemory(mem('m1', { content: 'v2' }))).rejects.toThrow(/E(PERM|ISDIR)/);
     expect((await s.getMemory('m1'))?.content).toBe('v1');
     unblock();
     expect((await new FileStorage(db).getMemory('m1'))?.content).toBe('v1');
@@ -340,7 +380,7 @@ describe('FileStorage · 写盘失败不静默丢批（批次25 P0-6）', () => 
     const s = new FileStorage(db, { auditPath: auditFile() });
     await s.appendAudit(audit('write', { request_id: 'r1' }));
     blockAudit();
-    await expect(s.appendAudit(audit('recall', { request_id: 'r2' }))).rejects.toThrow(/EISDIR/);
+    await expect(s.appendAudit(audit('recall', { request_id: 'r2' }))).rejects.toThrow(/E(PERM|ISDIR)/);
     expect((await s.queryAudit({})).map((a) => a.request_id)).toEqual(['r1']);
     unblockAudit();
     await s.appendAudit(audit('recall', { request_id: 'r3' }));
@@ -355,7 +395,7 @@ describe('FileStorage · 写盘失败不静默丢批（批次25 P0-6）', () => 
     const before = await l0.get('m1');
     expect(before).not.toBeNull();
     block();
-    await expect(s.deleteMemory('m1')).rejects.toThrow(/EISDIR/);
+    await expect(s.deleteMemory('m1')).rejects.toThrow(/E(PERM|ISDIR)/);
     expect(await s.getMemory('m1')).not.toBeNull();
     expect(s.size).toBe(1);
     expect(await l0.get('m1')).not.toBeNull();
@@ -398,7 +438,7 @@ describe('FileStorage · 写盘失败不静默丢批（批次25 P0-6）', () => 
     await s.putMemory(mem('m1', { content: 'ledger-cleared' }));
     expect(await l0.get('m1')).not.toBeNull(); // commit 前不删
     block();
-    expect(() => s.commitBatch()).toThrow(/EISDIR/);
+    expect(() => s.commitBatch()).toThrow(/E(PERM|ISDIR)/);
     expect(await l0.get('m1')).not.toBeNull(); // 账本失败仍是断链可恢复依据
     unblock();
     s.commitBatch();
@@ -411,9 +451,9 @@ describe('FileStorage · 写盘失败不静默丢批（批次25 P0-6）', () => 
     s.beginBatch();
     await s.putMemory(mem('m1'));
     block();
-    expect(() => s.commitBatch()).toThrow(/EISDIR/);
-    expect(existsSync(db)).toBe(false);                     // 没落盘就不声称落盘
-    expect(() => s.commitBatch()).toThrow(/EISDIR/);        // 批次仍在 → 会重试（旧实现静默 return）
+    expect(() => s.commitBatch()).toThrow(/E(PERM|ISDIR)/);
+    expect(ledgerWritten()).toBe(false);                    // 没落盘就不声称落盘
+    expect(() => s.commitBatch()).toThrow(/E(PERM|ISDIR)/);        // 批次仍在 → 会重试（旧实现静默 return）
     unblock();
     await s.putMemory(mem('m2'));                            // 仍在批量模式 → 只标脏
     s.commitBatch();
@@ -430,7 +470,7 @@ describe('FileStorage · 写盘失败不静默丢批（批次25 P0-6）', () => 
     s.beginBatch();
     await s.putMemory(mem('m2'));
     block();
-    expect(() => s.close()).toThrow(/EISDIR/);              // 失败让调用方可见
+    expect(() => s.close()).toThrow(/E(PERM|ISDIR)/);              // 失败让调用方可见
     unblock();
     s.close();                                              // 障碍解除后重试
     const s2 = new FileStorage(db);
@@ -452,8 +492,8 @@ describe('FileStorage · 写盘失败不静默丢批（批次25 P0-6）', () => 
     await s.putMemory(mem('m1'));
     await s.appendAudit(audit('write', { request_id: 'r1' }));
     block();
-    expect(() => s.commitBatch()).toThrow(/EISDIR/);
-    expect(existsSync(db)).toBe(false);                     // 失败不产出半态账本文件
+    expect(() => s.commitBatch()).toThrow(/E(PERM|ISDIR)/);
+    expect(ledgerWritten()).toBe(false);                    // 失败不产出半态账本文件
     unblock();
     s.commitBatch();
     const s2 = new FileStorage(db);

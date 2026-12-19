@@ -107,6 +107,9 @@ export const DIR_PLACEMENT: Readonly<Record<string, DataSubdir>> = Object.freeze
   // ECHO-LOOP v2（E0）：Agent 能力档案 <数据根>/config/agent-profiles/<client_id>.json。
   // 可从声明与审计重建，**不进迁移白名单**（丢了一份，下次声明即恢复）。
   'agent-profiles': 'config',
+  // 注意：pending（写入兜底队列）**刻意不在这里**。DIR_PLACEMENT 表达的是「目录名 → 再套一层子目录」，
+  // 队列的真实落点就是 <数据根>/pending（与 backups 同级），套一层会变成 <根>/pending/pending。
+  // 它靠 DIR_PLACEMENT 之外的显式白名单参与迁移，见 electron/dataRoot.ts 的 DATA_ROOT_MIGRATE_DIRS。
 });
 
 export function subdirForFile(fileName: string): DataSubdir | null {

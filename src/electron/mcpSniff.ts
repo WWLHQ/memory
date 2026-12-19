@@ -4,7 +4,7 @@
 // 纯 node 层（仅 Electron 主进程）；只读文件 + 纯函数，不落盘、不碰令牌。
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, normalize, resolve } from 'node:path';
 import type { McpClientSpec, McpConfigFormat } from '../agentOnboard/mcpClients.ts';
 
 /** 单文件读取上限：超过视为异常（正常客户端配置都在几十 KB 级） */
@@ -68,9 +68,27 @@ export function detectMcpSurface(
     return { keys: [...new Set(keys)] };
   }
   if (format === 'yaml-map') {
-    if (!/^mcp_servers\s*:/m.test(text)) return null;
-    const keys = [...text.matchAll(/^ {2,4}([A-Za-z0-9_.-]+)\s*:/gm)].map((m) => m[1]);
-    return { keys: [...new Set(keys)] };
+    // 批次149（BUG-14）：只在 `mcp_servers:` 块内取**直接子键**。
+    // 旧实现用 `^ {2,4}(key):` 扫全文——只要 mcp_servers 出现在其它 2–4 空格缩进键之后
+    // （如 Hermes 的 model:/providers: 在前），serverKey 就会取到 `model`，一键写入把用户配置写歪。
+    const lines = text.split(/\r?\n/);
+    const head = lines.findIndex((l) => /^mcp_servers\s*:/.test(l));
+    if (head < 0) return null;
+    // 先收集块内（缩进 > 0 连续区）的候选行与其缩进
+    const block: { key: string; indent: number }[] = [];
+    for (let i = head + 1; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (line.trim() === '' || line.trimStart().startsWith('#')) continue;
+      const indent = line.match(/^ */)?.[0].length ?? 0;
+      if (indent === 0) break; // 回到顶层 → mcp_servers 块结束
+      const m = line.match(/^ *(?:- +)?([A-Za-z0-9_.-]+)\s*:/);
+      if (m) block.push({ key: m[1], indent });
+    }
+    // 直接子键 = 块内**最小**缩进那一层；更深的是服务自己的参数（url/timeout 等），不是服务名
+    const direct = block.filter((b) => b.indent > 0);
+    if (direct.length === 0) return { keys: [] };
+    const minIndent = Math.min(...direct.map((b) => b.indent));
+    return { keys: [...new Set(direct.filter((b) => b.indent === minIndent).map((b) => b.key))] };
   }
   return null;
 }
@@ -123,13 +141,25 @@ export function sniffMcpConfig(dirs: readonly string[]): McpSniffHit | null {
   return null;
 }
 
-/** 名称 → 稳定的运行时配方 id（同一台机器同一名字永远得到同一个 id，写配置可幂等复现） */
+/**
+ * 名称 → 稳定的运行时配方 id（同一台机器同一名字永远得到同一个 id，写配置可幂等复现）。
+ *
+ * 批次149（BUG-15）：id 只允许 ASCII。它会被写进客户端配置的 **HTTP 请求头值**
+ * `X-Memagent-Client`，而旧实现保留中日韩字符 → `auto:计算服务`：
+ * ①多数 HTTP 栈上非 ASCII 头值非法，客户端发请求直接失败（用户看到「配置好了但连不上」）；
+ * ②即使发出，服务端 `CLIENT_HEADER_VALUE_RE` 也会拒收 → 身份归并回 UA 链，`auto:` 前缀永不出现在审计里。
+ * 纯中文名走不到 ASCII slug，因此用名字的稳定短哈希兜底（显示名仍保留中文，与 id 解耦）。
+ */
 export function autoSpecId(name: string): string {
   const slug = name.trim().toLowerCase()
-    .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '-')
+    .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 40);
-  return `auto:${slug || 'agent'}`;
+  if (slug) return `auto:${slug}`;
+  // 无可用的 ASCII 片段（如纯中文名）→ 稳定短哈希：djb2，8 位十六进制
+  let h = 5381;
+  for (let i = 0; i < name.length; i++) h = (((h << 5) + h) + name.charCodeAt(i)) >>> 0;
+  return `auto:agent-${h.toString(16).padStart(8, '0')}`;
 }
 
 /** 由嗅探命中生成运行时配方（不落代码表、不进 MCP_CLIENT_SPECS：它是本机事实，不是产品知识） */
@@ -153,6 +183,64 @@ export function autoSpecFromHit(name: string, hit: McpSniffHit): McpClientSpec {
 export interface GenericAgentDirs {
   name: string;
   dirs: string[];
+}
+
+/** P3-05（2026-12-18）：渲染层回传的 genericAgents 输入上限（防注入海量路径做 DoS / 系统目录探测） */
+const MAX_SNIFF_AGENTS = 40;
+const MAX_SNIFF_DIRS_PER_AGENT = 12;
+const MAX_SNIFF_DIR_LEN = 1024;
+
+/**
+ * 净化渲染层回传的 genericAgents：只保留「本就可疑度低」的路径。
+ * dirs 的合法值来自主进程安装痕迹探测（agentDetect），可在任意盘符，不能按固定白名单根限制；
+ * 这里改为拒绝「明显不该被当作客户端安装目录」的输入：非字符串/超长/文件系统根/系统目录。
+ * 数量上限与 buildAutoMcpSpecs 的 slice(0,40) 对齐，避免上层无限喂数据。
+ *
+ * 批次149（BUG-13）：判定前必须先 `resolve(normalize(p))` 再比。旧实现直接对原始字符串做正则：
+ * `C:\Tools\..\..\..\Windows\System32` 能通过，UNC（`\\server\share`）、`\\?\GLOBALROOT` 也全放行。
+ * 而 `name` 字段当时只 trim+截断就进了 `genericUserDirs(a.name)` 的 `join(appData, name)`，
+ * 于是该 IPC（只做输入净化、不校验会话角色）可被用来枚举任意路径、甚至把令牌写进嗅探到的文件。
+ */
+export function sanitizeGenericAgents(input: unknown): GenericAgentDirs[] {
+  if (!Array.isArray(input)) return [];
+  const isSystemRoot = (raw: string): boolean => {
+    // POSIX 绝对路径不能被 Windows 盘符语义改写：在 win32 上 `resolve('/etc')` 会得到 `C:\etc`，
+    // 于是 `/etc` 反倒逃过系统目录判定（实测踩到过）。先按原始形态判 POSIX 侧，再走 resolve。
+    const rawPosix = raw.replace(/\\/g, '/').toLowerCase();
+    if (['/etc', '/proc', '/sys', '/windows'].some((r) => rawPosix === r || rawPosix.startsWith(`${r}/`))) return true;
+    if (rawPosix.startsWith('//')) return true; // UNC / 设备路径
+    // 先规范化再判定：resolve 会消掉 `..`、「\\?\」与重复分隔符，让绕过写法失效
+    let p: string;
+    try {
+      p = resolve(normalize(raw));
+    } catch {
+      return true; // 规范化都失败 → 直接拒绝
+    }
+    const n = p.replace(/\\/g, '/').toLowerCase();
+    // UNC / 设备路径（\\server\share、\\?\GLOBALROOT）不是客户端安装目录
+    if (n.startsWith('//')) return true;
+    // 文件系统根（C:/、/）与 Windows 系统目录：没有任何客户端会把 MCP 配置放这里
+    return /^[a-z]:\/?$/.test(n) || n === '/' || n === '' ||
+      /^[a-z]:\/(windows|system32|programdata)(\/|$)/.test(n);
+  };
+  // name 会参与拼路径（genericUserDirs），只允许「名字」字符：不能带任何分隔符或上跳
+  const isSafeName = (s: string): boolean =>
+    !/[/\\]/.test(s) && !s.includes('..') && /^[\w\u4e00-\u9fa5 ._-]+$/.test(s);
+  const out: GenericAgentDirs[] = [];
+  for (const a of input.slice(0, MAX_SNIFF_AGENTS)) {
+    if (!a || typeof a !== 'object') continue;
+    const rec = a as { name?: unknown; dirs?: unknown };
+    if (typeof rec.name !== 'string') continue;
+    const name = rec.name.trim().slice(0, 80);
+    if (!name || !isSafeName(name)) continue;
+    if (!Array.isArray(rec.dirs)) continue;
+    const dirs = rec.dirs
+      .filter((d): d is string => typeof d === 'string' && d.length > 0 && d.length <= MAX_SNIFF_DIR_LEN && !isSystemRoot(d))
+      .slice(0, MAX_SNIFF_DIRS_PER_AGENT);
+    if (dirs.length === 0) continue;
+    out.push({ name, dirs });
+  }
+  return out;
 }
 
 /**

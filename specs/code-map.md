@@ -3551,7 +3551,7 @@ status: draft
 > B 证据：组件测试真实走订阅 → 回调 → 状态翻转 → 卸载取消订阅；纯函数测试证明 9 类动作载荷恰好三键、非关注动作 null、缺字段给安全缺省。
 > C 变异：① 移除 `setLive(true)` → 徽标用例红灯；② 白名单判断恒放行 → 非关注动作用例红灯；均原样还原。
 
-## 批次137（2026-12-16）· 首页效果证据卡 4 → 5：新增「跨 Agent 复用」
+## 批次150（2026-12-16）· 首页效果证据卡 4 → 5：新增「跨 Agent 复用」
 
 | 改动 | 代码落点 | 测试 |
 |---|---|---|
@@ -3670,3 +3670,77 @@ status: draft
 > A 影响面：仅上述基础设施模块及其调用方；LlmCallCtx.signal 可选、defaultTmpSuffix 新增导出、PendingStore 接口不变，均向后兼容；typecheck 0 error、相关 6 文件 124 用例全绿、code:index 660/242。
 > B 效果：各新用例分别钉住截断闭合、并发幂等、signal 取消、count 只读、tmp 唯一、密文长度校验。
 > C 变异：6 项逐项改回旧逻辑，对应用例精确红灯（BUG-01 两条 + RISK-01 两条 + 02/03/04/05 各一条），cp 还原后全绿；全程未用 git checkout --。
+
+## 批次146（2026-12-18）· 主程序审查 P2-01~05 修复
+- **P2-01 启动失败静默** → 新增 `src/electron/bootState.ts`（三态 idle/starting/done/failed + `shouldRunBootstrap`/`onReentry`/`nextPhase`）；`main.ts` 三态锁替换布尔 `bootStarted`，成功点 `nextPhase(ok)`；`whenReady` 与 `activate` 共用 `reportBootFailure`；failed 态重入把首次错误抛出而非 quietly return。测试 `src/electron/__tests__/bootState.test.ts`（4）。
+- **P2-02 L0 二次构造重复抛错** → `l0Store.ts#shouldRetryL0AfterCorrupt`（仅 `L0StoreCorruptError && backupPath!==null` 重试）；`main.ts` catch 内非重试类带因重抛。测试 `l0Store.test.ts`（+3）。
+- **P2-03 setupReselectDirs 无门禁** → `main.ts` handler 入口加 `wizardOpen()` 校验 + 拒绝动作日志。源码契约测试 `setupGate.test.ts`。
+- **P3-04 裸 openExternal** → `main.ts` kbInvoke 的 `deps.openExternal` 改走 `openExternalGuarded(url, BrowserWindow.fromWebContents(e.sender))`。源码契约测试 `setupGate.test.ts`。
+- **P3-05 genericAgents 任意路径** → `mcpSniff.ts#sanitizeGenericAgents`（数量/长度上限、拒文件系统根/系统目录/非字符串）；`main.ts` 嗅探前先净化。测试 `mcpSniff.test.ts`（+3）。
+
+> A 影响面：5 文件 61 用例 + typecheck 0 error + code:index 661/242。新增 bootState.ts 可选导入、sanitize 内部使用，均向后兼容。
+> B 效果：失败态抛错、仅损坏可重试、setup 门禁、外链走闸门、路径净化各有用例证明。
+> C 变异：5 项逐项改回旧逻辑，对应用例精确红灯（01 一条/02 两条/03 两条/04 一条/05 两条），cp 还原后全绿，未用 git checkout --。
+
+## 批次147（2026-12-18）· 写入兜底队列（pending）全链修复
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| BUG-P2 队列持久化：mcpPendingStore 从 MemoryPendingStore 换 FilePendingStore（AES-256-GCM 落盘 `USER_DATA/pending/`，密钥 create:true；密钥不可用降级内存 + warn 日志） | `electron/main.ts`（bootstrap 段） | `electron/__tests__/pendingReplay.test.ts`（源码契约） |
+| BUG-P1 解锁即重放：新增主进程重放器 `replayPending`（writeFn=coreWrite，账户取条目自身身份，成功写 `pending_replay` 审计含 mem_id）；`l0:writeUnlock` 成功（管理员/成员）即触发；`l0:pendingWrites` 已解锁时先重放再取数（12s 轮询兜底） | `electron/main.ts`（registerL0Ipc） | `electron/__tests__/pendingReplay.test.ts`（源码契约：解锁路径 / 重放器 / 先重放后取数） |
+| BUG-P3 失败留痕：flush 的空 catch 改为 `store.patch` 写回 attempts+1 与 last_error（截 300 字符）+ console.warn；PendingStore 接口新增 `patch`，File/Memory 两实现落地（文件实现解密→合并→再封存原子写回，旧明文条目 patch 即迁移密文） | `core/memagent/pendingWrites.ts`、`pendingStoreFile.ts` | `__tests__/pendingWrites.test.ts`（+2：真因留痕 / 文件 patch 与明文迁移） |
+| RISK-P2 重试上限：`MAX_PENDING_ATTEMPTS=5`，非 E_L0_LOCKED 的失败才计次；达上限 skipped 不再重放、条目保留可查 | `core/memagent/pendingWrites.ts`（flushLocked） | `__tests__/pendingWrites.test.ts`（+1：达上限跳过） |
+| RISK-P1 跨实例锁：实例私有锁改 `WeakMap<PendingStore,Promise>` 按 store 共享，8202/8204/主进程重放器共库时全局串行 | `core/memagent/pendingWrites.ts`（withLock） | `__tests__/pendingWrites.test.ts`（+2：跨实例并发幂等 / flush 窗口不误删） |
+| BUG-P4 口径统一：readL0WriteState 的 pending 改读宿主 `l0:pendingWrites` 真计数（读不到回退内核值）；navStatus 条目带修复指引 | `web/shared/l0WriteState.ts`、`navStatusChannel.ts` | `__tests__/l0WriteState.test.ts`（+2）、`__tests__/navStatusChannel.test.ts`（断言更新） |
+| 入队留痕：MCP 两端 write_memory 入队时写 `pending_enqueue` 审计（pending_id/字数/原因，不含正文）；返回 message 明确「是否入库以审计 pending_replay 为准」 | `core/memagent/mcp.ts`、`mcpHttp.ts` | `electron/__tests__/pendingReplay.test.ts`（源码契约） |
+| QUAL-P1/P2 文案：l0:pendingWrites 的 source/note 与实现对齐（持久化/主动重放/审计凭据），不再出现「重启即清空」「下一次写入才重放」 | `electron/main.ts` | `electron/__tests__/pendingReplay.test.ts`（source/note 契约） |
+
+> A 影响面：pending 全链（内核队列 / 主进程接线 / MCP 两端 / 渲染层状态卡）；flush 返回新增 skipped 字段向后兼容；PendingStore.patch 为新增必选方法（仅两实现 + 测试 mock）；typecheck 0 error、4 个相关测试文件 55 用例全绿、全量 6396 绿（当时 fileStorage 另有 7 例红，本轮未触碰该文件；后经批次148 查明真因是批次145 把原子写临时名改成唯一后缀、旧注入点失效，已改为占住目标路径修复，详见批次148 条目）、code:index 661/242。
+> B 效果：持久化可重启恢复（既有用例）、解锁即重放有源码契约钉住、失败原因/次数落盘可查、达上限不空转、跨实例幂等成立、渲染层读到真计数。
+> C 变异：5 处逐项改回旧逻辑精确红灯（锁共享 4 例 / 留痕 1 例 / 上限 1 例 / 持久化+解锁重放 2 例 / 宿主真计数 1 例），cp 还原逐字节一致后全绿，未用 git checkout --。
+
+## 批次148（2026-12-18）· 代码审查 P1 项修复（pending 队列正确性 + 诚实化）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| BUG-01 入队原子化：`seal → writeFile(tmp) → fsync(tmp) → rename(tmp, path)`，tmp 名含 pid+时间戳+随机串，失败路径 `unlink(tmp)`；半写文件不再可能出现在正式名下 | `core/memagent/pendingStoreFile.ts`（enqueue） | `__tests__/pendingWrites.test.ts`（+1：入队后目录无 `.tmp-` 残留） |
+| BUG-01/BUG-10 读错误 ≠ 损坏：`scan()` 把 `readFile` 失败单独走 `unreadable` issue 分支，只有 JSON 解析/解密/形状失败才 rename 隔离；`ENOENT` 直接跳过 | `core/memagent/pendingStoreFile.ts`（scan） | `__tests__/pendingWrites.test.ts`（+1：目录占位文件 → `unreadable` 且不 rename；真损坏仍隔离） |
+| BUG-01 只读路径带锁：新增 `PendingWrites.snapshot(identity?)`，`count(identity?)` 改走它；主进程 `l0:pendingWrites` 不再直连 `store.list()`，避免与 enqueue/flush 交错把写入中的条目当损坏隔离 | `core/memagent/pendingWrites.ts`、`electron/main.ts` | `__tests__/pendingWrites.test.ts`（+1）、`electron/__tests__/pendingReplay.test.ts`（断言 `pendingReplayer.snapshot(` 且不再出现 `pendingStore.list()`） |
+| BUG-02 去重键补维度：dup 判定加入 `project_id` + `category`，同正文写进不同项目/分类不再互相吞掉 | `core/memagent/pendingWrites.ts`（enqueueLocked） | `__tests__/pendingWrites.test.ts`（+1：同正文不同项目/分类各入各的） |
+| BUG-16 指纹碰撞不吞写：djb2 指纹相同后必须再比一次 `content` 正文 | 同上 | `__tests__/pendingWrites.test.ts`（+1：探测真实指纹后伪造同指纹异正文，两条都在） |
+| BUG-08 形状校验：`isPendingShapeValid` 要求 `id/content/category/project_id/created_at`，缺字段的旧残档隔离而不是让只读摘要抛错 | `core/memagent/pendingStoreFile.ts` | `__tests__/pendingWrites.test.ts`（+1：缺 content → quarantine） |
+| BUG-06 账户作用域：`PendingIdentity`（user_id/enterprise_id/team_id/kernel_user_id/is_admin）；`pendingBelongsTo` 认内核账户与当年无主条目的引导/admin；`snapshot/count` 按身份过滤；`l0:pendingWrites` 只回本账户、管理员另标「全部账户」；审计记 `scope: self\|all` | `core/memagent/pendingWrites.ts`、`electron/main.ts` | `__tests__/pendingWrites.test.ts`（+1：成员能看到内核账户入队的条目）、`pendingReplay.test.ts`（`仅本账户` / `管理员视角` 契约） |
+| BUG-07 不伪造 0：宿主通道读不到 pending 计数时返回 `null` 并带降级原因，不再回退成 0；`coreWriteStatus` 去掉 `?? 0` | `web/shared/l0WriteState.ts`、`web/write/coreWrite.ts` | `__tests__/l0WriteState.test.ts`（改写：`pending` 必须 null + `source: kernel`；新增未登录 `ok:false` 例） |
+| RISK-03 退避 + 节流：失败后写 `retry_not_before`（30s 起、指数翻倍、上限 10min），窗口内 `flushLocked` 只计 `deferred` 不调 writeFn、不烧 attempts；轮询触发的重放节流到 60s 一次 | `core/memagent/pendingWrites.ts`（retryDelayMs/flushLocked）、`electron/main.ts`（POLL_REPLAY_MIN_INTERVAL_MS） | `__tests__/pendingWrites.test.ts`（+1：窗口内 deferred=1、attempts 不涨；patch 清窗口后立即重放成功） |
+| RISK-04 重放失败不冒泡：MCP 两端 `flushPending()` 加 `.catch`，本次写入已成功就不因历史重放失败而报错 | `core/memagent/mcp.ts`、`mcpHttp.ts` | `__tests__/mcp.test.ts` / `mcpHttp.test.ts`（既有端到端用例保持绿） |
+| RISK-07 删除失败不吞：`FilePendingStore.remove()` 非 ENOENT 错误重抛；flush 把「写入成功」与「删条目」拆成两个 try，删除失败计 flushed 并 warn，不再误记成重放失败 | `core/memagent/pendingStoreFile.ts`、`pendingWrites.ts` | `__tests__/pendingWrites.test.ts`（既有失败路径用例保持绿） |
+| BUG-04 失败留痕可见：`PendingWriteSummary` 增 `attempts/last_error/retry_exhausted/retry_not_before`；任务窗逐条渲染「已重放失败 N 次 + 原因 + 达上限需人工处理」；note 文案据实改写 | `shared/pendingWritesView.ts`、`web/shell/Workspace.tsx`、`web/shell/theme.css` | `__tests__/pendingWritesView.test.ts`（+1 达上限例、+1 缺 content 例）、`web/shell/__tests__/taskpane.test.ts` / `workspace.test.tsx`（夹具补齐新字段） |
+| QUAL-02/03/04/06：`flushPending` 公共返回类型补齐 `skipped/deferred`（含 agent.ts 闭包）；`pendingReplay.test.ts` 锚点切片改 `between(from,to)` 缺失即空串，不再靠魔法长度；前端测试 `hostCapability` 取值改为合法域 `native`；`patch()` 的 tmp 写失败路径补 `unlink(tmp)` | `core/memagent/types.ts`、`agent.ts`、`pendingStoreFile.ts`、`electron/__tests__/pendingReplay.test.ts`、`web/shared/__tests__/l0WriteState.test.ts` | 上述各文件 |
+| BUG-17 原子写失败自清 tmp：`atomicWriteFileSync` 把「写 tmp → fsync → chmod → rename」整体包进 try，失败路径 `unlinkSync(tmp)` 后重抛原始错误。批次145 RISK-04 把 tmp 名改成唯一后缀后，旧实现靠「下次写同名 .tmp 顺带覆盖」的兜底彻底失效——每次写盘失败都会在数据目录留一个永不回收的垃圾文件 | `core/memagent/atomicFile.ts` | `__tests__/fileStorage.test.ts`（+1：目标被目录占住时抛 EPERM 且目录内无 `.tmp-` 残留、旧文件原封不动；另在 putMemory 失败用例内加成功/失败两处无残留断言） |
+| 测试故障注入点修复（批次25 P0-6 用例自批次145 起静默失效）：`mkdirSync(db + '.tmp')` 依赖固定临时名，唯一后缀后注入不到 → 7 条「写盘失败必须显式可见」用例实际在测「写盘成功」。改为把**目标路径本身**挪开再用目录占住，让 `rename(tmp, db)` 稳定失败（本机实测 Windows 抛 EPERM）；断言统一 `/E(PERM\|ISDIR)/` 不绑平台码；「账本是否落盘」改用 `statSync(db).isFile()`（block 期间 db 是目录，`existsSync` 恒真） | `core/memagent/__tests__/fileStorage.test.ts` | 同文件 7 条用例由红转绿 + 新增 BUG-17 用例 |
+
+> A 影响面：pending 内核（enqueue/scan/flush/snapshot/count/remove/patch）+ 主进程接线 + 两个 MCP 入口 + 渲染层状态与任务窗 + 原子写；`PendingFlushResult` 新增 `deferred`（已在 4 个构造点同步）、`PendingStore` 接口未改、`snapshot/count` 的 identity 参数可选，旧调用方零改动；`atomicWriteFileSync` 签名未变，只多一条失败路径清理；typecheck 0 error，9 个相关测试文件全绿，全量 6414 用例全绿（批次147 记录的 7 条 fileStorage 红灯本次查明是测试注入点失效，已一并修好），`code:index --write` 已刷新。
+> B 效果：入队不再留半写文件、读不到≠损坏、只读路径与写路径串行、同正文跨项目不互吞、指纹碰撞不丢写、损坏残档不炸只读接口、成员看不到他人队列且看得到本机内核积压、读不到计数时界面显示「不可用」而非假的 0、临时故障不再烧光重试额度、MCP 不因历史重放失败而误报、任务窗能显示失败次数与原因、原子写失败不再在数据目录留永久垃圾、写盘失败可见性用例恢复真实断言。
+> C 变异：4 项逐项改错（M1 去重键删 project_id / M2 指纹命中后不比正文 / M3 删退避跳过 / M4 pendingBelongsTo 恒 true），对应目标用例精确红灯（BUG-02 / BUG-16 / RISK-03 各 1 例，BUG-06 组 4 例），随后原样还原、源码逐字节比对一致、复测全绿。
+
+## 批次149（2026-12-18）· 代码审查 P2/P3 项修复
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| BUG-03 死信出口：新增 `resetForRetry(id, identity?)`（attempts 归零 + 清 `last_error`/`retry_not_before`，下一轮真会再试）与 `dropOne(id, identity?)`（只删暂存条目）；两者都走同一把锁、都按 `pendingBelongsTo` 做越权保护；返回 false 表示条目已不存在（不是错误） | `core/memagent/pendingWrites.ts` | `__tests__/pendingWrites.test.ts`（+3：重置后可重放 / 只删指定条目 / 非管理员不能操作他人条目） |
+| BUG-03 界面出口：任务窗逐条给「再试一次」「丢弃这条写入」，丢弃前 `window.confirm`；结果如实回显（成功才刷新），不假装成功 | `web/shell/Workspace.tsx`、`web/shell/taskpane.ts`、`web/shell/theme.css`、`shared/pendingWritesView.ts` | `web/shell/__tests__/taskpane.test.ts`（+4：retry 走对通道 / drop 走对通道 / ok=false 不谎报 / 浏览器·未登录·缺编号直接报错） |
+| BUG-03 主进程接线：`l0:pendingWrites:retry` / `:drop` 两个通道 + `pendingActionGate`（登录 + 管理员语义） + 动作日志 `pending-reset-retry` / `pending-drop` | `electron/ipcChannels.ts`、`electron/preload.ts`、`electron/main.ts`、`desktop/hostBridge.ts` | `electron/__tests__/pendingReplay.test.ts`（契约锚点） |
+| BUG-05 加密失败 ≠ 未解锁：`coreWrite` 的 seal 失败改抛 `E_L0_SEAL_FAILED`（带原真因文案），不再复用 `E_L0_LOCKED`；`errors.ts` 的文本判据排除历史残档 `[E_L0_LOCKED] L0 加密失败：…` | `core/memagent/memories.ts`、`errors.ts`、`types.ts`（ErrorCode 加码） | `__tests__/l0First.test.ts`（+1：真实 `coreWrite` 走损坏 seal → 抛 `E_L0_SEAL_FAILED`、带 ENOSPC 真因、`isL0LockedError` 为 false）、`__tests__/pendingWrites.test.ts`（BUG-05 组 2 例） |
+| BUG-09 pending 目录随数据根迁移：`pendingDir` 改经 `classifiedDir(USER_DATA,'pending')`；`DATA_ROOT_MIGRATE_DIRS` 显式补 `pending`（`dataLayout` 的 `DIR_PLACEMENT` **故意不收** pending，否则会拼成 `<root>/pending/pending`） | `electron/main.ts`、`electron/dataRoot.ts`、`shared/dataLayout.ts` | `shared/__tests__/dataLayout.test.ts`、`electron/__tests__/pendingReplay.test.ts` |
+| BUG-10 隔离留痕：`FilePendingStore` 第三参数 `onIssue`，`quarantine`/`unreadable` 两种 issue 都回调；主进程据此写 `pending-quarantine` warn 级动作日志（旧实现零日志） | `core/memagent/pendingStoreFile.ts`、`electron/main.ts` | `__tests__/pendingWrites.test.ts`（+1：真损坏 → 回调 quarantine） |
+| BUG-11 启动失败不静默退出：主窗口创建失败 `throw` 交给 `bootstrap` 的 failed 分支（旧实现 `app.quit(); return;` 让用户看到一个无窗口的黑屏/无进程） | `electron/main.ts` | `electron/__tests__/bootState.test.ts`、`setupGate.test.ts`（既有契约） |
+| BUG-12 macOS 无窗口时不复活：抽出 `createMainWindow()`，模块级 `recreateMainWindow` 在 `bootstrap` 末尾赋值、`win.on('closed')` 清空；`activate`/`showMainWindow` 优先用它，拿不到才回退 `bootstrap()` | `electron/main.ts` | `electron/__tests__/bootState.test.ts`（`onReentry` 三态） |
+| BUG-13 自动嗅探输入加固：`isSystemRoot` 先按**原始 POSIX 形态**（`/etc` `/proc` `/sys` `/windows` `//` UNC）判否，再 `resolve(normalize())`（win32 上 `resolve('/etc')` 会变 `C:\etc` 绕过原判据）；`isSafeName` 拒 `/` `\` `..` | `electron/mcpSniff.ts` | `electron/__tests__/mcpSniff.test.ts`（+2：`..`/UNC/设备路径全拒且正常路径保留、name 带分隔符或 `..` 全拒且中文空格名不误伤） |
+| BUG-14 YAML 块作用域：只在 `mcp_servers:` 块内收集候选行，取**最小缩进**那一层为直接子键（旧实现 `^ {2,4}(key):` 扫全文 → Hermes 的 `model:` 被当成服务名，一键写入把用户配置写歪） | `electron/mcpSniff.ts` | 同文件（+2：块内取值正确、块后其它顶层段不越界） |
+| BUG-15 自动配方 id 全 ASCII：`[^a-z0-9]` 过滤；纯中文名走 djb2 短哈希 `auto:agent-<8hex>`（显示名仍保留中文，与 id 解耦）——非 ASCII 头值在现代 HTTP 栈上非法，客户端会「配置好了但连不上」 | `electron/mcpSniff.ts` | 同文件（+1：中文名全 ASCII 且稳定、ASCII 名仍走可读 slug） |
+| RISK-05 L0 逐条容错：`load()` 只对整文件 JSON 解析/根形状失败抛 `L0StoreCorruptError`（整体隔离）；单个 envelope 形状不对 → 跳过并记 `lastSkippedBlobs`（主进程写 `l0-blobs-skipped`）。旧实现一个坏条目就把整份 `memories.l0.json` 改名 `.corrupt` → 换空库启动 → 所有历史原文「看不见」 | `core/memagent/l0Store.ts`、`electron/main.ts` | `__tests__/l0Store.test.ts`（+2：单条坏只跳过该条、整库不被隔离且无 `.corrupt`；全好时 `lastSkippedBlobs` 为空） |
+| RISK-09 降级如实说：`pendingStoreKind` 记录 file/memory，降级时 `error` 级日志 `pending-store-degraded`；`l0:pendingWrites` 的 `source`/`note` 按真实存储形态生成——内存队列必须说「加密存储不可用，重启会丢」，不得继续显示磁盘队列文案 | `electron/main.ts` | `electron/__tests__/pendingReplay.test.ts`（断言 `pendingStoreKind` 与降级标记） |
+
+> A 影响面：L0 错误码（`ErrorCode` 加 `E_L0_SEAL_FAILED`，全仓仅 `memories.ts` 抛、`errors.ts` 判、`pendingWrites` 消费）+ L0 库加载容错 + pending 内核新增 2 个方法（旧调用方零改动）+ 两个新 IPC 通道（`HostMethod` 与 `CHANNEL_TO_NATIVE` 同步补）+ 任务窗 UI + 主进程窗口生命周期 + 自动嗅探三个函数（纯函数，输入输出契约不变）；typecheck 0 error，`verify:fast` 全绿，全量用例与索引检查通过。
+> B 效果：达上限的条目有真实出口（重置/丢弃）且非管理员碰不到别人的；加密失败终于暴露真因并进死信，不再伪装成「请解锁」；pending 目录随数据根搬家不丢；隔离与降级都有日志与诚实文案；主窗口创建失败不再静默退出、macOS 关窗后可复活；自动嗅探不会把 `..`/UNC 拼进系统目录、不会把 `model:` 当服务名、中文名写出的 id 一定 ASCII；单个坏 L0 条目不再拖垮整库。
+> C 变异：7 项逐项改错——①删 `resetForRetry` 的账户判断 → BUG-03 越权 1 例红；②`memories.ts` 把 seal 失败重包回 `E_L0_LOCKED` → BUG-05 真实写入 1 例红；③`errors.ts` 去掉文本分支历史残档排除 → BUG-05 判据 1 例红；④`mcpSniff` 的 YAML 改回扫全文 → BUG-14 2 例红（含 2 例既有结构判定连带红）；⑤`autoSpecId` 保留中文 → BUG-15 1 例红；⑥`l0Store.load` 改回整库 throw → RISK-05 1 例红。每项都按读原文写回还原、逐字节比对一致，随后 4 个用例文件全绿。**未使用 `git checkout --`。**
+> 说明：首轮 M2 只改 `errors.ts` 的 code 分支未触发红灯——查明那条 `if (code === 'E_L0_SEAL_FAILED') return false` 是**死分支**（该 code 本就不等于 `E_L0_LOCKED`），真正的修正在 `memories.ts` 的重包与文本分支对历史残档的排除；据此改写测试补上真实覆盖后才过闸门，未靠调测试蒙混。
+> 收尾补记（2026-12-19）：`web/sessions/__tests__/SessionsPage.test.tsx` 首例的 `session:get` 参数断言原为**同步读 `hostCall.mock.calls`**，而详情由 `useEffect` 异步触发——并发 coverage 下列表文本先于 `session:get` 到达，断言读到 `undefined`（`expected undefined to deeply equal [...]`，见 `/tmp/verify149.log`）。改为 `await waitFor(() => expect(...some('session:get')).toBe(true))` 后再取 call 断言参数。A：全量 coverage 515/515 全绿、0 FAIL；B：此前稳定复现的 flaky 消失；C：把 waitFor 判据的通道名改错 → 1 例红（`expected false to be true`），`cp` 还原后 sha256 一致、8/8 绿。**纯测试改动，不进运行时产物，不触发重打包。**
+

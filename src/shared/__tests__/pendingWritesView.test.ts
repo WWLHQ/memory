@@ -59,5 +59,27 @@ describe('summarizePendingWrites', () => {
     expect(items[0].confidence).toBeNull();
     expect(items[0].half_life_days).toBeNull();
     expect(items[0].tags).toBe(0);
+    // 批次148（BUG-04）：未失败过时如实报 0 / null，不编造原因
+    expect(items[0].attempts).toBe(0);
+    expect(items[0].last_error).toBeNull();
+    expect(items[0].retry_exhausted).toBe(false);
+    expect(items[0].retry_not_before).toBeNull();
+  });
+
+  it('批次148（BUG-04/RISK-03）：重放失败次数、原因与「已达上限」必须进入摘要', () => {
+    const { items } = summarizePendingWrites([rec({
+      attempts: 5, last_error: '存储盘符不可写', retry_not_before: 1_700_000_000_000,
+    })]);
+    expect(items[0].attempts).toBe(5);
+    expect(items[0].last_error).toBe('存储盘符不可写');
+    expect(items[0].retry_exhausted).toBe(true); // 5 次 = MAX_PENDING_ATTEMPTS
+    expect(items[0].retry_not_before).toBe(1_700_000_000_000);
+  });
+
+  it('批次148（BUG-08）：正文缺失的残档不能让摘要把整条只读接口带死', () => {
+    // 磁盘上的旧明文残档可能缺 content；形状校验在 FilePendingStore 侧，
+    // 但摘要本身也不能假设 content 一定存在（防御性：返回 0 字而不是抛 TypeError）。
+    const { items } = summarizePendingWrites([rec({ content: undefined as unknown as string })]);
+    expect(items[0].content_chars).toBe(0);
   });
 });

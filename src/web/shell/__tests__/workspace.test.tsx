@@ -1125,8 +1125,8 @@ describe('S5 任务窗「待重放写入」：只读，不可用就说原因', (
         ok: true,
         count: 2,
         items: [
-          { id: 'pend_2', created_at: 2000, project_id: 'P-1', source_agent: 'claude-code', category: 'fact', user_id: 'u1', session_id: null, content_chars: 12, tags: 1, importance: 0.6, confidence: null, half_life_days: null },
-          { id: 'pend_1', created_at: 1000, project_id: 'P-1', source_agent: null, category: 'fact', user_id: null, session_id: null, content_chars: 8, tags: 0, importance: null, confidence: null, half_life_days: null },
+          { id: 'pend_2', created_at: 2000, project_id: 'P-1', source_agent: 'claude-code', category: 'fact', user_id: 'u1', session_id: null, content_chars: 12, tags: 1, importance: 0.6, confidence: null, half_life_days: null, attempts: 0, last_error: null, retry_exhausted: false, retry_not_before: null },
+          { id: 'pend_1', created_at: 1000, project_id: 'P-1', source_agent: null, category: 'fact', user_id: null, session_id: null, content_chars: 8, tags: 0, importance: null, confidence: null, half_life_days: null, attempts: 0, last_error: null, retry_exhausted: false, retry_not_before: null },
         ],
         truncated: false,
         source: 'MCP 写入兜底队列（主进程内存 · 与 8202/8204 MCP 共用）',

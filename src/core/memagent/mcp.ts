@@ -20,6 +20,7 @@ import type { StorageBackend, Pref, L0Port, LlmProvider, MemReq, WriteResult, Hy
 import { CATEGORIES, isCategory } from './types.ts';
 import { parseWriteKnobs } from './memories.ts';
 import { isL0LockedError } from './errors.ts';
+import { ulid } from './ulid.ts';
 import { MemoryPendingStore, type PendingStore, type WriteKnobs } from './pendingWrites.ts';
 import type { PersonalMemoryStore } from './personalStore.ts';
 import { runGetMemoryTool, runListMemoriesTool } from './mcpReadTools.ts';
@@ -319,16 +320,31 @@ export function runMcpServer(opts: McpOptions): McpServerHandle {
           } catch (e) {
             if (!isL0LockedError(e)) throw e;
             const pending_id = await s.enqueuePending(writeReq);
+            // 批次147：入队即写 pending_enqueue 审计——「到底入库没有」的对账凭据：
+            // 只有 pending_enqueue = 暂存未入库；出现 pending_replay（带 mem_id）= 已入库。
+            try {
+              await sessionStorage.appendAudit({
+                request_id: `req_pendenqueue_${ulid()}`, action: 'pending_enqueue',
+                project_id: p.project_id, enterprise_id: acct.enterprise_id, team_id: acct.team_id,
+                user_id: sessionUser, ts: Date.now(),
+                detail: { pending_id, content_chars: writeReq.content.length, source_agent: sa, reason: 'E_L0_LOCKED' },
+              });
+            } catch { /* 审计失败不影响入队回执 */ }
             send(socket, ok(req.id, {
               status: 'pending',
               pending_id,
               reason: 'E_L0_LOCKED',
-              message: 'L0 写密钥未解锁：本次写入已暂存 pending 队列，解锁后自动重放落库。这不是写入成功，请勿据此认为已落库。',
+              message: 'L0 写密钥未解锁：本次写入已暂存 pending 队列，解锁写密钥后由桌面端主进程自动重放入库。这不是写入成功，请勿据此认为已落库；是否入库以审计 pending_replay 为准。',
             }));
             return;
           }
-          // 解锁后自动重放：本次写入成功（必然已解锁），顺带清空历史 pending 条目
-          const replay = await s.flushPending();
+          // 解锁后自动重放：本次写入成功（必然已解锁），顺带清空历史 pending 条目。
+          // 批次148（RISK-04）：重放是「顺带」动作，失败绝不能把这次**已成功**的写入变成错误响应——
+          // 那会让 Agent 重发导致重复写入，或误以为没写进去。
+          const replay = await s.flushPending().catch((e) => {
+            console.warn('[mcp] 重放历史 pending 失败（本次写入已成功，不影响结果）', String((e as Error)?.message ?? e));
+            return { flushed: 0, failed: 0, skipped: 0, deferred: 0 };
+          });
           send(socket, ok(req.id, replay.flushed > 0 ? { ...result, replayed_pending: replay.flushed } : result));
           return;
         }
