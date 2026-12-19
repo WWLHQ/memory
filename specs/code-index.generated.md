@@ -674,7 +674,7 @@
 | [src/web/shell/AccountMenu.tsx](src/web/shell/AccountMenu.tsx) | 182 | 成员登录后的头像账号菜单（图1 / 图2）： | AccountMenu(fn), AccountMenuProps(type) |
 | [src/web/shell/CommandPalette.tsx](src/web/shell/CommandPalette.tsx) | 138 | 命令面板（v5 重设计）：Ctrl+K 打开，是原菜单栏 + Ribbon 全量命令的唯一常驻入口。 | CommandPalette(fn) |
 | [src/web/shell/ContextMenu.tsx](src/web/shell/ContextMenu.tsx) | 117 | 壳层右键菜单（批次49）：表格行 / 导航树 / 标签条 / 检查器共用同一个渲染器。 | ContextMenu(fn), ContextMenuItem(type), ContextMenuState(type) |
-| [src/web/shell/EchoInboxPanel.tsx](src/web/shell/EchoInboxPanel.tsx) | 190 | 回执收件箱侧栏（ECHO-LOOP v2 · E6，specs/tasks/ECHO-LOOP-V2.md §4.7）： | EchoInboxPanel(fn) |
+| [src/web/shell/EchoInboxPanel.tsx](src/web/shell/EchoInboxPanel.tsx) | 196 | 回执收件箱侧栏（ECHO-LOOP v2 · E6，specs/tasks/ECHO-LOOP-V2.md §4.7）： | EchoInboxPanel(fn) |
 | [src/web/shell/Icons.tsx](src/web/shell/Icons.tsx) | 77 | 壳层图标：定稿里的线性图标集，按需内联渲染（不引入外部图标库、不依赖网络）。 | Icon(fn) |
 | [src/web/shell/PersonalMemoryPanel.tsx](src/web/shell/PersonalMemoryPanel.tsx) | 268 | 个人记忆壳层常驻面板（N8）：点击状态栏快捷按钮展开，全局常驻， | PersonalMemoryPanel(fn), PersonalMemoryPanelProps(type) |
 | [src/web/shell/ShellLoginDialog.tsx](src/web/shell/ShellLoginDialog.tsx) | 443 | 壳层登录弹窗（批次49）：菜单栏 / 快速访问工具条 / 登录状态处三处入口共用同一个实例。 | logoutCurrentSession(fn), ShellLoginDialog(fn), ShellLoginDialogProps(type) |
@@ -1587,7 +1587,7 @@ src/web/shared/useL0Session.ts c917a61c99d9
 src/web/shell/AccountMenu.tsx e9447e53a7c8
 src/web/shell/CommandPalette.tsx 2c96d2eb4d53
 src/web/shell/ContextMenu.tsx e2dcb1ea4ce9
-src/web/shell/EchoInboxPanel.tsx ebae3db5fdfc
+src/web/shell/EchoInboxPanel.tsx 4714eed4e7d9
 src/web/shell/Icons.tsx 38755d330ebc
 src/web/shell/PersonalMemoryPanel.tsx cc61ed8a26d6
 src/web/shell/ShellLoginDialog.tsx c8596515eed7

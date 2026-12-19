@@ -10,9 +10,10 @@ import { undoLifecycleAction } from '../lifecycle/lifecycleOpApi.ts';
 import { uiLog } from '../shared/actionLog.ts';
 import './echoInboxPanel.css';
 
+/** 北京时间 HH:mm（UTC+08:00，跨项目约定：时间一律按北京时，不随本机时区漂移） */
 function hhmm(ts: number): string {
-  const d = new Date(ts);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const d = new Date(ts + 8 * 3600_000);
+  return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
 }
 
 function percent(v: number | null): string {
@@ -112,7 +113,7 @@ export function EchoInboxPanel({ open, onClose }: { open: boolean; onClose: () =
         <>
           <div className="ei-kpis">
             <div className="ei-kpi" data-testid="ei-coverage">
-              <span>今日回执覆盖率</span><b>{percent(model.coverage.percent)}</b>
+              <span>近 24h 回执覆盖率</span><b>{percent(model.coverage.percent)}</b>
               <em>{model.coverage.with_receipt}/{model.coverage.recalls} 次召回</em>
             </div>
             <div className="ei-kpi" data-testid="ei-zero-click">
@@ -131,6 +132,11 @@ export function EchoInboxPanel({ open, onClose }: { open: boolean; onClose: () =
 
           <div className="ei-sec-title">回执流（近 24h，按 Agent 分组）</div>
           {model.rows.length === 0 && <div className="ei-note">近 24h 没有召回：覆盖率不可核算（不是 0 次成功）。</div>}
+          {model.rows.length > 0 && model.coverage.with_receipt === 0 && (
+            <div className="ei-note" data-testid="ei-zero-receipt-hint">
+              全部召回均未回执：覆盖率 0% 是真实缺口，不是统计故障。需在使用端安装回执上报钩子（auto_feedback）并让它读到含 [n] 引用的转录；侧栏只读，不代替回执。
+            </div>
+          )}
           {[...grouped.entries()].map(([client, rows]) => (
             <section className="ei-group" key={client} data-testid={`ei-group-${client}`}>
               <div className="ei-group-hd"><span className="ei-agent">{client === 'unknown' ? '未识别 Agent' : client}</span><span className="ei-count">{rows.length} 次</span></div>
@@ -181,7 +187,7 @@ export function EchoInboxPanel({ open, onClose }: { open: boolean; onClose: () =
               <div className="ei-row-foot">{a.mem_id || '未记录记忆'} · {a.project_id || '未记录项目'}</div>
             </div>
           ))}
-          <div className="ei-foot">数字与对话内回显同源（recall / echo_receipt / echo_action 审计）；侧栏不复制回答正文。</div>
+          <div className="ei-foot">数字与对话内回显同源（recall / echo_receipt / echo_action 审计）；侧栏不复制回答正文。「省 Xt」是语料与注入差值的估算上限，非实际节省。</div>
         </>
       )}
     </aside>
