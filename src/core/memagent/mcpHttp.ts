@@ -309,10 +309,16 @@ const WRITE_GATE_TOOLS = new Set([
 /** 召回等价入口：handoff_context 自带项目背景/决策/证据，可直接作为首步调用。 */
 const RECALL_EQUIVALENT_TOOLS = new Set(['recall_memory', 'handoff_context']);
 
+/** 就地标注 [n] 的统一硬规则（2026-12-20 用户拍板「必须就地标 [n]」）。
+ *  真因：Stop 钩子 auto_feedback.mjs 的 extractNRefs 只认正文 [n] 并提交 implicit 弱信号；
+ *  正文不写 [n] 就 pass:no-refs 空跑。富媒体宿主走 compact 档但 display.card.hits[].index
+ *  已带编号，照样必须标；只有纯文本 compact（无依据段）才不得凭空标。 */
+const RAG_CITE_RULE = '**【RAG 就地引用·硬性】正文里凡采用本次召回的某条命中作为事实依据，必须在该事实句末就地标注 [n]**（n 取本次依据段的编号：富媒体卡取 display.card.hits[].index，明细档取「🎯 本次用上的依据」编号）；编号必须存在于本次返回，不得编造编号，hits=0 或未采用任何命中时不得标。这是回执/隐式反馈的唯一信号源，不写正文 [n] 钩子就 pass:no-refs 空跑。';
+
 /** 结果末块：模型未必读 initialize.instructions，这里再要求一次展示方式。
  *  bubble-details（Qoder / fold 自证客户端）是真 <details>/<summary> 气泡，summary 不含 ▶ 且数字直连本次召回；
  *  其余三档是零 HTML 的纯 Markdown，摘要行首保留 ▶ + ⚙ 模式段，display.line 单行兜底同源。
- *  四档统一要求正文就地标注 [n]（compact 档无编号则不得凭空标）、不得编造编号、不预展开；
+ *  四档统一要求正文就地标注 [n]（RAG_CITE_RULE；纯文本 compact 无依据段则不得凭空标）、不得编造编号、不预展开；
  *  WorkBuddy/CodeBuddy 等富媒体宿主走 markdown-compact + display.card + show_widget 组件卡，不输出 HTML 文本标签。 */
 export function recallEchoNote(mode: RecallDisplayMode, cardRender: 'auto' | 'widget' | null = null): string {
   // 2026-11-29 用户纠偏：富媒体宿主 display.card 非 null 时，模型再输出一行文本摘要就是重复。
@@ -332,6 +338,7 @@ export function recallEchoNote(mode: RecallDisplayMode, cardRender: 'auto' | 'wi
       + how + '。' + widgetNote
       + '**不要输出任何文本摘要行、不要原样输出 display.markdown、不要自行补写或展开明细**；'
       + '正文照常写，正文结束后不要再追加任何回显文本。'
+      + RAG_CITE_RULE
       + RECALL_SOURCE_BOUNDARY + RECALL_FACT_QUALITY_NOTE;
   }
   const keep = '数字与金额不得改写、省略或补全。';
@@ -354,8 +361,8 @@ export function recallEchoNote(mode: RecallDisplayMode, cardRender: 'auto' | 'wi
     + '明细按用户指定的固定顺序 📎 项目背景（**逐条独立成行**，每条含类别与正文片段，不压缩成一整段）→ 💠 命中记忆 → 🎯 本次用上的依据（每条含 [n]、层级/相关度、🎯 命中词、正文片段）→ ⚠ 证据不足（仅真有告警时出现，放在最后）；'
     + noHtml + '卡内正文只能取自本次工具返回，不得编造、不得改写数字，也不要在文本里写任何明细页链接。'
     + '宿主没有卡片/折叠面板能力时忽略本条，按纯文本方式输出即可；**`display.card` 为 null 的宿主一律按纯文本档输出下发的那段 markdown；WorkBuddy 已属富媒体宿主、不在此列，必须出卡**。';
-  const citeFull = '正文里采用某条命中记忆作为事实依据时，就地标注 [n]：编号必须与「🎯 本次用上的依据」段一一对应，不得编造编号，hits=0 时不得标注；';
-  const citeCompact = '本次摘要行不含 [n] 编号，正文里不要凭空标注编号；要带编号引用就让用户说「看明细」，用同一 query 再调用一次并置 detail=true，按那次返回的「🎯 本次用上的依据」编号就地标注 [n]，不得编造编号；';
+  const citeFull = RAG_CITE_RULE;
+  const citeCompact = '**【RAG 就地引用·硬性】**本次摘要行不含 [n] 编号（纯文本档）：正文若未看到依据段，不得凭空标注编号；要先让用户说「看明细」，用同一 query 再调用 recall_memory 并置 detail=true，按那次返回的「🎯 本次用上的依据」编号就地标注 [n]，不得编造编号。富媒体宿主有 display.card.hits[].index 编号的，按 RAG_CITE_RULE 必须就地标 [n]，本条不豁免；'
   if (mode === 'bubble-details') {
     // 2026-11-26 气泡档：markdown 里是真 <details>/<summary>，模型必须原样保留，不得转义或包进代码块。
     return '【展示要求·气泡折叠档】本次服务端下发的是**真 HTML 折叠块**（<details>/<summary>）：'

@@ -2052,6 +2052,9 @@ describe('批次 RAG · C 组：展示要求三处与实际 display.markdown 逐
     expect(tool).toBeTruthy();
     expect(tool!.description).toContain('就地标注 [n]');
     expect(tool!.description).toContain('不得编造');
+    // 工具描述里必须写明「必须就地标」与后果（正文不写 [n] 钩子空跑）
+    expect(tool!.description).toContain('必须就地标注 [n]');
+    expect(tool!.description).toContain('pass:no-refs');
     expect(tool!.description).toContain('📊 本次召回统计汇总');
     expect(tool!.description).toContain('🎯 本次用上的依据');
     const props = tool!.inputSchema.properties as unknown as Record<string, { description?: string }>;
@@ -2191,10 +2194,17 @@ describe('批次 RAG · C 组：展示要求三处与实际 display.markdown 逐
     expect(widget).toContain('先出卡（卡前零正文）');
     expect(widget).not.toContain('必须是本轮最后一个工具调用');
     expect(widget).not.toContain('其后不得再输出任何文字');
+    // 2026-12-20 [n] 硬规则：富媒体卡分支（WorkBuddy 走这条）同样必须要求正文就地标 [n]，
+    // 不写 [n] 钩子就 pass:no-refs 空跑；纯文本 compact 档不得豁免此规则。
+    expect(widget).toContain('RAG 就地引用');
+    expect(widget).toContain('pass:no-refs');
+    expect(auto).toContain('RAG 就地引用');
     // 非富媒体宿主仍保留原文本摘要回退口径
     const plain = recallEchoNote('markdown-compact', null);
     expect(plain).toContain('把上一条 display.markdown 单行原样输出');
     expect(plain).toContain('show_widget');
+    expect(plain).toContain('RAG 就地引用');
+    expect(plain).toContain('本条不豁免');
   });
 
   // 2026-11-22 方案一：卡片按钮反馈快捷通道——单一真源常量三处引用，纯反馈短句才触发，先轻量召回过门禁、只回一句确认
