@@ -3755,3 +3755,14 @@ status: draft
 > A 影响面：typecheck 0 error；check-no-demo 655 文件零命中；code:index 661 源/242 文档一致；全量 515 文件 / 6436 用例全绿。
 > B 效果：目标 2 文件 / 82 例绿，钉住会话落盘、多账号不预填 admin、点选指定账号免密。
 > C 变异：去掉 `storeSessionId` 且把预填条件改回 `accts.length` → 3 例红灯；cp 还原后 9/9 绿。
+
+## 批次153（2026-12-20）· 使用端提示词强化「正文必须就地标 [n]」
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 新增 `RAG_CITE_RULE` 单一真源（正文采用某条命中作为事实依据必须句末就地标 `[n]`、不得编造、hits=0 不标、不写就 `pass:no-refs` 空跑）；插入富媒体卡片分支（`markdown-compact` + cardRender 非空，此前完全没提 [n]）；`citeFull` 改用同源规则；`citeCompact` 区分纯文本档与富媒体卡（有 `display.card.hits[].index` 必须标、本条不豁免） | `core/memagent/mcpHttp.ts`（`RAG_CITE_RULE`、`recallEchoNote`） | `__tests__/mcpHttp.test.ts`（+4 断言：widget/auto/plain 三分支含「RAG 就地引用」与 `pass:no-refs`，纯文本档含「本条不豁免」） |
+| `recall_memory` 工具描述改为「必须就地标注 [n]…不写正文 [n] 钩子就 pass:no-refs 空跑；纯文本 compact 无编号且未展开明细时才不得凭空标」 | `core/memagent/mcpSchema.ts` | `__tests__/mcpHttp.test.ts`（+2 断言：描述含「必须就地标注 [n]」与 `pass:no-refs`） |
+
+> A 影响面：typecheck 0 error；`mcpHttp.test.ts` 88/88 绿；全量 515 文件 / 6448 用例全绿；code:index 661 源/242 文档一致。
+> B 效果：四档指令均带 RAG 硬规则（widget 卡 / auto / 纯文本 compact），工具描述同步；对症回执漏报真因（`auto-feedback-audit.jsonl` 近两天全部 `pass:no-refs`）。
+> C 变异：去掉卡片分支的 `RAG_CITE_RULE` → C6 断言红灯；`cp` 还原后 sha256 一致、88/88 绿。
+> 说明：本批只提交仓库内改动；另同步了本机使用端提示词（Claude Code `~/.claude/CLAUDE.md`、Codex `.codex/AGENTS.md` 各加「就地引用」段；WorkBuddy 用户级 `MEMORY.md:59` 早有硬规则），不在仓库内。
