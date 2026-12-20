@@ -204,6 +204,10 @@ export interface McpHttpOptions {
   l0Backup?: { put(mem_id: string, blob: import('./l0Store.ts').L0Blob): Promise<void> };
   port?: number;
   host?: string;
+  /** RISK-05（批次156）：慢速连接超时（毫秒），缺省与 home/agentOnboard 同口径 30000/60000/5000 */
+  headersTimeoutMs?: number;
+  requestTimeoutMs?: number;
+  keepAliveTimeoutMs?: number;
   /** 必填：访问令牌（Authorization: Bearer / x-mcp-token） */
   token: string;
   /** 会话租户（客户端不得越过该 user_id）；缺省本机单用户。D6-4 起为**引导令牌**的账户；
@@ -507,14 +511,6 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
   /** 实际监听端口（port:0 时由系统分配）——明细页基址与 Host 校验都以它为准 */
   let servedPort = port;
   const detailBase = () => `http://${host}:${servedPort}`;
-  const remember = (map: Map<string, string>, key: string, value: string) => {
-    map.delete(key);
-    map.set(key, value);
-    if (map.size > MAX_CLIENT_SESSIONS) {
-      const oldest = map.keys().next().value;
-      if (oldest !== undefined) map.delete(oldest);
-    }
-  };
   /** P1-1：所有按会话记账的 Map 都封顶，防止令牌持有者用任意 Mcp-Session-Id 撑爆内存。 */
   const rememberSession = <V>(map: Map<string, V>, key: string, value: V): void => {
     map.delete(key);
@@ -968,15 +964,14 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
             },
           };
         }
-        // recall 调用即按 actor 记召回时间（仅可靠会话跟踪；不可靠会话无法可靠归因，按软提醒常驻处理）。
+        // BUG-02：recall 门禁时间戳必须在 callTool 成功之后才记。
+        // 旧实现记在 await 之前：参数非法的 recall 抛错时时间戳已落库，硬门禁被绕过。
         // key 用 client+user+轮起点而非 sid：宿主每次调用换 sid 时仍能跨调用共享召回状态。
-        if (name === 'recall_memory' && reliable) {
-          rememberSession(recallAtByActor, actor, Date.now());
-        }
         try {
           const out = await callTool(name, args, client, acct, renderFold, renderFoldFlat, echoCtx);
           // Phase 2：handoff_context 是召回等价入口；成功后才解锁，失败不冒充已召回。
-          if (name === 'handoff_context' && reliable) {
+          // recall_memory 同口径：仅可靠会话跟踪，失败不记。
+          if ((name === 'handoff_context' || name === 'recall_memory') && reliable) {
             rememberSession(recallAtByActor, actor, Date.now());
           }
           // P1-9：工具段结束——recall_memory 时它 ≈ 内核 latency_ms（差值即 runRecallTool 的包装开销）
@@ -1050,7 +1045,11 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
     }
   }
 
-  const server = httpCreateServer((req: IncomingMessage, res: ServerResponse) => {
+  // RISK-05：Node 的 headersTimeout 由周期性检查器执行（缺省 30s 才检查一次）；允许选项覆盖时同步缩短检查间隔
+  const httpOpts = opts.headersTimeoutMs !== undefined
+    ? { connectionsCheckingInterval: Math.max(10, Math.min(opts.headersTimeoutMs, 1_000)) }
+    : {};
+  const server = httpCreateServer(httpOpts, (req: IncomingMessage, res: ServerResponse) => {
     // 精确路径（`/mcpanything` 不命中）；path 需在 Origin 闸门之前算，
     // 因为明细页就地反馈是唯一放行的浏览器 POST（它自己严格校验 Origin/Host）。
     const path = (req.url ?? '/').split('?')[0];
@@ -1108,7 +1107,8 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
       }
       const id = path.slice('/recall/'.length, -'/feedback'.length);
       // P1-2：先读 body 校验；非法 mem_id/verdict 只回 400，不烧掉唯一一次反馈机会。
-      let raw = '';
+      // BUG-01：先聚合字节再一次性解码，分片落在多字节 UTF-8 字符中间不会被割成 U+FFFD。
+      const chunks: Buffer[] = [];
       let size = 0;
       let bad = false;
       req.on('data', (c: Buffer) => {
@@ -1120,10 +1120,11 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
           res.end(JSON.stringify({ ok: false, error: 'payload_too_large' }));
           return;
         }
-        raw += c.toString('utf8');
+        chunks.push(c);
       });
       req.on('end', () => {
         if (bad) return;
+        const raw = Buffer.concat(chunks).toString('utf8');
         void (async () => {
           try {
             const p = JSON.parse(raw) as Record<string, unknown>;
@@ -1175,7 +1176,8 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
         return;
       }
       const pathRecallId = path.slice('/recall/'.length, -'/receipt'.length);
-      let rcptRaw = '';
+      // BUG-01：先聚合字节再一次性解码（理由同上）。
+      const rcptChunks: Buffer[] = [];
       let rcptSize = 0;
       let rcptBad = false;
       req.on('data', (c: Buffer) => {
@@ -1187,51 +1189,62 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
           res.end(JSON.stringify({ ok: false, status: 'invalid', error: 'payload_too_large' }));
           return;
         }
-        rcptRaw += c.toString('utf8');
+        rcptChunks.push(c);
       });
       req.on('end', () => {
         if (rcptBad) return;
+        const rcptRaw = Buffer.concat(rcptChunks).toString('utf8');
         void (async () => {
-          let body: Record<string, unknown> = {};
+          // BUG-03：consumeEchoReceipt 内部要写账本，可抛错（只读镜像/磁盘写失败）。
+          // 旧实现整段裸跑：异常逃出 async IIFE → 请求方挂起 + unhandled rejection（主进程可能崩）。
+          // 统一 try/catch：任何异常都回 500，绝不静默挂起。
           try {
-            body = rcptRaw ? JSON.parse(rcptRaw) as Record<string, unknown> : {};
-          } catch {
-            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, status: 'invalid', error: 'bad_json' }));
-            return;
-          }
-          const rcptStorage = storageForAccount(storage, rcptAccount);
-          const result = await consumeEchoReceipt(rcptStorage, {
-            receipt_id: body.receipt_id,
-            recall_id: typeof body.recall_id === 'string' && body.recall_id ? body.recall_id : pathRecallId,
-            kind: body.kind,
-            project_id: body.project_id,
-            cited: body.cited,
-            session_id: body.session_id,
-            turn_id: body.turn_id,
-            payload: body.payload,
-          });
-          const okStatus = result.status === 'accepted' || result.status === 'duplicate';
-          const softStatus = result.status === 'expired' || result.status === 'cross_project';
-          if (!okStatus) {
-            const clientId = (clientFromExplicitHeader(req.headers[MCP_CLIENT_HEADER]) ?? 'unknown');
-            void recordCoverageGap(rcptStorage, {
-              client_id: clientId,
-              reason: result.status === 'unknown_receipt' ? 'unknown_receipt'
-                : result.status === 'expired' ? 'expired'
-                : result.status === 'cross_project' ? 'cross_project' : 'invalid',
-              recall_id: result.receipt?.recall_id,
+            let body: Record<string, unknown> = {};
+            try {
+              body = rcptRaw ? JSON.parse(rcptRaw) as Record<string, unknown> : {};
+            } catch {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, status: 'invalid', error: 'bad_json' }));
+              return;
+            }
+            const rcptStorage = storageForAccount(storage, rcptAccount);
+            const result = await consumeEchoReceipt(rcptStorage, {
+              receipt_id: body.receipt_id,
+              recall_id: typeof body.recall_id === 'string' && body.recall_id ? body.recall_id : pathRecallId,
+              kind: body.kind,
+              project_id: body.project_id,
+              cited: body.cited,
+              session_id: body.session_id,
+              turn_id: body.turn_id,
+              payload: body.payload,
             });
+            const okStatus = result.status === 'accepted' || result.status === 'duplicate';
+            const softStatus = result.status === 'expired' || result.status === 'cross_project';
+            if (!okStatus) {
+              const clientId = (clientFromExplicitHeader(req.headers[MCP_CLIENT_HEADER]) ?? 'unknown');
+              void recordCoverageGap(rcptStorage, {
+                client_id: clientId,
+                reason: result.status === 'unknown_receipt' ? 'unknown_receipt'
+                  : result.status === 'expired' ? 'expired'
+                  : result.status === 'cross_project' ? 'cross_project' : 'invalid',
+                recall_id: result.receipt?.recall_id,
+              }).catch(() => undefined); // 覆盖度缺口上报失败不能变成未处理拒绝
+            }
+            res.writeHead(softStatus || okStatus ? 200 : 400, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({
+              ok: okStatus,
+              status: result.status,
+              receipt_id: result.receipt?.receipt_id ?? null,
+              cited: result.cited,
+              ...(result.status === 'duplicate' ? { duplicate: true } : {}),
+              ...(okStatus ? {} : { reason: result.reason }),
+            }));
+          } catch (e) {
+            if (!res.headersSent) {
+              res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+            }
+            res.end(JSON.stringify({ ok: false, status: 'internal_error', error: String((e as Error)?.message ?? e) }));
           }
-          res.writeHead(softStatus || okStatus ? 200 : 400, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({
-            ok: okStatus,
-            status: result.status,
-            receipt_id: result.receipt?.receipt_id ?? null,
-            cited: result.cited,
-            ...(result.status === 'duplicate' ? { duplicate: true } : {}),
-            ...(okStatus ? {} : { reason: result.reason }),
-          }));
         })();
       });
       return;
@@ -1254,7 +1267,8 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
       return;
     }
 
-    let body = '';
+    // BUG-01：聚合字节后一次性解码；rejected 后继续消费剩余字节但不再累积。
+    const bodyChunks: Buffer[] = [];
     let size = 0;
     let rejected = false;
     req.on('data', (c: Buffer) => {
@@ -1267,10 +1281,11 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
         res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'payload_too_large' } }));
         return;
       }
-      body += c.toString('utf8');
+      bodyChunks.push(c);
     });
     req.on('end', () => {
       if (rejected) return;
+      const body = Buffer.concat(bodyChunks).toString('utf8');
       void (async () => {
         try {
           const payload = JSON.parse(body) as Record<string, unknown>;
@@ -1309,7 +1324,7 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
             const selfId = declaredClient ?? clientFromInitialize(params);
             rememberSession(bindingBySession, sid, sessionBinding);
             if (selfId) {
-              remember(clientBySession, sid, selfId);
+              rememberSession(clientBySession, sid, selfId);
               // 批次41-S（方案 B）：有辨识度 UA 才登记；或自报名本身是**已知客户端产品**也登记——
               // 让 Qoder 宿主这类「UA=`node`、不带会话头、但自报 qoder-desktop-mcp-host」的合法客户端
               // 保住气泡折叠档。任意/探测名（不在已知表里）仍不登记，从源头堵住被它抢注。
@@ -1317,7 +1332,7 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
               // 所以不再按它的值去占通用 UA 那条键（那是 41-S 残留串号的来源）。
               const byUa = !declaredClient && ua
                 && (isIdentifiableUserAgent(ua) || isTrustedClientSelfName(selfId));
-              if (byUa) remember(clientByUa, ua, selfId);
+              if (byUa) rememberSession(clientByUa, ua, selfId);
             }
             res.setHeader('Mcp-Session-Id', sid);
           }
@@ -1354,6 +1369,12 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
       })();
     });
   });
+
+  // RISK-05（批次156）：与本机 home / agentOnboard 同口径的慢速连接上限。
+  // 不设则按 Node 默认 60s/300s，慢速或半开连接可长期占用服务；仅监听 127.0.0.1，不改变任何协议行为。
+  server.headersTimeout = opts.headersTimeoutMs ?? 30_000;
+  server.requestTimeout = opts.requestTimeoutMs ?? 60_000;
+  server.keepAliveTimeout = opts.keepAliveTimeoutMs ?? 5_000;
 
   let resolveReady!: (port: number) => void;
   let rejectReady!: (err: Error) => void;

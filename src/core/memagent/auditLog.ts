@@ -7,9 +7,10 @@
 //   · queryAudit 仍是全量真数据：归档与在档记录都在同一内存视图里，页面看到的条数不因拆文件而变化。
 // 只读镜像（批次28-A 同一套）：跟随文件字节数**增量**读取——追加式文件只需读新字节，比整库重载便宜。
 import {
-  closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, readSync,
-  renameSync, statSync, writeSync,
+  closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync,
+  renameSync, statSync,
 } from 'node:fs';
+import { appendJsonlTextSync, jsonlLine, jsonlLineEntries } from '../../shared/jsonl.ts';
 import { dirname, join } from 'node:path';
 import type { AuditAction, AuditRecord } from './types.ts';
 
@@ -75,6 +76,12 @@ export interface FileAuditLogOptions {
   readonly?: boolean;
   /** 在档文件大小闸门（单测用小数触发轮转） */
   maxBytes?: number;
+  /**
+   * BUG-06：账本不可解析（或不可读）时退化为「空账本」而不抛错。
+   * 仅供 FileStorage 的降级分支使用——记忆库还读得动，不该因为审计文件坏了打不开应用。
+   * 正常路径绝不传此项：账本损坏默认必须抛，绝不静默空账本。
+   */
+  emptyOnCorrupt?: boolean;
 }
 
 interface ParsedFile {
@@ -99,10 +106,6 @@ function parseLine(line: string): AuditRecord | null {
   } catch {
     return null;
   }
-}
-
-function lineOf(a: AuditRecord): string {
-  return `${JSON.stringify(a)}\n`;
 }
 
 function displayActionOf(a: AuditRecord): string {
@@ -136,6 +139,8 @@ export class FileAuditLog {
   private records: AuditRecord[] = [];
   private batching = false;
   private pending: string[] = [];
+  /** RISK-12：批量模式先攒待落盘记录，commitBatch 写盘成功后才进内存视图（与磁盘一致） */
+  private pendingRecords: AuditRecord[] = [];
   private open = true;
   /** 已读到的字节数：只读镜像据此判断「写方追加了什么」 */
   private loadedBytes = 0;
@@ -143,6 +148,7 @@ export class FileAuditLog {
   private skipped = 0;
   private readonly mode: boolean;
   private readonly maxBytes: number;
+  private readonly emptyOnCorrupt: boolean;
 
   constructor(
     private readonly filePath: string,
@@ -150,8 +156,19 @@ export class FileAuditLog {
   ) {
     this.mode = opts.readonly === true;
     this.maxBytes = opts.maxBytes ?? AUDIT_ACTIVE_MAX_BYTES;
+    this.emptyOnCorrupt = opts.emptyOnCorrupt === true;
     mkdirSync(dirname(filePath), { recursive: true });
-    this.loadAll();
+    try {
+      this.loadAll();
+    } catch (e) {
+      // BUG-06：降级分支专用——只读镜像不改名原件，第二次构造必以同样原因再抛，
+      // 异常穿出 FileStorage 构造函数。这里按承诺退化为「空账本 + 计数可见」，不掀掉整个存储。
+      if (!this.emptyOnCorrupt) throw e;
+      this.records = [];
+      this.archivedRows = 0;
+      this.skipped = 0;
+      this.loadedBytes = this.sizeOf(this.filePath);
+    }
   }
 
   get path(): string {
@@ -178,7 +195,10 @@ export class FileAuditLog {
     if (!this.batching) return;
     if (this.pending.length > 0) {
       this.writeBytes(this.pending.join(''));
+      // RISK-12：只有落盘成功才把待提交记录并入内存视图（失败时 pending/pendingRecords 保留）
+      for (const a of this.pendingRecords) this.records.push(a);
       this.pending = [];
+      this.pendingRecords = [];
     }
     this.batching = false;
     this.rotateIfNeeded();
@@ -187,10 +207,10 @@ export class FileAuditLog {
   /** 追加一条：先落盘成功，再进内存视图（失败不留「内存有、磁盘没有」的半态） */
   append(a: AuditRecord): void {
     this.assertWritable();
-    const line = lineOf(a);
+    const line = jsonlLine(a);
     if (this.batching) {
       this.pending.push(line);
-      this.records.push(a);
+      this.pendingRecords.push(a);
       return;
     }
     this.writeBytes(line);
@@ -202,12 +222,16 @@ export class FileAuditLog {
   appendMany(list: readonly AuditRecord[]): void {
     this.assertWritable();
     if (list.length === 0) return;
-    const text = list.map(lineOf).join('');
-    if (this.batching) this.pending.push(text);
-    else this.writeBytes(text);
+    const text = list.map(jsonlLine).join('');
+    if (this.batching) {
+      this.pending.push(text);
+      for (const a of list) this.pendingRecords.push(a);
+      return;
+    }
+    this.writeBytes(text);
     // 逐条 push：`...list` 展开在几万行时会顶到实参上限（存量迁移正是这种量级）
     for (const a of list) this.records.push(a);
-    if (!this.batching) this.rotateIfNeeded();
+    this.rotateIfNeeded();
   }
 
   private assertWritable(): void {
@@ -216,13 +240,7 @@ export class FileAuditLog {
 
   /** 追加 + fsync：掉电后要么拿到完整行，要么是旧内容；不会破坏已有行 */
   private writeBytes(text: string): void {
-    const fd = openSync(this.filePath, 'a');
-    try {
-      writeSync(fd, text, null, 'utf8');
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
+    appendJsonlTextSync(this.filePath, text);
     this.loadedBytes = this.sizeOf(this.filePath);
   }
 
@@ -307,10 +325,15 @@ export class FileAuditLog {
     }
     const chunk = readFrom(this.filePath, this.loadedBytes, size);
     if (chunk === null) return;
-    this.loadedBytes = size;
-    for (const line of chunk.split('\n')) {
-      if (!line.trim()) continue;
-      const rec = parseLine(line);
+    // BUG-05：只消费到最后一个完整换行。末尾未完结的半行（写方正在 writeSync 中）
+    // 若被当行解析 → skipped 虚增且 loadedBytes 已越过它 → 写方补全后再也读不到，永久丢一条审计。
+    const end = chunk.lastIndexOf('\n');
+    if (end < 0) return; // 整块都是半行，一个字节都不推进
+    const complete = chunk.slice(0, end + 1);
+    this.loadedBytes += Buffer.byteLength(complete, 'utf8');
+    for (const ent of jsonlLineEntries(complete)) {
+      if (!ent.line.trim()) continue;
+      const rec = parseLine(ent.line);
       if (rec) this.records.push(rec);
       else this.skipped += 1;
     }
@@ -350,9 +373,9 @@ export class FileAuditLog {
     if (!raw.trim()) return { records: [], skipped: 0 };
     const records: AuditRecord[] = [];
     let skipped = 0;
-    for (const line of raw.split('\n')) {
-      if (!line.trim()) continue;
-      const rec = parseLine(line);
+    for (const ent of jsonlLineEntries(raw)) {
+      if (!ent.line.trim()) continue;
+      const rec = parseLine(ent.line);
       if (rec) records.push(rec);
       else skipped += 1;
     }

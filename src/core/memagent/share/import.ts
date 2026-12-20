@@ -6,7 +6,7 @@ import type { Category } from '../types.ts';
 import { isCategory } from '../types.ts';
 import { exactKeyDigest } from '../dedup.ts';
 import { guardItem } from './guard.ts';
-import { sha256, shareRoot } from './store.ts';
+import { assertSafeRel, sha256, shareRoot } from './store.ts';
 import type { ShareDeps } from './index.ts';
 import type {
   ShareErrorCode,
@@ -67,7 +67,14 @@ export function verifyBundle(dir: string, requireChecksums = true): BundleVerify
     const m = line.trim().match(/^([0-9a-f]{64})\s+\*?(.+)$/i);
     if (!m) continue;
     const [, expected, rel] = m;
-    const abs = join(dir, rel);
+    // RISK-09：校验路径同样过 assertSafeRel，恶意 checksums 里的 ../../.. 不得读包外文件。
+    let safeRel: string;
+    try {
+      safeRel = assertSafeRel(rel);
+    } catch {
+      return { ok: false, code: 'E_SHARE_CHECKSUM_MISMATCH', message: `非法文件路径：${rel}` };
+    }
+    const abs = join(dir, safeRel);
     if (!existsSync(abs)) return { ok: false, code: 'E_SHARE_CHECKSUM_MISMATCH', message: `缺少文件：${rel}` };
     if (sha256(readFileSync(abs)) !== expected.toLowerCase()) {
       return { ok: false, code: 'E_SHARE_CHECKSUM_MISMATCH', message: `校验失败：${rel}` };

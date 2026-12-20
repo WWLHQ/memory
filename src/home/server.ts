@@ -7,15 +7,17 @@
 // 锁定表持久化：每次登录后把 T3 锁定态快照写入 .data/home-locks.json，启动时 importLockSnapshot 恢复。
 // 审计写入统一 audit 表（4.3.1 枚举 login/logout/login_fail/team_assign）。
 import { createServer as httpCreateServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
-import { readFileSync, writeFileSync, mkdirSync, copyFileSync, renameSync, openSync, fsyncSync, closeSync, unlinkSync, appendFileSync, truncateSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, copyFileSync, unlinkSync, appendFileSync, truncateSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { atomicWriteFileSync } from '../core/memagent/atomicFile.ts';
+import { appendJsonlLineSync, jsonlLineEntries } from '../shared/jsonl.ts';
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
-  login, hasAccount, exportLockSnapshot, importLockSnapshot, exportAccountSnapshot, importAccountSnapshot,
-  registerAccount, resetAuthStore, seedAdminAccount, listAccounts, changePassword, setAccountRole, assignAccountTeam, assignAccountEnterprise,
+  loginAsync as login, hasAccount, exportLockSnapshot, importLockSnapshot, exportAccountSnapshot, importAccountSnapshot,
+  registerAccount, resetAuthStore, seedAdminAccount, listAccounts, changePasswordAsync as changePassword, setAccountRole, assignAccountTeam, assignAccountEnterprise,
   readLockState, writeLockState, clearLockState, ADMIN_ACCOUNT, DEFAULT_ADMIN_PASSWORD, isAllowedLoginAccount,
 } from '../auth/loginService.ts';
-import { hashPassword } from '../auth/hash.ts';
+import { hashPasswordAsync as hashPassword } from '../auth/hash.ts';
 import { CAPTCHA_PROOF_DIFFICULTY, verifyCaptchaProof } from './captchaProof.ts';
 import { syncMembersFromHomeNow, type MemberSyncReport } from '../auth/memberSync.ts';
 import type { MemberStorePort } from '../core/memagent/memberStore.ts';
@@ -141,32 +143,15 @@ const MAX_MIRROR_LOG_BYTES = 1024 * 1024;
 /** 小账本仍即时写基准快照（保持旧文件可被现有工具直接读）；长到一定规模后只追加日志。 */
 const MIRROR_INLINE_SNAPSHOT_LIMIT = 32;
 
-/** 原子写 JSON：同目录临时文件 + fsync + rename；失败清理临时文件，绝不留半截目标文件。 */
+/** 原子写 JSON：收敛到内核唯一原子写实现（唯一临时名 + fsync + 失败清理 + 目录 fsync）。 */
 function writeJsonAtomic(file: string, value: unknown, mode?: number): void {
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  try {
-    writeFileSync(tmp, JSON.stringify(value, null, 2), mode === undefined ? 'utf8' : { encoding: 'utf8', mode });
-    const fd = openSync(tmp, 'r+');
-    try { fsyncSync(fd); } finally { closeSync(fd); }
-    renameSync(tmp, file);
-  } catch (e) {
-    try { unlinkSync(tmp); } catch { /* 临时文件不存在/不可删 */ }
-    throw e;
-  }
+  atomicWriteFileSync(file, JSON.stringify(value, null, 2), mode === undefined ? {} : { mode });
 }
 
-/** 追加一行 JSONL 并 fsync；返回本次写入字节数。 */
+/** 追加一行 JSONL 并 fsync；返回本次写入字节数（写口收敛到 shared/jsonl.ts）。 */
 function appendJsonLine(file: string, value: unknown): number {
   mkdirSync(dirname(file), { recursive: true });
-  const line = `${JSON.stringify(value)}\n`;
-  const fd = openSync(file, 'a');
-  try {
-    writeFileSync(fd, line, 'utf8');
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-  return Buffer.byteLength(line, 'utf8');
+  return appendJsonlLineSync(file, value);
 }
 
 /** 读 JSONL；末尾未写完的半行截掉（崩溃残片），完整行损坏则抛错。 */
@@ -179,24 +164,18 @@ function readJsonLines<T>(file: string): { rows: T[]; bytes: number } {
     throw e;
   }
   const rows: T[] = [];
-  let offset = 0;
-  const lines = raw.split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const isLast = i === lines.length - 1;
-    const nextOffset = offset + Buffer.byteLength(line, 'utf8') + (isLast ? 0 : 1);
-    if (!line.trim()) { offset = nextOffset; continue; }
+  for (const ent of jsonlLineEntries(raw)) {
+    if (!ent.line.trim()) continue;
     try {
-      rows.push(JSON.parse(line) as T);
+      rows.push(JSON.parse(ent.line) as T);
     } catch (e) {
-      if (isLast && !raw.endsWith('\n')) {
+      if (ent.isLast && !ent.hasNewline) {
         // 进程在追加中途被杀：残行未提交，截掉；前面的完整行全部保留
-        try { truncateSync(file, offset); } catch { /* 截断失败：下次仍会在此报错，不静默 */ }
-        return { rows, bytes: offset };
+        try { truncateSync(file, ent.start); } catch { /* 截断失败：下次仍会在此报错，不静默 */ }
+        return { rows, bytes: ent.start };
       }
-      throw new Error(`JSONL 损坏（${file}:${i + 1}）：${String((e as Error)?.message ?? e)}`);
+      throw new Error(`JSONL 损坏（${file}:${ent.index + 1}）：${String((e as Error)?.message ?? e)}`);
     }
-    offset = nextOffset;
   }
   return { rows, bytes: Buffer.byteLength(raw, 'utf8') };
 }
@@ -252,21 +231,24 @@ function mirrorPayload(v: unknown): unknown {
 
 function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
-    let data = '';
+    // BUG-01：聚合字节后一次性解码，避免多字节 UTF-8 字符在分片边界被割裂成 U+FFFD。
+    const chunks: Buffer[] = [];
     let size = 0;
     let tooLarge = false;
     req.on('data', (chunk: Buffer | string) => {
       if (tooLarge) return;
-      size += typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.length;
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+      size += buf.length;
       if (size > maxBytes) {
         tooLarge = true;
         reject(new BodyTooLargeError('payload_too_large'));
         return;
       }
-      data += chunk;
+      chunks.push(buf);
     });
     req.on('end', () => {
       if (tooLarge) return;
+      const data = Buffer.concat(chunks).toString('utf8');
       if (!data) return resolve({});
       try {
         resolve(JSON.parse(data) as Record<string, unknown>);
@@ -472,6 +454,7 @@ export function createServer(opts: ServerOptions): HomeServer {
   const MAX_LOGIN_PER_MIN = 10;      // 每账号每分钟登录尝试（含失败；5 次错误即触发账号锁定，正常使用远达不到 10）
   const MAX_REGISTER_PER_MIN = 10;   // 注册接口全局限速（本机单用户服务）
   const MAX_CAPTCHA_PER_MIN = 30;    // 验证码签发全局限速
+  const MAX_PASSWORD_CHANGE_PER_MIN = 5; // RISK-11：改密旧密码校验限速（按账号，防持会话无限试当前口令）
   const MAX_CAPTCHA_ENTRIES = 256;   // 验证码存量上限（防无限增长；超出淘汰最早签发）
   const rateWindows = new Map<string, number[]>();
   /** P2-2：限速表本身也要有上限——先清全空桶，仍超上限就淘汰最久未用的桶。
@@ -510,6 +493,17 @@ export function createServer(opts: ServerOptions): HomeServer {
   }
   function persistLock(): void {
     writeJsonAtomic(lockFile, exportLockSnapshot());
+  }
+  /** RISK-02：初始口令明文文件在首次成功登录（管理员用初始口令）或改密后立刻清除。 */
+  function clearInitialAdminFile(): void {
+    try {
+      unlinkSync(initialAdminFile);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
+        log('home', 'initial_admin_file_unlink_failed', { error: String((e as Error)?.message ?? e) });
+      }
+    }
+    initialAdminPassword = null;
   }
   function persistAccounts(): void {
     writeJsonAtomic(accountsFile, exportAccountSnapshot());
@@ -829,7 +823,7 @@ export function createServer(opts: ServerOptions): HomeServer {
 
           // 新用户注册
           const teamId = `personal-${account}`;
-          registerAccount(account, hashPassword(password), { enterprise_id: 'local', team_id: teamId, perspective: 'personal' });
+          registerAccount(account, await hashPassword(password), { enterprise_id: 'local', team_id: teamId, perspective: 'personal' });
           persistAccounts();
           // 注册即分配个人团队 = team_assign；不得伪装成 login 审计（会污染登录统计）
           appendAudit({ action: 'team_assign', form: 'desktop', account, at: Date.now() });
@@ -896,8 +890,10 @@ export function createServer(opts: ServerOptions): HomeServer {
             send(res, 429, { reason: 'rate_limited' });
             return;
           }
-          const result = login({ account, password, form });
-          persistLock(); // 每次登录后落盘锁定态（★ 持久化要点）
+          // RISK-01：只有锁定态真的变化才整表写盘；无账号/空账号/锁定期内等无效尝试零落盘。
+          const lockSnapshotBefore = JSON.stringify(exportLockSnapshot());
+          const result = await login({ account, password, form });
+          if (JSON.stringify(exportLockSnapshot()) !== lockSnapshotBefore) persistLock(); // 仅变化时落盘
 
           if (result.ok) {
             const sid = result.context.session_id;
@@ -923,6 +919,8 @@ export function createServer(opts: ServerOptions): HomeServer {
             // P1-6：仍在使用首次生成/部署注入的初始口令 → 每次登录告警（不记录口令本身）
             if (result.context.role === 'admin' && initialAdminPassword && password === initialAdminPassword) {
               log('home', 'initial_password_active', { account: result.context.user_id });
+              // RISK-02：口令已证明被本人取得，明文文件不再留在磁盘。
+              clearInitialAdminFile();
             }
             send(res, 200, { context: result.context, sessionId: sid, audit: result.audit });
             return;
@@ -1397,6 +1395,12 @@ export function createServer(opts: ServerOptions): HomeServer {
         if (req.method === 'POST' && path === '/api/password') {
           const s = getSession(sessionIdOf(req));
           if (!s) { send(res, 401, { ok: false, reason: 'no_session' }); return; }
+          // RISK-11：改密接口按账号限速，持有效会话也不能无限尝试当前口令。
+          if (rateLimited(`password:${s.context.user_id}`, MAX_PASSWORD_CHANGE_PER_MIN)) {
+            log('home', 'password_change_rate_limited', { account: s.context.user_id });
+            send(res, 429, { ok: false, reason: 'rate_limited' });
+            return;
+          }
           const body = await readJsonBody(req, maxBodyBytes);
           const oldPassword = typeof body.oldPassword === 'string' ? body.oldPassword : '';
           const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
@@ -1407,7 +1411,7 @@ export function createServer(opts: ServerOptions): HomeServer {
             send(res, 400, { ok: false, reason: 'weak', error: policyErr });
             return;
           }
-          const r = changePassword(s.context.user_id, oldPassword, newPassword);
+          const r = await changePassword(s.context.user_id, oldPassword, newPassword);
           if (!r.ok) {
             log('home', 'password_change_fail', { account: s.context.user_id, reason: r.reason });
             const code = r.reason === 'no_account' ? 404 : r.reason === 'wrong' ? 401 : 400;
@@ -1417,6 +1421,8 @@ export function createServer(opts: ServerOptions): HomeServer {
           appendAudit({ action: 'password_change', form: 'desktop', account: s.context.user_id, at: Date.now() });
           revokeSessionsOfUser(s.context.user_id); // P1-9：改密后该账号全部会话（含当前）失效，须重新登录
           persistAccounts();
+          // RISK-02：管理员改密后初始口令文件已失效，立刻清除明文。
+          if (s.context.user_id === ADMIN_ACCOUNT) clearInitialAdminFile();
           log('home', 'password_change', { account: s.context.user_id });
           send(res, 200, { ok: true });
           return;

@@ -72,8 +72,9 @@ export interface ProbeResult {
 /**
  * 真实拨测（批量签名：一次扫描回答多家，避免一键接入逐家重复扫描）。
  * 缺省不注入 = 无法验证 → 测试一律不得报 CONNECTED（Phase C 验收）。
+ * RISK-04：真实本机探测已异步化（子进程 execFile），允许返回 Promise；同步 fake 仍可直接返回 Map。
  */
-export type AgentProbe = (agentNames: string[]) => Map<string, ProbeResult>;
+export type AgentProbe = (agentNames: string[]) => Map<string, ProbeResult> | Promise<Map<string, ProbeResult>>;
 
 /**
  * A29 同步范围：接入卡片是本机接入配置（密钥/通道/探测结论），**不进 sync 上行/下行**
@@ -119,10 +120,10 @@ function newApiKey(): string {
   return 'mam_sk_' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** 安全调用探测：探测抛错 → 视为未通过（不让异常伪装成连通） */
-function runProbe(probe: AgentProbe, names: string[]): Map<string, ProbeResult> {
+/** 安全调用探测：探测抛错 → 视为未通过（不让异常伪装成连通）；async probe 同样兜底 */
+async function runProbe(probe: AgentProbe, names: string[]): Promise<Map<string, ProbeResult>> {
   try {
-    return probe(names);
+    return await probe(names);
   } catch (e) {
     const reason = `本机探测异常：${(e as Error)?.message ?? String(e)}`;
     return new Map(names.map((n) => [n, { ok: false, reason }]));
@@ -314,7 +315,7 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
     ) as unknown as B extends null ? ConfigureResult : Promise<ConfigureResult>;
   }
 
-  private _testConnect(agentName: string, expectedRev?: number): TestResult {
+  private async _testConnect(agentName: string, expectedRev?: number): Promise<TestResult> {
     const card = this.findCard(agentName);
     if (!card) return { ok: false, reason: 'no-card' };
     const conflict = this._checkRev('test', agentName, card, expectedRev);
@@ -344,7 +345,7 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
 
     // 真实拨测：以本机安装/连接证据为唯一真相（记录真实探测耗时，供卡片「平均延时」）
     const probeStarted = Date.now();
-    const probe = runProbe(this.probe, [agentName]).get(agentName)
+    const probe = (await runProbe(this.probe, [agentName])).get(agentName)
       ?? { ok: false, reason: `探测未返回「${agentName}」的结果` };
     const durationMs = Date.now() - probeStarted;
     card.status = transition(card.status, probe.ok ? 'TEST_PASS' : 'TEST_FAIL');
@@ -361,11 +362,11 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
    * 真实拨测失败 → TEST_FAIL → DEGRADED（已连通卡片同样回落，见状态机）。
    * 对应 AC-003.3 / AC-003.8。
    */
-  testConnect(agentName: string, expectedRev?: number): B extends null ? TestResult : Promise<TestResult> {
-    return this._wrap(
-      () => this._testConnect(agentName, expectedRev),
-      () => Promise.resolve((this.backend as unknown as OnboardBackend).testConnect(agentName, expectedRev)),
-    ) as unknown as B extends null ? TestResult : Promise<TestResult>;
+  testConnect(agentName: string, expectedRev?: number): Promise<TestResult> {
+    if (this.backend) {
+      return Promise.resolve((this.backend as unknown as OnboardBackend).testConnect(agentName, expectedRev));
+    }
+    return this._testConnect(agentName, expectedRev);
   }
 
   private _rotateKey(agentName: string, expectedRev?: number): RotateResult {
@@ -418,14 +419,14 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
   /**
    * 一键全量接入：发现 → 打标 → 绑定默认值 → 测通（AC-003.4 / R8 / R9 / R10）。
    */
-  oneClickOnboard(agents: DiscoverInput[], form: Form = 'desktop'): B extends null ? OneClickResult : Promise<OneClickResult> {
-    return this._wrap(
-      () => this._oneClick(agents, form),
-      () => Promise.resolve((this.backend as unknown as OnboardBackend).oneClickOnboard(agents, form)),
-    ) as unknown as B extends null ? OneClickResult : Promise<OneClickResult>;
+  oneClickOnboard(agents: DiscoverInput[], form: Form = 'desktop'): Promise<OneClickResult> {
+    if (this.backend) {
+      return Promise.resolve((this.backend as unknown as OnboardBackend).oneClickOnboard(agents, form));
+    }
+    return this._oneClick(agents, form);
   }
 
-  private _oneClick(agents: DiscoverInput[], form: Form): OneClickResult {
+  private async _oneClick(agents: DiscoverInput[], form: Form): Promise<OneClickResult> {
     const result: AgentCard[] = [];
     for (const a of agents) {
       // R8 默认只读召回；P2 写须确认（未确认则禁写）
@@ -434,7 +435,7 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
       // 这里逐家探测、逐家记真实耗时；探测本身是安装痕迹查询，不代表 MCP 已连通。
       const probeStarted = Date.now();
       const probeResult: ProbeResult = this.probe
-        ? (runProbe(this.probe, [a.name]).get(a.name)
+        ? ((await runProbe(this.probe, [a.name])).get(a.name)
           ?? { ok: false, reason: `探测未返回「${a.name}」的结果` })
         : { ok: false, reason: '未配置本机探测能力，无法验证连通（not_probed）' };
       const probeMs = Date.now() - probeStarted;

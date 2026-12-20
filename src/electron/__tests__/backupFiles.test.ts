@@ -146,7 +146,7 @@ describe('历史列表排序与归属识别', () => {
   });
 
   it('未知文件（备份目录里的手放文件/临时文件）不进列表', () => {
-    expect(sortBackupsNewestFirst(['readme.txt', 'memories-x.json.tmp', 'backup-2026.json', 'memaudit-x.jsonl.bak']))
+    expect(sortBackupsNewestFirst(['readme.txt', 'memories-x.json.tmp', 'backup-2026.json', 'memaudit-x.jsonl.bak', 'memories-notes.json']))
       .toEqual([]);
   });
 

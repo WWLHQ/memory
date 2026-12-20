@@ -37,11 +37,21 @@ export function sha256(text: string | Buffer): string {
   return createHash('sha256').update(text).digest('hex');
 }
 
-/** 只允许相对路径；拒绝绝对路径与 ..（防投影写到共享根之外） */
+/** RISK-10：Windows 保留设备名（含带扩展名的 CON.md 形态） */
+const WINDOWS_RESERVED_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+
+/** 只允许相对路径；拒绝绝对路径、..、Windows 备用数据流（:）、保留设备名与尾随点/空格（RISK-09/10） */
 export function assertSafeRel(rel: string): string {
+  if (typeof rel !== 'string' || rel.includes('\0')) throw new Error(`非法投影路径：${String(rel)}`);
   const clean = normalize(rel);
-  if (!clean || clean === '.' || clean.startsWith('..') || /^[A-Za-z]:/.test(clean) || clean.startsWith(sep) || clean.includes(`..${sep}`)) {
+  if (!clean || clean === '.' || clean.startsWith('..') || /^[A-Za-z]:/.test(clean)
+    || clean.startsWith(sep) || clean.includes(`..${sep}`) || clean.startsWith('/')) {
     throw new Error(`非法投影路径：${rel}`);
+  }
+  for (const part of clean.split(/[\\/]+/)) {
+    if (!part || part === '.' || part === '..' || part.includes(':')) throw new Error(`非法投影路径：${rel}`);
+    if (/[. ]$/.test(part)) throw new Error(`非法投影路径：${rel}`);
+    if (WINDOWS_RESERVED_RE.test(part)) throw new Error(`非法投影路径：${rel}`);
   }
   return clean;
 }

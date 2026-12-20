@@ -472,3 +472,47 @@ describe('detectConflicts（确定性启发式，2026-12-10）', () => {
     expect(pairs).toHaveLength(0);   // 词面不重叠 → 一条都不许报（不制造假冲突）
   });
 });
+describe('批次157 RISK-08：裁决多步写入失败 → 补偿回滚不留半态', () => {
+  class FlakyStorage extends InMemoryStorage {
+    failPutAt = 0;
+    puts = 0;
+    override async putMemory(m: Memory): Promise<void> {
+      this.puts += 1;
+      if (this.failPutAt > 0 && this.puts === this.failPutAt) throw new Error('disk full (test)');
+      return super.putMemory(m);
+    }
+  }
+
+  it('auto_override 第二次 putMemory 失败 → 两行保持原状（conflict_id 未清、未归档）且无审计', async () => {
+    const storage = new FlakyStorage();
+    await seedPair(storage);
+    storage.puts = 0;
+    storage.failPutAt = 2;
+    await expect(coreResolveConflict(reqOf('auto_override'), { storage, now: NOW })).rejects.toThrow(/disk full/);
+    const old = await storage.getMemory('old');
+    const newer = await storage.getMemory('new');
+    expect(old?.decay_class).toBe('hot');
+    expect(old?.conflict_id).toBe(CID);
+    expect(old?.version).toBe(1);
+    expect(newer?.conflict_id).toBe(CID);
+    expect(newer?.version).toBe(1);
+    expect(await storage.queryAudit({ action: 'conflict_resolve' })).toEqual([]);
+  });
+
+  it('merge 第三次 putMemory（合并行）失败 → 两行回滚为 pending、无合并行、无审计', async () => {
+    const storage = new FlakyStorage();
+    await seedPair(storage);
+    storage.puts = 0;
+    storage.failPutAt = 3;
+    await expect(coreResolveConflict(reqOf('merge'), { storage, now: NOW })).rejects.toThrow(/disk full/);
+    const old = await storage.getMemory('old');
+    const newer = await storage.getMemory('new');
+    expect(old?.decay_class).toBe('hot');
+    expect(old?.conflict_id).toBe(CID);
+    expect(old?.merged_into).toBeUndefined();
+    expect(newer?.decay_class).toBe('hot');
+    expect(newer?.conflict_id).toBe(CID);
+    expect(await storage.queryAudit({ action: 'conflict_resolve' })).toEqual([]);
+    expect(await storage.queryAudit({ action: 'merge' })).toEqual([]);
+  });
+});

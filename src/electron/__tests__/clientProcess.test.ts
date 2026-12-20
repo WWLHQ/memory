@@ -91,26 +91,41 @@ describe('T6 · matchRunningClients', () => {
 
 // 2026-11-22 启动提速：tasklist 同步耗时约 0.5s，10s 内复用缓存；空表不缓存（下次重试）。
 describe('T6 · probeRunningClients 进程表缓存', () => {
-  it('10s 内重复探测只调一次进程表；过期后重新探测', () => {
+  it('10s 内重复探测只调一次进程表；过期后重新探测', async () => {
     resetProcessCache();
     let calls = 0;
     const lister = () => { calls += 1; return ['WorkBuddy.exe']; };
-    expect(probeRunningClients({ now: 1_000, lister }).workbuddy).toBe(true);
-    expect(probeRunningClients({ now: 5_000 }).workbuddy).toBe(true);
-    expect(probeRunningClients({ now: 10_999 }).workbuddy).toBe(true);
+    expect((await probeRunningClients({ now: 1_000, lister })).workbuddy).toBe(true);
+    expect((await probeRunningClients({ now: 5_000 })).workbuddy).toBe(true);
+    expect((await probeRunningClients({ now: 10_999 })).workbuddy).toBe(true);
     expect(calls).toBe(1);
-    probeRunningClients({ now: 12_000, lister });
+    await probeRunningClients({ now: 12_000, lister });
     expect(calls).toBe(2);
     resetProcessCache();
   });
 
-  it('空表（tasklist 失败）不缓存，下次照常重试', () => {
+  it('空表（tasklist 失败）不缓存，下次照常重试', async () => {
     resetProcessCache();
     let calls = 0;
     const lister = () => { calls += 1; return []; };
-    expect(probeRunningClients({ now: 1_000, lister })).toEqual({});
-    expect(probeRunningClients({ now: 2_000, lister })).toEqual({});
+    expect(await probeRunningClients({ now: 1_000, lister })).toEqual({});
+    expect(await probeRunningClients({ now: 2_000, lister })).toEqual({});
     expect(calls).toBe(2);
+    resetProcessCache();
+  });
+
+  it('并发探测共享同一在途任务（RISK-04：不重复拉起子进程）', async () => {
+    resetProcessCache();
+    let calls = 0;
+    let release: (names: string[]) => void = () => {};
+    const lister = () => new Promise<string[]>((resolve) => { calls += 1; release = resolve; });
+    const a = probeRunningClients({ now: 1_000, lister });
+    const b = probeRunningClients({ now: 1_000, lister });
+    await Promise.resolve();
+    expect(calls).toBe(1);
+    release(['WorkBuddy.exe']);
+    expect((await a).workbuddy).toBe(true);
+    expect((await b).workbuddy).toBe(true);
     resetProcessCache();
   });
 });

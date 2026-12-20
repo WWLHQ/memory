@@ -1,6 +1,6 @@
 // 批次41-A 审计账本验收（auditLog.ts）：追加式 JSONL、归档轮转不删数据、只读镜像增量读、坏行可见。
 // 契约核心：拆文件之后 queryAudit 仍是「全量真数据」，且任何路径都不允许已写入的审计行消失。
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -87,9 +87,11 @@ describe('FileAuditLog（追加式审计账本 · 批次41-A）', () => {
     log.beginBatch();
     log.append(rec({ request_id: 'req_p1' }));
     log.append(rec({ request_id: 'req_p2' }));
-    expect(log.count()).toBe(2);
+    expect(log.count()).toBe(0); // RISK-12：攒批未落盘不提前进入内存视图（磁盘尚无此行）
+    expect(log.query({})).toHaveLength(0);
     expect(existsSync(file)).toBe(false); // 攒批期间不落盘（写放大归零的另一半）
     log.commitBatch();
+    expect(log.count()).toBe(2);
     expect(lines(dir, AUDIT_FILE_NAME).map((l) => JSON.parse(l).request_id)).toEqual(['req_p1', 'req_p2']);
     log.close();
 
@@ -163,6 +165,28 @@ describe('FileAuditLog（追加式审计账本 · 批次41-A）', () => {
     rotator.close();
   });
 
+  it('BUG-05：只读镜像读到写方未完成的半行 → 不推进偏移、不丢行，写方补全后可见', () => {
+    const writer = new FileAuditLog(file);
+    writer.append(rec({ request_id: 'req_full_1' }));
+    const mirror = new FileAuditLog(file, { readonly: true });
+    expect(mirror.count()).toBe(1);
+
+    // 模拟写方 writeSync 中途：直接追加半行（无结尾换行）到磁盘。
+    const fullLine = `${JSON.stringify(rec({ request_id: 'req_half' }))}\n`;
+    const half = fullLine.slice(0, Math.floor(fullLine.length / 2));
+    appendFileSync(file, half);
+    mirror.query({ request_id: 'req_half' }); // 触发 maybeReload：半行必须被忽略
+    expect(mirror.count()).toBe(1);
+    expect(mirror.stats().skipped_lines).toBe(0); // 半行不计入 skipped
+
+    // 写方补全剩余字节 → 镜像再次增量读，应看到完整行，不是尾部残片。
+    appendFileSync(file, fullLine.slice(half.length));
+    expect(mirror.query({ request_id: 'req_half' }).length).toBe(1);
+    expect(mirror.count()).toBe(2);
+    expect(mirror.stats().skipped_lines).toBe(0);
+    writer.close();
+  });
+
   it('只读实例绝不写盘、绝不改名别人的账本', () => {
     const writer = new FileAuditLog(file);
     writer.append(rec({ request_id: 'req_locked' }));
@@ -182,5 +206,29 @@ describe('FileAuditLog（追加式审计账本 · 批次41-A）', () => {
     const got = new FileAuditLog(file).query({ request_id: 'req_shape' })[0];
     expect(got.detail).toEqual({ op: 'layer_refine', to_layer: 'L3', n: 1 });
     expect(got.action).toBe('write');
+  });
+});
+
+describe('批次157 RISK-12：批量 append 内存视图不超前于磁盘', () => {
+  it('commitBatch 写盘失败 → 内存视图不含未落盘记录；障碍解除后重试一次落盘', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'auditlog-risk12-'));
+    const file = join(dir, AUDIT_FILE_NAME);
+    try {
+      const log = new FileAuditLog(file);
+      log.beginBatch();
+      log.append(rec({ request_id: 'req_uncommitted' }));
+      expect(log.count()).toBe(0);
+      mkdirSync(file); // 用目录占住账本路径 → 追加写盘必然失败
+      expect(() => log.commitBatch()).toThrow();
+      expect(log.count()).toBe(0);
+      expect(log.query({ request_id: 'req_uncommitted' })).toEqual([]);
+      rmSync(file, { recursive: true, force: true });
+      log.commitBatch(); // 批次保留，重试成功后才进内存视图
+      expect(log.count()).toBe(1);
+      expect(log.query({ request_id: 'req_uncommitted' })).toHaveLength(1);
+      expect(readFileSync(file, 'utf8')).toContain('req_uncommitted');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

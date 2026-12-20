@@ -7,11 +7,21 @@
 // 渲染层经 preload window.api.hostScan.run() 调 scanHost()；纯浏览器无此能力 → 降级内核 discover 并标注「本地模拟」。
 // esbuild bundle 时本文件 platform=node，node:child_process / node:os / node:fs 保持外部依赖。
 
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { platform } from 'node:os';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+
+/** RISK-04：异步 execFile（替代 execFileSync），进程枚举/注册表查询不再阻塞主进程。 */
+function execFileText(file: string, args: readonly string[], timeout: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(file, args, { encoding: 'utf8', timeout, windowsHide: true }, (err, stdout) => {
+      if (err) reject(err);
+      else resolve(String(stdout ?? ''));
+    });
+  });
+}
 import {
   matchAgentsFromProcesses,
   matchAgentsFromMcp,
@@ -66,23 +76,19 @@ export function parseWmicJson(out: string): string[] {
 /** 枚举真实进程名（仅桌面壳主进程调用）：
  *  Windows 用 tasklist /fo csv /nh（所有版本自带；wmic 在 Win11 24H2+/26200+ 已被移除，仅作兜底）；
  *  Unix 用 ps -eo comm=。返回 {names, err}——失败时 err 真实原因（如 EBUSY 受限）上抛 UI。 */
-export function listProcessNames(): { names: string[]; err: string | null } {
+export async function listProcessNames(): Promise<{ names: string[]; err: string | null }> {
   const p = platform();
   try {
     if (p === 'win32') {
       try {
-        const out = execFileSync('tasklist', ['/fo', 'csv', '/nh'], {
-          timeout: 5000, encoding: 'utf8',
-        });
+        const out = await execFileText('tasklist', ['/fo', 'csv', '/nh'], 5000);
         const names = parseTasklistCsv(out);
         if (names.length > 0) return { names, err: null };
       } catch (e) {
         // tasklist 失败（受限环境/杀软）→ 落到 wmic 兜底
         const tasklistErr = (e as { code?: string }).code ?? String(e);
         try {
-          const out = execFileSync('wmic', ['process', 'get', 'Name', '/format:json'], {
-            timeout: 5000, encoding: 'utf8',
-          });
+          const out = await execFileText('wmic', ['process', 'get', 'Name', '/format:json'], 5000);
           const names = parseWmicJson(out);
           if (names.length > 0) return { names, err: null };
         } catch {
@@ -92,7 +98,7 @@ export function listProcessNames(): { names: string[]; err: string | null } {
       return { names: [], err: 'tasklist/wmic 均无输出' };
     }
     // Linux/mac：ps -eo comm 取进程名
-    const out = execFileSync('ps', ['-eo', 'comm='], { timeout: 5000, encoding: 'utf8' });
+    const out = await execFileText('ps', ['-eo', 'comm='], 5000);
     return { names: out.split('\n').map((s) => s.trim()).filter(Boolean), err: null };
   } catch (e) {
     return { names: [], err: `${(e as { code?: string }).code ?? 'ERR'}: ps 失败` };
@@ -100,13 +106,11 @@ export function listProcessNames(): { names: string[]; err: string | null } {
 }
 
 /** 探测 MCP 注册表配置（宿主真扫第二路证据；失败返回空，不阻塞主流程） */
-export function detectMcpEntries(): { entries: string[]; err: string | null } {
+export async function detectMcpEntries(): Promise<{ entries: string[]; err: string | null }> {
   const p = platform();
   try {
     if (p === 'win32') {
-      const out = execFileSync('cmd', ['/c', 'reg', 'query', 'HKCU\\SOFTWARE\\Classes\\Local Settings\\MUTEX'], {
-        timeout: 3000, encoding: 'utf8', stdio: 'pipe',
-      });
+      const out = await execFileText('cmd', ['/c', 'reg', 'query', 'HKCU\\SOFTWARE\\Classes\\Local Settings\\MUTEX'], 3000);
       return { entries: out.length > 0 ? ['registry'] : [], err: null };
     }
     return { entries: [], err: null };
@@ -134,9 +138,8 @@ export function detectConfigFiles(): { files: string[]; err: string | null } {
 }
 
 /** 主进程入口：真实扫描 → 返回与 UI 同构的 HostScanResult（无命中 → found 空数组，绝不造假） */
-export function scanHost(): HostScanResult {
-  const proc = listProcessNames();
-  const mcp = detectMcpEntries();
+export async function scanHost(): Promise<HostScanResult> {
+  const [proc, mcp] = await Promise.all([listProcessNames(), detectMcpEntries()]);
   const cfg = detectConfigFiles();
   const found = mergeHostAgents(
     matchAgentsFromProcesses(proc.names),

@@ -790,14 +790,20 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
       // 2026-11-29 真事故：旧实现只写 relogins 时间戳、等下一轮（每小时），而 UI 的
       // 「已重新登录，等下一轮确认」又只对 need_relogin 生效 → error 站永远挂失败块。
       win.on('closed', () => {
-        loginWins.delete(site);
-        if (stopped) return;
+        // 只有仍在册的登录窗关闭才触发补采：openLogin 加载失败会先摘除再销毁，
+        // 那不是用户登录完成，不能启动 verifySiteAfterLogin
+        const tracked = loginWins.delete(site);
+        if (!tracked || stopped) return;
         void verifySiteAfterLogin(site);
       });
       loginWins.set(site, win);
       try {
         await win.loadURL(entry);
       } catch (e) {
+        // 加载失败：窗口不能留在 loginWins 里（否则再次点「重新登录」会 show 一个空白窗并返回 ok），
+        // 先摘除再销毁，closed 回调因 tracked=false 不会误触发补采
+        loginWins.delete(site);
+        if (!win.isDestroyed()) win.destroy();
         return { ok: false, error: `打开登录窗口失败：${String((e as Error)?.message ?? e)}` };
       }
       // 记下重新登录动作：计数端用它剔除「登录晚于该轮快照」的过期 need_relogin（不伪造采集成功）

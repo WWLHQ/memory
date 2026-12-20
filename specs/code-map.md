@@ -3756,6 +3756,28 @@ status: draft
 > B 效果：目标 2 文件 / 82 例绿，钉住会话落盘、多账号不预填 admin、点选指定账号免密。
 > C 变异：去掉 `storeSessionId` 且把预填条件改回 `accts.length` → 3 例红灯；cp 还原后 9/9 绿。
 
+## 批次152（2026-12-20）· 代码审查 13 项确定性 BUG 修复
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| BUG-01 HTTP body 逐 chunk `toString('utf8')` 割裂多字节汉字 → 三处（feedback/receipt/mcp）改 `Buffer[]` + `Buffer.concat` 后一次性解码；home `readJsonBody` 同口径；TCP 8202 改 `StringDecoder` 流式解码 | `core/memagent/mcpHttp.ts`、`core/memagent/mcp.ts`、`home/server.ts` | `__tests__/mcpHttp.test.ts`（+1：按 1 字节分块发中文正文，落库内容无 U+FFFD） |
+| BUG-02 召回门禁时间戳记在 `callTool` 之前 → 参数非法 recall 也解锁；移到 await 成功后记，失败不记 | `core/memagent/mcpHttp.ts` | `__tests__/mcpHttp.test.ts`（+1：query 空的 recall 后 write 仍被硬拦且不落库） |
+| BUG-03 `/recall/<id>/receipt` 分支 `consumeEchoReceipt` 裸跑 → 包 try/catch 回 500，`recordCoverageGap` 补 `.catch()` | `core/memagent/mcpHttp.ts` | `__tests__/echoReceiptHttp.test.ts`（+1：注入 queryAudit 抛错 storage，回 500 internal_error 不挂起） |
+| BUG-04 member 分支 `decodeURIComponent` 在 try 外 → 加 `safeDecode`，畸形百分号序列保留原串不抛 URIError | `agentOnboard/server.ts` | `agentOnboard/__tests__/server.test.ts`（+1：member 请求 `%ZZ` 有响应不挂起） |
+| BUG-05 审计只读镜像增量读把半行当完整行 → 只消费到最后一个 `\n`，未完结部分不推进偏移 | `core/memagent/auditLog.ts` | `__tests__/auditLog.test.ts`（+1：半行不计 skipped、补全后可见） |
+| BUG-06 只读镜像审计损坏时降级分支二次构造必再抛 → `FileAuditLog` 加 `emptyOnCorrupt` 选项，降级为空账本 | `core/memagent/auditLog.ts`、`core/memagent/fileStorage.ts` | `__tests__/fileStorage.test.ts`（+1：只读+全坏账本构造不抛、审计空账本可用） |
+| BUG-07 CAS 在第一次判定后、第二次判定前就 `splitL0FromRow`（已覆盖密文）→ 移到两次判定都通过之后 | `core/memagent/fileStorage.ts` | 既有 `fileStorage.test.ts` CAS 用例 + 代码审查确认 |
+| BUG-08 L0 `items` 普通对象 + `assertMemId` 只校验非空 → `Object.create(null)` + `isSafeMemId` 统一门禁（load/get/getAll/put/deleteNow） | `core/memagent/l0Store.ts` | `__tests__/l0Store.test.ts`（+2：原型键 put 拒绝、load 跳原型键） |
+| BUG-09 解密 `createDecipheriv/setAuthTag` 在 try 外 → 纳入 try，非法信封统一抛 `E_AUTH_L0` | `core/memagent/crypto.ts` | `__tests__/l0vault.test.ts`（+1：iv 长度非法抛 E_AUTH_L0 非 TypeError） |
+| BUG-10 webhook `event.ts` 未校验 → `Date.parse` NaN 落审计；非法时回落服务器时间 | `core/memagent/webhook.ts` | `__tests__/webhook.test.ts`（+1：非法 ts 审计 ts 为有限数） |
+| BUG-11 TCP `tools/call` 把 name 当 method 递归 → 拒绝 JSON-RPC 元方法名 | `core/memagent/mcp.ts` | `__tests__/mcp.test.ts`（+1：tools/call/initialize 名被拒 -32602） |
+| BUG-12 L0 `persist()` 固定 tmp 名/失败残留/无目录 fsync → 收敛 `atomicWriteFileSync` | `core/memagent/l0Store.ts` | 既有 l0Store 批量/落盘用例 |
+| BUG-13 `FilePendingStore.patch` 无 fsync → 抽 `writeAtomicWithFsync` 与 enqueue 共用 | `core/memagent/pendingStoreFile.ts` | 既有 pendingStoreFile 用例 |
+
+> A 影响面：13 项涉及 11 个生产文件 + 8 个测试文件；typecheck 0 error，code:index 661 源/242 文档一致，全量 515 文件 / 6448 用例通过，check-no-demo 655 文件零命中、check-test-noise 白名单外零残留，`verify:fast` EXIT=0。
+> B 效果：中文正文跨 chunk 不损坏；非法 recall 不解锁门禁；回执写失败不挂起；畸形路径不炸进程；审计半行不丢、损坏可读；L0 密文不被 CAS 判定失败覆盖；原型键与非法 id 全拒；解密错误码统一；webhook 审计时间有效；TCP 递归被挡；L0/pending 原子写语义一致。
+> C 变异：3 处代码级变异逐项改错——①BUG-02 时间戳移回 await 前 → 门禁用例红；②BUG-08 去掉 load 的 `isSafeMemId` 过滤 → 原型键用例红；③BUG-05 改回消费到 size → 半行用例红。每项 `cp` 备份 + 还原，逐字节确认无变异残留后全绿。**未使用 `git checkout --` 还原变异。**
+> 说明：本批全程用 `cp` 备份还原而非 git checkout。中途发现 `mcpSchema.ts` 与 `mcpHttp.test.ts` 的 C2/C3 断言被外部在途工作线写入（HEAD 两处均无 `pass:no-refs`/`必须就地标注`），已还原到 HEAD 文案，只保留本批 BUG-01/02 测试，未把他人改动算进本批交付。
+
 ## 批次153（2026-12-20）· 使用端提示词强化「正文必须就地标 [n]」
 | 改动 | 代码落点 | 测试 |
 |---|---|---|
@@ -3766,3 +3788,164 @@ status: draft
 > B 效果：四档指令均带 RAG 硬规则（widget 卡 / auto / 纯文本 compact），工具描述同步；对症回执漏报真因（`auto-feedback-audit.jsonl` 近两天全部 `pass:no-refs`）。
 > C 变异：去掉卡片分支的 `RAG_CITE_RULE` → C6 断言红灯；`cp` 还原后 sha256 一致、88/88 绿。
 > 说明：本批只提交仓库内改动；另同步了本机使用端提示词（Claude Code `~/.claude/CLAUDE.md`、Codex `.codex/AGENTS.md` 各加「就地引用」段；WorkBuddy 用户级 `MEMORY.md:59` 早有硬规则），不在仓库内。
+
+## 批次154（2026-12-20）· 代码审查 RISK 第一批（安全边界 5 项）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| RISK-01 锁定表 `locks` 无上限、每次登录尝试整表 `persistLock()` → 加 `MAX_LOCK_ENTRIES=1000` 硬上限（先淘汰到期/已清零，再淘汰最久未用）；`persistLock` 仅在快照前后真的变化时写盘 | `auth/loginService.ts`、`home/server.ts` | `auth/__tests__/login.test.ts`（+1：写超上限后 `exportLockSnapshot` 有界且新 key 保留） |
+| RISK-02 初始管理员口令明文长期驻留 `home-admin-initial.txt` → 管理员用初始口令首次成功登录后、或管理员改密成功后立即删文件并清内存变量 | `home/server.ts` | `home/__tests__/server.test.ts`（+2：登录后文件消失、改密后文件消失） |
+| RISK-09 `verifyBundle` 用 checksums 的 `rel` 直接 `join(dir, rel)` → 先过 `assertSafeRel`，非法路径按 `E_SHARE_CHECKSUM_MISMATCH` 拒绝 | `core/memagent/share/import.ts` | `__tests__/share.import.test.ts`（+1：checksums 含 `../outside.txt` 即使哈希匹配也拒绝） |
+| RISK-10 `assertSafeRel` 未挡 Windows ADS/保留名 → 逐段拒绝 `:`、尾随点/空格、`CON/PRN/AUX/NUL/COM1-9/LPT1-9`（含带扩展名）与 NUL 字节 | `core/memagent/share/store.ts` | `__tests__/share.store.test.ts`（+1：6 类非法路径全拒、正常路径放行） |
+| RISK-11 `/api/password` 旧密码错误无限试 → 复用内存滑动窗口限速，按账号 5 次/分钟，超限 429 | `home/server.ts` | `home/__tests__/server.test.ts`（+1：5 次 401 后第 6 次 429） |
+
+> A 影响面：typecheck 0 error；login/share/store/import/home server 定向 5 文件全绿；全量 verify:fast 结果见本轮回复。
+> B 效果：锁定表有界且无效尝试不再整表落盘；初始口令明文在登录/改密后不留在磁盘；恶意迁移包不能读包外文件；Windows 危险路径名被拒；改密接口不能无限爆破当前口令。
+> C 变异：① `assertSafeRel` 去掉 `:` 检查 → RISK-10 用例红灯；② 登录成功分支去掉 `clearInitialAdminFile()` → RISK-02 用例红灯；均 `cp` 备份还原后逐字节确认恢复。
+
+## 批次155（2026-12-20）· 代码审查 RISK 第二批（凭据与进程探测异步化）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| RISK-03 `hash.ts` 的 `scryptSync` 阻塞事件循环（~50–150ms/次）→ 新增 `hashPasswordAsync`/`verifyPasswordAsync`（`node:crypto` 异步 `scrypt`，线程池），哈希格式与同步版互通；同步版保留给测试夹具/离线脚本 | `auth/hash.ts` | `auth/__tests__/hash.test.ts`（+2：异步/同步互校、非法 hash 不抛） |
+| RISK-03 登录热路径：`login`/`changePassword` 抽出共用前置判定与收尾（`prepareLogin`/`finishLogin`/`checkNewPassword`），新增 `loginAsync`/`changePasswordAsync`；`DUMMY_PASSWORD_HASH` 改常量预计算（不再 import 时跑 `scryptSync`） | `auth/loginService.ts` | `auth/__tests__/login.test.ts`（+3：loginAsync 全分支、事件循环不被阻塞、changePasswordAsync） |
+| RISK-03 `home/server.ts`：`/api/login`→`loginAsync`、`/api/password`→`changePasswordAsync`、`/api/register`→`hashPasswordAsync`（三处均 await；导入别名保持调用点不变） | `home/server.ts` | `home/__tests__/server.test.ts`（既有 HTTP 登录/注册/改密用例走异步路径） |
+| RISK-04 `clientProcess.ts`：同步子进程（Powershell/tasklist/ps）→ 异步 `execFile`；`listProcessNames`/`probeRunningClients` 改 async；10s 缓存保留 + 并发调用共享同一在途任务（in-flight 合并） | `electron/clientProcess.ts`、`electron/main.ts`（`await probeRunningClients()`） | `electron/__tests__/clientProcess.test.ts`（缓存 2 例改 await + 新增在途合并 1 例） |
+| RISK-04 `agentDetect.ts`：同步 `execFileSync`（CLI where/--version、卸载项 PS/reg）→ 异步 `execFile`；新增并发上限映射 `mapLimit`（CLI 6 并发、卸载项 4 并发，6 键不再串行）；`detectLocalAgents`/`detectCliAgents` 改 async | `electron/agentDetect.ts` | `electron/__tests__/agentDetect.test.ts`（既有纯函数回归）；`agentOnboard/__tests__/probe.test.ts`（+2：异步 detect 命中/失败、抛错降级） |
+| RISK-04 `hostScan.ts`：`listProcessNames`/`detectMcpEntries`/`scanHost` 改异步 `execFile`（tasklist/wmic/ps/reg）；`main.ts` IPC `hostScanRun`/`hostAgentDetectRun` 直接返回 Promise（`handleIpc` 原生 await） | `electron/hostScan.ts` | `electron/__tests__/hostScan.test.ts`（既有解析纯函数回归） |
+| RISK-04 接入探测链路：`AgentProbe` 允许返回 `Promise<Map>`；`runProbe` 改 async；`AgentOnboardService.testConnect`/`oneClickOnboard` 返回 Promise（同步 fake 也兼容）；`agentOnboard/server.ts` 两处路由 await；`createHostAgentProbe` await `detectLocalAgents` | `agentOnboard/probe.ts`、`agentOnboard/service.ts`、`agentOnboard/server.ts` | `agentOnboard/__tests__/service.test.ts`（+1 异步 probe + 既有用例改 await）、`probe.test.ts`、`a29/e2e` 改 await |
+
+> A 影响面：typecheck（主 tsconfig + electron tsconfig）0 error；lint 0 error；定向 22 文件 301 用例全绿；全量 `verify:fast` EXIT=0（516 测试文件 / 6464 用例全绿、45 工具测试通过、`check-no-demo` 655 文件零命中、`check-test-noise` 8454 条记忆零残留、`code:index:check` 一致）。
+> B 效果：登录/改密/注册 scrypt 不阻塞事件循环（定时器先于登录完成执行）；进程/注册表/卸载项探测不再同步子进程串行卡主进程，CLI 与卸载项并发受限；并发运行态探测共享在途任务不再重复拉起子进程；探测链路异步结果被正确 await（含异常降级）。
+> C 变异：① `verifyPasswordAsync` 退回同步 → 「事件循环不被阻塞」红灯；② 去掉在途合并 `if (processInflight)` → 并发探测用例红灯（calls 2≠1）；③ `_testConnect` 不 await `runProbe` → 异步 probe 用例 TypeError 红灯；均 `cp` 备份还原。
+
+## 批次156（2026-12-20）· 代码审查 RISK 第三批（8204 HTTP 超时 / 8202 TCP 超时与连接上限）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| RISK-05 8204 HTTP 未设超时 → `runMcpHttpServer` 设 `server.headersTimeout/requestTimeout/keepAliveTimeout` 缺省 30s/60s/5s（与 home/agentOnboard 同口径），可经 `opts.{headersTimeoutMs,requestTimeoutMs,keepAliveTimeoutMs}` 覆盖；传 `headersTimeoutMs` 时同步把 `connectionsCheckingInterval` 缩到 `max(10, min(headersTimeoutMs, 1000))ms`（Node 缺省 30s 检查一次，测试与真实短超时都靠它生效） | `core/memagent/mcpHttp.ts` | `__tests__/mcpHttp.test.ts`（+1：只缩 headersTimeout=80ms、requestTimeout 保持 60s，半请求头 socket 3s 内被断） |
+| RISK-06 8202 TCP 无连接超时/无并发上限 → `runMcpServer` 新增 `opts.{idleTimeoutMs=120000, maxConnections=64}` 与 `liveSockets` 集合：空闲超时发 `-32000 连接空闲超时` 后 destroy；超上限的新连接立即回 `-32000 连接数已达上限` 并 `end()` + 1s 兜底 destroy；`stop()` 统一销毁所有存活 socket | `core/memagent/mcp.ts` | `__tests__/mcp.test.ts`（+2：空闲 socket 80ms 被断；maxConnections=1 时第二连接收到上限错误并关闭） |
+
+> A 影响面：两个文件只改建 server/连接回调处，协议解析/工具分发未动；typecheck 双配置 0 error、lint 0 error；mcpHttp 89 例、mcp 定向全绿；全量 `verify:fast` 结果见本轮回复。
+> B 效果：慢速/半开 HTTP 连接与空闲/超量 TCP 连接不再长期占住 8204/8202；默认值只收紧连接寿命，不改任何 JSON-RPC 语义。
+> C 变异：① `server.headersTimeout` 写死 30s（忽略选项）→ RISK-05 用例红灯（首轮因测试同时缩 requestTimeout 被兜住而仍绿，已把测试改成只缩 headersTimeout 后复测红灯）；② `maxConnections` 判定短路为 false → RISK-06 第二连接用例红灯。均 `cp` 备份还原、sha256 一致。
+
+## 批次157（2026-12-20）· 代码审查 RISK 第四批（写路径一致性与半态回滚）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| RISK-07 分支嫁接目标读-改-写无 CAS（并发写覆盖）→ `graft` 分支改 `buildTarget(t)`（去重补 `mem.mem_id`、confidence 加 `graftConfidenceStep`、`version+1`、`last_access_time/updated_at=now`）+ `compareAndSwapMemory` 最多 5 轮，失败重读最新行；目标已删/缺失即停不复活；storage 无 CAS 能力才退回 `putMemory` | `core/memagent/memories.ts` | `__tests__/merge.test.ts`（+1：`RacingStorage` 首轮 CAS 模拟并发写者写 `concurrent_writer`，最终 `grafted_from` 同时含并发写者与本次嫁接、`version=5`） |
+| RISK-08 冲突裁决多次 `putMemory` 无补偿留半态 → 非 dryRun 块加 `wroteOld/wroteNew/wroteMerged` 标记，任一步抛错按反向顺序补偿（删 merged → 恢复 `newM` → 恢复 `oldM`，补偿错误吞掉保留原错上抛），最后原样 `throw e` | `core/memagent/conflict.ts` | `__tests__/conflict.test.ts`（+2：`FlakyStorage` 第 2 次 put 失败、第 3 次 put 失败两种半态均完整回滚、无审计残留） |
+| RISK-12 `auditLog` 批量模式 append 先 push records 后落盘（内存超前于磁盘）→ 新增 `pendingRecords`；批量 `append`/`appendMany` 只进 `pending/pendingRecords`，`commitBatch` 落盘成功后才并入 `records` 并清空；非批量 `append`/`appendMany` 改为先 `writeBytes` 再 push `records` | `core/memagent/auditLog.ts` | `__tests__/auditLog.test.ts`（既有批量用例加断言：commit 前 `count()=0`、query 空；+1：commitBatch 写盘失败 count 仍 0，解除失败后提交可见） |
+| RISK-13 `putMemory`/`compareAndSwapMemory` 失败时新写 L0 密文成永不清理孤儿 → 新增 `snapshotL0BeforePut`（记录 wroteNew/prev blob/pending 视图/known）与 `rollbackL0AfterFailedPut`（恢复 pending 视图；写了新密文且原状态已知时 `prev ? l0.put : l0.delete`，回滚错误吞掉），两处在 `splitL0FromRow` 前拍快照、catch 中回滚（L0 状态未知时不删，避免误删旧密文） | `core/memagent/fileStorage.ts` | `__tests__/fileStorage.test.ts`（+2：已有旧密文时 put 失败旧密文恢复；首次带密文写入失败 L0 无孤儿） |
+
+> A 影响面：memories/conflict/auditLog/fileStorage 四处写路径，未改读路径与协议；typecheck 双配置 0 error、lint 0 error；merge/conflict/auditLog/fileStorage 定向全绿；全量 `verify:fast` 结果见本轮回复。
+> B 效果：并发嫁接不丢对方更新；裁决失败不再留「旧值已归档、新值未归档、conflict_id 已清」半态；批量审计内存视图与磁盘一致；失败的 put 不在 L0 留孤儿密文。
+> C 变异：① 嫁接 CAS 重试轮次 `5 → 1` → RISK-07 用例红灯；② 去掉 `wroteOld` 补偿 → RISK-08 用例红灯；③ 批量 append 立即 push `records` → RISK-12 用例红灯；④ putMemory catch 去掉 `rollbackL0AfterFailedPut` → RISK-13 用例红灯。均 `cp` 备份还原、sha256 一致。
+
+## 批次158（2026-12-20）· 代码审查 QUAL 第一批（去重 / 收敛 / 边界修正）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| QUAL-01 `mcpHttp.ts` 同一 `remember` 实现写两份（Map 版与 SessionClient 版）→ 删除基线版，统一泛型 `rememberSession<V>`，两处调用点改 `rememberSession` | `core/memagent/mcpHttp.ts` | 既有 mcpHttp 89 例全绿 |
+| QUAL-02 4 套原子写实现 → home `writeJsonAtomic`、`l0KeyringStore.writeFileAtomic`、`dataRoot.writeDataRootPointer` 统一委托 `atomicFile.ts#atomicWriteFileSync`（保留 opts.mode 与异步签名） | `home/server.ts`、`electron/l0KeyringStore.ts`、`electron/dataRoot.ts` | 各模块既有测试回归 + 全量 |
+| QUAL-03 两份 JSONL 读写（`auditLog.ts`、`home/server.ts`）→ 新增 `src/shared/jsonl.ts`（`jsonlLine` / `appendJsonlTextSync` / `appendJsonlLineSync` / `jsonlLineEntries`，含偏移与残行标记）；auditLog 删除局部 `lineOf`、home 删除局部 `appendJsonLine` | `shared/jsonl.ts`（新建）、`core/memagent/auditLog.ts`、`home/server.ts` | `shared/__tests__/jsonl.test.ts`（新建 2 例：行序列化/追加字节数；偏移 `[0,8,9,17]`、hasNewline、残行）；home/auditLog 既有用例回归 |
+| QUAL-04 `sortBackupsNewestFirst` 用宽口径 `kindOfBackupName !== null` 过滤 → 改 `isRecipeBackupName`（排除 `memories-notes.json` 等非本配方文件） | `electron/backupFiles.ts` | `electron/__tests__/backupFiles.test.ts`（未知/外部文件列表补 `memories-notes.json`） |
+| QUAL-05 `recallInsight.ts` 空 catch 吞错 → `console.warn('recall_detail_fold_save_failed', e)` | `core/memagent/recallInsight.ts` | `__tests__/recallInsight.test.ts`（+断言：源码含 warn 与标记，html 含 `recall_detail_fold_save_failed`） |
+| QUAL-06 `get_memory` 越权抛含真实 `project_id` 的错误（跨项目存在性探测）→ 统一回落 `{ ok:false, item:null, reason:'记忆不存在' }`，与不存在同口径 | `core/memagent/mcpReadTools.ts` | `__tests__/mcpReadTools.test.ts`（越界项目用例改断言统一回落，不再断言抛错泄 id） |
+
+> A 影响面：typecheck 双配置 0 error、lint 0 error；jsonl 2 例 + 定向 9 文件全绿；全量 `verify:fast` 结果见本轮回复。
+> B 效果：原子写与 JSONL 各只剩一套真源（后续修一次全局生效）；备份排序不再把外部 json 当备份列出；fold 落盘失败有日志可查；`get_memory` 不再借错误文案泄露越界项目 ID。
+> C 变异：① `sortBackupsNewestFirst` 过滤退回 `kindOfBackupName(n) !== null` → QUAL-04 用例红灯；② 越权分支退回 `reason: 'memory_not_found:' + project_id` → QUAL-06 用例红灯。均 `cp` 备份还原、sha256 一致。
+
+## 批次159（2026-12-20）· 代码审查 QUAL-07（巨型单文件拆分第一批 · 域抽出 + re-export/注入保持调用点不变）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| `sessionCollector.ts` 2045 → 1449 行：解析器区块整体移到新模块 `sessionParsers.ts`（610 行：`ParsedMessage/LineParser/BlockParser`、`stripPluginInjection/isPluginInjected`、`parseClaudeJsonl/parseCodexJsonl/parseScnetJsonl/parseWorkbuddyMd/parseWorkbuddyJsonl/parseDshProjcache/parseWebchatMd`、`readHermesSessions/readZcodeSessions/findHermesCnDb`）；collector 内 `import` 供扫描管线使用并 `export *` 原样对外，函数引用同一份 | `core/memagent/sessionParsers.ts`（新建）、`core/memagent/sessionCollector.ts` | `__tests__/sessionSplit.test.ts`（新建：12 个解析器符号仍从 collector 导出且与 parsers 同一函数引用）；既有 8 个采集器测试文件（46+16 例等）回归全绿 |
+| `sessionStore.ts` 1347 → 1204 行：行类型与行→领域对象映射移出到 `sessionStoreRows.ts`（156 行：`SessionRow/TurnRow/HandoffOfferRow`、`FALLBACK_TITLE`、`finiteNumber/clampInt/escapeLike`、`rowToSession/rowToTurn/rowToHandoffOffer`），store 只保留 SQL 与业务方法 | `core/memagent/sessionStoreRows.ts`（新建）、`core/memagent/sessionStore.ts` | `__tests__/sessionSplit.test.ts`（+2：`rowToTurn` 只透出领域字段、role 兜底；`clampInt/escapeLike` 行为不变） |
+| `main.ts` 8103 → 7833 行：备份域（`BackupConfig/BackupFileReceipt/defaultBackupConfig/loadBackupConfig/saveBackupConfig/backupPaths/auditArchiveBackupSources/rotateBackups/runBackupOnce/storageSize/listBackups/ensureBackupScheduler/scheduleRelaunch/applyDataRootMigration/importLegacyDbDir`）移到 `electron/backupService.ts`（336 行）；bootstrap 在路径常量赋值后调 `initBackupService({...getter 闭包})`，main.ts 调用点与 `registerBackupIpc` 留在原处（IPC 通道注册扫描仍命中 main.ts），调用名零改动 | `electron/backupService.ts`（新建）、`electron/main.ts` | `electron/__tests__/backupService.test.ts`（新建 3 例：未初始化抛错、配置原子写+缺省合并、`backupPaths` 跟随注入路径+空列表）；`ipcChannels/setupGate/pendingReplay/webchatWindow/auditTickWiring/backupFiles/auditArchiveBackup` 回归全绿 |
+
+> A 影响面：typecheck 双配置 0 error、lint 0 error；定向 15 文件 176 例 + 新 2 文件 6 例全绿；全量 `verify:fast` 结果见本轮回复。
+> B 效果：三个巨型单文件共减 615 行（main.ts −270、sessionCollector.ts −596 含加回 import、sessionStore.ts −143）；对外 API 引用同一份（re-export 身份断言钉住），main.ts 调用点未改；备份路径/配置行为由新测试直接驱动验证。
+> C 变异：① `backupPaths` 把 l0 指向审计路径 → backupService 用例红灯；② `export *` 收窄成只 re-export 一个解析器 → sessionSplit 用例红灯；③ `rowToTurn` 无条件带出 `ts: null` → sessionSplit 用例红灯（首轮改 role 兜底分支未命中测试输入，改用 `ts` 空值分支后复测红灯）。均 `cp` 备份还原、sha256 一致。
+
+## 批次160（2026-12-20）· 代码审查 QUAL-07 第二批（IPC 域抽出 + 采集源/表结构拆分）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| `main.ts` 7833 → 7484 行：三个 IPC 域整体移到 `src/electron/ipc/`——`registerRefineIpc`（§6f）、`registerRecallHardIpc`（含 appShellState/Set、webchatAuto 五个 handler）、`registerMcpClientsIpc`（§6c）；main.ts 只留同名薄包装函数，调用点零改动；运行期变量（refineQueueDir/llmGateway/recallHard/webchatAutoRef/APP_DATA_DIR/DATA_ROOT_POINTER）一律 getter 读取，不启动时快照 | `electron/ipc/refineIpc.ts`（99 行）、`electron/ipc/recallHardIpc.ts`（170）、`electron/ipc/mcpClientsIpc.ts`（205）、`electron/main.ts` | `electron/__tests__/ipcModules.test.ts`（新建 6 例：refineState 未登录按 info 拒/未就绪/就绪、refineSetEnabled 仅管理员改且落盘、recallHardState 两态、recallHardSet 成员改 B 拒/改 C 放行写审计、appShellState/Set 校验+落地、webchatAutoState 未就绪统一回执） |
+| `ipcChannels.test.ts` 注册扫描面扩为 `main.ts + src/electron/ipc/*.ts`（readdirSync 全部 .ts）；「裸 channel 字符串注册」逐文件断言；新增断言 ipc 目录非空 | `electron/__tests__/ipcChannels.test.ts` | 既有 8 例全绿（含 4 个抽出通道仍被计入已注册集合） |
+| `sessionCollector.ts` 1449 → 992 行：源目录探测/Agent 归口区（`DefaultSourcesOpts`/`UnsupportedSessionSource`/`normalizeAgentName`/`unsupportedAgentSessionSources`/`agentSessionInventory`/`buildAgentCoverage`/`defaultAgentSources`/`webchatSiteOf`/`agentFor`/`webchatExportSource`）整体移到 `sessionSources.ts`（470 行），`SessionLogSource` 接口真源一并移入；collector `import` 自用 + `export *` 保持对外 API 同一引用 | `core/memagent/sessionSources.ts`（新建）、`core/memagent/sessionCollector.ts` | `__tests__/sessionSplit.test.ts`（+2：8 个函数同一引用、`defaultAgentSources` 缺失目录不编造 + `webchatExportSource` 双角色/`agentFor` 站点后缀） |
+| `sessionStore.ts` 1204 → 1106 行：构造函数内联 DDL + Phase 2 就地补列（110 行）移到 `sessionStoreSchema.ts`（117 行：`SESSION_SCHEMA_SQL` + `ensureSessionSchema(db)`），构造函数只调一次；幂等（IF NOT EXISTS + PRAGMA table_info 补列） | `core/memagent/sessionStoreSchema.ts`（新建）、`core/memagent/sessionStore.ts` | `__tests__/sessionSplit.test.ts`（+1：旧库缺 pinned/archived_at/legacy_key 时补齐、四张表齐全、重复调用不报错） |
+
+> A 影响面：typecheck 双配置 0 error、lint 0 error（既有 13 warning）；定向 15 文件 186 例 + 新 ipcModules 6 例全绿；全量 `verify:fast` 结果见本轮回复。
+> B 效果：main.ts 再减 349 行、sessionCollector 再减 457 行、sessionStore 再减 98 行；IPC handler 现在可被 vitest 直接驱动（假 deps 捕获 handler，不靠源码文本断言）；ipcChannels 静态门禁覆盖到抽出后的模块。
+> C 变异：① refineSetEnabled 管理员闸门短路 → refineSetEnabled 用例红灯；② recallHardSet 成员 B 字段拦截短路 → recallHardSet 用例红灯；③ refineIpc 把 refineState 通道名写成 refineSetEnabled（注册集合缺 channel）→ ipcChannels 合计注册用例红灯（证明扫描面同步生效）；④ webchatExportSource 角色改单角色 → sessionSplit 红灯；⑤ ensureSessionSchema 跳过 legacy_key 补列 → sessionSplit 红灯。均 `cp` 备份还原、sha256 一致。
+
+## 批次161（2026-12-20）· 代码审查 QUAL-07 第三批（L0 / Storage / Setup 三个 IPC 域抽出 + 测试读取目标同步）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| `main.ts` 7484 → 5925 行：`registerL0Ipc`（约 915 行）整块移到 `ipc/l0Ipc.ts`，main.ts 同名薄包装按原签名转发；`llmGateway` / `pendingRecoveryCard` / `homeServerRef` 经 getter 读取（不启动时快照），其余在注册时已赋值的运行期值（storage/l0Store/l0BackupStore/tenantTriple/L0_DB_PATH）直接传入 | `electron/ipc/l0Ipc.ts`（957 行）、`electron/main.ts` | `electron/__tests__/ipcDomains.test.ts`（+2：l0WriteUnlocked 恒读 vault 真值；l0SelfBrowse 未登录拒绝）；`pendingReplay.test.ts` 4 例 + `ipcChannels.test.ts` 全绿 |
+| `registerStorageIpc`（约 355 行）整块移到 `ipc/storageMainIpc.ts`；`homeServerRef` 在调用点 3852 时尚未赋值（4076 才赋），必须 getter；其余依赖（requireDataUse / requireDataPlaneSession / requireSessionContext / validateAuditRecord / refreshProxyAccounting / refreshHybridFlags / removeRefineQueueRow 等）经 deps 注入 | `electron/ipc/storageMainIpc.ts`（412 行） | `ipcChannels.test`（通道注册合集仍齐全）+ `ipcDomains` 间接覆盖 |
+| `registerSetupIpc`（约 283 行）连同只服务向导的 `trimStr` / `LlmSetupDraft` / `llmDraftInto` 移到 `ipc/setupIpc.ts`；`wizardOpen` 收进 `registerSetupIpc` 闭包（保持 `if (!wizardOpen())` 源文本不变，setupGate 源码契约原样命中）；`llmGateway` 赋值改 `setLlmGateway`，`pendingRecoveryCard` / `recoveryCardExported` 改 getter | `electron/ipc/setupIpc.ts`（404 行） | `ipcDomains.test.ts`（+3：向导已完成时 setupReselectDirs 拒绝且不选目录/不写指针/不重启；向导未完成走 select→persist→relaunch/exit；setupFinish 密码与恢复卡两道门禁拒绝且不写指针） |
+| 源码契约测试读取目标随拆分同步：`pendingReplay.test.ts`、`setupGate.test.ts` 的 `main()` / `src()` 改为「main.ts + `src/electron/ipc/*.ts`（readdirSync 排序拼接）」，与 `ipcChannels.test` 同一口径 | `electron/__tests__/pendingReplay.test.ts`、`setupGate.test.ts` | 两文件既有用例全绿（41/41：pendingReplay 5 + setupGate 3 + ipcChannels 8 + ipcModules 6 + storageIpc 10 + webchatWindow 5 + auditTickWiring 4） |
+
+> A 影响面：typecheck 双配置 0 error、lint 0 error（13 既有 warning）；main.ts 仅删除三块 + 薄包装 + 清理 24 个随迁未用导入；`registerL0Ipc`/`registerStorageIpc`/`registerSetupIpc` 调用点与签名未改；bootstrap 顺序未动。
+> B 效果：main.ts 再减 1559 行；三个域现可被 vitest 直接驱动（假 deps 捕 handler）；行为契约由 `ipcDomains.test.ts` 直接断言（不再只靠源码文本）；源码扫描契约继续覆盖新家。
+> C 变异：① setupReselectDirs 的 `if (!wizardOpen())` 短路 → 向导已完成用例红灯；② l0WriteUnlocked 写死 false → l0WriteUnlocked 用例红灯；③ `replayIfUnlocked('member_write_unlock')` 写错 → pendingReplay 红灯；④ setupFinish 恢复卡门禁写 `if (false)` → setupFinish 用例红灯；⑤ storageMainIpc 把 `IPC.storageLocation` 注册成 `IPC.storageGetMemory` → ipcChannels 合计注册红灯。均 `cp` 备份还原、sha256 一致。
+
+## 批次162（2026-12-20）· IPC handler 行为用例补强（l0Ipc / storageMainIpc）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 新增 `ipcBehavior.test.ts`（28 例）：假 deps + 假 electron 直接驱动 40+ handler 中的关键路径——L0 写解锁（成员三态/管理员）、写锁、pendingWrites 成员/管理员分域与降级口径、pendingRetry/Drop 越权与缺编号、Split/Rebuild 确认口令与未解锁门禁、FilteredView/Rejudge 归属与质量门、SelfView/SelfBrowse 归属/无归属/锁定/审计、OwnerBackfillPreview/Run（备份 L0 文件+批量写 owner+审计）、Recovery 四通道、Blobs 参数上限、Decrypt 缺字段 | 测试 `electron/__tests__/ipcBehavior.test.ts`（新建 746 行） | 28/28 绿；与 `ipcDomains.test.ts`（5 例）、`ipcModules.test.ts`（6 例）互补 |
+| storageMainIpc：storageLocation 会话门禁、GetMemory 管理员 admin_read 留痕/成员不留痕、GetProject/ListProjects 私有项目隔离、OpenMemoryFile 路径穿越/不存在/越权/成功导出+打开/打开失败、DeleteMemory 成员拒绝+管理员删除审计+清补炼队列、AppendAudit 成员安全动作拒绝+普通动作强制盖会话身份+管理员 tenant 补齐、PutMemory 参数快照双刷新、tenantGet/Read/Set、ownerBindingsRead/Set、hostAgentDetectConfig 门禁 | `electron/ipc/storageMainIpc.ts`、`electron/ipc/l0Ipc.ts`（实现未改） | 同文件 12 例存储域用例绿 |
+
+> A 影响面：保持源文件与签名不动，仅新增测试文件；定向 `ipcBehavior.test.ts` 28/28、`ipcDomains.test.ts` 5/5、`ipcChannels.test.ts` 全绿。
+> B 效果：l0Ipc/storageMainIpc 从「只被间接加载」变为关键 handler 有直接行为断言（权限、门禁、审计副作用、落盘位置），后续回归不靠源码文本或全链路兜底。
+> C 变异：① `l0SelfView` 归属判定改成 `if (false)` → l0SelfView 用例红灯；② `storageMainIpc` 的 `if (ctx.role !== 'admin') return;` 去掉 → storageGetMemory 成员不记审计用例红灯。均 `cp` 备份还原、sha256 一致。
+
+## 批次163（2026-12-20）· QUAL-07 第四批（统一周期调度抽出 + 测试临时目录自动清扫）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| `main.ts` 5925 → 5583 行：统一周期调度整块（5114–5455 附近：SCHEDULE_HOST/间隔/时区/开关、runDecayTask/runArchiveTask/runSleepTask/runVerdictReminderTask/runSelfGrowthTask、scheduleRunners、nextDue/lastRun 恢复、runScheduledTask、runScheduleTick、定时器接线）移到 `electron/scheduleService.ts`（404 行）；main.ts 只留 `createScheduleService({ storage, vector, tenantTriple, getSyncHub: () => syncHub, userData: USER_DATA, mlog, actionLog, runAutoReflectSweep }).start()` 接线；`syncHub`/`runAutoReflectSweep` 以 getter/回调注入，定时器、审计字段、日志文案逐字不变 | `electron/scheduleService.ts`（新建）、`electron/main.ts` | `electron/__tests__/scheduleService.test.ts`（新建 9 例：首轮五任务各一次+不重复 tick、FORGETTING_DISABLED 只停 3 项、配置停用只推进不写审计、历史 next_due 未来不跑/过期≥10min catch_up、runner 抛错 status=error 继续后续、tick 重入 busy 跳过、SCHEDULE_DISABLED start 不建定时器、ensureReady 幂等） |
+| 测试临时目录自动清扫：`vite.config.ts` 注册 `test.globalSetup: ['./tools/vitest-global-setup.mjs']`，整套测试结束后清理系统临时目录下 `mam-*` 目录（删除失败忽略，不阻断结果）；后续 verify 不再需要人工清 `/tmp/mam-*` | `tools/vitest-global-setup.mjs`（新建）、`vite.config.ts` | 全量 verify 后 `/tmp/mam-*` 应为 0；既有测试不变 |
+
+> A 影响面：main.ts 仅调度块替换 + 清理随迁未用导入（forgetting/echoUtility/sleepCycle/paramsSnapshot 的部分符号/SCHEDULE_*/growthSchedule/regression/evolution/ulid），其余 bootstrap 顺序与 sync reconcile 块未动；`npm run typecheck` 双配置 0 error；定向 scheduleService 9 例 + 两套 IPC 用例全绿；全量 `verify:fast` 结果见本轮回复。
+> B 效果：main.ts 再减 342 行，调度器可在 vitest 中直接驱动（注入 runnerOverrides 验证编排）；`/tmp/mam-*` 不再随 verify 累积。
+> C 变异：① `catch_up` 判定改成恒 `'cron'` → catch_up 用例红灯；② 配置停用判断（`task.key !== 'decay' && !cfg.schedule[task.key]`）改成 `if (false)` → task-disabled 用例红灯。均 `cp` 备份还原、sha256 一致。
+
+## 批次164（2026-12-20）· QUAL-07 第五批（Trae 采集域 + 清空重采域抽出）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| Trae CN 加密会话库采集整段（库路径/扫描脚本/环境间隔/状态文件/runTraeImport 手动 IPC/自动轮询/traeDbSignature）移到 `electron/ipc/traeIpc.ts`（263 行）：`registerTraeIpc(deps)` 注册 `trae:import` 并按原 bootstrap 位置排自动定时器（`autoStart` 缺省 true）；main.ts 只留接线，`sessionStore`/`storage`/`tenantTriple` 走 getter，`importTraeSessions` 可注入；main.ts 5583 → 5317 行 | `electron/ipc/traeIpc.ts`（新建）、`electron/main.ts` | `electron/__tests__/traeLedgerIpc.test.ts` 10 例：门禁拒绝 / 会话上下文失效释放锁 / 成功落库+机器租户审计+状态 last_sig / 扫描失败不写轮次 / 存储未初始化 / 并发点击被锁 / 自动采集 no_db / 同签名不重扫 / 失败退避 1h 到点重试 |
+| 批次35 清空重采整段（resetCollectorCursors / runRecollectCatchUp / ledgerResetPreview / ledgerResetRecollect）移到 `electron/ipc/ledgerResetIpc.ts`（173 行）：collectorCursor/collectorSeen/lastApply/reconciler 经 getter+setter 注入，recollectInFlight 随模块搬出（返回 isRecollectInFlight 供 collectorStatus）；RECOLLECT_MAX_ROUNDS / RECOLLECT_ROUND_GAP_MS 常量收进模块；备份→清空→游标归零→后台追采顺序与审计字段不变 | `electron/ipc/ledgerResetIpc.ts`（新建）、`electron/main.ts` | 同文件 6 例：预览门禁与 sourceCount/recollecting / 非管理员与口令不对拒绝且不备份 / 备份失败拒清空 / 成功链路（备份游标→清空+向量摘除+审计→游标归零→后台追采到空轮）/ 游标写盘失败如实回执 / 追采抛错释放锁 / 轮次上限 exhausted |
+
+> A 影响面：main.ts 只替换两段（Trae 采集 186 行 → 16 行接线；清空重采 104 行 → 15 行接线）并清理随迁导入（importTraeSessions / planTraeAutoRun / TraeAutoState / purgeLedger / scanLedgerForReset / RECOLLECT_* 常量）；其余 bootstrap 顺序未动；`npm run typecheck` 双配置 0 error、lint 0 error；定向 8 文件 81 例全绿；全量 `verify:fast` 见本轮回复。
+> B 效果：main.ts 再减 266 行；Trae 导入与清空重采可被 vitest 直接驱动（注入会话存储/扫描器/定时器），权限/口令/备份/游标/审计副作用全由行为断言钉住。
+> C 变异：① Trae 手动并发锁 `if (traeImportInFlight)` 改 `if (false)` → 并发用例红；② 采集归属 `visibility: defaultSessionVisibility()` 写死 `'private'` → 成功与自动采集两用例红；③ 手动成功后的 `if (r.ok) writeTraeAutoState(...)` 改 `if (false)` → 状态 last_sig 用例红；④ RESET 口令门禁 `if (...) !== 'RESET'` 改 `if (false)` → 口令拒绝用例红；⑤ 追采终止 `if (s.collected === 0) break;` 改 `if (false) break;` → 成功链路用例红；⑥ 备份游标 `if (existsSync(collectorCursorFile))` 改 `if (false)` → 成功链路用例红。均 `cp` 备份还原、sha256 一致。
+
+## 批次165（2026-12-20）· QUAL-07 第七批（bootstrap 剩余四块全部抽出）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 会话自动采集 + 交接 daemon + 会话历史回填整段（游标/seenHashes、首扫、源白名单与轮转、chat-exports 目录探测、defaultSessionVisibility/onboardCardNames、回填独立游标与 sessionOnly 扫描、reconciler 整轮）移到 `electron/collectorService.ts`（651 行，`createCollectorService(deps)`）。运行期变量（llmGateway/refineQueueDir/tenantTriple/sessionStore）走 deps/getter；回填审计经 deps.appendSessionAudit；对外返回 reconciler/buildSources/回填状态/游标 setter/聊天导出目录 get-set 等 | `electron/collectorService.ts`（新建）、`electron/main.ts` | `electron/__tests__/bootstrapSplit.test.ts`：可见性与卡片名单 / 回填成功链路（sessionOnly+游标落盘+轮次+审计）/ 存储缺失 / 扫描抛错释放锁 / 采集源 webchat 目录跟随与轮转 / detectedAgentNames 合并 |
+| 会话域 13 个 IPC（sessionList/Get/Status/BackfillStart/BackfillStatus/Coverage/Handoff/Share/Summarize/Forget/Retention/ExportPack/ImportPack + collectorStatus/collectorTriggerNow）移到 `electron/ipc/sessionIpc.ts`（383 行）；公共账号映射/编辑权/会话审计提到 `electron/sessionAudit.ts`（56 行，采集回填与会话 IPC 共用） | `electron/ipc/sessionIpc.ts`、`electron/sessionAudit.ts`（新建） | 同文件 5 例：回填启动门禁与并发拒绝 / collectorStatus 透传+l0_locked_writes+recollecting / TriggerNow 拒绝零值回执与成功并名单、异常占位 advanced=false / sessionList 过滤与存储缺失 / sessionCoverage 源计数与卡片名单 |
+| 网页导出域（chatExportsGet/Follow/Open/Set/Sites、webchatExportStatus/AuditRun/PurgePreview/PurgeRun、webchatExtGet/OpenFolder/OpenBrowser、扩展目录同步、8206 接收端、无头自动采集器）移到 `electron/ipc/webchatIpc.ts`（543 行）；自动采集器与接收端点改为模块级状态，导出 getWebchatAuto/stopWebchatAuto 供退出清理与 recallHard 读取；chatExportsDir 仍由 collectorService 持有并经 get/set 注入 | `electron/ipc/webchatIpc.ts`（新建）、`electron/main.ts` | `electron/__tests__/webchatIpc.test.ts` 9 例：注册即起 8206 + stop 清引用 / Get aligned 与缺目录 / Follow 无探测拒绝与成功写配置切目录 / Set 无窗口拒绝不写盘 / ExportStatus 无记录与有记录 / Sites 统计过滤非站点目录 / PurgePreview 门禁与候选 / PurgeRun 口令与备份失败 / ExtGet 与未知浏览器 |
+| MCP（8202/8204）+ Webhook（8203）装配移到 `electron/agentBridge.ts`（191 行，`startAgentBridges(deps)`，getter 读 personalStore/sessionStore/llmGateway/recallHard/tenantTriple）；反思装配（审批密钥、通知 outbox、reflect:* handler、自动反思 sweep 与 2 分钟定时器）移到 `electron/ipc/reflectWiring.ts`（150 行，`await registerReflectWiring(deps)`，hybrid/sessionStore 等走 getter 避免 TDZ） | `electron/agentBridge.ts`、`electron/ipc/reflectWiring.ts`（新建，放 ipc/ 以被 ipcChannels 扫描） | `electron/__tests__/agentBridge.test.ts` 5 例：MCP 双端口参数与 getter 透传 / strictRecallGate 回落环境变量 / roundScopedRecall 环境变量 / Webhook 装配与监听 / refinePipeline 幂等与质量门映射；bootstrapSplit 内 reflectWiring 2 例：handler 全注册+sweep/notifier、自动 sweep 缺库 skip 与无到期会话 |
+
+> A 影响面：main.ts 5317 → 3764 行（本批 -1553）；原 bootstrap 顺序与接线口径不变（Trae/清空重采/调度/Session IPC 调用点沿用原位置语义）；清理随迁未用导入，Vitest 5 下双配置 `npm run typecheck` 0 error、lint 0 error（13 既有 warning）；定向 3 新测试文件 28 例 + 既有 IPC/调度/会话测试全绿；全量 `verify:fast` 见本轮回复。
+> B 效果：bootstrap 剩余四个域均可被 vitest 直接驱动（注入假 deps/假 electron/假内核 server），门禁、落盘、审计、互斥与回落逻辑由行为断言钉住。
+> C 变异（8 项全红后 cp 还原、sha256 一致）：① 回填空轮终止 `if (turns.length === 0)` 改 `if (false)` → 回填用例红；② `resolveDefaultSessionVisibility(flags)` 写死 'project' → 可见性用例红；③ BackfillStart 并发判断 `if (isSessionBackfillInFlight())` 改 `if (false)` → 并发拒绝用例红；④ `l0_locked_writes` 写死 false → collectorStatus 用例红；⑤ PURGE 口令门禁改 `if (false)` → PurgeRun 用例红；⑥ strictRecallGate 回落环境变量写死 false → 回落用例红；⑦ refinePipeline `ok: !filtered` 改 `ok: true` → 映射用例红；⑧ runAutoReflectSweep `if (!sessionStore)` 改 `if (false)` → sweep skip 用例红。
+
+## 批次166（2026-12-20）· 采集对账真实链路与 webchat 接收端接线端到端用例
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| `createReconciler` 支持注入扫描入口 `scan?: typeof scanSessionLogs`（缺省仍用真实 scanSessionLogs）；`createCollectorService` 把 `deps.scanSessionLogs` 透传给 reconciler，使测试注入替身与回填扫描同一调用面，不再绕过注入读真实宿主日志 | `core/memagent/sessionCollector.ts`、`electron/collectorService.ts` | `electron/__tests__/collectorReconciler.test.ts` 7 例：成功写条目/提交/推进游标与不触发退避、扫描抛错占位+退避(2×interval±20%)+游标不落盘、write_failed 部分写不推进+cursor-hold+错误审计、l0_locked 原因优先、commit_failed、session-ingest-failed、连续 6 次失败退避封顶 2h+autoRetryStopped+成功后归零恢复并推进游标 |
+| `stopWebchatAuto()` 同步关闭 ingest HTTP 服务（closeAllConnections+close）并清句柄；接收端创建后登记模块级 `ingestServer`，退出/测试收尾真正释放监听端口 | `electron/ipc/webchatIpc.ts` | `electron/__tests__/webchatIngestWiring.test.ts` 3 例：真实监听+runtime/令牌落盘+真实 POST 落盘+状态文件与 chatExportsStatus 回执+同会话覆盖+/clear 回调、8206 被占自动 +1 且 runtime 写真实端口+stop 释放端口、同数据根重启复用令牌 |
+
+> A 影响面：`createReconciler` 未传 `scan` 时行为不变（全部既有 sessionCollector/sessionSplit 测试通过）；`stopWebchatAuto` 新增关闭监听（既有 mock 测试用可选链不受影响）；全量 `verify:fast` EXIT=0：529 文件 / 6587 用例；覆盖率 79.48% 语句 / 83.24% 行。
+> B 效果：reconciler 成功/失败/退避/停重试/恢复与 webchat 接收端真实 HTTP 落盘、端口探测、状态回执、停机释放端口均由行为断言钉住。
+> C 变异（5 项全红后 cp 还原、sha256 一致）：① `scanFn = opts.scan ?? scanSessionLogs` 改 `scanFn = scanSessionLogs` → reconciler 5 例红；② `failed_l0_locked` 与 `failed` 原因优先级对调 → l0 用例红；③ 退避 `Math.min(backoffCapMs,…)` 去封顶 → 连续失败用例红；④ 端口探测 EADDRINUSE 分支置 false → wiring 3 例红；⑤ stop 不调 `ingestServer.close()` → webchat 端口释放用例红。
+
+## 批次167（2026-12-20）· reconciler 用例去 coreWrite mock + 网页采集隐藏窗/登录窗行为用例
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| `collectorReconciler.test.ts` 去 coreWrite mock：改用真实 `FileStorage` + `InMemoryL0BlobStore` + 真实 `L0Vault`（`createTestVault`）+ `JsVectorBackend`，真跑 `coreWrite` 的规则质量门 → L0 加密封存 → 精确去重 → L1 落库 → 审计；仅替换扫描入口，失败路径用 `vi.spyOn(storage,'putMemory'/'commitBatch')` 在存储边界注错，`l0_locked` 用 `createTestVault({setup:false})` | `electron/__tests__/collectorReconciler.test.ts`（测试改造） | 9 例：成功（真行 has_l0 + L0 密文 v2 信封 + audit.jsonl write + 游标）、扫描抛错退避、write_failed 第一条落库/第二条 putMemory 失败不推游标+cursor-hold+错误审计、l0_locked、commit_failed、session-ingest-failed、质量门 filtered（bak_ 进 L0 备份库、不建行、游标照推）、跨轮精确去重（duplicated、不增行）、6 连败封顶 2h+恢复 |
+| 网页自动采集登录窗关闭链路修正：仅「仍在 loginWins 在册」的登录窗关闭才触发 `verifySiteAfterLogin`；`openLogin` 的 `loadURL` 失败先摘除名单再销毁窗口，返回错误且不误触发登录后补采（不再残留空白窗让下次 `openLogin` 误返 ok） | `electron/webchatAutoCollect.ts` | 新增 `electron/__tests__/webchatAutoCollect.windows.test.ts` 6 例：隐藏窗（show:false/paintWhenInitiallyHidden/persist 分区/关节流/剥 UA 在 loadURL 前/新窗口 deny+warn/采完销毁）、补齐历史多批复用同一隐藏窗且轮末销毁、登录窗（可见/同分区/剥 UA/relogins 落盘/二次调用 show+focus 复用）、关登录窗真实补采更新 lastRound 且隐藏窗销毁、loadURL 失败返回错误并清名单不补采、stop 销毁登录窗并停止补采 |
+
+> A 影响面：`collectorReconciler.test.ts` 不再 mock 内核写入，9 例全绿；`webchatAutoCollect.ts` 变动仅涉登录窗关闭/失败分支，既有 sequential/ua/config/webchatIpc 142 例全绿；`npm run typecheck` 0 error、lint 0 error（13 既有 warning）；全量 `verify:fast` 见回复。
+> B 效果：真实内核质量门 filtered / 精确去重 duplicated / L0 加密封存 / 审计落盘由行为断言钉住；登录窗加载失败不再泄漏窗口与误补采，关窗补采与停机收尾由行为断言钉住。
+> C 变异（3 项全红后 cp 还原、sha256 一致）：① 登录窗 closed 回调去掉 `tracked` 判断 → 加载失败用例红（多建隐藏窗）；② `stop()` 不销毁 `loginWins` → stop 用例红；③ `applyScanToStore` 把 filtered 计成 written → 质量门 filtered 用例红。

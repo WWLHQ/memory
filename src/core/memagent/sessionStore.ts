@@ -13,12 +13,16 @@ import { sanitizeL1 } from './layerRules.ts';
 import { displayVisibleToSession } from '../../shared/memoryOwnership.ts';
 import { sessionInAccountScope, type ScopeAccount } from './mcpAuth.ts';
 import { stripPluginInjection } from './sessionCollector.ts';
+import {
+  FALLBACK_TITLE, clampInt, escapeLike, finiteNumber, rowToHandoffOffer, rowToSession, rowToTurn,
+  type HandoffOfferRow, type SessionRow, type TurnRow,
+} from './sessionStoreRows.ts';
 import { ulid } from './ulid.ts';
+import { ensureSessionSchema } from './sessionStoreSchema.ts';
 import {
   SESSION_TURN_MAX_CHARS,
   type SessionAgentCoverage,
   isSessionSummarySource,
-  isSessionStatus,
   isSessionVisibility,
   normalizeSessionTitle,
   type SessionAppendResult,
@@ -59,127 +63,13 @@ export interface SessionStoreOptions {
   idFactory?: (now: number) => string;
 }
 
-interface SessionRow {
-  session_id: string;
-  session_key: string;
-  legacy_key: string | null;
-  project_id: string;
-  owner_user_id: string | null;
-  team_id: string | null;
-  enterprise_id: string | null;
-  source_agent: string;
-  native_session_id: string | null;
-  source_locator: string | null;
-  title: string;
-  status: string;
-  visibility: string;
-  started_at: number | null;
-  ended_at: number | null;
-  last_activity_at: number;
-  turn_count: number;
-  user_turn_count: number;
-  assistant_turn_count: number;
-  legacy: number;
-  pinned: number;
-  archived_at: number | null;
-  summary_json: string | null;
-  summary_text: string | null;
-  summary_version: number | null;
-  summary_source: string | null;
-  summary_model: string | null;
-  summary_at: number | null;
-  summary_confidence: number | null;
-  deleted_at: number | null;
-  created_at: number;
-  updated_at: number;
-}
-
-interface TurnRow {
-  turn_id: string;
-  session_id: string;
-  seq: number;
-  role: string;
-  content: string;
-  content_sha: string;
-  ts: number | null;
-  chars: number;
-  mem_id: string | null;
-  meta_json: string | null;
-}
-
 const DEFAULT_LIST_LIMIT = 30;
 const MAX_LIST_LIMIT = 200;
 const DEFAULT_TURN_LIMIT = 200;
 const MAX_TURN_LIMIT = 500;
-const FALLBACK_TITLE = '（未命名会话）';
 
 function sha256(s: string): string {
   return createHash('sha256').update(s, 'utf8').digest('hex');
-}
-
-function finiteNumber(v: unknown): number | undefined {
-  return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
-}
-
-function clampInt(v: unknown, min: number, max: number, fallback: number): number {
-  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
-  return Math.min(max, Math.max(min, Math.trunc(v)));
-}
-
-function escapeLike(s: string): string {
-  return s.replace(/[\\%_]/g, (m) => `\\${m}`);
-}
-
-function rowToSession(r: SessionRow): SessionRecord {
-  return {
-    session_id: r.session_id,
-    session_key: r.session_key,
-    ...(r.legacy_key ? { legacy_key: r.legacy_key } : {}),
-    project_id: r.project_id,
-    ...(r.owner_user_id ? { owner_user_id: r.owner_user_id } : {}),
-    ...(r.team_id ? { team_id: r.team_id } : {}),
-    ...(r.enterprise_id ? { enterprise_id: r.enterprise_id } : {}),
-    source_agent: r.source_agent,
-    ...(r.native_session_id ? { native_session_id: r.native_session_id } : {}),
-    ...(r.source_locator ? { source_locator: r.source_locator } : {}),
-    title: r.title,
-    status: isSessionStatus(r.status) ? r.status : 'active',
-    visibility: isSessionVisibility(r.visibility) ? r.visibility : 'private',
-    ...(r.started_at !== null ? { started_at: r.started_at } : {}),
-    ...(r.ended_at !== null ? { ended_at: r.ended_at } : {}),
-    last_activity_at: r.last_activity_at,
-    turn_count: r.turn_count,
-    user_turn_count: r.user_turn_count ?? 0,
-    assistant_turn_count: r.assistant_turn_count ?? 0,
-    legacy: r.legacy,
-    pinned: Number(r.pinned ?? 0) === 1,
-    ...(r.archived_at !== null ? { archived_at: r.archived_at } : {}),
-    ...(r.summary_json ? { summary_json: r.summary_json } : {}),
-    ...(r.summary_text ? { summary_text: r.summary_text } : {}),
-    ...(r.summary_version !== null ? { summary_version: r.summary_version } : {}),
-    summary_source: isSessionSummarySource(r.summary_source) ? r.summary_source : 'none',
-    ...(r.summary_model ? { summary_model: r.summary_model } : {}),
-    ...(r.summary_at !== null ? { summary_at: r.summary_at } : {}),
-    ...(r.summary_confidence !== null ? { summary_confidence: r.summary_confidence } : {}),
-    ...(r.deleted_at !== null ? { deleted_at: r.deleted_at } : {}),
-    created_at: r.created_at,
-    updated_at: r.updated_at,
-  };
-}
-
-function rowToTurn(r: TurnRow): SessionTurn {
-  return {
-    turn_id: r.turn_id,
-    session_id: r.session_id,
-    seq: r.seq,
-    role: r.role === 'assistant' ? 'assistant' : 'user',
-    content: r.content,
-    content_sha: r.content_sha,
-    ...(r.ts !== null ? { ts: r.ts } : {}),
-    chars: r.chars,
-    ...(r.mem_id ? { mem_id: r.mem_id } : {}),
-    ...(r.meta_json ? { meta_json: r.meta_json } : {}),
-  };
 }
 
 /**
@@ -197,106 +87,7 @@ export class SessionStore {
     this.db = db;
     this.now = opts.now ?? Date.now;
     this.idFactory = opts.idFactory ?? ((ts) => ulid(ts));
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS sessions (
-        session_id        TEXT PRIMARY KEY,
-        session_key       TEXT NOT NULL UNIQUE,
-        legacy_key        TEXT,
-        project_id        TEXT NOT NULL,
-        owner_user_id     TEXT,
-        team_id           TEXT,
-        enterprise_id     TEXT,
-        source_agent      TEXT NOT NULL,
-        native_session_id TEXT,
-        source_locator    TEXT,
-        title             TEXT NOT NULL,
-        status            TEXT NOT NULL,
-        visibility        TEXT NOT NULL,
-        started_at        INTEGER,
-        ended_at          INTEGER,
-        last_activity_at  INTEGER NOT NULL,
-        turn_count        INTEGER NOT NULL DEFAULT 0,
-        user_turn_count   INTEGER NOT NULL DEFAULT 0,
-        assistant_turn_count INTEGER NOT NULL DEFAULT 0,
-        legacy            INTEGER NOT NULL DEFAULT 0,
-        pinned            INTEGER NOT NULL DEFAULT 0,
-        archived_at       INTEGER,
-        summary_json      TEXT,
-        summary_text      TEXT,
-        summary_version   INTEGER,
-        summary_source    TEXT,
-        summary_model     TEXT,
-        summary_at        INTEGER,
-        summary_confidence REAL,
-        deleted_at        INTEGER,
-        created_at        INTEGER NOT NULL,
-        updated_at        INTEGER NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS idx_sessions_project_time
-        ON sessions(project_id, last_activity_at DESC);
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_key ON sessions(session_key);
-
-      CREATE TABLE IF NOT EXISTS session_turns (
-        turn_id       TEXT PRIMARY KEY,
-        session_id    TEXT NOT NULL,
-        seq           INTEGER NOT NULL,
-        role          TEXT NOT NULL,
-        content       TEXT NOT NULL,
-        content_sha   TEXT NOT NULL,
-        ts            INTEGER,
-        chars         INTEGER NOT NULL,
-        mem_id        TEXT,
-        meta_json     TEXT,
-        UNIQUE (session_id, seq)
-      );
-      CREATE INDEX IF NOT EXISTS idx_session_turns_session_seq
-        ON session_turns(session_id, seq);
-
-      -- P1 源健康度：每个采集源一行；只存计数/时间/原因码，不存正文。
-      CREATE TABLE IF NOT EXISTS session_source_health (
-        agent           TEXT PRIMARY KEY,
-        last_scan_at    INTEGER,
-        last_nonzero_at INTEGER,
-        zero_streak_days INTEGER NOT NULL DEFAULT 0,
-        files_seen      INTEGER NOT NULL DEFAULT 0,
-        files_changed   INTEGER NOT NULL DEFAULT 0,
-        turns_new       INTEGER NOT NULL DEFAULT 0,
-        sessions_new    INTEGER NOT NULL DEFAULT 0,
-        reason          TEXT,
-        updated_at      INTEGER NOT NULL
-      );
-      -- 零粘贴交接队列（2026-12-15）：A 一句话登记、B 一句话原子领取。
-      -- 与 sessions 同库（单一真源），只存定位字段+指纹，不存正文/凭据。
-      CREATE TABLE IF NOT EXISTS handoff_offers (
-        offer_id       TEXT PRIMARY KEY,
-        project_id     TEXT NOT NULL,
-        session_ids    TEXT NOT NULL,
-        fingerprint    TEXT NOT NULL,
-        objective      TEXT NOT NULL,
-        target_agent   TEXT,
-        source_agent   TEXT,
-        status         TEXT NOT NULL DEFAULT 'pending',
-        created_at     INTEGER NOT NULL,
-        taken_at       INTEGER,
-        taken_by       TEXT
-      );
-      CREATE INDEX IF NOT EXISTS idx_handoff_offers_pending
-        ON handoff_offers(project_id, status, created_at DESC);
-    `);
-    // Phase 2 迁移：旧库没有 pinned/archived_at，就地补列（只加元数据，不动正文）。
-    const cols = this.db.prepare('PRAGMA table_info(sessions)').all() as unknown as Array<{ name: string }>;
-    const names = new Set(cols.map((c) => c.name));
-    if (!names.has('pinned')) {
-      this.db.exec('ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
-    }
-    if (!names.has('archived_at')) {
-      this.db.exec('ALTER TABLE sessions ADD COLUMN archived_at INTEGER');
-    }
-    if (!names.has('legacy_key')) {
-      this.db.exec('ALTER TABLE sessions ADD COLUMN legacy_key TEXT');
-    }
-    this.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_legacy_key
-      ON sessions(legacy_key) WHERE legacy_key IS NOT NULL`);
+    ensureSessionSchema(this.db);
   }
 
   /**
@@ -1306,38 +1097,6 @@ export class SessionStore {
     const rows = this.db.prepare(sql).all(...params, limit) as unknown as HandoffOfferRow[];
     return rows.map(rowToHandoffOffer);
   }
-}
-
-interface HandoffOfferRow {
-  offer_id: string;
-  project_id: string;
-  session_ids: string;
-  fingerprint: string;
-  objective: string;
-  target_agent: string | null;
-  source_agent: string | null;
-  status: string;
-  created_at: number;
-  taken_at: number | null;
-  taken_by: string | null;
-}
-
-function rowToHandoffOffer(r: HandoffOfferRow): HandoffOffer {
-  let ids: string[] = [];
-  try { const v: unknown = JSON.parse(r.session_ids); if (Array.isArray(v)) ids = v.filter((x): x is string => typeof x === 'string'); } catch { /* 脏行不抛，空数组 */ }
-  return {
-    offer_id: r.offer_id,
-    project_id: r.project_id,
-    session_ids: ids,
-    fingerprint: r.fingerprint,
-    objective: r.objective,
-    target_agent: r.target_agent,
-    source_agent: r.source_agent,
-    status: r.status === 'taken' ? 'taken' : 'pending',
-    created_at: r.created_at,
-    taken_at: r.taken_at,
-    taken_by: r.taken_by,
-  };
 }
 
 /** 状态归一：采集器新建默认 active；Phase 2 可按空闲时间改 idle。 */

@@ -313,3 +313,40 @@ describe('分支嫁接的 L0 语义（新记忆各自加密，绝不并入目标
     expect((await storage.getMemory(first.mem_id))!.content_orig).toBeUndefined();
   });
 });
+
+describe('批次157 RISK-07：嫁接目标更新走 CAS（并发写不丢更新）', () => {
+  class RacingStorage extends InMemoryStorage {
+    raced = false;
+    override async compareAndSwapMemory(expected: Memory, next: Memory): Promise<boolean> {
+      if (!this.raced && expected.mem_id === 'm1') {
+        this.raced = true;
+        const cur = (await this.getMemory('m1'))!;
+        // 模拟另一路并发写者：CAS 成功写入自己的 graft 分支
+        await super.compareAndSwapMemory(cur, {
+          ...cur,
+          grafted_from: [...(cur.grafted_from ?? []), 'concurrent_writer'],
+          version: cur.version + 1,
+          updated_at: cur.updated_at ?? 0,
+        });
+        return super.compareAndSwapMemory(expected, next); // 旧快照 CAS 必失败
+      }
+      return super.compareAndSwapMemory(expected, next);
+    }
+  }
+
+  it('CAS 首轮失败后重读重试：保留并发写者的 grafted_from，并补上本次嫁接', async () => {
+    const storage = new RacingStorage();
+    const vector = new JsVectorBackend();
+    await storage.putMemory(seed());
+    await vector.upsert('m1', seed().content_l1!, { project_id: 'P1', layer: 'L2' });
+    const r = await coreWrite(
+      { content: '报表导出与权限审计：每季度复核 3 次，审计留痕归档，复核结果归档', category: 'fact', project_id: 'P1' },
+      { storage, vector, account: ACCOUNT, request_id: 'req_graft', now: NOW, l0: sharedVault },
+    );
+    expect(r.dedup.action).toBe('grafted');
+    const target = (await storage.getMemory('m1'))!;
+    expect(target.grafted_from).toContain('concurrent_writer');
+    expect(target.grafted_from).toContain(r.mem_id);
+    expect(target.version).toBe(5); // 3 → 并发写 4 → 本嫁接 5（未覆盖并发写）
+  });
+});

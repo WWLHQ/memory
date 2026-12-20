@@ -41,6 +41,19 @@ function sha256Hex(s: string): string {
   return createHash('sha256').update(s, 'utf8').digest('hex');
 }
 
+/**
+ * BUG-04：URL 路径段的容错解码。畸形百分号序列（如 `%ZZ`）会让 decodeURIComponent 抛 URIError；
+ * 在 member 分支（338 行 try 之外）抛出会变成未处理拒绝 + 请求挂起。
+ * 解码失败时保留原串：它不会命中任何已有卡片，后续业务层按「卡片不存在」正常返回，不炸进程。
+ */
+function safeDecode(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 /** 同步原子写：写 tmp → fsync → rename → 目录 fsync（平台不支持目录 fsync 时尽力而为）。 */
 function writeFileAtomic(file: string, text: string): void {
   mkdirSync(dirname(file), { recursive: true });
@@ -309,7 +322,7 @@ export function createServer({
           && existing.team_id === requestCtx.team_id;
       };
       const targetName = parts[0] === 'agents' && parts.length >= 2
-        ? decodeURIComponent(parts[1])
+        ? safeDecode(parts[1])
         : (typeof body.agent_name === 'string' ? body.agent_name : '');
       const requestedNames = parts[0] === 'discover' && Array.isArray(body.agents)
         ? body.agents.map((a) => (a && typeof a === 'object' && typeof (a as Record<string, unknown>).agent_name === 'string'
@@ -342,15 +355,15 @@ export function createServer({
           ...(revArg !== undefined ? { expectedRev: revArg } : {}),
         });
       } else if (req.method === 'POST' && parts[0] === 'agents' && parts[2] === 'test') {
-        out = service.testConnect(decodeURIComponent(parts[1]), revArg);
+        out = await service.testConnect(safeDecode(parts[1]), revArg);
       } else if (req.method === 'POST' && parts[0] === 'agents' && parts[2] === 'rotate-key') {
-        out = service.rotateKey(decodeURIComponent(parts[1]), revArg);
+        out = service.rotateKey(safeDecode(parts[1]), revArg);
       } else if (req.method === 'POST' && parts[0] === 'agents' && parts[2] === 'revoke-key') {
-        out = service.revokeKey(decodeURIComponent(parts[1]), revArg);
+        out = service.revokeKey(safeDecode(parts[1]), revArg);
       } else if (req.method === 'POST' && parts[0] === 'discover') {
-        out = service.oneClickOnboard((body.agents ?? []) as DiscoverInput[], body.form as Form);
+        out = await service.oneClickOnboard((body.agents ?? []) as DiscoverInput[], body.form as Form);
       } else if (req.method === 'DELETE' && parts[0] === 'agents' && parts.length === 2) {
-        out = service.revokeBind(decodeURIComponent(parts[1]), revArg);
+        out = service.revokeBind(safeDecode(parts[1]), revArg);
       } else if (req.method === 'GET' && parts[0] === 'audit') {
         // 批次26-A P0-5：出站前脱敏（probe 失败 reason 可能含本机安装路径）
         // 批次49 P1-10：非管理员只能看到本租户/团队的审计行（历史无租户字段的行仅管理员可见）

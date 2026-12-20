@@ -200,7 +200,10 @@ export function createWebhook(opts: WebhookOptions): WebhookServer {
 
   return {
     async ingest(event: IngestEvent): Promise<IngestResult> {
-      const ts = event.ts ?? now();
+      // BUG-10：event.ts 来自外部 JSON，未校验时 Date.parse('abc')=NaN → 审计 ts:null → 脏行。
+      // 非法时间回落服务器时间，不把 NaN 带进审计账本。
+      const parsedTs = event.ts ? Date.parse(event.ts) : NaN;
+      const ts = Number.isFinite(parsedTs) && event.ts ? event.ts : now();
       const hash = HashIndex.makeHash(event.content, event.session_id);
 
       // P2-10：写入同样走三池作用域校验（shared 恒可见 / archive 仅 admin / P-<user> 仅 owner / general 按 scope）。

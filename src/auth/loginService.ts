@@ -4,13 +4,15 @@
 // 由 T10 后端落盘（本任务不直连 DB，满足「审计通过注入后端，只产出 action 描述」边界）。
 // 团队 team_id 由管理员在账号页（P12）分配，登录时只读消费账户记录，绝不来自用户输入（§0.1/18.2-A）。
 import { randomUUID } from 'node:crypto';
-import { hashPassword, verifyPassword } from './hash.ts';
+import { hashPassword, hashPasswordAsync, verifyPassword, verifyPasswordAsync } from './hash.ts';
 import type { LoginForm, LoginAudit, LoginResult, TenantContext, Perspective, AccountRole } from '../types/home.ts';
 
 /** 连续失败达到该次数后，下一次登录被锁定（§4.2：错 5 次锁 15min → 第 6 次 locked） */
 export const LOCK_THRESHOLD = 5;
 /** 锁定时长：15 分钟（§4.2） */
 export const LOCK_WINDOW_MS = 15 * 60 * 1000;
+/** RISK-01：锁定表硬上限——防止账号/L0 key 组合无限增长；超限先淘汰到期或已清零条目，再淘汰最久未用。 */
+export const MAX_LOCK_ENTRIES = 1000;
 
 /** 内置管理员（批次7）：固定账号名；初始密码仅在首次播种时使用，登录后可在安全页修改 */
 export const ADMIN_ACCOUNT = 'admin';
@@ -39,8 +41,13 @@ function auditAccount(account: string): string {
  */
 export const DEFAULT_ADMIN_PASSWORD = process.env.ADMIN_SEED_PASSWORD?.trim() ?? '';
 
-/** P1-7：不存在账号也做一次等价 scrypt 校验，抹平“账号不存在”与“密码错误”的时序差。 */
-const DUMMY_PASSWORD_HASH = hashPassword('__memagent_no_such_account__');
+/**
+ * P1-7：不存在账号也做一次等价 scrypt 校验，抹平“账号不存在”与“密码错误”的时序差。
+ * RISK-03：常量预计算（不再在模块加载时跑一次 scryptSync，避免 import 即阻塞主进程 ~50-150ms）。
+ * 固定 salt + 对应派生值；verify 时仍真实消耗一次同参 scrypt，恒定成本不变。
+ */
+const DUMMY_PASSWORD_HASH = 'a1b2c3d4e5f60718293a4b5c6d7e8f90:'
+  + '24ff05e9ae72fa87c6fc01521fffdccab070de8ae19f6c70766d909d23d62c418f65d9437aecf238aa12b43d60c31909462a9def6e5233ebdee9237e5fccdefa';
 
 /** 内存用户记录：team_id / enterprise_id / perspective / role 均为管理员分配，用户只读 */
 interface AccountRecord {
@@ -178,17 +185,40 @@ export function seedAdminAccount(password: string = DEFAULT_ADMIN_PASSWORD): { a
  * 修改密码（仅登录态调用；旧密码必须匹配）。
  * 规则：新密码 ≥8 位且不得与旧密码相同（4.2 的完整策略由前端实时校验提示）。
  */
+export type ChangePasswordResult = { ok: true } | { ok: false; reason: 'no_account' | 'wrong' | 'weak' | 'same' };
+
+function checkNewPassword(oldPassword: string, newPassword: string): ChangePasswordResult | null {
+  if (newPassword.length < 8) return { ok: false, reason: 'weak' };
+  if (newPassword === oldPassword) return { ok: false, reason: 'same' };
+  return null;
+}
+
 export function changePassword(
   account: string,
   oldPassword: string,
   newPassword: string,
-): { ok: true } | { ok: false; reason: 'no_account' | 'wrong' | 'weak' | 'same' } {
+): ChangePasswordResult {
   const rec = accounts.get(account);
   if (!rec) return { ok: false, reason: 'no_account' };
   if (!verifyPassword(oldPassword, rec.passwordHash)) return { ok: false, reason: 'wrong' };
-  if (newPassword.length < 8) return { ok: false, reason: 'weak' };
-  if (newPassword === oldPassword) return { ok: false, reason: 'same' };
+  const bad = checkNewPassword(oldPassword, newPassword);
+  if (bad) return bad;
   rec.passwordHash = hashPassword(newPassword);
+  return { ok: true };
+}
+
+/** RISK-03：改密异步版（校验旧密码 + 生成新哈希都走 scrypt 线程池，不阻塞主进程）。 */
+export async function changePasswordAsync(
+  account: string,
+  oldPassword: string,
+  newPassword: string,
+): Promise<ChangePasswordResult> {
+  const rec = accounts.get(account);
+  if (!rec) return { ok: false, reason: 'no_account' };
+  if (!(await verifyPasswordAsync(oldPassword, rec.passwordHash))) return { ok: false, reason: 'wrong' };
+  const bad = checkNewPassword(oldPassword, newPassword);
+  if (bad) return bad;
+  rec.passwordHash = await hashPasswordAsync(newPassword);
   return { ok: true };
 }
 
@@ -223,9 +253,24 @@ export function assignAccountEnterprise(target: string, enterpriseId: string): {
   return { ok: true };
 }
 
+function capLocks(now: number): void {
+  if (locks.size < MAX_LOCK_ENTRIES) return;
+  for (const [k, v] of locks) {
+    if (locks.size < MAX_LOCK_ENTRIES) return;
+    const expired = v.lockedUntil !== undefined && v.lockedUntil <= now;
+    if (expired || v.failCount === 0) locks.delete(k);
+  }
+  while (locks.size >= MAX_LOCK_ENTRIES) {
+    const oldest = locks.keys().next().value;
+    if (oldest === undefined) break;
+    locks.delete(oldest);
+  }
+}
+
 function getLock(account: string): LockState {
   let s = locks.get(account);
   if (!s) {
+    if (locks.size >= MAX_LOCK_ENTRIES) capLocks(Date.now());
     s = { failCount: 0 };
     locks.set(account, s);
   }
@@ -260,6 +305,7 @@ export function readLockState(key: string): LockState | null {
 
 /** 写入任意锁定 key（L0 密码失败计数；调用方负责持久化与审计） */
 export function writeLockState(key: string, state: LockState): void {
+  if (!locks.has(key) && locks.size >= MAX_LOCK_ENTRIES) capLocks(Date.now());
   locks.set(key, { failCount: state.failCount, lockedUntil: state.lockedUntil });
 }
 
@@ -285,31 +331,32 @@ function audit(action: 'login' | 'login_fail', form: LoginForm['form'], account:
   return { action, form, account: auditAccount(account), at: Date.now() };
 }
 
+type LoginPrep =
+  | { kind: 'result'; result: LoginResult }
+  | { kind: 'dummy'; input: LoginForm; account: string }
+  | { kind: 'verify'; input: LoginForm; account: string; rec: AccountRecord; state: LockState; now: number };
+
 /**
- * 登录核心（§0.3 / §4.2 / §4.3）。
- * 流程：空账号→empty；账号不存在→no_account；锁定期内→locked；
- * 密码错→wrong 并累加失败计数（达阈值置 lockedUntil）；成功→注入 TenantContext + 审计 action=login。
+ * 登录前置判定（纯同步）：空账号/非法账号/无账号/锁定期内直接得结果，
+ * 「假校验」与「真校验」两类分支留给调用方执行（同步或异步 scrypt）。
  */
-export function login(input: LoginForm): LoginResult {
-  const now = Date.now();
+function prepareLogin(input: LoginForm, now: number): LoginPrep {
   const account = input.account;
 
   // 账号空：客户端校验前置，不计入锁定
   if (!account) {
-    return { ok: false, reason: 'empty', audit: audit('login_fail', input.form, account) };
+    return { kind: 'result', result: { ok: false, reason: 'empty', audit: audit('login_fail', input.form, account) } };
   }
 
   // P3-6：非法长度/字符集按「账号不存在」处理，仍跑等价 scrypt；审计只落清洗后的账号。
   if (!isAllowedLoginAccount(account)) {
-    verifyPassword(input.password, DUMMY_PASSWORD_HASH);
-    return { ok: false, reason: 'no_account', audit: audit('login_fail', input.form, account) };
+    return { kind: 'dummy', input, account };
   }
 
   const rec = accounts.get(account);
   if (!rec) {
     // P1-7：即使账号不存在也跑一次真实 scrypt，避免 no_account 明显快于 wrong。
-    verifyPassword(input.password, DUMMY_PASSWORD_HASH);
-    return { ok: false, reason: 'no_account', audit: audit('login_fail', input.form, account) };
+    return { kind: 'dummy', input, account };
   }
 
   const state = getLock(account);
@@ -317,13 +364,25 @@ export function login(input: LoginForm): LoginResult {
   // 锁定已到期：放行并清零失败计数，允许重试（满足「锁定到期后可重试」）
   if (state.lockedUntil !== undefined) {
     if (now < state.lockedUntil) {
-      return { ok: false, reason: 'locked', lockedUntil: state.lockedUntil, audit: audit('login_fail', input.form, account) };
+      return {
+        kind: 'result',
+        result: {
+          ok: false, reason: 'locked', lockedUntil: state.lockedUntil,
+          audit: audit('login_fail', input.form, account),
+        },
+      };
     }
     state.failCount = 0;
     state.lockedUntil = undefined;
   }
 
-  if (verifyPassword(input.password, rec.passwordHash)) {
+  return { kind: 'verify', input, account, rec, state, now };
+}
+
+/** 密码校验之后的分支共用体（成功注入 TenantContext / 失败累加锁定计数）。 */
+function finishLogin(p: Extract<LoginPrep, { kind: 'verify' }>, ok: boolean): LoginResult {
+  const { input, account, rec, state, now } = p;
+  if (ok) {
     // 成功：清零锁定态
     state.failCount = 0;
     state.lockedUntil = undefined;
@@ -346,4 +405,31 @@ export function login(input: LoginForm): LoginResult {
   // 暴露剩余可尝试次数（前端据此预警，避免用户无感撞锁）；防枚举下 no_account 不携带此字段
   const remaining = Math.max(0, LOCK_THRESHOLD - state.failCount);
   return { ok: false, reason: 'wrong', failCount: state.failCount, remaining, audit: audit('login_fail', input.form, account) };
+}
+
+/**
+ * 登录核心（§0.3 / §4.2 / §4.3）。
+ * 流程：空账号→empty；账号不存在→no_account；锁定期内→locked；
+ * 密码错→wrong 并累加失败计数（达阈值置 lockedUntil）；成功→注入 TenantContext + 审计 action=login。
+ * 同步版（scryptSync）只留给测试/离线脚本；服务端热路径用 loginAsync。
+ */
+export function login(input: LoginForm): LoginResult {
+  const p = prepareLogin(input, Date.now());
+  if (p.kind === 'result') return p.result;
+  if (p.kind === 'dummy') {
+    verifyPassword(input.password, DUMMY_PASSWORD_HASH);
+    return { ok: false, reason: 'no_account', audit: audit('login_fail', input.form, p.account) };
+  }
+  return finishLogin(p, verifyPassword(input.password, p.rec.passwordHash));
+}
+
+/** RISK-03：登录异步版（scrypt 走线程池，不阻塞主进程事件循环）；判定/reason 与同步版逐字段一致。 */
+export async function loginAsync(input: LoginForm): Promise<LoginResult> {
+  const p = prepareLogin(input, Date.now());
+  if (p.kind === 'result') return p.result;
+  if (p.kind === 'dummy') {
+    await verifyPasswordAsync(input.password, DUMMY_PASSWORD_HASH);
+    return { ok: false, reason: 'no_account', audit: audit('login_fail', input.form, p.account) };
+  }
+  return finishLogin(p, await verifyPasswordAsync(input.password, p.rec.passwordHash));
 }

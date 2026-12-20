@@ -1,23 +1,17 @@
 // L0 密钥环落盘适配（§4.4.8）：l0-keyring.json 原子写（temp → fsync → rename），
 // 锁定态复用 home 的锁定表（home-locks.json 的 l0:<user_id> 项，与登录锁定同文件不同 key）。
-import { mkdir, open, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
+import { mkdirSync } from 'node:fs';
+import { readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { MemAgentError } from '../core/memagent/errors.ts';
 import type { L0Keyring, L0KeyringStore, L0LockStore } from '../core/memagent/l0vault.ts';
 import type { HomeServer } from '../home/server.ts';
+import { atomicWriteFileSync } from '../core/memagent/atomicFile.ts';
 
-/** 原子写：先写临时文件并 fsync，再 rename 覆盖（崩溃窗口不产生半截 JSON） */
+/** 原子写：收敛到内核唯一原子写实现（唯一临时名 + fsync + 失败清理 + 目录 fsync）；保留异步签名供既有调用方 await */
 export async function writeFileAtomic(file: string, data: string, mode = 0o600): Promise<void> {
-  await mkdir(dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  await writeFile(tmp, data, { encoding: 'utf8', mode });
-  const fh = await open(tmp, 'r+');
-  try {
-    await fh.sync();
-  } finally {
-    await fh.close();
-  }
-  await rename(tmp, file);
+  mkdirSync(dirname(file), { recursive: true });
+  atomicWriteFileSync(file, data, { mode });
 }
 
 export function createL0KeyringStore(file: string): L0KeyringStore {

@@ -2,6 +2,7 @@
 // 批次33-C 追加：一次性召回明细页（GET /recall/<id>）的可点、失效与 Origin/Host 闸门。
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { request } from 'node:http';
+import { createConnection } from 'node:net';
 import {
   clientFromExplicitHeader, runMcpHttpServer, isIdentifiableUserAgent, isTrustedClientSelfName,
   recallEchoNote, clientDeclaresFold, clientDeclaresFlatFold, MCP_RENDER_HEADER, type McpHttpHandle,
@@ -1789,6 +1790,20 @@ describe('批次47：L1 工具描述首步召回 + L2 会话门禁（HTTP 8204�
     expect(await storage.listMemories({})).toHaveLength(before.length);
   });
 
+  it('BUG-02：参数非法的 recall（query 空）不得解锁门禁——随后 write_memory 仍被硬拦', async () => {
+    const sid = await init('Bug02BadRecall');
+    const before = await storage.listMemories({});
+    // 先发一次参数非法的 recall：callTool 抛错，旧实现已在 await 前记下 recallAt，导致门禁被绕过。
+    const bad = await tool('recall_memory', { project_id: 'P1', query: '' }, { 'Mcp-Session-Id': sid });
+    expect(bad.result.isError).toBe(true);
+    expect(bad.result.content[0].text).toContain('query 必填');
+    // 随后写入必须仍被硬拦，且不得落库。
+    const w = await tool('write_memory', { content: 'BUG-02 非法召回后仍应被硬拦，禁止落库', project_id: 'P1', category: 'fact', source_agent: 'workbuddy' }, { 'Mcp-Session-Id': sid });
+    expect(w.result.isError).toBe(true);
+    expect(w.result.content[0].text).toContain('⛔');
+    expect(await storage.listMemories({})).toHaveLength(before.length);
+  });
+
   it('P2-4：伪造 Mcp-Session-Id 不继承可靠会话状态（不硬拦、不污染审计归属）', async () => {
     const real = await init('ForgedSidProbe');
     // 真会话尚未召回：写本应被硬拦
@@ -2230,5 +2245,94 @@ describe('批次 RAG · C 组：展示要求三处与实际 display.markdown 逐
     // 只回一句确认，不再渲染回显卡、不长篇
     expect(fast).toContain('不要再输出召回回显卡');
     expect(fast).toContain('不要长篇分析');
+  });
+});
+
+// BUG-01：HTTP body 按 chunk 逐块 UTF-8 解码会把汉字割成 U+FFFD。分块发送中文正文验证数据完整。
+describe('BUG-01：HTTP 请求体跨 chunk 的 UTF-8 完整性', () => {
+  let handle: McpHttpHandle;
+  let port = 0;
+  let vault: L0Vault;
+  const storage = new InMemoryStorage();
+
+  beforeAll(async () => {
+    vault = (await createTestVault()).vault;
+    handle = runMcpHttpServer({ port: 0, token: TOKEN, storage, maxBodyBytes: 64 * 1024, l0: vault });
+    port = await handle.ready;
+  });
+  afterAll(() => { handle?.stop(); });
+
+  /** 把 JSON-RPC 请求按指定字节宽度切块写入，模拟多字节字符被 TCP 分片切断 */
+  function callChunked(body: unknown, chunkBytes: number): Promise<{ status: number; json: Record<string, unknown> }> {
+    const payload = Buffer.from(JSON.stringify(body), 'utf8');
+    return new Promise((resolve, reject) => {
+      const req = request(
+        { host: '127.0.0.1', port, path: '/mcp', method: 'POST', headers: {
+          'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}`,
+          'Content-Length': payload.length,
+        } },
+        (res) => {
+          const parts: Buffer[] = [];
+          res.on('data', (c: Buffer) => parts.push(c));
+          res.on('end', () => {
+            try {
+              resolve({ status: res.statusCode ?? 0, json: JSON.parse(Buffer.concat(parts).toString('utf8')) as Record<string, unknown> });
+            } catch (e) { reject(e); }
+          });
+        },
+      );
+      req.on('error', reject);
+      for (let i = 0; i < payload.length; i += chunkBytes) {
+        req.write(payload.subarray(i, Math.min(i + chunkBytes, payload.length)));
+      }
+      req.end();
+    });
+  }
+
+  it('按 1 字节分块发送中文正文 → JSON 解析成功、中文完整无 U+FFFD', async () => {
+    const content = 'BUG-01 分块解码验证：这是一段足够长的中文正文，用于确认跨 TCP 分片的多字节字符不会被割裂成替换字符。记忆系统是长期资产，静默损坏不可接受。';
+    const r = await callChunked(
+      { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'write_memory', arguments: {
+        content, project_id: 'P1', category: 'fact', source_agent: 'workbuddy',
+      } } },
+      1, // 每块 1 字节，必然落在每个汉字的多字节序列中间
+    );
+    expect(r.status).toBe(200);
+    const result = r.json.result as { isError: boolean; structuredContent?: { mem_id?: string } };
+    expect(result.isError).toBe(false);
+    const memId = result.structuredContent?.mem_id;
+    expect(memId).toMatch(/^mem_/);
+    const stored = await storage.getMemory(memId!);
+    expect(stored?.content).toBe(content);
+    expect(stored?.content).not.toContain('\uFFFD');
+  });
+});
+
+describe('批次156 RISK-05：8204 慢速连接超时', () => {
+  it('只发一半请求头的慢速连接在 headersTimeout 后被断开（不按 Node 默认 60s 占用）', async () => {
+    const handle = runMcpHttpServer({
+      port: 0, token: TOKEN, storage: new InMemoryStorage(),
+      // 只缩短 headersTimeout：requestTimeout 保持 60s，确保本用例真正钉住 headersTimeout（否则被 requestTimeout 兜住，变异测不出）
+      headersTimeoutMs: 80, requestTimeoutMs: 60_000, keepAliveTimeoutMs: 5_000,
+    });
+    const port = await handle.ready;
+    try {
+      const closed = await new Promise<boolean>((resolve) => {
+        const sock = createConnection(port, '127.0.0.1');
+        let done = false;
+        const finish = (v: boolean) => { if (!done) { done = true; resolve(v); try { sock.destroy(); } catch { /* ignore */ } } };
+        sock.on('connect', () => {
+          // 只发一半请求头（不发结束空行）：这才是 headersTimeout 管辖的慢速头部，不是 requestTimeout
+          sock.write('POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 100\r\n');
+        });
+        sock.on('close', () => finish(true));
+        sock.on('error', () => finish(true));
+        sock.resume();
+        setTimeout(() => finish(false), 3000);
+      });
+      expect(closed).toBe(true);
+    } finally {
+      handle.stop();
+    }
   });
 });

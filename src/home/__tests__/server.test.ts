@@ -8,7 +8,7 @@ import { request as httpRequest } from 'node:http';
 import { registerAccount, resetAuthStore } from '../server.ts';
 import { ADMIN_ACCOUNT, DEFAULT_ADMIN_PASSWORD, listAccounts } from '../../auth/loginService.ts';
 import { hashPassword } from '../../auth/hash.ts';
-import { readFileSync, readdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GENESIS_HASH } from '../mirrorLedger.ts';
@@ -1355,5 +1355,57 @@ describe('P1 审计/租户收口', () => {
     const body = (await r.json()) as { tenant_migration?: { migrated: boolean; counts: { memories: number }; warning: string } };
     expect(body.tenant_migration).toMatchObject({ migrated: false, counts: { memories: 1 } });
     expect(body.tenant_migration?.warning).toContain('未迁移');
+  });
+});
+
+describe('批次153 · RISK-01/02/11 安全边界', () => {
+  let s: Server | null = null;
+  let b = '';
+  let d = '';
+  async function boot(opts: { adminPassword?: string; initialPassword?: string } = {}): Promise<void> {
+    d = mkdtempSync(join(tmpdir(), 'home-risk-'));
+    if (opts.initialPassword) writeFileSync(join(d, 'home-admin-initial.txt'), `${opts.initialPassword}\n`, 'utf8');
+    resetAuthStore();
+    s = createServer({ port: 0, dataFile: join(d, 'audit.json'), adminPassword: opts.adminPassword });
+    b = await listen(s);
+  }
+  afterEach(async () => {
+    if (s) { await close(s); s = null; }
+    if (d) rmSync(d, { recursive: true, force: true });
+  });
+
+  it('RISK-02：管理员用初始口令首次成功登录后清除明文文件', async () => {
+    await boot({ adminPassword: 'Init#Pass123', initialPassword: 'Init#Pass123' });
+    const file = join(d, 'home-admin-initial.txt');
+    expect(existsSync(file)).toBe(true);
+    expect((await postLogin(b, ADMIN_ACCOUNT, 'Init#Pass123')).status).toBe(200);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it('RISK-02：管理员改密成功后清除初始口令明文文件', async () => {
+    await boot({ adminPassword: 'Init#Pass123', initialPassword: 'Init#Pass123' });
+    const file = join(d, 'home-admin-initial.txt');
+    const sid = await loginAs(b, ADMIN_ACCOUNT, 'Init#Pass123');
+    writeFileSync(file, 'stale\n', 'utf8');
+    const chg = await fetch(`${b}/api/password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-session-id': sid },
+      body: JSON.stringify({ oldPassword: 'Init#Pass123', newPassword: 'NewStr0ng#1' }),
+    });
+    expect(chg.status).toBe(200);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it('RISK-11：改密旧密码错误多次后触发 429 限速', async () => {
+    await boot();
+    registerAccount(ACCOUNT, hashPassword('pw'), { enterprise_id: 'ent_001', team_id: TEAM, perspective: 'team' });
+    const sid = await loginAs(b, ACCOUNT, 'pw');
+    const tryWrong = () => fetch(`${b}/api/password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-session-id': sid },
+      body: JSON.stringify({ oldPassword: 'wrong-password', newPassword: 'NewStr0ng#1' }),
+    });
+    for (let i = 0; i < 5; i++) expect((await tryWrong()).status).toBe(401);
+    expect((await tryWrong()).status).toBe(429);
   });
 });

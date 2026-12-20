@@ -56,6 +56,8 @@ export default defineConfig({
     // （否则测试文件静态 import { describe } from 'vitest' 拿到的 runner 未初始化，
     //  报 "Cannot read properties of undefined (reading 'config')"）
     pool: 'vmThreads',
+    // 整套测试结束后清掉单测在系统临时目录建的 mam-* 目录（避免每次 verify 都累积）
+    globalSetup: ['./tools/vitest-global-setup.mjs'],
     setupFiles: ['./src/web/test-setup.ts'],
     include: ['src/**/*.{test,spec}.{ts,tsx}'],
     coverage: {

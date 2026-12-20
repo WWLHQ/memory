@@ -156,7 +156,7 @@ export function selectBackupsToDelete(names: readonly string[], prefix: string, 
 /** 备份目录里的全部已知备份，按时间戳倒序（最近在前） */
 export function sortBackupsNewestFirst(names: readonly string[]): string[] {
   return names
-    .filter((n) => kindOfBackupName(n) !== null)
+    .filter((n) => isRecipeBackupName(n))
     .sort((a, b) => {
       const ta = tsOfBackupName(a);
       const tb = tsOfBackupName(b);

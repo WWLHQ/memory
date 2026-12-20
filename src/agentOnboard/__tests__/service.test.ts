@@ -43,10 +43,10 @@ test('configure 触发 R2（缺 project_id）→ 返回 violations，不入库',
   assert.equal(svc.cards.has('deepseek harness'), false);
 });
 
-test('testConnect（真实探测通过）→ CONNECTED + 记 request_id 审计（AC-003.3/AC-003.8/R7）', () => {
+test('testConnect（真实探测通过）→ CONNECTED + 记 request_id 审计（AC-003.3/AC-003.8/R7）', async () => {
   const svc = svcWith();
   svc.configure(validCard());
-  const r = svc.testConnect('deepseek harness');
+  const r = await svc.testConnect('deepseek harness');
   assert.equal(r.card!.status, 'CONNECTED');
   assert.equal(r.ok, true);
   assert.ok(r.requestId);
@@ -55,10 +55,10 @@ test('testConnect（真实探测通过）→ CONNECTED + 记 request_id 审计�
   assert.ok(a && a.requestId === r.requestId && a.result === 'pass');
 });
 
-test('Phase C 验收：无真实探测注入 → 测试绝不报 CONNECTED（降级 + 可读原因）', () => {
+test('Phase C 验收：无真实探测注入 → 测试绝不报 CONNECTED（降级 + 可读原因）', async () => {
   const svc = new AgentOnboardService();
   svc.configure(validCard());
-  const r = svc.testConnect('deepseek harness');
+  const r = await svc.testConnect('deepseek harness');
   assert.equal(r.ok, false);
   assert.equal(r.card!.status, 'DEGRADED');
   assert.match(r.reason!, /not_probed/);
@@ -67,7 +67,7 @@ test('Phase C 验收：无真实探测注入 → 测试绝不报 CONNECTED（降
   assert.equal(a!.result, 'fail');
 });
 
-test('Phase C 验收：Agent 断开（探测失败）→ 已连通卡片回落 DEGRADED，不滞留 CONNECTED', () => {
+test('Phase C 验收：Agent 断开（探测失败）→ 已连通卡片回落 DEGRADED，不滞留 CONNECTED', async () => {
   let reachable = true;
   const svc = new AgentOnboardService(null, {
     probe: (names) => new Map(names.map((n) => [n, reachable
@@ -75,21 +75,21 @@ test('Phase C 验收：Agent 断开（探测失败）→ 已连通卡片回落 D
       : { ok: false, reason: `未检测到「${n}」的本机安装痕迹（CLI/安装目录/开始菜单/配置/注册表均未命中）` }])),
   });
   svc.configure(validCard());
-  assert.equal(svc.testConnect('deepseek harness').card!.status, 'CONNECTED');
+  assert.equal((await svc.testConnect('deepseek harness')).card!.status, 'CONNECTED');
 
   reachable = false; // 用户卸载/断开该 Agent
-  const r = svc.testConnect('deepseek harness');
+  const r = await svc.testConnect('deepseek harness');
   assert.equal(r.ok, false);
   assert.equal(r.card!.status, 'DEGRADED');
   assert.match(r.reason!, /未检测到/);
   assert.equal(r.card!.lastTest!.reason, r.reason);
 });
 
-test('熔断 OPEN 测试 → DEGRADED（AC-003.3/AC-003.6/R5）', () => {
+test('熔断 OPEN 测试 → DEGRADED（AC-003.3/AC-003.6/R5）', async () => {
   const svc = svcWith();
   svc.configure(validCard()); // 先正常配置（circuit CLOSED）
   svc.cards.get('deepseek harness')!.circuit = 'OPEN'; // 运行期主通道熔断
-  const r = svc.testConnect('deepseek harness');
+  const r = await svc.testConnect('deepseek harness');
   assert.equal(r.card!.status, 'DEGRADED');
   assert.equal(r.ok, false);
 });
@@ -132,9 +132,9 @@ test('轮换 24h 宽限 / 真实密钥一次性返回 / 卡片只存哈希+尾�
   assert.equal(afterRevoke.keyRevoked, true);
 });
 
-test('一键接入 3 个 Agent：默认只读召回 + 审计记端（AC-003.4/R8/R9/R10/19.11）', () => {
+test('一键接入 3 个 Agent：默认只读召回 + 审计记端（AC-003.4/R8/R9/R10/19.11）', async () => {
   const svc = svcWith();
-  svc.oneClickOnboard(
+  await svc.oneClickOnboard(
     [
       { name: 'deepseek harness', priority: 'P0', signal: 'MCP注册表' },
       { name: 'Claude Code', priority: 'P1', signal: '本机进程' },
@@ -150,11 +150,30 @@ test('一键接入 3 个 Agent：默认只读召回 + 审计记端（AC-003.4/R8
   assert.ok(bind && bind.form === 'desktop'); // 19.11 审计记端
 });
 
-test('撤销自动绑定 → unbound 审计且其余不受影响（R9）', () => {
+test('撤销自动绑定 → unbound 审计且其余不受影响（R9）', async () => {
   const svc = new AgentOnboardService();
-  svc.oneClickOnboard([{ name: 'A', priority: 'P0', signal: 'x' }, { name: 'B', priority: 'P1', signal: 'y' }], 'desktop');
+  await svc.oneClickOnboard([{ name: 'A', priority: 'P0', signal: 'x' }, { name: 'B', priority: 'P1', signal: 'y' }], 'desktop');
   svc.revokeBind('A');
   assert.equal(svc.cards.has('A'), false);
   assert.equal(svc.cards.has('B'), true);
   assert.ok(svc.getAudit().some((x) => x.action === 'unbound' && x.agent === 'A'));
+});
+
+test('RISK-04：异步 probe（返回 Promise）驱动 testConnect / oneClickOnboard；抛错按失败兜底', async () => {
+  const asyncProbe: AgentProbe = async (names) =>
+    new Map(names.map((n) => [n, { ok: true, reason: `async 命中「${n}」` }]));
+  const svc = new AgentOnboardService(null, { probe: asyncProbe });
+  svc.configure(validCard());
+  const r = await svc.testConnect('deepseek harness');
+  assert.equal(r.ok, true);
+  assert.equal(r.card!.status, 'CONNECTED');
+
+  const one = await svc.oneClickOnboard([{ name: 'Codex', priority: 'P2', signal: 'Webhook心跳' }], 'desktop');
+  assert.equal(one.cards[0].status, 'CONNECTED');
+
+  const badSvc = new AgentOnboardService(null, { probe: async () => { throw new Error('boom'); } });
+  badSvc.configure(validCard());
+  const bad = await badSvc.testConnect('deepseek harness');
+  assert.equal(bad.ok, false);
+  assert.match(bad.reason!, /本机探测异常/);
 });

@@ -6,7 +6,7 @@
 //      running（进程参考）：hostScan 的 proc 路命中（tasklist 枚举）
 //  · hostAgentConfig：按 agent 名生成接入配置建议（默认 19.4/19.5 口径）
 // esbuild platform=node：node:child_process / node:fs / node:os 保持外部依赖。
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir, platform } from 'node:os';
 import { join } from 'node:path';
@@ -14,6 +14,46 @@ import { AGENT_FINGERPRINTS } from '../desktop/hostScan.ts';
 import { isDesktopAppClient } from '../shared/desktopAppClients.ts';
 import { sniffMcpConfig } from './mcpSniff.ts';
 import { genericSessionDirs, sniffSessionStore } from '../core/memagent/sessionSniff.ts';
+
+/** RISK-04：异步子进程执行（替代 execFileSync，避免阻塞主进程事件循环）。 */
+function execFileText(
+  file: string,
+  args: readonly string[],
+  timeout: number,
+  opts: { shell?: boolean; maxBuffer?: number } = {},
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(file, args, {
+      encoding: 'utf8',
+      timeout,
+      windowsHide: true,
+      shell: opts.shell === true,
+      maxBuffer: opts.maxBuffer ?? 4 * 1024 * 1024,
+    }, (err, stdout) => {
+      if (err) reject(err);
+      else resolve(String(stdout ?? ''));
+    });
+  });
+}
+
+/** RISK-04：带并发上限的映射（保持入参顺序），避免把最多 1 组命令同时拉起撑爆进程表。 */
+async function mapLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = [];
+  let next = 0;
+  const workers = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
+    for (;;) {
+      const i = next++;
+      if (i >= items.length) return;
+      results[i] = await fn(items[i], i);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
 
 /** 本机已装 CLI 探测清单（命令名 → agent 指纹名；按 AGENT_FINGERPRINTS 扩展） */
 const CLI_PROBES: { cmd: string; agent: string; bin: string[] }[] = [
@@ -153,18 +193,19 @@ export interface AgentConfigSuggestion {
 
 const fpOf = (name: string) => AGENT_FINGERPRINTS.find((f) => f.name === name);
 
-/** ① CLI 安装探测（where/which PATH 命中 = 已安装证据 + --version） */
-function probeCli(): { found: LocalAgentFound[]; probes: Record<string, string> } {
-  const found: LocalAgentFound[] = [];
-  const probes: Record<string, string> = {};
+/** ① CLI 安装探测（where/which PATH 命中 = 已安装证据 + --version）
+ *  RISK-04：异步 execFile + 并发上限（清单 ~19 项不再串行阻塞主进程；每个命令最坏 4s）。 */
+const CLI_PROBE_CONCURRENCY = 6;
+
+async function probeCli(): Promise<{ found: LocalAgentFound[]; probes: Record<string, string> }> {
   const p = platform();
-  for (const spec of CLI_PROBES) {
+  const parts = await mapLimit(CLI_PROBES, CLI_PROBE_CONCURRENCY, async (spec) => {
+    const found: LocalAgentFound[] = [];
+    const probes: Record<string, string> = {};
     for (const bin of spec.bin) {
       let out = '';
       try {
-        out = p === 'win32'
-          ? execFileSync('where', [bin], { timeout: 4000, encoding: 'utf8' }).trim()
-          : execFileSync('which', [bin], { timeout: 4000, encoding: 'utf8' }).trim();
+        out = (await execFileText(p === 'win32' ? 'where' : 'which', [bin], 4000)).trim();
       } catch {
         continue;
       }
@@ -172,8 +213,8 @@ function probeCli(): { found: LocalAgentFound[]; probes: Record<string, string> 
       if (!hit) continue;
       let version: string | undefined;
       try {
-        version = execFileSync(bin, ['--version'], { timeout: 4000, encoding: 'utf8', shell: p === 'win32' })
-          .trim().split(/\r?\n/)[0].slice(0, 40) || undefined;
+        const v = await execFileText(bin, ['--version'], 4000, { shell: p === 'win32' });
+        version = v.trim().split(/\r?\n/)[0].slice(0, 40) || undefined;
       } catch { /* 无版本信息 */ }
       const fp = fpOf(spec.agent);
       found.push({ agent: spec.agent, via: 'cli', source: hit, version, badge: fp?.badge ?? 'p3', label: fp?.label ?? '扩展·P3' });
@@ -181,6 +222,13 @@ function probeCli(): { found: LocalAgentFound[]; probes: Record<string, string> 
       break;
     }
     probes[spec.cmd] ??= '未安装';
+    return { found, probes };
+  });
+  const found: LocalAgentFound[] = [];
+  const probes: Record<string, string> = {};
+  for (const part of parts) {
+    found.push(...part.found);
+    Object.assign(probes, part.probes);
   }
   return { found, probes };
 }
@@ -466,7 +514,7 @@ function sameUninstallRow(a: Record<string, unknown>, b: Record<string, unknown>
  *  两路各自独立采集、结果按「显示名+安装位置」去重合并——任一路被系统策略/杀软拦掉，
  *  另一路仍能给出安装痕迹（用户实机反馈过「扫不到已装 Agent」，单路上限就是单点故障）。
  *  匹配口径不变：DisplayName/DisplayIcon/InstallLocation/UninstallString 命中 agent 专属词。 */
-function probeUninstall(): { found: LocalAgentFound[]; probes: Record<string, string> } {
+async function probeUninstall(): Promise<{ found: LocalAgentFound[]; probes: Record<string, string> }> {
   const found: LocalAgentFound[] = [];
   const probes: Record<string, string> = {};
   if (platform() !== 'win32') return { found, probes };
@@ -474,32 +522,53 @@ function probeUninstall(): { found: LocalAgentFound[]; probes: Record<string, st
   const regRows: Array<Record<string, unknown>> = [];
   const failures: string[] = [];
 
-  // 路一：PowerShell（每把键单独查、单独解析；多键合并时内层引号会被再解析一层导致 $rows 恒空）
-  for (const key of UNINSTALL_KEYS) {
-    const ps = `@(Get-ItemProperty -Path "${key}\\*" -ErrorAction SilentlyContinue`
-      + ' | Select-Object DisplayName,DisplayIcon,InstallLocation,UninstallString)'
-      + ' | ConvertTo-Json -Compress -Depth 3';
-    try {
-      const out = execFileSync('powershell', ['-NoProfile', '-Command', ps], {
-        timeout: 10000, encoding: 'utf8', windowsHide: true,
-      }).trim();
-      if (out) psRows.push(...parseUninstallOutput(out));
-    } catch (e) {
-      failures.push(`powershell:${String((e as { message?: string }).message ?? e)}`);
-    }
-  }
-
-  // 路二：reg.exe（同一批键，/s 递归输出；中文控制台先切 UTF-8，否则中文品牌名变乱码）
+  // RISK-04：PowerShell 三把键 + reg.exe 三把键共 6 个查询并发跑（上限 4），
+  // 旧实现逐条串行 execFileSync，最坏 3×10s + 3×20s 阻塞主进程事件循环。
   const regKeys = UNINSTALL_KEYS.map((k) => k.replace(/^(HKLM|HKCU):\\/, '$1\\'));
-  for (const key of regKeys) {
-    try {
-      const out = execFileSync('cmd', ['/c', `chcp 65001>nul && reg query "${key}" /s`], {
-        timeout: 20000, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024,
-      });
-      regRows.push(...parseRegQueryOutput(out));
-    } catch (e) {
-      failures.push(`reg:${String((e as { message?: string }).message ?? e)}`);
+  const tasks: Array<{ route: 'ps' | 'reg'; key: string }> = [
+    ...UNINSTALL_KEYS.map((key) => ({ route: 'ps' as const, key })),
+    ...regKeys.map((key) => ({ route: 'reg' as const, key })),
+  ];
+  const UNINSTALL_PROBE_CONCURRENCY = 4;
+  const outcomes = await mapLimit(tasks, UNINSTALL_PROBE_CONCURRENCY, async (t) => {
+    // 路一：PowerShell（每把键单独查、单独解析；多键合并时内层引号会被再解析一层导致 $rows 恒空）
+    if (t.route === 'ps') {
+      const ps = `@(Get-ItemProperty -Path "${t.key}\\*" -ErrorAction SilentlyContinue`
+        + ' | Select-Object DisplayName,DisplayIcon,InstallLocation,UninstallString)'
+        + ' | ConvertTo-Json -Compress -Depth 3';
+      try {
+        const out = (await execFileText('powershell', ['-NoProfile', '-Command', ps], 10000)).trim();
+        return {
+          route: 'ps' as const,
+          rows: out ? parseUninstallOutput(out) : [],
+          failure: null as string | null,
+        };
+      } catch (e) {
+        return {
+          route: 'ps' as const,
+          rows: [] as Array<Record<string, unknown>>,
+          failure: `powershell:${String((e as { message?: string }).message ?? e)}`,
+        };
+      }
     }
+    // 路二：reg.exe（同一批键，/s 递归输出；中文控制台先切 UTF-8，否则中文品牌名变乱码）
+    try {
+      const out = await execFileText('cmd', ['/c', `chcp 65001>nul && reg query "${t.key}" /s`], 20000, {
+        maxBuffer: 64 * 1024 * 1024,
+      });
+      return { route: 'reg' as const, rows: parseRegQueryOutput(out), failure: null as string | null };
+    } catch (e) {
+      return {
+        route: 'reg' as const,
+        rows: [] as Array<Record<string, unknown>>,
+        failure: `reg:${String((e as { message?: string }).message ?? e)}`,
+      };
+    }
+  });
+  for (const o of outcomes) {
+    if (o.failure) failures.push(o.failure);
+    if (o.route === 'ps') psRows.push(...o.rows);
+    else regRows.push(...o.rows);
   }
 
   const rows: Array<Record<string, unknown>> = [...psRows];
@@ -682,20 +751,20 @@ export function mergeInstallEvidence(lists: LocalAgentFound[][]): LocalAgentFoun
   return [...byName.values()];
 }
 
-/** 合并七路安装证据；不再附加进程参考 */
-export function detectLocalAgents(): {
+/** 合并七路安装证据；不再附加进程参考。RISK-04：子进程探测改为异步（不阻塞主进程）。 */
+export async function detectLocalAgents(): Promise<{
   found: LocalAgentFound[];
   /** 软证据（配置目录存在 = 「用过」）：不单独建卡，只用于判断「不是卸载残留」 */
   softFound: LocalAgentFound[];
   probes: Record<string, string>;
   err: string | null;
-} {
-  const cli = probeCli();
+}> {
+  // 两条子进程路线并发跑；其余为纯 fs 探测（毫秒级）
+  const [cli, uninst] = await Promise.all([probeCli(), probeUninstall()]);
   const app = probeApps();
   const dirs = probeInstallDirs();
   const menu = probeStartMenuAll();
   const cfg = probeConfigs();
-  const uninst = probeUninstall();
   // 进程探测已禁用（probeRunning 恒返回空 Map）：以电脑安装痕迹为准，避免绿色版/临时目录误报
   const running = probeRunning();
   // running 恒为空（进程参考已禁用）：保留循环结构供未来启用
@@ -718,8 +787,8 @@ export function detectLocalAgents(): {
 }
 
 /** 兼容旧调用面：CLI-only 探测（保留给仅关心 PATH 的场景） */
-export function detectCliAgents(): { found: LocalAgentFound[]; probes: Record<string, string>; err: string | null } {
-  const r = probeCli();
+export async function detectCliAgents(): Promise<{ found: LocalAgentFound[]; probes: Record<string, string>; err: string | null }> {
+  const r = await probeCli();
   return { found: r.found, probes: r.probes, err: null };
 }
 

@@ -118,4 +118,14 @@ describe('import', () => {
     expect(r.ok).toBe(false);
     expect(r.error?.code).toBe('E_SHARE_IMPORT_DISABLED');
   });
+
+  it('RISK-09：checksums 里的 ../ 越界路径被拒绝（不读包外文件）', () => {
+    writeBundle([line({ content: 'x' })]);
+    writeFileSync(join(dir, 'outside.txt'), 'secret', 'utf8');
+    const rel = '../outside.txt';
+    writeFileSync(join(bundle, 'checksums.sha256'), `${sha256(readFileSync(join(dir, 'outside.txt')))}  ${rel}\n`, 'utf8');
+    const v = verifyBundle(bundle, true);
+    expect(v.ok).toBe(false);
+    if (!v.ok) expect(v.code).toBe('E_SHARE_CHECKSUM_MISMATCH');
+  });
 });

@@ -327,6 +327,17 @@ describe('MCP Server（§19.5）', () => {
     expect(result.mem_id).toMatch(/^mem_/);
   });
 
+  it('BUG-11：tools/call 不得把 JSON-RPC 元方法当工具名递归调用（否则无限自递归）', async () => {
+    for (const meta of ['tools/call', 'tools/list', 'initialize']) {
+      const r = await rpcCall(PORT, {
+        jsonrpc: '2.0', id: 71, method: 'tools/call',
+        params: { name: meta, arguments: { name: 'tools/call' }, token: TOKEN },
+      });
+      expect(r.error?.code, `name=${meta} 应被拒绝`).toBe(-32602);
+      expect(r.error?.message).toContain('非法工具名');
+    }
+  });
+
   it('未知方法 → -32601', async () => {
     const r = await rpcCall(PORT, { jsonrpc: '2.0', id: 7, method: 'no_such_tool', params: { token: TOKEN } });
     expect(r.error?.code).toBe(-32601);
@@ -1042,6 +1053,55 @@ describe('批次44-D5-4：recall_memory(scope=session)（TCP 8202 端到端）',
       expect(r.error?.message).toContain('作用域');
     } finally {
       scoped.stop();
+    }
+  });
+});
+
+describe('批次156 RISK-06：TCP 空闲超时与并发连接上限', () => {
+  const waitClose = (sock: ReturnType<typeof createConnection>, ms: number): Promise<boolean> =>
+    new Promise((resolve) => {
+      let done = false;
+      const finish = (v: boolean) => { if (!done) { done = true; resolve(v); try { sock.destroy(); } catch { /* ignore */ } } };
+      sock.on('close', () => finish(true));
+      sock.on('error', () => finish(true));
+      sock.resume(); // 读取服务端错误行与 FIN，否则 pause 模式的 client 不触发 close
+      setTimeout(() => finish(false), ms);
+    });
+
+  it('未认证空闲 socket 在 idleTimeoutMs 后被断开（不留长期 SocketState）', async () => {
+    const handle = runMcpServer({ port: 0, storage: new InMemoryStorage(), token: TOKEN, idleTimeoutMs: 80 });
+    const port = await handle.ready;
+    try {
+      const sock = createConnection(port, '127.0.0.1');
+      await new Promise<void>((resolve) => sock.on('connect', () => resolve()));
+      expect(await waitClose(sock, 2000)).toBe(true);
+    } finally {
+      handle.stop();
+    }
+  });
+
+  it('超过 maxConnections 的连接收到「连接数已达上限」并关闭', async () => {
+    const handle = runMcpServer({
+      port: 0, storage: new InMemoryStorage(), token: TOKEN, maxConnections: 1, idleTimeoutMs: 5000,
+    });
+    const port = await handle.ready;
+    const first = createConnection(port, '127.0.0.1');
+    try {
+      await new Promise<void>((resolve) => first.on('connect', () => resolve()));
+      const second = createConnection(port, '127.0.0.1');
+      let secondClosed = false;
+      const got = await new Promise<string>((resolve, reject) => {
+        let buf = '';
+        second.on('data', (c: Buffer) => { buf += c.toString(); });
+        second.on('close', () => { secondClosed = true; resolve(buf); });
+        second.on('error', reject);
+        setTimeout(() => resolve(buf), 2000);
+      });
+      expect(got).toContain('连接数已达上限');
+      expect(secondClosed).toBe(true);
+    } finally {
+      first.destroy();
+      handle.stop();
     }
   });
 });

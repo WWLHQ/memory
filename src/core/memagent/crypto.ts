@@ -202,11 +202,13 @@ export async function decryptL0(envelope: string, password: string): Promise<str
 
   if (key instanceof Uint8Array) {
     // node:crypto：setAuthTag 后 final() 校验 GCM tag，失败即抛
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const nodeCrypto = require('node:crypto') as typeof import('node:crypto');
-    const d = nodeCrypto.createDecipheriv('aes-256-gcm', Buffer.from(key), Buffer.from(iv));
-    d.setAuthTag(Buffer.from(tag));
+    // BUG-09：createDecipheriv/setAuthTag 也纳入 try——信封字段异常时它们抛 Node 原生 TypeError，
+    // 旧实现在 try 外，错误码契约被破坏。统一收敛为 E_AUTH_L0。
     try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const nodeCrypto = require('node:crypto') as typeof import('node:crypto');
+      const d = nodeCrypto.createDecipheriv('aes-256-gcm', Buffer.from(key), Buffer.from(iv));
+      d.setAuthTag(Buffer.from(tag));
       return dec(new Uint8Array(Buffer.concat([d.update(Buffer.from(ct)), d.final()])));
     } catch {
       throw new MemAgentError('E_AUTH_L0', 'L0 密码错误或密文被篡改');
@@ -300,11 +302,12 @@ async function decryptRaw(
       throw new MemAgentError('E_AUTH_L0', 'L0 密钥不匹配或密文被篡改');
     }
   }
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const nodeCrypto = require('node:crypto') as typeof import('node:crypto');
-  const d = nodeCrypto.createDecipheriv('aes-256-gcm', Buffer.from(key), Buffer.from(iv));
-  d.setAuthTag(Buffer.from(tag));
+  // BUG-09：建 cipher 也纳入 try，统一 E_AUTH_L0（理由同 decryptL0）。
   try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const nodeCrypto = require('node:crypto') as typeof import('node:crypto');
+    const d = nodeCrypto.createDecipheriv('aes-256-gcm', Buffer.from(key), Buffer.from(iv));
+    d.setAuthTag(Buffer.from(tag));
     return new Uint8Array(Buffer.concat([d.update(Buffer.from(ct)), d.final()]));
   } catch {
     throw new MemAgentError('E_AUTH_L0', 'L0 密钥不匹配或密文被篡改');

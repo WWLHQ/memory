@@ -441,3 +441,34 @@ describe('P2-02：L0 损坏恢复的二次构造判据（2026-12-18）', () => {
     expect(shouldRetryL0AfterCorrupt(new Error('unknown'))).toBe(false);
   });
 });
+
+describe('BUG-08：L0 items 原型键防护（2026-12-20）', () => {
+  it('put 原型键 → 拒绝，库里不新增条目、count 不变', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'l0proto-'));
+    try {
+      const s = new FileL0BlobStore(join(dir, 'memories.l0.json'));
+      for (const bad of ['__proto__', 'constructor', 'prototype']) {
+        await expect(s.put(bad, { envelope: ENV_A, sealed_at: 1 })).rejects.toThrow(/mem_id 非法/);
+      }
+      expect(await s.count()).toBe(0);
+      s.close();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('load 时含 __proto__ 键的文件 → 跳过坏条目，get 原型键恒 null', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'l0proto-'));
+    try {
+      const l0Path = join(dir, 'memories.l0.json');
+      // 用字符串拼接而非对象字面量：字面量里的 __proto__ 会被 JS 当原型设置，不会成为自有键写进 JSON。
+      writeFileSync(l0Path,
+        '{"version":1,"items":{"good":{"envelope":' + JSON.stringify(ENV_A) + ',"sealed_at":5},'
+        + '"__proto__":{"envelope":' + JSON.stringify(ENV_B) + ',"sealed_at":6}}}');
+      const s = new FileL0BlobStore(l0Path);
+      expect(await s.count()).toBe(1);
+      expect((await s.get('good'))?.sealed_at).toBe(5);
+      expect(await s.get('__proto__')).toBeNull();
+      expect(await s.get('constructor')).toBeNull();
+      s.close();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { commitManifest, detectDrift, ensureDirs, pruneArchive, readManifest, shareRoot, writeShareFile } from '../share/store.ts';
+import { assertSafeRel, commitManifest, detectDrift, ensureDirs, pruneArchive, readManifest, shareRoot, writeShareFile } from '../share/store.ts';
 import { SHARE_SCHEMA, type ShareManifest, type ShareState } from '../share/types.ts';
 
 let dir = '';
@@ -60,5 +60,12 @@ describe('store 提交点', () => {
     ensureDirs(dir);
     expect(() => writeShareFile(dir, '../escape.md', 'x', { maxFileBytes: 10 })).toThrow();
     expect(existsSync(join(dir, 'escape.md'))).toBe(false);
+  });
+
+  it('RISK-10：拒绝 Windows ADS、保留设备名与尾随点/空格，正常相对路径放行', () => {
+    expect(assertSafeRel('memory/FACT.md')).toBeTruthy();
+    for (const bad of ['a.md:$DATA', 'CON', 'sub/NUL.txt', 'dir./x.md', 'dir /x.md', 'C:/x', '../x']) {
+      expect(() => assertSafeRel(bad)).toThrow();
+    }
   });
 });

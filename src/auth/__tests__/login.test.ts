@@ -4,12 +4,17 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { hashPassword } from '../hash.ts';
 import {
   login,
+  loginAsync,
+  changePasswordAsync,
   registerAccount,
   resetAuthStore,
   lockoutState,
   isAllowedLoginAccount,
   LOCK_THRESHOLD,
   LOCK_WINDOW_MS,
+  MAX_LOCK_ENTRIES,
+  writeLockState,
+  exportLockSnapshot,
 } from '../loginService.ts';
 import type { LoginForm } from '../../types/home.ts';
 
@@ -138,5 +143,68 @@ describe('T3 登录业务逻辑 + 锁定策略', () => {
       expect(r.audit.account).not.toContain('<');
       expect(r.audit.account).not.toContain('\n');
     }
+  });
+
+  it('RISK-01：锁定表有硬上限，超限淘汰旧条目且新 key 保留', () => {
+    resetAuthStore();
+    for (let i = 0; i < MAX_LOCK_ENTRIES + 50; i++) {
+      writeLockState(`l0:user_${i}`, { failCount: 1 });
+    }
+    const snap = exportLockSnapshot();
+    expect(Object.keys(snap).length).toBeLessThanOrEqual(MAX_LOCK_ENTRIES);
+    expect(snap[`l0:user_${MAX_LOCK_ENTRIES + 49}`]).toBeTruthy();
+  });
+});
+
+describe('RISK-03：异步登录/改密（scrypt 线程池，不阻塞事件循环）', () => {
+  afterEach(() => {
+    resetAuthStore();
+    vi.useRealTimers();
+  });
+
+  it('loginAsync：成功/密码错/锁定/账号不存在，语义与同步版一致', async () => {
+    seed();
+    const ok = await loginAsync(formOf(RIGHT_PWD));
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.context.user_id).toBe(ACCOUNT);
+      expect(ok.context.team_id).toBe(TEAM);
+      expect(ok.context.role).toBe('member');
+    }
+    for (let i = 0; i < LOCK_THRESHOLD; i++) {
+      const r = await loginAsync(formOf('bad'));
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.reason).toBe('wrong');
+    }
+    const locked = await loginAsync(formOf(RIGHT_PWD));
+    expect(locked.ok).toBe(false);
+    if (!locked.ok) expect(locked.reason).toBe('locked');
+    const ghost = await loginAsync(formOf('whatever', 'no_such_user'));
+    expect(ghost.ok).toBe(false);
+    if (!ghost.ok) expect(ghost.reason).toBe('no_account');
+  });
+
+  it('异步校验期间事件循环不被阻塞（定时器先于登录完成执行）', async () => {
+    seed();
+    const order: string[] = [];
+    const p = loginAsync(formOf(RIGHT_PWD)).then((r) => { order.push('login'); return r; });
+    setTimeout(() => order.push('timer'), 0);
+    const r = await p;
+    expect(r.ok).toBe(true);
+    expect(order[0]).toBe('timer');
+  });
+
+  it('changePasswordAsync：旧密码错拒绝；改密后旧密码失效、新密码可登录', async () => {
+    seed();
+    const wrong = await changePasswordAsync(ACCOUNT, 'wrong', 'NewPass#2026');
+    expect(wrong).toEqual({ ok: false, reason: 'wrong' });
+    expect(await changePasswordAsync(ACCOUNT, RIGHT_PWD, 'short')).toEqual({ ok: false, reason: 'weak' });
+    expect(await changePasswordAsync(ACCOUNT, RIGHT_PWD, RIGHT_PWD)).toEqual({ ok: false, reason: 'same' });
+    const done = await changePasswordAsync(ACCOUNT, RIGHT_PWD, 'NewPass#2026');
+    expect(done).toEqual({ ok: true });
+    const old = await loginAsync(formOf(RIGHT_PWD));
+    expect(old.ok).toBe(false);
+    const next = await loginAsync(formOf('NewPass#2026'));
+    expect(next.ok).toBe(true);
   });
 });

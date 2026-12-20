@@ -6,6 +6,7 @@
 // 错误：JSON-RPC error 对象；不抛未捕获异常（stderr 作为兜底）。
 import { createServer as createNetServer } from 'node:net';
 import type { Socket } from 'node:net';
+import { StringDecoder } from 'node:string_decoder';
 import { createMemAgent } from './agent.ts';
 import { InMemoryStorage } from './storage.ts';
 import { JsVectorBackend } from './vector.ts';
@@ -39,6 +40,12 @@ import { runLifecycleOpTool } from './mcpLifecycleTools.ts';
 import { dispatchShareTool } from './share/mcp.ts';
 
 const VERSION = '2.0';
+
+/**
+ * BUG-11：JSON-RPC 元方法集。tools/call 会把 name 当 method 递归调 handleRequest；
+ * 若 name 本身是 tools/call（或 initialize / tools/list）就会无限自递归。这些名字不得作为工具名转发。
+ */
+const JSONRPC_META_METHODS = new Set(['tools/call', 'tools/list', 'initialize']);
 
 type RpcId = string | number | null | undefined;
 
@@ -153,6 +160,10 @@ export interface McpOptions {
   sessionStore?: SessionStore;
   /** 跨 Agent 共享投影：数据根绝对路径；缺省 = 五个 share_* 工具如实报未配置 */
   shareRoot?: string;
+  /** RISK-06（批次156）：单连接空闲超时（毫秒），缺省 120000；超时发错误后断开，释放 SocketState */
+  idleTimeoutMs?: number;
+  /** RISK-06（批次156）：同时存活 TCP 连接上限，缺省 64；超限连接回错误后立即关闭 */
+  maxConnections?: number;
 }
 
 export interface McpServerHandle {
@@ -162,6 +173,9 @@ export interface McpServerHandle {
 }
 
 const DEFAULT_MAX_LINE_BYTES = 1024 * 1024;
+/** RISK-06：空闲连接与并发连接上限（缺省值；测试可经 opts 覆盖） */
+const DEFAULT_IDLE_TIMEOUT_MS = 120_000;
+const DEFAULT_MAX_CONNECTIONS = 64;
 
 interface SocketState {
   authed: boolean;
@@ -169,12 +183,18 @@ interface SocketState {
   account: McpAccount | null;
   session: Session | null;
   buffer: string;
+  /** BUG-01：跨 chunk 的 UTF-8 多字节字符由 StringDecoder 暂存，不在分片边界补 U+FFFD */
+  decoder: StringDecoder;
 }
 
 export function runMcpServer(opts: McpOptions): McpServerHandle {
   const token = assertMcpToken(opts.token);
   const { port = 8202, maxLineBytes = DEFAULT_MAX_LINE_BYTES, account = DEFAULT_MCP_ACCOUNT, hookStatusFile } = opts;
+  const idleTimeoutMs = opts.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+  const maxConnections = Math.max(1, opts.maxConnections ?? DEFAULT_MAX_CONNECTIONS);
   const sockets = new WeakMap<Socket, SocketState>();
+  /** RISK-06：存活连接集合（WeakMap 不可枚举，无法限制并发数） */
+  const liveSockets = new Set<Socket>();
   // 批次44-D4：所有 socket 共享一个 pending 队列（缺省内存；桌面可注入文件实现持久化）
   const sharedPending: PendingStore = opts.pending ?? new MemoryPendingStore();
   // 批次44-D5-2：delete 门禁在启动时定一次，两端同判据（显式注入 > 环境变量）
@@ -183,7 +203,7 @@ export function runMcpServer(opts: McpOptions): McpServerHandle {
   function stateOf(socket: Socket): SocketState {
     let st = sockets.get(socket);
     if (!st) {
-      st = { authed: false, account: null, session: null, buffer: '' };
+      st = { authed: false, account: null, session: null, buffer: '', decoder: new StringDecoder('utf8') };
       sockets.set(socket, st);
     }
     return st;
@@ -508,6 +528,11 @@ export function runMcpServer(opts: McpOptions): McpServerHandle {
 
         case 'tools/call': {
           const toolName = String(p.name ?? '');
+          // BUG-11：拒绝把 JSON-RPC 元方法当工具名转发，否则 tools/call(name=tools/call) 无限自递归。
+          if (JSONRPC_META_METHODS.has(toolName)) {
+            send(socket, jsonError(req.id, -32602, `非法工具名：${toolName} 是 JSON-RPC 方法，不能作为 tools/call 的目标`));
+            return;
+          }
           const toolParams = p.arguments;
           const fakeReq: JsonRpcRequest = { jsonrpc: VERSION, id: req.id, method: toolName, params: toolParams };
           await handleRequest(socket, fakeReq);
@@ -526,9 +551,24 @@ export function runMcpServer(opts: McpOptions): McpServerHandle {
   }
 
   const server = createNetServer((socket: Socket) => {
+    // RISK-06：并发连接上限——超限立即回错误并关闭，不再为每个连接建 SocketState
+    if (liveSockets.size >= maxConnections) {
+      liveSockets.add(socket);
+      socket.on('close', () => liveSockets.delete(socket));
+      socket.setTimeout(1_000, () => socket.destroy());
+      try { socket.end(JSON.stringify(jsonError(null, -32000, '连接数已达上限')) + '\n'); } catch { /* 对端已断开 */ }
+      return;
+    }
+    liveSockets.add(socket);
+    // RISK-06：空闲/未认证连接超时（含未带 token 长期挂起的 socket），释放 SocketState 与句柄
+    socket.setTimeout(idleTimeoutMs, () => {
+      try { send(socket, jsonError(null, -32000, '连接空闲超时')); } catch { /* 写失败按断开处理 */ }
+      socket.destroy();
+    });
     const st = stateOf(socket);
     socket.on('data', (chunk: Buffer) => {
-      st.buffer += chunk.toString('utf8');
+      // BUG-01：StringDecoder 缓冲跨分片的多字节序列，避免中文在 chunk 边界损坏。
+      st.buffer += st.decoder.write(chunk);
       let idx: number;
       while ((idx = st.buffer.indexOf('\n')) !== -1) {
         const line = st.buffer.slice(0, idx).trim();
@@ -555,6 +595,7 @@ export function runMcpServer(opts: McpOptions): McpServerHandle {
     });
     socket.on('close', () => {
       sockets.delete(socket);
+      liveSockets.delete(socket);
     });
   });
 
@@ -576,5 +617,13 @@ export function runMcpServer(opts: McpOptions): McpServerHandle {
     rejectReady(err);
   });
 
-  return { ready, stop: () => { server.close(); } };
+  return {
+    ready,
+    stop: () => {
+      server.close();
+      // RISK-06：不再保活空闲连接，避免 stop 后计时器/句柄悬挂
+      for (const s of liveSockets) s.destroy();
+      liveSockets.clear();
+    },
+  };
 }

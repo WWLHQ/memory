@@ -15,11 +15,12 @@ export interface HostAgentProbeOptions {
  */
 export function createHostAgentProbe(options: HostAgentProbeOptions = {}): AgentProbe {
   const detect = options.detect ?? detectLocalAgents;
-  return (agentNames: string[]): Map<string, ProbeResult> => {
+  // RISK-04：真实本机探测已改为异步（execFile + 并发上限），不再同步阻塞主进程。
+  return async (agentNames: string[]): Promise<Map<string, ProbeResult>> => {
     const out = new Map<string, ProbeResult>();
-    let found: ReturnType<typeof detectLocalAgents>['found'];
+    let found: Awaited<ReturnType<typeof detectLocalAgents>>['found'];
     try {
-      found = detect().found;
+      found = (await detect()).found;
     } catch (e) {
       const reason = `本机探测失败：${(e as Error)?.message ?? String(e)}`;
       for (const n of agentNames) out.set(n, { ok: false, reason });

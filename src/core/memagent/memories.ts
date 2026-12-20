@@ -582,17 +582,33 @@ export async function coreWrite(input: WriteInput, ctx: WriteCtx): Promise<Write
   await vector.upsert(mem.mem_id, contentL1, { project_id: input.project_id, layer: deepest });
 
   if (graft) {
-    // §6.2：目标只刷新嫁接分支/置信度/访问时间，L0/L1–L6 文本一字不改
-    const t = graft.target;
-    const updatedTarget: Memory = {
+    // RISK-07（批次157）：目标刷新走 CAS（version + content 双匹配），并发改写同一目标时重读重试；
+    // 绝不用旧内存快照盲写覆盖并发的 grafted_from/confidence 更新。文本仍一字不改。
+    const action = graftDelta?.action ?? 'graft';
+    const buildTarget = (t: Memory): Memory => ({
       ...t,
-      grafted_from: [...(t.grafted_from ?? []), mem.mem_id],
-      confidence: clamp((t.confidence ?? 0.5) + graftConfidenceStep(graftDelta?.action ?? 'graft'), CLAMP.confidence),
+      grafted_from: (t.grafted_from ?? []).includes(mem.mem_id)
+        ? [...(t.grafted_from ?? [])]
+        : [...(t.grafted_from ?? []), mem.mem_id],
+      confidence: clamp((t.confidence ?? 0.5) + graftConfidenceStep(action), CLAMP.confidence),
       last_access_time: now,
       version: t.version + 1,
       updated_at: now,
-    };
-    await storage.putMemory(updatedTarget);
+    });
+    if (!storage.compareAndSwapMemory) {
+      await storage.putMemory(buildTarget(graft.target));
+    } else {
+      let cur = graft.target;
+      let applied = false;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        if (await storage.compareAndSwapMemory(cur, buildTarget(cur))) { applied = true; break; }
+        const latest = await storage.getMemory(cur.mem_id);
+        if (!latest || latest.deleted) break; // 目标已删：不复活
+        cur = latest;
+      }
+      // 多轮仍冲突：保留并发写者结果，不盲写覆盖（新行 graft_to 已落，反向缺失交完整性核对）
+      void applied;
+    }
   }
 
   // 层键沿用 Memory 字段名（content_l1..l6），与写入回执/Webhook 预览同一口径

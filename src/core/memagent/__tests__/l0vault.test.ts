@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { encryptL0, parseL0EnvelopeV2, deriveKek, kekIterOf, splitCipherTag, L0_KEK_ITER, MAX_KDF_ITER } from '../crypto.ts';
+import { encryptL0, parseL0EnvelopeV2, deriveKek, kekIterOf, splitCipherTag, decryptL0WithKey, L0_KEK_ITER, MAX_KDF_ITER } from '../crypto.ts';
 import { FileStorage } from '../fileStorage.ts';
 import { InMemoryStorage } from '../storage.ts';
 import type { Memory } from '../types.ts';
@@ -639,6 +639,15 @@ describe('P2-15/16：KEK 迭代数记录与防篡改边界', () => {
   it('deriveKek 拒绝越界迭代数（不把不可信文件的 iter 直接送进 PBKDF2）', async () => {
     await expect(deriveKek('pw', 'AAAAAAAAAAAAAAAAAAAAAA==', MAX_KDF_ITER + 1)).rejects.toMatchObject({ code: 'E_AUTH_L0' });
     await expect(deriveKek('pw', 'AAAAAAAAAAAAAAAAAAAAAA==', 1)).rejects.toMatchObject({ code: 'E_AUTH_L0' });
+  });
+});
+
+describe('BUG-09：解密路径错误码契约（2026-12-20）', () => {
+  it('信封 iv/tag 长度非法 → 抛 E_AUTH_L0，不是 Node 原生 TypeError', async () => {
+    // 篡改 v2 信封的 iv：只给 1 字节（合法应为 12），createDecipheriv 会抛原生错误。
+    const bad = JSON.stringify({ v: 2, alg: 'AES-256-GCM', iv: 'YQ==', tag: 'YQ==', ct: 'YQ==' });
+    const dek = new Uint8Array(32).fill(7);
+    await expect(decryptL0WithKey(bad, dek)).rejects.toMatchObject({ code: 'E_AUTH_L0' });
   });
 });
 

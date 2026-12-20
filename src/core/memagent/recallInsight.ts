@@ -1377,7 +1377,7 @@ Token 为本地字符预算估算（非 provider usage）；金额按全局参�
     if (Object.prototype.hasOwnProperty.call(st, k)) d.open = !!st[k];
     d.addEventListener('toggle', function () {
       st[k] = d.open;
-      try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {}
+      try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) { console.warn('recall_detail_fold_save_failed', e); }
     });
   });
   function mmAll(v) { boxes.forEach(function (d) { d.open = v; }); }

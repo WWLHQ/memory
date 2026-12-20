@@ -56,18 +56,14 @@ export class FilePendingStore implements PendingStore {
     return join(this.dir, `pending-${id}.json`);
   }
 
-  async enqueue(item: PendingWrite): Promise<void> {
-    await mkdir(this.dir, { recursive: true });
-    const payload = await this.codec.seal(JSON.stringify(item));
-    // 批次148（BUG-01）：入队必须与 patch() 走同一条原子路径（临时文件 + fsync + rename）。
-    // 旧实现直接 writeFile 到最终路径 —— 12s 的 l0:pendingWrites 状态轮询可能正好读到半截 JSON，
-    // 被 scan(true) 当「损坏」改名隔离，这条写入从此永不重放（静默丢数据）。
-    const path = this.pathOf(item.id);
+  /**
+   * BUG-13：enqueue 与 patch 共用的原子写路径——临时文件 + fsync + rename + 失败清理。
+   * 旧实现 patch 只 writeFile→rename、无 fsync，attempts/last_error/retry_not_before 是死信判定的
+   * 唯一依据，掉电后可能回退到旧值；enqueue 已有 fsync，两条路径语义不一致。
+   */
+  private async writeAtomicWithFsync(path: string, text: string): Promise<void> {
     const tmp = `${path}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    await writeFile(tmp, `${JSON.stringify({ schema: SEALED_SCHEMA, payload })}\n`, {
-      encoding: 'utf8',
-      mode: 0o600,
-    });
+    await writeFile(tmp, text, { encoding: 'utf8', mode: 0o600 });
     try {
       const fh = await open(tmp, 'r+');
       try {
@@ -81,6 +77,15 @@ export class FilePendingStore implements PendingStore {
       await unlink(tmp).catch(() => undefined);
       throw e;
     }
+  }
+
+  async enqueue(item: PendingWrite): Promise<void> {
+    await mkdir(this.dir, { recursive: true });
+    const payload = await this.codec.seal(JSON.stringify(item));
+    // 批次148（BUG-01）：入队必须与 patch() 走同一条原子路径（临时文件 + fsync + rename）。
+    // 旧实现直接 writeFile 到最终路径 —— 12s 的 l0:pendingWrites 状态轮询可能正好读到半截 JSON，
+    // 被 scan(true) 当「损坏」改名隔离，这条写入从此永不重放（静默丢数据）。
+    await this.writeAtomicWithFsync(this.pathOf(item.id), `${JSON.stringify({ schema: SEALED_SCHEMA, payload })}\n`);
   }
 
   /**
@@ -203,15 +208,8 @@ export class FilePendingStore implements PendingStore {
     }
     const merged = { ...item, ...patch };
     const payload = await this.codec.seal(JSON.stringify(merged));
-    const tmp = `${path}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    try {
-      await writeFile(tmp, `${JSON.stringify({ schema: SEALED_SCHEMA, payload })}\n`, { encoding: 'utf8', mode: 0o600 });
-      await rename(tmp, path);
-    } catch (e) {
-      // 批次148（QUAL-06）：写回失败时清掉半成品，别在队列目录里留不认识的文件。
-      await unlink(tmp).catch(() => undefined);
-      throw e;
-    }
+    // BUG-13：与 enqueue 同走 fsync 原子路径；写回失败由 writeAtomicWithFsync 清半成品。
+    await this.writeAtomicWithFsync(path, `${JSON.stringify({ schema: SEALED_SCHEMA, payload })}\n`);
   }
 
   async count(): Promise<number> {

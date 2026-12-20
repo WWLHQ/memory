@@ -3,6 +3,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { runMcpHttpServer, type McpHttpHandle } from '../mcpHttp.ts';
 import { InMemoryStorage } from '../storage.ts';
+import { InMemoryTokenStore } from '../tokenStore.ts';
 import { createTestVault } from './l0Kit.ts';
 
 const TOKEN = 'echo-receipt-test-token-0123456789';
@@ -146,5 +147,40 @@ describe('E0：回执签发与消费（真实 HTTP + 真实审计）', () => {
     const rows = (await storage.queryAudit({ action: 'echo_receipt' }))
       .filter((a) => (a.detail as { kind?: string }).kind === 'turn_continued');
     expect(rows.length).toBe(1);
+  });
+});
+
+describe('BUG-03：回执分支异常不挂起（注入失败 storage）', () => {
+  it('storage 读取抛错 → 回 500 internal_error，不静默挂起', async () => {
+    const storage = new InMemoryStorage();
+    const tokens = new InMemoryTokenStore();
+    const memberToken = tokens.mint({
+      user_id: 'rcpt-member', enterprise_id: 'e1', team_id: 't1',
+      scope_project_ids: ['P1'], created_by: 'admin',
+    }).token;
+    const handle = runMcpHttpServer({ port: 0, token: TOKEN, storage, tokenStore: tokens });
+    try {
+      const port = await handle.ready;
+      // 非 admin 令牌走 scopedStorageForAccount：构造视图时立即读取 storage.queryAudit 并 bind。
+      // 这里让该读取同步抛错（模拟存储/代理层异常），异常发生在 consumeEchoReceipt 之外，
+      // 只能由回执分支外层 try/catch 兜住 —— 旧实现会逃出 async IIFE 导致请求挂起。
+      Object.defineProperty(storage, 'queryAudit', {
+        configurable: true,
+        get() { throw new Error('E_TEST_STORAGE_POISONED'); },
+      });
+      const res = await fetch(`http://127.0.0.1:${port}/recall/01JABCDEFGHJKMNPQRSTVWXYZ0/receipt`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${memberToken}` },
+        body: JSON.stringify({ receipt_id: `rcp_${'a'.repeat(32)}`, kind: 'cited' }),
+        signal: AbortSignal.timeout(2000),
+      });
+      expect(res.status).toBe(500);
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(body.ok).toBe(false);
+      expect(body.status).toBe('internal_error');
+    } finally {
+      delete (storage as { queryAudit?: unknown }).queryAudit; // 还原原型方法
+      handle?.stop();
+    }
   });
 });

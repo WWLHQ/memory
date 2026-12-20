@@ -1,12 +1,19 @@
 // 批次147 源码契约（2026-12-18）：写入兜底队列的持久化、解锁重放与留痕。
 // 主进程 IPC handler 依赖 app/dialog 等运行时，无法在 vitest 直接调起，
 // 按项目既有 setupGate.test 口径，用源码断言钉住关键接线不可被移除。
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
-const main = () => read('src/electron/main.ts');
+// 批次161（QUAL-07 第三批）：registerL0Ipc 已从 main.ts 拆到 src/electron/ipc/l0Ipc.ts，
+// 契约扫描面 = main.ts + src/electron/ipc/*.ts（与 ipcChannels.test 同一口径）。
+const ipcSources = (): string => {
+  const dir = join(process.cwd(), 'src/electron/ipc');
+  return readdirSync(dir).filter((n) => n.endsWith('.ts')).sort()
+    .map((n) => read(`src/electron/ipc/${n}`)).join('\n');
+};
+const main = () => read('src/electron/main.ts') + '\n' + ipcSources();
 
 /**
  * 批次148（QUAL-03）：源码契约断言一律用「锚点 → 锚点」切片，不用字符数魔数。

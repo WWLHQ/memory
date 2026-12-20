@@ -1,7 +1,7 @@
 // T2 验收（提前规划的测试）：密码哈希与校验
 // 对应 specs/tasks/HOME-LOGIN.md T2 「验收（提前规划的测试）」
 import { describe, it, expect } from 'vitest';
-import { hashPassword, verifyPassword } from '../hash.ts';
+import { hashPassword, hashPasswordAsync, verifyPassword, verifyPasswordAsync } from '../hash.ts';
 
 const PLAIN = 'pass_001';
 
@@ -60,4 +60,20 @@ describe('verifyPassword（§4.1 校验 + 防时序）', () => {
     // 宽松守卫：主要防"错误路径显著更快/更慢"的粗粒度泄露；scrypt 同参 + timingSafeEqual 保证结构恒定
     expect(diffRatio).toBeLessThan(1.0);
   }, 30_000);
+});
+
+describe('RISK-03：异步 scrypt（hashPasswordAsync / verifyPasswordAsync）', () => {
+  it('异步哈希格式与同步版一致，两侧校验互通', async () => {
+    const h = await hashPasswordAsync(PLAIN);
+    expect(h).toMatch(/^[0-9a-f]+:[0-9a-f]+$/);
+    expect(verifyPassword(PLAIN, h)).toBe(true);
+    expect(await verifyPasswordAsync(PLAIN, h)).toBe(true);
+    expect(await verifyPasswordAsync('wrong', h)).toBe(false);
+  });
+
+  it('格式错误的 hash 不抛、返回 false（与同步版同语义）', async () => {
+    expect(await verifyPasswordAsync(PLAIN, 'not-a-hash')).toBe(false);
+    expect(await verifyPasswordAsync(PLAIN, '')).toBe(false);
+    expect(await verifyPasswordAsync(PLAIN, ':')).toBe(false);
+  });
 });

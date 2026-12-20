@@ -9,7 +9,7 @@
 //     每追加一条审计不再等于「整库 stringify + fsync + rename」（评审 P1-5 的写放大）。
 import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync, openSync, fsyncSync, closeSync, unlinkSync, statSync, linkSync, copyFileSync, truncateSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { L0BlobStore, L0BlobMeta } from './l0Store.ts';
+import type { L0Blob, L0BlobStore, L0BlobMeta } from './l0Store.ts';
 import { isSealedL0 } from './l0Store.ts';
 import type { AuditLogStats } from './auditLog.ts';
 import { atomicWriteFileSync } from './atomicFile.ts';
@@ -162,7 +162,11 @@ export class FileStorage implements StorageBackend {
         error: String(err?.message ?? e),
         ts: new Date().toISOString(),
       };
-      this.auditLog = new FileAuditLog(auditPath, { readonly: this.mode, maxBytes: opts.auditMaxBytes });
+      // BUG-06：只读镜像下第一次构造不会改名隔离原件，第二次按同样原因必然再抛。
+      // 传 emptyOnCorrupt 退化为可用空账本（损坏通知已写入 auditCorruption），兑现「不掀掉整个存储」的承诺。
+      this.auditLog = new FileAuditLog(auditPath, {
+        readonly: this.mode, maxBytes: opts.auditMaxBytes, emptyOnCorrupt: true,
+      });
     }
   }
 
@@ -652,6 +656,41 @@ export class FileStorage implements StorageBackend {
     return m;
   }
 
+  /** RISK-13（批次157）：put 之前快照旧 L0 密文与待删标记，供账本写盘失败时回滚 L0 副作用。 */
+  private async snapshotL0BeforePut(m: Memory): Promise<{
+    wroteNew: boolean; prev: L0Blob | null; prevPending: boolean; known: boolean;
+  }> {
+    const prevPending = this.pendingL0Deletes.has(m.mem_id);
+    if (!this.l0 || !m.content_l0_enc || !isSealedL0(m.content_l0_enc)) {
+      return { wroteNew: false, prev: null, prevPending, known: true };
+    }
+    let prev: L0Blob | null = null;
+    let known = true;
+    try {
+      prev = await this.l0.get(m.mem_id);
+    } catch {
+      known = false; // 旧密文未知：失败时不乱删，宁可留孤儿交完整性核对
+    }
+    return { wroteNew: true, prev, prevPending, known };
+  }
+
+  /** RISK-13：账本写盘失败 → 恢复旧 L0（无旧则删除新写密文），并还原 pendingL0Deletes 原状态 */
+  private async rollbackL0AfterFailedPut(
+    memId: string,
+    snap: { wroteNew: boolean; prev: L0Blob | null; prevPending: boolean; known: boolean },
+  ): Promise<void> {
+    if (snap.prevPending) this.pendingL0Deletes.add(memId);
+    else this.pendingL0Deletes.delete(memId);
+    if (!snap.wroteNew || !this.l0) return;
+    if (!snap.known) return;
+    try {
+      if (snap.prev) await this.l0.put(memId, snap.prev);
+      else await this.l0.delete(memId);
+    } catch {
+      // 回滚失败不覆盖原始记账错误；残留交完整性核对点名
+    }
+  }
+
   /** 非批量路径：账本已提交后才能删旧密文；失败保留待核对孤儿与重试标记。 */
   private async deleteL0AfterLedger(
     memId: string,
@@ -666,6 +705,7 @@ export class FileStorage implements StorageBackend {
   async putMemory(m: Memory, l0Meta?: L0BlobMeta): Promise<void> {
     this.assertWritable();
     if (!isSafeMemId(m.mem_id)) throw new Error('mem_id 形状非法（只允许字母/数字/._:-，且不得为原型键）');
+    const l0Snap = this.l0 ? await this.snapshotL0BeforePut(m) : null;
     const row = this.l0 ? await this.splitL0FromRow(m, l0Meta) : m;
     const cleanupAfterCommit = this.pendingL0Deletes.has(row.mem_id);
     const prev = this.doc.memories[row.mem_id];
@@ -676,7 +716,9 @@ export class FileStorage implements StorageBackend {
         else this.doc.memories[row.mem_id] = prev;
       }, { t: 'put', row });
     } catch (e) {
-      if (cleanupAfterCommit) this.pendingL0Deletes.delete(row.mem_id);
+      // RISK-13：账本写盘失败 → 回滚 L0 新密文（避免永不清理的孤儿/旧密文被覆盖）
+      if (l0Snap) await this.rollbackL0AfterFailedPut(row.mem_id, l0Snap);
+      else if (cleanupAfterCommit) this.pendingL0Deletes.delete(row.mem_id);
       throw e;
     }
     if (!this.batching && cleanupAfterCommit) await this.deleteL0AfterLedger(row.mem_id);
@@ -687,10 +729,14 @@ export class FileStorage implements StorageBackend {
     this.maybeReload();
     const current = this.doc.memories[expected.mem_id];
     if (!current || current.deleted || current.version !== expected.version || current.content !== expected.content) return false;
-    const row = this.l0 ? await this.splitL0FromRow(next) : next;
     this.maybeReload();
     const latest = this.doc.memories[expected.mem_id];
     if (!latest || latest.deleted || latest.version !== expected.version || latest.content !== expected.content) return false;
+    // BUG-07：两次 CAS 判定都通过后才写 L0。旧实现在第一次判定后、第二次判定前就
+    // splitL0FromRow（内部 l0.put 覆盖密文），第二次判定失败 return false 时 L0 已被新正文覆盖，
+    // 旧行的 has_l0 指向的密文与 L1 内容错位、旧原文永久丢失。判定失败绝不碰 L0。
+    const l0Snap = this.l0 ? await this.snapshotL0BeforePut(next) : null;
+    const row = this.l0 ? await this.splitL0FromRow(next) : next;
     const cleanupAfterCommit = this.pendingL0Deletes.has(row.mem_id);
     const prev = this.doc.memories[row.mem_id];
     this.doc.memories[row.mem_id] = row;
@@ -700,7 +746,8 @@ export class FileStorage implements StorageBackend {
         else this.doc.memories[row.mem_id] = prev;
       }, { t: 'put', row });
     } catch (e) {
-      if (cleanupAfterCommit) this.pendingL0Deletes.delete(row.mem_id);
+      if (l0Snap) await this.rollbackL0AfterFailedPut(row.mem_id, l0Snap);
+      else if (cleanupAfterCommit) this.pendingL0Deletes.delete(row.mem_id);
       throw e;
     }
     if (!this.batching && cleanupAfterCommit) await this.deleteL0AfterLedger(row.mem_id);

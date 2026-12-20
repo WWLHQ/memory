@@ -3,9 +3,11 @@
 //   · 原数据库 memories.l0.json = { version, items: { [mem_id]: { envelope, sealed_at } } }，只放 v2/v1 信封密文。
 //   · 各库文件各自原子写（写 tmp → fsync → rename）、各自 <path>.lock 建议性写锁（与 FileStorage 同口径）。
 //   · 只认密文：写入明文会被拒绝（E_L0_NOT_SEALED）——搬家不等于加密，绝不把明文当 L0 库存。
-import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { parseL0Envelope, parseL0EnvelopeV2 } from './crypto.ts';
+import { isSafeMemId } from '../../shared/memoryOwnership.ts';
+import { atomicWriteFileSync } from './atomicFile.ts';
 
 /** L0 元数据（归属/状态）：与信封一起落库；全部可选，旧数据缺省按「仅管理员」处理 */
 export interface L0BlobMeta {
@@ -117,7 +119,8 @@ interface L0Doc {
 }
 
 const L0_DOC_VERSION = 1;
-const emptyDoc = (): L0Doc => ({ version: L0_DOC_VERSION, items: {} });
+// BUG-08：items 用无原型对象，杜绝 `__proto__`/`constructor`/`prototype` 类 mem_id 改写原型。
+const emptyDoc = (): L0Doc => ({ version: L0_DOC_VERSION, items: Object.create(null) as Record<string, L0Blob> });
 
 /** 只接受能解析出内容的 v2（推荐）或 v1（遗留待迁移）信封 */
 export function isSealedL0(raw: string): boolean {
@@ -126,7 +129,10 @@ export function isSealedL0(raw: string): boolean {
 }
 
 function assertMemId(mem_id: string): void {
-  if (typeof mem_id !== 'string' || !mem_id.trim()) throw new Error('E_L0_BAD_MEM_ID: L0 库写入缺少 mem_id');
+  // BUG-08：与 FileStorage 同口径——拒绝原型键/越界 id，不再只校验非空字符串。
+  if (!isSafeMemId(mem_id)) {
+    throw new Error('E_L0_BAD_MEM_ID: L0 库 mem_id 非法（只允许字母数字 ._:-，且不得为原型键）');
+  }
 }
 
 export interface FileL0BlobStoreOptions {
@@ -285,9 +291,11 @@ export class FileL0BlobStore implements L0BlobStore {
     // → shouldRetryL0AfterCorrupt 为真 → 换空库启动 → 所有历史 L0 原文「看不见了」
     // （文件还在 .corrupt 里，但 L1 行的 has_l0 全指向空库）。这与「单条坏了不该拖垮全库」相悖。
     // 现在：坏条目跳过并计数留痕，好条目照常可用；只有整文件不可解析/根形状非法才整体隔离。
-    const items: Record<string, L0Blob> = {};
+    const items: Record<string, L0Blob> = Object.create(null) as Record<string, L0Blob>;
     const skipped: string[] = [];
     for (const [id, blob] of Object.entries(doc.items ?? {})) {
+      // BUG-08：加载时过滤非法 mem_id（含原型键），与 FileStorage 同口径。
+      if (!isSafeMemId(id)) { skipped.push(id); continue; }
       const b = normalizeL0Blob(blob);
       if (!b) {
         skipped.push(id);
@@ -316,16 +324,9 @@ export class FileL0BlobStore implements L0BlobStore {
   }
 
   private persist(): void {
-    const tmp = `${this.filePath}.tmp`;
-    writeFileSync(tmp, JSON.stringify(this.doc), { encoding: 'utf8', mode: this.fileMode });
-    const fd = openSync(tmp, 'r+');
-    try {
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    renameSync(tmp, this.filePath);
-    try { chmodSync(this.filePath, this.fileMode); } catch { /* Windows 权限尽力而为 */ }
+    // BUG-12：收敛到 atomicFile.ts 的唯一临时名 + 失败清理 + 目录 fsync + rename 前 chmod。
+    // 旧实现固定 `${file}.tmp`、失败残留、rename 后 chmod、无目录 fsync，弱于记忆库且残留垃圾。
+    atomicWriteFileSync(this.filePath, JSON.stringify(this.doc), { mode: this.fileMode });
   }
 
   private touch(): void {
@@ -344,6 +345,8 @@ export class FileL0BlobStore implements L0BlobStore {
   }
 
   async get(mem_id: string): Promise<L0Blob | null> {
+    // BUG-08：非法 mem_id（含原型键）一律视为不存在，不触碰原型链。
+    if (!isSafeMemId(mem_id)) return null;
     const blob = this.doc.items[mem_id];
     return blob ? { ...blob } : null;
   }
@@ -351,6 +354,7 @@ export class FileL0BlobStore implements L0BlobStore {
   async getAll(mem_ids: readonly string[]): Promise<Map<string, string>> {
     const out = new Map<string, string>();
     for (const id of mem_ids) {
+      if (!isSafeMemId(id)) continue; // BUG-08
       const blob = this.doc.items[id];
       if (blob) out.set(id, blob.envelope);
     }
@@ -386,6 +390,7 @@ export class FileL0BlobStore implements L0BlobStore {
 
   deleteNow(mem_id: string): void {
     this.assertWritable();
+    if (!isSafeMemId(mem_id)) return; // BUG-08：非法 id 幂等忽略，不触碰原型链
     const prev = this.doc.items[mem_id];
     if (prev === undefined) return; // 幂等
     delete this.doc.items[mem_id];

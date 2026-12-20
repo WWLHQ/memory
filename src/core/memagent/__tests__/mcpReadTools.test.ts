@@ -139,9 +139,9 @@ describe('runGetMemoryTool', () => {
     expect(missing).toEqual({ ok: false, item: null, reason: '记忆不存在' });
   });
 
-  it('越界项目 → 拒绝；缺 mem_id → -32602', async () => {
-    await expect(runGetMemoryTool(storage, { mem_id: 'mem_p2' }, SCOPED_P1))
-      .rejects.toThrow(/作用域不含项目 P2/);
+  it('越界项目 → 统一回落「记忆不存在」（QUAL-06：不回显越界项目名）；缺 mem_id → -32602', async () => {
+    const outOfScope = await runGetMemoryTool(storage, { mem_id: 'mem_p2' }, SCOPED_P1);
+    expect(outOfScope).toEqual({ ok: false, item: null, reason: '记忆不存在' });
     await expect(runGetMemoryTool(storage, {}, FULL_ACCOUNT)).rejects.toBeInstanceOf(McpToolError);
   });
 });

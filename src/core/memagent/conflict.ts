@@ -381,19 +381,40 @@ export async function coreResolveConflict(
   };
 
   if (!dryRun) {
-    await storage.putMemory(nextOld);
-    await storage.putMemory(nextNew);
-    if (merged) {
-      await storage.putMemory(merged);
-      await auditWrite(storage, request_id, 'merge', {
-        ...pairDetail, merged_mem_id: merged.mem_id, pending: false,
+    // RISK-08（批次157）：多条 putMemory 任一步失败时补偿回滚已写行，
+    // 不允许留下「旧值已归档、新值未归档、conflict_id 已清」的半态；回滚失败保留原错上抛。
+    let wroteOld = false;
+    let wroteNew = false;
+    let wroteMerged = false;
+    try {
+      await storage.putMemory(nextOld);
+      wroteOld = true;
+      await storage.putMemory(nextNew);
+      wroteNew = true;
+      if (merged) {
+        await storage.putMemory(merged);
+        wroteMerged = true;
+        await auditWrite(storage, request_id, 'merge', {
+          ...pairDetail, merged_mem_id: merged.mem_id, pending: false,
+        }, now, projectId);
+      }
+      await auditWrite(storage, request_id, 'conflict_resolve', {
+        ...pairDetail,
+        ...(merged ? { merged_mem_id: merged.mem_id } : {}),
+        pending: false, resolved: true,
       }, now, projectId);
+    } catch (e) {
+      if (wroteMerged && merged) {
+        try { await storage.deleteMemory(merged.mem_id); } catch { /* 保留原始错误 */ }
+      }
+      if (wroteNew) {
+        try { await storage.putMemory(newM); } catch { /* 保留原始错误 */ }
+      }
+      if (wroteOld) {
+        try { await storage.putMemory(oldM); } catch { /* 保留原始错误 */ }
+      }
+      throw e;
     }
-    await auditWrite(storage, request_id, 'conflict_resolve', {
-      ...pairDetail,
-      ...(merged ? { merged_mem_id: merged.mem_id } : {}),
-      pending: false, resolved: true,
-    }, now, projectId);
   }
 
   return {

@@ -324,6 +324,23 @@ describe('Webhook ingest 主通道（§19.3）', () => {
     expect(webhook.lookupByHash(r2.hash!)?.mem_id).toBe('mem_retry');
   });
 
+  it('BUG-10：非法 event.ts 回落服务器时间，审计 ts 为有限数（不写 null/NaN 脏行）', async () => {
+    const { webhook, storage } = makeWebhook();
+    const r = await webhook.ingest({
+      content: 'BUG-10 非法时间测试：这条事件带畸形 ts，审计时间必须回落到服务器当前时间而不是 NaN',
+      project_id: 'P1', source_agent: 'workbuddy', ts: 'not-a-date',
+    } as IngestEvent);
+    expect(r.ok).toBe(true);
+    // 回执 ts 本身是合法 ISO 字符串
+    expect(Number.isFinite(Date.parse(r.ts))).toBe(true);
+    // 审计行 ts 是有限数（NaN 会被 JSON.stringify 写成 null）
+    const audits = await storage.queryAudit({ action: 'write' });
+    const row = audits.find((a) => String((a.detail as { source?: string })?.source) === 'webhook');
+    expect(row).toBeDefined();
+    expect(typeof row!.ts).toBe('number');
+    expect(Number.isFinite(row!.ts)).toBe(true);
+  });
+
   it('ingest 事件缺 project_id → 500（refinePipeline 校验）', async () => {
     const { webhook } = makeWebhook();
     // project_id 缺失：refinePipeline 仍被调用，coreWrite 会处理

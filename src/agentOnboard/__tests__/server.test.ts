@@ -306,6 +306,26 @@ test('2026-12-05：member 不能 configure/test/discover 他租户同名卡片�
   }
 });
 
+test('BUG-04：member 请求畸形百分号路径（%ZZ）不挂起、不抛未处理拒绝（safeDecode 兜底）', async () => {
+  const s = fakeSessions();
+  const h = await createServer({ port: 0, dataFile: tmpData(), probe: probeOk, getSession: s.getSession });
+  try {
+    // 先建一张 a1 卡片，确保 member 走 ownsExistingCard 分支（旧实现在此 decodeURIComponent 抛 URIError）
+    await fetch(h.url + '/agents', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-session-id': s.adminSid }, body: JSON.stringify(VALID),
+    });
+    // 畸形路径 + member 会话：必须在合理时间内返回响应，而不是连接挂起
+    const res = await Promise.race([
+      fetch(h.url + '/agents/%ZZ/test', { method: 'POST', headers: { 'x-session-id': s.memberSid } }),
+      new Promise<never>((_, rej) => setTimeout(() => rej(new Error('请求挂起：畸形路径未返回')), 3000)),
+    ]);
+    assert.ok(res.status >= 200 && res.status < 600, '应返回正常 HTTP 状态码');
+    assert.ok((await res.json()).ok === false, '畸形卡片名应走业务层「不存在」拒绝');
+  } finally {
+    await h.stop();
+  }
+});
+
 test('批次26 P0-5：GET /audit 脱敏本机安装路径（不泄露 Windows/Unix 用户目录）', async () => {
   const s = fakeSessions();
   const localReason = `命中本机安装证据：C:\\Users\\whoami\\AppData\\Local\\Programs\\agent\\bin，/home/whoami/.local/bin`;

@@ -681,6 +681,12 @@ describe('批次 RAG T4：明细页统计汇总 + #hit-n 锚点 + 就地反馈',
     expect(html).toContain('折叠状态只写本机');
   });
 
+  it('QUAL-05：localStorage 写失败不再空 catch（输出告警，不静默吞掉）', () => {
+    const html = page(recallResult());
+    expect(html).toContain('recall_detail_fold_save_failed');
+    expect(html).toContain('console.warn');
+  });
+
   it('T4-6 页面不引外部资源、不含令牌与查询外泄面', () => {
     const html = page(recallResult());
     expect(html).not.toMatch(/<script[^>]+src=/);

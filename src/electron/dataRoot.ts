@@ -8,6 +8,7 @@ import {
 } from 'node:fs';
 import { dirname, join, normalize, posix, win32 } from 'node:path';
 import { AUDIT_FILE_NAME } from '../core/memagent/auditLog.ts';
+import { atomicWriteFileSync } from '../core/memagent/atomicFile.ts';
 import {
   DATA_SUBDIRS, DIR_PLACEMENT, FILE_PLACEMENT, LEGACY_LIBRARY_SUBDIR,
   classifiedDir, classifiedPath, subdirForFile,
@@ -219,17 +220,10 @@ export function readDataRootPointer(file: string): DataRootPointerRead {
   }
 }
 
-/** 原子写指针（tmp → rename），父目录不存在时创建 */
+/** 原子写指针：收敛到内核唯一原子写实现（唯一临时名 + fsync + 失败清理）；父目录不存在时创建 */
 export function writeDataRootPointer(file: string, pointer: DataRootPointer): void {
   mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
-  writeFileSync(tmp, JSON.stringify(pointer, null, 2), 'utf8');
-  try {
-    renameSync(tmp, file);
-  } catch (e) {
-    try { unlinkSync(tmp); } catch { /* ignore */ }
-    throw e;
-  }
+  atomicWriteFileSync(file, JSON.stringify(pointer, null, 2));
 }
 
 /** 迁移完成（无错误）后清除 migrateFrom/migrateOverwrite，避免每次启动重复扫描 */

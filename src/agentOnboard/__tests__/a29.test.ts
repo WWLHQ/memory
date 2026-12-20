@@ -31,11 +31,11 @@ function validCard(name = 'deepseek harness', priority: Priority = 'P0'): AgentC
   };
 }
 
-test('A29 审计真实持久：新实例从 store 回放，不再重启即丢', () => {
+test('A29 审计真实持久：新实例从 store 回放，不再重启即丢', async () => {
   const store = memoryStore();
   const svc = new AgentOnboardService(null, { probe: probeOk, auditStore: store });
   svc.configure(validCard());
-  svc.testConnect('deepseek harness');
+  await svc.testConnect('deepseek harness');
   assert.equal(svc.getAudit().length, 2);
   assert.equal(store.rows.length, 2);
 
@@ -67,14 +67,14 @@ test('A29 重复配置（大小写/空白不同）只更新同一条，不刷出
   assert.equal(svc.cards.get('DeepSeek Harness')!.rev, 2, '重复写入 rev 递增');
 });
 
-test('A29 重复一键接入 = 更新同一条，保留已轮换密钥', () => {
+test('A29 重复一键接入 = 更新同一条，保留已轮换密钥', async () => {
   const svc = new AgentOnboardService(null, { probe: probeOk });
-  svc.oneClickOnboard([{ name: 'Codex', priority: 'P2', signal: 'mcp' }]);
+  await svc.oneClickOnboard([{ name: 'Codex', priority: 'P2', signal: 'mcp' }]);
   const rotated = svc.rotateKey('Codex');
   assert.equal(rotated.ok, true);
   const keyTail = rotated.card!.keyTail;
 
-  svc.oneClickOnboard([{ name: 'codex', priority: 'P2', signal: 'proc' }]);
+  await svc.oneClickOnboard([{ name: 'codex', priority: 'P2', signal: 'proc' }]);
   assert.equal(svc.cards.size, 1);
   const card = svc.cards.get('Codex')!;
   assert.equal(card.keyTail, keyTail, '再次发现不得抹掉已有密钥');

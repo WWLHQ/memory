@@ -31,6 +31,20 @@ describe('FileStorage（桌面 P0 主源 · 零依赖纯文件）', () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+  it('BUG-06：只读镜像 + 全行损坏的审计账本 → 构造不抛（降级为空账本，记忆库仍可读）', async () => {
+    // 写一份记忆库让 FileStorage 有内容可读
+    const seed = new FileStorage(db);
+    await seed.putMemory(mem('m1', { content: '可读取的正文' }));
+    seed.close();
+    // 审计账本全是不可解析的行；只读模式不改名隔离原件
+    writeFileSync(join(dir, 'audit.jsonl'), 'not-json\n{broken}\n');
+    let mirror: FileStorage | null = null;
+    expect(() => { mirror = new FileStorage(db, { readonly: true }); }).not.toThrow();
+    // 降级后审计是可用空账本：查询不抛、返回空
+    expect(await mirror!.queryAudit({})).toEqual([]);
+    mirror!.close();
+  });
+
   it('空库 → listMemories/queryAudit 空', async () => {
     const s = new FileStorage(db);
     expect(await s.listMemories({})).toEqual([]);
@@ -399,6 +413,28 @@ describe('FileStorage · 写盘失败不静默丢批（批次25 P0-6）', () => 
     expect(await s.getMemory('m1')).not.toBeNull();
     expect(s.size).toBe(1);
     expect(await l0.get('m1')).not.toBeNull();
+    unblock();
+  });
+
+  it('RISK-13：putMemory 账本写盘失败 → 回滚新写 L0 密文并恢复旧密文（不留孤儿）', async () => {
+    const l0 = new InMemoryL0BlobStore();
+    const s = new FileStorage(db, { l0 });
+    await s.putMemory(mem('m1', { content: 'old', content_l0_enc: ENV_FOR_STORAGE_TEST }));
+    const oldBlob = await l0.get('m1');
+    expect(oldBlob).not.toBeNull();
+    const newEnv = '{"v":2,"alg":"AES-256-GCM","iv":"bmV3","tag":"bmV3","ct":"bmV3"}';
+    block();
+    await expect(s.putMemory(mem('m1', { content: 'new', content_l0_enc: newEnv }))).rejects.toThrow(/E(PERM|ISDIR)/);
+    expect(await l0.get('m1')).toEqual(oldBlob); // 旧密文完整还原，新密文不残留
+    unblock();
+  });
+
+  it('RISK-13：首次写入带密文的行失败 → L0 不残留孤儿密文', async () => {
+    const l0 = new InMemoryL0BlobStore();
+    const s = new FileStorage(db, { l0 });
+    block();
+    await expect(s.putMemory(mem('mx', { content: 'new', content_l0_enc: ENV_FOR_STORAGE_TEST }))).rejects.toThrow(/E(PERM|ISDIR)/);
+    expect(await l0.get('mx')).toBeNull();
     unblock();
   });
 

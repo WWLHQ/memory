@@ -153,7 +153,8 @@ export async function runGetMemoryTool(
   const m = await storage.getMemory(id.trim());
   if (!m || m.deleted) return { ok: false, item: null, reason: '记忆不存在' };
   if (!projectInScope(account, m.project_id)) {
-    throw new McpToolError(`当前 MCP 令牌作用域不含项目 ${m.project_id}（三池可见性校验，D6-2）`);
+    // QUAL-06（批次158）：越权不抛含真实 project_id 的错误，统一回落为「记忆不存在」（不暴露越界项目名）
+    return { ok: false, item: null, reason: '记忆不存在' };
   }
   return { ok: true, item: toMemoryView(m) };
 }
