@@ -30,6 +30,8 @@ export interface MonitorStats {
   writeRate: { rate: number | null; success: number; filtered: number; failed: number; since: number } | null;
   /** 全量内容指纹核对：与落盘 sha256 不一致的条数（持久问题，非 24h 窗口） */
   checksumFail: number | null;
+  /** B-12：账本不可读时的诊断原因；null = 最近一次扫描成功（checksumFail 才有数字意义） */
+  checksumError: string | null;
 }
 
 interface ProbeDeps {
@@ -125,13 +127,29 @@ async function computeWriteRate(): Promise<NonNullable<MonitorStats['writeRate']
   return { ...classifyWriteRows(rows), since };
 }
 
-/** 全量内容指纹核对：逐条对内存 content 重算 sha256 与落盘 sha256 比对，不一致即校验异常 */
-function computeChecksumFail(): number {
-  const p = join(deps!.ledgerDir, 'memories.db.json');
-  if (!existsSync(p)) return 0;
+/** B-12：账本不可读时的诊断（null = 最近一次扫描成功） */
+let cacheChecksumError: string | null = null;
+
+/**
+ * B-12 纯函数：核对某一目录下 memories.db.json 的内容指纹。
+ * 返回 fail=null + error 表示「没读到 / 没解析成功」，与 fail=0（真的扫完全部一致）严格区分；
+ * 绝不把异常折叠成 0 —— 否则监控页会把数据损坏显示成健康。
+ */
+export function checksumFailOf(ledgerDir: string): { fail: number | null; error: string | null } {
+  const p = join(ledgerDir, 'memories.db.json');
+  if (!existsSync(p)) return { fail: null, error: `账本不存在：${p}` };
   try {
-    const db = JSON.parse(readFileSync(p, 'utf8'));
-    const mems: unknown[] = Array.isArray(db.memories) ? db.memories : Object.values(db.memories ?? {});
+    const db = JSON.parse(readFileSync(p, 'utf8')) as unknown;
+    if (!db || typeof db !== 'object' || Array.isArray(db)) {
+      return { fail: null, error: '账本结构非法：顶层必须是 JSON 对象' };
+    }
+    const rawMems = (db as { memories?: unknown }).memories;
+    if (rawMems !== undefined && rawMems !== null && typeof rawMems !== 'object') {
+      return { fail: null, error: '账本结构非法：memories 必须是数组或对象' };
+    }
+    const mems: unknown[] = Array.isArray(rawMems)
+      ? rawMems
+      : Object.values((rawMems ?? {}) as Record<string, unknown>);
     let fail = 0;
     for (const m of mems) {
       const mem = m as { content?: unknown; sha256?: unknown };
@@ -140,16 +158,28 @@ function computeChecksumFail(): number {
         if (h !== mem.sha256) fail++;
       }
     }
-    return fail;
-  } catch {
-    return 0;
+    return { fail, error: null };
+  } catch (e) {
+    return { fail: null, error: `账本读取/解析失败：${(e as Error)?.message ?? String(e)}` };
   }
 }
 
+/** 全量内容指纹核对（带慢计算缓存）：异常一律落 null + 诊断，只有扫完才给数字 */
+function computeChecksumFail(): number | null {
+  const r = checksumFailOf(deps!.ledgerDir);
+  cacheChecksumError = r.error;
+  return r.fail;
+}
+
 async function ensureSlow(): Promise<void> {
+  // Q-03：resetAgentProbeState 会把 deps 置 null——initAgentProbe 触发的异步 ensureSlow
+  // 此刻才到达时直接跳过，不再产生 unhandled rejection（deps 为 null = 未初始化，无数据可算）
+  if (!deps) return;
   const now = Date.now();
   if (now - lastSlow >= SLOW_COMPUTE_MS || cacheWriteRate === null) {
     cacheWriteRate = await computeWriteRate();
+    // Q-03：await 期间 deps 可能已被 reset 置 null——复查后再碰同步慢计算
+    if (!deps) return;
     cacheChecksum = computeChecksumFail();
     lastSlow = now;
   }
@@ -186,6 +216,7 @@ async function persistProbe(now: number): Promise<void> {
         avgLatencyMs: s.agent.avgLatencyMs,
         writeRate: s.writeRate,
         checksumFail: s.checksumFail,
+        checksumError: s.checksumError,
         windowSamples: s.agent.windowSamples,
       },
     } as never);
@@ -210,6 +241,30 @@ export function getMonitorStats(): MonitorStats {
     },
     writeRate: cacheWriteRate,
     checksumFail: cacheChecksum,
+    checksumError: cacheChecksumError,
+  };
+}
+
+/**
+ * R-03：在途保护调度器——上一轮未结束时跳过本轮触发，杜绝重叠执行与乱序覆盖；
+ * 异常统一 catch，不再产生未处理拒绝。抽成纯函数便于单测与变异验证。
+ */
+export function createProbeScheduler(runTick: () => Promise<void>): {
+  /** 返回 true=本轮真正启动；false=上一轮仍在途被跳过 */
+  trigger: () => boolean;
+  readonly inFlight: boolean;
+} {
+  let inFlight = false;
+  return {
+    trigger: () => {
+      if (inFlight) return false;
+      inFlight = true;
+      void runTick()
+        .catch(() => { /* 拨测失败不冒泡：下轮重试，状态保持上一轮快照 */ })
+        .finally(() => { inFlight = false; });
+      return true;
+    },
+    get inFlight() { return inFlight; },
   };
 }
 
@@ -218,8 +273,29 @@ export function initAgentProbe(d: ProbeDeps): void {
   deps = d;
   void ensureSlow().then(() => {
     if (!timer) {
-      timer = setInterval(() => { void tick(); }, PROBE_INTERVAL_MS);
+      // R-03：递归调度代替固定 interval——上一轮 tick 完全结束（含异常）后才排下一轮
+      const scheduler = createProbeScheduler(() => tick());
+      timer = setInterval(() => { scheduler.trigger(); }, PROBE_INTERVAL_MS);
       timer.unref?.();
     }
   });
+}
+
+/**
+ * Q-03：显式重置接口——模块级可变单例（deps/timer/samples/熔断机/缓存）在测试并发、
+ * 热重装或重新初始化时会跨用例泄漏。调用后模块回到「未初始化」态，可再次 initAgentProbe。
+ * 生产代码只在关停/重新装配时调用；测试在 beforeEach/afterEach 调用。
+ */
+export function resetAgentProbeState(): void {
+  if (timer) { clearInterval(timer); timer = null; }
+  deps = null;
+  round = 0;
+  samples = [];
+  circuit = 'CLOSED';
+  failStreak = 0;
+  openSince = 0;
+  cacheWriteRate = null;
+  cacheChecksum = null;
+  cacheChecksumError = null;
+  lastSlow = 0;
 }

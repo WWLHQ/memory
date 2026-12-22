@@ -114,11 +114,20 @@ function tokenMatches(given: string, expected: string): boolean {
   return timingSafeEqual(a, b);
 }
 
-function readBody(req: IncomingMessage, max: number): Promise<string> {
+export function readBody(req: IncomingMessage, max: number, drainTimeoutMs = 2000): Promise<string> {
   return new Promise((ok, fail) => {
     let size = 0;
     let tooLarge = false;
+    let settled = false;
+    let drainTimer: ReturnType<typeof setTimeout> | undefined;
     const chunks: Buffer[] = [];
+    const settle = (fn: () => void): void => {
+      if (settled) return;
+      settled = true;
+      if (drainTimer) clearTimeout(drainTimer);
+      fn();
+    };
+    const failTooLarge = (): void => settle(() => fail(new Error('E_BODY_TOO_LARGE')));
     req.on('data', (chunk: Buffer) => {
       // 超限后不再缓存，但继续把流读干净——否则 req.destroy() 会让客户端只看到连接重置，
       // 而不是我们准备好的 413 文案。
@@ -127,17 +136,22 @@ function readBody(req: IncomingMessage, max: number): Promise<string> {
       if (size > max) {
         tooLarge = true;
         chunks.length = 0;
+        // 客户端可能一直不结束请求体；排空超时也结束 Promise，避免请求对象长期滞留。
+        drainTimer = setTimeout(failTooLarge, drainTimeoutMs);
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
-      if (tooLarge) fail(new Error('E_BODY_TOO_LARGE'));
-      else ok(Buffer.concat(chunks).toString('utf8'));
+      if (tooLarge) failTooLarge();
+      else settle(() => ok(Buffer.concat(chunks).toString('utf8')));
     });
     req.on('error', (e) => {
-      if (!tooLarge) fail(e);
+      if (tooLarge) failTooLarge();
+      else settle(() => fail(e));
     });
+    req.on('aborted', failTooLarge);
+    req.on('close', failTooLarge);
   });
 }
 

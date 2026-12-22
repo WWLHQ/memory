@@ -14,7 +14,7 @@
     "test": "vitest run",
     "test:tools": "node --test tools/__tests__/*.test.mjs",
     "test:gate": "node tools/test-gate.mjs",
-    "test:coverage": "vitest run --coverage",
+    "test:coverage": "vitest run --coverage --maxWorkers=1",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.electron.json",
     "dev": "node tools/dev.mjs",

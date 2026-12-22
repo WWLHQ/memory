@@ -211,3 +211,43 @@ describe('批次163：scheduleService 行为契约', () => {
     expect(storage.queryAudit).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('R-04：start 幂等 + stop 清理', () => {
+  it('start 两次只排一轮定时器（bootstrap:schedule-created 只记一次）；stop 后可重新 start', () => {
+    vi.useFakeTimers();
+    try {
+      const { storage } = makeStorage();
+      const { svc, mlog } = makeService({ storage, env: {} });
+      svc.start();
+      svc.start(); // 重复调用必须被忽略（R-04 幂等）
+      const created = mlog.mock.calls.filter(([step]) => step === 'bootstrap:schedule-created');
+      expect(created).toHaveLength(1);
+      const dup = mlog.mock.calls.filter(([step]) => step === 'schedule:start-duplicate');
+      expect(dup).toHaveLength(1);
+      // stop 后重建定时器：再次 start 不再报 duplicate
+      svc.stop();
+      svc.start();
+      expect(mlog.mock.calls.filter(([step]) => step === 'bootstrap:schedule-created')).toHaveLength(2);
+      svc.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stop 清掉 first 与 interval 句柄：tick 不再被定时触发', () => {
+    vi.useFakeTimers();
+    try {
+      const { storage } = makeStorage();
+      const calls: string[] = [];
+      const { svc } = makeService({ storage, runners: allOkRunners(calls) });
+      svc.start();
+      vi.advanceTimersByTime(120_000); // 越过 first delay，首次 tick 触发
+      svc.stop();
+      const ranAfterStop = calls.length;
+      vi.advanceTimersByTime(600_000); // stop 后推进 10 分钟：不得再有新 tick
+      expect(calls.length).toBe(ranAfterStop);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

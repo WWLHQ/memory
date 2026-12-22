@@ -114,16 +114,43 @@ function sanitizeAuditEntries(entries: AuditEntry[]): AuditEntry[] {
   return entries.map((e) => walk(e, 0) as AuditEntry);
 }
 
-function loadState(dataFile: string): PersistedState {
+/**
+ * B-05：读取持久化状态。仅「文件不存在」是可接受的空状态；
+ * 解析失败 / 权限错误 / 结构非法必须 fail-closed——把损坏原件隔离备份后抛错，
+ * 绝不能以空状态启动，否则首次写入会静默覆盖掉已有卡片与审计（不可恢复的数据丢失）。
+ */
+function loadState(dataFile: string, onLog: (scope: string, action: string, detail?: Record<string, unknown>) => void): PersistedState {
+  if (!existsSync(dataFile)) return { cards: {}, audit: [] };
+  let parsed: Partial<PersistedState>;
   try {
-    if (existsSync(dataFile)) {
-      const raw = JSON.parse(readFileSync(dataFile, 'utf-8')) as Partial<PersistedState>;
-      return { cards: raw.cards || {}, audit: raw.audit || [] };
-    }
-  } catch {
-    /* 损坏则忽略，从空开始 */
+    parsed = JSON.parse(readFileSync(dataFile, 'utf-8')) as Partial<PersistedState>;
+  } catch (e) {
+    throw quarantineAndFail('read_or_parse', dataFile, e, onLog);
   }
-  return { cards: {}, audit: [] };
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)
+    || (parsed.cards !== undefined && (typeof parsed.cards !== 'object' || parsed.cards === null || Array.isArray(parsed.cards)))
+    || (parsed.audit !== undefined && !Array.isArray(parsed.audit))) {
+    throw quarantineAndFail('invalid_shape', dataFile, new Error('状态结构非法'), onLog);
+  }
+  return { cards: parsed.cards || {}, audit: parsed.audit || [] };
+}
+
+/** 把损坏/不可读的账本隔离为 .corrupt-<ts>.bak，返回可直接抛出的错误。 */
+function quarantineAndFail(
+  reason: string, dataFile: string, cause: unknown,
+  onLog: (scope: string, action: string, detail?: Record<string, unknown>) => void,
+): Error {
+  const backup = `${dataFile}.corrupt-${Date.now()}.bak`;
+  try {
+    copyFileSync(dataFile, backup);
+    try { chmodSync(backup, 0o600); } catch { /* 平台不支持 chmod 时保留默认权限 */ }
+  } catch (e) {
+    onLog('onboarding', 'state_quarantine_failed', { backup, error: String((e as Error)?.message ?? e) });
+  }
+  onLog('onboarding', 'state_load_failed_closed', {
+    reason, backup, error: String((cause as Error)?.message ?? cause),
+  });
+  return new Error(`Agent 接入状态文件损坏或不可读（${reason}），已隔离备份至 ${backup}，拒绝以空状态启动以防覆盖历史数据`);
 }
 
 export interface RunningServer {
@@ -166,7 +193,7 @@ export function createServer({
 } = {}): Promise<RunningServer> {
   const log = onLog ?? (() => {});
   const service = new AgentOnboardService(null, { probe: probe ?? createHostAgentProbe(), keyHasher: sha256Hex });
-  const saved = loadState(dataFile);
+  const saved = loadState(dataFile, log);
   let legacyPlaintext = false;
   for (const [k, raw] of Object.entries(saved.cards)) {
     if (typeof raw.apiKeyPlaintext === 'string' && raw.apiKeyPlaintext) legacyPlaintext = true;
@@ -246,7 +273,52 @@ export function createServer({
       res.end();
       return;
     }
-    // P2-18：GET 是纯读——不得因读取触发 persist() 写盘（包括空状态/旧明文迁移后的无改动读）。
+    // R-01：会话/权限闸门先于请求体读取——匿名或过期会话的大请求体不再被读取/缓存（防内存与 I/O 放大）。
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    const parts = url.pathname.split('/').filter(Boolean); // ['agents', ':name', 'test']
+
+    // 批次26-A P0-5：写端点会话闸门（x-session-id 经 home server 会话真源校验；不信任渲染层自报角色）。
+    // 未接会话真源（getSession 缺省）= 无法校验 → 写端点一律拒绝（fail-closed，绝不退回匿名可写）。
+    let requestCtx: TenantContext | null = null;
+    if (req.method === 'POST' || req.method === 'DELETE') {
+      const sidHeader = req.headers['x-session-id'];
+      const sid = Array.isArray(sidHeader) ? sidHeader[0] : sidHeader;
+      const ctx = getSession ? getSession(sid) : null;
+      requestCtx = ctx;
+      const destructive = req.method === 'DELETE'
+        || (req.method === 'POST' && parts[0] === 'agents' && (parts[2] === 'rotate-key' || parts[2] === 'revoke-key'));
+      if (!ctx) {
+        log('onboarding', 'auth_rejected', { path: url.pathname, method: req.method, reason: 'no_session' });
+        res.statusCode = 401;
+        res.end(JSON.stringify({ ok: false, error: '需要登录后操作（会话缺失或已过期）' }));
+        // 拒绝后立即断开，防止客户端继续推流占用连接
+        req.resume();
+        return;
+      }
+      if (destructive && ctx.role !== 'admin') {
+        log('onboarding', 'auth_rejected', { path: url.pathname, method: req.method, reason: 'admin_required', user_id: ctx.user_id });
+        res.statusCode = 403;
+        res.end(JSON.stringify({ ok: false, error: '轮换/撤销密钥与删除卡片需管理员账号' }));
+        req.resume();
+        return;
+      }
+    } else if (req.method === 'GET' && (parts[0] === 'audit' || parts[0] === 'agents') && getSession) {
+      // 批次49 P1-10：读取端点同样需要真实会话（卡片含密钥哈希尾号，审计含接入历史）。
+      // 未接会话真源（独立/测试模式）= 保持旧行为；桌面装配已注入 getSession，按 fail-closed 拒绝匿名读。
+      const sidHeader = req.headers['x-session-id'];
+      const sid = Array.isArray(sidHeader) ? sidHeader[0] : sidHeader;
+      const ctx = getSession(sid);
+      requestCtx = ctx;
+      if (!ctx) {
+        log('onboarding', 'auth_rejected', { path: url.pathname, method: req.method, reason: 'no_session' });
+        res.statusCode = 401;
+        res.end(JSON.stringify({ ok: false, error: '需要登录后查看（会话缺失或已过期）' }));
+        req.resume();
+        return;
+      }
+    }
+
+    // 会话闸门通过后才读正文（P2-18：GET 是纯读——不得因读取触发 persist() 写盘）。
     const readOnlyRequest = req.method === 'GET';
     let body: Record<string, unknown> = {};
     if (req.method === 'POST' || req.method === 'DELETE') {
@@ -272,51 +344,14 @@ export function createServer({
       }
     }
 
-    const url = new URL(req.url ?? '/', 'http://localhost');
-    const parts = url.pathname.split('/').filter(Boolean); // ['agents', ':name', 'test']
-
-    // 批次26-A P0-5：写端点会话闸门（x-session-id 经 home server 会话真源校验；不信任渲染层自报角色）。
-    // 未接会话真源（getSession 缺省）= 无法校验 → 写端点一律拒绝（fail-closed，绝不退回匿名可写）。
-    let requestCtx: TenantContext | null = null;
-    if (req.method === 'POST' || req.method === 'DELETE') {
-      const sidHeader = req.headers['x-session-id'];
-      const sid = Array.isArray(sidHeader) ? sidHeader[0] : sidHeader;
-      const ctx = getSession ? getSession(sid) : null;
-      requestCtx = ctx;
-      const destructive = req.method === 'DELETE'
-        || (req.method === 'POST' && parts[0] === 'agents' && (parts[2] === 'rotate-key' || parts[2] === 'revoke-key'));
-      if (!ctx) {
-        log('onboarding', 'auth_rejected', { path: url.pathname, method: req.method, reason: 'no_session' });
-        res.statusCode = 401;
-        res.end(JSON.stringify({ ok: false, error: '需要登录后操作（会话缺失或已过期）' }));
-        return;
-      }
-      if (destructive && ctx.role !== 'admin') {
-        log('onboarding', 'auth_rejected', { path: url.pathname, method: req.method, reason: 'admin_required', user_id: ctx.user_id });
-        res.statusCode = 403;
-        res.end(JSON.stringify({ ok: false, error: '轮换/撤销密钥与删除卡片需管理员账号' }));
-        return;
-      }
-    } else if (req.method === 'GET' && (parts[0] === 'audit' || parts[0] === 'agents') && getSession) {
-      // 批次49 P1-10：读取端点同样需要真实会话（卡片含密钥哈希尾号，审计含接入历史）。
-      // 未接会话真源（独立/测试模式）= 保持旧行为；桌面装配已注入 getSession，按 fail-closed 拒绝匿名读。
-      const sidHeader = req.headers['x-session-id'];
-      const sid = Array.isArray(sidHeader) ? sidHeader[0] : sidHeader;
-      const ctx = getSession(sid);
-      requestCtx = ctx;
-      if (!ctx) {
-        log('onboarding', 'auth_rejected', { path: url.pathname, method: req.method, reason: 'no_session' });
-        res.statusCode = 401;
-        res.end(JSON.stringify({ ok: false, error: '需要登录后查看（会话缺失或已过期）' }));
-        return;
-      }
-    }
-
     // 2026-12-05 审核修复：member 只能配置/探测本租户已有卡片。卡片名是 Qoder 等公共名，
     // 不能因全局 findCard 就改写或抢走其他租户同名卡片；admin 的全局运维视图保持不变。
+    // B-01：授权判定与业务操作必须共用「归一化解析」——原实现授权用 cards.get（精确键），
+    // 业务用 findCard（归一化键），大小写/空白变体可绕过授权后改写他租户卡片。
     if (requestCtx && requestCtx.role !== 'admin') {
       const ownsExistingCard = (name: string): boolean => {
-        const existing = service.cards.get(name);
+        // 与 service.findCard 同一归一化口径，避免「授权看不到、业务看得到」的越权窗口
+        const existing = service.findCard(name);
         if (!existing) return true;
         return existing.enterprise_id === requestCtx.enterprise_id
           && existing.team_id === requestCtx.team_id;
@@ -324,9 +359,11 @@ export function createServer({
       const targetName = parts[0] === 'agents' && parts.length >= 2
         ? safeDecode(parts[1])
         : (typeof body.agent_name === 'string' ? body.agent_name : '');
+      // B-01：DiscoverInput 真实字段是 name（service.ts DiscoverInput）；agent_name 是卡片配置字段。
+      // 原实现读 agent_name → 探测名恒为空 → 授权被绕过且业务按 name 操作他租户卡片。
       const requestedNames = parts[0] === 'discover' && Array.isArray(body.agents)
-        ? body.agents.map((a) => (a && typeof a === 'object' && typeof (a as Record<string, unknown>).agent_name === 'string'
-          ? (a as Record<string, string>).agent_name : '')).filter(Boolean)
+        ? body.agents.map((a) => (a && typeof a === 'object' && typeof (a as Record<string, unknown>).name === 'string'
+          ? (a as Record<string, string>).name : '')).filter(Boolean)
         : (targetName ? [targetName] : []);
       if (requestedNames.some((name) => !ownsExistingCard(name))) {
         log('onboarding', 'auth_rejected', {
@@ -338,10 +375,11 @@ export function createServer({
       }
     }
 
-    // A29：租户归属随会话写入卡片与审计（请求处理内先设置，避免跨请求串租户）
-    service.setTenant(requestCtx
+    // B-02：租户作为请求级不可变快照逐层传给 service，不再写共享 service.tenant。
+    // 原 setTenant 在异步探测期间可被并发请求覆盖 → 卡片/审计写入错误租户。
+    const requestTenant = requestCtx
       ? { enterprise_id: requestCtx.enterprise_id, team_id: requestCtx.team_id }
-      : undefined);
+      : undefined;
     // A29 并发版本校验：body.expectedRev 或 ?rev= 显式传入才校验（旧调用方不受影响）
     const revRaw = body.expectedRev ?? url.searchParams.get('rev');
     const revNum = revRaw === undefined || revRaw === null || revRaw === '' ? NaN : Number(revRaw);
@@ -353,17 +391,17 @@ export function createServer({
         out = service.configure({
           ...(body as unknown as AgentCardInput),
           ...(revArg !== undefined ? { expectedRev: revArg } : {}),
-        });
+        }, requestTenant);
       } else if (req.method === 'POST' && parts[0] === 'agents' && parts[2] === 'test') {
-        out = await service.testConnect(safeDecode(parts[1]), revArg);
+        out = await service.testConnect(safeDecode(parts[1]), revArg, requestTenant);
       } else if (req.method === 'POST' && parts[0] === 'agents' && parts[2] === 'rotate-key') {
-        out = service.rotateKey(safeDecode(parts[1]), revArg);
+        out = service.rotateKey(safeDecode(parts[1]), revArg, requestTenant);
       } else if (req.method === 'POST' && parts[0] === 'agents' && parts[2] === 'revoke-key') {
-        out = service.revokeKey(safeDecode(parts[1]), revArg);
+        out = service.revokeKey(safeDecode(parts[1]), revArg, requestTenant);
       } else if (req.method === 'POST' && parts[0] === 'discover') {
-        out = await service.oneClickOnboard((body.agents ?? []) as DiscoverInput[], body.form as Form);
+        out = await service.oneClickOnboard((body.agents ?? []) as DiscoverInput[], body.form as Form, requestTenant);
       } else if (req.method === 'DELETE' && parts[0] === 'agents' && parts.length === 2) {
-        out = service.revokeBind(safeDecode(parts[1]), revArg);
+        out = service.revokeBind(safeDecode(parts[1]), revArg, requestTenant);
       } else if (req.method === 'GET' && parts[0] === 'audit') {
         // 批次26-A P0-5：出站前脱敏（probe 失败 reason 可能含本机安装路径）
         // 批次49 P1-10：非管理员只能看到本租户/团队的审计行（历史无租户字段的行仅管理员可见）
@@ -390,7 +428,21 @@ export function createServer({
 
     if (out && !out.ok && out.reason === 'version_conflict') res.statusCode = 409;
     else if (out && !out.ok && (out.violations || out.reason)) res.statusCode = 422;
-    if (!readOnlyRequest) persist();
+    // B-04：仅成功的变更请求落盘；校验失败/版本冲突/no-card 等失败请求不得写盘。
+    // 写入纳入错误处理：磁盘失败返回 500 而非让 persist 异常成为未处理拒绝/挂起。
+    const shouldPersist = !readOnlyRequest && !!out && out.ok === true;
+    if (shouldPersist) {
+      try {
+        persist();
+      } catch (e) {
+        log('onboarding', 'persist_failed', {
+          path: url.pathname, method: req.method, error: String((e as Error)?.message ?? e),
+        });
+        res.statusCode = 500;
+        res.end(JSON.stringify({ ok: false, error: '持久化失败，变更未保存' }));
+        return;
+      }
+    }
     res.end(JSON.stringify(out));
   });
 

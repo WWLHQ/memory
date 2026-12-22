@@ -14,6 +14,12 @@ beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'hhi-')); });
 afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
 const pathFor = (tag: string) => join(dir, 'recall-hard', tag);
+const writeAllHookSources = async (src: string): Promise<void> => {
+  await mkdir(src, { recursive: true });
+  await Promise.all(HOST_HOOK_REGISTRY.map((spec) => (
+    writeFile(join(src, spec.tag), `// ${spec.tag}\n`, 'utf8')
+  )));
+};
 
 describe('闸门A · 影响面：注册表与召回钩子口径', () => {
   test('注册表含六个钩子，tag 唯一，事件正确', () => {
@@ -21,6 +27,7 @@ describe('闸门A · 影响面：注册表与召回钩子口径', () => {
     const tags = HOST_HOOK_REGISTRY.map((s) => s.tag);
     expect(new Set(tags).size).toBe(6);
     expect(HOST_HOOK_REGISTRY.find((s) => s.tag === 'force_recall.mjs')?.event).toBe('UserPromptSubmit');
+    expect(HOST_HOOK_REGISTRY.find((s) => s.tag === 'force_recall.mjs')?.timeout).toBeGreaterThanOrEqual(8);
     expect(HOST_HOOK_REGISTRY.find((s) => s.tag === 'session_handoff.mjs')?.event).toBe('UserPromptSubmit');
     expect(HOST_HOOK_REGISTRY.filter((s) => s.event === 'Stop')).toHaveLength(3);
   });
@@ -147,6 +154,127 @@ describe('闸门B · 效果：幂等 upsert / 多事件 / 路径修正 / 停用 
     // 稳定副本落数据根
     const staged = stageAllHookScripts((tag) => join(src, tag), dataRoot);
     expect(staged.every((s) => !s.degraded)).toBe(true);
+  });
+
+  test('Codex hooks.json 不存在时可安全创建，并为三个闸门写入 strict 参数', async () => {
+    const src = join(dir, 'src-codex');
+    await writeAllHookSources(src);
+    const dataRoot = join(dir, 'data-codex');
+    const settings = join(dir, '.codex', 'hooks.json');
+    const host: HookCapableHost = {
+      id: 'codex', settingsPath: settings, confirmed: true, reason: 'test',
+    };
+
+    const r = await injectHooksIntoHost({
+      host, sourceDirFor: (tag) => join(src, tag), dataDir: dataRoot,
+    });
+    expect(r.ok).toBe(true);
+    expect(r.notLanded).toEqual([]);
+
+    const after = JSON.parse(await readFile(settings, 'utf8')) as {
+      hooks: Record<string, Array<{ hooks: Array<Record<string, unknown>> }>>;
+    };
+    for (const tag of ['force_recall.mjs', 'session_review_patch.mjs', 'session_review.mjs']) {
+      const event = tag === 'session_review.mjs' ? 'Stop' : 'UserPromptSubmit';
+      const handler = after.hooks[event]
+        .flatMap((g) => g.hooks)
+        .find((h) => String(h.command).includes(tag));
+      expect(handler).toBeTruthy();
+      expect(handler?.command).toContain('--strict --client codex');
+      expect(handler?.commandWindows).toBe(handler?.command);
+      expect(handler?.onFailure).toBe('block');
+    }
+    expect(JSON.stringify(after)).toContain('session_handoff.mjs');
+    expect(JSON.stringify(after)).not.toContain('session_handoff.mjs --strict');
+  });
+
+  test('Codex 保留 description、无关 hooks 与未知事件，并可幂等复核', async () => {
+    const src = join(dir, 'src-preserve');
+    await writeAllHookSources(src);
+    const dataRoot = join(dir, 'data-preserve');
+    const settings = join(dir, '.codex', 'hooks.json');
+    await mkdir(join(dir, '.codex'), { recursive: true });
+    await writeFile(settings, JSON.stringify({
+      description: 'user hooks',
+      hooks: {
+        PreToolUse: [{ hooks: [{ type: 'command', command: 'node guard.mjs' }] }],
+        UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'node keep.mjs' }] }],
+      },
+    }, null, 2), 'utf8');
+    const host: HookCapableHost = {
+      id: 'codex', settingsPath: settings, confirmed: true, reason: 'test',
+    };
+    const first = await injectHooksIntoHost({
+      host, sourceDirFor: (tag) => join(src, tag), dataDir: dataRoot,
+    });
+    expect(first.ok).toBe(true);
+
+    const once = await readFile(settings, 'utf8');
+    const second = await injectHooksIntoHost({
+      host, sourceDirFor: (tag) => join(src, tag), dataDir: dataRoot,
+    });
+    expect(second.ok).toBe(true);
+    expect(second.changedTags).toEqual([]);
+    expect(await readFile(settings, 'utf8')).toBe(once);
+    const parsed = JSON.parse(once) as Record<string, unknown> & {
+      hooks: Record<string, unknown[]>;
+    };
+    expect(parsed.description).toBe('user hooks');
+    expect(JSON.stringify(parsed.hooks.PreToolUse)).toContain('guard.mjs');
+    expect(JSON.stringify(parsed.hooks.UserPromptSubmit)).toContain('keep.mjs');
+  });
+
+  test('Codex 必需源缺失时整次拒绝注入，现有 hooks.json 一个字节都不改', async () => {
+    const src = join(dir, 'src-missing');
+    await writeAllHookSources(src);
+    await rm(join(src, 'force_recall.mjs'));
+    const dataRoot = join(dir, 'data-missing');
+    const settings = join(dir, '.codex', 'hooks.json');
+    await mkdir(join(dir, '.codex'), { recursive: true });
+    const original = JSON.stringify({
+      description: 'must stay',
+      hooks: {
+        UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'node user-owned.mjs' }] }],
+      },
+    }, null, 2);
+    await writeFile(settings, original, 'utf8');
+    const host: HookCapableHost = {
+      id: 'codex', settingsPath: settings, confirmed: true, reason: 'test',
+    };
+
+    const r = await injectHooksIntoHost({
+      host, sourceDirFor: (tag) => join(src, tag), dataDir: dataRoot,
+    });
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain('force_recall.mjs');
+    expect(r.changedTags).toEqual([]);
+    expect(await readFile(settings, 'utf8')).toBe(original);
+  });
+
+  test('Codex 非法 JSON 与未知顶层字段均拒绝改写', async () => {
+    const src = join(dir, 'src-invalid');
+    await writeAllHookSources(src);
+    const dataRoot = join(dir, 'data-invalid');
+    const settings = join(dir, '.codex', 'hooks.json');
+    await mkdir(join(dir, '.codex'), { recursive: true });
+    const host: HookCapableHost = {
+      id: 'codex', settingsPath: settings, confirmed: true, reason: 'test',
+    };
+
+    await writeFile(settings, '{bad json', 'utf8');
+    expect((await injectHooksIntoHost({
+      host, sourceDirFor: (tag) => join(src, tag), dataDir: dataRoot,
+    })).ok).toBe(false);
+    expect(await readFile(settings, 'utf8')).toBe('{bad json');
+
+    const unknown = JSON.stringify({ description: 'x', hooks: {}, extra: true });
+    await writeFile(settings, unknown, 'utf8');
+    const r = await injectHooksIntoHost({
+      host, sourceDirFor: (tag) => join(src, tag), dataDir: dataRoot,
+    });
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain('extra');
+    expect(await readFile(settings, 'utf8')).toBe(unknown);
   });
 });
 

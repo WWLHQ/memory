@@ -466,14 +466,22 @@ async function readStoredSig(sigKey) {
   }
 }
 
+/**
+ * B-25：写签名必须回报持久化结果，不能吞掉异常后假装成功。
+ * 返回 true = 已写入；false = storage 写失败（调用方据此决定是否落断点/降级回执）。
+ * 失败的后果是「下一轮把同一会话再导一次」（重复内容会被应用侧去重），
+ * 但绝不能在账本没记上的同时还把断点落了——那会变成永久漏采。
+ */
 async function writeStoredSig(sigKey, sig) {
-  if (!sigKey || !sig) return;
+  if (!sigKey || !sig) return true;
   try {
     var value = {};
     value[sigKey] = sig;
     await chrome.storage.local.set(value);
-  } catch {
-    /* 记不上指纹的后果只是下次再导一次（重复入库会被去重），不能因此让导出失败 */
+    return true;
+  } catch (e) {
+    console.warn('[webchat-exporter] 去重签名写入失败（内容已交付，但下轮会重导一次）：', sigKey, errText(e));
+    return false;
   }
 }
 
@@ -544,7 +552,7 @@ async function exportOneTab(tabId, force) {
   try {
     var out = await deliverMarkdown(res);
     // 只有真的交付成功（落盘/下载都算）才记账；失败不记账，下一轮还会重来
-    await writeStoredSig(res.sigKey, res.sig);
+    var sigOk = await writeStoredSig(res.sigKey, res.sig);
     // 旧账（0.3.0 页面 localStorage 里的指纹）顺手迁到新键，之后不再重导
     await migrateLegacySig(res);
     return {
@@ -553,7 +561,8 @@ async function exportOneTab(tabId, force) {
       via: out.via,
       fallbackReason: out.fallbackReason,
       diagFile: out.diagFile,
-      siteLabel: res.siteLabel
+      siteLabel: res.siteLabel,
+      sigPersisted: sigOk
     };
   } catch (e) {
     return { exported: false, reason: errText(e) };
@@ -1229,28 +1238,41 @@ async function callHostClear() {
  * 重置扩展 storage 里的去重账。
  * 用「写空值」而不是 remove()：任何只实现 get/set 的环境（含单测替身）都能跑，
  * 而所有读口判的都是真值（`if (stored && stored[key])`），空值等价于「没记过」。
+ *
+ * B-27：必须区分「没有记录」和「清理失败」——读/写 storage 抛错时返回 ok:false
+ * 并带原因，调用方要据此中止重导（旧签名还在的话，重导会被整批挡成跳过，
+ * 界面却报告「重置成功」，正是要堵住的错位）。
  */
 async function clearExportAccounts() {
-  var cleared = 0;
+  var all = null;
   try {
-    var all = await chrome.storage.local.get(null);
-    if (!all || typeof all !== 'object') return 0;
-    var patch = {};
-    for (var k in all) {
-      if (!Object.prototype.hasOwnProperty.call(all, k)) continue;
-      var hit = false;
-      for (var i = 0; i < SIG_ACCOUNT_PREFIXES.length; i++) {
-        if (k.indexOf(SIG_ACCOUNT_PREFIXES[i]) === 0) { hit = true; break; }
-      }
-      if (!hit) continue;
-      patch[k] = k.indexOf(HISTORY_PROGRESS_PREFIX) === 0 ? { labels: [], at: Date.now(), cleared: true } : '';
-      cleared += 1;
-    }
-    if (cleared > 0) await chrome.storage.local.set(patch);
-  } catch {
-    /* 读不到整本账就当没清：调用方会把条数报成 0，不假装清过 */
+    all = await chrome.storage.local.get(null);
+  } catch (e) {
+    return { ok: false, cleared: 0, reason: '读去重账失败：' + errText(e) };
   }
-  return cleared;
+  if (!all || typeof all !== 'object') {
+    return { ok: false, cleared: 0, reason: '读到的去重账不是对象（storage 返回异常）' };
+  }
+  var patch = {};
+  var cleared = 0;
+  for (var k in all) {
+    if (!Object.prototype.hasOwnProperty.call(all, k)) continue;
+    var hit = false;
+    for (var i = 0; i < SIG_ACCOUNT_PREFIXES.length; i++) {
+      if (k.indexOf(SIG_ACCOUNT_PREFIXES[i]) === 0) { hit = true; break; }
+    }
+    if (!hit) continue;
+    patch[k] = k.indexOf(HISTORY_PROGRESS_PREFIX) === 0 ? { labels: [], at: Date.now(), cleared: true } : '';
+    cleared += 1;
+  }
+  if (cleared > 0) {
+    try {
+      await chrome.storage.local.set(patch);
+    } catch (e) {
+      return { ok: false, cleared: 0, reason: '写入清空结果失败：' + errText(e) };
+    }
+  }
+  return { ok: true, cleared: cleared };
 }
 
 /** 清掉 0.3.0 写在页面 localStorage 里的 v1 旧指纹（不清会命中「无新增」而跳过重导） */
@@ -1272,9 +1294,15 @@ async function clearPageLegacySig() {
 /**
  * 清空旧导出 → 重置去重账 → 立刻重新遍历历史会话。
  * 三步缺一不可：缺第一步会留重复文件，缺第二步重导不出来，缺第三步用户还得再点一次。
+ *
+ * B-27：去重账清理失败时必须中止重导——旧签名还活着，重导会被挡成「全部跳过」，
+ * 界面却报告成功。已删的文件如实报告，并明确告诉用户下一步。
+ * 各步依赖经 resetHooks 间接调用，测试可替身（见文件末尾的测试接缝）。
  */
+var resetHooks = { callHostClear, clearExportAccounts, clearPageLegacySig, runHistorySites, scheduleHistoryContinue };
+
 async function resetExportsAndReexport() {
-  var cleared = await callHostClear();
+  var cleared = await resetHooks.callHostClear();
   if (!cleared.ok) {
     return {
       ok: false,
@@ -1282,16 +1310,31 @@ async function resetExportsAndReexport() {
         + '。为避免「只清账不清文件」导致重导出重复文件，本次已中止——请启动应用后重试。'
     };
   }
-  var accounts = await clearExportAccounts();
-  var legacy = await clearPageLegacySig();
-  var hist = await runHistorySites();
+  var accounts = await resetHooks.clearExportAccounts();
+  if (!accounts.ok) {
+    return {
+      ok: false,
+      message: '已清空旧导出 ' + cleared.deleted + ' 份（' + cleared.sites.length + ' 个站点目录），'
+        + '但插件去重账没有重置成功：' + (accounts.reason || '未知原因')
+        + '。旧签名仍会挡住重导，本次已中止重新导出——请排查扩展存储后重试。'
+    };
+  }
+  var legacy = 0;
+  try {
+    legacy = await resetHooks.clearPageLegacySig();
+  } catch (e) {
+    // 页面旧指纹（0.3.0 localStorage）清不掉：v2 账已清，重导最多多几份旧账命中的条目，
+    // 不丢数据；如实说明，不中止整件事。
+    console.warn('[webchat-exporter] 页面旧指纹清理失败：', errText(e));
+  }
+  var hist = await resetHooks.runHistorySites();
   var msg = '已清空旧导出 ' + cleared.deleted + ' 份（' + cleared.sites.length + ' 个站点目录）'
     + (cleared.deletedAudit > 0 ? '、审计快照 ' + cleared.deletedAudit + ' 份' : '')
-    + '；已重置去重账 ' + accounts + ' 项、页面旧指纹 ' + legacy + ' 条。';
+    + '；已重置去重账 ' + accounts.cleared + ' 项、页面旧指纹 ' + legacy + ' 条。';
   if (hist.exported > 0) msg += ' 已重新导出 ' + hist.exported + ' 份。';
   if (hist.messages.length > 0) msg += ' ' + hist.messages.join(' ');
   if (hist.pending > 0) {
-    scheduleHistoryContinue();
+    resetHooks.scheduleHistoryContinue();
     msg += ' 还有未采完的会话，30 秒后自动接着采（页面会自己切换，别关对话页）。';
   }
   return { ok: true, message: msg };
@@ -1321,10 +1364,25 @@ chrome.alarms.onAlarm.addListener(function (alarm) {
   void autoRound();
 });
 
+/**
+ * B-26：异步消息统一桥接——成功/失败都**恰好回一次** sendResponse。
+ * 旧写法 `void promise.then(sendResponse)` 在 promise reject 时既不回弹窗
+ * （按钮永久忙等）又产生未处理拒绝；所有异步消息入口一律走这里。
+ */
+function respondAsync(sendResponse, promise) {
+  void (async function () {
+    try {
+      sendResponse(await promise);
+    } catch (e) {
+      sendResponse({ ok: false, reason: errText(e) });
+    }
+  })();
+}
+
 chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
   if (!msg) return false;
   if (msg.type === 'GET_STATUS') {
-    void (async function () {
+    respondAsync(sendResponse, (async function () {
       var tasks = await readTasks();
       // 顺带探一次本机接收端：弹窗一打开就能看到「这次导出会不会直写成功」，
       // 不用等导出失败后再猜原因
@@ -1332,7 +1390,7 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
       // A：把「最近一轮巡检」的账一起带回去，弹窗据此显示「最近检查 22:20 · 无新增」
       var lastAuto = await readLastAuto();
       var idle = await queryIdleState();
-      sendResponse({
+      return {
         ok: true,
         autoMinutes: AUTO_MINUTES,
         refreshMinutes: HISTORY_REFRESH_MINUTES,
@@ -1345,27 +1403,27 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
         runningCount: core.runningTasks(tasks).length,
         notice: core.unfinishedNotice(tasks),
         host: host
-      });
-    })();
+      };
+    })());
     return true;
   }
   if (msg.type === 'EXPORT_CURRENT') {
-    void exportCurrentTab(msg.force === true).then(sendResponse);
+    respondAsync(sendResponse, exportCurrentTab(msg.force === true));
     return true;
   }
   if (msg.type === 'EXPORT_ALL') {
-    void exportOpenTabs(msg.force === true, true).then(function (r) {
-      sendResponse({ ok: r.ok, message: r.message });
-    });
+    respondAsync(sendResponse, exportOpenTabs(msg.force === true, true).then(function (r) {
+      return { ok: r.ok, message: r.message };
+    }));
     return true;
   }
   if (msg.type === 'EXPORT_HISTORY') {
-    void exportHistory().then(sendResponse);
+    respondAsync(sendResponse, exportHistory());
     return true;
   }
   if (msg.type === 'RESET_EXPORTS') {
     // 只有这一个入口会删文件：清空导出目录里的旧 md + 重置去重账 + 立刻重导
-    void resetExportsAndReexport().then(sendResponse);
+    respondAsync(sendResponse, resetExportsAndReexport());
     return true;
   }
   if (msg.type === 'EXPORT_HISTORY_ITEM') {
@@ -1409,13 +1467,16 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
         }
         var out = await deliverMarkdown(payload);
         // 交付成功才记账：这条会话以后不会被当成「新增」再导一遍
-        await writeStoredSig(payload.sigKey, payload.sig);
-        // 0.5.5：内容键一起记（同一段对话换了路径也不会再落一份）
-        if (payload.contentKey) await writeStoredSig(payload.contentKey, '1');
+        // B-25：签名写入结果必须检查——没记上就不能落断点，否则「账本没记 + 断点已落」
+        // 会让这条会话永远跳过、再也无法重采（这正是要堵住的永久漏采路径）。
+        var sigOk = await writeStoredSig(payload.sigKey, payload.sig);
+        // 0.5.5：内容键一起记（同一段对话换了路径也不会再落一份）；记不上只是以后可能
+        // 多一份重复导出，应用侧能去重，不丢数据。
+        var contentOk = payload.contentKey ? await writeStoredSig(payload.contentKey, '1') : true;
         // 0.5.2：断点逐条落盘——这是「SW 被杀也不丢进度」的唯一保证。
-        // 只在成功后记：失败的那条必须留着重试，不能提前判「已处理」。
-        if (payload.label) await appendHistoryProgress(payload.site, payload.label);
-        sendResponse({ ok: true, via: out.via, file: out.file, fallbackReason: out.fallbackReason });
+        // 只在「交付成功且签名已记上」后落：失败/没记上的那条必须留着重试。
+        if (payload.label && sigOk) await appendHistoryProgress(payload.site, payload.label);
+        sendResponse({ ok: true, via: out.via, file: out.file, fallbackReason: out.fallbackReason, sigPersisted: sigOk, contentKeyPersisted: contentOk });
       } catch (e) {
         sendResponse({ ok: false, reason: errText(e) });
       }
@@ -1424,3 +1485,12 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
   }
   return false;
 });
+
+/**
+ * 测试接缝（B-25/B-26/B-27）：Service worker 只能在浏览器里运行，vitest/node 无法 import。
+ * 把需要回归的函数与 resetHooks 挂到 globalThis，让 tools/__tests__/webchatExporterBg.test.mjs
+ * 跑真实实现（chrome.storage 用替身）；生产环境只是多一个全局属性，无副作用。
+ */
+if (typeof globalThis !== 'undefined') {
+  globalThis.__webchatExporterTest = { writeStoredSig, readStoredSig, clearExportAccounts, respondAsync, resetHooks, resetExportsAndReexport };
+}

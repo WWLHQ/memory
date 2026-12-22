@@ -115,6 +115,16 @@ export function exportAccountSnapshot(): AccountRecord[] {
   return [...accounts.values()].map((a) => ({ ...a }));
 }
 
+/**
+ * B-16：全量替换内存账户表（仅用于写盘失败后的事务回滚）。
+ * 与 importAccountSnapshot 的 upsert 不同——回滚必须能撤销「新增账号」这类变更，
+ * 因此先清空再按快照重建；快照来自变更前 exportAccountSnapshot，语义完整可逆。
+ */
+export function replaceAccountSnapshot(list: AccountRecord[]): void {
+  accounts.clear();
+  importAccountSnapshot(list);
+}
+
 /** 从快照恢复账户（仅内存装载；密码仍是哈希，不含明文） */
 export function importAccountSnapshot(list: AccountRecord[]): void {
   for (const a of list) {

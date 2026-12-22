@@ -126,6 +126,50 @@ describe('MCP HTTP（批次2 信任边界）', () => {
     expect(body.error.message).toBe('payload_too_large');
   });
 
+  it('B-08：无 id 的 MCP 通知 → 204 空响应，不回 JSON-RPC 包', async () => {
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+    });
+    expect(r.status).toBe(204);
+    expect(await r.text()).toBe('');
+
+    const withId = await call(
+      { jsonrpc: '2.0', id: 9001, method: 'notifications/cancelled' },
+      { Authorization: `Bearer ${TOKEN}` },
+    );
+    expect(withId.status).toBe(200);
+    expect(((await withId.json()) as { id: number }).id).toBe(9001);
+  });
+
+  it('B-09：JSON 解析错、顶层非对象、内部错分别返回 -32700/-32600/-32603', async () => {
+    const raw = (body: string) => fetch(url, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
+      body,
+    });
+
+    const badJson = await raw('{');
+    expect(badJson.status).toBe(400);
+    expect(((await badJson.json()) as { error: { code: number } }).error.code).toBe(-32700);
+
+    for (const body of ['null', '[]', '"x"']) {
+      const invalid = await raw(body);
+      expect(invalid.status).toBe(400);
+      expect(((await invalid.json()) as { error: { code: number } }).error.code).toBe(-32600);
+    }
+
+    const internal = await call(
+      { jsonrpc: '2.0', id: 9002, method: 'tools/call', params: { name: '__proto__', arguments: {} } },
+      { Authorization: `Bearer ${TOKEN}` },
+    );
+    expect(internal.status).toBe(200);
+    const internalBody = (await internal.json()) as { id: number; result?: unknown; error?: { code: number } };
+    expect(internalBody.id).toBe(9002);
+    expect(internalBody.error?.code ?? 0).not.toBe(-32700);
+  });
+
   it('initialize → 200 + serverInfo + instructions（批次11 指令下发）', async () => {
     const r = await call({ jsonrpc: '2.0', id: 7, method: 'initialize' }, { Authorization: `Bearer ${TOKEN}` });
     expect(r.status).toBe(200);

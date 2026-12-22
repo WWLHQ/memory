@@ -59,8 +59,10 @@ export interface ScheduleServiceDeps {
 }
 
 export interface ScheduleService {
-  /** 启动定时器与首次加载（语义同原 bootstrap 尾部接线） */
+  /** 启动定时器与首次加载（语义同原 bootstrap 尾部接线）；幂等——重复调用不重复排定时器（R-04） */
   start(): void;
+  /** R-04：停掉全部定时器并允许重新 start（应用 shutdown / 测试 teardown 调用） */
+  stop(): void;
   /** 单轮 tick（why 只用于日志） */
   runTick(why: string): Promise<void>;
   /** 从审计恢复调度态（幂等） */
@@ -381,14 +383,24 @@ export function createScheduleService(deps: ScheduleServiceDeps): ScheduleServic
     }
   };
 
+  // R-04：生命周期句柄——start 幂等（重复调用只记日志不重复排定时器），stop 清理全部句柄
+  let firstTimer: ReturnType<typeof setTimeout> | null = null;
+  let intervalTimer: ReturnType<typeof setInterval> | null = null;
+  let started = false;
+
   const start = (): void => {
+    if (started) {
+      void mlog('schedule:start-duplicate', { note: 'start 已调用过，本次忽略（R-04 幂等保护）' });
+      return;
+    }
+    started = true;
     if (SCHEDULE_DISABLED) {
       void mlog('schedule:scheduler-disabled', { reason: 'MAM_SCHEDULE_DISABLED=1' });
     } else {
       void ensureScheduleReady();
-      setTimeout(() => {
+      firstTimer = setTimeout(() => {
         void runScheduleTick('first');
-        setInterval(() => void runScheduleTick('interval'), SCHEDULE_TICK_MS);
+        intervalTimer = setInterval(() => void runScheduleTick('interval'), SCHEDULE_TICK_MS);
       }, SCHEDULE_FIRST_DELAY_MS);
       void mlog('bootstrap:schedule-created', {
         host: SCHEDULE_HOST, tickMs: SCHEDULE_TICK_MS, firstDelayMs: SCHEDULE_FIRST_DELAY_MS,
@@ -400,5 +412,11 @@ export function createScheduleService(deps: ScheduleServiceDeps): ScheduleServic
     }
   };
 
-  return { start, runTick: runScheduleTick, ensureReady: ensureScheduleReady };
+  const stop = (): void => {
+    if (firstTimer) { clearTimeout(firstTimer); firstTimer = null; }
+    if (intervalTimer) { clearInterval(intervalTimer); intervalTimer = null; }
+    started = false;
+  };
+
+  return { start, stop, runTick: runScheduleTick, ensureReady: ensureScheduleReady };
 }

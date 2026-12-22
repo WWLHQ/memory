@@ -13,7 +13,7 @@
 //   7. 本模块是纯 IO 编排 + 纯函数，不接 main.ts 启动链路（接线是 24b，需单独确认）。
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { ensureStableHookScript, type StableHookScriptDeps } from './recallHookScript.ts';
 
 /** 宿主事件名（与 WorkBuddy / Claude Code settings.json 的 hooks 键一致）。 */
@@ -38,7 +38,7 @@ export interface HostHookSpec {
 }
 
 export const HOST_HOOK_REGISTRY: readonly HostHookSpec[] = [
-  { tag: 'force_recall.mjs', event: 'UserPromptSubmit', timeout: 5, role: '首步强制召回', defaultOn: true },
+  { tag: 'force_recall.mjs', event: 'UserPromptSubmit', timeout: 8, role: '首步强制召回', defaultOn: true },
   // Phase 3：仅新会话首轮注入交接包；失败 fail-open，不阻断提问（DSH 未确认 hooks API，不在此列）。
   { tag: 'session_handoff.mjs', event: 'UserPromptSubmit', timeout: 6, role: '首轮交接包注入（WorkBuddy）', defaultOn: true },
   { tag: 'session_review_patch.mjs', event: 'UserPromptSubmit', timeout: 5, role: '复盘补漏（提问前）', defaultOn: true },
@@ -73,12 +73,32 @@ export function probeHookHosts(deps: HostProbeDeps = {}): HookCapableHost[] {
   const exists = deps.exists ?? ((p: string) => existsSync(p));
   const readText = deps.readText ?? ((p: string) => readFileSync(p, 'utf8'));
   const home = deps.home ?? (() => process.env.USERPROFILE || process.env.HOME || '');
+  const out: HookCapableHost[] = [];
+
+  // Codex 0.179：~/.codex/config.toml 是安装标记；hooks.json 可以不存在并在首次注入时创建。
+  const codexConfig = join(home(), '.codex', 'config.toml');
+  const codexHooks = join(home(), '.codex', 'hooks.json');
+  if (!exists(codexConfig)) {
+    out.push({ id: 'codex', settingsPath: codexHooks, confirmed: false, reason: 'Codex config.toml 不存在' });
+  } else if (exists(codexHooks)) {
+    try {
+      const parsed = JSON.parse(readText(codexHooks)) as Record<string, unknown>;
+      const invalid = validateCodexHooksRoot(parsed);
+      out.push(invalid
+        ? { id: 'codex', settingsPath: codexHooks, confirmed: false, reason: invalid }
+        : { id: 'codex', settingsPath: codexHooks, confirmed: true, reason: 'Codex hooks.json schema 已验证' });
+    } catch {
+      out.push({ id: 'codex', settingsPath: codexHooks, confirmed: false, reason: 'Codex hooks.json 不是合法 JSON' });
+    }
+  } else {
+    out.push({ id: 'codex', settingsPath: codexHooks, confirmed: true, reason: 'Codex config.toml 已安装，可安全创建 hooks.json' });
+  }
+
   const candidates: { id: string; rel: string }[] = [
     { id: 'workbuddy', rel: '.workbuddy/settings.json' },
     { id: 'claude-code', rel: '.claude/settings.json' },
     { id: 'codebuddy', rel: '.codebuddy/settings.json' },
   ];
-  const out: HookCapableHost[] = [];
   for (const c of candidates) {
     const settingsPath = join(home(), c.rel);
     if (!exists(settingsPath)) {
@@ -103,6 +123,23 @@ export function probeHookHosts(deps: HostProbeDeps = {}): HookCapableHost[] {
     }
   }
   return out;
+}
+
+function validateCodexHooksRoot(value: Record<string, unknown>): string | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return 'Codex hooks.json 顶层必须是对象';
+  for (const key of Object.keys(value)) {
+    if (key !== 'description' && key !== 'hooks') {
+      return `Codex hooks.json 含未知顶层字段 ${key}`;
+    }
+  }
+  if (value.description !== undefined && typeof value.description !== 'string') {
+    return 'Codex hooks.json description 必须是字符串';
+  }
+  if (value.hooks !== undefined
+    && (value.hooks === null || typeof value.hooks !== 'object' || Array.isArray(value.hooks))) {
+    return 'Codex hooks.json hooks 必须是对象';
+  }
+  return null;
 }
 
 /** 把宿主配置里含某 tag 的 command 条目摘出来（逐字符串找，兼容路径含空格与 JSON 二次转义）。 */
@@ -146,6 +183,39 @@ export interface MergeResult {
   keptTags: string[];
 }
 
+export interface MergeHostOptions {
+  /** Codex 使用 commandWindows/onFailure 等扩展字段，并与其它宿主保持隔离。 */
+  hostId?: string;
+}
+
+const CODEX_STRICT_TAGS = new Set([
+  'force_recall.mjs',
+  'session_review_patch.mjs',
+  'session_review.mjs',
+]);
+
+function hookCommand(spec: HostHookSpec, script: string, hostId?: string): string {
+  const normalized = script.replace(/\\/g, '/');
+  const strictArgs = hostId === 'codex' && CODEX_STRICT_TAGS.has(spec.tag)
+    ? ' --strict --client codex'
+    : '';
+  return `node "${normalized}"${strictArgs}`;
+}
+
+function hookGroup(spec: HostHookSpec, script: string, hostId?: string): Record<string, unknown> {
+  const command = hookCommand(spec, script, hostId);
+  const handler: Record<string, unknown> = {
+    type: 'command',
+    command,
+    timeout: spec.timeout,
+  };
+  if (hostId === 'codex') {
+    handler.commandWindows = command;
+    if (CODEX_STRICT_TAGS.has(spec.tag)) handler.onFailure = 'block';
+  }
+  return { hooks: [handler] };
+}
+
 /**
  * 按注册表幂等合并宿主 hooks。
  * @param current 宿主当前配置对象
@@ -156,6 +226,7 @@ export function mergeAllHostHooks(
   current: Record<string, unknown>,
   enabled: Record<string, boolean>,
   scriptPath: (tag: string) => string,
+  options: MergeHostOptions = {},
 ): MergeResult {
   const next = { ...current };
   const rawHooks = current.hooks && typeof current.hooks === 'object' && !Array.isArray(current.hooks)
@@ -173,6 +244,7 @@ export function mergeAllHostHooks(
     const list = hooks[ev] ?? (hooks[ev] = []);
     const on = enabled[spec.tag] ?? spec.defaultOn;
     const want = normPath(scriptPath(spec.tag));
+    const desired = hookGroup(spec, scriptPath(spec.tag), options.hostId);
 
     // 找本 tag 已装的条目（可能多个，全部收敛成一个）
     const installed = list.filter((e) => entryHasTag(e, spec.tag));
@@ -191,13 +263,18 @@ export function mergeAllHostHooks(
     // 先摘掉所有本 tag 条目
     const kept = list.filter((e) => !entryHasTag(e, spec.tag));
     if (on) {
-      if (installedPath !== null && normPath(installedPath) === want && installed.length === 1) {
-        // 已装且路径正确且无重复 → 原样放回，不重写
+      if (
+        installedPath !== null
+        && normPath(installedPath) === want
+        && installed.length === 1
+        && JSON.stringify(installed[0]) === JSON.stringify(desired)
+      ) {
+        // 已装、路径与命令参数均正确且无重复 → 原样放回，不重写
         kept.push(...installed);
         keptTags.push(spec.tag);
       } else {
-        // 缺失 / 路径变了 / 有重复 → 重写为唯一正确条目
-        kept.push({ hooks: [{ type: 'command', command: `node "${scriptPath(spec.tag).replace(/\\/g, '/')}"`, timeout: spec.timeout }] });
+        // 缺失 / 路径变了 / 缺严格参数或 commandWindows / 有重复 → 重写为唯一正确条目
+        kept.push(desired);
         changedTags.push(spec.tag);
       }
     } else if (installed.length > 0) {
@@ -315,8 +392,29 @@ export async function injectHooksIntoHost(opts: {
   if (bad) {
     return { ok: false, error: '宿主配置不是合法 JSON，拒绝改写', host: host.id, changedTags: [], keptTags: [], notLanded: [], rewrote: false };
   }
+  if (host.id === 'codex' && current) {
+    const invalid = validateCodexHooksRoot(current);
+    if (invalid) {
+      return { ok: false, error: `${invalid}，拒绝改写`, host: host.id, changedTags: [], keptTags: [], notLanded: [], rewrote: false };
+    }
+  }
 
   // 稳定化所有脚本；降级（源不存在）的 tag 从本轮注入中剔除，不写死路径。
+  const requiredForHost = host.id === 'codex' ? [...CODEX_STRICT_TAGS] : [];
+  const sourceExists = opts.deps?.exists ?? ((p: string) => existsSync(p));
+  const missingRequired = requiredForHost.filter((tag) => !sourceExists(sourceDirFor(tag)));
+  if (missingRequired.length > 0) {
+    return {
+      ok: false,
+      error: `Codex 必需 hook 源缺失，拒绝注入：${missingRequired.join(', ')}`,
+      host: host.id,
+      changedTags: [],
+      keptTags: [],
+      notLanded: [],
+      rewrote: false,
+    };
+  }
+
   const staged = stageAllHookScripts(sourceDirFor, dataDir, opts.deps);
   const usable = new Map<string, string>();
   const degraded: string[] = [];
@@ -324,10 +422,29 @@ export async function injectHooksIntoHost(opts: {
     if (s.degraded) degraded.push(s.tag);
     else usable.set(s.tag, s.path);
   }
+  const degradedRequired = staged.filter((s) => (
+    requiredForHost.includes(s.tag) && s.degraded
+  ));
+  if (degradedRequired.length > 0) {
+    return {
+      ok: false,
+      error: `Codex 必需 hook 无法稳定化，拒绝注入：${degradedRequired.map((s) => s.tag).join(', ')}`,
+      host: host.id,
+      changedTags: [],
+      keptTags: [],
+      notLanded: [],
+      rewrote: false,
+    };
+  }
   const effectiveEnabled = { ...enabled };
   for (const tag of degraded) effectiveEnabled[tag] = false; // 源不存在 → 强制停用，绝不写死路径
 
-  const merged = mergeAllHostHooks(current ?? {}, effectiveEnabled, (tag) => usable.get(tag) ?? '');
+  const merged = mergeAllHostHooks(
+    current ?? {},
+    effectiveEnabled,
+    (tag) => usable.get(tag) ?? '',
+    { hostId: host.id },
+  );
   const output = JSON.stringify(merged.config, null, 2) + '\n';
   const before = current ? JSON.stringify(current) : null;
   if (before === JSON.stringify(merged.config)) {
@@ -336,7 +453,7 @@ export async function injectHooksIntoHost(opts: {
   }
 
   try {
-    await mkdir(host.settingsPath.replace(/[\\/][^\\/]+$/, ''), { recursive: true });
+    await mkdir(dirname(host.settingsPath), { recursive: true });
     if (existsSync(host.settingsPath)) {
       await writeFile(`${host.settingsPath}.bak`, await readFile(host.settingsPath, 'utf8'), 'utf8');
     }

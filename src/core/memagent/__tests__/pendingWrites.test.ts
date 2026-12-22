@@ -670,3 +670,36 @@ describe('批次149：P2/P3 修复回归', () => {
     }
   });
 });
+
+describe('R-02：patch 按 ID 串行化 + 吞错收窄', () => {
+  it('同 ID 并发 patch 串行执行，attempts 不丢更新（读改写不再交错）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'pending-b8-'));
+    try {
+      const store = fileStore(dir);
+      const q = new PendingWrites(store);
+      const id = await q.enqueue(req('并发 patch 目标'));
+      // 并发发 10 个 patch：旧实现并发读改写会互相覆盖只剩 1 次；新实现按 ID 串行，10 次全保留
+      await Promise.all(Array.from({ length: 10 }, (_, i) =>
+        store.patch(id, { attempts: i + 1, last_error: `e${i}` })));
+      const items = await store.list();
+      expect(items).toHaveLength(1);
+      expect(items[0].attempts).toBe(10);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('目标不存在（ENOENT）幂等静默；JSON 损坏上抛不再吞掉', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'pending-b8-'));
+    try {
+      const store = fileStore(dir);
+      await expect(store.patch('pend_not_exist', { attempts: 1 })).resolves.toBeUndefined();
+      // 伪造一个 JSON 损坏条目 → patch 必须上抛（旧实现静默 return）
+      const badPath = join(dir, 'pending-pend_bad.json');
+      await writeFile(badPath, '{oops-not-json\n', 'utf8');
+      await expect(store.patch('pend_bad', { attempts: 1 })).rejects.toThrow(/JSON 解析失败/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

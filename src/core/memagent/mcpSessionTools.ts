@@ -127,6 +127,8 @@ async function collectVisible(
   for (let page = 0; page < 12; page++) {
     const p = store.listSessions({
       ...filter,
+      // B-22：租户/可见性谓词下推 SQL，不可见记录不再占据分页窗口；total 用数据库真值。
+      account,
       limit: 200,
       offset,
     });
@@ -443,14 +445,21 @@ export async function runHandoffTakeTool(
   if (!offer) {
     throw new McpToolError('当前项目没有可领取的待接手任务（或目标 Agent 不匹配）；请让交出方先说「交接」');
   }
-  const out = await runHandoffContextTool(s, storage, {
-    project_id: offer.project_id,
-    session_ids: offer.session_ids,
-    expected_fingerprint: offer.fingerprint,
-    ...(offer.objective ? { query: offer.objective } : {}),
-    ...(selfAgent ? { target_agent: selfAgent } : {}),
-  }, account, deps);
-  return { ok: true, pack: out.pack, text: out.text };
+  // B-20：先原子领取、再生成交接包。生成失败（会话失效/存储异常/指纹不匹配）必须把
+  // offer 回滚为 pending，否则任务永久消失且调用方拿不到内容。
+  try {
+    const out = await runHandoffContextTool(s, storage, {
+      project_id: offer.project_id,
+      session_ids: offer.session_ids,
+      expected_fingerprint: offer.fingerprint,
+      ...(offer.objective ? { query: offer.objective } : {}),
+      ...(selfAgent ? { target_agent: selfAgent } : {}),
+    }, account, deps);
+    return { ok: true, pack: out.pack, text: out.text };
+  } catch (e) {
+    s.releaseHandoffOffer(offer.offer_id, offer.taken_by ?? null);
+    throw e;
+  }
 }
 
 /** share_session：改可见性/置顶/归档；仅 owner 或 admin。 */

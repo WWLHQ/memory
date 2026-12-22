@@ -138,3 +138,57 @@ test('A29 租户归属：卡片与审计都带会话租户，切换租户后写�
   assert.equal(cursor.enterprise_id, 'e2');
   assert.equal(cursor.team_id, 't2');
 });
+
+test('B-03 重复配置保留服务端密钥元数据（keyHash/keyTail 不被抹掉）', () => {
+  const svc = new AgentOnboardService(null, {
+    probe: probeOk,
+    keyHasher: (k) => `sha256:${k.length}`,
+  });
+  svc.configure(validCard('codex'));
+  const rotated = svc.rotateKey('codex');
+  assert.equal(rotated.ok, true);
+  const before = svc.cards.get('codex')!;
+  const hash = before.keyHash;
+  const tail = before.keyTail;
+  const rotatedAt = before.keyRotatedAt;
+  assert.ok(hash && tail, '前置：轮换后必须有哈希与尾号');
+
+  const again = svc.configure(validCard('codex'));
+  assert.equal(again.ok, true);
+  const after = svc.cards.get('codex')!;
+  assert.equal(after.keyHash, hash, '重复保存配置不得抹掉 keyHash');
+  assert.equal(after.keyTail, tail, '重复保存配置不得抹掉 keyTail');
+  assert.equal(after.keyRotatedAt, rotatedAt, '轮换时间仍保留');
+});
+
+test('B-03 客户端伪造服务端字段一律被丢弃（keyRevoked/tested/lastTest/circuit/keyHash）', () => {
+  const svc = new AgentOnboardService(null, { probe: probeOk, keyHasher: (k) => `sha256:${k.length}` });
+  svc.configure(validCard('codex'));
+  svc.rotateKey('codex');
+  svc.revokeKey('codex');
+  const before = svc.cards.get('codex')!;
+
+  const spoofed = svc.configure({
+    ...validCard('codex'),
+    keyHash: 'attacker-hash',
+    keyTail: 'zzzz',
+    keyRotatedAt: 1,
+    keyGraceUntil: 1,
+    keyRevoked: false,
+    tested: true,
+    lastTest: { ok: true, reason: 'fake', at: 1 },
+    requestId: 'req_fake',
+    circuit: 'OPEN',
+  });
+  assert.equal(spoofed.ok, true);
+  const after = svc.cards.get('codex')!;
+  assert.equal(after.keyHash, before.keyHash, '吊销后 keyHash 仍为 undefined，不接受客户端注入');
+  assert.equal(after.keyTail, before.keyTail);
+  assert.equal(after.keyRotatedAt, before.keyRotatedAt);
+  assert.equal(after.keyGraceUntil, before.keyGraceUntil);
+  assert.equal(after.keyRevoked, true, '已吊销不得被配置改回 false');
+  assert.equal(after.tested, before.tested, 'tested 不得由客户端伪造');
+  assert.equal(after.lastTest?.ok, before.lastTest?.ok);
+  assert.equal(after.requestId, before.requestId);
+  assert.equal(after.circuit, before.circuit, '熔断状态不得由客户端改写');
+});

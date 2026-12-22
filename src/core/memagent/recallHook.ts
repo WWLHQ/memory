@@ -21,7 +21,7 @@ import { resolveRecallDataRoot } from './pointerRoot.ts';
 import { classifiedPath } from '../../shared/dataLayout.ts';
 
 export const DEFAULT_MCP_URL = 'http://127.0.0.1:8204/mcp';
-export const HOOK_TIMEOUT_MS = 2500;
+export const HOOK_TIMEOUT_MS = 4500;
 /** 自检通过时打印的标签前缀（回归脚本按它判绿）；条数由实际断言数决定，不写死。 */
 export const HOOK_SELFTEST_PREFIX = 'SELFTEST_OK';
 /** 钩子执行状态文件：相对数据根，与桌面端共享同一路径（不依赖 cwd）。 */
@@ -38,6 +38,20 @@ export const HOOK_LOG_FILE = 'recall-hook-log.jsonl';
 /** 流水账超过这个大小就裁剪，只留最近 HOOK_LOG_KEEP_LINES 行（防无界增长）。 */
 export const HOOK_LOG_MAX_BYTES = 512 * 1024;
 export const HOOK_LOG_KEEP_LINES = 2000;
+export const DEFAULT_RECALL_HOOK_CLIENT = 'codebuddy-recall-hook';
+export const DEFAULT_RECALL_PROJECT_ID = 'P1';
+
+export interface RecallHookOptions {
+  /**
+   * Codex 要求“先召回”不可跳过：严格模式下任何无法证明已成功召回的状态都必须阻断。
+   * 其它宿主继续使用 fail-open，避免升级时改变既有 WorkBuddy/CodeBuddy 行为。
+   */
+  strict?: boolean;
+  /** 写入 x-memagent-client 与 MCP initialize.clientInfo.name 的调用方身份。 */
+  client?: string;
+  /** 召回项目作用域；缺省读取 MEMAGENT_PROJECT_ID，再回退本机默认业务项目 P1。 */
+  projectId?: string;
+}
 
 function log(msg: string): void {
   // 只写 stderr：stdout 必须是纯 JSON，且绝不打印令牌、prompt 正文。
@@ -162,12 +176,23 @@ export function hookIsLoopback(raw: string): boolean {
   }
 }
 
-async function rpc(url: string, token: string, body: unknown, sid?: string): Promise<{ newSid: string; raw: string }> {
+function recallHookClient(options: RecallHookOptions): string {
+  const raw = options.client?.trim() || DEFAULT_RECALL_HOOK_CLIENT;
+  return /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(raw) ? raw : DEFAULT_RECALL_HOOK_CLIENT;
+}
+
+async function rpc(
+  url: string,
+  token: string,
+  client: string,
+  body: unknown,
+  sid?: string,
+): Promise<{ newSid: string; raw: string }> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'Accept': 'application/json, text/event-stream',
     'Authorization': `Bearer ${token}`,
-    'x-memagent-client': 'codebuddy-recall-hook',
+    'x-memagent-client': client,
   };
   if (sid) headers['Mcp-Session-Id'] = sid;
   const res = await fetch(url, {
@@ -181,38 +206,71 @@ async function rpc(url: string, token: string, body: unknown, sid?: string): Pro
   return { newSid, raw: await res.text() };
 }
 
+function successfulRpcResult(parsed: Record<string, unknown> | null): Record<string, unknown> | null {
+  if (!parsed || Object.prototype.hasOwnProperty.call(parsed, 'error')) return null;
+  const result = parsed.result;
+  if (result === null || typeof result !== 'object' || Array.isArray(result)) return null;
+  return result as Record<string, unknown>;
+}
+
+function successfulToolResult(
+  parsed: Record<string, unknown> | null,
+  requireHits = false,
+): Record<string, unknown> | null {
+  const result = successfulRpcResult(parsed);
+  if (!result || result.isError === true) return null;
+  if (requireHits) {
+    const structured = result.structuredContent;
+    if (structured === null || typeof structured !== 'object' || Array.isArray(structured)) return null;
+    if (!Array.isArray((structured as Record<string, unknown>).hits)) return null;
+  }
+  return result;
+}
+
 /**
  * 处理一条 UserPromptSubmit 事件（stdin 原文）→ stdout 契约对象。
- * 任何异常都收敛成 {continue:true}，因为钩子失败绝不能拦住用户提问。
+ * 默认保持 fail-open；Codex 通过 --strict 启用 fail-closed，确保“先召回”不可跳过。
  */
-export async function runHook(text: string): Promise<Record<string, unknown>> {
+export async function runHook(text: string, options: RecallHookOptions = {}): Promise<Record<string, unknown>> {
   const out: Record<string, unknown> = { continue: true };
+  const strict = options.strict === true;
+  const client = recallHookClient(options);
   const now = (): string => new Date().toISOString();
+  const fail = async (reason: Parameters<typeof buildHookRunState>[3], message: string): Promise<Record<string, unknown>> => {
+    await recordStatus(buildHookRunState('failed', now(), 0, reason));
+    if (!strict) return out;
+    log(`strict-block: ${reason}`);
+    return { continue: false, stopReason: message };
+  };
   // 每个失败/空分支都 recordStatus —— 这是「失败锁」：钩子跑没跑、成没成，必须留痕，绝不静默。
   try {
     const raw = (text || '').trim();
     if (!raw) {
-      await recordStatus(buildHookRunState('failed', now(), 0, 'empty_input'));
-      return out;
+      return await fail('empty_input', '记忆召回钩子未收到有效输入，已阻断本轮提问。');
     }
 
     let event: { prompt?: unknown };
     try {
       event = JSON.parse(raw) as { prompt?: unknown };
     } catch {
-      await recordStatus(buildHookRunState('failed', now(), 0, 'bad_event'));
-      return out;
+      return await fail('bad_event', '记忆召回钩子收到损坏的事件 JSON，已阻断本轮提问。');
     }
     const prompt = typeof event.prompt === 'string' ? event.prompt.trim() : '';
     if (!prompt) {
-      await recordStatus(buildHookRunState('failed', now(), 0, 'bad_event'));
-      return out;
+      return await fail('bad_event', '记忆召回钩子未找到 prompt，已阻断本轮提问。');
+    }
+    const projectId = (
+      options.projectId
+      ?? process.env.MEMAGENT_PROJECT_ID
+      ?? DEFAULT_RECALL_PROJECT_ID
+    ).trim();
+    if (!projectId || projectId.length > 128) {
+      return await fail('bad_project', '记忆召回项目作用域无效，已阻断本轮提问。');
     }
 
     const url = process.env.MEMAGENT_MCP_URL || DEFAULT_MCP_URL;
     if (!hookIsLoopback(url)) {
-      await recordStatus(buildHookRunState('failed', now(), 0, 'loopback_guard'));
-      return out;
+      return await fail('loopback_guard', '记忆服务地址不是 loopback，已阻断本轮提问以保护凭据。');
     }
 
     let token: string;
@@ -222,29 +280,40 @@ export async function runHook(text: string): Promise<Record<string, unknown>> {
       token = '';
     }
     if (!token) {
-      await recordStatus(buildHookRunState('failed', now(), 0, 'token_missing'));
-      return out;
+      return await fail('token_missing', '记忆服务令牌缺失，无法完成召回，已阻断本轮提问。');
     }
 
-    const init = await rpc(url, token, {
+    const init = await rpc(url, token, client, {
       jsonrpc: '2.0', id: 1, method: 'initialize',
       params: {
         protocolVersion: '2025-06-18', capabilities: {},
-        clientInfo: { name: 'codebuddy-recall-hook', version: '1.0' },
+        clientInfo: { name: client, version: '1.0' },
       },
     });
-    const recall = await rpc(url, token, {
+    const initParsed = parseMcpRpcBody(init.raw);
+    if (!successfulRpcResult(initParsed)) {
+      return await fail('bad_response', '记忆服务返回了无效的 initialize 响应，已阻断本轮提问。');
+    }
+    const recall = await rpc(url, token, client, {
       jsonrpc: '2.0', id: 2, method: 'tools/call',
       params: {
         name: 'recall_memory',
-        arguments: { query: prompt.slice(0, MAX_QUERY_CHARS), top_k: 5, scene: 'task_start' },
+        arguments: {
+          query: prompt.slice(0, MAX_QUERY_CHARS),
+          project_id: projectId,
+          top_k: 5,
+          scene: 'task_start',
+        },
       },
     }, init.newSid);
 
     const parsed = parseMcpRpcBody(recall.raw);
-    if (!parsed) {
-      await recordStatus(buildHookRunState('failed', now(), 0, 'bad_response'));
-      return out;
+    const toolResult = successfulRpcResult(parsed);
+    if (toolResult?.isError === true) {
+      return await fail('tool_error', `记忆服务拒绝召回（project_id=${projectId}），已阻断本轮提问。`);
+    }
+    if (!successfulToolResult(parsed, true)) {
+      return await fail('bad_response', '记忆服务返回了无法解析的 MCP 响应，已阻断本轮提问。');
     }
     const hits = extractRecallHits(parsed);
     const prelude = buildRecallPrelude(hits);
@@ -261,8 +330,7 @@ export async function runHook(text: string): Promise<Record<string, unknown>> {
     return buildHookOutput(injected);
   } catch (e) {
     log(`skip: ${String((e as Error)?.message ?? e).slice(0, 120)}`);
-    await recordStatus(buildHookRunState('failed', now(), 0, 'rpc_error'));
-    return out;
+    return await fail('rpc_error', '记忆服务不可达或 RPC 失败，无法完成召回，已阻断本轮提问。');
   }
 }
 

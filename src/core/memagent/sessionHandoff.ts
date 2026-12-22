@@ -548,10 +548,16 @@ export async function buildHandoffPack(
     ? args.session_ids.map((s) => String(s).trim()).filter(Boolean)
     : [];
   if (requested.length > 0) {
+    // B-21：显式 session_ids 不能只在「最近 2000 条」列表里找——项目历史超过该窗口时
+    // 合法可见会话被误判不存在。改为逐条按 ID 精确查询 + 可见性校验，不设窗口上限。
     const byId = new Map(all.map((s) => [s.session_id, s]));
     candidates = [];
     for (const id of requested) {
-      const s = byId.get(id);
+      let s = byId.get(id);
+      if (!s) {
+        const found = store.getSession(id, { includeTurns: false, includeDeleted: false, account });
+        if (found && sessionInAccountScope(found.session, account)) s = found.session;
+      }
       if (s) candidates.push(s);
       else {
         warnings.push({ code: 'session_skipped', message: `会话不可见、已归档或不存在：${id}`, session_id: id });

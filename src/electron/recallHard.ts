@@ -87,7 +87,7 @@ export function mergeHostHooks(current: Record<string, unknown>, enabled: boolea
   const ups = Array.isArray(hooks.UserPromptSubmit) ? [...hooks.UserPromptSubmit] as unknown[] : [];
   const kept = ups.filter((entry) => !JSON.stringify(entry).includes(RECALL_HARD_HOOK_TAG));
   if (enabled) {
-    kept.push({ hooks: [{ type: 'command', command: hookCommand, timeout: 5 }] });
+    kept.push({ hooks: [{ type: 'command', command: hookCommand, timeout: 8 }] });
   }
   if (kept.length) hooks.UserPromptSubmit = kept;
   else delete hooks.UserPromptSubmit;

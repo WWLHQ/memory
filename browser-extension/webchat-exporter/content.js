@@ -227,7 +227,10 @@
      * 元素身份在真实站点里是稳定的（React 按 key 复用 DOM 节点），
      * 所以按元素去重既能去掉「重复的同一个会话」，又不会误伤同名会话。
      */
-    var seenEls = new Set();
+    // Q-04：Map（元素引用 → 记录时的标题）。虚拟列表回收复用 DOM 节点时，
+    // 同一引用可能被换去渲染另一条会话——纯 Set 会把新会话条目误判为已处理（漏采）。
+    // 「引用相同且标题也相同」才认定是同一会话的重复渲染；标题变了就当新条目放行。
+    var seenEls = new Map();
     /**
      * 0.5.5：本轮在侧栏**识别到的最大条目数**，随回执带回后台。
      *
@@ -262,15 +265,15 @@
       if (items.length > maxSidebarItems) maxSidebarItems = items.length;
       var fresh = [];
       for (var i = 0; i < items.length; i++) {
-        if (seenEls.has(items[i].el)) continue;
+        if (core.isSeenElement(seenEls, items[i].el, items[i].label)) continue;
         // 同一标题已处理过多次 → 认定是同一个会话的重复渲染，跳过（但同名不同会话仍能过）
         var labelKey = items[i].label;
         var cnt = labelCounts.get(labelKey) || 0;
         if (cnt >= LABEL_REPEAT_CAP) continue;
         fresh.push(items[i]);
       }
-      // 本屏看过的元素都记下来（下次再列出来时不再重复点）
-      for (var s = 0; s < items.length; s++) seenEls.add(items[s].el);
+      // 本屏看过的元素都记下来（引用→标题；下次同元素同标题不再重复点）
+      for (var s = 0; s < items.length; s++) core.recordSeenElement(seenEls, items[s].el, items[s].label);
       /**
        * 0.5.0：原来「这一屏没有新条目」就直接 break，导致虚拟列表还没滚完就收工。
        * 现在改成：没有新条目时先试一次滚动，滚不动才算到底。
@@ -289,7 +292,9 @@
         if (budget > 0) { skipBudget.set(item.label, budget - 1); continue; }
         if (handled >= maxItems || Date.now() - startedAt >= budgetMs) { more = true; break; }
         handled++;
-        processedLabels.push(item.label);
+        // B-28：processedLabels 是「下一轮永久跳过的断点」，只能在交付成功/确认重复后才写入。
+        // 原实现在点击前就 push，点击失败/未切换/没读到消息/交付失败都会被后台记为已处理，
+        // 导致该会话在下一轮被直接跳过、整段历史永久漏采。labelCounts 只是本轮防重复渲染计数，保留原位。
         labelCounts.set(item.label, (labelCounts.get(item.label) || 0) + 1);
         var before = { url: location.href, sig: '' };
         try { before.sig = currentMessagesSig(); } catch { before.sig = ''; }
@@ -382,9 +387,13 @@
           if (ack && ack.ok) {
             delivered++;
             if (ack.via === 'host') viaHost++; else viaDl++;
+            // B-28：只有成功交付才记为断点
+            processedLabels.push(item.label);
           } else if (ack && ack.duplicate) {
             // 0.5.0：内容已导出过 → 后台跳过，没落盘。计入 duplicated，不算失败。
             duplicated++;
+            // B-28：确认重复（内容已存在）同样可记为断点，无需下轮再导
+            processedLabels.push(item.label);
           } else {
             skipped.push({ title: item.label, reason: '交付失败：' + ((ack && ack.reason) || '未知原因') });
           }

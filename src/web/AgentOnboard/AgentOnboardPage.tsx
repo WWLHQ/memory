@@ -598,7 +598,7 @@ export function AgentOnboardPage() {
         });
     };
     stageTimers.current.push(setTimeout(begin, mode === 'discover' ? 430 * 3 : 0));
-  }, [running, session.role, session.sid, form, signals, toast, applyStoredState, clearStageTimers, logAgent]);
+  }, [running, session.role, session.sid, form, signals, toast, applyStoredState, clearStageTimers, logAgent, refreshStats]);
 
   // 批次18：应用重启恢复会话时没有登录事件 → 接入页挂载后补跑一轮三路真扫。
   // 批次33-A：改按「本次登录会话是否已扫过」判定（用户反馈：首次登录扫一次即可，切页面不该再扫）。

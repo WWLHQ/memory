@@ -18,8 +18,8 @@
 // 安全：令牌只发 loopback；客户端自己的上游 Authorization 原样透传但绝不打印/落盘；
 //       prompt 正文不写日志；MCP 故障时 fail-open 原样转发，绝不阻断对话；流式响应直接 pipe 不缓冲。
 // 自检：node tools/recall-gateway.mjs --self-test（起本地 mock 上游 + mock MCP，不碰真实服务）
-import { createServer, request as httpRequest } from 'node:http';
-import { request as httpsRequest } from 'node:https';
+import { createServer } from 'node:http';
+import { GatewayHttpError, readJson, forward } from './recallGatewayCore.mjs';
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
@@ -104,39 +104,6 @@ export function rewriteRequest(body, prelude) {
   return { body: { ...body, messages: next }, injected };
 }
 
-async function readJson(req, limit = 8 * 1024 * 1024) {
-  const chunks = [];
-  let size = 0;
-  for await (const c of req) {
-    size += c.length;
-    if (size > limit) throw new Error('body too large');
-    chunks.push(c);
-  }
-  const text = Buffer.concat(chunks).toString('utf8');
-  return { text, json: text ? JSON.parse(text) : null };
-}
-
-function forward(req, res, upstream, bodyText, headers) {
-  return new Promise((resolve, reject) => {
-    const u = new URL(req.url || '/', upstream);
-    const client = u.protocol === 'https:' ? httpsRequest : httpRequest;
-    const outHeaders = { ...headers };
-    delete outHeaders.host;
-    delete outHeaders['content-length'];
-    delete outHeaders['accept-encoding']; // 让上游返回未压缩流，避免透传时解压
-    if (bodyText !== undefined) outHeaders['content-length'] = Buffer.byteLength(bodyText);
-    const proxy = client(u, { method: req.method, headers: outHeaders }, (upRes) => {
-      res.writeHead(upRes.statusCode || 502, upRes.headers);
-      upRes.pipe(res); // 流式原样透传（SSE 不缓冲、不改写）
-      upRes.on('end', resolve);
-    });
-    proxy.on('error', reject);
-    proxy.setTimeout(120000, () => proxy.destroy(new Error('upstream timeout')));
-    if (bodyText !== undefined) proxy.write(bodyText);
-    proxy.end();
-  });
-}
-
 async function handle(req, res) {
   const upstream = process.env.MEMAGENT_GW_UPSTREAM;
   if (!upstream) {
@@ -164,8 +131,10 @@ async function handle(req, res) {
   } catch (e) {
     process.stderr.write(`[recall-gateway] ${String(e?.message ?? e).slice(0, 160)}\n`);
     if (!res.headersSent) {
-      res.writeHead(502, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'gateway upstream failure' }));
+      // R-10：类型化映射——输入校验 400/413 如实返回，只有真正的上游/转发失败才 502
+      const status = e instanceof GatewayHttpError ? e.status : 502;
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: status === 502 ? 'gateway upstream failure' : String(e?.message ?? e) }));
     }
   }
 }

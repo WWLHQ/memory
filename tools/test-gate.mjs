@@ -15,7 +15,7 @@
 //   MAM_TEST_GATE_SELFTEST_CRASH="2:once"  → 第 2 片第一次尝试模拟原生崩溃，重试一次后真跑
 //   MAM_TEST_GATE_SELFTEST_CRASH="2:twice" → 第 2 片两次都模拟原生崩溃，门禁应判红（证明不会无限重试）
 
-import { spawn } from 'node:child_process';
+import { spawnVitest } from './testGateSpawn.mjs';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -94,33 +94,6 @@ function classifyAttempt({ exitCode, report, stderrTail }) {
   return isCrashExit(exitCode, stderrTail) ? 'crash' : 'error-fail';
 }
 
-function spawnVitest(args) {
-  return new Promise((resolvePromise) => {
-    const startedAt = Date.now();
-    const child = spawn(process.execPath, [VITEST_BIN, 'run', '--maxWorkers=1', ...args], {
-      cwd: ROOT,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-    });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (b) => { stdout = (stdout + b.toString()).slice(-8000); });
-    child.stderr.on('data', (b) => { stderr = (stderr + b.toString()).slice(-8000); });
-    child.on('error', (e) => {
-      resolvePromise({ exitCode: -1, stdout, stderr: `${stderr}\n${e.message}`, durationMs: Date.now() - startedAt });
-    });
-    child.on('close', (code, signal) => {
-      resolvePromise({
-        exitCode: code === null ? -1 : code,
-        signal: signal ?? null,
-        stdout,
-        stderr,
-        durationMs: Date.now() - startedAt,
-      });
-    });
-  });
-}
-
 /** 自检：直接给一个「模拟原生崩溃」的尝试结果，不真跑 vitest */
 function simulatedCrash(attempt) {
   return {
@@ -181,7 +154,7 @@ async function main() {
           '--reporter=json',
           `--outputFile=${reportFile}`,
           ...opts.extra,
-        ]);
+        ], undefined, process.execPath, [VITEST_BIN, 'run', '--maxWorkers=1']);
 
       const report = simulate ? null : readJson(reportFile);
       const verdict = classifyAttempt({ exitCode: raw.exitCode, report, stderrTail: raw.stderr });

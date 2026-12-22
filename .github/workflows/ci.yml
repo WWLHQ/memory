@@ -13,6 +13,8 @@ concurrency:
 jobs:
   quality-gate:
     runs-on: ubuntu-latest
+    # R-13：所有 job 设 timeout-minutes——测试死循环/子进程不退出时 CI 自行终止，不占 runner
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -55,6 +57,7 @@ jobs:
 
   windows-gate:
     runs-on: windows-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -72,6 +75,7 @@ jobs:
 
   e2e:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 

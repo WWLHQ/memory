@@ -41,6 +41,7 @@ function resolveRoot(args) {
 }
 
 const args = parseArgs(process.argv.slice(2));
+import { onceExitPlan } from './collectDaemonOnce.mjs';
 const root = resolveRoot(args);
 if (!existsSync(root)) {
   console.error(`[collect-daemon] 数据根不存在：${root}（用 --root 显式指定）`);
@@ -64,18 +65,22 @@ console.log(`[collect-daemon] 启动：root=${root} state=${stateDir} interval=$
 console.log('[collect-daemon] 口径：只扫描 + 加密暂存（collect-daemon/pending/），永不写账本；写入由桌面端 drain 交接。');
 
 let stopped = false;
+// R-11：round 返回成功标志——异常被记录但不在这里定生死，由调用方（--once）决定退出码
 const round = async (why) => {
   try {
     const r = await daemon.runDaemonRound({ stateDir, scan: { sources: defaultAgentSources() }, now: Date.now(), codec: pendingCodec });
     console.log(`[collect-daemon] ${why}: scanned=${r.scanned} new=${r.newItems} deduped=${r.deduped} pending=${r.pendingFile ? '1 file' : 'none'}`);
+    return true;
   } catch (e) {
     console.error(`[collect-daemon] ${why} error:`, e?.message ?? e);
+    return false;
   }
 };
 
 if (args.once) {
-  await round('once');
-  process.exit(0);
+  const plan = onceExitPlan(await round('once'));
+  if (plan.reportError) console.error(JSON.stringify({ ok: false, tool: 'collect-daemon', mode: 'once', error: 'daemon round failed（见上方 stderr）' }));
+  process.exit(plan.code);
 }
 
 process.on('SIGINT', () => { stopped = true; });

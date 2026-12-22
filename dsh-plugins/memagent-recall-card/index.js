@@ -71,13 +71,15 @@ function parseRpcBody(text, contentType) {
  * 不带 Mcp-Session-Id：服务端对「无会话头」的调用不做会话门禁（这是它既有的宽容口径），
  * 身份靠显式 X-Memagent-Client 头，审计里可证。
  */
-async function callFeedback(token, args) {
+async function callFeedback(token, args, timeoutMs = 15000) {
   const body = {
     jsonrpc: '2.0',
     id: 1,
     method: 'tools/call',
     params: { name: 'feedback', arguments: args },
   };
+  // R-06：建立连接、读响应体全程置于同一超时/异常边界——半开连接或 body 读取卡死
+  // 不再让宿主命令长时间挂起；AbortSignal.timeout 在 Node18+/浏览器均可用。
   let response;
   try {
     response = await fetch(ENDPOINT, {
@@ -89,13 +91,18 @@ async function callFeedback(token, args) {
         'x-memagent-client': CLIENT_ID,
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
     });
+    if (response.status === 401) return { ok: false, error: '令牌无效或已轮换（401），请在应用安全页重新解锁后重试' };
+    var rpcText = await response.text();
   } catch (error) {
+    const name = error && error.name;
+    if (name === 'TimeoutError' || name === 'AbortError') {
+      return { ok: false, error: '记忆库（8204）超时无响应，已放弃本次反馈，请稍后重试' };
+    }
     return { ok: false, error: `连不上记忆库（8204）：${String((error && error.message) || error)}` };
   }
-  if (response.status === 401) return { ok: false, error: '令牌无效或已轮换（401），请在应用安全页重新解锁后重试' };
-  const text = await response.text();
-  const rpc = parseRpcBody(text, response.headers.get('content-type'));
+  const rpc = parseRpcBody(rpcText, response.headers.get('content-type'));
   if (!response.ok) return { ok: false, error: `记忆库返回 HTTP ${response.status}` };
   if (!rpc) return { ok: false, error: '记忆库返回无法解析的响应' };
   if (rpc.error) return { ok: false, error: String(rpc.error.message || 'MCP 调用失败') };
@@ -171,4 +178,9 @@ export function apply(ctx) {
       console.error('[memagent-card] 反馈命令注册失败（仅影响卡片上的有用/没用按钮，折叠卡照常渲染）', error);
     }
   });
+}
+
+// R-06 测试接缝：暴露 callFeedback 供 node:test 加载真实实现（与 client.js 的 __memagentRecallCard 同款先例）
+if (typeof globalThis !== 'undefined') {
+  globalThis.__memagentRecallCardHost = { callFeedback };
 }

@@ -136,11 +136,34 @@ window.__ModuleLoader__.load({
     // 卡片必须落在对话末尾，但数据是在工具调用那一行解析出来的，两处属于同一插件实例。
     // 只允许按 sessionId 传递：全局最近 payload 会把 A 会话的记忆泄进 B 会话，属于 correctness 红线。
     const stores = new Map();
+    // R-07：stores 曾只增不减——长会话/多会话宿主里每个 sessionId 永久占一份 store+监听器集合。
+    // 现在限制条目数：超过上限时从最旧开始淘汰「无订阅者」的条目（Map 迭代序=插入序）；
+    // 全部被订阅时不淘汰（正确性优先，被订阅的 store 删了会让在挂的卡片失效）。
+    const MAX_STORES = 50;
+    function evictStoresIfNeeded() {
+      if (stores.size <= MAX_STORES) return;
+      for (const key of stores.keys()) {
+        if (stores.size <= MAX_STORES) break;
+        const s = stores.get(key);
+        if (s && s.listeners && s.listeners.size > 0) continue;
+        stores.delete(key);
+      }
+    }
     function storeFor(sessionId) {
       const key = sessionId == null ? '<unknown>' : String(sessionId);
       let store = stores.get(key);
       if (!store) {
-        store = { payload: null, callId: null, seq: 0, lastPublishedId: null, listeners: new Set() };
+        // tailMaxTurn 是 B-23 的修复落点：末尾卡片「只让最新一轮出卡」的轮次水位
+        // 必须跟 payload 一样按会话隔离。曾经是插件全局单值——会话 A 到第 50 轮后，
+        // 再打开会话 B 第 1 轮会被 `turnOrder < maxTurn` 判掉，B 的卡片永远不出。
+        store = { payload: null, callId: null, seq: 0, lastPublishedId: null, tailMaxTurn: -Infinity, listeners: new Set() };
+        // 重建前先删旧条目再插入，保持 LRU 新鲜度（最近使用的排最后）
+        stores.delete(key);
+        stores.set(key, store);
+        evictStoresIfNeeded();
+      } else {
+        // 触碰即续期：重新插到末尾
+        stores.delete(key);
         stores.set(key, store);
       }
       return store;
@@ -469,7 +492,11 @@ window.__ModuleLoader__.load({
      * 现在只有一条约束：只让挂载顺序最新的末尾节点出卡（避免旧轮次各挂一张）；
      * 拿到 payload 就渲染，新召回由工具行按 request_id 去重覆盖 payload。
      */
-    const tailState = { maxTurn: -Infinity };
+    /**
+     * B-23：轮次水位按会话隔离。拿不到 session store（无参注册兜底）时才退回
+     * orphanTailState——它只服务「无法定位会话」的末尾节点，不该再吞掉正常会话的卡片。
+     */
+    const orphanTailState = { tailMaxTurn: -Infinity };
     let tailMountSeq = 0;
     // 计数器自增抽成模块作用域函数：oxlint 的 react(globals) 禁止组件/hook 内
     // reassign 外层变量（1.90.0 起激活），但普通函数体内自增是合法模块代码。
@@ -510,6 +537,19 @@ window.__ModuleLoader__.load({
       return store ? store.payload : null;
     }
 
+    /**
+     * 末尾卡片出卡闸门（纯函数，供测试接缝）：
+     * 先推进 state.tailMaxTurn 水位，再判断本轮次是否仍是最新（≥ 水位即出卡，
+     * 平局可见——同一轮次重渲染不能把自己判没）。
+     * B-23 修复后 state 来自当前会话的 store，跨会话互不影响。
+     */
+    function tailGateOf(state, turnOrder) {
+      if (typeof turnOrder === 'number' && Number.isFinite(turnOrder) && turnOrder > state.tailMaxTurn) {
+        state.tailMaxTurn = turnOrder;
+      }
+      return !(typeof turnOrder === 'number' && Number.isFinite(turnOrder) && turnOrder < state.tailMaxTurn);
+    }
+
     function TailCardInner(props) {
       const store = props.store || (props.sessionId == null ? null : storeFor(props.sessionId));
       const [, force] = React.useState(0);
@@ -525,13 +565,13 @@ window.__ModuleLoader__.load({
         return () => { store.listeners.delete(refresh); };
       }, [store, refresh]);
 
-      if (turnOrder > tailState.maxTurn) tailState.maxTurn = turnOrder;
-      // 只让「挂载顺序最新」的那个末尾节点出卡，避免旧轮次末尾各挂一张重复卡片。
-      // 注意：不再用 seq/shownSeq 做显示判定 —— 实机最后一轮 seq=2 shown=2，
-      // 数据解析与发布都成功（rows=2/2ok），却被 `seq > shownSeq` 判掉，卡片永远出不来。
-      // 用户要的是「卡片在对话末尾」：拿到 payload 就渲染；新召回由工具行按 request_id
-      // 去重后覆盖 payload，卡片内容随之更新，无需判断是不是「最新一轮的召回」。
-      if (turnOrder < tailState.maxTurn) return null;
+      // B-23：水位跟随当前会话的 store（没有会话标识才退回 orphan 兜底），
+      // 会话 A 的高轮次不再压掉会话 B 第 1 轮的卡片。
+      // 仍只让「轮次/挂载最新」的末尾节点出卡，避免旧轮次末尾各挂一张重复卡片；
+      // 不用 seq/shownSeq 做显示判定（实机最后一轮 seq=2 shown=2 被自己判没的坑，
+      // 见 2026-11-27/28 记录）——拿到 payload 就渲染，新召回按 request_id 去重覆盖。
+      const gateState = store || orphanTailState;
+      if (!tailGateOf(gateState, turnOrder)) return null;
       const payload = tailPayloadFor(store);
 
       if (!payload) return null; // 没有可展示的召回结果就不出卡（工具行的兜底原文卡已经交代过原因）
@@ -563,7 +603,7 @@ window.__ModuleLoader__.load({
     // 把纯函数挂到 globalThis 上，让 tools/__tests__/dshRecallCardParse.test.mjs 跑的就是
     // 真实实现（而不是另抄一份同步走样）。生产环境只是多一个全局属性，无副作用。
     if (typeof globalThis !== 'undefined') {
-      globalThis.__memagentRecallCard = { parsePayload, sliceJson, summaryFromText, titleLines, storeFor, publishRecall, tailPayloadFor };
+      globalThis.__memagentRecallCard = { parsePayload, sliceJson, summaryFromText, titleLines, storeFor, publishRecall, tailPayloadFor, tailGateOf, orphanTailState };
     }
 
     return {

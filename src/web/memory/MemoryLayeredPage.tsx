@@ -387,9 +387,10 @@ export function MemoryLayeredPage({ load = coreListMemories }: { load?: () => Pr
     return { ok: true, rec };
   }
 
+  // 依赖清理：memories 是 `ledger.data ?? []` 的每渲染新数组，依赖改放 ledger.data 稳定引用
   const l0Rows = useMemo(
-    () => memories.filter((m) => (layerContent.L0[m.id] ?? '').trim().length > 0),
-    [memories, layerContent.L0],
+    () => (ledger.data ?? []).filter((m) => (layerContent.L0[m.id] ?? '').trim().length > 0),
+    [ledger.data, layerContent.L0],
   );
   const failRows = (l0Audit ?? []).filter((a) => a.action === 'l0_auth_fail');
   const lockedRow = failRows.find((a) => a.locked_until && a.locked_until > Date.now());

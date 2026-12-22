@@ -415,3 +415,31 @@ describe('会话共享 MCP 工具（Phase 2）', () => {
       .rejects.toThrow('缺少团队/企业归属');
   });
 });
+describe('B-20：交接领取生成的中间态失败必须回滚 offer', () => {
+  it('生成交接包抛错时 offer 从 taken 回滚为 pending，任务不永久消失', async () => {
+    const { store, storage } = makeStore();
+    const sid = seedSession(store, { key: 'b20', owner: 'u1', visibility: 'private' });
+    await runHandoffOfferTool(store, {
+      project_id: 'P1', session_ids: [sid], objective: 'B20 回滚验证', target_agent: 'claude-code',
+    }, U1, { now: NOW, client: 'codex' });
+    expect(store.listHandoffOffers({ status: 'pending' })).toHaveLength(1);
+
+    // 注入生成期故障：buildHandoffPack 内部会调 store.getSession 取会话详情
+    const original = store.getSession.bind(store);
+    (store as unknown as { getSession: typeof store.getSession }).getSession = (() => {
+      throw new Error('storage temporarily unavailable');
+    }) as typeof store.getSession;
+    try {
+      await expect(runHandoffTakeTool(store, storage, { project_id: 'P1', agent: 'claude-code' }, U1, { now: NOW }))
+        .rejects.toThrow(/storage temporarily unavailable/);
+    } finally {
+      (store as unknown as { getSession: typeof store.getSession }).getSession = original;
+    }
+    // 失败后 offer 必须回到 pending，可被再次领取
+    const pending = store.listHandoffOffers({ status: 'pending' });
+    expect(pending).toHaveLength(1);
+    const retry = await runHandoffTakeTool(store, storage, { project_id: 'P1', agent: 'claude-code' }, U1, { now: NOW });
+    expect(retry.ok).toBe(true);
+    expect(retry.pack.sessions.map((s) => s.session_id)).toEqual([sid]);
+  });
+});

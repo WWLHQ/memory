@@ -158,6 +158,29 @@ test('末尾卡片无 session store 时不借用其它会话的最近 payload', 
   assert.equal(tailPayloadFor(storeFor('empty-session')), null);
 });
 
+/* ---------------- B-23：末尾卡片轮次水位必须按会话隔离 ---------------- */
+
+test('B-23 tailGateOf 按会话隔离：B 会话第 1 轮不被 A 会话的高轮次压掉', () => {
+  const { storeFor, tailGateOf } = loadInternals();
+  const a = storeFor('tail-a');
+  const b = storeFor('tail-b');
+  assert.equal(tailGateOf(a, 50), true); // A 会话推进到第 50 轮，水位 50
+  assert.equal(tailGateOf(b, 1), true); // B 会话第 1 轮照样出卡（修复前被全局水位判没）
+  assert.equal(tailGateOf(a, 49), false); // 同会话内旧轮次仍被压掉
+  assert.equal(tailGateOf(b, 1), true); // 同一轮次重渲染平局可见，不把自己判没
+  assert.equal(tailGateOf(b, 2), true); // B 推进到第 2 轮
+  assert.equal(tailGateOf(b, 1), false); // B 的旧轮次被压掉，且不影响 A
+  assert.equal(tailGateOf(a, 50), true);
+});
+
+test('B-23 orphan 兜底水位独立于各会话 store', () => {
+  const { tailGateOf, orphanTailState, storeFor } = loadInternals();
+  assert.equal(tailGateOf(orphanTailState, 10), true);
+  assert.equal(tailGateOf(orphanTailState, 9), false);
+  // orphan 的高水位不得泄漏进正常会话
+  assert.equal(tailGateOf(storeFor('tail-orphan-check'), 1), true);
+});
+
 /* ---------------- 2026-12-07 Host/Client 服务取法结构回归（Gate C） ---------------- */
 
 test('Host index.js 用可选 ctx.inject 注册反馈命令，无顶层硬访问', () => {
@@ -179,3 +202,66 @@ test('Client submitFeedback 用可选 ctx.get 取服务，无 ctx.sessions/ctx.r
   assert.doesNotMatch(source, /const sessions = ctx && ctx\.sessions\b/, '不得硬访问 ctx.sessions');
   assert.doesNotMatch(source, /ctx\.remote\.commands\b/, '不得硬访问 ctx.remote.commands');
 });
+
+/* ---------------- R-06：feedback fetch 全程超时/异常边界 ---------------- */
+
+test('R-06：callFeedback 的 text() 读取也在超时/异常边界内；fetch 卡死在超时后如实报错', async () => {
+  const { pathToFileURL } = await import('node:url');
+  const hostUrl = pathToFileURL(join(here, '..', '..', 'dsh-plugins', 'memagent-recall-card', 'index.js')).href;
+  const origFetch = globalThis.fetch;
+  // AbortSignal.timeout 的定时器是 unref 的：测试需持有 ref 定时器保活事件循环，否则进程提前退出、测试被取消
+  const keepAlive = setInterval(() => {}, 1000);
+  const timeoutErr = (sig) => new Promise((_, reject) => {
+    sig.addEventListener('abort', () => {
+      const e = new Error('The operation was aborted due to timeout');
+      e.name = 'TimeoutError';
+      reject(e);
+    });
+  });
+  try {
+    // 场景1：fetch 永远 pending → 超时后返回「超时无响应」错误（不再永久挂起）
+    globalThis.fetch = (_url, opts) => timeoutErr(opts.signal);
+    await import(hostUrl); // 接缝由被测模块顶层挂载
+    const callFeedback = globalThis.__memagentRecallCardHost.callFeedback;
+    const t0 = Date.now();
+    const out1 = await callFeedback('tok', { mem_id: 'm1', useful: true }, 60);
+    assert.equal(out1.ok, false);
+    assert.match(out1.error, /超时无响应/);
+    assert.ok(Date.now() - t0 < 3000, '必须在超时边界内失败，而不是永久挂起');
+
+    // 场景2：fetch 成功但 body 读取 hang → 同样在超时边界内失败（旧实现 text() 在 try 外）
+    globalThis.fetch = async (_url, opts) => ({
+      status: 200, ok: true,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      text: () => timeoutErr(opts.signal),
+    });
+    const out2 = await callFeedback('tok', { mem_id: 'm1', useful: true }, 60);
+    assert.equal(out2.ok, false);
+    assert.match(out2.error, /超时无响应/);
+  } finally {
+    clearInterval(keepAlive);
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('R-07：stores Map 有上限淘汰——无监听旧 store 的 payload 被清，被订阅的不淘汰', () => {
+  const { storeFor, publishRecall } = loadInternals();
+  // evict-0 有历史 payload，但无订阅者 → 灌满触发淘汰后 store 必须被重建（payload 丢失）
+  const old0 = storeFor('evict-0');
+  publishRecall(old0, { hits: [], background: { items: [] }, display: {} }, 'call-evict');
+  assert.equal(old0.payload != null, true, '前置：payload 已发布');
+  for (let i = 0; i <= 50; i++) storeFor(`evict-fill-${i}`);
+  const rebuilt0 = storeFor('evict-0');
+  assert.notEqual(rebuilt0, old0, '无监听的旧 store 必须被淘汰重建');
+  assert.equal(rebuilt0.payload, null, '重建后 payload 必须为空');
+  // 被订阅的 store 不淘汰：挂监听器后灌满，它必须还是同一份
+  const subscribed = storeFor('evict-keep');
+  publishRecall(subscribed, { hits: [], background: { items: [] }, display: {} }, 'call-keep');
+  const off = () => {};
+  subscribed.listeners.add(off);
+  for (let i = 60; i < 111; i++) storeFor(`evict-more-${i}`);
+  assert.equal(storeFor('evict-keep'), subscribed, '被订阅的 store 不得被淘汰');
+  assert.notEqual(storeFor('evict-keep').payload, null, '被订阅 store 的 payload 必须保留');
+  subscribed.listeners.delete(off);
+});
+

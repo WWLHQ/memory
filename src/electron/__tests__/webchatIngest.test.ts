@@ -3,6 +3,8 @@
 // 背景：QQ 浏览器把 chrome.downloads 的子目录剥掉、把文件丢进 %TEMP%，
 // 应用却去 Downloads\chat-exports 扫 → 「采到 0 条」。改为应用自己落盘后此路径不再依赖浏览器。
 import { describe, expect, it } from 'vitest';
+import { EventEmitter } from 'node:events';
+import type { IncomingMessage } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -10,6 +12,7 @@ import type { AddressInfo } from 'node:net';
 import {
   WEBCHAT_SITE_RE,
   createWebchatIngestServer,
+  readBody,
   handleClearRequest,
   handleExportRequest,
   newWebchatIngestToken,
@@ -186,6 +189,21 @@ describe('webchatIngest：HTTP 层', () => {
       await new Promise<void>((ok) => srv.close(() => ok()));
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('B-06：超限后客户端中断也会结束 Promise，不挂住请求对象', async () => {
+    const req = new EventEmitter() as IncomingMessage;
+    const p = readBody(req, 4, 200);
+    req.emit('data', Buffer.from('xxxxx'));
+    req.emit('aborted');
+    await expect(p).rejects.toThrow('E_BODY_TOO_LARGE');
+  });
+
+  it('B-06：超限后客户端既不 end 也不断开，排空超时兜底', async () => {
+    const req = new EventEmitter() as IncomingMessage;
+    const p = readBody(req, 4, 10);
+    req.emit('data', Buffer.from('xxxxx'));
+    await expect(p).rejects.toThrow('E_BODY_TOO_LARGE');
   });
 
   it('非法 JSON / 未知路径 / 错误方法都被明确拒绝', async () => {

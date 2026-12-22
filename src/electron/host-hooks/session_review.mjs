@@ -2,7 +2,7 @@
 // Stop 钩子：每轮回答收尾前的「复盘 + 沉淀结论」双闸门。
 // ① 复盘标题存在（容忍常见变体）→ 否则拦住补写；② 若声明"已写 mem_xxx"→ 用 get_memory 查库验真。
 // 第2问风险管控：正则放宽 + 补写指令明示"改写而非追加" + 多标题按已复盘放行并 stderr 记 warn。
-// fail-open：任何读取/解析/RPC 异常都放行，绝不阻断正常对话。令牌只发 loopback。
+// 默认 fail-open；Codex 通过 --strict --client codex 启用 fail-closed，令牌只发 loopback。
 import { readFileSync, appendFileSync, mkdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
@@ -43,14 +43,31 @@ function hookStatusPath() {
 const PASS = { continue: true };
 const MCP_URL = process.env.MEMAGENT_MCP_URL || 'http://127.0.0.1:8204/mcp';
 const HOOK_TIMEOUT_MS = 2500;
+const STRICT = process.argv.includes('--strict');
+const CLIENT = (() => {
+  const exact = process.argv.indexOf('--client');
+  if (exact >= 0 && process.argv[exact + 1]) return process.argv[exact + 1];
+  const inline = process.argv.find((arg) => arg.startsWith('--client='));
+  return inline ? inline.slice('--client='.length) : 'session-review-hook';
+})();
 // 标题变体一次收齐，降低"自然语言写法不同→误拦→补写两段"的概率
 const REVIEW_TITLE = /^#{2,4}\s*(本次会话复盘|本次问题复盘|本次复盘|会话复盘|问题复盘)\s*$/m;
 const SEDIMENT_LINE = /沉淀[:：]\s*(.+)$/m;
 const MEM_ID_RE = /mem_[0-9A-Z]{20,}/;
+const REVIEW_SECTIONS = [
+  '现象与真正根因',
+  '排查中走过的弯路',
+  '修复点与防复发机制',
+  '遗留未解项与下一步',
+];
 
 const BLOCK_NO_REVIEW = '本轮回答尚未输出「本次会话复盘」。请在结束前补上一段，标题用 "### 本次会话复盘"，内容依次写：① 本次的现象与真正根因（区分表层症状 vs 根因）；② 排查中走过的弯路/浪费的动作；③ 修复点与防复发机制（哪条判据或测试钉住）；④ 遗留未解项与下一步。若你已写过复盘，只需把已有段落的标题改成标准格式，不要再新增第二段。';
 const BLOCK_NO_SEDIMENT = '复盘段里缺少「沉淀结论」行。请在复盘末尾加一行，格式三选一：沉淀：已写 mem_xxx（本轮有新耐久知识并已 write_memory）/ 沉淀：本轮无新耐久知识，跳过 / 沉淀：L0 未解锁，已挂起待重放。不要新增第二段复盘，只在这一段里补这一行。';
 const BLOCK_FAKE_MEM = '复盘里声明的 mem_id 经查库确认不存在，请核对 write_memory 的真实回执后改写这一行（不要把错误 mem_id 留在复盘里）；只改这一行，不要新增第二段复盘。';
+const BLOCK_BAD_REVIEW = '复盘必须是四段式且按顺序包含：现象与真正根因、排查中走过的弯路、修复点与防复发机制、遗留未解项与下一步。请只改写已有复盘段，不要新增第二段。';
+const BLOCK_SEDIMENT_NOT_LAST = '沉淀结论必须是复盘回答的最后一行非空文本；请把后续解释移到沉淀行之前，不要新增第二段复盘。';
+const BLOCK_VERIFY_UNAVAILABLE = '复盘声明了「已写 mem_xxx」，但无法通过记忆服务验真；Codex 严格模式下已阻断，请修复 8204/令牌/响应后重试，或如实改为「跳过/挂起」。';
+const BLOCK_INTERNAL = '复盘沉淀闸门发生内部错误，无法证明复盘与写入结果有效，已阻断本轮收尾。';
 
 function log(msg) { process.stderr.write(`[session_review] ${msg}\n`); }
 function pass(tag = 'pass') {
@@ -59,7 +76,13 @@ function pass(tag = 'pass') {
 }
 function block(reason, tag = 'block') {
   audit(JSON.stringify({ at: new Date().toISOString(), decision: tag }));
-  process.stdout.write(JSON.stringify({ continue: false, reason, suppressOutput: true }));
+  process.stdout.write(JSON.stringify(STRICT
+    ? { decision: 'block', reason }
+    : { continue: false, reason, suppressOutput: true }));
+}
+function passOrStrictBlock(reason, tag, message = BLOCK_INTERNAL) {
+  if (STRICT) block(message, tag);
+  else pass(tag);
 }
 
 /**
@@ -137,6 +160,56 @@ function isLoopback(raw) {
     return u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]');
   } catch { return false; }
 }
+function validateReviewSections(text) {
+  let cursor = 0;
+  for (const label of REVIEW_SECTIONS) {
+    const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(
+      `(?:^|\\r?\\n)\\s*(?:#{1,6}\\s*)?(?:\\*\\*)?(?:[1-4][.、:：)\\-]?\\s*)?${escaped}(?:\\*\\*)?\\s*(?:[:：].*)?$`,
+      'm',
+    );
+    const tail = text.slice(cursor);
+    const match = re.exec(tail);
+    if (!match) return false;
+    cursor += match.index + match[0].length;
+  }
+  return true;
+}
+function stripFencedCodeBlocks(text) {
+  const kept = [];
+  let fence = null;
+  for (const line of text.split(/\r?\n/)) {
+    const marker = line.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (fence) {
+      if (marker && marker[1][0] === fence.char && marker[1].length >= fence.length) {
+        fence = null;
+      }
+      continue;
+    }
+    if (marker) {
+      fence = { char: marker[1][0], length: marker[1].length };
+      continue;
+    }
+    kept.push(line);
+  }
+  return kept.join('\n');
+}
+function reviewBody(text) {
+  const safe = stripFencedCodeBlocks(text);
+  const match = new RegExp(REVIEW_TITLE.source, 'm').exec(safe);
+  return match ? safe.slice(match.index + match[0].length) : '';
+}
+function lastNonEmptyLine(text) {
+  return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).at(-1) || '';
+}
+function parseStrictSediment(text) {
+  const line = lastNonEmptyLine(text);
+  const written = line.match(/^沉淀[:：]\s*已写\s+(mem_[0-9A-Z]{20,})(?:\s*[（(].*[）)])?\s*$/);
+  if (written) return { kind: 'written', memId: written[1] };
+  if (/^沉淀[:：]\s*本轮无新耐久知识，跳过\s*$/.test(line)) return { kind: 'skip' };
+  if (/^沉淀[:：]\s*L0 未解锁，已挂起待重放\s*$/.test(line)) return { kind: 'hold' };
+  return null;
+}
 function parseRpcBody(raw) {
   let text = raw.trim();
   if (text.startsWith('data:') || text.startsWith('event:') || text.startsWith('id:')) {
@@ -150,7 +223,7 @@ async function rpc(body, token, sid) {
     'Content-Type': 'application/json',
     'Accept': 'application/json, text/event-stream',
     'Authorization': `Bearer ${token}`,
-    'x-memagent-client': 'session-review-hook',
+    'x-memagent-client': CLIENT,
   };
   if (sid) headers['Mcp-Session-Id'] = sid;
   const res = await fetch(MCP_URL, {
@@ -161,7 +234,23 @@ async function rpc(body, token, sid) {
   return { sid: res.headers.get('Mcp-Session-Id') || '', raw: await res.text() };
 }
 
-/** 查库验真：true=存在 / false=明确不存在 / null=无法判断（fail-open 放行） */
+function successfulRpcResult(parsed) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || 'error' in parsed) return null;
+  const result = parsed.result;
+  return result && typeof result === 'object' && !Array.isArray(result) ? result : null;
+}
+
+function successfulToolResult(parsed, requireHits = false) {
+  const result = successfulRpcResult(parsed);
+  if (!result || result.isError === true) return null;
+  if (requireHits) {
+    const sc = result.structuredContent;
+    if (!sc || typeof sc !== 'object' || Array.isArray(sc) || !Array.isArray(sc.hits)) return null;
+  }
+  return result;
+}
+
+/** 查库验真：true=存在 / false=明确不存在 / null=无法判断（仅宽松模式放行） */
 async function memExists(memId) {
   try {
     if (!isLoopback(MCP_URL)) { log('verify-skip: non-loopback mcp url'); return null; }
@@ -170,22 +259,38 @@ async function memExists(memId) {
     if (!tokenText.trim()) { log('verify-skip: token empty'); return null; }
     const init = await rpc({
       jsonrpc: '2.0', id: 1, method: 'initialize',
-      params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'session-review-hook', version: '1.0' } },
+      params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: CLIENT, version: '1.0' } },
     }, tokenText.trim());
+    const initParsed = parseRpcBody(init.raw);
+    if (!successfulRpcResult(initParsed)) {
+      log('verify-unknown: invalid initialize response');
+      return null;
+    }
     // C 严格门禁：独立会话必须先 recall_memory，否则所有非 recall 工具硬拦（实测）。
     // 用一个固定轻量 query 满足门禁；验真只关心 get_memory 的 ok 字段，不消费召回内容。
-    await rpc({
+    const recall = await rpc({
       jsonrpc: '2.0', id: 2, method: 'tools/call',
       params: { name: 'recall_memory', arguments: { query: 'mem_id 验真', top_k: 1, scene: 'task_start' } },
     }, tokenText.trim(), init.sid);
+    const recallParsed = parseRpcBody(recall.raw);
+    if (!successfulToolResult(recallParsed, true)) {
+      log('verify-unknown: invalid recall response');
+      return null;
+    }
     const get = await rpc({
       jsonrpc: '2.0', id: 3, method: 'tools/call',
       params: { name: 'get_memory', arguments: { mem_id: memId } },
     }, tokenText.trim(), init.sid);
     const parsed = parseRpcBody(get.raw);
-    const result = parsed?.result ?? parsed;
+    const result = successfulToolResult(parsed);
+    if (!result) {
+      log('verify-unknown: invalid get_memory response');
+      return null;
+    }
     const sc = result?.structuredContent ?? result;
-    if (sc && typeof sc === 'object' && 'ok' in sc) return sc.ok === true;
+    if (sc && typeof sc === 'object' && !Array.isArray(sc) && 'ok' in sc) {
+      return typeof sc.ok === 'boolean' ? sc.ok : null;
+    }
     const blocks = result?.content;
     if (Array.isArray(blocks)) {
       const text = blocks.map((b) => (typeof b?.text === 'string' ? b.text : '')).join('');
@@ -203,24 +308,70 @@ async function memExists(memId) {
 async function main() {
   audit(JSON.stringify({ at: new Date().toISOString(), decision: 'invoked' }));
   let raw = '';
-  try { raw = readFileSync(0, 'utf8'); } catch { pass('pass:no-stdin'); return; }
+  try { raw = readFileSync(0, 'utf8'); } catch {
+    passOrStrictBlock('pass:no-stdin', 'block:no-stdin', BLOCK_INTERNAL);
+    return;
+  }
   let evt;
-  try { evt = JSON.parse(raw); } catch { pass('pass:bad-event'); return; }
+  try { evt = JSON.parse(raw); } catch {
+    passOrStrictBlock('pass:bad-event', 'block:bad-event', BLOCK_INTERNAL);
+    return;
+  }
   if (evt.stop_hook_active === true) { pass('pass:active'); return; }
   const tp = evt.transcript_path;
-  if (typeof tp !== 'string' || !tp) { pass('pass:no-transcript'); return; }
+  const hasTranscript = typeof tp === 'string' && tp.length > 0;
   // 根治 30 次互搏：Stop 回灌轮放行，不再要求补复盘（fold_card_check 正在要求删卡后文字）
-  try { if (isFeedbackTurn(tp)) { pass('pass:feedback-turn'); return; } } catch { /* fail-open */ }
+  try { if (hasTranscript && isFeedbackTurn(tp)) { pass('pass:feedback-turn'); return; } } catch { /* fail-open */ }
   let tail;
-  try { tail = readLastAssistantText(tp); } catch { pass('pass:read-error'); return; }
-  if (!tail) { pass('pass:empty-tail'); return; }
+  try {
+    tail = typeof evt.last_assistant_message === 'string' && evt.last_assistant_message.trim()
+      ? evt.last_assistant_message
+      : hasTranscript ? readLastAssistantText(tp) : '';
+  } catch {
+    passOrStrictBlock('pass:read-error', 'block:read-error', BLOCK_INTERNAL);
+    return;
+  }
+  if (!tail) {
+    passOrStrictBlock(
+      hasTranscript ? 'pass:empty-tail' : 'pass:no-transcript',
+      hasTranscript ? 'block:empty-tail' : 'block:no-transcript',
+      BLOCK_INTERNAL,
+    );
+    return;
+  }
 
   // 管控3：多个复盘标题 → 视为已复盘放行，但记 warn（防补写出两段时误拦）
-  const titles = tail.match(new RegExp(REVIEW_TITLE.source, 'gm')) || [];
-  if (titles.length > 1) { log(`warn: ${titles.length} review titles in one response (possible duplicate)`); pass('pass:multi-title'); return; }
+  const checkText = stripFencedCodeBlocks(tail);
+  const titles = checkText.match(new RegExp(REVIEW_TITLE.source, 'gm')) || [];
+  if (titles.length > 1) {
+    log(`warn: ${titles.length} review titles in one response (possible duplicate)`);
+    if (STRICT) block(BLOCK_BAD_REVIEW, 'block:multi-title');
+    else pass('pass:multi-title');
+    return;
+  }
   if (titles.length === 0) { block(BLOCK_NO_REVIEW, 'block:no-review'); return; }
+  const body = reviewBody(tail);
+  if (STRICT && !validateReviewSections(body)) { block(BLOCK_BAD_REVIEW, 'block:bad-sections'); return; }
 
   // 沉淀结论行检查
+  if (STRICT) {
+    const sediment = parseStrictSediment(checkText);
+    if (!sediment) {
+      if (!SEDIMENT_LINE.test(checkText)) block(BLOCK_NO_SEDIMENT, 'block:no-sediment');
+      else block(BLOCK_SEDIMENT_NOT_LAST, 'block:sediment-not-last');
+      return;
+    }
+    if (sediment.kind === 'skip' || sediment.kind === 'hold') {
+      pass('pass:skip-or-hold');
+      return;
+    }
+    const exists = await memExists(sediment.memId);
+    if (exists === true) { pass('pass:memid-verified'); return; }
+    if (exists === false) { block(BLOCK_FAKE_MEM, 'block:fake-memid'); return; }
+    block(BLOCK_VERIFY_UNAVAILABLE, 'block:verify-unavailable');
+    return;
+  }
+
   const sm = tail.match(SEDIMENT_LINE);
   if (!sm) { block(BLOCK_NO_SEDIMENT, 'block:no-sediment'); return; }
   const verdict = sm[1].trim();
@@ -232,4 +383,7 @@ async function main() {
   if (exists === false) { block(BLOCK_FAKE_MEM, 'block:fake-memid'); return; }
   pass('pass:verify-unknown'); // null=无法判断 → fail-open
 }
-main().catch(() => pass('pass:crash'));
+main().catch((error) => {
+  log(`crash: ${String(error?.message ?? error).slice(0, 120)}`);
+  passOrStrictBlock('pass:crash', 'block:crash', BLOCK_INTERNAL);
+});

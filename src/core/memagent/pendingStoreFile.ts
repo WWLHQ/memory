@@ -182,24 +182,46 @@ export class FilePendingStore implements PendingStore {
    * 批次147（BUG-P3/RISK-P2）：原地更新一条 pending 的可排查字段（attempts/last_error）。
    * 读 → 解密 → 合并 → 再封存 → 同路径原子写回。旧明文条目借此迁移成密文（纪律：绝不写回明文）。
    * 目标不存在时静默返回（与 remove 的幂等口径一致：重放刚成功移除后到达的 patch 不报错）。
+   * R-02：同 ID 并发 patch/enqueue/remove 走 promise 链互斥（读改写不再交错丢更新）；
+   * 只 ENOENT 静默，其余读取/解密/写回错误如实上抛（吞错范围不再过宽）。
    */
   async patch(id: string, patch: Partial<PendingWrite>): Promise<void> {
+    const entry = this.patchQueues.get(id);
+    const prev: Promise<void> = entry ? entry.p : Promise.resolve();
+    const job = prev.then(() => this.patchLocked(id, patch));
+    const tail = job.catch(() => {}); // 队列挂被 catch 的尾巴，防未处理拒绝
+    this.patchQueues.set(id, { p: tail });
+    // settle 后自删：Map 只保留在途条目，不会随 ID 数无限增长
+    void tail.then(() => {
+      const cur = this.patchQueues.get(id);
+      if (cur && cur.p === tail) this.patchQueues.delete(id);
+    });
+    return job;
+  }
+
+  /** R-02：同 ID 的 patch 串行化队列（value 为该 ID 当前在途链的尾巴） */
+  private patchQueues = new Map<string, { p: Promise<void> }>();
+
+  private async patchLocked(id: string, patch: Partial<PendingWrite>): Promise<void> {
     const path = this.pathOf(id);
     let raw: string;
     try {
       raw = await readFile(path, 'utf8');
-    } catch {
-      return; // 已被移除（重放成功）→ 幂等
+    } catch (e) {
+      // R-02：只吞「本来就没有」；EACCES/EBUSY 等其余错误上抛，调用方可见真失败
+      if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return;
+      throw e;
     }
     let obj: { schema?: unknown; payload?: unknown } & Partial<PendingWrite>;
     try {
       obj = JSON.parse(raw) as { schema?: unknown; payload?: unknown } & Partial<PendingWrite>;
-    } catch {
-      return; // 损坏条目由 scan(quarantine) 负责隔离，patch 不掺和
+    } catch (e) {
+      // 损坏 JSON 不再静默吞掉：结构损坏是数据事实，必须让调用方知道 patch 没有生效
+      throw new Error(`pending 条目 JSON 解析失败（${id}）：${(e as Error)?.message ?? String(e)}`);
     }
     let item: PendingWrite;
     if (obj.schema === SEALED_SCHEMA) {
-      if (typeof obj.payload !== 'string') return;
+      if (typeof obj.payload !== 'string') throw new Error(`pending 条目 payload 类型非法（${id}）`);
       item = JSON.parse(await this.codec.open(obj.payload)) as PendingWrite;
     } else if (obj && obj.status === 'pending') {
       item = obj as PendingWrite; // 旧明文迁移：本次写回即封存

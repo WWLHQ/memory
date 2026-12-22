@@ -102,7 +102,8 @@ describe('recall_hook_status · 钩子健康度自检', () => {
 
   it('失败原因枚举全部有中文说法，未知值不裸奔英文', () => {
     const reasons: HookFailReason[] = [
-      'empty_input', 'bad_event', 'loopback_guard', 'token_missing', 'rpc_error', 'bad_response', 'unknown',
+      'empty_input', 'bad_event', 'bad_project', 'loopback_guard', 'token_missing',
+      'rpc_error', 'bad_response', 'tool_error', 'unknown',
     ];
     for (const reason of reasons) {
       const zh = hookReasonZh(reason);

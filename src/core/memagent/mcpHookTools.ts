@@ -49,10 +49,14 @@ export interface HookStatusDeps {
 const REASON_ZH: Record<HookFailReason, string> = {
   empty_input: '没有收到提问内容',
   bad_event: '宿主传入的事件格式不对',
+  // 与 recallHook.ts 的 fail('bad_project') 同义：项目作用域非法时钩子直接阻断本轮
+  bad_project: '记忆召回项目作用域无效，已阻断本轮提问',
   loopback_guard: 'MCP 地址不是本机回环，按安全规则跳过',
   token_missing: '读不到 MCP 令牌',
   rpc_error: '连不上记忆库服务（MCP 未启动或端口不通）',
   bad_response: '记忆库返回内容无法解析',
+  // 与 recallHook.ts 的 fail('tool_error') 同义：RPC 通了但工具返回 isError
+  tool_error: '记忆服务拒绝召回（工具返回错误）',
   unknown: '未知原因',
 };
 

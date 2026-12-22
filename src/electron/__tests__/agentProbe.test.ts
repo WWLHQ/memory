@@ -101,3 +101,47 @@ describe('classifyWriteRows 写入成功率口径（方案 1）', () => {
     expect(r.rate).toBe(100);
   });
 });
+
+describe('R-03：probe 调度在途保护', () => {
+  it('上一轮未结束时 trigger 返回 false 跳过；结束后恢复 true；异常不产生未处理拒绝', async () => {
+    const { createProbeScheduler } = await import('../agentProbe.ts');
+    let resolveTick: () => void = () => {};
+    let tickRuns = 0;
+    let tickError: Error | null = null;
+    const scheduler = createProbeScheduler(async () => {
+      tickRuns += 1;
+      if (tickError) throw tickError;
+      await new Promise<void>((r) => { resolveTick = r; });
+    });
+    expect(scheduler.trigger()).toBe(true);
+    expect(scheduler.trigger()).toBe(false); // 在途跳过
+    expect(scheduler.trigger()).toBe(false);
+    resolveTick();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(scheduler.trigger()).toBe(true); // 上一轮结束后可再次启动
+    resolveTick();
+    await new Promise((r) => setTimeout(r, 0));
+    // 异常轮：不得冒泡为未处理拒绝，且调度恢复
+    tickError = new Error('probe boom');
+    expect(scheduler.trigger()).toBe(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(scheduler.inFlight).toBe(false);
+  });
+});
+
+describe('Q-03：resetAgentProbeState 显式重置', () => {
+  it('重置后熔断/缓存/样本全部回初始态；再次 init 可重新装配（不跨用例泄漏）', async () => {
+    const mod = await import('../agentProbe.ts');
+    mod.resetAgentProbeState();
+    const s0 = mod.getMonitorStats();
+    expect(s0.agent.circuit).toBe('CLOSED');
+    expect(s0.writeRate).toBeNull();
+    expect(s0.checksumFail).toBeNull();
+    // 注入 deps 再重置：确保状态真正被清（而不是只清了引用）
+    mod.initAgentProbe({ storage: { queryAudit: async () => [] } as never, ledgerDir: '/nonexistent-q3', ports: [] });
+    mod.resetAgentProbeState();
+    const s1 = mod.getMonitorStats();
+    expect(s1.agent.circuit).toBe('CLOSED');
+    expect(s1.checksumFail).toBeNull();
+  });
+});

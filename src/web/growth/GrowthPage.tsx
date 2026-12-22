@@ -7,7 +7,7 @@
 //   · 24h 统计 = 真实 merge / filtered 审计条数
 //   · Δ 曲线 = 真实 weight_tuned / growth_op 审计事件（无记录则空态）
 //   · 调度 / 权重 / 阈值 = 真实配置（非演示数据）
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { uiLog } from '../shared/actionLog.ts';
 import type {
   DeltaMetric, DeltaPoint, DimKey, DimWeights, GrowthAuditEntry, GrowthMetrics, GrowthReceipt,
@@ -120,11 +120,21 @@ export function GrowthPage() {
     if (Number.isInteger(n) && n >= 0 && n <= 5) setTab(n);
   }, []);
 
+  const jumpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (jumpTimerRef.current) clearTimeout(jumpTimerRef.current);
+  }, []);
+
   /** 场景卡动作：切页签并滚到真实面板（按钮本身只做导航，不改任何业务状态） */
   const jumpTo = (index: number, testid: string) => {
     setTab(index);
-    setTimeout(() => {
-      document.querySelector(`[data-testid="${testid}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (jumpTimerRef.current) clearTimeout(jumpTimerRef.current);
+    jumpTimerRef.current = setTimeout(() => {
+      jumpTimerRef.current = null;
+      const el = document.querySelector(`[data-testid="${testid}"]`);
+      if (el && typeof (el as HTMLElement).scrollIntoView === 'function') {
+        (el as HTMLElement).scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
     }, 60);
   };
 
@@ -198,8 +208,10 @@ export function GrowthPage() {
   const pendingSamples = sampleNeed !== null && sampleNeed > 0 ? 1 : 0;
   const pendingTotal = pendingRecall + pendingFeedback + pendingSamples;
   const activity = useMemo(
-    () => activityRows(audit, regressionRecords, real?.evolutionTimeline ?? [], schedule),
-    [audit, regressionRecords, real?.evolutionTimeline, schedule],
+    // Q-01：`regressionRecords` 是 `real?.regressionRecords ?? []` 的每渲染新数组，
+    // 放进依赖会让 memo 每帧失效；体内直接内联 ?? []，依赖放 real 里的稳定引用
+    () => activityRows(audit, real?.regressionRecords ?? [], real?.evolutionTimeline ?? [], schedule),
+    [audit, real?.regressionRecords, real?.evolutionTimeline, schedule],
   );
 
   /** 重新读真实账本 + growth:v1（只读刷新，不写审计、不改配置） */

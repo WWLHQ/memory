@@ -815,6 +815,9 @@ export function McpClientsPanel({ onInstalledCount, onSummary, variant = 'embedd
   const pendingDetail = pendingParts.filter(([, n]) => n > 0).map(([label, n]) => `${label} ${n}`).join(' · ') || '无待处理';
   const checked = scan?.live?.checked ?? 0;
   const failed = scan?.live?.failed ?? 0;
+  // 依赖清理：activeRows 是每渲染新数组，先算成数字再进 effect 依赖，避免 effect 自激
+  const conflictActive = activeRows.filter((r) => r.state === 'conflict').length;
+  const invalidActive = activeRows.filter((r) => r.state === 'invalid').length;
 
   // 摘要上报：只报主进程回执里的真值（未扫描 → null / 0），页面据此渲染读数条
   useEffect(() => {
@@ -834,8 +837,8 @@ export function McpClientsPanel({ onInstalledCount, onSummary, variant = 'embedd
       uninstalled: scan ? scan.clients.filter((c) => !c.installed).length : 0,
       pending: pendingRows.length,
       pendingDetail,
-      conflict: activeRows.filter((r) => r.state === 'conflict').length,
-      invalid: activeRows.filter((r) => r.state === 'invalid').length,
+      conflict: conflictActive,
+      invalid: invalidActive,
       failed,
       checked,
       passed: Math.max(0, checked - failed),
@@ -849,7 +852,7 @@ export function McpClientsPanel({ onInstalledCount, onSummary, variant = 'embedd
   }, [
     onSummary, capability, endpoint, scan, rows.length, traceOnly.length, scannedAt, scanError,
     wiredActive, missingAuthActive, manualActive, readFailedActive, stoppedActive, pendingRows.length,
-    pendingDetail, checked, failed, history, driftIds,
+    pendingDetail, checked, failed, history, driftIds, conflictActive, invalidActive,
   ]);
   const wireTargets = rows.filter(canWire);
   const snippetTargets = rows.filter((r) => !canWire(r) && (r.state !== 'wired' || needsClientId(r)));

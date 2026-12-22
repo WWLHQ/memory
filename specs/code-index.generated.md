@@ -24,8 +24,8 @@
 | [src/agentOnboard/formMatrix.ts](src/agentOnboard/formMatrix.ts) | 35 | 按端置灰矩阵 (REQ-003 §9 / 19.10 / T10) | signalSourcesForForm(fn), isSourceGrayed(fn), SIGNAL_SOURCES(const), SignalSource(type) |
 | [src/agentOnboard/mcpClients.ts](src/agentOnboard/mcpClients.ts) | 1126 | MCP 客户端接入配方（批次15）：单一真源。 | specOfMcpClient(fn), findMcpSpecByName(fn), hasMcpConfigSurface(fn), impliedTransport(fn), isStrictGateValue(fn), mcpHeaderPairs(fn), buildMcpEntry(fn), buildStdioMcpEntry(fn), isStdioEntry(fn), renderMcpSnippet(fn), normalizeConfigText(fn), probeJsonConfig(fn), probeTomlConfig(fn), probeYamlConfig(fn), probeYamlMapConfig(fn), probeClientConfig(fn), mergeMcpYamlConfig(fn), mergeMcpYamlMapConfig(fn), mergeMcpJsonConfig(fn), mergeMcpTomlConfig(fn), MCP_ENDPOINT(const), MCP_BRIDGE_FILE_NAME(const), MCP_STDIO_COMMAND(const), MCP_CLIENT_SPECS(const), MCP_CLIENT_HEADER_NAME(const), MCP_RECALL_GATE_HEADER_NAME(const), MCP_RECALL_GATE_HEADER_VALUE(const), McpStdioTarget(type), McpClientSpec(type), McpConfigProbe(type), McpTransport(type), McpClientId(type), McpConfigFormat(type), McpEntryStyle(type), McpWireState(type) |
 | [src/agentOnboard/probe.ts](src/agentOnboard/probe.ts) | 39 | Agent 接入真实拨测（Phase C2）：以「本机安装痕迹」为唯一真相。 | createHostAgentProbe(fn), HostAgentProbeOptions(type) |
-| [src/agentOnboard/server.ts](src/agentOnboard/server.ts) | 419 | Agent 接入真实后端（REQ-003 接真实后端 · T13） | createServer(fn), RunningServer(type) |
-| [src/agentOnboard/service.ts](src/agentOnboard/service.ts) | 515 | Agent 接入服务层(REQ-003 T11 集成 / T12 E2E 链路) | ONBOARD_SYNC_SCOPE(const), ONBOARD_DECAY_EXEMPT(const), AgentOnboardService(class), OnboardBackend(type), ConfigureResult(type), TestResult(type), RotateResult(type), RevokeKeyResult(type), RevokeBindResult(type), ProbeResult(type), TenantStamp(type), AuditStore(type), OnboardServiceOptions(type), OneClickResult(type), AuditEntry(type), DiscoverInput(type), AgentProbe(type) |
+| [src/agentOnboard/server.ts](src/agentOnboard/server.ts) | 471 | Agent 接入真实后端（REQ-003 接真实后端 · T13） | createServer(fn), RunningServer(type) |
+| [src/agentOnboard/service.ts](src/agentOnboard/service.ts) | 533 | Agent 接入服务层(REQ-003 T11 集成 / T12 E2E 链路) | ONBOARD_SYNC_SCOPE(const), ONBOARD_DECAY_EXEMPT(const), AgentOnboardService(class), OnboardBackend(type), ConfigureResult(type), TestResult(type), RotateResult(type), RevokeKeyResult(type), RevokeBindResult(type), ProbeResult(type), TenantStamp(type), AuditStore(type), OnboardServiceOptions(type), OneClickResult(type), AuditEntry(type), DiscoverInput(type), AgentProbe(type) |
 | [src/agentOnboard/stateMachine.ts](src/agentOnboard/stateMachine.ts) | 66 | Agent 接入卡片状态机 (REQ-003 §0 页面状态 / T2) | transition(fn), TRANSITIONS(const), CardEvent(type) |
 | [src/agentOnboard/validators.ts](src/agentOnboard/validators.ts) | 116 | Agent 接入配置校验器 (REQ-003 §6 校验规则 R1-R6 / §7 边界约束 R1-R10 / T9) | checkR1_tenantNotHandFilled(fn), checkR2_projectIdRequired(fn), checkR3_criticalNoMinimal(fn), checkR4_dualChannelAtLeastOne(fn), checkR5_keyNotReflected(fn), checkR6_circuitDegrade(fn), checkR7_requestIdAudit(fn), checkR8_oneClickReadOnly(fn), checkR9_autoBindRevocable(fn), checkR10_discoverLocalOnly(fn), validateOnboard(fn), Violation(type) |
 
@@ -34,7 +34,7 @@
 | 文件 | 行数 | 摘要 | 导出 |
 |---|---|---|---|
 | [src/auth/hash.ts](src/auth/hash.ts) | 81 | REQ-005 T2：密码哈希与校验（规格 §4.1 安全） | hashPassword(fn), hashPasswordAsync(fn), verifyPassword(fn), verifyPasswordAsync(fn) |
-| [src/auth/loginService.ts](src/auth/loginService.ts) | 436 | REQ-005 T3：登录业务逻辑 + 锁定策略（规格 §0.3 / §4.2 / §4.3） | isAllowedLoginAccount(fn), registerAccount(fn), hasAccount(fn), resetAuthStore(fn), exportAccountSnapshot(fn), importAccountSnapshot(fn), listAccounts(fn), adminCount(fn), isDefaultAdminPasswordInUse(fn), seedAdminAccount(fn), changePassword(fn), changePasswordAsync(fn), setAccountRole(fn), assignAccountTeam(fn), assignAccountEnterprise(fn), lockoutState(fn), exportLockSnapshot(fn), readLockState(fn), writeLockState(fn), clearLockState(fn), importLockSnapshot(fn), login(fn), loginAsync(fn), LOCK_THRESHOLD(const), LOCK_WINDOW_MS(const), MAX_LOCK_ENTRIES(const), ADMIN_ACCOUNT(const), MAX_LOGIN_ACCOUNT_CHARS(const), DEFAULT_ADMIN_PASSWORD(const), AccountView(type), ChangePasswordResult(type) |
+| [src/auth/loginService.ts](src/auth/loginService.ts) | 446 | REQ-005 T3：登录业务逻辑 + 锁定策略（规格 §0.3 / §4.2 / §4.3） | isAllowedLoginAccount(fn), registerAccount(fn), hasAccount(fn), resetAuthStore(fn), exportAccountSnapshot(fn), replaceAccountSnapshot(fn), importAccountSnapshot(fn), listAccounts(fn), adminCount(fn), isDefaultAdminPasswordInUse(fn), seedAdminAccount(fn), changePassword(fn), changePasswordAsync(fn), setAccountRole(fn), assignAccountTeam(fn), assignAccountEnterprise(fn), lockoutState(fn), exportLockSnapshot(fn), readLockState(fn), writeLockState(fn), clearLockState(fn), importLockSnapshot(fn), login(fn), loginAsync(fn), LOCK_THRESHOLD(const), LOCK_WINDOW_MS(const), MAX_LOCK_ENTRIES(const), ADMIN_ACCOUNT(const), MAX_LOGIN_ACCOUNT_CHARS(const), DEFAULT_ADMIN_PASSWORD(const), AccountView(type), ChangePasswordResult(type) |
 | [src/auth/memberSync.ts](src/auth/memberSync.ts) | 67 | 批次45-B2：home 账号 ↔ 内核 Member 打通。 | syncMembersFromHome(fn), syncMembersFromHomeNow(fn), MemberSyncReport(type) |
 
 ## src/core
@@ -140,11 +140,11 @@
 | [src/core/memagent/llm.ts](src/core/memagent/llm.ts) | 84 | LlmProvider（§5.1）+ 内核统一反代理路由（19.8：先免费 → 后低价 ≤ price_cap → cost_cap → 回退本地） | routeProxy(fn), FakeLlmProvider(class), ProxyPick(type) |
 | [src/core/memagent/mcp.ts](src/core/memagent/mcp.ts) | 630 | MCP Server（§19.5）：JSON-RPC 2.0 over TCP，暴露记忆工具，供 Agent 调用记忆助手。 | runMcpServer(fn), McpOptions(type), McpServerHandle(type) |
 | [src/core/memagent/mcpAccountStorage.ts](src/core/memagent/mcpAccountStorage.ts) | 54 | MCP 账户作用域存储视图（2026-12-05 审核修复）： | scopedStorageForAccount(fn), storageForAccount(fn), canAccessMemoryRow(fn), filterAuditsForAccount(fn) |
-| [src/core/memagent/mcpAuth.ts](src/core/memagent/mcpAuth.ts) | 214 | MCP 鉴权：MCP 端口只对持有本机令牌的 Agent 开放。 | isAdmin(fn), scopeHasWildcard(fn), classifyProject(fn), memoryInAccountScope(fn), auditInAccountScope(fn), assertMemoryInAccountScope(fn), sessionInAccountScope(fn), sessionTurnsReadable(fn), projectInScope(fn), tokenEquals(fn), tokenFromHeaders(fn), assertMcpToken(fn), MCP_TOKEN_HEADER(const), DEFAULT_MCP_ACCOUNT(const), McpAccount(type), ScopeAccount(type), ProjectPool(type) |
+| [src/core/memagent/mcpAuth.ts](src/core/memagent/mcpAuth.ts) | 216 | MCP 鉴权：MCP 端口只对持有本机令牌的 Agent 开放。 | isAdmin(fn), scopeHasWildcard(fn), classifyProject(fn), memoryInAccountScope(fn), auditInAccountScope(fn), assertMemoryInAccountScope(fn), sessionInAccountScope(fn), sessionTurnsReadable(fn), projectInScope(fn), tokenEquals(fn), tokenFromHeaders(fn), assertMcpToken(fn), MCP_TOKEN_HEADER(const), DEFAULT_MCP_ACCOUNT(const), McpAccount(type), ScopeAccount(type), ProjectPool(type) |
 | [src/core/memagent/mcpGcTools.ts](src/core/memagent/mcpGcTools.ts) | 179 | MCP 遗忘引擎报告编排（批次44-D5-3 → 批次46-4）：gc_report。 | runGcReportTool(fn), GC_REPORT_NOTE(const), GcReportToolResult(type), GcReportDeps(type) |
 | [src/core/memagent/mcpGrowthTools.ts](src/core/memagent/mcpGrowthTools.ts) | 386 | MCP 自进化工具编排（批次 B/C/D + OPT-5）：growth_evolve = status \| adopt \| preview \| profile \| policy \| rollback。 | countRejectDowngrades(fn), growthCardSummary(fn), latestRecallSuggestion(fn), runGrowthEvolveTool(fn), GrowthEvolveResult(type) |
-| [src/core/memagent/mcpHookTools.ts](src/core/memagent/mcpHookTools.ts) | 179 | MCP 钩子健康度自检（第 13 个工具 `recall_hook_status`）。 | hookReasonZh(fn), runHookStatusTool(fn), HOOK_STATUS_STALE_MS(const), HOOK_STATUS_FILENAME(const), HookStatusReport(type), HookStatusDeps(type), HookVerdict(type) |
-| [src/core/memagent/mcpHttp.ts](src/core/memagent/mcpHttp.ts) | 1411 | 标准 MCP（Model Context Protocol）streamable-http 服务器 | normalizeClientLabel(fn), clientFromInitialize(fn), clientFromUserAgent(fn), isIdentifiableUserAgent(fn), isTrustedClientSelfName(fn), clientFromExplicitHeader(fn), clientDeclaresFold(fn), clientDeclaresFlatFold(fn), clientDeclaresStrictGate(fn), recallEchoNote(fn), runMcpHttpServer(fn), MCP_CLIENT_HEADER(const), MCP_RENDER_HEADER(const), MCP_STRICT_GATE_HEADER(const), McpHttpOptions(type), McpHttpHandle(type) |
+| [src/core/memagent/mcpHookTools.ts](src/core/memagent/mcpHookTools.ts) | 183 | MCP 钩子健康度自检（第 13 个工具 `recall_hook_status`）。 | hookReasonZh(fn), runHookStatusTool(fn), HOOK_STATUS_STALE_MS(const), HOOK_STATUS_FILENAME(const), HookStatusReport(type), HookStatusDeps(type), HookVerdict(type) |
+| [src/core/memagent/mcpHttp.ts](src/core/memagent/mcpHttp.ts) | 1452 | 标准 MCP（Model Context Protocol）streamable-http 服务器 | normalizeClientLabel(fn), clientFromInitialize(fn), clientFromUserAgent(fn), isIdentifiableUserAgent(fn), isTrustedClientSelfName(fn), clientFromExplicitHeader(fn), clientDeclaresFold(fn), clientDeclaresFlatFold(fn), clientDeclaresStrictGate(fn), recallEchoNote(fn), runMcpHttpServer(fn), MCP_CLIENT_HEADER(const), MCP_RENDER_HEADER(const), MCP_STRICT_GATE_HEADER(const), McpHttpOptions(type), McpHttpHandle(type) |
 | [src/core/memagent/mcpLifecycleTools.ts](src/core/memagent/mcpLifecycleTools.ts) | 300 | 生命周期执行器对外暴露（2026-11-30）：MCP 工具 `lifecycle_op` 的内核实现。 | runLifecycleOpTool(fn), LifecycleOpOptions(type) |
 | [src/core/memagent/mcpManageTools.ts](src/core/memagent/mcpManageTools.ts) | 317 | MCP 治理工具编排（批次44-D5-2）：feedback / manage_memory。 | deleteAllowed(fn), runFeedbackTool(fn), runManageMemoryTool(fn), ManageToolOpts(type), FeedbackToolResult(type), ManageToolResult(type) |
 | [src/core/memagent/mcpProjectTools.ts](src/core/memagent/mcpProjectTools.ts) | 171 | MCP 管理工具编排（D6-5 / 子方案 §3.3）：create_project / mint_token。 | runCreateProjectTool(fn), runMintTokenTool(fn), CreateProjectToolResult(type), MintTokenToolResult(type) |
@@ -152,7 +152,7 @@
 | [src/core/memagent/mcpRecall.ts](src/core/memagent/mcpRecall.ts) | 598 | MCP 召回工具编排（批次11/13/29/32/33）：项目自动定位 / 列表 / 提示行与明细组装 / 按客户端能力选档位。 | clientIsRichCardHost(fn), extraHtmlDetailsClients(fn), clientSupportsHtmlDetails(fn), projectInfosFromMemories(fn), resolveProjectId(fn), runRecallTool(fn), recallDisplayMode(fn), runListProjectsTool(fn), ensureSharedProject(fn), McpToolError(class), ProjectInfo(type), ResolvedProject(type), RecallToolPayload(type), RecallDetailTicketsPort(type), RecallToolDetailOpts(type), RecallToolOutput(type), RecallDisplayMode(type) |
 | [src/core/memagent/mcpReflectTool.ts](src/core/memagent/mcpReflectTool.ts) | 92 | MCP reflect_memory 编排：与 recall_memory 共用项目定位、作用域与真实单价快照；不生成召回回显卡。 | runReflectTool(fn), ReflectToolOptions(type), ReflectToolOutput(type) |
 | [src/core/memagent/mcpSchema.ts](src/core/memagent/mcpSchema.ts) | 535 | MCP 工具清单与初始化指令（批次11/12/13）：HTTP(8204) 与 TCP(8202) 共用同一份 schema/instructions， | mcpInstructions(fn), withRecallFirstNotes(fn), RECALL_FIRST_SELF_NOTE(const), RECALL_FIRST_TOOL_NOTE(const), RECALL_EQUIVALENT_TOOL_NOTE(const), RECALL_FIRST_REMINDER(const), RECALL_FIRST_GATE_MSG(const), RECALL_FIRST_STRICT_GATE_MSG(const), RECALL_ROUND_GATE_MSG(const), RECALL_GATE_STRICT_INSTRUCTIONS(const), RECALL_GATE_STRICT_TOOL_NOTE(const), RECALL_SOURCE_BOUNDARY(const), RECALL_FACT_QUALITY_NOTE(const), RECALL_FEEDBACK_FAST_NOTE(const), MCP_INSTRUCTIONS(const), MCP_TOOLS(const) |
-| [src/core/memagent/mcpSessionTools.ts](src/core/memagent/mcpSessionTools.ts) | 584 | 会话共享 MCP 工具（Phase 2）：HTTP 8204 与 TCP 8202 共用这一份实现，避免两端漂移。 | runListSessionsTool(fn), runGetSessionTool(fn), runHandoffContextTool(fn), runHandoffOfferTool(fn), runHandoffTakeTool(fn), runShareSessionTool(fn), runForgetSessionTool(fn), buildSessionSummaryView(fn), SessionToolDeps(type), SessionPublicView(type) |
+| [src/core/memagent/mcpSessionTools.ts](src/core/memagent/mcpSessionTools.ts) | 593 | 会话共享 MCP 工具（Phase 2）：HTTP 8204 与 TCP 8202 共用这一份实现，避免两端漂移。 | runListSessionsTool(fn), runGetSessionTool(fn), runHandoffContextTool(fn), runHandoffOfferTool(fn), runHandoffTakeTool(fn), runShareSessionTool(fn), runForgetSessionTool(fn), buildSessionSummaryView(fn), SessionToolDeps(type), SessionPublicView(type) |
 | [src/core/memagent/memberStore.ts](src/core/memagent/memberStore.ts) | 370 | 成员 / API 密钥内核域模型（批次45-B1，ROADMAP §二 45-B1）： | resolveApiKeyAccount(fn), InMemoryMemberStore(class), FileMemberStore(class), MemberRecord(type), CreateMemberInput(type), ApiKeyRecord(type), MintApiKeyInput(type), MintedApiKey(type), MemberStorePort(type), MemberRole(type), MemberStatus(type) |
 | [src/core/memagent/memories.ts](src/core/memagent/memories.ts) | 1178 | 内核记忆业务（§3 schema + 行为红线）：write 逐层生成/查重/分支嫁接 / browse L0 授权 / gc 衰减 / memoryOp 17.3 操作 | buildSourceExcerpt(fn), layerSpecsFrom(fn), buildL6Input(fn), makeLayerGenerator(fn), parseWriteKnobs(fn), coreWrite(fn), coreBrowse(fn), coreGc(fn), coreGcFull(fn), coreMemoryOp(fn), coreFeedback(fn), SOURCE_EXCERPT_MAX_CHARS(const), GC_FULL_NOTE(const), WriteInput(type), WriteCtx(type) |
 | [src/core/memagent/modelFetch.ts](src/core/memagent/modelFetch.ts) | 108 | T3（2026-12-04）：模型文件解析——只做 localPath / cacheDir 的文件就位与 SHA 校验。 | resolveModelFiles(fn), ModelFetchError(class), ModelFetchOptions(type), ModelFetchResult(type) |
@@ -161,23 +161,23 @@
 | [src/core/memagent/onnxEmbedding.ts](src/core/memagent/onnxEmbedding.ts) | 316 | 阶段2a（2026-12-02）：本地 ONNX embedding provider。懒加载、依赖注入、可降级。 | defaultIntraOpThreads(fn), ortSessionOptions(fn), createEmbeddingProviderWithFallback(fn), OnnxEmbeddingProvider(class), EncodedInput(type), TokenizerLike(type), OnnxSessionLike(type), OnnxEmbeddingOptions(type), OrtSessionOptions(type), FallbackEmbeddingOptions(type) |
 | [src/core/memagent/paramsSnapshot.ts](src/core/memagent/paramsSnapshot.ts) | 357 | 全局参数快照（params:v1: preference 记忆）的共享读取口。 | isInternalPrefRow(fn), isInternalPrefContent(fn), parseParamsSnapshot(fn), findParamsSnapshot(fn), autoOrganizeEnabled(fn), forgettingPrefsFromSnapshot(fn), proxyAccountingFromSnapshot(fn), proxyCapsFromSnapshot(fn), saveProxyCapsToLedger(fn), findGrowthMemory(fn), growthConfigFromLedger(fn), modeDispatchFromLedger(fn), saveGrowthConfigToLedger(fn), timeIndexEnabled(fn), graphExpandEnabled(fn), normalizeWebhookUrl(fn), reflectWebhookUrl(fn), PARAMS_PREF_PREFIX(const), GROWTH_PREF_PREFIX(const), GROWTH_HISTORY_PREFIX(const), ParamsSnapshot(type), ForgettingPrefs(type), ProxyCapsSaveOptions(type), ModeDispatchLedgerState(type), GrowthConfigSaveOptions(type) |
 | [src/core/memagent/pendingCrypto.ts](src/core/memagent/pendingCrypto.ts) | 142 | pending 队列 / 采集分片的静态加密（node-only）。 | loadPendingKey(fn), createPendingCodec(fn), createFilePendingCodec(fn), cleanupPendingKeyTempFiles(fn) |
-| [src/core/memagent/pendingStoreFile.ts](src/core/memagent/pendingStoreFile.ts) | 224 | 文件落盘实现（node-only）：pending 队列持久化到 <dir>/pending-<id>.json。 | FilePendingStore(class), PendingIssueLogger(type) |
+| [src/core/memagent/pendingStoreFile.ts](src/core/memagent/pendingStoreFile.ts) | 246 | 文件落盘实现（node-only）：pending 队列持久化到 <dir>/pending-<id>.json。 | FilePendingStore(class), PendingIssueLogger(type) |
 | [src/core/memagent/pendingWrites.ts](src/core/memagent/pendingWrites.ts) | 348 | 落盘兜底队列（A3 §4.4.4 / 批次44-D4） | retryDelayMs(fn), MAX_PENDING_ATTEMPTS(const), PENDING_RETRY_BASE_MS(const), PENDING_RETRY_MAX_MS(const), MemoryPendingStore(class), PendingWrites(class), PendingWrite(type), PendingStoreIssue(type), PendingIdentity(type), PendingStore(type), PendingCodec(type), PendingFlushResult(type), WriteKnobs(type) |
 | [src/core/memagent/personal.ts](src/core/memagent/personal.ts) | 748 | 个人记忆内核 API（第一轮本机闭环 + 第二轮跨端同步）：quick_add / confirm / reject / revoke / delete | personalList(fn), personalQuickAdd(fn), personalImportFromAgent(fn), personalRejectFromAgent(fn), personalConfirm(fn), personalReject(fn), personalRevoke(fn), personalDelete(fn), personalEdit(fn), personalPushToTeam(fn), personalRetrySync(fn), createPersonalApi(fn), personalRecallScore(fn), selectPersonalRecall(fn), PERSONAL_MAX_CHARS(const), PERSONAL_CONFIDENCE_DELTA(const), PersonalImportInput(type), PersonalSyncPort(type), PersonalReceipt(type), PersonalSyncOutcome(type), PersonalSyncReceipt(type), PersonalSnapshot(type), PersonalApi(type), PersonalApiContext(type), PersonalOp(type), PersonalSyncOp(type) |
 | [src/core/memagent/personalStore.ts](src/core/memagent/personalStore.ts) | 209 | 个人记忆独立存储（第一轮本机闭环 + 第二轮跨端同步）。 | personalContentHash(fn), normalizePersonalEntry(fn), resolvePersonalOwner(fn), parsePersonalOwnerBindings(fn), InMemoryPersonalStore(class), PersonalSyncError(type), PersonalEntry(type), PersonalMemoryStore(type), PersonalOwnerBinding(type), PersonalOwnerResolution(type), PersonalState(type), PersonalSource(type), PersonalSyncState(type), PersonalSyncStage(type) |
-| [src/core/memagent/personalStoreFile.ts](src/core/memagent/personalStoreFile.ts) | 139 | 个人记忆独立文件存储（桌面主进程）：<dataRoot>/personal-memory.db.json。 | FilePersonalStore(class) |
+| [src/core/memagent/personalStoreFile.ts](src/core/memagent/personalStoreFile.ts) | 150 | 个人记忆独立文件存储（桌面主进程）：<dataRoot>/personal-memory.db.json。 | FilePersonalStore(class) |
 | [src/core/memagent/pgSyncHub.ts](src/core/memagent/pgSyncHub.ts) | 617 | PgSyncHub（REQ-008 §2 服务端中枢 Postgres 落地）：与内存版 SyncHub 接口同构、语义一致。 | PgSyncHub(class), HubTx(type), HubDb(type), CanonicalTenant(type), PgSyncHubOptions(type), SyncHubInfo(type) |
 | [src/core/memagent/pointerRoot.ts](src/core/memagent/pointerRoot.ts) | 56 | 引导指针 → 真实数据根（召回链共享纯模块，不依赖 electron）。 | pointerFilePath(fn), legacyDataRoot(fn), readPointerRoot(fn), resolveRecallDataRoot(fn), POINTER_DIR_NAME(const), POINTER_FILE_NAME(const) |
 | [src/core/memagent/qualityGate.ts](src/core/memagent/qualityGate.ts) | 854 | L0→L1 质量过滤器（§2.1 清洗红线）：拦截无用/低质信息，禁止其进入 L1 污染记忆库。 | checkL0ToL1Quality(fn), checkL0ToL1QualityWithModel(fn), filteredAuditDetail(fn), QUALITY_GATE_VERSION(const), DEFAULT_MODEL_GATE(const), QualityCheckResult(type), ModelGateConfig(type), ModelGateInfo(type), QualityGateResult(type), QualityBlockCode(type) |
 | [src/core/memagent/rebuild.ts](src/core/memagent/rebuild.ts) | 443 | 按 L0 重建 L1–L6（批次37-E）：用户口径「删的只是 L1–L6 那一份库，不用重新采集，直接从 L0 重新生成」。 | makeL0Reader(fn), scanRowsForRebuild(fn), rebuildLayersFromL0(fn), L0ReaderOptions(type), RebuildDecision(type), RebuildPreview(type), RebuildScanOptions(type), RebuildReport(type), RebuildCtx(type), RebuildUnavailableCode(type), RebuildSource(type), L0Reader(type) |
 | [src/core/memagent/recallDetailTickets.ts](src/core/memagent/recallDetailTickets.ts) | 125 | 批次33-C：召回明细页的一次性访问票据（id → 已渲染的明细 HTML）。 | RECALL_DETAIL_TTL_MS(const), RECALL_DETAIL_MAX_TICKETS(const), RecallDetailTickets(class), RecallDetailPayload(type), RecallDetailTicket(type) |
 | [src/core/memagent/recallEchoState.ts](src/core/memagent/recallEchoState.ts) | 166 | ECHO-LOOP v2 · E3：回显六态判定（specs/tasks/ECHO-LOOP-V2.md §4.1）。 | classifyEchoState(fn), echoStateSuffix(fn), withEchoDegradedNote(fn), ECHO_OK_TOP1(const), ECHO_LOW_CONFIDENCE(const), ECHO_STALE_IDLE_DAYS(const), ECHO_STALE_HALF_LIFE_MULTIPLE(const), ECHO_STATE_LABELS(const), EchoState(type), EchoStateOptions(type), EchoStateName(type) |
-| [src/core/memagent/recallHook.ts](src/core/memagent/recallHook.ts) | 329 | 硬前置召回 A 方案 · 钩子主体逻辑（单一真源）。 | hookStatusFilePath(fn), hookLogFilePath(fn), readLatestHookRoundAt(fn), readHookRunLog(fn), hookIsLoopback(fn), runHook(fn), hookSelfTest(fn), DEFAULT_MCP_URL(const), HOOK_TIMEOUT_MS(const), HOOK_SELFTEST_PREFIX(const), HOOK_STATUS_FILE(const), HOOK_LOG_FILE(const), HOOK_LOG_MAX_BYTES(const), HOOK_LOG_KEEP_LINES(const) |
-| [src/core/memagent/recallHookCli.ts](src/core/memagent/recallHookCli.ts) | 21 | 硬前置召回 A 方案 · CLI 壳（打包态入口）。 | — |
+| [src/core/memagent/recallHook.ts](src/core/memagent/recallHook.ts) | 397 | 硬前置召回 A 方案 · 钩子主体逻辑（单一真源）。 | hookStatusFilePath(fn), hookLogFilePath(fn), readLatestHookRoundAt(fn), readHookRunLog(fn), hookIsLoopback(fn), runHook(fn), hookSelfTest(fn), DEFAULT_MCP_URL(const), HOOK_TIMEOUT_MS(const), HOOK_SELFTEST_PREFIX(const), HOOK_STATUS_FILE(const), HOOK_LOG_FILE(const), HOOK_LOG_MAX_BYTES(const), HOOK_LOG_KEEP_LINES(const), DEFAULT_RECALL_HOOK_CLIENT(const), DEFAULT_RECALL_PROJECT_ID(const), RecallHookOptions(type) |
+| [src/core/memagent/recallHookCli.ts](src/core/memagent/recallHookCli.ts) | 32 | 硬前置召回 A 方案 · CLI 壳（打包态入口）。 | — |
 | [src/core/memagent/recallInsight.ts](src/core/memagent/recallInsight.ts) | 1471 | 召回洞察（批次11/13）：项目背景筛选 / 省量核算 / 聊天窗口提示行与累计金额的唯一纯函数真源。 | selectRecallBackground(fn), corpusTokens(fn), computeRecallSavings(fn), localDayStart(fn), isInternalRecallAudit(fn), rollupRecalls(fn), formatCny(fn), normalizeUnitPrice(fn), buildRecallEchoSnapshot(fn), buildRecallHint(fn), recallSavingRatio(fn), recallHitTerms(fn), recallWarnings(fn), buildRecallModeGlance(fn), buildRecallModeLine(fn), buildRecallEchoSummary(fn), buildRecallStatLines(fn), buildRecallCitationLines(fn), markHitFragments(fn), buildRecallSections(fn), buildRecallMarkdown(fn), buildRecallBubbleSummary(fn), buildRecallBubbleMarkdown(fn), buildRecallCompactMarkdown(fn), secondaryDisplayLine(fn), buildRecallWidgetCode(fn), buildRecallCardData(fn), htmlEscape(fn), buildRecallDetailPage(fn), buildRecallDetailExpiredPage(fn), CHARS_PER_BUDGET_UNIT(const), estTokens(const), BACKGROUND_MAX_ITEMS(const), BACKGROUND_ITEM_CHARS(const), BACKGROUND_MAX_TOKENS(const), RECALL_CARD_HINT(const), RECALL_FEEDBACK_HINT(const), RECALL_CARD_TEMPLATE_MARK(const), RecallRollup(type), RecallEchoSnapshot(type), RecallMoneyBlock(type), RecallMoney(type), RecallEchoSummary(type), RecallHint(type), BuildRecallHintOpts(type), RecallMarkdownOpts(type), RecallHitStyle(type), RecallSection(type), RecallBubbleRenderOpts(type), RecallCardHit(type), RecallCardData(type), RecallDetailPageMeta(type), HitMarkup(type) |
 | [src/core/memagent/recallModeKernel.ts](src/core/memagent/recallModeKernel.ts) | 131 | P2-9 内核增量纯函数（已批准口径 2026-11-25）： | buildConflictNotes(fn), applyDepthGuard(fn), ConflictNote(type), DepthGuardInfo(type) |
 | [src/core/memagent/recallModes.ts](src/core/memagent/recallModes.ts) | 322 | recallModes.ts — 召回模式调度层（§2.4.3 模式定义 + §2.4.4 自动分流，直译单一真源） | normalizeScene(fn), isManualMode(fn), isConcreteMode(fn), resolveMode(fn), modeWeights(fn), modeSpec(fn), RECALL_MODE_SPECS(const), COMMON_INVARIANTS(const), DEFAULT_DISPATCH_CONFIG(const), MODE_FEATURE_WORDS(const), ModeWeights(type), RecallModeSpec(type), ModeDispatchConfig(type), ResolveModeInput(type), ResolvedMode(type), LayerKey(type), ConcreteMode(type) |
-| [src/core/memagent/recallPrelude.ts](src/core/memagent/recallPrelude.ts) | 290 | 硬前置召回的「拼装规则」单一真源（A 宿主钩子 / B LLM Gateway / C 内核门禁 共用）。 | parseMcpRpcBody(fn), extractRecallHits(fn), appendSharePrelude(fn), lastUserQuery(fn), stripRecallPrelude(fn), injectSystemPrelude(fn), buildHookOutput(fn), buildHookRunState(fn), parseHookRunState(fn), serializeHookRunState(fn), RECALL_PRELUDE_MARKER(const), RECALL_PRELUDE_OPEN(const), RECALL_PRELUDE_CLOSE(const), PLUGIN_INJECTION_MARKER(const), MAX_HIT_CHARS(const), MAX_PRELUDE_CHARS(const), MAX_EXCERPT_CHARS(const), MAX_QUERY_CHARS(const), RECALL_EMPTY_HINT(const), RecallHit(type), ChatMessage(type), HookRunState(type), HookRunStatus(type), HookFailReason(type) |
+| [src/core/memagent/recallPrelude.ts](src/core/memagent/recallPrelude.ts) | 292 | 硬前置召回的「拼装规则」单一真源（A 宿主钩子 / B LLM Gateway / C 内核门禁 共用）。 | parseMcpRpcBody(fn), extractRecallHits(fn), appendSharePrelude(fn), lastUserQuery(fn), stripRecallPrelude(fn), injectSystemPrelude(fn), buildHookOutput(fn), buildHookRunState(fn), parseHookRunState(fn), serializeHookRunState(fn), RECALL_PRELUDE_MARKER(const), RECALL_PRELUDE_OPEN(const), RECALL_PRELUDE_CLOSE(const), PLUGIN_INJECTION_MARKER(const), MAX_HIT_CHARS(const), MAX_PRELUDE_CHARS(const), MAX_EXCERPT_CHARS(const), MAX_QUERY_CHARS(const), RECALL_EMPTY_HINT(const), RecallHit(type), ChatMessage(type), HookRunState(type), HookRunStatus(type), HookFailReason(type) |
 | [src/core/memagent/recallSupersede.ts](src/core/memagent/recallSupersede.ts) | 174 | REQ-014 / T1（C6-A）：合并影子的「以最新为准」补带。 | probeSupersededTargets(fn), buildSupersedeHit(fn), mergeSupersededHits(fn), supersedeNote(fn), SUPERSEDE_PROBE_MIN_SIM(const), SUPERSEDE_MAX_EXTRA_HITS(const), SupersedeProbe(type), SupersedeProbeArgs(type), SupersedeHitArgs(type) |
 | [src/core/memagent/refineQueue.ts](src/core/memagent/refineQueue.ts) | 748 | 批次39：L2–L6 后台补炼队列（纯函数 + 落盘状态 + 单行补炼）。 | dayKey(fn), emptyRefineQueue(fn), clampRefineQueue(fn), refineRetryLeft(fn), addRefineRetryUsage(fn), repairJsonText(fn), loadRefineQueue(fn), saveRefineQueue(fn), hasAnyDeepLayer(fn), isRefinable(fn), enqueueRows(fn), effectiveCap(fn), dailyBudgetLeft(fn), setRefineCap(fn), mergeRefineOutcomeAfterAwait(fn), nextPending(fn), retryFailed(fn), removeRefineRows(fn), reconcileRefineQueue(fn), reconcileAndPersistRefineQueue(fn), removeRefineQueueRowAndPersist(fn), summarizeRefineQueue(fn), settleRowOutcome(fn), refineRowLayers(fn), REFINE_QUEUE_FILE(const), REFINE_MAX_ENGINES_PER_CALL(const), REFINE_MAX_ROWS_PER_DAY(const), REFINE_RETRY_MAX_PER_ROW(const), REFINE_RETRY_DAILY_CAP(const), LAYER_STOP_CODES(const), markRefined(const), markRefineFailed(const), markRefineSkipped(const), RefineQueueItem(type), RefineQueueState(type), EnqueueReport(type), RefineQueueSummary(type), RefineRowCtx(type), RefineRowResult(type), RefineRetryInfo(type), RefineItemState(type), RefineStopCode(type) |
 | [src/core/memagent/reflectContract.ts](src/core/memagent/reflectContract.ts) | 102 | — | reflectBudget(fn), parseReflectInput(fn) |
@@ -204,16 +204,16 @@
 | [src/core/memagent/rejudge.ts](src/core/memagent/rejudge.ts) | 222 | 存量「按当前规则重判」（批次36-C）：规则收紧后，已落库的行不会自己变干净——本模块把 | scanRowsForRejudge(fn), rejudgeRows(fn), RejudgeDecision(type), RejudgePreview(type), RejudgeReport(type), RejudgeCtx(type) |
 | [src/core/memagent/savedPct.ts](src/core/memagent/savedPct.ts) | 21 | Token 节省率显示口径：先保留两位小数，四舍五入后若变成 100% 但真实值仍小于 100%， | computeSavedPct(fn), formatSavedPct(fn) |
 | [src/core/memagent/sessionCollector.ts](src/core/memagent/sessionCollector.ts) | 996 | 自有 Agent 会话自动采集器（§5.1 双链路补偿 · P0 自有形态，可调周期对账，预设 5min） | buildSessionKey(fn), scanSessionLogs(fn), createReconciler(fn), applyScanToStore(fn), FileCursor(type), CollectorCursor(type), CollectedItem(type), ScanResult(type), ScanOptions(type), ReconcileOptions(type), Reconciler(type), CollectorBridgeOpts(type), ApplyScanResult(type) |
-| [src/core/memagent/sessionHandoff.ts](src/core/memagent/sessionHandoff.ts) | 756 | 交接包（跨 Agent 会话共享 Phase 2） | buildProjectBackground(fn), buildHandoffPack(fn), HANDOFF_DEFAULT_BUDGET(const), HANDOFF_MAX_BUDGET(const), HANDOFF_BACKGROUND_MAX_ITEMS(const), HANDOFF_BACKGROUND_MAX_TOKENS(const), HandoffBackgroundItem(type), HandoffSessionRef(type), HandoffDecision(type), HandoffAction(type), HandoffKeyFile(type), HandoffEvidence(type), HandoffOmitted(type), HandoffWarning(type), HandoffPack(type), HandoffArgs(type), HandoffOptions(type) |
+| [src/core/memagent/sessionHandoff.ts](src/core/memagent/sessionHandoff.ts) | 762 | 交接包（跨 Agent 会话共享 Phase 2） | buildProjectBackground(fn), buildHandoffPack(fn), HANDOFF_DEFAULT_BUDGET(const), HANDOFF_MAX_BUDGET(const), HANDOFF_BACKGROUND_MAX_ITEMS(const), HANDOFF_BACKGROUND_MAX_TOKENS(const), HandoffBackgroundItem(type), HandoffSessionRef(type), HandoffDecision(type), HandoffAction(type), HandoffKeyFile(type), HandoffEvidence(type), HandoffOmitted(type), HandoffWarning(type), HandoffPack(type), HandoffArgs(type), HandoffOptions(type) |
 | [src/core/memagent/sessionParsers.ts](src/core/memagent/sessionParsers.ts) | 611 | 会话日志解析器（批次159 QUAL-07：从 sessionCollector.ts 抽出，仍由 sessionCollector.ts 原样 re-export） | stripPluginInjection(fn), isPluginInjected(fn), parseClaudeJsonl(fn), parseCodexJsonl(fn), parseScnetJsonl(fn), readHermesSessions(fn), findHermesCnDb(fn), readZcodeSessions(fn), parseWorkbuddyMd(fn), parseWorkbuddyJsonl(fn), parseDshProjcache(fn), parseWebchatMd(fn), ParsedMessage(type), ZcodeSession(type), LineParser(type), BlockParser(type) |
 | [src/core/memagent/sessionSniff.ts](src/core/memagent/sessionSniff.ts) | 94 | 会话库「结构嗅探」（2026-12-13）：只凭结构识别目录里有没有会话记录，不看品牌。 | looksLikeJsonlTurns(fn), looksLikeMarkdownTurns(fn), sniffSessionStore(fn), genericSessionDirs(fn), genericSessionSourceName(fn) |
 | [src/core/memagent/sessionSources.ts](src/core/memagent/sessionSources.ts) | 471 | 内置采集源目录探测与 Agent 会话归口（批次160 QUAL-07 第二批：从 sessionCollector.ts 抽出， | normalizeAgentName(fn), unsupportedAgentSessionSources(fn), agentSessionInventory(fn), buildAgentCoverage(fn), defaultAgentSources(fn), webchatSiteOf(fn), agentFor(fn), webchatExportSource(fn), SessionLogSource(type), DefaultSourcesOpts(type), UnsupportedSessionSource(type), AgentSessionBinding(type), AgentSessionBindingState(type) |
-| [src/core/memagent/sessionStore.ts](src/core/memagent/sessionStore.ts) | 1107 | SessionStore（跨 Agent 会话共享 Phase 1）：与 memories/audit 同库的 sessions + session_turns。 | sessionStatusOf(fn), SessionStore(class), SessionListOptions(type), SessionStoreOptions(type), SessionDb(type) |
+| [src/core/memagent/sessionStore.ts](src/core/memagent/sessionStore.ts) | 1144 | SessionStore（跨 Agent 会话共享 Phase 1）：与 memories/audit 同库的 sessions + session_turns。 | sessionStatusOf(fn), SessionStore(class), SessionListOptions(type), SessionStoreOptions(type), SessionDb(type) |
 | [src/core/memagent/sessionStoreRows.ts](src/core/memagent/sessionStoreRows.ts) | 157 | SessionStore 的行类型与行→领域对象映射（批次159 QUAL-07：从 sessionStore.ts 抽出，纯函数无副作用） | finiteNumber(fn), clampInt(fn), escapeLike(fn), rowToSession(fn), rowToTurn(fn), rowToHandoffOffer(fn), FALLBACK_TITLE(const), SessionRow(type), TurnRow(type), HandoffOfferRow(type) |
 | [src/core/memagent/sessionStoreSchema.ts](src/core/memagent/sessionStoreSchema.ts) | 118 | SessionStore 的表结构与就地迁移（批次160 QUAL-07 第二批：从 sessionStore.ts 构造函数抽出） | ensureSessionSchema(fn), SESSION_SCHEMA_SQL(const), SessionSchemaDb(type) |
 | [src/core/memagent/sessionSummary.ts](src/core/memagent/sessionSummary.ts) | 413 | 会话摘要（跨 Agent 会话共享 Phase 2） | buildHeuristicSummary(fn), renderSummaryText(fn), parseStoredSummary(fn), summarizeSession(fn), summaryExcerpt(fn), summarizeStaleSessions(fn), SessionSummaryAuditEvent(type), SessionSummaryResult(type), SessionSummaryOptions(type) |
 | [src/core/memagent/sessionTransfer.ts](src/core/memagent/sessionTransfer.ts) | 347 | 跨设备会话包（P2）：只导出摘要 + 脱敏 L1 轮次，不导出 L0 密文。 | exportSessionPack(fn), importSessionPack(fn), SESSION_TRANSFER_LIMITS(const), TransferTurn(type), TransferSession(type), SessionTransferPlain(type), SessionExportResult(type), SessionImportResult(type) |
-| [src/core/memagent/sessionTypes.ts](src/core/memagent/sessionTypes.ts) | 493 | 会话层类型（跨 Agent 会话共享 Phase 1） | isSessionVisibility(fn), isSessionStatus(fn), isSessionSummarySource(fn), normalizeSessionTitle(fn), resolveDefaultSessionVisibility(fn), validateSessionSummary(fn), SESSION_SUMMARY_SCHEMA_VERSION(const), SESSION_VISIBILITIES(const), SESSION_STATUSES(const), SESSION_SUMMARY_SOURCES(const), SESSION_TURN_MAX_CHARS(const), SESSION_TITLE_MAX_CHARS(const), SESSION_RETENTION_DEFAULTS(const), SessionTurnInput(type), SessionRecord(type), SessionTurn(type), SessionListFilter(type), SessionSharePatch(type), SessionListPage(type), HandoffOffer(type), HandoffOfferInput(type), SessionRef(type), SessionLegacyBackfillResult(type), SessionTurnLinkResult(type), SessionAppendResult(type), SessionHealth(type), SessionSourceHealth(type), SessionSourceScanStat(type), SessionForgetResult(type), SessionRetentionResult(type), SessionAgentCoverage(type), SessionSummaryDecision(type), SessionSummaryAction(type), SessionSummaryKeyFile(type), SessionSummary(type), SessionVisibility(type), SessionStatus(type), SessionRole(type), SessionSummarySource(type), SessionAgentState(type), SessionSummaryValidation(type) |
+| [src/core/memagent/sessionTypes.ts](src/core/memagent/sessionTypes.ts) | 495 | 会话层类型（跨 Agent 会话共享 Phase 1） | isSessionVisibility(fn), isSessionStatus(fn), isSessionSummarySource(fn), normalizeSessionTitle(fn), resolveDefaultSessionVisibility(fn), validateSessionSummary(fn), SESSION_SUMMARY_SCHEMA_VERSION(const), SESSION_VISIBILITIES(const), SESSION_STATUSES(const), SESSION_SUMMARY_SOURCES(const), SESSION_TURN_MAX_CHARS(const), SESSION_TITLE_MAX_CHARS(const), SESSION_RETENTION_DEFAULTS(const), SessionTurnInput(type), SessionRecord(type), SessionTurn(type), SessionListFilter(type), SessionSharePatch(type), SessionListPage(type), HandoffOffer(type), HandoffOfferInput(type), SessionRef(type), SessionLegacyBackfillResult(type), SessionTurnLinkResult(type), SessionAppendResult(type), SessionHealth(type), SessionSourceHealth(type), SessionSourceScanStat(type), SessionForgetResult(type), SessionRetentionResult(type), SessionAgentCoverage(type), SessionSummaryDecision(type), SessionSummaryAction(type), SessionSummaryKeyFile(type), SessionSummary(type), SessionVisibility(type), SessionStatus(type), SessionRole(type), SessionSummarySource(type), SessionAgentState(type), SessionSummaryValidation(type) |
 | [src/core/memagent/share/config.ts](src/core/memagent/share/config.ts) | 159 | share-config.json 的读写与校验。 | shareConfigPath(fn), defaultShareConfig(fn), normalizeShareConfig(fn), validateShareConfig(fn), loadShareConfig(fn), saveShareConfig(fn), LoadedShareConfig(type) |
 | [src/core/memagent/share/derive.ts](src/core/memagent/share/derive.ts) | 221 | 派生层：把内核数据整理成 13 类投影的输入。 | stabilityOf(fn), deriveFacts(fn), deriveKb(fn), deriveTools(fn), deriveProjects(fn), derivePrefs(fn), deriveEpisodes(fn), findConflicts(fn) |
 | [src/core/memagent/share/guard.ts](src/core/memagent/share/guard.ts) | 164 | 三道闸：脱敏（复用内核 sanitizeL1）→ 密钥/私钥/令牌 → 用户绝对路径 → 提示注入。 | normalizeForScan(fn), scanSecrets(fn), scanPersonalPaths(fn), scanInjection(fn), guardItem(fn), guardFile(fn), GuardOk(type), GuardBlocked(type), InjectionScan(type), GuardFileResult(type), GuardResult(type) |
@@ -262,7 +262,7 @@
 | [src/electron/actionLog.ts](src/electron/actionLog.ts) | 190 | 主进程动作日志（批次7）：把 shared/actionLog 的条目追加到 <数据根>/actions.log。 | initActionLog(fn), actionLogPath(fn), actionLog(fn), actionLogError(fn), tailActionLog(fn), resetActionLog(fn), ActionLogInitOptions(type) |
 | [src/electron/agentBridge.ts](src/electron/agentBridge.ts) | 192 | ── Agent 入口装配：MCP（8202/8204）+ Webhook（8203）（批次165 QUAL-07 第六批从 main.ts 抽出）── | startAgentBridges(fn), AgentBridgeDeps(type) |
 | [src/electron/agentDetect.ts](src/electron/agentDetect.ts) | 815 | 本机 Agent 检测 · 后续扩展（2026-10-24）· 主进程 node 层（仅 Electron 使用） | firstExistingFile(fn), uninstallKeywords(fn), uninstallHit(fn), matchUninstallRows(fn), looksLikeAgentName(fn), installDirOfUninstallRow(fn), genericAgentsFromUninstall(fn), parseUninstallOutput(fn), parseRegQueryOutput(fn), matchNamesToAgents(fn), installRoots(fn), dirHasExecutable(fn), mergeInstallEvidence(fn), detectLocalAgents(fn), detectCliAgents(fn), hostAgentConfig(fn), UNINSTALL_KEYS(const), GENERIC_AGENT_HINTS(const), NON_AGENT_NAME_DENY(const), LocalAgentFound(type), AgentConfigSuggestion(type) |
-| [src/electron/agentProbe.ts](src/electron/agentProbe.ts) | 226 | 主进程 Agent 健康定时拨测 + 真实熔断状态机 + 慢计算缓存（原子任务 B）。 | nextCircuitState(fn), classifyWriteRows(fn), getMonitorStats(fn), initAgentProbe(fn), MonitorStats(type), CircuitState(type) |
+| [src/electron/agentProbe.ts](src/electron/agentProbe.ts) | 302 | 主进程 Agent 健康定时拨测 + 真实熔断状态机 + 慢计算缓存（原子任务 B）。 | nextCircuitState(fn), classifyWriteRows(fn), checksumFailOf(fn), getMonitorStats(fn), createProbeScheduler(fn), initAgentProbe(fn), resetAgentProbeState(fn), MonitorStats(type), CircuitState(type) |
 | [src/electron/appSecretStore.ts](src/electron/appSecretStore.ts) | 73 | 宿主层 · 应用级密钥（app secret）加密存储。 | saveAppSecret(fn), loadAppSecret(fn), openAppSecret(fn), AppSecretEnvelope(type) |
 | [src/electron/appShell.ts](src/electron/appShell.ts) | 133 | 壳层常驻设置（阶段 A）：托盘常驻 + 开机自启的**纯逻辑**与持久化。 | appShellPath(fn), normalizeShellSettings(fn), readShellSettings(fn), writeShellSettings(fn), resolveCloseAction(fn), isHiddenLaunch(fn), loginItemArgs(fn), parseShellPatch(fn), applyShellConstraints(fn), APP_SHELL_FILE(const), HIDDEN_LAUNCH_ARG(const), DEFAULT_SHELL_SETTINGS(const), ShellSettings(type), CloseAction(type), ShellPatch(type) |
 | [src/electron/auditArchiveBackup.ts](src/electron/auditArchiveBackup.ts) | 19 | 职责：审计归档备份清单。归档跟 ledgerDir 走，只复制普通文件，不递归/不跟随符号链接。 | listAuditArchiveSources(fn), AuditArchiveSource(type) |
@@ -285,9 +285,9 @@
 | [src/electron/host-hooks/auto_feedback.mjs](src/electron/host-hooks/auto_feedback.mjs) | 460 | Stop 钩子：自动反馈采集——每轮回答结束后，检测正文 [n] 引用，提交 implicit=true 正向弱信号。 | — |
 | [src/electron/host-hooks/fold_card_check.mjs](src/electron/host-hooks/fold_card_check.mjs) | 462 | Stop 钩子：召回回显合规审计（2026-11-30 根治版） | pickBlockingIssues(fn), blockedRecently(fn), sliceCurrentTurn(fn), isFeedbackTurn(fn), lastUserText(fn), findTextAfterCard(fn), longestCommonSubstringLen(fn), looksDuplicated(fn), classifyCardPlacement(fn), validateEcho(fn), parseHookEvent(fn), invokerDiag(fn), parentImage(fn), IS_MAIN(const) |
 | [src/electron/host-hooks/session_handoff.mjs](src/electron/host-hooks/session_handoff.mjs) | 200 | UserPromptSubmit 钩子：仅在新会话首轮把「跨 Agent 交接包」注入上下文（WorkBuddy 已确认 hooks 协议的增强）。 | — |
-| [src/electron/host-hooks/session_review.mjs](src/electron/host-hooks/session_review.mjs) | 236 | Stop 钩子：每轮回答收尾前的「复盘 + 沉淀结论」双闸门。 | — |
-| [src/electron/host-hooks/session_review_patch.mjs](src/electron/host-hooks/session_review_patch.mjs) | 223 | UserPromptSubmit 补漏钩子：检查上一条 assistant 回答是否含「复盘 + 沉淀结论」， | — |
-| [src/electron/hostHookInject.ts](src/electron/hostHookInject.ts) | 369 | 宿主钩子自动注入框架（2026-11-23 · 原子任务 24a） | probeHookHosts(fn), extractTagPath(fn), mergeAllHostHooks(fn), installedHookTags(fn), stageAllHookScripts(fn), injectHooksIntoHost(fn), HOST_HOOK_REGISTRY(const), HostHookSpec(type), HookCapableHost(type), HostProbeDeps(type), MergeResult(type), StageResult(type), InjectResult(type), HookEvent(type) |
+| [src/electron/host-hooks/session_review.mjs](src/electron/host-hooks/session_review.mjs) | 390 | Stop 钩子：每轮回答收尾前的「复盘 + 沉淀结论」双闸门。 | — |
+| [src/electron/host-hooks/session_review_patch.mjs](src/electron/host-hooks/session_review_patch.mjs) | 370 | UserPromptSubmit 补漏钩子：检查上一条 assistant 回答是否含「复盘 + 沉淀结论」， | — |
+| [src/electron/hostHookInject.ts](src/electron/hostHookInject.ts) | 486 | 宿主钩子自动注入框架（2026-11-23 · 原子任务 24a） | probeHookHosts(fn), extractTagPath(fn), mergeAllHostHooks(fn), installedHookTags(fn), stageAllHookScripts(fn), injectHooksIntoHost(fn), HOST_HOOK_REGISTRY(const), HostHookSpec(type), HookCapableHost(type), HostProbeDeps(type), MergeResult(type), MergeHostOptions(type), StageResult(type), InjectResult(type), HookEvent(type) |
 | [src/electron/hostScan.ts](src/electron/hostScan.ts) | 166 | 宿主真扫 · node IO 层（仅 Electron 主进程使用）： | parseTasklistCsv(fn), parseWmicJson(fn), listProcessNames(fn), detectMcpEntries(fn), detectConfigFiles(fn), scanHost(fn) |
 | [src/electron/hybridAssembly.ts](src/electron/hybridAssembly.ts) | 148 | T4（2026-12-04）：hybrid 召回装配层——lazy 构造 bge-m3 int8 ONNX 双路 provider 并注入 MemAgent。 | createHybridRecallOptions(fn), BGE_MODEL_FILES(const), BGE_DIM(const), HybridAssemblyOptions(type) |
 | [src/electron/imaCredentials.ts](src/electron/imaCredentials.ts) | 91 | P7 宿主层 · IMA 凭据落盘（KB-MOUNT v1 §13.3 / 台账 P7 第 6 条）。 | saveImaCredential(fn), loadImaEnvelope(fn), openImaCredential(fn), imaCredentialFingerprint(fn), IMA_DEFAULT_AUTH_REF(const), ImaCredentialEnvelope(type) |
@@ -296,7 +296,7 @@
 | [src/electron/ipc/mcpClientsIpc.ts](src/electron/ipc/mcpClientsIpc.ts) | 206 | MCP 客户端接入 IPC（批次160 QUAL-07 第二批：从 main.ts §6c 抽出；main.ts 里 registerMcpClientsIpc(token) 调用点未改） | registerMcpClientsIpc(fn), McpClientsIpcDeps(type) |
 | [src/electron/ipc/recallHardIpc.ts](src/electron/ipc/recallHardIpc.ts) | 171 | 硬前置召回 / 阶段 A 壳层开关 / 阶段 B 网页自动采集 IPC（批次160 QUAL-07 第二批：从 main.ts 抽出） | registerRecallHardIpc(fn), RecallHardIpcDeps(type) |
 | [src/electron/ipc/refineIpc.ts](src/electron/ipc/refineIpc.ts) | 100 | 补炼队列 IPC（批次160 QUAL-07 第二批：从 main.ts §6f 抽出；main.ts 里的 registerRefineIpc() 调用点未改） | registerRefineIpc(fn), RefineIpcDeps(type) |
-| [src/electron/ipc/reflectWiring.ts](src/electron/ipc/reflectWiring.ts) | 151 | ── 反思（Reflect）装配（批次165 QUAL-07 第六批从 main.ts 抽出）──────────────────── | registerReflectWiring(fn), ReflectWiringDeps(type) |
+| [src/electron/ipc/reflectWiring.ts](src/electron/ipc/reflectWiring.ts) | 158 | ── 反思（Reflect）装配（批次165 QUAL-07 第六批从 main.ts 抽出）──────────────────── | registerReflectWiring(fn), ReflectWiringDeps(type) |
 | [src/electron/ipc/sessionIpc.ts](src/electron/ipc/sessionIpc.ts) | 384 | 会话域 IPC（批次165 QUAL-07 第六批从 main.ts 抽出）： | registerSessionIpc(fn), SessionIpcDeps(type) |
 | [src/electron/ipc/setupIpc.ts](src/electron/ipc/setupIpc.ts) | 406 | ── §6e 首启向导 IPC（批次37-B；批次161 QUAL-07 第三批从 main.ts 抽出）──────────── | registerSetupIpc(fn), SetupIpcDeps(type) |
 | [src/electron/ipc/storageMainIpc.ts](src/electron/ipc/storageMainIpc.ts) | 413 | 桌面端数据面 IPC（storage:* / host:* / tenant:* / owner-bindings:*） | registerStorageIpc(fn), StorageMainIpcDeps(type) |
@@ -313,7 +313,7 @@
 | [src/electron/llmGateway.ts](src/electron/llmGateway.ts) | 863 | 批次32：LLM 精炼网关（主进程唯一真源）——通用 OpenAI 兼容**多引擎**，路由口径「哪个能用、哪个快用哪个」。 | normalizeBaseUrl(fn), defaultLlmConfig(fn), activeBlocks(fn), loadLlmConfig(fn), saveLlmConfig(fn), loadLlmKeys(fn), saveLlmKey(fn), keyExists(fn), buildLayerPrompt(fn), chatEndpoint(fn), normalizeLlmCallOptions(fn), applyProxyAccounting(fn), testEngine(fn), applyProbeResult(fn), loadLlmGateway(fn), llmEngineViews(fn), mergeLlmConfig(fn), LLM_CONFIG_FILE(const), LLM_KEYS_FILE(const), LEGACY_DEEPSEEK_KEY_FILE(const), LLM_BLOCK_TTL_MS(const), LLM_PRESETS(const), LlmGatewayProvider(class), LlmBlockedEngine(type), LlmEngineConfig(type), LlmGatewayConfig(type), LlmPreset(type), LlmCallOptions(type), EngineTestResult(type), LlmGatewayView(type), LlmEnginePatch(type), LlmAddEngine(type), LlmConfigPatch(type), LlmEngineView(type) |
 | [src/electron/loginVault.ts](src/electron/loginVault.ts) | 181 | 宿主层 · 登录凭据库（快速登录账号 + 自动登录会话令牌）。 | loginVaultPath(fn), loadLoginVault(fn), saveQuickAccount(fn), listQuickAccounts(fn), openQuickAccountPassword(fn), removeQuickAccount(fn), setAutoLogin(fn), openAutoLogin(fn), clearAutoLogin(fn), clearLoginVault(fn), LOGIN_VAULT_SCHEMA(const), LOGIN_VAULT_FILE(const), VaultAccountRecord(type), VaultAutoLoginRecord(type), LoginVaultFile(type), QuickAccountView(type) |
 | [src/electron/loginVaultIpc.ts](src/electron/loginVaultIpc.ts) | 153 | 登录凭据库 IPC 编排（op 白名单）：渲染层只传 op + 参数，明文密码仅在 save 时进入主进程内存， | loginVaultInvoke(fn), LoginVaultDeps(type), LoginVaultOp(type), LoginAttempt(type), VaultReply(type) |
-| [src/electron/main.ts](src/electron/main.ts) | 3765 | Electron 主进程入口： | — |
+| [src/electron/main.ts](src/electron/main.ts) | 3773 | Electron 主进程入口： | — |
 | [src/electron/mcpBridgeScript.ts](src/electron/mcpBridgeScript.ts) | 186 | stdio 桥接脚本（2026-11-18，用户要求「客户端配置改成 stdio launcher 现读令牌，轮换零维护」）。 | ensureMcpBridgeScript(fn), MCP_BRIDGE_SCRIPT(const) |
 | [src/electron/mcpClients.ts](src/electron/mcpClients.ts) | 799 | MCP 客户端配置读写 · node 层（批次15，仅 Electron 主进程使用）。 | setAutoMcpSpecs(fn), listAutoMcpSpecs(fn), resolveMcpSpec(fn), resolveAppDataDir(fn), expandHome(fn), resolveSpecConfigPath(fn), applyRecallEvidence(fn), scanMcpClients(fn), snippetForClient(fn), inheritedHostOf(fn), readStoredToken(fn), ensureDshRecallCard(fn), wireMcpClient(fn), enableMcpClient(fn), McpClientStatus(type), McpClientsScan(type), McpWireResult(type), McpRecallEvidence(type) |
 | [src/electron/mcpProbe.ts](src/electron/mcpProbe.ts) | 190 | MCP 端点实测探活（2026-11-18，用户要求「实测连通」列 + 循环检测）。 | parseToolsCount(fn), probeMcpEndpoint(fn), attachLiveProbe(fn), McpLiveProbe(type), ProbeOptions(type), LiveProbeFields(type), LiveProbeTarget(type) |
@@ -332,7 +332,7 @@
 | [src/electron/reflectShadowSweep.ts](src/electron/reflectShadowSweep.ts) | 26 | S4-4（2026-12-08）：shadow 反思的 60s 后台定时器。 | runReflectShadowSweepTick(fn), startReflectShadowSweep(fn), REFLECT_SHADOW_TICK_MS(const), ReflectShadowSweepDeps(type) |
 | [src/electron/reflectStaleSweep.ts](src/electron/reflectStaleSweep.ts) | 60 | S1-4（2026-12-07）：stale outbox 的 60s 后台消费。 | staleSweepEnabled(fn), runReflectStaleTick(fn), startReflectStaleSweep(fn), REFLECT_STALE_TICK_MS(const), ReflectStaleSweepDeps(type) |
 | [src/electron/runHostHookAutoInject.ts](src/electron/runHostHookAutoInject.ts) | 85 | 原子任务24B · 启动时宿主钩子自动注入的编排层（main.ts bootstrap 调用）。 | resolveHostHookSourceDir(fn), runHostHookAutoInject(fn), AutoInjectDeps(type), AutoInjectSummary(type) |
-| [src/electron/scheduleService.ts](src/electron/scheduleService.ts) | 405 | 统一周期调度（批次48 A23.2）：单 tick 驱动 cron 任务（decay / verdict_reminder / self_growth / archive / sleep）。 | createScheduleService(fn), SCHEDULE_HOST(const), ScheduleServiceDeps(type), ScheduleService(type), ScheduleTaskOutcome(type) |
+| [src/electron/scheduleService.ts](src/electron/scheduleService.ts) | 423 | 统一周期调度（批次48 A23.2）：单 tick 驱动 cron 任务（decay / verdict_reminder / self_growth / archive / sleep）。 | createScheduleService(fn), SCHEDULE_HOST(const), ScheduleServiceDeps(type), ScheduleService(type), ScheduleTaskOutcome(type) |
 | [src/electron/sessionAudit.ts](src/electron/sessionAudit.ts) | 57 | 会话域公共断言/审计（批次165 QUAL-07 第六批从 main.ts 抽出）： | createSessionAudit(fn), SessionAuditDeps(type), SessionAuditAction(type) |
 | [src/electron/shareIpc.ts](src/electron/shareIpc.ts) | 172 | 桌面端共享 IPC：单一通道 `share:invoke` + op 白名单（与 personal 同形态）。 | runShareIpc(fn), ShareSessionCtx(type), ShareIpcDeps(type), ShareIpcResult(type) |
 | [src/electron/storageIpc.ts](src/electron/storageIpc.ts) | 187 | 批次47 P0-3：存储数据面四条「读写/审计」通道统一走登录会话闸门。 | createStorageReadWriteHandlers(fn), StorageIpcDeps(type), StorageReadWriteHandlers(type) |
@@ -344,9 +344,9 @@
 | [src/electron/webchatExtensionCopy.ts](src/electron/webchatExtensionCopy.ts) | 111 | 把随包下发的插件复制到数据根下的**稳定目录**，再让用户到浏览器里「加载已解压的扩展程序」指向它。 | ensureStableExtensionDir(fn), WEBCHAT_EXTENSION_FILES(const), EnsureStableExtensionOptions(type), EnsureStableExtensionResult(type) |
 | [src/electron/webchatExtensionPath.ts](src/electron/webchatExtensionPath.ts) | 21 | 自研网页对话导出插件的目录解析（纯函数，便于单测）。 | resolveWebchatExtensionDir(fn), WebchatExtensionPathOptions(type) |
 | [src/electron/webchatIdReconcile.ts](src/electron/webchatIdReconcile.ts) | 116 | 无状态 ID 对账：会话 ID 是唯一主键，文件名即 ID，文件系统即账本。 | conversationIdFromUrl(fn), sanitizeConversationId(fn), webchatExportFileName(fn), chatCollectedKey(fn), pickNewChatsById(fn), listCollectedIds(fn), DriverChat(type) |
-| [src/electron/webchatIngest.ts](src/electron/webchatIngest.ts) | 550 | 插件导出的本机接收端：让浏览器插件不再依赖「浏览器下载目录」。 | webchatExportFileName(fn), handleExportRequest(fn), handleClearRequest(fn), createWebchatIngestServer(fn), writeWebchatRuntime(fn), newWebchatIngestToken(fn), WEBCHAT_SITE_RE(const), WebchatIngestPayload(type), WebchatIngestOptions(type), WebchatIngestResult(type), WebchatClearOptions(type), WebchatClearResult(type) |
+| [src/electron/webchatIngest.ts](src/electron/webchatIngest.ts) | 564 | 插件导出的本机接收端：让浏览器插件不再依赖「浏览器下载目录」。 | readBody(fn), webchatExportFileName(fn), handleExportRequest(fn), handleClearRequest(fn), createWebchatIngestServer(fn), writeWebchatRuntime(fn), newWebchatIngestToken(fn), WEBCHAT_SITE_RE(const), WebchatIngestPayload(type), WebchatIngestOptions(type), WebchatIngestResult(type), WebchatClearOptions(type), WebchatClearResult(type) |
 | [src/electron/webchatWindow.ts](src/electron/webchatWindow.ts) | 14 | 网页采集窗口的识别判据（2026-11-19 根因修复）。 | isWebchatStoragePath(fn) |
-| [src/electron/webhookServer.ts](src/electron/webhookServer.ts) | 103 | Webhook HTTP 服务（批次26-A P0-4，从 main.ts 内联处理器抽出以便单测）： | createWebhookHttpServer(fn), WebhookServerOptions(type) |
+| [src/electron/webhookServer.ts](src/electron/webhookServer.ts) | 106 | Webhook HTTP 服务（批次26-A P0-4，从 main.ts 内联处理器抽出以便单测）： | createWebhookHttpServer(fn), WebhookServerOptions(type) |
 
 ## src/home
 
@@ -355,7 +355,7 @@
 | [src/home/captchaProof.ts](src/home/captchaProof.ts) | 29 | 本机注册防脚本挑战：不再把一次性验证码回传给调用方。 | proofDigest(fn), verifyCaptchaProof(fn), solveCaptchaProof(fn), CAPTCHA_PROOF_DIFFICULTY(const) |
 | [src/home/dashboard.ts](src/home/dashboard.ts) | 59 | REQ-005 T4：首页 Dashboard 数据聚合（纯函数，§0.2） | buildDashboard(fn), RawHomeFeed(type) |
 | [src/home/mirrorLedger.ts](src/home/mirrorLedger.ts) | 188 | 批次48 A8：mirror 审计账本的链式签名（G6 证据账本，防静默改写）。 | canonicalJson(fn), loadOrCreateMirrorKey(fn), sealMirrorEntry(fn), verifyMirrorChain(fn), resealLegacyEntries(fn), chainAnchorAfter(fn), GENESIS_HASH(const), MIRROR_KEY_FILE(const), MIRROR_INTEGRITY_NOTE(const), MirrorAuditEntry(type), MirrorIntegrity(type) |
-| [src/home/server.ts](src/home/server.ts) | 1623 | REQ-005 T10：登录后端 HTTP 服务（零依赖，可选镜像，§4.1/§4.3） | createServer(fn), ServerOptions(type), HomeServer(type) |
+| [src/home/server.ts](src/home/server.ts) | 1685 | REQ-005 T10：登录后端 HTTP 服务（零依赖，可选镜像，§4.1/§4.3） | createServer(fn), ServerOptions(type), HomeServer(type) |
 
 ## src/shared
 
@@ -405,7 +405,7 @@
 | [src/web/AgentOnboard/Gains.tsx](src/web/AgentOnboard/Gains.tsx) | 44 | 效果证据 · 用户可感知的「省」与「快」（19.1 / 9.x / 2.4.x / 19.8 反代理） | renderGainDesc(fn), Gains(fn) |
 | [src/web/AgentOnboard/IsolationConfig.tsx](src/web/AgentOnboard/IsolationConfig.tsx) | 36 | 隔离粒度配置行（规格 19.4 · R1 project_id 共享 / user_id 偏好跨项目） | IsolationConfig(fn) |
 | [src/web/AgentOnboard/KeyMgmt.tsx](src/web/AgentOnboard/KeyMgmt.tsx) | 27 | 密钥管理行（规格 T7 / §4 · R5 恒脱敏不回显 / R6 轮换宽限 24h / 超 90 天告警） | KeyMgmt(fn) |
-| [src/web/AgentOnboard/McpClientsPanel.tsx](src/web/AgentOnboard/McpClientsPanel.tsx) | 1545 | MCP 客户端接入面板（批次15 建 / 批次21 交互收敛 / 批次23 一键适配全部 + 逐客户端接通指引； | McpClientsPanel(fn), McpHistoryEvent(type), McpSummary(type), McpPanelApi(type) |
+| [src/web/AgentOnboard/McpClientsPanel.tsx](src/web/AgentOnboard/McpClientsPanel.tsx) | 1548 | MCP 客户端接入面板（批次15 建 / 批次21 交互收敛 / 批次23 一键适配全部 + 逐客户端接通指引； | McpClientsPanel(fn), McpHistoryEvent(type), McpSummary(type), McpPanelApi(type) |
 | [src/web/AgentOnboard/McpToolConfig.tsx](src/web/AgentOnboard/McpToolConfig.tsx) | 57 | MCP 工具配置行（规格 T5 / 19.5 · 须带 project_id） | toolRef(fn), McpToolConfig(fn) |
 | [src/web/AgentOnboard/OneClickOnboard.tsx](src/web/AgentOnboard/OneClickOnboard.tsx) | 225 | 扫描明细卡（规格 T4 / AC-003.4 / 19.9 · 批次48 起 1:1 对齐设计真源 stratum-a-full.html 的 af-panel/af-det 版式） | OneClickOnboard(fn) |
 | [src/web/AgentOnboard/SessionCoverageCard.tsx](src/web/AgentOnboard/SessionCoverageCard.tsx) | 218 | 接入页的「采集覆盖」：只报真实会话库读数（来源 Agent / 会话数 / 轮次数 / 最近采集）。 | matchesCardName(fn), SessionCoverageCard(fn) |
@@ -476,7 +476,7 @@
 | [src/web/growth/EvolutionSettingsCard.tsx](src/web/growth/EvolutionSettingsCard.tsx) | 220 | M0-5：自生长进化设置卡 —— 频率可改（周期/时间）+ 参数可配 + 可行性预测。 | EvolutionSettingsCard(fn) |
 | [src/web/growth/EvolutionTimelineCard.tsx](src/web/growth/EvolutionTimelineCard.tsx) | 212 | M4：进化时间线 + 参数漂移仪表（展示层，只渲染真实审计投影）。 | EvolutionTimelineCard(fn) |
 | [src/web/growth/GrowthExtraCards.tsx](src/web/growth/GrowthExtraCards.tsx) | 236 | 净化生长页 · 设计稿补齐的只读卡片（阈值 / 红线 / 漂移 / 回诊 / 约束 / 成长审计）。 | ThresholdCard(fn), RedlineCard(fn), DriftCard(fn), RollbackPlanCard(fn), RunConstraintsCard(fn), GrowthAuditTable(fn) |
-| [src/web/growth/GrowthPage.tsx](src/web/growth/GrowthPage.tsx) | 829 | 自我净化与生长页（REQ-009 / P14）· 真实数据接真版 | GrowthPage(fn) |
+| [src/web/growth/GrowthPage.tsx](src/web/growth/GrowthPage.tsx) | 841 | 自我净化与生长页（REQ-009 / P14）· 真实数据接真版 | GrowthPage(fn) |
 | [src/web/growth/GrowthPanels.tsx](src/web/growth/GrowthPanels.tsx) | 950 | P14-T3 自生长侧组件：指标卡 + 五项优化 + Δ 收益曲线 + 调度时间轴（7.1/7.2/13.3） | GrowthCards(fn), OptimizationList(fn), regressionStatusText(fn), RegressionTable(fn), DeltaPanel(fn), EvolutionEffectCard(fn), ScheduleTimeline(fn), AgentUsageCard(fn), RecallWeightCard(fn), FeedbackLoopCard(fn), GROWTH_EVENT_LABEL(const) |
 | [src/web/growth/coreGrowth.ts](src/web/growth/coreGrowth.ts) | 179 | 自我净化与生长页（REQ-009 / P14）接真内核：优化/调度动作审计真写 storage 账本 | coreGrowthAudit(fn), coreLoadGrowthAudit(fn), coreLoadGrowthConfig(fn), coreLoadEchoConfig(fn), coreSaveEchoConfig(fn), coreSaveGrowthConfig(fn), coreRunGrowthRegression(fn), coreRunEvolution(fn), RegressionReceipt(type), EvolutionRunReceipt(type) |
 | [src/web/growth/evolutionTimeline.ts](src/web/growth/evolutionTimeline.ts) | 265 | M4（收尾）：进化时间线 + 参数漂移仪表 的纯数据层。 | evolutionTimelineFromLedger(fn), rollbackStateOf(fn), driftRows(fn), recallDrift(fn), dedupDrift(fn), thresholdDrift(fn), RECALL_LABELS(const), DEDUP_LABELS(const), THRESHOLD_LABELS(const), EvolutionTimelineEntry(type), RollbackStateView(type), DriftRow(type), TimelineDecision(type), RollbackState(type) |
@@ -530,7 +530,7 @@
 | [src/web/memory/LayerMemoryTable.tsx](src/web/memory/LayerMemoryTable.tsx) | 102 | 层级页“单层单表”（设计稿 2026-12-04）：记忆 / 层内容 / 类型 / 重要度 / 标记 / 状态 / 更新。 | LayerMemoryTable(fn) |
 | [src/web/memory/MemoryActions.tsx](src/web/memory/MemoryActions.tsx) | 80 | 记忆管理页（REQ-006 / P8）操作区（T4） | MemoryActions(fn) |
 | [src/web/memory/MemoryDrawer.tsx](src/web/memory/MemoryDrawer.tsx) | 160 | 记忆管理页详情/编辑抽屉（T5） | MemoryDrawer(fn) |
-| [src/web/memory/MemoryLayeredPage.tsx](src/web/memory/MemoryLayeredPage.tsx) | 891 | 记忆层级管理页（REQ-006 / P8 · 19.11） | MemoryLayeredPage(fn), LayerId(type) |
+| [src/web/memory/MemoryLayeredPage.tsx](src/web/memory/MemoryLayeredPage.tsx) | 892 | 记忆层级管理页（REQ-006 / P8 · 19.11） | MemoryLayeredPage(fn), LayerId(type) |
 | [src/web/memory/MemoryManagementPage.tsx](src/web/memory/MemoryManagementPage.tsx) | 1406 | 记忆管理统一视图（设计稿：记忆 / 待处理 / 分层三页签）：11 列账本 + 待处理队列 + 分层卡片 + 内嵌详情。 | MemoryGrid(fn), MemoryManagementPage(fn), COL_WIDTHS_DEFAULT(const), COL_WIDTHS_KEY(const) |
 | [src/web/memory/MemoryPage.tsx](src/web/memory/MemoryPage.tsx) | 177 | 记忆库管理页（REQ-006 / P8）· 完整编排（T5） | MemoryPage(fn) |
 | [src/web/memory/MemoryRow.tsx](src/web/memory/MemoryRow.tsx) | 84 | 记忆管理页（REQ-006 / P8）单行（T3） | MemoryRow(fn) |
@@ -563,8 +563,8 @@
 | [src/web/models/types.ts](src/web/models/types.ts) | 71 | P13 大模型配置页（REQ-009 13.2 / 19.8）数据模型 | VectorModelInfo(type), UsageConfig(type), ProxySource(type), ProxyCallAuditEntry(type), ModelConfigAuditEntry(type), VectorModelKey(type), LlmUsage(type), ProxyTier(type), ProxySelectMode(type), ProxyAuditEntry(type) |
 | [src/web/models/useToast.tsx](src/web/models/useToast.tsx) | 13 | — | useToast(fn) |
 | [src/web/monitor/AlertTimeline.tsx](src/web/monitor/AlertTimeline.tsx) | 72 | P6-T3 告警时间线（设计稿 12.2：时间 / 级别 / 消息 / 来源 / 处置 / 审计） | AlertTimeline(fn) |
-| [src/web/monitor/MetricGrid.tsx](src/web/monitor/MetricGrid.tsx) | 147 | P6-T3 指标表（设计稿 12.1：8 组 22 项 · 搜索 / 只看异常 / 分组 / 行展开） | MetricGrid(fn) |
-| [src/web/monitor/MonitorPage.tsx](src/web/monitor/MonitorPage.tsx) | 450 | 监控告警页（REQ-006 / P6 · 设计稿 按功能重构：总览 / 指标 / 告警 / 后台任务） | MonitorPage(fn) |
+| [src/web/monitor/MetricGrid.tsx](src/web/monitor/MetricGrid.tsx) | 146 | P6-T3 指标表（设计稿 12.1：8 组 22 项 · 搜索 / 只看异常 / 分组 / 行展开） | MetricGrid(fn) |
+| [src/web/monitor/MonitorPage.tsx](src/web/monitor/MonitorPage.tsx) | 451 | 监控告警页（REQ-006 / P6 · 设计稿 按功能重构：总览 / 指标 / 告警 / 后台任务） | MonitorPage(fn) |
 | [src/web/monitor/coreMonitor.ts](src/web/monitor/coreMonitor.ts) | 39 | 监控仪表盘（REQ-006 / P6）接真内核：告警时间线读真实账本（action='monitor_alert'，只读回放，不再灌种子）。 | coreLoadAlerts(fn), coreRaiseAlert(fn) |
 | [src/web/monitor/logic.ts](src/web/monitor/logic.ts) | 126 | 监控仪表盘（REQ-006 / P6）纯逻辑层 | evalLevel(fn), inWindow(fn), filterAlerts(fn), groupMetrics(fn), metricValueLabel(fn), metricStatus(fn), attentionFromMetrics(fn), alertsFromMetrics(fn), mergeAlerts(fn), percentile(fn), levelBadge(fn), MONITOR_GROUP_ORDER(const) |
 | [src/web/monitor/monitorEntry.tsx](src/web/monitor/monitorEntry.tsx) | 13 | 监控仪表盘（REQ-006 / P6）入口（T1 壳） | — |
@@ -619,7 +619,7 @@
 | [src/web/retrieval/RecentRecallsCard.tsx](src/web/retrieval/RecentRecallsCard.tsx) | 84 | 检索页右侧栏「最近召回」：直接读账本 recall 审计行（时间 / query 摘要 / 命中 / 注入 t）， | fmtClock(fn), RecentRecallsCard(fn), RecentPhase(type) |
 | [src/web/retrieval/ResultList.tsx](src/web/retrieval/ResultList.tsx) | 61 | REQ-012 T4 结果列表（定稿结果行）：分数 + 正文/元信息 + 行内操作；Top 5 默认，加载更多至 10。 | ResultList(fn) |
 | [src/web/retrieval/ResultRow.tsx](src/web/retrieval/ResultRow.tsx) | 81 | REQ-012 T4 结果行（定稿·紧凑版）：分数徽标 + 命中正文（默认一行）+ 元信息（id · 温度 · 新鲜/重要/置信） | ResultRow(fn) |
-| [src/web/retrieval/RetrievalPage.tsx](src/web/retrieval/RetrievalPage.tsx) | 562 | 检索页（REQ-012）· 三标签：检索工作台 / 最近查询 / 规则 | RetrievalPage(fn) |
+| [src/web/retrieval/RetrievalPage.tsx](src/web/retrieval/RetrievalPage.tsx) | 564 | 检索页（REQ-012）· 三标签：检索工作台 / 最近查询 / 规则 | RetrievalPage(fn) |
 | [src/web/retrieval/coreEngine.ts](src/web/retrieval/coreEngine.ts) | 374 | REQ-012 接真内核引擎（T7）：与 fakeEngine 同签名（async），内部走 memagent-core ma.recall | coreReorderMemory(fn), coreEngine(fn), coreLastRecall(fn), coreRecentRecalls(fn), beijingDayStart(fn), coreRecallHistory(fn), ALL_PROJECTS_SCOPE(const), EngineResult(type), EngineOptions(type), LastRecallSnapshot(type) |
 | [src/web/retrieval/coreModeFeedback.ts](src/web/retrieval/coreModeFeedback.ts) | 74 | P2-8 §3.4 模式反馈真实落盘：写内核审计 action=mode_feedback。 | normalizeExpectedMode(fn), coreSubmitModeFeedback(fn), MODE_FEEDBACK_REASONS(const), EXPECTED_MODES(const), ModeFeedbackInput(type), ModeFeedbackVerdict(type), ModeFeedbackReason(type), ModeFeedbackOutcome(type) |
 | [src/web/retrieval/coreRankFeedback.ts](src/web/retrieval/coreRankFeedback.ts) | 33 | 排序反馈（2026-11-26，方案 MODE-FEEDBACK-TARGET-FIELD.md §2.2）： | coreSubmitRankFeedback(fn), RankFeedbackInput(type), RankFeedbackOutcome(type) |
@@ -701,7 +701,7 @@
 | [src/web/shell/ShellLoginDialog.tsx](src/web/shell/ShellLoginDialog.tsx) | 443 | 壳层登录弹窗（批次49）：菜单栏 / 快速访问工具条 / 登录状态处三处入口共用同一个实例。 | logoutCurrentSession(fn), ShellLoginDialog(fn), ShellLoginDialogProps(type) |
 | [src/web/shell/ShellStatusCard.tsx](src/web/shell/ShellStatusCard.tsx) | 160 | REQ-014 / T7（C8）：系统状态条（批次58 起常驻命令条右端，原侧栏卡位已移除）。 | ShellStatusCard(fn), EndpointBrief(type) |
 | [src/web/shell/StrataScale.tsx](src/web/shell/StrataScale.tsx) | 52 | 功能导航栏底部的「层级刻度」（批次53）：L0–L6 七档真实计数。 | StrataScale(fn) |
-| [src/web/shell/Workspace.tsx](src/web/shell/Workspace.tsx) | 2201 | 工作台壳层（批次48 S1 建；v5 重设计改造）：36px 标题栏 + 44px 上下文命令条 + 导航树 + 标签条 | Workspace(fn), MAX_MOUNTED_TABS(const), ShellShortcutAction(type) |
+| [src/web/shell/Workspace.tsx](src/web/shell/Workspace.tsx) | 2203 | 工作台壳层（批次48 S1 建；v5 重设计改造）：36px 标题栏 + 44px 上下文命令条 + 导航树 + 标签条 | Workspace(fn), MAX_MOUNTED_TABS(const), ShellShortcutAction(type) |
 | [src/web/shell/accountMenuApi.ts](src/web/shell/accountMenuApi.ts) | 75 | 快速登录凭据库的渲染层 client：壳层标题栏在顶层窗口，有 preload，直接 window.api.loginVault.invoke。 | detectForm(fn), accountMenuApi(const), QuickAccount(type), VaultResult(type) |
 | [src/web/shell/dock.ts](src/web/shell/dock.ts) | 177 | 底部面板真实数据源（S6）：输出=程序动作日志尾读；问题=该日志派生的错误/警告； | loadOutputLog(fn), problemsFromLog(fn), countActionableProblems(fn), loadScheduleRuns(fn), auditMentions(fn), loadAuditForMemory(fn), OutputLogView(type), ProblemRow(type), ScheduleRun(type), AuditRow(type), DockResult(type) |
 | [src/web/shell/humanLog.ts](src/web/shell/humanLog.ts) | 164 | 底部「输出 / 问题」面板的人话翻译层（2026-11-22）： | humanActionLabel(fn), humanizeLogLine(fn), problemsIntro(fn), HumanLogLine(type), HumanSeverity(type) |
@@ -839,7 +839,7 @@
 | [specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md](specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md) | 102 | 批次 B 类 · 远端 PG 中枢（B4）+ 多机硬过滤（B1）+ 真实精炼（B3）方案 |
 | [specs/STRATUM-设计系统规格.md](specs/STRATUM-设计系统规格.md) | 100 | STRATUM 设计系统规格（方案A · 层析） |
 | [specs/acceptance.md](specs/acceptance.md) | 80 | title: 验收标准 |
-| [specs/code-map.md](specs/code-map.md) | 3952 | status: draft |
+| [specs/code-map.md](specs/code-map.md) | 4037 | status: draft |
 | [specs/demo-data-baseline.md](specs/demo-data-baseline.md) | 116 | 演示/种子数据基线清单（批次42 · 阶段0 冻结） |
 | [specs/memory-loop-enhancement-plan.md](specs/memory-loop-enhancement-plan.md) | 118 | 记忆闭环增强方案（回显 × 进化 × 生命周期 × 画像） |
 | [specs/project_id配置化_工程化落地方案.md](specs/project_id配置化_工程化落地方案.md) | 395 | project_id 配置化 · 工程化落地方案 |
@@ -951,7 +951,7 @@
 | [specs/召回模式内核增量规格条款-草案.md](specs/召回模式内核增量规格条款-草案.md) | 102 | status: 已批准（2026-11-25 用户拍板三项：①显式冲突对 ②硬下限守卫 ③growth:v1 命名空间 + 整块回退） |
 | [specs/召回模式设计与实现方案.md](specs/召回模式设计与实现方案.md) | 156 | 召回模式设计与实现方案 |
 | [specs/多用户三池隔离设计_D1-D25.md](specs/多用户三池隔离设计_D1-D25.md) | 183 | 多用户三池隔离设计（D1–D25） |
-| [specs/已知边界台账.md](specs/已知边界台账.md) | 642 | title: 当前已知边界台账（AGENTS §9 迁出） |
+| [specs/已知边界台账.md](specs/已知边界台账.md) | 701 | title: 当前已知边界台账（AGENTS §9 迁出） |
 | [specs/开发纪律_三道闸门.md](specs/开发纪律_三道闸门.md) | 110 | 开发纪律：每个原子动作收尾必须过 3 道闸门 |
 | [specs/批次44-D5工具面落地子方案.md](specs/批次44-D5工具面落地子方案.md) | 163 | 批次44 · D5 工具面落地子方案（A2 补 12 工具 Agent 面） |
 | [specs/批次44-吸收项落地设计.md](specs/批次44-吸收项落地设计.md) | 90 | 批次44：吸收项落地设计（A1–A5 / M1 代码实现缺口） |
@@ -998,12 +998,12 @@ src/agentOnboard/client.ts 88721ad65301
 src/agentOnboard/formMatrix.ts e7dd02db5873
 src/agentOnboard/mcpClients.ts 1251e87b4412
 src/agentOnboard/probe.ts 7a489723aaf5
-src/agentOnboard/server.ts 5f1d0b9f6eb3
-src/agentOnboard/service.ts 40a0eb3e4f0c
+src/agentOnboard/server.ts 13e4f08f83c1
+src/agentOnboard/service.ts 62aed29241f7
 src/agentOnboard/stateMachine.ts 8959634e14b2
 src/agentOnboard/validators.ts a7372fc705a7
 src/auth/hash.ts fcae7947a195
-src/auth/loginService.ts de2b1eb39d6d
+src/auth/loginService.ts 088f59676cf8
 src/auth/memberSync.ts dd7d2d4ed60e
 src/core/memagent/agent.ts d965607b7978
 src/core/memagent/agentUsage.ts 45f387b40d1e
@@ -1104,11 +1104,11 @@ src/core/memagent/lifecycleProposal.ts 28ad1b6fe3d7
 src/core/memagent/llm.ts 955305b12883
 src/core/memagent/mcp.ts b207961d568f
 src/core/memagent/mcpAccountStorage.ts 73e37e72941d
-src/core/memagent/mcpAuth.ts 7fe1ac2877c8
+src/core/memagent/mcpAuth.ts d76b484bc4cd
 src/core/memagent/mcpGcTools.ts a0088bc168b4
 src/core/memagent/mcpGrowthTools.ts ccbe44981e12
-src/core/memagent/mcpHookTools.ts bb77f7d25e75
-src/core/memagent/mcpHttp.ts 4c72923ef5d2
+src/core/memagent/mcpHookTools.ts eb1b6f902e8a
+src/core/memagent/mcpHttp.ts 19625ca4dfc8
 src/core/memagent/mcpLifecycleTools.ts 914c85d64918
 src/core/memagent/mcpManageTools.ts 57cde00428ab
 src/core/memagent/mcpProjectTools.ts 0a8a5e4f45df
@@ -1116,7 +1116,7 @@ src/core/memagent/mcpReadTools.ts d60c58b9e9d8
 src/core/memagent/mcpRecall.ts 71766f4a1285
 src/core/memagent/mcpReflectTool.ts e400624c018f
 src/core/memagent/mcpSchema.ts 2c5c2cba4d9a
-src/core/memagent/mcpSessionTools.ts 5db5924d8781
+src/core/memagent/mcpSessionTools.ts 434e1a2b230f
 src/core/memagent/memberStore.ts 7e32317d359b
 src/core/memagent/memories.ts 2b9756ccdaef
 src/core/memagent/modelFetch.ts 25fdc9eea9af
@@ -1125,23 +1125,23 @@ src/core/memagent/onboardGains.ts 21b4c8448d67
 src/core/memagent/onnxEmbedding.ts 4af70aac591a
 src/core/memagent/paramsSnapshot.ts 27fe583636ed
 src/core/memagent/pendingCrypto.ts bda26a6a6a44
-src/core/memagent/pendingStoreFile.ts e561d8f975be
+src/core/memagent/pendingStoreFile.ts 6c6d434112ac
 src/core/memagent/pendingWrites.ts c33010bb52d9
 src/core/memagent/personal.ts 202ed77dcbc7
 src/core/memagent/personalStore.ts 97caf77bf9a2
-src/core/memagent/personalStoreFile.ts 567db9cd13a2
+src/core/memagent/personalStoreFile.ts d7f824809301
 src/core/memagent/pgSyncHub.ts e06d166d0c31
 src/core/memagent/pointerRoot.ts 1994b0e5d8b1
 src/core/memagent/qualityGate.ts 9f235f1fd714
 src/core/memagent/rebuild.ts d03b72b732a8
 src/core/memagent/recallDetailTickets.ts ce478a4b66a1
 src/core/memagent/recallEchoState.ts 7c8d71dcaa45
-src/core/memagent/recallHook.ts b156da3dcf7a
-src/core/memagent/recallHookCli.ts b81496ec718c
+src/core/memagent/recallHook.ts 8facd1eda84e
+src/core/memagent/recallHookCli.ts a4d74da7b810
 src/core/memagent/recallInsight.ts e4cb53927acd
 src/core/memagent/recallModeKernel.ts 63b1b36b2fa4
 src/core/memagent/recallModes.ts 21b7834418bb
-src/core/memagent/recallPrelude.ts e4a6f7aa64c9
+src/core/memagent/recallPrelude.ts e99a2ba14a7a
 src/core/memagent/recallSupersede.ts 05474d039dbe
 src/core/memagent/refineQueue.ts 2d34ba65299d
 src/core/memagent/reflectContract.ts cb4a63381361
@@ -1168,16 +1168,16 @@ src/core/memagent/regression.ts 6280f37542a4
 src/core/memagent/rejudge.ts fbbb37ee97b1
 src/core/memagent/savedPct.ts a9216f39eec7
 src/core/memagent/sessionCollector.ts 8f7de0323941
-src/core/memagent/sessionHandoff.ts f5f1bc6c3540
+src/core/memagent/sessionHandoff.ts ad2e788428d3
 src/core/memagent/sessionParsers.ts 935d12723b38
 src/core/memagent/sessionSniff.ts 365dc4183bfd
 src/core/memagent/sessionSources.ts f13950086a98
-src/core/memagent/sessionStore.ts 1c00c97229b3
+src/core/memagent/sessionStore.ts 8535e2da9aed
 src/core/memagent/sessionStoreRows.ts 21277dcd50c9
 src/core/memagent/sessionStoreSchema.ts 86418fe592a0
 src/core/memagent/sessionSummary.ts ff5070f4b7d6
 src/core/memagent/sessionTransfer.ts 7ea44236a127
-src/core/memagent/sessionTypes.ts 6e3e580d9a5c
+src/core/memagent/sessionTypes.ts c91b19ead861
 src/core/memagent/share/config.ts e5a8fbe28115
 src/core/memagent/share/derive.ts cadc95713732
 src/core/memagent/share/guard.ts c4d3f2aa7676
@@ -1216,7 +1216,7 @@ src/desktop/ipcStorage.ts ec88eda928c7
 src/electron/actionLog.ts 4f0d6d2ad7da
 src/electron/agentBridge.ts ed22af1b24f9
 src/electron/agentDetect.ts c2a0e93c98ae
-src/electron/agentProbe.ts 29ba90c38d72
+src/electron/agentProbe.ts 3279010f2b22
 src/electron/appSecretStore.ts c3314c5361ad
 src/electron/appShell.ts 41ae53dc8011
 src/electron/auditArchiveBackup.ts c960557a92e2
@@ -1239,9 +1239,9 @@ src/electron/feishuOAuth.ts edd82d68d2a4
 src/electron/host-hooks/auto_feedback.mjs 242c33b98d35
 src/electron/host-hooks/fold_card_check.mjs 53f2d385d005
 src/electron/host-hooks/session_handoff.mjs 55134e7643ac
-src/electron/host-hooks/session_review.mjs 9306573580eb
-src/electron/host-hooks/session_review_patch.mjs 3798ecac99c1
-src/electron/hostHookInject.ts bbc88b9d1d32
+src/electron/host-hooks/session_review.mjs 9c9e5ad38e98
+src/electron/host-hooks/session_review_patch.mjs 97653ae46723
+src/electron/hostHookInject.ts 66a168b304a0
 src/electron/hostScan.ts 363833b11abf
 src/electron/hybridAssembly.ts 06a2ba764eec
 src/electron/imaCredentials.ts fb897cdaf330
@@ -1250,7 +1250,7 @@ src/electron/ipc/ledgerResetIpc.ts aede44930e62
 src/electron/ipc/mcpClientsIpc.ts 316382bb03e2
 src/electron/ipc/recallHardIpc.ts be4e3209819b
 src/electron/ipc/refineIpc.ts f1e858baaf30
-src/electron/ipc/reflectWiring.ts 176ed777951a
+src/electron/ipc/reflectWiring.ts 331ccbd28eed
 src/electron/ipc/sessionIpc.ts 444b339f6e40
 src/electron/ipc/setupIpc.ts 44895fe05139
 src/electron/ipc/storageMainIpc.ts 7852e261fa83
@@ -1267,7 +1267,7 @@ src/electron/llmBilling.ts d595849943b0
 src/electron/llmGateway.ts 649384e0b966
 src/electron/loginVault.ts 18ba11989fa0
 src/electron/loginVaultIpc.ts 67eef11144fd
-src/electron/main.ts abd4ac533385
+src/electron/main.ts 2534cd4d8dc2
 src/electron/mcpBridgeScript.ts 0b97d7275a7c
 src/electron/mcpClients.ts 4efafb6d3613
 src/electron/mcpProbe.ts 3e135ad83259
@@ -1279,14 +1279,14 @@ src/electron/notionOAuth.ts e1cb64df0cb1
 src/electron/ownerBindings.ts eedb9bf6c881
 src/electron/preload.ts 5b7fdf891b5e
 src/electron/recallGateway.ts 56c56eae9616
-src/electron/recallHard.ts 64a9af74ce5e
+src/electron/recallHard.ts f3b7bd782098
 src/electron/recallHookScript.ts 45175ce0c9d1
 src/electron/reflectIpc.ts 804780a75dac
 src/electron/reflectNotify.ts c37a0200108f
 src/electron/reflectShadowSweep.ts 70b566142aa7
 src/electron/reflectStaleSweep.ts cdb1445a43a8
 src/electron/runHostHookAutoInject.ts ce3f4305cf54
-src/electron/scheduleService.ts b0a824dd4271
+src/electron/scheduleService.ts 9d00e43cc28f
 src/electron/sessionAudit.ts fbebcbc2c72d
 src/electron/shareIpc.ts 180bed117e49
 src/electron/storageIpc.ts e45b8179e874
@@ -1298,13 +1298,13 @@ src/electron/webchatAutoUa.ts ab336c80f96d
 src/electron/webchatExtensionCopy.ts 9883df1f4215
 src/electron/webchatExtensionPath.ts aae6b742b167
 src/electron/webchatIdReconcile.ts c59dec54d461
-src/electron/webchatIngest.ts 7e48aa26ba9c
+src/electron/webchatIngest.ts e9c052ad1380
 src/electron/webchatWindow.ts e17a7abfe59b
-src/electron/webhookServer.ts 62157c0b1e21
+src/electron/webhookServer.ts 17060584855e
 src/home/captchaProof.ts a3b1a5a76432
 src/home/dashboard.ts f973b667da77
 src/home/mirrorLedger.ts cd6192c41e26
-src/home/server.ts 2b2b8220c3ce
+src/home/server.ts ea95651d122a
 src/shared/actionLog.ts 4183f74a0f21
 src/shared/auditShape.ts 5d37cae8c5f0
 src/shared/billing.ts facfb1675b7a
@@ -1333,13 +1333,13 @@ src/shared/webchatSites.ts c3c69f88cd38
 src/types/agentOnboard.ts a72575b403ab
 src/types/home.ts 6448fb320827
 src/web/AgentOnboard/AgentCard.tsx e8c405d39976
-src/web/AgentOnboard/AgentOnboardPage.tsx b3f09c1366f3
+src/web/AgentOnboard/AgentOnboardPage.tsx e80eaf8b2d29
 src/web/AgentOnboard/ChannelConfig.tsx c3b26250933f
 src/web/AgentOnboard/FormBadge.tsx bbaff2d72c5a
 src/web/AgentOnboard/Gains.tsx 398b967a3e47
 src/web/AgentOnboard/IsolationConfig.tsx 1fe026426dcb
 src/web/AgentOnboard/KeyMgmt.tsx 4bd2ffc8fd90
-src/web/AgentOnboard/McpClientsPanel.tsx c21aa68b8f04
+src/web/AgentOnboard/McpClientsPanel.tsx 5909609adf8e
 src/web/AgentOnboard/McpToolConfig.tsx 9c9447c5f724
 src/web/AgentOnboard/OneClickOnboard.tsx 2a0928d6b71c
 src/web/AgentOnboard/SessionCoverageCard.tsx 2bbce12e871d
@@ -1410,7 +1410,7 @@ src/web/growth/DedupCards.tsx 53d73ddaa1b0
 src/web/growth/EvolutionSettingsCard.tsx 29ceb7159465
 src/web/growth/EvolutionTimelineCard.tsx 25a8beaa5871
 src/web/growth/GrowthExtraCards.tsx 4ccf7337efe7
-src/web/growth/GrowthPage.tsx 52456a2f4643
+src/web/growth/GrowthPage.tsx 4f4609c163f0
 src/web/growth/GrowthPanels.tsx ef1787f57911
 src/web/growth/coreGrowth.ts 9a29609373dc
 src/web/growth/evolutionTimeline.ts bf8be4ff9237
@@ -1464,7 +1464,7 @@ src/web/memory/LayerFilterBar.tsx ebcaa511e749
 src/web/memory/LayerMemoryTable.tsx 7386b63d6f2d
 src/web/memory/MemoryActions.tsx 9983e64102b0
 src/web/memory/MemoryDrawer.tsx 1f27cb176c93
-src/web/memory/MemoryLayeredPage.tsx 6b3da3791b99
+src/web/memory/MemoryLayeredPage.tsx b7a84f78061e
 src/web/memory/MemoryManagementPage.tsx 2d3eec5bb5c1
 src/web/memory/MemoryPage.tsx 5fd1a531e64c
 src/web/memory/MemoryRow.tsx 31db3d819e21
@@ -1497,8 +1497,8 @@ src/web/models/modelsEntry.tsx 3ddbadcf3a9e
 src/web/models/types.ts 973af42c99c1
 src/web/models/useToast.tsx 85cd09d2e1f5
 src/web/monitor/AlertTimeline.tsx 91535b3c4f0c
-src/web/monitor/MetricGrid.tsx c92960be368e
-src/web/monitor/MonitorPage.tsx ade9d7bc1b39
+src/web/monitor/MetricGrid.tsx 188bbcd540cb
+src/web/monitor/MonitorPage.tsx bd486b03ba1a
 src/web/monitor/coreMonitor.ts 6b0c29922b63
 src/web/monitor/logic.ts 0881fff2ddc1
 src/web/monitor/monitorEntry.tsx 4de3333a378e
@@ -1553,7 +1553,7 @@ src/web/retrieval/QueryBar.tsx 79972f63e3ba
 src/web/retrieval/RecentRecallsCard.tsx 26f215cc2f63
 src/web/retrieval/ResultList.tsx 2dfe13104117
 src/web/retrieval/ResultRow.tsx 378c437e65b0
-src/web/retrieval/RetrievalPage.tsx ebabf32920b9
+src/web/retrieval/RetrievalPage.tsx 2591a9888070
 src/web/retrieval/coreEngine.ts bbaa6ed92235
 src/web/retrieval/coreModeFeedback.ts 170075b06e40
 src/web/retrieval/coreRankFeedback.ts f0c55c7874b0
@@ -1635,7 +1635,7 @@ src/web/shell/PersonalMemoryPanel.tsx cc61ed8a26d6
 src/web/shell/ShellLoginDialog.tsx c8596515eed7
 src/web/shell/ShellStatusCard.tsx e2fd6d445d05
 src/web/shell/StrataScale.tsx bdbf17e3ce0e
-src/web/shell/Workspace.tsx 92b6d36ce0a3
+src/web/shell/Workspace.tsx 15dc80131053
 src/web/shell/accountMenuApi.ts df5e3eba0e87
 src/web/shell/dock.ts ef9dface9fb6
 src/web/shell/humanLog.ts 961e90e0e45a
@@ -1768,7 +1768,7 @@ specs/ROADMAP-批次45-租户归一与成员密钥域模型-方案.md 633abaaaad
 specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md 0c7857454a7d
 specs/STRATUM-设计系统规格.md 375da8d11302
 specs/acceptance.md 22e711c8939c
-specs/code-map.md 0d841098781a
+specs/code-map.md 8aaa0f5fb82f
 specs/demo-data-baseline.md 1d9af215ac78
 specs/memory-loop-enhancement-plan.md f47ac02bca3d
 specs/project_id配置化_工程化落地方案.md aecc14b503c9
@@ -1880,7 +1880,7 @@ specs/召回模式SystemPrompt模板.md f4a10a6f2d6c
 specs/召回模式内核增量规格条款-草案.md c819be244e2b
 specs/召回模式设计与实现方案.md 36beb430649c
 specs/多用户三池隔离设计_D1-D25.md d0fc00a9fade
-specs/已知边界台账.md bad81300ed29
+specs/已知边界台账.md 3e2ee849ed1b
 specs/开发纪律_三道闸门.md d9f5ee298a8a
 specs/批次44-D5工具面落地子方案.md 01cc6b6cc89d
 specs/批次44-吸收项落地设计.md 2ced9348f942

@@ -142,6 +142,23 @@ describe('createWebhookHttpServer · status/hash 只回 id 与状态', () => {
     expect(seen).toEqual([100, 1]);
   });
 
+  it('B-11：查询串走标准 URL 解析，支持多参数与百分号解码', async () => {
+    const hashes: string[] = [];
+    const counts: number[] = [];
+    const wh = fakeWebhook({
+      lookupByHash: (h: string) => { hashes.push(h); return undefined; },
+      recentStatus: (n?: number) => { counts.push(n ?? -1); return []; },
+    });
+    const port = await start(wh);
+    const hashRes = await call(port, '/ingest/hash?foo=bar&hash=a%2Bb%3D%26c', { 'x-mcp-token': TOKEN });
+    expect(hashRes.status).toBe(200);
+    expect(hashes).toEqual(['a+b=&c']);
+
+    const statusRes = await call(port, '/ingest/status?foo=bar&n=7', { 'x-mcp-token': TOKEN });
+    expect(statusRes.status).toBe(200);
+    expect(counts).toEqual([7]);
+  });
+
   it('未知路径 → 404；拒绝事件走 onLog（不含令牌）', async () => {
     const logs: [string, Record<string, unknown>][] = [];
     const port = await start(fakeWebhook(), (a, d) => logs.push([a, d]));

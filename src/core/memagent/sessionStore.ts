@@ -459,8 +459,10 @@ export class SessionStore {
       `).run(...ids);
       const after = count();
       return { linked: Math.max(0, before - after), unlinked: after };
-    } catch {
-      return { linked: 0, unlinked: 0 };
+    } catch (e) {
+      // B-24：失败不再是 {linked:0, unlinked:0} 的同形返回——「无需链接」和「执行失败」
+      // 必须可区分，否则调用方把数据库故障当成正常零结果，审计与覆盖状态失真。
+      return { linked: 0, unlinked: 0, error: `回链执行失败：${(e as Error)?.message ?? String(e)}` };
     } finally {
       if (temp) {
         try { this.db.exec('DROP TABLE IF EXISTS temp.tmp_mem_link'); } catch { /* 保留原错误 */ }
@@ -597,10 +599,24 @@ export class SessionStore {
 
   /** 按来源 Agent 聚合真实覆盖读数；只读计数，不返回正文/来源路径。 */
   /**
+   * R-08：统计库里出现过的不同会话 owner 数（未删行）。供调用方判断是否单用户环境——
+   * ≥2 即多账号环境，无主 private 会话可能属于他人，不得无差别自愈归属。
+   */
+  countSessionOwners(): number {
+    const row = this.db.prepare(`
+      SELECT COUNT(DISTINCT owner_user_id) AS n
+      FROM sessions WHERE owner_user_id IS NOT NULL AND deleted_at IS NULL
+    `).get() as { n: number };
+    return Number(row?.n ?? 0);
+  }
+
+  /**
    * 归属自愈（启动期一次性迁移，幂等）：把「visibility=private 且 owner 为空」的未删会话
    * 补成本机账号。这类行在成员视角下谁都读不到（sessionInAccountScope：private 必须有 owner），
    * 库里明明有会话、覆盖卡却显示 0 会话——历史导入器（Trae 首批）漏写归属就是这个状态。
    * 只补真正读不到的死行：project/team 行不碰、已有 owner 不碰。
+   * R-08：调用方必须先 countSessionOwners() 确认单用户（≤1 个 owner）才允许调用——
+   * 多账号环境下无主会话可能属于他人，归属权没有真源，保持 NULL（待认领、不可读）而不是拍给当前账号。
    * 返回补齐行数；0 表示无需修复。
    */
   healUnownedSessions(ownerUserId: string): number {
@@ -1068,21 +1084,42 @@ export class SessionStore {
     const now = opts.now ?? this.now();
     const projectId = String(opts.project_id ?? '').trim();
     if (!projectId) return null;
-    const candidate = this.db.prepare(`
-      SELECT * FROM handoff_offers
-      WHERE project_id = ? AND status = 'pending'
-      ORDER BY created_at ASC, offer_id ASC LIMIT 1
-    `).get(projectId) as unknown as HandoffOfferRow | undefined;
+    // B-18/B-19：目标过滤下推到查询，避免「队首是别人的定向任务就阻塞后面可领任务」；
+    // 且无调用方身份时只能领广播任务（target_agent IS NULL），不能靠 `opts.target_agent` 缺失
+    // 让 `candidate.target_agent && opts.target_agent` 短路而绕过定向限制。
+    const caller = (opts.target_agent ?? '').trim();
+    const candidate = caller
+      ? this.db.prepare(`
+          SELECT * FROM handoff_offers
+          WHERE project_id = ? AND status = 'pending'
+            AND (target_agent IS NULL OR target_agent = ?)
+          ORDER BY created_at ASC, offer_id ASC LIMIT 1
+        `).get(projectId, caller) as unknown as HandoffOfferRow | undefined
+      : this.db.prepare(`
+          SELECT * FROM handoff_offers
+          WHERE project_id = ? AND status = 'pending' AND target_agent IS NULL
+          ORDER BY created_at ASC, offer_id ASC LIMIT 1
+        `).get(projectId) as unknown as HandoffOfferRow | undefined;
     if (!candidate) return null;
-    // 指定 target_agent 时只领给自己的（空 target_agent 视为广播，谁都可领）。
-    if (candidate.target_agent && opts.target_agent && candidate.target_agent !== opts.target_agent) return null;
     const changed = this.db.prepare(`
       UPDATE handoff_offers SET status = 'taken', taken_at = ?, taken_by = ?
       WHERE offer_id = ? AND status = 'pending'
-    `).run(now, opts.target_agent?.trim() || null, candidate.offer_id);
+    `).run(now, caller || null, candidate.offer_id);
     if (Number(changed.changes) !== 1) return null;
     const row = this.db.prepare('SELECT * FROM handoff_offers WHERE offer_id = ?').get(candidate.offer_id) as unknown as HandoffOfferRow;
     return rowToHandoffOffer(row);
+  }
+
+  /**
+   * B-20：领取后生成交接包失败时把 offer 回滚为 pending（CAS：仅当仍是该领取者持有的 taken）。
+   * 防止「先标 taken 再生成包」的中间态失败导致任务永久消失；返回是否回滚成功。
+   */
+  releaseHandoffOffer(offerId: string, takenBy: string | null): boolean {
+    const changed = this.db.prepare(`
+      UPDATE handoff_offers SET status = 'pending', taken_at = NULL, taken_by = NULL
+      WHERE offer_id = ? AND status = 'taken' AND taken_by IS ?
+    `).run(offerId, takenBy);
+    return Number(changed.changes) === 1;
   }
 
   /** 查看待接手队列（只读；MCP 侧按令牌 scope 过滤项目）。 */

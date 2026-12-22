@@ -5,7 +5,10 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { hookIsLoopback, hookLogFilePath, hookSelfTest, hookStatusFilePath, readHookRunLog, readLatestHookRoundAt, runHook } from '../recallHook.ts';
+import {
+  HOOK_TIMEOUT_MS, hookIsLoopback, hookLogFilePath, hookSelfTest, hookStatusFilePath,
+  readHookRunLog, readLatestHookRoundAt, runHook,
+} from '../recallHook.ts';
 import { parseHookRunState, RECALL_PRELUDE_OPEN, type HookRunState } from '../recallPrelude.ts';
 
 let dir = '';
@@ -131,6 +134,10 @@ describe('失败锁 · 钩子执行状态落盘', () => {
 });
 
 describe('批次62 · recallHook fail-open', () => {
+  test('冷启动 RPC 超时保留足够余量', () => {
+    expect(HOOK_TIMEOUT_MS).toBeGreaterThanOrEqual(4500);
+  });
+
   test('空输入 → 只回 continue:true', async () => {
     expect(await runHook('')).toEqual({ continue: true });
     expect(await runHook('   ')).toEqual({ continue: true });

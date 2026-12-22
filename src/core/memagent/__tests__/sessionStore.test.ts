@@ -341,6 +341,29 @@ describe('SessionStore', () => {
     expect(store.getSession(sessionId)!.turns[0].mem_id).toBe('mem_link_1');
   });
 
+  it('B-24 linkTurnMemories 执行失败时必须带 error，绝不冒充「无需链接」', () => {
+    const { store } = makeStore();
+    store.appendTurns([turn({ session_key: 'k-err', content: '失败注入' })]);
+    const db = (store as unknown as { db: Record<string, unknown> }).db;
+    const origExec = db.exec;
+    db.exec = () => {
+      throw new Error('注入：临时表创建失败');
+    };
+    try {
+      const r = store.linkTurnMemories();
+      expect(r.linked).toBe(0);
+      expect(r.unlinked).toBe(0);
+      expect(r.error).toContain('回链执行失败');
+      expect(r.error).toContain('注入：临时表创建失败');
+    } finally {
+      db.exec = origExec;
+    }
+    // 还原后恢复正常回链语义（确认注入没有残留）
+    const ok = store.linkTurnMemories();
+    expect(ok.error).toBeUndefined();
+    expect(ok.unlinked).toBe(1);
+  });
+
   it('setSummary 只更新摘要字段，不改正文/可见性', () => {
     const { store } = makeStore();
     store.appendTurns([turn({ visibility: 'project', content: '摘要测试' })]);
@@ -511,10 +534,53 @@ describe('SessionStore', () => {
       expect(store.takeHandoffOffer({ project_id: 'P1', target_agent: 'any-agent' })?.status).toBe('taken');
     });
 
+    it('B-18：无调用方身份时不得领取定向任务（防绕过目标 Agent 限制）', () => {
+      const { store } = makeStore();
+      store.createHandoffOffer(offer({ target_agent: 'codex' }));
+      // 无 target_agent 的调用方只能领广播任务，定向任务必须拒绝
+      expect(store.takeHandoffOffer({ project_id: 'P1' })).toBeNull();
+      expect(store.listHandoffOffers({ status: 'pending' })).toHaveLength(1);
+      // 有身份且匹配才能领取
+      expect(store.takeHandoffOffer({ project_id: 'P1', target_agent: 'codex' })?.status).toBe('taken');
+    });
+
+    it('B-19：队首是他 Agent 的定向任务不阻塞后续可领任务（目标过滤下推 SQL）', () => {
+      const { store } = makeStore();
+      // 先登记定向给 codex 的任务（队首），再登记广播任务
+      const targeted = store.createHandoffOffer(offer({ target_agent: 'codex' }));
+      const broadcast = store.createHandoffOffer(offer({ fingerprint: 'cccccccccccc', target_agent: undefined }));
+      const taken = store.takeHandoffOffer({ project_id: 'P1', target_agent: 'claude-code' });
+      expect(taken?.offer_id).toBe(broadcast.offer_id);
+      expect(taken?.offer_id).not.toBe(targeted.offer_id);
+      // 定向任务仍留在 pending 等 codex 领取
+      expect(store.listHandoffOffers({ status: 'pending' }).map((o) => o.offer_id)).toEqual([targeted.offer_id]);
+    });
+
     it('缺字段直接抛错，不写库', () => {
       const { store } = makeStore();
       expect(() => store.createHandoffOffer(offer({ session_ids: [] }))).toThrow();
       expect(store.listHandoffOffers()).toHaveLength(0);
     });
+  });
+});
+describe('R-08：countSessionOwners 与多账号自愈门禁', () => {
+  it('owner 去重计数正确；多 owner 时调用方据此跳过 heal（heal 本身保持单用户语义）', () => {
+    const { store } = makeStore();
+    expect(store.countSessionOwners()).toBe(0);
+    store.appendTurns([
+      turn({ session_key: 'a', visibility: 'private', owner_user_id: 'u1' }),
+      turn({ session_key: 'b', visibility: 'private', owner_user_id: 'u2' }),
+      turn({ session_key: 'c', visibility: 'private', owner_user_id: 'u1' }),
+    ]);
+    expect(store.countSessionOwners()).toBe(2);
+    // 模拟 main.ts 的 R-08 门禁：多 owner 不自愈（会话保持 owner NULL=待认领）
+    const owners = store.countSessionOwners();
+    const healed = owners > 1 ? 0 : store.healUnownedSessions('u1');
+    expect(healed).toBe(0);
+    // 单用户环境照常自愈
+    const store2 = makeStore().store;
+    store2.appendTurns([turn({ session_key: 'dead', visibility: 'private' })]);
+    const healed2 = store2.countSessionOwners() > 1 ? 0 : store2.healUnownedSessions('u1');
+    expect(healed2).toBe(1);
   });
 });

@@ -1,5 +1,5 @@
 // 全局参数页 · LLM 引擎卡单测（批次32 建口径 / 批次33-B 自定义厂商入口 + 读配置失败可见化）
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { LlmEngineCard } from '../LlmEngineCard.tsx';
@@ -111,9 +111,9 @@ describe('LlmEngineCard 批次33-B（自定义厂商 + 读配置失败可见化�
     const addBtn = screen.getByTestId('llm-add-custom') as HTMLButtonElement;
     expect(addBtn.disabled).toBe(true);
 
-    await userEvent.type(screen.getByTestId('llm-add-custom-name'), '内部网关');
-    await userEvent.type(screen.getByTestId('llm-add-custom-baseurl'), 'https://llm.corp.example/v1');
-    await userEvent.type(screen.getByTestId('llm-add-custom-model'), 'corp-chat');
+    fireEvent.change(screen.getByTestId('llm-add-custom-name'), { target: { value: '内部网关' } });
+    fireEvent.change(screen.getByTestId('llm-add-custom-baseurl'), { target: { value: 'https://llm.corp.example/v1' } });
+    fireEvent.change(screen.getByTestId('llm-add-custom-model'), { target: { value: 'corp-chat' } });
     await waitFor(() => expect(addBtn.disabled).toBe(false));
     await userEvent.click(addBtn);
 

@@ -403,6 +403,19 @@ export function recallEchoNote(mode: RecallDisplayMode, cardRender: 'auto' | 'wi
     + keep + RECALL_SOURCE_BOUNDARY + RECALL_FACT_QUALITY_NOTE;
 }
 
+class InvalidRpcRequestError extends Error {}
+
+function sendRpcError(res: ServerResponse, code: number, message: string, id: string | number | null = null): void {
+  if (res.headersSent || res.writableEnded) return;
+  res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code, message } }));
+}
+
+function rpcErrorId(payload: Record<string, unknown>): string | number | null {
+  const id = payload.id;
+  return typeof id === 'string' || typeof id === 'number' ? id : null;
+}
+
 /** 启动标准 MCP streamable-http 服务器 */
 export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
   const { port = 8204, host = '127.0.0.1', maxBodyBytes = DEFAULT_MAX_BODY_BYTES } = opts;
@@ -891,8 +904,8 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
         };
       case 'notifications/initialized':
       case 'notifications/cancelled':
-        // 通知无响应（JSON-RPC spec：notification 不回包）
-        return { jsonrpc: '2.0', id: null, result: {} };
+        // HTTP 层已把「无 id 通知」静默处理；这里只兼容显式带 id 的旧客户端，按原 id 回包。
+        return { ...base, result: {} };
       case 'tools/list':
         // 批次47（L1）：下发带「首步召回」前缀的工具清单，从工具元数据层把召回优先级顶到最高。
         // C 方案：严格门禁开启时，非 recall 工具描述追加「会被硬拦」声明；默认关闭 → 与原清单逐字相同。
@@ -1287,9 +1300,31 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
       if (rejected) return;
       const body = Buffer.concat(bodyChunks).toString('utf8');
       void (async () => {
+        let payload: Record<string, unknown>;
         try {
-          const payload = JSON.parse(body) as Record<string, unknown>;
+          const parsed = JSON.parse(body) as unknown;
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw new InvalidRpcRequestError('top-level must be object');
+          }
+          payload = parsed as Record<string, unknown>;
+        } catch (e) {
+          if (e instanceof InvalidRpcRequestError) {
+            sendRpcError(res, -32600, 'invalid request: 顶层必须是 JSON 对象');
+          } else {
+            sendRpcError(res, -32700, `parse error: ${String((e as Error)?.message ?? e)}`);
+          }
+          return;
+        }
+
+        const requestId = rpcErrorId(payload);
+        try {
           const method = String(payload.method ?? '');
+          // JSON-RPC 通知没有 id，服务端必须静默接受；原先 RPC 层返回 result 属于协议违规。
+          if (!('id' in payload) && method.startsWith('notifications/')) {
+            res.writeHead(204);
+            res.end();
+            return;
+          }
           const params = (payload.params && typeof payload.params === 'object' ? payload.params : {}) as Record<string, unknown>;
           const uaHeader = req.headers['user-agent'];
           const ua = typeof uaHeader === 'string' ? uaHeader : undefined;
@@ -1360,11 +1395,17 @@ export function runMcpHttpServer(opts: McpHttpOptions): McpHttpHandle {
             turnId,
           };
           const rpcResp = await handleRpc(payload, client, reqAccount, incomingSid, renderFold, strictGate, renderFoldFlat, declaredClient, echoCtx);
+          let text: string;
+          try {
+            text = JSON.stringify(rpcResp);
+          } catch (e) {
+            sendRpcError(res, -32603, `internal error: ${String((e as Error)?.message ?? e)}`, requestId);
+            return;
+          }
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify(rpcResp));
+          res.end(text);
         } catch (e) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: `parse error: ${String((e as Error)?.message ?? e)}` } }));
+          sendRpcError(res, -32603, `internal error: ${String((e as Error)?.message ?? e)}`, requestId);
         }
       })();
     });

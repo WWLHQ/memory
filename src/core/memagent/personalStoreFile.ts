@@ -129,8 +129,19 @@ export class FilePersonalStore implements PersonalMemoryStore {
   async put(entry: PersonalEntry): Promise<void> {
     const run = this.queue.then(() => {
       this.ensureLoaded();
-      this.entries.set(this.key(entry.owner, entry.id), normalizePersonalEntry({ ...entry }));
-      this.save();
+      const key = this.key(entry.owner, entry.id);
+      // B-10：先备份旧值，save 失败必须回滚内存——否则后续读取暴露未持久化数据，
+      // 重试/重启后状态分叉。原子写 save() 失败时磁盘保证是旧版本，内存也回到旧版本。
+      const previous = this.entries.get(key);
+      const next = normalizePersonalEntry({ ...entry });
+      this.entries.set(key, next);
+      try {
+        this.save();
+      } catch (e) {
+        if (previous === undefined) this.entries.delete(key);
+        else this.entries.set(key, previous);
+        throw e;
+      }
     });
     this.queue = run.catch(() => { /* 队列不因单次失败卡死；错误仍抛给本次调用方 */ });
     return run;

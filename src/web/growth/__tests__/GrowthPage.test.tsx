@@ -116,6 +116,27 @@ describe('GrowthPage × 内核审计账本', () => {
     fireEvent.click(screen.getByTestId('growth-jump-dedup'));
     await waitFor(() => expect(screen.getByTestId('dedup-card')).toBeInTheDocument());
   });
+
+  it('B-07：跳页定时器在卸载后清理，目标缺少 scrollIntoView 时不抛错', async () => {
+    const target = document.createElement('div');
+    target.setAttribute('data-testid', 'dedup-card');
+    Object.defineProperty(target, 'scrollIntoView', { configurable: true, value: undefined });
+    document.body.appendChild(target);
+    const errors: unknown[] = [];
+    const onError = (e: ErrorEvent) => errors.push(e.error ?? e.message);
+    window.addEventListener('error', onError);
+    try {
+      const utils = render(<GrowthPage />);
+      await waitFor(() => expect(screen.getByTestId('growth-jump-dedup')).toBeInTheDocument());
+      fireEvent.click(screen.getByTestId('growth-jump-dedup'));
+      utils.unmount();
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      expect(errors).toEqual([]);
+    } finally {
+      window.removeEventListener('error', onError);
+      target.remove();
+    }
+  });
 });
 
 /** 批次48 A23.4：调度时间轴三件事必须可见（宿主 / 最近 schedule_run / 下次到期），

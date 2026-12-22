@@ -136,6 +136,8 @@ export function RetrievalPage() {
       return;
     }
     setSelectedId((cur) => (cur && result.hits.some((h) => h.memory_id === cur) ? cur : result.hits[0].memory_id));
+    // 与相邻 effect 同口径：仅随请求 ID 重跑（result.hits 是每渲染新数组，进依赖会自激）
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result?.banner.request_id]);
 
   const doSearch = (v: QueryBarValue = qv) => {

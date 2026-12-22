@@ -57,7 +57,8 @@ export function MonitorPage({ load = loadRealMonitorData }: { load?: () => Promi
   const summary = real?.summary;
   const alertsAll = real?.alerts ?? [];
   const alerts = filterAlerts(alertsAll, filter);
-  const attention = useMemo(() => attentionFromMetrics(cards), [cards]);
+  // 依赖清理：cards 是 `real?.metrics ?? []` 的每渲染新数组，依赖改放 real?.metrics 稳定引用
+  const attention = useMemo(() => attentionFromMetrics(real?.metrics ?? []), [real?.metrics]);
   const operations = real?.operations ?? [];
   const opEntries = real?.operationEntries ?? [];
   const shownOps = allTasks ? opEntries : opEntries.slice(0, 8);

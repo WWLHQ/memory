@@ -46,6 +46,29 @@ afterEach(() => {
   /* 每个用例自建存储，无需共享清理 */
 });
 
+describe('B-10：FilePersonalStore.put 落盘失败回滚内存', () => {
+  it('save 抛错时内存恢复到旧条目，后续 get 不暴露未持久化数据', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pm-b10-'));
+    const file = join(dir, 'personal-memory.db.json');
+    const entry = (content: string) => ({
+      id: 'pm_x', owner: 'u1', content, source: 'quick_note', source_agent: null,
+      delivered_at: Date.now(), confirmed_at: null, state: 'pending', rejected_at: null,
+      layer: 'L1', content_hash: personalContentHash(content), version: 1, deleted: false, deleted_at: null,
+    } as never);
+    try {
+      const s = new FilePersonalStore(file);
+      await s.put(entry('旧内容'));
+      expect((await s.get('u1', 'pm_x'))?.content).toBe('旧内容');
+      // 注入落盘失败：覆写私有 save
+      (s as unknown as { save: () => void }).save = () => { throw new Error('disk full'); };
+      await expect(s.put(entry('新内容'))).rejects.toThrow(/disk full/);
+      expect((await s.get('u1', 'pm_x'))?.content, '失败后内存不得暴露未持久化新值').toBe('旧内容');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('个人记忆存储：独立落盘 + 墓碑', () => {
   it('FilePersonalStore 文件损坏 → fail-closed 报错且不覆盖原文件（不把损坏当空库）', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'pm-corrupt-'));

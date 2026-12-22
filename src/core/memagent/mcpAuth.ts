@@ -141,8 +141,10 @@ export function sessionInAccountScope(row: unknown, account: ScopeAccount): bool
   if (visibility === 'team') {
     return Boolean(team) && team === acctTeam;
   }
-  // project 及未知/旧数据：按项目共享处理，但仍受上面租户闭包约束
-  return true;
+  // R-09：白名单判定——只有显式 'project' 按项目共享放行；空值/未知枚举/损坏数据一律
+  // fail-closed 拒绝（写入路径已兜底 isSessionVisibility→'private'，能走到这里的未知值
+  // 就是脏数据，按共享放行等于黑名单漏报泄露同租户项目会话）。
+  return visibility === 'project';
 }
 
 /**

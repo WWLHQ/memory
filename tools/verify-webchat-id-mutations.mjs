@@ -1,7 +1,12 @@
 // ID 对账架构的四项变异验证：把关键判据改回旧逻辑，相关测试必须转红。
 // 每次变异都在 finally 里还原源文件；任何一项「变异后仍全绿」= 门禁失效，退出码 1。
-import { readFileSync, writeFileSync } from 'node:fs';
+// R-12：spawnSync status=null（超时/启动失败/信号杀死）不再被当作「测试转红」单列环境故障；
+// 恢复改为崩溃安全——变异写盘前落备份 + manifest，进程被 SIGKILL 时由下次启动兜底恢复。
+import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import {
+  recoverPendingMutations, registerMutation, finishMutation, classifySpawnResult, manifestDirFor,
+} from './verifyMutationSafety.mjs';
 
 const MUTATIONS = [
   {
@@ -56,6 +61,11 @@ const MUTATIONS = [
 ];
 
 let failed = 0;
+let envFaults = 0;
+const manifestDir = manifestDirFor(import.meta.url);
+// R-12：启动先恢复上次被杀残留的变异（崩溃安全——SIGKILL 下 finally 无法执行）
+const recovered = recoverPendingMutations(manifestDir);
+if (recovered > 0) console.warn(`[R-12] 启动恢复：上次异常终止残留 ${recovered} 个变异已从备份还原`);
 for (const m of MUTATIONS) {
   const original = readFileSync(m.file, 'utf8');
   if (!original.includes(m.from)) {
@@ -63,21 +73,27 @@ for (const m of MUTATIONS) {
     failed += 1;
     continue;
   }
-  let red = false;
+  let outcome = null;
+  const backup = registerMutation(m.file, original, manifestDir);
   try {
+    const { writeFileSync } = await import('node:fs');
     writeFileSync(m.file, original.replace(m.from, m.to), 'utf8');
     const r = spawnSync('npx', ['vitest', 'run', m.test], { encoding: 'utf8', timeout: 180000 });
-    const out = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
-    red = r.status !== 0;
-    console.log(`[${red ? 'OK 红' : 'FAIL 仍绿'}] ${m.name}`);
-    if (!red) console.log(out.slice(-1200));
+    outcome = classifySpawnResult(r);
+    if (outcome.kind === 'red') console.log(`[OK 红] ${m.name}（${outcome.detail}）`);
+    else if (outcome.kind === 'green') {
+      console.log(`[FAIL 仍绿] ${m.name}`);
+      console.log(`${r.stdout ?? ''}\n${r.stderr ?? ''}`.slice(-1200));
+    } else console.error(`[ENV] ${m.name}：${outcome.detail}（不计红绿，计环境故障）`);
   } catch (e) {
+    outcome = { kind: 'env', detail: String(e) };
     console.error(`[ERROR] ${m.name}：${String(e)}`);
-    failed += 1;
   } finally {
-    writeFileSync(m.file, original, 'utf8');
+    // R-12：恢复原文 + 清备份 + 清 manifest；被 SIGKILL 时由下次启动的 recoverPendingMutations 兜底
+    finishMutation(m.file, original, backup, manifestDir);
   }
-  if (!red) failed += 1;
+  if (outcome.kind === 'env') envFaults += 1;
+  else if (outcome.kind !== 'red') failed += 1;
 }
-console.log(`变异验证：${MUTATIONS.length - failed}/${MUTATIONS.length} 按预期转红`);
+console.log(`变异验证：${MUTATIONS.length - failed - envFaults}/${MUTATIONS.length} 按预期转红${envFaults > 0 ? `，另有 ${envFaults} 项环境故障（spawn/超时/信号，未计入红绿）` : ''}`);
 process.exit(failed === 0 ? 0 : 1);

@@ -1964,10 +1964,18 @@ async function bootstrap(): Promise<void> {
     sessionStore = new SessionStore(storage.getSessionDb());
     // 归属自愈：历史导入漏写 owner 的 private 会话，成员视角读不到（覆盖卡会显示 0）。
     // 幂等迁移，只在启动时补一次，不覆盖已有归属。
-    const unownedHealed = sessionStore.healUnownedSessions(tenantTriple.user_id);
-    if (unownedHealed > 0) {
-      void mlog('session:heal-unowned', { healed: unownedHealed });
-      actionLog('session', 'heal-unowned', { healed: unownedHealed });
+    // R-08：仅单用户环境自动归属；库里已有 ≥2 个不同 owner（多账号）时跳过并留痕——
+    // 无主 private 会话可能属于他人，保持 NULL（待认领、不可读）不拍给当前账号。
+    const distinctOwners = sessionStore.countSessionOwners();
+    if (distinctOwners > 1) {
+      void mlog('session:heal-unowned-skipped', { reason: 'multi_user', distinct_owners: distinctOwners });
+      actionLog('session', 'heal-unowned-skipped', { reason: 'multi_user', distinct_owners: distinctOwners }, { level: 'warn' });
+    } else {
+      const unownedHealed = sessionStore.healUnownedSessions(tenantTriple.user_id);
+      if (unownedHealed > 0) {
+        void mlog('session:heal-unowned', { healed: unownedHealed });
+        actionLog('session', 'heal-unowned', { healed: unownedHealed });
+      }
     }
     void mlog('session:store-ready', sessionStore.health());
   } catch (e) {

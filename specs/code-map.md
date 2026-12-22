@@ -3949,3 +3949,88 @@ status: draft
 > A 影响面：`collectorReconciler.test.ts` 不再 mock 内核写入，9 例全绿；`webchatAutoCollect.ts` 变动仅涉登录窗关闭/失败分支，既有 sequential/ua/config/webchatIpc 142 例全绿；`npm run typecheck` 0 error、lint 0 error（13 既有 warning）；全量 `verify:fast` 见回复。
 > B 效果：真实内核质量门 filtered / 精确去重 duplicated / L0 加密封存 / 审计落盘由行为断言钉住；登录窗加载失败不再泄漏窗口与误补采，关窗补采与停机收尾由行为断言钉住。
 > C 变异（3 项全红后 cp 还原、sha256 一致）：① 登录窗 closed 回调去掉 `tracked` 判断 → 加载失败用例红（多建隐藏窗）；② `stop()` 不销毁 `loginWins` → stop 用例红；③ `applyScanToStore` 把 filtered 计成 written → 质量门 filtered 用例红。
+
+## 批次168（2026-12-21）· Codex 46 项 P1 批5（HTTP/MCP 协议与解析）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| B-06：`readBody` 改为 `settle once`，`error/aborted/close` 均结束 Promise；超限后继续排空但加可注入排空超时，避免客户端断开或不结束请求体时 Promise 永久悬挂 | `electron/webchatIngest.ts` | `electron/__tests__/webchatIngest.test.ts` 新增 2 例：超限后 `aborted` 立即结束；既不 end 也不断开时靠排空超时结束 |
+| B-07：场景卡跳转改用单一 timer ref，卸载/再次点击先清理；`scrollIntoView` 调用前检查函数存在 | `web/growth/GrowthPage.tsx` | `web/growth/__tests__/GrowthPage.test.tsx` 新增 1 例：卸载后 timer 不触发，目标缺 `scrollIntoView` 不抛错 |
+| B-08/B-09：MCP HTTP 层识别无 `id` 的 `notifications/*` 并返回 204 空响应；JSON 解析、顶层对象校验、会话/RPC 执行、序列化分段捕获，分别返回 -32700/-32600/-32603；带 id 的通知按原 id 回包 | `core/memagent/mcpHttp.ts` | `core/memagent/__tests__/mcpHttp.test.ts` 新增 2 例：通知 204 空响应、解析/非法请求错误码分流 |
+| B-11：Webhook 查询串改用 `new URL(...).searchParams`，支持 `?hash=`、多参数与 `%2B/%3D/%26` 解码，兼容旧 `?=hash` | `electron/webhookServer.ts` | `electron/__tests__/webhookServer.test.ts` 新增 1 例：多参数与百分号解码 |
+| B-15：Home `readJsonBody` 解析后校验普通对象，合法 JSON 的 null/数组/标量稳定返回 400 | `home/server.ts` | `home/__tests__/server.test.ts` 新增 1 例：顶层非对象 400 invalid_json |
+
+> A 影响面：5 个源文件 + 5 个测试文件；`npm run code:index -- --write` 后 682 源码 / 242 文档；`typecheck` 双配置 0 error；`lint` 0 error（13 既有 warning，均非本批文件）；`test:tools`、`code:index:check`、`check:no-demo`、`check:test-noise` 全通过；全量 vitest 531 文件 / 6614 用例通过。工具包装层最后报安全策略拦截，但完整门禁输出已落盘且测试摘要完整。
+> B 效果：6 项定向用例全绿；定向 5 文件 210 用例全绿。
+> C 变异（6 项均红灯后 `cp` 还原、sha256 一致）：① 去掉 B-06 排空超时与 error 兜底 → 超时用例红；② 关闭 B-07 卸载清理并去掉方法检查 → `el.scrollIntoView is not a function` 红；③ B-08 改回 200 回包 → 204 用例红；④ B-09 非法请求码改 -32700 → -32600 用例红；⑤ B-11 忽略 `hash=` 参数 → 解码用例红；⑥ B-15 跳过顶层对象校验 → 400 用例红。
+
+## 批次169（2026-12-21）· Codex 46 项 P1 批6（B-03 服务端字段继承 / B-12 账本校验失败不折叠）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| B-03：`configure` 的 `existing` 分支改为「校验前无条件继承服务端维护字段」（`keyHash/keyTail/keyRotatedAt/keyGraceUntil/keyRevoked/tested/lastTest/requestId/circuit/status`），客户端传入一律不采信；校验后 `circuit==='OPEN' ? DEGRADED : CONFIGURED` | `agentOnboard/service.ts` | `agentOnboard/__tests__/a29.test.ts` 新增 2 例：重复配置保留 keyHash/keyTail/keyRotatedAt；伪造注入 keyRevoked/tested/lastTest/circuit/keyHash 全部被丢弃 |
+| B-12：抽出纯函数 `checksumFailOf(ledgerDir)`，账本缺失 / 读失败 / JSON 非法 / 顶层非对象 / `memories` 类型非法一律返回 `fail:null + error`，只有成功扫完才给数字（可为 0）；`computeChecksumFail` 转发并把诊断写入 `MonitorStats.checksumError`，审计 `agent_probe` 行同步带上 | `electron/agentProbe.ts` | 新增 `electron/__tests__/b12ChecksumFail.test.ts` 5 例：未初始化双 null、缺失诊断、JSON 非法诊断、结构非法诊断、成功扫描才给真实失败数/0 |
+
+> A 影响面：2 个源文件 + 1 个测试文件新增 + 1 个测试文件追加；`npm run code:index -- --write` 后校验一致；`typecheck` 双配置 0 error；`lint` 0 error；`test:tools`、`code:index:check`、`check:no-demo`、`check:test-noise` 全通过；全量 vitest 通过。
+> B 效果：定向 7 文件 104 用例全绿（`a29`/`service`/`server`/`agentProbe`/`b12ChecksumFail`/`metricsHonesty`/`MonitorPage`）。
+> C 变异（2 项均红灯后 `cp` 还原、sha256 一致）：① B-03 去掉 `card.circuit = existing.circuit` → 伪造注入用例红；② B-12 异常分支改回 `{ fail: 0, error: null }` → JSON 非法用例红。
+
+## 批次170（2026-12-21）· Codex 46 项 P1 批7（B-23~B-27 插件/扩展/会话回链）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| B-23：末尾卡片轮次水位 `tailMaxTurn` 移进按 sessionId 隔离的会话 store（曾为插件全局单值，A 会话高轮次会压掉 B 会话第 1 轮的卡片）；抽纯函数 `tailGateOf(state, turnOrder)`（推进水位 + 平局可见），无 session 标识才退回 `orphanTailState` 兜底 | `dsh-plugins/memagent-recall-card/client.js` | `tools/__tests__/dshRecallCardParse.test.mjs` 新增 2 例：跨会话隔离（A@50 不压 B@1）、orphan 水位不泄漏进正常会话 |
+| B-24：`SessionTurnLinkResult` 增加 `error?: string`；`linkTurnMemories` 的 catch 不再与「无需链接」同形返回 `{linked:0,unlinked:0}`，失败带 `回链执行失败：<诊断>`；成功零命中形状不变（collectorService 的 `mlog('session:turn-link', …)` 自动带出 error） | `core/memagent/sessionTypes.ts`、`core/memagent/sessionStore.ts` | `core/memagent/__tests__/sessionStore.test.ts` 新增 1 例：monkey-patch `db.exec` 注错 → 必须带 error 且诊断入文；还原后恢复正常回链语义 |
+| B-25：`writeStoredSig` 回报持久化结果（true/false，失败 console.warn），不再吞异常假装成功；历史交付段「签名没记上就不落断点」（否则账本没记+断点已落=永久漏采），回执新增 `sigPersisted/contentKeyPersisted`；`exportOneTab` 返回值带 `sigPersisted` | `browser-extension/webchat-exporter/background.js` | 新增 `tools/__tests__/webchatExporterBg.test.mjs` 11 例（chrome.storage 替身加载真实实现）：写成功/写失败回报/空键不写 |
+| B-26：统一异步消息桥接 `respondAsync(sendResponse, promise)`——成功/失败恰好各回一次（reject 不再让弹窗永久忙等）；GET_STATUS/EXPORT_CURRENT/EXPORT_ALL/EXPORT_HISTORY/RESET_EXPORTS 五入口全部改走 | `browser-extension/webchat-exporter/background.js` | 同上：resolve 回原值一次、reject 回 `{ok:false,reason}` 一次 |
+| B-27：`clearExportAccounts` 返回结构化 `{ok,cleared,reason?}`（读/写 storage 失败不再折成 0）；重置编排改经 `resetHooks` 间接调用，去重账清理失败**中止重导**并如实报告（旧签名仍会挡重导，不得谎报成功）；页面旧指纹清理失败只 warn 不中止 | `browser-extension/webchat-exporter/background.js` | 同上：清账成功/读失败/写失败/中止重导（runHistorySites 不得被调）/全成功编排/宿主清空失败仍中止第一步 |
+
+> A 影响面：2 个 TS 源文件 + 2 个 JS 插件文件 + 1 个新测试文件 + 1 个测试文件追加；`code:index --write` 后 `--check` 一致；`typecheck` 双配置 0 error；`lint` 0 error；`test:tools` 58/58、`check:no-demo`、`check:test-noise` 全通过；全量 vitest 532 文件 / 6622 用例通过（首轮 3 例超时/断言抖动，隔离重跑 110/110 全绿后复跑全量全绿）。
+> B 效果：DSH 插件与扩展走测试接缝（`__memagentRecallCard` / `__webchatExporterTest`）加载**真实实现**而非另抄一份；跨会话串卡、失败冒充零结果、吞存储异常、弹窗忙等、谎报重置成功均由行为断言钉住。
+> C 变异（5 项均红灯后 `cp` 还原、sha256 一致）：① `tailGateOf` 固定读 `orphanTailState`（复现全局水位）→ B-23 两例红；② B-24 catch 去掉 error 字段 → B-24 用例红；③ `writeStoredSig` 吞错改回 true → B-25 用例红；④ `respondAsync` catch 不回 sendResponse → B-26 用例红；⑤ 重置编排 `if (!accounts.ok)` 改 `if (false)` → 中止用例红。
+
+## 批次171（2026-12-21）· Codex 46 项收官（R-01~R-14 + Q-01~Q-04）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| R-01：会话/权限闸门先于请求体读取（匿名大 body 直接 401 断流，不再被读取/缓存）；拒绝后 req.resume() 排空 | `agentOnboard/server.ts` | `server.test.ts` +1：无会话 2MiB body → 401（旧实现先读满 1MiB 再 413） |
+| R-02：`pendingStoreFile.patch` 按 ID promise 队列串行化（Map 只留在途条目，settle 自删）；只 ENOENT 静默，JSON 损坏/payload 类型非法如实上抛 | `core/memagent/pendingStoreFile.ts` | `pendingWrites.test.ts` +2：并发 10 patch attempts 全保留；ENOENT 幂等 + JSON 损坏 rejects |
+| R-03：probe 调度抽 `createProbeScheduler`（在途保护 + 统一 catch，杜绝重叠执行与未处理拒绝） | `electron/agentProbe.ts` | `agentProbe.test.ts` +1：在途 trigger=false、结束后恢复、异常轮不冒泡 |
+| R-04：`ScheduleService.start` 幂等 + 新增 `stop()`（保存 first/interval 句柄，shutdown 可清理） | `electron/scheduleService.ts` | `scheduleService.test.ts` +2：start 两次只排一轮；stop 后 tick 不再触发 |
+| R-05：`registerReflectWiring` 返回 `dispose()` 停自动反思定时器 | `electron/ipc/reflectWiring.ts` | `reflectIpc.test.ts` +1：spy clearInterval 断言 dispose 真触发 |
+| R-06：dsh feedback fetch 全程置于 AbortSignal.timeout 边界（连接 + text() 同界；超时可注入便于测试） | `dsh-plugins/memagent-recall-card/index.js` | `dshRecallCardParse.test.mjs` +1：fetch 挂起/text() 挂起均在超时内报「超时无响应」 |
+| R-07：client.js `stores` Map LRU 上限 50（settle 自删模式：无监听淘汰、被订阅不淘汰、触碰续期） | `dsh-plugins/memagent-recall-card/client.js` | 同上 +1：无监听旧 store payload 被清；被订阅 store 不淘汰 |
+| R-08：新增 `countSessionOwners()`；main.ts 仅单用户（≤1 owner）自动归属，多账号跳过并落 warn 审计（无主会话保持 NULL 待认领） | `core/memagent/sessionStore.ts`、`electron/main.ts` | `sessionStore.test.ts` +1：owner 去重计数 + 门禁模拟 |
+| R-09：会话可见性改白名单——仅显式 `project` 放行，空值/未知枚举 fail-closed（写入路径已兜底 'private'） | `core/memagent/mcpAuth.ts` | `mcpAccountScope.test.ts` +1（2 断言组）：变体枚举全拒 |
+| R-10：gateway 核心抽 `recallGatewayCore.mjs`——`GatewayHttpError` 类型化 400/413（不再全 502）+ `forward` 单次 settle + 客户端断开销毁上游 | `tools/recall-gateway.mjs`、`tools/recallGatewayCore.mjs`（新） | 新 `toolchainSafety.test.mjs`：400/413 分类 + forward resolve 一次 |
+| R-11：collect-daemon `--once` 失败 exit 1 + 机器可读错误（抽 `collectDaemonOnce.mjs` 判定） | `tools/collect-daemon.mjs`、`tools/collectDaemonOnce.mjs`（新） | 同上：onceExitPlan 两态 |
+| R-12：变异验证崩溃安全——备份+manifest，SIGKILL 后由下次启动 `recoverPendingMutations` 兜底恢复；spawnSync status=null/signal/spawn 失败单列「环境故障」不再冒充转红 | `tools/verify-webchat-id-mutations.mjs`、`tools/verifyMutationSafety.mjs`（新） | 同上：spawn 三分类 + 备份/恢复/manifest 往返 |
+| R-13：test-gate 单次尝试 watchdog（默认 20min，env 可调）强杀在途 vitest；CI 全部 job `timeout-minutes` | `tools/testGateSpawn.mjs`（新）、`tools/test-gate.mjs`、`.github/workflows/ci.yml` | 同上：假命令 hang → timedOut=true 强杀 |
+| R-14：打包时间戳毫秒+pid；原子 lockfile（活实例拒绝、stale 锁接管、损坏锁接管、退出清理） | `tools/packageLock.cjs`（新）、`tools/package-builder.cjs` | 同上：毫秒唯一性 + 互斥/stale/损坏三场景 |
+| Q-01：hook 依赖补齐——Workspace 3 处补 `openLoginDialog`；GrowthPage activityRows 依赖改 `real?.regressionRecords`（局部每渲染新数组会让 memo 每帧失效）；顺手清 5 个 lint error | `web/shell/Workspace.tsx`、`web/growth/GrowthPage.tsx`、`host-hooks/session_review_patch.mjs` | lint：11 warnings 0 errors（3+1 处 Q-01 警告消失，其余为范围外既有基线） |
+| Q-02：跨租户契约强化——大小写/空白变体仍 403 且成员同变体命中同卡；并发租户 configure 互不串写、审计不串租户、跨租户不可见 | `agentOnboard/__tests__/server.test.ts` | +1（多断言组） |
+| Q-03：`resetAgentProbeState()` 显式重置（timer/deps/samples/熔断/缓存全清）；`ensureSlow` 对 reset 竞态做两段空值保护 | `electron/agentProbe.ts` | `agentProbe.test.ts` +1：重置后全回初始态 |
+| Q-04：content.js `seenEls` 从 Set(引用) 改 Map(引用→标题)——虚拟列表回收复用时同引用换标题视为新条目（消除漏采误挡） | `browser-extension/webchat-exporter/content.js` | `toolchainSafety.test.mjs` 静态语义断言（页面脚本闭包依赖 document，无 DOM 环境做行为级验证） |
+
+> A 影响面：`code:index --write/--check` 一致（682 源码/242 文档）；双配置 typecheck 0 error；lint 0 error（11 warnings 为基线）；`test:tools` 72/72；`check:no-demo`、`check:test-noise` 通过；全量 vitest **532 文件 / 6634 用例 / 0 errors**。
+> B 效果：每项均有定向行为断言（新增/更新 12 个测试文件）；Q-01/Q-02 的 B 证据为 lint 消差与多断言组。
+> C 变异（均红灯后 `cp` 还原、sha256 一致）：R-01 401→413 红；R-02 ENOENT 吞一切/JSON 吞错红；R-03 在途检查失效红；R-04 start 幂等失效红；R-05 dispose 空转红；R-06 去 signal 红；R-07 不淘汰红；R-08 COUNT(DISTINCT)→COUNT 红；R-09 白名单回 true 红；R-10 400→502 红；R-11 失败仍 0 红；R-12 status=null 判失效红；R-13 watchdog kill 删除红（限时 race harness：还原后绿基线 0、变异 1）；R-14 alive 检查失效红；Q-03 reset 不清 deps 红（unhandled error 路径，如实记录）；Q-04 seenEls 回退 has() 红；Q-01/Q-02 为 lint/测试增强，C 用一致性检查替代（无独立运行时行为）。
+
+## 批次172（2026-12-22）· Codex 冷启动严格召回收口
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| 冷启动召回 RPC 内部超时 `2500 → 4500ms`；Codex `--strict` 的 initialize/召回响应做结构化校验，工具错误、无 `structuredContent.hits` 或无法解析均 fail-closed，其它宿主保持 fail-open | `core/memagent/recallHook.ts` | `core/memagent/__tests__/recallHook.test.ts`：超时下限 + 既有严格/宽松分支 |
+| Codex 宿主 hook 超时 `5 → 8s`，写入 `commandWindows` 与 `onFailure:block`；仅 `force_recall` / 复盘补漏 / Stop 复盘三闸门使用 `--strict --client codex`，交接钩子仍 fail-open；Codex 首次可安全创建 `hooks.json`，必需源缺失、非法 JSON 或未知顶层字段整次拒绝改写 | `electron/hostHookInject.ts`、`electron/recallHard.ts`、`tools/install-force-recall.mjs` | `electron/__tests__/hostHookInject.test.ts` 新增创建/保留/幂等/必需源缺失/非法结构 6 例；`recallHard.test.ts` 锁 8s |
+| Windows coverage 固定 `--maxWorkers=1`，规避 jsdom 导航后 native `0xC0000409`；前端自定义引擎输入用例由逐字符 `userEvent.type` 改为原子 `fireEvent.change`，语义不变并消除全量覆盖下的丢字抖动 | `package.json`、`web/params/__tests__/LlmEngineCard.test.tsx` | `LlmEngineCard.test.tsx` 13/13；串行全量覆盖 533 文件 / 6644 用例全绿（630.55s） |
+
+> A 影响面：3 个运行时 TS 源文件 + 1 个安装脚本 + `package.json`；4 个测试文件更新；`code:index --write/--check` 后一致；双配置 typecheck、lint、`test:tools`、`check:no-demo`、`check:test-noise` 通过。
+> B 效果：旧端日志证明 8204 在 `06:58:03` 已 `bootstrap:done`，`06:58:52` 首次召回仍 `rpc_error`，随后成功；扩展超时后实机 `recall-hook-status.json` 为 `status=ok,hits=6`（`2026-12-22T07:04:12.242Z`）。Codex `hooks.json` 由启动自动注入更新并在新进程冷启动后复测。
+> C 变异：`HOOK_TIMEOUT_MS` 由 `4500` 临时改为 `2499` → `recallHook.test.ts` 红灯（`21` 项中 `1` 项失败：`expected 2499 to be greater than or equal to 4500`）；`apply_patch` 原样恢复 `4500` 后同文件 `21/21` 全绿。恢复后 diff 仅保留预期的 `2500 → 4500` 改动。
+
+## 批次173（2026-12-22）· Codex 46 项三项遗留收口（Q-02/Q-04 测试 + 11 条 exhaustive-deps）
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| Q-02：持久化失败分支注入可执行测试——用「父目录是普通文件」造 `mkdirSync` ENOTDIR，不打真磁盘不 mock；断言 500 + `ok:false` + `持久化失败` 文案 + `persist_failed` 审计 + 磁盘未生成 | `agentOnboard/__tests__/server.test.ts` +1 | 定向 18/18；删除 500 回执分支 → Q-02 用例红（200≠500） |
+| Q-04：判重逻辑抽纯函数 `isSeenElement`/`recordSeenElement`（引用→标题双键），content.js 改调用；跳过判定从内联搬进 core.js 供单测直接 import | `browser-extension/webchat-exporter/shared/core.js` +2 函数/+2 导出、`content.js` 2 调用点、`toolchainSafety.test.mjs` 断言口径改、`web/__tests__/b28.test.ts` mock core 补 2 函数 | 新 `webchatSeenElements.test.ts` 4/4（同引用换标题必放行）；`isSeenElement` 退回 `has()` → 2 例红 |
+| 11 条 exhaustive-deps 全归零：RetrievalPage 加 disable+理由、MetricGrid 去 useMemo 直接算、MonitorPage/MemoryLayeredPage/GrowthPage 依赖改稳定引用并体内内联 `?? []`、AgentOnboardPage 补 `refreshStats`、McpClientsPanel 预计算 conflict/invalid 标量 | `web/{retrieval,monitor,memory,growth,AgentOnboard}` 7 文件 | `npx oxlint src browser-extension` 0 warning/0 error；7 处回退旧形态 → 复现 10 条告警（McpClientsPanel 两处 filter 合并报 1） |
+| 顺带补齐既有类型缺口 `REASON_ZH` 的 `bad_project`/`tool_error` 两键（`HookFailReason` 已含但中文表漏，长期 typecheck 红） | `core/memagent/mcpHookTools.ts`、`__tests__/mcpHookTools.test.ts` 枚举扩到 9 键 | 双配置 typecheck 0 error；mcpHookTools 8/8 |
+
+> A 影响面：9 个源码/测试文件改动 + 2 个新测试文件；`code:index --write/--check` 一致；双配置 typecheck 0 error；oxlint 1225 文件 0 warning/0 error；`test:tools` 72/72；`check:no-demo`、`check:test-noise` 通过；全量 vitest **533 文件 / 6643 用例 / 0 failed**。
+> B 效果：Q-02 用真实 500 分支行为断言钉住「持久化失败不冒充成功」；Q-04 用 4 例钉住「同引用换标题必须放行」；11 条依赖告警全部归零且 oxlint 两次复核一致。
+> C 变异（3 项均红灯后 `cp` 还原、sha256 全部 OK）：① server.ts 删 500 回执 → Q-02 用例红；② `isSeenElement` 退回 `seenMap.has(el)` → Q-04 两例红；③ 7 处 exhaustive-deps 修复回退旧形态 → oxlint 由 0 复现 10 条告警。均在仓库根 `sha256sum -c` 核对 9 文件全部 OK。

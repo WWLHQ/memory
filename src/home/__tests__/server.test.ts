@@ -8,7 +8,7 @@ import { request as httpRequest } from 'node:http';
 import { registerAccount, resetAuthStore } from '../server.ts';
 import { ADMIN_ACCOUNT, DEFAULT_ADMIN_PASSWORD, listAccounts } from '../../auth/loginService.ts';
 import { hashPassword } from '../../auth/hash.ts';
-import { existsSync, readFileSync, readdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GENESIS_HASH } from '../mirrorLedger.ts';
@@ -613,6 +613,18 @@ describe('批次2 信任边界（home server）', () => {
     });
     expect(r.status).toBe(413);
     expect(((await r.json()) as { error: string }).error).toBe('payload_too_large');
+  });
+
+  it('B-15：合法 JSON 但顶层不是对象 → 400 invalid_json，不进路由逻辑', async () => {
+    for (const body of ['null', '[]', '"x"', '1']) {
+      const r = await fetch(`${base}/api/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      });
+      expect(r.status).toBe(400);
+      expect(((await r.json()) as { error: string }).error).toBe('invalid_json');
+    }
   });
 });
 
@@ -1407,5 +1419,53 @@ describe('批次153 · RISK-01/02/11 安全边界', () => {
     });
     for (let i = 0; i < 5; i++) expect((await tryWrong()).status).toBe(401);
     expect((await tryWrong()).status).toBe(429);
+  });
+
+
+  it('B-13：审计基准文件损坏 → 隔离备份 + 不覆盖原件（保全证据，日志增量仍可用）', async () => {
+    d = mkdtempSync(join(tmpdir(), 'home-b13-'));
+    resetAuthStore();
+    writeFileSync(join(d, 'audit.json'), '{ broken json', 'utf8');
+    const logs: Array<{ action: string }> = [];
+    s = createServer({ port: 0, dataFile: join(d, 'audit.json'), adminPassword: 'Init#Pass123', onLog: (_scope, action) => logs.push({ action }) });
+    b = await listen(s);
+    expect(logs.some((l) => l.action === 'audit_base_corrupt')).toBe(true);
+    // 产生一次登录（走 JSONL 增量，不覆盖损坏基准）
+    await postLogin(b, ADMIN_ACCOUNT, 'Init#Pass123');
+    expect(readFileSync(join(d, 'audit.json'), 'utf8')).toBe('{ broken json');
+    expect(logs.some((l) => l.action === 'audit_base_persist_skipped')).toBe(true);
+    expect(readdirSync(d).some((f) => f.startsWith('audit.json.corrupt-'))).toBe(true);
+  });
+
+  it('B-14：锁定快照损坏 → 隔离备份 + 不覆盖原件（保全失败计数现场）', async () => {
+    d = mkdtempSync(join(tmpdir(), 'home-b14-'));
+    resetAuthStore();
+    writeFileSync(join(d, 'home-locks.json'), '{ broken', 'utf8');
+    const logs: Array<{ action: string }> = [];
+    s = createServer({ port: 0, dataFile: join(d, 'audit.json'), adminPassword: 'Init#Pass123', onLog: (_scope, action) => logs.push({ action }) });
+    b = await listen(s);
+    expect(logs.some((l) => l.action === 'lock_snapshot_corrupt')).toBe(true);
+    // 错误登录触发锁定表写入 → 不得覆盖损坏原件
+    for (let i = 0; i < 6; i++) await postLogin(b, ADMIN_ACCOUNT, 'wrong');
+    expect(readFileSync(join(d, 'home-locks.json'), 'utf8')).toBe('{ broken');
+    expect(logs.some((l) => l.action === 'lock_persist_skipped')).toBe(true);
+  });
+
+  it('B-17：策略保存失败返回 500，内存策略不采用新值', async () => {
+    await boot({ adminPassword: 'Init#Pass123' });
+    const sid = await loginAs(b, ADMIN_ACCOUNT, 'Init#Pass123');
+    // 把策略文件目录变成不可写路径：用同名目录占位，使原子写失败
+    const policyPath = join(d, 'home-policy.json');
+    try { rmSync(policyPath, { recursive: true, force: true }); } catch { /* 不存在 */ }
+    mkdirSync(policyPath);
+    const res = await fetch(`${b}/api/policy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-session-id': sid },
+      body: JSON.stringify({ policy: { min_len: 20, max_len: 64, upper: true, lower: true, digit: true, special: true, history_count: 5 } }),
+    });
+    expect(res.status).toBe(500);
+    // 内存策略未变：读取端点仍返回默认（min_len=8，未被 20 覆盖）
+    const read = await (await fetch(`${b}/api/policy`, { headers: { 'x-session-id': sid } })).json();
+    expect(read.policy.min_len).toBe(8);
   });
 });

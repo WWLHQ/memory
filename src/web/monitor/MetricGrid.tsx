@@ -2,7 +2,7 @@
 // 诚实口径：有真实值的显示真实值；没有真实口径的卡不显示数值，值位说「暂无数据」——
 // 不把破折号当读数，也不伪造 0 / 100%。
 // UI 铁律：整页人话；内部键只用于查表与 data-testid，不进可见文本。
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import type { MetricCard } from './types.ts';
 import { groupMetrics, metricStatus, metricValueLabel } from './logic.ts';
 import { monitorGroupText, monitorText } from '../growth/recallLabels.ts';
@@ -33,12 +33,11 @@ export function MetricGrid({ cards }: { cards: MetricCard[] }) {
     return [t.label, t.hint, c.metric, monitorGroupText(c.group)].some((s) => s.toLowerCase().includes(q));
   };
 
-  const visible = useMemo(
-    () => groups
-      .filter(([g]) => group === 'all' || g === group)
-      .map(([g, list]) => [g, list.filter(matches)] as [string, MetricCard[]]),
-    [cards, group, q, onlyBad],
-  );
+  // 依赖清理：groups/matches/q 都是每渲染重建，包进 useMemo 会让它每帧失效；
+  // 过滤本身很轻（几十项），直接算，去掉 memo 以免依赖口径告警与无效缓存。
+  const visible = groups
+    .filter(([g]) => group === 'all' || g === group)
+    .map(([g, list]) => [g, list.filter(matches)] as [string, MetricCard[]]);
   const shown = visible.reduce((n, [, list]) => n + list.length, 0);
 
   const toggle = (metric: string) => {

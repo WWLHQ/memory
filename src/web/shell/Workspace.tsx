@@ -689,7 +689,8 @@ export function Workspace() {
     };
     window.addEventListener('message', onGoto);
     return () => window.removeEventListener('message', onGoto);
-  }, [openView]);
+    // Q-01：补齐 openLoginDialog —— identity 变化时登录弹窗回调可能持有陈旧闭包
+  }, [openView, openLoginDialog]);
 
   const closeTab = useCallback((id: string) => {
     setOpenTabs((tabs) => {
@@ -935,7 +936,8 @@ export function Workspace() {
     ];
     if (hasLoginEntry) items.push({ id: 'login', icon: 'user', label: '登录 / 会话…', run: () => openLoginDialog('session') });
     openCtxMenu(x, y, `右键：${zone}`, 'shellmenu', items);
-  }, [openCtxMenu, active?.page, copyText, runShellAction, openView]);
+    // Q-01：补齐 openLoginDialog，避免菜单项闭包持有旧身份
+  }, [openCtxMenu, active?.page, copyText, runShellAction, openView, openLoginDialog]);
 
   /** 壳层根节点兜底监听：子区域已自行处理并 preventDefault 的直接放行，其余一律由壳层接管 */
   const onShellContextMenu = useCallback((e: ReactMouseEvent<HTMLDivElement>) => {
@@ -1290,7 +1292,7 @@ export function Workspace() {
       { id: 'about', group: '帮助', label: '关于 MemoryDesk 记忆工作台', icon: 'spark', run: () => setMessage('MemoryDesk 记忆工作台（多Agent记忆助手）。') },
     ];
   }, [navEntries, openView, selectionId, theme, taskOpen, inspCollapsed, navCollapsed, dockOpen,
-    statusVisible, sessionActive, openTabs.length, activeId, closeTab, openNav, openMemoryTab, setMessage, runShellAction]);
+    statusVisible, sessionActive, openTabs.length, activeId, closeTab, openNav, openMemoryTab, setMessage, runShellAction, openLoginDialog]);
 
   return (
     <div

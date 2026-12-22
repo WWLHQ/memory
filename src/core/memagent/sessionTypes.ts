@@ -198,10 +198,12 @@ export interface SessionLegacyBackfillResult {
   skipped_empty: number;
 }
 
-/** session_turns.mem_id 回链结果。 */
+/** session_turns.mem_id 回链结果。B-24：执行失败必须带 error，绝不冒充「无需链接」。 */
 export interface SessionTurnLinkResult {
   linked: number;
   unlinked: number;
+  /** 仅执行失败时出现（建临时表/UPDATE/JSON 扩展等数据库异常）；正常零命中时恒缺省。 */
+  error?: string;
 }
 
 export interface SessionAppendResult {

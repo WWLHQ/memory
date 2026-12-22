@@ -1350,6 +1350,21 @@
     return null;
   }
 
+  /**
+   * Q-04：虚拟列表的「元素身份」去重。
+   * 侧栏是虚拟列表，DOM 节点会被回收复用——同一个引用可能被换去渲染另一条会话。
+   * 纯按引用（Set）判断会把新会话误当成已处理而漏采；必须「引用相同且标题也相同」才算重复。
+   * 抽成纯函数，便于单测钉住「换标题必须放行」这条判定。
+   */
+  function isSeenElement(seenMap, el, label) {
+    return !!seenMap && seenMap.get(el) === label;
+  }
+
+  function recordSeenElement(seenMap, el, label) {
+    if (!seenMap) return;
+    seenMap.set(el, label);
+  }
+
   global.WebchatExporterCore = Object.freeze({
     SITES: SITES,
     registerSites: registerSites,
@@ -1368,6 +1383,8 @@
     sidebarMode: sidebarMode,
     describeSidebar: describeSidebar,
     findScrollAncestor: findScrollAncestor,
+    isSeenElement: isSeenElement,
+    recordSeenElement: recordSeenElement,
     TASK_KEY: TASK_KEY,
     TASK_STALE_MS: TASK_STALE_MS,
     normalizeTasks: normalizeTasks,

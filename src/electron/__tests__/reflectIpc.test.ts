@@ -556,3 +556,43 @@ describe('Reflect 审批 / 写回 IPC（S2-4）', () => {
     expect(Array.isArray(found.hits)).toBe(true);
   });
 });
+
+describe('R-05：自动反思定时器 dispose 句柄', () => {
+  it('registerReflectWiring 返回 dispose；调用后 clearInterval 真被触发', async () => {
+    const cleared: unknown[] = [];
+    const orig = globalThis.clearInterval;
+    (globalThis as { clearInterval: typeof clearInterval }).clearInterval = ((t: unknown) => {
+      cleared.push(t);
+      return orig(t as Parameters<typeof orig>[0]);
+    }) as typeof clearInterval;
+    try {
+      const { registerReflectWiring } = await import('../ipc/reflectWiring.ts');
+      const wiring = await registerReflectWiring({
+        handleIpc: () => {},
+        requireSession: () => ({ ok: false, error: '测试桩' }),
+        storage: {} as never,
+        getSessionStore: () => null,
+        getTenantTriple: () => ({ user_id: 'u', team_id: 't', enterprise_id: 'e' }),
+        getLlmGateway: () => null,
+        getHybrid: () => undefined,
+        l0Vault: {} as never,
+        l0BackupStore: {} as never,
+        userData: tmpReflectDir(),
+        mlog: () => {},
+      });
+      expect(typeof wiring.dispose).toBe('function');
+      expect(cleared).toHaveLength(0);
+      wiring.dispose();
+      expect(cleared).toHaveLength(1);
+    } finally {
+      globalThis.clearInterval = orig;
+    }
+  });
+});
+
+function tmpReflectDir(): string {
+  const { mkdtempSync } = require('node:fs') as typeof import('node:fs');
+  const { tmpdir } = require('node:os') as typeof import('node:os');
+  const { join } = require('node:path') as typeof import('node:path');
+  return mkdtempSync(join(tmpdir(), 'reflect-wiring-'));
+}

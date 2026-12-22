@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { memoryInAccountScope, DEFAULT_MCP_ACCOUNT, type McpAccount } from '../mcpAuth.ts';
+import { memoryInAccountScope, sessionInAccountScope, DEFAULT_MCP_ACCOUNT, type McpAccount } from '../mcpAuth.ts';
 import { scopedStorageForAccount } from '../mcpAccountStorage.ts';
 import { runGetMemoryTool, runListMemoriesTool } from '../mcpReadTools.ts';
 import { runGrowthEvolveTool } from '../mcpGrowthTools.ts';
@@ -98,5 +98,25 @@ describe('global MCP tools require admin or narrow data', () => {
     await rm(dir, { recursive: true, force: true });
     await expect(runLifecycleOpTool(storage, { action: 'plan', project_id: 'P2' }, { ...MEMBER, scope_project_ids: ['P1'] }, {}))
       .rejects.toThrow(/作用域不含/);
+  });
+});
+
+describe('R-09：会话可见性白名单（未知/空 visibility 一律拒绝）', () => {
+  const ACCOUNT = { user_id: 'u1', kernel_user_id: 'k1', enterprise_id: 'e1', team_id: 't1', is_admin: false, scope_project_ids: ['P1'] } as never;
+  const base = { project_id: 'P1', enterprise_id: 'e1', team_id: 't1', owner_user_id: 'u1' };
+  const row = (extra: Record<string, unknown>) => ({ ...base, ...extra });
+
+  it('显式 project 放行；private/team 保持原判定', () => {
+    expect(sessionInAccountScope(row({ visibility: 'project' }), ACCOUNT)).toBe(true);
+    expect(sessionInAccountScope(row({ visibility: 'private' }), ACCOUNT)).toBe(true);
+    expect(sessionInAccountScope(row({ visibility: 'team' }), ACCOUNT)).toBe(true);
+    expect(sessionInAccountScope(row({ visibility: 'private', owner_user_id: 'u2' }), ACCOUNT)).toBe(false);
+  });
+
+  it('空值/未知枚举/损坏数据 fail-closed（旧行为按项目共享放行 = 黑名单漏报）', () => {
+    expect(sessionInAccountScope(row({ visibility: undefined }), ACCOUNT)).toBe(false);
+    expect(sessionInAccountScope(row({ visibility: '' }), ACCOUNT)).toBe(false);
+    expect(sessionInAccountScope(row({ visibility: 'future_enum' }), ACCOUNT)).toBe(false);
+    expect(sessionInAccountScope(row({ visibility: 42 }), ACCOUNT)).toBe(false);
   });
 });

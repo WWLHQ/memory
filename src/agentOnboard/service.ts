@@ -203,13 +203,15 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
    * 审计：写内存 + 注入的持久化（A29 修复「内存数组重启即丢」）。
    * 每条都带 sync_scope / decay_exempt 两个硬口径，避免被误读为同步/衰减对象。
    */
-  _audit(action: string, detail: Record<string, unknown>): AuditEntry {
+  _audit(action: string, detail: Record<string, unknown>, tenant?: TenantStamp): AuditEntry {
+    // B-02：优先用调用方显式传入的请求级租户快照；缺省才回退实例默认租户（兼容同步调用方）。
+    const t = tenant ?? this.tenant;
     const entry: AuditEntry = {
       ts: Date.now(),
       action,
       ...detail,
-      ...(this.tenant?.enterprise_id ? { enterprise_id: this.tenant.enterprise_id } : {}),
-      ...(this.tenant?.team_id ? { team_id: this.tenant.team_id } : {}),
+      ...(t?.enterprise_id ? { enterprise_id: t.enterprise_id } : {}),
+      ...(t?.team_id ? { team_id: t.team_id } : {}),
       sync_scope: ONBOARD_SYNC_SCOPE,
       decay_exempt: ONBOARD_DECAY_EXEMPT,
     };
@@ -238,14 +240,14 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
   }
 
   /** 并发版本校验：expectedRev 缺省不校验；不一致 → 记审计并拒绝 */
-  private _checkRev(action: string, name: string, card: AgentCard, expectedRev?: number): { ok: true } | { ok: false; rev: number } {
+  private _checkRev(action: string, name: string, card: AgentCard, expectedRev?: number, tenant?: TenantStamp): { ok: true } | { ok: false; rev: number } {
     if (expectedRev === undefined) return { ok: true };
     const rev = card.rev ?? 1;
     if (rev === expectedRev) return { ok: true };
     this._audit(action, {
       agent: name, op: 'version_conflict', result: 'rejected',
       reason: 'version_conflict', expectedRev, rev,
-    });
+    }, tenant);
     return { ok: false, rev };
   }
 
@@ -267,10 +269,11 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
    * 配置一家 Agent 卡片。校验通过 → CONFIGURED，否则返回 violations（R1–R10）。
    * 对应 AC-003.1/AC-003.5/AC-003.6/AC-003.7/AC-003.9。
    */
-  private _configure(input: AgentCardInput): ConfigureResult {
+  private _configure(input: AgentCardInput, tenant?: TenantStamp): ConfigureResult {
+    const t = tenant ?? this.tenant;
     const existing = this.findCard(input.agent_name);
     const conflict = existing
-      ? this._checkRev('configure', input.agent_name, existing, input.expectedRev)
+      ? this._checkRev('configure', input.agent_name, existing, input.expectedRev, t)
       : { ok: true as const };
     if (!conflict.ok) return { ok: false, reason: 'version_conflict', rev: conflict.rev };
 
@@ -280,12 +283,9 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
       agent_name: existing?.agent_name ?? input.agent_name,
       status: AgentStatus.ONBOARD,
       rev: (existing?.rev ?? 0) + 1,
-      ...(this.tenant?.enterprise_id ? { enterprise_id: this.tenant.enterprise_id } : {}),
-      ...(this.tenant?.team_id ? { team_id: this.tenant.team_id } : {}),
+      ...(t?.enterprise_id ? { enterprise_id: t.enterprise_id } : {}),
+      ...(t?.team_id ? { team_id: t.team_id } : {}),
     };
-    const { ok, violations } = validateOnboard(card);
-    if (!ok) return { ok: false, violations };
-    card.status = AgentStatus.CONFIGURED;
     // 版本号/写前校验值属于请求参数，不落卡片
     delete (card as AgentCard & { expectedRev?: number }).expectedRev;
     // 密钥字段只由 rotateKey 维护；客户端不得注入哈希/尾号
@@ -293,32 +293,45 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
     delete card.keyHash;
     delete card.keyTail;
     if (existing) {
-      // 更新语义：服务端维护的密钥/探测结论不因再次保存配置而被抹掉
-      if (card.keyRotatedAt === undefined && existing.keyRotatedAt !== undefined) card.keyRotatedAt = existing.keyRotatedAt;
-      if (card.keyGraceUntil === undefined && existing.keyGraceUntil !== undefined) card.keyGraceUntil = existing.keyGraceUntil;
-      if (card.keyRevoked === undefined && existing.keyRevoked !== undefined) card.keyRevoked = existing.keyRevoked;
-      if (card.tested === undefined) card.tested = existing.tested;
-      if (card.lastTest === undefined) card.lastTest = existing.lastTest;
+      // B-03：服务端维护字段必须在**校验前**无条件继承旧卡片，客户端传入一律不采信。
+      // 否则客户端传 circuit:'OPEN' 会先撞 R6 被拒单，继承根本没机会发生；
+      // 且先 delete 再只回填 5 个字段会把 keyHash/keyTail 抹掉，审计证不出在用哪把密钥。
+      card.keyHash = existing.keyHash;
+      card.keyTail = existing.keyTail;
+      card.keyRotatedAt = existing.keyRotatedAt;
+      card.keyGraceUntil = existing.keyGraceUntil;
+      card.keyRevoked = existing.keyRevoked;
+      card.tested = existing.tested;
+      card.lastTest = existing.lastTest;
+      card.requestId = existing.requestId;
+      card.circuit = existing.circuit;
+      card.status = existing.status; // 保持与 circuit 一致，R6 才能正确判定
     }
+    const { ok, violations } = validateOnboard(card);
+    if (!ok) return { ok: false, violations };
+    // 熔断 OPEN 时必须降级，不因「保存配置」把它伪装成正常
+    card.status = card.circuit === 'OPEN' ? AgentStatus.DEGRADED : AgentStatus.CONFIGURED;
     this.cards.set(card.agent_name, card);
     this._audit('configure', {
       agent: card.agent_name, op: 'configure', result: 'ok', rev: card.rev,
       status: card.status, ...(existing ? { updated: true } : { created: true }),
-    });
+    }, t);
     return { ok: true, card };
   }
 
-  configure(input: AgentCardInput): B extends null ? ConfigureResult : Promise<ConfigureResult> {
+  configure(input: AgentCardInput, tenant?: TenantStamp): B extends null ? ConfigureResult : Promise<ConfigureResult> {
     return this._wrap(
-      () => this._configure(input),
+      () => this._configure(input, tenant),
+      // B-02：backend 分支也需透传租户（注入后端按请求区分租户）
       () => Promise.resolve((this.backend as unknown as OnboardBackend).configure(input)),
     ) as unknown as B extends null ? ConfigureResult : Promise<ConfigureResult>;
   }
 
-  private async _testConnect(agentName: string, expectedRev?: number): Promise<TestResult> {
+  private async _testConnect(agentName: string, expectedRev?: number, tenant?: TenantStamp): Promise<TestResult> {
+    const t = tenant ?? this.tenant;
     const card = this.findCard(agentName);
     if (!card) return { ok: false, reason: 'no-card' };
-    const conflict = this._checkRev('test', agentName, card, expectedRev);
+    const conflict = this._checkRev('test', agentName, card, expectedRev, t);
     if (!conflict.ok) return { ok: false, reason: 'version_conflict', rev: conflict.rev };
     const requestId = rid();
     card.requestId = requestId;
@@ -330,7 +343,7 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
       const reason = '主通道熔断 OPEN，已降级为仅补偿通道（circuit_open）';
       card.status = transition(card.status, 'CIRCUIT_OPEN');
       card.lastTest = { ok: false, reason, at: Date.now() };
-      this._audit('test', { agent: agentName, requestId, status: card.status, result: 'fail', reason: 'circuit_open' });
+      this._audit('test', { agent: agentName, requestId, status: card.status, result: 'fail', reason: 'circuit_open' }, t);
       return { ok: false, card, requestId, reason };
     }
 
@@ -339,7 +352,7 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
       const reason = '未配置本机探测能力，无法验证连通（not_probed）';
       card.status = transition(card.status, 'TEST_FAIL');
       card.lastTest = { ok: false, reason, at: Date.now() };
-      this._audit('test', { agent: agentName, requestId, status: card.status, result: 'fail', reason: 'not_probed' });
+      this._audit('test', { agent: agentName, requestId, status: card.status, result: 'fail', reason: 'not_probed' }, t);
       return { ok: false, card, requestId, reason };
     }
 
@@ -353,7 +366,7 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
     this._audit('test', {
       agent: agentName, requestId, status: card.status,
       result: probe.ok ? 'pass' : 'fail', reason: probe.reason, durationMs, probe: 'install',
-    });
+    }, t);
     return { ok: probe.ok, card, requestId, reason: probe.reason };
   }
 
@@ -362,17 +375,18 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
    * 真实拨测失败 → TEST_FAIL → DEGRADED（已连通卡片同样回落，见状态机）。
    * 对应 AC-003.3 / AC-003.8。
    */
-  testConnect(agentName: string, expectedRev?: number): Promise<TestResult> {
+  testConnect(agentName: string, expectedRev?: number, tenant?: TenantStamp): Promise<TestResult> {
     if (this.backend) {
       return Promise.resolve((this.backend as unknown as OnboardBackend).testConnect(agentName, expectedRev));
     }
-    return this._testConnect(agentName, expectedRev);
+    return this._testConnect(agentName, expectedRev, tenant);
   }
 
-  private _rotateKey(agentName: string, expectedRev?: number): RotateResult {
+  private _rotateKey(agentName: string, expectedRev?: number, tenant?: TenantStamp): RotateResult {
+    const t = tenant ?? this.tenant;
     const card = this.findCard(agentName);
     if (!card) return { ok: false, reason: 'no-card' };
-    const conflict = this._checkRev('rotate', agentName, card, expectedRev);
+    const conflict = this._checkRev('rotate', agentName, card, expectedRev, t);
     if (!conflict.ok) return { ok: false, reason: 'version_conflict', rev: conflict.rev };
     const now = Date.now();
     const key = newApiKey();
@@ -385,48 +399,50 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
     card.keyRevoked = false; // 轮换即恢复可用（旧 Key 宽限期内有效）
     card.rev = (card.rev ?? 1) + 1;
     // 审计只记尾 4 位，绝不落明文
-    this._audit('rotate', { agent: card.agent_name, keyTail: card.keyTail, rev: card.rev });
+    this._audit('rotate', { agent: card.agent_name, keyTail: card.keyTail, rev: card.rev }, t);
     return { ok: true, card, key };
   }
 
-  rotateKey(agentName: string, expectedRev?: number): B extends null ? RotateResult : Promise<RotateResult> {
+  rotateKey(agentName: string, expectedRev?: number, tenant?: TenantStamp): B extends null ? RotateResult : Promise<RotateResult> {
     return this._wrap(
-      () => this._rotateKey(agentName, expectedRev),
+      () => this._rotateKey(agentName, expectedRev, tenant),
       () => Promise.resolve((this.backend as unknown as OnboardBackend).rotateKey(agentName, expectedRev)),
     ) as unknown as B extends null ? RotateResult : Promise<RotateResult>;
   }
 
-  revokeKey(agentName: string, expectedRev?: number): B extends null ? RevokeKeyResult : Promise<RevokeKeyResult> {
+  revokeKey(agentName: string, expectedRev?: number, tenant?: TenantStamp): B extends null ? RevokeKeyResult : Promise<RevokeKeyResult> {
     return this._wrap(
-      () => this._revokeKey(agentName, expectedRev),
+      () => this._revokeKey(agentName, expectedRev, tenant),
       () => Promise.resolve((this.backend as unknown as OnboardBackend).revokeKey(agentName, expectedRev)),
     ) as unknown as B extends null ? RevokeKeyResult : Promise<RevokeKeyResult>;
   }
 
-  private _revokeKey(agentName: string, expectedRev?: number): RevokeKeyResult {
+  private _revokeKey(agentName: string, expectedRev?: number, tenant?: TenantStamp): RevokeKeyResult {
+    const t = tenant ?? this.tenant;
     const card = this.findCard(agentName);
     if (!card) return { ok: false, reason: 'no-card' };
-    const conflict = this._checkRev('revoke', agentName, card, expectedRev);
+    const conflict = this._checkRev('revoke', agentName, card, expectedRev, t);
     if (!conflict.ok) return { ok: false, reason: 'version_conflict', rev: conflict.rev };
     card.apiKeyPlaintext = null;
     card.keyHash = undefined; // 吊销后哈希不再可用
     card.keyRevoked = true; // R5/R6 立即失效
     card.rev = (card.rev ?? 1) + 1;
-    this._audit('revoke', { agent: card.agent_name, rev: card.rev });
+    this._audit('revoke', { agent: card.agent_name, rev: card.rev }, t);
     return { ok: true };
   }
 
   /**
    * 一键全量接入：发现 → 打标 → 绑定默认值 → 测通（AC-003.4 / R8 / R9 / R10）。
    */
-  oneClickOnboard(agents: DiscoverInput[], form: Form = 'desktop'): Promise<OneClickResult> {
+  oneClickOnboard(agents: DiscoverInput[], form: Form = 'desktop', tenant?: TenantStamp): Promise<OneClickResult> {
     if (this.backend) {
       return Promise.resolve((this.backend as unknown as OnboardBackend).oneClickOnboard(agents, form));
     }
-    return this._oneClick(agents, form);
+    return this._oneClick(agents, form, tenant);
   }
 
-  private async _oneClick(agents: DiscoverInput[], form: Form): Promise<OneClickResult> {
+  private async _oneClick(agents: DiscoverInput[], form: Form, tenant?: TenantStamp): Promise<OneClickResult> {
+    const t = tenant ?? this.tenant;
     const result: AgentCard[] = [];
     for (const a of agents) {
       // R8 默认只读召回；P2 写须确认（未确认则禁写）
@@ -479,8 +495,9 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
       };
       card.rev = (card.rev ?? 0) + 1;
       if (!card.circuit) card.circuit = 'CLOSED';
-      if (this.tenant?.enterprise_id) card.enterprise_id = this.tenant.enterprise_id;
-      if (this.tenant?.team_id) card.team_id = this.tenant.team_id;
+      // B-02：卡片租户写入用请求级快照，避免异步探测期间被并发请求覆盖
+      if (t?.enterprise_id) card.enterprise_id = t.enterprise_id;
+      if (t?.team_id) card.team_id = t.team_id;
       // 真实探测通过 → CONNECTED；失败/无探测 → DEGRADED（不谎报已连通）
       card.status = transition(card.status, probeResult.ok ? 'TEST_PASS' : 'TEST_FAIL');
       this.cards.set(card.agent_name, card);
@@ -489,24 +506,25 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
         op: existing ? 'duplicate_update' : 'create',
         status: card.status, result: probeResult.ok ? 'pass' : 'fail', reason: probeResult.reason,
         rev: card.rev, durationMs: probeMs, probe: 'install',
-      });
+      }, t);
       result.push(card);
     }
     return { ok: true, cards: result };
   }
 
   /** 撤销自动绑定（R9 / 审计 unbound；A29 带并发版本校验） */
-  revokeBind(agentName: string, expectedRev?: number): B extends null ? RevokeBindResult : Promise<RevokeBindResult> {
+  revokeBind(agentName: string, expectedRev?: number, tenant?: TenantStamp): B extends null ? RevokeBindResult : Promise<RevokeBindResult> {
     return this._wrap(
       () => {
+        const t = tenant ?? this.tenant;
         const card = this.findCard(agentName);
         if (!card) return { ok: false, reason: 'no-card' };
-        const conflict = this._checkRev('unbound', agentName, card, expectedRev);
+        const conflict = this._checkRev('unbound', agentName, card, expectedRev, t);
         if (!conflict.ok) return { ok: false, reason: 'version_conflict', rev: conflict.rev };
         const rev = card.rev ?? 1;
         // 删除真实登记键（大小写/空白不同也能删到）
         this.cards.delete(this.cardKeyOf(agentName) ?? agentName);
-        this._audit('unbound', { agent: card.agent_name, rev });
+        this._audit('unbound', { agent: card.agent_name, rev }, t);
         return { ok: true };
       },
       () => Promise.resolve((this.backend as unknown as OnboardBackend).revokeBind(agentName, expectedRev)),

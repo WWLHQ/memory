@@ -14,6 +14,7 @@
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { utcStamp, acquirePackageLock, releasePackageLock } = require('./packageLock.cjs');
 
 const root = path.resolve(__dirname, '..');
 const releaseDir = path.join(root, 'release');
@@ -22,9 +23,11 @@ let output = preferred;
 let preferredLocked = false;
 let stalePath = null;
 
-function utcStamp() {
-  return new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+if (!acquirePackageLock(releaseDir)) process.exit(1);
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  process.on(sig, () => { releasePackageLock(releaseDir); process.exit(1); });
 }
+process.on('exit', () => releasePackageLock(releaseDir));
 
 /** 同步等待（毫秒）：给被结束进程留出释放文件句柄的时间 */
 function sleepSync(ms) {

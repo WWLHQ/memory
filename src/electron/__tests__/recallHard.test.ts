@@ -16,6 +16,7 @@ describe('批次62 · A 宿主钩子合并规则（纯函数）', () => {
     const ups = (out.hooks as Record<string, unknown[]>).UserPromptSubmit;
     expect(ups).toHaveLength(1);
     expect(JSON.stringify(ups[0])).toContain(RECALL_HARD_HOOK_TAG);
+    expect(ups[0]).toMatchObject({ hooks: [{ timeout: 8 }] });
   });
 
   test('已有别的 UserPromptSubmit 钩子 → 保留并追加（不覆盖别人的钩子）', () => {

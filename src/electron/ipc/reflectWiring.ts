@@ -45,6 +45,8 @@ export interface ReflectWiringDeps {
 export async function registerReflectWiring(deps: ReflectWiringDeps): Promise<{
   runAutoReflectSweep: () => Promise<Record<string, unknown>>;
   reflectNotifier: ReflectNotifier;
+  /** R-05：停掉自动反思定时器（应用 shutdown / 测试 teardown 显式调用） */
+  dispose: () => void;
 }> {
   const { handleIpc, requireSession, storage, l0Vault, l0BackupStore, mlog } = deps;
   const USER_DATA = deps.userData;
@@ -142,9 +144,14 @@ export async function registerReflectWiring(deps: ReflectWiringDeps): Promise<{
   };
   // 会话结束钩子（2026-12-10）：每 2 分钟扫一次「空闲 ≥5 分钟或已非 active」的会话，
   // 满足轮次阈值就自动反思；24h 去重防重复，unref 不影响退出。
+  // R-05：句柄随返回值暴露，调用方/测试可显式 dispose，不再只能等进程退出回收。
   const autoReflectTimer = setInterval(() => {
     void runAutoReflectSweep().catch((e) => mlog('reflect:auto-sweep-fail', String(e)));
   }, 120_000);
   autoReflectTimer.unref?.();
-  return { runAutoReflectSweep, reflectNotifier };
+  return {
+    runAutoReflectSweep,
+    reflectNotifier,
+    dispose: () => { clearInterval(autoReflectTimer); },
+  };
 }

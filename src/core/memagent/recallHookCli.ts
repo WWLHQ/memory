@@ -13,8 +13,19 @@ async function readStdin(): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+function readArg(name: string): string | undefined {
+  const exact = process.argv.indexOf(name);
+  if (exact >= 0) return process.argv[exact + 1];
+  const prefix = `${name}=`;
+  const inline = process.argv.find((arg) => arg.startsWith(prefix));
+  return inline?.slice(prefix.length);
+}
+
 if (process.argv.includes('--self-test')) {
   process.stdout.write(`${await hookSelfTest()}\n`);
 } else {
-  process.stdout.write(JSON.stringify(await runHook(await readStdin())));
+  process.stdout.write(JSON.stringify(await runHook(await readStdin(), {
+    strict: process.argv.includes('--strict'),
+    client: readArg('--client'),
+  })));
 }

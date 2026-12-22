@@ -231,10 +231,12 @@ export type HookRunStatus = 'ok' | 'empty' | 'failed';
 export type HookFailReason =
   | 'empty_input'
   | 'bad_event'
+  | 'bad_project'
   | 'loopback_guard'
   | 'token_missing'
   | 'rpc_error'
   | 'bad_response'
+  | 'tool_error'
   | 'unknown';
 
 export interface HookRunState {

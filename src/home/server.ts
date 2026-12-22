@@ -13,7 +13,7 @@ import { atomicWriteFileSync } from '../core/memagent/atomicFile.ts';
 import { appendJsonlLineSync, jsonlLineEntries } from '../shared/jsonl.ts';
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
-  loginAsync as login, hasAccount, exportLockSnapshot, importLockSnapshot, exportAccountSnapshot, importAccountSnapshot,
+  loginAsync as login, hasAccount, exportLockSnapshot, importLockSnapshot, exportAccountSnapshot, importAccountSnapshot, replaceAccountSnapshot,
   registerAccount, resetAuthStore, seedAdminAccount, listAccounts, changePasswordAsync as changePassword, setAccountRole, assignAccountTeam, assignAccountEnterprise,
   readLockState, writeLockState, clearLockState, ADMIN_ACCOUNT, DEFAULT_ADMIN_PASSWORD, isAllowedLoginAccount,
 } from '../auth/loginService.ts';
@@ -251,7 +251,9 @@ function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<Record<st
       const data = Buffer.concat(chunks).toString('utf8');
       if (!data) return resolve({});
       try {
-        resolve(JSON.parse(data) as Record<string, unknown>);
+        const parsed = asRecord(JSON.parse(data));
+        if (!parsed) throw new Error('top-level must be object');
+        resolve(parsed);
       } catch {
         reject(new Error('invalid json'));
       }
@@ -274,10 +276,22 @@ export function createServer(opts: ServerOptions): HomeServer {
   const auditLogFile = `${auditFile}.jsonl`;
   let auditLogEntries = 0;
   let auditLogBytes = 0;
+  // B-13：审计基准文件损坏/结构非法不再静默置空后覆盖——隔离原件并标记基准损坏，
+  // 禁止 persistAudit 压缩写盘覆盖证据；JSONL 增量仍可读取，审计能力降级但不丢证据。
+  let auditBaseBroken = false;
   try {
-    const parsed = JSON.parse(readFileSync(auditFile, 'utf8')) as unknown;
-    audit = Array.isArray(parsed) ? parsed as LoginAudit[] : [];
-  } catch {
+    const rawAudit = readFileSync(auditFile, 'utf8');
+    const parsed = JSON.parse(rawAudit) as unknown;
+    if (!Array.isArray(parsed)) throw new Error('审计基准文件不是数组');
+    audit = parsed as LoginAudit[];
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
+      auditBaseBroken = true;
+      try {
+        copyFileSync(auditFile, `${auditFile}.corrupt-${Date.now()}`);
+      } catch { /* 备份失败：保留现场，绝不覆盖原件 */ }
+      log('home', 'audit_base_corrupt', { error: String((e as Error)?.message ?? e) });
+    }
     audit = [];
   }
   // P1-12：登录审计改为「基准快照 + JSONL 增量」，追加登录不再整文件重写。
@@ -297,10 +311,22 @@ export function createServer(opts: ServerOptions): HomeServer {
     } catch { /* 备份/清空失败：保留现场，下一次启动仍会报同一错误 */ }
   }
   if (audit.length > MAX_AUDIT_ENTRIES) audit = audit.slice(-MAX_AUDIT_ENTRIES);
+  // B-14：锁定快照损坏/结构非法不再静默当空表——隔离原件并标记，禁止 persistLock 覆盖证据。
+  // 空表会削弱暴力破解防护，因此保留现场 + 告警，由运维确认后恢复。
+  let lockBroken = false;
   try {
-    importLockSnapshot(JSON.parse(readFileSync(lockFile, 'utf8')) as Record<string, { failCount: number; lockedUntil?: number }>);
-  } catch {
-    /* 无锁定快照则跳过 */
+    const rawLock = readFileSync(lockFile, 'utf8');
+    const parsedLock = JSON.parse(rawLock) as unknown;
+    if (!parsedLock || typeof parsedLock !== 'object' || Array.isArray(parsedLock)) throw new Error('锁快照不是对象');
+    importLockSnapshot(parsedLock as Record<string, { failCount: number; lockedUntil?: number }>);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
+      lockBroken = true;
+      try {
+        copyFileSync(lockFile, `${lockFile}.corrupt-${Date.now()}`);
+      } catch { /* 备份失败：保留现场 */ }
+      log('home', 'lock_snapshot_corrupt', { error: String((e as Error)?.message ?? e) });
+    }
   }
   // 批次48 A9：账号文件损坏必须 fail-closed —— 不再把「文件存在但读不了/结构非法」当成首次启动，
   // 否则会播种默认口令管理员（admin + 公开默认口令），等于把损坏当成全新环境静默开箱。
@@ -348,8 +374,9 @@ export function createServer(opts: ServerOptions): HomeServer {
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') log('home', 'policy_unreadable', { error: String((e as Error)?.message ?? e) });
   }
-  function persistPolicy(): void {
-    writeFileSync(policyFile, JSON.stringify(pwdPolicy, null, 2));
+  /** B-17：先原子落盘成功再更新内存；失败抛错，调用方据此返回 500 且不改内存策略。 */
+  function persistPolicy(next: PwdPolicy = pwdPolicy): void {
+    writeJsonAtomic(policyFile, next);
   }
 
   // 批次7：内置管理员。P1-6：只在**账号文件尚不存在**的首启播种；文件已存在但没有 admin
@@ -484,6 +511,11 @@ export function createServer(opts: ServerOptions): HomeServer {
 
   function persistAudit(): void {
     if (audit.length > MAX_AUDIT_ENTRIES) audit = audit.slice(-MAX_AUDIT_ENTRIES);
+    // B-13：基准损坏时绝不覆盖原件（证据保全）；日志增量继续追加，待运维修复后重启恢复。
+    if (auditBaseBroken) {
+      log('home', 'audit_base_persist_skipped', { reason: 'corrupt_base_preserved' });
+      return;
+    }
     writeJsonAtomic(auditFile, audit);
     try {
       truncateSync(auditLogFile, 0);
@@ -492,6 +524,11 @@ export function createServer(opts: ServerOptions): HomeServer {
     } catch { /* 日志清空失败：基准快照已写入，重放会有重复但不会丢登录记录 */ }
   }
   function persistLock(): void {
+    // B-14：损坏快照不覆盖，保全证据与失败计数现场
+    if (lockBroken) {
+      log('home', 'lock_persist_skipped', { reason: 'corrupt_snapshot_preserved' });
+      return;
+    }
     writeJsonAtomic(lockFile, exportLockSnapshot());
   }
   /** RISK-02：初始口令明文文件在首次成功登录（管理员用初始口令）或改密后立刻清除。 */
@@ -505,8 +542,20 @@ export function createServer(opts: ServerOptions): HomeServer {
     }
     initialAdminPassword = null;
   }
-  function persistAccounts(): void {
-    writeJsonAtomic(accountsFile, exportAccountSnapshot());
+  /**
+   * B-16：账号变更事务提交。beforeSnapshot 为变更前账号快照；写盘失败时全量回滚内存，
+   * 保证「运行态与磁盘一致」。写盘成功后才做成员库同步（同步失败不回滚账号，属独立域）。
+   */
+  function persistAccounts(beforeSnapshot?: ReturnType<typeof exportAccountSnapshot>): void {
+    try {
+      writeJsonAtomic(accountsFile, exportAccountSnapshot());
+    } catch (e) {
+      if (beforeSnapshot) {
+        replaceAccountSnapshot(beforeSnapshot);
+        log('home', 'account_change_rolled_back', { error: String((e as Error)?.message ?? e) });
+      }
+      throw e;
+    }
     // 批次45-B2：账号域任何变更（注册/角色/团队/密码落盘）都汇聚到这里——
     // 顺路把 home 账号单向同步进内核成员库（幂等 upsert；缺 memberStore = 内核域未装配，跳过不报错）
     if (opts.memberStore) {
@@ -821,10 +870,11 @@ export function createServer(opts: ServerOptions): HomeServer {
             return;
           }
 
-          // 新用户注册
+          // 新用户注册（B-16：变更前快照，写盘失败回滚内存账号）
           const teamId = `personal-${account}`;
+          const accountsBefore = exportAccountSnapshot();
           registerAccount(account, await hashPassword(password), { enterprise_id: 'local', team_id: teamId, perspective: 'personal' });
-          persistAccounts();
+          persistAccounts(accountsBefore);
           // 注册即分配个人团队 = team_assign；不得伪装成 login 审计（会污染登录统计）
           appendAudit({ action: 'team_assign', form: 'desktop', account, at: Date.now() });
           log('home', 'register', { account, team: teamId });
@@ -1245,6 +1295,8 @@ export function createServer(opts: ServerOptions): HomeServer {
           const migrationCounts = tenantChanged && prev
             ? await countTenantRowsForUser(target, prev.enterprise_id, prev.team_id)
             : null;
+          // B-16：变更前快照，写盘失败由 persistAccounts 全量回滚内存账号
+          const accountsBefore = exportAccountSnapshot();
           let changed = false;
           if (wantsRole) {
             const r = setAccountRole(target, body.role as AccountRole);
@@ -1288,7 +1340,7 @@ export function createServer(opts: ServerOptions): HomeServer {
           }
           // P1-9：角色/团队/企业已变，目标账号全部旧会话立即失效（统一在提交后吊销一次）。
           revokeSessionsOfUser(target);
-          persistAccounts();
+          persistAccounts(accountsBefore);
           let tenantMigration: Record<string, unknown> | undefined;
           if (tenantChanged && prev && migrationCounts) {
             if ('error' in migrationCounts) {
@@ -1411,6 +1463,8 @@ export function createServer(opts: ServerOptions): HomeServer {
             send(res, 400, { ok: false, reason: 'weak', error: policyErr });
             return;
           }
+          // B-16：变更前快照，写盘失败回滚内存账号（含 passwordHash）
+          const accountsBefore = exportAccountSnapshot();
           const r = await changePassword(s.context.user_id, oldPassword, newPassword);
           if (!r.ok) {
             log('home', 'password_change_fail', { account: s.context.user_id, reason: r.reason });
@@ -1420,7 +1474,7 @@ export function createServer(opts: ServerOptions): HomeServer {
           }
           appendAudit({ action: 'password_change', form: 'desktop', account: s.context.user_id, at: Date.now() });
           revokeSessionsOfUser(s.context.user_id); // P1-9：改密后该账号全部会话（含当前）失效，须重新登录
-          persistAccounts();
+          persistAccounts(accountsBefore);
           // RISK-02：管理员改密后初始口令文件已失效，立刻清除明文。
           if (s.context.user_id === ADMIN_ACCOUNT) clearInitialAdminFile();
           log('home', 'password_change', { account: s.context.user_id });
@@ -1444,8 +1498,16 @@ export function createServer(opts: ServerOptions): HomeServer {
             return;
           }
           const body = await readJsonBody(req, maxBodyBytes);
-          pwdPolicy = normalizePwdPolicy(body.policy ?? body);
-          persistPolicy();
+          const nextPolicy = normalizePwdPolicy(body.policy ?? body);
+          // B-17：先原子落盘再改内存；磁盘失败时不采用新策略，返回 500 而非「成功但重启回退」。
+          try {
+            persistPolicy(nextPolicy);
+          } catch (e) {
+            log('home', 'policy_persist_failed', { error: String((e as Error)?.message ?? e) });
+            send(res, 500, { ok: false, reason: 'policy_persist_failed', message: '策略保存失败，未生效' });
+            return;
+          }
+          pwdPolicy = nextPolicy;
           log('home', 'policy_update', { account: s.context.user_id, policy: pwdPolicy });
           send(res, 200, { ok: true, policy: pwdPolicy });
           return;

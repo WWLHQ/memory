@@ -44,19 +44,21 @@ function reject(opts: WebhookServerOptions, res: ServerResponse, action: string,
 
 export function createWebhookHttpServer(opts: WebhookServerOptions): Server {
   return createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const path = url.pathname;
     const origin = req.headers.origin;
     // 同源闸门：带 Origin 且不在受信页面白名单 → 403（防任意网页 POST /ingest 写记忆）
     if (origin && !opts.trustedOrigins.has(origin)) {
-      reject(opts, res, 'origin_rejected', { origin, method: req.method, path: (req.url ?? '/').split('?')[0] }, 403, { ok: false, error: 'origin_not_allowed' });
+      reject(opts, res, 'origin_rejected', { origin, method: req.method, path }, 403, { ok: false, error: 'origin_not_allowed' });
       return;
     }
     // 令牌闸门：无 Origin 也必须带令牌（本机任意进程不再是免检通道）
     if (!tokenEquals(tokenFromHeaders(req.headers), opts.token)) {
-      reject(opts, res, 'token_rejected', { method: req.method, path: (req.url ?? '/').split('?')[0] }, 401, { ok: false, error: 'unauthorized: 缺少或无效的访问令牌（Bearer / x-mcp-token）' });
+      reject(opts, res, 'token_rejected', { method: req.method, path }, 401, { ok: false, error: 'unauthorized: 缺少或无效的访问令牌（Bearer / x-mcp-token）' });
       return;
     }
 
-    if (req.method === 'POST' && req.url === '/ingest') {
+    if (req.method === 'POST' && path === '/ingest') {
       const chunks: Buffer[] = [];
       let size = 0;
       let aborted = false;
@@ -83,15 +85,16 @@ export function createWebhookHttpServer(opts: WebhookServerOptions): Server {
       return;
     }
 
-    if (req.method === 'GET' && req.url?.startsWith('/ingest/status')) {
-      const raw = Number(req.url.split('?')[1]?.split('=')[1] ?? '20');
+    if (req.method === 'GET' && path === '/ingest/status') {
+      const raw = Number(url.searchParams.get('n') ?? '20');
       const n = Math.min(Math.max(Number.isFinite(raw) ? Math.floor(raw) : 20, 1), MAX_STATUS_N);
       json(res, 200, { ok: true, items: opts.webhook.recentStatus(n).map(sanitize) });
       return;
     }
 
-    if (req.method === 'GET' && req.url?.startsWith('/ingest/hash')) {
-      const hash = req.url.split('?')[1]?.split('=')[1] ?? '';
+    if (req.method === 'GET' && path === '/ingest/hash') {
+      // 兼容旧的 `?=hash` 形式；新调用统一用 `?hash=`，URLSearchParams 负责 %2B/%3D/%26 解码。
+      const hash = url.searchParams.get('hash') ?? url.searchParams.get('') ?? '';
       const hit = hash ? opts.webhook.lookupByHash(hash) : undefined;
       json(res, 200, { ok: true, found: !!hit, result: hit ? sanitize(hit) : undefined });
       return;
