@@ -4034,3 +4034,28 @@ status: draft
 > A 影响面：9 个源码/测试文件改动 + 2 个新测试文件；`code:index --write/--check` 一致；双配置 typecheck 0 error；oxlint 1225 文件 0 warning/0 error；`test:tools` 72/72；`check:no-demo`、`check:test-noise` 通过；全量 vitest **533 文件 / 6643 用例 / 0 failed**。
 > B 效果：Q-02 用真实 500 分支行为断言钉住「持久化失败不冒充成功」；Q-04 用 4 例钉住「同引用换标题必须放行」；11 条依赖告警全部归零且 oxlint 两次复核一致。
 > C 变异（3 项均红灯后 `cp` 还原、sha256 全部 OK）：① server.ts 删 500 回执 → Q-02 用例红；② `isSeenElement` 退回 `seenMap.has(el)` → Q-04 两例红；③ 7 处 exhaustive-deps 修复回退旧形态 → oxlint 由 0 复现 10 条告警。均在仓库根 `sha256sum -c` 核对 9 文件全部 OK。
+
+## 批次174（2026-12-22）· 补记 Codex 46 项高危 15 条（文档追溯缺口，非新代码）
+> 说明：B-01/02/04/05/10/13/14/16/17/18/19/20/21/22/28 的代码修复已在提交 `81dad27`（批次168~173）落地并经三道闸门验证，但前序批次只按「批次」写文档、未按 46 项编号逐项对齐，导致 `code-map.md` 与 `specs/` 全局零条目。本批纯补文档索引，不改任何运行时代码；`git blame` 逐行确认修复行归属 `81dad27` 或更早提交。
+
+| 改动 | 代码落点 | 测试 |
+|---|---|---|
+| B-01：授权与业务统一走 `service.findCard()` 归一化解析；`/discover` 真实字段是 `name` 不是 `agent_name`，堵住大小写/空白变体绕过授权改写他租户卡片 | `agentOnboard/server.ts:349,362` | `server.test.ts`「B-01：member 用大小写/空白变体访问他租户卡片仍被 403 拦截」 |
+| B-02：租户作为请求级不可变快照逐层传给 service，废弃共享可变 `this.tenant`；backend 分支与卡片租户写入同步透传 | `agentOnboard/server.ts:378`、`service.ts:207,325,498` | `server.test.ts`「B-02：并发两租户探测，卡片与审计写入各自租户」+ 跨租户 configure 多断言组 |
+| B-04：仅成功变更请求落盘；失败请求不写盘，persist 抛错返回 500 + `persist_failed` 审计 | `agentOnboard/server.ts:431`（分支体 433-444） | `server.test.ts`「B-04：校验失败/版本冲突请求不落盘」+ Q-02 持久化失败用例（批次173） |
+| B-05：加载状态仅 `ENOENT` 当空状态；损坏文件隔离备份 + fail-closed，启动日志记原因 | `agentOnboard/server.ts:118` | `server.test.ts`「B-05：状态文件损坏时拒绝启动并隔离备份」 |
+| B-10：`FilePersonalStore.put` 先备份旧值，原子 `save()` 失败回滚内存，杜绝磁盘/内存分叉 | `core/memagent/personalStoreFile.ts:133` | `personal.test.ts` describe「B-10：FilePersonalStore.put 落盘失败回滚内存」 |
+| B-13：home 审计基准文件损坏/结构非法不再静默置空后覆盖——隔离原件、标记基准损坏、保全证据 | `home/server.ts:279,514` | `home/__tests__/server.test.ts`「B-13：审计基准文件损坏 → 隔离备份 + 不覆盖原件」 |
+| B-14：锁定快照损坏/结构非法不再静默当空表——隔离原件、标记、禁止 `persistLock` 覆盖证据 | `home/server.ts:314,527` | `home/__tests__/server.test.ts`「B-14：锁定快照损坏 → 隔离备份 + 不覆盖原件」 |
+| B-16：账号变更构造变更前快照，多阶段变更走事务提交；写盘失败全量回滚内存账号与会话变更 | `home/server.ts:546,873,1298,1466`、`auth/loginService.ts:119` | 无专属 B-16 用例；由同级 `home/server.test.ts` 账号/注册回归间接覆盖（如实标注，未新增定向断言） |
+| B-17：密码策略先原子落盘成功再更新内存；磁盘失败返回 500 且不采用新值 | `home/server.ts:377,1502` | `home/__tests__/server.test.ts`「B-17：策略保存失败返回 500，内存策略不采用新值」 |
+| B-18：`takeHandoffOffer` 无调用方身份只能领广播任务（`target_agent IS NULL`），不能靠 `opts.target_agent` 缺失绕过定向限制 | `core/memagent/sessionStore.ts:1087-1096` | `sessionStore.test.ts`「B-18：无调用方身份时不得领取定向任务」 |
+| B-19：目标过滤下推 SQL（`target_agent IS NULL OR target_agent = ?`），队首是他人定向任务不再阻塞后续可领任务 | `core/memagent/sessionStore.ts:1087-1096` | `sessionStore.test.ts`「B-19：队首是他 Agent 的定向任务不阻塞后续可领任务」 |
+| B-20：先原子领取 offer，再生成交接包；生成失败 CAS 回滚为 pending + 超时回收，任务不永久消失 | `core/memagent/mcpSessionTools.ts:448`、`sessionStore.ts:1114` | `mcpSessionTools.test.ts` describe「B-20：交接领取生成的中间态失败必须回滚 offer」 |
+| B-21：显式 `session_ids` 按 ID 精确查询 + 逐条可见性校验，不再只在最近 2000 条窗口里找 | `core/memagent/sessionHandoff.ts:551` | 无专属 B-21 用例；由 `mcpSessionTools.test.ts` 既有 `session_ids` 交接用例间接覆盖（如实标注） |
+| B-22：`collectVisible` 租户/可见性谓词下推 SQL、`total` 用数据库真值，不可见记录不占分页窗口 | `core/memagent/mcpSessionTools.ts:130` | 无专属 B-22 用例；由 `mcpSessionTools.test.ts` 可见性/`share_session` 用例间接覆盖（如实标注） |
+| B-28：`processedLabels` 仅在交付成功或确认重复后写入，点击失败/未切换/未读到内容/交付失败不落断点 | `browser-extension/webchat-exporter/content.js:295,390,395` | `web/__tests__/b28.test.ts` describe「B-28：失败项不得进入 processedLabels 断点」 |
+
+> A 影响面：纯文档补记 15 条，零运行时代码改动；`code:index --write/--check` 后 682 源码 / 242 文档一致；工作区此前已提交且干净（`81dad27`），本批不触发重新打包。
+> B 效果：15 项逐条对齐「编号 → 代码落点 → 测试」；12 项有专属行为用例，B-16/B-21/B-22 三项如实标注为间接覆盖、未伪造定向断言。
+> C 变异：纯文档补记，无代码级变异——以「逐项 `grep -c` code-map 命中数从 0→1」+「`git blame` 修复行归属核验」作为一致性检查替代，不伪造代码级红灯。
