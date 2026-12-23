@@ -10,13 +10,13 @@ import type { AgentCard, AgentCardInput, Form, Priority } from '../types/agentOn
 /** 可注入后端（如 AgentOnboardClient）；为空则走零依赖内存实现（向后兼容）。 */
 export interface OnboardBackend {
   cards: Map<string, AgentCard>;
-  configure(input: AgentCardInput): Promise<ConfigureResult> | ConfigureResult;
+  configure(input: AgentCardInput, tenant?: TenantStamp): Promise<ConfigureResult> | ConfigureResult;
   /** expectedRev：并发版本校验（A29），缺省不校验（兼容旧调用方） */
-  testConnect(name: string, expectedRev?: number): Promise<TestResult> | TestResult;
-  rotateKey(name: string, expectedRev?: number): Promise<RotateResult> | RotateResult;
-  revokeKey(name: string, expectedRev?: number): Promise<RevokeKeyResult> | RevokeKeyResult;
-  oneClickOnboard(agents: DiscoverInput[], form?: Form): Promise<OneClickResult> | OneClickResult;
-  revokeBind(name: string, expectedRev?: number): Promise<RevokeBindResult> | RevokeBindResult;
+  testConnect(name: string, expectedRev?: number, tenant?: TenantStamp): Promise<TestResult> | TestResult;
+  rotateKey(name: string, expectedRev?: number, tenant?: TenantStamp): Promise<RotateResult> | RotateResult;
+  revokeKey(name: string, expectedRev?: number, tenant?: TenantStamp): Promise<RevokeKeyResult> | RevokeKeyResult;
+  oneClickOnboard(agents: DiscoverInput[], form?: Form, tenant?: TenantStamp): Promise<OneClickResult> | OneClickResult;
+  revokeBind(name: string, expectedRev?: number, tenant?: TenantStamp): Promise<RevokeBindResult> | RevokeBindResult;
   getAudit(): Promise<AuditEntry[]> | AuditEntry[];
   getCards(): Promise<AgentCard[]> | AgentCard[];
 }
@@ -323,7 +323,7 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
     return this._wrap(
       () => this._configure(input, tenant),
       // B-02：backend 分支也需透传租户（注入后端按请求区分租户）
-      () => Promise.resolve((this.backend as unknown as OnboardBackend).configure(input)),
+      () => Promise.resolve((this.backend as unknown as OnboardBackend).configure(input, tenant)),
     ) as unknown as B extends null ? ConfigureResult : Promise<ConfigureResult>;
   }
 
@@ -377,7 +377,7 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
    */
   testConnect(agentName: string, expectedRev?: number, tenant?: TenantStamp): Promise<TestResult> {
     if (this.backend) {
-      return Promise.resolve((this.backend as unknown as OnboardBackend).testConnect(agentName, expectedRev));
+      return Promise.resolve((this.backend as unknown as OnboardBackend).testConnect(agentName, expectedRev, tenant));
     }
     return this._testConnect(agentName, expectedRev, tenant);
   }
@@ -406,14 +406,14 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
   rotateKey(agentName: string, expectedRev?: number, tenant?: TenantStamp): B extends null ? RotateResult : Promise<RotateResult> {
     return this._wrap(
       () => this._rotateKey(agentName, expectedRev, tenant),
-      () => Promise.resolve((this.backend as unknown as OnboardBackend).rotateKey(agentName, expectedRev)),
+      () => Promise.resolve((this.backend as unknown as OnboardBackend).rotateKey(agentName, expectedRev, tenant)),
     ) as unknown as B extends null ? RotateResult : Promise<RotateResult>;
   }
 
   revokeKey(agentName: string, expectedRev?: number, tenant?: TenantStamp): B extends null ? RevokeKeyResult : Promise<RevokeKeyResult> {
     return this._wrap(
       () => this._revokeKey(agentName, expectedRev, tenant),
-      () => Promise.resolve((this.backend as unknown as OnboardBackend).revokeKey(agentName, expectedRev)),
+      () => Promise.resolve((this.backend as unknown as OnboardBackend).revokeKey(agentName, expectedRev, tenant)),
     ) as unknown as B extends null ? RevokeKeyResult : Promise<RevokeKeyResult>;
   }
 
@@ -436,7 +436,7 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
    */
   oneClickOnboard(agents: DiscoverInput[], form: Form = 'desktop', tenant?: TenantStamp): Promise<OneClickResult> {
     if (this.backend) {
-      return Promise.resolve((this.backend as unknown as OnboardBackend).oneClickOnboard(agents, form));
+      return Promise.resolve((this.backend as unknown as OnboardBackend).oneClickOnboard(agents, form, tenant));
     }
     return this._oneClick(agents, form, tenant);
   }
@@ -527,7 +527,7 @@ export class AgentOnboardService<B extends OnboardBackend | null = null> {
         this._audit('unbound', { agent: card.agent_name, rev }, t);
         return { ok: true };
       },
-      () => Promise.resolve((this.backend as unknown as OnboardBackend).revokeBind(agentName, expectedRev)),
+      () => Promise.resolve((this.backend as unknown as OnboardBackend).revokeBind(agentName, expectedRev, tenant)),
     ) as unknown as B extends null ? RevokeBindResult : Promise<RevokeBindResult>;
   }
 }

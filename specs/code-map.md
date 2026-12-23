@@ -4059,3 +4059,19 @@ status: draft
 > A 影响面：纯文档补记 15 条，零运行时代码改动；`code:index --write/--check` 后 682 源码 / 242 文档一致；工作区此前已提交且干净（`81dad27`），本批不触发重新打包。
 > B 效果：15 项逐条对齐「编号 → 代码落点 → 测试」；12 项有专属行为用例，B-16/B-21/B-22 三项如实标注为间接覆盖、未伪造定向断言。
 > C 变异：纯文档补记，无代码级变异——以「逐项 `grep -c` code-map 命中数从 0→1」+「`git blame` 修复行归属核验」作为一致性检查替代，不伪造代码级红灯。
+
+## 批次175（2026-12-23）· 46 项定向补强（B-02/B-04/B-16/B-21/B-22/Q-02/R-08）
+
+| 项目 | 改动 | 代码落点 | 定向测试 |
+|---|---|---|---|
+| B-04 | 写请求使用隔离草稿与 JSON 深拷贝；构造候选卡片/审计后先原子写盘，成功才替换 live 内存，写盘失败回滚草稿并返回 500 | `agentOnboard/server.ts:90,112,422,486` | `agentOnboard/__tests__/server.test.ts`「Q-02：持久化失败…」 |
+| Q-02 | 在持久化失败回执之上补强内存与重启断言：失败请求不得提交卡片/审计，恢复写盘后只恢复成功请求 | `agentOnboard/__tests__/server.test.ts:520` | 同文件定向测试：GET 内存为空、磁盘不存在、重启仅见第二次成功卡片 |
+| B-16 | 账号更新/改密先完成账号文件提交，再写审计、吊销会话、删除初始口令文件；写盘失败全量回滚内存；成员同步异常独立记录且不回滚已提交账号 | `home/server.ts:549,1331,1488` | `home/__tests__/server.test.ts:1484,1529,1566`（含两次回滚与成员同步失败不回滚） |
+| B-02 | `OnboardBackend` 六方法新增请求租户参数；service 逐次透传同一 `TenantStamp`，client 兼容接收并忽略本地镜像后端参数 | `agentOnboard/service.ts:324-326,377,406,436,527`、`agentOnboard/client.ts` | `agentOnboard/__tests__/service.test.ts:186`「六个后端方法逐次透传同一个请求级租户快照」 |
+| B-21 | 保留显式 `session_ids` 精确查询与逐条可见性校验，新增超窗口遮挡回归：2401 条较新会话存在时旧可见命中、旧隐藏项拒绝且无泄密 | `core/memagent/sessionHandoff.ts:551` | `core/memagent/__tests__/sessionHandoff.test.ts:227` |
+| B-22 | 删除 `collectVisible()` 的 12×200 固定扫描窗口；`runListSessionsTool` 直接使用 `SessionStore.listSessions` 的真实 `items/total/hasMore` | `core/memagent/mcpSessionTools.ts:140` | `core/memagent/__tests__/mcpSessionTools.test.ts:143`：2401 条会话首尾分页与 `has_more` |
+| R-08 | 新增无主会话自愈门禁：读账号文件与库内 owner 数，多账号零 owner、多 owner、账号文件不可读均跳过自愈并记录原因/计数 | `electron/unownedSessionGate.ts:57`、`electron/main.ts:1971` | `electron/__tests__/unownedSessionGate.test.ts`：5 例覆盖单/多账号、零/多 owner、缺文件、坏文件 |
+
+> A 影响面：7 项仅触及 Agent Onboard、Home 账号、会话分页/交接、启动自愈门禁及相关测试；全量快闸通过（typecheck、lint、test:tools 72/72、code:index:check、check:no-demo、check:test-noise；test:coverage 534 个测试文件、6655 个用例全过）。
+> B 效果：7 项均有专属行为断言；B-04/Q-02 同时覆盖失败不提交与重启不复活，B-16 覆盖写盘失败回滚及成员同步独立失败，B-21/B-22 覆盖 2401 条超窗口场景，R-08 覆盖多账号零 owner fail-closed。
+> C 变异：将 `src/core/memagent/mcpSessionTools.ts` 的 `has_more: page.hasMore` 临时改为 `has_more: false`，B-22 用例「超过旧 2400 条扫描窗口后仍返回真实 total、has_more 与精确分页」在 `mcpSessionTools.test.ts:161` 红灯（expected false to be true）；原样恢复后该文件 17/17 绿灯。

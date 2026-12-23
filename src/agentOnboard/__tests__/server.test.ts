@@ -1,7 +1,7 @@
 // TC（接真实后端 · T13）：真实后端 HTTP 服务往返 + 持久化
 // 批次26 P0-5：写端点要求真实会话（x-session-id；密钥类/删除需 admin），GET /audit 脱敏本机路径。
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createServer } from '../server.ts';
@@ -542,9 +542,41 @@ test('Q-02：持久化失败（磁盘写不进去）→ 500 诚实回执 + persi
     assert.equal(j.ok, false);
     assert.match(j.error ?? '', /持久化失败/);
     assert.ok(logs.some((l) => l.action === 'persist_failed'), '必须落 persist_failed 审计');
+    const auth = { 'content-type': 'application/json', 'x-session-id': s.adminSid };
+    const failedCards = await fetch(h.url + '/agents', { headers: auth });
+    const cardsAfterFailure = (await failedCards.json()).cards as unknown[];
+    assert.equal(cardsAfterFailure.length, 0, '持久化失败不得提交内存卡片');
+    const failedAudit = await fetch(h.url + '/audit', { headers: auth });
+    const auditAfterFailure = (await failedAudit.json()).audit as unknown[];
+    assert.equal(auditAfterFailure.length, 0, '持久化失败不得提交内存审计');
     // 磁盘没写成功：重启后读不到，符合「变更未保存」口径（不伪造落盘成功）
     assert.equal(existsSync(dataFile), false);
+
+    // 修复故障路径后写入另一张卡；重启必须只恢复成功请求，不能复活失败请求。
+    unlinkSync(blocker);
+    mkdirSync(blocker);
+    const success = await fetch(h.url + '/agents', {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({ ...VALID, agent_name: 'a2' }),
+    });
+    assert.equal(success.status, 200);
+    assert.equal((await success.json()).ok, true);
   } finally {
     await h.stop();
+  }
+
+  assert.equal(existsSync(dataFile), true);
+  const restarted = await createServer({ port: 0, dataFile, probe: probeOk, getSession: s.getSession });
+  try {
+    const auth = { 'x-session-id': s.adminSid };
+    const cards = (await (await fetch(restarted.url + '/agents', { headers: auth })).json()).cards as Array<{ agent_name: string }>;
+    assert.equal(cards.length, 1, '重启后只能恢复成功请求');
+    assert.equal(cards[0]?.agent_name, 'a2');
+    const audit = (await (await fetch(restarted.url + '/audit', { headers: auth })).json()).audit as Array<Record<string, unknown>>;
+    assert.ok(audit.length > 0);
+    assert.ok(audit.every((entry) => entry.agent_name !== 'a1'), '重启后不得出现失败请求的审计');
+  } finally {
+    await restarted.stop();
   }
 });

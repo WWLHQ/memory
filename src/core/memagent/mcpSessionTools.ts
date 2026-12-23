@@ -19,7 +19,6 @@ import {
   isSessionStatus,
   isSessionVisibility,
   type SessionRecord,
-  type SessionStatus,
   type SessionSummary,
   type SessionTurn,
 } from './sessionTypes.ts';
@@ -117,28 +116,6 @@ function clampInt(v: unknown, min: number, max: number, fallback: number): numbe
   return Math.min(max, Math.max(min, Math.trunc(v)));
 }
 
-async function collectVisible(
-  store: SessionStore,
-  account: ScopeAccount,
-  filter: { project_id?: string; agent?: string; status?: SessionStatus; since?: number; query?: string },
-): Promise<SessionRecord[]> {
-  const out: SessionRecord[] = [];
-  let offset = 0;
-  for (let page = 0; page < 12; page++) {
-    const p = store.listSessions({
-      ...filter,
-      // B-22：租户/可见性谓词下推 SQL，不可见记录不再占据分页窗口；total 用数据库真值。
-      account,
-      limit: 200,
-      offset,
-    });
-    for (const s of p.items) if (sessionInAccountScope(s, account)) out.push(s);
-    if (!p.hasMore) break;
-    offset += p.items.length;
-  }
-  return out;
-}
-
 /** list_sessions：只列可见会话摘要，不含原文/轮次。 */
 export async function runListSessionsTool(
   store: SessionStore | null | undefined,
@@ -159,23 +136,25 @@ export async function runListSessionsTool(
   const query = typeof args.query === 'string' && args.query.trim() ? args.query.trim() : undefined;
   const limit = clampInt(args.limit, 1, 100, 20);
   const offset = clampInt(args.offset, 0, Number.MAX_SAFE_INTEGER, 0);
-  const rows = await collectVisible(s, account, {
+  // B-22：直接使用会话库的真实过滤、排序、总数与分页，不再用固定 2400 条扫描窗口。
+  const page = s.listSessions({
     ...(projectId ? { project_id: projectId } : {}),
     ...(agent ? { agent } : {}),
     ...(statusRaw ? { status: statusRaw } : {}),
     ...(since !== undefined ? { since } : {}),
     ...(query ? { query } : {}),
+    account,
+    limit,
+    offset,
   });
-  rows.sort((a, b) => b.last_activity_at - a.last_activity_at || b.created_at - a.created_at);
-  const page = rows.slice(offset, offset + limit);
   return {
     ok: true,
     project_id: projectId ?? null,
-    total: rows.length,
+    total: page.total,
     limit,
     offset,
-    has_more: offset + page.length < rows.length,
-    items: page.map(publicView),
+    has_more: page.hasMore,
+    items: page.items.map(publicView),
   };
 }
 

@@ -3,7 +3,7 @@
 import type { AgentCard, AgentCardInput, Form } from '../types/agentOnboard.ts';
 import type {
   AuditEntry, ConfigureResult, DiscoverInput, OnboardBackend,
-  OneClickResult, RevokeBindResult, RevokeKeyResult, RotateResult, TestResult,
+  OneClickResult, RevokeBindResult, RevokeKeyResult, RotateResult, TenantStamp, TestResult,
 } from './service.ts';
 
 export class AgentOnboardClient implements OnboardBackend {
@@ -23,26 +23,26 @@ export class AgentOnboardClient implements OnboardBackend {
     this.cards = new Map<string, AgentCard>();
   }
 
-  async configure(input: AgentCardInput): Promise<ConfigureResult> {
+  async configure(input: AgentCardInput, _tenant?: TenantStamp): Promise<ConfigureResult> {
     const out = await this._post('/agents', input);
     if (out.ok && out.card) this._mirror(out.card, input.agent_name);
     return out;
   }
 
-  async testConnect(name: string, expectedRev?: number): Promise<TestResult> {
+  async testConnect(name: string, expectedRev?: number, _tenant?: TenantStamp): Promise<TestResult> {
     const out = await this._post(`/agents/${enc(name)}/test${revQuery(expectedRev)}`);
     if (out.ok && out.card) this._mirror(out.card, name);
     return out;
   }
 
-  async rotateKey(name: string, expectedRev?: number): Promise<RotateResult> {
+  async rotateKey(name: string, expectedRev?: number, _tenant?: TenantStamp): Promise<RotateResult> {
     const out = await this._post(`/agents/${enc(name)}/rotate-key${revQuery(expectedRev)}`);
     // out.key 是一次性明文；本地镜像只缓存脱敏卡片，绝不缓存明文
     if (out.ok && out.card) this._mirror(out.card, name);
     return out;
   }
 
-  async revokeKey(name: string, expectedRev?: number): Promise<RevokeKeyResult> {
+  async revokeKey(name: string, expectedRev?: number, _tenant?: TenantStamp): Promise<RevokeKeyResult> {
     const out = await this._post(`/agents/${enc(name)}/revoke-key${revQuery(expectedRev)}`);
     if (out.ok) {
       const c = this.cards.get(name);
@@ -51,7 +51,7 @@ export class AgentOnboardClient implements OnboardBackend {
     return out;
   }
 
-  async oneClickOnboard(agents: DiscoverInput[], form: Form = 'desktop'): Promise<OneClickResult> {
+  async oneClickOnboard(agents: DiscoverInput[], form: Form = 'desktop', _tenant?: TenantStamp): Promise<OneClickResult> {
     const out = await this._post('/discover', { agents, form });
     if (out.ok && Array.isArray(out.cards)) {
       // A29 重复发现：按归一化名更新同一条镜像，不新增第二行
@@ -60,7 +60,7 @@ export class AgentOnboardClient implements OnboardBackend {
     return out;
   }
 
-  async revokeBind(name: string, expectedRev?: number): Promise<RevokeBindResult> {
+  async revokeBind(name: string, expectedRev?: number, _tenant?: TenantStamp): Promise<RevokeBindResult> {
     const out = await this._del(`/agents/${enc(name)}${revQuery(expectedRev)}`);
     if (out.ok) {
       const key = normName(name);

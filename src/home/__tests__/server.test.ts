@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GENESIS_HASH } from '../mirrorLedger.ts';
 import { solveCaptchaProof } from '../captchaProof.ts';
+import { InMemoryMemberStore } from '../../core/memagent/memberStore.ts';
 
 const ACCOUNT = 'user_001';
 const TEAM = 'team_001';
@@ -1374,11 +1375,22 @@ describe('批次153 · RISK-01/02/11 安全边界', () => {
   let s: Server | null = null;
   let b = '';
   let d = '';
-  async function boot(opts: { adminPassword?: string; initialPassword?: string } = {}): Promise<void> {
+  async function boot(opts: {
+    adminPassword?: string;
+    initialPassword?: string;
+    onLog?: (scope: string, action: string, detail?: Record<string, unknown>) => void;
+    memberStore?: InstanceType<typeof InMemoryMemberStore>;
+  } = {}): Promise<void> {
     d = mkdtempSync(join(tmpdir(), 'home-risk-'));
     if (opts.initialPassword) writeFileSync(join(d, 'home-admin-initial.txt'), `${opts.initialPassword}\n`, 'utf8');
     resetAuthStore();
-    s = createServer({ port: 0, dataFile: join(d, 'audit.json'), adminPassword: opts.adminPassword });
+    s = createServer({
+      port: 0,
+      dataFile: join(d, 'audit.json'),
+      adminPassword: opts.adminPassword,
+      onLog: opts.onLog,
+      memberStore: opts.memberStore,
+    });
     b = await listen(s);
   }
   afterEach(async () => {
@@ -1467,5 +1479,136 @@ describe('批次153 · RISK-01/02/11 安全边界', () => {
     // 内存策略未变：读取端点仍返回默认（min_len=8，未被 20 覆盖）
     const read = await (await fetch(`${b}/api/policy`, { headers: { 'x-session-id': sid } })).json();
     expect(read.policy.min_len).toBe(8);
+  });
+
+  it('B-16：账号变更落盘失败 → 内存回滚，且不提前审计或吊销旧会话', async () => {
+    const logs: Array<{ action: string }> = [];
+    await boot({
+      adminPassword: 'Init#Pass123',
+      onLog: (_scope, action) => logs.push({ action }),
+    });
+    registerAccount(ACCOUNT, hashPassword('pw'), {
+      enterprise_id: 'ent_001',
+      team_id: TEAM,
+      perspective: 'team',
+    });
+    const memberSid = await loginAs(b, ACCOUNT, 'pw');
+    const adminSid = await loginAs(b, ADMIN_ACCOUNT, 'Init#Pass123');
+
+    const accountsPath = join(d, 'home-accounts.json');
+    rmSync(accountsPath, { force: true, recursive: true });
+    mkdirSync(accountsPath);
+    const res = await fetch(`${b}/api/accounts/update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-session-id': adminSid },
+      body: JSON.stringify({
+        account: ACCOUNT,
+        role: 'admin',
+        team_id: 'team_new',
+        enterprise_id: 'ent_new',
+      }),
+    });
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({
+      ok: false,
+      reason: 'accounts_persist_failed',
+      error: '账号保存失败，变更未生效',
+    });
+
+    const restored = listAccounts().find((account) => account.account === ACCOUNT);
+    expect(restored).toMatchObject({
+      role: 'member',
+      team_id: TEAM,
+      enterprise_id: 'ent_001',
+    });
+    expect((await fetch(`${b}/api/me`, { headers: { 'x-session-id': memberSid } })).status).toBe(200);
+    const audit = JSON.parse(readFileSync(join(d, 'audit.json'), 'utf8')) as Array<{ action: string; account: string }>;
+    expect(audit.some((entry) => entry.account === ACCOUNT
+      && ['role_change', 'team_assign', 'enterprise_assign'].includes(entry.action))).toBe(false);
+    expect(logs.some((entry) => entry.action === 'account_change_rolled_back')).toBe(true);
+    expect(logs.some((entry) => entry.action === 'accounts_persist_failed')).toBe(true);
+  });
+
+  it('B-16：改密落盘失败 → 密码哈希回滚，会话、审计与初始口令文件均保持不变', async () => {
+    const logs: Array<{ action: string }> = [];
+    await boot({
+      adminPassword: 'Init#Pass123',
+      initialPassword: 'Init#Pass123',
+      onLog: (_scope, action) => logs.push({ action }),
+    });
+    const sid = await loginAs(b, ADMIN_ACCOUNT, 'Init#Pass123');
+    const initialFile = join(d, 'home-admin-initial.txt');
+    writeFileSync(initialFile, 'stale\n', 'utf8');
+
+    const accountsPath = join(d, 'home-accounts.json');
+    rmSync(accountsPath, { force: true, recursive: true });
+    mkdirSync(accountsPath);
+    const res = await fetch(`${b}/api/password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-session-id': sid },
+      body: JSON.stringify({ oldPassword: 'Init#Pass123', newPassword: 'NewStr0ng#1' }),
+    });
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({
+      ok: false,
+      reason: 'accounts_persist_failed',
+      error: '账号保存失败，变更未生效',
+    });
+
+    expect((await fetch(`${b}/api/me`, { headers: { 'x-session-id': sid } })).status).toBe(200);
+    expect(existsSync(initialFile)).toBe(true);
+    const audit = JSON.parse(readFileSync(join(d, 'audit.json'), 'utf8')) as Array<{ action: string; account: string }>;
+    expect(audit.some((entry) => entry.account === ADMIN_ACCOUNT && entry.action === 'password_change')).toBe(false);
+    expect(logs.some((entry) => entry.action === 'account_change_rolled_back')).toBe(true);
+    expect(logs.some((entry) => entry.action === 'accounts_persist_failed')).toBe(true);
+
+    expect((await postLogin(b, ADMIN_ACCOUNT, 'NewStr0ng#1')).status).toBe(401);
+    expect((await postLogin(b, ADMIN_ACCOUNT, 'Init#Pass123')).status).toBe(200);
+  });
+
+  it('B-16：账号已落盘后成员同步失败 → 仍返回 200，不回滚账号且记录独立域失败', async () => {
+    const logs: Array<{ action: string }> = [];
+    const memberStore = new InMemoryMemberStore();
+    await boot({
+      adminPassword: 'Init#Pass123',
+      memberStore,
+      onLog: (_scope, action) => logs.push({ action }),
+    });
+    registerAccount(ACCOUNT, hashPassword('pw'), {
+      enterprise_id: 'ent_001',
+      team_id: TEAM,
+      perspective: 'team',
+    });
+    const adminSid = await loginAs(b, ADMIN_ACCOUNT, 'Init#Pass123');
+    memberStore.createMember = () => {
+      throw new Error('member store unavailable');
+    };
+
+    const res = await fetch(`${b}/api/accounts/update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-session-id': adminSid },
+      body: JSON.stringify({
+        account: ACCOUNT,
+        role: 'admin',
+        team_id: 'team_new',
+        enterprise_id: 'ent_new',
+      }),
+    });
+    expect(res.status).toBe(200);
+    expect((await res.json()) as { ok: boolean }).toMatchObject({ ok: true });
+
+    const disk = readAccounts(d).find((account) => account.account === ACCOUNT);
+    expect(disk).toMatchObject({
+      role: 'admin',
+      team_id: 'team_new',
+      enterprise_id: 'ent_new',
+    });
+    expect(listAccounts().find((account) => account.account === ACCOUNT)).toMatchObject({
+      role: 'admin',
+      team_id: 'team_new',
+      enterprise_id: 'ent_new',
+    });
+    expect(logs.some((entry) => entry.action === 'member_sync_failed')).toBe(true);
+    expect(logs.some((entry) => entry.action === 'accounts_persist_failed')).toBe(false);
   });
 });

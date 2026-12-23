@@ -140,6 +140,33 @@ describe('会话共享 MCP 工具（Phase 2）', () => {
     expect(JSON.stringify(out)).not.toContain('第 0 轮补充');
   });
 
+  it('B-22：超过旧 2400 条扫描窗口后仍返回真实 total、has_more 与精确分页', async () => {
+    const { store } = makeStore();
+    const bulk: SessionTurnInput[] = [];
+    for (let i = 0; i < 2401; i++) {
+      bulk.push(turn({
+        session_key: `bulk-${i}`,
+        source_locator: `bulk-${i}.jsonl`,
+        owner_user_id: 'u1',
+        visibility: 'private',
+        content: `B22 可见会话 ${i}`,
+        ts: NOW - 60_000 + i,
+      }));
+    }
+    const ids = store.appendTurns(bulk).session_ids;
+    expect(ids).toHaveLength(2401);
+
+    const newest = await runListSessionsTool(store, { project_id: 'P1', limit: 1, offset: 0 }, U1);
+    expect(newest.total).toBe(2401);
+    expect(newest.has_more).toBe(true);
+    expect((newest.items as Array<{ session_id: string }>).map((x) => x.session_id)).toEqual([ids[2400]]);
+
+    const oldest = await runListSessionsTool(store, { project_id: 'P1', limit: 1, offset: 2400 }, U1);
+    expect(oldest.total).toBe(2401);
+    expect(oldest.has_more).toBe(false);
+    expect((oldest.items as Array<{ session_id: string }>).map((x) => x.session_id)).toEqual([ids[0]]);
+  }, 15_000);
+
   it('list_sessions：非法 status / 越权 project 明确拒绝', async () => {
     const { store } = makeStore();
     seedSession(store, { key: 'a', owner: 'u1', visibility: 'private' });

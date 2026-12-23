@@ -1,6 +1,11 @@
 // TC-003 集成（T11）：卡片 → 校验 → 状态机 → 审计 链路（对应 AC-003 全段）
 import assert from 'node:assert/strict';
-import { AgentOnboardService, type AgentProbe } from '../service.ts';
+import {
+  AgentOnboardService,
+  type AgentProbe,
+  type OnboardBackend,
+  type TenantStamp,
+} from '../service.ts';
 import type { AgentCardInput, Priority } from '../../types/agentOnboard.ts';
 
 /** 测试注入的真实探测：默认全部命中（本机安装证据由 fake 代表） */
@@ -176,4 +181,51 @@ test('RISK-04：异步 probe（返回 Promise）驱动 testConnect / oneClickOnb
   const bad = await badSvc.testConnect('deepseek harness');
   assert.equal(bad.ok, false);
   assert.match(bad.reason!, /本机探测异常/);
+});
+
+test('B-02：六个后端方法逐次透传同一个请求级租户快照', async () => {
+  const calls: Array<{ method: string; tenant?: TenantStamp }> = [];
+  const backend: OnboardBackend = {
+    cards: new Map(),
+    configure(_input, tenant) {
+      calls.push({ method: 'configure', tenant });
+      return { ok: true };
+    },
+    testConnect(_name, _expectedRev, tenant) {
+      calls.push({ method: 'testConnect', tenant });
+      return { ok: true };
+    },
+    rotateKey(_name, _expectedRev, tenant) {
+      calls.push({ method: 'rotateKey', tenant });
+      return { ok: true };
+    },
+    revokeKey(_name, _expectedRev, tenant) {
+      calls.push({ method: 'revokeKey', tenant });
+      return { ok: true };
+    },
+    oneClickOnboard(_agents, _form, tenant) {
+      calls.push({ method: 'oneClickOnboard', tenant });
+      return { ok: true, cards: [] };
+    },
+    revokeBind(_name, _expectedRev, tenant) {
+      calls.push({ method: 'revokeBind', tenant });
+      return { ok: true };
+    },
+    getAudit: () => [],
+    getCards: () => [],
+  };
+  const svc = new AgentOnboardService(backend);
+  const tenant: TenantStamp = { enterprise_id: 'e-request', team_id: 't-request' };
+
+  await svc.configure(validCard(), tenant);
+  await svc.testConnect('deepseek harness', 1, tenant);
+  await svc.rotateKey('deepseek harness', 1, tenant);
+  await svc.revokeKey('deepseek harness', 1, tenant);
+  await svc.oneClickOnboard([{ name: 'Codex', priority: 'P2', signal: 'test' }], 'desktop', tenant);
+  await svc.revokeBind('deepseek harness', 1, tenant);
+
+  assert.deepEqual(calls.map((x) => x.method), [
+    'configure', 'testConnect', 'rotateKey', 'revokeKey', 'oneClickOnboard', 'revokeBind',
+  ]);
+  assert.ok(calls.every((x) => x.tenant === tenant), '每个后端调用都必须收到同一个请求租户对象');
 });

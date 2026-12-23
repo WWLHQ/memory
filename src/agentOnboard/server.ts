@@ -88,12 +88,43 @@ function writeFileAtomic(file: string, text: string): void {
  * 兼容旧账本：若发现历史明文，改为保存哈希 + 尾号（并在启动时重写文件，清除磁盘明文）。
  */
 function sanitizeCard(card: AgentCard): AgentCard {
-  if (typeof card.apiKeyPlaintext === 'string' && card.apiKeyPlaintext) {
-    if (!card.keyHash) card.keyHash = sha256Hex(card.apiKeyPlaintext);
-    if (!card.keyTail) card.keyTail = card.apiKeyPlaintext.slice(-4);
+  const copy = cloneJson(card);
+  if (typeof copy.apiKeyPlaintext === 'string' && copy.apiKeyPlaintext) {
+    if (!copy.keyHash) copy.keyHash = sha256Hex(copy.apiKeyPlaintext);
+    if (!copy.keyTail) copy.keyTail = copy.apiKeyPlaintext.slice(-4);
   }
-  if (card.apiKeyPlaintext !== undefined) card.apiKeyPlaintext = null;
-  return card;
+  if (copy.apiKeyPlaintext !== undefined) copy.apiKeyPlaintext = null;
+  return copy;
+}
+
+function cloneJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function cloneCards(cards: ReadonlyMap<string, AgentCard>): Map<string, AgentCard> {
+  return new Map([...cards.entries()].map(([key, card]) => [key, cloneJson(card)]));
+}
+
+/**
+ * 把草稿相对请求前快照的变化合入最新 live 状态。
+ * 合入基准使用当前 live，而不是请求开始时的陈旧快照，避免并发请求互相覆盖。
+ */
+function mergeCardDelta(
+  live: ReadonlyMap<string, AgentCard>,
+  before: ReadonlyMap<string, AgentCard>,
+  draft: ReadonlyMap<string, AgentCard>,
+): Map<string, AgentCard> {
+  const merged = cloneCards(live);
+  for (const key of before.keys()) {
+    if (!draft.has(key)) merged.delete(key);
+  }
+  for (const [key, card] of draft.entries()) {
+    const previous = before.get(key);
+    if (!previous || JSON.stringify(previous) !== JSON.stringify(card)) {
+      merged.set(key, cloneJson(card));
+    }
+  }
+  return merged;
 }
 
 /** /audit 出站脱敏（批次26-A P0-5）：本机安装路径不外泄（probe 失败 reason 可能含盘符路径） */
@@ -201,15 +232,16 @@ export function createServer({
   }
   service.audit = saved.audit;
 
-  const persist = (): void => {
+  const persistState = (cards: ReadonlyMap<string, AgentCard>, audit: AuditEntry[]): void => {
     writeFileAtomic(dataFile, JSON.stringify(
       {
-        cards: Object.fromEntries([...service.cards.entries()].map(([k, c]) => [k, sanitizeCard(c)])),
-        audit: service.audit,
+        cards: Object.fromEntries([...cards.entries()].map(([k, c]) => [k, sanitizeCard(c)])),
+        audit,
       },
       null, 2,
     ));
   };
+  const persist = (): void => persistState(service.cards, service.audit);
   // 旧账本含明文 → 先备份原件，再原子重写；成功后删除迁移备份，避免长期多留一份明文。
   // 若原子写失败，备份保留供人工恢复，且启动函数直接失败（不带着「已迁移」错觉继续提供服务）。
   const migrationBackup = `${dataFile}.plaintext-migrate.bak`;
@@ -385,23 +417,37 @@ export function createServer({
     const revNum = revRaw === undefined || revRaw === null || revRaw === '' ? NaN : Number(revRaw);
     const revArg = Number.isFinite(revNum) ? revNum : undefined;
 
+    // B-04：写请求在隔离草稿上执行；先原子写盘成功，再提交到 live 内存。
+    // 持久化失败时丢弃草稿，GET 内存视图、审计与磁盘都保持请求前状态。
+    const beforeCards = readOnlyRequest ? null : cloneCards(service.cards);
+    const beforeAuditLength = readOnlyRequest ? 0 : service.audit.length;
+    const draft = readOnlyRequest ? null : new AgentOnboardService(null, {
+      probe: service.probe,
+      keyHasher: service.keyHasher,
+    });
+    if (draft && beforeCards) {
+      draft.cards = cloneCards(beforeCards);
+      draft.audit = cloneJson(service.audit);
+    }
+    const target = draft ?? service;
+
     let out: any;
     try {
       if (req.method === 'POST' && parts[0] === 'agents' && parts.length === 1) {
-        out = service.configure({
+        out = target.configure({
           ...(body as unknown as AgentCardInput),
           ...(revArg !== undefined ? { expectedRev: revArg } : {}),
         }, requestTenant);
       } else if (req.method === 'POST' && parts[0] === 'agents' && parts[2] === 'test') {
-        out = await service.testConnect(safeDecode(parts[1]), revArg, requestTenant);
+        out = await target.testConnect(safeDecode(parts[1]), revArg, requestTenant);
       } else if (req.method === 'POST' && parts[0] === 'agents' && parts[2] === 'rotate-key') {
-        out = service.rotateKey(safeDecode(parts[1]), revArg, requestTenant);
+        out = target.rotateKey(safeDecode(parts[1]), revArg, requestTenant);
       } else if (req.method === 'POST' && parts[0] === 'agents' && parts[2] === 'revoke-key') {
-        out = service.revokeKey(safeDecode(parts[1]), revArg, requestTenant);
+        out = target.revokeKey(safeDecode(parts[1]), revArg, requestTenant);
       } else if (req.method === 'POST' && parts[0] === 'discover') {
-        out = await service.oneClickOnboard((body.agents ?? []) as DiscoverInput[], body.form as Form, requestTenant);
+        out = await target.oneClickOnboard((body.agents ?? []) as DiscoverInput[], body.form as Form, requestTenant);
       } else if (req.method === 'DELETE' && parts[0] === 'agents' && parts.length === 2) {
-        out = service.revokeBind(safeDecode(parts[1]), revArg, requestTenant);
+        out = target.revokeBind(safeDecode(parts[1]), revArg, requestTenant);
       } else if (req.method === 'GET' && parts[0] === 'audit') {
         // 批次26-A P0-5：出站前脱敏（probe 失败 reason 可能含本机安装路径）
         // 批次49 P1-10：非管理员只能看到本租户/团队的审计行（历史无租户字段的行仅管理员可见）
@@ -428,10 +474,31 @@ export function createServer({
 
     if (out && !out.ok && out.reason === 'version_conflict') res.statusCode = 409;
     else if (out && !out.ok && (out.violations || out.reason)) res.statusCode = 422;
-    // B-04：仅成功的变更请求落盘；校验失败/版本冲突/no-card 等失败请求不得写盘。
-    // 写入纳入错误处理：磁盘失败返回 500 而非让 persist 异常成为未处理拒绝/挂起。
+    // B-04：仅成功的变更请求落盘；校验失败/版本冲突/no-card 等失败请求不得写盘，
+    // 但保留既有业务副作用（如测试失败状态、冲突审计）并合入 live 视图。
     const shouldPersist = !readOnlyRequest && !!out && out.ok === true;
-    if (shouldPersist) {
+    if (draft && beforeCards) {
+      const auditDelta = draft.audit.slice(beforeAuditLength).map((entry) => cloneJson(entry));
+      if (shouldPersist) {
+        const candidateCards = mergeCardDelta(service.cards, beforeCards, draft.cards);
+        const candidateAudit = [...service.audit, ...auditDelta];
+        try {
+          persistState(candidateCards, candidateAudit);
+          service.cards = candidateCards;
+          service.audit = candidateAudit;
+        } catch (e) {
+          log('onboarding', 'persist_failed', {
+            path: url.pathname, method: req.method, error: String((e as Error)?.message ?? e),
+          });
+          res.statusCode = 500;
+          res.end(JSON.stringify({ ok: false, error: '持久化失败，变更未保存' }));
+          return;
+        }
+      } else {
+        service.cards = mergeCardDelta(service.cards, beforeCards, draft.cards);
+        service.audit = [...service.audit, ...auditDelta];
+      }
+    } else if (shouldPersist) {
       try {
         persist();
       } catch (e) {

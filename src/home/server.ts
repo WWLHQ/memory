@@ -559,8 +559,13 @@ export function createServer(opts: ServerOptions): HomeServer {
     // 批次45-B2：账号域任何变更（注册/角色/团队/密码落盘）都汇聚到这里——
     // 顺路把 home 账号单向同步进内核成员库（幂等 upsert；缺 memberStore = 内核域未装配，跳过不报错）
     if (opts.memberStore) {
-      const r = syncMembersFromHomeNow(opts.memberStore);
-      if (r.created > 0 || r.updated > 0) log('home', 'member_sync', { created: r.created, updated: r.updated, scanned: r.scanned });
+      try {
+        const r = syncMembersFromHomeNow(opts.memberStore);
+        if (r.created > 0 || r.updated > 0) log('home', 'member_sync', { created: r.created, updated: r.updated, scanned: r.scanned });
+      } catch (e) {
+        // 账号文件已经提交，成员同步失败属独立域，不能让上层误报“变更未生效”。
+        log('home', 'member_sync_failed', { error: String((e as Error)?.message ?? e) });
+      }
     }
   }
   function appendAudit(a: LoginAudit): void {
@@ -1326,6 +1331,18 @@ export function createServer(opts: ServerOptions): HomeServer {
             changed = true;
           }
           if (!changed) { send(res, 400, { ok: false, error: '未提供 role/team_id/enterprise_id' }); return; }
+          // B-16：账号文件提交成功后才产生审计、日志与会话吊销等不可逆副作用。
+          try {
+            persistAccounts(accountsBefore);
+          } catch (e) {
+            log('home', 'accounts_persist_failed', {
+              operation: 'accounts_update',
+              account: target,
+              error: String((e as Error)?.message ?? e),
+            });
+            send(res, 500, { ok: false, reason: 'accounts_persist_failed', error: '账号保存失败，变更未生效' });
+            return;
+          }
           if (wantsRole) {
             appendAudit({ action: 'role_change', form: 'desktop', account: target, at: Date.now() });
             log('home', 'role_change', { by: s.context.user_id, account: target, role: body.role });
@@ -1340,7 +1357,6 @@ export function createServer(opts: ServerOptions): HomeServer {
           }
           // P1-9：角色/团队/企业已变，目标账号全部旧会话立即失效（统一在提交后吊销一次）。
           revokeSessionsOfUser(target);
-          persistAccounts(accountsBefore);
           let tenantMigration: Record<string, unknown> | undefined;
           if (tenantChanged && prev && migrationCounts) {
             if ('error' in migrationCounts) {
@@ -1472,9 +1488,20 @@ export function createServer(opts: ServerOptions): HomeServer {
             send(res, code, { ok: false, reason: r.reason });
             return;
           }
+          // B-16：密码哈希落盘失败必须回滚内存，且不得提前写审计、吊销会话或删除初始口令文件。
+          try {
+            persistAccounts(accountsBefore);
+          } catch (e) {
+            log('home', 'accounts_persist_failed', {
+              operation: 'password_change',
+              account: s.context.user_id,
+              error: String((e as Error)?.message ?? e),
+            });
+            send(res, 500, { ok: false, reason: 'accounts_persist_failed', error: '账号保存失败，变更未生效' });
+            return;
+          }
           appendAudit({ action: 'password_change', form: 'desktop', account: s.context.user_id, at: Date.now() });
           revokeSessionsOfUser(s.context.user_id); // P1-9：改密后该账号全部会话（含当前）失效，须重新登录
-          persistAccounts(accountsBefore);
           // RISK-02：管理员改密后初始口令文件已失效，立刻清除明文。
           if (s.context.user_id === ADMIN_ACCOUNT) clearInitialAdminFile();
           log('home', 'password_change', { account: s.context.user_id });

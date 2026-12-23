@@ -224,6 +224,50 @@ describe('交接包（Phase 2）', () => {
     expect(pack.markdown).not.toContain('不应被交接的私有会话标题');
   });
 
+  it('B-21：显式 session_ids 超过旧 2000 条窗口仍精确命中可见项，并拒绝隐藏项且不泄露内容', async () => {
+    const { store, storage } = makeStore();
+    const visible = seed(store, {
+      key: 'old-visible',
+      owner: 'u1',
+      visibility: 'private',
+      first: '超窗口仍可交接的可见目标',
+      turns: 1,
+    });
+    const secret = 'HIDDEN-OWNER-SECRET-TITLE-AND-BODY-R08-B21';
+    const hidden = seed(store, {
+      key: 'old-hidden',
+      owner: 'u2',
+      visibility: 'private',
+      first: secret,
+      turns: 1,
+    });
+    const bulk: SessionTurnInput[] = [];
+    for (let i = 0; i < 2401; i++) {
+      bulk.push(turn({
+        session_key: `newer-${i}`,
+        source_locator: `newer-${i}.jsonl`,
+        owner_user_id: 'u1',
+        visibility: 'private',
+        seq: 0,
+        content: `较新的可见会话 ${i}`,
+        ts: NOW - 10_000 + i,
+      }));
+    }
+    store.appendTurns(bulk);
+
+    const pack = await buildHandoffPack(store, storage, U1, {
+      project_id: 'P1',
+      session_ids: [visible, hidden],
+    }, { now: NOW });
+
+    expect(pack.sessions.map((s) => s.session_id)).toContain(visible);
+    expect(pack.sessions.map((s) => s.session_id)).not.toContain(hidden);
+    expect(pack.warnings.some((w) => w.code === 'session_skipped' && w.session_id === hidden)).toBe(true);
+    expect(pack.omitted.some((o) => o.kind === 'session' && o.id === hidden && o.reason === 'not_visible_or_missing')).toBe(true);
+    expect(JSON.stringify(pack)).not.toContain(secret);
+    expect(pack.markdown).not.toContain(secret);
+  }, 20_000);
+
   it('预算裁剪：小预算不超限，omitted/warnings 如实记录', async () => {
     const { store, storage } = makeStore();
     for (let i = 0; i < 5; i++) {

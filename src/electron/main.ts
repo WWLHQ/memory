@@ -62,6 +62,7 @@ import { FileMemberStore } from '../core/memagent/memberStore.ts';
 import { loadOrCreateTenant } from './tenantSource.ts';
 import { loadOwnerBindings } from './ownerBindings.ts';
 import { DEFAULT_TENANT, type TenantTriple } from '../shared/tenantDefaults.ts';
+import { evaluateUnownedSessionHealGate } from './unownedSessionGate.ts';
 import { PgSyncHub } from '../core/memagent/pgSyncHub.ts';
 import { reconcile as syncReconcileEngine } from '../core/memagent/sync.ts';
 import type { Form, Memory } from '../core/memagent/types.ts';
@@ -1964,12 +1965,18 @@ async function bootstrap(): Promise<void> {
     sessionStore = new SessionStore(storage.getSessionDb());
     // 归属自愈：历史导入漏写 owner 的 private 会话，成员视角读不到（覆盖卡会显示 0）。
     // 幂等迁移，只在启动时补一次，不覆盖已有归属。
-    // R-08：仅单用户环境自动归属；库里已有 ≥2 个不同 owner（多账号）时跳过并留痕——
-    // 无主 private 会话可能属于他人，保持 NULL（待认领、不可读）不拍给当前账号。
+    // R-08：仅同时满足「账号文件可证明单账号」与「库里 ≤1 个 owner」才自动归属。
+    // 多账号零 owner、库内多 owner、账号文件损坏都 fail-closed，保持 NULL 待认领。
     const distinctOwners = sessionStore.countSessionOwners();
-    if (distinctOwners > 1) {
-      void mlog('session:heal-unowned-skipped', { reason: 'multi_user', distinct_owners: distinctOwners });
-      actionLog('session', 'heal-unowned-skipped', { reason: 'multi_user', distinct_owners: distinctOwners }, { level: 'warn' });
+    const healGate = evaluateUnownedSessionHealGate(USER_DATA, distinctOwners);
+    if (!healGate.allow) {
+      const detail = {
+        reason: healGate.reason,
+        account_count: healGate.account_count,
+        distinct_owners: healGate.distinct_owners,
+      };
+      void mlog('session:heal-unowned-skipped', detail);
+      actionLog('session', 'heal-unowned-skipped', detail, { level: 'warn' });
     } else {
       const unownedHealed = sessionStore.healUnownedSessions(tenantTriple.user_id);
       if (unownedHealed > 0) {
