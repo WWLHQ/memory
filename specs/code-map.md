@@ -4075,3 +4075,17 @@ status: draft
 > A 影响面：7 项仅触及 Agent Onboard、Home 账号、会话分页/交接、启动自愈门禁及相关测试；全量快闸通过（typecheck、lint、test:tools 72/72、code:index:check、check:no-demo、check:test-noise；test:coverage 534 个测试文件、6655 个用例全过）。
 > B 效果：7 项均有专属行为断言；B-04/Q-02 同时覆盖失败不提交与重启不复活，B-16 覆盖写盘失败回滚及成员同步独立失败，B-21/B-22 覆盖 2401 条超窗口场景，R-08 覆盖多账号零 owner fail-closed。
 > C 变异：将 `src/core/memagent/mcpSessionTools.ts` 的 `has_more: page.hasMore` 临时改为 `has_more: false`，B-22 用例「超过旧 2400 条扫描窗口后仍返回真实 total、has_more 与精确分页」在 `mcpSessionTools.test.ts:161` 红灯（expected false to be true）；原样恢复后该文件 17/17 绿灯。
+
+## 批次177（2026-12-24）· WorkBuddy 重复复盘根治（真实用户轮次边界 + 卡前后正文合并 + 非 strict 只审计）
+
+| 改动 | 代码落点 | 定向测试 |
+|---|---|---|
+| 三个 Stop/UserPrompt 钩子统一识别真实用户轮次：支持 WorkBuddy `<system-reminder>...<user_query>真实问题</user_query>`，剥离 `<cb_summary>` / `<conversation_history_summary>` / 独立 `system-reminder` / `error_recovery` 等宿主注入块；反馈消息后跟纯 meta 仍继续向前识别反馈 | `electron/host-hooks/session_review.mjs`、`electron/host-hooks/session_review_patch.mjs`、`electron/host-hooks/fold_card_check.mjs` | `core/memagent/__tests__/sessionReviewPatch.test.ts`、`sessionReviewFeedback.test.ts`、`foldCardCheck.test.ts`：真实 WorkBuddy 跨轮、`<cb_summary>`、独立 meta、反馈后尾随 meta、当前轮不误用旧轮 |
+| 当前轮正文按真实用户边界截取并合并同一轮所有 assistant 正文；`session_review_patch` 只检查“上一真实提问 → 当前真实提问”之间的已完成回答，`session_review` / `fold_card_check` 只检查最后一条真实用户消息之后，卡前进度句与卡后完整回答不再互相覆盖 | 同上 | 三组测试：卡前后正文合并、短进度句不覆盖复盘、卡后多段正文全部合并、WorkBuddy 跨轮旧卡旧复盘不干扰新轮 |
+| WorkBuddy 非 strict 的 `session_review` 只写 `advisory:*` 审计并返回 `{continue:true}`，不再把 Stop 反馈回灌成第二轮回答；strict Codex 保持 `{decision:'block',reason}` 阻断契约，且 strict 优先事件 `last_assistant_message`，非 strict 优先转录当前轮完整正文 | `electron/host-hooks/session_review.mjs` | `sessionReviewFeedback.test.ts`：缺复盘/缺沉淀仅 advisory、strict 缺复盘与圈码四段、非 strict 短 `last_assistant_message` 不覆盖完整复盘 |
+| 复盘补漏提示明确“上一轮已结束、历史消息不可编辑，不要追补或新增第二段复盘”，把约束只施加到接下来生成的最终回答 | `electron/host-hooks/session_review_patch.mjs` | `sessionReviewPatch.test.ts`：补漏文案与历史轮边界断言 |
+| `fold_card_check` 兼容 WorkBuddy `🔎 召回凭证：req_xxx`，最近窗口扩至 600 行；仍只写审计并输出 `{continue:true}`，零阻断、零 `hookSpecificOutput` 回灌 | `electron/host-hooks/fold_card_check.mjs` | `foldCardCheck.test.ts`：「召回凭证」兼容、反馈轮静默放行、`echo:feedback-fold-card` 仅审计、多段卡后正文合并 |
+
+> A 影响面：3 个运行时钩子脚本 + 3 个测试文件；`npm run code:index -- --write` 后 `--check` 一致；全量 `verify:fast` 与 `tools/__tests__/host-hook-stage.test.mjs` 结果见交付汇报。
+> B 效果：定向三文件 64/64 用例通过；真实 WorkBuddy 场景（摘要/user_query 跨轮、卡前后多段正文、非 strict 不回灌、冲突钩子只审计）由行为断言钉住。
+> C 变异：把 `session_review.mjs` 非 strict 分支临时改成 `{continue:false, reason}` → `sessionReviewFeedback.test.ts -t "缺复盘：exit 0"` 红灯；`apply_patch` 原样恢复 `process.stdout.write(JSON.stringify(STRICT ? { decision: 'block', reason } : PASS));` 后三组定向测试 64/64 复绿。

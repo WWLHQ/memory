@@ -25,14 +25,31 @@ const REVIEW_SECTIONS = [
   '修复点与防复发机制',
   '遗留未解项与下一步',
 ];
+const HOST_BLOCK_TAGS = [
+  'system-reminder', 'cb_summary', 'conversation_history_summary', 'task-notification',
+  'previous_tool_call', 'previous_assistant_message', 'previous_user_message',
+  'teammate-message', 'image_local_path', 'user_info', 'identity_context',
+  'memory_and_skills_reminder', 'current-expert', 'craft_mode', 'additional_data',
+  'current_time', 'environment_context', 'error_recovery',
+];
+const HOST_BLOCK_RE = new RegExp(`<(${HOST_BLOCK_TAGS.join('|')})\\b[^>]*>[\\s\\S]*?<\\/\\1>`, 'gi');
+const HOST_TAG_RE = new RegExp(`<(${HOST_BLOCK_TAGS.join('|')})\\b`, 'i');
+const USER_QUERY_RE = /<user_query\b[^>]*>([\s\S]*?)<\/user_query>/gi;
+const CONTINUATION_RE = /^\s*Please continue with the conversation based on the summarized context above\b/i;
+const FEEDBACK_MARKERS = [
+  'stop hook feedback',
+  '【复盘补漏】',
+  '本轮回答尚未输出「本次会话复盘」',
+  '【折叠卡违规',
+];
 
-const PATCH_NO_REVIEW = '【复盘补漏】上一轮回答缺少「### 本次会话复盘」。请在回答本条新消息前，先按既有复盘段落补上：① 现象与真正根因；② 走过的弯路；③ 修复点与防复发；④ 遗留项与下一步；末尾加一行沉淀结论。若上轮已写过，只把标题改成标准格式，不要新增第二段。';
-const PATCH_NO_SEDIMENT = '【复盘补漏】上一轮复盘缺「沉淀：」结论行。请只在原复盘段末尾补一行：沉淀：已写 mem_xxx / 沉淀：本轮无新耐久知识，跳过 / 沉淀：L0 未解锁，已挂起待重放。不要新增第二段复盘。';
-const PATCH_NO_MEMID = '【复盘补漏】上一轮沉淀行写了「已写 mem」但没有合法 mem_id，无法验真。请核对真实 write_memory 回执后改写这一行；没有真实回执就写「跳过」或「挂起」。';
-const PATCH_FAKE_MEM = '【复盘补漏】上一轮声明的 mem_id 经 get_memory 查库确认不存在。请改掉那一行为真实 mem_id，或如实写「跳过/挂起」；只改这一行，不要新增第二段复盘。';
-const PATCH_BAD_REVIEW = '【复盘补漏】上一轮复盘不是四段式或顺序错误。必须按顺序包含：现象与真正根因、排查中走过的弯路、修复点与防复发机制、遗留未解项与下一步；只改写已有复盘段。';
-const PATCH_SEDIMENT_NOT_LAST = '【复盘补漏】沉淀结论必须是上一轮回答的最后一行非空文本；请把后续解释移到沉淀行之前，不要新增第二段复盘。';
-const PATCH_VERIFY_UNAVAILABLE = '【复盘补漏】上一轮声明「已写 mem_xxx」，但记忆服务不可达、令牌缺失或响应无法验真。Codex 严格模式下已阻断；请修复 8204/令牌/响应后重试，或如实写「跳过/挂起」。';
+const PATCH_NO_REVIEW = '【复盘补漏】检测到上一条已完成回复缺少「### 本次会话复盘」。上一条已经结束，历史消息不可编辑；不要补写、改写或追加复盘到上一轮。此提醒只约束接下来生成的最终回答：按顺序写四段（现象与真正根因、排查中走过的弯路、修复点与防复发机制、遗留未解项与下一步），末尾加一行沉淀结论，整条最终回答只保留一段复盘。';
+const PATCH_NO_SEDIMENT = '【复盘补漏】检测到上一条已完成回复的复盘缺「沉淀：」结论行。上一条已经结束，历史消息不可编辑；不要追补或新增第二段复盘。此提醒只约束接下来生成的最终回答：若输出复盘，末尾必须有一行「沉淀：已写 mem_xxx / 沉淀：本轮无新耐久知识，跳过 / 沉淀：L0 未解锁，已挂起待重放」。';
+const PATCH_NO_MEMID = '【复盘补漏】上一条沉淀行写了「已写 mem」但没有合法 mem_id，无法验真。上一条不可编辑，不要追补；接下来若声明已写，必须使用真实 write_memory 回执中的 mem_id，没有真实回执就写「跳过」或「挂起」。';
+const PATCH_FAKE_MEM = '【复盘补漏】上一条声明的 mem_id 经 get_memory 查库确认不存在。上一条不可编辑，不要改写或追加第二段；接下来不要复用该 mem_id，必须改用真实回执或如实写「跳过/挂起」。';
+const PATCH_BAD_REVIEW = '【复盘补漏】上一条已有复盘，但不是标准四段式或顺序错误。上一条不可编辑，不要追加第二段复盘；此提醒只约束接下来生成的最终回答：必须按顺序包含现象与真正根因、排查中走过的弯路、修复点与防复发机制、遗留未解项与下一步。';
+const PATCH_SEDIMENT_NOT_LAST = '【复盘补漏】上一条回答的沉淀结论不是最后一行非空文本。上一条不可编辑，不要追补或新增第二段复盘；接下来生成的最终回答中，沉淀结论必须放在最后一行非空文本。';
+const PATCH_VERIFY_UNAVAILABLE = '【复盘补漏】上一条声明「已写 mem_xxx」，但记忆服务不可达、令牌缺失或响应无法验真。上一条不可编辑，不要追补；请修复 8204/令牌/响应，或在本轮如实写「跳过/挂起」。';
 const PATCH_INTERNAL = '【复盘补漏】复盘闸门发生内部错误，无法证明复盘与写入结果有效；Codex 严格模式下已阻断。';
 
 // 数据根解析（2026-11-18 修）：优先读引导指针 data-root.json（档1 后数据根在 D 盘、档2 已按子目录归类）。
@@ -84,49 +101,76 @@ function passOrStrictBlock(reason, tag, message = PATCH_INTERNAL) {
   if (STRICT) block(message, tag);
   else pass(reason);
 }
-/**
- * 【2026-11-26 根治复盘重复】取文口径与 fold_card_check / session_review 完全对齐。
- * 老实现取「最后一条 assistant 正文」，会被出卡后补的确认话覆盖 → 卡前已写复盘却误判缺复盘
- * → 在下一轮开头注入【复盘补漏】→ 模型补写第二段 → 又成卡后正文，互搏循环。
- * 新实现：有 show_widget 卡时取「卡前最后一条实质正文」；无卡才取最后一条。
- */
 function assistantText(obj) {
   if (obj?.type !== 'message' || obj.role !== 'assistant' || !Array.isArray(obj.content)) return '';
   return obj.content
-    .filter((c) => c?.type === 'output_text' || c?.type === 'text')
+    .filter((c) => typeof c?.text === 'string' && c.type !== 'image_blob_ref')
     .map((c) => c.text || '')
     .join('\n');
 }
-function lastCardLine(lines, from) {
-  for (let i = lines.length - 1; i >= from; i -= 1) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    let obj;
-    try { obj = JSON.parse(line); } catch { continue; }
-    if ((obj.type === 'function_call' || obj.type === 'tool_use') && obj.name === 'show_widget') return i;
-  }
-  return -1;
+function userText(obj) {
+  if (!(obj?.type === 'message' && obj.role === 'user')) return '';
+  const c = obj.content;
+  if (typeof c === 'string') return c;
+  if (!Array.isArray(c)) return '';
+  return c
+    .filter((x) => typeof x?.text === 'string' && x.type !== 'image_blob_ref')
+    .map((x) => x.text)
+    .join('\n');
 }
-function readLastAssistantText(tp) {
-  const lines = readFileSync(tp, 'utf8').split('\n');
-  const from = Math.max(0, lines.length - 300);
-  const cardLine = lastCardLine(lines, from);
-  const scan = (start) => {
-    for (let i = start; i >= from; i -= 1) {
-      const line = lines[i].trim();
-      if (!line) continue;
-      let obj;
-      try { obj = JSON.parse(line); } catch { continue; }
-      const t = assistantText(obj);
-      if (t.trim()) return t;
-    }
-    return '';
-  };
-  // 2026-12-06 修：卡先出形态（卡前零正文）下，只往卡前找会取到空串 → 误判「缺复盘」→ 每轮注入补漏。
-  // 先找卡前实质正文（兼容旧的卡在末尾形态），卡前为空再取卡后那条正文。
-  const before = cardLine >= from ? scan(cardLine - 1) : '';
-  if (before) return before;
-  return scan(lines.length - 1);
+function stripHostBlocks(text) {
+  return String(text || '').replace(HOST_BLOCK_RE, '');
+}
+function isHookFeedbackText(text) {
+  const raw = String(text || '');
+  if (/<user_query\b/i.test(raw)) return false;
+  const lower = raw.toLowerCase();
+  return FEEDBACK_MARKERS.some((marker) => lower.includes(marker.toLowerCase()));
+}
+function realUserQuery(obj) {
+  const text = userText(obj);
+  if (!text.trim() || isHookFeedbackText(text)) return '';
+  const stripped = stripHostBlocks(text);
+  const queries = [];
+  USER_QUERY_RE.lastIndex = 0;
+  let m;
+  while ((m = USER_QUERY_RE.exec(stripped)) !== null) {
+    const q = stripHostBlocks(m[1]).trim();
+    if (q) queries.push(q);
+  }
+  if (queries.length > 0) return queries.join('\n');
+  if (/<user_query\b/i.test(stripped) || HOST_TAG_RE.test(text) || CONTINUATION_RE.test(stripped.trim())) return '';
+  return stripped.trim();
+}
+function isRealUserMessage(obj) {
+  return Boolean(realUserQuery(obj));
+}
+function parseLines(lines) {
+  return lines.map((line) => {
+    const t = line.trim();
+    if (!t) return null;
+    try { return JSON.parse(t); } catch { return null; }
+  });
+}
+function previousTurnAssistantText(lines) {
+  const objs = parseLines(lines);
+  const userIndexes = [];
+  objs.forEach((obj, i) => { if (isRealUserMessage(obj)) userIndexes.push(i); });
+  if (userIndexes.length === 0) return '';
+  const lastUser = userIndexes[userIndexes.length - 1];
+  const hasAssistantAfterLastUser = objs.slice(lastUser + 1).some((obj) => assistantText(obj).trim());
+  let start = -1;
+  let end = objs.length;
+  if (hasAssistantAfterLastUser) {
+    // UserPromptSubmit 触发时当前消息可能尚未写入转录；有回答则最后一条真实提问就是上一轮。
+    start = lastUser + 1;
+  } else if (userIndexes.length >= 2) {
+    // 当前新提问已写入转录：只检查“上一条真实提问 → 当前提问”之间的已完成回答。
+    start = userIndexes[userIndexes.length - 2] + 1;
+    end = lastUser;
+  }
+  if (start < 0) return '';
+  return objs.slice(start, end).map(assistantText).filter((t) => t.trim()).join('\n\n');
 }
 /** Stop 回灌轮放行：与另两个钩子同判据，避免对同一条违规末条反复补漏 */
 function isFeedbackTurn(tp) {
@@ -137,10 +181,10 @@ function isFeedbackTurn(tp) {
     let obj;
     try { obj = JSON.parse(line); } catch { continue; }
     if (obj.role === 'user' || obj.type === 'user') {
-      const c = obj.content;
-      const txt = (Array.isArray(c) ? c.map((x) => (typeof x?.text === 'string' ? x.text : '')).join('')
-        : typeof c === 'string' ? c : '').toLowerCase();
-      return txt.includes('stop hook feedback');
+      const text = userText(obj);
+      if (isHookFeedbackText(text)) return true;
+      if (isRealUserMessage(obj)) return false;
+      // <cb_summary>、纯 system-reminder 等宿主注入不是用户轮次，继续向前找。
     }
   }
   return false;
@@ -160,7 +204,7 @@ function validateReviewSections(text) {
   for (const label of REVIEW_SECTIONS) {
     const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const re = new RegExp(
-      `(?:^|\\r?\\n)\\s*(?:#{1,6}\\s*)?(?:\\*\\*)?(?:[1-4][.、:：)\\-]?\\s*)?${escaped}(?:\\*\\*)?\\s*(?:[:：].*)?$`,
+      `(?:^|\\r?\\n)\\s*(?:#{1,6}\\s*)?(?:\\*\\*)?(?:(?:[1-4][.、:：)\\-]?|[①②③④])\\s*)?${escaped}(?:\\*\\*)?\\s*(?:[:：].*)?$`,
       'm',
     );
     const match = re.exec(text.slice(cursor));
@@ -314,7 +358,10 @@ async function main() {
   }
   try { if (isFeedbackTurn(tp)) { pass('pass:feedback-turn'); return; } } catch { /* fail-open */ }
   let tail;
-  try { tail = readLastAssistantText(tp); } catch {
+  try {
+    const lines = readFileSync(tp, 'utf8').split('\n').slice(-600);
+    tail = previousTurnAssistantText(lines);
+  } catch {
     passOrStrictBlock('pass:read-error', 'block:read-error');
     return;
   }

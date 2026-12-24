@@ -12,7 +12,7 @@ import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const RECALL_CREDENTIAL = /🔎\s*本轮召回[：:]\s*req_[0-9A-Z]+/;
+const RECALL_CREDENTIAL = /🔎\s*(?:本轮召回|召回凭证)[：:]\s*req_[0-9A-Z]+/;
 const RECALL_ZERO_CRED = /⚠\s*本轮召回零命中/;
 const HAND_DRAWN_TRIANGLE = /[▶▸▾◄]/;
 
@@ -52,12 +52,37 @@ function findTextAfterCard(lines: string[]) {
       if (t.trim()) { lastTextLine = i; lastText = t; }
     }
   }
-  return { lastCardLine, lastTextLine, textAfterCard: lastCardLine >= 0 && lastTextLine > lastCardLine, lastText };
+  const afterTexts: string[] = [];
+  if (lastCardLine >= 0) {
+    for (let i = lastCardLine + 1; i < lines.length; i += 1) {
+      let obj: any;
+      try { obj = JSON.parse(lines[i]); } catch { continue; }
+      if (obj?.type !== 'message' || obj.role !== 'assistant' || !Array.isArray(obj.content)) continue;
+      const t = obj.content
+        .filter((c: any) => typeof c?.text === 'string' && c.type !== 'image_blob_ref')
+        .map((c: any) => c.text || '')
+        .join('\n');
+      if (t.trim()) afterTexts.push(t);
+    }
+    if (afterTexts.length > 0) lastText = afterTexts[afterTexts.length - 1];
+  }
+  return {
+    lastCardLine,
+    lastTextLine,
+    textAfterCard: lastCardLine >= 0 && afterTexts.length > 0,
+    allTextAfterCard: afterTexts.join('\n\n'),
+    lastText,
+  };
 }
 
 describe('fold_card_check 判据（最终版：必须出卡）', () => {
   it('合规：有召回 + 凭证 + 出卡 + 无三角', () => {
     const text = '正文\n\n沉淀：跳过\n\n🔎 本轮召回：req_01M83JADRKQ36ZP01RZY7XV2PH';
+    expect(validateEcho({ hadRecall: true, assistantText: text, hasOutputCard: true })).toEqual([]);
+  });
+
+  it('兼容 WorkBuddy「召回凭证」凭证行', () => {
+    const text = '正文\n\n沉淀：跳过\n\n🔎 召回凭证：req_01M83JADRKQ36ZP01RZY7XV2PH';
     expect(validateEcho({ hadRecall: true, assistantText: text, hasOutputCard: true })).toEqual([]);
   });
 
@@ -123,6 +148,20 @@ describe('findTextAfterCard 卡片后零正文（2026-11-23 新增判据）', ()
   it('无卡片时不误报', () => {
     const r = findTextAfterCard([assistant('正文'), cardResult]);
     expect(r.textAfterCard).toBe(false);
+  });
+
+  it('卡片后有多段 assistant 正文时会全部合并', () => {
+    const r = findTextAfterCard([
+      assistant('进度短句'),
+      card,
+      cardResult,
+      assistant('卡后第一段'),
+      assistant('卡后第二段'),
+    ]);
+    expect(r.textAfterCard).toBe(true);
+    expect(r.allTextAfterCard).toContain('卡后第一段');
+    expect(r.allTextAfterCard).toContain('卡后第二段');
+    expect(r.lastText).toBe('卡后第二段');
   });
 });
 
@@ -273,6 +312,13 @@ describe('fold_card_check 只读审计（2026-11-30 根治：零阻断零回灌�
     expect(r.audit).toContain('"decision":"ok"');
   });
 
+  it('真脚本：WorkBuddy「🔎 召回凭证：req_xxx」同样通过', () => {
+    const r = runHook([recall, assistant('正文\n\n🔎 召回凭证：req_TEST'), fixedCard]);
+    expect(r.status).toBe(0);
+    expect(r.audit).toContain('"decision":"ok"');
+    expect(r.audit).not.toContain('缺 🔎');
+  });
+
   it('真脚本：手写卡（无固定模板标识）→ 只记 echo:hand-written-card，不阻断', () => {
     const r = runHook([recall, assistant('正文 🔎 本轮召回：req_TEST'), card]);
     expect(r.status).toBe(0);
@@ -317,6 +363,34 @@ describe('fold_card_check 只读审计（2026-11-30 根治：零阻断零回灌�
       assistant('本轮正文 🔎 本轮召回：req_TEST2'),
     ]);
     expect(r.status).toBe(0);
+    expect(r.audit).toContain('"decision":"ok"');
+    expect(r.audit).not.toContain('echo:issues');
+  });
+
+  it('真脚本·无 Stop 前缀的【复盘补漏】反馈，后面跟纯 meta 仍识别为反馈轮', () => {
+    const meta = user('<system-reminder>仅宿主元数据</system-reminder>');
+    const r = runHook([
+      user('真实提问'),
+      assistant('正文+复盘 🔎 本轮召回：req_TEST'),
+      user('【复盘补漏】上一轮缺少复盘'),
+      meta,
+      assistant('已响应反馈。'),
+    ]);
+    expect(r.status).toBe(0);
+    expect(r.audit).toContain('pass:feedback-turn');
+    expect(r.stdout).not.toContain('hookSpecificOutput');
+  });
+
+  it('真脚本·【折叠卡违规】反馈即使无 Stop 前缀，也记 echo:feedback-fold-card', () => {
+    const r = runHook([
+      user('真实提问'),
+      assistant('正文 🔎 本轮召回：req_TEST'),
+      user('【折叠卡违规·只做一件事】删掉卡片后的正文'),
+      assistant('已响应反馈。'),
+    ]);
+    expect(r.status).toBe(0);
+    expect(r.audit).toContain('echo:feedback-fold-card');
+    expect(r.stdout).not.toContain('hookSpecificOutput');
   });
 
   it('真脚本·本轮内卡后短句：2026-12-05 起不按位置判违规（正文本来就在卡后）', () => {
@@ -383,6 +457,36 @@ describe('fold_card_check 只读审计（2026-11-30 根治：零阻断零回灌�
     expect(cls(long, long).reason).toContain('重复');
     expect(cls('我先查一下', long).ok).toBe(true);          // 进度短句不算正文
     expect(cls(long, '（卡片已输出）').ok).toBe(false);      // 卡后确认语仍判违规
+  });
+
+  it('纯函数：sliceCurrentTurn 跳过 cb_summary 与纯 system-reminder，只取真实用户之后', async () => {
+    // @ts-expect-error 钩子脚本是 .mjs 产物、无类型声明，这里只取纯函数做单测
+    const mod = await import('../../../electron/host-hooks/fold_card_check.mjs') as any;
+    const slice = mod.sliceCurrentTurn as (lines: string[]) => string[];
+    const nextAnswer = assistant('本轮唯一正文');
+    const scoped = slice([
+      assistant('上一轮正文'),
+      card,
+      user('<cb_summary>摘要</cb_summary>'),
+      user('<system-reminder>仅元数据</system-reminder>'),
+      user('<system-reminder>时间</system-reminder>\n<user_query>新的真实问题</user_query>'),
+      nextAnswer,
+    ]);
+    expect(scoped).toEqual([nextAnswer]);
+  });
+
+  it('纯函数：lastUserText / isFeedbackTurn 跳过尾随 meta，仍能定位反馈消息', async () => {
+    // @ts-expect-error 钩子脚本是 .mjs 产物、无类型声明，这里只取纯函数做单测
+    const mod = await import('../../../electron/host-hooks/fold_card_check.mjs') as any;
+    const lastUserText = mod.lastUserText as (lines: string[]) => string;
+    const isFeedbackTurn = mod.isFeedbackTurn as (lines: string[]) => boolean;
+    const lines = [
+      user('真实提问'),
+      user('【复盘补漏】上一轮缺少复盘'),
+      user('<system-reminder>仅宿主元数据</system-reminder>'),
+    ];
+    expect(isFeedbackTurn(lines)).toBe(true);
+    expect(lastUserText(lines)).toContain('【复盘补漏】');
   });
 
   it('入口闸门：被 import 时 IS_MAIN=false（否则测试 import 会拿空 stdin 写生产审计）', async () => {

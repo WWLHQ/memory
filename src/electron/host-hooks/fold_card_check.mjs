@@ -26,10 +26,10 @@ import { fileURLToPath } from 'node:url';
 
 const PASS = { continue: true };
 const LOG_PREFIX = '[fold_card_check] ';
-const MAX_RECENT_LINES = 300;
+const MAX_RECENT_LINES = 600;
 
 // ── 正则模式 ───────────────────────────────────────────────────────────────
-const RECALL_CREDENTIAL = /🔎\s*本轮召回[：:]\s*req_[0-9A-Z]+/;
+const RECALL_CREDENTIAL = /🔎\s*(?:本轮召回|召回凭证)[：:]\s*req_[0-9A-Z]+/;
 const RECALL_ZERO_CRED = /⚠\s*本轮召回零命中/;
 const HAND_DRAWN_TRIANGLE = /[▶▸▾◄]/;
 const WIDGET_RECALL_CARD = /💠\s*Memory|命中\s*\d+\s*条|⚡\s*省|titleLine[12]|display\.card/;
@@ -44,6 +44,23 @@ const DUP_MIN_RATIO = 0.25;  // 且占较短一方 ≥25%
 const CONFIRM_TAIL = /(卡片已|卡已输出|已作为|见上|卡后零文字)/;
 // 固定模板标识（服务端 buildRecallWidgetCode 生成），用于审计「模型是否原样传模板」
 const FIXED_CARD_MARK = 'data-recall-card-v1';
+const HOST_BLOCK_TAGS = [
+  'system-reminder', 'cb_summary', 'conversation_history_summary', 'task-notification',
+  'previous_tool_call', 'previous_assistant_message', 'previous_user_message',
+  'teammate-message', 'image_local_path', 'user_info', 'identity_context',
+  'memory_and_skills_reminder', 'current-expert', 'craft_mode', 'additional_data',
+  'current_time', 'environment_context', 'error_recovery',
+];
+const HOST_BLOCK_RE = new RegExp(`<(${HOST_BLOCK_TAGS.join('|')})\\b[^>]*>[\\s\\S]*?<\\/\\1>`, 'gi');
+const HOST_TAG_RE = new RegExp(`<(${HOST_BLOCK_TAGS.join('|')})\\b`, 'i');
+const USER_QUERY_RE = /<user_query\b[^>]*>([\s\S]*?)<\/user_query>/gi;
+const CONTINUATION_RE = /^\s*Please continue with the conversation based on the summarized context above\b/i;
+const FEEDBACK_MARKERS = [
+  'stop hook feedback',
+  '【复盘补漏】',
+  '本轮回答尚未输出「本次会话复盘」',
+  '【折叠卡违规',
+];
 
 /** 保留导出：历史调用方/测试仍引用；根治版不再据此阻断，只用于分类审计。 */
 export function pickBlockingIssues(issues) {
@@ -94,44 +111,81 @@ export function blockedRecently(prev, tp, now) {
 }
 
 // ── 转录解析 ───────────────────────────────────────────────────────────────
+function parseLines(lines) {
+  return lines.map((line) => {
+    const t = line.trim();
+    if (!t) return null;
+    try { return JSON.parse(t); } catch { return null; }
+  });
+}
+function userText(obj) {
+  if (!(obj?.role === 'user' || obj?.type === 'user')) return '';
+  const c = obj.content;
+  if (typeof c === 'string') return c;
+  if (!Array.isArray(c)) return '';
+  return c
+    .filter((x) => typeof x?.text === 'string' && x.type !== 'image_blob_ref')
+    .map((x) => x.text)
+    .join('\n');
+}
+function stripHostBlocks(text) {
+  return String(text || '').replace(HOST_BLOCK_RE, '');
+}
+function isHookFeedbackText(text) {
+  const raw = String(text || '');
+  if (/<user_query\b/i.test(raw)) return false;
+  const lower = raw.toLowerCase();
+  return FEEDBACK_MARKERS.some((marker) => lower.includes(marker.toLowerCase()));
+}
+function realUserQuery(obj) {
+  const text = userText(obj);
+  if (!text.trim() || isHookFeedbackText(text)) return '';
+  const stripped = stripHostBlocks(text);
+  const queries = [];
+  USER_QUERY_RE.lastIndex = 0;
+  let m;
+  while ((m = USER_QUERY_RE.exec(stripped)) !== null) {
+    const q = stripHostBlocks(m[1]).trim();
+    if (q) queries.push(q);
+  }
+  if (queries.length > 0) return queries.join('\n');
+  if (/<user_query\b/i.test(stripped) || HOST_TAG_RE.test(text) || CONTINUATION_RE.test(stripped.trim())) return '';
+  return stripped.trim();
+}
+function isRealUserMessage(obj) {
+  return Boolean(realUserQuery(obj));
+}
+
 export function sliceCurrentTurn(lines) {
   let start = 0;
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    let obj;
-    try { obj = JSON.parse(line); } catch { continue; }
-    if (obj.role === 'user' || obj.type === 'user') { start = i + 1; break; }
+  const objs = parseLines(lines);
+  for (let i = objs.length - 1; i >= 0; i -= 1) {
+    if (isRealUserMessage(objs[i])) { start = i + 1; break; }
   }
   return lines.slice(start);
 }
 
 export function isFeedbackTurn(lines) {
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    let obj;
-    try { obj = JSON.parse(line); } catch { continue; }
-    if (obj.role === 'user' || obj.type === 'user') {
-      const c = obj.content;
-      const txt = (Array.isArray(c) ? c.map((x) => (typeof x?.text === 'string' ? x.text : '')).join('')
-        : typeof c === 'string' ? c : '').toLowerCase();
-      return txt.includes('stop hook feedback');
+  const objs = parseLines(lines);
+  for (let i = objs.length - 1; i >= 0; i -= 1) {
+    const obj = objs[i];
+    if (obj?.role === 'user' || obj?.type === 'user') {
+      const text = userText(obj);
+      if (isHookFeedbackText(text)) return true;
+      if (isRealUserMessage(obj)) return false;
+      // <cb_summary>、纯 system-reminder 等宿主注入不是用户轮次，继续向前找。
     }
   }
   return false;
 }
 
 export function lastUserText(lines) {
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    let obj;
-    try { obj = JSON.parse(line); } catch { continue; }
-    if (obj.role === 'user' || obj.type === 'user') {
-      const c = obj.content;
-      return (Array.isArray(c) ? c.map((x) => (typeof x?.text === 'string' ? x.text : '')).join('')
-        : typeof c === 'string' ? c : '');
+  const objs = parseLines(lines);
+  for (let i = objs.length - 1; i >= 0; i -= 1) {
+    const obj = objs[i];
+    if (obj?.role === 'user' || obj?.type === 'user') {
+      const text = userText(obj);
+      if (isHookFeedbackText(text) || isRealUserMessage(obj)) return text;
     }
   }
   return '';
@@ -159,7 +213,7 @@ function extractLastAssistantText(lines) {
     try { obj = JSON.parse(line); } catch { continue; }
     if (obj.type === 'message' && obj.role === 'assistant' && Array.isArray(obj.content)) {
       const texts = obj.content
-        .filter((c) => c?.type === 'output_text' || c?.type === 'text')
+        .filter((c) => typeof c?.text === 'string' && c.type !== 'image_blob_ref')
         .map((c) => c.text || '')
         .join('\n');
       if (texts) return texts;
@@ -176,7 +230,7 @@ function extractBodyBeforeCard(lines, cardLine) {
     try { obj = JSON.parse(line); } catch { continue; }
     if (obj.type === 'message' && obj.role === 'assistant' && Array.isArray(obj.content)) {
       const texts = obj.content
-        .filter((c) => c?.type === 'output_text' || c?.type === 'text')
+        .filter((c) => typeof c?.text === 'string' && c.type !== 'image_blob_ref')
         .map((c) => c.text || '')
         .join('\n');
       if (texts.trim()) return texts;
@@ -189,23 +243,41 @@ export function findTextAfterCard(lines) {
   let lastCardLine = -1;
   let lastTextLine = -1;
   let lastText = '';
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    let obj;
-    try { obj = JSON.parse(line); } catch { continue; }
+  const objs = parseLines(lines);
+  for (let i = 0; i < objs.length; i += 1) {
+    const obj = objs[i];
+    if (!obj) continue;
     if ((obj.type === 'function_call' || obj.type === 'tool_use') && (obj.name === 'show_widget')) {
       lastCardLine = i;
     }
     if (obj.type === 'message' && obj.role === 'assistant' && Array.isArray(obj.content)) {
       const t = obj.content
-        .filter((c) => c?.type === 'output_text' || c?.type === 'text')
+        .filter((c) => typeof c?.text === 'string' && c.type !== 'image_blob_ref')
         .map((c) => c.text || '')
         .join('');
       if (t.trim()) { lastTextLine = i; lastText = t; }
     }
   }
-  return { lastCardLine, lastTextLine, textAfterCard: lastCardLine >= 0 && lastTextLine > lastCardLine, lastText };
+  const afterTexts = [];
+  if (lastCardLine >= 0) {
+    for (let i = lastCardLine + 1; i < objs.length; i += 1) {
+      const obj = objs[i];
+      if (obj?.type !== 'message' || obj.role !== 'assistant' || !Array.isArray(obj.content)) continue;
+      const t = obj.content
+        .filter((c) => typeof c?.text === 'string' && c.type !== 'image_blob_ref')
+        .map((c) => c.text || '')
+        .join('\n');
+      if (t.trim()) afterTexts.push(t);
+    }
+    if (afterTexts.length > 0) lastText = afterTexts[afterTexts.length - 1];
+  }
+  return {
+    lastCardLine,
+    lastTextLine,
+    textAfterCard: lastCardLine >= 0 && afterTexts.length > 0,
+    allTextAfterCard: afterTexts.join('\n\n'),
+    lastText,
+  };
 }
 
 function normForDup(t) {
@@ -423,7 +495,7 @@ function main() {
   // 卡前正文 + 卡后正文都要看：新形态正文在卡后，旧形态在卡前——凭证/三角检查不能只扫一侧，
   // 否则「卡前一句进度 + 卡后正文」会被误报「缺 🔎 凭证」（2026-12-05 实测踩到）。
   const bodyBefore = cardPos.lastCardLine >= 0 ? extractBodyBeforeCard(lines, cardPos.lastCardLine) : '';
-  const postBody = cardPos.textAfterCard ? cardPos.lastText : '';
+  const postBody = cardPos.textAfterCard ? cardPos.allTextAfterCard : '';
   const assistantText = [bodyBefore, postBody].filter((t) => String(t || '').trim()).join('\n')
     || extractLastAssistantText(lines);
 

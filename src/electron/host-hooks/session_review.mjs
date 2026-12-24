@@ -60,13 +60,30 @@ const REVIEW_SECTIONS = [
   '修复点与防复发机制',
   '遗留未解项与下一步',
 ];
+const HOST_BLOCK_TAGS = [
+  'system-reminder', 'cb_summary', 'conversation_history_summary', 'task-notification',
+  'previous_tool_call', 'previous_assistant_message', 'previous_user_message',
+  'teammate-message', 'image_local_path', 'user_info', 'identity_context',
+  'memory_and_skills_reminder', 'current-expert', 'craft_mode', 'additional_data',
+  'current_time', 'environment_context', 'error_recovery',
+];
+const HOST_BLOCK_RE = new RegExp(`<(${HOST_BLOCK_TAGS.join('|')})\\b[^>]*>[\\s\\S]*?<\\/\\1>`, 'gi');
+const HOST_TAG_RE = new RegExp(`<(${HOST_BLOCK_TAGS.join('|')})\\b`, 'i');
+const USER_QUERY_RE = /<user_query\b[^>]*>([\s\S]*?)<\/user_query>/gi;
+const CONTINUATION_RE = /^\s*Please continue with the conversation based on the summarized context above\b/i;
+const FEEDBACK_MARKERS = [
+  'stop hook feedback',
+  '【复盘补漏】',
+  '本轮回答尚未输出「本次会话复盘」',
+  '【折叠卡违规',
+];
 
-const BLOCK_NO_REVIEW = '本轮回答尚未输出「本次会话复盘」。请在结束前补上一段，标题用 "### 本次会话复盘"，内容依次写：① 本次的现象与真正根因（区分表层症状 vs 根因）；② 排查中走过的弯路/浪费的动作；③ 修复点与防复发机制（哪条判据或测试钉住）；④ 遗留未解项与下一步。若你已写过复盘，只需把已有段落的标题改成标准格式，不要再新增第二段。';
-const BLOCK_NO_SEDIMENT = '复盘段里缺少「沉淀结论」行。请在复盘末尾加一行，格式三选一：沉淀：已写 mem_xxx（本轮有新耐久知识并已 write_memory）/ 沉淀：本轮无新耐久知识，跳过 / 沉淀：L0 未解锁，已挂起待重放。不要新增第二段复盘，只在这一段里补这一行。';
-const BLOCK_FAKE_MEM = '复盘里声明的 mem_id 经查库确认不存在，请核对 write_memory 的真实回执后改写这一行（不要把错误 mem_id 留在复盘里）；只改这一行，不要新增第二段复盘。';
-const BLOCK_BAD_REVIEW = '复盘必须是四段式且按顺序包含：现象与真正根因、排查中走过的弯路、修复点与防复发机制、遗留未解项与下一步。请只改写已有复盘段，不要新增第二段。';
-const BLOCK_SEDIMENT_NOT_LAST = '沉淀结论必须是复盘回答的最后一行非空文本；请把后续解释移到沉淀行之前，不要新增第二段复盘。';
-const BLOCK_VERIFY_UNAVAILABLE = '复盘声明了「已写 mem_xxx」，但无法通过记忆服务验真；Codex 严格模式下已阻断，请修复 8204/令牌/响应后重试，或如实改为「跳过/挂起」。';
+const BLOCK_NO_REVIEW = '本轮回答尚未输出「本次会话复盘」。历史消息不可编辑；不要改写或复述已有正文。请在后续输出中仅追加一段标准复盘，标题用 "### 本次会话复盘"，内容按顺序写：① 现象与真正根因；② 排查中走过的弯路/浪费的动作；③ 修复点与防复发机制；④ 遗留未解项与下一步。整条最终回答只保留一段复盘。';
+const BLOCK_NO_SEDIMENT = '当前回答的复盘段里缺少「沉淀结论」行。不要新增第二段复盘；请在后续输出中仅补一行：沉淀：已写 mem_xxx（本轮有新耐久知识并已 write_memory）/ 沉淀：本轮无新耐久知识，跳过 / 沉淀：L0 未解锁，已挂起待重放。';
+const BLOCK_FAKE_MEM = '复盘里声明的 mem_id 经查库确认不存在。历史消息不可编辑，也不要新增第二段复盘；请在后续输出中仅追加一行更正：改用 write_memory 真实回执中的 mem_id，或如实写「跳过/挂起」。';
+const BLOCK_BAD_REVIEW = '当前回答已有复盘，但不是标准四段式或顺序错误。不要新增第二段复盘；请在后续输出中只补充缺失的章节项，按顺序覆盖：现象与真正根因、排查中走过的弯路、修复点与防复发机制、遗留未解项与下一步。';
+const BLOCK_SEDIMENT_NOT_LAST = '沉淀结论必须是最终回答的最后一行非空文本。不要新增第二段复盘；请在后续输出中把说明写在前面，并让沉淀结论成为最后一行非空文本。';
+const BLOCK_VERIFY_UNAVAILABLE = '复盘声明了「已写 mem_xxx」，但无法通过记忆服务验真。不要新增第二段复盘；请修复 8204/令牌/响应后重试，或在后续输出中如实更正为「跳过/挂起」。';
 const BLOCK_INTERNAL = '复盘沉淀闸门发生内部错误，无法证明复盘与写入结果有效，已阻断本轮收尾。';
 
 function log(msg) { process.stderr.write(`[session_review] ${msg}\n`); }
@@ -75,54 +92,76 @@ function pass(tag = 'pass') {
   process.stdout.write(JSON.stringify(PASS));
 }
 function block(reason, tag = 'block') {
-  audit(JSON.stringify({ at: new Date().toISOString(), decision: tag }));
-  process.stdout.write(JSON.stringify(STRICT
-    ? { decision: 'block', reason }
-    : { continue: false, reason, suppressOutput: true }));
+  const strictTag = tag.startsWith('block:') ? tag : `block:${tag}`;
+  const decision = STRICT ? strictTag : `advisory:${strictTag.slice('block:'.length)}`;
+  audit(JSON.stringify({ at: new Date().toISOString(), decision }));
+  process.stdout.write(JSON.stringify(STRICT ? { decision: 'block', reason } : PASS));
 }
 function passOrStrictBlock(reason, tag, message = BLOCK_INTERNAL) {
   if (STRICT) block(message, tag);
   else pass(tag);
 }
 
-/**
- * 【2026-11-26 根治复盘重复】取文口径与 fold_card_check.mjs 完全对齐。
- * 老实现取「全文最后一条 assistant 正文」，会被「出卡后补的那句确认话」覆盖 →
- *   卡前已写复盘却误判缺复盘 → 逼补第二段 → 与 fold_card_check「删卡后文字」互搏 → 循环。
- * 新实现：有 show_widget 卡时，取「卡前最后一条实质 assistant 正文」；无卡才取最后一条。
- * 两张卡/多次正文也只认最近一张卡之前那条，与 fold_card_check#extractBodyBeforeCard 同口径。
- */
 function assistantText(obj) {
   if (obj?.type !== 'message' || obj.role !== 'assistant' || !Array.isArray(obj.content)) return '';
   return obj.content
-    .filter((c) => c?.type === 'output_text' || c?.type === 'text')
+    .filter((c) => typeof c?.text === 'string' && c.type !== 'image_blob_ref')
     .map((c) => c.text || '')
     .join('\n');
 }
-function lastCardLine(lines, from) {
-  for (let i = lines.length - 1; i >= from; i -= 1) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    let obj;
-    try { obj = JSON.parse(line); } catch { continue; }
-    if ((obj.type === 'function_call' || obj.type === 'tool_use') && obj.name === 'show_widget') return i;
-  }
-  return -1;
+function userText(obj) {
+  if (!(obj?.type === 'message' && obj.role === 'user')) return '';
+  const c = obj.content;
+  if (typeof c === 'string') return c;
+  if (!Array.isArray(c)) return '';
+  return c
+    .filter((x) => typeof x?.text === 'string' && x.type !== 'image_blob_ref')
+    .map((x) => x.text)
+    .join('\n');
 }
-function readLastAssistantText(tp) {
-  const lines = readFileSync(tp, 'utf8').split('\n');
-  const from = Math.max(0, lines.length - 300);
-  const cardLine = lastCardLine(lines, from);
-  const start = cardLine >= from ? cardLine - 1 : lines.length - 1;
-  for (let i = start; i >= from; i -= 1) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    let obj;
-    try { obj = JSON.parse(line); } catch { continue; }
-    const t = assistantText(obj);
-    if (t.trim()) return t;
+function stripHostBlocks(text) {
+  return String(text || '').replace(HOST_BLOCK_RE, '');
+}
+function isHookFeedbackText(text) {
+  const raw = String(text || '');
+  if (/<user_query\b/i.test(raw)) return false;
+  const lower = raw.toLowerCase();
+  return FEEDBACK_MARKERS.some((marker) => lower.includes(marker.toLowerCase()));
+}
+function realUserQuery(obj) {
+  const text = userText(obj);
+  if (!text.trim() || isHookFeedbackText(text)) return '';
+  const stripped = stripHostBlocks(text);
+  const queries = [];
+  USER_QUERY_RE.lastIndex = 0;
+  let m;
+  while ((m = USER_QUERY_RE.exec(stripped)) !== null) {
+    const q = stripHostBlocks(m[1]).trim();
+    if (q) queries.push(q);
   }
-  return '';
+  if (queries.length > 0) return queries.join('\n');
+  if (/<user_query\b/i.test(stripped) || HOST_TAG_RE.test(text) || CONTINUATION_RE.test(stripped.trim())) return '';
+  return stripped.trim();
+}
+function isRealUserMessage(obj) {
+  return Boolean(realUserQuery(obj));
+}
+function parseLines(lines) {
+  return lines.map((line) => {
+    const t = line.trim();
+    if (!t) return null;
+    try { return JSON.parse(t); } catch { return null; }
+  });
+}
+function readCurrentTurnAssistantText(tp) {
+  const lines = readFileSync(tp, 'utf8').split('\n').slice(-600);
+  const objs = parseLines(lines);
+  let lastRealUser = -1;
+  for (let i = objs.length - 1; i >= 0; i -= 1) {
+    if (isRealUserMessage(objs[i])) { lastRealUser = i; break; }
+  }
+  const scoped = lastRealUser >= 0 ? objs.slice(lastRealUser + 1) : objs;
+  return scoped.map(assistantText).filter((t) => t.trim()).join('\n\n');
 }
 
 /**
@@ -141,10 +180,10 @@ function isFeedbackTurn(tp) {
     let obj;
     try { obj = JSON.parse(line); } catch { continue; }
     if (obj.role === 'user' || obj.type === 'user') {
-      const c = obj.content;
-      const txt = (Array.isArray(c) ? c.map((x) => (typeof x?.text === 'string' ? x.text : '')).join('')
-        : typeof c === 'string' ? c : '').toLowerCase();
-      return txt.includes('stop hook feedback');
+      const text = userText(obj);
+      if (isHookFeedbackText(text)) return true;
+      if (isRealUserMessage(obj)) return false;
+      // <cb_summary>、纯 system-reminder 等宿主注入不是用户轮次，继续向前找。
     }
   }
   return false;
@@ -165,7 +204,7 @@ function validateReviewSections(text) {
   for (const label of REVIEW_SECTIONS) {
     const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const re = new RegExp(
-      `(?:^|\\r?\\n)\\s*(?:#{1,6}\\s*)?(?:\\*\\*)?(?:[1-4][.、:：)\\-]?\\s*)?${escaped}(?:\\*\\*)?\\s*(?:[:：].*)?$`,
+      `(?:^|\\r?\\n)\\s*(?:#{1,6}\\s*)?(?:\\*\\*)?(?:(?:[1-4][.、:：)\\-]?|[①②③④])\\s*)?${escaped}(?:\\*\\*)?\\s*(?:[:：].*)?$`,
       'm',
     );
     const tail = text.slice(cursor);
@@ -322,15 +361,19 @@ async function main() {
   const hasTranscript = typeof tp === 'string' && tp.length > 0;
   // 根治 30 次互搏：Stop 回灌轮放行，不再要求补复盘（fold_card_check 正在要求删卡后文字）
   try { if (hasTranscript && isFeedbackTurn(tp)) { pass('pass:feedback-turn'); return; } } catch { /* fail-open */ }
-  let tail;
-  try {
-    tail = typeof evt.last_assistant_message === 'string' && evt.last_assistant_message.trim()
-      ? evt.last_assistant_message
-      : hasTranscript ? readLastAssistantText(tp) : '';
-  } catch {
-    passOrStrictBlock('pass:read-error', 'block:read-error', BLOCK_INTERNAL);
-    return;
+  const eventTail = typeof evt.last_assistant_message === 'string' ? evt.last_assistant_message.trim() : '';
+  let transcriptTail = '';
+  if (hasTranscript) {
+    try { transcriptTail = readCurrentTurnAssistantText(tp); } catch {
+      if (!eventTail) {
+        passOrStrictBlock('pass:read-error', 'block:read-error', BLOCK_INTERNAL);
+        return;
+      }
+    }
   }
+  // Codex strict 以事件末条为准；宿主非 strict 常把卡片后的短确认语塞进该字段，
+  // 必须优先读转录里的当前轮完整正文，否则会误判缺复盘并再次回灌。
+  const tail = STRICT ? (eventTail || transcriptTail) : (transcriptTail || eventTail);
   if (!tail) {
     passOrStrictBlock(
       hasTranscript ? 'pass:empty-tail' : 'pass:no-transcript',
@@ -346,7 +389,7 @@ async function main() {
   if (titles.length > 1) {
     log(`warn: ${titles.length} review titles in one response (possible duplicate)`);
     if (STRICT) block(BLOCK_BAD_REVIEW, 'block:multi-title');
-    else pass('pass:multi-title');
+    else pass('advisory:multi-title');
     return;
   }
   if (titles.length === 0) { block(BLOCK_NO_REVIEW, 'block:no-review'); return; }
