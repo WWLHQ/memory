@@ -172,25 +172,26 @@
 
 > 写密钥有效期 = 从解锁到下一次锁屏/休眠/退出的时间，可能只有几分钟。**不能假设「解锁过就一直能写」**；`pending` 落盘不是可选项，是刚需。
 
-### 11.3 落盘兜底工作流（逐条，非批量）
-Agent 标准写入动作改为四步，粒度是「一条记忆」：
-1. **先落盘**：把待写内容存为 pending（如 `ops/pending-write` + `flush-pending` 机制）生成 pending 记录；
-2. **再写**：用**同样**的 `content` / `project_id` / `category` / `user_id` / `source_agent` / `session_id` 调 `write_memory`；
-3. **成功后**：删掉对应 pending；
-4. **被拒后**：pending **保留**（不删），如实告知「请在安全页解锁写密钥」；解锁后统一重放，**不手工重打一遍**（避免重复条目）。
+### 11.3 落盘兜底工作流（内核自动，Agent 不做手工缓存）
+2026-12-23 口径统一：**缓存、加密、重放、清缓存全由内核完成，Agent 侧不再自建手工 pending 文件**。标准动作只有一条：
 
-> 为什么逐条落盘：锁屏/休眠会在任意时刻清掉写密钥，批量写到一半被锁屏打断会丢失后半。逐条落盘最多丢当前这一条，且能精确重放。覆盖 `E_L0_LOCKED` / 锁屏 / 休眠 / 应用重启 / 进程崩溃 / 会话中断 / 网络中断 七种失败，且**不依赖任何内核改动**。
+1. 调 `get_write_status` 探锁，返回 `{l0_unlocked, writeDek_present, pending_count}`，不返回密钥材料；
+2. `l0_unlocked=true` → 直接调 `write_memory` 入库；
+3. `l0_unlocked=false` 或撞到 `E_L0_LOCKED` → 调 `write_memory` 后由内核逐条加密暂存并回执 `status=pending` + `pending_id`（明确未落库、绝不伪造 `mem_id`），如实告知「请在安全页解锁写密钥」，**不改内容、不重试、不手工重打**；
+4. 解锁写密钥后，主进程立即重放加密缓存（解锁 IPC 先返回，重放排在下一事件循环，避免解锁页卡顿）；每条 `coreWrite` 成功后立刻 `unlink` 对应缓存文件并写 `pending_replay` 审计（含 `mem_id`）——**是否入库以 `pending_replay` 审计为准**。
+
+落点与安全边界：`FilePendingStore` 把队列持久化到 `<dataRoot>/pending/pending-<id>.json`，AES-256-GCM 静态加密，密钥 `pending.key`（0600）同目录；无加密器时拒绝写盘，绝不回退明文。采集守护分片同口径：`<dataRoot>/collect-daemon/pending/*.json` 密文分片由 `drainDaemonPending` 在解锁后与状态轮询时入库，全部成功才删整片。
+
+> 为什么逐条落盘、逐条清缓存：锁屏/休眠会在任意时刻清掉写密钥；内核逐条暂存最多留一条未入库，解锁后逐条重放、成功即删，不会因中途再锁丢掉后半，也不会重复入库。覆盖 `E_L0_LOCKED` / 锁屏 / 休眠 / 应用重启 / 进程崩溃 / 会话中断 / 网络中断七种失败。重放失败保留条目并记 `attempts`/`last_error`/退避窗口，连续 5 次后跳过待人工「再试一次」或「丢弃这条写入」。
 
 ### 11.4 写前探锁（预防）
-`GET /health` 类探针与只读工具 **`get_write_status`**（批次44-D4 已落地：`L0Port.isWriteUnlocked()` + 内核 pending 队列）可在写前读一次锁状态，返回 `{l0_unlocked, writeDek_present, pending_count}`，不返回任何密钥材料；`l0_unlocked=false` 就**不发起写入**、直接提示解锁。与 §11.3 兜底**两者都要**：探锁是「少撞锁」，pending 是「撞了也不丢」。
-
-> **内核侧兜底（批次44-D4 补强）**：即使 Agent 未探锁直接写入，MCP 的 `write_memory` 在 `E_L0_LOCKED` 时会**逐条暂存**到 pending 队列并回执 `status=pending`（明确未落库、绝不伪造 `mem_id`）；解锁后由 `get_write_status` 或下一次成功写入**自动重放**落库，无需人工重打。桌面可注入 `FilePendingStore` 把队列持久化到 `pending/` JSON，进程重启也不丢。§11.3 的 Agent 侧「先落盘」仍建议保留，两层互补、互不替代。
+只读工具 **`get_write_status`**（`L0Port.isWriteUnlocked()` + 内核 pending 队列）可在写前读一次锁状态；`l0_unlocked=false` 应提示解锁，若仍需沉淀则照 §11.3 第 3 步让内核入队，不要自行写缓存文件。探锁是「少撞锁」，内核 pending 是「撞了也不丢」，两者都用；旧口径「解锁后由 `get_write_status` 或下一次成功写入才重放」已作废——解锁动作本身即触发重放，轮询（60s 节流）与下一次 MCP 成功写入只是兜底。
 
 ### 11.5 Agent 侧铁律
-1. 写入前**先落盘**，永远不要「直接写、失败了再说」；
+1. 只用 `write_memory` 沉淀，缓存交给内核（未解锁回执 `status=pending` 就是已安全暂存）；**禁止自造缓存文件**；
 2. `short_low_signal` / `filtered` → 改内容；`E_L0_LOCKED` → 去解锁，**不改内容**；
-3. 被拒时**如实告知 + 保留 pending + 给出解锁指引**；绝不谎称已写、绝不丢弃内容、**绝不反复重试**（重试无用，锁不会自己解开）；
-4. 解锁后由重放机制统一重放，**不手工重打一遍**。
+3. 被拒时**如实告知 + 保留内核 pending + 给出解锁指引**；绝不谎称已写、绝不丢弃内容、**绝不反复重试**（重试无用，锁不会自己解开）；
+4. 解锁后由内核自动重放并清缓存，**不手工重打一遍**；核实入库看 `pending_replay` 审计，不看界面猜。
 
 ## 12. 会话交接（Phase 2/P1，2026-12-07）
 

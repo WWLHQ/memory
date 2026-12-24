@@ -4076,6 +4076,18 @@ status: draft
 > B 效果：7 项均有专属行为断言；B-04/Q-02 同时覆盖失败不提交与重启不复活，B-16 覆盖写盘失败回滚及成员同步独立失败，B-21/B-22 覆盖 2401 条超窗口场景，R-08 覆盖多账号零 owner fail-closed。
 > C 变异：将 `src/core/memagent/mcpSessionTools.ts` 的 `has_more: page.hasMore` 临时改为 `has_more: false`，B-22 用例「超过旧 2400 条扫描窗口后仍返回真实 total、has_more 与精确分页」在 `mcpSessionTools.test.ts:161` 红灯（expected false to be true）；原样恢复后该文件 17/17 绿灯。
 
+## 批次176（2026-12-23）· 加密缓存解锁重放统一口径 + 采集守护分片接线
+
+| 改动 | 代码落点 | 定向测试 |
+|---|---|---|
+| 同步 §11.3/§11.4/§11.5：删除 Agent 侧手工 pending 文件流程，统一为内核加密队列（写前探锁 → 已解锁直接入库 / 未解锁加密暂存 → 解锁自动重放 → 入库即清缓存 → `pending_replay` 审计） | `specs/接入Agent行为规范.md:175-193` | `electron/__tests__/pendingReplay.test.ts`「接入规范已同步为内核缓存口径」 |
+| `getDrainDaemonPending` 延迟注入（collectorService 晚于 L0 IPC 创建），解锁与 60s 节流轮询都触发 `collect-daemon/pending/*.json` 密文分片入库，全成功才删片 | `electron/ipc/l0Ipc.ts:64-65,78,152-180,458-462`、`electron/main.ts:1215-1232,2532-2536,2924` | `electron/__tests__/pendingReplay.test.ts`「解锁后采集守护分片重放 + 解锁页不卡顿」4 例 |
+| 解锁页不卡顿：解锁 IPC 先返回，两类缓存排在 150ms 后入库；`replayPending` 逐条之间 `setImmediate` 让出事件循环 | `electron/ipc/l0Ipc.ts:114-116,168-179` | 同上「解锁 IPC 只调度延迟重放，不同步 await 重放」+「逐条重放之间让出事件循环」 |
+
+> A 影响面：仅触及 L0 IPC 解锁重放接线、main.ts 启动装配、接入规范与定向契约测试；全量快闸通过（typecheck、oxlint、test:tools 72/72、code:index:check、check:no-demo、check:test-noise、全量 vitest）。
+> B 效果：解锁后 MCP pending 队列与采集守护密文分片都自动入库并清缓存；解锁 IPC 不等待重放，逐条让出保持主进程响应。
+> C 变异：删 `l0Ipc.ts` 解锁分支的 `drainDaemonShards(why);` → `pendingReplay.test.ts` 1/10 红灯，cp 还原后 10/10 绿灯，sha256 前后一致。
+
 ## 批次177（2026-12-24）· WorkBuddy 重复复盘根治（真实用户轮次边界 + 卡前后正文合并 + 非 strict 只审计）
 
 | 改动 | 代码落点 | 定向测试 |

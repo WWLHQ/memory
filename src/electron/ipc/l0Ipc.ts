@@ -62,6 +62,8 @@ export interface L0IpcDeps {
   L0_BLOBS_MAX_IDS: number;
   getLlmGateway: () => LlmGatewayProvider | null;
   getPendingRecoveryCard: () => { fingerprint: string; text: string } | null;
+  /** 采集守护加密分片入库（collectorService 晚于本模块创建，故用 getter 延迟取） */
+  getDrainDaemonPending?: () => ((why: string) => Promise<void>) | undefined;
 }
 
 /**
@@ -74,7 +76,7 @@ export function registerL0Ipc(deps: L0IpcDeps): void {
     issueRecoveryCard, exportPendingRecoveryCard, reconcileRefineQueueDir, gateRuntime,
     vault, collectorVector, pendingStore, pendingStoreKind,
     storage, l0Store, l0BackupStore, tenantTriple, getHomeServerRef, L0_DB_PATH, L0_BLOBS_MAX_IDS,
-    getLlmGateway, getPendingRecoveryCard,
+    getLlmGateway, getPendingRecoveryCard, getDrainDaemonPending,
   } = deps;
   /** 查阅会话必须属于当前登录账号（管理员也不能借用他人会话；直接查阅请用管理密码） */
   const assertOwner = async (l0SessionId: unknown, ctx: TenantContext, channel: string): Promise<string> => {
@@ -112,6 +114,8 @@ export function registerL0Ipc(deps: L0IpcDeps): void {
   const replayPending = async (why: string, identity?: PendingIdentity): Promise<PendingFlushResult> => {
     try {
       const r = await pendingReplayer.flush(async (it) => {
+        // 逐条之间让出事件循环：大队列重放不长时间独占主进程，解锁页/IPC 保持响应。
+        await new Promise<void>((resolve) => setImmediate(resolve));
         const reqId = `req_preplay_${ulid()}`;
         const account = {
           user_id: it.created_by ?? tenantTriple.user_id,
@@ -149,10 +153,29 @@ export function registerL0Ipc(deps: L0IpcDeps): void {
       return { flushed: 0, failed: 0, skipped: 0, deferred: 0 };
     }
   };
+  /** 采集守护加密分片入库；失败只留日志，分片保留待下轮，绝不影响解锁成功。 */
+  const drainDaemonShards = (why: string): void => {
+    const drain = getDrainDaemonPending?.();
+    if (!drain) return;
+    void drain(why).catch((e) => {
+      actionLog('l0', 'daemon-pending-replay-error', { why, error: String((e as Error)?.message ?? e) }, { level: 'warn' });
+    });
+  };
+  /**
+   * 解锁页不卡顿：写密钥解锁 IPC 先返回，两类加密缓存（MCP pending 队列 + 采集守护分片）
+   * 统一排到下一事件循环再入库。150ms 让解锁页拿到回执并完成首帧刷新，随后逐条让出执行。
+   * 解锁是进程级动作（写密钥全进程共享），这里重放全部账户是预期行为，不传 identity。
+   */
+  const UNLOCK_REPLAY_DELAY_MS = 150;
+  let unlockReplayTimer: ReturnType<typeof setTimeout> | undefined;
   const replayIfUnlocked = (why: string): void => {
     if (!vault.isWriteUnlocked()) return;
-    // 解锁是进程级动作（写密钥是全进程共享的），这里重放全部账户是预期行为，不传 identity。
-    void replayPending(why);
+    if (unlockReplayTimer) clearTimeout(unlockReplayTimer);
+    unlockReplayTimer = setTimeout(() => {
+      unlockReplayTimer = undefined;
+      void replayPending(why);
+      drainDaemonShards(why);
+    }, UNLOCK_REPLAY_DELAY_MS);
   };
   /**
    * 批次148（RISK-03）：由状态轮询触发的重放要做节流。
@@ -434,6 +457,8 @@ export function registerL0Ipc(deps: L0IpcDeps): void {
     if (vault.isWriteUnlocked() && Date.now() - lastPollReplayAt >= POLL_REPLAY_MIN_INTERVAL_MS) {
       lastPollReplayAt = Date.now();
       await replayPending('status_poll', isAdmin ? undefined : identity);
+      // 兜底：覆盖解锁发生在本进程重启前、采集分片遗留到本轮的场景
+      drainDaemonShards('status_poll');
     }
     // 批次148（BUG-01）：经 pendingReplayer 的带锁快照读，不再直连 store.list()——
     // 读与 enqueue/flush 交错会把正在写入的条目当损坏隔离。

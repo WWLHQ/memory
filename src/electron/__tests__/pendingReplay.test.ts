@@ -124,3 +124,44 @@ describe('MCP 入队留痕：pending_enqueue 审计（两端）', () => {
     }
   });
 });
+
+describe('解锁后采集守护分片重放 + 解锁页不卡顿（2026-12-23）', () => {
+  it('解锁 IPC 只调度延迟重放，不同步 await 重放，两类缓存一起入库', () => {
+    const s = main();
+    const block = between(s, '/** 采集守护加密分片入库', 'const POLL_REPLAY_MIN_INTERVAL_MS');
+    expect(block).not.toBe('');
+    expect(block).toMatch(/getDrainDaemonPending\?\.\(\)/);
+    expect(block).toMatch(/UNLOCK_REPLAY_DELAY_MS/);
+    expect(block).toMatch(/setTimeout\(\(\) => \{/);
+    expect(block).toMatch(/void replayPending\(why\)/);
+    expect(block).toMatch(/drainDaemonShards\(why\)/);
+    // 解锁 handler 内不允许 await 重放
+    const unlock = between(s, 'handleIpc(IPC.l0WriteUnlock', 'handleIpc(IPC.l0WriteUnlocked');
+    expect(unlock).not.toMatch(/await replayPending/);
+    expect(unlock).not.toMatch(/await drainDaemonShards/);
+  });
+
+  it('main.ts 延迟注入 collector.drainDaemonPending，逐条重放之间让出事件循环', () => {
+    const s = main();
+    expect(s).toMatch(/let collectorDrainDaemonPending: \(\(why: string\) => Promise<void>\) \| undefined;/);
+    expect(s).toMatch(/collectorDrainDaemonPending = collector\.drainDaemonPending;/);
+    expect(s).toMatch(/registerL0Ipc\(l0Vault, collectorVector, mcpPendingStore, \(\) => pendingStoreKind, \(\) => collectorDrainDaemonPending\)/);
+    const replay = between(s, 'const replayPending = async', 'const drainDaemonShards =');
+    expect(replay).toMatch(/setImmediate\(resolve\)/);
+  });
+
+  it('状态轮询兜底触发采集分片重放，且 60s 节流分支内位于 pendingReplayer.snapshot 之前', () => {
+    const block = between(main(), 'handleIpc(IPC.l0PendingWrites', 'handleIpc(IPC.l0SplitPreview');
+    expect(block).toMatch(/drainDaemonShards\('status_poll'\)/);
+    expect(block.indexOf("drainDaemonShards('status_poll')")).toBeLessThan(block.indexOf('pendingReplayer.snapshot('));
+  });
+
+  it('接入规范已同步为内核缓存口径，不再要求 Agent 手工落 pending 文件', () => {
+    const s = read('specs/接入Agent行为规范.md');
+    expect(s).toMatch(/内核自动，Agent 不做手工缓存/);
+    expect(s).toMatch(/禁止自造缓存文件/);
+    expect(s).toMatch(/collect-daemon\/pending/);
+    expect(s).not.toMatch(/ops\/pending-write/);
+    expect(s).not.toMatch(/§11\.3 的 Agent 侧「先落盘」仍建议保留/);
+  });
+});

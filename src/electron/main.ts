@@ -1217,6 +1217,7 @@ function registerL0Ipc(
   collectorVector: JsVectorBackend,
   pendingStore: PendingStore,
   pendingStoreKind: () => 'file' | 'memory' = () => 'file',
+  getDrainDaemonPending?: () => ((why: string) => Promise<void>) | undefined,
 ): void {
   registerL0IpcImpl({
     handleIpc, requireAdmin, requireSession, l0Fail, actionLog,
@@ -1227,6 +1228,7 @@ function registerL0Ipc(
     L0_DB_PATH, L0_BLOBS_MAX_IDS,
     getLlmGateway: () => llmGateway,
     getPendingRecoveryCard: () => pendingRecoveryCard,
+    getDrainDaemonPending,
   });
 }
 
@@ -2529,7 +2531,10 @@ async function bootstrap(): Promise<void> {
     }, { level: 'error' });
     pendingStoreKind = 'memory';
   }
-  registerL0Ipc(l0Vault, collectorVector, mcpPendingStore, () => pendingStoreKind);
+  // 采集守护服务在下方创建（晚于 L0 IPC 注册），用 getter 延迟注入其加密分片入库口：
+  // 解锁写密钥后立即重放 collect-daemon/pending/*.json，成功即删分片。
+  let collectorDrainDaemonPending: ((why: string) => Promise<void>) | undefined;
+  registerL0Ipc(l0Vault, collectorVector, mcpPendingStore, () => pendingStoreKind, () => collectorDrainDaemonPending);
   // 批次37-B：首启向导通道（登录之前用，不带会话）
   registerSetupIpc(l0Vault, staticPort);
   registerLegacyIpc();
@@ -2919,6 +2924,7 @@ async function bootstrap(): Promise<void> {
     env: process.env,
     platform: process.platform,
   });
+  collectorDrainDaemonPending = collector.drainDaemonPending;
   const { reconciler, buildSources, defaultSessionVisibility } = collector;
 
   // ── 网页对话导出域（批次165：抽到 ./ipc/webchatIpc.ts，接线与口径不变）────────────
