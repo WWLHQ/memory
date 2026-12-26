@@ -27,6 +27,14 @@
   <p>读取当前页面已显示的对话，直接写入应用的「导出和同步目录」，采集器会自动入库；本机服务不可用时兜底存到浏览器下载目录。</p>
   <div id="host" class="dim">正在检查本机接收服务…</div>
   <div id="lastAuto" class="dim">正在读取最近一次自动检查…</div>
+  <div id="downloadDirRow" style="margin:0 0 8px;padding:7px 8px;border-radius:6px;background:#f3f4f6;font-size:12px">
+    <label for="downloadSubdir">兜底下载子目录（相对浏览器下载目录）：</label>
+    <div style="display:flex;gap:6px;margin-top:4px">
+      <input id="downloadSubdir" type="text" style="flex:1;min-width:0;padding:4px 6px;border:1px solid #d1d5db;border-radius:4px" placeholder="chat-exports" />
+      <button id="saveDownloadSubdir" type="button" style="width:auto;margin:0;padding:4px 10px">保存</button>
+    </div>
+    <div id="downloadDirHint" class="dim" style="margin-top:4px"></div>
+  </div>
   <button id="exportCurrent" class="primary" type="button">导出当前对话</button>
   <button id="exportAll" type="button">导出所有已打开的对话</button>
   <button id="exportHistory" type="button">导出全部历史对话（遍历侧栏）</button>

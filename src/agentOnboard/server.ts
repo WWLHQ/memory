@@ -16,10 +16,11 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createHash } from 'node:crypto';
 import {
-  chmodSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync,
+  chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { atomicWriteFileSync } from '../core/memagent/atomicFile.ts';
 import { AgentOnboardService, type AgentProbe, type AuditEntry, type DiscoverInput } from './service.ts';
 import { createHostAgentProbe } from './probe.ts';
 import { createOriginPolicy, rejectUntrustedOrigin, rejectUntrustedHost, applyCorsHeaders } from '../shared/localOrigin.ts';
@@ -54,33 +55,10 @@ function safeDecode(raw: string): string {
   }
 }
 
-/** 同步原子写：写 tmp → fsync → rename → 目录 fsync（平台不支持目录 fsync 时尽力而为）。 */
+/** 原子写：批次178（QUAL-02 残留）收敛到 atomicFile.ts 唯一实现（唯一临时名 + fsync + 失败清理 + 目录 fsync）。 */
 function writeFileAtomic(file: string, text: string): void {
   mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  try {
-    writeFileSync(tmp, text, { encoding: 'utf8', mode: 0o600 });
-    const fd = openSync(tmp, 'r+');
-    try {
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    renameSync(tmp, file);
-    try {
-      const dirFd = openSync(dirname(file), 'r');
-      try {
-        fsyncSync(dirFd);
-      } finally {
-        closeSync(dirFd);
-      }
-    } catch {
-      // Windows 等平台不支持目录 fsync：文件级 fsync 已生效
-    }
-  } catch (e) {
-    try { unlinkSync(tmp); } catch { /* 临时文件清不掉不覆盖主错误 */ }
-    throw e;
-  }
+  atomicWriteFileSync(file, text, { mode: 0o600 });
 }
 
 /**

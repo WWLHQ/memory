@@ -9,15 +9,10 @@ import { useState } from 'react';
 import { useHostTheme } from '../shared/hostTheme.ts';
 import { WebchatAutoCard, type WebchatAutoSummary } from './WebchatAutoCard.tsx';
 import { WebChatExportCard } from '../AgentOnboard/WebChatExportCard.tsx';
+import { ExportRepairPanel } from './ExportRepairPanel.tsx';
 import { DesktopAppsCard } from './DesktopAppsCard.tsx';
 import '../shared/afPage.css';
 import '../shared/connPage.css';
-
-/** 时间显示：无值写人话，不用破折号冒充读数 */
-function fmt(ts: number | null): string {
-  if (!ts) return '还没有采过';
-  return new Date(ts).toLocaleString('zh-CN', { hour12: false });
-}
 
 /** 页面级动作 = 真点下方卡片里的真实按钮（不复制业务逻辑，回执由卡片原样显示） */
 function clickIn(testid: string) {
@@ -34,10 +29,14 @@ export function WebOnboardPage() {
   const need = s ? s.needRelogin + s.failed : 0;
   const okSites = live && s ? Math.max(0, s.sites - need) : null;
   const needLabels = s?.needReloginLabels ?? [];
-  const checkCount = (s?.dir && !s?.dirError ? 1 : 0) + (s?.lastAt ? 1 : 0) + (live ? 1 : 0) + (live && (s?.sites ?? 0) > 0 ? 1 : 0);
   const runTop = () => {
     setTab(0);
     setTimeout(() => clickIn('wa-run-btn'), 80);
+  };
+  // 缺角色 → 跳到自动采集页签并定位站点选择器配置
+  const checkSelectors = () => {
+    setTab(0);
+    setTimeout(() => document.querySelector('[data-testid="wa-sites"]')?.scrollIntoView({ behavior: 'smooth' }), 80);
   };
   // 2026-12-10 用户要求：插件导出设置独立成页签，自带插件导出卡不再挤在「导出与修复」里
   const panes: Array<{ key: 'auto' | 'sites' | 'import' | 'export' | 'plugin' | 'apps'; label: string; num?: number }> = [
@@ -131,57 +130,7 @@ export function WebOnboardPage() {
           <WebchatAutoCard key={`import-${reloadKey}`} onSummary={setSum} pane="import" />
         </div>
         <div hidden={tab !== 3}>
-          <div className="wa-grid">
-            <div className="stack">
-              <section className="card" data-testid="webonboard-export-steps">
-                <div className="card-hd"><h2>接入三步</h2><span className="badge">真实回执</span></div>
-                <div className="card-bd">
-                  <div className="diag-row"><span className="badge">1</span><span>安装浏览器扩展</span><button className="btn xs" type="button" onClick={() => clickIn('webchat-ext-open-folder')}>打开扩展目录</button></div>
-                  <div className="diag-row"><span className="badge">2</span><span>设置导出目录</span><button className="btn xs" type="button" onClick={() => clickIn('webchat-open-dir')}>打开目录</button></div>
-                  <div className="diag-row"><span className="badge">3</span><span>扫描并生成导入包</span><button className="btn xs primary" type="button" onClick={() => clickIn('webchat-trigger-now')}>开始扫描</button></div>
-                </div>
-              </section>
-              <section className="card" data-testid="webonboard-checks">
-                <div className="card-hd"><h2>完整性核对</h2><span className="badge">已取数 {checkCount} / 5</span><span className="right"><button className="btn xs" type="button" onClick={() => clickIn('webchat-audit-run')}>重新核对</button></span></div>
-                <div className="card-bd">
-                  <div className="diag-row"><span className={`badge ${s?.dir && !s?.dirError ? 'ok' : 'warn'}`}>{s?.dir && !s?.dirError ? '通过' : '未通过'}</span><span>导出目录可写</span><b>{s?.dir ?? '未读取'}</b></div>
-                  <div className="diag-row"><span className={`badge ${s?.lastAt ? 'ok' : 'warn'}`}>{s?.lastAt ? '通过' : '未取数'}</span><span>有最近导入回执</span><b>{s?.lastAt ? fmt(s.lastAt) : '未记录'}</b></div>
-                  <div className="diag-row"><span className={`badge ${live ? 'ok' : 'warn'}`}>{live ? '通过' : '未取数'}</span><span>去重口径可读</span><b>{live ? `${s?.skipped ?? 0} 条跳过` : '未取数'}</b></div>
-                  <div className="diag-row"><span className={`badge ${live && (s?.sites ?? 0) > 0 ? 'ok' : 'warn'}`}>{live && (s?.sites ?? 0) > 0 ? '通过' : '未取数'}</span><span>来源站点可识别</span><b>{live ? `${s?.sites ?? 0} 站` : '未取数'}</b></div>
-                  <div className="diag-row"><span className="badge warn">未取数</span><span>待处理文件数</span><b>接口未提供</b></div>
-                  <div className="note" style={{ marginTop: 7 }}>未取数的项不冒充通过；只清已导入的旧 JSON。</div>
-                </div>
-              </section>
-              <section className="card" data-testid="webonboard-accept">
-                <div className="card-hd"><h2>验收</h2><span className="right mini">写入后可在层级页查看来源</span></div>
-                <div className="card-bd">
-                  <div className="row"><button className="btn sm primary" type="button" onClick={() => clickIn('webchat-trigger-now')}>写入并验收</button><a className="btn sm" href="../layered.html">去层级页查看</a><span className="mini">写入前仍可取消</span></div>
-                </div>
-              </section>
-            </div>
-            <aside className="rail">
-              <section className="card">
-                <div className="card-hd"><h2>导出目录</h2><span className={`badge ${s?.dir && !s?.dirError ? 'ok' : 'warn'}`}>{s?.dir && !s?.dirError ? '可写' : '未确认'}</span></div>
-                <div className="card-bd">
-                  <div className="endpoint"><span>{s?.dir ?? '未读取'}</span></div>
-                  <dl className="kv" style={{ marginTop: 7 }}>
-                    <dt>待处理</dt><dd>未取数（导出卡回执）</dd>
-                    <dt>最近写入</dt><dd>{s?.lastAt ? fmt(s.lastAt) : '还没有采过'}</dd>
-                    <dt>本轮新导出</dt><dd>{live ? `${s?.exported ?? 0} 个会话文件（非入库数）` : '未取数'}</dd>
-                  </dl>
-                  <div className="row" style={{ marginTop: 8 }}>
-                    <button className="btn sm" type="button" data-testid="webonboard-open-dir" disabled={!s?.available || !s?.dir} onClick={() => clickIn('wa-export-dir-open')}>打开导出目录</button>
-                  </div>
-                </div>
-              </section>
-              <section className="card">
-                <div className="card-hd"><h2>修复建议</h2></div>
-                <div className="card-bd">
-                  <dl className="kv"><dt>缺时间</dt><dd>扩展重新导出，保留原始时间</dd><dt>缺角色</dt><dd>检查站点选择器</dd><dt>ID 冲突</dt><dd>不合并，转为人工确认</dd></dl>
-                </div>
-              </section>
-            </aside>
-          </div>
+          <ExportRepairPanel active={tab === 3} summary={sum} onCheckSelectors={checkSelectors} />
         </div>
         {/* 插件导出设置：自带插件导出卡独立页签（2026-12-10 用户要求） */}
         <div hidden={tab !== 4} data-testid="webonboard-pane-plugin">

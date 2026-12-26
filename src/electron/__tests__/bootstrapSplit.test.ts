@@ -1,13 +1,13 @@
 // 批次165（QUAL-07 第六批）：从 main.ts 抽出的采集服务 / 会话 IPC / 反思装配三个域的行为契约。
 // 假 deps + 真实临时目录：验证门禁、游标/回填状态、审计与采集触发真按原语义执行。
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { IPC } from '../ipcChannels.ts';
 import { classifiedPath } from '../../shared/dataLayout.ts';
-import { createCollectorService, type CollectorServiceDeps } from '../collectorService.ts';
+import { CHAT_EXPORTS_DEFAULT_DIR, createCollectorService, type CollectorServiceDeps } from '../collectorService.ts';
 import { createSessionAudit } from '../sessionAudit.ts';
 import { registerSessionIpc, type SessionIpcDeps } from '../ipc/sessionIpc.ts';
 import { registerReflectWiring, type ReflectWiringDeps } from '../ipc/reflectWiring.ts';
@@ -163,13 +163,29 @@ describe('批次165：collectorService（采集接线 + 会话回填抽出）', 
     const h = await collectorHarness();
     const s0 = h.svc.buildSources();
     const webchat = s0.find((s) => s.name === 'webchat-export');
-    expect(webchat?.dir).toBe(join(h.root, 'chat-exports'));
+    // 默认采集路径 = AI对话归档（用户 2026-12-26 指定）
+    expect(webchat?.dir).toBe(CHAT_EXPORTS_DEFAULT_DIR);
     h.svc.setChatExportsDir(join(h.root, 'new-exports'));
     expect(h.svc.getChatExportsDir()).toBe(join(h.root, 'new-exports'));
     const s1 = h.svc.buildSources();
     expect(s1.find((s) => s.name === 'webchat-export')?.dir).toBe(join(h.root, 'new-exports'));
     const rotated = h.svc.buildSources(1);
     expect(rotated.map((s) => s.name)).toEqual([...s1.slice(1), s1[0]].map((s) => s.name));
+  });
+
+  it('采集默认目录缺失 → 不自动创建；chat-exports.json 显式指定的目录优先', async () => {
+    const missing = join(tempRoot('mam-col-missing-'), 'AI对话归档');
+    const h1 = await collectorHarness({ defaultChatExportsDir: missing });
+    expect(h1.svc.getChatExportsDir()).toBe(missing);
+    expect(existsSync(missing)).toBe(false); // 缺目录不擅自建，交给接入页引导用户指定
+    expect(h1.svc.buildSources().find((s) => s.name === 'webchat-export')?.dir).toBe(missing);
+
+    const h2 = await collectorHarness();
+    const explicit = join(h2.root, 'my-exports');
+    mkdirSync(dirname(classifiedPath(h2.root, 'chat-exports.json')), { recursive: true });
+    writeFileSync(classifiedPath(h2.root, 'chat-exports.json'), JSON.stringify({ dir: explicit }), 'utf8');
+    const svc2 = await createCollectorService({ ...h2.deps, defaultChatExportsDir: join(h2.root, 'default-not-used') });
+    expect(svc2.getChatExportsDir()).toBe(explicit);
   });
 
   it('detectedAgentNames：并入去重且能给 buildSources 当白名单', async () => {

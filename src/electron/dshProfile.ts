@@ -8,8 +8,9 @@
 // 本文件不引 YAML 依赖：patch 结构固定且简单，文本级改写更可控（只碰本服务条目，用户其它行原样保留）。
 import {
   copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
-  renameSync, rmSync, unlinkSync, writeFileSync,
+  rmSync, unlinkSync,
 } from 'node:fs';
+import { atomicWriteFileSync } from '../core/memagent/atomicFile.ts';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import type { McpWireState } from '../agentOnboard/mcpClients.ts';
@@ -120,13 +121,12 @@ function pruneBackups(path: string): void {
   }
 }
 
-/** 备份 + 临时文件 + rename 原子替换（与 mcpClients 的写入路径同口径，此处自带一份以避开循环依赖） */
+/** 备份 + 原子替换（批次178 QUAL-02 残留：写盘收敛到 atomicFile.ts 唯一实现，自带 fsync 与失败清理） */
 function writeFileAtomic(
   path: string, text: string, now: number,
 ): { ok: true; backupPath?: string } | { ok: false; error: string } {
   const existed = existsSync(path);
   let backupPath: string | undefined;
-  const tmp = `${path}.tmp-${process.pid}-${Date.now()}`;
   try {
     mkdirSync(dirname(path), { recursive: true });
     if (existed) {
@@ -134,10 +134,8 @@ function writeFileAtomic(
       backupPath = `${path}.bak-${stamp}`;
       copyFileSync(path, backupPath);
     }
-    writeFileSync(tmp, text, 'utf8');
-    renameSync(tmp, path);
+    atomicWriteFileSync(path, text);
   } catch (e) {
-    try { rmSync(tmp, { force: true }); } catch { /* 已不存在或被占用：忽略 */ }
     return { ok: false, error: `写入失败：${String((e as Error)?.message ?? e)}` };
   }
   pruneBackups(path);

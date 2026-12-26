@@ -53,7 +53,7 @@ function item(seq: number, content: string) {
   return { seq, content, agent: 'claude', hash: `h${seq}`, category: 'context', key: `k${seq}` };
 }
 
-async function harness(opts: { vaultSetup?: boolean } = {}) {
+async function harness(opts: { vaultSetup?: boolean; onSessionsCollected?: (ids: string[]) => void | Promise<void> } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'mam-colrec-'));
   roots.push(root);
   const actionLogs: Array<{ scope: string; action: string; data?: Record<string, unknown>; level?: string }> = [];
@@ -100,6 +100,7 @@ async function harness(opts: { vaultSetup?: boolean } = {}) {
     platform: 'linux',
     scanSessionLogs: m.scanImpl as never,
     sleep: async () => {},
+    ...(opts.onSessionsCollected ? { onSessionsCollected: opts.onSessionsCollected } : {}),
   };
   const svc = await createCollectorService(deps);
   services.push(svc);
@@ -339,5 +340,40 @@ describe('批次166/167：collectorService reconciler 真实链路（真实 core
     expect(recovered?.data).toMatchObject({ prevFails: 6 });
     const saved = JSON.parse(readFileSync(join(h.root, 'collector-cursor.json'), 'utf8')) as { cursor: Record<string, unknown> };
     expect(saved.cursor).toEqual({ claude: { offset: 800 } });
+  });
+
+  it('采集成功即回调 onSessionsCollected（采集一次触发一次）；回调失败只记日志、不阻断采集与游标', async () => {
+    const seen: string[][] = [];
+    const h = await harness({ onSessionsCollected: (ids) => { seen.push([...ids]); } });
+    m.scanImpl.mockResolvedValueOnce(scanOf({
+      collected: 1,
+      items: [item(1, FACT_A)],
+      turns: [{ session_key: 'k1', role: 'user', content: '用户提问', seq: 1 }],
+      cursors: { claude: { offset: 64 } },
+    }));
+    const r = await h.svc.runOnce();
+    expect(r.collected).toBe(1);
+    expect(seen).toEqual([['ses_1']]);
+    expect(h.mlogs.some((x) => x.step === 'vault-export:auto-fail')).toBe(false);
+    // 未采集到会话就不触发（采集一次才导出一次）
+    m.scanImpl.mockResolvedValueOnce(scanOf({ cursors: { claude: { offset: 128 } } }));
+    await h.svc.runOnce();
+    expect(seen).toEqual([['ses_1']]);
+
+    const h2 = await harness({
+      onSessionsCollected: async () => { throw new Error('Vault 不可写'); },
+    });
+    m.scanImpl.mockResolvedValueOnce(scanOf({
+      collected: 1,
+      items: [item(1, FACT_A)],
+      turns: [{ session_key: 'k1', role: 'user', content: '用户提问', seq: 1 }],
+      cursors: { claude: { offset: 64 } },
+    }));
+    const r2 = await h2.svc.runOnce();
+    expect(r2.collected).toBe(1);
+    expect(h2.svc.reconciler.consecutiveFails).toBe(0);
+    expect(h2.mlogs.some((x) => x.step === 'vault-export:auto-fail')).toBe(true);
+    const saved2 = JSON.parse(readFileSync(join(h2.root, 'collector-cursor.json'), 'utf8')) as { cursor: Record<string, unknown> };
+    expect(saved2.cursor).toEqual({ claude: { offset: 64 } });
   });
 });

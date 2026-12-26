@@ -1,7 +1,7 @@
 // 批次37-A 验收：L0 原数据库（独立文件）+ 记忆库抽出/回读 + browse 双源信封。
 // 三条红线在这里逐一钉死：① L0 库只收密文（明文拒收）；② 两库都不静默空库（损坏改名抛错）；
 // ③ 行说有自己的 L0、库里却没有 → 显式断链错误，绝不当空正文返回。
-import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, afterEach, describe, expect, it } from 'vitest';
@@ -469,6 +469,31 @@ describe('BUG-08：L0 items 原型键防护（2026-12-20）', () => {
       expect(await s.get('__proto__')).toBeNull();
       expect(await s.get('constructor')).toBeNull();
       s.close();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe('BUG-12（批次178 专项）：L0 库 persist 收敛到 atomicWriteFileSync', () => {
+  it('persist 失败 → 旧文件原封不动、不留 .tmp 残留、内存回滚', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'l0atomic-'));
+    const l0Path = join(dir, 'memories.l0.json');
+    try {
+      const s = new FileL0BlobStore(l0Path);
+      await s.put('m1', { envelope: ENV_A, sealed_at: 1 });
+      // 把目标路径占成目录：rename(tmp, l0Path) 稳定失败（Windows EPERM / POSIX EISDIR）
+      const held = `${l0Path}.held`;
+      renameSync(l0Path, held);
+      mkdirSync(l0Path);
+      await expect(s.put('m2', { envelope: ENV_B, sealed_at: 2 })).rejects.toThrow(/E(PERM|EISDIR|ENOTDIR)/);
+      expect(await s.get('m2')).toBeNull(); // 内存回滚，不留「内存有、磁盘没有」半态
+      expect(readdirSync(dir).filter((f) => f.startsWith('memories.l0.json.tmp-'))).toEqual([]); // 失败路径自清 tmp
+      rmSync(l0Path, { recursive: true, force: true });
+      renameSync(held, l0Path);
+      s.close();
+      const reopened = new FileL0BlobStore(l0Path);
+      expect(await reopened.count()).toBe(1);
+      expect((await reopened.get('m1'))?.envelope).toBe(ENV_A);
+      reopened.close();
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

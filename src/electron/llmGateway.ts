@@ -15,6 +15,7 @@ import { layerBand, layerSpecOf, type RefineLayer } from '../core/memagent/layer
 import { REFINE_MAX_ENGINES_PER_CALL } from '../core/memagent/refineQueue.ts';
 import { UNSET_PROXY_ACCOUNTING, proxyModelMeta, type ProxyAccounting } from '../shared/proxyAccounting.ts';
 import { UNSET_MANUAL_BILLING, normalizeManualBilling, type ManualBilling } from '../shared/billing.ts';
+import { isPeakHours } from '../shared/llmPeakHours.ts';
 
 // ── 配置与密钥落盘（数据根，随迁移白名单走）────────────────────────────────────
 
@@ -63,6 +64,12 @@ export interface LlmEngineConfig {
    * 与密钥（llm-keys.json）分文件，renderer 只读配置值、不接触凭据明文。
    */
   billing: ManualBilling;
+  /**
+   * 高峰时段限用（仅 DeepSeek 展示该开关；默认 true = 选中「限用」，不选「不限」）。
+   * true：北京时间 09:00–12:00 / 18:00–23:00 不参与自动精炼排队（若无其它可用引擎仍兜底）；
+   * false / undefined：全天照常按拨测延时排队。
+   */
+  peakLimit?: boolean;
 }
 
 export interface LlmGatewayConfig {
@@ -193,6 +200,7 @@ function engine(preset: LlmPreset, over: Partial<LlmEngineConfig> = {}): LlmEngi
     lastProbeAt: null,
     lastProbeOk: null,
     billing: { ...UNSET_MANUAL_BILLING },
+    ...(preset.preset === 'deepseek' ? { peakLimit: true } : {}),
     ...over,
   };
 }
@@ -251,6 +259,7 @@ function clampEngine(raw: unknown, fallback: LlmEngineConfig): LlmEngineConfig {
     lastProbeAt: numOrNull(r.lastProbeAt),
     lastProbeOk: typeof r.lastProbeOk === 'boolean' ? r.lastProbeOk : null,
     billing: normalizeManualBilling((r as { billing?: unknown }).billing ?? fallback.billing),
+    peakLimit: r.peakLimit === undefined ? fallback.peakLimit : r.peakLimit === true,
   };
 }
 
@@ -564,17 +573,25 @@ export class LlmGatewayProvider implements LlmProvider {
     return new Set(activeBlocks(this.cfg, this.nowMs()).map((b) => b.engine_id));
   }
 
-  usable(): boolean {
+  /**
+   * 自动排队候选池：熔断 + 高峰时段限用共用同一口径。
+   * 高峰限用排除 peakLimit=true 的引擎；若排除后一个都不剩，仍保留它们作兜底（不把整机打死）。
+   */
+  private autoPool(): LlmEngineConfig[] {
     const blocked = this.blockedIds();
-    return this.cfg.engines.some((e) => !blocked.has(e.id) && runnable(e, this.keys[e.id] ?? ''));
+    const all = this.cfg.engines.filter((e) => !blocked.has(e.id) && runnable(e, this.keys[e.id] ?? ''));
+    if (!isPeakHours(this.nowMs())) return all;
+    const normal = all.filter((e) => e.peakLimit !== true);
+    return normal.length > 0 ? normal : all;
+  }
+
+  usable(): boolean {
+    return this.autoPool().length > 0;
   }
 
   listModels(): ModelInfo[] {
     const out: ModelInfo[] = [];
-    const blocked = this.blockedIds();
-    for (const e of this.cfg.engines) {
-      if (blocked.has(e.id)) continue;
-      if (!runnable(e, this.keys[e.id] ?? '')) continue;
+    for (const e of this.autoPool()) {
       const meta = modelInfoOf(e);
       if (meta) out.push({ model: e.model, ...meta });
     }
@@ -595,9 +612,7 @@ export class LlmGatewayProvider implements LlmProvider {
     const now = this.nowMs();
     const blocked = activeBlocks(this.cfg, now);
     if (blocked.some((b) => b.engine_id === id)) return false; // 已在熔断中，不刷新时间
-    const remaining = this.cfg.engines.filter(
-      (e) => e.id !== id && !blocked.some((b) => b.engine_id === e.id) && runnable(e, this.keys[e.id] ?? ''),
-    );
+    const remaining = this.autoPool().filter((e) => e.id !== id);
     if (remaining.length === 0) return false; // 唯一可用引擎：宁可继续用，也不把整机打死
     const next: LlmGatewayConfig = {
       ...this.cfg,
@@ -613,8 +628,7 @@ export class LlmGatewayProvider implements LlmProvider {
 
   /** 调用顺序 = 最近拨测延时升序（未拨测排后，保持列表顺序）；同一次调用内固定 */
   private callOrder(): LlmEngineConfig[] {
-    const blocked = this.blockedIds();
-    const ready = this.cfg.engines.filter((e) => !blocked.has(e.id) && runnable(e, this.keys[e.id] ?? ''));
+    const ready = this.autoPool();
     return ready
       .map((e, i) => ({ e, i }))
       .sort((a, b) => (a.e.lastLatencyMs ?? Number.MAX_SAFE_INTEGER) - (b.e.lastLatencyMs ?? Number.MAX_SAFE_INTEGER) || a.i - b.i)
@@ -731,11 +745,13 @@ export async function testEngine(
 }
 
 /** 把拨测结果写回配置（成功/失败都记时刻与延时——失败延时有用于 UI 排障；只有成功参与排序） */
-export function applyProbeResult(cfg: LlmGatewayConfig, id: string, r: EngineTestResult): LlmGatewayConfig {
+export function applyProbeResult(
+  cfg: LlmGatewayConfig, id: string, r: EngineTestResult, now: number = Date.now(),
+): LlmGatewayConfig {
   return {
     engines: cfg.engines.map((e) =>
       e.id === id
-        ? { ...e, lastProbeOk: r.ok, lastProbeAt: Date.now(), lastLatencyMs: r.ok ? (r.latencyMs ?? null) : null }
+        ? { ...e, lastProbeOk: r.ok, lastProbeAt: now, lastLatencyMs: r.ok ? (r.latencyMs ?? null) : null }
         : e,
     ),
   };
@@ -783,6 +799,8 @@ export interface LlmEnginePatch {
   enabled?: boolean;
   baseURL?: string;
   model?: string;
+  /** 高峰时段限用开关（限用=true / 不限=false）；只改该项时其它配置不动 */
+  peakLimit?: boolean;
   /** A31-c：手工兜底配置（余额/日配额/单价）；只提交改动字段，主进程合并并写 updatedAt */
   billing?: {
     balance?: number | null;
@@ -831,6 +849,7 @@ export function mergeLlmConfig(cfg: LlmGatewayConfig, patch: LlmConfigPatch): { 
         ...cur, name: p.name ?? cur.name, enabled: p.enabled ?? cur.enabled,
         baseURL: p.baseURL === undefined ? cur.baseURL : normalizeBaseUrl(p.baseURL, presetOf(cur.id)),
         model: p.model ?? cur.model, billing: nextBilling,
+        peakLimit: p.peakLimit === undefined ? cur.peakLimit : p.peakLimit === true,
       },
       cur,
     );

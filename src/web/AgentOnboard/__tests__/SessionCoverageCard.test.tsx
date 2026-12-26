@@ -160,4 +160,175 @@ describe('SessionCoverageCard', () => {
     const msg = await screen.findByTestId('trae-import-msg');
     expect(msg.textContent).toContain('未发现 Trae CN 进程');
   });
+
+  it('Agent 对话导出：展示归档目录/份数，点导出调 agentArchive:run 并区分「同批重复 / 目录已有」', async () => {
+    const { fireEvent } = await import('@testing-library/react');
+    hostCall.mockImplementation((method: string) => {
+      if (method === 'session:coverage') {
+        return Promise.resolve({
+          ok: true, health: { sessions: 2, turns: 4 },
+          agents: [{ agent: 'workbuddy', sessions: 2, turns: 4, state: 'collecting' }],
+          collector: { running: true },
+        });
+      }
+      if (method === 'agentArchive:get') {
+        return Promise.resolve({
+          ok: true, dir: 'D:/Vault/08_Material_素材/Agent对话归档', exists: true, fileCount: 3,
+          archiveDir: 'D:/Vault/08_Material_素材/Agent对话归档', autoEnabled: false,
+        });
+      }
+      if (method === 'agentArchive:run') {
+        return Promise.resolve({
+          ok: true, written: 2, skipped: 5, skippedExisting: 1, skippedDuplicate: 4, empty: 1, rejected: 0,
+          redacted: { sessions: 1, secret: 1, path: 0, injection: 0 }, files: [], errors: [],
+        });
+      }
+      return Promise.resolve({ ok: true });
+    });
+    render(<SessionCoverageCard />);
+    await waitFor(() => expect(screen.getByTestId('agent-archive-count').textContent).toContain('已归档 3 份'));
+    expect(screen.getByTestId('agent-archive-dir').textContent).toContain('保存路径：D:/Vault/08_Material_素材/Agent对话归档');
+    expect(screen.getByTestId('agent-archive-section').textContent).toContain('D:/Vault/08_Material_素材/Agent对话归档');
+    expect(screen.getByTestId('agent-archive-section').textContent).toContain('每次采集会自动导出新采集的对话');
+    expect((screen.getByTestId('agent-archive-dir-input') as HTMLInputElement).value).toBe('D:/Vault/08_Material_素材/Agent对话归档');
+    expect((screen.getByTestId('agent-archive-auto-toggle') as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(screen.getByTestId('agent-archive-run'));
+    await waitFor(() => expect(hostCall).toHaveBeenCalledWith('agentArchive:run', ['all']));
+    await waitFor(() => expect(screen.getByTestId('agent-archive-receipt').textContent).toContain('新增 2 份'));
+    const txt = screen.getByTestId('agent-archive-receipt').textContent ?? '';
+    expect(txt).toContain('新增 2 份（其中脱敏 1 份：密钥 1 份）');
+    expect(txt).toContain('跳过 5 份：同批重复 4 份、目录已有 1 份（正文相同，未重复写入）');
+    expect(txt).toContain('无正文 1 份（没有可导出的对话内容，不算拒收）');
+    expect(txt).not.toContain('内容已存在');
+    fireEvent.click(screen.getByTestId('agent-archive-open'));
+    await waitFor(() => expect(hostCall).toHaveBeenCalledWith('agentArchive:open', []));
+  });
+
+  it('Agent 对话导出失败：显示人话原因，不出成功回执', async () => {
+    const { fireEvent } = await import('@testing-library/react');
+    hostCall.mockImplementation((method: string) => {
+      if (method === 'session:coverage') {
+        return Promise.resolve({
+          ok: true, health: { sessions: 1, turns: 2 },
+          agents: [{ agent: 'workbuddy', sessions: 1, turns: 2, state: 'collecting' }],
+          collector: { running: true },
+        });
+      }
+      if (method === 'agentArchive:get') return Promise.resolve({ ok: true, dir: 'D:/Vault/08_Material_素材/Agent对话归档', fileCount: 0 });
+      if (method === 'agentArchive:run') return Promise.resolve({ ok: false, error: '归档目录写入失败：磁盘已满' });
+      return Promise.resolve({ ok: true });
+    });
+    render(<SessionCoverageCard />);
+    fireEvent.click(await screen.findByTestId('agent-archive-run'));
+    await waitFor(() => expect(screen.getByTestId('agent-archive-err').textContent).toContain('磁盘已满'));
+    expect(screen.queryByTestId('agent-archive-receipt')).toBeNull();
+  });
+
+  it('Agent 对话导出保存路径（绝对路径可指定）与自动导出开关：保存调 agentArchive:set；可用目录选择框回填', async () => {
+    const { fireEvent } = await import('@testing-library/react');
+    let dirPath = 'D:/Vault/08_Material_素材/Agent对话归档';
+    let auto = false;
+    hostCall.mockImplementation((method: string, args: unknown[] = []) => {
+      if (method === 'session:coverage') {
+        return Promise.resolve({
+          ok: true, health: { sessions: 1, turns: 2 },
+          agents: [{ agent: 'workbuddy', sessions: 1, turns: 2, state: 'collecting' }],
+          collector: { running: true },
+        });
+      }
+      if (method === 'agentArchive:get') {
+        return Promise.resolve({
+          ok: true, dir: dirPath, exists: true, fileCount: 1, archiveDir: dirPath, autoEnabled: auto,
+        });
+      }
+      if (method === 'agentArchive:pickDir') {
+        return Promise.resolve({ ok: true, dir: 'E:/用户目录/我的Agent归档' });
+      }
+      if (method === 'agentArchive:set') {
+        const patch = (args[0] ?? {}) as { agentArchiveDir?: string; enabled?: boolean };
+        if (typeof patch.agentArchiveDir === 'string') dirPath = patch.agentArchiveDir;
+        if (typeof patch.enabled === 'boolean') auto = patch.enabled;
+        return Promise.resolve({ ok: true, dir: dirPath, archiveDir: dirPath, config: { enabled: auto } });
+      }
+      return Promise.resolve({ ok: true });
+    });
+    render(<SessionCoverageCard />);
+    const input = await screen.findByTestId('agent-archive-dir-input') as HTMLInputElement;
+    await waitFor(() => expect(input.value).toBe('D:/Vault/08_Material_素材/Agent对话归档'));
+
+    fireEvent.change(input, { target: { value: 'D:/我的归档/Agent对话' } });
+    fireEvent.click(screen.getByTestId('agent-archive-save-settings'));
+    await waitFor(() => expect(hostCall).toHaveBeenCalledWith('agentArchive:set', [{ agentArchiveDir: 'D:/我的归档/Agent对话' }]));
+    await waitFor(() => expect(screen.getByTestId('agent-archive-dir').textContent).toContain('D:/我的归档/Agent对话'));
+    expect(screen.getByTestId('agent-archive-section').textContent).toContain('D:/我的归档/Agent对话');
+
+    fireEvent.click(screen.getByTestId('agent-archive-pick-dir'));
+    await waitFor(() => expect((screen.getByTestId('agent-archive-dir-input') as HTMLInputElement).value).toBe('E:/用户目录/我的Agent归档'));
+
+    fireEvent.click(screen.getByTestId('agent-archive-auto-toggle'));
+    await waitFor(() => expect(hostCall).toHaveBeenCalledWith('agentArchive:set', [{ enabled: true }]));
+  });
+
+  it('导出时目录不存在：自动弹目录选择并保存新路径，再用新路径重新导出', async () => {
+    const { fireEvent } = await import('@testing-library/react');
+    let dirPath = 'D:/已不存在的目录';
+    let runCount = 0;
+    hostCall.mockImplementation((method: string, args: unknown[] = []) => {
+      if (method === 'session:coverage') {
+        return Promise.resolve({
+          ok: true, health: { sessions: 1, turns: 2 },
+          agents: [{ agent: 'workbuddy', sessions: 1, turns: 2, state: 'collecting' }],
+          collector: { running: true },
+        });
+      }
+      if (method === 'agentArchive:get') {
+        return Promise.resolve({ ok: true, dir: dirPath, exists: false, fileCount: 0, archiveDir: dirPath, autoEnabled: true });
+      }
+      if (method === 'agentArchive:run') {
+        runCount += 1;
+        if (runCount === 1) return Promise.resolve({ ok: false, dirMissing: true, error: '导出路径不存在，请先指定导出路径' });
+        return Promise.resolve({ ok: true, written: 1, skipped: 0, skippedExisting: 0, skippedDuplicate: 0, empty: 0, rejected: 0, redacted: { sessions: 0, secret: 0, path: 0, injection: 0 }, files: [], errors: [] });
+      }
+      if (method === 'agentArchive:pickDir') return Promise.resolve({ ok: true, dir: 'E:/新导出目录' });
+      if (method === 'agentArchive:set') {
+        const patch = (args[0] ?? {}) as { agentArchiveDir?: string };
+        if (patch.agentArchiveDir) dirPath = patch.agentArchiveDir;
+        return Promise.resolve({ ok: true, dir: dirPath, archiveDir: dirPath });
+      }
+      return Promise.resolve({ ok: true });
+    });
+    render(<SessionCoverageCard />);
+    await waitFor(() => expect(screen.getByTestId('agent-archive-dir-missing')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('agent-archive-run'));
+    await waitFor(() => expect(runCount).toBe(2));
+    expect(hostCall).toHaveBeenCalledWith('agentArchive:pickDir', []);
+    expect(hostCall).toHaveBeenCalledWith('agentArchive:set', [{ agentArchiveDir: 'E:/新导出目录' }]);
+    await waitFor(() => expect(screen.getByTestId('agent-archive-receipt').textContent).toContain('新增 1 份'));
+  });
+
+  it('Agent 对话导出保存路径失败：显示人话原因，不更新已显示路径', async () => {
+    const { fireEvent } = await import('@testing-library/react');
+    hostCall.mockImplementation((method: string) => {
+      if (method === 'session:coverage') {
+        return Promise.resolve({
+          ok: true, health: { sessions: 1, turns: 2 },
+          agents: [{ agent: 'workbuddy', sessions: 1, turns: 2, state: 'collecting' }],
+          collector: { running: true },
+        });
+      }
+      if (method === 'agentArchive:get') {
+        return Promise.resolve({
+          ok: true, dir: 'D:/Vault/08_Material_素材/Agent对话归档', exists: true, fileCount: 0,
+          archiveDir: 'D:/Vault/08_Material_素材/Agent对话归档', autoEnabled: false,
+        });
+      }
+      if (method === 'agentArchive:set') return Promise.resolve({ ok: false, error: '请填写完整的绝对路径' });
+      return Promise.resolve({ ok: true });
+    });
+    render(<SessionCoverageCard />);
+    const input = await screen.findByTestId('agent-archive-dir-input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '../outside' } });
+    fireEvent.click(screen.getByTestId('agent-archive-save-settings'));
+    await waitFor(() => expect(screen.getByTestId('agent-archive-err').textContent).toContain('绝对路径'));
+  });
 });

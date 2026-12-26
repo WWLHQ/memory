@@ -10,6 +10,9 @@
   var historyBtn = document.getElementById('exportHistory');
   var resetBtn = document.getElementById('resetExports');
   var noteEl = document.getElementById('note');
+  var subdirEl = document.getElementById('downloadSubdir');
+  var saveSubdirBtn = document.getElementById('saveDownloadSubdir');
+  var subdirHintEl = document.getElementById('downloadDirHint');
   var hasRunningTask = false;
   var WARN_TEXT = '有未完成的导出任务：后台会继续写入，关闭窗口不会中断。确定关闭吗？';
   /**
@@ -160,6 +163,22 @@
     }
   }
 
+  if (saveSubdirBtn && subdirEl) {
+    saveSubdirBtn.addEventListener('click', function () {
+      void call({ type: 'SET_DOWNLOAD_SUBDIR', value: subdirEl.value }).then(function (res) {
+        if (res && res.ok) {
+          subdirEl.value = res.downloadSubdir;
+          if (subdirHintEl) subdirHintEl.textContent = '已保存：' + res.downloadSubdir
+            + '（仅影响本机服务不可用时的兜底下载）';
+        } else if (subdirHintEl) {
+          subdirHintEl.textContent = (res && res.reason) || '保存失败，请检查输入';
+        }
+      }).catch(function (e) {
+        if (subdirHintEl) subdirHintEl.textContent = '保存失败：' + ((e && e.message) || '扩展后台未响应');
+      });
+    });
+  }
+
   currentBtn.addEventListener('click', function () {
     void run({ type: 'EXPORT_CURRENT', force: true }, '正在读取当前对话…');
   });
@@ -200,6 +219,8 @@
       + '另外每 ' + (res.refreshMinutes || 60) + ' 分钟检查一次，发现你已 ' + (res.idleSeconds || 60)
       + ' 秒没操作、且该站点距上次补跑超过 ' + (res.refreshMinGapHours || 6) + ' 小时，会自动补跑一遍历史'
       + '（补跑时页面会自己切换）。想立刻再遍历一遍就点「导出全部历史对话」。';
+    if (subdirEl && typeof res.downloadSubdir === 'string') subdirEl.value = res.downloadSubdir;
+    if (subdirHintEl) subdirHintEl.textContent = '浏览器不允许扩展改绝对下载目录，这里只能指定下载目录里的子文件夹。';
     hasRunningTask = res.runningCount > 0;
     showHost(res.host);
     showLastAuto(res.lastAuto, res.idle);

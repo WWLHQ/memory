@@ -213,6 +213,31 @@ describe('scanSessionLogs（chat-exports 端到端）', () => {
     expect(r.items.map((i) => i.content)).toContain('子目录里的回答');
   });
 
+  it('归档导出文档（archive_kind 标记）不回采：采集路径与归档目录同处时跳过', async () => {
+    const { dir, src } = makeSource();
+    fs.writeFileSync(path.join(dir, '2026-12-26_webchat-export_abcd1234.md'), [
+      '---',
+      "agent: 'webchat-export'",
+      "site: 'deepseek'",
+      "session_id: 'sess-1'",
+      "archive_kind: 'multiagent-memory/vault-export'",
+      '---',
+      '',
+      '# 已归档导出',
+      '',
+      '## 用户',
+      '这是归档成品，不应被回采进记忆库',
+      '## 助手',
+      '回答也不应回采',
+    ].join('\n'));
+    const sub = path.join(dir, 'deepseek');
+    fs.mkdirSync(sub, { recursive: true });
+    fs.writeFileSync(path.join(sub, 'raw.md'), ['## 用户', '真实采集提问', '## 助手', '真实采集回答'].join('\n'));
+    const r = await scanSessionLogs({ sources: [src], cursor: {}, seenHashes: new Set() });
+    expect(r.items.map((i) => i.content)).toEqual(['真实采集提问', '真实采集回答']);
+    expect(r.items.map((i) => i.content)).not.toContain('这是归档成品，不应被回采进记忆库');
+  });
+
   it('目录不存在 → 诚实 skip，不造假数据', async () => {
     const ghost = webchatExportSource(tmpDir('webchat-ghost-') + '/not-created');
     const r = await scanSessionLogs({ sources: [ghost], cursor: {}, seenHashes: new Set() });

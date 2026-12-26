@@ -25,6 +25,7 @@ import { join } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
 import { isL0LockedError } from './errors.ts';
 import { EXACT_DEDUP_MIN_KEY, normalizeExactKey } from './dedup.ts';
+import { isVaultArchiveMarkdown } from '../../shared/vaultArchiveMark.ts';
 import {
   normalizeSessionTitle,
   type SessionSourceScanStat,
@@ -595,6 +596,9 @@ export async function scanSessionLogs(opts: ScanOptions): Promise<ScanResult> {
         // Markdown / 整块 JSON（workbuddy / dsh-projcache）：全文指纹不变且无续采位 → 跳过；
         // 限流/单文件上限中断时记 msgIndex（同一全文的下一条消息下标），下周期从该处续采
         const rawText = buf.toString('utf8');
+        // 采集路径与归档导出目录可能重合（默认同为 AI对话归档）：归档成品带 archive_kind 标记，
+        // 不是采集源，整文件跳过，避免「导出 → 回采 → 再导出」的回灌。
+        if (src.parser === 'webchat-md' && isVaultArchiveMarkdown(rawText)) continue;
         const wholeSha = sha256Buf(buf);
         const parse = src.parser === 'dsh-projcache' ? (src.parseBlock ?? parseDshProjcache)
           : src.parser === 'webchat-md' ? (src.parseBlock ?? parseWebchatMd)

@@ -15,7 +15,7 @@ import { getStoredSessionId } from '../Home/crossTabAuth.ts';
 import { detectForm } from '../shared/detectForm.ts';
 import { hostLog } from '../../desktop/hostBridge.ts';
 import {
-  hasAutoScannedSession, runAutoOnboard, type AutoOnboardOutcome,
+  hasAutoScannedSession, markAutoScannedSession, runAutoOnboard, type AutoOnboardOutcome,
 } from './autoOnboard.ts';
 
 export interface StartupAutoOnboardOptions {
@@ -27,7 +27,7 @@ export interface StartupAutoOnboardOptions {
   sid?: string | null;
   /** 端形态（auto_bind 审计 form 字段）；缺省按 UA 判 */
   form?: Form;
-  /** 启动后延迟多久再扫（毫秒）：先让壳层画出来，别和首屏抢主进程。缺省 1200 */
+  /** 启动后延迟多久再扫（毫秒）：先让壳层画出来、首屏稳定后再起扫，别和首屏抢资源。缺省 2000 */
   delayMs?: number;
   /** 测试用：忽略「本窗口已发起过」闸，强制再跑一轮 */
   force?: boolean;
@@ -43,9 +43,32 @@ export function resetStartupAutoOnboardForTest(): void {
   pending = null;
 }
 
-function schedule(delayMs: number): Promise<void> {
-  if (delayMs <= 0) return Promise.resolve();
-  return new Promise<void>((resolve) => { setTimeout(resolve, delayMs); });
+async function schedule(delayMs: number): Promise<void> {
+  if (delayMs > 0) {
+    await new Promise<void>((resolve) => { setTimeout(resolve, delayMs); });
+  }
+  // 首屏稳定后再在空闲时段起扫：即使扫描稍重，也不和首屏渲染/交互抢主线程。
+  const g = globalThis as unknown as {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+  };
+  if (typeof g.requestIdleCallback === 'function') {
+    await new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => { if (!done) { done = true; resolve(); } };
+      const id = g.requestIdleCallback!(finish, { timeout: 1500 });
+      // 某些环境 requestIdleCallback 回调可能被长期饿死：兜底超时，保证一定会起扫
+      setTimeout(() => {
+        if (!done) {
+          done = true;
+          try {
+            const c = (globalThis as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
+            c?.(id);
+          } catch { /* ignore */ }
+          resolve();
+        }
+      }, 1800);
+    });
+  }
 }
 
 /**
@@ -66,24 +89,23 @@ export function runStartupAutoOnboard(opts: StartupAutoOnboardOptions = {}): Pro
     hostLog('onboarding', 'startup-auto-onboard', { skipped: 'already-scanned' });
     return Promise.resolve(null);
   }
-  // 2026-12-11：成员没有写 MCP 配置权限，启动真扫只会白跑数分钟并卡住首屏；直接跳过，等管理员登录/手动检测。
-  if ((opts.role ?? null) !== 'admin') {
-    hostLog('onboarding', 'startup-auto-onboard', { skipped: 'member-readonly' });
-    return Promise.resolve(null);
-  }
-  // 2026-12-11：启动重扫会阻塞渲染线程数分钟（9 个客户端真扫 + MCP 写配置），
-  // 用户看到的是「登录后一直转圈」。已成功接入过且无失败项时，24h 内直接复用持久化结果。
+  // 扫描与接入不再限制管理员：成员也能在启动后自动发现本机 Agent 并更新卡片；
+  // 仅「写入 MCP 配置」保留管理员门槛（由 runAutoOnboard 按 role 决定是否执行写入）。
+  // 已成功接入过且无失败项时，24h 内直接复用持久化结果（并在本轮标记已扫，避免切到接入页又重扫一遍）。
   if (!opts.force) {
     const state = readOnboardState();
     const maxAgeMs = opts.maxAgeMs ?? 24 * 60 * 60 * 1000;
     if (state && Date.now() - state.lastOnboardAt < maxAgeMs
       && (state.mcp?.failed.length ?? 0) === 0) {
+      markAutoScannedSession(sid);
       hostLog('onboarding', 'startup-auto-onboard', { skipped: 'fresh-state', ageMs: Date.now() - state.lastOnboardAt });
       return Promise.resolve(null);
     }
   }
   launched = true;
-  const delayMs = opts.delayMs ?? 1200;
+  // 先标记本会话已排上启动扫描：延迟期间用户若切到接入页，页面不会因为「未见标记」自己再起一轮。
+  markAutoScannedSession(sid);
+  const delayMs = opts.delayMs ?? 2000;
   hostLog('onboarding', 'startup-auto-onboard', { scheduled: true, delayMs, role: opts.role ?? null });
   pending = schedule(delayMs)
     .then(() => runAutoOnboard({

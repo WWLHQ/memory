@@ -1224,14 +1224,23 @@
     return out.replace(/\s+/g, '_').slice(0, max || 60);
   }
 
-  function fileNameFor(payload) {
+  /** 插件兜底下载子目录归一化：只允许相对路径的安全段，挡 .. 与绝对路径 */
+  function safeDownloadSubdir(value) {
+    var raw = String(value == null ? '' : value).trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!raw || raw.split('/').some(function (seg) { return !seg || seg === '.' || seg === '..' || !/^[a-zA-Z0-9_一-龥-]+$/.test(seg); })) {
+      return 'chat-exports';
+    }
+    return raw.slice(0, 120);
+  }
+
+  function fileNameFor(payload, downloadSubdir) {
     var site = safeSegment((payload && payload.site) || 'webchat', 40);
     var raw = payload && payload.exportedAt ? new Date(payload.exportedAt) : new Date();
     var d = Number.isNaN(raw.getTime()) ? new Date() : raw;
     var pad = function (n) { return String(n).padStart(2, '0'); };
     var stamp = String(d.getFullYear()) + pad(d.getMonth() + 1) + pad(d.getDate())
       + '-' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
-    return 'chat-exports/' + site + '/' + stamp + '.md';
+    return safeDownloadSubdir(downloadSubdir) + '/' + site + '/' + stamp + '.md';
   }
 
   var TASK_KEY = 'webchatExporter:tasks:v1';
@@ -1378,6 +1387,7 @@
     signature: signature,
     contentKey: contentKey,
     safeSegment: safeSegment,
+    safeDownloadSubdir: safeDownloadSubdir,
     fileNameFor: fileNameFor,
     listSidebarItems: listSidebarItems,
     sidebarMode: sidebarMode,

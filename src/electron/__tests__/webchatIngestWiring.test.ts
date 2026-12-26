@@ -27,6 +27,7 @@ vi.mock('../webchatExtensionCopy.ts', () => ({
 import { IPC } from '../ipcChannels.ts';
 import { classifiedPath } from '../../shared/dataLayout.ts';
 import { registerWebchatIpc, getWebchatAuto, stopWebchatAuto, type WebchatIpcDeps } from '../ipc/webchatIpc.ts';
+import { readExportConflicts } from '../../core/memagent/webchatRepair.ts';
 import type { TenantContext } from '../../types/home.ts';
 
 type Handler = (e: unknown, ...args: unknown[]) => unknown;
@@ -113,6 +114,38 @@ function wiringHarness() {
     setChatExportsDir: (d: string) => { dir = d; },
     pluginChatExportsDir: null,
     chatExportsCfgFile: classifiedPath(root, 'chat-exports.json'),
+    getDownloadSubdir: () => 'chat-exports',
+    setDownloadSubdir: (v: string) => v,
+    vaultExport: {
+      getConfig: () => ({
+        enabled: false, agentName: '',
+        archiveDir: join(root, 'vault', '08_Material_素材', 'AI对话归档'),
+        agentArchiveDir: join(root, 'vault', '08_Material_素材', 'Agent对话归档'),
+      }),
+      setConfig: (p) => ({
+        enabled: p.enabled === true, agentName: p.agentName ?? '',
+        archiveDir: p.archiveDir ?? join(root, 'vault', '08_Material_素材', 'AI对话归档'),
+        agentArchiveDir: p.agentArchiveDir ?? join(root, 'vault', '08_Material_素材', 'Agent对话归档'),
+      }),
+      exportOnce: () => ({
+        ok: true, written: 0, skipped: 0, skippedExisting: 0, skippedDuplicate: 0, empty: 0, rejected: 0,
+        redacted: { sessions: 0, secret: 0, path: 0, injection: 0 }, files: [], errors: [], dir: '',
+      }),
+      exportAgentOnce: () => ({
+        ok: true, written: 0, skipped: 0, skippedExisting: 0, skippedDuplicate: 0, empty: 0, rejected: 0,
+        redacted: { sessions: 0, secret: 0, path: 0, injection: 0 }, files: [], errors: [], dir: '',
+      }),
+      exportAgentCollected: () => ({
+        ok: true, written: 0, skipped: 0, skippedExisting: 0, skippedDuplicate: 0, empty: 0, rejected: 0,
+        redacted: { sessions: 0, secret: 0, path: 0, injection: 0 }, files: [], errors: [], dir: '',
+      }),
+      exportCollected: () => ({
+        ok: true, written: 0, skipped: 0, skippedExisting: 0, skippedDuplicate: 0, empty: 0, rejected: 0,
+        redacted: { sessions: 0, secret: 0, path: 0, injection: 0 }, files: [], errors: [], dir: '',
+      }),
+      getDir: () => join(root, 'vault', '08_Material_素材', 'AI对话归档'),
+      getAgentDir: () => join(root, 'vault', '08_Material_素材', 'Agent对话归档'),
+    },
   };
   const start = () => { registerWebchatIpc(deps); return awaitRuntime(stableDir); };
   return { root, handlers, logs, deps, exportDir, stableDir, start, getDir: () => dir };
@@ -170,13 +203,19 @@ describe('批次166：webchatIpc 真实接收端接线', () => {
     expect((st1.last as Record<string, unknown>).site).toBe('deepseek');
     expect((st1.last as Record<string, unknown>).file).toBe(body1.path);
 
-    // 同一会话再导 → 同名覆盖，不产生 -1 副本；计数累计到 2
+    // 同一会话 ID 收到不同正文 → 不覆盖、不合并：旧文件原样，新正文落隔离副本并登记冲突账
     const ok2 = await postExport(runtime.port, runtime.token, {
       site: 'deepseek', conversationId: 'conv-1', markdown: '## 用户\n更新后的内容',
     });
     expect(ok2.status).toBe(200);
+    const body2 = await ok2.json() as { ok: boolean; conflict?: boolean; conflictId?: string; conflictPath?: string };
+    expect(body2.conflict).toBe(true);
+    expect(body2.conflictId).toBeTruthy();
     expect(readdirSync(join(h.exportDir, 'deepseek'))).toEqual(['conv-1.md']);
-    expect(readFileSync(body1.path, 'utf8')).toBe('## 用户\n更新后的内容');
+    expect(readFileSync(body1.path, 'utf8')).toBe('## 用户\n你好');
+    expect(readFileSync(body2.conflictPath!, 'utf8')).toBe('## 用户\n更新后的内容');
+    const conflictRecs = readExportConflicts(h.root);
+    expect(conflictRecs.some((c) => c.id === body2.conflictId && c.status === 'pending')).toBe(true);
     const st2 = h.handlers.get(IPC.webchatExportStatus)!(null, 's') as Record<string, unknown>;
     expect(st2).toMatchObject({ ok: true, todayCount: 2 });
 

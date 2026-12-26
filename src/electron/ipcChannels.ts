@@ -61,10 +61,26 @@ export const IPC = {
   chatExportsSet: 'chatExports:set',
   /** 跟随插件落点：把采集目录改成探测到的「插件真实写入位置」（浏览器下载目录/chat-exports） */
   chatExportsFollow: 'chatExports:follow',
+  /** 插件兜底下载子目录（相对浏览器下载目录）：改完同步写进插件 runtime.json */
+  chatExportsDownloadSubdirSet: 'chatExports:downloadSubdirSet',
+  /** 记忆库 → 知识库（Obsidian Vault）单向脱敏 Markdown 导出：配置/选目录/手动全量/打开归档目录 */
+  vaultExportGet: 'vaultExport:get',
+  vaultExportPickDir: 'vaultExport:pickDir',
+  vaultExportSet: 'vaultExport:set',
+  vaultExportRun: 'vaultExport:run',
+  vaultExportOpen: 'vaultExport:open',
+  /** Agent 对话（本地 Agent 来源）清洗脱敏 → 配置的独立绝对导出目录 */
+  agentArchiveGet: 'agentArchive:get',
+  agentArchivePickDir: 'agentArchive:pickDir',
+  agentArchiveSet: 'agentArchive:set',
+  agentArchiveRun: 'agentArchive:run',
+  agentArchiveOpen: 'agentArchive:open',
   chatExportsSites: 'chatExports:sites',
   webchatExportStatus: 'webchatExport:status',
   /** 网页对话导出完整性审计：跑一次「导出文档 vs 原对话」逐条比对，出人话报告 */
   webchatAuditRun: 'webchatAudit:run',
+  /** 真实核对信号 / ID 冲突人工裁决 / 扩展重新导出（保留原始时间）：op 白名单 */
+  webchatRepairOp: 'webchatRepair:op',
   /** 按来源清理「旧格式网页导出条目」（重导前/后的噪声清理）：预览只读、执行前强制备份 */
   webchatPurgePreview: 'webchatPurge:preview',
   webchatPurgeRun: 'webchatPurge:run',

@@ -148,6 +148,66 @@ const chatExports = {
   sites: (sessionId?: string | null) => ipcRenderer.invoke(IPC.chatExportsSites, sessionId ?? sidArg()) as Promise<{
     ok: boolean; dir?: string; sites?: { site: string; count: number }[]; total?: number; error?: string;
   }>,
+  // 插件兜底下载子目录（相对浏览器下载目录；改后主进程同步进 runtime.json 即时生效）
+  setDownloadSubdir: (subdir: string, sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.chatExportsDownloadSubdirSet, subdir, sessionId ?? sidArg()) as Promise<{
+      ok: boolean; downloadSubdir?: string; error?: string;
+    }>,
+};
+
+// 记忆库 → 知识库单向脱敏 Markdown 导出桥（2026-12-25）：
+// 只回配置 / 计数 / 归档目录，绝不把正文或 L0 送进渲染层。
+const vaultExport = {
+  get: (sessionId?: string | null) => ipcRenderer.invoke(IPC.vaultExportGet, sessionId ?? sidArg()) as Promise<{
+    ok: boolean;
+    config?: { enabled: boolean; agentName: string; archiveDir: string; agentArchiveDir: string };
+    dir?: string; exists?: boolean; agentDir?: string; agentExists?: boolean;
+    fileCount?: number; error?: string;
+  }>,
+  pickDir: (sessionId?: string | null) => ipcRenderer.invoke(IPC.vaultExportPickDir, sessionId ?? sidArg()) as Promise<{
+    ok: boolean; dir?: string; canceled?: boolean; error?: string;
+  }>,
+  setConfig: (patch: { enabled?: boolean; agentName?: string; archiveDir?: string; agentArchiveDir?: string }, sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.vaultExportSet, patch, sessionId ?? sidArg()) as Promise<{
+      ok: boolean;
+      config?: { enabled: boolean; agentName: string; archiveDir: string; agentArchiveDir: string };
+      dir?: string; agentDir?: string; error?: string;
+    }>,
+  run: (scope?: 'all' | 'incremental', sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.vaultExportRun, scope ?? 'all', sessionId ?? sidArg()) as Promise<{
+      ok: boolean; written?: number; skipped?: number; rejected?: number; files?: string[]; errors?: string[]; error?: string;
+      dirMissing?: boolean;
+      skippedExisting?: number; skippedDuplicate?: number; empty?: number;
+      redacted?: { sessions: number; secret: number; path: number; injection: number };
+    }>,
+  open: (sessionId?: string | null) => ipcRenderer.invoke(IPC.vaultExportOpen, sessionId ?? sidArg()) as Promise<{
+    ok: boolean; path?: string; error?: string;
+  }>,
+};
+
+// Agent 对话归档桥（采集覆盖卡片）：只回计数/目录/人话原因，不送正文
+const agentArchive = {
+  get: (sessionId?: string | null) => ipcRenderer.invoke(IPC.agentArchiveGet, sessionId ?? sidArg()) as Promise<{
+    ok: boolean; dir?: string; exists?: boolean; fileCount?: number; error?: string;
+    archiveDir?: string; autoEnabled?: boolean;
+  }>,
+  pickDir: (sessionId?: string | null) => ipcRenderer.invoke(IPC.agentArchivePickDir, sessionId ?? sidArg()) as Promise<{
+    ok: boolean; dir?: string; canceled?: boolean; error?: string;
+  }>,
+  set: (patch: { agentArchiveDir?: string; enabled?: boolean }, sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.agentArchiveSet, patch, sessionId ?? sidArg()) as Promise<{
+      ok: boolean; config?: unknown; dir?: string; archiveDir?: string; error?: string;
+    }>,
+  run: (scope?: 'all', sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.agentArchiveRun, scope ?? 'all', sessionId ?? sidArg()) as Promise<{
+      ok: boolean; written?: number; skipped?: number; rejected?: number; files?: string[]; errors?: string[]; error?: string;
+      dirMissing?: boolean;
+      skippedExisting?: number; skippedDuplicate?: number; empty?: number;
+      redacted?: { sessions: number; secret: number; path: number; injection: number };
+    }>,
+  open: (sessionId?: string | null) => ipcRenderer.invoke(IPC.agentArchiveOpen, sessionId ?? sidArg()) as Promise<{
+    ok: boolean; path?: string; error?: string;
+  }>,
 };
 
 // 自研浏览器插件桥：只回插件目录与打开动作，不执行安装脚本、不读插件内容。
@@ -185,6 +245,25 @@ const webchatAudit = {
     };
     error?: string;
   }>,
+};
+
+// 真实核对 / 修复动作桥（2026-12-26）：status 只读信号 + 冲突清单；
+// resolve 人工二选一裁决（绝不合并）；reexport 通知扩展重导并保留原始时间。
+const webchatRepair = {
+  op: (op: 'status' | 'resolve' | 'reexport', payload?: Record<string, unknown>, sessionId?: string | null) =>
+    ipcRenderer.invoke(IPC.webchatRepairOp, op, payload ?? {}, sessionId ?? sidArg()) as Promise<{
+      ok: boolean;
+      signals?: {
+        snapshots: number; missingTime: number; roleMismatch: number;
+        selectorDiagnostics: number; pendingConflicts: number;
+      };
+      conflicts?: Array<{
+        id: string; site: string; conversationId: string; status: string;
+        at: number; resolvedAt?: number;
+      }>;
+      advice?: Array<{ kind: string; title: string; advice: string; count: number; action: string }>;
+      error?: string;
+    }>,
 };
 
 // 按来源清理旧格式网页导出条目桥（2026-11-17）：预览需会话、执行仅管理员 + 逐字口令 PURGE。
@@ -667,4 +746,4 @@ const share = {
     }>,
 };
 
-contextBridge.exposeInMainWorld('api', { storage, echo, reflect, lifecycle, personal, share, loginVault, knowledge, hostScan, hostAgentDetect, tenant, ownerBindings, mcpClients, collector, trae, sessions, chatExports, webchatExport, webchatAudit, webchatPurge, webchatExt, backup, dataRoot, log, recallWarmup, l0, setup, legacy, ledgerReset, rulesRejudge, ledgerFields, refineQueue, sync, llm, recallHard, appShell, webchatAuto, monitor, system, shell });
+contextBridge.exposeInMainWorld('api', { storage, echo, reflect, lifecycle, personal, share, loginVault, knowledge, hostScan, hostAgentDetect, tenant, ownerBindings, mcpClients, collector, trae, sessions, chatExports, vaultExport, agentArchive, webchatExport, webchatAudit, webchatRepair, webchatPurge, webchatExt, backup, dataRoot, log, recallWarmup, l0, setup, legacy, ledgerReset, rulesRejudge, ledgerFields, refineQueue, sync, llm, recallHard, appShell, webchatAuto, monitor, system, shell });

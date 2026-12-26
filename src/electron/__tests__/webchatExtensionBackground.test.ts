@@ -177,6 +177,9 @@ function loadBackground(opts: LoadOpts = {}): Loaded {
     fetch: fetchMock,
     setTimeout,
     clearTimeout,
+    // 重导请求轮询用：MV3 测试沙箱不给真实定时器，避免遗留 handle 与未处理拒绝
+    setInterval: () => 0,
+    clearInterval: () => {},
     Promise,
     btoa: (s: string) => Buffer.from(s, 'binary').toString('base64'),
     atob: (s: string) => Buffer.from(s, 'base64').toString('binary'),

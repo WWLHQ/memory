@@ -663,3 +663,70 @@ test('LLM 落盘文件名固定：llm-config.json / llm-keys.json / llm-deepseek
   expect(LLM_KEYS_FILE).toBe('llm-keys.json');
   expect(LEGACY_DEEPSEEK_KEY_FILE).toBe('llm-deepseek-key.txt');
 });
+
+// ── 高峰时段限用（用户 2026-12-26：DeepSeek 默认选中「限用」，不选「不限」）───────
+
+describe('DeepSeek 高峰时段限用', () => {
+  const PEAK_NOW = () => Date.UTC(2026, 11, 26, 2, 0); // 北京时间 10:00（午间高峰）
+  const OFF_NOW = () => Date.UTC(2026, 11, 26, 8, 0); // 北京时间 16:00（非高峰）
+
+  test('默认配置与旧落盘配置：DeepSeek 的 peakLimit 为 true（选中「限用」）', () => {
+    expect(defaultLlmConfig().engines.find((e) => e.id === 'deepseek')?.peakLimit).toBe(true);
+    expect(defaultLlmConfig().engines.find((e) => e.id === 'ollama')?.peakLimit).toBeUndefined();
+    const dir = tempDir();
+    writeFileSync(classifiedPath(dir, LLM_CONFIG_FILE), JSON.stringify({
+      engines: [eng('deepseek'), eng('ollama')],
+    }));
+    expect(loadLlmConfig(dir).engines.find((e) => e.id === 'deepseek')?.peakLimit).toBe(true);
+  });
+
+  test('高峰时段：限用的 DeepSeek 让位给其它可用引擎；切「不限」后恢复按测速排队', async () => {
+    const c = cfg();
+    c.engines[0].lastLatencyMs = 28000; // ollama 慢
+    c.engines[1].lastLatencyMs = 100; // deepseek 最快，但高峰限用
+    c.engines[2].lastLatencyMs = 500; // kimi
+    c.engines[1].peakLimit = true;
+
+    const peak = new LlmGatewayProvider(c, KEYS, fetch, 3, null, PEAK_NOW);
+    expect(peak.listModels().map((m) => m.model)).not.toContain('deepseek-mock');
+    expect(await peak.refineLayer('', 'L2', '上游文本', 'fact', CTX)).toBe('mock-kimi-out');
+    expect(captures.map((x) => x.engine)).toEqual(['kimi']);
+
+    const unlimited = mergeLlmConfig(c, { engines: [{ id: 'deepseek', peakLimit: false }] }).cfg;
+    const peakUnlimited = new LlmGatewayProvider(unlimited, KEYS, fetch, 3, null, PEAK_NOW);
+    expect(peakUnlimited.listModels().map((m) => m.model)).toContain('deepseek-mock');
+    expect(await peakUnlimited.refineLayer('', 'L2', '上游文本', 'fact', CTX)).toBe('mock-deepseek-out');
+    expect(captures.map((x) => x.engine)).toEqual(['kimi', 'deepseek']);
+  });
+
+  test('非高峰时段：限用开关不影响 DeepSeek 正常按测速排队', async () => {
+    const c = cfg();
+    c.engines[1].lastLatencyMs = 100;
+    c.engines[2].lastLatencyMs = 500;
+    c.engines[1].peakLimit = true;
+    const off = new LlmGatewayProvider(c, KEYS, fetch, 3, null, OFF_NOW);
+    expect(await off.refineLayer('', 'L2', '上游文本', 'fact', CTX)).toBe('mock-deepseek-out');
+    expect(captures.map((x) => x.engine)).toEqual(['deepseek']);
+  });
+
+  test('高峰期若 DeepSeek 是唯一可用引擎：仍兜底可用，不把整机打死', async () => {
+    const c = { engines: [eng('deepseek', { peakLimit: true })] };
+    const peak = new LlmGatewayProvider(c, KEYS, fetch, 3, null, PEAK_NOW);
+    expect(peak.usable()).toBe(true);
+    expect(await peak.refineLayer('', 'L2', '上游文本', 'fact', CTX)).toBe('mock-deepseek-out');
+    expect(captures.map((x) => x.engine)).toEqual(['deepseek']);
+  });
+
+  test('peakLimit 补丁可落盘回读，且视图向渲染层如实输出开关', () => {
+    const dir = tempDir();
+    const start = defaultLlmConfig();
+    const turnedOff = mergeLlmConfig(start, { engines: [{ id: 'deepseek', peakLimit: false }] }).cfg;
+    saveLlmConfig(dir, turnedOff);
+    expect(loadLlmConfig(dir).engines.find((e) => e.id === 'deepseek')?.peakLimit).toBe(false);
+    expect(llmEngineViews(loadLlmConfig(dir), KEYS).engines.find((e) => e.id === 'deepseek')?.peakLimit).toBe(false);
+    const turnedOn = mergeLlmConfig(loadLlmConfig(dir), { engines: [{ id: 'deepseek', peakLimit: true }] }).cfg;
+    saveLlmConfig(dir, turnedOn);
+    expect(loadLlmConfig(dir).engines.find((e) => e.id === 'deepseek')?.peakLimit).toBe(true);
+    expect(llmEngineViews(loadLlmConfig(dir), KEYS).engines.find((e) => e.id === 'deepseek')?.peakLimit).toBe(true);
+  });
+});

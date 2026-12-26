@@ -122,6 +122,20 @@ export class FileStorage implements StorageBackend {
   private readonly journalPath: string;
   private journalEntries = 0;
   private journalBytes = 0;
+  /**
+   * 批次178（BUG-07 残留）：进程内写串行队列。
+   * putMemory / compareAndSwapMemory / deleteMemory 在 L0 读写与账本落盘之间有 await，
+   * 并发调用会在 await 窗口交错（CAS 判定通过后另一写者已改写 doc/L0 → 覆盖或密文错位）。
+   * 跨进程由 .lock 写锁兜底；进程内用 FIFO promise 链把每个写操作的「判定 → L0 → 落盘」整段串行化。
+   */
+  private writeTail: Promise<void> = Promise.resolve();
+
+  /** 把一次完整写操作排进进程内写队列；前序失败不阻断后续操作，返回值/异常仍原样给调用方 */
+  private serializeWrite<T>(op: () => Promise<T>): Promise<T> {
+    const run = this.writeTail.then(op, op);
+    this.writeTail = run.then(() => undefined, () => undefined);
+    return run;
+  }
 
   constructor(private readonly dbPath: string, opts: FileStorageOptions = {}) {
     const dir = dirname(dbPath);
@@ -703,6 +717,10 @@ export class FileStorage implements StorageBackend {
   }
 
   async putMemory(m: Memory, l0Meta?: L0BlobMeta): Promise<void> {
+    return this.serializeWrite(() => this.putMemoryLocked(m, l0Meta));
+  }
+
+  private async putMemoryLocked(m: Memory, l0Meta?: L0BlobMeta): Promise<void> {
     this.assertWritable();
     if (!isSafeMemId(m.mem_id)) throw new Error('mem_id 形状非法（只允许字母/数字/._:-，且不得为原型键）');
     const l0Snap = this.l0 ? await this.snapshotL0BeforePut(m) : null;
@@ -725,6 +743,10 @@ export class FileStorage implements StorageBackend {
   }
 
   async compareAndSwapMemory(expected: Memory, next: Memory): Promise<boolean> {
+    return this.serializeWrite(() => this.compareAndSwapMemoryLocked(expected, next));
+  }
+
+  private async compareAndSwapMemoryLocked(expected: Memory, next: Memory): Promise<boolean> {
     this.assertWritable();
     this.maybeReload();
     const current = this.doc.memories[expected.mem_id];
@@ -775,6 +797,10 @@ export class FileStorage implements StorageBackend {
   }
 
   async deleteMemory(mem_id: string): Promise<void> {
+    return this.serializeWrite(() => this.deleteMemoryLocked(mem_id));
+  }
+
+  private async deleteMemoryLocked(mem_id: string): Promise<void> {
     this.assertWritable();
     if (!isSafeMemId(mem_id)) throw new Error('mem_id 形状非法（拒绝删除原型键/越界 id）');
     const prev = this.doc.memories[mem_id];

@@ -17,8 +17,8 @@
 //   · 站点段必须匹配 ^[a-z0-9_-]{1,40}$，与采集侧 siteExportStats 同一判据
 //   · 请求体上限默认 8MB
 
-import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import {
   createServer as createHttpServer,
   type IncomingMessage,
@@ -29,7 +29,9 @@ import { basename, join, resolve as resolvePath, sep } from 'node:path';
 import {
   webchatExportFileName as idReconcileFileName,
   conversationIdFromUrl,
+  sanitizeConversationId,
 } from './webchatIdReconcile.ts';
+import { appendExportConflict, type ExportConflict } from '../core/memagent/webchatRepair.ts';
 
 /** 站点目录名的唯一判据（与 chatExportsLocations.siteExportStats 保持一致） */
 export const WEBCHAT_SITE_RE = /^[a-z0-9_-]{1,40}$/;
@@ -78,6 +80,11 @@ export interface WebchatIngestOptions {
    */
   resolveAuditDir?: () => string;
   /**
+   * ID 冲突账本目录（可选，一般传应用数据根）。同一会话 ID 收到不同正文时
+   * 不覆盖、不合并：旧文件保持原样，新正文落隔离副本，并在此目录记一条待人工确认。
+   */
+  resolveConflictDir?: () => string;
+  /**
    * 每次成功落盘的记账回调（0.3.0 新增，供壳层「网页导出状态」UI 显示）。
    * 失败/拒绝不会触发；写在 server 层，纯函数 handleExportRequest 保持无副作用。
    */
@@ -86,6 +93,11 @@ export interface WebchatIngestOptions {
   now?: () => number;
   mkdirp?: (dir: string) => void;
   writeFile?: (path: string, data: string) => void;
+}
+
+/** 正文指纹：忽略换行风格与首尾空白，避免纯格式差异被误判成 ID 冲突 */
+function contentHash(text: string): string {
+  return createHash('sha256').update(String(text ?? '').replace(/\r\n?/g, '\n').trim(), 'utf8').digest('hex');
 }
 
 function cors(res: ServerResponse): void {
@@ -198,6 +210,14 @@ export interface WebchatIngestResult {
   auditPath?: string;
   /** 审计快照没写成的原因（不影响对话文件本身） */
   auditSkipped?: string;
+  /** 正文与已有文件完全一致，幂等跳过未写盘 */
+  deduped?: boolean;
+  /** 同一会话 ID 收到不同正文：未覆盖未合并，已转人工确认 */
+  conflict?: boolean;
+  conflictId?: string;
+  conflictPath?: string;
+  /** 采集路径不存在：未落盘，需用户在接入页重新指定导出目录 */
+  dirMissing?: boolean;
   error?: string;
 }
 
@@ -238,13 +258,67 @@ export function handleExportRequest(
   const exists = opts.exists ?? ((p: string) => existsSync(p));
   const mkdirp = opts.mkdirp ?? ((d: string) => mkdirSync(d, { recursive: true }));
   const write = opts.writeFile ?? ((p: string, d: string) => writeFileSync(p, d, 'utf8'));
+  // 采集路径不存在 → 不自动建目录，拒绝本次导出并让用户到接入页「采集路径」重新指定。
+  if (!exists(exportDir)) {
+    return {
+      code: 409,
+      body: {
+        ok: false, dirMissing: true,
+        error: `采集路径不存在：${exportDir}；请在「AI 助手接入 → 自动采集 → 采集路径」点「更换」重新指定导出路径`,
+      },
+    };
+  }
   try {
     const target = pickPath(
       exportDir, site,
       webchatExportFileName(stampMs, conversationId ?? undefined),
       exists,
-      !!conversationId, // 幂等覆盖：有 ID 就固定文件名，同名直接覆盖
+      !!conversationId, // 幂等：有 ID 就固定文件名
     );
+    // ID 冲突判据（2026-12-26 用户口径「ID 冲突：不合并，转为人工确认」）：
+    // 同一会话 ID 已存在且正文不同 → 绝不覆盖原文件、绝不把两段正文合并；
+    // 新正文落隔离副本，并登记一条 pending 冲突，由用户在界面上人工二选一。
+    if (conversationId && exists(target)) {
+      let existing = '';
+      try { existing = readFileSync(target, 'utf8'); } catch { existing = ''; }
+      const existingHash = contentHash(existing);
+      const incomingHash = contentHash(markdown);
+      if (existing && existingHash === incomingHash) {
+        return { code: 200, body: { ok: true, path: target, site, bytes: Buffer.byteLength(markdown), deduped: true } };
+      }
+      const conflictRoot = opts.resolveConflictDir?.();
+      if (!conflictRoot) {
+        return { code: 409, body: { ok: false, error: '同一会话 ID 已有不同正文：未覆盖未合并，请先指定冲突账本目录' } };
+      }
+      const stamp = webchatExportFileName(stampMs).replace(/\.md$/, '');
+      const safeId = sanitizeConversationId(conversationId) || 'conflict';
+      const conflictDir = join(conflictRoot, 'conflicts', site);
+      mkdirp(conflictDir);
+      let conflictFile = join(conflictDir, `${safeId}-${stamp}.md`);
+      for (let i = 0; conflictFile && exists(conflictFile); i += 1) {
+        conflictFile = join(conflictDir, `${safeId}-${stamp}-${i + 1}.md`);
+      }
+      write(conflictFile, markdown);
+      const rec: ExportConflict = {
+        id: createHash('sha256').update(`${site}|${conversationId}|${existingHash}|${incomingHash}`, 'utf8').digest('hex').slice(0, 16),
+        site, conversationId,
+        existingPath: target, incomingPath: conflictFile,
+        existingHash, incomingHash,
+        at: stampMs, status: 'pending',
+      };
+      try {
+        appendExportConflict(conflictRoot, rec);
+      } catch (e) {
+        return { code: 500, body: { ok: false, error: `ID 冲突已隔离但记账失败：${String((e as Error)?.message ?? e)}` } };
+      }
+      return {
+        code: 200,
+        body: {
+          ok: true, path: target, site, bytes: Buffer.byteLength(markdown),
+          conflict: true, conflictId: rec.id, conflictPath: conflictFile,
+        },
+      };
+    }
     mkdirp(join(exportDir, site));
     write(target, markdown);
     const body: WebchatIngestResult = { ok: true, path: target, site, bytes: Buffer.byteLength(markdown) };
@@ -548,10 +622,23 @@ export function writeWebchatRuntime(opts: {
   extDir: string;
   port: number;
   token: string;
+  /** 插件兜底下载子目录（相对浏览器下载目录）；缺省仍按 chat-exports 处理 */
+  downloadSubdir?: string;
+  /**
+   * 「扩展重新导出，保留原始时间」请求：扩展检测到新 id 后重导，
+   * 对 preserveAt 命中的对话沿用原导出时间，不改成当前时间。
+   */
+  reexportRequest?: { id: string; at: number; preserveAt: Record<string, number> };
   writeFile?: (path: string, data: string, mode?: number) => void;
 }): string {
   const file = join(opts.extDir, 'runtime.json');
-  const body = JSON.stringify({ port: opts.port, token: opts.token, updatedAt: Date.now() }, null, 2);
+  const subdir = String(opts.downloadSubdir ?? '').trim();
+  const body = JSON.stringify({
+    port: opts.port, token: opts.token,
+    ...(subdir ? { downloadSubdir: subdir } : {}),
+    ...(opts.reexportRequest ? { reexportRequest: opts.reexportRequest } : {}),
+    updatedAt: Date.now(),
+  }, null, 2);
   const write = opts.writeFile ?? ((p: string, d: string, mode?: number) => writeFileSync(p, d, { encoding: 'utf8', mode }));
   write(file, body, 0o600);
   return file;

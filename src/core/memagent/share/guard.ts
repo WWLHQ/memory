@@ -1,6 +1,7 @@
 // 三道闸：脱敏（复用内核 sanitizeL1）→ 密钥/私钥/令牌 → 用户绝对路径 → 提示注入。
-// 纪律：任一闸命中就**整条拦**（不做局部打码），因为半遮的密钥/路径依然是泄漏。
+// 纪律：共享投影 / 对外导出用 guardItem —— 任一闸命中就**整条拦**（不做局部打码），因为半遮的密钥/路径依然是泄漏。
 // 文件级：注入拦截率 >5% → 整文件降级为 stats-only（由 guardFile 返回 degraded）。
+// Vault 导出（本地备份、用户要 100%）用 redactItem —— 同一组规则命中后替换为占位符并复扫兜底，不丢会话。
 import { sanitizeL1 } from '../layerRules.ts';
 import { SHARE_LIMITS, type ShareErrorCode } from './types.ts';
 
@@ -160,4 +161,114 @@ export function guardFile(items: readonly string[]): GuardFileResult {
     ratio,
     degraded: total > 0 && ratio > SHARE_LIMITS.injectionDegradeRatio,
   };
+}
+
+// ── 脱敏导出（Vault 本地备份用，100% 导出不丢会话）──────────────────────────────
+
+/** 整块 PEM 私钥（避免只删头、正文密文残留） */
+const PEM_BLOCK = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
+
+/** 路径整段替换：比 scanPersonalPaths 匹配更宽（吃到空白/标点为止），避免只替换用户名段留下目录结构 */
+const PATH_REDACT: ReadonlyArray<readonly [string, RegExp]> = [
+  ['windows_user_path', /[A-Za-z]:[\\/]Users[\\/][^\s"'<>，。；、,;）)\]]*/gi],
+  ['windows_unc', /\\\\[A-Za-z0-9._-]+\\[^\s"'<>，。；、,;）)\]]{2,}/g],
+  ['unix_home', /(?<![A-Za-z0-9_\-./])\/(?:home|Users)\/[^\s"'<>，。；、,;）)\]]*/g],
+];
+
+const PLACEHOLDER = {
+  secret: '[密钥已脱敏]',
+  path: '[本机路径已脱敏]',
+  injection: '[疑似提示注入已脱敏]',
+  blob: '[长串内容已脱敏]',
+  whole: '[整段内容已脱敏]',
+} as const;
+
+export interface RedactResult {
+  /** 脱敏后的正文（调用方自行 trim） */
+  text: string;
+  secretHits: number;
+  pathHits: number;
+  /** 真正的提示注入规则命中数（不含长串 base64 兜底） */
+  injectionHits: number;
+  /** 长串内容（base64 大块）命中数：与提示注入分开统计，避免回执文案与实际占位符不一致 */
+  blobHits: number;
+  /** 复扫仍命中时整段替换为占位符（极端情况兜底） */
+  fallback: boolean;
+}
+
+function replaceByPattern(
+  text: string,
+  re: RegExp,
+  make: () => string,
+  onHit: () => void,
+): string {
+  const g = re.flags.includes('g') ? re : new RegExp(re.source, `${re.flags}g`);
+  return text.replace(g, () => {
+    onHit();
+    return make();
+  });
+}
+
+/** 复扫：脱敏后的文本（按同一归一化口径）是否还命中任一条红线 */
+function residualHits(text: string): number {
+  const norm = normalizeForScan(text);
+  return scanSecrets(norm).length + scanPersonalPaths(norm).length + scanInjection(norm).hits;
+}
+
+/**
+ * 单条消息的「清洗脱敏门」：与 guardItem 用同一组规则，但把命中内容替换为占位符而不是整条拦。
+ * 输出保证：再跑 scanSecrets / scanPersonalPaths / scanInjection 均不命中（复扫兜底→整段替换）。
+ */
+export function redactItem(rawInput: unknown): RedactResult {
+  let s = String(rawInput ?? '').replace(ZERO_WIDTH, '');
+  let secretHits = 0;
+  let pathHits = 0;
+  let injectionHits = 0;
+  let blobHits = 0;
+
+  const passSecrets = () => {
+    s = replaceByPattern(s, PEM_BLOCK, () => PLACEHOLDER.secret, () => { secretHits += 1; });
+    for (const [id, re] of SECRET_PATTERNS) {
+      // 认证头必须整行替换：规则里的 `\S{6,}` 只吃到 "Bearer" 会把 token 留在原地
+      if (id === 'authorization_header') continue;
+      s = replaceByPattern(s, re, () => PLACEHOLDER.secret, () => { secretHits += 1; });
+    }
+    s = replaceByPattern(s, /\b(?:proxy-)?authorization\s*[:：][^\r\n]*/gi, () => PLACEHOLDER.secret, () => { secretHits += 1; });
+  };
+  const passPaths = () => {
+    for (const [, re] of PATH_REDACT) {
+      s = replaceByPattern(s, re, () => PLACEHOLDER.path, () => { pathHits += 1; });
+    }
+  };
+  const passInjections = () => {
+    for (const [id, re] of INJECTION_PATTERNS) {
+      const isBlob = id === 'base64_blob';
+      s = replaceByPattern(
+        s,
+        re,
+        () => (isBlob ? PLACEHOLDER.blob : PLACEHOLDER.injection),
+        () => { if (isBlob) blobHits += 1; else injectionHits += 1; },
+      );
+    }
+  };
+
+  passSecrets();
+  passPaths();
+  passInjections();
+  s = sanitizeL1(s);
+
+  let fallback = false;
+  if (residualHits(s) > 0) {
+    // 零宽/全角绕过等：再脱敏一轮；仍不干净就整段替换，确保绝不带未脱敏原文出门
+    passSecrets();
+    passPaths();
+    passInjections();
+    s = sanitizeL1(s);
+    if (residualHits(s) > 0) {
+      fallback = true;
+      s = PLACEHOLDER.whole;
+    }
+  }
+
+  return { text: s, secretHits, pathHits, injectionHits, blobHits, fallback };
 }

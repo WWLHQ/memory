@@ -249,3 +249,75 @@ describe('LlmEngineCard 批次34（拨测与启用解耦）', () => {
     await waitFor(() => expect(patches).toEqual([{ unblock: 'deepseek' }]));
   });
 });
+
+describe('LlmEngineCard 高峰时段限用（2026-12-26：DeepSeek 默认选中「限用」不选「不限」）', () => {
+  test('仅 DeepSeek 显示「限用 / 不限」按钮组，默认「限用」选中、「不限」未选中', async () => {
+    mockRole('admin');
+    setHost({
+      config: async () => ({
+        ...SNAPSHOT,
+        engines: SNAPSHOT.engines.map((e) => (e.id === 'deepseek' ? { ...e, peakLimit: true } : e)),
+      }),
+    });
+    render(<LlmEngineCard />);
+    await waitFor(() => expect(screen.getByTestId('llm-engine-deepseek-peak-row')).toBeInTheDocument());
+    const limit = screen.getByTestId('llm-engine-deepseek-peak-limit');
+    const unlimited = screen.getByTestId('llm-engine-deepseek-peak-unlimited');
+    expect(limit).toHaveAttribute('aria-pressed', 'true');
+    expect(unlimited).toHaveAttribute('aria-pressed', 'false');
+    expect(limit.className).toContain('primary');
+    expect(unlimited.className).not.toContain('primary');
+    expect(screen.queryByTestId('llm-engine-ollama-peak-row')).toBeNull();
+  });
+
+  test('点「不限」再保存 → 主进程收到 peakLimit:false；点回「限用」→ 收到 peakLimit:true', async () => {
+    mockRole('admin');
+    const patches: any[] = [];
+    setHost({
+      config: async () => ({
+        ...SNAPSHOT,
+        engines: SNAPSHOT.engines.map((e) => (e.id === 'deepseek' ? { ...e, peakLimit: true } : e)),
+      }),
+      setConfig: async (patch) => { patches.push(patch); return { ...SNAPSHOT, ok: true }; },
+    });
+    render(<LlmEngineCard />);
+    await waitFor(() => expect(screen.getByTestId('llm-engine-deepseek-peak-limit')).toBeInTheDocument());
+    await userEvent.click(screen.getByTestId('llm-engine-deepseek-peak-unlimited'));
+    expect(screen.getByTestId('llm-engine-deepseek-peak-unlimited')).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(screen.getByTestId('llm-save'));
+    await waitFor(() => expect(patches.length).toBe(1));
+    expect(patches[0].engines.find((e: { id: string }) => e.id === 'deepseek').peakLimit).toBe(false);
+
+    await userEvent.click(screen.getByTestId('llm-engine-deepseek-peak-limit'));
+    await userEvent.click(screen.getByTestId('llm-save'));
+    await waitFor(() => expect(patches.length).toBe(2));
+    expect(patches[1].engines.find((e: { id: string }) => e.id === 'deepseek').peakLimit).toBe(true);
+  });
+
+  test('普通成员：高峰限用按钮只读禁用', async () => {
+    mockRole('member');
+    setHost({
+      config: async () => ({
+        ...SNAPSHOT,
+        engines: SNAPSHOT.engines.map((e) => (e.id === 'deepseek' ? { ...e, peakLimit: true } : e)),
+      }),
+    });
+    render(<LlmEngineCard />);
+    await waitFor(() => expect(screen.getByTestId('llm-engine-deepseek-peak-limit')).toBeInTheDocument());
+    expect(screen.getByTestId('llm-engine-deepseek-peak-limit')).toBeDisabled();
+    expect(screen.getByTestId('llm-engine-deepseek-peak-unlimited')).toBeDisabled();
+  });
+});
+
+describe('LlmEngineCard 自动拨测说明（2026-12-26）', () => {
+  test('卡片注明启用引擎每 10 分钟自动拨测，高峰限用引擎高峰时段不自动拨测', async () => {
+    mockRole('admin');
+    setHost();
+    render(<LlmEngineCard />);
+    await waitFor(() => expect(screen.getByTestId('llm-auto-probe-note')).toBeInTheDocument());
+    const note = screen.getByTestId('llm-auto-probe-note').textContent ?? '';
+    expect(note).toContain('10 分钟');
+    expect(note).toContain('自动拨测');
+    expect(note).toContain('高峰');
+  });
+});

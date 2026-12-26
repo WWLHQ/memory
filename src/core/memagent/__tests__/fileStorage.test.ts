@@ -438,6 +438,56 @@ describe('FileStorage · 写盘失败不静默丢批（批次25 P0-6）', () => 
     unblock();
   });
 
+  it('BUG-07（批次178 专项）：CAS 判定失败绝不改写 L0 密文（旧密文与正文原封不动）', async () => {
+    const l0 = new InMemoryL0BlobStore();
+    const s = new FileStorage(db, { l0 });
+    await s.putMemory(mem('m1', { content: 'base', content_l0_enc: ENV_FOR_STORAGE_TEST }));
+    const before = await l0.get('m1');
+    expect(before).not.toBeNull();
+    const stale = mem('m1', { content: 'stale-content', version: 99 });
+    const nextEnv = '{"v":2,"alg":"AES-256-GCM","iv":"bmV3","tag":"bmV3","ct":"bmV3"}';
+    const ok = await s.compareAndSwapMemory(stale, mem('m1', { content: 'new', version: 100, content_l0_enc: nextEnv }));
+    expect(ok).toBe(false);
+    expect(await l0.get('m1')).toEqual(before);
+    expect((await s.getMemory('m1'))?.content).toBe('base');
+  });
+
+  it('BUG-07（批次178 专项）：CAS 在 L0 写入期间与并发写串行——后到 CAS 判定失败，不覆盖先到者的 L0 密文', async () => {
+    const ENV_A = '{"v":2,"alg":"AES-256-GCM","iv":"aWl2","tag":"dGFn","ct":"Y3Rh"}';
+    const ENV_B = '{"v":2,"alg":"AES-256-GCM","iv":"aWl2","tag":"dGFn","ct":"Y3Ri"}';
+    class GatedL0 extends InMemoryL0BlobStore {
+      blockEnv: string | null = null;
+      entered: (() => void) | null = null;
+      private releasePut: (() => void) | null = null;
+      override async put(id: string, blob: { envelope: string; sealed_at: number }): Promise<void> {
+        if (this.blockEnv && blob.envelope === this.blockEnv) {
+          this.entered?.();
+          await new Promise<void>((r) => { this.releasePut = r; });
+        }
+        await super.put(id, blob);
+      }
+      release(): void { this.releasePut?.(); this.releasePut = null; }
+    }
+    const l0 = new GatedL0();
+    const s = new FileStorage(db, { l0 });
+    await s.putMemory(mem('m1', { content: 'base', version: 1, content_l0_enc: ENV_FOR_STORAGE_TEST }));
+    const expected = await s.getMemory('m1');
+    expect(expected).not.toBeNull();
+    const entered = new Promise<void>((r) => { l0.entered = r; });
+    l0.blockEnv = ENV_A;
+    const p1 = s.compareAndSwapMemory(expected!, { ...expected!, content: 'cas-A', version: 2, content_l0_enc: ENV_A });
+    await entered;
+    // 第一个 CAS 已通过判定并卡在 L0 写入：此时发起的第二个 CAS 必须排队，不能越过版本检查
+    const p2 = s.compareAndSwapMemory(expected!, { ...expected!, content: 'cas-B', version: 2, content_l0_enc: ENV_B });
+    l0.blockEnv = null;
+    l0.release();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1).toBe(true);
+    expect(r2).toBe(false);
+    expect((await s.getMemory('m1'))?.content).toBe('cas-A');
+    expect((await l0.get('m1'))?.envelope).toBe(ENV_A);
+  });
+
   it('账本删除已提交而 L0 删除失败：显式报错+审计，幂等重试可清理孤儿', async () => {
     class FlakyL0 extends InMemoryL0BlobStore {
       fail = false;

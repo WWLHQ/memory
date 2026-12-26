@@ -5,12 +5,14 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const runAutoOnboard = vi.fn();
 const hasAutoScannedSession = vi.fn();
+const markAutoScannedSession = vi.fn();
 const hostLog = vi.fn();
 const getStoredSessionId = vi.fn();
 
 vi.mock('../autoOnboard.ts', () => ({
   runAutoOnboard: (...args: unknown[]) => runAutoOnboard(...args),
   hasAutoScannedSession: (sid: string) => hasAutoScannedSession(sid),
+  markAutoScannedSession: (sid: string) => markAutoScannedSession(sid),
 }));
 vi.mock('../../../desktop/hostBridge.ts', () => ({
   hostLog: (...args: unknown[]) => hostLog(...args),
@@ -24,6 +26,7 @@ import { resetStartupAutoOnboardForTest, runStartupAutoOnboard } from '../startu
 beforeEach(() => {
   runAutoOnboard.mockReset();
   hasAutoScannedSession.mockReset().mockReturnValue(false);
+  markAutoScannedSession.mockReset();
   hostLog.mockReset();
   getStoredSessionId.mockReset().mockReturnValue('sid_x');
   resetStartupAutoOnboardForTest();
@@ -47,6 +50,16 @@ describe('启动自动接入（不等切页）', () => {
     const done = hostLog.mock.calls.find((c) => c[1] === 'startup-auto-onboard:done');
     expect(done).toBeTruthy();
     expect(done?.[2]).toMatchObject({ ok: true, discovered: 1 });
+  });
+
+  it('成员账号也照常启动扫描（不再因无管理员权限跳过；仅 MCP 配置写入保留管理员门槛）', async () => {
+    runAutoOnboard.mockResolvedValue({
+      ok: true, scan: {}, discovered: [], installed: [], installedProbes: {}, backendOk: true, ms: 1,
+    });
+    const out = await runStartupAutoOnboard({ sid: 'sid_x', role: 'member', delayMs: 0, form: 'desktop' });
+    expect(out?.ok).toBe(true);
+    expect(runAutoOnboard).toHaveBeenCalledTimes(1);
+    expect(runAutoOnboard.mock.calls[0][0]).toMatchObject({ role: 'member', trigger: 'auto' });
   });
 
   it('未登录不扫：写 skipped=no-session，不碰三路真扫（写了也只会记一堆无会话）', async () => {

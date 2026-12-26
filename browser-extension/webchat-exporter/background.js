@@ -49,6 +49,15 @@ var SITES_HINT = 'DeepSeek / 豆包 / 文心一言 / 千问 / Kimi / 智谱 / �
 /** runtime.json 缓存：应用改端口/令牌后最多 30 秒生效；读不到时只缓存 5 秒，方便应用刚启动就重试 */
 var RUNTIME_TTL_MS = 30000;
 var RUNTIME_MISS_TTL_MS = 5000;
+/** 弹窗里可指定的兜底下载子目录（相对浏览器下载目录；Chromium 不允许扩展写绝对路径） */
+var DOWNLOAD_SUBDIR_KEY = 'webchatExporter:downloadSubdir:v1';
+var DEFAULT_DOWNLOAD_SUBDIR = 'chat-exports';
+/** 「扩展重新导出，保留原始时间」：应用通过 runtime.json 下发 id 与原时间映射 */
+var REEXPORT_REQUEST_ID_KEY = 'webchatExporter:reexportRequestId:v1';
+var REEXPORT_POLL_MS = 8000;
+var lastReexportRequestId = '';
+var reexportInFlight = false;
+var activePreserveAt = {};
 var runtimeCache = { at: 0, value: null };
 var HOST_POST_TIMEOUT_MS = 15000;
 /** 探测 /ping 的超时：弹窗打开时会跑一次，不能让人等着 */
@@ -256,7 +265,14 @@ async function readRuntime() {
     if (!j || typeof j.port !== 'number' || typeof j.token !== 'string' || !j.token) {
       throw new Error('runtime.json 内容不完整（缺 port 或 token）');
     }
-    runtimeCache = { at: now, value: { port: j.port, token: j.token } };
+    runtimeCache = {
+      at: now,
+      value: {
+        port: j.port,
+        token: j.token,
+        downloadSubdir: j.downloadSubdir ? core.safeDownloadSubdir(j.downloadSubdir) : ''
+      }
+    };
     lastRuntimeError = '';
     return runtimeCache.value;
   } catch (e) {
@@ -264,6 +280,69 @@ async function readRuntime() {
     runtimeCache = { at: now, value: null };
     return null;
   }
+}
+
+/**
+ * 保留原始时间：重导请求带下来的 preserveAt 按 url 命中时，
+ * 用原导出时间替换「当前时间」，让 Markdown 头部和文件名都不丢原始时间。
+ */
+function preserveExportTime(payload, preserveAt) {
+  var effective = Object.assign({}, payload || {});
+  var map = preserveAt || activePreserveAt || {};
+  var original = effective.url ? map[effective.url] : null;
+  var ms = Number(original);
+  if (original && Number.isFinite(ms) && ms > 0) {
+    effective.exportedAt = new Date(ms).toISOString();
+  }
+  return effective;
+}
+
+/**
+ * 处理应用下发的重新导出请求（来自「缺时间 → 扩展重新导出，保留原始时间」）。
+ * 只处理新 id，已处理过的 id 记在扩展 storage 里，重启扩展也不会反复重导。
+ */
+async function handleReexportRequest(req) {
+  if (!req || typeof req.id !== 'string' || !req.id || req.id === lastReexportRequestId || reexportInFlight) return { handled: false };
+  lastReexportRequestId = req.id;
+  activePreserveAt = (req.preserveAt && typeof req.preserveAt === 'object') ? req.preserveAt : {};
+  try {
+    var value = {};
+    value[REEXPORT_REQUEST_ID_KEY] = req.id;
+    await chrome.storage.local.set(value);
+  } catch { /* 存储失败只影响重启后去重，不阻断本次重导 */ }
+  reexportInFlight = true;
+  try {
+    var r = await resetExportsAndReexport();
+    console.info('[webchat-exporter] 重新导出（保留原始时间）', req.id, r && r.ok ? '完成' : (r && r.message));
+    return { handled: true, result: r };
+  } finally {
+    reexportInFlight = false;
+    activePreserveAt = {};
+  }
+}
+
+/** 主动轮询 runtime.json 里的重导请求（不依赖用户点弹窗，也不受 30s 缓存影响） */
+async function checkReexportRequest() {
+  try {
+    var res = await fetch(chrome.runtime.getURL('runtime.json'), { cache: 'no-store' });
+    if (!res.ok) return;
+    var j = await res.json();
+    if (j && j.reexportRequest) await handleReexportRequest(j.reexportRequest);
+  } catch { /* 读不到 runtime.json 属于正常启动态，不打扰 */ }
+}
+if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getURL === 'function') {
+  void (async function () {
+    try {
+      var got = await chrome.storage.local.get(REEXPORT_REQUEST_ID_KEY);
+      lastReexportRequestId = (got && got[REEXPORT_REQUEST_ID_KEY]) || '';
+    } catch { /* storage 不可用则空串 */ }
+    await checkReexportRequest();
+    setInterval(() => { void checkReexportRequest(); }, REEXPORT_POLL_MS);
+    // Service Worker 休眠后 setInterval 停摆：借现有 alarm 唤醒时补查一次重导请求
+    if (chrome.alarms && chrome.alarms.onAlarm && chrome.alarms.onAlarm.addListener) {
+      chrome.alarms.onAlarm.addListener(() => { void checkReexportRequest(); });
+    }
+  })();
 }
 
 /**
@@ -361,9 +440,30 @@ async function postToHost(payload, markdown) {
   }
 }
 
+/**
+ * 兜底下载子目录的读取口径：
+ *   ① 弹窗手工指定（chrome.storage.local）优先；
+ *   ② 应用通过 runtime.json 下发的 downloadSubdir；
+ *   ③ 默认 chat-exports。
+ * 只能指定相对浏览器下载目录的子目录，这是 Chromium 扩展的硬边界。
+ */
+async function readDownloadSubdir() {
+  var local = '';
+  try {
+    var stored = await chrome.storage.local.get(DOWNLOAD_SUBDIR_KEY);
+    var v = stored && stored[DOWNLOAD_SUBDIR_KEY];
+    if (typeof v === 'string' && v.trim()) local = core.safeDownloadSubdir(v);
+  } catch {
+    /* 读不到就用应用下发值或默认 */
+  }
+  if (local) return local;
+  var rt = await readRuntime();
+  return rt && rt.downloadSubdir ? core.safeDownloadSubdir(rt.downloadSubdir) : DEFAULT_DOWNLOAD_SUBDIR;
+}
+
 /** 兜底：写进浏览器下载目录（data URL，SW 里没有 URL.createObjectURL） */
 async function downloadToBrowser(payload, markdown) {
-  var filename = core.fileNameFor(payload);
+  var filename = core.fileNameFor(payload, await readDownloadSubdir());
   var url = 'data:text/markdown;charset=utf-8;base64,' + toBase64Utf8(markdown);
   // data: URL 走的是「一次下载一条地址」，浏览器对单条地址有长度上限（约 2MB 量级）。
   // 超了必失败且报错很难懂，这里提前说人话，别让用户对着 net::ERR_ 猜。
@@ -390,10 +490,11 @@ async function downloadToBrowser(payload, markdown) {
  * 返回 {via:'host'|'downloads', file, fallbackReason?} —— UI 据此说清「文件到底在哪」。
  */
 async function deliverMarkdown(payload) {
-  var markdown = core.formatMarkdown(payload);
-  var host = await postToHost(payload, markdown);
+  var effective = preserveExportTime(payload);
+  var markdown = core.formatMarkdown(effective);
+  var host = await postToHost(effective, markdown);
   if (host.ok) return { via: 'host', file: host.path, diagFile: host.diagPath, markdown: markdown };
-  var filename = await downloadToBrowser(payload, markdown);
+  var filename = await downloadToBrowser(effective, markdown);
   return { via: 'downloads', file: filename, fallbackReason: host.reason, markdown: markdown };
 }
 
@@ -1402,8 +1503,23 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
         tasks: tasks,
         runningCount: core.runningTasks(tasks).length,
         notice: core.unfinishedNotice(tasks),
-        host: host
+        host: host,
+        downloadSubdir: await readDownloadSubdir()
       };
+    })());
+    return true;
+  }
+  if (msg.type === 'SET_DOWNLOAD_SUBDIR') {
+    respondAsync(sendResponse, (async function () {
+      var safe = core.safeDownloadSubdir(msg && msg.value);
+      try {
+        var value = {};
+        value[DOWNLOAD_SUBDIR_KEY] = safe;
+        await chrome.storage.local.set(value);
+        return { ok: true, downloadSubdir: safe };
+      } catch (e) {
+        return { ok: false, reason: '保存下载子目录失败：' + errText(e) };
+      }
     })());
     return true;
   }
@@ -1492,5 +1608,8 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
  * 跑真实实现（chrome.storage 用替身）；生产环境只是多一个全局属性，无副作用。
  */
 if (typeof globalThis !== 'undefined') {
-  globalThis.__webchatExporterTest = { writeStoredSig, readStoredSig, clearExportAccounts, respondAsync, resetHooks, resetExportsAndReexport };
+  globalThis.__webchatExporterTest = {
+    writeStoredSig, readStoredSig, clearExportAccounts, respondAsync, resetHooks, resetExportsAndReexport,
+    readDownloadSubdir, DOWNLOAD_SUBDIR_KEY, preserveExportTime, handleReexportRequest,
+  };
 }

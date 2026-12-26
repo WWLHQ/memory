@@ -320,7 +320,14 @@ export class FileAuditLog {
     const size = this.sizeOf(this.filePath);
     if (size === this.loadedBytes) return;
     if (size < this.loadedBytes) {
-      this.loadAll();
+      try {
+        this.loadAll();
+      } catch (e) {
+        // 批次178（BUG-06 残留）：emptyOnCorrupt 降级实例在写方轮转/重建后文件仍损坏时，
+        // 重载抛错不得穿出查询接口——保留旧视图并推进偏移（等下一次文件变化再试），与构造时的降级承诺一致。
+        if (!this.emptyOnCorrupt) throw e;
+        this.loadedBytes = size;
+      }
       return;
     }
     const chunk = readFrom(this.filePath, this.loadedBytes, size);

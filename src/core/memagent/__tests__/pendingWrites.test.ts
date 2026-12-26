@@ -460,6 +460,26 @@ describe('批次147：失败留痕（BUG-P3）与重试上限（RISK-P2）', () 
     }
   });
 
+  it('BUG-13（批次178 专项）：patch 与 enqueue 共用 fsync 原子路径——写回后无 .tmp- 残留；坏条目失败不动原文件', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'memagent-patch-atomic-'));
+    try {
+      const store = fileStore(dir);
+      const id = await new PendingWrites(store).enqueue(req('patch 原子写'));
+      await store.patch(id, { attempts: 3, last_error: '第一次失败' });
+      const names = await readdir(dir);
+      expect(names.filter((n) => n.includes('.tmp-'))).toEqual([]); // 成功路径不留半成品
+      expect((await store.list())[0]).toMatchObject({ attempts: 3, last_error: '第一次失败' });
+      // 损坏条目的 patch 必须显式失败，且原文件原样保留（不留 .tmp-、不改名）
+      const badPath = join(dir, 'pending-bad.json');
+      await writeFile(badPath, '{broken', 'utf8');
+      await expect(store.patch('bad', { attempts: 1 })).rejects.toThrow(/JSON 解析失败/);
+      expect(await readFile(badPath, 'utf8')).toBe('{broken');
+      expect((await readdir(dir)).filter((n) => n.includes('.tmp-'))).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('MemoryPendingStore.patch：不存在的 id 静默返回（与 remove 幂等口径一致）', async () => {
     const store = new MemoryPendingStore();
     await expect(store.patch('nope', { attempts: 1 })).resolves.toBeUndefined();

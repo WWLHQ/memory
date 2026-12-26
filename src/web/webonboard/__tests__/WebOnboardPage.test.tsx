@@ -74,6 +74,19 @@ describe('WebOnboardPage（批次55：深色主题适配）', () => {
     expect(screen.getByTestId('webonboard-pane-plugin')).not.toHaveAttribute('hidden');
   });
 
+  it('导出与修复页签：接真实核对面板，不再写死静态三条修复建议', async () => {
+    render(<WebOnboardPage />);
+    expect(screen.getByTestId('webonboard-tab-3')).toHaveTextContent('导出与修复');
+    await userEvent.click(screen.getByTestId('webonboard-tab-3'));
+    expect(screen.getByTestId('webonboard-repair-panel')).toBeTruthy();
+    expect(screen.getByTestId('webonboard-checks')).toBeTruthy();
+    expect(screen.getByTestId('webonboard-repair-advice')).toBeTruthy();
+    // 没有真实信号时不得铺设计稿的三条静态建议
+    expect(screen.queryByTestId('webonboard-repair-missing_time')).toBeNull();
+    expect(screen.queryByTestId('webonboard-repair-missing_role')).toBeNull();
+    expect(screen.queryByTestId('webonboard-repair-id_conflict')).toBeNull();
+  });
+
   it('APP 页签：聊天类桌面端不属 Agent，浏览器模式如实显示未取数', async () => {
     render(<WebOnboardPage />);
     expect(screen.getByTestId('webonboard-tab-5')).toHaveTextContent('APP');

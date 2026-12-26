@@ -39,6 +39,13 @@ function mockHost(opts: {
   audit?: unknown;
   purgePreview?: unknown;
   purgeRun?: unknown;
+  vaultConfig?: { enabled: boolean; agentName: string; archiveDir: string; agentArchiveDir?: string };
+  vaultGet?: unknown;
+  vaultSet?: unknown;
+  vaultRun?: unknown;
+  vaultPickDir?: unknown;
+  vaultOpen?: unknown;
+  subdirSet?: unknown;
 } = {}) {
   w.__ELECTRON__ = true;
   // get 要能反映「设置/跟随之上的新状态」：卡片在改目录后会重读一次刷新对齐状态，
@@ -65,15 +72,36 @@ function mockHost(opts: {
   const auditFn = vi.fn(() => Promise.resolve(opts.audit ?? { ok: true, summary: { sessions: 0, sessionsWithSnapshot: 0, sourceMessages: 0, exportedMessages: 0, matched: 0, missing: 0, extra: 0, truncated: 0, rewritten: 0, roleMismatch: 0, accuracy: null }, diffCount: 0 }));
   const purgePreviewFn = vi.fn(() => Promise.resolve(opts.purgePreview ?? { ok: true, preview: { total: 0, by_site: {}, by_layer: {}, with_l0_cipher: 0, tombstones: 0, sample_ids: [] } }));
   const purgeRunFn = vi.fn(() => Promise.resolve(opts.purgeRun ?? { ok: true, report: { total: 0, purged: 0, failed: 0, vector_failed: 0 }, backup_dir: 'D:\\backup\\webchat-purge' }));
+  // 导出：保存设置后重读 get 必须能拿到新配置（与真实主进程一致），否则测试会误判「没保存上」
+  let vaultCfg = opts.vaultConfig ?? {
+    enabled: false, agentName: '',
+    archiveDir: 'D:/Vault/08_Material_素材/AI对话归档',
+    agentArchiveDir: 'D:/Vault/08_Material_素材/Agent对话归档',
+  };
+  let vaultDir = vaultCfg.archiveDir;
+  const vaultGetFn = vi.fn(() => Promise.resolve(opts.vaultGet ?? {
+    ok: true, config: vaultCfg, dir: vaultDir, exists: true, fileCount: 0,
+  }));
+  const vaultSetFn = vi.fn((patch: { enabled?: boolean; agentName?: string; archiveDir?: string; agentArchiveDir?: string }) => {
+    if (opts.vaultSet && (opts.vaultSet as { ok?: boolean }).ok === false) return Promise.resolve(opts.vaultSet);
+    vaultCfg = { ...vaultCfg, ...patch };
+    if (typeof patch.archiveDir === 'string' && patch.archiveDir) vaultDir = patch.archiveDir;
+    return Promise.resolve({ ok: true, config: vaultCfg, dir: vaultDir });
+  });
+  const vaultRunFn = vi.fn(() => Promise.resolve(opts.vaultRun ?? { ok: true, written: 2, skipped: 1, rejected: 0, files: [], errors: [] }));
+  const vaultPickRootFn = vi.fn(() => Promise.resolve(opts.vaultPickDir ?? { ok: true, dir: 'E:/MyVault/08_Material_素材/AI对话归档' }));
+  const vaultOpenFn = vi.fn(() => Promise.resolve(opts.vaultOpen ?? { ok: true, path: vaultDir }));
+  const subdirSetFn = vi.fn(() => Promise.resolve(opts.subdirSet ?? { ok: true, downloadSubdir: 'my-exports' }));
   w.api = {
-    chatExports: { get: getFn, open: openFn, set: setFn, follow: followFn, sites: sitesFn },
+    chatExports: { get: getFn, open: openFn, set: setFn, follow: followFn, sites: sitesFn, setDownloadSubdir: subdirSetFn },
+    vaultExport: { get: vaultGetFn, setConfig: vaultSetFn, run: vaultRunFn, pickDir: vaultPickRootFn, open: vaultOpenFn },
     webchatExport: { status: statusFn },
     webchatAudit: { run: auditFn },
     webchatPurge: { preview: purgePreviewFn, run: purgeRunFn },
     webchatExt: { get: extFn, openFolder: extFolderFn, openBrowser: extBrowserFn },
     collector: { triggerNow: triggerFn },
   };
-  return { getFn, openFn, setFn, followFn, extFn, extFolderFn, extBrowserFn, triggerFn, sitesFn, statusFn, auditFn, purgePreviewFn, purgeRunFn };
+  return { getFn, openFn, setFn, followFn, extFn, extFolderFn, extBrowserFn, triggerFn, sitesFn, statusFn, auditFn, purgePreviewFn, purgeRunFn, vaultGetFn, vaultSetFn, vaultRunFn, vaultPickRootFn, vaultOpenFn, subdirSetFn };
 }
 
 beforeEach(() => {
@@ -665,5 +693,202 @@ describe('WebChatExportCard 清理旧格式网页导出条目', () => {
     await waitFor(() => expect(screen.getByTestId('webchat-purge-err')).toBeInTheDocument());
     expect(screen.getByTestId('webchat-purge-err').textContent).toContain('需要管理员权限');
     expect(screen.queryByTestId('webchat-purge-receipt')).toBeNull();
+  });
+});
+
+// ── ⑥ 导出脱敏对话到知识库 + 插件兜底下载子目录（2026-12-25） ──────────────
+describe('WebChatExportCard 导出脱敏对话到知识库', () => {
+  it('读配置展示：开关状态、独立导出路径、agent 名与已归档份数（不渲染正文/JSON）', async () => {
+    const { vaultGetFn } = mockHost({
+      vaultGet: {
+        ok: true,
+        config: { enabled: true, agentName: 'DeepSeek', archiveDir: 'D:/My Dir/AI对话归档', agentArchiveDir: 'D:/My Dir/Agent对话归档' },
+        dir: 'D:/My Dir/AI对话归档',
+        exists: true,
+        fileCount: 7,
+      },
+    });
+    render(<WebChatExportCard />);
+    await waitFor(() => expect(vaultGetFn).toHaveBeenCalled());
+    expect((screen.getByTestId('vault-auto-toggle') as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByTestId('vault-archive-dir-input') as HTMLInputElement).value).toBe('D:/My Dir/AI对话归档');
+    expect((screen.getByTestId('vault-agent-input') as HTMLInputElement).value).toBe('DeepSeek');
+    expect(screen.getByTestId('vault-count').textContent).toContain('已归档 7 份');
+    expect(screen.getByTestId('vault-dir').textContent).toContain('保存路径：D:/My Dir/AI对话归档');
+    // UI 铁律：不把配置 JSON 原样塞进页面
+    expect(screen.getByTestId('vault-export-section').textContent ?? '').not.toContain('"archiveDir"');
+  });
+
+  it('目录不存在时显示提示；点导出先弹目录选择并保存新路径，再用新路径重试导出', async () => {
+    let runCount = 0;
+    const { vaultRunFn, vaultPickRootFn, vaultSetFn } = mockHost();
+    vaultRunFn.mockImplementation(() => {
+      runCount += 1;
+      if (runCount === 1) return Promise.resolve({ ok: false, dirMissing: true, error: '导出路径不存在，请先指定导出路径' });
+      return Promise.resolve({ ok: true, written: 2, skipped: 0, rejected: 0, files: [], errors: [] });
+    });
+    render(<WebChatExportCard />);
+    fireEvent.click(screen.getByTestId('vault-export-all'));
+    await waitFor(() => expect(runCount).toBe(2));
+    expect(vaultPickRootFn).toHaveBeenCalled();
+    expect(vaultSetFn).toHaveBeenCalledWith({ archiveDir: 'E:/MyVault/08_Material_素材/AI对话归档' });
+    await waitFor(() => expect(screen.getByTestId('vault-receipt').textContent).toContain('新增 2 份'));
+  });
+
+  it('勾选/取消「开启后每次采集自动导出」→ 保存 enabled，并重读配置', async () => {
+    const { vaultSetFn, vaultGetFn } = mockHost();
+    render(<WebChatExportCard />);
+    await waitFor(() => expect(vaultGetFn).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId('vault-auto-toggle'));
+    await waitFor(() => expect(vaultSetFn).toHaveBeenCalledWith({ enabled: true }));
+    await waitFor(() => expect((screen.getByTestId('vault-auto-toggle') as HTMLInputElement).checked).toBe(true));
+    expect(vaultGetFn.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('保存设置：改独立绝对导出路径与 agent 名后保存，一起提交', async () => {
+    const { vaultSetFn } = mockHost();
+    render(<WebChatExportCard />);
+    fireEvent.change(screen.getByTestId('vault-archive-dir-input'), { target: { value: 'E:/MyNewDir/我的对话归档' } });
+    fireEvent.change(screen.getByTestId('vault-agent-input'), { target: { value: '豆包' } });
+    fireEvent.click(screen.getByTestId('vault-save-settings'));
+    await waitFor(() => expect(vaultSetFn).toHaveBeenCalledWith({
+      archiveDir: 'E:/MyNewDir/我的对话归档', agentName: '豆包',
+    }));
+  });
+
+  it('保存路径非法（相对路径）被拒 → 显示人话原因，不假装保存成功', async () => {
+    mockHost({ vaultSet: { ok: false, error: '请填写完整的绝对路径' } });
+    render(<WebChatExportCard />);
+    fireEvent.change(screen.getByTestId('vault-archive-dir-input'), { target: { value: '../outside' } });
+    fireEvent.click(screen.getByTestId('vault-save-settings'));
+    await waitFor(() => expect(screen.getByTestId('vault-err')).toBeInTheDocument());
+    expect(screen.getByTestId('vault-err').textContent).toContain('绝对路径');
+  });
+
+  it('选择路径：pickDir 回填输入框，不直接覆盖已保存配置', async () => {
+    const { vaultPickRootFn, vaultSetFn } = mockHost();
+    render(<WebChatExportCard />);
+    fireEvent.click(screen.getByTestId('vault-dir-pick'));
+    await waitFor(() => expect(vaultPickRootFn).toHaveBeenCalled());
+    await waitFor(() => expect((screen.getByTestId('vault-archive-dir-input') as HTMLInputElement).value).toBe('E:/MyVault/08_Material_素材/AI对话归档'));
+    expect(vaultSetFn).not.toHaveBeenCalled();
+  });
+
+  it('导出全部已入库对话：调 vaultExport:run(all)，回执只给人话计数（含脱敏份数与硬失败拒收）', async () => {
+    const { vaultRunFn } = mockHost({
+      vaultRun: {
+        ok: true, written: 12, skipped: 3, rejected: 1,
+        redacted: { sessions: 5, secret: 3, path: 2, injection: 0 },
+        files: ['a.md'], errors: ['单篇超过 50MB 上限'],
+      },
+    });
+    render(<WebChatExportCard />);
+    fireEvent.click(screen.getByTestId('vault-export-all'));
+    await waitFor(() => expect(vaultRunFn).toHaveBeenCalledWith('all'));
+    await waitFor(() => expect(screen.getByTestId('vault-receipt')).toBeInTheDocument());
+    const txt = screen.getByTestId('vault-receipt').textContent ?? '';
+    expect(txt).toContain('新增 12 份（其中脱敏 5 份：密钥 3 份、用户路径 2 份）');
+    expect(txt).toContain('跳过 3 份');
+    expect(txt).toContain('拒收 1 份');
+    expect(txt).toContain('单篇超过 50MB 上限');
+    expect(txt).not.toContain('"written"');
+  });
+
+  it('脱敏回执：100% 导出时 0 拒收、不出现「拒收」，按类给脱敏份数', async () => {
+    const { vaultRunFn } = mockHost({
+      vaultRun: {
+        ok: true, written: 197, skipped: 3400, rejected: 0, files: [], errors: [],
+        redacted: { sessions: 197, secret: 8, path: 187, injection: 2 },
+      },
+    });
+    render(<WebChatExportCard />);
+    fireEvent.click(screen.getByTestId('vault-export-all'));
+    await waitFor(() => expect(vaultRunFn).toHaveBeenCalledWith('all'));
+    await waitFor(() => expect(screen.getByTestId('vault-receipt')).toBeInTheDocument());
+    const txt = screen.getByTestId('vault-receipt').textContent ?? '';
+    expect(txt).toContain('新增 197 份（其中脱敏 197 份：密钥 8 份、用户路径 187 份、提示注入 2 份）');
+    expect(txt).toContain('跳过 3400 份（正文相同，未重复写入）');
+    expect(txt).not.toContain('拒收');
+  });
+
+  it('跳过拆分：区分「同批重复」与「目录已有」，不再写含糊的「内容已存在」', async () => {
+    const { vaultRunFn } = mockHost({
+      vaultRun: {
+        ok: true, written: 717, skipped: 2880, skippedExisting: 0, skippedDuplicate: 2880, rejected: 0,
+        redacted: { sessions: 88, secret: 8, path: 78, injection: 2 }, files: [], errors: [],
+      },
+    });
+    render(<WebChatExportCard />);
+    fireEvent.click(screen.getByTestId('vault-export-all'));
+    await waitFor(() => expect(vaultRunFn).toHaveBeenCalledWith('all'));
+    await waitFor(() => expect(screen.getByTestId('vault-receipt')).toBeInTheDocument());
+    const txt = screen.getByTestId('vault-receipt').textContent ?? '';
+    expect(txt).toContain('新增 717 份（其中脱敏 88 份：密钥 8 份、用户路径 78 份、提示注入 2 份）');
+    expect(txt).toContain('跳过 2880 份：同批重复 2880 份、目录已有 0 份（正文相同，未重复写入）');
+    expect(txt).not.toContain('内容已存在');
+  });
+
+  it('硬失败拒收原因按类别聚合：同类只出现一次并带份数（多类按数量倒序），跳过说明含义', async () => {
+    const errors = [
+      ...Array.from({ length: 5 }, () => '单篇超过 50MB 上限'),
+      ...Array.from({ length: 197 }, () => '写入失败：磁盘已满'),
+    ];
+    const { vaultRunFn } = mockHost({
+      vaultRun: { ok: true, written: 647, skipped: 2753, rejected: 202, files: [], errors },
+    });
+    render(<WebChatExportCard />);
+    fireEvent.click(screen.getByTestId('vault-export-all'));
+    await waitFor(() => expect(vaultRunFn).toHaveBeenCalledWith('all'));
+    await waitFor(() => expect(screen.getByTestId('vault-receipt')).toBeInTheDocument());
+    const txt = screen.getByTestId('vault-receipt').textContent ?? '';
+    expect(txt.match(/写入失败：磁盘已满/g)?.length).toBe(1);
+    expect(txt).toContain('写入失败：磁盘已满 197 份');
+    expect(txt).toContain('单篇超过 50MB 上限 5 份');
+    expect(txt.indexOf('写入失败：磁盘已满')).toBeLessThan(txt.indexOf('单篇超过 50MB 上限'));
+    expect(txt).toContain('跳过 2753 份（正文相同，未重复写入）');
+  });
+
+  it('导出失败（无权限/路径不合法）→ 显示人话原因，不出成功回执', async () => {
+    const { vaultRunFn } = mockHost({ vaultRun: { ok: false, error: '需要管理员权限' } });
+    render(<WebChatExportCard />);
+    fireEvent.click(screen.getByTestId('vault-export-all'));
+    await waitFor(() => expect(vaultRunFn).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByTestId('vault-err')).toBeInTheDocument());
+    expect(screen.getByTestId('vault-err').textContent).toContain('需要管理员权限');
+    expect(screen.queryByTestId('vault-receipt')).toBeNull();
+  });
+
+  it('打开归档目录：调 vaultExport:open；失败时如实提示', async () => {
+    const { vaultOpenFn } = mockHost();
+    render(<WebChatExportCard />);
+    fireEvent.click(screen.getByTestId('vault-open-dir'));
+    await waitFor(() => expect(vaultOpenFn).toHaveBeenCalled());
+  });
+
+  it('打开归档目录被拒 → 显示原因', async () => {
+    mockHost({ vaultOpen: { ok: false, error: '归档目录不存在，先开启并导出一次' } });
+    render(<WebChatExportCard />);
+    fireEvent.click(screen.getByTestId('vault-open-dir'));
+    await waitFor(() => expect(screen.getByTestId('vault-err')).toBeInTheDocument());
+    expect(screen.getByTestId('vault-err').textContent).toContain('归档目录不存在');
+  });
+
+  it('插件兜底下载子目录：初始读回配置值，修改后保存调 chatExports:downloadSubdirSet', async () => {
+    const { subdirSetFn } = mockHost();
+    render(<WebChatExportCard />);
+    await waitFor(() => expect(screen.getByTestId('webchat-download-subdir')).toBeInTheDocument());
+    expect((screen.getByTestId('webchat-download-subdir') as HTMLInputElement).value).toBe('chat-exports');
+    fireEvent.change(screen.getByTestId('webchat-download-subdir'), { target: { value: 'my-exports' } });
+    fireEvent.click(screen.getByTestId('webchat-save-subdir'));
+    await waitFor(() => expect(subdirSetFn).toHaveBeenCalledWith('my-exports'));
+  });
+
+  it('下载子目录保存被拒（非法路径）→ 显示人话原因，不假装保存成功', async () => {
+    const { subdirSetFn } = mockHost({ subdirSet: { ok: false, error: '下载子目录只能包含中英文、数字、下划线、连字符' } });
+    render(<WebChatExportCard />);
+    fireEvent.change(screen.getByTestId('webchat-download-subdir'), { target: { value: '../evil' } });
+    fireEvent.click(screen.getByTestId('webchat-save-subdir'));
+    await waitFor(() => expect(subdirSetFn).toHaveBeenCalledWith('../evil'));
+    await waitFor(() => expect(screen.getByText(/下载子目录只能包含中英文/)).toBeInTheDocument());
   });
 });

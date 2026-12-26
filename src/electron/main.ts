@@ -19,7 +19,7 @@ import { createPersonalApi, type PersonalSyncPort } from '../core/memagent/perso
 import { FileL0BlobStore, shouldRetryL0AfterCorrupt } from '../core/memagent/l0Store.ts';
 import { backupTargetDir } from './backupFiles.ts';
 import { validateAuditRecord as sharedValidateAuditRecord } from '../shared/auditShape.ts';
-import { classifyExternalLink } from '../shared/externalLink.ts';
+import { createStaticServerApi } from './staticServer.ts';
 import { type BootPhase, shouldRunBootstrap, onReentry, nextPhase } from './bootState.ts';
 import { IPC, BROADCAST_CHANNELS, missingChannels, handleBootFailure, SHELL_SHORTCUT_CHANNEL, type ShellShortcut } from './ipcChannels.ts';
 import { broadcastAuditTick } from './auditTick.ts';
@@ -47,8 +47,8 @@ import {
   normalizeLlmCallOptions, saveLlmConfig, saveLlmKey, testEngine, type LlmConfigPatch, type LlmGatewayProvider,
 } from './llmGateway.ts';
 import { BILLING_TTL_MS, LlmBillingService } from './llmBilling.ts';
+import { startLlmAutoProbe, type LlmAutoProbeHandle } from './llmAutoProbe.ts';
 import { UNSET_MANUAL_BILLING } from '../shared/billing.ts';
-import { createServer as httpCreateServer } from 'node:http';
 import { RecallHardController } from './recallHard.ts';
 import { ensureStableHookScript } from './recallHookScript.ts';
 // 原子任务24B：宿主钩子自动注入（默认关闭，配置 host_hook_autoinject 显式开启）
@@ -109,6 +109,7 @@ import { registerSetupIpc as registerSetupIpcImpl } from './ipc/setupIpc.ts';
 import { registerTraeIpc } from './ipc/traeIpc.ts';
 import { registerSessionIpc } from './ipc/sessionIpc.ts';
 import { registerWebchatIpc, getWebchatAuto, stopWebchatAuto } from './ipc/webchatIpc.ts';
+import { createVaultExportService } from './vaultExportService.ts';
 import { registerLedgerResetIpc } from './ipc/ledgerResetIpc.ts';
 import { registerReflectWiring } from './ipc/reflectWiring.ts';
 import { startAgentBridges } from './agentBridge.ts';
@@ -175,10 +176,9 @@ import type { KbDenseProvider } from './knowledgeVector.ts';
 import { KB_VECTOR_DIM } from '../core/memagent/knowledge/chunkStore.ts';
 import { createSafeStorageCipher } from './notionCipher.ts';
 import { loginVaultInvoke } from './loginVaultIpc.ts';
-import { readFile, appendFile, mkdir, writeFile, copyFile } from 'node:fs/promises';
-import { join, extname, normalize, sep, basename, dirname } from 'node:path';
+import { appendFile, mkdir, writeFile, copyFile } from 'node:fs/promises';
+import { join, normalize, sep, basename, dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync, statSync } from 'node:fs';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -658,6 +658,14 @@ async function prepareDataRoot(): Promise<boolean> {
 const trustedIpcOrigins = new Set<string>();
 let trustedFileRoot: string | null = null;
 const registeredIpcChannels = new Set<string>();
+// 批次178（QUAL-07 第八批）：静态服务 / 来源判定 / 外链闸门已移到 ./staticServer.ts，这里只接线
+const { startStaticServer, isTrustedUrl, isTrustedSender, openExternalGuarded } = createStaticServerApi({
+  dist: DIST,
+  trustedIpcOrigins,
+  setTrustedFileRoot: (root) => { trustedFileRoot = root; },
+  getTrustedFileRoot: () => trustedFileRoot,
+  mlog: (step, detail) => mlog(step, detail),
+});
 
 // 端口冲突改由单实例锁 + 各 server 的 error 事件兜底诊断：
 // 不在模块加载期杀任何进程（避免误杀占用同端口的他人程序）。
@@ -917,6 +925,8 @@ function registerMcpClientsIpc(token: string): void {
 // 拨测/精炼错误文本已由网关 safeErrorText 清洗（状态码 + 截断响应体，不含密钥）。
 
 let llmGateway: LlmGatewayProvider | null = null;
+/** 自动拨测句柄：后台定时对启用引擎做真实测速并写回 config（退出时停表） */
+let llmAutoProbe: LlmAutoProbeHandle | null = null;
 
 /**
  * 批次48 A16：反代理记账（云端单价/日配额）由参数页写入参数快照，主进程内核路由读取同一份真源。
@@ -1478,6 +1488,8 @@ function shutdownKernelServices(services: {
   if (kernelShutdownPromise) return kernelShutdownPromise;
   kernelShutdownPromise = (async () => {
     if (refineTimer) { clearInterval(refineTimer); refineTimer = null; }
+    llmAutoProbe?.stop();
+    llmAutoProbe = null;
     services.reconciler.stop();
     stopWebchatAuto();
     services.home.close();
@@ -1584,119 +1596,7 @@ async function scheduleDataRootChange(mode: 'change' | 'restore', actor?: string
   return { ok: true, root, restartRequired: true };
 }
 
-// ── §7 静态服务与请求来源判定 ───────────────────────────────────────────────
-const MIME: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.ico': 'image/x-icon',
-  '.woff2': 'font/woff2',
-  '.map': 'application/json',
-};
-
-/** 静态页服务：监听 0（系统分配），只服务 dist/ 且限制路径穿越；返回实际端口 */
-function startStaticServer(): Promise<number> {
-  return new Promise((resolve) => {
-    const srv = httpCreateServer((req, res) => {
-      // 批次41-G：畸形 % 序列会让 decodeURIComponent 抛 URIError，未捕获会打断整个请求回调
-      let urlPath: string;
-      try {
-        urlPath = decodeURIComponent((req.url ?? '/').split('?')[0]);
-      } catch {
-        res.writeHead(400);
-        res.end('bad request');
-        return;
-      }
-      if (urlPath === '/') urlPath = '/workspace.html';
-      const filePath = normalize(join(DIST, urlPath));
-      // 前缀边界必须是「目录分隔符」而非字符串前缀：否则 dist-evil/ 也能通过 startsWith(DIST)
-      if (filePath !== DIST && !filePath.startsWith(DIST + sep)) {
-        res.writeHead(403);
-        res.end('forbidden');
-        return;
-      }
-      readFile(filePath)
-        .then((buf) => {
-          res.writeHead(200, { 'Content-Type': MIME[extname(filePath)] ?? 'application/octet-stream' });
-          res.end(buf);
-        })
-        .catch(() => {
-          res.writeHead(404);
-          res.end('not found');
-        });
-    });
-    srv.listen(0, '127.0.0.1', () => {
-      const addr = srv.address();
-      resolve(typeof addr === 'object' && addr ? addr.port : 0);
-    });
-  });
-}
-
-/** 只信任本机页面：精确静态端口（bootstrap 填充）或 dist 下的 file: 页面；外部站点/其它本机端口一律不信任 */
-function isTrustedUrl(raw: string): boolean {
-  try {
-    const u = new URL(raw);
-    if (u.protocol === 'file:') {
-      if (!trustedFileRoot) return false;
-      // 批次27 P3-6：Windows 下 file:///D:/... 的 u.pathname 是 /D:/...，旧实现直接 normalize
-      // 得到 \d:\...，永远匹配不上 d:\... 根目录——该分支在 Windows 上从未生效过。
-      // fileURLToPath 按平台正确转换；根目录拼 sep 保证目录边界（dist-evil 同样拒绝）。
-      let filePath: string;
-      try {
-        filePath = normalize(fileURLToPath(u)).toLowerCase();
-      } catch {
-        return false; // file: URL 无法转为本机路径（畸形）→ 不信任
-      }
-      return filePath.startsWith(normalize(trustedFileRoot + sep).toLowerCase());
-    }
-    if (u.protocol !== 'http:') return false;
-    return trustedIpcOrigins.has(`${u.protocol}//${u.host}`);
-  } catch {
-    return false;
-  }
-}
-
-/** 只信任本机渲染进程：拒绝被导航到外部页面的 frame 直接调用 IPC（纵深防御） */
-function isTrustedSender(event: { senderFrame?: { url?: string } | null }): boolean {
-  return isTrustedUrl(event.senderFrame?.url ?? '');
-}
-
-/**
- * 外部链接统一出口：协议/凭据先过滤；非白名单 https 域名必须经用户确认。
- * 只把 host 放进确认框，不展示完整 URL（避免把查询串里的敏感信息二次暴露）。
- */
-async function openExternalGuarded(raw: string, parent: BrowserWindow | null): Promise<void> {
-  const decision = classifyExternalLink(raw);
-  if (!decision.ok) {
-    void mlog('app:external-blocked', { reason: decision.reason });
-    return;
-  }
-  if (decision.trusted) {
-    await shell.openExternal(decision.url);
-    return;
-  }
-  const opts = {
-    type: 'question' as const,
-    title: '打开外部链接？',
-    message: `即将用系统浏览器打开：${decision.host}`,
-    detail: '请核对域名，谨防钓鱼。只有你点「打开」后才会离开本应用。',
-    buttons: ['取消', '打开'],
-    defaultId: 0,
-    cancelId: 0,
-    noLink: true,
-  };
-  const { response } = parent && !parent.isDestroyed()
-    ? await dialog.showMessageBox(parent, opts)
-    : await dialog.showMessageBox(opts);
-  if (response === 1) {
-    void mlog('app:external-open', { host: decision.host });
-    await shell.openExternal(decision.url);
-  }
-}
+// ── §7 静态服务与请求来源判定（批次178 QUAL-07 第八批：实现已移到 ./staticServer.ts，此处只留接线）──
 
 /**
  * 带来源校验的 IPC 注册（所有存储/宿主动作统一走这里）；同时记录已注册 channel 供启动自检。
@@ -2624,6 +2524,19 @@ async function bootstrap(): Promise<void> {
   await refreshProxyAccounting();
   void mlog('bootstrap:llm-gateway', { usable: !!llmGateway });
   registerLlmIpc();
+  // 自动拨测：每 10 分钟对启用且可拨测的引擎跑一次真实测速（高峰限用引擎在高峰时段不测），
+  // 结果写回 llm-config.json 并重载网关，路由顺序跟着最新延时走。
+  llmAutoProbe = startLlmAutoProbe({
+    loadConfig: () => loadLlmConfig(USER_DATA),
+    loadKeys: () => loadLlmKeys(USER_DATA),
+    saveConfig: (cfg) => saveLlmConfig(USER_DATA, cfg),
+    probe: (cfg, keys, id) => testEngine(cfg, keys, id),
+    onConfigSaved: () => { llmGateway = loadLlmGateway(USER_DATA); },
+    log: (action, detail) => {
+      void mlog(`llm:${action}`, detail);
+      actionLog('llm', action, detail);
+    },
+  });
   const reflectWiring = await registerReflectWiring({
     handleIpc, requireSession, storage,
     getSessionStore: () => sessionStore,
@@ -2908,6 +2821,13 @@ async function bootstrap(): Promise<void> {
 
   const sessionAudit = createSessionAudit({ storage, getTenantTriple: () => tenantTriple, mlog });
 
+  const vaultExport = createVaultExportService({
+    userData: USER_DATA,
+    sessionStore,
+    actionLog,
+    mlog,
+  });
+
   const collector = await createCollectorService({
     userData: USER_DATA,
     libRoot: LIB_PATHS.root,
@@ -2923,6 +2843,11 @@ async function bootstrap(): Promise<void> {
     actionLog, mlog,
     env: process.env,
     platform: process.platform,
+    onSessionsCollected: (ids) => {
+      // 各自按会话来源自动导出：网页对话 → AI对话归档；Agent 对话 → Agent对话归档（均受同一自动导出开关控制）
+      vaultExport.exportCollected(ids);
+      vaultExport.exportAgentCollected(ids);
+    },
   });
   collectorDrainDaemonPending = collector.drainDaemonPending;
   const { reconciler, buildSources, defaultSessionVisibility } = collector;
@@ -2935,6 +2860,9 @@ async function bootstrap(): Promise<void> {
     setChatExportsDir: collector.setChatExportsDir,
     pluginChatExportsDir: collector.pluginChatExportsDir,
     chatExportsCfgFile: collector.chatExportsCfgFile,
+    getDownloadSubdir: collector.getDownloadSubdir,
+    setDownloadSubdir: collector.setDownloadSubdir,
+    vaultExport,
   });
 
   registerTraeIpc({
@@ -2949,6 +2877,8 @@ async function bootstrap(): Promise<void> {
     cwd: process.cwd(),
     env: process.env,
     platform: process.platform,
+    // Trae 采集到的都是 Agent 对话：采集一次就自动导出一次（幂等跳过已有）
+    onSessionsImported: (ids) => { vaultExport.exportAgentCollected(ids); },
   });
 
   // ── 会话域 IPC（批次165：抽到 ./ipc/sessionIpc.ts，接线与口径不变）──────────────

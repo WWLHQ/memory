@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { hostCall } from '../../desktop/hostBridge.ts';
 import { requestShellView } from '../shared/shellNavigate.ts';
 import type { SessionAgentCoverage } from '../../core/memagent/sessionTypes.ts';
+import { formatVaultExportReceipt, type VaultRunLike } from './vaultExportReceipt.ts';
 
 interface CoverageResp {
   ok: boolean;
@@ -52,6 +53,119 @@ export function SessionCoverageCard({ agentNames }: { agentNames?: string[] } = 
   const [loading, setLoading] = useState(true);
   const [traeBusy, setTraeBusy] = useState(false);
   const [traeMsg, setTraeMsg] = useState('');
+  /** Agent 对话导出目录（独立绝对路径）：只回计数/目录/人话回执 */
+  const [archiveDir, setArchiveDir] = useState('');
+  const [archiveDirExists, setArchiveDirExists] = useState(true);
+  const [archiveCount, setArchiveCount] = useState(0);
+  const [archiveSubdir, setArchiveSubdir] = useState('D:/Work Folder/Obsidian Vault/08_Material_素材/Agent对话归档');
+  const [archiveSubdirInput, setArchiveSubdirInput] = useState('D:/Work Folder/Obsidian Vault/08_Material_素材/Agent对话归档');
+  const [archiveAuto, setArchiveAuto] = useState(false);
+  const [archiveSaving, setArchiveSaving] = useState(false);
+  const [archiveRunning, setArchiveRunning] = useState(false);
+  const [archiveReceipt, setArchiveReceipt] = useState('');
+  const [archiveErr, setArchiveErr] = useState('');
+
+  const loadArchive = useCallback(async () => {
+    try {
+      const r = await hostCall<{ ok: boolean; dir?: string; exists?: boolean; fileCount?: number; archiveDir?: string; autoEnabled?: boolean }>('agentArchive:get', []);
+      if (r && r.ok && typeof r.dir === 'string') {
+        setArchiveDir(r.dir);
+        setArchiveDirExists(r.exists !== false);
+        setArchiveCount(typeof r.fileCount === 'number' ? r.fileCount : 0);
+      }
+      if (r && r.ok && typeof r.archiveDir === 'string' && r.archiveDir) {
+        setArchiveSubdir(r.archiveDir);
+        setArchiveSubdirInput(r.archiveDir);
+      }
+      if (r && r.ok && typeof r.autoEnabled === 'boolean') setArchiveAuto(r.autoEnabled);
+    } catch {
+      /* 归档读数失败不阻塞覆盖读数 */
+    }
+  }, []);
+
+  /** 保存 Agent 归档设置（独立绝对导出目录 / 自动导出开关） */
+  const saveAgentArchive = useCallback(async (patch: { agentArchiveDir?: string; enabled?: boolean }) => {
+    setArchiveSaving(true);
+    setArchiveErr('');
+    try {
+      const res = await hostCall<{ ok: boolean; dir?: string; archiveDir?: string; error?: string }>('agentArchive:set', [patch]);
+      if (!res?.ok) { setArchiveErr(res?.error || '保存 Agent 归档设置失败'); return; }
+      if (typeof res.archiveDir === 'string' && res.archiveDir) {
+        setArchiveSubdir(res.archiveDir);
+        setArchiveSubdirInput(res.archiveDir);
+      }
+      if (typeof res.dir === 'string') setArchiveDir(res.dir);
+      await loadArchive();
+    } catch (e) {
+      setArchiveErr(String((e as Error)?.message ?? e));
+    } finally {
+      setArchiveSaving(false);
+    }
+  }, [loadArchive]);
+
+  /** 选择 Agent 导出目录（绝对路径，仅回填输入框，点保存路径才生效） */
+  const pickAgentArchiveDir = useCallback(async () => {
+    try {
+      const res = await hostCall<{ ok: boolean; dir?: string; canceled?: boolean; error?: string }>('agentArchive:pickDir', []);
+      if (res?.ok && res.dir) {
+        setArchiveSubdirInput(res.dir);
+        setArchiveErr('');
+      } else if (!res?.canceled) {
+        setArchiveErr(res?.error || '选择导出路径失败');
+      }
+    } catch (e) {
+      setArchiveErr(String((e as Error)?.message ?? e));
+    }
+  }, []);
+
+  /** 导出时若目录不存在：弹目录选择框并立即保存，返回新目录；取消返回 null */
+  const ensureAgentArchiveDir = useCallback(async (): Promise<string | null> => {
+    const picked = await hostCall<{ ok: boolean; dir?: string; canceled?: boolean; error?: string }>('agentArchive:pickDir', []);
+    if (!picked?.ok || !picked.dir) {
+      if (!picked?.canceled) setArchiveErr(picked?.error || '选择导出路径失败');
+      return null;
+    }
+    const saved = await hostCall<{ ok: boolean; dir?: string; archiveDir?: string; error?: string }>('agentArchive:set', [{ agentArchiveDir: picked.dir }]);
+    if (!saved?.ok) {
+      setArchiveErr(saved?.error || '保存导出路径失败');
+      return null;
+    }
+    setArchiveSubdir(saved.archiveDir || picked.dir);
+    setArchiveSubdirInput(saved.archiveDir || picked.dir);
+    if (typeof saved.dir === 'string') setArchiveDir(saved.dir);
+    return picked.dir;
+  }, []);
+
+  /** 导出全部 Agent 对话（清洗脱敏门 + 幂等）到指定导出目录 */
+  const runAgentArchive = useCallback(async () => {
+    setArchiveRunning(true);
+    setArchiveErr('');
+    setArchiveReceipt('');
+    try {
+      let res = await hostCall<VaultRunLike>('agentArchive:run', ['all']);
+      if (!res?.ok && res?.dirMissing) {
+        const dir = await ensureAgentArchiveDir();
+        if (!dir) { setArchiveErr('导出已取消：需要先指定导出路径'); return; }
+        res = await hostCall<VaultRunLike>('agentArchive:run', ['all']);
+      }
+      if (!res?.ok) { setArchiveErr(res?.error || '导出失败'); return; }
+      setArchiveReceipt(formatVaultExportReceipt(res));
+      await loadArchive();
+    } catch (e) {
+      setArchiveErr(String((e as Error)?.message ?? e));
+    } finally {
+      setArchiveRunning(false);
+    }
+  }, [loadArchive, ensureAgentArchiveDir]);
+
+  const openAgentArchive = useCallback(async () => {
+    try {
+      const res = await hostCall<{ ok: boolean; error?: string }>('agentArchive:open', []);
+      if (!res?.ok) setArchiveErr(res?.error || '打开归档目录失败');
+    } catch (e) {
+      setArchiveErr(String((e as Error)?.message ?? e));
+    }
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -69,6 +183,7 @@ export function SessionCoverageCard({ agentNames }: { agentNames?: string[] } = 
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void loadArchive(); }, [loadArchive]);
 
   /** 显式采集 Trae 加密会话库：密钥扫描 + 解密 + 读会话 + 落库，耗时数十秒。 */
   const importTrae = useCallback(async () => {
@@ -195,6 +310,87 @@ export function SessionCoverageCard({ agentNames }: { agentNames?: string[] } = 
                 )}
               </div>
             ) : null}
+            <div data-testid="agent-archive-section" style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid rgba(127,127,127,0.25)' }}>
+              <div className="mini" style={{ marginBottom: 6 }}>
+                把已入库的 Agent 对话清洗脱敏后写成 Markdown，存到 <code>{archiveDir || archiveSubdir}</code>（完整路径可改，默认
+                <code>D:/Work Folder/Obsidian Vault/08_Material_素材/Agent对话归档</code>）。
+                只追加、不覆盖，不改记忆库主账本；每次采集会自动导出新采集的对话。目录不存在时导出会让你重新指定导出路径。
+              </div>
+              <div style={{ marginTop: 6 }}>
+                <label>
+                  <input
+                    type="checkbox"
+                    data-testid="agent-archive-auto-toggle"
+                    checked={archiveAuto}
+                    disabled={archiveSaving}
+                    onChange={(e) => void saveAgentArchive({ enabled: e.target.checked })}
+                  />{' '}
+                  开启后每次采集自动导出（与网页导出共用开关）
+                </label>
+              </div>
+              <div style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                <label htmlFor="agentArchiveDir">保存路径（完整绝对路径）：</label>
+                <input
+                  id="agentArchiveDir"
+                  type="text"
+                  data-testid="agent-archive-dir-input"
+                  value={archiveSubdirInput}
+                  placeholder="D:/Work Folder/Obsidian Vault/08_Material_素材/Agent对话归档"
+                  onChange={(e) => setArchiveSubdirInput(e.target.value)}
+                  style={{ padding: '4px 8px', border: '1px solid var(--border, #d1d5db)', borderRadius: 5, minWidth: 320 }}
+                />
+                <button
+                  className="btn sm"
+                  type="button"
+                  data-testid="agent-archive-pick-dir"
+                  disabled={archiveSaving}
+                  onClick={() => void pickAgentArchiveDir()}
+                >
+                  选择路径
+                </button>
+                <button
+                  className="btn sm"
+                  type="button"
+                  data-testid="agent-archive-save-settings"
+                  disabled={archiveSaving}
+                  onClick={() => void saveAgentArchive({ agentArchiveDir: archiveSubdirInput })}
+                >
+                  {archiveSaving ? '保存中…' : '保存路径'}
+                </button>
+              </div>
+              {!archiveDirExists && archiveDir && (
+                <div className="mini" data-testid="agent-archive-dir-missing" style={{ marginTop: 4 }}>
+                  导出路径不存在：{archiveDir}（导出时会让你重新选择保存路径）
+                </div>
+              )}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginTop: 8 }}>
+                <button
+                  className="btn sm"
+                  type="button"
+                  data-testid="agent-archive-run"
+                  disabled={archiveRunning}
+                  onClick={() => void runAgentArchive()}
+                >
+                  {archiveRunning ? '导出中…' : '导出全部 Agent 对话'}
+                </button>
+                <button
+                  className="btn sm"
+                  type="button"
+                  data-testid="agent-archive-open"
+                  onClick={() => void openAgentArchive()}
+                >
+                  打开归档目录
+                </button>
+                <span className="mini" data-testid="agent-archive-count">已归档 {archiveCount} 份</span>
+              </div>
+              {archiveDir && (
+                <div className="mini" data-testid="agent-archive-dir" style={{ marginTop: 4, wordBreak: 'break-all' }}>
+                  保存路径：{archiveDir}
+                </div>
+              )}
+              {archiveReceipt && <div className="mini" data-testid="agent-archive-receipt" style={{ marginTop: 4 }}>{archiveReceipt}</div>}
+              {archiveErr && <div className="mini" data-testid="agent-archive-err" style={{ marginTop: 4 }}>{archiveErr}</div>}
+            </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: 9 }}>
               <button className="btn sm" type="button" disabled={loading} onClick={() => void load()}>刷新覆盖</button>
               <button

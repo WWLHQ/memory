@@ -110,6 +110,55 @@ describe('webchatIngest：令牌与入参判据', () => {
     }
   });
 
+  it('同一会话 ID 不同正文 → 不覆盖不合并，隔离新正文并登记待人工确认', () => {
+    const dir = tmpDir();
+    const ledger = tmpDir();
+    try {
+      const at = Date.parse('2026-12-26T10:00:00+08:00');
+      const headers = { authorization: `Bearer ${TOKEN}` };
+      const opts = { token: TOKEN, resolveExportDir: () => dir, resolveConflictDir: () => ledger, now: () => at };
+      const first = handleExportRequest(opts, headers, {
+        site: 'deepseek', conversationId: 'conv-1', markdown: '原正文', exportedAt: at,
+      });
+      expect(first.body.ok).toBe(true);
+      const target = first.body.path as string;
+      const second = handleExportRequest(opts, headers, {
+        site: 'deepseek', conversationId: 'conv-1', markdown: '不同正文', exportedAt: at,
+      });
+      expect(second.body).toMatchObject({ ok: true, conflict: true });
+      // 原文件一个字未动；两段正文没有合并
+      expect(readFileSync(target, 'utf8')).toBe('原正文');
+      expect(readFileSync(second.body.conflictPath as string, 'utf8')).toBe('不同正文');
+      const lines = readFileSync(join(ledger, 'webchat-conflicts.jsonl'), 'utf8').trim().split('\n');
+      expect(JSON.parse(lines[0])).toMatchObject({ conversationId: 'conv-1', status: 'pending' });
+      // 正文相同则幂等跳过，不重复登记冲突
+      const third = handleExportRequest(opts, headers, {
+        site: 'deepseek', conversationId: 'conv-1', markdown: '原正文', exportedAt: at,
+      });
+      expect(third.body).toMatchObject({ ok: true, deduped: true });
+      expect(readFileSync(join(ledger, 'webchat-conflicts.jsonl'), 'utf8').trim().split('\n').length).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(ledger, { recursive: true, force: true });
+    }
+  });
+
+  it('采集路径不存在 → 409 dirMissing，不落盘也不自动建目录（让用户指定导出路径）', () => {
+    const root = tmpDir();
+    const missing = join(root, 'AI对话归档');
+    const r = handleExportRequest(
+      { token: TOKEN, resolveExportDir: () => missing },
+      { authorization: `Bearer ${TOKEN}` },
+      { site: 'deepseek', markdown: '## 用户\n你好', conversationId: 'conv-missing' },
+    );
+    expect(r.code).toBe(409);
+    expect(r.body.ok).toBe(false);
+    expect(r.body.dirMissing).toBe(true);
+    expect(String(r.body.error)).toContain('更换');
+    expect(existsSync(missing)).toBe(false);
+    rmSync(root, { recursive: true, force: true });
+  });
+
   it('目录读取抛错 → 500 且如实带原因（不静默成功）', () => {
     const r = handleExportRequest(
       {

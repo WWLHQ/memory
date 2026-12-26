@@ -486,6 +486,16 @@ describe('hostCall：顶层窗口走原生 preload', () => {
     expect(res).toEqual(view);
   });
 
+  test('webchatRepair:op 映射到 window.api.webchatRepair.op 并透传动作与参数', async () => {
+    const op = vi.fn().mockResolvedValue({ ok: true, signals: { snapshots: 1 } });
+    (window as unknown as { __ELECTRON__?: boolean }).__ELECTRON__ = true;
+    (window as unknown as { api: unknown }).api = { webchatRepair: { op } };
+    const { hostCall } = await import('../hostBridge.ts');
+    const res = await hostCall<{ ok: boolean }>('webchatRepair:op', ['resolve', { id: 'c1', decision: 'keep_existing' }]);
+    expect(op).toHaveBeenCalledWith('resolve', { id: 'c1', decision: 'keep_existing' });
+    expect(res.ok).toBe(true);
+  });
+
   test('能力缺失 → 抛错（调用方诚实降级，不静默返回假数据）', async () => {
     (window as unknown as { __ELECTRON__?: boolean }).__ELECTRON__ = true;
     (window as unknown as { api: unknown }).api = { storage: {} }; // 缺 hostScan

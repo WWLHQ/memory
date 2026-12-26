@@ -63,7 +63,7 @@ describe('T1/T7 · 文件命名与幂等落盘', () => {
     expect(webchatExportFileName(1700000000000)).toMatch(/^\d{8}-\d{6}\.md$/);
   });
 
-  it('ingest 幂等：同一 ID 导出两次 → 同一个文件被覆盖，不留 -1 副本（T1 落盘侧）', () => {
+  it('ingest 幂等与冲突：同 ID 同正文去重；不同正文无账本目录时拒绝覆盖（2026-12-26 用户口径）', () => {
     const dir = mkdtempSync(join(tmpdir(), 'idingest-'));
     const opts = {
       token: 'tok',
@@ -78,11 +78,19 @@ describe('T1/T7 · 文件命名与幂等落盘', () => {
         conversationId: id, exportedAt: 1700000000000,
       };
       const r1 = handleExportRequest(opts, { authorization: 'Bearer tok' }, payload);
-      const r2 = handleExportRequest(opts, { authorization: 'Bearer tok' }, { ...payload, markdown: '# 会话\n第二版' });
-      expect(r1.body.path).toBe(r2.body.path);
+      const same = handleExportRequest(opts, { authorization: 'Bearer tok' }, payload);
+      expect(r1.code).toBe(200);
+      expect(same.code).toBe(200);
+      expect(same.body.deduped).toBe(true);
+      expect(r1.body.path).toBe(same.body.path);
       expect(r1.body.path).toContain(`${id}.md`);
       expect(readdirSync(join(dir, 'deepseek'))).toEqual([`${id}.md`]); // 只有一份
-      expect(readFileSync(r2.body.path!, 'utf8')).toContain('第二版'); // 覆盖生效
+
+      // 同 ID 不同正文：没有冲突账本目录时绝不覆盖、绝不合并，直接 409 拒绝
+      const conflict = handleExportRequest(opts, { authorization: 'Bearer tok' }, { ...payload, markdown: '# 会话\n第二版' });
+      expect(conflict.code).toBe(409);
+      expect(readdirSync(join(dir, 'deepseek'))).toEqual([`${id}.md`]); // 不留 -1 副本
+      expect(readFileSync(r1.body.path!, 'utf8')).toContain('第一版');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

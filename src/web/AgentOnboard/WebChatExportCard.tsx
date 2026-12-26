@@ -8,6 +8,7 @@ import { hostCall, HOST_ACCEPTED_ERROR_PREFIX } from '../../desktop/hostBridge.t
 import { WEBCHAT_SITES, webchatSiteLabel } from '../../shared/webchatSites.ts';
 import { currentSessionId } from '../shared/session.ts';
 import { requestShellView } from '../shared/shellNavigate.ts';
+import { formatVaultExportReceipt } from './vaultExportReceipt.ts';
 
 interface TriggerReceipt {
   ok: boolean;
@@ -119,11 +120,26 @@ export function WebChatExportCard() {
   const [purgeConfirm, setPurgeConfirm] = useState('');
   const [purgeReceipt, setPurgeReceipt] = useState<PurgeReceipt | null>(null);
   const [purgeErr, setPurgeErr] = useState<string | null>(null);
+  /** 插件兜底下载子目录（相对浏览器下载目录，非绝对路径） */
+  const [downloadSubdir, setDownloadSubdir] = useState('chat-exports');
+  const [subdirErr, setSubdirErr] = useState<string | null>(null);
+  /** 记忆库 → 知识库单向脱敏 Markdown 导出配置与回执（只回人话计数，不渲染正文） */
+  const [vaultConfig, setVaultConfig] = useState<{ enabled: boolean; agentName: string; archiveDir: string } | null>(null);
+  const [vaultDirInput, setVaultDirInput] = useState('D:/Work Folder/Obsidian Vault/08_Material_素材/AI对话归档');
+  const [vaultAgentInput, setVaultAgentInput] = useState('');
+  const [vaultDir, setVaultDir] = useState('');
+  const [vaultDirExists, setVaultDirExists] = useState(true);
+  const [vaultCount, setVaultCount] = useState(0);
+  const [vaultSaving, setVaultSaving] = useState(false);
+  const [vaultRunning, setVaultRunning] = useState(false);
+  const [vaultReceipt, setVaultReceipt] = useState<string | null>(null);
+  const [vaultErr, setVaultErr] = useState<string | null>(null);
 
   /** 读导出目录 + 插件落点（改路径/跟随之后要重读，才能刷新「是否一致」） */
   const loadDirs = useCallback(async () => {
     const res = await hostCall<{
-      ok: boolean; dir?: string; pluginDir?: string | null; aligned?: boolean | null; error?: string;
+      ok: boolean; dir?: string; pluginDir?: string | null; aligned?: boolean | null;
+      downloadSubdir?: string; error?: string;
     }>('chatExports:get', []);
     if (res?.dir) {
       setDir(res.dir);
@@ -136,6 +152,23 @@ export function WebChatExportCard() {
     }
     if (res && 'pluginDir' in res) setPluginDir(res.pluginDir ?? null);
     if (res && 'aligned' in res) setAligned(res.aligned ?? null);
+    if (typeof res?.downloadSubdir === 'string') setDownloadSubdir(res.downloadSubdir);
+  }, []);
+
+  /** 读导出配置与已归档份数 */
+  const loadVault = useCallback(async () => {
+    const res = await hostCall<{
+      ok: boolean; config?: { enabled: boolean; agentName: string; archiveDir?: string; agentArchiveDir?: string };
+      dir?: string; exists?: boolean; fileCount?: number; error?: string;
+    }>('vaultExport:get', []);
+    if (!res?.ok || !res.config) return;
+    const dirCfg = res.config.archiveDir ?? res.dir ?? 'D:/Work Folder/Obsidian Vault/08_Material_素材/AI对话归档';
+    setVaultConfig({ enabled: res.config.enabled, agentName: res.config.agentName, archiveDir: dirCfg });
+    setVaultDirInput(dirCfg);
+    setVaultAgentInput(res.config.agentName);
+    setVaultDir(res.dir ?? dirCfg);
+    setVaultDirExists(res.exists !== false);
+    setVaultCount(typeof res.fileCount === 'number' ? res.fileCount : 0);
   }, []);
 
   /** 读导出来源统计；读不到就是空数组（不编造来源） */
@@ -162,8 +195,8 @@ export function WebChatExportCard() {
   }, []);
 
   const refreshAll = useCallback(async () => {
-    await Promise.all([loadDirs().catch(() => {}), loadSites(), loadExportStatus()]);
-  }, [loadDirs, loadSites, loadExportStatus]);
+    await Promise.all([loadDirs().catch(() => {}), loadSites(), loadExportStatus(), loadVault().catch(() => {})]);
+  }, [loadDirs, loadSites, loadExportStatus, loadVault]);
 
   useEffect(() => {
     let alive = true;
@@ -238,6 +271,90 @@ export function WebChatExportCard() {
     setDirErr(null);
     await refreshAll();
   }, [refreshAll]);
+
+  /** 保存插件兜底下载子目录（相对浏览器下载目录） */
+  const saveDownloadSubdir = useCallback(async () => {
+    setSubdirErr(null);
+    const res = await hostCall<{ ok: boolean; downloadSubdir?: string; error?: string }>(
+      'chatExports:downloadSubdirSet', [downloadSubdir],
+    );
+    if (!res?.ok) { setSubdirErr(res?.error ?? '保存下载子目录失败'); return; }
+    if (res.downloadSubdir) setDownloadSubdir(res.downloadSubdir);
+    await loadDirs().catch(() => {});
+  }, [downloadSubdir, loadDirs]);
+
+  /** 保存导出设置（开关 / 绝对导出目录 / agent 名） */
+  const saveVaultConfig = useCallback(async (patch: Partial<{ enabled: boolean; agentName: string; archiveDir: string; agentArchiveDir: string }>) => {
+    setVaultSaving(true);
+    setVaultErr(null);
+    try {
+      const res = await hostCall<{ ok: boolean; config?: typeof vaultConfig; error?: string }>(
+        'vaultExport:set', [patch],
+      );
+      if (!res?.ok) { setVaultErr(res?.error ?? '保存导出设置失败'); return; }
+      await loadVault();
+    } catch (e) {
+      setVaultErr(String((e as Error)?.message ?? e));
+    } finally {
+      setVaultSaving(false);
+    }
+  }, [loadVault]);
+
+  /** 选择网页对话导出目录（绝对路径，回填输入框，保存后生效） */
+  const pickVaultDir = useCallback(async () => {
+    const res = await hostCall<{ ok: boolean; dir?: string; canceled?: boolean; error?: string }>(
+      'vaultExport:pickDir', [],
+    );
+    if (res?.ok && res.dir) setVaultDirInput(res.dir);
+    else if (!res?.canceled) setVaultErr(res?.error ?? '选择导出路径失败');
+  }, []);
+
+  /** 导出时若目录不存在：弹目录选择框并立即保存，返回新目录；取消返回 null */
+  const ensureVaultExportDir = useCallback(async (): Promise<string | null> => {
+    const picked = await hostCall<{ ok: boolean; dir?: string; canceled?: boolean; error?: string }>('vaultExport:pickDir', []);
+    if (!picked?.ok || !picked.dir) {
+      if (!picked?.canceled) setVaultErr(picked?.error ?? '选择导出路径失败');
+      return null;
+    }
+    const saved = await hostCall<{ ok: boolean; config?: typeof vaultConfig; error?: string }>(
+      'vaultExport:set', [{ archiveDir: picked.dir }],
+    );
+    if (!saved?.ok) { setVaultErr(saved?.error ?? '保存导出路径失败'); return null; }
+    setVaultDirInput(picked.dir);
+    return picked.dir;
+  }, []);
+
+  /** 手动全量导出已入库对话 */
+  const runVaultExport = useCallback(async () => {
+    setVaultRunning(true);
+    setVaultErr(null);
+    setVaultReceipt(null);
+    try {
+      let res = await hostCall<{
+        ok: boolean; written?: number; skipped?: number; skippedExisting?: number; skippedDuplicate?: number;
+        rejected?: number; errors?: string[]; dirMissing?: boolean;
+        redacted?: { sessions: number; secret: number; path: number; injection: number };
+        error?: string;
+      }>('vaultExport:run', ['all']);
+      if (!res?.ok && res?.dirMissing) {
+        const dir = await ensureVaultExportDir();
+        if (!dir) { setVaultErr('导出已取消：需要先指定导出路径'); return; }
+        res = await hostCall('vaultExport:run', ['all']);
+      }
+      if (!res?.ok) { setVaultErr(res?.error ?? '导出失败'); return; }
+      setVaultReceipt(formatVaultExportReceipt(res));
+      await loadVault();
+    } catch (e) {
+      setVaultErr(String((e as Error)?.message ?? e));
+    } finally {
+      setVaultRunning(false);
+    }
+  }, [loadVault, ensureVaultExportDir]);
+
+  const openVaultDir = useCallback(async () => {
+    const res = await hostCall<{ ok: boolean; error?: string }>('vaultExport:open', []);
+    if (!res?.ok) setVaultErr(res?.error ?? '打开归档目录失败');
+  }, []);
 
   const openExtensionFolder = useCallback(async () => {
     const res = await hostCall<{ ok: boolean; path?: string; error?: string }>('webchatExt:openFolder', []);
@@ -567,6 +684,25 @@ export function WebChatExportCard() {
             两边已对齐
           </div>
         )}
+        {/* 插件兜底下载子目录：浏览器不允许扩展改绝对下载目录，只能指定下载目录里的子文件夹 */}
+        <div className="row" style={{ marginTop: 8 }}>
+          <label htmlFor="downloadSubdir">插件兜底下载子目录（相对浏览器下载目录）：</label>{' '}
+          <input
+            id="downloadSubdir"
+            type="text"
+            data-testid="webchat-download-subdir"
+            value={downloadSubdir}
+            onChange={(e) => setDownloadSubdir(e.target.value)}
+            style={{ padding: '4px 8px', border: '1px solid var(--border, #d1d5db)', borderRadius: 5 }}
+          />{' '}
+          <button type="button" className="af-btn" data-testid="webchat-save-subdir" onClick={() => void saveDownloadSubdir()}>
+            保存子目录
+          </button>
+          <div className="dim" style={{ marginTop: 4 }}>
+            本机服务不可用时，导出会落到「浏览器下载目录 / 这个子目录」。
+          </div>
+          {subdirErr && <div className="dim" style={{ marginTop: 4 }}>{subdirErr}</div>}
+        </div>
       </div>
 
       {/* ④ 首次安装采集验收 */}
@@ -589,6 +725,92 @@ export function WebChatExportCard() {
             去记忆层级页验收
           </button>
         </div>
+      </div>
+
+      {/* ⑤ 导出脱敏对话到知识库：单向只读备份，不回灌主账本 */}
+      <div data-testid="vault-export-section" style={{ marginTop: 16 }}>
+        <SectionTitle n="⑤">导出脱敏对话到知识库（只读备份）</SectionTitle>
+        <div className="dim" style={{ marginBottom: 8 }}>
+          把已入库的网页对话清洗脱敏后写成 Markdown，存到下方保存路径（默认 <code>D:/Work Folder/Obsidian Vault/08_Material_素材/AI对话归档</code>，完整路径可改）。
+          目录不存在时，导出会让你重新指定导出路径。
+          命中密钥、本机路径或提示注入的句子会替换为占位符，不丢弃整篇；同内容重复会话只导一次。
+          只追加、不覆盖，不改记忆库主账本；L0 原文不出站。
+        </div>
+        <div style={{ marginTop: 6 }}>
+          <label>
+            <input
+              type="checkbox"
+              data-testid="vault-auto-toggle"
+              checked={vaultConfig?.enabled === true}
+              disabled={vaultSaving}
+              onChange={(e) => void saveVaultConfig({ enabled: e.target.checked })}
+            />{' '}
+            开启后每次采集自动导出
+          </label>
+        </div>
+        <div style={{ marginTop: 8 }}>
+          <label htmlFor="vaultArchiveDir">保存路径（完整绝对路径）：</label>{' '}
+          <input
+            id="vaultArchiveDir"
+            type="text"
+            data-testid="vault-archive-dir-input"
+            value={vaultDirInput}
+            placeholder="D:/Work Folder/Obsidian Vault/08_Material_素材/AI对话归档"
+            onChange={(e) => setVaultDirInput(e.target.value)}
+            style={{ padding: '4px 8px', border: '1px solid var(--border, #d1d5db)', borderRadius: 5, minWidth: 320 }}
+          />{' '}
+          <button type="button" className="af-btn" data-testid="vault-dir-pick" onClick={() => void pickVaultDir()}>
+            选择路径
+          </button>{' '}
+          <button
+            type="button"
+            className="af-btn"
+            data-testid="vault-save-settings"
+            disabled={vaultSaving}
+            onClick={() => void saveVaultConfig({ archiveDir: vaultDirInput, agentName: vaultAgentInput })}
+          >
+            保存设置
+          </button>
+        </div>
+        {!vaultDirExists && vaultDir && (
+          <div className="dim" data-testid="vault-dir-missing" style={{ marginTop: 4 }}>
+            导出路径不存在：{vaultDir}（导出时会让你重新选择导出路径）
+          </div>
+        )}
+        <div style={{ marginTop: 8 }}>
+          <label htmlFor="agentName">agent 名字（留空自动取采集站点）：</label>{' '}
+          <input
+            id="agentName"
+            type="text"
+            data-testid="vault-agent-input"
+            value={vaultAgentInput}
+            placeholder="留空自动取 DeepSeek / 豆包 / 千问…"
+            onChange={(e) => setVaultAgentInput(e.target.value)}
+            style={{ padding: '4px 8px', border: '1px solid var(--border, #d1d5db)', borderRadius: 5, minWidth: 220 }}
+          />
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginTop: 10 }}>
+          <button
+            type="button"
+            className="af-btn pri"
+            data-testid="vault-export-all"
+            disabled={vaultRunning}
+            onClick={() => void runVaultExport()}
+          >
+            {vaultRunning ? '导出中…' : '导出全部已入库对话'}
+          </button>
+          <button type="button" className="af-btn" data-testid="vault-open-dir" onClick={() => void openVaultDir()}>
+            打开归档目录
+          </button>
+          <span className="dim" data-testid="vault-count">已归档 {vaultCount} 份</span>
+        </div>
+        {vaultDir && (
+          <div className="dim" data-testid="vault-dir" style={{ marginTop: 4, wordBreak: 'break-all' }}>
+            保存路径：{vaultDir}
+          </div>
+        )}
+        {vaultReceipt && <div className="dim" data-testid="vault-receipt" style={{ marginTop: 4 }}>{vaultReceipt}</div>}
+        {vaultErr && <div className="dim" data-testid="vault-err" style={{ marginTop: 4 }}>{vaultErr}</div>}
       </div>
 
       {receipt && (
@@ -630,9 +852,9 @@ export function WebChatExportCard() {
         </div>
       )}
 
-      {/* ⑤ 清理旧格式的网页导出条目：0.5.3 重导后必做一次，否则同一段对话会留着缺结构的那一份 */}
+      {/* ⑥ 清理旧格式的网页导出条目：0.5.3 重导后必做一次，否则同一段对话会留着缺结构的那一份 */}
       <div data-testid="webchat-purge" style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid rgba(127,127,127,0.25)' }}>
-        <SectionTitle n="⑤">清理旧格式的网页导出条目</SectionTitle>
+        <SectionTitle n="⑥">清理旧格式的网页导出条目</SectionTitle>
         <div className="dim" style={{ marginBottom: 8 }}>
           0.5.3 起正文带结构；旧条目会重复且缺结构。仅清网页导出旧条目，清理前自动备份。
         </div>

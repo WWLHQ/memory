@@ -131,6 +131,22 @@ describe('批次164：ipc/traeIpc', () => {
     expect(h.handle.isInFlight()).toBe(false);
   });
 
+  it('traeImport：采集落库后回调 onSessionsImported（采集一次自动导出一次）；回调失败不阻断采集', async () => {
+    const seen: string[][] = [];
+    const h = traeHarness({ onSessionsImported: (ids) => { seen.push([...ids]); } });
+    writeFileSync(h.dbPath, 'x'.repeat(10));
+    const r = await h.handlers.get(IPC.traeImport)!(null, 's') as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, inserted: 2 });
+    expect(seen).toEqual([['ses_1']]);
+    expect(h.mlogs.some((l) => l.step === 'vault-export:auto-fail')).toBe(false);
+
+    const h2 = traeHarness({ onSessionsImported: async () => { throw new Error('导出目录不可写'); } });
+    writeFileSync(h2.dbPath, 'x'.repeat(10));
+    const r2 = await h2.handlers.get(IPC.traeImport)!(null, 's') as Record<string, unknown>;
+    expect(r2).toMatchObject({ ok: true, inserted: 2 });
+    expect(h2.mlogs.some((l) => l.step === 'vault-export:auto-fail')).toBe(true);
+  });
+
   it('traeImport：扫描失败回 ok:false + warn 审计，不写会话轮次', async () => {
     const h = traeHarness();
     h.importSessions.mockResolvedValueOnce({ ok: false, sessions: 0, turns: 0, error: '密钥扫描失败', keyMode: 'none' } as never);

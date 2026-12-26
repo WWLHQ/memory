@@ -4,12 +4,13 @@
 // 会话落库+摘要、补炼入队）。
 // 运行期变量（storage / sessionStore / llmGateway / tenantTriple / refineQueueDir）经 deps 读取；
 // 对外只暴露原 bootstrap 内被其它域引用的那几项（reconciler、buildSources、回填状态、游标 setter…）。
-import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { classifiedPath } from '../shared/dataLayout.ts';
 import { detectChatExportsDirs } from './chatExportsLocations.ts';
 import { defaultAgentSources, scanSessionLogs, webchatExportSource } from '../core/memagent/sessionCollector.ts';
+import { VAULT_EXPORT_DEFAULT_DIR } from '../core/memagent/conversationVaultExport.ts';
 import type { CollectorCursor, ScanResult } from '../core/memagent/sessionCollector.ts';
 import { createReconciler, applyScanToStore } from '../core/memagent/sessionCollector.ts';
 import { DAEMON_DIR_NAME, drainCollectPending, PENDING_DIR_NAME } from '../core/memagent/collectDaemon.ts';
@@ -35,6 +36,18 @@ export const COLLECTOR_MAX_PER_ROUND = 50;
 export const COLLECTOR_FIRST_SCAN_DELAY_MS = 10_000;
 export const COLLECTOR_BACKOFF_CAP_MS = 2 * 60 * 60_000;
 export const COLLECTOR_MAX_CONSECUTIVE_FAILS = 6;
+/** 插件兜底下载子目录白名单：相对浏览器下载目录，禁绝对路径与 .. */
+export const DOWNLOAD_SUBDIR_RE = /^[a-zA-Z0-9_一-龥-]+(?:\/[a-zA-Z0-9_一-龥-]+)*$/;
+/** 网页对话采集默认路径（用户 2026-12-26 指定）：与 AI对话归档默认目录同一处，缺失时不自动建目录 */
+export const CHAT_EXPORTS_DEFAULT_DIR = VAULT_EXPORT_DEFAULT_DIR;
+export function validateDownloadSubdir(value: string): string {
+  const trimmed = String(value ?? '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (!trimmed || !DOWNLOAD_SUBDIR_RE.test(trimmed)) {
+    throw new Error('下载子目录只能包含中英文、数字、下划线、连字符，且不能含 .. 或绝对路径');
+  }
+  return trimmed;
+}
+
 export const SESSION_BACKFILL_MAX_TURNS = 2000;
 export const SESSION_BACKFILL_MAX_ROUNDS = 200;
 
@@ -64,9 +77,13 @@ export interface CollectorServiceDeps {
   mlog: (step: string, detail?: unknown) => void | Promise<void>;
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
+  /** 测试注入：覆盖网页对话采集默认目录（缺省 CHAT_EXPORTS_DEFAULT_DIR） */
+  defaultChatExportsDir?: string;
   /** 测试注入：替换真实文件系统探测与扫描/等待 */
   scanSessionLogs?: typeof scanSessionLogs;
   sleep?: (ms: number) => Promise<void>;
+  /** 本轮采集成功且游标推进后回调（用于自动导出脱敏对话到知识库） */
+  onSessionsCollected?: (sessionIds: string[]) => void | Promise<void>;
 }
 
 export interface CollectorService {
@@ -87,6 +104,8 @@ export interface CollectorService {
   setCollectorSeen: (s: Set<string>) => void;
   getChatExportsDir: () => string;
   setChatExportsDir: (dir: string) => void;
+  getDownloadSubdir: () => string;
+  setDownloadSubdir: (value: string) => string;
   pluginChatExportsDir: string | null;
   chatExportsCfgFile: string;
   /** 测试用：触发一轮 reconciler（与 onScan 同一闭包） */
@@ -193,21 +212,40 @@ export async function createCollectorService(deps: CollectorServiceDeps): Promis
       } catch { return []; }
     },
   });
-  /** 插件真实写入位置（探测值）；探不到为 null（此时只能靠用户手选） */
+  /**
+   * 网页版 Agent 对话导出目录：浏览器插件定时把对话写成 Markdown 到这里，采集器递归扫描入库。
+   * 默认 = `D:/Work Folder/Obsidian Vault/08_Material_素材/AI对话归档`（用户 2026-12-26 指定）。
+   * 只有用户在「采集路径」显式改过（写进 chat-exports.json 的 dir）才用用户值；
+   * 默认目录不存在时**不自动创建**：接收端拒绝写入并提示用户到接入页重新指定导出路径。
+   */
   const pluginChatExportsDir = detectedChatExportsDirs[0] ?? null;
-  let chatExportsDir = pluginChatExportsDir ?? join(deps.libRoot, 'chat-exports');
+  let chatExportsDir = deps.defaultChatExportsDir ?? CHAT_EXPORTS_DEFAULT_DIR;
   const chatExportsCfgFile = classifiedPath(USER_DATA, 'chat-exports.json');
+  let downloadSubdir = 'chat-exports';
   try {
-    const cfg = JSON.parse(readFileSync(chatExportsCfgFile, 'utf8')) as { dir?: string };
+    const cfg = JSON.parse(readFileSync(chatExportsCfgFile, 'utf8')) as { dir?: string; downloadSubdir?: string };
     if (cfg.dir) chatExportsDir = cfg.dir;
+    // 插件兜底下载子目录只能是相对路径的一段或几段，禁绝对路径与 ..，防路径穿越
+    if (typeof cfg.downloadSubdir === 'string' && DOWNLOAD_SUBDIR_RE.test(cfg.downloadSubdir.trim())) {
+      downloadSubdir = cfg.downloadSubdir.trim();
+    }
   } catch {
     // 无配置 / 损坏 → 用缺省目录（不阻塞启动）
   }
-  try {
-    mkdirSync(chatExportsDir, { recursive: true });
-  } catch {
-    // 建目录失败不阻塞启动；扫描阶段会如实记录 skip
-  }
+  const getDownloadSubdir = (): string => downloadSubdir;
+  const setDownloadSubdir = (value: string): string => {
+    const trimmed = validateDownloadSubdir(value);
+    let dir = chatExportsDir;
+    try {
+      const cfg = JSON.parse(readFileSync(chatExportsCfgFile, 'utf8')) as { dir?: string };
+      if (cfg.dir) dir = cfg.dir;
+    } catch { /* 配置文件缺失时沿用当前目录 */ }
+    writeFileSync(chatExportsCfgFile, `${JSON.stringify({ dir, downloadSubdir: trimmed }, null, 2)}\n`, {
+      encoding: 'utf8', mode: 0o600,
+    });
+    downloadSubdir = trimmed;
+    return trimmed;
+  };
   /**
    * 接入页的 project_share 真正决定「新建会话」默认可见性：全部已配置 Agent 都开启 → project，
    * 任一 Agent 关闭 → private（保守，宁可少共享也不越权）。只影响新采集，已有会话不追溯。
@@ -561,6 +599,15 @@ export async function createCollectorService(deps: CollectorServiceDeps): Promis
           }
         }
         collectorCursor = scan.cursors;
+        // 开启「自动导出到知识库」后，本轮新入库的对话由导出服务脱敏落 Markdown；
+        // 导出失败绝不阻断采集游标推进（Vault 可写性是外部条件，不连坐账本）。
+        if (deps.onSessionsCollected && sessionIds.size > 0) {
+          try {
+            await deps.onSessionsCollected([...sessionIds.values()]);
+          } catch (e) {
+            void mlog('vault-export:auto-fail', { error: String((e as Error)?.message ?? e) });
+          }
+        }
         try {
           await mkdir(USER_DATA, { recursive: true });
           await writeFile(
@@ -646,6 +693,8 @@ export async function createCollectorService(deps: CollectorServiceDeps): Promis
     setCollectorSeen: (s: Set<string>) => { collectorSeen = s; },
     getChatExportsDir: () => chatExportsDir,
     setChatExportsDir: (dir: string) => { chatExportsDir = dir; },
+    getDownloadSubdir,
+    setDownloadSubdir,
     pluginChatExportsDir,
     chatExportsCfgFile,
     runOnce: () => reconciler.runOnce(),

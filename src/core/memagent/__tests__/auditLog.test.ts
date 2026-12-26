@@ -232,3 +232,39 @@ describe('批次157 RISK-12：批量 append 内存视图不超前于磁盘', () 
     }
   });
 });
+
+describe('批次178（BUG-06 残留）：emptyOnCorrupt 只读镜像重载失败不穿出查询接口', () => {
+  let dir: string;
+  let file: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'auditlog-bug06-'));
+    file = join(dir, AUDIT_FILE_NAME);
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('构造时已降级为空账本；文件变短且仍损坏时 maybeReload 保留旧视图不抛错', () => {
+    writeFileSync(file, '这不是 JSON 的第一行\n也不是 JSON 的第二行\n', 'utf8');
+    const mirror = new FileAuditLog(file, { readonly: true, emptyOnCorrupt: true });
+    expect(mirror.list()).toEqual([]);
+    expect(mirror.count()).toBe(0);
+
+    // 写方轮转/重建后文件变短且内容仍是坏行 → 触发 maybeReload 的 loadAll 分支
+    writeFileSync(file, 'x\n', 'utf8');
+    expect(() => mirror.list()).not.toThrow();
+    expect(mirror.list()).toEqual([]);
+    expect(mirror.count()).toBe(0);
+    // 偏移已推进：后续查询不再反复重读损坏文件
+    writeFileSync(file, 'y\n', 'utf8');
+    expect(mirror.count()).toBe(0);
+  });
+
+  it('未开 emptyOnCorrupt 的只读镜像：重载遇损坏仍按原口径抛 AuditLogCorruptError', () => {
+    const writer = new FileAuditLog(file);
+    writer.append(rec({ request_id: 'req_ok' }));
+    writer.close();
+    const mirror = new FileAuditLog(file, { readonly: true });
+    expect(mirror.count()).toBe(1);
+    writeFileSync(file, '坏行\n', 'utf8'); // 变短且全坏
+    expect(() => mirror.count()).toThrow(AuditLogCorruptError);
+  });
+});

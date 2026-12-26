@@ -108,8 +108,15 @@ export type HostMethod =
   | 'chatExports:set'
   | 'chatExports:follow'
   | 'chatExports:sites'
+  /** 插件兜底下载子目录设置（相对浏览器下载目录） */
+  | 'chatExports:downloadSubdirSet'
+  /** 记忆库 → 知识库单向脱敏 Markdown 导出（只回计数/配置/目录） */
+  | 'vaultExport:get' | 'vaultExport:pickDir' | 'vaultExport:set' | 'vaultExport:run' | 'vaultExport:open'
+  | 'agentArchive:get' | 'agentArchive:pickDir' | 'agentArchive:set' | 'agentArchive:run' | 'agentArchive:open'
   | 'webchatExport:status'
   | 'webchatAudit:run'
+  /** 真实核对信号 / ID 冲突人工裁决 / 扩展重新导出（保留原始时间） */
+  | 'webchatRepair:op'
   | 'webchatPurge:preview'
   | 'webchatPurge:run'
   | 'webchatExt:get'
@@ -242,8 +249,20 @@ const CHANNEL_TO_NATIVE: Record<HostMethod, [string, string]> = {
   'chatExports:set': ['chatExports', 'set'],
   'chatExports:follow': ['chatExports', 'follow'],
   'chatExports:sites': ['chatExports', 'sites'],
+  'chatExports:downloadSubdirSet': ['chatExports', 'setDownloadSubdir'],
+  'vaultExport:get': ['vaultExport', 'get'],
+  'vaultExport:pickDir': ['vaultExport', 'pickDir'],
+  'vaultExport:set': ['vaultExport', 'setConfig'],
+  'vaultExport:run': ['vaultExport', 'run'],
+  'vaultExport:open': ['vaultExport', 'open'],
+  'agentArchive:get': ['agentArchive', 'get'],
+  'agentArchive:pickDir': ['agentArchive', 'pickDir'],
+  'agentArchive:set': ['agentArchive', 'set'],
+  'agentArchive:run': ['agentArchive', 'run'],
+  'agentArchive:open': ['agentArchive', 'open'],
   'webchatExport:status': ['webchatExport', 'status'],
   'webchatAudit:run': ['webchatAudit', 'run'],
+  'webchatRepair:op': ['webchatRepair', 'op'],
   'webchatPurge:preview': ['webchatPurge', 'preview'],
   'webchatPurge:run': ['webchatPurge', 'run'],
   'webchatExt:get': ['webchatExt', 'get'],

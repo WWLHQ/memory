@@ -30,6 +30,8 @@ export interface LlmEngineView {
   blocked?: { model: string; reason: string; at: number; until: number } | null;
   /** 批次48 A31-c：计费手工兜底（余额/日配额/单价）；旧快照可能缺省 → 按「未填」处理 */
   billing?: ManualBilling;
+  /** 高峰时段限用（默认 DeepSeek=true 即选中「限用」；false/缺省=不限） */
+  peakLimit?: boolean;
 }
 
 /** 引擎的手工兜底配置（缺省一律按未填，不用 0 占位） */

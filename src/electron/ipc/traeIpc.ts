@@ -63,6 +63,8 @@ export interface TraeIpcDeps {
   importSessions?: typeof importTraeSessions;
   /** 缺省 true：与原 bootstrap 一样立即排自动定时器；单测传 false 避免挂定时器 */
   autoStart?: boolean;
+  /** 采集成功且会话落库后回调（用于自动导出 Agent 对话到知识库；失败不阻断采集） */
+  onSessionsImported?: (sessionIds: string[]) => void | Promise<void>;
 }
 
 export interface TraeIpcHandle {
@@ -153,6 +155,15 @@ export function registerTraeIpc(deps: TraeIpcDeps): TraeIpcHandle {
       const ids = sessionStore.ensureSessions(prepared);
       const sr = sessionStore.appendTurns(prepared);
       sessionStore.linkTurnMemories(sr.session_ids);
+      // 采集一次就自动导出一次（Agent 归档）：导出失败只记日志，绝不把成功采集判成失败
+      const collectedIds = [...new Set([...(sr.session_ids ?? []), ...ids.values()])];
+      if (deps.onSessionsImported && collectedIds.length > 0) {
+        try {
+          await deps.onSessionsImported(collectedIds);
+        } catch (e) {
+          void mlog('vault-export:auto-fail', { origin, error: String((e as Error)?.message ?? e) });
+        }
+      }
       try {
         await storage.appendAudit({
           request_id: `req_trae_${now()}`,

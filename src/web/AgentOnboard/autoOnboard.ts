@@ -240,7 +240,9 @@ export function runAutoOnboard(opts: RunAutoOnboardOptions = {}): Promise<AutoOn
       ? backendCards.filter((c) => c.status === 'CONNECTED').map((c) => c.agent_name)
       : scan.discovered.map((d) => d.name);
     const mcpNames = mcpWireNames(connectedNames, scan.discovered.map((d) => d.name));
-    const mcp = mcpNames.length > 0
+    // MCP 配置写入只给管理员：成员照常自动发现并接入（更新卡片/后端绑定），但不写本机 MCP 配置，
+    // 也不算「失败」——否则成员每次启动都会被当成待重试对象反复重扫。
+    const mcp = mcpNames.length > 0 && (opts.role ?? null) === 'admin'
       ? await autoWireMcpForAgents(mcpNames, scan, { sid: opts.sid ?? null, role: opts.role ?? null })
       : undefined;
 
@@ -278,13 +280,8 @@ export function runAutoOnboard(opts: RunAutoOnboardOptions = {}): Promise<AutoOn
   return inFlight;
 }
 
-/** 登录成功后调用：后台跑一次完整扫描与接入（不阻塞登录） */
+/** 登录成功后调用：后台跑一次完整扫描与接入（不阻塞登录；成员也扫，仅不写 MCP 配置） */
 export function runAutoOnboardOnLogin(opts: RunAutoOnboardOptions = {}): Promise<AutoOnboardOutcome | null> {
-  // 2026-12-11：成员无 MCP 写权限，登录后真扫只会白跑数分钟并卡住首屏；管理员才自动扫。
-  if ((opts.role ?? null) !== 'admin') {
-    hostLog('onboarding', 'auto-onboard', { skipped: 'member-readonly', trigger: 'login' });
-    return Promise.resolve(null);
-  }
   return runAutoOnboard({ ...opts, trigger: opts.trigger ?? 'login' });
 }
 

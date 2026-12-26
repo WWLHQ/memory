@@ -776,6 +776,8 @@ describe('导出时间的写法', () => {
       .toContain(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
         + `T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`);
     expect(core.fileNameFor({ site: 'doubao', exportedAt: iso })).toBe(`chat-exports/doubao/${stamp}.md`);
+    expect(core.fileNameFor({ site: 'doubao', exportedAt: iso }, 'my-exports')).toBe(`my-exports/doubao/${stamp}.md`);
+    expect(core.fileNameFor({ site: 'doubao', exportedAt: iso }, '../../evil')).toBe(`chat-exports/doubao/${stamp}.md`);
   });
 
   it('时间缺失或非法 → 回退到当前时刻，绝不产出 Invalid Date', () => {

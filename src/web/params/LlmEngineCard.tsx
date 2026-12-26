@@ -10,14 +10,19 @@ import type { LlmEngineView, LlmGatewaySnapshot, LlmPresetView } from '../hostLl
 import { isLocalBase } from '../hostLlm.ts';
 import { useSessionContext } from '../shared/session.ts';
 import { useToast } from './useToast.tsx';
+import { isPeakHours, PEAK_HOURS_LABEL } from '../../shared/llmPeakHours.ts';
+import { LLM_AUTO_PROBE_INTERVAL_MINUTES } from '../../shared/llmProbeSchedule.ts';
 
-/** 与主进程 callOrder 同口径：可调用引擎按最近拨测延时升序（未拨测排后，保持列表顺序）；被熔断的不排队 */
+/** 与主进程 autoPool/callOrder 同口径：延时升序；熔断不排队；高峰限用的引擎在高峰时段让位（全被限则兜底） */
 function callOrder(engines: LlmEngineView[]): LlmEngineView[] {
-  return engines
-    .filter((e) => !e.blocked && e.enabled && e.model && (!e.needsKey || e.keySet))
+  const ready = engines.filter((e) => !e.blocked && e.enabled && e.model && (!e.needsKey || e.keySet));
+  const sortByLatency = (list: LlmEngineView[]): LlmEngineView[] => list
     .map((e, i) => ({ e, i }))
     .sort((a, b) => (a.e.lastLatencyMs ?? Number.MAX_SAFE_INTEGER) - (b.e.lastLatencyMs ?? Number.MAX_SAFE_INTEGER) || a.i - b.i)
     .map(({ e }) => e);
+  if (!isPeakHours()) return sortByLatency(ready);
+  const normal = ready.filter((e) => e.peakLimit !== true);
+  return sortByLatency(normal.length > 0 ? normal : ready);
 }
 
 /** 熔断文案：说清「谁判的、为什么、什么时候自愈」——不写成泛泛的「不可用」 */
@@ -36,7 +41,7 @@ function probeText(e: LlmEngineView): string {
 function EngineRow(props: {
   engine: LlmEngineView;
   rank: number | null; // 调用顺序（1 起）；null = 当前条件不可调用
-  draft: { name: string; enabled: boolean; baseURL: string; model: string };
+  draft: EngineRowDraft;
   onDraft: (patch: Partial<EngineRowDraft>) => void;
   keyDraft: string;
   onKeyDraft: (v: string) => void;
@@ -77,6 +82,22 @@ function EngineRow(props: {
         {props.rank !== null && <span className="badge p2" data-testid={`llm-engine-${engine.id}-rank`}>调用顺序 {props.rank}</span>}
         <span className="dim" style={{ fontSize: 11 }}>{local ? '本机地址 · 无需密钥' : '云端服务 · 需要密钥'}</span>
         <span className="dim" style={{ fontSize: 11 }} data-testid={`llm-engine-${engine.id}-probe`}>{probeText(engine)}</span>
+        {engine.id === 'deepseek' && (
+          <span className="row" data-testid={`llm-engine-${engine.id}-peak-row`}
+            style={{ gap: 4, alignItems: 'center' }}>
+            <span className="dim" style={{ fontSize: 11 }} title={PEAK_HOURS_LABEL}>高峰时段限用</span>
+            <button type="button" className={`btn sm${draft.peakLimit ? ' primary' : ''}`}
+              data-testid={`llm-engine-${engine.id}-peak-limit`}
+              aria-pressed={draft.peakLimit} disabled={!isAdmin || props.busy}
+              title={`${PEAK_HOURS_LABEL} 内不参与自动排队（无其它可用引擎时仍兜底）`}
+              onClick={() => onDraft({ peakLimit: true })}>限用</button>
+            <button type="button" className={`btn sm${!draft.peakLimit ? ' primary' : ''}`}
+              data-testid={`llm-engine-${engine.id}-peak-unlimited`}
+              aria-pressed={!draft.peakLimit} disabled={!isAdmin || props.busy}
+              title="关闭高峰限用，全天按测速结果正常排队"
+              onClick={() => onDraft({ peakLimit: false })}>不限</button>
+          </span>
+        )}
         <button type="button" className="btn" data-testid={`llm-engine-${engine.id}-remove`} disabled={!isAdmin || props.busy}
           title="从列表移除该引擎（不清除已保存的密钥文件）" onClick={props.onRemove}>移除</button>
       </div>
@@ -137,6 +158,7 @@ interface EngineRowDraft {
   enabled: boolean;
   baseURL: string;
   model: string;
+  peakLimit: boolean;
 }
 
 export function LlmEngineCard() {
@@ -168,7 +190,7 @@ export function LlmEngineCard() {
 
   /** 本地草稿与服务端视图同步（保存后以服务端为准，清掉该引擎草稿改动） */
   function draftOf(e: LlmEngineView): EngineRowDraft {
-    return drafts[e.id] ?? { name: e.name, enabled: e.enabled, baseURL: e.baseURL, model: e.model };
+    return drafts[e.id] ?? { name: e.name, enabled: e.enabled, baseURL: e.baseURL, model: e.model, peakLimit: e.peakLimit === true };
   }
 
   async function apply(patch: LlmConfigPatch, okMsg?: string) {
@@ -239,6 +261,9 @@ export function LlmEngineCard() {
       <div className="note">
         写记忆时自动逐层整理；按最近测速结果排队，失败会回退。状态：{view.usable ? '已启用' : '未启用（只保存原文和摘要）'}。
         「测试连通」不要求先勾选「启用」，启用并保存后才会参与排队。
+        <span data-testid="llm-auto-probe-note">
+          已启用引擎每 {LLM_AUTO_PROBE_INTERVAL_MINUTES} 分钟自动拨测一次（高峰时段限用的引擎在高峰时段不自动拨测）。
+        </span>
       </div>
       {!isAdmin && (
         <div className="note" data-testid="llm-admin-required" style={{ color: 'var(--warn, #b8860b)' }}>
@@ -325,5 +350,6 @@ export function LlmEngineCard() {
 }
 
 function draftsDirty(d: EngineRowDraft, e: LlmEngineView): boolean {
-  return d.name !== e.name || d.enabled !== e.enabled || d.baseURL.trim() !== e.baseURL.trim() || d.model.trim() !== e.model.trim();
+  return d.name !== e.name || d.enabled !== e.enabled || d.baseURL.trim() !== e.baseURL.trim()
+    || d.model.trim() !== e.model.trim() || d.peakLimit !== (e.peakLimit === true);
 }

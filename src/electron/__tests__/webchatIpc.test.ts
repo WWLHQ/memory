@@ -44,6 +44,8 @@ vi.mock('../webchatAutoCollect.ts', () => ({
 
 import { IPC } from '../ipcChannels.ts';
 import { classifiedPath } from '../../shared/dataLayout.ts';
+import { resolveAuditDir, writeAuditSnapshot } from '../../core/memagent/webchatAuditStore.ts';
+import { appendExportConflict, readExportConflicts } from '../../core/memagent/webchatRepair.ts';
 import { registerWebchatIpc, getWebchatAuto, stopWebchatAuto, type WebchatIpcDeps } from '../ipc/webchatIpc.ts';
 import type { TenantContext } from '../../types/home.ts';
 
@@ -65,7 +67,11 @@ const CTX = {
   user_id: 'u1', team_id: 't1', enterprise_id: 'e1', role: 'admin', perspective: 'desktop', session_id: 'sid',
 } as unknown as TenantContext;
 
-function harness(opts: { pluginDir?: string | null; dirExists?: boolean } = {}, over: Partial<WebchatIpcDeps> = {}) {
+function harness(opts: {
+  pluginDir?: string | null; dirExists?: boolean;
+  exportResult?: ReturnType<WebchatIpcDeps['vaultExport']['exportOnce']>;
+  agentExportResult?: ReturnType<WebchatIpcDeps['vaultExport']['exportOnce']>;
+} = {}, over: Partial<WebchatIpcDeps> = {}) {
   const root = mkdtempSync(join(tmpdir(), 'mam-webchat-'));
   roots.push(root);
   const pluginDir = opts.pluginDir === undefined ? null : opts.pluginDir;
@@ -88,6 +94,12 @@ function harness(opts: { pluginDir?: string | null; dirExists?: boolean } = {}, 
   const backups = vi.fn(async () => join(root, 'bk'));
   const listMemories = vi.fn(async () => []);
   const setDir = vi.fn((d: string) => { dir = d; });
+  const vaultState = {
+    enabled: false, agentName: '',
+    archiveDir: join(root, 'vault', '08_Material_素材', 'AI对话归档'),
+    agentArchiveDir: join(root, 'vault', '08_Material_素材', 'Agent对话归档'),
+  };
+  const agentCollected: string[][] = [];
   const deps: WebchatIpcDeps = {
     handleIpc, actionLog, mlog: () => {},
     requireSessionContext: () => CTX,
@@ -103,10 +115,46 @@ function harness(opts: { pluginDir?: string | null; dirExists?: boolean } = {}, 
     setChatExportsDir: setDir,
     pluginChatExportsDir: pluginDir,
     chatExportsCfgFile: cfgFile,
+    getDownloadSubdir: () => 'chat-exports',
+    setDownloadSubdir: (v: string) => v,
+    vaultExport: {
+      getConfig: () => ({ ...vaultState }),
+      setConfig: (p) => {
+        const absOk = (v: string) => /^[A-Za-z]:[\\/]/.test(v) || v.startsWith('/');
+        if (typeof p.archiveDir === 'string' && (!absOk(p.archiveDir) || p.archiveDir.includes('..'))) throw new Error('请填写完整的绝对路径');
+        if (typeof p.agentArchiveDir === 'string' && (!absOk(p.agentArchiveDir) || p.agentArchiveDir.includes('..'))) throw new Error('请填写完整的绝对路径');
+        vaultState.enabled = p.enabled === true;
+        vaultState.agentName = p.agentName ?? '';
+        if (p.archiveDir) vaultState.archiveDir = p.archiveDir;
+        if (p.agentArchiveDir) vaultState.agentArchiveDir = p.agentArchiveDir;
+        return { ...vaultState };
+      },
+      exportOnce: () => opts.exportResult ?? {
+        ok: true, written: 0, skipped: 0, skippedExisting: 0, skippedDuplicate: 0, empty: 0, rejected: 0,
+        redacted: { sessions: 0, secret: 0, path: 0, injection: 0 }, files: [], errors: [], dir: '',
+      },
+      exportCollected: () => ({
+        ok: true, written: 0, skipped: 0, skippedExisting: 0, skippedDuplicate: 0, empty: 0, rejected: 0,
+        redacted: { sessions: 0, secret: 0, path: 0, injection: 0 }, files: [], errors: [], dir: '',
+      }),
+      exportAgentCollected: (ids: string[]) => {
+        agentCollected.push([...ids]);
+        return {
+          ok: true, written: 0, skipped: 0, skippedExisting: 0, skippedDuplicate: 0, empty: 0, rejected: 0,
+          redacted: { sessions: 0, secret: 0, path: 0, injection: 0 }, files: [], errors: [], dir: '',
+        };
+      },
+      exportAgentOnce: () => opts.agentExportResult ?? {
+        ok: true, written: 0, skipped: 0, skippedExisting: 0, skippedDuplicate: 0, empty: 0, rejected: 0,
+        redacted: { sessions: 0, secret: 0, path: 0, injection: 0 }, files: [], errors: [], dir: '',
+      },
+      getDir: () => vaultState.archiveDir,
+      getAgentDir: () => vaultState.agentArchiveDir,
+    },
     ...over,
   };
   registerWebchatIpc(deps);
-  return { root, handlers, logs, backups, listMemories, setDir, getDir: () => dir, cfgFile, stableDir };
+  return { root, handlers, logs, backups, listMemories, setDir, getDir: () => dir, cfgFile, stableDir, vaultState, agentCollected };
 }
 
 describe('批次165：ipc/webchatIpc（网页导出域抽出）', () => {
@@ -134,7 +182,8 @@ describe('批次165：ipc/webchatIpc（网页导出域抽出）', () => {
     const missing = harness({ dirExists: false });
     const r2 = missing.handlers.get(IPC.chatExportsGet)!(null, 's') as Record<string, unknown>;
     expect(r2.ok).toBe(false);
-    expect(String(r2.error)).toContain('目录不存在');
+    expect(String(r2.error)).toContain('采集路径不存在');
+    expect(String(r2.error)).toContain('更换');
   });
 
   it('chatExportsFollow：无插件落点拒绝；有则写配置并切目录（setChatExportsDir）', async () => {
@@ -225,5 +274,152 @@ describe('批次165：ipc/webchatIpc（网页导出域抽出）', () => {
     expect(h.handlers.get(IPC.webchatExtGet)!(null, 's')).toEqual({ ok: true, path: h.stableDir });
     const bad = await h.handlers.get(IPC.webchatExtOpenBrowser)!(null, 'chrome', 's') as Record<string, unknown>;
     expect(bad).toEqual({ ok: false, error: '未知的浏览器类型' });
+  });
+
+  it('vaultExport:get/set/run + chatExportsDownloadSubdirSet：人话回执与目录穿越拒绝；⑤ 区全部走成员权限', async () => {
+    // ⑤ 区（导出到知识库）所有 IPC 必须是成员权限：管理员校验一旦调用就抛错，仍应正常工作
+    const h = harness({}, {
+      requireAdminContext: () => { throw new Error('E_AUTH_FORBIDDEN: 不应要求管理员'); },
+    });
+    const g = h.handlers.get(IPC.vaultExportGet)!(null, 's') as Record<string, unknown>;
+    expect(g).toMatchObject({ ok: true, config: { enabled: false } });
+
+    const customWeb = join(h.root, 'vault', '我的归档', '对话');
+    const s = h.handlers.get(IPC.vaultExportSet)!(null, { enabled: true, agentName: 'DeepSeek', archiveDir: customWeb }, 's') as Record<string, unknown>;
+    expect(s).toMatchObject({ ok: true, config: { enabled: true, agentName: 'DeepSeek', archiveDir: customWeb } });
+    const bad = h.handlers.get(IPC.vaultExportSet)!(null, { archiveDir: '../outside' }, 's') as Record<string, unknown>;
+    expect(bad.ok).toBe(false);
+    expect(String(bad.error)).toContain('绝对路径');
+    const r = await h.handlers.get(IPC.vaultExportRun)!(null, 'all', 's') as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, written: 0, skipped: 0, rejected: 0 });
+    const picked = await h.handlers.get(IPC.vaultExportPickDir)!({ sender: {} }, 's') as Record<string, unknown>;
+    expect(picked.ok).toBe(false); // 无窗口时不崩，说明已跳过管理员校验进入业务分支
+    const opened = await h.handlers.get(IPC.vaultExportOpen)!(null, 's') as Record<string, unknown>;
+    expect(opened.ok).toBe(false);
+
+    const h2 = harness();
+    const badSub = h2.handlers.get(IPC.chatExportsDownloadSubdirSet)!(null, '../../evil', 's') as Record<string, unknown>;
+    expect(badSub.ok).toBe(false);
+    const okSub = h2.handlers.get(IPC.chatExportsDownloadSubdirSet)!(null, 'my-exports', 's') as Record<string, unknown>;
+    expect(okSub).toEqual({ ok: true, downloadSubdir: 'my-exports' });
+  });
+
+  it('vaultExport:run 原样返回全部拒收原因（不截断），并透传脱敏统计（100% 导出）', async () => {
+    const errors = Array.from({ length: 12 }, () => '含用户绝对路径，已整篇拒收');
+    const h = harness({
+      exportResult: {
+        ok: true, written: 844, skipped: 2753, skippedExisting: 0, skippedDuplicate: 2753, empty: 0, rejected: 0,
+        redacted: { sessions: 197, secret: 8, path: 187, injection: 2 },
+        files: [], errors, dir: '',
+      },
+    });
+    const r = await h.handlers.get(IPC.vaultExportRun)!(null, 'all', 's') as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, written: 844, skipped: 2753, rejected: 0 });
+    expect(r.redacted).toEqual({ sessions: 197, secret: 8, path: 187, injection: 2 });
+    expect((r.errors as string[]).length).toBe(12);
+    expect((r.errors as string[]).every((x) => x === '含用户绝对路径，已整篇拒收')).toBe(true);
+    expect(r.skippedExisting).toBe(0);
+    expect(r.skippedDuplicate).toBe(2753);
+  });
+
+  it('agentArchive:get/run/open：成员权限可用，透传跳过拆分/脱敏统计与目录计数', async () => {
+    const h = harness({
+      agentExportResult: {
+        ok: true, written: 2, skipped: 1, skippedExisting: 0, skippedDuplicate: 1, empty: 0, rejected: 0,
+        redacted: { sessions: 1, secret: 1, path: 0, injection: 0 }, files: [], errors: [], dir: '',
+      },
+    }, {
+      requireAdminContext: () => { throw new Error('E_AUTH_FORBIDDEN: 不应要求管理员'); },
+    });
+    const g = h.handlers.get(IPC.agentArchiveGet)!(null, 's') as Record<string, unknown>;
+    expect(g).toMatchObject({ ok: true, dir: join(h.root, 'vault', '08_Material_素材', 'Agent对话归档') });
+    const r = await h.handlers.get(IPC.agentArchiveRun)!(null, 'all', 's') as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, written: 2, skipped: 1, skippedExisting: 0, skippedDuplicate: 1, empty: 0, rejected: 0 });
+    expect(r.redacted).toEqual({ sessions: 1, secret: 1, path: 0, injection: 0 });
+    const o = await h.handlers.get(IPC.agentArchiveOpen)!(null, 's') as Record<string, unknown>;
+    expect(o.ok).toBe(false);
+    expect(String(o.error)).toContain('Agent 归档目录不存在');
+  });
+
+  it('agentArchive:set：成员权限可改绝对导出路径与自动导出开关，相对路径拒绝；agentArchive:get 回读 archiveDir/autoEnabled', async () => {
+    const h = harness({}, {
+      requireAdminContext: () => { throw new Error('E_AUTH_FORBIDDEN: 不应要求管理员'); },
+    });
+    const customAgent = join(h.root, 'vault', '我的归档', 'Agent对话');
+    const g0 = h.handlers.get(IPC.agentArchiveGet)!(null, 's') as Record<string, unknown>;
+    expect(g0).toMatchObject({ ok: true, archiveDir: join(h.root, 'vault', '08_Material_素材', 'Agent对话归档'), autoEnabled: false });
+
+    const saved = h.handlers.get(IPC.agentArchiveSet)!(null, { agentArchiveDir: customAgent, enabled: true }, 's') as Record<string, unknown>;
+    expect(saved).toMatchObject({
+      ok: true, archiveDir: customAgent, dir: customAgent,
+      config: { enabled: true, agentArchiveDir: customAgent },
+    });
+    expect(h.vaultState.agentArchiveDir).toBe(customAgent);
+
+    const g1 = h.handlers.get(IPC.agentArchiveGet)!(null, 's') as Record<string, unknown>;
+    expect(g1).toMatchObject({ ok: true, archiveDir: customAgent, autoEnabled: true, dir: customAgent });
+
+    const bad = h.handlers.get(IPC.agentArchiveSet)!(null, { agentArchiveDir: '../outside' }, 's') as Record<string, unknown>;
+    expect(bad.ok).toBe(false);
+    expect(String(bad.error)).toContain('绝对路径');
+    expect(h.vaultState.agentArchiveDir).toBe(customAgent);
+
+    const picked = await h.handlers.get(IPC.agentArchivePickDir)!({ sender: {} }, 's') as Record<string, unknown>;
+    expect(picked.ok).toBe(false); // 无窗口时不崩，且走成员权限
+
+    const badPatch = h.handlers.get(IPC.agentArchiveSet)!(null, null, 's') as Record<string, unknown>;
+    expect(badPatch.ok).toBe(false);
+  });
+
+  it('webchatAudit:run + webchatRepair:op：真实信号、冲突人工裁决、重导保留原始时间（均成员权限）', async () => {
+    const h = harness({}, {
+      requireAdminContext: () => { throw new Error('E_AUTH_FORBIDDEN: 不应要求管理员'); },
+    });
+    const auditDir = resolveAuditDir(h.root);
+    const url = 'https://chat.deepseek.com/a/chat/s/abc';
+    const originalAt = Date.parse('2026-12-26T09:00:00+08:00');
+    writeAuditSnapshot(auditDir, {
+      site: 'deepseek', title: '有原始时间', url, exportedAt: originalAt,
+      source: [{ role: 'user', text: '你好' }],
+      exportedMarkdown: '# 网页对话导出\n\n- 导出时间：2026-12-26T09:00:00.000+08:00\n\n## 用户\n\n你好\n',
+    });
+    writeAuditSnapshot(auditDir, {
+      site: 'deepseek', title: '缺时间', url: 'https://chat.deepseek.com/a/chat/s/def', exportedAt: 0,
+      source: [{ role: 'user', text: '早' }], exportedMarkdown: '## 用户\n\n早\n',
+    });
+    const audit = h.handlers.get(IPC.webchatAuditRun)!(null, 's') as Record<string, unknown>;
+    expect(audit.signals).toMatchObject({ snapshots: 2, missingTime: 1, roleMismatch: 0, pendingConflicts: 0 });
+    expect((audit.advice as Array<{ kind: string }>).map((a) => a.kind)).toEqual(['missing_time']);
+
+    const status = h.handlers.get(IPC.webchatRepairOp)!(null, 'status', {}, 's') as Record<string, unknown>;
+    expect(status.signals).toMatchObject({ missingTime: 1 });
+
+    m.writeRuntime.mockClear();
+    const reexport = h.handlers.get(IPC.webchatRepairOp)!(null, 'reexport', {}, 's') as Record<string, unknown>;
+    expect(reexport).toMatchObject({ ok: true, preservedTimes: 1 });
+    const runtimeArg = m.writeRuntime.mock.calls[m.writeRuntime.mock.calls.length - 1][0] as {
+      reexportRequest?: { id: string; preserveAt: Record<string, number> };
+    };
+    expect(runtimeArg.reexportRequest?.preserveAt[url]).toBe(originalAt);
+
+    const existing = join(h.root, 'chat-exports', 'deepseek', 'conv-1.md');
+    const incoming = join(h.root, 'conflicts', 'deepseek', 'conv-1-1.md');
+    mkdirSync(join(h.root, 'chat-exports', 'deepseek'), { recursive: true });
+    mkdirSync(join(h.root, 'conflicts', 'deepseek'), { recursive: true });
+    writeFileSync(existing, '旧正文');
+    writeFileSync(incoming, '新正文');
+    appendExportConflict(h.root, {
+      id: 'conf-1', site: 'deepseek', conversationId: 'conv-1',
+      existingPath: existing, incomingPath: incoming,
+      existingHash: 'a', incomingHash: 'b', at: Date.now(), status: 'pending',
+    });
+    const badResolve = h.handlers.get(IPC.webchatRepairOp)!(null, 'resolve', { id: 'conf-1', decision: 'merge' }, 's') as Record<string, unknown>;
+    expect(badResolve.ok).toBe(false);
+    expect(readFileSync(existing, 'utf8')).toBe('旧正文');
+
+    const resolved = h.handlers.get(IPC.webchatRepairOp)!(null, 'resolve', { id: 'conf-1', decision: 'use_incoming' }, 's') as Record<string, unknown>;
+    expect(resolved.ok).toBe(true);
+    expect(readFileSync(existing, 'utf8')).toBe('新正文');
+    expect(readExportConflicts(h.root).find((c) => c.id === 'conf-1')?.status).toBe('use_incoming');
   });
 });

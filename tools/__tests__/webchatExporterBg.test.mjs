@@ -37,8 +37,9 @@ function makeStorage(overrides = {}) {
 
 function loadBg(storageOverrides = {}) {
   const storage = makeStorage(storageOverrides);
-  // background.js 顶层只解构 core.SITES/runningTasks/unfinishedNotice（GET_STATUS 用），替身给空实现即可
-  globalThis.WebchatExporterCore = { SITES: [], runningTasks: () => [], unfinishedNotice: () => null };
+  // 加载真实 core.js（纯逻辑层，无浏览器 API），保证 safeDownloadSubdir / fileNameFor 与生产同源
+  const corePath = join(here, '..', '..', 'browser-extension', 'webchat-exporter', 'shared', 'core.js');
+  new Function(readFileSync(corePath, 'utf8'))();
   const source = readFileSync(BG_PATH, 'utf8');
   const chromeStub = {
     runtime: {
@@ -188,4 +189,35 @@ test('B-27 宿主清空失败仍中止在第一步（不清文件不清账）', 
   } finally {
     Object.assign(seam.resetHooks, orig);
   }
+});
+
+/* ---------------- 兜底下载子目录可指定 ---------------- */
+
+test('兜底下载子目录：默认 chat-exports；弹窗设置优先；非法路径回落安全值', async () => {
+  const { seam, storage } = loadBg();
+  assert.equal(await seam.readDownloadSubdir(), 'chat-exports');
+
+  storage.data.set(seam.DOWNLOAD_SUBDIR_KEY, 'my-exports');
+  assert.equal(await seam.readDownloadSubdir(), 'my-exports');
+
+  storage.data.set(seam.DOWNLOAD_SUBDIR_KEY, '../../evil');
+  assert.equal(await seam.readDownloadSubdir(), 'chat-exports');
+});
+
+/* ---------------- 2026-12-26：缺时间修复 → 重导保留原始时间 ---------------- */
+
+test('重导请求保留原始导出时间，同一个请求 id 不重复重导', async () => {
+  const { seam, storage } = loadBg();
+  const url = 'https://chat.deepseek.com/a/chat/s/1';
+  const original = Date.parse('2026-12-26T09:00:00+08:00');
+  const nowIso = new Date().toISOString();
+  const kept = seam.preserveExportTime({ url, exportedAt: nowIso }, { [url]: original });
+  assert.equal(kept.exportedAt, new Date(original).toISOString());
+  assert.equal(seam.preserveExportTime({ url: 'https://other', exportedAt: nowIso }, { [url]: original }).exportedAt, nowIso);
+
+  const req = { id: 'req-preserve-1', at: Date.now(), preserveAt: { [url]: original } };
+  const first = await seam.handleReexportRequest(req);
+  assert.equal(first.handled, true);
+  assert.equal(storage.data.get('webchatExporter:reexportRequestId:v1'), 'req-preserve-1');
+  assert.equal((await seam.handleReexportRequest(req)).handled, false);
 });
