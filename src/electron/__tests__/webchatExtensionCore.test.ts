@@ -590,18 +590,37 @@ describe('千问 workbench 改版：站点专用侧栏选择器', () => {
     expect(rows.map((i: { label: string }) => i.label)).toEqual(['SolidWorks 二次开发', 'proxy 代理配置']);
   });
 
-  // 2026-12-01 补齐历史超时事故：文心登录后真快照 debug-yiyan.html 里会话标题被 marquee
-  // 复制成 _copy + _copy._duplicate(aria-hidden) 两份（40 行 = 20 真 + 20 镜像）。
-  // 旧通用同类成组路把两份都当会话 → 每批 steps 同标题点两次、游标原地打转撞 480s 强制收口。
-  // 选择器必须只认「_copy 且非 _duplicate」的 history-item-text 行。
-  it('文心一言：marquee 的 _duplicate 镜像副本不算会话，20 条真实行标题唯一', () => {
-    const real = ['proxy', 'SolidWorks 二次开发', '方程式驱动自定义属性'];
-    const mirror = real.map((t) => `<span class="_copy_1wztz_24 _duplicate_1wztz_10" aria-hidden="true"><span class="history-item-text ">${t}</span></span>`).join('');
-    const rows = real.map((t) => `<span class="_copy_1wztz_24"><span class="history-item-text ">${t}</span></span>`).join('');
-    document.body.innerHTML = `<div class="history-chat-list-container">${rows}${mirror}</div>`;
+  // 2026-12-29 文心登录后仍 dom_changed 真因：wenxin.baidu.com 侧栏改版，
+  // 旧选择器 span[class*="_copy_"] > span[class*="history-item-text"] 命中 0 条（strictSidebar 不回落）。
+  // 新侧栏会话行是 #history-list-wrapper-nomal 下 div._container_ > div._item_，
+  // 其中 _fixed-item_ 是「手机版文心-对话」固定入口，不是历史会话。
+  it('文心一言：2026-12-29 新侧栏结构必须认出真实会话行，排除固定项', () => {
+    const fixture = resolve(process.cwd(), 'src/electron/__tests__/fixtures/yiyan-sidebar-2026-12-29.html');
+    document.body.innerHTML = readFileSync(fixture, 'utf8');
     const got = core.listSidebarItems(document, { siteKey: 'yiyan', max: 1000 }) as Array<{ label: string }>;
-    expect(got.map((i) => i.label)).toEqual(real);
-    expect(new Set(got.map((i) => i.label)).size).toBe(real.length);
+    expect(got.map((i) => i.label)).toEqual([
+      'Claude code第一次对话时反应很慢是否正常，后面就正常了',
+      'proxy',
+      'SolidWorks批量替换图框宏，要求选定工程图后开始替换',
+    ]);
+    expect(got.some((i) => i.label.includes('手机版文心-对话'))).toBe(false);
+    expect(new Set(got.map((i) => i.label)).size).toBe(got.length);
+  });
+
+  // 2026-12-29 10:15 侧栏修好后 19 条会话全 missing-user：真会话页快照
+  // （https://wenxin.baidu.com/chat/12639079503532952979）里用户气泡是
+  // _c-bubble_16yh3_1 _right-bubble_16yh3_7 ... _ask-content_1mu7t_100 ask，
+  // 助手气泡是 _left-bubble_16yh3_56 ... _answer_1r63k_69 answer。
+  // 旧站点选择器 [class*="question"] / [class*="answer"] 只认出助手，用户 0 条 → 硬校验拒收。
+  it('文心一言：2026-12-29 真实会话页必须抽到 user/assistant 交替，不再 missing-user', () => {
+    const fixture = resolve(process.cwd(), 'src/electron/__tests__/fixtures/yiyan-chat-content-2026-12-29.html');
+    document.body.innerHTML = readFileSync(fixture, 'utf8');
+    const msgs = core.extractMessages(document, 'yiyan') as Array<{ role: string; text: string }>;
+    expect(msgs.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+    expect(msgs[0].text).toBe('solidworks自定义属性模板怎么添加');
+    expect(msgs[1].text).toContain('属性标签编制程序');
+    expect(msgs[2].text).toBe('如何设置solidworks的自定义属性模板？');
+    expect(msgs[3].text).toContain('以下步骤完成');
   });
 
   // 2026-11-30 14:35 实测：Kimi 侧栏修好后 10 条全 nav-no-content:c2（地址跳了正文 0）。

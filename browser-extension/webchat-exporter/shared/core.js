@@ -58,18 +58,26 @@
       key: 'yiyan',
       label: '文心一言',
       hosts: ['wenxin.baidu.com', 'yiyan.baidu.com'], // 2026-11-29：旧域名已 302 到 wenxin，主域名换新、旧域名兼容
+      // 2026-12-29 10:15 侧栏修好后 19 条会话全 missing-user 真因：真会话页
+      // （https://wenxin.baidu.com/chat/12639079503532952979）里用户气泡 class 是
+      // _c-bubble_16yh3_1 _right-bubble_16yh3_7 ... _ask-content_1mu7t_100 ask，
+      // 助手气泡是 _left-bubble_16yh3_56 ... _answer_1r63k_69 answer；
+      // 旧 [class*="question"] / [class*="answer"] 只认出助手，用户 0 条 → 硬校验拒收。
+      // 用 _right-bubble_ / _left-bubble_ 前缀跨构建 hash 精确认气泡，并压过外层 answer 容器的 rank 1。
       selectors: [
+        { role: 'user', selector: '[class*="_right-bubble_"], [class*="_ask-content_"]' },
+        { role: 'assistant', selector: '[class*="_left-bubble_"]' },
         { role: 'user', selector: '[class*="user-message"], [class*="message-user"], [class*="question"]' },
         { role: 'assistant', selector: '[class*="assistant-message"], [class*="message-assistant"], [class*="answer"]' }
       ],
-      // 2026-12-01 补齐历史超时根因：登录后真快照 debug-yiyan.html（704888 bytes）里
-      // 会话行是 span._copy_1wztz_24 > span.history-item-text；marquee 跑马灯把每条标题
-      // 复制成 _copy + _copy._duplicate（aria-hidden=true）两份，40 条里 20 真 + 20 镜像副本。
-      // 无站点选择器时通用同类成组把两份都当会话 → 每批 steps 同一标题点两次（proxy:ok/2:c8,proxy:ok/2:c8），
-      // 游标按 label 认栈原地打转，最后撞 480s 预算被强制收口（yiyan:error）。
-      // 只认「_copy 且非 _duplicate」的 history-item-text 行：真快照命中 20 条、标题全唯一。
-      // class 后缀是构建 hash（_copy_1wztz_24），用前缀匹配跨版本稳定。
-      sidebarItemSelector: 'span[class*="_copy_"]:not([class*="_duplicate_"]) > span[class*="history-item-text"]',
+      // 2026-12-29 登录修复后仍 dom_changed 真因：wenxin.baidu.com 侧栏改版，
+      // 旧选择器 span[class*="_copy_"] > span[class*="history-item-text"] 命中 0 条；
+      // strictSidebar:true 禁止回落通用三路 → scanned=0、steps 空、login-verify 也 dom_changed。
+      // 真快照 debug-yiyan.html（https://wenxin.baidu.com/new-chat，sidebar 23302 chars）里
+      // 会话行是 #history-list-wrapper-nomal 下 div._container_200y0_1 > div._item_200y0_18；
+      // 20 行中 1 行是 _fixed-item_200y0_30「手机版文心-对话」固定入口（无 _operation_），其余 19 行是真实会话。
+      // class 后缀是构建 hash（200y0），用前缀匹配跨版本稳定；固定项必须排除。
+      sidebarItemSelector: '#history-list-wrapper-nomal div[class*="_container_"] > div[class*="_item_"]:not([class*="_fixed-item_"])',
       strictSidebar: true
     },
     {
