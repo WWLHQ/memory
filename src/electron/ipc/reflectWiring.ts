@@ -118,7 +118,10 @@ export async function registerReflectWiring(deps: ReflectWiringDeps): Promise<{
     const reflected = new Set((await storage.queryAudit({ action: 'reflect' }))
       .filter((a) => a.ts > now - 24 * 3600 * 1000)
       .map((a) => String((a.detail as { session_id?: unknown }).session_id ?? '')));
+    // 2026-12-29：会话必须带 project_id 才进自动反思——多项目账本下 runReflectTool 的
+    // resolveProjectId 要求显式 project_id，否则每 2 分钟抛 McpToolError 且连 reflect 审计都不写。
     const due = page.items.find((s) => !!s.owner_user_id && s.turn_count >= 8
+      && typeof s.project_id === 'string' && s.project_id.trim() !== ''
       && (s.status !== 'active' || now - s.last_activity_at >= 5 * 60_000)
       && !reflected.has(s.session_id));
     if (!due) return { ran: 0, reason: 'no_due_session' };
@@ -133,6 +136,7 @@ export async function registerReflectWiring(deps: ReflectWiringDeps): Promise<{
     });
     const out = await runReflectTool(ma, storage, {
       query: '总结本次会话的决策、待办、错误与可复用结论',
+      project_id: due.project_id,
       budget: 'medium', max_tokens: 1200, include_based_on: true,
       write_policy: 'persist_observation', session_id: due.session_id, include_derived: true,
     }, {

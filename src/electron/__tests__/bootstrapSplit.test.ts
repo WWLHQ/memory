@@ -374,4 +374,40 @@ describe('批次165：ipc/reflectWiring（反思装配抽出）', () => {
     expect(listSessions).toHaveBeenCalledTimes(1);
     expect(h.storage.queryAudit).toHaveBeenCalledWith({ action: 'reflect' });
   });
+
+  it('2026-12-29 自动反思 sweep 必须透传会话 project_id，多项目账本下不得再撞“未提供 project_id”', async () => {
+    const now = Date.now();
+    const due = {
+      session_id: 'ses_due_p1', project_id: 'P1', owner_user_id: 'u1',
+      status: 'idle', turn_count: 12, last_activity_at: now - 10 * 60_000,
+    };
+    const listSessions = vi.fn(() => ({ items: [due] }));
+    const multiProjectMems = ['P1', '记忆系统', 'inbox'].map((pid) => ({
+      mem_id: `m_${pid}`, project_id: pid, layer: 'L1', category: 'decision',
+      content: '测试记忆', doc: '{}', created_at: now, updated_at: now,
+    }));
+    const h = await reflectHarness({
+      getSessionStore: () => ({ listSessions }) as never,
+      getLlmGateway: () => null,
+    });
+    h.storage.listMemories.mockResolvedValue(multiProjectMems as never);
+    // 未传 project_id 时 resolveProjectId 在多项目账本下抛 McpToolError、零 reflect 审计；
+    // 透传后进入 reflectMemory，假存储无匹配证据 → 如实落 NO_EVIDENCE 的 reflect 审计。
+    await expect(h.api.runAutoReflectSweep()).rejects.toMatchObject({ code: 'NO_EVIDENCE' });
+    expect(h.storage.appendAudit).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'reflect',
+      detail: expect.objectContaining({ code: 'NO_EVIDENCE', client: 'auto_reflect' }),
+    }));
+  });
+
+  it('2026-12-29 自动反思 sweep 跳过缺 project_id 的会话，防止再次空转', async () => {
+    const now = Date.now();
+    const listSessions = vi.fn(() => ({ items: [{
+      session_id: 'ses_no_pid', project_id: '', owner_user_id: 'u1',
+      status: 'idle', turn_count: 12, last_activity_at: now - 10 * 60_000,
+    }] }));
+    const h = await reflectHarness({ getSessionStore: () => ({ listSessions }) as never });
+    await expect(h.api.runAutoReflectSweep()).resolves.toEqual({ ran: 0, reason: 'no_due_session' });
+    expect(h.storage.appendAudit).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'reflect' }));
+  });
 });
