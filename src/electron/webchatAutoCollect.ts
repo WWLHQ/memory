@@ -25,6 +25,7 @@ import {
   type SiteRoundResult, type WebchatAutoConfig,
 } from './webchatAutoConfig.ts';
 import { applyCleanUserAgent } from './webchatAutoUa.ts';
+import { renewMimoSsoIfNeeded } from './webchatAutoSso.ts';
 import { conversationIdFromUrl, listCollectedIds, pickNewChatsById } from './webchatIdReconcile.ts';
 
 export interface AutoCollectorDeps {
@@ -253,6 +254,9 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
     if (!ingest) return { site, status: 'error', scanned: 0, exported: 0, reason: blockedReason() };
 
     const win = ensureHiddenWindow(site);
+    // 小米 MiMO（2026-12-30）：Studio 登录态是会话级 Cookie，重启桌面端即丢；
+    // 分区里有持久账号 passToken 时先静默走一次站点自己的 SSO 续期，再打开站点。
+    await renewMimoSsoIfNeeded(site, win, deps.log);
     try {
       // 打开站点也必须有上限：302 连环跳 / 证书拦截 / 下载弹窗都会让 loadURL 永不返回。
       await withTimeout(win.loadURL(entry), AUTO_LOAD_TIMEOUT_MS, '打开站点');
@@ -786,6 +790,8 @@ export function createWebchatAutoCollector(deps: AutoCollectorDeps): WebchatAuto
       });
       // 与采集窗同一处理：登录窗也要在 loadURL 前去掉 Electron 标记，否则登录页先弹环境异常
       applyCleanUserAgent(win.webContents);
+      // 小米 MiMO：点「打开登录窗」时若账号 passToken 仍在，先静默续期，用户不必再手输密码
+      await renewMimoSsoIfNeeded(site, win, deps.log);
       // 关窗 = 用户登录完了：立刻对该站真补采一次，由真实结果改写状态。
       // 2026-11-29 真事故：旧实现只写 relogins 时间戳、等下一轮（每小时），而 UI 的
       // 「已重新登录，等下一轮确认」又只对 need_relogin 生效 → error 站永远挂失败块。

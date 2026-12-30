@@ -144,7 +144,7 @@
     {
       key: 'mimo',
       label: '小米 MiMO',
-      hosts: ['aistudio.xiaomimimo.com'],
+      hosts: ['mimo.mi.com', 'aistudio.xiaomimimo.com'], // 2026-12-30：Studio 已迁 mimo.mi.com/studio，旧域名保留兼容
       selectors: [
         { role: 'user', selector: '[class*="user-message"], [class*="message-user"], [class*="human-message"]' },
         { role: 'assistant', selector: '[class*="assistant-message"], [class*="message-assistant"], [class*="ai-message"], [class*="bot-message"]' },
@@ -1363,7 +1363,8 @@
   function detectLoginWall(text) {
     var t = String(text == null ? (document.body ? document.body.innerText : '') : text);
     if (!t) return null;
-    if (/登录以同步|请先登录|扫码登录|手机号登录|验证码登录|登录后(?:可|才能|使用)/.test(t)) return '页面停在登录页';
+    // 2026-12-30：小米未登录落地页文案只有「立即登录 / 未登录」，补齐以免误判 dom_changed
+    if (/登录以同步|请先登录|扫码登录|手机号登录|验证码登录|登录后(?:可|才能|使用)|立即登录|未登录/.test(t)) return '页面停在登录页';
     return null;
   }
 

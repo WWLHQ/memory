@@ -24,7 +24,7 @@ describe('自研网页对话导出插件 · 纯逻辑', () => {
     for (const host of [
       'chat.deepseek.com', 'www.doubao.com', 'yiyan.baidu.com',
       'www.qianwen.com', 'chat.qwen.ai', 'www.kimi.com', 'kimi.com', 'www.kimi.ai', 'kimi.moonshot.cn',
-      'chatglm.cn', 'aistudio.xiaomimimo.com',
+      'chatglm.cn', 'mimo.mi.com', 'aistudio.xiaomimimo.com',
     ]) {
       expect(declared, `缺少站点 ${host}`).toContain(host);
     }
@@ -36,6 +36,7 @@ describe('自研网页对话导出插件 · 纯逻辑', () => {
   it('按域名识别站点，陌生网站诚实返回 null', () => {
     expect(core.matchSite('https://chat.deepseek.com/s/abc')?.key).toBe('deepseek');
     expect(core.matchSite('https://aistudio.xiaomimimo.com/chat')?.key).toBe('mimo');
+    expect(core.matchSite('https://mimo.mi.com/studio/#/c')?.key).toBe('mimo');
     expect(core.matchSite('https://example.com/chat')).toBeNull();
     expect(core.matchSite('not a url')).toBeNull();
   });
@@ -856,6 +857,8 @@ describe('真实会话页适配（探针实证）', () => {
   it('detectLoginWall 认得登录墙文案（Kimi 未登录时的「登录以同步历史会话」）', () => {
     expect(core.detectLoginWall('登录以同步历史会话')).toBeTruthy();
     expect(core.detectLoginWall('请先登录后使用')).toBeTruthy();
+    // 2026-12-30 小米未登录落地页可见文案（旧判据漏掉 → 误报 dom_changed）
+    expect(core.detectLoginWall('立即登录 陪您聊天 未登录')).toBeTruthy();
     expect(core.detectLoginWall('最近 我的会话列表')).toBeNull();
   });
 });

@@ -188,9 +188,11 @@ describe('站点入口页', () => {
   });
 
   test('入口页不带路径与查询串（第一站就是站点首页，深链交给站点自己跳）', () => {
+    // 2026-12-30：小米 Studio 迁到 mimo.mi.com/studio，根路径是 MiMo 官网、不跳 Studio，
+    // 故 mimo 是唯一带固定子路径的例外；其余站点仍旧不带路径/查询串。
     for (const [key, url] of Object.entries(SITE_ENTRY_URL)) {
       const u = new URL(url);
-      expect(u.pathname, `${key} 入口页不该带路径`).toBe('/');
+      expect(u.pathname, `${key} 入口页不该带路径`).toBe(key === 'mimo' ? '/studio/' : '/');
       expect(u.search, `${key} 入口页不该带查询串`).toBe('');
     }
   });
@@ -646,6 +648,28 @@ describe('页内驱动脚本 · 三态真跑', () => {
     expect(r.needRelogin).toBe(true);
     expect((r.steps as unknown[]).length).toBe(0);
     expect((r.chats as unknown[]).length).toBe(0);
+    expect(clicks).toBe(0);
+  });
+
+  test('小米未登录落地页「立即登录 / 未登录」判 needRelogin，不误报 dom_changed（2026-12-30）', async () => {
+    let clicks = 0;
+    const loc = { href: 'https://mimo.mi.com/studio/#/c', pathname: '/studio/' };
+    const doc = {
+      querySelector: (): null => null,
+      querySelectorAll: (): unknown[] => [],
+      body: { innerText: 'MiMo-V2.6-Pro New 立即登录 陪您聊天、创作或脑洞大开 未登录' },
+    };
+    (globalThis as unknown as { WebchatExporterCore: unknown }).WebchatExporterCore = {
+      listSidebarItems: () => ['立即登录', '未登录'].map((label) => ({
+        label, el: { click(): void { clicks += 1; } },
+      })),
+      describeSidebar: () => ({ semantic: 1, groupRows: 19, groups: [], anchors: [], messageAreaRows: 3 }),
+      extractMessages: () => [],
+      signature: () => '',
+      formatMarkdown: () => '', contentKey: () => '', SITES: [],
+    };
+    const r = await runner({ doc, loc })(buildDriverScript({ siteKey: 'mimo', maxChats: 10, chatWaitMs: 300 }));
+    expect(r.needRelogin).toBe(true);
     expect(clicks).toBe(0);
   });
 

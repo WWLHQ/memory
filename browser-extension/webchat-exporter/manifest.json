@@ -24,6 +24,7 @@
     "*://www.kimi.ai/*",
     "*://kimi.moonshot.cn/*",
     "*://chatglm.cn/*",
+    "*://mimo.mi.com/*",
     "*://aistudio.xiaomimimo.com/*"
   ],
   "background": {
@@ -46,7 +47,8 @@
         "*://www.kimi.ai/*",
         "*://kimi.moonshot.cn/*",
         "*://chatglm.cn/*",
-        "*://aistudio.xiaomimimo.com/*"
+        "*://mimo.mi.com/*",
+    "*://aistudio.xiaomimimo.com/*"
       ],
       "js": [
         "shared/core.js",

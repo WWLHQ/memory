@@ -145,7 +145,7 @@ export const SITE_ENTRY_URL: Record<string, string> = {
   // 入口改中国版；国际版仍保留在 core.js hosts 里兼容已有国际版登录态。
   kimi: 'https://www.kimi.com/',
   chatglm: 'https://chatglm.cn/',
-  mimo: 'https://aistudio.xiaomimimo.com/',
+  mimo: 'https://mimo.mi.com/studio/',
 };
 
 /** 周期夹取 + 站点过滤；坏值一律回落默认，绝不抛（启动主路径要用） */
@@ -920,7 +920,9 @@ export function buildDriverScript(input: {
       if (/\\/(login|signin|sign-in|register|signup|forgot[_\\-]?password|password[_\\-]?reset)/.test(p)) return true;
       if (document.querySelector('input[type="password"], [class*="verify-code"], [class*="ds-verify"]')) return true;
       const t = document.body ? String(document.body.innerText || '') : '';
-      if (/忘记密码|立即注册|验证码登录|使用\\s*apple\\s*账号登录/.test(t)) return true;
+      // 2026-12-30 小米 MiMo 未登录落地页只有「立即登录 / 未登录」，旧判据全不命中 →
+      // 被误报 dom_changed 让用户反复改选择器。补齐这两个文案（真站快照比对其余 7 站零命中）。
+      if (/忘记密码|立即注册|验证码登录|使用\\s*apple\\s*账号登录|立即登录|未登录/.test(t)) return true;
     } catch (e) { /* 拿不到就按非登录页处理，靠上面的 item 过滤兜底 */ }
     return false;
   };
