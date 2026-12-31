@@ -149,6 +149,10 @@ describe('闸门B · 效果：幂等 upsert / 多事件 / 路径修正 / 停用 
     expect(after.theme).toBe('dark');
     expect(installedHookTags(after).has('force_recall.mjs')).toBe(true);
     expect(installedHookTags(after).has('fold_card_check.mjs')).toBe(true);
+    // 2026-12-29：WorkBuddy 默认只审计，不得自动注入 --patch 或 Codex 的 --strict。
+    const allCommands = JSON.stringify(after);
+    expect(allCommands).not.toContain('--patch');
+    expect(allCommands).not.toContain('--strict');
     // .bak 留有注入前内容
     expect(await readFile(`${settings}.bak`, 'utf8')).toContain('dark');
     // 稳定副本落数据根
