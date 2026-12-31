@@ -971,6 +971,8 @@ export interface LlmCallCtx {
   /** RISK-02（2026-12-17）：调用方取消信号。超时/中断时中止在途 HTTP，避免 loser 调用继续占用额度。
    *  provider 缺省忽略即可（向后兼容）：只是「尽力取消」，不作为判定语义。 */
   signal?: AbortSignal;
+  /** 2026-12-31：本次调用排除的引擎 id（输出判废后重试换引擎；缺省忽略 = 旧行为） */
+  exclude_engines?: string[];
 }
 
 export interface LlmResp {

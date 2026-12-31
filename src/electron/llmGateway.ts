@@ -33,6 +33,12 @@ const HTTP_TIMEOUT_MS = 60_000;
  */
 export const LLM_BLOCK_TTL_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * 2026-12-31（P1 引擎白名单）：Reflect 用途排除 qwen2.5:3b——它 7 天内 10 次输出都被严格校验判废。
+ * 白名单 = 除它以外的全部引擎；若候选只剩它一台，仍回退全量（不把反思打成「无可用引擎」）。
+ */
+export const REFLECT_EXCLUDED_MODEL_PATTERN = /qwen2\.5:3b/i;
+
 export interface LlmBlockedEngine {
   engine_id: string;
   /** 熔断时的模型名（引擎改了模型名也应能看到是哪个模型出的问题） */
@@ -428,6 +434,10 @@ export interface LlmCallOptions {
   max_tokens?: number;
   /** RISK-02（2026-12-17）：调用方取消信号，桥接到 fetch 的 signal 以中止在途请求。 */
   signal?: AbortSignal;
+  /** 2026-12-31：本次调用排除的引擎 id（输出判废后的重试换引擎；排除后无候选则回退全部候选） */
+  exclude_engines?: string[];
+  /** 调用用途（如 reflect）：用于按用途收窄引擎候选（见 REFLECT_EXCLUDED_MODEL_PATTERN） */
+  usage?: string;
 }
 
 /** IPC 用途参数二次钳制；只接受数值，不接受端点或密钥。 */
@@ -645,7 +655,17 @@ export class LlmGatewayProvider implements LlmProvider {
 
   private async race(prompt: string, options: LlmCallOptions = {}): Promise<{ text: string; engine: string; engineId: string; usage: ChatUsage; finish_reason?: string }> {
     const all = this.callOrder();
-    const order = all.slice(0, this.maxEnginesPerCall);
+    // 2026-12-31：Reflect 引擎白名单——qwen2.5:3b 输出质量不达标，有其它候选时不参与反思；只剩它时才回退全量。
+    const reflectAllowed = options.usage === 'reflect'
+      ? all.filter((e) => !REFLECT_EXCLUDED_MODEL_PATTERN.test(e.model))
+      : all;
+    const scoped = reflectAllowed.length > 0 ? reflectAllowed : all;
+    // 2026-12-31：调用方点名的引擎（上一轮输出判废的那台）先让位；全都排除时回退全部候选，
+    // 保证「只有一台引擎」时仍按旧口径重答一次，而不是直接抛「无可用引擎」。
+    const excluded = new Set(Array.isArray(options.exclude_engines) ? options.exclude_engines.filter((x) => typeof x === 'string') : []);
+    const preferred = excluded.size > 0 ? scoped.filter((e) => !excluded.has(e.id)) : scoped;
+    const pool = preferred.length > 0 ? preferred : scoped;
+    const order = pool.slice(0, this.maxEnginesPerCall);
     const failures: string[] = [];
     for (const eng of order) {
       try {
@@ -658,7 +678,7 @@ export class LlmGatewayProvider implements LlmProvider {
       }
     }
     // 被预算挡在门外的引擎要说清楚：用户看到「试了 3 个」不会误以为全机只有 3 个可用
-    const capped = all.length - order.length;
+    const capped = scoped.length - order.length;
     const tail = capped > 0 ? `（本条引擎预算 ${order.length} 个已用完，还有 ${capped} 个未试）` : '';
     throw new Error(`${failures.join('；') || '无可用引擎（未启用 / 未填模型 / 未配密钥）'}${tail}`);
   }
@@ -685,7 +705,7 @@ export class LlmGatewayProvider implements LlmProvider {
   }
 
   /** 通用调用（judge/rerank 等用途）：同一套延时优先 + 逐个回退 */
-  async call(model: string, prompt: string, ctx: { request_id: string; usage: string; temperature?: number; timeoutSec?: number; max_tokens?: number; signal?: AbortSignal }): Promise<LlmCallResponse> {
+  async call(model: string, prompt: string, ctx: { request_id: string; usage: string; temperature?: number; timeoutSec?: number; max_tokens?: number; signal?: AbortSignal; exclude_engines?: string[] }): Promise<LlmCallResponse> {
     void model;
     const r = await this.race(prompt, ctx);
     return {
@@ -748,12 +768,17 @@ export async function testEngine(
 export function applyProbeResult(
   cfg: LlmGatewayConfig, id: string, r: EngineTestResult, now: number = Date.now(),
 ): LlmGatewayConfig {
+  // 2026-12-31：旧实现只返回 { engines }，把 cfg.blocked 整段丢掉——自动拨测每 10 分钟一轮、
+  // 手动「测试连通」都会写回配置，一次写回就清空全部熔断，「已熔断 24h」名存实亡。
+  // 拨测只改被拨测引擎的拨测字段，未过期的熔断清单原样保留（过期条目顺手丢弃）。
+  const blocked = activeBlocks(cfg, now);
   return {
     engines: cfg.engines.map((e) =>
       e.id === id
         ? { ...e, lastProbeOk: r.ok, lastProbeAt: now, lastLatencyMs: r.ok ? (r.latencyMs ?? null) : null }
         : e,
     ),
+    ...(blocked.length ? { blocked } : {}),
   };
 }
 

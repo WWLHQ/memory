@@ -632,6 +632,56 @@ describe('引擎熔断（批次108 用户口径）', () => {
     expect(r.engine).toBe('ollama');
     expect(r.engine_name).toContain('Ollama');
   });
+
+  // 2026-12-31：自动拨测每 10 分钟一轮写回配置、手动「测试连通」也写回，旧 applyProbeResult 只回 { engines }
+  // 把 blocked 整段丢了 → 一次拨测就清空全部熔断，「已熔断 24h」名存实亡。
+  test('applyProbeResult 保留未过期的熔断清单；拨测成功也不清熔断', () => {
+    const now = Date.now();
+    const c: LlmGatewayConfig = {
+      ...cfg(),
+      blocked: [
+        { engine_id: 'kimi', model: 'kimi-mock', reason: 'CITATION_INVALID：x', at: now - 1_000, until: now + 60_000 },
+        { engine_id: 'ollama', model: 'ollama-mock', reason: '已过期', at: 1, until: now - 1 },
+      ],
+    };
+    const probed = applyProbeResult(c, 'ollama', { ok: true, model: 'ollama-mock', latencyMs: 88 }, now);
+    expect(probed.engines[0].lastLatencyMs).toBe(88);
+    expect(probed.blocked?.map((b) => b.engine_id)).toEqual(['kimi']); // 未过期保留、过期丢弃
+    // 对被熔断引擎手动拨测成功也不解除熔断（恢复只能走 unblock）
+    const again = applyProbeResult(probed, 'kimi', { ok: true, model: 'kimi-mock', latencyMs: 12 }, now);
+    expect(again.blocked?.map((b) => b.engine_id)).toEqual(['kimi']);
+  });
+
+  test('call 支持 exclude_engines：被判废的引擎让位，全部排除时回退全部候选', async () => {
+    const c = cfg();
+    c.engines[2].lastLatencyMs = 10; // kimi 最快
+    c.engines[0].lastLatencyMs = 20; // ollama 次之
+    const p = new LlmGatewayProvider(c, KEYS);
+    const r = await p.call('', '文本', { ...CTX, exclude_engines: ['kimi'] });
+    expect(r.engine).toBe('ollama');
+    expect(captures.map((x) => x.engine)).toEqual(['ollama']);
+    captures.length = 0;
+    const fallback = await p.call('', '文本', { ...CTX, exclude_engines: ['kimi', 'ollama', 'deepseek'] });
+    expect(fallback.engine).toBe('kimi'); // 没有别的候选 → 按旧口径重答一次，不直接抛无可用引擎
+  });
+
+  test('reflect 引擎白名单：qwen2.5:3b 不参与反思；其它用途仍可选，只剩它时回退全量', async () => {
+    const c = cfg();
+    c.engines[0] = { ...c.engines[0], model: 'qwen2.5:3b', lastLatencyMs: 1 }; // 本地 3b 最快
+    c.engines[1].lastLatencyMs = 100;
+    const p = new LlmGatewayProvider(c, KEYS);
+    const r = await p.call('', '文本', { request_id: 'r-reflect', usage: 'reflect' });
+    expect(r.engine).toBe('deepseek');
+    expect(captures.map((x) => x.engine)).toEqual(['deepseek']);
+    captures.length = 0;
+    const write = await p.call('', '文本', { request_id: 'r-write', usage: 'write' });
+    expect(write.engine).toBe('ollama'); // 非 reflect 用途照旧可选它
+    captures.length = 0;
+    const only = { engines: [{ ...c.engines[0], lastLatencyMs: 1 }] };
+    const p2 = new LlmGatewayProvider(only, KEYS);
+    const r2 = await p2.call('', '文本', { request_id: 'r-reflect2', usage: 'reflect' });
+    expect(r2.engine).toBe('ollama'); // 只剩它 → 回退全量，不把反思打成无可用引擎
+  });
 });
 
 // ── 提示词（层规格单一真源，批次31 口径不变）──────────────────────────────────

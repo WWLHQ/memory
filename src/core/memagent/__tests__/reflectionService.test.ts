@@ -189,6 +189,26 @@ describe('R1/R2 只读 Reflect 服务', () => {
     expect(String(detail.error)).not.toContain('已熔断');
   });
 
+  // 2026-12-31：旧实现两次重试都走同一排队顺序、按 lastLatencyMs 仍选中同一台最快引擎，等于同一模型再答一次。
+  it('输出未通过校验的重试换引擎：第二次调用把被判废的引擎放进 exclude_engines', async () => {
+    const seen: Array<{ exclude_engines?: string[] }> = [];
+    const provider = {
+      isStub: false,
+      listModels: () => [{ model: 'reflect-test', price: 0, tier: 'free' as const, quota: Number.POSITIVE_INFINITY, used: 0 }],
+      call: async (_m: string, _p: string, ctx: { exclude_engines?: string[] }) => {
+        seen.push(ctx);
+        return seen.length === 1
+          ? { text: '不是 JSON', tokens: 0, engine: 'ollama', engine_name: 'Ollama' }
+          : { text: JSON.stringify(validOutput), tokens: 0, engine: 'kimi', engine_name: 'Kimi' };
+      },
+    };
+    const { run } = await setup({ provider: () => provider });
+    await run(); // 第二次由另一台引擎答对，整体成功
+    expect(seen).toHaveLength(2);
+    expect(seen[0].exclude_engines).toBeUndefined();
+    expect(seen[1].exclude_engines).toEqual(['ollama']);
+  });
+
   it('敏感信息在进入 prompt 前脱敏', async () => {
     const provider = new FakeReflectionProvider([JSON.stringify(validOutput)]);
     const secret = 'sk-live-1234567890abcdef';
@@ -661,5 +681,75 @@ describe('S1-B2 派生证据注入（开关 · 引用纪律 · 审计留痕）',
     expect(over.items).toEqual([]);
     expect(over.dropped).toBe(2);
     expect(over.prompt.length).toBe(30); // 仍超限 → 调用方判 BUDGET_EXCEEDED
+  });
+});
+
+describe('2026-12-31 P0 输出容错 · support 服务端回填 · 重试带原因 · 审批后写回档（4B）', () => {
+  it('P0：模型把 JSON 包进 ```json 围栏或加前后说明 → 剥离后仍严格解析通过', async () => {
+    const fenced = `以下是结果：\n\`\`\`json\n${JSON.stringify(validOutput)}\n\`\`\`\n以上。`;
+    const provider = new FakeReflectionProvider([fenced]);
+    const { run } = await setup({ provider: () => provider });
+    const result = await run();
+    expect(result.answer).toBe(validOutput.answer);
+    expect(result.conclusions[0].evidence_refs).toEqual(['E1']);
+  });
+
+  it('P0：support 的 method 与计数由服务端回填——模型报错计数不判废，伪造概率仍拒', async () => {
+    const sloppy = {
+      ...validOutput,
+      conclusions: [{
+        text: '密钥不离开本机',
+        support: { kind: 'single_source', method: 'whatever', evidence_count: 99, contradiction_count: 7, calibrated_probability: null },
+        evidence_refs: ['E1'],
+      }],
+    };
+    const provider = new FakeReflectionProvider([JSON.stringify(sloppy)]);
+    const { run } = await setup({ provider: () => provider });
+    const result = await run();
+    expect(result.conclusions[0].support).toEqual({
+      kind: 'single_source', method: 'evidence_coverage_v1', evidence_count: 1, contradiction_count: 0, calibrated_probability: null,
+    });
+
+    const fakeProb = {
+      ...sloppy,
+      conclusions: [{ ...sloppy.conclusions[0], support: { ...sloppy.conclusions[0].support, calibrated_probability: 0.9 } }],
+    };
+    const p2 = new FakeReflectionProvider([JSON.stringify(fakeProb), JSON.stringify(fakeProb)]);
+    const { run: run2 } = await setup({ provider: () => p2 });
+    await expect(run2()).rejects.toMatchObject({ code: 'CITATION_INVALID' });
+  });
+
+  it('P0：重试提示带上轮具体失败原因（不再只说「未通过严格校验」）', async () => {
+    const bad = { ...validOutput, conclusions: [{ ...validOutput.conclusions[0], evidence_refs: ['E9'] }] };
+    const provider = new FakeReflectionProvider([JSON.stringify(bad), JSON.stringify(validOutput)]);
+    const { run } = await setup({ provider: () => provider });
+    const result = await run();
+    expect(result.answer).toBe(validOutput.answer);
+    expect(provider.prompts).toHaveLength(2);
+    expect(provider.prompts[1]).toContain('evidence_refs 含白名单外引用');
+  });
+
+  it('4B：默认参数（writeback=off）下审批后写回档可用——suggest_observation 出候选、零写入', async () => {
+    const twoSourceOutput = {
+      answer: '项目使用本地优先存储，且密钥不离开本机。',
+      conclusions: [{
+        text: '本地优先存储且密钥不出本机',
+        support: { kind: 'multi_source', method: 'evidence_coverage_v1', evidence_count: 2, contradiction_count: 0, calibrated_probability: null },
+        evidence_refs: ['E1', 'E2'],
+      }],
+      uncertainties: [], conflicts: [],
+    };
+    const provider = new FakeReflectionProvider([JSON.stringify(twoSourceOutput)]);
+    const { storage, service } = await setup({ provider: () => provider }, [
+      reflectMemoryRow({ mem_id: 'm1', content: '项目使用本地优先存储。' }),
+      reflectMemoryRow({ mem_id: 'm2', content: '密钥不离开本机。' }),
+    ]);
+    expect(DEFAULT_REFLECT_FLAGS.writeback).toBe('off');
+    const result = await reflectMemory(parseReflectInput({
+      query: '项目如何存储？', project_id: 'P1', write_policy: 'suggest_observation',
+    }), service);
+    expect(result.writeback.status).toBe('suggested');
+    expect(result.writeback.proposal_ids).toHaveLength(1);
+    expect(await storage.reflections.listReflections({ project_id: 'P1' })).toHaveLength(0);
   });
 });

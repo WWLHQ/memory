@@ -18,6 +18,8 @@ const DAY = 86_400_000;
 
 /** 策略/参数类拒绝不是「服务不可用」，不计入可用性分母（否则关闭总开关会把可用性打成 0） */
 const POLICY_CODES = new Set(['REFLECT_DISABLED', 'WRITE_NOT_SUPPORTED', 'FORBIDDEN', 'INVALID_ARGUMENT']);
+/** 模型输出质量类失败：服务本身应答了，不计入「可用性」分母，单列「引用非法」指标（2026-12-31 口径） */
+const QUALITY_CODES = new Set(['CITATION_INVALID']);
 
 export interface ReflectSloApprovalRow {
   issued_at: number;
@@ -95,9 +97,10 @@ function ratioValue(numerator: number, denominator: number): number | null {
   return denominator > 0 ? numerator / denominator : null;
 }
 
-/** 可用性：排除参数/策略拒绝；成功 = 审计 ok===true。样本 0 → 不判定。 */
+/** 可用性：排除参数/策略拒绝与模型输出质量失败（后者单列引用非法）；成功 = 审计 ok===true。样本 0 → 不判定。 */
 function availabilityIndicator(attempts: AuditRecord[]): ReflectSloIndicator {
-  const eligible = attempts.filter((a) => !POLICY_CODES.has(codeOf(a)) && detailOf(a).phase !== 'gate');
+  const eligible = attempts.filter((a) =>
+    !POLICY_CODES.has(codeOf(a)) && !QUALITY_CODES.has(codeOf(a)) && detailOf(a).phase !== 'gate');
   const successes = eligible.filter((a) => detailOf(a).ok === true).length;
   const value = ratioValue(successes, eligible.length);
   const status: ReflectSloStatus = value === null ? 'insufficient_data'
@@ -108,10 +111,10 @@ function availabilityIndicator(attempts: AuditRecord[]): ReflectSloIndicator {
     value,
     unit: 'ratio',
     target: '≥99.5%',
-    alert_when: '<95%（连续失败放宽口径）',
+    alert_when: '<95%',
     status,
     samples: eligible.length,
-    basis: `reflect 审计 ${eligible.length} 次可计尝试 / 成功 ${successes} 次（参数与策略拒绝不计入）`,
+    basis: `reflect 审计 ${eligible.length} 次可计服务尝试 / 成功 ${successes} 次（参数与策略拒绝、模型输出质量 CITATION_INVALID 不计入，后者见「引用非法」）`,
   };
 }
 
@@ -261,6 +264,21 @@ function observationOf(audits: AuditRecord[], runs: ReflectRunRecord[], now: num
   };
 }
 
+/**
+ * 指标实测值的唯一格式（页面「实测」列与告警文案共用，2026-12-31 起不再各写一套）：
+ * null 一律按结论分档——样本不足 →「样本不足」、未接入 →「不可用」，不补 0、不写原始小数。
+ */
+export function formatSloValue(indicator: Pick<ReflectSloIndicator, 'value' | 'unit' | 'status'>): string {
+  if (indicator.value === null) {
+    if (indicator.status === 'insufficient_data') return '样本不足';
+    if (indicator.status === 'unavailable') return '不可用';
+    return '—';
+  }
+  if (indicator.unit === 'ratio') return `${(indicator.value * 100).toFixed(2)}%`;
+  if (indicator.unit === 'ms') return `${Math.round(indicator.value).toLocaleString('zh-CN')} ms`;
+  return indicator.value.toLocaleString('zh-CN');
+}
+
 /** 主入口：纯函数，不读库、不写库。调用方负责按租户/用户过滤后再传入。 */
 export function computeReflectSlo(input: ReflectSloInput): ReflectSloReport {
   const windowDays = Math.min(30, Math.max(1, Math.round(input.windowDays ?? REFLECT_SLO_DEFAULT_WINDOW_DAYS)));
@@ -281,7 +299,7 @@ export function computeReflectSlo(input: ReflectSloInput): ReflectSloReport {
   ];
   const alerts = indicators
     .filter((i) => i.status === 'alert')
-    .map((i) => `${i.label} 触发告警（实测 ${i.value === null ? '不可用' : i.value}，告警线 ${i.alert_when}）`);
+    .map((i) => `${i.label} 触发告警（实测 ${formatSloValue(i)}，告警线 ${i.alert_when}）`);
   const observation = observationOf(attempts, runs, input.now);
 
   const verdict: ReflectSloReport['verdict'] = alerts.length > 0

@@ -97,6 +97,20 @@ function refs(value: unknown, allowed: Set<string>, field: string): string[] {
   return out;
 }
 
+/**
+ * 2026-12-31：很多模型爱把 JSON 包进 ```json 围栏或前后加解释文字（7 天 13 次「不是合法 JSON」）。
+ * 这里只做「定位与剥离」——仍由 JSON.parse 严格解析，结构 / 引用 / 语义校验一条不放宽。
+ */
+function extractJsonText(raw: string): string {
+  const trimmed = raw.trim();
+  const fence = trimmed.match(/^```[a-zA-Z0-9_-]*\s*\n?([\s\S]*?)\n?```$/);
+  if (fence) return fence[1].trim();
+  const start = trimmed.indexOf('{');
+  const end = trimmed.lastIndexOf('}');
+  if (start >= 0 && end > start) return trimmed.slice(start, end + 1);
+  return trimmed;
+}
+
 function parseModelOutput(
   raw: string,
   evidence: ReflectEvidence[],
@@ -104,7 +118,7 @@ function parseModelOutput(
 ): ReflectionModelOutput {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = JSON.parse(extractJsonText(raw));
   } catch {
     invalid('模型输出不是合法 JSON');
   }
@@ -132,11 +146,13 @@ function parseModelOutput(
     if (evidenceRefs.some((r) => !factRefs.has(r)) && !evidenceRefs.some((r) => factRefs.has(r))) {
       invalid('conclusion.evidence_refs 必须至少包含一条原始事实 E*，不能只引用派生知识 M*');
     }
+    // 2026-12-31：method / evidence_count / contradiction_count 是服务端可推导字段——旧实现要求模型自报，
+    // 报错就算「口径非法」（7 天 11 次）；现只校验 kind 枚举与「不得伪造概率」，三个推导字段由服务端按
+    // 真实引用 / 冲突数回填，瞒报矛盾在结构上不可能。
     const support = item.support;
     if (!isObject(support) || !['single_source', 'multi_source', 'inference'].includes(String(support.kind))
-      || support.method !== 'evidence_coverage_v1' || support.evidence_count !== evidenceRefs.length
-      || support.contradiction_count !== conflicts.length || support.calibrated_probability !== null) {
-      invalid('conclusion.support 口径非法；禁止伪造概率或瞒报矛盾');
+      || (support.calibrated_probability !== null && support.calibrated_probability !== undefined)) {
+      invalid('conclusion.support.kind 非法或包含伪造概率（method 与证据/矛盾计数由服务端回填）');
     }
     return {
       text: text(item.text, 'conclusion.text', 4_000),
@@ -289,7 +305,10 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
   // 2026-12-08：自动落库（默认开）不需要审批凭证，因此不被 writeback=off 拦死；
   // 带 approval_id 的审批写回仍受 writeback 档位约束，两条路互不放水。
   const autoPersistRun = flags.autoPersist && input.write_policy === 'persist_observation' && !input.approval_id;
-  if (input.write_policy !== 'read_only' && flags.writeback === 'off' && !autoPersistRun) {
+  // 2026-12-31（4B）：开放「审批后写回」档——suggest_observation 只出候选、零写入，真正落库必须走人工签发审批 + 写回 IPC，
+  // 所以不被 writeback=off 拦住（off 仍挡免审批/直接持久化；审批档的写入由审批凭证与项目权限把关）。
+  const approvalTierRun = input.write_policy === 'suggest_observation';
+  if (input.write_policy !== 'read_only' && flags.writeback === 'off' && !autoPersistRun && !approvalTierRun) {
     const audit = await appendReflectAudit(options, requestId, projectId, startedAt, {
       ok: false, code: 'WRITE_NOT_SUPPORTED', query: auditQuery, write_policy: input.write_policy,
     });
@@ -473,16 +492,25 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
   // 余量按同一量级缩放（小 timeoutMs 的用例不会被 15s 固定余量拖到测试超时）。
   const guardMs = perEngineMs * REFLECT_ENGINE_ATTEMPTS + Math.min(15_000, perEngineMs);
   const callModel = async (promptText: string): Promise<ReflectionModelOutput | null> => {
+    let lastReason = '';
     for (let attempt = 0; attempt < 2; attempt += 1) {
+      // 2026-12-31：旧提示只说「未通过严格校验」，模型不知道错在哪；把上轮具体失败原因拼进重试提示。
+      const retryHint = attempt
+        ? `\n\n上一次输出未通过严格校验（${lastReason || '格式或引用不符'}）。请按该提示修正后重新输出完整 JSON。`
+        : '';
+      // 2026-12-31：重试必须换引擎——旧实现两次都走同一排队顺序、按 lastLatencyMs 仍选中同一台最快引擎，
+      // 等于同一模型再答一次，必再失败。把上轮判废的引擎 id 下发给网关让位（仅一台引擎时网关回退全部候选）。
+      const exclude = attempt > 0 ? [...rejectedEngines.keys()] : [];
       const response = await withTimeout(activeProvider.call(
         activeModel.model,
-        promptText + (attempt ? '\n\n上一次输出未通过严格校验，请修正 JSON 与引用。' : ''),
+        promptText + retryHint,
         {
           request_id: requestId,
           usage: 'reflect',
           max_tokens: budget.max_tokens,
           // 显式下发：让网关的「每引擎超时」与熔断口径一致，而不是依赖网关默认值
           timeoutSec: Math.max(1, Math.round(perEngineMs / 1000)),
+          ...(exclude.length ? { exclude_engines: exclude } : {}),
         },
       ), guardMs);
       calls.push(response);
@@ -492,6 +520,7 @@ export async function reflectMemory(input: ReflectInput, options: ReflectionServ
         return parsed;
       } catch (error) {
         lastError = error;
+        lastReason = String((error as { message?: unknown })?.message ?? '').slice(0, 160);
         if (response.engine) rejectedEngines.set(response.engine, response.engine_name ?? response.engine);
       }
     }

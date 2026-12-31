@@ -5,6 +5,8 @@ import type { ReflectRunRecord } from '../../core/memagent/reflectionStore.ts';
 import type { ReflectBudgetLevel, ReflectResult } from '../../core/memagent/reflectTypes.ts';
 import type { AuditRecord } from '../../core/memagent/types.ts';
 import { Icon } from '../shell/Icons.tsx';
+import { PageNav } from '../shared/PageNav.tsx';
+import { DEFAULT_PAGE_SIZE, paginate } from '../shared/paginate.ts';
 import { uiLog } from '../shared/actionLog.ts';
 import { useHostTheme } from '../shared/hostTheme.ts';
 import { clientName, clientTitle } from '../shared/clientName.ts';
@@ -16,7 +18,7 @@ import {
   type ReflectApprovalItem, type ReflectDirectiveHistoryItem, type ReflectHistory, type ReflectPayload,
   type ReflectSearchPayload, type ReflectSloPayload,
 } from './reflectApi.ts';
-import type { ReflectSloIndicator, ReflectSloStatus } from '../../core/memagent/reflectionSlo.ts';
+import { formatSloValue as sloValue, type ReflectSloStatus } from '../../core/memagent/reflectionSlo.ts';
 
 const TABS = [
   ['work', '反思'], ['records', '记录'], ['status', '状态'], ['directives', '项目指令'],
@@ -25,7 +27,7 @@ type Tab = typeof TABS[number][0];
 type Verdict = 'confirm' | 'reject' | 'disputed' | 'withdraw';
 const VERDICT_LABEL: Record<string, string> = { confirm: '有用', reject: '不适用', disputed: '争议', withdraw: '已撤销' };
 type RecordScope = 'runs' | 'feedback' | 'library';
-/** 2026-12-08：新增「自动落库」写策略（免人工审批），并作为默认档 */
+/** 2026-12-31（4B）：默认「审批后写回」档（出候选 → 签发审批 → 执行写回）；自动落库免审批与只读仍可选 */
 type WritePolicyUi = 'read_only' | 'suggest_observation' | 'persist_observation';
 
 const QUALITY: Record<string, string> = {
@@ -95,13 +97,6 @@ function sloTone(status: ReflectSloStatus): 'ok' | 'warn' | 'bad' | undefined {
   if (status === 'warn') return 'warn';
   if (status === 'alert') return 'bad';
   return undefined;
-}
-
-function sloValue(indicator: ReflectSloIndicator): string {
-  if (indicator.value === null) return '不可用';
-  if (indicator.unit === 'ratio') return `${(indicator.value * 100).toFixed(2)}%`;
-  if (indicator.unit === 'ms') return `${Math.round(indicator.value).toLocaleString('zh-CN')} ms`;
-  return indicator.value.toLocaleString('zh-CN');
 }
 
 function confidenceOf(item: ReflectResult['conclusions'][number]): string {
@@ -208,7 +203,7 @@ function StatusView({ history, historyError, actionError, result, role, slo, slo
             <dt>记忆库</dt><dd><Tag tone={history ? 'ok' : historyError ? 'bad' : undefined}>{history ? '可读' : historyError ? '不可读' : '读取中'}</Tag></dd>
             <dt>模型调用</dt><dd><Tag tone={result ? 'ok' : latestFailed ? 'bad' : undefined}>{result ? '已返回' : latest ? (latest.detail.ok === true ? '最近成功' : '最近失败') : historyError ? '不可用' : history ? '无记录' : '读取中'}</Tag></dd>
             <dt>最近失败</dt><dd>{history ? (failed ? `${time(failed.ts)} · ${failCode || '已记录'}${failLatency ? `（耗时 ${failLatency}）` : ''}` : '无记录') : historyError ? '不可用' : '读取中'}</dd>
-            <dt>写策略</dt><dd>默认自动落库（仍过证据门槛；可选只读/建议）</dd>
+            <dt>写策略</dt><dd>默认审批后写回（出候选 → 签发审批 → 执行写回；可选自动落库 / 只读）</dd>
             <dt>审计</dt><dd>{history ? `最近 ${history.reflect.length} 条` : historyError ? '不可用' : '读取中'}</dd>
           </dl>
           <div className="note mt10">失败与空结果分开呈现，不用模板答案冒充综合；最近失败取可见审计中最新的一条失败记录。</div>
@@ -221,7 +216,7 @@ function StatusView({ history, historyError, actionError, result, role, slo, slo
           <a className="reflect-link-row" href="../dispute.html"><i>↗</i><span><b>冲突裁决</b> · 去处理未解决的分歧</span></a>
         </div>
       </Panel>
-      <Panel title="SLO 观察（7 天窗口）" footer="指标全部真读；样本不足或未接入一律标「不可用」，不补 0">
+      <Panel title="SLO 观察（7 天窗口）" footer="指标全部真读；样本不足标「样本不足」、未接入标「不可用」，不补 0">
         <div className="reflect-card-body">
           {sloError ? <Notice tone="warn" role="alert"><strong>SLO 不可读</strong><br />{sloError}</Notice>
             : !slo ? <div className="note">正在读取真实审计…</div>
@@ -394,7 +389,10 @@ function RunsView({ history, historyError, result, role, project }: {
 }) {
   const [detailRow, setDetailRow] = useState<AuditRecord | null>(null);
   const [detailRun, setDetailRun] = useState<ReflectRunRecord | null>(null);
+  // 2026-12-31：运行记录分页（默认每页 10 条），与日志/审计/记忆库共用 shared/paginate + PageNav
+  const [pager, setPager] = useState({ page: 1, pageSize: DEFAULT_PAGE_SIZE });
   const runs = history?.runs ?? null;
+  const paged = useMemo(() => paginate(runs ?? [], pager), [runs, pager]);
   // S1-5：运行记录是回放的真源（完整回答、结论、证据、用量）。后端没这个端口时如实降级到审计流水。
   if (history === null) {
     return <Panel title="运行记录" footer="不展示虚构记录。">
@@ -422,9 +420,10 @@ function RunsView({ history, historyError, result, role, project }: {
   return <Panel title="运行记录" footer="成功反思在本机留一条可回放记录：完整回答、结论、证据与用量；重启后仍可回看。">
     {runs.length === 0
       ? <Empty title="本机还没有运行记录">可能「运行记录」开关未打开，或还没有成功跑过一次反思。</Empty>
-      : <div className="reflect-table-wrap">
+      : <>
+        <div className="reflect-table-wrap">
         <table data-testid="reflect-runs-table"><thead><tr><th>时间</th><th>问题</th><th>项目</th><th>证据 / 冲突</th><th>模型</th><th>落盘</th><th>结果</th><th>详情</th></tr></thead><tbody>
-          {runs.map((run) => {
+          {paged.items.map((run) => {
             const conflicts = run.conflicts.length;
             return <tr key={run.request_id}>
               <td>{time(run.created_at)}</td>
@@ -440,7 +439,17 @@ function RunsView({ history, historyError, result, role, project }: {
             </tr>;
           })}
         </tbody></table>
-      </div>}
+        </div>
+        <div className="p0-tblft" data-testid="reflect-runs-foot">
+          <span>显示 <b>{paged.total ? (paged.page - 1) * paged.pageSize + 1 : 0}–{Math.min(paged.page * paged.pageSize, paged.total)}</b> / 共 <b>{paged.total}</b> 条</span>
+          <PageNav
+            paged={paged}
+            onPage={(page) => setPager((p) => ({ ...p, page }))}
+            onPageSize={(pageSize) => setPager({ page: 1, pageSize })}
+            note={`默认每页 ${DEFAULT_PAGE_SIZE} 条`}
+          />
+        </div>
+      </>}
     {detailRun && <RunDetailModal run={detailRun} role={role} project={project} onClose={() => setDetailRun(null)} />}
   </Panel>;
 }
@@ -756,12 +765,12 @@ function WorkView({ query, setQuery, project, setProject, budget, setBudget, max
             <div className="reflect-form-grid mt10">
               <label className="field"><span>写策略</span>
                 <select className="select" value={writePolicy} onChange={(e) => setWritePolicy(e.target.value as WritePolicyUi)} data-testid="reflect-write-policy">
-                  <option value="persist_observation">自动落库 · 免人工审批（默认）</option>
-                  <option value="suggest_observation">建议 · 出候选零写入</option>
+                  <option value="suggest_observation">审批后写回 · 出候选 → 签发审批 → 执行写回（默认）</option>
+                  <option value="persist_observation">自动落库 · 免人工审批</option>
                   <option value="read_only">只读 · 不产生派生知识</option>
                 </select>
               </label>
-              <span className="mini" style={{ marginLeft: 'auto' }}>自动落库仍过证据门槛并写审计；选「只读」才完全不写</span>
+              <span className="mini" style={{ marginLeft: 'auto' }}>审批后写回：先出候选，签发审批并执行后才落派生记录</span>
             </div>
             <div className="row mt10">
               <label className="reflect-switch-row"><input type="checkbox" checked={includeEvidence} onChange={(e) => setIncludeEvidence(e.target.checked)} /><span>返回证据原文与版本</span></label>
@@ -787,7 +796,7 @@ function WorkView({ query, setQuery, project, setProject, budget, setBudget, max
             <div className="reflect-budget-nums">
               <div className="b"><span>证据上限</span><b>{budget === 'low' ? 3 : budget === 'high' ? 10 : 6}</b></div>
               <div className="b"><span>输出上限</span><b>{maxTokens}</b></div>
-              <div className="b"><span>写策略</span><b className="sm">{writePolicy === 'persist_observation' ? '自动落库' : writePolicy === 'suggest_observation' ? '仅建议' : '只读'}</b></div>
+              <div className="b"><span>写策略</span><b className="sm">{writePolicy === 'persist_observation' ? '自动落库' : writePolicy === 'suggest_observation' ? '审批后写回' : '只读'}</b></div>
             </div>
             <dl className="kv mt8">
               <dt>项目</dt><dd>{project || '按单项目解析'}</dd>
@@ -805,7 +814,8 @@ function WorkView({ query, setQuery, project, setProject, budget, setBudget, max
             <div className="rule-list">
               <div className="rr"><i>✓</i><div>真实召回与跨记忆综合</div></div>
               <div className="rr"><i>✓</i><div>严格引用与冲突校验</div></div>
-              <div className="rr"><i>✓</i><div>自动写回 <span className="badge ok">默认免审批</span><span> · 过证据门槛并写审计</span></div></div>
+              <div className="rr"><i>✓</i><div>审批后写回 <span className="badge ok">默认</span><span> · 出候选后签发审批并执行写回</span></div></div>
+              <div className="rr"><i>·</i><div>自动写回 <span className="badge plain">免人工审批</span><span> · 过证据门槛并写审计</span></div></div>
               <div className="rr"><i>·</i><div>提案审批与执行 <span className="badge warn">{role === 'admin' ? '管理员可用' : role === 'member' ? '仅私有项目 owner' : '需登录'}</span></div></div>
             </div>
           </div>
@@ -846,7 +856,7 @@ export function ReflectPage() {
   const [budget, setBudget] = useState<ReflectBudgetLevel>('medium');
   const [maxTokens, setMaxTokens] = useState(1200);
   const [includeEvidence, setIncludeEvidence] = useState(true);
-  const [writePolicy, setWritePolicy] = useState<WritePolicyUi>('persist_observation');
+  const [writePolicy, setWritePolicy] = useState<WritePolicyUi>('suggest_observation');
   const [approvals, setApprovals] = useState<ReflectApprovalItem[]>([]);
   const [approvalsError, setApprovalsError] = useState<string | null>(null);
   const [slo, setSlo] = useState<ReflectSloPayload | null>(null);

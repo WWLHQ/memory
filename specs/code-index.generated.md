@@ -196,9 +196,9 @@
 | [src/core/memagent/reflectionPersist.ts](src/core/memagent/reflectionPersist.ts) | 43 | 2026-12-08：自动落派生知识（免人工审批）。 | persistDerivedReflection(fn), PersistDerivedInput(type), PersistDerivedResult(type) |
 | [src/core/memagent/reflectionProposal.ts](src/core/memagent/reflectionProposal.ts) | 182 | S2-1（2026-12-08）：Reflect 写回提案生成（规格 G04 / §11 S2-1）。 | reflectionProposalHash(fn), buildReflectionProposal(fn), REFLECT_PROPOSAL_POLICY_VERSION(const), MIN_PROPOSAL_EVIDENCE(const), ReflectionProposal(type), ReflectionProposalInput(type), ReflectionProposalCode(type), ReflectionProposalResult(type) |
 | [src/core/memagent/reflectionRetrieval.ts](src/core/memagent/reflectionRetrieval.ts) | 348 | S1-B（2026-12-07）：派生知识的读路径校验（规格 REFLECT-HINDSIGHT-ALIGN §6.5 / G06 / §7.3）。 | verifyReflectionEvidence(fn), sweepStaleReflections(fn), derivedItemCap(fn), queryTerms(fn), relevanceOf(fn), loadDerivedEvidence(fn), MISSING_SOURCE_HASH(const), STALE_SWEEP_MAX_ROWS(const), DERIVED_MAX_ITEMS(const), DERIVED_EXCERPT_MAX(const), DERIVED_CANDIDATE_MAX(const), EvidenceVerifyResult(type), StaleSweepResult(type), DerivedEvidence(type), DerivedSkip(type), DerivedLoadResult(type), EvidenceSourceLookup(type), DerivedSkipReason(type) |
-| [src/core/memagent/reflectionService.ts](src/core/memagent/reflectionService.ts) | 915 | R1/R2：单轮 Recall → 证据白名单 → 只读综合 → 严格引用校验 → 真实审计。 | reflectMemory(fn), fitPromptBudget(fn), auditReflectParseFailure(fn), auditReflectRejection(fn), REFLECT_ENGINE_TIMEOUT_MS(const), REFLECT_ENGINE_ATTEMPTS(const), ReflectIdentity(type), ReflectionServiceOptions(type) |
+| [src/core/memagent/reflectionService.ts](src/core/memagent/reflectionService.ts) | 944 | R1/R2：单轮 Recall → 证据白名单 → 只读综合 → 严格引用校验 → 真实审计。 | reflectMemory(fn), fitPromptBudget(fn), auditReflectParseFailure(fn), auditReflectRejection(fn), REFLECT_ENGINE_TIMEOUT_MS(const), REFLECT_ENGINE_ATTEMPTS(const), ReflectIdentity(type), ReflectionServiceOptions(type) |
 | [src/core/memagent/reflectionShadow.ts](src/core/memagent/reflectionShadow.ts) | 155 | S4-4（2026-12-08）：Reflect 后台 shadow 抽样。 | shadowSampled(fn), runReflectShadowTick(fn), ShadowIdentity(type), ShadowRunInput(type), ReflectShadowDeps(type), ReflectShadowTickResult(type) |
-| [src/core/memagent/reflectionSlo.ts](src/core/memagent/reflectionSlo.ts) | 307 | S6（2026-12-08）：Reflect SLO 面板与告警判定（规格 §10.3 / §12.3）。 | computeReflectSlo(fn), REFLECT_SLO_REQUIRED_DAYS(const), REFLECT_SLO_DEFAULT_WINDOW_DAYS(const), ReflectSloApprovalRow(type), ReflectSloSignals(type), ReflectSloInput(type), ReflectSloIndicator(type), ReflectSloObservation(type), ReflectSloReport(type), ReflectSloStatus(type), ReflectSloUnit(type) |
+| [src/core/memagent/reflectionSlo.ts](src/core/memagent/reflectionSlo.ts) | 325 | S6（2026-12-08）：Reflect SLO 面板与告警判定（规格 §10.3 / §12.3）。 | formatSloValue(fn), computeReflectSlo(fn), REFLECT_SLO_REQUIRED_DAYS(const), REFLECT_SLO_DEFAULT_WINDOW_DAYS(const), ReflectSloApprovalRow(type), ReflectSloSignals(type), ReflectSloInput(type), ReflectSloIndicator(type), ReflectSloObservation(type), ReflectSloReport(type), ReflectSloStatus(type), ReflectSloUnit(type) |
 | [src/core/memagent/reflectionStore.ts](src/core/memagent/reflectionStore.ts) | 363 | S1-A（2026-12-07）：Reflect 运行记录（reflect_runs）持久化。 | buildReflectRunRecord(fn), persistReflectRun(fn), purgeExpiredReflectRuns(fn), filterReflectRuns(fn), reflectionContentHash(fn), filterReflections(fn), REFLECT_RUN_PROMPT_VERSION(const), REFLECT_RUN_PROMPT_VERSION_DERIVED(const), REFLECT_RUN_POLICY_VERSION(const), REFLECT_RUN_RETENTION_DAYS(const), REFLECT_RUN_QUERY_MAX(const), ReflectRunRecord(type), ReflectRunFilter(type), ReflectRunIdentity(type), ReflectRunBuildInput(type), ReflectPersistOutcome(type), ReflectionRecord(type), ReflectionVersionRecord(type), ReflectionEvidenceRecord(type), ReflectionLinkRecord(type), ReflectionBundle(type), ReflectionQueryFilter(type), ReflectionDerivedStore(type), ReflectRunStatus(type), ReflectPersistReason(type), ReflectionKind(type), ReflectionStatus(type), ReflectionLinkRelation(type), ReflectionScope(type) |
 | [src/core/memagent/reflectionWriteback.ts](src/core/memagent/reflectionWriteback.ts) | 300 | S2-3（2026-12-08）：Reflect 写回协调器（规格 G04.2 / §11 S2-3）。 | writebackIdemKey(fn), deriveReflectionId(fn), buildWritebackBundle(fn), persistReflection(fn), proposalFromRun(fn), loadDuplicateGuard(fn), issueReflectApproval(fn), REFLECTION_TTL_DAYS(const), PersistReflectionOptions(type), IssueReflectApprovalOptions(type), ReflectWritebackCode(type), ReflectWritebackVerdict(type), ReflectApprovalIssueVerdict(type) |
 | [src/core/memagent/regression.ts](src/core/memagent/regression.ts) | 562 | 批次48 A23.3：写入期判重决策的离线回归（用户已定 6 条定义，原方案落地）。 | suggestRecallWeights(fn), collectDedupSamples(fn), countSamples(fn), classify(fn), splitSamples(fn), evaluateRegression(fn), runGrowthRegression(fn), regressionRequestId(fn), computeDedupRollbackPlan(fn), dedupDropExceeded(fn), REGRESSION_WINDOW_DAYS(const), MIN_SAMPLES(const), MIN_NEGATIVES(const), MIN_F1_GAIN(const), MAX_PRECISION_DROP(const), THRESHOLD_MIN(const), THRESHOLD_MAX(const), RECALL_SUGGEST_WINDOW_DAYS(const), RECALL_SUGGEST_MIN_RECALLS(const), RecallSuggestionMetrics(type), RecallSuggestion(type), DedupSample(type), SampleCounts(type), ClassificationMetrics(type), MetricsBundle(type), RegressionOptions(type), RegressionRunOptions(type), DedupRollbackPlan(type), RegressionRunResult(type) |
@@ -240,7 +240,7 @@
 | [src/core/memagent/traeImport.ts](src/core/memagent/traeImport.ts) | 244 | Trae 会话采集编排（密钥扫描 → 解密 → 读会话 → 转采集轮次）。 | scanTraeKey(fn), buildTraeTurns(fn), importTraeSessions(fn), TraeKeyScanResult(type), ScanKeyDeps(type), TraeImportAccount(type), TraeImportDeps(type), TraeImportResult(type) |
 | [src/core/memagent/traeSessions.ts](src/core/memagent/traeSessions.ts) | 216 | Trae CN 会话读取（解密后的明文 SQLite → ParsedMessage[]）。 | readTraeSessions(fn), TraeSession(type) |
 | [src/core/memagent/traeSqlcipher.ts](src/core/memagent/traeSqlcipher.ts) | 168 | Trae CN 会话库读取器（SQLCipher 4 页面级解密）。 | parseKeyFile(fn), deriveMacKey(fn), verifyPage1(fn), decryptTraeDatabase(fn), looksLikeSqlite(fn), removeDecrypted(fn), SQLCIPHER4_PAGE_SIZE(const), SQLCIPHER4_RESERVE(const), SQLCIPHER4_IV_SIZE(const), SQLCIPHER4_HMAC_SIZE(const), SQLCIPHER4_KEY_SIZE(const), SQLCIPHER4_SALT_SIZE(const), SQLITE_HEADER(const), TraeKeyFile(type), DecryptResult(type) |
-| [src/core/memagent/types.ts](src/core/memagent/types.ts) | 1491 | memagent-core 契约类型（REQ-007 §1/§2/§3/§5/§6 直译，19.10/19.11） | isCategory(fn), CATEGORIES(const), Account(type), RefinedLayers(type), RecallReq(type), Hit(type), Budget(type), RecallBackgroundItem(type), RecallBackground(type), RecallSavings(type), RecallSecondaryHint(type), RecallDispatchInfo(type), RecallResult(type), MemReq(type), WriteResult(type), LayerDecision(type), GcReq(type), GcReport(type), GcFullReq(type), GcFullReport(type), ConflictPair(type), ConflictResolveReq(type), ConflictResolveResult(type), Pref(type), DiscoverReq(type), DiscoveredAgent(type), DiscoverResult(type), SyncReq(type), SyncReport(type), BrowseReq(type), BrowseRow(type), BrowseResult(type), L0Port(type), L0AccessRequest(type), L0AccessRequestResult(type), L0GrantReq(type), L0GrantView(type), L0GrantResult(type), L0RequestView(type), L0UnlockReq(type), L0UnlockResult(type), L0HeartbeatResult(type), L0VaultStatus(type), L0MigrationReport(type), L0MigrationResult(type), L0AdminPort(type), LogReq(type), LogItem(type), LogPage(type), AuditRef(type), AuditRecord(type), Memory(type), MemOpPatch(type), MemOpResult(type), FeedbackResult(type), ModelInfo(type), LlmCallCtx(type), LlmResp(type), LlmCallResponse(type), LlmProvider(type), Filter(type), Scored(type), VectorBackend(type), DenseVectorCache(type), EmbeddingProvider(type), RerankProvider(type), RerankConfig(type), SparseVector(type), HybridEmbedding(type), HybridRecallOptions(type), HybridRankConfig(type), ProjectRecord(type), CreateProjectInput(type), ListProjectsFilter(type), AuditQueryFilter(type), StorageBackend(type), MemAgentOptions(type), MemAgent(type), MemAgentSeedHooks(type), Form(type), Layer(type), DecayClass(type), Category(type), RecallMode(type), Scene(type), ErrorCode(type), ConflictVerdict(type), DiscoverSignal(type), L0GrantStatus(type), AuditAction(type), MemOp(type), FeedbackKind(type), MemoryLeanMode(type), ProjectKind(type) |
+| [src/core/memagent/types.ts](src/core/memagent/types.ts) | 1493 | memagent-core 契约类型（REQ-007 §1/§2/§3/§5/§6 直译，19.10/19.11） | isCategory(fn), CATEGORIES(const), Account(type), RefinedLayers(type), RecallReq(type), Hit(type), Budget(type), RecallBackgroundItem(type), RecallBackground(type), RecallSavings(type), RecallSecondaryHint(type), RecallDispatchInfo(type), RecallResult(type), MemReq(type), WriteResult(type), LayerDecision(type), GcReq(type), GcReport(type), GcFullReq(type), GcFullReport(type), ConflictPair(type), ConflictResolveReq(type), ConflictResolveResult(type), Pref(type), DiscoverReq(type), DiscoveredAgent(type), DiscoverResult(type), SyncReq(type), SyncReport(type), BrowseReq(type), BrowseRow(type), BrowseResult(type), L0Port(type), L0AccessRequest(type), L0AccessRequestResult(type), L0GrantReq(type), L0GrantView(type), L0GrantResult(type), L0RequestView(type), L0UnlockReq(type), L0UnlockResult(type), L0HeartbeatResult(type), L0VaultStatus(type), L0MigrationReport(type), L0MigrationResult(type), L0AdminPort(type), LogReq(type), LogItem(type), LogPage(type), AuditRef(type), AuditRecord(type), Memory(type), MemOpPatch(type), MemOpResult(type), FeedbackResult(type), ModelInfo(type), LlmCallCtx(type), LlmResp(type), LlmCallResponse(type), LlmProvider(type), Filter(type), Scored(type), VectorBackend(type), DenseVectorCache(type), EmbeddingProvider(type), RerankProvider(type), RerankConfig(type), SparseVector(type), HybridEmbedding(type), HybridRecallOptions(type), HybridRankConfig(type), ProjectRecord(type), CreateProjectInput(type), ListProjectsFilter(type), AuditQueryFilter(type), StorageBackend(type), MemAgentOptions(type), MemAgent(type), MemAgentSeedHooks(type), Form(type), Layer(type), DecayClass(type), Category(type), RecallMode(type), Scene(type), ErrorCode(type), ConflictVerdict(type), DiscoverSignal(type), L0GrantStatus(type), AuditAction(type), MemOp(type), FeedbackKind(type), MemoryLeanMode(type), ProjectKind(type) |
 | [src/core/memagent/ulid.ts](src/core/memagent/ulid.ts) | 47 | 简易 ULID：48bit 时间戳 + 80bit 随机（crypto 级），同毫秒内单调递增（契约 §3.1） | ulid(fn) |
 | [src/core/memagent/vector.ts](src/core/memagent/vector.ts) | 140 | VectorBackend（§5.2）当前唯一生产实现：JsVectorBackend（hash bag-of-words + cosine）。 | tokenize(fn), isIdentifierToken(fn), embedSync(fn), cosine(fn), createEmbeddingProvider(fn), DEFAULT_VECTOR_DIM(const), DEFAULT_RERANK_CONFIG(const), HashEmbeddingProvider(class), JsVectorBackend(class) |
 | [src/core/memagent/webchatAudit.ts](src/core/memagent/webchatAudit.ts) | 320 | — | normalizeText(fn), parseExportMarkdown(fn), auditExport(fn), summarizeAudit(fn), auditCoverage(fn), AuditMessage(type), AuditOneResult(type), AuditSummary(type), CoverageAudit(type), ExportedSession(type) |
@@ -313,7 +313,7 @@
 | [src/electron/lifecycleIpc.ts](src/electron/lifecycleIpc.ts) | 48 | 生命周期执行器 · 页面入口的受信编排（2026-11-30） | createLifecycleIpcHandler(fn), LifecycleIpcDeps(type) |
 | [src/electron/llmAutoProbe.ts](src/electron/llmAutoProbe.ts) | 178 | LLM 精炼引擎自动拨测：后台定期对「启用且可拨测」的引擎跑真实 testEngine， | autoProbeTargets(fn), createLlmAutoProbe(fn), startLlmAutoProbe(fn), AutoProbeResultBrief(type), AutoProbeSummary(type), LlmAutoProbeDeps(type), LlmAutoProbeRunner(type), LlmAutoProbeHandle(type), StartLlmAutoProbeOptions(type) |
 | [src/electron/llmBilling.ts](src/electron/llmBilling.ts) | 407 | 批次48 A31-b：厂商余额查询适配器（主进程唯一真源）。 | billingGetJson(fn), loadBillingCredentials(fn), saveBillingCredential(fn), BILLING_CREDS_FILE(const), BILLING_TTL_MS(const), NO_ENDPOINT_VENDORS(const), LOCAL_BILLING_VENDORS(const), deepseekBilling(const), kimiBilling(const), siliconflowBilling(const), openrouterBilling(const), BILLING_ADAPTERS(const), LlmBillingService(class), BillingBalance(type), BillingFetchOutcome(type), BillingAdapter(type), BillingServiceDeps(type), EngineBillingView(type) |
-| [src/electron/llmGateway.ts](src/electron/llmGateway.ts) | 882 | 批次32：LLM 精炼网关（主进程唯一真源）——通用 OpenAI 兼容**多引擎**，路由口径「哪个能用、哪个快用哪个」。 | normalizeBaseUrl(fn), defaultLlmConfig(fn), activeBlocks(fn), loadLlmConfig(fn), saveLlmConfig(fn), loadLlmKeys(fn), saveLlmKey(fn), keyExists(fn), buildLayerPrompt(fn), chatEndpoint(fn), normalizeLlmCallOptions(fn), applyProxyAccounting(fn), testEngine(fn), applyProbeResult(fn), loadLlmGateway(fn), llmEngineViews(fn), mergeLlmConfig(fn), LLM_CONFIG_FILE(const), LLM_KEYS_FILE(const), LEGACY_DEEPSEEK_KEY_FILE(const), LLM_BLOCK_TTL_MS(const), LLM_PRESETS(const), LlmGatewayProvider(class), LlmBlockedEngine(type), LlmEngineConfig(type), LlmGatewayConfig(type), LlmPreset(type), LlmCallOptions(type), EngineTestResult(type), LlmGatewayView(type), LlmEnginePatch(type), LlmAddEngine(type), LlmConfigPatch(type), LlmEngineView(type) |
+| [src/electron/llmGateway.ts](src/electron/llmGateway.ts) | 907 | 批次32：LLM 精炼网关（主进程唯一真源）——通用 OpenAI 兼容**多引擎**，路由口径「哪个能用、哪个快用哪个」。 | normalizeBaseUrl(fn), defaultLlmConfig(fn), activeBlocks(fn), loadLlmConfig(fn), saveLlmConfig(fn), loadLlmKeys(fn), saveLlmKey(fn), keyExists(fn), buildLayerPrompt(fn), chatEndpoint(fn), normalizeLlmCallOptions(fn), applyProxyAccounting(fn), testEngine(fn), applyProbeResult(fn), loadLlmGateway(fn), llmEngineViews(fn), mergeLlmConfig(fn), LLM_CONFIG_FILE(const), LLM_KEYS_FILE(const), LEGACY_DEEPSEEK_KEY_FILE(const), LLM_BLOCK_TTL_MS(const), REFLECT_EXCLUDED_MODEL_PATTERN(const), LLM_PRESETS(const), LlmGatewayProvider(class), LlmBlockedEngine(type), LlmEngineConfig(type), LlmGatewayConfig(type), LlmPreset(type), LlmCallOptions(type), EngineTestResult(type), LlmGatewayView(type), LlmEnginePatch(type), LlmAddEngine(type), LlmConfigPatch(type), LlmEngineView(type) |
 | [src/electron/loginVault.ts](src/electron/loginVault.ts) | 181 | 宿主层 · 登录凭据库（快速登录账号 + 自动登录会话令牌）。 | loginVaultPath(fn), loadLoginVault(fn), saveQuickAccount(fn), listQuickAccounts(fn), openQuickAccountPassword(fn), removeQuickAccount(fn), setAutoLogin(fn), openAutoLogin(fn), clearAutoLogin(fn), clearLoginVault(fn), LOGIN_VAULT_SCHEMA(const), LOGIN_VAULT_FILE(const), VaultAccountRecord(type), VaultAutoLoginRecord(type), LoginVaultFile(type), QuickAccountView(type) |
 | [src/electron/loginVaultIpc.ts](src/electron/loginVaultIpc.ts) | 153 | 登录凭据库 IPC 编排（op 白名单）：渲染层只传 op + 参数，明文密码仅在 save 时进入主进程内存， | loginVaultInvoke(fn), LoginVaultDeps(type), LoginVaultOp(type), LoginAttempt(type), VaultReply(type) |
 | [src/electron/main.ts](src/electron/main.ts) | 3716 | Electron 主进程入口： | — |
@@ -618,7 +618,7 @@
 | [src/web/params/types.ts](src/web/params/types.ts) | 82 | 全局参数页（REQ-006 / P5）数据模型 | ReflectConfig(type), NormalConfig(type), KbPolicyRow(type), DevParams(type), ForgetSpeed(type), Retention(type), ImportanceLevel(type), ReflectRing(type) |
 | [src/web/params/useParamsMirror.ts](src/web/params/useParamsMirror.ts) | 19 | 全局参数页后端镜像（阶段5-C 口径统一）：真接 home server POST /api/mirror/audit。 | useParamsMirror(fn), ParamsMirror(type) |
 | [src/web/params/useToast.tsx](src/web/params/useToast.tsx) | 13 | — | useToast(fn) |
-| [src/web/reflect/ReflectPage.tsx](src/web/reflect/ReflectPage.tsx) | 1096 | — | ReflectPage(fn) |
+| [src/web/reflect/ReflectPage.tsx](src/web/reflect/ReflectPage.tsx) | 1106 | — | ReflectPage(fn) |
 | [src/web/reflect/reflectApi.ts](src/web/reflect/reflectApi.ts) | 221 | — | runReflect(fn), approveReflect(fn), loadReflectProposals(fn), executeReflectWriteback(fn), persistReflectDraft(fn), searchReflections(fn), loadReflectHistory(fn), loadReflectDirective(fn), saveReflectDirective(fn), loadReflectDirectiveHistory(fn), loadReflectSlo(fn), sendReflectFeedback(fn), ReflectHistory(type), ReflectQuery(type), ReflectApprovalIssued(type), ReflectApprovalItem(type), ReflectProposalsPayload(type), ReflectWritebackResult(type), ReflectPersistResult(type), ReflectSearchHit(type), ReflectSearchPayload(type), ReflectDirective(type), ReflectDirectiveHistoryItem(type), ReflectDirectivePayload(type), ReflectSloPayload(type), ReflectPayload(type), ReflectionDraftKind(type) |
 | [src/web/reflect/reflectEntry.tsx](src/web/reflect/reflectEntry.tsx) | 11 | — | — |
 | [src/web/retrieval/AuditTrailCard.tsx](src/web/retrieval/AuditTrailCard.tsx) | 63 | 检索页「审计链路上下文」卡（阶段5-A / A15 接线）。 | AuditTrailCard(fn) |
@@ -756,7 +756,7 @@
 | [README.md](README.md) | 188 | 本项目怎么用（使用入口） |
 | [specs/A31-BILLING-MATRIX.md](specs/A31-BILLING-MATRIX.md) | 63 | A31 厂商余额接口矩阵（spike 实测，2026-11-07） |
 | [specs/AGENTS/召回回显契约.md](specs/AGENTS/召回回显契约.md) | 432 | title: 召回回显契约 |
-| [specs/AGENTS/已知边界台账.md](specs/AGENTS/已知边界台账.md) | 880 | title: 当前已知边界台账（AGENTS §9 迁出） |
+| [specs/AGENTS/已知边界台账.md](specs/AGENTS/已知边界台账.md) | 893 | title: 当前已知边界台账（AGENTS §9 迁出） |
 | [specs/AGENTS/开发纪律_三道闸门.md](specs/AGENTS/开发纪律_三道闸门.md) | 110 | 开发纪律：每个原子动作收尾必须过 3 道闸门 |
 | [specs/AGENTS/改哪里-任务到文件速查.md](specs/AGENTS/改哪里-任务到文件速查.md) | 49 | title: 改哪里：任务 → 文件（AGENTS §3 迁出） |
 | [specs/AGENTS/数据根细则.md](specs/AGENTS/数据根细则.md) | 36 | 数据根细则（AGENTS.md §6 的单一细则真源） |
@@ -857,7 +857,7 @@
 | [specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md](specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md) | 102 | 批次 B 类 · 远端 PG 中枢（B4）+ 多机硬过滤（B1）+ 真实精炼（B3）方案 |
 | [specs/STRATUM-设计系统规格.md](specs/STRATUM-设计系统规格.md) | 100 | STRATUM 设计系统规格（方案A · 层析） |
 | [specs/acceptance.md](specs/acceptance.md) | 80 | title: 验收标准 |
-| [specs/code-map.md](specs/code-map.md) | 4235 | status: draft |
+| [specs/code-map.md](specs/code-map.md) | 4243 | status: draft |
 | [specs/demo-data-baseline.md](specs/demo-data-baseline.md) | 116 | 演示/种子数据基线清单（批次42 · 阶段0 冻结） |
 | [specs/memory-loop-enhancement-plan.md](specs/memory-loop-enhancement-plan.md) | 118 | 记忆闭环增强方案（回显 × 进化 × 生命周期 × 画像） |
 | [specs/project_id配置化_工程化落地方案.md](specs/project_id配置化_工程化落地方案.md) | 395 | project_id 配置化 · 工程化落地方案 |
@@ -1175,9 +1175,9 @@ src/core/memagent/reflectionOutbox.ts e58eb604d953
 src/core/memagent/reflectionPersist.ts 27e5ecd7648f
 src/core/memagent/reflectionProposal.ts d9ef9edf497e
 src/core/memagent/reflectionRetrieval.ts 3f9a204b85ad
-src/core/memagent/reflectionService.ts 0b5fa1d4bce0
+src/core/memagent/reflectionService.ts 8e9c7a21ddda
 src/core/memagent/reflectionShadow.ts c9e6e7e34798
-src/core/memagent/reflectionSlo.ts 776c51e38cb3
+src/core/memagent/reflectionSlo.ts c924fd149f81
 src/core/memagent/reflectionStore.ts 55336e860d4a
 src/core/memagent/reflectionWriteback.ts 967276caec79
 src/core/memagent/regression.ts 6280f37542a4
@@ -1219,7 +1219,7 @@ src/core/memagent/traeAutoPlan.ts 4f2cf7acbf85
 src/core/memagent/traeImport.ts 2efa772f2de6
 src/core/memagent/traeSessions.ts b8e834acf7c4
 src/core/memagent/traeSqlcipher.ts 2b748883ba7e
-src/core/memagent/types.ts 3bb2804829d6
+src/core/memagent/types.ts ccc62e2d0ab8
 src/core/memagent/ulid.ts 634c99f1962a
 src/core/memagent/vector.ts 8cbcaf05193d
 src/core/memagent/webchatAudit.ts d81d76202825
@@ -1282,7 +1282,7 @@ src/electron/l0LedgerAccess.ts af8c1a25e7ff
 src/electron/lifecycleIpc.ts 506932539056
 src/electron/llmAutoProbe.ts 1b5dcca05417
 src/electron/llmBilling.ts d595849943b0
-src/electron/llmGateway.ts 6dcdc2c71f04
+src/electron/llmGateway.ts 19c14a16e869
 src/electron/loginVault.ts 18ba11989fa0
 src/electron/loginVaultIpc.ts 67eef11144fd
 src/electron/main.ts b160935cb55f
@@ -1567,7 +1567,7 @@ src/web/params/sharePort.ts 4c86dbb30237
 src/web/params/types.ts fc7fe399deb9
 src/web/params/useParamsMirror.ts 5529b48cfccc
 src/web/params/useToast.tsx 85cd09d2e1f5
-src/web/reflect/ReflectPage.tsx 738821e33375
+src/web/reflect/ReflectPage.tsx f1a3ad39d925
 src/web/reflect/reflectApi.ts 47b6beebf638
 src/web/reflect/reflectEntry.tsx 6d0a7e931d92
 src/web/retrieval/AuditTrailCard.tsx 46883d01beea
@@ -1700,7 +1700,7 @@ src/web/write/writeEntry.tsx a6d8e3282ed4
 README.md 2e5193d45468
 specs/A31-BILLING-MATRIX.md adf99c88971d
 specs/AGENTS/召回回显契约.md 0ef5cd3650d7
-specs/AGENTS/已知边界台账.md 156b86430331
+specs/AGENTS/已知边界台账.md f50803826d43
 specs/AGENTS/开发纪律_三道闸门.md ea820954c463
 specs/AGENTS/改哪里-任务到文件速查.md 7cc5e89ae169
 specs/AGENTS/数据根细则.md ff6cdb387817
@@ -1801,7 +1801,7 @@ specs/ROADMAP-批次45-租户归一与成员密钥域模型-方案.md 633abaaaad
 specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md 0c7857454a7d
 specs/STRATUM-设计系统规格.md 375da8d11302
 specs/acceptance.md 22e711c8939c
-specs/code-map.md 812128758991
+specs/code-map.md 00deb98e7b65
 specs/demo-data-baseline.md 1d9af215ac78
 specs/memory-loop-enhancement-plan.md f47ac02bca3d
 specs/project_id配置化_工程化落地方案.md aecc14b503c9

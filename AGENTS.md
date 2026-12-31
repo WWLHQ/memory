@@ -17,7 +17,7 @@
   - 打包：`CODEBUDDY_SAFE_DELETE_ENABLED=0 npm run package`，完成后 `git diff -- package.json` 必须为空；`app.asar.unpacked/dist-electron/main.cjs` 须与 `dist-electron/main.cjs` 一致且含改动标记。
   - 启端：`env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS -u https_proxy -u HTTPS_PROXY -u http_proxy -u HTTP_PROXY "./MultiAgent Memory.exe"`。
   - 重启后 L0 写锁默认 `write_unlocked:false`，须安全页重解锁（预期行为非缺陷）；纯文档改动不触发打包。
-- **复盘沉淀（四段式）**：会话收尾在对话内输出四段复盘（现象与真正根因 / 排查弯路 / 修复点+三闸门证据 / 遗留与下一步），**禁止另写复盘文档**；末行「沉淀：…」三选一；同轮必须补 `specs/code-map.md` 条目 + [`specs/AGENTS/已知边界台账.md`](specs/AGENTS/已知边界台账.md) + `npm run code:index -- --write/--check` 全绿，才进 commit。
+- **复盘沉淀（四段式）**：会话收尾在对话内输出四段复盘（现象与真正根因 / 排查弯路 / 修复点+三闸门证据 / 遗留与下一步），**禁止另写复盘文档**；末行「沉淀：…」三选一，**沉淀内容同时写入记忆库（`write_memory`）与本文件 §9 沉淀台账**（两处都要写，缺一不可；记忆库被质量门拦截时如实说明并仍必须写本文件台账）；**写入本文件 §9 只收「规则」与「记忆（可复用判据/坑）」两类，其他一律禁止写入**（任务流水、改动清单、验证数据、排障过程、报告正文归 `specs/code-map.md` / 已知边界台账 / 日报）；同轮必须补 `specs/code-map.md` 条目 + [`specs/AGENTS/已知边界台账.md`](specs/AGENTS/已知边界台账.md) + `npm run code:index -- --write/--check` 全绿，才进 commit。
 
 ## 1. 项目是什么
 
@@ -114,8 +114,8 @@ npm run docs:gate       # 规则文档门禁：字符上限/索引/工具数/行
 5. **审计成对**：成功的写操作要能在内核账本或 home 审计中查到（`request_id` 可回查）。
 6. **测试同步**：修 bug 先写失败用例；新能力至少覆盖正常/拒绝/边界三条路径；E2E 断言打到真实后端。
 7. **外科手术式修改**：只改必要文件，不动无关代码；不引入无需求的抽象/兼容层。
-8. **界面只说人话（2026-12-16 用户约定）**：UI 可见文案禁止出现内部参数名/命名空间/工具名/文件路径式标识（如 `param_save`、`growth:v1.echo`、`E_XXX`）与原始报错包装；报错一律经 `humanErrorText` 剥离包装、用大白话给出下一步，原始细节只写日志。
-9. **规则文档中文命名（2026-12-31 用户约定）**：`specs/AGENTS/` 下规则文档一律中文命名，禁英文名。
+8. **界面只说人话**：UI 可见文案禁止出现内部参数名/命名空间/工具名/文件路径式标识（如 `param_save`、`growth:v1.echo`、`E_XXX`）与原始报错包装；报错一律经 `humanErrorText` 剥离包装、用大白话给出下一步，原始细节只写日志。
+9. **规则文档中文命名**：`specs/AGENTS/` 下规则文档一律中文命名，禁英文名。
 10. **枚举不手抄**：文档不手抄 scope/工具/文件等枚举清单，只留判据 + 代码真源指针；枚举变更以代码为准回写判据，不回写清单。工具全名清单除外（§1.1 须让 Agent 免读 schema 即知全名，但数量与真源锚点必须同步核对）。
 
 ## 8. 门禁与交付
@@ -124,6 +124,18 @@ npm run docs:gate       # 规则文档门禁：字符上限/索引/工具数/行
 - **功能完成即建索引**：随 §0 复盘沉淀一次完成——`code:index --write/--check` 全绿 + 同步 `specs/code-map.md` 与本文件条目，索引过期视为功能未完成。
 - 每次用户可感知的改动：`npm run package` 重新打包，并在手动测试报告写安装包路径/大小/SHA256、改动清单、验证步骤；报告统一命名 `specs/MANUAL-TEST-FIX-BATCH-<n>.md`（旧 `MANUAL-TEST-BATCH*` 命名留档不再新增）。
 - 未完成/已知限制必须写进报告与 [`specs/AGENTS/已知边界台账.md`](specs/AGENTS/已知边界台账.md)，不留给用户猜。
+
+---
+
+## 9. 沉淀台账
+
+> 每次会话收尾的「沉淀：…」一行按时间倒序（新条目在下）追加在这里，与记忆库写入同源。日期一律北京时间。
+> **准入白名单（硬性）**：只允许写入两类——**规则**（约束/流程/口径，如「必须…」「一律…」「禁止…」）与**记忆**（可复用判据、坑、根因级教训）。其余一律禁止写入本文件：任务流水、改动清单、逐条实现细节、测试/打包数据、排障过程、报告正文、待办清单；这些分别归 `specs/code-map.md`、`specs/AGENTS/已知边界台账.md`、`.workbuddy/memory/YYYY-MM-DD.md`、`specs/reports/`。
+
+- **2026-12-31 · 沉淀准入边界**：本文件 §9 只收「规则」（约束/流程/口径）与「记忆」（可复用判据、坑、根因级教训）；任务流水、改动清单、实现细节、验证数据、排障过程、报告正文一律禁止写入本文件，分别归 `specs/code-map.md`、`specs/AGENTS/已知边界台账.md`、`.workbuddy/memory/YYYY-MM-DD.md`、`specs/reports/`。
+- **2026-12-31 · 反思输出容错与引擎白名单**：① 模型输出只做「剥围栏/截取 JSON」不放松结构校验；② 服务端可推导字段（`support.method`/证据与矛盾计数）一律服务端回填，不让模型自报；③ 重试提示必须带上轮具体失败原因；④ Reflect 引擎白名单排除模型名匹配 `/qwen2\.5:3b/i` 的引擎，只剩它时回退全量；⑤ 审批后写回档 = `suggest_observation` 出候选 → 人工签发审批 → `reflect:writeback` IPC，`writeback=off` 只挡免审批直接持久化，不挡审批档出候选。
+- **2026-12-31 · 反思运行态审查**：① 熔断 24h 要真生效，任何写回配置的路径（自动拨测 / 手动测试 / 首启保存）都必须保留未过期的 `blocked`，只回 `{ engines }` 等于每次拨测清空全部熔断；② 输出校验失败的重试必须换引擎（`LlmCallCtx.exclude_engines`），同序重投必再失败；③ SLO「可用性」口径只算服务可用，`CITATION_INVALID` 属模型输出质量问题，单列「引用非法」；指标实测值统一走 `formatSloValue`，`null` 按结论分档（样本不足 / 不可用），告警文案不拼原始小数。
+- **2026-12-31 · 反思页运行记录**：长表列表一律接 `shared/paginate` + `shared/PageNav`（默认每页 10 条，预设 10/20/50/100），表底 `p0-tblft` 显示范围与页码条；变异验证临时改 `pageSize` 必须用 `cp` 备份还原，禁 `git checkout --`。
 
 ---
 

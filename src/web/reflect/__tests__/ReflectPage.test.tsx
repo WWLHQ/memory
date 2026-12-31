@@ -88,9 +88,10 @@ describe('记忆反思工作台页面', () => {
       expect(screen.getByRole('button', { name: new RegExp(`^${name}`) })).toBeTruthy();
     }
     expect(screen.queryByRole('button', { name: '导出结果' })).toBeNull();
-    expect(screen.getByText('自动写回')).toBeTruthy();
-    // F3（2026-12-09）：默认档是自动落库、免人工审批；只有「建议」档才需审批
-    expect(screen.getAllByText('默认免审批').length).toBeGreaterThan(0);
+    // 2026-12-31（4B）：默认档是「审批后写回」（出候选 → 签发审批 → 执行写回）；免人工审批的自动写回仍可选
+    expect((screen.getByTestId('reflect-write-policy') as HTMLSelectElement).value).toBe('suggest_observation');
+    expect(screen.getAllByText(/审批后写回/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('免人工审批').length).toBeGreaterThan(0);
     expect(screen.getByText('提案审批与执行')).toBeTruthy();
     expect(screen.getAllByText('需登录').length).toBeGreaterThan(0);
   });
@@ -123,10 +124,15 @@ describe('记忆反思工作台页面', () => {
     expect(within(view).getByText(/失败与空结果分开呈现/)).toBeTruthy();
   });
 
-  it('默认自动落库（免审批），也保留只读档；模型不可用时常驻提示', async () => {
+  it('默认审批后写回，也保留自动落库与只读档；模型不可用时常驻提示', async () => {
     m.loadReflectHistory.mockResolvedValue(recordedHistory);
     await openQuery();
-    // 默认写策略 = persist_observation（用户 2026-12-08：人工审批太麻烦）
+    // 2026-12-31（4B）：默认写策略 = suggest_observation（审批后写回：出候选 → 签发审批 → 执行写回）
+    fireEvent.click(screen.getByTestId('reflect-run'));
+    await waitFor(() => expect(m.runReflect).toHaveBeenCalledWith(expect.objectContaining({ write_policy: 'suggest_observation' })));
+    // 自动落库（免审批）档仍可选，发 persist_observation
+    m.runReflect.mockClear();
+    fireEvent.change(screen.getByTestId('reflect-write-policy'), { target: { value: 'persist_observation' } });
     fireEvent.click(screen.getByTestId('reflect-run'));
     await waitFor(() => expect(m.runReflect).toHaveBeenCalledWith(expect.objectContaining({ write_policy: 'persist_observation' })));
     // 切回只读档后必须发 read_only，不许偷偷落库
@@ -368,6 +374,34 @@ describe('S1-5 记录签改读运行记录（reflect_runs）', () => {
     expect(detail).toHaveTextContent('项目采用本地优先存储，密钥不离开本机。');
     expect(detail).toHaveTextContent('密钥留在本机。');
     expect(detail).toHaveTextContent('E1·m1·v1');
+  });
+
+  it('运行记录分页：默认每页 10 条，可翻页与切换每页条数', async () => {
+    const many = Array.from({ length: 23 }, (_, i) => ({ ...run, request_id: `req_run_p${i}`, query: `问题 ${i + 1}` }));
+    m.loadReflectHistory.mockResolvedValue({ reflect: [], feedback: [], runs: many });
+    render(<ReflectPage />);
+    await waitFor(() => expect(m.loadReflectHistory).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
+
+    const table = await screen.findByTestId('reflect-runs-table');
+    expect(within(table).getAllByRole('row')).toHaveLength(11); // 表头 + 10 行
+    expect(screen.getByTestId('pg-info')).toHaveTextContent('第 1 / 3 页');
+    expect(screen.getByTestId('pg-size')).toHaveValue('10');
+    expect(screen.getByTestId('reflect-runs-foot')).toHaveTextContent('显示 1–10 / 共 23 条');
+
+    fireEvent.click(screen.getByTestId('pg-next'));
+    expect(screen.getByTestId('pg-info')).toHaveTextContent('第 2 / 3 页');
+    const page2 = within(screen.getByTestId('reflect-runs-table')).getAllByRole('row');
+    expect(page2).toHaveLength(11);
+    expect(page2[1]).toHaveTextContent('问题 11');
+
+    fireEvent.click(screen.getByTestId('pg-page-3'));
+    expect(screen.getByTestId('reflect-runs-foot')).toHaveTextContent('显示 21–23 / 共 23 条');
+    expect(within(screen.getByTestId('reflect-runs-table')).getAllByRole('row')).toHaveLength(4);
+
+    fireEvent.change(screen.getByTestId('pg-size'), { target: { value: '20' } });
+    expect(screen.getByTestId('pg-info')).toHaveTextContent('第 1 / 2 页');
+    expect(within(screen.getByTestId('reflect-runs-table')).getAllByRole('row')).toHaveLength(21);
   });
 
   it('后端没有运行记录端口 → 如实说明并用审计流水兜底（不拿审计冒充运行记录）', async () => {

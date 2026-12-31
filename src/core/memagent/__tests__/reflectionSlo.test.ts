@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeReflectSlo, REFLECT_SLO_REQUIRED_DAYS } from '../reflectionSlo.ts';
+import { computeReflectSlo, formatSloValue, REFLECT_SLO_REQUIRED_DAYS } from '../reflectionSlo.ts';
 import type { ReflectRunRecord } from '../reflectionStore.ts';
 import type { AuditRecord } from '../types.ts';
 
@@ -53,10 +53,35 @@ describe('S6 SLO 面板：样本不足与不可用不得冒充达标', () => {
       ],
       runs: [], approvals: [], now: NOW,
     });
-    expect(report.indicators.find((i) => i.key === 'availability')!.status).toBe('alert');
+    const availability = report.indicators.find((i) => i.key === 'availability')!;
+    // 2026-12-31 口径：CITATION_INVALID 是模型输出质量问题，不计入可用性分母（4 次可计 / 3 次成功 = 75%）
+    expect(availability.samples).toBe(4);
+    expect(availability.value).toBe(0.75);
+    expect(availability.status).toBe('alert');
+    expect(availability.alert_when).toBe('<95%');
     expect(report.indicators.find((i) => i.key === 'citation_invalid')!.value).toBe(1);
     expect(report.verdict).toBe('alert');
     expect(report.alerts.join('；')).toContain('引用非法');
+    expect(report.alerts.join('；')).toContain('实测 75.00%'); // 告警文案不再拼原始小数
+  });
+
+  it('只有引用非法时可用性仍为 100%（质量失败单列）；告警文案用统一格式', () => {
+    const report = computeReflectSlo({
+      audits: [success(NOW - 1_000), reflectAudit(NOW - 2_000, { ok: false, code: 'CITATION_INVALID' })],
+      runs: [], approvals: [], now: NOW,
+    });
+    const availability = report.indicators.find((i) => i.key === 'availability')!;
+    expect(availability.samples).toBe(1);
+    expect(availability.value).toBe(1);
+    expect(availability.status).toBe('ok');
+    expect(report.alerts.join('；')).toContain('引用非法 触发告警（实测 1，告警线 ≥1）');
+  });
+
+  it('实测值统一格式化：null 按结论分档（样本不足 / 不可用），不补 0', () => {
+    expect(formatSloValue({ value: null, unit: 'ratio', status: 'insufficient_data' })).toBe('样本不足');
+    expect(formatSloValue({ value: null, unit: 'ratio', status: 'unavailable' })).toBe('不可用');
+    expect(formatSloValue({ value: 0.4931506849315068, unit: 'ratio', status: 'alert' })).toBe('49.32%');
+    expect(formatSloValue({ value: 31, unit: 'count', status: 'alert' })).toBe('31');
   });
 
   it('P95 只取 medium 成功审计的延迟；超过 30s 才 alert', () => {
