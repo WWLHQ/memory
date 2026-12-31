@@ -1,7 +1,7 @@
 // 主进程动作日志（批次7）：把 shared/actionLog 的条目追加到 <数据根>/actions.log。
 // 设计取舍：
 // - 同步 append：崩溃前的最后动作也能落盘；日志量级低（点击/IPC/HTTP 每动作一行），不构成瓶颈。
-// - 大小轮转：超过 maxBytes 后 actions.log → actions.1.log …，最多保留 keep 份，防无限膨胀。
+// - 大小轮转：超过 maxBytes 后 actions.log → actions.log.1 → actions.log.2 …，最多保留 keep 份，防无限膨胀。
 // - 任何失败都静默：日志问题绝不能影响业务主流程。
 // - 未初始化（数据根尚未就绪）时调用 = 空操作，避免启动早期 ReferenceError。
 import {
@@ -66,7 +66,7 @@ export function actionLogPath(): string | null {
   return state?.file ?? null;
 }
 
-/** 轮转：actions.log → actions.1.log，旧文件依次后移，超出 keep 的删除 */
+/** 轮转：actions.log → actions.log.1 → actions.log.2，旧文件依次后移，超出 keep 的删除 */
 function rotate(s: ActionLogState): void {
   try {
     if (s.keep <= 1) {

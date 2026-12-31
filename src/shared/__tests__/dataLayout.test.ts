@@ -36,9 +36,16 @@ describe('档2 · 数据根子目录归类布局', () => {
   });
 
   it('配置类 json 归 config', () => {
-    for (const f of ['llm-config.json', 'recall-hard-config.json', 'collector-cursor.json', 'backup-config.json', 'agent-onboard.json', 'chat-exports.json', 'webchat-ingest.json', 'webchat-export-status.json', 'refine-queue.json']) {
+    for (const f of ['llm-config.json', 'recall-hard-config.json', 'collector-cursor.json', 'backup-config.json', 'agent-onboard.json', 'chat-exports.json', 'webchat-ingest.json', 'webchat-export-status.json']) {
       expect(classifiedPath(ROOT, f)).toBe(join(ROOT, 'config', f));
     }
+  });
+
+  // 2026-12-31 修正锁：refine-queue.json 真实落盘在 ledgerDir（main.ts §6f），不进归类 → 不进迁移白名单。
+  // 若有人把它加回 FILE_PLACEMENT，白名单会含它但探测路径（config/ 与根平铺）探不到 ledgerDir 的真实文件。
+  it('refine-queue.json 不进归类映射（落 ledgerDir，可重建、不迁移）', () => {
+    expect(subdirForFile('refine-queue.json')).toBeNull();
+    expect(classifiedPath(ROOT, 'refine-queue.json')).toBe(join(ROOT, 'refine-queue.json'));
   });
 
   it('日志与召回状态归 logs', () => {

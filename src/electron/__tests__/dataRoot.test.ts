@@ -294,8 +294,10 @@ describe('migrateDataRoot（复制、不覆盖、不删除）', () => {
       'webchat-ingest.json', 'webchat-export-status.json',
     ]));
     expect(DATA_ROOT_MIGRATE_FILES).toEqual(expect.arrayContaining(expectedFiles));
-    expect(DATA_ROOT_MIGRATE_DIRS).toEqual(expect.arrayContaining(['backups', 'audit-archive', ...Object.keys(DIR_PLACEMENT)]));
+    expect(DATA_ROOT_MIGRATE_DIRS).toEqual(expect.arrayContaining(['backups', 'audit-archive', 'pending', ...Object.keys(DIR_PLACEMENT)]));
     expect(DATA_ROOT_MIGRATE_DIRS).not.toContain('sync-hub');
+    // 2026-12-31 修正锁：refine-queue.json 落 ledgerDir、可自动重建，刻意不进迁移白名单（原 FILE_PLACEMENT 误归类已移除）。
+    expect(DATA_ROOT_MIGRATE_FILES).not.toContain('refine-queue.json');
 
     for (const layout of ['classified', 'flat'] as const) {
       const from = tempDir(`full-${layout}-from`);

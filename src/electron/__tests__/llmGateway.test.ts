@@ -2,7 +2,7 @@
 // 覆盖：按最近拨测延时排序调用（不分层绑厂商）、逐个顺序回退、Authorization 只发给 needsKey 引擎、
 // chatEndpoint 版本段规则、全失败错误文本不含密钥、配置/密钥落盘回读与批次31 旧形状迁移、
 // mergeLlmConfig 增删改、拨测结果写回口径、testEngine 诚实失败、层级规格提示词。
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createServer, type Server, type IncomingMessage } from 'node:http';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -436,15 +436,22 @@ describe('配置与密钥落盘', () => {
 
   test('loadLlmGateway：有可调用引擎才返回实例，否则 null（内核继续只落 L1）', () => {
     const dir = tempDir();
-    expect(loadLlmGateway(dir)).toBeNull(); // 无配置文件 → 默认全未启用
-    saveLlmConfig(dir, cfg()); // 三引擎已启用，但远端两个还没密钥
-    expect(loadLlmGateway(dir)?.isStub).toBe(false); // 本地 Ollama 免密钥即可用
-    saveLlmKey(dir, 'deepseek', KEY);
-    expect(loadLlmGateway(dir)?.listModels().map((m) => m.model)).toEqual(['ollama-mock', 'deepseek-mock']);
-    const off = loadLlmConfig(dir);
-    off.engines.forEach((e) => { e.enabled = false; });
-    saveLlmConfig(dir, off);
-    expect(loadLlmGateway(dir)).toBeNull();
+    // 2026-12-31 时钟锁：批次179 高峰限用会在北京时间 9–12/18–23 点把 peakLimit=true 的 deepseek 剔出引擎池，
+    // 本用例曾因此只在非高峰时段变绿。固定到北京时间 13:00（非高峰），消除对墙钟的依赖。
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 31, 5, 0, 0));
+    try {
+      expect(loadLlmGateway(dir)).toBeNull(); // 无配置文件 → 默认全未启用
+      saveLlmConfig(dir, cfg()); // 三引擎已启用，但远端两个还没密钥
+      expect(loadLlmGateway(dir)?.isStub).toBe(false); // 本地 Ollama 免密钥即可用
+      saveLlmKey(dir, 'deepseek', KEY);
+      expect(loadLlmGateway(dir)?.listModels().map((m) => m.model)).toEqual(['ollama-mock', 'deepseek-mock']);
+      const off = loadLlmConfig(dir);
+      off.engines.forEach((e) => { e.enabled = false; });
+      saveLlmConfig(dir, off);
+      expect(loadLlmGateway(dir)).toBeNull();
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
 

@@ -49,7 +49,11 @@ export const FILE_PLACEMENT: Readonly<Record<string, DataSubdir>> = Object.freez
   'chat-exports.json': 'config',
   'webchat-ingest.json': 'config',
   'webchat-export-status.json': 'config',
-  'refine-queue.json': 'config',
+  // 注意：refine-queue.json **刻意不在这里**（2026-12-31 修正）。它实际落盘在 ledgerDir
+  // （main.ts §6f：refineQueueDir = LIB_PATHS?.ledgerDir ?? USER_DATA），跟审计同口径「跟库走」；
+  // 队列可由 startRefineQueue 按「有 L1 无深层」自动重建 → 不进 FILE_PLACEMENT，也就不进迁移白名单。
+  // 此前写 'refine-queue.json': 'config' 导致白名单含它但 dataFileLocations 只探测 config/ 与根平铺，
+  // 探不到 ledgerDir 里的真实文件——白名单看似有兜底、实则复制不到，属静默失效。
   // 跨 Agent 共享（2026-12-07）：配置与机器状态都归 config/；投影目录走 exports/，不进 FILE_PLACEMENT
   'share-config.json': 'config',
   'share-state.json': 'config',
