@@ -32,7 +32,6 @@ const MAX_RECENT_LINES = 600;
 const RECALL_CREDENTIAL = /🔎\s*(?:本轮召回|召回凭证)[：:]\s*req_[0-9A-Z]+/;
 const RECALL_ZERO_CRED = /⚠\s*本轮召回零命中/;
 const HAND_DRAWN_TRIANGLE = /[▶▸▾◄]/;
-const WIDGET_RECALL_CARD = /💠\s*Memory|命中\s*\d+\s*条|⚡\s*省|titleLine[12]|display\.card/;
 const CARD_AFTER_PREFIX = '卡片后仍有 assistant 正文';
 const CARD_DUP_PREFIX = '卡片前后两段正文重复';
 // 2026-12-05 新形态：卡在前、正文在卡后（卡是本轮唯一/最后一个工具调用，卡前零正文）。
@@ -61,6 +60,11 @@ const FEEDBACK_MARKERS = [
   '本轮回答尚未输出「本次会话复盘」',
   '【折叠卡违规',
 ];
+// 2026-12-29：同一轮出现多段复盘标题 → 重复输出审计。
+const REVIEW_TITLE_GLOBAL = /^#{2,4}\s*(?:本次会话复盘|本次问题复盘|本次复盘|会话复盘|问题复盘)\s*$/gm;
+// 有界递归解析：WorkBuddy/宿主可能把事件嵌套在对象/数组/字符串化 JSON 中。
+const MAX_WALK_DEPTH = 8;
+const MAX_WALK_NODES = 5000;
 
 /** 保留导出：历史调用方/测试仍引用；根治版不再据此阻断，只用于分类审计。 */
 export function pickBlockingIssues(issues) {
@@ -118,6 +122,59 @@ function parseLines(lines) {
     try { return JSON.parse(t); } catch { return null; }
   });
 }
+function parseMaybeJsonString(value) {
+  if (typeof value !== 'string') return null;
+  const t = value.trim();
+  if (!t || (t[0] !== '{' && t[0] !== '[') || t.length > 2_000_000) return null;
+  try { return JSON.parse(t); } catch { return null; }
+}
+/** 有界遍历嵌套对象/数组/字符串化 JSON，回调所有对象节点。 */
+function walkNested(value, visit, depth = 0, state = { count: 0 }) {
+  if (depth > MAX_WALK_DEPTH || state.count > MAX_WALK_NODES) return;
+  if (typeof value === 'string') {
+    const parsed = parseMaybeJsonString(value);
+    if (parsed !== null) walkNested(parsed, visit, depth + 1, state);
+    return;
+  }
+  if (!value || typeof value !== 'object') return;
+  state.count += 1;
+  if (!Array.isArray(value)) visit(value, depth);
+  for (const child of Array.isArray(value) ? value : Object.values(value)) {
+    walkNested(child, visit, depth + 1, state);
+  }
+}
+function assistantTextOf(node) {
+  if (node?.type !== 'message' || node.role !== 'assistant') return '';
+  if (typeof node.content === 'string') return node.content;
+  if (!Array.isArray(node.content)) return '';
+  return node.content
+    .filter((c) => typeof c?.text === 'string' && c.type !== 'image_blob_ref')
+    .map((c) => c.text || '')
+    .join('\n');
+}
+function collectTranscript(lines) {
+  const nodes = [];
+  const objs = parseLines(lines);
+  objs.forEach((obj, lineIndex) => {
+    if (!obj) return;
+    let seq = 0;
+    walkNested(obj, (node, depth) => {
+      nodes.push({ node, lineIndex, depth, order: lineIndex * 100000 + (seq += 1) });
+    });
+  });
+  return { nodes, objs };
+}
+function isWidgetCall(node) {
+  const type = node?.type;
+  const callLike = type === 'function_call' || type === 'tool_use' || type === 'tool_call'
+    || (node?.name === 'show_widget' && (node.arguments !== undefined || node.input !== undefined));
+  return callLike && node?.name === 'show_widget';
+}
+function widgetCodeOf(node) {
+  let args = node?.arguments ?? node?.input ?? {};
+  if (typeof args === 'string') args = parseMaybeJsonString(args) ?? {};
+  return args && typeof args === 'object' && typeof args.widget_code === 'string' ? args.widget_code : '';
+}
 function userText(obj) {
   if (!(obj?.role === 'user' || obj?.type === 'user')) return '';
   const c = obj.content;
@@ -137,8 +194,7 @@ function isHookFeedbackText(text) {
   const lower = raw.toLowerCase();
   return FEEDBACK_MARKERS.some((marker) => lower.includes(marker.toLowerCase()));
 }
-function realUserQuery(obj) {
-  const text = userText(obj);
+function realUserQueryText(text) {
   if (!text.trim() || isHookFeedbackText(text)) return '';
   const stripped = stripHostBlocks(text);
   const queries = [];
@@ -152,131 +208,107 @@ function realUserQuery(obj) {
   if (/<user_query\b/i.test(stripped) || HOST_TAG_RE.test(text) || CONTINUATION_RE.test(stripped.trim())) return '';
   return stripped.trim();
 }
-function isRealUserMessage(obj) {
-  return Boolean(realUserQuery(obj));
+function collectUserEntries(nodes) {
+  const seen = new Set();
+  const out = [];
+  for (const entry of nodes) {
+    const node = entry.node;
+    if (!(node?.role === 'user' || node?.type === 'user')) continue;
+    const text = userText(node);
+    if (!text.trim()) continue;
+    const key = `${entry.lineIndex}|${text}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ text, order: entry.order, lineIndex: entry.lineIndex });
+  }
+  return out;
 }
 
 export function sliceCurrentTurn(lines) {
+  const { nodes } = collectTranscript(lines);
+  const users = collectUserEntries(nodes);
   let start = 0;
-  const objs = parseLines(lines);
-  for (let i = objs.length - 1; i >= 0; i -= 1) {
-    if (isRealUserMessage(objs[i])) { start = i + 1; break; }
+  for (let i = users.length - 1; i >= 0; i -= 1) {
+    if (realUserQueryText(users[i].text)) { start = users[i].lineIndex + 1; break; }
   }
   return lines.slice(start);
 }
 
 export function isFeedbackTurn(lines) {
-  const objs = parseLines(lines);
-  for (let i = objs.length - 1; i >= 0; i -= 1) {
-    const obj = objs[i];
-    if (obj?.role === 'user' || obj?.type === 'user') {
-      const text = userText(obj);
-      if (isHookFeedbackText(text)) return true;
-      if (isRealUserMessage(obj)) return false;
-      // <cb_summary>、纯 system-reminder 等宿主注入不是用户轮次，继续向前找。
-    }
+  const { nodes } = collectTranscript(lines);
+  const users = collectUserEntries(nodes);
+  for (let i = users.length - 1; i >= 0; i -= 1) {
+    const text = users[i].text;
+    if (isHookFeedbackText(text)) return true;
+    if (realUserQueryText(text)) return false;
+    // <cb_summary>、纯 system-reminder 等宿主注入不是用户轮次，继续向前找。
   }
   return false;
 }
 
 export function lastUserText(lines) {
-  const objs = parseLines(lines);
-  for (let i = objs.length - 1; i >= 0; i -= 1) {
-    const obj = objs[i];
-    if (obj?.role === 'user' || obj?.type === 'user') {
-      const text = userText(obj);
-      if (isHookFeedbackText(text) || isRealUserMessage(obj)) return text;
-    }
+  const { nodes } = collectTranscript(lines);
+  const users = collectUserEntries(nodes);
+  for (let i = users.length - 1; i >= 0; i -= 1) {
+    const text = users[i].text;
+    if (isHookFeedbackText(text) || realUserQueryText(text)) return text;
   }
   return '';
+}
+
+function collectAssistantTexts(nodes) {
+  const seen = new Set();
+  const out = [];
+  for (const entry of nodes) {
+    const text = assistantTextOf(entry.node);
+    if (!text.trim()) continue;
+    // 同一行里同一段文本可能既在对象里又在字符串化 JSON 里出现，按「行号+文本」去重。
+    const key = `${entry.lineIndex}|${text}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ text, order: entry.order, lineIndex: entry.lineIndex });
+  }
+  return out;
+}
+function collectWidgetCards(nodes) {
+  return nodes
+    .filter((entry) => isWidgetCall(entry.node))
+    .map((entry) => ({
+      order: entry.order,
+      lineIndex: entry.lineIndex,
+      widgetCode: widgetCodeOf(entry.node),
+      args: entry.node.arguments ?? entry.node.input ?? {},
+    }));
 }
 
 function hasRecallThisTurn(lines) {
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    let obj;
-    try { obj = JSON.parse(line); } catch { continue; }
-    if (obj.type === 'function_call_result' && obj.name === 'DeferExecuteTool') {
-      const out = obj?.output?.text || '';
-      if (out.includes('"request_id"') && out.includes('"hits"')) return true;
-    }
-  }
-  return false;
-}
-
-function extractLastAssistantText(lines) {
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    let obj;
-    try { obj = JSON.parse(line); } catch { continue; }
-    if (obj.type === 'message' && obj.role === 'assistant' && Array.isArray(obj.content)) {
-      const texts = obj.content
-        .filter((c) => typeof c?.text === 'string' && c.type !== 'image_blob_ref')
-        .map((c) => c.text || '')
-        .join('\n');
-      if (texts) return texts;
-    }
-  }
-  return '';
-}
-
-function extractBodyBeforeCard(lines, cardLine) {
-  for (let i = cardLine - 1; i >= 0; i -= 1) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    let obj;
-    try { obj = JSON.parse(line); } catch { continue; }
-    if (obj.type === 'message' && obj.role === 'assistant' && Array.isArray(obj.content)) {
-      const texts = obj.content
-        .filter((c) => typeof c?.text === 'string' && c.type !== 'image_blob_ref')
-        .map((c) => c.text || '')
-        .join('\n');
-      if (texts.trim()) return texts;
-    }
-  }
-  return '';
+  const { nodes } = collectTranscript(lines);
+  return nodes.some(({ node }) => {
+    if (node.type !== 'function_call_result' || node.name !== 'DeferExecuteTool') return false;
+    const out = typeof node?.output?.text === 'string' ? node.output.text : JSON.stringify(node?.output ?? '');
+    return out.includes('"request_id"') && out.includes('"hits"');
+  });
 }
 
 export function findTextAfterCard(lines) {
-  let lastCardLine = -1;
-  let lastTextLine = -1;
-  let lastText = '';
-  const objs = parseLines(lines);
-  for (let i = 0; i < objs.length; i += 1) {
-    const obj = objs[i];
-    if (!obj) continue;
-    if ((obj.type === 'function_call' || obj.type === 'tool_use') && (obj.name === 'show_widget')) {
-      lastCardLine = i;
-    }
-    if (obj.type === 'message' && obj.role === 'assistant' && Array.isArray(obj.content)) {
-      const t = obj.content
-        .filter((c) => typeof c?.text === 'string' && c.type !== 'image_blob_ref')
-        .map((c) => c.text || '')
-        .join('');
-      if (t.trim()) { lastTextLine = i; lastText = t; }
-    }
-  }
-  const afterTexts = [];
-  if (lastCardLine >= 0) {
-    for (let i = lastCardLine + 1; i < objs.length; i += 1) {
-      const obj = objs[i];
-      if (obj?.type !== 'message' || obj.role !== 'assistant' || !Array.isArray(obj.content)) continue;
-      const t = obj.content
-        .filter((c) => typeof c?.text === 'string' && c.type !== 'image_blob_ref')
-        .map((c) => c.text || '')
-        .join('\n');
-      if (t.trim()) afterTexts.push(t);
-    }
-    if (afterTexts.length > 0) lastText = afterTexts[afterTexts.length - 1];
-  }
+  const { nodes } = collectTranscript(lines);
+  const cards = collectWidgetCards(nodes);
+  const texts = collectAssistantTexts(nodes);
+  const lastCard = cards.length ? cards[cards.length - 1] : null;
+  const afterTexts = lastCard ? texts.filter((t) => t.order > lastCard.order) : [];
+  const beforeTexts = lastCard ? texts.filter((t) => t.order < lastCard.order) : texts;
+  const lastTextEntry = texts.length ? texts[texts.length - 1] : null;
   return {
-    lastCardLine,
-    lastTextLine,
-    textAfterCard: lastCardLine >= 0 && afterTexts.length > 0,
-    allTextAfterCard: afterTexts.join('\n\n'),
-    lastText,
+    lastCardLine: lastCard ? lastCard.lineIndex : -1,
+    lastCardOrder: lastCard ? lastCard.order : -1,
+    lastTextLine: lastTextEntry ? lastTextEntry.lineIndex : -1,
+    cardCount: cards.length,
+    textAfterCard: Boolean(lastCard && afterTexts.length > 0),
+    allTextAfterCard: afterTexts.map((t) => t.text).join('\n\n'),
+    bodyBeforeCard: beforeTexts.map((t) => t.text).join('\n\n'),
+    allAssistantText: texts.map((t) => t.text).join('\n\n'),
+    lastText: lastTextEntry ? lastTextEntry.text : '',
+    lastCardWidgetCode: lastCard ? lastCard.widgetCode : '',
   };
 }
 
@@ -317,18 +349,18 @@ export function looksDuplicated(before, after) {
 }
 
 /**
- * 卡片位置判定（2026-12-05 修正版：判重复，不判位置）
- * - 卡后无正文                      → 合规（card-tail-empty）
- * - 卡前零正文 + 卡后一段正文        → 合规（card-first，本轮规定形态）
- * - 卡前只有进度短句 + 卡后正文      → 合规（card-first-with-preamble）
- * - 卡前卡后各一段、内容高度重复      → 违规（duplicated，旧形态的必然产物）
- * - 卡前有正文、卡后只是「卡片已输出」 → 违规（confirm-tail）
+ * 卡片位置判定（2026-12-29 统一协议版）：
+ * - 卡前任何可见正文              → 违规（card-preamble）
+ * - 卡后为空                      → 违规（card-tail-empty）
+ * - 卡前卡后两段正文高度重复        → 违规（duplicated）
+ * - 卡前零正文 + 卡后一段正文       → 合规（card-first）
  */
 export function classifyCardPlacement(bodyBeforeCard, textAfterCard) {
   const before = String(bodyBeforeCard || '');
   const after = String(textAfterCard || '');
-  if (!after.trim()) return { ok: true, tag: 'card-tail-empty' };
-  if (!before.trim()) return { ok: true, tag: 'card-first' };
+  if (!after.trim()) {
+    return { ok: false, tag: 'card-tail-empty', reason: '卡片后缺少最终正文（卡后为空）' };
+  }
   if (looksDuplicated(before, after)) {
     return {
       ok: false,
@@ -336,43 +368,21 @@ export function classifyCardPlacement(bodyBeforeCard, textAfterCard) {
       reason: `${CARD_DUP_PREFIX}（卡前 ${normForDup(before).length} 字 / 卡后 ${normForDup(after).length} 字，同一段正文被渲染了两遍）`,
     };
   }
+  if (before.trim()) {
+    return { ok: false, tag: 'card-preamble', reason: '卡片前存在可见正文（show_widget 前必须零可见正文）' };
+  }
   if (after.trim().length < MIN_DUP_CHARS && CONFIRM_TAIL.test(after)) {
     return { ok: false, tag: 'confirm-tail', reason: '卡片后仍有 assistant 正文（卡片说明/确认语）' };
   }
-  return { ok: true, tag: 'card-first-with-preamble' };
-}
-
-function hasHandDrawnRecallCard(lines) {
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    let obj;
-    try { obj = JSON.parse(line); } catch { continue; }
-    if (obj.type === 'function_call' || obj.type === 'tool_use') {
-      const name = obj.name || '';
-      if (name !== 'show_widget' && name !== 'DeferExecuteTool') continue;
-      const argsStr = JSON.stringify(obj.arguments || obj.input || {});
-      if (!argsStr.includes('show_widget') && name !== 'show_widget') continue;
-      if (WIDGET_RECALL_CARD.test(argsStr)) return true;
-    }
-  }
-  return false;
+  return { ok: true, tag: 'card-first' };
 }
 
 /** 本轮出的卡是否用了服务端固定模板（含 data-recall-card-v1 标识）。 */
 function usedFixedCardTemplate(lines) {
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    let obj;
-    try { obj = JSON.parse(line); } catch { continue; }
-    if ((obj.type === 'function_call' || obj.type === 'tool_use') && obj.name === 'show_widget') {
-      const a = obj.arguments || obj.input || {};
-      const w = typeof a.widget_code === 'string' ? a.widget_code : '';
-      return w.includes(FIXED_CARD_MARK);
-    }
-  }
-  return false;
+  const { nodes } = collectTranscript(lines);
+  const cards = collectWidgetCards(nodes);
+  const last = cards.length ? cards[cards.length - 1] : null;
+  return Boolean(last && last.widgetCode.includes(FIXED_CARD_MARK));
 }
 
 export function validateEcho({ hadRecall, assistantText, hasOutputCard }) {
@@ -386,6 +396,10 @@ export function validateEcho({ hadRecall, assistantText, hasOutputCard }) {
   }
   if (HAND_DRAWN_TRIANGLE.test(assistantText)) {
     issues.push('正文含手画三角符号（▶/▸/▾）');
+  }
+  const reviewTitles = String(assistantText || '').match(REVIEW_TITLE_GLOBAL) || [];
+  if (reviewTitles.length > 1) {
+    issues.push(`正文含重复复盘标题（${reviewTitles.length} 段）`);
   }
   const credMatch = RECALL_CREDENTIAL.exec(assistantText);
   if (credMatch) {
@@ -490,26 +504,34 @@ function main() {
 
   lines = sliceCurrentTurn(lines);
   const hadRecall = hasRecallThisTurn(lines);
-  const hasOutputCard = hasHandDrawnRecallCard(lines);
   const cardPos = findTextAfterCard(lines);
-  // 卡前正文 + 卡后正文都要看：新形态正文在卡后，旧形态在卡前——凭证/三角检查不能只扫一侧，
-  // 否则「卡前一句进度 + 卡后正文」会被误报「缺 🔎 凭证」（2026-12-05 实测踩到）。
-  const bodyBefore = cardPos.lastCardLine >= 0 ? extractBodyBeforeCard(lines, cardPos.lastCardLine) : '';
-  const postBody = cardPos.textAfterCard ? cardPos.allTextAfterCard : '';
-  const assistantText = [bodyBefore, postBody].filter((t) => String(t || '').trim()).join('\n')
-    || extractLastAssistantText(lines);
+  const hasOutputCard = cardPos.cardCount > 0;
+  // 2026-12-29 统一协议：有卡时只以最后一张卡之后的 assistant 文本作为最终正文；
+  // 卡前任何可见正文只用于位置违规审计，不再与卡后正文拼接掩盖问题。
+  const bodyBefore = hasOutputCard ? cardPos.bodyBeforeCard : '';
+  const postBody = hasOutputCard ? cardPos.allTextAfterCard : '';
+  const assistantText = hasOutputCard ? postBody : cardPos.allAssistantText;
 
-  if (!assistantText) { pass('pass:empty-tail'); return; }
+  if (!assistantText.trim() && !hasOutputCard) { pass('pass:empty-tail'); return; }
 
-  const issues = validateEcho({ hadRecall, assistantText, hasOutputCard });
-  const placement = classifyCardPlacement(bodyBefore, postBody);
-  if (!placement.ok) issues.push(placement.reason);
-
-  if (issues.length === 0) {
-    // 合规且用了固定模板 → ok；有卡但手写（未用模板）→ 单独记 echo:hand-written-card，供迁移观察
-    if (hadRecall && hasOutputCard && !usedFixedCardTemplate(lines)) { pass('echo:hand-written-card'); return; }
-    pass('ok', placement.tag === 'card-first' || placement.tag === 'card-first-with-preamble'
-      ? `card-first（${placement.tag}）` : '');
+  const issues = [];
+  if (assistantText.trim()) {
+    issues.push(...validateEcho({ hadRecall, assistantText, hasOutputCard }));
+  }
+  if (hasOutputCard) {
+    if (cardPos.cardCount > 1) {
+      issues.push(`本轮多次调用 show_widget（${cardPos.cardCount} 次，只允许恰好一次）`);
+    }
+    const placement = classifyCardPlacement(bodyBefore, postBody);
+    if (!placement.ok) issues.push(placement.reason);
+    if (issues.length === 0) {
+      // 合规且用了固定模板 → ok；有卡但手写（未用模板）→ 单独记 echo:hand-written-card，供迁移观察
+      if (hadRecall && !usedFixedCardTemplate(lines)) { pass('echo:hand-written-card'); return; }
+      pass('ok', 'card-first');
+      return;
+    }
+  } else if (issues.length === 0) {
+    pass('ok');
     return;
   }
   // 违规只记审计，不注入 additionalContext、不 exit 2 —— 结构上断掉「回灌→重写→再违规」循环。

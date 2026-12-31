@@ -199,6 +199,7 @@ function hookCommand(spec: HostHookSpec, script: string, hostId?: string): strin
   const strictArgs = hostId === 'codex' && CODEX_STRICT_TAGS.has(spec.tag)
     ? ' --strict --client codex'
     : '';
+  // 2026-12-29：WorkBuddy 等非 Codex 宿主默认不注入 --patch（补漏钩子只审计，避免回灌触发重写）。
   return `node "${normalized}"${strictArgs}`;
 }
 

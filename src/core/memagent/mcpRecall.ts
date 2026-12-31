@@ -32,7 +32,8 @@ export type RecallDisplayMode = EchoDisplayMode;
  * 口径与 mcpSchema/mcpHttp 文案一致（WorkBuddy / CodeBuddy 桌面端 / DSH 折叠卡插件）。
  * 注意：这是「下不下发卡片结构」的判定，**不是**判档（判档仍由 recallDisplayMode 决定）。
  *
- * 2026-12-04 用户终裁：**WorkBuddy 回归富媒体宿主**，每轮命中必用 show_widget 出卡、卡后零文字；
+ * 2026-12-29 统一协议：**WorkBuddy 为富媒体宿主**，每轮命中必用 show_widget 出卡；
+ * show_widget 前零可见正文、每轮恰好一次、工具返回后只输出一条最终正文（唯一一段复盘/凭证/沉淀）；
  * 覆盖 12-01「移除 WorkBuddy / card 恒 null / 纯文本单行」的口径。WorkBuddy 不吃 HTML
  * 的事实不变（`clientSupportsHtmlDetails` 仍为 false、判档仍 markdown-compact），
  * 但「不吃 HTML」约束的是文本通道，不影响组件卡片；两者是两条独立通道。

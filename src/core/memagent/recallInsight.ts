@@ -1014,7 +1014,8 @@ export const RECALL_CARD_TEMPLATE_MARK = 'data-recall-card-v1';
 /**
  * 2026-11-30 生成固定折叠卡 HTML（唯一真源）。
  * 只填数字与文本，结构恒定；模型原样使用即可，不需要也不允许手写样式。
- * 遵守 show_widget 契约：语义色变量、无硬编码颜色、默认收起、卡后零文字。
+ * 遵守 show_widget 契约：语义色变量、无硬编码颜色、默认收起；出卡与最终正文遵守 WorkBuddy 统一协议
+ * （show_widget 前零可见正文、每轮恰好一次、工具返回后只输出一条最终正文）。
  */
 export function buildRecallWidgetCode(card: RecallCardData): string {
   const e = htmlEscape;

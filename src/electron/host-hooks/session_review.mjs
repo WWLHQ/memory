@@ -3,10 +3,11 @@
 // ① 复盘标题存在（容忍常见变体）→ 否则拦住补写；② 若声明"已写 mem_xxx"→ 用 get_memory 查库验真。
 // 第2问风险管控：正则放宽 + 补写指令明示"改写而非追加" + 多标题按已复盘放行并 stderr 记 warn。
 // 默认 fail-open；Codex 通过 --strict --client codex 启用 fail-closed，令牌只发 loopback。
-import { readFileSync, appendFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, appendFileSync, mkdirSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { homedir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 
 // 数据根解析（2026-11-18 修）：优先读引导指针 data-root.json（档1 后数据根在 D 盘、档2 已按子目录归类）。
 // 原实现把 %APPDATA%\MultiAgent Memory 的平铺路径写死，迁移后令牌与钩子状态全读废弃目录，
@@ -128,8 +129,7 @@ function isHookFeedbackText(text) {
   const lower = raw.toLowerCase();
   return FEEDBACK_MARKERS.some((marker) => lower.includes(marker.toLowerCase()));
 }
-function realUserQuery(obj) {
-  const text = userText(obj);
+function realUserQueryText(text) {
   if (!text.trim() || isHookFeedbackText(text)) return '';
   const stripped = stripHostBlocks(text);
   const queries = [];
@@ -143,8 +143,20 @@ function realUserQuery(obj) {
   if (/<user_query\b/i.test(stripped) || HOST_TAG_RE.test(text) || CONTINUATION_RE.test(stripped.trim())) return '';
   return stripped.trim();
 }
-function isRealUserMessage(obj) {
-  return Boolean(realUserQuery(obj));
+function collectUserEntries(nodes) {
+  const seen = new Set();
+  const out = [];
+  for (const entry of nodes) {
+    const node = entry.node;
+    if (!(node?.role === 'user' || node?.type === 'user')) continue;
+    const text = userText(node);
+    if (!text.trim()) continue;
+    const key = `${entry.lineIndex}|${text}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ text, order: entry.order, lineIndex: entry.lineIndex });
+  }
+  return out;
 }
 function parseLines(lines) {
   return lines.map((line) => {
@@ -153,15 +165,72 @@ function parseLines(lines) {
     try { return JSON.parse(t); } catch { return null; }
   });
 }
+function parseMaybeJsonString(value) {
+  if (typeof value !== 'string') return null;
+  const t = value.trim();
+  if (!t || (t[0] !== '{' && t[0] !== '[') || t.length > 2_000_000) return null;
+  try { return JSON.parse(t); } catch { return null; }
+}
+function walkNested(value, visit, depth = 0, state = { count: 0 }) {
+  if (depth > 8 || state.count > 5000) return;
+  if (typeof value === 'string') {
+    const parsed = parseMaybeJsonString(value);
+    if (parsed !== null) walkNested(parsed, visit, depth + 1, state);
+    return;
+  }
+  if (!value || typeof value !== 'object') return;
+  state.count += 1;
+  if (!Array.isArray(value)) visit(value);
+  for (const child of Array.isArray(value) ? value : Object.values(value)) {
+    walkNested(child, visit, depth + 1, state);
+  }
+}
+function collectTurnEvents(lines) {
+  const nodes = [];
+  const objs = parseLines(lines);
+  objs.forEach((obj, lineIndex) => {
+    if (!obj) return;
+    let seq = 0;
+    walkNested(obj, (node) => {
+      nodes.push({ node, lineIndex, order: lineIndex * 100000 + (seq += 1) });
+    });
+  });
+  return { nodes, objs };
+}
+function isWidgetCall(node) {
+  const type = node?.type;
+  const callLike = type === 'function_call' || type === 'tool_use' || type === 'tool_call'
+    || (node?.name === 'show_widget' && (node.arguments !== undefined || node.input !== undefined));
+  return callLike && node?.name === 'show_widget';
+}
+function collectTurnAssistantTexts(nodes) {
+  const seen = new Set();
+  const out = [];
+  for (const entry of nodes) {
+    const text = assistantText(entry.node);
+    if (!text.trim()) continue;
+    const key = `${entry.lineIndex}|${text}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ text, order: entry.order });
+  }
+  return out;
+}
 function readCurrentTurnAssistantText(tp) {
   const lines = readFileSync(tp, 'utf8').split('\n').slice(-600);
-  const objs = parseLines(lines);
-  let lastRealUser = -1;
-  for (let i = objs.length - 1; i >= 0; i -= 1) {
-    if (isRealUserMessage(objs[i])) { lastRealUser = i; break; }
+  const { nodes } = collectTurnEvents(lines);
+  const users = collectUserEntries(nodes);
+  let lastRealUserLine = -1;
+  for (let i = users.length - 1; i >= 0; i -= 1) {
+    if (realUserQueryText(users[i].text)) { lastRealUserLine = users[i].lineIndex; break; }
   }
-  const scoped = lastRealUser >= 0 ? objs.slice(lastRealUser + 1) : objs;
-  return scoped.map(assistantText).filter((t) => t.trim()).join('\n\n');
+  const scoped = lastRealUserLine >= 0 ? lines.slice(lastRealUserLine + 1) : lines;
+  const { nodes: scopedNodes } = collectTurnEvents(scoped);
+  const cards = scopedNodes.filter((entry) => isWidgetCall(entry.node));
+  const texts = collectTurnAssistantTexts(scopedNodes);
+  if (!cards.length) return texts.map((t) => t.text).join('\n\n');
+  const lastCardOrder = cards[cards.length - 1].order;
+  return texts.filter((t) => t.order > lastCardOrder).map((t) => t.text).join('\n\n');
 }
 
 /**
@@ -172,19 +241,15 @@ function readCurrentTurnAssistantText(tp) {
  * 放行后只对真实提问轮把关，打破互搏。
  */
 function isFeedbackTurn(tp) {
-  const lines = readFileSync(tp, 'utf8').split('\n');
-  const from = Math.max(0, lines.length - 200);
-  for (let i = lines.length - 1; i >= from; i -= 1) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    let obj;
-    try { obj = JSON.parse(line); } catch { continue; }
-    if (obj.role === 'user' || obj.type === 'user') {
-      const text = userText(obj);
-      if (isHookFeedbackText(text)) return true;
-      if (isRealUserMessage(obj)) return false;
-      // <cb_summary>、纯 system-reminder 等宿主注入不是用户轮次，继续向前找。
-    }
+  const allLines = readFileSync(tp, 'utf8').split('\n');
+  const lines = allLines.slice(-200);
+  const { nodes } = collectTurnEvents(lines);
+  const users = collectUserEntries(nodes);
+  for (let i = users.length - 1; i >= 0; i -= 1) {
+    const text = users[i].text;
+    if (isHookFeedbackText(text)) return true;
+    if (realUserQueryText(text)) return false;
+    // <cb_summary>、纯 system-reminder 等宿主注入不是用户轮次，继续向前找。
   }
   return false;
 }
@@ -363,17 +428,18 @@ async function main() {
   try { if (hasTranscript && isFeedbackTurn(tp)) { pass('pass:feedback-turn'); return; } } catch { /* fail-open */ }
   const eventTail = typeof evt.last_assistant_message === 'string' ? evt.last_assistant_message.trim() : '';
   let transcriptTail = '';
+  let readOk = false;
   if (hasTranscript) {
-    try { transcriptTail = readCurrentTurnAssistantText(tp); } catch {
+    try { transcriptTail = readCurrentTurnAssistantText(tp); readOk = true; } catch {
       if (!eventTail) {
         passOrStrictBlock('pass:read-error', 'block:read-error', BLOCK_INTERNAL);
         return;
       }
     }
   }
-  // Codex strict 以事件末条为准；宿主非 strict 常把卡片后的短确认语塞进该字段，
-  // 必须优先读转录里的当前轮完整正文，否则会误判缺复盘并再次回灌。
-  const tail = STRICT ? (eventTail || transcriptTail) : (transcriptTail || eventTail);
+  // Codex strict 以事件末条为准；非 strict 只要转录读取成功就以转录当前轮（最后一张卡后的正文）为准，
+  // 读取成功但为空时不得回退 eventTail（否则卡前旧复盘/卡片确认语会被误当最终正文）。
+  const tail = STRICT ? (eventTail || transcriptTail) : (readOk ? transcriptTail : eventTail);
   if (!tail) {
     passOrStrictBlock(
       hasTranscript ? 'pass:empty-tail' : 'pass:no-transcript',
@@ -426,7 +492,16 @@ async function main() {
   if (exists === false) { block(BLOCK_FAKE_MEM, 'block:fake-memid'); return; }
   pass('pass:verify-unknown'); // null=无法判断 → fail-open
 }
-main().catch((error) => {
-  log(`crash: ${String(error?.message ?? error).slice(0, 120)}`);
-  passOrStrictBlock('pass:crash', 'block:crash', BLOCK_INTERNAL);
-});
+export const IS_MAIN = (() => {
+  try {
+    const entry = process.argv[1] ? realpathSync(process.argv[1]) : '';
+    return entry !== '' && entry === realpathSync(fileURLToPath(import.meta.url));
+  } catch { return false; }
+})();
+
+if (IS_MAIN) {
+  main().catch((error) => {
+    log(`crash: ${String(error?.message ?? error).slice(0, 120)}`);
+    passOrStrictBlock('pass:crash', 'block:crash', BLOCK_INTERNAL);
+  });
+}

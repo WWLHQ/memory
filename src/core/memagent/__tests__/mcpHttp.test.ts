@@ -7,7 +7,7 @@ import {
   clientFromExplicitHeader, runMcpHttpServer, isIdentifiableUserAgent, isTrustedClientSelfName,
   recallEchoNote, clientDeclaresFold, clientDeclaresFlatFold, MCP_RENDER_HEADER, type McpHttpHandle,
 } from '../mcpHttp.ts';
-import { MCP_INSTRUCTIONS, MCP_TOOLS } from '../mcpSchema.ts';
+import { MCP_INSTRUCTIONS, MCP_TOOLS, WORKBUDDY_WIDGET_FLOW } from '../mcpSchema.ts';
 import { buildRecallCompactMarkdown, buildRecallHint, buildRecallMarkdown, rollupRecalls } from '../recallInsight.ts';
 import { InMemoryStorage } from '../storage.ts';
 import type { L0Vault } from '../l0vault.ts';
@@ -2157,7 +2157,9 @@ describe('批次 RAG · C 组：展示要求三处与实际 display.markdown 逐
     expect(compact).toContain('卡片标题压成 2 行');
     expect(compact).toContain('不要大黑三角 ▶');
     expect(compact).toContain('小箭头');
-    expect(compact).toContain('放在回答末尾的召回回显区');
+    expect(compact).toContain('卡片按统一协议位于最终正文之前');
+    expect(compact).toContain('show_widget 前零可见正文');
+    expect(compact).not.toContain('放在回答末尾的召回回显区');
     // 2026-11-21 追加：箭头放大清晰 + 标题后小字提示 + 卡片后零文字（用户红框括注禁令）
     expect(compact).toContain('箭头要放大到清晰可见');
     // 2026-12-15 七段格式：本次注入 / 今日消费 各带 token 与金额，小字提示跟在第一行末尾
@@ -2165,14 +2167,17 @@ describe('批次 RAG · C 组：展示要求三处与实际 display.markdown 逐
     expect(compact).toContain('点击查阅详细内容');
     expect(compact).not.toContain('点开查阅详细内容');
     expect(compact).toContain('行尾紧跟');
-    expect(compact).toContain('卡片之后不要再输出任何文字');
+    expect(compact).toContain(WORKBUDDY_WIDGET_FLOW);
+    expect(compact).not.toContain('卡片之后不要再输出任何文字');
+    expect(compact).not.toContain('只给空内容');
     // 2026-11-21 新增：富媒体宿主下发结构化 display.card，宿主按字段渲染、不拆字符串
     expect(compact).toContain('display.card');
     expect(compact).toContain('不要自己从 display.line 拆字符串');
     expect(MCP_INSTRUCTIONS).toContain('display.card');
     expect(MCP_INSTRUCTIONS).toContain('点击查阅详细内容');
     expect(MCP_INSTRUCTIONS).toContain('本次注入');
-    expect(MCP_INSTRUCTIONS).toContain('卡片之后不要再输出任何文字');
+    expect(MCP_INSTRUCTIONS).toContain(WORKBUDDY_WIDGET_FLOW);
+    expect(MCP_INSTRUCTIONS).not.toContain('卡片之后不要再输出任何文字');
     // 2026-11-21 反馈交互按钮：支持会话按钮的宿主把 feedback_hint 升级为 sendPrompt 按钮；无按钮宿主保留文字不伪造
     expect(compact).toContain('「N 有用 ↗」「N 没用 ↗」');
     expect(compact).toContain('sendPrompt');
@@ -2220,9 +2225,13 @@ describe('批次 RAG · C 组：展示要求三处与实际 display.markdown 逐
     expect(MCP_INSTRUCTIONS).toContain('仅非富媒体宿主');
     const tool = MCP_TOOLS.find((t) => t.name === 'recall_memory')!;
     expect(tool.description).toContain('show_widget');
-    // 2026-12-06 根治：schema 描述里也不许再留「必须是最后一个工具调用 / 其后零文字」这类
-    // agent loop 做不到的禁令，否则模型每轮被逼着重写正文（卡后重复输出的直接诱因）。
-    expect(tool.description).toContain('出卡后只给空内容');
+    // 2026-12-29 统一协议：三处同源引用 WORKBUDDY_WIDGET_FLOW，旧「卡后零文字 / 只给空内容 / 恒为 null」口径清零。
+    expect(tool.description).toContain(WORKBUDDY_WIDGET_FLOW);
+    expect(tool.description).toContain('show_widget 调用前零可见正文');
+    expect(tool.description).toContain('每轮恰好调用一次 show_widget');
+    expect(tool.description).toContain('工具返回后只输出一条最终正文');
+    expect(tool.description).not.toContain('出卡后只给空内容');
+    expect(tool.description).not.toContain('恒为 null');
     expect(tool.description).not.toContain('必须是本轮最后一个工具调用');
     expect(tool.description).not.toContain('回答绝对末尾');
   });
@@ -2242,17 +2251,17 @@ describe('批次 RAG · C 组：展示要求三处与实际 display.markdown 逐
     expect(widget).toContain('show_widget');
     expect(widget).toContain('不要原样输出 display.markdown');
     expect(widget).not.toContain('把上一条 display.markdown 单行原样输出');
-    // 2026-12-06 根治「卡片后又重复输出」：旧口径「show_widget 必须是最后一个工具调用、
-    // 其后不得再输出任何文字」在 agent loop 里结构上做不到（工具返回后运行时必然再要一条
-    // assistant 消息）→ 模型被逼重写整段正文 → 卡前卡后同一段渲染两次（实测 3053/3051 字）。
-    // 新口径必须写明：卡后只给空内容、严禁重写正文；且不得再出现那句做不到的禁令。
-    expect(widget).toContain('出卡顺序');
-    expect(widget).toContain('必然再要一条 assistant 消息');
-    expect(widget).toContain('只给空内容');
-    expect(widget).toContain('严禁重写正文');
-    expect(widget).toContain('先出卡（卡前零正文）');
+    // 2026-12-29 统一协议：删除「卡后只给空内容」等互斥口径，三处同源引用同一常量。
+    expect(widget).toContain(WORKBUDDY_WIDGET_FLOW);
+    expect(widget).toContain('show_widget 调用前零可见正文');
+    expect(widget).toContain('每轮恰好调用一次 show_widget');
+    expect(widget).toContain('工具返回后只输出一条最终正文');
+    expect(widget).toContain('唯一一段「### 本次会话复盘」');
+    expect(widget).not.toContain('只给空内容');
     expect(widget).not.toContain('必须是本轮最后一个工具调用');
     expect(widget).not.toContain('其后不得再输出任何文字');
+    expect(MCP_INSTRUCTIONS).toContain(WORKBUDDY_WIDGET_FLOW);
+    expect(MCP_TOOLS.find((t) => t.name === 'recall_memory')!.description).toContain(WORKBUDDY_WIDGET_FLOW);
     // 2026-12-20 [n] 硬规则：富媒体卡分支（WorkBuddy 走这条）同样必须要求正文就地标 [n]，
     // 不写 [n] 钩子就 pass:no-refs 空跑；纯文本 compact 档不得豁免此规则。
     expect(widget).toContain('RAG 就地引用');

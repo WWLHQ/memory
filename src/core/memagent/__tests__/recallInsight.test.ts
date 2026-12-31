@@ -500,7 +500,7 @@ describe('buildRecallCompactMarkdown + recallDisplayMode（批次32-C/33-C 默�
     expect(recallDisplayMode(undefined, false)).toBe('markdown-compact'); // TCP/无 clientInfo 保守档
   });
 
-  // 2026-12-04 用户终裁：WorkBuddy 属富媒体宿主，必用 show_widget 出卡、卡后零文字；
+  // 2026-12-29 统一协议：WorkBuddy 属富媒体宿主，必用 show_widget 出卡；show_widget 前零可见正文、每轮恰好一次、工具返回后只输出一条最终正文；
   // 覆盖 12-01「归零卡片」口径。文本通道仍不吃 HTML（<details> 会平铺），组件卡不受影响。
   it('WorkBuddy 出卡但不吃 HTML：富媒体宿主 + 判档仍 markdown-compact', () => {
     expect(recallDisplayMode('workbuddy/1.0', false)).toBe('markdown-compact');

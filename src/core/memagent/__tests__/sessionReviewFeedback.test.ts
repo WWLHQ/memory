@@ -1,14 +1,21 @@
 /**
  * session_review.mjs 回归测试：
- * 非 strict 只审计不回灌、strict 保持阻断、反馈放行、当前轮边界与四段式兼容。
+ * 非 strict 只审计不回灌、strict 保持阻断、反馈放行、当前轮边界（最后一张卡后的正文）与四段式兼容。
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const hook = join(process.cwd(), 'src/electron/host-hooks/session_review.mjs');
+const dirs: string[] = [];
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) {
+    try { rmSync(dir, { recursive: true, force: true }); } catch { /* temp cleanup best effort */ }
+  }
+});
 
 type RunOptions = {
   strict?: boolean;
@@ -18,6 +25,7 @@ type RunOptions = {
 
 function runHook(lines: string[], options: RunOptions = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'session-review-'));
+  dirs.push(dir);
   const tp = join(dir, 'transcript.jsonl');
   writeFileSync(tp, lines.join('\n'), 'utf8');
   const event: Record<string, unknown> = {
@@ -98,7 +106,7 @@ describe('session_review.mjs strict 与既有契约', () => {
   });
 });
 
-describe('session_review.mjs 当前轮边界与卡前后正文', () => {
+describe('session_review.mjs 当前轮边界与统一出卡协议', () => {
   it('Stop feedback 注入轮即使无复盘也放行', () => {
     const r = runHook([
       user('真实提问'),
@@ -122,18 +130,28 @@ describe('session_review.mjs 当前轮边界与卡前后正文', () => {
     expect(r.audit).toContain('pass:feedback-turn');
   });
 
-  it('卡前已有复盘 + 卡后确认话 → 合并当前轮后放行', () => {
+  it('卡前零正文 → widget → 完整最终正文：放行', () => {
     const r = runHook([
       user('真实提问'),
-      assistant(`${FULL_REVIEW}\n\n🔎 本轮召回：req_01M8BXBS150DG84W6FDB8D2TJ1`),
       widget(),
-      assistant('（召回卡已输出，卡后无文字）'),
+      assistant(`${FULL_REVIEW}\n\n🔎 本轮召回：req_01M8BXBS150DG84W6FDB8D2TJ1`),
     ]);
     expect(JSON.parse(r.stdout || '{}')).toEqual({ continue: true });
     expect(r.audit).not.toContain('advisory:no-review');
   });
 
-  it('卡前进度短句 + 卡后完整复盘 → 合并当前轮后放行', () => {
+  it('卡前已有复盘但卡后为空：卡前正文不能替代卡后正文，必须判失败', () => {
+    const r = runHook([
+      user('真实提问'),
+      assistant(FULL_REVIEW),
+      widget(),
+    ]);
+    expect(JSON.parse(r.stdout || '{}')).toEqual({ continue: true });
+    expect(r.audit).not.toContain('"decision":"pass:');
+    expect(r.audit).toContain('empty-tail');
+  });
+
+  it('卡前进度短句 + 卡后完整复盘：只取卡后正文，放行', () => {
     const r = runHook([
       user('真实提问'),
       assistant('我先查一下现有实现。'),
@@ -142,6 +160,36 @@ describe('session_review.mjs 当前轮边界与卡前后正文', () => {
     ]);
     expect(JSON.parse(r.stdout || '{}')).toEqual({ continue: true });
     expect(r.audit).not.toContain('advisory:no-review');
+  });
+
+  it('嵌套对象/字符串化 JSON 里的 show_widget 也能作为取文边界', () => {
+    const nested = JSON.stringify({
+      type: 'event',
+      payload: JSON.stringify({ item: { type: 'function_call', name: 'show_widget', arguments: { widget_code: 'x' } } }),
+    });
+    const r = runHook([
+      user('真实提问'),
+      assistant(FULL_REVIEW),
+      nested,
+      assistant(FULL_REVIEW),
+    ]);
+    expect(JSON.parse(r.stdout || '{}')).toEqual({ continue: true });
+    expect(r.audit).not.toContain('advisory:no-review');
+  });
+
+  it('嵌套对象/字符串化 JSON 中的最新真实用户消息也作为当前轮边界', () => {
+    const nestedUser = JSON.stringify({
+      type: 'event',
+      payload: JSON.stringify({ message: { type: 'message', role: 'user', content: [{ type: 'text', text: '<user_query>新的嵌套提问</user_query>' }] } }),
+    });
+    const r = runHook([
+      user('上一轮真实问题'),
+      assistant(FULL_REVIEW),
+      nestedUser,
+      assistant('这一轮只有正文，没有复盘'),
+    ]);
+    expect(JSON.parse(r.stdout || '{}')).toEqual({ continue: true });
+    expect(r.audit).toContain('advisory:no-review');
   });
 
   it('当前 Stop 轮不会误用上一轮旧卡与旧复盘', () => {
@@ -166,9 +214,19 @@ describe('session_review.mjs 当前轮边界与卡前后正文', () => {
     expect(r.audit).not.toContain('advisory:no-review');
   });
 
-  it('非 strict 优先读转录完整当前轮，忽略卡片后短确认语类型的 last_assistant_message', () => {
+  it('非 strict 读取成功但为空时不回退 eventTail，避免旧卡片说明语冒充最终正文', () => {
     const r = runHook(
-      [user('真实提问'), assistant(FULL_REVIEW), widget(), assistant('（卡片已输出，卡后零文字）')],
+      [user('真实提问')],
+      { lastAssistantMessage: FULL_REVIEW },
+    );
+    expect(JSON.parse(r.stdout || '{}')).toEqual({ continue: true });
+    expect(r.audit).not.toContain('"decision":"pass:');
+    expect(r.audit).toContain('empty-tail');
+  });
+
+  it('非 strict 优先读转录最后一张卡后的完整正文，忽略 last_assistant_message 的短确认语', () => {
+    const r = runHook(
+      [user('真实提问'), widget(), assistant(FULL_REVIEW)],
       { lastAssistantMessage: '（卡片已输出，卡后零文字）' },
     );
     expect(JSON.parse(r.stdout || '{}')).toEqual({ continue: true });

@@ -1,17 +1,26 @@
 /**
  * session_review_patch.mjs 回归测试：
- * 真实用户轮次边界、宿主注入块、反馈放行、卡前后正文合并、补漏文案与 strict 兼容。
+ * 默认只审计不注入（只有显式 --patch 才注入）、真实用户轮次边界、宿主注入块、反馈放行、
+ * 最后一张卡后的正文边界与 strict 兼容。
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const hook = join(process.cwd(), 'src/electron/host-hooks/session_review_patch.mjs');
+const dirs: string[] = [];
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) {
+    try { rmSync(dir, { recursive: true, force: true }); } catch { /* temp cleanup best effort */ }
+  }
+});
 
 function runHook(lines: string[], args: string[] = []) {
   const dir = mkdtempSync(join(tmpdir(), 'session-review-patch-'));
+  dirs.push(dir);
   const tp = join(dir, 'transcript.jsonl');
   writeFileSync(tp, lines.join('\n'), 'utf8');
   const r = spawnSync(process.execPath, [hook, ...args], {
@@ -57,17 +66,70 @@ function injected(r: ReturnType<typeof runHook>): string {
   return out.hookSpecificOutput?.additionalContext || '';
 }
 
-describe('session_review_patch.mjs 真实轮次与本轮取文', () => {
-  it('卡前已有复盘 + 卡后确认话 → 不再注入【复盘补漏】', () => {
-    const r = runHook([user('真实提问'), assistant(FULL_REVIEW), widget(), assistant('（召回卡已输出，卡后无文字）')]);
+describe('session_review_patch.mjs 默认只审计，显式 --patch 才注入', () => {
+  it('普通缺复盘：默认不注入 additionalContext，只记 patch:no-review', () => {
+    const r = runHook([user('真实提问'), assistant('只有正文，没有复盘和沉淀')]);
+    expect(injected(r)).toBe('');
+    expect(JSON.parse(r.stdout || '{}')).toEqual({ continue: true });
+    expect(r.audit).toContain('patch:no-review');
+  });
+
+  it('显式 --patch：缺复盘才输出 additionalContext 提醒', () => {
+    const r = runHook([user('真实提问'), assistant('只有正文，没有复盘和沉淀')], ['--patch']);
+    const text = injected(r);
+    expect(text).toContain('复盘补漏');
+    expect(text).toContain('历史消息不可编辑');
+    expect(text).toContain('接下来生成的最终回答');
+    expect(text).not.toContain('只改上一行');
+    expect(text).not.toContain('只改写已有复盘段');
+    expect(r.audit).toContain('patch:no-review');
+  });
+
+  it('显式 --patch：普通 system-reminder + user_query 是真实提问，仍会补漏', () => {
+    const r = runHook([
+      user('上一轮真实问题'),
+      assistant('只有正文，没有复盘'),
+      user(REAL_WRAPPED),
+    ], ['--patch']);
+    expect(injected(r)).toContain('复盘补漏');
+    expect(r.audit).toContain('patch:no-review');
+    expect(r.audit).not.toContain('pass:feedback-turn');
+  });
+});
+
+describe('session_review_patch.mjs 真实轮次与最后一张卡后的正文', () => {
+  it('卡前零正文 → widget → 完整最终正文：不再补漏', () => {
+    const r = runHook([user('真实提问'), widget(), assistant(FULL_REVIEW)], ['--patch']);
     expect(injected(r)).toBe('');
     expect(r.audit).toContain('pass:skip-or-hold');
   });
 
-  it('卡前进度短句 + 卡后完整复盘 → 合并本轮正文后放行', () => {
-    const r = runHook([user('真实提问'), assistant('我先查一下现有实现。'), widget(), assistant(FULL_REVIEW)]);
+  it('卡前有复盘但卡后为空：卡前正文不能替代卡后正文，记录 empty-tail 而不注入', () => {
+    const r = runHook([user('真实提问'), assistant(FULL_REVIEW), widget()], ['--patch']);
+    expect(injected(r)).toBe('');
+    expect(r.audit).toContain('pass:empty-tail');
+    expect(r.audit).not.toContain('patch:no-review');
+  });
+
+  it('卡前进度短句 + 卡后完整复盘：只取卡后正文，放行', () => {
+    const r = runHook([user('真实提问'), assistant('我先查一下现有实现。'), widget(), assistant(FULL_REVIEW)], ['--patch']);
     expect(injected(r)).toBe('');
     expect(r.audit).not.toContain('patch:no-review');
+  });
+
+  it('嵌套对象/字符串化 JSON 中的当前真实用户消息也切出上一轮边界', () => {
+    const nestedUser = JSON.stringify({
+      type: 'event',
+      payload: JSON.stringify({ message: { type: 'message', role: 'user', content: [{ type: 'text', text: '<user_query>当前新提问</user_query>' }] } }),
+    });
+    const r = runHook([
+      user('上一轮真实问题'),
+      assistant(FULL_REVIEW),
+      nestedUser,
+      assistant('当前回答只有正文，没有复盘'),
+    ], ['--patch']);
+    expect(injected(r)).toContain('复盘补漏');
+    expect(r.audit).toContain('patch:no-review');
   });
 
   it('WorkBuddy 跨轮夹具：上一轮画卡与复盘、cb_summary、新 user_query 不会触发补漏', () => {
@@ -78,30 +140,35 @@ describe('session_review_patch.mjs 真实轮次与本轮取文', () => {
       assistant(FULL_REVIEW.replace('本次会话复盘', '本次问题复盘')),
       user(CB_SUMMARY),
       user(REAL_WRAPPED),
-    ]);
+    ], ['--patch']);
     expect(injected(r)).toBe('');
     expect(r.audit).not.toContain('patch:no-review');
   });
 
-  it('普通 system-reminder + user_query 是真实提问，不会被当成 feedback', () => {
+  it('嵌套对象/字符串化 JSON 中的 show_widget 也作为上一轮取文边界', () => {
+    const nested = JSON.stringify({
+      type: 'event',
+      payload: JSON.stringify({ item: { type: 'function_call', name: 'show_widget', arguments: { widget_code: 'x' } } }),
+    });
     const r = runHook([
       user('上一轮真实问题'),
-      assistant('只有正文，没有复盘'),
+      assistant(FULL_REVIEW),
+      nested,
+      assistant(FULL_REVIEW),
       user(REAL_WRAPPED),
-    ]);
-    expect(injected(r)).toContain('复盘补漏');
-    expect(r.audit).toContain('patch:no-review');
-    expect(r.audit).not.toContain('pass:feedback-turn');
+    ], ['--patch']);
+    expect(injected(r)).toBe('');
+    expect(r.audit).not.toContain('patch:no-review');
   });
 });
 
-describe('session_review_patch.mjs 反馈识别与提示契约', () => {
+describe('session_review_patch.mjs 反馈识别与 strict 兼容', () => {
   it.each([
     'Stop hook feedback:\n本轮回答尚未输出「本次会话复盘」…',
     '【复盘补漏】上一轮缺少沉淀结论',
     '【折叠卡违规·只做一件事】删掉卡片后的正文',
   ])('反馈回灌轮放行：%s', (feedback) => {
-    const r = runHook([user('真实提问'), assistant('只有正文'), user(feedback), assistant('已响应反馈。')]);
+    const r = runHook([user('真实提问'), assistant('只有正文'), user(feedback), assistant('已响应反馈。')], ['--patch']);
     expect(injected(r)).toBe('');
     expect(r.audit).toContain('pass:feedback-turn');
   });
@@ -113,19 +180,9 @@ describe('session_review_patch.mjs 反馈识别与提示契约', () => {
       user('【复盘补漏】上一轮缺少复盘'),
       user(META_ONLY),
       assistant('已响应反馈。'),
-    ]);
+    ], ['--patch']);
     expect(injected(r)).toBe('');
     expect(r.audit).toContain('pass:feedback-turn');
-  });
-
-  it('无卡真实轮缺复盘仍补漏，文案强调历史不可编辑且只约束后续输出', () => {
-    const r = runHook([user('真实提问'), assistant('只有正文，没有复盘和沉淀')]);
-    const text = injected(r);
-    expect(text).toContain('复盘补漏');
-    expect(text).toContain('历史消息不可编辑');
-    expect(text).toContain('接下来生成的最终回答');
-    expect(text).not.toContain('只改上一行');
-    expect(text).not.toContain('只改写已有复盘段');
   });
 
   it('--strict 兼容 **①…④** 四段式并正常放行', () => {
