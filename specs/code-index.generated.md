@@ -3,7 +3,7 @@
 > 由 `npm run code:index` 生成，请勿手改；改代码/文档后重跑即可。
 > 用法：先在本表定位文件与导出符号，再只读该文件的局部区间（省 token、少误改）。
 
-共 694 个源码文件、243 个文档。
+共 694 个源码文件、245 个文档。
 
 ## e2e
 
@@ -285,10 +285,10 @@
 | [src/electron/feishuClient.ts](src/electron/feishuClient.ts) | 342 | P5 宿主层 · 飞书 HTTP 传输 + 空间节点采集（KB-MOUNT v1 §6.3 / §6.5）。 | createFeishuHttp(fn), listFeishuSpaces(fn), collectFeishuSpace(fn), feishuCallOnce(fn), FeishuSpaceRef(type), FeishuCollectStats(type), FeishuCollectResult(type) |
 | [src/electron/feishuOAuth.ts](src/electron/feishuOAuth.ts) | 264 | P5 宿主层 · 飞书 user OAuth（KB-MOUNT v1 §6.2）。 | makeState(fn), buildFeishuAuthorizeUrl(fn), verifyFeishuCallback(fn), parseFeishuTokenResponse(fn), exchangeFeishuCode(fn), refreshFeishuToken(fn), startFeishuLoopback(fn), FEISHU_AUTHORIZE_URL(const), FEISHU_TOKEN_URL(const), FEISHU_OAUTH_TTL_MS(const), FeishuAuthorizeInput(type), FeishuTokenResponse(type), FeishuLoopbackServer(type), FeishuCallbackCheck(type) |
 | [src/electron/host-hooks/auto_feedback.mjs](src/electron/host-hooks/auto_feedback.mjs) | 460 | Stop 钩子：自动反馈采集——每轮回答结束后，检测正文 [n] 引用，提交 implicit=true 正向弱信号。 | — |
-| [src/electron/host-hooks/fold_card_check.mjs](src/electron/host-hooks/fold_card_check.mjs) | 548 | Stop 钩子：召回回显合规审计（2026-11-30 根治版） | pickBlockingIssues(fn), blockedRecently(fn), sliceCurrentTurn(fn), isFeedbackTurn(fn), lastUserText(fn), findTextAfterCard(fn), longestCommonSubstringLen(fn), looksDuplicated(fn), classifyCardPlacement(fn), validateEcho(fn), parseHookEvent(fn), invokerDiag(fn), parentImage(fn), IS_MAIN(const) |
+| [src/electron/host-hooks/fold_card_check.mjs](src/electron/host-hooks/fold_card_check.mjs) | 556 | Stop 钩子：召回回显合规审计（2026-11-30 根治版） | pickBlockingIssues(fn), blockedRecently(fn), sliceCurrentTurn(fn), isFeedbackTurn(fn), lastUserText(fn), findTextAfterCard(fn), longestCommonSubstringLen(fn), looksDuplicated(fn), classifyCardPlacement(fn), validateEcho(fn), parseHookEvent(fn), invokerDiag(fn), parentImage(fn), IS_MAIN(const) |
 | [src/electron/host-hooks/session_handoff.mjs](src/electron/host-hooks/session_handoff.mjs) | 200 | UserPromptSubmit 钩子：仅在新会话首轮把「跨 Agent 交接包」注入上下文（WorkBuddy 已确认 hooks 协议的增强）。 | — |
-| [src/electron/host-hooks/session_review.mjs](src/electron/host-hooks/session_review.mjs) | 500 | Stop 钩子：每轮回答收尾前的「复盘 + 沉淀结论」双闸门。 | IS_MAIN(const) |
-| [src/electron/host-hooks/session_review_patch.mjs](src/electron/host-hooks/session_review_patch.mjs) | 485 | UserPromptSubmit 补漏钩子：检查上一条 assistant 回答是否含「复盘 + 沉淀结论」， | IS_MAIN(const) |
+| [src/electron/host-hooks/session_review.mjs](src/electron/host-hooks/session_review.mjs) | 508 | Stop 钩子：每轮回答收尾前的「复盘 + 沉淀结论」双闸门。 | IS_MAIN(const) |
+| [src/electron/host-hooks/session_review_patch.mjs](src/electron/host-hooks/session_review_patch.mjs) | 493 | UserPromptSubmit 补漏钩子：检查上一条 assistant 回答是否含「复盘 + 沉淀结论」， | IS_MAIN(const) |
 | [src/electron/hostHookInject.ts](src/electron/hostHookInject.ts) | 487 | 宿主钩子自动注入框架（2026-11-23 · 原子任务 24a） | probeHookHosts(fn), extractTagPath(fn), mergeAllHostHooks(fn), installedHookTags(fn), stageAllHookScripts(fn), injectHooksIntoHost(fn), HOST_HOOK_REGISTRY(const), HostHookSpec(type), HookCapableHost(type), HostProbeDeps(type), MergeResult(type), MergeHostOptions(type), StageResult(type), InjectResult(type), HookEvent(type) |
 | [src/electron/hostScan.ts](src/electron/hostScan.ts) | 166 | 宿主真扫 · node IO 层（仅 Electron 主进程使用）： | parseTasklistCsv(fn), parseWmicJson(fn), listProcessNames(fn), detectMcpEntries(fn), detectConfigFiles(fn), scanHost(fn) |
 | [src/electron/hybridAssembly.ts](src/electron/hybridAssembly.ts) | 148 | T4（2026-12-04）：hybrid 召回装配层——lazy 构造 bge-m3 int8 ONNX 双路 provider 并注入 MemAgent。 | createHybridRecallOptions(fn), BGE_MODEL_FILES(const), BGE_DIM(const), HybridAssemblyOptions(type) |
@@ -345,8 +345,8 @@
 | [src/electron/unownedSessionGate.ts](src/electron/unownedSessionGate.ts) | 74 | — | resolveHomeAccountsFile(fn), evaluateUnownedSessionHealGate(fn), HOME_ACCOUNTS_FILE(const), UnownedSessionGate(type), UnownedSessionGateReason(type) |
 | [src/electron/vaultExportService.ts](src/electron/vaultExportService.ts) | 173 | 记忆库 → 知识库（Obsidian Vault）导出服务：会话读取适配 + 配置 + 审计留痕。 | siteFromAgent(fn), createVaultExportService(fn), WEBCHAT_AGENT_PREFIX(const), VAULT_EXPORT_SITE_LABELS(const), VaultExportServiceDeps(type), VaultExportService(type) |
 | [src/electron/webchatAutoCollect.ts](src/electron/webchatAutoCollect.ts) | 831 | 阶段 B：网页会话无头自动采集器（Electron 侧接线）。 | createWebchatAutoCollector(fn), AUTO_FALLBACK_CONFIG(const), AutoCollectorDeps(type), AutoStateView(type), RepairProgressView(type), RepairResult(type), WebchatAutoCollector(type) |
-| [src/electron/webchatAutoSso.ts](src/electron/webchatAutoSso.ts) | 111 | — | isMimoSsoSite(fn), renewMimoSsoIfNeeded(fn), MIMO_SSO_SITE(const), MIMO_SSO_ENTRY(const), MIMO_STUDIO_URL(const), MIMO_PASS_TOKEN_NAME(const), MIMO_SESSION_COOKIE_NAME(const), SsoRenewReport(type), SsoWindowLike(type), SsoLog(type) |
 | [src/electron/webchatAutoConfig.ts](src/electron/webchatAutoConfig.ts) | 1525 | 阶段 B（无头自动采集）的纯逻辑层：配置、采集账、去重判据、页内驱动脚本。 | normalizeCustomSite(fn), normalizeAutoConfig(fn), entryUrlFor(fn), parseAutoPatch(fn), autoDir(fn), autoConfigPath(fn), autoStatePath(fn), autoLedgerPath(fn), readAutoConfig(fn), writeAutoConfig(fn), normalizeAutoState(fn), normalizeRepairRecord(fn), readAutoState(fn), writeAutoState(fn), isAbnormalSiteStatus(fn), mergeRepairResults(fn), mergeRepairRound(fn), countAbnormal(fn), sitesToRepair(fn), clearAbnormalResults(fn), appendLedger(fn), withTimeout(fn), snapshotAfterRelease(fn), buildDriverScript(fn), isAllowedDetailUrl(fn), buildDetailExtractScript(fn), parseDriverResult(fn), formatDiag(fn), summarizeSteps(fn), pickNewChats(fn), judgeSite(fn), AUTO_DIR_NAME(const), AUTO_CONFIG_FILE(const), AUTO_STATE_FILE(const), AUTO_LEDGER_FILE(const), AUTO_MIN_INTERVAL(const), AUTO_MAX_INTERVAL(const), AUTO_DEFAULT_INTERVAL(const), AUTO_MAX_CHATS_PER_ROUND(const), AUTO_MAX_CHATS_MANUAL(const), AUTO_MAX_ATTEMPTS_ROUND(const), AUTO_MAX_ATTEMPTS_MANUAL(const), AUTO_MAX_CHATS_SWEEP(const), AUTO_MAX_ATTEMPTS_SWEEP(const), AUTO_SWEEP_MAX_BATCHES(const), AUTO_MIN_PER_ROUND(const), AUTO_MAX_PER_ROUND(const), DEFAULT_AUTO_CONFIG(const), SITE_ENTRY_URL(const), DEFAULT_AUTO_STATE(const), ABNORMAL_SITE_STATUSES(const), AUTO_SITE_BUDGET_MS(const), AUTO_LOAD_TIMEOUT_MS(const), CustomSiteDef(type), WebchatAutoConfig(type), SiteRoundResult(type), RoundSummary(type), AutoActivity(type), RepairRecord(type), AutoState(type), DriverChat(type), SidebarDiag(type), DriverStep(type), DriverResult(type), PageSnapshot(type), AutoPatch(type), SiteStatus(type), AbnormalSiteStatus(type) |
+| [src/electron/webchatAutoSso.ts](src/electron/webchatAutoSso.ts) | 111 | — | isMimoSsoSite(fn), renewMimoSsoIfNeeded(fn), MIMO_SSO_SITE(const), MIMO_SSO_ENTRY(const), MIMO_STUDIO_URL(const), MIMO_PASS_TOKEN_NAME(const), MIMO_SESSION_COOKIE_NAME(const), SsoRenewReport(type), SsoWindowLike(type), SsoLog(type) |
 | [src/electron/webchatAutoUa.ts](src/electron/webchatAutoUa.ts) | 24 | 内嵌浏览器 UA 的最小去标记处理（2026-11-19）。 | stripElectronUa(fn), applyCleanUserAgent(fn), UaWebContents(type) |
 | [src/electron/webchatExtensionCopy.ts](src/electron/webchatExtensionCopy.ts) | 111 | 把随包下发的插件复制到数据根下的**稳定目录**，再让用户到浏览器里「加载已解压的扩展程序」指向它。 | ensureStableExtensionDir(fn), WEBCHAT_EXTENSION_FILES(const), EnsureStableExtensionOptions(type), EnsureStableExtensionResult(type) |
 | [src/electron/webchatExtensionPath.ts](src/electron/webchatExtensionPath.ts) | 21 | 自研网页对话导出插件的目录解析（纯函数，便于单测）。 | resolveWebchatExtensionDir(fn), WebchatExtensionPathOptions(type) |
@@ -372,7 +372,7 @@
 | [src/shared/auditShape.ts](src/shared/auditShape.ts) | 20 | 审计写形状校验（批次26-B P1-2 建 / 批次28-A 抽共享供 HTTP 数据面复用）： | validateAuditRecord(fn) |
 | [src/shared/billing.ts](src/shared/billing.ts) | 147 | 批次48 A31：余额/配额/单价的公共口径（electron 主进程与 web 模型页共用，纯函数、无 IO）。 | normalizeManualBilling(fn), manualBillingSet(fn), billingHHmm(fn), billingMinutesAgo(fn), billingProvenanceText(fn), billingAmountText(fn), estimateCallCostCny(fn), UNSET_MANUAL_BILLING(const), BillingEngineView(type), ManualBilling(type), ProvenanceInput(type), BillingProvenance(type), BillingFetchStatus(type) |
 | [src/shared/cron.ts](src/shared/cron.ts) | 148 | 确定性 cron 计算（批次48 A23.2）：5 段表达式 + **固定时区偏移**，纯函数、无 I/O。 | parseCron(fn), nextDue(fn), CronSpec(type) |
-| [src/shared/dataLayout.ts](src/shared/dataLayout.ts) | 139 | 数据根内的子目录归类布局（2026-11-18 用户约定「每个数据及配置按实际情况分文件夹归类」）。 | isChromiumReservedSubdir(fn), subdirForFile(fn), subdirForDir(fn), classifiedPath(fn), classifiedDir(fn), libraryDir(fn), DATA_SUBDIRS(const), FILE_PLACEMENT(const), LEGACY_LIBRARY_SUBDIR(const), DIR_PLACEMENT(const), DataSubdir(type) |
+| [src/shared/dataLayout.ts](src/shared/dataLayout.ts) | 143 | 数据根内的子目录归类布局（2026-11-18 用户约定「每个数据及配置按实际情况分文件夹归类」）。 | isChromiumReservedSubdir(fn), subdirForFile(fn), subdirForDir(fn), classifiedPath(fn), classifiedDir(fn), libraryDir(fn), DATA_SUBDIRS(const), FILE_PLACEMENT(const), LEGACY_LIBRARY_SUBDIR(const), DIR_PLACEMENT(const), DataSubdir(type) |
 | [src/shared/denseWarmupStatus.ts](src/shared/denseWarmupStatus.ts) | 115 | P2.5（2026-12-05）：dense 全量预热的对外状态契约（主进程维护真值，参数页只读展示）。 | warmupPercent(fn), shouldShowWarmup(fn), warmupHeadline(fn), warmupDetail(fn), formatDuration(fn), EMPTY_WARMUP_STATUS(const), DenseWarmupStatus(type), DenseWarmupState(type) |
 | [src/shared/desktopAppClients.ts](src/shared/desktopAppClients.ts) | 31 | 桌面聊天类 AI 应用目录（2026-12-12 用户口径：这些不是 Agent）。 | isDesktopAppClient(fn), DESKTOP_APP_CLIENTS(const), DesktopAppClient(type) |
 | [src/shared/externalLink.ts](src/shared/externalLink.ts) | 45 | 外部链接判定：主进程 shell.openExternal 的唯一判据。 | classifyExternalLink(fn), ExternalLinkRejectReason(type), ExternalLinkDecision(type) |
@@ -755,6 +755,12 @@
 |---|---|---|
 | [README.md](README.md) | 188 | 本项目怎么用（使用入口） |
 | [specs/A31-BILLING-MATRIX.md](specs/A31-BILLING-MATRIX.md) | 63 | A31 厂商余额接口矩阵（spike 实测，2026-11-07） |
+| [specs/AGENTS/召回回显契约.md](specs/AGENTS/召回回显契约.md) | 432 | title: 召回回显契约 |
+| [specs/AGENTS/已知边界台账.md](specs/AGENTS/已知边界台账.md) | 880 | title: 当前已知边界台账（AGENTS §9 迁出） |
+| [specs/AGENTS/开发纪律_三道闸门.md](specs/AGENTS/开发纪律_三道闸门.md) | 110 | 开发纪律：每个原子动作收尾必须过 3 道闸门 |
+| [specs/AGENTS/改哪里-任务到文件速查.md](specs/AGENTS/改哪里-任务到文件速查.md) | 49 | title: 改哪里：任务 → 文件（AGENTS §3 迁出） |
+| [specs/AGENTS/数据根细则.md](specs/AGENTS/数据根细则.md) | 36 | 数据根细则（AGENTS.md §6 的单一细则真源） |
+| [specs/AGENTS/规则文档维护与校验方案.md](specs/AGENTS/规则文档维护与校验方案.md) | 63 | 规则文档维护与校验方案 |
 | [specs/AUDIT-FULL-REVIEW-2026-10-31.md](specs/AUDIT-FULL-REVIEW-2026-10-31.md) | 213 | status: active |
 | [specs/DECISION-2026-11-12-方案对比与融合自发现架构.md](specs/DECISION-2026-11-12-方案对比与融合自发现架构.md) | 258 | title: 方案对比与融合决策：分层收敛，而非互斥取舍 |
 | [specs/MANUAL-TEST-BATCH-57B.md](specs/MANUAL-TEST-BATCH-57B.md) | 66 | status: pending-manual-acceptance |
@@ -851,12 +857,11 @@
 | [specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md](specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md) | 102 | 批次 B 类 · 远端 PG 中枢（B4）+ 多机硬过滤（B1）+ 真实精炼（B3）方案 |
 | [specs/STRATUM-设计系统规格.md](specs/STRATUM-设计系统规格.md) | 100 | STRATUM 设计系统规格（方案A · 层析） |
 | [specs/acceptance.md](specs/acceptance.md) | 80 | title: 验收标准 |
-| [specs/code-map.md](specs/code-map.md) | 4213 | status: draft |
+| [specs/code-map.md](specs/code-map.md) | 4235 | status: draft |
 | [specs/demo-data-baseline.md](specs/demo-data-baseline.md) | 116 | 演示/种子数据基线清单（批次42 · 阶段0 冻结） |
 | [specs/memory-loop-enhancement-plan.md](specs/memory-loop-enhancement-plan.md) | 118 | 记忆闭环增强方案（回显 × 进化 × 生命周期 × 画像） |
 | [specs/project_id配置化_工程化落地方案.md](specs/project_id配置化_工程化落地方案.md) | 395 | project_id 配置化 · 工程化落地方案 |
 | [specs/project_id零配置_详细实施方案.md](specs/project_id零配置_详细实施方案.md) | 289 | project_id 零配置 · 详细实施方案 |
-| [specs/recall-echo-contract.md](specs/recall-echo-contract.md) | 430 | title: 回显（recall echo）逻辑与格式统计 |
 | [specs/reports/BATCH48-FIX-REPORT.md](specs/reports/BATCH48-FIX-REPORT.md) | 80 | 批次48 审计修复收尾报告 |
 | [specs/reports/Q-04-真实站点虚拟化矩阵实机清单.md](specs/reports/Q-04-真实站点虚拟化矩阵实机清单.md) | 91 | Q-04 真实站点虚拟化矩阵 —— 实机验证清单 |
 | [specs/reports/RECALL-WEEK-1.md](specs/reports/RECALL-WEEK-1.md) | 154 | 召回 A 方案 · 一周真实数据结算报告 |
@@ -964,14 +969,11 @@
 | [specs/召回模式内核增量规格条款-草案.md](specs/召回模式内核增量规格条款-草案.md) | 102 | status: 已批准（2026-11-25 用户拍板三项：①显式冲突对 ②硬下限守卫 ③growth:v1 命名空间 + 整块回退） |
 | [specs/召回模式设计与实现方案.md](specs/召回模式设计与实现方案.md) | 156 | 召回模式设计与实现方案 |
 | [specs/多用户三池隔离设计_D1-D25.md](specs/多用户三池隔离设计_D1-D25.md) | 183 | 多用户三池隔离设计（D1–D25） |
-| [specs/已知边界台账.md](specs/已知边界台账.md) | 836 | title: 当前已知边界台账（AGENTS §9 迁出） |
-| [specs/开发纪律_三道闸门.md](specs/开发纪律_三道闸门.md) | 110 | 开发纪律：每个原子动作收尾必须过 3 道闸门 |
 | [specs/批次44-D5工具面落地子方案.md](specs/批次44-D5工具面落地子方案.md) | 163 | 批次44 · D5 工具面落地子方案（A2 补 12 工具 Agent 面） |
 | [specs/批次44-吸收项落地设计.md](specs/批次44-吸收项落地设计.md) | 90 | 批次44：吸收项落地设计（A1–A5 / M1 代码实现缺口） |
 | [specs/批次46-D6多用户三池与create_project子方案.md](specs/批次46-D6多用户三池与create_project子方案.md) | 108 | 批次46-D6 · 多用户三池 + create_project + 令牌代理受限令牌（需求/方案定稿） |
 | [specs/批次46-真正冲突裁决与摘要合并统计_落地方案.md](specs/批次46-真正冲突裁决与摘要合并统计_落地方案.md) | 206 | 批次46 · 真正冲突裁决 + 摘要合并统计 落地方案（需求定稿） |
 | [specs/接入Agent行为规范.md](specs/接入Agent行为规范.md) | 217 | 接入 Agent 行为规范 |
-| [specs/改哪里-任务到文件速查.md](specs/改哪里-任务到文件速查.md) | 47 | title: 改哪里：任务 → 文件（AGENTS §3 迁出） |
 | [specs/文档对齐确认需求稿.md](specs/文档对齐确认需求稿.md) | 124 | 文档对齐确认需求稿（批次43） |
 | [specs/方案-召回门禁归因改造-2026-12-06.md](specs/方案-召回门禁归因改造-2026-12-06.md) | 160 | 方案：召回门禁归因改造（sid 隔离 → client + user + 时间窗，保持硬拦） |
 | [specs/方案-根治采集utility进程常驻-2026-12-06.md](specs/方案-根治采集utility进程常驻-2026-12-06.md) | 152 | 方案：根治采集残留 utility 进程常驻（方案 C · 单实例前提） |
@@ -1122,14 +1124,14 @@ src/core/memagent/mcpAuth.ts d76b484bc4cd
 src/core/memagent/mcpGcTools.ts a0088bc168b4
 src/core/memagent/mcpGrowthTools.ts ccbe44981e12
 src/core/memagent/mcpHookTools.ts eb1b6f902e8a
-src/core/memagent/mcpHttp.ts b28bf5f8db14
+src/core/memagent/mcpHttp.ts 481907fb8f31
 src/core/memagent/mcpLifecycleTools.ts 914c85d64918
 src/core/memagent/mcpManageTools.ts 57cde00428ab
 src/core/memagent/mcpProjectTools.ts 0a8a5e4f45df
 src/core/memagent/mcpReadTools.ts d60c58b9e9d8
 src/core/memagent/mcpRecall.ts 68b2e94b7f36
 src/core/memagent/mcpReflectTool.ts e400624c018f
-src/core/memagent/mcpSchema.ts 467ee73662cd
+src/core/memagent/mcpSchema.ts 05211a9cf6f5
 src/core/memagent/mcpSessionTools.ts 2354ae4b1b33
 src/core/memagent/memberStore.ts 7e32317d359b
 src/core/memagent/memories.ts 2b9756ccdaef
@@ -1228,7 +1230,7 @@ src/core/memagent/webhook.ts 1a464c0783cd
 src/desktop/hostBridge.ts 133327adb935
 src/desktop/hostScan.ts 627499f7eca4
 src/desktop/ipcStorage.ts ec88eda928c7
-src/electron/actionLog.ts 4f0d6d2ad7da
+src/electron/actionLog.ts 37b3c50534f6
 src/electron/agentBridge.ts ed22af1b24f9
 src/electron/agentDetect.ts c2a0e93c98ae
 src/electron/agentProbe.ts 3279010f2b22
@@ -1252,10 +1254,10 @@ src/electron/dshProfile.ts e652fd89fc42
 src/electron/feishuClient.ts 0ccada4a788d
 src/electron/feishuOAuth.ts edd82d68d2a4
 src/electron/host-hooks/auto_feedback.mjs 242c33b98d35
-src/electron/host-hooks/fold_card_check.mjs 46dd89238c08
+src/electron/host-hooks/fold_card_check.mjs 82d168f2e153
 src/electron/host-hooks/session_handoff.mjs 55134e7643ac
-src/electron/host-hooks/session_review.mjs ef5da45c36f5
-src/electron/host-hooks/session_review_patch.mjs 040b56b7e4dc
+src/electron/host-hooks/session_review.mjs f9e010a610c8
+src/electron/host-hooks/session_review_patch.mjs db4b1aa666cb
 src/electron/hostHookInject.ts 16247870d3cd
 src/electron/hostScan.ts 363833b11abf
 src/electron/hybridAssembly.ts 06a2ba764eec
@@ -1329,7 +1331,7 @@ src/shared/actionLog.ts 4183f74a0f21
 src/shared/auditShape.ts 5d37cae8c5f0
 src/shared/billing.ts facfb1675b7a
 src/shared/cron.ts 8cd43de3e89c
-src/shared/dataLayout.ts ee1f5dd89323
+src/shared/dataLayout.ts b4c2dd307f86
 src/shared/denseWarmupStatus.ts 28956b3bf544
 src/shared/desktopAppClients.ts f54e43211ecb
 src/shared/externalLink.ts 828e1404ed85
@@ -1697,6 +1699,12 @@ src/web/write/useWriteMirror.ts 699df53d6c7c
 src/web/write/writeEntry.tsx a6d8e3282ed4
 README.md 2e5193d45468
 specs/A31-BILLING-MATRIX.md adf99c88971d
+specs/AGENTS/召回回显契约.md 0ef5cd3650d7
+specs/AGENTS/已知边界台账.md 156b86430331
+specs/AGENTS/开发纪律_三道闸门.md ea820954c463
+specs/AGENTS/改哪里-任务到文件速查.md 7cc5e89ae169
+specs/AGENTS/数据根细则.md ff6cdb387817
+specs/AGENTS/规则文档维护与校验方案.md 3b3e1e9faa5e
 specs/AUDIT-FULL-REVIEW-2026-10-31.md 9b268c1a3db7
 specs/DECISION-2026-11-12-方案对比与融合自发现架构.md eab4f0c03c80
 specs/MANUAL-TEST-BATCH-57B.md 5f53fa04493b
@@ -1793,12 +1801,11 @@ specs/ROADMAP-批次45-租户归一与成员密钥域模型-方案.md 633abaaaad
 specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md 0c7857454a7d
 specs/STRATUM-设计系统规格.md 375da8d11302
 specs/acceptance.md 22e711c8939c
-specs/code-map.md ef209b8ab468
+specs/code-map.md 812128758991
 specs/demo-data-baseline.md 1d9af215ac78
 specs/memory-loop-enhancement-plan.md f47ac02bca3d
 specs/project_id配置化_工程化落地方案.md aecc14b503c9
 specs/project_id零配置_详细实施方案.md 688c791a22bb
-specs/recall-echo-contract.md a4ae14dbe52a
 specs/reports/BATCH48-FIX-REPORT.md 7d62836888ad
 specs/reports/Q-04-真实站点虚拟化矩阵实机清单.md 03f75bf11c3e
 specs/reports/RECALL-WEEK-1.md ad04e9d9f41a
@@ -1906,14 +1913,11 @@ specs/召回模式SystemPrompt模板.md f4a10a6f2d6c
 specs/召回模式内核增量规格条款-草案.md c819be244e2b
 specs/召回模式设计与实现方案.md 36beb430649c
 specs/多用户三池隔离设计_D1-D25.md d0fc00a9fade
-specs/已知边界台账.md c8e3adb1d3ed
-specs/开发纪律_三道闸门.md d9f5ee298a8a
 specs/批次44-D5工具面落地子方案.md 01cc6b6cc89d
 specs/批次44-吸收项落地设计.md 2ced9348f942
 specs/批次46-D6多用户三池与create_project子方案.md 17236628021f
 specs/批次46-真正冲突裁决与摘要合并统计_落地方案.md 30403514d0a1
 specs/接入Agent行为规范.md 139dc4fa2e97
-specs/改哪里-任务到文件速查.md 86efe439fccd
 specs/文档对齐确认需求稿.md 5da42259c355
 specs/方案-召回门禁归因改造-2026-12-06.md 4c8b16988176
 specs/方案-根治采集utility进程常驻-2026-12-06.md ee9160a9a0fd

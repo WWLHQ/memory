@@ -17,13 +17,13 @@
 ## 2. 首步强制召回 · 三道锁
 - 任何回复第一步必须 `recall_memory(project_id='P1', …)`，之后才推理/调其它工具。
 - **触发锁**：`UserPromptSubmit` 钩子（`~/.workbuddy/settings.json`；项目级真源 `.codebuddy/settings.json` → `$CODEBUDDY_PROJECT_DIR/.codebuddy/hooks/force_recall.mjs`）。改后必须 `--self-test` 见 `SELFTEST_OK n/n`。
-- **凭证锁**：`🔎 本轮召回：<request_id>`；零命中/失败写 `⚠ 本轮召回零命中 / 失败：<原因>，已回退现查`。回显走 show_widget 折叠卡：**先出卡（卡前零正文）→ 正文只写一次（含复盘/沉淀/凭证）→ 结束**；`display.markdown` 与卡二选一。命中事实就地标 `[n]`。
+- **凭证锁**：`🔎 本轮召回：<request_id>`；零命中/失败写 `⚠ 本轮召回零命中 / 失败：<原因>，已回退现查`。回显走 show_widget 折叠卡：**show_widget 前零可见正文 → 每轮恰好调用一次 show_widget（固定模板原样传）→ 工具返回后只输出一条最终正文（唯一主要回答 / 凭证 / 复盘 / 沉淀）**；`display.markdown` 与卡二选一。命中事实就地标 `[n]`。
 - **失败锁**：召回失败必须显式声明原因，禁止静默跳过。不用 `conversation_search`/`knowledge_search` 冒充记忆库。
 - **「召回失败」≠「钩子未生效」**：工具报错=服务侧；`recall_hook_status` 报 `failed`/`never_ran`/`stale`=钩子侧没跑，须告知用户核对安装态。
 - 真源：`recallPrelude.ts` + `recallHook.ts`；UI 读口 `electron/recallHard.ts#readHookRunState()` → `web/params/RecallHardCard.tsx#lastRunBadge()`；失败原因中文唯一表 = `FAIL_REASON_ZH`。
 - `recall_hook_status` 的 `verdict`：`ok`/`empty`/`failed`/`stale`(>12h)/`never_ran`。真源 `mcpHookTools.ts#runHookStatusTool`；两处 dispatch `mcp.ts`(8202) / `mcpHttp.ts`(8204)；主进程必须传 `join(USER_DATA, HOOK_STATUS_FILE)`，漏传误报 `never_ran`。
 - **判「A 是否真通」只看状态文件**：`%APPDATA%\MultiAgent Memory\recall-hook-status.json` 有 `{"status":"ok"|"empty"}` 即真跑（`empty` 是健康值）；文件不存在才是 `never_ran`。
-- 复盘补漏钩子 `recall-hard/session_review_patch.mjs`（fail-open，只注入不阻断，审计 `session-review-patch-audit.jsonl`）；**catch 要区分「令牌文件真缺」与「代码错误」**（曾未 import `readFile` 被误判成全放行）。钩子不热加载，改完须重启 WorkBuddy。
+- 复盘补漏钩子 `recall-hard/session_review_patch.mjs`（2026-12-29 起默认只审计不注入，只有显式 `--patch` 才输出 additionalContext；Fail-open，审计 `session-review-patch-audit.jsonl`）；**catch 要区分「令牌文件真缺」与「代码错误」**（曾未 import `readFile` 被误判成全放行）。钩子不热加载，改完须重启 WorkBuddy。
 
 ## 3. A 层钩子脚本路径（2026-11-16 事故）
 - 禁止把 `…\resources\app.asar\…` 写进宿主 settings.json：asar 系统 node 看不见 → `ERR_MODULE_NOT_FOUND` → fail-open 静默，UI 却全绿。
@@ -52,7 +52,7 @@
 - 分流真源 `core/memagent/recallModes.ts`（`RECALL_MODE_SPECS` + `resolveMode`）；Web 与回显只读内核。`RecallResult.dispatch` 与 `mode_dispatch` 审计同源；`⚙ 模式：…` 由 `recallInsight.buildRecallModeLine()` 出。
 - 手动模式才启用 权重(A3)/分层(A4)/次模式(A5)；自动分流到极简是**只观测**；`scope=session` 的 `dispatch` 恒 `null`。
 - 回显判档：`X-Memagent-Render: fold` > qoder 白名单 > detail。`workbuddy` 判档恒 `markdown-compact`，但**客户端回显不受判档限制**：必须 show_widget 出卡。
-- **「卡片后又重复输出」真因在下发指令自相矛盾**：旧指令写「show_widget 必须是本轮最后一个工具调用，其后不得再输出文字」——agent loop 必然再要一条消息 → 只能卡前写正文、卡后重写一遍。已改成「正文一次写完 → 出卡 → 卡后只给空内容」+ 兜底「先出卡 → 正文一次写完」。判据：`mcpHttp.test` 锁顺序 + `foldCardCheck.test#classifyCardPlacement` 按「卡前卡后重复」判。
+- **「卡片后又重复输出」真因在下发指令与钩子边界互相叠加**：旧指令同时写「卡后零文字」和「先出卡再写正文」，agent loop 在 show_widget 返回后必然再要一条 assistant 消息 → 模型重写整条；旧钩子又只解析顶层 JSONL、把卡前正文与卡后正文拼接，掩盖了位置违规。2026-12-29 统一为 `WORKBUDDY_WIDGET_FLOW`（三处同源）：show_widget 前零可见正文、每轮恰好一次、工具返回后只输出一条最终正文（唯一复盘/凭证/沉淀）；hooks 只审计不回灌、有界递归解析嵌套/字符串化 JSON、以最后一张卡后的正文为最终正文、默认不注入 `--patch`。判据：`mcpHttp.test` 三处同源 + `foldCardCheck.test` / `sessionReviewFeedback.test` / `sessionReviewPatch.test`。
 - 摘要恒一整行：行首 `▶ ⚙ 模式：…` → `💠 Memory ｜ 命中 N 条 (Nt) ｜ 🔑 背景 …` ；三档 markdown 零 HTML 标签；改回显须同步 `recallInsight.ts` / `mcpHttp.ts#recallEchoNote` / `mcpSchema.ts`。
 - 批次61：召回权重真源 `shared/growthConfig.ts`（0.35/0.30/0.15/0.20），`forgetting.ts` 只转发；`hardFilter` 先排 `deleted`/`merged_into`。
 
