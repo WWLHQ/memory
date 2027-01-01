@@ -82,7 +82,7 @@ describe('成员/管理员可见性矩阵', () => {
     expect(memoryVisibleToSession(row({ user_id: 'member2' }), admin)).toBe(true);
   });
 
-  describe('展示层专用尺 displayVisibleToSession（批次85：展示读共享，私人池仍隔离）', () => {
+  describe('展示层专用尺 displayVisibleToSession（2027-01-01 全员可见）', () => {
     const row = (over: Record<string, unknown>) => ({
       enterprise_id: 'e1', team_id: 't1', user_id: 'u1', project_id: 'P1', ...over,
     });
@@ -99,18 +99,19 @@ describe('成员/管理员可见性矩阵', () => {
       expect(shown(admin)).toHaveLength(rows.length);
     });
 
-    it('私人池仍隔离：kind=user 他人项目、visibility=private 他人会话、无 owner 的 private 全不可见', () => {
-      expect(displayVisibleToSession(row({ kind: 'user', owner_user_id: 'u1' }), member)).toBe(false);
-      expect(displayVisibleToSession(row({ kind: 'user', owner_user_id: 'member1' }), member)).toBe(true);
-      expect(displayVisibleToSession(row({ visibility: 'private', owner_user_id: 'u1' }), member)).toBe(false);
-      expect(displayVisibleToSession(row({ visibility: 'private' }), member)).toBe(false);
+    it('全员可见：缺租户/跨租户/他人私人池行对成员也放行（展示层不再过滤）', () => {
+      expect(displayVisibleToSession(row({ kind: 'user', owner_user_id: 'u1' }), member)).toBe(true);
+      expect(displayVisibleToSession(row({ visibility: 'private', owner_user_id: 'u1' }), member)).toBe(true);
+      expect(displayVisibleToSession(row({ visibility: 'private' }), member)).toBe(true);
       expect(displayVisibleToSession(row({ visibility: 'project', owner_user_id: 'u1' }), member)).toBe(true);
+      expect(displayVisibleToSession(row({ enterprise_id: 'e2', team_id: 't2' }), member)).toBe(true);
+      expect(displayVisibleToSession(row({ team_id: undefined }), member)).toBe(true);
+      expect(displayVisibleToSession(row({ enterprise_id: undefined, team_id: undefined, action: 'echo_action' }), member)).toBe(true);
     });
 
-    it('跨租户/缺字段 fail-closed；管理员仍全量', () => {
-      expect(displayVisibleToSession(row({ enterprise_id: 'e2', team_id: 't2' }), member)).toBe(false);
-      expect(displayVisibleToSession(row({ team_id: undefined }), member)).toBe(false);
-      expect(displayVisibleToSession(row({ enterprise_id: 'e2', team_id: 't2' }), admin)).toBe(true);
+    it('匿名/空会话仍 fail-closed', () => {
+      expect(displayVisibleToSession(row({}), { user_id: '' })).toBe(false);
+      expect(displayVisibleToSession(null, member)).toBe(false);
     });
 
     it('展示读不再触发脱敏：sanitizeAuditForSession 原语义仍保留给非展示层', () => {

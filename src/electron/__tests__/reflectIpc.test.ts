@@ -161,7 +161,7 @@ describe('Reflect 工作台 IPC', () => {
       .rejects.toThrow('需要登录');
   });
 
-  it('历史展示层共享：成员与管理员同集合（含他人反思），跨租户行仍不可见', async () => {
+  it('历史展示层全员可见：成员与管理员同集合（含他人反思与跨租户行）', async () => {
     const storage = await setup();
     await storage.appendAudit({
       request_id: 'req_mine', action: 'reflect', ts: 3, project_id: 'P-u1',
@@ -178,10 +178,10 @@ describe('Reflect 工作台 IPC', () => {
     });
     const adminApi = handlers(storage).api;
     expect((await adminApi.history({}, 'sid')).reflect.map((x) => x.request_id)).toEqual(['req_legacy', 'req_other_tenant', 'req_mine', 'req_reflect']);
-    // 批次85：展示层共享——成员看到同一份团队全量（含 req_legacy），但仍不读其它企业/团队
+    // 2027-01-01：展示层全员可见——成员与管理员同一份全量（含跨租户行）
     const memberApi = handlers(storage, member).api;
     expect((await memberApi.history({}, 'sid')).reflect.map((x) => x.request_id))
-      .toEqual(['req_legacy', 'req_mine', 'req_reflect']);
+      .toEqual(['req_legacy', 'req_other_tenant', 'req_mine', 'req_reflect']);
     await expect(memberApi.history({ limit: 0 }, 'sid')).rejects.toThrow('1–500');
   });
 

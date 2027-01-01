@@ -59,7 +59,7 @@ describe('存储读写通道会话闸门（P0-3）', () => {
     expect(await h.queryAudit({}, 's_ok')).toEqual([]);
   });
 
-  it('批次85 展示层共享：member 的 list/query 含同租户他人行；单条 get 与他租户仍隔离', async () => {
+  it('展示层全员可见：member 的 list/query 含他人与跨租户行；单条 get 仍走归属尺', async () => {
     const { storage, h } = make(MEMBER);
     await storage.putMemory({ ...MEM, mem_id: 'own', user_id: 'u1' });
     await storage.putMemory({ ...MEM, mem_id: 'shared', user_id: undefined });
@@ -67,9 +67,9 @@ describe('存储读写通道会话闸门（P0-3）', () => {
     await storage.putMemory({ ...MEM, mem_id: 'foreign', enterprise_id: 'e2', team_id: 't2', user_id: 'u1' });
     await storage.putMemory({ ...MEM, mem_id: 'sys', project_id: 'P_SYSTEM', user_id: 'system' });
 
-    // 展示层 list 共享：同租户他人行（other_user）可见；跨租户 foreign 仍挡
+    // 展示层 list 全员可见：同租户他人行与跨租户 foreign 均可见
     const list = await h.listMemories({}, 's_ok');
-    expect(list.map((m) => m.mem_id).sort()).toEqual(['other_user', 'own', 'shared', 'sys']);
+    expect(list.map((m) => m.mem_id).sort()).toEqual(['foreign', 'other_user', 'own', 'shared', 'sys']);
     await expect(h.getMemory('foreign', 's_ok')).rejects.toThrow('禁止读取');
     // 单条 get 是数据面（规格 §3.2 未列），仍保留 memoryVisibleToSession 归属尺
     await expect(h.getMemory('other_user', 's_ok')).rejects.toThrow('禁止读取');
@@ -82,9 +82,9 @@ describe('存储读写通道会话闸门（P0-3）', () => {
     await storage.appendAudit({ request_id: 'r_foreign', action: 'write', enterprise_id: 'e2', team_id: 't2', ts: 5, detail: {} });
     // P1-3：无租户字段的历史行归属未知，成员不可见，管理员仍可见。
     await storage.appendAudit({ request_id: 'r_legacy', action: 'write', ts: 6, detail: {} });
-    // 展示层 queryAudit 共享：含他人 r_other，且不再脱敏；跨租户/无租户历史行仍挡
+    // 展示层 queryAudit 全员可见：含他人 r_other / 跨租户 r_foreign / 无租户历史行 r_legacy，且不脱敏
     expect((await h.queryAudit({}, 's_ok')).map((a) => a.request_id))
-      .toEqual(['r_own', 'r_other', 'r_system', 'r_team']);
+      .toEqual(['r_own', 'r_other', 'r_system', 'r_team', 'r_foreign', 'r_legacy']);
 
     const admin = createStorageReadWriteHandlers({
       storage,
@@ -180,7 +180,8 @@ describe('putMemory 归属校验（A7）', () => {
     const lite = await h.queryAuditLite({}, 's_ok');
     // 行集合与顺序一致：投影只裁字段，不裁行、不改可见性
     expect(lite.map((a) => a.request_id)).toEqual(full.map((a) => a.request_id));
-    expect(lite.map((a) => a.request_id).sort()).toEqual(['r_big', 'r_w']);
+    // 全员可见：跨租户 r_foreign 也进投影
+    expect(lite.map((a) => a.request_id).sort()).toEqual(['r_big', 'r_foreign', 'r_w']);
 
     const big = lite.find((a) => a.request_id === 'r_big')!;
     expect(big.detail.ok).toBe(true);
@@ -194,14 +195,14 @@ describe('putMemory 归属校验（A7）', () => {
     expect(String(fullBig.detail.query)).toHaveLength(400);
     expect(fullBig.detail).toHaveProperty('dedup_eval');
 
-    // 聚合：只算本会话可见行，口径与逐行手算一致
+    // 聚合：全员可见（含 r_foreign），口径与逐行手算一致
     const digest = await h.auditDigest({ since: 0, dayStart: 0, topN: 3 }, 's_ok');
-    expect(digest.total).toBe(2);
-    expect(digest.byAction).toEqual({ recall: 1, write: 1 });
-    expect(digest.recall.count).toBe(1);
-    expect(digest.recall.hitsSum).toBe(2);
-    expect(digest.recall.savedTokens).toBe(900);
-    expect(digest.recall.sampledCount).toBe(1);
+    expect(digest.total).toBe(3);
+    expect(digest.byAction).toEqual({ recall: 2, write: 1 });
+    expect(digest.recall.count).toBe(2);
+    expect(digest.recall.hitsSum).toBe(101);
+    expect(digest.recall.savedTokens).toBe(1_000_900);
+    expect(digest.recall.sampledCount).toBe(2);
     expect(digest.recallTop.map((t) => t.mem_id).sort()).toEqual(['m1', 'm2']);
 
     // 记忆精简投影：大字段不下发；批次85 展示层共享——同租户他人行也进列表
@@ -248,13 +249,13 @@ describe('putMemory 归属校验（A7）', () => {
 
     await expect(h.homeDigest({}, undefined)).rejects.toThrow('需要登录');
     const d = await h.homeDigest({ now: Date.now() }, 's_ok');
-    // 记忆：他租户整行不可见；审计同理
-    expect(d.facts.memories).toBe(1);
-    expect(d.facts.audits).toBe(1);
-    expect(d.raw.gains.find((g) => g.title === '累计记忆')?.big).toBe('1');
-    expect(d.raw.gains.find((g) => g.title === '累计动作')?.big).toBe('1');
-    expect(d.graph.nodes.map((n) => n.memId)).toEqual(['own']);
-    expect(d.strata.find((s) => s.layer === 'L1')?.count).toBe(1);
+    // 2027-01-01 展示层全员可见：他租户记忆与审计也计入
+    expect(d.facts.memories).toBe(2);
+    expect(d.facts.audits).toBe(2);
+    expect(d.raw.gains.find((g) => g.title === '累计记忆')?.big).toBe('2');
+    expect(d.raw.gains.find((g) => g.title === '累计动作')?.big).toBe('2');
+    expect(d.graph.nodes.map((n) => n.memId).sort()).toEqual(['foreign', 'own']);
+    expect(d.strata.find((s) => s.layer === 'L1')?.count).toBe(2);
     expect(d.pendingSync).toBe(0);
     expect(d.lastReconcileAt).toBe(0);
   });

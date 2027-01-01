@@ -1078,7 +1078,7 @@ describe('批次28-A 内核数据面端点', () => {
     expect((await storage.getMemory('mem_mine'))?.user_id).toBe(ACCOUNT);
   });
 
-  it('批次85 展示层共享：member 的 list 含同租户他人记忆；get 与他租户仍隔离', async () => {
+  it('展示层全员可见：member 的 list 含同租户他人与跨租户记忆；单条 get 仍隔离', async () => {
     const { InMemoryStorage } = await import('../../core/memagent/storage.ts');
     const storage = new InMemoryStorage();
     await close(server);
@@ -1094,7 +1094,7 @@ describe('批次28-A 内核数据面端点', () => {
     const list = (await (await invoke(base, member, { method: 'listMemories', args: [{}] })).json()) as {
       ok: boolean; result: Array<{ mem_id: string }>;
     };
-    expect(list.result.map((m) => m.mem_id)).toEqual(['own', 'other_user']);
+    expect(list.result.map((m) => m.mem_id)).toEqual(['own', 'other_user', 'foreign']);
     const foreignGet = await invoke(base, member, { method: 'getMemory', args: ['foreign'] });
     expect(foreignGet.status).toBe(403);
     const otherGet = await invoke(base, member, { method: 'getMemory', args: ['other_user'] });
@@ -1279,7 +1279,7 @@ describe('P1 审计/租户收口', () => {
     rmSync(tmp, { recursive: true, force: true });
   });
 
-  it('批次85 展示层共享：成员看同租户全量含他人原文；无租户历史行仍挡', async () => {
+  it('展示层全员可见：成员与管理员看同一份审计全量（含无租户历史行）', async () => {
     const { InMemoryStorage } = await import('../../core/memagent/storage.ts');
     const storage = new InMemoryStorage();
     server = createServer({ port: 0, dataFile, kernelStorage: storage });
@@ -1296,8 +1296,8 @@ describe('P1 审计/租户收口', () => {
     const m = (await (await invoke(base, member, { method: 'queryAudit', args: [{ action: 'recall' }] })).json()) as {
       result: Array<{ request_id: string; detail: Record<string, unknown> }>;
     };
-    // 展示层共享：同租户他人行可见且不再脱敏；无租户 r_legacy 仍 fail-closed
-    expect(m.result.map((r) => r.request_id)).toEqual(['r_mine', 'r_shared', 'r_other']);
+    // 2027-01-01 展示层全员可见：跨租户/无租户历史行同样返回且不脱敏
+    expect(m.result.map((r) => r.request_id)).toEqual(['r_mine', 'r_shared', 'r_other', 'r_legacy']);
     expect(m.result.find((r) => r.request_id === 'r_mine')?.detail.query).toBe('我的问题');
     expect(m.result.find((r) => r.request_id === 'r_shared')?.detail.query).toBe('团队秘密');
     expect(m.result.find((r) => r.request_id === 'r_other')?.detail.query).toBe('别人的问题');

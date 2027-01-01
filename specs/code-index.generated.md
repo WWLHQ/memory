@@ -382,7 +382,7 @@
 | [src/shared/llmPeakHours.ts](src/shared/llmPeakHours.ts) | 24 | 云端 LLM「高峰时段限用」口径（用户 2026-12-26：DeepSeek 高峰时段限用，默认选中「限用」）。 | isPeakHours(fn), bjtClock(fn), PEAK_WINDOWS_BJT(const), PEAK_HOURS_LABEL(const) |
 | [src/shared/llmProbeSchedule.ts](src/shared/llmProbeSchedule.ts) | 6 | LLM 精炼引擎「自动拨测」的节奏常量（主进程定时器与页面说明共用同一真源）。 | LLM_AUTO_PROBE_INTERVAL_MS(const), LLM_AUTO_PROBE_FIRST_DELAY_MS(const), LLM_AUTO_PROBE_INTERVAL_MINUTES(const) |
 | [src/shared/localOrigin.ts](src/shared/localOrigin.ts) | 93 | 本机 HTTP 服务的跨源闸门：只信任明确放行的页面来源。 | createOriginPolicy(fn), rejectUntrustedOrigin(fn), applyCorsHeaders(fn), rejectUntrustedHost(fn), DEV_ORIGINS(const), OriginPolicy(type), OriginPolicyOptions(type) |
-| [src/shared/memoryOwnership.ts](src/shared/memoryOwnership.ts) | 261 | 批次48 A7：putMemory 归属校验（浏览器 HTTP 数据面 + Electron IPC 数据面共用同一判据）。 | isSafeMemId(fn), memoryVisibleToSession(fn), displayVisibleToSession(fn), projectVisibleToSession(fn), projectTenantMatches(fn), auditVisibleToSession(fn), sanitizeAuditForSession(fn), stampAuditTenant(fn), checkMemoryWriteOwnership(fn), findExistingMemoryRow(fn), SessionTenant(type), DisplaySession(type), OwnershipVerdict(type) |
+| [src/shared/memoryOwnership.ts](src/shared/memoryOwnership.ts) | 246 | 批次48 A7：putMemory 归属校验（浏览器 HTTP 数据面 + Electron IPC 数据面共用同一判据）。 | isSafeMemId(fn), memoryVisibleToSession(fn), displayVisibleToSession(fn), projectVisibleToSession(fn), projectTenantMatches(fn), auditVisibleToSession(fn), sanitizeAuditForSession(fn), stampAuditTenant(fn), checkMemoryWriteOwnership(fn), findExistingMemoryRow(fn), SessionTenant(type), DisplaySession(type), OwnershipVerdict(type) |
 | [src/shared/normalParams.ts](src/shared/normalParams.ts) | 27 | 批次48 A17：参数页「普通配置」折算表 —— Web 展示与内核遗忘调度共用这一份真源。 | halfLifeDaysOf(fn), autoArchiveDaysOf(fn), FORGET_SPEED_HALF_LIFE_DAYS(const), RETENTION_ARCHIVE_DAYS(const), ForgetSpeed(type), Retention(type) |
 | [src/shared/passwordPolicy.ts](src/shared/passwordPolicy.ts) | 57 | 批次48 A10：密码策略（4.2）的共享真源 —— 首页后端持久化 + 注册/改密校验 + 安全页展示同一份定义。 | normalizePwdPolicy(fn), validatePasswordAgainstPolicy(fn), DEFAULT_PWD_POLICY(const), PwdPolicy(type) |
 | [src/shared/pendingWritesView.ts](src/shared/pendingWritesView.ts) | 78 | 待重放写入队列的「只读摘要」口径（D6 / S5） | summarizePendingWrites(fn), PENDING_SUMMARY_LIMIT(const), PendingWriteSummary(type), PendingWritesView(type) |
@@ -480,9 +480,9 @@
 | [src/web/feedback/types.ts](src/web/feedback/types.ts) | 28 | 用户反馈页（REQ-006 / P9）数据模型 | FeedbackDraft(type), InjectedContext(type), FeedbackRecord(type), FeedbackAction(type) |
 | [src/web/feedback/useFeedbackMirror.ts](src/web/feedback/useFeedbackMirror.ts) | 21 | 用户反馈页后端镜像（阶段5-C 口径统一）：真接 home server POST /api/mirror/audit。 | useFeedbackMirror(fn), FeedbackMirror(type) |
 | [src/web/feedback/useToast.tsx](src/web/feedback/useToast.tsx) | 13 | — | useToast(fn) |
-| [src/web/feedbackLoop/FeedbackLoopPage.tsx](src/web/feedbackLoop/FeedbackLoopPage.tsx) | 585 | 反馈看板 · 按功能重构设计稿：总览 / 生命周期 / 指标明细。 | FeedbackLoopPage(fn) |
+| [src/web/feedbackLoop/FeedbackLoopPage.tsx](src/web/feedbackLoop/FeedbackLoopPage.tsx) | 594 | 反馈看板 · 按功能重构设计稿：总览 / 生命周期 / 指标明细。 | FeedbackLoopPage(fn) |
 | [src/web/feedbackLoop/feedbackLoopEntry.tsx](src/web/feedbackLoop/feedbackLoopEntry.tsx) | 11 | 候选明细分页用 PageNav（.p0-pager）；p0.css 的令牌只作用于未在 .p7-page 内覆写的元素 | — |
-| [src/web/feedbackLoop/metrics.ts](src/web/feedbackLoop/metrics.ts) | 571 | 反馈闭环验收看板 · 真实数据聚合（只读） | buildEchoLoopBoard(fn), buildFeedbackLoopSnapshot(fn), collectFeedbackLoopSnapshot(fn), FEEDBACK_WINDOW_DAYS(const), MetricValue(type), AcceptanceMetric(type), PurificationSnapshot(type), LifecycleBoard(type), EchoActionItem(type), EchoLoopBoard(type), FeedbackLoopSnapshot(type), Quality(type) |
+| [src/web/feedbackLoop/metrics.ts](src/web/feedbackLoop/metrics.ts) | 593 | 反馈闭环验收看板 · 真实数据聚合（只读） | buildEchoLoopBoard(fn), buildFeedbackLoopSnapshot(fn), collectFeedbackLoopSnapshot(fn), FEEDBACK_WINDOW_DAYS(const), MetricValue(type), AcceptanceMetric(type), PurificationSnapshot(type), LifecycleBoard(type), EchoActionItem(type), EchoLoopBoard(type), FeedbackLoopSnapshot(type), Quality(type) |
 | [src/web/growth/DedupCards.tsx](src/web/growth/DedupCards.tsx) | 142 | P14-T3 自净化侧组件：五维评分卡 + 短路嫁接流程 + 24h 统计 + 开发者调参（6.1/6.2，G7） | DedupCard(fn), ShortCircuitFlow(fn), DevTunePanel(fn) |
 | [src/web/growth/EvolutionSettingsCard.tsx](src/web/growth/EvolutionSettingsCard.tsx) | 220 | M0-5：自生长进化设置卡 —— 频率可改（周期/时间）+ 参数可配 + 可行性预测。 | EvolutionSettingsCard(fn) |
 | [src/web/growth/EvolutionTimelineCard.tsx](src/web/growth/EvolutionTimelineCard.tsx) | 212 | M4：进化时间线 + 参数漂移仪表（展示层，只渲染真实审计投影）。 | EvolutionTimelineCard(fn) |
@@ -756,7 +756,7 @@
 | [README.md](README.md) | 188 | 本项目怎么用（使用入口） |
 | [specs/A31-BILLING-MATRIX.md](specs/A31-BILLING-MATRIX.md) | 63 | A31 厂商余额接口矩阵（spike 实测，2026-11-07） |
 | [specs/AGENTS/召回回显契约.md](specs/AGENTS/召回回显契约.md) | 432 | title: 召回回显契约 |
-| [specs/AGENTS/已知边界台账.md](specs/AGENTS/已知边界台账.md) | 908 | title: 当前已知边界台账（AGENTS §9 迁出） |
+| [specs/AGENTS/已知边界台账.md](specs/AGENTS/已知边界台账.md) | 918 | title: 当前已知边界台账（AGENTS §9 迁出） |
 | [specs/AGENTS/开发纪律_三道闸门.md](specs/AGENTS/开发纪律_三道闸门.md) | 110 | 开发纪律：每个原子动作收尾必须过 3 道闸门 |
 | [specs/AGENTS/改哪里-任务到文件速查.md](specs/AGENTS/改哪里-任务到文件速查.md) | 49 | title: 改哪里：任务 → 文件（AGENTS §3 迁出） |
 | [specs/AGENTS/数据根细则.md](specs/AGENTS/数据根细则.md) | 36 | 数据根细则（AGENTS.md §6 的单一细则真源） |
@@ -857,7 +857,7 @@
 | [specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md](specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md) | 102 | 批次 B 类 · 远端 PG 中枢（B4）+ 多机硬过滤（B1）+ 真实精炼（B3）方案 |
 | [specs/STRATUM-设计系统规格.md](specs/STRATUM-设计系统规格.md) | 100 | STRATUM 设计系统规格（方案A · 层析） |
 | [specs/acceptance.md](specs/acceptance.md) | 80 | title: 验收标准 |
-| [specs/code-map.md](specs/code-map.md) | 4253 | status: draft |
+| [specs/code-map.md](specs/code-map.md) | 4258 | status: draft |
 | [specs/demo-data-baseline.md](specs/demo-data-baseline.md) | 116 | 演示/种子数据基线清单（批次42 · 阶段0 冻结） |
 | [specs/memory-loop-enhancement-plan.md](specs/memory-loop-enhancement-plan.md) | 118 | 记忆闭环增强方案（回显 × 进化 × 生命周期 × 画像） |
 | [specs/project_id配置化_工程化落地方案.md](specs/project_id配置化_工程化落地方案.md) | 395 | project_id 配置化 · 工程化落地方案 |
@@ -1341,7 +1341,7 @@ src/shared/jsonl.ts 294ced3de6ef
 src/shared/llmPeakHours.ts a89a679d6f0a
 src/shared/llmProbeSchedule.ts 6131c3069632
 src/shared/localOrigin.ts 26f99e4f1928
-src/shared/memoryOwnership.ts f34230ec517c
+src/shared/memoryOwnership.ts f174f2a84d01
 src/shared/normalParams.ts b76252aaf3e9
 src/shared/passwordPolicy.ts b1a87dd48d23
 src/shared/pendingWritesView.ts f8ce9dafd757
@@ -1429,9 +1429,9 @@ src/web/feedback/logic.ts 2c28f2609d15
 src/web/feedback/types.ts 938ae560ed3e
 src/web/feedback/useFeedbackMirror.ts 6bd1d844d78c
 src/web/feedback/useToast.tsx 85cd09d2e1f5
-src/web/feedbackLoop/FeedbackLoopPage.tsx 072b6e4a6abc
+src/web/feedbackLoop/FeedbackLoopPage.tsx 4703717edb15
 src/web/feedbackLoop/feedbackLoopEntry.tsx 49749bf4135f
-src/web/feedbackLoop/metrics.ts 5a54b7273213
+src/web/feedbackLoop/metrics.ts 9d1403f40b41
 src/web/growth/DedupCards.tsx 53d73ddaa1b0
 src/web/growth/EvolutionSettingsCard.tsx 29ceb7159465
 src/web/growth/EvolutionTimelineCard.tsx 25a8beaa5871
@@ -1700,7 +1700,7 @@ src/web/write/writeEntry.tsx a6d8e3282ed4
 README.md 2e5193d45468
 specs/A31-BILLING-MATRIX.md adf99c88971d
 specs/AGENTS/召回回显契约.md 0ef5cd3650d7
-specs/AGENTS/已知边界台账.md 53e827fdffff
+specs/AGENTS/已知边界台账.md f0b35955fcb6
 specs/AGENTS/开发纪律_三道闸门.md ea820954c463
 specs/AGENTS/改哪里-任务到文件速查.md 7cc5e89ae169
 specs/AGENTS/数据根细则.md ff6cdb387817
@@ -1801,7 +1801,7 @@ specs/ROADMAP-批次45-租户归一与成员密钥域模型-方案.md 633abaaaad
 specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md 0c7857454a7d
 specs/STRATUM-设计系统规格.md 375da8d11302
 specs/acceptance.md 22e711c8939c
-specs/code-map.md 41d9a19b1392
+specs/code-map.md 9e9f6c2850b9
 specs/demo-data-baseline.md 1d9af215ac78
 specs/memory-loop-enhancement-plan.md f47ac02bca3d
 specs/project_id配置化_工程化落地方案.md aecc14b503c9

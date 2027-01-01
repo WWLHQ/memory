@@ -127,3 +127,37 @@ describe('E6 · 六态分布只认 echo_state 行', () => {
     expect(board.states).toEqual([{ state: 'ok', count: 2 }, { state: 'verify', count: 1 }]);
   });
 });
+
+describe('E6 · 2027-01-01 修复：signals 对象映射 / 文风与 T1 档位', () => {
+  it('signals 为对象映射 {S2:{count,weighted}} 时也能识别独立信号与 S4', () => {
+    const audits = [
+      a({ action: 'recall', request_id: 'rc1' }),
+      a({ action: 'recall', request_id: 'rc2' }),
+      a({ action: 'auto_feedback_decision', detail: { decision: 'confirm', signals: { S1: { count: 1 }, S2: { count: 2 } } } }),
+      a({ action: 'auto_feedback_decision', detail: { decision: 'confirm', signals: { S2: { count: 1 }, S12: { count: 1, weighted: 1.7 } } } }),
+      a({ action: 'auto_feedback_decision', detail: { decision: 'reject', signals: { S4: { count: 1 } } } }),
+    ];
+    const board = buildEchoLoopBoard({ audits, memories: [], now: NOW });
+    // 2 条 confirm 中 1 条带非自证信号 S12 → 50%
+    expect(board.independentShare).toMatchObject({ value: 50, quality: 'actual' });
+    // 1 条含 S4 / 2 次召回 → 50%
+    expect(board.reaskRate).toMatchObject({ value: 50, quality: 'actual' });
+  });
+
+  it('echoStyle 与 lifecycleAuto 进快照；T1=shadow 时净化吞吐为 0 并带原因', () => {
+    const shadow = buildEchoLoopBoard({
+      audits: [], memories: [], now: NOW,
+      echoStyle: 'glance-v2', lifecycleAuto: { mode: 'active', t0: 'active', t1: 'shadow' },
+    });
+    expect(shadow.echoStyle).toBe('glance-v2');
+    expect(shadow.lifecycleAuto.t1).toBe('shadow');
+    expect(shadow.purificationThroughput.value).toBe(0);
+    expect(shadow.purificationThroughput.reason).toContain('影子档');
+
+    const active = buildEchoLoopBoard({
+      audits: [], memories: [], now: NOW,
+      echoStyle: 'glance-v2', lifecycleAuto: { mode: 'active', t0: 'active', t1: 'active' },
+    });
+    expect(active.purificationThroughput.reason).toBeUndefined();
+  });
+});

@@ -79,6 +79,10 @@ export interface EchoLoopBoard {
   /** 六态分布（glance-v2 已判态才有行；classic 恒空） */
   states: Array<{ state: string; count: number }>;
   stateTotal: number;
+  /** 当前回显文风（来自 growth:v1.echo.echo_style），空态文案据此说明，不再硬写 classic */
+  echoStyle: 'classic' | 'glance-v2';
+  /** 当前生命周期自动档位（来自 growth:v1.echo.lifecycle_auto），用于解释净化吞吐为何为 0 */
+  lifecycleAuto: { mode: string; t0: string; t1: 'shadow' | 'active' };
   /** T0/T1/T2 动作流水（最新在前，最多 50 条） */
   actions: EchoActionItem[];
 }
@@ -166,13 +170,26 @@ function unavailable(source: string, reason: string): MetricValue {
  *  · 复活成功率 = 满 30 天的 resurrect 中当前仍 warm 的比例（不足 30 天不可核算）；
  *  · 审计体积：渲染层读不到账本文件大小，如实 unavailable。
  */
+/** auto_feedback_decision.detail.signals 实际落账为对象映射 {S2:{count,weighted}, S12:{...}}；
+ *  旧数组形态（单元测试/历史行）也兼容。返回信号码列表。 */
+function signalCodes(detail: Record<string, unknown>): string[] {
+  const s = detail.signals;
+  if (Array.isArray(s)) return s.filter((x): x is string => typeof x === 'string');
+  if (s && typeof s === 'object') return Object.keys(s as Record<string, unknown>);
+  return [];
+}
+
 export function buildEchoLoopBoard(input: {
   audits: AuditRecord[];
   memories: Memory[];
   now: number;
   windowDays?: number;
+  echoStyle?: 'classic' | 'glance-v2';
+  lifecycleAuto?: { mode: string; t0: string; t1: 'shadow' | 'active' };
 }): EchoLoopBoard {
   const windowDays = input.windowDays ?? FEEDBACK_WINDOW_DAYS;
+  const echoStyle = input.echoStyle ?? 'classic';
+  const lifecycleAuto = input.lifecycleAuto ?? { mode: 'shadow', t0: 'active', t1: 'shadow' as const };
   const since = input.now - windowDays * DAY;
   const now = input.now;
   const rows = input.audits.filter((a) => typeof a.ts === 'number');
@@ -188,10 +205,7 @@ export function buildEchoLoopBoard(input: {
 
   const autoDecisions = inWindow.filter((a) => a.action === 'auto_feedback_decision');
   const confirms = autoDecisions.filter((a) => detailOf(a).decision === 'confirm');
-  const withIndependent = confirms.filter((a) => {
-    const signals = Array.isArray(detailOf(a).signals) ? (detailOf(a).signals as unknown[]) : [];
-    return signals.some((c) => typeof c === 'string' && !SELF_EVIDENCE_CODES.has(c));
-  });
+  const withIndependent = confirms.filter((a) => signalCodes(detailOf(a)).some((c) => !SELF_EVIDENCE_CODES.has(c)));
   const explicitEvents = inWindow.filter((a) => a.action === 'reflection_feedback'
     && (detailOf(a).event as { signal?: unknown } | undefined)?.signal === 'explicit');
   const zeroClickShare = pct(confirms.length, confirms.length + explicitEvents.length);
@@ -199,8 +213,7 @@ export function buildEchoLoopBoard(input: {
   const independentShare = pct(withIndependent.length, confirms.length);
   if (confirms.length === 0) independentShare.reason = '窗口内没有自动 confirm，分母为 0';
 
-  const reask = autoDecisions.filter((a) => Array.isArray(detailOf(a).signals)
-    && (detailOf(a).signals as unknown[]).includes('S4'));
+  const reask = autoDecisions.filter((a) => signalCodes(detailOf(a)).includes('S4'));
   const reaskRate = pct(reask.length, recalls.length);
   if (recalls.length === 0) reaskRate.reason = '窗口内无召回，分母为 0';
   const corrections = receipts.filter((a) => detailOf(a).kind === 'correction');
@@ -213,6 +226,11 @@ export function buildEchoLoopBoard(input: {
   const t1applied7d = applied.filter((a) => detailOf(a).tier === 'T1'
     && (a.ts as number) >= now - PURIFICATION_WINDOW_MS);
   const purificationThroughput: MetricValue = count(t1applied7d.length, 'echo_action（tier=T1, status=applied, 近 7 天）');
+  if (lifecycleAuto.mode !== 'active' || lifecycleAuto.t1 !== 'active') {
+    purificationThroughput.reason = lifecycleAuto.t1 === 'shadow'
+      ? 'T1 当前为影子档（只观察不执行）：候选只写 shadow 行，切到启用后才会产生 applied'
+      : `生命周期自动总闸为 ${lifecycleAuto.mode}，未启用自动执行`;
+  }
   const autoRollbackRate = pct(rolledBack.length, applied.length);
   if (applied.length === 0) autoRollbackRate.reason = '窗口内没有自动执行动作，分母为 0';
 
@@ -275,7 +293,7 @@ export function buildEchoLoopBoard(input: {
     receiptCoverage, zeroClickShare, independentShare, reaskRate, correctionRate,
     purificationThroughput, autoRollbackRate, mistouch, revivalSuccessRate,
     auditDailyBytes: unavailable('账本文件大小', '渲染层不读取账本文件，无法核算日增体积'),
-    states, stateTotal: states.reduce((a, s) => a + s.count, 0), actions: items,
+    states, stateTotal: states.reduce((a, s) => a + s.count, 0), echoStyle, lifecycleAuto, actions: items,
   };
 }
 
@@ -510,7 +528,11 @@ export function buildFeedbackLoopSnapshot(input: {
     metrics,
     lifecycle,
     lifecycleBoard,
-    echoLoop: buildEchoLoopBoard({ audits, memories, now, windowDays }),
+    echoLoop: buildEchoLoopBoard({
+      audits, memories, now, windowDays,
+      echoStyle: growth.echo?.echo_style ?? 'classic',
+      lifecycleAuto: growth.echo?.lifecycle_auto,
+    }),
     policy: {
       enabled: growth.feedback_policy?.enabled === true,
       windowDays: growth.feedback_policy?.window_days ?? 0,

@@ -228,14 +228,15 @@ describe('SessionStore', () => {
 
   // 归属自愈：历史导入（Trae 首批）没带账号 → private + owner=NULL → 成员视角判不可见，
   // 库里明明有会话、覆盖卡却显示 0 会话。再次采集时必须补齐空归属。
-  it('归属自愈：owner/租户为空的旧行，后续采集补齐后成员视角可见', () => {
+  it('归属自愈：owner/租户为空的旧行展示层全员可见；后续采集补齐归属', () => {
     const { store } = makeStore();
     const account: ScopeAccount = {
       user_id: 'u1', team_id: 't1', enterprise_id: 'e1',
       scope_project_ids: ['*'], kernel_user_id: 'u1',
     };
     store.appendTurns([turn({ session_key: 'k-heal', visibility: 'private' })]); // 旧导入：无 owner
-    expect(store.coverage(account).find((c) => c.agent === 'codex')).toBeUndefined();
+    // 2027-01-01 展示层全员可见：旧私有无主行也进覆盖列表
+    expect(store.coverage(account).find((c) => c.agent === 'codex')).toMatchObject({ sessions: 1, turns: 1 });
     store.appendTurns([turn({
       session_key: 'k-heal', seq: 1, role: 'assistant', content: '后续轮次',
       owner_user_id: 'u1', team_id: 't1', enterprise_id: 'e1',

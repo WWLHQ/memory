@@ -57,6 +57,8 @@ function toneOf(key: string, m: MetricValue): Tone {
     case 'attributable': return v >= 100 ? 'ok' : 'bad';
     case 'feedback_driven_purification': return v >= 1 ? 'ok' : 'warn';
     case 'implicit_capture': return v > 0 ? 'ok' : 'warn';
+    case 'auto_feedback_coverage': return v >= 30 ? 'ok' : v > 0 ? 'warn' : 'bad';
+    case 'auto_feedback_decisions': return v >= 1 ? 'ok' : 'warn';
     case 'board_applied': return v > 0 ? 'ok' : 'muted';
     case 'board_rolled_back': return v > 0 ? 'warn' : 'ok';
     case 'board_candidate': return v > 0 ? 'warn' : 'ok';
@@ -135,7 +137,8 @@ export function FeedbackLoopPage() {
     if (filter === 'unavailable') return decorated.filter((m) => m.tone === 'muted');
     return decorated.filter((m) => m.tone === 'ok');
   }, [decorated, filter]);
-  const attention = decorated.filter((m) => m.tone !== 'ok');
+  // 需关注清单只含 warn/bad：不可核算（muted）另计，不能挤进「需关注」导致文案与计数不符
+  const attention = decorated.filter((m) => m.tone === 'warn' || m.tone === 'bad');
   const board = snap?.lifecycleBoard;
   const columns = board?.columns ?? [];
   const boardVal = (key: string) => columns.find((c) => c.key === key)?.metric.value ?? null;
@@ -415,9 +418,15 @@ export function FeedbackLoopPage() {
           ))}
         </div>
         <div className="card" style={{ marginTop: 12 }} data-testid="fb-echo-states">
-          <div className="card-hd"><b>六态分布</b><span className="mini">{loop.stateTotal > 0 ? `${loop.stateTotal} 次已判态召回` : 'classic 文风不产生六态'}</span></div>
+          <div className="card-hd"><b>六态分布</b><span className="mini">{loop.stateTotal > 0 ? `${loop.stateTotal} 次已判态召回` : `当前文风 ${loop.echoStyle} · 窗口内暂无判态记录`}</span></div>
           {loop.stateTotal === 0
-            ? <div className="metrics-empty">窗口内没有六态记录：回显文风为 classic 时只出七段、不判六态；切到 glance-v2 后这里会按召回累计。</div>
+            ? (
+              <div className="metrics-empty">
+                {loop.echoStyle === 'glance-v2'
+                  ? '当前回显文风为 glance-v2，但窗口内账本没有 echo_state 记录（可能尚未产生或已过期归档）；有记录后会按召回累计。'
+                  : '当前回显文风为 classic（只出七段、不判六态）；在参数页切到 glance-v2 后这里会按召回累计。'}
+              </div>
+            )
             : (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, padding: 12 }}>
                 {loop.states.map((s) => (
@@ -430,7 +439,7 @@ export function FeedbackLoopPage() {
             )}
         </div>
         <div className="card" style={{ marginTop: 12 }} data-testid="fb-echo-actions">
-          <div className="card-hd"><b>自动动作流水</b><span className="mini">T0/T1 已执行、影子与候选；撤销按审计 rollback_plan 恢复</span></div>
+          <div className="card-hd"><b>自动动作流水</b><span className="mini">T0/T1 已执行、影子与候选；撤销按审计 rollback_plan 恢复{loop.lifecycleAuto.t1 === 'shadow' ? ' · 当前 T1=影子档（只观察不执行）' : ''}</span></div>
           {loop.actions.length === 0
             ? <div className="metrics-empty">近 {snap?.windowDays ?? FEEDBACK_WINDOW_DAYS} 天没有自动动作或冲突候选。</div>
             : (
