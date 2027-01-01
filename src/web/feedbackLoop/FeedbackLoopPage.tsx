@@ -7,6 +7,8 @@ import { uiLog } from '../shared/actionLog.ts';
 import { requestShellView } from '../shared/shellNavigate.ts';
 import { collectFeedbackLoopSnapshot, FEEDBACK_WINDOW_DAYS, type FeedbackLoopSnapshot, type MetricValue } from './metrics.ts';
 import { planLifecycle, undoLifecycleAction, type LifecyclePlanRow } from '../lifecycle/lifecycleOpApi.ts';
+import { PageNav } from '../shared/PageNav.tsx';
+import { DEFAULT_PAGE_SIZE, paginate } from '../shared/paginate.ts';
 import '../shared/p7FeedbackBoard.css';
 
 type Tone = 'ok' | 'warn' | 'bad' | 'muted';
@@ -82,6 +84,8 @@ export function FeedbackLoopPage() {
   const [rulesOpen, setRulesOpen] = useState(false);
   const [policyOpen, setPolicyOpen] = useState(false);
   const [lifecycleProposals, setLifecycleProposals] = useState<LifecyclePlanRow[]>([]);
+  // 2027-01-01：候选明细分页（默认每页 10 条），与反馈页召回回显共用 shared/paginate + PageNav
+  const [candPager, setCandPager] = useState({ page: 1, pageSize: DEFAULT_PAGE_SIZE });
   const load = useCallback(async () => {
     setBusy(true);
     setError(null);
@@ -90,7 +94,7 @@ export function FeedbackLoopPage() {
       const ma = getKernel();
       // S3-5：看板与生命周期页共用同一次 plan 演算（含派生记录候选）；取不到时如实退回本地演算。
       const plan = await planLifecycle().catch(() => null);
-      setLifecycleProposals((plan?.candidates ?? []).slice(0, 200));
+      setLifecycleProposals(plan?.candidates ?? []);
       const lifecyclePlan = plan ? {
         candidate: plan.candidates.filter((c) => c.stage === 'candidate').length,
         blocked: plan.candidates.filter((c) => c.stage === 'blocked').length,
@@ -113,6 +117,7 @@ export function FeedbackLoopPage() {
   useEffect(() => { void load(); }, [load]);
 
   const decorated = useMemo(() => (snap ? snap.metrics.map((m) => ({ ...m, tone: toneOf(m.key, m.metric) })) : []), [snap]);
+  const pagedCandidates = useMemo(() => paginate(lifecycleProposals, candPager), [lifecycleProposals, candPager]);
   const counts = useMemo(() => {
     const next = { ok: 0, attention: 0, muted: 0, total: decorated.length };
     for (const m of decorated) {
@@ -303,7 +308,7 @@ export function FeedbackLoopPage() {
             <table className="tbl">
               <thead><tr><th>动作</th><th>阶段</th><th>风险</th><th>目标</th><th>证据</th><th>理由</th></tr></thead>
               <tbody>
-                {lifecycleProposals.map((p) => (
+                {pagedCandidates.items.map((p) => (
                   <tr key={p.proposal_id} data-testid="fb-life-row">
                     <td>{p.action}</td><td>{p.stage}</td><td>{p.risk}</td>
                     <td>{p.target_reflection_id ?? p.mem_id}</td>
@@ -312,6 +317,16 @@ export function FeedbackLoopPage() {
                 ))}
               </tbody>
             </table>
+          )}
+          {lifecycleProposals.length > 0 && (
+            <div className="card-ft" data-testid="fb-life-cand-foot">
+              <span>显示 <b>{pagedCandidates.total ? (pagedCandidates.page - 1) * pagedCandidates.pageSize + 1 : 0}–{Math.min(pagedCandidates.page * pagedCandidates.pageSize, pagedCandidates.total)}</b> / 共 <b>{pagedCandidates.total}</b> 条</span>
+              <PageNav
+                paged={pagedCandidates}
+                onPage={(page) => setCandPager((p) => ({ ...p, page }))}
+                onPageSize={(pageSize) => setCandPager({ page: 1, pageSize })}
+              />
+            </div>
           )}
         </div>
         <div className="life-grid">
