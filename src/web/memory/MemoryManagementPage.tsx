@@ -452,7 +452,7 @@ export function MemoryGrid({
                     <button
                       type="button"
                       className="mm-icon-btn"
-                      title="查看详情并同步到壳层属性检查器"
+                      title="查看详情并同步到状态栏与底部审计"
                       aria-label="查看详情"
                       onClick={(e) => { e.stopPropagation(); onSelect(m.id); }}
                     >

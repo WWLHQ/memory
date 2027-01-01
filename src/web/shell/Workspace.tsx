@@ -1,5 +1,5 @@
 // 工作台壳层（批次48 S1 建；v5 重设计改造）：36px 标题栏 + 44px 上下文命令条 + 导航树 + 标签条
-// + 属性检查器 + 任务窗 + 底部四标签 + 26px 状态栏；原菜单栏/Ribbon 全量命令收进 Ctrl+K 命令面板。
+// + 任务窗 + 底部四标签 + 26px 状态栏；原菜单栏/Ribbon 全量命令收进 Ctrl+K 命令面板。
 //
 // 设计边界（与定稿 D1 一致，设计真源 design-mockups/记忆工作台-界面重设计-v5.html）：
 // - 壳只提供「导航与布局」，中心区用同源 iframe 承载已真实落地的页面；
@@ -23,7 +23,7 @@ import { loadOverview, type OverviewSnapshot } from './overview.ts';
 import { emptyLayerGraph } from '../../core/memagent/layerGraph.ts';
 import { loadPendingWrites, actOnPendingWrite, type PendingWritesResult } from './taskpane.ts';
 import {
-  BOTTOM_TABS, CMDS, NAV, PAGES, QUICK_VIEWS, findNav, flattenNav,
+  BOTTOM_TABS, CMDS, NAV, PAGES, QUICK_VIEWS, findNav,
   type BottomTabId, type CmdItem, type IconName, type NavItem, type PageKey,
   type PaletteItem, type ShellAction,
 } from './views.ts';
@@ -65,7 +65,7 @@ export const MAX_MOUNTED_TABS = 3;
 /** 窗口按钮覆盖层主题同步通道（浏览器模式无此桥） */
 export type ShellShortcutAction =
   | 'refresh' | 'search' | 'help' | 'security'
-  | 'dock' | 'nav' | 'inspector' | 'quick1' | 'quick2' | 'quick3' | 'quick4'
+  | 'dock' | 'nav' | 'quick1' | 'quick2' | 'quick3' | 'quick4'
   | 'quick5' | 'quick6' | 'quick7' | 'quick8';
 interface ShellWindowBridge {
   setTitleBarTheme?: (theme: 'light' | 'dark') => Promise<{ ok: boolean }>;
@@ -149,8 +149,6 @@ export function Workspace() {
   const [navCollapsed, setNavCollapsed] = useState(false);
   /** E6：回执收件箱侧栏（系统级只读，默认收起；Ctrl 快捷键不占用） */
   const [inboxOpen, setInboxOpen] = useState(false);
-  // 用户 2026-11-16 要求：属性检查器默认收起，需要时由 QAT / 右侧竖条 / 右键菜单显式展开
-  const [inspCollapsed, setInspCollapsed] = useState(true);
   const [taskOpen, setTaskOpen] = useState(false);
   /** 定稿 D1：底部面板默认收起（只留 31px 标签栏），把纵向空间让给中心区；点标签/状态栏可展开 */
   const [dockOpen, setDockOpen] = useState(false);
@@ -167,7 +165,6 @@ export function Workspace() {
     return Number.isFinite(n) && n >= 80 && n <= 125 ? n : 100;
   });
   const [navWidth, setNavWidth] = useState(196);
-  const [inspWidth, setInspWidth] = useState(318);
   const [dockHeight, setDockHeight] = useState(190);
   const [reloadNonce, setReloadNonce] = useState(0);
   /**
@@ -553,16 +550,6 @@ export function Workspace() {
   }, []);
 
   const active = useMemo(() => openTabs.find((t) => t.id === activeId) ?? openTabs[0], [activeId, openTabs]);
-  /** 命令深链会派生 id（如 memory-bank?tab=layers），按 page + href 兜底回查 NAV，属性检查器不丢标题。 */
-  const activeNav = useMemo(() => {
-    if (!active) return undefined;
-    const direct = findNav(active.id);
-    if (direct) return direct;
-    const all = flattenNav();
-    return all.find((n) => n.page === active.page && (n.href ?? '') === (active.href ?? ''))
-      ?? all.find((n) => n.page === active.page);
-  }, [active]);
-
   /** S7：分层条只在「层级管理」页或记忆库的分层 / L0 标签时出现（数据与中心页同源）。 */
   const showLayerStrip = active?.page === 'layered'
     || (active?.page === 'memory' && (active.href?.includes('tab=layers') || active.href?.includes('tab=l0') || false));
@@ -753,9 +740,8 @@ export function Workspace() {
         setZoom((z) => (z >= 125 ? 80 : z + 5));
         break;
       case 'resetLayout':
-        setNavWidth(250); setInspWidth(318); setDockHeight(190);
-        // 重置布局 = 回到默认：属性检查器默认收起（2026-11-16）
-        setNavCollapsed(false); setInspCollapsed(true); setTaskOpen(false); setDockOpen(true);
+        setNavWidth(250); setDockHeight(190);
+        setNavCollapsed(false); setTaskOpen(false); setDockOpen(true);
         setZoom(100); setDensity('comfortable'); setStatusVisible(true);
         break;
       case 'refresh':
@@ -854,36 +840,6 @@ export function Workspace() {
     ]);
   }, [openTabs, closeTab, closeOthers, openCtxMenu, runShellAction, copyText, togglePin]);
 
-  const openInspContext = useCallback((e: ReactMouseEvent) => {
-    e.preventDefault();
-    openCtxMenu(e.clientX, e.clientY, '属性检查器', 'inspmenu', [
-      {
-        id: 'copyId', icon: 'copy', label: '复制选中记忆 ID',
-        disabled: !selectionId, reason: '中心页未选中记忆',
-        run: () => { if (selectionId) copyText(selectionId, `已复制记忆 ID：${selectionId}`); },
-      },
-      {
-        id: 'copyAll', icon: 'copy', label: '复制选中项全部字段',
-        disabled: !selection, reason: '中心页尚未回传选中项',
-        run: () => {
-          if (!selection) return;
-          const lines = [`标题：${selection.title}`, `页面：${selection.page}`, ...selection.fields.map((f) => `${f.k}：${f.v}`)];
-          copyText(lines.join('\n'), `已复制选中项 ${lines.length} 行字段。`);
-        },
-      },
-      { id: 'sep1', sep: true },
-      {
-        id: 'copyFile', icon: 'db', label: '复制页面文件',
-        disabled: !active?.page, reason: '当前标签没有对应页面',
-        run: () => { if (active?.page) copyText(PAGES[active.page].file, `已复制页面文件：${PAGES[active.page].file}`); },
-      },
-      {
-        id: 'collapse', icon: 'panel',
-        label: inspCollapsed ? '展开属性检查器' : '折叠属性检查器',
-        run: () => setInspCollapsed((v) => !v),
-      },
-    ]);
-  }, [openCtxMenu, selectionId, selection, active?.page, copyText, inspCollapsed]);
 
   /**
    * 全域右键兜底：标题栏 / 命令条 / 导航树 / 状态栏 / 底部面板 / 中心空白
@@ -894,8 +850,7 @@ export function Workspace() {
     const zone = target?.closest('.tree') ? '功能导航'
       : target?.closest('.statusbar') ? '状态栏'
         : target?.closest('.bottom-panel') ? '底部面板'
-          : target?.closest('.inspector-pane') ? '属性检查器'
-            : target?.closest('.center-pane') ? '中心区'
+          : target?.closest('.center-pane') ? '中心区'
               : target?.closest('.cmdbar') ? '命令条'
                 : target?.closest('.titlebar') ? '标题栏'
                   : '工作台';
@@ -954,7 +909,7 @@ export function Workspace() {
     const rect = frame.getBoundingClientRect();
     const scale = zoomRef.current / 100;
     const items: ContextMenuItem[] = [
-      { id: 'select', icon: 'check', label: '选中该行（同步到属性检查器）', run: () => row.click() },
+      { id: 'select', icon: 'check', label: '选中该行（同步到状态栏与底部审计）', run: () => row.click() },
       {
         id: 'copyId', icon: 'copy', label: '复制记忆 ID',
         disabled: !rowId, reason: '该行没有 data-testid 记忆 ID',
@@ -1086,8 +1041,6 @@ export function Workspace() {
     if (action === 'search') { setPalOpen(true); return; }
     if (action === 'dock') { runShellAction('toggleDock', '底部面板'); return; }
     if (action === 'nav') { runShellAction('toggleNav', '功能导航'); return; }
-    // v5-BC：Ctrl+Shift+I 折叠/展开属性检查器（与 QAT 按钮、右键菜单同一状态）
-    if (action === 'inspector') { setInspCollapsed((v) => !v); return; }
     if (action.startsWith('quick')) {
       const idx = Number(action.slice(5)) - 1;
       const navId = QUICK_VIEWS[idx];
@@ -1126,8 +1079,6 @@ export function Workspace() {
       if (mod && (key === 'f' || key === 'k')) { e.preventDefault(); runShellShortcut('search'); return; }
       if (mod && key === 'b') { e.preventDefault(); runShellShortcut('nav'); return; }
       if (mod && (key === '`' || key === '~')) { e.preventDefault(); runShellShortcut('dock'); return; }
-      // v5-BC：浏览器模式同样支持 Ctrl+Shift+I 检查器（桌面端该键由主进程捕获，不走这里）
-      if (mod && e.shiftKey && key === 'i') { e.preventDefault(); runShellShortcut('inspector'); return; }
       if (mod && key >= '1' && key <= '8') { e.preventDefault(); runShellShortcut(`quick${key}` as ShellShortcutAction); }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1257,7 +1208,6 @@ export function Workspace() {
       { id: 'prefs', group: '工具 · 诊断直达', label: '首选项…', icon: 'gear', run: () => openNav('params') },
       // 布局动作（原「视图」菜单）
       { id: 'taskpane', group: '执行', label: taskOpen ? '隐藏任务窗格' : '显示任务窗格', icon: 'panel', run: () => runShellAction('toggleTaskPane', '任务窗格') },
-      { id: 'inspector', group: '执行', label: inspCollapsed ? '显示属性检查器' : '隐藏属性检查器', icon: 'panel', kbd: 'Ctrl+Shift+I', run: () => setInspCollapsed((v) => !v) },
       { id: 'fold-nav', group: '执行', label: navCollapsed ? '展开功能导航' : '折叠功能导航', icon: 'chev', kbd: 'Ctrl+B', run: () => runShellAction('toggleNav', '功能导航') },
       { id: 'reset-layout', group: '执行', label: '重置布局', icon: 'refresh', run: () => runShellAction('resetLayout', '重置布局') },
       { id: 'refresh', group: '执行', label: '刷新', icon: 'refresh', kbd: 'F5', run: () => runShellAction('refresh', '刷新') },
@@ -1291,7 +1241,7 @@ export function Workspace() {
       { id: 'check-update', group: '帮助', label: '检查更新', icon: 'refresh', disabled: true, reason: '程序未提供更新检查通道' },
       { id: 'about', group: '帮助', label: '关于 MemoryDesk 记忆工作台', icon: 'spark', run: () => setMessage('MemoryDesk 记忆工作台（多Agent记忆助手）。') },
     ];
-  }, [navEntries, openView, selectionId, theme, taskOpen, inspCollapsed, navCollapsed, dockOpen,
+  }, [navEntries, openView, selectionId, theme, taskOpen, navCollapsed, dockOpen,
     statusVisible, sessionActive, openTabs.length, activeId, closeTab, openNav, openMemoryTab, setMessage, runShellAction, openLoginDialog]);
 
   return (
@@ -1302,7 +1252,6 @@ export function Workspace() {
         // 导航折叠后不再归零宽度，改为窄图标栏（--nav-collapsed-w），树项只显示图标、悬停显示名称
         '--nav-w': `${navCollapsed ? NAV_COLLAPSED_W : navWidth}px`,
         '--nav-collapsed-w': `${NAV_COLLAPSED_W}px`,
-        '--insp-w': `${inspCollapsed ? 0 : inspWidth}px`,
         '--dock-h': `${dockHeight}px`,
         '--shell-zoom': String(zoom / 100),
       } as CSSProperties}
@@ -1605,24 +1554,8 @@ export function Workspace() {
           {/* 2026-11-28 用户要求：底部解释性文字（同源真实页面 + 页面文件名）整块取消，中心区只留页面本体 */}
         </main>
 
-        {inspCollapsed && (
-          <button
-            className="insp-reveal"
-            type="button"
-            data-testid="qa-inspector-expand"
-            aria-label="展开属性检查器"
-            title="展开属性检查器：查看中心页回传的真实字段与审计联动"
-            onClick={() => setInspCollapsed(false)}
-          >
-            <Icon name="panel" size={12} />
-            <span>属性检查器</span>
-          </button>
-        )}
-        {!inspCollapsed && (
-          <div className="splitter" role="separator" aria-label="调整检查器宽度" onPointerDown={(e) => startDrag('insp', e)} />
-        )}
-        <div className={`right-col${inspCollapsed ? ' collapsed' : ''}`}>
-          {taskOpen && (
+        {taskOpen && (
+          <div className="right-col">
             <section className="taskpane" aria-label="任务窗格">
               <div className="tp-head">
                 <span className="ph-ic"><Icon name="panel" /></span>
@@ -1713,73 +1646,8 @@ export function Workspace() {
                 </div>
               </div>
             </section>
-          )}
-          <aside className={`inspector-pane${inspCollapsed ? ' collapsed' : ''}`} aria-label="属性检查器" onContextMenu={openInspContext} data-testid="shell-inspector">
-            <div className="pane-head">
-              <span className="ph-ic"><Icon name="panel" /></span>
-              属性检查器
-              <span className="ph-tools">
-                <button
-                  className="ph-btn"
-                  data-testid="qa-inspector-collapse"
-                  aria-label="收起属性检查器"
-                  onClick={() => setInspCollapsed(true)}
-                  title="收起属性检查器（Ctrl+Shift+I）：把右侧空间让给中心页（选中与审计联动保留）"
-                  type="button"
-                >
-                  <Icon name="chev" size={12} />
-                </button>
-              </span>
-            </div>
-            <div className="insp">
-              {activeNav?.unavailable ? (
-                <div className="insp-head">
-                  <div className="insp-bc">工作区 / {activeNav.label}</div>
-                  <div className="insp-title">{activeNav.label}</div>
-                  <div className="insp-sub"><Icon name="warn" size={12} /> 不可用</div>
-                </div>
-              ) : active ? (
-                <div className="insp-head">
-                  <div className="insp-bc">工作区 / {active.label}</div>
-                  <div className="insp-title">{active.label}</div>
-                  <div className="insp-sub">真实页面 · iframe 嵌入</div>
-                </div>
-              ) : null}
-              {activeNav?.unavailable ? (
-                <div className="insp-note red">{activeNav.unavailable}</div>
-              ) : active?.page ? (
-                <>
-                  <div className="insp-sec">
-                    <div className="insp-sec-title">页面</div>
-                    <Prop k="页面文件" v={PAGES[active.page].file} mono />
-                    <Prop k="数据来源" v={PAGES[active.page].source} />
-                    <Prop k="嵌入方式" v="同源 iframe" />
-                    <Prop k="地址参数" v={location.search ? '已透传 backend 参数' : '未带后端参数'} />
-                  </div>
-                  <div className="insp-sec">
-                    <div className="insp-sec-title">选中项</div>
-                    {selection ? (
-                      <>
-                        <div className="insp-note">
-                          <b>{selection.title}</b>
-                          {selection.subtitle ? ` · ${selection.subtitle}` : ''}
-                        </div>
-                        {selection.fields.map((f) => (
-                          <Prop key={f.k} k={f.k} v={f.v} mono={f.mono} />
-                        ))}
-                        <div className="insp-note">来源：{selection.page} 回传的真实账本字段，壳层未加工。</div>
-                      </>
-                    ) : (
-                      <div className="insp-note">中心页尚未回传选中项：在真实页面选中一条记录后，其账本字段会原样显示在此；没有回传时此处保持为空，不做推测。</div>
-                    )}
-                  </div>
-                </>
-              ) : (
-                <div className="insp-note">未选择视图。</div>
-              )}
-            </div>
-          </aside>
-        </div>
+          </div>
+        )}
       </div>
 
       {dockOpen && <div className="dock-resizer" role="separator" aria-label="调整底部面板高度" onPointerDown={(e) => startDrag('dock', e)} />}
@@ -1880,7 +1748,6 @@ export function Workspace() {
                 ['Ctrl 1..8', '切换前 8 个视图：首页 / 记忆库 / 写入 / 检索 / 大模型配置 / 账号与安全 / 审计日志 / 日志记录'],
                 ['Ctrl B', '折叠 / 展开左侧功能导航'],
                 ['Ctrl `', '显示 / 隐藏底部面板'],
-                ['Ctrl Shift I', '折叠 / 展开右侧属性检查器'],
                 ['F5', '刷新全部页面与读数'],
                 ['F6', '打开「检索」视图（只读检索）'],
                 ['F9', '打开「账号与安全」视图'],
@@ -2106,14 +1973,13 @@ export function Workspace() {
   }
 
   /** 分栏拖拽：只改壳层尺寸，不触碰页面数据 */
-  function startDrag(kind: 'nav' | 'insp' | 'dock', ev: ReactPointerEvent<HTMLDivElement>) {
+  function startDrag(kind: 'nav' | 'dock', ev: ReactPointerEvent<HTMLDivElement>) {
     ev.preventDefault();
     const startX = ev.clientX;
     const startY = ev.clientY;
-    const base = kind === 'nav' ? navWidth : kind === 'insp' ? inspWidth : dockHeight;
+    const base = kind === 'nav' ? navWidth : dockHeight;
     const onMove = (e: PointerEvent) => {
       if (kind === 'nav') setNavWidth(Math.max(160, Math.min(480, base + (e.clientX - startX))));
-      else if (kind === 'insp') setInspWidth(Math.max(220, Math.min(520, base - (e.clientX - startX))));
       else setDockHeight(Math.max(90, Math.min(420, base - (e.clientY - startY))));
     };
     const onUp = () => {
@@ -2123,10 +1989,6 @@ export function Workspace() {
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
   }
-}
-
-function Prop({ k, v, mono }: { k: string; v: string; mono?: boolean }) {
-  return <div className="prop-row"><span className="prop-k">{k}</span><span className={`prop-v${mono ? ' mono' : ''}`}>{v}</span></div>;
 }
 
 /** 批次54：角标只显示真实读数，title 写清来源，避免被误认成参考图里的示例数字。 */

@@ -36,7 +36,7 @@ export function MemoryPage({ load = coreListMemories }: { load?: () => Promise<M
 
   const selected = memories.find((m) => m.id === selectedId) ?? null;
 
-  // S4：把真实选中记录回传给壳层属性检查器（取消选中回传 null；壳层不做任何补值）
+  // S4：把真实选中记录回传给壳层（状态栏 / 底部审计用；取消选中回传 null；壳层不做任何补值）
   useEffect(() => {
     if (!selected) {
       publishSelection(null);

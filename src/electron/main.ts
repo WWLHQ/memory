@@ -3271,10 +3271,9 @@ async function bootstrap(): Promise<void> {
       if (input.type !== 'keyDown' || input.alt) return;
       const key = input.key.toLowerCase();
       let action: ShellShortcut | null = null;
-      // v5-BC：Ctrl+Shift+I 折叠/展开属性检查器（唯一放行的 Shift 组合；其余带 Shift 的按键不拦截）
-      if ((input.control || input.meta) && input.shift && key === 'i') action = 'inspector';
-      else if (input.shift) return;
-      else if (key === 'f5') action = 'refresh';
+      // 带 Shift 的组合一律不拦截（2027-01-01 属性检查器删除后，壳层不再有 Shift 快捷键）
+      if (input.shift) return;
+      if (key === 'f5') action = 'refresh';
       else if (key === 'f9') action = 'security';
       else if (key === 'f1') action = 'help';
       else if ((input.control || input.meta) && (key === 'f' || key === 'k')) action = 'search';

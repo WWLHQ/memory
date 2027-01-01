@@ -277,7 +277,7 @@ test.describe('REQ-005 首页与登录 · 点击级 E2E', () => {
 
   test('⑧ 壳层中心区实宽（≈702px）降为单列：四卡两列、右栏整列同宽', async ({ page }) => {
     const errors = collectErrors(page);
-    // 桌面壳默认 1280×860 窗 − 250 导航栏 − 318 检查器 − 10 分条 ≈ 702px 中心 iframe 宽
+    // 桌面壳默认 1280×860 窗 − 250 导航栏 − 10 分条 ≈ 702px 中心 iframe 宽（2027-01-01 属性检查器删除后更宽，此处仍按窄场景回归）
     await page.setViewportSize({ width: 702, height: 860 });
     await page.goto(HOME);
     await expect(page.locator('.page-head h1')).toContainText('首页');

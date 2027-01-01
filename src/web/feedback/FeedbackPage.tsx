@@ -8,6 +8,8 @@ import { FeedbackForm } from './FeedbackForm.tsx';
 import { useHostTheme } from '../shared/hostTheme.ts';
 import { StatCards } from './StatCards.tsx';
 import { useToast } from './useToast.tsx';
+import { PageNav } from '../shared/PageNav.tsx';
+import { DEFAULT_PAGE_SIZE, paginate } from '../shared/paginate.ts';
 import type { FeedbackAction, FeedbackDraft, FeedbackRecord } from './types.ts';
 
 const clipText = (s: string, n = 60): string => (s.length > n ? `${s.slice(0, n)}…` : s);
@@ -50,6 +52,8 @@ export function FeedbackPage() {
   const [recordsError, setRecordsError] = useState('');
   const [formError, setFormError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
+  // 2027-01-01：召回回显分页（默认每页 10 条），与日志/审计/记忆库/反思运行记录共用 shared/paginate + PageNav
+  const [pager, setPager] = useState({ page: 1, pageSize: DEFAULT_PAGE_SIZE });
   const [submitted, setSubmitted] = useState<{ action: FeedbackAction; delta: number; linked: boolean } | null>(null);
   const { node: toast, show } = useToast();
   const mirror = useFeedbackMirror();
@@ -83,6 +87,7 @@ export function FeedbackPage() {
     () => (filter === 'all' ? records : records.filter((r) => r.action === filter)),
     [filter, records],
   );
+  const pagedEchoes = useMemo(() => paginate(echoes, pager), [echoes, pager]);
   const todayCount = records.filter((r) => {
     const d = new Date(r.created_at);
     return Number.isFinite(d.getTime()) && d.toDateString() === new Date().toDateString();
@@ -341,7 +346,7 @@ export function FeedbackPage() {
                 <table className="table">
                   <thead><tr><th style={{ width: 92 }}>时间</th><th>查询</th><th style={{ width: 64 }}>命中</th><th>模式</th><th style={{ width: 256 }}>用量</th><th>客户端</th><th>链路</th></tr></thead>
                   <tbody>
-                    {echoes.map((r, i) => (
+                    {pagedEchoes.items.map((r, i) => (
                       <tr key={r.request_id} data-testid={`recall-echo-row-${i}`}>
                         <td className="num">{clock(r.created_at)}</td>
                         <td className="trunc" title={r.query}><b>{clipText(r.query)}</b></td>
@@ -355,7 +360,15 @@ export function FeedbackPage() {
                   </tbody>
                 </table>
               </div>
-              <div className="card-ft"><span>召回审计，不含反馈或写操作</span><span className="right">缺失字段写「未记录」</span></div>
+              <div className="card-ft" data-testid="recall-echo-foot">
+                <span>召回审计，不含反馈或写操作 · 显示 <b>{pagedEchoes.total ? (pagedEchoes.page - 1) * pagedEchoes.pageSize + 1 : 0}–{Math.min(pagedEchoes.page * pagedEchoes.pageSize, pagedEchoes.total)}</b> / 共 <b>{pagedEchoes.total}</b> 条</span>
+                <PageNav
+                  paged={pagedEchoes}
+                  onPage={(page) => setPager((p) => ({ ...p, page }))}
+                  onPageSize={(pageSize) => setPager({ page: 1, pageSize })}
+                />
+                <span className="right">缺失字段写「未记录」</span>
+              </div>
             </section>
           )}
         </div>

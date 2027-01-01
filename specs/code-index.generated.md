@@ -316,7 +316,7 @@
 | [src/electron/llmGateway.ts](src/electron/llmGateway.ts) | 907 | 批次32：LLM 精炼网关（主进程唯一真源）——通用 OpenAI 兼容**多引擎**，路由口径「哪个能用、哪个快用哪个」。 | normalizeBaseUrl(fn), defaultLlmConfig(fn), activeBlocks(fn), loadLlmConfig(fn), saveLlmConfig(fn), loadLlmKeys(fn), saveLlmKey(fn), keyExists(fn), buildLayerPrompt(fn), chatEndpoint(fn), normalizeLlmCallOptions(fn), applyProxyAccounting(fn), testEngine(fn), applyProbeResult(fn), loadLlmGateway(fn), llmEngineViews(fn), mergeLlmConfig(fn), LLM_CONFIG_FILE(const), LLM_KEYS_FILE(const), LEGACY_DEEPSEEK_KEY_FILE(const), LLM_BLOCK_TTL_MS(const), REFLECT_EXCLUDED_MODEL_PATTERN(const), LLM_PRESETS(const), LlmGatewayProvider(class), LlmBlockedEngine(type), LlmEngineConfig(type), LlmGatewayConfig(type), LlmPreset(type), LlmCallOptions(type), EngineTestResult(type), LlmGatewayView(type), LlmEnginePatch(type), LlmAddEngine(type), LlmConfigPatch(type), LlmEngineView(type) |
 | [src/electron/loginVault.ts](src/electron/loginVault.ts) | 181 | 宿主层 · 登录凭据库（快速登录账号 + 自动登录会话令牌）。 | loginVaultPath(fn), loadLoginVault(fn), saveQuickAccount(fn), listQuickAccounts(fn), openQuickAccountPassword(fn), removeQuickAccount(fn), setAutoLogin(fn), openAutoLogin(fn), clearAutoLogin(fn), clearLoginVault(fn), LOGIN_VAULT_SCHEMA(const), LOGIN_VAULT_FILE(const), VaultAccountRecord(type), VaultAutoLoginRecord(type), LoginVaultFile(type), QuickAccountView(type) |
 | [src/electron/loginVaultIpc.ts](src/electron/loginVaultIpc.ts) | 153 | 登录凭据库 IPC 编排（op 白名单）：渲染层只传 op + 参数，明文密码仅在 save 时进入主进程内存， | loginVaultInvoke(fn), LoginVaultDeps(type), LoginVaultOp(type), LoginAttempt(type), VaultReply(type) |
-| [src/electron/main.ts](src/electron/main.ts) | 3716 | Electron 主进程入口： | — |
+| [src/electron/main.ts](src/electron/main.ts) | 3715 | Electron 主进程入口： | — |
 | [src/electron/mcpBridgeScript.ts](src/electron/mcpBridgeScript.ts) | 186 | stdio 桥接脚本（2026-11-18，用户要求「客户端配置改成 stdio launcher 现读令牌，轮换零维护」）。 | ensureMcpBridgeScript(fn), MCP_BRIDGE_SCRIPT(const) |
 | [src/electron/mcpClients.ts](src/electron/mcpClients.ts) | 799 | MCP 客户端配置读写 · node 层（批次15，仅 Electron 主进程使用）。 | setAutoMcpSpecs(fn), listAutoMcpSpecs(fn), resolveMcpSpec(fn), resolveAppDataDir(fn), expandHome(fn), resolveSpecConfigPath(fn), applyRecallEvidence(fn), scanMcpClients(fn), snippetForClient(fn), inheritedHostOf(fn), readStoredToken(fn), ensureDshRecallCard(fn), wireMcpClient(fn), enableMcpClient(fn), McpClientStatus(type), McpClientsScan(type), McpWireResult(type), McpRecallEvidence(type) |
 | [src/electron/mcpProbe.ts](src/electron/mcpProbe.ts) | 190 | MCP 端点实测探活（2026-11-18，用户要求「实测连通」列 + 循环检测）。 | parseToolsCount(fn), probeMcpEndpoint(fn), attachLiveProbe(fn), McpLiveProbe(type), ProbeOptions(type), LiveProbeFields(type), LiveProbeTarget(type) |
@@ -472,7 +472,7 @@
 | [src/web/dispute/useDisputeMirror.ts](src/web/dispute/useDisputeMirror.ts) | 24 | 冲突裁决页后端镜像（阶段5-C 口径统一）：真接 home server POST /api/mirror/audit。 | useDisputeMirror(fn), DisputeMirror(type) |
 | [src/web/dispute/useToast.tsx](src/web/dispute/useToast.tsx) | 22 | 轻量 toast hook（T5）：返回展示节点与 show(msg) | useToast(fn) |
 | [src/web/feedback/FeedbackForm.tsx](src/web/feedback/FeedbackForm.tsx) | 202 | 记忆反馈表单（按设计稿重建）：选择记忆 → 判断卡 → 星级 → 原因 → 提交。 | FeedbackForm(fn) |
-| [src/web/feedback/FeedbackPage.tsx](src/web/feedback/FeedbackPage.tsx) | 366 | 记忆反馈（按设计稿「反馈页_设计稿_按功能重构」重建）： | FeedbackPage(fn) |
+| [src/web/feedback/FeedbackPage.tsx](src/web/feedback/FeedbackPage.tsx) | 379 | 记忆反馈（按设计稿「反馈页_设计稿_按功能重构」重建）： | FeedbackPage(fn) |
 | [src/web/feedback/StatCards.tsx](src/web/feedback/StatCards.tsx) | 38 | 反馈统计 KPI（按设计稿重建）：确认 / 拒绝 / 争议 / 信任累计 / 平均评分。 | StatCards(fn) |
 | [src/web/feedback/coreFeedback.ts](src/web/feedback/coreFeedback.ts) | 187 | 用户反馈页（REQ-006 / P9）接真内核：提交走 ma._feedback（17.4 trust_delta 内核计算） | coreSubmitFeedback(fn), coreListMemoryOptions(fn), coreLoadFeedbackRecords(fn), coreLoadRecallEchoes(fn), FeedbackOutcome(type), MemoryOption(type), RecallEchoRow(type) |
 | [src/web/feedback/feedbackEntry.tsx](src/web/feedback/feedbackEntry.tsx) | 13 | 用户反馈页（REQ-006 / P9）入口（T1 壳） | — |
@@ -696,7 +696,7 @@
 | [src/web/shared/pagerWindow.ts](src/web/shared/pagerWindow.ts) | 23 | v5 pager 数字窗口（批次 B）：把「当前页 / 总页数」折叠成 ‹ 1 … 4 5 6 … 257 › 的按钮序列。 | pagerWindow(fn), PagerCell(type) |
 | [src/web/shared/paginate.ts](src/web/shared/paginate.ts) | 49 | 列表分页纯函数（批次24）：记忆库 / 日志记录 / 审计日志共用同一口径。 | autoPageSize(fn), paginate(fn), PAGE_SIZES(const), DEFAULT_PAGE_SIZE(const), MIN_AUTO_PAGE_SIZE(const), PageParams(type), Paged(type) |
 | [src/web/shared/personalPort.ts](src/web/shared/personalPort.ts) | 152 | 个人记忆数据面端口（第一轮本机闭环）：桌面壳 → 主进程 IPC；纯浏览器 → 登录后端 HTTP。 | createHostPersonalPort(fn), createHttpPersonalPort(fn), getPersonalPort(fn), loadPersonalSnapshot(fn), quickAddPersonal(fn), confirmPersonal(fn), rejectPersonal(fn), revokePersonal(fn), removePersonal(fn), importPersonalFromAgent(fn), rejectPersonalFromAgent(fn), pushPersonalToTeam(fn), retryPersonalSync(fn), PersonalPort(type), PersonalOpName(type) |
-| [src/web/shared/selectionChannel.ts](src/web/shared/selectionChannel.ts) | 71 | 选中项回传通道（S4）：中心区真实页面把「用户当前选中的一条真实记录」回传给壳层属性检查器。 | parseSelection(fn), publishSelection(fn), SELECTION_MSG(const), SelectionField(type), SelectionPayload(type) |
+| [src/web/shared/selectionChannel.ts](src/web/shared/selectionChannel.ts) | 71 | 选中项回传通道（S4）：中心区真实页面把「用户当前选中的一条真实记录」回传给壳层（状态栏已选 / 底部审计 / 复制记忆 ID；属性检查器已于 2027-01-01 删除）。 | parseSelection(fn), publishSelection(fn), SELECTION_MSG(const), SelectionField(type), SelectionPayload(type) |
 | [src/web/shared/session.ts](src/web/shared/session.ts) | 80 | 当前会话（批次7）：跨 iframe 共享的 sessionId + home server /api/me 的真实上下文。 | currentSessionId(fn), fetchSessionContext(fn), useSessionContext(fn), SessionState(type), SessionRole(type) |
 | [src/web/shared/sessionFocus.ts](src/web/shared/sessionFocus.ts) | 21 | 记忆页 → 会话交接页的深链（同源 iframe 共享 sessionStorage，避免把查询串塞进壳层 goto 协议）。 | focusSession(fn), takeFocusedSession(fn) |
 | [src/web/shared/shellNavigate.ts](src/web/shared/shellNavigate.ts) | 12 | 中心区 iframe → 壳层导航（概览页快捷胶囊 / 洞察跳转用）。 | requestShellView(fn), SHELL_GOTO_MSG(const) |
@@ -712,7 +712,7 @@
 | [src/web/shell/ShellLoginDialog.tsx](src/web/shell/ShellLoginDialog.tsx) | 443 | 壳层登录弹窗（批次49）：菜单栏 / 快速访问工具条 / 登录状态处三处入口共用同一个实例。 | logoutCurrentSession(fn), ShellLoginDialog(fn), ShellLoginDialogProps(type) |
 | [src/web/shell/ShellStatusCard.tsx](src/web/shell/ShellStatusCard.tsx) | 160 | REQ-014 / T7（C8）：系统状态条（批次58 起常驻命令条右端，原侧栏卡位已移除）。 | ShellStatusCard(fn), EndpointBrief(type) |
 | [src/web/shell/StrataScale.tsx](src/web/shell/StrataScale.tsx) | 52 | 功能导航栏底部的「层级刻度」（批次53）：L0–L6 七档真实计数。 | StrataScale(fn) |
-| [src/web/shell/Workspace.tsx](src/web/shell/Workspace.tsx) | 2203 | 工作台壳层（批次48 S1 建；v5 重设计改造）：36px 标题栏 + 44px 上下文命令条 + 导航树 + 标签条 | Workspace(fn), MAX_MOUNTED_TABS(const), ShellShortcutAction(type) |
+| [src/web/shell/Workspace.tsx](src/web/shell/Workspace.tsx) | 2065 | 工作台壳层（批次48 S1 建；v5 重设计改造）：36px 标题栏 + 44px 上下文命令条 + 导航树 + 标签条 | Workspace(fn), MAX_MOUNTED_TABS(const), ShellShortcutAction(type) |
 | [src/web/shell/accountMenuApi.ts](src/web/shell/accountMenuApi.ts) | 75 | 快速登录凭据库的渲染层 client：壳层标题栏在顶层窗口，有 preload，直接 window.api.loginVault.invoke。 | detectForm(fn), accountMenuApi(const), QuickAccount(type), VaultResult(type) |
 | [src/web/shell/dock.ts](src/web/shell/dock.ts) | 177 | 底部面板真实数据源（S6）：输出=程序动作日志尾读；问题=该日志派生的错误/警告； | loadOutputLog(fn), problemsFromLog(fn), countActionableProblems(fn), loadScheduleRuns(fn), auditMentions(fn), loadAuditForMemory(fn), OutputLogView(type), ProblemRow(type), ScheduleRun(type), AuditRow(type), DockResult(type) |
 | [src/web/shell/humanLog.ts](src/web/shell/humanLog.ts) | 164 | 底部「输出 / 问题」面板的人话翻译层（2026-11-22）： | humanActionLabel(fn), humanizeLogLine(fn), problemsIntro(fn), HumanLogLine(type), HumanSeverity(type) |
@@ -756,7 +756,7 @@
 | [README.md](README.md) | 188 | 本项目怎么用（使用入口） |
 | [specs/A31-BILLING-MATRIX.md](specs/A31-BILLING-MATRIX.md) | 63 | A31 厂商余额接口矩阵（spike 实测，2026-11-07） |
 | [specs/AGENTS/召回回显契约.md](specs/AGENTS/召回回显契约.md) | 432 | title: 召回回显契约 |
-| [specs/AGENTS/已知边界台账.md](specs/AGENTS/已知边界台账.md) | 893 | title: 当前已知边界台账（AGENTS §9 迁出） |
+| [specs/AGENTS/已知边界台账.md](specs/AGENTS/已知边界台账.md) | 898 | title: 当前已知边界台账（AGENTS §9 迁出） |
 | [specs/AGENTS/开发纪律_三道闸门.md](specs/AGENTS/开发纪律_三道闸门.md) | 110 | 开发纪律：每个原子动作收尾必须过 3 道闸门 |
 | [specs/AGENTS/改哪里-任务到文件速查.md](specs/AGENTS/改哪里-任务到文件速查.md) | 49 | title: 改哪里：任务 → 文件（AGENTS §3 迁出） |
 | [specs/AGENTS/数据根细则.md](specs/AGENTS/数据根细则.md) | 36 | 数据根细则（AGENTS.md §6 的单一细则真源） |
@@ -857,7 +857,7 @@
 | [specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md](specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md) | 102 | 批次 B 类 · 远端 PG 中枢（B4）+ 多机硬过滤（B1）+ 真实精炼（B3）方案 |
 | [specs/STRATUM-设计系统规格.md](specs/STRATUM-设计系统规格.md) | 100 | STRATUM 设计系统规格（方案A · 层析） |
 | [specs/acceptance.md](specs/acceptance.md) | 80 | title: 验收标准 |
-| [specs/code-map.md](specs/code-map.md) | 4243 | status: draft |
+| [specs/code-map.md](specs/code-map.md) | 4248 | status: draft |
 | [specs/demo-data-baseline.md](specs/demo-data-baseline.md) | 116 | 演示/种子数据基线清单（批次42 · 阶段0 冻结） |
 | [specs/memory-loop-enhancement-plan.md](specs/memory-loop-enhancement-plan.md) | 118 | 记忆闭环增强方案（回显 × 进化 × 生命周期 × 画像） |
 | [specs/project_id配置化_工程化落地方案.md](specs/project_id配置化_工程化落地方案.md) | 395 | project_id 配置化 · 工程化落地方案 |
@@ -1273,7 +1273,7 @@ src/electron/ipc/setupIpc.ts 44895fe05139
 src/electron/ipc/storageMainIpc.ts 7852e261fa83
 src/electron/ipc/traeIpc.ts d3165df646e8
 src/electron/ipc/webchatIpc.ts 0ee3fc0afbe4
-src/electron/ipcChannels.ts 6a13ab9b5ed2
+src/electron/ipcChannels.ts cc7db0c5657c
 src/electron/knowledgeIpc.ts da5cb29cae1c
 src/electron/knowledgeSyncIpc.ts 9adef69c5503
 src/electron/knowledgeVector.ts 3e05d54231dc
@@ -1285,7 +1285,7 @@ src/electron/llmBilling.ts d595849943b0
 src/electron/llmGateway.ts 19c14a16e869
 src/electron/loginVault.ts 18ba11989fa0
 src/electron/loginVaultIpc.ts 67eef11144fd
-src/electron/main.ts b160935cb55f
+src/electron/main.ts b0c80581be5f
 src/electron/mcpBridgeScript.ts 0b97d7275a7c
 src/electron/mcpClients.ts 4efafb6d3613
 src/electron/mcpProbe.ts 3e135ad83259
@@ -1421,7 +1421,7 @@ src/web/dispute/types.ts 40691f542f42
 src/web/dispute/useDisputeMirror.ts a2f4cf373f8e
 src/web/dispute/useToast.tsx c650d8662672
 src/web/feedback/FeedbackForm.tsx 5333749a4e87
-src/web/feedback/FeedbackPage.tsx db90fb3d6a49
+src/web/feedback/FeedbackPage.tsx 15a985416f3e
 src/web/feedback/StatCards.tsx 62abd45eb5ce
 src/web/feedback/coreFeedback.ts 549db2eb4f17
 src/web/feedback/feedbackEntry.tsx 5e220be682d8
@@ -1491,8 +1491,8 @@ src/web/memory/LayerMemoryTable.tsx 7386b63d6f2d
 src/web/memory/MemoryActions.tsx 9983e64102b0
 src/web/memory/MemoryDrawer.tsx 1f27cb176c93
 src/web/memory/MemoryLayeredPage.tsx b7a84f78061e
-src/web/memory/MemoryManagementPage.tsx 2d3eec5bb5c1
-src/web/memory/MemoryPage.tsx 5fd1a531e64c
+src/web/memory/MemoryManagementPage.tsx a8fbac3067dc
+src/web/memory/MemoryPage.tsx b25dd3b23ed0
 src/web/memory/MemoryRow.tsx 31db3d819e21
 src/web/memory/MemoryTable.tsx d0e26f9d929e
 src/web/memory/PersonalMemoryPane.tsx e0ade1334748
@@ -1645,7 +1645,7 @@ src/web/shared/navStatusChannel.ts 22391850745b
 src/web/shared/pagerWindow.ts 7a7f654d9236
 src/web/shared/paginate.ts 2d638d875228
 src/web/shared/personalPort.ts 8a4f39b09c7a
-src/web/shared/selectionChannel.ts e826341f42e1
+src/web/shared/selectionChannel.ts 59f5d578184f
 src/web/shared/session.ts d1ed2a9ff4ff
 src/web/shared/sessionFocus.ts 376e02255999
 src/web/shared/shellNavigate.ts b8b75188302d
@@ -1661,7 +1661,7 @@ src/web/shell/PersonalMemoryPanel.tsx cc61ed8a26d6
 src/web/shell/ShellLoginDialog.tsx c8596515eed7
 src/web/shell/ShellStatusCard.tsx e2fd6d445d05
 src/web/shell/StrataScale.tsx bdbf17e3ce0e
-src/web/shell/Workspace.tsx 15dc80131053
+src/web/shell/Workspace.tsx 7479ab4edb70
 src/web/shell/accountMenuApi.ts df5e3eba0e87
 src/web/shell/dock.ts ef9dface9fb6
 src/web/shell/humanLog.ts 961e90e0e45a
@@ -1700,7 +1700,7 @@ src/web/write/writeEntry.tsx a6d8e3282ed4
 README.md 2e5193d45468
 specs/A31-BILLING-MATRIX.md adf99c88971d
 specs/AGENTS/召回回显契约.md 0ef5cd3650d7
-specs/AGENTS/已知边界台账.md f50803826d43
+specs/AGENTS/已知边界台账.md 00f81c954ba6
 specs/AGENTS/开发纪律_三道闸门.md ea820954c463
 specs/AGENTS/改哪里-任务到文件速查.md 7cc5e89ae169
 specs/AGENTS/数据根细则.md ff6cdb387817
@@ -1801,7 +1801,7 @@ specs/ROADMAP-批次45-租户归一与成员密钥域模型-方案.md 633abaaaad
 specs/ROADMAP-批次B类-远端PG与多机硬过滤-方案.md 0c7857454a7d
 specs/STRATUM-设计系统规格.md 375da8d11302
 specs/acceptance.md 22e711c8939c
-specs/code-map.md 00deb98e7b65
+specs/code-map.md f56fef857939
 specs/demo-data-baseline.md 1d9af215ac78
 specs/memory-loop-enhancement-plan.md f47ac02bca3d
 specs/project_id配置化_工程化落地方案.md aecc14b503c9

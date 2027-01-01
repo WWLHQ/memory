@@ -6,7 +6,7 @@
 //   ② 401（密码错）与成功后账号/团队/角色如实显示；登出清除本机会话
 //   ③ 后端不可达如实报（不写「已登录」）
 //   ④ 未登录时需登录动作仍禁用并写「未登录（会话 401）」
-//   ⑤ 右键导航树 / 标签条 / 检查器：真实动作 + 禁用原因，不出现空菜单
+//   ⑤ 右键导航树 / 标签条：真实动作 + 禁用原因，不出现空菜单（属性检查器已于 2027-01-01 删除）
 //   ⑥ 中心页表格行右键（真实账本行）：菜单在壳层渲染，复制/选中为真实动作
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -188,22 +188,12 @@ test.describe('壳层 · 登录弹窗与右键菜单（真实后端）', () => {
     await expect(tabs).toHaveCount(1);
   });
 
-  test('右键属性检查器：无选中时复制项禁用并写原因，折叠是真实动作', async ({ page }) => {
+  test('属性检查器已删除：右侧不再有检查器面板与展开入口', async ({ page }) => {
     await openShell(page);
-    // 属性检查器默认收起（批次50+ 省空间）：先展开，再验证右键菜单与折叠动作
-    const inspector = page.locator('[data-testid="shell-inspector"]');
-    await expect(inspector).toHaveClass(/collapsed/);
-    await page.locator('[data-testid="qa-inspector-expand"]').click();
-    await expect(inspector).not.toHaveClass(/collapsed/);
-    await inspector.click({ button: 'right' });
-    await expect(page.locator('[data-testid="ctx-inspmenu"]')).toBeVisible();
-    const copyId = page.locator('[data-testid="ctx-inspmenu-copyId"]');
-    await expect(copyId).toBeDisabled();
-    await expect(copyId).toHaveAttribute('title', /中心页未选中记忆/);
-    await expect(copyId).toContainText('中心页未选中记忆');
-    await expect(page.locator('[data-testid="ctx-inspmenu-copyFile"]')).toBeEnabled();
-    await page.locator('[data-testid="ctx-inspmenu-collapse"]').click();
-    await expect(page.locator('[data-testid="shell-inspector"]')).toHaveClass(/collapsed/);
+    await expect(page.locator('[data-testid="shell-inspector"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="qa-inspector-expand"]')).toHaveCount(0);
+    await expect(page.locator('.inspector-pane')).toHaveCount(0);
+    await expect(page.locator('.insp-reveal')).toHaveCount(0);
   });
 
   test('壳层全域右键：非登录区有非空菜单且不含登录项，登录入口处才出现登录', async ({ page }) => {

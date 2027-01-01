@@ -564,44 +564,16 @@ describe('工作台壳层', () => {
     expect(container.querySelectorAll('.vtab').length).toBe(tabs.length - 1);
   });
 
-  it('属性检查器默认收起：右侧竖条可展开、面板按钮可再收起（批次51：QAT 按钮已随工具簇取消）', async () => {
+  it('属性检查器已删除：壳层不再渲染右侧检查器面板与展开入口，Ctrl+Shift+I 也不再是壳层快捷键', async () => {
     const { container } = await renderShell();
-    const pane = () => container.querySelector('.inspector-pane') as HTMLElement;
-    expect(pane().className).toContain('collapsed');
-    // 收起态必须留一个看得见、点得到的展开入口，不能只藏在右键菜单里
-    expect(screen.getByTestId('qa-inspector-expand')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId('qa-inspector-expand'));
-    expect(pane().className).not.toContain('collapsed');
+    expect(container.querySelector('.inspector-pane')).toBeNull();
+    expect(container.querySelector('.insp-reveal')).toBeNull();
+    expect(screen.queryByTestId('shell-inspector')).toBeNull();
     expect(screen.queryByTestId('qa-inspector-expand')).toBeNull();
-
-    fireEvent.click(screen.getByTestId('qa-inspector-collapse'));
-    expect(pane().className).toContain('collapsed');
-    expect(screen.getByTestId('qa-inspector-expand')).toBeInTheDocument();
-  });
-
-  it('v5-BC：Ctrl+Shift+I 切换属性检查器（与右侧竖条/面板同一状态源）', async () => {
-    const { container } = await renderShell();
-    const pane = () => container.querySelector('.inspector-pane') as HTMLElement;
-    expect(pane().className).toContain('collapsed');
+    expect(screen.queryByTestId('qa-inspector-collapse')).toBeNull();
+    // 旧快捷键不得再打开任何右侧面板
     fireEvent.keyDown(window, { key: 'I', ctrlKey: true, shiftKey: true });
-    expect(pane().className).not.toContain('collapsed');
-    fireEvent.keyDown(window, { key: 'i', ctrlKey: true, shiftKey: true });
-    expect(pane().className).toContain('collapsed');
-  });
-
-  it('右键属性检查器：无选中时复制项禁用并写原因，菜单项可展开默认收起的检查器', async () => {
-    const { container } = await renderShell();
-    fireEvent.contextMenu(screen.getByTestId('shell-inspector'));
-    expect(screen.getByTestId('ctx-inspmenu')).toBeInTheDocument();
-    const copyId = screen.getByTestId('ctx-inspmenu-copyId');
-    expect(copyId).toBeDisabled();
-    expect(copyId.getAttribute('title')).toContain('中心页未选中记忆');
-    expect(screen.getByTestId('ctx-inspmenu-copyFile')).toBeEnabled();
-    const toggle = screen.getByTestId('ctx-inspmenu-collapse');
-    expect(toggle).toHaveTextContent('展开属性检查器');
-    fireEvent.click(toggle);
-    expect((container.querySelector('.inspector-pane') as HTMLElement).className).not.toContain('collapsed');
+    expect(container.querySelector('.right-col')).toBeNull();
   });
 
   it('中心页表格行右键：同源 iframe 的真实 DOM 行触发壳层菜单；复制 ID 是真实动作，写操作禁用并写原因', async () => {
@@ -1014,7 +986,7 @@ describe('S3.5 中心区 iframe → 壳层导航（SHELL_GOTO_MSG）', () => {
   });
 });
 
-describe('S4 属性检查器：只显示真实页面回传的选中项', () => {
+describe('S4 选中项回传：只认当前页同源真实回传（2027-01-01 属性检查器已删除）', () => {
   const PAYLOAD = {
     v: 1 as const,
     page: 'memory.html',
@@ -1027,9 +999,6 @@ describe('S4 属性检查器：只显示真实页面回传的选中项', () => {
   };
 
   async function dispatchTo(container: HTMLElement, payload: unknown, opts: { origin?: string } = {}) {
-    // 属性检查器默认收起：这些用例验的是「展开后显示真实字段」，先走显式展开入口
-    const expand = screen.queryByTestId('qa-inspector-expand');
-    if (expand) fireEvent.click(expand);
     const frame = container.querySelector('.page-pane.active iframe.page-frame') as HTMLIFrameElement | null;
     expect(frame?.contentWindow).toBeTruthy();
     await act(async () => {
@@ -1041,60 +1010,52 @@ describe('S4 属性检查器：只显示真实页面回传的选中项', () => {
     });
   }
 
-  it('收到当前页合法回传 → 检查器显示字段与来源，不显示「尚未接入」占位', async () => {
+  async function openMemoryAll() {
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+      await Promise.resolve();
+    });
+    await act(async () => { fireEvent.click(screen.getByText('记忆列表（全部）')); });
+  }
+
+  it('收到当前页合法回传 → 状态栏「已选」变成 1 条（属性检查器已删除，选区仍供状态栏与底部审计使用）', async () => {
     const { container } = await renderShell();
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
-    fireEvent.click(screen.getByText('记忆列表（全部）'));
+    expect(screen.getByTestId('sb-selected').textContent).toContain('无');
+    await openMemoryAll();
     await dispatchTo(container, PAYLOAD);
-    expect(screen.getByText(/记忆 mem_1/)).toBeInTheDocument();
-    expect(screen.getByText('mem_1')).toBeInTheDocument();
-    expect(screen.getByText(/来源：memory.html 回传的真实账本字段/)).toBeInTheDocument();
-    expect(screen.queryByText(/中心页尚未回传选中项/)).toBeNull();
+    expect(screen.getByTestId('sb-selected').textContent).toContain('1 条');
   });
 
-  it('收起再展开不丢选中项：折叠只收 UI，不动中心页回传的真实字段', async () => {
+  it('回传 null → 选区清空，状态栏退回「无」（不保留上一份选区）', async () => {
     const { container } = await renderShell();
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
-    fireEvent.click(screen.getByText('记忆列表（全部）'));
+    await openMemoryAll();
     await dispatchTo(container, PAYLOAD);
-    fireEvent.click(screen.getByTestId('qa-inspector-collapse'));
-    expect((container.querySelector('.inspector-pane') as HTMLElement).className).toContain('collapsed');
-    fireEvent.click(screen.getByTestId('qa-inspector-expand'));
-    expect(screen.getByText(/记忆 mem_1/)).toBeInTheDocument();
-    expect(screen.getByText('mem_1')).toBeInTheDocument();
-  });
-
-  it('回传 null → 检查器退回诚实空态（不保留上一份选区）', async () => {
-    const { container } = await renderShell();
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
-    fireEvent.click(screen.getByText('记忆列表（全部）'));
-    await dispatchTo(container, PAYLOAD);
+    expect(screen.getByTestId('sb-selected').textContent).toContain('1 条');
     await dispatchTo(container, null);
-    expect(screen.queryByText('mem_1')).toBeNull();
-    expect(screen.getByText(/中心页尚未回传选中项/)).toBeInTheDocument();
+    expect(screen.getByTestId('sb-selected').textContent).toContain('无');
   });
 
   it('非同源来源的回传被丢弃', async () => {
     const { container } = await renderShell();
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
-    fireEvent.click(screen.getByText('记忆列表（全部）'));
+    await openMemoryAll();
     await dispatchTo(container, PAYLOAD, { origin: 'http://evil.example' });
-    expect(screen.queryByText('mem_1')).toBeNull();
+    expect(screen.getByTestId('sb-selected').textContent).toContain('无');
   });
 
   it('页面与当前激活标签不符的回传被丢弃（避免后台标签串数据）', async () => {
     const { container } = await renderShell();
     // 当前激活仍是首页 index.html
     await dispatchTo(container, PAYLOAD);
-    expect(screen.queryByText('mem_1')).toBeNull();
+    expect(screen.getByTestId('sb-selected').textContent).toContain('无');
   });
 
-  it('形状不合法的回传被丢弃', async () => {
+  it('形状不合法的回传被丢弃（不得冲掉已合法回传的选区）', async () => {
     const { container } = await renderShell();
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
-    fireEvent.click(screen.getByText('记忆列表（全部）'));
+    await openMemoryAll();
+    await dispatchTo(container, PAYLOAD);
     await dispatchTo(container, { v: 1, page: 'memory.html', title: 'x', fields: [] });
-    expect(screen.queryByText('x')).toBeNull();
+    // 形状不合法 → parseSelection 丢弃，状态栏保持上一份合法选区
+    expect(screen.getByTestId('sb-selected').textContent).toContain('1 条');
   });
 });
 

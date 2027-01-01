@@ -1224,9 +1224,9 @@ html[data-theme='dark'] .app-mark {
 .se-body { max-width: 420px; font-size: 11.5px; line-height: 1.6; }
 .se-note { font-size: 10.5px; color: var(--mu); opacity: 0.85; }
 
-/* ── 右列：任务窗 + 检查器 ────────────────────────────── */
+/* ── 右列：任务窗（2027-01-01 属性检查器已删除，右列只在任务窗打开时出现） ── */
 .right-col {
-  width: var(--insp-w);
+  width: 320px;
   flex: none;
   min-width: 0;
   display: flex;
@@ -1235,26 +1235,6 @@ html[data-theme='dark'] .app-mark {
   border-left: 1px solid var(--line);
   overflow: hidden;
 }
-.right-col.collapsed { border-left: none; }
-
-/* 属性检查器默认收起后，右侧保留一个明确的展开入口（2026-11-16） */
-.insp-reveal {
-  flex: none;
-  width: 24px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 0;
-  border: 0;
-  border-left: 1px solid var(--line);
-  background: var(--surface2);
-  color: var(--muted);
-  font-size: 10.5px;
-  cursor: pointer;
-}
-.insp-reveal span { writing-mode: vertical-rl; letter-spacing: 2px; }
-.insp-reveal:hover { color: var(--acc); background: var(--panel); }
 
 .taskpane {
   flex: none;
@@ -1315,51 +1295,6 @@ html[data-theme='dark'] .app-mark {
 /* 批次148（BUG-03/BUG-04）：重放失败与「已达重试上限」要在条目上直接可见，不能只藏在日志里 */
 .tp-item-meta.red { color: var(--red); }
 
-.inspector-pane {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.insp {
-  flex: 1 1 auto;
-  overflow: auto;
-  padding: 12px;
-}
-.insp-head { padding-bottom: 8px; border-bottom: 1px solid var(--line2); margin-bottom: 10px; }
-.insp-bc { font-size: 10px; color: var(--faint); margin-bottom: 3px; }
-.insp-title { font-size: 13px; font-weight: 650; color: var(--tx); line-height: 1.35; }
-.insp-sub { margin-top: 5px; display: flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--green); }
-.insp-sec { margin: 0 0 14px; }
-.insp-sec-title {
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  color: var(--faint);
-  margin-bottom: 7px;
-}
-.prop-row {
-  display: grid;
-  grid-template-columns: 76px minmax(0, 1fr);
-  gap: 8px;
-  padding: 3.5px 0;
-  font-size: 11px;
-  align-items: baseline;
-}
-.prop-k { color: var(--muted); white-space: nowrap; }
-.prop-v { color: var(--tx); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
-.prop-v.mono { font-family: 'Cascadia Mono', 'Consolas', monospace; font-size: 10.5px; }
-.insp-note {
-  padding: 7px 8px;
-  border: 1px solid var(--line2);
-  border-radius: 6px;
-  background: var(--surface2);
-  color: var(--muted);
-  font-size: 10.5px;
-  line-height: 1.6;
-}
-.insp-note.red { border-color: var(--red-line, var(--red)); background: var(--red-soft); color: var(--red); }
 
 .btn {
   margin-top: 8px;

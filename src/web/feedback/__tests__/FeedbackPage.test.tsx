@@ -127,6 +127,25 @@ describe('FeedbackPage (P9-T4 编排)', () => {
     expect(screen.queryByTestId(/^recall-echo-row-/)).toBeNull();
   });
 
+  it('2027-01-01 召回回显分页：默认每页 10 条，第 2 页显示余下 2 条；切每页 20 条回第 1 页', async () => {
+    for (let i = 0; i < 12; i += 1) {
+      await getKernelStorage().appendAudit({
+        request_id: `req_pg_${i}`, action: 'recall', ts: 1729100000000 + i,
+        detail: { query: `分页查询 ${i}`, hits: 1, mode: 'auto', injected_tokens: 10, saved_tokens: 0, mems: [] },
+      });
+    }
+    render(<FeedbackPage />);
+    await waitFor(() => expect(screen.getByTestId('recall-echo-table')).toBeInTheDocument());
+    expect(screen.getAllByTestId(/^recall-echo-row-/).length).toBe(10);
+    expect(screen.getByTestId('recall-echo-foot')).toHaveTextContent('显示 1–10 / 共 12 条');
+    fireEvent.click(screen.getByTestId('pg-page-2'));
+    expect(screen.getAllByTestId(/^recall-echo-row-/).length).toBe(2);
+    expect(screen.getByTestId('recall-echo-foot')).toHaveTextContent('显示 11–12 / 共 12 条');
+    fireEvent.change(screen.getByTestId('pg-size'), { target: { value: '20' } });
+    expect(screen.getAllByTestId(/^recall-echo-row-/).length).toBe(12);
+    expect(screen.getByTestId('recall-echo-foot')).toHaveTextContent('显示 1–12 / 共 12 条');
+  });
+
   it('reject 无原因显示 warning', async () => {
     render(<FeedbackPage />);
     await waitOption('mem_012');
