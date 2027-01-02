@@ -1,7 +1,7 @@
 /**
- * fold_card_check.mjs 单元测试（2026-12-29 统一协议版：只读审计，零阻断零回灌）
- * 判据：WorkBuddy 必须 show_widget 前零正文、每轮恰好一次、以最后一张卡后的正文为最终正文；
- *       卡前正文 / 卡后为空 / 多次出卡 / 手写模板 / 重复复盘均只记审计。
+ * fold_card_check.mjs 单元测试（2027-01-01 统一协议版：复盘后沉淀前，只读审计，零阻断零回灌）
+ * 判据：完整顺序 = 回答 → 凭证 → 唯一复盘 → 恰好一次 show_widget → 唯一沉淀行；
+ *       卡前空 / 卡前沉淀 / 卡后空 / 卡后非沉淀正文 / 多次出卡 / 手写模板 / 重复复盘均只记审计。
  * 2026-11-30 根治：任何情况都 {continue:true} 且不带 hookSpecificOutput，只写审计。
  */
 import { describe, it, expect, beforeAll, afterEach } from 'vitest';
@@ -35,6 +35,10 @@ const recall = JSON.stringify({
   type: 'function_call_result', name: 'DeferExecuteTool',
   output: { text: JSON.stringify({ request_id: 'req_TEST', hits: [{ mem_id: 'm1' }] }) },
 });
+
+const REVIEW_BODY = '### 本次会话复盘\n**① 现象与真正根因**：旧协议互斥。\n**② 排查中走过的弯路**：多次重写。\n**③ 修复点与防复发机制**：统一位置。\n**④ 遗留未解项与下一步**：打包验证。';
+const SEDIMENT = '沉淀：本轮无新耐久知识，跳过';
+const beforeCard = (body = '主要回答内容', cred = '🔎 本轮召回：req_TEST') => `${body}\n\n${cred}\n\n${REVIEW_BODY}`;
 
 function runHook(lines: string[], stopHookActive = false) {
   const dir = mkdtempSync(join(tmpdir(), 'fold-card-check-'));
@@ -129,11 +133,11 @@ describe('findTextAfterCard 最后一张卡后的正文', () => {
     expect(r.cardCount).toBe(1);
   });
 
-  it('合规新形态：卡前零正文 → 出卡 → 卡后最终正文', () => {
-    const r = mod.findTextAfterCard([fixedCard, cardResult, assistant('最终正文+🔎')]);
+  it('复盘后沉淀前形态：卡前回答/凭证/复盘，卡后仅沉淀行', () => {
+    const r = mod.findTextAfterCard([assistant(beforeCard()), fixedCard, cardResult, assistant(SEDIMENT)]);
     expect(r.textAfterCard).toBe(true);
-    expect(r.bodyBeforeCard).toBe('');
-    expect(r.allTextAfterCard).toContain('最终正文');
+    expect(r.bodyBeforeCard).toContain('### 本次会话复盘');
+    expect(r.allTextAfterCard).toBe(SEDIMENT);
   });
 
   it('卡后的空 assistant 消息不算正文', () => {
@@ -178,20 +182,19 @@ describe('findTextAfterCard 最后一张卡后的正文', () => {
   });
 });
 
-describe('classifyCardPlacement 统一协议判定', () => {
-  it('卡后为空、卡前正文、卡前卡后重复、确认语都违规', () => {
+describe('classifyCardPlacement 统一协议判定（复盘后沉淀前）', () => {
+  it('卡前空 / 卡前沉淀 / 卡后空 / 卡后非沉淀 / 重复都违规，卡前回答复盘 + 卡后单沉淀合规', () => {
     const cls = mod.classifyCardPlacement as (b: string, a: string) => { ok: boolean; tag: string; reason?: string };
-    expect(cls('', '').ok).toBe(false);
-    expect(cls('', '').tag).toBe('card-tail-empty');
-    expect(cls('', '卡后正文一段').ok).toBe(true);
-    expect(cls('', '卡后正文一段').tag).toBe('card-first');
+    const pre = beforeCard();
+    expect(cls('', SEDIMENT).tag).toBe('card-no-body');
+    expect(cls(pre, '').tag).toBe('card-tail-empty');
+    expect(cls(pre, SEDIMENT)).toEqual({ ok: true, tag: 'review-card-sediment' });
+    expect(cls(`${pre}\n\n${SEDIMENT}`, SEDIMENT).tag).toBe('sediment-before-card');
     const long = '同一段正文被写了两遍所以要判重复'.repeat(6);
-    expect(cls(long, long).ok).toBe(false);
     expect(cls(long, long).tag).toBe('duplicated');
     expect(cls(long, long).reason).toContain('重复');
-    expect(cls('我先查一下', long).ok).toBe(false);
-    expect(cls('我先查一下', long).tag).toBe('card-preamble');
-    expect(cls(long, '（卡片已输出）').ok).toBe(false);
+    expect(cls(pre, long).tag).toBe('card-after-extra');
+    expect(cls(pre, '（卡片已输出）').tag).toBe('confirm-tail');
   });
 });
 
@@ -259,47 +262,46 @@ describe('fold_card_check 只读审计（真脚本）', () => {
     expect(pi(0, () => '"node.exe","1","Console","1","1 K"\r\n')).toBe('');
   });
 
-  it('真脚本·卡前有正文且卡后重复正文 → 记 echo:issues（重复/卡前正文）', () => {
+  it('真脚本·卡前正文且卡后重复正文 → 记 echo:issues（重复/卡后非沉淀）', () => {
     const body = '提交与推送已完成，8 个文件 +500 −94，门禁全绿，远端 main 同步。'.repeat(3);
-    const r = runHook([recall, assistant(`${body}\n\n🔎 本轮召回：req_TEST`), fixedCard, assistant(body)]);
+    const r = runHook([recall, assistant(`${beforeCard(body)}\n\n${SEDIMENT}`), fixedCard, assistant(body)]);
     expect(r.status).toBe(0);
     expect(r.stdout).not.toContain('hookSpecificOutput');
     expect(r.audit).toContain('echo:issues');
     expect(r.audit).toContain('重复');
   });
 
-  it('真脚本·新形态合规：卡前零正文 + 卡后一段正文 → ok', () => {
-    const body = '卡在前、正文只写一次，这一轮不再重复输出。'.repeat(4);
-    const r = runHook([recall, fixedCard, assistant(`${body}\n\n🔎 本轮召回：req_TEST`)]);
+  it('真脚本·复盘后沉淀前合规：卡前回答+凭证+复盘 → 卡 → 卡后唯一沉淀行 → ok', () => {
+    const body = '卡片在复盘后、沉淀前，正文只写一次，这一轮不再重复输出。'.repeat(4);
+    const r = runHook([recall, assistant(beforeCard(body)), fixedCard, assistant(SEDIMENT)]);
     expect(r.status).toBe(0);
     expect(r.audit).toContain('"decision":"ok"');
     expect(r.audit).not.toContain('重复');
   });
 
-  it('真脚本·卡前只有进度短句 + 卡后正文 → 违规（卡前必须零正文）', () => {
-    const body = '正文写在卡后，一次说完。'.repeat(8);
-    const r = runHook([recall, assistant('我先查一下。'), fixedCard, assistant(`${body}\n\n🔎 本轮召回：req_TEST`)]);
+  it('真脚本·卡前无复盘 + 卡后唯一沉淀行 → 违规（复盘必须在卡前）', () => {
+    const r = runHook([recall, assistant('我先查一下。'), fixedCard, assistant(SEDIMENT)]);
     expect(r.status).toBe(0);
     expect(r.audit).toContain('echo:issues');
-    expect(r.audit).toContain('卡片前存在可见正文');
+    expect(r.audit).toContain('卡片前缺少唯一一段');
   });
 
-  it('真脚本·卡后为空 → 记 echo:issues（卡后缺少最终正文）', () => {
-    const r = runHook([recall, fixedCard]);
+  it('真脚本·卡后为空 → 记 echo:issues（卡后缺少沉淀结论行）', () => {
+    const r = runHook([recall, assistant(beforeCard()), fixedCard]);
     expect(r.status).toBe(0);
     expect(r.audit).toContain('echo:issues');
-    expect(r.audit).toContain('卡后为空');
+    expect(r.audit).toContain('缺少沉淀结论行');
   });
 
   it('真脚本·每轮多次出卡 → 记 echo:issues（多次调用）', () => {
-    const r = runHook([recall, fixedCard, fixedCard, assistant('正文\n\n🔎 本轮召回：req_TEST')]);
+    const r = runHook([recall, assistant(beforeCard()), fixedCard, fixedCard, assistant(SEDIMENT)]);
     expect(r.status).toBe(0);
     expect(r.audit).toContain('echo:issues');
     expect(r.audit).toContain('多次调用 show_widget');
   });
 
   it('真脚本·最终正文重复两段复盘 → 记 echo:issues（重复复盘标题）', () => {
-    const r = runHook([recall, fixedCard, assistant('### 本次会话复盘\n内容1\n\n### 本次会话复盘\n内容2\n\n🔎 本轮召回：req_TEST')]);
+    const r = runHook([recall, assistant(`${beforeCard()}\n\n### 本次会话复盘\n第二段复盘`), fixedCard, assistant(SEDIMENT)]);
     expect(r.status).toBe(0);
     expect(r.audit).toContain('echo:issues');
     expect(r.audit).toContain('重复复盘');
@@ -308,8 +310,7 @@ describe('fold_card_check 只读审计（真脚本）', () => {
   it('真脚本·死循环回归：凭证行后补确认语 → 只审计不阻断，且不误报「缺凭证」', () => {
     const r = runHook([
       recall,
-      fixedCard,
-      assistant('正文+复盘+沉淀\n\n🔎 本轮召回：req_TEST\n\n（卡片已独立输出，卡后无额外正文。）'),
+      assistant(beforeCard()), fixedCard, assistant(`${SEDIMENT}\n\n（卡片已独立输出，卡后无额外正文。）`),
     ]);
     expect(r.status).toBe(0);
     expect(r.audit).not.toContain('缺 🔎');
@@ -317,28 +318,28 @@ describe('fold_card_check 只读审计（真脚本）', () => {
     expect(r.audit).toContain('echo:issues');
   });
 
-  it('真脚本：卡前零正文 → 出卡 → 完整最终正文 → ok', () => {
-    const r = runHook([recall, fixedCard, assistant('正文 🔎 本轮召回：req_TEST')]);
+  it('真脚本：回答+凭证+复盘 → 出卡 → 唯一沉淀行 → ok', () => {
+    const r = runHook([recall, assistant(beforeCard()), fixedCard, assistant(SEDIMENT)]);
     expect(r.status).toBe(0);
     expect(r.audit).toContain('"decision":"ok"');
   });
 
   it('真脚本：WorkBuddy「🔎 召回凭证：req_xxx」同样通过', () => {
-    const r = runHook([recall, fixedCard, assistant('正文\n\n🔎 召回凭证：req_TEST')]);
+    const r = runHook([recall, assistant(beforeCard('正文', '🔎 召回凭证：req_TEST')), fixedCard, assistant(SEDIMENT)]);
     expect(r.status).toBe(0);
     expect(r.audit).toContain('"decision":"ok"');
     expect(r.audit).not.toContain('缺 🔎');
   });
 
   it('真脚本：手写卡（无固定模板标识）→ 只记 echo:hand-written-card，不阻断', () => {
-    const r = runHook([recall, card, assistant('正文 🔎 本轮召回：req_TEST')]);
+    const r = runHook([recall, assistant(beforeCard()), card, assistant(SEDIMENT)]);
     expect(r.status).toBe(0);
     expect(r.audit).toContain('echo:hand-written-card');
     expect(r.stdout).not.toContain('hookSpecificOutput');
   });
 
   it('真脚本：仅缺凭证（软违规）→ exit 0 且审计记 issues，不注入提醒', () => {
-    const r = runHook([recall, fixedCard, assistant('正文无凭证')]);
+    const r = runHook([recall, assistant(beforeCard('正文无凭证', '')), fixedCard, assistant(SEDIMENT)]);
     expect(r.status).toBe(0);
     expect(r.audit).toContain('凭证行');
     expect(r.stdout).not.toContain('hookSpecificOutput');
@@ -351,7 +352,7 @@ describe('fold_card_check 只读审计（真脚本）', () => {
         item: { type: 'function_call', name: 'show_widget', arguments: { widget_code: '<div data-recall-card-v1>固定模板</div>' } },
       }),
     });
-    const r = runHook([recall, nested, assistant('正文 🔎 本轮召回：req_TEST')]);
+    const r = runHook([recall, assistant(beforeCard()), nested, assistant(SEDIMENT)]);
     expect(r.status).toBe(0);
     expect(r.audit).toContain('"decision":"ok"');
   });
@@ -410,10 +411,10 @@ describe('fold_card_check 只读审计（真脚本）', () => {
     expect(r.stdout).not.toContain('hookSpecificOutput');
   });
 
-  it('真脚本·本轮内卡前正文+卡后短句：统一协议下判违规（卡前必须零正文）', () => {
+  it('真脚本·本轮内卡后非沉淀正文：统一协议下判违规（卡后只允许沉淀行）', () => {
     const r = runHook([
       user('真实提问'),
-      assistant('正文 🔎 本轮召回：req_TEST'), fixedCard, assistant('卡后又多说了'),
+      assistant(beforeCard()), fixedCard, assistant('卡后又多说了'),
     ]);
     expect(r.status).toBe(0);
     expect(r.audit).toContain('echo:issues');

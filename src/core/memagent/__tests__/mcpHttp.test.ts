@@ -2157,9 +2157,11 @@ describe('批次 RAG · C 组：展示要求三处与实际 display.markdown 逐
     expect(compact).toContain('卡片标题压成 2 行');
     expect(compact).toContain('不要大黑三角 ▶');
     expect(compact).toContain('小箭头');
-    expect(compact).toContain('卡片按统一协议位于最终正文之前');
-    expect(compact).toContain('show_widget 前零可见正文');
+    expect(compact).toContain('卡片按统一协议位于复盘之后、沉淀之前');
+    expect(compact).toContain('复盘后沉淀前');
     expect(compact).not.toContain('放在回答末尾的召回回显区');
+    expect(compact).not.toContain('卡片按统一协议位于最终正文之前');
+    expect(compact).not.toContain('show_widget 前零可见正文');
     // 2026-11-21 追加：箭头放大清晰 + 标题后小字提示 + 卡片后零文字（用户红框括注禁令）
     expect(compact).toContain('箭头要放大到清晰可见');
     // 2026-12-15 七段格式：本次注入 / 今日消费 各带 token 与金额，小字提示跟在第一行末尾
@@ -2227,9 +2229,11 @@ describe('批次 RAG · C 组：展示要求三处与实际 display.markdown 逐
     expect(tool.description).toContain('show_widget');
     // 2026-12-29 统一协议：三处同源引用 WORKBUDDY_WIDGET_FLOW，旧「卡后零文字 / 只给空内容 / 恒为 null」口径清零。
     expect(tool.description).toContain(WORKBUDDY_WIDGET_FLOW);
-    expect(tool.description).toContain('show_widget 调用前零可见正文');
-    expect(tool.description).toContain('每轮恰好调用一次 show_widget');
-    expect(tool.description).toContain('工具返回后只输出一条最终正文');
+    expect(tool.description).toContain('复盘后沉淀前');
+    expect(tool.description).toContain('恰好调用一次 show_widget');
+    expect(tool.description).toContain('最后只输出唯一一行「沉淀：...」');
+    expect(tool.description).not.toContain('show_widget 调用前零可见正文');
+    expect(tool.description).not.toContain('工具返回后只输出一条最终正文');
     expect(tool.description).not.toContain('出卡后只给空内容');
     expect(tool.description).not.toContain('恒为 null');
     expect(tool.description).not.toContain('必须是本轮最后一个工具调用');
@@ -2253,10 +2257,12 @@ describe('批次 RAG · C 组：展示要求三处与实际 display.markdown 逐
     expect(widget).not.toContain('把上一条 display.markdown 单行原样输出');
     // 2026-12-29 统一协议：删除「卡后只给空内容」等互斥口径，三处同源引用同一常量。
     expect(widget).toContain(WORKBUDDY_WIDGET_FLOW);
-    expect(widget).toContain('show_widget 调用前零可见正文');
-    expect(widget).toContain('每轮恰好调用一次 show_widget');
-    expect(widget).toContain('工具返回后只输出一条最终正文');
+    expect(widget).toContain('复盘后沉淀前');
+    expect(widget).toContain('恰好调用一次 show_widget');
+    expect(widget).toContain('最后只输出唯一一行「沉淀：...」');
     expect(widget).toContain('唯一一段「### 本次会话复盘」');
+    expect(widget).not.toContain('show_widget 调用前零可见正文');
+    expect(widget).not.toContain('工具返回后只输出一条最终正文');
     expect(widget).not.toContain('只给空内容');
     expect(widget).not.toContain('必须是本轮最后一个工具调用');
     expect(widget).not.toContain('其后不得再输出任何文字');
@@ -2273,6 +2279,36 @@ describe('批次 RAG · C 组：展示要求三处与实际 display.markdown 逐
     expect(plain).toContain('show_widget');
     expect(plain).toContain('RAG 就地引用');
     expect(plain).toContain('本条不豁免');
+  });
+
+  // 2027-01-01（用户最终定版）：三处下发 + 钩子侧同口径，清除所有互斥旧措辞，杜绝重复输出
+  it('C7 回显折叠卡位置三处统一「复盘后沉淀前」：零互斥旧口径', () => {
+    const three = [
+      MCP_INSTRUCTIONS,
+      MCP_TOOLS.find((t) => t.name === 'recall_memory')!.description,
+      recallEchoNote('markdown-compact', 'widget'),
+    ];
+    const FORBIDDEN = [
+      'show_widget 前零可见正文',
+      'show_widget 调用前零可见正文',
+      '工具返回后只输出一条最终正文',
+      '卡片位于最终正文之前',
+      '卡片按统一协议位于最终正文之前',
+      '出卡后按统一协议只输出一条最终正文',
+      '末尾零回显文本',
+      '正文按统一协议只写一次',
+      '卡片之后不要再输出任何文字',
+      '必须是本轮最后一个工具调用',
+      '只给空内容',
+    ];
+    for (const [i, text] of three.entries()) {
+      expect(text, `第 ${i + 1} 处缺统一协议`).toContain(WORKBUDDY_WIDGET_FLOW);
+      expect(text, `第 ${i + 1} 处缺「复盘后沉淀前」`).toContain('复盘后沉淀前');
+      expect(text, `第 ${i + 1} 处缺固定顺序`).toContain('主要回答 → 仅一次「🔎 本轮召回：req_xxx」凭证行 → 唯一一段「### 本次会话复盘」');
+      for (const bad of FORBIDDEN) {
+        expect(text, `第 ${i + 1} 处仍残留互斥旧口径：${bad}`).not.toContain(bad);
+      }
+    }
   });
 
   // 2026-11-22 方案一：卡片按钮反馈快捷通道——单一真源常量三处引用，纯反馈短句才触发，先轻量召回过门禁、只回一句确认

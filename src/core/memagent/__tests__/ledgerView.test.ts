@@ -230,6 +230,17 @@ describe('审计聚合（digestAuditRows）', () => {
     expect(d.recallTop[1]).toEqual({ mem_id: 'b', count: 1, request_id: 'r1' });
   });
 
+  it('bytesToday：只累 dayStart 起的行，长度等于整行序列化（2027-01-01 审计日增体积真源）', () => {
+    const d = digestAuditRows(rows, { since: 150, dayStart: 100 });
+    // today 行 = r1/r2/r3/r4/r5（ts>=100），r6 不进
+    const expectBytes = rows
+      .filter((r) => r.ts >= 100)
+      .reduce((s, r) => s + JSON.stringify(r).length, 0);
+    expect(d.bytesToday).toBe(expectBytes);
+    const empty = digestAuditRows([], { since: 0, dayStart: 0 });
+    expect(empty.bytesToday).toBe(0);
+  });
+
   it('lastSyncTs 只认真实同步：sync + implemented=false 的占位行不算对账证据', () => {
     expect(digestAuditRows(rows, { since: 0, dayStart: 0 }).lastSyncTs).toBe(250);
     const withReal = [...rows, audit({ request_id: 'r7', action: 'sync', ts: 500, detail: { ok: true } })];

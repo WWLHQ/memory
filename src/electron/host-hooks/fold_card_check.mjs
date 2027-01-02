@@ -34,13 +34,15 @@ const RECALL_ZERO_CRED = /⚠\s*本轮召回零命中/;
 const HAND_DRAWN_TRIANGLE = /[▶▸▾◄]/;
 const CARD_AFTER_PREFIX = '卡片后仍有 assistant 正文';
 const CARD_DUP_PREFIX = '卡片前后两段正文重复';
-// 2026-12-05 新形态：卡在前、正文在卡后（卡是本轮唯一/最后一个工具调用，卡前零正文）。
-// 「卡必须最后一条消息」在 agent loop 里不成立——工具返回后运行时必然再要一条 assistant 消息，
-// 所以正文写在卡前就必然被渲染两遍。判据改成「按重复判，不按位置判」。
+// 2027-01-01 用户最终定版：卡片位置 = 复盘后、沉淀前。
+// 完整顺序：主要回答 → 凭证行 → 唯一复盘 → 恰好一次 show_widget → 唯一一行「沉淀：…」。
+// 卡前/卡后正文合起来才是本轮完整回答；卡后只允许沉淀行，不允许重写回答/复盘或写确认语。
+// 这样与 agent loop「工具返回后必再产生一条 assistant 消息」一致，从结构上杜绝重复输出与钩子回灌。
 const MIN_DUP_CHARS = 80;    // 卡前/卡后任一短于 80 字（进度语、一句确认）不参与重复判定
 const DUP_MIN_LCS = 60;      // 公共子串 ≥60 字才算「同一段被复制」
 const DUP_MIN_RATIO = 0.25;  // 且占较短一方 ≥25%
 const CONFIRM_TAIL = /(卡片已|卡已输出|已作为|见上|卡后零文字)/;
+const SEDIMENT_LINE = /^沉淀[:：]\s*.+/;
 // 固定模板标识（服务端 buildRecallWidgetCode 生成），用于审计「模型是否原样传模板」
 const FIXED_CARD_MARK = 'data-recall-card-v1';
 const HOST_BLOCK_TAGS = [
@@ -349,17 +351,22 @@ export function looksDuplicated(before, after) {
 }
 
 /**
- * 卡片位置判定（2026-12-29 统一协议版）：
- * - 卡前任何可见正文              → 违规（card-preamble）
- * - 卡后为空                      → 违规（card-tail-empty）
+ * 卡片位置判定（2027-01-01 用户最终定版：复盘后沉淀前）：
+ * - 卡前为空                      → 违规（card-no-body：回答/凭证/复盘须在卡前）
+ * - 卡前已有「沉淀：」             → 违规（sediment-before-card）
+ * - 卡后为空                      → 违规（card-tail-empty：卡后须有唯一沉淀行）
+ * - 卡后不是唯一一行「沉淀：…」     → 违规（card-after-extra / confirm-tail）
  * - 卡前卡后两段正文高度重复        → 违规（duplicated）
- * - 卡前零正文 + 卡后一段正文       → 合规（card-first）
+ * - 卡前回答+凭证+复盘 + 卡后单沉淀  → 合规（review-card-sediment）
  */
 export function classifyCardPlacement(bodyBeforeCard, textAfterCard) {
   const before = String(bodyBeforeCard || '');
   const after = String(textAfterCard || '');
+  if (!before.trim()) {
+    return { ok: false, tag: 'card-no-body', reason: '卡片前缺少回答/凭证/复盘（卡片须位于复盘后沉淀前）' };
+  }
   if (!after.trim()) {
-    return { ok: false, tag: 'card-tail-empty', reason: '卡片后缺少最终正文（卡后为空）' };
+    return { ok: false, tag: 'card-tail-empty', reason: '卡片后缺少沉淀结论行（卡后为空）' };
   }
   if (looksDuplicated(before, after)) {
     return {
@@ -368,13 +375,18 @@ export function classifyCardPlacement(bodyBeforeCard, textAfterCard) {
       reason: `${CARD_DUP_PREFIX}（卡前 ${normForDup(before).length} 字 / 卡后 ${normForDup(after).length} 字，同一段正文被渲染了两遍）`,
     };
   }
-  if (before.trim()) {
-    return { ok: false, tag: 'card-preamble', reason: '卡片前存在可见正文（show_widget 前必须零可见正文）' };
+  const beforeLines = before.trim().split('\n').map((x) => x.trim()).filter(Boolean);
+  if (beforeLines.some((l) => SEDIMENT_LINE.test(l))) {
+    return { ok: false, tag: 'sediment-before-card', reason: '「沉淀：」出现在卡片之前（沉淀必须是卡片后的最后一行）' };
   }
-  if (after.trim().length < MIN_DUP_CHARS && CONFIRM_TAIL.test(after)) {
-    return { ok: false, tag: 'confirm-tail', reason: '卡片后仍有 assistant 正文（卡片说明/确认语）' };
+  const afterLines = after.trim().split('\n').map((x) => x.trim()).filter(Boolean);
+  if (afterLines.length !== 1 || !SEDIMENT_LINE.test(afterLines[0])) {
+    if (after.trim().length < MIN_DUP_CHARS && CONFIRM_TAIL.test(after)) {
+      return { ok: false, tag: 'confirm-tail', reason: '卡片后仍有 assistant 正文（卡片说明/确认语）' };
+    }
+    return { ok: false, tag: 'card-after-extra', reason: '卡片后只允许唯一一行「沉淀：...」结论，不得重写回答/凭证/复盘或写确认语' };
   }
-  return { ok: true, tag: 'card-first' };
+  return { ok: true, tag: 'review-card-sediment' };
 }
 
 /** 本轮出的卡是否用了服务端固定模板（含 data-recall-card-v1 标识）。 */
@@ -506,11 +518,11 @@ function main() {
   const hadRecall = hasRecallThisTurn(lines);
   const cardPos = findTextAfterCard(lines);
   const hasOutputCard = cardPos.cardCount > 0;
-  // 2026-12-29 统一协议：有卡时只以最后一张卡之后的 assistant 文本作为最终正文；
-  // 卡前任何可见正文只用于位置违规审计，不再与卡后正文拼接掩盖问题。
+  // 2027-01-01 统一协议：卡片位于复盘后沉淀前，卡前+卡后合并才是完整回答；
+  // 凭证/复盘/重复/三角校验看全文，卡后只允许唯一沉淀行由 classifyCardPlacement 判定。
   const bodyBefore = hasOutputCard ? cardPos.bodyBeforeCard : '';
   const postBody = hasOutputCard ? cardPos.allTextAfterCard : '';
-  const assistantText = hasOutputCard ? postBody : cardPos.allAssistantText;
+  const assistantText = cardPos.allAssistantText;
 
   if (!assistantText.trim() && !hasOutputCard) { pass('pass:empty-tail'); return; }
 
@@ -524,10 +536,17 @@ function main() {
     }
     const placement = classifyCardPlacement(bodyBefore, postBody);
     if (!placement.ok) issues.push(placement.reason);
+    // 有真实召回时，复盘必须位于卡片之前（与三处下发协议一致）
+    REVIEW_TITLE_GLOBAL.lastIndex = 0;
+    const hasReviewBeforeCard = REVIEW_TITLE_GLOBAL.test(bodyBefore);
+    REVIEW_TITLE_GLOBAL.lastIndex = 0;
+    if (hadRecall && !hasReviewBeforeCard) {
+      issues.push('卡片前缺少唯一一段「### 本次会话复盘」（卡片须位于复盘后沉淀前）');
+    }
     if (issues.length === 0) {
       // 合规且用了固定模板 → ok；有卡但手写（未用模板）→ 单独记 echo:hand-written-card，供迁移观察
       if (hadRecall && !usedFixedCardTemplate(lines)) { pass('echo:hand-written-card'); return; }
-      pass('ok', 'card-first');
+      pass('ok', 'review-card-sediment');
       return;
     }
   } else if (issues.length === 0) {

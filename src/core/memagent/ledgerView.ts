@@ -267,6 +267,12 @@ export interface AuditDigest {
   /** 今日三面板聚合（时间口径与 todayByAction 相同） */
   today: AuditDigestToday;
   /**
+   * 今日账本字节增量（2027-01-01）：北京时间当天 0 点起的行，按 JSON.stringify(row) 长度累加。
+   * 这是主进程在聚合时顺手算出的真实体积估算（与 JSONL 落盘行同构），渲染层不需要也不能读账本文件；
+   * 反馈看板「审计日增体积」卡是唯一消费方，quality 按估算（estimated）标注。
+   */
+  bytesToday: number;
+  /**
    * 最近 N 条审计（列表投影，最新在前）；N = opts.recentLimit，默认 0 = 不下发。
    * 首页「最近审计」直接用它，不再为 6 行把整本账本搬进渲染层。
    */
@@ -304,6 +310,7 @@ export function digestAuditRows(
       write: 0, filtered: 0, recall: 0, graft: 0,
       sampledCount: 0, sampledSaved: 0, sampledInjected: 0, recallPayloadSeries: [],
     },
+    bytesToday: 0,
     recent: [],
   };
   const freq = new Map<string, { count: number; request_id: string }>();
@@ -319,6 +326,8 @@ export function digestAuditRows(
     }
     if (isToday) {
       out.todayByAction[a.action] = (out.todayByAction[a.action] ?? 0) + 1;
+      // 今日字节增量：与 JSONL 落盘行同构的序列化长度，主进程一次扫描顺手累出（2027-01-01）
+      out.bytesToday += JSON.stringify(a).length;
       if (a.action === 'write') {
         // 质量门拦下的写入 detail.action='filtered_l0_to_l1'（qualityGate.filteredAuditDetail）；
         // 其余 write = 真实入库（与首页「今日概览」逐字同口径）

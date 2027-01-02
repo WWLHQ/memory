@@ -3,8 +3,9 @@
 import { describe, it, expect } from 'vitest';
 import {
   RECALL_PRELUDE_OPEN, RECALL_PRELUDE_CLOSE, RECALL_PRELUDE_MARKER,
-  PLUGIN_INJECTION_MARKER, RECALL_EMPTY_HINT,
-  buildRecallPrelude, extractRecallHits, parseMcpRpcBody, lastUserQuery,
+  PLUGIN_INJECTION_MARKER, RECALL_EMPTY_HINT, MAX_CARD_BLOCK_CHARS,
+  buildRecallPrelude, extractRecallHits, extractRecallCardWidget, appendCardPrelude,
+  parseMcpRpcBody, lastUserQuery,
   stripRecallPrelude, injectSystemPrelude, buildHookOutput,
 } from '../recallPrelude.ts';
 
@@ -188,5 +189,56 @@ describe('REQ-013 / C4 注入头携带 source 标记（供采集侧剥离识别�
   it('buildRecallPrelude 输出携带 PLUGIN_INJECTION_MARKER（不进 display.markdown，守回显铁律）', () => {
     const block = buildRecallPrelude([{ content: '某条记忆正文' }])!;
     expect(block).toContain(PLUGIN_INJECTION_MARKER);
+  });
+});
+
+describe('钩子预召回出卡（2027-01-01）：widget_code 附在注入块末尾', () => {
+  const CARD_RPC = {
+    result: {
+      structuredContent: {
+        hits: HITS,
+        display: { card: { widget_code: '<details data-recall-card-v1>固定卡模板</details>' } },
+      },
+    },
+  };
+
+  it('extractRecallCardWidget：从 structuredContent.display.card 提取；缺失/非字符串 → null', () => {
+    expect(extractRecallCardWidget(CARD_RPC)).toBe('<details data-recall-card-v1>固定卡模板</details>');
+    expect(extractRecallCardWidget({ result: { structuredContent: { hits: HITS } } })).toBeNull();
+    expect(extractRecallCardWidget({ result: { structuredContent: { display: { card: { widget_code: '  ' } } } } })).toBeNull();
+    expect(extractRecallCardWidget(null)).toBeNull();
+  });
+
+  it('appendCardPrelude：指令 + <widget> 原样模板追加在 prelude 之后，命中块逐字不变', () => {
+    const base = buildRecallPrelude(HITS)!;
+    const withCard = appendCardPrelude(base, '<w>模板X</w>')!;
+    expect(withCard.startsWith(base)).toBe(true);
+    expect(withCard).toContain('钩子预召回出卡');
+    expect(withCard).toContain('show_widget');
+    expect(withCard).toContain('复盘后沉淀前');
+    expect(withCard).toContain('卡前不得出现「沉淀：」');
+    expect(withCard).not.toContain('必须在输出任何可见正文之前');
+    expect(withCard).not.toContain('工具返回后只输出一条最终正文');
+    expect(withCard).toContain('<widget>\n<w>模板X</w>\n</widget>');
+    expect(withCard).toContain('[1] 记忆甲：必须中文回答');
+  });
+
+  it('fail-open：prelude 或模板缺失、模板超限 → 原样返回，不影响正文召回', () => {
+    const base = buildRecallPrelude(HITS)!;
+    expect(appendCardPrelude(null, '<w/>')).toBeNull();
+    expect(appendCardPrelude(base, null)).toBe(base);
+    expect(appendCardPrelude(base, '   ')).toBe(base);
+    expect(appendCardPrelude(base, 'x'.repeat(MAX_CARD_BLOCK_CHARS + 1))).toBe(base);
+    // 零命中指令块不附加卡（没命中就没有可出卡的数据）
+    const empty = buildRecallPrelude([]);
+    expect(appendCardPrelude(empty, '<w/>')).toBe(empty);
+  });
+
+  it('stdout 契约：卡块随 additionalContext 一起下发', () => {
+    const base = buildRecallPrelude(HITS)!;
+    const out = buildHookOutput(appendCardPrelude(base, '<w>模板Y</w>'));
+    const ctx = (out.hookSpecificOutput as Record<string, unknown>).additionalContext as string;
+    expect(ctx).toContain('<w>模板Y</w>');
+    expect(ctx).toContain(RECALL_PRELUDE_OPEN);
   });
 });

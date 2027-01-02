@@ -5,13 +5,16 @@
 // `dist-electron/recall-hard/force_recall.mjs` 自包含单文件。两条路径共用**同一份**实现，不各写一遍。
 //
 // 契约（与 src/core/memagent/recallPrelude.ts 一致）：
-//   · 只注入 hits[].content 正文，绝不注入 display.markdown / 回显话术 / 统计数字；
+//   · 只注入 hits[].content 正文，不注入 display.markdown 文本档 / 令牌；
+//   · 例外（2027-01-01 用户要求）：命中时附服务端固定 widget_code + show_widget 指令，
+//     让「钩子预召回轮次」也能出卡（模型原样转发，不产生文本回显）；
 //   · 不硬编码令牌，令牌只从本机 mcp-token.txt 读，且只发往 loopback；
 //   · MCP 未启动 / 超时 / 令牌缺失 → fail-open（只回 {continue:true}），绝不阻断用户提问。
 import { readFile, writeFile, mkdir, appendFile, stat, open } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import {
-  MAX_QUERY_CHARS, buildHookOutput, buildRecallPrelude, extractRecallHits, lastUserQuery,
+  MAX_QUERY_CHARS, buildHookOutput, buildRecallPrelude, extractRecallHits, extractRecallCardWidget,
+  appendCardPrelude, lastUserQuery,
   parseMcpRpcBody, RECALL_PRELUDE_OPEN, RECALL_EMPTY_HINT, injectSystemPrelude,
   buildHookRunState, serializeHookRunState, parseHookRunState, type HookRunState,
   appendSharePrelude,
@@ -326,8 +329,13 @@ export async function runHook(text: string, options: RecallHookOptions = {}): Pr
     const hasHits = prelude !== RECALL_EMPTY_HINT;
     // 二期 S7 通道④：命中块之后追加共享投影摘要；读取失败/未启用一律 null，不影响召回。
     const injected = appendSharePrelude(prelude, readSharePrelude(resolveRecallDataRoot()));
+    // 2027-01-01 钩子预召回出卡：同一响应里的 display.card.widget_code 附在注入块末尾；
+    // 提取失败 / 卡模板超限 → appendCardPrelude 原样返回（fail-open，正文召回不受影响）。
+    const withCard = hasHits
+      ? appendCardPrelude(injected, extractRecallCardWidget(parsed))
+      : injected;
     await recordStatus(buildHookRunState(hasHits ? 'ok' : 'empty', now(), hasHits ? hits.length : 0));
-    return buildHookOutput(injected);
+    return buildHookOutput(withCard);
   } catch (e) {
     log(`skip: ${String((e as Error)?.message ?? e).slice(0, 120)}`);
     return await fail('rpc_error', '记忆服务不可达或 RPC 失败，无法完成召回，已阻断本轮提问。');
@@ -374,6 +382,19 @@ export async function hookSelfTest(): Promise<string> {
   const sseSc = sseResult?.structuredContent as Record<string, unknown> | undefined;
   assert(Array.isArray(sseSc?.hits), 'SSE 兼容');
   assert(parseMcpRpcBody('not json') === null, '坏 JSON 返回 null');
+
+  // 2027-01-01 钩子预召回出卡：从 structuredContent 提取 widget_code 并附块；缺失/超限 fail-open。
+  const selfHits = [{ content: '记忆A' }, { content: '记忆B' }];
+  const cardRpc = { result: { structuredContent: { hits: selfHits, display: { card: { widget_code: '<details data-recall-card-v1>卡</details>' } } } } };
+  assert(extractRecallCardWidget(cardRpc) === '<details data-recall-card-v1>卡</details>', '从 structuredContent 提取卡模板');
+  assert(extractRecallCardWidget({ result: { structuredContent: { hits: [] } } }) === null, '无卡模板 → null');
+  const cardBase = buildRecallPrelude(selfHits)!;
+  const withCard = appendCardPrelude(cardBase, '<w>模板A</w>') ?? '';
+  assert(withCard.startsWith(cardBase), '卡块追加在 prelude 之后，不改写命中块');
+  assert(withCard.includes('show_widget') && withCard.includes('<w>模板A</w>'), '卡块带指令与原样模板');
+  assert(appendCardPrelude(cardBase, null) === cardBase, '无模板不附加');
+  assert(appendCardPrelude(cardBase, 'x'.repeat(24001)) === cardBase, '模板超限不附加');
+  assert(appendCardPrelude(null, '<w/>') === null, '零命中 prelude 不出卡');
 
   assert(lastUserQuery([{ role: 'system', content: 'sys' }, { role: 'user', content: [{ type: 'text', text: '最后一句' }] }]) === '最后一句', '取最后一条 user 文本');
 

@@ -112,6 +112,19 @@ describe('E6 · 复活成功率（满 30 天才核算）', () => {
       memories: [mem({ mem_id: 'm1' })], now: NOW,
     });
     expect(recent.revivalSuccessRate.value).toBeNull();
+    // 2027-01-01（用户）：不可核算也要讲数据在哪——已复活次数与最早一次的天数进 reason
+    expect(recent.revivalSuccessRate.reason).toContain('已复活 1 次');
+    expect(recent.revivalSuccessRate.reason).toContain('满 30 天观察期');
+    const none = buildEchoLoopBoard({ audits: [], memories: [], now: NOW });
+    expect(none.revivalSuccessRate.reason).toContain('还没有任何复活事件');
+  });
+
+  it('auditBytesToday：接了 digest 给估算真值；没接保持不可核算不编数', () => {
+    const withBytes = buildEchoLoopBoard({ audits: [], memories: [], now: NOW, auditBytesToday: 1536 });
+    expect(withBytes.auditDailyBytes).toMatchObject({ value: 1536, quality: 'estimated' });
+    expect(withBytes.auditDailyBytes.source).toContain('JSON');
+    const noBytes = buildEchoLoopBoard({ audits: [], memories: [], now: NOW });
+    expect(noBytes.auditDailyBytes).toMatchObject({ value: null, quality: 'unavailable' });
   });
 });
 

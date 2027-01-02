@@ -350,3 +350,11 @@ button{cursor:pointer}
 }
 
 }
+
+/* 2027-01-01（用户）：自动动作流水表拉满卡片宽度——本页此前没有 .tbl 规则，
+   浏览器默认 shrink-to-fit 让表格挤在左侧、右侧留大片空白 */
+.p7-page .tbl { width: 100%; border-collapse: collapse; }
+.p7-page .tbl th { text-align: left; height: 31px; padding: 0 10px; background: var(--panel2, #fbfcfd); border-bottom: 1px solid var(--line); color: var(--muted); font-size: 10.5px; font-weight: 600; white-space: nowrap; }
+.p7-page .tbl td { padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 11px; color: var(--muted); vertical-align: middle; overflow-wrap: anywhere; }
+.p7-page .tbl tbody tr:hover td { background: var(--panel2, rgba(0,0,0,0.02)); }
+.p7-page .tbl .mono { font-family: var(--mono, monospace); font-size: 10px; }

@@ -335,14 +335,14 @@ export function recallEchoNote(mode: RecallDisplayMode, cardRender: 'auto' | 'wi
       : '**必须调用 show_widget 工具**渲染那张默认收起的折叠卡（本轮 transcript 必须出现 show_widget 调用才算完成回显）';
     const widgetNote = cardRender === 'widget'
       // 2026-11-30 根治「卡片每次都变」：服务端下发固定 widget_code，模型原样传，禁止手写样式。
-      // 2026-12-29 出卡顺序统一引用共享协议，删除「卡后只给空内容」等 agent loop 做不到的互斥口径。
+      // 2027-01-01 出卡顺序统一引用共享协议（复盘后沉淀前），删除所有互斥旧口径。
       ? '**【最高优先·固定卡模板】把 display.card.widget_code 的值原样传入 show_widget 的 widget_code 参数，一个字符都不要改、不要手写 HTML/CSS、不要自行增删段落或换图标**——该模板由服务端生成、结构恒定，是根治卡片每次变形的唯一方式；本轮所有字段数字已在模板里填好，不得重算或替换。'
         + WORKBUDDY_WIDGET_FLOW
       : '';
     return '【展示要求·卡片即回显·只出卡不出文本】本次 display.card 非 null。'
       + how + '。' + widgetNote
       + '**不要输出任何文本摘要行、不要原样输出 display.markdown、不要自行补写或展开明细**；'
-      + '正文按 WorkBuddy 统一协议只写一次，正文结束后不要再追加任何回显文本。'
+      + '卡片后除唯一一行沉淀结论外，不要再追加任何回显文本。'
       + RAG_CITE_RULE
       + RECALL_SOURCE_BOUNDARY + RECALL_FACT_QUALITY_NOTE;
   }
@@ -354,10 +354,10 @@ export function recallEchoNote(mode: RecallDisplayMode, cardRender: 'auto' | 'wi
   const bubbleCard = '【富媒体宿主回显·卡片即回显】WorkBuddy / CodeBuddy 桌面端等 **display.card 非 null** 的宿主——'
     + 'WorkBuddy / CodeBuddy 必出卡；WorkBuddy 不吃 HTML 仅指文本通道，不影响组件卡；' + WORKBUDDY_WIDGET_FLOW
     + '本次召回回显**只用一张默认收起的折叠卡承载**，回答里**不要再原样输出那行 `⚙ 模式 …` 文本摘要**（红框位置由卡片独占，文本行与卡片二选一、绝不并存）。'
-    + '**必须且只调用 show_widget 工具渲染这张卡**（本轮 transcript 必须出现 show_widget 调用才算完成回显，只输出文本摘要行不算出卡）。**最高优先级：display.card 非 null 的宿主（如 CodeBuddy）下，本文内所有「原样输出 display.markdown 文本摘要行 / ▶ 黑三角行」的要求一律不适用，不得与卡片并存。**卡片按统一协议位于最终正文之前（show_widget 前零可见正文，不要在卡前写进度句或正文，也不要把卡插在最终正文中间）：'
+    + '**必须且只调用 show_widget 工具渲染这张卡**（本轮 transcript 必须出现 show_widget 调用才算完成回显，只输出文本摘要行不算出卡）。**最高优先级：display.card 非 null 的宿主（如 CodeBuddy）下，本文内所有「原样输出 display.markdown 文本摘要行 / ▶ 黑三角行」的要求一律不适用，不得与卡片并存。**卡片按统一协议位于复盘之后、沉淀之前（卡前写回答/凭证/唯一复盘，卡后只写唯一一行沉淀，不得插在回答与复盘中间）：'
     + '**卡片标题压成 2 行、不要大黑三角 ▶、用小箭头（▸/▾）标示可展开，箭头要放大到清晰可见**（默认小箭头太小看不清）；'
     + '**标题固定排成两行，各项分区明确**：第一行 = ⚙ 模式（含具体模式，如「自动（事实优先）」） ｜ 🎯 命中 N 条 ｜ 📎 背景 N 条 ｜ ⚡ 本次注入 …t（¥…） ｜ 📅 今日消费 …t（¥…），**在行尾紧跟灰色小字「点击查阅详细内容」**（不要另起一行）；第二行只在有告警时放 ⚠ 短版；各项取自 display.line 并去掉行首 ▶；'
-    + '出卡后按统一协议只输出一条最终正文（不写「卡片已输出」这类确认语、不重写正文、不追加第二段复盘）；'
+    + '出卡后只输出唯一一行「沉淀：...」结论（不写「卡片已输出」这类确认语、不重写回答/凭证/复盘、不追加第二段卡或第二段复盘）；'
     + '**富媒体宿主另有结构化字段 display.card（非 null 时）**：含 titleLine1 / titleLine2 / hint / mode / summary / background / hits / basis / secondary（次模式参考内容，null 不渲染，展开区放在各明细段之前）/ warnings / snapshot_hash / observed_at / token_quality / cost_quality，**直接按这些字段渲染卡片，不要自己从 display.line 拆字符串、也不要重算数字**；display.card 为 null 时只能如实降级，不得从摘要行补数或复用其它会话的最近结果。'
     + '**卡片 hits 每条含 feedback_hint（反馈入口提示）与 reinforce_count（累计被用户确认/强化次数，无则不显示）**：把 feedback_hint 里的 N 替换为该条 [n] 编号后逐条渲染；用户按提示回复「N 有用 / N 没用」后，用 feedback 工具提交（明确表态用普通 confirm/reject；agent 自己采信了 [n] 也可在同轮提交一次 implicit=true 的弱信号，幂等去重、不会重复计分）。'
     + '**支持会话按钮且 display.card 非 null 的宿主（如 CodeBuddy 桌面端）应把反馈提示升级为交互按钮**：每条命中渲染「N 有用 ↗」「N 没用 ↗」小按钮，点击经宿主 sendPrompt 类机制把该文案作为用户消息发出（Agent 收到后调 feedback 提交，幂等去重）；无按钮能力的宿主保留文字提示，不要伪造按钮。'

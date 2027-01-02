@@ -54,6 +54,9 @@ const FULL_REVIEW = [
   '沉淀：本轮无新耐久知识，跳过',
 ].join('\n\n');
 
+const REVIEW_PART = FULL_REVIEW.split('\n\n沉淀：')[0];
+const SEDIMENT_PART = '沉淀：本轮无新耐久知识，跳过';
+
 const CB_SUMMARY = '<cb_summary>\n上一轮会话摘要，不是真实用户提问。\n</cb_summary>';
 const META_ONLY = '<system-reminder>\n仅宿主元数据，不是真实用户提问。\n</system-reminder>';
 const REAL_WRAPPED = [
@@ -97,21 +100,22 @@ describe('session_review_patch.mjs 默认只审计，显式 --patch 才注入', 
   });
 });
 
-describe('session_review_patch.mjs 真实轮次与最后一张卡后的正文', () => {
-  it('卡前零正文 → widget → 完整最终正文：不再补漏', () => {
-    const r = runHook([user('真实提问'), widget(), assistant(FULL_REVIEW)], ['--patch']);
+describe('session_review_patch.mjs 真实轮次与复盘后沉淀前出卡', () => {
+  it('复盘后沉淀前出卡：卡前复盘 + widget + 卡后沉淀行，不再补漏', () => {
+    const r = runHook([user('真实提问'), assistant(REVIEW_PART), widget(), assistant(SEDIMENT_PART)], ['--patch']);
     expect(injected(r)).toBe('');
     expect(r.audit).toContain('pass:skip-or-hold');
   });
 
-  it('卡前有复盘但卡后为空：卡前正文不能替代卡后正文，记录 empty-tail 而不注入', () => {
-    const r = runHook([user('真实提问'), assistant(FULL_REVIEW), widget()], ['--patch']);
-    expect(injected(r)).toBe('');
-    expect(r.audit).toContain('pass:empty-tail');
+  it('卡前有复盘但卡后缺沉淀行：记录 no-sediment 而非 empty-tail（--patch 才注入补齐提示）', () => {
+    const r = runHook([user('真实提问'), assistant(REVIEW_PART), widget()], ['--patch']);
+    expect(injected(r)).toContain('沉淀：');
+    expect(r.audit).toContain('patch:no-sediment');
+    expect(r.audit).not.toContain('pass:empty-tail');
     expect(r.audit).not.toContain('patch:no-review');
   });
 
-  it('卡前进度短句 + 卡后完整复盘：只取卡后正文，放行', () => {
+  it('卡前进度短句 + 卡后完整复盘：合并全文识别复盘，放行', () => {
     const r = runHook([user('真实提问'), assistant('我先查一下现有实现。'), widget(), assistant(FULL_REVIEW)], ['--patch']);
     expect(injected(r)).toBe('');
     expect(r.audit).not.toContain('patch:no-review');

@@ -215,3 +215,44 @@ describe('第 2 层 · 零命中端到端下发强制重试指令', () => {
     }
   });
 });
+
+describe('钩子预召回出卡（2027-01-01）：成功路径真的把卡模板带进 additionalContext', () => {
+  test('MCP 响应含 display.card.widget_code → 注入块末尾附指令 + 原样模板', async () => {
+    const widget = '<details data-recall-card-v1>服务端固定卡模板</details>';
+    const rpcOk = (result: unknown) => JSON.stringify({ jsonrpc: '2.0', id: 0, result });
+    const server = createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => { body += c; });
+      req.on('end', () => {
+        const parsed = JSON.parse(body) as { method?: string };
+        res.setHeader('Content-Type', 'application/json');
+        if (parsed.method === 'initialize') {
+          res.setHeader('Mcp-Session-Id', 'sid-test');
+          res.end(rpcOk({ protocolVersion: '2025-06-18', capabilities: {} }));
+          return;
+        }
+        res.end(rpcOk({
+          isError: false,
+          structuredContent: {
+            hits: [{ content: '记忆甲' }],
+            display: { card: { widget_code: widget } },
+          },
+        }));
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    process.env.MEMAGENT_MCP_URL = `http://127.0.0.1:${port}/mcp`;
+    try {
+      const out = await runHook(JSON.stringify({ prompt: '问问' }));
+      const ctx = (out.hookSpecificOutput as { additionalContext?: string } | undefined)?.additionalContext ?? '';
+      expect(ctx).toContain(RECALL_PRELUDE_OPEN);
+      expect(ctx).toContain('[1] 记忆甲');
+      expect(ctx).toContain('钩子预召回出卡');
+      expect(ctx).toContain(`<widget>\n${widget}\n</widget>`);
+    } finally {
+      server.close();
+    }
+  });
+});

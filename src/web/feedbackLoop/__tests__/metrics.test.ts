@@ -53,8 +53,7 @@ describe('反馈闭环看板 · 指标口径', () => {
     expect(thin.metric.value).toBeNull();
   });
 
-  it('缺 client 时归因率 0%（quality=actual，值为真实的 0），补上 client 后变 100%', () => {
-    const base = [
+  it('缺 client 时归因率 0%（quality=actual，值为真实的 0），补上 client 后变 100%', () => {    const base = [
       audit('recall', NOW - DAY, { mems: [{ mem_id: 'm1' }] }, 'rec_a'),
       audit('memory_op', NOW - DAY + 1, { op: 'confirm', mem_id: 'm1' }, 'op_1'),
     ];
@@ -170,6 +169,35 @@ describe('反馈闭环看板 · 指标口径', () => {
     expect(snap.metrics.find((m) => m.key === 'strong_labels')!.metric.value).toBe(1);
     expect(snap.lifecycleBoard.columns.every((c) => c.metric.value === 0)).toBe(true);
     expect(snap.lifecycleBoard.signature).toEqual({ signed: 0, unsigned: 0 });
+  });
+
+  it('2027-01-01：窗口内有召回但 0 条裁决时，拒绝占比/反馈可归因不可核算，原因指向「无明确反馈裁决」而非「无召回」', () => {
+    const audits = [audit('recall', NOW - DAY, {}, 'rec_a')];
+    const snap = buildFeedbackLoopSnapshot({
+      memories: [], audits, growth: growth(), growthFromLedger: true, purification: EMPTY_PURIFY, now: NOW,
+    });
+    const rejectRate = snap.metrics.find((m) => m.key === 'reject_rate')!;
+    expect(rejectRate.metric.value).toBeNull();
+    expect(rejectRate.metric.quality).toBe('unavailable');
+    expect(rejectRate.metric.reason).toContain('明确反馈裁决');
+    const attributable = snap.metrics.find((m) => m.key === 'attributable')!;
+    expect(attributable.metric.value).toBeNull();
+    expect(attributable.metric.reason).toContain('明确反馈裁决');
+  });
+
+  it('2027-01-01：覆盖率 0% 与反馈驱动净化 0 次的说明指向真实因果链，不再像统计故障', () => {
+    const audits = [audit('recall', NOW - DAY, {}, 'rec_a')];
+    const snap = buildFeedbackLoopSnapshot({
+      memories: [], audits, growth: growth(), growthFromLedger: true, purification: EMPTY_PURIFY, now: NOW,
+    });
+    const coverage = snap.metrics.find((m) => m.key === 'coverage')!;
+    expect(coverage.metric.value).toBe(0);
+    expect(coverage.metric.quality).toBe('actual');
+    expect(coverage.note).toContain('真实使用现状');
+    expect(coverage.note).toContain('自动回显覆盖率');
+    const pur = snap.metrics.find((m) => m.key === 'feedback_driven_purification')!;
+    expect(pur.metric.value).toBe(0);
+    expect(pur.note).toContain('因果链');
   });
 
   it('lifecycleBoard：批准/生效/回滚数自 lifecycle_op 审计，签名覆盖如实统计', () => {

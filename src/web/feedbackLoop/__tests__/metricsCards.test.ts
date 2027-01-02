@@ -25,3 +25,11 @@ describe('反馈看板 · 指标明细卡片网格', () => {
     expect(css).toContain('.fb-mcard.open .mt-detail{display:block}');
   });
 });
+
+describe('反馈看板 · 自动动作流水表宽度（2027-01-01 用户：右侧空白浪费）', () => {
+  it('本页自带 .tbl 全宽规则：width:100% + 表头左对齐 + 长对象列可断行', () => {
+    expect(css).toContain('.p7-page .tbl { width: 100%');
+    expect(css).toContain('.p7-page .tbl th { text-align: left');
+    expect(css).toContain('overflow-wrap: anywhere');
+  });
+});

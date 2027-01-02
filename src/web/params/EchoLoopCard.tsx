@@ -9,6 +9,7 @@ import { getKernelStorage, newRequestId } from '../kernel.ts';
 import { deriveUserProfile } from '../../core/memagent/echoProfileCard.ts';
 import { DEFAULT_ECHO_LOOP, type EchoLoopConfig } from '../../shared/growthConfig.ts';
 import { humanErrorText } from '../shared/kernelLoad.tsx';
+import { registerEchoLoopFlush } from './echoLoopPendingSave.ts';
 
 type EchoSwitch = 'off' | 'shadow' | 'active';
 
@@ -42,11 +43,14 @@ export function EchoLoopCard() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [note, setNote] = useState('');
   const [profileNote, setProfileNote] = useState('');
+  // 2027-01-01：本地改动未落账即为 dirty——页头全局「保存」收尾会经 echoLoopPendingSave 冲刷本卡，
+  // 避免用户点了全局保存看到「已保存 · 第 N 版」却以为 T1 已落账（实际只有快照落了）。
+  const [dirty, setDirty] = useState(false);
 
   useEffect(() => {
     let alive = true;
     coreLoadEchoConfig()
-      .then((v) => { if (alive) { setEcho(v); setPhase('ready'); } })
+      .then((v) => { if (alive) { setEcho(v); setPhase('ready'); setDirty(false); } })
       .catch((e) => {
         if (alive) {
           setNote(`读取失败：${humanErrorText(e)}`);
@@ -57,12 +61,31 @@ export function EchoLoopCard() {
     return () => { alive = false; };
   }, []);
 
+  // 全局保存冲刷入口：保存当前控件值；成功后清 dirty。只在有改动时注册，
+  // 无改动不注册（避免抹掉其它入口的登记）；卸载/保存成功后随 cleanup 注销。
+  useEffect(() => {
+    if (!dirty) return;
+    registerEchoLoopFlush(async () => {
+      try {
+        await coreSaveEchoConfig(echo, newRequestId('req'));
+        setEcho(echo);
+        setDirty(false);
+        setNote('回显闭环开关已随全局保存写入（可在本卡再看版本）');
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, error: humanErrorText(e) };
+      }
+    });
+    return () => registerEchoLoopFlush(null);
+  }, [dirty, echo]);
+
   async function save(next: EchoLoopConfig, label: string) {
     setPhase('saving');
     setNote('');
     try {
       const r = await coreSaveEchoConfig(next, newRequestId('req'));
       setEcho(next);
+      setDirty(false);
       setNote(`${label}已保存（第 ${r.version} 版）`);
     } catch (e) {
       setNote(`保存失败：${humanErrorText(e)}`);
@@ -84,12 +107,20 @@ export function EchoLoopCard() {
   }
 
   const busy = phase !== 'ready' || loadFailed;
-  const set = (patch: Partial<EchoLoopConfig>) => setEcho((cur) => ({ ...cur, ...patch }));
+  const set = (patch: Partial<EchoLoopConfig>) => {
+    setDirty(true);
+    setEcho((cur) => ({ ...cur, ...patch }));
+  };
 
   return (
     <div data-testid="echo-loop-card">
       <p className="hint" style={{ marginTop: 0 }}>
         保存后立即生效并自动留存记录；未改动时默认只记录、不自动执行。
+        {dirty && (
+          <strong data-testid="echo-dirty" style={{ color: '#b8860b' }}>
+            本卡有未保存改动：点下方「保存开关」，或用页头「保存」（会一并写入本卡）。
+          </strong>
+        )}
       </p>
       {loadFailed && (
         <p className="hint" data-testid="echo-failed" style={{ color: '#c0392b' }}>

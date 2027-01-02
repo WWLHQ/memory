@@ -1,7 +1,10 @@
 // 硬前置召回的「拼装规则」单一真源（A 宿主钩子 / B LLM Gateway / C 内核门禁 共用）。
 // 纯函数、零 IO、零 Node 依赖：vitest 直接测，Node 22 原生 TS 剥离可直接 import，
 // 避免钩子（additionalContext）与网关（system 最前面）各写一份拼接规则而漂移。
-// 边界：只注入 hits[].content 正文，**绝不注入 display.markdown / 回显话术 / 令牌**。
+// 边界：只注入 hits[].content 正文，不注入 display.markdown 文本档 / 令牌。
+// 唯一例外（2027-01-01 用户要求「钩子预召回轮次也出卡」）：A 钩子把服务端生成的
+// display.card.widget_code（固定卡模板）+ show_widget 指令附在注入块末尾——模型原样转发给
+// show_widget，不产生文本回显；B 网关（无组件能力）不附加本块。
 
 export const RECALL_PRELUDE_MARKER = '【自建记忆库 · 本轮强制召回】';
 export const RECALL_PRELUDE_OPEN = '[RECALL_PRELUDE_V1]';
@@ -139,6 +142,43 @@ export function appendSharePrelude(prelude: string | null, share: string | null)
     extra = extra.slice(0, cut > 80 ? cut : room);
   }
   return base ? `${base}\n\n${extra}` : extra;
+}
+
+// ── 钩子预召回出卡（2027-01-01 用户要求）────────────────────────────────────
+// 钩子轮次没有 recall_memory 工具返回，模型拿不到 display.card.widget_code → 出不了卡。
+// 解法：钩子从同一响应的 structuredContent.display.card.widget_code 提取固定卡模板，
+// 附在注入块末尾，模型原样传给 show_widget（一个字符不改），位置固定在「复盘后沉淀前」。
+// 卡模板独立预算（不挤占 MAX_PRELUDE_CHARS 的记忆正文预算）；超限/缺失一律不附加（fail-open）。
+
+/** 卡模板块预算：widget_code 是 HTML，模型只转发不阅读；超过即放弃出卡，不影响正文召回。 */
+export const MAX_CARD_BLOCK_CHARS = 24000;
+
+/** 卡块指令头（固定文案，与 WORKBUDDY_WIDGET_FLOW 同口径：回答→凭证→复盘→卡→沉淀行）。 */
+export const CARD_INSTRUCTION_HEAD = [
+  '【展示要求·钩子预召回出卡】本次召回已由钩子预召回完成，本轮未调用 recall_memory 工具。',
+  '本轮顺序与三处下发协议完全一致：主要回答 → 仅一次「🔎 本轮召回：req_xxx」凭证行 → 唯一一段「### 本次会话复盘」（四段式） → 恰好调用一次 show_widget → 最后只输出唯一一行「沉淀：...」。',
+  '调用 show_widget 时，把下面 <widget> 与 </widget> 之间的内容原样传入 widget_code 参数（一个字符都不要改、不要重排）。',
+  '卡片必须位于「复盘后沉淀前」：卡前不得出现「沉淀：」，卡后除这一行沉淀外零正文；严禁重写回答/凭证/复盘或追加第二张卡。',
+  '不支持 show_widget 的宿主忽略本块，按正文回答即可。',
+].join('\n');
+
+/** 从 MCP 响应提取服务端固定卡模板；路径不通 / 非字符串 / 空串 → null（不猜）。 */
+export function extractRecallCardWidget(rpc: unknown): string | null {
+  const root = asRecord(rpc);
+  const result = asRecord(root?.result) ?? root;
+  const sc = asRecord(result?.structuredContent);
+  const display = asRecord(sc?.display);
+  const card = asRecord(display?.card);
+  const code = card?.widget_code;
+  return typeof code === 'string' && code.trim() ? code : null;
+}
+
+/** 把出卡指令 + 固定卡模板附到注入块末尾；prelude 为空/零命中指令块、模板缺失或超限 → 原样返回。 */
+export function appendCardPrelude(prelude: string | null, widget: string | null): string | null {
+  if (!prelude || !widget || prelude === RECALL_EMPTY_HINT) return prelude;
+  const code = widget.trim();
+  if (!code || code.length > MAX_CARD_BLOCK_CHARS) return prelude;
+  return `${prelude}\n\n${CARD_INSTRUCTION_HEAD}\n<widget>\n${code}\n</widget>`;
 }
 
 /** 取最后一条 user 消息的文本（string / OpenAI 多模态 parts 都吃），供召回 query。 */

@@ -10,7 +10,7 @@
 
 **回显（先判 `display.card`，数字与文案全部同源，禁止重算）**：
 
-- `display.card` 非 null（富媒体宿主）：不输出文本摘要行、不原样输出 `display.markdown`；WorkBuddy / CodeBuddy 必调 `show_widget`，把 `display.card.widget_code` **原样传入、一个字符不改**，遵守 `WORKBUDDY_WIDGET_FLOW`（show_widget 前零可见正文、每轮恰好一次、工具返回后只输出一条最终正文）。DSH 由本地插件自动渲染，不调出卡工具。
+- `display.card` 非 null（富媒体宿主）：不输出文本摘要行、不原样输出 `display.markdown`；WorkBuddy / CodeBuddy 必调 `show_widget`，把 `display.card.widget_code` **原样传入、一个字符不改**，遵守 `WORKBUDDY_WIDGET_FLOW`（2027-01-01 最终定版「复盘后沉淀前」：回答 → 凭证 → 唯一复盘 → 恰好一次 `show_widget` → 唯一一行沉淀，卡后零其它正文）。DSH 由本地插件自动渲染，不调出卡工具。
 - `display.card` 为 null（Claude Code 等纯文本宿主）：回答末尾**原样输出** `display.markdown`，不得改写、省略或自行展开；紧凑档（`markdown-compact`）无链接、无编号。要看明细用同一 query 再调一次并置 `detail=true`。
 - `[n]` 引用：`hits[i]` → `[1]…[N]`（按返回顺序），采用命中作事实依据时就地标 `[n]`；`hits=0`、未采用或紧凑档不标；`scope=session` 命中说成「会话工作记忆」。
 - 本库未命中或工具不可用时，才回退读代码/工作区笔记；形成新结论用 `write_memory` 落库。

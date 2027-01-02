@@ -168,7 +168,8 @@ function unavailable(source: string, reason: string): MetricValue {
  *  · 净化吞吐 = 近 7 天 T1 applied 动作；自动回滚率 = rolled_back / applied；
  *  · 误伤 = applied 动作里动作前 locked/pinned 的条数（目标 0；无 applied 时不可核算）；
  *  · 复活成功率 = 满 30 天的 resurrect 中当前仍 warm 的比例（不足 30 天不可核算）；
- *  · 审计体积：渲染层读不到账本文件大小，如实 unavailable。
+ *  · 审计体积（2027-01-01）：主进程 digestAuditRows 顺手累出当日行 JSON 字节合计下发；
+ *    调用方没接 digest 时如实 unavailable，不编数。
  */
 /** auto_feedback_decision.detail.signals 实际落账为对象映射 {S2:{count,weighted}, S12:{...}}；
  *  旧数组形态（单元测试/历史行）也兼容。返回信号码列表。 */
@@ -186,6 +187,11 @@ export function buildEchoLoopBoard(input: {
   windowDays?: number;
   echoStyle?: 'classic' | 'glance-v2';
   lifecycleAuto?: { mode: string; t0: string; t1: 'shadow' | 'active' };
+  /**
+   * 今日账本字节增量（2027-01-01）：来自主进程 digestAuditRows 的 bytesToday（当日行 JSON 体积合计）。
+   * 缺省 = 调用方没接 digest，保持不可核算，不编数。
+   */
+  auditBytesToday?: number | null;
 }): EchoLoopBoard {
   const windowDays = input.windowDays ?? FEEDBACK_WINDOW_DAYS;
   const echoStyle = input.echoStyle ?? 'classic';
@@ -252,7 +258,14 @@ export function buildEchoLoopBoard(input: {
     return mem?.decay_class === 'warm' && !mem.deleted;
   });
   const revivalSuccessRate = pct(stillWarm.length, dueRevivals.length);
-  if (dueRevivals.length === 0) revivalSuccessRate.reason = '窗口内没有满 30 天的复活，分母为 0';
+  if (dueRevivals.length === 0) {
+    // 2027-01-01（用户）：不可核算也要讲清数据在哪——账本里到底有没有复活事件、最早一次多久之前。
+    const revivalsAll = rows.filter((a) => a.action === 'echo_action'
+      && detailOf(a).status === 'resurrect' && detailOf(a).action === 'resurrect');
+    revivalSuccessRate.reason = revivalsAll.length === 0
+      ? '账本还没有任何复活事件（自动复活或手动复活后产生 echo_action=resurrect 行）；出现第一笔后满 30 天观察期自动核算成功率'
+      : `已复活 ${revivalsAll.length} 次（最早一次 ${Math.max(1, Math.round((now - Math.min(...revivalsAll.map((a) => a.ts as number))) / DAY))} 天前）；满 30 天观察期后自动核算成功率`;
+  }
 
   const stateRows = inWindow.filter((a) => a.action === 'echo_state');
   const stateCount = new Map<string, number>();
@@ -292,7 +305,10 @@ export function buildEchoLoopBoard(input: {
     receiptWindowHours: RECEIPT_WINDOW_HOURS,
     receiptCoverage, zeroClickShare, independentShare, reaskRate, correctionRate,
     purificationThroughput, autoRollbackRate, mistouch, revivalSuccessRate,
-    auditDailyBytes: unavailable('账本文件大小', '渲染层不读取账本文件，无法核算日增体积'),
+    // 2027-01-01：审计日增体积接真值——主进程 digest 顺手算出的当日行字节合计（估算口径，与落盘 JSONL 同构）
+    auditDailyBytes: typeof input.auditBytesToday === 'number' && input.auditBytesToday >= 0
+      ? { value: Math.round(input.auditBytesToday), unit: 'count', quality: 'estimated', source: '账本行 JSON 字节合计（主进程 digest）' }
+      : unavailable('账本文件大小', '渲染层不读取账本文件，无法核算日增体积'),
     states, stateTotal: states.reduce((a, s) => a + s.count, 0), echoStyle, lifecycleAuto, actions: items,
   };
 }
@@ -319,6 +335,8 @@ export function buildFeedbackLoopSnapshot(input: {
    * （含派生记录 refresh/supersede/revoke 候选），而不是在这里再算一遍少了派生记录的版本。
    */
   lifecyclePlan?: { candidate: number; blocked: number };
+  /** 今日账本字节增量（来自 queryAuditDigest().bytesToday）；缺省保持不可核算 */
+  auditBytesToday?: number | null;
 }): FeedbackLoopSnapshot {
   const windowDays = input.windowDays ?? FEEDBACK_WINDOW_DAYS;
   const since = input.now - windowDays * DAY;
@@ -344,13 +362,20 @@ export function buildFeedbackLoopSnapshot(input: {
   const confirm = verdictOps.filter((a) => detailOf(a).op === 'confirm').length;
   const reject = verdictOps.filter((a) => detailOf(a).op === 'reject').length;
   const disputed = verdictOps.filter((a) => detailOf(a).op === 'disputed').length;
-  const rejectRate = pct(reject, confirm + reject + disputed);
+  const verdictTotal = confirm + reject + disputed;
+  const rejectRate = pct(reject, verdictTotal);
+  // 2027-01-01：拒绝占比/可归因的分母是「明确反馈裁决」，不是召回数——
+  // pct() 缺省原因写「窗口内无召回」会误导，这里按真实分母覆写。
+  if (verdictTotal === 0) rejectRate.reason = '窗口内没有明确反馈裁决（有用 / 不适用 / 有争议），无法核算';
 
   const attributable = verdictOps.filter((a) => {
     const client = detailOf(a).client;
     return typeof client === 'string' && client.trim().length > 0;
   }).length;
   const attributableRate = pct(attributable, verdictOps.length);
+  if (verdictOps.length === 0) {
+    attributableRate.reason = '窗口内没有明确反馈裁决，没有可归因对象；先有裁决再看归因比例';
+  }
 
   const rejectDowngrades = inWindow.filter(
     (a) => a.action === 'growth_op'
@@ -413,7 +438,9 @@ export function buildFeedbackLoopSnapshot(input: {
       label: '反馈覆盖率',
       target: '≥ 15%',
       metric: { ...coverage, source: '召回与反馈审计' },
-      note: `窗口内 ${covered.size}/${recalls.length} 次召回有反馈归因`,
+      note: covered.size === 0 && recalls.length > 0
+        ? `窗口内 ${covered.size}/${recalls.length} 次召回有明确反馈归因（0% 是真实使用现状：没有人工提交判定，不是统计故障）；自动弱标签另见「自动回显覆盖率」`
+        : `窗口内 ${covered.size}/${recalls.length} 次召回有明确反馈归因`,
     },
     {
       key: 'strong_labels',
@@ -461,7 +488,9 @@ export function buildFeedbackLoopSnapshot(input: {
       label: '反馈驱动净化',
       target: '≥ 1 次/周期',
       metric: count(rejectDowngrades, '生长审计（反馈降档事件）'),
-      note: '反馈触发的降档事件数；总净化量占比不可核算（净化按批次迁移，非逐条事件）',
+      note: rejectDowngrades === 0
+        ? `0 次是因果链断了第一环：反馈驱动净化需要先有「不适用」明确反馈 → 累计到阈值才降档；窗口内明确反馈 0 条（见反馈覆盖率），故事件为 0；总净化量占比不可核算（净化按批次迁移，非逐条事件）`
+        : '反馈触发的降档事件数；总净化量占比不可核算（净化按批次迁移，非逐条事件）',
     },
     {
       key: 'conflict_detection',
@@ -532,6 +561,7 @@ export function buildFeedbackLoopSnapshot(input: {
       audits, memories, now, windowDays,
       echoStyle: growth.echo?.echo_style ?? 'classic',
       lifecycleAuto: growth.echo?.lifecycle_auto,
+      auditBytesToday: input.auditBytesToday,
     }),
     policy: {
       enabled: growth.feedback_policy?.enabled === true,
@@ -553,6 +583,8 @@ export async function collectFeedbackLoopSnapshot(
   gc: GcRunner,
   now = Date.now(),
   lifecyclePlan?: { candidate: number; blocked: number },
+  /** 2027-01-01：今日账本字节增量（queryAuditDigest().bytesToday）；取不到如实不可核算 */
+  auditBytesToday?: number | null,
 ): Promise<FeedbackLoopSnapshot> {
   // 批次81：看板是统计页，审计走只读投影（同一过滤语义、detail 只带白名单字段），
   // 不再把 35MB 整本账本拉进渲染层；记忆仍取全量（分层/类别/正文摘要都要用真实行）。
@@ -588,5 +620,6 @@ export async function collectFeedbackLoopSnapshot(
   }
   return buildFeedbackLoopSnapshot({
     memories, audits, growth, growthFromLedger: findGrowthMemory(memories) !== null, purification, now, lifecyclePlan,
+    auditBytesToday,
   });
 }

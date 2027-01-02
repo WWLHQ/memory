@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { ParamsPage } from '../ParamsPage.tsx';
 import { DevPanel } from '../DevPanel.tsx';
@@ -21,6 +21,12 @@ describe('ParamsPage (P5-T4 编排)', () => {
     expect(screen.getByTestId('importance-important')).toBeChecked();
     // 2026-11-21：LLM 精炼引擎已整块迁到「模型与成本 → 引擎」，参数页不再挂载
     expect(screen.queryByTestId('llm-engine-card')).toBeNull();
+  });
+
+  it('回显与闭环组：标题含「回声 / 生命周期自动」入口词（2027-01-01 可发现性）', async () => {
+    render(<ParamsPage />);
+    const head = screen.getByTestId('param-group-echo-loop');
+    expect(head).toHaveTextContent('回显与闭环（回声 / 生命周期自动）');
   });
 
   it('反思独立页签：反思卡只挂在「反思」页签内', async () => {
@@ -289,5 +295,44 @@ describe('DevPanel (T3)', () => {
     expect(screen.getByTestId('payload-soft')).toHaveValue(1500);
     expect(screen.getByTestId('n-days')).toHaveValue(90);
     expect(screen.getByTestId('level-mapping')).toHaveTextContent(/等级 5 永不清除/);
+  });
+});
+
+// 2027-01-01（用户事故）：全局保存此前不落回显卡改动——T1 切了下拉点全局保存只落快照。
+// 钉住：有回显未保存改动时全局保存一并冲刷，toast 明示；无改动时文案不变。
+describe('ParamsPage · 全局保存冲刷回显闭环（2027-01-01）', () => {
+  beforeEach(() => { vi.restoreAllMocks(); resetKernelForTests(); });
+
+  it('无回显改动：全局保存 toast 仍为「已保存全局参数」', async () => {
+    render(<ParamsPage />);
+    await waitFor(() => expect(screen.getByTestId('speed-mid')).toBeChecked());
+    fireEvent.click(screen.getByTestId('speed-fast'));
+    fireEvent.click(screen.getByTestId('save-btn'));
+    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('已保存全局参数'));
+  });
+
+  it('有回显未保存改动：全局保存冲刷后 toast 为「已保存全局参数（含回显闭环开关）」', async () => {
+    render(<ParamsPage />);
+    await waitFor(() => expect(screen.getByTestId('speed-mid')).toBeChecked());
+    // 直接在回显卡里改 T1（真实冒烟路径：切下拉 → 点页头保存）
+    fireEvent.change(screen.getByTestId('echo-t1'), { target: { value: 'active' } });
+    expect(screen.getByTestId('echo-dirty')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('speed-fast'));
+    fireEvent.click(screen.getByTestId('save-btn'));
+    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('已保存全局参数（含回显闭环开关）'));
+    // 冲刷后 dirty 提示消失（改动已落 growth 账本）
+    await waitFor(() => expect(screen.queryByTestId('echo-dirty')).toBeNull());
+  });
+
+  it('冲刷失败：toast 明示「回显闭环开关保存失败」+ 原因', async () => {
+    render(<ParamsPage />);
+    await waitFor(() => expect(screen.getByTestId('speed-mid')).toBeChecked());
+    // 不经过页面：模拟卡保存失败场景——先注册一个必然失败的 flush
+    const mod = await import('../echoLoopPendingSave.ts');
+    mod.registerEchoLoopFlush(async () => ({ ok: false, error: '需要登录后操作（会话已过期）' }));
+    fireEvent.click(screen.getByTestId('speed-fast'));
+    fireEvent.click(screen.getByTestId('save-btn'));
+    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent(/回显闭环开关保存失败/));
+    mod.registerEchoLoopFlush(null);
   });
 });

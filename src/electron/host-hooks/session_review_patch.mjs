@@ -199,12 +199,6 @@ function collectEvents(lines) {
   });
   return { nodes, objs };
 }
-function isWidgetCall(node) {
-  const type = node?.type;
-  const callLike = type === 'function_call' || type === 'tool_use' || type === 'tool_call'
-    || (node?.name === 'show_widget' && (node.arguments !== undefined || node.input !== undefined));
-  return callLike && node?.name === 'show_widget';
-}
 function assistantTextsOfSlice(lines) {
   const { nodes } = collectEvents(lines);
   const seen = new Set();
@@ -217,10 +211,9 @@ function assistantTextsOfSlice(lines) {
     seen.add(key);
     texts.push({ text, order: entry.order });
   }
-  const cards = nodes.filter((entry) => isWidgetCall(entry.node));
-  if (!cards.length) return texts.map((t) => t.text).join('\n\n');
-  const lastCardOrder = cards[cards.length - 1].order;
-  return texts.filter((t) => t.order > lastCardOrder).map((t) => t.text).join('\n\n');
+  // 2027-01-01 统一协议：卡片位于「复盘后沉淀前」，卡前回答/复盘 + 卡后沉淀行合并才是完整回答；
+  // 只取最后一张卡后的正文会把复盘误判为缺失并触发回灌重写。
+  return texts.map((t) => t.text).join('\n\n');
 }
 function sliceHasAssistant(lines) {
   return collectEvents(lines).nodes.some((entry) => assistantText(entry.node).trim());

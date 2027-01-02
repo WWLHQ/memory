@@ -7,6 +7,7 @@ import { uiLog } from '../shared/actionLog.ts';
 import { requestShellView } from '../shared/shellNavigate.ts';
 import { collectFeedbackLoopSnapshot, FEEDBACK_WINDOW_DAYS, type FeedbackLoopSnapshot, type MetricValue } from './metrics.ts';
 import { planLifecycle, undoLifecycleAction, type LifecyclePlanRow } from '../lifecycle/lifecycleOpApi.ts';
+import { startOfToday } from '../../core/memagent/homeDigest.ts';
 import { PageNav } from '../shared/PageNav.tsx';
 import { DEFAULT_PAGE_SIZE, paginate } from '../shared/paginate.ts';
 import '../shared/p7FeedbackBoard.css';
@@ -45,6 +46,17 @@ function fmtUnit(key: string, value: number | null, unit: MetricValue['unit']): 
 const DECAY_LABEL: Record<string, string> = {
   hot: '热', warm: '温', cold: '冷', archived: '归档', dormant: '休眠',
 };
+
+// 2027-01-01（用户）：动作流水加表头并分页；枚举值按 UI 铁律译中文，未知值原样保留
+const ACTION_STATUS_ZH: Record<string, string> = {
+  applied: '已执行', tier_shadow: '影子档（只观察）', rolled_back: '已回滚', shadow: '影子观察',
+  candidate: '候选', blocked: '已阻断', conflict: '冲突',
+};
+const ACTION_KIND_ZH: Record<string, string> = {
+  archive: '归档', promote: '升层', demote: '降层', summarize: '转摘要', merge: '合并',
+  compress: '压缩', resurrect: '复活', refresh: '刷新', supersede: '取代', revoke: '撤销', shadow: '影子观察',
+};
+const zhOr = (map: Record<string, string>, v: string) => map[v] ?? v;
 
 function toneOf(key: string, m: MetricValue): Tone {
   if (m.quality === 'unavailable' || m.value === null) return 'muted';
@@ -88,12 +100,21 @@ export function FeedbackLoopPage() {
   const [lifecycleProposals, setLifecycleProposals] = useState<LifecyclePlanRow[]>([]);
   // 2027-01-01：候选明细分页（默认每页 10 条），与反馈页召回回显共用 shared/paginate + PageNav
   const [candPager, setCandPager] = useState({ page: 1, pageSize: DEFAULT_PAGE_SIZE });
+  // 2027-01-01（用户）：自动动作流水同样接表头 + 分页（默认每页 10 条）
+  const [actionPager, setActionPager] = useState({ page: 1, pageSize: DEFAULT_PAGE_SIZE });
   const load = useCallback(async () => {
     setBusy(true);
     setError(null);
     try {
       const storage = getKernelStorage();
       const ma = getKernel();
+      // 2027-01-01（用户）：审计日增体积接真值——主进程 digest 顺手累出的今日行字节合计；
+      // digest 不可用（老后端/未登录）时如实保持不可核算，不编数。
+      let auditBytesToday: number | null = null;
+      try {
+        const digest = await storage.queryAuditDigest?.({ since: Date.now() - 3_600_000, dayStart: startOfToday(Date.now()) });
+        if (digest && typeof digest.bytesToday === 'number' && digest.bytesToday >= 0) auditBytesToday = digest.bytesToday;
+      } catch { /* 体积读不到就走 unavailable，不阻塞看板 */ }
       // S3-5：看板与生命周期页共用同一次 plan 演算（含派生记录候选）；取不到时如实退回本地演算。
       const plan = await planLifecycle().catch(() => null);
       setLifecycleProposals(plan?.candidates ?? []);
@@ -106,6 +127,7 @@ export function FeedbackLoopPage() {
         () => ma.gcFull({ project_id: 'P1', dry_run: true }),
         Date.now(),
         lifecyclePlan,
+        auditBytesToday,
       );
       setSnap(next);
       uiLog('ui', 'feedback-loop:loaded', { metrics: next.metrics.length });
@@ -388,6 +410,7 @@ export function FeedbackLoopPage() {
   function echoLoop() {
     const loop = snap?.echoLoop;
     if (!loop) return <div className="empty-block">回显闭环读数不可用：账本未返回。</div>;
+    const pagedActions = paginate(loop.actions, actionPager);
     const items: Array<{ key: string; label: string; m: MetricValue; target: string }> = [
       { key: 'receipt_coverage', label: '回执覆盖率', m: loop.receiptCoverage, target: '≥90%' },
       { key: 'zero_click', label: '零点击标签占比', m: loop.zeroClickShare, target: '≥80%' },
@@ -400,7 +423,12 @@ export function FeedbackLoopPage() {
       { key: 'revival', label: '复活成功率（满 30 天）', m: loop.revivalSuccessRate, target: '≥50%' },
       { key: 'audit_bytes', label: '审计日增体积', m: loop.auditDailyBytes, target: '≤2MB/日' },
     ];
-    const fmtMetric = (m: MetricValue) => (m.value === null ? '不可核算' : m.unit === 'percent' ? `${m.value}%` : m.value.toLocaleString('zh-CN'));
+    const fmtBytes = (n: number) => (n >= 1_048_576 ? `${(n / 1_048_576).toFixed(2)} MB` : `${(n / 1024).toFixed(1)} KB`);
+    const fmtMetric = (m: MetricValue, key?: string) => (m.value === null
+      ? '不可核算'
+      : m.unit === 'percent'
+        ? `${m.value}%`
+        : key === 'audit_bytes' ? fmtBytes(m.value) : m.value.toLocaleString('zh-CN'));
     const stateLabel: Record<string, string> = {
       ok: '可信', verify: '待核', conflict: '冲突', empty: '未命中', degraded: '降级', stale: '疑似过时',
     };
@@ -411,7 +439,7 @@ export function FeedbackLoopPage() {
           {items.map((x) => (
             <article className="kpi" key={x.key} data-status={x.m.quality === 'unavailable' ? 'muted' : 'ok'} data-testid={`fb-echo-${x.key}`}>
               <div className="kpi-top"><span className="kpi-label">{x.label}</span>{qualityTag(x.m.quality)}</div>
-              <div className="kpi-value">{fmtMetric(x.m)}</div>
+              <div className="kpi-value">{fmtMetric(x.m, x.key)}</div>
               <div className="kpi-foot"><span className="kpi-target">目标 {x.target}</span><span className="mini">{x.m.source}</span></div>
               {x.m.reason ? <div className="kpi-detail">原因：{x.m.reason}</div> : null}
             </article>
@@ -443,34 +471,51 @@ export function FeedbackLoopPage() {
           {loop.actions.length === 0
             ? <div className="metrics-empty">近 {snap?.windowDays ?? FEEDBACK_WINDOW_DAYS} 天没有自动动作或冲突候选。</div>
             : (
-              <div className="metrics" style={{ padding: 12 }}>
-                {loop.actions.map((a) => {
-                  const canUndo = a.status === 'applied' && a.undo_until !== null && a.undo_until > Date.now();
-                  return (
-                    <div className="pp-row" key={`${a.proposal_id}-${a.ts}`} data-testid={`fb-action-${a.proposal_id}`}>
-                      <span className="k">{stamp(a.ts)} · {a.action || '未记录'} <span className="mini">{a.tier}</span></span>
-                      <span className="v">
-                        {a.status}{a.reason ? ` · ${a.reason}` : ''}{a.mem_id ? ` · ${a.mem_id}` : ''}
-                        {canUndo ? (
-                          <button
-                            className="btn ghost sm" type="button" style={{ marginLeft: 8 }}
-                            data-testid={`fb-undo-${a.proposal_id}`}
-                            onClick={async () => {
-                              try {
-                                const r = await undoLifecycleAction(a.proposal_id);
-                                uiLog('ui', 'feedback-loop:undo', { proposal_id: a.proposal_id, status: r.status });
-                                await load();
-                              } catch (err) {
-                                setError(err instanceof Error ? err.message : String(err));
-                              }
-                            }}
-                          >撤销</button>
-                        ) : null}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
+              <>
+                <table className="tbl" data-testid="fb-action-table">
+                  <thead><tr><th>时间</th><th>动作</th><th>档位</th><th>状态</th><th>对象</th><th>备注 / 撤销</th></tr></thead>
+                  <tbody>
+                    {pagedActions.items.map((a) => {
+                      const canUndo = a.status === 'applied' && a.undo_until !== null && a.undo_until > Date.now();
+                      return (
+                        <tr key={`${a.proposal_id}-${a.ts}`} data-testid={`fb-action-${a.proposal_id}`}>
+                          <td>{stamp(a.ts)}</td>
+                          <td title={a.action}>{zhOr(ACTION_KIND_ZH, a.action || '未记录')}</td>
+                          <td>{a.tier || '审计未记录档位'}</td>
+                          <td title={a.status}>{zhOr(ACTION_STATUS_ZH, a.status)}</td>
+                          <td className="mono">{a.mem_id || '审计未记录对象'}</td>
+                          <td>
+                            {a.reason || ''}
+                            {canUndo ? (
+                              <button
+                                className="btn ghost sm" type="button" style={{ marginLeft: 8 }}
+                                data-testid={`fb-undo-${a.proposal_id}`}
+                                onClick={async () => {
+                                  try {
+                                    const r = await undoLifecycleAction(a.proposal_id);
+                                    uiLog('ui', 'feedback-loop:undo', { proposal_id: a.proposal_id, status: r.status });
+                                    await load();
+                                  } catch (err) {
+                                    setError(err instanceof Error ? err.message : String(err));
+                                  }
+                                }}
+                              >撤销</button>
+                            ) : null}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                <div className="card-ft" data-testid="fb-action-foot">
+                  <span>显示 <b>{pagedActions.total ? (pagedActions.page - 1) * pagedActions.pageSize + 1 : 0}–{Math.min(pagedActions.page * pagedActions.pageSize, pagedActions.total)}</b> / 共 <b>{pagedActions.total}</b> 条</span>
+                  <PageNav
+                    paged={pagedActions}
+                    onPage={(page) => setActionPager((p) => ({ ...p, page }))}
+                    onPageSize={(pageSize) => setActionPager({ page: 1, pageSize })}
+                  />
+                </div>
+              </>
             )}
         </div>
       </section>

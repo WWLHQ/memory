@@ -197,12 +197,6 @@ function collectTurnEvents(lines) {
   });
   return { nodes, objs };
 }
-function isWidgetCall(node) {
-  const type = node?.type;
-  const callLike = type === 'function_call' || type === 'tool_use' || type === 'tool_call'
-    || (node?.name === 'show_widget' && (node.arguments !== undefined || node.input !== undefined));
-  return callLike && node?.name === 'show_widget';
-}
 function collectTurnAssistantTexts(nodes) {
   const seen = new Set();
   const out = [];
@@ -226,11 +220,10 @@ function readCurrentTurnAssistantText(tp) {
   }
   const scoped = lastRealUserLine >= 0 ? lines.slice(lastRealUserLine + 1) : lines;
   const { nodes: scopedNodes } = collectTurnEvents(scoped);
-  const cards = scopedNodes.filter((entry) => isWidgetCall(entry.node));
+  // 2027-01-01 统一协议：卡片位于「复盘后沉淀前」，卡前回答/复盘 + 卡后沉淀行合并才是完整回答；
+  // 不能再只取最后一张卡后的正文，否则会把整个回答与复盘误判成缺失并触发回灌重写。
   const texts = collectTurnAssistantTexts(scopedNodes);
-  if (!cards.length) return texts.map((t) => t.text).join('\n\n');
-  const lastCardOrder = cards[cards.length - 1].order;
-  return texts.filter((t) => t.order > lastCardOrder).map((t) => t.text).join('\n\n');
+  return texts.map((t) => t.text).join('\n\n');
 }
 
 /**
@@ -437,8 +430,8 @@ async function main() {
       }
     }
   }
-  // Codex strict 以事件末条为准；非 strict 只要转录读取成功就以转录当前轮（最后一张卡后的正文）为准，
-  // 读取成功但为空时不得回退 eventTail（否则卡前旧复盘/卡片确认语会被误当最终正文）。
+  // Codex strict 以事件末条为准；非 strict 只要转录读取成功就以转录当前轮完整正文（卡前回答/复盘 + 卡后沉淀行）为准，
+  // 读取成功但为空时不得回退 eventTail（否则旧轮复盘/卡片确认语会被误当最终正文）。
   const tail = STRICT ? (eventTail || transcriptTail) : (readOk ? transcriptTail : eventTail);
   if (!tail) {
     passOrStrictBlock(

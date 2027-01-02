@@ -27,6 +27,7 @@ import { AppShellCard } from './AppShellCard.tsx';
 import { AuditSyncCard } from './AuditSyncCard.tsx';
 import { DevPanel } from './DevPanel.tsx';
 import { useToast } from './useToast.tsx';
+import { flushEchoLoopPending, hasEchoLoopPending } from './echoLoopPendingSave.ts';
 import { useHostTheme } from '../shared/hostTheme.ts';
 import type { DevParams, NormalConfig } from './types.ts';
 import '../shared/cxPage.css';
@@ -101,7 +102,15 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
       mirror.save(target, kbs, dev, r.request_id);
       setReceipt({ request_id: r.request_id, version: r.version, savedAt: r.savedAt });
       setSaveErr(null);
-      show('已保存全局参数');
+      // 2027-01-01：全局保存收尾冲刷回显闭环卡的未保存改动（T1 等开关在 growth 账本，
+      // 不在快照载荷里——此前全局保存显示「已保存」但不落 T1，用户被误导）。
+      const echoHadPending = hasEchoLoopPending();
+      const fl = await flushEchoLoopPending();
+      if (fl.ok) {
+        show(echoHadPending ? '已保存全局参数（含回显闭环开关）' : '已保存全局参数');
+      } else {
+        show(`全局参数已保存，但回显闭环开关保存失败：${fl.error ?? '未知原因'}`);
+      }
       setChanged([]);
     } catch (e) {
       // 页面只说人话；真实错误码与原始异常留在动作日志里（humanErrorText 已剥离 IPC 包装与 E_XXX）
@@ -224,7 +233,7 @@ export function ParamsPage({ load = coreLoadParams }: { load?: () => Promise<Par
 
           {/* ECHO-LOOP v2 上线开关（E6 收尾）：此前只在 growth:v1 账本里的 echo 段，现在可见可审计 */}
           <section className="af-panel" hidden={tab !== 0} data-testid="param-group-echo-loop" style={{ marginTop: 14 }}>
-            <div className="af-ph"><h3>回显与闭环</h3><span className="hint">保存后立即生效 · 自动留痕</span></div>
+            <div className="af-ph"><h3>回显与闭环（回声 / 生命周期自动）</h3><span className="hint">六态文风 · 影子档 · 自动整理 · 画像；本卡改动可点卡内「保存开关」，也可直接点页头「保存」（一并写入）</span></div>
             <div className="af-pb"><EchoLoopCard /></div>
           </section>
 

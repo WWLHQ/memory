@@ -60,6 +60,8 @@ const REVIEW_BODY = [
   '**④ 遗留未解项与下一步**：继续观察真实宿主。',
 ].join('\n\n');
 const FULL_REVIEW = `正文\n\n### 本次会话复盘\n${REVIEW_BODY}\n\n沉淀：本轮无新耐久知识，跳过`;
+const REVIEW_PART = FULL_REVIEW.split('\n\n沉淀：')[0];
+const SEDIMENT_PART = '沉淀：本轮无新耐久知识，跳过';
 const META_ONLY = '<system-reminder>\n仅宿主元数据，不是真实用户提问。\n</system-reminder>';
 
 describe('session_review.mjs 非 strict 只审计不回灌', () => {
@@ -130,28 +132,31 @@ describe('session_review.mjs 当前轮边界与统一出卡协议', () => {
     expect(r.audit).toContain('pass:feedback-turn');
   });
 
-  it('卡前零正文 → widget → 完整最终正文：放行', () => {
+  it('复盘后沉淀前出卡：卡前复盘 + widget + 卡后沉淀行，放行', () => {
     const r = runHook([
       user('真实提问'),
+      assistant(`${REVIEW_PART}\n\n🔎 本轮召回：req_01M8BXBS150DG84W6FDB8D2TJ1`),
       widget(),
-      assistant(`${FULL_REVIEW}\n\n🔎 本轮召回：req_01M8BXBS150DG84W6FDB8D2TJ1`),
+      assistant(SEDIMENT_PART),
     ]);
     expect(JSON.parse(r.stdout || '{}')).toEqual({ continue: true });
+    expect(r.audit).toContain('pass:skip-or-hold');
     expect(r.audit).not.toContain('advisory:no-review');
   });
 
-  it('卡前已有复盘但卡后为空：卡前正文不能替代卡后正文，必须判失败', () => {
+  it('卡前有复盘但卡后缺沉淀行：判缺沉淀，不再误判 empty-tail', () => {
     const r = runHook([
       user('真实提问'),
-      assistant(FULL_REVIEW),
+      assistant(REVIEW_PART),
       widget(),
     ]);
     expect(JSON.parse(r.stdout || '{}')).toEqual({ continue: true });
     expect(r.audit).not.toContain('"decision":"pass:');
-    expect(r.audit).toContain('empty-tail');
+    expect(r.audit).toContain('no-sediment');
+    expect(r.audit).not.toContain('empty-tail');
   });
 
-  it('卡前进度短句 + 卡后完整复盘：只取卡后正文，放行', () => {
+  it('卡前进度短句 + 卡后完整复盘：合并全文识别复盘，放行', () => {
     const r = runHook([
       user('真实提问'),
       assistant('我先查一下现有实现。'),
@@ -162,7 +167,7 @@ describe('session_review.mjs 当前轮边界与统一出卡协议', () => {
     expect(r.audit).not.toContain('advisory:no-review');
   });
 
-  it('嵌套对象/字符串化 JSON 里的 show_widget 也能作为取文边界', () => {
+  it('嵌套对象/字符串化 JSON 里的 show_widget 不破坏全文复盘识别', () => {
     const nested = JSON.stringify({
       type: 'event',
       payload: JSON.stringify({ item: { type: 'function_call', name: 'show_widget', arguments: { widget_code: 'x' } } }),
@@ -224,9 +229,9 @@ describe('session_review.mjs 当前轮边界与统一出卡协议', () => {
     expect(r.audit).toContain('empty-tail');
   });
 
-  it('非 strict 优先读转录最后一张卡后的完整正文，忽略 last_assistant_message 的短确认语', () => {
+  it('非 strict 读转录当前轮完整正文（卡前复盘+卡后沉淀），忽略 last_assistant_message 短确认语', () => {
     const r = runHook(
-      [user('真实提问'), widget(), assistant(FULL_REVIEW)],
+      [user('真实提问'), assistant(REVIEW_PART), widget(), assistant(SEDIMENT_PART)],
       { lastAssistantMessage: '（卡片已输出，卡后零文字）' },
     );
     expect(JSON.parse(r.stdout || '{}')).toEqual({ continue: true });

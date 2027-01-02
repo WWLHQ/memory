@@ -123,4 +123,28 @@ describe('2027-01-01 反馈看板状态口径修复', () => {
     expect(states.textContent).not.toContain('回显文风为 classic 时只出七段');
     expect(screen.getByTestId('fb-echo-actions')).toHaveTextContent('当前 T1=影子档');
   });
+
+  it('自动动作流水：带表头 + 分页（默认每页 10 条，翻页可见余量）', async () => {
+    h.plan.mockResolvedValue({ action: 'plan', count: 0, candidates: [], dry_run: true, writes: 0, project_id: null });
+    const actions = Array.from({ length: 13 }, (_, i) => ({
+      proposal_id: `p${i + 1}`, mem_id: `mem_${i + 1}`, project_id: 'P1',
+      action: 'archive', tier: 'T1', status: 'tier_shadow', reason: '影子档', ts: NOW - i * 1000, undo_until: null,
+    }));
+    h.collect.mockResolvedValue({ ...SNAPSHOT, echoLoop: { ...SNAPSHOT.echoLoop, actions } });
+    render(<FeedbackLoopPage />);
+    await waitFor(() => expect(screen.getByTestId('fb-flow')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId('fb-tab-echo'));
+    const table = await screen.findByTestId('fb-action-table');
+    // 表头六列
+    const heads = [...table.querySelectorAll('thead th')].map((th) => th.textContent);
+    expect(heads).toEqual(['时间', '动作', '档位', '状态', '对象', '备注 / 撤销']);
+    // 第一页只渲染 10 行；枚举值译中文
+    expect(table.querySelectorAll('tbody tr')).toHaveLength(10);
+    expect(table.querySelector('tbody tr')?.textContent).toContain('影子档（只观察）');
+    expect(screen.getByTestId('fb-action-foot')).toHaveTextContent('/ 共 13 条');
+    // 翻到第 2 页 → 余下 3 行
+    fireEvent.click(screen.getByTestId('pg-page-2'));
+    expect(table.querySelectorAll('tbody tr')).toHaveLength(3);
+  });
 });
